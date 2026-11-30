@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-26  
+> **최종 수정일**: 2026-11-30  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -62,9 +62,17 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/locations` | 가구의 전체 보관 장소 트리 조회 (`flat` 또는 `tree` 포맷) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/locations` | 새 보관 장소/하위 구역 생성 (`parent_id` 선택) | `MEMBER`+ |
-| `PATCH` | `/households/{household_id}/locations/{location_id}` | 이름, 아이콘, 정렬 순서, `parent_id`(이동) 수정 | `MEMBER`+ |
-| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/locations` | 새 보관 장소/하위 구역 생성 (`parent_id`, `storage_type`, `icon`, `sort_order` 선택) | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/locations/{location_id}` | 이름, 보관 유형(`storage_type`), 아이콘, 정렬 순서, `parent_id`(이동, `change_parent=true`로 최상위 승격 가능) 수정 | `MEMBER`+ |
+| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`, `move_to_location_id` 선택) | `MEMBER`+ |
+
+### 2.4.1 커스텀 카테고리 (`categories`)
+| Method | Endpoint | 설명 | 권한 |
+|---|---|---|---|
+| `GET` | `/households/{household_id}/categories` | 가구별 카테고리 목록 조회 (`sort_order, id` 순, 미등록 시 기본 7종 자동 시드) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/categories` | 새 커스텀 카테고리 생성 (`name`, `icon`, `color_hex`, `sort_order` — `201 Created`, 고유 `code` 자동 부여) | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/categories/{category_id}` | 카테고리 표시 이름(`name`), 아이콘(`icon`), 색상(`color_hex`), 정렬 순서(`sort_order`) 수정 | `MEMBER`+ |
+| `DELETE` | `/households/{household_id}/categories/{category_id}` | 카테고리 삭제 (`move_to_code` 쿼리로 소속 품목·장보기 항목 일괄 이관, 기본값 `ETC`, 마지막 1개 삭제 시 `400 LAST_CATEGORY_CANNOT_DELETE`) | `MEMBER`+ |
 
 ### 2.5 품목 재고 (`items`)
 | Method | Endpoint | 설명 | 권한 |
@@ -173,3 +181,4 @@
 | 2026-11-25 | 소셜 로그인(`/auth/social/google`, `/auth/social/kakao`) 제거 및 가족 전용 자체 인증 엔드포인트(`POST /auth/register`, `POST /auth/login`) 및 에러 코드 명세 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-26 | 가구 공유 장보기 리스트 엔드포인트(`GET/POST/PATCH/DELETE /households/{household_id}/shopping-items`, `POST .../clear-purchased`) 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-30 | 가구 위치 설정(`PATCH /households/{household_id}/location-settings`) 및 AI 오늘의 메뉴 추천(`POST/GET /households/{household_id}/menu-recommendations`, `POST .../add-to-shopping`) 추가 | `docs/02-architecture/04-api-spec.md` |
+| 2026-11-30 | 가구별 커스텀 카테고리 CRUD(`GET/POST/PATCH/DELETE /households/{household_id}/categories`) 및 보관 장소 `PATCH`/`DELETE` 옵션 상세 명세 보완 (Phase 8) | `docs/02-architecture/04-api-spec.md` |

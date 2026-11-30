@@ -133,6 +133,21 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `test_deepagents_replay.py` (Tier 3): 결정론적 `FakeToolCallingChatModel` 기반 ReAct 툴 호출 루프, `daiso-mcp` 실패 폴백 지속성 및 `ai_menu_recursion_limit` 초과 제어 검증
 - [x] **Tier 4 Live AI 스모크·품질 평가 테스트 구현 (`server/tests/ai/test_live_ai_smoke.py`)**: `@pytest.mark.live_ai`로 격리된 실제 `gpt-6-luna` + `web_search` + `daiso-mcp` 호출 및 구조·임박 재료 매칭·URL·가격 비교·한국어 출력 단언 검증 + `ruff`·`pytest`(48 passed, 1 skipped) 전체 통과 확인
 
+### Phase 8: 앱 내 카테고리·냉장고 이름·품목·보관장소 통합 설정 및 수정
+앱에서 가구(냉장고) 이름, 내 닉네임, 가구별 커스텀 카테고리, 품목 상세 정보, 그리고 보관 장소(추가·이름/유형/아이콘 수정·상위 이동·정렬·삭제 전략)를 직접 설정·수정할 수 있도록 백엔드·Android를 확장합니다.
+- [x] **설계 문서 업데이트**: `02-storage-and-inventory.md`, `03-database-erd.md`, `04-api-spec.md`, `02-roadmap.md` 갱신
+- [ ] **UI/UX 시안 확정 (Stitch MCP)**: 설정 탭(냉장고 이름·닉네임·카테고리 관리·보관 장소 설정) 및 보관 장소/카테고리/품목 편집 바텀시트 시안 확정 (`05-ui-design-guidelines.md` 반영)
+- [ ] **FastAPI 백엔드(`server/`) 구현**:
+  - [ ] `HouseholdCategory` 모델 및 Alembic 마이그레이션(`0007_add_household_categories`), 신규/기존 가구 기본 7종 자동 시드
+  - [ ] `/households/{id}/categories` CRUD API(`GET`/`POST`/`PATCH`/`DELETE`, 삭제 시 `move_to_code` 일괄 이관 및 마지막 1개 보호)
+  - [ ] `items`·`shopping_items` 스키마의 고정 `ItemCategory` Enum 제약을 가구별 `household_categories.code` 동적 검증으로 전환 + `pytest`·`ruff` 검증
+- [ ] **Android(`android/`) 구현**:
+  - [ ] `ApiService`·`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel` 확장 (`PATCH /households/{id}`, `PATCH /users/me`, `PATCH /locations/{id}`, `DELETE /locations/{id}?strategy=...&move_to_location_id=...`, `/categories` CRUD)
+  - [ ] **냉장고(가구) 이름 & 내 닉네임 수정 UI**: `가족·알림 설정` 상단 프로필 카드 및 `재고·장소` 상단 가구 드롭다운에 이름 편집 다이얼로그 연동
+  - [ ] **카테고리 관리 UI & 전역 동적 반영**: `가족·알림 설정` 내 `카테고리 관리` 시트(이름·아이콘·색상 수정, 추가, 순서 변경, 이관 삭제) 구현 및 `InventoryScreen`·`ShoppingListScreen` 하드코딩 카테고리 목록 동적 교체
+  - [ ] **품목 상세 정보 수정 UI**: `식재료 상세정보 바텀시트`에 `수정` 액션 추가(품목명·카테고리·보관 장소·수량/단위·유통기한·메모 편집)
+  - [ ] **보관 장소 통합 설정 UI**: `재고·장소` 트리 관리 시트 및 `가족·알림 설정` `보관 장소 설정` 카드에서 추가(유형·아이콘·상위 장소), 수정(이름·유형·아이콘·상위 이동·정렬), 삭제 전략(`restrict`/`move`/`cascade`) 선택 구현 + `testDebugUnitTest`·`assembleDebug` 검증
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -163,3 +178,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-11-26**: **Phase 6 가구 공유 장보기 리스트 구현 완료** — `docs/03-features/04-shopping-list.md`·ERD·API 스펙·로드맵 반영 후 `server/`(`ShoppingItem`, Alembic `0005_add_shopping_items`, `/households/{id}/shopping-items` CRUD·구매 토글·완료 비우기, `pytest` 21건·`ruff` 통과) 및 `android/`(`ShoppingListScreen`, 하단 `장보기` 탭, 취소선·구매자 닉네임·구매 시각 배지) 구현 완료.
 - **2026-11-30**: **Phase 7 AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교 구현 완료** — `docs/03-features/05-ai-menu-recommendation.md`·ERD·API 스펙·로드맵 반영 후 `server/`(`Household` 위치 컬럼, `MenuRecommendation`, Alembic `0006`, `daiso_mcp_client` 5초 타임아웃·자동 폴백, `LangGraph`+`DeepAgents` 지연 임포트 파이프라인 `gpt-6-luna`, `/menu-recommendations` 및 `/add-to-shopping`, `ruff`·`pytest` 25건 통과) 및 `android/`(`TodayMenuScreen`, 하단 `오늘의 메뉴` 탭, GPS/동네 설정, 90초 `readTimeout`, 장보기 리스트 원클릭 추가) 구현 완료.
 - **2026-11-30**: **Phase 7.1 AI 파이프라인(`LangGraph` + `DeepAgents`) 다계층 테스트 구조 구축 완료** — `menu_agent.py` DI 팩토리 분리(`build_daiso_tools`, `build_menu_supervisor`, `parse_supervisor_result`, `build_menu_graph`), `pyproject.toml`/`tests/conftest.py`(`--run-live-ai`, `live_ai` 마커) 및 `server/tests/ai/` 4계층 테스트(Tier 1 단위 · Tier 2 LangGraph/DeepAgents 조립·격리 · Tier 3 Tool-Calling 리플레이 · Tier 4 Live AI 스모크/Eval) 구현 완료. `ruff check .` (`All checks passed!`) 및 `pytest` (`48 passed, 1 skipped`) 통과 확인.
+- **2026-11-30**: **Phase 8(앱 내 카테고리·냉장고 이름·품목·보관장소 통합 설정 및 수정) 설계 문서 업데이트 및 로드맵 등록** — `02-storage-and-inventory.md`, `03-database-erd.md`(`household_categories`), `04-api-spec.md`(`categories` CRUD 및 `locations` 상세 옵션), `02-roadmap.md` 반영 완료 (코드 구현 전 사용자 확인 대기).

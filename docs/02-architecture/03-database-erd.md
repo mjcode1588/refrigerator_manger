@@ -26,6 +26,7 @@ erDiagram
     households ||--o{ household_members : "has"
     households ||--o{ invite_codes : "issues"
     households ||--o{ storage_locations : "contains"
+    households ||--o{ household_categories : "defines"
     storage_locations ||--o{ storage_locations : "parent_of (tree)"
     storage_locations ||--o{ items : "stores"
     households ||--o{ items : "owns"
@@ -97,6 +98,19 @@ erDiagram
         VARCHAR storage_type
         VARCHAR icon
         INTEGER sort_order
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    household_categories {
+        BIGINT id PK
+        BIGINT household_id FK
+        VARCHAR code
+        VARCHAR name
+        VARCHAR icon
+        VARCHAR color_hex
+        INTEGER sort_order
+        BOOLEAN is_default
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
     }
@@ -187,12 +201,13 @@ erDiagram
   - 가정당 보관 장소 노드 수는 통상 10~100개 수준이므로, `WHERE household_id = :household_id ORDER BY sort_order, id`로 한 번에 조회 후 백엔드(Python)에서 트리와 전체 경로(`full_path`)를 조립하는 방식이 **가장 빠르고 Oracle/PostgreSQL 양쪽에서 100% 동일하게 동작**합니다.
   - 특정 노드의 모든 하위 `location_id` 필터링이 DB 쿼리 레벨에서 필요할 경우, SQLAlchemy의 `.cte(recursive=True)`를 사용하여 표준 `WITH RECURSIVE` 쿼리를 생성합니다.
 
-### 4.4 `items` & `activity_logs`
-- `items.category`: `FRESH`, `MEAT_FISH`, `DAIRY`, `PROCESSED`, `BEVERAGE`, `SAUCE`, `ETC`
+### 4.4 `items`, `household_categories` & `activity_logs`
+- `household_categories`: 가구별 커스텀 카테고리 정의 테이블. `(household_id, code)` 복합 유니크 제약. 기본 7종(`FRESH`, `MEAT_FISH`, `DAIRY`, `PROCESSED`, `BEVERAGE`, `SAUCE`, `ETC`)을 가구 생성(또는 최초 조회) 시 자동 시드하며, 앱에서 이름·아이콘·색상·정렬 순서를 수정하거나 신규 커스텀 코드(`CUSTOM_*`)를 추가·삭제할 수 있습니다.
+- `items.category`: `String(30)` — 해당 가구의 `household_categories.code` 값 저장 (기본 7종 및 커스텀 카테고리 코드 지원).
 - `items.expiry_type`: `USE_BY` | `BEST_BEFORE` | `NONE`
 - `items.status`: `ACTIVE` | `CONSUMED` | `DISCARDED`
 - `items.detail_image_key` / `items.thumb_image_key` (Nullable): DB에 이미지 바이너리를 저장하지 않고, OCI Object Storage(또는 `/data/media`) 오브젝트 키만 보관합니다. `CONSUMED`/`DISCARDED` 전환 후 30일이 지난 품목의 `detail_image_key`는 배치/TTL 정책에 의해 정리(`NULL` 초기화 및 오브젝트 삭제)됩니다.
-- `activity_logs`: `entity_type`(`ITEM`|`LOCATION`|`MEMBER`|`SHOPPING_ITEM`), `action_type`(`CREATED`|`UPDATED`|`MOVED`|`CONSUMED`|`DISCARDED`|`DELETED`|`JOINED`|`PURCHASED`|`UNPURCHASED`|`CLEARED`), `detail_json` 저장.
+- `activity_logs`: `entity_type`(`ITEM`|`LOCATION`|`CATEGORY`|`MEMBER`|`SHOPPING_ITEM`), `action_type`(`CREATED`|`UPDATED`|`MOVED`|`CONSUMED`|`DISCARDED`|`DELETED`|`JOINED`|`PURCHASED`|`UNPURCHASED`|`CLEARED`), `detail_json` 저장.
 
 ### 4.5 `shopping_items` (가구 공유 장보기 리스트)
 - 가구당 단일 공유 장보기 리스트 항목을 저장합니다.
@@ -211,6 +226,7 @@ erDiagram
 | 테이블 | 인덱스 컬럼 | 목적 |
 |---|---|---|
 | `storage_locations` | `(household_id, parent_id, sort_order)` | 가구별 트리 탐색 및 정렬 최적화 |
+| `household_categories` | `(household_id, sort_order)` / `UQ(household_id, code)` | 가구별 커스텀 카테고리 정렬 조회 및 코드 중복 방지 |
 | `items` | `(household_id, status, expiry_date)` | 임박/만료 품목 조회 및 WorkManager 동기화 |
 | `items` | `(household_id, location_id, status)` | 특정 보관 장소 내 재고 목록 조회 |
 | `shopping_items` | `(household_id, is_purchased, created_at)` | 장보기 리스트 미구매/구매완료 분리 정렬 조회 |
@@ -227,3 +243,4 @@ erDiagram
 | 2026-11-25 | `users` 테이블에 가족 전용 자체 인증 컬럼(`username`, `password_hash`, `failed_login_attempts`, `locked_until`) 추가 | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-26 | `shopping_items` 테이블 및 `(household_id, is_purchased, created_at)` 인덱스 추가 (가구 공유 장보기 리스트 및 중복 구매 방지용 구매자·시각 기록) | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-30 | `households` 위치 컬럼(`region_name`, `preferred_marts`) 및 `menu_recommendations` 테이블·인덱스 추가 (Phase 7 AI 오늘의 메뉴 추천) | `docs/02-architecture/03-database-erd.md` |
+| 2026-11-30 | `household_categories` 테이블·유니크/정렬 인덱스 추가 및 `items.category`/`shopping_items.category` 커스텀 코드 연동 명세 반영 (Phase 8) | `docs/02-architecture/03-database-erd.md` |
