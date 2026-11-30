@@ -23,11 +23,23 @@ from app.schemas.household import (
     HouseholdResponse,
     InviteCodeResponse,
     JoinHouseholdRequest,
+    UpdateHouseholdLocationRequest,
     UpdateHouseholdRequest,
 )
 from app.services.activity import record_activity
 
 router = APIRouter(prefix="/households", tags=["households"])
+
+
+def _to_household_response(household: Household, role: str) -> HouseholdResponse:
+    return HouseholdResponse(
+        id=household.id,
+        name=household.name,
+        role=role,
+        region_name=household.region_name,
+        preferred_marts=household.preferred_marts,
+        created_at=household.created_at,
+    )
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -93,12 +105,7 @@ def create_household(
 
     db.commit()
     db.refresh(household)
-    return HouseholdResponse(
-        id=household.id,
-        name=household.name,
-        role="OWNER",
-        created_at=household.created_at,
-    )
+    return _to_household_response(household, "OWNER")
 
 
 @router.get("", response_model=list[HouseholdResponse])
@@ -113,10 +120,7 @@ def list_my_households(
         .order_by(Household.id)
     )
     rows = db.execute(stmt).all()
-    return [
-        HouseholdResponse(id=h.id, name=h.name, role=role, created_at=h.created_at)
-        for h, role in rows
-    ]
+    return [_to_household_response(h, role) for h, role in rows]
 
 
 @router.patch("/{household_id}", response_model=HouseholdResponse)
@@ -132,12 +136,26 @@ def update_household(
     household.name = body.name.strip()
     db.commit()
     db.refresh(household)
-    return HouseholdResponse(
-        id=household.id,
-        name=household.name,
-        role=member.role,
-        created_at=household.created_at,
-    )
+    return _to_household_response(household, member.role)
+
+
+@router.patch("/{household_id}/location-settings", response_model=HouseholdResponse)
+def update_household_location_settings(
+    household_id: int,
+    body: UpdateHouseholdLocationRequest,
+    member: HouseholdMember = Depends(get_household_membership),
+    db: Session = Depends(get_db),
+) -> HouseholdResponse:
+    household = db.get(Household, household_id)
+    if household is None:
+        raise AppError("NOT_FOUND", "가구를 찾을 수 없습니다.", 404)
+    region = body.region_name.strip() if body.region_name else None
+    marts = body.preferred_marts.strip() if body.preferred_marts else None
+    household.region_name = region or None
+    household.preferred_marts = marts or None
+    db.commit()
+    db.refresh(household)
+    return _to_household_response(household, member.role)
 
 
 @router.get("/{household_id}/members", response_model=list[HouseholdMemberResponse])
@@ -310,9 +328,4 @@ def join_household(
 
     household = db.get(Household, invite.household_id)
     assert household is not None
-    return HouseholdResponse(
-        id=household.id,
-        name=household.name,
-        role="MEMBER",
-        created_at=household.created_at,
-    )
+    return _to_household_response(household, "MEMBER")

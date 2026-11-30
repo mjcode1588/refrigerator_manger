@@ -71,6 +71,19 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_auth_per_minute: int = 20
     rate_limit_join_per_minute: int = 10
+    rate_limit_ai_menu_per_minute: int = 5
+
+    # AI 오늘의 메뉴 추천 (OpenAI + LangGraph + DeepAgents)
+    openai_api_key: str = ""
+    openai_model: str = "gpt-6-luna"
+    ai_menu_mode: str = "live"  # "live" | "stub"
+    ai_menu_timeout_seconds: int = 75
+    ai_menu_recursion_limit: int = 15
+
+    # daiso-mcp 경량 보조 툴 (주변 마트 위치 + 편의점 실시간 재고/가격)
+    daiso_mcp_enabled: bool = True
+    daiso_mcp_base_url: str = "https://mcp.aka.page"
+    daiso_mcp_timeout_seconds: float = 5.0
 
     @property
     def is_production(self) -> bool:

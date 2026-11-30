@@ -116,6 +116,12 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
 - [x] **FastAPI 백엔드(`server/`) 구현**: `ShoppingItem` 모델 및 Alembic 마이그레이션(`0005_add_shopping_items`), `/households/{id}/shopping-items` CRUD·구매 토글·완료 비우기 API, `activity_logs` 연동 및 `pytest`·`ruff` 검증
 - [x] **Android(`android/`) 구현**: `ApiService`·`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel` 장보기 상태 연동, 하단 `장보기` 탭 및 `ShoppingListScreen` (`Fresh Kitchen Material` 준수, 미구매/구매완료 분리, 취소선·구매자 배지, 추가/수정 바텀시트, 완료 비우기 확인 다이얼로그)
 
+### Phase 7: AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
+`OPENAI_API_KEY`(`gpt-6-luna`) + `LangGraph` + `DeepAgents` 하이브리드 파이프라인과 경량 `daiso-mcp` 보조 툴을 결합해, 보유 식재료(유통기한 임박 우선) 기반 메뉴·참고 레시피 링크를 추천하고 부족한 재료의 주변 마트·편의점·인터넷 쇼핑 가격을 비교해 장보기 리스트로 바로 연동합니다.
+- [x] **설계 문서 업데이트**: `05-ai-menu-recommendation.md` 신설 및 `03-database-erd.md`, `04-api-spec.md`, `02-roadmap.md`, `docs/README.md` 갱신
+- [x] **FastAPI 백엔드(`server/`) 구현**: `Household` 위치 컬럼 및 `MenuRecommendation` 모델·Alembic 마이그레이션(`0006`), `daiso_mcp_client`(5초 타임아웃·자동 폴백), `LangGraph + DeepAgents` 지연 임포트 에이전트(`gpt-6-luna`, `StateBackend`), `/menu-recommendations` 생성·조회·장보기 일괄 추가 API 및 `pytest`·`ruff` 검증
+- [x] **Android(`android/`) 구현**: `ACCESS_COARSE_LOCATION` 권한 및 `OkHttpClient` 90초 `readTimeout`, 하단 4번째 탭 `오늘의 메뉴` (`TodayMenuScreen`), 가구 동네·선호 마트 설정, 참고 레시피 링크·보유/부족 재료·주변 마트/편의점/온라인 가격 비교 카드 및 장보기 리스트 원클릭 추가 연동 *(CI/로컬 환경에서 Gradle 빌드 최종 검증 필요)*
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -144,3 +150,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-11-25**: **Phase 5.2 기본 APK 배포 대상을 OCI 서버(`myfridges.duckdns.org`)로 전환** — `NAVER_MY_BOX` PAT 180일 만료 제약을 해소하기 위해 `deploy-android-apk.yml`의 기본 배포를 `OCI_SSH_KEY` 기반 SCP/SSH 배포로 전환하고 네이버 MYBOX 업로드는 선택적 미러(`continue-on-error: true`)로 조정. `server/compose.prod.yml`(`./releases:/srv/releases:ro`), `server/Caddyfile`(`/releases/{$APK_DOWNLOAD_PATH:apk}/*` 정적 호스팅), `server/.env.example`(`APK_DOWNLOAD_PATH`), `.gitignore`(`server/releases/`) 및 가이드 문서 반영.
 - **2026-11-25**: **Phase 5.3 Android UI 현대화 및 디자인 시스템 정합성 개선 계획 등록** — `ui-skills`(`create-design-md`, `improve-ui`, `baseline-ui`) 기반으로 `android/DESIGN.md` 작성·검증(`@google/design.md lint/export` 0 errors, 0 warnings) 및 `design-plans/01~04`(타이포/토큰, 빈 상태/확인 다이얼로그, 상단/카드 밀도, 화면 전환/모션) 실행 계획서 작성.
 - **2026-11-26**: **Phase 6 가구 공유 장보기 리스트 구현 완료** — `docs/03-features/04-shopping-list.md`·ERD·API 스펙·로드맵 반영 후 `server/`(`ShoppingItem`, Alembic `0005_add_shopping_items`, `/households/{id}/shopping-items` CRUD·구매 토글·완료 비우기, `pytest` 21건·`ruff` 통과) 및 `android/`(`ShoppingListScreen`, 하단 `장보기` 탭, 취소선·구매자 닉네임·구매 시각 배지) 구현 완료.
+- **2026-11-30**: **Phase 7 AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교 구현 완료** — `docs/03-features/05-ai-menu-recommendation.md`·ERD·API 스펙·로드맵 반영 후 `server/`(`Household` 위치 컬럼, `MenuRecommendation`, Alembic `0006`, `daiso_mcp_client` 5초 타임아웃·자동 폴백, `LangGraph`+`DeepAgents` 지연 임포트 파이프라인 `gpt-6-luna`, `/menu-recommendations` 및 `/add-to-shopping`, `ruff`·`pytest` 25건 통과) 및 `android/`(`TodayMenuScreen`, 하단 `오늘의 메뉴` 탭, GPS/동네 설정, 90초 `readTimeout`, 장보기 리스트 원클릭 추가) 구현 완료.

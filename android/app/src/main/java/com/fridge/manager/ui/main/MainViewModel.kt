@@ -9,6 +9,8 @@ import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
+import com.fridge.manager.core.network.MenuRecommendationRequestDto
+import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.core.notification.ExpiryCheckWorker
 import com.fridge.manager.data.repository.AuthApiException
@@ -17,6 +19,8 @@ import com.fridge.manager.data.repository.ServerUnavailableException
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdInfo
+import com.fridge.manager.domain.model.MenuRecommendation
+import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -76,6 +80,12 @@ class MainViewModel @Inject constructor(
 
     private val _shoppingItems = MutableStateFlow<List<ShoppingItem>>(emptyList())
     val shoppingItems: StateFlow<List<ShoppingItem>> = _shoppingItems.asStateFlow()
+
+    private val _menuRecommendations = MutableStateFlow<List<MenuRecommendation>>(emptyList())
+    val menuRecommendations: StateFlow<List<MenuRecommendation>> = _menuRecommendations.asStateFlow()
+
+    private val _isGeneratingMenu = MutableStateFlow(false)
+    val isGeneratingMenu: StateFlow<Boolean> = _isGeneratingMenu.asStateFlow()
 
     private val _inviteCode = MutableStateFlow<String?>(null)
     val inviteCode: StateFlow<String?> = _inviteCode.asStateFlow()
@@ -165,13 +175,19 @@ class MainViewModel @Inject constructor(
     fun refreshAll() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
-            if (_households.value.isEmpty()) {
+            val fullHouseholds = runCatching { repository.getFullHouseholds() }.getOrNull()
+            if (!fullHouseholds.isNullOrEmpty()) {
+                _households.value = fullHouseholds
+            } else if (_households.value.isEmpty()) {
                 _households.value = repository.fetchAndSelectHousehold()
             }
             repository.syncLocations(hhId)
             repository.syncItems(hhId)
             _activities.value = repository.getActivities(hhId)
             _shoppingItems.value = repository.getShoppingItems(hhId)
+            _menuRecommendations.value = runCatching {
+                repository.getMenuRecommendations(hhId)
+            }.getOrDefault(_menuRecommendations.value)
         }.onFailure { _message.value = "동기화 실패 (오프라인 캐시 표시 중)" }
     }
 
@@ -381,11 +397,99 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = it.message ?: "구매 완료 정리 실패" }
     }
 
+    fun updateHouseholdLocationSettings(
+        regionName: String?,
+        preferredMarts: String?,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            val updated = repository.updateHouseholdLocationSettings(
+                householdId = hhId,
+                regionName = regionName,
+                preferredMarts = preferredMarts,
+            )
+            _households.value = _households.value.map { if (it.id == updated.id) updated else it }
+            _message.value = "우리집 동네·선호 마트 설정을 저장했습니다."
+        }.onFailure { _message.value = it.message ?: "동네 설정 저장 실패" }
+    }
+
+    fun generateMenuRecommendation(
+        servings: Int,
+        maxCookMinutes: Int?,
+        stylePreference: String?,
+        prioritizeExpiring: Boolean,
+        latitude: Double?,
+        longitude: Double?,
+        regionOverride: String?,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        if (_isGeneratingMenu.value) return@launch
+        _isGeneratingMenu.value = true
+        try {
+            runCatching {
+                val created = repository.generateMenuRecommendation(
+                    householdId = hhId,
+                    request = MenuRecommendationRequestDto(
+                        servings = servings,
+                        maxCookMinutes = maxCookMinutes,
+                        stylePreference = stylePreference?.trim()?.takeIf { it.isNotEmpty() },
+                        prioritizeExpiring = prioritizeExpiring,
+                        latitude = latitude,
+                        longitude = longitude,
+                        regionOverride = regionOverride?.trim()?.takeIf { it.isNotEmpty() },
+                    ),
+                )
+                _menuRecommendations.value = listOf(created) +
+                    _menuRecommendations.value.filterNot { it.id == created.id }
+                _activities.value = repository.getActivities(hhId)
+                _message.value = "오늘의 메뉴 ${created.menus.size}가지를 추천했습니다."
+            }.onFailure { err ->
+                _message.value = err.message ?: "메뉴 추천을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."
+            }
+        } finally {
+            _isGeneratingMenu.value = false
+        }
+    }
+
+    fun addMissingIngredientsToShopping(
+        recommendationId: Long,
+        selectedIngredients: List<MissingIngredient>,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        if (selectedIngredients.isEmpty()) return@launch
+        runCatching {
+            val entries = selectedIngredients.map { ing ->
+                val nearbyBest = ing.nearbyMartOptions.firstOrNull()
+                val onlineBest = ing.onlineShoppingOptions.firstOrNull()
+                val memoParts = buildList {
+                    if (nearbyBest != null) add("${nearbyBest.storeName} ${nearbyBest.priceDisplay}")
+                    if (onlineBest != null) add("${onlineBest.storeName} ${onlineBest.priceDisplay}")
+                }
+                MissingIngredientShoppingEntryDto(
+                    name = ing.name,
+                    category = ing.category,
+                    quantity = 1.0,
+                    unit = "개",
+                    memo = memoParts.joinToString(" / ").takeIf { it.isNotBlank() },
+                )
+            }
+            val addedCount = repository.addMissingIngredientsToShopping(
+                householdId = hhId,
+                recommendationId = recommendationId,
+                items = entries,
+            )
+            _shoppingItems.value = repository.getShoppingItems(hhId)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "부족한 재료 ${addedCount}개를 장보기 리스트에 추가했습니다."
+        }.onFailure { _message.value = it.message ?: "장보기 리스트 추가 실패" }
+    }
+
     fun logout() = viewModelScope.launch {
         repository.logout()
         ExpiryCheckWorker.cancel(appContext)
         _households.value = emptyList()
         _activities.value = emptyList()
         _shoppingItems.value = emptyList()
+        _menuRecommendations.value = emptyList()
     }
 }

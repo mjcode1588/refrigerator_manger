@@ -93,6 +93,15 @@
 | `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
 
+### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
+| Method | Endpoint | 설명 | 권한 |
+|---|---|---|---|
+| `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | `LangGraph` + `DeepAgents` (`gpt-6-luna`) + `daiso-mcp` 보조 툴 기반 오늘의 메뉴 추천 생성 (`201 Created`, Rate Limit 분당 5회) | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations` | 최근 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건) | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 조회 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`) | `MEMBER`+ |
+
 ---
 
 ## 3. 주요 요청/응답 예시
@@ -163,3 +172,4 @@
 | 2026-11-22 | 백엔드 구현 반영 — 오류 코드 RATE_LIMITED(429), FORBIDDEN(403, 타인 refresh token 로그아웃), /health 503 응답에서 detail 제거 | server/app/core/config.py, server/app/core/rate_limit.py, server/app/main.py, server/app/api/routers/auth.py, server/app/api/routers/households.py, server/Caddyfile, server/entrypoint.sh, server/tests/test_security_hardening.py |
 | 2026-11-25 | 소셜 로그인(`/auth/social/google`, `/auth/social/kakao`) 제거 및 가족 전용 자체 인증 엔드포인트(`POST /auth/register`, `POST /auth/login`) 및 에러 코드 명세 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-26 | 가구 공유 장보기 리스트 엔드포인트(`GET/POST/PATCH/DELETE /households/{household_id}/shopping-items`, `POST .../clear-purchased`) 추가 | `docs/02-architecture/04-api-spec.md` |
+| 2026-11-30 | 가구 위치 설정(`PATCH /households/{household_id}/location-settings`) 및 AI 오늘의 메뉴 추천(`POST/GET /households/{household_id}/menu-recommendations`, `POST .../add-to-shopping`) 추가 | `docs/02-architecture/04-api-spec.md` |

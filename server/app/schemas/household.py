@@ -12,10 +12,17 @@ class UpdateHouseholdRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class UpdateHouseholdLocationRequest(BaseModel):
+    region_name: str | None = Field(default=None, max_length=100)
+    preferred_marts: str | None = Field(default=None, max_length=255)
+
+
 class HouseholdResponse(BaseModel):
     id: int
     name: str
     role: str
+    region_name: str | None = None
+    preferred_marts: str | None = None
     created_at: datetime
 
 

@@ -50,3 +50,7 @@ def limit_auth(request: Request) -> None:
 
 def limit_join(request: Request) -> None:
     _check(request, "join", settings.rate_limit_join_per_minute)
+
+
+def limit_ai_menu(request: Request) -> None:
+    _check(request, "ai_menu", settings.rate_limit_ai_menu_per_minute)

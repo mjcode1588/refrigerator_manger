@@ -83,10 +83,18 @@ data class JoinHouseholdRequest(
 )
 
 @Serializable
+data class UpdateHouseholdLocationRequest(
+    @SerialName("region_name") val regionName: String? = null,
+    @SerialName("preferred_marts") val preferredMarts: String? = null,
+)
+
+@Serializable
 data class HouseholdDto(
     val id: Long,
     val name: String,
     val role: String,
+    @SerialName("region_name") val regionName: String? = null,
+    @SerialName("preferred_marts") val preferredMarts: String? = null,
     @SerialName("created_at") val createdAt: String,
 )
 
@@ -275,4 +283,92 @@ data class ShoppingItemDto(
 @Serializable
 data class ClearPurchasedResponseDto(
     @SerialName("deleted_count") val deletedCount: Int,
+)
+
+@Serializable
+data class MenuRecommendationRequestDto(
+    val servings: Int = 2,
+    @SerialName("max_cook_minutes") val maxCookMinutes: Int? = null,
+    @SerialName("style_preference") val stylePreference: String? = null,
+    @SerialName("exclude_ingredients") val excludeIngredients: List<String> = emptyList(),
+    @SerialName("prioritize_expiring") val prioritizeExpiring: Boolean = true,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @SerialName("region_override") val regionOverride: String? = null,
+)
+
+@Serializable
+data class PriceOptionDto(
+    val channel: String,
+    @SerialName("store_name") val storeName: String,
+    @SerialName("product_name") val productName: String,
+    @SerialName("price_krw") val priceKrw: Int? = null,
+    @SerialName("price_display") val priceDisplay: String,
+    @SerialName("distance_or_delivery") val distanceOrDelivery: String? = null,
+    val url: String? = null,
+    val note: String? = null,
+)
+
+@Serializable
+data class AvailableIngredientDto(
+    val name: String,
+    @SerialName("required_amount") val requiredAmount: String = "적당량",
+    @SerialName("matched_item_id") val matchedItemId: Long? = null,
+    @SerialName("fridge_quantity") val fridgeQuantity: Double? = null,
+    @SerialName("fridge_unit") val fridgeUnit: String? = null,
+    @SerialName("days_until_expiry") val daysUntilExpiry: Int? = null,
+)
+
+@Serializable
+data class MissingIngredientDto(
+    val name: String,
+    @SerialName("required_amount") val requiredAmount: String = "1개",
+    val category: String = "ETC",
+    @SerialName("nearby_mart_options") val nearbyMartOptions: List<PriceOptionDto> = emptyList(),
+    @SerialName("online_shopping_options") val onlineShoppingOptions: List<PriceOptionDto> = emptyList(),
+)
+
+@Serializable
+data class RecommendedMenuDto(
+    val title: String,
+    val summary: String,
+    @SerialName("cook_minutes") val cookMinutes: Int? = null,
+    val difficulty: String = "보통",
+    @SerialName("recipe_url") val recipeUrl: String? = null,
+    @SerialName("recipe_source") val recipeSource: String = "웹 레시피",
+    @SerialName("used_expiring_items") val usedExpiringItems: List<String> = emptyList(),
+    @SerialName("available_ingredients") val availableIngredients: List<AvailableIngredientDto> = emptyList(),
+    @SerialName("missing_ingredients") val missingIngredients: List<MissingIngredientDto> = emptyList(),
+    @SerialName("estimated_missing_cost_nearby_krw") val estimatedMissingCostNearbyKrw: Int? = null,
+    @SerialName("estimated_missing_cost_online_krw") val estimatedMissingCostOnlineKrw: Int? = null,
+)
+
+@Serializable
+data class MenuRecommendationDto(
+    val id: Long,
+    @SerialName("household_id") val householdId: Long,
+    @SerialName("model_name") val modelName: String,
+    @SerialName("resolved_region") val resolvedRegion: String,
+    val menus: List<RecommendedMenuDto> = emptyList(),
+    @SerialName("created_at") val createdAt: String,
+)
+
+@Serializable
+data class MissingIngredientShoppingEntryDto(
+    val name: String,
+    val category: String = "ETC",
+    val quantity: Double = 1.0,
+    val unit: String = "개",
+    val memo: String? = null,
+)
+
+@Serializable
+data class AddMissingToShoppingRequestDto(
+    val items: List<MissingIngredientShoppingEntryDto>,
+)
+
+@Serializable
+data class AddMissingToShoppingResponseDto(
+    @SerialName("added_count") val addedCount: Int,
+    @SerialName("shopping_item_ids") val shoppingItemIds: List<Long> = emptyList(),
 )

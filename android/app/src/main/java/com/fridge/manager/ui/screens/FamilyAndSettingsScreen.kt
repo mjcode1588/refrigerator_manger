@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Kitchen
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAddAlt1
 import androidx.compose.material.icons.outlined.Refresh
@@ -52,6 +53,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -83,11 +85,14 @@ import com.fridge.manager.ui.theme.FreshKitchenShapes
 fun FamilyAndSettingsScreen(
     nickname: String?,
     householdName: String,
+    regionName: String?,
+    preferredMarts: String?,
     inviteCode: String?,
     activities: List<ActivityLogItem>,
     notificationSettings: NotificationSettings,
     onGenerateInvite: () -> Unit,
     onUpdateNotificationSettings: (NotificationSettings) -> Unit,
+    onUpdateLocationSettings: (String?, String?) -> Unit,
     onLogout: () -> Unit,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -95,6 +100,8 @@ fun FamilyAndSettingsScreen(
     val displayName = nickname?.takeIf { it.isNotBlank() } ?: "민수"
     var showTimeMenu by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var regionInput by remember(regionName) { mutableStateOf(regionName.orEmpty()) }
+    var martsInput by remember(preferredMarts) { mutableStateOf(preferredMarts.orEmpty()) }
 
     val otherMembers = remember(activities, displayName) {
         activities.map { it.actorNickname }
@@ -739,6 +746,74 @@ fun FamilyAndSettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Household Location & Preferred Marts Settings Card
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = FreshKitchenShapes.Card,
+                color = FreshKitchenColors.SurfaceWhite,
+                border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.LocationOn,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.PrimaryTealDeep,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "우리집 동네 · 선호 마트",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FreshKitchenColors.TextPrimary,
+                            )
+                            Text(
+                                text = "오늘의 메뉴 부족 재료의 주변 마트 가격 검색에 사용됩니다",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.TextSecondary,
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = regionInput,
+                        onValueChange = { regionInput = it },
+                        label = { Text("동네 주소 (예: 서울 강남구 역삼동)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = martsInput,
+                        onValueChange = { martsInput = it },
+                        label = { Text("선호 마트·쇼핑몰 (쉼표 구분 · 예: 이마트,홈플러스,쿠팡)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Button(
+                        onClick = { onUpdateLocationSettings(regionInput, martsInput) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = FreshKitchenShapes.Control,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                            contentColor = FreshKitchenColors.SurfaceWhite,
+                        ),
+                    ) {
+                        Text("동네 · 마트 설정 저장")
                     }
                 }
             }

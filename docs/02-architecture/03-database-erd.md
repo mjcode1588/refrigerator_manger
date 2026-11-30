@@ -1,8 +1,8 @@
 # 03. 데이터베이스 설계 (DB 벤더 중립 ERD 및 호환성 가이드)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-26  
-> **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [보관 장소 및 재고 명세](../03-features/02-storage-and-inventory.md), [장보기 리스트 명세](../03-features/04-shopping-list.md)
+> **최종 수정일**: 2026-11-30  
+> **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [보관 장소 및 재고 명세](../03-features/02-storage-and-inventory.md), [장보기 리스트 명세](../03-features/04-shopping-list.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
 
@@ -199,6 +199,11 @@ erDiagram
 - `is_purchased`: 구매 완료 여부(기본 `false`).
 - `purchased_by` / `purchased_at`: 누군가 구매 완료 체크 시 구매자 `users.id`와 구매 시각(UTC)을 기록하여 다른 가족이 중복 구매하지 않도록 표시합니다. 구매 취소 시 `NULL`로 초기화됩니다.
 
+### 4.6 `households` 위치 설정 & `menu_recommendations` (AI 오늘의 메뉴 추천)
+- `households.region_name` (`String(100)`, Nullable): 주변 마트 검색 기본 동네 주소 (예: `"서울 강남구 역삼동"`).
+- `households.preferred_marts` (`String(255)`, Nullable): 쉼표 구분 선호 마트/쇼핑몰 목록 (예: `"이마트,홈플러스,쿠팡"`).
+- `menu_recommendations`: `id`, `household_id`(FK), `requested_by`(FK), `request_context_json`(`Text`), `result_json`(`Text`), `model_name`(`String(64)`), `created_at`(`TIMESTAMPTZ`) 저장.
+
 ---
 
 ## 5. 주요 인덱스 전략
@@ -209,6 +214,7 @@ erDiagram
 | `items` | `(household_id, status, expiry_date)` | 임박/만료 품목 조회 및 WorkManager 동기화 |
 | `items` | `(household_id, location_id, status)` | 특정 보관 장소 내 재고 목록 조회 |
 | `shopping_items` | `(household_id, is_purchased, created_at)` | 장보기 리스트 미구매/구매완료 분리 정렬 조회 |
+| `menu_recommendations` | `(household_id, created_at)` | 가구별 AI 메뉴 추천 히스토리 최신순 조회 |
 | `activity_logs` | `(household_id, created_at)` | 가구별 최신 변경 이력 조회 |
 
 ---
@@ -220,3 +226,4 @@ erDiagram
 | 2026-11-21 | `items` 테이블에 외부 스토리지 연동용 `detail_image_key`, `thumb_image_key` 컬럼 추가 (이미지 바이너리 DB 미저장 및 TTL 정리 정책 반영) | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-25 | `users` 테이블에 가족 전용 자체 인증 컬럼(`username`, `password_hash`, `failed_login_attempts`, `locked_until`) 추가 | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-26 | `shopping_items` 테이블 및 `(household_id, is_purchased, created_at)` 인덱스 추가 (가구 공유 장보기 리스트 및 중복 구매 방지용 구매자·시각 기록) | `docs/02-architecture/03-database-erd.md` |
+| 2026-11-30 | `households` 위치 컬럼(`region_name`, `preferred_marts`) 및 `menu_recommendations` 테이블·인덱스 추가 (Phase 7 AI 오늘의 메뉴 추천) | `docs/02-architecture/03-database-erd.md` |

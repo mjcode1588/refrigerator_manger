@@ -1,7 +1,7 @@
 # 📚 우리집 식재료·보관품 관리 시스템 문서 저장소
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-26  
+> **최종 수정일**: 2026-11-30  
 
 이 디렉토리는 **냉장고, 팬트리 등 가정 내 모든 보관 장소의 식재료 및 완제품을 관리하는 시스템**의 기획·아키텍처·기능 명세·개발 가이드를 통합 관리하는 문서 저장소입니다.
 
@@ -30,6 +30,7 @@
 | [02-storage-and-inventory.md](./03-features/02-storage-and-inventory.md) | 자유 트리 보관 장소 관리 및 식재료·완제품 재고 CRUD 명세 | 초안 |
 | [03-expiry-notification.md](./03-features/03-expiry-notification.md) | 유통기한/소비기한 D-Day 정책 및 Android WorkManager 로컬 알림 명세 | 초안 |
 | [04-shopping-list.md](./03-features/04-shopping-list.md) | 가구 공유 장보기 리스트 및 중복 구매 방지(구매자·구매 시각 표시) 명세 | 확정 |
+| [05-ai-menu-recommendation.md](./03-features/05-ai-menu-recommendation.md) | OpenAI(`gpt-6-luna`) + LangGraph & DeepAgents + `daiso-mcp` 기반 오늘의 메뉴 추천 및 마트·온라인 가격 비교 명세 | 확정 |
 
 ### 04. 개발 및 운영 가이드 (`04-guides/`)
 | 문서 | 설명 | 상태 |

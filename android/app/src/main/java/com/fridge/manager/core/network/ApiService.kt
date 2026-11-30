@@ -35,8 +35,17 @@ interface ApiService {
     @GET("users/me")
     suspend fun getMe(): UserMeDto
 
+    @GET("households")
+    suspend fun getHouseholds(): List<HouseholdDto>
+
     @POST("households")
     suspend fun createHousehold(@Body body: CreateHouseholdRequest): HouseholdDto
+
+    @PATCH("households/{householdId}/location-settings")
+    suspend fun updateHouseholdLocationSettings(
+        @Path("householdId") householdId: Long,
+        @Body body: UpdateHouseholdLocationRequest,
+    ): HouseholdDto
 
     @POST("households/join")
     suspend fun joinHousehold(@Body body: JoinHouseholdRequest): HouseholdDto
@@ -157,4 +166,23 @@ interface ApiService {
     suspend fun clearPurchasedShoppingItems(
         @Path("householdId") householdId: Long,
     ): ClearPurchasedResponseDto
+
+    @POST("households/{householdId}/menu-recommendations")
+    suspend fun createMenuRecommendation(
+        @Path("householdId") householdId: Long,
+        @Body body: MenuRecommendationRequestDto,
+    ): MenuRecommendationDto
+
+    @GET("households/{householdId}/menu-recommendations")
+    suspend fun getMenuRecommendations(
+        @Path("householdId") householdId: Long,
+        @Query("limit") limit: Int = 20,
+    ): List<MenuRecommendationDto>
+
+    @POST("households/{householdId}/menu-recommendations/{recommendationId}/add-to-shopping")
+    suspend fun addMissingToShopping(
+        @Path("householdId") householdId: Long,
+        @Path("recommendationId") recommendationId: Long,
+        @Body body: AddMissingToShoppingRequestDto,
+    ): AddMissingToShoppingResponseDto
 }

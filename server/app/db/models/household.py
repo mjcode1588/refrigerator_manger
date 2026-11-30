@@ -11,6 +11,8 @@ class Household(Base):
 
     id: Mapped[int] = pk_identity_column()
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    region_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    preferred_marts: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_by: Mapped[int] = mapped_column(
         BigIntPK, ForeignKey("users.id"), nullable=False
     )

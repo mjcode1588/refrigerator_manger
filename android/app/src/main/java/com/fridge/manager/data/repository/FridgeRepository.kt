@@ -6,6 +6,7 @@ import com.fridge.manager.core.database.ItemEntity
 import com.fridge.manager.core.database.LocationDao
 import com.fridge.manager.core.database.LocationEntity
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.network.AddMissingToShoppingRequestDto
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.ConsumeItemRequest
@@ -20,20 +21,30 @@ import com.fridge.manager.core.network.ItemDto
 import com.fridge.manager.core.network.JoinHouseholdRequest
 import com.fridge.manager.core.network.LocationNodeDto
 import com.fridge.manager.core.network.LoginRequest
+import com.fridge.manager.core.network.MenuRecommendationDto
+import com.fridge.manager.core.network.MenuRecommendationRequestDto
+import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
 import com.fridge.manager.core.network.PhotoUploadUrlRequest
+import com.fridge.manager.core.network.PriceOptionDto
 import com.fridge.manager.core.network.RegisterRequest
 import com.fridge.manager.core.network.ShoppingItemDto
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 import java.net.URI
+import com.fridge.manager.core.network.UpdateHouseholdLocationRequest
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.core.database.AppDatabase
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.domain.model.ActivityLogItem
+import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdInfo
+import com.fridge.manager.domain.model.MenuRecommendation
+import com.fridge.manager.domain.model.MissingIngredient
+import com.fridge.manager.domain.model.PriceOption
+import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.domain.usecase.BuildLocationTreeUseCase
@@ -450,5 +461,112 @@ class FridgeRepository @Inject constructor(
         createdBy = createdBy,
         createdAt = createdAt,
         updatedAt = updatedAt,
+    )
+
+    suspend fun getFullHouseholds(): List<HouseholdInfo> {
+        return apiService.getHouseholds().map {
+            HouseholdInfo(
+                id = it.id,
+                name = it.name,
+                role = it.role,
+                regionName = it.regionName,
+                preferredMarts = it.preferredMarts,
+            )
+        }
+    }
+
+    suspend fun updateHouseholdLocationSettings(
+        householdId: Long,
+        regionName: String?,
+        preferredMarts: String?,
+    ): HouseholdInfo {
+        val dto = apiService.updateHouseholdLocationSettings(
+            householdId = householdId,
+            body = UpdateHouseholdLocationRequest(
+                regionName = regionName?.trim()?.takeIf { it.isNotEmpty() },
+                preferredMarts = preferredMarts?.trim()?.takeIf { it.isNotEmpty() },
+            ),
+        )
+        return HouseholdInfo(
+            id = dto.id,
+            name = dto.name,
+            role = dto.role,
+            regionName = dto.regionName,
+            preferredMarts = dto.preferredMarts,
+        )
+    }
+
+    suspend fun generateMenuRecommendation(
+        householdId: Long,
+        request: MenuRecommendationRequestDto,
+    ): MenuRecommendation {
+        return apiService.createMenuRecommendation(householdId, request).toDomain()
+    }
+
+    suspend fun getMenuRecommendations(householdId: Long): List<MenuRecommendation> {
+        return apiService.getMenuRecommendations(householdId).map { it.toDomain() }
+    }
+
+    suspend fun addMissingIngredientsToShopping(
+        householdId: Long,
+        recommendationId: Long,
+        items: List<MissingIngredientShoppingEntryDto>,
+    ): Int {
+        return apiService.addMissingToShopping(
+            householdId = householdId,
+            recommendationId = recommendationId,
+            body = AddMissingToShoppingRequestDto(items = items),
+        ).addedCount
+    }
+
+    private fun MenuRecommendationDto.toDomain() = MenuRecommendation(
+        id = id,
+        householdId = householdId,
+        modelName = modelName,
+        resolvedRegion = resolvedRegion,
+        menus = menus.map { menu ->
+            RecommendedMenu(
+                title = menu.title,
+                summary = menu.summary,
+                cookMinutes = menu.cookMinutes,
+                difficulty = menu.difficulty,
+                recipeUrl = menu.recipeUrl,
+                recipeSource = menu.recipeSource,
+                usedExpiringItems = menu.usedExpiringItems,
+                availableIngredients = menu.availableIngredients.map { ing ->
+                    AvailableIngredient(
+                        name = ing.name,
+                        requiredAmount = ing.requiredAmount,
+                        matchedItemId = ing.matchedItemId,
+                        fridgeQuantity = ing.fridgeQuantity,
+                        fridgeUnit = ing.fridgeUnit,
+                        daysUntilExpiry = ing.daysUntilExpiry,
+                    )
+                },
+                missingIngredients = menu.missingIngredients.map { miss ->
+                    MissingIngredient(
+                        name = miss.name,
+                        requiredAmount = miss.requiredAmount,
+                        category = miss.category,
+                        nearbyMartOptions = miss.nearbyMartOptions.map { it.toDomain() },
+                        onlineShoppingOptions = miss.onlineShoppingOptions.map { it.toDomain() },
+                    )
+                },
+                estimatedMissingCostNearbyKrw = menu.estimatedMissingCostNearbyKrw,
+                estimatedMissingCostOnlineKrw = menu.estimatedMissingCostOnlineKrw,
+            )
+        },
+        createdAt = createdAt,
+    )
+
+    private fun PriceOptionDto.toDomain() = PriceOption(
+        channel = channel,
+        storeName = storeName,
+        productName = productName,
+        priceKrw = priceKrw,
+        priceDisplay = priceDisplay,
+        distanceOrDelivery = distanceOrDelivery,
+        url = url,
+        note = note,
     )
 }

@@ -12,6 +12,8 @@ data class HouseholdInfo(
     val id: Long,
     val name: String,
     val role: String,
+    val regionName: String? = null,
+    val preferredMarts: String? = null,
 )
 
 data class StorageLocationNode(
@@ -71,4 +73,55 @@ data class ShoppingItem(
     val createdBy: Long,
     val createdAt: String,
     val updatedAt: String,
+)
+
+data class PriceOption(
+    val channel: String,
+    val storeName: String,
+    val productName: String,
+    val priceKrw: Int?,
+    val priceDisplay: String,
+    val distanceOrDelivery: String?,
+    val url: String?,
+    val note: String?,
+)
+
+data class AvailableIngredient(
+    val name: String,
+    val requiredAmount: String,
+    val matchedItemId: Long?,
+    val fridgeQuantity: Double?,
+    val fridgeUnit: String?,
+    val daysUntilExpiry: Int?,
+)
+
+data class MissingIngredient(
+    val name: String,
+    val requiredAmount: String,
+    val category: String,
+    val nearbyMartOptions: List<PriceOption>,
+    val onlineShoppingOptions: List<PriceOption>,
+)
+
+data class RecommendedMenu(
+    val title: String,
+    val summary: String,
+    val cookMinutes: Int?,
+    val difficulty: String,
+    val recipeUrl: String?,
+    val recipeSource: String,
+    val usedExpiringItems: List<String>,
+    val availableIngredients: List<AvailableIngredient>,
+    val missingIngredients: List<MissingIngredient>,
+    val estimatedMissingCostNearbyKrw: Int?,
+    val estimatedMissingCostOnlineKrw: Int?,
+)
+
+data class MenuRecommendation(
+    val id: Long,
+    val householdId: Long,
+    val modelName: String,
+    val resolvedRegion: String,
+    val menus: List<RecommendedMenu>,
+    val createdAt: String,
 )
