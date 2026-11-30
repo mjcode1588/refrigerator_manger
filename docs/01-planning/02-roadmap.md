@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-26  
+> **최종 수정일**: 2026-11-30  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -122,6 +122,17 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
 - [x] **FastAPI 백엔드(`server/`) 구현**: `Household` 위치 컬럼 및 `MenuRecommendation` 모델·Alembic 마이그레이션(`0006`), `daiso_mcp_client`(5초 타임아웃·자동 폴백), `LangGraph + DeepAgents` 지연 임포트 에이전트(`gpt-6-luna`, `StateBackend`), `/menu-recommendations` 생성·조회·장보기 일괄 추가 API 및 `pytest`·`ruff` 검증
 - [x] **Android(`android/`) 구현**: `ACCESS_COARSE_LOCATION` 권한 및 `OkHttpClient` 90초 `readTimeout`, 하단 4번째 탭 `오늘의 메뉴` (`TodayMenuScreen`), 가구 동네·선호 마트 설정, 참고 레시피 링크·보유/부족 재료·주변 마트/편의점/온라인 가격 비교 카드 및 장보기 리스트 원클릭 추가 연동 *(CI/로컬 환경에서 Gradle 빌드 최종 검증 필요)*
 
+### Phase 7.1: AI 파이프라인(`LangGraph` + `DeepAgents`) 다계층 테스트 구조 구축
+기존 `stub` 모드 중심의 테스트 공백을 해소하고, 실제 `LangGraph` 상태 그래프 및 `DeepAgents` 조립·서브에이전트·툴 호출·응답 파싱·Live 스모크까지 4계층으로 검증하는 테스트 구조를 구축합니다. ([테스팅 전략 가이드](../04-guides/03-testing-strategy.md))
+- [x] **설계 문서 업데이트**: `docs/04-guides/03-testing-strategy.md`(4계층 AI 테스트 구조·DI 경계·실행 규칙), `docs/03-features/05-ai-menu-recommendation.md`, `docs/01-planning/02-roadmap.md`, `docs/README.md` 갱신
+- [x] **DI 리팩터링 (`server/app/services/menu_agent.py`)**: `build_daiso_tools`, `build_menu_supervisor`, `parse_supervisor_result`, `build_menu_graph` 팩토리 분리로 테스트 시 `FakeChatModel`/`StubSupervisor` 주입 가능하도록 구조화 (외부 인터페이스 및 지연 임포트 유지)
+- [x] **Tier 1~3 자동화 테스트 구현 (`server/tests/ai/`)**:
+  - [x] `conftest.py` 및 `pyproject.toml`: `--run-live-ai` 옵션·`live_ai` pytest 마커 등록 및 `FakeToolCallingChatModel`·`FakeDaisoMcpClient`·샘플 픽스처 구축
+  - [x] `test_menu_agent_unit.py` (Tier 1): 재고 임박순 정렬, 지역 해석 우선순위, URL 정제, DB 재매칭, `DaisoMcpClient` JSON/SSE 파싱 및 폴백
+  - [x] `test_langgraph_pipeline.py` & `test_deepagents_assembly.py` (Tier 2): 실제 `StateGraph` 컴파일·노드 전이, `create_deep_agent` + `StateBackend()` 시그니처·격리 검증, `structured_response` 4분기 파싱 및 `503`/`502` 장애 처리
+  - [x] `test_deepagents_replay.py` (Tier 3): 결정론적 `FakeToolCallingChatModel` 기반 ReAct 툴 호출 루프, `daiso-mcp` 실패 폴백 지속성 및 `ai_menu_recursion_limit` 초과 제어 검증
+- [x] **Tier 4 Live AI 스모크·품질 평가 테스트 구현 (`server/tests/ai/test_live_ai_smoke.py`)**: `@pytest.mark.live_ai`로 격리된 실제 `gpt-6-luna` + `web_search` + `daiso-mcp` 호출 및 구조·임박 재료 매칭·URL·가격 비교·한국어 출력 단언 검증 + `ruff`·`pytest`(48 passed, 1 skipped) 전체 통과 확인
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -151,3 +162,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-11-25**: **Phase 5.3 Android UI 현대화 및 디자인 시스템 정합성 개선 계획 등록** — `ui-skills`(`create-design-md`, `improve-ui`, `baseline-ui`) 기반으로 `android/DESIGN.md` 작성·검증(`@google/design.md lint/export` 0 errors, 0 warnings) 및 `design-plans/01~04`(타이포/토큰, 빈 상태/확인 다이얼로그, 상단/카드 밀도, 화면 전환/모션) 실행 계획서 작성.
 - **2026-11-26**: **Phase 6 가구 공유 장보기 리스트 구현 완료** — `docs/03-features/04-shopping-list.md`·ERD·API 스펙·로드맵 반영 후 `server/`(`ShoppingItem`, Alembic `0005_add_shopping_items`, `/households/{id}/shopping-items` CRUD·구매 토글·완료 비우기, `pytest` 21건·`ruff` 통과) 및 `android/`(`ShoppingListScreen`, 하단 `장보기` 탭, 취소선·구매자 닉네임·구매 시각 배지) 구현 완료.
 - **2026-11-30**: **Phase 7 AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교 구현 완료** — `docs/03-features/05-ai-menu-recommendation.md`·ERD·API 스펙·로드맵 반영 후 `server/`(`Household` 위치 컬럼, `MenuRecommendation`, Alembic `0006`, `daiso_mcp_client` 5초 타임아웃·자동 폴백, `LangGraph`+`DeepAgents` 지연 임포트 파이프라인 `gpt-6-luna`, `/menu-recommendations` 및 `/add-to-shopping`, `ruff`·`pytest` 25건 통과) 및 `android/`(`TodayMenuScreen`, 하단 `오늘의 메뉴` 탭, GPS/동네 설정, 90초 `readTimeout`, 장보기 리스트 원클릭 추가) 구현 완료.
+- **2026-11-30**: **Phase 7.1 AI 파이프라인(`LangGraph` + `DeepAgents`) 다계층 테스트 구조 구축 완료** — `menu_agent.py` DI 팩토리 분리(`build_daiso_tools`, `build_menu_supervisor`, `parse_supervisor_result`, `build_menu_graph`), `pyproject.toml`/`tests/conftest.py`(`--run-live-ai`, `live_ai` 마커) 및 `server/tests/ai/` 4계층 테스트(Tier 1 단위 · Tier 2 LangGraph/DeepAgents 조립·격리 · Tier 3 Tool-Calling 리플레이 · Tier 4 Live AI 스모크/Eval) 구현 완료. `ruff check .` (`All checks passed!`) 및 `pytest` (`48 passed, 1 skipped`) 통과 확인.

@@ -23,6 +23,27 @@ from app.db.session import get_db
 from app.main import create_app
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--run-live-ai",
+        action="store_true",
+        default=False,
+        help="Run Tier 4 live_ai smoke tests against real OpenAI API and daiso-mcp.",
+    )
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config,
+    items: list[pytest.Item],
+) -> None:
+    if config.getoption("--run-live-ai"):
+        return
+    skip_live = pytest.mark.skip(reason="Pass --run-live-ai to run live_ai smoke tests.")
+    for item in items:
+        if "live_ai" in item.keywords:
+            item.add_marker(skip_live)
+
+
 @pytest.fixture()
 def sqlite_engine() -> Generator[Engine, None, None]:
     cfg = Settings(

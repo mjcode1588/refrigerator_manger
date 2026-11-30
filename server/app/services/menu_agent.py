@@ -334,28 +334,9 @@ class _MenuGraphState(TypedDict):
     agent_output: MenuRecommendationAgentOutput | None
 
 
-def _run_live_langgraph_deepagent(
-    inventory: list[dict[str, Any]],
-    request: MenuRecommendationRequest,
-    resolved_region: str,
-    preferred_marts: str | None,
-) -> MenuRecommendationAgentOutput:
-    """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports."""
-    if not settings.openai_api_key.strip():
-        raise AppError(
-            "AI_NOT_CONFIGURED",
-            "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
-            503,
-        )
-
-    # Lazy imports to keep OCI 1GB RAM idle footprint minimal
-    from deepagents import create_deep_agent
-    from deepagents.backends import StateBackend
+def build_daiso_tools(daiso_client: DaisoMcpClient) -> list[Any]:
+    """Create LangChain tools backed by DaisoMcpClient (lazily imports langchain_core)."""
     from langchain_core.tools import tool
-    from langchain_openai import ChatOpenAI
-    from langgraph.graph import END, START, StateGraph
-
-    daiso_client = DaisoMcpClient()
 
     @tool
     def lookup_nearby_marts(region: str) -> str:
@@ -372,14 +353,24 @@ def _run_live_langgraph_deepagent(
         result = daiso_client.search_convenience_store_products(ingredient, service=brand)
         return json.dumps(result, ensure_ascii=False)[:2500]
 
-    llm = ChatOpenAI(
-        model=settings.openai_model,
-        api_key=settings.openai_api_key,
-        use_responses_api=True,
-        timeout=settings.ai_menu_timeout_seconds,
-    )
+    return [lookup_nearby_marts, lookup_convenience_store_prices]
 
-    recipe_subagent = {
+
+def build_menu_supervisor(
+    *,
+    llm: Any,
+    daiso_client: DaisoMcpClient | None = None,
+    include_web_search: bool = True,
+) -> Any:
+    """Assemble the DeepAgents Supervisor + subagents graph with StateBackend isolation."""
+    from deepagents import create_deep_agent
+    from deepagents.backends import StateBackend
+
+    client = daiso_client or DaisoMcpClient()
+    daiso_tools = build_daiso_tools(client)
+    web_search_tools: list[Any] = [{"type": "web_search"}] if include_web_search else []
+
+    recipe_subagent: dict[str, Any] = {
         "name": "recipe_researcher",
         "description": (
             "냉장고 보유 식재료(유통기한 임박 우선)와 사용자 조건에 맞는 한국어 오늘의 메뉴 "
@@ -391,10 +382,10 @@ def _run_live_langgraph_deepagent(
             "반드시 web_search를 사용해 실제 존재하는 만개의레시피, 유튜브, 블로그 등의 "
             "한국어 레시피 URL을 찾아 포함하세요. 추측성 URL을 만들지 마세요."
         ),
-        "tools": [{"type": "web_search"}],
+        "tools": list(web_search_tools),
     }
 
-    price_subagent = {
+    price_subagent: dict[str, Any] = {
         "name": "price_researcher",
         "description": (
             "냉장고에 없는 부족한 식재료에 대해 (1) 주변 오프라인 마트 및 편의점 가격, "
@@ -410,21 +401,13 @@ def _run_live_langgraph_deepagent(
             "2) 인터넷 쇼핑: web_search로 쿠팡, 네이버쇼핑, 컬리, 이마트몰 등의 "
             "현재 가격, 배송 정보, 실제 상품/검색 링크를 찾으세요."
         ),
-        "tools": [
-            lookup_nearby_marts,
-            lookup_convenience_store_prices,
-            {"type": "web_search"},
-        ],
+        "tools": [*daiso_tools, *web_search_tools],
     }
 
-    supervisor = create_deep_agent(
+    return create_deep_agent(
         model=llm,
         backend=StateBackend(),
-        tools=[
-            lookup_nearby_marts,
-            lookup_convenience_store_prices,
-            {"type": "web_search"},
-        ],
+        tools=[*daiso_tools, *web_search_tools],
         subagents=[recipe_subagent, price_subagent],
         response_format=MenuRecommendationAgentOutput,
         system_prompt=(
@@ -443,6 +426,44 @@ def _run_live_langgraph_deepagent(
         ),
     )
 
+
+def parse_supervisor_result(result: dict[str, Any]) -> MenuRecommendationAgentOutput:
+    """Parse structured_response or fallback JSON from final supervisor message."""
+    structured = result.get("structured_response")
+    if isinstance(structured, MenuRecommendationAgentOutput):
+        return structured
+    if isinstance(structured, dict):
+        return MenuRecommendationAgentOutput.model_validate(structured)
+
+    messages = result.get("messages") or []
+    if not messages:
+        raise ValueError("Supervisor returned neither structured_response nor messages.")
+    last_msg = messages[-1]
+    last_content = (
+        last_msg.get("content") if isinstance(last_msg, dict) else getattr(last_msg, "content", "")
+    )
+    if isinstance(last_content, list):
+        text_parts = [
+            part.get("text", "") for part in last_content if isinstance(part, dict)
+        ]
+        raw_text = "\n".join(text_parts)
+    else:
+        raw_text = str(last_content)
+    return MenuRecommendationAgentOutput.model_validate_json(raw_text)
+
+
+def build_menu_graph(
+    supervisor: Any,
+    *,
+    recursion_limit: int | None = None,
+) -> Any:
+    """Compile the outer deterministic LangGraph StateGraph around a supervisor runnable."""
+    from langgraph.graph import END, START, StateGraph
+
+    effective_recursion_limit = (
+        recursion_limit if recursion_limit is not None else settings.ai_menu_recursion_limit
+    )
+
     def node_load_inventory(state: _MenuGraphState) -> dict[str, Any]:
         return {"inventory": state["inventory"]}
 
@@ -459,24 +480,9 @@ def _run_live_langgraph_deepagent(
         )
         result = supervisor.invoke(
             {"messages": [{"role": "user", "content": user_prompt}]},
-            config={"recursion_limit": settings.ai_menu_recursion_limit},
+            config={"recursion_limit": effective_recursion_limit},
         )
-        structured = result.get("structured_response")
-        if isinstance(structured, MenuRecommendationAgentOutput):
-            parsed = structured
-        elif isinstance(structured, dict):
-            parsed = MenuRecommendationAgentOutput.model_validate(structured)
-        else:
-            # Fallback: parse final AI message JSON if structured_response is absent
-            last_content = result["messages"][-1].content
-            if isinstance(last_content, list):
-                text_parts = [
-                    part.get("text", "") for part in last_content if isinstance(part, dict)
-                ]
-                raw_text = "\n".join(text_parts)
-            else:
-                raw_text = str(last_content)
-            parsed = MenuRecommendationAgentOutput.model_validate_json(raw_text)
+        parsed = parse_supervisor_result(result)
         return {"agent_output": parsed}
 
     def node_verify_and_match(state: _MenuGraphState) -> dict[str, Any]:
@@ -498,7 +504,41 @@ def _run_live_langgraph_deepagent(
     graph_builder.add_edge("load_inventory", "deep_research")
     graph_builder.add_edge("deep_research", "verify_and_match")
     graph_builder.add_edge("verify_and_match", END)
-    compiled = graph_builder.compile()
+    return graph_builder.compile()
+
+
+def _run_live_langgraph_deepagent(
+    inventory: list[dict[str, Any]],
+    request: MenuRecommendationRequest,
+    resolved_region: str,
+    preferred_marts: str | None,
+) -> MenuRecommendationAgentOutput:
+    """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports."""
+    if not settings.openai_api_key.strip():
+        raise AppError(
+            "AI_NOT_CONFIGURED",
+            "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
+            503,
+        )
+
+    # Lazy imports to keep OCI 1GB RAM idle footprint minimal
+    from langchain_openai import ChatOpenAI
+
+    llm = ChatOpenAI(
+        model=settings.openai_model,
+        api_key=settings.openai_api_key,
+        use_responses_api=True,
+        timeout=settings.ai_menu_timeout_seconds,
+    )
+    supervisor = build_menu_supervisor(
+        llm=llm,
+        daiso_client=DaisoMcpClient(),
+        include_web_search=True,
+    )
+    compiled = build_menu_graph(
+        supervisor,
+        recursion_limit=settings.ai_menu_recursion_limit,
+    )
 
     final_state = compiled.invoke(
         {

@@ -35,6 +35,9 @@ include = ["app*"]
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+markers = [
+    "live_ai: Live OpenAI + LangGraph + DeepAgents + daiso-mcp smoke tests (requires --run-live-ai and OPENAI_API_KEY)",
+]
 
 [tool.ruff]
 line-length = 100

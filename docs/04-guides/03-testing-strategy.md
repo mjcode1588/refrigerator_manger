@@ -1,8 +1,8 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
-> **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-20  
-> **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md)
+> **상태**: 확정 (Final)  
+> **최종 수정일**: 2026-11-30  
+> **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
 
@@ -49,18 +49,64 @@ flowchart TB
    - 등록·수량 수정·부분 소비·전량 소비(`CONSUMED`)·폐기(`DISCARDED`) 시 `activity_logs`가 **동일 트랜잭션 내**에 함께 기록되는지 검증
    - Oracle 빈 문자열(`""`) ↔ PostgreSQL 호환을 위한 공백 필드 `NULL` 정규화 검증
 
-### 2.3 권장 디렉토리 구조
+### 2.3 권장 디렉토리 구조 (`server/tests/`)
 ```text
-backend/tests/
-├── conftest.py                 # 테스트 DB 세션(롤백 픽스처), Fake OAuth, 인증 헤더 헬퍼
-├── unit/
-│   ├── test_location_tree.py   # 순환 참조 방지, 경로 조립 로직
-│   └── test_invite_policy.py   # 초대 코드 생성/만료 검증
-└── integration/
-    ├── test_auth_api.py        # 소셜 로그인 모킹, JWT 발급/갱신
-    ├── test_households_api.py  # 가구 생성, 초대 참여, 권한 격리
-    ├── test_locations_api.py   # 트리 CRUD, 이동, 삭제 전략
-    └── test_items_api.py       # 재고 CRUD, 소비/폐기, activity_logs 원자성
+server/tests/
+├── conftest.py                     # 테스트 DB 세션, TestClient, --run-live-ai 옵션/마커 설정
+├── test_db_and_health.py           # DB 연결, 헬스체크, 다중 DB 방언 호환성
+├── test_auth_and_households.py     # 가족 자체 인증, JWT 발급/갱신, 가구 생성·초대·권한 격리
+├── test_locations_and_items.py     # 자유 트리 CRUD, 순환 참조 방지, 품목·사진·변경 이력
+├── test_security_hardening.py      # Fail-Fast 검증, 토큰 재사용 감지, Rate Limiting
+├── test_shopping_items.py          # 가구 공유 장보기 리스트 CRUD·구매 토글·중복 방지
+├── test_menu_recommendations.py    # 메뉴 추천 API(stub 모드) 및 장보기 리스트 연동 E2E
+└── ai/                             # LangGraph + DeepAgents AI 파이프라인 전용 다계층 테스트
+    ├── conftest.py                 # Fake LLM, Stub Supervisor, 샘플 재고·응답 픽스처
+    ├── test_menu_agent_unit.py     # Tier 1: 재고 스냅샷, 지역 해석, URL 정제, 재매칭, daiso-mcp 파싱
+    ├── test_langgraph_pipeline.py  # Tier 2: StateGraph 컴파일·노드 전이·structured_response 파싱 분기·예외 처리
+    ├── test_deepagents_assembly.py # Tier 2: create_deep_agent 시그니처·StateBackend 격리·서브에이전트/툴 바인딩
+    ├── test_deepagents_replay.py   # Tier 3: Fake Tool-Calling LLM 기반 ReAct 루프·툴 폴백·recursion_limit 제어
+    └── test_live_ai_smoke.py       # Tier 4 (@pytest.mark.live_ai): 실제 gpt-6-luna + web_search + daiso-mcp 스모크/품질 검증
+```
+
+---
+
+### 2.4 AI 파이프라인 (`LangGraph` + `DeepAgents`) 다계층 테스트 구조
+
+기존 `AI_MENU_MODE=stub` 기반 API 테스트만으로는 실제 `_run_live_langgraph_deepagent()` 내부의 `LangGraph` 상태 전이, `DeepAgents` 조립·서브에이전트 위임, 툴 호출, 구조화 출력 파싱이 검증되지 않습니다. 외부 LLM API 비용과 비결정성을 격리하면서도 실동작을 빈틈없이 보장하기 위해 **4계층(Tier 1 ~ Tier 4) 테스트 구조**를 적용합니다.
+
+```mermaid
+flowchart TB
+    T4["Tier 4: Live AI 스모크 & 품질 평가 (@pytest.mark.live_ai)\n실제 gpt-6-luna + Responses API web_search + daiso-mcp (수동/야간)"]
+    T3["Tier 3: 결정론적 Tool-Calling 리플레이 (CI 필수, 무료)\nFake Tool-Calling LLM으로 DeepAgents ReAct 루프·툴 폴백·recursion_limit 검증"]
+    T2["Tier 2: LangGraph & DeepAgents 조립·계약 테스트 (CI 필수, 무료)\n실제 StateGraph 컴파일·노드 전이 + create_deep_agent 시그니처·StateBackend 격리·파싱 분기"]
+    T1["Tier 1: 순수 단위 테스트 (CI 필수, 무료/ms)\n재고 임박순 정렬·지역 해석·URL 정제·DB 재매칭·daiso-mcp SSE/JSON/타임아웃 폴백"]
+    T4 --- T3 --- T2 --- T1
+```
+
+#### 테스트 용이성(Testability)을 위한 의존성 주입(DI) 경계
+`server/app/services/menu_agent.py`의 `_run_live_langgraph_deepagent()`를 테스트 가능한 조립 단위로 분리합니다(기존 외부 공개 인터페이스 `generate_menu_recommendation`은 유지):
+- `build_daiso_tools(daiso_client)` → `lookup_nearby_marts`, `lookup_convenience_store_prices` 툴 생성 및 단위 검증 가능
+- `build_menu_supervisor(llm, daiso_client, include_web_search=True)` → `create_deep_agent(...)` 조립 검증 및 `FakeChatModel` 주입 가능
+- `build_menu_graph(supervisor)` → `StateGraph(_MenuGraphState)` 컴파일 및 `StubSupervisor` 주입 가능
+
+#### 계층별 검증 매트릭스
+| 계층 | 실행 시점 | 외부 호출 | 핵심 검증 항목 |
+|---|---|---|---|
+| **Tier 1 (단위)** | 매 커밋 / CI | 없음 | `build_inventory_snapshot` 임박순·`None` 후순위 정렬, `resolve_region_label` 우선순위, `sanitize_url` XSS/스킴 차단, `verify_and_match_output` ID·정규화·부분 일치 매칭 및 최저가 합산, `DaisoMcpClient` JSON/SSE 파싱 및 타임아웃·HTTP 오류 폴백 |
+| **Tier 2 (그래프·조립)** | 매 커밋 / CI | 없음 | ① 실제 `StateGraph` 컴파일 및 `START → load_inventory → deep_research → verify_and_match → END` 전이 검증<br>② 실제 `create_deep_agent(..., backend=StateBackend(), subagents=[recipe_researcher, price_researcher], response_format=MenuRecommendationAgentOutput)` 호출 시 패키지 버전·시그니처 호환성 및 호스트 파일/셸 도구 미노출 검증<br>③ `supervisor.invoke()` 출력 파싱 4분기(`MenuRecommendationAgentOutput` 인스턴스 / `dict` / `messages[-1].content` JSON 문자열 / Responses API `list[dict]` 멀티파트) 검증<br>④ 경계·장애 처리: `OPENAI_API_KEY` 누락(`503 AI_NOT_CONFIGURED`), `agent_output is None`(`502 AI_EMPTY_RESULT`), 런타임 예외(`502 AI_RECOMMENDATION_FAILED`) |
+| **Tier 3 (리플레이)** | 매 커밋 / CI | 없음 | 결정론적 `FakeToolCallingChatModel`을 주입해 DeepAgents 내부에서 `lookup_nearby_marts`·`lookup_convenience_store_prices` 툴 호출 → 결과 수신 → 최종 구조화 응답 반환까지의 전체 루프 검증; `daiso-mcp` 장애(`fallback=True`) 시 루프 지속성 및 `ai_menu_recursion_limit` 초과 시 무한 루프 차단 검증 |
+| **Tier 4 (Live 스모크·Eval)** | 수동 / 릴리스 전 / 주간 스케줄 | OpenAI (`gpt-6-luna`) + `daiso-mcp` | `@pytest.mark.live_ai` + `--run-live-ai` 플래그 & `OPENAI_API_KEY` 설정 시에만 실행(기본 `pytest`에서는 자동 skip). 소형 샘플 재고로 1회 실제 호출 후: ① `MenuRecommendationAgentOutput` 스키마 통과 ② 제한 시간(`ai_menu_timeout_seconds`) 내 응답 ③ 임박 재료 `matched_item_id` 1건 이상 매칭 ④ `recipe_url` 유효 `http(s)` URL ⑤ 부족 재료의 `nearby_mart_options` + `online_shopping_options` 동시 채움 ⑥ 한국어 출력 여부 단언 |
+
+#### 실행 명령 규칙
+```bash
+# 기본 CI / 로컬 실행 (Tier 1 ~ Tier 3 전체 실행, Tier 4 자동 Skip — 비용 0원)
+cd server && uv run --extra dev pytest
+
+# AI 파이프라인 계층(Tier 1 ~ Tier 3)만 빠르게 검증
+cd server && uv run --extra dev pytest tests/ai
+
+# Tier 4 Live AI 스모크·품질 평가 실행 (실제 OPENAI_API_KEY 필요)
+cd server && uv run --extra dev pytest tests/ai/test_live_ai_smoke.py --run-live-ai -v -s
 ```
 
 ---
@@ -124,3 +170,8 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 3. **가족 공동 관리 E2E (ARTEMIS 시나리오)**: 2대 이상의 실기기(가족 계정 A·B)에서 초대 코드 참여 후, 기기 A에서 품목 등록/소비 시 기기 B 새로고침 및 변경 이력에 즉시 반영되는지 확인
 4. **WorkManager 로컬 알림 실기기 검증**: 실기기 배터리 최적화/알림 권한(`POST_NOTIFICATIONS`) 허용 상태에서 임박 품목 알림 수신 및 알림 탭 시 딥링크 이동 확인
 5. **무료 티어 안전 점검**: OCI Budget Alert 정상 설정 여부 및 DB 자동 중지 방지 `cron` 동작 확인
+
+---
+
+## 변경 이력
+- **2026-11-30**: 백엔드 테스트 디렉토리 구조를 실제 `server/tests/`에 맞춰 현행화하고, **섹션 2.4 AI 파이프라인(`LangGraph` + `DeepAgents`) 4계층 테스트 구조(Tier 1 단위 · Tier 2 그래프/조립 · Tier 3 Tool-Calling 리플레이 · Tier 4 Live AI 스모크/Eval)** 및 DI 경계·실행 명령 규칙 신설. (`docs/04-guides/03-testing-strategy.md`)

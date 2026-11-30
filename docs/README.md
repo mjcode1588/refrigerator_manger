@@ -37,7 +37,7 @@
 |---|---|---|
 | [01-backend-setup.md](./04-guides/01-backend-setup.md) | FastAPI 다중 DB(Oracle ADB / Supabase PostgreSQL) 연결 설정 및 OCI 배포 가이드 | 초안 |
 | [02-android-setup.md](./04-guides/02-android-setup.md) | Kotlin + Jetpack Compose + Room + WorkManager 앱 구조 및 빌드 가이드 | 초안 |
-| [03-testing-strategy.md](./04-guides/03-testing-strategy.md) | 백엔드(pytest·다중 DB) 및 Android(JVM·Room·WorkManager·Compose) 테스팅 전략 | 초안 |
+| [03-testing-strategy.md](./04-guides/03-testing-strategy.md) | 백엔드(pytest·다중 DB·LangGraph/DeepAgents 4계층 AI 테스트) 및 Android(JVM·Room·WorkManager·Compose) 테스팅 전략 | 확정 |
 | [04-artemis-wireless-testing.md](./04-guides/04-artemis-wireless-testing.md) | Google ARTEMIS + 무선 디버깅 기반 Android 실기기 자동화 테스트 가이드 | 초안 |
 | [05-ui-design-guidelines.md](./04-guides/05-ui-design-guidelines.md) | UI/UX 디자인 지침(Fresh Kitchen Material) 및 Stitch MCP 선 디자인 → 후 구현 워크플로우 | 초안 |
 

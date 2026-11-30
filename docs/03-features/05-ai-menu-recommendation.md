@@ -35,7 +35,7 @@
 - **지연 임포트(Lazy Import)**: `langgraph`/`deepagents`/`langchain-openai`는 첫 추천 요청 시점에 로드.
 - **가상 파일시스템 격리**: `deepagents`는 인메모리 `StateBackend`만 사용하며 호스트 디스크/셸 실행(`execute`)을 차단.
 - **비용·루프 제어**: `ai_menu_recursion_limit=15`, `ai_menu_timeout_seconds=75`, `POST /menu-recommendations` 분당 5회 Rate Limit 적용.
-- **테스트 모드**: `AI_MENU_MODE=stub` 설정 시 외부 OpenAI 호출 없이 결정론적 샘플 결과를 반환해 CI/`pytest` 및 로컬 키 미설정 개발을 지원.
+- **테스트 모드 & 다계층 검증**: `AI_MENU_MODE=stub`은 API 통합 테스트와 키 미설정 로컬 개발용으로 유지하며, 실제 `LangGraph` + `DeepAgents` 파이프라인의 동작·조립·툴 호출·Live 스모크 검증은 [테스팅 전략 가이드(섹션 2.4)](../04-guides/03-testing-strategy.md#24-ai-파이프라인-langgraph--deepagents-다계층-테스트-구조)의 4계층(Tier 1 ~ Tier 4) 구조를 따릅니다.
 
 ---
 
@@ -60,3 +60,4 @@
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
 | 2026-11-30 | AI 오늘의 메뉴 추천(`LangGraph` + `DeepAgents` 하이브리드, `gpt-6-luna`, `daiso-mcp` 경량 보조 툴, 주변 마트·편의점·인터넷 쇼핑 가격 비교 및 장보기 연동) 기능 명세 최초 작성 | `docs/03-features/05-ai-menu-recommendation.md` |
+| 2026-11-30 | `LangGraph` + `DeepAgents` 4계층 테스트 전략 링크 반영 (`Phase 7.1`) | `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
