@@ -1,6 +1,6 @@
 """Add household location settings and menu_recommendations table
 
-Revision ID: 0006_add_menu_recommendations_and_location
+Revision ID: 0006_add_menu_recommendations
 Revises: 0005_add_shopping_items
 Create Date: 2026-11-30 06:00:00
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0006_add_menu_recommendations_and_location"
+revision: str = "0006_add_menu_recommendations"
 down_revision: str | Sequence[str] | None = "0005_add_shopping_items"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

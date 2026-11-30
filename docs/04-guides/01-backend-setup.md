@@ -1,7 +1,7 @@
 # 01. 백엔드 개발 및 다중 DB 배포 가이드 (FastAPI + Oracle ADB / Supabase)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-25  
+> **최종 수정일**: 2026-11-30  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md)
 
 ---
@@ -73,6 +73,7 @@ KAKAO_REST_API_KEY=<kakao-app-key>
 ## 4. Alembic 마이그레이션 다중 DB 호환 체크리스트
 
 - 마이그레이션 스크립트에 특정 DB 전용 Raw SQL(`SERIAL`, `VARCHAR2`, `JSONB` 등)을 직접 작성하지 않고 SQLAlchemy 타입(`sa.BigInteger`, `sa.Identity()`, `sa.String`, `sa.Numeric`, `sa.DateTime(timezone=True)`)만 사용합니다.
+- **리비전 ID 길이 제한 (32자 이하)**: Alembic의 기본 `alembic_version.version_num` 컬럼은 `VARCHAR(32)`로 생성되므로, PostgreSQL/Oracle에서 `StringDataRightTruncation` 오류가 발생하지 않도록 모든 마이그레이션 `revision` ID는 반드시 **32자 이하**로 작성합니다(`pytest`에서 자동 검증).
 - DB 전환 시 새 DB에 `alembic upgrade head`를 실행하면 동일한 스키마가 즉시 생성됩니다.
 
 ---
@@ -176,3 +177,4 @@ KAKAO_REST_API_KEY=<kakao-app-key>
 | 2026-11-22 | 신규 환경변수 RATE_LIMIT_ENABLED, RATE_LIMIT_AUTH_PER_MINUTE, RATE_LIMIT_JOIN_PER_MINUTE, FORWARDED_ALLOW_IPS(기본 172.16.0.0/12) 추가, Caddy 보안 헤더·1MB 요청 상한 적용. 운영 배포 시 ALLOW_DEV_LOGIN=false + 32자 이상 JWT_SECRET_KEY 미설정이면 기동 차단 | server/app/core/config.py, server/app/core/rate_limit.py, server/app/main.py, server/app/api/routers/auth.py, server/app/api/routers/households.py, server/Caddyfile, server/entrypoint.sh, server/tests/test_security_hardening.py |
 | 2026-11-22 | 운영 도메인 `myfridges.duckdns.org` 확정 — `SITE_ADDRESS` 예시 반영 | `server/.env.example`, `docs/04-guides/01-backend-setup.md` |
 | 2026-11-25 | Caddy 정적 APK 호스팅(`/releases/{$APK_DOWNLOAD_PATH:apk}/*`, `./releases:/srv/releases:ro`) 및 `APK_DOWNLOAD_PATH` 환경변수 설정 반영 | `server/compose.prod.yml`, `server/Caddyfile`, `server/.env.example`, `.gitignore`, `docs/04-guides/01-backend-setup.md` |
+| 2026-11-30 | Alembic 리비전 ID 32자 제한(`alembic_version.version_num` `VARCHAR(32)`) 규칙 명시 및 `0006` 리비전 ID 단축(`0006_add_menu_recommendations`)·길이 회귀 테스트 추가 | `server/alembic/versions/0006_add_menu_recommendations.py`, `server/tests/test_db_and_health.py`, `docs/04-guides/01-backend-setup.md` |

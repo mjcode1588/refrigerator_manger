@@ -1,6 +1,9 @@
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
@@ -136,3 +139,18 @@ def test_web_prototype_served(client: TestClient) -> None:
     response = client.get("/web/")
     assert response.status_code == 200
     assert "우리집 식재료 관리" in response.text
+
+
+def test_alembic_revision_ids_fit_default_varchar_32() -> None:
+    server_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(server_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(server_dir / "alembic"))
+    script_dir = ScriptDirectory.from_config(alembic_cfg)
+
+    revisions = list(script_dir.walk_revisions())
+    assert revisions, "Expected at least one Alembic revision"
+    for rev in revisions:
+        assert len(rev.revision) <= 32, (
+            f"Alembic revision '{rev.revision}' exceeds 32 chars "
+            f"(len={len(rev.revision)}); alembic_version.version_num is VARCHAR(32)."
+        )
