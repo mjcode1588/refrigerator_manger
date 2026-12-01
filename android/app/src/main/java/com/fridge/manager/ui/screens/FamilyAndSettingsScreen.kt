@@ -171,14 +171,22 @@ fun FamilyAndSettingsScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Kitchen,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        Surface(
+                            modifier = Modifier.size(34.dp),
+                            shape = FreshKitchenShapes.Control,
+                            color = FreshKitchenColors.PrimarySoft,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Group,
+                                    contentDescription = null,
+                                    tint = FreshKitchenColors.PrimaryTealDeep,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         Text(
                             text = "가족·알림 설정",
                             style = MaterialTheme.typography.titleLarge,
@@ -1265,14 +1273,13 @@ private fun MemberAvatarTile(
             }
             if (isOwner) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = FreshKitchenShapes.Pill,
                     color = FreshKitchenColors.PrimaryTealDeep,
                     border = BorderStroke(1.5.dp, Color.White),
                 ) {
                     Text(
                         text = "방장",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                     )
@@ -1303,9 +1310,14 @@ private fun ActivityTimelineRow(
 ) {
     val (badgeLabel, badgeBg, badgeText) = when (log.actionType.uppercase()) {
         "CREATED" -> Triple("등록", FreshKitchenColors.PrimarySoft, FreshKitchenColors.PrimaryDark)
+        "UPDATED" -> Triple("수정", FreshKitchenColors.PrimarySoft, FreshKitchenColors.PrimaryDark)
         "CONSUMED" -> Triple("소비", FreshKitchenColors.SafeBg, FreshKitchenColors.SafeText)
-        "DISCARDED", "DELETED" -> Triple("폐기", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
+        "PURCHASED" -> Triple("구매", FreshKitchenColors.SafeBg, FreshKitchenColors.SafeText)
+        "UNPURCHASED" -> Triple("구매취소", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
+        "CLEARED" -> Triple("정리", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
+        "DISCARDED", "DELETED" -> Triple("삭제", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
         "MOVED" -> Triple("이동", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
+        "JOINED" -> Triple("참여", FreshKitchenColors.PrimarySoft, FreshKitchenColors.PrimaryDark)
         else -> Triple(log.actionType, FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
     }
 
@@ -1329,8 +1341,7 @@ private fun ActivityTimelineRow(
             ) {
                 Text(
                     text = log.actorNickname.take(1).ifBlank { "?" },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
                 )
             }
@@ -1349,7 +1360,7 @@ private fun ActivityTimelineRow(
             modifier = Modifier
                 .weight(1f)
                 .padding(bottom = if (isLast) 0.dp else 12.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(FreshKitchenShapes.Control)
                 .background(FreshKitchenColors.CanvasBackground)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1360,13 +1371,12 @@ private fun ActivityTimelineRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = FreshKitchenShapes.Pill,
                     color = badgeBg,
                 ) {
                     Text(
                         text = badgeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
                         color = badgeText,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
@@ -1380,9 +1390,7 @@ private fun ActivityTimelineRow(
             Text(
                 text = "${log.actorNickname}님이 ${log.summaryName ?: "${log.entityType} ${log.actionType}"}",
                 style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
                 color = FreshKitchenColors.TextPrimary,
-                lineHeight = 18.sp,
             )
         }
     }

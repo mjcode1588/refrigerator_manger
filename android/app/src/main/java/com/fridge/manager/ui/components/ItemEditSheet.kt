@@ -87,6 +87,7 @@ fun ItemEditBottomSheet(
         sheetState = sheetState,
         containerColor = FreshKitchenColors.SurfaceWhite,
         shape = FreshKitchenShapes.Sheet,
+        dragHandle = { FreshSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier

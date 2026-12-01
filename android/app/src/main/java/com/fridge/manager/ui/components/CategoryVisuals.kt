@@ -1,5 +1,10 @@
 package com.fridge.manager.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.AcUnit
@@ -20,10 +25,28 @@ import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.SetMeal
 import androidx.compose.material.icons.outlined.SoupKitchen
 import androidx.compose.material.icons.outlined.TakeoutDining
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.ui.theme.FreshKitchenColors
+import com.fridge.manager.ui.theme.FreshKitchenShapes
+
+@Composable
+fun FreshSheetDragHandle() {
+    Box(
+        modifier = Modifier
+            .padding(top = 12.dp, bottom = 6.dp)
+            .width(40.dp)
+            .height(4.dp)
+            .clip(FreshKitchenShapes.Pill)
+            .background(FreshKitchenColors.NeutralTrack),
+    )
+}
 
 data class CategoryVisual(
     val code: String,

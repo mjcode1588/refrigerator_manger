@@ -154,18 +154,28 @@ fun TodayMenuScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.RestaurantMenu,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(34.dp),
+                            shape = FreshKitchenShapes.Control,
+                            color = FreshKitchenColors.PrimarySoft,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.RestaurantMenu,
+                                    contentDescription = null,
+                                    tint = FreshKitchenColors.PrimaryTealDeep,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         Column {
                             Text(
                                 text = "오늘의 메뉴",
@@ -175,7 +185,7 @@ fun TodayMenuScreen(
                             Text(
                                 text = "${household?.name ?: "우리집"} · 보유 식재료 ${activeItemCount}개",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextSecondary,
+                                color = FreshKitchenColors.TextMuted,
                             )
                         }
                     }
@@ -754,7 +764,7 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
     val isUrgent = ing.daysUntilExpiry != null && ing.daysUntilExpiry <= 3
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = FreshKitchenShapes.Control,
         color = if (isUrgent) FreshKitchenColors.ExpiringBg else FreshKitchenColors.PrimarySoft,
     ) {
         Row(
@@ -886,7 +896,7 @@ private fun PriceOptionRow(
     onOpenUrl: (String) -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = FreshKitchenShapes.Control,
         color = FreshKitchenColors.SurfaceWhite,
         modifier = Modifier
             .fillMaxWidth()

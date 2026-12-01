@@ -56,7 +56,7 @@ fun DiagnosticErrorBannerCard(
 
     Surface(
         shape = FreshKitchenShapes.Card,
-        color = Color(0xFFFEF2F2),
+        color = FreshKitchenColors.ExpiredBg.copy(alpha = 0.45f),
         border = BorderStroke(1.dp, FreshKitchenColors.ExpiredText.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -215,6 +215,7 @@ fun DiagnosticLogBottomSheet(
         sheetState = sheetState,
         containerColor = FreshKitchenColors.SurfaceWhite,
         shape = FreshKitchenShapes.Sheet,
+        dragHandle = { FreshSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
