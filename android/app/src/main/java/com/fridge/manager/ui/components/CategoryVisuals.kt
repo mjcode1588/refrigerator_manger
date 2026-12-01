@@ -1,6 +1,7 @@
 package com.fridge.manager.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.BakeryDining
 import androidx.compose.material.icons.outlined.Category
@@ -12,7 +13,6 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Icecream
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Kitchen
-import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.LunchDining
 import androidx.compose.material.icons.outlined.RamenDining
@@ -75,7 +75,7 @@ val CATEGORY_ICON_CHOICES: List<IconChoice> = listOf(
     IconChoice("lunch_dining", "간편식", Icons.Outlined.LunchDining),
     IconChoice("restaurant", "요리", Icons.Outlined.Restaurant),
     IconChoice("fastfood", "스낵", Icons.Outlined.Fastfood),
-    IconChoice("label", "태그", Icons.Outlined.Label),
+    IconChoice("label", "태그", Icons.AutoMirrored.Outlined.Label),
     IconChoice("category", "기타", Icons.Outlined.Category),
 )
 

@@ -29,11 +29,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ShoppingBag
@@ -551,7 +551,7 @@ private fun RecommendedMenuCard(
                         border = BorderStroke(1.dp, FreshKitchenColors.PrimaryTealDeep),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.OpenInNew,
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = null,
                             tint = FreshKitchenColors.PrimaryTealDeep,
                             modifier = Modifier.size(14.dp),
@@ -904,7 +904,7 @@ private fun PriceOptionRow(
                 if (!option.url.isNullOrBlank()) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
-                        imageVector = Icons.Outlined.OpenInNew,
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                         contentDescription = "링크 열기",
                         tint = FreshKitchenColors.TextMuted,
                         modifier = Modifier.size(14.dp),

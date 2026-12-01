@@ -673,11 +673,12 @@ private fun ShoppingItemEditorSheet(
 
             Button(
                 onClick = {
-                    if (canSave && parsedQuantity != null) {
+                    val qty = parsedQuantity ?: return@Button
+                    if (name.trim().isNotEmpty()) {
                         onSave(
                             name.trim(),
                             category,
-                            parsedQuantity,
+                            qty,
                             unit.trim().ifEmpty { "개" },
                             memo.trim().takeIf { it.isNotEmpty() },
                         )
