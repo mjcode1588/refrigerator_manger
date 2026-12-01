@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.fridge.manager.core.datastore.NotificationPreferences
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.datastore.TokenStorage
+import com.fridge.manager.core.diagnostics.DiagnosticErrorKind
+import com.fridge.manager.core.diagnostics.DiagnosticEvent
+import com.fridge.manager.core.diagnostics.DiagnosticLogStore
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
@@ -37,7 +40,10 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
+import java.io.IOException
+import java.net.SocketTimeoutException
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,7 +53,10 @@ class MainViewModel @Inject constructor(
     private val repository: FridgeRepository,
     private val tokenStorage: TokenStorage,
     private val notificationPreferences: NotificationPreferences,
+    private val diagnosticLogStore: DiagnosticLogStore,
 ) : ViewModel() {
+
+    val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
 
     val isLoggedIn: StateFlow<String?> = tokenStorage.accessTokenFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -94,6 +103,9 @@ class MainViewModel @Inject constructor(
     private val _isGeneratingMenu = MutableStateFlow(false)
     val isGeneratingMenu: StateFlow<Boolean> = _isGeneratingMenu.asStateFlow()
 
+    private val _lastMenuError = MutableStateFlow<DiagnosticEvent?>(null)
+    val lastMenuError: StateFlow<DiagnosticEvent?> = _lastMenuError.asStateFlow()
+
     private val _inviteCode = MutableStateFlow<String?>(null)
     val inviteCode: StateFlow<String?> = _inviteCode.asStateFlow()
 
@@ -108,6 +120,19 @@ class MainViewModel @Inject constructor(
             repository.extractErrorMessage(err)?.let { return it }
         }
         return err.message?.takeIf { it.isNotBlank() } ?: fallback
+    }
+
+    fun showMessage(text: String) {
+        _message.value = text
+    }
+
+    fun clearDiagnosticLogs() {
+        diagnosticLogStore.clear()
+        _lastMenuError.value = null
+    }
+
+    fun clearLastMenuError() {
+        _lastMenuError.value = null
     }
 
     fun clearMessage() {
@@ -583,6 +608,9 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         if (_isGeneratingMenu.value) return@launch
         _isGeneratingMenu.value = true
+        _lastMenuError.value = null
+        val beforeEventId = diagnosticLogStore.events.value.firstOrNull()?.id ?: 0L
+        val startedMs = System.currentTimeMillis()
         try {
             runCatching {
                 val created = repository.generateMenuRecommendation(
@@ -602,7 +630,30 @@ class MainViewModel @Inject constructor(
                 _activities.value = repository.getActivities(hhId)
                 _message.value = "오늘의 메뉴 ${created.menus.size}가지를 추천했습니다."
             }.onFailure { err ->
-                _message.value = err.message ?: "메뉴 추천을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."
+                val elapsedMs = System.currentTimeMillis() - startedMs
+                val recorded = diagnosticLogStore.events.value
+                    .firstOrNull { it.id > beforeEventId && it.path.contains("menu-recommendations") }
+                val event = recorded ?: run {
+                    val kind = when {
+                        err is SocketTimeoutException -> DiagnosticErrorKind.TIMEOUT
+                        err is SerializationException -> DiagnosticErrorKind.PARSE_ERROR
+                        err is HttpException -> DiagnosticErrorKind.HTTP_ERROR
+                        err is IOException -> DiagnosticErrorKind.NETWORK_ERROR
+                        else -> DiagnosticErrorKind.UNKNOWN
+                    }
+                    diagnosticLogStore.record(
+                        method = "POST",
+                        path = "/api/v1/households/$hhId/menu-recommendations",
+                        statusCode = (err as? HttpException)?.code(),
+                        errorKind = kind,
+                        elapsedMs = elapsedMs,
+                        summary = readableError(err, "메뉴 추천 생성 중 오류가 발생했습니다."),
+                        errorType = err.javaClass.simpleName,
+                        hint = err.message?.take(200),
+                    )
+                }
+                _lastMenuError.value = event
+                _message.value = "${event.badgeLabel()}: ${event.summary}"
             }
         } finally {
             _isGeneratingMenu.value = false

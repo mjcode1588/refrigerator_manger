@@ -85,6 +85,8 @@ class MainActivity : ComponentActivity() {
                 val shoppingItems by vm.shoppingItems.collectAsState()
                 val menuRecommendations by vm.menuRecommendations.collectAsState()
                 val isGeneratingMenu by vm.isGeneratingMenu.collectAsState()
+                val lastMenuError by vm.lastMenuError.collectAsState()
+                val diagnosticLogs by vm.diagnosticLogs.collectAsState()
                 val inviteCode by vm.inviteCode.collectAsState()
                 val notificationSettings by vm.notificationSettings.collectAsState()
                 val message by vm.message.collectAsState()
@@ -343,6 +345,9 @@ class MainActivity : ComponentActivity() {
                                             activeItemCount = activeItems.size,
                                             recommendations = menuRecommendations,
                                             isGenerating = isGeneratingMenu,
+                                            lastMenuError = lastMenuError,
+                                            onDismissError = vm::clearLastMenuError,
+                                            onCopiedMessage = vm::showMessage,
                                             onGenerate = vm::generateMenuRecommendation,
                                             onAddMissingToShopping = vm::addMissingIngredientsToShopping,
                                         )
@@ -356,6 +361,7 @@ class MainActivity : ComponentActivity() {
                                             categories = categories,
                                             flatLocations = flatLocations,
                                             activeItems = activeItems,
+                                            diagnosticLogs = diagnosticLogs,
                                             notificationSettings = notificationSettings,
                                             onGenerateInvite = vm::generateInviteCode,
                                             onUpdateNotificationSettings = vm::updateNotificationSettings,
@@ -376,6 +382,8 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
+                                            onClearDiagnosticLogs = vm::clearDiagnosticLogs,
+                                            onCopiedMessage = vm::showMessage,
                                             onLogout = vm::logout,
                                         )
                                     }

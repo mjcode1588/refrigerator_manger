@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -80,11 +81,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fridge.manager.core.datastore.NotificationSettings
+import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.components.CategoryManagementBottomSheet
+import com.fridge.manager.ui.components.DiagnosticLogBottomSheet
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -102,6 +105,7 @@ fun FamilyAndSettingsScreen(
     categories: List<HouseholdCategory>,
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
+    diagnosticLogs: List<DiagnosticEvent>,
     notificationSettings: NotificationSettings,
     onGenerateInvite: () -> Unit,
     onUpdateNotificationSettings: (NotificationSettings) -> Unit,
@@ -123,6 +127,8 @@ fun FamilyAndSettingsScreen(
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
+    onClearDiagnosticLogs: () -> Unit,
+    onCopiedMessage: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -134,6 +140,7 @@ fun FamilyAndSettingsScreen(
     var showEditHouseholdNameDialog by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showLocationSheet by remember { mutableStateOf(false) }
+    var showDiagnosticSheet by remember { mutableStateOf(false) }
     var regionInput by remember(regionName) { mutableStateOf(regionName.orEmpty()) }
     var martsInput by remember(preferredMarts) { mutableStateOf(preferredMarts.orEmpty()) }
 
@@ -390,6 +397,62 @@ fun FamilyAndSettingsScreen(
                                     text = "냉장고·냉동실·팬트리 추가, 수정, 이동, 정렬 (${flatLocations.size}곳)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = FreshKitchenColors.TextMuted,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.TextMuted,
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = FreshKitchenColors.BorderSubtle,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDiagnosticSheet = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.BugReport,
+                                contentDescription = null,
+                                tint = if (diagnosticLogs.isNotEmpty()) {
+                                    FreshKitchenColors.ExpiredText
+                                } else {
+                                    FreshKitchenColors.PrimaryTealDeep
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column {
+                                Text(
+                                    text = "진단 · 오류 로그",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = FreshKitchenColors.TextPrimary,
+                                )
+                                Text(
+                                    text = if (diagnosticLogs.isEmpty()) {
+                                        "기록된 네트워크·AI 오류 없음"
+                                    } else {
+                                        "최근 오류 ${diagnosticLogs.size}건 · 탭하여 원인 확인 및 복사"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (diagnosticLogs.isNotEmpty()) {
+                                        FreshKitchenColors.ExpiredText
+                                    } else {
+                                        FreshKitchenColors.TextMuted
+                                    },
                                 )
                             }
                         }
@@ -1141,6 +1204,15 @@ fun FamilyAndSettingsScreen(
             onUpdateLocation = onUpdateLocation,
             onSwapLocationOrder = onSwapLocationOrder,
             onDeleteLocation = onDeleteLocation,
+        )
+    }
+
+    if (showDiagnosticSheet) {
+        DiagnosticLogBottomSheet(
+            events = diagnosticLogs,
+            onDismiss = { showDiagnosticSheet = false },
+            onClear = onClearDiagnosticLogs,
+            onCopied = onCopiedMessage,
         )
     }
 }

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
 from datetime import datetime
 from typing import Any, TypedDict
 from urllib.parse import urlparse
@@ -507,11 +509,101 @@ def build_menu_graph(
     return graph_builder.compile()
 
 
+_SECRET_TOKEN_RE = re.compile(
+    r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]+|api[_-]?key\s*[:=]\s*\S+)",
+    re.IGNORECASE,
+)
+
+
+def _scrub_error_hint(exc: Exception, max_len: int = 200) -> str:
+    raw = " ".join(str(exc).split())
+    scrubbed = _SECRET_TOKEN_RE.sub("[REDACTED]", raw)
+    if len(scrubbed) > max_len:
+        return scrubbed[: max_len - 3] + "..."
+    return scrubbed
+
+
+def _classify_ai_exception(
+    exc: Exception,
+    *,
+    stage: str,
+    elapsed_ms: int,
+) -> AppError:
+    err_name = type(exc).__name__
+    err_lower = f"{err_name} {exc}".lower()
+    details: dict[str, Any] = {
+        "stage": stage,
+        "error_type": err_name,
+        "model": settings.openai_model,
+        "elapsed_ms": elapsed_ms,
+        "hint": _scrub_error_hint(exc),
+    }
+
+    if isinstance(exc, TimeoutError) or "timeout" in err_lower or "timed out" in err_lower:
+        return AppError(
+            "AI_TIMEOUT",
+            (
+                f"AI 메뉴 추천 응답 시간이 초과되었습니다({elapsed_ms / 1000:.1f}초). "
+                "잠시 후 다시 시도해 주세요."
+            ),
+            504,
+            details=details,
+        )
+    if (
+        "authentication" in err_lower
+        or "api key" in err_lower
+        or "unauthorized" in err_lower
+        or "permissiondenied" in err_lower
+    ):
+        return AppError(
+            "AI_AUTH_ERROR",
+            "OpenAI API 인증에 실패했습니다. 서버의 OPENAI_API_KEY 설정을 확인해 주세요.",
+            502,
+            details=details,
+        )
+    if "ratelimit" in err_lower or "quota" in err_lower or "429" in err_lower:
+        return AppError(
+            "AI_RATE_LIMITED",
+            "OpenAI API 호출 한도 또는 크레딧이 초과되었습니다.",
+            429,
+            details=details,
+        )
+    if (
+        "notfound" in err_lower
+        or "model_not_found" in err_lower
+        or "does not exist" in err_lower
+        or "badrequest" in err_lower
+    ):
+        return AppError(
+            "AI_MODEL_ERROR",
+            (
+                f"AI 모델({settings.openai_model}) 호출에 실패했습니다. "
+                "모델명 또는 요청 형식을 확인해 주세요."
+            ),
+            502,
+            details=details,
+        )
+    if "recursion" in err_lower:
+        return AppError(
+            "AI_RECURSION_LIMIT",
+            "AI 탐색 단계가 허용 한도를 초과했습니다. 조건을 간단히 하여 다시 시도해 주세요.",
+            502,
+            details=details,
+        )
+    return AppError(
+        "AI_RECOMMENDATION_FAILED",
+        "오늘의 메뉴 추천 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+        502,
+        details=details,
+    )
+
+
 def _run_live_langgraph_deepagent(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
     resolved_region: str,
     preferred_marts: str | None,
+    stage_holder: dict[str, str] | None = None,
 ) -> MenuRecommendationAgentOutput:
     """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports."""
     if not settings.openai_api_key.strip():
@@ -519,7 +611,11 @@ def _run_live_langgraph_deepagent(
             "AI_NOT_CONFIGURED",
             "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
             503,
+            details={"stage": "config_check", "model": settings.openai_model},
         )
+
+    if stage_holder is not None:
+        stage_holder["stage"] = "build_agent"
 
     # Lazy imports to keep OCI 1GB RAM idle footprint minimal
     from langchain_openai import ChatOpenAI
@@ -540,6 +636,9 @@ def _run_live_langgraph_deepagent(
         recursion_limit=settings.ai_menu_recursion_limit,
     )
 
+    if stage_holder is not None:
+        stage_holder["stage"] = "deep_research"
+
     final_state = compiled.invoke(
         {
             "inventory": inventory,
@@ -549,9 +648,17 @@ def _run_live_langgraph_deepagent(
             "agent_output": None,
         }
     )
+    if stage_holder is not None:
+        stage_holder["stage"] = "verify_and_match"
+
     output = final_state.get("agent_output")
     if output is None:
-        raise AppError("AI_EMPTY_RESULT", "메뉴 추천 결과를 생성하지 못했습니다.", 502)
+        raise AppError(
+            "AI_EMPTY_RESULT",
+            "메뉴 추천 결과를 생성하지 못했습니다.",
+            502,
+            details={"stage": "verify_and_match", "model": settings.openai_model},
+        )
     return output
 
 
@@ -575,20 +682,28 @@ def generate_menu_recommendation(
         verified = verify_and_match_output(raw, inventory, resolved_region)
         return verified, f"{settings.openai_model}-stub"
 
+    started = time.perf_counter()
+    stage_holder = {"stage": "init"}
     try:
         verified = _run_live_langgraph_deepagent(
             inventory=inventory,
             request=request,
             resolved_region=resolved_region,
             preferred_marts=household.preferred_marts,
+            stage_holder=stage_holder,
         )
         return verified, settings.openai_model
     except AppError:
         raise
     except Exception as exc:
-        logger.exception("AI menu recommendation pipeline failed")
-        raise AppError(
-            "AI_RECOMMENDATION_FAILED",
-            "오늘의 메뉴 추천 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
-            502,
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        logger.exception(
+            "AI menu recommendation pipeline failed at stage=%s (%dms)",
+            stage_holder["stage"],
+            elapsed_ms,
+        )
+        raise _classify_ai_exception(
+            exc,
+            stage=stage_holder["stage"],
+            elapsed_ms=elapsed_ms,
         ) from exc

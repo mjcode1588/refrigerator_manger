@@ -1,7 +1,11 @@
 import logging
+import re
+import time
+import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +26,7 @@ from app.db.engine import check_db_health
 from app.db.session import engine as default_engine
 
 logger = logging.getLogger(__name__)
+_SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
 
 
 def create_app() -> FastAPI:
@@ -33,6 +38,29 @@ def create_app() -> FastAPI:
 
     app.state.rate_limiter = RateLimiter()
     register_exception_handlers(app)
+
+    @app.middleware("http")
+    async def request_id_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        incoming = (request.headers.get("X-Request-ID") or "").strip()
+        req_id = incoming if _SAFE_REQUEST_ID_RE.match(incoming) else uuid.uuid4().hex[:12]
+        request.state.request_id = req_id
+        started = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        response.headers["X-Request-ID"] = req_id
+        if response.status_code >= 400 or elapsed_ms >= 5000:
+            logger.info(
+                "HTTP %s %s -> %s (%dms) [request_id=%s]",
+                request.method,
+                request.url.path,
+                response.status_code,
+                elapsed_ms,
+                req_id,
+            )
+        return response
 
     if settings.cors_origins_list:
         app.add_middleware(

@@ -148,6 +148,16 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] **품목 상세 정보 수정 UI**: `식재료 상세정보 바텀시트`에 `수정` 액션 추가(품목명·카테고리·보관 장소·수량/단위·유통기한·메모 편집)
   - [x] **보관 장소 통합 설정 UI**: `재고·장소` 트리 관리 시트 및 `가족·알림 설정` `보관 장소 설정` 카드에서 추가(유형·아이콘·상위 장소), 수정(이름·유형·아이콘·상위 이동·정렬), 삭제 전략(`restrict`/`move`/`cascade`) 선택 구현 + `testDebugUnitTest`·`assembleDebug` 검증
 
+### Phase 9: 요청 추적(`X-Request-ID`) 및 인앱 오류 진단 로그 (AI·네트워크 디버깅 고도화)
+실기기(Release APK) 사용 중 AI 메뉴 추천이나 API 호출 실패 시 Timeout·HTTP 오류·파싱 오류·서버 내부 단계 중 어디서 문제가 발생했는지 즉시 파악하고 복사·공유할 수 있도록 서버·앱 진단 체계를 구축합니다.
+- [x] **설계 문서 업데이트**: `04-api-spec.md`(`X-Request-ID` 및 `error.request_id`/`details` 규격), `02-roadmap.md` Phase 9 등록
+- [x] **FastAPI 백엔드(`server/`) 구현**:
+  - [x] `X-Request-ID` 요청 추적 미들웨어 및 모든 에러 응답(`AppError`, `500`)에 `request_id` 포함
+  - [x] `menu_agent.py` 예외 세분화(`AI_TIMEOUT`, `AI_AUTH_ERROR`, `AI_MODEL_ERROR`, `AI_RATE_LIMITED`, `AI_RECURSION_LIMIT`, `AI_RECOMMENDATION_FAILED`), 실패 단계(`stage`)·소요 시간(`elapsed_ms`)·민감정보 마스킹 힌트 반환 + `pytest`·`ruff` 검증
+- [x] **Android(`android/`) 구현**:
+  - [x] `DiagnosticLogStore` (최근 50건 인메모리 링 버퍼) 및 `DiagnosticInterceptor` (HTTP 4xx/5xx, Timeout, 네트워크 오류, 소요 시간, `X-Request-ID` 자동 기록, 민감 헤더 제외) + OkHttp `readTimeout` 150초 확대
+  - [x] `TodayMenuScreen` AI 오류 진단 카드(원인 배지·소요 시간·서버 코드·`request_id`·힌트·1탭 복사·재시도) 및 `FamilyAndSettingsScreen` `진단 · 오류 로그` 바텀시트(전체 복사·초기화) 구현 + `testDebugUnitTest`·`assembleDebug` 검증
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -180,3 +190,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-11-30**: **Phase 7.1 AI 파이프라인(`LangGraph` + `DeepAgents`) 다계층 테스트 구조 구축 완료** — `menu_agent.py` DI 팩토리 분리(`build_daiso_tools`, `build_menu_supervisor`, `parse_supervisor_result`, `build_menu_graph`), `pyproject.toml`/`tests/conftest.py`(`--run-live-ai`, `live_ai` 마커) 및 `server/tests/ai/` 4계층 테스트(Tier 1 단위 · Tier 2 LangGraph/DeepAgents 조립·격리 · Tier 3 Tool-Calling 리플레이 · Tier 4 Live AI 스모크/Eval) 구현 완료. `ruff check .` (`All checks passed!`) 및 `pytest` (`48 passed, 1 skipped`) 통과 확인.
 - **2026-11-30**: **Phase 8(앱 내 카테고리·냉장고 이름·품목·보관장소 통합 설정 및 수정) 설계 문서 업데이트 및 로드맵 등록** — `02-storage-and-inventory.md`, `03-database-erd.md`(`household_categories`), `04-api-spec.md`(`categories` CRUD 및 `locations` 상세 옵션), `02-roadmap.md` 반영 완료 (코드 구현 전 사용자 확인 대기).
 - **2026-12-01**: **Phase 8 백엔드·Android 구현 완료** — `server/`(`HouseholdCategory`, Alembic `0007_add_household_categories`, `/households/{id}/categories` CRUD·이관 삭제·마지막 1개 보호, `items`·`shopping_items` 동적 카테고리 검증, `ruff`·`pytest` 50 passed, 1 skipped) 및 `android/`(`CategoryVisuals`, `CategoryManagementBottomSheet`, `StorageLocationManagementBottomSheet`, `ItemEditBottomSheet`, 냉장고 이름·닉네임 수정, 전역 동적 카테고리 반영, `testDebugUnitTest`·`assembleDebug` 통과).
+- **2026-12-01**: **Phase 9 요청 추적(`X-Request-ID`) 및 인앱 오류 진단 로그 구현 완료** — `server/`(`X-Request-ID` 미들웨어, `AppError`/500 `request_id` 포함, `menu_agent.py` AI 예외 6종 세분화·단계/소요시간/민감정보 마스킹, `ruff`·`pytest` 52 passed, 1 skipped) 및 `android/`(`DiagnosticLogStore`, `DiagnosticInterceptor`, `readTimeout` 150초, `TodayMenuScreen` AI 오류 진단 카드, `FamilyAndSettingsScreen` `진단 · 오류 로그` 바텀시트, `testDebugUnitTest`·`assembleDebug` 경고 0건 통과).

@@ -1,0 +1,407 @@
+package com.fridge.manager.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.fridge.manager.core.diagnostics.DiagnosticEvent
+import com.fridge.manager.ui.theme.FreshKitchenColors
+import com.fridge.manager.ui.theme.FreshKitchenShapes
+
+@Composable
+fun DiagnosticErrorBannerCard(
+    event: DiagnosticEvent,
+    onRetry: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onCopied: () -> Unit = {},
+) {
+    val clipboard = LocalClipboardManager.current
+
+    Surface(
+        shape = FreshKitchenShapes.Card,
+        color = Color(0xFFFEF2F2),
+        border = BorderStroke(1.dp, FreshKitchenColors.ExpiredText.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = FreshKitchenColors.ExpiredText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Surface(
+                        shape = FreshKitchenShapes.Pill,
+                        color = FreshKitchenColors.ExpiredText,
+                    ) {
+                        Text(
+                            text = event.badgeLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    event.elapsedMs?.let { ms ->
+                        Text(
+                            text = "${String.format("%.1f", ms / 1000.0)}초",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FreshKitchenColors.TextSecondary,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "닫기",
+                        tint = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = event.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = FreshKitchenColors.TextPrimary,
+            )
+
+            val metaLines = buildList {
+                if (!event.serverErrorCode.isNullOrBlank()) add("코드: ${event.serverErrorCode}")
+                if (!event.stage.isNullOrBlank()) add("단계: ${event.stage}")
+                if (!event.model.isNullOrBlank()) add("모델: ${event.model}")
+                if (!event.errorType.isNullOrBlank()) add("예외: ${event.errorType}")
+                if (!event.requestId.isNullOrBlank()) add("ID: ${event.requestId}")
+            }
+            if (metaLines.isNotEmpty() || !event.hint.isNullOrBlank()) {
+                Surface(
+                    shape = FreshKitchenShapes.Control,
+                    color = FreshKitchenColors.SurfaceWhite,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (metaLines.isNotEmpty()) {
+                            Text(
+                                text = metaLines.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = FreshKitchenColors.TextSecondary,
+                            )
+                        }
+                        if (!event.hint.isNullOrBlank()) {
+                            Text(
+                                text = event.hint,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = FreshKitchenColors.TextMuted,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(event.formatReport()))
+                        onCopied()
+                    },
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("진단 정보 복사")
+                }
+                if (onRetry != null) {
+                    Button(
+                        onClick = onRetry,
+                        shape = FreshKitchenShapes.Control,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("다시 시도")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DiagnosticLogBottomSheet(
+    events: List<DiagnosticEvent>,
+    onDismiss: () -> Unit,
+    onClear: () -> Unit,
+    onCopied: (String) -> Unit = {},
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = FreshKitchenColors.SurfaceWhite,
+        shape = FreshKitchenShapes.Sheet,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BugReport,
+                        contentDescription = null,
+                        tint = FreshKitchenColors.PrimaryTealDeep,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column {
+                        Text(
+                            text = "진단 · 오류 로그",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = FreshKitchenColors.TextPrimary,
+                        )
+                        Text(
+                            text = "최근 발생한 API·AI 오류 ${events.size}건 (복사해 공유 가능)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                    }
+                }
+                if (events.isNotEmpty()) {
+                    TextButton(onClick = onClear) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text("비우기")
+                    }
+                }
+            }
+
+            if (events.isEmpty()) {
+                Surface(
+                    shape = FreshKitchenShapes.Control,
+                    color = FreshKitchenColors.SurfaceMuted,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "현재 기록된 오류 로그가 없습니다. AI 메뉴 추천이나 서버 요청 중 오류가 발생하면 원인·소요 시간·요청 ID가 이곳에 자동 기록됩니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            } else {
+                Button(
+                    onClick = {
+                        val allText = events.joinToString("\n\n---\n\n") { it.formatReport() }
+                        clipboard.setText(AnnotatedString(allText))
+                        onCopied("전체 오류 로그 ${events.size}건을 복사했습니다.")
+                    },
+                    shape = FreshKitchenShapes.Control,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("전체 진단 로그 복사")
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(events, key = { it.id }) { ev ->
+                        Surface(
+                            shape = FreshKitchenShapes.Control,
+                            color = FreshKitchenColors.SurfaceMuted,
+                            border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Surface(
+                                            shape = FreshKitchenShapes.Pill,
+                                            color = FreshKitchenColors.ExpiredText,
+                                        ) {
+                                            Text(
+                                                text = ev.badgeLabel(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = ev.timestamp,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = FreshKitchenColors.TextMuted,
+                                        )
+                                        ev.elapsedMs?.let { ms ->
+                                            Text(
+                                                text = "${String.format("%.1f", ms / 1000.0)}초",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = FreshKitchenColors.TextSecondary,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(ev.formatReport()))
+                                            onCopied("진단 로그를 클립보드에 복사했습니다.")
+                                        },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ContentCopy,
+                                            contentDescription = "복사",
+                                            tint = FreshKitchenColors.PrimaryTealDeep,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${ev.method} ${ev.path}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = FreshKitchenColors.TextSecondary,
+                                )
+                                Text(
+                                    text = ev.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FreshKitchenColors.TextPrimary,
+                                )
+                                val detailLine = listOfNotNull(
+                                    ev.serverErrorCode?.let { "code=$it" },
+                                    ev.stage?.let { "stage=$it" },
+                                    ev.requestId?.let { "req=$it" },
+                                ).joinToString(" · ")
+                                if (detailLine.isNotEmpty()) {
+                                    Text(
+                                        text = detailLine,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = FreshKitchenColors.TextMuted,
+                                    )
+                                }
+                                if (!ev.hint.isNullOrBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = ev.hint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = FreshKitchenColors.TextMuted,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -70,12 +70,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
+import com.fridge.manager.ui.components.DiagnosticErrorBannerCard
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.text.NumberFormat
@@ -88,6 +90,9 @@ fun TodayMenuScreen(
     activeItemCount: Int,
     recommendations: List<MenuRecommendation>,
     isGenerating: Boolean,
+    lastMenuError: DiagnosticEvent? = null,
+    onDismissError: () -> Unit = {},
+    onCopiedMessage: (String) -> Unit = {},
     onGenerate: (
         servings: Int,
         maxCookMinutes: Int?,
@@ -371,6 +376,33 @@ fun TodayMenuScreen(
                             Text("오늘의 메뉴 추천받기")
                         }
                     }
+                }
+            }
+        }
+
+        if (lastMenuError != null) {
+            item(key = "menu_error_banner") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    DiagnosticErrorBannerCard(
+                        event = lastMenuError,
+                        onRetry = if (!isGenerating) {
+                            {
+                                onGenerate(
+                                    servings,
+                                    maxCookMinutes,
+                                    stylePreference,
+                                    prioritizeExpiring,
+                                    if (useGps) gpsCoords?.first else null,
+                                    if (useGps) gpsCoords?.second else null,
+                                    regionInput,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onDismiss = onDismissError,
+                        onCopied = { onCopiedMessage("AI 오류 진단 정보를 클립보드에 복사했습니다.") },
+                    )
                 }
             }
         }

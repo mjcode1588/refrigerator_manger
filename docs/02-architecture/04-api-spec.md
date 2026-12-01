@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-30  
+> **최종 수정일**: 2026-12-01  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -10,6 +10,7 @@
 
 - **Base URL**: `https://<your-oci-domain>/api/v1`
 - **인증 헤더**: `Authorization: Bearer <access_token>` (로그인/토큰 갱신/헬스체크 제외 필수)
+- **요청 추적 헤더**: 모든 응답에 `X-Request-ID` 헤더를 포함하여 클라이언트 오류 진단과 서버 로그를 1:1 매칭합니다.
 - **Content-Type**: `application/json; charset=utf-8`
 - **날짜/시간 포맷**:
   - 날짜(`expiry_date`): ISO 8601 `YYYY-MM-DD`
@@ -19,9 +20,15 @@
 ```json
 {
   "error": {
-    "code": "LOCATION_CYCLE_DETECTED",
-    "message": "하위 보관 장소를 상위 장소로 이동할 수 없습니다.",
-    "details": {}
+    "code": "AI_TIMEOUT",
+    "message": "AI 메뉴 추천 응답 시간이 초과되었습니다.",
+    "request_id": "a1b2c3d4e5f6",
+    "details": {
+      "stage": "deep_research",
+      "error_type": "APITimeoutError",
+      "model": "gpt-6-luna",
+      "elapsed_ms": 75210
+    }
   }
 }
 ```
@@ -182,3 +189,4 @@
 | 2026-11-26 | 가구 공유 장보기 리스트 엔드포인트(`GET/POST/PATCH/DELETE /households/{household_id}/shopping-items`, `POST .../clear-purchased`) 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-30 | 가구 위치 설정(`PATCH /households/{household_id}/location-settings`) 및 AI 오늘의 메뉴 추천(`POST/GET /households/{household_id}/menu-recommendations`, `POST .../add-to-shopping`) 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-30 | 가구별 커스텀 카테고리 CRUD(`GET/POST/PATCH/DELETE /households/{household_id}/categories`) 및 보관 장소 `PATCH`/`DELETE` 옵션 상세 명세 보완 (Phase 8) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-01 | `X-Request-ID` 요청 추적 헤더 및 에러 응답 `request_id`·AI 진단 `details`(`stage`, `error_type`, `model`, `elapsed_ms`, 마스킹된 `hint`) 규격 추가 (Phase 9) | `docs/02-architecture/04-api-spec.md`, `server/app/core/errors.py`, `server/app/main.py`, `server/app/services/menu_agent.py` |

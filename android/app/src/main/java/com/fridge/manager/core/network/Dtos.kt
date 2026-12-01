@@ -22,6 +22,8 @@ data class RegisterRequest(
 data class ApiErrorBody(
     val code: String? = null,
     val message: String? = null,
+    @SerialName("request_id") val requestId: String? = null,
+    val details: Map<String, JsonElement>? = null,
 )
 
 @Serializable
