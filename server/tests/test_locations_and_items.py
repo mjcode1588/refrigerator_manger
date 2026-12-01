@@ -249,7 +249,7 @@ def test_item_photo_upload_and_registration(client, tmp_path, monkeypatch):
     assert item["detail_image_url"].endswith(urls["detail_image_key"])
     assert item["thumb_image_url"].endswith(urls["thumb_image_key"])
 
-    # Serve uploaded media
-    fetch_thumb = client.get(item["thumb_image_url"])
+    # Serve uploaded media (인증 헤더 필수)
+    fetch_thumb = client.get(item["thumb_image_url"], headers=headers)
     assert fetch_thumb.status_code == 200
     assert fetch_thumb.content == thumb_bytes

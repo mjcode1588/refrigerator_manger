@@ -43,28 +43,43 @@ class TokenAuthenticator @Inject constructor(
     override fun authenticate(route: Route?, response: Response): Request? {
         if (responseCount(response) >= 2) return null
 
-        val refreshToken = runBlocking { tokenStorage.getRefreshToken() } ?: return null
-        val newTokens = runBlocking {
-            val res = apiServiceProvider.get().refreshTokens(RefreshRequest(refreshToken))
-            if (res.isSuccessful) res.body() else null
-        }
+        val failedToken = response.request.header("Authorization")
+            ?.removePrefix("Bearer ")
+            ?.trim()
 
-        if (newTokens == null) {
-            runBlocking { tokenStorage.clear() }
-            return null
-        }
+        synchronized(this) {
+            val latestToken = runBlocking { tokenStorage.getAccessToken() }
+            if (!latestToken.isNullOrBlank() && latestToken != failedToken) {
+                return response.request.newBuilder()
+                    .header("Authorization", "Bearer $latestToken")
+                    .build()
+            }
 
-        runBlocking {
-            tokenStorage.saveTokens(
-                accessToken = newTokens.accessToken,
-                refreshToken = newTokens.refreshToken,
-                nickname = newTokens.user.nickname,
-            )
-        }
+            val refreshToken = runBlocking { tokenStorage.getRefreshToken() } ?: return null
+            val newTokens = runBlocking {
+                runCatching {
+                    val res = apiServiceProvider.get().refreshTokens(RefreshRequest(refreshToken))
+                    if (res.isSuccessful) res.body() else null
+                }.getOrNull()
+            }
 
-        return response.request.newBuilder()
-            .header("Authorization", "Bearer ${newTokens.accessToken}")
-            .build()
+            if (newTokens == null) {
+                runBlocking { tokenStorage.clear() }
+                return null
+            }
+
+            runBlocking {
+                tokenStorage.saveTokens(
+                    accessToken = newTokens.accessToken,
+                    refreshToken = newTokens.refreshToken,
+                    nickname = newTokens.user.nickname,
+                )
+            }
+
+            return response.request.newBuilder()
+                .header("Authorization", "Bearer ${newTokens.accessToken}")
+                .build()
+        }
     }
 
     private fun responseCount(response: Response): Int {

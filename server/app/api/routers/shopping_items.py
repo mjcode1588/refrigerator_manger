@@ -29,9 +29,9 @@ def _get_shopping_item_or_404(
     item = db.get(ShoppingItem, shopping_item_id)
     if not item or item.household_id != household_id:
         raise AppError(
-            status.HTTP_404_NOT_FOUND,
             "SHOPPING_ITEM_NOT_FOUND",
             "장보기 품목을 찾을 수 없습니다.",
+            status.HTTP_404_NOT_FOUND,
         )
     return item
 

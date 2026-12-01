@@ -1,5 +1,8 @@
 name: Build, Sign & Deploy Android APK
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -143,6 +146,7 @@ jobs:
           OCI_HOST: ${{ secrets.OCI_HOST }}
           OCI_USER: ${{ secrets.OCI_USER }}
           OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SSH_KNOWN_HOSTS: ${{ secrets.OCI_SSH_KNOWN_HOSTS }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
           UPDATE_LATEST: ${{ inputs.upload_latest }}
         run: |
@@ -156,9 +160,16 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "${OCI_SSH_KEY}" > ~/.ssh/oci_key
           chmod 600 ~/.ssh/oci_key
+          if [ -n "${OCI_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "${OCI_SSH_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            SSH_STRICT_HOST_KEY="yes"
+          else
+            SSH_STRICT_HOST_KEY="accept-new"
+          fi
 
           REMOTE_TMP_APK="/tmp/${APK_NAME}"
-          scp -i ~/.ssh/oci_key -o StrictHostKeyChecking=accept-new \
+          scp -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" \
             "${APK_PATH}" "${OCI_USER}@${OCI_HOST}:${REMOTE_TMP_APK}"
 
           {
@@ -243,7 +254,7 @@ jobs:
           ls -1t fridge-manager-v*.apk 2>/dev/null | tail -n +6 | xargs -r rm -f --
           echo "Deployed ${APK_NAME} to ${REMOTE_RELEASES_DIR}"
           EOF
-          } | ssh -i ~/.ssh/oci_key -o StrictHostKeyChecking=accept-new "${OCI_USER}@${OCI_HOST}" bash -s
+          } | ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" bash -s
 
       - name: Clean up temporary SSH key
         if: always()

@@ -17,29 +17,33 @@ private val Context.authDataStore by preferencesDataStore(name = "auth_prefs")
 @Singleton
 class TokenStorage @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val tokenCipher: TokenCipher,
 ) {
     private val keyAccessToken = stringPreferencesKey("access_token")
     private val keyRefreshToken = stringPreferencesKey("refresh_token")
     private val keyHouseholdId = longPreferencesKey("current_household_id")
     private val keyNickname = stringPreferencesKey("user_nickname")
 
-    val accessTokenFlow: Flow<String?> = context.authDataStore.data.map { it[keyAccessToken] }
+    val accessTokenFlow: Flow<String?> =
+        context.authDataStore.data.map { tokenCipher.decrypt(it[keyAccessToken]) }
     val currentHouseholdIdFlow: Flow<Long?> = context.authDataStore.data.map { it[keyHouseholdId] }
     val nicknameFlow: Flow<String?> = context.authDataStore.data.map { it[keyNickname] }
 
     suspend fun getAccessToken(): String? =
-        context.authDataStore.data.first()[keyAccessToken]
+        tokenCipher.decrypt(context.authDataStore.data.first()[keyAccessToken])
 
     suspend fun getRefreshToken(): String? =
-        context.authDataStore.data.first()[keyRefreshToken]
+        tokenCipher.decrypt(context.authDataStore.data.first()[keyRefreshToken])
 
     suspend fun getCurrentHouseholdId(): Long? =
         context.authDataStore.data.first()[keyHouseholdId]
 
     suspend fun saveTokens(accessToken: String, refreshToken: String, nickname: String) {
+        val encryptedAccess = tokenCipher.encrypt(accessToken)
+        val encryptedRefresh = tokenCipher.encrypt(refreshToken)
         context.authDataStore.edit { prefs ->
-            prefs[keyAccessToken] = accessToken
-            prefs[keyRefreshToken] = refreshToken
+            prefs[keyAccessToken] = encryptedAccess
+            prefs[keyRefreshToken] = encryptedRefresh
             prefs[keyNickname] = nickname
         }
     }

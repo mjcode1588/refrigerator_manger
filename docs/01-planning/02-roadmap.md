@@ -169,6 +169,19 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `ApiService`·`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel` 비동기 생성 요청 + 2초 주기 폴링(일시 네트워크 끊김 허용) 및 `aiMenuStatus` 상태 조회 연동
   - [x] `TodayMenuScreen` AI 서버 상태 배지(API 키 설정 여부·활성 모델·모드 표시) 및 실시간 진행 단계(`progress_stage`) 표시 + `testDebugUnitTest`·`assembleDebug` 검증
 
+### Phase 11: 보안 강화 패스 2 (미디어 인가 · 토큰 암호화 · Rate Limit · CI/CD 하드닝)
+전체 코드베이스 보안 점검 결과 도출된 High/Medium/Low 항목을 일괄 개선합니다.
+- [x] **FastAPI 백엔드(`server/`) 보안 강화**:
+  - [x] `GET/PUT /api/v1/media/*` 인증(`get_current_user`) + 가구 소속(`get_household_membership`) 인가 강제, 정규 미디어 키 검증, WebP 매직 바이트(`RIFF....WEBP`) 검증, `Cache-Control: private` 헤더 적용
+  - [x] `shopping_items.py` `AppError` 인자 순서 수정(누락/타 가구 품목 시 500 → 404 정상 반환)
+  - [x] `RateLimiter` 만료 키 자동 정리(메모리 상한 보호) 및 미디어 업로드 Rate Limit(`limit_media_upload`) 적용 + `pytest`·`ruff` 검증
+- [x] **Android(`android/`) 보안 강화**:
+  - [x] `TokenCipher`(Android Keystore AES-256-GCM) 도입 및 `TokenStorage` JWT 암호화 저장(기존 평문 토큰 무중단 호환)
+  - [x] `TokenAuthenticator` `synchronized` + Double-Checked Locking 적용으로 동시 401 시 Refresh Token 중복 갱신 경합 방지
+  - [x] `MainActivity` `LocalOkHttpClient` 제공 및 `RemoteWebpImage` 인증된 `OkHttpClient` 경유 이미지 로딩 전환 + `testDebugUnitTest`·`assembleDebug` 검증
+- [x] **CI/CD(`.github/workflows/`) 보안 강화**:
+  - [x] `deploy-server.yml`·`deploy-android-apk.yml` 최소 권한(`permissions: contents: read`), 선택적 `OCI_SSH_KNOWN_HOSTS` 호스트 키 고정 지원, `deploy-server.yml` SSH 임시 키 정리 스텝(`if: always()`) 추가
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -205,3 +218,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **DuckDNS 간헐적 `UnknownHostException` 대응(`ResilientDns`) 및 AI 리플레이 테스트 안정화** — `android/`(`ResilientDns`: IPv4 우선 정렬 + Cloudflare/Google DoH HTTPS 폴백 + 24시간 IP 캐시, `DiagnosticInterceptor` DNS 안내 문구 보강) 및 `server/tests/ai/test_deepagents_replay.py` 병렬 툴 호출 순서 비의존 집합 검증으로 CI 안정화.
 - **2026-12-01**: **Android 전 화면 `Fresh Kitchen Material` UI 일관성 폴리시 (`baseline-ui`)** — 4개 탭(`재고·장소`, `장보기`, `오늘의 메뉴`, `가족·알림`) 상단 앱바·아이콘 배지 통일, `ShoppingListScreen` Pill FAB 및 동적 카테고리 컬러 배지, `FamilyAndSettingsScreen` 활동 이력 배지 전체 한국어화 및 토큰 정리, 전 바텀시트 공용 드래그 핸들(`FreshSheetDragHandle`) 및 에러 배너 색상 토큰 정렬 (`testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
 - **2026-12-01**: **Phase 10 AI 메뉴 추천 안정화 완료** — `server/`(Alembic `0008_add_menu_job_status`, 고속 구조화 + `gpt-4.1-mini`/`gpt-4o-mini` 자동 모델 폴백, `POST ?async_mode=true` 백그라운드 작업, `GET /status` AI 서버 상태 점검, `ruff`·`pytest` 54 passed, 1 skipped) 및 `android/`(비동기 2초 폴링 + 3회 일시 네트워크 재시도, `TodayMenuScreen` AI 상태 배지 및 실시간 진행 단계 표시, `testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
+- **2026-12-01**: **Phase 11 보안 강화 패스 2 완료** — `server/`(미디어 GET/PUT 인증·가구 소속 인가·WebP 시그니처 검증·업로드 Rate Limit, `RateLimiter` 만료 키 정리, `shopping_items` 404 수정, `ruff`·`pytest` 57 passed, 1 skipped), `android/`(`TokenCipher` Keystore AES-256-GCM 토큰 암호화, `TokenAuthenticator` 동기화 락, `RemoteWebpImage` 인증된 `OkHttpClient` 전환), `.github/workflows/`(최소 권한 `contents: read`, 선택적 `OCI_SSH_KNOWN_HOSTS` 고정, SSH 임시 키 정리).

@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     rate_limit_auth_per_minute: int = 20
     rate_limit_join_per_minute: int = 10
     rate_limit_ai_menu_per_minute: int = 5
+    rate_limit_media_upload_per_minute: int = 30
 
     # AI 오늘의 메뉴 추천 (OpenAI + LangGraph + DeepAgents)
     openai_api_key: str = ""

@@ -233,3 +233,132 @@ def test_login_lockout_after_five_failures(client: TestClient, monkeypatch) -> N
     )
     assert locked.status_code == 429
     assert locked.json()["error"]["code"] == "ACCOUNT_LOCKED"
+
+
+def test_media_requires_auth_and_household_membership(
+    client: TestClient, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(global_settings, "media_storage_dir", str(tmp_path))
+    monkeypatch.setattr(global_settings, "rate_limit_enabled", False)
+
+    alice = _login(client, "alice_media")
+    bob = _login(client, "bob_media")
+    alice_hh = client.post(
+        "/api/v1/households",
+        json={"name": "앨리스집"},
+        headers=_auth(alice["access_token"]),
+    ).json()["id"]
+    client.post(
+        "/api/v1/households",
+        json={"name": "밥집"},
+        headers=_auth(bob["access_token"]),
+    )
+
+    urls = client.post(
+        f"/api/v1/households/{alice_hh}/items/photo-upload-url",
+        json={"detail_size_bytes": 1024, "thumb_size_bytes": 512, "content_type": "image/webp"},
+        headers=_auth(alice["access_token"]),
+    ).json()
+
+    valid_webp = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 16
+
+    # 타 가구 멤버(bob)는 앨리스 가구 미디어 경로에 업로드 불가(403)
+    bob_upload = client.put(
+        urls["thumb_upload_url"],
+        content=valid_webp,
+        headers=_auth(bob["access_token"]),
+    )
+    assert bob_upload.status_code == 403
+
+    # 위조된 비-WebP 바이트 업로드 차단(400)
+    bad_format = client.put(
+        urls["thumb_upload_url"],
+        content=b"<html>not a webp</html>",
+        headers=_auth(alice["access_token"]),
+    )
+    assert bad_format.status_code == 400
+    assert bad_format.json()["error"]["code"] == "INVALID_MEDIA_FORMAT"
+
+    # 잘못된 미디어 키 형식 차단(400)
+    bad_key = client.put(
+        "/api/v1/media/upload/arbitrary/path.webp",
+        content=valid_webp,
+        headers=_auth(alice["access_token"]),
+    )
+    assert bad_key.status_code == 400
+    assert bad_key.json()["error"]["code"] == "INVALID_MEDIA_KEY"
+
+    # 정상 업로드
+    ok_upload = client.put(
+        urls["thumb_upload_url"],
+        content=valid_webp,
+        headers=_auth(alice["access_token"]),
+    )
+    assert ok_upload.status_code == 200
+
+    media_url = f"/api/v1/media/{urls['thumb_image_key']}"
+    # 비인증 조회 차단(401)
+    assert client.get(media_url).status_code == 401
+    # 타 가구 멤버 조회 차단(403)
+    assert client.get(media_url, headers=_auth(bob["access_token"])).status_code == 403
+    # 같은 가구 멤버 조회 허용(200) + private 캐시 헤더
+    ok_get = client.get(media_url, headers=_auth(alice["access_token"]))
+    assert ok_get.status_code == 200
+    assert ok_get.content == valid_webp
+    assert "private" in ok_get.headers.get("cache-control", "")
+
+
+def test_media_upload_rate_limit_and_pruning(
+    client: TestClient, tmp_path, monkeypatch
+) -> None:
+    from app.core.rate_limit import RateLimiter
+
+    # RateLimiter 만료 키 자동 정리 검증
+    limiter = RateLimiter(window_seconds=0, max_keys=2)
+    assert limiter.hit("k1", 5) is True
+    assert limiter.hit("k2", 5) is True
+    assert limiter.hit("k3", 5) is True
+    assert len(limiter._hits) <= 2
+
+    # 미디어 업로드 Rate Limit (429) 검증
+    monkeypatch.setattr(global_settings, "media_storage_dir", str(tmp_path))
+    monkeypatch.setattr(global_settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(global_settings, "rate_limit_media_upload_per_minute", 2)
+
+    user = _login(client, "rl_media")
+    hh_id = client.post(
+        "/api/v1/households",
+        json={"name": "리밋집"},
+        headers=_auth(user["access_token"]),
+    ).json()["id"]
+    urls = client.post(
+        f"/api/v1/households/{hh_id}/items/photo-upload-url",
+        json={"detail_size_bytes": 1024, "thumb_size_bytes": 512, "content_type": "image/webp"},
+        headers=_auth(user["access_token"]),
+    ).json()
+    valid_webp = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 16
+    statuses = [
+        client.put(
+            urls["thumb_upload_url"],
+            content=valid_webp,
+            headers=_auth(user["access_token"]),
+        ).status_code
+        for _ in range(3)
+    ]
+    assert statuses == [200, 200, 429]
+
+
+def test_shopping_item_missing_returns_404_not_500(client: TestClient) -> None:
+    user = _login(client, "shop_404")
+    hh_id = client.post(
+        "/api/v1/households",
+        json={"name": "장보기집"},
+        headers=_auth(user["access_token"]),
+    ).json()["id"]
+    res = client.patch(
+        f"/api/v1/households/{hh_id}/shopping-items/999999",
+        json={"name": "없는품목"},
+        headers=_auth(user["access_token"]),
+    )
+    assert res.status_code == 404
+    assert res.json()["error"]["code"] == "SHOPPING_ITEM_NOT_FOUND"

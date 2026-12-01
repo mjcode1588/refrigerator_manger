@@ -11,14 +11,24 @@ from app.core.errors import AppError
 class RateLimiter:
     """IP+버킷 기준 슬라이딩 윈도우(60초) 제한기. 단일 프로세스 메모리 기반."""
 
-    def __init__(self, window_seconds: int = 60) -> None:
+    def __init__(self, window_seconds: int = 60, max_keys: int = 1024) -> None:
         self.window = window_seconds
+        self.max_keys = max_keys
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
+
+    def _prune_expired_locked(self, now: float) -> None:
+        expired_keys = [
+            k for k, q in self._hits.items() if not q or now - q[-1] > self.window
+        ]
+        for k in expired_keys:
+            del self._hits[k]
 
     def hit(self, key: str, limit: int) -> bool:
         now = time.monotonic()
         with self._lock:
+            if len(self._hits) >= self.max_keys and key not in self._hits:
+                self._prune_expired_locked(now)
             q = self._hits[key]
             while q and now - q[0] > self.window:
                 q.popleft()
@@ -54,3 +64,7 @@ def limit_join(request: Request) -> None:
 
 def limit_ai_menu(request: Request) -> None:
     _check(request, "ai_menu", settings.rate_limit_ai_menu_per_minute)
+
+
+def limit_media_upload(request: Request) -> None:
+    _check(request, "media_upload", settings.rate_limit_media_upload_per_minute)

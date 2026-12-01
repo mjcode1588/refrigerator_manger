@@ -112,6 +112,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -151,10 +152,14 @@ import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.net.URL
 import java.time.LocalDate
 import kotlin.math.abs
+
+val LocalOkHttpClient = staticCompositionLocalOf<OkHttpClient?> { null }
 
 private enum class ExpiryQuickFilter(val label: String) {
     ALL("보관 상태"),
@@ -3427,13 +3432,24 @@ private fun RemoteWebpImage(
     modifier: Modifier = Modifier,
     fallback: @Composable () -> Unit = {},
 ) {
+    val okHttpClient = LocalOkHttpClient.current
     var loadedBitmap by remember(imageUrl) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(imageUrl) {
+    LaunchedEffect(imageUrl, okHttpClient) {
         loadedBitmap = withContext(Dispatchers.IO) {
             runCatching {
-                URL(imageUrl).openStream().use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                if (okHttpClient != null) {
+                    val req = Request.Builder().url(imageUrl).get().build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        resp.body?.byteStream()?.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        }
+                    }
+                } else {
+                    URL(imageUrl).openStream().use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
                 }
             }.getOrNull()
         }

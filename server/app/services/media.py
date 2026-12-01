@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -8,6 +9,22 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.errors import AppError
 from app.db.models import Item
+
+MEDIA_KEY_PATTERN = re.compile(
+    r"^households/(\d+)/items/\d{8}/[0-9a-f]{32}_(detail|thumb)\.webp$"
+)
+
+
+def extract_household_id_from_media_key(image_key: str) -> int:
+    clean_key = image_key.lstrip("/")
+    match = MEDIA_KEY_PATTERN.fullmatch(clean_key)
+    if not match:
+        raise AppError("INVALID_MEDIA_KEY", "유효하지 않은 미디어 키 형식입니다.", 400)
+    return int(match.group(1))
+
+
+def is_valid_webp_bytes(payload: bytes) -> bool:
+    return len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"
 
 
 def generate_item_image_keys(household_id: int) -> tuple[str, str]:
@@ -43,6 +60,7 @@ def build_upload_url(image_key: str) -> str:
 
 
 def save_media_bytes(image_key: str, payload: bytes) -> Path:
+    extract_household_id_from_media_key(image_key)
     is_thumb = image_key.endswith("_thumb.webp")
     max_bytes = settings.media_max_thumb_bytes if is_thumb else settings.media_max_detail_bytes
     if len(payload) == 0:
@@ -54,6 +72,8 @@ def save_media_bytes(image_key: str, payload: bytes) -> Path:
             f"이미지 크기가 상한({limit_kb}KB)을 초과했습니다.",
             413,
         )
+    if not is_valid_webp_bytes(payload):
+        raise AppError("INVALID_MEDIA_FORMAT", "유효한 WebP 이미지 파일이 아닙니다.", 400)
     target = resolve_media_path(image_key)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(payload)

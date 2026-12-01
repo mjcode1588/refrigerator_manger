@@ -1,5 +1,8 @@
 name: Deploy Server to OCI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -39,10 +42,18 @@ jobs:
       - name: Configure SSH key
         env:
           OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SSH_KNOWN_HOSTS: ${{ secrets.OCI_SSH_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_key
           chmod 600 ~/.ssh/oci_key
+          if [ -n "${OCI_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$OCI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            echo "SSH_STRICT_HOST_KEY=yes" >> "$GITHUB_ENV"
+          else
+            echo "SSH_STRICT_HOST_KEY=accept-new" >> "$GITHUB_ENV"
+          fi
 
       - name: Pull, rebuild, and restart on OCI VM
         env:
@@ -50,7 +61,7 @@ jobs:
           OCI_USER: ${{ secrets.OCI_USER }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
         run: |
-          ssh -i ~/.ssh/oci_key -o StrictHostKeyChecking=accept-new "${OCI_USER}@${OCI_HOST}" bash -s <<'EOF'
+          ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" bash -s <<'EOF'
           set -euo pipefail
           APP_DIR="${OCI_APP_DIR:-$HOME/refrigerator_manger}"
           cd "$APP_DIR"
@@ -71,3 +82,7 @@ jobs:
           docker compose -f server/compose.prod.yml logs --tail=50 api
           exit 1
           EOF
+
+      - name: Clean up temporary SSH key
+        if: always()
+        run: rm -f ~/.ssh/oci_key
