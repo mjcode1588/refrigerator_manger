@@ -31,9 +31,12 @@ _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
 
 def create_app() -> FastAPI:
     settings.validate_production_security()
+    enable_docs = not settings.is_production
     app = FastAPI(
         title=settings.app_name,
-        openapi_url=f"{settings.api_v1_prefix}/openapi.json",
+        openapi_url=f"{settings.api_v1_prefix}/openapi.json" if enable_docs else None,
+        docs_url="/docs" if enable_docs else None,
+        redoc_url="/redoc" if enable_docs else None,
     )
 
     app.state.rate_limiter = RateLimiter()

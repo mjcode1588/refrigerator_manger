@@ -362,3 +362,18 @@ def test_shopping_item_missing_returns_404_not_500(client: TestClient) -> None:
     )
     assert res.status_code == 404
     assert res.json()["error"]["code"] == "SHOPPING_ITEM_NOT_FOUND"
+
+
+def test_docs_disabled_in_production(monkeypatch) -> None:
+    from app.main import create_app
+
+    monkeypatch.setattr(global_settings, "app_env", "production")
+    monkeypatch.setattr(global_settings, "jwt_secret_key", "x" * 64)
+    monkeypatch.setattr(global_settings, "allow_dev_login", False)
+    monkeypatch.setattr(global_settings, "family_registration_code", "our-home-secret-2026")
+
+    prod_app = create_app()
+    prod_client = TestClient(prod_app)
+    assert prod_client.get("/docs").status_code == 404
+    assert prod_client.get("/redoc").status_code == 404
+    assert prod_client.get("/api/v1/openapi.json").status_code == 404
