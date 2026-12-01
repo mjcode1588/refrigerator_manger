@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 val token by vm.isLoggedIn.collectAsState()
                 val householdId by vm.currentHouseholdId.collectAsState()
                 val households by vm.households.collectAsState()
+                val categories by vm.categories.collectAsState()
                 val nickname by vm.nickname.collectAsState()
                 val locationsTree by vm.locationTree.collectAsState()
                 val flatLocations by vm.flatLocations.collectAsState()
@@ -301,14 +302,23 @@ class MainActivity : ComponentActivity() {
                                         0 -> InventoryScreen(
                                             households = households,
                                             currentHouseholdId = householdId,
+                                            categories = categories,
                                             locationsTree = locationsTree,
                                             flatLocations = flatLocations,
                                             items = activeItems,
                                             expiringOnlyInitial = openExpiring,
                                             onSwitchHousehold = vm::switchHousehold,
-                                            onCreateLocation = vm::createLocation,
+                                            onUpdateHouseholdName = vm::updateHouseholdName,
+                                            onCreateLocation = { parentId, name, storageType, icon ->
+                                                vm.createLocation(parentId, name, storageType, icon)
+                                            },
+                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon ->
+                                                vm.updateLocation(locId, parentId, changeParent, name, storageType, icon)
+                                            },
+                                            onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
                                             onCreateItem = { req, photos -> vm.createItem(req, photos) },
+                                            onUpdateItem = vm::updateItem,
                                             onAdjustQuantity = vm::adjustQuantity,
                                             onMoveItem = vm::moveItem,
                                             onConsumeItem = { id, amount, remainingQuantity, note ->
@@ -320,6 +330,7 @@ class MainActivity : ComponentActivity() {
                                         1 -> ShoppingListScreen(
                                             householdName = currentHousehold?.name ?: "우리집",
                                             items = shoppingItems,
+                                            categories = categories,
                                             onRefresh = vm::refreshShoppingItems,
                                             onTogglePurchased = vm::toggleShoppingItemPurchased,
                                             onCreateItem = vm::createShoppingItem,
@@ -342,10 +353,29 @@ class MainActivity : ComponentActivity() {
                                             preferredMarts = currentHousehold?.preferredMarts,
                                             inviteCode = inviteCode,
                                             activities = activities,
+                                            categories = categories,
+                                            flatLocations = flatLocations,
+                                            activeItems = activeItems,
                                             notificationSettings = notificationSettings,
                                             onGenerateInvite = vm::generateInviteCode,
                                             onUpdateNotificationSettings = vm::updateNotificationSettings,
                                             onUpdateLocationSettings = vm::updateHouseholdLocationSettings,
+                                            onUpdateNickname = vm::updateNickname,
+                                            onUpdateHouseholdName = vm::updateHouseholdName,
+                                            onCreateCategory = vm::createCategory,
+                                            onUpdateCategory = { id, name, icon, colorHex ->
+                                                vm.updateCategory(id, name, icon, colorHex)
+                                            },
+                                            onSwapCategoryOrder = vm::swapCategoryOrder,
+                                            onDeleteCategory = vm::deleteCategory,
+                                            onCreateLocation = { parentId, name, storageType, icon ->
+                                                vm.createLocation(parentId, name, storageType, icon)
+                                            },
+                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon ->
+                                                vm.updateLocation(locId, parentId, changeParent, name, storageType, icon)
+                                            },
+                                            onSwapLocationOrder = vm::swapLocationOrder,
+                                            onDeleteLocation = vm::deleteLocation,
                                             onLogout = vm::logout,
                                         )
                                     }

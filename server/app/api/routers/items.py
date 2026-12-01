@@ -14,7 +14,6 @@ from app.schemas.item import (
     KST,
     ConsumeItemRequest,
     CreateItemRequest,
-    ItemCategory,
     ItemResponse,
     ItemStatus,
     PhotoUploadUrlRequest,
@@ -23,6 +22,7 @@ from app.schemas.item import (
     compute_expiry_meta,
 )
 from app.services.activity import record_activity
+from app.services.categories import validate_category_code
 from app.services.locations import build_location_paths, collect_descendant_ids
 from app.services.media import (
     build_media_url,
@@ -89,7 +89,7 @@ def list_items(
     location_id: int | None = Query(default=None),
     include_sublocations: bool = Query(default=True),
     item_status: ItemStatus = Query(default=ItemStatus.ACTIVE, alias="status"),
-    category: ItemCategory | None = Query(default=None),
+    category: str | None = Query(default=None, max_length=30),
     q: str | None = Query(default=None),
     sort: Literal["expiry", "recent", "name"] = Query(default="expiry"),
     _member: HouseholdMember = Depends(get_household_membership),
@@ -108,8 +108,8 @@ def list_items(
         else:
             stmt = stmt.where(Item.location_id == location_id)
 
-    if category is not None:
-        stmt = stmt.where(Item.category == category.value)
+    if category is not None and category.strip():
+        stmt = stmt.where(Item.category == category.strip().upper())
 
     if q and q.strip():
         pattern = f"%{q.strip()}%"
@@ -177,11 +177,13 @@ def create_item(
     if loc is None or loc.household_id != household_id:
         raise AppError("LOCATION_NOT_FOUND", "보관 장소를 찾을 수 없습니다.", 404)
 
+    category_code = validate_category_code(db, household_id, body.category)
+
     item = Item(
         household_id=household_id,
         location_id=body.location_id,
         name=body.name.strip(),
-        category=body.category.value,
+        category=category_code,
         quantity=body.quantity,
         initial_quantity=body.quantity,
         unit=body.unit.strip(),
@@ -246,7 +248,7 @@ def update_item(
     if body.name is not None:
         item.name = body.name.strip()
     if body.category is not None:
-        item.category = body.category.value
+        item.category = validate_category_code(db, household_id, body.category)
     if body.quantity is not None:
         item.quantity = body.quantity
         if body.quantity > item.initial_quantity:

@@ -35,11 +35,20 @@ interface ApiService {
     @GET("users/me")
     suspend fun getMe(): UserMeDto
 
+    @PATCH("users/me")
+    suspend fun updateMe(@Body body: UpdateUserMeRequest): UserSummaryDto
+
     @GET("households")
     suspend fun getHouseholds(): List<HouseholdDto>
 
     @POST("households")
     suspend fun createHousehold(@Body body: CreateHouseholdRequest): HouseholdDto
+
+    @PATCH("households/{householdId}")
+    suspend fun updateHousehold(
+        @Path("householdId") householdId: Long,
+        @Body body: UpdateHouseholdRequest,
+    ): HouseholdDto
 
     @PATCH("households/{householdId}/location-settings")
     suspend fun updateHouseholdLocationSettings(
@@ -59,6 +68,31 @@ interface ApiService {
         @Body body: CreateInviteRequest = CreateInviteRequest(),
     ): InviteCodeDto
 
+    @GET("households/{householdId}/categories")
+    suspend fun getCategories(
+        @Path("householdId") householdId: Long,
+    ): List<CategoryDto>
+
+    @POST("households/{householdId}/categories")
+    suspend fun createCategory(
+        @Path("householdId") householdId: Long,
+        @Body body: CreateCategoryRequest,
+    ): CategoryDto
+
+    @PATCH("households/{householdId}/categories/{categoryId}")
+    suspend fun updateCategory(
+        @Path("householdId") householdId: Long,
+        @Path("categoryId") categoryId: Long,
+        @Body body: UpdateCategoryRequest,
+    ): CategoryDto
+
+    @DELETE("households/{householdId}/categories/{categoryId}")
+    suspend fun deleteCategory(
+        @Path("householdId") householdId: Long,
+        @Path("categoryId") categoryId: Long,
+        @Query("move_to_code") moveToCode: String? = null,
+    ): Response<Unit>
+
     @GET("households/{householdId}/locations")
     suspend fun getLocations(
         @Path("householdId") householdId: Long,
@@ -71,12 +105,20 @@ interface ApiService {
         @Body body: CreateLocationRequest,
     ): LocationNodeDto
 
+    @PATCH("households/{householdId}/locations/{locationId}")
+    suspend fun updateLocation(
+        @Path("householdId") householdId: Long,
+        @Path("locationId") locationId: Long,
+        @Body body: UpdateLocationRequest,
+    ): LocationNodeDto
+
     @DELETE("households/{householdId}/locations/{locationId}")
     suspend fun deleteLocation(
         @Path("householdId") householdId: Long,
         @Path("locationId") locationId: Long,
-        @Query("strategy") strategy: String = "cascade",
-    )
+        @Query("strategy") strategy: String = "restrict",
+        @Query("move_to_location_id") moveToLocationId: Long? = null,
+    ): Response<Unit>
 
     @GET("households/{householdId}/items")
     suspend fun getItems(

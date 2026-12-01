@@ -11,6 +11,8 @@ import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
 import com.fridge.manager.core.network.MenuRecommendationRequestDto
 import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
+import com.fridge.manager.core.network.UpdateItemRequest
+import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.core.notification.ExpiryCheckWorker
 import com.fridge.manager.data.repository.AuthApiException
@@ -18,6 +20,7 @@ import com.fridge.manager.data.repository.FridgeRepository
 import com.fridge.manager.data.repository.ServerUnavailableException
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -75,6 +79,9 @@ class MainViewModel @Inject constructor(
     private val _households = MutableStateFlow<List<HouseholdInfo>>(emptyList())
     val households: StateFlow<List<HouseholdInfo>> = _households.asStateFlow()
 
+    private val _categories = MutableStateFlow<List<HouseholdCategory>>(emptyList())
+    val categories: StateFlow<List<HouseholdCategory>> = _categories.asStateFlow()
+
     private val _activities = MutableStateFlow<List<ActivityLogItem>>(emptyList())
     val activities: StateFlow<List<ActivityLogItem>> = _activities.asStateFlow()
 
@@ -95,6 +102,13 @@ class MainViewModel @Inject constructor(
 
     private val _isLoginLoading = MutableStateFlow(false)
     val isLoginLoading: StateFlow<Boolean> = _isLoginLoading.asStateFlow()
+
+    private fun readableError(err: Throwable, fallback: String): String {
+        if (err is HttpException) {
+            repository.extractErrorMessage(err)?.let { return it }
+        }
+        return err.message?.takeIf { it.isNotBlank() } ?: fallback
+    }
 
     fun clearMessage() {
         _message.value = null
@@ -183,6 +197,9 @@ class MainViewModel @Inject constructor(
             }
             repository.syncLocations(hhId)
             repository.syncItems(hhId)
+            _categories.value = runCatching {
+                repository.getCategories(hhId)
+            }.getOrDefault(_categories.value)
             _activities.value = repository.getActivities(hhId)
             _shoppingItems.value = repository.getShoppingItems(hhId)
             _menuRecommendations.value = runCatching {
@@ -197,20 +214,149 @@ class MainViewModel @Inject constructor(
         refreshAll()
     }
 
-    fun createLocation(parentId: Long?, name: String) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+    fun updateNickname(newNickname: String) = viewModelScope.launch {
+        val trimmed = newNickname.trim()
+        if (trimmed.isEmpty()) return@launch
         runCatching {
-            repository.createLocation(hhId, parentId, name)
-            _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message }
+            repository.updateNickname(trimmed)
+            _message.value = "닉네임을 변경했습니다."
+        }.onFailure { _message.value = readableError(it, "닉네임 변경에 실패했습니다.") }
     }
 
-    fun deleteLocation(locationId: Long) = viewModelScope.launch {
+    fun updateHouseholdName(newName: String) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return@launch
+        runCatching {
+            val updated = repository.updateHouseholdName(hhId, trimmed)
+            _households.value = _households.value.map { if (it.id == updated.id) updated else it }
+            _message.value = "냉장고 이름을 변경했습니다."
+        }.onFailure { _message.value = readableError(it, "냉장고 이름 변경에 실패했습니다.") }
+    }
+
+    fun createCategory(
+        name: String,
+        icon: String?,
+        colorHex: String?,
+    ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
-            repository.deleteLocation(hhId, locationId)
+            repository.createCategory(hhId, name = name, icon = icon, colorHex = colorHex)
+            _categories.value = repository.getCategories(hhId)
             _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message }
+            _message.value = "카테고리를 추가했습니다."
+        }.onFailure { _message.value = readableError(it, "카테고리 추가에 실패했습니다.") }
+    }
+
+    fun updateCategory(
+        categoryId: Long,
+        name: String?,
+        icon: String?,
+        colorHex: String?,
+        sortOrder: Int? = null,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            repository.updateCategory(
+                householdId = hhId,
+                categoryId = categoryId,
+                name = name,
+                icon = icon,
+                colorHex = colorHex,
+                sortOrder = sortOrder,
+            )
+            _categories.value = repository.getCategories(hhId)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "카테고리를 수정했습니다."
+        }.onFailure { _message.value = readableError(it, "카테고리 수정에 실패했습니다.") }
+    }
+
+    fun swapCategoryOrder(first: HouseholdCategory, second: HouseholdCategory) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val firstOrder = first.sortOrder
+        val secondOrder = if (second.sortOrder == firstOrder) firstOrder + 1 else second.sortOrder
+        runCatching {
+            repository.updateCategory(hhId, first.id, sortOrder = secondOrder)
+            repository.updateCategory(hhId, second.id, sortOrder = firstOrder)
+            _categories.value = repository.getCategories(hhId)
+        }.onFailure { _message.value = readableError(it, "카테고리 순서 변경에 실패했습니다.") }
+    }
+
+    fun deleteCategory(categoryId: Long, moveToCode: String?) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            repository.deleteCategory(hhId, categoryId, moveToCode)
+            _categories.value = repository.getCategories(hhId)
+            _shoppingItems.value = repository.getShoppingItems(hhId)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "카테고리를 삭제했습니다."
+        }.onFailure { _message.value = readableError(it, "카테고리 삭제에 실패했습니다.") }
+    }
+
+    fun createLocation(
+        parentId: Long?,
+        name: String,
+        storageType: String = "CUSTOM",
+        icon: String? = null,
+        sortOrder: Int = 0,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            repository.createLocation(hhId, parentId, name, storageType, icon, sortOrder)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "보관 장소를 추가했습니다."
+        }.onFailure { _message.value = readableError(it, "보관 장소 추가에 실패했습니다.") }
+    }
+
+    fun updateLocation(
+        locationId: Long,
+        parentId: Long?,
+        changeParent: Boolean,
+        name: String?,
+        storageType: String?,
+        icon: String?,
+        sortOrder: Int? = null,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            repository.updateLocation(
+                householdId = hhId,
+                locationId = locationId,
+                request = UpdateLocationRequest(
+                    parentId = parentId,
+                    changeParent = changeParent,
+                    name = name?.trim()?.takeIf { it.isNotEmpty() },
+                    storageType = storageType,
+                    icon = icon?.trim()?.takeIf { it.isNotEmpty() },
+                    sortOrder = sortOrder,
+                ),
+            )
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "보관 장소를 수정했습니다."
+        }.onFailure { _message.value = readableError(it, "보관 장소 수정에 실패했습니다.") }
+    }
+
+    fun swapLocationOrder(first: StorageLocationNode, second: StorageLocationNode) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val firstOrder = first.sortOrder
+        val secondOrder = if (second.sortOrder == firstOrder) firstOrder + 1 else second.sortOrder
+        runCatching {
+            repository.updateLocation(hhId, first.id, UpdateLocationRequest(sortOrder = secondOrder))
+            repository.updateLocation(hhId, second.id, UpdateLocationRequest(sortOrder = firstOrder))
+        }.onFailure { _message.value = readableError(it, "정렬 순서 변경에 실패했습니다.") }
+    }
+
+    fun deleteLocation(
+        locationId: Long,
+        strategy: String = "restrict",
+        moveToLocationId: Long? = null,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            repository.deleteLocation(hhId, locationId, strategy, moveToLocationId)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "보관 장소를 삭제했습니다."
+        }.onFailure { _message.value = readableError(it, "보관 장소 삭제에 실패했습니다.") }
     }
 
     fun createItem(
@@ -227,7 +373,19 @@ class MainViewModel @Inject constructor(
             }
             repository.createItem(hhId, finalRequest)
             _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message }
+        }.onFailure { _message.value = readableError(it, "품목 등록에 실패했습니다.") }
+    }
+
+    fun updateItem(
+        itemId: Long,
+        request: UpdateItemRequest,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            repository.updateItem(hhId, itemId, request)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "품목 정보를 수정했습니다."
+        }.onFailure { _message.value = readableError(it, "품목 수정에 실패했습니다.") }
     }
 
     fun adjustQuantity(item: FoodItem, delta: Double) = viewModelScope.launch {
@@ -488,6 +646,7 @@ class MainViewModel @Inject constructor(
         repository.logout()
         ExpiryCheckWorker.cancel(appContext)
         _households.value = emptyList()
+        _categories.value = emptyList()
         _activities.value = emptyList()
         _shoppingItems.value = emptyList()
         _menuRecommendations.value = emptyList()

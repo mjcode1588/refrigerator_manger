@@ -27,6 +27,7 @@ from app.schemas.household import (
     UpdateHouseholdRequest,
 )
 from app.services.activity import record_activity
+from app.services.categories import ensure_default_categories
 
 router = APIRouter(prefix="/households", tags=["households"])
 
@@ -102,6 +103,8 @@ def create_household(
 
     if body.create_default_locations:
         _create_default_locations(db, household.id)
+
+    ensure_default_categories(db, household.id)
 
     db.commit()
     db.refresh(household)

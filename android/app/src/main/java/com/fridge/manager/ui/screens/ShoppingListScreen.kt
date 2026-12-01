@@ -63,7 +63,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
+import com.fridge.manager.ui.components.effectiveCategories
+import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.time.OffsetDateTime
@@ -71,26 +74,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.round
 
-private data class ShoppingCategoryOption(
-    val code: String,
-    val label: String,
-)
-
-private val SHOPPING_CATEGORIES = listOf(
-    ShoppingCategoryOption("FRESH", "채소/과일"),
-    ShoppingCategoryOption("MEAT_FISH", "정육/수산"),
-    ShoppingCategoryOption("DAIRY", "유제품"),
-    ShoppingCategoryOption("PROCESSED", "가공식품"),
-    ShoppingCategoryOption("BEVERAGE", "음료"),
-    ShoppingCategoryOption("SAUCE", "양념/소스"),
-    ShoppingCategoryOption("ETC", "기타"),
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShoppingListScreen(
     householdName: String,
     items: List<ShoppingItem>,
+    categories: List<HouseholdCategory>,
     onRefresh: () -> Unit,
     onTogglePurchased: (ShoppingItem) -> Unit,
     onCreateItem: (name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
@@ -237,6 +226,7 @@ fun ShoppingListScreen(
                         items(unpurchasedItems, key = { it.id }) { item ->
                             ShoppingItemCard(
                                 item = item,
+                                categories = categories,
                                 modifier = Modifier.animateItem(),
                                 onTogglePurchased = { onTogglePurchased(item) },
                                 onEdit = {
@@ -279,6 +269,7 @@ fun ShoppingListScreen(
                         items(purchasedItems, key = { it.id }) { item ->
                             ShoppingItemCard(
                                 item = item,
+                                categories = categories,
                                 modifier = Modifier.animateItem(),
                                 onTogglePurchased = { onTogglePurchased(item) },
                                 onEdit = {
@@ -297,6 +288,7 @@ fun ShoppingListScreen(
     if (showEditorSheet) {
         ShoppingItemEditorSheet(
             initialItem = editingItem,
+            categories = categories,
             onDismiss = { showEditorSheet = false },
             onSave = { name, category, quantity, unit, memo ->
                 val current = editingItem
@@ -370,6 +362,7 @@ fun ShoppingListScreen(
 @Composable
 private fun ShoppingItemCard(
     item: ShoppingItem,
+    categories: List<HouseholdCategory>,
     modifier: Modifier = Modifier,
     onTogglePurchased: () -> Unit,
     onEdit: () -> Unit,
@@ -381,8 +374,8 @@ private fun ShoppingItemCard(
     } else {
         FreshKitchenColors.SurfaceWhite
     }
-    val categoryLabel = remember(item.category) {
-        SHOPPING_CATEGORIES.find { it.code == item.category }?.label ?: "기타"
+    val categoryLabel = remember(item.category, categories) {
+        resolveCategoryVisual(item.category, categories).label
     }
     val formattedQty = remember(item.quantity, item.unit) {
         val rounded = round(item.quantity * 100.0) / 100.0
@@ -552,12 +545,19 @@ private fun ShoppingItemCard(
 @Composable
 private fun ShoppingItemEditorSheet(
     initialItem: ShoppingItem?,
+    categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
     onSave: (name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val availableCategories = remember(categories) { effectiveCategories(categories) }
     var name by remember(initialItem) { mutableStateOf(initialItem?.name.orEmpty()) }
-    var category by remember(initialItem) { mutableStateOf(initialItem?.category ?: "ETC") }
+    var category by remember(initialItem, availableCategories) {
+        mutableStateOf(
+            initialItem?.category ?: availableCategories.find { it.code == "ETC" }?.code
+                ?: availableCategories.first().code,
+        )
+    }
     var quantityText by remember(initialItem) {
         mutableStateOf(
             initialItem?.quantity?.let {
@@ -640,12 +640,12 @@ private fun ShoppingItemEditorSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                SHOPPING_CATEGORIES.forEach { option ->
-                    val selected = category == option.code
+                availableCategories.forEach { option ->
+                    val selected = category.equals(option.code, ignoreCase = true)
                     FilterChip(
                         selected = selected,
                         onClick = { category = option.code },
-                        label = { Text(option.label) },
+                        label = { Text(option.name) },
                         shape = FreshKitchenShapes.Pill,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = FreshKitchenColors.PrimarySoft,

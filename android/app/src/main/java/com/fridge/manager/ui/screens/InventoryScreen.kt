@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
@@ -133,10 +134,18 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fridge.manager.core.network.CreateItemRequest
+import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.ui.components.ItemEditBottomSheet
+import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
+import com.fridge.manager.ui.components.effectiveCategories
+import com.fridge.manager.ui.components.resolveCategoryVisual
+import com.fridge.manager.ui.components.resolveLocationIconVector
+import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -153,54 +162,41 @@ private enum class ExpiryQuickFilter(val label: String) {
     EXPIRED("만료 품목"),
 }
 
-private data class CategoryMeta(
-    val code: String,
-    val label: String,
-    val icon: ImageVector,
-    val iconTint: Color,
-    val tintBg: Color,
-)
-
-private val CATEGORIES = listOf(
-    CategoryMeta("FRESH", "신선식품", Icons.Outlined.Eco, Color(0xFF15803D), Color(0xFFECFDF5)),
-    CategoryMeta("MEAT_FISH", "육류/수산", Icons.Outlined.SetMeal, Color(0xFFB91C1C), Color(0xFFFEF2F2)),
-    CategoryMeta("DAIRY", "유제품", Icons.Outlined.LocalDrink, Color(0xFF0369A1), Color(0xFFF0F9FF)),
-    CategoryMeta("PROCESSED", "가공/완제품", Icons.Outlined.TakeoutDining, Color(0xFFB45309), Color(0xFFFFFBEB)),
-    CategoryMeta("BEVERAGE", "음료", Icons.Outlined.LocalCafe, Color(0xFF6D28D9), Color(0xFFF5F3FF)),
-    CategoryMeta("SAUCE", "양념/소스", Icons.Outlined.SoupKitchen, Color(0xFFC2410C), Color(0xFFFFF7ED)),
-    CategoryMeta("ETC", "기타", Icons.Outlined.Inventory2, Color(0xFF475569), Color(0xFFF1F5F9)),
-)
-
-private fun resolveLocationVector(loc: StorageLocationNode): ImageVector {
-    val name = loc.name
-    return when {
-        name.contains("냉동") -> Icons.Outlined.AcUnit
-        name.contains("냉장") -> Icons.Outlined.Kitchen
-        name.contains("야채") || name.contains("채소") || name.contains("신선") -> Icons.Outlined.Eco
-        name.contains("실온") || name.contains("팬트리") || name.contains("선반") -> Icons.Outlined.Inventory2
-        else -> Icons.Outlined.Folder
-    }
-}
+private fun resolveLocationVector(loc: StorageLocationNode): ImageVector =
+    resolveLocationIconVector(loc)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InventoryScreen(
     households: List<HouseholdInfo>,
     currentHouseholdId: Long?,
+    categories: List<HouseholdCategory>,
     locationsTree: List<StorageLocationNode>,
     flatLocations: List<StorageLocationNode>,
     items: List<FoodItem>,
     expiringOnlyInitial: Boolean,
     onSwitchHousehold: (Long) -> Unit,
-    onCreateLocation: (parentId: Long?, name: String) -> Unit,
-    onDeleteLocation: (locationId: Long) -> Unit,
+    onUpdateHouseholdName: (String) -> Unit,
+    onCreateLocation: (parentId: Long?, name: String, storageType: String, icon: String?) -> Unit,
+    onUpdateLocation: (
+        locationId: Long,
+        parentId: Long?,
+        changeParent: Boolean,
+        name: String?,
+        storageType: String?,
+        icon: String?,
+    ) -> Unit,
+    onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
+    onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
     onCreateItem: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
+    onUpdateItem: (itemId: Long, request: UpdateItemRequest) -> Unit,
     onAdjustQuantity: (FoodItem, Double) -> Unit,
     onMoveItem: (itemId: Long, newLocationId: Long) -> Unit,
     onConsumeItem: (itemId: Long, amount: Double?, remainingQuantity: Double?, note: String?) -> Unit,
     onDiscardItem: (Long) -> Unit,
     onOpenProfile: () -> Unit = {},
 ) {
+    val availableCategories = remember(categories) { effectiveCategories(categories) }
     var selectedLocationId by remember { mutableStateOf<Long?>(null) }
     var includeSubLocations by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
@@ -211,13 +207,12 @@ fun InventoryScreen(
     var sortByName by remember { mutableStateOf(false) }
     var showTreeManager by remember { mutableStateOf(false) }
     var showAddItemSheet by remember { mutableStateOf(false) }
-    var showAddLocationParentId by remember { mutableStateOf<Long?>(null) }
-    var showAddLocationDialog by remember { mutableStateOf(false) }
+    var showEditHouseholdNameDialog by remember { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
     var showCategoryMenu by remember { mutableStateOf(false) }
     var showStatusMenu by remember { mutableStateOf(false) }
     var moveTargetItem by remember { mutableStateOf<FoodItem?>(null) }
-    var deleteTargetLocation by remember { mutableStateOf<StorageLocationNode?>(null) }
+    var editTargetItem by remember { mutableStateOf<FoodItem?>(null) }
     var discardTargetItem by remember { mutableStateOf<FoodItem?>(null) }
     var detailTargetItemId by remember { mutableStateOf<Long?>(null) }
     val detailTargetItem = remember(items, detailTargetItemId) {
@@ -321,7 +316,7 @@ fun InventoryScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(FreshKitchenShapes.Control)
-                                    .clickable(enabled = households.size > 1) { showHouseholdMenu = true }
+                                    .clickable { showHouseholdMenu = true }
                                     .padding(vertical = 4.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -347,14 +342,12 @@ fun InventoryScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (households.size > 1) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                                        contentDescription = "가구 전환",
-                                        tint = FreshKitchenColors.TextMuted,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = "냉장고 전환 또는 이름 수정",
+                                    tint = FreshKitchenColors.TextMuted,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                             DropdownMenu(
                                 expanded = showHouseholdMenu,
@@ -376,6 +369,22 @@ fun InventoryScreen(
                                         },
                                     )
                                 }
+                                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = null,
+                                            tint = FreshKitchenColors.PrimaryTealDeep,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    text = { Text("냉장고 이름 수정") },
+                                    onClick = {
+                                        showHouseholdMenu = false
+                                        showEditHouseholdNameDialog = true
+                                    },
+                                )
                             }
                         }
 
@@ -561,103 +570,7 @@ fun InventoryScreen(
 
             // Collapsible Tree Management Panel
             item {
-                AnimatedVisibility(
-                    visible = showTreeManager,
-                    enter = fadeIn(
-                        animationSpec = tween(
-                            durationMillis = FreshKitchenMotion.StandardMs,
-                            easing = FreshKitchenMotion.EnterEasing,
-                        ),
-                    ) + expandVertically(
-                        animationSpec = tween(
-                            durationMillis = FreshKitchenMotion.StandardMs,
-                            easing = FreshKitchenMotion.EnterEasing,
-                        ),
-                    ),
-                    exit = fadeOut(
-                        animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
-                    ) + shrinkVertically(
-                        animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
-                    ),
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        shape = FreshKitchenShapes.Card,
-                        color = FreshKitchenColors.SurfaceWhite,
-                        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "보관 장소 트리 편집",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = FreshKitchenColors.TextPrimary,
-                                )
-                                TextButton(onClick = {
-                                    showAddLocationParentId = null
-                                    showAddLocationDialog = true
-                                }) {
-                                    Text(
-                                        text = "+ 최상위 장소",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = FreshKitchenColors.PrimaryTealDeep,
-                                    )
-                                }
-                            }
-                            flatLocations.forEach { loc ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = (loc.depth * 14).dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = resolveLocationVector(loc),
-                                            contentDescription = null,
-                                            tint = FreshKitchenColors.PrimaryTealDeep,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = loc.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = FreshKitchenColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Row {
-                                        TextButton(onClick = {
-                                            showAddLocationParentId = loc.id
-                                            showAddLocationDialog = true
-                                        }) { Text("+하위", style = MaterialTheme.typography.labelMedium) }
-                                        TextButton(onClick = { deleteTargetLocation = loc }) {
-                                            Text(
-                                                text = "삭제",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = FreshKitchenColors.ExpiredText,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                // Storage location management now opens StorageLocationManagementBottomSheet via showTreeManager
             }
 
             // Clean Pill Search Bar & Filter Chips Row
@@ -757,7 +670,9 @@ fun InventoryScreen(
 
                         // Category dropdown pill
                         Box {
-                            val selectedCatLabel = CATEGORIES.find { it.code == selectedCategory }?.label ?: "카테고리"
+                            val selectedCatLabel = selectedCategory?.let { code ->
+                                resolveCategoryVisual(code, availableCategories).label
+                            } ?: "카테고리"
                             Surface(
                                 onClick = { showCategoryMenu = true },
                                 shape = FreshKitchenShapes.Pill,
@@ -793,17 +708,18 @@ fun InventoryScreen(
                                         showCategoryMenu = false
                                     },
                                 )
-                                CATEGORIES.forEach { cat ->
+                                availableCategories.forEach { cat ->
+                                    val visual = cat.toVisual()
                                     DropdownMenuItem(
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = cat.icon,
+                                                imageVector = visual.icon,
                                                 contentDescription = null,
-                                                tint = cat.iconTint,
+                                                tint = visual.accent,
                                                 modifier = Modifier.size(18.dp),
                                             )
                                         },
-                                        text = { Text(cat.label) },
+                                        text = { Text(visual.label) },
                                         onClick = {
                                             selectedCategory = cat.code
                                             showCategoryMenu = false
@@ -982,6 +898,7 @@ fun InventoryScreen(
                 items(filteredItems, key = { "item-${it.id}" }) { item ->
                     FreshItemCard(
                         item = item,
+                        categories = availableCategories,
                         baselineQuantity = item.initialQuantity,
                         onClick = { detailTargetItemId = item.id },
                         onAdjustQuantity = onAdjustQuantity,
@@ -1042,67 +959,47 @@ fun InventoryScreen(
         }
     }
 
-    if (showAddLocationDialog) {
-        var locName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddLocationDialog = false },
-            title = { Text("보관 장소 추가", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                OutlinedTextField(
-                    value = locName,
-                    onValueChange = { locName = it },
-                    label = { Text("장소 이름 (예: 야채칸, 1단 선반)") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (locName.isNotBlank()) {
-                            onCreateLocation(showAddLocationParentId, locName.trim())
-                            showAddLocationDialog = false
-                        }
-                    },
-                    shape = FreshKitchenShapes.Control,
-                    colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.PrimaryTealDeep),
-                ) { Text("추가") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddLocationDialog = false }) { Text("취소") }
-            },
+    if (showTreeManager) {
+        StorageLocationManagementBottomSheet(
+            flatLocations = flatLocations,
+            activeItems = items,
+            onDismiss = { showTreeManager = false },
+            onCreateLocation = onCreateLocation,
+            onUpdateLocation = onUpdateLocation,
+            onSwapLocationOrder = onSwapLocationOrder,
+            onDeleteLocation = onDeleteLocation,
         )
     }
 
-    if (deleteTargetLocation != null) {
-        val locToDelete = deleteTargetLocation!!
+    if (showEditHouseholdNameDialog) {
+        var hhNameInput by remember(currentHouseholdName) { mutableStateOf(currentHouseholdName) }
         AlertDialog(
-            onDismissRequest = { deleteTargetLocation = null },
-            title = { Text("보관 장소를 삭제할까요?", style = MaterialTheme.typography.titleMedium) },
+            onDismissRequest = { showEditHouseholdNameDialog = false },
+            containerColor = FreshKitchenColors.SurfaceWhite,
+            title = { Text("냉장고(가구) 이름 수정") },
             text = {
-                Text(
-                    text = "'${locToDelete.name}' 장소를 삭제합니다. 하위 구역이나 보관 품목이 있으면 먼저 정리해야 할 수 있어요.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FreshKitchenColors.TextSecondary,
+                OutlinedTextField(
+                    value = hhNameInput,
+                    onValueChange = { hhNameInput = it },
+                    label = { Text("냉장고 이름") },
+                    singleLine = true,
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteLocation(locToDelete.id)
-                        deleteTargetLocation = null
+                        onUpdateHouseholdName(hhNameInput.trim())
+                        showEditHouseholdNameDialog = false
                     },
+                    enabled = hhNameInput.trim().isNotEmpty(),
                     shape = FreshKitchenShapes.Control,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.ExpiredText,
-                        contentColor = Color.White,
-                    ),
-                ) { Text("삭제") }
+                    colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.PrimaryTealDeep),
+                ) { Text("저장") }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTargetLocation = null }) {
-                    Text("취소", color = FreshKitchenColors.TextSecondary)
-                }
+                TextButton(onClick = { showEditHouseholdNameDialog = false }) { Text("취소") }
             },
         )
     }
@@ -1215,6 +1112,7 @@ fun InventoryScreen(
         ) {
             AddItemSheetContent(
                 flatLocations = flatLocations,
+                categories = availableCategories,
                 initialLocationId = selectedLocationId ?: flatLocations.first().id,
                 onDismiss = { showAddItemSheet = false },
                 onSubmit = { req, photos ->
@@ -1245,7 +1143,12 @@ fun InventoryScreen(
         ) {
             FoodItemDetailSheetContent(
                 item = detailTargetItem,
+                categories = availableCategories,
                 onDismiss = { detailTargetItemId = null },
+                onEditClick = {
+                    editTargetItem = detailTargetItem
+                    detailTargetItemId = null
+                },
                 onAdjustQuantity = onAdjustQuantity,
                 onMoveClick = { moveTargetItem = detailTargetItem },
                 onRecordRemaining = { id, remainingQuantity, note ->
@@ -1263,6 +1166,19 @@ fun InventoryScreen(
                 },
             )
         }
+    }
+
+    editTargetItem?.let { editing ->
+        ItemEditBottomSheet(
+            item = editing,
+            categories = availableCategories,
+            flatLocations = flatLocations,
+            onDismiss = { editTargetItem = null },
+            onSave = { req ->
+                onUpdateItem(editing.id, req)
+                editTargetItem = null
+            },
+        )
     }
 }
 
@@ -1450,6 +1366,7 @@ private fun formatQuantity(quantity: Double): String {
 @Composable
 private fun FreshItemCard(
     item: FoodItem,
+    categories: List<HouseholdCategory>,
     baselineQuantity: Double = item.quantity,
     onClick: () -> Unit,
     onAdjustQuantity: (FoodItem, Double) -> Unit,
@@ -1458,7 +1375,9 @@ private fun FreshItemCard(
     onDiscardItem: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val catMeta = CATEGORIES.find { it.code == item.category } ?: CATEGORIES.last()
+    val catMeta = remember(item.category, categories) {
+        resolveCategoryVisual(item.category, categories)
+    }
     val badgeStyle = resolveExpiryBadgeStyle(item)
     val dDayText = badgeStyle.text
     val badgeBg = badgeStyle.bgColor
@@ -1491,8 +1410,8 @@ private fun FreshItemCard(
                 Surface(
                     modifier = Modifier.size(46.dp),
                     shape = FreshKitchenShapes.Control,
-                    color = catMeta.tintBg,
-                    border = BorderStroke(1.dp, catMeta.iconTint.copy(alpha = 0.12f)),
+                    color = catMeta.softBg,
+                    border = BorderStroke(1.dp, catMeta.accent.copy(alpha = 0.12f)),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!item.thumbImageUrl.isNullOrBlank()) {
@@ -1504,7 +1423,7 @@ private fun FreshItemCard(
                                     Icon(
                                         imageVector = catMeta.icon,
                                         contentDescription = catMeta.label,
-                                        tint = catMeta.iconTint,
+                                        tint = catMeta.accent,
                                         modifier = Modifier.size(22.dp),
                                     )
                                 },
@@ -1513,7 +1432,7 @@ private fun FreshItemCard(
                             Icon(
                                 imageVector = catMeta.icon,
                                 contentDescription = catMeta.label,
-                                tint = catMeta.iconTint,
+                                tint = catMeta.accent,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -1791,14 +1710,18 @@ private enum class PhotoScanMode(val label: String, val hint: String) {
 @Composable
 private fun AddItemSheetContent(
     flatLocations: List<StorageLocationNode>,
+    categories: List<HouseholdCategory>,
     initialLocationId: Long,
     onDismiss: () -> Unit,
     onSubmit: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
 ) {
     val context = LocalContext.current
+    val availableCategories = remember(categories) { effectiveCategories(categories) }
     var name by remember { mutableStateOf("") }
     var locationId by remember { mutableStateOf(initialLocationId) }
-    var category by remember { mutableStateOf("FRESH") }
+    var category by remember(availableCategories) {
+        mutableStateOf(availableCategories.firstOrNull()?.code ?: "ETC")
+    }
     var qty by remember { mutableStateOf(1.0) }
     var unit by remember { mutableStateOf("개") }
     var expiryType by remember { mutableStateOf("USE_BY") }
@@ -2276,12 +2199,13 @@ private fun AddItemSheetContent(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CATEGORIES.forEach { cat ->
+                availableCategories.forEach { cat ->
+                    val visual = cat.toVisual()
                     LocationPillChip(
-                        label = cat.label,
-                        leadingIcon = cat.icon,
-                        leadingIconTint = cat.iconTint,
-                        selected = category == cat.code,
+                        label = visual.label,
+                        leadingIcon = visual.icon,
+                        leadingIconTint = visual.accent,
+                        selected = category.equals(cat.code, ignoreCase = true),
                         onClick = { category = cat.code },
                     )
                 }
@@ -2617,14 +2541,18 @@ private fun AddItemSheetContent(
 @Composable
 private fun FoodItemDetailSheetContent(
     item: FoodItem,
+    categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
+    onEditClick: () -> Unit,
     onAdjustQuantity: (FoodItem, Double) -> Unit,
     onMoveClick: () -> Unit,
     onRecordRemaining: (itemId: Long, remainingQuantity: Double, note: String?) -> Unit,
     onConsumeItem: (Long) -> Unit,
     onDiscardItem: (Long) -> Unit,
 ) {
-    val catMeta = CATEGORIES.find { it.code == item.category } ?: CATEGORIES.last()
+    val catMeta = remember(item.category, categories) {
+        resolveCategoryVisual(item.category, categories)
+    }
     val badgeStyle = resolveExpiryBadgeStyle(item)
     val qtyDisplay = formatQuantity(item.quantity)
 
@@ -2679,7 +2607,7 @@ private fun FoodItemDetailSheetContent(
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header: Category Icon + Badges + Name + Close Button
+        // Header: Category Icon + Badges + Name + Edit & Close Buttons
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
@@ -2688,14 +2616,14 @@ private fun FoodItemDetailSheetContent(
             Surface(
                 modifier = Modifier.size(52.dp),
                 shape = FreshKitchenShapes.Card,
-                color = catMeta.tintBg,
-                border = BorderStroke(1.dp, catMeta.iconTint.copy(alpha = 0.14f)),
+                color = catMeta.softBg,
+                border = BorderStroke(1.dp, catMeta.accent.copy(alpha = 0.14f)),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = catMeta.icon,
                         contentDescription = catMeta.label,
-                        tint = catMeta.iconTint,
+                        tint = catMeta.accent,
                         modifier = Modifier.size(26.dp),
                     )
                 }
@@ -2711,12 +2639,12 @@ private fun FoodItemDetailSheetContent(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = FreshKitchenColors.PrimarySoft,
+                        color = catMeta.softBg,
                     ) {
                         Text(
                             text = catMeta.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = FreshKitchenColors.PrimaryTealDeep,
+                            color = catMeta.accent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
@@ -2739,19 +2667,35 @@ private fun FoodItemDetailSheetContent(
                 )
             }
 
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(FreshKitchenColors.SurfaceMuted),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "닫기",
-                    tint = FreshKitchenColors.TextMuted,
-                    modifier = Modifier.size(18.dp),
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(
+                    onClick = onEditClick,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(FreshKitchenColors.PrimarySoft),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "정보 수정",
+                        tint = FreshKitchenColors.PrimaryTealDeep,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(FreshKitchenColors.SurfaceMuted),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "닫기",
+                        tint = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
 
@@ -2777,7 +2721,7 @@ private fun FoodItemDetailSheetContent(
                             Icon(
                                 imageVector = catMeta.icon,
                                 contentDescription = catMeta.label,
-                                tint = catMeta.iconTint,
+                                tint = catMeta.accent,
                                 modifier = Modifier.size(40.dp),
                             )
                         }

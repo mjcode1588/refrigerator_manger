@@ -67,7 +67,7 @@ def compute_expiry_meta(
 class CreateItemRequest(BaseModel):
     location_id: int
     name: str = Field(min_length=1, max_length=150)
-    category: ItemCategory = ItemCategory.ETC
+    category: str = Field(default=ItemCategory.ETC.value, min_length=1, max_length=30)
     quantity: Decimal = Field(default=Decimal("1"), gt=0)
     unit: str = Field(default="개", min_length=1, max_length=30)
     expiry_date: date | None = None
@@ -75,6 +75,11 @@ class CreateItemRequest(BaseModel):
     memo: str | None = Field(default=None, max_length=500)
     detail_image_key: str | None = Field(default=None, max_length=255)
     thumb_image_key: str | None = Field(default=None, max_length=255)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, v: str) -> str:
+        return v.strip().upper() if isinstance(v, str) else v
 
     @field_validator("memo", mode="before")
     @classmethod
@@ -85,7 +90,7 @@ class CreateItemRequest(BaseModel):
 class UpdateItemRequest(BaseModel):
     location_id: int | None = None
     name: str | None = Field(default=None, min_length=1, max_length=150)
-    category: ItemCategory | None = None
+    category: str | None = Field(default=None, min_length=1, max_length=30)
     quantity: Decimal | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, min_length=1, max_length=30)
     expiry_date: date | None = None
@@ -95,6 +100,11 @@ class UpdateItemRequest(BaseModel):
     detail_image_key: str | None = Field(default=None, max_length=255)
     thumb_image_key: str | None = Field(default=None, max_length=255)
     clear_images: bool = False
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, v: str | None) -> str | None:
+        return v.strip().upper() if isinstance(v, str) else v
 
     @field_validator("memo", mode="before")
     @classmethod

@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routers.activities import router as activities_router
 from app.api.routers.auth import router as auth_router
+from app.api.routers.categories import router as categories_router
 from app.api.routers.households import router as households_router
 from app.api.routers.items import router as items_router
 from app.api.routers.locations import router as locations_router
@@ -70,6 +71,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router, prefix=settings.api_v1_prefix)
     app.include_router(households_router, prefix=settings.api_v1_prefix)
+    app.include_router(categories_router, prefix=settings.api_v1_prefix)
     app.include_router(locations_router, prefix=settings.api_v1_prefix)
     app.include_router(items_router, prefix=settings.api_v1_prefix)
     app.include_router(activities_router, prefix=settings.api_v1_prefix)

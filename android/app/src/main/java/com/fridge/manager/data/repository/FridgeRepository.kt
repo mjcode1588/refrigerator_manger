@@ -9,7 +9,9 @@ import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.AddMissingToShoppingRequestDto
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
+import com.fridge.manager.core.network.CategoryDto
 import com.fridge.manager.core.network.ConsumeItemRequest
+import com.fridge.manager.core.network.CreateCategoryRequest
 import com.fridge.manager.core.network.RefreshRequest
 import com.fridge.manager.core.network.CreateHouseholdRequest
 import com.fridge.manager.core.network.CreateItemRequest
@@ -32,14 +34,19 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 import java.net.URI
+import com.fridge.manager.core.network.UpdateCategoryRequest
 import com.fridge.manager.core.network.UpdateHouseholdLocationRequest
+import com.fridge.manager.core.network.UpdateHouseholdRequest
 import com.fridge.manager.core.network.UpdateItemRequest
+import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
+import com.fridge.manager.core.network.UpdateUserMeRequest
 import com.fridge.manager.core.database.AppDatabase
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
@@ -145,7 +152,7 @@ class FridgeRepository @Inject constructor(
         }
     }
 
-    private fun extractErrorMessage(err: HttpException): String? {
+    internal fun extractErrorMessage(err: HttpException): String? {
         val raw = runCatching { err.response()?.errorBody()?.string() }.getOrNull() ?: return null
         return runCatching {
             errorJson.decodeFromString<ApiErrorEnvelope>(raw).error?.message
@@ -220,13 +227,134 @@ class FridgeRepository @Inject constructor(
         locationDao.replaceHouseholdLocations(householdId, remote.map { it.toEntity() })
     }
 
-    suspend fun createLocation(householdId: Long, parentId: Long?, name: String) {
-        apiService.createLocation(householdId, CreateLocationRequest(parentId = parentId, name = name))
+    suspend fun updateNickname(nickname: String): String {
+        val updated = apiService.updateMe(UpdateUserMeRequest(nickname = nickname.trim()))
+        tokenStorage.saveNickname(updated.nickname)
+        return updated.nickname
+    }
+
+    suspend fun updateHouseholdName(householdId: Long, name: String): HouseholdInfo {
+        val dto = apiService.updateHousehold(householdId, UpdateHouseholdRequest(name = name.trim()))
+        return HouseholdInfo(
+            id = dto.id,
+            name = dto.name,
+            role = dto.role,
+            regionName = dto.regionName,
+            preferredMarts = dto.preferredMarts,
+        )
+    }
+
+    suspend fun getCategories(householdId: Long): List<HouseholdCategory> {
+        return apiService.getCategories(householdId).map { it.toDomain() }
+    }
+
+    suspend fun createCategory(
+        householdId: Long,
+        name: String,
+        icon: String? = null,
+        colorHex: String? = null,
+        sortOrder: Int? = null,
+    ): HouseholdCategory {
+        return apiService.createCategory(
+            householdId,
+            CreateCategoryRequest(
+                name = name.trim(),
+                icon = icon?.trim()?.takeIf { it.isNotEmpty() },
+                colorHex = colorHex?.trim()?.takeIf { it.isNotEmpty() },
+                sortOrder = sortOrder,
+            ),
+        ).toDomain()
+    }
+
+    suspend fun updateCategory(
+        householdId: Long,
+        categoryId: Long,
+        name: String? = null,
+        icon: String? = null,
+        colorHex: String? = null,
+        sortOrder: Int? = null,
+    ): HouseholdCategory {
+        return apiService.updateCategory(
+            householdId,
+            categoryId,
+            UpdateCategoryRequest(
+                name = name?.trim()?.takeIf { it.isNotEmpty() },
+                icon = icon?.trim()?.takeIf { it.isNotEmpty() },
+                colorHex = colorHex?.trim()?.takeIf { it.isNotEmpty() },
+                sortOrder = sortOrder,
+            ),
+        ).toDomain()
+    }
+
+    suspend fun deleteCategory(
+        householdId: Long,
+        categoryId: Long,
+        moveToCode: String? = null,
+    ) {
+        val res = apiService.deleteCategory(householdId, categoryId, moveToCode)
+        if (!res.isSuccessful) {
+            throw HttpException(res)
+        }
+        syncItems(householdId)
+    }
+
+    private fun CategoryDto.toDomain() = HouseholdCategory(
+        id = id,
+        householdId = householdId,
+        code = code,
+        name = name,
+        icon = icon,
+        colorHex = colorHex,
+        sortOrder = sortOrder,
+        isDefault = isDefault,
+    )
+
+    suspend fun createLocation(
+        householdId: Long,
+        parentId: Long?,
+        name: String,
+        storageType: String = "CUSTOM",
+        icon: String? = null,
+        sortOrder: Int = 0,
+    ) {
+        apiService.createLocation(
+            householdId,
+            CreateLocationRequest(
+                parentId = parentId,
+                name = name.trim(),
+                storageType = storageType,
+                icon = icon?.trim()?.takeIf { it.isNotEmpty() },
+                sortOrder = sortOrder,
+            ),
+        )
         syncLocations(householdId)
     }
 
-    suspend fun deleteLocation(householdId: Long, locationId: Long) {
-        apiService.deleteLocation(householdId, locationId, strategy = "cascade")
+    suspend fun updateLocation(
+        householdId: Long,
+        locationId: Long,
+        request: UpdateLocationRequest,
+    ) {
+        apiService.updateLocation(householdId, locationId, request)
+        syncLocations(householdId)
+        syncItems(householdId)
+    }
+
+    suspend fun deleteLocation(
+        householdId: Long,
+        locationId: Long,
+        strategy: String = "cascade",
+        moveToLocationId: Long? = null,
+    ) {
+        val res = apiService.deleteLocation(
+            householdId = householdId,
+            locationId = locationId,
+            strategy = strategy,
+            moveToLocationId = moveToLocationId,
+        )
+        if (!res.isSuccessful) {
+            throw HttpException(res)
+        }
         syncLocations(householdId)
         syncItems(householdId)
     }
@@ -289,6 +417,11 @@ class FridgeRepository @Inject constructor(
     suspend fun createItem(householdId: Long, request: CreateItemRequest) {
         val created = apiService.createItem(householdId, request)
         itemDao.upsert(created.toEntity())
+    }
+
+    suspend fun updateItem(householdId: Long, itemId: Long, request: UpdateItemRequest) {
+        val updated = apiService.updateItem(householdId, itemId, request)
+        itemDao.upsert(updated.toEntity())
     }
 
     suspend fun updateQuantity(householdId: Long, itemId: Long, newQuantity: Double) {

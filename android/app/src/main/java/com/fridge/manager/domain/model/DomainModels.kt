@@ -16,6 +16,17 @@ data class HouseholdInfo(
     val preferredMarts: String? = null,
 )
 
+data class HouseholdCategory(
+    val id: Long,
+    val householdId: Long,
+    val code: String,
+    val name: String,
+    val icon: String?,
+    val colorHex: String?,
+    val sortOrder: Int,
+    val isDefault: Boolean,
+)
+
 data class StorageLocationNode(
     val id: Long,
     val householdId: Long,

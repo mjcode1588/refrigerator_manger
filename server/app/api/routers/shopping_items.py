@@ -15,6 +15,7 @@ from app.schemas.shopping_item import (
     UpdateShoppingItemRequest,
 )
 from app.services.activity import record_activity
+from app.services.categories import validate_category_code
 
 router = APIRouter(
     prefix="/households/{household_id}/shopping-items",
@@ -109,10 +110,11 @@ def create_shopping_item(
     membership: HouseholdMember = Depends(get_household_membership),
     db: Session = Depends(get_db),
 ) -> ShoppingItemResponse:
+    category_code = validate_category_code(db, membership.household_id, payload.category)
     item = ShoppingItem(
         household_id=membership.household_id,
         name=payload.name,
-        category=payload.category.value,
+        category=category_code,
         quantity=payload.quantity,
         unit=payload.unit,
         memo=payload.memo,
@@ -153,7 +155,9 @@ def update_shopping_item(
     if payload.name is not None:
         item.name = payload.name
     if payload.category is not None:
-        item.category = payload.category.value
+        item.category = validate_category_code(
+            db, membership.household_id, payload.category
+        )
     if payload.quantity is not None:
         item.quantity = payload.quantity
     if payload.unit is not None:

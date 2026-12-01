@@ -72,9 +72,19 @@ data class UserMeDto(
 )
 
 @Serializable
+data class UpdateUserMeRequest(
+    val nickname: String,
+)
+
+@Serializable
 data class CreateHouseholdRequest(
     val name: String,
     @SerialName("create_default_locations") val createDefaultLocations: Boolean = true,
+)
+
+@Serializable
+data class UpdateHouseholdRequest(
+    val name: String,
 )
 
 @Serializable
@@ -131,6 +141,44 @@ data class CreateLocationRequest(
 )
 
 @Serializable
+data class UpdateLocationRequest(
+    @SerialName("parent_id") val parentId: Long? = null,
+    @SerialName("change_parent") val changeParent: Boolean = false,
+    val name: String? = null,
+    @SerialName("storage_type") val storageType: String? = null,
+    val icon: String? = null,
+    @SerialName("sort_order") val sortOrder: Int? = null,
+)
+
+@Serializable
+data class CategoryDto(
+    val id: Long,
+    @SerialName("household_id") val householdId: Long,
+    val code: String,
+    val name: String,
+    val icon: String? = null,
+    @SerialName("color_hex") val colorHex: String? = null,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("is_default") val isDefault: Boolean = false,
+)
+
+@Serializable
+data class CreateCategoryRequest(
+    val name: String,
+    val icon: String? = null,
+    @SerialName("color_hex") val colorHex: String? = null,
+    @SerialName("sort_order") val sortOrder: Int? = null,
+)
+
+@Serializable
+data class UpdateCategoryRequest(
+    val name: String? = null,
+    val icon: String? = null,
+    @SerialName("color_hex") val colorHex: String? = null,
+    @SerialName("sort_order") val sortOrder: Int? = null,
+)
+
+@Serializable
 data class LocationNodeDto(
     val id: Long,
     @SerialName("household_id") val householdId: Long,
@@ -162,7 +210,12 @@ data class CreateItemRequest(
 data class UpdateItemRequest(
     @SerialName("location_id") val locationId: Long? = null,
     val name: String? = null,
+    val category: String? = null,
     val quantity: Double? = null,
+    val unit: String? = null,
+    @SerialName("expiry_date") val expiryDate: String? = null,
+    @SerialName("clear_expiry_date") val clearExpiryDate: Boolean = false,
+    @SerialName("expiry_type") val expiryType: String? = null,
     val memo: String? = null,
 )
 

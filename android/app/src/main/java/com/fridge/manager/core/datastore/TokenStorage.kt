@@ -50,6 +50,12 @@ class TokenStorage @Inject constructor(
         }
     }
 
+    suspend fun saveNickname(nickname: String) {
+        context.authDataStore.edit { prefs ->
+            prefs[keyNickname] = nickname
+        }
+    }
+
     suspend fun clear() {
         context.authDataStore.edit { it.clear() }
     }

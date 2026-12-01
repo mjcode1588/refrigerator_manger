@@ -8,10 +8,15 @@ from app.schemas.item import ItemCategory, _blank_to_none
 
 class CreateShoppingItemRequest(BaseModel):
     name: str = Field(min_length=1, max_length=150)
-    category: ItemCategory = ItemCategory.ETC
+    category: str = Field(default=ItemCategory.ETC.value, min_length=1, max_length=30)
     quantity: Decimal = Field(default=Decimal("1"), gt=0)
     unit: str = Field(default="개", min_length=1, max_length=30)
     memo: str | None = Field(default=None, max_length=500)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, v: str) -> str:
+        return v.strip().upper() if isinstance(v, str) else v
 
     @field_validator("name", "unit", mode="before")
     @classmethod
@@ -26,12 +31,17 @@ class CreateShoppingItemRequest(BaseModel):
 
 class UpdateShoppingItemRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
-    category: ItemCategory | None = None
+    category: str | None = Field(default=None, min_length=1, max_length=30)
     quantity: Decimal | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, min_length=1, max_length=30)
     memo: str | None = Field(default=None, max_length=500)
     clear_memo: bool = False
     is_purchased: bool | None = None
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, v: str | None) -> str | None:
+        return v.strip().upper() if isinstance(v, str) else v
 
     @field_validator("name", "unit", mode="before")
     @classmethod
@@ -48,7 +58,7 @@ class ShoppingItemResponse(BaseModel):
     id: int
     household_id: int
     name: str
-    category: ItemCategory
+    category: str
     quantity: float
     unit: str
     memo: str | None
