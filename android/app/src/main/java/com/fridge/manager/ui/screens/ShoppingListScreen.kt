@@ -1,6 +1,5 @@
 package com.fridge.manager.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,12 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -36,7 +36,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,13 +56,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
+import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -89,225 +90,285 @@ fun ShoppingListScreen(
 ) {
     val unpurchasedItems = remember(items) { items.filter { !it.isPurchased } }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
+    val defaultCategoryCode = remember(categories) {
+        effectiveCategories(categories).firstOrNull()?.code ?: "ETC"
+    }
 
+    var quickInput by remember { mutableStateOf("") }
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<ShoppingItem?>(null) }
     var confirmClearPurchased by remember { mutableStateOf(false) }
     var pendingDeleteItem by remember { mutableStateOf<ShoppingItem?>(null) }
 
-    Scaffold(
-        containerColor = FreshKitchenColors.CanvasBackground,
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    editingItem = null
-                    showEditorSheet = true
-                },
-                containerColor = FreshKitchenColors.PrimaryTealDeep,
-                contentColor = Color.White,
-                shape = FreshKitchenShapes.Pill,
+    fun submitQuickAdd() {
+        val trimmed = quickInput.trim()
+        if (trimmed.isNotEmpty()) {
+            onCreateItem(trimmed, defaultCategoryCode, 1.0, "개", null)
+            quickInput = ""
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FreshKitchenColors.CanvasBackground),
+        contentPadding = PaddingValues(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 1. Minimal Header (Title + Count + Actions)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Icon(imageVector = Icons.Outlined.Add, contentDescription = "장보기 품목 추가")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "장보기",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = FreshKitchenColors.TextPrimary,
+                    )
+                    if (unpurchasedItems.isNotEmpty()) {
+                        Text(
+                            text = "${unpurchasedItems.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = FreshKitchenColors.PrimaryTealDeep,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (purchasedItems.isNotEmpty()) {
+                        TextButton(onClick = { confirmClearPurchased = true }) {
+                            Text(
+                                text = "완료 비우기",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = FreshKitchenColors.TextSecondary,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onRefresh) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "새로고침",
+                            tint = FreshKitchenColors.TextSecondary,
+                        )
+                    }
+                }
             }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            // Minimal Modern Top Bar
-            Column(modifier = Modifier.background(FreshKitchenColors.CanvasBackground)) {
+        }
+
+        // 2. Inline 1-Second Quick-Add Bar
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = FreshKitchenColors.SurfaceWhite,
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "장보기",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = FreshKitchenColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (quickInput.isEmpty()) {
+                            Text(
+                                text = "$householdName 살 것을 입력하고 바로 추가...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = FreshKitchenColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = quickInput,
+                            onValueChange = { quickInput = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = FreshKitchenColors.TextPrimary,
+                            ),
+                            cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitQuickAdd() }),
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+
+                    if (quickInput.isNotBlank()) {
+                        Button(
+                            onClick = { submitQuickAdd() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                contentColor = Color.White,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp),
+                        ) {
+                            Text("추가", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        IconButton(
+                            onClick = {
+                                editingItem = null
+                                showEditorSheet = true
+                            },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "상세 입력으로 추가",
+                                tint = FreshKitchenColors.PrimaryTealDeep,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Pending Grouped Checklist Card
+        item {
+            if (items.isEmpty()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = FreshKitchenShapes.Card,
+                    color = FreshKitchenColors.SurfaceWhite,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(FreshKitchenColors.SurfaceMuted),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ShoppingCart,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.TextMuted,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "$householdName · 살 것 ${unpurchasedItems.size}개",
+                            text = "장보기 리스트가 비어 있어요",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = FreshKitchenColors.TextPrimary,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "위 입력창에 바로 적거나 + 버튼으로 추가해 보세요.",
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (purchasedItems.isNotEmpty()) {
-                            TextButton(onClick = { confirmClearPurchased = true }) {
-                                Text(
-                                    text = "완료 비우기",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = FreshKitchenColors.PrimaryTealDeep,
-                                )
-                            }
-                        }
-                        IconButton(onClick = onRefresh) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "새로고침",
-                                tint = FreshKitchenColors.TextSecondary,
-                            )
-                        }
-                    }
                 }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-            ) {
-                Spacer(Modifier.height(4.dp))
-
-            if (items.isEmpty()) {
-                Box(
+            } else if (unpurchasedItems.isNotEmpty()) {
+                Surface(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = 72.dp),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = FreshKitchenShapes.Card,
+                    color = FreshKitchenColors.SurfaceWhite,
                 ) {
-                    Surface(
-                        shape = FreshKitchenShapes.Card,
-                        color = FreshKitchenColors.SurfaceWhite,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(FreshKitchenColors.PrimarySoft),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ShoppingCart,
-                                    contentDescription = null,
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
-                                    modifier = Modifier.size(28.dp),
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        unpurchasedItems.forEachIndexed { index, item ->
+                            ShoppingChecklistRow(
+                                item = item,
+                                categories = categories,
+                                onTogglePurchased = { onTogglePurchased(item) },
+                                onEdit = {
+                                    editingItem = item
+                                    showEditorSheet = true
+                                },
+                                onDelete = { pendingDeleteItem = item },
+                            )
+                            if (index < unpurchasedItems.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = FreshKitchenColors.CanvasBackground,
                                 )
                             }
-                            Spacer(Modifier.height(16.dp))
-                            Text(
-                                text = "장보기 리스트가 비어 있어요",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = FreshKitchenColors.TextPrimary,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "사야 할 식재료를 등록하면 가족이 먼저 구매했을 때 표시되어 중복 구매를 막아줘요.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextMuted,
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            Button(
-                                onClick = {
-                                    editingItem = null
-                                    showEditorSheet = true
-                                },
-                                shape = FreshKitchenShapes.Control,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FreshKitchenColors.PrimaryTealDeep,
-                                ),
-                            ) {
-                                Text("품목 추가하기")
-                            }
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (unpurchasedItems.isNotEmpty()) {
-                        items(unpurchasedItems, key = { it.id }) { item ->
-                            ShoppingItemCard(
-                                item = item,
-                                categories = categories,
-                                modifier = Modifier.animateItem(),
-                                onTogglePurchased = { onTogglePurchased(item) },
-                                onEdit = {
-                                    editingItem = item
-                                    showEditorSheet = true
-                                },
-                                onDelete = { pendingDeleteItem = item },
-                            )
-                        }
-                    }
-
-                    if (purchasedItems.isNotEmpty()) {
-                        item(key = "purchased_header") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp, bottom = 2.dp),
-                            ) {
-                                if (unpurchasedItems.isNotEmpty()) {
-                                    HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
-                                    Spacer(Modifier.height(12.dp))
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = "구매 완료 (${purchasedItems.size})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = FreshKitchenColors.TextSecondary,
-                                    )
-                                    Text(
-                                        text = "이미 구매됨 · 안 사도 돼요",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = FreshKitchenColors.PrimaryTealDeep,
-                                    )
-                                }
-                            }
-                        }
-                        items(purchasedItems, key = { it.id }) { item ->
-                            ShoppingItemCard(
-                                item = item,
-                                categories = categories,
-                                modifier = Modifier.animateItem(),
-                                onTogglePurchased = { onTogglePurchased(item) },
-                                onEdit = {
-                                    editingItem = item
-                                    showEditorSheet = true
-                                },
-                                onDelete = { pendingDeleteItem = item },
-                            )
                         }
                     }
                 }
             }
+        }
+
+        // 4. Purchased Section (Clean Muted Card)
+        if (purchasedItems.isNotEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "구매 완료 ${purchasedItems.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = FreshKitchenShapes.Card,
+                        color = FreshKitchenColors.SurfaceWhite.copy(alpha = 0.78f),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            purchasedItems.forEachIndexed { index, item ->
+                                ShoppingChecklistRow(
+                                    item = item,
+                                    categories = categories,
+                                    onTogglePurchased = { onTogglePurchased(item) },
+                                    onEdit = {
+                                        editingItem = item
+                                        showEditorSheet = true
+                                    },
+                                    onDelete = { pendingDeleteItem = item },
+                                )
+                                if (index < purchasedItems.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = FreshKitchenColors.CanvasBackground,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     if (showEditorSheet) {
-        ShoppingItemEditorSheet(
+        ShoppingItemEditorBottomSheet(
             initialItem = editingItem,
             categories = categories,
             onDismiss = { showEditorSheet = false },
             onSave = { name, category, quantity, unit, memo ->
-                val current = editingItem
-                if (current == null) {
+                val target = editingItem
+                if (target == null) {
                     onCreateItem(name, category, quantity, unit, memo)
                 } else {
-                    onUpdateItem(current.id, name, category, quantity, unit, memo)
+                    onUpdateItem(target.id, name, category, quantity, unit, memo)
                 }
                 showEditorSheet = false
             },
@@ -318,26 +379,32 @@ fun ShoppingListScreen(
         AlertDialog(
             onDismissRequest = { confirmClearPurchased = false },
             containerColor = FreshKitchenColors.SurfaceWhite,
-            title = { Text("구매 완료 항목을 비울까요?") },
+            title = {
+                Text(
+                    text = "구매 완료 항목 비우기",
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+            },
             text = {
-                Text("구매 완료로 표시된 ${purchasedItems.size}개 항목이 리스트에서 삭제됩니다.")
+                Text(
+                    text = "구매 완료로 표시된 ${purchasedItems.size}개 품목을 리스트에서 삭제할까요?",
+                    color = FreshKitchenColors.TextSecondary,
+                )
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         confirmClearPurchased = false
                         onClearPurchased()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
-                    ),
                 ) {
-                    Text("비우기")
+                    Text("비우기", color = FreshKitchenColors.ExpiredText, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearPurchased = false }) {
-                    Text("취소")
+                    Text("취소", color = FreshKitchenColors.TextMuted)
                 }
             },
         )
@@ -347,24 +414,32 @@ fun ShoppingListScreen(
         AlertDialog(
             onDismissRequest = { pendingDeleteItem = null },
             containerColor = FreshKitchenColors.SurfaceWhite,
-            title = { Text("품목을 삭제할까요?") },
-            text = { Text("'${target.name}' 항목이 장보기 리스트에서 삭제됩니다.") },
+            title = {
+                Text(
+                    text = "장보기 품목 삭제",
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = "'${target.name}' 항목을 삭제할까요?",
+                    color = FreshKitchenColors.TextSecondary,
+                )
+            },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         pendingDeleteItem = null
                         onDeleteItem(target.id)
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.ExpiredText,
-                    ),
                 ) {
-                    Text("삭제")
+                    Text("삭제", color = FreshKitchenColors.ExpiredText, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteItem = null }) {
-                    Text("취소")
+                    Text("취소", color = FreshKitchenColors.TextMuted)
                 }
             },
         )
@@ -372,20 +447,14 @@ fun ShoppingListScreen(
 }
 
 @Composable
-private fun ShoppingItemCard(
+private fun ShoppingChecklistRow(
     item: ShoppingItem,
     categories: List<HouseholdCategory>,
-    modifier: Modifier = Modifier,
     onTogglePurchased: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val purchased = item.isPurchased
-    val containerColor = if (purchased) {
-        FreshKitchenColors.SurfaceSubtle
-    } else {
-        FreshKitchenColors.SurfaceWhite
-    }
     val categoryVisual = remember(item.category, categories) {
         resolveCategoryVisual(item.category, categories)
     }
@@ -399,179 +468,107 @@ private fun ShoppingItemCard(
         "$numText ${item.unit}"
     }
     val purchasedSummary = remember(item.purchasedByNickname, item.purchasedAt) {
-        val who = item.purchasedByNickname?.takeIf { it.isNotBlank() }?.let { "${it}님 구매 완료" }
+        val who = item.purchasedByNickname?.takeIf { it.isNotBlank() }?.let { "${it}님 구매" }
             ?: "구매 완료"
         val timeText = formatPurchasedTime(item.purchasedAt)
         if (timeText != null) "$who · $timeText" else who
     }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = FreshKitchenShapes.Card,
-        color = containerColor,
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onTogglePurchased)
+            .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onTogglePurchased)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        IconButton(
+            onClick = onTogglePurchased,
+            modifier = Modifier.size(36.dp),
         ) {
-            IconButton(
-                onClick = onTogglePurchased,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    imageVector = if (purchased) {
-                        Icons.Rounded.CheckCircle
-                    } else {
-                        Icons.Outlined.RadioButtonUnchecked
-                    },
-                    contentDescription = if (purchased) "구매 완료 취소" else "구매 완료 표시",
-                    tint = if (purchased) {
-                        FreshKitchenColors.PrimaryTealDeep
-                    } else {
-                        FreshKitchenColors.TextMuted
-                    },
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            Icon(
+                imageVector = if (purchased) Icons.Rounded.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                contentDescription = if (purchased) "구매 완료 해제" else "구매 완료 표시",
+                tint = if (purchased) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.NeutralTrack,
+                modifier = Modifier.size(22.dp),
+            )
+        }
 
-            Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (purchased) {
-                            FreshKitchenColors.TextMuted
-                        } else {
-                            FreshKitchenColors.TextPrimary
-                        },
-                        textDecoration = if (purchased) {
-                            TextDecoration.LineThrough
-                        } else {
-                            TextDecoration.None
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Surface(
-                        shape = FreshKitchenShapes.Pill,
-                        color = FreshKitchenColors.SurfaceMuted,
-                    ) {
-                        Text(
-                            text = formattedQty,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FreshKitchenColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (purchased) FreshKitchenColors.TextMuted else FreshKitchenColors.TextPrimary,
+                textDecoration = if (purchased) TextDecoration.LineThrough else TextDecoration.None,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = buildString {
+                append(categoryVisual.label)
+                if (!item.memo.isNullOrBlank()) {
+                    append(" · ")
+                    append(item.memo)
                 }
-
-                Spacer(Modifier.height(5.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(
-                        shape = FreshKitchenShapes.Pill,
-                        color = if (purchased) FreshKitchenColors.SurfaceMuted else categoryVisual.softBg,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = categoryVisual.icon,
-                                contentDescription = null,
-                                tint = if (purchased) FreshKitchenColors.TextMuted else categoryVisual.accent,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = categoryVisual.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (purchased) FreshKitchenColors.TextMuted else categoryVisual.accent,
-                            )
-                        }
-                    }
-                    if (!item.memo.isNullOrBlank()) {
-                        Text(
-                            text = item.memo,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FreshKitchenColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
                 if (purchased) {
-                    Spacer(Modifier.height(6.dp))
-                    Surface(
-                        shape = FreshKitchenShapes.Pill,
-                        color = FreshKitchenColors.PrimarySoft,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Check,
-                                contentDescription = null,
-                                tint = FreshKitchenColors.PrimaryTealDeep,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = purchasedSummary,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = FreshKitchenColors.PrimaryTealDeep,
-                            )
-                        }
-                    }
+                    append(" · ")
+                    append(purchasedSummary)
                 }
             }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = FreshKitchenColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
-            if (!purchased) {
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "수정",
-                        tint = FreshKitchenColors.TextMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "삭제",
-                    tint = FreshKitchenColors.TextMuted,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+        Spacer(Modifier.width(8.dp))
+
+        Surface(
+            shape = FreshKitchenShapes.Pill,
+            color = FreshKitchenColors.SurfaceMuted,
+        ) {
+            Text(
+                text = formattedQty,
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+
+        IconButton(
+            onClick = onEdit,
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Edit,
+                contentDescription = "수정",
+                tint = FreshKitchenColors.TextMuted,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        IconButton(
+            onClick = onDelete,
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = "삭제",
+                tint = FreshKitchenColors.TextMuted,
+                modifier = Modifier.size(17.dp),
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ShoppingItemEditorSheet(
+private fun ShoppingItemEditorBottomSheet(
     initialItem: ShoppingItem?,
     categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
@@ -582,44 +579,38 @@ private fun ShoppingItemEditorSheet(
     var name by remember(initialItem) { mutableStateOf(initialItem?.name.orEmpty()) }
     var category by remember(initialItem, availableCategories) {
         mutableStateOf(
-            initialItem?.category ?: availableCategories.find { it.code == "ETC" }?.code
-                ?: availableCategories.first().code,
+            initialItem?.category ?: availableCategories.firstOrNull()?.code ?: "ETC",
         )
     }
     var quantityText by remember(initialItem) {
+        val raw = initialItem?.quantity ?: 1.0
         mutableStateOf(
-            initialItem?.quantity?.let {
-                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
-            } ?: "1",
+            if (raw % 1.0 == 0.0) raw.toLong().toString() else raw.toString(),
         )
     }
     var unit by remember(initialItem) { mutableStateOf(initialItem?.unit ?: "개") }
     var memo by remember(initialItem) { mutableStateOf(initialItem?.memo.orEmpty()) }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = FreshKitchenColors.SurfaceMuted,
-        unfocusedContainerColor = FreshKitchenColors.SurfaceMuted,
-        focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
-        unfocusedBorderColor = Color.Transparent,
-    )
+    val parsedQty = quantityText.toDoubleOrNull()
+    val canSave = name.trim().isNotEmpty() && parsedQty != null && parsedQty > 0.0
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = FreshKitchenColors.SurfaceWhite,
         shape = FreshKitchenShapes.Sheet,
-        dragHandle = { com.fridge.manager.ui.components.FreshSheetDragHandle() },
+        dragHandle = { FreshSheetDragHandle() },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 text = if (initialItem == null) "장보기 품목 추가" else "장보기 품목 수정",
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = FreshKitchenColors.TextPrimary,
             )
 
@@ -627,12 +618,43 @@ private fun ShoppingItemEditorSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("품목명") },
-                placeholder = { Text("예: 서울우유 1L, 계란 30구") },
+                placeholder = { Text("예: 서울우유 1L, 양파") },
                 singleLine = true,
                 shape = FreshKitchenShapes.Control,
-                colors = fieldColors,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                    unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "카테고리",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FreshKitchenColors.TextMuted,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    availableCategories.forEach { cat ->
+                        val selected = category.equals(cat.code, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { category = cat.code },
+                            label = { Text(cat.name, style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = FreshKitchenColors.TextPrimary,
+                                selectedLabelColor = Color.White,
+                                containerColor = FreshKitchenColors.SurfaceMuted,
+                                labelColor = FreshKitchenColors.TextSecondary,
+                            ),
+                            border = null,
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -642,87 +664,69 @@ private fun ShoppingItemEditorSheet(
                     value = quantityText,
                     onValueChange = { quantityText = it },
                     label = { Text("수량") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = FreshKitchenShapes.Control,
-                    colors = fieldColors,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                        unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = unit,
                     onValueChange = { unit = it },
                     label = { Text("단위") },
-                    placeholder = { Text("개, 팩, g") },
+                    placeholder = { Text("개, 팩, 봉") },
                     singleLine = true,
                     shape = FreshKitchenShapes.Control,
-                    colors = fieldColors,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                        unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
+                    ),
                     modifier = Modifier.weight(1f),
                 )
-            }
-
-            Text(
-                text = "카테고리",
-                style = MaterialTheme.typography.labelLarge,
-                color = FreshKitchenColors.TextSecondary,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                availableCategories.forEach { option ->
-                    val selected = category.equals(option.code, ignoreCase = true)
-                    FilterChip(
-                        selected = selected,
-                        onClick = { category = option.code },
-                        label = { Text(option.name) },
-                        shape = FreshKitchenShapes.Pill,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
-                        ),
-                    )
-                }
             }
 
             OutlinedTextField(
                 value = memo,
                 onValueChange = { memo = it },
                 label = { Text("메모 (선택)") },
-                placeholder = { Text("브랜드, 용량 등") },
+                placeholder = { Text("예: 1+1 행사 제품") },
                 singleLine = true,
                 shape = FreshKitchenShapes.Control,
-                colors = fieldColors,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                    unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(Modifier.height(4.dp))
-
-            val parsedQuantity = quantityText.toDoubleOrNull()?.takeIf { it > 0.0 }
-            val canSave = name.trim().isNotEmpty() && parsedQuantity != null
-
             Button(
                 onClick = {
-                    val qty = parsedQuantity ?: return@Button
-                    if (name.trim().isNotEmpty()) {
-                        onSave(
-                            name.trim(),
-                            category,
-                            qty,
-                            unit.trim().ifEmpty { "개" },
-                            memo.trim().takeIf { it.isNotEmpty() },
-                        )
-                    }
+                    val qty = parsedQty ?: 1.0
+                    onSave(
+                        name.trim(),
+                        category,
+                        qty,
+                        unit.trim().ifEmpty { "개" },
+                        memo.trim().takeIf { it.isNotEmpty() },
+                    )
                 },
                 enabled = canSave,
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    contentColor = Color.White,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .height(50.dp),
             ) {
-                Text(if (initialItem == null) "리스트에 추가" else "수정 저장")
+                Text(
+                    text = if (initialItem == null) "리스트에 추가" else "수정 저장",
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }

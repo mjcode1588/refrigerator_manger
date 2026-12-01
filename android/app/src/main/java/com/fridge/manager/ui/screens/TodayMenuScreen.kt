@@ -43,17 +43,21 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,12 +83,13 @@ import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.ui.components.DiagnosticErrorBannerCard
+import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.text.NumberFormat
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TodayMenuScreen(
     household: HouseholdInfo?,
@@ -118,6 +123,7 @@ fun TodayMenuScreen(
     }
     var prioritizeExpiring by remember { mutableStateOf(true) }
     var useGps by remember { mutableStateOf(false) }
+    var showConditionSheet by remember { mutableStateOf(false) }
     var gpsCoords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var selectedRecommendationId by remember { mutableStateOf<Long?>(null) }
 
@@ -212,8 +218,11 @@ fun TodayMenuScreen(
             }
         }
 
-        // Recommendation Condition Card (Borderless pure white Toss card)
+        // Compact 1-Line Condition Summary + Primary CTA (Form hidden in BottomSheet!)
         item {
+            val timeSummary = maxCookMinutes?.let { "${it}분 이내" } ?: "시간 제한 없음"
+            val expiringSummary = if (prioritizeExpiring) "임박 우선" else "전체 재료"
+            val styleSummary = stylePreference.trim().takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -222,8 +231,8 @@ fun TodayMenuScreen(
                 color = FreshKitchenColors.SurfaceWhite,
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -231,136 +240,25 @@ fun TodayMenuScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "맞춤 조건 설정",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = FreshKitchenColors.TextPrimary,
-                        )
-                        FilterChip(
-                            selected = useGps,
-                            onClick = {
-                                if (useGps) {
-                                    useGps = false
-                                    gpsCoords = null
-                                } else {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        useGps = true
-                                        gpsCoords = readLastKnownCoarseLocation(context)
-                                    } else {
-                                        permissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                    }
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = if (useGps) "GPS 위치 사용 중" else "현재 GPS 사용",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocationOn,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
-                                selectedLeadingIconColor = FreshKitchenColors.PrimaryTealDeep,
-                            ),
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = regionInput,
-                        onValueChange = { regionInput = it },
-                        label = { Text("주변 마트 기준 동네 (예: 서울 강남구 역삼동)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    OutlinedTextField(
-                        value = stylePreference,
-                        onValueChange = { stylePreference = it },
-                        label = { Text("먹고 싶은 스타일 (선택 · 예: 얼큰한 국물, 아이 반찬)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    // Servings
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "인원수",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "${servings}인분 · $timeSummary · $expiringSummary$styleSummary",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = FreshKitchenColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(1, 2, 3, 4).forEach { count ->
-                                FilterChip(
-                                    selected = servings == count,
-                                    onClick = { servings = count },
-                                    label = { Text("${count}인") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                        selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-
-                    // Max cook minutes
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "조리 시간",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FreshKitchenColors.TextSecondary,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(null to "제한 없음", 15 to "15분", 30 to "30분", 60 to "60분").forEach { (mins, label) ->
-                                FilterChip(
-                                    selected = maxCookMinutes == mins,
-                                    onClick = { maxCookMinutes = mins },
-                                    label = { Text(label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                        selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        TextButton(
+                            onClick = { showConditionSheet = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
                             Text(
-                                text = "유통기한 임박 재료 우선 활용",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = FreshKitchenColors.TextPrimary,
-                            )
-                            Text(
-                                text = "임박한 식재료를 먼저 소진하는 메뉴를 추천합니다",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextSecondary,
+                                text = "조건 변경",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = FreshKitchenColors.PrimaryTealDeep,
                             )
                         }
-                        Switch(
-                            checked = prioritizeExpiring,
-                            onCheckedChange = { prioritizeExpiring = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = FreshKitchenColors.SurfaceWhite,
-                                checkedTrackColor = FreshKitchenColors.PrimaryTealDeep,
-                            ),
-                        )
                     }
 
                     Button(
@@ -378,7 +276,7 @@ fun TodayMenuScreen(
                         enabled = !isGenerating,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp),
+                            .height(50.dp),
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FreshKitchenColors.PrimaryTealDeep,
@@ -392,7 +290,7 @@ fun TodayMenuScreen(
                                 color = FreshKitchenColors.SurfaceWhite,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(menuGenerationStage ?: "AI가 레시피·마트·온라인 가격 조사 중...")
+                            Text(menuGenerationStage ?: "AI가 메뉴와 가격을 조사하는 중...")
                         } else {
                             Icon(
                                 imageVector = Icons.Outlined.AutoAwesome,
@@ -400,7 +298,10 @@ fun TodayMenuScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("오늘의 메뉴 추천받기")
+                            Text(
+                                text = "지금 냉장고로 메뉴 추천받기",
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
@@ -540,6 +441,185 @@ fun TodayMenuScreen(
                     },
                     onAddMissingToShopping = onAddMissingToShopping,
                 )
+            }
+        }
+    }
+
+    if (showConditionSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showConditionSheet = false },
+            sheetState = sheetState,
+            containerColor = FreshKitchenColors.SurfaceWhite,
+            shape = FreshKitchenShapes.Sheet,
+            dragHandle = { FreshSheetDragHandle() },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "추천 조건 설정",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = FreshKitchenColors.TextPrimary,
+                    )
+                    FilterChip(
+                        selected = useGps,
+                        onClick = {
+                            if (useGps) {
+                                useGps = false
+                                gpsCoords = null
+                            } else {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    useGps = true
+                                    gpsCoords = readLastKnownCoarseLocation(context)
+                                } else {
+                                    permissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                }
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = if (useGps) "GPS 사용 중" else "현재 GPS",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = FreshKitchenColors.PrimarySoft,
+                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                            selectedLeadingIconColor = FreshKitchenColors.PrimaryTealDeep,
+                        ),
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "인원수",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextMuted,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1, 2, 3, 4).forEach { count ->
+                            FilterChip(
+                                selected = servings == count,
+                                onClick = { servings = count },
+                                label = { Text("${count}인") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = FreshKitchenColors.TextPrimary,
+                                    selectedLabelColor = FreshKitchenColors.SurfaceWhite,
+                                    containerColor = FreshKitchenColors.SurfaceMuted,
+                                    labelColor = FreshKitchenColors.TextSecondary,
+                                ),
+                                border = null,
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "조리 시간",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextMuted,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null to "제한 없음", 15 to "15분", 30 to "30분", 60 to "60분").forEach { (mins, label) ->
+                            FilterChip(
+                                selected = maxCookMinutes == mins,
+                                onClick = { maxCookMinutes = mins },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = FreshKitchenColors.TextPrimary,
+                                    selectedLabelColor = FreshKitchenColors.SurfaceWhite,
+                                    containerColor = FreshKitchenColors.SurfaceMuted,
+                                    labelColor = FreshKitchenColors.TextSecondary,
+                                ),
+                                border = null,
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = stylePreference,
+                    onValueChange = { stylePreference = it },
+                    label = { Text("원하는 스타일 (선택)") },
+                    placeholder = { Text("예: 얼큰한 국물, 아이 반찬") },
+                    singleLine = true,
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = regionInput,
+                    onValueChange = { regionInput = it },
+                    label = { Text("주변 마트 기준 동네") },
+                    placeholder = { Text("예: 서울 강남구 역삼동") },
+                    singleLine = true,
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "임박 재료 우선 활용",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.TextPrimary,
+                        )
+                        Text(
+                            text = "유통기한이 가까운 식재료를 먼저 소진해요",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                    }
+                    Switch(
+                        checked = prioritizeExpiring,
+                        onCheckedChange = { prioritizeExpiring = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = FreshKitchenColors.SurfaceWhite,
+                            checkedTrackColor = FreshKitchenColors.PrimaryTealDeep,
+                        ),
+                    )
+                }
+
+                Button(
+                    onClick = { showConditionSheet = false },
+                    shape = FreshKitchenShapes.Control,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        contentColor = FreshKitchenColors.SurfaceWhite,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                ) {
+                    Text("조건 적용하기", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
