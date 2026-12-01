@@ -68,9 +68,10 @@ def test_deepagents_replay_executes_daiso_tools_and_completes_outer_graph(
         }
     )
 
-    # Both daiso-mcp tools were actually invoked by DeepAgents' ToolNode
+    # Both daiso-mcp tools were actually invoked by DeepAgents' ToolNode (parallel order-agnostic)
     called_methods = [name for name, _ in fake_daiso.calls]
-    assert called_methods == ["search_nearby_marts", "search_convenience_store_products"]
+    assert len(called_methods) == 2
+    assert set(called_methods) == {"search_nearby_marts", "search_convenience_store_products"}
 
     # Confirm the second LLM turn received ToolMessage outputs from both tools
     assert len(fake_llm.seen_messages) >= 2

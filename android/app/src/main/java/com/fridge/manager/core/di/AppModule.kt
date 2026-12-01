@@ -9,6 +9,7 @@ import com.fridge.manager.core.database.LocationDao
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.AuthInterceptor
 import com.fridge.manager.core.network.DiagnosticInterceptor
+import com.fridge.manager.core.network.ResilientDns
 import com.fridge.manager.core.network.TokenAuthenticator
 import dagger.Module
 import dagger.Provides
@@ -40,6 +41,7 @@ object AppModule {
     fun provideOkHttpClient(
         authInterceptor: AuthInterceptor,
         diagnosticInterceptor: DiagnosticInterceptor,
+        resilientDns: ResilientDns,
         tokenAuthenticator: TokenAuthenticator,
     ): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
@@ -47,6 +49,7 @@ object AppModule {
             level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
         }
         return OkHttpClient.Builder()
+            .dns(resilientDns)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(150, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

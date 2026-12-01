@@ -9,6 +9,7 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,10 +40,13 @@ class DiagnosticInterceptor @Inject constructor(
             val isTimeout = err is SocketTimeoutException ||
                 err.message?.contains("timeout", ignoreCase = true) == true
             val kind = if (isTimeout) DiagnosticErrorKind.TIMEOUT else DiagnosticErrorKind.NETWORK_ERROR
-            val summary = if (isTimeout) {
-                "서버 응답 시간이 초과되었습니다 (${String.format("%.1f", elapsedMs / 1000.0)}초)."
-            } else {
-                "네트워크 연결에 실패했습니다 (${err.javaClass.simpleName})."
+            val summary = when {
+                isTimeout ->
+                    "서버 응답 시간이 초과되었습니다 (${String.format("%.1f", elapsedMs / 1000.0)}초)."
+                err is UnknownHostException ->
+                    "DNS 조회에 실패했습니다(도메인 주소를 찾지 못함). 잠시 후 다시 시도하거나 Wi-Fi/모바일 데이터를 전환해 주세요."
+                else ->
+                    "네트워크 연결에 실패했습니다 (${err.javaClass.simpleName})."
             }
             logStore.record(
                 method = method,
