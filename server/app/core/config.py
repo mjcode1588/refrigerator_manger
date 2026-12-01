@@ -56,16 +56,21 @@ class Settings(BaseSettings):
     auth_max_failed_attempts: int = 5
     auth_lockout_minutes: int = 15
 
-    # 점검 모드 및 최소 앱 버전
+    # 점검 모드 및 최소/최신 앱 버전
     maintenance_mode: bool = False
     maintenance_message: str | None = None
     min_android_version_code: int = 1
+    releases_dir: str = "./releases"
+    apk_download_path: str = "apk"
 
-    # 품목 이미지 스토리지 설정 (로컬 /data/media 또는 OCI Object Storage)
+    # 품목 이미지 스토리지 및 자동 정리 설정 (로컬 /data/media 또는 OCI Object Storage)
     media_storage_dir: str = "./data/media"
     media_public_base_url: str = ""
     media_max_detail_bytes: int = 500 * 1024
     media_max_thumb_bytes: int = 100 * 1024
+    media_cleanup_enabled: bool = True
+    media_cleanup_retention_days: int = 30
+    media_cleanup_interval_hours: int = 24
 
     # Rate Limiting (IP 기준 슬라이딩 윈도우, 단일 프로세스 메모리)
     rate_limit_enabled: bool = True

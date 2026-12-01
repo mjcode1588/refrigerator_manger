@@ -295,6 +295,9 @@ data class HealthResponseDto(
     val maintenance: Boolean = false,
     @SerialName("maintenance_message") val maintenanceMessage: String? = null,
     @SerialName("min_android_version_code") val minAndroidVersionCode: Int = 1,
+    @SerialName("latest_android_version_code") val latestAndroidVersionCode: Int? = null,
+    @SerialName("latest_android_version_name") val latestAndroidVersionName: String? = null,
+    @SerialName("android_download_url") val androidDownloadUrl: String? = null,
 )
 
 @Serializable

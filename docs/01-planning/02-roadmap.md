@@ -23,29 +23,29 @@ flowchart LR
 
 ## 2. 단계별 세부 계획
 
-### Phase 0: 기획 및 설계 문서 확정 (현재 단계)
+### Phase 0: 기획 및 설계 문서 확정
 - [x] `docs/` 디렉토리 구조 및 문서 관리 규칙 수립
-- [ ] 기획·아키텍처·기능 명세 문서 검토 및 `확정 (Final)` 전환
-- [ ] 기존 저장소 코드(`backend/`, `front/`) 아카이빙 또는 신규 디렉토리 배치 결정
+- [x] 기획·아키텍처·기능 명세 문서 검토 및 `확정 (Final)` 전환
+- [x] 기존 저장소 코드(`backend/`, `front/`) 아카이빙 또는 신규 디렉토리 배치 결정 (`server/`, `android/`)
 
 ### Phase 1: OCI Always Free 인프라 및 다중 DB 기반 구축
-- [ ] OCI Always Free 계정 내 VCN(네트워크), Compute VM 프로비저닝 및 무과금 예산 알림(Budget Alert) 설정
-- [ ] 관리형 DB 선택 및 연결 구성: **OCI Autonomous DB (Always Free)** 또는 **Supabase (Free Tier PostgreSQL)**
-- [ ] SQLAlchemy 2.0 + Alembic 기반 **DB 벤더 중립적(ANSI SQL) 스키마 및 Repository 어댑터** 구현 (`oracle` / `postgresql` 전환 테스트 포함)
-- [ ] Compute VM 내 FastAPI 헬스체크 엔드포인트 + HTTPS(Reverse Proxy) 동작 검증
+- [x] OCI Always Free 계정 내 VCN(네트워크), Compute VM 프로비저닝 및 무과금 예산 알림(Budget Alert) 설정
+- [x] 관리형 DB 선택 및 연결 구성: **OCI Autonomous DB (Always Free)** 또는 **Supabase / VM Docker PostgreSQL**
+- [x] SQLAlchemy 2.0 + Alembic 기반 **DB 벤더 중립적(ANSI SQL) 스키마 및 Repository 어댑터** 구현 (`oracle` / `postgresql` 전환 테스트 포함)
+- [x] Compute VM 내 FastAPI 헬스체크 엔드포인트 + HTTPS(Reverse Proxy) 동작 검증
 
 ### Phase 2: FastAPI 백엔드 핵심 API 개발
-- [ ] **인증 모듈**: Google/Kakao ID Token·Access Token 검증 및 자체 JWT(Access/Refresh) 발급·갱신
-- [ ] **가구(Household) 모듈**: 가구 생성, 1회용/만료형 초대 코드 발급·참여, 구성원 목록/권한 관리
-- [ ] **보관 장소 트리 모듈**: 자기참조 트리 CRUD, 순환 참조 방지 검증, 표준 `WITH RECURSIVE` CTE 기반 하위 노드 일괄 조회
-- [ ] **품목 및 이력 모듈**: 식재료/완제품 CRUD, 수량 증감, 소비/폐기 처리, 변경 이력 자동 기록, 임박 품목 조회 API
-- [ ] 백엔드 단위/통합 테스트 작성 (`pytest`) 및 Swagger(OpenAPI) 문서화
+- [x] **인증 모듈**: 자체 JWT(Access/Refresh) 발급·갱신 (Phase 5.1에서 가족 전용 자체 인증으로 고도화)
+- [x] **가구(Household) 모듈**: 가구 생성, 1회용/만료형 초대 코드 발급·참여, 구성원 목록/권한 관리
+- [x] **보관 장소 트리 모듈**: 자기참조 트리 CRUD, 순환 참조 방지 검증, 표준 `WITH RECURSIVE` CTE 기반 하위 노드 일괄 조회
+- [x] **품목 및 이력 모듈**: 식재료/완제품 CRUD, 수량 증감, 소비/폐기 처리, 변경 이력 자동 기록, 임박 품목 조회 API
+- [x] 백엔드 단위/통합 테스트 작성 (`pytest`) 및 Swagger(OpenAPI) 문서화 (운영 환경은 Phase 11에서 비활성화)
 
 ### Phase 3: 웹 프론트엔드 기능 실험 (Web Prototype / API·UX 검증)
 Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐름을 웹 화면으로 빠르게 실험·검증합니다.
-- [ ] 경량 웹 클라이언트 구성 (CORS 연동, 로그인/테스트 토큰 발급 및 JWT 세션 관리)
-- [ ] **핵심 기능 실험 UI**: 가구 생성/초대 참여, 자유 트리 보관 장소 탐색·추가·이동, 품목 등록·수량 조절·소비/폐기, D-Day 임박 목록 및 변경 이력 확인
-- [ ] 실험 결과를 바탕으로 API 스펙(요청/응답 필드, 에러 코드, UX 불편 사항) 보완 및 확정
+- [x] 경량 웹 클라이언트 구성 (CORS 연동, 로그인/테스트 토큰 발급 및 JWT 세션 관리)
+- [x] **핵심 기능 실험 UI**: 가구 생성/초대 참여, 자유 트리 보관 장소 탐색·추가·이동, 품목 등록·수량 조절·소비/폐기, D-Day 임박 목록 및 변경 이력 확인
+- [x] 실험 결과를 바탕으로 API 스펙(요청/응답 필드, 에러 코드, UX 불편 사항) 보완 및 확정
 
 ### Phase 3.5: UI/UX 디자인 확정 (Google Stitch MCP)
 본격적인 네이티브 앱 UI 구현 전, Google Stitch MCP로 디자인 시스템과 핵심 화면 시안을 먼저 생성·확정합니다. ([UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md))
@@ -181,6 +181,17 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `MainActivity` `LocalOkHttpClient` 제공 및 `RemoteWebpImage` 인증된 `OkHttpClient` 경유 이미지 로딩 전환 + `testDebugUnitTest`·`assembleDebug` 검증
 - [x] **CI/CD(`.github/workflows/`) 보안 강화**:
   - [x] `deploy-server.yml`·`deploy-android-apk.yml` 최소 권한(`permissions: contents: read`), 선택적 `OCI_SSH_KNOWN_HOSTS` 호스트 키 고정 지원, `deploy-server.yml` SSH 임시 키 정리 스텝(`if: always()`) 추가
+  - [x] 운영 환경(`APP_ENV != local`)에서 `/docs`, `/redoc`, `/api/v1/openapi.json` 비활성화
+
+### Phase 12: 운영 편의 · 유지보수 고도화 (인앱 업데이트 · 자동 정리 · 일일 백업)
+실사용 배포 이후 유지보수와 앱 업데이트를 자동화합니다.
+- [x] **인앱 새 버전 업데이트 안내 (`server/` + `android/`)**:
+  - [x] `compose.prod.yml` `./releases:/app/releases:ro` 마운트 및 `GET /api/v1/health`에 `latest_android_version_code`·`latest_android_version_name`·`android_download_url` 포함
+  - [x] Android `HealthResponseDto`·`AppUpdateInfo`·`FridgeRepository.checkAppUpdate()`·`MainViewModel.appUpdateInfo` 및 `MainActivity` 원클릭 다운로드 업데이트 다이얼로그(선택/필수 분기) 구현
+- [x] **만료 사진 자동 정리 & 일일 DB 백업**:
+  - [x] FastAPI `lifespan` 백그라운드 태스크로 소비·폐기 30일 경과 상세 이미지 주기적 자동 정리(`cleanup_expired_detail_images`)
+  - [x] OCI VM cron용 일일 DB 자동 백업·14일 로테이션 스크립트(`scripts/backup_db.sh`) 작성
+- [x] **로드맵 문서 최신화**: 완료된 Phase 0~3 항목 상태 동기화 및 Phase 12 등록
 
 ---
 
@@ -218,4 +229,5 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **DuckDNS 간헐적 `UnknownHostException` 대응(`ResilientDns`) 및 AI 리플레이 테스트 안정화** — `android/`(`ResilientDns`: IPv4 우선 정렬 + Cloudflare/Google DoH HTTPS 폴백 + 24시간 IP 캐시, `DiagnosticInterceptor` DNS 안내 문구 보강) 및 `server/tests/ai/test_deepagents_replay.py` 병렬 툴 호출 순서 비의존 집합 검증으로 CI 안정화.
 - **2026-12-01**: **Android 전 화면 `Fresh Kitchen Material` UI 일관성 폴리시 (`baseline-ui`)** — 4개 탭(`재고·장소`, `장보기`, `오늘의 메뉴`, `가족·알림`) 상단 앱바·아이콘 배지 통일, `ShoppingListScreen` Pill FAB 및 동적 카테고리 컬러 배지, `FamilyAndSettingsScreen` 활동 이력 배지 전체 한국어화 및 토큰 정리, 전 바텀시트 공용 드래그 핸들(`FreshSheetDragHandle`) 및 에러 배너 색상 토큰 정렬 (`testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
 - **2026-12-01**: **Phase 10 AI 메뉴 추천 안정화 완료** — `server/`(Alembic `0008_add_menu_job_status`, 고속 구조화 + `gpt-4.1-mini`/`gpt-4o-mini` 자동 모델 폴백, `POST ?async_mode=true` 백그라운드 작업, `GET /status` AI 서버 상태 점검, `ruff`·`pytest` 54 passed, 1 skipped) 및 `android/`(비동기 2초 폴링 + 3회 일시 네트워크 재시도, `TodayMenuScreen` AI 상태 배지 및 실시간 진행 단계 표시, `testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
-- **2026-12-01**: **Phase 11 보안 강화 패스 2 완료** — `server/`(미디어 GET/PUT 인증·가구 소속 인가·WebP 시그니처 검증·업로드 Rate Limit, `RateLimiter` 만료 키 정리, `shopping_items` 404 수정, `ruff`·`pytest` 57 passed, 1 skipped), `android/`(`TokenCipher` Keystore AES-256-GCM 토큰 암호화, `TokenAuthenticator` 동기화 락, `RemoteWebpImage` 인증된 `OkHttpClient` 전환), `.github/workflows/`(최소 권한 `contents: read`, 선택적 `OCI_SSH_KNOWN_HOSTS` 고정, SSH 임시 키 정리).
+- **2026-12-01**: **Phase 11 보안 강화 패스 2 완료** — `server/`(미디어 GET/PUT 인증·가구 소속 인가·WebP 시그니처 검증·업로드 Rate Limit, `RateLimiter` 만료 키 정리, `shopping_items` 404 수정, 운영 `/docs`·`/redoc`·`openapi.json` 비활성화, `ruff`·`pytest` 58 passed, 1 skipped), `android/`(`TokenCipher` Keystore AES-256-GCM 토큰 암호화, `TokenAuthenticator` 동기화 락, `RemoteWebpImage` 인증된 `OkHttpClient` 전환), `.github/workflows/`(최소 권한 `contents: read`, 선택적 `OCI_SSH_KNOWN_HOSTS` 고정, SSH 임시 키 정리).
+- **2026-12-01**: **Phase 12 운영 편의 · 유지보수 고도화 완료** — `server/`(`/health` 최신 APK 메타데이터 반환, `compose.prod.yml` `./releases:/app/releases:ro` 마운트, FastAPI `lifespan` 만료 상세 이미지 주기 자동 정리, `ruff`·`pytest` 59 passed, 1 skipped), `android/`(인앱 새 버전 업데이트 감지·원클릭 다운로드 다이얼로그), `scripts/backup_db.sh`(OCI VM 일일 DB 자동 백업·14일 로테이션), 로드맵 문서 최신화.

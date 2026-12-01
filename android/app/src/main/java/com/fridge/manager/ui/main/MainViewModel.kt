@@ -123,6 +123,23 @@ class MainViewModel @Inject constructor(
     private val _isLoginLoading = MutableStateFlow(false)
     val isLoginLoading: StateFlow<Boolean> = _isLoginLoading.asStateFlow()
 
+    private val _appUpdateInfo = MutableStateFlow<com.fridge.manager.domain.model.AppUpdateInfo?>(null)
+    val appUpdateInfo: StateFlow<com.fridge.manager.domain.model.AppUpdateInfo?> = _appUpdateInfo.asStateFlow()
+
+    init {
+        checkAppUpdate()
+    }
+
+    fun checkAppUpdate() = viewModelScope.launch {
+        _appUpdateInfo.value = repository.checkAppUpdate()
+    }
+
+    fun dismissAppUpdate() {
+        if (_appUpdateInfo.value?.isForceUpdate != true) {
+            _appUpdateInfo.value = null
+        }
+    }
+
     private fun readableError(err: Throwable, fallback: String): String {
         if (err is HttpException) {
             repository.extractErrorMessage(err)?.let { return it }

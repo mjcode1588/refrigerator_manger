@@ -123,7 +123,10 @@ def test_all_tables_created_and_tree_crud_works(db_session: Session) -> None:
     assert item.id is not None
 
 
-def test_health_endpoint(client: TestClient) -> None:
+def test_health_endpoint(client: TestClient, tmp_path, monkeypatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "releases_dir", str(tmp_path))
     response = client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json() == {
@@ -132,7 +135,39 @@ def test_health_endpoint(client: TestClient) -> None:
         "maintenance": False,
         "maintenance_message": None,
         "min_android_version_code": 1,
+        "latest_android_version_code": None,
+        "latest_android_version_name": None,
+        "android_download_url": None,
     }
+
+
+def test_health_endpoint_reads_latest_android_release(
+    client: TestClient, tmp_path, monkeypatch
+) -> None:
+    import json
+
+    from app.core.config import settings
+
+    (tmp_path / "latest.json").write_text(
+        json.dumps(
+            {
+                "versionName": "0.1.42",
+                "versionCode": 42,
+                "fileName": "fridge-manager-v0.1.42-b42.apk",
+                "latestFileName": "fridge-manager-latest.apk",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings, "releases_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "apk_download_path", "my-secret-apk")
+
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["latest_android_version_code"] == 42
+    assert body["latest_android_version_name"] == "0.1.42"
+    assert body["android_download_url"] == "/releases/my-secret-apk/fridge-manager-latest.apk"
 
 
 def test_web_prototype_served(client: TestClient) -> None:

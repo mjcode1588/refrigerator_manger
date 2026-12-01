@@ -28,9 +28,11 @@ services:
     ports:
       # 호스트 로컬(cron 헬스체크 및 SSH 터널링) 전용 바인딩; 외부 트래픽은 Caddy 경유
       - "127.0.0.1:8000:8000"
-    # OCI ADB mTLS(Wallet) 사용 시 아래 주석 해제 후 VM 경로(/etc/oci-wallet)에 Wallet 배치
-    # volumes:
-    #   - /etc/oci-wallet:/etc/oci-wallet:ro
+    volumes:
+      # 최신 APK 메타데이터(latest.json) 조회용 읽기 전용 마운트
+      - ./releases:/app/releases:ro
+      # OCI ADB mTLS(Wallet) 사용 시 아래 주석 해제 후 VM 경로(/etc/oci-wallet)에 Wallet 배치
+      # - /etc/oci-wallet:/etc/oci-wallet:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=5)"]
       interval: 30s

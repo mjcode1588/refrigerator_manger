@@ -1,5 +1,7 @@
 package com.fridge.manager
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,6 +30,9 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Kitchen
 import androidx.compose.material.icons.rounded.RestaurantMenu
 import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +43,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -101,6 +107,7 @@ class MainActivity : ComponentActivity() {
                 val notificationSettings by vm.notificationSettings.collectAsState()
                 val message by vm.message.collectAsState()
                 val isLoginLoading by vm.isLoginLoading.collectAsState()
+                val appUpdateInfo by vm.appUpdateInfo.collectAsState()
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 var selectedTab by remember { mutableIntStateOf(0) }
@@ -122,6 +129,55 @@ class MainActivity : ComponentActivity() {
                     if (householdId != null) {
                         vm.refreshAll()
                     }
+                }
+
+                appUpdateInfo?.let { update ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!update.isForceUpdate) vm.dismissAppUpdate()
+                        },
+                        containerColor = FreshKitchenColors.SurfaceWhite,
+                        title = {
+                            Text(
+                                text = if (update.isForceUpdate) "필수 업데이트 안내" else "새 버전이 출시되었어요",
+                                fontWeight = FontWeight.Bold,
+                                color = FreshKitchenColors.TextPrimary,
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "최신 버전 v${update.latestVersionName} (Build ${update.latestVersionCode})을 설치하면 새로운 기능과 보안 개선 사항을 이용할 수 있습니다.",
+                                color = FreshKitchenColors.TextSecondary,
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
+                                        )
+                                    }
+                                    if (!update.isForceUpdate) vm.dismissAppUpdate()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FreshKitchenColors.PrimaryTeal,
+                                    contentColor = FreshKitchenColors.SurfaceWhite,
+                                ),
+                            ) {
+                                Text("다운로드")
+                            }
+                        },
+                        dismissButton = if (!update.isForceUpdate) {
+                            {
+                                TextButton(onClick = vm::dismissAppUpdate) {
+                                    Text("나중에", color = FreshKitchenColors.TextMuted)
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
                 }
 
                 val isOnboarding = token.isNullOrBlank() || householdId == null

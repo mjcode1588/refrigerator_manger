@@ -101,6 +101,28 @@ class FridgeRepository @Inject constructor(
         return health
     }
 
+    /** 서버 /health 응답의 최신 APK 메타데이터와 현재 앱 버전을 비교해 업데이트 정보를 반환한다. */
+    suspend fun checkAppUpdate(): com.fridge.manager.domain.model.AppUpdateInfo? {
+        val health = runCatching {
+            withTimeout(5_000L) { apiService.getHealth() }
+        }.getOrNull() ?: return null
+        val latestCode = health.latestAndroidVersionCode ?: return null
+        val rawUrl = health.androidDownloadUrl?.takeIf { it.isNotBlank() } ?: return null
+        val resolvedUrl = resolveMediaUrl(rawUrl) ?: return null
+        if (!resolvedUrl.startsWith("https://")) return null
+
+        val isForce = BuildConfig.VERSION_CODE < health.minAndroidVersionCode
+        if (!isForce && latestCode <= BuildConfig.VERSION_CODE) {
+            return null
+        }
+        return com.fridge.manager.domain.model.AppUpdateInfo(
+            latestVersionCode = latestCode,
+            latestVersionName = health.latestAndroidVersionName ?: "0.1.$latestCode",
+            downloadUrl = resolvedUrl,
+            isForceUpdate = isForce,
+        )
+    }
+
     /** 서버 Refresh Token 폐기(실패해도 무시) 후 토큰·Room 캐시를 일괄 삭제한다. */
     suspend fun logout() {
         val refreshToken = tokenStorage.getRefreshToken()

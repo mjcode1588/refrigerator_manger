@@ -149,3 +149,10 @@ data class MenuRecommendation(
     val menus: List<RecommendedMenu>,
     val createdAt: String,
 )
+
+data class AppUpdateInfo(
+    val latestVersionCode: Int,
+    val latestVersionName: String,
+    val downloadUrl: String,
+    val isForceUpdate: Boolean,
+)

@@ -1,8 +1,11 @@
+import asyncio
+import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response, status
@@ -23,10 +26,81 @@ from app.core.config import settings
 from app.core.errors import register_exception_handlers
 from app.core.rate_limit import RateLimiter
 from app.db.engine import check_db_health
+from app.db.session import SessionLocal
 from app.db.session import engine as default_engine
+from app.services.media import cleanup_expired_detail_images
 
 logger = logging.getLogger(__name__)
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
+
+
+def _read_latest_android_release() -> dict[str, int | str | None]:
+    """releases/latest.json 에서 최신 Android APK 버전 및 다운로드 경로를 읽는다."""
+    empty: dict[str, int | str | None] = {
+        "latest_android_version_code": None,
+        "latest_android_version_name": None,
+        "android_download_url": None,
+    }
+    latest_file = Path(settings.releases_dir) / "latest.json"
+    if not latest_file.is_file():
+        return empty
+    try:
+        data = json.loads(latest_file.read_text(encoding="utf-8"))
+        version_code = int(data.get("versionCode"))
+        version_name = str(data.get("versionName") or "").strip() or None
+        file_name = str(
+            data.get("latestFileName") or data.get("fileName") or ""
+        ).strip()
+        download_path = settings.apk_download_path.strip("/") or "apk"
+        download_url = f"/releases/{download_path}/{file_name}" if file_name else None
+        return {
+            "latest_android_version_code": version_code,
+            "latest_android_version_name": version_name,
+            "android_download_url": download_url,
+        }
+    except Exception:
+        logger.warning("Failed to parse %s", latest_file, exc_info=True)
+        return empty
+
+
+async def _periodic_media_cleanup_loop() -> None:
+    """소비·폐기 후 보관 기간이 지난 상세 이미지를 주기적으로 정리한다."""
+    interval_seconds = max(1, settings.media_cleanup_interval_hours) * 3600
+    # 기동 직후 부하를 피하기 위해 60초 후 1차 실행
+    await asyncio.sleep(60)
+    while True:
+        try:
+            def _run_cleanup() -> int:
+                with SessionLocal() as db:
+                    return cleanup_expired_detail_images(
+                        db,
+                        retention_days=settings.media_cleanup_retention_days,
+                    )
+
+            cleaned = await asyncio.to_thread(_run_cleanup)
+            if cleaned > 0:
+                logger.info("Cleaned %d expired detail media file(s).", cleaned)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Periodic media cleanup failed.")
+        await asyncio.sleep(interval_seconds)
+
+
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    cleanup_task: asyncio.Task[None] | None = None
+    if settings.media_cleanup_enabled and settings.is_production:
+        cleanup_task = asyncio.create_task(_periodic_media_cleanup_loop())
+    try:
+        yield
+    finally:
+        if cleanup_task is not None:
+            cleanup_task.cancel()
+            try:
+                await cleanup_task
+            except asyncio.CancelledError:
+                pass
 
 
 def create_app() -> FastAPI:
@@ -37,6 +111,7 @@ def create_app() -> FastAPI:
         openapi_url=f"{settings.api_v1_prefix}/openapi.json" if enable_docs else None,
         docs_url="/docs" if enable_docs else None,
         redoc_url="/redoc" if enable_docs else None,
+        lifespan=_app_lifespan,
     )
 
     app.state.rate_limiter = RateLimiter()
@@ -89,6 +164,7 @@ def create_app() -> FastAPI:
                     "db_provider": db_provider.value,
                 },
             )
+        latest_release = _read_latest_android_release()
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content={
@@ -97,6 +173,7 @@ def create_app() -> FastAPI:
                 "maintenance": settings.maintenance_mode,
                 "maintenance_message": settings.maintenance_message,
                 "min_android_version_code": settings.min_android_version_code,
+                **latest_release,
             },
         )
 
