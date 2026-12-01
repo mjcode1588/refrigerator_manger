@@ -152,7 +152,6 @@ fun AuthOnboardingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = FreshKitchenShapes.Card,
                 color = FreshKitchenColors.SurfaceWhite,
-                border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -492,7 +491,6 @@ fun AuthOnboardingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = FreshKitchenShapes.Card,
                 color = FreshKitchenColors.SurfaceWhite,
-                border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -619,7 +617,6 @@ fun AuthOnboardingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = FreshKitchenShapes.Card,
                 color = FreshKitchenColors.SurfaceWhite,
-                border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),

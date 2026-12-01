@@ -193,6 +193,16 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] OCI VM cron용 일일 DB 자동 백업·14일 로테이션 스크립트(`scripts/backup_db.sh`) 작성
 - [x] **로드맵 문서 최신화**: 완료된 Phase 0~3 항목 상태 동기화 및 Phase 12 등록
 
+### Phase 13: UI 전면 개편 (Minimal Modern White — 토스/당근 스타일)
+기존 다크 틸/박스형 레이아웃을 전면 개편하여 여백·타이포그래피·보더리스 화이트 카드 중심의 미니멀 모던 화이트 디자인 시스템을 전 화면에 적용합니다.
+- [x] **디자인 토큰 전면 개편 (`Theme.kt`, `CategoryVisuals.kt`)**:
+  - [x] 쿨 뉴트럴 캔버스(`#F2F4F6`) + 순백 카드(`#FFFFFF`) + 딥 차콜 타이포(`#191F28` / `#4E5968` / `#8B95A1`) + 절제된 모던 블루(`#3182F6`) 포인트 컬러 및 한국어 자간(`-0.4sp`~`-0.1sp`) 적용
+  - [x] 카드(`20dp`)·컨트롤(`14dp`)·바텀시트(`28dp`) 라운드 및 카테고리 10종 컬러 팔레트 현대화
+- [x] **전 화면 레이아웃 & 컴포넌트 단순화 (`MainActivity`, 4개 탭, 온보딩)**:
+  - [x] 하단 네비게이션 바 리디자인(투명 인디케이터, `0.5dp` 헤어라인, 차콜 활성 아이콘·짧은 탭명 `냉장고`/`장보기`/`오늘 메뉴`/`전체`)
+  - [x] 4개 탭 상단 바의 박스형 아이콘·두꺼운 구분선 제거 및 캔버스 일체형 미니멀 헤더로 통일
+  - [x] `InventoryScreen`(순백 요약 타일·보더리스 품목 카드), `ShoppingListScreen`(보더리스 카드·여백 확대), `TodayMenuScreen`(보더리스 조건·메뉴 카드), `FamilyAndSettingsScreen`(`StitchCard` 보더리스 전환), `AuthOnboardingScreen` 전면 적용 + `testDebugUnitTest`·`assembleDebug` 검증
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -231,3 +241,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **Phase 10 AI 메뉴 추천 안정화 완료** — `server/`(Alembic `0008_add_menu_job_status`, 고속 구조화 + `gpt-4.1-mini`/`gpt-4o-mini` 자동 모델 폴백, `POST ?async_mode=true` 백그라운드 작업, `GET /status` AI 서버 상태 점검, `ruff`·`pytest` 54 passed, 1 skipped) 및 `android/`(비동기 2초 폴링 + 3회 일시 네트워크 재시도, `TodayMenuScreen` AI 상태 배지 및 실시간 진행 단계 표시, `testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
 - **2026-12-01**: **Phase 11 보안 강화 패스 2 완료** — `server/`(미디어 GET/PUT 인증·가구 소속 인가·WebP 시그니처 검증·업로드 Rate Limit, `RateLimiter` 만료 키 정리, `shopping_items` 404 수정, 운영 `/docs`·`/redoc`·`openapi.json` 비활성화, `ruff`·`pytest` 58 passed, 1 skipped), `android/`(`TokenCipher` Keystore AES-256-GCM 토큰 암호화, `TokenAuthenticator` 동기화 락, `RemoteWebpImage` 인증된 `OkHttpClient` 전환), `.github/workflows/`(최소 권한 `contents: read`, 선택적 `OCI_SSH_KNOWN_HOSTS` 고정, SSH 임시 키 정리).
 - **2026-12-01**: **Phase 12 운영 편의 · 유지보수 고도화 완료** — `server/`(`/health` 최신 APK 메타데이터 반환, `compose.prod.yml` `./releases:/app/releases:ro` 마운트, FastAPI `lifespan` 만료 상세 이미지 주기 자동 정리, `ruff`·`pytest` 59 passed, 1 skipped), `android/`(인앱 새 버전 업데이트 감지·원클릭 다운로드 다이얼로그), `scripts/backup_db.sh`(OCI VM 일일 DB 자동 백업·14일 로테이션), 로드맵 문서 최신화.
+- **2026-12-01**: **Phase 13 UI 전면 개편 (Minimal Modern White — 토스/당근 스타일) 완료** — `Theme.kt`·`CategoryVisuals.kt`(뉴트럴 `#F2F4F6` 캔버스, 순백 보더리스 `20dp` 카드, `#191F28` 차콜 타이포, `#3182F6` 모던 블루 포인트), `MainActivity`(투명 인디케이터·`0.5dp` 헤어라인 하단 탭바), 전 4개 탭 및 온보딩 화면 헤더·카드·여백 전면 리디자인 (`testDebugUnitTest`·`assembleDebug` 경고 0건 통과).

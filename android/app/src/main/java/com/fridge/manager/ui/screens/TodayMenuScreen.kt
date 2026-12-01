@@ -155,47 +155,27 @@ fun TodayMenuScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Top Header
+        // Minimal Modern Top Header
         item {
-            Column(modifier = Modifier.background(FreshKitchenColors.SurfaceWhite)) {
+            Column(modifier = Modifier.background(FreshKitchenColors.CanvasBackground)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(34.dp),
-                            shape = FreshKitchenShapes.Control,
-                            color = FreshKitchenColors.PrimarySoft,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.RestaurantMenu,
-                                    contentDescription = null,
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Column {
-                            Text(
-                                text = "오늘의 메뉴",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = FreshKitchenColors.TextPrimary,
-                            )
-                            Text(
-                                text = "${household?.name ?: "우리집"} · 보유 식재료 ${activeItemCount}개",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextMuted,
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "오늘 메뉴",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = FreshKitchenColors.TextPrimary,
+                        )
+                        Text(
+                            text = "${household?.name ?: "우리집"} · 보유 식재료 ${activeItemCount}개",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
                     }
 
                     aiMenuStatus?.let { st ->
@@ -211,7 +191,7 @@ fun TodayMenuScreen(
                                 FreshKitchenColors.ExpiredText,
                             )
                             else -> Triple(
-                                "AI 준비됨 · ${st.pipelineMode}",
+                                "AI 준비됨",
                                 FreshKitchenColors.SafeBg,
                                 FreshKitchenColors.SafeText,
                             )
@@ -224,16 +204,15 @@ fun TodayMenuScreen(
                                 text = chipText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = chipColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                     }
                 }
-                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
             }
         }
 
-        // Recommendation Condition Card
+        // Recommendation Condition Card (Borderless pure white Toss card)
         item {
             Surface(
                 modifier = Modifier
@@ -241,11 +220,10 @@ fun TodayMenuScreen(
                     .padding(horizontal = 16.dp),
                 shape = FreshKitchenShapes.Card,
                 color = FreshKitchenColors.SurfaceWhite,
-                border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -501,7 +479,6 @@ fun TodayMenuScreen(
                         .padding(horizontal = 16.dp),
                     shape = FreshKitchenShapes.Card,
                     color = FreshKitchenColors.SurfaceWhite,
-                    border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
                 ) {
                     Column(
                         modifier = Modifier
@@ -589,7 +566,6 @@ private fun RecommendedMenuCard(
             .padding(horizontal = 16.dp),
         shape = FreshKitchenShapes.Card,
         color = FreshKitchenColors.SurfaceWhite,
-        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

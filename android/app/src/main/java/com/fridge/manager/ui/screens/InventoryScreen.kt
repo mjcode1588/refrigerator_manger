@@ -307,13 +307,13 @@ fun InventoryScreen(
             contentPadding = PaddingValues(bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Unified Modern Top App Bar (Household Switcher + Tree Manager + Profile)
+            // Minimal Modern Top Bar (Household Switcher + Tree Manager + Profile)
             item {
-                Column(modifier = Modifier.background(FreshKitchenColors.SurfaceWhite)) {
+                Column(modifier = Modifier.background(FreshKitchenColors.CanvasBackground)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -324,22 +324,8 @@ fun InventoryScreen(
                                     .clickable { showHouseholdMenu = true }
                                     .padding(vertical = 4.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(32.dp),
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = FreshKitchenColors.PrimarySoft,
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Kitchen,
-                                            contentDescription = null,
-                                            tint = FreshKitchenColors.PrimaryTealDeep,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
                                 Text(
                                     text = currentHouseholdName,
                                     style = MaterialTheme.typography.titleLarge,
@@ -350,8 +336,8 @@ fun InventoryScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.KeyboardArrowDown,
                                     contentDescription = "냉장고 전환 또는 이름 수정",
-                                    tint = FreshKitchenColors.TextMuted,
-                                    modifier = Modifier.size(18.dp),
+                                    tint = FreshKitchenColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                             DropdownMenu(
@@ -374,7 +360,7 @@ fun InventoryScreen(
                                         },
                                     )
                                 }
-                                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+                                HorizontalDivider(thickness = 0.5.dp, color = FreshKitchenColors.BorderSubtle)
                                 DropdownMenuItem(
                                     leadingIcon = {
                                         Icon(
@@ -395,45 +381,41 @@ fun InventoryScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             IconButton(
                                 onClick = { showTreeManager = !showTreeManager },
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(38.dp)
+                                    .clip(CircleShape)
                                     .background(
-                                        if (showTreeManager) FreshKitchenColors.PrimarySoft else FreshKitchenColors.SurfaceMuted,
+                                        if (showTreeManager) FreshKitchenColors.PrimarySoft else Color.Transparent,
                                     ),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Tune,
                                     contentDescription = "보관 장소 관리",
                                     tint = if (showTreeManager) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.TextSecondary,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                             IconButton(
                                 onClick = onOpenProfile,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(FreshKitchenColors.PrimaryTealDeep),
+                                modifier = Modifier.size(38.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Person,
-                                    contentDescription = "가족·알림 설정",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp),
+                                    contentDescription = "전체 설정",
+                                    tint = FreshKitchenColors.TextSecondary,
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                         }
                     }
-                    HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
                 }
             }
 
-            // Compact Expiry Summary Strip (3 stat cards)
+            // Minimal Pure-White Summary Strip (3 clean stat tiles)
             item {
                 Row(
                     modifier = Modifier
@@ -456,8 +438,8 @@ fun InventoryScreen(
                         label = "임박 D-3",
                         count = expiringCount,
                         icon = Icons.Outlined.Timer,
-                        bgColor = FreshKitchenColors.ExpiringBg,
-                        accentColor = FreshKitchenColors.ExpiringText,
+                        bgColor = FreshKitchenColors.SurfaceWhite,
+                        accentColor = if (expiringCount > 0) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextPrimary,
                         iconTint = FreshKitchenColors.ExpiringText,
                         selected = expiryFilter == ExpiryQuickFilter.EXPIRING,
                         onClick = {
@@ -473,8 +455,8 @@ fun InventoryScreen(
                         label = "만료됨",
                         count = expiredCount,
                         icon = Icons.Outlined.PriorityHigh,
-                        bgColor = FreshKitchenColors.ExpiredBg,
-                        accentColor = FreshKitchenColors.ExpiredText,
+                        bgColor = FreshKitchenColors.SurfaceWhite,
+                        accentColor = if (expiredCount > 0) FreshKitchenColors.ExpiredText else FreshKitchenColors.TextPrimary,
                         iconTint = FreshKitchenColors.ExpiredText,
                         selected = expiryFilter == ExpiryQuickFilter.EXPIRED,
                         onClick = {
@@ -1200,7 +1182,7 @@ private fun SummaryStatCard(
     modifier: Modifier = Modifier,
 ) {
     val borderColor by animateColorAsState(
-        targetValue = if (selected) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.BorderSubtle,
+        targetValue = if (selected) FreshKitchenColors.PrimaryTealDeep else Color.Transparent,
         animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
         label = "stat_border",
     )
@@ -1209,11 +1191,11 @@ private fun SummaryStatCard(
         modifier = modifier,
         shape = FreshKitchenShapes.Card,
         color = bgColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        border = if (selected) BorderStroke(1.5.dp, borderColor) else null,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1397,26 +1379,22 @@ private fun FreshItemCard(
             .clickable(onClick = onClick),
         shape = FreshKitchenShapes.Card,
         color = FreshKitchenColors.SurfaceWhite,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (item.expiryState == ExpiryState.EXPIRED) {
-                FreshKitchenColors.ExpiredText.copy(alpha = 0.25f)
-            } else {
-                FreshKitchenColors.BorderSubtle
-            },
-        ),
+        border = if (item.expiryState == ExpiryState.EXPIRED) {
+            BorderStroke(1.dp, FreshKitchenColors.ExpiredText.copy(alpha = 0.25f))
+        } else {
+            null
+        },
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Surface(
-                    modifier = Modifier.size(46.dp),
+                    modifier = Modifier.size(48.dp),
                     shape = FreshKitchenShapes.Control,
                     color = catMeta.softBg,
-                    border = BorderStroke(1.dp, catMeta.accent.copy(alpha = 0.12f)),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!item.thumbImageUrl.isNullOrBlank()) {

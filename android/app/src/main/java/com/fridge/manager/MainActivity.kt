@@ -212,15 +212,15 @@ class MainActivity : ComponentActivity() {
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             bottomBar = {
                                 Column {
-                                    HorizontalDivider(thickness = 1.dp, color = FreshKitchenColors.BorderSubtle)
+                                    HorizontalDivider(thickness = 0.5.dp, color = FreshKitchenColors.BorderSubtle)
                                     NavigationBar(
                                         containerColor = FreshKitchenColors.SurfaceWhite,
                                         tonalElevation = 0.dp,
                                     ) {
                                         val itemColors = NavigationBarItemDefaults.colors(
-                                            indicatorColor = FreshKitchenColors.PrimarySoft,
-                                            selectedIconColor = FreshKitchenColors.PrimaryTealDeep,
-                                            selectedTextColor = FreshKitchenColors.PrimaryTealDeep,
+                                            indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                                            selectedIconColor = FreshKitchenColors.TextPrimary,
+                                            selectedTextColor = FreshKitchenColors.TextPrimary,
                                             unselectedIconColor = FreshKitchenColors.TextMuted,
                                             unselectedTextColor = FreshKitchenColors.TextMuted,
                                         )
@@ -234,13 +234,13 @@ class MainActivity : ComponentActivity() {
                                                     } else {
                                                         Icons.Outlined.Kitchen
                                                     },
-                                                    contentDescription = "재고·장소",
+                                                    contentDescription = "냉장고",
                                                 )
                                             },
                                             label = {
                                                 Text(
-                                                    text = "재고·장소",
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    text = "냉장고",
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
@@ -264,7 +264,7 @@ class MainActivity : ComponentActivity() {
                                                             modifier = Modifier
                                                                 .align(Alignment.TopEnd)
                                                                 .offset(x = 3.dp, y = (-2).dp)
-                                                                .size(7.dp)
+                                                                .size(6.dp)
                                                                 .clip(CircleShape)
                                                                 .background(FreshKitchenColors.PrimaryTealDeep),
                                                         )
@@ -274,7 +274,7 @@ class MainActivity : ComponentActivity() {
                                             label = {
                                                 Text(
                                                     text = "장보기",
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
@@ -290,13 +290,13 @@ class MainActivity : ComponentActivity() {
                                                     } else {
                                                         Icons.Outlined.RestaurantMenu
                                                     },
-                                                    contentDescription = "오늘의 메뉴",
+                                                    contentDescription = "오늘 메뉴",
                                                 )
                                             },
                                             label = {
                                                 Text(
-                                                    text = "오늘의 메뉴",
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    text = "오늘 메뉴",
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
@@ -313,14 +313,14 @@ class MainActivity : ComponentActivity() {
                                                         } else {
                                                             Icons.Outlined.Group
                                                         },
-                                                        contentDescription = "가족·알림",
+                                                        contentDescription = "전체",
                                                     )
                                                     if (hasUrgentAlerts) {
                                                         Box(
                                                             modifier = Modifier
                                                                 .align(Alignment.TopEnd)
                                                                 .offset(x = 3.dp, y = (-2).dp)
-                                                                .size(7.dp)
+                                                                .size(6.dp)
                                                                 .clip(CircleShape)
                                                                 .background(FreshKitchenColors.ExpiredText),
                                                         )
@@ -329,8 +329,8 @@ class MainActivity : ComponentActivity() {
                                             },
                                             label = {
                                                 Text(
-                                                    text = "가족·알림",
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    text = "전체",
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },

@@ -116,50 +116,30 @@ fun ShoppingListScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Unified Top App Bar
-            Column(modifier = Modifier.background(FreshKitchenColors.SurfaceWhite)) {
+            // Minimal Modern Top Bar
+            Column(modifier = Modifier.background(FreshKitchenColors.CanvasBackground)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(34.dp),
-                            shape = FreshKitchenShapes.Control,
-                            color = FreshKitchenColors.PrimarySoft,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ShoppingCart,
-                                    contentDescription = null,
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Column {
-                            Text(
-                                text = "장보기 리스트",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = FreshKitchenColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "$householdName · 살 것 ${unpurchasedItems.size}개",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "장보기",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = FreshKitchenColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "$householdName · 살 것 ${unpurchasedItems.size}개",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (purchasedItems.isNotEmpty()) {
@@ -180,7 +160,6 @@ fun ShoppingListScreen(
                         }
                     }
                 }
-                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
             }
 
             Column(
@@ -188,7 +167,7 @@ fun ShoppingListScreen(
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
             ) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(4.dp))
 
             if (items.isEmpty()) {
                 Box(
@@ -200,7 +179,6 @@ fun ShoppingListScreen(
                     Surface(
                         shape = FreshKitchenShapes.Card,
                         color = FreshKitchenColors.SurfaceWhite,
-                        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -431,13 +409,12 @@ private fun ShoppingItemCard(
         modifier = modifier.fillMaxWidth(),
         shape = FreshKitchenShapes.Card,
         color = containerColor,
-        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onTogglePurchased)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(

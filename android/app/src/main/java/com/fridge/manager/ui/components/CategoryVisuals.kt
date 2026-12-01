@@ -40,8 +40,8 @@ import com.fridge.manager.ui.theme.FreshKitchenShapes
 fun FreshSheetDragHandle() {
     Box(
         modifier = Modifier
-            .padding(top = 12.dp, bottom = 6.dp)
-            .width(40.dp)
+            .padding(top = 12.dp, bottom = 8.dp)
+            .width(36.dp)
             .height(4.dp)
             .clip(FreshKitchenShapes.Pill)
             .background(FreshKitchenColors.NeutralTrack),
@@ -75,13 +75,13 @@ data class StorageTypeChoice(
 )
 
 val DEFAULT_HOUSEHOLD_CATEGORIES: List<HouseholdCategory> = listOf(
-    HouseholdCategory(-1L, 0L, "FRESH", "신선식품", "eco", "#00685F", 0, true),
-    HouseholdCategory(-2L, 0L, "MEAT_FISH", "육류/수산", "set_meal", "#DC2626", 1, true),
-    HouseholdCategory(-3L, 0L, "DAIRY", "유제품", "egg", "#2563EB", 2, true),
-    HouseholdCategory(-4L, 0L, "PROCESSED", "가공/완제품", "inventory_2", "#D97706", 3, true),
-    HouseholdCategory(-5L, 0L, "BEVERAGE", "음료", "local_cafe", "#0891B2", 4, true),
-    HouseholdCategory(-6L, 0L, "SAUCE", "양념/소스", "soup_kitchen", "#7C3AED", 5, true),
-    HouseholdCategory(-7L, 0L, "ETC", "기타", "category", "#64748B", 6, true),
+    HouseholdCategory(-1L, 0L, "FRESH", "신선식품", "eco", "#00A862", 0, true),
+    HouseholdCategory(-2L, 0L, "MEAT_FISH", "육류/수산", "set_meal", "#F04452", 1, true),
+    HouseholdCategory(-3L, 0L, "DAIRY", "유제품", "egg", "#3182F6", 2, true),
+    HouseholdCategory(-4L, 0L, "PROCESSED", "가공/완제품", "inventory_2", "#FF8A00", 3, true),
+    HouseholdCategory(-5L, 0L, "BEVERAGE", "음료", "local_cafe", "#00A3C4", 4, true),
+    HouseholdCategory(-6L, 0L, "SAUCE", "양념/소스", "soup_kitchen", "#7C5CFF", 5, true),
+    HouseholdCategory(-7L, 0L, "ETC", "기타", "category", "#6B7684", 6, true),
 )
 
 val CATEGORY_ICON_CHOICES: List<IconChoice> = listOf(
@@ -103,16 +103,16 @@ val CATEGORY_ICON_CHOICES: List<IconChoice> = listOf(
 )
 
 val CATEGORY_COLOR_CHOICES: List<ColorChoice> = listOf(
-    ColorChoice("#00685F", "틸", Color(0xFF00685F)),
-    ColorChoice("#15803D", "그린", Color(0xFF15803D)),
-    ColorChoice("#DC2626", "레드", Color(0xFFDC2626)),
-    ColorChoice("#EA580C", "오렌지", Color(0xFFEA580C)),
-    ColorChoice("#D97706", "앰버", Color(0xFFD97706)),
-    ColorChoice("#2563EB", "블루", Color(0xFF2563EB)),
-    ColorChoice("#0891B2", "시안", Color(0xFF0891B2)),
-    ColorChoice("#7C3AED", "퍼플", Color(0xFF7C3AED)),
-    ColorChoice("#DB2777", "핑크", Color(0xFFDB2777)),
-    ColorChoice("#64748B", "슬레이트", Color(0xFF64748B)),
+    ColorChoice("#3182F6", "블루", Color(0xFF3182F6)),
+    ColorChoice("#00A862", "그린", Color(0xFF00A862)),
+    ColorChoice("#F04452", "레드", Color(0xFFF04452)),
+    ColorChoice("#FF7A00", "오렌지", Color(0xFFFF7A00)),
+    ColorChoice("#D98200", "앰버", Color(0xFFD98200)),
+    ColorChoice("#00A3C4", "시안", Color(0xFF00A3C4)),
+    ColorChoice("#7C5CFF", "퍼플", Color(0xFF7C5CFF)),
+    ColorChoice("#E84393", "핑크", Color(0xFFE84393)),
+    ColorChoice("#191F28", "차콜", Color(0xFF191F28)),
+    ColorChoice("#6B7684", "슬레이트", Color(0xFF6B7684)),
 )
 
 val STORAGE_TYPE_CHOICES: List<StorageTypeChoice> = listOf(

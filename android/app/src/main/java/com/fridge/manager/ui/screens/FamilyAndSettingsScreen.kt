@@ -159,40 +159,21 @@ fun FamilyAndSettingsScreen(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Clean Top App Bar
+        // Minimal Modern Top Bar
         item {
-            Column(modifier = Modifier.background(FreshKitchenColors.SurfaceWhite)) {
+            Column(modifier = Modifier.background(FreshKitchenColors.CanvasBackground)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(34.dp),
-                            shape = FreshKitchenShapes.Control,
-                            color = FreshKitchenColors.PrimarySoft,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Group,
-                                    contentDescription = null,
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            text = "가족·알림 설정",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = FreshKitchenColors.TextPrimary,
-                        )
-                    }
+                    Text(
+                        text = "전체",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = FreshKitchenColors.TextPrimary,
+                    )
                     TextButton(onClick = { showLogoutConfirm = true }) {
                         Text(
                             text = "로그아웃",
@@ -201,7 +182,6 @@ fun FamilyAndSettingsScreen(
                         )
                     }
                 }
-                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
             }
         }
 
@@ -1234,7 +1214,6 @@ private fun StitchCard(
         modifier = modifier.fillMaxWidth(),
         shape = FreshKitchenShapes.Card,
         color = FreshKitchenColors.SurfaceWhite,
-        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
         content = content,
     )
 }
