@@ -44,6 +44,7 @@ import com.fridge.manager.core.network.UpdateUserMeRequest
 import com.fridge.manager.core.database.AppDatabase
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.domain.model.ActivityLogItem
+import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
@@ -629,11 +630,31 @@ class FridgeRepository @Inject constructor(
         )
     }
 
+    suspend fun getAiMenuStatus(householdId: Long): AiMenuStatus {
+        val dto = apiService.getAiMenuStatus(householdId)
+        return AiMenuStatus(
+            aiMenuMode = dto.aiMenuMode,
+            pipelineMode = dto.pipelineMode,
+            openaiModel = dto.openaiModel,
+            fallbackModels = dto.fallbackModels,
+            apiKeyConfigured = dto.apiKeyConfigured,
+            daisoMcpEnabled = dto.daisoMcpEnabled,
+        )
+    }
+
     suspend fun generateMenuRecommendation(
         householdId: Long,
         request: MenuRecommendationRequestDto,
+        asyncMode: Boolean = true,
     ): MenuRecommendation {
-        return apiService.createMenuRecommendation(householdId, request).toDomain()
+        return apiService.createMenuRecommendation(householdId, request, asyncMode).toDomain()
+    }
+
+    suspend fun getMenuRecommendation(
+        householdId: Long,
+        recommendationId: Long,
+    ): MenuRecommendation {
+        return apiService.getMenuRecommendation(householdId, recommendationId).toDomain()
     }
 
     suspend fun getMenuRecommendations(householdId: Long): List<MenuRecommendation> {
@@ -656,6 +677,10 @@ class FridgeRepository @Inject constructor(
         id = id,
         householdId = householdId,
         modelName = modelName,
+        status = status,
+        progressStage = progressStage,
+        errorCode = errorCode,
+        errorMessage = errorMessage,
         resolvedRegion = resolvedRegion,
         menus = menus.map { menu ->
             RecommendedMenu(

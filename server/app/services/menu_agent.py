@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, TypedDict
 from urllib.parse import urlparse
@@ -662,13 +663,136 @@ def _run_live_langgraph_deepagent(
     return output
 
 
+def _build_candidate_models() -> list[str]:
+    ordered: list[str] = []
+    for name in [settings.openai_model, *settings.openai_fallback_models_list]:
+        cleaned = name.strip()
+        if cleaned and cleaned not in ordered:
+            ordered.append(cleaned)
+    return ordered or ["gpt-4o-mini"]
+
+
+def _invoke_structured_model(
+    model_name: str,
+    system_prompt: str,
+    user_prompt: str,
+) -> MenuRecommendationAgentOutput:
+    """Invoke a single OpenAI model with Pydantic structured output (fast path)."""
+    from langchain_openai import ChatOpenAI
+
+    timeout_sec = min(45, max(15, settings.ai_menu_timeout_seconds))
+    llm = ChatOpenAI(
+        model=model_name,
+        api_key=settings.openai_api_key,
+        timeout=timeout_sec,
+        max_retries=1,
+    )
+    structured_llm = llm.with_structured_output(MenuRecommendationAgentOutput)
+    result = structured_llm.invoke(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+    )
+    if isinstance(result, MenuRecommendationAgentOutput):
+        return result
+    if isinstance(result, dict):
+        return MenuRecommendationAgentOutput.model_validate(result)
+    raise ValueError(f"Unexpected structured output type: {type(result).__name__}")
+
+
+def _run_fast_structured_pipeline(
+    inventory: list[dict[str, Any]],
+    request: MenuRecommendationRequest,
+    resolved_region: str,
+    preferred_marts: str | None,
+    stage_holder: dict[str, str] | None = None,
+    progress_callback: Callable[[str], None] | None = None,
+) -> tuple[MenuRecommendationAgentOutput, str]:
+    """Fast, reliable 2-step pipeline with automatic model fallback (5~15s typical)."""
+    if not settings.openai_api_key.strip():
+        raise AppError(
+            "AI_NOT_CONFIGURED",
+            "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
+            503,
+            details={"stage": "config_check", "model": settings.openai_model},
+        )
+
+    mart_context = ""
+    if settings.daiso_mcp_enabled:
+        if stage_holder is not None:
+            stage_holder["stage"] = "prefetch_marts"
+        if progress_callback is not None:
+            progress_callback("주변 마트 정보 확인 중...")
+        try:
+            mart_res = DaisoMcpClient().search_nearby_marts(resolved_region)
+            if not mart_res.get("fallback"):
+                mart_context = json.dumps(mart_res, ensure_ascii=False)[:1200]
+        except Exception:
+            logger.debug("Fast pipeline mart prefetch skipped", exc_info=True)
+
+    system_prompt = (
+        "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n"
+        "제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n"
+        "규칙:\n"
+        "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 "
+        "정확한 matched_item_id를 매핑하세요.\n"
+        "2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 "
+        "인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 "
+        "검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n"
+        "3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
+        "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+    )
+    user_prompt = (
+        f"기준 지역: {resolved_region}\n"
+        f"선호 마트/쇼핑몰: {preferred_marts or '지정 없음'}\n"
+        f"주변 마트 조회 참고: {mart_context or '일반 대형마트(이마트/홈플러스/하나로마트) 기준'}\n"
+        f"요청 조건: {json.dumps(request.model_dump(mode='json'), ensure_ascii=False)}\n"
+        f"현재 냉장고 보유 식재료(유통기한 임박순): "
+        f"{json.dumps(inventory, ensure_ascii=False)}"
+    )
+
+    candidates = _build_candidate_models()
+    last_exc: Exception | None = None
+    for idx, model_name in enumerate(candidates):
+        if stage_holder is not None:
+            stage_holder["stage"] = f"fast_llm:{model_name}"
+        if progress_callback is not None:
+            progress_callback(f"AI 메뉴·가격 생성 중 ({model_name})...")
+        try:
+            raw_output = _invoke_structured_model(model_name, system_prompt, user_prompt)
+            if stage_holder is not None:
+                stage_holder["stage"] = "verify_and_match"
+            verified = verify_and_match_output(raw_output, inventory, resolved_region)
+            return verified, model_name
+        except Exception as exc:
+            last_exc = exc
+            err_lower = f"{type(exc).__name__} {exc}".lower()
+            is_auth_err = (
+                "authentication" in err_lower
+                or "api key" in err_lower
+                or "unauthorized" in err_lower
+            )
+            if is_auth_err or idx == len(candidates) - 1:
+                raise
+            logger.warning(
+                "Fast AI model %s failed (%s); falling back to next candidate model",
+                model_name,
+                type(exc).__name__,
+            )
+
+    assert last_exc is not None
+    raise last_exc
+
+
 def generate_menu_recommendation(
     *,
     household: Household,
     active_items: list[Item],
     request: MenuRecommendationRequest,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
-    """Run stub or live LangGraph+DeepAgents pipeline and return (verified_output, model_name)."""
+    """Run stub, fast+fallback, or deepagents pipeline and return (verified_output, model_name)."""
     inventory = build_inventory_snapshot(active_items)
     resolved_region = resolve_region_label(household, request)
 
@@ -684,15 +808,44 @@ def generate_menu_recommendation(
 
     started = time.perf_counter()
     stage_holder = {"stage": "init"}
+    pipeline_mode = settings.ai_menu_pipeline.strip().lower()
     try:
-        verified = _run_live_langgraph_deepagent(
+        if pipeline_mode == "deepagents":
+            if progress_callback is not None:
+                progress_callback("딥리서치 에이전트 실행 중...")
+            try:
+                verified = _run_live_langgraph_deepagent(
+                    inventory=inventory,
+                    request=request,
+                    resolved_region=resolved_region,
+                    preferred_marts=household.preferred_marts,
+                    stage_holder=stage_holder,
+                )
+                return verified, settings.openai_model
+            except AppError as app_err:
+                if app_err.code == "AI_NOT_CONFIGURED":
+                    raise
+                logger.warning(
+                    "DeepAgents pipeline failed (%s); falling back to fast structured pipeline",
+                    app_err.code,
+                )
+            except Exception as deep_exc:
+                err_lower = f"{type(deep_exc).__name__} {deep_exc}".lower()
+                if "authentication" in err_lower or "api key" in err_lower:
+                    raise
+                logger.warning(
+                    "DeepAgents pipeline raised %s; falling back to fast structured pipeline",
+                    type(deep_exc).__name__,
+                )
+
+        return _run_fast_structured_pipeline(
             inventory=inventory,
             request=request,
             resolved_region=resolved_region,
             preferred_marts=household.preferred_marts,
             stage_holder=stage_holder,
+            progress_callback=progress_callback,
         )
-        return verified, settings.openai_model
     except AppError:
         raise
     except Exception as exc:

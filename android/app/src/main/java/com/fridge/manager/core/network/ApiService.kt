@@ -209,10 +209,16 @@ interface ApiService {
         @Path("householdId") householdId: Long,
     ): ClearPurchasedResponseDto
 
+    @GET("households/{householdId}/menu-recommendations/status")
+    suspend fun getAiMenuStatus(
+        @Path("householdId") householdId: Long,
+    ): AiMenuStatusDto
+
     @POST("households/{householdId}/menu-recommendations")
     suspend fun createMenuRecommendation(
         @Path("householdId") householdId: Long,
         @Body body: MenuRecommendationRequestDto,
+        @Query("async_mode") asyncMode: Boolean = true,
     ): MenuRecommendationDto
 
     @GET("households/{householdId}/menu-recommendations")
@@ -220,6 +226,12 @@ interface ApiService {
         @Path("householdId") householdId: Long,
         @Query("limit") limit: Int = 20,
     ): List<MenuRecommendationDto>
+
+    @GET("households/{householdId}/menu-recommendations/{recommendationId}")
+    suspend fun getMenuRecommendation(
+        @Path("householdId") householdId: Long,
+        @Path("recommendationId") recommendationId: Long,
+    ): MenuRecommendationDto
 
     @POST("households/{householdId}/menu-recommendations/{recommendationId}/add-to-shopping")
     suspend fun addMissingToShopping(

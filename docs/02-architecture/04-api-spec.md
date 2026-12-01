@@ -112,9 +112,10 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations` | `LangGraph` + `DeepAgents` (`gpt-6-luna`) + `daiso-mcp` 보조 툴 기반 오늘의 메뉴 추천 생성 (`201 Created`, Rate Limit 분당 5회) | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 점검 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled` — 민감 키 미노출) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백, Rate Limit 분당 5회) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 최근 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건) | `MEMBER`+ |
-| `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 조회 | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`) 조회 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`) | `MEMBER`+ |
 
 ---
@@ -190,3 +191,4 @@
 | 2026-11-30 | 가구 위치 설정(`PATCH /households/{household_id}/location-settings`) 및 AI 오늘의 메뉴 추천(`POST/GET /households/{household_id}/menu-recommendations`, `POST .../add-to-shopping`) 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-30 | 가구별 커스텀 카테고리 CRUD(`GET/POST/PATCH/DELETE /households/{household_id}/categories`) 및 보관 장소 `PATCH`/`DELETE` 옵션 상세 명세 보완 (Phase 8) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-01 | `X-Request-ID` 요청 추적 헤더 및 에러 응답 `request_id`·AI 진단 `details`(`stage`, `error_type`, `model`, `elapsed_ms`, 마스킹된 `hint`) 규격 추가 (Phase 9) | `docs/02-architecture/04-api-spec.md`, `server/app/core/errors.py`, `server/app/main.py`, `server/app/services/menu_agent.py` |
+| 2026-12-01 | AI 메뉴 추천 비동기 작업 모드(`POST ?async_mode=true`, `status`/`progress_stage`/`error_code`/`error_message`) 및 서버 상태 점검(`GET /menu-recommendations/status`) 추가 (Phase 10) | `docs/02-architecture/04-api-spec.md`, `server/app/api/routers/menu_recommendations.py`, `server/app/services/menu_agent.py` |

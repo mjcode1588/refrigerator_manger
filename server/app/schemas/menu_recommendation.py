@@ -79,10 +79,23 @@ class MenuRecommendationAgentOutput(BaseModel):
     menus: list[RecommendedMenu] = Field(default_factory=list)
 
 
+class AiMenuStatusResponse(BaseModel):
+    ai_menu_mode: str
+    pipeline_mode: str
+    openai_model: str
+    fallback_models: list[str]
+    api_key_configured: bool
+    daiso_mcp_enabled: bool
+
+
 class MenuRecommendationResponse(BaseModel):
     id: int
     household_id: int
     model_name: str
+    status: str = "SUCCEEDED"
+    progress_stage: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
     resolved_region: str
     menus: list[RecommendedMenu]
     created_at: datetime

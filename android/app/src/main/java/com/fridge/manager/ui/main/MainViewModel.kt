@@ -22,6 +22,7 @@ import com.fridge.manager.data.repository.AuthApiException
 import com.fridge.manager.data.repository.FridgeRepository
 import com.fridge.manager.data.repository.ServerUnavailableException
 import com.fridge.manager.domain.model.ActivityLogItem
+import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
@@ -32,6 +33,7 @@ import com.fridge.manager.domain.model.StorageLocationNode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -100,8 +102,14 @@ class MainViewModel @Inject constructor(
     private val _menuRecommendations = MutableStateFlow<List<MenuRecommendation>>(emptyList())
     val menuRecommendations: StateFlow<List<MenuRecommendation>> = _menuRecommendations.asStateFlow()
 
+    private val _aiMenuStatus = MutableStateFlow<AiMenuStatus?>(null)
+    val aiMenuStatus: StateFlow<AiMenuStatus?> = _aiMenuStatus.asStateFlow()
+
     private val _isGeneratingMenu = MutableStateFlow(false)
     val isGeneratingMenu: StateFlow<Boolean> = _isGeneratingMenu.asStateFlow()
+
+    private val _menuGenerationStage = MutableStateFlow<String?>(null)
+    val menuGenerationStage: StateFlow<String?> = _menuGenerationStage.asStateFlow()
 
     private val _lastMenuError = MutableStateFlow<DiagnosticEvent?>(null)
     val lastMenuError: StateFlow<DiagnosticEvent?> = _lastMenuError.asStateFlow()
@@ -230,6 +238,9 @@ class MainViewModel @Inject constructor(
             _menuRecommendations.value = runCatching {
                 repository.getMenuRecommendations(hhId)
             }.getOrDefault(_menuRecommendations.value)
+            _aiMenuStatus.value = runCatching {
+                repository.getAiMenuStatus(hhId)
+            }.getOrDefault(_aiMenuStatus.value)
         }.onFailure { _message.value = "동기화 실패 (오프라인 캐시 표시 중)" }
     }
 
@@ -609,11 +620,12 @@ class MainViewModel @Inject constructor(
         if (_isGeneratingMenu.value) return@launch
         _isGeneratingMenu.value = true
         _lastMenuError.value = null
+        _menuGenerationStage.value = "AI 추천 요청 전송 중..."
         val beforeEventId = diagnosticLogStore.events.value.firstOrNull()?.id ?: 0L
         val startedMs = System.currentTimeMillis()
         try {
             runCatching {
-                val created = repository.generateMenuRecommendation(
+                val initial = repository.generateMenuRecommendation(
                     householdId = hhId,
                     request = MenuRecommendationRequestDto(
                         servings = servings,
@@ -624,11 +636,74 @@ class MainViewModel @Inject constructor(
                         longitude = longitude,
                         regionOverride = regionOverride?.trim()?.takeIf { it.isNotEmpty() },
                     ),
+                    asyncMode = true,
                 )
-                _menuRecommendations.value = listOf(created) +
-                    _menuRecommendations.value.filterNot { it.id == created.id }
-                _activities.value = repository.getActivities(hhId)
-                _message.value = "오늘의 메뉴 ${created.menus.size}가지를 추천했습니다."
+
+                var finalResult = initial
+                if (initial.status != "SUCCEEDED" && initial.status != "FAILED") {
+                    _menuGenerationStage.value = initial.progressStage ?: "AI가 메뉴를 생성 중입니다..."
+                    var consecutivePollErrors = 0
+                    for (attempt in 1..60) {
+                        delay(2_000L)
+                        val polled = runCatching {
+                            repository.getMenuRecommendation(hhId, initial.id)
+                        }.getOrElse { pollErr ->
+                            consecutivePollErrors += 1
+                            if (consecutivePollErrors >= 4) throw pollErr
+                            _menuGenerationStage.value = "네트워크 재연결 중... ($consecutivePollErrors/3)"
+                            null
+                        }
+                        if (polled != null) {
+                            consecutivePollErrors = 0
+                            finalResult = polled
+                            _menuGenerationStage.value = polled.progressStage ?: "AI가 메뉴를 생성 중입니다..."
+                            if (polled.status == "SUCCEEDED" || polled.status == "FAILED") {
+                                break
+                            }
+                        }
+                    }
+                }
+
+                val elapsedMs = System.currentTimeMillis() - startedMs
+                when (finalResult.status) {
+                    "SUCCEEDED" -> {
+                        _menuRecommendations.value = listOf(finalResult) +
+                            _menuRecommendations.value.filterNot { it.id == finalResult.id }
+                        _activities.value = repository.getActivities(hhId)
+                        _message.value = "오늘의 메뉴 ${finalResult.menus.size}가지를 추천했습니다."
+                    }
+                    "FAILED" -> {
+                        val event = diagnosticLogStore.record(
+                            method = "POST",
+                            path = "/api/v1/households/$hhId/menu-recommendations/${finalResult.id}",
+                            statusCode = 502,
+                            errorKind = if (finalResult.errorCode == "AI_TIMEOUT") {
+                                DiagnosticErrorKind.TIMEOUT
+                            } else {
+                                DiagnosticErrorKind.HTTP_ERROR
+                            },
+                            serverErrorCode = finalResult.errorCode ?: "AI_RECOMMENDATION_FAILED",
+                            elapsedMs = elapsedMs,
+                            summary = finalResult.errorMessage ?: "AI 메뉴 추천에 실패했습니다.",
+                            model = finalResult.modelName,
+                        )
+                        _lastMenuError.value = event
+                        _message.value = "${event.badgeLabel()}: ${event.summary}"
+                    }
+                    else -> {
+                        val event = diagnosticLogStore.record(
+                            method = "GET",
+                            path = "/api/v1/households/$hhId/menu-recommendations/${finalResult.id}",
+                            errorKind = DiagnosticErrorKind.TIMEOUT,
+                            elapsedMs = elapsedMs,
+                            summary = "AI 추천 생성이 120초 내에 완료되지 않았습니다. 잠시 후 다시 확인해 주세요.",
+                            stage = finalResult.progressStage,
+                            model = finalResult.modelName,
+                        )
+                        _lastMenuError.value = event
+                        _message.value = "${event.badgeLabel()}: ${event.summary}"
+                    }
+                }
             }.onFailure { err ->
                 val elapsedMs = System.currentTimeMillis() - startedMs
                 val recorded = diagnosticLogStore.events.value
@@ -657,6 +732,7 @@ class MainViewModel @Inject constructor(
             }
         } finally {
             _isGeneratingMenu.value = false
+            _menuGenerationStage.value = null
         }
     }
 

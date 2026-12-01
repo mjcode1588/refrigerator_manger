@@ -399,10 +399,24 @@ data class RecommendedMenuDto(
 )
 
 @Serializable
+data class AiMenuStatusDto(
+    @SerialName("ai_menu_mode") val aiMenuMode: String,
+    @SerialName("pipeline_mode") val pipelineMode: String,
+    @SerialName("openai_model") val openaiModel: String,
+    @SerialName("fallback_models") val fallbackModels: List<String> = emptyList(),
+    @SerialName("api_key_configured") val apiKeyConfigured: Boolean = false,
+    @SerialName("daiso_mcp_enabled") val daisoMcpEnabled: Boolean = true,
+)
+
+@Serializable
 data class MenuRecommendationDto(
     val id: Long,
     @SerialName("household_id") val householdId: Long,
     @SerialName("model_name") val modelName: String,
+    val status: String = "SUCCEEDED",
+    @SerialName("progress_stage") val progressStage: String? = null,
+    @SerialName("error_code") val errorCode: String? = null,
+    @SerialName("error_message") val errorMessage: String? = null,
     @SerialName("resolved_region") val resolvedRegion: String,
     val menus: List<RecommendedMenuDto> = emptyList(),
     @SerialName("created_at") val createdAt: String,

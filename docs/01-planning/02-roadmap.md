@@ -158,6 +158,17 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `DiagnosticLogStore` (최근 50건 인메모리 링 버퍼) 및 `DiagnosticInterceptor` (HTTP 4xx/5xx, Timeout, 네트워크 오류, 소요 시간, `X-Request-ID` 자동 기록, 민감 헤더 제외) + OkHttp `readTimeout` 150초 확대
   - [x] `TodayMenuScreen` AI 오류 진단 카드(원인 배지·소요 시간·서버 코드·`request_id`·힌트·1탭 복사·재시도) 및 `FamilyAndSettingsScreen` `진단 · 오류 로그` 바텀시트(전체 복사·초기화) 구현 + `testDebugUnitTest`·`assembleDebug` 검증
 
+### Phase 10: AI 메뉴 추천 안정화 (비동기 폴링 + 고속 자동 폴백 + 서버 상태 점검)
+실사용 모바일 환경에서 AI 메뉴 추천이 타임아웃·네트워크 끊김·모델 미지원·DeepAgents 루프 초과로 실패하는 문제를 근본 해결하기 위해 비동기 작업 폴링, 고속 구조화 파이프라인 + 자동 모델 폴백, AI 서버 상태 점검 API를 구축합니다.
+- [x] **설계 문서 업데이트**: `04-api-spec.md`(`GET /menu-recommendations/status`, `POST ?async_mode=true`, 작업 상태 필드), `02-roadmap.md` Phase 10 등록
+- [x] **FastAPI 백엔드(`server/`) 구현**:
+  - [x] `MenuRecommendation` 작업 상태 컬럼(`status`, `progress_stage`, `error_code`, `error_message`) 및 Alembic 마이그레이션(`0008_add_menu_job_status`)
+  - [x] 고속 구조화 파이프라인(`AI_MENU_PIPELINE=fast` 기본) + `OPENAI_FALLBACK_MODELS`(`gpt-4.1-mini,gpt-4o-mini`) 자동 모델·툴 폴백 구현 (기존 `deepagents` 모드 유지)
+  - [x] `POST /menu-recommendations?async_mode=true` 백그라운드 실행 + `GET /menu-recommendations/{id}` 상태 조회 + `GET /menu-recommendations/status` AI 서버 상태 점검 API + `pytest`·`ruff` 검증
+- [x] **Android(`android/`) 구현**:
+  - [x] `ApiService`·`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel` 비동기 생성 요청 + 2초 주기 폴링(일시 네트워크 끊김 허용) 및 `aiMenuStatus` 상태 조회 연동
+  - [x] `TodayMenuScreen` AI 서버 상태 배지(API 키 설정 여부·활성 모델·모드 표시) 및 실시간 진행 단계(`progress_stage`) 표시 + `testDebugUnitTest`·`assembleDebug` 검증
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -193,3 +204,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **Phase 9 요청 추적(`X-Request-ID`) 및 인앱 오류 진단 로그 구현 완료** — `server/`(`X-Request-ID` 미들웨어, `AppError`/500 `request_id` 포함, `menu_agent.py` AI 예외 6종 세분화·단계/소요시간/민감정보 마스킹, `ruff`·`pytest` 52 passed, 1 skipped) 및 `android/`(`DiagnosticLogStore`, `DiagnosticInterceptor`, `readTimeout` 150초, `TodayMenuScreen` AI 오류 진단 카드, `FamilyAndSettingsScreen` `진단 · 오류 로그` 바텀시트, `testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
 - **2026-12-01**: **DuckDNS 간헐적 `UnknownHostException` 대응(`ResilientDns`) 및 AI 리플레이 테스트 안정화** — `android/`(`ResilientDns`: IPv4 우선 정렬 + Cloudflare/Google DoH HTTPS 폴백 + 24시간 IP 캐시, `DiagnosticInterceptor` DNS 안내 문구 보강) 및 `server/tests/ai/test_deepagents_replay.py` 병렬 툴 호출 순서 비의존 집합 검증으로 CI 안정화.
 - **2026-12-01**: **Android 전 화면 `Fresh Kitchen Material` UI 일관성 폴리시 (`baseline-ui`)** — 4개 탭(`재고·장소`, `장보기`, `오늘의 메뉴`, `가족·알림`) 상단 앱바·아이콘 배지 통일, `ShoppingListScreen` Pill FAB 및 동적 카테고리 컬러 배지, `FamilyAndSettingsScreen` 활동 이력 배지 전체 한국어화 및 토큰 정리, 전 바텀시트 공용 드래그 핸들(`FreshSheetDragHandle`) 및 에러 배너 색상 토큰 정렬 (`testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
+- **2026-12-01**: **Phase 10 AI 메뉴 추천 안정화 완료** — `server/`(Alembic `0008_add_menu_job_status`, 고속 구조화 + `gpt-4.1-mini`/`gpt-4o-mini` 자동 모델 폴백, `POST ?async_mode=true` 백그라운드 작업, `GET /status` AI 서버 상태 점검, `ruff`·`pytest` 54 passed, 1 skipped) 및 `android/`(비동기 2초 폴링 + 3회 일시 네트워크 재시도, `TodayMenuScreen` AI 상태 배지 및 실시간 진행 단계 표시, `testDebugUnitTest`·`assembleDebug` 경고 0건 통과).

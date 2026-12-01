@@ -128,10 +128,23 @@ data class RecommendedMenu(
     val estimatedMissingCostOnlineKrw: Int?,
 )
 
+data class AiMenuStatus(
+    val aiMenuMode: String,
+    val pipelineMode: String,
+    val openaiModel: String,
+    val fallbackModels: List<String>,
+    val apiKeyConfigured: Boolean,
+    val daisoMcpEnabled: Boolean,
+)
+
 data class MenuRecommendation(
     val id: Long,
     val householdId: Long,
     val modelName: String,
+    val status: String = "SUCCEEDED",
+    val progressStage: String? = null,
+    val errorCode: String? = null,
+    val errorMessage: String? = null,
     val resolvedRegion: String,
     val menus: List<RecommendedMenu>,
     val createdAt: String,

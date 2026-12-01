@@ -85,6 +85,8 @@ class MainActivity : ComponentActivity() {
                 val shoppingItems by vm.shoppingItems.collectAsState()
                 val menuRecommendations by vm.menuRecommendations.collectAsState()
                 val isGeneratingMenu by vm.isGeneratingMenu.collectAsState()
+                val aiMenuStatus by vm.aiMenuStatus.collectAsState()
+                val menuGenerationStage by vm.menuGenerationStage.collectAsState()
                 val lastMenuError by vm.lastMenuError.collectAsState()
                 val diagnosticLogs by vm.diagnosticLogs.collectAsState()
                 val inviteCode by vm.inviteCode.collectAsState()
@@ -345,6 +347,8 @@ class MainActivity : ComponentActivity() {
                                             activeItemCount = activeItems.size,
                                             recommendations = menuRecommendations,
                                             isGenerating = isGeneratingMenu,
+                                            aiMenuStatus = aiMenuStatus,
+                                            menuGenerationStage = menuGenerationStage,
                                             lastMenuError = lastMenuError,
                                             onDismissError = vm::clearLastMenuError,
                                             onCopiedMessage = vm::showMessage,

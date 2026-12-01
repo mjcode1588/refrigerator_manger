@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
+import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
@@ -90,6 +91,8 @@ fun TodayMenuScreen(
     activeItemCount: Int,
     recommendations: List<MenuRecommendation>,
     isGenerating: Boolean,
+    aiMenuStatus: AiMenuStatus? = null,
+    menuGenerationStage: String? = null,
     lastMenuError: DiagnosticEvent? = null,
     onDismissError: () -> Unit = {},
     onCopiedMessage: (String) -> Unit = {},
@@ -137,8 +140,12 @@ fun TodayMenuScreen(
         }
     }
 
-    val currentRecommendation = remember(recommendations, selectedRecommendationId) {
-        recommendations.find { it.id == selectedRecommendationId } ?: recommendations.firstOrNull()
+    val validRecommendations = remember(recommendations) {
+        recommendations.filter { it.status == "SUCCEEDED" && it.menus.isNotEmpty() }
+    }
+    val currentRecommendation = remember(validRecommendations, selectedRecommendationId) {
+        validRecommendations.find { it.id == selectedRecommendationId }
+            ?: validRecommendations.firstOrNull()
     }
 
     LazyColumn(
@@ -161,6 +168,7 @@ fun TodayMenuScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
                         Surface(
                             modifier = Modifier.size(34.dp),
@@ -186,6 +194,37 @@ fun TodayMenuScreen(
                                 text = "${household?.name ?: "우리집"} · 보유 식재료 ${activeItemCount}개",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FreshKitchenColors.TextMuted,
+                            )
+                        }
+                    }
+
+                    aiMenuStatus?.let { st ->
+                        val (chipText, chipBg, chipColor) = when {
+                            st.aiMenuMode.equals("stub", ignoreCase = true) -> Triple(
+                                "테스트 모드",
+                                FreshKitchenColors.ExpiringBg,
+                                FreshKitchenColors.ExpiringText,
+                            )
+                            !st.apiKeyConfigured -> Triple(
+                                "API 키 미설정",
+                                FreshKitchenColors.ExpiredBg,
+                                FreshKitchenColors.ExpiredText,
+                            )
+                            else -> Triple(
+                                "AI 준비됨 · ${st.pipelineMode}",
+                                FreshKitchenColors.SafeBg,
+                                FreshKitchenColors.SafeText,
+                            )
+                        }
+                        Surface(
+                            shape = FreshKitchenShapes.Pill,
+                            color = chipBg,
+                        ) {
+                            Text(
+                                text = chipText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = chipColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
                     }
@@ -375,7 +414,7 @@ fun TodayMenuScreen(
                                 color = FreshKitchenColors.SurfaceWhite,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text("AI가 레시피·마트·온라인 가격 조사 중...")
+                            Text(menuGenerationStage ?: "AI가 레시피·마트·온라인 가격 조사 중...")
                         } else {
                             Icon(
                                 imageVector = Icons.Outlined.AutoAwesome,
@@ -418,7 +457,7 @@ fun TodayMenuScreen(
         }
 
         // History selector strip if multiple records exist
-        if (recommendations.size > 1) {
+        if (validRecommendations.size > 1) {
             item {
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -430,7 +469,7 @@ fun TodayMenuScreen(
                         color = FreshKitchenColors.TextSecondary,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(recommendations, key = { it.id }) { rec ->
+                        items(validRecommendations, key = { it.id }) { rec ->
                             val firstTitle = rec.menus.firstOrNull()?.title ?: "추천 #${rec.id}"
                             FilterChip(
                                 selected = rec.id == currentRecommendation?.id,

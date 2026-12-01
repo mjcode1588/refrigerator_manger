@@ -139,12 +139,14 @@ def test_live_mode_unexpected_runtime_error_maps_to_502(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "ai_menu_mode", "live")
+    monkeypatch.setattr(settings, "ai_menu_pipeline", "fast")
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
+    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
 
-    def _boom(**kwargs: Any) -> Any:
+    def _boom(*_args: Any, **_kwargs: Any) -> Any:
         raise RuntimeError("simulated graph failure")
 
-    monkeypatch.setattr("app.services.menu_agent.build_menu_supervisor", _boom)
+    monkeypatch.setattr("app.services.menu_agent._invoke_structured_model", _boom)
 
     hh = SimpleNamespace(region_name="서울 강남구", preferred_marts="이마트")
     with pytest.raises(AppError) as exc_info:
