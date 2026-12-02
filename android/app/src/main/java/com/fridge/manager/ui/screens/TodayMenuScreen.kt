@@ -99,6 +99,7 @@ fun TodayMenuScreen(
     aiMenuStatus: AiMenuStatus? = null,
     menuGenerationStage: String? = null,
     lastMenuError: DiagnosticEvent? = null,
+    onRefresh: () -> Unit = {},
     onDismissError: () -> Unit = {},
     onCopiedMessage: (String) -> Unit = {},
     onGenerate: (
@@ -127,6 +128,13 @@ fun TodayMenuScreen(
     var gpsCoords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var selectedRecommendationId by remember { mutableStateOf<Long?>(null) }
 
+    // 탭 진입 시 다른 가족 구성원이 받은 오늘 추천 결과 및 일일 잔여 횟수 최신화
+    LaunchedEffect(household?.id) {
+        if (household?.id != null) {
+            onRefresh()
+        }
+    }
+
     LaunchedEffect(recommendations.firstOrNull()?.id) {
         val latestId = recommendations.firstOrNull()?.id
         if (latestId != null && (selectedRecommendationId == null || recommendations.none { it.id == selectedRecommendationId })) {
@@ -146,6 +154,7 @@ fun TodayMenuScreen(
         }
     }
 
+    val isDailyLimitReached = aiMenuStatus?.isDailyLimitReached == true
     val validRecommendations = remember(recommendations) {
         recommendations.filter { it.status == "SUCCEEDED" && it.menus.isNotEmpty() }
     }
@@ -195,6 +204,16 @@ fun TodayMenuScreen(
                                 "API 키 미설정",
                                 FreshKitchenColors.ExpiredBg,
                                 FreshKitchenColors.ExpiredText,
+                            )
+                            st.isDailyLimitReached -> Triple(
+                                "오늘 추천 완료",
+                                FreshKitchenColors.SurfaceSubtle,
+                                FreshKitchenColors.TextSecondary,
+                            )
+                            st.dailyLimit > 0 -> Triple(
+                                "오늘 ${st.remainingToday}/${st.dailyLimit}회",
+                                FreshKitchenColors.SafeBg,
+                                FreshKitchenColors.SafeText,
                             )
                             else -> Triple(
                                 "AI 준비됨",
@@ -250,13 +269,18 @@ fun TodayMenuScreen(
                         )
                         TextButton(
                             onClick = { showConditionSheet = true },
+                            enabled = !isDailyLimitReached && !isGenerating,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
                                 text = "조건 변경",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.PrimaryTealDeep,
+                                color = if (isDailyLimitReached) {
+                                    FreshKitchenColors.TextMuted
+                                } else {
+                                    FreshKitchenColors.PrimaryTealDeep
+                                },
                             )
                         }
                     }
@@ -273,7 +297,7 @@ fun TodayMenuScreen(
                                 regionInput,
                             )
                         },
-                        enabled = !isGenerating,
+                        enabled = !isGenerating && !isDailyLimitReached,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
@@ -281,6 +305,8 @@ fun TodayMenuScreen(
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FreshKitchenColors.PrimaryTealDeep,
                             contentColor = FreshKitchenColors.SurfaceWhite,
+                            disabledContainerColor = FreshKitchenColors.SurfaceSubtle,
+                            disabledContentColor = FreshKitchenColors.TextSecondary,
                         ),
                     ) {
                         if (isGenerating) {
@@ -291,6 +317,17 @@ fun TodayMenuScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(menuGenerationStage ?: "AI가 메뉴와 가격을 조사하는 중...")
+                        } else if (isDailyLimitReached) {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "오늘 추천 완료 · 내일 0시 초기화",
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         } else {
                             Icon(
                                 imageVector = Icons.Outlined.AutoAwesome,
@@ -304,6 +341,14 @@ fun TodayMenuScreen(
                             )
                         }
                     }
+
+                    if (isDailyLimitReached) {
+                        Text(
+                            text = "하루 1회 추천 결과는 가족과 함께 공유됩니다.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                    }
                 }
             }
         }
@@ -313,7 +358,7 @@ fun TodayMenuScreen(
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     DiagnosticErrorBannerCard(
                         event = lastMenuError,
-                        onRetry = if (!isGenerating) {
+                        onRetry = if (!isGenerating && !isDailyLimitReached) {
                             {
                                 onGenerate(
                                     servings,
@@ -412,6 +457,10 @@ fun TodayMenuScreen(
         // Recommendation Metadata Banner
         if (currentRecommendation != null) {
             item {
+                val requesterPrefix = currentRecommendation.requestedByNickname
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "${it}님이 받은 추천 · " }
+                    ?: ""
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -420,10 +469,14 @@ fun TodayMenuScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "기준 위치: ${currentRecommendation.resolvedRegion}",
+                        text = "${requesterPrefix}기준 위치: ${currentRecommendation.resolvedRegion}",
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = currentRecommendation.modelName,
                         style = MaterialTheme.typography.labelSmall,

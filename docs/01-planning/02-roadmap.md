@@ -203,6 +203,18 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] 4개 탭 상단 바의 박스형 아이콘·두꺼운 구분선 제거 및 캔버스 일체형 미니멀 헤더로 통일
   - [x] `InventoryScreen`(순백 요약 타일·보더리스 품목 카드), `ShoppingListScreen`(보더리스 카드·여백 확대), `TodayMenuScreen`(보더리스 조건·메뉴 카드), `FamilyAndSettingsScreen`(`StitchCard` 보더리스 전환), `AuthOnboardingScreen` 전면 적용 + `testDebugUnitTest`·`assembleDebug` 검증
 
+### Phase 14: AI 메뉴 추천 일일 1회 가구 공유 제한 (토큰 절감)
+AI 메뉴 추천 호출 시 토큰 소모를 제어하기 위해 **가구당 하루 1회(KST 자정 초기화, DB 기반)**로 요청을 제한하고, 받은 추천 결과를 `오늘 메뉴` 페이지에서 두 구성원이 함께 공유·조회할 수 있도록 서버와 Android 앱을 개선합니다.
+- [x] **설계 문서 업데이트**: `05-ai-menu-recommendation.md`, `04-api-spec.md`, `02-roadmap.md` 갱신 및 Phase 14 등록
+- [x] **FastAPI 백엔드(`server/`) 구현**:
+  - [x] `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`(기본 `1`) 및 `AI_MENU_MAX_INVENTORY_ITEMS`(기본 `30`) 환경변수 설정 추가 (`config.py`, `.env.example`)
+  - [x] `POST /households/{id}/menu-recommendations` KST 당일 기준 `RUNNING`/`SUCCEEDED` 건수 DB 조회 및 한도 초과 시 `429 AI_DAILY_LIMIT_REACHED` 반환 (`FAILED` 미차감, 동시 `RUNNING` 중복 차단)
+  - [x] `GET /menu-recommendations/status` 응답에 `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` 추가 및 `MenuRecommendationResponse`에 `requested_by_nickname` 포함
+  - [x] `menu_agent.py` 입력 재고 상위 N개 슬림화(빈 `memo` 제거) + `pytest`·`ruff` 검증
+- [x] **Android(`android/`) 구현**:
+  - [x] `Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel` 일일 사용량(`dailyLimit`, `usedToday`, `remainingToday`, `resetsAt`, `todayRecommendationId`) 및 `requestedByNickname` 연동
+  - [x] `TodayMenuScreen` 일일 1회 완료 시 생성 버튼 비활성화(`오늘 추천 완료 · 내일 0시 초기화`), 요청자 공유 배지 표시, 다른 구성원이 받은 오늘 추천 결과 자동 공유·조회 반영 + `testDebugUnitTest`·`assembleDebug` 검증
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -242,3 +254,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **Phase 11 보안 강화 패스 2 완료** — `server/`(미디어 GET/PUT 인증·가구 소속 인가·WebP 시그니처 검증·업로드 Rate Limit, `RateLimiter` 만료 키 정리, `shopping_items` 404 수정, 운영 `/docs`·`/redoc`·`openapi.json` 비활성화, `ruff`·`pytest` 58 passed, 1 skipped), `android/`(`TokenCipher` Keystore AES-256-GCM 토큰 암호화, `TokenAuthenticator` 동기화 락, `RemoteWebpImage` 인증된 `OkHttpClient` 전환), `.github/workflows/`(최소 권한 `contents: read`, 선택적 `OCI_SSH_KNOWN_HOSTS` 고정, SSH 임시 키 정리).
 - **2026-12-01**: **Phase 12 운영 편의 · 유지보수 고도화 완료** — `server/`(`/health` 최신 APK 메타데이터 반환, `compose.prod.yml` `./releases:/app/releases:ro` 마운트, FastAPI `lifespan` 만료 상세 이미지 주기 자동 정리, `ruff`·`pytest` 59 passed, 1 skipped), `android/`(인앱 새 버전 업데이트 감지·원클릭 다운로드 다이얼로그), `scripts/backup_db.sh`(OCI VM 일일 DB 자동 백업·14일 로테이션), 로드맵 문서 최신화.
 - **2026-12-01**: **Phase 13 UI 전면 개편 (Minimal Modern White — 토스/당근 스타일) 완료** — `Theme.kt`·`CategoryVisuals.kt`(뉴트럴 `#F2F4F6` 캔버스, 순백 보더리스 `20dp` 카드, `#191F28` 차콜 타이포, `#3182F6` 모던 블루 포인트), `MainActivity`(투명 인디케이터·`0.5dp` 헤어라인 하단 탭바), 전 4개 탭 및 온보딩 화면 헤더·카드·여백 전면 리디자인 (`testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
+- **2026-12-01**: **Phase 14(AI 메뉴 추천 일일 1회 가구 공유 제한) 구현 완료** — `server/`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD=1`, `AI_MENU_MAX_INVENTORY_ITEMS=30`, KST 당일 `RUNNING`/`SUCCEEDED` DB 집계 및 `429 AI_DAILY_LIMIT_REACHED`, `/status` 일일 사용량·`requested_by_nickname`, 입력 재고 슬림화, `ruff`·`pytest` 62 passed, 1 skipped) 및 `android/`(`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel`·`TodayMenuScreen` 일일 1회 완료 비활성화·탭 진입 시 공유 결과 자동 동기화·요청자 표시, Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과).

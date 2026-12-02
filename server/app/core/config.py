@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     ai_menu_pipeline: str = "fast"  # "fast" | "deepagents"
     ai_menu_timeout_seconds: int = 75
     ai_menu_recursion_limit: int = 15
+    ai_menu_daily_limit_per_household: int = 1
+    ai_menu_max_inventory_items: int = 30
 
     # daiso-mcp 경량 보조 툴 (주변 마트 위치 + 편의점 실시간 재고/가격)
     daiso_mcp_enabled: bool = True

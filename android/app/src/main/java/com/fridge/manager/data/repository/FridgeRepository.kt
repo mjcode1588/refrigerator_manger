@@ -661,6 +661,11 @@ class FridgeRepository @Inject constructor(
             fallbackModels = dto.fallbackModels,
             apiKeyConfigured = dto.apiKeyConfigured,
             daisoMcpEnabled = dto.daisoMcpEnabled,
+            dailyLimit = dto.dailyLimit,
+            usedToday = dto.usedToday,
+            remainingToday = dto.remainingToday,
+            resetsAt = dto.resetsAt,
+            todayRecommendationId = dto.todayRecommendationId,
         )
     }
 
@@ -698,6 +703,7 @@ class FridgeRepository @Inject constructor(
     private fun MenuRecommendationDto.toDomain() = MenuRecommendation(
         id = id,
         householdId = householdId,
+        requestedByNickname = requestedByNickname,
         modelName = modelName,
         status = status,
         progressStage = progressStage,

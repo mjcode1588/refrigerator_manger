@@ -86,11 +86,17 @@ class AiMenuStatusResponse(BaseModel):
     fallback_models: list[str]
     api_key_configured: bool
     daiso_mcp_enabled: bool
+    daily_limit: int = 1
+    used_today: int = 0
+    remaining_today: int = 1
+    resets_at: datetime | None = None
+    today_recommendation_id: int | None = None
 
 
 class MenuRecommendationResponse(BaseModel):
     id: int
     household_id: int
+    requested_by_nickname: str | None = None
     model_name: str
     status: str = "SUCCEEDED"
     progress_stage: str | None = None

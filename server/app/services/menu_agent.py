@@ -88,6 +88,30 @@ def build_inventory_snapshot(items: list[Item]) -> list[dict[str, Any]]:
     return snapshot
 
 
+def compact_inventory_for_prompt(
+    inventory: list[dict[str, Any]],
+    max_items: int | None = None,
+) -> list[dict[str, Any]]:
+    """Trim inventory sent to LLM prompts to save input tokens (soonest expiry first)."""
+    limit = max_items if max_items is not None else settings.ai_menu_max_inventory_items
+    sliced = inventory[:limit] if limit > 0 else inventory
+    compacted: list[dict[str, Any]] = []
+    for row in sliced:
+        entry: dict[str, Any] = {
+            "id": row["id"],
+            "name": row["name"],
+            "category": row["category"],
+            "quantity": row["quantity"],
+            "unit": row["unit"],
+            "days_until_expiry": row["days_until_expiry"],
+        }
+        memo = row.get("memo")
+        if isinstance(memo, str) and memo.strip():
+            entry["memo"] = memo.strip()[:80]
+        compacted.append(entry)
+    return compacted
+
+
 def resolve_region_label(
     household: Household,
     request: MenuRecommendationRequest,
@@ -471,12 +495,13 @@ def build_menu_graph(
         return {"inventory": state["inventory"]}
 
     def node_deep_research(state: _MenuGraphState) -> dict[str, Any]:
+        prompt_inventory = compact_inventory_for_prompt(state["inventory"])
         user_prompt = (
             f"기준 지역: {state['resolved_region']}\n"
             f"선호 마트/쇼핑몰: {state['preferred_marts'] or '지정 없음'}\n"
             f"요청 조건: {json.dumps(state['request_context'], ensure_ascii=False)}\n"
             f"현재 냉장고 보유 식재료(유통기한 임박순): "
-            f"{json.dumps(state['inventory'], ensure_ascii=False)}\n\n"
+            f"{json.dumps(prompt_inventory, ensure_ascii=False)}\n\n"
             "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
             "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
             "부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
@@ -743,13 +768,14 @@ def _run_fast_structured_pipeline(
         "3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
         "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
     )
+    prompt_inventory = compact_inventory_for_prompt(inventory)
     user_prompt = (
         f"기준 지역: {resolved_region}\n"
         f"선호 마트/쇼핑몰: {preferred_marts or '지정 없음'}\n"
         f"주변 마트 조회 참고: {mart_context or '일반 대형마트(이마트/홈플러스/하나로마트) 기준'}\n"
         f"요청 조건: {json.dumps(request.model_dump(mode='json'), ensure_ascii=False)}\n"
         f"현재 냉장고 보유 식재료(유통기한 임박순): "
-        f"{json.dumps(inventory, ensure_ascii=False)}"
+        f"{json.dumps(prompt_inventory, ensure_ascii=False)}"
     )
 
     candidates = _build_candidate_models()

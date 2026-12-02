@@ -409,12 +409,18 @@ data class AiMenuStatusDto(
     @SerialName("fallback_models") val fallbackModels: List<String> = emptyList(),
     @SerialName("api_key_configured") val apiKeyConfigured: Boolean = false,
     @SerialName("daiso_mcp_enabled") val daisoMcpEnabled: Boolean = true,
+    @SerialName("daily_limit") val dailyLimit: Int = 1,
+    @SerialName("used_today") val usedToday: Int = 0,
+    @SerialName("remaining_today") val remainingToday: Int = 1,
+    @SerialName("resets_at") val resetsAt: String? = null,
+    @SerialName("today_recommendation_id") val todayRecommendationId: Long? = null,
 )
 
 @Serializable
 data class MenuRecommendationDto(
     val id: Long,
     @SerialName("household_id") val householdId: Long,
+    @SerialName("requested_by_nickname") val requestedByNickname: String? = null,
     @SerialName("model_name") val modelName: String,
     val status: String = "SUCCEEDED",
     @SerialName("progress_stage") val progressStage: String? = null,

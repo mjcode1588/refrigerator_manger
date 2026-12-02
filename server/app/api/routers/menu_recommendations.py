@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
 from sqlalchemy import desc, select
@@ -9,8 +10,9 @@ from app.api.deps import get_household_membership
 from app.core.config import settings
 from app.core.errors import AppError
 from app.core.rate_limit import limit_ai_menu
-from app.db.models import Household, HouseholdMember, Item, MenuRecommendation, ShoppingItem
+from app.db.models import Household, HouseholdMember, Item, MenuRecommendation, ShoppingItem, User
 from app.db.session import get_db
+from app.schemas.item import KST
 from app.schemas.menu_recommendation import (
     AddMissingToShoppingRequest,
     AddMissingToShoppingResponse,
@@ -29,8 +31,55 @@ router = APIRouter(
     tags=["menu-recommendations"],
 )
 
+_COUNTED_STATUSES = ("RUNNING", "SUCCEEDED")
 
-def _to_response(row: MenuRecommendation) -> MenuRecommendationResponse:
+
+def _kst_today_bounds_utc() -> tuple[datetime, datetime]:
+    """Return (start_utc, end_utc) for the current KST calendar day."""
+    now_kst = datetime.now(KST)
+    start_kst = now_kst.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_kst = start_kst + timedelta(days=1)
+    return start_kst.astimezone(UTC), end_kst.astimezone(UTC)
+
+
+def _get_daily_usage(
+    db: Session,
+    household_id: int,
+) -> tuple[int, int, int, datetime, int | None]:
+    """Return (daily_limit, used_today, remaining_today, resets_at_utc, today_recommendation_id)."""
+    day_start_utc, day_end_utc = _kst_today_bounds_utc()
+    today_rows = list(
+        db.execute(
+            select(MenuRecommendation.id)
+            .where(
+                MenuRecommendation.household_id == household_id,
+                MenuRecommendation.created_at >= day_start_utc,
+                MenuRecommendation.created_at < day_end_utc,
+                MenuRecommendation.status.in_(_COUNTED_STATUSES),
+            )
+            .order_by(desc(MenuRecommendation.created_at), desc(MenuRecommendation.id))
+        )
+        .scalars()
+        .all()
+    )
+    daily_limit = max(0, settings.ai_menu_daily_limit_per_household)
+    used_today = len(today_rows)
+    remaining_today = max(0, daily_limit - used_today) if daily_limit > 0 else 999
+    today_rec_id = today_rows[0] if today_rows else None
+    return daily_limit, used_today, remaining_today, day_end_utc, today_rec_id
+
+
+def _load_nicknames(db: Session, user_ids: set[int]) -> dict[int, str]:
+    if not user_ids:
+        return {}
+    rows = db.execute(select(User.id, User.nickname).where(User.id.in_(user_ids))).all()
+    return {uid: nickname for uid, nickname in rows}
+
+
+def _to_response(
+    row: MenuRecommendation,
+    requested_by_nickname: str | None = None,
+) -> MenuRecommendationResponse:
     try:
         parsed = MenuRecommendationAgentOutput.model_validate_json(row.result_json)
     except Exception:
@@ -38,6 +87,7 @@ def _to_response(row: MenuRecommendation) -> MenuRecommendationResponse:
     return MenuRecommendationResponse(
         id=row.id,
         household_id=row.household_id,
+        requested_by_nickname=requested_by_nickname,
         model_name=row.model_name,
         status=row.status or "SUCCEEDED",
         progress_stage=row.progress_stage,
@@ -151,8 +201,12 @@ def _run_menu_recommendation_job(
 @router.get("/status", response_model=AiMenuStatusResponse)
 def get_ai_menu_status(
     household_id: int,
-    _membership: HouseholdMember = Depends(get_household_membership),
+    membership: HouseholdMember = Depends(get_household_membership),
+    db: Session = Depends(get_db),
 ) -> AiMenuStatusResponse:
+    daily_limit, used_today, remaining_today, resets_at, today_rec_id = _get_daily_usage(
+        db, membership.household_id
+    )
     return AiMenuStatusResponse(
         ai_menu_mode=settings.ai_menu_mode,
         pipeline_mode=settings.ai_menu_pipeline,
@@ -160,6 +214,11 @@ def get_ai_menu_status(
         fallback_models=settings.openai_fallback_models_list,
         api_key_configured=bool(settings.openai_api_key.strip()),
         daiso_mcp_enabled=settings.daiso_mcp_enabled,
+        daily_limit=daily_limit,
+        used_today=used_today,
+        remaining_today=remaining_today,
+        resets_at=resets_at,
+        today_recommendation_id=today_rec_id,
     )
 
 
@@ -180,6 +239,29 @@ def create_menu_recommendation(
     household = db.get(Household, membership.household_id)
     if household is None:
         raise AppError("NOT_FOUND", "가구를 찾을 수 없습니다.", status.HTTP_404_NOT_FOUND)
+
+    daily_limit, used_today, remaining_today, resets_at, today_rec_id = _get_daily_usage(
+        db, membership.household_id
+    )
+    if daily_limit > 0 and used_today >= daily_limit:
+        raise AppError(
+            "AI_DAILY_LIMIT_REACHED",
+            (
+                f"오늘의 AI 메뉴 추천은 하루 {daily_limit}회만 이용할 수 있습니다. "
+                "내일 0시(KST)에 초기화되며, 오늘 받은 추천 결과를 가족과 함께 확인해 주세요."
+            ),
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            details={
+                "daily_limit": daily_limit,
+                "used_today": used_today,
+                "remaining_today": remaining_today,
+                "resets_at": resets_at.isoformat(),
+                "today_recommendation_id": today_rec_id,
+            },
+        )
+
+    requester = db.get(User, membership.user_id)
+    requester_nickname = requester.nickname if requester is not None else None
 
     if async_mode:
         resolved_region = resolve_region_label(household, payload)
@@ -211,7 +293,7 @@ def create_menu_recommendation(
             payload=payload,
             session_factory=session_factory,
         )
-        return _to_response(record)
+        return _to_response(record, requested_by_nickname=requester_nickname)
 
     active_items = list(
         db.execute(
@@ -257,7 +339,7 @@ def create_menu_recommendation(
     )
     db.commit()
     db.refresh(record)
-    return _to_response(record)
+    return _to_response(record, requested_by_nickname=requester_nickname)
 
 
 @router.get("", response_model=list[MenuRecommendationResponse])
@@ -277,7 +359,11 @@ def list_menu_recommendations(
         .scalars()
         .all()
     )
-    return [_to_response(row) for row in rows]
+    nicknames = _load_nicknames(db, {row.requested_by for row in rows})
+    return [
+        _to_response(row, requested_by_nickname=nicknames.get(row.requested_by))
+        for row in rows
+    ]
 
 
 @router.get("/{recommendation_id}", response_model=MenuRecommendationResponse)
@@ -288,7 +374,11 @@ def get_menu_recommendation(
     db: Session = Depends(get_db),
 ) -> MenuRecommendationResponse:
     row = _get_recommendation_or_404(db, membership.household_id, recommendation_id)
-    return _to_response(row)
+    requester = db.get(User, row.requested_by)
+    return _to_response(
+        row,
+        requested_by_nickname=requester.nickname if requester is not None else None,
+    )
 
 
 @router.post(

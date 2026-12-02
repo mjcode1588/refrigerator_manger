@@ -135,11 +135,20 @@ data class AiMenuStatus(
     val fallbackModels: List<String>,
     val apiKeyConfigured: Boolean,
     val daisoMcpEnabled: Boolean,
-)
+    val dailyLimit: Int = 1,
+    val usedToday: Int = 0,
+    val remainingToday: Int = 1,
+    val resetsAt: String? = null,
+    val todayRecommendationId: Long? = null,
+) {
+    val isDailyLimitReached: Boolean
+        get() = dailyLimit > 0 && remainingToday <= 0
+}
 
 data class MenuRecommendation(
     val id: Long,
     val householdId: Long,
+    val requestedByNickname: String? = null,
     val modelName: String,
     val status: String = "SUCCEEDED",
     val progressStage: String? = null,

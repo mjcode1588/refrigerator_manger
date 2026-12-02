@@ -414,6 +414,7 @@ class MainActivity : ComponentActivity() {
                                             aiMenuStatus = aiMenuStatus,
                                             menuGenerationStage = menuGenerationStage,
                                             lastMenuError = lastMenuError,
+                                            onRefresh = vm::refreshMenuRecommendations,
                                             onDismissError = vm::clearLastMenuError,
                                             onCopiedMessage = vm::showMessage,
                                             onGenerate = vm::generateMenuRecommendation,

@@ -275,6 +275,7 @@ def test_menu_recommendation_rate_limit(
     monkeypatch.setattr(settings, "ai_menu_mode", "stub")
     monkeypatch.setattr(settings, "rate_limit_enabled", True)
     monkeypatch.setattr(settings, "rate_limit_ai_menu_per_minute", 2)
+    monkeypatch.setattr(settings, "ai_menu_daily_limit_per_household", 10)
 
     headers = _login_user(client, "한도테스트", "ratelimit-menu@example.com")
     hh = client.post(
@@ -299,3 +300,158 @@ def test_menu_recommendation_rate_limit(
     )
     assert blocked.status_code == 429
     assert blocked.json()["error"]["code"] == "RATE_LIMITED"
+
+
+def test_menu_recommendation_daily_limit_and_household_sharing(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "ai_menu_mode", "stub")
+    monkeypatch.setattr(settings, "ai_menu_daily_limit_per_household", 1)
+
+    user_a = _login_user(client, "유저A", "daily-a@example.com")
+    user_b = _login_user(client, "유저B", "daily-b@example.com")
+
+    hh = client.post(
+        "/api/v1/households",
+        json={"name": "부부냉장고", "create_default_locations": False},
+        headers=user_a,
+    ).json()
+    hh_id = hh["id"]
+
+    # Invite user B to the same household
+    invite = client.post(
+        f"/api/v1/households/{hh_id}/invites",
+        json={"expires_in_hours": 24, "max_uses": 1},
+        headers=user_a,
+    ).json()
+    join_res = client.post(
+        "/api/v1/households/join",
+        json={"code": invite["code"]},
+        headers=user_b,
+    )
+    assert join_res.status_code == 200
+
+    # Initial status before any recommendation today
+    status_before = client.get(
+        f"/api/v1/households/{hh_id}/menu-recommendations/status",
+        headers=user_a,
+    )
+    assert status_before.status_code == 200
+    st_before = status_before.json()
+    assert st_before["daily_limit"] == 1
+    assert st_before["used_today"] == 0
+    assert st_before["remaining_today"] == 1
+    assert st_before["today_recommendation_id"] is None
+    assert st_before["resets_at"] is not None
+
+    # User A generates today's recommendation
+    rec_res = client.post(
+        f"/api/v1/households/{hh_id}/menu-recommendations",
+        json={"servings": 2},
+        headers=user_a,
+    )
+    assert rec_res.status_code == 201
+    rec = rec_res.json()
+    assert rec["requested_by_nickname"] == "유저A"
+
+    # User B sees the exhausted daily quota and can view User A's recommendation
+    status_after = client.get(
+        f"/api/v1/households/{hh_id}/menu-recommendations/status",
+        headers=user_b,
+    ).json()
+    assert status_after["used_today"] == 1
+    assert status_after["remaining_today"] == 0
+    assert status_after["today_recommendation_id"] == rec["id"]
+
+    shared_list = client.get(
+        f"/api/v1/households/{hh_id}/menu-recommendations",
+        headers=user_b,
+    ).json()
+    assert len(shared_list) == 1
+    assert shared_list[0]["id"] == rec["id"]
+    assert shared_list[0]["requested_by_nickname"] == "유저A"
+
+    # User B's second request today is blocked with 429 AI_DAILY_LIMIT_REACHED
+    blocked = client.post(
+        f"/api/v1/households/{hh_id}/menu-recommendations",
+        json={"servings": 2},
+        headers=user_b,
+    )
+    assert blocked.status_code == 429
+    err = blocked.json()["error"]
+    assert err["code"] == "AI_DAILY_LIMIT_REACHED"
+    assert err["details"]["daily_limit"] == 1
+    assert err["details"]["used_today"] == 1
+    assert err["details"]["remaining_today"] == 0
+    assert err["details"]["today_recommendation_id"] == rec["id"]
+
+
+def test_menu_recommendation_failed_does_not_consume_daily_quota(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "ai_menu_daily_limit_per_household", 1)
+    monkeypatch.setattr(settings, "ai_menu_mode", "live")
+    monkeypatch.setattr(settings, "openai_api_key", "")
+
+    headers = _login_user(client, "재시도유저", "retry-quota@example.com")
+    hh_id = client.post(
+        "/api/v1/households",
+        json={"name": "재시도가구", "create_default_locations": False},
+        headers=headers,
+    ).json()["id"]
+
+    # Async job fails because OPENAI_API_KEY is empty -> status becomes FAILED
+    async_res = client.post(
+        f"/api/v1/households/{hh_id}/menu-recommendations?async_mode=true",
+        json={"servings": 2},
+        headers=headers,
+    )
+    assert async_res.status_code == 201
+    failed_id = async_res.json()["id"]
+    detail = client.get(
+        f"/api/v1/households/{hh_id}/menu-recommendations/{failed_id}",
+        headers=headers,
+    ).json()
+    assert detail["status"] == "FAILED"
+
+    # FAILED record must NOT consume today's quota
+    st = client.get(
+        f"/api/v1/households/{hh_id}/menu-recommendations/status",
+        headers=headers,
+    ).json()
+    assert st["used_today"] == 0
+    assert st["remaining_today"] == 1
+
+    # Retrying once AI is available succeeds
+    monkeypatch.setattr(settings, "ai_menu_mode", "stub")
+    retry_res = client.post(
+        f"/api/v1/households/{hh_id}/menu-recommendations",
+        json={"servings": 2},
+        headers=headers,
+    )
+    assert retry_res.status_code == 201
+
+
+def test_compact_inventory_for_prompt_trims_and_strips_empty_memo() -> None:
+    from app.services.menu_agent import compact_inventory_for_prompt
+
+    rows = [
+        {
+            "id": i,
+            "name": f"식재료{i}",
+            "category": "FRESH",
+            "quantity": 1.0,
+            "unit": "개",
+            "days_until_expiry": i,
+            "memo": "   " if i % 2 == 0 else f"메모{i}" * 30,
+        }
+        for i in range(1, 10)
+    ]
+    compacted = compact_inventory_for_prompt(rows, max_items=3)
+    assert len(compacted) == 3
+    assert "memo" in compacted[0]
+    assert len(compacted[0]["memo"]) <= 80
+    assert "memo" not in compacted[1]
+

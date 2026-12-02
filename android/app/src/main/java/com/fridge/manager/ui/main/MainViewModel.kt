@@ -624,6 +624,16 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = it.message ?: "동네 설정 저장 실패" }
     }
 
+    fun refreshMenuRecommendations() = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching {
+            _menuRecommendations.value = repository.getMenuRecommendations(hhId)
+        }
+        runCatching {
+            _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
+        }
+    }
+
     fun generateMenuRecommendation(
         servings: Int,
         maxCookMinutes: Int?,
@@ -635,6 +645,11 @@ class MainViewModel @Inject constructor(
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         if (_isGeneratingMenu.value) return@launch
+        if (_aiMenuStatus.value?.isDailyLimitReached == true) {
+            _message.value = "오늘의 AI 메뉴 추천은 하루 1회만 이용할 수 있습니다. 내일 0시(KST)에 초기화됩니다."
+            refreshMenuRecommendations()
+            return@launch
+        }
         _isGeneratingMenu.value = true
         _lastMenuError.value = null
         _menuGenerationStage.value = "AI 추천 요청 전송 중..."
@@ -687,6 +702,7 @@ class MainViewModel @Inject constructor(
                         _menuRecommendations.value = listOf(finalResult) +
                             _menuRecommendations.value.filterNot { it.id == finalResult.id }
                         _activities.value = repository.getActivities(hhId)
+                        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                         _message.value = "오늘의 메뉴 ${finalResult.menus.size}가지를 추천했습니다."
                     }
                     "FAILED" -> {
@@ -705,6 +721,7 @@ class MainViewModel @Inject constructor(
                             model = finalResult.modelName,
                         )
                         _lastMenuError.value = event
+                        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                         _message.value = "${event.badgeLabel()}: ${event.summary}"
                     }
                     else -> {
@@ -743,6 +760,11 @@ class MainViewModel @Inject constructor(
                         errorType = err.javaClass.simpleName,
                         hint = err.message?.take(200),
                     )
+                }
+                // 429 일일 한도 초과 시 다른 구성원이 받은 오늘 추천을 즉시 동기화
+                if (event.serverErrorCode == "AI_DAILY_LIMIT_REACHED" || event.statusCode == 429) {
+                    runCatching { _menuRecommendations.value = repository.getMenuRecommendations(hhId) }
+                    runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                 }
                 _lastMenuError.value = event
                 _message.value = "${event.badgeLabel()}: ${event.summary}"
