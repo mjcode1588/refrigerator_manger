@@ -1,7 +1,7 @@
 # 05. AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-01  
+> **최종 수정일**: 2026-12-05  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [장보기 리스트 명세](./04-shopping-list.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md)
 
 ---
@@ -66,6 +66,8 @@
 - **일일 1회 제한 및 공유 표시**:
   - 상단 상태 배지 또는 조건 카드에 오늘 잔여 횟수(`오늘 1/1회 남음` 또는 `오늘 추천 완료 · 내일 0시 초기화`)를 표시합니다.
   - 이미 오늘 가구에서 추천을 완료한 경우 **새 추천 생성 버튼을 비활성화**하고, 누가 언제 받은 추천인지(`예: OO님이 받은 오늘의 추천`)와 함께 두 구성원 모두 동일한 메뉴 카드를 바로 공유해 볼 수 있도록 표시합니다.
+- **임시 비활성화 모드 (`Phase 14.1`)**:
+  - 운영 정책상 AI 추천 기능을 일시 중단할 필요가 있을 때, `TodayMenuScreen.kt`의 `AI_MENU_TEMPORARILY_DISABLED` 플래그로 추천 생성 버튼(`지금 냉장고로 메뉴 추천받기`), `조건 변경` 버튼, 오류 배너 재시도 버튼을 일괄 비활성화하고 상태 배지를 `일시 중단`으로 표시합니다. 기존에 저장된 추천 히스토리 열람은 유지됩니다.
 - 메뉴 카드 내부에 **참고 레시피 보기 링크**, **냉장고 보유 재료 칩(수량·D-Day)**, **부족 재료별 주변 마트/편의점 vs 인터넷 쇼핑 가격 비교 카드**, **장보기 리스트에 추가 CTA** 배치.
 
 ---
@@ -77,3 +79,4 @@
 | 2026-11-30 | AI 오늘의 메뉴 추천(`LangGraph` + `DeepAgents` 하이브리드, `gpt-6-luna`, `daiso-mcp` 경량 보조 툴, 주변 마트·편의점·인터넷 쇼핑 가격 비교 및 장보기 연동) 기능 명세 최초 작성 | `docs/03-features/05-ai-menu-recommendation.md` |
 | 2026-11-30 | `LangGraph` + `DeepAgents` 4계층 테스트 전략 링크 반영 (`Phase 7.1`) | `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
 | 2026-12-01 | 토큰 절감을 위한 **가구당 하루 1회(KST 자정 초기화) DB 기반 요청 제한**, 가족 구성원 결과 공유 표시 및 입력 재고 토큰 경량화 정책 추가 (`Phase 14`) | `docs/03-features/05-ai-menu-recommendation.md` |
+| 2026-12-05 | 운영 정책에 따른 **AI 메뉴 추천 버튼 임시 비활성화** 모드(`AI_MENU_TEMPORARILY_DISABLED`) 반영 (`Phase 14.1`) | `docs/03-features/05-ai-menu-recommendation.md`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |

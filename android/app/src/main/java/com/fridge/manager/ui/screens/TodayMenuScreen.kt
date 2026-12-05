@@ -89,6 +89,9 @@ import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.text.NumberFormat
 import java.util.Locale
 
+/** AI 메뉴 추천 기능 임시 비활성화 플래그 (재오픈 시 false로 변경) */
+private const val AI_MENU_TEMPORARILY_DISABLED = true
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TodayMenuScreen(
@@ -193,44 +196,58 @@ fun TodayMenuScreen(
                         )
                     }
 
-                    aiMenuStatus?.let { st ->
-                        val (chipText, chipBg, chipColor) = when {
-                            st.aiMenuMode.equals("stub", ignoreCase = true) -> Triple(
-                                "테스트 모드",
-                                FreshKitchenColors.ExpiringBg,
-                                FreshKitchenColors.ExpiringText,
-                            )
-                            !st.apiKeyConfigured -> Triple(
-                                "API 키 미설정",
-                                FreshKitchenColors.ExpiredBg,
-                                FreshKitchenColors.ExpiredText,
-                            )
-                            st.isDailyLimitReached -> Triple(
-                                "오늘 추천 완료",
-                                FreshKitchenColors.SurfaceSubtle,
-                                FreshKitchenColors.TextSecondary,
-                            )
-                            st.dailyLimit > 0 -> Triple(
-                                "오늘 ${st.remainingToday}/${st.dailyLimit}회",
-                                FreshKitchenColors.SafeBg,
-                                FreshKitchenColors.SafeText,
-                            )
-                            else -> Triple(
-                                "AI 준비됨",
-                                FreshKitchenColors.SafeBg,
-                                FreshKitchenColors.SafeText,
-                            )
-                        }
+                    if (AI_MENU_TEMPORARILY_DISABLED) {
                         Surface(
                             shape = FreshKitchenShapes.Pill,
-                            color = chipBg,
+                            color = FreshKitchenColors.SurfaceSubtle,
                         ) {
                             Text(
-                                text = chipText,
+                                text = "일시 중단",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = chipColor,
+                                color = FreshKitchenColors.TextSecondary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
+                        }
+                    } else {
+                        aiMenuStatus?.let { st ->
+                            val (chipText, chipBg, chipColor) = when {
+                                st.aiMenuMode.equals("stub", ignoreCase = true) -> Triple(
+                                    "테스트 모드",
+                                    FreshKitchenColors.ExpiringBg,
+                                    FreshKitchenColors.ExpiringText,
+                                )
+                                !st.apiKeyConfigured -> Triple(
+                                    "API 키 미설정",
+                                    FreshKitchenColors.ExpiredBg,
+                                    FreshKitchenColors.ExpiredText,
+                                )
+                                st.isDailyLimitReached -> Triple(
+                                    "오늘 추천 완료",
+                                    FreshKitchenColors.SurfaceSubtle,
+                                    FreshKitchenColors.TextSecondary,
+                                )
+                                st.dailyLimit > 0 -> Triple(
+                                    "오늘 ${st.remainingToday}/${st.dailyLimit}회",
+                                    FreshKitchenColors.SafeBg,
+                                    FreshKitchenColors.SafeText,
+                                )
+                                else -> Triple(
+                                    "AI 준비됨",
+                                    FreshKitchenColors.SafeBg,
+                                    FreshKitchenColors.SafeText,
+                                )
+                            }
+                            Surface(
+                                shape = FreshKitchenShapes.Pill,
+                                color = chipBg,
+                            ) {
+                                Text(
+                                    text = chipText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = chipColor,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -269,14 +286,14 @@ fun TodayMenuScreen(
                         )
                         TextButton(
                             onClick = { showConditionSheet = true },
-                            enabled = !isDailyLimitReached && !isGenerating,
+                            enabled = !AI_MENU_TEMPORARILY_DISABLED && !isDailyLimitReached && !isGenerating,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
                                 text = "조건 변경",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isDailyLimitReached) {
+                                color = if (AI_MENU_TEMPORARILY_DISABLED || isDailyLimitReached) {
                                     FreshKitchenColors.TextMuted
                                 } else {
                                     FreshKitchenColors.PrimaryTealDeep
@@ -297,7 +314,7 @@ fun TodayMenuScreen(
                                 regionInput,
                             )
                         },
-                        enabled = !isGenerating && !isDailyLimitReached,
+                        enabled = !AI_MENU_TEMPORARILY_DISABLED && !isGenerating && !isDailyLimitReached,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
@@ -309,7 +326,18 @@ fun TodayMenuScreen(
                             disabledContentColor = FreshKitchenColors.TextSecondary,
                         ),
                     ) {
-                        if (isGenerating) {
+                        if (AI_MENU_TEMPORARILY_DISABLED) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "AI 메뉴 추천 일시 중단",
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else if (isGenerating) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
@@ -342,7 +370,13 @@ fun TodayMenuScreen(
                         }
                     }
 
-                    if (isDailyLimitReached) {
+                    if (AI_MENU_TEMPORARILY_DISABLED) {
+                        Text(
+                            text = "AI 메뉴 추천 기능은 현재 점검 중으로 일시 비활성화되어 있습니다.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                    } else if (isDailyLimitReached) {
                         Text(
                             text = "하루 1회 추천 결과는 가족과 함께 공유됩니다.",
                             style = MaterialTheme.typography.labelSmall,
@@ -358,7 +392,7 @@ fun TodayMenuScreen(
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     DiagnosticErrorBannerCard(
                         event = lastMenuError,
-                        onRetry = if (!isGenerating && !isDailyLimitReached) {
+                        onRetry = if (!AI_MENU_TEMPORARILY_DISABLED && !isGenerating && !isDailyLimitReached) {
                             {
                                 onGenerate(
                                     servings,
@@ -445,7 +479,11 @@ fun TodayMenuScreen(
                             color = FreshKitchenColors.TextPrimary,
                         )
                         Text(
-                            text = "위 버튼을 누르면 냉장고 재료를 분석해 레시피 링크와 주변 마트·인터넷 쇼핑 가격을 비교해 드립니다.",
+                            text = if (AI_MENU_TEMPORARILY_DISABLED) {
+                                "현재 AI 메뉴 추천 기능이 일시 중단되어 있습니다. 준비가 완료되면 다시 이용하실 수 있어요."
+                            } else {
+                                "위 버튼을 누르면 냉장고 재료를 분석해 레시피 링크와 주변 마트·인터넷 쇼핑 가격을 비교해 드립니다."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextSecondary,
                         )

@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-01  
+> **최종 수정일**: 2026-12-05  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -215,6 +215,11 @@ AI 메뉴 추천 호출 시 토큰 소모를 제어하기 위해 **가구당 하
   - [x] `Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel` 일일 사용량(`dailyLimit`, `usedToday`, `remainingToday`, `resetsAt`, `todayRecommendationId`) 및 `requestedByNickname` 연동
   - [x] `TodayMenuScreen` 일일 1회 완료 시 생성 버튼 비활성화(`오늘 추천 완료 · 내일 0시 초기화`), 요청자 공유 배지 표시, 다른 구성원이 받은 오늘 추천 결과 자동 공유·조회 반영 + `testDebugUnitTest`·`assembleDebug` 검증
 
+### Phase 14.1: AI 메뉴 추천 기능 버튼 임시 비활성화
+운영 정책에 따라 AI 메뉴 추천 기능을 일시 중단하고, 추후 1줄 토글로 즉시 재개할 수 있도록 Android UI 진입 버튼을 비활성화합니다.
+- [x] **설계 문서 업데이트**: `05-ai-menu-recommendation.md`, `02-roadmap.md` 갱신 및 Phase 14.1 등록
+- [x] **Android(`android/`) 구현**: `TodayMenuScreen.kt`에 `AI_MENU_TEMPORARILY_DISABLED = true` 플래그 적용하여 추천 생성·조건 변경·재시도 버튼 비활성화 및 `일시 중단` 안내 문구 표시 + `testDebugUnitTest`·`assembleDebug` 검증
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -255,3 +260,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **Phase 12 운영 편의 · 유지보수 고도화 완료** — `server/`(`/health` 최신 APK 메타데이터 반환, `compose.prod.yml` `./releases:/app/releases:ro` 마운트, FastAPI `lifespan` 만료 상세 이미지 주기 자동 정리, `ruff`·`pytest` 59 passed, 1 skipped), `android/`(인앱 새 버전 업데이트 감지·원클릭 다운로드 다이얼로그), `scripts/backup_db.sh`(OCI VM 일일 DB 자동 백업·14일 로테이션), 로드맵 문서 최신화.
 - **2026-12-01**: **Phase 13 UI 전면 개편 (Minimal Modern White — 토스/당근 스타일) 완료** — `Theme.kt`·`CategoryVisuals.kt`(뉴트럴 `#F2F4F6` 캔버스, 순백 보더리스 `20dp` 카드, `#191F28` 차콜 타이포, `#3182F6` 모던 블루 포인트), `MainActivity`(투명 인디케이터·`0.5dp` 헤어라인 하단 탭바), 전 4개 탭 및 온보딩 화면 헤더·카드·여백 전면 리디자인 (`testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
 - **2026-12-01**: **Phase 14(AI 메뉴 추천 일일 1회 가구 공유 제한) 구현 완료** — `server/`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD=1`, `AI_MENU_MAX_INVENTORY_ITEMS=30`, KST 당일 `RUNNING`/`SUCCEEDED` DB 집계 및 `429 AI_DAILY_LIMIT_REACHED`, `/status` 일일 사용량·`requested_by_nickname`, 입력 재고 슬림화, `ruff`·`pytest` 62 passed, 1 skipped) 및 `android/`(`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel`·`TodayMenuScreen` 일일 1회 완료 비활성화·탭 진입 시 공유 결과 자동 동기화·요청자 표시, Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과).
+- **2026-12-05**: **Phase 14.1(AI 메뉴 추천 기능 버튼 임시 비활성화) 완료** — `TodayMenuScreen.kt`에 `AI_MENU_TEMPORARILY_DISABLED = true` 플래그 적용하여 추천 생성·조건 변경·재시도 버튼 일괄 비활성화 및 `일시 중단` 안내 표시(`testDebugUnitTest`·`assembleDebug` 통과), `05-ai-menu-recommendation.md` 및 `02-roadmap.md` 갱신.
