@@ -220,6 +220,25 @@ AI 메뉴 추천 호출 시 토큰 소모를 제어하기 위해 **가구당 하
 - [x] **설계 문서 업데이트**: `05-ai-menu-recommendation.md`, `02-roadmap.md` 갱신 및 Phase 14.1 등록
 - [x] **Android(`android/`) 구현**: `TodayMenuScreen.kt`에 `AI_MENU_TEMPORARILY_DISABLED = true` 플래그 적용하여 추천 생성·조건 변경·재시도 버튼 비활성화 및 `일시 중단` 안내 문구 표시 + `testDebugUnitTest`·`assembleDebug` 검증
 
+### Phase 15: 종합 안정성·보안·UX·운영 결함 일괄 보완
+전체 코드베이스 정밀 점검으로 도출된 데이터 유실·보안·세션·알림·UI/UX·테스트 공백을 일괄 보완합니다.
+- [x] **설계 문서 업데이트**: `02-roadmap.md` Phase 15 등록, `04-api-spec.md`(`clear_memo`, `INVALID_MEDIA_KEY`), `03-expiry-notification.md`(자동 스케줄링·권한·동기화) 갱신
+- [x] **Track A — 백엔드·인프라 데이터 보호·보안·CI 보완 (`server/`, `scripts/`, `.github/workflows/`)**:
+  - [x] `compose.prod.yml` 영속 미디어 볼륨(`media_data:/app/data/media`) 마운트 추가
+  - [x] `items.py`·`locations.py` 미디어 키 가구 소속 검증(`INVALID_MEDIA_KEY`), 삭제/교체/cascade 시 고아 파일 정리, `clear_memo` 지원, `consume_item` `AppError` 통일, 공백 문자열 strip 검증
+  - [x] `menu_recommendations.py`·`menu_agent.py` 고착 `RUNNING` 작업 자동 복구(5분 초과), 예외 시 `db.rollback()`, 동적 카테고리 검증, 미매칭 환각 ID 초기화
+  - [x] `scripts/backup_db.sh` 안전한 `.env` 파서 전환 및 `deploy-server.yml` `OCI_APP_DIR` 전달 수정
+- [x] **Track B — Android 핵심 알림·인증·상태 동기화 안정화 (`android/`)**:
+  - [x] 로그인/진입 시 `ExpiryCheckWorker.scheduleDaily()` 자동 등록 + Android 13+ `POST_NOTIFICATIONS` 런타임 권한 요청 + `ExpiryCheckWorker` 전체 `ACTIVE` 재고 동기화 + `activeItems` `alertDays` 반영
+  - [x] `AuthInterceptor` API 호스트 한정 JWT 첨부 + `TokenAuthenticator` 401/403 전용 세션 초기화(일시 네트워크/5xx 오류 시 세션 유지)
+  - [x] `FridgeRepository.deleteShoppingItem()` HTTP 오류 전파, 중복 `refreshAll()` 제거, `switchHousehold()`/`logout()` 상태·폴링 작업 일괄 정리
+- [x] **Track C — Android UI/UX·성능·빌드 개선 (`android/`)**:
+  - [x] `InventoryScreen` IO 스레드 사진 압축 + `pendingCameraUri` `rememberSaveable` + 임시 카메라 파일 정리 + `RemoteWebpImage` 인메모리 `LruCache`
+  - [x] `AuthOnboardingScreen` 기본 장소 자동 생성 스위치 연동, `ItemEditBottomSheet` `clearMemo` 연동, `FamilyAndSettingsScreen` 실제 역할·구성원 수(`getMembers`)·`includeExpired` 토글 추가, `build.gradle.kts` `compilerOptions` 마이그레이션
+- [x] **Track D — 자동화 테스트 보강 및 전체 검증**:
+  - [x] 백엔드(`pytest` + `ruff`) 미디어 인가/정리·`clear_memo`·stale job·KST 날짜 통일 테스트 추가 및 통과
+  - [x] Android(`testDebugUnitTest` + `assembleDebug`) `AuthNetworkTest`(`MockWebServer`) 추가 및 통과
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -261,3 +280,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **Phase 13 UI 전면 개편 (Minimal Modern White — 토스/당근 스타일) 완료** — `Theme.kt`·`CategoryVisuals.kt`(뉴트럴 `#F2F4F6` 캔버스, 순백 보더리스 `20dp` 카드, `#191F28` 차콜 타이포, `#3182F6` 모던 블루 포인트), `MainActivity`(투명 인디케이터·`0.5dp` 헤어라인 하단 탭바), 전 4개 탭 및 온보딩 화면 헤더·카드·여백 전면 리디자인 (`testDebugUnitTest`·`assembleDebug` 경고 0건 통과).
 - **2026-12-01**: **Phase 14(AI 메뉴 추천 일일 1회 가구 공유 제한) 구현 완료** — `server/`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD=1`, `AI_MENU_MAX_INVENTORY_ITEMS=30`, KST 당일 `RUNNING`/`SUCCEEDED` DB 집계 및 `429 AI_DAILY_LIMIT_REACHED`, `/status` 일일 사용량·`requested_by_nickname`, 입력 재고 슬림화, `ruff`·`pytest` 62 passed, 1 skipped) 및 `android/`(`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel`·`TodayMenuScreen` 일일 1회 완료 비활성화·탭 진입 시 공유 결과 자동 동기화·요청자 표시, Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과).
 - **2026-12-05**: **Phase 14.1(AI 메뉴 추천 기능 버튼 임시 비활성화) 완료** — `TodayMenuScreen.kt`에 `AI_MENU_TEMPORARILY_DISABLED = true` 플래그 적용하여 추천 생성·조건 변경·재시도 버튼 일괄 비활성화 및 `일시 중단` 안내 표시(`testDebugUnitTest`·`assembleDebug` 통과), `05-ai-menu-recommendation.md` 및 `02-roadmap.md` 갱신.
+- **2026-12-05**: **Phase 15(종합 안정성·보안·UX·운영 결함 일괄 보완) 완료** — `compose.prod.yml` 영속 미디어 볼륨(`media_data`), `items.py`/`locations.py` 미디어 키 가구 인가·고아 파일 정리·`clear_memo`·`AppError` 통일·공백 strip, `menu_recommendations.py`/`menu_agent.py` 고착 `RUNNING` 복구·`db.rollback()`·동적 카테고리 검증·환각 ID 초기화, `backup_db.sh` 안전 `.env` 파싱, `deploy-server.yml` `OCI_APP_DIR` 전달, Android 일일 알림 자동 스케줄링·`POST_NOTIFICATIONS` 권한·`ExpiryCheckWorker` 전체 동기화·`alertDays` 연동·`AuthInterceptor` 호스트 제한·`TokenAuthenticator` 401/403 한정 초기화·`InventoryScreen` IO 압축/`LruCache`·`FamilyAndSettingsScreen` 실제 역할/구성원 수/`includeExpired`·`compilerOptions` 마이그레이션 및 신규 테스트(`test_phase15_hardening.py`, `AuthNetworkTest.kt`) 작성. `ruff check .`, `pytest`(66 passed, 1 skipped), Android `testDebugUnitTest`·`assembleDebug` 전체 통과.

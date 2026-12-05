@@ -89,7 +89,7 @@ fun AuthOnboardingScreen(
     onLogin: (username: String, password: String) -> Unit,
     onRegister: (username: String, password: String, nickname: String, registrationCode: String) -> Unit,
     onDevLogin: (String) -> Unit,
-    onCreateHousehold: (String) -> Unit,
+    onCreateHousehold: (name: String, createDefaultLocations: Boolean) -> Unit,
     onJoinHousehold: (String) -> Unit,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -588,7 +588,11 @@ fun AuthOnboardingScreen(
                     }
 
                     Button(
-                        onClick = { if (householdName.isNotBlank()) onCreateHousehold(householdName.trim()) },
+                        onClick = {
+                            if (householdName.isNotBlank()) {
+                                onCreateHousehold(householdName.trim(), createDefaultLocations)
+                            }
+                        },
                         enabled = householdName.isNotBlank(),
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(

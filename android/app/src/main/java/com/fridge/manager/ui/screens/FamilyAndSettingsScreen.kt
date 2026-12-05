@@ -85,6 +85,8 @@ import com.fridge.manager.ui.theme.FreshKitchenShapes
 fun FamilyAndSettingsScreen(
     nickname: String?,
     householdName: String,
+    householdRole: String? = null,
+    memberCount: Int? = null,
     regionName: String?,
     preferredMarts: String?,
     inviteCode: String?,
@@ -120,7 +122,8 @@ fun FamilyAndSettingsScreen(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
-    val displayName = nickname?.takeIf { it.isNotBlank() } ?: "민수"
+    val displayName = nickname?.takeIf { it.isNotBlank() } ?: "사용자"
+    val roleLabel = if (householdRole.equals("OWNER", ignoreCase = true)) "방장" else "구성원"
 
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
@@ -138,7 +141,7 @@ fun FamilyAndSettingsScreen(
             .distinct()
             .take(4)
     }
-    val memberCount = 1 + otherMembers.size
+    val resolvedMemberCount = memberCount ?: (1 + otherMembers.size)
     val effectiveCatCount = remember(categories) { effectiveCategories(categories).size }
     val notificationMeta = remember(notificationSettings) {
         if (!notificationSettings.enabled) {
@@ -237,7 +240,7 @@ fun FamilyAndSettingsScreen(
                                     color = FreshKitchenColors.PrimarySoft,
                                 ) {
                                     Text(
-                                        text = "방장",
+                                        text = roleLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = FreshKitchenColors.PrimaryTealDeep,
                                         fontWeight = FontWeight.Bold,
@@ -246,7 +249,7 @@ fun FamilyAndSettingsScreen(
                                 }
                             }
                             Text(
-                                text = "$householdName · 가족 ${memberCount}명",
+                                text = "$householdName · 가족 ${resolvedMemberCount}명",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FreshKitchenColors.TextMuted,
                                 maxLines = 1,
@@ -662,6 +665,36 @@ fun FamilyAndSettingsScreen(
                                 )
                             }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "만료된 품목도 알림에 포함",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FreshKitchenColors.TextPrimary,
+                            )
+                            Text(
+                                text = "이미 기한이 지난 식재료도 함께 안내해요",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.TextMuted,
+                            )
+                        }
+                        Switch(
+                            checked = notificationSettings.includeExpired,
+                            onCheckedChange = {
+                                onUpdateNotificationSettings(notificationSettings.copy(includeExpired = it))
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = FreshKitchenColors.PrimaryTealDeep,
+                            ),
+                        )
                     }
                 }
 

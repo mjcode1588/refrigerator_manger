@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -28,10 +28,27 @@ from app.services.media import (
     build_media_url,
     build_upload_url,
     delete_media_file,
+    extract_household_id_from_media_key,
     generate_item_image_keys,
 )
 
 router = APIRouter(prefix="/households/{household_id}/items", tags=["items"])
+
+
+def _validate_item_image_key(household_id: int, image_key: str | None) -> str | None:
+    if image_key is None:
+        return None
+    clean_key = image_key.strip().lstrip("/")
+    if not clean_key:
+        return None
+    key_household_id = extract_household_id_from_media_key(clean_key)
+    if key_household_id != household_id:
+        raise AppError(
+            "INVALID_MEDIA_KEY",
+            "현재 가구에 속하지 않은 미디어 키입니다.",
+            status.HTTP_400_BAD_REQUEST,
+        )
+    return clean_key
 
 
 def _get_location_paths(
@@ -178,6 +195,8 @@ def create_item(
         raise AppError("LOCATION_NOT_FOUND", "보관 장소를 찾을 수 없습니다.", 404)
 
     category_code = validate_category_code(db, household_id, body.category)
+    detail_key = _validate_item_image_key(household_id, body.detail_image_key)
+    thumb_key = _validate_item_image_key(household_id, body.thumb_image_key)
 
     item = Item(
         household_id=household_id,
@@ -191,8 +210,8 @@ def create_item(
         expiry_type=body.expiry_type.value,
         status=ItemStatus.ACTIVE.value,
         memo=body.memo,
-        detail_image_key=body.detail_image_key,
-        thumb_image_key=body.thumb_image_key,
+        detail_image_key=detail_key,
+        thumb_image_key=thumb_key,
         created_by=member.user_id,
         updated_by=member.user_id,
     )
@@ -261,18 +280,29 @@ def update_item(
         item.expiry_date = body.expiry_date
     if body.expiry_type is not None:
         item.expiry_type = body.expiry_type.value
-    if body.memo is not None or "memo" in body.model_fields_set:
+    if body.clear_memo:
+        item.memo = None
+    elif body.memo is not None or "memo" in body.model_fields_set:
         item.memo = body.memo
+    files_to_delete: list[str] = []
     if body.clear_images:
-        delete_media_file(item.detail_image_key)
-        delete_media_file(item.thumb_image_key)
+        if item.detail_image_key:
+            files_to_delete.append(item.detail_image_key)
+        if item.thumb_image_key:
+            files_to_delete.append(item.thumb_image_key)
         item.detail_image_key = None
         item.thumb_image_key = None
     else:
         if body.detail_image_key is not None:
-            item.detail_image_key = body.detail_image_key
+            new_detail_key = _validate_item_image_key(household_id, body.detail_image_key)
+            if item.detail_image_key and item.detail_image_key != new_detail_key:
+                files_to_delete.append(item.detail_image_key)
+            item.detail_image_key = new_detail_key
         if body.thumb_image_key is not None:
-            item.thumb_image_key = body.thumb_image_key
+            new_thumb_key = _validate_item_image_key(household_id, body.thumb_image_key)
+            if item.thumb_image_key and item.thumb_image_key != new_thumb_key:
+                files_to_delete.append(item.thumb_image_key)
+            item.thumb_image_key = new_thumb_key
     item.updated_by = member.user_id
 
     record_activity(
@@ -286,6 +316,8 @@ def update_item(
     )
     db.commit()
     db.refresh(item)
+    for old_key in files_to_delete:
+        delete_media_file(old_key)
 
     _, paths = _get_location_paths(db, household_id)
     return _to_item_response(item, paths)
@@ -307,12 +339,10 @@ def consume_item(
 
     if remaining_quantity is not None:
         if remaining_quantity > before_qty:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "code": "INVALID_REMAINING_QUANTITY",
-                    "message": "남은 수량은 현재 보유 수량보다 클 수 없습니다.",
-                },
+            raise AppError(
+                "INVALID_REMAINING_QUANTITY",
+                "남은 수량은 현재 보유 수량보다 클 수 없습니다.",
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
             )
         item.quantity = remaining_quantity.quantize(Decimal("0.01"))
         consumed_amount = (before_qty - item.quantity).quantize(Decimal("0.01"))
@@ -392,6 +422,7 @@ def delete_item(
 ) -> dict[str, str]:
     item = _get_item_or_404(db, household_id, item_id)
     name = item.name
+    old_keys = [k for k in (item.detail_image_key, item.thumb_image_key) if k]
     db.delete(item)
     record_activity(
         db,
@@ -403,4 +434,6 @@ def delete_item(
         detail={"name": name},
     )
     db.commit()
+    for old_key in old_keys:
+        delete_media_file(old_key)
     return {"status": "ok"}

@@ -1,9 +1,14 @@
 package com.fridge.manager.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -1613,16 +1618,33 @@ private fun AddItemSheetContent(
     var scanMode by remember { mutableStateOf(PhotoScanMode.INGREDIENT) }
     var compressedPhotos by remember { mutableStateOf<CompressedItemPhotos?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var isCompressingPhoto by remember { mutableStateOf(false) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
 
-    val handlePickedUri: (Uri) -> Unit = { uri ->
-        runCatching {
-            ImageCompressor.compressFromUri(context, uri)
-        }.onSuccess { photos ->
-            compressedPhotos = photos
+    val handlePickedUri: (Uri, String?) -> Unit = { uri, tempFilePath ->
+        coroutineScope.launch {
+            isCompressingPhoto = true
             photoError = null
-        }.onFailure { err ->
-            photoError = err.message ?: "이미지를 처리할 수 없습니다."
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    Result.success(ImageCompressor.compressFromUri(context, uri))
+                } catch (err: Throwable) {
+                    Result.failure(err)
+                } finally {
+                    if (!tempFilePath.isNullOrBlank()) {
+                        runCatching { File(tempFilePath).delete() }
+                    }
+                }
+            }
+            isCompressingPhoto = false
+            result.onSuccess { photos ->
+                compressedPhotos = photos
+                photoError = null
+            }.onFailure { err ->
+                photoError = err.message ?: "이미지를 처리할 수 없습니다."
+            }
         }
     }
 
@@ -1630,7 +1652,7 @@ private fun AddItemSheetContent(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) {
-            handlePickedUri(uri)
+            handlePickedUri(uri, null)
         }
     }
 
@@ -1638,8 +1660,13 @@ private fun AddItemSheetContent(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
         val uri = pendingCameraUri
+        val tempPath = pendingCameraFilePath
+        pendingCameraUri = null
+        pendingCameraFilePath = null
         if (success && uri != null) {
-            handlePickedUri(uri)
+            handlePickedUri(uri, tempPath)
+        } else if (!tempPath.isNullOrBlank()) {
+            runCatching { File(tempPath).delete() }
         }
     }
 
@@ -1771,13 +1798,15 @@ private fun AddItemSheetContent(
                             runCatching {
                                 val photoDir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
                                 val photoFile = File.createTempFile("item_", ".jpg", photoDir)
-                                FileProvider.getUriForFile(
+                                val uri = FileProvider.getUriForFile(
                                     context,
                                     "${context.packageName}.fileprovider",
                                     photoFile,
                                 )
-                            }.onSuccess { uri ->
+                                uri to photoFile.absolutePath
+                            }.onSuccess { (uri, path) ->
                                 pendingCameraUri = uri
+                                pendingCameraFilePath = path
                                 cameraLauncher.launch(uri)
                             }.onFailure { err ->
                                 photoError = err.message ?: "카메라를 실행할 수 없습니다."
@@ -1836,6 +1865,14 @@ private fun AddItemSheetContent(
                             )
                         }
                     }
+                }
+
+                if (isCompressingPhoto) {
+                    Text(
+                        text = "사진을 최적화(WebP 압축)하는 중...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FreshKitchenColors.PrimaryTealDeep,
+                    )
                 }
 
                 // Preview Card
@@ -3303,6 +3340,18 @@ private fun PartialConsumeInlineCard(
     }
 }
 
+private object RemoteWebpImageCache {
+    private const val MAX_CACHE_BYTES = 16 * 1024 * 1024 // 16MB
+    private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    fun get(url: String): Bitmap? = cache.get(url)
+    fun put(url: String, bitmap: Bitmap) {
+        cache.put(url, bitmap)
+    }
+}
+
 @Composable
 private fun RemoteWebpImage(
     imageUrl: String,
@@ -3311,25 +3360,37 @@ private fun RemoteWebpImage(
     fallback: @Composable () -> Unit = {},
 ) {
     val okHttpClient = LocalOkHttpClient.current
-    var loadedBitmap by remember(imageUrl) { mutableStateOf<ImageBitmap?>(null) }
+    var loadedBitmap by remember(imageUrl) {
+        mutableStateOf(RemoteWebpImageCache.get(imageUrl)?.asImageBitmap())
+    }
 
     LaunchedEffect(imageUrl, okHttpClient) {
-        loadedBitmap = withContext(Dispatchers.IO) {
+        if (loadedBitmap != null) return@LaunchedEffect
+        val cached = RemoteWebpImageCache.get(imageUrl)
+        if (cached != null) {
+            loadedBitmap = cached.asImageBitmap()
+            return@LaunchedEffect
+        }
+        val fetched = withContext(Dispatchers.IO) {
             runCatching {
                 if (okHttpClient != null) {
                     val req = Request.Builder().url(imageUrl).get().build()
                     okHttpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null
                         resp.body?.byteStream()?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                            BitmapFactory.decodeStream(stream)
                         }
                     }
                 } else {
                     URL(imageUrl).openStream().use { stream ->
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        BitmapFactory.decodeStream(stream)
                     }
                 }
             }.getOrNull()
+        }
+        if (fetched != null) {
+            RemoteWebpImageCache.put(imageUrl, fetched)
+            loadedBitmap = fetched.asImageBitmap()
         }
     }
 

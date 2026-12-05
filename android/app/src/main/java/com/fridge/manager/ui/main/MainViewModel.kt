@@ -33,13 +33,17 @@ import com.fridge.manager.domain.model.StorageLocationNode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
@@ -82,13 +86,23 @@ class MainViewModel @Inject constructor(
         .flatMapLatest { repository.observeFlatLocations(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val activeItems: StateFlow<List<FoodItem>> = currentHouseholdId
-        .filterNotNull()
-        .flatMapLatest { repository.observeActiveItems(it) }
+    val activeItems: StateFlow<List<FoodItem>> = combine(
+        currentHouseholdId.filterNotNull(),
+        notificationSettings.map { it.alertDays }.distinctUntilChanged(),
+    ) { householdId, alertDays -> householdId to alertDays }
+        .flatMapLatest { (householdId, alertDays) ->
+            repository.observeActiveItems(householdId, alertDays)
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _households = MutableStateFlow<List<HouseholdInfo>>(emptyList())
     val households: StateFlow<List<HouseholdInfo>> = _households.asStateFlow()
+
+    private val _memberCount = MutableStateFlow<Int?>(null)
+    val memberCount: StateFlow<Int?> = _memberCount.asStateFlow()
+
+    private var refreshJob: Job? = null
+    private var menuPollingJob: Job? = null
 
     private val _categories = MutableStateFlow<List<HouseholdCategory>>(emptyList())
     val categories: StateFlow<List<HouseholdCategory>> = _categories.asStateFlow()
@@ -167,6 +181,7 @@ class MainViewModel @Inject constructor(
     fun login(username: String, password: String) = launchAuthFlow {
         val list = repository.login(username = username, password = password)
         _households.value = list
+        ensureNotificationScheduleSynced()
         refreshAll()
     }
 
@@ -183,13 +198,24 @@ class MainViewModel @Inject constructor(
             registrationCode = registrationCode,
         )
         _households.value = list
+        ensureNotificationScheduleSynced()
         refreshAll()
     }
 
     fun devLogin(nickname: String) = launchAuthFlow {
         val list = repository.devLogin(nickname)
         _households.value = list
+        ensureNotificationScheduleSynced()
         refreshAll()
+    }
+
+    private suspend fun ensureNotificationScheduleSynced() {
+        val settings = notificationPreferences.getSettings()
+        if (settings.enabled) {
+            ExpiryCheckWorker.scheduleDaily(appContext, settings.hour, settings.minute)
+        } else {
+            ExpiryCheckWorker.cancel(appContext)
+        }
     }
 
     private fun launchAuthFlow(authBlock: suspend () -> Unit) = viewModelScope.launch {
@@ -220,10 +246,11 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun createHousehold(name: String) = viewModelScope.launch {
+    fun createHousehold(name: String, createDefaultLocations: Boolean = true) = viewModelScope.launch {
         runCatching {
-            repository.createHousehold(name)
+            repository.createHousehold(name, createDefaultLocations)
             _households.value = repository.fetchAndSelectHousehold()
+            ensureNotificationScheduleSynced()
             refreshAll()
         }.onFailure { _message.value = it.message ?: "가구 생성 실패" }
     }
@@ -232,38 +259,58 @@ class MainViewModel @Inject constructor(
         runCatching {
             repository.joinHousehold(code)
             _households.value = repository.fetchAndSelectHousehold()
+            ensureNotificationScheduleSynced()
             refreshAll()
         }.onFailure { _message.value = it.message ?: "초대 참여 실패" }
     }
 
-    fun refreshAll() = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
-            val fullHouseholds = runCatching { repository.getFullHouseholds() }.getOrNull()
-            if (!fullHouseholds.isNullOrEmpty()) {
-                _households.value = fullHouseholds
-            } else if (_households.value.isEmpty()) {
-                _households.value = repository.fetchAndSelectHousehold()
-            }
-            repository.syncLocations(hhId)
-            repository.syncItems(hhId)
-            _categories.value = runCatching {
-                repository.getCategories(hhId)
-            }.getOrDefault(_categories.value)
-            _activities.value = repository.getActivities(hhId)
-            _shoppingItems.value = repository.getShoppingItems(hhId)
-            _menuRecommendations.value = runCatching {
-                repository.getMenuRecommendations(hhId)
-            }.getOrDefault(_menuRecommendations.value)
-            _aiMenuStatus.value = runCatching {
-                repository.getAiMenuStatus(hhId)
-            }.getOrDefault(_aiMenuStatus.value)
-        }.onFailure { _message.value = "동기화 실패 (오프라인 캐시 표시 중)" }
+    fun refreshAll() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+            ensureNotificationScheduleSynced()
+            runCatching {
+                val fullHouseholds = runCatching { repository.getFullHouseholds() }.getOrNull()
+                if (!fullHouseholds.isNullOrEmpty()) {
+                    _households.value = fullHouseholds
+                } else if (_households.value.isEmpty()) {
+                    _households.value = repository.fetchAndSelectHousehold()
+                }
+                repository.syncLocations(hhId)
+                repository.syncItems(hhId)
+                _memberCount.value = runCatching {
+                    repository.getMembersCount(hhId)
+                }.getOrDefault(_memberCount.value)
+                _categories.value = runCatching {
+                    repository.getCategories(hhId)
+                }.getOrDefault(_categories.value)
+                _activities.value = repository.getActivities(hhId)
+                _shoppingItems.value = repository.getShoppingItems(hhId)
+                _menuRecommendations.value = runCatching {
+                    repository.getMenuRecommendations(hhId)
+                }.getOrDefault(_menuRecommendations.value)
+                _aiMenuStatus.value = runCatching {
+                    repository.getAiMenuStatus(hhId)
+                }.getOrDefault(_aiMenuStatus.value)
+            }.onFailure { _message.value = "동기화 실패 (오프라인 캐시 표시 중)" }
+        }
     }
 
     fun switchHousehold(householdId: Long) = viewModelScope.launch {
-        tokenStorage.saveCurrentHouseholdId(householdId)
+        if (tokenStorage.getCurrentHouseholdId() == householdId) return@launch
+        menuPollingJob?.cancel()
+        menuPollingJob = null
+        _isGeneratingMenu.value = false
+        _menuGenerationStage.value = null
         _inviteCode.value = null
+        _memberCount.value = null
+        _categories.value = emptyList()
+        _activities.value = emptyList()
+        _shoppingItems.value = emptyList()
+        _menuRecommendations.value = emptyList()
+        _aiMenuStatus.value = null
+        _lastMenuError.value = null
+        tokenStorage.saveCurrentHouseholdId(householdId)
         refreshAll()
     }
 
@@ -642,9 +689,11 @@ class MainViewModel @Inject constructor(
         latitude: Double?,
         longitude: Double?,
         regionOverride: String?,
-    ) = viewModelScope.launch {
+    ) {
+        if (_isGeneratingMenu.value) return
+        menuPollingJob?.cancel()
+        menuPollingJob = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        if (_isGeneratingMenu.value) return@launch
         if (_aiMenuStatus.value?.isDailyLimitReached == true) {
             _message.value = "오늘의 AI 메뉴 추천은 하루 1회만 이용할 수 있습니다. 내일 0시(KST)에 초기화됩니다."
             refreshMenuRecommendations()
@@ -773,6 +822,7 @@ class MainViewModel @Inject constructor(
             _isGeneratingMenu.value = false
             _menuGenerationStage.value = null
         }
+        }
     }
 
     fun addMissingIngredientsToShopping(
@@ -809,12 +859,22 @@ class MainViewModel @Inject constructor(
     }
 
     fun logout() = viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = null
+        menuPollingJob?.cancel()
+        menuPollingJob = null
         repository.logout()
         ExpiryCheckWorker.cancel(appContext)
         _households.value = emptyList()
+        _memberCount.value = null
         _categories.value = emptyList()
         _activities.value = emptyList()
         _shoppingItems.value = emptyList()
         _menuRecommendations.value = emptyList()
+        _aiMenuStatus.value = null
+        _lastMenuError.value = null
+        _inviteCode.value = null
+        _isGeneratingMenu.value = false
+        _menuGenerationStage.value = null
     }
 }

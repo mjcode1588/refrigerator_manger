@@ -1,11 +1,17 @@
 package com.fridge.manager
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -49,7 +55,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +98,7 @@ class MainActivity : ComponentActivity() {
                 val token by vm.isLoggedIn.collectAsState()
                 val householdId by vm.currentHouseholdId.collectAsState()
                 val households by vm.households.collectAsState()
+                val memberCount by vm.memberCount.collectAsState()
                 val categories by vm.categories.collectAsState()
                 val nickname by vm.nickname.collectAsState()
                 val locationsTree by vm.locationTree.collectAsState()
@@ -181,6 +190,28 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val isOnboarding = token.isNullOrBlank() || householdId == null
+                var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission(),
+                ) { /* 거부되어도 앱 내 임박 품목 대시보드로 정상 확인 가능 */ }
+
+                LaunchedEffect(isOnboarding, notificationSettings.enabled) {
+                    if (
+                        !isOnboarding &&
+                        notificationSettings.enabled &&
+                        !hasRequestedNotificationPermission &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        hasRequestedNotificationPermission = true
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
                 Crossfade(
                     targetState = isOnboarding,
                     animationSpec = tween(
@@ -423,6 +454,8 @@ class MainActivity : ComponentActivity() {
                                         else -> FamilyAndSettingsScreen(
                                             nickname = nickname,
                                             householdName = currentHousehold?.name ?: "행복한 우리집 냉장고",
+                                            householdRole = currentHousehold?.role,
+                                            memberCount = memberCount,
                                             regionName = currentHousehold?.regionName,
                                             preferredMarts = currentHousehold?.preferredMarts,
                                             inviteCode = inviteCode,

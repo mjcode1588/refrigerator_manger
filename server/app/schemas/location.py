@@ -25,6 +25,11 @@ class CreateLocationRequest(BaseModel):
     icon: str | None = Field(default=None, max_length=50)
     sort_order: int = Field(default=0, ge=0)
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v
+
     @field_validator("icon", mode="before")
     @classmethod
     def normalize_icon(cls, v: str | None) -> str | None:
@@ -38,6 +43,11 @@ class UpdateLocationRequest(BaseModel):
     storage_type: StorageType | None = None
     icon: str | None = Field(default=None, max_length=50)
     sort_order: int | None = Field(default=None, ge=0)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_optional_name(cls, v: str | None) -> str | None:
+        return v.strip() if isinstance(v, str) else v
 
     @field_validator("icon", mode="before")
     @classmethod

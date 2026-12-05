@@ -1,8 +1,11 @@
 package com.fridge.manager.core.network
 
+import com.fridge.manager.BuildConfig
+import com.fridge.manager.core.datastore.AuthTokenStore
 import com.fridge.manager.core.datastore.TokenStorage
 import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -10,11 +13,24 @@ import okhttp3.Route
 import javax.inject.Inject
 import javax.inject.Provider
 
-class AuthInterceptor @Inject constructor(
-    private val tokenStorage: TokenStorage,
+class AuthInterceptor internal constructor(
+    private val tokenStorage: AuthTokenStore,
+    private val allowedHost: String?,
 ) : Interceptor {
+
+    @Inject
+    constructor(tokenStorage: TokenStorage) : this(
+        tokenStorage = tokenStorage as AuthTokenStore,
+        allowedHost = BuildConfig.API_BASE_URL.toHttpUrlOrNull()?.host,
+    )
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
+        val host = original.url.host
+        if (!allowedHost.isNullOrBlank() && !host.equals(allowedHost, ignoreCase = true)) {
+            // 외부 호스트(Pre-signed S3/R2 URL 등)에는 자체 JWT를 절대 첨부하지 않음
+            return chain.proceed(original)
+        }
         val path = original.url.encodedPath
         if (
             path.endsWith("/auth/refresh") ||
@@ -36,10 +52,19 @@ class AuthInterceptor @Inject constructor(
     }
 }
 
-class TokenAuthenticator @Inject constructor(
-    private val tokenStorage: TokenStorage,
+class TokenAuthenticator internal constructor(
+    private val tokenStorage: AuthTokenStore,
     private val apiServiceProvider: Provider<ApiService>,
 ) : Authenticator {
+
+    @Inject
+    constructor(
+        tokenStorage: TokenStorage,
+        apiServiceProvider: Provider<ApiService>,
+    ) : this(
+        tokenStorage = tokenStorage as AuthTokenStore,
+        apiServiceProvider = apiServiceProvider,
+    )
     override fun authenticate(route: Route?, response: Response): Request? {
         if (responseCount(response) >= 2) return null
 
@@ -56,17 +81,22 @@ class TokenAuthenticator @Inject constructor(
             }
 
             val refreshToken = runBlocking { tokenStorage.getRefreshToken() } ?: return null
-            val newTokens = runBlocking {
+            val refreshOutcome = runBlocking {
                 runCatching {
-                    val res = apiServiceProvider.get().refreshTokens(RefreshRequest(refreshToken))
-                    if (res.isSuccessful) res.body() else null
-                }.getOrNull()
+                    apiServiceProvider.get().refreshTokens(RefreshRequest(refreshToken))
+                }
             }
 
-            if (newTokens == null) {
-                runBlocking { tokenStorage.clear() }
+            val refreshResponse = refreshOutcome.getOrNull() ?: return null
+            if (!refreshResponse.isSuccessful) {
+                // 401/403 등 실제 인증 만료·폐기일 때만 세션을 정리하고, 일시 5xx/네트워크 오류에서는 토큰 유지
+                if (refreshResponse.code() == 401 || refreshResponse.code() == 403) {
+                    runBlocking { tokenStorage.clear() }
+                }
                 return null
             }
+
+            val newTokens = refreshResponse.body() ?: return null
 
             runBlocking {
                 tokenStorage.saveTokens(

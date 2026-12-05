@@ -1,11 +1,11 @@
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
-from app.schemas.item import ItemCategory
+from app.schemas.item import KST, ItemCategory
 from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
@@ -56,6 +56,7 @@ def test_menu_recommendation_end_to_end_and_shopping_integration(
     # 2. Add expiring fridge items
     locations = client.get(f"/api/v1/households/{hh_id}/locations", headers=headers).json()
     location_id = locations[0]["id"]
+    today_kst = datetime.now(KST).date()
     pork = client.post(
         f"/api/v1/households/{hh_id}/items",
         json={
@@ -64,7 +65,7 @@ def test_menu_recommendation_end_to_end_and_shopping_integration(
             "category": "MEAT_FISH",
             "quantity": 1,
             "unit": "팩",
-            "expiry_date": (date.today() + timedelta(days=2)).isoformat(),
+            "expiry_date": (today_kst + timedelta(days=2)).isoformat(),
             "expiry_type": "USE_BY",
         },
         headers=headers,
@@ -77,7 +78,7 @@ def test_menu_recommendation_end_to_end_and_shopping_integration(
             "category": "FRESH",
             "quantity": 1,
             "unit": "포기",
-            "expiry_date": (date.today() + timedelta(days=10)).isoformat(),
+            "expiry_date": (today_kst + timedelta(days=10)).isoformat(),
             "expiry_type": "BEST_BEFORE",
         },
         headers=headers,

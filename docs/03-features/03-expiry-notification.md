@@ -1,7 +1,7 @@
 # 03. 유통기한·소비기한 정책 및 로컬 알림 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-19  
+> **최종 수정일**: 2026-12-05  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [Android 개발 가이드](../04-guides/02-android-setup.md)
 
 ---
@@ -48,9 +48,11 @@ sequenceDiagram
 ```
 
 ### 2.2 스케줄링 및 배터리 최적화 대응
+- **자동 스케줄 등록 (Phase 15)**: 로그인/가구 진입 시 기기의 알림 설정이 켜져(`enabled = true`) 있으면 별도 설정 변경 없이도 `ExpiryCheckWorker.scheduleDaily(...)`를 자동 동기화하여 일일 검사가 누락되지 않도록 합니다.
 - **실행 주기**: `PeriodicWorkRequest`를 사용하여 하루 1회 사용자가 설정한 알림 시간(기본값: **오전 09:00**)에 근접하도록 초기 지연(`initialDelay`)을 계산해 예약합니다.
+- **최신 재고 동기화 (유령 알림 방지)**: `ExpiryCheckWorker`는 네트워크가 연결된 경우 서버의 전체 `ACTIVE` 재고를 조회해 Room 캐시를 교체(`replaceHouseholdItems`)한 뒤 알림 대상을 산출하므로, 다른 가족 구성원이 이미 소비·폐기한 품목에 대한 오알림을 방지합니다.
 - **중복 알림 방지**: `DataStore`에 마지막 알림 발송 날짜(`last_notified_date`)를 저장하여, 동일 날짜에 WorkManager가 재실행되더라도 같은 요약 알림이 중복 발송되지 않도록 제어합니다.
-- **Android 13+ 권한 처리**: 앱 온보딩 또는 알림 설정 화면에서 `POST_NOTIFICATIONS` 런타임 권한을 요청하고, 거부 시에도 앱 내 '임박 품목' 대시보드에서 확인할 수 있도록 안내합니다.
+- **Android 13+ 권한 처리**: 로그인 완료 및 알림 설정 화면에서 `POST_NOTIFICATIONS` 런타임 권한을 요청하고, 거부 시에도 앱 내 '임박 품목' 대시보드에서 확인할 수 있도록 안내합니다.
 
 ### 2.3 알림 채널 및 메시지 포맷
 - **채널 ID**: `expiry_alert_channel` (중요도: `IMPORTANCE_DEFAULT`)
@@ -64,3 +66,8 @@ sequenceDiagram
 - 알림 기준 일수 선택 (기본 `D-3`, 선택지: 1일 / 3일 / 5일 / 7일 전)
 - 알림 희망 시간 설정 (기본 오전 09:00)
 - 만료된 품목 재알림 포함 여부 (기본 ON)
+
+---
+
+## 변경 이력
+- **2026-12-05**: Phase 15 반영 — 앱 진입 시 `ExpiryCheckWorker` 자동 스케줄링, Android 13+ `POST_NOTIFICATIONS` 런타임 권한 요청, `ExpiryCheckWorker` 전체 `ACTIVE` 재고 동기화(유령 알림 방지), `includeExpired` 설정 토글 명세 보완.

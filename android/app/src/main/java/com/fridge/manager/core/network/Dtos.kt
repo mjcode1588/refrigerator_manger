@@ -219,6 +219,7 @@ data class UpdateItemRequest(
     @SerialName("clear_expiry_date") val clearExpiryDate: Boolean = false,
     @SerialName("expiry_type") val expiryType: String? = null,
     val memo: String? = null,
+    @SerialName("clear_memo") val clearMemo: Boolean = false,
 )
 
 @Serializable

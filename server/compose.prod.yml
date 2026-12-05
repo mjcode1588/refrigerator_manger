@@ -29,6 +29,8 @@ services:
       # 호스트 로컬(cron 헬스체크 및 SSH 터널링) 전용 바인딩; 외부 트래픽은 Caddy 경유
       - "127.0.0.1:8000:8000"
     volumes:
+      # 업로드된 품목 사진(WebP) 영속 저장 볼륨 (배포 시 유실 방지)
+      - media_data:/app/data/media
       # 최신 APK 메타데이터(latest.json) 조회용 읽기 전용 마운트
       - ./releases:/app/releases:ro
       # OCI ADB mTLS(Wallet) 사용 시 아래 주석 해제 후 VM 경로(/etc/oci-wallet)에 Wallet 배치
@@ -60,5 +62,6 @@ services:
 
 volumes:
   postgres_data:
+  media_data:
   caddy_data:
   caddy_config:

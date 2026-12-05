@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class RegisterRequest(BaseModel):
@@ -6,6 +6,11 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     nickname: str = Field(min_length=1, max_length=100)
     registration_code: str = Field(min_length=1, max_length=128)
+
+    @field_validator("nickname", "registration_code", mode="before")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v
 
 
 class LoginRequest(BaseModel):
@@ -16,6 +21,11 @@ class LoginRequest(BaseModel):
 class DevLoginRequest(BaseModel):
     nickname: str = Field(min_length=1, max_length=100)
     email: str | None = Field(default=None, max_length=255)
+
+    @field_validator("nickname", mode="before")
+    @classmethod
+    def strip_nickname(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v
 
 
 class RefreshTokenRequest(BaseModel):
@@ -55,3 +65,8 @@ class UserMeResponse(BaseModel):
 
 class UpdateUserMeRequest(BaseModel):
     nickname: str = Field(min_length=1, max_length=100)
+
+    @field_validator("nickname", mode="before")
+    @classmethod
+    def strip_nickname(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v

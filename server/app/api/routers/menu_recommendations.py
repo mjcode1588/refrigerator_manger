@@ -22,6 +22,7 @@ from app.schemas.menu_recommendation import (
     MenuRecommendationResponse,
 )
 from app.services.activity import record_activity
+from app.services.categories import ensure_default_categories, validate_category_code
 from app.services.menu_agent import generate_menu_recommendation, resolve_region_label
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,33 @@ router = APIRouter(
 )
 
 _COUNTED_STATUSES = ("RUNNING", "SUCCEEDED")
+_STALE_RUNNING_JOB_MINUTES = 5
+
+
+def _reap_stale_running_jobs(db: Session, household_id: int) -> None:
+    """Mark stuck RUNNING jobs older than _STALE_RUNNING_JOB_MINUTES as FAILED."""
+    cutoff = datetime.now(UTC) - timedelta(minutes=_STALE_RUNNING_JOB_MINUTES)
+    stale_rows = list(
+        db.execute(
+            select(MenuRecommendation).where(
+                MenuRecommendation.household_id == household_id,
+                MenuRecommendation.status == "RUNNING",
+                MenuRecommendation.created_at < cutoff,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not stale_rows:
+        return
+    for row in stale_rows:
+        row.status = "FAILED"
+        row.progress_stage = "시간 초과"
+        row.error_code = "AI_JOB_STALE"
+        row.error_message = (
+            "이전 추천 작업이 비정상 종료되어 자동 정리되었습니다. 다시 시도해 주세요."
+        )
+    db.commit()
 
 
 def _kst_today_bounds_utc() -> tuple[datetime, datetime]:
@@ -47,6 +75,7 @@ def _get_daily_usage(
     household_id: int,
 ) -> tuple[int, int, int, datetime, int | None]:
     """Return (daily_limit, used_today, remaining_today, resets_at_utc, today_recommendation_id)."""
+    _reap_stale_running_jobs(db, household_id)
     day_start_utc, day_end_utc = _kst_today_bounds_utc()
     today_rows = list(
         db.execute(
@@ -172,6 +201,7 @@ def _run_menu_recommendation_job(
         )
         db.commit()
     except AppError as err:
+        db.rollback()
         record = db.get(MenuRecommendation, recommendation_id)
         if record is not None:
             record.status = "FAILED"
@@ -185,6 +215,7 @@ def _run_menu_recommendation_job(
             db.commit()
     except Exception as exc:
         logger.exception("Background AI menu job failed (id=%s)", recommendation_id)
+        db.rollback()
         record = db.get(MenuRecommendation, recommendation_id)
         if record is not None:
             record.status = "FAILED"
@@ -394,13 +425,21 @@ def add_missing_ingredients_to_shopping(
     db: Session = Depends(get_db),
 ) -> AddMissingToShoppingResponse:
     rec = _get_recommendation_or_404(db, membership.household_id, recommendation_id)
+    fallback_categories, _ = ensure_default_categories(db, membership.household_id)
+    fallback_code = fallback_categories[0].code if fallback_categories else "ETC"
 
     created_ids: list[int] = []
     for entry in payload.items:
+        try:
+            category_code = validate_category_code(
+                db, membership.household_id, entry.category.value
+            )
+        except AppError:
+            category_code = fallback_code
         shopping_item = ShoppingItem(
             household_id=membership.household_id,
             name=entry.name,
-            category=entry.category.value,
+            category=category_code,
             quantity=entry.quantity,
             unit=entry.unit,
             memo=entry.memo,

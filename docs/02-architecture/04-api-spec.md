@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-01  
+> **최종 수정일**: 2026-12-05  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -193,3 +193,4 @@
 | 2026-12-01 | `X-Request-ID` 요청 추적 헤더 및 에러 응답 `request_id`·AI 진단 `details`(`stage`, `error_type`, `model`, `elapsed_ms`, 마스킹된 `hint`) 규격 추가 (Phase 9) | `docs/02-architecture/04-api-spec.md`, `server/app/core/errors.py`, `server/app/main.py`, `server/app/services/menu_agent.py` |
 | 2026-12-01 | AI 메뉴 추천 비동기 작업 모드(`POST ?async_mode=true`, `status`/`progress_stage`/`error_code`/`error_message`) 및 서버 상태 점검(`GET /menu-recommendations/status`) 추가 (Phase 10) | `docs/02-architecture/04-api-spec.md`, `server/app/api/routers/menu_recommendations.py`, `server/app/services/menu_agent.py` |
 | 2026-12-01 | AI 메뉴 추천 가구당 하루 1회(KST 자정 초기화) 제한(`429 AI_DAILY_LIMIT_REACHED`), `/status` 일일 사용량 필드 및 응답 `requested_by_nickname` 명세 추가 (Phase 14) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-05 | `PATCH /items/{id}` `clear_memo` 필드 추가, 품목 등록/수정 시 `detail_image_key`/`thumb_image_key` 가구 소속 검증(`400 INVALID_MEDIA_KEY`), `/items/{id}/consume` 422 표준 `AppError` 통일 및 고착 `RUNNING` AI 작업 자동 복구(`AI_JOB_STALE`) 명세 반영 (Phase 15) | `docs/02-architecture/04-api-spec.md` |

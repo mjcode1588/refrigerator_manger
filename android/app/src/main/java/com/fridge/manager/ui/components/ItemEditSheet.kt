@@ -285,6 +285,7 @@ fun ItemEditBottomSheet(
                     } else {
                         expiryDateText.trim().takeIf { it.isNotEmpty() }
                     }
+                    val normalizedMemo = memo.trim().takeIf { it.isNotEmpty() }
                     onSave(
                         UpdateItemRequest(
                             locationId = locationId,
@@ -295,7 +296,8 @@ fun ItemEditBottomSheet(
                             expiryDate = normalizedDate,
                             clearExpiryDate = normalizedDate == null,
                             expiryType = expiryType,
-                            memo = memo.trim().takeIf { it.isNotEmpty() },
+                            memo = normalizedMemo,
+                            clearMemo = normalizedMemo == null,
                         ),
                     )
                 },

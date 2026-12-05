@@ -21,6 +21,7 @@ from app.services.locations import (
     collect_descendant_ids,
     would_create_cycle,
 )
+from app.services.media import delete_media_file
 
 router = APIRouter(prefix="/households/{household_id}/locations", tags=["locations"])
 
@@ -223,6 +224,7 @@ def delete_location(
         is not None
     )
 
+    cascade_media_keys: list[str] = []
     if strategy == "restrict":
         if has_children or active_items_count:
             raise AppError(
@@ -260,6 +262,16 @@ def delete_location(
 
     elif strategy == "cascade":
         descendants = collect_descendant_ids(locations, location_id)
+        media_rows = db.execute(
+            select(Item.detail_image_key, Item.thumb_image_key).where(
+                Item.location_id.in_(descendants)
+            )
+        ).all()
+        for detail_key, thumb_key in media_rows:
+            if detail_key:
+                cascade_media_keys.append(detail_key)
+            if thumb_key:
+                cascade_media_keys.append(thumb_key)
         db.execute(delete(Item).where(Item.location_id.in_(descendants)))
         # 자식부터 순차 삭제 (SQLite/Oracle FK 호환성 보장)
         paths = build_location_paths(locations)
@@ -277,4 +289,6 @@ def delete_location(
         detail={"name": target.name, "strategy": strategy},
     )
     db.commit()
+    for media_key in cascade_media_keys:
+        delete_media_file(media_key)
     return {"status": "ok"}

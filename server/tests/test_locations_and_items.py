@@ -1,6 +1,8 @@
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
+
+from app.schemas.item import KST
 
 
 def _setup_household(client: TestClient) -> tuple[dict[str, str], int]:
@@ -71,8 +73,9 @@ def test_items_crud_consume_discard_expiring_and_activity_logs(client: TestClien
     fridge = next(loc for loc in flat if loc["name"] == "주방 냉장고")
     cold_room = next(loc for loc in flat if loc["name"] == "냉장실")
 
-    tomorrow = (date.today() + timedelta(days=1)).isoformat()
-    later = (date.today() + timedelta(days=20)).isoformat()
+    today_kst = datetime.now(KST).date()
+    tomorrow = (today_kst + timedelta(days=1)).isoformat()
+    later = (today_kst + timedelta(days=20)).isoformat()
 
     # Create item with blank memo -> normalized to None
     milk_resp = client.post(

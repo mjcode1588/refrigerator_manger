@@ -45,9 +45,9 @@ class ExpiryCheckWorker @AssistedInject constructor(
             return Result.success()
         }
 
-        // 네트워크 동기화 시도 후 실패 시 Room 로컬 캐시 폴백
+        // 네트워크 동기화 시도: 전체 ACTIVE 재고로 Room 교체(타 기기 소비·폐기 유령 알림 방지), 실패 시 로컬 캐시 폴백
         runCatching {
-            val remote = apiService.getExpiringItems(householdId, withinDays = settings.alertDays)
+            val remote = apiService.getItems(householdId, status = "ACTIVE")
             val entities = remote.map { dto ->
                 ItemEntity(
                     id = dto.id,
@@ -70,7 +70,7 @@ class ExpiryCheckWorker @AssistedInject constructor(
                     updatedAt = dto.updatedAt,
                 )
             }
-            itemDao.insertAll(entities)
+            itemDao.replaceHouseholdItems(householdId, "ACTIVE", entities)
         }
 
         val cutoffIso = today.plusDays(settings.alertDays.toLong()).toString()

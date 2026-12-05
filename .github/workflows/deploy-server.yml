@@ -61,9 +61,10 @@ jobs:
           OCI_USER: ${{ secrets.OCI_USER }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
         run: |
-          ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" bash -s <<'EOF'
+          ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+            bash -s -- "${OCI_APP_DIR:-}" <<'EOF'
           set -euo pipefail
-          APP_DIR="${OCI_APP_DIR:-$HOME/refrigerator_manger}"
+          APP_DIR="${1:-$HOME/refrigerator_manger}"
           cd "$APP_DIR"
           git fetch origin main
           git reset --hard origin/main

@@ -76,6 +76,11 @@ class CreateItemRequest(BaseModel):
     detail_image_key: str | None = Field(default=None, max_length=255)
     thumb_image_key: str | None = Field(default=None, max_length=255)
 
+    @field_validator("name", "unit", mode="before")
+    @classmethod
+    def strip_required_text(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v
+
     @field_validator("category", mode="before")
     @classmethod
     def normalize_category(cls, v: str) -> str:
@@ -97,9 +102,15 @@ class UpdateItemRequest(BaseModel):
     clear_expiry_date: bool = False
     expiry_type: ExpiryType | None = None
     memo: str | None = Field(default=None, max_length=500)
+    clear_memo: bool = False
     detail_image_key: str | None = Field(default=None, max_length=255)
     thumb_image_key: str | None = Field(default=None, max_length=255)
     clear_images: bool = False
+
+    @field_validator("name", "unit", mode="before")
+    @classmethod
+    def strip_optional_text(cls, v: str | None) -> str | None:
+        return v.strip() if isinstance(v, str) else v
 
     @field_validator("category", mode="before")
     @classmethod

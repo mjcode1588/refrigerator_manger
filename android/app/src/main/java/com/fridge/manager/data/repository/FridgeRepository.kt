@@ -196,10 +196,22 @@ class FridgeRepository @Inject constructor(
         return households
     }
 
-    suspend fun createHousehold(name: String): HouseholdInfo {
-        val dto = apiService.createHousehold(CreateHouseholdRequest(name = name))
+    suspend fun createHousehold(
+        name: String,
+        createDefaultLocations: Boolean = true,
+    ): HouseholdInfo {
+        val dto = apiService.createHousehold(
+            CreateHouseholdRequest(
+                name = name,
+                createDefaultLocations = createDefaultLocations,
+            ),
+        )
         tokenStorage.saveCurrentHouseholdId(dto.id)
         return HouseholdInfo(dto.id, dto.name, dto.role)
+    }
+
+    suspend fun getMembersCount(householdId: Long): Int {
+        return apiService.getMembers(householdId).size
     }
 
     suspend fun joinHousehold(code: String): HouseholdInfo {
@@ -595,7 +607,10 @@ class FridgeRepository @Inject constructor(
     }
 
     suspend fun deleteShoppingItem(householdId: Long, shoppingItemId: Long) {
-        apiService.deleteShoppingItem(householdId, shoppingItemId)
+        val res = apiService.deleteShoppingItem(householdId, shoppingItemId)
+        if (!res.isSuccessful) {
+            throw HttpException(res)
+        }
     }
 
     suspend fun clearPurchasedShoppingItems(householdId: Long): Int {

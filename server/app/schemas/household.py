@@ -1,15 +1,25 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class CreateHouseholdRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     create_default_locations: bool = True
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v
+
 
 class UpdateHouseholdRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        return v.strip() if isinstance(v, str) else v
 
 
 class UpdateHouseholdLocationRequest(BaseModel):

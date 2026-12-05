@@ -14,11 +14,18 @@ import javax.inject.Singleton
 
 private val Context.authDataStore by preferencesDataStore(name = "auth_prefs")
 
+interface AuthTokenStore {
+    suspend fun getAccessToken(): String?
+    suspend fun getRefreshToken(): String?
+    suspend fun saveTokens(accessToken: String, refreshToken: String, nickname: String)
+    suspend fun clear()
+}
+
 @Singleton
 class TokenStorage @Inject constructor(
     @ApplicationContext private val context: Context,
     private val tokenCipher: TokenCipher,
-) {
+) : AuthTokenStore {
     private val keyAccessToken = stringPreferencesKey("access_token")
     private val keyRefreshToken = stringPreferencesKey("refresh_token")
     private val keyHouseholdId = longPreferencesKey("current_household_id")
@@ -29,16 +36,16 @@ class TokenStorage @Inject constructor(
     val currentHouseholdIdFlow: Flow<Long?> = context.authDataStore.data.map { it[keyHouseholdId] }
     val nicknameFlow: Flow<String?> = context.authDataStore.data.map { it[keyNickname] }
 
-    suspend fun getAccessToken(): String? =
+    override suspend fun getAccessToken(): String? =
         tokenCipher.decrypt(context.authDataStore.data.first()[keyAccessToken])
 
-    suspend fun getRefreshToken(): String? =
+    override suspend fun getRefreshToken(): String? =
         tokenCipher.decrypt(context.authDataStore.data.first()[keyRefreshToken])
 
     suspend fun getCurrentHouseholdId(): Long? =
         context.authDataStore.data.first()[keyHouseholdId]
 
-    suspend fun saveTokens(accessToken: String, refreshToken: String, nickname: String) {
+    override suspend fun saveTokens(accessToken: String, refreshToken: String, nickname: String) {
         val encryptedAccess = tokenCipher.encrypt(accessToken)
         val encryptedRefresh = tokenCipher.encrypt(refreshToken)
         context.authDataStore.edit { prefs ->
@@ -60,7 +67,7 @@ class TokenStorage @Inject constructor(
         }
     }
 
-    suspend fun clear() {
+    override suspend fun clear() {
         context.authDataStore.edit { it.clear() }
     }
 }

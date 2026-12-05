@@ -171,7 +171,16 @@ def verify_and_match_output(
                     )
                 )
             else:
-                verified_avail.append(ing)
+                verified_avail.append(
+                    AvailableIngredient(
+                        name=ing.name,
+                        required_amount=ing.required_amount,
+                        matched_item_id=None,
+                        fridge_quantity=None,
+                        fridge_unit=None,
+                        days_until_expiry=None,
+                    )
+                )
 
         verified_missing: list[MissingIngredient] = []
         computed_nearby = 0

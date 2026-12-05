@@ -15,15 +15,33 @@ TIMESTAMP="$(date -u '+%Y%m%d_%H%M%S')"
 mkdir -p "${BACKUP_DIR}"
 chmod 700 "${BACKUP_DIR}"
 
-if [ -f "${ENV_FILE}" ]; then
-  # shellcheck disable=SC1090
-  set -a
-  source "${ENV_FILE}"
-  set +a
-fi
+# .env 파일은 셸 스크립트로 실행(source)하지 않고 필요한 키만 안전하게 파싱
+read_env_value() {
+  local key="$1"
+  local default_val="$2"
+  if [ ! -f "${ENV_FILE}" ]; then
+    printf '%s' "${default_val}"
+    return
+  fi
+  local line
+  line="$(grep -E "^[[:space:]]*${key}=" "${ENV_FILE}" | tail -n 1 || true)"
+  if [ -z "${line}" ]; then
+    printf '%s' "${default_val}"
+    return
+  fi
+  local val="${line#*=}"
+  val="${val%$'\r'}"
+  # 양끝 따옴표 제거
+  if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  fi
+  printf '%s' "${val:-$default_val}"
+}
 
-POSTGRES_USER="${POSTGRES_USER:-fridge_user}"
-POSTGRES_DB="${POSTGRES_DB:-fridge}"
+POSTGRES_USER="${POSTGRES_USER:-$(read_env_value POSTGRES_USER fridge_user)}"
+POSTGRES_DB="${POSTGRES_DB:-$(read_env_value POSTGRES_DB fridge)}"
 
 # 1) Docker PostgreSQL 컨테이너가 기동 중인 경우 pg_dump 수행
 if command -v docker >/dev/null 2>&1 && docker compose -f "${COMPOSE_FILE}" ps --status running --services 2>/dev/null | grep -qx "postgres"; then
