@@ -6,16 +6,19 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_household_membership
 from app.core.errors import AppError
-from app.db.models import HouseholdMember, ShoppingItem, User
+from app.db.models import HouseholdMember, Item, ShoppingItem, StorageLocation, User
 from app.db.session import get_db
+from app.schemas.item import ItemStatus
 from app.schemas.shopping_item import (
     ClearPurchasedResponse,
     CreateShoppingItemRequest,
+    MoveToInventoryRequest,
+    MoveToInventoryResponse,
     ShoppingItemResponse,
     UpdateShoppingItemRequest,
 )
 from app.services.activity import record_activity
-from app.services.categories import validate_category_code
+from app.services.categories import ensure_default_categories, validate_category_code
 
 router = APIRouter(
     prefix="/households/{household_id}/shopping-items",
@@ -243,3 +246,94 @@ def clear_purchased_shopping_items(
         )
     db.commit()
     return ClearPurchasedResponse(deleted_count=deleted_count)
+
+
+@router.post(
+    "/move-to-inventory",
+    response_model=MoveToInventoryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def move_shopping_items_to_inventory(
+    household_id: int,
+    payload: MoveToInventoryRequest,
+    membership: HouseholdMember = Depends(get_household_membership),
+    db: Session = Depends(get_db),
+) -> MoveToInventoryResponse:
+    hh_id = membership.household_id
+    fallback_categories, _ = ensure_default_categories(db, hh_id)
+    fallback_code = fallback_categories[0].code if fallback_categories else "ETC"
+
+    # 모든 대상 위치와 장보기 품목 소속 선검증
+    requested_loc_ids = {e.location_id for e in payload.items}
+    valid_locs = {
+        loc.id
+        for loc in db.execute(
+            select(StorageLocation).where(
+                StorageLocation.household_id == hh_id,
+                StorageLocation.id.in_(requested_loc_ids),
+            )
+        )
+        .scalars()
+        .all()
+    }
+    if len(valid_locs) != len(requested_loc_ids):
+        raise AppError("LOCATION_NOT_FOUND", "입고할 보관 장소를 찾을 수 없습니다.", 404)
+
+    created_item_ids: list[int] = []
+    moved_names: list[str] = []
+    seen_shopping_ids: set[int] = set()
+
+    for entry in payload.items:
+        if entry.shopping_item_id in seen_shopping_ids:
+            continue
+        seen_shopping_ids.add(entry.shopping_item_id)
+        shopping = _get_shopping_item_or_404(db, hh_id, entry.shopping_item_id)
+        try:
+            category_code = validate_category_code(db, hh_id, shopping.category)
+        except AppError:
+            category_code = fallback_code
+
+        inv_item = Item(
+            household_id=hh_id,
+            location_id=entry.location_id,
+            name=shopping.name,
+            category=category_code,
+            quantity=shopping.quantity,
+            initial_quantity=shopping.quantity,
+            unit=shopping.unit,
+            expiry_date=entry.expiry_date,
+            expiry_type=(
+                entry.expiry_type.value if entry.expiry_date is not None else "NONE"
+            ),
+            status=ItemStatus.ACTIVE.value,
+            memo=shopping.memo,
+            created_by=membership.user_id,
+            updated_by=membership.user_id,
+        )
+        db.add(inv_item)
+        db.flush()
+        created_item_ids.append(inv_item.id)
+        moved_names.append(inv_item.name)
+        db.delete(shopping)
+
+    if created_item_ids:
+        record_activity(
+            db,
+            household_id=hh_id,
+            actor_user_id=membership.user_id,
+            entity_type="ITEM",
+            entity_id=created_item_ids[0],
+            action_type="CREATED",
+            detail={
+                "source": "shopping_list",
+                "moved_count": len(created_item_ids),
+                "name": moved_names[0]
+                if len(moved_names) == 1
+                else f"{moved_names[0]} 외 {len(moved_names) - 1}건",
+            },
+        )
+    db.commit()
+    return MoveToInventoryResponse(
+        moved_count=len(created_item_ids),
+        created_item_ids=created_item_ids,
+    )

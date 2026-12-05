@@ -37,3 +37,33 @@ data class ItemEntity(
     val thumbImageUrl: String? = null,
     val updatedAt: String,
 )
+
+@Entity(tableName = "shopping_items")
+data class ShoppingItemEntity(
+    @PrimaryKey val id: Long,
+    val householdId: Long,
+    val name: String,
+    val category: String,
+    val quantity: Double,
+    val unit: String,
+    val memo: String?,
+    val isPurchased: Boolean,
+    val purchasedBy: Long?,
+    val purchasedByNickname: String?,
+    val purchasedAt: String?,
+    val createdBy: Long,
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+@Entity(tableName = "household_categories")
+data class CategoryEntity(
+    @PrimaryKey val id: Long,
+    val householdId: Long,
+    val code: String,
+    val name: String,
+    val icon: String?,
+    val colorHex: String?,
+    val sortOrder: Int,
+    val isDefault: Boolean,
+)

@@ -165,3 +165,11 @@ data class AppUpdateInfo(
     val downloadUrl: String,
     val isForceUpdate: Boolean,
 )
+
+data class MonthlyItemStats(
+    val month: String,
+    val consumedCount: Int,
+    val discardedCount: Int,
+    val consumptionRatePercent: Int?,
+    val topDiscardedCategory: String?,
+)

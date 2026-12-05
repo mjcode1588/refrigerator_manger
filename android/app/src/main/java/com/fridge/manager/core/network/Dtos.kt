@@ -451,3 +451,31 @@ data class AddMissingToShoppingResponseDto(
     @SerialName("added_count") val addedCount: Int,
     @SerialName("shopping_item_ids") val shoppingItemIds: List<Long> = emptyList(),
 )
+
+@Serializable
+data class MoveShoppingItemEntryDto(
+    @SerialName("shopping_item_id") val shoppingItemId: Long,
+    @SerialName("location_id") val locationId: Long,
+    @SerialName("expiry_date") val expiryDate: String? = null,
+    @SerialName("expiry_type") val expiryType: String = "USE_BY",
+)
+
+@Serializable
+data class MoveToInventoryRequestDto(
+    val items: List<MoveShoppingItemEntryDto>,
+)
+
+@Serializable
+data class MoveToInventoryResponseDto(
+    @SerialName("moved_count") val movedCount: Int,
+    @SerialName("created_item_ids") val createdItemIds: List<Long> = emptyList(),
+)
+
+@Serializable
+data class MonthlyItemStatsDto(
+    val month: String,
+    @SerialName("consumed_count") val consumedCount: Int,
+    @SerialName("discarded_count") val discardedCount: Int,
+    @SerialName("consumption_rate_percent") val consumptionRatePercent: Int? = null,
+    @SerialName("top_discarded_category") val topDiscardedCategory: String? = null,
+)

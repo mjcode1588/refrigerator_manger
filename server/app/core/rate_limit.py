@@ -29,6 +29,15 @@ class RateLimiter:
         with self._lock:
             if len(self._hits) >= self.max_keys and key not in self._hits:
                 self._prune_expired_locked(now)
+                if len(self._hits) >= self.max_keys:
+                    # 만료 정리 후에도 상한 초과 시 가장 오래된 키부터 제거해 메모리 상한 보장
+                    overflow = len(self._hits) - self.max_keys + 1
+                    oldest_keys = sorted(
+                        self._hits.keys(),
+                        key=lambda k: self._hits[k][-1] if self._hits[k] else 0.0,
+                    )[:overflow]
+                    for k in oldest_keys:
+                        del self._hits[k]
             q = self._hits[key]
             while q and now - q[0] > self.window:
                 q.popleft()

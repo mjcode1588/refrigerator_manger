@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -185,6 +187,8 @@ fun InventoryScreen(
     flatLocations: List<StorageLocationNode>,
     items: List<FoodItem>,
     expiringOnlyInitial: Boolean,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onSwitchHousehold: (Long) -> Unit,
     onUpdateHouseholdName: (String) -> Unit,
     onCreateLocation: (parentId: Long?, name: String, storageType: String, icon: String?) -> Unit,
@@ -312,19 +316,23 @@ fun InventoryScreen(
             }
         },
     ) { padding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 1. Ultra-Simple Single-Line Top Bar (Household Switcher + Search + Filter/Manage)
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 2.dp),
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 88.dp),
+            ) {
+                // 1. Ultra-Simple Single-Line Top Bar (Household Switcher + Search + Filter/Manage)
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -557,13 +565,13 @@ fun InventoryScreen(
                 }
             }
 
-            // 3. Main Grouped White List Card (80%+ of screen!)
-            item {
-                if (filteredItems.isEmpty()) {
+            // 3. Main Grouped White List Card (Virtualized LazyColumn itemsIndexed)
+            if (filteredItems.isEmpty()) {
+                item(key = "inventory_empty") {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         shape = FreshKitchenShapes.Card,
                         color = FreshKitchenColors.SurfaceWhite,
                     ) {
@@ -624,112 +632,129 @@ fun InventoryScreen(
                             }
                         }
                     }
-                } else {
+                }
+            } else {
+                itemsIndexed(
+                    items = filteredItems,
+                    key = { _, item -> item.id },
+                ) { index, item ->
+                    val isFirst = index == 0
+                    val isLast = index == filteredItems.lastIndex
+                    val cardShape = RoundedCornerShape(
+                        topStart = if (isFirst) 20.dp else 0.dp,
+                        topEnd = if (isFirst) 20.dp else 0.dp,
+                        bottomStart = if (isLast) 20.dp else 0.dp,
+                        bottomEnd = if (isLast) 20.dp else 0.dp,
+                    )
+                    val catMeta = remember(item.category, availableCategories) {
+                        resolveCategoryVisual(item.category, availableCategories)
+                    }
+                    val badgeStyle = resolveExpiryBadgeStyle(item)
+                    val locLabel = locationNameMap[item.locationId] ?: "보관 중"
+                    val qtyText = "${formatQuantity(item.quantity)}${item.unit}"
+
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        shape = FreshKitchenShapes.Card,
+                            .animateItem()
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = if (isFirst) 10.dp else 0.dp,
+                            ),
+                        shape = cardShape,
                         color = FreshKitchenColors.SurfaceWhite,
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            filteredItems.forEachIndexed { index, item ->
-                                val catMeta = remember(item.category, availableCategories) {
-                                    resolveCategoryVisual(item.category, availableCategories)
-                                }
-                                val badgeStyle = resolveExpiryBadgeStyle(item)
-                                val locLabel = locationNameMap[item.locationId] ?: "보관 중"
-                                val qtyText = "${formatQuantity(item.quantity)}${item.unit}"
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { detailTargetItemId = item.id }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { detailTargetItemId = item.id }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                // Real Photo Thumbnail (fallback to clean monoline vector icon)
+                                Surface(
+                                    modifier = Modifier.size(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = catMeta.softBg,
                                 ) {
-                                    // Real Photo Thumbnail (fallback to clean monoline vector icon)
-                                    Surface(
-                                        modifier = Modifier.size(48.dp),
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = catMeta.softBg,
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            if (!item.thumbImageUrl.isNullOrBlank()) {
-                                                RemoteWebpImage(
-                                                    imageUrl = item.thumbImageUrl,
-                                                    contentDescription = item.name,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    fallback = {
-                                                        Icon(
-                                                            imageVector = catMeta.icon,
-                                                            contentDescription = null,
-                                                            tint = catMeta.accent,
-                                                            modifier = Modifier.size(22.dp),
-                                                        )
-                                                    },
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = catMeta.icon,
-                                                    contentDescription = null,
-                                                    tint = catMeta.accent,
-                                                    modifier = Modifier.size(22.dp),
-                                                )
-                                            }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (!item.thumbImageUrl.isNullOrBlank()) {
+                                            RemoteWebpImage(
+                                                imageUrl = item.thumbImageUrl,
+                                                contentDescription = item.name,
+                                                modifier = Modifier.fillMaxSize(),
+                                                fallback = {
+                                                    Icon(
+                                                        imageVector = catMeta.icon,
+                                                        contentDescription = null,
+                                                        tint = catMeta.accent,
+                                                        modifier = Modifier.size(22.dp),
+                                                    )
+                                                },
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = catMeta.icon,
+                                                contentDescription = null,
+                                                tint = catMeta.accent,
+                                                modifier = Modifier.size(22.dp),
+                                            )
                                         }
                                     }
-
-                                    // Center 2-line hierarchy
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = FreshKitchenColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = "$locLabel · $qtyText",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = FreshKitchenColors.TextMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-
-                                    // Right D-Day Badge
-                                    Surface(
-                                        shape = FreshKitchenShapes.Pill,
-                                        color = badgeStyle.bgColor,
-                                    ) {
-                                        Text(
-                                            text = badgeStyle.text,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = badgeStyle.textColor,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                        )
-                                    }
                                 }
 
-                                if (index < filteredItems.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 78.dp, end = 16.dp),
-                                        thickness = 0.5.dp,
-                                        color = FreshKitchenColors.CanvasBackground,
+                                // Center 2-line hierarchy
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FreshKitchenColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "$locLabel · $qtyText",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = FreshKitchenColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+
+                                // Right D-Day Badge
+                                Surface(
+                                    shape = FreshKitchenShapes.Pill,
+                                    color = badgeStyle.bgColor,
+                                ) {
+                                    Text(
+                                        text = badgeStyle.text,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = badgeStyle.textColor,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+
+                            if (!isLast) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 78.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = FreshKitchenColors.CanvasBackground,
+                                )
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 

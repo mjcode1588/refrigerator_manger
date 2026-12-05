@@ -183,3 +183,11 @@ class PhotoUploadUrlResponse(BaseModel):
     detail_upload_url: str
     thumb_upload_url: str
     expires_in_seconds: int = 300
+
+
+class MonthlyItemStatsResponse(BaseModel):
+    month: str
+    consumed_count: int
+    discarded_count: int
+    consumption_rate_percent: int | None
+    top_discarded_category: str | None = None

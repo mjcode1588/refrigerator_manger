@@ -1,10 +1,14 @@
 package com.fridge.manager.data.repository
 
 import com.fridge.manager.BuildConfig
+import com.fridge.manager.core.database.CategoryDao
+import com.fridge.manager.core.database.CategoryEntity
 import com.fridge.manager.core.database.ItemDao
 import com.fridge.manager.core.database.ItemEntity
 import com.fridge.manager.core.database.LocationDao
 import com.fridge.manager.core.database.LocationEntity
+import com.fridge.manager.core.database.ShoppingItemDao
+import com.fridge.manager.core.database.ShoppingItemEntity
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.AddMissingToShoppingRequestDto
 import com.fridge.manager.core.network.ApiErrorEnvelope
@@ -26,6 +30,8 @@ import com.fridge.manager.core.network.LoginRequest
 import com.fridge.manager.core.network.MenuRecommendationDto
 import com.fridge.manager.core.network.MenuRecommendationRequestDto
 import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
+import com.fridge.manager.core.network.MoveShoppingItemEntryDto
+import com.fridge.manager.core.network.MoveToInventoryRequestDto
 import com.fridge.manager.core.network.PhotoUploadUrlRequest
 import com.fridge.manager.core.network.PriceOptionDto
 import com.fridge.manager.core.network.RegisterRequest
@@ -51,6 +57,7 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
+import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.domain.model.ShoppingItem
@@ -77,6 +84,8 @@ class FridgeRepository @Inject constructor(
     private val apiService: ApiService,
     private val locationDao: LocationDao,
     private val itemDao: ItemDao,
+    private val shoppingItemDao: ShoppingItemDao,
+    private val categoryDao: CategoryDao,
     private val appDatabase: AppDatabase,
     private val tokenStorage: TokenStorage,
     private val buildLocationTreeUseCase: BuildLocationTreeUseCase,
@@ -280,8 +289,41 @@ class FridgeRepository @Inject constructor(
     }
 
     suspend fun getCategories(householdId: Long): List<HouseholdCategory> {
-        return apiService.getCategories(householdId).map { it.toDomain() }
+        val dtos = apiService.getCategories(householdId)
+        categoryDao.replaceHouseholdCategories(
+            householdId,
+            dtos.map { it.toEntity() },
+        )
+        return dtos.map { it.toDomain() }
     }
+
+    fun observeCategories(householdId: Long): Flow<List<HouseholdCategory>> {
+        return categoryDao.observeByHousehold(householdId).map { list ->
+            list.map {
+                HouseholdCategory(
+                    id = it.id,
+                    householdId = it.householdId,
+                    code = it.code,
+                    name = it.name,
+                    icon = it.icon,
+                    colorHex = it.colorHex,
+                    sortOrder = it.sortOrder,
+                    isDefault = it.isDefault,
+                )
+            }
+        }
+    }
+
+    private fun CategoryDto.toEntity() = CategoryEntity(
+        id = id,
+        householdId = householdId,
+        code = code,
+        name = name,
+        icon = icon,
+        colorHex = colorHex,
+        sortOrder = sortOrder,
+        isDefault = isDefault,
+    )
 
     suspend fun createCategory(
         householdId: Long,
@@ -588,7 +630,76 @@ class FridgeRepository @Inject constructor(
     }
 
     suspend fun getShoppingItems(householdId: Long): List<ShoppingItem> {
-        return apiService.getShoppingItems(householdId).map { it.toDomain() }
+        val dtos = apiService.getShoppingItems(householdId)
+        shoppingItemDao.replaceHouseholdShoppingItems(
+            householdId,
+            dtos.map { it.toEntity() },
+        )
+        return dtos.map { it.toDomain() }
+    }
+
+    fun observeShoppingItems(householdId: Long): Flow<List<ShoppingItem>> {
+        return shoppingItemDao.observeByHousehold(householdId).map { list ->
+            list.map {
+                ShoppingItem(
+                    id = it.id,
+                    householdId = it.householdId,
+                    name = it.name,
+                    category = it.category,
+                    quantity = it.quantity,
+                    unit = it.unit,
+                    memo = it.memo,
+                    isPurchased = it.isPurchased,
+                    purchasedBy = it.purchasedBy,
+                    purchasedByNickname = it.purchasedByNickname,
+                    purchasedAt = it.purchasedAt,
+                    createdBy = it.createdBy,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                )
+            }
+        }
+    }
+
+    private fun ShoppingItemDto.toEntity() = ShoppingItemEntity(
+        id = id,
+        householdId = householdId,
+        name = name,
+        category = category,
+        quantity = quantity,
+        unit = unit,
+        memo = memo,
+        isPurchased = isPurchased,
+        purchasedBy = purchasedBy,
+        purchasedByNickname = purchasedByNickname,
+        purchasedAt = purchasedAt,
+        createdBy = createdBy,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+    suspend fun moveShoppingItemsToInventory(
+        householdId: Long,
+        entries: List<MoveShoppingItemEntryDto>,
+    ): Int {
+        val res = apiService.moveShoppingItemsToInventory(
+            householdId,
+            MoveToInventoryRequestDto(items = entries),
+        )
+        syncItems(householdId)
+        getShoppingItems(householdId)
+        return res.movedCount
+    }
+
+    suspend fun getMonthlyItemStats(householdId: Long): MonthlyItemStats {
+        val dto = apiService.getMonthlyItemStats(householdId)
+        return MonthlyItemStats(
+            month = dto.month,
+            consumedCount = dto.consumedCount,
+            discardedCount = dto.discardedCount,
+            consumptionRatePercent = dto.consumptionRatePercent,
+            topDiscardedCategory = dto.topDiscardedCategory,
+        )
     }
 
     suspend fun createShoppingItem(

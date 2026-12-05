@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.database.AppDatabase
+import com.fridge.manager.core.database.CategoryDao
 import com.fridge.manager.core.database.ItemDao
 import com.fridge.manager.core.database.LocationDao
+import com.fridge.manager.core.database.ShoppingItemDao
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.AuthInterceptor
 import com.fridge.manager.core.network.DiagnosticInterceptor
@@ -84,4 +86,10 @@ object AppModule {
 
     @Provides
     fun provideItemDao(db: AppDatabase): ItemDao = db.itemDao()
+
+    @Provides
+    fun provideShoppingItemDao(db: AppDatabase): ShoppingItemDao = db.shoppingItemDao()
+
+    @Provides
+    fun provideCategoryDao(db: AppDatabase): CategoryDao = db.categoryDao()
 }

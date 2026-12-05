@@ -239,6 +239,19 @@ AI 메뉴 추천 호출 시 토큰 소모를 제어하기 위해 **가구당 하
   - [x] 백엔드(`pytest` + `ruff`) 미디어 인가/정리·`clear_memo`·stale job·KST 날짜 통일 테스트 추가 및 통과
   - [x] Android(`testDebugUnitTest` + `assembleDebug`) `AuthNetworkTest`(`MockWebServer`) 추가 및 통과
 
+### Phase 16: 실사용 최적화 및 냉장고↔장보기 순환 기능 확장
+지하 마트 오프라인 환경 대응, 리스트 가상화·당겨서 새로고침, 백엔드 동시성·압축 최적화와 함께 `장보기 → 구매 완료 → 냉장고 입고 → 소비/폐기 → 재구매` 실사용 순환 루프를 완성합니다.
+- [x] **설계 문서 업데이트**: `02-roadmap.md` Phase 16 등록, `04-api-spec.md`, `04-shopping-list.md` 선 업데이트
+- [x] **Track O — 성능·오프라인·동시성 최적화**:
+  - [x] `O1`: Android Room `AppDatabase` v4 (`ShoppingItemEntity`, `CategoryEntity`) 오프라인 캐시 동기화
+  - [x] `O2`: `InventoryScreen` `LazyColumn` `itemsIndexed` 가상화 복원 + `냉장고`/`장보기` `PullToRefreshBox`
+  - [x] `O3`: 백엔드 `POST /auth/refresh` 5초 회전 유예, `/auth/register` `IntegrityError` 처리, `RateLimiter` `max_keys` LRU 상한, `GZipMiddleware` 적용
+- [x] **Track F — 냉장고 ↔ 장보기 순환 기능 확장**:
+  - [x] `F1`: `POST /households/{id}/shopping-items/move-to-inventory` API 및 Android `구매 완료 → 냉장고에 넣기` 일괄 입고 바텀시트
+  - [x] `F2`: 전량 소비/폐기 시 스낵바 원클릭 **`장보기에 추가`** (미구매 중복 방지)
+  - [x] `F3`: `GET /households/{id}/items/stats` 월간 소비·폐기 리포트 API 및 `전체` 탭 미니멀 요약 카드
+- [x] **검증**: 백엔드 `ruff` + `pytest`, Android `testDebugUnitTest` + `assembleDebug` 전체 통과
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -281,3 +294,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-01**: **Phase 14(AI 메뉴 추천 일일 1회 가구 공유 제한) 구현 완료** — `server/`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD=1`, `AI_MENU_MAX_INVENTORY_ITEMS=30`, KST 당일 `RUNNING`/`SUCCEEDED` DB 집계 및 `429 AI_DAILY_LIMIT_REACHED`, `/status` 일일 사용량·`requested_by_nickname`, 입력 재고 슬림화, `ruff`·`pytest` 62 passed, 1 skipped) 및 `android/`(`Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel`·`TodayMenuScreen` 일일 1회 완료 비활성화·탭 진입 시 공유 결과 자동 동기화·요청자 표시, Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과).
 - **2026-12-05**: **Phase 14.1(AI 메뉴 추천 기능 버튼 임시 비활성화) 완료** — `TodayMenuScreen.kt`에 `AI_MENU_TEMPORARILY_DISABLED = true` 플래그 적용하여 추천 생성·조건 변경·재시도 버튼 일괄 비활성화 및 `일시 중단` 안내 표시(`testDebugUnitTest`·`assembleDebug` 통과), `05-ai-menu-recommendation.md` 및 `02-roadmap.md` 갱신.
 - **2026-12-05**: **Phase 15(종합 안정성·보안·UX·운영 결함 일괄 보완) 완료** — `compose.prod.yml` 영속 미디어 볼륨(`media_data`), `items.py`/`locations.py` 미디어 키 가구 인가·고아 파일 정리·`clear_memo`·`AppError` 통일·공백 strip, `menu_recommendations.py`/`menu_agent.py` 고착 `RUNNING` 복구·`db.rollback()`·동적 카테고리 검증·환각 ID 초기화, `backup_db.sh` 안전 `.env` 파싱, `deploy-server.yml` `OCI_APP_DIR` 전달, Android 일일 알림 자동 스케줄링·`POST_NOTIFICATIONS` 권한·`ExpiryCheckWorker` 전체 동기화·`alertDays` 연동·`AuthInterceptor` 호스트 제한·`TokenAuthenticator` 401/403 한정 초기화·`InventoryScreen` IO 압축/`LruCache`·`FamilyAndSettingsScreen` 실제 역할/구성원 수/`includeExpired`·`compilerOptions` 마이그레이션 및 신규 테스트(`test_phase15_hardening.py`, `AuthNetworkTest.kt`) 작성. `ruff check .`, `pytest`(66 passed, 1 skipped), Android `testDebugUnitTest`·`assembleDebug` 전체 통과.
+- **2026-12-05**: **Phase 16(실사용 최적화 및 냉장고↔장보기 순환 기능 확장) 완료** — Android Room v4(`ShoppingItemEntity`, `CategoryEntity`) 오프라인 캐시, `InventoryScreen` `itemsIndexed` 가상화 + `냉장고`/`장보기` `PullToRefreshBox`, 백엔드 `/auth/refresh` 회전 유예·`/auth/register` `IntegrityError`·`RateLimiter` `max_keys` 상한·`GZipMiddleware`, `POST .../shopping-items/move-to-inventory` 일괄 입고 시트, 소비/폐기 시 스낵바 1탭 `장보기에 추가`, `GET .../items/stats` 월간 소비 리포트 카드 및 `test_phase16_features.py` 작성. `ruff check .`, `pytest`(70 passed, 1 skipped), Android `testDebugUnitTest`·`assembleDebug` 전체 통과.

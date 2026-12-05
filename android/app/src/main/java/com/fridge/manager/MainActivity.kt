@@ -46,8 +46,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -99,6 +101,9 @@ class MainActivity : ComponentActivity() {
                 val householdId by vm.currentHouseholdId.collectAsState()
                 val households by vm.households.collectAsState()
                 val memberCount by vm.memberCount.collectAsState()
+                val monthlyStats by vm.monthlyStats.collectAsState()
+                val isRefreshing by vm.isRefreshing.collectAsState()
+                val readdPromptItem by vm.readdPromptItem.collectAsState()
                 val categories by vm.categories.collectAsState()
                 val nickname by vm.nickname.collectAsState()
                 val locationsTree by vm.locationTree.collectAsState()
@@ -131,6 +136,20 @@ class MainActivity : ComponentActivity() {
                     message?.let {
                         snackbarHostState.showSnackbar(it)
                         vm.clearMessage()
+                    }
+                }
+
+                LaunchedEffect(readdPromptItem) {
+                    readdPromptItem?.let { item ->
+                        val result = snackbarHostState.showSnackbar(
+                            message = "'${item.name}'을(를) 정리했어요.",
+                            actionLabel = "장보기에 추가",
+                            duration = SnackbarDuration.Short,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            vm.addFoodItemToShopping(item)
+                        }
+                        vm.clearReaddPrompt()
                     }
                 }
 
@@ -406,6 +425,8 @@ class MainActivity : ComponentActivity() {
                                             flatLocations = flatLocations,
                                             items = activeItems,
                                             expiringOnlyInitial = openExpiring,
+                                            isRefreshing = isRefreshing,
+                                            onRefresh = vm::refreshAll,
                                             onSwitchHousehold = vm::switchHousehold,
                                             onUpdateHouseholdName = vm::updateHouseholdName,
                                             onCreateLocation = { parentId, name, storageType, icon ->
@@ -430,12 +451,15 @@ class MainActivity : ComponentActivity() {
                                             householdName = currentHousehold?.name ?: "우리집",
                                             items = shoppingItems,
                                             categories = categories,
+                                            flatLocations = flatLocations,
+                                            isRefreshing = isRefreshing,
                                             onRefresh = vm::refreshShoppingItems,
                                             onTogglePurchased = vm::toggleShoppingItemPurchased,
                                             onCreateItem = vm::createShoppingItem,
                                             onUpdateItem = vm::updateShoppingItem,
                                             onDeleteItem = vm::deleteShoppingItem,
                                             onClearPurchased = vm::clearPurchasedShoppingItems,
+                                            onMoveToInventory = vm::moveShoppingItemsToInventory,
                                         )
                                         2 -> TodayMenuScreen(
                                             household = currentHousehold,
@@ -456,6 +480,7 @@ class MainActivity : ComponentActivity() {
                                             householdName = currentHousehold?.name ?: "행복한 우리집 냉장고",
                                             householdRole = currentHousehold?.role,
                                             memberCount = memberCount,
+                                            monthlyStats = monthlyStats,
                                             regionName = currentHousehold?.regionName,
                                             preferredMarts = currentHousehold?.preferredMarts,
                                             inviteCode = inviteCode,

@@ -136,6 +136,12 @@ interface ApiService {
         @Query("within_days") withinDays: Int = 7,
     ): List<ItemDto>
 
+    @GET("households/{householdId}/items/stats")
+    suspend fun getMonthlyItemStats(
+        @Path("householdId") householdId: Long,
+        @Query("month") month: String? = null,
+    ): MonthlyItemStatsDto
+
     @POST("households/{householdId}/items/photo-upload-url")
     suspend fun createPhotoUploadUrl(
         @Path("householdId") householdId: Long,
@@ -208,6 +214,12 @@ interface ApiService {
     suspend fun clearPurchasedShoppingItems(
         @Path("householdId") householdId: Long,
     ): ClearPurchasedResponseDto
+
+    @POST("households/{householdId}/shopping-items/move-to-inventory")
+    suspend fun moveShoppingItemsToInventory(
+        @Path("householdId") householdId: Long,
+        @Body body: MoveToInventoryRequestDto,
+    ): MoveToInventoryResponseDto
 
     @GET("households/{householdId}/menu-recommendations/status")
     suspend fun getAiMenuStatus(

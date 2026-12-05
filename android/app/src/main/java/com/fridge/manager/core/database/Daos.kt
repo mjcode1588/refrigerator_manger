@@ -59,3 +59,48 @@ interface ItemDao {
         insertAll(items)
     }
 }
+
+@Dao
+interface ShoppingItemDao {
+    @Query(
+        "SELECT * FROM shopping_items WHERE householdId = :householdId " +
+            "ORDER BY isPurchased ASC, CASE WHEN isPurchased = 1 THEN purchasedAt ELSE createdAt END DESC, id DESC"
+    )
+    fun observeByHousehold(householdId: Long): Flow<List<ShoppingItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<ShoppingItemEntity>)
+
+    @Query("DELETE FROM shopping_items WHERE householdId = :householdId")
+    suspend fun deleteByHousehold(householdId: Long)
+
+    @Transaction
+    suspend fun replaceHouseholdShoppingItems(
+        householdId: Long,
+        items: List<ShoppingItemEntity>,
+    ) {
+        deleteByHousehold(householdId)
+        insertAll(items)
+    }
+}
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT * FROM household_categories WHERE householdId = :householdId ORDER BY sortOrder ASC, id ASC")
+    fun observeByHousehold(householdId: Long): Flow<List<CategoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(categories: List<CategoryEntity>)
+
+    @Query("DELETE FROM household_categories WHERE householdId = :householdId")
+    suspend fun deleteByHousehold(householdId: Long)
+
+    @Transaction
+    suspend fun replaceHouseholdCategories(
+        householdId: Long,
+        categories: List<CategoryEntity>,
+    ) {
+        deleteByHousehold(householdId)
+        insertAll(categories)
+    }
+}

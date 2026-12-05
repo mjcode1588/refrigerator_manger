@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -146,7 +147,11 @@ def register(
         nickname=nickname,
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppError("USERNAME_ALREADY_EXISTS", "이미 사용 중인 아이디입니다.", 409) from exc
     return _issue_tokens(db, user)
 
 
@@ -209,6 +214,15 @@ def refresh_tokens(
     stored = db.execute(stmt).scalar_one_or_none()
     now = datetime.now(UTC)
     if stored is not None and stored.revoked_at is not None:
+        grace = max(0, settings.auth_refresh_reuse_grace_seconds)
+        elapsed_since_revoke = (now - _as_utc(stored.revoked_at)).total_seconds()
+        if grace > 0 and elapsed_since_revoke <= grace:
+            # 짧은 회전 유예 윈도우 내 동시 중복 요청은 타 세션을 폐기하지 않고 401만 반환
+            raise AppError(
+                "INVALID_REFRESH_TOKEN",
+                "유효하지 않거나 만료된 리프레시 토큰입니다.",
+                401,
+            )
         # 폐기된 토큰 재사용 = 탈취 의심: 해당 사용자의 모든 활성 토큰 폐기
         active = db.execute(
             select(RefreshToken).where(

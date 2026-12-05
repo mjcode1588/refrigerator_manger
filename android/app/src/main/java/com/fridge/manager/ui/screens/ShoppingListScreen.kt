@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -72,6 +74,11 @@ import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import androidx.compose.material.icons.outlined.Kitchen
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import com.fridge.manager.core.network.MoveShoppingItemEntryDto
+import com.fridge.manager.domain.model.StorageLocationNode
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.round
 
@@ -81,12 +88,15 @@ fun ShoppingListScreen(
     householdName: String,
     items: List<ShoppingItem>,
     categories: List<HouseholdCategory>,
+    flatLocations: List<StorageLocationNode> = emptyList(),
+    isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
     onTogglePurchased: (ShoppingItem) -> Unit,
     onCreateItem: (name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
     onUpdateItem: (itemId: Long, name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
     onDeleteItem: (Long) -> Unit,
     onClearPurchased: () -> Unit,
+    onMoveToInventory: (List<MoveShoppingItemEntryDto>) -> Unit = {},
 ) {
     val unpurchasedItems = remember(items) { items.filter { !it.isPurchased } }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
@@ -98,6 +108,7 @@ fun ShoppingListScreen(
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<ShoppingItem?>(null) }
     var confirmClearPurchased by remember { mutableStateOf(false) }
+    var showMoveToInventorySheet by remember { mutableStateOf(false) }
     var pendingDeleteItem by remember { mutableStateOf<ShoppingItem?>(null) }
 
     fun submitQuickAdd() {
@@ -108,13 +119,18 @@ fun ShoppingListScreen(
         }
     }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
         modifier = Modifier
             .fillMaxSize()
             .background(FreshKitchenColors.CanvasBackground),
-        contentPadding = PaddingValues(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         // 1. Minimal Header (Title + Count + Actions)
         item {
             Row(
@@ -320,12 +336,39 @@ fun ShoppingListScreen(
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "구매 완료 ${purchasedItems.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreshKitchenColors.TextMuted,
-                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "구매 완료 ${purchasedItems.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                        if (flatLocations.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showMoveToInventorySheet = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Kitchen,
+                                    contentDescription = null,
+                                    tint = FreshKitchenColors.PrimaryTealDeep,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "냉장고에 넣기",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = FreshKitchenColors.PrimaryTealDeep,
+                                )
+                            }
+                        }
+                    }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = FreshKitchenShapes.Card,
@@ -356,6 +399,19 @@ fun ShoppingListScreen(
                 }
             }
         }
+    }
+    }
+
+    if (showMoveToInventorySheet && purchasedItems.isNotEmpty() && flatLocations.isNotEmpty()) {
+        MovePurchasedToInventoryBottomSheet(
+            purchasedItems = purchasedItems,
+            flatLocations = flatLocations,
+            onDismiss = { showMoveToInventorySheet = false },
+            onConfirm = { entries ->
+                showMoveToInventorySheet = false
+                onMoveToInventory(entries)
+            },
+        )
     }
 
     if (showEditorSheet) {
@@ -725,6 +781,134 @@ private fun ShoppingItemEditorBottomSheet(
             ) {
                 Text(
                     text = if (initialItem == null) "리스트에 추가" else "수정 저장",
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MovePurchasedToInventoryBottomSheet(
+    purchasedItems: List<ShoppingItem>,
+    flatLocations: List<StorageLocationNode>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<MoveShoppingItemEntryDto>) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedLocationId by remember(flatLocations) {
+        mutableStateOf(flatLocations.first().id)
+    }
+    var expiryOffsetDays by remember { mutableStateOf<Int?>(7) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = FreshKitchenColors.SurfaceWhite,
+        shape = FreshKitchenShapes.Sheet,
+        dragHandle = { FreshSheetDragHandle() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "구매 완료 품목 냉장고 입고",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+                Text(
+                    text = "${purchasedItems.size}개 품목을 냉장고에 한 번에 등록하고 장보기 리스트에서 정리합니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextMuted,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "입고할 보관 장소",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FreshKitchenColors.TextMuted,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(flatLocations, key = { it.id }) { loc ->
+                        FilterChip(
+                            selected = selectedLocationId == loc.id,
+                            onClick = { selectedLocationId = loc.id },
+                            label = { Text(loc.name) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = FreshKitchenColors.TextPrimary,
+                                selectedLabelColor = Color.White,
+                                containerColor = FreshKitchenColors.SurfaceMuted,
+                                labelColor = FreshKitchenColors.TextSecondary,
+                            ),
+                            border = null,
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "기본 유통기한",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FreshKitchenColors.TextMuted,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val presets = listOf(
+                        null to "기한 없음",
+                        3 to "+3일",
+                        7 to "+7일",
+                        14 to "+14일",
+                        30 to "+30일",
+                    )
+                    items(presets, key = { it.second }) { (days, label) ->
+                        FilterChip(
+                            selected = expiryOffsetDays == days,
+                            onClick = { expiryOffsetDays = days },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = FreshKitchenColors.TextPrimary,
+                                selectedLabelColor = Color.White,
+                                containerColor = FreshKitchenColors.SurfaceMuted,
+                                labelColor = FreshKitchenColors.TextSecondary,
+                            ),
+                            border = null,
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val expiryIso = expiryOffsetDays?.let { LocalDate.now().plusDays(it.toLong()).toString() }
+                    val entries = purchasedItems.map { item ->
+                        MoveShoppingItemEntryDto(
+                            shoppingItemId = item.id,
+                            locationId = selectedLocationId,
+                            expiryDate = expiryIso,
+                            expiryType = if (expiryIso != null) "USE_BY" else "NONE",
+                        )
+                    }
+                    onConfirm(entries)
+                },
+                shape = FreshKitchenShapes.Control,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+            ) {
+                Text(
+                    text = "${purchasedItems.size}개 냉장고에 입고하기",
                     fontWeight = FontWeight.Bold,
                 )
             }

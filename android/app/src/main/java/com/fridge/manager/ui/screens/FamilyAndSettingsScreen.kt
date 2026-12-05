@@ -71,6 +71,7 @@ import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
+import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.components.CategoryManagementBottomSheet
 import com.fridge.manager.ui.components.DiagnosticLogBottomSheet
@@ -87,6 +88,7 @@ fun FamilyAndSettingsScreen(
     householdName: String,
     householdRole: String? = null,
     memberCount: Int? = null,
+    monthlyStats: MonthlyItemStats? = null,
     regionName: String?,
     preferredMarts: String?,
     inviteCode: String?,
@@ -262,6 +264,95 @@ fun FamilyAndSettingsScreen(
                         contentDescription = "프로필 및 냉장고 이름 수정",
                         tint = FreshKitchenColors.NeutralTrack,
                     )
+                }
+            }
+        }
+
+        // 2.5 Monthly Consumption Insight Card (Phase 16)
+        monthlyStats?.let { stats ->
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = FreshKitchenShapes.Card,
+                    color = FreshKitchenColors.SurfaceWhite,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${stats.month} 소비 리포트",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = FreshKitchenColors.TextPrimary,
+                            )
+                            Surface(
+                                shape = FreshKitchenShapes.Pill,
+                                color = if (stats.consumptionRatePercent != null && stats.consumptionRatePercent >= 80) {
+                                    FreshKitchenColors.SafeBg
+                                } else {
+                                    FreshKitchenColors.PrimarySoft
+                                },
+                            ) {
+                                Text(
+                                    text = stats.consumptionRatePercent?.let { "소비율 ${it}%" } ?: "집계 전",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (stats.consumptionRatePercent != null && stats.consumptionRatePercent >= 80) {
+                                        FreshKitchenColors.SafeText
+                                    } else {
+                                        FreshKitchenColors.PrimaryTealDeep
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "소비 완료",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FreshKitchenColors.TextMuted,
+                                )
+                                Text(
+                                    text = "${stats.consumedCount}건",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = FreshKitchenColors.TextPrimary,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "폐기",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FreshKitchenColors.TextMuted,
+                                )
+                                Text(
+                                    text = "${stats.discardedCount}건",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (stats.discardedCount > 0) {
+                                        FreshKitchenColors.ExpiredText
+                                    } else {
+                                        FreshKitchenColors.TextPrimary
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

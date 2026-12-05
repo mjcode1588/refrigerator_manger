@@ -14,6 +14,7 @@ import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
 import com.fridge.manager.core.network.MenuRecommendationRequestDto
 import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
+import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
@@ -28,6 +29,7 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
+import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -95,23 +97,36 @@ class MainViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val categories: StateFlow<List<HouseholdCategory>> = currentHouseholdId
+        .filterNotNull()
+        .flatMapLatest { repository.observeCategories(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val shoppingItems: StateFlow<List<ShoppingItem>> = currentHouseholdId
+        .filterNotNull()
+        .flatMapLatest { repository.observeShoppingItems(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private val _households = MutableStateFlow<List<HouseholdInfo>>(emptyList())
     val households: StateFlow<List<HouseholdInfo>> = _households.asStateFlow()
 
     private val _memberCount = MutableStateFlow<Int?>(null)
     val memberCount: StateFlow<Int?> = _memberCount.asStateFlow()
 
+    private val _monthlyStats = MutableStateFlow<MonthlyItemStats?>(null)
+    val monthlyStats: StateFlow<MonthlyItemStats?> = _monthlyStats.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _readdPromptItem = MutableStateFlow<FoodItem?>(null)
+    val readdPromptItem: StateFlow<FoodItem?> = _readdPromptItem.asStateFlow()
+
     private var refreshJob: Job? = null
     private var menuPollingJob: Job? = null
 
-    private val _categories = MutableStateFlow<List<HouseholdCategory>>(emptyList())
-    val categories: StateFlow<List<HouseholdCategory>> = _categories.asStateFlow()
-
     private val _activities = MutableStateFlow<List<ActivityLogItem>>(emptyList())
     val activities: StateFlow<List<ActivityLogItem>> = _activities.asStateFlow()
-
-    private val _shoppingItems = MutableStateFlow<List<ShoppingItem>>(emptyList())
-    val shoppingItems: StateFlow<List<ShoppingItem>> = _shoppingItems.asStateFlow()
 
     private val _menuRecommendations = MutableStateFlow<List<MenuRecommendation>>(emptyList())
     val menuRecommendations: StateFlow<List<MenuRecommendation>> = _menuRecommendations.asStateFlow()
@@ -176,6 +191,10 @@ class MainViewModel @Inject constructor(
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    fun clearReaddPrompt() {
+        _readdPromptItem.value = null
     }
 
     fun login(username: String, password: String) = launchAuthFlow {
@@ -268,31 +287,37 @@ class MainViewModel @Inject constructor(
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-            ensureNotificationScheduleSynced()
-            runCatching {
-                val fullHouseholds = runCatching { repository.getFullHouseholds() }.getOrNull()
-                if (!fullHouseholds.isNullOrEmpty()) {
-                    _households.value = fullHouseholds
-                } else if (_households.value.isEmpty()) {
-                    _households.value = repository.fetchAndSelectHousehold()
-                }
-                repository.syncLocations(hhId)
-                repository.syncItems(hhId)
-                _memberCount.value = runCatching {
-                    repository.getMembersCount(hhId)
-                }.getOrDefault(_memberCount.value)
-                _categories.value = runCatching {
-                    repository.getCategories(hhId)
-                }.getOrDefault(_categories.value)
-                _activities.value = repository.getActivities(hhId)
-                _shoppingItems.value = repository.getShoppingItems(hhId)
-                _menuRecommendations.value = runCatching {
-                    repository.getMenuRecommendations(hhId)
-                }.getOrDefault(_menuRecommendations.value)
-                _aiMenuStatus.value = runCatching {
-                    repository.getAiMenuStatus(hhId)
-                }.getOrDefault(_aiMenuStatus.value)
-            }.onFailure { _message.value = "동기화 실패 (오프라인 캐시 표시 중)" }
+            _isRefreshing.value = true
+            try {
+                ensureNotificationScheduleSynced()
+                runCatching {
+                    val fullHouseholds = runCatching { repository.getFullHouseholds() }.getOrNull()
+                    if (!fullHouseholds.isNullOrEmpty()) {
+                        _households.value = fullHouseholds
+                    } else if (_households.value.isEmpty()) {
+                        _households.value = repository.fetchAndSelectHousehold()
+                    }
+                    repository.syncLocations(hhId)
+                    repository.syncItems(hhId)
+                    _memberCount.value = runCatching {
+                        repository.getMembersCount(hhId)
+                    }.getOrDefault(_memberCount.value)
+                    runCatching { repository.getCategories(hhId) }
+                    _activities.value = repository.getActivities(hhId)
+                    repository.getShoppingItems(hhId)
+                    _monthlyStats.value = runCatching {
+                        repository.getMonthlyItemStats(hhId)
+                    }.getOrDefault(_monthlyStats.value)
+                    _menuRecommendations.value = runCatching {
+                        repository.getMenuRecommendations(hhId)
+                    }.getOrDefault(_menuRecommendations.value)
+                    _aiMenuStatus.value = runCatching {
+                        repository.getAiMenuStatus(hhId)
+                    }.getOrDefault(_aiMenuStatus.value)
+                }.onFailure { _message.value = "동기화 실패 (오프라인 캐시 표시 중)" }
+            } finally {
+                _isRefreshing.value = false
+            }
         }
     }
 
@@ -304,9 +329,9 @@ class MainViewModel @Inject constructor(
         _menuGenerationStage.value = null
         _inviteCode.value = null
         _memberCount.value = null
-        _categories.value = emptyList()
+        _monthlyStats.value = null
+        _readdPromptItem.value = null
         _activities.value = emptyList()
-        _shoppingItems.value = emptyList()
         _menuRecommendations.value = emptyList()
         _aiMenuStatus.value = null
         _lastMenuError.value = null
@@ -342,7 +367,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
             repository.createCategory(hhId, name = name, icon = icon, colorHex = colorHex)
-            _categories.value = repository.getCategories(hhId)
+            repository.getCategories(hhId)
             _activities.value = repository.getActivities(hhId)
             _message.value = "카테고리를 추가했습니다."
         }.onFailure { _message.value = readableError(it, "카테고리 추가에 실패했습니다.") }
@@ -365,7 +390,7 @@ class MainViewModel @Inject constructor(
                 colorHex = colorHex,
                 sortOrder = sortOrder,
             )
-            _categories.value = repository.getCategories(hhId)
+            repository.getCategories(hhId)
             _activities.value = repository.getActivities(hhId)
             _message.value = "카테고리를 수정했습니다."
         }.onFailure { _message.value = readableError(it, "카테고리 수정에 실패했습니다.") }
@@ -378,7 +403,7 @@ class MainViewModel @Inject constructor(
         runCatching {
             repository.updateCategory(hhId, first.id, sortOrder = secondOrder)
             repository.updateCategory(hhId, second.id, sortOrder = firstOrder)
-            _categories.value = repository.getCategories(hhId)
+            repository.getCategories(hhId)
         }.onFailure { _message.value = readableError(it, "카테고리 순서 변경에 실패했습니다.") }
     }
 
@@ -386,8 +411,8 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
             repository.deleteCategory(hhId, categoryId, moveToCode)
-            _categories.value = repository.getCategories(hhId)
-            _shoppingItems.value = repository.getShoppingItems(hhId)
+            repository.getCategories(hhId)
+            repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
             _message.value = "카테고리를 삭제했습니다."
         }.onFailure { _message.value = readableError(it, "카테고리 삭제에 실패했습니다.") }
@@ -494,6 +519,8 @@ class MainViewModel @Inject constructor(
             val next = item.quantity + delta
             if (next <= 0.0) {
                 repository.consumeItem(hhId, item.id)
+                _readdPromptItem.value = item
+                runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
             } else {
                 repository.updateQuantity(hhId, item.id, next)
             }
@@ -508,6 +535,7 @@ class MainViewModel @Inject constructor(
         note: String? = null,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val targetItem = activeItems.value.find { it.id == itemId }
         runCatching {
             repository.consumeItem(
                 householdId = hhId,
@@ -518,21 +546,58 @@ class MainViewModel @Inject constructor(
             )
             _activities.value = repository.getActivities(hhId)
             val isPartial = (remainingQuantity != null && remainingQuantity > 0.0) || amount != null
-            _message.value = if (isPartial) {
-                "먹고 남은 양을 기록했습니다."
+            if (isPartial) {
+                _message.value = "먹고 남은 양을 기록했습니다."
             } else {
-                "소비 완료 처리했습니다."
+                runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+                if (targetItem != null) {
+                    _readdPromptItem.value = targetItem
+                } else {
+                    _message.value = "소비 완료 처리했습니다."
+                }
             }
         }.onFailure { _message.value = it.message }
     }
 
     fun discardItem(itemId: Long) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val targetItem = activeItems.value.find { it.id == itemId }
         runCatching {
             repository.discardItem(hhId, itemId)
             _activities.value = repository.getActivities(hhId)
-            _message.value = "폐기 처리했습니다."
+            runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+            if (targetItem != null) {
+                _readdPromptItem.value = targetItem
+            } else {
+                _message.value = "폐기 처리했습니다."
+            }
         }.onFailure { _message.value = it.message }
+    }
+
+    fun addFoodItemToShopping(item: FoodItem) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val normalizedName = item.name.trim()
+        val alreadyExists = shoppingItems.value.any {
+            !it.isPurchased && it.name.trim().equals(normalizedName, ignoreCase = true)
+        }
+        if (alreadyExists) {
+            _message.value = "'$normalizedName'은(는) 이미 장보기 리스트에 있어요."
+            return@launch
+        }
+        runCatching {
+            repository.createShoppingItem(
+                hhId,
+                CreateShoppingItemRequest(
+                    name = normalizedName,
+                    category = item.category,
+                    quantity = 1.0,
+                    unit = item.unit.ifBlank { "개" },
+                ),
+            )
+            repository.getShoppingItems(hhId)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "'$normalizedName'을(를) 장보기 리스트에 추가했습니다."
+        }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
 
     fun moveItem(itemId: Long, newLocationId: Long) = viewModelScope.launch {
@@ -563,9 +628,14 @@ class MainViewModel @Inject constructor(
 
     fun refreshShoppingItems() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
-            _shoppingItems.value = repository.getShoppingItems(hhId)
-        }.onFailure { _message.value = it.message ?: "장보기 목록을 불러오지 못했습니다." }
+        _isRefreshing.value = true
+        try {
+            runCatching {
+                repository.getShoppingItems(hhId)
+            }.onFailure { _message.value = it.message ?: "장보기 목록을 불러오지 못했습니다." }
+        } finally {
+            _isRefreshing.value = false
+        }
     }
 
     fun createShoppingItem(
@@ -587,7 +657,7 @@ class MainViewModel @Inject constructor(
                     memo = memo?.trim()?.takeIf { it.isNotEmpty() },
                 ),
             )
-            _shoppingItems.value = repository.getShoppingItems(hhId)
+            repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
         }.onFailure { _message.value = it.message ?: "장보기 품목 추가 실패" }
     }
@@ -601,7 +671,7 @@ class MainViewModel @Inject constructor(
                 item.id,
                 UpdateShoppingItemRequest(isPurchased = nextPurchased),
             )
-            _shoppingItems.value = repository.getShoppingItems(hhId)
+            repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
         }.onFailure { _message.value = it.message ?: "구매 상태 변경 실패" }
     }
@@ -629,7 +699,7 @@ class MainViewModel @Inject constructor(
                     clearMemo = normalizedMemo == null,
                 ),
             )
-            _shoppingItems.value = repository.getShoppingItems(hhId)
+            repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
         }.onFailure { _message.value = it.message ?: "장보기 품목 수정 실패" }
     }
@@ -638,7 +708,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
             repository.deleteShoppingItem(hhId, itemId)
-            _shoppingItems.value = repository.getShoppingItems(hhId)
+            repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
         }.onFailure { _message.value = it.message ?: "장보기 품목 삭제 실패" }
     }
@@ -647,12 +717,22 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
             val count = repository.clearPurchasedShoppingItems(hhId)
-            _shoppingItems.value = repository.getShoppingItems(hhId)
+            repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
             if (count > 0) {
                 _message.value = "구매 완료 항목 ${count}개를 정리했습니다."
             }
         }.onFailure { _message.value = it.message ?: "구매 완료 정리 실패" }
+    }
+
+    fun moveShoppingItemsToInventory(entries: List<MoveShoppingItemEntryDto>) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        if (entries.isEmpty()) return@launch
+        runCatching {
+            val movedCount = repository.moveShoppingItemsToInventory(hhId, entries)
+            _activities.value = repository.getActivities(hhId)
+            _message.value = "구매 완료 ${movedCount}개 품목을 냉장고에 입고했습니다."
+        }.onFailure { _message.value = readableError(it, "냉장고 입고에 실패했습니다.") }
     }
 
     fun updateHouseholdLocationSettings(
@@ -852,7 +932,7 @@ class MainViewModel @Inject constructor(
                 recommendationId = recommendationId,
                 items = entries,
             )
-            _shoppingItems.value = repository.getShoppingItems(hhId)
+            repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
             _message.value = "부족한 재료 ${addedCount}개를 장보기 리스트에 추가했습니다."
         }.onFailure { _message.value = it.message ?: "장보기 리스트 추가 실패" }
@@ -867,9 +947,9 @@ class MainViewModel @Inject constructor(
         ExpiryCheckWorker.cancel(appContext)
         _households.value = emptyList()
         _memberCount.value = null
-        _categories.value = emptyList()
+        _monthlyStats.value = null
+        _readdPromptItem.value = null
         _activities.value = emptyList()
-        _shoppingItems.value = emptyList()
         _menuRecommendations.value = emptyList()
         _aiMenuStatus.value = null
         _lastMenuError.value = null

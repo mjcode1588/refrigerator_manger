@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -16,6 +17,7 @@ from app.schemas.item import (
     CreateItemRequest,
     ItemResponse,
     ItemStatus,
+    MonthlyItemStatsResponse,
     PhotoUploadUrlRequest,
     PhotoUploadUrlResponse,
     UpdateItemRequest,
@@ -166,6 +168,58 @@ def list_expiring_items(
     )
     items = list(db.execute(stmt).scalars().all())
     return [_to_item_response(it, paths, alert_days=within_days) for it in items]
+
+
+@router.get("/stats", response_model=MonthlyItemStatsResponse)
+def get_monthly_item_stats(
+    household_id: int,
+    month: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    _member: HouseholdMember = Depends(get_household_membership),
+    db: Session = Depends(get_db),
+) -> MonthlyItemStatsResponse:
+    now_kst = datetime.now(KST)
+    if month is not None:
+        year_str, month_str = month.split("-")
+        year, mon = int(year_str), int(month_str)
+        if not (1 <= mon <= 12):
+            raise AppError("INVALID_MONTH", "올바른 월(YYYY-MM) 형식이 아닙니다.", 400)
+        target_month = month
+    else:
+        year, mon = now_kst.year, now_kst.month
+        target_month = f"{year:04d}-{mon:02d}"
+
+    start_kst = datetime(year, mon, 1, 0, 0, 0, tzinfo=KST)
+    if mon == 12:
+        end_kst = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=KST)
+    else:
+        end_kst = datetime(year, mon + 1, 1, 0, 0, 0, tzinfo=KST)
+
+    start_utc = start_kst.astimezone(UTC)
+    end_utc = end_kst.astimezone(UTC)
+
+    rows = db.execute(
+        select(Item.status, Item.category).where(
+            Item.household_id == household_id,
+            Item.status.in_([ItemStatus.CONSUMED.value, ItemStatus.DISCARDED.value]),
+            Item.updated_at >= start_utc,
+            Item.updated_at < end_utc,
+        )
+    ).all()
+
+    consumed = sum(1 for st, _ in rows if st == ItemStatus.CONSUMED.value)
+    discarded_cats = [cat for st, cat in rows if st == ItemStatus.DISCARDED.value]
+    discarded = len(discarded_cats)
+    total = consumed + discarded
+    rate = round((consumed / total) * 100) if total > 0 else None
+    top_discarded = Counter(discarded_cats).most_common(1)[0][0] if discarded_cats else None
+
+    return MonthlyItemStatsResponse(
+        month=target_month,
+        consumed_count=consumed,
+        discarded_count=discarded,
+        consumption_rate_percent=rate,
+        top_discarded_category=top_discarded,
+    )
 
 
 @router.post("/photo-upload-url", response_model=PhotoUploadUrlResponse)

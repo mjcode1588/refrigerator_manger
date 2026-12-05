@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.item import ItemCategory, _blank_to_none
+from app.schemas.item import ExpiryType, ItemCategory, _blank_to_none
 
 
 class CreateShoppingItemRequest(BaseModel):
@@ -73,3 +73,19 @@ class ShoppingItemResponse(BaseModel):
 
 class ClearPurchasedResponse(BaseModel):
     deleted_count: int
+
+
+class MoveShoppingItemEntry(BaseModel):
+    shopping_item_id: int
+    location_id: int
+    expiry_date: date | None = None
+    expiry_type: ExpiryType = ExpiryType.USE_BY
+
+
+class MoveToInventoryRequest(BaseModel):
+    items: list[MoveShoppingItemEntry] = Field(min_length=1, max_length=50)
+
+
+class MoveToInventoryResponse(BaseModel):
+    moved_count: int
+    created_item_ids: list[int]

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     max_registered_users: int = 2
     auth_max_failed_attempts: int = 5
     auth_lockout_minutes: int = 15
+    auth_refresh_reuse_grace_seconds: int = 0
 
     # 점검 모드 및 최소/최신 앱 버전
     maintenance_mode: bool = False
