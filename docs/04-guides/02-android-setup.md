@@ -156,6 +156,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-06 | CI `ubuntu-latest` 에뮬레이터 KVM 권한 활성화(`/dev/kvm`), API 33 + RAM 2048MB 안정화 및 `.gitattributes` LF 고정 반영 | `.github/workflows/deploy-android-apk.yml`, `.gitattributes` |
 | 2026-12-06 | Phase 17 — CI Release APK 에뮬레이터 스모크 게이트 추가, `latest.apk` 태그/수동 승격 분리, 인앱 원클릭 APK 다운로드·설치(`InAppApkUpdater`) 가이드 반영 | `docs/04-guides/02-android-setup.md` |
 | 2026-11-21 | APK 보안 하드닝 지침 추가 — `network_security_config.xml` 기반 Release HTTPS 강제, 백업(`allowBackup`/`data_extraction_rules`) 토큰·DB 제외, 로그아웃 시 서버 토큰 폐기 및 Room·WorkManager 초기화, `Authorization` 로그 마스킹, `proguard-rules.pro` 및 `.gitignore` 규칙 명시 | `docs/04-guides/02-android-setup.md` |
 | 2026-11-22 | Android APK 보안 하드닝 구현 — `network_security_config`(평문 HTTP 차단), `allowBackup=false`, 로그아웃 시 서버 호출·토큰·Room·WorkManager 일괄 정리, `Authorization` 로그 마스킹, ProGuard 규칙 | `AndroidManifest.xml`, `res/xml/network_security_config.xml`, `proguard-rules.pro`, `AppModule.kt`, `ApiService.kt`, `FridgeRepository.kt`, `MainViewModel.kt` |

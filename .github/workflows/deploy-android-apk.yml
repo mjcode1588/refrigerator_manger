@@ -147,16 +147,30 @@ jobs:
         if: always()
         run: rm -f "${RUNNER_TEMP}/release-keystore.jks"
 
+      - name: Enable KVM for Android Emulator
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -l /dev/kvm
+          else
+            echo "::warning::/dev/kvm is not available on this runner"
+          fi
+
       - name: Release APK Emulator Smoke Gate (block deploy on crash/ANR)
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 33
           target: default
           arch: x86_64
           profile: pixel_6
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash scripts/smoke_test_release_apk.sh "${APK_PATH}"
+          emulator-boot-timeout: 300
+          script: sed -i 's/\r$//' scripts/smoke_test_release_apk.sh && bash scripts/smoke_test_release_apk.sh "${APK_PATH}"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
