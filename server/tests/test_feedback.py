@@ -57,3 +57,33 @@ def test_feedback_crud_masking_and_status_filter(client: TestClient) -> None:
     del_res = client.delete(f"/api/v1/feedback/{fid}", headers=headers)
     assert del_res.status_code == 204
     assert client.get("/api/v1/feedback", headers=headers).json() == []
+
+
+def test_feedback_inbox_key_can_read_and_mark_done_but_cannot_delete(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    from app.core.config import settings
+
+    headers = _login_headers(client)
+    created = client.post(
+        "/api/v1/feedback",
+        headers=headers,
+        json={"category": "UI", "title": "다크모드", "content": "밤에 눈부셔요"},
+    ).json()
+    fid = created["id"]
+
+    valid_key = "inbox_key_1234567890abcdef1234567890"
+    monkeypatch.setattr(settings, "inbox_read_key", valid_key)
+    key_headers = {"X-Inbox-Key": valid_key}
+
+    # X-Inbox-Key로 조회 및 DONE 처리 가능
+    assert len(client.get("/api/v1/feedback?status=OPEN", headers=key_headers).json()) == 1
+    patch_res = client.patch(
+        f"/api/v1/feedback/{fid}", headers=key_headers, json={"status": "DONE"}
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["status"] == "DONE"
+
+    # X-Inbox-Key로 삭제는 불가 (JWT 필수 -> 401)
+    assert client.delete(f"/api/v1/feedback/{fid}", headers=key_headers).status_code == 401

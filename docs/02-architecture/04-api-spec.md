@@ -186,13 +186,14 @@
   - Response: `{ "id": 12, "created_at": "...", "expires_at": "..." }`
 - **`GET /api/v1/diagnostics/reports?limit=20`** (`200 OK`):
   - 최근 저장된(만료되지 않은) 진단 리포트 목록을 최신순으로 반환합니다.
+  - 앱 JWT 인증 외에, 로컬 훅/CLI 전용 `X-Inbox-Key: <INBOX_READ_KEY>` 헤더(서버 `INBOX_READ_KEY` 24자 이상 설정 시)로도 비밀번호 없이 안전하게 조회할 수 있습니다(일반 가구/재고 API 접근 불가).
 
 ### 인앱 기능 제안 · 개발 메모 (`POST/GET/PATCH/DELETE /feedback`, Phase 19)
 - **목적**: 앱 사용 중 필요한 기능이나 개선 사항을 바로 메모해 서버 DB에 저장하고, 개발 PC에서 CLI(`scripts/fetch_feedback.py`)로 조회해 개발에 반영합니다.
 - **보안 규격**: 인증된 가족 계정(`Authorization: Bearer <access_token>`) 전용, 등록 시 민감정보 마스킹 및 Rate Limit(분당 5회) 적용.
 - **`POST /api/v1/feedback`** (`201 Created`): `{ "category": "FEATURE|BUG|UI", "title": "...", "content": "...", "app_version": "..." }`
-- **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체)
-- **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신
+- **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체, JWT 또는 `X-Inbox-Key` 지원)
+- **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신 (JWT 또는 `X-Inbox-Key` 지원)
 - **`DELETE /api/v1/feedback/{id}`** (`204 No Content`): 작성자 본인 항목 삭제 (타인 요청 시 `403 FORBIDDEN`)
 
 ---

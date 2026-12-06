@@ -96,3 +96,34 @@ def test_expired_diagnostic_reports_auto_cleaned_on_list(
     list_res = client.get("/api/v1/diagnostics/reports", headers=headers)
     assert list_res.status_code == 200
     assert list_res.json() == []
+
+
+def test_inbox_read_key_grants_scoped_read_only_access(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    from app.core.config import settings
+
+    headers = _login_headers(client)
+    res = client.post(
+        "/api/v1/diagnostics/reports",
+        headers=headers,
+        json={"app_version": "0.1.51 (51)", "payload_text": "scoped key test"},
+    )
+    assert res.status_code == 201
+
+    valid_key = "inbox_key_1234567890abcdef1234567890"
+    monkeypatch.setattr(settings, "inbox_read_key", valid_key)
+
+    # 올바른 X-Inbox-Key로 조회 성공
+    ok_res = client.get("/api/v1/diagnostics/reports", headers={"X-Inbox-Key": valid_key})
+    assert ok_res.status_code == 200
+    assert len(ok_res.json()) == 1
+
+    # 잘못된 키는 401 차단
+    bad_res = client.get("/api/v1/diagnostics/reports", headers={"X-Inbox-Key": "wrong-key"})
+    assert bad_res.status_code == 401
+
+    # X-Inbox-Key로는 일반 가구/재고 API 접근 불가 (401)
+    hh_res = client.get("/api/v1/households", headers={"X-Inbox-Key": valid_key})
+    assert hh_res.status_code == 401

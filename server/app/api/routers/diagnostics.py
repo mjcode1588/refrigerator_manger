@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_inbox_access
 from app.core.config import settings
 from app.core.errors import AppError
 from app.core.rate_limit import limit_diagnostic_report
@@ -71,10 +71,13 @@ def create_diagnostic_report(
     )
 
 
-@router.get("/reports", response_model=list[DiagnosticReportItem])
+@router.get(
+    "/reports",
+    response_model=list[DiagnosticReportItem],
+    dependencies=[Depends(require_inbox_access)],
+)
 def list_diagnostic_reports(
     limit: int = Query(default=20, ge=1, le=50),
-    _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[DiagnosticReportItem]:
     # 조회 시 만료된 리포트가 있으면 함께 정리

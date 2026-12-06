@@ -48,10 +48,30 @@ def _http_json(
         raise RuntimeError(f"네트워크 연결 실패 ({url}): {err.reason}") from err
 
 
-def _obtain_access_token(base_url: str, username: str | None) -> str:
-    env_token = os.getenv("FRIDGE_ACCESS_TOKEN", "").strip()
+def _load_local_env(env_path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not env_path.is_file():
+        return values
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip(), v.strip().strip('"').strip("'")
+        if k:
+            values[k] = v
+    return values
+
+
+def _build_auth_headers(base_url: str, username: str | None) -> dict[str, str]:
+    local_env = _load_local_env(Path("diagnostics_local/.env.local"))
+    inbox_key = (os.getenv("FRIDGE_INBOX_KEY") or local_env.get("FRIDGE_INBOX_KEY") or "").strip()
+    if inbox_key:
+        return {"X-Inbox-Key": inbox_key}
+
+    env_token = (os.getenv("FRIDGE_ACCESS_TOKEN") or local_env.get("FRIDGE_ACCESS_TOKEN") or "").strip()
     if env_token:
-        return env_token
+        return {"Authorization": f"Bearer {env_token}"}
 
     resolved_user = (username or os.getenv("FRIDGE_USERNAME") or "").strip()
     if not resolved_user:
@@ -61,7 +81,7 @@ def _obtain_access_token(base_url: str, username: str | None) -> str:
         resolved_pass = getpass.getpass("비밀번호: ")
 
     if not resolved_user or not resolved_pass:
-        raise RuntimeError("아이디와 비밀번호가 필요합니다.")
+        raise RuntimeError("FRIDGE_INBOX_KEY 또는 로그인 아이디·비밀번호가 필요합니다.")
 
     resp = _http_json(
         f"{base_url.rstrip('/')}/auth/login",
@@ -70,7 +90,7 @@ def _obtain_access_token(base_url: str, username: str | None) -> str:
     )
     if not isinstance(resp, dict) or not resp.get("access_token"):
         raise RuntimeError("로그인 응답에서 access_token을 찾지 못했습니다.")
-    return str(resp["access_token"])
+    return {"Authorization": f"Bearer {resp['access_token']}"}
 
 
 def _render_markdown(items: list[dict]) -> str:
@@ -110,8 +130,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        token = _obtain_access_token(args.base_url, args.username)
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = _build_auth_headers(args.base_url, args.username)
         base = args.base_url.rstrip("/")
 
         if args.done is not None:

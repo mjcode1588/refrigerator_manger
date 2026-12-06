@@ -81,9 +81,10 @@ class Settings(BaseSettings):
     rate_limit_media_upload_per_minute: int = 30
     rate_limit_diagnostic_report_per_minute: int = 5
 
-    # 원격 진단 리포트 보관 및 용량 정책 (Phase 18)
+    # 원격 진단 리포트 보관 및 용량 정책 (Phase 18) + 인박스 전용 읽기 키 (Phase 19.2)
     diagnostic_report_retention_days: int = 14
     diagnostic_report_max_chars: int = 32_768
+    inbox_read_key: str = ""
 
     # AI 오늘의 메뉴 추천 (OpenAI + LangGraph + DeepAgents)
     openai_api_key: str = ""

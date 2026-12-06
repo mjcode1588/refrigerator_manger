@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_inbox_access
 from app.core.errors import AppError
 from app.core.rate_limit import limit_diagnostic_report
 from app.db.models import FeatureRequest, User
@@ -62,11 +62,14 @@ def create_feature_request(
     return _to_response(item, user.nickname)
 
 
-@router.get("", response_model=list[FeatureRequestResponse])
+@router.get(
+    "",
+    response_model=list[FeatureRequestResponse],
+    dependencies=[Depends(require_inbox_access)],
+)
 def list_feature_requests(
     status_filter: FeedbackStatus | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=100),
-    _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[FeatureRequestResponse]:
     stmt = (
@@ -82,11 +85,14 @@ def list_feature_requests(
     return [_to_response(row, nickname) for row, nickname in rows]
 
 
-@router.patch("/{feedback_id}", response_model=FeatureRequestResponse)
+@router.patch(
+    "/{feedback_id}",
+    response_model=FeatureRequestResponse,
+    dependencies=[Depends(require_inbox_access)],
+)
 def update_feature_request_status(
     feedback_id: int,
     payload: FeatureRequestUpdate,
-    _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> FeatureRequestResponse:
     row_tuple = db.execute(

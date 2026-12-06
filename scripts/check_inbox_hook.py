@@ -112,28 +112,31 @@ def main() -> int:
         return (os.getenv(key) or local_env.get(key) or default).strip()
 
     base_url = get_cfg("FRIDGE_API_BASE_URL", "https://myfridges.duckdns.org/api/v1").rstrip("/")
+    inbox_key = get_cfg("FRIDGE_INBOX_KEY")
     token = get_cfg("FRIDGE_ACCESS_TOKEN")
     username = get_cfg("FRIDGE_USERNAME")
     password = get_cfg("FRIDGE_PASSWORD")
 
-    if not token and not (username and password):
+    if not inbox_key and not token and not (username and password):
         print("{}")
         return 0
 
     try:
-        if not token:
-            login_resp = _http_json(
-                f"{base_url}/auth/login",
-                method="POST",
-                body={"username": username, "password": password},
-                timeout=4,
-            )
-            if not isinstance(login_resp, dict) or not login_resp.get("access_token"):
-                print("{}")
-                return 0
-            token = str(login_resp["access_token"])
-
-        headers = {"Authorization": f"Bearer {token}"}
+        if inbox_key:
+            headers = {"X-Inbox-Key": inbox_key}
+        else:
+            if not token:
+                login_resp = _http_json(
+                    f"{base_url}/auth/login",
+                    method="POST",
+                    body={"username": username, "password": password},
+                    timeout=4,
+                )
+                if not isinstance(login_resp, dict) or not login_resp.get("access_token"):
+                    print("{}")
+                    return 0
+                token = str(login_resp["access_token"])
+            headers = {"Authorization": f"Bearer {token}"}
         feedback_items = _http_json(f"{base_url}/feedback?status=OPEN&limit=20", headers=headers, timeout=4)
         diag_reports = _http_json(f"{base_url}/diagnostics/reports?limit=10", headers=headers, timeout=4)
 
