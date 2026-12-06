@@ -105,3 +105,4 @@ android/local.properties
 *.keystore
 *.p12
 server/releases/
+diagnostics_local/

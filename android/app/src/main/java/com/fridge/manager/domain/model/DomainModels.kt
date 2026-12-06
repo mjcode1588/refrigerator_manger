@@ -173,3 +173,15 @@ data class MonthlyItemStats(
     val consumptionRatePercent: Int?,
     val topDiscardedCategory: String?,
 )
+
+data class FeatureRequestItem(
+    val id: Long,
+    val userId: Long,
+    val userNickname: String,
+    val category: String,
+    val title: String,
+    val content: String,
+    val status: String,
+    val appVersion: String?,
+    val createdAt: String,
+)

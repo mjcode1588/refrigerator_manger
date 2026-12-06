@@ -251,4 +251,24 @@ interface ApiService {
         @Path("recommendationId") recommendationId: Long,
         @Body body: AddMissingToShoppingRequestDto,
     ): AddMissingToShoppingResponseDto
+
+    @POST("diagnostics/reports")
+    suspend fun submitDiagnosticReport(
+        @Body body: CreateDiagnosticReportRequest,
+    ): CreateDiagnosticReportResponse
+
+    @POST("feedback")
+    suspend fun createFeatureRequest(
+        @Body body: CreateFeatureRequestDto,
+    ): FeatureRequestDto
+
+    @GET("feedback")
+    suspend fun getFeatureRequests(
+        @Query("limit") limit: Int = 50,
+    ): List<FeatureRequestDto>
+
+    @DELETE("feedback/{feedbackId}")
+    suspend fun deleteFeatureRequest(
+        @Path("feedbackId") feedbackId: Long,
+    ): Response<Unit>
 }

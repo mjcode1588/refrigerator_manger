@@ -1,8 +1,10 @@
 package com.fridge.manager.ui.main
 
 import android.content.Context
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.datastore.NotificationPreferences
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.datastore.TokenStorage
@@ -10,6 +12,7 @@ import com.fridge.manager.core.diagnostics.DiagnosticErrorKind
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.diagnostics.DiagnosticLogStore
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.network.CreateDiagnosticReportRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
 import com.fridge.manager.core.network.MenuRecommendationRequestDto
@@ -24,6 +27,7 @@ import com.fridge.manager.data.repository.FridgeRepository
 import com.fridge.manager.data.repository.ServerUnavailableException
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AiMenuStatus
+import com.fridge.manager.domain.model.FeatureRequestItem
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
@@ -165,6 +169,15 @@ class MainViewModel @Inject constructor(
     private val _isLoginLoading = MutableStateFlow(false)
     val isLoginLoading: StateFlow<Boolean> = _isLoginLoading.asStateFlow()
 
+    private val _isSendingDiagnosticReport = MutableStateFlow(false)
+    val isSendingDiagnosticReport: StateFlow<Boolean> = _isSendingDiagnosticReport.asStateFlow()
+
+    private val _featureRequests = MutableStateFlow<List<FeatureRequestItem>>(emptyList())
+    val featureRequests: StateFlow<List<FeatureRequestItem>> = _featureRequests.asStateFlow()
+
+    private val _isSubmittingFeatureRequest = MutableStateFlow(false)
+    val isSubmittingFeatureRequest: StateFlow<Boolean> = _isSubmittingFeatureRequest.asStateFlow()
+
     private val _appUpdateInfo = MutableStateFlow<com.fridge.manager.domain.model.AppUpdateInfo?>(null)
     val appUpdateInfo: StateFlow<com.fridge.manager.domain.model.AppUpdateInfo?> = _appUpdateInfo.asStateFlow()
 
@@ -196,6 +209,88 @@ class MainViewModel @Inject constructor(
     fun clearDiagnosticLogs() {
         diagnosticLogStore.clear()
         _lastMenuError.value = null
+    }
+
+    fun sendDiagnosticReport() = viewModelScope.launch {
+        if (_isSendingDiagnosticReport.value) return@launch
+        val events = diagnosticLogs.value
+        if (events.isEmpty()) {
+            _message.value = "전송할 진단 로그가 없습니다."
+            return@launch
+        }
+        _isSendingDiagnosticReport.value = true
+        try {
+            val rawPayload = events.joinToString("\n\n---\n\n") { it.formatReport() }
+            val redactedPayload = redactClientSecrets(rawPayload)
+            val summary = events.firstOrNull()?.let { "${it.badgeLabel()} · ${it.method} ${it.path}" }
+            val deviceModel = listOfNotNull(
+                Build.MANUFACTURER?.takeIf { it.isNotBlank() },
+                Build.MODEL?.takeIf { it.isNotBlank() },
+            ).joinToString(" ").ifBlank { "Android" }
+
+            runCatching {
+                repository.submitDiagnosticReport(
+                    CreateDiagnosticReportRequest(
+                        appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        deviceModel = deviceModel,
+                        androidVersion = Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString(),
+                        eventCount = events.size,
+                        summary = summary,
+                        payloadText = redactedPayload,
+                    ),
+                )
+            }.onSuccess { created ->
+                _message.value = "진단 리포트 #${created.id}을(를) 서버로 전송했습니다. (14일 후 자동 삭제)"
+            }.onFailure { err ->
+                _message.value = readableError(err, "진단 리포트 전송에 실패했습니다.")
+            }
+        } finally {
+            _isSendingDiagnosticReport.value = false
+        }
+    }
+
+    private fun redactClientSecrets(raw: String): String {
+        return raw
+            .replace(Regex("(?i)(Bearer\\s+)[A-Za-z0-9\\-._~+/]+=*"), "$1[REDACTED]")
+            .replace(Regex("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b"), "[REDACTED_JWT]")
+            .take(30_000)
+    }
+
+    fun refreshFeatureRequests() = viewModelScope.launch {
+        runCatching {
+            _featureRequests.value = repository.getFeatureRequests()
+        }
+    }
+
+    fun submitFeatureRequest(category: String, title: String, content: String) = viewModelScope.launch {
+        if (_isSubmittingFeatureRequest.value) return@launch
+        _isSubmittingFeatureRequest.value = true
+        try {
+            runCatching {
+                val created = repository.createFeatureRequest(
+                    category = category,
+                    title = redactClientSecrets(title).take(120),
+                    content = redactClientSecrets(content).take(4000),
+                    appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                )
+                _featureRequests.value = listOf(created) + _featureRequests.value.filterNot { it.id == created.id }
+                _message.value = "기능 제안 #${created.id}을(를) 서버에 올렸습니다."
+            }.onFailure { err ->
+                _message.value = readableError(err, "기능 제안 전송에 실패했습니다.")
+            }
+        } finally {
+            _isSubmittingFeatureRequest.value = false
+        }
+    }
+
+    fun deleteFeatureRequest(feedbackId: Long) = viewModelScope.launch {
+        runCatching {
+            repository.deleteFeatureRequest(feedbackId)
+            _featureRequests.value = _featureRequests.value.filterNot { it.id == feedbackId }
+            _message.value = "메모를 삭제했습니다."
+        }.onFailure { err ->
+            _message.value = readableError(err, "메모 삭제에 실패했습니다.")
+        }
     }
 
     fun clearLastMenuError() {

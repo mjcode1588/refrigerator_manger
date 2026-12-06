@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-05  
+> **최종 수정일**: 2026-12-06  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -175,12 +175,34 @@
 - `remaining_quantity > 0`인 경우 `status`는 `"ACTIVE"`로 유지되며 `quantity`가 `0.5`로 갱신되고 `initial_quantity`는 유지되어 잔여 비율(ProgressBar) 계산에 사용됩니다.
 - `activity_logs`에는 `consumed`, `remaining`, `unit`, `note`(선택)가 함께 기록됩니다.
 
+### 원격 진단 리포트 전송 및 조회 (`POST/GET /diagnostics/reports`, Phase 18)
+- **목적**: Git 저장소 쓰기 키 노출 없이 앱 내 진단·오류 로그를 서버 DB에 안전하게 보관(14일 TTL 자동 만료)하고, 개발 PC에서 CLI(`scripts/fetch_diagnostics.py`)로 조회합니다.
+- **보안 규격**:
+  - 인증된 가족 계정(`Authorization: Bearer <access_token>`)만 호출 가능
+  - IP 기준 Rate Limit(`rate_limit_diagnostic_report_per_minute`, 기본 분당 5회) 및 페이로드 최대 32KB 제한
+  - 앱 전송 전 + 서버 저장 전 이중 정규식 마스킹(`Bearer ...`, `token`, `password`, `Cookie`, `api_key`, 이메일 등 → `[REDACTED]`)
+- **`POST /api/v1/diagnostics/reports`** (`201 Created`):
+  - Request: `{ "app_version": "0.1.42 (42)", "device_model": "SM-S911N", "android_version": "15", "event_count": 3, "summary": "...", "payload_text": "..." }`
+  - Response: `{ "id": 12, "created_at": "...", "expires_at": "..." }`
+- **`GET /api/v1/diagnostics/reports?limit=20`** (`200 OK`):
+  - 최근 저장된(만료되지 않은) 진단 리포트 목록을 최신순으로 반환합니다.
+
+### 인앱 기능 제안 · 개발 메모 (`POST/GET/PATCH/DELETE /feedback`, Phase 19)
+- **목적**: 앱 사용 중 필요한 기능이나 개선 사항을 바로 메모해 서버 DB에 저장하고, 개발 PC에서 CLI(`scripts/fetch_feedback.py`)로 조회해 개발에 반영합니다.
+- **보안 규격**: 인증된 가족 계정(`Authorization: Bearer <access_token>`) 전용, 등록 시 민감정보 마스킹 및 Rate Limit(분당 5회) 적용.
+- **`POST /api/v1/feedback`** (`201 Created`): `{ "category": "FEATURE|BUG|UI", "title": "...", "content": "...", "app_version": "..." }`
+- **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체)
+- **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신
+- **`DELETE /api/v1/feedback/{id}`** (`204 No Content`): 작성자 본인 항목 삭제 (타인 요청 시 `403 FORBIDDEN`)
+
 ---
 
 ## 변경 이력
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-06 | 인앱 기능 제안·개발 메모 엔드포인트(`POST/GET/PATCH/DELETE /feedback`) 명세 추가 (Phase 19) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-06 | 원격 진단 리포트 수집·조회 엔드포인트(`POST/GET /api/v1/diagnostics/reports`) 및 이중 마스킹·Rate Limit·14일 TTL 명세 추가 (Phase 18) | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-21 | 품목 사진 2단계 WebP(`detail` + `thumb`) 업로드를 위한 `/items/photo-upload-url` 엔드포인트 및 품목 등록 요청/응답 이미지 필드(`detail_image_key`, `thumb_image_key`, `detail_image_url`, `thumb_image_url`) 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-21 | `/items/{item_id}/consume` 요청 스펙에 남은 양 직접 기록(`remaining_quantity`) 및 소비 메모(`note`) 필드 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-21 | 품목 응답(`ItemResponse`)에 기준 수량(`initial_quantity`) 필드 추가 (남은 양 ProgressBar 백엔드 동기화용) | `docs/02-architecture/04-api-spec.md`, `docs/02-architecture/03-database-erd.md` |

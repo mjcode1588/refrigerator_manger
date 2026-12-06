@@ -479,3 +479,41 @@ data class MonthlyItemStatsDto(
     @SerialName("consumption_rate_percent") val consumptionRatePercent: Int? = null,
     @SerialName("top_discarded_category") val topDiscardedCategory: String? = null,
 )
+
+@Serializable
+data class CreateDiagnosticReportRequest(
+    @SerialName("app_version") val appVersion: String,
+    @SerialName("device_model") val deviceModel: String? = null,
+    @SerialName("android_version") val androidVersion: String? = null,
+    @SerialName("event_count") val eventCount: Int = 0,
+    val summary: String? = null,
+    @SerialName("payload_text") val payloadText: String,
+)
+
+@Serializable
+data class CreateDiagnosticReportResponse(
+    val id: Long,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("expires_at") val expiresAt: String,
+)
+
+@Serializable
+data class CreateFeatureRequestDto(
+    val category: String = "FEATURE",
+    val title: String,
+    val content: String,
+    @SerialName("app_version") val appVersion: String? = null,
+)
+
+@Serializable
+data class FeatureRequestDto(
+    val id: Long,
+    @SerialName("user_id") val userId: Long,
+    @SerialName("user_nickname") val userNickname: String,
+    val category: String,
+    val title: String,
+    val content: String,
+    val status: String,
+    @SerialName("app_version") val appVersion: String? = null,
+    @SerialName("created_at") val createdAt: String,
+)

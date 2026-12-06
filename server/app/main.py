@@ -17,6 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routers.activities import router as activities_router
 from app.api.routers.auth import router as auth_router
 from app.api.routers.categories import router as categories_router
+from app.api.routers.diagnostics import router as diagnostics_router
+from app.api.routers.feedback import router as feedback_router
 from app.api.routers.households import router as households_router
 from app.api.routers.items import router as items_router
 from app.api.routers.locations import router as locations_router
@@ -29,6 +31,7 @@ from app.core.rate_limit import RateLimiter
 from app.db.engine import check_db_health
 from app.db.session import SessionLocal
 from app.db.session import engine as default_engine
+from app.services.diagnostics import cleanup_expired_diagnostic_reports
 from app.services.media import cleanup_expired_detail_images
 
 logger = logging.getLogger(__name__)
@@ -71,16 +74,20 @@ async def _periodic_media_cleanup_loop() -> None:
     await asyncio.sleep(60)
     while True:
         try:
-            def _run_cleanup() -> int:
+            def _run_cleanup() -> tuple[int, int]:
                 with SessionLocal() as db:
-                    return cleanup_expired_detail_images(
+                    cleaned_media = cleanup_expired_detail_images(
                         db,
                         retention_days=settings.media_cleanup_retention_days,
                     )
+                    cleaned_diag = cleanup_expired_diagnostic_reports(db)
+                    return cleaned_media, cleaned_diag
 
-            cleaned = await asyncio.to_thread(_run_cleanup)
-            if cleaned > 0:
-                logger.info("Cleaned %d expired detail media file(s).", cleaned)
+            cleaned_media, cleaned_diag = await asyncio.to_thread(_run_cleanup)
+            if cleaned_media > 0:
+                logger.info("Cleaned %d expired detail media file(s).", cleaned_media)
+            if cleaned_diag > 0:
+                logger.info("Cleaned %d expired diagnostic report(s).", cleaned_diag)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -188,6 +195,8 @@ def create_app() -> FastAPI:
     app.include_router(media_router, prefix=settings.api_v1_prefix)
     app.include_router(shopping_items_router, prefix=settings.api_v1_prefix)
     app.include_router(menu_recommendations_router, prefix=settings.api_v1_prefix)
+    app.include_router(diagnostics_router, prefix=settings.api_v1_prefix)
+    app.include_router(feedback_router, prefix=settings.api_v1_prefix)
 
     # Phase 3 웹 기능 실험용 정적 UI 마운트 (로컬 환경)
     web_proto_dir = Path(__file__).resolve().parents[2] / "web-proto"

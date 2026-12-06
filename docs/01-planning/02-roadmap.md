@@ -270,6 +270,31 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 - [x] **Track D — 로컬 테스트·Release 빌드 검증**:
   - [x] Android `testDebugUnitTest`, `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`(R8) 전체 통과 및 YAML 문법 검증 완료 (로컬 AVD는 호스트 QEMU/GPU 제약으로 종료되어 CI 에뮬레이터 스모크 게이트 및 무선 ADB 실기기 검증으로 대체)
 
+### Phase 18: 보안 강화 원격 진단 리포트 수집 및 로컬 조회 CLI
+앱에서 발생한 진단·오류 로그를 Git 저장소에 직접 푸시하는 보안 리스크(코드 저장소 쓰기 키 노출, 히스토리 영구 잔류)를 원천 차단하고, 인증된 가족 계정이 서버 DB로 안전하게 전송(이중 마스킹 · Rate Limit · 14일 자동 만료)한 뒤 개발 PC에서 CLI 1줄로 `.gitignore`된 로컬 폴더에 내려받아 디버깅할 수 있도록 구축합니다.
+- [x] **설계 문서 업데이트**: `02-roadmap.md` Phase 18 등록, `03-database-erd.md`(`diagnostic_reports`), `04-api-spec.md`(`POST/GET /diagnostics/reports`) 선 업데이트
+- [x] **FastAPI 백엔드(`server/`) 구현**:
+  - [x] `DiagnosticReport` ORM 모델 및 Alembic 마이그레이션(`0009_add_diagnostic_reports`)
+  - [x] 민감정보(Bearer/JWT/password/cookie/api_key 등) 정규식 자동 마스킹, 32KB 크기 상한, Rate Limit(`limit_diagnostic_report`), 14일 TTL 자동 정리(`cleanup_expired_diagnostic_reports`)
+  - [x] `POST /api/v1/diagnostics/reports` (전송) 및 `GET /api/v1/diagnostics/reports` (최신 목록 조회 — 인증된 가족 계정) + `pytest`·`ruff` 검증
+- [x] **Android 앱(`android/`) 구현**:
+  - [x] `ApiService`·`Dtos`·`FridgeRepository`·`MainViewModel` 진단 리포트 전송 연동(앱 측 선 마스킹 + 앱 버전/OS/기기 모델 메타 포함)
+  - [x] `DiagnosticLogBottomSheet`에 **`서버로 전송`** 버튼 및 전송 중 상태 표시 추가 + `testDebugUnitTest`·`assembleDebug` 검증
+- [x] **로컬 조회 CLI & Git 보호**:
+  - [x] `scripts/fetch_diagnostics.py` 구현(로그인/토큰 기반 최근 리포트 조회 및 `diagnostics_local/` Markdown 저장) 및 `.gitignore`에 `diagnostics_local/` 추가
+
+### Phase 19: 인앱 기능 제안 · 개발 메모 수집 및 로컬 조회 CLI
+앱 사용 중 떠오르는 개선 아이디어나 불편 사항을 앱 안에서 바로 작성해 서버 DB에 저장하고, 개발 PC에서 CLI 1줄로 내려받아 AI와 함께 개발·완료 처리할 수 있도록 구축합니다.
+- [x] **설계 문서 업데이트**: `02-roadmap.md` Phase 19 등록, `03-database-erd.md`(`feature_requests`), `04-api-spec.md`(`POST/GET/PATCH/DELETE /feedback`) 선 업데이트
+- [x] **FastAPI 백엔드(`server/`) 구현**:
+  - [x] `FeatureRequest` ORM 모델 및 Alembic 마이그레이션(`0010_add_feature_requests`)
+  - [x] `POST/GET/PATCH/DELETE /api/v1/feedback` 라우터(인증·Rate Limit·민감정보 마스킹·상태 전이 `OPEN`/`IN_PROGRESS`/`DONE`) + `pytest`·`ruff` 검증
+- [x] **Android 앱(`android/`) 구현**:
+  - [x] `Dtos`·`DomainModels`·`ApiService`·`FridgeRepository`·`MainViewModel` 기능 제안 CRUD 연동
+  - [x] `FeatureRequestBottomSheet` 및 `FamilyAndSettingsScreen` `기능 제안 · 메모` 메뉴 연동 + `testDebugUnitTest`·`assembleDebug` 검증
+- [x] **로컬 조회 CLI (`scripts/fetch_feedback.py`)**:
+  - [x] 미완료/전체 기능 요청을 `diagnostics_local/feature_requests.md`로 저장하고 `--done <ID>`로 완료 상태 갱신 지원
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -313,6 +338,8 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-05**: **Phase 14.1(AI 메뉴 추천 기능 버튼 임시 비활성화) 완료** — `TodayMenuScreen.kt`에 `AI_MENU_TEMPORARILY_DISABLED = true` 플래그 적용하여 추천 생성·조건 변경·재시도 버튼 일괄 비활성화 및 `일시 중단` 안내 표시(`testDebugUnitTest`·`assembleDebug` 통과), `05-ai-menu-recommendation.md` 및 `02-roadmap.md` 갱신.
 - **2026-12-05**: **Phase 15(종합 안정성·보안·UX·운영 결함 일괄 보완) 완료** — `compose.prod.yml` 영속 미디어 볼륨(`media_data`), `items.py`/`locations.py` 미디어 키 가구 인가·고아 파일 정리·`clear_memo`·`AppError` 통일·공백 strip, `menu_recommendations.py`/`menu_agent.py` 고착 `RUNNING` 복구·`db.rollback()`·동적 카테고리 검증·환각 ID 초기화, `backup_db.sh` 안전 `.env` 파싱, `deploy-server.yml` `OCI_APP_DIR` 전달, Android 일일 알림 자동 스케줄링·`POST_NOTIFICATIONS` 권한·`ExpiryCheckWorker` 전체 동기화·`alertDays` 연동·`AuthInterceptor` 호스트 제한·`TokenAuthenticator` 401/403 한정 초기화·`InventoryScreen` IO 압축/`LruCache`·`FamilyAndSettingsScreen` 실제 역할/구성원 수/`includeExpired`·`compilerOptions` 마이그레이션 및 신규 테스트(`test_phase15_hardening.py`, `AuthNetworkTest.kt`) 작성. `ruff check .`, `pytest`(66 passed, 1 skipped), Android `testDebugUnitTest`·`assembleDebug` 전체 통과.
 - **2026-12-05**: **Phase 16(실사용 최적화 및 냉장고↔장보기 순환 기능 확장) 완료** — Android Room v4(`ShoppingItemEntity`, `CategoryEntity`) 오프라인 캐시, `InventoryScreen` `itemsIndexed` 가상화 + `냉장고`/`장보기` `PullToRefreshBox`, 백엔드 `/auth/refresh` 회전 유예·`/auth/register` `IntegrityError`·`RateLimiter` `max_keys` 상한·`GZipMiddleware`, `POST .../shopping-items/move-to-inventory` 일괄 입고 시트, 소비/폐기 시 스낵바 1탭 `장보기에 추가`, `GET .../items/stats` 월간 소비 리포트 카드 및 `test_phase16_features.py` 작성. `ruff check .`, `pytest`(70 passed, 1 skipped), Android `testDebugUnitTest`·`assembleDebug` 전체 통과.
+- **2026-12-06**: **Phase 19(인앱 기능 제안 · 개발 메모 수집 및 로컬 조회 CLI) 완료** — `server/`(`FeatureRequest`, Alembic `0010_add_feature_requests`, `POST/GET/PATCH/DELETE /api/v1/feedback`, 인증·Rate Limit·민감정보 마스킹·상태 관리, `ruff`·`pytest` 70 passed, 1 skipped), `android/`(`FeatureRequestBottomSheet`, `FamilyAndSettingsScreen` `기능 제안 · 개발 메모` 메뉴, `MainViewModel`/`FridgeRepository`/`ApiService` CRUD 연동, `testDebugUnitTest`·`assembleDebug` 통과), `scripts/fetch_feedback.py` 조회/완료 처리 CLI 구현.
+- **2026-12-06**: **Phase 18(보안 강화 원격 진단 리포트 수집 및 로컬 조회 CLI) 완료** — `server/`(`DiagnosticReport`, Alembic `0009_add_diagnostic_reports`, `sanitize_diagnostic_text` 민감정보 자동 마스킹·32KB 제한·분당 5회 Rate Limit·14일 TTL 자동 정리, `POST/GET /api/v1/diagnostics/reports`, `ruff`·`pytest` 69 passed, 1 skipped), `android/`(`ApiService`/`Dtos`/`FridgeRepository`/`MainViewModel` 앱 측 선 마스킹 전송 + `DiagnosticLogBottomSheet` `서버로 전송` 버튼, `testDebugUnitTest`·`assembleDebug` 경고 0건 통과), `scripts/fetch_diagnostics.py` 로컬 CLI 및 `.gitignore`(`diagnostics_local/`) 반영.
 - **2026-12-06**: **Phase 17.2(중복 `refreshAll()` 취소로 인한 `IOException: Canceled` 0ms 오탐 수정)** — `MainViewModel`의 `login`/`register`/`devLogin`/`createHousehold`/`joinHousehold`/`switchHousehold`에서 `refreshAll(force = false, showIndicator = false)`를 호출해 `LaunchedEffect(householdId)`와의 중복 취소 레이스를 제거하고, `DiagnosticInterceptor`에서 `chain.call().isCanceled()` / `Canceled` 내부 취소 예외를 네트워크 오류로 기록하지 않도록 필터링.
 - **2026-12-06**: **Phase 17.1(Material3 `PullToRefreshBox` 인디케이터 상단 고착 버그 근본 수정)** — Compose Material3 `1.3.0`의 `PullToRefreshBox` 인디케이터가 `isRefreshing=false` 전환 후에도 화면 상단에 영구 고착되는 현상을 해결하기 위해 ① 자동 초기 동기화는 인디케이터 미표시(`showIndicator=false`) ② 냉장고(`isRefreshing`)·장보기(`isShoppingRefreshing`) 상태 분리 ③ `rememberPullToRefreshState()` + `LaunchedEffect(!isRefreshing) { snapTo(0f) }` 및 조건부 `indicator` 렌더링으로 인디케이터 잔류를 원천 차단 (`MainViewModel`, `MainActivity`, `InventoryScreen`, `ShoppingListScreen`).
 - **2026-12-06**: **Phase 17(앱 안정성·배포 품질 게이트 및 원클릭 인앱 업데이트) 완료** — `AppModule` `readTimeout` 150초→30초 정상화, `MainViewModel.refreshAll()` 2단계 병렬화(핵심 5개 API 병렬 + 개별 10초/전체 12초 하드 타임아웃, 보조 5개 API 비차단 백그라운드) 및 중복 호출 가드, `InventoryScreen` 동기화 지연/실패 배너(원인+재시도), `InAppApkUpdater`(앱 내 스트리밍 다운로드·진행률·`FileProvider` 즉시 설치·브라우저 폴백), `RefreshResilienceTest`·`MainActivitySmokeTest` 추가, `.github/workflows/deploy-android-apk.yml` **Release APK 에뮬레이터 스모크 게이트**(`scripts/smoke_test_release_apk.sh`) 및 `latest.apk` 태그/수동 승격 분리 적용. Android `testDebugUnitTest`·`assembleDebug`·`assembleDebugAndroidTest`·`assembleRelease`(R8) 전체 통과.

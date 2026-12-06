@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
@@ -69,12 +70,14 @@ import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.domain.model.ActivityLogItem
+import com.fridge.manager.domain.model.FeatureRequestItem
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.components.CategoryManagementBottomSheet
 import com.fridge.manager.ui.components.DiagnosticLogBottomSheet
+import com.fridge.manager.ui.components.FeatureRequestBottomSheet
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
@@ -97,6 +100,9 @@ fun FamilyAndSettingsScreen(
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
     diagnosticLogs: List<DiagnosticEvent>,
+    isSendingDiagnosticReport: Boolean = false,
+    featureRequests: List<FeatureRequestItem> = emptyList(),
+    isSubmittingFeatureRequest: Boolean = false,
     notificationSettings: NotificationSettings,
     onGenerateInvite: () -> Unit,
     onUpdateNotificationSettings: (NotificationSettings) -> Unit,
@@ -119,6 +125,10 @@ fun FamilyAndSettingsScreen(
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
     onClearDiagnosticLogs: () -> Unit,
+    onSendDiagnosticReport: () -> Unit = {},
+    onRefreshFeatureRequests: () -> Unit = {},
+    onSubmitFeatureRequest: (category: String, title: String, content: String) -> Unit = { _, _, _ -> },
+    onDeleteFeatureRequest: (Long) -> Unit = {},
     onCopiedMessage: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -136,6 +146,7 @@ fun FamilyAndSettingsScreen(
     var showNotificationSheet by remember { mutableStateOf(false) }
     var showActivitySheet by remember { mutableStateOf(false) }
     var showDiagnosticSheet by remember { mutableStateOf(false) }
+    var showFeatureRequestSheet by remember { mutableStateOf(false) }
 
     val otherMembers = remember(activities, displayName) {
         activities.map { it.actorNickname }
@@ -411,11 +422,19 @@ fun FamilyAndSettingsScreen(
             )
         }
 
-        // 5. Group 3: Diagnostics
+        // 5. Group 3: Feedback & Diagnostics
         item {
             SettingsMenuGroupCard(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
+                    SettingsMenuRowData(
+                        icon = Icons.Outlined.Lightbulb,
+                        title = "기능 제안 · 개발 메모",
+                        meta = featureRequests.count { it.status == "OPEN" }.let { openCount ->
+                            if (openCount > 0) "접수 ${openCount}건" else "메모 쓰기"
+                        },
+                        onClick = { showFeatureRequestSheet = true },
+                    ),
                     SettingsMenuRowData(
                         icon = Icons.Outlined.BugReport,
                         title = "진단 · 오류 로그",
@@ -869,9 +888,22 @@ fun FamilyAndSettingsScreen(
         )
     }
 
+    if (showFeatureRequestSheet) {
+        FeatureRequestBottomSheet(
+            items = featureRequests,
+            isSubmitting = isSubmittingFeatureRequest,
+            onRefresh = onRefreshFeatureRequests,
+            onSubmit = onSubmitFeatureRequest,
+            onDelete = onDeleteFeatureRequest,
+            onDismiss = { showFeatureRequestSheet = false },
+        )
+    }
+
     if (showDiagnosticSheet) {
         DiagnosticLogBottomSheet(
             events = diagnosticLogs,
+            isSending = isSendingDiagnosticReport,
+            onSendToServer = onSendDiagnosticReport,
             onClear = onClearDiagnosticLogs,
             onCopied = { onCopiedMessage("진단 로그를 클립보드에 복사했습니다.") },
             onDismiss = { showDiagnosticSheet = false },

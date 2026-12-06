@@ -1,5 +1,7 @@
 from app.db.models.activity_log import ActivityLog
 from app.db.models.category import HouseholdCategory
+from app.db.models.diagnostic_report import DiagnosticReport
+from app.db.models.feature_request import FeatureRequest
 from app.db.models.household import Household, HouseholdMember, InviteCode
 from app.db.models.item import Item
 from app.db.models.location import StorageLocation
@@ -20,4 +22,6 @@ __all__ = [
     "MenuRecommendation",
     "ShoppingItem",
     "ActivityLog",
+    "DiagnosticReport",
+    "FeatureRequest",
 ]

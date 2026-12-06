@@ -77,3 +77,7 @@ def limit_ai_menu(request: Request) -> None:
 
 def limit_media_upload(request: Request) -> None:
     _check(request, "media_upload", settings.rate_limit_media_upload_per_minute)
+
+
+def limit_diagnostic_report(request: Request) -> None:
+    _check(request, "diagnostic_report", settings.rate_limit_diagnostic_report_per_minute)

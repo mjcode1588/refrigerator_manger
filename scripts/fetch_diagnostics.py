@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""
+OCI 서버에 저장된 원격 진단 리포트를 안전하게 조회해 로컬 .gitignore 폴더에 저장하는 CLI.
+
+사용 예시:
+  python scripts/fetch_diagnostics.py
+  python scripts/fetch_diagnostics.py --limit 5
+  FRIDGE_USERNAME=myid FRIDGE_PASSWORD=mypw python scripts/fetch_diagnostics.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+def _http_json(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: dict | None = None,
+    timeout: int = 15,
+) -> dict | list:
+    req_headers = {"Accept": "application/json", **(headers or {})}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        req_headers["Content-Type"] = "application/json"
+
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {err.code} ({url}): {detail}") from err
+    except urllib.error.URLError as err:
+        raise RuntimeError(f"네트워크 연결 실패 ({url}): {err.reason}") from err
+
+
+def _obtain_access_token(base_url: str, username: str | None) -> str:
+    env_token = os.getenv("FRIDGE_ACCESS_TOKEN", "").strip()
+    if env_token:
+        return env_token
+
+    resolved_user = (username or os.getenv("FRIDGE_USERNAME") or "").strip()
+    if not resolved_user:
+        resolved_user = input("가족 아이디(username): ").strip()
+    resolved_pass = os.getenv("FRIDGE_PASSWORD") or ""
+    if not resolved_pass:
+        resolved_pass = getpass.getpass("비밀번호: ")
+
+    if not resolved_user or not resolved_pass:
+        raise RuntimeError("아이디와 비밀번호가 필요합니다.")
+
+    resp = _http_json(
+        f"{base_url.rstrip('/')}/auth/login",
+        method="POST",
+        body={"username": resolved_user, "password": resolved_pass},
+    )
+    if not isinstance(resp, dict) or not resp.get("access_token"):
+        raise RuntimeError("로그인 응답에서 access_token을 찾지 못했습니다.")
+    return str(resp["access_token"])
+
+
+def _render_markdown(reports: list[dict]) -> str:
+    lines = ["# 원격 진단 리포트 (로컬 전용 — Git 추적 제외)", ""]
+    if not reports:
+        lines.append("저장된 진단 리포트가 없습니다.")
+        return "\n".join(lines) + "\n"
+
+    for item in reports:
+        lines.extend(
+            [
+                f"## Report #{item.get('id')} — {item.get('created_at')}",
+                f"- **사용자**: {item.get('user_nickname')} (ID {item.get('user_id')})",
+                f"- **앱 버전**: `{item.get('app_version')}`",
+                f"- **기기 / OS**: {item.get('device_model') or '-'} / Android {item.get('android_version') or '-'}",
+                f"- **오류 건수**: {item.get('event_count')}건",
+                f"- **요약**: {item.get('summary') or '-'}",
+                f"- **자동 삭제 예정**: {item.get('expires_at')}",
+                "",
+                "```text",
+                str(item.get("payload_text") or "").rstrip(),
+                "```",
+                "",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="원격 진단 리포트 조회 CLI")
+    parser.add_argument(
+        "--base-url",
+        default=os.getenv("FRIDGE_API_BASE_URL", "https://myfridges.duckdns.org/api/v1"),
+        help="FastAPI Base URL (기본: https://myfridges.duckdns.org/api/v1)",
+    )
+    parser.add_argument("--limit", type=int, default=10, help="조회할 최신 리포트 수 (1~50)")
+    parser.add_argument("--username", default=None, help="로그인 아이디 (미지정 시 환경변수/프롬프트)")
+    parser.add_argument(
+        "--out",
+        default="diagnostics_local/latest_reports.md",
+        help="저장할 로컬 Markdown 파일 경로 (.gitignore 보호 폴더 권장)",
+    )
+    args = parser.parse_args()
+
+    try:
+        token = _obtain_access_token(args.base_url, args.username)
+        limit = max(1, min(50, args.limit))
+        reports = _http_json(
+            f"{args.base_url.rstrip('/')}/diagnostics/reports?limit={limit}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        if not isinstance(reports, list):
+            raise RuntimeError("예상치 못한 응답 형식입니다.")
+
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(_render_markdown(reports), encoding="utf-8")
+        print(f"[OK] 진단 리포트 {len(reports)}건을 저장했습니다 -> {out_path}")
+        return 0
+    except Exception as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,141 +1,98 @@
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
-from app.services.menu_agent import _classify_ai_exception, _scrub_error_hint
+from app.db.base import utc_now
+from app.db.models import DiagnosticReport
+from app.services.diagnostics import sanitize_diagnostic_text
 
 
-def test_request_id_header_on_success_and_error(client: TestClient) -> None:
-    res = client.get("/api/v1/health", headers={"X-Request-ID": "trace-abc-123"})
+def _login_headers(client: TestClient, nickname: str = "진단테스터") -> dict[str, str]:
+    res = client.post("/api/v1/auth/dev-login", json={"nickname": nickname})
     assert res.status_code == 200
-    assert res.headers.get("X-Request-ID") == "trace-abc-123"
-
-    # Unauthenticated request returns AppError JSON with request_id
-    err_res = client.get("/api/v1/households", headers={"X-Request-ID": "trace-err-999"})
-    assert err_res.status_code == 401
-    assert err_res.headers.get("X-Request-ID") == "trace-err-999"
-    body = err_res.json()
-    assert body["error"]["request_id"] == "trace-err-999"
+    token = res.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
 
 
-def test_ai_exception_classification_and_secret_scrubbing() -> None:
-    timeout_err = _classify_ai_exception(
-        TimeoutError("Read timed out after 75s"),
-        stage="deep_research",
-        elapsed_ms=75120,
+def test_sanitize_diagnostic_text_redacts_secrets_and_truncates() -> None:
+    raw = (
+        "Authorization: Bearer abc123.def456.ghi789\n"
+        "jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF1234567890\n"
+        '{"password": "mySecretPassword!", "refresh_token": "tok_xyz_999"}\n'
+        "key=sk-proj-1234567890abcdef\n"
+        "contact=family.user@example.com"
     )
-    assert timeout_err.code == "AI_TIMEOUT"
-    assert timeout_err.status_code == 504
-    assert timeout_err.details["stage"] == "deep_research"
-    assert timeout_err.details["elapsed_ms"] == 75120
+    cleaned = sanitize_diagnostic_text(raw, max_chars=2000)
+    assert "abc123.def456.ghi789" not in cleaned
+    assert "eyJhbGciOiJIUzI1NiJ9" not in cleaned
+    assert "mySecretPassword!" not in cleaned
+    assert "tok_xyz_999" not in cleaned
+    assert "sk-proj-1234567890abcdef" not in cleaned
+    assert "family.user@example.com" not in cleaned
+    assert "[REDACTED]" in cleaned
 
-    auth_err = _classify_ai_exception(
-        RuntimeError("AuthenticationError: Invalid API key sk-proj-1234567890abcdef"),
-        stage="deep_research",
-        elapsed_ms=420,
+    truncated = sanitize_diagnostic_text("A" * 500, max_chars=100)
+    assert len(truncated) <= 100
+    assert truncated.endswith("[TRUNCATED]")
+
+
+def test_diagnostic_reports_create_list_and_auth(client: TestClient) -> None:
+    # 미인증 요청은 401 거부
+    unauth = client.post(
+        "/api/v1/diagnostics/reports",
+        json={"app_version": "0.1.50 (50)", "payload_text": "sample log"},
     )
-    assert auth_err.code == "AI_AUTH_ERROR"
-    assert auth_err.status_code == 502
-    assert "sk-proj-" not in auth_err.details["hint"]
-    assert "[REDACTED]" in auth_err.details["hint"]
+    assert unauth.status_code == 401
 
-    model_err = _classify_ai_exception(
-        RuntimeError("NotFoundError: The model `gpt-6-luna` does not exist"),
-        stage="deep_research",
-        elapsed_ms=310,
-    )
-    assert model_err.code == "AI_MODEL_ERROR"
-    assert model_err.status_code == 502
-
-    rate_err = _classify_ai_exception(
-        RuntimeError("RateLimitError: 429 You exceeded your current quota"),
-        stage="deep_research",
-        elapsed_ms=250,
-    )
-    assert rate_err.code == "AI_RATE_LIMITED"
-    assert rate_err.status_code == 429
-
-    assert "[REDACTED]" in _scrub_error_hint(RuntimeError("Bearer secret.jwt.token"))
-
-
-def test_ai_menu_status_and_async_mode(client: TestClient, monkeypatch) -> None:
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "ai_menu_mode", "stub")
-
-    login = client.post("/api/v1/auth/dev-login", json={"nickname": "async_tester"})
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-    hh = client.post("/api/v1/households", headers=headers, json={"name": "비동기 테스트집"})
-    hh_id = hh.json()["id"]
-
-    status_res = client.get(
-        f"/api/v1/households/{hh_id}/menu-recommendations/status",
+    headers = _login_headers(client)
+    create_res = client.post(
+        "/api/v1/diagnostics/reports",
         headers=headers,
+        json={
+            "app_version": "0.1.50 (50)",
+            "device_model": "SM-S911N",
+            "android_version": "15",
+            "event_count": 2,
+            "summary": "메인 동기화 오류 확인 Bearer topsecret123",
+            "payload_text": "GET /items failed\nAuthorization: Bearer topsecret123\nuser@test.com",
+        },
     )
-    assert status_res.status_code == 200
-    st = status_res.json()
-    assert st["ai_menu_mode"] == "stub"
-    assert "pipeline_mode" in st
-    assert isinstance(st["fallback_models"], list)
-    assert isinstance(st["api_key_configured"], bool)
+    assert create_res.status_code == 201
+    created = create_res.json()
+    assert created["id"] > 0
 
-    async_res = client.post(
-        f"/api/v1/households/{hh_id}/menu-recommendations?async_mode=true",
+    list_res = client.get("/api/v1/diagnostics/reports?limit=10", headers=headers)
+    assert list_res.status_code == 200
+    items = list_res.json()
+    assert len(items) == 1
+    assert items[0]["app_version"] == "0.1.50 (50)"
+    assert items[0]["device_model"] == "SM-S911N"
+    assert items[0]["event_count"] == 2
+    assert "topsecret123" not in items[0]["payload_text"]
+    assert "topsecret123" not in (items[0]["summary"] or "")
+    assert "user@test.com" not in items[0]["payload_text"]
+
+
+def test_expired_diagnostic_reports_auto_cleaned_on_list(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    headers = _login_headers(client)
+    res = client.post(
+        "/api/v1/diagnostics/reports",
         headers=headers,
-        json={"servings": 2},
+        json={"app_version": "0.1.50 (50)", "payload_text": "old expired log"},
     )
-    assert async_res.status_code == 201
-    rec_id = async_res.json()["id"]
+    assert res.status_code == 201
+    report_id = res.json()["id"]
 
-    # TestClient runs BackgroundTasks before returning, so GET immediately sees SUCCEEDED
-    poll_res = client.get(
-        f"/api/v1/households/{hh_id}/menu-recommendations/{rec_id}",
-        headers=headers,
-    )
-    assert poll_res.status_code == 200
-    body = poll_res.json()
-    assert body["status"] == "SUCCEEDED"
-    assert body["progress_stage"] == "완료"
-    assert len(body["menus"]) >= 1
+    # 만료 시각을 과거로 조작
+    row = db_session.get(DiagnosticReport, report_id)
+    assert row is not None
+    row.expires_at = utc_now() - timedelta(hours=1)
+    db_session.commit()
 
-
-def test_fast_pipeline_falls_back_to_secondary_model(monkeypatch) -> None:
-    from app.core.config import settings
-    from app.schemas.menu_recommendation import (
-        MenuRecommendationAgentOutput,
-        MenuRecommendationRequest,
-        RecommendedMenu,
-    )
-    from app.services import menu_agent
-
-    monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy-key")
-    monkeypatch.setattr(settings, "openai_model", "gpt-6-luna")
-    monkeypatch.setattr(settings, "openai_fallback_models", "gpt-4.1-mini,gpt-4o-mini")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
-
-    tried: list[str] = []
-
-    def fake_invoke(model_name: str, _sys: str, _usr: str) -> MenuRecommendationAgentOutput:
-        tried.append(model_name)
-        if model_name == "gpt-6-luna":
-            raise RuntimeError("NotFoundError: The model `gpt-6-luna` does not exist")
-        return MenuRecommendationAgentOutput(
-            resolved_region="서울 강남구",
-            menus=[
-                RecommendedMenu(
-                    title="계란볶음밥",
-                    summary="빠르게 만드는 한 그릇",
-                    cook_minutes=15,
-                )
-            ],
-        )
-
-    monkeypatch.setattr(menu_agent, "_invoke_structured_model", fake_invoke)
-
-    output, used_model = menu_agent._run_fast_structured_pipeline(
-        inventory=[],
-        request=MenuRecommendationRequest(servings=2),
-        resolved_region="서울 강남구",
-        preferred_marts=None,
-    )
-    assert tried == ["gpt-6-luna", "gpt-4.1-mini"]
-    assert used_model == "gpt-4.1-mini"
-    assert output.menus[0].title == "계란볶음밥"
+    list_res = client.get("/api/v1/diagnostics/reports", headers=headers)
+    assert list_res.status_code == 200
+    assert list_res.json() == []

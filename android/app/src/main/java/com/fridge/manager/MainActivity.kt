@@ -135,6 +135,9 @@ class MainActivity : ComponentActivity() {
                 val menuGenerationStage by vm.menuGenerationStage.collectAsState()
                 val lastMenuError by vm.lastMenuError.collectAsState()
                 val diagnosticLogs by vm.diagnosticLogs.collectAsState()
+                val isSendingDiagnosticReport by vm.isSendingDiagnosticReport.collectAsState()
+                val featureRequests by vm.featureRequests.collectAsState()
+                val isSubmittingFeatureRequest by vm.isSubmittingFeatureRequest.collectAsState()
                 val inviteCode by vm.inviteCode.collectAsState()
                 val notificationSettings by vm.notificationSettings.collectAsState()
                 val message by vm.message.collectAsState()
@@ -659,6 +662,9 @@ class MainActivity : ComponentActivity() {
                                             flatLocations = flatLocations,
                                             activeItems = activeItems,
                                             diagnosticLogs = diagnosticLogs,
+                                            isSendingDiagnosticReport = isSendingDiagnosticReport,
+                                            featureRequests = featureRequests,
+                                            isSubmittingFeatureRequest = isSubmittingFeatureRequest,
                                             notificationSettings = notificationSettings,
                                             onGenerateInvite = vm::generateInviteCode,
                                             onUpdateNotificationSettings = vm::updateNotificationSettings,
@@ -680,6 +686,10 @@ class MainActivity : ComponentActivity() {
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
                                             onClearDiagnosticLogs = vm::clearDiagnosticLogs,
+                                            onSendDiagnosticReport = vm::sendDiagnosticReport,
+                                            onRefreshFeatureRequests = vm::refreshFeatureRequests,
+                                            onSubmitFeatureRequest = vm::submitFeatureRequest,
+                                            onDeleteFeatureRequest = vm::deleteFeatureRequest,
                                             onCopiedMessage = vm::showMessage,
                                             onLogout = vm::logout,
                                         )

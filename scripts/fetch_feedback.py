@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""
+앱에서 작성해 올린 '기능 제안 · 개발 메모'를 서버에서 조회해 로컬 .gitignore 폴더에 저장하거나
+개발 완료 상태로 갱신하는 CLI.
+
+사용 예시:
+  python scripts/fetch_feedback.py                 # 미완료(OPEN) 항목 조회 -> diagnostics_local/feature_requests.md
+  python scripts/fetch_feedback.py --all           # 전체 항목 조회
+  python scripts/fetch_feedback.py --done 3        # ID 3 항목을 DONE 상태로 변경
+  python scripts/fetch_feedback.py --in-progress 3 # ID 3 항목을 IN_PROGRESS 상태로 변경
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+def _http_json(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: dict | None = None,
+    timeout: int = 15,
+) -> dict | list:
+    req_headers = {"Accept": "application/json", **(headers or {})}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        req_headers["Content-Type"] = "application/json"
+
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {err.code} ({url}): {detail}") from err
+    except urllib.error.URLError as err:
+        raise RuntimeError(f"네트워크 연결 실패 ({url}): {err.reason}") from err
+
+
+def _obtain_access_token(base_url: str, username: str | None) -> str:
+    env_token = os.getenv("FRIDGE_ACCESS_TOKEN", "").strip()
+    if env_token:
+        return env_token
+
+    resolved_user = (username or os.getenv("FRIDGE_USERNAME") or "").strip()
+    if not resolved_user:
+        resolved_user = input("가족 아이디(username): ").strip()
+    resolved_pass = os.getenv("FRIDGE_PASSWORD") or ""
+    if not resolved_pass:
+        resolved_pass = getpass.getpass("비밀번호: ")
+
+    if not resolved_user or not resolved_pass:
+        raise RuntimeError("아이디와 비밀번호가 필요합니다.")
+
+    resp = _http_json(
+        f"{base_url.rstrip('/')}/auth/login",
+        method="POST",
+        body={"username": resolved_user, "password": resolved_pass},
+    )
+    if not isinstance(resp, dict) or not resp.get("access_token"):
+        raise RuntimeError("로그인 응답에서 access_token을 찾지 못했습니다.")
+    return str(resp["access_token"])
+
+
+def _render_markdown(items: list[dict]) -> str:
+    lines = ["# 앱 기능 제안 · 개발 메모 (로컬 전용 — Git 추적 제외)", ""]
+    if not items:
+        lines.append("등록된 기능 제안이 없습니다.")
+        return "\n".join(lines) + "\n"
+
+    for item in items:
+        lines.extend(
+            [
+                f"## #{item.get('id')} [{item.get('status')}] [{item.get('category')}] {item.get('title')}",
+                f"- **작성자**: {item.get('user_nickname')} · **작성 시각**: {item.get('created_at')}",
+                f"- **앱 버전**: `{item.get('app_version') or '-'}`",
+                "",
+                str(item.get("content") or "").strip(),
+                "",
+                "---",
+                "",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="인앱 기능 제안 · 개발 메모 조회/상태 변경 CLI")
+    parser.add_argument(
+        "--base-url",
+        default=os.getenv("FRIDGE_API_BASE_URL", "https://myfridges.duckdns.org/api/v1"),
+    )
+    parser.add_argument("--all", action="store_true", help="완료 항목 포함 전체 조회")
+    parser.add_argument("--limit", type=int, default=50, help="최대 조회 건수 (1~100)")
+    parser.add_argument("--done", type=int, default=None, help="해당 ID 항목을 DONE 처리")
+    parser.add_argument("--in-progress", type=int, default=None, help="해당 ID 항목을 IN_PROGRESS 처리")
+    parser.add_argument("--username", default=None)
+    parser.add_argument("--out", default="diagnostics_local/feature_requests.md")
+    args = parser.parse_args()
+
+    try:
+        token = _obtain_access_token(args.base_url, args.username)
+        headers = {"Authorization": f"Bearer {token}"}
+        base = args.base_url.rstrip("/")
+
+        if args.done is not None:
+            updated = _http_json(
+                f"{base}/feedback/{args.done}",
+                method="PATCH",
+                headers=headers,
+                body={"status": "DONE"},
+            )
+            print(f"[OK] #{args.done} 상태를 DONE으로 변경했습니다: {updated.get('title')}")
+            return 0
+
+        if args.in_progress is not None:
+            updated = _http_json(
+                f"{base}/feedback/{args.in_progress}",
+                method="PATCH",
+                headers=headers,
+                body={"status": "IN_PROGRESS"},
+            )
+            print(f"[OK] #{args.in_progress} 상태를 IN_PROGRESS로 변경했습니다: {updated.get('title')}")
+            return 0
+
+        limit = max(1, min(100, args.limit))
+        query = f"limit={limit}" if args.all else f"status=OPEN&limit={limit}"
+        items = _http_json(f"{base}/feedback?{query}", headers=headers)
+        if not isinstance(items, list):
+            raise RuntimeError("예상치 못한 응답 형식입니다.")
+
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(_render_markdown(items), encoding="utf-8")
+        print(f"[OK] 기능 제안 {len(items)}건을 저장했습니다 -> {out_path}")
+        return 0
+    except Exception as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,7 +1,7 @@
 # 03. 데이터베이스 설계 (DB 벤더 중립 ERD 및 호환성 가이드)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-30  
+> **최종 수정일**: 2026-12-06  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [보관 장소 및 재고 명세](../03-features/02-storage-and-inventory.md), [장보기 리스트 명세](../03-features/04-shopping-list.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -219,6 +219,14 @@ erDiagram
 - `households.preferred_marts` (`String(255)`, Nullable): 쉼표 구분 선호 마트/쇼핑몰 목록 (예: `"이마트,홈플러스,쿠팡"`).
 - `menu_recommendations`: `id`, `household_id`(FK), `requested_by`(FK), `request_context_json`(`Text`), `result_json`(`Text`), `model_name`(`String(64)`), `created_at`(`TIMESTAMPTZ`) 저장.
 
+### 4.7 `diagnostic_reports` (원격 진단 리포트 — 14일 자동 만료, Phase 18)
+- `id` (PK), `user_id` (FK → `users.id`, `ON DELETE CASCADE`), `app_version` (`String(64)`), `device_model` (`String(100)`), `android_version` (`String(32)`), `event_count` (`Integer`), `summary` (`String(300)`), `payload_text` (`Text`, 최대 32KB·민감정보 마스킹 완료), `created_at` (`TIMESTAMPTZ`), `expires_at` (`TIMESTAMPTZ`, 기본 `created_at + 14일`).
+- 인덱스: `(created_at)`, `(expires_at)` — 최신 리포트 조회 및 주기적 만료 정리 최적화.
+
+### 4.8 `feature_requests` (인앱 기능 제안 · 개발 메모, Phase 19)
+- `id` (PK), `user_id` (FK → `users.id`, `ON DELETE CASCADE`), `category` (`String(20)`: `FEATURE` | `BUG` | `UI`), `title` (`String(120)`), `content` (`Text`, 최대 4,000자·민감정보 마스킹), `status` (`String(20)`: `OPEN` | `IN_PROGRESS` | `DONE`), `app_version` (`String(64)`, Nullable), `created_at`, `updated_at`.
+- 인덱스: `(status, created_at)` — 미완료 요청 필터 및 최신순 조회 최적화.
+
 ---
 
 ## 5. 주요 인덱스 전략
@@ -243,4 +251,6 @@ erDiagram
 | 2026-11-25 | `users` 테이블에 가족 전용 자체 인증 컬럼(`username`, `password_hash`, `failed_login_attempts`, `locked_until`) 추가 | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-26 | `shopping_items` 테이블 및 `(household_id, is_purchased, created_at)` 인덱스 추가 (가구 공유 장보기 리스트 및 중복 구매 방지용 구매자·시각 기록) | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-30 | `households` 위치 컬럼(`region_name`, `preferred_marts`) 및 `menu_recommendations` 테이블·인덱스 추가 (Phase 7 AI 오늘의 메뉴 추천) | `docs/02-architecture/03-database-erd.md` |
+| 2026-12-06 | `feature_requests` 테이블 및 `(status, created_at)` 인덱스 추가 (Phase 19 인앱 기능 제안·개발 메모) | `docs/02-architecture/03-database-erd.md` |
+| 2026-12-06 | `diagnostic_reports` 테이블 및 `(created_at)`/`(expires_at)` 인덱스 추가 (Phase 18 원격 진단 리포트 · 14일 TTL 자동 만료) | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-30 | `household_categories` 테이블·유니크/정렬 인덱스 추가 및 `items.category`/`shopping_items.category` 커스텀 코드 연동 명세 반영 (Phase 8) | `docs/02-architecture/03-database-erd.md` |

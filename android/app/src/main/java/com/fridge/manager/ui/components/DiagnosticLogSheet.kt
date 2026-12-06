@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -203,6 +204,8 @@ fun DiagnosticErrorBannerCard(
 @Composable
 fun DiagnosticLogBottomSheet(
     events: List<DiagnosticEvent>,
+    isSending: Boolean = false,
+    onSendToServer: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onClear: () -> Unit,
     onCopied: (String) -> Unit = {},
@@ -279,25 +282,46 @@ fun DiagnosticLogBottomSheet(
                     )
                 }
             } else {
-                Button(
-                    onClick = {
-                        val allText = events.joinToString("\n\n---\n\n") { it.formatReport() }
-                        clipboard.setText(AnnotatedString(allText))
-                        onCopied("전체 오류 로그 ${events.size}건을 복사했습니다.")
-                    },
-                    shape = FreshKitchenShapes.Control,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
-                    ),
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("전체 진단 로그 복사")
+                    if (onSendToServer != null) {
+                        Button(
+                            onClick = onSendToServer,
+                            enabled = !isSending,
+                            shape = FreshKitchenShapes.Control,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isSending) "전송 중..." else "서버로 전송")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val allText = events.joinToString("\n\n---\n\n") { it.formatReport() }
+                            clipboard.setText(AnnotatedString(allText))
+                            onCopied("전체 오류 로그 ${events.size}건을 복사했습니다.")
+                        },
+                        shape = FreshKitchenShapes.Control,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("전체 복사")
+                    }
                 }
 
                 LazyColumn(

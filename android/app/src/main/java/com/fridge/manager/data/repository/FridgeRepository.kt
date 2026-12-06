@@ -16,6 +16,10 @@ import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.CategoryDto
 import com.fridge.manager.core.network.ConsumeItemRequest
 import com.fridge.manager.core.network.CreateCategoryRequest
+import com.fridge.manager.core.network.CreateDiagnosticReportRequest
+import com.fridge.manager.core.network.CreateDiagnosticReportResponse
+import com.fridge.manager.core.network.CreateFeatureRequestDto
+import com.fridge.manager.core.network.FeatureRequestDto
 import com.fridge.manager.core.network.RefreshRequest
 import com.fridge.manager.core.network.CreateHouseholdRequest
 import com.fridge.manager.core.network.CreateItemRequest
@@ -52,6 +56,7 @@ import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.AvailableIngredient
+import com.fridge.manager.domain.model.FeatureRequestItem
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
@@ -880,5 +885,50 @@ class FridgeRepository @Inject constructor(
         distanceOrDelivery = distanceOrDelivery,
         url = url,
         note = note,
+    )
+
+    suspend fun submitDiagnosticReport(
+        request: CreateDiagnosticReportRequest,
+    ): CreateDiagnosticReportResponse = withTimeout(10_000L) {
+        apiService.submitDiagnosticReport(request)
+    }
+
+    suspend fun getFeatureRequests(): List<FeatureRequestItem> = withTimeout(10_000L) {
+        apiService.getFeatureRequests().map { it.toDomain() }
+    }
+
+    suspend fun createFeatureRequest(
+        category: String,
+        title: String,
+        content: String,
+        appVersion: String?,
+    ): FeatureRequestItem = withTimeout(10_000L) {
+        apiService.createFeatureRequest(
+            CreateFeatureRequestDto(
+                category = category,
+                title = title,
+                content = content,
+                appVersion = appVersion,
+            ),
+        ).toDomain()
+    }
+
+    suspend fun deleteFeatureRequest(feedbackId: Long) = withTimeout(10_000L) {
+        val res = apiService.deleteFeatureRequest(feedbackId)
+        if (!res.isSuccessful) {
+            throw HttpException(res)
+        }
+    }
+
+    private fun FeatureRequestDto.toDomain() = FeatureRequestItem(
+        id = id,
+        userId = userId,
+        userNickname = userNickname,
+        category = category,
+        title = title,
+        content = content,
+        status = status,
+        appVersion = appVersion,
+        createdAt = createdAt,
     )
 }
