@@ -140,9 +140,9 @@ keytool -genkeypair -v \
 3. **Release APK 에뮬레이터 스모크 게이트 (배포 차단 방어선)**:
    - GitHub Runner 에뮬레이터에서 실제 서명된 Release APK를 `adb install -r`로 설치 및 실행(`am start -W`)합니다.
    - 프로세스 생존, Logcat `FATAL EXCEPTION`/`ANR` 0건, UI 정상 렌더링을 검증하며, 실패 시 OCI 배포를 중단합니다.
-4. **OCI 서버 배포 및 `latest` 안전 승격 분리**:
+4. **OCI 서버 배포 및 `latest` 자동 승격 (스모크 게이트 통과 시)**:
    - `scp`로 서명된 `fridge-manager-v{versionName}-b{versionCode}.apk`를 OCI VM `server/releases/`에 업로드합니다.
-   - **`v*` 태그 push 또는 `workflow_dispatch(upload_latest=true)`일 때만** 가족용 `fridge-manager-latest.apk`와 `latest.json`을 교체합니다. 일반 `main` push는 프리뷰 APK만 올려 미검증 변경이 가족용 최신 링크를 덮어쓰지 않도록 보호합니다.
+   - 스모크 게이트를 통과한 `main` push 및 `v*` 태그 push는 자동으로 `fridge-manager-latest.apk`와 `latest.json`을 교체하여 앱 내 `바로 업데이트` 팝업에 즉시 반영됩니다(`workflow_dispatch`에서 `upload_latest=false`로 프리뷰 전용 업로드 선택 가능).
    - 최근 5개 버전만 유지하도록 구버전 APK를 자동 정리합니다.
 5. **인앱 원클릭 APK 다운로드 & 설치 (`InAppApkUpdater`)**:
    - 앱 실행 시 `/api/v1/health`의 최신 버전과 `BuildConfig.VERSION_CODE`를 비교해 업데이트 다이얼로그를 표시합니다.
@@ -156,6 +156,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-06 | 스모크 게이트 통과 시 `main` push에서도 `fridge-manager-latest.apk`·`latest.json` 자동 승격하도록 변경 (`workflow_dispatch` `upload_latest=false`로 프리뷰 전용 선택 가능) | `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | CI `ubuntu-latest` 에뮬레이터 KVM 권한 활성화(`/dev/kvm`), API 33 + RAM 2048MB 안정화 및 `.gitattributes` LF 고정 반영 | `.github/workflows/deploy-android-apk.yml`, `.gitattributes` |
 | 2026-12-06 | Phase 17 — CI Release APK 에뮬레이터 스모크 게이트 추가, `latest.apk` 태그/수동 승격 분리, 인앱 원클릭 APK 다운로드·설치(`InAppApkUpdater`) 가이드 반영 | `docs/04-guides/02-android-setup.md` |
 | 2026-11-21 | APK 보안 하드닝 지침 추가 — `network_security_config.xml` 기반 Release HTTPS 강제, 백업(`allowBackup`/`data_extraction_rules`) 토큰·DB 제외, 로그아웃 시 서버 토큰 폐기 및 Room·WorkManager 초기화, `Authorization` 로그 마스킹, `proguard-rules.pro` 및 `.gitignore` 규칙 명시 | `docs/04-guides/02-android-setup.md` |

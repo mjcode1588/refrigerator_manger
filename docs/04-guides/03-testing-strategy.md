@@ -164,7 +164,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
      - 실제 서명된 Release APK를 Android 에뮬레이터에 `adb install -r`로 설치 및 실행(`am start -W`)
      - 앱 프로세스 생존(`pidof`), Logcat `FATAL EXCEPTION` / `ANR` 0건, UI 계층(`uiautomator dump`) 정상 렌더링 검증
      - **실패 시 OCI 배포 단계를 원천 차단**하여 R8 누락·부팅 크래시·무한 로딩 APK의 배포를 방지
-  4. **안전 배포 분리**: 일반 `main` push는 프리뷰 버전 파일(`fridge-manager-v*.apk`)만 업로드하며, `v*` 태그 push 또는 `workflow_dispatch(upload_latest=true)`일 때만 가족용 `fridge-manager-latest.apk` 및 `latest.json`을 갱신
+  4. **게이트 기반 자동 배포**: 스모크 게이트를 통과한 `main` push·`v*` 태그 push는 자동으로 `fridge-manager-latest.apk`와 `latest.json`을 갱신하여 인앱 업데이트에 반영 (`workflow_dispatch`에서 `upload_latest=false` 지정 시 프리뷰만 업로드)
 
 ### 4.3 2단계: 서버 및 앱 배포
 - **백엔드 배포**: OCI Compute VM(Always Free)에 FastAPI + Caddy(HTTPS) 배포 및 선택 DB(Oracle ADB 또는 Supabase) `alembic upgrade head` 적용

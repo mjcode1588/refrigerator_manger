@@ -76,10 +76,8 @@ jobs:
 
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             SHOULD_UPDATE_LATEST="${INPUT_UPLOAD_LATEST:-true}"
-          elif [ "${GITHUB_REF_TYPE}" = "tag" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
-            SHOULD_UPDATE_LATEST="true"
           else
-            SHOULD_UPDATE_LATEST="false"
+            SHOULD_UPDATE_LATEST="true"
           fi
 
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
