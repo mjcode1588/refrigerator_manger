@@ -19,12 +19,14 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
+import javax.inject.Named
 import javax.inject.Singleton
 
 @Module
@@ -50,7 +52,12 @@ object AppModule {
             redactHeader("Authorization")
             level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
         }
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
         return OkHttpClient.Builder()
+            .dispatcher(dispatcher)
             .dns(resilientDns)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -60,6 +67,48 @@ object AppModule {
             .authenticator(tokenAuthenticator)
             .addInterceptor(logging)
             .build()
+    }
+
+    /**
+     * TokenAuthenticator 전용 OkHttpClient.
+     * 메인 OkHttpClient의 Dispatcher와 완전히 분리해 다수의 병렬 API 요청이 동시에 401을 받아
+     * 호스트 동시 요청 슬롯을 점유하더라도 /auth/refresh가 데드락에 빠지지 않도록 보장한다.
+     */
+    @Provides
+    @Singleton
+    @Named("authRefresh")
+    fun provideAuthRefreshOkHttpClient(
+        diagnosticInterceptor: DiagnosticInterceptor,
+        resilientDns: ResilientDns,
+    ): OkHttpClient {
+        val logging = HttpLoggingInterceptor().apply {
+            redactHeader("Authorization")
+            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BODY else HttpLoggingInterceptor.Level.NONE
+        }
+        return OkHttpClient.Builder()
+            .dispatcher(Dispatcher())
+            .dns(resilientDns)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .addInterceptor(diagnosticInterceptor)
+            .addInterceptor(logging)
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    @Named("authRefresh")
+    fun provideAuthRefreshApiService(
+        @Named("authRefresh") okHttpClient: OkHttpClient,
+        json: Json,
+    ): ApiService {
+        return Retrofit.Builder()
+            .baseUrl(BuildConfig.API_BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(ApiService::class.java)
     }
 
     @Provides

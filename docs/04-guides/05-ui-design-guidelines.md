@@ -1,7 +1,7 @@
 # 05. UI/UX 디자인 지침 및 Stitch MCP 워크플로우
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-25  
+> **최종 수정일**: 2026-12-06  
 > **관련 문서**: [프로젝트 개요](../01-planning/01-project-overview.md), [Android 개발 가이드](./02-android-setup.md), [보관 장소 및 재고 명세](../03-features/02-storage-and-inventory.md)
 
 ---
@@ -33,6 +33,8 @@
 | **새 품목 등록 (바텀시트)** | 사진으로 등록(카메라/앨범, 식재료·영수증·바코드 인식 모드, 프리뷰), 품목명, 보관 장소 트리 경로 선택, 카테고리, 수량/단위, 기한 입력 | `projects/14231993319818513329/screens/3a9fe1d84db44a4cbb99cf1bc164f131` | 시안 수정 완료 |
 | **식재료 상세정보 및 소비 기록 (통합 바텀시트)** | 품목 카드 클릭·`소비` 버튼 클릭 시 오픈 — 카테고리·D-Day 배지, 현재 보유 수량 스테퍼(`-`/`+`), 인라인 **먹고 남긴 양 기록**(빠른 비율 칩 `1/4`·`절반`·`3/4`·`전부`, `먹은 양`↔`남은 양` 연동 입력, 잔여량 미리보기 바, 한 줄 메모, `남은 양 기록`), 보관 장소 브레드크럼 및 `장소 이동`, 기한 정보·진행 바, 메모, `폐기`/`소비 완료` 액션 | `projects/14231993319818513329/screens/775d25d604ea45d38afd18459dc8bfab` | 통합 시안 확정 |
 | **가족·알림 설정** | 메인 탭 2 — 구성원/초대 코드, WorkManager 로컬 알림 설정, 변경 이력 타임라인 | `projects/14231993319818513329/screens/a8c6c74d1dca43e58b31c77cc6ef8f05` | 시안 생성 완료 |
+| **앱 시작 · 서버 연결 대기 (Launch Gate)** | 로그인과 별개로 앱 진입 시 서버 연결(`/api/v1/health`)을 확인하는 미니멀 런치 화면 — 브랜드 엠블럼, 모던 블루 스피너, 실시간 연결 상태 칩, 버전 표기 | `projects/14231993319818513329/screens/a67c73b93e654585a921a3d9c618c78b` | 구현 완료 |
+| **앱 시작 · 서버 연결 실패 (Launch Gate Error)** | 서버 연결 실패 시 표시 — 원인 배지(DNS/타임아웃/오프라인/점검 등), 자동 기록된 진단 로그 요약 박스, `다시 연결하기` CTA, `오류 로그 자세히 보기` 액션 | `projects/14231993319818513329/screens/32b21460fa3448408b94295899b3c144` | 구현 완료 |
 
 ---
 
@@ -91,3 +93,5 @@
 - **2026-11-25**: Stitch MCP `인증 및 가구 온보딩` 시안(`5355023e5b484c05b05ecc476efc7f15`) 개편 — 카카오/Google 소셜 로그인 버튼을 제거하고, `로그인` / `가족 등록` 2단 세그먼트 탭, 아이디·비밀번호(표시/숨김 토글) 소프트 필 입력창, `#00685F` 로그인 버튼 및 `"우리집 가족 전용 · 2인 등록 완료 시 외부 가입 자동 차단"` 보안 배지 반영.
 - **2026-11-25**: **Phase 5.3 Android UI 현대화 (`ui-skills` 적용) 완료** — `android/DESIGN.md` 및 `design-plans/01~04` 수립 후 `Theme.kt`(`FreshTypography` M3 스케일 복원·`FreshKitchenShapes`·`FreshKitchenMotion`), `MainActivity.kt`(Crossfade·방향성 탭 전환·Outlined/Rounded 활성 아이콘), `AuthOnboardingScreen.kt`(미니멀 브랜드 엠블럼·플랫 16dp 카드·세그먼트 전환), `InventoryScreen.kt`(통합 상단바·빈 상태 CTA·삭제/폐기 확인 다이얼로그·`animateItem()`·이모지 전면 벡터화), `FamilyAndSettingsScreen.kt`(로그아웃 확인 다이얼로그·알림 `AnimatedVisibility`·플랫 16dp 카드) 반영 및 Gradle 8.9 `testDebugUnitTest`·`assembleDebug` 통과.
 - **2026-11-25**: **Android 어댑티브 앱 아이콘 및 알림 아이콘 적용** — `#00685F` 딥 틸 배경 + 미니멀 냉장고 벡터(`ic_launcher_foreground.xml`), Android 13+ 테마 아이콘용 모노크롬 레이어(`ic_launcher_monochrome.xml`), `mipmap-anydpi-v26/ic_launcher(.xml/_round.xml)`, `AndroidManifest.xml` 등록 및 `NotificationHelper.kt` 전용 알림 아이콘(`ic_notification_fridge.xml`) 적용.
+- **2026-12-06**: Stitch MCP **앱 시작 · 서버 연결 게이트(Launch Gate)** 시안 2종 생성 및 등록 — 연결 대기 스피너 화면(`a67c73b93e654585a921a3d9c618c78b`) 및 연결 실패·진단 로그 요약 화면(`32b21460fa3448408b94295899b3c144`), Minimal Modern White(`#FFFFFF`/`#F2F4F6`, `#3182F6`, `#191F28`) 톤 적용.
+- **2026-12-06**: 확정된 **앱 시작 · 서버 연결 게이트(Launch Gate)** 시안 2종을 Android `LaunchConnectionGateScreen.kt` 및 `MainActivity.kt` 최상단 진입 흐름에 반영 완료 (`testDebugUnitTest`·`assembleDebug` 통과).

@@ -1,6 +1,8 @@
 package com.fridge.manager.ui.main
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +13,8 @@ import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.diagnostics.DiagnosticErrorKind
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.diagnostics.DiagnosticLogStore
+import com.fridge.manager.core.diagnostics.LaunchConnectionClassifier
+import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.CreateDiagnosticReportRequest
 import com.fridge.manager.core.network.CreateItemRequest
@@ -139,6 +143,8 @@ class MainViewModel @Inject constructor(
 
     private var refreshJob: Job? = null
     private var secondaryRefreshJob: Job? = null
+    private var launchCheckJob: Job? = null
+    private var launchCheckAttempt: Int = 0
     private var activeRefreshHouseholdId: Long? = null
     private var menuPollingJob: Job? = null
 
@@ -181,8 +187,89 @@ class MainViewModel @Inject constructor(
     private val _appUpdateInfo = MutableStateFlow<com.fridge.manager.domain.model.AppUpdateInfo?>(null)
     val appUpdateInfo: StateFlow<com.fridge.manager.domain.model.AppUpdateInfo?> = _appUpdateInfo.asStateFlow()
 
+    private val _serverConnectionState = MutableStateFlow<ServerConnectionState>(
+        ServerConnectionState.Checking(),
+    )
+    val serverConnectionState: StateFlow<ServerConnectionState> = _serverConnectionState.asStateFlow()
+
     init {
-        checkAppUpdate()
+        checkServerConnectionOnLaunch()
+    }
+
+    fun checkServerConnectionOnLaunch() {
+        launchCheckJob?.cancel()
+        launchCheckAttempt += 1
+        val attempt = launchCheckAttempt
+        val stepLabel = if (attempt == 1) "서버 상태 확인 중" else "재연결 시도 중 (${attempt}회)"
+        _serverConnectionState.value = ServerConnectionState.Checking(
+            stepLabel = stepLabel,
+            attempt = attempt,
+        )
+
+        launchCheckJob = viewModelScope.launch {
+            val startedNs = System.nanoTime()
+            val latestLogIdBefore = diagnosticLogStore.events.value.firstOrNull()?.id
+
+            val healthOutcome = runCatching {
+                repository.checkServerHealth(timeoutMs = LAUNCH_HEALTH_TIMEOUT_MS)
+            }
+
+            healthOutcome.onSuccess { health ->
+                _appUpdateInfo.value = repository.extractAppUpdateInfo(health)
+                _serverConnectionState.value = ServerConnectionState.Connected
+            }.onFailure { err ->
+                if (err is CancellationException && err !is TimeoutCancellationException) {
+                    throw err
+                }
+                val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+                val networkAvailable = isDeviceNetworkAvailable()
+                val classified = LaunchConnectionClassifier.classify(
+                    err = err,
+                    elapsedMs = elapsedMs,
+                    isNetworkAvailable = networkAvailable,
+                )
+
+                val latestAfter = diagnosticLogStore.events.value.firstOrNull()
+                val recordedEvent = if (
+                    latestAfter != null &&
+                    latestAfter.id != latestLogIdBefore &&
+                    latestAfter.path.contains("/health")
+                ) {
+                    latestAfter
+                } else {
+                    diagnosticLogStore.record(
+                        method = "GET",
+                        path = "/api/v1/health",
+                        statusCode = classified.statusCode,
+                        errorKind = classified.errorKind,
+                        elapsedMs = elapsedMs,
+                        summary = classified.detail,
+                        stage = "launch_connection_gate",
+                        errorType = classified.errorType,
+                        hint = classified.hint,
+                    )
+                }
+
+                _serverConnectionState.value = ServerConnectionState.Failed(
+                    badge = classified.badge,
+                    title = classified.title,
+                    detail = classified.detail,
+                    logPreview = LaunchConnectionClassifier.formatLogPreview(recordedEvent),
+                    isMaintenance = classified.isMaintenance,
+                    attempt = attempt,
+                )
+            }
+        }
+    }
+
+    private fun isDeviceNetworkAvailable(): Boolean {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val activeNetwork = cm.activeNetwork ?: return false
+            val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
     }
 
     fun checkAppUpdate() = viewModelScope.launch {
@@ -433,11 +520,17 @@ class MainViewModel @Inject constructor(
                                     runStepWithTimeout { repository.getShoppingItems(hhId) }
                                 }
 
-                                householdsDeferred.await()
+                                val householdsResult = householdsDeferred.await()
                                 val locResult = locationsDeferred.await()
                                 val itemsResult = itemsDeferred.await()
-                                categoriesDeferred.await()
-                                shoppingDeferred.await()
+                                val categoriesResult = categoriesDeferred.await()
+                                val shoppingResult = shoppingDeferred.await()
+
+                                recordStepTimeoutIfNeeded("households", householdsResult)
+                                recordStepTimeoutIfNeeded("locations", locResult)
+                                recordStepTimeoutIfNeeded("items", itemsResult)
+                                recordStepTimeoutIfNeeded("categories", categoriesResult)
+                                recordStepTimeoutIfNeeded("shopping", shoppingResult)
 
                                 val firstCoreError = locResult.exceptionOrNull() ?: itemsResult.exceptionOrNull()
                                 if (firstCoreError != null) {
@@ -446,6 +539,16 @@ class MainViewModel @Inject constructor(
                             }
                         }
                     } catch (err: TimeoutCancellationException) {
+                        diagnosticLogStore.record(
+                            method = "SYNC",
+                            path = "/api/v1/households/$hhId/*",
+                            errorKind = DiagnosticErrorKind.TIMEOUT,
+                            elapsedMs = CORE_REFRESH_TIMEOUT_MS,
+                            summary = "핵심 데이터 동기화가 ${CORE_REFRESH_TIMEOUT_MS / 1000}초를 초과해 중단되었습니다.",
+                            stage = "refresh_all_core",
+                            errorType = "TimeoutCancellationException",
+                            hint = err.message?.take(200),
+                        )
                         coreFailureReason = "서버 응답이 12초 이상 지연되어 오프라인 캐시를 표시 중입니다."
                     }
 
@@ -516,6 +619,22 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    private fun recordStepTimeoutIfNeeded(stepName: String, result: Result<*>) {
+        val err = result.exceptionOrNull()
+        if (err is TimeoutCancellationException) {
+            diagnosticLogStore.record(
+                method = "SYNC",
+                path = "/api/v1/$stepName",
+                errorKind = DiagnosticErrorKind.TIMEOUT,
+                elapsedMs = STEP_REFRESH_TIMEOUT_MS,
+                summary = "$stepName 동기화 응답이 ${STEP_REFRESH_TIMEOUT_MS / 1000}초를 초과했습니다.",
+                stage = "refresh_all:$stepName",
+                errorType = "TimeoutCancellationException",
+                hint = err.message?.take(200),
+            )
+        }
+    }
+
     private fun formatSyncFailureReason(err: Throwable): String {
         return when (err) {
             is TimeoutCancellationException, is SocketTimeoutException ->
@@ -532,6 +651,7 @@ class MainViewModel @Inject constructor(
     }
 
     companion object {
+        private const val LAUNCH_HEALTH_TIMEOUT_MS = 8_000L
         private const val STEP_REFRESH_TIMEOUT_MS = 10_000L
         private const val CORE_REFRESH_TIMEOUT_MS = 12_000L
     }

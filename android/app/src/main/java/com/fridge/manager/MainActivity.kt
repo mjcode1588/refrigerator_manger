@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.core.update.ApkDownloadState
 import com.fridge.manager.core.update.InAppApkUpdater
@@ -81,6 +82,7 @@ import com.fridge.manager.ui.main.MainViewModel
 import com.fridge.manager.ui.screens.AuthOnboardingScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
 import com.fridge.manager.ui.screens.InventoryScreen
+import com.fridge.manager.ui.screens.LaunchConnectionGateScreen
 import com.fridge.manager.ui.screens.LocalOkHttpClient
 import com.fridge.manager.ui.screens.ShoppingListScreen
 import com.fridge.manager.ui.screens.TodayMenuScreen
@@ -143,6 +145,7 @@ class MainActivity : ComponentActivity() {
                 val message by vm.message.collectAsState()
                 val isLoginLoading by vm.isLoginLoading.collectAsState()
                 val appUpdateInfo by vm.appUpdateInfo.collectAsState()
+                val serverConnectionState by vm.serverConnectionState.collectAsState()
                 val apkDownloadState by inAppApkUpdater.state.collectAsState()
                 val updateScope = rememberCoroutineScope()
 
@@ -176,8 +179,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(householdId) {
-                    if (householdId != null) {
+                LaunchedEffect(serverConnectionState, householdId) {
+                    if (serverConnectionState is ServerConnectionState.Connected && householdId != null) {
                         vm.refreshAll(force = false, showIndicator = false)
                     }
                 }
@@ -380,14 +383,21 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val isServerConnected = serverConnectionState is ServerConnectionState.Connected
                 val isOnboarding = token.isNullOrBlank() || householdId == null
+                val rootStage = when {
+                    !isServerConnected -> 0
+                    isOnboarding -> 1
+                    else -> 2
+                }
                 var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
                 ) { /* 거부되어도 앱 내 임박 품목 대시보드로 정상 확인 가능 */ }
 
-                LaunchedEffect(isOnboarding, notificationSettings.enabled) {
+                LaunchedEffect(isServerConnected, isOnboarding, notificationSettings.enabled) {
                     if (
+                        isServerConnected &&
                         !isOnboarding &&
                         notificationSettings.enabled &&
                         !hasRequestedNotificationPermission &&
@@ -404,14 +414,27 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Crossfade(
-                    targetState = isOnboarding,
+                    targetState = rootStage,
                     animationSpec = tween(
                         durationMillis = FreshKitchenMotion.StandardMs,
                         easing = FreshKitchenMotion.EnterEasing,
                     ),
                     label = "root_screen_transition",
-                ) { showOnboarding ->
-                    if (showOnboarding) {
+                ) { stage ->
+                    if (stage == 0) {
+                        Scaffold(
+                            containerColor = FreshKitchenColors.SurfaceWhite,
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                        ) { _ ->
+                            LaunchConnectionGateScreen(
+                                state = serverConnectionState,
+                                diagnosticLogs = diagnosticLogs,
+                                onRetry = vm::checkServerConnectionOnLaunch,
+                                onClearLogs = vm::clearDiagnosticLogs,
+                                onCopiedLogMessage = vm::showMessage,
+                            )
+                        }
+                    } else if (stage == 1) {
                         Scaffold(
                             containerColor = FreshKitchenColors.CanvasBackground,
                             snackbarHost = { SnackbarHost(snackbarHostState) },

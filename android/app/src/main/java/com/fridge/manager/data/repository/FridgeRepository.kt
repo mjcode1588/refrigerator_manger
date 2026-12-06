@@ -81,7 +81,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 import javax.inject.Singleton
 
-class ServerUnavailableException(val userMessage: String) : Exception(userMessage)
+class ServerUnavailableException(
+    val userMessage: String,
+    val isMaintenance: Boolean = false,
+    val isForceUpdate: Boolean = false,
+) : Exception(userMessage)
 class AuthApiException(userMessage: String) : Exception(userMessage)
 
 @Singleton
@@ -96,8 +100,8 @@ class FridgeRepository @Inject constructor(
     private val buildLocationTreeUseCase: BuildLocationTreeUseCase,
     private val calculateDDayUseCase: CalculateDDayUseCase,
 ) {
-    suspend fun checkServerHealth(): HealthResponseDto {
-        val health = withTimeout(4_000L) {
+    suspend fun checkServerHealth(timeoutMs: Long = 8_000L): HealthResponseDto {
+        val health = withTimeout(timeoutMs) {
             apiService.getHealth()
         }
         if (health.status != "healthy") {
@@ -105,21 +109,22 @@ class FridgeRepository @Inject constructor(
         }
         if (health.maintenance) {
             throw ServerUnavailableException(
-                health.maintenanceMessage?.takeIf { it.isNotBlank() }
+                userMessage = health.maintenanceMessage?.takeIf { it.isNotBlank() }
                     ?: "현재 서버 점검 중입니다. 잠시 후 다시 이용해 주세요.",
+                isMaintenance = true,
             )
         }
         if (BuildConfig.VERSION_CODE < health.minAndroidVersionCode) {
-            throw ServerUnavailableException("최신 버전의 앱으로 업데이트가 필요합니다.")
+            throw ServerUnavailableException(
+                userMessage = "최신 버전의 앱으로 업데이트가 필요합니다.",
+                isForceUpdate = true,
+            )
         }
         return health
     }
 
-    /** 서버 /health 응답의 최신 APK 메타데이터와 현재 앱 버전을 비교해 업데이트 정보를 반환한다. */
-    suspend fun checkAppUpdate(): com.fridge.manager.domain.model.AppUpdateInfo? {
-        val health = runCatching {
-            withTimeout(5_000L) { apiService.getHealth() }
-        }.getOrNull() ?: return null
+    /** 이미 조회한 /health 응답에서 앱 업데이트 정보를 추출한다. */
+    fun extractAppUpdateInfo(health: HealthResponseDto): com.fridge.manager.domain.model.AppUpdateInfo? {
         val latestCode = health.latestAndroidVersionCode ?: return null
         val rawUrl = health.androidDownloadUrl?.takeIf { it.isNotBlank() } ?: return null
         val resolvedUrl = resolveMediaUrl(rawUrl) ?: return null
@@ -135,6 +140,14 @@ class FridgeRepository @Inject constructor(
             downloadUrl = resolvedUrl,
             isForceUpdate = isForce,
         )
+    }
+
+    /** 서버 /health 응답의 최신 APK 메타데이터와 현재 앱 버전을 비교해 업데이트 정보를 반환한다. */
+    suspend fun checkAppUpdate(): com.fridge.manager.domain.model.AppUpdateInfo? {
+        val health = runCatching {
+            withTimeout(5_000L) { apiService.getHealth() }
+        }.getOrNull() ?: return null
+        return extractAppUpdateInfo(health)
     }
 
     /** 서버 Refresh Token 폐기(실패해도 무시) 후 토큰·Room 캐시를 일괄 삭제한다. */

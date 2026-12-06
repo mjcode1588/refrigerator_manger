@@ -301,6 +301,22 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
   - [x] `server/` `INBOX_READ_KEY` 설정·`require_inbox_access` 의존성(24자 이상 + 상수시간 비교) 적용으로 로컬 PC에 가족 로그인 비밀번호를 저장하지 않고 진단/피드백 조회·완료 처리만 격리 허용 + `pytest` 검증
   - [x] `scripts/check_inbox_hook.py`, `fetch_diagnostics.py`, `fetch_feedback.py`, `inbox.env.example`에 `FRIDGE_INBOX_KEY` 우선 인증 적용
 
+### Phase 20: 앱 시작 · 서버 연결 게이트(Launch Connection Gate) 및 연결 실패 상세 진단 로깅
+로그인 여부와 별개로 앱 실행 직후 깔끔한 전용 런치 화면에서 서버 연결(`/api/v1/health`)을 먼저 확인하고, 연결이 성공해야 다음 화면(로그인 온보딩 또는 메인 탭)으로 전환되도록 구성합니다. 연결에 실패한 경우에는 실패 사유와 상세 진단 로그를 자동 기록·표시하여 즉시 원인을 파악할 수 있게 합니다.
+- [x] **Stitch MCP 시안 생성 및 문서화**: Minimal Modern White 기반 런치 연결 대기 화면(`a67c73b93e654585a921a3d9c618c78b`) 및 연결 실패·로그 요약 화면(`32b21460fa3448408b94295899b3c144`) 시안 생성, `05-ui-design-guidelines.md` 및 `02-roadmap.md` 등록
+- [x] **연결 실패 근본 버그 핫픽스 (401 토큰 갱신 OkHttp 데드락 & 타임아웃 로깅 누락)**:
+  - [x] `TokenAuthenticator`가 메인 `OkHttpClient`(`maxRequestsPerHost=5`)를 공유해 5개 병렬 동기화 요청의 동시 401 시 `/auth/refresh`가 영구 대기하는 데드락 해소 — 전용 `OkHttpClient`/`Dispatcher`(authenticator 제외) 분리 및 메인 `Dispatcher.maxRequestsPerHost` 상향(16)
+  - [x] `MainViewModel.refreshAll()`의 `TimeoutCancellationException` 발생 시 `DiagnosticLogStore`에 명시적 타임아웃 로그 기록(코루틴 취소 시 `DiagnosticInterceptor`의 `Canceled` 필터로 인해 로그가 누락되는 사각지대 제거)
+- [x] **Android 런치 연결 게이트 상태·로깅 구현**:
+  - [x] `ServerConnectionState`(`Checking`, `Connected`, `Failed`) 및 `MainViewModel.checkServerConnectionOnLaunch()` 구현 (`GET /api/v1/health` 호출, 점검 모드 `maintenance=true` 감지, 타임아웃·재시도 지원)
+  - [x] 연결 실패 시 예외 분류(DNS 조회 실패·응답 타임아웃·연결 거부·TLS/SSL 오류·네트워크 오프라인·HTTP 5xx/점검 중), 소요 시간(ms), 엔드포인트, 기기 네트워크 상태를 `DiagnosticLogStore`에 자동 기록(중복 기록 방지)
+- [x] **Android 런치 연결 게이트 UI (`LaunchConnectionGateScreen.kt`) 및 진입 흐름 연동**:
+  - [x] Minimal Modern White 디자인 적용: 브랜드 엠블럼, 부드러운 원형 스피너, 연결 단계 상태 문구, 앱 버전 표기
+  - [x] 연결 실패 UI: 원인 배지, 실패 사유 설명, 자동 기록된 진단 로그 요약 박스, `다시 연결하기` CTA 버튼, `오류 로그 자세히 보기`(`DiagnosticLogBottomSheet` 연동, 로그아웃 상태에서도 조회·복사 가능)
+  - [x] `MainActivity.kt` 최상단 진입 흐름에 연결 게이트 적용(로그인 상태와 무관하게 서버 연결 확인 통과 후 `AuthOnboardingScreen` 또는 메인 4개 탭으로 `Crossfade` 전환)
+- [x] **자동화 테스트 및 빌드 검증**:
+  - [x] `MainViewModel` 런치 연결 게이트 상태 전이(성공·타임아웃·DNS 실패·점검 모드·재시도) 및 진단 로그 기록 단위 테스트 추가, `testDebugUnitTest`·`assembleDebug` 통과
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -312,6 +328,8 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 ---
 
 ## 변경 이력
+- **2026-12-06**: **Phase 20(앱 시작 · 서버 연결 게이트, 401 토큰 갱신 OkHttp 데드락 수정 및 타임아웃 로깅 보완) 구현 완료** — `AppModule`(`@Named("authRefresh")` 전용 `OkHttpClient`/`ApiService` 분리 및 메인 `maxRequestsPerHost=16`), `AuthNetwork`(`TokenAuthenticator` 전용 클라이언트 주입), `LaunchConnectionDiagnostics`·`LaunchConnectionGateScreen`·`FridgeRepository`·`MainViewModel`·`MainActivity`·`AndroidManifest`(`ACCESS_NETWORK_STATE`) 구현, `AuthNetworkTest`(동시 5요청 401 데드락 회귀 테스트)·`LaunchConnectionGateTest`(예외 6종 분류·로그 포맷 테스트) 추가 및 Gradle 8.12 `testDebugUnitTest`(21 passed)·`assembleDebug` 통과.
+- **2026-12-06**: **Phase 20(앱 시작 · 서버 연결 게이트 및 연결 실패 상세 진단 로깅) 등록 및 Stitch 시안 2종 생성** — 로그인과 별개로 앱 진입 시 서버 연결(`/api/v1/health`)을 먼저 확인하고 연결 실패 원인을 자동 로그 기록·표시하는 런치 게이트 화면 시안(`a67c73b93e654585a921a3d9c618c78b`, `32b21460fa3448408b94295899b3c144`)을 생성하고 `05-ui-design-guidelines.md` 및 `02-roadmap.md`에 등록.
 - **2026-11-21**: Phase 3.5 (Google Stitch MCP 기반 UI/UX 디자인 확정) 단계 및 마일스톤 플로우차트 추가, Phase 4에 Stitch 확정 디자인 기준 반영 명시.
 - **2026-11-21**: Stitch 확정 시안(`Fresh Kitchen Material`) 기반 Android Jetpack Compose UI 구현 완료 (`Theme.kt`, `AuthOnboardingScreen.kt`, `InventoryScreen.kt`, `FamilyAndSettingsScreen.kt`, `MainActivity.kt`) 및 `testDebugUnitTest` 통과.
 - **2026-11-21**: 백엔드 `pytest` 9건 전체 통과 확인; Android 품목 보관 장소 이동(`moveItem`) 및 상단 가구 스위처(`switchHousehold`) 추가 후 `testDebugUnitTest` 통과.

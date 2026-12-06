@@ -4,12 +4,20 @@ import com.fridge.manager.core.datastore.AuthTokenStore
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.AuthInterceptor
 import com.fridge.manager.core.network.TokenAuthenticator
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.mockwebserver.Dispatcher as MockDispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -141,5 +149,76 @@ class AuthNetworkTest {
         assertEquals(401, response.code)
         assertTrue("401 on /auth/refresh must clear tokens", store.cleared)
         assertNull(store.refreshToken)
+    }
+
+    @Test
+    fun `TokenAuthenticator handles 5 concurrent 401 requests without Dispatcher deadlock`() = runBlocking {
+        val store = FakeTokenStore(accessToken = "expired-access", refreshToken = "valid-refresh")
+        val json = Json { ignoreUnknownKeys = true }
+        val refreshCallCount = AtomicInteger(0)
+
+        server.dispatcher = object : MockDispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when {
+                    request.path == "/api/v1/auth/refresh" -> {
+                        refreshCallCount.incrementAndGet()
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "access_token": "fresh-access",
+                                  "refresh_token": "fresh-refresh",
+                                  "token_type": "bearer",
+                                  "expires_in": 3600,
+                                  "user": { "id": 1, "nickname": "tester" }
+                                }
+                                """.trimIndent(),
+                            )
+                    }
+                    request.getHeader("Authorization") == "Bearer fresh-access" -> {
+                        MockResponse().setResponseCode(200).setBody("[]")
+                    }
+                    else -> {
+                        MockResponse().setResponseCode(401).setBody("""{"error":"expired"}""")
+                    }
+                }
+            }
+        }
+
+        // Dedicated refresh client (mirrors AppModule @Named("authRefresh"))
+        val refreshClient = OkHttpClient.Builder()
+            .dispatcher(Dispatcher())
+            .build()
+        val refreshApi = Retrofit.Builder()
+            .baseUrl(server.url("/api/v1/"))
+            .client(refreshClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(ApiService::class.java)
+
+        // Even with default maxRequestsPerHost=5, 5 concurrent 401s must NOT deadlock
+        val mainClient = OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 5 })
+            .addInterceptor(AuthInterceptor(store, allowedHost = server.url("/").host))
+            .authenticator(TokenAuthenticator(store, Provider { refreshApi }))
+            .build()
+        val mainApi = Retrofit.Builder()
+            .baseUrl(server.url("/api/v1/"))
+            .client(mainClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(ApiService::class.java)
+
+        val results = withTimeout(5_000L) {
+            (1..5).map {
+                async { mainApi.getHouseholds() }
+            }.awaitAll()
+        }
+
+        assertEquals(5, results.size)
+        assertEquals("Refresh should be deduplicated to a single call", 1, refreshCallCount.get())
+        assertEquals("fresh-access", store.accessToken)
+        assertEquals("fresh-refresh", store.refreshToken)
     }
 }

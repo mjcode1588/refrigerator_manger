@@ -11,6 +11,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Provider
 
 class AuthInterceptor internal constructor(
@@ -60,7 +61,7 @@ class TokenAuthenticator internal constructor(
     @Inject
     constructor(
         tokenStorage: TokenStorage,
-        apiServiceProvider: Provider<ApiService>,
+        @Named("authRefresh") apiServiceProvider: Provider<ApiService>,
     ) : this(
         tokenStorage = tokenStorage as AuthTokenStore,
         apiServiceProvider = apiServiceProvider,
