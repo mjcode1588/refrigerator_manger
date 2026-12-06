@@ -214,7 +214,7 @@ class MainViewModel @Inject constructor(
         val list = repository.login(username = username, password = password)
         _households.value = list
         ensureNotificationScheduleSynced()
-        refreshAll()
+        refreshAll(force = false, showIndicator = false)
     }
 
     fun register(
@@ -231,14 +231,14 @@ class MainViewModel @Inject constructor(
         )
         _households.value = list
         ensureNotificationScheduleSynced()
-        refreshAll()
+        refreshAll(force = false, showIndicator = false)
     }
 
     fun devLogin(nickname: String) = launchAuthFlow {
         val list = repository.devLogin(nickname)
         _households.value = list
         ensureNotificationScheduleSynced()
-        refreshAll()
+        refreshAll(force = false, showIndicator = false)
     }
 
     private suspend fun ensureNotificationScheduleSynced() {
@@ -283,7 +283,7 @@ class MainViewModel @Inject constructor(
             repository.createHousehold(name, createDefaultLocations)
             _households.value = repository.fetchAndSelectHousehold()
             ensureNotificationScheduleSynced()
-            refreshAll()
+            refreshAll(force = false, showIndicator = false)
         }.onFailure { _message.value = it.message ?: "가구 생성 실패" }
     }
 
@@ -292,7 +292,7 @@ class MainViewModel @Inject constructor(
             repository.joinHousehold(code)
             _households.value = repository.fetchAndSelectHousehold()
             ensureNotificationScheduleSynced()
-            refreshAll()
+            refreshAll(force = false, showIndicator = false)
         }.onFailure { _message.value = it.message ?: "초대 참여 실패" }
     }
 
@@ -459,7 +459,7 @@ class MainViewModel @Inject constructor(
         _aiMenuStatus.value = null
         _lastMenuError.value = null
         tokenStorage.saveCurrentHouseholdId(householdId)
-        refreshAll()
+        refreshAll(force = false, showIndicator = false)
     }
 
     fun updateNickname(newNickname: String) = viewModelScope.launch {

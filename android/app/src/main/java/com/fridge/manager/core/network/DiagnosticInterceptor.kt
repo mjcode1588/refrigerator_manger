@@ -36,6 +36,9 @@ class DiagnosticInterceptor @Inject constructor(
         val response = try {
             chain.proceed(request)
         } catch (err: IOException) {
+            if (chain.call().isCanceled() || err.message.equals("Canceled", ignoreCase = true)) {
+                throw err
+            }
             val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
             val isTimeout = err is SocketTimeoutException ||
                 err.message?.contains("timeout", ignoreCase = true) == true
