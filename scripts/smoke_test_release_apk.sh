@@ -6,8 +6,8 @@ set -euo pipefail
 # 사용법: bash scripts/smoke_test_release_apk.sh <APK_PATH>
 
 APK_PATH="${1:-}"
-PACKAGE_NAME="com.fridge.manager"
-MAIN_ACTIVITY="${PACKAGE_NAME}/.MainActivity"
+PACKAGE_NAME="com.mjcode.fridgemanager"
+MAIN_ACTIVITY="${PACKAGE_NAME}/com.fridge.manager.MainActivity"
 
 if [ -z "${APK_PATH}" ] || [ ! -f "${APK_PATH}" ]; then
   echo "[SMOKE][ERROR] APK file not found: ${APK_PATH}" >&2

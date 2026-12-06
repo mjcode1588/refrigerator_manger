@@ -317,6 +317,18 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 - [x] **자동화 테스트 및 빌드 검증**:
   - [x] `MainViewModel` 런치 연결 게이트 상태 전이(성공·타임아웃·DNS 실패·점검 모드·재시도) 및 진단 로그 기록 단위 테스트 추가, `testDebugUnitTest`·`assembleDebug` 통과
 
+### Phase 21: Google Play 내부 테스트(Internal Testing) 트랙 `.aab` 배포 및 CI 자동화
+삼성 `보안 위험 자동 차단`과 `Google Play 프로텍트` 사이드로딩 경고를 완전히 해소하고, 가족 폰 자동 업데이트 및 Google Play 개발자 계정 휴면 방지를 위해 Google Play 내부 테스트 트랙(`.aab`) 배포 파이프라인을 구축합니다.
+- [x] **Android Play 정책 정합성 및 고유 패키지명 적용**:
+  - [x] `android/app/build.gradle.kts` `applicationId`를 고유 ID(`com.mjcode.fridgemanager`)로 전환 (`namespace = "com.fridge.manager"` 유지)
+  - [x] `AndroidManifest.xml`에서 Google Play 정책 제한 권한인 `REQUEST_INSTALL_PACKAGES` 제거
+  - [x] `scripts/smoke_test_release_apk.sh` 패키지명(`com.mjcode.fridgemanager`) 및 Activity 경로(`com.mjcode.fridgemanager/com.fridge.manager.MainActivity`) 동기화
+- [x] **GitHub Actions `.aab` 빌드 및 Play 내부 테스트 자동 업로드**:
+  - [x] `.github/workflows/deploy-android-apk.yml`에 서명된 `bundleRelease`(`.aab`) 빌드 및 Artifact 업로드 추가(최초 1회 Play Console 수동 업로드용)
+  - [x] `PLAY_SERVICE_ACCOUNT_JSON` 시크릿이 설정된 경우 `r0adkll/upload-google-play@v1`로 `track: internal` 자동 업로드 연동
+- [x] **검증 및 문서화**:
+  - [x] Gradle `testDebugUnitTest`·`assembleDebug`·`bundleDebug` 검증 및 `docs/04-guides/02-android-setup.md` Play 내부 테스트 최초 등록·서비스 계정 연동 가이드 반영
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -328,6 +340,7 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 ---
 
 ## 변경 이력
+- **2026-12-06**: **Phase 21(Google Play 내부 테스트 트랙 `.aab` 배포 및 CI 자동화) 구현 완료** — `applicationId`를 `com.mjcode.fridgemanager`로 전환(`namespace` 유지), `REQUEST_INSTALL_PACKAGES` 제거, `smoke_test_release_apk.sh` 동기화, `.github/workflows/deploy-android-apk.yml`에 서명된 `bundleRelease`(`.aab`) Artifact 및 `PLAY_SERVICE_ACCOUNT_JSON` 기반 `r0adkll/upload-google-play@v1`(`track: internal`) 자동 업로드 추가, Gradle 8.12 `testDebugUnitTest`·`assembleDebug`·`bundleDebug` 및 워크플로우 YAML 검증 통과.
 - **2026-12-06**: **Phase 20(앱 시작 · 서버 연결 게이트, 401 토큰 갱신 OkHttp 데드락 수정 및 타임아웃 로깅 보완) 구현 완료** — `AppModule`(`@Named("authRefresh")` 전용 `OkHttpClient`/`ApiService` 분리 및 메인 `maxRequestsPerHost=16`), `AuthNetwork`(`TokenAuthenticator` 전용 클라이언트 주입), `LaunchConnectionDiagnostics`·`LaunchConnectionGateScreen`·`FridgeRepository`·`MainViewModel`·`MainActivity`·`AndroidManifest`(`ACCESS_NETWORK_STATE`) 구현, `AuthNetworkTest`(동시 5요청 401 데드락 회귀 테스트)·`LaunchConnectionGateTest`(예외 6종 분류·로그 포맷 테스트) 추가 및 Gradle 8.12 `testDebugUnitTest`(21 passed)·`assembleDebug` 통과.
 - **2026-12-06**: **Phase 20(앱 시작 · 서버 연결 게이트 및 연결 실패 상세 진단 로깅) 등록 및 Stitch 시안 2종 생성** — 로그인과 별개로 앱 진입 시 서버 연결(`/api/v1/health`)을 먼저 확인하고 연결 실패 원인을 자동 로그 기록·표시하는 런치 게이트 화면 시안(`a67c73b93e654585a921a3d9c618c78b`, `32b21460fa3448408b94295899b3c144`)을 생성하고 `05-ui-design-guidelines.md` 및 `02-roadmap.md`에 등록.
 - **2026-11-21**: Phase 3.5 (Google Stitch MCP 기반 UI/UX 디자인 확정) 단계 및 마일스톤 플로우차트 추가, Phase 4에 Stitch 확정 디자인 기준 반영 명시.

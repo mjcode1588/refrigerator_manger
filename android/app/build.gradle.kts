@@ -42,7 +42,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.fridge.manager"
+        applicationId = "com.mjcode.fridgemanager"
         minSdk = 26
         targetSdk = 35
         versionCode = resolveConfig("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1

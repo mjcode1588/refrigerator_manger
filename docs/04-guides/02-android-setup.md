@@ -149,6 +149,11 @@ keytool -genkeypair -v \
    - 사용자가 **`바로 업데이트`**를 누르면 외부 브라우저로 이동하지 않고 앱 내부에서 `OkHttpClient`로 진행률과 함께 APK를 다운로드한 뒤, `FileProvider` + `REQUEST_INSTALL_PACKAGES` 권한을 통해 즉시 Android 시스템 설치 화면을 실행합니다(실패 시 브라우저 폴백 지원).
 6. **백업 및 선택적 MYBOX 미러**:
    - GitHub Actions Artifact에 14일간 백업하고, `NAVER_MY_BOX` 시크릿이 있는 경우 `scripts/upload_to_mybox.py`로 미러 업로드를 시도합니다(`continue-on-error: true`).
+7. **Google Play 내부 테스트(Internal Testing) `.aab` 배포 (Phase 21)**:
+   - 고유 `applicationId`(`com.mjcode.fridgemanager`) 및 Play 정책 준수(`REQUEST_INSTALL_PACKAGES` 제거) 상태로 서명된 `bundleRelease`(`.aab`)를 함께 빌드하고 Actions Artifact(`fridge-manager-v{versionName}-b{versionCode}.aab`)로 업로드합니다.
+   - **최초 1회 수동 등록**: Google Play Console에서 새 앱(`우리집 냉장고`) 생성 후 **테스트 > 내부 테스트**에 첫 `.aab`를 업로드하고 가족 이메일을 테스터로 등록합니다.
+   - **이후 100% 자동 업로드**: Google Cloud / Play Console에서 서비스 계정 JSON 키를 발급받아 GitHub Repository Secret `PLAY_SERVICE_ACCOUNT_JSON`에 등록하면, 스모크 게이트 통과 시 `r0adkll/upload-google-play@v1`가 자동으로 `track: internal`에 새 버전을 출시합니다.
+   - 삼성 `보안 위험 자동 차단` / `Play 프로텍트` 경고 없이 Play 스토어에서 자동 업데이트되며, 정기 업로드로 Google Play 개발자 계정 휴면 폐쇄도 예방됩니다.
 
 ---
 
@@ -156,6 +161,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-06 | Phase 21 — Google Play 내부 테스트 트랙 `.aab` 빌드·자동 업로드(`com.mjcode.fridgemanager`, `REQUEST_INSTALL_PACKAGES` 제거, `PLAY_SERVICE_ACCOUNT_JSON`) 가이드 추가 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `scripts/smoke_test_release_apk.sh`, `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | 스모크 게이트 통과 시 `main` push에서도 `fridge-manager-latest.apk`·`latest.json` 자동 승격하도록 변경 (`workflow_dispatch` `upload_latest=false`로 프리뷰 전용 선택 가능) | `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | CI `ubuntu-latest` 에뮬레이터 KVM 권한 활성화(`/dev/kvm`), API 33 + RAM 2048MB 안정화 및 `.gitattributes` LF 고정 반영 | `.github/workflows/deploy-android-apk.yml`, `.gitattributes` |
 | 2026-12-06 | Phase 17 — CI Release APK 에뮬레이터 스모크 게이트 추가, `latest.apk` 태그/수동 승격 분리, 인앱 원클릭 APK 다운로드·설치(`InAppApkUpdater`) 가이드 반영 | `docs/04-guides/02-android-setup.md` |

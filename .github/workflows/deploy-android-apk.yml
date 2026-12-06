@@ -101,14 +101,14 @@ jobs:
           printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > "${RUNNER_TEMP}/release-keystore.jks"
           chmod 600 "${RUNNER_TEMP}/release-keystore.jks"
 
-      - name: Build signed release APK
+      - name: Build signed release APK and AAB
         env:
           API_BASE_URL: ${{ secrets.ANDROID_API_BASE_URL }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle -p android assembleRelease \
+          gradle -p android assembleRelease bundleRelease \
             -PAPI_BASE_URL="${API_BASE_URL:-https://myfridges.duckdns.org/api/v1/}" \
             -PANDROID_VERSION_CODE="${VERSION_CODE}" \
             -PANDROID_VERSION_NAME="${VERSION_NAME}" \
@@ -117,16 +117,25 @@ jobs:
             -PANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS}" \
             -PANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
 
-      - name: Verify APK signature and prepare artifact
+      - name: Verify APK signature and prepare APK/AAB artifacts
         run: |
           RAW_APK="android/app/build/outputs/apk/release/app-release.apk"
+          RAW_AAB="android/app/build/outputs/bundle/release/app-release.aab"
           if [ ! -f "${RAW_APK}" ]; then
             echo "Signed release APK not found at ${RAW_APK}" >&2
+            exit 1
+          fi
+          if [ ! -f "${RAW_AAB}" ]; then
+            echo "Signed release AAB not found at ${RAW_AAB}" >&2
             exit 1
           fi
           APK_NAME="fridge-manager-v${VERSION_NAME}-b${VERSION_CODE}.apk"
           APK_PATH="${RUNNER_TEMP}/${APK_NAME}"
           cp "${RAW_APK}" "${APK_PATH}"
+
+          AAB_NAME="fridge-manager-v${VERSION_NAME}-b${VERSION_CODE}.aab"
+          AAB_PATH="${RUNNER_TEMP}/${AAB_NAME}"
+          cp "${RAW_AAB}" "${AAB_PATH}"
 
           BUILD_TOOLS_DIR="$(ls -1 "${ANDROID_HOME}/build-tools" | sort -V | tail -n 1)"
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_DIR}/apksigner" verify --print-certs "${APK_PATH}"
@@ -137,6 +146,8 @@ jobs:
 
           echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
           echo "APK_PATH=${APK_PATH}" >> "$GITHUB_ENV"
+          echo "AAB_NAME=${AAB_NAME}" >> "$GITHUB_ENV"
+          echo "AAB_PATH=${AAB_PATH}" >> "$GITHUB_ENV"
           echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
           echo "APK_SIZE_BYTES=${APK_SIZE_BYTES}" >> "$GITHUB_ENV"
           echo "BUILT_AT_UTC=${BUILT_AT_UTC}" >> "$GITHUB_ENV"
@@ -176,6 +187,36 @@ jobs:
           name: ${{ env.APK_NAME }}
           path: ${{ env.APK_PATH }}
           retention-days: 14
+
+      - name: Upload AAB workflow artifact (Google Play)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.AAB_NAME }}
+          path: ${{ env.AAB_PATH }}
+          retention-days: 14
+
+      - name: Check Google Play upload configuration
+        id: play_config
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "PLAY_SERVICE_ACCOUNT_JSON secret is not configured; skipping automatic Google Play upload (download .aab from workflow artifact for initial manual upload)."
+          fi
+
+      - name: Upload AAB to Google Play (Internal Testing)
+        if: steps.play_config.outputs.enabled == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.mjcode.fridgemanager
+          releaseFiles: ${{ env.AAB_PATH }}
+          track: internal
+          status: completed
+          releaseName: v${{ env.VERSION_NAME }} (${{ env.VERSION_CODE }})
 
       - name: Deploy signed APK to OCI server
         env:
