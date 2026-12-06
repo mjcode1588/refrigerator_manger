@@ -124,6 +124,9 @@ class MainViewModel @Inject constructor(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    private val _isShoppingRefreshing = MutableStateFlow(false)
+    val isShoppingRefreshing: StateFlow<Boolean> = _isShoppingRefreshing.asStateFlow()
+
     private val _syncError = MutableStateFlow<String?>(null)
     val syncError: StateFlow<String?> = _syncError.asStateFlow()
 
@@ -293,7 +296,7 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = it.message ?: "초대 참여 실패" }
     }
 
-    fun refreshAll(force: Boolean = true) {
+    fun refreshAll(force: Boolean = true, showIndicator: Boolean = false) {
         viewModelScope.launch {
             val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
             if (!force && refreshJob?.isActive == true && activeRefreshHouseholdId == hhId) {
@@ -302,7 +305,9 @@ class MainViewModel @Inject constructor(
             refreshJob?.cancel()
             activeRefreshHouseholdId = hhId
             refreshJob = viewModelScope.launch {
-                _isRefreshing.value = true
+                if (showIndicator) {
+                    _isRefreshing.value = true
+                }
                 try {
                     runCatching { ensureNotificationScheduleSynced() }
                     var coreFailureReason: String? = null
@@ -746,13 +751,13 @@ class MainViewModel @Inject constructor(
 
     fun refreshShoppingItems() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        _isRefreshing.value = true
+        _isShoppingRefreshing.value = true
         try {
             runStepWithTimeout {
                 repository.getShoppingItems(hhId)
             }.onFailure { _message.value = formatSyncFailureReason(it) }
         } finally {
-            _isRefreshing.value = false
+            _isShoppingRefreshing.value = false
         }
     }
 
@@ -1067,6 +1072,7 @@ class MainViewModel @Inject constructor(
         repository.logout()
         ExpiryCheckWorker.cancel(appContext)
         _isRefreshing.value = false
+        _isShoppingRefreshing.value = false
         _syncError.value = null
         _households.value = emptyList()
         _memberCount.value = null

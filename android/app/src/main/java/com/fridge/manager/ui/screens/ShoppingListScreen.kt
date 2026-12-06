@@ -76,6 +76,9 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import androidx.compose.material.icons.outlined.Kitchen
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.LaunchedEffect
 import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import com.fridge.manager.domain.model.StorageLocationNode
 import java.time.LocalDate
@@ -119,9 +122,26 @@ fun ShoppingListScreen(
         }
     }
 
+    val pullToRefreshState = rememberPullToRefreshState()
+    LaunchedEffect(isRefreshing) {
+        if (!isRefreshing) {
+            pullToRefreshState.snapTo(0f)
+        }
+    }
+
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
+        state = pullToRefreshState,
+        indicator = {
+            if (isRefreshing || pullToRefreshState.distanceFraction > 0.05f) {
+                PullToRefreshDefaults.Indicator(
+                    state = pullToRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
+        },
         modifier = Modifier
             .fillMaxSize()
             .background(FreshKitchenColors.CanvasBackground),

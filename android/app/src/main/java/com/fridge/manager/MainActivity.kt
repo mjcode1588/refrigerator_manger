@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 val memberCount by vm.memberCount.collectAsState()
                 val monthlyStats by vm.monthlyStats.collectAsState()
                 val isRefreshing by vm.isRefreshing.collectAsState()
+                val isShoppingRefreshing by vm.isShoppingRefreshing.collectAsState()
                 val syncError by vm.syncError.collectAsState()
                 val readdPromptItem by vm.readdPromptItem.collectAsState()
                 val categories by vm.categories.collectAsState()
@@ -174,7 +175,7 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(householdId) {
                     if (householdId != null) {
-                        vm.refreshAll(force = false)
+                        vm.refreshAll(force = false, showIndicator = false)
                     }
                 }
 
@@ -595,7 +596,7 @@ class MainActivity : ComponentActivity() {
                                             expiringOnlyInitial = openExpiring,
                                             isRefreshing = isRefreshing,
                                             syncError = syncError,
-                                            onRefresh = { vm.refreshAll(force = true) },
+                                            onRefresh = { vm.refreshAll(force = true, showIndicator = true) },
                                             onSwitchHousehold = vm::switchHousehold,
                                             onUpdateHouseholdName = vm::updateHouseholdName,
                                             onCreateLocation = { parentId, name, storageType, icon ->
@@ -621,7 +622,7 @@ class MainActivity : ComponentActivity() {
                                             items = shoppingItems,
                                             categories = categories,
                                             flatLocations = flatLocations,
-                                            isRefreshing = isRefreshing,
+                                            isRefreshing = isShoppingRefreshing,
                                             onRefresh = vm::refreshShoppingItems,
                                             onTogglePurchased = vm::toggleShoppingItemPurchased,
                                             onCreateItem = vm::createShoppingItem,
