@@ -1,0 +1,11 @@
+{
+  "fridge-inbox-sync": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python ../scripts/check_inbox_hook.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
