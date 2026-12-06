@@ -20,6 +20,7 @@ COPY entrypoint.sh ./
 
 RUN sed -i 's/\r$//' /app/entrypoint.sh \
     && chmod +x /app/entrypoint.sh \
+    && mkdir -p /app/data/media \
     && useradd --create-home --shell /bin/sh appuser \
     && chown -R appuser:appuser /app
 

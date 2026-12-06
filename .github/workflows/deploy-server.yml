@@ -68,7 +68,9 @@ jobs:
           cd "$APP_DIR"
           git fetch origin main
           git reset --hard origin/main
-          docker compose -f server/compose.prod.yml up -d --build --remove-orphans
+          docker compose -f server/compose.prod.yml build api
+          docker compose -f server/compose.prod.yml run --rm --no-deps --user root --entrypoint sh api -c "mkdir -p /app/data/media && chown -R appuser:appuser /app/data/media"
+          docker compose -f server/compose.prod.yml up -d --remove-orphans
 
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:8000/api/v1/health; then
