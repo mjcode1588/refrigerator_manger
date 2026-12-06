@@ -39,12 +39,12 @@ val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
 
 android {
     namespace = "com.fridge.manager"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.mjcode.fridgemanager"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = resolveConfig("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = resolveConfig("ANDROID_VERSION_NAME") ?: "0.1.0"
 
@@ -71,6 +71,9 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
             isMinifyEnabled = true
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

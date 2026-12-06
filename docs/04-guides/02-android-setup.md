@@ -161,6 +161,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-06 | Phase 21.1 — Google Play API 36 필수 정책 대응(`compileSdk`/`targetSdk = 36`) 및 `debugSymbolLevel = "SYMBOL_TABLE"` 적용 | `android/app/build.gradle.kts`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | Phase 21 — Google Play 내부 테스트 트랙 `.aab` 빌드·자동 업로드(`com.mjcode.fridgemanager`, `REQUEST_INSTALL_PACKAGES` 제거, `PLAY_SERVICE_ACCOUNT_JSON`) 가이드 추가 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `scripts/smoke_test_release_apk.sh`, `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | 스모크 게이트 통과 시 `main` push에서도 `fridge-manager-latest.apk`·`latest.json` 자동 승격하도록 변경 (`workflow_dispatch` `upload_latest=false`로 프리뷰 전용 선택 가능) | `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | CI `ubuntu-latest` 에뮬레이터 KVM 권한 활성화(`/dev/kvm`), API 33 + RAM 2048MB 안정화 및 `.gitattributes` LF 고정 반영 | `.github/workflows/deploy-android-apk.yml`, `.gitattributes` |
