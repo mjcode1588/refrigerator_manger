@@ -188,6 +188,7 @@ fun InventoryScreen(
     items: List<FoodItem>,
     expiringOnlyInitial: Boolean,
     isRefreshing: Boolean = false,
+    syncError: String? = null,
     onRefresh: () -> Unit = {},
     onSwitchHousehold: (Long) -> Unit,
     onUpdateHouseholdName: (String) -> Unit,
@@ -490,6 +491,51 @@ fun InventoryScreen(
                                         FreshKitchenColors.TextSecondary
                                     },
                                     modifier = Modifier.size(21.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1.5. Sync Delay / Offline Error Banner (무한 로딩 대신 원인 표시 + 1탭 재시도)
+            if (!syncError.isNullOrBlank()) {
+                item(key = "sync-error-banner") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = FreshKitchenColors.TodayBg,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.TodayText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = syncError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onRefresh,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "다시 시도",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = FreshKitchenColors.PrimaryTealDeep,
                                 )
                             }
                         }

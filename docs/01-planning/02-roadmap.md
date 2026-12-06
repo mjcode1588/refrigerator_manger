@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-05  
+> **최종 수정일**: 2026-12-06  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -252,6 +252,24 @@ AI 메뉴 추천 호출 시 토큰 소모를 제어하기 위해 **가구당 하
   - [x] `F3`: `GET /households/{id}/items/stats` 월간 소비·폐기 리포트 API 및 `전체` 탭 미니멀 요약 카드
 - [x] **검증**: 백엔드 `ruff` + `pytest`, Android `testDebugUnitTest` + `assembleDebug` 전체 통과
 
+### Phase 17: 앱 안정성·배포 품질 게이트 및 원클릭 인앱 업데이트
+Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙글빙글) 및 미검증 APK 배포 문제를 근본적으로 차단하고, 수동 브라우저 다운로드 없이 앱 내에서 바로 업데이트를 설치할 수 있도록 개선합니다.
+- [x] **설계 문서 업데이트**: `02-roadmap.md` Phase 17 등록, `03-testing-strategy.md`(CI Release APK 에뮬레이터 스모크 게이트), `02-android-setup.md`(인앱 원클릭 업데이트 및 `latest` 승격 정책) 선 업데이트
+- [x] **Track A — 메인화면 무한 로딩 근본 수정 & 동기화 방어 (`android/`)**:
+  - [x] `AppModule` 기본 `readTimeout` 150초 → 30초 정상화 및 `MainViewModel.refreshAll()` 2단계 병렬화(핵심 5개 API 병렬 + 개별 10초/전체 12초 하드 타임아웃, 보조 5개 API 비차단 백그라운드 실행)
+  - [x] 로그인/가구 전환 시 `refreshAll()` 중복 실행 가드 및 `syncError` 상태 + `InventoryScreen` 동기화 지연/실패 배너(원인 요약 + 1탭 재시도) 추가
+  - [x] `MainViewModel` 동기화 병렬화·타임아웃·무한 로딩 방지 단위 테스트(`RefreshResilienceTest`) 추가
+- [x] **Track B — 앱 내 원클릭 APK 다운로드 & 설치 (`InAppApkUpdater`)**:
+  - [x] `AndroidManifest.xml`(`REQUEST_INSTALL_PACKAGES`) 및 `file_paths.xml`(`apk_updates/`) 설정
+  - [x] `InAppApkUpdater` 구현(인증된 `OkHttpClient` 스트리밍 다운로드 + 진행률 `StateFlow` + `canRequestPackageInstalls()` 권한 안내 + `FileProvider` 즉시 설치 인텐트 + 브라우저 폴백)
+  - [x] `MainActivity` 새 버전 업데이트 다이얼로그에 다운로드 진행률 바·원클릭 설치·오류 시 폴백 연동
+- [x] **Track C — CI Release APK 에뮬레이터 스모크 게이트 & `latest.apk` 안전 승격**:
+  - [x] Android 계측 스모크 테스트(`MainActivitySmokeTest`) 및 Gradle 테스트 의존성 추가
+  - [x] `.github/workflows/deploy-android-apk.yml`에 **Release APK 에뮬레이터 스모크 게이트**(`scripts/smoke_test_release_apk.sh` — 실제 서명 Release APK 설치 → 실행 → 프로세스 생존 + `FATAL EXCEPTION`/`ANR` 0건 + UI 렌더링 확인, 실패 시 배포 차단) 추가
+  - [x] `fridge-manager-latest.apk` 자동 덮어쓰기 방지(`v*` 태그 또는 `workflow_dispatch` 명시 시에만 `latest` 승격, 일반 `main` push는 프리뷰 버전만 업로드)
+- [x] **Track D — 로컬 테스트·Release 빌드 검증**:
+  - [x] Android `testDebugUnitTest`, `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`(R8) 전체 통과 및 YAML 문법 검증 완료 (로컬 AVD는 호스트 QEMU/GPU 제약으로 종료되어 CI 에뮬레이터 스모크 게이트 및 무선 ADB 실기기 검증으로 대체)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -295,3 +313,4 @@ uff 통과). Android APK 하드닝은 미착수.
 - **2026-12-05**: **Phase 14.1(AI 메뉴 추천 기능 버튼 임시 비활성화) 완료** — `TodayMenuScreen.kt`에 `AI_MENU_TEMPORARILY_DISABLED = true` 플래그 적용하여 추천 생성·조건 변경·재시도 버튼 일괄 비활성화 및 `일시 중단` 안내 표시(`testDebugUnitTest`·`assembleDebug` 통과), `05-ai-menu-recommendation.md` 및 `02-roadmap.md` 갱신.
 - **2026-12-05**: **Phase 15(종합 안정성·보안·UX·운영 결함 일괄 보완) 완료** — `compose.prod.yml` 영속 미디어 볼륨(`media_data`), `items.py`/`locations.py` 미디어 키 가구 인가·고아 파일 정리·`clear_memo`·`AppError` 통일·공백 strip, `menu_recommendations.py`/`menu_agent.py` 고착 `RUNNING` 복구·`db.rollback()`·동적 카테고리 검증·환각 ID 초기화, `backup_db.sh` 안전 `.env` 파싱, `deploy-server.yml` `OCI_APP_DIR` 전달, Android 일일 알림 자동 스케줄링·`POST_NOTIFICATIONS` 권한·`ExpiryCheckWorker` 전체 동기화·`alertDays` 연동·`AuthInterceptor` 호스트 제한·`TokenAuthenticator` 401/403 한정 초기화·`InventoryScreen` IO 압축/`LruCache`·`FamilyAndSettingsScreen` 실제 역할/구성원 수/`includeExpired`·`compilerOptions` 마이그레이션 및 신규 테스트(`test_phase15_hardening.py`, `AuthNetworkTest.kt`) 작성. `ruff check .`, `pytest`(66 passed, 1 skipped), Android `testDebugUnitTest`·`assembleDebug` 전체 통과.
 - **2026-12-05**: **Phase 16(실사용 최적화 및 냉장고↔장보기 순환 기능 확장) 완료** — Android Room v4(`ShoppingItemEntity`, `CategoryEntity`) 오프라인 캐시, `InventoryScreen` `itemsIndexed` 가상화 + `냉장고`/`장보기` `PullToRefreshBox`, 백엔드 `/auth/refresh` 회전 유예·`/auth/register` `IntegrityError`·`RateLimiter` `max_keys` 상한·`GZipMiddleware`, `POST .../shopping-items/move-to-inventory` 일괄 입고 시트, 소비/폐기 시 스낵바 1탭 `장보기에 추가`, `GET .../items/stats` 월간 소비 리포트 카드 및 `test_phase16_features.py` 작성. `ruff check .`, `pytest`(70 passed, 1 skipped), Android `testDebugUnitTest`·`assembleDebug` 전체 통과.
+- **2026-12-06**: **Phase 17(앱 안정성·배포 품질 게이트 및 원클릭 인앱 업데이트) 완료** — `AppModule` `readTimeout` 150초→30초 정상화, `MainViewModel.refreshAll()` 2단계 병렬화(핵심 5개 API 병렬 + 개별 10초/전체 12초 하드 타임아웃, 보조 5개 API 비차단 백그라운드) 및 중복 호출 가드, `InventoryScreen` 동기화 지연/실패 배너(원인+재시도), `InAppApkUpdater`(앱 내 스트리밍 다운로드·진행률·`FileProvider` 즉시 설치·브라우저 폴백), `RefreshResilienceTest`·`MainActivitySmokeTest` 추가, `.github/workflows/deploy-android-apk.yml` **Release APK 에뮬레이터 스모크 게이트**(`scripts/smoke_test_release_apk.sh`) 및 `latest.apk` 태그/수동 승격 분리 적용. Android `testDebugUnitTest`·`assembleDebug`·`assembleDebugAndroidTest`·`assembleRelease`(R8) 전체 통과.

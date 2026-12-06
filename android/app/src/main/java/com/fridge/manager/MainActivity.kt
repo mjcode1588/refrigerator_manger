@@ -23,6 +23,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -59,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,7 +73,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.fridge.manager.core.notification.NotificationHelper
+import com.fridge.manager.core.update.ApkDownloadState
+import com.fridge.manager.core.update.InAppApkUpdater
 import com.fridge.manager.domain.model.ExpiryState
+import kotlinx.coroutines.launch
 import com.fridge.manager.ui.main.MainViewModel
 import com.fridge.manager.ui.screens.AuthOnboardingScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
@@ -88,6 +96,14 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var okHttpClient: OkHttpClient
 
+    @Inject
+    lateinit var inAppApkUpdater: InAppApkUpdater
+
+    override fun onResume() {
+        super.onResume()
+        inAppApkUpdater.refreshInstallPermissionState()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -103,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 val memberCount by vm.memberCount.collectAsState()
                 val monthlyStats by vm.monthlyStats.collectAsState()
                 val isRefreshing by vm.isRefreshing.collectAsState()
+                val syncError by vm.syncError.collectAsState()
                 val readdPromptItem by vm.readdPromptItem.collectAsState()
                 val categories by vm.categories.collectAsState()
                 val nickname by vm.nickname.collectAsState()
@@ -122,6 +139,8 @@ class MainActivity : ComponentActivity() {
                 val message by vm.message.collectAsState()
                 val isLoginLoading by vm.isLoginLoading.collectAsState()
                 val appUpdateInfo by vm.appUpdateInfo.collectAsState()
+                val apkDownloadState by inAppApkUpdater.state.collectAsState()
+                val updateScope = rememberCoroutineScope()
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 var selectedTab by remember { mutableIntStateOf(0) }
@@ -155,14 +174,27 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(householdId) {
                     if (householdId != null) {
-                        vm.refreshAll()
+                        vm.refreshAll(force = false)
+                    }
+                }
+
+                LaunchedEffect(apkDownloadState) {
+                    if (apkDownloadState is ApkDownloadState.ReadyToInstall) {
+                        val file = (apkDownloadState as ApkDownloadState.ReadyToInstall).apkFile
+                        runCatching {
+                            startActivity(inAppApkUpdater.buildInstallIntent(file))
+                        }
                     }
                 }
 
                 appUpdateInfo?.let { update ->
+                    val isDownloading = apkDownloadState is ApkDownloadState.Downloading
                     AlertDialog(
                         onDismissRequest = {
-                            if (!update.isForceUpdate) vm.dismissAppUpdate()
+                            if (!update.isForceUpdate && !isDownloading) {
+                                inAppApkUpdater.reset()
+                                vm.dismissAppUpdate()
+                            }
                         },
                         containerColor = FreshKitchenColors.SurfaceWhite,
                         title = {
@@ -173,37 +205,173 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         text = {
-                            Text(
-                                text = "최신 버전 v${update.latestVersionName} (Build ${update.latestVersionCode})을 설치하면 새로운 기능과 보안 개선 사항을 이용할 수 있습니다.",
-                                color = FreshKitchenColors.TextSecondary,
-                            )
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    runCatching {
-                                        startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
+                            Column {
+                                Text(
+                                    text = "최신 버전 v${update.latestVersionName} (Build ${update.latestVersionCode})을 앱 안에서 바로 다운로드하고 설치할 수 있어요.",
+                                    color = FreshKitchenColors.TextSecondary,
+                                )
+                                when (val st = apkDownloadState) {
+                                    is ApkDownloadState.Downloading -> {
+                                        Spacer(Modifier.height(14.dp))
+                                        if (st.progressPercent != null) {
+                                            LinearProgressIndicator(
+                                                progress = { st.progressPercent / 100f },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                color = FreshKitchenColors.PrimaryTealDeep,
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = "다운로드 중... ${st.progressPercent}% (${st.downloadedMb} / ${st.totalMb ?: "?"} MB)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = FreshKitchenColors.TextMuted,
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                color = FreshKitchenColors.PrimaryTealDeep,
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = "다운로드 중... ${st.downloadedMb} MB",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = FreshKitchenColors.TextMuted,
+                                            )
+                                        }
+                                    }
+                                    is ApkDownloadState.PermissionRequired -> {
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            text = "다운로드가 완료되었습니다. 최초 1회 '이 출처 허용'을 켜시면 바로 설치할 수 있습니다.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = FreshKitchenColors.TodayText,
                                         )
                                     }
-                                    if (!update.isForceUpdate) vm.dismissAppUpdate()
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = FreshKitchenColors.PrimaryTeal,
-                                    contentColor = FreshKitchenColors.SurfaceWhite,
-                                ),
-                            ) {
-                                Text("다운로드")
-                            }
-                        },
-                        dismissButton = if (!update.isForceUpdate) {
-                            {
-                                TextButton(onClick = vm::dismissAppUpdate) {
-                                    Text("나중에", color = FreshKitchenColors.TextMuted)
+                                    is ApkDownloadState.ReadyToInstall -> {
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            text = "다운로드가 완료되었습니다. 설치 팝업이 뜨지 않으면 아래 버튼을 눌러주세요.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = FreshKitchenColors.SafeText,
+                                        )
+                                    }
+                                    is ApkDownloadState.Failed -> {
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            text = st.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = FreshKitchenColors.ExpiredText,
+                                        )
+                                    }
+                                    ApkDownloadState.Idle -> Unit
                                 }
                             }
-                        } else {
-                            null
+                        },
+                        confirmButton = {
+                            when (val st = apkDownloadState) {
+                                is ApkDownloadState.Downloading -> {
+                                    Button(
+                                        onClick = {},
+                                        enabled = false,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                            contentColor = FreshKitchenColors.SurfaceWhite,
+                                        ),
+                                    ) {
+                                        Text("다운로드 중...")
+                                    }
+                                }
+                                is ApkDownloadState.PermissionRequired -> {
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                startActivity(inAppApkUpdater.buildUnknownSourcesSettingsIntent())
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                            contentColor = FreshKitchenColors.SurfaceWhite,
+                                        ),
+                                    ) {
+                                        Text("설치 권한 허용")
+                                    }
+                                }
+                                is ApkDownloadState.ReadyToInstall -> {
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                startActivity(inAppApkUpdater.buildInstallIntent(st.apkFile))
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                            contentColor = FreshKitchenColors.SurfaceWhite,
+                                        ),
+                                    ) {
+                                        Text("설치 실행")
+                                    }
+                                }
+                                is ApkDownloadState.Failed -> {
+                                    Button(
+                                        onClick = {
+                                            updateScope.launch {
+                                                inAppApkUpdater.downloadApk(update.downloadUrl)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                            contentColor = FreshKitchenColors.SurfaceWhite,
+                                        ),
+                                    ) {
+                                        Text("다시 시도")
+                                    }
+                                }
+                                ApkDownloadState.Idle -> {
+                                    Button(
+                                        onClick = {
+                                            updateScope.launch {
+                                                inAppApkUpdater.downloadApk(update.downloadUrl)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                            contentColor = FreshKitchenColors.SurfaceWhite,
+                                        ),
+                                    ) {
+                                        Text("바로 업데이트")
+                                    }
+                                }
+                            }
+                        },
+                        dismissButton = when {
+                            isDownloading -> null
+                            apkDownloadState is ApkDownloadState.Failed -> {
+                                {
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)),
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Text("브라우저로 받기", color = FreshKitchenColors.TextSecondary)
+                                    }
+                                }
+                            }
+                            !update.isForceUpdate -> {
+                                {
+                                    TextButton(
+                                        onClick = {
+                                            inAppApkUpdater.reset()
+                                            vm.dismissAppUpdate()
+                                        },
+                                    ) {
+                                        Text("나중에", color = FreshKitchenColors.TextMuted)
+                                    }
+                                }
+                            }
+                            else -> null
                         },
                     )
                 }
@@ -426,7 +594,8 @@ class MainActivity : ComponentActivity() {
                                             items = activeItems,
                                             expiringOnlyInitial = openExpiring,
                                             isRefreshing = isRefreshing,
-                                            onRefresh = vm::refreshAll,
+                                            syncError = syncError,
+                                            onRefresh = { vm.refreshAll(force = true) },
                                             onSwitchHousehold = vm::switchHousehold,
                                             onUpdateHouseholdName = vm::updateHouseholdName,
                                             onCreateLocation = { parentId, name, storageType, icon ->

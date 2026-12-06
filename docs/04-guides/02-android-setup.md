@@ -1,7 +1,7 @@
 # 02. Android 앱 개발 가이드 (Kotlin + Compose + Room + WorkManager)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-25  
+> **최종 수정일**: 2026-12-06  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [유통기한 로컬 알림 명세](../03-features/03-expiry-notification.md)
 
 ---
@@ -131,16 +131,23 @@ keytool -genkeypair -v \
   - 최신 APK 직접 다운로드: `https://myfridges.duckdns.org/releases/<APK_DOWNLOAD_PATH>/fridge-manager-latest.apk`
   - 최신 버전 메타데이터: `https://myfridges.duckdns.org/releases/<APK_DOWNLOAD_PATH>/latest.json`
 
-### 5.4 워크플로우 동작 요약
+### 5.4 워크플로우 동작 요약 및 인앱 원클릭 업데이트
 
 1. **트리거**: `main` 브랜치에 `android/**`, `.github/workflows/deploy-android-apk.yml`, `scripts/upload_to_mybox.py` 변경이 push되거나 `v*` 태그가 push될 때, 또는 `workflow_dispatch` 수동 실행 시 동작합니다.
 2. **테스트 및 서명 빌드**:
    - `scripts/tests` 파이썬 단위 테스트 및 `gradle -p android testDebugUnitTest` 실행
    - `ANDROID_KEYSTORE_BASE64`를 임시 파일(`${{ runner.temp }}/release-keystore.jks`)로 복원해 `assembleRelease` 서명 빌드 후 `apksigner verify --print-certs`로 서명 검증 (완료/실패 무관하게 임시 키스토어 즉시 삭제)
-3. **OCI 서버 배포 (기본, 만료 없음)**:
+3. **Release APK 에뮬레이터 스모크 게이트 (배포 차단 방어선)**:
+   - GitHub Runner 에뮬레이터에서 실제 서명된 Release APK를 `adb install -r`로 설치 및 실행(`am start -W`)합니다.
+   - 프로세스 생존, Logcat `FATAL EXCEPTION`/`ANR` 0건, UI 정상 렌더링을 검증하며, 실패 시 OCI 배포를 중단합니다.
+4. **OCI 서버 배포 및 `latest` 안전 승격 분리**:
    - `scp`로 서명된 `fridge-manager-v{versionName}-b{versionCode}.apk`를 OCI VM `server/releases/`에 업로드합니다.
-   - `fridge-manager-latest.apk` 원자적 교체, `latest.json`·모바일용 `index.html` 생성 및 최근 5개 버전만 유지하도록 구버전 APK를 자동 정리합니다.
-4. **백업 및 선택적 MYBOX 미러**:
+   - **`v*` 태그 push 또는 `workflow_dispatch(upload_latest=true)`일 때만** 가족용 `fridge-manager-latest.apk`와 `latest.json`을 교체합니다. 일반 `main` push는 프리뷰 APK만 올려 미검증 변경이 가족용 최신 링크를 덮어쓰지 않도록 보호합니다.
+   - 최근 5개 버전만 유지하도록 구버전 APK를 자동 정리합니다.
+5. **인앱 원클릭 APK 다운로드 & 설치 (`InAppApkUpdater`)**:
+   - 앱 실행 시 `/api/v1/health`의 최신 버전과 `BuildConfig.VERSION_CODE`를 비교해 업데이트 다이얼로그를 표시합니다.
+   - 사용자가 **`바로 업데이트`**를 누르면 외부 브라우저로 이동하지 않고 앱 내부에서 `OkHttpClient`로 진행률과 함께 APK를 다운로드한 뒤, `FileProvider` + `REQUEST_INSTALL_PACKAGES` 권한을 통해 즉시 Android 시스템 설치 화면을 실행합니다(실패 시 브라우저 폴백 지원).
+6. **백업 및 선택적 MYBOX 미러**:
    - GitHub Actions Artifact에 14일간 백업하고, `NAVER_MY_BOX` 시크릿이 있는 경우 `scripts/upload_to_mybox.py`로 미러 업로드를 시도합니다(`continue-on-error: true`).
 
 ---
@@ -149,6 +156,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-06 | Phase 17 — CI Release APK 에뮬레이터 스모크 게이트 추가, `latest.apk` 태그/수동 승격 분리, 인앱 원클릭 APK 다운로드·설치(`InAppApkUpdater`) 가이드 반영 | `docs/04-guides/02-android-setup.md` |
 | 2026-11-21 | APK 보안 하드닝 지침 추가 — `network_security_config.xml` 기반 Release HTTPS 강제, 백업(`allowBackup`/`data_extraction_rules`) 토큰·DB 제외, 로그아웃 시 서버 토큰 폐기 및 Room·WorkManager 초기화, `Authorization` 로그 마스킹, `proguard-rules.pro` 및 `.gitignore` 규칙 명시 | `docs/04-guides/02-android-setup.md` |
 | 2026-11-22 | Android APK 보안 하드닝 구현 — `network_security_config`(평문 HTTP 차단), `allowBackup=false`, 로그아웃 시 서버 호출·토큰·Room·WorkManager 일괄 정리, `Authorization` 로그 마스킹, ProGuard 규칙 | `AndroidManifest.xml`, `res/xml/network_security_config.xml`, `proguard-rules.pro`, `AppModule.kt`, `ApiService.kt`, `FridgeRepository.kt`, `MainViewModel.kt` |
 | 2026-11-22 | Debug 빌드도 HTTPS 강제 — `src/debug` 네트워크 보안 예외(10.0.2.2/localhost/127.0.0.1 HTTP 허용) 제거 | `android/app/src/debug/res/xml/network_security_config.xml`(삭제) |

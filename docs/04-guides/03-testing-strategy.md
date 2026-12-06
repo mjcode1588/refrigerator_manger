@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-11-30  
+> **최종 수정일**: 2026-12-06  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -157,21 +157,29 @@ flowchart LR
 ### 4.2 CI 자동화 (GitHub Actions 무료 티어)
 Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에서 PR/Push마다 자동 실행합니다.
 - **Backend Job**: Python 3.12 환경에서 `ruff`(린트) + `pytest` 실행
-- **Android Job**: Gradle 캐시 적용 후 `./gradlew testDebugUnitTest lintDebug` 실행
+- **Android Build & Release Smoke Gate (`deploy-android-apk.yml`)**:
+  1. `testDebugUnitTest` (JVM 단위 테스트 — 동기화 타임아웃·무한 로딩 방지, 인증/네트워크, 도메인 로직)
+  2. `assembleRelease` + `apksigner verify` (R8 난독화 및 서명 적용된 실제 배포용 APK 생성)
+  3. **Release APK Emulator Smoke Gate (`reactivecircus/android-emulator-runner`)**:
+     - 실제 서명된 Release APK를 Android 에뮬레이터에 `adb install -r`로 설치 및 실행(`am start -W`)
+     - 앱 프로세스 생존(`pidof`), Logcat `FATAL EXCEPTION` / `ANR` 0건, UI 계층(`uiautomator dump`) 정상 렌더링 검증
+     - **실패 시 OCI 배포 단계를 원천 차단**하여 R8 누락·부팅 크래시·무한 로딩 APK의 배포를 방지
+  4. **안전 배포 분리**: 일반 `main` push는 프리뷰 버전 파일(`fridge-manager-v*.apk`)만 업로드하며, `v*` 태그 push 또는 `workflow_dispatch(upload_latest=true)`일 때만 가족용 `fridge-manager-latest.apk` 및 `latest.json`을 갱신
 
 ### 4.3 2단계: 서버 및 앱 배포
 - **백엔드 배포**: OCI Compute VM(Always Free)에 FastAPI + Caddy(HTTPS) 배포 및 선택 DB(Oracle ADB 또는 Supabase) `alembic upgrade head` 적용
-- **앱 배포**: Release/Staging 빌드 생성(OCI HTTPS 도메인 `API_BASE_URL` 주입, 서명 키 적용) 후 가족 테스트용 APK 배포 또는 Google Play 내부 테스트 트랙 업로드
+- **앱 배포**: Release/Staging 빌드 생성(OCI HTTPS 도메인 `API_BASE_URL` 주입, 서명 키 적용) 후 OCI 정적 호스팅 APK 배포 및 인앱 원클릭 업데이트 제공
 
 ### 4.4 3단계: 배포 후 실환경 테스트 (Post-Deployment Smoke Test)
-배포 직후 실제 클라우드 및 모바일 기기 환경에서 아래 항목을 반드시 최종 검증합니다. 실기기 UI/E2E 검증은 **무선 디버깅 + Google ARTEMIS**([04-artemis-wireless-testing.md](./04-artemis-wireless-testing.md))를 통해 자동화하여 반복 실행합니다.
+배포 직후 실제 클라우드 및 모바일 기기 환경에서 아래 항목을 반드시 최종 검증합니다. 실기기/에뮬레이터 UI/E2E 검증은 **무선 디버깅 또는 로컬 AVD + Google ARTEMIS**([04-artemis-wireless-testing.md](./04-artemis-wireless-testing.md))를 통해 자동화하여 반복 실행합니다.
 1. **인프라/DB 헬스체크**: `GET https://<domain>/api/v1/health` → 선택 DB(Oracle ADB 또는 Supabase) 연결 `200 OK` 및 SSL 인증서 유효성 확인
-2. **소셜 로그인 & JWT 갱신**: Android 실기기에서 Google/Kakao 실제 로그인 → Access Token 만료 후 Refresh Token 자동 갱신 동작 확인
-3. **가족 공동 관리 E2E (ARTEMIS 시나리오)**: 2대 이상의 실기기(가족 계정 A·B)에서 초대 코드 참여 후, 기기 A에서 품목 등록/소비 시 기기 B 새로고침 및 변경 이력에 즉시 반영되는지 확인
+2. **가족 자체 로그인 & JWT 갱신**: Android 실기기/에뮬레이터에서 로그인 → Access Token 만료 후 Refresh Token 자동 갱신 동작 확인
+3. **가족 공동 관리 E2E (ARTEMIS 시나리오)**: 2대 이상의 기기(가족 계정 A·B)에서 초대 코드 참여 후, 기기 A에서 품목 등록/소비 시 기기 B 새로고침 및 변경 이력에 즉시 반영되는지 확인
 4. **WorkManager 로컬 알림 실기기 검증**: 실기기 배터리 최적화/알림 권한(`POST_NOTIFICATIONS`) 허용 상태에서 임박 품목 알림 수신 및 알림 탭 시 딥링크 이동 확인
 5. **무료 티어 안전 점검**: OCI Budget Alert 정상 설정 여부 및 DB 자동 중지 방지 `cron` 동작 확인
 
 ---
 
 ## 변경 이력
+- **2026-12-06**: CI에 **Release APK 에뮬레이터 스모크 게이트**(실제 서명 Release APK 설치·부팅·Logcat 무크래시·UI 렌더링 검증 후 통과 시에만 배포) 및 `fridge-manager-latest.apk` 승격 분리 정책 반영. (`docs/04-guides/03-testing-strategy.md`)
 - **2026-11-30**: 백엔드 테스트 디렉토리 구조를 실제 `server/tests/`에 맞춰 현행화하고, **섹션 2.4 AI 파이프라인(`LangGraph` + `DeepAgents`) 4계층 테스트 구조(Tier 1 단위 · Tier 2 그래프/조립 · Tier 3 Tool-Calling 리플레이 · Tier 4 Live AI 스모크/Eval)** 및 DI 경계·실행 명령 규칙 신설. (`docs/04-guides/03-testing-strategy.md`)

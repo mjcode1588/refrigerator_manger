@@ -34,9 +34,14 @@ import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -119,10 +124,15 @@ class MainViewModel @Inject constructor(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    private val _syncError = MutableStateFlow<String?>(null)
+    val syncError: StateFlow<String?> = _syncError.asStateFlow()
+
     private val _readdPromptItem = MutableStateFlow<FoodItem?>(null)
     val readdPromptItem: StateFlow<FoodItem?> = _readdPromptItem.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var secondaryRefreshJob: Job? = null
+    private var activeRefreshHouseholdId: Long? = null
     private var menuPollingJob: Job? = null
 
     private val _activities = MutableStateFlow<List<ActivityLogItem>>(emptyList())
@@ -283,48 +293,156 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = it.message ?: "초대 참여 실패" }
     }
 
-    fun refreshAll() {
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
+    fun refreshAll(force: Boolean = true) {
+        viewModelScope.launch {
             val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-            _isRefreshing.value = true
-            try {
-                ensureNotificationScheduleSynced()
-                runCatching {
-                    val fullHouseholds = runCatching { repository.getFullHouseholds() }.getOrNull()
-                    if (!fullHouseholds.isNullOrEmpty()) {
-                        _households.value = fullHouseholds
-                    } else if (_households.value.isEmpty()) {
-                        _households.value = repository.fetchAndSelectHousehold()
+            if (!force && refreshJob?.isActive == true && activeRefreshHouseholdId == hhId) {
+                return@launch
+            }
+            refreshJob?.cancel()
+            activeRefreshHouseholdId = hhId
+            refreshJob = viewModelScope.launch {
+                _isRefreshing.value = true
+                try {
+                    runCatching { ensureNotificationScheduleSynced() }
+                    var coreFailureReason: String? = null
+                    try {
+                        // 1단계: 냉장고·장보기 핵심 데이터만 병렬 동기화 (개별 10초 / 전체 12초 하드 타임아웃)
+                        withTimeout(CORE_REFRESH_TIMEOUT_MS) {
+                            supervisorScope {
+                                val householdsDeferred = async {
+                                    runStepWithTimeout {
+                                        val full = repository.getFullHouseholds()
+                                        if (full.isNotEmpty()) {
+                                            _households.value = full
+                                        } else if (_households.value.isEmpty()) {
+                                            _households.value = repository.fetchAndSelectHousehold()
+                                        }
+                                    }
+                                }
+                                val locationsDeferred = async {
+                                    runStepWithTimeout { repository.syncLocations(hhId) }
+                                }
+                                val itemsDeferred = async {
+                                    runStepWithTimeout { repository.syncItems(hhId) }
+                                }
+                                val categoriesDeferred = async {
+                                    runStepWithTimeout { repository.getCategories(hhId) }
+                                }
+                                val shoppingDeferred = async {
+                                    runStepWithTimeout { repository.getShoppingItems(hhId) }
+                                }
+
+                                householdsDeferred.await()
+                                val locResult = locationsDeferred.await()
+                                val itemsResult = itemsDeferred.await()
+                                categoriesDeferred.await()
+                                shoppingDeferred.await()
+
+                                val firstCoreError = locResult.exceptionOrNull() ?: itemsResult.exceptionOrNull()
+                                if (firstCoreError != null) {
+                                    coreFailureReason = formatSyncFailureReason(firstCoreError)
+                                }
+                            }
+                        }
+                    } catch (err: TimeoutCancellationException) {
+                        coreFailureReason = "서버 응답이 12초 이상 지연되어 오프라인 캐시를 표시 중입니다."
                     }
-                    repository.syncLocations(hhId)
-                    repository.syncItems(hhId)
-                    _memberCount.value = runCatching {
-                        repository.getMembersCount(hhId)
-                    }.getOrDefault(_memberCount.value)
-                    runCatching { repository.getCategories(hhId) }
-                    _activities.value = repository.getActivities(hhId)
-                    repository.getShoppingItems(hhId)
-                    _monthlyStats.value = runCatching {
-                        repository.getMonthlyItemStats(hhId)
-                    }.getOrDefault(_monthlyStats.value)
-                    _menuRecommendations.value = runCatching {
-                        repository.getMenuRecommendations(hhId)
-                    }.getOrDefault(_menuRecommendations.value)
-                    _aiMenuStatus.value = runCatching {
-                        repository.getAiMenuStatus(hhId)
-                    }.getOrDefault(_aiMenuStatus.value)
-                }.onFailure { _message.value = "동기화 실패 (오프라인 캐시 표시 중)" }
-            } finally {
-                _isRefreshing.value = false
+
+                    if (coreFailureReason != null) {
+                        _syncError.value = coreFailureReason
+                        _message.value = "동기화 실패 (오프라인 캐시 표시 중)"
+                    } else {
+                        _syncError.value = null
+                    }
+                } finally {
+                    _isRefreshing.value = false
+                    if (activeRefreshHouseholdId == hhId) {
+                        activeRefreshHouseholdId = null
+                    }
+                }
+
+                // 2단계: 보조 데이터(활동 이력·통계·구성원 수·AI 메뉴)는 메인 로딩을 막지 않고 백그라운드 병렬 갱신
+                launchSecondaryRefresh(hhId)
             }
         }
     }
 
+    private fun launchSecondaryRefresh(hhId: Long) {
+        secondaryRefreshJob?.cancel()
+        secondaryRefreshJob = viewModelScope.launch {
+            supervisorScope {
+                async {
+                    runStepWithTimeout {
+                        _memberCount.value = repository.getMembersCount(hhId)
+                    }
+                }
+                async {
+                    runStepWithTimeout {
+                        _activities.value = repository.getActivities(hhId)
+                    }
+                }
+                async {
+                    runStepWithTimeout {
+                        _monthlyStats.value = repository.getMonthlyItemStats(hhId)
+                    }
+                }
+                async {
+                    runStepWithTimeout {
+                        _menuRecommendations.value = repository.getMenuRecommendations(hhId)
+                    }
+                }
+                async {
+                    runStepWithTimeout {
+                        _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> runStepWithTimeout(
+        timeoutMs: Long = STEP_REFRESH_TIMEOUT_MS,
+        block: suspend () -> T,
+    ): Result<T> {
+        return try {
+            Result.success(withTimeout(timeoutMs) { block() })
+        } catch (err: TimeoutCancellationException) {
+            Result.failure(err)
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Throwable) {
+            Result.failure(err)
+        }
+    }
+
+    private fun formatSyncFailureReason(err: Throwable): String {
+        return when (err) {
+            is TimeoutCancellationException, is SocketTimeoutException ->
+                "서버 응답이 지연되어 오프라인 캐시를 표시 중입니다."
+            is IOException ->
+                "네트워크 연결을 확인해 주세요. (오프라인 캐시 표시 중)"
+            is HttpException ->
+                repository.extractErrorMessage(err)
+                    ?: "서버 오류가 발생했습니다 (HTTP ${err.code()})."
+            else ->
+                err.message?.takeIf { it.isNotBlank() }
+                    ?: "동기화에 실패해 오프라인 캐시를 표시 중입니다."
+        }
+    }
+
+    companion object {
+        private const val STEP_REFRESH_TIMEOUT_MS = 10_000L
+        private const val CORE_REFRESH_TIMEOUT_MS = 12_000L
+    }
+
     fun switchHousehold(householdId: Long) = viewModelScope.launch {
         if (tokenStorage.getCurrentHouseholdId() == householdId) return@launch
+        secondaryRefreshJob?.cancel()
+        secondaryRefreshJob = null
         menuPollingJob?.cancel()
         menuPollingJob = null
+        _syncError.value = null
         _isGeneratingMenu.value = false
         _menuGenerationStage.value = null
         _inviteCode.value = null
@@ -630,9 +748,9 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         _isRefreshing.value = true
         try {
-            runCatching {
+            runStepWithTimeout {
                 repository.getShoppingItems(hhId)
-            }.onFailure { _message.value = it.message ?: "장보기 목록을 불러오지 못했습니다." }
+            }.onFailure { _message.value = formatSyncFailureReason(it) }
         } finally {
             _isRefreshing.value = false
         }
@@ -941,10 +1059,15 @@ class MainViewModel @Inject constructor(
     fun logout() = viewModelScope.launch {
         refreshJob?.cancel()
         refreshJob = null
+        secondaryRefreshJob?.cancel()
+        secondaryRefreshJob = null
+        activeRefreshHouseholdId = null
         menuPollingJob?.cancel()
         menuPollingJob = null
         repository.logout()
         ExpiryCheckWorker.cancel(appContext)
+        _isRefreshing.value = false
+        _syncError.value = null
         _households.value = emptyList()
         _memberCount.value = null
         _monthlyStats.value = null

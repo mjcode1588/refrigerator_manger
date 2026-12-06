@@ -52,8 +52,8 @@ object AppModule {
         }
         return OkHttpClient.Builder()
             .dns(resilientDns)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(150, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(authInterceptor)
             .addInterceptor(diagnosticInterceptor)
