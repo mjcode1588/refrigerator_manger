@@ -58,6 +58,19 @@ services:
       api:
         condition: service_healthy
 
+  # OCI Ampere(A1) 자리 감시/알림. 설정: ampere-watcher/config/config.toml (없으면 대기만 함)
+  ampere-watcher:
+    build:
+      context: ./ampere-watcher
+    restart: unless-stopped
+    volumes:
+      - ./ampere-watcher/config:/config:ro
+    mem_limit: 256m
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
+
 volumes:
   postgres_data:
   media_data:

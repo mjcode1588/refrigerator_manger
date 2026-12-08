@@ -1,0 +1,62 @@
+# VM 에서 이 파일을 config/config.toml 로 복사한 뒤 값을 채우세요.
+#   cp config.example.toml config/config.toml
+# config/ 폴더는 git 에 올라가지 않고, 컨테이너의 /config 로 마운트됩니다.
+
+# "off"    = 감시 안 함
+# "notify" = 자리 났는지 확인해서 알림만 보냄
+# "launch" = 인스턴스 생성을 직접 시도, 성공하면 알림 ([launch] 설정 필요)
+mode = "notify"
+
+interval_seconds = 60    # 확인 주기 (최소 30초)
+renotify_minutes = 30    # 자리가 계속 있을 때 알림을 다시 보내는 간격
+
+[oci]
+# OCI 콘솔 > 내 프로필 > API 키 > API 키 추가 후 나오는 "구성 파일 미리보기" 값
+auth = "api_key"
+user = "ocid1.user.oc1..xxxx"
+fingerprint = "aa:bb:cc:..."
+tenancy = "ocid1.tenancy.oc1..xxxx"
+region = "ap-tokyo-1"
+key_file = "/config/oci_api_key.pem"   # 내려받은 개인 키를 config/oci_api_key.pem 으로 저장
+
+# API 키 대신 인스턴스 주체(동적 그룹 + 정책)를 쓰려면 위 값 대신:
+# auth = "instance_principal"
+
+[instance]
+shape = "VM.Standard.A1.Flex"
+ocpus = 4          # 무료 한도: 총 4 OCPU / 24 GB
+memory_gb = 24
+# availability_domains = ["xxxx:AP-TOKYO-1-AD-1"]   # 생략하면 리전의 모든 AD 자동 조회
+
+# ---- 알림 채널: 원하는 것만 enabled = true ----
+
+[notify.email]
+enabled = false
+host = "smtp.gmail.com"
+port = 587
+username = "you@gmail.com"
+password = "앱 비밀번호 16자리"   # Gmail: 구글 계정 > 보안 > 2단계 인증 > 앱 비밀번호
+to = "you@gmail.com"
+
+[notify.telegram]
+enabled = false
+bot_token = ""   # @BotFather 로 발급
+chat_id = ""
+
+[notify.discord]
+enabled = false
+webhook_url = ""
+
+[notify.ntfy]
+enabled = false
+topic = ""       # 휴대폰 ntfy 앱에서 같은 토픽 구독. 추측하기 어려운 이름으로!
+
+# ---- mode = "launch" 일 때만 필요 ----
+[launch]
+display_name = "ampere-vm"   # 같은 이름의 인스턴스가 이미 있으면 생성하지 않음
+subnet_id = "ocid1.subnet.oc1.ap-tokyo-1...."    # 콘솔 > 네트워킹 > VCN > 서브넷
+ssh_public_key = "ssh-ed25519 AAAA... me@pc"     # 새 VM 에 접속할 공개 키 내용
+# image_id = "ocid1.image.oc1.ap-tokyo-1...."    # 생략하면 최신 Ubuntu(ARM) 자동 선택
+# compartment_id = ""                            # 생략하면 루트 컴파트먼트
+boot_volume_gb = 50
+assign_public_ip = true

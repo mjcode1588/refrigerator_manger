@@ -106,3 +106,7 @@ android/local.properties
 *.p12
 server/releases/
 diagnostics_local/
+
+# Ampere watcher 설정/키 (VM 에만 둠)
+server/ampere-watcher/config/*
+!server/ampere-watcher/config/.gitkeep
