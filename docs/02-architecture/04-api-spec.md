@@ -114,8 +114,9 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 | `MEMBER`+ |
-| `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 1회(KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한 | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출). **Phase 24 확장: `quotas`(`AiQuotaBucketStatus[]`), `routing_strategy`, `strict_free_tier_guard`, `active_providers`** | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations/usage` | **Phase 24** 무료 AI 버킷별 잔여 사용량(`quotas`) 및 현재 가구 최근 실행 사용 내역(`recent_runs`, `limit` 1~50, 기본 10), `routing_strategy`, `strict_free_tier_guard`, `quota_reset_timezone`, `resets_at` 조회 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 1회(KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`) | `MEMBER`+ |
@@ -252,6 +253,234 @@
 | `422` | `NO_FRIDGE_ONLY_MENU_FOUND` | `fridge_only=true`에서 냉장고 재료 + 기본 양념만으로 조리 가능한 메뉴가 0건인 경우 (비동기 모드에서는 `status="FAILED"` 반환) | 미차감 |
 | `429` | `AI_DAILY_LIMIT_REACHED` | 당일(KST) 가구당 허용 횟수(`RUNNING`/`SUCCEEDED`) 도달 | - |
 
+**구현 확정 사항 (Phase 23)**:
+- **검증 순서**: `400 INVALID_SELECTED_ITEMS` / `400 EMPTY_FRIDGE_INVENTORY` 검증은 일일 한도 확인(`429`)과 `RUNNING` 선점보다 먼저 수행되며, `async_mode=true`여도 POST 응답으로 즉시 반환됩니다(레코드 미생성). `INVALID_SELECTED_ITEMS`의 `details`에는 어떤 ID가 잘못되었는지 포함하지 않습니다.
+- **`NO_FRIDGE_ONLY_MENU_FOUND`**: 동기 모드는 `422` 에러 봉투(`details`: `fridge_only`, `selected_item_ids`, `quota_consumed=false`), 비동기 모드(Android 기본)는 `201 RUNNING` 이후 `GET /menu-recommendations/{id}` 폴링에서 `status="FAILED"`, `error_code="NO_FRIDGE_ONLY_MENU_FOUND"`로 전달됩니다.
+- **요청 스키마 검증 오류**: `selected_item_ids` 31개 이상(중복 제거 후)·0/음수·비정수는 FastAPI 기본 `422` (`{"detail": [...]}`) 형식으로 반환되므로, 클라이언트는 HTTP 상태가 아닌 `error.code`로 Phase 23 오류를 구분합니다(일일 한도 미차감).
+- **응답 공통 필드**: `fridge_only`, `selected_item_ids`, `selected_item_names`는 `RUNNING`/`FAILED` 레코드에도 포함되며, 생성·단건 조회·목록 조회 응답 모두 동일 스키마를 사용합니다. Phase 23 이전 레코드는 기본값(`false`, `[]`, `null`)으로 역직렬화됩니다.
+- **길이 상한**: `youtube_video_id` 11자(`^[A-Za-z0-9_-]{11}$`), `youtube_url` 500자, `youtube_title` 200자, `fallback_notice` 300자.
+
+### AI 메뉴 추천 무료 한도 · 티어드 라우팅 (`Phase 24`)
+
+**1) 요청 필드 추가 (`POST /households/{household_id}/menu-recommendations`)**:
+```json
+{
+  "servings": 2,
+  "selected_item_ids": [105, 108],
+  "fridge_only": false,
+  "provider_preference": "auto"
+}
+```
+- `provider_preference`: `"auto"` | `"openai_bulk"` | `"gemini_free"` | `"balanced_premium"` (그 외 값은 `422`). 생략하거나 `null`이면 서버 기본 전략(`AI_ROUTING_STRATEGY`, 기본 `"auto"`)을 사용하며, Android는 사용자가 고른 값을 항상 명시해 보냅니다. 요청 컨텍스트(`request_context_json`)에 함께 저장되고, 값이 없는 과거 레코드는 `/usage`의 `recent_runs[].provider_preference`에 `"auto"`로 표시됩니다.
+
+**2) `MenuRecommendationResponse.usage_summary` (생성·단건 조회·목록 조회 공통)**:
+```json
+{
+  "id": 43,
+  "status": "SUCCEEDED",
+  "model_name": "gpt-5.6-luna",
+  "usage_summary": {
+    "total_tokens": 21480,
+    "input_tokens": 16920,
+    "output_tokens": 4560,
+    "search_calls": 2,
+    "models_used": ["gemini-3.8-flash", "gpt-5.6-luna"],
+    "breakdown": [
+      {
+        "provider": "gemini_free",
+        "model_name": "gemini-3.8-flash",
+        "task_role": "RECIPE_RESEARCH",
+        "request_count": 2,
+        "input_tokens": 3820,
+        "output_tokens": 1210,
+        "total_tokens": 5030,
+        "search_calls": 2
+      },
+      {
+        "provider": "openai_bulk",
+        "model_name": "gpt-5.6-luna",
+        "task_role": "SYNTHESIS",
+        "request_count": 1,
+        "input_tokens": 13100,
+        "output_tokens": 3350,
+        "total_tokens": 16450,
+        "search_calls": 0
+      }
+    ]
+  }
+}
+```
+- `usage_summary`는 해당 `recommendation_id`의 `ai_usage_logs`를 `(provider, model_name, task_role)` 단위로 합산한 값입니다. `RUNNING` 중에는 그때까지의 부분 합계이며, 사용 기록이 없으면(`stub` 모드, Phase 24 이전 레코드) 모든 수치 `0`, `models_used=[]`, `breakdown=[]`입니다.
+- `models_used`는 중복 제거 후 이름순 정렬, `breakdown`은 호출 순서(첫 호출 시각)순입니다.
+- `model_name`(기존 필드)은 `SYNTHESIS` 단계를 실제로 처리한 모델입니다. `RUNNING`(및 완료 전 `FAILED`) 레코드에는 자리표시로 `openai_bulk` 모델(`OPENAI_BULK_MODEL`)이 들어갑니다. `stub` 모드는 `"{OPENAI_MODEL}-stub"`입니다.
+
+**3) `AiQuotaBucketStatus` 스키마** (`/status`·`/usage` 공통):
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `bucket` | `string` | `"openai_bulk"` \| `"openai_premium"` \| `"gemini_free"` |
+| `label` | `string` | 화면 표시명 (예: `"OpenAI 대량 (무료)"`) |
+| `model_name` | `string` | 버킷 모델 (예: `"gpt-5.6-luna"`) |
+| `configured` | `boolean` | API 키 설정 여부 |
+| `token_limit` | `integer` | 일일 토큰 한도 |
+| `tokens_used` | `integer` | 현재 리셋 주기 사용 토큰 |
+| `tokens_remaining` | `integer` | `max(0, token_limit - tokens_used)` |
+| `token_usage_percent` | `number` | 소수점 1자리 (`0.0`~`100.0`) |
+| `request_limit` | `integer \| null` | 일일 요청 한도 (`null` = 요청 수 한도 없음, OpenAI 버킷) |
+| `requests_used` | `integer` | 현재 리셋 주기 요청 수 |
+| `requests_remaining` | `integer \| null` | `request_limit`이 `null`이면 `null` |
+| `search_limit` | `integer` | 일일 웹검색 한도 (`0` = 검색 사용 안 함, `strict` 모드의 OpenAI 버킷) |
+| `searches_used` | `integer` | 현재 리셋 주기 검색 수 |
+| `searches_remaining` | `integer` | `max(0, search_limit - searches_used)` |
+| `status` | `string` | `"AVAILABLE"` \| `"LOW"` \| `"EXHAUSTED"` \| `"UNCONFIGURED"` |
+| `resets_at` | `string` (ISO-8601 UTC) | 이 버킷의 다음 리셋 시각 |
+
+- `status` 판정: 키 미설정 → `UNCONFIGURED`; 토큰·요청 중 하나라도 `한도 × (100 - AI_QUOTA_SAFETY_MARGIN_PERCENT)%` 이상 사용 → `EXHAUSTED`; 사용률 `AI_QUOTA_LOW_PERCENT`(기본 80%) 이상 → `LOW`; 그 외 `AVAILABLE`. 웹검색 한도 소진만으로는 `EXHAUSTED`가 되지 않습니다(검색 없이 진행).
+- API 키·내부 추정치는 응답에 포함하지 않습니다.
+
+**4) `GET /households/{household_id}/menu-recommendations/status` 확장 (`200 OK`)** — 기존 필드는 그대로 유지:
+```json
+{
+  "ai_menu_mode": "live",
+  "pipeline_mode": "fast",
+  "openai_model": "gpt-5.6-luna",
+  "fallback_models": [],
+  "api_key_configured": true,
+  "daiso_mcp_enabled": true,
+  "daily_limit": 1,
+  "used_today": 0,
+  "remaining_today": 1,
+  "resets_at": "2026-12-08T15:00:00Z",
+  "today_recommendation_id": null,
+  "routing_strategy": "auto",
+  "strict_free_tier_guard": true,
+  "active_providers": ["openai_bulk", "openai_premium", "gemini_free"],
+  "quotas": [
+    {
+      "bucket": "openai_bulk",
+      "label": "OpenAI 대량 (무료)",
+      "model_name": "gpt-5.6-luna",
+      "configured": true,
+      "token_limit": 2000000,
+      "tokens_used": 184320,
+      "tokens_remaining": 1815680,
+      "token_usage_percent": 9.2,
+      "request_limit": null,
+      "requests_used": 11,
+      "requests_remaining": null,
+      "search_limit": 0,
+      "searches_used": 0,
+      "searches_remaining": 0,
+      "status": "AVAILABLE",
+      "resets_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "bucket": "openai_premium",
+      "label": "OpenAI 상위 (무료)",
+      "model_name": "gpt-6-luna",
+      "configured": true,
+      "token_limit": 250000,
+      "tokens_used": 205000,
+      "tokens_remaining": 45000,
+      "token_usage_percent": 82.0,
+      "request_limit": null,
+      "requests_used": 4,
+      "requests_remaining": null,
+      "search_limit": 0,
+      "searches_used": 0,
+      "searches_remaining": 0,
+      "status": "LOW",
+      "resets_at": "2026-12-09T00:00:00Z"
+    },
+    {
+      "bucket": "gemini_free",
+      "label": "Gemini 무료",
+      "model_name": "gemini-3.8-flash",
+      "configured": true,
+      "token_limit": 1000000,
+      "tokens_used": 30120,
+      "tokens_remaining": 969880,
+      "token_usage_percent": 3.0,
+      "request_limit": 20,
+      "requests_used": 6,
+      "requests_remaining": 14,
+      "search_limit": 20,
+      "searches_used": 4,
+      "searches_remaining": 16,
+      "status": "AVAILABLE",
+      "resets_at": "2026-12-09T08:00:00Z"
+    }
+  ]
+}
+```
+- `routing_strategy`: 서버 기본 라우팅 전략(`AI_ROUTING_STRATEGY`, 기본 `"auto"`). 요청에 `provider_preference`가 없을 때 사용됩니다.
+- `strict_free_tier_guard`: `AI_STRICT_FREE_TIER_GUARD` 값.
+- `active_providers`: `status`가 `AVAILABLE` 또는 `LOW`인 버킷 키 목록 (라우팅 후보).
+- `openai_model`(기존 필드)은 Phase 24부터 `openai_bulk` 버킷 모델을 나타냅니다.
+- `gemini_free` 버킷의 `model_name`은 기본 모델(`GEMINI_MODEL`, 기본 `gemini-3.8-flash`)입니다. 폴백 모델(`GEMINI_FALLBACK_MODELS`, 기본 `gemini-3.5-flash-lite,gemini-4-hydrogen`) 사용량도 같은 버킷에 합산되며, 실제 호출 모델은 `usage_summary.breakdown[].model_name`·`models_used`에 표시됩니다.
+- `quotas`는 항상 `openai_bulk`, `openai_premium`, `gemini_free` 순서로 3개를 반환합니다(미설정 버킷 포함).
+
+**5) 신규 `GET /households/{household_id}/menu-recommendations/usage?limit=10` (`200 OK`)**:
+- 쿼리 `limit`: `1`~`50`, 기본 `10`. 라우터에서 `/{recommendation_id}`보다 **먼저 선언**해 `usage`가 ID 경로로 해석되지 않게 합니다.
+```json
+{
+  "routing_strategy": "auto",
+  "strict_free_tier_guard": true,
+  "quota_reset_timezone": "UTC",
+  "resets_at": "2026-12-09T00:00:00Z",
+  "quotas": [
+    { "bucket": "openai_bulk", "label": "OpenAI 대량 (무료)", "model_name": "gpt-5.6-luna", "configured": true, "token_limit": 2000000, "tokens_used": 184320, "tokens_remaining": 1815680, "token_usage_percent": 9.2, "request_limit": null, "requests_used": 11, "requests_remaining": null, "search_limit": 0, "searches_used": 0, "searches_remaining": 0, "status": "AVAILABLE", "resets_at": "2026-12-09T00:00:00Z" }
+  ],
+  "recent_runs": [
+    {
+      "recommendation_id": 43,
+      "status": "SUCCEEDED",
+      "provider_preference": "auto",
+      "requested_by_nickname": "엄마",
+      "created_at": "2026-12-08T11:00:00Z",
+      "usage_summary": {
+        "total_tokens": 21480,
+        "input_tokens": 16920,
+        "output_tokens": 4560,
+        "search_calls": 2,
+        "models_used": ["gemini-3.8-flash", "gpt-5.6-luna"],
+        "breakdown": []
+      }
+    }
+  ]
+}
+```
+- `quotas`: `/status`와 동일한 3개 버킷 (예시는 1개만 표기). 무료 한도는 서버 전체 기준입니다.
+- `recent_runs`: **현재 가구**의 추천 실행만 최신순으로 반환합니다(타 가구 사용 내역 미노출). `usage_summary`는 2)와 같은 스키마이며 목록에서도 `breakdown`을 포함합니다.
+- `quota_reset_timezone`: OpenAI 버킷 리셋 기준 시간대(`OPENAI_QUOTA_RESET_TIMEZONE`, 기본 `"UTC"`). `gemini_free`는 `GEMINI_QUOTA_RESET_TIMEZONE`(기본 `America/Los_Angeles`) 기준이며, **버킷별 정확한 리셋 시각은 각 `quotas[].resets_at`**을 따릅니다.
+- `resets_at`: 모든 버킷 중 가장 이른 다음 리셋 시각.
+
+**6) 에러 코드 `429 AI_FREE_QUOTA_EXHAUSTED`**:
+```json
+{
+  "error": {
+    "code": "AI_FREE_QUOTA_EXHAUSTED",
+    "message": "오늘 사용할 수 있는 무료 AI 사용량을 모두 사용했습니다. 리셋 이후 다시 시도해 주세요. (오늘 추천 횟수는 차감되지 않았습니다)",
+    "request_id": "a1b2c3d4e5f6",
+    "details": {
+      "exhausted_buckets": ["openai_bulk", "gemini_free"],
+      "strict_free_tier_guard": true,
+      "provider_preference": "auto",
+      "resets_at": "2026-12-09T00:00:00Z",
+      "quota_consumed": false
+    }
+  }
+}
+```
+
+| HTTP | Error Code | 발생 조건 | 일일 한도 차감 |
+|---|---|---|---|
+| `429` | `AI_FREE_QUOTA_EXHAUSTED` | `AI_STRICT_FREE_TIER_GUARD=true`이고 필수 단계(`SYNTHESIS`)를 처리할 수 있는 무료 버킷이 없음. 실행 전 판정은 `RUNNING` 선점 **전에** 반환(레코드 미생성), 실행 중 소진은 `FAILED`로 기록(비동기 모드는 폴링 결과 `status="FAILED"`, `error_code="AI_FREE_QUOTA_EXHAUSTED"`) | 미차감 |
+
+- `details.resets_at`: `exhausted_buckets` 중 가장 이른 리셋 시각.
+- **`AI_DAILY_LIMIT_REACHED`와 같은 `429`를 쓰므로** 클라이언트는 HTTP 상태가 아닌 `error.code`로 구분합니다.
+- 검사 순서: `400 INVALID_SELECTED_ITEMS` / `400 EMPTY_FRIDGE_INVENTORY` → `429 AI_DAILY_LIMIT_REACHED` → `429 AI_FREE_QUOTA_EXHAUSTED` → `RUNNING` 선점.
+
 ### 원격 진단 리포트 전송 및 조회 (`POST/GET /diagnostics/reports`, Phase 18)
 - **목적**: Git 저장소 쓰기 키 노출 없이 앱 내 진단·오류 로그를 서버 DB에 안전하게 보관(14일 TTL 자동 만료)하고, 개발 PC에서 CLI(`scripts/fetch_diagnostics.py`)로 조회합니다.
 - **보안 규격**:
@@ -279,6 +508,10 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-08 | Phase 24 구현 완료 반영 — `provider_preference` 생략/`null` 시 `AI_ROUTING_STRATEGY` 적용, `RUNNING` 자리표시 `model_name`=`openai_bulk` 모델(점검 중 수정), 서버↔Android 계약(`/status` 확장, `/usage` 전체 키, `usage_summary`, `AiQuotaBucketStatus`, `429 AI_FREE_QUOTA_EXHAUSTED` `details`) 일치 확인 | `docs/02-architecture/04-api-spec.md`, `server/app/schemas/menu_recommendation.py`, `server/app/api/routers/menu_recommendations.py` |
+| 2026-12-08 | Phase 24 Gemini 기본 모델 `gemini-3.8-flash` 변경(예시 JSON 갱신) 및 `GEMINI_FALLBACK_MODELS` 폴백 사용량의 `gemini_free` 버킷 합산 규칙 추가 | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-08 | Phase 24 멀티 LLM 티어드 라우팅·무료 한도 관리 — 요청 `provider_preference`, 응답 `usage_summary`(`total_tokens`, `input_tokens`, `output_tokens`, `search_calls`, `models_used`, `breakdown`), `AiQuotaBucketStatus` 스키마, `GET /menu-recommendations/status` 확장(`quotas`, `routing_strategy`, `strict_free_tier_guard`, `active_providers`), 신규 `GET /menu-recommendations/usage`, 에러 코드 `429 AI_FREE_QUOTA_EXHAUSTED`(한도 미차감) 및 검사 순서 명세 추가 | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-08 | Phase 23 구현 완료 반영 — 에러 검증 순서·비동기 `NO_FRIDGE_ONLY_MENU_FOUND` 전달 방식·스키마 검증 `422` 형식·`RUNNING`/`FAILED` 레코드 공통 필드·필드 길이 상한 확정 (서버↔Android 계약 점검 완료) | `docs/02-architecture/04-api-spec.md`, `server/app/api/routers/menu_recommendations.py`, `server/app/schemas/menu_recommendation.py` |
 | 2026-12-08 | Phase 23 AI 메뉴 추천 고도화 — `POST /menu-recommendations` 요청(`selected_item_ids`, `fridge_only`) 및 응답(`fridge_only`, `selected_item_ids`, `selected_item_names`, `fallback_notice`, `used_selected_items`, `pantry_seasonings`, `youtube_url`, `youtube_video_id`, `youtube_title`) 스펙과 에러 코드(`INVALID_SELECTED_ITEMS`, `EMPTY_FRIDGE_INVENTORY`, `NO_FRIDGE_ONLY_MENU_FOUND`) 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-07 | Phase 22 보안 하드닝 — `/health`에서 `android_download_url` 제거 및 인증 기반 `GET /releases/android/latest(.apk)` 신설, 인박스 `limit_inbox` Rate Limit 및 운영자/본인 권한 분리, AI 추천 일일 한도 `RUNNING` 원자적 선점·`exclude_ingredients` 50자 제한, `/auth/refresh` 조건부 `UPDATE` 적용 | `docs/02-architecture/04-api-spec.md`, `server/app/` |
 | 2026-12-06 | 인앱 기능 제안·개발 메모 엔드포인트(`POST/GET/PATCH/DELETE /feedback`) 명세 추가 (Phase 19) | `docs/02-architecture/04-api-spec.md` |

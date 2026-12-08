@@ -44,6 +44,28 @@ def pytest_collection_modifyitems(
             item.add_marker(skip_live)
 
 
+@pytest.fixture(autouse=True)
+def _block_youtube_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Phase 23: 테스트에서 실제 YouTube oEmbed/Data API 네트워크 호출을 차단한다.
+
+    기본 oEmbed 검증기는 '일시 장애(None)'로 응답하고, 로컬 .env의 YOUTUBE_API_KEY도 무시한다.
+    검증 동작이 필요한 테스트는 `youtube_verifier`를 직접 주입하거나 다시 monkeypatch 한다.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(
+        "app.services.menu_agent.fetch_youtube_oembed",
+        lambda _video_id, timeout_seconds=None: (None, None),
+    )
+    monkeypatch.setattr(settings, "youtube_api_key", "")
+    # Phase 24: 로컬 .env의 GEMINI_API_KEY로 실제 Gemini가 호출되지 않도록 차단하고,
+    # 테스트 간 프로세스 전역 무료 한도 예약이 남지 않도록 초기화한다.
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    from app.services.ai_quota import reset_reservations_for_tests
+
+    reset_reservations_for_tests()
+
+
 @pytest.fixture()
 def sqlite_engine() -> Generator[Engine, None, None]:
     cfg = Settings(

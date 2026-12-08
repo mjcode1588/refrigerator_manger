@@ -2,31 +2,40 @@
 
 Architecture (Option A - 1GB RAM optimized):
 - Outer LangGraph StateGraph handles deterministic steps:
-  1. load_inventory -> sort ACTIVE fridge items by expiry D-Day
+  1. load_inventory -> sort ACTIVE fridge items by expiry D-Day and split user-selected
+                       main ingredients (selected_inventory) from the rest (other_inventory)
   2. deep_research  -> DeepAgents Supervisor + recipe_researcher + price_researcher
-                       (gpt-6-luna via OpenAI Responses API + web_search + daiso-mcp helper)
+                       (gpt-6-luna via OpenAI Responses API + web_search + daiso-mcp helper;
+                       price_researcher/daiso tools are skipped when fridge_only=True)
   3. verify_and_match -> re-verify matched_item_id against real DB items,
-                         sanitize all URLs (http/https only), compute missing cost totals
+                         sanitize all URLs (http/https only), compute missing cost totals,
+                         enforce fridge_only (BASIC_PANTRY_STAPLES whitelist) and verify
+                         YouTube recipe videos (host allow-list + oEmbed existence check)
 - Heavy AI libraries (langgraph, deepagents, langchain_openai) are LAZILY imported
   only when live execution is requested, keeping idle RAM low on OCI E2.1.Micro.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, TypedDict
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, quote, urlparse
+
+import httpx
 
 from app.core.config import settings
 from app.core.errors import AppError
 from app.db.models import Household, Item
 from app.schemas.item import KST, ItemCategory
 from app.schemas.menu_recommendation import (
+    YOUTUBE_VIDEO_ID_RE,
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MenuRecommendationRequest,
@@ -34,7 +43,23 @@ from app.schemas.menu_recommendation import (
     PriceOption,
     RecommendedMenu,
 )
+from app.services.ai_quota import (
+    BUCKET_GEMINI_FREE,
+    BUCKET_OPENAI_BULK,
+    BUCKET_OPENAI_PREMIUM,
+    SEARCH_EXHAUSTED_NOTICE,
+    TASK_PRICE_RESEARCH,
+    TASK_RECIPE_RESEARCH,
+    TASK_REPAIR,
+    TASK_SUPERVISOR,
+    TASK_SYNTHESIS,
+    AiUsageContext,
+    Reservation,
+    bucket_configs,
+    effective_openai_fallback_models,
+)
 from app.services.daiso_mcp_client import DaisoMcpClient
+from app.services.gemini_client import GeminiClient, GeminiError, GeminiResult, to_gemini_schema
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +78,318 @@ def sanitize_url(url: str | None) -> str | None:
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
         return None
     return cleaned
+
+
+# ---------------------------------------------------------------------------
+# Phase 23: 기본 양념 화이트리스트 (냉장고 재료 전용 추천 시 DB 재고 없이도 허용)
+# ---------------------------------------------------------------------------
+
+BASIC_PANTRY_STAPLES: tuple[str, ...] = (
+    "물",
+    "소금",
+    "설탕",
+    "간장",
+    "식용유",
+    "후추",
+    "참기름",
+    "고춧가루",
+    "고추장",
+    "된장",
+    "식초",
+    "마늘(다진마늘)",
+)
+
+# 정규화(공백 제거·소문자·괄호 제거)된 표기 → BASIC_PANTRY_STAPLES 정식 명칭.
+# 12종 외 재료(굴소스·치즈·버터·생크림 등)는 절대 포함하지 않는다.
+_PANTRY_ALIASES: dict[str, str] = {
+    "물": "물",
+    "소금": "소금",
+    "꽃소금": "소금",
+    "굵은소금": "소금",
+    "천일염": "소금",
+    "맛소금": "소금",
+    "설탕": "설탕",
+    "백설탕": "설탕",
+    "흑설탕": "설탕",
+    "황설탕": "설탕",
+    "간장": "간장",
+    "진간장": "간장",
+    "국간장": "간장",
+    "양조간장": "간장",
+    "식용유": "식용유",
+    "후추": "후추",
+    "후춧가루": "후추",
+    "통후추": "후추",
+    "참기름": "참기름",
+    "고춧가루": "고춧가루",
+    "고추가루": "고춧가루",
+    "고추장": "고추장",
+    "된장": "된장",
+    "식초": "식초",
+    "마늘": "마늘(다진마늘)",
+    "다진마늘": "마늘(다진마늘)",
+    "간마늘": "마늘(다진마늘)",
+}
+
+_PAREN_RE = re.compile(r"\([^)]*\)")
+
+FRIDGE_ONLY_NO_MENU_CODE = "NO_FRIDGE_ONLY_MENU_FOUND"
+DEFAULT_FALLBACK_NOTICE = (
+    "선택한 재료만으로 메뉴 구성이 제한되어 냉장고 내 다른 보유 재료를 함께 활용했어요."
+)
+_MAX_PANTRY_SEASONINGS = 12
+
+
+def match_pantry_staple(name: str | None) -> str | None:
+    """Return the canonical BASIC_PANTRY_STAPLES name for an ingredient, or None."""
+    if not name:
+        return None
+    norm = "".join(name.lower().split())
+    if norm in _PANTRY_ALIASES:
+        return _PANTRY_ALIASES[norm]
+    stripped = _PAREN_RE.sub("", norm)
+    return _PANTRY_ALIASES.get(stripped)
+
+
+# ---------------------------------------------------------------------------
+# Phase 23: 유튜브 레시피 영상 허용 목록 / ID 추출 / oEmbed 실존 검증
+# ---------------------------------------------------------------------------
+
+YOUTUBE_ALLOWED_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"})
+YOUTUBE_OEMBED_ENDPOINT = "https://www.youtube.com/oembed"
+YOUTUBE_DATA_API_SEARCH_ENDPOINT = "https://www.googleapis.com/youtube/v3/search"
+_YOUTUBE_PATH_PREFIXES = ("/shorts/", "/embed/")
+
+YoutubeVerifier = Callable[[str], tuple[bool | None, str | None]]
+
+
+def is_allowed_youtube_url(url: str | None) -> bool:
+    cleaned = sanitize_url(url)
+    if cleaned is None:
+        return False
+    try:
+        host = (urlparse(cleaned).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in YOUTUBE_ALLOWED_HOSTS
+
+
+def extract_youtube_video_id(url: str | None) -> str | None:
+    """Deterministically extract an 11-char video ID from an allow-listed YouTube URL.
+
+    Supports `watch?v=`, `youtu.be/`, `shorts/`, `embed/` forms only.
+    """
+    if not is_allowed_youtube_url(url):
+        return None
+    assert url is not None
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    candidate: str | None = None
+    if host == "youtu.be":
+        candidate = parsed.path.lstrip("/").split("/", 1)[0]
+    elif parsed.path in {"/watch", "/watch/"}:
+        values = parse_qs(parsed.query).get("v") or []
+        candidate = values[0] if values else None
+    else:
+        for prefix in _YOUTUBE_PATH_PREFIXES:
+            if parsed.path.startswith(prefix):
+                candidate = parsed.path[len(prefix) :].split("/", 1)[0]
+                break
+    if candidate and YOUTUBE_VIDEO_ID_RE.fullmatch(candidate):
+        return candidate
+    return None
+
+
+def canonical_youtube_watch_url(video_id: str) -> str:
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+def fetch_youtube_oembed(
+    video_id: str,
+    timeout_seconds: float | None = None,
+) -> tuple[bool | None, str | None]:
+    """Check video existence via the public (key-less) YouTube oEmbed endpoint.
+
+    Returns (True, title) if the video exists, (False, None) if YouTube reports it as
+    missing/private/invalid (4xx), and (None, None) on transient network/server errors.
+    """
+    if not YOUTUBE_VIDEO_ID_RE.fullmatch(video_id or ""):
+        return False, None
+    timeout = timeout_seconds if timeout_seconds is not None else settings.youtube_timeout_seconds
+    try:
+        resp = httpx.get(
+            YOUTUBE_OEMBED_ENDPOINT,
+            params={"url": canonical_youtube_watch_url(video_id), "format": "json"},
+            timeout=timeout,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError:
+        logger.debug("YouTube oEmbed check skipped (network error)", exc_info=True)
+        return None, None
+    if resp.status_code == 200:
+        try:
+            title = resp.json().get("title")
+        except ValueError:
+            title = None
+        return True, title if isinstance(title, str) else None
+    if resp.status_code in {400, 401, 403, 404}:
+        return False, None
+    return None, None
+
+
+def search_youtube_recipe_video(
+    query: str,
+    *,
+    api_key: str,
+    timeout_seconds: float | None = None,
+) -> tuple[str, str | None] | None:
+    """Optional YouTube Data API v3 lookup (Fast pipeline, only when YOUTUBE_API_KEY is set)."""
+    timeout = timeout_seconds if timeout_seconds is not None else settings.youtube_timeout_seconds
+    try:
+        resp = httpx.get(
+            YOUTUBE_DATA_API_SEARCH_ENDPOINT,
+            params={
+                "part": "snippet",
+                "type": "video",
+                "maxResults": 1,
+                "q": query,
+                "relevanceLanguage": "ko",
+                "regionCode": "KR",
+                "safeSearch": "strict",
+                "videoEmbeddable": "true",
+                "key": api_key,
+            },
+            timeout=timeout,
+            follow_redirects=False,
+        )
+        if resp.status_code != 200:
+            logger.info("YouTube Data API search skipped (HTTP %s)", resp.status_code)
+            return None
+        items = resp.json().get("items") or []
+    except (httpx.HTTPError, ValueError, AttributeError):
+        logger.info("YouTube Data API search skipped (request/parse error)")
+        return None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        id_part = item.get("id")
+        video_id = id_part.get("videoId") if isinstance(id_part, dict) else None
+        if isinstance(video_id, str) and YOUTUBE_VIDEO_ID_RE.fullmatch(video_id):
+            snippet = item.get("snippet")
+            raw_title = snippet.get("title") if isinstance(snippet, dict) else None
+            title = html.unescape(raw_title) if isinstance(raw_title, str) else None
+            return video_id, title
+    return None
+
+
+def enrich_menus_with_youtube_search(
+    output: MenuRecommendationAgentOutput,
+) -> MenuRecommendationAgentOutput:
+    """Fill missing youtube_url via YouTube Data API v3 when YOUTUBE_API_KEY is configured."""
+    api_key = settings.youtube_api_key.strip()
+    if not api_key:
+        return output
+    enriched: list[RecommendedMenu] = []
+    for menu in output.menus:
+        has_video = bool(
+            menu.youtube_video_id
+            or extract_youtube_video_id(menu.youtube_url)
+            or extract_youtube_video_id(menu.recipe_url)
+        )
+        if has_video:
+            enriched.append(menu)
+            continue
+        found = search_youtube_recipe_video(f"{menu.title} 레시피", api_key=api_key)
+        if found is None:
+            enriched.append(menu)
+            continue
+        video_id, title = found
+        enriched.append(
+            menu.model_copy(
+                update={
+                    "youtube_url": canonical_youtube_watch_url(video_id),
+                    "youtube_video_id": video_id,
+                    "youtube_title": title,
+                }
+            )
+        )
+    return output.model_copy(update={"menus": enriched})
+
+
+def _safe_verify_video(verifier: YoutubeVerifier, video_id: str) -> tuple[bool | None, str | None]:
+    try:
+        return verifier(video_id)
+    except Exception:
+        logger.debug("YouTube verifier raised; treating as transient", exc_info=True)
+        return None, None
+
+
+def _apply_youtube_verification(
+    menus: list[RecommendedMenu],
+    *,
+    verify: bool,
+    verifier: YoutubeVerifier,
+) -> list[RecommendedMenu]:
+    """Allow-list hosts, extract IDs, promote YouTube recipe_url, and drop hallucinated IDs."""
+    plans: list[dict[str, Any]] = []
+    ids_to_check: list[str] = []
+    for menu in menus:
+        recipe_vid = extract_youtube_video_id(menu.recipe_url)
+        yt_url: str | None = None
+        yt_vid: str | None = None
+        if is_allowed_youtube_url(menu.youtube_url):
+            yt_url = sanitize_url(menu.youtube_url)
+            yt_vid = extract_youtube_video_id(menu.youtube_url)
+        if yt_vid is None and yt_url is None and menu.youtube_video_id:
+            yt_vid = menu.youtube_video_id
+        if yt_vid is None and yt_url is None and recipe_vid is not None:
+            yt_vid = recipe_vid  # recipe_url 자체가 유튜브 영상이면 승격
+        if yt_vid is not None:
+            yt_url = canonical_youtube_watch_url(yt_vid)
+        for vid in (yt_vid, recipe_vid):
+            if vid is not None and vid not in ids_to_check:
+                ids_to_check.append(vid)
+        plans.append(
+            {"url": yt_url, "vid": yt_vid, "recipe_vid": recipe_vid, "title": menu.youtube_title}
+        )
+
+    results: dict[str, tuple[bool | None, str | None]] = {}
+    if verify and ids_to_check:
+        workers = min(4, len(ids_to_check))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for vid, res in zip(
+                ids_to_check,
+                pool.map(lambda v: _safe_verify_video(verifier, v), ids_to_check),
+                strict=True,
+            ):
+                results[vid] = res
+
+    updated: list[RecommendedMenu] = []
+    for menu, plan in zip(menus, plans, strict=True):
+        yt_url, yt_vid, title = plan["url"], plan["vid"], plan["title"]
+        recipe_url = menu.recipe_url
+        if yt_vid is not None:
+            exists, oembed_title = results.get(yt_vid, (None, None))
+            if exists is False:
+                yt_url, yt_vid, title = None, None, None
+            elif exists is True and oembed_title:
+                title = oembed_title
+        elif yt_url is None:
+            title = None
+        recipe_vid = plan["recipe_vid"]
+        if recipe_vid is not None and results.get(recipe_vid, (None, None))[0] is False:
+            recipe_url = None
+        updated.append(
+            menu.model_copy(
+                update={
+                    "recipe_url": recipe_url,
+                    "youtube_url": yt_url,
+                    "youtube_video_id": yt_vid,
+                    "youtube_title": title if (yt_url or yt_vid) else None,
+                }
+            )
+        )
+    return updated
 
 
 def _days_until_expiry(item: Item) -> int | None:
@@ -88,15 +425,42 @@ def build_inventory_snapshot(items: list[Item]) -> list[dict[str, Any]]:
     return snapshot
 
 
+def split_inventory_for_prompt(
+    inventory: list[dict[str, Any]],
+    selected_item_ids: list[int] | None = None,
+    max_items: int | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return compacted (selected_inventory, other_inventory) for LLM prompts.
+
+    Selected items are ALWAYS included in full (never cut by the token slicing limit);
+    only the remaining slots are filled with non-selected items in expiry order.
+    """
+    limit = max_items if max_items is not None else settings.ai_menu_max_inventory_items
+    selected_set = set(selected_item_ids or [])
+    selected_rows = [row for row in inventory if row["id"] in selected_set]
+    other_rows = [row for row in inventory if row["id"] not in selected_set]
+    if limit > 0:
+        other_rows = other_rows[: max(0, limit - len(selected_rows))]
+    return _compact_rows(selected_rows), _compact_rows(other_rows)
+
+
 def compact_inventory_for_prompt(
     inventory: list[dict[str, Any]],
     max_items: int | None = None,
+    selected_item_ids: list[int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Trim inventory sent to LLM prompts to save input tokens (soonest expiry first)."""
-    limit = max_items if max_items is not None else settings.ai_menu_max_inventory_items
-    sliced = inventory[:limit] if limit > 0 else inventory
+    """Trim inventory sent to LLM prompts to save input tokens (soonest expiry first).
+
+    When `selected_item_ids` is given, those items come first (flagged `selected: true`)
+    and are 100% included regardless of `max_items`.
+    """
+    selected, other = split_inventory_for_prompt(inventory, selected_item_ids, max_items)
+    return [{**row, "selected": True} for row in selected] + other
+
+
+def _compact_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     compacted: list[dict[str, Any]] = []
-    for row in sliced:
+    for row in rows:
         entry: dict[str, Any] = {
             "id": row["id"],
             "name": row["name"],
@@ -134,19 +498,79 @@ def _normalize_name(text: str) -> str:
     return "".join(text.lower().split())
 
 
+def _add_unique(target: list[str], value: str) -> None:
+    if value and value not in target:
+        target.append(value)
+
+
+def _verify_price_options(
+    missing: list[MissingIngredient],
+) -> tuple[list[MissingIngredient], int | None, int | None]:
+    verified_missing: list[MissingIngredient] = []
+    computed_nearby = 0
+    has_nearby_price = False
+    computed_online = 0
+    has_online_price = False
+    for miss in missing:
+        clean_nearby = [
+            opt.model_copy(update={"url": sanitize_url(opt.url)})
+            for opt in miss.nearby_mart_options
+        ]
+        clean_online = [
+            opt.model_copy(update={"url": sanitize_url(opt.url)})
+            for opt in miss.online_shopping_options
+        ]
+        nearby_prices = [o.price_krw for o in clean_nearby if o.price_krw is not None]
+        if nearby_prices:
+            computed_nearby += min(nearby_prices)
+            has_nearby_price = True
+        online_prices = [o.price_krw for o in clean_online if o.price_krw is not None]
+        if online_prices:
+            computed_online += min(online_prices)
+            has_online_price = True
+        verified_missing.append(
+            miss.model_copy(
+                update={
+                    "nearby_mart_options": clean_nearby,
+                    "online_shopping_options": clean_online,
+                }
+            )
+        )
+    return (
+        verified_missing,
+        computed_nearby if has_nearby_price else None,
+        computed_online if has_online_price else None,
+    )
+
+
 def verify_and_match_output(
     output: MenuRecommendationAgentOutput,
     inventory: list[dict[str, Any]],
     resolved_region: str,
+    *,
+    selected_item_ids: list[int] | None = None,
+    fridge_only: bool = False,
+    verify_youtube: bool = True,
+    youtube_verifier: YoutubeVerifier | None = None,
 ) -> MenuRecommendationAgentOutput:
-    """Deterministically re-match fridge items, sanitize URLs, and compute totals."""
+    """Deterministically re-match fridge items, sanitize URLs, and compute totals.
+
+    Phase 23 additions:
+    - `used_selected_items`: selected item names each menu actually uses (from real DB ids),
+      menus using more selected items are ordered first.
+    - `fridge_only`: every ingredient must be a real ACTIVE DB item or one of the 12
+      BASIC_PANTRY_STAPLES; menus needing anything else are dropped. Missing ingredients and
+      cost estimates are always cleared.
+    - YouTube: host allow-list, 11-char ID extraction, recipe_url promotion and oEmbed
+      existence check (hallucinated/removed videos are nulled out).
+    """
     by_id = {row["id"]: row for row in inventory}
     by_norm_name = {_normalize_name(row["name"]): row for row in inventory}
+    effective_selected = [i for i in dict.fromkeys(selected_item_ids or []) if i in by_id]
+    selected_set = set(effective_selected)
 
-    def find_match(ing: AvailableIngredient) -> dict[str, Any] | None:
-        if ing.matched_item_id is not None and ing.matched_item_id in by_id:
-            return by_id[ing.matched_item_id]
-        norm = _normalize_name(ing.name)
+    def find_match_by_name(name: str) -> dict[str, Any] | None:
+        norm = _normalize_name(name)
         if norm in by_norm_name:
             return by_norm_name[norm]
         for inv_norm, row in by_norm_name.items():
@@ -154,66 +578,108 @@ def verify_and_match_output(
                 return row
         return None
 
+    def find_match(ing: AvailableIngredient) -> dict[str, Any] | None:
+        if ing.matched_item_id is not None and ing.matched_item_id in by_id:
+            return by_id[ing.matched_item_id]
+        return find_match_by_name(ing.name)
+
+    def matched_ingredient(name: str, amount: str, row: dict[str, Any]) -> AvailableIngredient:
+        return AvailableIngredient(
+            name=name,
+            required_amount=amount,
+            matched_item_id=row["id"],
+            fridge_quantity=row["quantity"],
+            fridge_unit=row["unit"],
+            days_until_expiry=row["days_until_expiry"],
+        )
+
     verified_menus: list[RecommendedMenu] = []
     for menu in output.menus:
         verified_avail: list[AvailableIngredient] = []
+        pantry: list[str] = []
+        violates_fridge_only = False
+
         for ing in menu.available_ingredients:
             matched = find_match(ing)
             if matched is not None:
-                verified_avail.append(
-                    AvailableIngredient(
-                        name=ing.name,
-                        required_amount=ing.required_amount,
-                        matched_item_id=matched["id"],
-                        fridge_quantity=matched["quantity"],
-                        fridge_unit=matched["unit"],
-                        days_until_expiry=matched["days_until_expiry"],
-                    )
-                )
-            else:
-                verified_avail.append(
-                    AvailableIngredient(
-                        name=ing.name,
-                        required_amount=ing.required_amount,
-                        matched_item_id=None,
-                        fridge_quantity=None,
-                        fridge_unit=None,
-                        days_until_expiry=None,
-                    )
-                )
-
-        verified_missing: list[MissingIngredient] = []
-        computed_nearby = 0
-        has_nearby_price = False
-        computed_online = 0
-        has_online_price = False
-
-        for miss in menu.missing_ingredients:
-            clean_nearby = [
-                opt.model_copy(update={"url": sanitize_url(opt.url)})
-                for opt in miss.nearby_mart_options
-            ]
-            clean_online = [
-                opt.model_copy(update={"url": sanitize_url(opt.url)})
-                for opt in miss.online_shopping_options
-            ]
-            nearby_prices = [o.price_krw for o in clean_nearby if o.price_krw is not None]
-            if nearby_prices:
-                computed_nearby += min(nearby_prices)
-                has_nearby_price = True
-            online_prices = [o.price_krw for o in clean_online if o.price_krw is not None]
-            if online_prices:
-                computed_online += min(online_prices)
-                has_online_price = True
-
-            verified_missing.append(
-                miss.model_copy(
-                    update={
-                        "nearby_mart_options": clean_nearby,
-                        "online_shopping_options": clean_online,
-                    }
+                verified_avail.append(matched_ingredient(ing.name, ing.required_amount, matched))
+                continue
+            staple = match_pantry_staple(ing.name)
+            if fridge_only:
+                if staple is not None:
+                    _add_unique(pantry, staple)
+                else:
+                    violates_fridge_only = True
+                continue
+            verified_avail.append(
+                AvailableIngredient(
+                    name=ing.name,
+                    required_amount=ing.required_amount,
+                    matched_item_id=None,
+                    fridge_quantity=None,
+                    fridge_unit=None,
+                    days_until_expiry=None,
                 )
             )
+
+        for raw_seasoning in menu.pantry_seasonings:
+            if not isinstance(raw_seasoning, str) or not raw_seasoning.strip():
+                continue
+            staple = match_pantry_staple(raw_seasoning)
+            if staple is not None:
+                _add_unique(pantry, staple)
+                continue
+            if fridge_only:
+                matched = find_match_by_name(raw_seasoning)
+                if matched is None:
+                    violates_fridge_only = True
+                elif all(a.matched_item_id != matched["id"] for a in verified_avail):
+                    verified_avail.append(
+                        matched_ingredient(raw_seasoning.strip()[:150], "적당량", matched)
+                    )
+
+        if fridge_only:
+            for miss in menu.missing_ingredients:
+                staple = match_pantry_staple(miss.name)
+                if staple is not None:
+                    _add_unique(pantry, staple)
+                    continue
+                matched = find_match_by_name(miss.name)
+                if matched is None:
+                    violates_fridge_only = True
+                elif all(a.matched_item_id != matched["id"] for a in verified_avail):
+                    verified_avail.append(
+                        matched_ingredient(miss.name, miss.required_amount, matched)
+                    )
+            has_fridge_item = any(a.matched_item_id is not None for a in verified_avail)
+            if violates_fridge_only or not has_fridge_item:
+                logger.info(
+                    "fridge_only: dropped menu %r (violates=%s, has_fridge_item=%s)",
+                    menu.title,
+                    violates_fridge_only,
+                    has_fridge_item,
+                )
+                continue
+            verified_missing: list[MissingIngredient] = []
+            nearby_total: int | None = None
+            online_total: int | None = None
+        else:
+            verified_missing, computed_nearby, computed_online = _verify_price_options(
+                menu.missing_ingredients
+            )
+            nearby_total = (
+                menu.estimated_missing_cost_nearby_krw
+                if menu.estimated_missing_cost_nearby_krw is not None
+                else computed_nearby
+            )
+            online_total = (
+                menu.estimated_missing_cost_online_krw
+                if menu.estimated_missing_cost_online_krw is not None
+                else computed_online
+            )
+
+        used_ids = {a.matched_item_id for a in verified_avail if a.matched_item_id is not None}
+        used_selected = [by_id[i]["name"] for i in effective_selected if i in used_ids]
 
         verified_menus.append(
             menu.model_copy(
@@ -221,24 +687,61 @@ def verify_and_match_output(
                     "recipe_url": sanitize_url(menu.recipe_url),
                     "available_ingredients": verified_avail,
                     "missing_ingredients": verified_missing,
-                    "estimated_missing_cost_nearby_krw": (
-                        menu.estimated_missing_cost_nearby_krw
-                        if menu.estimated_missing_cost_nearby_krw is not None
-                        else (computed_nearby if has_nearby_price else None)
-                    ),
-                    "estimated_missing_cost_online_krw": (
-                        menu.estimated_missing_cost_online_krw
-                        if menu.estimated_missing_cost_online_krw is not None
-                        else (computed_online if has_online_price else None)
-                    ),
+                    "pantry_seasonings": pantry[:_MAX_PANTRY_SEASONINGS],
+                    "used_selected_items": used_selected,
+                    "estimated_missing_cost_nearby_krw": nearby_total,
+                    "estimated_missing_cost_online_krw": online_total,
                 }
             )
         )
 
+    verified_menus = _apply_youtube_verification(
+        verified_menus,
+        verify=verify_youtube and settings.ai_menu_youtube_verify_enabled,
+        verifier=youtube_verifier or fetch_youtube_oembed,
+    )
+
+    fallback_notice = output.fallback_notice
+    if selected_set:
+        # 선택 재료를 더 많이 활용한 메뉴를 우선 배치 (stable sort)
+        verified_menus.sort(key=lambda m: -len(m.used_selected_items))
+        if fallback_notice is None and any(not m.used_selected_items for m in verified_menus):
+            fallback_notice = DEFAULT_FALLBACK_NOTICE
+
     return MenuRecommendationAgentOutput(
         resolved_region=output.resolved_region or resolved_region,
+        fridge_only=fridge_only,
+        selected_item_ids=effective_selected,
+        selected_item_names=[by_id[i]["name"] for i in effective_selected],
+        fallback_notice=fallback_notice,
         menus=verified_menus,
     )
+
+
+def ensure_fridge_only_menus(
+    output: MenuRecommendationAgentOutput,
+    request: MenuRecommendationRequest,
+) -> MenuRecommendationAgentOutput:
+    """2nd-stage fallback: no cookable fridge-only menu -> 422 (recorded as FAILED, no quota)."""
+    if request.fridge_only and not output.menus:
+        raise AppError(
+            FRIDGE_ONLY_NO_MENU_CODE,
+            "선택한 냉장고 재료만으로는 만들 수 있는 요리를 찾지 못했어요. "
+            "식재료를 다시 선택하거나 장보기 포함 추천으로 전환해 주세요. "
+            "(오늘 추천 횟수는 차감되지 않았습니다)",
+            422,
+            details={
+                "fridge_only": True,
+                "selected_item_ids": list(request.selected_item_ids),
+                "quota_consumed": False,
+            },
+        )
+    return output
+
+
+# Stub 모드(UI·인앱 재생 테스트용) 샘플 영상: API 명세 예시와 동일한 공개·임베드 허용 영상
+STUB_YOUTUBE_VIDEO_ID = "dQw4w9WgXcQ"
+STUB_YOUTUBE_TITLE = "[샘플] 냉장고 재료 레시피 영상 (Stub)"
 
 
 def _generate_stub_output(
@@ -253,7 +756,10 @@ def _generate_stub_output(
         if preferred_marts and preferred_marts.strip()
         else "이마트"
     )
-    used_items = inventory[:3]
+    selected_set = set(request.selected_item_ids)
+    selected_rows = [row for row in inventory if row["id"] in selected_set]
+    other_rows = [row for row in inventory if row["id"] not in selected_set]
+    used_items = (selected_rows + other_rows)[: max(3, len(selected_rows))]
     avail_list = [
         AvailableIngredient(
             name=item["name"],
@@ -272,6 +778,32 @@ def _generate_stub_output(
     ]
 
     style_suffix = f" ({request.style_preference})" if request.style_preference else ""
+    if request.fridge_only:
+        fridge_menu = RecommendedMenu(
+            title=f"냉장고 재료 초간단 볶음{style_suffix}",
+            summary=(
+                f"추가 장보기 없이 냉장고에 있는 재료와 기본 양념만으로 {request.servings}인분을 "
+                "빠르게 볶아내는 한 끼입니다."
+            ),
+            cook_minutes=min(request.max_cook_minutes or 20, 20),
+            difficulty="쉬움",
+            recipe_url="https://www.10000recipe.com/recipe/6873683",
+            recipe_source="만개의레시피",
+            youtube_url=canonical_youtube_watch_url(STUB_YOUTUBE_VIDEO_ID),
+            youtube_video_id=STUB_YOUTUBE_VIDEO_ID,
+            youtube_title=STUB_YOUTUBE_TITLE,
+            used_expiring_items=expiring_names,
+            pantry_seasonings=["식용유", "간장", "후추", "마늘(다진마늘)"],
+            available_ingredients=avail_list,
+            missing_ingredients=[],
+            estimated_missing_cost_nearby_krw=None,
+            estimated_missing_cost_online_krw=None,
+        )
+        return MenuRecommendationAgentOutput(
+            resolved_region=resolved_region,
+            menus=[fridge_menu],
+        )
+
     menu1 = RecommendedMenu(
         title=f"냉장고 털이 돼지고기 김치찌개{style_suffix}",
         summary=(
@@ -282,7 +814,11 @@ def _generate_stub_output(
         difficulty="쉬움",
         recipe_url="https://www.10000recipe.com/recipe/6873683",
         recipe_source="만개의레시피",
+        youtube_url=canonical_youtube_watch_url(STUB_YOUTUBE_VIDEO_ID),
+        youtube_video_id=STUB_YOUTUBE_VIDEO_ID,
+        youtube_title=STUB_YOUTUBE_TITLE,
         used_expiring_items=expiring_names,
+        pantry_seasonings=["고춧가루", "간장", "마늘(다진마늘)"],
         available_ingredients=avail_list,
         missing_ingredients=[
             MissingIngredient(
@@ -362,12 +898,75 @@ def _generate_stub_output(
     )
 
 
-class _MenuGraphState(TypedDict):
+class _MenuGraphStateRequired(TypedDict):
     inventory: list[dict[str, Any]]
     request_context: dict[str, Any]
     resolved_region: str
     preferred_marts: str
     agent_output: MenuRecommendationAgentOutput | None
+
+
+class _MenuGraphState(_MenuGraphStateRequired, total=False):
+    # Phase 23: load_inventory 노드가 채우는 선택 주재료 / 보조 재고 (프롬프트용 compact)
+    selected_inventory: list[dict[str, Any]]
+    other_inventory: list[dict[str, Any]]
+
+
+_PANTRY_STAPLES_TEXT = ", ".join(BASIC_PANTRY_STAPLES)
+
+
+def _context_selected_ids(request_context: dict[str, Any]) -> list[int]:
+    raw = request_context.get("selected_item_ids") or []
+    return [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
+
+
+def _inventory_prompt_block(
+    selected_inventory: list[dict[str, Any]],
+    other_inventory: list[dict[str, Any]],
+) -> str:
+    if selected_inventory:
+        return (
+            "★ 사용자가 직접 선택한 최우선 주재료"
+            "(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): "
+            f"{json.dumps(selected_inventory, ensure_ascii=False)}\n"
+            "그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 유통기한 임박순): "
+            f"{json.dumps(other_inventory, ensure_ascii=False)}"
+        )
+    return (
+        "현재 냉장고 보유 식재료(유통기한 임박순): "
+        f"{json.dumps(other_inventory, ensure_ascii=False)}"
+    )
+
+
+def _phase23_prompt_rules(*, fridge_only: bool, has_selected: bool, web_search: bool) -> str:
+    rules: list[str] = []
+    if has_selected:
+        rules.append(
+            "- selected_inventory 재료를 모든 메뉴의 핵심 주재료로 최우선 사용하세요. "
+            "선택 재료만으로 완전한 요리가 어렵다면 other_inventory와 기본 양념을 조합한 현실적인 "
+            "초간단 가정식(볶음·구이·비빔·덮밥·국 등) 1~2개를 제안하고, fallback_notice에 "
+            f"'{DEFAULT_FALLBACK_NOTICE}'와 같은 안내 문구를 작성하세요."
+        )
+    if fridge_only:
+        rules.append(
+            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념"
+            f"({_PANTRY_STAPLES_TEXT})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), "
+            "estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. "
+            "기본 양념 외 재료(굴소스·치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 "
+            "없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. "
+            "주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요."
+        )
+    if web_search:
+        rules.append(
+            "- web_search로 실제 존재를 확인한 한국어 유튜브 레시피 영상이 있으면 youtube_url"
+            "(https://www.youtube.com/watch?v=...)과 youtube_title을 채우고, 없으면 null로 두세요."
+        )
+    else:
+        rules.append(
+            "- 실제 존재가 확실한 한국어 유튜브 레시피 영상만 youtube_url에 넣고, "
+            "확실하지 않으면 null로 두세요(추측성 영상 ID 금지)."
+        )
+    return "\n".join(rules)
 
 
 def build_daiso_tools(daiso_client: DaisoMcpClient) -> list[Any]:
@@ -397,14 +996,34 @@ def build_menu_supervisor(
     llm: Any,
     daiso_client: DaisoMcpClient | None = None,
     include_web_search: bool = True,
+    enable_price_research: bool = True,
+    recipe_search_tool: Any | None = None,
+    price_search_tool: Any | None = None,
 ) -> Any:
-    """Assemble the DeepAgents Supervisor + subagents graph with StateBackend isolation."""
+    """Assemble the DeepAgents Supervisor + subagents graph with StateBackend isolation.
+
+    `enable_price_research=False` (Phase 23 `fridge_only=true`) removes the
+    `price_researcher` subagent and daiso-mcp tools entirely, leaving only
+    `recipe_researcher` + web_search for speed/token savings.
+
+    Phase 24: under the strict free-tier guard OpenAI `web_search` is disabled
+    (`include_web_search=False`) and web research goes through Gemini Google Search
+    grounding tools (`recipe_search_tool` / `price_search_tool`) instead.
+    """
     from deepagents import create_deep_agent
     from deepagents.backends import StateBackend
 
-    client = daiso_client or DaisoMcpClient()
-    daiso_tools = build_daiso_tools(client)
+    daiso_tools: list[Any] = []
+    if enable_price_research:
+        client = daiso_client or DaisoMcpClient()
+        daiso_tools = build_daiso_tools(client)
     web_search_tools: list[Any] = [{"type": "web_search"}] if include_web_search else []
+    recipe_tools: list[Any] = [*web_search_tools]
+    if recipe_search_tool is not None:
+        recipe_tools.append(recipe_search_tool)
+    price_search_tools: list[Any] = [*web_search_tools]
+    if price_search_tool is not None and enable_price_research:
+        price_search_tools.append(price_search_tool)
 
     recipe_subagent: dict[str, Any] = {
         "name": "recipe_researcher",
@@ -415,10 +1034,13 @@ def build_menu_supervisor(
         ),
         "system_prompt": (
             "당신은 한국 가정식 레시피 리서처입니다. "
-            "반드시 web_search를 사용해 실제 존재하는 만개의레시피, 유튜브, 블로그 등의 "
-            "한국어 레시피 URL을 찾아 포함하세요. 추측성 URL을 만들지 마세요."
+            "반드시 web_search(또는 google_recipe_search)를 사용해 실제 존재하는 "
+            "만개의레시피, 유튜브, 블로그 등의 "
+            "한국어 레시피 URL을 찾아 포함하세요. 가능하면 실제 존재하는 한국어 유튜브 레시피 "
+            "영상(youtube_url, youtube_title)도 함께 조사하세요. "
+            "추측성 URL·영상 ID를 만들지 마세요."
         ),
-        "tools": list(web_search_tools),
+        "tools": recipe_tools,
     }
 
     price_subagent: dict[str, Any] = {
@@ -437,13 +1059,39 @@ def build_menu_supervisor(
             "2) 인터넷 쇼핑: web_search로 쿠팡, 네이버쇼핑, 컬리, 이마트몰 등의 "
             "현재 가격, 배송 정보, 실제 상품/검색 링크를 찾으세요."
         ),
-        "tools": [*daiso_tools, *web_search_tools],
+        "tools": [*daiso_tools, *price_search_tools],
     }
+
+    if not enable_price_research:
+        return create_deep_agent(
+            model=llm,
+            backend=StateBackend(),
+            tools=list(recipe_tools),
+            subagents=[recipe_subagent],
+            response_format=MenuRecommendationAgentOutput,
+            system_prompt=(
+                "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
+                "[냉장고 재료 전용 모드] 추가 장보기 없이 만들 수 있는 메뉴만 추천합니다.\n"
+                "반드시 아래 절차를 따르세요:\n"
+                "1. 제공된 냉장고 재고(선택 주재료 최우선, 유통기한 임박 우선)와 기본 양념"
+                f"({_PANTRY_STAPLES_TEXT})만으로 조리 가능한 메뉴 2~3개를 recipe_researcher "
+                "서브에이전트로 조사해 실제 참고 레시피 링크를 확보하세요.\n"
+                "2. 모든 재료는 available_ingredients(matched_item_id 포함)에만 넣고, "
+                "missing_ingredients는 반드시 빈 배열로 두세요. 기본 양념은 pantry_seasonings에 "
+                "나열하세요. 가격 비교는 수행하지 마세요.\n"
+                "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
+                "(MenuRecommendationAgentOutput)로 반환하세요."
+            ),
+        )
 
     return create_deep_agent(
         model=llm,
         backend=StateBackend(),
-        tools=[*daiso_tools, *web_search_tools],
+        tools=[
+            *daiso_tools,
+            *recipe_tools,
+            *[t for t in price_search_tools if t not in recipe_tools],
+        ],
         subagents=[recipe_subagent, price_subagent],
         response_format=MenuRecommendationAgentOutput,
         system_prompt=(
@@ -501,19 +1149,51 @@ def build_menu_graph(
     )
 
     def node_load_inventory(state: _MenuGraphState) -> dict[str, Any]:
-        return {"inventory": state["inventory"]}
+        selected_inventory, other_inventory = split_inventory_for_prompt(
+            state["inventory"],
+            _context_selected_ids(state["request_context"]),
+        )
+        return {
+            "inventory": state["inventory"],
+            "selected_inventory": selected_inventory,
+            "other_inventory": other_inventory,
+        }
 
     def node_deep_research(state: _MenuGraphState) -> dict[str, Any]:
-        prompt_inventory = compact_inventory_for_prompt(state["inventory"])
+        ctx = state["request_context"]
+        fridge_only = bool(ctx.get("fridge_only"))
+        selected_inventory = state.get("selected_inventory") or []
+        other_inventory = state.get("other_inventory")
+        if other_inventory is None:
+            selected_inventory, other_inventory = split_inventory_for_prompt(
+                state["inventory"], _context_selected_ids(ctx)
+            )
+        if fridge_only:
+            task_text = (
+                "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 "
+                "2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, "
+                "사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요."
+            )
+            market_line = ""
+        else:
+            task_text = (
+                "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
+                "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
+                "부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
+            )
+            market_line = f"선호 마트/쇼핑몰: {state['preferred_marts'] or '지정 없음'}\n"
+        rules_text = _phase23_prompt_rules(
+            fridge_only=fridge_only,
+            has_selected=bool(selected_inventory),
+            web_search=True,
+        )
         user_prompt = (
             f"기준 지역: {state['resolved_region']}\n"
-            f"선호 마트/쇼핑몰: {state['preferred_marts'] or '지정 없음'}\n"
-            f"요청 조건: {json.dumps(state['request_context'], ensure_ascii=False)}\n"
-            f"현재 냉장고 보유 식재료(유통기한 임박순): "
-            f"{json.dumps(prompt_inventory, ensure_ascii=False)}\n\n"
-            "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
-            "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
-            "부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
+            f"{market_line}"
+            f"요청 조건: {json.dumps(ctx, ensure_ascii=False)}\n"
+            f"{_inventory_prompt_block(selected_inventory, other_inventory)}\n\n"
+            f"{task_text}\n"
+            f"{rules_text}"
         )
         result = supervisor.invoke(
             {"messages": [{"role": "user", "content": user_prompt}]},
@@ -526,10 +1206,13 @@ def build_menu_graph(
         raw_output = state["agent_output"]
         if raw_output is None:
             raise AppError("AI_EMPTY_RESULT", "메뉴 추천 결과를 생성하지 못했습니다.", 502)
+        ctx = state["request_context"]
         verified = verify_and_match_output(
             raw_output,
             state["inventory"],
             state["resolved_region"],
+            selected_item_ids=_context_selected_ids(ctx),
+            fridge_only=bool(ctx.get("fridge_only")),
         )
         return {"agent_output": verified}
 
@@ -633,56 +1316,326 @@ def _classify_ai_exception(
     )
 
 
+# ---------------------------------------------------------------------------
+# Phase 24: privacy-safe prompt context, usage recording helpers
+# ---------------------------------------------------------------------------
+
+_GPS_RE = re.compile(r"\s*\(?GPS[^)]*\)?", re.IGNORECASE)
+_PROMPT_EXCLUDED_REQUEST_KEYS = frozenset({"latitude", "longitude"})
+
+
+def privacy_safe_region(resolved_region: str) -> str:
+    """Strip exact GPS coordinates; only the (dong-level) region name goes to LLM prompts."""
+    cleaned = _GPS_RE.sub("", resolved_region or "").strip()
+    return cleaned or "대한민국"
+
+
+def prompt_request_context(request: MenuRecommendationRequest) -> dict[str, Any]:
+    """Request conditions for prompts without exact coordinates (Gemini free tier privacy)."""
+    return {
+        k: v
+        for k, v in request.model_dump(mode="json").items()
+        if k not in _PROMPT_EXCLUDED_REQUEST_KEYS
+    }
+
+
+class StructuredOutputError(Exception):
+    """LLM answered but the payload failed schema validation (triggers one REPAIR call)."""
+
+    def __init__(self, message: str, raw_text: str) -> None:
+        super().__init__(message)
+        self.raw_text = raw_text
+
+
+def _message_text(message: Any) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, list):
+        return "\n".join(
+            part.get("text", "") for part in content if isinstance(part, dict)
+        )
+    return str(content or "")
+
+
+def count_openai_web_search_calls(message: Any) -> int:
+    """Count OpenAI Responses API built-in web_search calls in an AIMessage."""
+    seen: set[str] = set()
+    count = 0
+    blocks: list[Any] = []
+    content = getattr(message, "content", None)
+    if isinstance(content, list):
+        blocks.extend(content)
+    extra = getattr(message, "additional_kwargs", None) or {}
+    if isinstance(extra, dict):
+        blocks.extend(extra.get("tool_outputs") or [])
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") not in {"web_search_call", "server_tool_call"}:
+            continue
+        if block.get("type") == "server_tool_call" and block.get("name") != "web_search":
+            continue
+        block_id = str(block.get("id") or "")
+        if block_id and block_id in seen:
+            continue
+        if block_id:
+            seen.add(block_id)
+        count += 1
+    return count
+
+
+def record_openai_message_usage(
+    ctx: AiUsageContext,
+    *,
+    bucket: str,
+    model_name: str,
+    task_role: str,
+    message: Any,
+) -> bool:
+    """Record one OpenAI call from AIMessage.usage_metadata; returns False without usage."""
+    usage = getattr(message, "usage_metadata", None)
+    if not usage:
+        return False
+    ctx.record(
+        provider=bucket,
+        model_name=model_name,
+        task_role=task_role,
+        input_tokens=int(usage.get("input_tokens") or 0),
+        output_tokens=int(usage.get("output_tokens") or 0),
+        total_tokens=int(usage.get("total_tokens") or 0),
+        search_calls=count_openai_web_search_calls(message),
+    )
+    return True
+
+
+def _gemini_usage_recorder(ctx: AiUsageContext, task_role: str) -> Callable[[GeminiResult], None]:
+    def _record(result: GeminiResult) -> None:
+        ctx.record(
+            provider=BUCKET_GEMINI_FREE,
+            model_name=result.model_name,
+            task_role=task_role,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            total_tokens=result.total_tokens,
+            search_calls=result.search_calls,
+        )
+
+    return _record
+
+
+def build_usage_callback(
+    ctx: AiUsageContext,
+    *,
+    bucket: str,
+    model_name: str,
+    task_role: str,
+) -> Any:
+    """LangChain callback recording every DeepAgents LLM call (lazy langchain_core import)."""
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    class _UsageCallback(BaseCallbackHandler):
+        def on_llm_end(self, response: Any, **kwargs: Any) -> None:
+            for generations in getattr(response, "generations", []) or []:
+                for gen in generations:
+                    record_openai_message_usage(
+                        ctx,
+                        bucket=bucket,
+                        model_name=model_name,
+                        task_role=task_role,
+                        message=getattr(gen, "message", None),
+                    )
+
+    return _UsageCallback()
+
+
+def _is_auth_error(exc: Exception) -> bool:
+    err_lower = f"{type(exc).__name__} {exc}".lower()
+    return (
+        "authentication" in err_lower
+        or "api key" in err_lower
+        or "unauthorized" in err_lower
+    )
+
+
+def _is_quota_error(exc: Exception) -> bool:
+    if isinstance(exc, GeminiError):
+        return exc.quota_exhausted
+    err_lower = f"{type(exc).__name__} {exc}".lower()
+    return "ratelimit" in err_lower or "insufficient_quota" in err_lower or "quota" in err_lower
+
+
+def _require_llm_configured() -> None:
+    if not settings.openai_api_key.strip() and not settings.gemini_api_key.strip():
+        raise AppError(
+            "AI_NOT_CONFIGURED",
+            "OPENAI_API_KEY 또는 GEMINI_API_KEY가 설정되어 있지 않습니다. "
+            "서버 환경변수를 확인해 주세요.",
+            503,
+            details={"stage": "config_check", "model": settings.openai_bulk_model},
+        )
+
+
+def _openai_model_chain(bucket: str) -> list[tuple[str, str]]:
+    """(bucket, model) attempts for an OpenAI bucket. Fallback models (strict-filtered) are
+    billed to the bucket owning that model."""
+    cfg = bucket_configs()[bucket]
+    chain: list[tuple[str, str]] = [(bucket, cfg.model_name)]
+    if bucket == BUCKET_OPENAI_BULK:
+        for model in effective_openai_fallback_models():
+            owner = (
+                BUCKET_OPENAI_PREMIUM if model == settings.openai_premium_model else bucket
+            )
+            if all(model != m for _, m in chain):
+                chain.append((owner, model))
+    return chain
+
+
+# ---------------------------------------------------------------------------
+# Gemini grounded research (RECIPE_RESEARCH / PRICE_RESEARCH)
+# ---------------------------------------------------------------------------
+
+
+def grounded_research(ctx: AiUsageContext, task_role: str, prompt: str) -> str | None:
+    """Run one Google Search grounded Gemini call if routing allows; None = proceed without
+    web search (knowledge-based + deterministic search links)."""
+    candidates = ctx.route(task_role)
+    if not candidates or candidates[0] != BUCKET_GEMINI_FREE:
+        ctx.search_skipped = True
+        return None
+    if not ctx.search_available():
+        ctx.search_skipped = True
+        ctx.add_notice(SEARCH_EXHAUSTED_NOTICE)
+        return None
+    reservation = ctx.reserve(BUCKET_GEMINI_FREE, with_search=True)
+    if reservation is None:
+        ctx.search_skipped = True
+        return None
+    try:
+        result = GeminiClient().generate(
+            prompt,
+            system_instruction=(
+                "당신은 한국어 요리·장보기 웹 리서처입니다. Google 검색 결과로 확인한 사실과 "
+                "실제 URL만 간결한 목록으로 답하세요. 추측성 URL·영상 ID는 쓰지 마세요."
+            ),
+            use_search=True,
+            on_usage=_gemini_usage_recorder(ctx, task_role),
+        )
+    except GeminiError as exc:
+        logger.warning("Gemini grounded %s skipped (%s)", task_role, exc)
+        ctx.search_skipped = True
+        return None
+    finally:
+        ctx.release(reservation)
+    sources = [u for u in (sanitize_url(u) for u in result.grounding_urls) if u][:10]
+    text = result.text.strip()[:3000]
+    if sources:
+        text += "\n출처 URL: " + ", ".join(sources)
+    return text
+
+
+def build_grounded_search_tools(ctx: AiUsageContext) -> tuple[Any, Any]:
+    """LangChain tools exposing Gemini grounded search to DeepAgents subagents."""
+    from langchain_core.tools import tool
+
+    unavailable = "웹검색을 사용할 수 없습니다. 검색 없이 지식 기반으로 진행하세요."
+
+    @tool
+    def google_recipe_search(query: str) -> str:
+        """Google 검색(Gemini Grounding)으로 실존 한국어 레시피·유튜브 영상 URL을 찾습니다."""
+        return grounded_research(ctx, TASK_RECIPE_RESEARCH, query[:500]) or unavailable
+
+    @tool
+    def google_price_search(query: str) -> str:
+        """Google 검색(Gemini Grounding)으로 식재료의 마트·온라인 쇼핑 가격과 링크를 찾습니다."""
+        return grounded_research(ctx, TASK_PRICE_RESEARCH, query[:500]) or unavailable
+
+    return google_recipe_search, google_price_search
+
+
+# ---------------------------------------------------------------------------
+# DeepAgents pipeline (SUPERVISOR = openai_bulk)
+# ---------------------------------------------------------------------------
+
+
 def _run_live_langgraph_deepagent(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
     resolved_region: str,
     preferred_marts: str | None,
     stage_holder: dict[str, str] | None = None,
+    usage_context: AiUsageContext | None = None,
 ) -> MenuRecommendationAgentOutput:
     """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports."""
+    ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
     if not settings.openai_api_key.strip():
         raise AppError(
             "AI_NOT_CONFIGURED",
             "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
             503,
-            details={"stage": "config_check", "model": settings.openai_model},
+            details={"stage": "config_check", "model": settings.openai_bulk_model},
         )
+
+    candidates = ctx.route(TASK_SUPERVISOR)
+    reservation: Reservation | None = None
+    for bucket in candidates:
+        reservation = ctx.reserve(bucket)
+        if reservation is not None:
+            break
+    if reservation is None:
+        raise ctx.quota_exhausted_error(TASK_SUPERVISOR)
 
     if stage_holder is not None:
         stage_holder["stage"] = "build_agent"
 
-    # Lazy imports to keep OCI 1GB RAM idle footprint minimal
-    from langchain_openai import ChatOpenAI
+    try:
+        # Lazy imports to keep OCI 1GB RAM idle footprint minimal
+        from langchain_openai import ChatOpenAI
 
-    llm = ChatOpenAI(
-        model=settings.openai_model,
-        api_key=settings.openai_api_key,
-        use_responses_api=True,
-        timeout=settings.ai_menu_timeout_seconds,
-    )
-    supervisor = build_menu_supervisor(
-        llm=llm,
-        daiso_client=DaisoMcpClient(),
-        include_web_search=True,
-    )
-    compiled = build_menu_graph(
-        supervisor,
-        recursion_limit=settings.ai_menu_recursion_limit,
-    )
+        bucket = reservation.bucket
+        model_name = bucket_configs()[bucket].model_name
+        llm = ChatOpenAI(
+            model=model_name,
+            api_key=settings.openai_api_key,
+            use_responses_api=True,
+            timeout=settings.ai_menu_timeout_seconds,
+            max_tokens=settings.ai_max_output_tokens_per_call,
+            callbacks=[
+                build_usage_callback(
+                    ctx, bucket=bucket, model_name=model_name, task_role=TASK_SUPERVISOR
+                )
+            ],
+        )
+        recipe_tool: Any | None = None
+        price_tool: Any | None = None
+        if bucket_configs()[BUCKET_GEMINI_FREE].configured:
+            recipe_tool, price_tool = build_grounded_search_tools(ctx)
+        supervisor = build_menu_supervisor(
+            llm=llm,
+            daiso_client=None if request.fridge_only else DaisoMcpClient(),
+            # strict 가드: OpenAI 내장 web_search(호출당 과금 가능) 미사용
+            include_web_search=not ctx.strict,
+            enable_price_research=not request.fridge_only,
+            recipe_search_tool=recipe_tool,
+            price_search_tool=price_tool,
+        )
+        compiled = build_menu_graph(
+            supervisor,
+            recursion_limit=settings.ai_menu_recursion_limit,
+        )
 
-    if stage_holder is not None:
-        stage_holder["stage"] = "deep_research"
+        if stage_holder is not None:
+            stage_holder["stage"] = "deep_research"
 
-    final_state = compiled.invoke(
-        {
-            "inventory": inventory,
-            "request_context": request.model_dump(mode="json"),
-            "resolved_region": resolved_region,
-            "preferred_marts": preferred_marts or "",
-            "agent_output": None,
-        }
-    )
+        final_state = compiled.invoke(
+            {
+                "inventory": inventory,
+                "request_context": prompt_request_context(request),
+                "resolved_region": privacy_safe_region(resolved_region),
+                "preferred_marts": preferred_marts or "",
+                "agent_output": None,
+            }
+        )
+    finally:
+        ctx.release(reservation)
     if stage_holder is not None:
         stage_holder["stage"] = "verify_and_match"
 
@@ -692,26 +1645,28 @@ def _run_live_langgraph_deepagent(
             "AI_EMPTY_RESULT",
             "메뉴 추천 결과를 생성하지 못했습니다.",
             502,
-            details={"stage": "verify_and_match", "model": settings.openai_model},
+            details={"stage": "verify_and_match", "model": model_name},
         )
-    return output
+    ctx.synthesis_model = model_name
+    return output.model_copy(update={"resolved_region": resolved_region})
 
 
-def _build_candidate_models() -> list[str]:
-    ordered: list[str] = []
-    for name in [settings.openai_model, *settings.openai_fallback_models_list]:
-        cleaned = name.strip()
-        if cleaned and cleaned not in ordered:
-            ordered.append(cleaned)
-    return ordered or ["gpt-4o-mini"]
+# ---------------------------------------------------------------------------
+# Fast structured pipeline (SYNTHESIS / REPAIR routing)
+# ---------------------------------------------------------------------------
 
 
 def _invoke_structured_model(
     model_name: str,
     system_prompt: str,
     user_prompt: str,
+    *,
+    on_message: Callable[[Any], None] | None = None,
 ) -> MenuRecommendationAgentOutput:
-    """Invoke a single OpenAI model with Pydantic structured output (fast path)."""
+    """Invoke a single OpenAI model with Pydantic structured output (fast path).
+
+    `on_message` receives the raw AIMessage (usage_metadata) even when parsing fails.
+    """
     from langchain_openai import ChatOpenAI
 
     timeout_sec = min(45, max(15, settings.ai_menu_timeout_seconds))
@@ -720,8 +1675,9 @@ def _invoke_structured_model(
         api_key=settings.openai_api_key,
         timeout=timeout_sec,
         max_retries=1,
+        max_tokens=settings.ai_max_output_tokens_per_call,
     )
-    structured_llm = llm.with_structured_output(MenuRecommendationAgentOutput)
+    structured_llm = llm.with_structured_output(MenuRecommendationAgentOutput, include_raw=True)
     result = structured_llm.invoke(
         [
             {"role": "system", "content": system_prompt},
@@ -730,9 +1686,224 @@ def _invoke_structured_model(
     )
     if isinstance(result, MenuRecommendationAgentOutput):
         return result
-    if isinstance(result, dict):
+    if not isinstance(result, dict):
+        raise ValueError(f"Unexpected structured output type: {type(result).__name__}")
+    raw_message = result.get("raw")
+    if on_message is not None and raw_message is not None:
+        on_message(raw_message)
+    parsed = result.get("parsed")
+    if isinstance(parsed, MenuRecommendationAgentOutput):
+        return parsed
+    if isinstance(parsed, dict):
+        return MenuRecommendationAgentOutput.model_validate(parsed)
+    if "raw" not in result and "parsed" not in result:
         return MenuRecommendationAgentOutput.model_validate(result)
-    raise ValueError(f"Unexpected structured output type: {type(result).__name__}")
+    raise StructuredOutputError(
+        f"Structured output parsing failed: {result.get('parsing_error')}",
+        _message_text(raw_message)[:8000],
+    )
+
+
+def _invoke_gemini_structured(
+    ctx: AiUsageContext,
+    task_role: str,
+    system_prompt: str,
+    user_prompt: str,
+) -> tuple[MenuRecommendationAgentOutput, str]:
+    result = GeminiClient().generate(
+        user_prompt,
+        system_instruction=system_prompt,
+        response_schema=to_gemini_schema(MenuRecommendationAgentOutput),
+        on_usage=_gemini_usage_recorder(ctx, task_role),
+    )
+    try:
+        payload = result.parse_json()
+        return MenuRecommendationAgentOutput.model_validate(payload), result.model_name
+    except (ValueError, TypeError) as exc:
+        raise StructuredOutputError(
+            f"Gemini JSON validation failed ({type(exc).__name__})", result.text[:8000]
+        ) from exc
+
+
+def _call_bucket(
+    ctx: AiUsageContext,
+    bucket: str,
+    task_role: str,
+    system_prompt: str,
+    user_prompt: str,
+) -> tuple[MenuRecommendationAgentOutput, str]:
+    """One routed structured call on a bucket (OpenAI model chain or Gemini fallbacks)."""
+    if bucket == BUCKET_GEMINI_FREE:
+        return _invoke_gemini_structured(ctx, task_role, system_prompt, user_prompt)
+    last_exc: Exception | None = None
+    for owner, model_name in _openai_model_chain(bucket):
+        def _on_message(msg: Any, owner: str = owner, model_name: str = model_name) -> None:
+            record_openai_message_usage(
+                ctx, bucket=owner, model_name=model_name, task_role=task_role, message=msg
+            )
+
+        try:
+            return (
+                _invoke_structured_model(
+                    model_name, system_prompt, user_prompt, on_message=_on_message
+                ),
+                model_name,
+            )
+        except StructuredOutputError:
+            raise
+        except Exception as exc:
+            if _is_auth_error(exc):
+                raise
+            last_exc = exc
+            logger.warning(
+                "OpenAI model %s failed (%s); trying next model in bucket chain",
+                model_name,
+                type(exc).__name__,
+            )
+    assert last_exc is not None
+    raise last_exc
+
+
+def _repair_output(
+    ctx: AiUsageContext,
+    system_prompt: str,
+    raw_text: str,
+) -> tuple[MenuRecommendationAgentOutput, str] | None:
+    """REPAIR: one schema-fix call (openai_premium if not demoted -> openai_bulk)."""
+    repair_prompt = (
+        "다음 출력은 지정된 JSON 스키마(MenuRecommendationAgentOutput) 검증에 실패했습니다. "
+        "내용은 유지하고 스키마에 맞는 올바른 구조로만 고쳐 주세요.\n\n"
+        f"{raw_text[:6000]}"
+    )
+    for bucket in ctx.route(TASK_REPAIR):
+        reservation = ctx.reserve(bucket)
+        if reservation is None:
+            continue
+        try:
+            return _call_bucket(ctx, bucket, TASK_REPAIR, system_prompt, repair_prompt)
+        except Exception as exc:
+            if _is_auth_error(exc):
+                raise
+            logger.warning("REPAIR on %s failed (%s)", bucket, type(exc).__name__)
+            continue
+        finally:
+            ctx.release(reservation)
+    return None
+
+
+def synthesize_with_routing(
+    ctx: AiUsageContext,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    stage_holder: dict[str, str] | None = None,
+    progress_callback: Callable[[str], None] | None = None,
+    progress_label: str = "AI 메뉴 생성 중",
+) -> tuple[MenuRecommendationAgentOutput, str]:
+    """SYNTHESIS over routed buckets; all-quota failure under strict guard -> 429."""
+    candidates = ctx.route(TASK_SYNTHESIS)
+    if not candidates:
+        raise ctx.quota_exhausted_error(TASK_SYNTHESIS)
+
+    last_exc: Exception | None = None
+    only_quota_failures = True
+    for bucket in candidates:
+        reservation = ctx.reserve(bucket)
+        if reservation is None:
+            continue
+        model_label = bucket_configs()[bucket].model_name
+        if stage_holder is not None:
+            stage_holder["stage"] = f"synthesis:{model_label}"
+        if progress_callback is not None:
+            progress_callback(f"{progress_label} ({model_label})...")
+        try:
+            output, model_name = _call_bucket(
+                ctx, bucket, TASK_SYNTHESIS, system_prompt, user_prompt
+            )
+            ctx.synthesis_model = model_name
+            return output, model_name
+        except StructuredOutputError as exc:
+            ctx.release(reservation)
+            reservation = None
+            repaired = _repair_output(ctx, system_prompt, exc.raw_text)
+            if repaired is not None:
+                ctx.synthesis_model = bucket_configs()[bucket].model_name
+                return repaired[0], ctx.synthesis_model
+            last_exc = exc
+            only_quota_failures = False
+        except Exception as exc:
+            if _is_auth_error(exc):
+                raise
+            last_exc = exc
+            if not _is_quota_error(exc):
+                only_quota_failures = False
+            logger.warning(
+                "SYNTHESIS on %s failed (%s); trying next bucket", bucket, type(exc).__name__
+            )
+        finally:
+            ctx.release(reservation)
+
+    if last_exc is None or (ctx.strict and only_quota_failures):
+        raise ctx.quota_exhausted_error(TASK_SYNTHESIS)
+    raise last_exc
+
+
+def _recipe_search_link(title: str) -> str:
+    return f"https://www.10000recipe.com/recipe/list.html?q={quote(title)}"
+
+
+def _shopping_search_link(name: str) -> str:
+    return f"https://search.shopping.naver.com/search/all?query={quote(name)}"
+
+
+def apply_no_search_links(
+    output: MenuRecommendationAgentOutput,
+    *,
+    fill_prices: bool,
+) -> MenuRecommendationAgentOutput:
+    """Deterministic search-result links when web search was skipped (openai_bulk path)."""
+    menus: list[RecommendedMenu] = []
+    for menu in output.menus:
+        update: dict[str, Any] = {}
+        if menu.recipe_url is None:
+            update["recipe_url"] = _recipe_search_link(menu.title)
+            update["recipe_source"] = "만개의레시피 검색"
+        if fill_prices and menu.missing_ingredients:
+            missing: list[MissingIngredient] = []
+            for miss in menu.missing_ingredients:
+                if not miss.online_shopping_options:
+                    miss = miss.model_copy(
+                        update={
+                            "online_shopping_options": [
+                                PriceOption(
+                                    channel="ONLINE_SHOPPING",
+                                    store_name="네이버쇼핑",
+                                    product_name=miss.name,
+                                    price_krw=None,
+                                    price_display="검색 결과에서 확인",
+                                    url=_shopping_search_link(miss.name),
+                                    note="실시간 검색 없이 제공된 검색 링크",
+                                )
+                            ]
+                        }
+                    )
+                missing.append(miss)
+            update["missing_ingredients"] = missing
+        menus.append(menu.model_copy(update=update) if update else menu)
+    return output.model_copy(update={"menus": menus})
+
+
+def _merge_notices(
+    output: MenuRecommendationAgentOutput, notices: list[str]
+) -> MenuRecommendationAgentOutput:
+    if not notices:
+        return output
+    parts = [p for p in [output.fallback_notice, *notices] if p]
+    merged: list[str] = []
+    for part in parts:
+        if part not in merged:
+            merged.append(part)
+    return output.model_copy(update={"fallback_notice": " ".join(merged)[:300]})
 
 
 def _run_fast_structured_pipeline(
@@ -742,82 +1913,142 @@ def _run_fast_structured_pipeline(
     preferred_marts: str | None,
     stage_holder: dict[str, str] | None = None,
     progress_callback: Callable[[str], None] | None = None,
+    usage_context: AiUsageContext | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
-    """Fast, reliable 2-step pipeline with automatic model fallback (5~15s typical)."""
-    if not settings.openai_api_key.strip():
-        raise AppError(
-            "AI_NOT_CONFIGURED",
-            "OPENAI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
-            503,
-            details={"stage": "config_check", "model": settings.openai_model},
-        )
+    """Fast pipeline: (Gemini grounded research) -> routed SYNTHESIS -> verify."""
+    ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
+    _require_llm_configured()
 
+    fridge_only = request.fridge_only
+    region = privacy_safe_region(resolved_region)
     mart_context = ""
-    if settings.daiso_mcp_enabled:
+    if settings.daiso_mcp_enabled and not fridge_only:
         if stage_holder is not None:
             stage_holder["stage"] = "prefetch_marts"
         if progress_callback is not None:
             progress_callback("주변 마트 정보 확인 중...")
         try:
-            mart_res = DaisoMcpClient().search_nearby_marts(resolved_region)
+            mart_res = DaisoMcpClient().search_nearby_marts(region)
             if not mart_res.get("fallback"):
                 mart_context = json.dumps(mart_res, ensure_ascii=False)[:1200]
         except Exception:
             logger.debug("Fast pipeline mart prefetch skipped", exc_info=True)
 
-    system_prompt = (
-        "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n"
-        "제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n"
-        "규칙:\n"
-        "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 "
-        "정확한 matched_item_id를 매핑하세요.\n"
-        "2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 "
-        "인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 "
-        "검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n"
-        "3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
-        "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+    if fridge_only:
+        system_prompt = (
+            "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
+            "[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
+            f"({_PANTRY_STAPLES_TEXT})만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n"
+            "규칙:\n"
+            "1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 "
+            "정확한 matched_item_id를 매핑하세요.\n"
+            "2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 "
+            "estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 "
+            "그 재료가 필요한 메뉴는 추천하지 마세요.\n"
+            "3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n"
+            "4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
+            "5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+        )
+    else:
+        system_prompt = (
+            "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n"
+            "제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 "
+            "한국어 메뉴 2~3개를 추천하세요.\n"
+            "규칙:\n"
+            "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 "
+            "정확한 matched_item_id를 매핑하세요.\n"
+            "2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 "
+            "인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 "
+            "검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n"
+            "3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
+            "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+        )
+    selected_inventory, other_inventory = split_inventory_for_prompt(
+        inventory, request.selected_item_ids
     )
-    prompt_inventory = compact_inventory_for_prompt(inventory)
-    user_prompt = (
-        f"기준 지역: {resolved_region}\n"
-        f"선호 마트/쇼핑몰: {preferred_marts or '지정 없음'}\n"
-        f"주변 마트 조회 참고: {mart_context or '일반 대형마트(이마트/홈플러스/하나로마트) 기준'}\n"
-        f"요청 조건: {json.dumps(request.model_dump(mode='json'), ensure_ascii=False)}\n"
-        f"현재 냉장고 보유 식재료(유통기한 임박순): "
-        f"{json.dumps(prompt_inventory, ensure_ascii=False)}"
-    )
+    inventory_block = _inventory_prompt_block(selected_inventory, other_inventory)
 
-    candidates = _build_candidate_models()
-    last_exc: Exception | None = None
-    for idx, model_name in enumerate(candidates):
+    # --- RECIPE_RESEARCH / PRICE_RESEARCH (Gemini Google Search grounding) ---
+    if stage_holder is not None:
+        stage_holder["stage"] = "recipe_research"
+    names = ", ".join(row["name"] for row in (selected_inventory + other_inventory)[:15])
+    recipe_research = grounded_research(
+        ctx,
+        TASK_RECIPE_RESEARCH,
+        (
+            f"냉장고 재료({names})를 활용할 수 있는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 "
+            "한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요."
+            + (" 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요." if fridge_only else "")
+        ),
+    )
+    price_research: str | None = None
+    if not fridge_only:
         if stage_holder is not None:
-            stage_holder["stage"] = f"fast_llm:{model_name}"
-        if progress_callback is not None:
-            progress_callback(f"AI 메뉴·가격 생성 중 ({model_name})...")
-        try:
-            raw_output = _invoke_structured_model(model_name, system_prompt, user_prompt)
-            if stage_holder is not None:
-                stage_holder["stage"] = "verify_and_match"
-            verified = verify_and_match_output(raw_output, inventory, resolved_region)
-            return verified, model_name
-        except Exception as exc:
-            last_exc = exc
-            err_lower = f"{type(exc).__name__} {exc}".lower()
-            is_auth_err = (
-                "authentication" in err_lower
-                or "api key" in err_lower
-                or "unauthorized" in err_lower
-            )
-            if is_auth_err or idx == len(candidates) - 1:
-                raise
-            logger.warning(
-                "Fast AI model %s failed (%s); falling back to next candidate model",
-                model_name,
-                type(exc).__name__,
-            )
+            stage_holder["stage"] = "price_research"
+        price_research = grounded_research(
+            ctx,
+            TASK_PRICE_RESEARCH,
+            (
+                f"지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 "
+                "식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, "
+                "상품/검색 링크를 찾아 주세요."
+            ),
+        )
 
-    assert last_exc is not None
-    raise last_exc
+    rules_text = _phase23_prompt_rules(
+        fridge_only=fridge_only,
+        has_selected=bool(selected_inventory),
+        web_search=recipe_research is not None,
+    )
+    market_lines = (
+        ""
+        if fridge_only
+        else (
+            f"선호 마트/쇼핑몰: {preferred_marts or '지정 없음'}\n"
+            "주변 마트 조회 참고: "
+            f"{mart_context or '일반 대형마트(이마트/홈플러스/하나로마트) 기준'}\n"
+        )
+    )
+    research_lines = ""
+    if recipe_research:
+        research_lines += f"웹검색 참고(레시피·영상):\n{recipe_research}\n\n"
+    if price_research:
+        research_lines += f"웹검색 참고(가격):\n{price_research}\n\n"
+    user_prompt = (
+        f"기준 지역: {region}\n"
+        f"{market_lines}"
+        f"요청 조건: {json.dumps(prompt_request_context(request), ensure_ascii=False)}\n"
+        f"{inventory_block}\n\n"
+        f"{research_lines}"
+        f"추가 규칙:\n{rules_text}"
+    )
+
+    raw_output, model_name = synthesize_with_routing(
+        ctx,
+        system_prompt,
+        user_prompt,
+        stage_holder=stage_holder,
+        progress_callback=progress_callback,
+        progress_label="냉장고 재료 전용 메뉴 생성 중" if fridge_only else "AI 메뉴·가격 생성 중",
+    )
+    if settings.youtube_api_key.strip():
+        if stage_holder is not None:
+            stage_holder["stage"] = "youtube_search"
+        raw_output = enrich_menus_with_youtube_search(raw_output)
+    if stage_holder is not None:
+        stage_holder["stage"] = "verify_and_match"
+    verified = verify_and_match_output(
+        raw_output,
+        inventory,
+        resolved_region,
+        selected_item_ids=request.selected_item_ids,
+        fridge_only=fridge_only,
+    )
+    if ctx.search_skipped:
+        verified = apply_no_search_links(
+            verified, fill_prices=not fridge_only and price_research is None
+        )
+    return verified, model_name
 
 
 def generate_menu_recommendation(
@@ -826,8 +2057,13 @@ def generate_menu_recommendation(
     active_items: list[Item],
     request: MenuRecommendationRequest,
     progress_callback: Callable[[str], None] | None = None,
+    usage_context: AiUsageContext | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
-    """Run stub, fast+fallback, or deepagents pipeline and return (verified_output, model_name)."""
+    """Run stub, fast (tiered routing), or deepagents pipeline -> (verified_output, model_name).
+
+    `model_name` is the model that actually handled the SYNTHESIS step. Every LLM call is
+    recorded through `usage_context` (ai_usage_logs when DB-backed).
+    """
     inventory = build_inventory_snapshot(active_items)
     resolved_region = resolve_region_label(household, request)
 
@@ -838,9 +2074,18 @@ def generate_menu_recommendation(
             resolved_region=resolved_region,
             preferred_marts=household.preferred_marts,
         )
-        verified = verify_and_match_output(raw, inventory, resolved_region)
+        verified = verify_and_match_output(
+            raw,
+            inventory,
+            resolved_region,
+            selected_item_ids=request.selected_item_ids,
+            fridge_only=request.fridge_only,
+            verify_youtube=False,  # 샘플 영상은 사전 검증됨 — 테스트/오프라인에서 네트워크 미사용
+        )
+        ensure_fridge_only_menus(verified, request)
         return verified, f"{settings.openai_model}-stub"
 
+    ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
     started = time.perf_counter()
     stage_holder = {"stage": "init"}
     pipeline_mode = settings.ai_menu_pipeline.strip().lower()
@@ -855,32 +2100,41 @@ def generate_menu_recommendation(
                     resolved_region=resolved_region,
                     preferred_marts=household.preferred_marts,
                     stage_holder=stage_holder,
+                    usage_context=ctx,
                 )
-                return verified, settings.openai_model
+                ensure_fridge_only_menus(verified, request)
+                return _merge_notices(verified, ctx.notices), (
+                    ctx.synthesis_model or settings.openai_bulk_model
+                )
             except AppError as app_err:
-                if app_err.code == "AI_NOT_CONFIGURED":
-                    raise
+                if app_err.code in {"AI_NOT_CONFIGURED", FRIDGE_ONLY_NO_MENU_CODE}:
+                    if app_err.code != "AI_NOT_CONFIGURED" or not settings.gemini_api_key.strip():
+                        raise
                 logger.warning(
                     "DeepAgents pipeline failed (%s); falling back to fast structured pipeline",
                     app_err.code,
                 )
             except Exception as deep_exc:
-                err_lower = f"{type(deep_exc).__name__} {deep_exc}".lower()
-                if "authentication" in err_lower or "api key" in err_lower:
+                if _is_auth_error(deep_exc):
                     raise
                 logger.warning(
                     "DeepAgents pipeline raised %s; falling back to fast structured pipeline",
                     type(deep_exc).__name__,
                 )
 
-        return _run_fast_structured_pipeline(
+        if progress_callback is not None and request.fridge_only:
+            progress_callback("냉장고 재료 전용 모드: 가격 비교 단계 생략")
+        verified, model_name = _run_fast_structured_pipeline(
             inventory=inventory,
             request=request,
             resolved_region=resolved_region,
             preferred_marts=household.preferred_marts,
             stage_holder=stage_holder,
             progress_callback=progress_callback,
+            usage_context=ctx,
         )
+        ensure_fridge_only_menus(verified, request)
+        return _merge_notices(verified, ctx.notices), model_name
     except AppError:
         raise
     except Exception as exc:

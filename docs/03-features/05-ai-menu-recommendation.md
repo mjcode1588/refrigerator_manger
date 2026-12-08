@@ -22,7 +22,7 @@
 ### 2.1 역할 분담
 - **`LangGraph` (`StateGraph`) — 확정적 파이프라인 제어**:
   1. `load_inventory`: DB에서 가구 `ACTIVE` 재고를 조회해 유통기한 임박순으로 정리하고, `selected_item_ids` 지정 시 선택 주재료(`selected_inventory`)와 보조 재고(`other_inventory`)를 분리 구성.
-  2. `deep_research`: `DeepAgents` 컴파일 그래프 실행 (`OPENAI_MODEL=gpt-6-luna`, 고속 구조화 모드 `AI_MENU_PIPELINE=fast` 지원). `fridge_only=true` 시 가격 비교 단계를 생략.
+  2. `deep_research`: `DeepAgents` 컴파일 그래프 실행 (`OPENAI_MODEL=gpt-6-luna`, 고속 구조화 모드 `AI_MENU_PIPELINE=fast` 지원. **Phase 24부터 단계별 모델은 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정**). `fridge_only=true` 시 가격 비교 단계를 생략.
   3. `verify_and_match`: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
   4. `persist_result`: 최종 결과를 `menu_recommendations` 테이블에 저장.
 - **`DeepAgents` (`create_deep_agent`) — 자율 리서치 및 서브에이전트 위임**:
@@ -91,11 +91,79 @@
   - 유튜브 호스트 허용 목록(`youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be`)에 일치하는 URL만 수용하고, `watch?v=`, `youtu.be/`, `shorts/`, `embed/` 형식에서 11자리 영상 ID를 결정론적으로 추출합니다.
   - `recipe_url` 자체가 유튜브 링크인 경우 자동으로 `youtube_url`/`youtube_video_id`로 승격합니다.
 - **환각·깨진 영상 차단 (oEmbed 경량 검증)**:
-  - `verify_and_match_output` 단계에서 API 키가 필요 없는 공개 YouTube oEmbed 엔드포인트(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={id}&format=json`, 3초 타임아웃)로 영상 실존 여부를 확인하고 `youtube_title`을 보강합니다. 존재하지 않거나 비공개/오류 영상 ID는 즉시 `null`로 제거해 깨진 플레이어 노출을 방지합니다(네트워크 일시 장애 시에는 보수적으로 URL 허용 또는 안전 폴백).
+  - `verify_and_match_output` 단계에서 API 키가 필요 없는 공개 YouTube oEmbed 엔드포인트(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={id}&format=json`, 3초 타임아웃)로 영상 실존 여부를 확인하고 `youtube_title`을 보강합니다. 존재하지 않거나 비공개/오류 영상 ID는 즉시 `null`로 제거해 깨진 플레이어 노출을 방지합니다(oEmbed `400/401/403/404` → 영상 필드 제거, 네트워크 오류·`5xx` 등 일시 장애 → 형식 검증을 통과한 영상 ID·정규화 URL 유지, `follow_redirects=False`). `youtube_url`은 검증된 ID로 `https://www.youtube.com/watch?v={id}` 형태로 재구성하며, `youtube_title`은 공백 정규화 후 최대 200자, `fallback_notice`는 최대 300자로 제한합니다. 관련 설정: `AI_MENU_YOUTUBE_VERIFY_ENABLED`(기본 `true`), `YOUTUBE_TIMEOUT_SECONDS`(기본 `3.0`).
 - **탐색 전략 (`DeepAgents` / `Fast` / `Stub`)**:
   - `DeepAgents`: `recipe_researcher`가 `web_search`로 실제 존재하는 한국어 유튜브 요리 영상을 함께 조사합니다.
   - `Fast` 구조화 파이프라인: 선택적 환경변수 `YOUTUBE_API_KEY`가 설정된 경우 YouTube Data API v3(3초 타임아웃, 미설정 시 자동 생략) + oEmbed 검증으로 실존 영상을 보강합니다.
   - `Stub`: UI 및 인앱 재생 테스트를 위해 검증된 샘플 유튜브 영상 정보를 반환합니다.
+
+### 2.5 멀티 LLM 티어드 라우팅 & 무료 한도 관리 정책 (Phase 24)
+
+> OpenAI Build 등급 무료 일일 토큰과 Gemini 무료 API만으로 추천을 운영하기 위한 정책입니다. **대량 작업은 `gpt-5.6-luna`가 담당하고, 상위 모델 `gpt-6-luna`는 꼭 필요한 단계에만 최소한으로 사용**합니다. 모든 LLM 호출은 `ai_usage_logs`에 기록되어 잔여 사용량을 사용자에게 보여 줍니다.
+
+#### 1) 무료 한도 버킷 (`provider` 값 = 버킷 키)
+
+| 버킷 (`provider`) | 모델 (기본값) | 일일 무료 한도 (기본값) | 웹검색 | 리셋 기준 |
+|---|---|---|---|---|
+| `openai_bulk` | `gpt-5.6-luna` (`OPENAI_BULK_MODEL`) | 토큰 **2,000,000**/일 (`OPENAI_BULK_DAILY_TOKEN_LIMIT`) | `strict` 모드에서 `0` (OpenAI `web_search` 미사용) | `OPENAI_QUOTA_RESET_TIMEZONE` (기본 `UTC`) 자정 |
+| `openai_premium` | `gpt-6-luna` (`OPENAI_PREMIUM_MODEL`) | 토큰 **250,000**/일 (`OPENAI_PREMIUM_DAILY_TOKEN_LIMIT`) | `strict` 모드에서 `0` | `OPENAI_QUOTA_RESET_TIMEZONE` (기본 `UTC`) 자정 |
+| `gemini_free` | `gemini-3.8-flash` (`GEMINI_MODEL`), 폴백 `gemini-3.5-flash-lite` → `gemini-4-hydrogen` (`GEMINI_FALLBACK_MODELS`) | 요청 `GEMINI_DAILY_REQUEST_LIMIT`, 검색 `GEMINI_DAILY_SEARCH_LIMIT`, 내부 토큰 상한 `GEMINI_DAILY_TOKEN_LIMIT` | Google Search Grounding (요청당 `search_calls=1`) | `GEMINI_QUOTA_RESET_TIMEZONE` (기본 `America/Los_Angeles`) 자정 |
+
+- **한도는 전부 서버 환경변수로 조정**합니다. 무료 한도는 OpenAI 조직(프로젝트)·Gemini 프로젝트 단위로 적용되므로, 사용량은 **가구 구분 없이 서버 전체 합계**로 집계합니다(`ai_usage_logs`의 `(provider, created_at)` 인덱스).
+- Gemini 무료 등급의 요청·검색 한도는 Google 정책에 따라 바뀔 수 있습니다. 기본값은 보수적으로 `GEMINI_DAILY_REQUEST_LIMIT=20`, `GEMINI_DAILY_SEARCH_LIMIT=20`, `GEMINI_DAILY_TOKEN_LIMIT=1000000`으로 두고, 배포 전 **Google AI Studio의 Rate limit 화면에서 실제 값을 확인해 맞춥니다.** OpenAI 무료 토큰 역시 대시보드에 표시된 한도·리셋 시각을 확인해 맞춥니다.
+- `GEMINI_API_KEY`가 없거나 OpenAI 키가 없으면 해당 버킷은 `UNCONFIGURED`로 표시되고 라우팅에서 빠집니다.
+
+#### 2) 안전 임계치와 상위 모델 자동 강등
+- **안전 여유분 (`AI_QUOTA_SAFETY_MARGIN_PERCENT`, 기본 `10`)**: 버킷 한도의 90%에 도달하면 해당 버킷을 `EXHAUSTED`로 간주해 더 이상 호출하지 않습니다. 사용량 집계와 실제 과금 집계의 시차를 흡수하기 위한 여유입니다.
+- **사전 예약 추정치 (`AI_MENU_ESTIMATED_TOKENS_PER_RUN`, 기본 `40000`)**: 실행 전에 "남은 토큰 − 안전 여유분 ≥ 추정치"인 버킷만 후보로 삼습니다. 호출 후에는 실제 `usage` 값으로 기록합니다.
+- **`LOW` 기준 (`AI_QUOTA_LOW_PERCENT`, 기본 `80`)**: 사용률이 80% 이상이면 `LOW`로 표시합니다.
+- **상위 모델 강등 (`AI_PREMIUM_MIN_REMAINING_TOKENS`, 기본 `60000`)**: `openai_premium` 잔여 토큰이 이 값 미만이거나 상태가 `LOW`/`EXHAUSTED`이면 `provider_preference`와 무관하게 해당 단계를 `openai_bulk`로 자동 강등하고, 응답 `usage_summary.breakdown`에 실제 사용 모델을 그대로 기록합니다.
+- 호출당 출력 상한(`AI_MAX_OUTPUT_TOKENS_PER_CALL`, 기본 `4000`)을 두어 한 번의 호출이 한도를 크게 넘기지 않게 합니다.
+
+#### 3) 단계(`task_role`)별 라우팅
+
+| `task_role` | 설명 | `auto`(기본) 순서 |
+|---|---|---|
+| `RECIPE_RESEARCH` | 실제 레시피·유튜브 영상 웹검색 | `gemini_free`(Grounding) → `openai_bulk`(검색 없이 지식 기반 + 결정론적 검색 링크) |
+| `PRICE_RESEARCH` | 부족 재료 가격 조사 (`fridge_only=false`일 때만) | `daiso-mcp`(무료) + `gemini_free`(Grounding) → `openai_bulk`(검색 없이 검색 링크만 생성) |
+| `SUPERVISOR` | `DeepAgents` 작업 분배·계획 | `openai_bulk` |
+| `SYNTHESIS` | 최종 구조화 JSON 생성 | `openai_bulk` → `gemini_free`(JSON 모드) |
+| `REPAIR` | 스키마 검증 실패 시 1회 보정 | `openai_premium`(강등 조건 미해당 시) → `openai_bulk` |
+
+**`provider_preference` (요청 필드, 기본 `auto`)**:
+- `auto`: 위 표 순서. 상위 모델은 `REPAIR` 단계에만 사용합니다.
+- `openai_bulk`: 모든 LLM 단계를 `openai_bulk`로 먼저 시도하고, 웹검색만 `gemini_free` Grounding을 사용합니다. 상위 모델은 쓰지 않습니다.
+- `gemini_free`: 모든 단계를 `gemini_free`로 먼저 시도하고, 한도 소진 시 `openai_bulk`로 폴백합니다.
+- `balanced_premium`: `SYNTHESIS` 단계만 `openai_premium`을 우선 사용해 품질을 높이고, 나머지는 `auto`와 같습니다. 강등 조건에 해당하면 자동으로 `openai_bulk`를 씁니다.
+- 어떤 값이든 **`EXHAUSTED`·`UNCONFIGURED` 버킷은 건너뛰고** 다음 후보로 넘어갑니다. 실제 적용된 경로는 `usage_summary.breakdown`에 남습니다.
+
+#### 4) 유료 과금 차단 가드 (`AI_STRICT_FREE_TIER_GUARD=true`, 기본값)
+- 서버는 OpenAI·Google 계정의 결제 설정을 알 수 없으므로, **설정된 무료 한도 안에서만 호출하는 방식으로 유료 과금을 차단**합니다.
+  - 무료 한도(안전 여유분 포함)를 넘길 수 있는 호출은 보내지 않습니다.
+  - OpenAI 내장 `web_search` 도구 호출은 무료 토큰과 별도로 호출당 과금될 수 있으므로 사용하지 않습니다(OpenAI 버킷 `search_limit=0`). 웹검색은 `gemini_free` Grounding만 사용합니다.
+  - `OPENAI_FALLBACK_MODELS`에 무료 버킷 모델(`OPENAI_BULK_MODEL`, `OPENAI_PREMIUM_MODEL`)이 아닌 모델이 있으면 폴백 체인에서 제외하고 경고 로그를 남깁니다.
+- `false`로 바꾸면 한도 초과 시에도 `openai_bulk`(및 OpenAI `web_search`)를 계속 호출할 수 있습니다(유료 과금 발생 가능, 운영자 명시 설정 시에만).
+- **`429 AI_FREE_QUOTA_EXHAUSTED`**: `strict` 모드에서 필수 단계(`SYNTHESIS`)를 처리할 수 있는 버킷이 하나도 없으면 반환합니다.
+  - **실행 전 판정**: 일일 1회 한도(`RUNNING`) 선점 **전에** 검사하여 즉시 `429`를 반환합니다(레코드 미생성, 일일 추천 횟수 미차감).
+  - **실행 중 소진**: 해당 작업을 `FAILED` / `error_code="AI_FREE_QUOTA_EXHAUSTED"`로 기록합니다(동기 요청 시 HTTP `429`, 비동기 요청 시 폴링 결과 `status="FAILED"`). `FAILED`는 집계 대상이 아니므로 일일 추천 횟수는 차감되지 않습니다.
+  - 웹검색 한도만 소진된 경우에는 실패시키지 않고, 검색 없이 진행하며 `fallback_notice`에 안내합니다.
+
+#### 5) Gemini 무료 API 연동 (추가 SDK 없음)
+- **모델 폴백**: 기본 모델 `GEMINI_MODEL`(기본 `gemini-3.8-flash`) 호출이 `429`(모델별 무료 한도 소진)·`503`(과부하)·`404`(모델 미제공)로 실패하면 `GEMINI_FALLBACK_MODELS`(선택, 기본 `gemini-3.5-flash-lite,gemini-4-hydrogen`)을 왼쪽부터 순서대로 시도합니다. 빈 값이면 폴백 없이 다음 버킷으로 넘어갑니다. 폴백 모델 사용량도 `provider=gemini_free`로 기록하되 `model_name`에는 실제 호출 모델을 남깁니다. Google 무료 한도는 모델마다 다르므로 `GEMINI_DAILY_*` 버킷 한도는 기본 모델 기준 보수값으로 유지합니다.
+- 기존 의존성인 `httpx`로 REST를 직접 호출합니다: `POST https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent` (타임아웃 `GEMINI_TIMEOUT_SECONDS`, 기본 `20`).
+- API 키는 URL 쿼리가 아닌 **`x-goog-api-key` 헤더**로 전달하고, 로그·`result_json`·`error_message`·진단 리포트에 남기지 않습니다.
+- 검색 단계: `tools: [{"google_search": {}}]`로 Google Search Grounding을 사용하고, 응답의 `groundingMetadata`에서 출처 URL을 추출합니다(기존 URL 정제·유튜브 허용 목록 검증 동일 적용). 모델별 지원 차이(폴백 모델 포함)에 관계없이 동작하도록 검색 도구와 JSON 스키마 강제 출력은 한 요청에 함께 쓰지 않으며, 검색 결과는 텍스트로 받아 `SYNTHESIS` 단계에 넘깁니다.
+- 합성 단계(`gemini_free`가 담당할 때): `generationConfig.responseMimeType="application/json"` + `responseSchema`로 구조화 출력을 받습니다.
+- 토큰 절약: 모델이 사고(thinking) 설정을 지원하면 `generationConfig.thinkingConfig`로 사고 토큰을 `GEMINI_THINKING_BUDGET`(기본 `0`, 최소값) 수준으로 제한합니다. 모델이 해당 설정을 거부(`400`)하면 설정 없이 1회 재시도합니다.
+- 사용량 기록: `usageMetadata`의 `promptTokenCount` → `input_tokens`, `candidatesTokenCount + thoughtsTokenCount` → `output_tokens`, `totalTokenCount` → `total_tokens`. 검색 도구를 사용한 요청은 `search_calls=1`.
+- **개인정보**: Gemini 무료 등급은 입력 데이터가 Google 제품 개선에 쓰일 수 있으므로, 프롬프트에는 식재료명·수량·유통기한·조건만 넣고 사용자 식별 정보(아이디, 닉네임, 정확한 좌표)는 넣지 않습니다. 위치는 `resolved_region`(동 단위)만 전달합니다.
+
+#### 6) 사용량 기록 (`ai_usage_logs`)
+- 성공·실패와 관계없이 **응답에 `usage`가 포함된 모든 LLM 호출 1건당 1행**을 기록합니다(`provider`, `model_name`, `task_role`, `input_tokens`, `output_tokens`, `total_tokens`, `search_calls`).
+- OpenAI: `usage.input_tokens`/`output_tokens`/`total_tokens`, Gemini: 위 `usageMetadata` 매핑을 사용합니다.
+- 버킷 잔여량은 리셋 기준 시간대의 당일 0시 이후 `ai_usage_logs` 합계로 계산합니다. 서버 재시작 후에도 유지됩니다.
+- 동시 요청 경쟁: 단일 워커 운영(OCI 1GB) 기준으로 프로세스 내 락 아래에서 "잔여량 확인 → 추정치 예약"을 원자적으로 수행합니다.
+- 보존 기간: `AI_USAGE_LOG_RETENTION_DAYS`(기본 `90`)일이 지난 행은 주기적으로 삭제합니다.
 
 ---
 
@@ -126,8 +194,15 @@
   - 추천이 `SUCCEEDED`로 완료되면 `TodayMenuScreen`의 `selectedRecommendationId`를 방금 완료된 신규 추천 ID로 자동 전환하고 `AnimatedContent`로 새 메뉴 카드 및 레시피·영상 콘텐츠를 즉시 채워 표시합니다.
 - **유튜브 레시피 영상 바로 보기 (`Phase 23`)**:
   - `youtube_video_id`가 존재하면 메뉴 카드 내부에 **16:9 유튜브 썸네일 프리뷰 카드**(`https://img.youtube.com/vi/{videoId}/hqdefault.jpg` + 레드 재생 버튼 오버레이 + 영상 제목 + `"바로 재생"` 배지)를 표시합니다.
-  - 프리뷰 카드를 탭하면 도메인 허용 목록(`youtube-nocookie.com`, `youtube.com`, `googlevideo.com`, `ytimg.com` 등)이 적용된 **인앱 유튜브 플레이어 다이얼로그**(`WebView` `https://www.youtube-nocookie.com/embed/{videoId}?autoplay=1&rel=0&playsinline=1`)로 바로 재생하며, 임베드 제한 영상 대비 상단 **`유튜브 앱으로 열기`** 폴백 버튼을 함께 제공합니다.
+  - 프리뷰 카드를 탭하면 도메인 허용 목록(`youtube-nocookie.com`, `youtube.com`, `youtu.be`, `googlevideo.com`, `ytimg.com`, `ggpht.com`, `gstatic.com`, `googleapis.com`, `google.com` 및 각 하위 도메인, `https`만 허용 — `shouldOverrideUrlLoading`·`shouldInterceptRequest` 이중 차단, 파일/콘텐츠 접근·다중 창·혼합 콘텐츠 비활성화, 닫을 때 `WebView.destroy()`)이 적용된 **인앱 유튜브 플레이어 다이얼로그**(`WebView` `https://www.youtube-nocookie.com/embed/{videoId}?autoplay=1&rel=0&playsinline=1`)로 바로 재생하며, 임베드 제한 영상 대비 상단 **`유튜브 앱으로 열기`** 폴백 버튼을 함께 제공합니다.
   - `youtube_video_id` 없이 검증된 `youtube_url`만 있는 경우 컴팩트한 `"유튜브 영상 보기 ↗"` 외부 링크 버튼을 제공하고, 둘 다 `null`이면 영상 영역을 숨깁니다.
+- **무료 AI 사용량 대시보드 & 모델 선택 (`Phase 24`)**:
+  - 조건 카드에 **`AI 모델 선택`** 세그먼트(`자동 절약` = `auto`(권장), `GPT-5.6 대량 우선` = `openai_bulk`, `Gemini 무료 우선` = `gemini_free`, `고품질 최소사용` = `balanced_premium`)를 배치하고, 마지막 선택값을 기기(`AiMenuPreferences` DataStore)에 저장합니다. `고품질 최소사용`에는 `"상위 모델 잔여량이 부족하면 자동으로 대량 모델을 사용해요"` 보조 문구를 표시합니다. 선호 버킷이 `EXHAUSTED`/`UNCONFIGURED`인 선택지는 비활성화합니다(구현: `auto`는 `openai_bulk`·`gemini_free` 중 하나라도 사용 가능하면 활성, 나머지는 각 선호 버킷 기준. `/status`의 `quotas`가 비어 있는 구버전 서버에서는 모두 활성).
+  - `오늘 메뉴` 상단 상태 배지 옆 **`무료 AI 사용량`** 진입점(아이콘 버튼)을 누르면 대시보드 바텀시트를 엽니다: 버킷별 카드(라벨·모델명·상태 칩), 토큰 진행 바(`184,320 / 2,000,000 토큰 · 9.2%`), 요청·웹검색 진행 바(`request_limit`/`search_limit`이 `null`·`0`이면 숨김), 리셋 시각(KST 변환, 예: `내일 오전 9:00 초기화`), `strict_free_tier_guard` 안내(`"무료 한도를 넘는 호출은 자동 차단돼요"`), 최근 실행 내역(`recent_runs`: 날짜·요청자·총 토큰·검색 수·사용 모델).
+  - 상태 칩 색상: `AVAILABLE` 그린, `LOW` 앰버, `EXHAUSTED` 레드, `UNCONFIGURED` 그레이 (Minimal Modern White 톤 유지).
+  - 추천 결과 카드 하단에 **`이번 추천 사용량`** 한 줄(`21,480 토큰 · 검색 2회 · gemini-3.8-flash, gpt-5.6-luna`)과 펼치기(`breakdown`: 단계·모델·토큰)를 제공합니다.
+  - `AI_FREE_QUOTA_EXHAUSTED`는 HTTP 상태가 아닌 `error.code`로 판별해 일일 한도(`AI_DAILY_LIMIT_REACHED`) 안내와 구분하고, `"무료 AI 사용량이 모두 소진되었어요 · 오늘 추천 횟수는 차감되지 않았어요"` 안내 카드와 가장 이른 리셋 시각을 표시합니다. `active_providers`가 비어 있으면 추천 버튼을 비활성화합니다.
+  - 이 UI는 구현 전 Stitch MCP 시안을 먼저 확정합니다.
 - 메뉴 카드 내부에 **참고 레시피 보기 링크**, **냉장고 보유 재료 칩(수량·D-Day)**, **부족 재료별 주변 마트/편의점 vs 인터넷 쇼핑 가격 비교 카드**(`fridge_only=false`이면서 부족 재료가 있을 때만 표시), **장보기 리스트에 추가 CTA** 배치.
 
 ---
@@ -140,4 +215,8 @@
 | 2026-11-30 | `LangGraph` + `DeepAgents` 4계층 테스트 전략 링크 반영 (`Phase 7.1`) | `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
 | 2026-12-01 | 토큰 절감을 위한 **가구당 하루 1회(KST 자정 초기화) DB 기반 요청 제한**, 가족 구성원 결과 공유 표시 및 입력 재고 토큰 경량화 정책 추가 (`Phase 14`) | `docs/03-features/05-ai-menu-recommendation.md` |
 | 2026-12-05 | 운영 정책에 따른 **AI 메뉴 추천 버튼 임시 비활성화** 모드(`AI_MENU_TEMPORARILY_DISABLED`) 반영 (`Phase 14.1`) | `docs/03-features/05-ai-menu-recommendation.md`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
+| 2026-12-08 | **Phase 24 구현 완료 반영** — 서버 `ai_quota.py`(`ROUTING_TABLE`, 버킷 집계·강등·가드), `gemini_client.py`(`gemini-3.8-flash` + `GEMINI_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-4-hydrogen`), `ai_usage_logs` 기록 및 Android 모델 선택 실제 라벨(`자동 절약`/`GPT-5.6 대량 우선`/`Gemini 무료 우선`/`고품질 최소사용`)·선택지 비활성화 규칙·`AiMenuPreferences` 저장 반영 | `server/app/services/ai_quota.py`, `server/app/services/gemini_client.py`, `server/app/services/menu_agent.py`, `android/.../domain/menu/AiUsageLogic.kt`, `android/.../ui/screens/TodayMenuPhase24Components.kt` |
+| 2026-12-08 | **Phase 24 Gemini 기본 모델 변경** — `gemini_free` 기본 모델 `gemini-3.8-flash`, 선택적 폴백 `GEMINI_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-4-hydrogen` 및 폴백 조건(`429`/`503`/`404`)·모델 공통 사고 토큰 제한 규칙 반영 | `docs/03-features/05-ai-menu-recommendation.md` |
+| 2026-12-08 | **멀티 LLM 티어드 라우팅 & 무료 한도 관리 정책 추가 (`Phase 24`)** — `openai_bulk`(`gpt-5.6-luna`, 2,000,000 tok/day)·`openai_premium`(`gpt-6-luna`, 250,000 tok/day, 안전 임계치 이하 자동 강등)·`gemini_free`(`gemini-3.8-flash`, `httpx` REST + Google Search Grounding) 버킷, `task_role`별 라우팅과 `provider_preference`(`auto`/`openai_bulk`/`gemini_free`/`balanced_premium`), `AI_STRICT_FREE_TIER_GUARD=true` 유료 과금 차단, `429 AI_FREE_QUOTA_EXHAUSTED` 한도 미차감, `ai_usage_logs` 사용량 기록 및 Android 무료 사용량 대시보드 UI 규칙 | `docs/03-features/05-ai-menu-recommendation.md` |
+| 2026-12-08 | **Phase 23 구현 완료 반영** — oEmbed 장애 시 정책(일시 장애 시 ID 유지·4xx 시 제거)·`youtube_title`/`fallback_notice` 길이 상한·`AI_MENU_YOUTUBE_VERIFY_ENABLED`/`YOUTUBE_TIMEOUT_SECONDS` 설정 및 Android 인앱 플레이어 최종 도메인 허용 목록 확정, `AI_MENU_TEMPORARILY_DISABLED=false` 재활성화 | `server/app/schemas/menu_recommendation.py`, `server/app/services/menu_agent.py`, `server/app/api/routers/menu_recommendations.py`, `android/.../domain/menu/TodayMenuLogic.kt`, `android/.../ui/screens/TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt` |
 | 2026-12-08 | **내 냉장고 식재료 직접 선택(`selected_item_ids`)**, **냉장고에 있는 재료로만 추천(`fridge_only`, 기본 양념 화이트리스트, 가격 비교 생략, 2단계 폴백 및 `NO_FRIDGE_ONLY_MENU_FOUND` 한도 미차감)**, **실행 중 스피너·완료 시 자동 반영** 및 **유튜브 레시피 영상(`youtube_url`/`youtube_video_id`/`youtube_title`) oEmbed 검증·인앱 바로 보기** 명세 추가 (`Phase 23`) | `docs/03-features/05-ai-menu-recommendation.md` |

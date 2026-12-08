@@ -136,6 +136,12 @@ class MainActivity : ComponentActivity() {
                 val aiMenuStatus by vm.aiMenuStatus.collectAsState()
                 val menuGenerationStage by vm.menuGenerationStage.collectAsState()
                 val lastMenuError by vm.lastMenuError.collectAsState()
+                val menuGenerationStartedAtMs by vm.menuGenerationStartedAtMs.collectAsState()
+                val latestCompletedMenuRecommendationId by vm.latestCompletedMenuRecommendationId.collectAsState()
+                val aiUsage by vm.aiUsage.collectAsState()
+                val isAiUsageLoading by vm.isAiUsageLoading.collectAsState()
+                val freeQuotaNotice by vm.freeQuotaNotice.collectAsState()
+                val aiProviderPreference by vm.providerPreference.collectAsState()
                 val diagnosticLogs by vm.diagnosticLogs.collectAsState()
                 val isSendingDiagnosticReport by vm.isSendingDiagnosticReport.collectAsState()
                 val featureRequests by vm.featureRequests.collectAsState()
@@ -679,11 +685,22 @@ class MainActivity : ComponentActivity() {
                                         2 -> TodayMenuScreen(
                                             household = currentHousehold,
                                             activeItemCount = activeItems.size,
+                                            activeItems = activeItems,
+                                            categories = categories,
                                             recommendations = menuRecommendations,
                                             isGenerating = isGeneratingMenu,
                                             aiMenuStatus = aiMenuStatus,
                                             menuGenerationStage = menuGenerationStage,
                                             lastMenuError = lastMenuError,
+                                            menuGenerationStartedAtMs = menuGenerationStartedAtMs,
+                                            latestCompletedRecommendationId = latestCompletedMenuRecommendationId,
+                                            aiUsage = aiUsage,
+                                            isAiUsageLoading = isAiUsageLoading,
+                                            freeQuotaNotice = freeQuotaNotice,
+                                            providerPreference = aiProviderPreference,
+                                            onProviderPreferenceChange = vm::setProviderPreference,
+                                            onRefreshAiUsage = vm::refreshAiUsage,
+                                            onDismissFreeQuotaNotice = vm::clearFreeQuotaNotice,
                                             onRefresh = vm::refreshMenuRecommendations,
                                             onDismissError = vm::clearLastMenuError,
                                             onCopiedMessage = vm::showMessage,

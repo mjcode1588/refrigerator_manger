@@ -11,6 +11,10 @@ import com.fridge.manager.core.database.ShoppingItemDao
 import com.fridge.manager.core.database.ShoppingItemEntity
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.AddMissingToShoppingRequestDto
+import com.fridge.manager.core.network.AiMenuStatusDto
+import com.fridge.manager.core.network.AiMenuUsageDto
+import com.fridge.manager.core.network.AiQuotaBucketStatusDto
+import com.fridge.manager.core.network.AiUsageSummaryDto
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.CategoryDto
@@ -56,6 +60,11 @@ import com.fridge.manager.core.database.AppDatabase
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AiMenuStatus
+import com.fridge.manager.domain.model.AiQuotaBucket
+import com.fridge.manager.domain.model.AiUsageBreakdown
+import com.fridge.manager.domain.model.AiUsageOverview
+import com.fridge.manager.domain.model.AiUsageRun
+import com.fridge.manager.domain.model.AiUsageSummary
 import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.FeatureRequestItem
 import com.fridge.manager.domain.model.FoodItem
@@ -835,20 +844,12 @@ class FridgeRepository @Inject constructor(
     }
 
     suspend fun getAiMenuStatus(householdId: Long): AiMenuStatus {
-        val dto = apiService.getAiMenuStatus(householdId)
-        return AiMenuStatus(
-            aiMenuMode = dto.aiMenuMode,
-            pipelineMode = dto.pipelineMode,
-            openaiModel = dto.openaiModel,
-            fallbackModels = dto.fallbackModels,
-            apiKeyConfigured = dto.apiKeyConfigured,
-            daisoMcpEnabled = dto.daisoMcpEnabled,
-            dailyLimit = dto.dailyLimit,
-            usedToday = dto.usedToday,
-            remainingToday = dto.remainingToday,
-            resetsAt = dto.resetsAt,
-            todayRecommendationId = dto.todayRecommendationId,
-        )
+        return apiService.getAiMenuStatus(householdId).toAiMenuStatusDomain()
+    }
+
+    /** Phase 24: 무료 AI 버킷 잔여량 + 현재 가구 최근 실행 사용 내역. */
+    suspend fun getAiMenuUsage(householdId: Long, limit: Int = 10): AiUsageOverview {
+        return apiService.getAiMenuUsage(householdId, limit.coerceIn(1, 50)).toAiUsageOverviewDomain()
     }
 
     suspend fun generateMenuRecommendation(
@@ -882,61 +883,7 @@ class FridgeRepository @Inject constructor(
         ).addedCount
     }
 
-    private fun MenuRecommendationDto.toDomain() = MenuRecommendation(
-        id = id,
-        householdId = householdId,
-        requestedByNickname = requestedByNickname,
-        modelName = modelName,
-        status = status,
-        progressStage = progressStage,
-        errorCode = errorCode,
-        errorMessage = errorMessage,
-        resolvedRegion = resolvedRegion,
-        menus = menus.map { menu ->
-            RecommendedMenu(
-                title = menu.title,
-                summary = menu.summary,
-                cookMinutes = menu.cookMinutes,
-                difficulty = menu.difficulty,
-                recipeUrl = menu.recipeUrl,
-                recipeSource = menu.recipeSource,
-                usedExpiringItems = menu.usedExpiringItems,
-                availableIngredients = menu.availableIngredients.map { ing ->
-                    AvailableIngredient(
-                        name = ing.name,
-                        requiredAmount = ing.requiredAmount,
-                        matchedItemId = ing.matchedItemId,
-                        fridgeQuantity = ing.fridgeQuantity,
-                        fridgeUnit = ing.fridgeUnit,
-                        daysUntilExpiry = ing.daysUntilExpiry,
-                    )
-                },
-                missingIngredients = menu.missingIngredients.map { miss ->
-                    MissingIngredient(
-                        name = miss.name,
-                        requiredAmount = miss.requiredAmount,
-                        category = miss.category,
-                        nearbyMartOptions = miss.nearbyMartOptions.map { it.toDomain() },
-                        onlineShoppingOptions = miss.onlineShoppingOptions.map { it.toDomain() },
-                    )
-                },
-                estimatedMissingCostNearbyKrw = menu.estimatedMissingCostNearbyKrw,
-                estimatedMissingCostOnlineKrw = menu.estimatedMissingCostOnlineKrw,
-            )
-        },
-        createdAt = createdAt,
-    )
-
-    private fun PriceOptionDto.toDomain() = PriceOption(
-        channel = channel,
-        storeName = storeName,
-        productName = productName,
-        priceKrw = priceKrw,
-        priceDisplay = priceDisplay,
-        distanceOrDelivery = distanceOrDelivery,
-        url = url,
-        note = note,
-    )
+    private fun MenuRecommendationDto.toDomain() = toMenuRecommendationDomain()
 
     suspend fun submitDiagnosticReport(
         request: CreateDiagnosticReportRequest,
@@ -983,3 +930,157 @@ class FridgeRepository @Inject constructor(
         createdAt = createdAt,
     )
 }
+
+/**
+ * `MenuRecommendationDto` → 도메인 모델 매핑 (Phase 23 확장 필드 포함).
+ * 단위 테스트에서 직접 검증할 수 있도록 최상위 internal 함수로 분리합니다.
+ */
+internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommendation(
+    id = id,
+    householdId = householdId,
+    requestedByNickname = requestedByNickname,
+    modelName = modelName,
+    status = status,
+    progressStage = progressStage,
+    errorCode = errorCode,
+    errorMessage = errorMessage,
+    resolvedRegion = resolvedRegion,
+    menus = menus.map { menu ->
+        RecommendedMenu(
+            title = menu.title,
+            summary = menu.summary,
+            cookMinutes = menu.cookMinutes,
+            difficulty = menu.difficulty,
+            recipeUrl = menu.recipeUrl,
+            recipeSource = menu.recipeSource,
+            usedExpiringItems = menu.usedExpiringItems,
+            availableIngredients = menu.availableIngredients.map { ing ->
+                AvailableIngredient(
+                    name = ing.name,
+                    requiredAmount = ing.requiredAmount,
+                    matchedItemId = ing.matchedItemId,
+                    fridgeQuantity = ing.fridgeQuantity,
+                    fridgeUnit = ing.fridgeUnit,
+                    daysUntilExpiry = ing.daysUntilExpiry,
+                )
+            },
+            missingIngredients = menu.missingIngredients.map { miss ->
+                MissingIngredient(
+                    name = miss.name,
+                    requiredAmount = miss.requiredAmount,
+                    category = miss.category,
+                    nearbyMartOptions = miss.nearbyMartOptions.map { it.toPriceOptionDomain() },
+                    onlineShoppingOptions = miss.onlineShoppingOptions.map { it.toPriceOptionDomain() },
+                )
+            },
+            estimatedMissingCostNearbyKrw = menu.estimatedMissingCostNearbyKrw,
+            estimatedMissingCostOnlineKrw = menu.estimatedMissingCostOnlineKrw,
+            usedSelectedItems = menu.usedSelectedItems.orEmpty(),
+            pantrySeasonings = menu.pantrySeasonings.orEmpty(),
+            youtubeUrl = menu.youtubeUrl?.trim()?.takeIf { it.isNotEmpty() },
+            youtubeVideoId = menu.youtubeVideoId?.trim()?.takeIf { it.isNotEmpty() },
+            youtubeTitle = menu.youtubeTitle?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    },
+    createdAt = createdAt,
+    fridgeOnly = fridgeOnly ?: false,
+    selectedItemIds = selectedItemIds.orEmpty(),
+    selectedItemNames = selectedItemNames.orEmpty(),
+    fallbackNotice = fallbackNotice?.trim()?.takeIf { it.isNotEmpty() },
+    usageSummary = usageSummary?.toAiUsageSummaryDomain(),
+)
+
+internal fun PriceOptionDto.toPriceOptionDomain() = PriceOption(
+    channel = channel,
+    storeName = storeName,
+    productName = productName,
+    priceKrw = priceKrw,
+    priceDisplay = priceDisplay,
+    distanceOrDelivery = distanceOrDelivery,
+    url = url,
+    note = note,
+)
+// ---------------------------------------------------------------------------
+// Phase 24: 무료 AI 사용량 / 라우팅 매핑 (snake_case API 계약 → 도메인)
+// ---------------------------------------------------------------------------
+
+internal fun AiMenuStatusDto.toAiMenuStatusDomain() = AiMenuStatus(
+    aiMenuMode = aiMenuMode,
+    pipelineMode = pipelineMode,
+    openaiModel = openaiModel,
+    fallbackModels = fallbackModels,
+    apiKeyConfigured = apiKeyConfigured,
+    daisoMcpEnabled = daisoMcpEnabled,
+    dailyLimit = dailyLimit,
+    usedToday = usedToday,
+    remainingToday = remainingToday,
+    resetsAt = resetsAt,
+    todayRecommendationId = todayRecommendationId,
+    quotas = quotas.orEmpty().map { it.toAiQuotaBucketDomain() },
+    routingStrategy = routingStrategy,
+    strictFreeTierGuard = strictFreeTierGuard ?: true,
+    activeProviders = activeProviders,
+)
+
+internal fun AiQuotaBucketStatusDto.toAiQuotaBucketDomain(): AiQuotaBucket {
+    val safeLimit = tokenLimit.coerceAtLeast(0)
+    val safeUsed = tokensUsed.coerceAtLeast(0)
+    return AiQuotaBucket(
+        bucket = bucket,
+        label = label?.takeIf { it.isNotBlank() } ?: bucket,
+        modelName = modelName.orEmpty(),
+        configured = configured,
+        tokenLimit = safeLimit,
+        tokensUsed = safeUsed,
+        tokensRemaining = tokensRemaining?.coerceAtLeast(0) ?: (safeLimit - safeUsed).coerceAtLeast(0),
+        tokenUsagePercent = tokenUsagePercent
+            ?: if (safeLimit > 0) (safeUsed * 1000 / safeLimit) / 10.0 else 0.0,
+        requestLimit = requestLimit,
+        requestsUsed = requestsUsed.coerceAtLeast(0),
+        requestsRemaining = requestsRemaining
+            ?: requestLimit?.let { (it - requestsUsed).coerceAtLeast(0) },
+        searchLimit = searchLimit.coerceAtLeast(0),
+        searchesUsed = searchesUsed.coerceAtLeast(0),
+        searchesRemaining = searchesRemaining ?: (searchLimit - searchesUsed).coerceAtLeast(0),
+        status = status?.trim()?.uppercase().orEmpty(),
+        resetsAt = resetsAt,
+    )
+}
+
+internal fun AiUsageSummaryDto.toAiUsageSummaryDomain() = AiUsageSummary(
+    totalTokens = totalTokens,
+    inputTokens = inputTokens,
+    outputTokens = outputTokens,
+    searchCalls = searchCalls,
+    modelsUsed = modelsUsed.orEmpty(),
+    breakdown = breakdown.orEmpty().map {
+        AiUsageBreakdown(
+            provider = it.provider,
+            modelName = it.modelName,
+            taskRole = it.taskRole,
+            requestCount = it.requestCount,
+            inputTokens = it.inputTokens,
+            outputTokens = it.outputTokens,
+            totalTokens = it.totalTokens,
+            searchCalls = it.searchCalls,
+        )
+    },
+)
+
+internal fun AiMenuUsageDto.toAiUsageOverviewDomain() = AiUsageOverview(
+    routingStrategy = routingStrategy,
+    strictFreeTierGuard = strictFreeTierGuard ?: true,
+    quotaResetTimezone = quotaResetTimezone,
+    resetsAt = resetsAt,
+    quotas = quotas.orEmpty().map { it.toAiQuotaBucketDomain() },
+    recentRuns = recentRuns.orEmpty().map { run ->
+        AiUsageRun(
+            recommendationId = run.recommendationId,
+            status = run.status,
+            providerPreference = run.providerPreference,
+            requestedByNickname = run.requestedByNickname,
+            createdAt = run.createdAt,
+            usageSummary = run.usageSummary?.toAiUsageSummaryDomain() ?: AiUsageSummary(),
+        )
+    },
+)

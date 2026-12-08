@@ -7,6 +7,11 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Kitchen
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Schedule
@@ -61,6 +67,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,8 +83,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.network.isSafeExternalWebUrl
+import com.fridge.manager.domain.menu.AiProviderPreference
+import com.fridge.manager.domain.menu.AiUsageLogic
+import com.fridge.manager.domain.menu.TodayMenuLogic
+import com.fridge.manager.domain.model.AiUsageOverview
+import com.fridge.manager.domain.model.FreeQuotaExhaustedNotice
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.AvailableIngredient
+import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
@@ -90,8 +104,8 @@ import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.text.NumberFormat
 import java.util.Locale
 
-/** AI 메뉴 추천 기능 임시 비활성화 플래그 (재오픈 시 false로 변경) */
-private const val AI_MENU_TEMPORARILY_DISABLED = true
+/** AI 메뉴 추천 기능 임시 비활성화 플래그 (운영상 일시 중단 시 true로 변경, Phase 23 재오픈) */
+private const val AI_MENU_TEMPORARILY_DISABLED = false
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -103,6 +117,17 @@ fun TodayMenuScreen(
     aiMenuStatus: AiMenuStatus? = null,
     menuGenerationStage: String? = null,
     lastMenuError: DiagnosticEvent? = null,
+    activeItems: List<FoodItem> = emptyList(),
+    categories: List<HouseholdCategory> = emptyList(),
+    menuGenerationStartedAtMs: Long? = null,
+    latestCompletedRecommendationId: Long? = null,
+    aiUsage: AiUsageOverview? = null,
+    isAiUsageLoading: Boolean = false,
+    freeQuotaNotice: FreeQuotaExhaustedNotice? = null,
+    providerPreference: AiProviderPreference = AiProviderPreference.AUTO,
+    onProviderPreferenceChange: (AiProviderPreference) -> Unit = {},
+    onRefreshAiUsage: () -> Unit = {},
+    onDismissFreeQuotaNotice: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onDismissError: () -> Unit = {},
     onCopiedMessage: (String) -> Unit = {},
@@ -114,11 +139,25 @@ fun TodayMenuScreen(
         latitude: Double?,
         longitude: Double?,
         regionOverride: String?,
+        selectedItemIds: List<Long>,
+        fridgeOnly: Boolean,
+        providerPreference: AiProviderPreference?,
     ) -> Unit,
     onAddMissingToShopping: (Long, List<MissingIngredient>) -> Unit,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+
+    // Phase 23: 내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천
+    var selectedItemIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var fridgeOnly by remember { mutableStateOf(false) }
+    var showIngredientPicker by remember { mutableStateOf(false) }
+    var playingVideo by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    // Phase 24: 무료 AI 사용량 상세 바텀시트
+    var showUsageSheet by remember { mutableStateOf(false) }
+    val selectedItems = remember(selectedItemIds, activeItems) {
+        TodayMenuLogic.resolveSelectedItems(selectedItemIds, activeItems)
+    }
 
     var servings by remember { mutableIntStateOf(2) }
     var maxCookMinutes by remember { mutableStateOf<Int?>(30) }
@@ -146,6 +185,13 @@ fun TodayMenuScreen(
         }
     }
 
+    // Phase 23: 추천 완료(SUCCEEDED) 시 방금 생성된 신규 추천 ID로 자동 전환
+    LaunchedEffect(latestCompletedRecommendationId) {
+        if (latestCompletedRecommendationId != null) {
+            selectedRecommendationId = latestCompletedRecommendationId
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -165,6 +211,32 @@ fun TodayMenuScreen(
     val currentRecommendation = remember(validRecommendations, selectedRecommendationId) {
         validRecommendations.find { it.id == selectedRecommendationId }
             ?: validRecommendations.firstOrNull()
+    }
+    // Phase 24: 버킷 잔여량 (usage 우선, 없으면 status), active_providers가 비면 추천 버튼 비활성화
+    val quotas = aiUsage?.quotas?.takeIf { it.isNotEmpty() } ?: aiMenuStatus?.quotas.orEmpty()
+    val strictFreeTierGuard = aiUsage?.strictFreeTierGuard ?: aiMenuStatus?.strictFreeTierGuard ?: true
+    val hasActiveProvider = AiUsageLogic.hasActiveProvider(aiMenuStatus)
+    val isFreeQuotaFailure = freeQuotaNotice != null ||
+        lastMenuError?.serverErrorCode == AiUsageLogic.ERROR_FREE_QUOTA_EXHAUSTED
+    val canTriggerGenerate = !AI_MENU_TEMPORARILY_DISABLED && !isGenerating && !isDailyLimitReached && hasActiveProvider
+    val isNoFridgeOnlyFailure = TodayMenuLogic.isNoFridgeOnlyMenuFound(lastMenuError?.serverErrorCode)
+
+    fun triggerGenerate(
+        fridgeOnlyOverride: Boolean = fridgeOnly,
+        preferenceOverride: AiProviderPreference = providerPreference,
+    ) {
+        onGenerate(
+            servings,
+            maxCookMinutes,
+            stylePreference,
+            prioritizeExpiring,
+            if (useGps) gpsCoords?.first else null,
+            if (useGps) gpsCoords?.second else null,
+            regionInput,
+            TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems),
+            fridgeOnlyOverride,
+            preferenceOverride,
+        )
     }
 
     LazyColumn(
@@ -197,6 +269,12 @@ fun TodayMenuScreen(
                         )
                     }
 
+                    // Phase 24: 무료 AI 사용량 진입점 (상태 배지 옆)
+                    AiUsageHeaderButton(onClick = {
+                        showUsageSheet = true
+                        onRefreshAiUsage()
+                    })
+                    Spacer(Modifier.width(4.dp))
                     if (AI_MENU_TEMPORARILY_DISABLED) {
                         Surface(
                             shape = FreshKitchenShapes.Pill,
@@ -255,11 +333,27 @@ fun TodayMenuScreen(
             }
         }
 
+        // Phase 24: 무료 AI 잔여 사용량 대시보드 카드
+        if (quotas.isNotEmpty()) {
+            item(key = "ai_free_usage_dashboard") {
+                AiFreeUsageDashboardCard(
+                    quotas = quotas,
+                    strictFreeTierGuard = strictFreeTierGuard,
+                    onOpenDetail = {
+                        showUsageSheet = true
+                        onRefreshAiUsage()
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+
         // Compact 1-Line Condition Summary + Primary CTA (Form hidden in BottomSheet!)
         item {
             val timeSummary = maxCookMinutes?.let { "${it}분 이내" } ?: "시간 제한 없음"
             val expiringSummary = if (prioritizeExpiring) "임박 우선" else "전체 재료"
             val styleSummary = stylePreference.trim().takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
+            val conditionEditable = !AI_MENU_TEMPORARILY_DISABLED && !isDailyLimitReached && !isGenerating
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -303,19 +397,31 @@ fun TodayMenuScreen(
                         }
                     }
 
+                    HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+
+                    SelectedIngredientsPreview(
+                        selectedItems = selectedItems,
+                        enabled = conditionEditable,
+                        onOpenPicker = { showIngredientPicker = true },
+                        onRemove = { id -> selectedItemIds = selectedItemIds - id },
+                    )
+
+                    FridgeOnlyCheckboxRow(
+                        checked = fridgeOnly,
+                        enabled = conditionEditable,
+                        onCheckedChange = { fridgeOnly = it },
+                    )
+
+                    // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
+                    AiProviderPreferenceSelector(
+                        selected = providerPreference,
+                        quotas = quotas,
+                        enabled = conditionEditable,
+                        onSelect = onProviderPreferenceChange,
+                    )
                     Button(
-                        onClick = {
-                            onGenerate(
-                                servings,
-                                maxCookMinutes,
-                                stylePreference,
-                                prioritizeExpiring,
-                                if (useGps) gpsCoords?.first else null,
-                                if (useGps) gpsCoords?.second else null,
-                                regionInput,
-                            )
-                        },
-                        enabled = !AI_MENU_TEMPORARILY_DISABLED && !isGenerating && !isDailyLimitReached,
+                        onClick = { triggerGenerate() },
+                        enabled = canTriggerGenerate,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
@@ -345,7 +451,12 @@ fun TodayMenuScreen(
                                 color = FreshKitchenColors.SurfaceWhite,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text(menuGenerationStage ?: "AI가 메뉴와 가격을 조사하는 중...")
+                            Text("AI가 메뉴를 추천하는 중...")
+                        } else if (!hasActiveProvider) {
+                            Text(
+                                text = "무료 AI 사용량 소진 · 초기화 대기",
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         } else if (isDailyLimitReached) {
                             Icon(
                                 imageVector = Icons.Outlined.CheckCircle,
@@ -377,6 +488,14 @@ fun TodayMenuScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextMuted,
                         )
+                    } else if (!hasActiveProvider) {
+                        Text(
+                            text = AiUsageLogic.formatResetKst(AiUsageLogic.earliestResetAt(quotas))
+                                ?.let { "사용 가능한 무료 AI가 없어요 · " }
+                                ?: "사용 가능한 무료 AI가 없어요.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FreshKitchenColors.ExpiredText,
+                        )
                     } else if (isDailyLimitReached) {
                         Text(
                             text = "하루 1회 추천 결과는 가족과 함께 공유됩니다.",
@@ -388,23 +507,75 @@ fun TodayMenuScreen(
             }
         }
 
-        if (lastMenuError != null) {
+        // Phase 23: 추천 실행 중 전용 진행 카드 (스피너·실시간 단계·경과 시간·스켈레톤)
+        if (isGenerating) {
+            item(key = "menu_generating_progress") {
+                MenuGeneratingProgressCard(
+                    stage = menuGenerationStage,
+                    startedAtMs = menuGenerationStartedAtMs,
+                    fridgeOnly = fridgeOnly,
+                    selectedCount = selectedItems.size,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+
+        if (isFreeQuotaFailure && !isGenerating) {
+            // Phase 24: 429 AI_FREE_QUOTA_EXHAUSTED 전용 안내 (일일 한도 안내와 error.code로 구분)
+            item(key = "menu_free_quota_exhausted") {
+                val notice = freeQuotaNotice ?: AiUsageLogic.buildFreeQuotaNotice(
+                    parsed = null,
+                    fallbackMessage = lastMenuError?.summary,
+                    quotas = quotas,
+                )
+                FreeQuotaExhaustedCard(
+                    notice = notice,
+                    quotas = quotas,
+                    currentPreference = providerPreference,
+                    actionsEnabled = canTriggerGenerate,
+                    onTryWithPreference = { pref ->
+                        onProviderPreferenceChange(pref)
+                        onDismissFreeQuotaNotice()
+                        onDismissError()
+                        triggerGenerate(preferenceOverride = pref)
+                    },
+                    onOpenUsage = {
+                        showUsageSheet = true
+                        onRefreshAiUsage()
+                    },
+                    onDismiss = {
+                        onDismissFreeQuotaNotice()
+                        onDismissError()
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        } else if (lastMenuError != null && isNoFridgeOnlyFailure && !isGenerating) {
+            // Phase 23: NO_FRIDGE_ONLY_MENU_FOUND 전용 폴백 가이드 (일일 횟수 미차감)
+            item(key = "menu_fridge_only_fallback") {
+                FridgeOnlyFallbackGuideCard(
+                    message = lastMenuError.summary,
+                    actionsEnabled = canTriggerGenerate,
+                    onReselectIngredients = {
+                        onDismissError()
+                        showIngredientPicker = true
+                    },
+                    onSwitchToShoppingMode = {
+                        fridgeOnly = false
+                        onDismissError()
+                        triggerGenerate(fridgeOnlyOverride = false)
+                    },
+                    onDismiss = onDismissError,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        } else if (lastMenuError != null) {
             item(key = "menu_error_banner") {
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     DiagnosticErrorBannerCard(
                         event = lastMenuError,
-                        onRetry = if (!AI_MENU_TEMPORARILY_DISABLED && !isGenerating && !isDailyLimitReached) {
-                            {
-                                onGenerate(
-                                    servings,
-                                    maxCookMinutes,
-                                    stylePreference,
-                                    prioritizeExpiring,
-                                    if (useGps) gpsCoords?.first else null,
-                                    if (useGps) gpsCoords?.second else null,
-                                    regionInput,
-                                )
-                            }
+                        onRetry = if (canTriggerGenerate) {
+                            { triggerGenerate() }
                         } else {
                             null
                         },
@@ -493,50 +664,84 @@ fun TodayMenuScreen(
             }
         }
 
-        // Recommendation Metadata Banner
+        // Recommendation Metadata Banner + Menu Cards (완료 시 신규 추천으로 즉시 전환 애니메이션)
         if (currentRecommendation != null) {
-            item {
-                val requesterPrefix = currentRecommendation.requestedByNickname
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { "${it}님이 받은 추천 · " }
-                    ?: ""
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${requesterPrefix}기준 위치: ${currentRecommendation.resolvedRegion}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreshKitchenColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = currentRecommendation.modelName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FreshKitchenColors.TextMuted,
-                    )
+            item(key = "menu_recommendation_content") {
+                AnimatedContent(
+                    targetState = currentRecommendation,
+                    contentKey = { it.id },
+                    transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) },
+                    label = "menu_recommendation_content",
+                ) { rec ->
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RecommendationMetaHeader(rec)
+                        rec.fallbackNotice?.let { notice ->
+                            FallbackNoticeBanner(
+                                notice = notice,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                        rec.menus.forEach { menu ->
+                            key("${rec.id}_${menu.title}") {
+                                RecommendedMenuCard(
+                                    recommendationId = rec.id,
+                                    menu = menu,
+                                    fridgeOnly = rec.fridgeOnly,
+                                    onOpenUrl = { url ->
+                                        if (isSafeExternalWebUrl(url)) {
+                                            runCatching { uriHandler.openUri(url.trim()) }
+                                        }
+                                    },
+                                    onPlayVideo = { videoId, title -> playingVideo = videoId to title },
+                                    onAddMissingToShopping = onAddMissingToShopping,
+                                )
+                            }
+                        }
+                        // Phase 24: 이번 추천 사용량 요약 (사용 모델·소모 토큰·웹검색 횟수, 단계별 펼치기)
+                        RecommendationUsageStrip(
+                            summary = rec.usageSummary,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
                 }
             }
-
-            items(currentRecommendation.menus, key = { "${currentRecommendation.id}_${it.title}" }) { menu ->
-                RecommendedMenuCard(
-                    recommendationId = currentRecommendation.id,
-                    menu = menu,
-                    onOpenUrl = { url ->
-                        if (isSafeExternalWebUrl(url)) {
-                            runCatching { uriHandler.openUri(url.trim()) }
-                        }
-                    },
-                    onAddMissingToShopping = onAddMissingToShopping,
-                )
-            }
         }
+    }
+
+    if (showUsageSheet) {
+        AiUsageDetailBottomSheet(
+            usage = aiUsage,
+            fallbackQuotas = aiMenuStatus?.quotas.orEmpty(),
+            strictFreeTierGuard = strictFreeTierGuard,
+            isLoading = isAiUsageLoading,
+            onRefresh = onRefreshAiUsage,
+            onDismiss = { showUsageSheet = false },
+        )
+    }
+
+    if (showIngredientPicker) {
+        IngredientPickerBottomSheet(
+            activeItems = activeItems,
+            categories = categories,
+            initialSelectedIds = selectedItemIds,
+            onDismiss = { showIngredientPicker = false },
+            onApply = { ids ->
+                selectedItemIds = ids
+                showIngredientPicker = false
+            },
+        )
+    }
+
+    playingVideo?.let { (videoId, title) ->
+        YoutubePlayerDialog(
+            videoId = videoId,
+            title = title,
+            onOpenInYoutubeApp = {
+                runCatching { uriHandler.openUri(TodayMenuLogic.youtubeWatchUrl(videoId)) }
+                playingVideo = null
+            },
+            onDismiss = { playingVideo = null },
+        )
     }
 
     if (showConditionSheet) {
@@ -719,14 +924,69 @@ fun TodayMenuScreen(
     }
 }
 
+@Composable
+private fun RecommendationMetaHeader(rec: MenuRecommendation) {
+    val requesterPrefix = rec.requestedByNickname
+        ?.takeIf { it.isNotBlank() }
+        ?.let { "${it}님이 받은 추천 · " }
+        ?: ""
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (rec.fridgeOnly) {
+                    "${requesterPrefix}냉장고 재료 전용 추천"
+                } else {
+                    "${requesterPrefix}기준 위치: ${rec.resolvedRegion}"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = FreshKitchenColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = rec.modelName,
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.TextMuted,
+            )
+        }
+        if (rec.selectedItemNames.isNotEmpty()) {
+            Text(
+                text = "선택 주재료: ${rec.selectedItemNames.joinToString(", ")}",
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecommendedMenuCard(
     recommendationId: Long,
     menu: RecommendedMenu,
+    fridgeOnly: Boolean,
     onOpenUrl: (String) -> Unit,
+    onPlayVideo: (videoId: String, title: String?) -> Unit,
     onAddMissingToShopping: (Long, List<MissingIngredient>) -> Unit,
 ) {
+    val videoId = remember(menu.youtubeVideoId, menu.youtubeUrl) {
+        TodayMenuLogic.resolveYoutubeVideoId(menu.youtubeVideoId, menu.youtubeUrl)
+    }
+    val youtubeLink = menu.youtubeUrl?.takeIf { TodayMenuLogic.isAllowedYoutubeUrl(it) }
+    val showPriceComparison = !fridgeOnly && menu.missingIngredients.isNotEmpty()
     val selectedMap = remember(recommendationId, menu.title, menu.missingIngredients) {
         mutableStateMapOf<String, Boolean>().apply {
             menu.missingIngredients.forEach { put(it.name, true) }
@@ -745,6 +1005,29 @@ private fun RecommendedMenuCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (fridgeOnly) {
+                Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.SafeBg) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Kitchen,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.SafeText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "냉장고 재료 전용 · 장보기 불필요",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = FreshKitchenColors.SafeText,
+                        )
+                    }
+                }
+            }
+
             // Title & meta
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -797,6 +1080,37 @@ private fun RecommendedMenuCard(
                 }
             }
 
+            // Phase 23: 유튜브 레시피 영상 (16:9 썸네일 프리뷰 → 인앱 플레이어, ID 없으면 외부 링크)
+            if (videoId != null) {
+                YoutubePreviewCard(
+                    videoId = videoId,
+                    title = menu.youtubeTitle,
+                    onPlay = { onPlayVideo(videoId, menu.youtubeTitle) },
+                )
+            } else if (youtubeLink != null) {
+                YoutubeExternalLinkButton(onClick = { onOpenUrl(youtubeLink) })
+            }
+
+            // Phase 23: 선택 주재료 강조 칩
+            if (menu.usedSelectedItems.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    menu.usedSelectedItems.forEach { name ->
+                        Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.PrimaryTealDeep) {
+                            Text(
+                                text = "주재료 · $name",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = FreshKitchenColors.SurfaceWhite,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
 
             // Available Fridge Ingredients
@@ -833,8 +1147,43 @@ private fun RecommendedMenuCard(
                 }
             }
 
-            // Missing Ingredients & Price Comparison
-            if (menu.missingIngredients.isNotEmpty()) {
+            // Phase 23: 기본 양념 안내 (pantry_seasonings)
+            if (menu.pantrySeasonings.isNotEmpty()) {
+                Text(
+                    text = "기본 양념: ${menu.pantrySeasonings.joinToString(", ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextSecondary,
+                )
+            }
+
+            // Phase 23: 장보기 불필요 확인 스트립
+            if (fridgeOnly) {
+                Surface(shape = FreshKitchenShapes.Control, color = FreshKitchenColors.SafeBg) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.SafeText,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "추가 장보기 없이 지금 바로 만들 수 있어요",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.SafeText,
+                        )
+                    }
+                }
+            }
+
+            // Missing Ingredients & Price Comparison (냉장고 재료 전용 추천에서는 표시하지 않음)
+            if (showPriceComparison) {
                 HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(

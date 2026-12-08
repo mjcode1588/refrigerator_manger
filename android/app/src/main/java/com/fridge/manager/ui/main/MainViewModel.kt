@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fridge.manager.BuildConfig
+import com.fridge.manager.core.datastore.AiMenuPreferences
 import com.fridge.manager.core.datastore.NotificationPreferences
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.datastore.TokenStorage
@@ -36,6 +37,12 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
+import com.fridge.manager.domain.menu.AiProviderPreference
+import com.fridge.manager.domain.menu.AiUsageLogic
+import com.fridge.manager.domain.menu.MenuFailureKind
+import com.fridge.manager.domain.menu.TodayMenuLogic
+import com.fridge.manager.domain.model.AiUsageOverview
+import com.fridge.manager.domain.model.FreeQuotaExhaustedNotice
 import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.ShoppingItem
@@ -75,6 +82,7 @@ class MainViewModel @Inject constructor(
     private val tokenStorage: TokenStorage,
     private val notificationPreferences: NotificationPreferences,
     private val diagnosticLogStore: DiagnosticLogStore,
+    private val aiMenuPreferences: AiMenuPreferences,
 ) : ViewModel() {
 
     val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
@@ -165,6 +173,27 @@ class MainViewModel @Inject constructor(
 
     private val _lastMenuError = MutableStateFlow<DiagnosticEvent?>(null)
     val lastMenuError: StateFlow<DiagnosticEvent?> = _lastMenuError.asStateFlow()
+
+    // Phase 23: 추천 실행 시작 시각(경과 시간 카운터용) 및 방금 완료된 신규 추천 ID(자동 선택용)
+    private val _menuGenerationStartedAtMs = MutableStateFlow<Long?>(null)
+    val menuGenerationStartedAtMs: StateFlow<Long?> = _menuGenerationStartedAtMs.asStateFlow()
+
+    private val _latestCompletedMenuRecommendationId = MutableStateFlow<Long?>(null)
+    val latestCompletedMenuRecommendationId: StateFlow<Long?> =
+        _latestCompletedMenuRecommendationId.asStateFlow()
+
+    // Phase 24: 무료 AI 사용량 대시보드 / AI 엔진 선호 / 무료 한도 소진 안내
+    private val _aiUsage = MutableStateFlow<AiUsageOverview?>(null)
+    val aiUsage: StateFlow<AiUsageOverview?> = _aiUsage.asStateFlow()
+
+    private val _isAiUsageLoading = MutableStateFlow(false)
+    val isAiUsageLoading: StateFlow<Boolean> = _isAiUsageLoading.asStateFlow()
+
+    private val _freeQuotaNotice = MutableStateFlow<FreeQuotaExhaustedNotice?>(null)
+    val freeQuotaNotice: StateFlow<FreeQuotaExhaustedNotice?> = _freeQuotaNotice.asStateFlow()
+
+    val providerPreference: StateFlow<AiProviderPreference> = aiMenuPreferences.providerPreferenceFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AiProviderPreference.AUTO)
 
     private val _inviteCode = MutableStateFlow<String?>(null)
     val inviteCode: StateFlow<String?> = _inviteCode.asStateFlow()
@@ -609,6 +638,11 @@ class MainViewModel @Inject constructor(
                         _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
                     }
                 }
+                async {
+                    runStepWithTimeout {
+                        _aiUsage.value = repository.getAiMenuUsage(hhId)
+                    }
+                }
                 if (BuildConfig.ENABLE_IN_APP_APK_UPDATER) {
                     async {
                         runStepWithTimeout {
@@ -691,6 +725,10 @@ class MainViewModel @Inject constructor(
         _menuRecommendations.value = emptyList()
         _aiMenuStatus.value = null
         _lastMenuError.value = null
+        _menuGenerationStartedAtMs.value = null
+        _latestCompletedMenuRecommendationId.value = null
+        _aiUsage.value = null
+        _freeQuotaNotice.value = null
         tokenStorage.saveCurrentHouseholdId(householdId)
         refreshAll(force = false, showIndicator = false)
     }
@@ -1115,6 +1153,40 @@ class MainViewModel @Inject constructor(
         runCatching {
             _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
         }
+        loadAiUsage(hhId)
+    }
+
+    /** Phase 24: 무료 AI 사용량 대시보드 수동 새로고침 (바텀시트 진입·당겨서 새로고침). */
+    fun refreshAiUsage() = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+        loadAiUsage(hhId)
+    }
+
+    private suspend fun loadAiUsage(hhId: Long) {
+        _isAiUsageLoading.value = true
+        try {
+            runCatching { _aiUsage.value = repository.getAiMenuUsage(hhId) }
+        } finally {
+            _isAiUsageLoading.value = false
+        }
+    }
+
+    /** Phase 24: 선택한 AI 엔진 선호를 기기에 저장 (다음 진입 시 복원). */
+    fun setProviderPreference(preference: AiProviderPreference) = viewModelScope.launch {
+        runCatching { aiMenuPreferences.setProviderPreference(preference) }
+    }
+
+    fun clearFreeQuotaNotice() {
+        _freeQuotaNotice.value = null
+    }
+
+    /** 비동기 FAILED / 동기 429 공통: 최신 quotas로 보완한 무료 한도 소진 안내 상태 구성. */
+    private suspend fun applyFreeQuotaExhausted(hhId: Long, parsed: FreeQuotaExhaustedNotice?, fallbackMessage: String?) {
+        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+        loadAiUsage(hhId)
+        val quotas = _aiUsage.value?.quotas?.takeIf { it.isNotEmpty() } ?: _aiMenuStatus.value?.quotas.orEmpty()
+        _freeQuotaNotice.value = AiUsageLogic.buildFreeQuotaNotice(parsed, fallbackMessage, quotas)
     }
 
     fun generateMenuRecommendation(
@@ -1125,6 +1197,9 @@ class MainViewModel @Inject constructor(
         latitude: Double?,
         longitude: Double?,
         regionOverride: String?,
+        selectedItemIds: List<Long> = emptyList(),
+        fridgeOnly: Boolean = false,
+        providerPreference: AiProviderPreference? = null,
     ) {
         if (_isGeneratingMenu.value) return
         menuPollingJob?.cancel()
@@ -1135,11 +1210,20 @@ class MainViewModel @Inject constructor(
             refreshMenuRecommendations()
             return@launch
         }
+        if (!AiUsageLogic.hasActiveProvider(_aiMenuStatus.value)) {
+            _message.value = "사용 가능한 무료 AI가 없어 추천을 시작할 수 없어요. 초기화 이후 다시 시도해 주세요."
+            return@launch
+        }
+        val preference = providerPreference ?: this@MainViewModel.providerPreference.value
         _isGeneratingMenu.value = true
         _lastMenuError.value = null
+        _freeQuotaNotice.value = null
         _menuGenerationStage.value = "AI 추천 요청 전송 중..."
         val beforeEventId = diagnosticLogStore.events.value.firstOrNull()?.id ?: 0L
         val startedMs = System.currentTimeMillis()
+        _menuGenerationStartedAtMs.value = startedMs
+        // 요청 직전 현재 보유(ACTIVE) 품목 기준으로 선택 ID 정규화 (중복·소진 품목·30개 초과 제거)
+        val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems.value)
         try {
             runCatching {
                 val initial = repository.generateMenuRecommendation(
@@ -1149,6 +1233,9 @@ class MainViewModel @Inject constructor(
                         maxCookMinutes = maxCookMinutes,
                         stylePreference = stylePreference?.trim()?.takeIf { it.isNotEmpty() },
                         prioritizeExpiring = prioritizeExpiring,
+                        selectedItemIds = sanitizedSelectedIds,
+                        fridgeOnly = fridgeOnly,
+                        providerPreference = preference.wire,
                         latitude = latitude,
                         longitude = longitude,
                         regionOverride = regionOverride?.trim()?.takeIf { it.isNotEmpty() },
@@ -1186,8 +1273,12 @@ class MainViewModel @Inject constructor(
                     "SUCCEEDED" -> {
                         _menuRecommendations.value = listOf(finalResult) +
                             _menuRecommendations.value.filterNot { it.id == finalResult.id }
-                        _activities.value = repository.getActivities(hhId)
+                        // Phase 23: 화면이 방금 완료된 신규 추천을 즉시 자동 선택하도록 알림
+                        _latestCompletedMenuRecommendationId.value = finalResult.id
+                        runCatching { _activities.value = repository.getActivities(hhId) }
                         runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                        // Phase 24: 추천 완료 시 무료 AI 잔여 사용량 자동 갱신
+                        loadAiUsage(hhId)
                         _message.value = "오늘의 메뉴 ${finalResult.menus.size}가지를 추천했습니다."
                     }
                     "FAILED" -> {
@@ -1202,11 +1293,22 @@ class MainViewModel @Inject constructor(
                             },
                             serverErrorCode = finalResult.errorCode ?: "AI_RECOMMENDATION_FAILED",
                             elapsedMs = elapsedMs,
-                            summary = finalResult.errorMessage ?: "AI 메뉴 추천에 실패했습니다.",
+                            summary = finalResult.errorMessage ?: if (
+                                TodayMenuLogic.isNoFridgeOnlyMenuFound(finalResult.errorCode)
+                            ) {
+                                "선택한 냉장고 재료만으로는 만들 수 있는 요리를 찾지 못했어요."
+                            } else {
+                                "AI 메뉴 추천에 실패했습니다."
+                            },
                             model = finalResult.modelName,
                         )
                         _lastMenuError.value = event
-                        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                        if (AiUsageLogic.classifyFailure(finalResult.errorCode, null) == MenuFailureKind.FREE_QUOTA_EXHAUSTED) {
+                            applyFreeQuotaExhausted(hhId, null, finalResult.errorMessage)
+                        } else {
+                            runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                            loadAiUsage(hhId)
+                        }
                         _message.value = "${event.badgeLabel()}: ${event.summary}"
                     }
                     else -> {
@@ -1246,10 +1348,20 @@ class MainViewModel @Inject constructor(
                         hint = err.message?.take(200),
                     )
                 }
-                // 429 일일 한도 초과 시 다른 구성원이 받은 오늘 추천을 즉시 동기화
-                if (event.serverErrorCode == "AI_DAILY_LIMIT_REACHED" || event.statusCode == 429) {
-                    runCatching { _menuRecommendations.value = repository.getMenuRecommendations(hhId) }
-                    runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                // Phase 24: 같은 429라도 error.code로 일일 한도 / 무료 AI 한도 소진을 구분
+                when (AiUsageLogic.classifyFailure(event.serverErrorCode, event.statusCode)) {
+                    MenuFailureKind.DAILY_LIMIT_REACHED -> {
+                        // 다른 구성원이 받은 오늘 추천을 즉시 동기화
+                        runCatching { _menuRecommendations.value = repository.getMenuRecommendations(hhId) }
+                        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                    }
+                    MenuFailureKind.FREE_QUOTA_EXHAUSTED -> {
+                        val rawBody = runCatching {
+                            (err as? HttpException)?.response()?.errorBody()?.string()
+                        }.getOrNull()
+                        applyFreeQuotaExhausted(hhId, AiUsageLogic.parseFreeQuotaError(rawBody), event.summary)
+                    }
+                    else -> Unit
                 }
                 _lastMenuError.value = event
                 _message.value = "${event.badgeLabel()}: ${event.summary}"
@@ -1257,6 +1369,7 @@ class MainViewModel @Inject constructor(
         } finally {
             _isGeneratingMenu.value = false
             _menuGenerationStage.value = null
+            _menuGenerationStartedAtMs.value = null
         }
         }
     }
@@ -1315,6 +1428,10 @@ class MainViewModel @Inject constructor(
         _menuRecommendations.value = emptyList()
         _aiMenuStatus.value = null
         _lastMenuError.value = null
+        _menuGenerationStartedAtMs.value = null
+        _latestCompletedMenuRecommendationId.value = null
+        _aiUsage.value = null
+        _freeQuotaNotice.value = null
         _inviteCode.value = null
         _isGeneratingMenu.value = false
         _menuGenerationStage.value = null

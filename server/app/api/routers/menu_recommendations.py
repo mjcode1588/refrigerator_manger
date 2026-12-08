@@ -18,11 +18,24 @@ from app.schemas.menu_recommendation import (
     AddMissingToShoppingRequest,
     AddMissingToShoppingResponse,
     AiMenuStatusResponse,
+    AiUsageResponse,
+    AiUsageRun,
     MenuRecommendationAgentOutput,
     MenuRecommendationRequest,
     MenuRecommendationResponse,
+    UsageSummary,
 )
 from app.services.activity import record_activity
+from app.services.ai_quota import (
+    AiUsageContext,
+    active_providers,
+    db_usage_store,
+    effective_openai_fallback_models,
+    ensure_free_quota_available,
+    get_quota_statuses,
+    resolve_provider_preference,
+    summarize_usage,
+)
 from app.services.categories import ensure_default_categories, validate_category_code
 from app.services.menu_agent import generate_menu_recommendation, resolve_region_label
 
@@ -121,6 +134,7 @@ def _load_nicknames(db: Session, user_ids: set[int]) -> dict[int, str]:
 def _to_response(
     row: MenuRecommendation,
     requested_by_nickname: str | None = None,
+    usage_summary: UsageSummary | None = None,
 ) -> MenuRecommendationResponse:
     try:
         parsed = MenuRecommendationAgentOutput.model_validate_json(row.result_json)
@@ -136,9 +150,78 @@ def _to_response(
         error_code=row.error_code,
         error_message=row.error_message,
         resolved_region=parsed.resolved_region,
+        fridge_only=parsed.fridge_only,
+        selected_item_ids=parsed.selected_item_ids,
+        selected_item_names=parsed.selected_item_names,
+        fallback_notice=parsed.fallback_notice,
         menus=parsed.menus,
+        usage_summary=usage_summary or UsageSummary(),
         created_at=row.created_at,
     )
+
+
+def _usage_summary_for(db: Session, recommendation_id: int) -> UsageSummary:
+    return summarize_usage(db, [recommendation_id]).get(recommendation_id, UsageSummary())
+
+
+def _stored_provider_preference(row: MenuRecommendation) -> str:
+    try:
+        ctx = json.loads(row.request_context_json or "{}")
+    except ValueError:
+        ctx = {}
+    value = ctx.get("provider_preference") if isinstance(ctx, dict) else None
+    # Phase 24 이전 레코드는 기본 전략 auto로 표시
+    return value if isinstance(value, str) and value else "auto"
+
+
+def _is_live_mode() -> bool:
+    return settings.ai_menu_mode.strip().lower() != "stub"
+
+
+def _validate_phase23_inputs(
+    db: Session,
+    household_id: int,
+    payload: MenuRecommendationRequest,
+) -> list[str]:
+    """Validate selected_item_ids / fridge_only BEFORE reserving the daily quota.
+
+    Returns selected item names in request order. Any foreign-household, non-ACTIVE or
+    non-existent id yields the same 400 INVALID_SELECTED_ITEMS (no IDOR oracle).
+    """
+    selected_ids = list(payload.selected_item_ids)
+    selected_names: list[str] = []
+    if selected_ids:
+        rows = db.execute(
+            select(Item.id, Item.name).where(
+                Item.id.in_(selected_ids),
+                Item.household_id == household_id,
+                Item.status == "ACTIVE",
+            )
+        ).all()
+        names_by_id = {item_id: name for item_id, name in rows}
+        if len(names_by_id) != len(selected_ids):
+            raise AppError(
+                "INVALID_SELECTED_ITEMS",
+                "선택한 식재료 중 현재 냉장고에서 사용할 수 없는 항목이 있습니다. "
+                "식재료 목록을 새로고침한 뒤 다시 선택해 주세요.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        selected_names = [names_by_id[i] for i in selected_ids]
+
+    if payload.fridge_only and not selected_ids:
+        has_active = db.execute(
+            select(Item.id)
+            .where(Item.household_id == household_id, Item.status == "ACTIVE")
+            .limit(1)
+        ).first()
+        if has_active is None:
+            raise AppError(
+                "EMPTY_FRIDGE_INVENTORY",
+                "냉장고에 보유 중인 식재료가 없어 냉장고 재료 전용 추천을 할 수 없습니다. "
+                "식재료를 먼저 등록하거나 장보기 포함 추천을 이용해 주세요.",
+                status.HTTP_400_BAD_REQUEST,
+            )
+    return selected_names
 
 
 def _get_recommendation_or_404(
@@ -186,11 +269,18 @@ def _run_menu_recommendation_job(
             record.progress_stage = stage_text[:100]
             db.commit()
 
+        usage_context = AiUsageContext(
+            store=db_usage_store(db),
+            household_id=household_id,
+            recommendation_id=recommendation_id,
+            provider_preference=payload.provider_preference,
+        )
         output, model_name = generate_menu_recommendation(
             household=household,
             active_items=active_items,
             request=payload,
             progress_callback=update_stage,
+            usage_context=usage_context,
         )
         record.result_json = output.model_dump_json()
         record.model_name = model_name
@@ -210,6 +300,9 @@ def _run_menu_recommendation_job(
                 "model_name": model_name,
                 "menu_titles": [m.title for m in output.menus],
                 "resolved_region": output.resolved_region,
+                "fridge_only": output.fridge_only,
+                "selected_item_count": len(output.selected_item_ids),
+                "provider_preference": payload.provider_preference,
             },
         )
         db.commit()
@@ -251,11 +344,13 @@ def get_ai_menu_status(
     daily_limit, used_today, remaining_today, resets_at, today_rec_id = _get_daily_usage(
         db, membership.household_id
     )
+    quotas = get_quota_statuses(db_usage_store(db))
     return AiMenuStatusResponse(
         ai_menu_mode=settings.ai_menu_mode,
         pipeline_mode=settings.ai_menu_pipeline,
-        openai_model=settings.openai_model,
-        fallback_models=settings.openai_fallback_models_list,
+        # Phase 24: openai_model은 openai_bulk 버킷 모델, 폴백은 strict 가드 적용 후 목록
+        openai_model=settings.openai_bulk_model,
+        fallback_models=effective_openai_fallback_models(),
         api_key_configured=bool(settings.openai_api_key.strip()),
         daiso_mcp_enabled=settings.daiso_mcp_enabled,
         daily_limit=daily_limit,
@@ -263,6 +358,54 @@ def get_ai_menu_status(
         remaining_today=remaining_today,
         resets_at=resets_at,
         today_recommendation_id=today_rec_id,
+        routing_strategy=resolve_provider_preference(None),
+        strict_free_tier_guard=settings.ai_strict_free_tier_guard,
+        active_providers=active_providers(quotas),
+        quotas=quotas,
+    )
+
+
+@router.get("/usage", response_model=AiUsageResponse)
+def get_ai_usage(
+    household_id: int,
+    limit: int = Query(default=10, ge=1, le=50),
+    membership: HouseholdMember = Depends(get_household_membership),
+    db: Session = Depends(get_db),
+) -> AiUsageResponse:
+    """Phase 24: 무료 AI 버킷 잔여량(서버 전체) + 현재 가구 최근 실행 사용 내역.
+
+    `/{recommendation_id}`보다 먼저 선언되어 `usage`가 ID 경로로 해석되지 않는다.
+    """
+    quotas = get_quota_statuses(db_usage_store(db))
+    rows = list(
+        db.execute(
+            select(MenuRecommendation)
+            .where(MenuRecommendation.household_id == membership.household_id)
+            .order_by(desc(MenuRecommendation.created_at), desc(MenuRecommendation.id))
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+    summaries = summarize_usage(db, [row.id for row in rows])
+    nicknames = _load_nicknames(db, {row.requested_by for row in rows})
+    return AiUsageResponse(
+        routing_strategy=resolve_provider_preference(None),
+        strict_free_tier_guard=settings.ai_strict_free_tier_guard,
+        quota_reset_timezone=settings.openai_quota_reset_timezone,
+        resets_at=min(q.resets_at for q in quotas),
+        quotas=quotas,
+        recent_runs=[
+            AiUsageRun(
+                recommendation_id=row.id,
+                status=row.status or "SUCCEEDED",
+                provider_preference=_stored_provider_preference(row),
+                requested_by_nickname=nicknames.get(row.requested_by),
+                created_at=row.created_at,
+                usage_summary=summaries.get(row.id, UsageSummary()),
+            )
+            for row in rows
+        ],
     )
 
 
@@ -280,6 +423,13 @@ def create_menu_recommendation(
     membership: HouseholdMember = Depends(get_household_membership),
     db: Session = Depends(get_db),
 ) -> MenuRecommendationResponse:
+    # Phase 23: 일일 한도(RUNNING) 선점 전에 선택 재료·빈 냉장고 검증 → 실패 시 한도 미차감
+    selected_names = _validate_phase23_inputs(db, membership.household_id, payload)
+    # Phase 24: 미지정 시 서버 기본 전략으로 확정해 request_context_json에 함께 저장
+    payload = payload.model_copy(
+        update={"provider_preference": resolve_provider_preference(payload.provider_preference)}
+    )
+
     with _get_household_reserve_lock(membership.household_id):
         if db.get_bind().dialect.name != "sqlite":
             household = db.execute(
@@ -312,16 +462,27 @@ def create_menu_recommendation(
                 },
             )
 
+        # Phase 24: 무료 한도 사전 판정 (RUNNING 선점 전, 레코드 미생성·일일 한도 미차감)
+        if _is_live_mode():
+            ensure_free_quota_available(db_usage_store(db), payload.provider_preference)
+
         requester = db.get(User, membership.user_id)
         requester_nickname = requester.nickname if requester is not None else None
         resolved_region = resolve_region_label(household, payload)
-        empty_output = MenuRecommendationAgentOutput(resolved_region=resolved_region, menus=[])
+        empty_output = MenuRecommendationAgentOutput(
+            resolved_region=resolved_region,
+            fridge_only=payload.fridge_only,
+            selected_item_ids=list(payload.selected_item_ids),
+            selected_item_names=selected_names,
+            menus=[],
+        )
         record = MenuRecommendation(
             household_id=membership.household_id,
             requested_by=membership.user_id,
             request_context_json=json.dumps(payload.model_dump(mode="json"), ensure_ascii=False),
             result_json=empty_output.model_dump_json(),
-            model_name=settings.openai_model,
+            # Phase 24: 실행 전 자리표시 모델은 대량 버킷 모델(완료 시 실제 SYNTHESIS 모델로 갱신)
+            model_name=settings.openai_bulk_model,
             status="RUNNING",
             progress_stage="냉장고 재료 분석 중...",
         )
@@ -359,10 +520,17 @@ def create_menu_recommendation(
             .all()
         )
 
+        usage_context = AiUsageContext(
+            store=db_usage_store(db),
+            household_id=membership.household_id,
+            recommendation_id=record_id,
+            provider_preference=payload.provider_preference,
+        )
         output, model_name = generate_menu_recommendation(
             household=household,
             active_items=active_items,
             request=payload,
+            usage_context=usage_context,
         )
 
         record = db.get(MenuRecommendation, record_id)
@@ -390,11 +558,18 @@ def create_menu_recommendation(
                 "model_name": model_name,
                 "menu_titles": [m.title for m in output.menus],
                 "resolved_region": output.resolved_region,
+                "fridge_only": output.fridge_only,
+                "selected_item_count": len(output.selected_item_ids),
+                "provider_preference": payload.provider_preference,
             },
         )
         db.commit()
         db.refresh(record)
-        return _to_response(record, requested_by_nickname=requester_nickname)
+        return _to_response(
+            record,
+            requested_by_nickname=requester_nickname,
+            usage_summary=_usage_summary_for(db, record.id),
+        )
     except AppError as err:
         db.rollback()
         failed_record = db.get(MenuRecommendation, record_id)
@@ -439,8 +614,13 @@ def list_menu_recommendations(
         .all()
     )
     nicknames = _load_nicknames(db, {row.requested_by for row in rows})
+    summaries = summarize_usage(db, [row.id for row in rows])
     return [
-        _to_response(row, requested_by_nickname=nicknames.get(row.requested_by))
+        _to_response(
+            row,
+            requested_by_nickname=nicknames.get(row.requested_by),
+            usage_summary=summaries.get(row.id),
+        )
         for row in rows
     ]
 
@@ -457,6 +637,7 @@ def get_menu_recommendation(
     return _to_response(
         row,
         requested_by_nickname=requester.nickname if requester is not None else None,
+        usage_summary=_usage_summary_for(db, row.id),
     )
 
 

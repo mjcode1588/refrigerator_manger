@@ -126,6 +126,12 @@ data class RecommendedMenu(
     val missingIngredients: List<MissingIngredient>,
     val estimatedMissingCostNearbyKrw: Int?,
     val estimatedMissingCostOnlineKrw: Int?,
+    // Phase 23 확장 필드
+    val usedSelectedItems: List<String> = emptyList(),
+    val pantrySeasonings: List<String> = emptyList(),
+    val youtubeUrl: String? = null,
+    val youtubeVideoId: String? = null,
+    val youtubeTitle: String? = null,
 )
 
 data class AiMenuStatus(
@@ -140,10 +146,88 @@ data class AiMenuStatus(
     val remainingToday: Int = 1,
     val resetsAt: String? = null,
     val todayRecommendationId: Long? = null,
+    // Phase 24 확장 필드 (구버전 서버는 quotas 빈 목록 / activeProviders null)
+    val quotas: List<AiQuotaBucket> = emptyList(),
+    val routingStrategy: String? = null,
+    val strictFreeTierGuard: Boolean = true,
+    val activeProviders: List<String>? = null,
 ) {
     val isDailyLimitReached: Boolean
         get() = dailyLimit > 0 && remainingToday <= 0
 }
+
+/** Phase 24 `AiQuotaBucketStatus` — 무료 AI 버킷별 잔여 사용량. */
+data class AiQuotaBucket(
+    val bucket: String,
+    val label: String,
+    val modelName: String,
+    val configured: Boolean,
+    val tokenLimit: Long,
+    val tokensUsed: Long,
+    val tokensRemaining: Long,
+    val tokenUsagePercent: Double,
+    val requestLimit: Int?,
+    val requestsUsed: Int,
+    val requestsRemaining: Int?,
+    val searchLimit: Int,
+    val searchesUsed: Int,
+    val searchesRemaining: Int,
+    val status: String,
+    val resetsAt: String?,
+)
+
+/** Phase 24 `usage_summary.breakdown[]` — (provider, model, task_role) 단위 합산. */
+data class AiUsageBreakdown(
+    val provider: String,
+    val modelName: String,
+    val taskRole: String,
+    val requestCount: Int,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val totalTokens: Long,
+    val searchCalls: Int,
+)
+
+/** Phase 24 `usage_summary` — 추천 1회 실행의 LLM 사용량 합계. */
+data class AiUsageSummary(
+    val totalTokens: Long = 0,
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val searchCalls: Int = 0,
+    val modelsUsed: List<String> = emptyList(),
+    val breakdown: List<AiUsageBreakdown> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = totalTokens <= 0 && searchCalls <= 0 && modelsUsed.isEmpty() && breakdown.isEmpty()
+}
+
+/** Phase 24 `GET /menu-recommendations/usage` `recent_runs[]`. */
+data class AiUsageRun(
+    val recommendationId: Long,
+    val status: String,
+    val providerPreference: String?,
+    val requestedByNickname: String?,
+    val createdAt: String,
+    val usageSummary: AiUsageSummary,
+)
+
+/** Phase 24 `GET /menu-recommendations/usage` 응답. */
+data class AiUsageOverview(
+    val routingStrategy: String?,
+    val strictFreeTierGuard: Boolean,
+    val quotaResetTimezone: String?,
+    val resetsAt: String?,
+    val quotas: List<AiQuotaBucket>,
+    val recentRuns: List<AiUsageRun>,
+)
+
+/** Phase 24 `429 AI_FREE_QUOTA_EXHAUSTED` 안내 카드 상태. */
+data class FreeQuotaExhaustedNotice(
+    val message: String?,
+    val resetsAt: String?,
+    val exhaustedBuckets: List<String> = emptyList(),
+    val providerPreference: String? = null,
+)
 
 data class MenuRecommendation(
     val id: Long,
@@ -157,6 +241,13 @@ data class MenuRecommendation(
     val resolvedRegion: String,
     val menus: List<RecommendedMenu>,
     val createdAt: String,
+    // Phase 23 확장 필드
+    val fridgeOnly: Boolean = false,
+    val selectedItemIds: List<Long> = emptyList(),
+    val selectedItemNames: List<String> = emptyList(),
+    val fallbackNotice: String? = null,
+    // Phase 24: 이번 추천 LLM 사용량 (사용 기록 없으면 null 또는 빈 요약)
+    val usageSummary: AiUsageSummary? = null,
 )
 
 data class AppUpdateInfo(

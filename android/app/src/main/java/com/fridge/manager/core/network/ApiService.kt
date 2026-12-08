@@ -229,6 +229,13 @@ interface ApiService {
         @Path("householdId") householdId: Long,
     ): AiMenuStatusDto
 
+    /** Phase 24: 무료 AI 버킷 잔여 사용량 + 현재 가구 최근 실행 사용 내역 (`limit` 1~50). */
+    @GET("households/{householdId}/menu-recommendations/usage")
+    suspend fun getAiMenuUsage(
+        @Path("householdId") householdId: Long,
+        @Query("limit") limit: Int = 10,
+    ): AiMenuUsageDto
+
     @POST("households/{householdId}/menu-recommendations")
     suspend fun createMenuRecommendation(
         @Path("householdId") householdId: Long,

@@ -1,10 +1,21 @@
+import re
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator
 
 from app.schemas.item import ItemCategory, _blank_to_none
+
+MAX_SELECTED_ITEM_IDS = 30
+_MAX_DB_BIGINT = 9_223_372_036_854_775_807
+YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+# Phase 24: 멀티 LLM 티어드 라우팅 전략 / 무료 한도 버킷
+ProviderPreference = Literal["auto", "openai_bulk", "gemini_free", "balanced_premium"]
+PROVIDER_PREFERENCES: tuple[str, ...] = ("auto", "openai_bulk", "gemini_free", "balanced_premium")
+QuotaBucketKey = Literal["openai_bulk", "openai_premium", "gemini_free"]
+QuotaBucketState = Literal["AVAILABLE", "LOW", "EXHAUSTED", "UNCONFIGURED"]
 
 
 class MenuRecommendationRequest(BaseModel):
@@ -15,6 +26,13 @@ class MenuRecommendationRequest(BaseModel):
         default_factory=list, max_length=20
     )
     prioritize_expiring: bool = True
+    # Phase 23: 사용자가 직접 고른 주재료(현재 가구 ACTIVE 식재료 ID) 및 냉장고 재료 전용 추천
+    selected_item_ids: list[Annotated[StrictInt, Field(gt=0, le=_MAX_DB_BIGINT)]] = Field(
+        default_factory=list, max_length=200
+    )
+    fridge_only: bool = False
+    # Phase 24: 미지정(null) 시 서버 기본 전략(AI_ROUTING_STRATEGY) 적용
+    provider_preference: ProviderPreference | None = None
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     region_override: str | None = Field(default=None, max_length=100)
@@ -30,6 +48,21 @@ class MenuRecommendationRequest(BaseModel):
         if not v:
             return []
         return [item.strip() for item in v if isinstance(item, str) and item.strip()]
+
+    @field_validator("selected_item_ids", mode="before")
+    @classmethod
+    def normalize_selected_none(cls, v: Any) -> Any:
+        return [] if v is None else v
+
+    @field_validator("selected_item_ids", mode="after")
+    @classmethod
+    def dedupe_selected_item_ids(cls, v: list[int]) -> list[int]:
+        deduped = list(dict.fromkeys(v))
+        if len(deduped) > MAX_SELECTED_ITEM_IDS:
+            raise ValueError(
+                f"selected_item_ids는 최대 {MAX_SELECTED_ITEM_IDS}개까지 선택할 수 있습니다."
+            )
+        return deduped
 
 
 class PriceOption(BaseModel):
@@ -67,18 +100,108 @@ class RecommendedMenu(BaseModel):
     difficulty: str = Field(default="보통", max_length=30)
     recipe_url: str | None = Field(default=None, max_length=500)
     recipe_source: str = Field(default="웹 레시피", max_length=80)
+    # Phase 23: 유튜브 레시피 영상 (허용 호스트·11자 ID·oEmbed 실존 검증 후에만 노출)
+    youtube_url: str | None = Field(default=None, max_length=500)
+    youtube_video_id: str | None = Field(default=None, max_length=11)
+    youtube_title: str | None = Field(default=None, max_length=200)
     used_expiring_items: list[str] = Field(default_factory=list)
+    # Phase 23: 실제 활용한 선택 주재료명, 조리에 필요한 기본 양념류
+    used_selected_items: list[str] = Field(default_factory=list)
+    pantry_seasonings: list[str] = Field(default_factory=list)
     available_ingredients: list[AvailableIngredient] = Field(default_factory=list)
     missing_ingredients: list[MissingIngredient] = Field(default_factory=list)
     estimated_missing_cost_nearby_krw: int | None = Field(default=None, ge=0)
     estimated_missing_cost_online_krw: int | None = Field(default=None, ge=0)
 
+    @field_validator("youtube_video_id", mode="before")
+    @classmethod
+    def drop_invalid_video_id(cls, v: Any) -> str | None:
+        """LLM이 형식에 맞지 않는 ID를 내놓아도 전체 응답이 실패하지 않도록 None 처리."""
+        if not isinstance(v, str):
+            return None
+        cleaned = v.strip()
+        return cleaned if YOUTUBE_VIDEO_ID_RE.fullmatch(cleaned) else None
+
+    @field_validator("youtube_url", mode="before")
+    @classmethod
+    def drop_oversized_youtube_url(cls, v: Any) -> str | None:
+        if not isinstance(v, str):
+            return None
+        cleaned = v.strip()
+        return cleaned if cleaned and len(cleaned) <= 500 else None
+
+    @field_validator("youtube_title", mode="before")
+    @classmethod
+    def trim_youtube_title(cls, v: Any) -> str | None:
+        if not isinstance(v, str):
+            return None
+        cleaned = " ".join(v.split())
+        return cleaned[:200] if cleaned else None
+
 
 class MenuRecommendationAgentOutput(BaseModel):
-    """Structured output returned by the DeepAgents/LangGraph synthesis stage."""
+    """Structured output returned by the DeepAgents/LangGraph synthesis stage.
+
+    Phase 23 요청 컨텍스트 필드(`fridge_only`, `selected_item_*`, `fallback_notice`)는
+    `verify_and_match_output`에서 결정론적으로 확정되며, 기존 `result_json`에 하위 호환으로
+    저장됩니다(과거 레코드는 기본값으로 역직렬화).
+    """
 
     resolved_region: str = Field(default="대한민국", max_length=120)
+    fridge_only: bool = False
+    selected_item_ids: list[int] = Field(default_factory=list)
+    selected_item_names: list[str] = Field(default_factory=list)
+    fallback_notice: str | None = Field(default=None, max_length=300)
     menus: list[RecommendedMenu] = Field(default_factory=list)
+
+    @field_validator("fallback_notice", mode="before")
+    @classmethod
+    def trim_fallback_notice(cls, v: Any) -> str | None:
+        if not isinstance(v, str):
+            return None
+        cleaned = " ".join(v.split())
+        return cleaned[:300] if cleaned else None
+
+
+class AiQuotaBucketStatus(BaseModel):
+    """Phase 24: 무료 한도 버킷 상태 (`/status`·`/usage` 공통, 서버 전체 합계 기준)."""
+
+    bucket: QuotaBucketKey
+    label: str
+    model_name: str
+    configured: bool
+    token_limit: int
+    tokens_used: int
+    tokens_remaining: int
+    token_usage_percent: float
+    request_limit: int | None = None
+    requests_used: int
+    requests_remaining: int | None = None
+    search_limit: int
+    searches_used: int
+    searches_remaining: int
+    status: QuotaBucketState
+    resets_at: datetime
+
+
+class UsageBreakdownEntry(BaseModel):
+    provider: str
+    model_name: str
+    task_role: str
+    request_count: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    search_calls: int = 0
+
+
+class UsageSummary(BaseModel):
+    total_tokens: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    search_calls: int = 0
+    models_used: list[str] = Field(default_factory=list)
+    breakdown: list[UsageBreakdownEntry] = Field(default_factory=list)
 
 
 class AiMenuStatusResponse(BaseModel):
@@ -93,6 +216,29 @@ class AiMenuStatusResponse(BaseModel):
     remaining_today: int = 1
     resets_at: datetime | None = None
     today_recommendation_id: int | None = None
+    # Phase 24 확장
+    routing_strategy: str = "auto"
+    strict_free_tier_guard: bool = True
+    active_providers: list[str] = Field(default_factory=list)
+    quotas: list[AiQuotaBucketStatus] = Field(default_factory=list)
+
+
+class AiUsageRun(BaseModel):
+    recommendation_id: int
+    status: str
+    provider_preference: str
+    requested_by_nickname: str | None = None
+    created_at: datetime
+    usage_summary: UsageSummary = Field(default_factory=UsageSummary)
+
+
+class AiUsageResponse(BaseModel):
+    routing_strategy: str
+    strict_free_tier_guard: bool
+    quota_reset_timezone: str
+    resets_at: datetime
+    quotas: list[AiQuotaBucketStatus]
+    recent_runs: list[AiUsageRun] = Field(default_factory=list)
 
 
 class MenuRecommendationResponse(BaseModel):
@@ -105,7 +251,12 @@ class MenuRecommendationResponse(BaseModel):
     error_code: str | None = None
     error_message: str | None = None
     resolved_region: str
+    fridge_only: bool = False
+    selected_item_ids: list[int] = Field(default_factory=list)
+    selected_item_names: list[str] = Field(default_factory=list)
+    fallback_notice: str | None = None
     menus: list[RecommendedMenu]
+    usage_summary: UsageSummary = Field(default_factory=UsageSummary)
     created_at: datetime
 
 

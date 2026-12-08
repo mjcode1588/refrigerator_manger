@@ -32,6 +32,7 @@ from app.core.rate_limit import RateLimiter
 from app.db.engine import check_db_health
 from app.db.session import SessionLocal
 from app.db.session import engine as default_engine
+from app.services.ai_quota import cleanup_expired_ai_usage_logs
 from app.services.diagnostics import cleanup_expired_diagnostic_reports
 from app.services.media import cleanup_expired_detail_images
 
@@ -68,16 +69,20 @@ async def _periodic_media_cleanup_loop() -> None:
     await asyncio.sleep(60)
     while True:
         try:
-            def _run_cleanup() -> tuple[int, int]:
+            def _run_cleanup() -> tuple[int, int, int]:
                 with SessionLocal() as db:
                     cleaned_media = cleanup_expired_detail_images(
                         db,
                         retention_days=settings.media_cleanup_retention_days,
                     )
                     cleaned_diag = cleanup_expired_diagnostic_reports(db)
-                    return cleaned_media, cleaned_diag
+                    # Phase 24: AI_USAGE_LOG_RETENTION_DAYS 경과 ai_usage_logs 삭제
+                    cleaned_usage = cleanup_expired_ai_usage_logs(db)
+                    return cleaned_media, cleaned_diag, cleaned_usage
 
-            cleaned_media, cleaned_diag = await asyncio.to_thread(_run_cleanup)
+            cleaned_media, cleaned_diag, cleaned_usage = await asyncio.to_thread(_run_cleanup)
+            if cleaned_usage > 0:
+                logger.info("Cleaned %d expired AI usage log row(s).", cleaned_usage)
             if cleaned_media > 0:
                 logger.info("Cleaned %d expired detail media file(s).", cleaned_media)
             if cleaned_diag > 0:

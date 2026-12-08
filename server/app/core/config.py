@@ -101,6 +101,38 @@ class Settings(BaseSettings):
     ai_menu_daily_limit_per_household: int = 1
     ai_menu_max_inventory_items: int = 30
 
+    # Phase 23: 유튜브 레시피 영상 검증(oEmbed, 키 불필요) 및 선택적 YouTube Data API v3 보강
+    ai_menu_youtube_verify_enabled: bool = True
+    youtube_api_key: str = ""
+    youtube_timeout_seconds: float = 3.0
+
+    # Phase 24: 멀티 LLM 티어드 라우팅 & 무료 한도 버킷
+    # openai_bulk: 대량 작업 담당 / openai_premium: 상위 모델 최소 사용 (서버 전체 합계 기준)
+    openai_bulk_model: str = "gpt-5.6-luna"
+    openai_bulk_daily_token_limit: int = 2_000_000
+    openai_premium_model: str = "gpt-6-luna"
+    openai_premium_daily_token_limit: int = 250_000
+    openai_quota_reset_timezone: str = "UTC"
+    # gemini_free: httpx REST + Google Search Grounding (추가 SDK 없음)
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_fallback_models: str = "gemini-3.5-flash-lite,gemini-4-hydrogen"
+    gemini_daily_token_limit: int = 1_000_000
+    gemini_daily_request_limit: int = 20
+    gemini_daily_search_limit: int = 20
+    gemini_quota_reset_timezone: str = "America/Los_Angeles"
+    gemini_timeout_seconds: float = 20.0
+    gemini_thinking_budget: int = 0
+    # 라우팅·가드
+    ai_routing_strategy: str = "auto"  # auto | openai_bulk | gemini_free | balanced_premium
+    ai_strict_free_tier_guard: bool = True
+    ai_quota_safety_margin_percent: int = 10
+    ai_quota_low_percent: int = 80
+    ai_premium_min_remaining_tokens: int = 60_000
+    ai_menu_estimated_tokens_per_run: int = 40_000
+    ai_max_output_tokens_per_call: int = 4000
+    ai_usage_log_retention_days: int = 90
+
     # daiso-mcp 경량 보조 툴 (주변 마트 위치 + 편의점 실시간 재고/가격)
     daiso_mcp_enabled: bool = True
     daiso_mcp_base_url: str = "https://mcp.aka.page"
@@ -109,6 +141,10 @@ class Settings(BaseSettings):
     @property
     def openai_fallback_models_list(self) -> list[str]:
         return [m.strip() for m in self.openai_fallback_models.split(",") if m.strip()]
+
+    @property
+    def gemini_fallback_models_list(self) -> list[str]:
+        return [m.strip() for m in self.gemini_fallback_models.split(",") if m.strip()]
 
     @property
     def inbox_admin_usernames_set(self) -> set[str]:

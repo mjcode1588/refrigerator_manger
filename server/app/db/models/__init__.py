@@ -1,4 +1,5 @@
 from app.db.models.activity_log import ActivityLog
+from app.db.models.ai_usage_log import AiUsageLog
 from app.db.models.category import HouseholdCategory
 from app.db.models.diagnostic_report import DiagnosticReport
 from app.db.models.feature_request import FeatureRequest
@@ -20,6 +21,7 @@ __all__ = [
     "StorageLocation",
     "Item",
     "MenuRecommendation",
+    "AiUsageLog",
     "ShoppingItem",
     "ActivityLog",
     "DiagnosticReport",

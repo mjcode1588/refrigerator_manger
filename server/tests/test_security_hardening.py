@@ -594,7 +594,9 @@ def test_menu_recommendation_slot_reservation_and_failure_rollback(
     call_counter = {"n": 0}
     concurrent_status: list[int] = []
 
-    def fake_generate(*, household, active_items, request, progress_callback=None):
+    def fake_generate(
+        *, household, active_items, request, progress_callback=None, usage_context=None
+    ):
         call_counter["n"] += 1
         if call_counter["n"] == 1:
             raise AppError("AI_TIMEOUT", "simulated timeout", 504)

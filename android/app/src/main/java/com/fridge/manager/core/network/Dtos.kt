@@ -360,6 +360,12 @@ data class MenuRecommendationRequestDto(
     @SerialName("style_preference") val stylePreference: String? = null,
     @SerialName("exclude_ingredients") val excludeIngredients: List<String> = emptyList(),
     @SerialName("prioritize_expiring") val prioritizeExpiring: Boolean = true,
+    // Phase 23: 사용자가 직접 고른 ACTIVE 식재료 ID (빈 목록이면 전체 임박순 재고 사용, 최대 30개)
+    @SerialName("selected_item_ids") val selectedItemIds: List<Long> = emptyList(),
+    // Phase 23: 냉장고 보유 재료 + 기본 양념류만으로 추천 (가격 비교 생략)
+    @SerialName("fridge_only") val fridgeOnly: Boolean = false,
+    // Phase 24: "auto" | "openai_bulk" | "gemini_free" | "balanced_premium" (null이면 서버 routing_strategy 사용)
+    @SerialName("provider_preference") val providerPreference: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
     @SerialName("region_override") val regionOverride: String? = null,
@@ -404,7 +410,12 @@ data class RecommendedMenuDto(
     val difficulty: String = "보통",
     @SerialName("recipe_url") val recipeUrl: String? = null,
     @SerialName("recipe_source") val recipeSource: String = "웹 레시피",
+    @SerialName("youtube_url") val youtubeUrl: String? = null,
+    @SerialName("youtube_video_id") val youtubeVideoId: String? = null,
+    @SerialName("youtube_title") val youtubeTitle: String? = null,
     @SerialName("used_expiring_items") val usedExpiringItems: List<String> = emptyList(),
+    @SerialName("used_selected_items") val usedSelectedItems: List<String>? = null,
+    @SerialName("pantry_seasonings") val pantrySeasonings: List<String>? = null,
     @SerialName("available_ingredients") val availableIngredients: List<AvailableIngredientDto> = emptyList(),
     @SerialName("missing_ingredients") val missingIngredients: List<MissingIngredientDto> = emptyList(),
     @SerialName("estimated_missing_cost_nearby_krw") val estimatedMissingCostNearbyKrw: Int? = null,
@@ -424,6 +435,78 @@ data class AiMenuStatusDto(
     @SerialName("remaining_today") val remainingToday: Int = 1,
     @SerialName("resets_at") val resetsAt: String? = null,
     @SerialName("today_recommendation_id") val todayRecommendationId: Long? = null,
+    // Phase 24 확장
+    val quotas: List<AiQuotaBucketStatusDto>? = null,
+    @SerialName("routing_strategy") val routingStrategy: String? = null,
+    @SerialName("strict_free_tier_guard") val strictFreeTierGuard: Boolean? = null,
+    @SerialName("active_providers") val activeProviders: List<String>? = null,
+)
+
+/** Phase 24 `AiQuotaBucketStatus` (`/status`·`/usage` 공통). */
+@Serializable
+data class AiQuotaBucketStatusDto(
+    val bucket: String,
+    val label: String? = null,
+    @SerialName("model_name") val modelName: String? = null,
+    val configured: Boolean = false,
+    @SerialName("token_limit") val tokenLimit: Long = 0,
+    @SerialName("tokens_used") val tokensUsed: Long = 0,
+    @SerialName("tokens_remaining") val tokensRemaining: Long? = null,
+    @SerialName("token_usage_percent") val tokenUsagePercent: Double? = null,
+    @SerialName("request_limit") val requestLimit: Int? = null,
+    @SerialName("requests_used") val requestsUsed: Int = 0,
+    @SerialName("requests_remaining") val requestsRemaining: Int? = null,
+    @SerialName("search_limit") val searchLimit: Int = 0,
+    @SerialName("searches_used") val searchesUsed: Int = 0,
+    @SerialName("searches_remaining") val searchesRemaining: Int? = null,
+    val status: String? = null,
+    @SerialName("resets_at") val resetsAt: String? = null,
+)
+
+/** Phase 24 `usage_summary.breakdown[]`. */
+@Serializable
+data class AiUsageBreakdownDto(
+    val provider: String = "",
+    @SerialName("model_name") val modelName: String = "",
+    @SerialName("task_role") val taskRole: String = "",
+    @SerialName("request_count") val requestCount: Int = 0,
+    @SerialName("input_tokens") val inputTokens: Long = 0,
+    @SerialName("output_tokens") val outputTokens: Long = 0,
+    @SerialName("total_tokens") val totalTokens: Long = 0,
+    @SerialName("search_calls") val searchCalls: Int = 0,
+)
+
+/** Phase 24 `MenuRecommendationResponse.usage_summary`. */
+@Serializable
+data class AiUsageSummaryDto(
+    @SerialName("total_tokens") val totalTokens: Long = 0,
+    @SerialName("input_tokens") val inputTokens: Long = 0,
+    @SerialName("output_tokens") val outputTokens: Long = 0,
+    @SerialName("search_calls") val searchCalls: Int = 0,
+    @SerialName("models_used") val modelsUsed: List<String>? = null,
+    val breakdown: List<AiUsageBreakdownDto>? = null,
+)
+
+/** Phase 24 `GET /menu-recommendations/usage` `recent_runs[]`. */
+@Serializable
+data class AiUsageRunDto(
+    @SerialName("recommendation_id") val recommendationId: Long,
+    val status: String = "",
+    @SerialName("provider_preference") val providerPreference: String? = null,
+    @SerialName("requested_by_nickname") val requestedByNickname: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("usage_summary") val usageSummary: AiUsageSummaryDto? = null,
+)
+
+/** Phase 24 `GET /households/{household_id}/menu-recommendations/usage`. */
+@Serializable
+data class AiMenuUsageDto(
+    @SerialName("routing_strategy") val routingStrategy: String? = null,
+    @SerialName("strict_free_tier_guard") val strictFreeTierGuard: Boolean? = null,
+    @SerialName("quota_reset_timezone") val quotaResetTimezone: String? = null,
+    @SerialName("resets_at") val resetsAt: String? = null,
+    val quotas: List<AiQuotaBucketStatusDto>? = null,
+    @SerialName("recent_runs") val recentRuns: List<AiUsageRunDto>? = null,
 )
 
 @Serializable
@@ -437,6 +520,11 @@ data class MenuRecommendationDto(
     @SerialName("error_code") val errorCode: String? = null,
     @SerialName("error_message") val errorMessage: String? = null,
     @SerialName("resolved_region") val resolvedRegion: String,
+    @SerialName("fridge_only") val fridgeOnly: Boolean? = null,
+    @SerialName("selected_item_ids") val selectedItemIds: List<Long>? = null,
+    @SerialName("selected_item_names") val selectedItemNames: List<String>? = null,
+    @SerialName("fallback_notice") val fallbackNotice: String? = null,
+    @SerialName("usage_summary") val usageSummary: AiUsageSummaryDto? = null,
     val menus: List<RecommendedMenuDto> = emptyList(),
     @SerialName("created_at") val createdAt: String,
 )
