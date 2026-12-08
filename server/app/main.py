@@ -24,6 +24,7 @@ from app.api.routers.items import router as items_router
 from app.api.routers.locations import router as locations_router
 from app.api.routers.media import router as media_router
 from app.api.routers.menu_recommendations import router as menu_recommendations_router
+from app.api.routers.releases import router as releases_router
 from app.api.routers.shopping_items import router as shopping_items_router
 from app.core.config import settings
 from app.core.errors import register_exception_handlers
@@ -39,11 +40,10 @@ _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
 
 
 def _read_latest_android_release() -> dict[str, int | str | None]:
-    """releases/latest.json 에서 최신 Android APK 버전 및 다운로드 경로를 읽는다."""
+    """releases/latest.json 에서 최신 Android APK 버전 코드/이름만 읽는다 (다운로드 URL 미노출)."""
     empty: dict[str, int | str | None] = {
         "latest_android_version_code": None,
         "latest_android_version_name": None,
-        "android_download_url": None,
     }
     latest_file = Path(settings.releases_dir) / "latest.json"
     if not latest_file.is_file():
@@ -52,15 +52,9 @@ def _read_latest_android_release() -> dict[str, int | str | None]:
         data = json.loads(latest_file.read_text(encoding="utf-8"))
         version_code = int(data.get("versionCode"))
         version_name = str(data.get("versionName") or "").strip() or None
-        file_name = str(
-            data.get("latestFileName") or data.get("fileName") or ""
-        ).strip()
-        download_path = settings.apk_download_path.strip("/") or "apk"
-        download_url = f"/releases/{download_path}/{file_name}" if file_name else None
         return {
             "latest_android_version_code": version_code,
             "latest_android_version_name": version_name,
-            "android_download_url": download_url,
         }
     except Exception:
         logger.warning("Failed to parse %s", latest_file, exc_info=True)
@@ -197,6 +191,7 @@ def create_app() -> FastAPI:
     app.include_router(menu_recommendations_router, prefix=settings.api_v1_prefix)
     app.include_router(diagnostics_router, prefix=settings.api_v1_prefix)
     app.include_router(feedback_router, prefix=settings.api_v1_prefix)
+    app.include_router(releases_router, prefix=settings.api_v1_prefix)
 
     # Phase 3 웹 기능 실험용 정적 UI 마운트 (로컬 환경)
     web_proto_dir = Path(__file__).resolve().parents[2] / "web-proto"

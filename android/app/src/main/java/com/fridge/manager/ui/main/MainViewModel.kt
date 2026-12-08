@@ -396,6 +396,9 @@ class MainViewModel @Inject constructor(
         val list = repository.login(username = username, password = password)
         _households.value = list
         ensureNotificationScheduleSynced()
+        if (BuildConfig.ENABLE_IN_APP_APK_UPDATER) {
+            checkAppUpdate()
+        }
         refreshAll(force = false, showIndicator = false)
     }
 
@@ -413,6 +416,9 @@ class MainViewModel @Inject constructor(
         )
         _households.value = list
         ensureNotificationScheduleSynced()
+        if (BuildConfig.ENABLE_IN_APP_APK_UPDATER) {
+            checkAppUpdate()
+        }
         refreshAll(force = false, showIndicator = false)
     }
 
@@ -420,6 +426,9 @@ class MainViewModel @Inject constructor(
         val list = repository.devLogin(nickname)
         _households.value = list
         ensureNotificationScheduleSynced()
+        if (BuildConfig.ENABLE_IN_APP_APK_UPDATER) {
+            checkAppUpdate()
+        }
         refreshAll(force = false, showIndicator = false)
     }
 
@@ -598,6 +607,15 @@ class MainViewModel @Inject constructor(
                 async {
                     runStepWithTimeout {
                         _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
+                    }
+                }
+                if (BuildConfig.ENABLE_IN_APP_APK_UPDATER) {
+                    async {
+                        runStepWithTimeout {
+                            repository.checkAppUpdate()?.let { info ->
+                                _appUpdateInfo.value = info
+                            }
+                        }
                     }
                 }
             }

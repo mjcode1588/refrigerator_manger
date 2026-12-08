@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
@@ -34,6 +35,18 @@ router = APIRouter(
 
 _COUNTED_STATUSES = ("RUNNING", "SUCCEEDED")
 _STALE_RUNNING_JOB_MINUTES = 5
+
+_RESERVE_LOCKS_GUARD = threading.Lock()
+_HOUSEHOLD_RESERVE_LOCKS: dict[int, threading.Lock] = {}
+
+
+def _get_household_reserve_lock(household_id: int) -> threading.Lock:
+    with _RESERVE_LOCKS_GUARD:
+        lock = _HOUSEHOLD_RESERVE_LOCKS.get(household_id)
+        if lock is None:
+            lock = threading.Lock()
+            _HOUSEHOLD_RESERVE_LOCKS[household_id] = lock
+        return lock
 
 
 def _reap_stale_running_jobs(db: Session, household_id: int) -> None:
@@ -267,34 +280,40 @@ def create_menu_recommendation(
     membership: HouseholdMember = Depends(get_household_membership),
     db: Session = Depends(get_db),
 ) -> MenuRecommendationResponse:
-    household = db.get(Household, membership.household_id)
-    if household is None:
-        raise AppError("NOT_FOUND", "가구를 찾을 수 없습니다.", status.HTTP_404_NOT_FOUND)
+    with _get_household_reserve_lock(membership.household_id):
+        if db.get_bind().dialect.name != "sqlite":
+            household = db.execute(
+                select(Household)
+                .where(Household.id == membership.household_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+        else:
+            household = db.get(Household, membership.household_id)
+        if household is None:
+            raise AppError("NOT_FOUND", "가구를 찾을 수 없습니다.", status.HTTP_404_NOT_FOUND)
 
-    daily_limit, used_today, remaining_today, resets_at, today_rec_id = _get_daily_usage(
-        db, membership.household_id
-    )
-    if daily_limit > 0 and used_today >= daily_limit:
-        raise AppError(
-            "AI_DAILY_LIMIT_REACHED",
-            (
-                f"오늘의 AI 메뉴 추천은 하루 {daily_limit}회만 이용할 수 있습니다. "
-                "내일 0시(KST)에 초기화되며, 오늘 받은 추천 결과를 가족과 함께 확인해 주세요."
-            ),
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            details={
-                "daily_limit": daily_limit,
-                "used_today": used_today,
-                "remaining_today": remaining_today,
-                "resets_at": resets_at.isoformat(),
-                "today_recommendation_id": today_rec_id,
-            },
+        daily_limit, used_today, remaining_today, resets_at, today_rec_id = _get_daily_usage(
+            db, membership.household_id
         )
+        if daily_limit > 0 and used_today >= daily_limit:
+            raise AppError(
+                "AI_DAILY_LIMIT_REACHED",
+                (
+                    f"오늘의 AI 메뉴 추천은 하루 {daily_limit}회만 이용할 수 있습니다. "
+                    "내일 0시(KST)에 초기화되며, 오늘 받은 추천 결과를 가족과 함께 확인해 주세요."
+                ),
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                details={
+                    "daily_limit": daily_limit,
+                    "used_today": used_today,
+                    "remaining_today": remaining_today,
+                    "resets_at": resets_at.isoformat(),
+                    "today_recommendation_id": today_rec_id,
+                },
+            )
 
-    requester = db.get(User, membership.user_id)
-    requester_nickname = requester.nickname if requester is not None else None
-
-    if async_mode:
+        requester = db.get(User, membership.user_id)
+        requester_nickname = requester.nickname if requester is not None else None
         resolved_region = resolve_region_label(household, payload)
         empty_output = MenuRecommendationAgentOutput(resolved_region=resolved_region, menus=[])
         record = MenuRecommendation(
@@ -310,6 +329,7 @@ def create_menu_recommendation(
         db.commit()
         db.refresh(record)
 
+    if async_mode:
         session_factory = sessionmaker(
             bind=db.get_bind(),
             autoflush=False,
@@ -326,51 +346,79 @@ def create_menu_recommendation(
         )
         return _to_response(record, requested_by_nickname=requester_nickname)
 
-    active_items = list(
-        db.execute(
-            select(Item).where(
-                Item.household_id == membership.household_id,
-                Item.status == "ACTIVE",
+    record_id = record.id
+    try:
+        active_items = list(
+            db.execute(
+                select(Item).where(
+                    Item.household_id == membership.household_id,
+                    Item.status == "ACTIVE",
+                )
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
 
-    output, model_name = generate_menu_recommendation(
-        household=household,
-        active_items=active_items,
-        request=payload,
-    )
+        output, model_name = generate_menu_recommendation(
+            household=household,
+            active_items=active_items,
+            request=payload,
+        )
 
-    record = MenuRecommendation(
-        household_id=membership.household_id,
-        requested_by=membership.user_id,
-        request_context_json=json.dumps(payload.model_dump(mode="json"), ensure_ascii=False),
-        result_json=output.model_dump_json(),
-        model_name=model_name,
-        status="SUCCEEDED",
-        progress_stage="완료",
-    )
-    db.add(record)
-    db.flush()
+        record = db.get(MenuRecommendation, record_id)
+        if record is None:  # pragma: no cover
+            raise AppError(
+                "MENU_RECOMMENDATION_NOT_FOUND",
+                "메뉴 추천 기록을 찾을 수 없습니다.",
+                404,
+            )
+        record.result_json = output.model_dump_json()
+        record.model_name = model_name
+        record.status = "SUCCEEDED"
+        record.progress_stage = "완료"
+        record.error_code = None
+        record.error_message = None
 
-    record_activity(
-        db,
-        household_id=membership.household_id,
-        actor_user_id=membership.user_id,
-        entity_type="MENU_RECOMMENDATION",
-        entity_id=record.id,
-        action_type="CREATED",
-        detail={
-            "model_name": model_name,
-            "menu_titles": [m.title for m in output.menus],
-            "resolved_region": output.resolved_region,
-        },
-    )
-    db.commit()
-    db.refresh(record)
-    return _to_response(record, requested_by_nickname=requester_nickname)
+        record_activity(
+            db,
+            household_id=membership.household_id,
+            actor_user_id=membership.user_id,
+            entity_type="MENU_RECOMMENDATION",
+            entity_id=record.id,
+            action_type="CREATED",
+            detail={
+                "model_name": model_name,
+                "menu_titles": [m.title for m in output.menus],
+                "resolved_region": output.resolved_region,
+            },
+        )
+        db.commit()
+        db.refresh(record)
+        return _to_response(record, requested_by_nickname=requester_nickname)
+    except AppError as err:
+        db.rollback()
+        failed_record = db.get(MenuRecommendation, record_id)
+        if failed_record is not None:
+            failed_record.status = "FAILED"
+            failed_record.progress_stage = "실패"
+            failed_record.error_code = err.code[:64]
+            hint = err.details.get("hint") if isinstance(err.details, dict) else None
+            msg = f"{err.message} ({hint})" if hint else err.message
+            failed_record.error_message = msg[:500]
+            db.commit()
+        raise
+    except Exception as exc:
+        db.rollback()
+        failed_record = db.get(MenuRecommendation, record_id)
+        if failed_record is not None:
+            failed_record.status = "FAILED"
+            failed_record.progress_stage = "실패"
+            failed_record.error_code = "AI_RECOMMENDATION_FAILED"
+            failed_record.error_message = (
+                f"오늘의 메뉴 추천 중 오류가 발생했습니다 ({type(exc).__name__})."
+            )[:500]
+            db.commit()
+        raise
 
 
 @router.get("", response_model=list[MenuRecommendationResponse])

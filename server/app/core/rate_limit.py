@@ -81,3 +81,11 @@ def limit_media_upload(request: Request) -> None:
 
 def limit_diagnostic_report(request: Request) -> None:
     _check(request, "diagnostic_report", settings.rate_limit_diagnostic_report_per_minute)
+
+
+def limit_inbox(request: Request) -> None:
+    _check(request, "inbox", settings.rate_limit_inbox_per_minute)
+
+
+def limit_release_download(request: Request) -> None:
+    _check(request, "release_download", settings.rate_limit_release_download_per_minute)

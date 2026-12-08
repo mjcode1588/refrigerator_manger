@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import jwt
 from fastapi import Depends, Header
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -12,6 +14,20 @@ from app.db.session import get_db
 
 bearer_scheme = HTTPBearer(auto_error=False)
 _MIN_INBOX_KEY_LENGTH = 24
+
+
+@dataclass(frozen=True)
+class InboxPrincipal:
+    is_inbox_key: bool
+    user: User | None = None
+
+    @property
+    def is_operator(self) -> bool:
+        if self.is_inbox_key:
+            return True
+        if self.user is not None and self.user.username:
+            return self.user.username.strip().lower() in settings.inbox_admin_usernames_set
+        return False
 
 
 def get_current_user(
@@ -33,24 +49,26 @@ def get_current_user(
     return user
 
 
-def require_inbox_access(
+def get_inbox_principal(
     x_inbox_key: str | None = Header(default=None, alias="X-Inbox-Key"),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
-) -> None:
+) -> InboxPrincipal:
     """
-    인박스(진단 리포트·기능 제안 조회/완료 처리) 전용 최소 권한 인증.
-    1) X-Inbox-Key 헤더가 서버 INBOX_READ_KEY(24자 이상)와 상수시간 일치하면 허용
-    2) 그렇지 않으면 기존 가족 JWT(get_current_user) 인증으로 폴백
+    인박스(진단 리포트·기능 제안 조회/상태 변경) 권한 분리 인증.
+    1) X-Inbox-Key 헤더가 서버 INBOX_READ_KEY(24자 이상)와 상수시간 일치하면 운영자(전체) 권한
+    2) 그렇지 않으면 JWT 인증을 수행하되, INBOX_ADMIN_USERNAMES에 포함된 계정만 운영자(전체) 권한,
+       일반 사용자는 본인(user_id) 소유 항목만 접근 가능
     """
     expected = settings.inbox_read_key.strip()
     if x_inbox_key is not None:
         if len(expected) >= _MIN_INBOX_KEY_LENGTH and constant_time_equals(
             x_inbox_key.strip(), expected
         ):
-            return
+            return InboxPrincipal(is_inbox_key=True, user=None)
         raise AppError("INVALID_INBOX_KEY", "유효하지 않은 인박스 접근 키입니다.", 401)
-    get_current_user(credentials=credentials, db=db)
+    user = get_current_user(credentials=credentials, db=db)
+    return InboxPrincipal(is_inbox_key=False, user=user)
 
 
 def get_household_membership(

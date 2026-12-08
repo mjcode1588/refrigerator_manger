@@ -1,7 +1,7 @@
 # 02. Android 앱 개발 가이드 (Kotlin + Compose + Room + WorkManager)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-06  
+> **최종 수정일**: 2026-12-07  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [유통기한 로컬 알림 명세](../03-features/03-expiry-notification.md)
 
 ---
@@ -69,8 +69,10 @@ app/src/main/java/com/fridge/manager/
 - **빌드 유형별 네트워크 보안 (`network_security_config.xml`)**:
   - `AndroidManifest.xml`에서 전역 `android:usesCleartextTraffic="true"`를 제거합니다.
   - `src/main/res/xml/network_security_config.xml`에서 `cleartextTrafficPermitted="false"`로 평문 HTTP를 차단하며, **Debug/Release 모두 HTTPS만 허용**합니다(debug 예외 없음). 개발 중에도 HTTPS 서버(도메인 + Caddy 자동 인증서) 또는 신뢰 가능한 인증서를 사용하는 터널을 `API_BASE_URL`로 지정해야 합니다.
-- **클라우드/ADB 백업을 통한 토큰·DB 유출 차단**:
-  - `AndroidManifest.xml`에서 `android:allowBackup="false"`를 적용하거나, `data_extraction_rules.xml` 및 `backup_rules.xml`을 지정하여 인증 토큰 저장소(`auth_prefs.preferences_pb`)와 로컬 Room DB(`fridge_manager.db`)가 클라우드 자동 백업 및 `adb backup`으로 추출되지 않도록 제외합니다.
+- **클라우드/ADB 백업 및 Android 12+ D2D 전송 차단 (`data_extraction_rules.xml`, `backup_rules.xml`)**:
+  - `AndroidManifest.xml`에서 `android:allowBackup="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"`, `android:fullBackupContent="@xml/backup_rules"`를 함께 지정하여 인증 토큰 저장소(`auth_prefs.preferences_pb`), Keystore 연계 데이터 및 로컬 Room DB(`fridge_manager.db`)가 클라우드 자동 백업·`adb backup`·기기 간 직접 전송(D2D)으로 추출되지 않도록 차단합니다.
+- **Keystore AES-256-GCM 토큰 암호화 (`TokenCipher`)**:
+  - `TokenCipher.encrypt()` 실패 시 평문 저장으로 폴백하지 않고 Keystore 키를 삭제 후 1회 재생성 재시도하며, 재시도까지 실패하면 `TokenEncryptionException`을 발생시킵니다. `TokenAuthenticator`는 저장 실패 시 로컬 토큰을 정리하고 재인증을 유도합니다.
 - **로그아웃 시 완전한 세션·로컬 데이터 정리**:
   - 로그아웃 시 ① 서버 `POST /api/v1/auth/logout` 호출로 Refresh Token 폐기 → ② 로컬 `TokenStorage.clear()` → ③ Room DB(`items`, `storage_locations`) 전체 초기화(`clearAllTables`) → ④ `ExpiryCheckWorker.cancel()`을 순차 수행하여 다중 계정 전환 시 이전 사용자 데이터 잔류 및 알림 오발송을 방지합니다.
 - **네트워크 디버그 로그 마스킹 및 R8/ProGuard 규칙 (`proguard-rules.pro`)**:
@@ -120,18 +122,14 @@ keytool -genkeypair -v \
 | `NAVER_MYBOX_FOLDER_NAME` | 선택 | MYBOX 루트에 생성/사용할 폴더명 (미설정 시 `FridgeManager-APK`) |
 | `NAVER_MYBOX_FOLDER_ID` | 선택 | 특정 MYBOX 폴더 `resourceId` 직접 지정 (`NAVER_MYBOX_FOLDER_NAME`보다 우선) |
 
-### 5.3 OCI 서버 다운로드 경로 보호 및 모바일 설치
+### 5.3 OCI 서버 인증 기반 APK 제공 (`server/app/api/routers/releases.py`)
 
-- **Caddy 정적 서빙 (`server/Caddyfile`, `server/compose.prod.yml`)**:
-  - `server/releases/` 디렉토리를 Caddy `/srv/releases`에 읽기 전용(`:ro`)으로 마운트하고 `https://myfridges.duckdns.org/releases/<APK_DOWNLOAD_PATH>/` 경로로 서빙합니다.
-  - 디렉토리 리스팅은 비활성화되며 검색엔진 색인 차단(`X-Robots-Tag: noindex, nofollow`) 및 캐시 방지(`Cache-Control: no-store`) 헤더가 적용됩니다.
-  - 가족 외 타인의 접근을 줄이려면 OCI VM의 `server/.env`에 추측하기 어려운 `APK_DOWNLOAD_PATH` 값을 지정하세요(미설정 시 기본값 `apk`).
-- **제공 URL**:
-  - 모바일 다운로드 페이지: `https://myfridges.duckdns.org/releases/<APK_DOWNLOAD_PATH>/`
-  - 최신 APK 직접 다운로드: `https://myfridges.duckdns.org/releases/<APK_DOWNLOAD_PATH>/fridge-manager-latest.apk`
-  - 최신 버전 메타데이터: `https://myfridges.duckdns.org/releases/<APK_DOWNLOAD_PATH>/latest.json`
+- **비인증 정적 서빙 제거**: `server/Caddyfile` 및 `server/compose.prod.yml`의 비인증 `/releases/` 정적 파일 서빙을 제거하고, `/api/v1/health` 응답에서 `android_download_url`을 완전히 제외하여 외부 비인가자가 APK 경로를 열람·다운로드할 수 없도록 차단합니다.
+- **인증 기반 엔드포인트**:
+  - 최신 버전 메타데이터 + SHA-256: `GET /api/v1/releases/android/latest` (`Authorization: Bearer <access_token>` 필수, Rate Limit 적용)
+  - 최신 APK 다운로드: `GET /api/v1/releases/android/latest.apk` (`Authorization: Bearer <access_token>` 필수, `Cache-Control: private, no-store`, 경로 순회 차단)
 
-### 5.4 워크플로우 동작 요약 및 인앱 원클릭 업데이트
+### 5.4 워크플로우 동작 요약 및 업데이트 정책 (`ENABLE_IN_APP_APK_UPDATER`)
 
 1. **트리거**: `main` 브랜치에 `android/**`, `.github/workflows/deploy-android-apk.yml`, `scripts/upload_to_mybox.py` 변경이 push되거나 `v*` 태그가 push될 때, 또는 `workflow_dispatch` 수동 실행 시 동작합니다.
 2. **테스트 및 서명 빌드**:
@@ -141,12 +139,11 @@ keytool -genkeypair -v \
    - GitHub Runner 에뮬레이터에서 실제 서명된 Release APK를 `adb install -r`로 설치 및 실행(`am start -W`)합니다.
    - 프로세스 생존, Logcat `FATAL EXCEPTION`/`ANR` 0건, UI 정상 렌더링을 검증하며, 실패 시 OCI 배포를 중단합니다.
 4. **OCI 서버 배포 및 `latest` 자동 승격 (스모크 게이트 통과 시)**:
-   - `scp`로 서명된 `fridge-manager-v{versionName}-b{versionCode}.apk`를 OCI VM `server/releases/`에 업로드합니다.
-   - 스모크 게이트를 통과한 `main` push 및 `v*` 태그 push는 자동으로 `fridge-manager-latest.apk`와 `latest.json`을 교체하여 앱 내 `바로 업데이트` 팝업에 즉시 반영됩니다(`workflow_dispatch`에서 `upload_latest=false`로 프리뷰 전용 업로드 선택 가능).
+   - `scp`로 서명된 `fridge-manager-v{versionName}-b{versionCode}.apk`를 OCI VM `server/releases/`에 업로드하고 `latest.json`(`sha256` 포함)을 갱신합니다.
    - 최근 5개 버전만 유지하도록 구버전 APK를 자동 정리합니다.
-5. **인앱 원클릭 APK 다운로드 & 설치 (`InAppApkUpdater`)**:
-   - 앱 실행 시 `/api/v1/health`의 최신 버전과 `BuildConfig.VERSION_CODE`를 비교해 업데이트 다이얼로그를 표시합니다.
-   - 사용자가 **`바로 업데이트`**를 누르면 외부 브라우저로 이동하지 않고 앱 내부에서 `OkHttpClient`로 진행률과 함께 APK를 다운로드한 뒤, `FileProvider` + `REQUEST_INSTALL_PACKAGES` 권한을 통해 즉시 Android 시스템 설치 화면을 실행합니다(실패 시 브라우저 폴백 지원).
+5. **업데이트 안내 및 보안 검증 (`InAppApkUpdater`)**:
+   - **Play 배포 기본 모드 (`BuildConfig.ENABLE_IN_APP_APK_UPDATER = false`)**: Google Play 정책 준수를 위해 앱 내 APK 자가 다운로드를 비활성화하고, 새 버전 감지 시 **`Google Play로 이동`** 버튼을 제공합니다.
+   - **사이드로드 전용 빌드 (`-PENABLE_IN_APP_APK_UPDATER=true`)**: 로그인 후 인증된 `/api/v1/releases/android/latest`에서 메타데이터를 받아 리다이렉트가 비활성화된 전용 `OkHttpClient`로 다운로드하며, **API 호스트·`/api/v1/releases/` 경로 고정, 100MB 용량 상한, SHA-256 상수시간 무결성 검증, `PackageManager` 패키지명·서명 인증서 일치 검증**을 모두 통과한 경우에만 설치를 실행합니다(브라우저 폴백 제거).
 6. **백업 및 선택적 MYBOX 미러**:
    - GitHub Actions Artifact에 14일간 백업하고, `NAVER_MY_BOX` 시크릿이 있는 경우 `scripts/upload_to_mybox.py`로 미러 업로드를 시도합니다(`continue-on-error: true`).
 7. **Google Play 내부 테스트(Internal Testing) `.aab` 배포 (Phase 21)**:
@@ -161,6 +158,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-07 | Phase 22 보안 하드닝 — `ENABLE_IN_APP_APK_UPDATER=false` 기본 전환, `InAppApkUpdater` 호스트·경로·SHA-256·패키지/서명 검증, `TokenCipher` 평문 폴백 제거, `data_extraction_rules.xml`·`backup_rules.xml` D2D/백업 차단, 외부 URL 스킴 검증 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `res/xml/`, `TokenCipher.kt`, `InAppApkUpdater.kt`, `FridgeRepository.kt`, `MainActivity.kt`, `TodayMenuScreen.kt` |
 | 2026-12-06 | Phase 21.1 — Google Play API 36 필수 정책 대응(`compileSdk`/`targetSdk = 36`) 및 `debugSymbolLevel = "SYMBOL_TABLE"` 적용 | `android/app/build.gradle.kts`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | Phase 21 — Google Play 내부 테스트 트랙 `.aab` 빌드·자동 업로드(`com.mjcode.fridgemanager`, `REQUEST_INSTALL_PACKAGES` 제거, `PLAY_SERVICE_ACCOUNT_JSON`) 가이드 추가 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `scripts/smoke_test_release_apk.sh`, `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | 스모크 게이트 통과 시 `main` push에서도 `fridge-manager-latest.apk`·`latest.json` 자동 승격하도록 변경 (`workflow_dispatch` `upload_latest=false`로 프리뷰 전용 선택 가능) | `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |

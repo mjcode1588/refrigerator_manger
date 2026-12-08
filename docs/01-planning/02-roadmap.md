@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-06  
+> **최종 수정일**: 2026-12-07  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -329,6 +329,28 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 - [x] **검증 및 문서화**:
   - [x] Gradle `testDebugUnitTest`·`assembleDebug`·`bundleDebug` 검증 및 `docs/04-guides/02-android-setup.md` Play 내부 테스트 최초 등록·서비스 계정 연동 가이드 반영
 
+### Phase 22: 보안 진단 이슈 1~6 일괄 하드닝
+보안 진단 결과 도출된 우선 조치 및 개선 항목 1~6번(비인증 APK 경로 노출 제거, 인앱 APK 업데이터 무결성·서명 검증, 인박스 권한 분리·Rate Limit, AI 메뉴 추천 일일 한도 TOCTOU·입력/URL 방어, Refresh Token 원자적 회전, Android Keystore 평문 폴백 제거 및 D2D 백업 차단)을 일괄 적용합니다.
+- [x] **Track 1 — 비인증 APK 경로 노출 제거 & 인증 기반 릴리즈 API (`server/`)**:
+  - [x] 비인증 `/api/v1/health`에서 `android_download_url`·`APK_DOWNLOAD_PATH` 노출 제거 (`latest_android_version_code`, `latest_android_version_name`만 유지)
+  - [x] `Caddyfile`·`compose.prod.yml`의 비인증 `/releases/` 정적 파일 서빙 제거
+  - [x] JWT 인증 필수·Rate Limit(`limit_release_download`)·경로 순회 차단(`_SAFE_APK_FILENAME_RE`)이 적용된 `GET /api/v1/releases/android/latest` 및 `GET /api/v1/releases/android/latest.apk` 신설
+- [x] **Track 2 — Android `InAppApkUpdater` 하드닝 & Play 정책 기본값 전환 (`android/`)**:
+  - [x] `BuildConfig.ENABLE_IN_APP_APK_UPDATER = false` 기본값 적용(Play 스토어 이동 안내 기본, 사이드로드 전용 빌드 시 Opt-in)
+  - [x] 전용 `@Named("apkDownload")` `OkHttpClient`(리다이렉트 차단·`AuthInterceptor` 분리) 및 `InAppApkUpdater` 호스트·경로 고정, 100MB 용량 상한, SHA-256 필수 상수시간 검증, `PackageManager` 패키지명·서명 인증서 일치 검증
+  - [x] `MainActivity.kt` `"브라우저로 받기"` 폴백 제거 및 Play 스토어 이동 지원
+- [x] **Track 3 — 인박스 접근 권한 분리 및 Rate Limit 적용 (`server/`)**:
+  - [x] `GET /diagnostics/reports`, `GET /feedback`, `PATCH /feedback/{id}`에 `limit_inbox` Rate Limit 적용
+  - [x] `InboxPrincipal`(`get_inbox_principal`) 도입: `X-Inbox-Key` 및 `INBOX_ADMIN_USERNAMES` 운영자는 전체 범위, 일반 JWT 사용자는 본인(`user_id`) 소유 항목만 조회·상태 변경 허용
+- [x] **Track 4 — AI 메뉴 추천 일일 한도 TOCTOU 차단 & 입력/URL 방어 (`server/`, `android/`)**:
+  - [x] `POST /menu-recommendations` 동기/비동기 모두 LLM 호출 전 가구별 락(`_get_household_reserve_lock`) + 비-SQLite `FOR UPDATE` 하에 `RUNNING` 행 원자적 선점, 동기 실패 시 `FAILED` 전환
+  - [x] `MenuRecommendationRequest.exclude_ingredients` 원소별 50자 길이 제한 및 `TodayMenuScreen.kt` 외부 URL 스킴(`http`/`https`) 클라이언트 재검증
+- [x] **Track 5 — Refresh Token 회전 원자적 조건부 UPDATE (`server/`)**:
+  - [x] `POST /api/v1/auth/refresh`에 조건부 `UPDATE refresh_tokens SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL` 적용 및 경합 패배 시 재사용 감지/유예 윈도우 분기 일원화
+- [x] **Track 6 — Android `TokenCipher` 평문 폴백 제거 & D2D 전송 차단 (`android/`)**:
+  - [x] `TokenCipher.encrypt()` 실패 시 키 재생성 1회 재시도 후 `TokenEncryptionException` 발생(평문 저장 폴백 제거), `TokenAuthenticator` 저장 예외 시 안전 로그아웃·`null` 반환
+  - [x] `data_extraction_rules.xml`·`backup_rules.xml` 추가 및 `AndroidManifest.xml` 적용으로 Android 12+ 클라우드 백업 및 기기 간 직접 전송(D2D) 차단
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -340,6 +362,7 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 ---
 
 ## 변경 이력
+- **2026-12-07**: **Phase 22(보안 진단 이슈 1~6 일괄 하드닝) 완료** — `server/`(`/health` `android_download_url` 제거·`Caddyfile`/`compose.prod.yml` 비인증 `/releases/` 정적 서빙 제거·인증 기반 `/releases/android/latest(.apk)` 신설, 인박스 `limit_inbox` 및 `InboxPrincipal` 운영자/본인 권한 분리, AI 추천 일일 한도 `RUNNING` 원자적 선점·`exclude_ingredients` 50자 제한, `/auth/refresh` 조건부 `UPDATE`) 및 `android/`(`ENABLE_IN_APP_APK_UPDATER=false` 기본 전환, `InAppApkUpdater` 호스트·경로·SHA-256·패키지/서명 검증, `TodayMenuScreen` `isSafeExternalWebUrl`, `TokenCipher` 평문 폴백 제거, `data_extraction_rules.xml`·`backup_rules.xml` D2D/백업 차단) 구현. 백엔드 `ruff check .`·`pytest -q`(`76 passed, 1 skipped`) 및 Android Gradle 8.12 `testDebugUnitTest`(`38 passed`)·`assembleDebug` 통과.
 - **2026-12-06**: **Phase 21.2(OCI 미디어 영속 볼륨 `media_data` 쓰기 권한 `PermissionError` 핫픽스)** — 원격 진단 리포트 #1(`PUT /api/v1/media/upload/...` HTTP 500 `PermissionError`) 원인 해결을 위해 `server/Dockerfile`에 `/app/data/media` 선 생성·`appuser` 소유권 부여 및 `.github/workflows/deploy-server.yml` 배포 시 기존 `media_data` 볼륨 소유권 보정 추가.
 - **2026-12-06**: **Phase 21.1(Google Play API 36 타겟팅 및 네이티브 디버그 심볼 포함)** — Google Play 필수 요구사항 충족을 위해 `compileSdk`/`targetSdk`를 `36`으로 상향하고 `release` 빌드에 `ndk.debugSymbolLevel = "SYMBOL_TABLE"` 적용.
 - **2026-12-06**: **Phase 21(Google Play 내부 테스트 트랙 `.aab` 배포 및 CI 자동화) 구현 완료** — `applicationId`를 `com.mjcode.fridgemanager`로 전환(`namespace` 유지), `REQUEST_INSTALL_PACKAGES` 제거, `smoke_test_release_apk.sh` 동기화, `.github/workflows/deploy-android-apk.yml`에 서명된 `bundleRelease`(`.aab`) Artifact 및 `PLAY_SERVICE_ACCOUNT_JSON` 기반 `r0adkll/upload-google-play@v1`(`track: internal`) 자동 업로드 추가, Gradle 8.12 `testDebugUnitTest`·`assembleDebug`·`bundleDebug` 및 워크플로우 YAML 검증 통과.

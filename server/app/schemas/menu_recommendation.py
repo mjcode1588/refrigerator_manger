@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -11,7 +11,9 @@ class MenuRecommendationRequest(BaseModel):
     servings: int = Field(default=2, ge=1, le=10)
     max_cook_minutes: int | None = Field(default=None, ge=5, le=240)
     style_preference: str | None = Field(default=None, max_length=120)
-    exclude_ingredients: list[str] = Field(default_factory=list, max_length=20)
+    exclude_ingredients: list[Annotated[str, Field(min_length=1, max_length=50)]] = Field(
+        default_factory=list, max_length=20
+    )
     prioritize_expiring: bool = True
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)

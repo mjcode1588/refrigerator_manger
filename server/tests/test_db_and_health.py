@@ -137,7 +137,6 @@ def test_health_endpoint(client: TestClient, tmp_path, monkeypatch) -> None:
         "min_android_version_code": 1,
         "latest_android_version_code": None,
         "latest_android_version_name": None,
-        "android_download_url": None,
     }
 
 
@@ -167,7 +166,8 @@ def test_health_endpoint_reads_latest_android_release(
     body = response.json()
     assert body["latest_android_version_code"] == 42
     assert body["latest_android_version_name"] == "0.1.42"
-    assert body["android_download_url"] == "/releases/my-secret-apk/fridge-manager-latest.apk"
+    assert "android_download_url" not in body
+    assert "my-secret-apk" not in response.text
 
 
 def test_web_prototype_served(client: TestClient) -> None:

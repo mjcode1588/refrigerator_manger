@@ -1,8 +1,9 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import NoReturn
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -204,6 +205,34 @@ def dev_login(
     return _issue_tokens(db, user)
 
 
+def _handle_revoked_refresh_reuse(
+    db: Session,
+    stored: RefreshToken,
+    now: datetime,
+) -> NoReturn:
+    grace = max(0, settings.auth_refresh_reuse_grace_seconds)
+    assert stored.revoked_at is not None
+    elapsed_since_revoke = (now - _as_utc(stored.revoked_at)).total_seconds()
+    if grace > 0 and elapsed_since_revoke <= grace:
+        # 짧은 회전 유예 윈도우 내 동시 중복 요청은 타 세션을 폐기하지 않고 401만 반환
+        raise AppError(
+            "INVALID_REFRESH_TOKEN",
+            "유효하지 않거나 만료된 리프레시 토큰입니다.",
+            401,
+        )
+    # 폐기된 토큰 재사용 = 탈취 의심: 해당 사용자의 모든 활성 토큰 폐기
+    active = db.execute(
+        select(RefreshToken).where(
+            RefreshToken.user_id == stored.user_id,
+            RefreshToken.revoked_at.is_(None),
+        )
+    ).scalars()
+    for tok in active:
+        tok.revoked_at = now
+    db.commit()
+    raise AppError("INVALID_REFRESH_TOKEN", "유효하지 않거나 만료된 리프레시 토큰입니다.", 401)
+
+
 @router.post("/auth/refresh", response_model=TokenResponse, dependencies=auth_limit)
 def refresh_tokens(
     body: RefreshTokenRequest,
@@ -214,26 +243,7 @@ def refresh_tokens(
     stored = db.execute(stmt).scalar_one_or_none()
     now = datetime.now(UTC)
     if stored is not None and stored.revoked_at is not None:
-        grace = max(0, settings.auth_refresh_reuse_grace_seconds)
-        elapsed_since_revoke = (now - _as_utc(stored.revoked_at)).total_seconds()
-        if grace > 0 and elapsed_since_revoke <= grace:
-            # 짧은 회전 유예 윈도우 내 동시 중복 요청은 타 세션을 폐기하지 않고 401만 반환
-            raise AppError(
-                "INVALID_REFRESH_TOKEN",
-                "유효하지 않거나 만료된 리프레시 토큰입니다.",
-                401,
-            )
-        # 폐기된 토큰 재사용 = 탈취 의심: 해당 사용자의 모든 활성 토큰 폐기
-        active = db.execute(
-            select(RefreshToken).where(
-                RefreshToken.user_id == stored.user_id,
-                RefreshToken.revoked_at.is_(None),
-            )
-        ).scalars()
-        for tok in active:
-            tok.revoked_at = now
-        db.commit()
-        raise AppError("INVALID_REFRESH_TOKEN", "유효하지 않거나 만료된 리프레시 토큰입니다.", 401)
+        _handle_revoked_refresh_reuse(db, stored, now)
     if stored is None or _as_utc(stored.expires_at) < now:
         raise AppError("INVALID_REFRESH_TOKEN", "유효하지 않거나 만료된 리프레시 토큰입니다.", 401)
 
@@ -241,8 +251,25 @@ def refresh_tokens(
     if user is None:
         raise AppError("USER_NOT_FOUND", "사용자를 찾을 수 없습니다.", 404)
 
-    stored.revoked_at = now
-    db.flush()
+    claimed = db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.id == stored.id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        fresh = db.get(RefreshToken, stored.id)
+        if fresh is not None and fresh.revoked_at is not None:
+            _handle_revoked_refresh_reuse(db, fresh, now)
+        raise AppError(
+            "INVALID_REFRESH_TOKEN",
+            "유효하지 않거나 만료된 리프레시 토큰입니다.",
+            401,
+        )
     return _issue_tokens(db, user)
 
 

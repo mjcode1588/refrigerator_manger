@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db, require_inbox_access
+from app.api.deps import InboxPrincipal, get_current_user, get_db, get_inbox_principal
 from app.core.config import settings
 from app.core.errors import AppError
-from app.core.rate_limit import limit_diagnostic_report
+from app.core.rate_limit import limit_diagnostic_report, limit_inbox
 from app.db.base import utc_now
 from app.db.models import DiagnosticReport, User
 from app.schemas.diagnostic import (
@@ -74,21 +74,28 @@ def create_diagnostic_report(
 @router.get(
     "/reports",
     response_model=list[DiagnosticReportItem],
-    dependencies=[Depends(require_inbox_access)],
+    dependencies=[Depends(limit_inbox)],
 )
 def list_diagnostic_reports(
     limit: int = Query(default=20, ge=1, le=50),
+    principal: InboxPrincipal = Depends(get_inbox_principal),
     db: Session = Depends(get_db),
 ) -> list[DiagnosticReportItem]:
     # 조회 시 만료된 리포트가 있으면 함께 정리
     cleanup_expired_diagnostic_reports(db)
     now = utc_now()
-    rows = db.execute(
+    stmt = (
         select(DiagnosticReport, User.nickname)
         .join(User, User.id == DiagnosticReport.user_id)
         .where(DiagnosticReport.expires_at >= now)
-        .order_by(DiagnosticReport.created_at.desc(), DiagnosticReport.id.desc())
-        .limit(limit)
+    )
+    if not principal.is_operator:
+        if principal.user is None:
+            raise AppError("UNAUTHORIZED", "인증 토큰이 필요합니다.", 401)
+        stmt = stmt.where(DiagnosticReport.user_id == principal.user.id)
+
+    rows = db.execute(
+        stmt.order_by(DiagnosticReport.created_at.desc(), DiagnosticReport.id.desc()).limit(limit)
     ).all()
 
     return [

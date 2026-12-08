@@ -52,6 +52,10 @@ android {
 
         val apiBaseUrl = resolveConfig("API_BASE_URL") ?: "https://myfridges.duckdns.org/api/v1/"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+
+        val enableInAppApkUpdater = resolveConfig("ENABLE_IN_APP_APK_UPDATER")
+            ?.equals("true", ignoreCase = true) == true
+        buildConfigField("boolean", "ENABLE_IN_APP_APK_UPDATER", enableInAppApkUpdater.toString())
     }
 
     signingConfigs {

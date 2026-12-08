@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_db, require_inbox_access
+from app.api.deps import InboxPrincipal, get_current_user, get_db, get_inbox_principal
 from app.core.errors import AppError
-from app.core.rate_limit import limit_diagnostic_report
+from app.core.rate_limit import limit_diagnostic_report, limit_inbox
 from app.db.models import FeatureRequest, User
 from app.schemas.feedback import (
     FeatureRequestCreate,
@@ -65,11 +65,12 @@ def create_feature_request(
 @router.get(
     "",
     response_model=list[FeatureRequestResponse],
-    dependencies=[Depends(require_inbox_access)],
+    dependencies=[Depends(limit_inbox)],
 )
 def list_feature_requests(
     status_filter: FeedbackStatus | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=100),
+    principal: InboxPrincipal = Depends(get_inbox_principal),
     db: Session = Depends(get_db),
 ) -> list[FeatureRequestResponse]:
     stmt = (
@@ -78,6 +79,10 @@ def list_feature_requests(
         .order_by(FeatureRequest.created_at.desc(), FeatureRequest.id.desc())
         .limit(limit)
     )
+    if not principal.is_operator:
+        if principal.user is None:
+            raise AppError("UNAUTHORIZED", "인증 토큰이 필요합니다.", 401)
+        stmt = stmt.where(FeatureRequest.user_id == principal.user.id)
     if status_filter is not None:
         stmt = stmt.where(FeatureRequest.status == status_filter)
 
@@ -88,11 +93,12 @@ def list_feature_requests(
 @router.patch(
     "/{feedback_id}",
     response_model=FeatureRequestResponse,
-    dependencies=[Depends(require_inbox_access)],
+    dependencies=[Depends(limit_inbox)],
 )
 def update_feature_request_status(
     feedback_id: int,
     payload: FeatureRequestUpdate,
+    principal: InboxPrincipal = Depends(get_inbox_principal),
     db: Session = Depends(get_db),
 ) -> FeatureRequestResponse:
     row_tuple = db.execute(
@@ -104,6 +110,10 @@ def update_feature_request_status(
         raise AppError("FEEDBACK_NOT_FOUND", "해당 기능 요청을 찾을 수 없습니다.", 404)
 
     item, nickname = row_tuple
+    if not principal.is_operator and (
+        principal.user is None or item.user_id != principal.user.id
+    ):
+        raise AppError("FORBIDDEN", "본인이 작성한 메모의 상태만 변경할 수 있습니다.", 403)
     item.status = payload.status
     db.commit()
     db.refresh(item)

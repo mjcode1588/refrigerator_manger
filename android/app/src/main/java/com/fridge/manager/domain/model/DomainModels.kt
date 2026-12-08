@@ -162,7 +162,8 @@ data class MenuRecommendation(
 data class AppUpdateInfo(
     val latestVersionCode: Int,
     val latestVersionName: String,
-    val downloadUrl: String,
+    val downloadUrl: String? = null,
+    val expectedSha256: String? = null,
     val isForceUpdate: Boolean,
 )
 

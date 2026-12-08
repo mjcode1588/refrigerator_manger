@@ -96,6 +96,27 @@ object AppModule {
             .build()
     }
 
+    /**
+     * InAppApkUpdater 전용 OkHttpClient.
+     * AuthInterceptor 및 HTTP 리다이렉트를 차단해 임의 호스트로의 JWT 유출·우회 다운로드를 방지한다.
+     */
+    @Provides
+    @Singleton
+    @Named("apkDownload")
+    fun provideApkDownloadOkHttpClient(
+        resilientDns: ResilientDns,
+    ): OkHttpClient {
+        return OkHttpClient.Builder()
+            .dispatcher(Dispatcher())
+            .dns(resilientDns)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     @Provides
     @Singleton
     @Named("authRefresh")

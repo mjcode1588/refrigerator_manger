@@ -298,7 +298,16 @@ data class HealthResponseDto(
     @SerialName("min_android_version_code") val minAndroidVersionCode: Int = 1,
     @SerialName("latest_android_version_code") val latestAndroidVersionCode: Int? = null,
     @SerialName("latest_android_version_name") val latestAndroidVersionName: String? = null,
-    @SerialName("android_download_url") val androidDownloadUrl: String? = null,
+)
+
+@Serializable
+data class AndroidLatestReleaseDto(
+    @SerialName("min_android_version_code") val minAndroidVersionCode: Int = 1,
+    @SerialName("latest_android_version_code") val latestAndroidVersionCode: Int? = null,
+    @SerialName("latest_android_version_name") val latestAndroidVersionName: String? = null,
+    val sha256: String? = null,
+    @SerialName("size_bytes") val sizeBytes: Long? = null,
+    @SerialName("download_url") val downloadUrl: String? = null,
 )
 
 @Serializable

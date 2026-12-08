@@ -17,6 +17,9 @@ interface ApiService {
     @GET("health")
     suspend fun getHealth(): HealthResponseDto
 
+    @GET("releases/android/latest")
+    suspend fun getLatestAndroidRelease(): AndroidLatestReleaseDto
+
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): TokenResponseDto
 

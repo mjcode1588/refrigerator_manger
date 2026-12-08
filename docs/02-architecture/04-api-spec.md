@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-06  
+> **최종 수정일**: 2026-12-07  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -37,10 +37,12 @@
 
 ## 2. 엔드포인트 목록
 
-### 2.1 시스템 / 헬스체크
+### 2.1 시스템 / 헬스체크 / 릴리즈
 | Method | Endpoint | 설명 | 인증 |
 |---|---|---|---|
-| `GET` | `/health` | 서버 및 DB 상태, 점검 모드(`maintenance`), 최소 앱 버전(`min_android_version_code`) 확인. **보안상 DB 장애(`503`) 시에도 내부 예외 문자열(`detail`)이나 인프라 상세 정보는 응답에 노출하지 않고 서버 로그에만 기록** | 불필요 |
+| `GET` | `/health` | 서버 및 DB 상태, 점검 모드(`maintenance`), 최소 앱 버전(`min_android_version_code`), 최신 앱 버전 코드/이름(`latest_android_version_code`, `latest_android_version_name`) 확인. **보안상 APK 다운로드 URL(`android_download_url`)이나 비밀 경로(`APK_DOWNLOAD_PATH`), DB 장애(`503`) 내부 예외 문자열(`detail`)은 노출하지 않음** | 불필요 |
+| `GET` | `/releases/android/latest` | 최신 Android APK 메타데이터(`latest_android_version_code`, `latest_android_version_name`, `sha256`, `size_bytes`, `download_url`) 조회 (**IP Rate Limit 적용**) | 필요 |
+| `GET` | `/releases/android/latest.apk` | 최신 Android 서명 APK 파일 스트리밍 다운로드 (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, 경로 순회 차단 및 **IP Rate Limit 적용**) | 필요 |
 
 ### 2.2 인증 (`auth`)
 > **Rate Limiting**: `/auth/*` 엔드포인트는 IP 기준 분당 요청 횟수 제한을 적용하며 초과 시 `429 TOO_MANY_REQUESTS`를 반환합니다.
@@ -49,7 +51,7 @@
 |---|---|---|---|
 | `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
 | `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금. 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
-| `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token 원자적 재발급 (Rotation). **이미 폐기된 토큰 재사용 감지 시 해당 사용자의 전체 Refresh Token 일괄 폐기** | 불필요 |
+| `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token **DB 조건부 `UPDATE ... WHERE revoked_at IS NULL` 기반 원자적 재발급** (Rotation). **이미 폐기된 토큰 재사용 감지 시(유예 윈도우 외) 해당 사용자의 전체 Refresh Token 일괄 폐기** | 불필요 |
 | `POST` | `/auth/logout` | 현재 사용자의 본인 소유(`user_id` 일치) Refresh Token 폐기 | 필요 |
 | `GET` | `/users/me` | 내 프로필 및 소속 가구 목록 조회 | 필요 |
 | `PATCH` | `/users/me` | 닉네임 등 프로필 수정 | 필요 |
@@ -113,7 +115,7 @@
 |---|---|---|---|
 | `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **가구당 하루 1회(KST 자정 초기화, `RUNNING`/`SUCCEEDED` 기준, `FAILED` 미차감) 제한 적용 — 초과 시 `429 AI_DAILY_LIMIT_REACHED`** | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 1회(KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`) | `MEMBER`+ |
@@ -185,15 +187,15 @@
   - Request: `{ "app_version": "0.1.42 (42)", "device_model": "SM-S911N", "android_version": "15", "event_count": 3, "summary": "...", "payload_text": "..." }`
   - Response: `{ "id": 12, "created_at": "...", "expires_at": "..." }`
 - **`GET /api/v1/diagnostics/reports?limit=20`** (`200 OK`):
-  - 최근 저장된(만료되지 않은) 진단 리포트 목록을 최신순으로 반환합니다.
-  - 앱 JWT 인증 외에, 로컬 훅/CLI 전용 `X-Inbox-Key: <INBOX_READ_KEY>` 헤더(서버 `INBOX_READ_KEY` 24자 이상 설정 시)로도 비밀번호 없이 안전하게 조회할 수 있습니다(일반 가구/재고 API 접근 불가).
+  - 최근 저장된(만료되지 않은) 진단 리포트 목록을 최신순으로 반환하며 `limit_inbox` Rate Limit(분당 30회)을 적용합니다.
+  - **권한 분리**: 로컬 훅/CLI 전용 `X-Inbox-Key: <INBOX_READ_KEY>` 또는 `INBOX_ADMIN_USERNAMES` 운영자 계정은 전체 리포트를 조회하고, 일반 앱 JWT 사용자는 본인(`user_id`)이 제출한 리포트만 조회할 수 있습니다(일반 가구/재고 API는 `X-Inbox-Key`로 접근 불가).
 
 ### 인앱 기능 제안 · 개발 메모 (`POST/GET/PATCH/DELETE /feedback`, Phase 19)
 - **목적**: 앱 사용 중 필요한 기능이나 개선 사항을 바로 메모해 서버 DB에 저장하고, 개발 PC에서 CLI(`scripts/fetch_feedback.py`)로 조회해 개발에 반영합니다.
-- **보안 규격**: 인증된 가족 계정(`Authorization: Bearer <access_token>`) 전용, 등록 시 민감정보 마스킹 및 Rate Limit(분당 5회) 적용.
+- **보안 규격**: 인증된 가족 계정(`Authorization: Bearer <access_token>`) 전용, 등록 시 민감정보 마스킹 및 Rate Limit(등록 분당 5회, 인박스 조회/상태 변경 `limit_inbox` 분당 30회) 적용.
 - **`POST /api/v1/feedback`** (`201 Created`): `{ "category": "FEATURE|BUG|UI", "title": "...", "content": "...", "app_version": "..." }`
-- **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체, JWT 또는 `X-Inbox-Key` 지원)
-- **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신 (JWT 또는 `X-Inbox-Key` 지원)
+- **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체. `X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 조회)
+- **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신 (`X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 허용하며 타인 항목 시 `403 FORBIDDEN`)
 - **`DELETE /api/v1/feedback/{id}`** (`204 No Content`): 작성자 본인 항목 삭제 (타인 요청 시 `403 FORBIDDEN`)
 
 ---
@@ -202,6 +204,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-07 | Phase 22 보안 하드닝 — `/health`에서 `android_download_url` 제거 및 인증 기반 `GET /releases/android/latest(.apk)` 신설, 인박스 `limit_inbox` Rate Limit 및 운영자/본인 권한 분리, AI 추천 일일 한도 `RUNNING` 원자적 선점·`exclude_ingredients` 50자 제한, `/auth/refresh` 조건부 `UPDATE` 적용 | `docs/02-architecture/04-api-spec.md`, `server/app/` |
 | 2026-12-06 | 인앱 기능 제안·개발 메모 엔드포인트(`POST/GET/PATCH/DELETE /feedback`) 명세 추가 (Phase 19) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-06 | 원격 진단 리포트 수집·조회 엔드포인트(`POST/GET /api/v1/diagnostics/reports`) 및 이중 마스킹·Rate Limit·14일 TTL 명세 추가 (Phase 18) | `docs/02-architecture/04-api-spec.md` |
 | 2026-11-21 | 품목 사진 2단계 WebP(`detail` + `thumb`) 업로드를 위한 `/items/photo-upload-url` 엔드포인트 및 품목 등록 요청/응답 이미지 필드(`detail_image_key`, `thumb_image_key`, `detail_image_url`, `thumb_image_url`) 추가 | `docs/02-architecture/04-api-spec.md` |

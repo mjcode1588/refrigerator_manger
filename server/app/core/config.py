@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     maintenance_message: str | None = None
     min_android_version_code: int = 1
     releases_dir: str = "./releases"
+    # 하위 호환용(.env 잔류 허용) — /health 및 비인증 정적 서빙에 노출하지 않음
     apk_download_path: str = "apk"
 
     # 품목 이미지 스토리지 및 자동 정리 설정 (로컬 /data/media 또는 OCI Object Storage)
@@ -80,11 +81,14 @@ class Settings(BaseSettings):
     rate_limit_ai_menu_per_minute: int = 5
     rate_limit_media_upload_per_minute: int = 30
     rate_limit_diagnostic_report_per_minute: int = 5
+    rate_limit_inbox_per_minute: int = 30
+    rate_limit_release_download_per_minute: int = 10
 
-    # 원격 진단 리포트 보관 및 용량 정책 (Phase 18) + 인박스 전용 읽기 키 (Phase 19.2)
+    # 원격 진단 리포트 보관·용량 정책, 인박스 키, 운영자 계정 목록
     diagnostic_report_retention_days: int = 14
     diagnostic_report_max_chars: int = 32_768
     inbox_read_key: str = ""
+    inbox_admin_usernames: str = ""
 
     # AI 오늘의 메뉴 추천 (OpenAI + LangGraph + DeepAgents)
     openai_api_key: str = ""
@@ -105,6 +109,10 @@ class Settings(BaseSettings):
     @property
     def openai_fallback_models_list(self) -> list[str]:
         return [m.strip() for m in self.openai_fallback_models.split(",") if m.strip()]
+
+    @property
+    def inbox_admin_usernames_set(self) -> set[str]:
+        return {u.strip().lower() for u in self.inbox_admin_usernames.split(",") if u.strip()}
 
     @property
     def is_production(self) -> bool:

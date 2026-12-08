@@ -40,6 +40,7 @@ import com.fridge.manager.core.network.PhotoUploadUrlRequest
 import com.fridge.manager.core.network.PriceOptionDto
 import com.fridge.manager.core.network.RegisterRequest
 import com.fridge.manager.core.network.ShoppingItemDto
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
@@ -123,13 +124,9 @@ class FridgeRepository @Inject constructor(
         return health
     }
 
-    /** 이미 조회한 /health 응답에서 앱 업데이트 정보를 추출한다. */
+    /** 이미 조회한 /health 응답에서 앱 업데이트 버전 정보를 추출한다 (다운로드 URL은 미포함). */
     fun extractAppUpdateInfo(health: HealthResponseDto): com.fridge.manager.domain.model.AppUpdateInfo? {
         val latestCode = health.latestAndroidVersionCode ?: return null
-        val rawUrl = health.androidDownloadUrl?.takeIf { it.isNotBlank() } ?: return null
-        val resolvedUrl = resolveMediaUrl(rawUrl) ?: return null
-        if (!resolvedUrl.startsWith("https://")) return null
-
         val isForce = BuildConfig.VERSION_CODE < health.minAndroidVersionCode
         if (!isForce && latestCode <= BuildConfig.VERSION_CODE) {
             return null
@@ -137,13 +134,42 @@ class FridgeRepository @Inject constructor(
         return com.fridge.manager.domain.model.AppUpdateInfo(
             latestVersionCode = latestCode,
             latestVersionName = health.latestAndroidVersionName ?: "0.1.$latestCode",
-            downloadUrl = resolvedUrl,
+            downloadUrl = null,
+            expectedSha256 = null,
             isForceUpdate = isForce,
         )
     }
 
-    /** 서버 /health 응답의 최신 APK 메타데이터와 현재 앱 버전을 비교해 업데이트 정보를 반환한다. */
+    /**
+     * 최신 앱 업데이트 정보를 조회한다.
+     * - 사이드로드 모드(ENABLE_IN_APP_APK_UPDATER=true) + 로그인 상태이면 인증 API(/releases/android/latest)에서
+     *   신뢰 호스트 URL과 SHA-256 무결성 해시를 받아온다.
+     * - Play 기본 모드 또는 비로그인 상태에서는 /health 메타데이터로 업데이트 안내만 제공한다.
+     */
     suspend fun checkAppUpdate(): com.fridge.manager.domain.model.AppUpdateInfo? {
+        if (BuildConfig.ENABLE_IN_APP_APK_UPDATER && !tokenStorage.getAccessToken().isNullOrBlank()) {
+            val release = runCatching {
+                withTimeout(5_000L) { apiService.getLatestAndroidRelease() }
+            }.getOrNull()
+            if (release != null) {
+                val latestCode = release.latestAndroidVersionCode ?: return null
+                val isForce = BuildConfig.VERSION_CODE < release.minAndroidVersionCode
+                if (!isForce && latestCode <= BuildConfig.VERSION_CODE) {
+                    return null
+                }
+                val resolvedUrl = resolveMediaUrl(release.downloadUrl)
+                    ?.takeIf { isTrustedApiUrl(it) }
+                val validSha = release.sha256?.trim()?.lowercase()
+                    ?.takeIf { SHA256_REGEX.matches(it) }
+                return com.fridge.manager.domain.model.AppUpdateInfo(
+                    latestVersionCode = latestCode,
+                    latestVersionName = release.latestAndroidVersionName ?: "0.1.$latestCode",
+                    downloadUrl = if (resolvedUrl != null && validSha != null) resolvedUrl else null,
+                    expectedSha256 = if (resolvedUrl != null && validSha != null) validSha else null,
+                    isForceUpdate = isForce,
+                )
+            }
+        }
         val health = runCatching {
             withTimeout(5_000L) { apiService.getHealth() }
         }.getOrNull() ?: return null
@@ -209,8 +235,20 @@ class FridgeRepository @Inject constructor(
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
-    private companion object {
-        val errorJson = Json { ignoreUnknownKeys = true }
+    companion object {
+        private val errorJson = Json { ignoreUnknownKeys = true }
+        private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+
+        internal fun isTrustedApiUrl(
+            url: String,
+            apiBaseUrl: String = BuildConfig.API_BASE_URL,
+        ): Boolean {
+            val parsed = url.trim().toHttpUrlOrNull() ?: return false
+            val base = apiBaseUrl.trim().toHttpUrlOrNull() ?: return false
+            return parsed.scheme == "https" &&
+                parsed.host.equals(base.host, ignoreCase = true) &&
+                parsed.port == base.port
+        }
     }
 
     suspend fun fetchAndSelectHousehold(): List<HouseholdInfo> {

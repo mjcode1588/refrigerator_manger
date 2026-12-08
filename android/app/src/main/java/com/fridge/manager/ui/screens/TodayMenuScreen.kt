@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
+import com.fridge.manager.core.network.isSafeExternalWebUrl
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.HouseholdInfo
@@ -528,7 +529,9 @@ fun TodayMenuScreen(
                     recommendationId = currentRecommendation.id,
                     menu = menu,
                     onOpenUrl = { url ->
-                        runCatching { uriHandler.openUri(url) }
+                        if (isSafeExternalWebUrl(url)) {
+                            runCatching { uriHandler.openUri(url.trim()) }
+                        }
                     },
                     onAddMissingToShopping = onAddMissingToShopping,
                 )

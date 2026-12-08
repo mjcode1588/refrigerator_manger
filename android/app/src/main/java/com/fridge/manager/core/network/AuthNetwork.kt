@@ -99,13 +99,18 @@ class TokenAuthenticator internal constructor(
 
             val newTokens = refreshResponse.body() ?: return null
 
-            runBlocking {
-                tokenStorage.saveTokens(
-                    accessToken = newTokens.accessToken,
-                    refreshToken = newTokens.refreshToken,
-                    nickname = newTokens.user.nickname,
-                )
+            val saved = runBlocking {
+                runCatching {
+                    tokenStorage.saveTokens(
+                        accessToken = newTokens.accessToken,
+                        refreshToken = newTokens.refreshToken,
+                        nickname = newTokens.user.nickname,
+                    )
+                }.onFailure {
+                    runCatching { tokenStorage.clear() }
+                }
             }
+            if (saved.isFailure) return null
 
             return response.request.newBuilder()
                 .header("Authorization", "Bearer ${newTokens.accessToken}")

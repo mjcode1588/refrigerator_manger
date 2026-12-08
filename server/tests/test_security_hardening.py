@@ -377,3 +377,309 @@ def test_docs_disabled_in_production(monkeypatch) -> None:
     assert prod_client.get("/docs").status_code == 404
     assert prod_client.get("/redoc").status_code == 404
     assert prod_client.get("/api/v1/openapi.json").status_code == 404
+
+
+def test_authenticated_releases_endpoints_and_path_traversal_guard(
+    client: TestClient, tmp_path, monkeypatch
+) -> None:
+    import hashlib
+    import json
+
+    monkeypatch.setattr(global_settings, "releases_dir", str(tmp_path))
+    monkeypatch.setattr(global_settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(global_settings, "rate_limit_release_download_per_minute", 6)
+
+    apk_bytes = b"PK\x03\x04dummy-signed-apk-payload"
+    apk_sha = hashlib.sha256(apk_bytes).hexdigest()
+    (tmp_path / "fridge-manager-latest.apk").write_bytes(apk_bytes)
+    (tmp_path / "latest.json").write_text(
+        json.dumps(
+            {
+                "versionName": "0.2.0",
+                "versionCode": 25,
+                "fileName": "fridge-manager-v0.2.0-b25.apk",
+                "latestFileName": "fridge-manager-latest.apk",
+                "sha256": apk_sha,
+                "sizeBytes": len(apk_bytes),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1, 2: 비인증 요청은 메타데이터·다운로드 모두 401 차단
+    assert client.get("/api/v1/releases/android/latest").status_code == 401
+    assert client.get("/api/v1/releases/android/latest.apk").status_code == 401
+
+    user = _login(client, "release_user")
+    headers = _auth(user["access_token"])
+
+    # 3: 메타데이터 조회
+    meta_res = client.get("/api/v1/releases/android/latest", headers=headers)
+    assert meta_res.status_code == 200
+    meta = meta_res.json()
+    assert meta["latest_android_version_code"] == 25
+    assert meta["latest_android_version_name"] == "0.2.0"
+    assert meta["sha256"] == apk_sha
+    assert meta["size_bytes"] == len(apk_bytes)
+    assert meta["download_url"] == "/api/v1/releases/android/latest.apk"
+
+    # 4: APK 바이너리 다운로드
+    apk_res = client.get("/api/v1/releases/android/latest.apk", headers=headers)
+    assert apk_res.status_code == 200
+    assert apk_res.content == apk_bytes
+    assert "private" in apk_res.headers.get("cache-control", "")
+    assert "no-store" in apk_res.headers.get("cache-control", "")
+    assert apk_res.headers.get("x-content-type-options") == "nosniff"
+
+    # 5, 6: latest.json 내 Path Traversal 파일명은 거부됨
+    (tmp_path / "latest.json").write_text(
+        json.dumps(
+            {
+                "versionName": "0.2.1",
+                "versionCode": 26,
+                "latestFileName": "../evil.apk",
+                "sha256": apk_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_meta = client.get("/api/v1/releases/android/latest", headers=headers)
+    assert bad_meta.status_code == 200
+    assert bad_meta.json()["download_url"] is None
+    assert client.get("/api/v1/releases/android/latest.apk", headers=headers).status_code == 404
+
+    # 7: 7번째 호출은 Rate Limit(429)
+    rl_res = client.get("/api/v1/releases/android/latest", headers=headers)
+    assert rl_res.status_code == 429
+
+
+def test_inbox_access_separation_and_rate_limit(
+    client: TestClient, monkeypatch
+) -> None:
+    monkeypatch.setattr(global_settings, "family_registration_code", "our-home-secret-2026")
+    monkeypatch.setattr(global_settings, "max_registered_users", 5)
+    monkeypatch.setattr(global_settings, "inbox_read_key", "inbox_key_1234567890abcdef1234567890")
+    monkeypatch.setattr(global_settings, "inbox_admin_usernames", "")
+    monkeypatch.setattr(global_settings, "rate_limit_enabled", False)
+
+    alice_tok = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "alice_op",
+            "password": "StrongPassword!1",
+            "nickname": "앨리스",
+            "registration_code": "our-home-secret-2026",
+        },
+    ).json()["access_token"]
+    bob_tok = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "bob_user",
+            "password": "StrongPassword!2",
+            "nickname": "밥",
+            "registration_code": "our-home-secret-2026",
+        },
+    ).json()["access_token"]
+
+    alice_h = _auth(alice_tok)
+    bob_h = _auth(bob_tok)
+
+    # 각자 진단 리포트·피드백 등록
+    assert (
+        client.post(
+            "/api/v1/diagnostics/reports",
+            headers=alice_h,
+            json={"app_version": "0.1.60", "payload_text": "alice diagnostic"},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/diagnostics/reports",
+            headers=bob_h,
+            json={"app_version": "0.1.60", "payload_text": "bob diagnostic"},
+        ).status_code
+        == 201
+    )
+    alice_fb_id = client.post(
+        "/api/v1/feedback",
+        headers=alice_h,
+        json={"category": "FEATURE", "title": "앨리스 메모", "content": "내용 A"},
+    ).json()["id"]
+    bob_fb_id = client.post(
+        "/api/v1/feedback",
+        headers=bob_h,
+        json={"category": "BUG", "title": "밥 메모", "content": "내용 B"},
+    ).json()["id"]
+
+    # 일반 사용자(bob)는 본인 소유 항목만 조회 가능
+    bob_diags = client.get("/api/v1/diagnostics/reports", headers=bob_h).json()
+    assert len(bob_diags) == 1
+    assert bob_diags[0]["payload_text"] == "bob diagnostic"
+
+    bob_fbs = client.get("/api/v1/feedback", headers=bob_h).json()
+    assert [fb["id"] for fb in bob_fbs] == [bob_fb_id]
+
+    # 일반 사용자(bob)는 타인(alice)의 피드백 상태 변경 불가(403)
+    assert (
+        client.patch(
+            f"/api/v1/feedback/{alice_fb_id}",
+            headers=bob_h,
+            json={"status": "DONE"},
+        ).status_code
+        == 403
+    )
+
+    # X-Inbox-Key는 전체 조회 및 타인 항목 상태 변경 가능
+    key_h = {"X-Inbox-Key": "inbox_key_1234567890abcdef1234567890"}
+    assert len(client.get("/api/v1/diagnostics/reports", headers=key_h).json()) == 2
+    assert len(client.get("/api/v1/feedback", headers=key_h).json()) == 2
+    assert (
+        client.patch(
+            f"/api/v1/feedback/{alice_fb_id}",
+            headers=key_h,
+            json={"status": "IN_PROGRESS"},
+        ).status_code
+        == 200
+    )
+
+    # INBOX_ADMIN_USERNAMES에 포함된 운영자 계정은 JWT로도 전체 조회·상태 변경 가능
+    monkeypatch.setattr(global_settings, "inbox_admin_usernames", "alice_op")
+    assert len(client.get("/api/v1/diagnostics/reports", headers=alice_h).json()) == 2
+    assert len(client.get("/api/v1/feedback", headers=alice_h).json()) == 2
+    assert (
+        client.patch(
+            f"/api/v1/feedback/{bob_fb_id}",
+            headers=alice_h,
+            json={"status": "DONE"},
+        ).status_code
+        == 200
+    )
+
+    # 인박스 Rate Limit 적용 (429)
+    monkeypatch.setattr(global_settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(global_settings, "rate_limit_inbox_per_minute", 2)
+    assert client.get("/api/v1/diagnostics/reports", headers=key_h).status_code == 200
+    assert client.get("/api/v1/feedback", headers=key_h).status_code == 200
+    assert client.get("/api/v1/diagnostics/reports", headers=key_h).status_code == 429
+
+
+def test_menu_recommendation_slot_reservation_and_failure_rollback(
+    client: TestClient, monkeypatch
+) -> None:
+    import app.api.routers.menu_recommendations as menu_router
+    from app.core.errors import AppError
+    from app.schemas.menu_recommendation import MenuRecommendationAgentOutput
+
+    monkeypatch.setattr(global_settings, "rate_limit_enabled", False)
+    monkeypatch.setattr(global_settings, "ai_menu_daily_limit_per_household", 1)
+
+    user = _login(client, "menu_race")
+    headers = _auth(user["access_token"])
+    hh_id = client.post(
+        "/api/v1/households",
+        json={"name": "메뉴동시성집"},
+        headers=headers,
+    ).json()["id"]
+
+    # 1) exclude_ingredients 원소 50자 초과 시 422 검증
+    too_long = client.post(
+        f"/api/v1/households/{hh_id}/menu-recommendations",
+        json={"exclude_ingredients": ["x" * 51]},
+        headers=headers,
+    )
+    assert too_long.status_code == 422
+
+    # 2) 동기 실행 중 실패 시 RUNNING 선점 행이 FAILED로 전환되어 재시도 허용
+    call_counter = {"n": 0}
+    concurrent_status: list[int] = []
+
+    def fake_generate(*, household, active_items, request, progress_callback=None):
+        call_counter["n"] += 1
+        if call_counter["n"] == 1:
+            raise AppError("AI_TIMEOUT", "simulated timeout", 504)
+        # 두 번째 호출 실행 도중 들어온 동시 요청은 RUNNING 선점 덕분에 즉시 429 차단되어야 함
+        dup = client.post(
+            f"/api/v1/households/{hh_id}/menu-recommendations",
+            json={"servings": 2},
+            headers=headers,
+        )
+        concurrent_status.append(dup.status_code)
+        return (
+            MenuRecommendationAgentOutput(resolved_region="대한민국", menus=[]),
+            "gpt-test-stub",
+        )
+
+    monkeypatch.setattr(menu_router, "generate_menu_recommendation", fake_generate)
+
+    first = client.post(
+        f"/api/v1/households/{hh_id}/menu-recommendations",
+        json={"servings": 2},
+        headers=headers,
+    )
+    assert first.status_code == 504
+
+    second = client.post(
+        f"/api/v1/households/{hh_id}/menu-recommendations",
+        json={"servings": 2},
+        headers=headers,
+    )
+    assert second.status_code == 201
+    assert concurrent_status == [429]
+
+
+def test_refresh_token_atomic_update_concurrent_requests(tmp_path, monkeypatch) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.config import DbProvider, Settings
+    from app.db.base import Base
+    from app.db.engine import create_db_engine
+    from app.db.session import get_db
+    from app.main import create_app
+
+    monkeypatch.setattr(global_settings, "rate_limit_enabled", False)
+    monkeypatch.setattr(global_settings, "auth_refresh_reuse_grace_seconds", 0)
+
+    db_url = f"sqlite:///{tmp_path / 'refresh_race.db'}"
+    engine = create_db_engine(Settings(db_provider=DbProvider.SQLITE, database_url=db_url))
+    Base.metadata.create_all(bind=engine)
+    session_local = sessionmaker(
+        bind=engine, autocommit=False, autoflush=False, expire_on_commit=False
+    )
+
+    app = create_app()
+
+    def override_db():
+        session = session_local()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_db
+
+    try:
+        with TestClient(app) as c1, TestClient(app) as c2:
+            tokens = c1.post("/api/v1/auth/dev-login", json={"nickname": "race_refresh"}).json()
+            raw_refresh = tokens["refresh_token"]
+
+            barrier = threading.Barrier(2)
+
+            def do_refresh(cli: TestClient) -> int:
+                barrier.wait(timeout=5)
+                res = cli.post("/api/v1/auth/refresh", json={"refresh_token": raw_refresh})
+                return res.status_code
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f1 = pool.submit(do_refresh, c1)
+                f2 = pool.submit(do_refresh, c2)
+                codes = sorted([f1.result(), f2.result()])
+
+            assert codes == [200, 401]
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+

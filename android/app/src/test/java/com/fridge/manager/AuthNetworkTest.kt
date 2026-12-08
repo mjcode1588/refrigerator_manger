@@ -1,9 +1,12 @@
 package com.fridge.manager
 
 import com.fridge.manager.core.datastore.AuthTokenStore
+import com.fridge.manager.core.datastore.TokenEncryptionException
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.AuthInterceptor
 import com.fridge.manager.core.network.TokenAuthenticator
+import com.fridge.manager.core.network.isSafeExternalWebUrl
+import com.fridge.manager.data.repository.FridgeRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -220,5 +223,97 @@ class AuthNetworkTest {
         assertEquals("Refresh should be deduplicated to a single call", 1, refreshCallCount.get())
         assertEquals("fresh-access", store.accessToken)
         assertEquals("fresh-refresh", store.refreshToken)
+    }
+
+    @Test
+    fun `TokenAuthenticator clears tokens and returns null when saveTokens throws TokenEncryptionException`() {
+        val failingStore = object : AuthTokenStore {
+            var cleared = false
+            override suspend fun getAccessToken(): String? = "expired-access"
+            override suspend fun getRefreshToken(): String? = "valid-refresh"
+            override suspend fun saveTokens(accessToken: String, refreshToken: String, nickname: String) {
+                throw TokenEncryptionException("Keystore failed")
+            }
+
+            override suspend fun clear() {
+                cleared = true
+            }
+        }
+        val json = Json { ignoreUnknownKeys = true }
+        val refreshApi = Retrofit.Builder()
+            .baseUrl(server.url("/api/v1/"))
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(ApiService::class.java)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(AuthInterceptor(failingStore, allowedHost = server.url("/").host))
+            .authenticator(TokenAuthenticator(failingStore, Provider { refreshApi }))
+            .build()
+
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "access_token": "fresh-access",
+                  "refresh_token": "fresh-refresh",
+                  "token_type": "bearer",
+                  "expires_in": 3600,
+                  "user": { "id": 1, "nickname": "tester" }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val response = client.newCall(
+            Request.Builder().url(server.url("/api/v1/households")).build(),
+        ).execute()
+        response.close()
+
+        assertEquals(401, response.code)
+        assertTrue("Encryption failure during token rotation must clear tokens safely", failingStore.cleared)
+    }
+
+    @Test
+    fun `isSafeExternalWebUrl permits only http and https with host`() {
+        assertTrue(isSafeExternalWebUrl("https://www.10000recipe.com/recipe/1"))
+        assertTrue(isSafeExternalWebUrl("  http://emart.ssg.com/search  "))
+        assertFalse(isSafeExternalWebUrl(null))
+        assertFalse(isSafeExternalWebUrl("   "))
+        assertFalse(isSafeExternalWebUrl("javascript:alert(1)"))
+        assertFalse(isSafeExternalWebUrl("intent://scan/#Intent;scheme=zxing;end"))
+        assertFalse(isSafeExternalWebUrl("file:///etc/passwd"))
+        assertFalse(isSafeExternalWebUrl("data:text/html,<script>alert(1)</script>"))
+        assertFalse(isSafeExternalWebUrl("https:///no-host"))
+    }
+
+    @Test
+    fun `FridgeRepository isTrustedApiUrl verifies scheme host and port`() {
+        val base = "https://myfridges.duckdns.org/api/v1/"
+        assertTrue(
+            FridgeRepository.isTrustedApiUrl(
+                "https://myfridges.duckdns.org/api/v1/releases/android/latest.apk",
+                apiBaseUrl = base,
+            ),
+        )
+        assertFalse(
+            FridgeRepository.isTrustedApiUrl(
+                "http://myfridges.duckdns.org/api/v1/releases/android/latest.apk",
+                apiBaseUrl = base,
+            ),
+        )
+        assertFalse(
+            FridgeRepository.isTrustedApiUrl(
+                "https://evil.example/api/v1/releases/android/latest.apk",
+                apiBaseUrl = base,
+            ),
+        )
+        assertFalse(
+            FridgeRepository.isTrustedApiUrl(
+                "https://myfridges.duckdns.org:8443/api/v1/releases/android/latest.apk",
+                apiBaseUrl = base,
+            ),
+        )
     }
 }
