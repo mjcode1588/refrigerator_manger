@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-07  
+> **최종 수정일**: 2026-12-08  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -115,7 +115,7 @@
 |---|---|---|---|
 | `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 1회(KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한** | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 1회(KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한 | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`) | `MEMBER`+ |
@@ -177,6 +177,81 @@
 - `remaining_quantity > 0`인 경우 `status`는 `"ACTIVE"`로 유지되며 `quantity`가 `0.5`로 갱신되고 `initial_quantity`는 유지되어 잔여 비율(ProgressBar) 계산에 사용됩니다.
 - `activity_logs`에는 `consumed`, `remaining`, `unit`, `note`(선택)가 함께 기록됩니다.
 
+### AI 오늘의 메뉴 추천 생성 (`POST /households/{household_id}/menu-recommendations`, Phase 23 확장)
+**Request** (`selected_item_ids` 미지정/빈 배열 시 기존처럼 전체 임박순 재고 사용, `fridge_only=true` 시 냉장고 보유 재료 + 기본 양념류만 사용):
+```json
+{
+  "servings": 2,
+  "max_cook_minutes": 30,
+  "style_preference": "든든한 집밥",
+  "exclude_ingredients": ["고수"],
+  "prioritize_expiring": true,
+  "selected_item_ids": [105, 108, 112],
+  "fridge_only": true,
+  "latitude": null,
+  "longitude": null,
+  "region_override": "서울 강남구 역삼동"
+}
+```
+
+**Response (`201 Created`)**:
+```json
+{
+  "id": 42,
+  "household_id": 1,
+  "requested_by_nickname": "엄마",
+  "model_name": "gpt-6-luna",
+  "status": "SUCCEEDED",
+  "progress_stage": "완료",
+  "error_code": null,
+  "error_message": null,
+  "resolved_region": "서울 강남구 역삼동",
+  "fridge_only": true,
+  "selected_item_ids": [105, 108, 112],
+  "selected_item_names": ["삼겹살", "배추김치", "양파"],
+  "fallback_notice": null,
+  "menus": [
+    {
+      "title": "삼겹살 김치볶음",
+      "summary": "냉장고에 있는 삼겹살과 김치, 양파만으로 빠르게 볶아내는 한 끼입니다.",
+      "cook_minutes": 20,
+      "difficulty": "쉬움",
+      "recipe_url": "https://www.10000recipe.com/recipe/6873683",
+      "recipe_source": "만개의레시피",
+      "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "youtube_video_id": "dQw4w9WgXcQ",
+      "youtube_title": "초간단 삼겹살 김치볶음 황금레시피",
+      "used_expiring_items": ["삼겹살", "양파"],
+      "used_selected_items": ["삼겹살", "배추김치", "양파"],
+      "pantry_seasonings": ["식용유", "설탕", "간장", "후추"],
+      "available_ingredients": [
+        {
+          "name": "삼겹살",
+          "required_amount": "400g",
+          "matched_item_id": 105,
+          "fridge_quantity": 400.0,
+          "fridge_unit": "g",
+          "days_until_expiry": 2
+        }
+      ],
+      "missing_ingredients": [],
+      "estimated_missing_cost_nearby_krw": null,
+      "estimated_missing_cost_online_krw": null
+    }
+  ],
+  "created_at": "2026-12-08T11:00:00Z"
+}
+```
+> 참고: `youtube_url`, `youtube_video_id`, `youtube_title`은 선택 필드이며 검증된 유튜브 레시피 영상이 없을 경우 `null`로 반환됩니다(유튜브 호스트 허용 목록 및 oEmbed 실존 검증 적용).
+
+**Phase 23 주요 에러 코드 (`POST /households/{household_id}/menu-recommendations`)**:
+| HTTP | Error Code | 발생 조건 | 일일 한도 차감 |
+|---|---|---|---|
+| `400` | `INVALID_SELECTED_ITEMS` | `selected_item_ids` 중 현재 가구 소속이 아니거나 `ACTIVE` 상태가 아닌 `item_id` 포함 (타 가구 IDOR 차단) | 미차감 |
+| `400` | `EMPTY_FRIDGE_INVENTORY` | `fridge_only=true` 요청 시 가구에 `ACTIVE` 재고가 0건인 경우 | 미차감 |
+| `422` | `NO_FRIDGE_ONLY_MENU_FOUND` | `fridge_only=true`에서 냉장고 재료 + 기본 양념만으로 조리 가능한 메뉴가 0건인 경우 (비동기 모드에서는 `status="FAILED"` 반환) | 미차감 |
+| `429` | `AI_DAILY_LIMIT_REACHED` | 당일(KST) 가구당 허용 횟수(`RUNNING`/`SUCCEEDED`) 도달 | - |
+
 ### 원격 진단 리포트 전송 및 조회 (`POST/GET /diagnostics/reports`, Phase 18)
 - **목적**: Git 저장소 쓰기 키 노출 없이 앱 내 진단·오류 로그를 서버 DB에 안전하게 보관(14일 TTL 자동 만료)하고, 개발 PC에서 CLI(`scripts/fetch_diagnostics.py`)로 조회합니다.
 - **보안 규격**:
@@ -204,6 +279,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-08 | Phase 23 AI 메뉴 추천 고도화 — `POST /menu-recommendations` 요청(`selected_item_ids`, `fridge_only`) 및 응답(`fridge_only`, `selected_item_ids`, `selected_item_names`, `fallback_notice`, `used_selected_items`, `pantry_seasonings`, `youtube_url`, `youtube_video_id`, `youtube_title`) 스펙과 에러 코드(`INVALID_SELECTED_ITEMS`, `EMPTY_FRIDGE_INVENTORY`, `NO_FRIDGE_ONLY_MENU_FOUND`) 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-07 | Phase 22 보안 하드닝 — `/health`에서 `android_download_url` 제거 및 인증 기반 `GET /releases/android/latest(.apk)` 신설, 인박스 `limit_inbox` Rate Limit 및 운영자/본인 권한 분리, AI 추천 일일 한도 `RUNNING` 원자적 선점·`exclude_ingredients` 50자 제한, `/auth/refresh` 조건부 `UPDATE` 적용 | `docs/02-architecture/04-api-spec.md`, `server/app/` |
 | 2026-12-06 | 인앱 기능 제안·개발 메모 엔드포인트(`POST/GET/PATCH/DELETE /feedback`) 명세 추가 (Phase 19) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-06 | 원격 진단 리포트 수집·조회 엔드포인트(`POST/GET /api/v1/diagnostics/reports`) 및 이중 마스킹·Rate Limit·14일 TTL 명세 추가 (Phase 18) | `docs/02-architecture/04-api-spec.md` |

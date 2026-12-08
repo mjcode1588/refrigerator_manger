@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-07  
+> **최종 수정일**: 2026-12-08  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -351,6 +351,23 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
   - [x] `TokenCipher.encrypt()` 실패 시 키 재생성 1회 재시도 후 `TokenEncryptionException` 발생(평문 저장 폴백 제거), `TokenAuthenticator` 저장 예외 시 안전 로그아웃·`null` 반환
   - [x] `data_extraction_rules.xml`·`backup_rules.xml` 추가 및 `AndroidManifest.xml` 적용으로 Android 12+ 클라우드 백업 및 기기 간 직접 전송(D2D) 차단
 
+### Phase 23: AI 오늘의 메뉴 추천 고도화 (내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천)
+사용자가 현재 냉장고에 보유 중인(`ACTIVE`) 식재료를 원하는 만큼 직접 선택해 주재료로 우선 추천받고, **"냉장고에 있는 재료로만 추천"** 체크박스 활성화 시 기본 양념류 외 추가 장보기 없이 만들 수 있는 메뉴만 추천하며 불필요한 가격 비교 단계(`price_researcher`/`daiso-mcp`)를 생략합니다.
+- [x] **설계 문서 선 업데이트**: `05-ai-menu-recommendation.md`, `04-api-spec.md`, `02-roadmap.md`, `05-ui-design-guidelines.md` 갱신 및 Phase 23 등록
+- [x] **Stitch MCP UI 시안 확정**: `오늘 메뉴` 메인/결과 카드·유튜브 영상 프리뷰 시안(`projects/14231993319818513329/screens/58c35bd0d4484e9c81917298eec0b1b3`), `오늘 메뉴 - AI 추천 실행 중 (스피너)` 시안(`projects/14231993319818513329/screens/8eb38e1cc3e14fd8946349edced96dd4`) 및 `내 냉장고 식재료 복수 선택 (바텀시트 모달)` 시안(`projects/14231993319818513329/screens/6a1f02cd44cd4435aa47d19c069db325`) 생성·등록
+- [ ] **FastAPI 백엔드(`server/`) 구현**:
+  - [ ] `MenuRecommendationRequest`에 `selected_item_ids`(중복 제거·양의 정수·최대 30개) 및 `fridge_only`(기본 `false`) 추가, 응답 스키마에 `fridge_only`/`selected_item_ids`/`selected_item_names`/`fallback_notice`/`used_selected_items`/`pantry_seasonings`/`youtube_url`/`youtube_video_id`/`youtube_title` 확장 (DB 마이그레이션 불필요)
+  - [ ] `menu_recommendations.py` 라우터에서 일일 한도 선점 전 `selected_item_ids` 가구 소속·`ACTIVE` 일괄 검증(`400 INVALID_SELECTED_ITEMS`, 타 가구 IDOR 차단) 및 `fridge_only` 빈 냉장고 검증(`400 EMPTY_FRIDGE_INVENTORY`)
+  - [ ] `menu_agent.py` 파이프라인(`load_inventory`, `compact_inventory_for_prompt`, `DeepAgents` `price_researcher`/`daiso_tools` 조건부 생략, `Fast` 마트 프리패치 생략·전용 프롬프트, `BASIC_PANTRY_STAPLES` 화이트리스트 기반 `verify_and_match_output` 엄격 검증, 2단계 폴백 및 `NO_FRIDGE_ONLY_MENU_FOUND` 한도 미차감, `stub` 모드) 반영
+  - [ ] `RecommendedMenu` 유튜브 영상(`youtube_url`·`youtube_video_id`·`youtube_title`) 호스트/11자 ID 추출·oEmbed 실존 검증(환각 ID 제거) 및 `DeepAgents`/`Fast`(선택적 `YOUTUBE_API_KEY` 연동)/`Stub` 반영
+  - [ ] `pytest` 단위·통합·AI Tier 1~3 테스트 추가 및 `ruff check .`·`pytest` 전체 통과
+- [ ] **Android(`android/`) 구현**:
+  - [ ] `Dtos`·`DomainModels`·`FridgeRepository`·`MainViewModel`·`MainActivity`에 `selectedItemIds`, `fridgeOnly`, `activeItems`, `categories`, 응답 확장 필드(유튜브 영상 포함) 연동
+  - [ ] `TodayMenuScreen` 조건 카드에 선택 식재료 칩 프리뷰·`냉장고에 있는 재료로만 추천` 체크박스 추가 및 `IngredientPickerBottomSheet`(검색·동적 카테고리 필터·임박순 복수 선택·초기화) 구현
+  - [ ] 추천 실행 중 전용 **`MenuGeneratingProgressCard`**(스피너·실시간 진행 단계·경과 시간·스켈레톤) 표시 및 완료(`SUCCEEDED`) 시 신규 추천 ID 자동 선택·결과 즉시 반영
+  - [ ] 추천 결과 카드(`냉장고 재료 전용` 배지, 주재료 강조, `pantry_seasonings`, 장보기 불필요 안내, `fallbackNotice` 배너), `NO_FRIDGE_ONLY_MENU_FOUND` 폴백 가이드 카드, **유튜브 16:9 썸네일 프리뷰 카드 & 인앱 유튜브 플레이어(`youtube-nocookie.com/embed` + 도메인 허용 목록 + `유튜브 앱으로 열기` 폴백)** 구현
+  - [ ] Android 단위 테스트 추가 및 `testDebugUnitTest`·`assembleDebug` 검증 *(참고: `AI_MENU_TEMPORARILY_DISABLED` 플래그 유지/해제 여부는 구현 착수 시 사용자 확인)*
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -362,6 +379,7 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 ---
 
 ## 변경 이력
+- **2026-12-08**: **Phase 23(AI 오늘의 메뉴 추천 고도화 — 내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천 & 실행 중 스피너/완료 자동 반영 & 유튜브 영상 바로 보기) 설계 문서 선 업데이트 및 Stitch 시안 3종 확정** — `05-ai-menu-recommendation.md`, `04-api-spec.md`, `05-ui-design-guidelines.md`, `02-roadmap.md` 갱신 및 Stitch 시안(`58c35bd0d4484e9c81917298eec0b1b3`, `8eb38e1cc3e14fd8946349edced96dd4`, `6a1f02cd44cd4435aa47d19c069db325`) 등록.
 - **2026-12-07**: **Phase 22(보안 진단 이슈 1~6 일괄 하드닝) 완료** — `server/`(`/health` `android_download_url` 제거·`Caddyfile`/`compose.prod.yml` 비인증 `/releases/` 정적 서빙 제거·인증 기반 `/releases/android/latest(.apk)` 신설, 인박스 `limit_inbox` 및 `InboxPrincipal` 운영자/본인 권한 분리, AI 추천 일일 한도 `RUNNING` 원자적 선점·`exclude_ingredients` 50자 제한, `/auth/refresh` 조건부 `UPDATE`) 및 `android/`(`ENABLE_IN_APP_APK_UPDATER=false` 기본 전환, `InAppApkUpdater` 호스트·경로·SHA-256·패키지/서명 검증, `TodayMenuScreen` `isSafeExternalWebUrl`, `TokenCipher` 평문 폴백 제거, `data_extraction_rules.xml`·`backup_rules.xml` D2D/백업 차단) 구현. 백엔드 `ruff check .`·`pytest -q`(`76 passed, 1 skipped`) 및 Android Gradle 8.12 `testDebugUnitTest`(`38 passed`)·`assembleDebug` 통과.
 - **2026-12-06**: **Phase 21.2(OCI 미디어 영속 볼륨 `media_data` 쓰기 권한 `PermissionError` 핫픽스)** — 원격 진단 리포트 #1(`PUT /api/v1/media/upload/...` HTTP 500 `PermissionError`) 원인 해결을 위해 `server/Dockerfile`에 `/app/data/media` 선 생성·`appuser` 소유권 부여 및 `.github/workflows/deploy-server.yml` 배포 시 기존 `media_data` 볼륨 소유권 보정 추가.
 - **2026-12-06**: **Phase 21.1(Google Play API 36 타겟팅 및 네이티브 디버그 심볼 포함)** — Google Play 필수 요구사항 충족을 위해 `compileSdk`/`targetSdk`를 `36`으로 상향하고 `release` 빌드에 `ndk.debugSymbolLevel = "SYMBOL_TABLE"` 적용.
