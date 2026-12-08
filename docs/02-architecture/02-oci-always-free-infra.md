@@ -1,7 +1,7 @@
 # 02. OCI Always Free 및 무료 DB 인프라 설계
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-21  
+> **최종 수정일**: 2026-12-08  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [백엔드 개발·배포 가이드](../04-guides/01-backend-setup.md)
 
 ---
@@ -90,9 +90,38 @@ flowchart LR
 
 ---
 
+## 7. OCI Ampere(A1) 자리 감시 서비스 (`ampere-watcher`)
+
+현재 운영 VM(`VM.Standard.E2.1.Micro`)보다 사양이 큰 Always Free Ampere 인스턴스(`VM.Standard.A1.Flex`, 무료 한도 총 4 OCPU / 24GB)는 리전 용량이 부족해 생성이 자주 실패합니다(`Out of host capacity`). 자리가 났을 때 바로 알 수 있도록 감시 컨테이너를 API 서버와 함께 운영합니다.
+
+- **실행 방식**: `server/compose.prod.yml`의 `ampere-watcher` 서비스. 별도 실행 절차 없이 Docker Compose로 API 서버와 함께 뜹니다.
+  - 빌드: `server/ampere-watcher/Dockerfile` (`python:3.12-slim` + `oci` SDK, 열린 포트 없음)
+  - 리소스: `mem_limit: 256m`, `restart: unless-stopped`, 로그 `5MB × 2개` 로테이션
+  - 배포: `.github/workflows/deploy-server.yml`에서 `api`와 함께 `ampere-watcher` 이미지도 재빌드
+- **동작 모드** (`config.toml`의 `mode`):
+  - `off`: 감시하지 않음
+  - `notify`: 용량 리포트 API로 자리 여부만 확인하고 알림 (리전 전체 기준이라 무료 계정은 AVAILABLE이어도 실제 생성이 실패할 수 있음)
+  - `launch`: 인스턴스 생성을 직접 시도하고 성공 시 알림 (무료 계정에 권장). `display_name`과 같은 이름의 인스턴스가 이미 있으면 생성하지 않음
+  - 확인 주기 `interval_seconds` 최소 30초(권장 60초, 너무 짧으면 OCI 429), 재알림 간격 `renotify_minutes`
+- **알림 채널**: 이메일(SMTP), 텔레그램, 디스코드 웹훅, ntfy 중 `enabled = true`인 채널로 발송
+- **설정·비밀 관리**:
+  - 설정 파일은 VM의 `server/ampere-watcher/config/config.toml`(예시: `config.example.toml`)과 OCI API 개인 키 `config/oci_api_key.pem`이며, 컨테이너 `/config`에 읽기 전용으로 마운트됩니다.
+  - `config/` 내용은 `.gitignore`로 제외되어 git에 올라가지 않고, 배포 시 `git reset --hard`에도 지워지지 않습니다. 권한은 `chmod 600`으로 둡니다.
+  - OCI 인증은 API 키(`auth = "api_key"`) 또는 인스턴스 주체(`auth = "instance_principal"`)를 지원합니다.
+- **안전 장치**: 설정 파일이 없거나 할 일이 끝나면 종료하지 않고 대기하므로 재시작 루프가 생기지 않고, API 서버 배포에 영향을 주지 않습니다.
+- **운영 명령** (저장소 루트에서, `C="docker compose -f server/compose.prod.yml"`):
+  - `$C run --rm ampere-watcher --test-notify`: 알림 채널 확인
+  - `$C run --rm ampere-watcher --once`: OCI 연결 확인(1회 조회)
+  - `$C restart ampere-watcher`: 설정 변경 반영
+  - `$C logs -f ampere-watcher`: 로그 확인
+- 상세 설정 절차: [`server/ampere-watcher/README.md`](../../server/ampere-watcher/README.md)
+
+---
+
 ## 변경 이력
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
 | 2026-11-21 | 실제 생성된 OCI 리소스(`ap-tokyo-1`, VCN `RefriManager`, `VM.Standard.E2.1.Micro` / Oracle Linux 9) 및 2단계 DB 전환·CI/CD 구성 반영 | `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-11-21 | 품목 사진 등록·상세페이지 조회를 위한 2단계 WebP 규격(`detail 1280px` + `thumb 400px`), OCI Object Storage(20GB Always Free)/Pre-signed URL 및 소비·폐기 후 30일 TTL 정리 정책 반영 | `docs/02-architecture/02-oci-always-free-infra.md` |
+| 2026-12-08 | OCI Ampere(A1) 자리 감시/알림 서비스 `ampere-watcher`(Docker Compose 서비스, notify/launch 모드, 알림 채널, VM 전용 설정·키 관리, CI 재빌드) 반영 | `server/ampere-watcher/`, `server/compose.prod.yml`, `.github/workflows/deploy-server.yml`, `.gitignore` |
