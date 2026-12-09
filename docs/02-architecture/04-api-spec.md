@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-08  
+> **최종 수정일**: 2026-12-09  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -256,7 +256,7 @@
 **구현 확정 사항 (Phase 23)**:
 - **검증 순서**: `400 INVALID_SELECTED_ITEMS` / `400 EMPTY_FRIDGE_INVENTORY` 검증은 일일 한도 확인(`429`)과 `RUNNING` 선점보다 먼저 수행되며, `async_mode=true`여도 POST 응답으로 즉시 반환됩니다(레코드 미생성). `INVALID_SELECTED_ITEMS`의 `details`에는 어떤 ID가 잘못되었는지 포함하지 않습니다.
 - **`NO_FRIDGE_ONLY_MENU_FOUND`**: 동기 모드는 `422` 에러 봉투(`details`: `fridge_only`, `selected_item_ids`, `quota_consumed=false`), 비동기 모드(Android 기본)는 `201 RUNNING` 이후 `GET /menu-recommendations/{id}` 폴링에서 `status="FAILED"`, `error_code="NO_FRIDGE_ONLY_MENU_FOUND"`로 전달됩니다.
-- **요청 스키마 검증 오류**: `selected_item_ids` 31개 이상(중복 제거 후)·0/음수·비정수는 FastAPI 기본 `422` (`{"detail": [...]}`) 형식으로 반환되므로, 클라이언트는 HTTP 상태가 아닌 `error.code`로 Phase 23 오류를 구분합니다(일일 한도 미차감).
+- **요청 스키마 검증 오류**: `selected_item_ids` 31개 이상(중복 제거 후)·0/음수·비정수는 서버 기본 요청 검증 `422` (`{"detail": [...]}`) 형식으로 반환되므로(Phase 25 Rust 서버도 동일 형식 유지), 클라이언트는 HTTP 상태가 아닌 `error.code`로 Phase 23 오류를 구분합니다(일일 한도 미차감).
 - **응답 공통 필드**: `fridge_only`, `selected_item_ids`, `selected_item_names`는 `RUNNING`/`FAILED` 레코드에도 포함되며, 생성·단건 조회·목록 조회 응답 모두 동일 스키마를 사용합니다. Phase 23 이전 레코드는 기본값(`false`, `[]`, `null`)으로 역직렬화됩니다.
 - **길이 상한**: `youtube_video_id` 11자(`^[A-Za-z0-9_-]{11}$`), `youtube_url` 500자, `youtube_title` 200자, `fallback_notice` 300자.
 
@@ -508,6 +508,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-09 | Phase 25 백엔드 Rust(Axum + SQLx) 전환 — REST 계약(경로·JSON 필드·에러 코드·상태 코드)은 변경 없음. 요청 검증 `422` 설명에서 FastAPI 의존 표현 제거. 차등 비교로 확인된 허용 차이(느슨한 타입 입력 `422`, 인증 누락 시 `401` 우선, 끝 슬래시 리다이렉트 없음, 미디어 `Range` 미지원 등)는 [테스팅 전략 2.6절](../04-guides/03-testing-strategy.md#26-fastapi--rust-차등-비교-하네스-scriptsparity_checkpy) 참고 | `server/src/routes/`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-08 | Phase 24 구현 완료 반영 — `provider_preference` 생략/`null` 시 `AI_ROUTING_STRATEGY` 적용, `RUNNING` 자리표시 `model_name`=`openai_bulk` 모델(점검 중 수정), 서버↔Android 계약(`/status` 확장, `/usage` 전체 키, `usage_summary`, `AiQuotaBucketStatus`, `429 AI_FREE_QUOTA_EXHAUSTED` `details`) 일치 확인 | `docs/02-architecture/04-api-spec.md`, `server/app/schemas/menu_recommendation.py`, `server/app/api/routers/menu_recommendations.py` |
 | 2026-12-08 | Phase 24 Gemini 기본 모델 `gemini-3.8-flash` 변경(예시 JSON 갱신) 및 `GEMINI_FALLBACK_MODELS` 폴백 사용량의 `gemini_free` 버킷 합산 규칙 추가 | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-08 | Phase 24 멀티 LLM 티어드 라우팅·무료 한도 관리 — 요청 `provider_preference`, 응답 `usage_summary`(`total_tokens`, `input_tokens`, `output_tokens`, `search_calls`, `models_used`, `breakdown`), `AiQuotaBucketStatus` 스키마, `GET /menu-recommendations/status` 확장(`quotas`, `routing_strategy`, `strict_free_tier_guard`, `active_providers`), 신규 `GET /menu-recommendations/usage`, 에러 코드 `429 AI_FREE_QUOTA_EXHAUSTED`(한도 미차감) 및 검사 순서 명세 추가 | `docs/02-architecture/04-api-spec.md` |

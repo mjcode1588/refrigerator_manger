@@ -9,7 +9,8 @@
 - **설계 및 명세 기준**: `docs/` 디렉토리를 프로젝트의 단일 기준(Single Source of Truth)으로 삼습니다. ([docs/README.md](./docs/README.md))
 - **UI/UX 디자인 기준**: 신규 화면 및 UI 개편 시 **Google Stitch MCP**로 먼저 시안을 생성·확정한 뒤, 확정된 디자인을 기준으로 구현을 진행합니다. ([docs/04-guides/05-ui-design-guidelines.md](./docs/04-guides/05-ui-design-guidelines.md))
 - **주요 구현 디렉토리**:
-  - `server/`: FastAPI 백엔드 (다중 DB 지원, Alembic, pytest)
+  - `server/`: Rust 백엔드 크레이트 `fridge-server` (Axum 0.8 + SQLx 0.9, PostgreSQL/SQLite, `server/migrations/` SQL 마이그레이션, `cargo test`)
+  - `legacy/fastapi-server/`: Phase 25 이전 FastAPI 백엔드 (참고·롤백·차등 비교용, 배포하지 않음)
   - `android/`: Kotlin + Jetpack Compose Android 앱 (Room, WorkManager, Hilt)
   - `web-proto/`: Phase 3 기능 실험용 경량 웹 프로토타입
   - `backend/`, `front/`: 기존 저장소 코드 (참고용)
@@ -60,6 +61,6 @@
 - [ ] 사용자의 명시적인 구현 지시가 없는 상태에서 임의로 코드 구현을 시작하지 않았는가?
 - [ ] 개발 착수 전 관련 `docs/` 문서를 먼저 확인하고, 필요한 명세·설계 업데이트 및 `02-roadmap.md` Phase 등록을 선행한 뒤 구현했는가?
 - [ ] 구현 완료된 Phase 항목을 `docs/01-planning/02-roadmap.md`에 `[x]`로 반영했는가?
-- [ ] 변경한 기능/모듈의 자동화 테스트(`pytest`, Gradle 테스트 등)가 통과했는가?
+- [ ] 변경한 기능/모듈의 자동화 테스트(`server/`: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`(필요 시 `TEST_PG_URL`로 PostgreSQL 모드), Android: Gradle 테스트 등)가 통과했는가?
 - [ ] 이번 수정·업데이트 내역이 해당하는 `docs/` 문서에 반영되고, `최종 수정일` 및 변경 기록이 남겨졌는가?
 - [ ] 새 문서가 추가된 경우 `docs/README.md` 목차가 갱신되었는가?

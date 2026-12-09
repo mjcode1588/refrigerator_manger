@@ -1,7 +1,7 @@
 # 02. Android 앱 개발 가이드 (Kotlin + Compose + Room + WorkManager)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-07  
+> **최종 수정일**: 2026-12-09  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [유통기한 로컬 알림 명세](../03-features/03-expiry-notification.md)
 
 ---
@@ -54,7 +54,7 @@ app/src/main/java/com/fridge/manager/
 ## 3. Room 로컬 캐시 및 동기화 전략
 
 - **Single Source of Truth (읽기)**: UI는 Room의 `Flow<List<ItemEntity>>`를 구독하여 화면 진입 시 즉시 데이터를 표시합니다.
-- **네트워크 갱신**: 화면 진입 또는 Pull-to-Refresh 시 FastAPI에서 최신 데이터를 받아 Room을 트랜잭션으로 갱신(`@Transaction` upsert/replace)합니다.
+- **네트워크 갱신**: 화면 진입 또는 Pull-to-Refresh 시 백엔드 API(Phase 25부터 Rust 서버)에서 최신 데이터를 받아 Room을 트랜잭션으로 갱신(`@Transaction` upsert/replace)합니다.
 - **쓰기 작업**: 품목 등록/수정/소비/폐기는 서버 API 성공 후 응답 결과를 Room에 즉시 반영하여 데이터 일관성을 유지합니다.
 
 ---
@@ -158,6 +158,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-09 | Phase 25 백엔드 Rust 전환 반영 — 네트워크 갱신 설명의 서버 명칭 갱신(REST 계약 동일, 앱 변경 없음) | `docs/04-guides/02-android-setup.md` |
 | 2026-12-07 | Phase 22 보안 하드닝 — `ENABLE_IN_APP_APK_UPDATER=false` 기본 전환, `InAppApkUpdater` 호스트·경로·SHA-256·패키지/서명 검증, `TokenCipher` 평문 폴백 제거, `data_extraction_rules.xml`·`backup_rules.xml` D2D/백업 차단, 외부 URL 스킴 검증 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `res/xml/`, `TokenCipher.kt`, `InAppApkUpdater.kt`, `FridgeRepository.kt`, `MainActivity.kt`, `TodayMenuScreen.kt` |
 | 2026-12-06 | Phase 21.1 — Google Play API 36 필수 정책 대응(`compileSdk`/`targetSdk = 36`) 및 `debugSymbolLevel = "SYMBOL_TABLE"` 적용 | `android/app/build.gradle.kts`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/02-android-setup.md` |
 | 2026-12-06 | Phase 21 — Google Play 내부 테스트 트랙 `.aab` 빌드·자동 업로드(`com.mjcode.fridgemanager`, `REQUEST_INSTALL_PACKAGES` 제거, `PLAY_SERVICE_ACCOUNT_JSON`) 가이드 추가 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `scripts/smoke_test_release_apk.sh`, `.github/workflows/deploy-android-apk.yml`, `docs/04-guides/02-android-setup.md` |

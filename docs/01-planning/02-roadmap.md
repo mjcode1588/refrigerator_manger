@@ -81,7 +81,7 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `HttpLoggingInterceptor.redactHeader("Authorization")` 마스킹, `proguard-rules.pro` 직렬화/Retrofit 규칙 추가 및 `.gitignore`에 `android/local.properties` 등록
 - [x] **GitHub Actions CI/CD (`deploy-server.yml`) 보완**:
   - [x] `uv sync --frozen --extra dev` 및 `uv run --extra dev` 적용으로 `[project.optional-dependencies] dev`(`ruff`, `pytest`) 미설치 오류(`Failed to spawn: ruff`) 해결 및 `ruff check` 린트 통과 확인
-- [ ] Android ↔ OCI FastAPI ↔ 선택 DB(Oracle ADB / Supabase) 종단간(E2E) 연동 검증
+- [ ] Android ↔ OCI 백엔드 API(Phase 25부터 Rust) ↔ PostgreSQL 종단간(E2E) 연동 검증 (Oracle ADB는 Phase 25에서 지원 종료)
 - [ ] 네트워크 오프라인/지연 상황에서의 Room 캐시 폴백 및 에러 처리 검증
 - [ ] 무료 티어 리소스 사용량(CPU/RAM/DB 스토리지/트래픽) 및 7일 미사용 자동 중지/일시정지 대응 점검
 - [ ] 가족 구성원 기기 설치(APK 배포 또는 Google Play 내부 테스트 트랙) 및 추후 확장 기능(바코드/AI/레시피 등) 검토
@@ -392,12 +392,12 @@ FastAPI(`server/`) 백엔드를 **Rust(Axum + SQLx)**로 재작성해 동일한 
 - **결정 사항**: 프레임워크 Axum 0.8 + SQLx 0.9, DB는 **PostgreSQL(운영/Supabase) + SQLite(개발·테스트)** 지원(**Oracle ADB 지원 종료**), AI 메뉴 추천은 `fast` 파이프라인만 포팅(`AI_MENU_PIPELINE=deepagents` 요청도 `fast`로 처리), FastAPI 코드는 `legacy/fastapi-server/`로 이동해 참조·롤백용으로 보존.
 - [x] **설계 문서 선 업데이트 및 Phase 25 등록** (`02-roadmap.md`)
 - [x] **공통 기반**: 설정(동일 환경변수·기본값·운영 보안 Fail-Fast), 에러 응답(`{"error": {...}}`/422 `detail`), PostgreSQL·SQLite 공용 DB 계층, Alembic 리비전 체인(`alembic_version`) 호환 마이그레이션 실행기(0001~0011, `pg_dump -s` 결과 Alembic과 동일 확인), JWT·scrypt(기존 해시 호환), 레이트리밋·프록시 IP, Request-ID·Gzip·CORS 미들웨어, 헬스체크, 주기 정리 작업
-- [ ] **인증·가구**: `auth`, `households` 라우터
-- [ ] **재고**: `categories`, `locations`, `items`, `activities`, `media` 라우터
-- [ ] **장보기·진단·피드백·릴리스**: `shopping_items`, `diagnostics`, `feedback`, `releases` 라우터
-- [ ] **AI 메뉴 추천**: `menu_recommendations` 라우터, 쿼터·라우팅(`ai_quota`), Gemini/OpenAI REST 클라이언트, fast 파이프라인, daiso-mcp·YouTube 검증
-- [ ] **검증**: 기존 pytest 시나리오를 Rust 통합 테스트로 포팅(SQLite + PostgreSQL), FastAPI ↔ Rust 차등(differential) 응답 비교 테스트, 코드 리뷰
-- [ ] **배포**: 멀티스테이지 Dockerfile, `compose.prod.yml`, `deploy-server.yml`(cargo fmt/clippy/test) 갱신, 관련 `docs/` 반영
+- [x] **인증·가구**: `auth`, `households` 라우터 — `tests/auth_households.rs`(14)·`tests/auth_security.rs`(13) 포팅
+- [x] **재고**: `categories`, `locations`, `items`, `activities`, `media` 라우터 — `tests/inventory_*.rs`(10) 포팅, SQLite `0005`~`0007` PK(`id BIGINT` → `INTEGER PRIMARY KEY`) 자동 증가 보정
+- [x] **장보기·진단·피드백·릴리스**: `shopping_items`, `diagnostics`, `feedback`, `releases` 라우터 — `tests/shopping_items_api.rs`·`diagnostics_api.rs`·`feedback_api.rs`·`releases_api.rs`(20) 포팅
+- [x] **AI 메뉴 추천**: `menu_recommendations` 라우터, 쿼터·라우팅(`ai_quota`), Gemini/OpenAI REST 클라이언트, fast 파이프라인, daiso-mcp·YouTube 검증 — `fast`·`stub`만 포팅(`deepagents` 설정 시 경고 후 `fast`), OpenAI는 Chat Completions 구조화 출력, Phase 24 쿼터·라우팅 전체 포팅, `tests/ai_*.rs`(77)
+- [x] **검증**: 기존 pytest 시나리오를 Rust 통합 테스트로 포팅(SQLite + PostgreSQL), FastAPI ↔ Rust 차등(differential) 응답 비교 테스트, 코드 리뷰 — `cargo test` **195개** 통과(SQLite·`TEST_PG_URL` PostgreSQL 모드), `fmt`/`clippy -D warnings` 통과, `scripts/parity_check.py` **533/554 단계 일치**(나머지 21건은 느슨한 타입 입력 `422`·`500` 대신 `422/401`·인증 우선 검사·끝 슬래시 `307` 없음·미디어 `Range` 미지원·JSON `Content-Type` 미검사·`HEAD` 허용·gzip APK chunked 전송 등 허용된 차이로 문서화), 발견된 불일치 4건 수정 및 `tests/parity_regressions.rs` 회귀 테스트 추가
+- [x] **배포**: 멀티스테이지 Dockerfile, `compose.prod.yml`, `deploy-server.yml`(cargo fmt/clippy/test) 갱신, 관련 `docs/` 반영 — CI에서 Buildx 이미지 빌드 후 `docker save/load`로 VM 전달(`up -d --no-build`), 롤백 절차 문서화. **운영 반영은 승인 후 `main` 머지 시 자동 배포로 진행**(문서 작성 시점 미배포)
 
 ---
 
@@ -411,6 +411,7 @@ FastAPI(`server/`) 백엔드를 **Rust(Axum + SQLx)**로 재작성해 동일한 
 
 ## 변경 이력
 
+- **2026-12-09**: **Phase 25(백엔드 Rust 전환) 구현·검증 완료** — 인증·가구, 재고, 장보기·진단·피드백·릴리스, AI 메뉴 추천(fast/stub, Phase 24 쿼터·라우팅) 라우터 포팅, `cargo test` 195개(SQLite + PostgreSQL) 및 FastAPI ↔ Rust 차등 비교 533/554 일치(허용 차이 21건 문서화), CI 이미지 빌드 → `docker save/load` 배포 파이프라인·롤백 절차 정리. Oracle ADB 지원 종료에 따라 인프라·백엔드 가이드·테스트 전략·AI 명세·`README.md`·`Agents.md`·`server/.env.example` 갱신. 운영 배포는 승인 후 `main` 머지 시 진행.
 - **2026-12-09**: **Phase 25(백엔드 Rust 전환) 등록 및 공통 기반 구현** — FastAPI 서버를 `legacy/fastapi-server/`로 이동, `server/`에 Axum + SQLx 크레이트와 Alembic 호환 마이그레이션(PostgreSQL/SQLite) 추가.
 - **2026-12-08**: **Phase 24(멀티 LLM 티어드 라우팅 & 무료 한도 사용량 관리) 백엔드·Android 구현 완료 및 크로스스택 계약 점검** — `server/`(`config.py` 버킷·라우팅·가드 설정, `ai_quota.py` 버킷 집계·`task_role` 라우팅·상위 모델 자동 강등·`429 AI_FREE_QUOTA_EXHAUSTED` 선점 전 판정, `gemini_client.py` `httpx` REST + Google Search Grounding·`gemini-3.8-flash` → `gemini-3.5-flash-lite`,`gemini-4-hydrogen` 폴백, `menu_agent.py` 사용량 기록·strict 가드, `db/models/ai_usage_log.py` + Alembic `0011_add_ai_usage_logs`, `/status` 확장·신규 `/usage`) 및 `android/`(`AiUsageLogic.kt`, `AiMenuPreferences.kt`, `TodayMenuPhase24Components.kt` 무료 AI 사용량 대시보드·모델 선택·`이번 추천 사용량`·한도 소진 안내 카드, `error.code` 기반 `429` 분리) 구현. 점검 결과 `provider_preference` 4종·`/status`·`/usage`·`usage_summary`·`AiQuotaBucketStatus`·`429` `details` 키가 서버↔Android 일치. 점검 중 `RUNNING` 자리표시 `model_name`이 상위 모델(`gpt-6-luna`)로 기록되던 문제를 `openai_bulk` 모델로 수정(`menu_recommendations.py`). 백엔드 `ruff check .` 통과·`pytest -q`(`224 passed, 1 skipped`, 수정 후 재검증), Android `testDebugUnitTest`(`81 passed`)·`assembleDebug` 통과. **Stitch MCP 시안 항목은 미완료**(구현이 시안 확정 전에 진행됨 — 후속 시안 생성·대조 필요).
 - **2026-12-08**: **Phase 24 Gemini 기본 모델 변경** — `gemini_free` 기본 모델을 `gemini-3.8-flash`로 변경하고 선택적 폴백 `GEMINI_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-4-hydrogen` 반영 (`02-roadmap.md`, `05-ai-menu-recommendation.md`, `03-database-erd.md`, `04-api-spec.md`).

@@ -1,96 +1,162 @@
-# 01. 백엔드 개발 및 다중 DB 배포 가이드 (FastAPI + Oracle ADB / Supabase)
+# 01. 백엔드 개발 및 배포 가이드 (Rust Axum + SQLx / PostgreSQL · SQLite)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-30  
-> **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md)
+> **최종 수정일**: 2026-12-09  
+> **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
+
+> [!NOTE]
+> **Phase 25(2026-12-09)부터 백엔드는 Rust 크레이트 `fridge-server`(`server/`)입니다.** 기존 FastAPI 서버는 `legacy/fastapi-server/`로 이동해 참조·롤백용으로만 보존하며 배포하지 않습니다. REST 계약(`/api/v1/...` 경로·JSON 필드·에러 코드·상태 코드)과 환경 변수 이름·기본값은 그대로 유지됩니다.
 
 ---
 
-## 1. 권장 백엔드 기술 스택 및 다중 DB 드라이버
+## 1. 백엔드 기술 스택
 
 | 항목 | 라이브러리 / 도구 | 비고 |
 |---|---|---|
-| Python | 3.12+ | ARM64(`A1.Flex`) 및 x86_64 호환 |
-| Web Framework | `fastapi`, `uvicorn[standard]` | 비동기 REST API |
-| ORM & Migration | `sqlalchemy>=2.0`, `alembic` | 단일 모델/마이그레이션으로 다중 DB 지원 |
-| **Oracle 드라이버** | `oracledb` (`python-oracledb`) | **Thin 모드** 사용 (Instant Client 불필요) |
-| **PostgreSQL / Supabase 드라이버** | `psycopg[binary]` (또는 `asyncpg`) | Supabase PostgreSQL 및 로컬 Postgres 연결 |
-| Auth / Security | `PyJWT`, `httpx`, `cryptography` | Google/Kakao 토큰 검증 및 자체 JWT 발급 |
-| Testing | `pytest`, `pytest-asyncio`, `httpx` | 단위/통합 테스트 (SQLite 인메모리 또는 Docker Postgres) |
+| 언어 / 런타임 | Rust (stable, edition 2024) + `tokio` | ARM64(`A1.Flex`) 및 x86_64 호환, 단일 정적 바이너리 `fridge-server` |
+| Web Framework | `axum` 0.8, `tower-http` | 라우터·멀티파트 업로드, CORS·Gzip·요청 크기 제한·Request-ID 미들웨어 |
+| DB 접근 & 마이그레이션 | `sqlx` 0.9 (PostgreSQL + SQLite) | `server/migrations/{postgres,sqlite}/NNNN_*.sql` + 자체 실행기(`src/db/migrate.rs`, Alembic `alembic_version` 호환) |
+| Auth / Security | `jsonwebtoken`, `scrypt`(기존 해시 호환), `sha2`, `subtle` | 자체 JWT 발급·검증, 레이트리밋·프록시 신뢰 대역(`ipnet`) |
+| 외부 HTTP | `reqwest` (rustls) | OpenAI Chat Completions·Gemini REST·daiso-mcp·YouTube 호출 |
+| 직렬화 / 검증 | `serde`, `serde_json`, `serde_path_to_error` | 요청 검증 실패 시 기존과 같은 `422` `{"detail": [...]}` 형식 |
+| 로깅 | `tracing`, `tracing-subscriber` | `RUST_LOG`(기본 `info,sqlx=warn,tower_http=warn`) |
+| Testing | `cargo test` (`#[tokio::test]` 통합 테스트, `server/tests/`) | SQLite 인메모리 기본, `TEST_PG_URL` 지정 시 PostgreSQL |
 
----
-
-## 2. 다중 DB 연결 추상화 구조 (`DB_PROVIDER` 기반)
-
-백엔드는 환경 변수(`DB_PROVIDER`, `DATABASE_URL`)만 변경하면 코드 수정 없이 **Oracle Autonomous DB**, **Supabase PostgreSQL**, **로컬 PostgreSQL/SQLite** 간 전환이 가능하도록 DB 엔진 팩토리를 구성합니다.
-
-### 2.1 Option A: Oracle Autonomous Database 연결
-- **URL 형식**: `oracle+oracledb://<user>:<password>@<dsn>`
-- **One-Way TLS (권장)**: OCI ADB 콘솔에서 mTLS 비활성화 + ACL에 OCI VM IP 등록 → Wallet 없이 DSN만으로 접속.
-- **mTLS (Wallet 사용 시)**: `Wallet.zip`을 안전 경로(`/etc/oci-wallet`, 권한 `600`)에 두고 `connect_args`에 `config_dir`, `wallet_location`, `wallet_password` 주입.
-- **헬스체크 쿼리**: `SELECT 1 FROM DUAL` (엔진 팩토리에서 `DB_PROVIDER=oracle`일 때 자동 선택).
-
-### 2.2 Option B: Supabase (PostgreSQL) 연결
-- **URL 형식**: `postgresql+psycopg://<user>:<password>@<supabase-pooler-host>:5432/postgres?sslmode=require`
-- **Supavisor Pooler 권장**: OCI VM이 IPv4 전용일 수 있으므로 Supabase 대시보드 > **Connect**에서 IPv4를 지원하는 **Session Pooler (`5432`)** 또는 **Transaction Pooler (`6543`)** 문자열을 사용합니다.
-- Transaction Pooler(`6543`) 사용 시 `connect_args={"prepare_threshold": None}`을 설정하여 Prepared Statement 충돌을 방지합니다.
-- **헬스체크 쿼리**: `SELECT 1` (엔진 팩토리에서 `DB_PROVIDER=supabase` / `postgres`일 때 자동 선택).
-
-> [!CAUTION]
-> `Wallet.zip`, `.env`, Supabase DB 비밀번호는 절대 Git 저장소에 커밋하지 않도록 `.gitignore`에 반드시 등록합니다.
-
----
-
-## 3. 환경 변수 예시 (`.env.example`)
-
-```env
-APP_ENV=production
-
-# 사용할 DB 프로바이더 선택: oracle | supabase | postgres | sqlite
-DB_PROVIDER=supabase
-DATABASE_URL=postgresql+psycopg://postgres.<project-ref>:<password>@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres?sslmode=require
-
-# [Option A: DB_PROVIDER=oracle 사용 시 예시]
-# DB_PROVIDER=oracle
-# DATABASE_URL=oracle+oracledb://ADMIN:<password>@<adb-dsn>
-# ORACLE_WALLET_DIR=
-# ORACLE_WALLET_PASSWORD=
-
-# DB 커넥션 풀 설정 (무료 티어 보호용 보수적 설정)
-DB_POOL_SIZE=5
-DB_MAX_OVERFLOW=5
-
-JWT_SECRET_KEY=<random-64-byte-hex>
-JWT_ACCESS_EXPIRE_MINUTES=30
-JWT_REFRESH_EXPIRE_DAYS=30
-
-GOOGLE_CLIENT_ID=<android-web-client-id>
-KAKAO_REST_API_KEY=<kakao-app-key>
+### 1.1 주요 디렉토리
+```text
+server/
+├── Cargo.toml / Cargo.lock
+├── Dockerfile                 # 멀티스테이지(rust:1-slim-trixie → debian:trixie-slim)
+├── compose.prod.yml           # api(fridge-server:latest) + caddy + postgres(local-db) + ampere-watcher
+├── Caddyfile
+├── .env.example
+├── migrations/
+│   ├── postgres/0001_initial_schema.sql … 0011_add_ai_usage_logs.sql
+│   └── sqlite/0001_initial_schema.sql … 0011_add_ai_usage_logs.sql
+├── src/
+│   ├── main.rs                # 기동·마이그레이션 재시도·`migrate`/`healthcheck` 서브커맨드
+│   ├── config.rs              # 환경 변수 → Settings (FastAPI Settings와 동일 키·기본값)
+│   ├── db/                    # PostgreSQL/SQLite 공용 DB 계층, 마이그레이션 실행기
+│   ├── routes/                # auth, households, categories, locations, items, activities, media,
+│   │                          # shopping_items, menu_recommendations, diagnostics, feedback, releases, health
+│   ├── services/              # 보관 장소 트리·활동 로그·미디어·진단 등 도메인 로직
+│   ├── ai/                    # 메뉴 추천 fast/stub 파이프라인, LLM 클라이언트, Phase 24 쿼터·라우팅
+│   ├── auth.rs / security.rs / rate_limit.rs / error.rs / jobs.rs (주기 정리 작업)
+└── tests/                     # 통합 테스트 (195개, 단위 테스트 포함)
 ```
 
 ---
 
-## 4. Alembic 마이그레이션 다중 DB 호환 체크리스트
+## 2. 로컬 개발 환경
 
-- 마이그레이션 스크립트에 특정 DB 전용 Raw SQL(`SERIAL`, `VARCHAR2`, `JSONB` 등)을 직접 작성하지 않고 SQLAlchemy 타입(`sa.BigInteger`, `sa.Identity()`, `sa.String`, `sa.Numeric`, `sa.DateTime(timezone=True)`)만 사용합니다.
-- **리비전 ID 길이 제한 (32자 이하)**: Alembic의 기본 `alembic_version.version_num` 컬럼은 `VARCHAR(32)`로 생성되므로, PostgreSQL/Oracle에서 `StringDataRightTruncation` 오류가 발생하지 않도록 모든 마이그레이션 `revision` ID는 반드시 **32자 이하**로 작성합니다(`pytest`에서 자동 검증).
-- DB 전환 시 새 DB에 `alembic upgrade head`를 실행하면 동일한 스키마가 즉시 생성됩니다.
+### 2.1 툴체인 설치
+```bash
+# rustup으로 stable 툴체인 설치 (rustfmt, clippy 포함)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+rustup component add rustfmt clippy
+rustc --version   # edition 2024 지원(1.85+) 필요
+```
+
+### 2.2 `.env` 준비 및 실행
+```bash
+cd server
+cp .env.example .env          # 기본값: DB_PROVIDER=sqlite, DATABASE_URL=sqlite:///./local_dev.db
+cargo run                     # .env를 읽고 마이그레이션 적용 후 http://0.0.0.0:8000 기동
+curl http://127.0.0.1:8000/api/v1/health
+```
+- 설정은 작업 디렉터리의 `.env`를 먼저 읽고, 실제 환경 변수가 있으면 그것이 우선합니다(키는 대소문자 구분 없음).
+- AI 키 없이 메뉴 추천을 확인하려면 `.env`에 `AI_MENU_MODE=stub`을 지정합니다.
+- 서브커맨드:
+  - `cargo run -- migrate` (운영: `fridge-server migrate`): 마이그레이션만 수행하고 종료
+  - `fridge-server healthcheck`: `GET http://127.0.0.1:${PORT}/api/v1/health` 호출 결과로 종료 코드 반환 (컨테이너 `HEALTHCHECK`용)
+
+> [!NOTE]
+> Rust 서버는 Swagger UI(`/docs`)·ReDoc·OpenAPI JSON을 제공하지 않습니다. API 계약은 [REST API 명세](../02-architecture/04-api-spec.md)를 기준으로 합니다.
+
+### 2.3 코드 품질 명령 (CI와 동일)
+```bash
+cd server
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked                                              # SQLite
+TEST_PG_URL=postgres://postgres@localhost:5432 cargo test        # 테스트마다 새 PostgreSQL DB 생성
+```
+테스트 구성과 FastAPI ↔ Rust 차등 비교 하네스는 [테스팅 전략](./03-testing-strategy.md#2-백엔드-테스팅-rust-axum--cargo-test)을 참고합니다.
 
 ---
 
-## 5. OCI Compute VM 배포 구성 (무과금)
+## 3. DB 연결 (`DB_PROVIDER` 기반)
 
-`server/Dockerfile`, `server/compose.prod.yml`, `server/Caddyfile`을 통해 **테스트(VM 내 Docker PostgreSQL)**와 **실제 운영(OCI Autonomous DB)**을 `.env` 설정만으로 전환할 수 있습니다.
+Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase)과 **SQLite**(개발·테스트)를 지원합니다.
 
-### 5.1 VM 초기 준비 (1회)
-1. **방화벽 및 포트 개방**:
-   - OCI 콘솔 VCN Security List / NSG에서 인바운드 `TCP 80, 443` 허용 (`SSH 22`는 본인 IP만).
-   - Ubuntu VM 내부 `iptables`에서 `80`, `443` 허용 후 영구 저장:
-     ```bash
-     sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-     sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-     sudo netfilter-persistent save
-     ```
+| `DB_PROVIDER` | 용도 | `DATABASE_URL` 예시 |
+|---|---|---|
+| `sqlite` (기본) | 로컬 개발·테스트 | `sqlite:///./local_dev.db`, `sqlite://./local_dev.db`, `sqlite::memory:` |
+| `postgres` | VM 내 Docker PostgreSQL (`COMPOSE_PROFILES=local-db`) | `postgresql+psycopg://fridge_user:fridge_password@postgres:5432/fridge` 또는 `postgres://...` |
+| `supabase` | Supabase Free Tier PostgreSQL | `postgresql+psycopg://postgres.<ref>:<pw>@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres?sslmode=require` |
+
+- **URL 형식 호환**: 기존 `.env`를 그대로 쓰도록 SQLAlchemy 형식(`postgresql+psycopg://`, `sqlite:///./x.db`)과 일반 `postgres://` URL을 모두 받습니다(드라이버 접미사는 자동 제거).
+- **Supabase Pooler**: OCI VM이 IPv4 전용일 수 있으므로 Supabase 대시보드 > **Connect**의 **Session Pooler(`5432`)** 또는 **Transaction Pooler(`6543`)** 문자열을 사용합니다. Transaction Pooler 사용 시 `SUPABASE_USE_TRANSACTION_POOLER=true`로 설정하면 SQLx Prepared Statement 캐시를 끕니다(`statement_cache_capacity(0)`).
+- **커넥션 풀**: 최대 연결 수 = `DB_POOL_SIZE + DB_MAX_OVERFLOW` (기본 5 + 5, 무료 티어 보호).
+- **Oracle ADB 지원 종료**: `DB_PROVIDER=oracle`이면 기동 시 오류로 종료합니다. `ORACLE_WALLET_*` 변수는 무시됩니다.
+
+> [!CAUTION]
+> `.env`, Supabase DB 비밀번호, JWT 시크릿은 절대 Git 저장소에 커밋하지 않습니다(`.gitignore` 등록).
+
+---
+
+## 4. 환경 변수
+
+환경 변수 이름과 기본값은 FastAPI 서버와 동일합니다(`server/src/config.rs`, 전체 목록은 `server/.env.example`). Rust 서버에서 새로 쓰거나 의미가 바뀐 항목은 아래와 같습니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `HOST` | `0.0.0.0` | 바인딩 주소 (기존 uvicorn `--host` 대체) |
+| `PORT` | `8000` | 바인딩 포트 (기존 uvicorn `--port` 대체) |
+| `FORWARDED_ALLOW_IPS` | `172.16.0.0/12` | `X-Forwarded-For`를 신뢰할 프록시 CIDR(쉼표 구분). 기존 `entrypoint.sh`의 uvicorn `--forwarded-allow-ips` 대체 |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI Chat Completions 기본 URL |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini REST 기본 URL |
+| `RUST_LOG` | `info,sqlx=warn,tower_http=warn` | 로그 레벨 (`tracing` EnvFilter 문법) |
+| `AI_MENU_PIPELINE` | `fast` | Rust 서버는 `fast`만 지원. `deepagents` 지정 시 경고 로그 후 `fast`로 실행 |
+| `AI_MENU_RECURSION_LIMIT` | `15` | deepagents 전용 — Rust 서버에서는 사용하지 않음 |
+| `DB_PROVIDER` | `sqlite` | `sqlite` / `postgres` / `supabase` (`oracle` 불가) |
+
+```env
+# 운영 예시 (server/.env)
+APP_ENV=production
+COMPOSE_PROFILES=local-db
+DB_PROVIDER=postgres
+DATABASE_URL=postgresql+psycopg://fridge_user:<password>@postgres:5432/fridge
+JWT_SECRET_KEY=<32자 이상 랜덤 문자열>
+ALLOW_DEV_LOGIN=false
+SITE_ADDRESS=myfridges.duckdns.org
+```
+
+---
+
+## 5. DB 마이그레이션
+
+- **구성**: Alembic `0001`~`0011`을 SQL로 이식한 `server/migrations/postgres/NNNN_*.sql`과 `server/migrations/sqlite/NNNN_*.sql`을 바이너리에 포함하며, 실행기(`src/db/migrate.rs`)의 `MIGRATIONS` 목록 순서대로 적용합니다.
+- **Alembic 호환**: 적용 리비전은 기존과 같은 `alembic_version` 테이블에 기록합니다. FastAPI 서버가 쓰던 DB는 `alembic_version.version_num`의 다음 리비전부터 이어서 적용되므로 **기존 운영 DB를 그대로 연결**할 수 있습니다(빈 DB에 Rust 마이그레이션을 적용한 결과와 Alembic 결과의 `pg_dump -s` 스키마가 동일함을 확인). 알 수 없는 리비전이 기록돼 있으면 기동을 중단합니다.
+- **자동 실행**: 서버 기동 시 DB 연결 + 마이그레이션을 **최대 5회(2초 간격) 재시도**한 뒤 서버를 시작합니다. `fridge-server migrate`는 마이그레이션만 수행합니다.
+- **SQLite PK 보정**: 레거시 Alembic이 SQLite에 `0005`~`0007` 테이블 PK를 `id BIGINT`로 만들어 자동 증가가 되지 않던 문제를 SQLite용 SQL에서 `INTEGER PRIMARY KEY`로 보정했습니다(PostgreSQL 스키마는 변경 없음).
+- **새 마이그레이션 추가 규칙**:
+  1. `server/migrations/postgres/NNNN_<name>.sql`과 `server/migrations/sqlite/NNNN_<name>.sql`을 **둘 다** 작성합니다.
+  2. `src/db/migrate.rs`의 `MIGRATIONS` 끝에 등록합니다. 리비전 ID는 `alembic_version.version_num`(`VARCHAR(32)`)에 맞게 **32자 이하**로 작성합니다.
+  3. `cargo test`(SQLite)와 `TEST_PG_URL=... cargo test`(PostgreSQL)로 양쪽 모두 검증합니다.
+
+---
+
+## 6. OCI Compute VM 배포 구성 (무과금)
+
+`server/Dockerfile`, `server/compose.prod.yml`, `server/Caddyfile`로 구성하며, 테스트·운영 DB는 `.env`만으로 전환합니다.
+
+### 6.1 Docker 이미지
+- **멀티스테이지 `server/Dockerfile`**: `rust:1-slim-trixie`에서 의존성 레이어 캐싱 후 릴리스 빌드(`strip`) → `debian:trixie-slim` 런타임(`ca-certificates`, `tzdata`), 비루트 `appuser`, `EXPOSE 8000`, `HEALTHCHECK`는 `fridge-server healthcheck`.
+- **1GB VM에서 컴파일하지 않음**: `E2.1.Micro`(1GB RAM)에서 Rust 릴리스 빌드는 불가능에 가까우므로 **GitHub Actions에서 이미지를 빌드**해 VM으로 전송합니다. `compose.prod.yml`의 `api` 서비스는 `image: fridge-server:latest`를 사용하고 `up -d --no-build`로 기동합니다.
+
+### 6.2 VM 초기 준비 (1회)
+1. **방화벽 및 포트 개방**: OCI 콘솔 Security List/NSG에서 인바운드 `TCP 80, 443` 허용(`SSH 22`는 본인 IP만), VM OS 방화벽(`firewalld`)에서도 `http`/`https` 개방.
 2. **Docker 및 Git 설치** 후 저장소 클론:
    ```bash
    git clone <repo-url> ~/refrigerator_manger
@@ -98,72 +164,64 @@ KAKAO_REST_API_KEY=<kakao-app-key>
    cp .env.example .env
    ```
 
-### 5.2 단계별 DB 전환 및 실행
-- **1단계 (테스트: VM 내 Docker PostgreSQL)**:
-  `server/.env`에 아래 항목을 설정하면 `postgres` 컨테이너가 함께 기동됩니다.
-  ```env
-  APP_ENV=production
-  COMPOSE_PROFILES=local-db
-  DB_PROVIDER=postgres
-  DATABASE_URL=postgresql+psycopg://fridge_user:fridge_password@postgres:5432/fridge
-  POSTGRES_USER=fridge_user
-  POSTGRES_PASSWORD=fridge_password
-  POSTGRES_DB=fridge
-  SITE_ADDRESS=:80
-  ```
-- **2단계 (실제 배포: OCI Autonomous DB)**:
-  OCI 콘솔에서 ATP Always Free 생성(Auto Scaling OFF, One-Way TLS + VM 공인 IP ACL 허용) 후 `server/.env`에서 `COMPOSE_PROFILES`를 비우고 Oracle 연결 정보로 교체합니다.
-  ```env
-  APP_ENV=production
-  COMPOSE_PROFILES=
-  DB_PROVIDER=oracle
-  DATABASE_URL=oracle+oracledb://ADMIN:<비밀번호>@<ADB_DSN>
-  SITE_ADDRESS=myfridges.duckdns.org
-  ```
-- **기동 명령**:
+### 6.3 DB 운용 및 실행
+- **운영 DB: PostgreSQL** — `server/.env`에 `COMPOSE_PROFILES=local-db`, `DB_PROVIDER=postgres`를 지정하면 `postgres:16-alpine` 컨테이너가 함께 기동됩니다. Supabase로 옮길 경우 `COMPOSE_PROFILES`를 비우고 `DB_PROVIDER=supabase` + Pooler URL로 교체합니다.
+- **기동 명령** (CI가 `fridge-server:latest` 이미지를 적재한 뒤):
   ```bash
-  docker compose -f server/compose.prod.yml up -d --build --remove-orphans
+  docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans
   ```
-  컨테이너 시작 시 `entrypoint.sh`가 `alembic upgrade head`를 자동 실행한 뒤 `uvicorn`을 기동합니다.
+  컨테이너가 시작되면 `fridge-server`가 마이그레이션을 자동 적용(최대 5회 재시도)한 뒤 서버를 기동합니다.
 
-### 5.3 무료 DB 자동 중지 방지 Cron
-- OCI ADB와 Supabase Free 모두 7일 미사용 시 중지되므로, VM `crontab -e`에 매일 1회 헬스체크를 등록합니다.
+### 6.4 무료 DB 자동 중지 방지 Cron
+- Supabase Free는 7일 미사용 시 일시정지되므로, VM `crontab -e`에 매일 1회 헬스체크를 등록합니다.
   ```cron
   0 4 * * * curl -fsS http://127.0.0.1:8000/api/v1/health > /dev/null
   ```
 
-### 5.4 운영 전환 전 보안 체크리스트
-테스트 단계(`SITE_ADDRESS=:80`)에서 실제 운영으로 전환하기 전에 아래 항목을 반드시 적용합니다.
-1. **HTTP → HTTPS 전환**: 무료 도메인(예: DuckDNS)을 VM 공인 IP에 연결하고, `server/.env`의 `SITE_ADDRESS`를 `:80`에서 실제 도메인(`myfridges.duckdns.org`)으로 변경해 Caddy 자동 TLS(HTTPS)를 활성화합니다.
-2. **운영 환경(`APP_ENV=production`) 설정 Fail-Fast 강제 검증**:
-   - `APP_ENV != "local"`일 때 기본 `JWT_SECRET_KEY`(`"dev-insecure-secret-change-in-production"`) 또는 32바이트 미만의 약한 시크릿 키가 설정된 경우 서버 기동을 즉시 차단합니다.
-   - `APP_ENV == "production"`에서는 `ALLOW_DEV_LOGIN=false`를 강제하여 비밀번호 없는 체험 로그인(`/auth/dev-login`)이 운영 환경에 노출되지 않도록 차단합니다.
-3. **내부 예외 정보 및 API 문서 노출 차단**:
-   - `GET /api/v1/health` 실패(`503`) 시 DB 호스트·계정·쿼리 정보가 포함될 수 있는 `detail: str(exc)` 및 `db_provider`를 응답 본문에서 제거하고 서버 로그에만 기록합니다.
-   - `APP_ENV != "local"`에서는 FastAPI의 `/docs`, `/redoc`, `/api/v1/openapi.json` 엔드포인트를 비활성화합니다.
-4. **리버스 프록시(Caddy) 보안 헤더 및 Uvicorn 신뢰 프록시 제한**:
-   - `entrypoint.sh`의 Uvicorn `--forwarded-allow-ips`를 `'*'` 대신 Docker 내부 브리지 대역(또는 신뢰된 프록시 IP)으로 제한하여 `X-Forwarded-For` 위조를 방지합니다.
-   - `Caddyfile`에 기본 보안 헤더(`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`)와 요청 본문 크기 상한(`request_body { max_size 2MB }`)을 적용합니다.
-5. **OCI Autonomous DB ACL 제한**: One-Way TLS 사용 시 OCI ADB 콘솔의 **Access Control List(ACL)**에 반드시 Compute VM의 공인 IP만 허용 등록하여 외부 IP 접근을 차단합니다.
-6. **Android Release APK 정적 배포 경로 (`APK_DOWNLOAD_PATH`)**:
-   - `server/compose.prod.yml`에서 `./releases:/srv/releases:ro`를 Caddy에 마운트하고 `server/Caddyfile`의 `handle_path /releases/{$APK_DOWNLOAD_PATH:apk}/*` 블록으로 서명된 APK(`*.apk`), `latest.json`, `index.html`을 서빙합니다(디렉토리 리스팅 비활성화, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`).
-   - GitHub Actions(`.github/workflows/deploy-android-apk.yml`)가 `server/releases/`에 APK를 배포하며, `server/releases/`는 `.gitignore`로 제외되어 `deploy-server.yml`의 `git reset --hard origin/main`에 영향받지 않습니다.
-   - `server/.env`에서 `APK_DOWNLOAD_PATH`를 추측하기 어려운 문자열로 지정해 가족 외 접근을 제한하는 것을 권장합니다(미설정 시 기본값 `apk`).
+### 6.5 운영 전환 전 보안 체크리스트
+1. **HTTP → HTTPS 전환**: DuckDNS 등 무료 도메인을 VM 공인 IP에 연결하고 `SITE_ADDRESS`를 `myfridges.duckdns.org`로 지정해 Caddy 자동 TLS를 활성화합니다.
+2. **운영 환경 Fail-Fast**: `APP_ENV != "local"`에서 기본/32자 미만 `JWT_SECRET_KEY`, `ALLOW_DEV_LOGIN=true`, 8자 미만 `FAMILY_REGISTRATION_CODE`이면 기동을 차단합니다.
+3. **내부 예외 정보 미노출**: `GET /api/v1/health` 실패(`503`) 시 DB 호스트·계정·쿼리 정보는 응답에 넣지 않고 서버 로그에만 기록합니다. API 문서 엔드포인트는 제공하지 않습니다.
+4. **신뢰 프록시 제한 및 Caddy 보안 헤더**: `FORWARDED_ALLOW_IPS`를 Docker 내부 브리지 대역(기본 `172.16.0.0/12`)으로 제한해 `X-Forwarded-For` 위조를 방지하고, `Caddyfile`에 `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`와 요청 본문 상한(`1MB`)을 적용합니다.
+5. **APK 배포**: Phase 22부터 APK는 인증된 `GET /api/v1/releases/android/latest(.apk)`로만 제공하며, `server/releases/`(`.gitignore` 제외)를 `api` 컨테이너에 읽기 전용(`./releases:/app/releases:ro`)으로 마운트합니다.
 
 ---
 
-## 6. 코드 수정 시 자동 반영·재시작 (GitHub Actions CI/CD)
+## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
-`.github/workflows/deploy-server.yml`이 `main` 브랜치의 `server/**` 변경을 감지해 테스트(`ruff`, `pytest`) 통과 후 OCI VM에 자동 배포합니다.
+`.github/workflows/deploy-server.yml`은 `server/**` 또는 워크플로 파일 변경 시 동작합니다.
 
-1. **GitHub Repository Secrets 등록** (`Settings > Secrets and variables > Actions`):
-   - `OCI_HOST`: OCI Compute VM 공인 IP
-   - `OCI_USER`: VM SSH 사용자 (예: `ubuntu`)
-   - `OCI_SSH_KEY`: VM 접속용 SSH 개인키 전문
-   - `OCI_APP_DIR` *(선택)*: VM 내 저장소 경로 (기본값: `$HOME/refrigerator_manger`)
-2. **배포 흐름**:
-   - `git push origin main` → GitHub Actions `uv sync --frozen --extra dev`로 개발 의존성(`ruff`, `pytest`) 설치 후 `uv run --extra dev ruff check .` + `uv run --extra dev pytest -q` 검증 → SSH 접속 후 `git reset --hard origin/main` → `docker compose -f server/compose.prod.yml up -d --build --remove-orphans` → `/api/v1/health` 200 OK 확인.
-   - **주의 (`uv` optional-dependencies)**: `server/pyproject.toml`의 `ruff`, `pytest`가 `[project.optional-dependencies] dev`에 정의되어 있으므로, `uv sync` 및 `uv run` 실행 시 `--extra dev` 옵션을 반드시 함께 전달해야 가상환경에 `ruff`/`pytest` 바이너리가 설치·유지됩니다.
+1. **GitHub Repository Secrets**: `OCI_HOST`, `OCI_USER`(예: `opc`), `OCI_SSH_KEY`, 선택 `OCI_SSH_KNOWN_HOSTS`, 선택 `OCI_APP_DIR`(기본 `$HOME/refrigerator_manger`).
+2. **`test` Job (PR 및 `main` push)**: `cargo fmt --all -- --check` → `cargo clippy --all-targets --locked -- -D warnings` → `cargo test --locked`(SQLite) → PostgreSQL 16 서비스 컨테이너로 `TEST_PG_URL`/`TEST_DATABASE_URL` 지정 후 `cargo test --locked`.
+3. **`deploy` Job (`main` push / 수동 실행만)**:
+   1. SSH로 VM의 `uname -m`을 확인해 `linux/amd64` 또는 `linux/arm64` 결정(arm64면 QEMU 설정)
+   2. Docker Buildx로 `server/` 이미지 빌드(`fridge-server:latest`, `fridge-server:<sha>`, GHA 캐시)
+   3. `docker save | gzip` → `scp`로 VM `/tmp` 전송 → VM에서 `docker load`
+   4. VM에서 `git fetch` + `git reset --hard origin/main` → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정 → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
+   5. `/api/v1/health` 최대 20회(3초 간격) 확인, 실패 시 `api` 로그 출력 후 실패 처리
+
+---
+
+## 8. 롤백 절차 (FastAPI 서버로 되돌리기)
+
+DB 스키마는 Phase 25 전후로 동일하고(`alembic_version` 리비전 체인 공유), 환경 변수도 호환되므로 FastAPI 서버로 안전하게 되돌릴 수 있습니다. 롤백 시에도 현재 PostgreSQL `.env`를 그대로 사용합니다.
+
+1. VM에 SSH 접속 후 Phase 25 직전 커밋으로 이동합니다.
+   ```bash
+   cd ~/refrigerator_manger
+   PREV=$(git log --format=%H --diff-filter=A -- server/Cargo.toml | tail -1)^   # Rust 서버 추가 직전 커밋
+   git checkout "$PREV"
+   ```
+2. 이전 `compose.prod.yml`은 `server/Dockerfile`(Python)로 `api` 이미지를 빌드하므로, VM에서 다시 빌드해 기동합니다.
+   ```bash
+   C="docker compose -f server/compose.prod.yml"
+   $C build api ampere-watcher
+   $C run --rm --no-deps --user root --entrypoint sh api -c "mkdir -p /app/data/media && chown -R appuser:appuser /app/data/media"
+   $C up -d --remove-orphans
+   curl -fsS http://127.0.0.1:8000/api/v1/health
+   ```
+3. 다음 `main` push 시 CI가 Rust 서버를 다시 배포하므로, 롤백을 유지하려면 `main`에서 Phase 25 변경을 revert하거나 `deploy-server.yml` 실행을 일시 중지합니다.
+4. 원인 수정 후 VM에서 `git checkout main`으로 되돌리고 CI 재배포(`workflow_dispatch`)를 실행합니다.
 
 ---
 
@@ -178,3 +236,4 @@ KAKAO_REST_API_KEY=<kakao-app-key>
 | 2026-11-22 | 운영 도메인 `myfridges.duckdns.org` 확정 — `SITE_ADDRESS` 예시 반영 | `server/.env.example`, `docs/04-guides/01-backend-setup.md` |
 | 2026-11-25 | Caddy 정적 APK 호스팅(`/releases/{$APK_DOWNLOAD_PATH:apk}/*`, `./releases:/srv/releases:ro`) 및 `APK_DOWNLOAD_PATH` 환경변수 설정 반영 | `server/compose.prod.yml`, `server/Caddyfile`, `server/.env.example`, `.gitignore`, `docs/04-guides/01-backend-setup.md` |
 | 2026-11-30 | Alembic 리비전 ID 32자 제한(`alembic_version.version_num` `VARCHAR(32)`) 규칙 명시 및 `0006` 리비전 ID 단축(`0006_add_menu_recommendations`)·길이 회귀 테스트 추가 | `server/alembic/versions/0006_add_menu_recommendations.py`, `server/tests/test_db_and_health.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영으로 전면 개편** — Rust 툴체인·`cargo run/test/fmt/clippy` 개발 절차, `DB_PROVIDER`(sqlite/postgres/supabase, Oracle 지원 종료)·URL 형식 호환·`SUPABASE_USE_TRANSACTION_POOLER`, 신규 환경 변수(`HOST`, `PORT`, `FORWARDED_ALLOW_IPS`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `RUST_LOG`), SQL 마이그레이션(`alembic_version` 호환, 기동 시 5회 재시도, `fridge-server migrate`, 추가 규칙), CI 이미지 빌드 → `docker save/load` 배포, FastAPI 롤백 절차 추가 | `server/`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/`, `docs/04-guides/01-backend-setup.md` |
