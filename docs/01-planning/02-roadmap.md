@@ -407,6 +407,19 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **Rust 위임 클라이언트**: `server/src/ai/worker.rs`(`PyWorkerApi`/`HttpPyWorker`), `PY_AI_WORKER_URL`·`PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_TIMEOUT_SECONDS` 설정(운영에서 URL 설정 시 토큰 필수 Fail-Fast), `deepagents` 분기에서 쿼터 예약 → 워커 호출 → 사용량 기록 → `verify_and_match_output`, 실패 시 `fast` 폴백, `/status`의 `pipeline_mode` 실효값 반영 — `cargo fmt`/`clippy -D warnings` 통과, `cargo test` **211개** 통과(SQLite 모드, `tests/ai_py_worker.rs` 11개 추가. PostgreSQL 모드는 CI에서 검증)
 - [x] **배포·문서**: `compose.prod.yml` `ai-worker` 서비스(프로필 `py-ai`, 내부 전용, `mem_limit: 384m`), `deploy-server.yml`(`worker-test` 잡, VM `.env`에 `py-ai`가 있을 때만 워커 이미지 빌드 → `docker save/load`), `server/.env.example`, 아키텍처·인프라·백엔드 가이드·테스트 전략·API 명세 문서 반영 — `docker compose config`(프로필 유/무) 통과. **변경된 워크플로의 실제 GitHub Actions 실행과 `py-ai` 운영 기동은 미검증**(`mem_limit`은 추정치)
 
+### Phase 27: 품목 등록 시트 작성 내용 유지 (입력 초기화·시트 깜빡임 수정)
+`새 품목 등록` 시트에서 작성 중이던 내용이 사라지는 문제를 수정합니다. 입력값이 시트 컴포저블 내부 `remember` 상태에만 있어 ① 백그라운드 동기화로 보관 장소·카테고리 목록이 갱신될 때(목록이 순간적으로 비면 시트가 닫혔다 다시 열림, 카테고리 재선택 초기화) ② 시트를 쓸어내리거나 바깥을 눌러 닫을 때 ③ 다른 탭으로 이동할 때 ④ 등록 요청이 실패할 때 모두 초기화되었습니다. UI 시안 변경이 없는 동작 수정이므로 Stitch 시안은 생략합니다. ([보관 장소·재고 명세](../03-features/02-storage-and-inventory.md))
+- [x] **설계 문서 선 업데이트 및 Phase 27 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`)
+- [x] **Android 구현**: 작성 중 초안(`AddItemDraftState`)을 `MainViewModel`로 끌어올려 시트 닫힘·탭 이동·목록 갱신에도 유지(앱 프로세스가 살아 있는 동안), 등록 성공 시에만 초기화, 실패 시 입력 유지 및 시트 내 오류 표시, 목록이 순간적으로 비어도 시트 유지, `초기화` 버튼
+- [x] **검증**: `AddItemDraftStateTest` 추가, Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과 (실기기 동작 확인은 미실시)
+
+### Phase 28: AI 챗봇 사진 인식 결과(JSON) 붙여넣기 품목 자동 채우기
+`새 품목 등록` 시트에 **외부 AI 챗봇(ChatGPT·Claude·Gemini 등) 연계 등록**을 추가합니다. 앱이 안내 프롬프트를 복사해 주면 사용자가 챗봇에 재료 사진·유통기한 사진과 함께 붙여 넣고, 챗봇이 돌려준 JSON을 앱에 붙여 넣으면 이름·카테고리·보관 장소·수량·단위·기한이 자동으로 채워집니다. 서버·API 변경과 앱 내 LLM 호출은 없습니다(사진은 사용자가 직접 챗봇에 전달). ([보관 장소·재고 명세 2.2.2절](../03-features/02-storage-and-inventory.md))
+- [x] **설계 문서 선 업데이트 및 Phase 28 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`)
+- [ ] **UI/UX 시안 확정 (Stitch MCP)** *(현 환경 Stitch MCP 미연결로 기존 확정 `Fresh Kitchen Material` 시스템을 준수해 구현 — 후속 시안 생성·대조 필요)*
+- [x] **Android 구현**: 프롬프트 생성·JSON 파서(`domain/item/AiItemImport.kt`), 등록 시트 `AI로 자동 채우기` 섹션(`ui/components/AiItemImportSection.kt` — 프롬프트 복사·붙여넣기·내용 채우기), 여러 품목 순차 등록 대기열(`AddItemDraftState`)
+- [x] **검증**: `AiItemImportTest` 10개 추가, Gradle 8.12 `testDebugUnitTest`(98 passed)·`assembleDebug` 통과 (실기기 동작 및 실제 챗봇 응답으로의 확인은 미실시)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -419,6 +432,10 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 
 ## 변경 이력
 
+- **2026-12-09**: **Phase 28 구현 완료** — `AiItemImport`(프롬프트·JSON 해석·카테고리/보관 장소 매칭), `AiItemImportSection`, 여러 품목 대기열, `testDebugUnitTest`(98 passed)·`assembleDebug` 통과. Stitch 시안은 미완료(MCP 미연결).
+- **2026-12-09**: **Phase 28(AI 챗봇 JSON 붙여넣기 품목 자동 채우기) 등록** — 안내 프롬프트·JSON 형식·채우기 규칙을 `02-storage-and-inventory.md` 2.2.2절에 정의.
+- **2026-12-09**: **Phase 27(품목 등록 시트 작성 내용 유지) 구현 완료** — `AddItemDraftState`(`MainViewModel` 소유), `InventoryScreen` 등록 시트 연동(목록 갱신 시 시트 유지, 실패 시 입력 유지·시트 내 오류, `초기화` 버튼), `testDebugUnitTest`(88 passed)·`assembleDebug` 통과.
+- **2026-12-09**: **Phase 27(품목 등록 시트 작성 내용 유지) 등록** — 작성 중 입력이 동기화·시트 닫힘·탭 이동·등록 실패 시 사라지는 문제의 원인과 수정 방침(초안 상태 `MainViewModel` 유지)을 `02-storage-and-inventory.md`에 반영.
 - **2026-12-09**: **Phase 26(Rust ↔ Python 하이브리드 실행) 구현 완료** — Python AI 워커(`legacy/fastapi-server/app/worker.py`, `Dockerfile.worker`), Rust 위임 클라이언트(`server/src/ai/worker.rs`, `agent.rs` `deepagents` 분기), `compose.prod.yml` `ai-worker`(프로필 `py-ai`)·`deploy-server.yml`·`.env.example` 및 관련 문서 반영. `cargo test` 211개(SQLite)·워커 `pytest` 통과. 워커는 기본 비활성이며 운영 기동은 미검증.
 - **2026-12-09**: **Phase 26(Rust ↔ Python 하이브리드 실행) 등록** — Rust 미포팅 기능인 `deepagents` 파이프라인을 Python AI 워커(`legacy/fastapi-server/app/worker.py`)에 위임하는 계약을 `05-ai-menu-recommendation.md` 2.6절에 정의하고 로드맵에 등록.
 - **2026-12-09**: **Phase 25(백엔드 Rust 전환) 구현·검증 완료** — 인증·가구, 재고, 장보기·진단·피드백·릴리스, AI 메뉴 추천(fast/stub, Phase 24 쿼터·라우팅) 라우터 포팅, `cargo test` 195개(SQLite + PostgreSQL) 및 FastAPI ↔ Rust 차등 비교 533/554 일치(허용 차이 21건 문서화), CI 이미지 빌드 → `docker save/load` 배포 파이프라인·롤백 절차 정리. Oracle ADB 지원 종료에 따라 인프라·백엔드 가이드·테스트 전략·AI 명세·`README.md`·`Agents.md`·`server/.env.example` 갱신. 운영 배포는 승인 후 `main` 머지 시 진행.

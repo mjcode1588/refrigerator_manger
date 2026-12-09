@@ -1,0 +1,233 @@
+package com.fridge.manager.domain.item
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.time.LocalDate
+
+/** 외부 AI 챗봇이 돌려준 JSON 의 품목 1개 (아직 가구 카테고리·보관 장소와 매칭하지 않은 원본). */
+data class AiImportedItem(
+    val name: String,
+    val category: String? = null,
+    val location: String? = null,
+    val quantity: Double? = null,
+    val unit: String? = null,
+    val expiryType: String = AiItemImport.EXPIRY_NONE,
+    val expiryDate: String? = null,
+    val memo: String? = null,
+)
+
+/** 가구 카테고리 코드·보관 장소 ID 로 매칭을 끝낸 품목. `null` 은 "기본값 유지". */
+data class ResolvedItemImport(
+    val name: String,
+    val categoryCode: String?,
+    val locationId: Long?,
+    val quantity: Double?,
+    val unit: String?,
+    val expiryType: String,
+    val expiryDate: String?,
+    val memo: String?,
+)
+
+data class ImportCategory(val code: String, val name: String)
+
+data class ImportLocation(val id: Long, val name: String, val fullPath: String)
+
+class AiItemImportException(message: String) : Exception(message)
+
+/**
+ * Phase 28: 외부 AI 챗봇(ChatGPT·Claude·Gemini 등) 사진 인식 결과를 품목 등록 폼으로 가져온다.
+ * 앱은 LLM 을 호출하지 않는다 — 프롬프트를 만들어 주고, 챗봇이 돌려준 JSON 을 해석할 뿐이다.
+ */
+object AiItemImport {
+    const val MAX_ITEMS = 30
+    const val EXPIRY_USE_BY = "USE_BY"
+    const val EXPIRY_BEST_BEFORE = "BEST_BEFORE"
+    const val EXPIRY_NONE = "NONE"
+
+    private const val MAX_NAME_LENGTH = 100
+    private const val MAX_UNIT_LENGTH = 20
+    private const val MAX_MEMO_LENGTH = 500
+    private val EXPIRY_TYPES = setOf(EXPIRY_USE_BY, EXPIRY_BEST_BEFORE, EXPIRY_NONE)
+    private val json = Json { isLenient = true }
+
+    /** 챗봇에 사진과 함께 붙여 넣을 안내 프롬프트. */
+    fun buildPrompt(
+        categories: List<ImportCategory>,
+        locations: List<ImportLocation>,
+        today: LocalDate = LocalDate.now(),
+    ): String {
+        val categoryLines = categories.joinToString("\n") { "- ${it.code}: ${it.name}" }
+            .ifBlank { "- ETC: 기타" }
+        val locationNames = locations.map { it.name }.distinct()
+        val locationLine = if (locationNames.isEmpty()) {
+            "null"
+        } else {
+            locationNames.joinToString(", ") { "\"$it\"" }
+        }
+        return """
+            |첨부한 사진(식재료·제품 사진, 유통기한/소비기한 표시 사진)을 보고 냉장고 관리 앱에 등록할 품목 정보를 JSON으로 만들어 주세요.
+            |
+            |오늘 날짜: $today
+            |
+            |[출력 형식] 아래 형식의 JSON만 출력하세요. 설명 문장이나 코드 블록 표시(```)는 넣지 마세요.
+            |{"items": [
+            |  {"name": "품목 이름", "category": "카테고리 코드", "location": "보관 장소 이름", "quantity": 1, "unit": "개", "expiry_type": "BEST_BEFORE", "expiry_date": "YYYY-MM-DD", "memo": null}
+            |]}
+            |
+            |[규칙]
+            |- 사진에 보이는 품목마다 items 배열에 하나씩 넣습니다. (최대 ${MAX_ITEMS}개)
+            |- name: 한국어로 간단히 씁니다. (예: "우유", "닭가슴살", "대파")
+            |- category: 아래 [카테고리]의 코드 중 가장 알맞은 것 하나를 씁니다.
+            |- location: 아래 [보관 장소] 중 가장 알맞은 것 하나를 그대로 쓰고, 판단하기 어려우면 null로 둡니다.
+            |- quantity: 숫자만 씁니다. 알 수 없으면 1.
+            |- unit: 개, 팩, 봉, 병, g, kg, ml, L 처럼 짧게 씁니다. 알 수 없으면 "개".
+            |- expiry_type: 포장에 "소비기한"이면 "USE_BY", "유통기한"이면 "BEST_BEFORE", 기한 표시가 없으면 "NONE".
+            |- expiry_date: 사진에서 읽은 날짜를 YYYY-MM-DD로 씁니다. 연도가 없으면 오늘 날짜 기준으로 가장 가까운 미래 날짜로 정합니다. 날짜를 읽을 수 없으면 null로 두고 추측하지 않습니다.
+            |- memo: 브랜드·용량·개봉 여부 등 참고할 내용이 있으면 짧게 쓰고, 없으면 null.
+            |- 사진에서 확인할 수 없는 값은 지어내지 말고 null로 둡니다.
+            |
+            |[카테고리]
+            |$categoryLines
+            |
+            |[보관 장소]
+            |$locationLine
+        """.trimMargin()
+    }
+
+    /** 챗봇 응답에서 품목 목록을 꺼낸다. 실패 시 [AiItemImportException] (사용자에게 보여 줄 문구). */
+    fun parse(text: String): List<AiImportedItem> {
+        val root = extractJson(text)
+            ?: throw AiItemImportException("JSON을 찾을 수 없습니다. AI의 답변 전체를 복사해 붙여 넣어 주세요.")
+        val elements: List<JsonElement> = when (root) {
+            is JsonArray -> root
+            is JsonObject -> when (val items = root["items"]) {
+                is JsonArray -> items
+                is JsonObject -> listOf(items)
+                else -> listOf(root)
+            }
+            else -> emptyList()
+        }
+        val items = elements.mapNotNull { (it as? JsonObject)?.let(::toItem) }.take(MAX_ITEMS)
+        if (items.isEmpty()) {
+            throw AiItemImportException("이름이 있는 품목을 찾지 못했습니다. AI의 답변을 다시 확인해 주세요.")
+        }
+        return items
+    }
+
+    /** 가구 카테고리·보관 장소와 매칭한다. 일치하지 않는 값은 `null`(기본값 유지). */
+    fun resolve(
+        item: AiImportedItem,
+        categories: List<ImportCategory>,
+        locations: List<ImportLocation>,
+    ): ResolvedItemImport {
+        val categoryKey = item.category?.trim().orEmpty()
+        val categoryCode = if (categoryKey.isEmpty()) {
+            null
+        } else {
+            (
+                categories.firstOrNull { it.code.equals(categoryKey, ignoreCase = true) }
+                    ?: categories.firstOrNull { it.name.trim().equals(categoryKey, ignoreCase = true) }
+                )?.code
+        }
+        val locationKey = item.location?.trim().orEmpty()
+        val locationId = if (locationKey.isEmpty()) {
+            null
+        } else {
+            (
+                locations.firstOrNull { it.name.trim().equals(locationKey, ignoreCase = true) }
+                    ?: locations.firstOrNull { it.fullPath.trim().equals(locationKey, ignoreCase = true) }
+                )?.id
+        }
+        return ResolvedItemImport(
+            name = item.name,
+            categoryCode = categoryCode,
+            locationId = locationId,
+            quantity = item.quantity,
+            unit = item.unit,
+            expiryType = item.expiryType,
+            expiryDate = item.expiryDate,
+            memo = item.memo,
+        )
+    }
+
+    /** `YYYY-MM-DD`, `YYYY.MM.DD`, `YYYY/MM/DD`, `YYYYMMDD` → `YYYY-MM-DD`. 해석 불가 시 `null`. */
+    fun normalizeDate(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val match = DATE_SEPARATED.find(text) ?: DATE_COMPACT.find(text) ?: return null
+        val (year, month, day) = match.destructured
+        return runCatching {
+            LocalDate.of(year.toInt(), month.toInt(), day.toInt()).toString()
+        }.getOrNull()
+    }
+
+    private val DATE_SEPARATED = Regex("""(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})""")
+    private val DATE_COMPACT = Regex("""^(\d{4})(\d{2})(\d{2})$""")
+
+    private fun toItem(obj: JsonObject): AiImportedItem? {
+        val name = obj.string("name", "item_name", "itemName", "품목", "이름")
+            ?.take(MAX_NAME_LENGTH)
+            ?: return null
+        val expiryDate = normalizeDate(obj.string("expiry_date", "expiryDate", "expiry", "expiration_date"))
+        val rawType = obj.string("expiry_type", "expiryType")?.uppercase()
+        val expiryType = when {
+            rawType == EXPIRY_NONE -> EXPIRY_NONE
+            expiryDate == null -> EXPIRY_NONE
+            rawType in EXPIRY_TYPES -> rawType!!
+            else -> EXPIRY_BEST_BEFORE
+        }
+        return AiImportedItem(
+            name = name,
+            category = obj.string("category", "category_code", "categoryCode"),
+            location = obj.string("location", "storage", "storage_location", "storageLocation"),
+            quantity = obj.number("quantity", "qty", "count")?.takeIf { it > 0 && it <= 100_000 },
+            unit = obj.string("unit")?.take(MAX_UNIT_LENGTH),
+            expiryType = expiryType,
+            expiryDate = if (expiryType == EXPIRY_NONE) null else expiryDate,
+            memo = obj.string("memo", "note", "notes")?.take(MAX_MEMO_LENGTH),
+        )
+    }
+
+    private fun JsonObject.primitive(vararg keys: String): JsonPrimitive? =
+        keys.firstNotNullOfOrNull { key ->
+            (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }
+        }
+
+    private fun JsonObject.string(vararg keys: String): String? =
+        primitive(*keys)?.content?.trim()
+            ?.takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+
+    private fun JsonObject.number(vararg keys: String): Double? {
+        val content = primitive(*keys)?.content?.trim() ?: return null
+        // "2", "2.5", "2개" 같은 값에서 앞쪽 숫자만 사용
+        return NUMBER_PREFIX.find(content)?.value?.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
+    private val NUMBER_PREFIX = Regex("""^\d+(\.\d+)?""")
+
+    /** 설명 문장·코드 펜스가 섞인 텍스트에서 가장 바깥의 JSON 객체/배열을 찾아 해석한다. */
+    private fun extractJson(text: String): JsonElement? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        val candidates = buildList {
+            add(trimmed)
+            sliceBetween(trimmed, '{', '}')?.let(::add)
+            sliceBetween(trimmed, '[', ']')?.let(::add)
+        }
+        for (candidate in candidates) {
+            val parsed = runCatching { json.parseToJsonElement(candidate) }.getOrNull()
+            if (parsed is JsonObject || parsed is JsonArray) return parsed
+        }
+        return null
+    }
+
+    private fun sliceBetween(text: String, open: Char, close: Char): String? {
+        val start = text.indexOf(open)
+        val end = text.lastIndexOf(close)
+        return if (start in 0 until end) text.substring(start, end + 1) else null
+    }
+}

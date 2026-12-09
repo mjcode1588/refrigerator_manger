@@ -1,0 +1,151 @@
+package com.fridge.manager.ui.main
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.domain.item.ResolvedItemImport
+import java.time.LocalDate
+
+/**
+ * Phase 27: `새 품목 등록` 시트의 작성 중 초안.
+ *
+ * `MainViewModel` 이 소유하므로 시트가 닫히거나, 다른 탭에 다녀오거나, 동기화로 목록이 갱신되어도
+ * 입력이 유지된다(앱 프로세스가 살아 있는 동안). 등록 성공·`초기화`·로그아웃·가구 전환 시에만 비운다.
+ *
+ * `locationId` / `category` 가 `null` 이면 "사용자가 아직 고르지 않음"을 뜻하며, 화면이
+ * [resolveLocationId] / [resolveCategory] 로 기본값을 정한다.
+ */
+@Stable
+class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
+    var isSheetOpen by mutableStateOf(false)
+
+    var name by mutableStateOf("")
+    var locationId by mutableStateOf<Long?>(null)
+    var category by mutableStateOf<String?>(null)
+    var quantity by mutableStateOf(DEFAULT_QUANTITY)
+    var unit by mutableStateOf(DEFAULT_UNIT)
+    var expiryType by mutableStateOf(DEFAULT_EXPIRY_TYPE)
+    var expiryDate by mutableStateOf(defaultExpiryDate())
+    var memo by mutableStateOf("")
+    var scanModeName by mutableStateOf<String?>(null)
+    var photos by mutableStateOf<CompressedItemPhotos?>(null)
+
+    var isSubmitting by mutableStateOf(false)
+    var submitError by mutableStateOf<String?>(null)
+
+    // Phase 28: AI 챗봇 JSON 붙여넣기
+    /** 붙여 넣은 AI 답변 원문. */
+    var importText by mutableStateOf("")
+    var importError by mutableStateOf<String?>(null)
+    var importNotice by mutableStateOf<String?>(null)
+    /** 현재 폼에 채워진 품목 다음에 등록할 품목들. */
+    var importQueue by mutableStateOf<List<ResolvedItemImport>>(emptyList())
+
+    /** 사용자가 기본값에서 무엇이든 바꿨는지 (`초기화` 버튼 노출 기준). */
+    val hasContent: Boolean
+        get() = name.isNotBlank() ||
+            memo.isNotBlank() ||
+            photos != null ||
+            locationId != null ||
+            category != null ||
+            quantity != DEFAULT_QUANTITY ||
+            unit != DEFAULT_UNIT ||
+            expiryType != DEFAULT_EXPIRY_TYPE ||
+            expiryDate != defaultExpiryDate() ||
+            importText.isNotBlank() ||
+            importQueue.isNotEmpty()
+
+    /** 초안의 보관 장소가 아직 존재하면 그대로, 아니면 [fallback]. */
+    fun resolveLocationId(validIds: Collection<Long>, fallback: Long): Long =
+        locationId?.takeIf { it in validIds } ?: fallback
+
+    /** 초안의 카테고리가 아직 존재하면 그대로, 아니면 첫 카테고리(없으면 `ETC`). */
+    fun resolveCategory(validCodes: List<String>): String =
+        category?.takeIf { it in validCodes } ?: validCodes.firstOrNull() ?: FALLBACK_CATEGORY
+
+    /** AI 가져오기 결과를 폼에 채운다. 첫 품목은 바로 채우고 나머지는 대기열에 둔다. */
+    fun loadImports(items: List<ResolvedItemImport>) {
+        val first = items.firstOrNull() ?: return
+        applyImport(first)
+        importQueue = items.drop(1)
+        importText = ""
+        importError = null
+        importNotice = if (items.size > 1) {
+            "${items.size}개 품목을 불러왔습니다. 등록하면 다음 품목이 이어서 채워집니다."
+        } else {
+            "내용을 채웠습니다. 확인 후 등록해 주세요."
+        }
+    }
+
+    /** 대기열의 다음 품목을 폼에 채운다. 대기열이 비어 있으면 `false`. */
+    fun advanceImportQueue(): Boolean {
+        val next = importQueue.firstOrNull() ?: return false
+        val rest = importQueue.drop(1)
+        applyImport(next)
+        importQueue = rest
+        importNotice = if (rest.isEmpty()) {
+            "마지막 품목입니다. 확인 후 등록해 주세요."
+        } else {
+            "다음 품목을 채웠습니다. (남은 품목 ${rest.size}개)"
+        }
+        return true
+    }
+
+    /** 등록 성공 후: 대기 중인 품목이 있으면 이어서 채우고(시트 유지), 없으면 전부 비우고 닫는다. */
+    fun onSubmitSucceeded() {
+        isSubmitting = false
+        submitError = null
+        if (!advanceImportQueue()) reset()
+    }
+
+    private fun applyImport(item: ResolvedItemImport) {
+        name = item.name
+        category = item.categoryCode
+        locationId = item.locationId
+        quantity = item.quantity ?: DEFAULT_QUANTITY
+        unit = item.unit ?: DEFAULT_UNIT
+        expiryType = item.expiryType
+        expiryDate = item.expiryDate ?: defaultExpiryDate()
+        memo = item.memo.orEmpty()
+        photos = null
+        submitError = null
+    }
+
+    /** 입력만 비운다. 시트 열림 여부는 그대로 둔다. */
+    fun clearFields() {
+        importText = ""
+        importError = null
+        importNotice = null
+        importQueue = emptyList()
+        name = ""
+        locationId = null
+        category = null
+        quantity = DEFAULT_QUANTITY
+        unit = DEFAULT_UNIT
+        expiryType = DEFAULT_EXPIRY_TYPE
+        expiryDate = defaultExpiryDate()
+        memo = ""
+        scanModeName = null
+        photos = null
+        isSubmitting = false
+        submitError = null
+    }
+
+    /** 입력을 비우고 시트도 닫는다 (등록 성공·로그아웃·가구 전환). */
+    fun reset() {
+        clearFields()
+        isSheetOpen = false
+    }
+
+    private fun defaultExpiryDate(): String = today().plusDays(DEFAULT_EXPIRY_DAYS).toString()
+
+    companion object {
+        const val DEFAULT_QUANTITY = 1.0
+        const val DEFAULT_UNIT = "개"
+        const val DEFAULT_EXPIRY_TYPE = "USE_BY"
+        const val DEFAULT_EXPIRY_DAYS = 7L
+        const val FALLBACK_CATEGORY = "ETC"
+    }
+}

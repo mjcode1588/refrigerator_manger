@@ -150,6 +150,8 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.ui.main.AddItemDraftState
+import com.fridge.manager.ui.components.AiItemImportSection
 import com.fridge.manager.ui.components.ItemEditBottomSheet
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
@@ -167,6 +169,7 @@ import java.io.File
 import java.net.URL
 import java.time.LocalDate
 import kotlin.math.abs
+import kotlin.reflect.KProperty
 
 val LocalOkHttpClient = staticCompositionLocalOf<OkHttpClient?> { null }
 
@@ -205,6 +208,7 @@ fun InventoryScreen(
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
+    addItemDraft: AddItemDraftState,
     onCreateItem: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
     onUpdateItem: (itemId: Long, request: UpdateItemRequest) -> Unit,
     onAdjustQuantity: (FoodItem, Double) -> Unit,
@@ -225,7 +229,13 @@ fun InventoryScreen(
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
-    var showAddItemSheet by remember { mutableStateOf(false) }
+    // Phase 27: 시트 열림 여부와 입력값은 ViewModel 초안에 둔다 (탭 이동·목록 갱신에도 유지)
+    var showAddItemSheet by addItemDraft::isSheetOpen
+    // 동기화 중 보관 장소 목록이 순간적으로 비어도 시트가 닫혔다 열리지 않도록 마지막 목록을 유지
+    var lastNonEmptyLocations by remember { mutableStateOf(flatLocations) }
+    if (flatLocations.isNotEmpty() && lastNonEmptyLocations !== flatLocations) {
+        lastNonEmptyLocations = flatLocations
+    }
     var showEditHouseholdNameDialog by remember { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
     var moveTargetItem by remember { mutableStateOf<FoodItem?>(null) }
@@ -1073,7 +1083,8 @@ fun InventoryScreen(
         )
     }
 
-    if (showAddItemSheet && flatLocations.isNotEmpty()) {
+    val addItemLocations = flatLocations.ifEmpty { lastNonEmptyLocations }
+    if (showAddItemSheet && addItemLocations.isNotEmpty()) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showAddItemSheet = false },
@@ -1092,14 +1103,13 @@ fun InventoryScreen(
             },
         ) {
             AddItemSheetContent(
-                flatLocations = flatLocations,
+                draft = addItemDraft,
+                flatLocations = addItemLocations,
                 categories = availableCategories,
-                initialLocationId = selectedLocationId ?: flatLocations.first().id,
+                initialLocationId = selectedLocationId ?: addItemLocations.first().id,
                 onDismiss = { showAddItemSheet = false },
-                onSubmit = { req, photos ->
-                    onCreateItem(req, photos)
-                    showAddItemSheet = false
-                },
+                // 시트는 등록 성공 시 ViewModel 이 닫는다 (실패 시 입력 유지)
+                onSubmit = onCreateItem,
             )
         }
     }
@@ -1678,6 +1688,12 @@ private fun ActionPillButton(
     }
 }
 
+/** 초안 값을 읽고 쓰는 지역 위임 프로퍼티 (없는 값은 기본값으로 해석). */
+private class DraftField<T>(private val get: () -> T, private val set: (T) -> Unit) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): T = get()
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) = set(value)
+}
+
 private enum class PhotoScanMode(val label: String, val hint: String) {
     INGREDIENT("식재료 사진", "실물 식재료를 찍어 2단계 WebP(1280px/400px)로 저장합니다."),
     RECEIPT("영수증", "영수증을 촬영해 구매 내역 참고용 이미지로 함께 보관합니다."),
@@ -1686,6 +1702,7 @@ private enum class PhotoScanMode(val label: String, val hint: String) {
 
 @Composable
 private fun AddItemSheetContent(
+    draft: AddItemDraftState,
     flatLocations: List<StorageLocationNode>,
     categories: List<HouseholdCategory>,
     initialLocationId: Long,
@@ -1694,18 +1711,29 @@ private fun AddItemSheetContent(
 ) {
     val context = LocalContext.current
     val availableCategories = remember(categories) { effectiveCategories(categories) }
-    var name by remember { mutableStateOf("") }
-    var locationId by remember { mutableStateOf(initialLocationId) }
-    var category by remember(availableCategories) {
-        mutableStateOf(availableCategories.firstOrNull()?.code ?: "ETC")
-    }
-    var qty by remember { mutableStateOf(1.0) }
-    var unit by remember { mutableStateOf("개") }
-    var expiryType by remember { mutableStateOf("USE_BY") }
-    var expiryDate by remember { mutableStateOf(LocalDate.now().plusDays(7).toString()) }
-    var memo by remember { mutableStateOf("") }
-    var scanMode by remember { mutableStateOf(PhotoScanMode.INGREDIENT) }
-    var compressedPhotos by remember { mutableStateOf<CompressedItemPhotos?>(null) }
+    // Phase 27: 입력값은 ViewModel 초안(draft)에 저장한다. 이 시트가 다시 구성되어도 유지된다.
+    var name by draft::name
+    var locationId by DraftField(
+        get = { draft.resolveLocationId(flatLocations.map { it.id }, initialLocationId) },
+        set = { draft.locationId = it },
+    )
+    var category by DraftField(
+        get = { draft.resolveCategory(availableCategories.map { it.code }) },
+        set = { draft.category = it },
+    )
+    var qty by draft::quantity
+    var unit by draft::unit
+    var expiryType by draft::expiryType
+    var expiryDate by draft::expiryDate
+    var memo by draft::memo
+    var scanMode by DraftField(
+        get = {
+            PhotoScanMode.entries.firstOrNull { it.name == draft.scanModeName }
+                ?: PhotoScanMode.INGREDIENT
+        },
+        set = { draft.scanModeName = it.name },
+    )
+    var compressedPhotos by draft::photos
     var photoError by remember { mutableStateOf<String?>(null) }
     var isCompressingPhoto by remember { mutableStateOf(false) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -1791,22 +1819,43 @@ private fun AddItemSheetContent(
                     color = FreshKitchenColors.TextPrimary,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(FreshKitchenColors.SurfaceMuted)
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "닫기",
-                    tint = FreshKitchenColors.TextMuted,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (draft.hasContent && !draft.isSubmitting) {
+                    TextButton(onClick = { draft.clearFields() }) {
+                        Text(
+                            text = "초기화",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(FreshKitchenColors.SurfaceMuted)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "닫기",
+                        tint = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
+
+        // Phase 28: AI 챗봇 사진 인식 결과(JSON) 붙여넣기
+        AiItemImportSection(
+            draft = draft,
+            categories = availableCategories,
+            locations = flatLocations,
+        )
 
         // Photo Registration Section (Optional)
         Surface(
@@ -2487,9 +2536,18 @@ private fun AddItemSheetContent(
             }
         }
 
+        draft.submitError?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         Button(
             onClick = {
-                if (name.isNotBlank()) {
+                if (name.isNotBlank() && !draft.isSubmitting) {
                     onSubmit(
                         CreateItemRequest(
                             locationId = locationId,
@@ -2505,7 +2563,7 @@ private fun AddItemSheetContent(
                     )
                 }
             },
-            enabled = name.isNotBlank(),
+            enabled = name.isNotBlank() && !draft.isSubmitting && !isCompressingPhoto,
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = FreshKitchenColors.PrimaryTealDeep,
@@ -2521,7 +2579,11 @@ private fun AddItemSheetContent(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text("등록하기", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(
+                text = if (draft.isSubmitting) "등록 중..." else "등록하기",
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+            )
         }
 
         Row(

@@ -658,6 +658,7 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
+                                            addItemDraft = vm.addItemDraft,
                                             onCreateItem = { req, photos -> vm.createItem(req, photos) },
                                             onUpdateItem = vm::updateItem,
                                             onAdjustQuantity = vm::adjustQuantity,

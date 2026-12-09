@@ -729,6 +729,7 @@ class MainViewModel @Inject constructor(
         _latestCompletedMenuRecommendationId.value = null
         _aiUsage.value = null
         _freeQuotaNotice.value = null
+        addItemDraft.reset()
         tokenStorage.saveCurrentHouseholdId(householdId)
         refreshAll(force = false, showIndicator = false)
     }
@@ -878,11 +879,21 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "보관 장소 삭제에 실패했습니다.") }
     }
 
+    /**
+     * Phase 27: `새 품목 등록` 시트의 작성 중 초안. 시트 닫힘·탭 이동·목록 갱신에도 유지되며
+     * 등록 성공·초기화·로그아웃·가구 전환 시에만 비운다.
+     */
+    val addItemDraft = AddItemDraftState()
+
     fun createItem(
         request: CreateItemRequest,
         photos: CompressedItemPhotos? = null,
     ) = viewModelScope.launch {
+        // 요청 중 중복 등록 방지
+        if (addItemDraft.isSubmitting) return@launch
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        addItemDraft.isSubmitting = true
+        addItemDraft.submitError = null
         runCatching {
             val finalRequest = if (photos != null) {
                 val (detailKey, thumbKey) = repository.uploadItemPhotos(hhId, photos)
@@ -891,8 +902,17 @@ class MainViewModel @Inject constructor(
                 request
             }
             repository.createItem(hhId, finalRequest)
-            _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = readableError(it, "품목 등록에 실패했습니다.") }
+        }.onSuccess {
+            // 등록이 끝난 뒤에만 초안을 비운다 (AI 가져오기 대기열이 있으면 다음 품목을 채우고 시트 유지)
+            addItemDraft.onSubmitSucceeded()
+            runCatching { _activities.value = repository.getActivities(hhId) }
+        }.onFailure {
+            // 실패 시 입력은 그대로 두고 시트 안에 오류를 표시한다
+            val text = readableError(it, "품목 등록에 실패했습니다.")
+            addItemDraft.isSubmitting = false
+            addItemDraft.submitError = text
+            _message.value = text
+        }
     }
 
     fun updateItem(
@@ -1417,6 +1437,7 @@ class MainViewModel @Inject constructor(
         menuPollingJob = null
         repository.logout()
         ExpiryCheckWorker.cancel(appContext)
+        addItemDraft.reset()
         _isRefreshing.value = false
         _isShoppingRefreshing.value = false
         _syncError.value = null
