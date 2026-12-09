@@ -41,3 +41,7 @@ http-body-util = "0.1.5"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
 tempfile = "3.27.0"
 uuid = { version = "1.29.3", features = ["v4"] }
+
+[lints.clippy]
+# AppError(에러 응답 본문 포함)는 크지만 핫패스가 아니므로 박싱하지 않는다
+result_large_err = "allow"
