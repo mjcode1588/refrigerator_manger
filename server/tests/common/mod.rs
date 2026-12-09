@@ -14,7 +14,10 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request};
 use fridge_server::config::{DbProvider, Settings};
 use fridge_server::db::{Db, migrate};
+use fridge_server::params;
+use fridge_server::security::create_access_token;
 use fridge_server::state::AppState;
+use fridge_server::time::utc_now;
 use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -196,5 +199,101 @@ impl TestApp {
             .await;
         assert_eq!(r.status, 201, "create household failed: {}", r.text());
         (token, r.json()["id"].as_i64().unwrap())
+    }
+    // ---- DB 직접 시드 헬퍼 (auth/households 라우터 없이도 다른 파트 테스트 가능) ----
+
+    /// users 행을 직접 만들고 액세스 토큰 발급 → (user_id, token)
+    pub async fn seed_user(&self, nickname: &str, username: Option<&str>) -> (i64, String) {
+        let now = utc_now();
+        let mut tx = self.state.db.begin().await.unwrap();
+        let id = tx
+            .insert_returning_id(
+                "INSERT INTO users (nickname, email, username, failed_login_attempts, created_at, updated_at) \
+                 VALUES ($1, $2, $3, 0, $4, $5) RETURNING id",
+                params![nickname, None::<String>, username, now, now],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        (id, create_access_token(&self.state.settings, id))
+    }
+
+    /// 가구 + OWNER 멤버 + 기본 보관장소(주방 냉장고>냉장실/냉동실, 팬트리) + 기본 카테고리 생성 → household_id
+    pub async fn seed_household(&self, owner_user_id: i64, name: &str) -> i64 {
+        let now = utc_now();
+        let mut tx = self.state.db.begin().await.unwrap();
+        let hh = tx
+            .insert_returning_id(
+                "INSERT INTO households (name, created_by, created_at) VALUES ($1, $2, $3) RETURNING id",
+                params![name, owner_user_id, now],
+            )
+            .await
+            .unwrap();
+        tx.execute(
+            "INSERT INTO household_members (household_id, user_id, role, joined_at) VALUES ($1, $2, 'OWNER', $3)",
+            params![hh, owner_user_id, now],
+        )
+        .await
+        .unwrap();
+        let ins = "INSERT INTO storage_locations (household_id, parent_id, name, storage_type, icon, sort_order, created_at, updated_at) \
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id";
+        let fridge = tx
+            .insert_returning_id(
+                ins,
+                params![
+                    hh,
+                    None::<i64>,
+                    "주방 냉장고",
+                    "FRIDGE",
+                    "🧊",
+                    0i64,
+                    now,
+                    now
+                ],
+            )
+            .await
+            .unwrap();
+        tx.insert_returning_id(
+            ins,
+            params![hh, None::<i64>, "팬트리", "PANTRY", "📦", 1i64, now, now],
+        )
+        .await
+        .unwrap();
+        tx.insert_returning_id(
+            ins,
+            params![hh, Some(fridge), "냉장실", "FRIDGE", "🥗", 0i64, now, now],
+        )
+        .await
+        .unwrap();
+        tx.insert_returning_id(
+            ins,
+            params![hh, Some(fridge), "냉동실", "FREEZER", "❄️", 1i64, now, now],
+        )
+        .await
+        .unwrap();
+        fridge_server::services::categories::ensure_default_categories(&mut tx, hh)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        hh
+    }
+
+    /// 기존 가구에 MEMBER 로 추가
+    pub async fn seed_member(&self, household_id: i64, user_id: i64) {
+        let mut tx = self.state.db.begin().await.unwrap();
+        tx.execute(
+            "INSERT INTO household_members (household_id, user_id, role, joined_at) VALUES ($1, $2, 'MEMBER', $3)",
+            params![household_id, user_id, utc_now()],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// seed_user + seed_household → (token, household_id)
+    pub async fn seed_owner_household(&self) -> (String, i64) {
+        let (uid, token) = self.seed_user("민수", None).await;
+        let hh = self.seed_household(uid, "우리집").await;
+        (token, hh)
     }
 }

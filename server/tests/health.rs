@@ -41,3 +41,10 @@ async fn unknown_route_is_fastapi_style_404_and_request_id_is_echoed() {
     assert_eq!(r.json(), json!({"detail": "Not Found"}));
     assert_eq!(r.headers["x-request-id"], "abc-1234");
 }
+
+#[tokio::test]
+async fn seed_helpers_work() {
+    let app = common::TestApp::new().await;
+    let (_token, hh) = app.seed_owner_household().await;
+    assert!(hh > 0);
+}
