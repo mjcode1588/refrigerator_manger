@@ -1,9 +1,682 @@
-//! `app/api/routers/auth.py` 포팅.
+//! `app/api/routers/auth.py` 포팅 (가족 전용 회원가입·로그인·체험 로그인·토큰 회전·로그아웃·내 정보).
 
-use axum::Router;
+pub(crate) mod fields;
 
+use axum::extract::{FromRequestParts, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::auth::{CurrentUser, USER_COLUMNS, User};
+use crate::db::Tx;
+use crate::error::{AppError, AppResult};
+use crate::extract::{ApiJson, ClientIp};
+use crate::params;
+use crate::rate_limit::Bucket;
+use crate::security::{
+    DUMMY_PASSWORD_HASH, constant_time_equals, create_access_token, generate_refresh_token,
+    hash_password, hash_token, verify_password,
+};
 use crate::state::AppState;
+use crate::time::utc_now;
+
+use self::fields::{check_len, check_username_pattern};
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/auth/register", post(register))
+        .route("/auth/login", post(login))
+        .route("/auth/dev-login", post(dev_login))
+        .route("/auth/refresh", post(refresh_tokens))
+        .route("/auth/logout", post(logout))
+        .route("/users/me", get(get_me).patch(update_me))
+}
+
+// ---------------------------------------------------------------------------
+// Rate limit 의존성 (`dependencies=[Depends(limit_auth)]`): 본문 검증보다 먼저 실행된다.
+// ---------------------------------------------------------------------------
+
+async fn check_bucket(parts: &mut Parts, state: &AppState, bucket: Bucket) -> AppResult<()> {
+    let Ok(ClientIp(ip)) = ClientIp::from_request_parts(parts, state).await;
+    state.check_rate_limit(bucket, &ip)
+}
+
+/// `limit_auth`
+pub struct AuthRateLimit;
+
+impl FromRequestParts<AppState> for AuthRateLimit {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
+        check_bucket(parts, state, Bucket::Auth).await?;
+        Ok(AuthRateLimit)
+    }
+}
+
+/// `limit_join`
+pub struct JoinRateLimit;
+
+impl FromRequestParts<AppState> for JoinRateLimit {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
+        check_bucket(parts, state, Bucket::Join).await?;
+        Ok(JoinRateLimit)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 스키마 (`app/schemas/auth.py`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct RegisterRequest {
+    pub username: String,
+    pub password: String,
+    pub nickname: String,
+    pub registration_code: String,
+}
+
+impl RegisterRequest {
+    fn validate(&mut self) -> AppResult<()> {
+        check_len("username", &self.username, 3, 32)?;
+        check_username_pattern("username", &self.username)?;
+        check_len("password", &self.password, 8, 128)?;
+        self.nickname = self.nickname.trim().to_string();
+        check_len("nickname", &self.nickname, 1, 100)?;
+        self.registration_code = self.registration_code.trim().to_string();
+        check_len("registration_code", &self.registration_code, 1, 128)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+impl LoginRequest {
+    fn validate(&self) -> AppResult<()> {
+        check_len("username", &self.username, 1, 64)?;
+        check_len("password", &self.password, 1, 128)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DevLoginRequest {
+    pub nickname: String,
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+impl DevLoginRequest {
+    fn validate(&mut self) -> AppResult<()> {
+        self.nickname = self.nickname.trim().to_string();
+        check_len("nickname", &self.nickname, 1, 100)?;
+        if let Some(email) = &self.email {
+            check_len("email", email, 0, 255)?;
+        }
+        Ok(())
+    }
+}
+
+/// `RefreshTokenRequest` / `LogoutRequest`
+#[derive(Debug, Deserialize)]
+pub struct RefreshTokenRequest {
+    pub refresh_token: String,
+}
+
+impl RefreshTokenRequest {
+    fn validate(&self) -> AppResult<()> {
+        check_len("refresh_token", &self.refresh_token, 1, usize::MAX)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateUserMeRequest {
+    pub nickname: String,
+}
+
+impl UpdateUserMeRequest {
+    fn validate(&mut self) -> AppResult<()> {
+        self.nickname = self.nickname.trim().to_string();
+        check_len("nickname", &self.nickname, 1, 100)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserSummary {
+    pub id: i64,
+    pub nickname: String,
+    pub email: Option<String>,
+}
+
+impl UserSummary {
+    fn of(user: &User) -> Self {
+        UserSummary {
+            id: user.id,
+            nickname: user.nickname.clone(),
+            email: user.email.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct TokenResponse {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub token_type: &'static str,
+    pub expires_in: i64,
+    pub user: UserSummary,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserHouseholdBrief {
+    pub id: i64,
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserMeResponse {
+    pub id: i64,
+    pub nickname: String,
+    pub email: Option<String>,
+    pub households: Vec<UserHouseholdBrief>,
+}
+
+// ---------------------------------------------------------------------------
+// 공통 헬퍼
+// ---------------------------------------------------------------------------
+
+fn invalid_credentials() -> AppError {
+    AppError::unauthorized(
+        "INVALID_CREDENTIALS",
+        "아이디 또는 비밀번호가 올바르지 않습니다.",
+    )
+}
+
+fn invalid_refresh_token() -> AppError {
+    AppError::unauthorized(
+        "INVALID_REFRESH_TOKEN",
+        "유효하지 않거나 만료된 리프레시 토큰입니다.",
+    )
+}
+
+fn username_taken() -> AppError {
+    AppError::new(
+        "USERNAME_ALREADY_EXISTS",
+        "이미 사용 중인 아이디입니다.",
+        409,
+    )
+}
+
+/// DB 유니크 제약 위반 여부 (SQLite / PostgreSQL).
+fn is_unique_violation(err: &AppError) -> bool {
+    err.internal_message.as_deref().is_some_and(|m| {
+        m.contains("UNIQUE constraint failed")
+            || m.contains("duplicate key value")
+            || m.contains("23505")
+    })
+}
+
+/// scrypt 해시/검증은 CPU 를 오래 쓰므로 블로킹 스레드에서 실행한다.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| AppError::internal(e, "RuntimeError"))
+}
+
+/// `_issue_tokens`: 액세스 토큰 발급 + 리프레시 토큰 저장 (commit 은 호출자가 한다).
+async fn issue_tokens(tx: &mut Tx, state: &AppState, user: &User) -> AppResult<TokenResponse> {
+    let settings = &state.settings;
+    let access_token = create_access_token(settings, user.id);
+    let raw_refresh = generate_refresh_token();
+    let now = utc_now();
+    let expires_at = now + Duration::days(settings.jwt_refresh_expire_days);
+    tx.execute(
+        "INSERT INTO refresh_tokens (user_id, token_hash, expires_at, revoked_at, created_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+        params![
+            user.id,
+            hash_token(&raw_refresh),
+            expires_at,
+            None::<DateTime<Utc>>,
+            now
+        ],
+    )
+    .await?;
+    Ok(TokenResponse {
+        access_token,
+        refresh_token: raw_refresh,
+        token_type: "bearer",
+        expires_in: settings.jwt_access_expire_minutes * 60,
+        user: UserSummary::of(user),
+    })
+}
+
+async fn find_user_by_username(tx: &mut Tx, username: &str) -> AppResult<Option<User>> {
+    let sql = format!("SELECT {USER_COLUMNS} FROM users WHERE username = $1");
+    tx.fetch_optional(&sql, params![username])
+        .await?
+        .as_ref()
+        .map(User::from_row)
+        .transpose()
+}
+
+async fn insert_user(
+    tx: &mut Tx,
+    username: Option<&str>,
+    password_hash: Option<&str>,
+    nickname: &str,
+    email: Option<&str>,
+) -> AppResult<User> {
+    let now = utc_now();
+    let id = tx
+        .insert_returning_id(
+            "INSERT INTO users (username, password_hash, nickname, email, failed_login_attempts, \
+             locked_until, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+            params![
+                username,
+                password_hash,
+                nickname,
+                email,
+                0i64,
+                None::<DateTime<Utc>>,
+                now,
+                now
+            ],
+        )
+        .await?;
+    User::find(tx, id)
+        .await?
+        .ok_or_else(|| AppError::internal("inserted user not found", "NoResultFound"))
+}
+
+// ---------------------------------------------------------------------------
+// 엔드포인트
+// ---------------------------------------------------------------------------
+
+/// `POST /auth/register` — 가족 등록코드 + 최대 가입자 수 제한.
+async fn register(
+    State(state): State<AppState>,
+    _rl: AuthRateLimit,
+    ApiJson(mut body): ApiJson<RegisterRequest>,
+) -> AppResult<(StatusCode, Json<TokenResponse>)> {
+    body.validate()?;
+    let expected_code = state.settings.family_registration_code.trim();
+    if expected_code.is_empty() {
+        return Err(AppError::new(
+            "REGISTRATION_DISABLED",
+            "현재 신규 가족 등록이 비활성화되어 있습니다.",
+            403,
+        ));
+    }
+    if !constant_time_equals(body.registration_code.trim(), expected_code) {
+        return Err(AppError::new(
+            "INVALID_REGISTRATION_CODE",
+            "가족 등록코드가 올바르지 않습니다.",
+            403,
+        ));
+    }
+
+    let mut tx = state.db.begin().await?;
+    let registered_count = tx
+        .scalar_i64(
+            "SELECT COUNT(id) FROM users WHERE username IS NOT NULL",
+            params![],
+        )
+        .await?;
+    if registered_count >= state.settings.max_registered_users {
+        return Err(AppError::new(
+            "REGISTRATION_CLOSED",
+            "가족 구성원 등록이 마감되었습니다.",
+            403,
+        ));
+    }
+
+    let username = body.username.trim().to_lowercase();
+    let nickname = body.nickname.trim().to_string();
+    if nickname.is_empty() {
+        return Err(AppError::new(
+            "INVALID_NICKNAME",
+            "닉네임을 입력해 주세요.",
+            400,
+        ));
+    }
+    if body.password.trim().is_empty() {
+        return Err(AppError::new(
+            "INVALID_PASSWORD",
+            "공백만 포함된 비밀번호는 사용할 수 없습니다.",
+            400,
+        ));
+    }
+    if find_user_by_username(&mut tx, &username).await?.is_some() {
+        return Err(username_taken());
+    }
+
+    let password = body.password;
+    let password_hash = blocking(move || hash_password(&password)).await?;
+    let user = match insert_user(
+        &mut tx,
+        Some(&username),
+        Some(&password_hash),
+        &nickname,
+        None,
+    )
+    .await
+    {
+        Ok(u) => u,
+        Err(e) if is_unique_violation(&e) => {
+            let _ = tx.rollback().await;
+            return Err(username_taken());
+        }
+        Err(e) => return Err(e),
+    };
+    let tokens = issue_tokens(&mut tx, &state, &user).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(tokens)))
+}
+
+/// `POST /auth/login` — 아이디/비밀번호 로그인 (연속 실패 시 계정 잠금).
+async fn login(
+    State(state): State<AppState>,
+    _rl: AuthRateLimit,
+    ApiJson(body): ApiJson<LoginRequest>,
+) -> AppResult<Json<TokenResponse>> {
+    body.validate()?;
+    let username = body.username.trim().to_lowercase();
+
+    let mut tx = state.db.begin().await?;
+    let user = find_user_by_username(&mut tx, &username).await?;
+    tx.commit().await?;
+
+    let password = body.password;
+    let (user, stored_hash) = match user {
+        Some(u) if u.password_hash.is_some() => {
+            let h = u.password_hash.clone().unwrap_or_default();
+            (u, h)
+        }
+        _ => {
+            // 존재하지 않는 계정도 동일한 해시 비용을 소모해 타이밍 차이를 줄인다
+            blocking(move || verify_password(&password, &DUMMY_PASSWORD_HASH)).await?;
+            return Err(invalid_credentials());
+        }
+    };
+
+    let now = utc_now();
+    if user.locked_until.is_some_and(|t| t > now) {
+        return Err(AppError::new(
+            "ACCOUNT_LOCKED",
+            "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+            429,
+        ));
+    }
+
+    let ok = blocking(move || verify_password(&password, &stored_hash)).await?;
+    let mut tx = state.db.begin().await?;
+    if !ok {
+        let attempts = tx
+            .fetch_one(
+                "UPDATE users SET failed_login_attempts = failed_login_attempts + 1, updated_at = $1 \
+                 WHERE id = $2 RETURNING failed_login_attempts",
+                params![now, user.id],
+            )
+            .await?
+            .get::<i64>("failed_login_attempts")?;
+        if attempts >= state.settings.auth_max_failed_attempts {
+            let until = now + Duration::minutes(state.settings.auth_lockout_minutes);
+            tx.execute(
+                "UPDATE users SET locked_until = $1, updated_at = $2 WHERE id = $3",
+                params![until, now, user.id],
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        return Err(invalid_credentials());
+    }
+
+    // SQLAlchemy 는 값이 실제로 바뀔 때만 UPDATE(+updated_at) 를 낸다
+    if user.failed_login_attempts != 0 || user.locked_until.is_some() {
+        tx.execute(
+            "UPDATE users SET failed_login_attempts = 0, locked_until = $1, updated_at = $2 WHERE id = $3",
+            params![None::<DateTime<Utc>>, now, user.id],
+        )
+        .await?;
+    }
+    let tokens = issue_tokens(&mut tx, &state, &user).await?;
+    tx.commit().await?;
+    Ok(Json(tokens))
+}
+
+/// `POST /auth/dev-login` — 닉네임 기반 체험 로그인 (ALLOW_DEV_LOGIN).
+async fn dev_login(
+    State(state): State<AppState>,
+    _rl: AuthRateLimit,
+    ApiJson(mut body): ApiJson<DevLoginRequest>,
+) -> AppResult<Json<TokenResponse>> {
+    body.validate()?;
+    if !state.settings.allow_dev_login {
+        return Err(AppError::not_found(
+            "NOT_FOUND",
+            "체험 로그인이 비활성화되어 있습니다.",
+        ));
+    }
+    let provider = "DEV";
+    let provider_user_id = body.nickname.trim().to_lowercase();
+    let nickname = body.nickname.trim().to_string();
+
+    let mut tx = state.db.begin().await?;
+    let social = tx
+        .fetch_optional(
+            "SELECT user_id FROM social_accounts WHERE provider = $1 AND provider_user_id = $2",
+            params![provider, &provider_user_id],
+        )
+        .await?;
+    let user = match social {
+        Some(row) => {
+            let user_id: i64 = row.get("user_id")?;
+            User::find(&mut tx, user_id).await?.ok_or_else(|| {
+                AppError::not_found("USER_NOT_FOUND", "연결된 사용자를 찾을 수 없습니다.")
+            })?
+        }
+        None => {
+            let user = insert_user(&mut tx, None, None, &nickname, body.email.as_deref()).await?;
+            tx.execute(
+                "INSERT INTO social_accounts (user_id, provider, provider_user_id, created_at) \
+                 VALUES ($1, $2, $3, $4)",
+                params![user.id, provider, &provider_user_id, utc_now()],
+            )
+            .await?;
+            user
+        }
+    };
+    let tokens = issue_tokens(&mut tx, &state, &user).await?;
+    tx.commit().await?;
+    Ok(Json(tokens))
+}
+
+/// `_handle_revoked_refresh_reuse`: 폐기된 토큰 재사용 처리. 항상 401 에러를 돌려준다.
+async fn handle_revoked_refresh_reuse(
+    mut tx: Tx,
+    state: &AppState,
+    user_id: i64,
+    revoked_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> AppError {
+    let grace = state.settings.auth_refresh_reuse_grace_seconds.max(0);
+    let elapsed = (now - revoked_at).num_microseconds().unwrap_or(i64::MAX) as f64 / 1_000_000.0;
+    if grace > 0 && elapsed <= grace as f64 {
+        // 짧은 회전 유예 윈도우 내 동시 중복 요청은 타 세션을 폐기하지 않고 401만 반환
+        let _ = tx.rollback().await;
+        return invalid_refresh_token();
+    }
+    // 폐기된 토큰 재사용 = 탈취 의심: 해당 사용자의 모든 활성 토큰 폐기
+    let res = async {
+        tx.execute(
+            "UPDATE refresh_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
+            params![now, user_id],
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    match res {
+        Ok(()) => invalid_refresh_token(),
+        Err(e) => e,
+    }
+}
+
+/// `POST /auth/refresh` — 리프레시 토큰 회전.
+async fn refresh_tokens(
+    State(state): State<AppState>,
+    _rl: AuthRateLimit,
+    ApiJson(body): ApiJson<RefreshTokenRequest>,
+) -> AppResult<Json<TokenResponse>> {
+    body.validate()?;
+    let token_hash = hash_token(&body.refresh_token);
+    let select = "SELECT id, user_id, expires_at, revoked_at FROM refresh_tokens";
+    let now = utc_now();
+
+    let mut tx = state.db.begin().await?;
+    let stored = tx
+        .fetch_optional(
+            &format!("{select} WHERE token_hash = $1"),
+            params![&token_hash],
+        )
+        .await?;
+    let Some(stored) = stored else {
+        return Err(invalid_refresh_token());
+    };
+    let token_id: i64 = stored.get("id")?;
+    let user_id: i64 = stored.get("user_id")?;
+    if let Some(revoked_at) = stored.get::<Option<DateTime<Utc>>>("revoked_at")? {
+        return Err(handle_revoked_refresh_reuse(tx, &state, user_id, revoked_at, now).await);
+    }
+    let expires_at: DateTime<Utc> = stored.get("expires_at")?;
+    if expires_at < now {
+        return Err(invalid_refresh_token());
+    }
+
+    let Some(user) = User::find(&mut tx, user_id).await? else {
+        return Err(AppError::not_found(
+            "USER_NOT_FOUND",
+            "사용자를 찾을 수 없습니다.",
+        ));
+    };
+
+    let claimed = tx
+        .execute(
+            "UPDATE refresh_tokens SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL",
+            params![now, token_id],
+        )
+        .await?;
+    if claimed != 1 {
+        tx.rollback().await?;
+        let mut tx = state.db.begin().await?;
+        let fresh = tx
+            .fetch_optional(&format!("{select} WHERE id = $1"), params![token_id])
+            .await?;
+        if let Some(fresh) = fresh
+            && let Some(revoked_at) = fresh.get::<Option<DateTime<Utc>>>("revoked_at")?
+        {
+            let uid: i64 = fresh.get("user_id")?;
+            return Err(handle_revoked_refresh_reuse(tx, &state, uid, revoked_at, now).await);
+        }
+        tx.rollback().await?;
+        return Err(invalid_refresh_token());
+    }
+    let tokens = issue_tokens(&mut tx, &state, &user).await?;
+    tx.commit().await?;
+    Ok(Json(tokens))
+}
+
+/// `POST /auth/logout` — 본인 리프레시 토큰 폐기.
+async fn logout(
+    State(state): State<AppState>,
+    _rl: AuthRateLimit,
+    CurrentUser(user): CurrentUser,
+    ApiJson(body): ApiJson<RefreshTokenRequest>,
+) -> AppResult<Json<Value>> {
+    body.validate()?;
+    let token_hash = hash_token(&body.refresh_token);
+    let mut tx = state.db.begin().await?;
+    let stored = tx
+        .fetch_optional(
+            "SELECT id, user_id, revoked_at FROM refresh_tokens WHERE token_hash = $1",
+            params![&token_hash],
+        )
+        .await?;
+    if let Some(stored) = stored {
+        if stored.get::<i64>("user_id")? != user.id {
+            return Err(AppError::forbidden("본인의 리프레시 토큰이 아닙니다."));
+        }
+        if stored.get::<Option<DateTime<Utc>>>("revoked_at")?.is_none() {
+            tx.execute(
+                "UPDATE refresh_tokens SET revoked_at = $1 WHERE id = $2",
+                params![utc_now(), stored.get::<i64>("id")?],
+            )
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(json!({"status": "ok"})))
+}
+
+/// `GET /users/me`
+async fn get_me(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+) -> AppResult<Json<UserMeResponse>> {
+    let mut tx = state.db.begin().await?;
+    let rows = tx
+        .fetch_all(
+            "SELECT h.id, h.name, m.role FROM households h \
+             JOIN household_members m ON m.household_id = h.id \
+             WHERE m.user_id = $1 ORDER BY h.id",
+            params![user.id],
+        )
+        .await?;
+    tx.commit().await?;
+    let households = rows
+        .iter()
+        .map(|r| {
+            Ok(UserHouseholdBrief {
+                id: r.get("id")?,
+                name: r.get("name")?,
+                role: r.get("role")?,
+            })
+        })
+        .collect::<AppResult<Vec<_>>>()?;
+    Ok(Json(UserMeResponse {
+        id: user.id,
+        nickname: user.nickname,
+        email: user.email,
+        households,
+    }))
+}
+
+/// `PATCH /users/me` — 닉네임 변경.
+async fn update_me(
+    State(state): State<AppState>,
+    CurrentUser(mut user): CurrentUser,
+    ApiJson(mut body): ApiJson<UpdateUserMeRequest>,
+) -> AppResult<Json<UserSummary>> {
+    body.validate()?;
+    if body.nickname != user.nickname {
+        let mut tx = state.db.begin().await?;
+        tx.execute(
+            "UPDATE users SET nickname = $1, updated_at = $2 WHERE id = $3",
+            params![&body.nickname, utc_now(), user.id],
+        )
+        .await?;
+        tx.commit().await?;
+        user.nickname = body.nickname;
+    }
+    Ok(Json(UserSummary::of(&user)))
 }

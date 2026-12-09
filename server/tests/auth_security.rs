@@ -1,0 +1,464 @@
+//! `tests/test_security_hardening.py` / `test_phase16_features.py` / `test_db_and_health.py` 의
+//! auth·households·rate-limit·운영 설정 관련 부분 포팅.
+
+mod common;
+
+use std::time::Duration;
+
+use common::TestApp;
+use fridge_server::config::Settings;
+use fridge_server::params;
+use fridge_server::rate_limit::RateLimiter;
+use serde_json::{Value, json};
+
+const CODE: &str = "our-home-secret-2026";
+
+async fn login(app: &TestApp, nickname: &str) -> Value {
+    let r = app
+        .post(
+            "/api/v1/auth/dev-login",
+            None,
+            json!({"nickname": nickname}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    r.json()
+}
+
+fn register_body(username: &str, password: &str, nickname: &str, code: &str) -> Value {
+    json!({
+        "username": username,
+        "password": password,
+        "nickname": nickname,
+        "registration_code": code,
+    })
+}
+
+#[test]
+fn test_production_rejects_weak_settings() {
+    let prod = |f: &dyn Fn(&mut Settings)| {
+        let mut s = Settings {
+            app_env: "production".into(),
+            ..Settings::default()
+        };
+        f(&mut s);
+        s.validate_production_security()
+    };
+    assert!(prod(&|s| s.allow_dev_login = false).is_err());
+    assert!(
+        prod(&|s| {
+            s.jwt_secret_key = "x".repeat(64);
+            s.allow_dev_login = true;
+        })
+        .is_err()
+    );
+    assert!(
+        prod(&|s| {
+            s.jwt_secret_key = "x".repeat(64);
+            s.allow_dev_login = false;
+            s.family_registration_code = "short".into();
+        })
+        .is_err()
+    );
+    assert!(
+        prod(&|s| {
+            s.jwt_secret_key = "x".repeat(64);
+            s.allow_dev_login = false;
+        })
+        .is_ok()
+    );
+    assert!(
+        prod(&|s| {
+            s.jwt_secret_key = "x".repeat(64);
+            s.allow_dev_login = false;
+            s.family_registration_code = CODE.into();
+        })
+        .is_ok()
+    );
+    let local = Settings {
+        app_env: "local".into(),
+        ..Settings::default()
+    };
+    assert!(local.validate_production_security().is_ok());
+}
+
+#[tokio::test]
+async fn test_refresh_reuse_revokes_all_tokens() {
+    let app = TestApp::new().await;
+    let tokens = login(&app, "reuse").await;
+    let old = tokens["refresh_token"].as_str().unwrap();
+    let rotated = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+        .await;
+    assert_eq!(rotated.status, 200);
+    let new = rotated.json()["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 폐기된 토큰 재사용 -> 401 및 활성 토큰 전체 폐기
+    let reuse = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+        .await;
+    assert_eq!(reuse.status, 401);
+    let after = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": new}))
+        .await;
+    assert_eq!(after.status, 401);
+}
+
+#[tokio::test]
+async fn test_refresh_grace_window_avoids_false_positive_revocation() {
+    let app = TestApp::with_settings(|s| s.auth_refresh_reuse_grace_seconds = 5).await;
+    let tokens = login(&app, "grace").await;
+    let old = tokens["refresh_token"].as_str().unwrap();
+    let rotated = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+        .await;
+    assert_eq!(rotated.status, 200);
+    let new = rotated.json()["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 유예 시간 내 중복 요청: 401 이지만 새 토큰은 유지
+    let dup = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+        .await;
+    assert_eq!(dup.status, 401);
+    let still_ok = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": new}))
+        .await;
+    assert_eq!(still_ok.status, 200);
+}
+
+#[tokio::test]
+async fn test_logout_rejects_other_users_refresh_token() {
+    let app = TestApp::new().await;
+    let a = login(&app, "alice").await;
+    let b = login(&app, "bob").await;
+    let res = app
+        .post(
+            "/api/v1/auth/logout",
+            b["access_token"].as_str(),
+            json!({"refresh_token": a["refresh_token"]}),
+        )
+        .await;
+    assert_eq!(res.status, 403);
+    assert_eq!(res.error_code(), "FORBIDDEN");
+    assert_eq!(
+        res.json()["error"]["message"],
+        "본인의 리프레시 토큰이 아닙니다."
+    );
+    // Alice 의 토큰은 그대로 유효
+    let ok = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": a["refresh_token"]}),
+        )
+        .await;
+    assert_eq!(ok.status, 200);
+}
+
+#[tokio::test]
+async fn test_auth_rate_limit_returns_429() {
+    let app = TestApp::with_settings(|s| s.rate_limit_auth_per_minute = 3).await;
+    let mut codes = Vec::new();
+    for i in 0..5 {
+        codes.push(
+            app.post(
+                "/api/v1/auth/dev-login",
+                None,
+                json!({"nickname": format!("u{i}")}),
+            )
+            .await
+            .status,
+        );
+    }
+    assert_eq!(codes, vec![200, 200, 200, 429, 429]);
+    let r = app
+        .post("/api/v1/auth/login", None, json!({"username": "x"}))
+        .await;
+    // 레이트리밋은 본문 검증보다 먼저 적용된다 (FastAPI dependencies 순서)
+    assert_eq!(r.status, 429);
+    assert_eq!(r.error_code(), "RATE_LIMITED");
+}
+
+#[tokio::test]
+async fn test_invite_code_cannot_exceed_max_uses() {
+    let app = TestApp::new().await;
+    let owner = login(&app, "owner").await;
+    let ot = owner["access_token"].as_str();
+    let hh = app
+        .post("/api/v1/households", ot, json!({"name": "우리집"}))
+        .await
+        .json();
+    let invite = app
+        .post(
+            &format!("/api/v1/households/{}/invites", hh["id"]),
+            ot,
+            json!({"max_uses": 1}),
+        )
+        .await;
+    assert!(matches!(invite.status, 200 | 201), "{}", invite.text());
+    let code = invite.json()["code"].as_str().unwrap().to_string();
+
+    let first = login(&app, "joiner1").await;
+    let second = login(&app, "joiner2").await;
+    let r1 = app
+        .post(
+            "/api/v1/households/join",
+            first["access_token"].as_str(),
+            json!({"code": code}),
+        )
+        .await;
+    let r2 = app
+        .post(
+            "/api/v1/households/join",
+            second["access_token"].as_str(),
+            json!({"code": code}),
+        )
+        .await;
+    assert_eq!(r1.status, 200, "{}", r1.text());
+    assert_eq!(r2.status, 400);
+    assert_eq!(r2.error_code(), "INVITE_CODE_EXHAUSTED");
+}
+
+#[tokio::test]
+async fn test_social_endpoints_removed() {
+    let app = TestApp::new().await;
+    assert_eq!(
+        app.post("/api/v1/auth/social/google", None, json!({"id_token": "x"}))
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        app.post(
+            "/api/v1/auth/social/kakao",
+            None,
+            json!({"access_token": "x"})
+        )
+        .await
+        .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn test_family_registration_code_and_two_user_cap() {
+    let app = TestApp::with_settings(|s| s.family_registration_code = String::new()).await;
+    let disabled = app
+        .post(
+            "/api/v1/auth/register",
+            None,
+            register_body("husband", "StrongPassword!1", "남편", "any-code"),
+        )
+        .await;
+    assert_eq!(disabled.status, 403);
+    assert_eq!(disabled.error_code(), "REGISTRATION_DISABLED");
+
+    let app = TestApp::with_settings(|s| {
+        s.family_registration_code = CODE.into();
+        s.max_registered_users = 2;
+    })
+    .await;
+    let wrong = app
+        .post(
+            "/api/v1/auth/register",
+            None,
+            register_body("husband", "StrongPassword!1", "남편", "wrong-code"),
+        )
+        .await;
+    assert_eq!(wrong.status, 403);
+    assert_eq!(wrong.error_code(), "INVALID_REGISTRATION_CODE");
+
+    let r1 = app
+        .post(
+            "/api/v1/auth/register",
+            None,
+            register_body("husband", "StrongPassword!1", "남편", CODE),
+        )
+        .await;
+    assert_eq!(r1.status, 201, "{}", r1.text());
+
+    let dup = app
+        .post(
+            "/api/v1/auth/register",
+            None,
+            register_body("HUSBAND", "StrongPassword!1", "남편", CODE),
+        )
+        .await;
+    assert_eq!(dup.status, 409);
+    assert_eq!(dup.error_code(), "USERNAME_ALREADY_EXISTS");
+
+    let r2 = app
+        .post(
+            "/api/v1/auth/register",
+            None,
+            register_body("wife", "StrongPassword!2", "아내", CODE),
+        )
+        .await;
+    assert_eq!(r2.status, 201, "{}", r2.text());
+
+    // 3번째 외부인 가입은 올바른 등록코드여도 자동 차단
+    let r3 = app
+        .post(
+            "/api/v1/auth/register",
+            None,
+            register_body("outsider", "StrongPassword!3", "외부인", CODE),
+        )
+        .await;
+    assert_eq!(r3.status, 403);
+    assert_eq!(r3.error_code(), "REGISTRATION_CLOSED");
+}
+
+#[tokio::test]
+async fn test_login_lockout_after_five_failures() {
+    let app = TestApp::with_settings(|s| {
+        s.family_registration_code = CODE.into();
+        s.rate_limit_enabled = false;
+        s.auth_max_failed_attempts = 5;
+        s.auth_lockout_minutes = 15;
+    })
+    .await;
+    let reg = app
+        .post(
+            "/api/v1/auth/register",
+            None,
+            register_body("husband", "StrongPassword!1", "남편", CODE),
+        )
+        .await;
+    assert_eq!(reg.status, 201);
+    for _ in 0..5 {
+        let r = app
+            .post(
+                "/api/v1/auth/login",
+                None,
+                json!({"username": "husband", "password": "WrongPassword!"}),
+            )
+            .await;
+        assert_eq!(r.status, 401);
+    }
+    // 5회 실패 후 올바른 비밀번호를 입력해도 잠금 유지
+    let locked = app
+        .post(
+            "/api/v1/auth/login",
+            None,
+            json!({"username": "husband", "password": "StrongPassword!1"}),
+        )
+        .await;
+    assert_eq!(locked.status, 429);
+    assert_eq!(locked.error_code(), "ACCOUNT_LOCKED");
+
+    // 잠금 시간이 지나면 다시 로그인 가능하고 카운터가 초기화된다
+    let mut tx = app.state.db.begin().await.unwrap();
+    tx.execute(
+        "UPDATE users SET locked_until = $1",
+        params![fridge_server::time::utc_now() - chrono::Duration::seconds(1)],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let ok = app
+        .post(
+            "/api/v1/auth/login",
+            None,
+            json!({"username": "husband", "password": "StrongPassword!1"}),
+        )
+        .await;
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    let mut tx = app.state.db.begin().await.unwrap();
+    let row = tx
+        .fetch_one(
+            "SELECT failed_login_attempts, locked_until FROM users WHERE username = 'husband'",
+            params![],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(row.get::<i64>("failed_login_attempts").unwrap(), 0);
+    assert!(
+        row.get::<Option<chrono::DateTime<chrono::Utc>>>("locked_until")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn test_docs_disabled_in_production() {
+    let app = TestApp::with_settings(|s| {
+        s.app_env = "production".into();
+        s.jwt_secret_key = "x".repeat(64);
+        s.allow_dev_login = false;
+        s.family_registration_code = CODE.into();
+    })
+    .await;
+    assert_eq!(app.get("/docs", None).await.status, 404);
+    assert_eq!(app.get("/redoc", None).await.status, 404);
+    assert_eq!(app.get("/api/v1/openapi.json", None).await.status, 404);
+}
+
+#[tokio::test]
+async fn test_refresh_token_atomic_update_concurrent_requests() {
+    let app = TestApp::with_settings(|s| {
+        s.rate_limit_enabled = false;
+        s.auth_refresh_reuse_grace_seconds = 0;
+    })
+    .await;
+    let tokens = login(&app, "race_refresh").await;
+    let raw = tokens["refresh_token"].as_str().unwrap().to_string();
+    let body = json!({"refresh_token": raw});
+    let (r1, r2) = tokio::join!(
+        app.post("/api/v1/auth/refresh", None, body.clone()),
+        app.post("/api/v1/auth/refresh", None, body.clone()),
+    );
+    let mut codes = vec![r1.status, r2.status];
+    codes.sort();
+    assert_eq!(codes, vec![200, 401]);
+}
+
+#[test]
+fn test_rate_limiter_pruning_and_max_keys_bound() {
+    // test_media_upload_rate_limit_and_pruning 앞부분: 만료 키 자동 정리
+    let limiter = RateLimiter::new(Duration::from_secs(0), 2);
+    assert!(limiter.hit("k1", 5));
+    std::thread::sleep(Duration::from_millis(2));
+    assert!(limiter.hit("k2", 5));
+    std::thread::sleep(Duration::from_millis(2));
+    assert!(limiter.hit("k3", 5));
+    assert!(limiter.len() <= 2);
+
+    // test_rate_limiter_enforces_max_keys_bound
+    let limiter = RateLimiter::new(Duration::from_secs(60), 5);
+    for i in 0..20 {
+        assert!(limiter.hit(&format!("ip-{i}"), 10));
+    }
+    assert!(limiter.len() <= 5);
+}
+
+#[tokio::test]
+async fn test_all_tables_created_and_tree_crud_works() {
+    let app = TestApp::new().await;
+    let mut tx = app.state.db.begin().await.unwrap();
+    for table in [
+        "users",
+        "social_accounts",
+        "refresh_tokens",
+        "households",
+        "household_members",
+        "invite_codes",
+        "storage_locations",
+        "items",
+        "activity_logs",
+    ] {
+        tx.scalar_i64(&format!("SELECT COUNT(*) FROM {table}"), params![])
+            .await
+            .unwrap_or_else(|e| panic!("{table}: {e:?}"));
+    }
+    tx.commit().await.unwrap();
+    // users → households → members → 장소 트리 → items → activity 는 시드 헬퍼로 검증
+    let (_t, hh) = app.seed_owner_household().await;
+    assert!(hh > 0);
+}
