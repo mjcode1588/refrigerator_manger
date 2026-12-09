@@ -117,3 +117,6 @@ server/data/
 server/*.db
 server/*.db-shm
 server/*.db-wal
+
+# Claude Code agent worktrees
+.claude/worktrees/

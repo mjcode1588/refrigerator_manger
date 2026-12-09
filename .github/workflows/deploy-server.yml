@@ -9,36 +9,75 @@ on:
     paths:
       - "server/**"
       - ".github/workflows/deploy-server.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/deploy-server.yml"
   workflow_dispatch:
+
+concurrency:
+  group: deploy-server-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   test:
-    name: Lint & Pytest
+    name: fmt · clippy · test (SQLite + PostgreSQL)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: server
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
-      - name: Install dependencies
-        run: uv sync --frozen --extra dev
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
 
-      - name: Run ruff
-        run: uv run --extra dev ruff check .
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
 
-      - name: Run pytest
-        run: uv run --extra dev pytest -q
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: cargo test (SQLite)
+        run: cargo test --locked
+
+      - name: cargo test (PostgreSQL)
+        env:
+          TEST_PG_URL: postgres://postgres@localhost:5432
+          TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+        run: cargo test --locked
 
   deploy:
-    name: Deploy to OCI Compute VM
+    name: Build image & deploy to OCI Compute VM
     needs: test
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Configure SSH key
         env:
           OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
@@ -55,12 +94,48 @@ jobs:
             echo "SSH_STRICT_HOST_KEY=accept-new" >> "$GITHUB_ENV"
           fi
 
-      - name: Pull, rebuild, and restart on OCI VM
+      - name: Detect VM CPU architecture
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+        run: |
+          ARCH=$(ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" uname -m)
+          case "$ARCH" in
+            x86_64|amd64) echo "PLATFORM=linux/amd64" >> "$GITHUB_ENV" ;;
+            aarch64|arm64) echo "PLATFORM=linux/arm64" >> "$GITHUB_ENV" ;;
+            *) echo "Unsupported VM architecture: $ARCH" >&2; exit 1 ;;
+          esac
+          echo "VM architecture: $ARCH"
+
+      # E2.1.Micro(1GB RAM)에서 Rust 릴리스 빌드를 피하기 위해 CI에서 이미지 빌드
+      - name: Set up QEMU (arm64 VM only)
+        if: env.PLATFORM == 'linux/arm64'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          platforms: ${{ env.PLATFORM }}
+          tags: fridge-server:latest,fridge-server:${{ github.sha }}
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Export image
+        run: docker save fridge-server:latest fridge-server:${{ github.sha }} | gzip -1 > fridge-server.tar.gz
+
+      - name: Upload image, pull code, and restart on OCI VM
         env:
           OCI_HOST: ${{ secrets.OCI_HOST }}
           OCI_USER: ${{ secrets.OCI_USER }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
         run: |
+          scp -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" \
+            fridge-server.tar.gz "${OCI_USER}@${OCI_HOST}:/tmp/fridge-server.tar.gz"
           ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
             bash -s -- "${OCI_APP_DIR:-}" <<'EOF'
           set -euo pipefail
@@ -68,21 +143,26 @@ jobs:
           cd "$APP_DIR"
           git fetch origin main
           git reset --hard origin/main
-          docker compose -f server/compose.prod.yml build api ampere-watcher
+
+          gunzip -c /tmp/fridge-server.tar.gz | docker load
+          rm -f /tmp/fridge-server.tar.gz
+
+          docker compose -f server/compose.prod.yml build ampere-watcher
           docker compose -f server/compose.prod.yml run --rm --no-deps --user root --entrypoint sh api -c "mkdir -p /app/data/media && chown -R appuser:appuser /app/data/media"
-          docker compose -f server/compose.prod.yml up -d --remove-orphans
+          docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans
 
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:8000/api/v1/health; then
               echo ""
               echo "Deploy healthcheck passed!"
+              docker image prune -f >/dev/null 2>&1 || true
               exit 0
             fi
             sleep 3
           done
 
           echo "Healthcheck failed!" >&2
-          docker compose -f server/compose.prod.yml logs --tail=50 api
+          docker compose -f server/compose.prod.yml logs --tail=80 api
           exit 1
           EOF
 
