@@ -1,0 +1,1120 @@
+//! `app/schemas/menu_recommendation.py` 포팅.
+//!
+//! LLM 구조화 출력(`MenuRecommendationAgentOutput`)과 요청 본문은 Pydantic v2 의 lax 검증을
+//! 흉내 내기 위해 `serde_json::Value` 에서 직접 파싱한다 (`from_value`).
+//! 직렬화(`Serialize`)는 Pydantic 필드 선언 순서와 동일하다.
+
+use std::sync::LazyLock;
+
+use chrono::{DateTime, Utc};
+use regex::Regex;
+use rust_decimal::Decimal;
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+use crate::error::AppError;
+
+pub const MAX_SELECTED_ITEM_IDS: usize = 30;
+pub const PROVIDER_PREFERENCES: [&str; 4] =
+    ["auto", "openai_bulk", "gemini_free", "balanced_premium"];
+pub const ITEM_CATEGORIES: [&str; 7] = [
+    "FRESH",
+    "MEAT_FISH",
+    "DAIRY",
+    "PROCESSED",
+    "BEVERAGE",
+    "SAUCE",
+    "ETC",
+];
+pub const PRICE_CHANNELS: [&str; 3] = ["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"];
+
+pub static YOUTUBE_VIDEO_ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{11}$").unwrap());
+
+// ---------------------------------------------------------------------------
+// Pydantic-like lax coercion helpers
+// ---------------------------------------------------------------------------
+
+pub(crate) type VResult<T> = Result<T, String>;
+
+fn type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "None",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_f64() => "float",
+        Value::Number(_) => "int",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+pub(crate) fn lax_int(v: &Value) -> VResult<i64> {
+    match v {
+        Value::Bool(b) => Ok(*b as i64),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(i)
+            } else if let Some(f) = n.as_f64() {
+                if f.fract() == 0.0 && f.is_finite() && f.abs() < 9.2e18 {
+                    Ok(f as i64)
+                } else {
+                    Err(
+                        "Input should be a valid integer, got a number with a fractional part"
+                            .into(),
+                    )
+                }
+            } else {
+                Err("Input should be a valid integer".into())
+            }
+        }
+        Value::String(s) => s.trim().parse::<i64>().map_err(|_| {
+            "Input should be a valid integer, unable to parse string as an integer".into()
+        }),
+        other => Err(format!(
+            "Input should be a valid integer (got {})",
+            type_name(other)
+        )),
+    }
+}
+
+pub(crate) fn lax_float(v: &Value) -> VResult<f64> {
+    match v {
+        Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+        Value::Number(n) => n
+            .as_f64()
+            .ok_or_else(|| "Input should be a valid number".into()),
+        Value::String(s) => s.trim().parse::<f64>().map_err(|_| {
+            "Input should be a valid number, unable to parse string as a number".into()
+        }),
+        other => Err(format!(
+            "Input should be a valid number (got {})",
+            type_name(other)
+        )),
+    }
+}
+
+pub(crate) fn lax_bool(v: &Value) -> VResult<bool> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        Value::Number(n) => match n.as_i64() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err("Input should be a valid boolean, unable to interpret input".into()),
+        },
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "f" | "false" | "n" | "no" => Ok(false),
+            "1" | "on" | "t" | "true" | "y" | "yes" => Ok(true),
+            _ => Err("Input should be a valid boolean, unable to interpret input".into()),
+        },
+        _ => Err("Input should be a valid boolean".into()),
+    }
+}
+
+fn strict_str(v: &Value) -> VResult<String> {
+    match v {
+        Value::String(s) => Ok(s.clone()),
+        other => Err(format!(
+            "Input should be a valid string (got {})",
+            type_name(other)
+        )),
+    }
+}
+
+fn check_len(s: &str, min: usize, max: usize) -> VResult<()> {
+    let n = s.chars().count();
+    if n < min {
+        return Err(format!("String should have at least {min} character"));
+    }
+    if n > max {
+        return Err(format!("String should have at most {max} characters"));
+    }
+    Ok(())
+}
+
+fn prefixed<T>(field: &str, r: VResult<T>) -> VResult<T> {
+    r.map_err(|e| format!("{field}: {e}"))
+}
+
+/// 객체 필드 조회 헬퍼 (없으면 None).
+struct Obj<'a>(&'a Map<String, Value>);
+
+impl<'a> Obj<'a> {
+    fn new(v: &'a Value, what: &str) -> VResult<Self> {
+        match v {
+            Value::Object(m) => Ok(Obj(m)),
+            other => Err(format!(
+                "{what}: Input should be a valid dictionary or instance (got {})",
+                type_name(other)
+            )),
+        }
+    }
+    fn get(&self, k: &str) -> Option<&'a Value> {
+        self.0.get(k)
+    }
+
+    fn req_str(&self, k: &str, min: usize, max: usize) -> VResult<String> {
+        let v = self.get(k).ok_or_else(|| format!("{k}: Field required"))?;
+        let s = prefixed(k, strict_str(v))?;
+        prefixed(k, check_len(&s, min, max))?;
+        Ok(s)
+    }
+    fn str_default(&self, k: &str, default: &str, max: usize) -> VResult<String> {
+        match self.get(k) {
+            None => Ok(default.to_string()),
+            Some(v) => {
+                let s = prefixed(k, strict_str(v))?;
+                prefixed(k, check_len(&s, 0, max))?;
+                Ok(s)
+            }
+        }
+    }
+    fn opt_str(&self, k: &str, max: usize) -> VResult<Option<String>> {
+        match self.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => {
+                let s = prefixed(k, strict_str(v))?;
+                prefixed(k, check_len(&s, 0, max))?;
+                Ok(Some(s))
+            }
+        }
+    }
+    fn opt_int(&self, k: &str, min: Option<i64>, max: Option<i64>) -> VResult<Option<i64>> {
+        match self.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => {
+                let i = prefixed(k, lax_int(v))?;
+                if min.is_some_and(|m| i < m) {
+                    return Err(format!(
+                        "{k}: Input should be greater than or equal to {}",
+                        min.unwrap()
+                    ));
+                }
+                if max.is_some_and(|m| i > m) {
+                    return Err(format!(
+                        "{k}: Input should be less than or equal to {}",
+                        max.unwrap()
+                    ));
+                }
+                Ok(Some(i))
+            }
+        }
+    }
+    fn opt_float(&self, k: &str) -> VResult<Option<f64>> {
+        match self.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => Ok(Some(prefixed(k, lax_float(v))?)),
+        }
+    }
+    fn bool_default(&self, k: &str, default: bool) -> VResult<bool> {
+        match self.get(k) {
+            None => Ok(default),
+            Some(v) => prefixed(k, lax_bool(v)),
+        }
+    }
+    fn list<T>(&self, k: &str, f: impl Fn(&Value) -> VResult<T>) -> VResult<Vec<T>> {
+        match self.get(k) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(a)) => a
+                .iter()
+                .enumerate()
+                .map(|(i, v)| f(v).map_err(|e| format!("{k}.{i}: {e}")))
+                .collect(),
+            Some(other) => Err(format!(
+                "{k}: Input should be a valid list (got {})",
+                type_name(other)
+            )),
+        }
+    }
+}
+
+fn enum_value(v: &Value, allowed: &[&str]) -> VResult<String> {
+    let s = strict_str(v)?;
+    if allowed.contains(&s.as_str()) {
+        Ok(s)
+    } else {
+        let quoted: Vec<String> = allowed.iter().map(|a| format!("'{a}'")).collect();
+        let text = match quoted.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            Some((last, _)) => last.clone(),
+            None => String::new(),
+        };
+        Err(format!("Input should be {text}"))
+    }
+}
+
+/// Python `" ".join(v.split())`
+pub fn collapse_whitespace(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn truncate_chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Agent output models
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PriceOption {
+    pub channel: String,
+    pub store_name: String,
+    pub product_name: String,
+    pub price_krw: Option<i64>,
+    pub price_display: String,
+    pub distance_or_delivery: Option<String>,
+    pub url: Option<String>,
+    pub note: Option<String>,
+}
+
+impl PriceOption {
+    pub fn from_value(v: &Value) -> VResult<Self> {
+        let o = Obj::new(v, "PriceOption")?;
+        Ok(PriceOption {
+            channel: prefixed(
+                "channel",
+                o.get("channel")
+                    .ok_or_else(|| "Field required".to_string())
+                    .and_then(|v| enum_value(v, &PRICE_CHANNELS)),
+            )?,
+            store_name: o.req_str("store_name", 1, 120)?,
+            product_name: o.req_str("product_name", 1, 200)?,
+            price_krw: o.opt_int("price_krw", Some(0), None)?,
+            price_display: o.req_str("price_display", 1, 100)?,
+            distance_or_delivery: o.opt_str("distance_or_delivery", 120)?,
+            url: o.opt_str("url", 500)?,
+            note: o.opt_str("note", 200)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AvailableIngredient {
+    pub name: String,
+    pub required_amount: String,
+    pub matched_item_id: Option<i64>,
+    pub fridge_quantity: Option<f64>,
+    pub fridge_unit: Option<String>,
+    pub days_until_expiry: Option<i64>,
+}
+
+impl AvailableIngredient {
+    pub fn named(name: &str) -> Self {
+        AvailableIngredient {
+            name: name.to_string(),
+            required_amount: "적당량".into(),
+            matched_item_id: None,
+            fridge_quantity: None,
+            fridge_unit: None,
+            days_until_expiry: None,
+        }
+    }
+
+    pub fn from_value(v: &Value) -> VResult<Self> {
+        let o = Obj::new(v, "AvailableIngredient")?;
+        Ok(AvailableIngredient {
+            name: o.req_str("name", 1, 150)?,
+            required_amount: o.str_default("required_amount", "적당량", 80)?,
+            matched_item_id: o.opt_int("matched_item_id", None, None)?,
+            fridge_quantity: o.opt_float("fridge_quantity")?,
+            fridge_unit: o.opt_str("fridge_unit", usize::MAX)?,
+            days_until_expiry: o.opt_int("days_until_expiry", None, None)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MissingIngredient {
+    pub name: String,
+    pub required_amount: String,
+    pub category: String,
+    pub nearby_mart_options: Vec<PriceOption>,
+    pub online_shopping_options: Vec<PriceOption>,
+}
+
+impl MissingIngredient {
+    pub fn named(name: &str) -> Self {
+        MissingIngredient {
+            name: name.to_string(),
+            required_amount: "1개".into(),
+            category: "ETC".into(),
+            nearby_mart_options: vec![],
+            online_shopping_options: vec![],
+        }
+    }
+
+    pub fn from_value(v: &Value) -> VResult<Self> {
+        let o = Obj::new(v, "MissingIngredient")?;
+        Ok(MissingIngredient {
+            name: o.req_str("name", 1, 150)?,
+            required_amount: o.str_default("required_amount", "1개", 80)?,
+            category: match o.get("category") {
+                None => "ETC".into(),
+                Some(v) => prefixed("category", enum_value(v, &ITEM_CATEGORIES))?,
+            },
+            nearby_mart_options: o.list("nearby_mart_options", PriceOption::from_value)?,
+            online_shopping_options: o.list("online_shopping_options", PriceOption::from_value)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecommendedMenu {
+    pub title: String,
+    pub summary: String,
+    pub cook_minutes: Option<i64>,
+    pub difficulty: String,
+    pub recipe_url: Option<String>,
+    pub recipe_source: String,
+    pub youtube_url: Option<String>,
+    pub youtube_video_id: Option<String>,
+    pub youtube_title: Option<String>,
+    pub used_expiring_items: Vec<String>,
+    pub used_selected_items: Vec<String>,
+    pub pantry_seasonings: Vec<String>,
+    pub available_ingredients: Vec<AvailableIngredient>,
+    pub missing_ingredients: Vec<MissingIngredient>,
+    pub estimated_missing_cost_nearby_krw: Option<i64>,
+    pub estimated_missing_cost_online_krw: Option<i64>,
+}
+
+/// `drop_invalid_video_id` validator
+pub fn clean_video_id(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => {
+            let c = s.trim();
+            YOUTUBE_VIDEO_ID_RE.is_match(c).then(|| c.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// `drop_oversized_youtube_url` validator
+pub fn clean_youtube_url(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => {
+            let c = s.trim();
+            (!c.is_empty() && c.chars().count() <= 500).then(|| c.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// `trim_youtube_title` validator
+pub fn clean_youtube_title(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => {
+            let c = collapse_whitespace(s);
+            (!c.is_empty()).then(|| truncate_chars(&c, 200))
+        }
+        _ => None,
+    }
+}
+
+impl RecommendedMenu {
+    /// 기본값으로 채운 메뉴 (Python `RecommendedMenu(title=..., summary=...)`).
+    pub fn new(title: &str, summary: &str) -> Self {
+        RecommendedMenu {
+            title: title.into(),
+            summary: summary.into(),
+            cook_minutes: None,
+            difficulty: "보통".into(),
+            recipe_url: None,
+            recipe_source: "웹 레시피".into(),
+            youtube_url: None,
+            youtube_video_id: None,
+            youtube_title: None,
+            used_expiring_items: vec![],
+            used_selected_items: vec![],
+            pantry_seasonings: vec![],
+            available_ingredients: vec![],
+            missing_ingredients: vec![],
+            estimated_missing_cost_nearby_krw: None,
+            estimated_missing_cost_online_krw: None,
+        }
+    }
+
+    pub fn from_value(v: &Value) -> VResult<Self> {
+        let o = Obj::new(v, "RecommendedMenu")?;
+        let str_list = |k: &str| o.list(k, strict_str);
+        Ok(RecommendedMenu {
+            title: o.req_str("title", 1, 150)?,
+            summary: o.req_str("summary", 1, 400)?,
+            cook_minutes: o.opt_int("cook_minutes", Some(1), Some(300))?,
+            difficulty: o.str_default("difficulty", "보통", 30)?,
+            recipe_url: o.opt_str("recipe_url", 500)?,
+            recipe_source: o.str_default("recipe_source", "웹 레시피", 80)?,
+            youtube_url: clean_youtube_url(o.get("youtube_url")),
+            youtube_video_id: clean_video_id(o.get("youtube_video_id")),
+            youtube_title: clean_youtube_title(o.get("youtube_title")),
+            used_expiring_items: str_list("used_expiring_items")?,
+            used_selected_items: str_list("used_selected_items")?,
+            pantry_seasonings: str_list("pantry_seasonings")?,
+            available_ingredients: o
+                .list("available_ingredients", AvailableIngredient::from_value)?,
+            missing_ingredients: o.list("missing_ingredients", MissingIngredient::from_value)?,
+            estimated_missing_cost_nearby_krw: o.opt_int(
+                "estimated_missing_cost_nearby_krw",
+                Some(0),
+                None,
+            )?,
+            estimated_missing_cost_online_krw: o.opt_int(
+                "estimated_missing_cost_online_krw",
+                Some(0),
+                None,
+            )?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgentOutput {
+    pub resolved_region: String,
+    pub fridge_only: bool,
+    pub selected_item_ids: Vec<i64>,
+    pub selected_item_names: Vec<String>,
+    pub fallback_notice: Option<String>,
+    pub menus: Vec<RecommendedMenu>,
+}
+
+impl Default for AgentOutput {
+    fn default() -> Self {
+        AgentOutput {
+            resolved_region: "대한민국".into(),
+            fridge_only: false,
+            selected_item_ids: vec![],
+            selected_item_names: vec![],
+            fallback_notice: None,
+            menus: vec![],
+        }
+    }
+}
+
+/// `trim_fallback_notice` validator
+pub fn clean_fallback_notice(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => {
+            let c = collapse_whitespace(s);
+            (!c.is_empty()).then(|| truncate_chars(&c, 300))
+        }
+        _ => None,
+    }
+}
+
+impl AgentOutput {
+    pub fn with_menus(resolved_region: &str, menus: Vec<RecommendedMenu>) -> Self {
+        AgentOutput {
+            resolved_region: resolved_region.into(),
+            menus,
+            ..Default::default()
+        }
+    }
+
+    /// `MenuRecommendationAgentOutput.model_validate(value)`
+    pub fn from_value(v: &Value) -> VResult<Self> {
+        let o = Obj::new(v, "MenuRecommendationAgentOutput")?;
+        Ok(AgentOutput {
+            resolved_region: o.str_default("resolved_region", "대한민국", 120)?,
+            fridge_only: o.bool_default("fridge_only", false)?,
+            selected_item_ids: o.list("selected_item_ids", lax_int)?,
+            selected_item_names: o.list("selected_item_names", strict_str)?,
+            fallback_notice: clean_fallback_notice(o.get("fallback_notice")),
+            menus: o.list("menus", RecommendedMenu::from_value)?,
+        })
+    }
+
+    /// `model_validate_json`
+    pub fn from_json_str(s: &str) -> VResult<Self> {
+        let v: Value = serde_json::from_str(s).map_err(|e| format!("Invalid JSON: {e}"))?;
+        Self::from_value(&v)
+    }
+
+    /// `model_dump_json()` (compact, UTF-8)
+    pub fn to_json_string(&self) -> String {
+        serde_json::to_string(self).expect("serialize agent output")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Request
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuRecommendationRequest {
+    pub servings: i64,
+    pub max_cook_minutes: Option<i64>,
+    pub style_preference: Option<String>,
+    pub exclude_ingredients: Vec<String>,
+    pub prioritize_expiring: bool,
+    pub selected_item_ids: Vec<i64>,
+    pub fridge_only: bool,
+    pub provider_preference: Option<String>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub region_override: Option<String>,
+}
+
+impl Default for MenuRecommendationRequest {
+    fn default() -> Self {
+        MenuRecommendationRequest {
+            servings: 2,
+            max_cook_minutes: None,
+            style_preference: None,
+            exclude_ingredients: vec![],
+            prioritize_expiring: true,
+            selected_item_ids: vec![],
+            fridge_only: false,
+            provider_preference: None,
+            latitude: None,
+            longitude: None,
+            region_override: None,
+        }
+    }
+}
+
+fn blank_to_none(v: Option<&Value>, field: &str, max: usize) -> VResult<Option<String>> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                Ok(None)
+            } else {
+                prefixed(field, check_len(t, 0, max))?;
+                Ok(Some(t.to_string()))
+            }
+        }
+        Some(other) => Err(format!(
+            "{field}: Input should be a valid string (got {})",
+            type_name(other)
+        )),
+    }
+}
+
+fn range_f(field: &str, v: Option<f64>, lo: f64, hi: f64) -> VResult<Option<f64>> {
+    if let Some(x) = v {
+        if x.is_nan() || x < lo {
+            return Err(format!(
+                "{field}: Input should be greater than or equal to {lo}"
+            ));
+        }
+        if x > hi {
+            return Err(format!(
+                "{field}: Input should be less than or equal to {hi}"
+            ));
+        }
+    }
+    Ok(v)
+}
+
+impl MenuRecommendationRequest {
+    /// Pydantic 검증 → 실패 시 (loc 필드, 메시지)
+    pub fn from_value(v: &Value) -> VResult<Self> {
+        let o = Obj::new(v, "body")?;
+        let servings = match o.get("servings") {
+            None => 2,
+            Some(v) => {
+                let i = prefixed("servings", lax_int(v))?;
+                if !(1..=10).contains(&i) {
+                    return Err("servings: Input should be between 1 and 10".into());
+                }
+                i
+            }
+        };
+        let max_cook_minutes = o.opt_int("max_cook_minutes", Some(5), Some(240))?;
+        let style_preference = blank_to_none(o.get("style_preference"), "style_preference", 120)?;
+        // normalize_exclude_list (mode="before")
+        let exclude_raw: Vec<Value> = match o.get("exclude_ingredients") {
+            None | Some(Value::Null) => vec![],
+            Some(Value::Array(a)) => a.clone(),
+            Some(Value::String(s)) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+            Some(Value::Bool(false)) => vec![],
+            Some(Value::Number(n)) if n.as_f64() == Some(0.0) => vec![],
+            Some(Value::Object(m)) => m.keys().map(|k| Value::String(k.clone())).collect(),
+            Some(other) => {
+                return Err(format!(
+                    "exclude_ingredients: Input should be a valid list (got {})",
+                    type_name(other)
+                ));
+            }
+        };
+        let exclude_ingredients: Vec<String> = exclude_raw
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if exclude_ingredients.len() > 20 {
+            return Err("exclude_ingredients: List should have at most 20 items".into());
+        }
+        for (i, s) in exclude_ingredients.iter().enumerate() {
+            prefixed(&format!("exclude_ingredients.{i}"), check_len(s, 1, 50))?;
+        }
+        let prioritize_expiring = o.bool_default("prioritize_expiring", true)?;
+        let selected_item_ids = match o.get("selected_item_ids") {
+            None | Some(Value::Null) => vec![],
+            Some(Value::Array(a)) => {
+                if a.len() > 200 {
+                    return Err("selected_item_ids: List should have at most 200 items".into());
+                }
+                let mut ids = Vec::with_capacity(a.len());
+                for (i, v) in a.iter().enumerate() {
+                    let id = match v {
+                        Value::Number(n) if n.is_i64() => n.as_i64().unwrap(),
+                        _ => {
+                            return Err(format!(
+                                "selected_item_ids.{i}: Input should be a valid integer"
+                            ));
+                        }
+                    };
+                    if id <= 0 {
+                        return Err(format!(
+                            "selected_item_ids.{i}: Input should be greater than 0"
+                        ));
+                    }
+                    ids.push(id);
+                }
+                let mut deduped: Vec<i64> = Vec::new();
+                for id in ids {
+                    if !deduped.contains(&id) {
+                        deduped.push(id);
+                    }
+                }
+                if deduped.len() > MAX_SELECTED_ITEM_IDS {
+                    return Err(format!(
+                        "selected_item_ids: Value error, selected_item_ids는 최대 {MAX_SELECTED_ITEM_IDS}개까지 선택할 수 있습니다."
+                    ));
+                }
+                deduped
+            }
+            Some(other) => {
+                return Err(format!(
+                    "selected_item_ids: Input should be a valid list (got {})",
+                    type_name(other)
+                ));
+            }
+        };
+        let fridge_only = o.bool_default("fridge_only", false)?;
+        let provider_preference = match o.get("provider_preference") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(prefixed(
+                "provider_preference",
+                enum_value(v, &PROVIDER_PREFERENCES),
+            )?),
+        };
+        let latitude = range_f("latitude", o.opt_float("latitude")?, -90.0, 90.0)?;
+        let longitude = range_f("longitude", o.opt_float("longitude")?, -180.0, 180.0)?;
+        let region_override = blank_to_none(o.get("region_override"), "region_override", 100)?;
+        Ok(MenuRecommendationRequest {
+            servings,
+            max_cook_minutes,
+            style_preference,
+            exclude_ingredients,
+            prioritize_expiring,
+            selected_item_ids,
+            fridge_only,
+            provider_preference,
+            latitude,
+            longitude,
+            region_override,
+        })
+    }
+
+    /// 요청 본문 파싱 (실패 시 422).
+    pub fn parse_body(v: &Value) -> Result<Self, AppError> {
+        Self::from_value(v).map_err(|msg| body_validation_error(&msg))
+    }
+
+    /// `model_dump(mode="json")`
+    pub fn to_json(&self) -> Value {
+        json!({
+            "servings": self.servings,
+            "max_cook_minutes": self.max_cook_minutes,
+            "style_preference": self.style_preference,
+            "exclude_ingredients": self.exclude_ingredients,
+            "prioritize_expiring": self.prioritize_expiring,
+            "selected_item_ids": self.selected_item_ids,
+            "fridge_only": self.fridge_only,
+            "provider_preference": self.provider_preference,
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "region_override": self.region_override,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Usage / quota / responses
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AiQuotaBucketStatus {
+    pub bucket: String,
+    pub label: String,
+    pub model_name: String,
+    pub configured: bool,
+    pub token_limit: i64,
+    pub tokens_used: i64,
+    pub tokens_remaining: i64,
+    pub token_usage_percent: f64,
+    pub request_limit: Option<i64>,
+    pub requests_used: i64,
+    pub requests_remaining: Option<i64>,
+    pub search_limit: i64,
+    pub searches_used: i64,
+    pub searches_remaining: i64,
+    pub status: String,
+    #[serde(with = "crate::time::serde_dt")]
+    pub resets_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UsageBreakdownEntry {
+    pub provider: String,
+    pub model_name: String,
+    pub task_role: String,
+    pub request_count: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub search_calls: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct UsageSummary {
+    pub total_tokens: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub search_calls: i64,
+    pub models_used: Vec<String>,
+    pub breakdown: Vec<UsageBreakdownEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiMenuStatusResponse {
+    pub ai_menu_mode: String,
+    pub pipeline_mode: String,
+    pub openai_model: String,
+    pub fallback_models: Vec<String>,
+    pub api_key_configured: bool,
+    pub daiso_mcp_enabled: bool,
+    pub daily_limit: i64,
+    pub used_today: i64,
+    pub remaining_today: i64,
+    #[serde(with = "crate::time::serde_dt_opt")]
+    pub resets_at: Option<DateTime<Utc>>,
+    pub today_recommendation_id: Option<i64>,
+    pub routing_strategy: String,
+    pub strict_free_tier_guard: bool,
+    pub active_providers: Vec<String>,
+    pub quotas: Vec<AiQuotaBucketStatus>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiUsageRun {
+    pub recommendation_id: i64,
+    pub status: String,
+    pub provider_preference: String,
+    pub requested_by_nickname: Option<String>,
+    #[serde(with = "crate::time::serde_dt")]
+    pub created_at: DateTime<Utc>,
+    pub usage_summary: UsageSummary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AiUsageResponse {
+    pub routing_strategy: String,
+    pub strict_free_tier_guard: bool,
+    pub quota_reset_timezone: String,
+    #[serde(with = "crate::time::serde_dt")]
+    pub resets_at: DateTime<Utc>,
+    pub quotas: Vec<AiQuotaBucketStatus>,
+    pub recent_runs: Vec<AiUsageRun>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MenuRecommendationResponse {
+    pub id: i64,
+    pub household_id: i64,
+    pub requested_by_nickname: Option<String>,
+    pub model_name: String,
+    pub status: String,
+    pub progress_stage: Option<String>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub resolved_region: String,
+    pub fridge_only: bool,
+    pub selected_item_ids: Vec<i64>,
+    pub selected_item_names: Vec<String>,
+    pub fallback_notice: Option<String>,
+    pub menus: Vec<RecommendedMenu>,
+    pub usage_summary: UsageSummary,
+    #[serde(with = "crate::time::serde_dt")]
+    pub created_at: DateTime<Utc>,
+}
+
+// ---------------------------------------------------------------------------
+// add-to-shopping
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissingIngredientShoppingEntry {
+    pub name: String,
+    pub category: String,
+    pub quantity: Decimal,
+    pub unit: String,
+    pub memo: Option<String>,
+}
+
+fn lax_decimal(v: &Value) -> VResult<Decimal> {
+    use std::str::FromStr;
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Decimal::from(i))
+            } else {
+                Decimal::from_str(&n.to_string())
+                    .or_else(|_| Decimal::from_scientific(&n.to_string()))
+                    .map_err(|_| "Input should be a valid decimal".to_string())
+            }
+        }
+        Value::String(s) => Decimal::from_str(s.trim())
+            .or_else(|_| Decimal::from_scientific(s.trim()))
+            .map_err(|_| "Input should be a valid decimal".to_string()),
+        _ => Err("Decimal input should be an integer, float, string or Decimal object".into()),
+    }
+}
+
+fn strip_required(o: &Obj, k: &str, default: Option<&str>, max: usize) -> VResult<String> {
+    let s = match o.get(k) {
+        None => match default {
+            Some(d) => return Ok(d.to_string()),
+            None => return Err(format!("{k}: Field required")),
+        },
+        Some(v) => prefixed(k, strict_str(v))?.trim().to_string(),
+    };
+    prefixed(k, check_len(&s, 1, max))?;
+    Ok(s)
+}
+
+impl MissingIngredientShoppingEntry {
+    pub fn from_value(v: &Value) -> VResult<Self> {
+        let o = Obj::new(v, "MissingIngredientShoppingEntry")?;
+        let quantity = match o.get("quantity") {
+            None => Decimal::new(100, 2),
+            Some(v) => {
+                let d = prefixed("quantity", lax_decimal(v))?;
+                if d <= Decimal::ZERO {
+                    return Err("quantity: Input should be greater than 0".into());
+                }
+                d
+            }
+        };
+        Ok(MissingIngredientShoppingEntry {
+            name: strip_required(&o, "name", None, 150)?,
+            category: match o.get("category") {
+                None => "ETC".into(),
+                Some(v) => prefixed("category", enum_value(v, &ITEM_CATEGORIES))?,
+            },
+            quantity,
+            unit: strip_required(&o, "unit", Some("개"), 30)?,
+            memo: blank_to_none(o.get("memo"), "memo", 500)?,
+        })
+    }
+}
+
+/// `"items.0.category: msg"` 형태의 검증 메시지 → 422 (`loc = ["body", "items", 0, "category"]`).
+pub fn body_validation_error(msg: &str) -> AppError {
+    if let Some((path, m)) = msg.split_once(": ")
+        && !path.is_empty()
+        && !path.contains(' ')
+    {
+        let mut loc: Vec<&str> = vec!["body"];
+        loc.extend(path.split('.').filter(|s| !s.is_empty() && *s != "body"));
+        return AppError::validation(&loc, m);
+    }
+    AppError::validation(&["body"], msg)
+}
+
+pub fn parse_add_to_shopping(v: &Value) -> Result<Vec<MissingIngredientShoppingEntry>, AppError> {
+    let inner = || -> VResult<Vec<MissingIngredientShoppingEntry>> {
+        let o = Obj::new(v, "body")?;
+        let items = match o.get("items") {
+            None => return Err("items: Field required".into()),
+            Some(Value::Array(a)) => a,
+            Some(_) => return Err("items: Input should be a valid list".into()),
+        };
+        if items.is_empty() {
+            return Err("items: List should have at least 1 item after validation, not 0".into());
+        }
+        if items.len() > 30 {
+            return Err("items: List should have at most 30 items after validation".into());
+        }
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                MissingIngredientShoppingEntry::from_value(v).map_err(|e| format!("items.{i}.{e}"))
+            })
+            .collect()
+    };
+    inner().map_err(|msg| body_validation_error(&msg))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AddMissingToShoppingResponse {
+    pub added_count: i64,
+    pub shopping_item_ids: Vec<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(v: Value) -> VResult<MenuRecommendationRequest> {
+        MenuRecommendationRequest::from_value(&v)
+    }
+
+    #[test]
+    fn request_selected_item_ids_dedupe_and_defaults() {
+        assert_eq!(
+            req(json!({"selected_item_ids": [5, 3, 5, 3, 9]}))
+                .unwrap()
+                .selected_item_ids,
+            vec![5, 3, 9]
+        );
+        let d = req(json!({})).unwrap();
+        assert!(!d.fridge_only);
+        assert!(d.selected_item_ids.is_empty());
+        assert!(
+            req(json!({"selected_item_ids": null}))
+                .unwrap()
+                .selected_item_ids
+                .is_empty()
+        );
+        assert_eq!(
+            req(json!({"selected_item_ids": vec![1; 31]}))
+                .unwrap()
+                .selected_item_ids
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn request_selected_item_ids_rejects_invalid() {
+        let too_many: Vec<i64> = (1..32).collect();
+        for bad in [
+            json!([0]),
+            json!([-1]),
+            json!(["7"]),
+            json!([true]),
+            json!([1.0]),
+            json!(too_many),
+            json!([9_223_372_036_854_775_808u64]),
+        ] {
+            assert!(req(json!({"selected_item_ids": bad})).is_err(), "{bad}");
+        }
+        assert!(req(json!({"fridge_only": "maybe"})).is_err());
+        assert!(req(json!({"provider_preference": "gpt-6-luna"})).is_err());
+        assert_eq!(
+            req(json!({"provider_preference": "openai_bulk"}))
+                .unwrap()
+                .provider_preference
+                .as_deref(),
+            Some("openai_bulk")
+        );
+        assert_eq!(req(json!({})).unwrap().provider_preference, None);
+    }
+
+    #[test]
+    fn request_lax_coercion_matches_pydantic() {
+        assert_eq!(req(json!({"servings": true})).unwrap().servings, 1);
+        assert_eq!(req(json!({"servings": " 3 "})).unwrap().servings, 3);
+        assert_eq!(req(json!({"servings": 3.0})).unwrap().servings, 3);
+        assert!(req(json!({"servings": 3.5})).is_err());
+        assert!(req(json!({"servings": 11})).is_err());
+        assert!(req(json!({"fridge_only": "yes"})).unwrap().fridge_only);
+        assert!(req(json!({"fridge_only": 2})).is_err());
+        assert_eq!(
+            req(json!({"latitude": "37.5"})).unwrap().latitude,
+            Some(37.5)
+        );
+        assert_eq!(
+            req(json!({"exclude_ingredients": [" a ", "", 3, "b"]}))
+                .unwrap()
+                .exclude_ingredients,
+            vec!["a", "b"]
+        );
+        assert_eq!(
+            req(json!({"exclude_ingredients": "abc"}))
+                .unwrap()
+                .exclude_ingredients,
+            vec!["a", "b", "c"]
+        );
+        assert!(req(json!({"exclude_ingredients": ["x".repeat(51)]})).is_err());
+        assert_eq!(
+            req(json!({"style_preference": "   "}))
+                .unwrap()
+                .style_preference,
+            None
+        );
+        assert_eq!(
+            crate::services::activity::python_json_dumps(&req(json!({})).unwrap().to_json()),
+            r#"{"servings": 2, "max_cook_minutes": null, "style_preference": null, "exclude_ingredients": [], "prioritize_expiring": true, "selected_item_ids": [], "fridge_only": false, "provider_preference": null, "latitude": null, "longitude": null, "region_override": null}"#
+        );
+    }
+
+    #[test]
+    fn recommended_menu_drops_malformed_youtube_fields() {
+        let m = RecommendedMenu::from_value(&json!({
+            "title": "메뉴", "summary": "요약",
+            "youtube_video_id": "not-a-valid-id", "youtube_title": "  제목   공백 "
+        }))
+        .unwrap();
+        assert_eq!(m.youtube_video_id, None);
+        assert_eq!(m.youtube_title.as_deref(), Some("제목 공백"));
+        let m = RecommendedMenu::from_value(
+            &json!({"title": "a", "summary": "b", "youtube_url": "x".repeat(600)}),
+        )
+        .unwrap();
+        assert_eq!(m.youtube_url, None);
+        let m = RecommendedMenu::from_value(
+            &json!({"title": "a", "summary": "b", "youtube_video_id": "AbCdEfGhI_-"}),
+        )
+        .unwrap();
+        assert_eq!(m.youtube_video_id.as_deref(), Some("AbCdEfGhI_-"));
+    }
+
+    #[test]
+    fn agent_output_dump_matches_pydantic() {
+        let mut menu = RecommendedMenu::new("a", "b");
+        let mut ing = AvailableIngredient::named("x");
+        ing.fridge_quantity = Some(400.0);
+        menu.available_ingredients.push(ing);
+        let out = AgentOutput::with_menus("서울", vec![menu]);
+        assert_eq!(
+            out.to_json_string(),
+            r#"{"resolved_region":"서울","fridge_only":false,"selected_item_ids":[],"selected_item_names":[],"fallback_notice":null,"menus":[{"title":"a","summary":"b","cook_minutes":null,"difficulty":"보통","recipe_url":null,"recipe_source":"웹 레시피","youtube_url":null,"youtube_video_id":null,"youtube_title":null,"used_expiring_items":[],"used_selected_items":[],"pantry_seasonings":[],"available_ingredients":[{"name":"x","required_amount":"적당량","matched_item_id":null,"fridge_quantity":400.0,"fridge_unit":null,"days_until_expiry":null}],"missing_ingredients":[],"estimated_missing_cost_nearby_krw":null,"estimated_missing_cost_online_krw":null}]}"#
+        );
+        assert_eq!(
+            AgentOutput::from_json_str(&out.to_json_string()).unwrap(),
+            out
+        );
+        // lax: numeric strings for ints/floats, enum strictness
+        let ing = AvailableIngredient::from_value(
+            &json!({"name": "a", "matched_item_id": "5", "fridge_quantity": "1.5"}),
+        )
+        .unwrap();
+        assert_eq!(
+            (ing.matched_item_id, ing.fridge_quantity),
+            (Some(5), Some(1.5))
+        );
+        assert!(AvailableIngredient::from_value(&json!({"name": 5})).is_err());
+        assert!(
+            AgentOutput::from_value(&json!({"menus": [{"title": "a", "summary": "b", "missing_ingredients": [{"name": "x", "category": "fresh"}]}]}))
+                .is_err()
+        );
+    }
+}

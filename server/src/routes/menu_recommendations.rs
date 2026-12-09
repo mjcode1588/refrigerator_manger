@@ -1,9 +1,932 @@
 //! `app/api/routers/menu_recommendations.py` 포팅.
 
-use axum::Router;
+use std::collections::HashMap;
+use std::sync::Arc;
 
+use axum::extract::{FromRequestParts, RawQuery, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
+use serde_json::{Value, json};
+
+use crate::ai::agent::{
+    HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, resolve_region_label,
+};
+use crate::ai::quota::{
+    AiUsageContext, DbUsageStore, UsageStore, active_providers, effective_openai_fallback_models,
+    ensure_free_quota_available, get_quota_statuses, resolve_provider_preference, summarize_usage,
+};
+use crate::ai::schema::{
+    AddMissingToShoppingResponse, AgentOutput, AiMenuStatusResponse, AiUsageResponse, AiUsageRun,
+    MenuRecommendationRequest, MenuRecommendationResponse, UsageSummary, parse_add_to_shopping,
+    truncate_chars,
+};
+use crate::auth::HouseholdMember;
+use crate::db::{DbKind, Row, Tx};
+use crate::error::{AppError, AppResult, ErrorKind};
+use crate::extract::{ApiJson, ApiPath, ClientIp};
+use crate::params;
+use crate::rate_limit::Bucket;
+use crate::services::activity::{python_json_dumps, record_activity};
+use crate::services::categories::{ensure_default_categories, validate_category_code};
 use crate::state::AppState;
+use crate::time::{KST, utc_now};
+
+const COUNTED_STATUSES_SQL: &str = "('RUNNING', 'SUCCEEDED')";
+const STALE_RUNNING_JOB_MINUTES: i64 = 5;
+const REC_COLUMNS: &str = "id, household_id, requested_by, request_context_json, result_json, model_name, \
+     created_at, status, progress_stage, error_code, error_message";
 
 pub fn router() -> Router<AppState> {
+    let base = "/households/{household_id}/menu-recommendations";
     Router::new()
+        .route(&format!("{base}/status"), get(get_ai_menu_status))
+        .route(&format!("{base}/usage"), get(get_ai_usage))
+        .route(
+            base,
+            post(create_menu_recommendation).get(list_menu_recommendations),
+        )
+        .route(
+            &format!("{base}/{{recommendation_id}}"),
+            get(get_menu_recommendation),
+        )
+        .route(
+            &format!("{base}/{{recommendation_id}}/add-to-shopping"),
+            post(add_missing_ingredients_to_shopping),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// Extractors / query parsing
+// ---------------------------------------------------------------------------
+
+/// `Depends(limit_ai_menu)` — 인증/구성원 확인보다 먼저 실행된다.
+pub struct AiMenuRateLimit;
+
+impl FromRequestParts<AppState> for AiMenuRateLimit {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let Ok(ClientIp(ip)) = ClientIp::from_request_parts(parts, state).await;
+        state.check_rate_limit(Bucket::AiMenu, &ip)?;
+        Ok(AiMenuRateLimit)
+    }
+}
+
+fn query_map(raw: &Option<String>) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if let Some(q) = raw {
+        for pair in q.split('&').filter(|p| !p.is_empty()) {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            let dec = |s: &str| {
+                urlencoding::decode(&s.replace('+', " "))
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| s.to_string())
+            };
+            out.insert(dec(k), dec(v));
+        }
+    }
+    out
+}
+
+/// `Query(default=.., ge=1, le=50)` 정수.
+fn query_limit(q: &HashMap<String, String>, default: i64, max: i64) -> AppResult<i64> {
+    let Some(raw) = q.get("limit") else {
+        return Ok(default);
+    };
+    let v: i64 = raw.trim().parse().map_err(|_| {
+        AppError::validation_typed(
+            &["query", "limit"],
+            "int_parsing",
+            "Input should be a valid integer, unable to parse string as an integer",
+        )
+    })?;
+    if v < 1 {
+        return Err(AppError::validation_typed(
+            &["query", "limit"],
+            "greater_than_equal",
+            "Input should be greater than or equal to 1",
+        ));
+    }
+    if v > max {
+        return Err(AppError::validation_typed(
+            &["query", "limit"],
+            "less_than_equal",
+            format!("Input should be less than or equal to {max}"),
+        ));
+    }
+    Ok(v)
+}
+
+/// Pydantic lax bool 파싱.
+fn query_bool(q: &HashMap<String, String>, key: &str) -> AppResult<bool> {
+    let Some(raw) = q.get(key) else {
+        return Ok(false);
+    };
+    match raw.trim().to_lowercase().as_str() {
+        "1" | "true" | "t" | "yes" | "y" | "on" => Ok(true),
+        "0" | "false" | "f" | "no" | "n" | "off" => Ok(false),
+        _ => Err(AppError::validation_typed(
+            &["query", key],
+            "bool_parsing",
+            "Input should be a valid boolean, unable to interpret input",
+        )),
+    }
+}
+
+fn created(v: impl serde::Serialize) -> Response {
+    (StatusCode::CREATED, Json(v)).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+struct RecRow {
+    id: i64,
+    household_id: i64,
+    requested_by: i64,
+    request_context_json: String,
+    result_json: String,
+    model_name: String,
+    created_at: DateTime<Utc>,
+    status: Option<String>,
+    progress_stage: Option<String>,
+    error_code: Option<String>,
+    error_message: Option<String>,
+}
+
+impl RecRow {
+    fn from_row(r: &Row) -> AppResult<Self> {
+        Ok(RecRow {
+            id: r.get("id")?,
+            household_id: r.get("household_id")?,
+            requested_by: r.get("requested_by")?,
+            request_context_json: r.get("request_context_json")?,
+            result_json: r.get("result_json")?,
+            model_name: r.get("model_name")?,
+            created_at: r.get("created_at")?,
+            status: r.get("status")?,
+            progress_stage: r.get("progress_stage")?,
+            error_code: r.get("error_code")?,
+            error_message: r.get("error_message")?,
+        })
+    }
+
+    fn status(&self) -> String {
+        self.status
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "SUCCEEDED".into())
+    }
+}
+
+fn to_response(
+    row: &RecRow,
+    nickname: Option<String>,
+    usage: Option<UsageSummary>,
+) -> MenuRecommendationResponse {
+    let parsed = AgentOutput::from_json_str(&row.result_json)
+        .unwrap_or_else(|_| AgentOutput::with_menus("대한민국", vec![]));
+    MenuRecommendationResponse {
+        id: row.id,
+        household_id: row.household_id,
+        requested_by_nickname: nickname,
+        model_name: row.model_name.clone(),
+        status: row.status(),
+        progress_stage: row.progress_stage.clone(),
+        error_code: row.error_code.clone(),
+        error_message: row.error_message.clone(),
+        resolved_region: parsed.resolved_region,
+        fridge_only: parsed.fridge_only,
+        selected_item_ids: parsed.selected_item_ids,
+        selected_item_names: parsed.selected_item_names,
+        fallback_notice: parsed.fallback_notice,
+        menus: parsed.menus,
+        usage_summary: usage.unwrap_or_default(),
+        created_at: row.created_at,
+    }
+}
+
+/// Phase 24 이전 레코드는 기본 전략 auto 로 표시.
+fn stored_provider_preference(row: &RecRow) -> String {
+    let ctx: Value = serde_json::from_str(if row.request_context_json.is_empty() {
+        "{}"
+    } else {
+        &row.request_context_json
+    })
+    .unwrap_or(Value::Null);
+    match ctx.get("provider_preference") {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => "auto".into(),
+    }
+}
+
+async fn load_nicknames(tx: &mut Tx, rows: &[RecRow]) -> AppResult<HashMap<i64, String>> {
+    let mut ids: Vec<i64> = rows.iter().map(|r| r.requested_by).collect();
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ph: Vec<String> = (1..=ids.len()).map(|i| format!("${i}")).collect();
+    let sql = format!(
+        "SELECT id, nickname FROM users WHERE id IN ({})",
+        ph.join(", ")
+    );
+    let params = ids.iter().map(|i| crate::db::Value::from(*i)).collect();
+    let mut out = HashMap::new();
+    for r in tx.fetch_all(&sql, params).await? {
+        out.insert(r.get::<i64>("id")?, r.get::<String>("nickname")?);
+    }
+    Ok(out)
+}
+
+fn kst_today_bounds_utc() -> (DateTime<Utc>, DateTime<Utc>) {
+    let now_kst = utc_now().with_timezone(&KST);
+    let start = KST
+        .from_local_datetime(&now_kst.date_naive().and_hms_opt(0, 0, 0).unwrap())
+        .single()
+        .unwrap();
+    let end = start + Duration::days(1);
+    (start.with_timezone(&Utc), end.with_timezone(&Utc))
+}
+
+async fn reap_stale_running_jobs(tx: &mut Tx, household_id: i64) -> AppResult<()> {
+    let cutoff = utc_now() - Duration::minutes(STALE_RUNNING_JOB_MINUTES);
+    tx.execute(
+        "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3 \
+         WHERE household_id = $4 AND status = 'RUNNING' AND created_at < $5",
+        params![
+            "시간 초과",
+            "AI_JOB_STALE",
+            "이전 추천 작업이 비정상 종료되어 자동 정리되었습니다. 다시 시도해 주세요.",
+            household_id,
+            cutoff
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+struct DailyUsage {
+    daily_limit: i64,
+    used_today: i64,
+    remaining_today: i64,
+    resets_at: DateTime<Utc>,
+    today_recommendation_id: Option<i64>,
+}
+
+async fn get_daily_usage(
+    tx: &mut Tx,
+    settings: &crate::config::Settings,
+    household_id: i64,
+) -> AppResult<DailyUsage> {
+    reap_stale_running_jobs(tx, household_id).await?;
+    let (start, end) = kst_today_bounds_utc();
+    let rows = tx
+        .fetch_all(
+            &format!(
+                "SELECT id FROM menu_recommendations WHERE household_id = $1 AND created_at >= $2 AND created_at < $3 \
+                 AND status IN {COUNTED_STATUSES_SQL} ORDER BY created_at DESC, id DESC"
+            ),
+            params![household_id, start, end],
+        )
+        .await?;
+    let daily_limit = settings.ai_menu_daily_limit_per_household.max(0);
+    let used_today = rows.len() as i64;
+    let remaining_today = if daily_limit > 0 {
+        (daily_limit - used_today).max(0)
+    } else {
+        999
+    };
+    let today_recommendation_id = match rows.first() {
+        Some(r) => Some(r.get::<i64>("id")?),
+        None => None,
+    };
+    Ok(DailyUsage {
+        daily_limit,
+        used_today,
+        remaining_today,
+        resets_at: end,
+        today_recommendation_id,
+    })
+}
+
+fn daily_limit_error(u: &DailyUsage) -> AppError {
+    AppError::new(
+        "AI_DAILY_LIMIT_REACHED",
+        format!(
+            "오늘의 AI 메뉴 추천은 하루 {}회만 이용할 수 있습니다. 내일 0시(KST)에 초기화되며, 오늘 받은 추천 결과를 가족과 함께 확인해 주세요.",
+            u.daily_limit
+        ),
+        429,
+    )
+    .with_details(json!({
+        "daily_limit": u.daily_limit,
+        "used_today": u.used_today,
+        "remaining_today": u.remaining_today,
+        // Python datetime.isoformat() (UTC aware)
+        "resets_at": u.resets_at.format("%Y-%m-%dT%H:%M:%S+00:00").to_string(),
+        "today_recommendation_id": u.today_recommendation_id,
+    }))
+}
+
+async fn get_recommendation_or_404(
+    tx: &mut Tx,
+    household_id: i64,
+    recommendation_id: i64,
+) -> AppResult<RecRow> {
+    let row = tx
+        .fetch_optional(
+            &format!("SELECT {REC_COLUMNS} FROM menu_recommendations WHERE id = $1"),
+            params![recommendation_id],
+        )
+        .await?;
+    match row {
+        Some(r) => {
+            let rec = RecRow::from_row(&r)?;
+            if rec.household_id != household_id {
+                return Err(not_found());
+            }
+            Ok(rec)
+        }
+        None => Err(not_found()),
+    }
+}
+
+fn not_found() -> AppError {
+    AppError::new(
+        "MENU_RECOMMENDATION_NOT_FOUND",
+        "메뉴 추천 기록을 찾을 수 없습니다.",
+        404,
+    )
+}
+
+/// Validate selected_item_ids / fridge_only BEFORE reserving the daily quota.
+async fn validate_phase23_inputs(
+    tx: &mut Tx,
+    household_id: i64,
+    payload: &MenuRecommendationRequest,
+) -> AppResult<Vec<String>> {
+    let ids = &payload.selected_item_ids;
+    let mut names = Vec::new();
+    if !ids.is_empty() {
+        let ph: Vec<String> = (0..ids.len()).map(|i| format!("${}", i + 2)).collect();
+        let sql = format!(
+            "SELECT id, name FROM items WHERE household_id = $1 AND status = 'ACTIVE' AND id IN ({})",
+            ph.join(", ")
+        );
+        let mut params = params![household_id];
+        params.extend(ids.iter().map(|i| crate::db::Value::from(*i)));
+        let mut by_id: HashMap<i64, String> = HashMap::new();
+        for r in tx.fetch_all(&sql, params).await? {
+            by_id.insert(r.get("id")?, r.get("name")?);
+        }
+        if by_id.len() != ids.len() {
+            return Err(AppError::new(
+                "INVALID_SELECTED_ITEMS",
+                "선택한 식재료 중 현재 냉장고에서 사용할 수 없는 항목이 있습니다. 식재료 목록을 새로고침한 뒤 다시 선택해 주세요.",
+                400,
+            ));
+        }
+        names = ids.iter().map(|i| by_id[i].clone()).collect();
+    }
+    if payload.fridge_only && ids.is_empty() {
+        let has_active = tx
+            .fetch_optional(
+                "SELECT id FROM items WHERE household_id = $1 AND status = 'ACTIVE' LIMIT 1",
+                params![household_id],
+            )
+            .await?;
+        if has_active.is_none() {
+            return Err(AppError::new(
+                "EMPTY_FRIDGE_INVENTORY",
+                "냉장고에 보유 중인 식재료가 없어 냉장고 재료 전용 추천을 할 수 없습니다. 식재료를 먼저 등록하거나 장보기 포함 추천을 이용해 주세요.",
+                400,
+            ));
+        }
+    }
+    Ok(names)
+}
+
+async fn load_household(
+    tx: &mut Tx,
+    household_id: i64,
+    for_update: bool,
+) -> AppResult<HouseholdInfo> {
+    let lock = if for_update && tx.kind() == DbKind::Postgres {
+        " FOR UPDATE"
+    } else {
+        ""
+    };
+    let row = tx
+        .fetch_optional(
+            &format!("SELECT region_name, preferred_marts FROM households WHERE id = $1{lock}"),
+            params![household_id],
+        )
+        .await?
+        .ok_or_else(|| AppError::new("NOT_FOUND", "가구를 찾을 수 없습니다.", 404))?;
+    Ok(HouseholdInfo {
+        region_name: row.get("region_name")?,
+        preferred_marts: row.get("preferred_marts")?,
+    })
+}
+
+async fn load_active_items(tx: &mut Tx, household_id: i64) -> AppResult<Vec<InventoryItem>> {
+    let rows = tx
+        .fetch_all(
+            "SELECT id, name, category, quantity, unit, expiry_date, memo FROM items \
+             WHERE household_id = $1 AND status = 'ACTIVE' ORDER BY id",
+            params![household_id],
+        )
+        .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(InventoryItem {
+                id: r.get("id")?,
+                name: r.get("name")?,
+                category: r.get("category")?,
+                quantity: r.get::<Decimal>("quantity")?.to_f64().unwrap_or(0.0),
+                unit: r.get("unit")?,
+                expiry_date: r.get("expiry_date")?,
+                memo: r.get("memo")?,
+            })
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Job execution
+// ---------------------------------------------------------------------------
+
+struct DbProgress {
+    state: AppState,
+    recommendation_id: i64,
+}
+
+#[async_trait::async_trait]
+impl ProgressSink for DbProgress {
+    async fn update(&self, stage: &str) {
+        let r: AppResult<()> = async {
+            let mut tx = self.state.db.begin().await?;
+            tx.execute(
+                "UPDATE menu_recommendations SET progress_stage = $1 WHERE id = $2",
+                params![truncate_chars(stage, 100), self.recommendation_id],
+            )
+            .await?;
+            tx.commit().await
+        }
+        .await;
+        if let Err(e) = r {
+            tracing::warn!(
+                "progress update failed (id={}): {}",
+                self.recommendation_id,
+                e.message
+            );
+        }
+    }
+}
+
+async fn mark_failed(state: &AppState, recommendation_id: i64, err: &AppError) {
+    let (code, message) = match &err.kind {
+        ErrorKind::Internal { error_type } => (
+            "AI_RECOMMENDATION_FAILED".to_string(),
+            format!("오늘의 메뉴 추천 중 오류가 발생했습니다 ({error_type})."),
+        ),
+        _ => {
+            let hint = err.details.get("hint").and_then(|h| match h {
+                Value::Null => None,
+                Value::String(s) if s.is_empty() => None,
+                Value::String(s) => Some(s.clone()),
+                other => Some(other.to_string()),
+            });
+            let msg = match hint {
+                Some(h) => format!("{} ({h})", err.message),
+                None => err.message.clone(),
+            };
+            (truncate_chars(&err.code, 64), msg)
+        }
+    };
+    let r: AppResult<()> = async {
+        let mut tx = state.db.begin().await?;
+        tx.execute(
+            "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3 \
+             WHERE id = $4",
+            params!["실패", code, truncate_chars(&message, 500), recommendation_id],
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(e) = r {
+        tracing::error!(
+            "failed to mark menu recommendation {recommendation_id} FAILED: {}",
+            e.message
+        );
+    }
+}
+
+/// 파이프라인 실행 + SUCCEEDED 기록 (+ 활동 로그). 실패 시 FAILED 로 기록하고 에러 반환.
+/// LLM 호출 동안에는 트랜잭션을 열어 두지 않는다.
+async fn execute_recommendation(
+    state: &AppState,
+    recommendation_id: i64,
+    household_id: i64,
+    user_id: i64,
+    payload: &MenuRecommendationRequest,
+    progress: Option<&dyn ProgressSink>,
+) -> AppResult<()> {
+    let result: AppResult<()> = async {
+        let mut tx = state.db.begin().await?;
+        let household = load_household(&mut tx, household_id, false).await?;
+        let items = load_active_items(&mut tx, household_id).await?;
+        tx.commit().await?;
+
+        let store: Arc<dyn UsageStore> = Arc::new(DbUsageStore { db: state.db.clone() });
+        let mut ctx = AiUsageContext::new(
+            state.settings.clone(),
+            store,
+            state.ai.reservations.clone(),
+            payload.provider_preference.as_deref(),
+        );
+        ctx.household_id = Some(household_id);
+        ctx.recommendation_id = Some(recommendation_id);
+        let (output, model_name) =
+            generate_menu_recommendation(&state.ai, &household, &items, payload, progress, &mut ctx).await?;
+
+        let mut tx = state.db.begin().await?;
+        tx.execute(
+            "UPDATE menu_recommendations SET result_json = $1, model_name = $2, status = 'SUCCEEDED', \
+             progress_stage = $3, error_code = NULL, error_message = NULL WHERE id = $4",
+            params![output.to_json_string(), model_name.clone(), "완료", recommendation_id],
+        )
+        .await?;
+        let titles: Vec<&str> = output.menus.iter().map(|m| m.title.as_str()).collect();
+        record_activity(
+            &mut tx,
+            household_id,
+            user_id,
+            "MENU_RECOMMENDATION",
+            recommendation_id,
+            "CREATED",
+            Some(json!({
+                "model_name": model_name,
+                "menu_titles": titles,
+                "resolved_region": output.resolved_region,
+                "fridge_only": output.fridge_only,
+                "selected_item_count": output.selected_item_ids.len(),
+                "provider_preference": payload.provider_preference,
+            })),
+        )
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(e) = &result {
+        if matches!(e.kind, ErrorKind::Internal { .. }) {
+            tracing::error!(
+                "AI menu job failed (id={recommendation_id}): {:?}",
+                e.internal_message
+            );
+        }
+        mark_failed(state, recommendation_id, e).await;
+    }
+    result
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+async fn get_ai_menu_status(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+) -> AppResult<Response> {
+    let settings = state.settings.clone();
+    let mut tx = state.db.begin().await?;
+    let u = get_daily_usage(&mut tx, &settings, member.household_id).await?;
+    tx.commit().await?;
+    let store = DbUsageStore {
+        db: state.db.clone(),
+    };
+    let quotas = get_quota_statuses(&settings, &store, None, None).await?;
+    Ok(Json(AiMenuStatusResponse {
+        ai_menu_mode: settings.ai_menu_mode.clone(),
+        pipeline_mode: settings.ai_menu_pipeline.clone(),
+        openai_model: settings.openai_bulk_model.clone(),
+        fallback_models: effective_openai_fallback_models(&settings),
+        api_key_configured: !settings.openai_api_key.trim().is_empty(),
+        daiso_mcp_enabled: settings.daiso_mcp_enabled,
+        daily_limit: u.daily_limit,
+        used_today: u.used_today,
+        remaining_today: u.remaining_today,
+        resets_at: Some(u.resets_at),
+        today_recommendation_id: u.today_recommendation_id,
+        routing_strategy: resolve_provider_preference(&settings, None),
+        strict_free_tier_guard: settings.ai_strict_free_tier_guard,
+        active_providers: active_providers(&quotas),
+        quotas,
+    })
+    .into_response())
+}
+
+async fn get_ai_usage(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    RawQuery(raw): RawQuery,
+) -> AppResult<Response> {
+    let limit = query_limit(&query_map(&raw), 10, 50)?;
+    let settings = state.settings.clone();
+    let store = DbUsageStore {
+        db: state.db.clone(),
+    };
+    let quotas = get_quota_statuses(&settings, &store, None, None).await?;
+    let mut tx = state.db.begin().await?;
+    let rows = list_rows(&mut tx, member.household_id, limit).await?;
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let summaries = summarize_usage(&mut tx, &ids).await?;
+    let nicknames = load_nicknames(&mut tx, &rows).await?;
+    tx.commit().await?;
+    let resets_at = quotas
+        .iter()
+        .map(|q| q.resets_at)
+        .min()
+        .unwrap_or_else(utc_now);
+    Ok(Json(AiUsageResponse {
+        routing_strategy: resolve_provider_preference(&settings, None),
+        strict_free_tier_guard: settings.ai_strict_free_tier_guard,
+        quota_reset_timezone: settings.openai_quota_reset_timezone.clone(),
+        resets_at,
+        quotas,
+        recent_runs: rows
+            .iter()
+            .map(|row| AiUsageRun {
+                recommendation_id: row.id,
+                status: row.status(),
+                provider_preference: stored_provider_preference(row),
+                requested_by_nickname: nicknames.get(&row.requested_by).cloned(),
+                created_at: row.created_at,
+                usage_summary: summaries.get(&row.id).cloned().unwrap_or_default(),
+            })
+            .collect(),
+    })
+    .into_response())
+}
+
+async fn list_rows(tx: &mut Tx, household_id: i64, limit: i64) -> AppResult<Vec<RecRow>> {
+    tx.fetch_all(
+        &format!(
+            "SELECT {REC_COLUMNS} FROM menu_recommendations WHERE household_id = $1 \
+             ORDER BY created_at DESC, id DESC LIMIT $2"
+        ),
+        params![household_id, limit],
+    )
+    .await?
+    .iter()
+    .map(RecRow::from_row)
+    .collect()
+}
+
+async fn create_menu_recommendation(
+    _rl: AiMenuRateLimit,
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    RawQuery(raw): RawQuery,
+    ApiJson(body): ApiJson<Value>,
+) -> AppResult<Response> {
+    let async_mode = query_bool(&query_map(&raw), "async_mode")?;
+    let mut payload = MenuRecommendationRequest::parse_body(&body)?;
+    let settings = state.settings.clone();
+    let household_id = member.household_id;
+    let user_id = member.user.id;
+
+    // Phase 23: 일일 한도(RUNNING) 선점 전에 선택 재료·빈 냉장고 검증 → 실패 시 한도 미차감
+    let mut tx = state.db.begin().await?;
+    let selected_names = validate_phase23_inputs(&mut tx, household_id, &payload).await?;
+    tx.commit().await?;
+    // Phase 24: 미지정 시 서버 기본 전략으로 확정해 request_context_json 에 함께 저장
+    payload.provider_preference = Some(resolve_provider_preference(
+        &settings,
+        payload.provider_preference.as_deref(),
+    ));
+
+    let lock = state.ai.household_lock(household_id);
+    let record_id;
+    let record_row;
+    {
+        let _guard = lock.lock().await;
+        let mut tx = state.db.begin().await?;
+        load_household(&mut tx, household_id, false).await?;
+        let usage = get_daily_usage(&mut tx, &settings, household_id).await?;
+        tx.commit().await?;
+        if usage.daily_limit > 0 && usage.used_today >= usage.daily_limit {
+            return Err(daily_limit_error(&usage));
+        }
+
+        // Phase 24: 무료 한도 사전 판정 (RUNNING 선점 전, 레코드 미생성·일일 한도 미차감)
+        if settings.ai_menu_mode.trim().to_lowercase() != "stub" {
+            ensure_free_quota_available(
+                settings.clone(),
+                Arc::new(DbUsageStore {
+                    db: state.db.clone(),
+                }),
+                state.ai.reservations.clone(),
+                payload.provider_preference.as_deref(),
+            )
+            .await?;
+        }
+
+        // 가구 행 잠금(PG) 후 한도 재확인 + RUNNING 선점 (다중 프로세스 대비)
+        let mut tx = state.db.begin().await?;
+        let household = load_household(&mut tx, household_id, true).await?;
+        let usage = get_daily_usage(&mut tx, &settings, household_id).await?;
+        if usage.daily_limit > 0 && usage.used_today >= usage.daily_limit {
+            tx.rollback().await?;
+            return Err(daily_limit_error(&usage));
+        }
+        let resolved_region = resolve_region_label(&household, &payload);
+        let empty_output = AgentOutput {
+            fridge_only: payload.fridge_only,
+            selected_item_ids: payload.selected_item_ids.clone(),
+            selected_item_names: selected_names,
+            ..AgentOutput::with_menus(&resolved_region, vec![])
+        };
+        let now = utc_now();
+        record_id = tx
+            .insert_returning_id(
+                "INSERT INTO menu_recommendations (household_id, requested_by, request_context_json, result_json, \
+                 model_name, created_at, status, progress_stage) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                params![
+                    household_id,
+                    user_id,
+                    python_json_dumps(&payload.to_json()),
+                    empty_output.to_json_string(),
+                    settings.openai_bulk_model.clone(),
+                    now,
+                    "RUNNING",
+                    "냉장고 재료 분석 중..."
+                ],
+            )
+            .await?;
+        let row = tx
+            .fetch_one(
+                &format!("SELECT {REC_COLUMNS} FROM menu_recommendations WHERE id = $1"),
+                params![record_id],
+            )
+            .await?;
+        record_row = RecRow::from_row(&row)?;
+        tx.commit().await?;
+    }
+    let nickname = Some(member.user.nickname.clone());
+
+    if async_mode {
+        let job_state = state.clone();
+        let job_payload = payload.clone();
+        tokio::spawn(async move {
+            let progress = DbProgress {
+                state: job_state.clone(),
+                recommendation_id: record_id,
+            };
+            let _ = execute_recommendation(
+                &job_state,
+                record_id,
+                household_id,
+                user_id,
+                &job_payload,
+                Some(&progress),
+            )
+            .await;
+        });
+        return Ok(created(to_response(&record_row, nickname, None)));
+    }
+
+    execute_recommendation(&state, record_id, household_id, user_id, &payload, None).await?;
+    let mut tx = state.db.begin().await?;
+    let rec = get_recommendation_or_404(&mut tx, household_id, record_id).await?;
+    let summary = summarize_usage(&mut tx, &[record_id])
+        .await?
+        .remove(&record_id);
+    tx.commit().await?;
+    Ok(created(to_response(&rec, nickname, summary)))
+}
+
+async fn list_menu_recommendations(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    RawQuery(raw): RawQuery,
+) -> AppResult<Response> {
+    let limit = query_limit(&query_map(&raw), 20, 50)?;
+    let mut tx = state.db.begin().await?;
+    let rows = list_rows(&mut tx, member.household_id, limit).await?;
+    let nicknames = load_nicknames(&mut tx, &rows).await?;
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let mut summaries = summarize_usage(&mut tx, &ids).await?;
+    tx.commit().await?;
+    let out: Vec<MenuRecommendationResponse> = rows
+        .iter()
+        .map(|r| {
+            to_response(
+                r,
+                nicknames.get(&r.requested_by).cloned(),
+                summaries.remove(&r.id),
+            )
+        })
+        .collect();
+    Ok(Json(out).into_response())
+}
+
+async fn get_menu_recommendation(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_hh, recommendation_id)): ApiPath<(i64, i64)>,
+) -> AppResult<Response> {
+    let mut tx = state.db.begin().await?;
+    let row = get_recommendation_or_404(&mut tx, member.household_id, recommendation_id).await?;
+    let nickname = load_nicknames(&mut tx, std::slice::from_ref(&row))
+        .await?
+        .remove(&row.requested_by);
+    let summary = summarize_usage(&mut tx, &[row.id]).await?.remove(&row.id);
+    tx.commit().await?;
+    Ok(Json(to_response(&row, nickname, summary)).into_response())
+}
+
+async fn add_missing_ingredients_to_shopping(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_hh, recommendation_id)): ApiPath<(i64, i64)>,
+    ApiJson(body): ApiJson<Value>,
+) -> AppResult<Response> {
+    let entries = parse_add_to_shopping(&body)?;
+    let household_id = member.household_id;
+    let user_id = member.user.id;
+    let mut tx = state.db.begin().await?;
+    let rec = get_recommendation_or_404(&mut tx, household_id, recommendation_id).await?;
+    let (fallback_categories, _) = ensure_default_categories(&mut tx, household_id).await?;
+    let fallback_code = fallback_categories
+        .first()
+        .map(|c| c.code.clone())
+        .unwrap_or_else(|| "ETC".into());
+
+    let mut created_ids: Vec<i64> = Vec::new();
+    for entry in &entries {
+        let category = match validate_category_code(&mut tx, household_id, &entry.category).await {
+            Ok(c) => c,
+            Err(e) if matches!(e.kind, ErrorKind::App) => fallback_code.clone(),
+            Err(e) => return Err(e),
+        };
+        let now = utc_now();
+        let id = tx
+            .insert_returning_id(
+                "INSERT INTO shopping_items (household_id, name, category, quantity, unit, memo, is_purchased, \
+                 purchased_by, purchased_at, created_by, updated_by, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
+                params![
+                    household_id,
+                    entry.name.clone(),
+                    category,
+                    entry.quantity,
+                    entry.unit.clone(),
+                    entry.memo.clone(),
+                    false,
+                    None::<i64>,
+                    None::<DateTime<Utc>>,
+                    user_id,
+                    user_id,
+                    now,
+                    now
+                ],
+            )
+            .await?;
+        created_ids.push(id);
+    }
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    record_activity(
+        &mut tx,
+        household_id,
+        user_id,
+        "SHOPPING_ITEM",
+        rec.id,
+        "CREATED",
+        Some(json!({
+            "source": "menu_recommendation",
+            "recommendation_id": rec.id,
+            "added_count": created_ids.len(),
+            "names": names,
+        })),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(created(AddMissingToShoppingResponse {
+        added_count: created_ids.len() as i64,
+        shopping_item_ids: created_ids,
+    }))
 }

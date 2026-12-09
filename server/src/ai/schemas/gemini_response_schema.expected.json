@@ -1,0 +1,260 @@
+{
+ "description": "Structured output returned by the DeepAgents/LangGraph synthesis stage.\n\nPhase 23 요청 컨텍스트 필드(`fridge_only`, `selected_item_*`, `fallback_notice`)는\n`verify_and_match_output`에서 결정론적으로 확정되며, 기존 `result_json`에 하위 호환으로\n저장됩니다(과거 레코드는 기본값으로 역직렬화).",
+ "properties": {
+  "resolved_region": {
+   "type": "STRING"
+  },
+  "fridge_only": {
+   "type": "BOOLEAN"
+  },
+  "selected_item_ids": {
+   "items": {
+    "type": "INTEGER"
+   },
+   "type": "ARRAY"
+  },
+  "selected_item_names": {
+   "items": {
+    "type": "STRING"
+   },
+   "type": "ARRAY"
+  },
+  "fallback_notice": {
+   "type": "STRING",
+   "nullable": true
+  },
+  "menus": {
+   "items": {
+    "properties": {
+     "title": {
+      "type": "STRING"
+     },
+     "summary": {
+      "type": "STRING"
+     },
+     "cook_minutes": {
+      "maximum": 300,
+      "minimum": 1,
+      "type": "INTEGER",
+      "nullable": true
+     },
+     "difficulty": {
+      "type": "STRING"
+     },
+     "recipe_url": {
+      "type": "STRING",
+      "nullable": true
+     },
+     "recipe_source": {
+      "type": "STRING"
+     },
+     "youtube_url": {
+      "type": "STRING",
+      "nullable": true
+     },
+     "youtube_video_id": {
+      "type": "STRING",
+      "nullable": true
+     },
+     "youtube_title": {
+      "type": "STRING",
+      "nullable": true
+     },
+     "used_expiring_items": {
+      "items": {
+       "type": "STRING"
+      },
+      "type": "ARRAY"
+     },
+     "used_selected_items": {
+      "items": {
+       "type": "STRING"
+      },
+      "type": "ARRAY"
+     },
+     "pantry_seasonings": {
+      "items": {
+       "type": "STRING"
+      },
+      "type": "ARRAY"
+     },
+     "available_ingredients": {
+      "items": {
+       "properties": {
+        "name": {
+         "type": "STRING"
+        },
+        "required_amount": {
+         "type": "STRING"
+        },
+        "matched_item_id": {
+         "type": "INTEGER",
+         "nullable": true
+        },
+        "fridge_quantity": {
+         "type": "NUMBER",
+         "nullable": true
+        },
+        "fridge_unit": {
+         "type": "STRING",
+         "nullable": true
+        },
+        "days_until_expiry": {
+         "type": "INTEGER",
+         "nullable": true
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "type": "OBJECT"
+      },
+      "type": "ARRAY"
+     },
+     "missing_ingredients": {
+      "items": {
+       "properties": {
+        "name": {
+         "type": "STRING"
+        },
+        "required_amount": {
+         "type": "STRING"
+        },
+        "category": {
+         "enum": [
+          "FRESH",
+          "MEAT_FISH",
+          "DAIRY",
+          "PROCESSED",
+          "BEVERAGE",
+          "SAUCE",
+          "ETC"
+         ],
+         "type": "STRING"
+        },
+        "nearby_mart_options": {
+         "items": {
+          "properties": {
+           "channel": {
+            "enum": [
+             "NEARBY_MART",
+             "CONVENIENCE_STORE",
+             "ONLINE_SHOPPING"
+            ],
+            "type": "STRING"
+           },
+           "store_name": {
+            "type": "STRING"
+           },
+           "product_name": {
+            "type": "STRING"
+           },
+           "price_krw": {
+            "minimum": 0,
+            "type": "INTEGER",
+            "nullable": true
+           },
+           "price_display": {
+            "type": "STRING"
+           },
+           "distance_or_delivery": {
+            "type": "STRING",
+            "nullable": true
+           },
+           "url": {
+            "type": "STRING",
+            "nullable": true
+           },
+           "note": {
+            "type": "STRING",
+            "nullable": true
+           }
+          },
+          "required": [
+           "channel",
+           "store_name",
+           "product_name",
+           "price_display"
+          ],
+          "type": "OBJECT"
+         },
+         "type": "ARRAY"
+        },
+        "online_shopping_options": {
+         "items": {
+          "properties": {
+           "channel": {
+            "enum": [
+             "NEARBY_MART",
+             "CONVENIENCE_STORE",
+             "ONLINE_SHOPPING"
+            ],
+            "type": "STRING"
+           },
+           "store_name": {
+            "type": "STRING"
+           },
+           "product_name": {
+            "type": "STRING"
+           },
+           "price_krw": {
+            "minimum": 0,
+            "type": "INTEGER",
+            "nullable": true
+           },
+           "price_display": {
+            "type": "STRING"
+           },
+           "distance_or_delivery": {
+            "type": "STRING",
+            "nullable": true
+           },
+           "url": {
+            "type": "STRING",
+            "nullable": true
+           },
+           "note": {
+            "type": "STRING",
+            "nullable": true
+           }
+          },
+          "required": [
+           "channel",
+           "store_name",
+           "product_name",
+           "price_display"
+          ],
+          "type": "OBJECT"
+         },
+         "type": "ARRAY"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "type": "OBJECT"
+      },
+      "type": "ARRAY"
+     },
+     "estimated_missing_cost_nearby_krw": {
+      "minimum": 0,
+      "type": "INTEGER",
+      "nullable": true
+     },
+     "estimated_missing_cost_online_krw": {
+      "minimum": 0,
+      "type": "INTEGER",
+      "nullable": true
+     }
+    },
+    "required": [
+     "title",
+     "summary"
+    ],
+    "type": "OBJECT"
+   },
+   "type": "ARRAY"
+  }
+ },
+ "type": "OBJECT"
+}

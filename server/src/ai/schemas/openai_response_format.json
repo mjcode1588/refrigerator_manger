@@ -1,0 +1,468 @@
+{
+ "type": "json_schema",
+ "json_schema": {
+  "schema": {
+   "$defs": {
+    "AvailableIngredient": {
+     "properties": {
+      "name": {
+       "maxLength": 150,
+       "minLength": 1,
+       "title": "Name",
+       "type": "string"
+      },
+      "required_amount": {
+       "default": "적당량",
+       "maxLength": 80,
+       "title": "Required Amount",
+       "type": "string"
+      },
+      "matched_item_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Matched Item Id"
+      },
+      "fridge_quantity": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fridge Quantity"
+      },
+      "fridge_unit": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Fridge Unit"
+      },
+      "days_until_expiry": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Days Until Expiry"
+      }
+     },
+     "required": [
+      "name",
+      "required_amount",
+      "matched_item_id",
+      "fridge_quantity",
+      "fridge_unit",
+      "days_until_expiry"
+     ],
+     "title": "AvailableIngredient",
+     "type": "object",
+     "additionalProperties": false
+    },
+    "ItemCategory": {
+     "enum": [
+      "FRESH",
+      "MEAT_FISH",
+      "DAIRY",
+      "PROCESSED",
+      "BEVERAGE",
+      "SAUCE",
+      "ETC"
+     ],
+     "title": "ItemCategory",
+     "type": "string"
+    },
+    "MissingIngredient": {
+     "properties": {
+      "name": {
+       "maxLength": 150,
+       "minLength": 1,
+       "title": "Name",
+       "type": "string"
+      },
+      "required_amount": {
+       "default": "1개",
+       "maxLength": 80,
+       "title": "Required Amount",
+       "type": "string"
+      },
+      "category": {
+       "default": "ETC",
+       "enum": [
+        "FRESH",
+        "MEAT_FISH",
+        "DAIRY",
+        "PROCESSED",
+        "BEVERAGE",
+        "SAUCE",
+        "ETC"
+       ],
+       "title": "ItemCategory",
+       "type": "string"
+      },
+      "nearby_mart_options": {
+       "items": {
+        "$ref": "#/$defs/PriceOption"
+       },
+       "title": "Nearby Mart Options",
+       "type": "array"
+      },
+      "online_shopping_options": {
+       "items": {
+        "$ref": "#/$defs/PriceOption"
+       },
+       "title": "Online Shopping Options",
+       "type": "array"
+      }
+     },
+     "required": [
+      "name",
+      "required_amount",
+      "category",
+      "nearby_mart_options",
+      "online_shopping_options"
+     ],
+     "title": "MissingIngredient",
+     "type": "object",
+     "additionalProperties": false
+    },
+    "PriceOption": {
+     "properties": {
+      "channel": {
+       "enum": [
+        "NEARBY_MART",
+        "CONVENIENCE_STORE",
+        "ONLINE_SHOPPING"
+       ],
+       "title": "Channel",
+       "type": "string"
+      },
+      "store_name": {
+       "maxLength": 120,
+       "minLength": 1,
+       "title": "Store Name",
+       "type": "string"
+      },
+      "product_name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Product Name",
+       "type": "string"
+      },
+      "price_krw": {
+       "anyOf": [
+        {
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Price Krw"
+      },
+      "price_display": {
+       "maxLength": 100,
+       "minLength": 1,
+       "title": "Price Display",
+       "type": "string"
+      },
+      "distance_or_delivery": {
+       "anyOf": [
+        {
+         "maxLength": 120,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Distance Or Delivery"
+      },
+      "url": {
+       "anyOf": [
+        {
+         "maxLength": 500,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Url"
+      },
+      "note": {
+       "anyOf": [
+        {
+         "maxLength": 200,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Note"
+      }
+     },
+     "required": [
+      "channel",
+      "store_name",
+      "product_name",
+      "price_krw",
+      "price_display",
+      "distance_or_delivery",
+      "url",
+      "note"
+     ],
+     "title": "PriceOption",
+     "type": "object",
+     "additionalProperties": false
+    },
+    "RecommendedMenu": {
+     "properties": {
+      "title": {
+       "maxLength": 150,
+       "minLength": 1,
+       "title": "Title",
+       "type": "string"
+      },
+      "summary": {
+       "maxLength": 400,
+       "minLength": 1,
+       "title": "Summary",
+       "type": "string"
+      },
+      "cook_minutes": {
+       "anyOf": [
+        {
+         "maximum": 300,
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cook Minutes"
+      },
+      "difficulty": {
+       "default": "보통",
+       "maxLength": 30,
+       "title": "Difficulty",
+       "type": "string"
+      },
+      "recipe_url": {
+       "anyOf": [
+        {
+         "maxLength": 500,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Recipe Url"
+      },
+      "recipe_source": {
+       "default": "웹 레시피",
+       "maxLength": 80,
+       "title": "Recipe Source",
+       "type": "string"
+      },
+      "youtube_url": {
+       "anyOf": [
+        {
+         "maxLength": 500,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Youtube Url"
+      },
+      "youtube_video_id": {
+       "anyOf": [
+        {
+         "maxLength": 11,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Youtube Video Id"
+      },
+      "youtube_title": {
+       "anyOf": [
+        {
+         "maxLength": 200,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Youtube Title"
+      },
+      "used_expiring_items": {
+       "items": {
+        "type": "string"
+       },
+       "title": "Used Expiring Items",
+       "type": "array"
+      },
+      "used_selected_items": {
+       "items": {
+        "type": "string"
+       },
+       "title": "Used Selected Items",
+       "type": "array"
+      },
+      "pantry_seasonings": {
+       "items": {
+        "type": "string"
+       },
+       "title": "Pantry Seasonings",
+       "type": "array"
+      },
+      "available_ingredients": {
+       "items": {
+        "$ref": "#/$defs/AvailableIngredient"
+       },
+       "title": "Available Ingredients",
+       "type": "array"
+      },
+      "missing_ingredients": {
+       "items": {
+        "$ref": "#/$defs/MissingIngredient"
+       },
+       "title": "Missing Ingredients",
+       "type": "array"
+      },
+      "estimated_missing_cost_nearby_krw": {
+       "anyOf": [
+        {
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Estimated Missing Cost Nearby Krw"
+      },
+      "estimated_missing_cost_online_krw": {
+       "anyOf": [
+        {
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Estimated Missing Cost Online Krw"
+      }
+     },
+     "required": [
+      "title",
+      "summary",
+      "cook_minutes",
+      "difficulty",
+      "recipe_url",
+      "recipe_source",
+      "youtube_url",
+      "youtube_video_id",
+      "youtube_title",
+      "used_expiring_items",
+      "used_selected_items",
+      "pantry_seasonings",
+      "available_ingredients",
+      "missing_ingredients",
+      "estimated_missing_cost_nearby_krw",
+      "estimated_missing_cost_online_krw"
+     ],
+     "title": "RecommendedMenu",
+     "type": "object",
+     "additionalProperties": false
+    }
+   },
+   "description": "Structured output returned by the DeepAgents/LangGraph synthesis stage.\n\nPhase 23 요청 컨텍스트 필드(`fridge_only`, `selected_item_*`, `fallback_notice`)는\n`verify_and_match_output`에서 결정론적으로 확정되며, 기존 `result_json`에 하위 호환으로\n저장됩니다(과거 레코드는 기본값으로 역직렬화).",
+   "properties": {
+    "resolved_region": {
+     "default": "대한민국",
+     "maxLength": 120,
+     "title": "Resolved Region",
+     "type": "string"
+    },
+    "fridge_only": {
+     "default": false,
+     "title": "Fridge Only",
+     "type": "boolean"
+    },
+    "selected_item_ids": {
+     "items": {
+      "type": "integer"
+     },
+     "title": "Selected Item Ids",
+     "type": "array"
+    },
+    "selected_item_names": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Selected Item Names",
+     "type": "array"
+    },
+    "fallback_notice": {
+     "anyOf": [
+      {
+       "maxLength": 300,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "title": "Fallback Notice"
+    },
+    "menus": {
+     "items": {
+      "$ref": "#/$defs/RecommendedMenu"
+     },
+     "title": "Menus",
+     "type": "array"
+    }
+   },
+   "title": "MenuRecommendationAgentOutput",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "resolved_region",
+    "fridge_only",
+    "selected_item_ids",
+    "selected_item_names",
+    "fallback_notice",
+    "menus"
+   ]
+  },
+  "name": "MenuRecommendationAgentOutput",
+  "strict": true
+ }
+}
