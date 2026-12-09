@@ -1,13 +1,14 @@
 //! AI 오늘의 메뉴 추천 (OpenAI/Gemini 티어드 라우팅, 쿼터, fast 파이프라인).
 //!
 //! `AiServices` 는 `AppState.ai` 로 공유되며 테스트에서 가짜 LLM / YouTube / daiso 클라이언트를
-//! 주입할 수 있다 (`with_*` 빌더).
+//! 주입할 수 있다 (`with_*` 빌더). Phase 26 의 Python AI 워커도 `with_py_worker` 로 교체할 수 있다.
 
 pub mod agent;
 pub mod llm;
 pub mod quota;
 pub mod schema;
 pub mod tools;
+pub mod worker;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use self::agent::StubGenerator;
 use self::llm::{GeminiApi, HttpGemini, HttpOpenAi, OpenAiChat};
 use self::quota::ReservationRegistry;
 use self::tools::{DaisoApi, HttpDaiso, HttpYoutube, YoutubeApi};
+use self::worker::{HttpPyWorker, PyWorkerApi};
 
 pub struct AiServices {
     pub settings: Arc<Settings>,
@@ -28,6 +30,8 @@ pub struct AiServices {
     pub gemini: Arc<dyn GeminiApi>,
     pub youtube: Arc<dyn YoutubeApi>,
     pub daiso: Arc<dyn DaisoApi>,
+    /// Phase 26: `deepagents` 파이프라인 위임 대상 Python AI 워커.
+    pub py_worker: Arc<dyn PyWorkerApi>,
     /// 프로세스 전역 쿼터 예약 (Python `_RESERVATIONS`).
     pub reservations: Arc<ReservationRegistry>,
     /// 가구별 추천 생성 직렬화 락 (일일 한도 검사 + RUNNING 기록 원자화).
@@ -43,6 +47,7 @@ impl AiServices {
             gemini: Arc::new(HttpGemini { http: http.clone() }),
             youtube: Arc::new(HttpYoutube::new()),
             daiso: Arc::new(HttpDaiso { http: http.clone() }),
+            py_worker: Arc::new(HttpPyWorker { http: http.clone() }),
             reservations: Arc::new(ReservationRegistry::default()),
             household_locks: std::sync::Mutex::new(HashMap::new()),
             stub_generator: None,
@@ -68,6 +73,11 @@ impl AiServices {
 
     pub fn with_daiso(mut self, daiso: Arc<dyn DaisoApi>) -> Self {
         self.daiso = daiso;
+        self
+    }
+
+    pub fn with_py_worker(mut self, py_worker: Arc<dyn PyWorkerApi>) -> Self {
+        self.py_worker = py_worker;
         self
     }
 

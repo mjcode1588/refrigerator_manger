@@ -621,7 +621,7 @@ async fn get_ai_menu_status(
     let quotas = get_quota_statuses(&settings, &store, None, None).await?;
     Ok(Json(AiMenuStatusResponse {
         ai_menu_mode: settings.ai_menu_mode.clone(),
-        pipeline_mode: settings.ai_menu_pipeline.clone(),
+        pipeline_mode: settings.effective_ai_menu_pipeline(),
         openai_model: settings.openai_bulk_model.clone(),
         fallback_models: effective_openai_fallback_models(&settings),
         api_key_configured: !settings.openai_api_key.trim().is_empty(),

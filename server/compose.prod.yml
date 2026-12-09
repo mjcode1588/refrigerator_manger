@@ -1,6 +1,7 @@
 # 테스트(VM 내 Docker PostgreSQL): server/.env 에 COMPOSE_PROFILES=local-db 설정
 # 운영(Supabase PostgreSQL): server/.env 에서 COMPOSE_PROFILES 제거 후 DB_PROVIDER=supabase 설정
 # (Phase 25: Rust 서버는 Oracle ADB를 지원하지 않음 — DB_PROVIDER=oracle 이면 기동 시 오류)
+# Python AI 워커(Phase 26, deepagents 위임): COMPOSE_PROFILES 에 py-ai 추가 (예: local-db,py-ai)
 
 services:
   postgres:
@@ -58,6 +59,40 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+  # Phase 26: Python AI 워커 (deepagents 파이프라인 위임, 05-ai-menu-recommendation.md 2.6절)
+  # 기본 비활성 — server/.env 의 COMPOSE_PROFILES 에 py-ai 를 추가한 경우에만 기동
+  # (예: COMPOSE_PROFILES=py-ai 또는 COMPOSE_PROFILES=local-db,py-ai)
+  # api 는 이 서비스에 depends_on 하지 않음: 워커가 없거나 비정상이면 Rust 가 fast 파이프라인으로 폴백
+  ai-worker:
+    # CI(GitHub Actions)에서 빌드한 이미지를 docker load 로 적재해 사용 (py-ai 프로필이 켜진 VM 에만 전달)
+    image: fridge-ai-worker:latest
+    build:
+      context: ../legacy/fastapi-server
+      dockerfile: Dockerfile.worker
+    profiles: ["py-ai"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    # 포트 미공개: Compose 내부 네트워크 전용 (api 가 PY_AI_WORKER_URL=http://ai-worker:8100 으로 호출)
+    expose:
+      - "8100"
+    # 1GB VM(E2.1.Micro) 메모리 예산: api(Rust) ~50MB, caddy ~30MB, ampere-watcher ≤256MB,
+    # (local-db 사용 시) postgres ~100MB, OS·Docker ~250MB 를 제외한 여유분 안에서
+    # Python + LangGraph/DeepAgents 상주(~200MB) + 추천 1건 실행 피크를 수용하도록 384MB 로 제한.
+    # 초과 시 워커만 OOM 종료되고(restart 로 재기동) api 는 fast 폴백으로 계속 동작한다.
+    mem_limit: 384m
+    healthcheck:
+      # slim 이미지에 curl 이 없으므로 표준 라이브러리로 GET /healthz 확인
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # OCI Ampere(A1) 자리 감시/알림. 설정: ampere-watcher/config/config.toml (없으면 대기만 함)
   ampere-watcher:

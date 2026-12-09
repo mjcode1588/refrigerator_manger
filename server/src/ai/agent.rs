@@ -1,7 +1,8 @@
 //! AI 오늘의 메뉴 추천 파이프라인 (`app/services/menu_agent.py` 의 stub / fast 경로 포팅).
 //!
 //! LangGraph + DeepAgents 멀티 에이전트 파이프라인(`AI_MENU_PIPELINE=deepagents`)은 포팅하지 않았다.
-//! 해당 설정이면 fast 파이프라인으로 실행한다.
+//! Phase 26: `PY_AI_WORKER_URL` 이 설정되어 있으면 Python AI 워커에 위임하고(쿼터 예약·사용량 기록·
+//! 검증은 Rust 가 수행), 미설정·워커 장애 시 fast 파이프라인으로 실행한다.
 
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
@@ -15,15 +16,17 @@ use serde_json::{Value, json};
 use crate::ai::AiServices;
 use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
 use crate::ai::quota::{
-    AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM,
-    SEARCH_EXHAUSTED_NOTICE, TASK_PRICE_RESEARCH, TASK_RECIPE_RESEARCH, TASK_REPAIR,
-    TASK_SYNTHESIS, bucket_config, effective_openai_fallback_models,
+    AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
+    FREE_QUOTA_EXHAUSTED_CODE, SEARCH_EXHAUSTED_NOTICE, TASK_PRICE_RESEARCH, TASK_RECIPE_RESEARCH,
+    TASK_REPAIR, TASK_SUPERVISOR, TASK_SYNTHESIS, bucket_config, effective_openai_fallback_models,
+    period_bounds,
 };
 use crate::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
     RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
 };
 use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
+use crate::ai::worker::{WorkerError, WorkerUsage};
 use crate::config::Settings;
 use crate::error::{AppError, AppResult};
 use crate::services::activity::python_json_dumps;
@@ -1634,9 +1637,221 @@ pub async fn run_fast_structured_pipeline(
     Ok((verified, model_name))
 }
 
+// ---------------------------------------------------------------------------
+// Phase 26: deepagents 파이프라인 Python AI 워커 위임
+// ---------------------------------------------------------------------------
+
+pub const DEEPAGENTS_PROGRESS: &str = "딥리서치 에이전트 실행 중...";
+/// 워커가 LLM 인증 실패를 보고할 때의 코드 (`classify_ai_exception` 과 동일).
+pub const AI_AUTH_ERROR_CODE: &str = "AI_AUTH_ERROR";
+
+/// 워커 위임 실패 처리 방식.
+#[derive(Debug)]
+pub enum DeepAgentsFailure {
+    /// 폴백하지 않고 그대로 실패 (LLM 인증 오류, NO_FRIDGE_ONLY_MENU_FOUND, 내부 오류).
+    Fatal(AppError),
+    /// 경고 로그 후 fast 파이프라인으로 폴백 (사유).
+    Fallback(String),
+}
+
+fn inventory_row_json(row: &InventoryRow) -> Value {
+    json!({
+        "id": row.id,
+        "name": row.name,
+        "category": row.category,
+        "quantity": row.quantity,
+        "unit": row.unit,
+        "days_until_expiry": row.days_until_expiry,
+        "memo": row.memo,
+    })
+}
+
+/// 현재 쿼터 주기(버킷별 리셋 타임존 자정 이후) `ai_usage_logs` 누적. 예약분은 포함하지 않는다.
+async fn usage_totals_json(ctx: &AiUsageContext) -> AppResult<Value> {
+    let mut map = serde_json::Map::new();
+    for bucket in BUCKET_ORDER {
+        let cfg = bucket_config(&ctx.settings, bucket);
+        let (start, end) = period_bounds(&cfg.reset_timezone, None);
+        let t = ctx.store.totals(bucket, start, end).await?;
+        map.insert(
+            bucket.to_string(),
+            json!({"tokens": t.tokens, "requests": t.requests, "searches": t.searches}),
+        );
+    }
+    Ok(Value::Object(map))
+}
+
+/// 워커 요청 JSON (문서 2.6절 계약).
+pub async fn build_worker_request(
+    input: &PipelineInput<'_>,
+    bucket: &str,
+    ctx: &AiUsageContext,
+) -> AppResult<Value> {
+    Ok(json!({
+        "inventory": input.inventory.iter().map(inventory_row_json).collect::<Vec<_>>(),
+        "request": input.request.to_json(),
+        "resolved_region": input.resolved_region,
+        "preferred_marts": input.preferred_marts,
+        "bucket": bucket,
+        "provider_preference": ctx.provider_preference,
+        "strict": ctx.strict,
+        "usage_totals": usage_totals_json(ctx).await?,
+        "household_id": ctx.household_id,
+        "recommendation_id": ctx.recommendation_id,
+    }))
+}
+
+/// 워커가 보고한 사용량을 `ai_usage_logs` 에 기록한다.
+async fn record_worker_usage(
+    ctx: &mut AiUsageContext,
+    reserved_bucket: &str,
+    usage: &[WorkerUsage],
+) {
+    for u in usage {
+        let provider = if BUCKET_ORDER.contains(&u.provider.as_str()) {
+            u.provider.as_str()
+        } else {
+            tracing::warn!(
+                "AI worker reported unknown usage provider {:?}; billing to reserved bucket {reserved_bucket}",
+                u.provider
+            );
+            reserved_bucket
+        };
+        let model = if u.model_name.is_empty() {
+            bucket_config(&ctx.settings, provider).model_name
+        } else {
+            u.model_name.clone()
+        };
+        let role = if u.task_role.is_empty() {
+            TASK_SUPERVISOR.to_string()
+        } else {
+            u.task_role.to_uppercase()
+        };
+        ctx.record(
+            provider,
+            &model,
+            &role,
+            u.input_tokens,
+            u.output_tokens,
+            Some(u.total_tokens),
+            u.search_calls,
+        )
+        .await;
+    }
+}
+
+/// 워커 오류 응답 → (폴백 / 실패) 분류. 레거시 `generate_menu_recommendation` 의 deepagents 분기와 동일:
+/// LLM 인증 오류와 NO_FRIDGE_ONLY_MENU_FOUND 는 실패, 그 외(AI_NOT_CONFIGURED, 쿼터 소진, 5xx,
+/// 타임아웃, 워커 토큰 불일치 등)는 fast 폴백.
+pub fn classify_worker_error(err: &WorkerError) -> DeepAgentsFailure {
+    if let WorkerError::Status {
+        status,
+        code: Some(code),
+        message,
+        details,
+        ..
+    } = err
+        && (code == AI_AUTH_ERROR_CODE || code == FRIDGE_ONLY_NO_MENU_CODE)
+    {
+        let mut details = details.clone();
+        details.remove("usage");
+        let mut e = AppError::new(code.clone(), message.clone(), *status);
+        e.details = details;
+        return DeepAgentsFailure::Fatal(e);
+    }
+    DeepAgentsFailure::Fallback(err.to_string())
+}
+
+/// SUPERVISOR 예약 → 워커 호출 → 사용량 기록 → 예약 해제 → 검증.
+/// 레거시 `_run_live_langgraph_deepagent` 대응.
+pub async fn run_deepagents_via_worker(
+    svc: &AiServices,
+    input: &PipelineInput<'_>,
+    stage: &mut String,
+    ctx: &mut AiUsageContext,
+) -> Result<(AgentOutput, String), DeepAgentsFailure> {
+    let settings = ctx.settings.clone();
+    if settings.openai_api_key.trim().is_empty() {
+        // 레거시: SUPERVISOR 는 OpenAI 전용 → AI_NOT_CONFIGURED → fast 폴백 (fast 가 최종 판정)
+        return Err(DeepAgentsFailure::Fallback("AI_NOT_CONFIGURED".into()));
+    }
+
+    let candidates = ctx
+        .route(TASK_SUPERVISOR)
+        .await
+        .map_err(DeepAgentsFailure::Fatal)?;
+    let mut reservation = None;
+    for bucket in &candidates {
+        reservation = ctx
+            .reserve(bucket, false)
+            .await
+            .map_err(DeepAgentsFailure::Fatal)?;
+        if reservation.is_some() {
+            break;
+        }
+    }
+    let Some(reservation) = reservation else {
+        // 레거시: quota_exhausted_error(SUPERVISOR) 는 폴백 대상 코드다
+        return Err(DeepAgentsFailure::Fallback(
+            FREE_QUOTA_EXHAUSTED_CODE.into(),
+        ));
+    };
+    let bucket = reservation.bucket.clone();
+
+    *stage = "deep_research".into();
+    let outcome = match build_worker_request(input, &bucket, ctx).await {
+        Ok(body) => Ok(svc.py_worker.run_deepagents(&settings, &body).await),
+        Err(e) => Err(e),
+    };
+    let outcome = match outcome {
+        Ok(o) => o,
+        Err(e) => {
+            ctx.release(Some(reservation)).await;
+            return Err(DeepAgentsFailure::Fatal(e));
+        }
+    };
+    let usage: &[WorkerUsage] = match &outcome {
+        Ok(ok) => &ok.usage,
+        Err(e) => e.usage(),
+    };
+    record_worker_usage(ctx, &bucket, usage).await;
+    ctx.release(Some(reservation)).await;
+
+    let success = outcome.map_err(|e| classify_worker_error(&e))?;
+    let mut raw = AgentOutput::from_value(&success.output).map_err(|e| {
+        DeepAgentsFailure::Fallback(format!("worker output validation failed: {e}"))
+    })?;
+    raw.resolved_region = input.resolved_region.to_string();
+    for n in &success.notices {
+        ctx.add_notice(n);
+    }
+    let model_name = if success.synthesis_model.is_empty() {
+        bucket_config(&settings, &bucket).model_name
+    } else {
+        success.synthesis_model
+    };
+    ctx.synthesis_model = Some(model_name.clone());
+
+    *stage = "verify_and_match".into();
+    let verified = verify_and_match_output(
+        &settings,
+        &raw,
+        input.inventory,
+        input.resolved_region,
+        VerifyOptions {
+            selected_item_ids: &input.request.selected_item_ids,
+            fridge_only: input.request.fridge_only,
+            verify_youtube: true,
+            youtube: &*svc.youtube,
+        },
+    )
+    .await;
+    Ok((verified, model_name))
+}
+
 static DEEPAGENTS_NOTICE: std::sync::Once = std::sync::Once::new();
 
-/// Run stub or fast (tiered routing) pipeline -> (verified_output, model_name).
+/// Run stub, deepagents (Python worker) or fast (tiered routing) pipeline -> (verified_output, model_name).
 pub async fn generate_menu_recommendation(
     svc: &AiServices,
     household: &HouseholdInfo,
@@ -1683,24 +1898,42 @@ pub async fn generate_menu_recommendation(
 
     let started = Instant::now();
     let mut stage = String::from("init");
-    if settings.ai_menu_pipeline.trim().to_lowercase() == "deepagents" {
-        DEEPAGENTS_NOTICE.call_once(|| {
-            tracing::warn!(
-                "AI_MENU_PIPELINE=deepagents is not supported by the Rust server; using the fast structured pipeline"
-            )
-        });
-    }
-    if let Some(p) = progress
-        && request.fridge_only
-    {
-        p.update("냉장고 재료 전용 모드: 가격 비교 단계 생략").await;
-    }
     let input = PipelineInput {
         inventory: &inventory,
         request,
         resolved_region: &resolved_region,
         preferred_marts: household.preferred_marts.as_deref(),
     };
+    if settings.ai_menu_pipeline.trim().to_lowercase() == "deepagents" {
+        if settings.py_ai_worker_enabled() {
+            if let Some(p) = progress {
+                p.update(DEEPAGENTS_PROGRESS).await;
+            }
+            match run_deepagents_via_worker(svc, &input, &mut stage, ctx).await {
+                Ok((verified, model_name)) => {
+                    ensure_fridge_only_menus(&verified, request)?;
+                    return Ok((merge_notices(verified, &ctx.notices), model_name));
+                }
+                Err(DeepAgentsFailure::Fatal(e)) => return Err(e),
+                Err(DeepAgentsFailure::Fallback(reason)) => {
+                    tracing::warn!(
+                        "DeepAgents worker pipeline failed ({reason}); falling back to fast structured pipeline"
+                    );
+                }
+            }
+        } else {
+            DEEPAGENTS_NOTICE.call_once(|| {
+                tracing::warn!(
+                    "AI_MENU_PIPELINE=deepagents requires PY_AI_WORKER_URL; using the fast structured pipeline"
+                )
+            });
+        }
+    }
+    if let Some(p) = progress
+        && request.fridge_only
+    {
+        p.update("냉장고 재료 전용 모드: 가격 비교 단계 생략").await;
+    }
     match run_fast_structured_pipeline(svc, &input, &mut stage, progress, ctx).await {
         Ok((verified, model_name)) => {
             ensure_fridge_only_menus(&verified, request)?;

@@ -5,7 +5,8 @@
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
 
 > [!NOTE]
-> **Phase 25(2026-12-09)부터 백엔드는 Rust 크레이트 `fridge-server`(`server/`)입니다.** 기존 FastAPI 서버는 `legacy/fastapi-server/`로 이동해 참조·롤백용으로만 보존하며 배포하지 않습니다. REST 계약(`/api/v1/...` 경로·JSON 필드·에러 코드·상태 코드)과 환경 변수 이름·기본값은 그대로 유지됩니다.
+> **Phase 25(2026-12-09)부터 백엔드는 Rust 크레이트 `fridge-server`(`server/`)입니다.** 기존 FastAPI 서버는 `legacy/fastapi-server/`로 이동해 참조·롤백용으로 보존하며 API 서버로는 배포하지 않습니다. REST 계약(`/api/v1/...` 경로·JSON 필드·에러 코드·상태 코드)과 환경 변수 이름·기본값은 그대로 유지됩니다.
+> **Phase 26부터** 같은 코드베이스의 `app/worker.py`는 Rust로 포팅하지 않은 `deepagents` 파이프라인을 실행하는 **Python AI 워커**로 선택 배포됩니다(Compose 프로필 `py-ai`, 9절).
 
 ---
 
@@ -28,6 +29,7 @@ server/
 ├── Cargo.toml / Cargo.lock
 ├── Dockerfile                 # 멀티스테이지(rust:1-slim-trixie → debian:trixie-slim)
 ├── compose.prod.yml           # api(fridge-server:latest) + caddy + postgres(local-db) + ampere-watcher
+│                              # + ai-worker(py-ai, ../legacy/fastapi-server/Dockerfile.worker)
 ├── Caddyfile
 ├── .env.example
 ├── migrations/
@@ -117,8 +119,11 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI Chat Completions 기본 URL |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini REST 기본 URL |
 | `RUST_LOG` | `info,sqlx=warn,tower_http=warn` | 로그 레벨 (`tracing` EnvFilter 문법) |
-| `AI_MENU_PIPELINE` | `fast` | Rust 서버는 `fast`만 지원. `deepagents` 지정 시 경고 로그 후 `fast`로 실행 |
-| `AI_MENU_RECURSION_LIMIT` | `15` | deepagents 전용 — Rust 서버에서는 사용하지 않음 |
+| `AI_MENU_PIPELINE` | `fast` | `fast`는 Rust가 직접 실행. `deepagents`는 `PY_AI_WORKER_URL`이 설정된 경우 Python AI 워커에 위임하고, 미설정이면 경고 로그 후 `fast`로 실행 (Phase 26) |
+| `AI_MENU_RECURSION_LIMIT` | `15` | deepagents 전용 — Python AI 워커가 사용(Rust 서버는 사용하지 않음) |
+| `PY_AI_WORKER_URL` | (빈 값) | Python AI 워커 기본 URL (Compose: `http://ai-worker:8100`, 로컬: `http://127.0.0.1:8100`). 비어 있으면 워커 위임 비활성 |
+| `PY_AI_WORKER_TOKEN` | (빈 값) | Rust ↔ 워커 공유 비밀(`X-Worker-Token` 헤더). 운영에서 URL 설정 시 필수 |
+| `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 `fast` 폴백 |
 | `DB_PROVIDER` | `sqlite` | `sqlite` / `postgres` / `supabase` (`oracle` 불가) |
 
 ```env
@@ -165,7 +170,8 @@ SITE_ADDRESS=myfridges.duckdns.org
    ```
 
 ### 6.3 DB 운용 및 실행
-- **운영 DB: PostgreSQL** — `server/.env`에 `COMPOSE_PROFILES=local-db`, `DB_PROVIDER=postgres`를 지정하면 `postgres:16-alpine` 컨테이너가 함께 기동됩니다. Supabase로 옮길 경우 `COMPOSE_PROFILES`를 비우고 `DB_PROVIDER=supabase` + Pooler URL로 교체합니다.
+- **운영 DB: PostgreSQL** — `server/.env`에 `COMPOSE_PROFILES=local-db`, `DB_PROVIDER=postgres`를 지정하면 `postgres:16-alpine` 컨테이너가 함께 기동됩니다. Supabase로 옮길 경우 `COMPOSE_PROFILES`를 비우고(워커 사용 시 `py-ai`만 남김) `DB_PROVIDER=supabase` + Pooler URL로 교체합니다.
+- **Python AI 워커(선택)**: `COMPOSE_PROFILES`에 `py-ai`를 추가하면(예: `local-db,py-ai`) `ai-worker` 컨테이너가 함께 기동됩니다. 상세는 9절.
 - **기동 명령** (CI가 `fridge-server:latest` 이미지를 적재한 뒤):
   ```bash
   docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans
@@ -189,16 +195,19 @@ SITE_ADDRESS=myfridges.duckdns.org
 
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
-`.github/workflows/deploy-server.yml`은 `server/**` 또는 워크플로 파일 변경 시 동작합니다.
+`.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
 
 1. **GitHub Repository Secrets**: `OCI_HOST`, `OCI_USER`(예: `opc`), `OCI_SSH_KEY`, 선택 `OCI_SSH_KNOWN_HOSTS`, 선택 `OCI_APP_DIR`(기본 `$HOME/refrigerator_manger`).
 2. **`test` Job (PR 및 `main` push)**: `cargo fmt --all -- --check` → `cargo clippy --all-targets --locked -- -D warnings` → `cargo test --locked`(SQLite) → PostgreSQL 16 서비스 컨테이너로 `TEST_PG_URL`/`TEST_DATABASE_URL` 지정 후 `cargo test --locked`.
-3. **`deploy` Job (`main` push / 수동 실행만)**:
+3. **`worker-test` Job (PR 및 `main` push, `test`와 병렬)**: `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `uv run ruff check .` → AI 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) `pytest -q`.
+4. **`deploy` Job (`main` push / 수동 실행만, `test`·`worker-test` 통과 후)**:
    1. SSH로 VM의 `uname -m`을 확인해 `linux/amd64` 또는 `linux/arm64` 결정(arm64면 QEMU 설정)
-   2. Docker Buildx로 `server/` 이미지 빌드(`fridge-server:latest`, `fridge-server:<sha>`, GHA 캐시)
-   3. `docker save | gzip` → `scp`로 VM `/tmp` 전송 → VM에서 `docker load`
-   4. VM에서 `git fetch` + `git reset --hard origin/main` → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정 → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
-   5. `/api/v1/health` 최대 20회(3초 간격) 확인, 실패 시 `api` 로그 출력 후 실패 처리
+   2. SSH로 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있는지 판별(`PY_AI=true|false`)
+   3. Docker Buildx로 `server/` 이미지 빌드(`fridge-server:latest`, `fridge-server:<sha>`, GHA 캐시). `PY_AI=true`이면 `legacy/fastapi-server/Dockerfile.worker` 이미지도 빌드(`fridge-ai-worker:latest`, `fridge-ai-worker:<sha>`, GHA 캐시 scope `ai-worker`)
+   4. `docker save | gzip` → `scp`로 VM `/tmp` 전송 → VM에서 `docker load` (워커 이미지는 `PY_AI=true`일 때만)
+   5. VM에서 `git fetch` + `git reset --hard origin/main`(→ `legacy/` 포함 저장소 전체 동기화) → `PY_AI=false`이면 남아 있는 `ai-worker` 컨테이너 제거 → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정 → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
+   6. `/api/v1/health` 최대 20회(3초 간격) 확인, 실패 시 `api` 로그 출력 후 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
+   - 프로필이 꺼진 기본 배포 경로는 Phase 25와 동일하며, 판별용 SSH 1회만 추가됩니다.
 
 ---
 
@@ -225,6 +234,61 @@ DB 스키마는 Phase 25 전후로 동일하고(`alembic_version` 리비전 체�
 
 ---
 
+## 9. Python AI 워커 (Phase 26, `deepagents` 위임)
+
+Rust로 포팅하지 않은 `LangGraph` + `DeepAgents` 파이프라인을 `legacy/fastapi-server/app/worker.py`(FastAPI)가 실행합니다. 계약(경로·헤더·JSON 필드)의 단일 기준은 [AI 메뉴 추천 명세 2.6절](../03-features/05-ai-menu-recommendation.md)입니다.
+
+### 9.1 활성 조건과 환경 변수
+- `AI_MENU_MODE=live` + `AI_MENU_PIPELINE=deepagents` + `PY_AI_WORKER_URL` 설정 시에만 Rust가 워커를 호출합니다. 하나라도 빠지면 기존 `fast` 파이프라인으로 실행됩니다.
+- 워커는 Rust 서버와 **같은 `server/.env`**를 공유합니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT`, `PY_AI_WORKER_TOKEN` 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다.
+  ```env
+  # server/.env (운영 예시)
+  COMPOSE_PROFILES=local-db,py-ai
+  AI_MENU_MODE=live
+  AI_MENU_PIPELINE=deepagents
+  PY_AI_WORKER_URL=http://ai-worker:8100
+  PY_AI_WORKER_TOKEN=<openssl rand -hex 32 결과>
+  PY_AI_WORKER_TIMEOUT_SECONDS=120
+  ```
+
+### 9.2 로컬 실행
+```bash
+# 1) 워커 기동 (포트 8100, Python 3.11+ / uv)
+cd legacy/fastapi-server
+uv sync --extra dev
+uv run --env-file ../../server/.env uvicorn app.worker:app --host 127.0.0.1 --port 8100
+curl http://127.0.0.1:8100/healthz            # {"status":"ok"}
+
+# 2) Rust 서버를 워커에 연결 (server/.env 또는 환경 변수)
+cd server
+AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_TOKEN=<같은 토큰> cargo run
+```
+- 컨테이너로 확인하려면: `COMPOSE_PROFILES=py-ai docker compose -f server/compose.prod.yml build ai-worker` 후 `up -d ai-worker` (Compose 내부 네트워크 전용이라 호스트에서 직접 `curl`할 수 없으므로 `docker compose ... exec ai-worker python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8100/healthz').read())"`로 확인).
+- 키 없이 흐름만 확인할 때는 `AI_MENU_MODE=stub`이 Rust에서 바로 처리되어 워커를 호출하지 않는다는 점에 유의합니다(워커 계약 검증은 9.4의 테스트로 수행).
+
+### 9.3 배포 (OCI VM)
+- `compose.prod.yml`의 `ai-worker` 서비스: 프로필 `py-ai`(기본 비활성), `image: fridge-ai-worker:latest`(빌드 컨텍스트 `../legacy/fastapi-server`, `Dockerfile.worker`), `env_file: .env`, 포트 미공개(`expose: 8100`, 내부 네트워크 전용), `mem_limit: 384m`, `GET /healthz` 헬스체크, 로그 `10MB × 3개` 로테이션. `api`는 `depends_on` 하지 않습니다.
+- 켜기: VM `server/.env`에 `COMPOSE_PROFILES=...,py-ai`와 9.1의 변수를 설정 → `main` push 또는 `workflow_dispatch`로 재배포(CI가 프로필을 감지해 워커 이미지를 빌드·전달). `.env`만 바꾼 경우에도 워커 이미지가 VM에 없으므로 반드시 CI 재배포를 실행합니다.
+- 끄기: `COMPOSE_PROFILES`에서 `py-ai` 제거(또는 `PY_AI_WORKER_URL` 비우기) 후 재배포. 즉시 끄려면 VM에서:
+  ```bash
+  C="docker compose -f server/compose.prod.yml"
+  $C --profile py-ai rm -sf ai-worker   # 워커 컨테이너 중지·삭제
+  $C up -d --no-build api               # PY_AI_WORKER_URL 을 비웠다면 api 재생성으로 설정 반영
+  ```
+- 메모리 예산 근거: [인프라 설계 5절 6항](../02-architecture/02-oci-always-free-infra.md).
+
+### 9.4 워커 롤백
+- **기능 롤백(가장 빠름)**: `PY_AI_WORKER_URL`을 비우거나 `AI_MENU_PIPELINE=fast`로 바꾸고 `api`를 재생성하면 워커 없이 `fast`로 동작합니다(앱·REST 계약 영향 없음).
+- **이미지 롤백**: CI가 `fridge-ai-worker:<sha>` 태그를 함께 적재하므로 VM에서 이전 태그로 되돌립니다(`docker image prune -f`는 태그 없는 이미지만 지우므로 이전 sha 태그는 남아 있음).
+  ```bash
+  docker image ls fridge-ai-worker                       # 이전 sha 태그 확인
+  docker tag fridge-ai-worker:<이전-sha> fridge-ai-worker:latest
+  docker compose -f server/compose.prod.yml up -d --no-build ai-worker
+  ```
+  같은 방식으로 `fridge-server:<이전-sha>`를 `latest`로 태그해 Rust API 이미지도 되돌릴 수 있습니다.
+
+---
+
 ## 변경 이력
 
 | 날짜 | 변경 내용 | 주요 파일 |
@@ -237,3 +301,4 @@ DB 스키마는 Phase 25 전후로 동일하고(`alembic_version` 리비전 체�
 | 2026-11-25 | Caddy 정적 APK 호스팅(`/releases/{$APK_DOWNLOAD_PATH:apk}/*`, `./releases:/srv/releases:ro`) 및 `APK_DOWNLOAD_PATH` 환경변수 설정 반영 | `server/compose.prod.yml`, `server/Caddyfile`, `server/.env.example`, `.gitignore`, `docs/04-guides/01-backend-setup.md` |
 | 2026-11-30 | Alembic 리비전 ID 32자 제한(`alembic_version.version_num` `VARCHAR(32)`) 규칙 명시 및 `0006` 리비전 ID 단축(`0006_add_menu_recommendations`)·길이 회귀 테스트 추가 | `server/alembic/versions/0006_add_menu_recommendations.py`, `server/tests/test_db_and_health.py`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영으로 전면 개편** — Rust 툴체인·`cargo run/test/fmt/clippy` 개발 절차, `DB_PROVIDER`(sqlite/postgres/supabase, Oracle 지원 종료)·URL 형식 호환·`SUPABASE_USE_TRANSACTION_POOLER`, 신규 환경 변수(`HOST`, `PORT`, `FORWARDED_ALLOW_IPS`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `RUST_LOG`), SQL 마이그레이션(`alembic_version` 호환, 기동 시 5회 재시도, `fridge-server migrate`, 추가 규칙), CI 이미지 빌드 → `docker save/load` 배포, FastAPI 롤백 절차 추가 | `server/`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-09 | **Phase 26 Python AI 워커 반영** — 9절 신설(활성 조건·`PY_AI_WORKER_*` 환경 변수, 로컬 실행, `ai-worker` Compose 배포·켜기/끄기, 워커 기능·이미지 롤백), 4절 환경 변수 표(`AI_MENU_PIPELINE` 위임 동작, `PY_AI_WORKER_URL`/`TOKEN`/`TIMEOUT_SECONDS`), 6.3절 `py-ai` 프로필, 7절 CI(`worker-test` Job, `py-ai` 감지 시 워커 이미지 빌드·전달, 워커 헬스 경고 처리) 갱신 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/app/worker.py`, `docs/04-guides/01-backend-setup.md` |

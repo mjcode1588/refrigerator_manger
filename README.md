@@ -38,15 +38,17 @@
 | PostgreSQL | 16 | 운영 데이터베이스 (VM 내 Docker 또는 Supabase) |
 | SQLite | 3 | 로컬 개발·테스트 데이터베이스 |
 
-> Phase 25(2026-12-09)에 FastAPI 백엔드를 Rust로 전환했습니다. 기존 FastAPI 서버는 `legacy/fastapi-server/`에 참고·롤백용으로 보존되어 있으며 배포하지 않습니다. 자세한 내용은 [백엔드 개발·배포 가이드](docs/04-guides/01-backend-setup.md)를 참고하세요.
+> Phase 25(2026-12-09)에 FastAPI 백엔드를 Rust로 전환했습니다. 기존 FastAPI 서버는 `legacy/fastapi-server/`에 참고·롤백용으로 보존되어 있으며 API 서버로는 배포하지 않습니다. 자세한 내용은 [백엔드 개발·배포 가이드](docs/04-guides/01-backend-setup.md)를 참고하세요.
+>
+> Phase 26부터 같은 코드베이스의 `app/worker.py`는 Rust로 포팅하지 않은 AI 메뉴 추천 `deepagents`(LangGraph + DeepAgents) 파이프라인을 실행하는 **Python AI 워커**로도 사용됩니다. 워커는 내부 네트워크 전용이며 Compose 프로필 `py-ai`로 선택 기동합니다(기본 비활성, 워커가 없으면 Rust가 `fast` 파이프라인으로 폴백). 자세한 내용은 [백엔드 가이드 9절](docs/04-guides/01-backend-setup.md#9-python-ai-워커-phase-26-deepagents-위임)을 참고하세요.
 
 ### Infrastructure
 | 기술 | 설명 |
 |------|------|
 | Docker | 컨테이너화 (멀티스테이지 `server/Dockerfile`) |
-| Docker Compose | 멀티 컨테이너 오케스트레이션 (`server/compose.prod.yml`: API + Caddy + PostgreSQL) |
+| Docker Compose | 멀티 컨테이너 오케스트레이션 (`server/compose.prod.yml`: API + Caddy + PostgreSQL, 선택 Python AI 워커 `py-ai`) |
 | OCI Always Free | Compute VM 무과금 운영 |
-| GitHub Actions | `cargo fmt`/`clippy`/`test` 검증 후 이미지 빌드·배포 (`.github/workflows/deploy-server.yml`) |
+| GitHub Actions | `cargo fmt`/`clippy`/`test` + AI 워커 `ruff`/`pytest` 검증 후 이미지 빌드·배포 (`.github/workflows/deploy-server.yml`) |
 
 ---
 
@@ -61,12 +63,12 @@ refrigerator_manger/
 │   ├── 📂 ampere-watcher/     # OCI Ampere(A1) 자리 감시 서비스
 │   ├── 📄 Cargo.toml
 │   ├── 📄 Dockerfile          # 멀티스테이지 이미지 빌드
-│   ├── 📄 compose.prod.yml    # 운영 Docker Compose (api + caddy + postgres)
+│   ├── 📄 compose.prod.yml    # 운영 Docker Compose (api + caddy + postgres, 선택 ai-worker)
 │   ├── 📄 Caddyfile
 │   └── 📄 .env.example
 ├── 📂 android/                 # Kotlin + Jetpack Compose Android 앱
 ├── 📂 web-proto/               # 기능 실험용 경량 웹 프로토타입
-├── 📂 legacy/fastapi-server/   # Phase 25 이전 FastAPI 백엔드 (참고·롤백용, 미배포)
+├── 📂 legacy/fastapi-server/   # Phase 25 이전 FastAPI 백엔드 (참고·롤백용) + Phase 26 Python AI 워커(app/worker.py, py-ai 프로필)
 ├── 📂 scripts/                 # 운영 스크립트 (DB 백업, 인박스, FastAPI↔Rust 차등 비교 등)
 ├── 📂 docs/                    # 설계·명세·가이드 문서 (단일 기준)
 ├── 📂 backend/, front/         # 초기 저장소 코드 (참고용)

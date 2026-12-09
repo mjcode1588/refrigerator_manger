@@ -1,0 +1,318 @@
+//! Phase 26: Python AI 워커 위임 클라이언트 (`deepagents` 파이프라인).
+//!
+//! 계약 (단일 기준: `docs/03-features/05-ai-menu-recommendation.md` 2.6절):
+//! `POST {PY_AI_WORKER_URL}/internal/v1/menu-agent/deepagents`, 헤더 `X-Worker-Token`.
+//! - 200: `{"output", "synthesis_model", "usage": [...], "notices": [...]}`
+//! - 오류: `{"error": {"code", "message", "details"}}` + HTTP 상태, 소비된 사용량은 `error.details.usage`.
+//!
+//! 워커는 무상태이며 Rust 서버가 쿼터 예약·사용량 기록·결과 검증을 담당한다.
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::{Map, Value};
+
+use crate::config::Settings;
+
+pub const WORKER_DEEPAGENTS_PATH: &str = "/internal/v1/menu-agent/deepagents";
+pub const WORKER_TOKEN_HEADER: &str = "X-Worker-Token";
+
+/// 워커가 보고한 LLM 호출 1건의 사용량 (`usage[]` / `error.details.usage[]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerUsage {
+    pub provider: String,
+    pub model_name: String,
+    pub task_role: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub search_calls: i64,
+}
+
+/// 200 응답. `output` 은 Rust 쪽에서 `AgentOutput::from_value` 로 검증한다.
+#[derive(Debug, Clone)]
+pub struct WorkerSuccess {
+    pub output: Value,
+    pub synthesis_model: String,
+    pub usage: Vec<WorkerUsage>,
+    pub notices: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum WorkerError {
+    /// 연결 실패 / 타임아웃 / 본문 수신 실패.
+    Transport { message: String, timeout: bool },
+    /// 비 2xx 응답. `code` 는 `error.code` (본문이 에러 포맷이 아니면 None).
+    Status {
+        status: u16,
+        code: Option<String>,
+        message: String,
+        details: Map<String, Value>,
+        usage: Vec<WorkerUsage>,
+    },
+    /// 2xx 이지만 본문이 계약 형식이 아님.
+    InvalidResponse {
+        message: String,
+        usage: Vec<WorkerUsage>,
+    },
+}
+
+impl WorkerError {
+    /// 실패 응답에 포함된(이미 소비된) 사용량.
+    pub fn usage(&self) -> &[WorkerUsage] {
+        match self {
+            WorkerError::Transport { .. } => &[],
+            WorkerError::Status { usage, .. } | WorkerError::InvalidResponse { usage, .. } => usage,
+        }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            WorkerError::Status { code, .. } => code.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for WorkerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WorkerError::Transport { message, timeout } => {
+                if *timeout {
+                    write!(f, "worker timeout: {message}")
+                } else {
+                    write!(f, "worker connection error: {message}")
+                }
+            }
+            WorkerError::Status {
+                status,
+                code,
+                message,
+                ..
+            } => write!(
+                f,
+                "worker HTTP {status} ({}): {message}",
+                code.as_deref().unwrap_or("-")
+            ),
+            WorkerError::InvalidResponse { message, .. } => {
+                write!(f, "worker invalid response: {message}")
+            }
+        }
+    }
+}
+
+pub type WorkerResult = Result<WorkerSuccess, WorkerError>;
+
+/// Python AI 워커 추상화 (테스트에서 가짜 워커 주입).
+#[async_trait]
+pub trait PyWorkerApi: Send + Sync {
+    /// `body` = 계약의 요청 JSON.
+    async fn run_deepagents(&self, settings: &Settings, body: &Value) -> WorkerResult;
+}
+
+fn int_field(o: &Map<String, Value>, key: &str) -> i64 {
+    match o.get(key) {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(0),
+        Some(Value::String(s)) => s.trim().parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn str_field(o: &Map<String, Value>, key: &str) -> String {
+    o.get(key)
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// `usage` 배열을 관대하게 파싱한다 (객체가 아닌 항목은 무시).
+pub fn parse_usage_list(v: Option<&Value>) -> Vec<WorkerUsage> {
+    let Some(Value::Array(items)) = v else {
+        return vec![];
+    };
+    items
+        .iter()
+        .filter_map(Value::as_object)
+        .map(|o| WorkerUsage {
+            provider: str_field(o, "provider"),
+            model_name: str_field(o, "model_name"),
+            task_role: str_field(o, "task_role"),
+            input_tokens: int_field(o, "input_tokens"),
+            output_tokens: int_field(o, "output_tokens"),
+            total_tokens: int_field(o, "total_tokens"),
+            search_calls: int_field(o, "search_calls"),
+        })
+        .collect()
+}
+
+/// 200 응답 본문 파싱.
+pub fn parse_success_body(body: &str) -> WorkerResult {
+    let v: Value = serde_json::from_str(body).map_err(|e| WorkerError::InvalidResponse {
+        message: format!("invalid JSON: {e}"),
+        usage: vec![],
+    })?;
+    let usage = parse_usage_list(v.get("usage"));
+    let Some(obj) = v.as_object() else {
+        return Err(WorkerError::InvalidResponse {
+            message: "response body is not an object".into(),
+            usage,
+        });
+    };
+    let output = match obj.get("output") {
+        Some(o @ Value::Object(_)) => o.clone(),
+        _ => {
+            return Err(WorkerError::InvalidResponse {
+                message: "missing `output` object".into(),
+                usage,
+            });
+        }
+    };
+    let notices = match obj.get("notices") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+        _ => vec![],
+    };
+    Ok(WorkerSuccess {
+        output,
+        synthesis_model: str_field(obj, "synthesis_model"),
+        usage,
+        notices,
+    })
+}
+
+/// 비 2xx 응답 본문 파싱 (`{"error": {"code","message","details"}}`).
+pub fn parse_error_body(status: u16, body: &str) -> WorkerError {
+    let parsed: Option<Value> = serde_json::from_str(body).ok();
+    let err = parsed
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .and_then(Value::as_object);
+    match err {
+        Some(e) => {
+            let details = e
+                .get("details")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            WorkerError::Status {
+                status,
+                code: e
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .filter(|c| !c.is_empty()),
+                message: str_field(e, "message"),
+                usage: parse_usage_list(details.get("usage")),
+                details,
+            }
+        }
+        None => WorkerError::Status {
+            status,
+            code: None,
+            message: crate::ai::schema::truncate_chars(body.trim(), 300),
+            details: Map::new(),
+            usage: vec![],
+        },
+    }
+}
+
+/// `{PY_AI_WORKER_URL}/internal/v1/menu-agent/deepagents`
+pub fn deepagents_endpoint(base_url: &str) -> String {
+    format!(
+        "{}{WORKER_DEEPAGENTS_PATH}",
+        base_url.trim().trim_end_matches('/')
+    )
+}
+
+/// reqwest 기반 HTTP 구현.
+pub struct HttpPyWorker {
+    pub http: reqwest::Client,
+}
+
+#[async_trait]
+impl PyWorkerApi for HttpPyWorker {
+    async fn run_deepagents(&self, settings: &Settings, body: &Value) -> WorkerResult {
+        let url = deepagents_endpoint(&settings.py_ai_worker_url);
+        let timeout = Duration::from_secs(settings.py_ai_worker_timeout_seconds.max(1));
+        let transport = |e: reqwest::Error| WorkerError::Transport {
+            timeout: e.is_timeout(),
+            message: e.to_string(),
+        };
+        let resp = self
+            .http
+            .post(&url)
+            .header(WORKER_TOKEN_HEADER, settings.py_ai_worker_token.as_str())
+            .timeout(timeout)
+            .json(body)
+            .send()
+            .await
+            .map_err(transport)?;
+        let status = resp.status().as_u16();
+        let text = resp.text().await.map_err(transport)?;
+        if (200..300).contains(&status) {
+            parse_success_body(&text)
+        } else {
+            Err(parse_error_body(status, &text))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn endpoint_joins_without_double_slash() {
+        assert_eq!(
+            deepagents_endpoint("http://ai-worker:8100/"),
+            "http://ai-worker:8100/internal/v1/menu-agent/deepagents"
+        );
+        assert_eq!(
+            deepagents_endpoint(" http://w:1 "),
+            "http://w:1/internal/v1/menu-agent/deepagents"
+        );
+    }
+
+    #[test]
+    fn error_body_extracts_code_and_usage() {
+        let body = json!({"error": {"code": "AI_TIMEOUT", "message": "느림", "details": {
+            "stage": "deep_research",
+            "usage": [{"provider": "openai_bulk", "model_name": "m", "task_role": "SUPERVISOR",
+                       "input_tokens": 3, "output_tokens": 4, "total_tokens": 7, "search_calls": 0}]
+        }}});
+        let e = parse_error_body(504, &body.to_string());
+        assert_eq!(e.code(), Some("AI_TIMEOUT"));
+        assert_eq!(e.usage().len(), 1);
+        assert_eq!(e.usage()[0].total_tokens, 7);
+        let e = parse_error_body(502, "<html>bad gateway</html>");
+        assert_eq!(e.code(), None);
+        assert!(e.usage().is_empty());
+    }
+
+    #[test]
+    fn success_body_requires_output_object() {
+        assert!(matches!(
+            parse_success_body("not json"),
+            Err(WorkerError::InvalidResponse { .. })
+        ));
+        let e = parse_success_body(
+            &json!({"usage": [{"provider": "openai_bulk", "total_tokens": 5}]}).to_string(),
+        )
+        .unwrap_err();
+        assert_eq!(e.usage().len(), 1);
+        let ok = parse_success_body(
+            &json!({"output": {"menus": []}, "synthesis_model": "x", "usage": [], "notices": ["n"]})
+                .to_string(),
+        )
+        .unwrap();
+        assert_eq!(ok.synthesis_model, "x");
+        assert_eq!(ok.notices, vec!["n".to_string()]);
+    }
+}

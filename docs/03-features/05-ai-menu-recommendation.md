@@ -164,6 +164,52 @@
 
 ---
 
+### 2.6 Rust ↔ Python 하이브리드: `deepagents` 파이프라인 Python 워커 위임 (Phase 26)
+
+Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않은 `LangGraph` + `DeepAgents` 파이프라인은 **Python AI 워커**에 위임합니다. Rust가 인증·일일 한도·쿼터 예약·`ai_usage_logs` 기록·결과 검증의 유일한 권한자이며, 워커는 DB·JWT 없이 LLM 호출만 수행하는 무상태 내부 서비스입니다.
+
+- **활성 조건**: `AI_MENU_MODE=live` + `AI_MENU_PIPELINE=deepagents` + `PY_AI_WORKER_URL` 설정. `PY_AI_WORKER_URL`이 비어 있으면 Phase 25와 동일하게 경고 후 `fast`로 실행합니다.
+- **Rust 설정**: `PY_AI_WORKER_URL`(기본 빈 값, 예: `http://ai-worker:8100`), `PY_AI_WORKER_TOKEN`(공유 비밀, 운영에서 URL 설정 시 필수), `PY_AI_WORKER_TIMEOUT_SECONDS`(기본 `120`).
+- **흐름**: Rust가 `SUPERVISOR` 역할로 버킷을 라우팅·예약 → 진행 문구 `딥리서치 에이전트 실행 중...` → 워커 호출 → 반환된 사용량 엔트리를 `ai_usage_logs`에 기록 → Rust `verify_and_match_output`·`ensure_fridge_only_menus` 수행. 응답 `model_name`은 워커의 `synthesis_model`입니다.
+- **폴백**: 워커 연결 실패·타임아웃·`5xx`·응답 파싱 실패·`AI_NOT_CONFIGURED`(`OPENAI_API_KEY` 미설정 시 워커 호출 없이 바로 폴백)·쿼터 소진(`AI_FREE_QUOTA_EXHAUSTED` — 실제 소진이면 `fast`가 `429`를 반환)·워커 토큰 불일치(`401 WORKER_UNAUTHORIZED`, 설정 문제) 등은 예약을 해제하고 `fast` 파이프라인으로 폴백합니다(레거시 FastAPI 동작과 동일). 워커 응답의 `error.code`가 `AI_AUTH_ERROR`(LLM 인증 오류) 또는 `NO_FRIDGE_ONLY_MENU_FOUND`이면 폴백하지 않고 그대로 실패 처리합니다.
+- **`/status`**: `pipeline_mode`는 실효값을 반환합니다(워커 미설정 상태의 `deepagents` → `fast`).
+
+**워커 계약** — `POST {PY_AI_WORKER_URL}/internal/v1/menu-agent/deepagents`, 헤더 `X-Worker-Token: <PY_AI_WORKER_TOKEN>`(불일치 시 `401`), 헬스체크 `GET /healthz` → `{"status":"ok"}`.
+
+```jsonc
+// 요청
+{
+  "inventory": [ /* build_inventory_snapshot 결과 (Rust·Python 동일 스키마) */ ],
+  "request": { /* MenuRecommendationRequest (snake_case, API와 동일) */ },
+  "resolved_region": "서울 마포구",
+  "preferred_marts": "이마트,GS25",          // null 가능
+  "bucket": "openai_bulk",                   // Rust가 예약한 SUPERVISOR 버킷 (워커는 재라우팅하지 않음)
+  "provider_preference": "auto",
+  "strict": true,                            // AI_STRICT_FREE_TIER_GUARD
+  "usage_totals": {                          // 당일(쿼터 주기) 버킷별 누적 — 워커 내부 가드·Gemini 검색 판단용
+    "openai_bulk":    {"tokens": 0, "requests": 0, "searches": 0},
+    "openai_premium": {"tokens": 0, "requests": 0, "searches": 0},
+    "gemini_free":    {"tokens": 0, "requests": 0, "searches": 0}
+  },
+  "household_id": 1,
+  "recommendation_id": 10                    // null 가능
+}
+// 200 응답
+{
+  "output": { /* MenuRecommendationAgentOutput (Rust AgentOutput 과 동일 스키마) */ },
+  "synthesis_model": "gpt-5.6-luna",
+  "usage": [ {"provider": "openai_bulk", "model_name": "gpt-5.6-luna", "task_role": "SUPERVISOR",
+              "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "search_calls": 0} ],
+  "notices": []
+}
+// 오류 응답: 기존 에러 포맷 {"error": {"code", "message", "details"}} + 해당 HTTP 상태 코드.
+// 실패하더라도 이미 소비된 사용량은 error.details.usage (위 usage 와 동일 형식)로 반환한다.
+```
+
+- **세부 규칙**: `task_role`은 대문자(`SUPERVISOR`, `RECIPE_RESEARCH` 등)입니다. `bucket`은 OpenAI 버킷(`openai_bulk`/`openai_premium`)만 허용합니다(`gemini_free` → `400 AI_INVALID_BUCKET`). `usage_totals`는 `ai_usage_logs` 누적값이며 진행 중 예약분은 포함하지 않고, 워커는 이를 요청별 메모리 저장소에 시드한 뒤 **이번 실행에서 새로 생긴 사용량만** 반환합니다. 워커는 YouTube oEmbed 검증과 `ensure_fridge_only_menus`를 수행하지 않습니다(Rust가 수행). 워커 자체 오류 코드: `WORKER_UNAUTHORIZED`(401), `WORKER_TOKEN_NOT_CONFIGURED`(503, 운영에서 토큰 미설정), `VALIDATION_ERROR`(422). 로컬(`APP_ENV=local`)에서는 토큰이 비어 있으면 인증을 생략하고, 운영에서는 토큰 없이 워커가 기동하지 않습니다.
+- **워커 환경 변수**: Rust 서버와 같은 `.env`를 공유합니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT` 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다.
+- **배포**: `compose.prod.yml`의 `ai-worker` 서비스(프로필 `py-ai`, 포트 미공개·Compose 내부 네트워크 전용, `mem_limit`). 1GB VM 메모리 보호를 위해 기본 비활성이며 `COMPOSE_PROFILES`에 `py-ai`를 추가한 경우에만 기동합니다. `mem_limit`은 `384m`(추정치, 운영 실측 후 조정)이며, CI는 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있을 때만 워커 이미지(`fridge-ai-worker:latest`/`<sha>`)를 빌드해 `docker save/load`로 전달합니다. 워커 헬스 실패는 배포 실패가 아닌 경고로 처리합니다(`fast` 폴백).
+
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
 - **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
@@ -218,3 +264,4 @@
 | 2026-12-08 | **Phase 23 구현 완료 반영** — oEmbed 장애 시 정책(일시 장애 시 ID 유지·4xx 시 제거)·`youtube_title`/`fallback_notice` 길이 상한·`AI_MENU_YOUTUBE_VERIFY_ENABLED`/`YOUTUBE_TIMEOUT_SECONDS` 설정 및 Android 인앱 플레이어 최종 도메인 허용 목록 확정, `AI_MENU_TEMPORARILY_DISABLED=false` 재활성화 | `server/app/schemas/menu_recommendation.py`, `server/app/services/menu_agent.py`, `server/app/api/routers/menu_recommendations.py`, `android/.../domain/menu/TodayMenuLogic.kt`, `android/.../ui/screens/TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt` |
 | 2026-12-08 | **내 냉장고 식재료 직접 선택(`selected_item_ids`)**, **냉장고에 있는 재료로만 추천(`fridge_only`, 기본 양념 화이트리스트, 가격 비교 생략, 2단계 폴백 및 `NO_FRIDGE_ONLY_MENU_FOUND` 한도 미차감)**, **실행 중 스피너·완료 시 자동 반영** 및 **유튜브 레시피 영상(`youtube_url`/`youtube_video_id`/`youtube_title`) oEmbed 검증·인앱 바로 보기** 명세 추가 (`Phase 23`) | `docs/03-features/05-ai-menu-recommendation.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Rust 서버는 `fast` 구조화 파이프라인·`stub` 모드만 제공(`AI_MENU_PIPELINE=deepagents`는 경고 후 `fast`로 실행), LangGraph/DeepAgents/langchain 의존성 제거, OpenAI는 Chat Completions 구조화 출력(`json_schema`)·Gemini는 REST를 일반 HTTP로 호출(`OPENAI_BASE_URL`/`GEMINI_BASE_URL`), Phase 24 쿼터·라우팅은 그대로 포팅. 2절 아키텍처를 fast 파이프라인 단계 기준으로 재작성 | `server/src/ai/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
+| 2026-12-09 | **Phase 26 Rust ↔ Python 하이브리드 실행 정책 추가** — 2.6절 신설: `deepagents` 파이프라인을 Python AI 워커(`POST /internal/v1/menu-agent/deepagents`, `X-Worker-Token`)에 위임, `PY_AI_WORKER_URL`·`PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_TIMEOUT_SECONDS`, 쿼터·사용량 기록·검증은 Rust 유지, 워커 장애 시 `fast` 폴백 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/ai/`, `legacy/fastapi-server/app/worker.py` |

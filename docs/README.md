@@ -18,8 +18,8 @@
 ### 02. 아키텍처 (`02-architecture/`)
 | 문서 | 설명 | 상태 |
 |---|---|---|
-| [01-system-architecture.md](./02-architecture/01-system-architecture.md) | Kotlin Android + Rust(Axum + SQLx) 백엔드 + PostgreSQL/SQLite 전체 시스템 구조 | 초안 |
-| [02-oci-always-free-infra.md](./02-architecture/02-oci-always-free-infra.md) | OCI Always Free 무과금 인프라, VM 내 PostgreSQL(대안 Supabase) 운영 및 CI 이미지 배포 전략 | 초안 |
+| [01-system-architecture.md](./02-architecture/01-system-architecture.md) | Kotlin Android + Rust(Axum + SQLx) 백엔드 + 선택 Python AI 워커(`deepagents` 위임) + PostgreSQL/SQLite 전체 시스템 구조 | 초안 |
+| [02-oci-always-free-infra.md](./02-architecture/02-oci-always-free-infra.md) | OCI Always Free 무과금 인프라, VM 내 PostgreSQL(대안 Supabase) 운영, 1GB VM 메모리 예산·`py-ai` 프로필 및 CI 이미지 배포 전략 | 초안 |
 | [03-database-erd.md](./02-architecture/03-database-erd.md) | DB 벤더 중립적 ERD, PostgreSQL/SQLite 호환성·마이그레이션 및 자유 트리 설계 | 초안 |
 | [04-api-spec.md](./02-architecture/04-api-spec.md) | REST API 엔드포인트, 인증 헤더, 공통 응답/에러 규격 | 초안 |
 
@@ -30,14 +30,14 @@
 | [02-storage-and-inventory.md](./03-features/02-storage-and-inventory.md) | 자유 트리 보관 장소 관리 및 식재료·완제품 재고 CRUD 명세 | 초안 |
 | [03-expiry-notification.md](./03-features/03-expiry-notification.md) | 유통기한/소비기한 D-Day 정책 및 Android WorkManager 로컬 알림 명세 | 초안 |
 | [04-shopping-list.md](./03-features/04-shopping-list.md) | 가구 공유 장보기 리스트 및 중복 구매 방지(구매자·구매 시각 표시) 명세 | 확정 |
-| [05-ai-menu-recommendation.md](./03-features/05-ai-menu-recommendation.md) | OpenAI·Gemini 티어드 라우팅 fast 구조화 파이프라인 + `daiso-mcp` 기반 오늘의 메뉴 추천 및 마트·온라인 가격 비교 명세 | 확정 |
+| [05-ai-menu-recommendation.md](./03-features/05-ai-menu-recommendation.md) | OpenAI·Gemini 티어드 라우팅 fast 구조화 파이프라인 + `daiso-mcp` 기반 오늘의 메뉴 추천 및 마트·온라인 가격 비교 명세, `deepagents` 파이프라인 Python AI 워커 위임 계약(2.6절) | 확정 |
 
 ### 04. 개발 및 운영 가이드 (`04-guides/`)
 | 문서 | 설명 | 상태 |
 |---|---|---|
-| [01-backend-setup.md](./04-guides/01-backend-setup.md) | Rust(Axum + SQLx) 백엔드 개발 환경·DB(PostgreSQL/SQLite)·마이그레이션·OCI 배포 및 롤백 가이드 | 초안 |
+| [01-backend-setup.md](./04-guides/01-backend-setup.md) | Rust(Axum + SQLx) 백엔드 개발 환경·DB(PostgreSQL/SQLite)·마이그레이션·OCI 배포 및 롤백, Python AI 워커 로컬 실행·배포 가이드 | 초안 |
 | [02-android-setup.md](./04-guides/02-android-setup.md) | Kotlin + Jetpack Compose + Room + WorkManager 앱 구조 및 빌드 가이드 | 초안 |
-| [03-testing-strategy.md](./04-guides/03-testing-strategy.md) | 백엔드(`cargo test`·SQLite/PostgreSQL·FastAPI↔Rust 차등 비교) 및 Android(JVM·Room·WorkManager·Compose) 테스팅 전략 | 확정 |
+| [03-testing-strategy.md](./04-guides/03-testing-strategy.md) | 백엔드(`cargo test`·SQLite/PostgreSQL·FastAPI↔Rust 차등 비교·AI 워커 계약 테스트) 및 Android(JVM·Room·WorkManager·Compose) 테스팅 전략 | 확정 |
 | [04-artemis-wireless-testing.md](./04-guides/04-artemis-wireless-testing.md) | Google ARTEMIS + 무선 디버깅 기반 Android 실기기 자동화 테스트 가이드 | 초안 |
 | [05-ui-design-guidelines.md](./04-guides/05-ui-design-guidelines.md) | UI/UX 디자인 지침(Fresh Kitchen Material) 및 Stitch MCP 선 디자인 → 후 구현 워크플로우 | 초안 |
 
@@ -55,7 +55,7 @@
    - `검토 중 (Review)`: 구현 전 세부 스펙 확인 및 보완 단계
    - `확정 (Final)`: 구현 기준점으로 합의 완료된 문서
 3. **변경 시 목차 동기화**: 새 문서를 추가하거나 문서 상태가 변경되면 `docs/README.md`의 표도 함께 갱신합니다.
-4. **기존 코드베이스와의 관계**: 저장소 내 기존 코드(`backend/`, `front/`)와 Phase 25 이전 FastAPI 서버(`legacy/fastapi-server/`)는 참고·롤백용으로만 활용하며, 모든 신규 개발은 `docs/`에 정의된 설계를 단일 기준(Single Source of Truth)으로 삼습니다.
+4. **기존 코드베이스와의 관계**: 저장소 내 기존 코드(`backend/`, `front/`)와 Phase 25 이전 FastAPI 서버(`legacy/fastapi-server/`)는 참고·롤백용으로 활용하며, 모든 신규 개발은 `docs/`에 정의된 설계를 단일 기준(Single Source of Truth)으로 삼습니다. 단, Phase 26부터 `legacy/fastapi-server/app/worker.py`는 `deepagents` 파이프라인을 실행하는 **Python AI 워커**로 실제 배포(Compose 프로필 `py-ai`, 선택)되므로, 워커 관련 코드는 [AI 명세 2.6절](./03-features/05-ai-menu-recommendation.md) 계약을 기준으로 유지보수합니다.
 
 ---
 
@@ -63,4 +63,5 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-09 | Phase 26 Python AI 워커 반영 — 아키텍처·인프라·AI 명세·백엔드 가이드·테스팅 전략 설명 갱신, `legacy/fastapi-server/`가 참고·롤백용뿐 아니라 AI 워커(`app/worker.py`, `py-ai` 프로필)로도 사용됨을 명시 | `docs/README.md` |
 | 2026-12-09 | Phase 25 백엔드 Rust 전환에 맞춰 아키텍처·인프라·ERD·AI 명세·백엔드 가이드·테스팅 전략 문서 설명 갱신(Oracle ADB·LangGraph/DeepAgents·pytest 표현 제거), `legacy/fastapi-server/` 관계 명시 | `docs/README.md` |

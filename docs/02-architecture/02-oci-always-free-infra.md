@@ -25,7 +25,7 @@
 
 | 리소스 | 사양 (Always Free 한도) | 용도 | 주의사항 |
 |---|---|---|---|
-| **Compute VM** | `VM.Standard.E2.1.Micro` (AMD 1/8 OCPU, 1GB RAM + 2GB Swap) 또는 `VM.Standard.A1.Flex` (ARM Ampere, 1~2 OCPU / 6~12GB RAM) | Rust API 서버(`fridge-server`) + Caddy(HTTPS) + PostgreSQL 컨테이너 실행 (OS: Oracle Linux 9, `opc` 계정) | Boot Volume 50GB 이하 유지 (현재 46.6GB, 총 Block Volume 무료 한도 200GB). `ap-tokyo-1` 리전 `A1.Flex` 재고 부족 시 `E2.1.Micro` 우선 사용 |
+| **Compute VM** | `VM.Standard.E2.1.Micro` (AMD 1/8 OCPU, 1GB RAM + 2GB Swap) 또는 `VM.Standard.A1.Flex` (ARM Ampere, 1~2 OCPU / 6~12GB RAM) | Rust API 서버(`fridge-server`) + Caddy(HTTPS) + PostgreSQL 컨테이너 실행, 선택적으로 Python AI 워커(`ai-worker`, 프로필 `py-ai`) (OS: Oracle Linux 9, `opc` 계정) | Boot Volume 50GB 이하 유지 (현재 46.6GB, 총 Block Volume 무료 한도 200GB). `ap-tokyo-1` 리전 `A1.Flex` 재고 부족 시 `E2.1.Micro` 우선 사용 |
 | **VCN / Subnet** | VCN `RefriManager` (`10.0.0.0/16`), Public Subnet (`10.0.0.0/24`), Internet Gateway 1개 | 외부 HTTP/HTTPS(80, 443) 및 SSH(22) 인바운드, 외부 DB/OAuth 아웃바운드 | NAT Gateway는 유료이므로 사용 금지. OS `firewalld`에서도 `http`/`https` 개방 필수 |
 | **Reverse Proxy** | VM 내부 Caddy (Let's Encrypt 자동 TLS) | 무료 HTTPS 종단 | 유료 OCI Load Balancer 대체 |
 | **Object Storage** | **OCI Object Storage (Always Free 20GB)** | 품목 상세(`1280px`)·썸네일(`400px`) WebP 이미지 저장 | Pre-signed URL(PAR) 직전송으로 1GB RAM VM 부하 우회. 미연동 시 VM 볼륨(`/data/media`) + Caddy 정적 서빙 대안 사용 |
@@ -52,7 +52,7 @@
 flowchart LR
     INTERNET["Android App (Internet)"] -->|HTTPS 443| IGW["OCI Internet Gateway"]
     IGW --> NSG["Security List / NSG\n(TCP 80, 443 허용\nSSH 22는 본인 IP만)"]
-    NSG --> VM["OCI Compute VM\nCaddy(443) -> Rust API(api:8000)\n-> PostgreSQL(postgres:5432, 내부 전용)"]
+    NSG --> VM["OCI Compute VM\nCaddy(443) -> Rust API(api:8000)\n-> PostgreSQL(postgres:5432, 내부 전용)\n-> (선택) AI 워커(ai-worker:8100, 내부 전용)"]
     VM -.->|Option B: SSL 5432/6543\nSupavisor Pooler| SUPA[("Supabase PostgreSQL\n(Free Tier)")]
 ```
 
@@ -81,6 +81,21 @@ flowchart LR
 5. **1GB RAM VM 메모리 절감 (Phase 25)**:
    - API 서버를 Rust 단일 바이너리로 전환해 Python 런타임 대비 상주 메모리·콜드스타트·이미지 크기를 줄였습니다.
    - Rust 릴리스 빌드는 VM에서 하지 않고 GitHub Actions에서 이미지를 빌드해 `docker save/load`로 전달합니다(6절).
+6. **Python AI 워커 메모리 예산 및 프로필 (Phase 26)**:
+   - `deepagents` 파이프라인용 Python 워커(`ai-worker`)는 Compose 프로필 **`py-ai`로 기본 비활성**입니다. `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`를 추가한 경우에만 기동합니다(예: `COMPOSE_PROFILES=local-db,py-ai`, Supabase 사용 시 `COMPOSE_PROFILES=py-ai`). 워커를 켰다면 `AI_MENU_PIPELINE=deepagents`, `PY_AI_WORKER_URL=http://ai-worker:8100`, `PY_AI_WORKER_TOKEN`도 함께 설정합니다.
+   - **1GB VM(E2.1.Micro) 메모리 예산(대략치)**:
+
+     | 구성 요소 | 상주 메모리(대략) | 제한 |
+     |---|---|---|
+     | OS + Docker 데몬 | ~250MB | — |
+     | `api` (Rust `fridge-server`) | ~50MB | — |
+     | `caddy` | ~30MB | — |
+     | `postgres` (`local-db` 프로필) | ~100MB | — |
+     | `ampere-watcher` | ~60MB | `mem_limit: 256m` |
+     | **`ai-worker`** (`py-ai` 프로필, Python + LangGraph/DeepAgents) | ~200MB, 추천 실행 시 피크 증가 | **`mem_limit: 384m`** |
+
+   - 워커가 한도를 넘으면 워커 컨테이너만 OOM 종료되고 `restart: unless-stopped`로 재기동되며, 그동안 Rust API는 `fast` 파이프라인으로 폴백해 서비스가 유지됩니다(`api`는 워커에 `depends_on`하지 않음). 스왑(2GB) 사용이 잦으면 워커를 끄거나 `A1.Flex`(6GB 이상)로 이전한 뒤 켜는 것을 권장합니다.
+   - 워커 포트(`8100`)는 호스트·외부에 공개하지 않고 Compose 내부 네트워크에서만 `api`가 호출하므로 Security List 변경은 필요 없습니다. 추가 OCI 리소스·과금도 없습니다.
 
 ---
 
@@ -93,6 +108,7 @@ flowchart LR
 - **자동 배포 (CI/CD)**: `.github/workflows/deploy-server.yml`
   - PR·`main` push: `cargo fmt` / `cargo clippy -D warnings` / `cargo test`(SQLite + PostgreSQL 서비스 컨테이너)
   - `main` push: SSH로 VM 아키텍처(`uname -m`) 확인 → Buildx로 이미지 빌드(1GB VM에서 Rust 컴파일 회피) → `docker save | gzip` → `scp` → VM에서 `docker load` → `git reset --hard origin/main` → `docker compose -f server/compose.prod.yml up -d --no-build` → `/api/v1/health` 헬스체크 루프
+  - (Phase 26) PR·`main` push에서 `legacy/fastapi-server` `ruff check` + AI 워커 pytest를 Rust 테스트와 병렬로 실행합니다. 배포 시 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있을 때만 워커 이미지(`fridge-ai-worker`)도 CI에서 빌드해 같은 방식(`docker save/load`)으로 전달하며, 프로필이 꺼져 있으면 기존 배포 경로와 동일합니다(판별 SSH 1회만 추가).
   - 롤백 절차: [백엔드 개발·배포 가이드 8절](../04-guides/01-backend-setup.md#8-롤백-절차-fastapi-서버로-되돌리기)
 
 ---
@@ -133,3 +149,4 @@ flowchart LR
 | 2026-11-21 | 품목 사진 등록·상세페이지 조회를 위한 2단계 WebP 규격(`detail 1280px` + `thumb 400px`), OCI Object Storage(20GB Always Free)/Pre-signed URL 및 소비·폐기 후 30일 TTL 정리 정책 반영 | `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-12-08 | OCI Ampere(A1) 자리 감시/알림 서비스 `ampere-watcher`(Docker Compose 서비스, notify/launch 모드, 알림 채널, VM 전용 설정·키 관리, CI 재빌드) 반영 | `server/ampere-watcher/`, `server/compose.prod.yml`, `.github/workflows/deploy-server.yml`, `.gitignore` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Oracle ADB 지원 종료 및 2단계 ADB 운영 전환 계획 폐기(운영 DB는 VM 내 Docker PostgreSQL, 대안 Supabase), DB 옵션 비교표·네트워크 구성도 갱신, CI 이미지 빌드 → `docker save/load` 배포 흐름 및 롤백 절차 링크 반영 | `server/compose.prod.yml`, `server/Dockerfile`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
+| 2026-12-09 | **Phase 26 Python AI 워커 반영** — 5절 6항 신설(`py-ai` 프로필 기본 비활성, 1GB VM 메모리 예산표, `ai-worker` `mem_limit: 384m`, OOM 시 `fast` 폴백), 컴퓨트 표·네트워크 구성도에 내부 전용 `ai-worker:8100` 추가, 6절 CI(워커 ruff·pytest, `py-ai` 시에만 워커 이미지 전달) 반영 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |

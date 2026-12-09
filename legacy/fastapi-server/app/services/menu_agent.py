@@ -1140,8 +1140,13 @@ def build_menu_graph(
     supervisor: Any,
     *,
     recursion_limit: int | None = None,
+    verify_youtube: bool = True,
 ) -> Any:
-    """Compile the outer deterministic LangGraph StateGraph around a supervisor runnable."""
+    """Compile the outer deterministic LangGraph StateGraph around a supervisor runnable.
+
+    `verify_youtube=False` skips the YouTube oEmbed network check in verify_and_match (the
+    Phase 26 AI worker leaves it to the Rust server, which re-verifies the output).
+    """
     from langgraph.graph import END, START, StateGraph
 
     effective_recursion_limit = (
@@ -1213,6 +1218,7 @@ def build_menu_graph(
             state["resolved_region"],
             selected_item_ids=_context_selected_ids(ctx),
             fridge_only=bool(ctx.get("fridge_only")),
+            verify_youtube=verify_youtube,
         )
         return {"agent_output": verified}
 
@@ -1563,8 +1569,16 @@ def _run_live_langgraph_deepagent(
     preferred_marts: str | None,
     stage_holder: dict[str, str] | None = None,
     usage_context: AiUsageContext | None = None,
+    *,
+    forced_bucket: str | None = None,
+    verify_youtube: bool = True,
 ) -> MenuRecommendationAgentOutput:
-    """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports."""
+    """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports.
+
+    Phase 26: `forced_bucket` runs the SUPERVISOR on a bucket already routed and reserved by
+    the caller (the Rust server) — no re-routing and no second reservation here. Only the
+    OpenAI buckets can run the SUPERVISOR (LangChain ChatOpenAI).
+    """
     ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
     if not settings.openai_api_key.strip():
         raise AppError(
@@ -1574,14 +1588,26 @@ def _run_live_langgraph_deepagent(
             details={"stage": "config_check", "model": settings.openai_bulk_model},
         )
 
-    candidates = ctx.route(TASK_SUPERVISOR)
     reservation: Reservation | None = None
-    for bucket in candidates:
-        reservation = ctx.reserve(bucket)
-        if reservation is not None:
-            break
-    if reservation is None:
-        raise ctx.quota_exhausted_error(TASK_SUPERVISOR)
+    if forced_bucket is not None:
+        if forced_bucket not in (BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM):
+            raise AppError(
+                "AI_INVALID_BUCKET",
+                "SUPERVISOR 단계는 OpenAI 버킷(openai_bulk, openai_premium)에서만 실행할 수 "
+                "있습니다.",
+                400,
+                details={"stage": "config_check", "bucket": forced_bucket},
+            )
+        bucket = forced_bucket
+    else:
+        candidates = ctx.route(TASK_SUPERVISOR)
+        for candidate in candidates:
+            reservation = ctx.reserve(candidate)
+            if reservation is not None:
+                break
+        if reservation is None:
+            raise ctx.quota_exhausted_error(TASK_SUPERVISOR)
+        bucket = reservation.bucket
 
     if stage_holder is not None:
         stage_holder["stage"] = "build_agent"
@@ -1590,7 +1616,6 @@ def _run_live_langgraph_deepagent(
         # Lazy imports to keep OCI 1GB RAM idle footprint minimal
         from langchain_openai import ChatOpenAI
 
-        bucket = reservation.bucket
         model_name = bucket_configs()[bucket].model_name
         llm = ChatOpenAI(
             model=model_name,
@@ -1620,6 +1645,7 @@ def _run_live_langgraph_deepagent(
         compiled = build_menu_graph(
             supervisor,
             recursion_limit=settings.ai_menu_recursion_limit,
+            verify_youtube=verify_youtube,
         )
 
         if stage_holder is not None:

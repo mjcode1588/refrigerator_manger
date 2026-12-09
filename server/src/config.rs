@@ -223,6 +223,11 @@ settings_struct! {
     ai_max_output_tokens_per_call: i64 = 4000i64,
     ai_usage_log_retention_days: i64 = 90i64,
 
+    // Phase 26 Python AI 워커 위임 (AI_MENU_PIPELINE=deepagents)
+    py_ai_worker_url: String = "",
+    py_ai_worker_token: String = "",
+    py_ai_worker_timeout_seconds: u64 = 120u64,
+
     // daiso-mcp
     daiso_mcp_enabled: bool = true,
     daiso_mcp_base_url: String = "https://mcp.aka.page",
@@ -281,6 +286,29 @@ impl Settings {
         self.app_env.trim().to_lowercase() != "local"
     }
 
+    /// Phase 26: 워커 URL 이 설정되어 있으면 `deepagents` 를 Python 워커에 위임한다.
+    pub fn py_ai_worker_enabled(&self) -> bool {
+        !self.py_ai_worker_url.trim().is_empty()
+    }
+
+    /// 실효 AI 파이프라인 (`/status` 의 `pipeline_mode`).
+    /// 워커 미설정 상태의 `deepagents` 는 `fast` 로 실행되므로 `fast` 를 반환한다.
+    pub fn effective_ai_menu_pipeline(&self) -> String {
+        if self
+            .ai_menu_pipeline
+            .trim()
+            .eq_ignore_ascii_case("deepagents")
+        {
+            if self.py_ai_worker_enabled() {
+                "deepagents".into()
+            } else {
+                "fast".into()
+            }
+        } else {
+            self.ai_menu_pipeline.clone()
+        }
+    }
+
     pub fn cors_origins_list(&self) -> Vec<String> {
         split_csv(&self.cors_allow_origins)
     }
@@ -307,6 +335,9 @@ impl Settings {
             problems.push(
                 "FAMILY_REGISTRATION_CODE는 8자 이상이어야 합니다(비워두면 신규 가입 비활성화).",
             );
+        }
+        if self.py_ai_worker_enabled() && self.py_ai_worker_token.trim().is_empty() {
+            problems.push("PY_AI_WORKER_URL을 설정한 경우 PY_AI_WORKER_TOKEN이 필요합니다.");
         }
         if problems.is_empty() {
             Ok(())
@@ -365,5 +396,51 @@ mod tests {
             ..Settings::default()
         };
         assert!(ok.validate_production_security().is_ok());
+    }
+
+    #[test]
+    fn production_requires_worker_token_when_url_set() {
+        let base = Settings {
+            app_env: "production".into(),
+            allow_dev_login: false,
+            jwt_secret_key: "x".repeat(40),
+            py_ai_worker_url: "http://ai-worker:8100".into(),
+            ..Settings::default()
+        };
+        let err = base.validate_production_security().unwrap_err();
+        assert!(err.contains("PY_AI_WORKER_TOKEN"), "{err}");
+        let ok = Settings {
+            py_ai_worker_token: "shared-secret".into(),
+            ..base.clone()
+        };
+        assert!(ok.validate_production_security().is_ok());
+        // 로컬 환경은 검증하지 않는다
+        let local = Settings {
+            app_env: "local".into(),
+            ..base
+        };
+        assert!(local.validate_production_security().is_ok());
+    }
+
+    #[test]
+    fn worker_settings_and_effective_pipeline() {
+        let mut m = HashMap::new();
+        m.insert("PY_AI_WORKER_URL".to_string(), "http://w:8100".to_string());
+        m.insert("PY_AI_WORKER_TOKEN".to_string(), "tok".to_string());
+        m.insert("PY_AI_WORKER_TIMEOUT_SECONDS".to_string(), "30".to_string());
+        m.insert("AI_MENU_PIPELINE".to_string(), "deepagents".to_string());
+        let s = Settings::from_map(&m).unwrap();
+        assert_eq!(s.py_ai_worker_timeout_seconds, 30);
+        assert_eq!(s.effective_ai_menu_pipeline(), "deepagents");
+        let d = Settings::default();
+        assert_eq!(d.py_ai_worker_url, "");
+        assert_eq!(d.py_ai_worker_token, "");
+        assert_eq!(d.py_ai_worker_timeout_seconds, 120);
+        assert_eq!(d.effective_ai_menu_pipeline(), "fast");
+        let no_worker = Settings {
+            ai_menu_pipeline: "deepagents".into(),
+            ..Settings::default()
+        };
+        assert_eq!(no_worker.effective_ai_menu_pipeline(), "fast");
     }
 }

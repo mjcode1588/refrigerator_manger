@@ -1,0 +1,872 @@
+//! Phase 26: `deepagents` 파이프라인 Python AI 워커 위임 테스트.
+//!
+//! - 가짜 워커(`PyWorkerApi`) 주입: 성공 시 사용량 기록·model_name·검증, 실패 시 fast 폴백,
+//!   인증 오류/NO_FRIDGE_ONLY_MENU_FOUND 비폴백, 요청 JSON 계약, URL 미설정 시 fast, `/status` 실효값.
+//! - HTTP 구현(`HttpPyWorker`): 로컬 목 서버로 경로·`X-Worker-Token`·타임아웃·오류 본문 검증.
+
+mod ai_support;
+mod common;
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+
+use ai_support::*;
+use common::TestApp;
+use fridge_server::ai::agent::{
+    DEEPAGENTS_PROGRESS, HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation,
+};
+use fridge_server::ai::quota::{
+    AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, MemoryUsageStore, ReservationRegistry,
+    UsageEntry,
+};
+use fridge_server::ai::schema::{
+    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, RecommendedMenu,
+};
+use fridge_server::ai::worker::{
+    HttpPyWorker, PyWorkerApi, WorkerError, WorkerResult, WorkerSuccess, WorkerUsage,
+};
+use fridge_server::config::Settings;
+use fridge_server::error::AppResult;
+use fridge_server::time::{today_kst, utc_now};
+
+const SYNTH_MODEL: &str = "gpt-5.6-luna-worker";
+
+// ---------------------------------------------------------------------------
+// Fakes / helpers
+// ---------------------------------------------------------------------------
+
+struct FakeWorker {
+    calls: Mutex<Vec<Value>>,
+    reply: Mutex<WorkerResult>,
+}
+
+impl FakeWorker {
+    fn new(reply: WorkerResult) -> Arc<Self> {
+        Arc::new(FakeWorker {
+            calls: Mutex::new(vec![]),
+            reply: Mutex::new(reply),
+        })
+    }
+    fn calls(&self) -> Vec<Value> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl PyWorkerApi for FakeWorker {
+    async fn run_deepagents(&self, _settings: &Settings, body: &Value) -> WorkerResult {
+        self.calls.lock().unwrap().push(body.clone());
+        self.reply.lock().unwrap().clone()
+    }
+}
+
+#[derive(Default)]
+struct Stages(Mutex<Vec<String>>);
+
+#[async_trait]
+impl ProgressSink for Stages {
+    async fn update(&self, stage: &str) {
+        self.0.lock().unwrap().push(stage.into());
+    }
+}
+
+fn deep_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
+    let mut s = Settings::for_tests();
+    s.ai_menu_mode = "live".into();
+    s.ai_menu_pipeline = "deepagents".into();
+    s.openai_api_key = "sk-test-dummy".into();
+    s.openai_fallback_models = String::new();
+    s.ai_strict_free_tier_guard = true;
+    s.ai_routing_strategy = "auto".into();
+    s.py_ai_worker_url = "http://ai-worker.invalid:8100".into();
+    s.py_ai_worker_token = "worker-secret".into();
+    f(&mut s);
+    Arc::new(s)
+}
+
+fn item(id: i64, name: &str, category: &str, unit: &str, days: Option<i64>) -> InventoryItem {
+    InventoryItem {
+        id,
+        name: name.into(),
+        category: category.into(),
+        quantity: 1.0,
+        unit: unit.into(),
+        expiry_date: days.map(|d| today_kst() + chrono::Duration::days(d)),
+        memo: None,
+    }
+}
+
+fn items() -> Vec<InventoryItem> {
+    vec![
+        item(101, "돼지고기 앞다리살", "MEAT_FISH", "팩", Some(1)),
+        item(102, "배추김치", "FRESH", "포기", Some(7)),
+    ]
+}
+
+fn household(marts: Option<&str>) -> HouseholdInfo {
+    HouseholdInfo {
+        region_name: Some("서울 마포구".into()),
+        preferred_marts: marts.map(String::from),
+    }
+}
+
+fn avail(name: &str, id: Option<i64>) -> AvailableIngredient {
+    AvailableIngredient {
+        matched_item_id: id,
+        ..AvailableIngredient::named(name)
+    }
+}
+
+/// 워커가 돌려주는 (검증 전) 출력: id 미매칭 재료, 위험한 URL, 엉뚱한 지역.
+fn worker_output() -> AgentOutput {
+    AgentOutput::with_menus(
+        "엉뚱한 지역",
+        vec![RecommendedMenu {
+            recipe_url: Some("javascript:alert(1)".into()),
+            available_ingredients: vec![avail("배추김치", None), avail("돼지고기 앞다리살", None)],
+            missing_ingredients: vec![MissingIngredient::named("두부")],
+            ..RecommendedMenu::new("워커 김치찌개", "딥리서치 결과")
+        }],
+    )
+}
+
+fn fast_output() -> AgentOutput {
+    AgentOutput::with_menus(
+        "대한민국",
+        vec![RecommendedMenu {
+            available_ingredients: vec![avail("배추김치", Some(102))],
+            ..RecommendedMenu::new("fast 김치볶음밥", "fast 결과")
+        }],
+    )
+}
+
+fn usage(provider: &str, model: &str, role: &str, total: i64, search: i64) -> WorkerUsage {
+    WorkerUsage {
+        provider: provider.into(),
+        model_name: model.into(),
+        task_role: role.into(),
+        input_tokens: total - 10,
+        output_tokens: 10,
+        total_tokens: total,
+        search_calls: search,
+    }
+}
+
+fn success(output: Value, usage: Vec<WorkerUsage>, notices: Vec<&str>) -> WorkerResult {
+    Ok(WorkerSuccess {
+        output,
+        synthesis_model: SYNTH_MODEL.into(),
+        usage,
+        notices: notices.into_iter().map(String::from).collect(),
+    })
+}
+
+fn status_err(
+    status: u16,
+    code: Option<&str>,
+    details: Value,
+    usage: Vec<WorkerUsage>,
+) -> WorkerResult {
+    Err(WorkerError::Status {
+        status,
+        code: code.map(String::from),
+        message: "워커 오류".into(),
+        details: details.as_object().cloned().unwrap_or_default(),
+        usage,
+    })
+}
+
+struct Run {
+    result: AppResult<(AgentOutput, String)>,
+    ctx: AiUsageContext,
+    store: Arc<MemoryUsageStore>,
+    fakes: Fakes,
+    worker: Arc<FakeWorker>,
+    stages: Vec<String>,
+}
+
+async fn run_with(
+    settings: Arc<Settings>,
+    reply: WorkerResult,
+    request: MenuRecommendationRequest,
+    seed: Vec<UsageEntry>,
+    marts: Option<&str>,
+) -> Run {
+    let fakes = Fakes::new(fast_output(), Some((900, 100, 1000)));
+    let worker = FakeWorker::new(reply);
+    let svc = fakes
+        .services(settings.clone())
+        .with_py_worker(worker.clone());
+    let store = Arc::new(MemoryUsageStore::new(seed));
+    let mut ctx = AiUsageContext::new(
+        settings.clone(),
+        store.clone(),
+        Arc::new(ReservationRegistry::default()),
+        request.provider_preference.as_deref(),
+    );
+    ctx.household_id = Some(7);
+    ctx.recommendation_id = Some(42);
+    let stages = Stages::default();
+    let result = generate_menu_recommendation(
+        &svc,
+        &household(marts),
+        &items(),
+        &request,
+        Some(&stages),
+        &mut ctx,
+    )
+    .await;
+    assert!(
+        ctx.reservations.is_empty().await,
+        "reservations must be released"
+    );
+    let stages = stages.0.lock().unwrap().clone();
+    Run {
+        result,
+        ctx,
+        store,
+        fakes,
+        worker,
+        stages,
+    }
+}
+
+async fn run(settings: Arc<Settings>, reply: WorkerResult) -> Run {
+    run_with(
+        settings,
+        reply,
+        MenuRecommendationRequest::default(),
+        vec![],
+        None,
+    )
+    .await
+}
+
+fn to_value(o: &AgentOutput) -> Value {
+    serde_json::from_str(&o.to_json_string()).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// 성공 경로
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn worker_success_records_usage_verifies_output_and_uses_synthesis_model() {
+    let s = deep_settings(|_| {});
+    let r = run(
+        s.clone(),
+        success(
+            to_value(&worker_output()),
+            vec![
+                usage(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "supervisor", 1500, 0),
+                usage(
+                    BUCKET_GEMINI_FREE,
+                    "gemini-3.8-flash",
+                    "RECIPE_RESEARCH",
+                    600,
+                    1,
+                ),
+            ],
+            vec!["워커 안내 문구"],
+        ),
+    )
+    .await;
+    let (out, model) = r.result.unwrap();
+
+    // model_name = 워커 synthesis_model, fast 파이프라인(OpenAI) 은 호출되지 않음
+    assert_eq!(model, SYNTH_MODEL);
+    assert_eq!(r.ctx.synthesis_model.as_deref(), Some(SYNTH_MODEL));
+    assert!(r.fakes.openai.calls().is_empty());
+    assert_eq!(r.worker.calls().len(), 1);
+    assert_eq!(
+        r.stages.first().map(String::as_str),
+        Some(DEEPAGENTS_PROGRESS)
+    );
+
+    // Rust verify_and_match_output 수행: 재고 재매칭, 위험 URL 제거, 지역 덮어쓰기
+    assert_eq!(out.resolved_region, "서울 마포구");
+    let menu = &out.menus[0];
+    assert_eq!(menu.recipe_url, None);
+    let ids: Vec<Option<i64>> = menu
+        .available_ingredients
+        .iter()
+        .map(|a| a.matched_item_id)
+        .collect();
+    assert_eq!(ids, vec![Some(102), Some(101)]);
+    assert_eq!(menu.available_ingredients[1].days_until_expiry, Some(1));
+    // 워커 notices 병합
+    assert_eq!(out.fallback_notice.as_deref(), Some("워커 안내 문구"));
+
+    // 사용량 기록 (ai_usage_logs 경로)
+    let rows = r.store.snapshot();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].provider, BUCKET_OPENAI_BULK);
+    assert_eq!(rows[0].model_name, "gpt-5.6-luna");
+    assert_eq!(rows[0].task_role, "SUPERVISOR");
+    assert_eq!(
+        (
+            rows[0].input_tokens,
+            rows[0].output_tokens,
+            rows[0].total_tokens
+        ),
+        (1490, 10, 1500)
+    );
+    assert_eq!(rows[0].household_id, Some(7));
+    assert_eq!(rows[0].recommendation_id, Some(42));
+    assert_eq!(rows[1].provider, BUCKET_GEMINI_FREE);
+    assert_eq!(rows[1].task_role, "RECIPE_RESEARCH");
+    assert_eq!(rows[1].search_calls, 1);
+    assert_eq!(r.ctx.records.len(), 2);
+}
+
+#[tokio::test]
+async fn worker_request_body_matches_contract() {
+    let s = deep_settings(|_| {});
+    let mut stale = UsageEntry::new(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "SYNTHESIS", 999_999);
+    stale.created_at = utc_now() - chrono::Duration::days(3);
+    let mut searched = UsageEntry::new(
+        BUCKET_GEMINI_FREE,
+        "gemini-3.8-flash",
+        "RECIPE_RESEARCH",
+        600,
+    );
+    searched.search_calls = 1;
+    let seed = vec![
+        UsageEntry::new(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "SYNTHESIS", 1000),
+        UsageEntry::new(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "SYNTHESIS", 500),
+        searched,
+        stale,
+    ];
+    let request = MenuRecommendationRequest {
+        servings: 3,
+        selected_item_ids: vec![102],
+        style_preference: Some("얼큰".into()),
+        ..Default::default()
+    };
+    let r = run_with(
+        s.clone(),
+        success(to_value(&worker_output()), vec![], vec![]),
+        request.clone(),
+        seed,
+        Some("이마트,GS25"),
+    )
+    .await;
+    r.result.unwrap();
+    let calls = r.worker.calls();
+    assert_eq!(calls.len(), 1);
+    let body = &calls[0];
+    let keys: Vec<&str> = body
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            "inventory",
+            "request",
+            "resolved_region",
+            "preferred_marts",
+            "bucket",
+            "provider_preference",
+            "strict",
+            "usage_totals",
+            "household_id",
+            "recommendation_id"
+        ]
+    );
+    assert_eq!(
+        body["inventory"],
+        json!([
+            {"id": 101, "name": "돼지고기 앞다리살", "category": "MEAT_FISH", "quantity": 1.0,
+             "unit": "팩", "days_until_expiry": 1, "memo": null},
+            {"id": 102, "name": "배추김치", "category": "FRESH", "quantity": 1.0,
+             "unit": "포기", "days_until_expiry": 7, "memo": null}
+        ])
+    );
+    assert_eq!(body["request"], request.to_json());
+    assert_eq!(body["request"]["servings"], 3);
+    assert_eq!(body["request"]["selected_item_ids"], json!([102]));
+    assert_eq!(body["resolved_region"], "서울 마포구");
+    assert_eq!(body["preferred_marts"], "이마트,GS25");
+    assert_eq!(body["bucket"], "openai_bulk");
+    assert_eq!(body["provider_preference"], "auto");
+    assert_eq!(body["strict"], true);
+    // 당일(쿼터 주기) 누적만, 예약분 제외
+    assert_eq!(
+        body["usage_totals"],
+        json!({
+            "openai_bulk":    {"tokens": 1500, "requests": 2, "searches": 0},
+            "openai_premium": {"tokens": 0, "requests": 0, "searches": 0},
+            "gemini_free":    {"tokens": 600, "requests": 1, "searches": 1}
+        })
+    );
+    assert_eq!(body["household_id"], 7);
+    assert_eq!(body["recommendation_id"], 42);
+
+    // null 허용 필드
+    let r = run(s, success(to_value(&worker_output()), vec![], vec![])).await;
+    r.result.unwrap();
+    let body = &r.worker.calls()[0];
+    assert_eq!(body["preferred_marts"], Value::Null);
+    assert_eq!(body["request"]["style_preference"], Value::Null);
+}
+
+// ---------------------------------------------------------------------------
+// 폴백 / 비폴백
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn worker_failures_fall_back_to_fast_pipeline() {
+    let spent = vec![usage(
+        BUCKET_OPENAI_BULK,
+        "gpt-5.6-luna",
+        "SUPERVISOR",
+        777,
+        0,
+    )];
+    let cases: Vec<(&str, WorkerResult, usize)> = vec![
+        (
+            "timeout",
+            Err(WorkerError::Transport {
+                message: "operation timed out".into(),
+                timeout: true,
+            }),
+            0,
+        ),
+        (
+            "connect",
+            Err(WorkerError::Transport {
+                message: "connection refused".into(),
+                timeout: false,
+            }),
+            0,
+        ),
+        ("5xx-no-body", status_err(503, None, json!({}), vec![]), 0),
+        (
+            "5xx-with-usage",
+            status_err(
+                502,
+                Some("AI_RECOMMENDATION_FAILED"),
+                json!({"stage": "deep_research"}),
+                spent.clone(),
+            ),
+            1,
+        ),
+        (
+            "ai-not-configured",
+            status_err(503, Some("AI_NOT_CONFIGURED"), json!({}), vec![]),
+            0,
+        ),
+        (
+            "worker-quota",
+            status_err(
+                429,
+                Some("AI_FREE_QUOTA_EXHAUSTED"),
+                json!({}),
+                spent.clone(),
+            ),
+            1,
+        ),
+        (
+            "worker-token-mismatch",
+            status_err(401, Some("UNAUTHORIZED"), json!({}), vec![]),
+            0,
+        ),
+        (
+            "parse",
+            Err(WorkerError::InvalidResponse {
+                message: "invalid JSON".into(),
+                usage: spent.clone(),
+            }),
+            1,
+        ),
+        (
+            "invalid-output-schema",
+            success(json!({"menus": "not-a-list"}), spent.clone(), vec![]),
+            1,
+        ),
+    ];
+    for (name, reply, worker_usage_rows) in cases {
+        let s = deep_settings(|_| {});
+        let r = run(s.clone(), reply).await;
+        let (out, model) = r.result.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(model, s.openai_bulk_model, "{name}");
+        assert_eq!(out.menus[0].title, "fast 김치볶음밥", "{name}");
+        assert_eq!(r.worker.calls().len(), 1, "{name}");
+        assert_eq!(r.fakes.openai.calls().len(), 1, "{name}");
+        assert_eq!(r.stages[0], DEEPAGENTS_PROGRESS, "{name}");
+        let rows = r.store.snapshot();
+        let supervisor = rows.iter().filter(|e| e.task_role == "SUPERVISOR").count();
+        assert_eq!(supervisor, worker_usage_rows, "{name}: worker usage rows");
+        assert!(
+            rows.iter().any(|e| e.task_role == "SYNTHESIS"),
+            "{name}: fast synthesis usage recorded"
+        );
+    }
+}
+
+#[tokio::test]
+async fn llm_auth_error_and_no_fridge_only_menu_do_not_fall_back() {
+    // LLM 인증 오류: 그대로 실패, 이미 소비된 사용량은 기록
+    let s = deep_settings(|_| {});
+    let r = run(
+        s.clone(),
+        status_err(
+            502,
+            Some("AI_AUTH_ERROR"),
+            json!({"stage": "deep_research", "usage": []}),
+            vec![usage(
+                BUCKET_OPENAI_BULK,
+                "gpt-5.6-luna",
+                "SUPERVISOR",
+                120,
+                0,
+            )],
+        ),
+    )
+    .await;
+    let err = r.result.unwrap_err();
+    assert_eq!(err.code, "AI_AUTH_ERROR");
+    assert_eq!(err.status.as_u16(), 502);
+    assert_eq!(err.details.get("stage"), Some(&json!("deep_research")));
+    assert!(!err.details.contains_key("usage"));
+    assert!(r.fakes.openai.calls().is_empty());
+    assert_eq!(r.store.snapshot().len(), 1);
+
+    // 워커가 NO_FRIDGE_ONLY_MENU_FOUND 를 보고
+    let r = run(
+        s.clone(),
+        status_err(
+            422,
+            Some("NO_FRIDGE_ONLY_MENU_FOUND"),
+            json!({"quota_consumed": false}),
+            vec![],
+        ),
+    )
+    .await;
+    let err = r.result.unwrap_err();
+    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
+    assert_eq!(err.status.as_u16(), 422);
+    assert!(r.fakes.openai.calls().is_empty());
+
+    // Rust 검증 후 냉장고 전용 메뉴가 없으면 ensure_fridge_only_menus → 422 (폴백 없음)
+    let only_butter = AgentOutput::with_menus(
+        "대한민국",
+        vec![RecommendedMenu {
+            available_ingredients: vec![avail("버터", None)],
+            ..RecommendedMenu::new("버터 볶음", "버터 필요")
+        }],
+    );
+    let r = run_with(
+        s,
+        success(to_value(&only_butter), vec![], vec![]),
+        MenuRecommendationRequest {
+            fridge_only: true,
+            ..Default::default()
+        },
+        vec![],
+        None,
+    )
+    .await;
+    let err = r.result.unwrap_err();
+    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
+    assert!(r.fakes.openai.calls().is_empty());
+}
+
+#[tokio::test]
+async fn worker_url_unset_runs_fast_without_calling_worker() {
+    let s = deep_settings(|s| s.py_ai_worker_url = "  ".into());
+    let r = run(
+        s.clone(),
+        success(to_value(&worker_output()), vec![], vec![]),
+    )
+    .await;
+    let (out, model) = r.result.unwrap();
+    assert_eq!(model, s.openai_bulk_model);
+    assert_eq!(out.menus[0].title, "fast 김치볶음밥");
+    assert!(r.worker.calls().is_empty());
+    assert!(!r.stages.iter().any(|st| st == DEEPAGENTS_PROGRESS));
+    assert_eq!(r.fakes.openai.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn supervisor_quota_exhausted_or_no_openai_key_falls_back_without_worker_call() {
+    // openai_bulk 소진(strict) → SUPERVISOR 예약 불가 → 레거시와 동일하게 fast 폴백 (Gemini SYNTHESIS)
+    let s = deep_settings(|s| s.gemini_api_key = "gm-test".into());
+    let seed = vec![UsageEntry::new(
+        BUCKET_OPENAI_BULK,
+        "gpt-5.6-luna",
+        "SYNTHESIS",
+        s.openai_bulk_daily_token_limit,
+    )];
+    let r = run_with(
+        s.clone(),
+        success(to_value(&worker_output()), vec![], vec![]),
+        MenuRecommendationRequest::default(),
+        seed,
+        None,
+    )
+    .await;
+    let (_, model) = r.result.unwrap();
+    assert!(r.worker.calls().is_empty());
+    assert_eq!(model, "gemini-3.8-flash");
+
+    // OPENAI_API_KEY 미설정 → AI_NOT_CONFIGURED → fast 폴백 (Gemini 키가 있으면 fast 실행)
+    let s = deep_settings(|s| {
+        s.openai_api_key = String::new();
+        s.gemini_api_key = "gm-test".into();
+    });
+    let r = run(s, success(to_value(&worker_output()), vec![], vec![])).await;
+    let (_, model) = r.result.unwrap();
+    assert!(r.worker.calls().is_empty());
+    assert_eq!(model, "gemini-3.8-flash");
+
+    // 두 키 모두 없으면 fast 가 AI_NOT_CONFIGURED 로 실패
+    let s = deep_settings(|s| s.openai_api_key = String::new());
+    let r = run(s, success(to_value(&worker_output()), vec![], vec![])).await;
+    assert_eq!(r.result.unwrap_err().code, "AI_NOT_CONFIGURED");
+    assert!(r.worker.calls().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// API 통합: DB 사용량 기록 / `/status` 실효값
+// ---------------------------------------------------------------------------
+
+fn api_settings(s: &mut Settings) {
+    s.rate_limit_enabled = false;
+    s.ai_menu_daily_limit_per_household = 1;
+    s.ai_strict_free_tier_guard = true;
+    s.ai_routing_strategy = "auto".into();
+    s.daiso_mcp_enabled = false;
+    s.ai_menu_mode = "live".into();
+    s.ai_menu_pipeline = "deepagents".into();
+    s.openai_api_key = "sk-test".into();
+    s.openai_fallback_models = String::new();
+}
+
+#[tokio::test]
+async fn api_run_via_worker_logs_usage_and_returns_worker_model() {
+    let mut app = TestApp::with_settings(|s| {
+        api_settings(s);
+        s.py_ai_worker_url = "http://ai-worker.invalid:8100".into();
+        s.py_ai_worker_token = "worker-secret".into();
+    })
+    .await;
+    let worker = FakeWorker::new(success(
+        to_value(&worker_output()),
+        vec![usage(
+            BUCKET_OPENAI_BULK,
+            "gpt-5.6-luna",
+            "SUPERVISOR",
+            4321,
+            0,
+        )],
+        vec![],
+    ));
+    let w2 = worker.clone();
+    reconfigure(
+        &mut app,
+        |_| {},
+        move |s| {
+            Fakes::new(fast_output(), Some((900, 100, 1000)))
+                .services(s)
+                .with_py_worker(w2)
+        },
+    );
+    let (uid, token) = app.seed_user("워커", None).await;
+    let hh = app.seed_household(uid, "워커집").await;
+    add_item(&app, hh, uid, "배추김치", 7, "FRESH").await;
+
+    assert_eq!(
+        status(&app, &token, hh).await["pipeline_mode"],
+        "deepagents"
+    );
+
+    let r = app
+        .post(&menu_url(hh), Some(&token), json!({"servings": 2}))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let body = r.json();
+    assert_eq!(body["model_name"], SYNTH_MODEL);
+    assert_eq!(body["usage_summary"]["total_tokens"], 4321);
+    let id = body["id"].as_i64().unwrap();
+    assert_eq!(worker.calls().len(), 1);
+    assert_eq!(worker.calls()[0]["household_id"], hh);
+    assert_eq!(worker.calls()[0]["recommendation_id"], id);
+    assert_eq!(
+        count(
+            &app,
+            &format!(
+                "SELECT COUNT(*) FROM ai_usage_logs WHERE household_id = {hh} \
+                 AND recommendation_id = {id} AND task_role = 'SUPERVISOR' AND total_tokens = 4321"
+            )
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn status_pipeline_mode_reports_effective_value() {
+    let mut app = TestApp::with_settings(api_settings).await;
+    let (uid, token) = app.seed_user("상태", None).await;
+    let hh = app.seed_household(uid, "상태집").await;
+    // 워커 미설정 deepagents → fast
+    assert_eq!(status(&app, &token, hh).await["pipeline_mode"], "fast");
+
+    reconfigure_plain(&mut app, |s| {
+        s.py_ai_worker_url = "http://ai-worker:8100".into();
+        s.py_ai_worker_token = "t".into();
+    });
+    assert_eq!(
+        status(&app, &token, hh).await["pipeline_mode"],
+        "deepagents"
+    );
+
+    reconfigure_plain(&mut app, |s| s.ai_menu_pipeline = "fast".into());
+    assert_eq!(status(&app, &token, hh).await["pipeline_mode"], "fast");
+}
+
+// ---------------------------------------------------------------------------
+// HttpPyWorker (로컬 목 서버)
+// ---------------------------------------------------------------------------
+
+fn http_settings(base: &str, timeout: u64) -> Settings {
+    Settings {
+        py_ai_worker_url: format!("{base}/"),
+        py_ai_worker_token: "worker-secret".into(),
+        py_ai_worker_timeout_seconds: timeout,
+        ..Settings::for_tests()
+    }
+}
+
+#[tokio::test]
+async fn http_worker_sends_token_header_and_parses_success() {
+    let reply = json!({
+        "output": to_value(&worker_output()),
+        "synthesis_model": SYNTH_MODEL,
+        "usage": [{"provider": "openai_bulk", "model_name": "gpt-5.6-luna", "task_role": "supervisor",
+                   "input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "search_calls": 0}],
+        "notices": ["n1"]
+    });
+    let server =
+        MockServer::start(move |_r, _n| Some((200, "application/json", reply.to_string()))).await;
+    let worker = HttpPyWorker { http: local_http() };
+    let body = json!({"bucket": "openai_bulk", "household_id": 1});
+    let ok = worker
+        .run_deepagents(&http_settings(&server.base, 5), &body)
+        .await
+        .unwrap();
+    assert_eq!(ok.synthesis_model, SYNTH_MODEL);
+    assert_eq!(ok.notices, vec!["n1".to_string()]);
+    assert_eq!(ok.usage[0].total_tokens, 15);
+    assert_eq!(ok.usage[0].task_role, "supervisor");
+    let req = &server.requests()[0];
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.path, "/internal/v1/menu-agent/deepagents");
+    assert_eq!(req.headers["x-worker-token"], "worker-secret");
+    assert!(
+        req.headers["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
+    assert_eq!(req.json(), body);
+}
+
+#[tokio::test]
+async fn http_worker_error_body_carries_code_and_usage() {
+    let server = MockServer::start(|r, _n| {
+        if r.headers.get("x-worker-token").and_then(|v| v.to_str().ok()) != Some("worker-secret") {
+            return Some((401, "application/json", json!({"error": {"code": "UNAUTHORIZED", "message": "bad token", "details": {}}}).to_string()));
+        }
+        Some((
+            502,
+            "application/json",
+            json!({"error": {"code": "AI_AUTH_ERROR", "message": "OpenAI 인증 실패", "details": {
+                "stage": "deep_research",
+                "usage": [{"provider": "openai_bulk", "model_name": "gpt-5.6-luna", "task_role": "SUPERVISOR",
+                           "input_tokens": 1, "output_tokens": 2, "total_tokens": 3, "search_calls": 0}]
+            }}})
+            .to_string(),
+        ))
+    })
+    .await;
+    let worker = HttpPyWorker { http: local_http() };
+    let err = worker
+        .run_deepagents(&http_settings(&server.base, 5), &json!({}))
+        .await
+        .unwrap_err();
+    match &err {
+        WorkerError::Status {
+            status,
+            code,
+            message,
+            details,
+            usage,
+        } => {
+            assert_eq!(*status, 502);
+            assert_eq!(code.as_deref(), Some("AI_AUTH_ERROR"));
+            assert_eq!(message, "OpenAI 인증 실패");
+            assert_eq!(details.get("stage"), Some(&json!("deep_research")));
+            assert_eq!(usage.len(), 1);
+            assert_eq!(usage[0].total_tokens, 3);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    // 토큰 불일치 → 401
+    let mut s = http_settings(&server.base, 5);
+    s.py_ai_worker_token = "wrong".into();
+    let err = worker.run_deepagents(&s, &json!({})).await.unwrap_err();
+    assert!(
+        matches!(err, WorkerError::Status { status: 401, .. }),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn http_worker_timeout_and_connection_failure_are_transport_errors() {
+    // 응답하지 않는 목 서버 + 1초 타임아웃
+    let server = MockServer::start(|_r, _n| None).await;
+    let worker = HttpPyWorker { http: local_http() };
+    let started = Instant::now();
+    let err = worker
+        .run_deepagents(&http_settings(&server.base, 1), &json!({}))
+        .await
+        .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(
+        matches!(err, WorkerError::Transport { timeout: true, .. }),
+        "{err:?}"
+    );
+
+    // 열려 있지 않은 포트
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let err = worker
+        .run_deepagents(&http_settings(&format!("http://{addr}"), 5), &json!({}))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, WorkerError::Transport { timeout: false, .. }),
+        "{err:?}"
+    );
+
+    // 200 이지만 계약 위반 본문
+    let bad = MockServer::start(|_r, _n| Some((200, "text/html", "<html>".into()))).await;
+    let err = worker
+        .run_deepagents(&http_settings(&bad.base, 5), &json!({}))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, WorkerError::InvalidResponse { .. }),
+        "{err:?}"
+    );
+}

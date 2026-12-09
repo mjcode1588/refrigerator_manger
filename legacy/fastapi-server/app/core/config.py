@@ -133,6 +133,9 @@ class Settings(BaseSettings):
     ai_max_output_tokens_per_call: int = 4000
     ai_usage_log_retention_days: int = 90
 
+    # Phase 26: Rust 서버 → Python AI 워커(app.worker) 공유 비밀 (X-Worker-Token)
+    py_ai_worker_token: str = ""
+
     # daiso-mcp 경량 보조 툴 (주변 마트 위치 + 편의점 실시간 재고/가격)
     daiso_mcp_enabled: bool = True
     daiso_mcp_base_url: str = "https://mcp.aka.page"

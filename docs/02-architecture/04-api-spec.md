@@ -339,6 +339,7 @@
 - API 키·내부 추정치는 응답에 포함하지 않습니다.
 
 **4) `GET /households/{household_id}/menu-recommendations/status` 확장 (`200 OK`)** — 기존 필드는 그대로 유지:
+- `pipeline_mode`는 설정값이 아닌 **실효값**입니다(Phase 26): `AI_MENU_PIPELINE=deepagents`이고 `PY_AI_WORKER_URL`이 설정된 경우에만 `"deepagents"`(Python AI 워커 위임), 워커 미설정 상태의 `deepagents`는 `"fast"`로 반환합니다. 필드·타입은 변경 없음. ([AI 명세 2.6절](../03-features/05-ai-menu-recommendation.md))
 ```json
 {
   "ai_menu_mode": "live",
@@ -508,6 +509,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-09 | Phase 26 `/status` `pipeline_mode` 실효값 설명 추가(`deepagents`는 `PY_AI_WORKER_URL` 설정 시에만, 미설정 시 `fast`) — 경로·필드·타입 변경 없음 | `server/src/routes/menu_recommendations.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 25 백엔드 Rust(Axum + SQLx) 전환 — REST 계약(경로·JSON 필드·에러 코드·상태 코드)은 변경 없음. 요청 검증 `422` 설명에서 FastAPI 의존 표현 제거. 차등 비교로 확인된 허용 차이(느슨한 타입 입력 `422`, 인증 누락 시 `401` 우선, 끝 슬래시 리다이렉트 없음, 미디어 `Range` 미지원 등)는 [테스팅 전략 2.6절](../04-guides/03-testing-strategy.md#26-fastapi--rust-차등-비교-하네스-scriptsparity_checkpy) 참고 | `server/src/routes/`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-08 | Phase 24 구현 완료 반영 — `provider_preference` 생략/`null` 시 `AI_ROUTING_STRATEGY` 적용, `RUNNING` 자리표시 `model_name`=`openai_bulk` 모델(점검 중 수정), 서버↔Android 계약(`/status` 확장, `/usage` 전체 키, `usage_summary`, `AiQuotaBucketStatus`, `429 AI_FREE_QUOTA_EXHAUSTED` `details`) 일치 확인 | `docs/02-architecture/04-api-spec.md`, `server/app/schemas/menu_recommendation.py`, `server/app/api/routers/menu_recommendations.py` |
 | 2026-12-08 | Phase 24 Gemini 기본 모델 `gemini-3.8-flash` 변경(예시 JSON 갱신) 및 `GEMINI_FALLBACK_MODELS` 폴백 사용량의 `gemini_free` 버킷 합산 규칙 추가 | `docs/02-architecture/04-api-spec.md` |

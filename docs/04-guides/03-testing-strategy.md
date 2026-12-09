@@ -28,7 +28,7 @@ flowchart TB
 ## 2. 백엔드 테스팅 (Rust Axum + cargo test)
 
 > [!NOTE]
-> Phase 25(2026-12-09)부터 백엔드는 Rust(`server/`, 크레이트 `fridge-server`)입니다. 기존 pytest 시나리오는 Rust 통합 테스트로 포팅했으며, FastAPI 서버와 pytest 스위트는 `legacy/fastapi-server/`에 참조·차등 비교용으로만 남아 있습니다.
+> Phase 25(2026-12-09)부터 백엔드는 Rust(`server/`, 크레이트 `fridge-server`)입니다. 기존 pytest 시나리오는 Rust 통합 테스트로 포팅했으며, FastAPI 서버와 pytest 스위트는 `legacy/fastapi-server/`에 참조·차등 비교용으로 남아 있습니다. 단, Phase 26의 **Python AI 워커**(`app/worker.py`) 테스트는 CI에서 계속 실행합니다(2.7절).
 
 ### 2.1 테스트 계층 및 도구
 | 계층 | 도구 | 대상 | 실행 속도 |
@@ -74,7 +74,7 @@ server/tests/
 ```
 
 ### 2.4 AI 파이프라인 테스트 구조 (fast / stub)
-Rust 서버는 `fast` 구조화 파이프라인과 `stub` 모드만 제공하므로(`AI_MENU_PIPELINE=deepagents`는 `fast`로 실행), 기존 LangGraph/DeepAgents 조립·Tool-Calling 리플레이 계층(Tier 2·3)은 대상이 없습니다. 외부 LLM 비용과 비결정성은 trait 객체 주입으로 격리합니다.
+Rust 서버는 `fast` 구조화 파이프라인과 `stub` 모드를 직접 실행하고, `AI_MENU_PIPELINE=deepagents`는 Phase 26부터 Python AI 워커에 위임합니다(워커 미설정·장애 시 `fast`). 따라서 Rust 쪽에는 LangGraph/DeepAgents 조립·Tool-Calling 리플레이 계층(Tier 2·3)이 없으며, 위임 계약은 2.7절에서 검증합니다. 외부 LLM 비용과 비결정성은 trait 객체 주입으로 격리합니다.
 
 | 계층 | 실행 시점 | 외부 호출 | 핵심 검증 항목 |
 |---|---|---|---|
@@ -118,6 +118,26 @@ cd server && cargo fmt --all -- --check && cargo clippy --all-targets -- -D warn
   | GET 경로에 `HEAD` 요청 | `405` | 허용 |
   | APK 다운로드 응답 전송 방식 | — | gzip 압축 시 chunked 인코딩(`Content-Length` 없음) |
 - 발견된 실제 불일치는 수정 후 `server/tests/parity_regressions.rs`에 회귀 테스트로 남깁니다.
+
+### 2.7 Rust ↔ Python AI 워커 계약 테스트 (Phase 26)
+`deepagents` 위임 계약([AI 명세 2.6절](../03-features/05-ai-menu-recommendation.md))은 양쪽에서 외부 LLM 호출 없이 각각 검증합니다.
+
+| 쪽 | 위치 | 외부 호출 | 핵심 검증 항목 |
+|---|---|---|---|
+| **Python 워커 (pytest)** | `legacy/fastapi-server/tests/test_ai_worker.py` | 없음 (LLM·파이프라인 주입/모킹) | `GET /healthz` → `{"status":"ok"}`, `X-Worker-Token` 불일치·누락 시 `401`, 요청 스키마(`inventory`·`request`·`bucket`·`usage_totals` 등) 수용, Rust가 지정한 `bucket` 미재라우팅, `200` 응답의 `output`·`synthesis_model`·`usage[]`·`notices`, 실패 시 `{"error":{"code","message","details"}}` + `details.usage` |
+| **Rust 위임 클라이언트 (cargo test)** | `server/tests/ai_py_worker.rs` (가짜 워커 주입 + 로컬 목 HTTP 서버) | 없음 (가짜 워커) | `PY_AI_WORKER_URL` 미설정 시 `fast` 실행, 워커 성공 시 사용량 `ai_usage_logs` 기록·`verify_and_match_output`·`model_name`=`synthesis_model`, 연결 실패·타임아웃·`5xx`·파싱 실패·`AI_NOT_CONFIGURED` 시 예약 해제 후 `fast` 폴백, `401`/`403` 계열·`NO_FRIDGE_ONLY_MENU_FOUND`는 폴백 없이 실패, `/status` `pipeline_mode` 실효값 |
+
+```bash
+# Python 워커 (CI deploy-server.yml worker-test Job 과 동일)
+cd legacy/fastapi-server
+uv sync --frozen --extra dev
+uv run ruff check .
+uv run pytest -q tests/test_ai_worker.py
+
+# Rust 가짜 워커 테스트는 일반 cargo test 에 포함
+cd server && cargo test
+```
+- 실제 LLM을 거치는 워커 Live 스모크는 자동화하지 않습니다. 필요 시 [백엔드 가이드 9.2절](./01-backend-setup.md#9-python-ai-워커-phase-26-deepagents-위임)대로 워커와 Rust 서버를 함께 띄워 `AI_MENU_PIPELINE=deepagents`로 1회 호출해 확인합니다.
 
 ---
 
@@ -167,6 +187,7 @@ flowchart LR
 ### 4.2 CI 자동화 (GitHub Actions 무료 티어)
 Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에서 PR/Push마다 자동 실행합니다.
 - **Backend Job (`deploy-server.yml` `test`)**: PR 및 `main` push마다 `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test`(SQLite) + PostgreSQL 16 서비스 컨테이너 기반 `cargo test` 실행. 통과 시에만 `main`에서 이미지 빌드·배포
+- **AI Worker Job (`deploy-server.yml` `worker-test`, Phase 26)**: `test`와 병렬로 `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `ruff check .` → 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) 실행. `deploy`는 `test`·`worker-test` 모두 통과해야 진행. 트리거 경로에 `legacy/fastapi-server/**` 포함
 - **Android Build & Release Smoke Gate (`deploy-android-apk.yml`)**:
   1. `testDebugUnitTest` (JVM 단위 테스트 — 동기화 타임아웃·무한 로딩 방지, 인증/네트워크, 도메인 로직)
   2. `assembleRelease` + `apksigner verify` (R8 난독화 및 서명 적용된 실제 배포용 APK 생성)
@@ -191,6 +212,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-09**: **Phase 26 Python AI 워커 테스트 반영** — 2.7절 신설(워커 pytest `tests/test_ai_worker.py`: 헬스·토큰 `401`·요청/응답·오류 `details.usage` 계약 / Rust 가짜 워커 HTTP 서버 테스트: 위임·사용량 기록·`fast` 폴백·비폴백 오류·`/status` 실효값), 4.2절 CI `worker-test` Job(`ruff` + 워커 pytest, `deploy` 선행 조건) 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/tests/test_ai_worker.py`)
 - **2026-12-09**: **Phase 25 백엔드 Rust 전환 반영** — 백엔드 테스트를 `cargo test`(단위 55개 + 통합 140개 = 195개, SQLite/`TEST_PG_URL` PostgreSQL 모드) 기준으로 재작성, AI 파이프라인 테스트를 fast/stub 구조로 축소(LangGraph/DeepAgents 계층 삭제), FastAPI ↔ Rust 차등 비교 하네스(`scripts/parity_check.py`, 533/554 일치·허용 차이 21건) 및 CI(`cargo fmt`/`clippy`/`test` + PostgreSQL 서비스) 반영. (`docs/04-guides/03-testing-strategy.md`, `server/tests/`, `scripts/parity_check.py`, `.github/workflows/deploy-server.yml`)
 - **2026-12-06**: CI에 **Release APK 에뮬레이터 스모크 게이트**(실제 서명 Release APK 설치·부팅·Logcat 무크래시·UI 렌더링 검증 후 통과 시에만 배포) 및 `fridge-manager-latest.apk` 승격 분리 정책 반영. (`docs/04-guides/03-testing-strategy.md`)
 - **2026-11-30**: 백엔드 테스트 디렉토리 구조를 실제 `server/tests/`에 맞춰 현행화하고, **섹션 2.4 AI 파이프라인(`LangGraph` + `DeepAgents`) 4계층 테스트 구조(Tier 1 단위 · Tier 2 그래프/조립 · Tier 3 Tool-Calling 리플레이 · Tier 4 Live AI 스모크/Eval)** 및 DI 경계·실행 명령 규칙 신설. (`docs/04-guides/03-testing-strategy.md`)

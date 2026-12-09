@@ -36,8 +36,15 @@ flowchart TB
         PROXY["Caddy / Nginx\n(HTTPS / Reverse Proxy)"]
         API["Rust API Server (fridge-server)\nAxum 0.8 + tokio\n(Router -> Service -> DB)"]
         DB_ADAPTER["SQLx 0.9 DB 계층\n(DB_PROVIDER: postgres / supabase / sqlite)"]
+        WORKER["Python AI 워커 (ai-worker, 선택)\nFastAPI + LangGraph/DeepAgents\n(Compose 프로필 py-ai, 내부 :8100)"]
         PROXY --> API
         API --> DB_ADAPTER
+        API -.->|"deepagents 위임 (X-Worker-Token)\n장애 시 fast 폴백"| WORKER
+    end
+
+    subgraph LLM["외부 LLM API"]
+        OPENAI["OpenAI"]
+        GEMINI["Google Gemini"]
     end
 
     subgraph DB_OPTIONS["DB (환경 설정으로 교체)"]
@@ -53,6 +60,8 @@ flowchart TB
     DB_ADAPTER -->|운영 연결| PG
     DB_ADAPTER -.->|선택 연결| SUPA
     DB_ADAPTER -.->|개발/테스트| LOCAL_DB
+    API -->|fast 파이프라인| LLM
+    WORKER -->|deepagents 파이프라인| LLM
 ```
 
 ---
@@ -68,7 +77,7 @@ flowchart TB
 - **Background Layer**: `WorkManager`가 하루 1~2회 백그라운드에서 서버 최신 품목 동기화(가능 시) 후 Room 데이터 기준으로 임박/만료 품목을 판별하여 Android 로컬 알림 발송
 
 ### 2.2 백엔드 API 서버 (Rust Axum + SQLx) — DB 벤더 중립 설계
-Phase 25(2026-12-09)부터 백엔드는 Rust 크레이트 `fridge-server`(`server/`)입니다. 기존 FastAPI 서버와 **동일한 REST 계약**(`/api/v1/...` 경로·JSON 필드·에러 코드·상태 코드)과 환경 변수를 유지하므로 Android 앱은 변경하지 않았습니다. FastAPI 코드는 `legacy/fastapi-server/`에 참조·롤백용으로 보존하며 배포하지 않습니다.
+Phase 25(2026-12-09)부터 백엔드는 Rust 크레이트 `fridge-server`(`server/`)입니다. 기존 FastAPI 서버와 **동일한 REST 계약**(`/api/v1/...` 경로·JSON 필드·에러 코드·상태 코드)과 환경 변수를 유지하므로 Android 앱은 변경하지 않았습니다. FastAPI 코드는 `legacy/fastapi-server/`에 참조·롤백용으로 보존하며 API 서버로는 배포하지 않습니다. 단, Phase 26부터 같은 코드베이스의 `app/worker.py`가 **Python AI 워커**(2.3절)로 선택 배포됩니다.
 
 - **Router Layer (`src/routes/`)**: Axum 라우터, `serde` 기반 요청 검증(실패 시 `422` `{"detail": [...]}`), JWT 인증 및 가구 소속 권한(Authorization) 검증. 공통 미들웨어로 Request-ID, Gzip, CORS, 요청 크기 제한, 레이트리밋(`FORWARDED_ALLOW_IPS` 신뢰 프록시 대역 기준 클라이언트 IP)을 적용합니다.
 - **Service Layer (`src/services/`, `src/ai/`)**: 보관 장소 트리·활동 로그·미디어·진단 리포트·AI 메뉴 추천(fast 파이프라인, Phase 24 쿼터·라우팅) 등 도메인 로직.
@@ -78,6 +87,14 @@ Phase 25(2026-12-09)부터 백엔드는 Rust 크레이트 `fridge-server`(`serve
   - **Oracle ADB는 지원하지 않습니다**(`DB_PROVIDER=oracle`이면 기동 실패).
   - 마이그레이션은 `server/migrations/{postgres,sqlite}/NNNN_*.sql`을 기존 Alembic `alembic_version` 테이블과 호환되는 실행기로 기동 시 자동 적용합니다.
 - **배포 형태**: CI에서 빌드한 멀티스테이지 Docker 이미지(`debian:trixie-slim` 런타임, 비루트 `appuser`)를 `compose.prod.yml`로 Caddy와 함께 실행합니다. 상세: [백엔드 개발·배포 가이드](../04-guides/01-backend-setup.md).
+
+### 2.3 Python AI 워커 (Phase 26, 선택 구성)
+Rust로 포팅하지 않은 `LangGraph` + `DeepAgents` 파이프라인(`AI_MENU_PIPELINE=deepagents`)만 Python 워커(`legacy/fastapi-server/app/worker.py`, `Dockerfile.worker`)가 실행합니다. 계약 단일 기준: [AI 메뉴 추천 명세 2.6절](../03-features/05-ai-menu-recommendation.md).
+
+- **역할 경계**: Rust API가 유일한 공개 진입점으로 인증·일일 한도·쿼터 예약·`ai_usage_logs` 기록·결과 검증을 담당합니다. 워커는 DB·JWT 없이 LLM 호출만 수행하는 **무상태 내부 서비스**이며, 사용량 엔트리를 응답으로 돌려주면 Rust가 기록합니다.
+- **통신**: Compose 내부 네트워크에서 `POST {PY_AI_WORKER_URL}/internal/v1/menu-agent/deepagents`(헤더 `X-Worker-Token`), 헬스체크 `GET /healthz`. 호스트·외부로 포트를 공개하지 않으며 Caddy도 워커로 프록시하지 않습니다.
+- **선택 기동·폴백**: `compose.prod.yml`의 `ai-worker` 서비스는 프로필 `py-ai`로 기본 비활성입니다. `api`는 워커에 의존(`depends_on`)하지 않으며, 워커 미설정(`PY_AI_WORKER_URL` 빈 값)·연결 실패·타임아웃·`5xx` 시 `fast` 파이프라인으로 폴백합니다.
+- **자원**: `mem_limit: 384m`(1GB VM 메모리 예산 — [인프라 설계 5절](./02-oci-always-free-infra.md) 참조).
 
 ---
 
@@ -105,4 +122,5 @@ Phase 25(2026-12-09)부터 백엔드는 Rust 크레이트 `fridge-server`(`serve
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-09 | **Phase 26 Python AI 워커 반영** — 구성도에 `ai-worker`(프로필 `py-ai`, 내부 `:8100`)·외부 LLM API 추가, 2.3절 신설(Rust ↔ 워커 역할 경계·내부 통신·선택 기동·`fast` 폴백·`mem_limit`), 2.2절 `legacy/fastapi-server/` 설명 갱신 | `server/compose.prod.yml`, `legacy/fastapi-server/app/worker.py`, `docs/02-architecture/01-system-architecture.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — 구성도의 API 서버를 Rust(Axum 0.8 + SQLx 0.9) `fridge-server`로, DB 옵션을 PostgreSQL(운영/Supabase) + SQLite(개발·테스트)로 갱신(Oracle ADB 제거), 2.2절 백엔드 계층 구조 재작성, `legacy/fastapi-server/` 보존 명시 | `server/`, `legacy/fastapi-server/`, `docs/02-architecture/01-system-architecture.md` |
