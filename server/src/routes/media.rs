@@ -92,7 +92,6 @@ async fn serve(state: &AppState, image_key: &str, user: &crate::auth::User) -> A
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=3600"),
     );
-    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     Ok(resp)
 }
 

@@ -977,6 +977,13 @@ fn parse_optional_consume_body(bytes: &[u8]) -> AppResult<Option<ConsumeItemRequ
     if bytes.iter().all(|b| b.is_ascii_whitespace()) {
         return Ok(None);
     }
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[') {
+        return Err(AppError::validation_typed(
+            &["body"],
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from",
+        ));
+    }
     let de = &mut serde_json::Deserializer::from_slice(bytes);
     match serde_path_to_error::deserialize::<_, Option<ConsumeItemRequest>>(de) {
         Ok(v) => Ok(v),

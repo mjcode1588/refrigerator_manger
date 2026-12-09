@@ -26,20 +26,17 @@ pub fn read_latest_android_release(releases_dir: &str) -> (Value, Value) {
         tracing::warn!("Failed to parse {}", file.display());
         return empty;
     };
-    let code = match data.get("versionCode") {
-        Some(Value::Number(n)) => n.as_i64(),
-        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
-        _ => None,
-    };
-    let Some(code) = code else {
+    // Python: int(data.get("versionCode")), str(data.get("versionName") or "").strip() or None
+    let Some(code) = data
+        .get("versionCode")
+        .and_then(crate::routes::releases::py_int)
+    else {
         tracing::warn!("Failed to parse {}", file.display());
         return empty;
     };
-    let name = match data.get("versionName") {
-        Some(Value::Null) | None => String::new(),
-        Some(Value::String(s)) => s.trim().to_string(),
-        Some(other) => other.to_string().trim().to_string(),
-    };
+    let name = crate::routes::releases::py_str_or_empty(data.get("versionName"))
+        .trim()
+        .to_string();
     (
         json!(code),
         if name.is_empty() {

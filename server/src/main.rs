@@ -18,7 +18,10 @@ async fn main() -> anyhow::Result<()> {
 
     // `fridge-server healthcheck`: 컨테이너 HEALTHCHECK 용 (python/curl 없는 런타임 이미지)
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
-        let url = format!("http://127.0.0.1:{}{}/health", settings.port, settings.api_v1_prefix);
+        let url = format!(
+            "http://127.0.0.1:{}{}/health",
+            settings.port, settings.api_v1_prefix
+        );
         let resp = reqwest::Client::new()
             .get(&url)
             .timeout(std::time::Duration::from_secs(5))

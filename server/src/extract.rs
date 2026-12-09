@@ -71,6 +71,18 @@ where
                 "Field required",
             ));
         }
+        // Pydantic 요청 모델은 JSON 객체만 받는다 (serde 는 구조체에 배열도 허용하므로 선차단).
+        // `ApiJson<serde_json::Value>` 로 받는 핸들러는 자체적으로 타입을 검사한다.
+        let first = bytes.iter().find(|b| !b.is_ascii_whitespace()).copied();
+        if first == Some(b'[')
+            && std::any::type_name::<T>() != std::any::type_name::<serde_json::Value>()
+        {
+            return Err(AppError::validation_typed(
+                &["body"],
+                "model_attributes_type",
+                "Input should be a valid dictionary or object to extract fields from",
+            ));
+        }
         let de = &mut serde_json::Deserializer::from_slice(&bytes);
         match serde_path_to_error::deserialize::<_, T>(de) {
             Ok(v) => Ok(ApiJson(v)),

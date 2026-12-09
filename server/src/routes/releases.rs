@@ -84,7 +84,7 @@ fn py_str(v: &Value) -> String {
 }
 
 /// `str(data.get(key) or "")`
-fn py_str_or_empty(v: Option<&Value>) -> String {
+pub(crate) fn py_str_or_empty(v: Option<&Value>) -> String {
     match v {
         Some(v) if truthy(v) => py_str(v),
         _ => String::new(),
@@ -92,7 +92,7 @@ fn py_str_or_empty(v: Option<&Value>) -> String {
 }
 
 /// Python `int(x)` — 실패 시 None
-fn py_int(v: &Value) -> Option<i64> {
+pub(crate) fn py_int(v: &Value) -> Option<i64> {
     match v {
         Value::Bool(b) => Some(*b as i64),
         Value::Number(n) => n.as_i64().or_else(|| {
@@ -429,7 +429,8 @@ fn stream_file(
     ranges: Vec<(u64, u64)>,
     multipart: Option<(Vec<String>, String)>,
 ) -> Body {
-    let stream = async_stream(path, ranges, multipart);
+    // fuse(): 압축 레이어가 종료 후 다시 poll 해도 panic 하지 않도록
+    let stream = futures::StreamExt::fuse(async_stream(path, ranges, multipart));
     Body::from_stream(stream)
 }
 
