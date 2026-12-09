@@ -1,0 +1,125 @@
+//! 가구별 카테고리 (`app/services/categories.py`).
+
+use chrono::{DateTime, Utc};
+
+use crate::db::{Row, Tx};
+use crate::error::{AppError, AppResult};
+use crate::params;
+use crate::time::utc_now;
+
+/// (code, name, icon, color_hex, sort_order)
+pub const DEFAULT_CATEGORIES: &[(&str, &str, &str, &str, i64)] = &[
+    ("FRESH", "신선식품", "eco", "#00685F", 0),
+    ("MEAT_FISH", "육류/수산", "set_meal", "#DC2626", 1),
+    ("DAIRY", "유제품", "egg", "#2563EB", 2),
+    ("PROCESSED", "가공/완제품", "inventory_2", "#D97706", 3),
+    ("BEVERAGE", "음료", "local_cafe", "#0891B2", 4),
+    ("SAUCE", "양념/소스", "soup_kitchen", "#7C3AED", 5),
+    ("ETC", "기타", "category", "#64748B", 6),
+];
+
+pub const CATEGORY_COLUMNS: &str =
+    "id, household_id, code, name, icon, color_hex, sort_order, is_default, created_at, updated_at";
+
+#[derive(Debug, Clone)]
+pub struct HouseholdCategory {
+    pub id: i64,
+    pub household_id: i64,
+    pub code: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub color_hex: Option<String>,
+    pub sort_order: i64,
+    pub is_default: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl HouseholdCategory {
+    pub fn from_row(r: &Row) -> AppResult<Self> {
+        Ok(HouseholdCategory {
+            id: r.get("id")?,
+            household_id: r.get("household_id")?,
+            code: r.get("code")?,
+            name: r.get("name")?,
+            icon: r.get("icon")?,
+            color_hex: r.get("color_hex")?,
+            sort_order: r.get("sort_order")?,
+            is_default: r.get("is_default")?,
+            created_at: r.get("created_at")?,
+            updated_at: r.get("updated_at")?,
+        })
+    }
+}
+
+pub async fn list_household_categories(
+    tx: &mut Tx,
+    household_id: i64,
+) -> AppResult<Vec<HouseholdCategory>> {
+    let sql = format!(
+        "SELECT {CATEGORY_COLUMNS} FROM household_categories WHERE household_id = $1 ORDER BY sort_order, id"
+    );
+    tx.fetch_all(&sql, params![household_id])
+        .await?
+        .iter()
+        .map(HouseholdCategory::from_row)
+        .collect()
+}
+
+/// 카테고리가 하나도 없으면 기본 7종을 시드한다. (목록, 시드여부) 반환.
+pub async fn ensure_default_categories(
+    tx: &mut Tx,
+    household_id: i64,
+) -> AppResult<(Vec<HouseholdCategory>, bool)> {
+    let existing = list_household_categories(tx, household_id).await?;
+    if !existing.is_empty() {
+        return Ok((existing, false));
+    }
+    let now = utc_now();
+    for (code, name, icon, color, sort) in DEFAULT_CATEGORIES {
+        tx.execute(
+            "INSERT INTO household_categories (household_id, code, name, icon, color_hex, sort_order, is_default, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            params![household_id, *code, *name, *icon, *color, *sort, true, now, now],
+        )
+        .await?;
+    }
+    Ok((list_household_categories(tx, household_id).await?, true))
+}
+
+pub fn generate_custom_category_code(
+    existing: &std::collections::HashSet<String>,
+) -> AppResult<String> {
+    for _ in 0..20 {
+        let candidate = format!(
+            "CUSTOM_{}",
+            uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase()
+        );
+        if !existing.contains(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(AppError::new(
+        "CATEGORY_CODE_GENERATION_FAILED",
+        "카테고리 코드 생성에 실패했습니다.",
+        500,
+    ))
+}
+
+/// 코드 정규화(trim+upper) 후 가구 카테고리에 존재하는지 검증.
+pub async fn validate_category_code(
+    tx: &mut Tx,
+    household_id: i64,
+    code: &str,
+) -> AppResult<String> {
+    let normalized = code.trim().to_uppercase();
+    let (categories, _) = ensure_default_categories(tx, household_id).await?;
+    if !categories.iter().any(|c| c.code == normalized) {
+        return Err(AppError::new(
+            "INVALID_CATEGORY",
+            format!("존재하지 않는 카테고리 코드입니다: {normalized}"),
+            400,
+        ));
+    }
+    Ok(normalized)
+}

@@ -110,3 +110,10 @@ diagnostics_local/
 # Ampere watcher 설정/키 (VM 에만 둠)
 server/ampere-watcher/config/*
 !server/ampere-watcher/config/.gitkeep
+
+# Rust server
+server/target/
+server/data/
+server/*.db
+server/*.db-shm
+server/*.db-wal

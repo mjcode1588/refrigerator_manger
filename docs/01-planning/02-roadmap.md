@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-08  
+> **최종 수정일**: 2026-12-09  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -387,6 +387,18 @@ OpenAI Build 등급 무료 일일 토큰 안에서 대량 작업은 `gpt-5.6-lun
   - [x] `AI_FREE_QUOTA_EXHAUSTED`를 `error.code`로 구분(기존 `429` = 일일 한도 처리와 분리)해 "추천 횟수 미차감" 안내·리셋 시각 표시, 모든 버킷 `EXHAUSTED` 시 추천 버튼 비활성화
   - [x] Android 단위 테스트 추가 및 `testDebugUnitTest`·`assembleDebug` 검증
 
+### Phase 25: 백엔드 Rust(Axum + SQLx) 전환
+FastAPI(`server/`) 백엔드를 **Rust(Axum + SQLx)**로 재작성해 동일한 REST 계약(경로·JSON 필드·에러 코드·상태 코드)을 유지한 채 교체합니다. 메모리 1GB `E2.1.Micro` VM에서의 상주 메모리·콜드스타트·이미지 크기를 줄이는 것이 목적입니다. Android 앱은 변경하지 않습니다.
+- **결정 사항**: 프레임워크 Axum 0.8 + SQLx 0.9, DB는 **PostgreSQL(운영/Supabase) + SQLite(개발·테스트)** 지원(**Oracle ADB 지원 종료**), AI 메뉴 추천은 `fast` 파이프라인만 포팅(`AI_MENU_PIPELINE=deepagents` 요청도 `fast`로 처리), FastAPI 코드는 `legacy/fastapi-server/`로 이동해 참조·롤백용으로 보존.
+- [x] **설계 문서 선 업데이트 및 Phase 25 등록** (`02-roadmap.md`)
+- [x] **공통 기반**: 설정(동일 환경변수·기본값·운영 보안 Fail-Fast), 에러 응답(`{"error": {...}}`/422 `detail`), PostgreSQL·SQLite 공용 DB 계층, Alembic 리비전 체인(`alembic_version`) 호환 마이그레이션 실행기(0001~0011, `pg_dump -s` 결과 Alembic과 동일 확인), JWT·scrypt(기존 해시 호환), 레이트리밋·프록시 IP, Request-ID·Gzip·CORS 미들웨어, 헬스체크, 주기 정리 작업
+- [ ] **인증·가구**: `auth`, `households` 라우터
+- [ ] **재고**: `categories`, `locations`, `items`, `activities`, `media` 라우터
+- [ ] **장보기·진단·피드백·릴리스**: `shopping_items`, `diagnostics`, `feedback`, `releases` 라우터
+- [ ] **AI 메뉴 추천**: `menu_recommendations` 라우터, 쿼터·라우팅(`ai_quota`), Gemini/OpenAI REST 클라이언트, fast 파이프라인, daiso-mcp·YouTube 검증
+- [ ] **검증**: 기존 pytest 시나리오를 Rust 통합 테스트로 포팅(SQLite + PostgreSQL), FastAPI ↔ Rust 차등(differential) 응답 비교 테스트, 코드 리뷰
+- [ ] **배포**: 멀티스테이지 Dockerfile, `compose.prod.yml`, `deploy-server.yml`(cargo fmt/clippy/test) 갱신, 관련 `docs/` 반영
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -398,6 +410,8 @@ OpenAI Build 등급 무료 일일 토큰 안에서 대량 작업은 `gpt-5.6-lun
 ---
 
 ## 변경 이력
+
+- **2026-12-09**: **Phase 25(백엔드 Rust 전환) 등록 및 공통 기반 구현** — FastAPI 서버를 `legacy/fastapi-server/`로 이동, `server/`에 Axum + SQLx 크레이트와 Alembic 호환 마이그레이션(PostgreSQL/SQLite) 추가.
 - **2026-12-08**: **Phase 24(멀티 LLM 티어드 라우팅 & 무료 한도 사용량 관리) 백엔드·Android 구현 완료 및 크로스스택 계약 점검** — `server/`(`config.py` 버킷·라우팅·가드 설정, `ai_quota.py` 버킷 집계·`task_role` 라우팅·상위 모델 자동 강등·`429 AI_FREE_QUOTA_EXHAUSTED` 선점 전 판정, `gemini_client.py` `httpx` REST + Google Search Grounding·`gemini-3.8-flash` → `gemini-3.5-flash-lite`,`gemini-4-hydrogen` 폴백, `menu_agent.py` 사용량 기록·strict 가드, `db/models/ai_usage_log.py` + Alembic `0011_add_ai_usage_logs`, `/status` 확장·신규 `/usage`) 및 `android/`(`AiUsageLogic.kt`, `AiMenuPreferences.kt`, `TodayMenuPhase24Components.kt` 무료 AI 사용량 대시보드·모델 선택·`이번 추천 사용량`·한도 소진 안내 카드, `error.code` 기반 `429` 분리) 구현. 점검 결과 `provider_preference` 4종·`/status`·`/usage`·`usage_summary`·`AiQuotaBucketStatus`·`429` `details` 키가 서버↔Android 일치. 점검 중 `RUNNING` 자리표시 `model_name`이 상위 모델(`gpt-6-luna`)로 기록되던 문제를 `openai_bulk` 모델로 수정(`menu_recommendations.py`). 백엔드 `ruff check .` 통과·`pytest -q`(`224 passed, 1 skipped`, 수정 후 재검증), Android `testDebugUnitTest`(`81 passed`)·`assembleDebug` 통과. **Stitch MCP 시안 항목은 미완료**(구현이 시안 확정 전에 진행됨 — 후속 시안 생성·대조 필요).
 - **2026-12-08**: **Phase 24 Gemini 기본 모델 변경** — `gemini_free` 기본 모델을 `gemini-3.8-flash`로 변경하고 선택적 폴백 `GEMINI_FALLBACK_MODELS=gemini-3.5-flash-lite,gemini-4-hydrogen` 반영 (`02-roadmap.md`, `05-ai-menu-recommendation.md`, `03-database-erd.md`, `04-api-spec.md`).
 - **2026-12-08**: **Phase 24(멀티 LLM 티어드 라우팅 & 무료 한도 사용량 관리) 설계 문서 선 업데이트 및 등록** — `openai_bulk`(`gpt-5.6-luna`, 2,000,000 tok/day)·`openai_premium`(`gpt-6-luna`, 250,000 tok/day, 안전 임계치 이하 자동 강등)·`gemini_free`(`gemini-3.8-flash`, `httpx` REST + Google Search Grounding) 버킷, `provider_preference`, `AI_STRICT_FREE_TIER_GUARD=true`, `429 AI_FREE_QUOTA_EXHAUSTED`(한도 미차감), `ai_usage_logs`(Alembic `0011_add_ai_usage_logs`), `/status` 확장 및 신규 `/usage` 명세를 `05-ai-menu-recommendation.md`, `04-api-spec.md`, `03-database-erd.md`, `02-roadmap.md`에 반영. 백엔드·Android 구현 및 Stitch 시안은 미착수.
