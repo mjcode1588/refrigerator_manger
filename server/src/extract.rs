@@ -1,0 +1,258 @@
+//! FastAPI 와 같은 422 응답을 내는 요청 추출기 (`ApiJson`, `ApiQuery`, `ApiPath`) 와 `ClientIp`.
+
+use std::net::{IpAddr, SocketAddr};
+
+use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+use crate::error::AppError;
+use crate::state::AppState;
+
+fn serde_loc(prefix: &str, path: &str) -> Vec<serde_json::Value> {
+    let mut loc = vec![json!(prefix)];
+    if !path.is_empty() && path != "." {
+        for seg in path.split('.') {
+            let seg = seg.trim_start_matches('[').trim_end_matches(']');
+            if seg.is_empty() || seg == "?" {
+                continue;
+            }
+            match seg.parse::<i64>() {
+                Ok(n) => loc.push(json!(n)),
+                Err(_) => loc.push(json!(seg)),
+            }
+        }
+    }
+    loc
+}
+
+fn classify(msg: &str) -> &'static str {
+    if msg.starts_with("missing field") {
+        "missing"
+    } else if msg.starts_with("unknown variant") {
+        "enum"
+    } else {
+        "value_error"
+    }
+}
+
+fn de_error(prefix: &str, path: String, msg: String) -> AppError {
+    let mut loc = serde_loc(prefix, &path);
+    // "missing field `name`" → loc 에 필드명 추가
+    if let Some(rest) = msg.strip_prefix("missing field `")
+        && let Some(field) = rest.split('`').next()
+    {
+        loc.push(json!(field));
+    }
+    AppError::validation_many(vec![
+        json!({"type": classify(&msg), "loc": loc, "msg": msg}),
+    ])
+}
+
+/// JSON 본문 추출기. 파싱/역직렬화 실패 시 422 `{"detail": [...]}`.
+pub struct ApiJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for ApiJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let bytes = axum::body::Bytes::from_request(req, state)
+            .await
+            .map_err(|e| AppError::validation_typed(&["body"], "json_invalid", e.body_text()))?;
+        if bytes.is_empty() {
+            return Err(AppError::validation_typed(
+                &["body"],
+                "missing",
+                "Field required",
+            ));
+        }
+        // Pydantic 요청 모델은 JSON 객체만 받는다 (serde 는 구조체에 배열도 허용하므로 선차단).
+        // `ApiJson<serde_json::Value>` 로 받는 핸들러는 자체적으로 타입을 검사한다.
+        let first = bytes.iter().find(|b| !b.is_ascii_whitespace()).copied();
+        if first == Some(b'[')
+            && std::any::type_name::<T>() != std::any::type_name::<serde_json::Value>()
+        {
+            return Err(AppError::validation_typed(
+                &["body"],
+                "model_attributes_type",
+                "Input should be a valid dictionary or object to extract fields from",
+            ));
+        }
+        let de = &mut serde_json::Deserializer::from_slice(&bytes);
+        match serde_path_to_error::deserialize::<_, T>(de) {
+            Ok(v) => Ok(ApiJson(v)),
+            Err(e) => {
+                let path = e.path().to_string();
+                let inner = e.into_inner();
+                if inner.is_syntax() || inner.is_eof() {
+                    Err(AppError::validation_typed(
+                        &["body"],
+                        "json_invalid",
+                        "JSON decode error",
+                    ))
+                } else {
+                    Err(de_error("body", path, inner.to_string()))
+                }
+            }
+        }
+    }
+}
+
+/// 쿼리 문자열 추출기. 실패 시 422.
+pub struct ApiQuery<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for ApiQuery<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let query = parts.uri.query().unwrap_or("");
+        let de = serde_urlencoded_deserializer(query);
+        match de {
+            Ok(v) => Ok(ApiQuery(v)),
+            Err((path, msg)) => Err(de_error("query", path, msg)),
+        }
+    }
+}
+
+fn serde_urlencoded_deserializer<T: DeserializeOwned>(query: &str) -> Result<T, (String, String)> {
+    // axum 의 Query 와 동일하게 serde_urlencoded 사용 (path 정보는 제공되지 않음)
+    axum::extract::Query::<T>::try_from_uri(
+        &format!("/?{query}")
+            .parse()
+            .map_err(|_| (String::new(), "invalid query".to_string()))?,
+    )
+    .map(|q| q.0)
+    .map_err(|e| {
+        let msg = e.body_text();
+        let msg = msg
+            .strip_prefix("Failed to deserialize query string: ")
+            .unwrap_or(&msg)
+            .to_string();
+        (String::new(), msg)
+    })
+}
+
+/// 경로 파라미터 추출기. 실패 시 422.
+pub struct ApiPath<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for ApiPath<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::extract::Path::<T>::from_request_parts(parts, state).await {
+            Ok(p) => Ok(ApiPath(p.0)),
+            Err(e) => Err(AppError::validation_typed(
+                &["path"],
+                "int_parsing",
+                e.body_text(),
+            )),
+        }
+    }
+}
+
+/// 클라이언트 IP. 신뢰 프록시(FORWARDED_ALLOW_IPS) 에서 온 요청이면 `X-Forwarded-For` 를 사용한다
+/// (uvicorn `--proxy-headers --forwarded-allow-ips` 와 동일한 규칙).
+#[derive(Debug, Clone)]
+pub struct ClientIp(pub String);
+
+fn is_trusted(ip: &IpAddr, trusted: &str) -> bool {
+    trusted
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .any(|entry| {
+            if entry == "*" {
+                return true;
+            }
+            if let Ok(net) = entry.parse::<ipnet::IpNet>() {
+                return net.contains(ip);
+            }
+            entry.parse::<IpAddr>().is_ok_and(|e| &e == ip)
+        })
+}
+
+pub fn resolve_client_ip(peer: Option<IpAddr>, xff: Option<&str>, trusted: &str) -> String {
+    let Some(peer) = peer else {
+        return "testclient".to_string();
+    };
+    if is_trusted(&peer, trusted)
+        && let Some(xff) = xff
+    {
+        let hosts: Vec<&str> = xff
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        for host in hosts.iter().rev() {
+            match host.parse::<IpAddr>() {
+                Ok(ip) if is_trusted(&ip, trusted) => continue,
+                _ => return host.to_string(),
+            }
+        }
+        if let Some(first) = hosts.first() {
+            return first.to_string();
+        }
+    }
+    peer.to_string()
+}
+
+impl FromRequestParts<AppState> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0.ip());
+        let xff = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok());
+        Ok(ClientIp(resolve_client_ip(
+            peer,
+            xff,
+            &state.settings.forwarded_allow_ips,
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trusted_proxy_resolution() {
+        let caddy: IpAddr = "172.18.0.5".parse().unwrap();
+        let trusted = "172.16.0.0/12";
+        assert_eq!(
+            resolve_client_ip(Some(caddy), Some("1.2.3.4"), trusted),
+            "1.2.3.4"
+        );
+        assert_eq!(
+            resolve_client_ip(Some(caddy), Some("9.9.9.9, 1.2.3.4"), trusted),
+            "1.2.3.4"
+        );
+        let outsider: IpAddr = "8.8.8.8".parse().unwrap();
+        assert_eq!(
+            resolve_client_ip(Some(outsider), Some("1.2.3.4"), trusted),
+            "8.8.8.8"
+        );
+        assert_eq!(resolve_client_ip(None, None, trusted), "testclient");
+    }
+}

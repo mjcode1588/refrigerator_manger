@@ -1,0 +1,849 @@
+//! LLM 호출 경계 (테스트에서 가짜 구현을 주입할 수 있는 trait 객체).
+//!
+//! - OpenAI: Python 은 langchain-openai `ChatOpenAI(...).with_structured_output(..., include_raw=True)`
+//!   를 쓴다. 이는 **Chat Completions API** (`POST {base}/chat/completions`) 에
+//!   `response_format={"type":"json_schema","json_schema":{...,"strict":true}}`,
+//!   `max_completion_tokens`, `stream:false` 를 보내고, SDK `max_retries=1`
+//!   (408/409/429/5xx/타임아웃/연결 오류 1회 재시도) 동작을 한다. web_search 도구는 쓰지 않는다.
+//! - Gemini: `app/services/gemini_client.py` 의 httpx REST 클라이언트와 동일.
+
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::{Map, Value, json};
+
+use crate::ai::schema::AgentOutput;
+use crate::config::Settings;
+
+/// Python 예외에 대응하는 LLM 호출 오류. `type_name` 은 Python 예외 클래스명과 같게 맞춘다
+/// (오류 분류가 `"{type} {message}".lower()` 문자열 검사로 이뤄지기 때문).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LlmError {
+    pub type_name: String,
+    pub message: String,
+    pub status_code: Option<u16>,
+    /// GeminiError.quota_exhausted
+    pub quota_exhausted: bool,
+    /// StructuredOutputError(raw_text) — 스키마 검증 실패 → REPAIR 1회
+    pub structured_raw: Option<String>,
+}
+
+impl LlmError {
+    pub fn new(type_name: &str, message: impl Into<String>) -> Self {
+        LlmError {
+            type_name: type_name.into(),
+            message: message.into(),
+            status_code: None,
+            quota_exhausted: false,
+            structured_raw: None,
+        }
+    }
+
+    pub fn gemini(
+        message: impl Into<String>,
+        status_code: Option<u16>,
+        quota_exhausted: bool,
+    ) -> Self {
+        LlmError {
+            status_code,
+            quota_exhausted,
+            ..LlmError::new("GeminiError", message)
+        }
+    }
+
+    pub fn structured(message: impl Into<String>, raw_text: impl Into<String>) -> Self {
+        LlmError {
+            structured_raw: Some(raw_text.into()),
+            ..LlmError::new("StructuredOutputError", message)
+        }
+    }
+
+    pub fn is_gemini(&self) -> bool {
+        self.type_name == "GeminiError"
+    }
+
+    pub fn lower(&self) -> String {
+        format!("{} {}", self.type_name, self.message).to_lowercase()
+    }
+
+    /// `_is_auth_error`
+    pub fn is_auth_error(&self) -> bool {
+        let l = self.lower();
+        l.contains("authentication") || l.contains("api key") || l.contains("unauthorized")
+    }
+
+    /// `_is_quota_error`
+    pub fn is_quota_error(&self) -> bool {
+        if self.is_gemini() {
+            return self.quota_exhausted;
+        }
+        let l = self.lower();
+        l.contains("ratelimit") || l.contains("insufficient_quota") || l.contains("quota")
+    }
+}
+
+impl std::fmt::Display for LlmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.type_name, self.message)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TokenUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub search_calls: i64,
+}
+
+/// 한 번의 OpenAI 구조화 호출 결과. `usage` 는 파싱 실패여도 응답이 왔으면 채워진다
+/// (Python `on_message(raw_message)`).
+pub struct OpenAiOutcome {
+    pub usage: Option<TokenUsage>,
+    pub result: Result<AgentOutput, LlmError>,
+}
+
+#[async_trait]
+pub trait OpenAiChat: Send + Sync {
+    /// `_invoke_structured_model(model_name, system_prompt, user_prompt, on_message=...)`
+    async fn invoke_structured(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+    ) -> OpenAiOutcome;
+}
+
+// ---------------------------------------------------------------------------
+// OpenAI (Chat Completions + json_schema structured output)
+// ---------------------------------------------------------------------------
+
+pub static OPENAI_RESPONSE_FORMAT: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("schemas/openai_response_format.json"))
+        .expect("openai response format")
+});
+
+pub struct HttpOpenAi {
+    pub http: reqwest::Client,
+}
+
+fn openai_status_error(status: u16, body: &str) -> LlmError {
+    let type_name = match status {
+        400 => "OpenAIInvalidRequestError",
+        401 => "OpenAIAuthenticationError",
+        403 => "OpenAIPermissionDeniedError",
+        404 => "OpenAIModelNotFoundError",
+        409 => "ConflictError",
+        422 => "UnprocessableEntityError",
+        429 => "OpenAIRateLimitError",
+        s if s >= 500 => "OpenAIAPIError",
+        _ => "APIStatusError",
+    };
+    let parsed: Option<Value> = serde_json::from_str(body).ok();
+    let msg = parsed
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .and_then(|e| e.get("message"))
+        .and_then(|m| m.as_str())
+        .map(String::from)
+        .or_else(|| parsed.as_ref().map(|v| v.to_string()))
+        .unwrap_or_else(|| body.to_string());
+    LlmError {
+        status_code: Some(status),
+        ..LlmError::new(type_name, format!("Error code: {status} - {msg}"))
+    }
+}
+
+fn is_retryable_status(s: u16) -> bool {
+    s == 408 || s == 409 || s == 429 || s >= 500
+}
+
+impl HttpOpenAi {
+    pub fn build_body(settings: &Settings, model: &str, system: &str, user: &str) -> Value {
+        json!({
+            "model": model,
+            "stream": false,
+            "messages": [
+                {"content": system, "role": "system"},
+                {"content": user, "role": "user"},
+            ],
+            "max_completion_tokens": settings.ai_max_output_tokens_per_call,
+            "response_format": *OPENAI_RESPONSE_FORMAT,
+        })
+    }
+
+    async fn send_once(
+        &self,
+        settings: &Settings,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<(u16, Option<u64>, String), LlmError> {
+        let url = format!(
+            "{}/chat/completions",
+            settings.openai_base_url.trim_end_matches('/')
+        );
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(settings.openai_api_key.trim())
+            .json(body)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    LlmError::new("OpenAITimeoutError", "Request timed out.")
+                } else {
+                    LlmError::new("OpenAIConnectionError", "Connection error.")
+                }
+            })?;
+        let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
+        let text = resp.text().await.map_err(|e| {
+            if e.is_timeout() {
+                LlmError::new("OpenAITimeoutError", "Request timed out.")
+            } else {
+                LlmError::new("OpenAIConnectionError", "Connection error.")
+            }
+        })?;
+        Ok((status, retry_after, text))
+    }
+}
+
+pub fn parse_openai_completion(text: &str) -> OpenAiOutcome {
+    let payload: Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => {
+            return OpenAiOutcome {
+                usage: None,
+                result: Err(LlmError::new("JSONDecodeError", e.to_string())),
+            };
+        }
+    };
+    let usage = payload.get("usage").filter(|u| u.is_object()).map(|u| {
+        let g = |k: &str| u.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+        TokenUsage {
+            input_tokens: g("prompt_tokens"),
+            output_tokens: g("completion_tokens"),
+            total_tokens: g("total_tokens"),
+            search_calls: 0,
+        }
+    });
+    let message = payload.pointer("/choices/0/message");
+    let content = message
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str());
+    let result = match content {
+        Some(c) => match serde_json::from_str::<Value>(c) {
+            Ok(v) => AgentOutput::from_value(&v).map_err(|e| {
+                LlmError::new(
+                    "ValidationError",
+                    format!("1 validation error for MenuRecommendationAgentOutput\n{e}"),
+                )
+            }),
+            Err(e) => Err(LlmError::new(
+                "ValidationError",
+                format!("Invalid JSON: {e}"),
+            )),
+        },
+        None => {
+            let refusal = message
+                .and_then(|m| m.get("refusal"))
+                .and_then(|r| r.as_str());
+            match refusal {
+                Some(r) => Err(LlmError::new("OpenAIRefusalError", r.to_string())),
+                None => Err(LlmError::new(
+                    "ValueError",
+                    "Structured output response has no content",
+                )),
+            }
+        }
+    };
+    OpenAiOutcome { usage, result }
+}
+
+#[async_trait]
+impl OpenAiChat for HttpOpenAi {
+    async fn invoke_structured(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+    ) -> OpenAiOutcome {
+        let timeout = Duration::from_secs(settings.ai_menu_timeout_seconds.clamp(15, 45));
+        let body = Self::build_body(settings, model, system, user);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let last = attempt > 1; // max_retries=1
+            match self.send_once(settings, &body, timeout).await {
+                Ok((200..=299, _, text)) => return parse_openai_completion(&text),
+                Ok((status, retry_after, text)) => {
+                    if !last && is_retryable_status(status) {
+                        let wait = retry_after
+                            .filter(|s| *s > 0 && *s <= 60)
+                            .map(Duration::from_secs);
+                        tokio::time::sleep(wait.unwrap_or(Duration::from_millis(500))).await;
+                        continue;
+                    }
+                    return OpenAiOutcome {
+                        usage: None,
+                        result: Err(openai_status_error(status, &text)),
+                    };
+                }
+                Err(e) => {
+                    if !last {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        continue;
+                    }
+                    return OpenAiOutcome {
+                        usage: None,
+                        result: Err(e),
+                    };
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gemini
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GeminiResult {
+    pub text: String,
+    pub model_name: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub search_calls: i64,
+    pub web_search_queries: Vec<String>,
+    pub grounding_urls: Vec<String>,
+    pub has_usage: bool,
+}
+
+pub fn strip_code_fence(text: &str) -> String {
+    let mut cleaned = text.trim().to_string();
+    if cleaned.starts_with("```") {
+        cleaned = match cleaned.split_once('\n') {
+            Some((_, rest)) => rest.to_string(),
+            None => String::new(),
+        };
+        if let Some(stripped) = cleaned.trim_end().strip_suffix("```") {
+            cleaned = stripped.to_string();
+        }
+    }
+    cleaned.trim().to_string()
+}
+
+impl GeminiResult {
+    pub fn parse_json(&self) -> Result<Value, String> {
+        serde_json::from_str(&strip_code_fence(&self.text)).map_err(|e| e.to_string())
+    }
+}
+
+pub struct GeminiRequest<'a> {
+    pub prompt: &'a str,
+    pub system_instruction: Option<&'a str>,
+    pub use_search: bool,
+    pub response_schema: Option<&'a Value>,
+}
+
+/// `generate()` 결과. `usage` 는 usageMetadata 가 있는 응답마다 `on_usage` 로 보고되던 값
+/// (빈 응답으로 실패해도 채워진다).
+pub struct GeminiOutcome {
+    pub usage: Option<GeminiResult>,
+    pub result: Result<GeminiResult, LlmError>,
+}
+
+#[async_trait]
+pub trait GeminiApi: Send + Sync {
+    async fn generate(&self, settings: &Settings, req: GeminiRequest<'_>) -> GeminiOutcome;
+}
+
+const SCHEMA_KEYS: [&str; 12] = [
+    "type",
+    "format",
+    "description",
+    "nullable",
+    "enum",
+    "items",
+    "properties",
+    "required",
+    "minItems",
+    "maxItems",
+    "minimum",
+    "maximum",
+];
+
+/// Pydantic JSON 스키마 → Gemini OpenAPI-subset `responseSchema`.
+pub fn to_gemini_schema(raw: &Value) -> Value {
+    let empty = Map::new();
+    let defs = raw
+        .get("$defs")
+        .and_then(|d| d.as_object())
+        .unwrap_or(&empty);
+
+    fn convert(node: &Value, defs: &Map<String, Value>) -> Value {
+        let Some(obj) = node.as_object() else {
+            return node.clone();
+        };
+        if let Some(r) = obj.get("$ref").and_then(|r| r.as_str()) {
+            let name = r.rsplit('/').next().unwrap_or(r);
+            return convert(defs.get(name).unwrap_or(&json!({})), defs);
+        }
+        if let Some(any) = obj.get("anyOf").and_then(|a| a.as_array()) {
+            let options: Vec<&Value> = any
+                .iter()
+                .filter(|o| o.get("type") != Some(&json!("null")))
+                .collect();
+            let nullable = options.len() != any.len();
+            let mut base = match options.first() {
+                Some(o) => convert(o, defs),
+                None => json!({"type": "STRING"}),
+            };
+            if let Some(m) = base.as_object_mut() {
+                if nullable {
+                    m.insert("nullable".into(), json!(true));
+                }
+                if let Some(d) = obj.get("description") {
+                    m.insert("description".into(), d.clone());
+                }
+            }
+            return base;
+        }
+        let mut out = Map::new();
+        for (k, v) in obj {
+            if !SCHEMA_KEYS.contains(&k.as_str()) {
+                continue;
+            }
+            match k.as_str() {
+                "type" => {
+                    let s = v
+                        .as_str()
+                        .map(String::from)
+                        .unwrap_or_else(|| v.to_string());
+                    out.insert(k.clone(), json!(s.to_uppercase()));
+                }
+                "properties" => {
+                    let props: Map<String, Value> = v
+                        .as_object()
+                        .map(|m| {
+                            m.iter()
+                                .map(|(n, s)| (n.clone(), convert(s, defs)))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    out.insert(k.clone(), Value::Object(props));
+                }
+                "items" => {
+                    out.insert(k.clone(), convert(v, defs));
+                }
+                _ => {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        if out.contains_key("properties") && !out.contains_key("type") {
+            out.insert("type".into(), json!("OBJECT"));
+        }
+        Value::Object(out)
+    }
+    convert(raw, defs)
+}
+
+pub static MENU_OUTPUT_PYDANTIC_SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("schemas/menu_output_pydantic.json"))
+        .expect("pydantic schema")
+});
+
+/// `to_gemini_schema(MenuRecommendationAgentOutput)`
+pub static MENU_OUTPUT_GEMINI_SCHEMA: LazyLock<Value> =
+    LazyLock::new(|| to_gemini_schema(&MENU_OUTPUT_PYDANTIC_SCHEMA));
+
+fn extract_text(payload: &Value) -> String {
+    let mut texts: Vec<String> = Vec::new();
+    for cand in payload
+        .get("candidates")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let parts = cand.pointer("/content/parts").and_then(|p| p.as_array());
+        for part in parts.into_iter().flatten() {
+            if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
+                let thought = part.get("thought").is_some_and(|v| match v {
+                    Value::Bool(b) => *b,
+                    Value::Null => false,
+                    Value::String(s) => !s.is_empty(),
+                    Value::Number(n) => n.as_f64() != Some(0.0),
+                    _ => true,
+                });
+                if thought {
+                    continue;
+                }
+                texts.push(t.to_string());
+            }
+        }
+        if !texts.is_empty() {
+            break;
+        }
+    }
+    texts.concat()
+}
+
+fn extract_grounding(payload: &Value) -> (Vec<String>, Vec<String>) {
+    let mut queries: Vec<String> = Vec::new();
+    let mut urls: Vec<String> = Vec::new();
+    for cand in payload
+        .get("candidates")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let Some(meta) = cand.get("groundingMetadata") else {
+            continue;
+        };
+        for q in meta
+            .get("webSearchQueries")
+            .and_then(|q| q.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(q) = q.as_str()
+                && !queries.iter().any(|x| x == q)
+            {
+                queries.push(q.into());
+            }
+        }
+        for chunk in meta
+            .get("groundingChunks")
+            .and_then(|q| q.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(u) = chunk.pointer("/web/uri").and_then(|u| u.as_str())
+                && !urls.iter().any(|x| x == u)
+            {
+                urls.push(u.into());
+            }
+        }
+    }
+    (queries, urls)
+}
+
+fn py_int(v: Option<&Value>) -> i64 {
+    match v {
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f.trunc() as i64))
+            .unwrap_or(0)
+            .max(0),
+        Some(Value::Bool(b)) => *b as i64,
+        Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0).max(0),
+        _ => 0,
+    }
+}
+
+const FALLBACK_STATUS_CODES: [u16; 3] = [404, 429, 503];
+
+/// `GeminiClient` (설정값을 덮어쓸 수 있는 REST 클라이언트).
+#[derive(Clone)]
+pub struct GeminiClient {
+    pub api_key: String,
+    pub model: String,
+    pub fallback_models: Vec<String>,
+    pub timeout_seconds: f64,
+    pub thinking_budget: i64,
+    pub max_output_tokens: i64,
+    pub base_url: String,
+    pub http: reqwest::Client,
+}
+
+impl GeminiClient {
+    pub fn from_settings(settings: &Settings, http: reqwest::Client) -> Self {
+        GeminiClient {
+            api_key: settings.gemini_api_key.trim().to_string(),
+            model: settings.gemini_model.trim().to_string(),
+            fallback_models: settings.gemini_fallback_models_list(),
+            timeout_seconds: settings.gemini_timeout_seconds,
+            thinking_budget: settings.gemini_thinking_budget,
+            max_output_tokens: settings.ai_max_output_tokens_per_call,
+            base_url: settings.gemini_base_url.trim_end_matches('/').to_string(),
+            http,
+        }
+    }
+
+    pub fn configured(&self) -> bool {
+        !self.api_key.is_empty()
+    }
+
+    pub fn model_chain(&self) -> Vec<String> {
+        let mut chain: Vec<String> = Vec::new();
+        for name in std::iter::once(&self.model).chain(self.fallback_models.iter()) {
+            let c = name.trim();
+            if !c.is_empty() && !chain.iter().any(|x| x == c) {
+                chain.push(c.to_string());
+            }
+        }
+        chain
+    }
+
+    pub fn build_body(&self, req: &GeminiRequest<'_>, include_thinking: bool) -> Value {
+        let mut gc = Map::new();
+        gc.insert("maxOutputTokens".into(), json!(self.max_output_tokens));
+        if include_thinking {
+            gc.insert(
+                "thinkingConfig".into(),
+                json!({"thinkingBudget": self.thinking_budget}),
+            );
+        }
+        if !req.use_search
+            && let Some(schema) = req.response_schema
+        {
+            gc.insert("responseMimeType".into(), json!("application/json"));
+            gc.insert("responseSchema".into(), schema.clone());
+        }
+        let mut body = Map::new();
+        body.insert(
+            "contents".into(),
+            json!([{"role": "user", "parts": [{"text": req.prompt}]}]),
+        );
+        body.insert("generationConfig".into(), Value::Object(gc));
+        if let Some(si) = req.system_instruction.filter(|s| !s.is_empty()) {
+            body.insert("systemInstruction".into(), json!({"parts": [{"text": si}]}));
+        }
+        if req.use_search {
+            body.insert("tools".into(), json!([{"google_search": {}}]));
+        }
+        Value::Object(body)
+    }
+
+    pub async fn generate(&self, req: GeminiRequest<'_>) -> GeminiOutcome {
+        let fail = |e: LlmError| GeminiOutcome {
+            usage: None,
+            result: Err(e),
+        };
+        if !self.configured() {
+            return fail(LlmError::gemini(
+                "GEMINI_API_KEY is not configured",
+                None,
+                false,
+            ));
+        }
+        if req.use_search && req.response_schema.is_some() {
+            return fail(LlmError::new(
+                "ValueError",
+                "Google Search grounding and responseSchema cannot be combined",
+            ));
+        }
+        let mut last_error: Option<LlmError> = None;
+        for model_name in self.model_chain() {
+            let mut include_thinking = true;
+            for _attempt in 0..2 {
+                let body = self.build_body(&req, include_thinking);
+                let url = format!("{}/models/{}:generateContent", self.base_url, model_name);
+                let resp = self
+                    .http
+                    .post(url)
+                    .header("x-goog-api-key", &self.api_key)
+                    .json(&body)
+                    .timeout(Duration::from_secs_f64(self.timeout_seconds.max(0.001)))
+                    .send()
+                    .await;
+                let resp = match resp {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let kind = if e.is_timeout() {
+                            "ReadTimeout"
+                        } else if e.is_connect() {
+                            "ConnectError"
+                        } else {
+                            "HTTPError"
+                        };
+                        last_error = Some(LlmError::gemini(
+                            format!("Gemini network error ({kind})"),
+                            None,
+                            false,
+                        ));
+                        break;
+                    }
+                };
+                let status = resp.status().as_u16();
+                if status == 200 {
+                    let text = resp.text().await.unwrap_or_default();
+                    return self.handle_success(&text, &model_name, req.use_search);
+                }
+                if status == 400 && include_thinking {
+                    include_thinking = false;
+                    continue;
+                }
+                last_error = Some(LlmError::gemini(
+                    format!("Gemini HTTP {status} ({model_name})"),
+                    Some(status),
+                    status == 429,
+                ));
+                break;
+            }
+            if let Some(e) = &last_error
+                && e.status_code
+                    .is_some_and(|s| FALLBACK_STATUS_CODES.contains(&s))
+            {
+                tracing::warn!(
+                    "Gemini model {model_name} failed (HTTP {:?}); trying next fallback model",
+                    e.status_code
+                );
+                continue;
+            }
+            break;
+        }
+        fail(
+            last_error
+                .unwrap_or_else(|| LlmError::gemini("Gemini: no model configured", None, false)),
+        )
+    }
+
+    fn handle_success(&self, text: &str, model_name: &str, use_search: bool) -> GeminiOutcome {
+        let Ok(payload) = serde_json::from_str::<Value>(text) else {
+            return GeminiOutcome {
+                usage: None,
+                result: Err(LlmError::gemini(
+                    "Gemini returned non-JSON response",
+                    Some(200),
+                    false,
+                )),
+            };
+        };
+        let usage = payload.get("usageMetadata").filter(|u| u.is_object());
+        let has_usage = usage.is_some();
+        let u = |k: &str| py_int(usage.and_then(|m| m.get(k)));
+        let input_tokens = u("promptTokenCount");
+        let output_tokens = u("candidatesTokenCount") + u("thoughtsTokenCount");
+        let total = u("totalTokenCount");
+        let total_tokens = if total != 0 {
+            total
+        } else {
+            input_tokens + output_tokens
+        };
+        let (queries, urls) = extract_grounding(&payload);
+        let result = GeminiResult {
+            text: extract_text(&payload),
+            model_name: model_name.to_string(),
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            search_calls: use_search as i64,
+            web_search_queries: queries,
+            grounding_urls: urls,
+            has_usage,
+        };
+        let usage_out = has_usage.then(|| result.clone());
+        if result.text.trim().is_empty() {
+            return GeminiOutcome {
+                usage: usage_out,
+                result: Err(LlmError::gemini(
+                    "Gemini returned an empty candidate",
+                    Some(200),
+                    false,
+                )),
+            };
+        }
+        GeminiOutcome {
+            usage: usage_out,
+            result: Ok(result),
+        }
+    }
+}
+
+pub struct HttpGemini {
+    pub http: reqwest::Client,
+}
+
+#[async_trait]
+impl GeminiApi for HttpGemini {
+    async fn generate(&self, settings: &Settings, req: GeminiRequest<'_>) -> GeminiOutcome {
+        GeminiClient::from_settings(settings, self.http.clone())
+            .generate(req)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_gemini_schema_matches_python_output() {
+        let expected: Value =
+            serde_json::from_str(include_str!("schemas/gemini_response_schema.expected.json"))
+                .unwrap();
+        assert_eq!(*MENU_OUTPUT_GEMINI_SCHEMA, expected);
+        let schema = &*MENU_OUTPUT_GEMINI_SCHEMA;
+        let dumped = schema.to_string();
+        assert!(!dumped.contains("$ref") && !dumped.contains("$defs"));
+        assert!(!dumped.contains("\"default\"") && !dumped.contains("\"maxLength\""));
+        assert_eq!(schema["type"], "OBJECT");
+        assert!(schema.get("title").is_none());
+        let menu = &schema["properties"]["menus"]["items"];
+        assert_eq!(menu["type"], "OBJECT");
+        assert!(menu.get("title").is_none());
+        assert_eq!(menu["properties"]["title"]["type"], "STRING");
+        assert_eq!(
+            menu["properties"]["youtube_url"],
+            json!({"type": "STRING", "nullable": true})
+        );
+        let price = &menu["properties"]["missing_ingredients"]["items"]["properties"]["nearby_mart_options"]
+            ["items"];
+        assert_eq!(
+            price["properties"]["channel"]["enum"],
+            json!(["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"])
+        );
+    }
+
+    #[test]
+    fn openai_body_shape() {
+        let s = Settings::default();
+        let body = HttpOpenAi::build_body(&s, "gpt-5.6-luna", "SYS", "USER");
+        assert_eq!(body["max_completion_tokens"], 4000);
+        assert_eq!(body["response_format"]["type"], "json_schema");
+        assert_eq!(body["response_format"]["json_schema"]["strict"], true);
+        assert_eq!(
+            body["response_format"]["json_schema"]["name"],
+            "MenuRecommendationAgentOutput"
+        );
+        assert_eq!(
+            body["messages"][0],
+            json!({"content": "SYS", "role": "system"})
+        );
+    }
+
+    #[test]
+    fn error_classification() {
+        let e = openai_status_error(429, r#"{"error":{"message":"quota"}}"#);
+        assert_eq!(e.message, "Error code: 429 - quota");
+        assert!(e.is_quota_error());
+        assert!(openai_status_error(401, "{}").is_auth_error());
+        assert!(!LlmError::gemini("Gemini HTTP 500", Some(500), false).is_quota_error());
+        assert!(
+            LlmError::new(
+                "RuntimeError",
+                "RateLimitError: Error code: 429 - insufficient_quota"
+            )
+            .is_quota_error()
+        );
+    }
+
+    #[test]
+    fn strip_fence() {
+        assert_eq!(strip_code_fence("```json\n{\"a\":1}\n```"), "{\"a\":1}");
+        assert_eq!(strip_code_fence(" {} "), "{}");
+    }
+}

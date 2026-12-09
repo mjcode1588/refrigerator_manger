@@ -1,0 +1,41 @@
+//! 애플리케이션 공유 상태.
+
+use std::sync::Arc;
+
+use crate::config::Settings;
+use crate::db::Db;
+use crate::error::AppResult;
+use crate::rate_limit::{self, Bucket, RateLimiter};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub settings: Arc<Settings>,
+    pub db: Db,
+    pub rate_limiter: Arc<RateLimiter>,
+    /// 외부 HTTP 호출(OpenAI/Gemini/YouTube/daiso-mcp)용 공유 클라이언트
+    pub http: reqwest::Client,
+    /// AI 메뉴 추천 서비스 (LLM 클라이언트·쿼터 예약 등, 테스트에서 교체 가능)
+    pub ai: Arc<crate::ai::AiServices>,
+}
+
+impl AppState {
+    pub fn new(settings: Settings, db: Db) -> Self {
+        let settings = Arc::new(settings);
+        let http = reqwest::Client::builder()
+            .user_agent("refrigerator-manager-server")
+            .build()
+            .expect("reqwest client");
+        let ai = Arc::new(crate::ai::AiServices::new(settings.clone(), http.clone()));
+        AppState {
+            settings,
+            db,
+            rate_limiter: Arc::new(RateLimiter::default()),
+            http,
+            ai,
+        }
+    }
+
+    pub fn check_rate_limit(&self, bucket: Bucket, client_ip: &str) -> AppResult<()> {
+        rate_limit::check(&self.rate_limiter, &self.settings, bucket, client_ip)
+    }
+}

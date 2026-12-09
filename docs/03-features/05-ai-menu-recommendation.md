@@ -1,7 +1,7 @@
 # 05. AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-08  
+> **최종 수정일**: 2026-12-09  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [장보기 리스트 명세](./04-shopping-list.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md)
 
 ---
@@ -17,26 +17,24 @@
 
 ---
 
-## 2. AI 에이전트 아키텍처 (`LangGraph` + `DeepAgents` 하이브리드)
+## 2. AI 추천 파이프라인 아키텍처 (Rust `fast` 구조화 파이프라인)
 
-### 2.1 역할 분담
-- **`LangGraph` (`StateGraph`) — 확정적 파이프라인 제어**:
-  1. `load_inventory`: DB에서 가구 `ACTIVE` 재고를 조회해 유통기한 임박순으로 정리하고, `selected_item_ids` 지정 시 선택 주재료(`selected_inventory`)와 보조 재고(`other_inventory`)를 분리 구성.
-  2. `deep_research`: `DeepAgents` 컴파일 그래프 실행 (`OPENAI_MODEL=gpt-6-luna`, 고속 구조화 모드 `AI_MENU_PIPELINE=fast` 지원. **Phase 24부터 단계별 모델은 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정**). `fridge_only=true` 시 가격 비교 단계를 생략.
-  3. `verify_and_match`: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
-  4. `persist_result`: 최종 결과를 `menu_recommendations` 테이블에 저장.
-- **`DeepAgents` (`create_deep_agent`) — 자율 리서치 및 서브에이전트 위임**:
-  - **Supervisor Agent**: 냉장고 재고와 사용자 조건(인원수, 조리시간, 스타일, 제외 재료, 선택 주재료, 냉장고 재료 전용 여부, 위치)을 분석해 서브에이전트에 작업 위임.
-  - **`recipe_researcher`**: OpenAI Responses API 내장 `web_search`로 실제 접속 가능한 한국어 레시피와 참고 링크(및 가능한 경우 한국어 유튜브 레시피 영상 URL) 탐색.
-  - **`price_researcher`** (`fridge_only=false`일 때만 활성, `fridge_only=true` 시 생략): 부족 재료별 3단 가격 조회:
-    - **보조 툴 (`daiso-mcp`, `https://mcp.aka.page`)**: `httpx` 경량 원격 호출(5초 타임아웃)로 **네이버 지역 검색(주변 마트 위치)** 및 **편의점(GS25·CU·세븐일레븐·이마트24) 실시간 가격·재고** 조회. 장애/지연 시 예외 없이 자동 폴백.
-    - **`OpenAI web_search`**: 주변 대형마트/동네 마트 신선식품 시세 + 인터넷 쇼핑(쿠팡·네이버쇼핑·컬리·이마트몰) 최저가·배송비·구매 링크 조회.
+> [!NOTE]
+> **Phase 25(2026-12-09) Rust 서버 전환으로 `LangGraph` + `DeepAgents` 멀티 에이전트 파이프라인(`AI_MENU_PIPELINE=deepagents`)은 제공하지 않습니다.** Rust 서버(`server/src/ai/`)는 `fast` 구조화 파이프라인과 `stub` 모드만 포팅했으며, `AI_MENU_PIPELINE=deepagents`로 설정해도 경고 로그를 남기고 `fast`로 실행합니다. langchain/LangGraph/DeepAgents 의존성은 없으며, OpenAI는 Chat Completions API 구조화 출력(`response_format=json_schema`, `strict`)을, Gemini는 REST(`generateContent`)를 일반 HTTP(`reqwest`)로 직접 호출합니다. 기존 Python 구현은 `legacy/fastapi-server/app/services/menu_agent.py`에 참조용으로 남아 있습니다.
+
+### 2.1 단계 구성 (`run_fast_structured_pipeline`)
+1. **재고 로드**: DB에서 가구 `ACTIVE` 재고를 조회해 유통기한 임박순으로 정리하고(`AI_MENU_MAX_INVENTORY_ITEMS` 상한), `selected_item_ids` 지정 시 선택 주재료(`selected_inventory`)와 보조 재고(`other_inventory`)를 분리 구성.
+2. **주변 마트 프리패치** (`fridge_only=false`일 때만): **`daiso-mcp`**(`https://mcp.aka.page`, 5초 타임아웃)로 **네이버 지역 검색(주변 마트 위치)** 및 **편의점(GS25·CU·세븐일레븐·이마트24) 실시간 가격·재고** 조회. 장애/지연 시 예외 없이 자동 폴백.
+3. **웹 리서치 (`RECIPE_RESEARCH` / `PRICE_RESEARCH`)**: `gemini_free` Google Search Grounding으로 실제 한국어 레시피·유튜브 영상 및 (가격 비교 시) 마트·인터넷 쇼핑 시세를 텍스트로 수집. 사용할 수 없으면 검색 없이 진행하고 결정론적 검색 링크로 대체합니다. 버킷·순서는 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정합니다.
+4. **구조화 합성 (`SYNTHESIS`, 실패 시 `REPAIR` 1회)**: 재고·조건·리서치 결과를 넣어 `MenuRecommendationAgentOutput` 스키마의 JSON을 생성(`openai_bulk` → `gemini_free` JSON 모드 순서 등).
+5. **유튜브 보강 (선택)**: `YOUTUBE_API_KEY` 설정 시 YouTube Data API v3로 실존 영상 보강.
+6. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
+7. **결과 저장**: 최종 결과를 `menu_recommendations` 테이블에 저장.
 
 ### 2.2 OCI 1GB RAM 경량화 & 보안 원칙
-- **지연 임포트(Lazy Import)**: `langgraph`/`deepagents`/`langchain-openai`는 첫 추천 요청 시점에 로드.
-- **가상 파일시스템 격리**: `deepagents`는 인메모리 `StateBackend`만 사용하며 호스트 디스크/셸 실행(`execute`)을 차단.
-- **비용·루프 제어**: `ai_menu_recursion_limit=15`, `ai_menu_timeout_seconds=75`, `POST /menu-recommendations` 분당 5회 Rate Limit 및 **가구당 일일 1회 요청 제한** 적용.
-- **테스트 모드 & 다계층 검증**: `AI_MENU_MODE=stub`은 API 통합 테스트와 키 미설정 로컬 개발용으로 유지하며, 실제 `LangGraph` + `DeepAgents` 파이프라인의 동작·조립·툴 호출·Live 스모크 검증은 [테스팅 전략 가이드(섹션 2.4)](../04-guides/03-testing-strategy.md#24-ai-파이프라인-langgraph--deepagents-다계층-테스트-구조)의 4계층(Tier 1 ~ Tier 4) 구조를 따릅니다.
+- **경량 런타임**: 별도 에이전트 프레임워크 없이 단일 Rust 바이너리 안에서 HTTP 호출만 수행하므로 지연 임포트·가상 파일시스템 격리가 필요 없고, 호스트 디스크/셸 실행 도구를 LLM에 노출하지 않습니다.
+- **비용·시간 제어**: `ai_menu_timeout_seconds=75`, `POST /menu-recommendations` 분당 5회 Rate Limit 및 **가구당 일일 1회 요청 제한** 적용. (`AI_MENU_RECURSION_LIMIT`는 deepagents 전용이라 Rust 서버에서는 사용하지 않습니다.)
+- **테스트 모드 & 검증**: `AI_MENU_MODE=stub`은 API 통합 테스트와 키 미설정 로컬 개발용으로 유지하며, fast 파이프라인·라우팅·LLM 클라이언트 검증은 [테스팅 전략 가이드(섹션 2.4)](../04-guides/03-testing-strategy.md#24-ai-파이프라인-테스트-구조-fast--stub)를 따릅니다.
 
 ### 2.3 일일 요청 제한 및 가족 구성원 결과 공유 정책 (Phase 14)
 - **가구당 하루 1회 제한 (DB 기반, KST 자정 초기화)**:
@@ -71,8 +69,7 @@
   - 조리에 필요한 기본 양념류는 메뉴별 `pantry_seasonings` 필드에 표시합니다.
   - `verify_and_match_output`은 `fridge_only=true`일 때 `available_ingredients`의 모든 항목이 실제 DB 재고(`matched_item_id != None`) 또는 `BASIC_PANTRY_STAPLES`에 해당하는지 검증하고, 미매칭 주재료나 `missing_ingredients`가 남아 있으면 해당 메뉴를 제외하거나 보정합니다.
 - **불필요한 가격 비교 단계 생략 (속도·토큰 최적화)**:
-  - `DeepAgents` 모드: `build_menu_supervisor(..., enable_price_research=False)`로 `price_researcher` 서브에이전트와 `daiso_tools`를 그래프에서 제외해 `recipe_researcher` + `web_search`만 실행합니다.
-  - `Fast` 구조화 파이프라인(`AI_MENU_PIPELINE=fast`): `DaisoMcpClient().search_nearby_marts()` 프리패치를 건너뛰고, 시스템·사용자 프롬프트에서 주변 마트·편의점·인터넷 쇼핑 가격 조사 지시를 제거합니다.
+  - `Fast` 구조화 파이프라인(`AI_MENU_PIPELINE=fast`): `daiso-mcp` 주변 마트 프리패치와 `PRICE_RESEARCH` 단계를 건너뛰고, 시스템·사용자 프롬프트에서 주변 마트·편의점·인터넷 쇼핑 가격 조사 지시를 제거합니다.
   - `Stub` 모드(`AI_MENU_MODE=stub`): `missing_ingredients=[]`, `fridge_only=True`, `pantry_seasonings`, 선택 재료 반영 `used_selected_items`를 반환합니다.
 - **빈 냉장고 사전 차단**: `fridge_only=true` 요청 시 가구에 `ACTIVE` 식재료가 0건이면 일일 한도를 선점하지 않고 즉시 **`400 EMPTY_FRIDGE_INVENTORY`**를 반환합니다.
 
@@ -92,8 +89,8 @@
   - `recipe_url` 자체가 유튜브 링크인 경우 자동으로 `youtube_url`/`youtube_video_id`로 승격합니다.
 - **환각·깨진 영상 차단 (oEmbed 경량 검증)**:
   - `verify_and_match_output` 단계에서 API 키가 필요 없는 공개 YouTube oEmbed 엔드포인트(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={id}&format=json`, 3초 타임아웃)로 영상 실존 여부를 확인하고 `youtube_title`을 보강합니다. 존재하지 않거나 비공개/오류 영상 ID는 즉시 `null`로 제거해 깨진 플레이어 노출을 방지합니다(oEmbed `400/401/403/404` → 영상 필드 제거, 네트워크 오류·`5xx` 등 일시 장애 → 형식 검증을 통과한 영상 ID·정규화 URL 유지, `follow_redirects=False`). `youtube_url`은 검증된 ID로 `https://www.youtube.com/watch?v={id}` 형태로 재구성하며, `youtube_title`은 공백 정규화 후 최대 200자, `fallback_notice`는 최대 300자로 제한합니다. 관련 설정: `AI_MENU_YOUTUBE_VERIFY_ENABLED`(기본 `true`), `YOUTUBE_TIMEOUT_SECONDS`(기본 `3.0`).
-- **탐색 전략 (`DeepAgents` / `Fast` / `Stub`)**:
-  - `DeepAgents`: `recipe_researcher`가 `web_search`로 실제 존재하는 한국어 유튜브 요리 영상을 함께 조사합니다.
+- **탐색 전략 (`Fast` / `Stub`)**:
+  - `Fast` 리서치: `RECIPE_RESEARCH` 단계의 Gemini Grounding 결과에서 실제 한국어 유튜브 요리 영상을 함께 수집합니다.
   - `Fast` 구조화 파이프라인: 선택적 환경변수 `YOUTUBE_API_KEY`가 설정된 경우 YouTube Data API v3(3초 타임아웃, 미설정 시 자동 생략) + oEmbed 검증으로 실존 영상을 보강합니다.
   - `Stub`: UI 및 인앱 재생 테스트를 위해 검증된 샘플 유튜브 영상 정보를 반환합니다.
 
@@ -126,7 +123,7 @@
 |---|---|---|
 | `RECIPE_RESEARCH` | 실제 레시피·유튜브 영상 웹검색 | `gemini_free`(Grounding) → `openai_bulk`(검색 없이 지식 기반 + 결정론적 검색 링크) |
 | `PRICE_RESEARCH` | 부족 재료 가격 조사 (`fridge_only=false`일 때만) | `daiso-mcp`(무료) + `gemini_free`(Grounding) → `openai_bulk`(검색 없이 검색 링크만 생성) |
-| `SUPERVISOR` | `DeepAgents` 작업 분배·계획 | `openai_bulk` |
+| `SUPERVISOR` | (deepagents 전용 — Rust 서버 미사용) | `openai_bulk` |
 | `SYNTHESIS` | 최종 구조화 JSON 생성 | `openai_bulk` → `gemini_free`(JSON 모드) |
 | `REPAIR` | 스키마 검증 실패 시 1회 보정 | `openai_premium`(강등 조건 미해당 시) → `openai_bulk` |
 
@@ -142,7 +139,7 @@
   - 무료 한도(안전 여유분 포함)를 넘길 수 있는 호출은 보내지 않습니다.
   - OpenAI 내장 `web_search` 도구 호출은 무료 토큰과 별도로 호출당 과금될 수 있으므로 사용하지 않습니다(OpenAI 버킷 `search_limit=0`). 웹검색은 `gemini_free` Grounding만 사용합니다.
   - `OPENAI_FALLBACK_MODELS`에 무료 버킷 모델(`OPENAI_BULK_MODEL`, `OPENAI_PREMIUM_MODEL`)이 아닌 모델이 있으면 폴백 체인에서 제외하고 경고 로그를 남깁니다.
-- `false`로 바꾸면 한도 초과 시에도 `openai_bulk`(및 OpenAI `web_search`)를 계속 호출할 수 있습니다(유료 과금 발생 가능, 운영자 명시 설정 시에만).
+- `false`로 바꾸면 한도 초과 시에도 `openai_bulk`를 계속 호출할 수 있습니다(유료 과금 발생 가능, 운영자 명시 설정 시에만). Rust 서버는 Chat Completions API를 사용하므로 설정과 무관하게 OpenAI `web_search` 도구는 호출하지 않습니다.
 - **`429 AI_FREE_QUOTA_EXHAUSTED`**: `strict` 모드에서 필수 단계(`SYNTHESIS`)를 처리할 수 있는 버킷이 하나도 없으면 반환합니다.
   - **실행 전 판정**: 일일 1회 한도(`RUNNING`) 선점 **전에** 검사하여 즉시 `429`를 반환합니다(레코드 미생성, 일일 추천 횟수 미차감).
   - **실행 중 소진**: 해당 작업을 `FAILED` / `error_code="AI_FREE_QUOTA_EXHAUSTED"`로 기록합니다(동기 요청 시 HTTP `429`, 비동기 요청 시 폴링 결과 `status="FAILED"`). `FAILED`는 집계 대상이 아니므로 일일 추천 횟수는 차감되지 않습니다.
@@ -150,7 +147,7 @@
 
 #### 5) Gemini 무료 API 연동 (추가 SDK 없음)
 - **모델 폴백**: 기본 모델 `GEMINI_MODEL`(기본 `gemini-3.8-flash`) 호출이 `429`(모델별 무료 한도 소진)·`503`(과부하)·`404`(모델 미제공)로 실패하면 `GEMINI_FALLBACK_MODELS`(선택, 기본 `gemini-3.5-flash-lite,gemini-4-hydrogen`)을 왼쪽부터 순서대로 시도합니다. 빈 값이면 폴백 없이 다음 버킷으로 넘어갑니다. 폴백 모델 사용량도 `provider=gemini_free`로 기록하되 `model_name`에는 실제 호출 모델을 남깁니다. Google 무료 한도는 모델마다 다르므로 `GEMINI_DAILY_*` 버킷 한도는 기본 모델 기준 보수값으로 유지합니다.
-- 기존 의존성인 `httpx`로 REST를 직접 호출합니다: `POST https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent` (타임아웃 `GEMINI_TIMEOUT_SECONDS`, 기본 `20`).
+- 일반 HTTP 클라이언트(Rust `reqwest`, 기존 Python은 `httpx`)로 REST를 직접 호출합니다(`GEMINI_BASE_URL`, 기본 `https://generativelanguage.googleapis.com/v1beta`): `POST https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent` (타임아웃 `GEMINI_TIMEOUT_SECONDS`, 기본 `20`).
 - API 키는 URL 쿼리가 아닌 **`x-goog-api-key` 헤더**로 전달하고, 로그·`result_json`·`error_message`·진단 리포트에 남기지 않습니다.
 - 검색 단계: `tools: [{"google_search": {}}]`로 Google Search Grounding을 사용하고, 응답의 `groundingMetadata`에서 출처 URL을 추출합니다(기존 URL 정제·유튜브 허용 목록 검증 동일 적용). 모델별 지원 차이(폴백 모델 포함)에 관계없이 동작하도록 검색 도구와 JSON 스키마 강제 출력은 한 요청에 함께 쓰지 않으며, 검색 결과는 텍스트로 받아 `SYNTHESIS` 단계에 넘깁니다.
 - 합성 단계(`gemini_free`가 담당할 때): `generationConfig.responseMimeType="application/json"` + `responseSchema`로 구조화 출력을 받습니다.
@@ -160,7 +157,7 @@
 
 #### 6) 사용량 기록 (`ai_usage_logs`)
 - 성공·실패와 관계없이 **응답에 `usage`가 포함된 모든 LLM 호출 1건당 1행**을 기록합니다(`provider`, `model_name`, `task_role`, `input_tokens`, `output_tokens`, `total_tokens`, `search_calls`).
-- OpenAI: `usage.input_tokens`/`output_tokens`/`total_tokens`, Gemini: 위 `usageMetadata` 매핑을 사용합니다.
+- OpenAI(Chat Completions): `usage.prompt_tokens` → `input_tokens`, `usage.completion_tokens` → `output_tokens`, `usage.total_tokens`, Gemini: 위 `usageMetadata` 매핑을 사용합니다.
 - 버킷 잔여량은 리셋 기준 시간대의 당일 0시 이후 `ai_usage_logs` 합계로 계산합니다. 서버 재시작 후에도 유지됩니다.
 - 동시 요청 경쟁: 단일 워커 운영(OCI 1GB) 기준으로 프로세스 내 락 아래에서 "잔여량 확인 → 추정치 예약"을 원자적으로 수행합니다.
 - 보존 기간: `AI_USAGE_LOG_RETENTION_DAYS`(기본 `90`)일이 지난 행은 주기적으로 삭제합니다.
@@ -220,3 +217,4 @@
 | 2026-12-08 | **멀티 LLM 티어드 라우팅 & 무료 한도 관리 정책 추가 (`Phase 24`)** — `openai_bulk`(`gpt-5.6-luna`, 2,000,000 tok/day)·`openai_premium`(`gpt-6-luna`, 250,000 tok/day, 안전 임계치 이하 자동 강등)·`gemini_free`(`gemini-3.8-flash`, `httpx` REST + Google Search Grounding) 버킷, `task_role`별 라우팅과 `provider_preference`(`auto`/`openai_bulk`/`gemini_free`/`balanced_premium`), `AI_STRICT_FREE_TIER_GUARD=true` 유료 과금 차단, `429 AI_FREE_QUOTA_EXHAUSTED` 한도 미차감, `ai_usage_logs` 사용량 기록 및 Android 무료 사용량 대시보드 UI 규칙 | `docs/03-features/05-ai-menu-recommendation.md` |
 | 2026-12-08 | **Phase 23 구현 완료 반영** — oEmbed 장애 시 정책(일시 장애 시 ID 유지·4xx 시 제거)·`youtube_title`/`fallback_notice` 길이 상한·`AI_MENU_YOUTUBE_VERIFY_ENABLED`/`YOUTUBE_TIMEOUT_SECONDS` 설정 및 Android 인앱 플레이어 최종 도메인 허용 목록 확정, `AI_MENU_TEMPORARILY_DISABLED=false` 재활성화 | `server/app/schemas/menu_recommendation.py`, `server/app/services/menu_agent.py`, `server/app/api/routers/menu_recommendations.py`, `android/.../domain/menu/TodayMenuLogic.kt`, `android/.../ui/screens/TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt` |
 | 2026-12-08 | **내 냉장고 식재료 직접 선택(`selected_item_ids`)**, **냉장고에 있는 재료로만 추천(`fridge_only`, 기본 양념 화이트리스트, 가격 비교 생략, 2단계 폴백 및 `NO_FRIDGE_ONLY_MENU_FOUND` 한도 미차감)**, **실행 중 스피너·완료 시 자동 반영** 및 **유튜브 레시피 영상(`youtube_url`/`youtube_video_id`/`youtube_title`) oEmbed 검증·인앱 바로 보기** 명세 추가 (`Phase 23`) | `docs/03-features/05-ai-menu-recommendation.md` |
+| 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Rust 서버는 `fast` 구조화 파이프라인·`stub` 모드만 제공(`AI_MENU_PIPELINE=deepagents`는 경고 후 `fast`로 실행), LangGraph/DeepAgents/langchain 의존성 제거, OpenAI는 Chat Completions 구조화 출력(`json_schema`)·Gemini는 REST를 일반 HTTP로 호출(`OPENAI_BASE_URL`/`GEMINI_BASE_URL`), Phase 24 쿼터·라우팅은 그대로 포팅. 2절 아키텍처를 fast 파이프라인 단계 기준으로 재작성 | `server/src/ai/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |

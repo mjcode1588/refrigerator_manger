@@ -1,20 +1,23 @@
 # 02. OCI Always Free 및 무료 DB 인프라 설계
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-08  
+> **최종 수정일**: 2026-12-09  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [백엔드 개발·배포 가이드](../04-guides/01-backend-setup.md)
 
 ---
 
 ## 1. 핵심 원칙: 100% 무과금(Zero-Cost) 및 DB 선택 유연성
 
-본 프로젝트의 API 서버는 **OCI Always Free Compute VM**에서 운영하며, 데이터베이스는 운영 상황과 선호도에 따라 아래 **무료 관리형 DB 서비스 중 하나를 선택하거나 교체**하여 연결할 수 있습니다.
+본 프로젝트의 API 서버(Phase 25부터 Rust `fridge-server`)는 **OCI Always Free Compute VM**에서 운영하며, 데이터베이스는 **PostgreSQL**을 사용합니다. 아래 무료 옵션 중 하나를 `.env` 설정만으로 선택·교체할 수 있습니다.
 
-- **Option A**: **OCI Autonomous Database (Always Free)** — 같은 OCI 클라우드 내 저지연 연동, 20GB 대용량 무료 스토리지
-- **Option B**: **Supabase (Free Tier PostgreSQL)** — 표준 PostgreSQL 15+, 대시보드/테이블 뷰어 편리, 간편한 연결 문자열
+- **Option A (현재 운영)**: **VM 내 Docker PostgreSQL 16** (`compose.prod.yml` `local-db` 프로필) — 추가 비용·외부 의존 없음, Boot Volume 내 저장
+- **Option B (대안)**: **Supabase (Free Tier PostgreSQL)** — 표준 PostgreSQL 15+, 대시보드/테이블 뷰어 편리, 간편한 연결 문자열
+
+> [!NOTE]
+> **OCI Autonomous Database(Oracle)는 Phase 25(2026-12-09) Rust 서버 전환으로 지원을 종료했습니다.** 기존 "2단계: Oracle ADB 운영 전환" 계획은 폐기되었으며, `DB_PROVIDER=oracle`이면 서버가 기동하지 않습니다.
 
 > [!IMPORTANT]
-> 어떤 DB를 선택하든 **유료 옵션(Auto Scaling, Pro 플랜 자동 업그레이드, 유료 Load Balancer, NAT Gateway 등)은 절대 활성화하지 않으며**, OCI 콘솔에 **월 \$1 Budget Alert**를 필수 등록합니다.
+> 어떤 DB를 선택하든 **유료 옵션(Pro 플랜 자동 업그레이드, 유료 Load Balancer, NAT Gateway 등)은 절대 활성화하지 않으며**, OCI 콘솔에 **월 \$1 Budget Alert**를 필수 등록합니다.
 
 ---
 
@@ -22,7 +25,7 @@
 
 | 리소스 | 사양 (Always Free 한도) | 용도 | 주의사항 |
 |---|---|---|---|
-| **Compute VM** | `VM.Standard.E2.1.Micro` (AMD 1/8 OCPU, 1GB RAM + 2GB Swap) 또는 `VM.Standard.A1.Flex` (ARM Ampere, 1~2 OCPU / 6~12GB RAM) | FastAPI 서버 + Caddy(HTTPS) 실행 (OS: Oracle Linux 9, `opc` 계정) | Boot Volume 50GB 이하 유지 (현재 46.6GB, 총 Block Volume 무료 한도 200GB). `ap-tokyo-1` 리전 `A1.Flex` 재고 부족 시 `E2.1.Micro` 우선 사용 |
+| **Compute VM** | `VM.Standard.E2.1.Micro` (AMD 1/8 OCPU, 1GB RAM + 2GB Swap) 또는 `VM.Standard.A1.Flex` (ARM Ampere, 1~2 OCPU / 6~12GB RAM) | Rust API 서버(`fridge-server`) + Caddy(HTTPS) + PostgreSQL 컨테이너 실행 (OS: Oracle Linux 9, `opc` 계정) | Boot Volume 50GB 이하 유지 (현재 46.6GB, 총 Block Volume 무료 한도 200GB). `ap-tokyo-1` 리전 `A1.Flex` 재고 부족 시 `E2.1.Micro` 우선 사용 |
 | **VCN / Subnet** | VCN `RefriManager` (`10.0.0.0/16`), Public Subnet (`10.0.0.0/24`), Internet Gateway 1개 | 외부 HTTP/HTTPS(80, 443) 및 SSH(22) 인바운드, 외부 DB/OAuth 아웃바운드 | NAT Gateway는 유료이므로 사용 금지. OS `firewalld`에서도 `http`/`https` 개방 필수 |
 | **Reverse Proxy** | VM 내부 Caddy (Let's Encrypt 자동 TLS) | 무료 HTTPS 종단 | 유료 OCI Load Balancer 대체 |
 | **Object Storage** | **OCI Object Storage (Always Free 20GB)** | 품목 상세(`1280px`)·썸네일(`400px`) WebP 이미지 저장 | Pre-signed URL(PAR) 직전송으로 1GB RAM VM 부하 우회. 미연동 시 VM 볼륨(`/data/media`) + Caddy 정적 서빙 대안 사용 |
@@ -30,16 +33,16 @@
 
 ---
 
-## 3. 무료 관리형 DB 옵션 비교 및 제약 사항
+## 3. DB 옵션 비교 및 제약 사항
 
-| 비교 항목 | Option A: OCI Autonomous DB (ATP Always Free) | Option B: Supabase (Free Tier PostgreSQL) |
+| 비교 항목 | Option A: VM 내 Docker PostgreSQL (현재 운영) | Option B: Supabase (Free Tier PostgreSQL) |
 |---|---|---|
-| **DB 엔진** | Oracle Database (19c / 23ai) | PostgreSQL |
-| **무료 스토리지** | **20GB** (매우 넉넉함) | **500MB** (텍스트 재고/이력 기준 가족용으로 충분) |
-| **네트워크 지연** | OCI 동일 리전 내 초저지연 | OCI VM → Supabase 리전(예: Seoul `ap-northeast-2`) 경유 |
-| **접속 방식** | One-Way TLS(ACL에 VM IP 허용) 또는 mTLS(Wallet) | Supavisor Connection Pooler (IPv4 호환 포트 `6543`/`5432`, SSL 필수) |
-| **비활성 자동 중지** | **7일 연속 미사용 시 자동 중지** (90일 미사용 시 삭제) | **7일 연속 비활성 시 프로젝트 일시정지(Pause)** |
-| **과금 방지 핵심** | 생성 시 **Auto Scaling OFF** 필수 | Free 플랜은 한도 도달 시 차단(과금 없음), 결제 카드 미등록 유지 |
+| **DB 엔진** | PostgreSQL 16 (`postgres:16-alpine`) | PostgreSQL |
+| **무료 스토리지** | VM Boot Volume 범위 내 (`postgres_data` 볼륨) | **500MB** (텍스트 재고/이력 기준 가족용으로 충분) |
+| **네트워크 지연** | 동일 VM 내부 Docker 네트워크 | OCI VM → Supabase 리전(예: Seoul `ap-northeast-2`) 경유 |
+| **접속 방식** | `postgres:5432` (외부 포트 미노출) | Supavisor Connection Pooler (IPv4 호환 포트 `6543`/`5432`, SSL 필수) |
+| **비활성 자동 중지** | 없음 | **7일 연속 비활성 시 프로젝트 일시정지(Pause)** |
+| **주의 사항** | 1GB RAM 공유 및 백업 책임(`scripts/backup_db.sh`) | Free 플랜은 한도 도달 시 차단(과금 없음), 결제 카드 미등록 유지 |
 
 ---
 
@@ -49,8 +52,7 @@
 flowchart LR
     INTERNET["Android App (Internet)"] -->|HTTPS 443| IGW["OCI Internet Gateway"]
     IGW --> NSG["Security List / NSG\n(TCP 80, 443 허용\nSSH 22는 본인 IP만)"]
-    NSG --> VM["OCI Compute VM\nCaddy(443) -> FastAPI(127.0.0.1:8000)"]
-    VM -.->|Option A: TLS/mTLS 1522\nACL: VM IP만 허용| ADB[("OCI Autonomous DB\n(Always Free)")]
+    NSG --> VM["OCI Compute VM\nCaddy(443) -> Rust API(api:8000)\n-> PostgreSQL(postgres:5432, 내부 전용)"]
     VM -.->|Option B: SSL 5432/6543\nSupavisor Pooler| SUPA[("Supabase PostgreSQL\n(Free Tier)")]
 ```
 
@@ -58,12 +60,12 @@ flowchart LR
 
 ## 5. 무료 티어 운영 시 필수 대응 전략
 
-1. **7일 미사용 자동 중지/일시정지(Auto-Pause) 공통 대응**:
-   - OCI Autonomous DB와 Supabase Free Tier 모두 **7일간 DB 활동이 없으면 자동으로 중지/일시정지**됩니다.
-   - **대응**: OCI Compute VM의 `cron`에서 매일 1회 FastAPI `/api/v1/health`를 호출하여 DB 연결 헬스체크 쿼리를 실행함으로써 자동 중지를 방지합니다.
+1. **7일 미사용 자동 일시정지(Auto-Pause) 대응 (Supabase 사용 시)**:
+   - Supabase Free Tier는 **7일간 DB 활동이 없으면 자동으로 일시정지**됩니다.
+   - **대응**: OCI Compute VM의 `cron`에서 매일 1회 API 서버 `/api/v1/health`를 호출하여 DB 연결 헬스체크 쿼리를 실행함으로써 자동 중지를 방지합니다.
 2. **Supabase IPv4/IPv6 및 Connection Pooler 주의**:
    - OCI Compute VM 기본 환경이 IPv4 전용인 경우, Supabase Direct Connection(IPv6 전용인 경우 있음) 대신 **Supavisor Session/Transaction Pooler(IPv4 지원)** URL을 사용해야 합니다.
-   - Transaction Pooler(`6543`) 사용 시 SQLAlchemy/psycopg의 Prepared Statement 충돌을 방지하기 위해 `prepare_threshold=None` (또는 Session Pooler `5432`) 설정을 적용합니다.
+   - Transaction Pooler(`6543`) 사용 시 Prepared Statement 충돌을 방지하기 위해 `SUPABASE_USE_TRANSACTION_POOLER=true`(SQLx statement cache 비활성화)를 설정하거나 Session Pooler(`5432`)를 사용합니다.
 3. **스토리지 한도 및 이미지 용량 관리 (1GB RAM VM · 무료 티어 보호)**:
    - 품목 이미지 바이너리는 DB에 절대 저장하지 않으며(`items` 테이블에는 `detail_image_key` / `thumb_image_key` 키만 저장), 실제 파일은 **OCI Object Storage (Always Free 20GB)** 또는 VM 내 상한 격리 디렉토리(`/data/media`)에 저장합니다.
    - **클라이언트 선(先)압축 필수**: 1GB RAM VM의 OOM 방지를 위해 리사이징·WebP 인코딩은 반드시 Android 앱에서 수행합니다.
@@ -76,6 +78,9 @@ flowchart LR
    - `activity_logs` 변경 이력은 90~180일 보관 후 오래된 로그를 정리하는 배치/정책을 둡니다.
 4. **Compute VM 유휴 회수 및 빠른 복구**:
    - 서버 실행 환경은 Docker Compose(`server/compose.prod.yml`)로 코드화하여 VM 재생성 시 10분 내 복구 가능하게 유지합니다.
+5. **1GB RAM VM 메모리 절감 (Phase 25)**:
+   - API 서버를 Rust 단일 바이너리로 전환해 Python 런타임 대비 상주 메모리·콜드스타트·이미지 크기를 줄였습니다.
+   - Rust 릴리스 빌드는 VM에서 하지 않고 GitHub Actions에서 이미지를 빌드해 `docker save/load`로 전달합니다(6절).
 
 ---
 
@@ -83,10 +88,12 @@ flowchart LR
 
 - **리전 / 네트워크**: `ap-tokyo-1` (Japan East Tokyo), VCN `RefriManager` (Security List 인바운드 TCP `22`, `80`, `443` 허용)
 - **컴퓨트 인스턴스**: `VM.Standard.E2.1.Micro` (Oracle Linux 9, Boot Volume 46.6GB, Swap 2GB 추가 권장)
-- **단계별 DB 운용 전략**:
-  - **1단계 (기능 테스트)**: `server/.env`에 `COMPOSE_PROFILES=local-db`를 지정해 VM 내부 Docker PostgreSQL(`postgres:16-alpine`)로 검증
-  - **2단계 (실제 운영)**: `COMPOSE_PROFILES`를 비우고 `DB_PROVIDER=oracle`로 전환해 **OCI Autonomous DB (Always Free)** 연결
-- **자동 배포 (CI/CD)**: `.github/workflows/deploy-server.yml`을 통해 `main` 브랜치 `server/**` 변경 시 `ruff`·`pytest` 검증 후 OCI VM에 SSH(`opc`) 접속하여 자동 재빌드·재시작 및 `/api/v1/health` 헬스체크 수행
+- **운영 DB**: `server/.env`에 `COMPOSE_PROFILES=local-db`, `DB_PROVIDER=postgres`를 지정해 VM 내부 Docker PostgreSQL(`postgres:16-alpine`)을 운영 DB로 사용합니다. (기존 "2단계: OCI Autonomous DB 전환" 계획은 Phase 25에서 폐기 — Rust 서버는 Oracle 미지원. 필요 시 Supabase로만 교체)
+- **API 서버**: Rust `fridge-server` 이미지(`fridge-server:latest`)를 `compose.prod.yml`의 `api` 서비스로 실행하며, 기동 시 DB 마이그레이션(`alembic_version` 호환)을 자동 적용합니다. FastAPI 서버는 `legacy/fastapi-server/`에 롤백용으로만 보존합니다.
+- **자동 배포 (CI/CD)**: `.github/workflows/deploy-server.yml`
+  - PR·`main` push: `cargo fmt` / `cargo clippy -D warnings` / `cargo test`(SQLite + PostgreSQL 서비스 컨테이너)
+  - `main` push: SSH로 VM 아키텍처(`uname -m`) 확인 → Buildx로 이미지 빌드(1GB VM에서 Rust 컴파일 회피) → `docker save | gzip` → `scp` → VM에서 `docker load` → `git reset --hard origin/main` → `docker compose -f server/compose.prod.yml up -d --no-build` → `/api/v1/health` 헬스체크 루프
+  - 롤백 절차: [백엔드 개발·배포 가이드 8절](../04-guides/01-backend-setup.md#8-롤백-절차-fastapi-서버로-되돌리기)
 
 ---
 
@@ -97,7 +104,7 @@ flowchart LR
 - **실행 방식**: `server/compose.prod.yml`의 `ampere-watcher` 서비스. 별도 실행 절차 없이 Docker Compose로 API 서버와 함께 뜹니다.
   - 빌드: `server/ampere-watcher/Dockerfile` (`python:3.12-slim` + `oci` SDK, 열린 포트 없음)
   - 리소스: `mem_limit: 256m`, `restart: unless-stopped`, 로그 `5MB × 2개` 로테이션
-  - 배포: `.github/workflows/deploy-server.yml`에서 `api`와 함께 `ampere-watcher` 이미지도 재빌드
+  - 배포: `.github/workflows/deploy-server.yml`이 VM에서 `ampere-watcher` 이미지를 재빌드 (`api` 이미지는 CI에서 빌드해 전달)
 - **동작 모드** (`config.toml`의 `mode`):
   - `off`: 감시하지 않음
   - `notify`: 용량 리포트 API로 자리 여부만 확인하고 알림 (리전 전체 기준이라 무료 계정은 AVAILABLE이어도 실제 생성이 실패할 수 있음)
@@ -125,3 +132,4 @@ flowchart LR
 | 2026-11-21 | 실제 생성된 OCI 리소스(`ap-tokyo-1`, VCN `RefriManager`, `VM.Standard.E2.1.Micro` / Oracle Linux 9) 및 2단계 DB 전환·CI/CD 구성 반영 | `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-11-21 | 품목 사진 등록·상세페이지 조회를 위한 2단계 WebP 규격(`detail 1280px` + `thumb 400px`), OCI Object Storage(20GB Always Free)/Pre-signed URL 및 소비·폐기 후 30일 TTL 정리 정책 반영 | `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-12-08 | OCI Ampere(A1) 자리 감시/알림 서비스 `ampere-watcher`(Docker Compose 서비스, notify/launch 모드, 알림 채널, VM 전용 설정·키 관리, CI 재빌드) 반영 | `server/ampere-watcher/`, `server/compose.prod.yml`, `.github/workflows/deploy-server.yml`, `.gitignore` |
+| 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Oracle ADB 지원 종료 및 2단계 ADB 운영 전환 계획 폐기(운영 DB는 VM 내 Docker PostgreSQL, 대안 Supabase), DB 옵션 비교표·네트워크 구성도 갱신, CI 이미지 빌드 → `docker save/load` 배포 흐름 및 롤백 절차 링크 반영 | `server/compose.prod.yml`, `server/Dockerfile`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |

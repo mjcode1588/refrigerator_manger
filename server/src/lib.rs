@@ -1,0 +1,152 @@
+//! 냉장고 관리(Refrigerator Manager) API 서버 — Rust(Axum + SQLx) 구현.
+//!
+//! FastAPI(`legacy/fastapi-server`) 와 동일한 REST 계약(경로·JSON·에러 코드)을 제공한다.
+
+#![allow(clippy::result_large_err)]
+
+pub mod ai;
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod extract;
+pub mod jobs;
+pub mod rate_limit;
+pub mod routes;
+pub mod security;
+pub mod services;
+pub mod state;
+pub mod time;
+
+use std::path::PathBuf;
+use std::sync::LazyLock;
+use std::time::Instant;
+
+use axum::Router;
+use axum::extract::Request;
+use axum::http::{HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
+use regex::Regex;
+use serde_json::json;
+use tower_http::catch_panic::CatchPanicLayer;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
+use tower_http::cors::{AllowHeaders, AllowMethods, CorsLayer};
+
+use crate::error::{AppError, REQUEST_ID};
+use crate::state::AppState;
+
+static SAFE_REQUEST_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._-]{4,64}$").unwrap());
+
+async fn request_id_middleware(req: Request, next: Next) -> Response {
+    let incoming = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let req_id = if SAFE_REQUEST_ID.is_match(&incoming) {
+        incoming
+    } else {
+        uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
+    };
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let started = Instant::now();
+    let mut resp = REQUEST_ID.scope(req_id.clone(), next.run(req)).await;
+    let elapsed_ms = started.elapsed().as_millis();
+    if let Ok(v) = HeaderValue::from_str(&req_id) {
+        resp.headers_mut().insert("X-Request-ID", v);
+    }
+    if resp.status().as_u16() >= 400 || elapsed_ms >= 5000 {
+        tracing::info!(
+            "HTTP {} {} -> {} ({}ms) [request_id={}]",
+            method,
+            path,
+            resp.status().as_u16(),
+            elapsed_ms,
+            req_id
+        );
+    }
+    resp
+}
+
+async fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(json!({"detail": "Not Found"})),
+    )
+        .into_response()
+}
+
+async fn method_not_allowed() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        axum::Json(json!({"detail": "Method Not Allowed"})),
+    )
+        .into_response()
+}
+
+fn panic_response(_err: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    AppError::internal("handler panicked", "Exception").into_response()
+}
+
+/// 설정/DB 가 준비된 상태로 전체 라우터를 조립한다 (테스트에서도 사용).
+pub fn build_app(state: AppState) -> Router {
+    let settings = state.settings.clone();
+    let mut app = Router::new()
+        .nest(
+            &settings.api_v1_prefix,
+            routes::api_router().method_not_allowed_fallback(method_not_allowed),
+        )
+        .fallback(not_found);
+
+    // Phase 3 웹 기능 실험용 정적 UI (로컬 환경)
+    let web_proto_dir = std::env::var("WEB_PROTO_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web-proto"));
+    if settings.app_env == "local" && web_proto_dir.is_dir() {
+        app = app
+            .nest_service(
+                "/web",
+                tower_http::services::ServeDir::new(web_proto_dir)
+                    .append_index_html_on_directories(true),
+            )
+            .route(
+                "/",
+                axum::routing::get(|| async { Redirect::temporary("/web/") }),
+            );
+    }
+
+    let mut app = app
+        .with_state(state)
+        .layer(CatchPanicLayer::custom(panic_response))
+        .layer(middleware::from_fn(request_id_middleware))
+        .layer(
+            CompressionLayer::new().gzip(true).compress_when(
+                SizeAbove::new(500)
+                    .and(NotForContentType::GRPC)
+                    .and(NotForContentType::IMAGES),
+            ),
+        );
+
+    let origins: Vec<HeaderValue> = settings
+        .cors_origins_list()
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    if !origins.is_empty() {
+        app = app.layer(
+            CorsLayer::new()
+                .allow_origin(origins)
+                .allow_credentials(true)
+                .allow_methods(AllowMethods::mirror_request())
+                .allow_headers(AllowHeaders::mirror_request())
+                .expose_headers([axum::http::header::HeaderName::from_static("x-request-id")]),
+        );
+    }
+    let _ = Method::GET;
+    app
+}

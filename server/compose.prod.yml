@@ -1,5 +1,6 @@
 # 테스트(VM 내 Docker PostgreSQL): server/.env 에 COMPOSE_PROFILES=local-db 설정
-# 운영(OCI Autonomous DB): server/.env 에서 COMPOSE_PROFILES 제거 후 DB_PROVIDER=oracle 설정
+# 운영(Supabase PostgreSQL): server/.env 에서 COMPOSE_PROFILES 제거 후 DB_PROVIDER=supabase 설정
+# (Phase 25: Rust 서버는 Oracle ADB를 지원하지 않음 — DB_PROVIDER=oracle 이면 기동 시 오류)
 
 services:
   postgres:
@@ -19,6 +20,8 @@ services:
       retries: 10
 
   api:
+    # CI(GitHub Actions)에서 빌드한 이미지를 docker load 로 적재해 사용 (VM에서 Rust 컴파일하지 않음)
+    image: fridge-server:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -33,10 +36,8 @@ services:
       - media_data:/app/data/media
       # 최신 APK 메타데이터(latest.json) 조회용 읽기 전용 마운트
       - ./releases:/app/releases:ro
-      # OCI ADB mTLS(Wallet) 사용 시 아래 주석 해제 후 VM 경로(/etc/oci-wallet)에 Wallet 배치
-      # - /etc/oci-wallet:/etc/oci-wallet:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=5)"]
+      test: ["CMD", "/app/fridge-server", "healthcheck"]
       interval: 30s
       timeout: 10s
       start_period: 15s

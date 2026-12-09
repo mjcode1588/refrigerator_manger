@@ -1,0 +1,369 @@
+//! 환경 변수 기반 설정 (FastAPI `app/core/config.py` 의 `Settings` 와 동일한 키·기본값).
+//!
+//! - `.env` 파일(작업 디렉터리)을 먼저 읽고, 실제 환경 변수가 있으면 그것이 우선한다.
+//! - 키 이름은 대소문자를 구분하지 않는다(pydantic-settings 와 동일).
+
+use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbProvider {
+    Sqlite,
+    Postgres,
+    Supabase,
+    Oracle,
+}
+
+impl DbProvider {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DbProvider::Sqlite => "sqlite",
+            DbProvider::Postgres => "postgres",
+            DbProvider::Supabase => "supabase",
+            DbProvider::Oracle => "oracle",
+        }
+    }
+}
+
+impl FromStr for DbProvider {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "sqlite" => Ok(DbProvider::Sqlite),
+            "postgres" | "postgresql" => Ok(DbProvider::Postgres),
+            "supabase" => Ok(DbProvider::Supabase),
+            "oracle" => Ok(DbProvider::Oracle),
+            other => Err(format!("unknown DB_PROVIDER: {other}")),
+        }
+    }
+}
+
+pub const WEAK_JWT_SECRETS: &[&str] = &[
+    "dev-insecure-secret-change-in-production",
+    "change-this-to-a-random-64-byte-hex-secret",
+    "secret",
+    "changeme",
+];
+
+macro_rules! settings_struct {
+    ($( $field:ident : $ty:ty = $default:expr ),* $(,)?) => {
+        #[derive(Debug, Clone)]
+        pub struct Settings {
+            $( pub $field: $ty, )*
+        }
+
+        impl Default for Settings {
+            fn default() -> Self {
+                Settings { $( $field: $default.into(), )* }
+            }
+        }
+
+        impl Settings {
+            /// 주어진 key→value 맵(대문자 키)으로 기본값을 덮어쓴다.
+            pub fn from_map(map: &HashMap<String, String>) -> Result<Self, String> {
+                let mut s = Settings::default();
+                $(
+                    if let Some(raw) = map.get(&stringify!($field).to_ascii_uppercase()) {
+                        s.$field = <$ty as ParseSetting>::parse_setting(raw)
+                            .map_err(|e| format!("{}: {}", stringify!($field).to_ascii_uppercase(), e))?;
+                    }
+                )*
+                Ok(s)
+            }
+        }
+    };
+}
+
+pub trait ParseSetting: Sized {
+    fn parse_setting(raw: &str) -> Result<Self, String>;
+}
+
+impl ParseSetting for String {
+    fn parse_setting(raw: &str) -> Result<Self, String> {
+        Ok(raw.to_string())
+    }
+}
+impl ParseSetting for Option<String> {
+    fn parse_setting(raw: &str) -> Result<Self, String> {
+        if raw.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(raw.to_string()))
+        }
+    }
+}
+impl ParseSetting for bool {
+    fn parse_setting(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" | "y" | "t" => Ok(true),
+            "0" | "false" | "no" | "off" | "n" | "f" | "" => Ok(false),
+            other => Err(format!("invalid bool: {other}")),
+        }
+    }
+}
+macro_rules! parse_num {
+    ($($t:ty),*) => {$(
+        impl ParseSetting for $t {
+            fn parse_setting(raw: &str) -> Result<Self, String> {
+                raw.trim().replace('_', "").parse::<$t>().map_err(|e| e.to_string())
+            }
+        }
+    )*};
+}
+parse_num!(i64, u64, f64, usize, i32, u32);
+impl ParseSetting for DbProvider {
+    fn parse_setting(raw: &str) -> Result<Self, String> {
+        raw.parse()
+    }
+}
+
+settings_struct! {
+    app_name: String = "Refrigerator Manager API",
+    app_env: String = "local",
+    api_v1_prefix: String = "/api/v1",
+    cors_allow_origins: String = "http://localhost:3000,http://localhost:5173",
+
+    // 다중 DB 설정 (Rust 서버는 sqlite / postgres / supabase 지원)
+    db_provider: DbProvider = DbProvider::Sqlite,
+    database_url: String = "sqlite:///./local_dev.db",
+    db_pool_size: u32 = 5u32,
+    db_max_overflow: u32 = 5u32,
+    db_echo: bool = false,
+    supabase_use_transaction_pooler: bool = false,
+    oracle_wallet_dir: Option<String> = None::<String>,
+    oracle_wallet_password: Option<String> = None::<String>,
+
+    // JWT
+    jwt_secret_key: String = "dev-insecure-secret-change-in-production",
+    jwt_algorithm: String = "HS256",
+    jwt_access_expire_minutes: i64 = 30i64,
+    jwt_refresh_expire_days: i64 = 30i64,
+
+    // 가족 전용 자체 인증 및 체험 로그인
+    allow_dev_login: bool = true,
+    family_registration_code: String = "",
+    max_registered_users: i64 = 2i64,
+    auth_max_failed_attempts: i64 = 5i64,
+    auth_lockout_minutes: i64 = 15i64,
+    auth_refresh_reuse_grace_seconds: i64 = 0i64,
+
+    // 점검 모드 및 최소/최신 앱 버전
+    maintenance_mode: bool = false,
+    maintenance_message: Option<String> = None::<String>,
+    min_android_version_code: i64 = 1i64,
+    releases_dir: String = "./releases",
+    apk_download_path: String = "apk",
+
+    // 품목 이미지 스토리지
+    media_storage_dir: String = "./data/media",
+    media_public_base_url: String = "",
+    media_max_detail_bytes: usize = 500usize * 1024,
+    media_max_thumb_bytes: usize = 100usize * 1024,
+    media_cleanup_enabled: bool = true,
+    media_cleanup_retention_days: i64 = 30i64,
+    media_cleanup_interval_hours: u64 = 24u64,
+
+    // Rate Limiting
+    rate_limit_enabled: bool = true,
+    rate_limit_auth_per_minute: usize = 20usize,
+    rate_limit_join_per_minute: usize = 10usize,
+    rate_limit_ai_menu_per_minute: usize = 5usize,
+    rate_limit_media_upload_per_minute: usize = 30usize,
+    rate_limit_diagnostic_report_per_minute: usize = 5usize,
+    rate_limit_inbox_per_minute: usize = 30usize,
+    rate_limit_release_download_per_minute: usize = 10usize,
+    // 프록시 신뢰 대역 (uvicorn --forwarded-allow-ips 대체)
+    forwarded_allow_ips: String = "172.16.0.0/12",
+
+    // 진단 리포트 / 인박스
+    diagnostic_report_retention_days: i64 = 14i64,
+    diagnostic_report_max_chars: usize = 32_768usize,
+    inbox_read_key: String = "",
+    inbox_admin_usernames: String = "",
+
+    // AI 오늘의 메뉴 추천
+    openai_api_key: String = "",
+    openai_base_url: String = "https://api.openai.com/v1",
+    openai_model: String = "gpt-6-luna",
+    openai_fallback_models: String = "gpt-4.1-mini,gpt-4o-mini",
+    ai_menu_mode: String = "live",
+    ai_menu_pipeline: String = "fast",
+    ai_menu_timeout_seconds: u64 = 75u64,
+    ai_menu_recursion_limit: i64 = 15i64,
+    ai_menu_daily_limit_per_household: i64 = 1i64,
+    ai_menu_max_inventory_items: usize = 30usize,
+
+    // Phase 23 유튜브 검증
+    ai_menu_youtube_verify_enabled: bool = true,
+    youtube_api_key: String = "",
+    youtube_timeout_seconds: f64 = 3.0f64,
+
+    // Phase 24 멀티 LLM 티어드 라우팅
+    openai_bulk_model: String = "gpt-5.6-luna",
+    openai_bulk_daily_token_limit: i64 = 2_000_000i64,
+    openai_premium_model: String = "gpt-6-luna",
+    openai_premium_daily_token_limit: i64 = 250_000i64,
+    openai_quota_reset_timezone: String = "UTC",
+    gemini_api_key: String = "",
+    gemini_base_url: String = "https://generativelanguage.googleapis.com/v1beta",
+    gemini_model: String = "gemini-3.8-flash",
+    gemini_fallback_models: String = "gemini-3.5-flash-lite,gemini-4-hydrogen",
+    gemini_daily_token_limit: i64 = 1_000_000i64,
+    gemini_daily_request_limit: i64 = 20i64,
+    gemini_daily_search_limit: i64 = 20i64,
+    gemini_quota_reset_timezone: String = "America/Los_Angeles",
+    gemini_timeout_seconds: f64 = 20.0f64,
+    gemini_thinking_budget: i64 = 0i64,
+    ai_routing_strategy: String = "auto",
+    ai_strict_free_tier_guard: bool = true,
+    ai_quota_safety_margin_percent: i64 = 10i64,
+    ai_quota_low_percent: i64 = 80i64,
+    ai_premium_min_remaining_tokens: i64 = 60_000i64,
+    ai_menu_estimated_tokens_per_run: i64 = 40_000i64,
+    ai_max_output_tokens_per_call: i64 = 4000i64,
+    ai_usage_log_retention_days: i64 = 90i64,
+
+    // daiso-mcp
+    daiso_mcp_enabled: bool = true,
+    daiso_mcp_base_url: String = "https://mcp.aka.page",
+    daiso_mcp_timeout_seconds: f64 = 5.0f64,
+
+    // 서버 바인딩 (uvicorn --host/--port 대체)
+    host: String = "0.0.0.0",
+    port: u16 = 8000u16,
+}
+
+impl ParseSetting for u16 {
+    fn parse_setting(raw: &str) -> Result<Self, String> {
+        raw.trim().parse::<u16>().map_err(|e| e.to_string())
+    }
+}
+
+fn split_csv(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|x| x.trim())
+        .filter(|x| !x.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+impl Settings {
+    /// `.env` + 프로세스 환경 변수에서 설정을 읽는다 (환경 변수가 우선).
+    pub fn from_env() -> Result<Self, String> {
+        let mut map: HashMap<String, String> = HashMap::new();
+        if let Ok(iter) = dotenvy::from_filename_iter(".env") {
+            for (k, v) in iter.flatten() {
+                map.insert(k.to_ascii_uppercase(), v);
+            }
+        }
+        for (k, v) in std::env::vars() {
+            map.insert(k.to_ascii_uppercase(), v);
+        }
+        Self::from_map(&map)
+    }
+
+    pub fn openai_fallback_models_list(&self) -> Vec<String> {
+        split_csv(&self.openai_fallback_models)
+    }
+
+    pub fn gemini_fallback_models_list(&self) -> Vec<String> {
+        split_csv(&self.gemini_fallback_models)
+    }
+
+    pub fn inbox_admin_usernames_set(&self) -> HashSet<String> {
+        split_csv(&self.inbox_admin_usernames)
+            .into_iter()
+            .map(|u| u.to_lowercase())
+            .collect()
+    }
+
+    pub fn is_production(&self) -> bool {
+        self.app_env.trim().to_lowercase() != "local"
+    }
+
+    pub fn cors_origins_list(&self) -> Vec<String> {
+        split_csv(&self.cors_allow_origins)
+    }
+
+    /// 운영 환경(APP_ENV != local)에서 취약한 설정이면 기동을 차단한다 (Fail-Fast).
+    pub fn validate_production_security(&self) -> Result<(), String> {
+        if !self.is_production() {
+            return Ok(());
+        }
+        let mut problems: Vec<&str> = Vec::new();
+        let secret = &self.jwt_secret_key;
+        if WEAK_JWT_SECRETS.contains(&secret.as_str())
+            || secret.starts_with("dev-insecure")
+            || secret.starts_with("change-this")
+            || secret.chars().count() < 32
+        {
+            problems.push("JWT_SECRET_KEY가 기본값이거나 너무 짧습니다(32자 이상 필요).");
+        }
+        if self.allow_dev_login {
+            problems.push("운영 환경에서는 ALLOW_DEV_LOGIN=false 여야 합니다.");
+        }
+        let reg_code = self.family_registration_code.trim();
+        if !reg_code.is_empty() && reg_code.chars().count() < 8 {
+            problems.push(
+                "FAMILY_REGISTRATION_CODE는 8자 이상이어야 합니다(비워두면 신규 가입 비활성화).",
+            );
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("운영 환경 보안 설정 오류: {}", problems.join(" ")))
+        }
+    }
+
+    /// 테스트용 기본 설정: 인메모리 SQLite, 레이트리밋/외부 호출 비활성.
+    pub fn for_tests() -> Self {
+        Settings {
+            database_url: "sqlite::memory:".into(),
+            ai_menu_mode: "stub".into(),
+            ai_menu_youtube_verify_enabled: false,
+            daiso_mcp_enabled: false,
+            media_storage_dir: std::env::temp_dir()
+                .join(format!("fridge-media-{}", uuid::Uuid::new_v4().simple()))
+                .to_string_lossy()
+                .into_owned(),
+            ..Settings::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_overrides_defaults() {
+        let mut m = HashMap::new();
+        m.insert("DB_PROVIDER".to_string(), "postgres".to_string());
+        m.insert("ALLOW_DEV_LOGIN".to_string(), "false".to_string());
+        m.insert(
+            "OPENAI_BULK_DAILY_TOKEN_LIMIT".to_string(),
+            "2_000".to_string(),
+        );
+        let s = Settings::from_map(&m).unwrap();
+        assert_eq!(s.db_provider, DbProvider::Postgres);
+        assert!(!s.allow_dev_login);
+        assert_eq!(s.openai_bulk_daily_token_limit, 2000);
+        assert_eq!(s.jwt_access_expire_minutes, 30);
+    }
+
+    #[test]
+    fn production_validation() {
+        let s = Settings {
+            app_env: "production".into(),
+            ..Settings::default()
+        };
+        assert!(s.validate_production_security().is_err());
+        let ok = Settings {
+            app_env: "production".into(),
+            allow_dev_login: false,
+            jwt_secret_key: "x".repeat(40),
+            ..Settings::default()
+        };
+        assert!(ok.validate_production_security().is_ok());
+    }
+}

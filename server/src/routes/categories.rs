@@ -1,0 +1,377 @@
+//! `app/api/routers/categories.py` 포팅 — 가구별 카테고리 CRUD.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, patch};
+use axum::{Json, Router};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::auth::HouseholdMember;
+use crate::error::{AppError, AppResult};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::params;
+use crate::routes::items::common::{
+    QueryMap, blank_to_none, check_len, check_opt_len, err_ge, present,
+};
+use crate::services::activity::record_activity;
+use crate::services::categories::{
+    HouseholdCategory, ensure_default_categories, generate_custom_category_code,
+};
+use crate::state::AppState;
+use crate::time::utc_now;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/households/{household_id}/categories",
+            get(list_categories).post(create_category),
+        )
+        .route(
+            "/households/{household_id}/categories/{category_id}",
+            patch(update_category).delete(delete_category),
+        )
+}
+
+static HEX_COLOR_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9A-Fa-f]{6}$").unwrap());
+
+#[derive(Debug, Serialize)]
+pub struct CategoryResponse {
+    pub id: i64,
+    pub household_id: i64,
+    pub code: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub color_hex: Option<String>,
+    pub sort_order: i64,
+    pub is_default: bool,
+}
+
+impl From<&HouseholdCategory> for CategoryResponse {
+    fn from(c: &HouseholdCategory) -> Self {
+        CategoryResponse {
+            id: c.id,
+            household_id: c.household_id,
+            code: c.code.clone(),
+            name: c.name.clone(),
+            icon: c.icon.clone(),
+            color_hex: c.color_hex.clone(),
+            sort_order: c.sort_order,
+            is_default: c.is_default,
+        }
+    }
+}
+
+/// `_normalize_color_hex`: 공백→None, `#RRGGBB` 검증 후 대문자화.
+fn normalize_color_hex(v: Option<String>) -> AppResult<Option<String>> {
+    match blank_to_none(v) {
+        None => Ok(None),
+        Some(c) => {
+            if !HEX_COLOR_RE.is_match(&c) {
+                return Err(AppError::validation(
+                    &["body", "color_hex"],
+                    "Value error, color_hex must be in #RRGGBB format",
+                ));
+            }
+            Ok(Some(c.to_uppercase()))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCategoryRequest {
+    name: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    color_hex: Option<String>,
+    #[serde(default)]
+    sort_order: Option<i64>,
+}
+
+impl CreateCategoryRequest {
+    fn validate(mut self) -> AppResult<Self> {
+        self.name = self.name.trim().to_string();
+        check_len(&["body", "name"], &self.name, 1, 50)?;
+        self.icon = blank_to_none(self.icon);
+        check_opt_len(&["body", "icon"], self.icon.as_deref(), 0, 50)?;
+        self.color_hex = normalize_color_hex(self.color_hex)?;
+        check_opt_len(&["body", "color_hex"], self.color_hex.as_deref(), 0, 16)?;
+        if self.sort_order.is_some_and(|s| s < 0) {
+            return Err(err_ge(&["body", "sort_order"], "0"));
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateCategoryRequest {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    icon: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    color_hex: Option<Option<String>>,
+    #[serde(default)]
+    sort_order: Option<i64>,
+}
+
+impl UpdateCategoryRequest {
+    fn validate(mut self) -> AppResult<Self> {
+        if let Some(n) = &self.name {
+            let n = n.trim().to_string();
+            check_len(&["body", "name"], &n, 1, 50)?;
+            self.name = Some(n);
+        }
+        if let Some(icon) = self.icon.take() {
+            let icon = blank_to_none(icon);
+            check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
+            self.icon = Some(icon);
+        }
+        if let Some(color) = self.color_hex.take() {
+            let color = normalize_color_hex(color)?;
+            check_opt_len(&["body", "color_hex"], color.as_deref(), 0, 16)?;
+            self.color_hex = Some(color);
+        }
+        if self.sort_order.is_some_and(|s| s < 0) {
+            return Err(err_ge(&["body", "sort_order"], "0"));
+        }
+        Ok(self)
+    }
+}
+
+async fn list_categories(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+) -> AppResult<Json<Vec<CategoryResponse>>> {
+    let mut tx = state.db.begin().await?;
+    let (categories, _) = ensure_default_categories(&mut tx, member.household_id).await?;
+    tx.commit().await?;
+    Ok(Json(
+        categories.iter().map(CategoryResponse::from).collect(),
+    ))
+}
+
+async fn create_category(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiJson(body): ApiJson<CreateCategoryRequest>,
+) -> AppResult<(StatusCode, Json<CategoryResponse>)> {
+    let body = body.validate()?;
+    let household_id = member.household_id;
+    let mut tx = state.db.begin().await?;
+    let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
+    let existing_codes: HashSet<String> = categories.iter().map(|c| c.code.clone()).collect();
+    if categories.iter().any(|c| c.name == body.name) {
+        return Err(AppError::new(
+            "CATEGORY_NAME_DUPLICATE",
+            "이미 같은 이름의 카테고리가 존재합니다.",
+            409,
+        ));
+    }
+    let next_order = body
+        .sort_order
+        .unwrap_or_else(|| categories.iter().map(|c| c.sort_order).max().unwrap_or(-1) + 1);
+    let code = generate_custom_category_code(&existing_codes)?;
+    let icon = body.icon.clone().unwrap_or_else(|| "label".to_string());
+    let color = body
+        .color_hex
+        .clone()
+        .unwrap_or_else(|| "#00685F".to_string());
+    let now = utc_now();
+    let id = tx
+        .insert_returning_id(
+            "INSERT INTO household_categories (household_id, code, name, icon, color_hex, sort_order, is_default, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+            params![household_id, &code, &body.name, &icon, &color, next_order, false, now, now],
+        )
+        .await?;
+    record_activity(
+        &mut tx,
+        household_id,
+        member.user.id,
+        "CATEGORY",
+        id,
+        "CREATED",
+        Some(json!({"code": code, "name": body.name})),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CategoryResponse {
+            id,
+            household_id,
+            code,
+            name: body.name,
+            icon: Some(icon),
+            color_hex: Some(color),
+            sort_order: next_order,
+            is_default: false,
+        }),
+    ))
+}
+
+async fn update_category(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_, category_id)): ApiPath<(i64, i64)>,
+    ApiJson(body): ApiJson<UpdateCategoryRequest>,
+) -> AppResult<Json<CategoryResponse>> {
+    let body = body.validate()?;
+    let household_id = member.household_id;
+    let mut tx = state.db.begin().await?;
+    let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
+    let Some(original) = categories.iter().find(|c| c.id == category_id) else {
+        return Err(AppError::not_found(
+            "CATEGORY_NOT_FOUND",
+            "카테고리를 찾을 수 없습니다.",
+        ));
+    };
+    let mut target = original.clone();
+
+    if let Some(name) = &body.name
+        && *name != target.name
+    {
+        if categories
+            .iter()
+            .any(|c| c.id != category_id && c.name == *name)
+        {
+            return Err(AppError::new(
+                "CATEGORY_NAME_DUPLICATE",
+                "이미 같은 이름의 카테고리가 존재합니다.",
+                409,
+            ));
+        }
+        target.name = name.clone();
+    }
+    if let Some(icon) = &body.icon {
+        target.icon = icon.clone();
+    }
+    if let Some(color) = &body.color_hex {
+        target.color_hex = color.clone();
+    }
+    if let Some(order) = body.sort_order {
+        target.sort_order = order;
+    }
+
+    // SQLAlchemy 는 값이 실제로 바뀐 경우에만 UPDATE(+updated_at) 를 실행한다.
+    let changed = target.name != original.name
+        || target.icon != original.icon
+        || target.color_hex != original.color_hex
+        || target.sort_order != original.sort_order;
+    if changed {
+        tx.execute(
+            "UPDATE household_categories SET name = $1, icon = $2, color_hex = $3, sort_order = $4, updated_at = $5 \
+             WHERE id = $6",
+            params![
+                &target.name,
+                &target.icon,
+                &target.color_hex,
+                target.sort_order,
+                utc_now(),
+                target.id
+            ],
+        )
+        .await?;
+    }
+    record_activity(
+        &mut tx,
+        household_id,
+        member.user.id,
+        "CATEGORY",
+        target.id,
+        "UPDATED",
+        Some(json!({"code": target.code, "name": target.name})),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(CategoryResponse::from(&target)))
+}
+
+async fn delete_category(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_, category_id)): ApiPath<(i64, i64)>,
+    ApiQuery(query): ApiQuery<HashMap<String, String>>,
+) -> AppResult<Json<serde_json::Value>> {
+    let query = QueryMap(query);
+    let move_to_code = query.string("move_to_code", Some(30))?;
+    let household_id = member.household_id;
+    let mut tx = state.db.begin().await?;
+    let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
+    let Some(target) = categories.iter().find(|c| c.id == category_id).cloned() else {
+        return Err(AppError::not_found(
+            "CATEGORY_NOT_FOUND",
+            "카테고리를 찾을 수 없습니다.",
+        ));
+    };
+    if categories.len() <= 1 {
+        return Err(AppError::new(
+            "LAST_CATEGORY_CANNOT_DELETE",
+            "최소 1개 이상의 카테고리는 유지해야 합니다.",
+            400,
+        ));
+    }
+    let remaining: Vec<&HouseholdCategory> =
+        categories.iter().filter(|c| c.id != category_id).collect();
+    let remaining_codes: HashSet<&str> = remaining.iter().map(|c| c.code.as_str()).collect();
+
+    let resolved = match move_to_code.as_deref().map(str::trim) {
+        Some(code) if !code.is_empty() => {
+            let code = code.to_uppercase();
+            if !remaining_codes.contains(code.as_str()) {
+                return Err(AppError::new(
+                    "INVALID_MOVE_TARGET",
+                    "이관할 대상 카테고리를 찾을 수 없습니다.",
+                    400,
+                ));
+            }
+            code
+        }
+        _ => {
+            if remaining_codes.contains("ETC") {
+                "ETC".to_string()
+            } else {
+                remaining[0].code.clone()
+            }
+        }
+    };
+
+    let now = utc_now();
+    tx.execute(
+        "UPDATE items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
+        params![&resolved, now, household_id, &target.code],
+    )
+    .await?;
+    tx.execute(
+        "UPDATE shopping_items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
+        params![&resolved, now, household_id, &target.code],
+    )
+    .await?;
+    tx.execute(
+        "DELETE FROM household_categories WHERE id = $1",
+        params![target.id],
+    )
+    .await?;
+    record_activity(
+        &mut tx,
+        household_id,
+        member.user.id,
+        "CATEGORY",
+        category_id,
+        "DELETED",
+        Some(json!({
+            "code": target.code,
+            "name": target.name,
+            "move_to_code": resolved,
+        })),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"status": "ok", "moved_to_code": resolved})))
+}

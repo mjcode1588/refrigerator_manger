@@ -1,7 +1,7 @@
 # 03. 유통기한·소비기한 정책 및 로컬 알림 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-05  
+> **최종 수정일**: 2026-12-09  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [Android 개발 가이드](../04-guides/02-android-setup.md)
 
 ---
@@ -30,7 +30,7 @@ Firebase(FCM) 등 외부 푸시 서버 의존성을 배제하고, **Android `Wor
 ```mermaid
 sequenceDiagram
     participant WM as WorkManager (ExpiryCheckWorker)
-    participant API as FastAPI Server
+    participant API as Backend API Server
     participant ROOM as Room Local DB
     participant NOTI as Android NotificationManager
 
@@ -70,4 +70,5 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-09**: Phase 25 백엔드 Rust 전환에 따라 시퀀스 다이어그램의 서버 참여자 명칭을 `Backend API Server`로 변경(동작·API 변경 없음).
 - **2026-12-05**: Phase 15 반영 — 앱 진입 시 `ExpiryCheckWorker` 자동 스케줄링, Android 13+ `POST_NOTIFICATIONS` 런타임 권한 요청, `ExpiryCheckWorker` 전체 `ACTIVE` 재고 동기화(유령 알림 방지), `includeExpired` 설정 토글 명세 보완.

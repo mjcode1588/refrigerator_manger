@@ -1,0 +1,45 @@
+//! 주기 정리 작업 (FastAPI lifespan `_periodic_media_cleanup_loop` 대응).
+
+use std::time::Duration;
+
+use crate::state::AppState;
+
+pub async fn run_cleanup_once(state: &AppState) {
+    let s = &state.settings;
+    match crate::services::media::cleanup_expired_detail_images(
+        &state.db,
+        s,
+        s.media_cleanup_retention_days,
+    )
+    .await
+    {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired detail media file(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Periodic media cleanup failed: {e}"),
+    }
+    match crate::services::diagnostics::cleanup_expired_diagnostic_reports(&state.db).await {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired diagnostic report(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Diagnostic report cleanup failed: {e}"),
+    }
+    match crate::ai::cleanup_expired_ai_usage_logs(&state.db, s).await {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired AI usage log row(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("AI usage log cleanup failed: {e}"),
+    }
+}
+
+/// 운영 환경에서 기동 60초 후 1차 실행, 이후 MEDIA_CLEANUP_INTERVAL_HOURS 마다 실행.
+pub fn spawn_periodic_cleanup(state: AppState) -> Option<tokio::task::JoinHandle<()>> {
+    if !(state.settings.media_cleanup_enabled && state.settings.is_production()) {
+        return None;
+    }
+    let interval = Duration::from_secs(state.settings.media_cleanup_interval_hours.max(1) * 3600);
+    Some(tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        loop {
+            run_cleanup_once(&state).await;
+            tokio::time::sleep(interval).await;
+        }
+    }))
+}
