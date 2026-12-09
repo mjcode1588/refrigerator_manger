@@ -1,96 +1,92 @@
 ---
-version: alpha
-name: Fresh Kitchen Material
-description: Design system for the Refrigerator Manager (우리집 냉장고) Android Jetpack Compose app.
+version: v2
+name: Minimal Modern White
+description: Design system for the Refrigerator Manager (우리집 냉장고) Android Jetpack Compose app. Mirrors android/app/src/main/java/com/fridge/manager/ui/theme/Theme.kt (Phase 13 redesign, Phase 31 contrast update).
 colors:
-  primary: "#00685F"
-  primary-dark: "#005049"
-  secondary: "#0D9488"
-  primary-soft: "#CCFBF1"
-  primary-mint: "#9CF2E8"
-  background: "#F8FAFC"
+  primary: "#1B64DA"
+  primary-pressed: "#174FB0"
+  primary-soft: "#E8F3FF"
+  primary-highlight: "#C9E2FF"
+  accent-surface: "#F5F9FF"
+  accent-border: "#D6E6FF"
+  ink-charcoal: "#191F28"
+  background: "#F2F4F6"
   surface: "#FFFFFF"
-  surface-muted: "#EFF4F8"
-  border-subtle: "#E2E8F0"
-  text-primary: "#0B1C30"
-  text-secondary: "#3D4947"
-  text-muted: "#64748B"
-  expired-bg: "#FEE2E2"
-  expired-text: "#DC2626"
-  today-bg: "#FFEDD5"
-  today-text: "#EA580C"
-  expiring-bg: "#FEF3C7"
-  expiring-text: "#D97706"
-  safe-bg: "#DCFCE7"
-  safe-text: "#16A34A"
-  none-bg: "#F1F5F9"
-  none-text: "#64748B"
+  surface-muted: "#F2F4F6"
+  surface-subtle: "#F9FAFB"
+  border-subtle: "#E5E8EB"
+  neutral-track: "#D1D6DB"
+  text-primary: "#191F28"
+  text-secondary: "#4E5968"
+  text-muted: "#5F6B78"
+  expired-bg: "#FFEEEE"
+  expired-text: "#C9252F"
+  today-bg: "#FFF3E0"
+  today-text: "#C2410C"
+  expiring-bg: "#FFF8E1"
+  expiring-text: "#B45309"
+  safe-bg: "#E8FAF0"
+  safe-text: "#047857"
+  none-bg: "#F2F4F6"
+  none-text: "#5F6B78"
 typography:
   sans:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
-  headline:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
+    fontFamily: system sans-serif (Pretendard / Noto Sans KR fallback)
+  headline-medium:
     fontSize: 24px
     lineHeight: 32px
     fontWeight: 700
   title-large:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
-    fontSize: 20px
+    fontSize: 21px
     lineHeight: 28px
     fontWeight: 700
   title-medium:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
     fontSize: 16px
-    lineHeight: 24px
+    lineHeight: 23px
     fontWeight: 700
   title-small:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
     fontSize: 14px
     lineHeight: 20px
     fontWeight: 600
   body-medium:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
     fontSize: 14px
-    lineHeight: 20px
+    lineHeight: 21px
     fontWeight: 400
   body-small:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
     fontSize: 12px
     lineHeight: 18px
     fontWeight: 400
   label-large:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
-    fontSize: 14px
+    fontSize: 15px
     lineHeight: 20px
     fontWeight: 600
   label-medium:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
     fontSize: 12px
     lineHeight: 16px
-    fontWeight: 600
+    fontWeight: 500
   label-small:
-    fontFamily: Pretendard, Noto Sans KR, sans-serif
     fontSize: 11px
-    lineHeight: 16px
-    fontWeight: 600
+    lineHeight: 15px
+    fontWeight: 500
 rounded:
-  card: 16px
-  control: 12px
+  card: 20px
+  control: 14px
   pill: 9999px
+  sheet-top: 28px
 spacing:
-  screen-margin: 16px
+  screen-margin: 20px
   card-padding: 16px
   section-gap: 12px
 ---
 
 ## Overview
 
-우리집 냉장고 (Refrigerator Manager) is a family-shared Android application for managing hierarchical storage locations, food inventory quantities, and expiry D-Day alerts. Its interface uses a calm, high-legibility light surface built on Material Design 3 with a deep teal accent and semantic expiry status badges.
+우리집 냉장고 (Refrigerator Manager) is a family-shared Android application for managing hierarchical storage locations, food inventory quantities, and expiry D-Day alerts. Its interface follows a Minimal Modern White style (Toss / Karrot inspired): white cards floating on a soft neutral canvas, charcoal ink typography, a restrained modern blue accent, and semantic expiry status badges. All text colors meet WCAG AA (4.5:1) against their backgrounds.
 
 ## Colors
 
 - Use `{colors.primary}` for primary call-to-action buttons, active filter chips, floating action buttons, and owner badges; restrict strong accent fills to one focal action per view.
-- Pair `{colors.background}` as the screen canvas with `{colors.surface}` cards bordered by `{colors.border-subtle}` and `{colors.surface-muted}` for recessed controls such as input fields, quantity steppers, and summary tiles.
+- Pair `{colors.background}` as the screen canvas with `{colors.surface}` cards and `{colors.surface-muted}` for recessed controls such as input fields, quantity steppers, and segmented tracks. `surface-muted` equals the canvas color, so recessed controls must sit on a `{colors.surface}` area (cards, sheets, form pages), never directly on the canvas.
 - Reserve semantic expiry tokens (`expired-*`, `today-*`, `expiring-*`, `safe-*`, `none-*`) exclusively for D-Day badges, summary status counters, and remaining-quantity urgency indicators so urgency states remain immediately distinguishable.
 
 ## Typography
@@ -102,7 +98,8 @@ spacing:
 ## Layout
 
 - Maintain consistent horizontal screen margins using `{spacing.screen-margin}` across top bars, cards, and bottom sheets.
-- Optimize for one-handed thumb-zone operation: keep bottom navigation limited to two primary tabs (`재고·장소`, `가족·알림`) and keep primary creation actions reachable via the floating action button or bottom sheets.
+- Optimize for one-handed thumb-zone operation: the bottom navigation has five tabs (`냉장고`, `장보기`, `등록` in the center, `오늘 메뉴`, `전체`); item registration lives on the `등록` tab page with a sticky bottom CTA.
+- Tab screens use an inline left-aligned `titleLarge` title with trailing actions instead of a TopAppBar.
 - Abbreviate storage location breadcrumbs deeper than four levels (`... > 냉동실 > 하단 서랍`) so paths stay readable on a single line.
 
 ## Shapes
@@ -114,7 +111,7 @@ spacing:
 ## Components
 
 - **Food Item Cards**: Present the item thumbnail or category icon, item name, a single semantic D-Day badge, location breadcrumb, remaining-quantity progress bar, and compact inline quantity controls without competing visual accents.
-- **Empty States**: Always include one clear next action (such as resetting active filters or opening the item registration sheet) alongside the empty-state message.
+- **Empty States**: Always include one clear next action (such as resetting active filters or opening the `등록` tab) alongside the empty-state message.
 - **Destructive Actions**: Gate irreversible or high-impact actions—such as deleting a storage location, discarding an item, or logging out—behind a confirmation `AlertDialog`.
 
 ## Do's and Don'ts
@@ -123,4 +120,6 @@ spacing:
 - **Do** show validation or submission errors adjacent to the triggering action.
 - **Don't** use background gradients or glow effects on cards or onboarding surfaces.
 - **Don't** introduce hardcoded hex color literals in screen composables when a semantic token exists.
+- **Don't** use emoji or text symbols such as `✓` for state; use `Icons.Outlined.*` vector icons.
+- **Don't** hardcode `fontSize` in new composables; pick a `MaterialTheme.typography` slot.
 - **Don't** stack multiple redundant warning badges on the same item card.

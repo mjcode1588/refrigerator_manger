@@ -147,7 +147,7 @@ private fun LaunchConnectionCheckingContent(
                     Icon(
                         imageVector = Icons.Outlined.Kitchen,
                         contentDescription = null,
-                        tint = FreshKitchenColors.PrimaryTealDeep,
+                        tint = FreshKitchenColors.Primary,
                         modifier = Modifier.size(38.dp),
                     )
                 }
@@ -176,7 +176,7 @@ private fun LaunchConnectionCheckingContent(
 
             CircularProgressIndicator(
                 modifier = Modifier.size(34.dp),
-                color = FreshKitchenColors.PrimaryTealDeep,
+                color = FreshKitchenColors.Primary,
                 trackColor = FreshKitchenColors.PrimarySoft,
                 strokeWidth = 3.dp,
             )
@@ -213,7 +213,7 @@ private fun LaunchConnectionCheckingContent(
                             .size(7.dp)
                             .alpha(dotAlpha)
                             .clip(CircleShape)
-                            .background(FreshKitchenColors.PrimaryTealDeep),
+                            .background(FreshKitchenColors.Primary),
                     )
                     Text(
                         text = state.stepLabel,
@@ -377,7 +377,7 @@ private fun LaunchConnectionFailedContent(
                     onClick = onRetry,
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                         contentColor = FreshKitchenColors.SurfaceWhite,
                     ),
                     modifier = Modifier

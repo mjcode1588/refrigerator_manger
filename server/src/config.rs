@@ -190,7 +190,7 @@ settings_struct! {
     ai_menu_pipeline: String = "fast",
     ai_menu_timeout_seconds: u64 = 75u64,
     ai_menu_recursion_limit: i64 = 15i64,
-    ai_menu_daily_limit_per_household: i64 = 1i64,
+    ai_menu_daily_limit_per_household: i64 = 3i64,
     ai_menu_max_inventory_items: usize = 30usize,
 
     // Phase 23 유튜브 검증

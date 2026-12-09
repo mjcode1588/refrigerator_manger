@@ -903,11 +903,13 @@ class MainViewModel @Inject constructor(
             }
             repository.createItem(hhId, finalRequest)
         }.onSuccess {
-            // 등록이 끝난 뒤에만 초안을 비운다 (AI 가져오기 대기열이 있으면 다음 품목을 채우고 시트 유지)
+            // 등록이 끝난 뒤에만 초안을 비운다 (AI 가져오기 대기열이 있으면 다음 품목을 채움)
+            // Phase 30: 등록 탭에 머물러 연속 등록할 수 있도록 결과는 스낵바로 알린다
             addItemDraft.onSubmitSucceeded()
+            _message.value = "'${request.name}'을(를) 등록했어요."
             runCatching { _activities.value = repository.getActivities(hhId) }
         }.onFailure {
-            // 실패 시 입력은 그대로 두고 시트 안에 오류를 표시한다
+            // 실패 시 입력은 그대로 두고 등록 버튼 위에 오류를 표시한다
             val text = readableError(it, "품목 등록에 실패했습니다.")
             addItemDraft.isSubmitting = false
             addItemDraft.submitError = text
@@ -918,10 +920,18 @@ class MainViewModel @Inject constructor(
     fun updateItem(
         itemId: Long,
         request: UpdateItemRequest,
+        newPhotos: CompressedItemPhotos? = null,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
-            repository.updateItem(hhId, itemId, request)
+            // Phase 32: 새 사진이 있으면 먼저 업로드하고 키를 담아 교체한다 (서버가 이전 파일 삭제)
+            val finalRequest = if (newPhotos != null) {
+                val (detailKey, thumbKey) = repository.uploadItemPhotos(hhId, newPhotos)
+                request.copy(detailImageKey = detailKey, thumbImageKey = thumbKey, clearImages = false)
+            } else {
+                request
+            }
+            repository.updateItem(hhId, itemId, finalRequest)
             _activities.value = repository.getActivities(hhId)
             _message.value = "품목 정보를 수정했습니다."
         }.onFailure { _message.value = readableError(it, "품목 수정에 실패했습니다.") }
@@ -1226,7 +1236,8 @@ class MainViewModel @Inject constructor(
         menuPollingJob = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         if (_aiMenuStatus.value?.isDailyLimitReached == true) {
-            _message.value = "오늘의 AI 메뉴 추천은 하루 1회만 이용할 수 있습니다. 내일 0시(KST)에 초기화됩니다."
+            val limit = _aiMenuStatus.value?.dailyLimit ?: 0
+            _message.value = "오늘의 AI 메뉴 추천은 하루 ${limit}회까지 이용할 수 있습니다. 내일 0시(KST)에 초기화됩니다."
             refreshMenuRecommendations()
             return@launch
         }

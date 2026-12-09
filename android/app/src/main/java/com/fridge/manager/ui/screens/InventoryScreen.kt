@@ -150,7 +150,6 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.StorageLocationNode
-import com.fridge.manager.ui.main.AddItemDraftState
 import com.fridge.manager.ui.components.AiItemImportSection
 import com.fridge.manager.ui.components.ItemEditBottomSheet
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
@@ -179,7 +178,7 @@ private enum class ExpiryQuickFilter(val label: String) {
     EXPIRED("만료 품목"),
 }
 
-private fun resolveLocationVector(loc: StorageLocationNode): ImageVector =
+internal fun resolveLocationVector(loc: StorageLocationNode): ImageVector =
     resolveLocationIconVector(loc)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -208,9 +207,9 @@ fun InventoryScreen(
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
-    addItemDraft: AddItemDraftState,
-    onCreateItem: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
-    onUpdateItem: (itemId: Long, request: UpdateItemRequest) -> Unit,
+    // Phase 30: 품목 등록은 `등록` 탭 페이지에서 한다. 인자는 현재 선택된 보관 장소(기본값 전달용).
+    onOpenAddItem: (Long?) -> Unit,
+    onUpdateItem: (itemId: Long, request: UpdateItemRequest, newPhotos: CompressedItemPhotos?) -> Unit,
     onAdjustQuantity: (FoodItem, Double) -> Unit,
     onMoveItem: (itemId: Long, newLocationId: Long) -> Unit,
     onConsumeItem: (itemId: Long, amount: Double?, remainingQuantity: Double?, note: String?) -> Unit,
@@ -229,13 +228,6 @@ fun InventoryScreen(
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
-    // Phase 27: 시트 열림 여부와 입력값은 ViewModel 초안에 둔다 (탭 이동·목록 갱신에도 유지)
-    var showAddItemSheet by addItemDraft::isSheetOpen
-    // 동기화 중 보관 장소 목록이 순간적으로 비어도 시트가 닫혔다 열리지 않도록 마지막 목록을 유지
-    var lastNonEmptyLocations by remember { mutableStateOf(flatLocations) }
-    if (flatLocations.isNotEmpty() && lastNonEmptyLocations !== flatLocations) {
-        lastNonEmptyLocations = flatLocations
-    }
     var showEditHouseholdNameDialog by remember { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
     var moveTargetItem by remember { mutableStateOf<FoodItem?>(null) }
@@ -312,8 +304,8 @@ fun InventoryScreen(
         floatingActionButton = {
             if (flatLocations.isNotEmpty()) {
                 ExtendedFloatingActionButton(
-                    onClick = { showAddItemSheet = true },
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    onClick = { onOpenAddItem(selectedLocationId) },
+                    containerColor = FreshKitchenColors.Primary,
                     contentColor = Color.White,
                     shape = FreshKitchenShapes.Pill,
                     icon = {
@@ -401,7 +393,7 @@ fun InventoryScreen(
                                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                                             color = FreshKitchenColors.TextPrimary,
                                         ),
-                                        cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
+                                        cursorBrush = SolidColor(FreshKitchenColors.Primary),
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
@@ -451,9 +443,22 @@ fun InventoryScreen(
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                text = if (hh.id == currentHouseholdId) "✓ ${hh.name}" else hh.name,
+                                                text = hh.name,
                                                 fontWeight = if (hh.id == currentHouseholdId) FontWeight.Bold else FontWeight.Normal,
                                             )
+                                        },
+                                        // Phase 31: 문자 기호(✓) 대신 체크 아이콘으로 현재 가구 표시
+                                        trailingIcon = if (hh.id == currentHouseholdId) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = "현재 가구",
+                                                    tint = FreshKitchenColors.Primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        } else {
+                                            null
                                         },
                                         onClick = {
                                             showHouseholdMenu = false
@@ -469,7 +474,7 @@ fun InventoryScreen(
                                         Icon(
                                             imageVector = Icons.Outlined.Edit,
                                             contentDescription = null,
-                                            tint = FreshKitchenColors.PrimaryTealDeep,
+                                            tint = FreshKitchenColors.Primary,
                                             modifier = Modifier.size(18.dp),
                                         )
                                     },
@@ -514,7 +519,7 @@ fun InventoryScreen(
                                     imageVector = Icons.Outlined.Tune,
                                     contentDescription = "필터 및 장소 관리",
                                     tint = if (selectedCategory != null || sortByName) {
-                                        FreshKitchenColors.PrimaryTealDeep
+                                        FreshKitchenColors.Primary
                                     } else {
                                         FreshKitchenColors.TextSecondary
                                     },
@@ -563,7 +568,7 @@ fun InventoryScreen(
                                     text = "다시 시도",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = FreshKitchenColors.PrimaryTealDeep,
+                                    color = FreshKitchenColors.Primary,
                                 )
                             }
                         }
@@ -697,7 +702,7 @@ fun InventoryScreen(
                                     },
                                     shape = FreshKitchenShapes.Control,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                        containerColor = FreshKitchenColors.Primary,
                                         contentColor = Color.White,
                                     ),
                                 ) {
@@ -867,7 +872,7 @@ fun InventoryScreen(
                                 sortByName = false
                             },
                         ) {
-                            Text("초기화", color = FreshKitchenColors.PrimaryTealDeep)
+                            Text("초기화", color = FreshKitchenColors.Primary)
                         }
                     }
                 }
@@ -986,7 +991,7 @@ fun InventoryScreen(
                     },
                     enabled = hhNameInput.trim().isNotEmpty(),
                     shape = FreshKitchenShapes.Control,
-                    colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.PrimaryTealDeep),
+                    colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.Primary),
                 ) { Text("저장") }
             },
             dismissButton = {
@@ -1083,37 +1088,6 @@ fun InventoryScreen(
         )
     }
 
-    val addItemLocations = flatLocations.ifEmpty { lastNonEmptyLocations }
-    if (showAddItemSheet && addItemLocations.isNotEmpty()) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showAddItemSheet = false },
-            sheetState = sheetState,
-            containerColor = FreshKitchenColors.SurfaceWhite,
-            shape = FreshKitchenShapes.Sheet,
-            dragHandle = {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 12.dp, bottom = 4.dp)
-                        .width(40.dp)
-                        .height(4.dp)
-                        .clip(FreshKitchenShapes.Pill)
-                        .background(FreshKitchenColors.NeutralTrack),
-                )
-            },
-        ) {
-            AddItemSheetContent(
-                draft = addItemDraft,
-                flatLocations = addItemLocations,
-                categories = availableCategories,
-                initialLocationId = selectedLocationId ?: addItemLocations.first().id,
-                onDismiss = { showAddItemSheet = false },
-                // 시트는 등록 성공 시 ViewModel 이 닫는다 (실패 시 입력 유지)
-                onSubmit = onCreateItem,
-            )
-        }
-    }
-
     if (detailTargetItem != null) {
         val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -1165,8 +1139,8 @@ fun InventoryScreen(
             categories = availableCategories,
             flatLocations = flatLocations,
             onDismiss = { editTargetItem = null },
-            onSave = { req ->
-                onUpdateItem(editing.id, req)
+            onSave = { req, newPhotos ->
+                onUpdateItem(editing.id, req, newPhotos)
                 editTargetItem = null
             },
         )
@@ -1186,7 +1160,7 @@ private fun SummaryStatCard(
     modifier: Modifier = Modifier,
 ) {
     val borderColor by animateColorAsState(
-        targetValue = if (selected) FreshKitchenColors.PrimaryTealDeep else Color.Transparent,
+        targetValue = if (selected) FreshKitchenColors.Primary else Color.Transparent,
         animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
         label = "stat_border",
     )
@@ -1234,7 +1208,7 @@ private fun SummaryStatCard(
 }
 
 @Composable
-private fun LocationPillChip(
+internal fun LocationPillChip(
     label: String,
     leadingIcon: ImageVector? = null,
     leadingIconTint: Color? = null,
@@ -1243,12 +1217,12 @@ private fun LocationPillChip(
     onClick: () -> Unit,
 ) {
     val containerColor by animateColorAsState(
-        targetValue = if (selected) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.SurfaceWhite,
+        targetValue = if (selected) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceWhite,
         animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
         label = "chip_bg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.BorderSubtle,
+        targetValue = if (selected) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
         animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
         label = "chip_border",
     )
@@ -1526,7 +1500,7 @@ private fun FreshItemCard(
             val remainingBarColor = when {
                 remainingPercent <= 25 -> FreshKitchenColors.ExpiredText
                 remainingPercent <= 50 -> FreshKitchenColors.ExpiringText
-                else -> FreshKitchenColors.PrimaryTealDeep
+                else -> FreshKitchenColors.Primary
             }
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1642,7 +1616,7 @@ private fun FreshItemCard(
                     ActionPillButton(
                         label = "소비",
                         icon = Icons.Outlined.Check,
-                        bgColor = FreshKitchenColors.PrimaryTealDeep,
+                        bgColor = FreshKitchenColors.Primary,
                         contentColor = Color.White,
                         onClick = { onConsumeItem(item.id) },
                     )
@@ -1685,927 +1659,6 @@ private fun ActionPillButton(
                 softWrap = false,
             )
         }
-    }
-}
-
-/** 초안 값을 읽고 쓰는 지역 위임 프로퍼티 (없는 값은 기본값으로 해석). */
-private class DraftField<T>(private val get: () -> T, private val set: (T) -> Unit) {
-    operator fun getValue(thisRef: Any?, property: KProperty<*>): T = get()
-    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) = set(value)
-}
-
-private enum class PhotoScanMode(val label: String, val hint: String) {
-    INGREDIENT("식재료 사진", "실물 식재료를 찍어 2단계 WebP(1280px/400px)로 저장합니다."),
-    RECEIPT("영수증", "영수증을 촬영해 구매 내역 참고용 이미지로 함께 보관합니다."),
-    BARCODE("바코드", "상품 바코드 라벨을 촬영해 품목 이미지로 첨부합니다."),
-}
-
-@Composable
-private fun AddItemSheetContent(
-    draft: AddItemDraftState,
-    flatLocations: List<StorageLocationNode>,
-    categories: List<HouseholdCategory>,
-    initialLocationId: Long,
-    onDismiss: () -> Unit,
-    onSubmit: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
-) {
-    val context = LocalContext.current
-    val availableCategories = remember(categories) { effectiveCategories(categories) }
-    // Phase 27: 입력값은 ViewModel 초안(draft)에 저장한다. 이 시트가 다시 구성되어도 유지된다.
-    var name by draft::name
-    var locationId by DraftField(
-        get = { draft.resolveLocationId(flatLocations.map { it.id }, initialLocationId) },
-        set = { draft.locationId = it },
-    )
-    var category by DraftField(
-        get = { draft.resolveCategory(availableCategories.map { it.code }) },
-        set = { draft.category = it },
-    )
-    var qty by draft::quantity
-    var unit by draft::unit
-    var expiryType by draft::expiryType
-    var expiryDate by draft::expiryDate
-    var memo by draft::memo
-    var scanMode by DraftField(
-        get = {
-            PhotoScanMode.entries.firstOrNull { it.name == draft.scanModeName }
-                ?: PhotoScanMode.INGREDIENT
-        },
-        set = { draft.scanModeName = it.name },
-    )
-    var compressedPhotos by draft::photos
-    var photoError by remember { mutableStateOf<String?>(null) }
-    var isCompressingPhoto by remember { mutableStateOf(false) }
-    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
-    val coroutineScope = rememberCoroutineScope()
-
-    val handlePickedUri: (Uri, String?) -> Unit = { uri, tempFilePath ->
-        coroutineScope.launch {
-            isCompressingPhoto = true
-            photoError = null
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    Result.success(ImageCompressor.compressFromUri(context, uri))
-                } catch (err: Throwable) {
-                    Result.failure(err)
-                } finally {
-                    if (!tempFilePath.isNullOrBlank()) {
-                        runCatching { File(tempFilePath).delete() }
-                    }
-                }
-            }
-            isCompressingPhoto = false
-            result.onSuccess { photos ->
-                compressedPhotos = photos
-                photoError = null
-            }.onFailure { err ->
-                photoError = err.message ?: "이미지를 처리할 수 없습니다."
-            }
-        }
-    }
-
-    val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) {
-            handlePickedUri(uri, null)
-        }
-    }
-
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture(),
-    ) { success ->
-        val uri = pendingCameraUri
-        val tempPath = pendingCameraFilePath
-        pendingCameraUri = null
-        pendingCameraFilePath = null
-        if (success && uri != null) {
-            handlePickedUri(uri, tempPath)
-        } else if (!tempPath.isNullOrBlank()) {
-            runCatching { File(tempPath).delete() }
-        }
-    }
-
-    val selectedLoc = flatLocations.find { it.id == locationId } ?: flatLocations.first()
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    tint = FreshKitchenColors.PrimaryTealDeep,
-                    modifier = Modifier.size(24.dp),
-                )
-                Text(
-                    text = "새 품목 등록",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = FreshKitchenColors.TextPrimary,
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (draft.hasContent && !draft.isSubmitting) {
-                    TextButton(onClick = { draft.clearFields() }) {
-                        Text(
-                            text = "초기화",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = FreshKitchenColors.TextMuted,
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(FreshKitchenColors.SurfaceMuted)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "닫기",
-                        tint = FreshKitchenColors.TextMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        // Phase 28: AI 챗봇 사진 인식 결과(JSON) 붙여넣기
-        AiItemImportSection(
-            draft = draft,
-            categories = availableCategories,
-            locations = flatLocations,
-        )
-
-        // Photo Registration Section (Optional)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = FreshKitchenColors.SurfaceMuted,
-            border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "사진으로 등록 (선택)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = FreshKitchenColors.TextPrimary,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = FreshKitchenColors.PrimarySoft,
-                    ) {
-                        Text(
-                            text = "WebP 자동 압축",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = FreshKitchenColors.PrimaryTealDeep,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-
-                // Scan Mode Chips
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PhotoScanMode.entries.forEach { mode ->
-                        val selected = scanMode == mode
-                        Surface(
-                            onClick = { scanMode = mode },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.SurfaceWhite,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.BorderSubtle,
-                            ),
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Color.White else FreshKitchenColors.TextPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = scanMode.hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FreshKitchenColors.TextMuted,
-                )
-
-                // Camera / Gallery Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        onClick = {
-                            runCatching {
-                                val photoDir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
-                                val photoFile = File.createTempFile("item_", ".jpg", photoDir)
-                                val uri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    photoFile,
-                                )
-                                uri to photoFile.absolutePath
-                            }.onSuccess { (uri, path) ->
-                                pendingCameraUri = uri
-                                pendingCameraFilePath = path
-                                cameraLauncher.launch(uri)
-                            }.onFailure { err ->
-                                photoError = err.message ?: "카메라를 실행할 수 없습니다."
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = FreshKitchenColors.SurfaceWhite,
-                        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 11.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CameraAlt,
-                                contentDescription = null,
-                                tint = FreshKitchenColors.PrimaryTealDeep,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "카메라 촬영",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.TextPrimary,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = { galleryLauncher.launch("image/*") },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = FreshKitchenColors.SurfaceWhite,
-                        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 11.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
-                                contentDescription = null,
-                                tint = FreshKitchenColors.PrimaryTealDeep,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "앨범에서 선택",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.TextPrimary,
-                            )
-                        }
-                    }
-                }
-
-                if (isCompressingPhoto) {
-                    Text(
-                        text = "사진을 최적화(WebP 압축)하는 중...",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FreshKitchenColors.PrimaryTealDeep,
-                    )
-                }
-
-                // Preview Card
-                val previewPhotos = compressedPhotos
-                if (previewPhotos != null) {
-                    val thumbBitmap = remember(previewPhotos) {
-                        BitmapFactory.decodeByteArray(
-                            previewPhotos.thumbBytes,
-                            0,
-                            previewPhotos.thumbBytes.size,
-                        )?.asImageBitmap()
-                    }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = FreshKitchenColors.SurfaceWhite,
-                        border = BorderStroke(1.dp, FreshKitchenColors.PrimaryTealDeep.copy(alpha = 0.25f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (thumbBitmap != null) {
-                                Image(
-                                    bitmap = thumbBitmap,
-                                    contentDescription = "선택된 사진 미리보기",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Text(
-                                    text = "${scanMode.label} 첨부 준비 완료",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FreshKitchenColors.PrimaryTealDeep,
-                                )
-                                Text(
-                                    text = "상세 ${(previewPhotos.detailBytes.size / 1024).coerceAtLeast(1)}KB · 썸네일 ${(previewPhotos.thumbBytes.size / 1024).coerceAtLeast(1)}KB (WebP)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = FreshKitchenColors.TextMuted,
-                                )
-                            }
-                            IconButton(
-                                onClick = { compressedPhotos = null },
-                                modifier = Modifier.size(28.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "사진 제거",
-                                    tint = FreshKitchenColors.TextMuted,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                } else if (photoError != null) {
-                    Text(
-                        text = photoError!!,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FreshKitchenColors.ExpiredText,
-                    )
-                }
-            }
-        }
-
-        // Item Name
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "품목명 *",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = FreshKitchenColors.TextPrimary,
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(FreshKitchenColors.SurfaceMuted)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (name.isEmpty()) {
-                        Text(
-                            text = "예: 서울우유 1L, 대파 1단",
-                            color = FreshKitchenColors.TextMuted,
-                            fontSize = 15.sp,
-                        )
-                    }
-                    BasicTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = FreshKitchenColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (name.isNotEmpty()) {
-                    IconButton(onClick = { name = "" }, modifier = Modifier.size(26.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Cancel,
-                            contentDescription = "지우기",
-                            tint = FreshKitchenColors.TextMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Storage Location (Mint-tinted Card with Grid Chips)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "보관 장소 *",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = FreshKitchenColors.TextPrimary,
-                )
-                Text(
-                    text = "장소 선택 가능",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FreshKitchenColors.TextMuted,
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = FreshKitchenColors.MintGlow,
-                border = BorderStroke(1.dp, FreshKitchenColors.MintBorder),
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // Breadcrumb pill
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = resolveLocationVector(selectedLoc),
-                            contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = FreshKitchenColors.PrimarySoft,
-                        ) {
-                            Text(
-                                text = selectedLoc.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = FreshKitchenColors.PrimaryDark,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "빠른 위치 변경",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FreshKitchenColors.TextMuted,
-                    )
-
-                    // 2-column grid of locations
-                    val rows = flatLocations.chunked(2)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        rows.forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                pair.forEach { loc ->
-                                    val isSel = loc.id == locationId
-                                    Surface(
-                                        onClick = { locationId = loc.id },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (isSel) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.SurfaceWhite,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isSel) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.BorderSubtle,
-                                        ),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                        ) {
-                                            if (isSel) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Check,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp),
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                            }
-                                            Text(
-                                                text = loc.name,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = if (isSel) Color.White else FreshKitchenColors.TextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (pair.size == 1) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Category Chips
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "카테고리",
-                style = MaterialTheme.typography.labelLarge,
-                color = FreshKitchenColors.TextPrimary,
-            )
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                availableCategories.forEach { cat ->
-                    val visual = cat.toVisual()
-                    LocationPillChip(
-                        label = visual.label,
-                        leadingIcon = visual.icon,
-                        leadingIconTint = visual.accent,
-                        selected = category.equals(cat.code, ignoreCase = true),
-                        onClick = { category = cat.code },
-                    )
-                }
-            }
-        }
-
-        // Quantity & Unit
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "수량 및 단위",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = FreshKitchenColors.TextPrimary,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Stitch stepper with teal + button
-                Row(
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(FreshKitchenColors.SurfaceMuted)
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(FreshKitchenColors.SurfaceWhite)
-                            .clickable { if (qty > 1.0) qty -= 1.0 },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("−", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    }
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)) {
-                                append(if (qty % 1.0 == 0.0) qty.toInt().toString() else qty.toString())
-                            }
-                            withStyle(SpanStyle(fontSize = 12.sp, color = FreshKitchenColors.TextMuted)) {
-                                append(" 수량")
-                            }
-                        },
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(FreshKitchenColors.PrimaryTealDeep)
-                            .clickable { qty += 1.0 },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("+", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-                    }
-                }
-
-                // Unit soft input
-                Row(
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(FreshKitchenColors.SurfaceMuted)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "단위:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreshKitchenColors.TextMuted,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    BasicTextField(
-                        value = unit,
-                        onValueChange = { unit = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = FreshKitchenColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "자주 쓰는 단위:",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FreshKitchenColors.TextMuted,
-                )
-                listOf("개", "단", "봉", "팩", "병", "g", "kg", "ml").forEach { preset ->
-                    val isSel = unit == preset
-                    Surface(
-                        onClick = { unit = preset },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isSel) FreshKitchenColors.PrimarySoft else FreshKitchenColors.SurfaceMuted,
-                    ) {
-                        Text(
-                            text = preset,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSel) FreshKitchenColors.PrimaryDark else FreshKitchenColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Expiry Type Segmented Pill & Date
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = FreshKitchenColors.CanvasBackground,
-            border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Text(
-                            text = "기한 관리",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = FreshKitchenColors.TextPrimary,
-                        )
-                    }
-                    Text(
-                        text = if (expiryType == "NONE") "기한 없음" else "D-7 기본 추천",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = FreshKitchenColors.PrimaryTealDeep,
-                    )
-                }
-
-                // 3-tab Segmented Track
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(FreshKitchenColors.SurfaceMuted)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf("USE_BY" to "소비기한", "BEST_BEFORE" to "유통기한", "NONE" to "기한 없음").forEach { (code, label) ->
-                        val isSel = expiryType == code
-                        Surface(
-                            onClick = { expiryType = code },
-                            shape = RoundedCornerShape(9.dp),
-                            color = if (isSel) FreshKitchenColors.SurfaceWhite else Color.Transparent,
-                            shadowElevation = if (isSel) 1.dp else 0.dp,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSel) FreshKitchenColors.TextPrimary else FreshKitchenColors.TextMuted,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (expiryType != "NONE") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(FreshKitchenColors.SurfaceWhite)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicTextField(
-                            value = expiryDate,
-                            onValueChange = { expiryDate = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = FreshKitchenColors.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월").forEach { (days, label) ->
-                            Surface(
-                                onClick = { expiryDate = LocalDate.now().plusDays(days).toString() },
-                                shape = RoundedCornerShape(999.dp),
-                                color = FreshKitchenColors.SurfaceWhite,
-                                border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = FreshKitchenColors.TextPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Memo (optional)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(FreshKitchenColors.SurfaceMuted)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f)) {
-                if (memo.isEmpty()) {
-                    Text(
-                        text = "메모 (선택, 예: 소분 밀폐 포장)",
-                        color = FreshKitchenColors.TextMuted,
-                        fontSize = 14.sp,
-                    )
-                }
-                BasicTextField(
-                    value = memo,
-                    onValueChange = { memo = it },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = FreshKitchenColors.TextPrimary,
-                        fontSize = 14.sp,
-                    ),
-                    cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        draft.submitError?.let { error ->
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Button(
-            onClick = {
-                if (name.isNotBlank() && !draft.isSubmitting) {
-                    onSubmit(
-                        CreateItemRequest(
-                            locationId = locationId,
-                            name = name.trim(),
-                            category = category,
-                            quantity = qty,
-                            unit = unit.ifBlank { "개" },
-                            expiryDate = if (expiryType == "NONE") null else expiryDate.trim().ifBlank { null },
-                            expiryType = expiryType,
-                            memo = memo.trim().ifBlank { null },
-                        ),
-                        compressedPhotos,
-                    )
-                }
-            },
-            enabled = name.isNotBlank() && !draft.isSubmitting && !isCompressingPhoto,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = FreshKitchenColors.PrimaryTealDeep,
-                contentColor = Color.White,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = if (draft.isSubmitting) "등록 중..." else "등록하기",
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Info,
-                contentDescription = null,
-                tint = FreshKitchenColors.TextMuted,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = "등록 시 가족 구성원에게 알림이 전송됩니다.",
-                style = MaterialTheme.typography.labelSmall,
-                color = FreshKitchenColors.TextMuted,
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -2749,7 +1802,7 @@ private fun FoodItemDetailSheetContent(
                     Icon(
                         imageVector = Icons.Outlined.Edit,
                         contentDescription = "정보 수정",
-                        tint = FreshKitchenColors.PrimaryTealDeep,
+                        tint = FreshKitchenColors.Primary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -2871,7 +1924,7 @@ private fun FoodItemDetailSheetContent(
                                 text = "+",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.PrimaryTealDeep,
+                                color = FreshKitchenColors.Primary,
                             )
                         }
                     }
@@ -2911,7 +1964,7 @@ private fun FoodItemDetailSheetContent(
                         Icon(
                             imageVector = Icons.Rounded.Place,
                             contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
+                            tint = FreshKitchenColors.Primary,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
@@ -2924,7 +1977,7 @@ private fun FoodItemDetailSheetContent(
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = FreshKitchenColors.SurfaceWhite,
-                        border = BorderStroke(1.dp, FreshKitchenColors.PrimaryTealDeep.copy(alpha = 0.25f)),
+                        border = BorderStroke(1.dp, FreshKitchenColors.Primary.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable(onClick = onMoveClick),
@@ -2937,14 +1990,14 @@ private fun FoodItemDetailSheetContent(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
                                 contentDescription = null,
-                                tint = FreshKitchenColors.PrimaryTealDeep,
+                                tint = FreshKitchenColors.Primary,
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
                                 text = "장소 이동",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.PrimaryTealDeep,
+                                color = FreshKitchenColors.Primary,
                             )
                         }
                     }
@@ -2965,7 +2018,7 @@ private fun FoodItemDetailSheetContent(
                                     withStyle(
                                         SpanStyle(
                                             color = if (isLast) {
-                                                FreshKitchenColors.PrimaryTealDeep
+                                                FreshKitchenColors.Primary
                                             } else {
                                                 FreshKitchenColors.TextSecondary
                                             },
@@ -3029,7 +2082,7 @@ private fun FoodItemDetailSheetContent(
                             text = statusLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = FreshKitchenColors.PrimaryTealDeep,
+                            color = FreshKitchenColors.Primary,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
@@ -3185,7 +2238,7 @@ private fun FoodItemDetailSheetContent(
                     .height(50.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                     contentColor = Color.White,
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
@@ -3217,10 +2270,11 @@ private fun PartialConsumeInlineCard(
     onRecordRemaining: (remainingQuantity: Double, note: String?) -> Unit,
 ) {
     val totalQty = item.quantity.coerceAtLeast(0.0)
-    val initialConsumed = ((totalQty * 0.5) * 100.0).roundToInt() / 100.0
-    val initialRemaining = ((totalQty - initialConsumed) * 100.0).roundToInt() / 100.0
+    // Phase 33: 기본값은 "아직 안 먹음" — 먹은 양 0 / 남은 양 100%, 프리셋 미선택
+    val initialConsumed = 0.0
+    val initialRemaining = (totalQty * 100.0).roundToInt() / 100.0
 
-    var selectedPresetIndex by remember(item.id, item.quantity) { mutableStateOf<Int?>(1) }
+    var selectedPresetIndex by remember(item.id, item.quantity) { mutableStateOf<Int?>(null) }
     var consumedText by remember(item.id, item.quantity) { mutableStateOf(formatQuantityValue(initialConsumed)) }
     var remainingText by remember(item.id, item.quantity) { mutableStateOf(formatQuantityValue(initialRemaining)) }
     var noteText by remember(item.id) { mutableStateOf("") }
@@ -3257,7 +2311,7 @@ private fun PartialConsumeInlineCard(
                 Icon(
                     imageVector = Icons.Outlined.Timer,
                     contentDescription = null,
-                    tint = FreshKitchenColors.PrimaryTealDeep,
+                    tint = FreshKitchenColors.Primary,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
@@ -3290,10 +2344,10 @@ private fun PartialConsumeInlineCard(
                                     remainingText = formatQuantityValue(r.coerceAtLeast(0.0))
                                 },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.SurfaceWhite,
+                            color = if (isSelected) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceWhite,
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.BorderSubtle,
+                                if (isSelected) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
                             ),
                         ) {
                             Column(
@@ -3369,7 +2423,7 @@ private fun PartialConsumeInlineCard(
                         text = "남은 양 (${item.unit})",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = FreshKitchenColors.PrimaryTealDeep,
+                        color = FreshKitchenColors.Primary,
                     )
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -3390,7 +2444,7 @@ private fun PartialConsumeInlineCard(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             textStyle = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.ExtraBold,
-                                color = FreshKitchenColors.PrimaryTealDeep,
+                                color = FreshKitchenColors.Primary,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3413,12 +2467,14 @@ private fun PartialConsumeInlineCard(
                     Text(
                         text = if (effectiveRemaining <= 0.0) {
                             "전량 소비 완료 처리됩니다"
+                        } else if (effectiveConsumed <= 0.0) {
+                            "먹은 양을 고르거나 입력해 주세요 (현재 ${formatQuantityValue(effectiveRemaining)} ${item.unit}, 100%)"
                         } else {
                             "기록 후 남은 양: ${formatQuantityValue(effectiveRemaining)} ${item.unit} ($remainingPercent% 남음)"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = FreshKitchenColors.PrimaryTealDeep,
+                        color = FreshKitchenColors.Primary,
                     )
                     Box(
                         modifier = Modifier
@@ -3432,7 +2488,7 @@ private fun PartialConsumeInlineCard(
                                 .fillMaxWidth(remainingRatio)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(FreshKitchenColors.PrimaryTealDeep),
+                                .background(FreshKitchenColors.Primary),
                         )
                     }
                 }
@@ -3478,7 +2534,7 @@ private fun PartialConsumeInlineCard(
                     enabled = isValid,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                         contentColor = Color.White,
                     ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
@@ -3504,7 +2560,7 @@ private object RemoteWebpImageCache {
 }
 
 @Composable
-private fun RemoteWebpImage(
+internal fun RemoteWebpImage(
     imageUrl: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,

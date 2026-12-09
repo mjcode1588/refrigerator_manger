@@ -119,7 +119,7 @@ class AiItemImportTest {
 
     @Test
     fun `draft fills the first item and queues the rest`() {
-        val draft = AddItemDraftState(today = { today }).apply { isSheetOpen = true }
+        val draft = AddItemDraftState(today = { today })
         val resolved = AiItemImport.parse(
             """[{"name":"우유","category":"DAIRY","location":"냉장실","quantity":2,"unit":"팩",
                 "expiry_type":"USE_BY","expiry_date":"2026-12-20","memo":"저지방"},
@@ -139,10 +139,9 @@ class AiItemImportTest {
         assertEquals("", draft.importText)
         assertEquals(listOf("대파"), draft.importQueue.map { it.name })
 
-        // 등록 성공 → 다음 품목이 채워지고 시트는 열린 채 유지
+        // 등록 성공 → 다음 품목이 채워짐
         draft.isSubmitting = true
         draft.onSubmitSucceeded()
-        assertTrue(draft.isSheetOpen)
         assertFalse(draft.isSubmitting)
         assertEquals("대파", draft.name)
         assertNull(draft.category)
@@ -152,9 +151,8 @@ class AiItemImportTest {
         assertEquals("", draft.memo)
         assertTrue(draft.importQueue.isEmpty())
 
-        // 마지막 품목 등록 성공 → 전부 비우고 닫힘
+        // 마지막 품목 등록 성공 → 전부 비움
         draft.onSubmitSucceeded()
-        assertFalse(draft.isSheetOpen)
         assertFalse(draft.hasContent)
     }
 

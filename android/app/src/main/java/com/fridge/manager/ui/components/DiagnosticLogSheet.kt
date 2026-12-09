@@ -182,7 +182,7 @@ fun DiagnosticErrorBannerCard(
                         onClick = onRetry,
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                            containerColor = FreshKitchenColors.Primary,
                         ),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -239,7 +239,7 @@ fun DiagnosticLogBottomSheet(
                     Icon(
                         imageVector = Icons.Outlined.BugReport,
                         contentDescription = null,
-                        tint = FreshKitchenColors.PrimaryTealDeep,
+                        tint = FreshKitchenColors.Primary,
                         modifier = Modifier.size(22.dp),
                     )
                     Column {
@@ -292,7 +292,7 @@ fun DiagnosticLogBottomSheet(
                             enabled = !isSending,
                             shape = FreshKitchenShapes.Control,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                containerColor = FreshKitchenColors.Primary,
                             ),
                             modifier = Modifier.weight(1f),
                         ) {
@@ -384,7 +384,7 @@ fun DiagnosticLogBottomSheet(
                                         Icon(
                                             imageVector = Icons.Outlined.ContentCopy,
                                             contentDescription = "복사",
-                                            tint = FreshKitchenColors.PrimaryTealDeep,
+                                            tint = FreshKitchenColors.Primary,
                                             modifier = Modifier.size(16.dp),
                                         )
                                     }

@@ -90,7 +90,7 @@ fun FeatureRequestBottomSheet(
                 Icon(
                     imageVector = Icons.Outlined.Lightbulb,
                     contentDescription = null,
-                    tint = FreshKitchenColors.PrimaryTealDeep,
+                    tint = FreshKitchenColors.Primary,
                     modifier = Modifier.size(22.dp),
                 )
                 Column {
@@ -116,7 +116,7 @@ fun FeatureRequestBottomSheet(
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                            selectedLabelColor = FreshKitchenColors.Primary,
                         ),
                     )
                 }
@@ -154,7 +154,7 @@ fun FeatureRequestBottomSheet(
                 enabled = !isSubmitting && title.isNotBlank() && content.isNotBlank(),
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                     contentColor = Color.White,
                 ),
                 modifier = Modifier.fillMaxWidth(),
@@ -183,7 +183,7 @@ fun FeatureRequestBottomSheet(
                     items(items, key = { it.id }) { item ->
                         val (statusLabel, statusBg, statusFg) = when (item.status) {
                             "DONE" -> Triple("완료", FreshKitchenColors.SafeBg, FreshKitchenColors.SafeText)
-                            "IN_PROGRESS" -> Triple("진행 중", FreshKitchenColors.PrimarySoft, FreshKitchenColors.PrimaryTealDeep)
+                            "IN_PROGRESS" -> Triple("진행 중", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
                             else -> Triple("접수됨", FreshKitchenColors.TodayBg, FreshKitchenColors.TodayText)
                         }
                         val catLabel = FeedbackCategories.firstOrNull { it.first == item.category }?.second ?: item.category

@@ -162,7 +162,7 @@ fun StorageLocationManagementBottomSheet(
                     },
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                     ),
                 ) {
                     Icon(
@@ -217,7 +217,7 @@ fun StorageLocationManagementBottomSheet(
                                 Icon(
                                     imageVector = resolveLocationIconVector(loc),
                                     contentDescription = null,
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
+                                    tint = FreshKitchenColors.Primary,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -274,7 +274,7 @@ fun StorageLocationManagementBottomSheet(
                                     Icon(
                                         imageVector = Icons.Outlined.SubdirectoryArrowRight,
                                         contentDescription = "하위 추가",
-                                        tint = FreshKitchenColors.PrimaryTealDeep,
+                                        tint = FreshKitchenColors.Primary,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -418,7 +418,7 @@ private fun LocationEditorDialog(
                             shape = FreshKitchenShapes.Pill,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                                selectedLabelColor = FreshKitchenColors.Primary,
                             ),
                         )
                     }
@@ -444,7 +444,7 @@ private fun LocationEditorDialog(
                                 FreshKitchenColors.SurfaceMuted
                             },
                             border = if (selected) {
-                                BorderStroke(1.5.dp, FreshKitchenColors.PrimaryTealDeep)
+                                BorderStroke(1.5.dp, FreshKitchenColors.Primary)
                             } else {
                                 null
                             },
@@ -457,7 +457,7 @@ private fun LocationEditorDialog(
                                     imageVector = choice.icon,
                                     contentDescription = choice.label,
                                     tint = if (selected) {
-                                        FreshKitchenColors.PrimaryTealDeep
+                                        FreshKitchenColors.Primary
                                     } else {
                                         FreshKitchenColors.TextSecondary
                                     },
@@ -484,7 +484,7 @@ private fun LocationEditorDialog(
                         shape = FreshKitchenShapes.Pill,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                            selectedLabelColor = FreshKitchenColors.Primary,
                         ),
                     )
                     flatLocations.forEach { candidate ->
@@ -503,7 +503,7 @@ private fun LocationEditorDialog(
                             shape = FreshKitchenShapes.Pill,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                                selectedLabelColor = FreshKitchenColors.Primary,
                             ),
                         )
                     }
@@ -515,7 +515,7 @@ private fun LocationEditorDialog(
                 onClick = { onConfirm(name.trim(), storageType, iconKey, selectedParentId) },
                 enabled = name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                 ),
             ) {
                 Text(if (initial == null) "추가" else "저장")
@@ -652,7 +652,7 @@ private fun LocationDeleteDialog(
                                         shape = FreshKitchenShapes.Pill,
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                                            selectedLabelColor = FreshKitchenColors.Primary,
                                         ),
                                     )
                                 }
@@ -703,7 +703,7 @@ private fun LocationDeleteDialog(
                 enabled = canConfirm,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (selectedStrategy == "move") {
-                        FreshKitchenColors.PrimaryTealDeep
+                        FreshKitchenColors.Primary
                     } else {
                         FreshKitchenColors.ExpiredText
                     },
