@@ -1,7 +1,8 @@
 -- Ported from Alembic revision 0007_add_household_categories (generated via `alembic upgrade --sql`)
+-- NOTE: SQLite 전용으로 PK `id` 를 INTEGER(rowid 별칭)로 보정함 (Alembic 원본은 BIGINT 라 자동증가되지 않음)
 
 CREATE TABLE household_categories (
-    id BIGINT NOT NULL, 
+    id INTEGER NOT NULL, 
     household_id BIGINT NOT NULL, 
     code VARCHAR(30) NOT NULL, 
     name VARCHAR(50) NOT NULL, 

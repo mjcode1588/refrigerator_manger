@@ -1,7 +1,8 @@
 -- Ported from Alembic revision 0005_add_shopping_items (generated via `alembic upgrade --sql`)
+-- NOTE: SQLite 전용으로 PK `id` 를 INTEGER(rowid 별칭)로 보정함 (Alembic 원본은 BIGINT 라 자동증가되지 않음)
 
 CREATE TABLE shopping_items (
-    id BIGINT NOT NULL, 
+    id INTEGER NOT NULL, 
     household_id BIGINT NOT NULL, 
     name VARCHAR(150) NOT NULL, 
     category VARCHAR(30) DEFAULT 'ETC' NOT NULL, 

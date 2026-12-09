@@ -34,6 +34,8 @@ pub struct AppError {
     pub status: StatusCode,
     pub details: Map<String, Value>,
     pub kind: ErrorKind,
+    /// 내부 원인 메시지 (로그/디버깅용, 응답에는 노출하지 않음)
+    pub internal_message: Option<String>,
 }
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -47,6 +49,7 @@ impl AppError {
             status: StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
             details: Map::new(),
             kind: ErrorKind::App,
+            internal_message: None,
         }
     }
 
@@ -87,6 +90,7 @@ impl AppError {
             status: StatusCode::UNPROCESSABLE_ENTITY,
             details: Map::new(),
             kind: ErrorKind::Validation(detail),
+            internal_message: None,
         }
     }
 
@@ -100,6 +104,7 @@ impl AppError {
             kind: ErrorKind::Internal {
                 error_type: error_type.to_string(),
             },
+            internal_message: Some(err.to_string()),
         }
     }
 
