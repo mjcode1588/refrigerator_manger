@@ -1,9 +1,466 @@
-//! `app/api/routers/locations.py` 포팅.
+//! `app/api/routers/locations.py` 포팅 — 자유 트리형 보관 장소.
 
-use axum::Router;
+use std::collections::{HashMap, HashSet};
 
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, patch};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::auth::HouseholdMember;
+use crate::db::{Tx, Value};
+use crate::error::{AppError, AppResult};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::params;
+use crate::routes::items::common::{
+    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, err_ge, placeholders,
+};
+use crate::services::activity::record_activity;
+use crate::services::locations::{
+    LOCATION_COLUMNS, LocationNodeInfo, StorageLocation, build_location_paths, build_location_tree,
+    collect_descendant_ids, would_create_cycle,
+};
+use crate::services::media::delete_media_file;
 use crate::state::AppState;
+use crate::time::utc_now;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route(
+            "/households/{household_id}/locations",
+            get(list_locations).post(create_location),
+        )
+        .route(
+            "/households/{household_id}/locations/{location_id}",
+            patch(update_location).delete(delete_location),
+        )
+}
+
+const STORAGE_TYPES: &[&str] = &["FRIDGE", "FREEZER", "PANTRY", "ROOM_TEMP", "CUSTOM"];
+
+#[derive(Debug, Serialize)]
+pub struct LocationNodeResponse {
+    pub id: i64,
+    pub household_id: i64,
+    pub parent_id: Option<i64>,
+    pub name: String,
+    pub storage_type: String,
+    pub icon: Option<String>,
+    pub sort_order: i64,
+    pub depth: i64,
+    pub full_path: String,
+    pub children: Vec<LocationNodeResponse>,
+}
+
+impl LocationNodeResponse {
+    fn flat(loc: &StorageLocation, depth: i64, full_path: String) -> Self {
+        LocationNodeResponse {
+            id: loc.id,
+            household_id: loc.household_id,
+            parent_id: loc.parent_id,
+            name: loc.name.clone(),
+            storage_type: loc.storage_type.clone(),
+            icon: loc.icon.clone(),
+            sort_order: loc.sort_order,
+            depth,
+            full_path,
+            children: Vec::new(),
+        }
+    }
+
+    fn from_node(node: &LocationNodeInfo) -> Self {
+        let mut r = Self::flat(&node.location, node.depth, node.full_path.clone());
+        r.children = node.children.iter().map(Self::from_node).collect();
+        r
+    }
+}
+
+/// `_get_household_locations`: (sort_order, id) 순.
+async fn household_locations(tx: &mut Tx, household_id: i64) -> AppResult<Vec<StorageLocation>> {
+    let sql = format!(
+        "SELECT {LOCATION_COLUMNS} FROM storage_locations WHERE household_id = $1 ORDER BY sort_order, id"
+    );
+    tx.fetch_all(&sql, params![household_id])
+        .await?
+        .iter()
+        .map(StorageLocation::from_row)
+        .collect()
+}
+
+async fn node_response(
+    tx: &mut Tx,
+    household_id: i64,
+    location_id: i64,
+) -> AppResult<LocationNodeResponse> {
+    let locations = household_locations(tx, household_id).await?;
+    let paths = build_location_paths(&locations);
+    let loc = locations
+        .iter()
+        .find(|l| l.id == location_id)
+        .ok_or_else(|| AppError::internal("location vanished", "KeyError"))?;
+    let (depth, full_path) = paths[&location_id].clone();
+    Ok(LocationNodeResponse::flat(loc, depth, full_path))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateLocationRequest {
+    #[serde(default)]
+    parent_id: Option<i64>,
+    name: String,
+    #[serde(default)]
+    storage_type: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    sort_order: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateLocationRequest {
+    #[serde(default)]
+    parent_id: Option<i64>,
+    #[serde(default)]
+    change_parent: bool,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    storage_type: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    sort_order: Option<i64>,
+}
+
+async fn list_locations(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiQuery(query): ApiQuery<HashMap<String, String>>,
+) -> AppResult<Json<Vec<LocationNodeResponse>>> {
+    let query = QueryMap(query);
+    let format = query.literal("format", "tree", &["tree", "flat"])?;
+    let mut tx = state.db.begin().await?;
+    let locations = household_locations(&mut tx, member.household_id).await?;
+    tx.commit().await?;
+    if format == "tree" {
+        return Ok(Json(
+            build_location_tree(&locations)
+                .iter()
+                .map(LocationNodeResponse::from_node)
+                .collect(),
+        ));
+    }
+    let paths = build_location_paths(&locations);
+    Ok(Json(
+        locations
+            .iter()
+            .map(|l| {
+                let (d, p) = paths[&l.id].clone();
+                LocationNodeResponse::flat(l, d, p)
+            })
+            .collect(),
+    ))
+}
+
+async fn create_location(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiJson(body): ApiJson<CreateLocationRequest>,
+) -> AppResult<(StatusCode, Json<LocationNodeResponse>)> {
+    let name = body.name.trim().to_string();
+    check_len(&["body", "name"], &name, 1, 100)?;
+    let storage_type = body.storage_type.unwrap_or_else(|| "CUSTOM".to_string());
+    check_enum(&["body", "storage_type"], &storage_type, STORAGE_TYPES)?;
+    let icon = blank_to_none(body.icon);
+    check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
+    let sort_order = body.sort_order.unwrap_or(0);
+    if sort_order < 0 {
+        return Err(err_ge(&["body", "sort_order"], "0"));
+    }
+    let household_id = member.household_id;
+
+    let mut tx = state.db.begin().await?;
+    if let Some(pid) = body.parent_id {
+        let parent_hh = tx
+            .fetch_optional(
+                "SELECT household_id FROM storage_locations WHERE id = $1",
+                params![pid],
+            )
+            .await?;
+        let ok = match parent_hh {
+            Some(r) => r.get::<i64>("household_id")? == household_id,
+            None => false,
+        };
+        if !ok {
+            return Err(AppError::not_found(
+                "PARENT_LOCATION_NOT_FOUND",
+                "상위 보관 장소를 찾을 수 없습니다.",
+            ));
+        }
+    }
+    let now = utc_now();
+    let id = tx
+        .insert_returning_id(
+            "INSERT INTO storage_locations (household_id, parent_id, name, storage_type, icon, sort_order, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+            params![household_id, body.parent_id, &name, &storage_type, &icon, sort_order, now, now],
+        )
+        .await?;
+    record_activity(
+        &mut tx,
+        household_id,
+        member.user.id,
+        "LOCATION",
+        id,
+        "CREATED",
+        Some(json!({"name": name})),
+    )
+    .await?;
+    let resp = node_response(&mut tx, household_id, id).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(resp)))
+}
+
+async fn update_location(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_, location_id)): ApiPath<(i64, i64)>,
+    ApiJson(body): ApiJson<UpdateLocationRequest>,
+) -> AppResult<Json<LocationNodeResponse>> {
+    let name = match &body.name {
+        Some(n) => {
+            let n = n.trim().to_string();
+            check_len(&["body", "name"], &n, 1, 100)?;
+            Some(n)
+        }
+        None => None,
+    };
+    if let Some(st) = &body.storage_type {
+        check_enum(&["body", "storage_type"], st, STORAGE_TYPES)?;
+    }
+    let icon = blank_to_none(body.icon.clone());
+    check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
+    if body.sort_order.is_some_and(|s| s < 0) {
+        return Err(err_ge(&["body", "sort_order"], "0"));
+    }
+    let household_id = member.household_id;
+
+    let mut tx = state.db.begin().await?;
+    let locations = household_locations(&mut tx, household_id).await?;
+    let by_id: HashMap<i64, &StorageLocation> = locations.iter().map(|l| (l.id, l)).collect();
+    let Some(original) = by_id.get(&location_id).map(|l| (*l).clone()) else {
+        return Err(AppError::not_found(
+            "LOCATION_NOT_FOUND",
+            "보관 장소를 찾을 수 없습니다.",
+        ));
+    };
+    let mut loc = original.clone();
+
+    let mut moved = false;
+    if body.change_parent || body.parent_id.is_some() {
+        let new_parent = body.parent_id;
+        if let Some(p) = new_parent
+            && !by_id.contains_key(&p)
+        {
+            return Err(AppError::not_found(
+                "PARENT_LOCATION_NOT_FOUND",
+                "상위 보관 장소를 찾을 수 없습니다.",
+            ));
+        }
+        if would_create_cycle(&locations, location_id, new_parent) {
+            return Err(AppError::new(
+                "LOCATION_CYCLE_DETECTED",
+                "자기 자신이나 하위 보관 장소를 상위 장소로 이동할 수 없습니다.",
+                400,
+            ));
+        }
+        if loc.parent_id != new_parent {
+            loc.parent_id = new_parent;
+            moved = true;
+        }
+    }
+    if let Some(n) = name {
+        loc.name = n;
+    }
+    if let Some(st) = &body.storage_type {
+        loc.storage_type = st.clone();
+    }
+    if icon.is_some() {
+        loc.icon = icon;
+    }
+    if let Some(o) = body.sort_order {
+        loc.sort_order = o;
+    }
+
+    let changed = loc.parent_id != original.parent_id
+        || loc.name != original.name
+        || loc.storage_type != original.storage_type
+        || loc.icon != original.icon
+        || loc.sort_order != original.sort_order;
+    if changed {
+        tx.execute(
+            "UPDATE storage_locations SET parent_id = $1, name = $2, storage_type = $3, icon = $4, sort_order = $5, \
+             updated_at = $6 WHERE id = $7",
+            params![
+                loc.parent_id,
+                &loc.name,
+                &loc.storage_type,
+                &loc.icon,
+                loc.sort_order,
+                utc_now(),
+                loc.id
+            ],
+        )
+        .await?;
+    }
+    record_activity(
+        &mut tx,
+        household_id,
+        member.user.id,
+        "LOCATION",
+        loc.id,
+        if moved { "MOVED" } else { "UPDATED" },
+        Some(json!({"name": loc.name})),
+    )
+    .await?;
+    let resp = node_response(&mut tx, household_id, loc.id).await?;
+    tx.commit().await?;
+    Ok(Json(resp))
+}
+
+async fn delete_location(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_, location_id)): ApiPath<(i64, i64)>,
+    ApiQuery(query): ApiQuery<HashMap<String, String>>,
+) -> AppResult<Json<serde_json::Value>> {
+    let query = QueryMap(query);
+    let strategy = query.literal("strategy", "restrict", &["restrict", "move", "cascade"])?;
+    let move_to = query.int("move_to_location_id")?;
+    let household_id = member.household_id;
+
+    let mut tx = state.db.begin().await?;
+    let locations = household_locations(&mut tx, household_id).await?;
+    let by_id: HashMap<i64, &StorageLocation> = locations.iter().map(|l| (l.id, l)).collect();
+    let Some(target) = by_id.get(&location_id).map(|l| (*l).clone()) else {
+        return Err(AppError::not_found(
+            "LOCATION_NOT_FOUND",
+            "보관 장소를 찾을 수 없습니다.",
+        ));
+    };
+    let has_children = locations.iter().any(|l| l.parent_id == Some(location_id));
+    let has_items = tx
+        .fetch_optional(
+            "SELECT id FROM items WHERE household_id = $1 AND location_id = $2 LIMIT 1",
+            params![household_id, location_id],
+        )
+        .await?
+        .is_some();
+
+    let mut cascade_media_keys: Vec<String> = Vec::new();
+    match strategy.as_str() {
+        "restrict" => {
+            if has_children || has_items {
+                return Err(AppError::new(
+                    "LOCATION_NOT_EMPTY",
+                    "하위 보관 장소나 품목이 있어 삭제할 수 없습니다.",
+                    409,
+                ));
+            }
+            tx.execute(
+                "DELETE FROM storage_locations WHERE id = $1",
+                params![location_id],
+            )
+            .await?;
+        }
+        "move" => {
+            let Some(dest) = move_to.filter(|id| by_id.contains_key(id)) else {
+                return Err(AppError::new(
+                    "MOVE_TARGET_REQUIRED",
+                    "이동 대상 보관 장소(move_to_location_id)를 지정해야 합니다.",
+                    400,
+                ));
+            };
+            let descendants = collect_descendant_ids(&locations, location_id);
+            if descendants.contains(&dest) {
+                return Err(AppError::new(
+                    "INVALID_MOVE_TARGET",
+                    "삭제할 장소 또는 하위 장소로 이동할 수 없습니다.",
+                    400,
+                ));
+            }
+            let now = utc_now();
+            tx.execute(
+                "UPDATE storage_locations SET parent_id = $1, updated_at = $2 WHERE parent_id = $3",
+                params![dest, now, location_id],
+            )
+            .await?;
+            tx.execute(
+                "UPDATE items SET location_id = $1, updated_at = $2 WHERE location_id = $3",
+                params![dest, now, location_id],
+            )
+            .await?;
+            tx.execute(
+                "DELETE FROM storage_locations WHERE id = $1",
+                params![location_id],
+            )
+            .await?;
+        }
+        _ => {
+            let descendants: HashSet<i64> = collect_descendant_ids(&locations, location_id);
+            let ids: Vec<i64> = descendants.iter().copied().collect();
+            let in_list = placeholders(1, ids.len());
+            let id_params: Vec<Value> = ids.iter().map(|i| Value::from(*i)).collect();
+            let rows = tx
+                .fetch_all(
+                    &format!(
+                        "SELECT detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id"
+                    ),
+                    id_params.clone(),
+                )
+                .await?;
+            for r in &rows {
+                if let Some(k) = r.get::<Option<String>>("detail_image_key")?
+                    && !k.is_empty()
+                {
+                    cascade_media_keys.push(k);
+                }
+                if let Some(k) = r.get::<Option<String>>("thumb_image_key")?
+                    && !k.is_empty()
+                {
+                    cascade_media_keys.push(k);
+                }
+            }
+            tx.execute(
+                &format!("DELETE FROM items WHERE location_id IN ({in_list})"),
+                id_params,
+            )
+            .await?;
+            // 자식부터 순차 삭제 (FK 호환성)
+            let paths = build_location_paths(&locations);
+            let mut ordered = ids;
+            ordered.sort_by_key(|id| std::cmp::Reverse(paths[id].0));
+            for id in ordered {
+                tx.execute("DELETE FROM storage_locations WHERE id = $1", params![id])
+                    .await?;
+            }
+        }
+    }
+
+    record_activity(
+        &mut tx,
+        household_id,
+        member.user.id,
+        "LOCATION",
+        location_id,
+        "DELETED",
+        Some(json!({"name": target.name, "strategy": strategy})),
+    )
+    .await?;
+    tx.commit().await?;
+    for key in &cascade_media_keys {
+        delete_media_file(&state.settings, Some(key)).await;
+    }
+    Ok(Json(json!({"status": "ok"})))
 }
