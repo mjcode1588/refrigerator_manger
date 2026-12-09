@@ -1,0 +1,1718 @@
+//! AI 오늘의 메뉴 추천 파이프라인 (`app/services/menu_agent.py` 의 stub / fast 경로 포팅).
+//!
+//! LangGraph + DeepAgents 멀티 에이전트 파이프라인(`AI_MENU_PIPELINE=deepagents`)은 포팅하지 않았다.
+//! 해당 설정이면 fast 파이프라인으로 실행한다.
+
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
+
+use async_trait::async_trait;
+use chrono::NaiveDate;
+use futures::StreamExt;
+use regex::Regex;
+use serde_json::{Value, json};
+
+use crate::ai::AiServices;
+use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
+use crate::ai::quota::{
+    AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM,
+    SEARCH_EXHAUSTED_NOTICE, TASK_PRICE_RESEARCH, TASK_RECIPE_RESEARCH, TASK_REPAIR,
+    TASK_SYNTHESIS, bucket_config, effective_openai_fallback_models,
+};
+use crate::ai::schema::{
+    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
+    RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
+};
+use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
+use crate::config::Settings;
+use crate::error::{AppError, AppResult};
+use crate::services::activity::python_json_dumps;
+use crate::time::today_kst;
+
+// ---------------------------------------------------------------------------
+// URL sanitization
+// ---------------------------------------------------------------------------
+
+/// Allow only http:// and https:// URLs with a host; strip unsafe schemes (e.g. javascript:).
+pub fn sanitize_url(url: Option<&str>) -> Option<String> {
+    let cleaned = url?.trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (scheme, rest) = cleaned.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let after = rest.strip_prefix("//")?;
+    let netloc = after.split(['/', '?', '#']).next().unwrap_or("");
+    if netloc.is_empty() {
+        return None;
+    }
+    Some(cleaned.to_string())
+}
+
+fn url_host(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once(':')?;
+    let after = rest.strip_prefix("//")?;
+    let netloc = after.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = netloc.rsplit('@').next().unwrap_or(netloc);
+    let host = if let Some(stripped) = hostport.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        hostport.split(':').next().unwrap_or("")
+    };
+    Some(host.to_lowercase())
+}
+
+/// (path, query) of a URL (fragment removed).
+fn url_path_query(url: &str) -> (String, String) {
+    let after = url.split_once("//").map(|(_, r)| r).unwrap_or(url);
+    let after = after.split('#').next().unwrap_or("");
+    let path_start = after.find(['/', '?']).unwrap_or(after.len());
+    let rest = &after[path_start..];
+    match rest.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (rest.to_string(), String::new()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 23: 기본 양념 화이트리스트
+// ---------------------------------------------------------------------------
+
+pub const BASIC_PANTRY_STAPLES: [&str; 12] = [
+    "물",
+    "소금",
+    "설탕",
+    "간장",
+    "식용유",
+    "후추",
+    "참기름",
+    "고춧가루",
+    "고추장",
+    "된장",
+    "식초",
+    "마늘(다진마늘)",
+];
+
+const PANTRY_ALIASES: [(&str, &str); 27] = [
+    ("물", "물"),
+    ("소금", "소금"),
+    ("꽃소금", "소금"),
+    ("굵은소금", "소금"),
+    ("천일염", "소금"),
+    ("맛소금", "소금"),
+    ("설탕", "설탕"),
+    ("백설탕", "설탕"),
+    ("흑설탕", "설탕"),
+    ("황설탕", "설탕"),
+    ("간장", "간장"),
+    ("진간장", "간장"),
+    ("국간장", "간장"),
+    ("양조간장", "간장"),
+    ("식용유", "식용유"),
+    ("후추", "후추"),
+    ("후춧가루", "후추"),
+    ("통후추", "후추"),
+    ("참기름", "참기름"),
+    ("고춧가루", "고춧가루"),
+    ("고추가루", "고춧가루"),
+    ("고추장", "고추장"),
+    ("된장", "된장"),
+    ("식초", "식초"),
+    ("마늘", "마늘(다진마늘)"),
+    ("다진마늘", "마늘(다진마늘)"),
+    ("간마늘", "마늘(다진마늘)"),
+];
+
+static PAREN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^)]*\)").unwrap());
+
+pub const FRIDGE_ONLY_NO_MENU_CODE: &str = "NO_FRIDGE_ONLY_MENU_FOUND";
+pub const DEFAULT_FALLBACK_NOTICE: &str =
+    "선택한 재료만으로 메뉴 구성이 제한되어 냉장고 내 다른 보유 재료를 함께 활용했어요.";
+const MAX_PANTRY_SEASONINGS: usize = 12;
+
+fn alias(norm: &str) -> Option<&'static str> {
+    PANTRY_ALIASES
+        .iter()
+        .find(|(k, _)| *k == norm)
+        .map(|(_, v)| *v)
+}
+
+/// Return the canonical BASIC_PANTRY_STAPLES name for an ingredient, or None.
+pub fn match_pantry_staple(name: Option<&str>) -> Option<&'static str> {
+    let name = name?;
+    if name.is_empty() {
+        return None;
+    }
+    let norm = normalize_name(name);
+    alias(&norm).or_else(|| alias(&PAREN_RE.replace_all(&norm, "")))
+}
+
+// ---------------------------------------------------------------------------
+// YouTube allow-list / ID extraction
+// ---------------------------------------------------------------------------
+
+const YOUTUBE_ALLOWED_HOSTS: [&str; 4] = [
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "youtu.be",
+];
+
+pub fn is_allowed_youtube_url(url: Option<&str>) -> bool {
+    match sanitize_url(url) {
+        Some(c) => url_host(&c).is_some_and(|h| YOUTUBE_ALLOWED_HOSTS.contains(&h.as_str())),
+        None => false,
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    urlencoding::decode(&s.replace('+', " "))
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| s.to_string())
+}
+
+/// Deterministically extract an 11-char video ID from an allow-listed YouTube URL.
+pub fn extract_youtube_video_id(url: Option<&str>) -> Option<String> {
+    if !is_allowed_youtube_url(url) {
+        return None;
+    }
+    let url = url?.trim();
+    let host = url_host(url)?;
+    let (path, query) = url_path_query(url);
+    let candidate: Option<String> = if host == "youtu.be" {
+        Some(
+            path.trim_start_matches('/')
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        )
+    } else if path == "/watch" || path == "/watch/" {
+        query
+            .split('&')
+            .filter_map(|kv| kv.split_once('=').or(Some((kv, ""))))
+            .find(|(k, v)| percent_decode(k) == "v" && !v.is_empty())
+            .map(|(_, v)| percent_decode(v))
+    } else {
+        ["/shorts/", "/embed/"].iter().find_map(|p| {
+            path.strip_prefix(p)
+                .map(|r| r.split('/').next().unwrap_or("").to_string())
+        })
+    };
+    candidate.filter(|c| YOUTUBE_VIDEO_ID_RE.is_match(c))
+}
+
+// ---------------------------------------------------------------------------
+// Inventory
+// ---------------------------------------------------------------------------
+
+/// DB `items` 행에서 필요한 필드.
+#[derive(Debug, Clone)]
+pub struct InventoryItem {
+    pub id: i64,
+    pub name: String,
+    pub category: String,
+    pub quantity: f64,
+    pub unit: String,
+    pub expiry_date: Option<NaiveDate>,
+    pub memo: Option<String>,
+}
+
+/// `build_inventory_snapshot` 의 행 (dict).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InventoryRow {
+    pub id: i64,
+    pub name: String,
+    pub category: String,
+    pub quantity: f64,
+    pub unit: String,
+    pub days_until_expiry: Option<i64>,
+    pub memo: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HouseholdInfo {
+    pub region_name: Option<String>,
+    pub preferred_marts: Option<String>,
+}
+
+/// Serialize ACTIVE fridge items sorted by expiry urgency (soonest first, None last).
+pub fn build_inventory_snapshot(items: &[InventoryItem]) -> Vec<InventoryRow> {
+    let today = today_kst();
+    let mut rows: Vec<InventoryRow> = items
+        .iter()
+        .map(|i| InventoryRow {
+            id: i.id,
+            name: i.name.clone(),
+            category: i.category.clone(),
+            quantity: i.quantity,
+            unit: i.unit.clone(),
+            days_until_expiry: i.expiry_date.map(|d| (d - today).num_days()),
+            memo: i.memo.clone(),
+        })
+        .collect();
+    rows.sort_by_key(|r| {
+        (
+            r.days_until_expiry.is_none(),
+            r.days_until_expiry.unwrap_or(9999),
+            r.id,
+        )
+    });
+    rows
+}
+
+fn compact_row(row: &InventoryRow) -> Value {
+    let mut v = json!({
+        "id": row.id,
+        "name": row.name,
+        "category": row.category,
+        "quantity": row.quantity,
+        "unit": row.unit,
+        "days_until_expiry": row.days_until_expiry,
+    });
+    if let Some(m) = row.memo.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        v["memo"] = json!(truncate_chars(m, 80));
+    }
+    v
+}
+
+/// (selected_inventory, other_inventory) compact rows for prompts. Selected items are always included.
+pub fn split_inventory_for_prompt(
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    max_items: usize,
+) -> (Vec<Value>, Vec<Value>) {
+    let selected: Vec<&InventoryRow> = inventory
+        .iter()
+        .filter(|r| selected_item_ids.contains(&r.id))
+        .collect();
+    let mut other: Vec<&InventoryRow> = inventory
+        .iter()
+        .filter(|r| !selected_item_ids.contains(&r.id))
+        .collect();
+    if max_items > 0 {
+        other.truncate(max_items.saturating_sub(selected.len()));
+    }
+    (
+        selected.into_iter().map(compact_row).collect(),
+        other.into_iter().map(compact_row).collect(),
+    )
+}
+
+pub fn compact_inventory_for_prompt(
+    inventory: &[InventoryRow],
+    max_items: usize,
+    selected_item_ids: &[i64],
+) -> Vec<Value> {
+    let (selected, other) = split_inventory_for_prompt(inventory, selected_item_ids, max_items);
+    selected
+        .into_iter()
+        .map(|mut r| {
+            r["selected"] = json!(true);
+            r
+        })
+        .chain(other)
+        .collect()
+}
+
+pub fn resolve_region_label(
+    household: &HouseholdInfo,
+    request: &MenuRecommendationRequest,
+) -> String {
+    if let Some(r) = &request.region_override {
+        return r.clone();
+    }
+    let region = household.region_name.as_deref().filter(|r| !r.is_empty());
+    if let (Some(lat), Some(lng)) = (request.latitude, request.longitude) {
+        return match region {
+            Some(r) => format!("{r} (GPS {lat:.4}, {lng:.4})"),
+            None => format!("GPS ({lat:.4}, {lng:.4})"),
+        };
+    }
+    region
+        .map(String::from)
+        .unwrap_or_else(|| "대한민국".into())
+}
+
+fn normalize_name(text: &str) -> String {
+    text.to_lowercase().split_whitespace().collect()
+}
+
+fn add_unique(target: &mut Vec<String>, value: &str) {
+    if !value.is_empty() && !target.iter().any(|t| t == value) {
+        target.push(value.to_string());
+    }
+}
+
+fn verify_price_options(
+    missing: &[MissingIngredient],
+) -> (Vec<MissingIngredient>, Option<i64>, Option<i64>) {
+    let mut out = Vec::new();
+    let (mut nearby, mut has_nearby, mut online, mut has_online) = (0, false, 0, false);
+    for miss in missing {
+        let clean = |opts: &[PriceOption]| -> Vec<PriceOption> {
+            opts.iter()
+                .map(|o| PriceOption {
+                    url: sanitize_url(o.url.as_deref()),
+                    ..o.clone()
+                })
+                .collect()
+        };
+        let cn = clean(&miss.nearby_mart_options);
+        let co = clean(&miss.online_shopping_options);
+        if let Some(m) = cn.iter().filter_map(|o| o.price_krw).min() {
+            nearby += m;
+            has_nearby = true;
+        }
+        if let Some(m) = co.iter().filter_map(|o| o.price_krw).min() {
+            online += m;
+            has_online = true;
+        }
+        out.push(MissingIngredient {
+            nearby_mart_options: cn,
+            online_shopping_options: co,
+            ..miss.clone()
+        });
+    }
+    (
+        out,
+        has_nearby.then_some(nearby),
+        has_online.then_some(online),
+    )
+}
+
+struct Matcher<'a> {
+    by_id: Vec<(i64, &'a InventoryRow)>,
+    by_norm: Vec<(String, &'a InventoryRow)>,
+}
+
+impl<'a> Matcher<'a> {
+    fn new(inventory: &'a [InventoryRow]) -> Self {
+        let mut by_norm: Vec<(String, &InventoryRow)> = Vec::new();
+        for row in inventory {
+            let n = normalize_name(&row.name);
+            match by_norm.iter_mut().find(|(k, _)| *k == n) {
+                Some(e) => e.1 = row,
+                None => by_norm.push((n, row)),
+            }
+        }
+        let mut by_id: Vec<(i64, &InventoryRow)> = Vec::new();
+        for row in inventory {
+            match by_id.iter_mut().find(|(k, _)| *k == row.id) {
+                Some(e) => e.1 = row,
+                None => by_id.push((row.id, row)),
+            }
+        }
+        Matcher { by_id, by_norm }
+    }
+    fn id(&self, id: i64) -> Option<&'a InventoryRow> {
+        self.by_id.iter().find(|(k, _)| *k == id).map(|(_, r)| *r)
+    }
+    fn by_name(&self, name: &str) -> Option<&'a InventoryRow> {
+        let norm = normalize_name(name);
+        if let Some((_, r)) = self.by_norm.iter().find(|(k, _)| *k == norm) {
+            return Some(r);
+        }
+        self.by_norm
+            .iter()
+            .find(|(inv, _)| {
+                !norm.is_empty() && (inv.contains(&norm) || norm.contains(inv.as_str()))
+            })
+            .map(|(_, r)| *r)
+    }
+    fn find(&self, ing: &AvailableIngredient) -> Option<&'a InventoryRow> {
+        if let Some(r) = ing.matched_item_id.and_then(|i| self.id(i)) {
+            return Some(r);
+        }
+        self.by_name(&ing.name)
+    }
+}
+
+fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> AvailableIngredient {
+    AvailableIngredient {
+        name: name.to_string(),
+        required_amount: amount.to_string(),
+        matched_item_id: Some(row.id),
+        fridge_quantity: Some(row.quantity),
+        fridge_unit: Some(row.unit.clone()),
+        days_until_expiry: row.days_until_expiry,
+    }
+}
+
+pub struct VerifyOptions<'a> {
+    pub selected_item_ids: &'a [i64],
+    pub fridge_only: bool,
+    pub verify_youtube: bool,
+    pub youtube: &'a dyn YoutubeApi,
+}
+
+/// Deterministically re-match fridge items, sanitize URLs, compute totals, enforce fridge_only,
+/// and verify YouTube videos.
+pub async fn verify_and_match_output(
+    settings: &Settings,
+    output: &AgentOutput,
+    inventory: &[InventoryRow],
+    resolved_region: &str,
+    opts: VerifyOptions<'_>,
+) -> AgentOutput {
+    let m = Matcher::new(inventory);
+    let mut effective_selected: Vec<i64> = Vec::new();
+    for id in opts.selected_item_ids {
+        if !effective_selected.contains(id) && m.id(*id).is_some() {
+            effective_selected.push(*id);
+        }
+    }
+    let fridge_only = opts.fridge_only;
+
+    let mut verified_menus: Vec<RecommendedMenu> = Vec::new();
+    for menu in &output.menus {
+        let mut avail: Vec<AvailableIngredient> = Vec::new();
+        let mut pantry: Vec<String> = Vec::new();
+        let mut violates = false;
+
+        for ing in &menu.available_ingredients {
+            if let Some(row) = m.find(ing) {
+                avail.push(matched_ingredient(&ing.name, &ing.required_amount, row));
+                continue;
+            }
+            let staple = match_pantry_staple(Some(&ing.name));
+            if fridge_only {
+                match staple {
+                    Some(s) => add_unique(&mut pantry, s),
+                    None => violates = true,
+                }
+                continue;
+            }
+            avail.push(AvailableIngredient {
+                name: ing.name.clone(),
+                required_amount: ing.required_amount.clone(),
+                matched_item_id: None,
+                fridge_quantity: None,
+                fridge_unit: None,
+                days_until_expiry: None,
+            });
+        }
+
+        for raw in &menu.pantry_seasonings {
+            if raw.trim().is_empty() {
+                continue;
+            }
+            if let Some(s) = match_pantry_staple(Some(raw)) {
+                add_unique(&mut pantry, s);
+                continue;
+            }
+            if fridge_only {
+                match m.by_name(raw) {
+                    None => violates = true,
+                    Some(row) => {
+                        if avail.iter().all(|a| a.matched_item_id != Some(row.id)) {
+                            avail.push(matched_ingredient(
+                                &truncate_chars(raw.trim(), 150),
+                                "적당량",
+                                row,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        let (missing, nearby_total, online_total);
+        if fridge_only {
+            for miss in &menu.missing_ingredients {
+                if let Some(s) = match_pantry_staple(Some(&miss.name)) {
+                    add_unique(&mut pantry, s);
+                    continue;
+                }
+                match m.by_name(&miss.name) {
+                    None => violates = true,
+                    Some(row) => {
+                        if avail.iter().all(|a| a.matched_item_id != Some(row.id)) {
+                            avail.push(matched_ingredient(&miss.name, &miss.required_amount, row));
+                        }
+                    }
+                }
+            }
+            let has_fridge_item = avail.iter().any(|a| a.matched_item_id.is_some());
+            if violates || !has_fridge_item {
+                tracing::info!(
+                    "fridge_only: dropped menu {:?} (violates={violates}, has_fridge_item={has_fridge_item})",
+                    menu.title
+                );
+                continue;
+            }
+            missing = Vec::new();
+            nearby_total = None;
+            online_total = None;
+        } else {
+            let (vm, cn, co) = verify_price_options(&menu.missing_ingredients);
+            missing = vm;
+            nearby_total = menu.estimated_missing_cost_nearby_krw.or(cn);
+            online_total = menu.estimated_missing_cost_online_krw.or(co);
+        }
+
+        let used_ids: Vec<i64> = avail.iter().filter_map(|a| a.matched_item_id).collect();
+        let used_selected: Vec<String> = effective_selected
+            .iter()
+            .filter(|i| used_ids.contains(i))
+            .filter_map(|i| m.id(*i).map(|r| r.name.clone()))
+            .collect();
+        pantry.truncate(MAX_PANTRY_SEASONINGS);
+        verified_menus.push(RecommendedMenu {
+            recipe_url: sanitize_url(menu.recipe_url.as_deref()),
+            available_ingredients: avail,
+            missing_ingredients: missing,
+            pantry_seasonings: pantry,
+            used_selected_items: used_selected,
+            estimated_missing_cost_nearby_krw: nearby_total,
+            estimated_missing_cost_online_krw: online_total,
+            ..menu.clone()
+        });
+    }
+
+    let mut verified_menus = apply_youtube_verification(
+        settings,
+        verified_menus,
+        opts.verify_youtube && settings.ai_menu_youtube_verify_enabled,
+        opts.youtube,
+    )
+    .await;
+
+    let mut fallback_notice = output.fallback_notice.clone();
+    if !effective_selected.is_empty() {
+        // 선택 재료를 더 많이 활용한 메뉴를 우선 배치 (stable sort)
+        verified_menus.sort_by_key(|m| std::cmp::Reverse(m.used_selected_items.len()));
+        if fallback_notice.is_none()
+            && verified_menus
+                .iter()
+                .any(|m| m.used_selected_items.is_empty())
+        {
+            fallback_notice = Some(DEFAULT_FALLBACK_NOTICE.into());
+        }
+    }
+    let names = effective_selected
+        .iter()
+        .filter_map(|i| m.id(*i).map(|r| r.name.clone()))
+        .collect();
+    AgentOutput {
+        resolved_region: if output.resolved_region.is_empty() {
+            resolved_region.to_string()
+        } else {
+            output.resolved_region.clone()
+        },
+        fridge_only,
+        selected_item_ids: effective_selected,
+        selected_item_names: names,
+        fallback_notice,
+        menus: verified_menus,
+    }
+}
+
+struct YtPlan {
+    url: Option<String>,
+    vid: Option<String>,
+    recipe_vid: Option<String>,
+    title: Option<String>,
+}
+
+/// Allow-list hosts, extract IDs, promote YouTube recipe_url, and drop hallucinated IDs.
+async fn apply_youtube_verification(
+    settings: &Settings,
+    menus: Vec<RecommendedMenu>,
+    verify: bool,
+    youtube: &dyn YoutubeApi,
+) -> Vec<RecommendedMenu> {
+    let mut plans: Vec<YtPlan> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    for menu in &menus {
+        let recipe_vid = extract_youtube_video_id(menu.recipe_url.as_deref());
+        let mut yt_url: Option<String> = None;
+        let mut yt_vid: Option<String> = None;
+        if is_allowed_youtube_url(menu.youtube_url.as_deref()) {
+            yt_url = sanitize_url(menu.youtube_url.as_deref());
+            yt_vid = extract_youtube_video_id(menu.youtube_url.as_deref());
+        }
+        if yt_vid.is_none() && yt_url.is_none() && menu.youtube_video_id.is_some() {
+            yt_vid = menu.youtube_video_id.clone();
+        }
+        if yt_vid.is_none() && yt_url.is_none() && recipe_vid.is_some() {
+            yt_vid = recipe_vid.clone(); // recipe_url 자체가 유튜브 영상이면 승격
+        }
+        if let Some(v) = &yt_vid {
+            yt_url = Some(canonical_youtube_watch_url(v));
+        }
+        for v in [&yt_vid, &recipe_vid].into_iter().flatten() {
+            if !ids.contains(v) {
+                ids.push(v.clone());
+            }
+        }
+        plans.push(YtPlan {
+            url: yt_url,
+            vid: yt_vid,
+            recipe_vid,
+            title: menu.youtube_title.clone(),
+        });
+    }
+
+    let mut results: Vec<(String, crate::ai::tools::OembedResult)> = Vec::new();
+    if verify && !ids.is_empty() {
+        results = futures::stream::iter(ids)
+            .map(|v| async move {
+                let r = youtube.oembed(settings, &v).await;
+                (v, r)
+            })
+            .buffered(4)
+            .collect()
+            .await;
+    }
+    let lookup = |v: &str| -> (Option<bool>, Option<String>) {
+        results
+            .iter()
+            .find(|(k, _)| k == v)
+            .map(|(_, r)| r.clone())
+            .unwrap_or((None, None))
+    };
+
+    menus
+        .into_iter()
+        .zip(plans)
+        .map(|(menu, plan)| {
+            let (mut url, mut vid, mut title) = (plan.url, plan.vid, plan.title);
+            let mut recipe_url = menu.recipe_url.clone();
+            if let Some(v) = vid.clone() {
+                match lookup(&v) {
+                    (Some(false), _) => {
+                        url = None;
+                        vid = None;
+                        title = None;
+                    }
+                    (Some(true), Some(t)) if !t.is_empty() => title = Some(t),
+                    _ => {}
+                }
+            } else if url.is_none() {
+                title = None;
+            }
+            if let Some(rv) = &plan.recipe_vid
+                && lookup(rv).0 == Some(false)
+            {
+                recipe_url = None;
+            }
+            let keep_title = url.is_some() || vid.is_some();
+            RecommendedMenu {
+                recipe_url,
+                youtube_url: url,
+                youtube_video_id: vid,
+                youtube_title: if keep_title { title } else { None },
+                ..menu
+            }
+        })
+        .collect()
+}
+
+/// Fill missing youtube_url via YouTube Data API v3 when YOUTUBE_API_KEY is configured.
+pub async fn enrich_menus_with_youtube_search(
+    settings: &Settings,
+    youtube: &dyn YoutubeApi,
+    output: AgentOutput,
+) -> AgentOutput {
+    let api_key = settings.youtube_api_key.trim();
+    if api_key.is_empty() {
+        return output;
+    }
+    let mut menus = Vec::with_capacity(output.menus.len());
+    for menu in output.menus {
+        let has_video = menu.youtube_video_id.is_some()
+            || extract_youtube_video_id(menu.youtube_url.as_deref()).is_some()
+            || extract_youtube_video_id(menu.recipe_url.as_deref()).is_some();
+        if has_video {
+            menus.push(menu);
+            continue;
+        }
+        match youtube
+            .search(settings, &format!("{} 레시피", menu.title), api_key)
+            .await
+        {
+            None => menus.push(menu),
+            Some((vid, title)) => menus.push(RecommendedMenu {
+                youtube_url: Some(canonical_youtube_watch_url(&vid)),
+                youtube_video_id: Some(vid),
+                youtube_title: title,
+                ..menu
+            }),
+        }
+    }
+    AgentOutput { menus, ..output }
+}
+
+/// 2nd-stage fallback: no cookable fridge-only menu -> 422 (recorded as FAILED, no quota).
+pub fn ensure_fridge_only_menus(
+    output: &AgentOutput,
+    request: &MenuRecommendationRequest,
+) -> AppResult<()> {
+    if request.fridge_only && output.menus.is_empty() {
+        return Err(AppError::new(
+            FRIDGE_ONLY_NO_MENU_CODE,
+            "선택한 냉장고 재료만으로는 만들 수 있는 요리를 찾지 못했어요. 식재료를 다시 선택하거나 장보기 포함 추천으로 전환해 주세요. (오늘 추천 횟수는 차감되지 않았습니다)",
+            422,
+        )
+        .with_details(json!({
+            "fridge_only": true,
+            "selected_item_ids": request.selected_item_ids,
+            "quota_consumed": false,
+        })));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Stub mode
+// ---------------------------------------------------------------------------
+
+pub const STUB_YOUTUBE_VIDEO_ID: &str = "dQw4w9WgXcQ";
+pub const STUB_YOUTUBE_TITLE: &str = "[샘플] 냉장고 재료 레시피 영상 (Stub)";
+
+/// 테스트에서 stub 출력을 바꿔 끼우기 위한 함수 타입 (Python `_generate_stub_output` monkeypatch).
+pub type StubGenerator = dyn Fn(&[InventoryRow], &MenuRecommendationRequest, &str, Option<&str>) -> AgentOutput
+    + Send
+    + Sync;
+
+#[allow(clippy::too_many_arguments)]
+fn price(
+    channel: &str,
+    store: &str,
+    product: &str,
+    krw: i64,
+    display: &str,
+    dist: &str,
+    url: Option<&str>,
+    note: Option<&str>,
+) -> PriceOption {
+    PriceOption {
+        channel: channel.into(),
+        store_name: store.into(),
+        product_name: product.into(),
+        price_krw: Some(krw),
+        price_display: display.into(),
+        distance_or_delivery: Some(dist.into()),
+        url: url.map(String::from),
+        note: note.map(String::from),
+    }
+}
+
+/// Deterministic stub output for tests and local development without API keys.
+pub fn generate_stub_output(
+    inventory: &[InventoryRow],
+    request: &MenuRecommendationRequest,
+    resolved_region: &str,
+    preferred_marts: Option<&str>,
+) -> AgentOutput {
+    let primary_mart = match preferred_marts {
+        Some(p) if !p.trim().is_empty() => p.split(',').next().unwrap_or("").trim().to_string(),
+        _ => "이마트".into(),
+    };
+    let sel = &request.selected_item_ids;
+    let selected_rows: Vec<&InventoryRow> =
+        inventory.iter().filter(|r| sel.contains(&r.id)).collect();
+    let other_rows: Vec<&InventoryRow> =
+        inventory.iter().filter(|r| !sel.contains(&r.id)).collect();
+    let n = selected_rows.len().max(3);
+    let used: Vec<&InventoryRow> = selected_rows
+        .iter()
+        .chain(other_rows.iter())
+        .take(n)
+        .copied()
+        .collect();
+    let avail: Vec<AvailableIngredient> = used
+        .iter()
+        .map(|i| AvailableIngredient {
+            name: i.name.clone(),
+            required_amount: format!("1{}", i.unit),
+            matched_item_id: Some(i.id),
+            fridge_quantity: Some(i.quantity),
+            fridge_unit: Some(i.unit.clone()),
+            days_until_expiry: i.days_until_expiry,
+        })
+        .collect();
+    let expiring: Vec<String> = used
+        .iter()
+        .filter(|i| i.days_until_expiry.is_some_and(|d| d <= 5))
+        .map(|i| i.name.clone())
+        .collect();
+    let style_suffix = request
+        .style_preference
+        .as_ref()
+        .map(|s| format!(" ({s})"))
+        .unwrap_or_default();
+    let yt_url = Some(canonical_youtube_watch_url(STUB_YOUTUBE_VIDEO_ID));
+
+    if request.fridge_only {
+        let menu = RecommendedMenu {
+            cook_minutes: Some(request.max_cook_minutes.unwrap_or(20).min(20)),
+            difficulty: "쉬움".into(),
+            recipe_url: Some("https://www.10000recipe.com/recipe/6873683".into()),
+            recipe_source: "만개의레시피".into(),
+            youtube_url: yt_url,
+            youtube_video_id: Some(STUB_YOUTUBE_VIDEO_ID.into()),
+            youtube_title: Some(STUB_YOUTUBE_TITLE.into()),
+            used_expiring_items: expiring,
+            pantry_seasonings: ["식용유", "간장", "후추", "마늘(다진마늘)"]
+                .map(String::from)
+                .to_vec(),
+            available_ingredients: avail,
+            ..RecommendedMenu::new(
+                &format!("냉장고 재료 초간단 볶음{style_suffix}"),
+                &format!(
+                    "추가 장보기 없이 냉장고에 있는 재료와 기본 양념만으로 {}인분을 빠르게 볶아내는 한 끼입니다.",
+                    request.servings
+                ),
+            )
+        };
+        return AgentOutput::with_menus(resolved_region, vec![menu]);
+    }
+
+    let store = format!("{primary_mart} ({resolved_region})");
+    let tofu = MissingIngredient {
+        name: "두부 1모".into(),
+        required_amount: "1모 (300g)".into(),
+        category: "FRESH".into(),
+        nearby_mart_options: vec![
+            price(
+                "NEARBY_MART",
+                &store,
+                "풀무원 국산콩 찌개두부 300g",
+                3480,
+                "약 3,480원",
+                "주변 마트 기준",
+                Some("https://emart.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80"),
+                Some("주변 마트 행사 시 2,980원대"),
+            ),
+            price(
+                "CONVENIENCE_STORE",
+                "GS25 (주변 편의점)",
+                "찌개용 두부 290g",
+                2200,
+                "2,200원",
+                "도보권 편의점 즉시 구매",
+                None,
+                Some("daiso-mcp 편의점 실시간 조회 기준"),
+            ),
+        ],
+        online_shopping_options: vec![price(
+            "ONLINE_SHOPPING",
+            "쿠팡",
+            "곰곰 국산콩 찌개두부 300g",
+            1980,
+            "1,980원 (로켓프레시)",
+            "새벽배송",
+            Some("https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80"),
+            Some("15,000원 이상 무료배송"),
+        )],
+    };
+    let scallion = MissingIngredient {
+        name: "대파".into(),
+        required_amount: "1대".into(),
+        category: "FRESH".into(),
+        nearby_mart_options: vec![price(
+            "NEARBY_MART",
+            &store,
+            "국산 흙대파 1단",
+            2980,
+            "약 2,980원",
+            "주변 마트 기준",
+            Some("https://emart.ssg.com/search.ssg?query=%EB%8C%80%ED%8C%8C"),
+            None,
+        )],
+        online_shopping_options: vec![price(
+            "ONLINE_SHOPPING",
+            "네이버쇼핑",
+            "국내산 손질 대파 500g",
+            2690,
+            "2,690원",
+            "택배 1~2일",
+            Some("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C"),
+            Some("배송비 별도 3,000원"),
+        )],
+    };
+    let menu = RecommendedMenu {
+        cook_minutes: Some(request.max_cook_minutes.unwrap_or(25).min(25)),
+        difficulty: "쉬움".into(),
+        recipe_url: Some("https://www.10000recipe.com/recipe/6873683".into()),
+        recipe_source: "만개의레시피".into(),
+        youtube_url: yt_url,
+        youtube_video_id: Some(STUB_YOUTUBE_VIDEO_ID.into()),
+        youtube_title: Some(STUB_YOUTUBE_TITLE.into()),
+        used_expiring_items: expiring,
+        pantry_seasonings: ["고춧가루", "간장", "마늘(다진마늘)"]
+            .map(String::from)
+            .to_vec(),
+        available_ingredients: avail,
+        missing_ingredients: vec![tofu, scallion],
+        ..RecommendedMenu::new(
+            &format!("냉장고 털이 돼지고기 김치찌개{style_suffix}"),
+            &format!(
+                "보유 중인 재료를 우선 활용해 {}인분 기준으로 빠르게 끓일 수 있는 든든한 집밥 메뉴입니다.",
+                request.servings
+            ),
+        )
+    };
+    AgentOutput::with_menus(resolved_region, vec![menu])
+}
+
+// ---------------------------------------------------------------------------
+// Prompts
+// ---------------------------------------------------------------------------
+
+fn pantry_staples_text() -> String {
+    BASIC_PANTRY_STAPLES.join(", ")
+}
+
+fn dumps(v: &Value) -> String {
+    python_json_dumps(v)
+}
+
+pub fn inventory_prompt_block(selected: &[Value], other: &[Value]) -> String {
+    if !selected.is_empty() {
+        return format!(
+            "★ 사용자가 직접 선택한 최우선 주재료(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): {}\n그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 유통기한 임박순): {}",
+            dumps(&Value::Array(selected.to_vec())),
+            dumps(&Value::Array(other.to_vec()))
+        );
+    }
+    format!(
+        "현재 냉장고 보유 식재료(유통기한 임박순): {}",
+        dumps(&Value::Array(other.to_vec()))
+    )
+}
+
+pub fn phase23_prompt_rules(fridge_only: bool, has_selected: bool, web_search: bool) -> String {
+    let mut rules: Vec<String> = Vec::new();
+    if has_selected {
+        rules.push(format!(
+            "- selected_inventory 재료를 모든 메뉴의 핵심 주재료로 최우선 사용하세요. 선택 재료만으로 완전한 요리가 어렵다면 other_inventory와 기본 양념을 조합한 현실적인 초간단 가정식(볶음·구이·비빔·덮밥·국 등) 1~2개를 제안하고, fallback_notice에 '{DEFAULT_FALLBACK_NOTICE}'와 같은 안내 문구를 작성하세요."
+        ));
+    }
+    if fridge_only {
+        rules.push(format!(
+            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념({})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료(굴소스·치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. 주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요.",
+            pantry_staples_text()
+        ));
+    }
+    if web_search {
+        rules.push("- web_search로 실제 존재를 확인한 한국어 유튜브 레시피 영상이 있으면 youtube_url(https://www.youtube.com/watch?v=...)과 youtube_title을 채우고, 없으면 null로 두세요.".into());
+    } else {
+        rules.push("- 실제 존재가 확실한 한국어 유튜브 레시피 영상만 youtube_url에 넣고, 확실하지 않으면 null로 두세요(추측성 영상 ID 금지).".into());
+    }
+    rules.join("\n")
+}
+
+static GPS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\(?GPS[^)]*\)?").unwrap());
+
+/// Strip exact GPS coordinates; only the region name goes to LLM prompts.
+pub fn privacy_safe_region(resolved_region: &str) -> String {
+    let cleaned = GPS_RE.replace_all(resolved_region, "").trim().to_string();
+    if cleaned.is_empty() {
+        "대한민국".into()
+    } else {
+        cleaned
+    }
+}
+
+/// Request conditions for prompts without exact coordinates.
+pub fn prompt_request_context(request: &MenuRecommendationRequest) -> Value {
+    let mut v = request.to_json();
+    if let Some(m) = v.as_object_mut() {
+        m.shift_remove("latitude");
+        m.shift_remove("longitude");
+    }
+    v
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/// 파이프라인 내부 오류: 업무 에러(AppError) 또는 LLM 예외(분류 대상).
+#[derive(Debug)]
+pub enum PipelineError {
+    App(AppError),
+    Llm(LlmError),
+}
+
+impl From<AppError> for PipelineError {
+    fn from(e: AppError) -> Self {
+        PipelineError::App(e)
+    }
+}
+
+type PResult<T> = Result<T, PipelineError>;
+
+static SECRET_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]+|api[_-]?key\s*[:=]\s*\S+)")
+        .unwrap()
+});
+
+pub fn scrub_error_hint(message: &str, max_len: usize) -> String {
+    let raw = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let scrubbed = SECRET_TOKEN_RE.replace_all(&raw, "[REDACTED]").to_string();
+    if scrubbed.chars().count() > max_len {
+        format!("{}...", truncate_chars(&scrubbed, max_len - 3))
+    } else {
+        scrubbed
+    }
+}
+
+pub fn classify_ai_exception(
+    settings: &Settings,
+    exc: &LlmError,
+    stage: &str,
+    elapsed_ms: i64,
+) -> AppError {
+    let l = exc.lower();
+    let details = json!({
+        "stage": stage,
+        "error_type": exc.type_name,
+        "model": settings.openai_model,
+        "elapsed_ms": elapsed_ms,
+        "hint": scrub_error_hint(&exc.message, 200),
+    });
+    let (code, message, status): (&str, String, u16) = if l.contains("timeout")
+        || l.contains("timed out")
+    {
+        (
+            "AI_TIMEOUT",
+            format!(
+                "AI 메뉴 추천 응답 시간이 초과되었습니다({:.1}초). 잠시 후 다시 시도해 주세요.",
+                elapsed_ms as f64 / 1000.0
+            ),
+            504,
+        )
+    } else if l.contains("authentication")
+        || l.contains("api key")
+        || l.contains("unauthorized")
+        || l.contains("permissiondenied")
+    {
+        (
+            "AI_AUTH_ERROR",
+            "OpenAI API 인증에 실패했습니다. 서버의 OPENAI_API_KEY 설정을 확인해 주세요.".into(),
+            502,
+        )
+    } else if l.contains("ratelimit") || l.contains("quota") || l.contains("429") {
+        (
+            "AI_RATE_LIMITED",
+            "OpenAI API 호출 한도 또는 크레딧이 초과되었습니다.".into(),
+            429,
+        )
+    } else if l.contains("notfound")
+        || l.contains("model_not_found")
+        || l.contains("does not exist")
+        || l.contains("badrequest")
+    {
+        (
+            "AI_MODEL_ERROR",
+            format!(
+                "AI 모델({}) 호출에 실패했습니다. 모델명 또는 요청 형식을 확인해 주세요.",
+                settings.openai_model
+            ),
+            502,
+        )
+    } else if l.contains("recursion") {
+        (
+            "AI_RECURSION_LIMIT",
+            "AI 탐색 단계가 허용 한도를 초과했습니다. 조건을 간단히 하여 다시 시도해 주세요."
+                .into(),
+            502,
+        )
+    } else {
+        (
+            "AI_RECOMMENDATION_FAILED",
+            "오늘의 메뉴 추천 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.".into(),
+            502,
+        )
+    };
+    AppError::new(code, message, status).with_details(details)
+}
+
+fn require_llm_configured(settings: &Settings) -> AppResult<()> {
+    if settings.openai_api_key.trim().is_empty() && settings.gemini_api_key.trim().is_empty() {
+        return Err(AppError::new(
+            "AI_NOT_CONFIGURED",
+            "OPENAI_API_KEY 또는 GEMINI_API_KEY가 설정되어 있지 않습니다. 서버 환경변수를 확인해 주세요.",
+            503,
+        )
+        .with_details(json!({"stage": "config_check", "model": settings.openai_bulk_model})));
+    }
+    Ok(())
+}
+
+/// (bucket, model) attempts for an OpenAI bucket. Fallback models are billed to the owning bucket.
+pub fn openai_model_chain(settings: &Settings, bucket: &str) -> Vec<(String, String)> {
+    let cfg = bucket_config(settings, bucket);
+    let mut chain = vec![(bucket.to_string(), cfg.model_name)];
+    if bucket == BUCKET_OPENAI_BULK {
+        for model in effective_openai_fallback_models(settings) {
+            let owner = if model == settings.openai_premium_model {
+                BUCKET_OPENAI_PREMIUM
+            } else {
+                bucket
+            };
+            if chain.iter().all(|(_, m)| *m != model) {
+                chain.push((owner.to_string(), model));
+            }
+        }
+    }
+    chain
+}
+
+// ---------------------------------------------------------------------------
+// Progress
+// ---------------------------------------------------------------------------
+
+#[async_trait]
+pub trait ProgressSink: Send + Sync {
+    async fn update(&self, stage: &str);
+}
+
+// ---------------------------------------------------------------------------
+// Grounded research / routed synthesis
+// ---------------------------------------------------------------------------
+
+const GROUNDED_SYSTEM: &str = "당신은 한국어 요리·장보기 웹 리서처입니다. Google 검색 결과로 확인한 사실과 실제 URL만 간결한 목록으로 답하세요. 추측성 URL·영상 ID는 쓰지 마세요.";
+
+async fn record_gemini(ctx: &mut AiUsageContext, role: &str, r: &crate::ai::llm::GeminiResult) {
+    ctx.record(
+        BUCKET_GEMINI_FREE,
+        &r.model_name,
+        role,
+        r.input_tokens,
+        r.output_tokens,
+        Some(r.total_tokens),
+        r.search_calls,
+    )
+    .await;
+}
+
+/// One Google Search grounded Gemini call if routing allows; None = proceed without web search.
+pub async fn grounded_research(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    task_role: &str,
+    prompt: &str,
+) -> AppResult<Option<String>> {
+    let candidates = ctx.route(task_role).await?;
+    if candidates.first().map(String::as_str) != Some(BUCKET_GEMINI_FREE) {
+        ctx.search_skipped = true;
+        return Ok(None);
+    }
+    if !ctx.search_available().await? {
+        ctx.search_skipped = true;
+        ctx.add_notice(SEARCH_EXHAUSTED_NOTICE);
+        return Ok(None);
+    }
+    let Some(reservation) = ctx.reserve(BUCKET_GEMINI_FREE, true).await? else {
+        ctx.search_skipped = true;
+        return Ok(None);
+    };
+    let settings = ctx.settings.clone();
+    let outcome = svc
+        .gemini
+        .generate(
+            &settings,
+            GeminiRequest {
+                prompt,
+                system_instruction: Some(GROUNDED_SYSTEM),
+                use_search: true,
+                response_schema: None,
+            },
+        )
+        .await;
+    if let Some(u) = &outcome.usage {
+        record_gemini(ctx, task_role, u).await;
+    }
+    ctx.release(Some(reservation)).await;
+    let result = match outcome.result {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("Gemini grounded {task_role} skipped ({e})");
+            ctx.search_skipped = true;
+            return Ok(None);
+        }
+    };
+    let sources: Vec<String> = result
+        .grounding_urls
+        .iter()
+        .filter_map(|u| sanitize_url(Some(u)))
+        .take(10)
+        .collect();
+    let mut text = truncate_chars(result.text.trim(), 3000);
+    if !sources.is_empty() {
+        text.push_str("\n출처 URL: ");
+        text.push_str(&sources.join(", "));
+    }
+    Ok(Some(text))
+}
+
+async fn call_bucket(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    bucket: &str,
+    task_role: &str,
+    system: &str,
+    user: &str,
+) -> PResult<(AgentOutput, String)> {
+    let settings = ctx.settings.clone();
+    if bucket == BUCKET_GEMINI_FREE {
+        let outcome = svc
+            .gemini
+            .generate(
+                &settings,
+                GeminiRequest {
+                    prompt: user,
+                    system_instruction: Some(system),
+                    use_search: false,
+                    response_schema: Some(&MENU_OUTPUT_GEMINI_SCHEMA),
+                },
+            )
+            .await;
+        if let Some(u) = &outcome.usage {
+            record_gemini(ctx, task_role, u).await;
+        }
+        let result = outcome.result.map_err(PipelineError::Llm)?;
+        let parsed = result
+            .parse_json()
+            .map_err(|_| "JSONDecodeError")
+            .and_then(|v| AgentOutput::from_value(&v).map_err(|_| "ValidationError"));
+        return match parsed {
+            Ok(o) => Ok((o, result.model_name)),
+            Err(kind) => Err(PipelineError::Llm(LlmError::structured(
+                format!("Gemini JSON validation failed ({kind})"),
+                truncate_chars(&result.text, 8000),
+            ))),
+        };
+    }
+    let mut last: Option<LlmError> = None;
+    for (owner, model) in openai_model_chain(&settings, bucket) {
+        let outcome = svc
+            .openai
+            .invoke_structured(&settings, &model, system, user)
+            .await;
+        if let Some(u) = outcome.usage {
+            ctx.record(
+                &owner,
+                &model,
+                task_role,
+                u.input_tokens,
+                u.output_tokens,
+                Some(u.total_tokens),
+                u.search_calls,
+            )
+            .await;
+        }
+        match outcome.result {
+            Ok(o) => return Ok((o, model)),
+            Err(e) if e.structured_raw.is_some() || e.is_auth_error() => {
+                return Err(PipelineError::Llm(e));
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "OpenAI model {model} failed ({}); trying next model in bucket chain",
+                    e.type_name
+                );
+                last = Some(e);
+            }
+        }
+    }
+    Err(PipelineError::Llm(last.unwrap_or_else(|| {
+        LlmError::new("RuntimeError", "no OpenAI model configured")
+    })))
+}
+
+async fn repair_output(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    system: &str,
+    raw_text: &str,
+) -> PResult<Option<(AgentOutput, String)>> {
+    let repair_prompt = format!(
+        "다음 출력은 지정된 JSON 스키마(MenuRecommendationAgentOutput) 검증에 실패했습니다. 내용은 유지하고 스키마에 맞는 올바른 구조로만 고쳐 주세요.\n\n{}",
+        truncate_chars(raw_text, 6000)
+    );
+    for bucket in ctx.route(TASK_REPAIR).await? {
+        let Some(res) = ctx.reserve(&bucket, false).await? else {
+            continue;
+        };
+        let r = call_bucket(svc, ctx, &bucket, TASK_REPAIR, system, &repair_prompt).await;
+        ctx.release(Some(res)).await;
+        match r {
+            Ok(v) => return Ok(Some(v)),
+            Err(PipelineError::Llm(e)) if e.is_auth_error() => return Err(PipelineError::Llm(e)),
+            Err(PipelineError::App(e)) => return Err(PipelineError::App(e)),
+            Err(PipelineError::Llm(e)) => {
+                tracing::warn!("REPAIR on {bucket} failed ({})", e.type_name);
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// SYNTHESIS over routed buckets; all-quota failure under strict guard -> 429.
+pub async fn synthesize_with_routing(
+    svc: &AiServices,
+    ctx: &mut AiUsageContext,
+    system: &str,
+    user: &str,
+    stage: &mut String,
+    progress: Option<&dyn ProgressSink>,
+    progress_label: &str,
+) -> PResult<(AgentOutput, String)> {
+    let candidates = ctx.route(TASK_SYNTHESIS).await?;
+    if candidates.is_empty() {
+        return Err(ctx.quota_exhausted_error(TASK_SYNTHESIS).await.into());
+    }
+    let mut last: Option<LlmError> = None;
+    let mut only_quota = true;
+    for bucket in candidates {
+        let Some(reservation) = ctx.reserve(&bucket, false).await? else {
+            continue;
+        };
+        let model_label = bucket_config(&ctx.settings, &bucket).model_name;
+        *stage = format!("synthesis:{model_label}");
+        if let Some(p) = progress {
+            p.update(&format!("{progress_label} ({model_label})..."))
+                .await;
+        }
+        let r = call_bucket(svc, ctx, &bucket, TASK_SYNTHESIS, system, user).await;
+        ctx.release(Some(reservation)).await;
+        match r {
+            Ok((output, model_name)) => {
+                ctx.synthesis_model = Some(model_name.clone());
+                return Ok((output, model_name));
+            }
+            Err(PipelineError::App(e)) => return Err(PipelineError::App(e)),
+            Err(PipelineError::Llm(e)) if e.structured_raw.is_some() => {
+                let raw = e.structured_raw.clone().unwrap_or_default();
+                if let Some((out, _)) = repair_output(svc, ctx, system, &raw).await? {
+                    ctx.synthesis_model = Some(model_label.clone());
+                    return Ok((out, model_label));
+                }
+                last = Some(e);
+                only_quota = false;
+            }
+            Err(PipelineError::Llm(e)) => {
+                if e.is_auth_error() {
+                    return Err(PipelineError::Llm(e));
+                }
+                if !e.is_quota_error() {
+                    only_quota = false;
+                }
+                tracing::warn!(
+                    "SYNTHESIS on {bucket} failed ({}); trying next bucket",
+                    e.type_name
+                );
+                last = Some(e);
+            }
+        }
+    }
+    match last {
+        Some(e) if !(ctx.strict && only_quota) => Err(PipelineError::Llm(e)),
+        _ => Err(ctx.quota_exhausted_error(TASK_SYNTHESIS).await.into()),
+    }
+}
+
+fn recipe_search_link(title: &str) -> String {
+    format!(
+        "https://www.10000recipe.com/recipe/list.html?q={}",
+        urlencoding::encode(title)
+    )
+}
+
+fn shopping_search_link(name: &str) -> String {
+    format!(
+        "https://search.shopping.naver.com/search/all?query={}",
+        urlencoding::encode(name)
+    )
+}
+
+/// Deterministic search-result links when web search was skipped.
+pub fn apply_no_search_links(output: AgentOutput, fill_prices: bool) -> AgentOutput {
+    let menus = output
+        .menus
+        .into_iter()
+        .map(|mut menu| {
+            if menu.recipe_url.is_none() {
+                menu.recipe_url = Some(recipe_search_link(&menu.title));
+                menu.recipe_source = "만개의레시피 검색".into();
+            }
+            if fill_prices {
+                for miss in menu.missing_ingredients.iter_mut() {
+                    if miss.online_shopping_options.is_empty() {
+                        miss.online_shopping_options = vec![PriceOption {
+                            channel: "ONLINE_SHOPPING".into(),
+                            store_name: "네이버쇼핑".into(),
+                            product_name: miss.name.clone(),
+                            price_krw: None,
+                            price_display: "검색 결과에서 확인".into(),
+                            distance_or_delivery: None,
+                            url: Some(shopping_search_link(&miss.name)),
+                            note: Some("실시간 검색 없이 제공된 검색 링크".into()),
+                        }];
+                    }
+                }
+            }
+            menu
+        })
+        .collect();
+    AgentOutput { menus, ..output }
+}
+
+pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
+    if notices.is_empty() {
+        return output;
+    }
+    let mut merged: Vec<String> = Vec::new();
+    for p in output.fallback_notice.iter().chain(notices.iter()) {
+        if !p.is_empty() && !merged.contains(p) {
+            merged.push(p.clone());
+        }
+    }
+    AgentOutput {
+        fallback_notice: Some(truncate_chars(&merged.join(" "), 300)),
+        ..output
+    }
+}
+
+const FAST_SYSTEM_FRIDGE_ONLY_HEAD: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념";
+const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = "만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
+const FAST_SYSTEM_DEFAULT: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
+
+pub struct PipelineInput<'a> {
+    pub inventory: &'a [InventoryRow],
+    pub request: &'a MenuRecommendationRequest,
+    pub resolved_region: &'a str,
+    pub preferred_marts: Option<&'a str>,
+}
+
+/// Fast pipeline: (Gemini grounded research) -> routed SYNTHESIS -> verify.
+pub async fn run_fast_structured_pipeline(
+    svc: &AiServices,
+    input: &PipelineInput<'_>,
+    stage: &mut String,
+    progress: Option<&dyn ProgressSink>,
+    ctx: &mut AiUsageContext,
+) -> PResult<(AgentOutput, String)> {
+    let settings = ctx.settings.clone();
+    require_llm_configured(&settings)?;
+    let request = input.request;
+    let fridge_only = request.fridge_only;
+    let region = privacy_safe_region(input.resolved_region);
+
+    let mut mart_context = String::new();
+    if settings.daiso_mcp_enabled && !fridge_only {
+        *stage = "prefetch_marts".into();
+        if let Some(p) = progress {
+            p.update("주변 마트 정보 확인 중...").await;
+        }
+        let res = svc.daiso.search_nearby_marts(&settings, &region).await;
+        let fallback = res.get("fallback").is_some_and(|f| match f {
+            Value::Bool(b) => *b,
+            Value::Null => false,
+            _ => true,
+        });
+        if !fallback {
+            mart_context = truncate_chars(&dumps(&res), 1200);
+        }
+    }
+
+    let system_prompt = if fridge_only {
+        format!(
+            "{FAST_SYSTEM_FRIDGE_ONLY_HEAD}({}){FAST_SYSTEM_FRIDGE_ONLY_TAIL}",
+            pantry_staples_text()
+        )
+    } else {
+        FAST_SYSTEM_DEFAULT.to_string()
+    };
+    let (selected, other) = split_inventory_for_prompt(
+        input.inventory,
+        &request.selected_item_ids,
+        settings.ai_menu_max_inventory_items,
+    );
+    let inventory_block = inventory_prompt_block(&selected, &other);
+
+    *stage = "recipe_research".into();
+    let names: Vec<String> = selected
+        .iter()
+        .chain(other.iter())
+        .take(15)
+        .map(|r| r["name"].as_str().unwrap_or("").to_string())
+        .collect();
+    let names = names.join(", ");
+    let recipe_prompt = format!(
+        "냉장고 재료({names})를 활용할 수 있는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요.{}",
+        if fridge_only {
+            " 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요."
+        } else {
+            ""
+        }
+    );
+    let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
+    let mut price_research: Option<String> = None;
+    if !fridge_only {
+        *stage = "price_research".into();
+        let price_prompt = format!(
+            "지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
+        );
+        price_research = grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
+    }
+
+    let rules_text =
+        phase23_prompt_rules(fridge_only, !selected.is_empty(), recipe_research.is_some());
+    let market_lines = if fridge_only {
+        String::new()
+    } else {
+        format!(
+            "선호 마트/쇼핑몰: {}\n주변 마트 조회 참고: {}\n",
+            input
+                .preferred_marts
+                .filter(|p| !p.is_empty())
+                .unwrap_or("지정 없음"),
+            if mart_context.is_empty() {
+                "일반 대형마트(이마트/홈플러스/하나로마트) 기준"
+            } else {
+                &mart_context
+            }
+        )
+    };
+    let mut research_lines = String::new();
+    if let Some(r) = recipe_research.as_deref().filter(|r| !r.is_empty()) {
+        research_lines.push_str(&format!("웹검색 참고(레시피·영상):\n{r}\n\n"));
+    }
+    if let Some(p) = price_research.as_deref().filter(|p| !p.is_empty()) {
+        research_lines.push_str(&format!("웹검색 참고(가격):\n{p}\n\n"));
+    }
+    let user_prompt = format!(
+        "기준 지역: {region}\n{market_lines}요청 조건: {}\n{inventory_block}\n\n{research_lines}추가 규칙:\n{rules_text}",
+        dumps(&prompt_request_context(request))
+    );
+
+    let label = if fridge_only {
+        "냉장고 재료 전용 메뉴 생성 중"
+    } else {
+        "AI 메뉴·가격 생성 중"
+    };
+    let (mut raw_output, model_name) = synthesize_with_routing(
+        svc,
+        ctx,
+        &system_prompt,
+        &user_prompt,
+        stage,
+        progress,
+        label,
+    )
+    .await?;
+    if !settings.youtube_api_key.trim().is_empty() {
+        *stage = "youtube_search".into();
+        raw_output = enrich_menus_with_youtube_search(&settings, &*svc.youtube, raw_output).await;
+    }
+    *stage = "verify_and_match".into();
+    let mut verified = verify_and_match_output(
+        &settings,
+        &raw_output,
+        input.inventory,
+        input.resolved_region,
+        VerifyOptions {
+            selected_item_ids: &request.selected_item_ids,
+            fridge_only,
+            verify_youtube: true,
+            youtube: &*svc.youtube,
+        },
+    )
+    .await;
+    if ctx.search_skipped {
+        verified = apply_no_search_links(verified, !fridge_only && price_research.is_none());
+    }
+    Ok((verified, model_name))
+}
+
+static DEEPAGENTS_NOTICE: std::sync::Once = std::sync::Once::new();
+
+/// Run stub or fast (tiered routing) pipeline -> (verified_output, model_name).
+pub async fn generate_menu_recommendation(
+    svc: &AiServices,
+    household: &HouseholdInfo,
+    items: &[InventoryItem],
+    request: &MenuRecommendationRequest,
+    progress: Option<&dyn ProgressSink>,
+    ctx: &mut AiUsageContext,
+) -> AppResult<(AgentOutput, String)> {
+    let settings: Arc<Settings> = ctx.settings.clone();
+    let inventory = build_inventory_snapshot(items);
+    let resolved_region = resolve_region_label(household, request);
+
+    if settings.ai_menu_mode.trim().to_lowercase() == "stub" {
+        let raw = match &svc.stub_generator {
+            Some(f) => f(
+                &inventory,
+                request,
+                &resolved_region,
+                household.preferred_marts.as_deref(),
+            ),
+            None => generate_stub_output(
+                &inventory,
+                request,
+                &resolved_region,
+                household.preferred_marts.as_deref(),
+            ),
+        };
+        let verified = verify_and_match_output(
+            &settings,
+            &raw,
+            &inventory,
+            &resolved_region,
+            VerifyOptions {
+                selected_item_ids: &request.selected_item_ids,
+                fridge_only: request.fridge_only,
+                verify_youtube: false, // 샘플 영상은 사전 검증됨
+                youtube: &*svc.youtube,
+            },
+        )
+        .await;
+        ensure_fridge_only_menus(&verified, request)?;
+        return Ok((verified, format!("{}-stub", settings.openai_model)));
+    }
+
+    let started = Instant::now();
+    let mut stage = String::from("init");
+    if settings.ai_menu_pipeline.trim().to_lowercase() == "deepagents" {
+        DEEPAGENTS_NOTICE.call_once(|| {
+            tracing::warn!(
+                "AI_MENU_PIPELINE=deepagents is not supported by the Rust server; using the fast structured pipeline"
+            )
+        });
+    }
+    if let Some(p) = progress
+        && request.fridge_only
+    {
+        p.update("냉장고 재료 전용 모드: 가격 비교 단계 생략").await;
+    }
+    let input = PipelineInput {
+        inventory: &inventory,
+        request,
+        resolved_region: &resolved_region,
+        preferred_marts: household.preferred_marts.as_deref(),
+    };
+    match run_fast_structured_pipeline(svc, &input, &mut stage, progress, ctx).await {
+        Ok((verified, model_name)) => {
+            ensure_fridge_only_menus(&verified, request)?;
+            Ok((merge_notices(verified, &ctx.notices), model_name))
+        }
+        Err(PipelineError::App(e)) => Err(e),
+        Err(PipelineError::Llm(e)) => {
+            let elapsed_ms = started.elapsed().as_millis() as i64;
+            tracing::error!(
+                "AI menu recommendation pipeline failed at stage={stage} ({elapsed_ms}ms): {e}"
+            );
+            Err(classify_ai_exception(&settings, &e, &stage, elapsed_ms))
+        }
+    }
+}
