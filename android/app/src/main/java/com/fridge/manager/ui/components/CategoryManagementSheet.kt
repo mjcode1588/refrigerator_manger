@@ -105,7 +105,7 @@ fun CategoryManagementBottomSheet(
                     onClick = { showAddDialog = true },
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                     ),
                 ) {
                     Icon(
@@ -199,7 +199,7 @@ fun CategoryManagementBottomSheet(
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
                                     contentDescription = "수정",
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
+                                    tint = FreshKitchenColors.Primary,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -323,7 +323,7 @@ private fun CategoryMigrationChips(
                 shape = FreshKitchenShapes.Pill,
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                    selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                    selectedLabelColor = FreshKitchenColors.Primary,
                 ),
             )
         }
@@ -433,7 +433,7 @@ private fun CategoryEditorDialog(
                 onClick = { onConfirm(name.trim(), selectedIcon, selectedColor) },
                 enabled = name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                 ),
             ) {
                 Text(if (initial == null) "추가" else "저장")

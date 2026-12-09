@@ -134,7 +134,7 @@ internal fun SelectedIngredientsPreview(
                 shape = FreshKitchenShapes.Pill,
                 border = BorderStroke(
                     1.dp,
-                    if (enabled) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.BorderSubtle,
+                    if (enabled) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
                 ),
                 modifier = Modifier.height(32.dp),
             ) {
@@ -142,14 +142,14 @@ internal fun SelectedIngredientsPreview(
                     imageVector = Icons.Outlined.Add,
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
-                    tint = if (enabled) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.TextMuted,
+                    tint = if (enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
                     text = "식재료 선택",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (enabled) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.TextMuted,
+                    color = if (enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
                 )
             }
         }
@@ -178,7 +178,7 @@ internal fun SelectedIngredientsPreview(
                                 text = item.name,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = FreshKitchenColors.PrimaryTealDeep,
+                                color = FreshKitchenColors.Primary,
                             )
                             menuDDayLabel(item.dDay)?.let { label ->
                                 Spacer(Modifier.width(4.dp))
@@ -196,7 +196,7 @@ internal fun SelectedIngredientsPreview(
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
                                     contentDescription = "${item.name} 선택 해제",
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
+                                    tint = FreshKitchenColors.Primary,
                                     modifier = Modifier.size(14.dp),
                                 )
                             }
@@ -226,7 +226,7 @@ internal fun FridgeOnlyCheckboxRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.PrimaryTealDeep),
+            colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.Primary),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -295,7 +295,7 @@ internal fun IngredientPickerBottomSheet(
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = FreshKitchenShapes.Pill,
-                    color = if (draft.isEmpty()) FreshKitchenColors.SurfaceMuted else FreshKitchenColors.PrimaryTealDeep,
+                    color = if (draft.isEmpty()) FreshKitchenColors.SurfaceMuted else FreshKitchenColors.Primary,
                 ) {
                     Text(
                         text = "${draft.size}개 선택",
@@ -395,7 +395,7 @@ internal fun IngredientPickerBottomSheet(
                 onClick = { onApply(draft) },
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                     contentColor = FreshKitchenColors.SurfaceWhite,
                 ),
                 modifier = Modifier
@@ -439,7 +439,7 @@ private fun PickerItemRow(
         color = if (checked) FreshKitchenColors.PrimarySoft else FreshKitchenColors.SurfaceSubtle,
         border = BorderStroke(
             1.dp,
-            if (checked) FreshKitchenColors.MintBorder else FreshKitchenColors.BorderSubtle,
+            if (checked) FreshKitchenColors.AccentBorder else FreshKitchenColors.BorderSubtle,
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -454,7 +454,7 @@ private fun PickerItemRow(
                 checked = checked,
                 onCheckedChange = { onToggle() },
                 enabled = enabled,
-                colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.PrimaryTealDeep),
+                colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.Primary),
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -520,7 +520,7 @@ internal fun MenuGeneratingProgressCard(
         modifier = modifier.fillMaxWidth(),
         shape = FreshKitchenShapes.Card,
         color = FreshKitchenColors.SurfaceWhite,
-        border = BorderStroke(1.dp, FreshKitchenColors.MintBorder),
+        border = BorderStroke(1.dp, FreshKitchenColors.AccentBorder),
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -530,7 +530,7 @@ internal fun MenuGeneratingProgressCard(
                 CircularProgressIndicator(
                     modifier = Modifier.size(28.dp),
                     strokeWidth = 3.dp,
-                    color = FreshKitchenColors.PrimaryTealDeep,
+                    color = FreshKitchenColors.Primary,
                     trackColor = FreshKitchenColors.PrimarySoft,
                 )
                 Spacer(Modifier.width(12.dp))
@@ -557,7 +557,7 @@ internal fun MenuGeneratingProgressCard(
                     Icon(
                         imageVector = Icons.Outlined.AutoAwesome,
                         contentDescription = null,
-                        tint = FreshKitchenColors.PrimaryTealDeep,
+                        tint = FreshKitchenColors.Primary,
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(Modifier.width(6.dp))
@@ -565,7 +565,7 @@ internal fun MenuGeneratingProgressCard(
                         text = stage?.takeIf { it.isNotBlank() } ?: "AI 추천 준비 중...",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = FreshKitchenColors.PrimaryTealDeep,
+                        color = FreshKitchenColors.Primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -687,7 +687,7 @@ internal fun FridgeOnlyFallbackGuideCard(
                     onClick = onReselectIngredients,
                     enabled = actionsEnabled,
                     shape = FreshKitchenShapes.Control,
-                    border = BorderStroke(1.dp, FreshKitchenColors.PrimaryTealDeep),
+                    border = BorderStroke(1.dp, FreshKitchenColors.Primary),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -699,7 +699,7 @@ internal fun FridgeOnlyFallbackGuideCard(
                     enabled = actionsEnabled,
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                         contentColor = FreshKitchenColors.SurfaceWhite,
                     ),
                     modifier = Modifier.weight(1f),

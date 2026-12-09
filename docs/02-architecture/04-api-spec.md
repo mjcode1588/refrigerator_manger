@@ -91,7 +91,7 @@
 | `POST` | `/households/{household_id}/items/photo-upload-url` | 품목 사진(`detail` 1280px WebP ≤500KB, `thumb` 400px WebP ≤100KB) 직접 업로드용 Pre-signed URL 발급 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items` | 품목 등록 (`detail_image_key`, `thumb_image_key` 선택 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/{item_id}` | 품목 상세 조회 | `MEMBER`+ |
-| `PATCH` | `/households/{household_id}/items/{item_id}` | 품목 정보/수량/보관 장소 수정 | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/items/{item_id}` | 품목 정보/수량/보관 장소 수정. 사진 교체 `detail_image_key`·`thumb_image_key`(이전 파일 자동 삭제), 사진 삭제 `clear_images: true` | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/consume` | 소비 처리 (`amount` 또는 `remaining_quantity` 지정 시 부분 수량 차감·남은 양 기록, 미지정 또는 0 남김 시 `CONSUMED` 전환, `note` 선택) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/discard` | 폐기 처리 (`DISCARDED` 전환) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/items/{item_id}` | 오등록 품목 영구 삭제 | `MEMBER`+ |
@@ -348,9 +348,9 @@
   "fallback_models": [],
   "api_key_configured": true,
   "daiso_mcp_enabled": true,
-  "daily_limit": 1,
+  "daily_limit": 3,
   "used_today": 0,
-  "remaining_today": 1,
+  "remaining_today": 3,
   "resets_at": "2026-12-08T15:00:00Z",
   "today_recommendation_id": null,
   "routing_strategy": "auto",
@@ -533,3 +533,5 @@
 | 2026-12-01 | AI 메뉴 추천 가구당 하루 1회(KST 자정 초기화) 제한(`429 AI_DAILY_LIMIT_REACHED`), `/status` 일일 사용량 필드 및 응답 `requested_by_nickname` 명세 추가 (Phase 14) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-05 | `PATCH /items/{id}` `clear_memo` 필드 추가, 품목 등록/수정 시 `detail_image_key`/`thumb_image_key` 가구 소속 검증(`400 INVALID_MEDIA_KEY`), `/items/{id}/consume` 422 표준 `AppError` 통일 및 고착 `RUNNING` AI 작업 자동 복구(`AI_JOB_STALE`) 명세 반영 (Phase 15) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-05 | `POST /households/{id}/shopping-items/move-to-inventory` 일괄 입고, `GET /households/{id}/items/stats` 월간 소비·폐기 통계, `POST /auth/refresh` 5초 회전 유예 및 `GZipMiddleware` 응답 압축 명세 추가 (Phase 16) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-09 | AI 메뉴 추천 가구당 일일 한도 기본값 `1` → `3`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`), `/status` 예시 갱신 (Phase 29) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |

@@ -235,7 +235,7 @@ fun FamilyAndSettingsScreen(
                             Text(
                                 text = displayName.take(1),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = FreshKitchenColors.PrimaryTealDeep,
+                                color = FreshKitchenColors.Primary,
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -255,7 +255,7 @@ fun FamilyAndSettingsScreen(
                                     Text(
                                         text = roleLabel,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = FreshKitchenColors.PrimaryTealDeep,
+                                        color = FreshKitchenColors.Primary,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
@@ -321,7 +321,7 @@ fun FamilyAndSettingsScreen(
                                     color = if (stats.consumptionRatePercent != null && stats.consumptionRatePercent >= 80) {
                                         FreshKitchenColors.SafeText
                                     } else {
-                                        FreshKitchenColors.PrimaryTealDeep
+                                        FreshKitchenColors.Primary
                                     },
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
@@ -503,7 +503,7 @@ fun FamilyAndSettingsScreen(
                     enabled = nicknameInput.trim().isNotEmpty() && householdInput.trim().isNotEmpty(),
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                         contentColor = Color.White,
                     ),
                     modifier = Modifier
@@ -573,7 +573,7 @@ fun FamilyAndSettingsScreen(
                     },
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                         contentColor = Color.White,
                     ),
                     modifier = Modifier
@@ -662,7 +662,7 @@ fun FamilyAndSettingsScreen(
                     onClick = onGenerateInvite,
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                         contentColor = Color.White,
                     ),
                     modifier = Modifier
@@ -717,7 +717,7 @@ fun FamilyAndSettingsScreen(
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = FreshKitchenColors.PrimaryTealDeep,
+                            checkedTrackColor = FreshKitchenColors.Primary,
                         ),
                     )
                 }
@@ -802,7 +802,7 @@ fun FamilyAndSettingsScreen(
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = FreshKitchenColors.PrimaryTealDeep,
+                                checkedTrackColor = FreshKitchenColors.Primary,
                             ),
                         )
                     }
@@ -1026,15 +1026,15 @@ private fun SettingsMenuGroupCard(
 @Composable
 private fun ActivityCompactRow(log: ActivityLogItem) {
     val (badgeLabel, badgeBg, badgeText) = when (log.actionType.uppercase()) {
-        "CREATED" -> Triple("등록", FreshKitchenColors.PrimarySoft, FreshKitchenColors.PrimaryTealDeep)
-        "UPDATED" -> Triple("수정", FreshKitchenColors.PrimarySoft, FreshKitchenColors.PrimaryTealDeep)
+        "CREATED" -> Triple("등록", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
+        "UPDATED" -> Triple("수정", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
         "CONSUMED" -> Triple("소비", FreshKitchenColors.SafeBg, FreshKitchenColors.SafeText)
         "PURCHASED" -> Triple("구매", FreshKitchenColors.SafeBg, FreshKitchenColors.SafeText)
         "UNPURCHASED" -> Triple("구매취소", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
         "CLEARED" -> Triple("정리", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
         "DISCARDED", "DELETED" -> Triple("삭제", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
         "MOVED" -> Triple("이동", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
-        "JOINED" -> Triple("참여", FreshKitchenColors.PrimarySoft, FreshKitchenColors.PrimaryTealDeep)
+        "JOINED" -> Triple("참여", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
         else -> Triple(log.actionType, FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
     }
 

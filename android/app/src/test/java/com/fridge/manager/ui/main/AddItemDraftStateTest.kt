@@ -16,7 +16,7 @@ class AddItemDraftStateTest {
     fun `fresh draft has defaults and no content`() {
         val draft = newDraft()
         assertFalse(draft.hasContent)
-        assertFalse(draft.isSheetOpen)
+        assertNull(draft.defaultLocationId)
         assertEquals("2026-12-16", draft.expiryDate)
         assertEquals(1.0, draft.quantity, 0.0)
         assertEquals("개", draft.unit)
@@ -37,19 +37,8 @@ class AddItemDraftStateTest {
             newDraft().apply { photos = CompressedItemPhotos(byteArrayOf(1), byteArrayOf(2)) }.hasContent,
         )
         assertFalse(newDraft().apply { name = "   " }.hasContent)
-    }
-
-    @Test
-    fun `closing the sheet keeps the draft`() {
-        val draft = newDraft().apply {
-            isSheetOpen = true
-            name = "우유"
-            memo = "반 남음"
-        }
-        draft.isSheetOpen = false
-        assertEquals("우유", draft.name)
-        assertEquals("반 남음", draft.memo)
-        assertTrue(draft.hasContent)
+        // 넘겨받은 기본 보관 장소는 사용자 입력이 아니다
+        assertFalse(newDraft().apply { defaultLocationId = 5L }.hasContent)
     }
 
     @Test
@@ -77,9 +66,9 @@ class AddItemDraftStateTest {
     }
 
     @Test
-    fun `clearFields resets inputs but keeps the sheet open`() {
+    fun `clearFields resets inputs but keeps the default location`() {
         val draft = newDraft().apply {
-            isSheetOpen = true
+            defaultLocationId = 7L
             name = "우유"
             locationId = 20L
             category = "DAIRY"
@@ -94,7 +83,7 @@ class AddItemDraftStateTest {
             submitError = "실패"
         }
         draft.clearFields()
-        assertTrue(draft.isSheetOpen)
+        assertEquals(7L, draft.defaultLocationId)
         assertFalse(draft.hasContent)
         assertEquals("", draft.name)
         assertNull(draft.locationId)
@@ -107,13 +96,13 @@ class AddItemDraftStateTest {
     }
 
     @Test
-    fun `reset clears inputs and closes the sheet`() {
+    fun `reset clears inputs and the default location`() {
         val draft = newDraft().apply {
-            isSheetOpen = true
+            defaultLocationId = 7L
             name = "우유"
         }
         draft.reset()
-        assertFalse(draft.isSheetOpen)
+        assertNull(draft.defaultLocationId)
         assertFalse(draft.hasContent)
     }
 }

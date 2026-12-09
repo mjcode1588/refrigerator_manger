@@ -173,7 +173,7 @@ fun ShoppingListScreen(
                         Text(
                             text = "${unpurchasedItems.size}",
                             style = MaterialTheme.typography.titleMedium,
-                            color = FreshKitchenColors.PrimaryTealDeep,
+                            color = FreshKitchenColors.Primary,
                         )
                     }
                 }
@@ -231,7 +231,7 @@ fun ShoppingListScreen(
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = FreshKitchenColors.TextPrimary,
                             ),
-                            cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
+                            cursorBrush = SolidColor(FreshKitchenColors.Primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { submitQuickAdd() }),
                             modifier = Modifier.fillMaxWidth(),
@@ -243,7 +243,7 @@ fun ShoppingListScreen(
                             onClick = { submitQuickAdd() },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                containerColor = FreshKitchenColors.Primary,
                                 contentColor = Color.White,
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
@@ -262,7 +262,7 @@ fun ShoppingListScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Add,
                                 contentDescription = "상세 입력으로 추가",
-                                tint = FreshKitchenColors.PrimaryTealDeep,
+                                tint = FreshKitchenColors.Primary,
                             )
                         }
                     }
@@ -376,7 +376,7 @@ fun ShoppingListScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Kitchen,
                                     contentDescription = null,
-                                    tint = FreshKitchenColors.PrimaryTealDeep,
+                                    tint = FreshKitchenColors.Primary,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
@@ -384,7 +384,7 @@ fun ShoppingListScreen(
                                     text = "냉장고에 넣기",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = FreshKitchenColors.PrimaryTealDeep,
+                                    color = FreshKitchenColors.Primary,
                                 )
                             }
                         }
@@ -564,7 +564,7 @@ private fun ShoppingChecklistRow(
             Icon(
                 imageVector = if (purchased) Icons.Rounded.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                 contentDescription = if (purchased) "구매 완료 해제" else "구매 완료 표시",
-                tint = if (purchased) FreshKitchenColors.PrimaryTealDeep else FreshKitchenColors.NeutralTrack,
+                tint = if (purchased) FreshKitchenColors.Primary else FreshKitchenColors.NeutralTrack,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -698,7 +698,7 @@ private fun ShoppingItemEditorBottomSheet(
                 singleLine = true,
                 shape = FreshKitchenShapes.Control,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                    focusedBorderColor = FreshKitchenColors.Primary,
                     unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
                 ),
                 modifier = Modifier.fillMaxWidth(),
@@ -744,7 +744,7 @@ private fun ShoppingItemEditorBottomSheet(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = FreshKitchenShapes.Control,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                        focusedBorderColor = FreshKitchenColors.Primary,
                         unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
                     ),
                     modifier = Modifier.weight(1f),
@@ -757,7 +757,7 @@ private fun ShoppingItemEditorBottomSheet(
                     singleLine = true,
                     shape = FreshKitchenShapes.Control,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                        focusedBorderColor = FreshKitchenColors.Primary,
                         unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
                     ),
                     modifier = Modifier.weight(1f),
@@ -772,7 +772,7 @@ private fun ShoppingItemEditorBottomSheet(
                 singleLine = true,
                 shape = FreshKitchenShapes.Control,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+                    focusedBorderColor = FreshKitchenColors.Primary,
                     unfocusedBorderColor = FreshKitchenColors.BorderSubtle,
                 ),
                 modifier = Modifier.fillMaxWidth(),
@@ -792,7 +792,7 @@ private fun ShoppingItemEditorBottomSheet(
                 enabled = canSave,
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                     contentColor = Color.White,
                 ),
                 modifier = Modifier
@@ -920,7 +920,7 @@ private fun MovePurchasedToInventoryBottomSheet(
                 },
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                     contentColor = Color.White,
                 ),
                 modifier = Modifier

@@ -97,7 +97,7 @@ fun AiItemImportSection(
                 Icon(
                     imageVector = Icons.Outlined.Lightbulb,
                     contentDescription = null,
-                    tint = FreshKitchenColors.PrimaryTealDeep,
+                    tint = FreshKitchenColors.Primary,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -130,7 +130,7 @@ fun AiItemImportSection(
                     text = notice,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
-                    color = FreshKitchenColors.PrimaryTealDeep,
+                    color = FreshKitchenColors.Primary,
                 )
             }
 
@@ -219,7 +219,7 @@ fun AiItemImportSection(
                         enabled = draft.importText.isNotBlank() && !draft.isSubmitting,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                            containerColor = FreshKitchenColors.Primary,
                             contentColor = Color.White,
                         ),
                         modifier = Modifier.fillMaxWidth(),

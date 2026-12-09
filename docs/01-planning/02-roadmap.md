@@ -420,6 +420,42 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **Android 구현**: 프롬프트 생성·JSON 파서(`domain/item/AiItemImport.kt`), 등록 시트 `AI로 자동 채우기` 섹션(`ui/components/AiItemImportSection.kt` — 프롬프트 복사·붙여넣기·내용 채우기), 여러 품목 순차 등록 대기열(`AddItemDraftState`)
 - [x] **검증**: `AiItemImportTest` 10개 추가, Gradle 8.12 `testDebugUnitTest`(98 passed)·`assembleDebug` 통과 (실기기 동작 및 실제 챗봇 응답으로의 확인은 미실시)
 
+### Phase 29: AI 오늘 메뉴 추천 가구당 일일 한도 1회 → 3회 확대
+하루 1회는 조건(식재료 선택·냉장고 재료 전용·모델)을 바꿔 다시 받아볼 여유가 없어, 가구당 일일 추천 한도 기본값을 **3회**로 늘립니다. 한도는 기존처럼 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 환경변수로 조정하며, 집계 규칙(KST 자정 초기화, `RUNNING`/`SUCCEEDED`만 차감, 가족 공유)은 그대로입니다. 운영 VM `server/.env`에 값이 명시돼 있으면 해당 값도 `3`으로 바꿔야 적용됩니다. UI 구조 변경이 없는 문구 수정이므로 Stitch 시안은 생략합니다. ([AI 메뉴 추천 명세 2.3절](../03-features/05-ai-menu-recommendation.md))
+- [x] **설계 문서 선 업데이트 및 Phase 29 등록** (`02-roadmap.md`, `05-ai-menu-recommendation.md`, `04-api-spec.md`)
+- [x] **서버**: `config.rs` 기본값 `ai_menu_daily_limit_per_household = 3`, `server/.env.example` `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD=3`
+- [x] **Android**: 하드코딩된 "하루 1회" 안내 문구를 서버 `daily_limit` 값 기반으로 변경 (`MainViewModel`, `TodayMenuScreen`)
+- [ ] **검증**: `cargo fmt`·`clippy`·`cargo test`, Gradle `testDebugUnitTest`·`assembleDebug` *(Android: Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과. 서버: 로컬 PC에 Rust 툴체인이 없어 미실행 — CI `deploy-server.yml`에서 확인 필요)*
+- [ ] **운영 반영**: VM `server/.env`의 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 확인·변경 후 서버 컨테이너 재기동 *(사용자 작업)*
+
+### Phase 30: 품목 등록을 바텀시트에서 하단 탭 페이지로 전환
+`새 품목 등록`을 냉장고 탭 위에 뜨는 바텀시트(임시 창) 대신 **하단 내비게이션의 독립 탭 `등록`** 전체 페이지로 옮깁니다. 바텀시트는 쓸어내리기·바깥 터치로 쉽게 닫히고, 긴 폼(AI 붙여넣기·사진·장소·카테고리·수량·기한·메모)을 좁은 시트 안에서 스크롤해야 하며, 키보드와 겹치는 문제가 있었습니다. 입력값 보관(Phase 27 `AddItemDraftState`)과 AI 붙여넣기(Phase 28) 동작은 그대로 유지합니다. ([보관 장소·재고 명세 2.2.3절](../03-features/02-storage-and-inventory.md), [UI 디자인 지침](../04-guides/05-ui-design-guidelines.md))
+- [x] **설계 문서 선 업데이트 및 Phase 30 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`, `05-ui-design-guidelines.md`)
+- [ ] **UI/UX 시안 확정 (Stitch MCP)**: `새 품목 등록 (탭 페이지)` 시안 생성 — 5개 탭 하단 내비게이션, 상단 제목·`초기화`, 하단 고정 `등록하기` CTA *(2026-12-09 생성 요청이 시간 초과로 끝나 시안 미생성. 기존 확정 `새 품목 등록 (바텀시트)` 시안의 폼 구성과 `Fresh Kitchen Material`을 그대로 따라 구현 — 후속 시안 생성·대조 필요)*
+- [x] **Android 구현**: 하단 탭 5개(`냉장고`·`장보기`·`등록`·`오늘 메뉴`·`전체`), `AddItemScreen`(기존 시트 폼을 페이지로 이전, 하단 고정 CTA, 키보드 대응, 보관 장소 없음 안내), 냉장고 탭 `품목 추가` FAB → `등록` 탭 이동(선택 중인 보관 장소를 기본값으로 전달), 바텀시트·`isSheetOpen` 제거, 등록 성공 스낵바
+- [x] **검증**: `AddItemDraftStateTest`·`AiItemImportTest` 갱신(시트 닫기 테스트 삭제, 기본 보관 장소 테스트 추가), Gradle 8.12 `testDebugUnitTest`(97 passed)·`assembleDebug` 통과 (실기기 동작 확인은 미실시)
+
+### Phase 31: 디자인 기준 정비 및 글자 대비(접근성) 개선
+디자인 점검 결과, Phase 13에서 앱을 Minimal Modern White(블루 `#3182F6`)로 개편했지만 디자인 지침 3절·`android/DESIGN.md`·Stitch 디자인 시스템은 이전 `Fresh Kitchen Material`(틸 `#00685F`) 기준으로 남아 있었고, D-Day 배지(2.4~3.3:1)·보조 글씨 `TextMuted`(3.0:1)·Primary 버튼 흰 글씨(3.7:1)가 WCAG AA(4.5:1)에 미달했습니다. ([UI 디자인 지침 3절](../04-guides/05-ui-design-guidelines.md))
+- [x] **설계 문서 선 업데이트 및 Phase 31 등록** (`02-roadmap.md`, `05-ui-design-guidelines.md` 3절 재작성, `android/DESIGN.md` v2)
+- [x] **Stitch 디자인 시스템 갱신**: `assets/9c307ebc22af45ef88f956585df4f82a`를 `Minimal Modern White v2`로 갱신(Primary `#1B64DA`, Noto Sans, ROUND_TWELVE, designMd), v2 기준 `새 품목 등록 (탭 페이지)` 시안 생성 요청 완료(세션 `16956867617618524606`) *(생성 응답은 성공했으나 화면 목록 반영 전이라 Screen ID 미확인)*
+- [x] **Android 구현**: `Theme.kt` v2 색상(Primary `#1B64DA`, Pressed `#174FB0`, TextMuted `#5F6B78`, 배지 글자 `#C9252F`/`#C2410C`/`#B45309`/`#047857`/`#5F6B78`), 오해 소지 토큰 이름 정리(`PrimaryTealDeep`→`Primary`, `PrimaryTeal`→`PrimaryPressed`, `PrimaryMint`→`PrimaryHighlight`, `MintGlow`→`AccentSurface`, `MintBorder`→`AccentBorder`), 가구 전환 목록 `✓` 문자 → 체크 아이콘, `전체` 탭 아이콘 `Group` → `Menu`
+- [x] **검증**: Gradle 8.12 `testDebugUnitTest`(100 passed)·`assembleDebug` 통과, 에뮬레이터(Pixel 7 Pro API 35)에서 런치·로그인 화면 v2 색상 확인
+- [ ] **에뮬레이터 로그인 후 화면별 캡처 점검** *(운영 서버 계정 로그인 필요 — 사용자 로그인 대기)*
+- 범위 제외: 다크 모드(별도 Phase), 기존 코드의 `fontSize` 직접 지정 정리(점진 적용)
+
+### Phase 32: 등록된 품목 수정 시 사진 변경·삭제
+품목 수정 시트(`ItemEditSheet`)에서 사진을 새로 찍거나 앨범에서 골라 교체하고, 기존 사진을 삭제할 수 있게 합니다. 서버 `PATCH /items/{id}`는 이미 `detail_image_key`·`thumb_image_key`(교체, 이전 파일 자동 삭제)와 `clear_images`(삭제)를 지원하므로 Android만 변경합니다. ([보관 장소·재고 명세 2.2절](../03-features/02-storage-and-inventory.md), [REST API 명세](../02-architecture/04-api-spec.md))
+- [x] **설계 문서 선 업데이트 및 Phase 32 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`, `04-api-spec.md`)
+- [x] **Android 구현**: `UpdateItemRequest`에 `detail_image_key`·`thumb_image_key`·`clear_images` 추가, 수정 시트 사진 영역(현재 사진 미리보기·`카메라 촬영`·`앨범에서 선택`·`사진 삭제`, WebP 압축), 저장 시 새 사진 업로드 후 PATCH
+- [x] **검증**: `UpdateItemRequestPhotoTest` 3개(미변경·교체·삭제 직렬화), Gradle `testDebugUnitTest`·`assembleDebug` 통과 (실기기 사진 교체 확인은 미실시). 공용 사진 선택기 `ui/components/ItemPhotoPicker.kt` 추가
+
+### Phase 33: 먹고 남긴 양 기록 기본값 100% 남음으로 변경
+상세 시트의 `먹고 남긴 양 기록` 카드가 열리자마자 `절반 먹음`(50% 남음)이 선택되어 있어 의도와 다르게 기록될 수 있었습니다. 기본값을 **먹은 양 0 / 남은 양 100%(현재 수량 그대로), 프리셋 미선택**으로 바꾸고, 사용자가 프리셋을 누르거나 값을 입력해 먹은 양이 0보다 커져야 `남은 양 기록` 버튼이 활성화되게 합니다. ([보관 장소·재고 명세 2.2절](../03-features/02-storage-and-inventory.md))
+- [x] **설계 문서 선 업데이트 및 Phase 33 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`)
+- [x] **Android 구현**: `PartialConsumeInlineCard` 초기값·프리셋 미선택, 미입력 상태 안내 문구
+- [x] **검증**: Gradle `testDebugUnitTest`·`assembleDebug` 통과 (실기기 확인은 미실시)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -432,6 +468,13 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 
 ## 변경 이력
 
+- **2026-12-09**: **Phase 31·32·33 구현** — `Theme.kt` v2 색상·토큰 이름 정리(184곳), 가구 전환 체크 아이콘·`전체` 탭 `Menu` 아이콘, Stitch 디자인 시스템 v2 갱신 / 품목 수정 시트 사진 변경·삭제(`ItemPhotoPicker`, `UpdateItemRequest` 사진 필드, 업로드 후 PATCH) / 먹고 남긴 양 기본 100%. Gradle 8.12 `testDebugUnitTest`(100 passed)·`assembleDebug` 통과.
+- **2026-12-09**: **Phase 33(먹고 남긴 양 기본값 100%) 등록** — 기본 프리셋 `절반 먹음` 선택 제거, 먹은 양 입력 전 기록 버튼 비활성.
+- **2026-12-09**: **Phase 31(디자인 기준 정비·대비 개선)·Phase 32(품목 수정 시 사진 변경) 등록** — 디자인 지침 3절·`android/DESIGN.md`를 실제 앱 기준 v2로 재작성, 품목 수정 사진 변경 규칙을 `02-storage-and-inventory.md`·`04-api-spec.md`에 반영.
+- **2026-12-09**: **Phase 30 보정** — 디자인 점검 중 `등록` 탭 입력칸(`SurfaceMuted` #F2F4F6)이 페이지 배경(`CanvasBackground` #F2F4F6)과 같은 색이라 보이지 않는 문제 발견 → 페이지 배경을 흰색으로 변경, 헤더·좌우 여백(20dp)을 다른 탭과 통일. `testDebugUnitTest`·`assembleDebug` 통과.
+- **2026-12-09**: **Phase 30(품목 등록 탭 페이지) 구현 완료** — `AddItemScreen.kt` 신설(기존 시트 폼 이전, 하단 고정 CTA, `imePadding`, 보관 장소 없음 안내), `MainActivity` 하단 탭 5개·`consumeWindowInsets`, `InventoryScreen` 바텀시트 제거·`품목 추가` → `등록` 탭 이동, `AddItemDraftState.isSheetOpen` 제거·`defaultLocationId` 추가, 등록 성공 스낵바. Gradle 8.12 `testDebugUnitTest`(97 passed)·`assembleDebug` 통과. Stitch 시안은 생성 시간 초과로 미완료.
+- **2026-12-09**: **Phase 30(품목 등록 바텀시트 → 하단 탭 페이지 전환) 등록** — 탭 구성·페이지 동작 규칙을 `02-storage-and-inventory.md` 2.2.3절, 화면 목록을 `05-ui-design-guidelines.md`에 반영.
+- **2026-12-09**: **Phase 29(AI 오늘 메뉴 일일 한도 1회 → 3회) 등록** — 기본값 3회, 환경변수 조정·집계 규칙 유지, Android 안내 문구 동적화 방침을 `05-ai-menu-recommendation.md`·`04-api-spec.md`에 반영. 서버 기본값(`config.rs`, `.env.example`)·Android 문구(`MainViewModel`, `TodayMenuScreen`) 수정 완료, 테스트는 로컬 도구 미설치로 미실행.
 - **2026-12-09**: **Phase 28 구현 완료** — `AiItemImport`(프롬프트·JSON 해석·카테고리/보관 장소 매칭), `AiItemImportSection`, 여러 품목 대기열, `testDebugUnitTest`(98 passed)·`assembleDebug` 통과. Stitch 시안은 미완료(MCP 미연결).
 - **2026-12-09**: **Phase 28(AI 챗봇 JSON 붙여넣기 품목 자동 채우기) 등록** — 안내 프롬프트·JSON 형식·채우기 규칙을 `02-storage-and-inventory.md` 2.2.2절에 정의.
 - **2026-12-09**: **Phase 27(품목 등록 시트 작성 내용 유지) 구현 완료** — `AddItemDraftState`(`MainViewModel` 소유), `InventoryScreen` 등록 시트 연동(목록 갱신 시 시트 유지, 실패 시 입력 유지·시트 내 오류, `초기화` 버튼), `testDebugUnitTest`(88 passed)·`assembleDebug` 통과.

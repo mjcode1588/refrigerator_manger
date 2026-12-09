@@ -33,18 +33,18 @@
 
 ### 2.2 OCI 1GB RAM 경량화 & 보안 원칙
 - **경량 런타임**: 별도 에이전트 프레임워크 없이 단일 Rust 바이너리 안에서 HTTP 호출만 수행하므로 지연 임포트·가상 파일시스템 격리가 필요 없고, 호스트 디스크/셸 실행 도구를 LLM에 노출하지 않습니다.
-- **비용·시간 제어**: `ai_menu_timeout_seconds=75`, `POST /menu-recommendations` 분당 5회 Rate Limit 및 **가구당 일일 1회 요청 제한** 적용. (`AI_MENU_RECURSION_LIMIT`는 deepagents 전용이라 Rust 서버에서는 사용하지 않습니다.)
+- **비용·시간 제어**: `ai_menu_timeout_seconds=75`, `POST /menu-recommendations` 분당 5회 Rate Limit 및 **가구당 일일 요청 제한(기본 3회)** 적용. (`AI_MENU_RECURSION_LIMIT`는 deepagents 전용이라 Rust 서버에서는 사용하지 않습니다.)
 - **테스트 모드 & 검증**: `AI_MENU_MODE=stub`은 API 통합 테스트와 키 미설정 로컬 개발용으로 유지하며, fast 파이프라인·라우팅·LLM 클라이언트 검증은 [테스팅 전략 가이드(섹션 2.4)](../04-guides/03-testing-strategy.md#24-ai-파이프라인-테스트-구조-fast--stub)를 따릅니다.
 
-### 2.3 일일 요청 제한 및 가족 구성원 결과 공유 정책 (Phase 14)
-- **가구당 하루 1회 제한 (DB 기반, KST 자정 초기화)**:
-  - 환경변수 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` (기본값 `1`)로 가구별 일일 AI 요청 한도를 제어합니다.
+### 2.3 일일 요청 제한 및 가족 구성원 결과 공유 정책 (Phase 14, Phase 29)
+- **가구당 하루 최대 3회 제한 (DB 기반, KST 자정 초기화)**:
+  - 환경변수 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` (기본값 `3`, Phase 29에서 `1` → `3`으로 상향. `0`이면 무제한)로 가구별 일일 AI 요청 한도를 제어합니다.
   - 기준 일자는 **한국 표준시(KST, `Asia/Seoul`, UTC+9) 당일 `00:00:00` ~ 익일 `00:00:00`**이며, 서버가 재시작되어도 DB(`menu_recommendations`) 기록을 기준으로 제한이 유지됩니다.
   - `status`가 **`RUNNING` 또는 `SUCCEEDED`**인 레코드만 일일 사용 횟수로 집계합니다. (`FAILED`는 횟수를 차감하지 않아 장애 시 재시도 가능하며, `RUNNING` 중복 동시 요청도 차단합니다.)
   - 한도 도달 시 `POST /menu-recommendations`는 **`429 AI_DAILY_LIMIT_REACHED`**를 반환하며, `details`에 `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id`를 포함합니다.
 - **가족 구성원(2인) 결과 공유**:
-  - 추천 결과는 가구(`household_id`) 단위로 저장·조회되므로, 한 명의 구성원이 오늘의 메뉴를 추천받으면 다른 구성원도 **`오늘 메뉴` 탭에서 동일한 추천 결과를 즉시 함께 조회**할 수 있습니다.
-  - `MenuRecommendationResponse`에 요청자 닉네임(`requested_by_nickname`)을 포함하고, `GET /menu-recommendations/status`에 오늘 사용 횟수(`used_today`), 잔여 횟수(`remaining_today`), 다음 초기화 시각(`resets_at`), 오늘 생성된 추천 ID(`today_recommendation_id`)를 제공합니다.
+  - 추천 결과는 가구(`household_id`) 단위로 저장·조회되므로, 한 명의 구성원이 오늘의 메뉴를 추천받으면 다른 구성원도 **`오늘 메뉴` 탭에서 동일한 추천 결과를 즉시 함께 조회**할 수 있습니다. 일일 한도는 가구 구성원 전체가 함께 차감합니다(예: 3회 중 한 명이 2회 사용 시 가구 잔여 1회).
+  - `MenuRecommendationResponse`에 요청자 닉네임(`requested_by_nickname`)을 포함하고, `GET /menu-recommendations/status`에 오늘 사용 횟수(`used_today`), 잔여 횟수(`remaining_today`), 다음 초기화 시각(`resets_at`), 오늘 생성된 가장 최근 추천 ID(`today_recommendation_id`)를 제공합니다.
 - **입력 토큰 경량화**:
   - 냉장고 재고가 많을 경우 유통기한 임박순 상위 N개(기본 30개, `AI_MENU_MAX_INVENTORY_ITEMS`)만 프롬프트에 전달하고 빈 `memo` 필드를 제외해 1회 호출 토큰 소모를 줄입니다.
 
@@ -79,7 +79,7 @@
 2. **2차 폴백 (조합 완전 불가 시 일일 한도 미차감 및 전환 가이드)**:
    - 보유 재고가 지나치게 적어(예: 단일 음료·양념 1개만 보유 등) `verify_and_match_output` 통과 후 `BASIC_PANTRY_STAPLES` 외 부족 재료 없이 추천 가능한 메뉴가 **0건**인 경우:
      - 해당 작업은 `FAILED` / `error_code = "NO_FRIDGE_ONLY_MENU_FOUND"`로 기록합니다(동기 요청 시 HTTP `422 Unprocessable Entity`, 비동기 요청 시 폴링 결과 `status="FAILED"`).
-     - `FAILED` 상태는 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 집계 대상(`RUNNING`/`SUCCEEDED`)에서 제외되므로 **일일 1회 추천 횟수가 차감되지 않습니다.**
+     - `FAILED` 상태는 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 집계 대상(`RUNNING`/`SUCCEEDED`)에서 제외되므로 **일일 추천 횟수가 차감되지 않습니다.**
      - Android 앱은 전용 안내 카드("선택한 냉장고 재료만으로는 만들 수 있는 요리를 찾지 못했어요")와 함께 **`식재료 다시 선택`**, **`장보기 포함 추천으로 전환`** 1탭 액션을 제공합니다.
 
 #### 4) 유튜브 레시피 영상 연동 및 검증 정책 (Phase 23)
@@ -222,9 +222,9 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 
 - 하단 `NavigationBar`에 3번째 탭 **`오늘 메뉴`** (`Icons.Outlined.RestaurantMenu`) 배치.
 - GPS(`ACCESS_COARSE_LOCATION`) 권한이 허용되면 현재 좌표를 전달하고, 거부/미설정 시 가구에 저장된 `region_name`으로 자동 폴백.
-- **일일 1회 제한 및 공유 표시**:
-  - 상단 상태 배지 또는 조건 카드에 오늘 잔여 횟수(`오늘 1/1회 남음` 또는 `오늘 추천 완료 · 내일 0시 초기화`)를 표시합니다.
-  - 이미 오늘 가구에서 추천을 완료한 경우 **새 추천 생성 버튼을 비활성화**하고, 누가 언제 받은 추천인지(`예: OO님이 받은 오늘의 추천`)와 함께 두 구성원 모두 동일한 메뉴 카드를 바로 공유해 볼 수 있도록 표시합니다.
+- **일일 횟수 제한 및 공유 표시**:
+  - 상단 상태 배지 또는 조건 카드에 오늘 잔여 횟수(`오늘 2/3회` 또는 `오늘 추천 완료 · 내일 0시 초기화`)를 표시합니다. 안내 문구의 횟수는 하드코딩하지 않고 서버 `daily_limit` 값을 사용합니다(Phase 29).
+  - 오늘 가구의 일일 한도를 모두 사용한 경우 **새 추천 생성 버튼을 비활성화**하고, 누가 언제 받은 추천인지(`예: OO님이 받은 오늘의 추천`)와 함께 두 구성원 모두 동일한 메뉴 카드를 바로 공유해 볼 수 있도록 표시합니다.
 - **임시 비활성화 모드 (`Phase 14.1`)**:
   - 운영 정책상 AI 추천 기능을 일시 중단할 필요가 있을 때, `TodayMenuScreen.kt`의 `AI_MENU_TEMPORARILY_DISABLED` 플래그로 추천 생성 버튼(`지금 냉장고로 메뉴 추천받기`), `조건 변경` 버튼, 식재료 선택 액션, 오류 배너 재시도 버튼을 일괄 비활성화하고 상태 배지를 `일시 중단`으로 표시합니다. 기존에 저장된 추천 히스토리 열람은 유지됩니다.
 - **식재료 직접 선택 & 냉장고 재료 전용 추천 UI (`Phase 23`)**:
@@ -265,3 +265,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-08 | **내 냉장고 식재료 직접 선택(`selected_item_ids`)**, **냉장고에 있는 재료로만 추천(`fridge_only`, 기본 양념 화이트리스트, 가격 비교 생략, 2단계 폴백 및 `NO_FRIDGE_ONLY_MENU_FOUND` 한도 미차감)**, **실행 중 스피너·완료 시 자동 반영** 및 **유튜브 레시피 영상(`youtube_url`/`youtube_video_id`/`youtube_title`) oEmbed 검증·인앱 바로 보기** 명세 추가 (`Phase 23`) | `docs/03-features/05-ai-menu-recommendation.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Rust 서버는 `fast` 구조화 파이프라인·`stub` 모드만 제공(`AI_MENU_PIPELINE=deepagents`는 경고 후 `fast`로 실행), LangGraph/DeepAgents/langchain 의존성 제거, OpenAI는 Chat Completions 구조화 출력(`json_schema`)·Gemini는 REST를 일반 HTTP로 호출(`OPENAI_BASE_URL`/`GEMINI_BASE_URL`), Phase 24 쿼터·라우팅은 그대로 포팅. 2절 아키텍처를 fast 파이프라인 단계 기준으로 재작성 | `server/src/ai/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
 | 2026-12-09 | **Phase 26 Rust ↔ Python 하이브리드 실행 정책 추가** — 2.6절 신설: `deepagents` 파이프라인을 Python AI 워커(`POST /internal/v1/menu-agent/deepagents`, `X-Worker-Token`)에 위임, `PY_AI_WORKER_URL`·`PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_TIMEOUT_SECONDS`, 쿼터·사용량 기록·검증은 Rust 유지, 워커 장애 시 `fast` 폴백 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/ai/`, `legacy/fastapi-server/app/worker.py` |
+| 2026-12-09 | **Phase 29 일일 한도 상향** — `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 기본값 `1` → `3`, 가구 공동 차감·`today_recommendation_id`(가장 최근 추천) 명시, Android 안내 문구를 서버 `daily_limit` 기반으로 변경 | `server/src/config.rs`, `server/.env.example`, `android/.../MainViewModel.kt`, `android/.../TodayMenuScreen.kt` |

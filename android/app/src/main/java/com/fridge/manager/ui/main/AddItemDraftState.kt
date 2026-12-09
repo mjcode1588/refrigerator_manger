@@ -9,9 +9,9 @@ import com.fridge.manager.domain.item.ResolvedItemImport
 import java.time.LocalDate
 
 /**
- * Phase 27: `새 품목 등록` 시트의 작성 중 초안.
+ * Phase 27: `새 품목 등록` 화면의 작성 중 초안. (Phase 30부터 바텀시트가 아닌 `등록` 탭 페이지)
  *
- * `MainViewModel` 이 소유하므로 시트가 닫히거나, 다른 탭에 다녀오거나, 동기화로 목록이 갱신되어도
+ * `MainViewModel` 이 소유하므로 다른 탭에 다녀오거나 동기화로 목록이 갱신되어도
  * 입력이 유지된다(앱 프로세스가 살아 있는 동안). 등록 성공·`초기화`·로그아웃·가구 전환 시에만 비운다.
  *
  * `locationId` / `category` 가 `null` 이면 "사용자가 아직 고르지 않음"을 뜻하며, 화면이
@@ -19,7 +19,11 @@ import java.time.LocalDate
  */
 @Stable
 class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
-    var isSheetOpen by mutableStateOf(false)
+    /**
+     * Phase 30: `냉장고` 탭의 `품목 추가` 버튼으로 들어올 때 넘겨받은 기본 보관 장소.
+     * 사용자가 장소를 직접 고르기 전까지만 쓰이며 [hasContent] 에는 포함하지 않는다.
+     */
+    var defaultLocationId by mutableStateOf<Long?>(null)
 
     var name by mutableStateOf("")
     var locationId by mutableStateOf<Long?>(null)
@@ -93,7 +97,7 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         return true
     }
 
-    /** 등록 성공 후: 대기 중인 품목이 있으면 이어서 채우고(시트 유지), 없으면 전부 비우고 닫는다. */
+    /** 등록 성공 후: 대기 중인 품목이 있으면 이어서 채우고, 없으면 전부 비운다. */
     fun onSubmitSucceeded() {
         isSubmitting = false
         submitError = null
@@ -113,7 +117,7 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         submitError = null
     }
 
-    /** 입력만 비운다. 시트 열림 여부는 그대로 둔다. */
+    /** 입력만 비운다 (`초기화` 버튼). 넘겨받은 기본 보관 장소는 유지한다. */
     fun clearFields() {
         importText = ""
         importError = null
@@ -133,10 +137,10 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         submitError = null
     }
 
-    /** 입력을 비우고 시트도 닫는다 (등록 성공·로그아웃·가구 전환). */
+    /** 입력과 기본 보관 장소를 모두 비운다 (등록 성공·로그아웃·가구 전환). */
     fun reset() {
         clearFields()
-        isSheetOpen = false
+        defaultLocationId = null
     }
 
     private fun defaultExpiryDate(): String = today().plusDays(DEFAULT_EXPIRY_DAYS).toString()

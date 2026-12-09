@@ -1,6 +1,25 @@
 package com.fridge.manager.ui.components
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.ui.screens.RemoteWebpImage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -52,7 +71,7 @@ fun ItemEditBottomSheet(
     categories: List<HouseholdCategory>,
     flatLocations: List<StorageLocationNode>,
     onDismiss: () -> Unit,
-    onSave: (UpdateItemRequest) -> Unit,
+    onSave: (UpdateItemRequest, CompressedItemPhotos?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -71,10 +90,19 @@ fun ItemEditBottomSheet(
     var expiryDateText by remember(item) { mutableStateOf(item.expiryDate.orEmpty()) }
     var memo by remember(item) { mutableStateOf(item.memo.orEmpty()) }
 
+    // Phase 32: 사진 변경·삭제
+    var newPhotos by remember(item) { mutableStateOf<CompressedItemPhotos?>(null) }
+    var removePhoto by remember(item) { mutableStateOf(false) }
+    val photoPicker = rememberItemPhotoPicker { picked ->
+        newPhotos = picked
+        removePhoto = false
+    }
+    val hasExistingPhoto = !item.thumbImageUrl.isNullOrBlank() || !item.detailImageUrl.isNullOrBlank()
+
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = FreshKitchenColors.SurfaceMuted,
         unfocusedContainerColor = FreshKitchenColors.SurfaceMuted,
-        focusedBorderColor = FreshKitchenColors.PrimaryTealDeep,
+        focusedBorderColor = FreshKitchenColors.Primary,
         unfocusedBorderColor = Color.Transparent,
     )
 
@@ -101,6 +129,21 @@ fun ItemEditBottomSheet(
                 text = "품목 정보 수정",
                 style = MaterialTheme.typography.titleLarge,
                 color = FreshKitchenColors.TextPrimary,
+            )
+
+            ItemPhotoEditor(
+                itemName = item.name,
+                existingThumbUrl = item.thumbImageUrl?.takeIf { !removePhoto },
+                newPhotos = newPhotos,
+                isCompressing = photoPicker.isCompressing,
+                error = photoPicker.error,
+                onCamera = photoPicker::launchCamera,
+                onGallery = photoPicker::launchGallery,
+                onRemove = {
+                    newPhotos = null
+                    removePhoto = hasExistingPhoto
+                    photoPicker.clearError()
+                },
             )
 
             OutlinedTextField(
@@ -194,7 +237,7 @@ fun ItemEditBottomSheet(
                         shape = FreshKitchenShapes.Pill,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                            selectedLabelColor = FreshKitchenColors.Primary,
                         ),
                     )
                 }
@@ -221,7 +264,7 @@ fun ItemEditBottomSheet(
                         shape = FreshKitchenShapes.Pill,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                            selectedLabelColor = FreshKitchenColors.Primary,
                         ),
                     )
                 }
@@ -298,13 +341,16 @@ fun ItemEditBottomSheet(
                             expiryType = expiryType,
                             memo = normalizedMemo,
                             clearMemo = normalizedMemo == null,
+                            // 새 사진은 ViewModel 이 업로드한 뒤 키를 채운다
+                            clearImages = removePhoto && newPhotos == null,
                         ),
+                        newPhotos,
                     )
                 },
-                enabled = canSave,
+                enabled = canSave && !photoPicker.isCompressing,
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FreshKitchenColors.PrimaryTealDeep,
+                    containerColor = FreshKitchenColors.Primary,
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -313,5 +359,151 @@ fun ItemEditBottomSheet(
                 Text("수정 내용 저장")
             }
         }
+    }
+}
+
+/** Phase 32: 수정 시트 상단 사진 영역 — 현재/새 사진 미리보기, 촬영·앨범 교체, 삭제. */
+@Composable
+private fun ItemPhotoEditor(
+    itemName: String,
+    existingThumbUrl: String?,
+    newPhotos: CompressedItemPhotos?,
+    isCompressing: Boolean,
+    error: String?,
+    onCamera: () -> Unit,
+    onGallery: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val hasPhoto = newPhotos != null || !existingThumbUrl.isNullOrBlank()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "사진",
+            style = MaterialTheme.typography.labelLarge,
+            color = FreshKitchenColors.TextSecondary,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(FreshKitchenColors.SurfaceMuted),
+                contentAlignment = Alignment.Center,
+            ) {
+                val newThumb = remember(newPhotos) {
+                    newPhotos?.let {
+                        BitmapFactory.decodeByteArray(it.thumbBytes, 0, it.thumbBytes.size)?.asImageBitmap()
+                    }
+                }
+                when {
+                    newThumb != null -> Image(
+                        bitmap = newThumb,
+                        contentDescription = "새 사진 미리보기",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    !existingThumbUrl.isNullOrBlank() -> RemoteWebpImage(
+                        imageUrl = existingThumbUrl,
+                        contentDescription = itemName,
+                        modifier = Modifier.fillMaxSize(),
+                        fallback = { PhotoPlaceholderIcon() },
+                    )
+                    else -> PhotoPlaceholderIcon()
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PhotoActionButton(
+                        label = if (hasPhoto) "다시 촬영" else "카메라",
+                        icon = Icons.Rounded.CameraAlt,
+                        onClick = onCamera,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PhotoActionButton(
+                        label = "앨범",
+                        icon = Icons.Rounded.PhotoLibrary,
+                        onClick = onGallery,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (hasPhoto) {
+                    TextButton(onClick = onRemove) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.ExpiredText,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "사진 삭제",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FreshKitchenColors.ExpiredText,
+                        )
+                    }
+                }
+            }
+        }
+        when {
+            isCompressing -> Text(
+                text = "사진을 최적화(WebP 압축)하는 중...",
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.Primary,
+            )
+            error != null -> Text(
+                text = error,
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.ExpiredText,
+            )
+            newPhotos != null -> Text(
+                text = "저장하면 새 사진으로 바뀌어요.",
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.TextMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhotoPlaceholderIcon() {
+    Icon(
+        imageVector = Icons.Outlined.Image,
+        contentDescription = null,
+        tint = FreshKitchenColors.TextMuted,
+        modifier = Modifier.size(26.dp),
+    )
+}
+
+@Composable
+private fun PhotoActionButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = FreshKitchenShapes.Control,
+        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        modifier = modifier,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = FreshKitchenColors.Primary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = FreshKitchenColors.TextPrimary,
+        )
     }
 }

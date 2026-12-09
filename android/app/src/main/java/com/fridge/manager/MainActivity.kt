@@ -23,6 +23,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,11 +32,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Kitchen
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.ShoppingCart
-import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Kitchen
 import androidx.compose.material.icons.rounded.RestaurantMenu
 import androidx.compose.material.icons.rounded.ShoppingCart
@@ -81,6 +84,7 @@ import kotlinx.coroutines.launch
 import com.fridge.manager.ui.main.MainViewModel
 import com.fridge.manager.ui.screens.AuthOnboardingScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
+import com.fridge.manager.ui.screens.AddItemScreen
 import com.fridge.manager.ui.screens.InventoryScreen
 import com.fridge.manager.ui.screens.LaunchConnectionGateScreen
 import com.fridge.manager.ui.screens.LocalOkHttpClient
@@ -156,7 +160,7 @@ class MainActivity : ComponentActivity() {
                 val updateScope = rememberCoroutineScope()
 
                 val snackbarHostState = remember { SnackbarHostState() }
-                var selectedTab by remember { mutableIntStateOf(0) }
+                var selectedTab by remember { mutableIntStateOf(TAB_FRIDGE) }
                 val hasUrgentAlerts = activeItems.any {
                     it.expiryState == ExpiryState.EXPIRED ||
                         it.expiryState == ExpiryState.TODAY ||
@@ -238,7 +242,7 @@ class MainActivity : ComponentActivity() {
                                                 LinearProgressIndicator(
                                                     progress = { st.progressPercent / 100f },
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    color = FreshKitchenColors.PrimaryTealDeep,
+                                                    color = FreshKitchenColors.Primary,
                                                 )
                                                 Spacer(Modifier.height(6.dp))
                                                 Text(
@@ -249,7 +253,7 @@ class MainActivity : ComponentActivity() {
                                             } else {
                                                 LinearProgressIndicator(
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    color = FreshKitchenColors.PrimaryTealDeep,
+                                                    color = FreshKitchenColors.Primary,
                                                 )
                                                 Spacer(Modifier.height(6.dp))
                                                 Text(
@@ -304,7 +308,7 @@ class MainActivity : ComponentActivity() {
                                             .onFailure { runCatching { startActivity(webIntent) } }
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                        containerColor = FreshKitchenColors.Primary,
                                         contentColor = FreshKitchenColors.SurfaceWhite,
                                     ),
                                 ) {
@@ -319,7 +323,7 @@ class MainActivity : ComponentActivity() {
                                             onClick = {},
                                             enabled = false,
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                                containerColor = FreshKitchenColors.Primary,
                                                 contentColor = FreshKitchenColors.SurfaceWhite,
                                             ),
                                         ) {
@@ -334,7 +338,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                                containerColor = FreshKitchenColors.Primary,
                                                 contentColor = FreshKitchenColors.SurfaceWhite,
                                             ),
                                         ) {
@@ -349,7 +353,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                                containerColor = FreshKitchenColors.Primary,
                                                 contentColor = FreshKitchenColors.SurfaceWhite,
                                             ),
                                         ) {
@@ -364,7 +368,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                                containerColor = FreshKitchenColors.Primary,
                                                 contentColor = FreshKitchenColors.SurfaceWhite,
                                             ),
                                         ) {
@@ -379,7 +383,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                                containerColor = FreshKitchenColors.Primary,
                                                 contentColor = FreshKitchenColors.SurfaceWhite,
                                             ),
                                         ) {
@@ -495,11 +499,11 @@ class MainActivity : ComponentActivity() {
                                             unselectedTextColor = FreshKitchenColors.TextMuted,
                                         )
                                         NavigationBarItem(
-                                            selected = selectedTab == 0,
-                                            onClick = { selectedTab = 0 },
+                                            selected = selectedTab == TAB_FRIDGE,
+                                            onClick = { selectedTab = TAB_FRIDGE },
                                             icon = {
                                                 Icon(
-                                                    imageVector = if (selectedTab == 0) {
+                                                    imageVector = if (selectedTab == TAB_FRIDGE) {
                                                         Icons.Rounded.Kitchen
                                                     } else {
                                                         Icons.Outlined.Kitchen
@@ -511,18 +515,18 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "냉장고",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = if (selectedTab == TAB_FRIDGE) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
                                             colors = itemColors,
                                         )
                                         NavigationBarItem(
-                                            selected = selectedTab == 1,
-                                            onClick = { selectedTab = 1 },
+                                            selected = selectedTab == TAB_SHOPPING,
+                                            onClick = { selectedTab = TAB_SHOPPING },
                                             icon = {
                                                 Box {
                                                     Icon(
-                                                        imageVector = if (selectedTab == 1) {
+                                                        imageVector = if (selectedTab == TAB_SHOPPING) {
                                                             Icons.Rounded.ShoppingCart
                                                         } else {
                                                             Icons.Outlined.ShoppingCart
@@ -536,7 +540,7 @@ class MainActivity : ComponentActivity() {
                                                                 .offset(x = 3.dp, y = (-2).dp)
                                                                 .size(6.dp)
                                                                 .clip(CircleShape)
-                                                                .background(FreshKitchenColors.PrimaryTealDeep),
+                                                                .background(FreshKitchenColors.Primary),
                                                         )
                                                     }
                                                 }
@@ -545,17 +549,40 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "장보기",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = if (selectedTab == TAB_SHOPPING) FontWeight.Bold else FontWeight.Medium,
+                                                )
+                                            },
+                                            colors = itemColors,
+                                        )
+                                        // Phase 30: 품목 등록 탭 (가운데)
+                                        NavigationBarItem(
+                                            selected = selectedTab == TAB_ADD,
+                                            onClick = { selectedTab = TAB_ADD },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selectedTab == TAB_ADD) {
+                                                        Icons.Rounded.AddCircle
+                                                    } else {
+                                                        Icons.Outlined.AddCircleOutline
+                                                    },
+                                                    contentDescription = "등록",
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "등록",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (selectedTab == TAB_ADD) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
                                             colors = itemColors,
                                         )
                                         NavigationBarItem(
-                                            selected = selectedTab == 2,
-                                            onClick = { selectedTab = 2 },
+                                            selected = selectedTab == TAB_MENU,
+                                            onClick = { selectedTab = TAB_MENU },
                                             icon = {
                                                 Icon(
-                                                    imageVector = if (selectedTab == 2) {
+                                                    imageVector = if (selectedTab == TAB_MENU) {
                                                         Icons.Rounded.RestaurantMenu
                                                     } else {
                                                         Icons.Outlined.RestaurantMenu
@@ -567,21 +594,21 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "오늘 메뉴",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = if (selectedTab == TAB_MENU) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
                                             colors = itemColors,
                                         )
                                         NavigationBarItem(
-                                            selected = selectedTab == 3,
-                                            onClick = { selectedTab = 3 },
+                                            selected = selectedTab == TAB_ALL,
+                                            onClick = { selectedTab = TAB_ALL },
                                             icon = {
                                                 Box {
                                                     Icon(
-                                                        imageVector = if (selectedTab == 3) {
-                                                            Icons.Rounded.Group
+                                                        imageVector = if (selectedTab == TAB_ALL) {
+                                                            Icons.Rounded.Menu
                                                         } else {
-                                                            Icons.Outlined.Group
+                                                            Icons.Outlined.Menu
                                                         },
                                                         contentDescription = "전체",
                                                     )
@@ -601,7 +628,7 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "전체",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = if (selectedTab == TAB_ALL) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
                                             colors = itemColors,
@@ -611,7 +638,8 @@ class MainActivity : ComponentActivity() {
                             },
                         ) { padding ->
                             val currentHousehold = households.find { it.id == householdId }
-                            Box(Modifier.padding(padding)) {
+                            // Phase 30: 하단 바 여백을 소비 처리해 등록 페이지의 imePadding 이 중복 적용되지 않게 한다
+                            Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
                                 AnimatedContent(
                                     targetState = selectedTab,
                                     transitionSpec = {
@@ -637,7 +665,7 @@ class MainActivity : ComponentActivity() {
                                     label = "bottom_tab_transition",
                                 ) { tab ->
                                     when (tab) {
-                                        0 -> InventoryScreen(
+                                        TAB_FRIDGE -> InventoryScreen(
                                             households = households,
                                             currentHouseholdId = householdId,
                                             categories = categories,
@@ -658,8 +686,10 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
-                                            addItemDraft = vm.addItemDraft,
-                                            onCreateItem = { req, photos -> vm.createItem(req, photos) },
+                                            onOpenAddItem = { locationId ->
+                                                vm.addItemDraft.defaultLocationId = locationId
+                                                selectedTab = TAB_ADD
+                                            },
                                             onUpdateItem = vm::updateItem,
                                             onAdjustQuantity = vm::adjustQuantity,
                                             onMoveItem = vm::moveItem,
@@ -667,9 +697,9 @@ class MainActivity : ComponentActivity() {
                                                 vm.consumeItem(id, amount, remainingQuantity, note)
                                             },
                                             onDiscardItem = vm::discardItem,
-                                            onOpenProfile = { selectedTab = 3 },
+                                            onOpenProfile = { selectedTab = TAB_ALL },
                                         )
-                                        1 -> ShoppingListScreen(
+                                        TAB_SHOPPING -> ShoppingListScreen(
                                             householdName = currentHousehold?.name ?: "우리집",
                                             items = shoppingItems,
                                             categories = categories,
@@ -683,7 +713,15 @@ class MainActivity : ComponentActivity() {
                                             onClearPurchased = vm::clearPurchasedShoppingItems,
                                             onMoveToInventory = vm::moveShoppingItemsToInventory,
                                         )
-                                        2 -> TodayMenuScreen(
+                                        TAB_ADD -> AddItemScreen(
+                                            householdName = currentHousehold?.name ?: "우리집 냉장고",
+                                            draft = vm.addItemDraft,
+                                            categories = categories,
+                                            flatLocations = flatLocations,
+                                            onSubmit = { req, photos -> vm.createItem(req, photos) },
+                                            onGoToInventory = { selectedTab = TAB_FRIDGE },
+                                        )
+                                        TAB_MENU -> TodayMenuScreen(
                                             household = currentHousehold,
                                             activeItemCount = activeItems.size,
                                             activeItems = activeItems,
@@ -764,3 +802,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+// Phase 30: 하단 내비게이션 탭 순서 (냉장고 · 장보기 · 등록 · 오늘 메뉴 · 전체)
+private const val TAB_FRIDGE = 0
+private const val TAB_SHOPPING = 1
+private const val TAB_ADD = 2
+private const val TAB_MENU = 3
+private const val TAB_ALL = 4

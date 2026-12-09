@@ -119,7 +119,7 @@ fun AuthOnboardingScreen(
         Surface(
             modifier = Modifier.size(64.dp),
             shape = RoundedCornerShape(18.dp),
-            color = FreshKitchenColors.PrimaryTealDeep,
+            color = FreshKitchenColors.Primary,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -253,9 +253,9 @@ fun AuthOnboardingScreen(
                             enabled = canLogin,
                             shape = FreshKitchenShapes.Control,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                containerColor = FreshKitchenColors.Primary,
                                 contentColor = Color.White,
-                                disabledContainerColor = FreshKitchenColors.PrimaryTealDeep.copy(alpha = 0.45f),
+                                disabledContainerColor = FreshKitchenColors.Primary.copy(alpha = 0.45f),
                                 disabledContentColor = Color.White.copy(alpha = 0.85f),
                             ),
                             modifier = Modifier
@@ -379,9 +379,9 @@ fun AuthOnboardingScreen(
                             enabled = canRegister,
                             shape = FreshKitchenShapes.Control,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = FreshKitchenColors.PrimaryTealDeep,
+                                containerColor = FreshKitchenColors.Primary,
                                 contentColor = Color.White,
-                                disabledContainerColor = FreshKitchenColors.PrimaryTealDeep.copy(alpha = 0.45f),
+                                disabledContainerColor = FreshKitchenColors.Primary.copy(alpha = 0.45f),
                                 disabledContentColor = Color.White.copy(alpha = 0.85f),
                             ),
                             modifier = Modifier
@@ -409,7 +409,7 @@ fun AuthOnboardingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(FreshKitchenShapes.Control)
-                            .background(FreshKitchenColors.MintGlow)
+                            .background(FreshKitchenColors.AccentSurface)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -417,7 +417,7 @@ fun AuthOnboardingScreen(
                         Icon(
                             imageVector = Icons.Outlined.VerifiedUser,
                             contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
+                            tint = FreshKitchenColors.Primary,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
@@ -508,7 +508,7 @@ fun AuthOnboardingScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Home,
                                 contentDescription = null,
-                                tint = FreshKitchenColors.PrimaryTealDeep,
+                                tint = FreshKitchenColors.Primary,
                                 modifier = Modifier.size(20.dp),
                             )
                             Text(
@@ -560,7 +560,7 @@ fun AuthOnboardingScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Kitchen,
                                 contentDescription = null,
-                                tint = FreshKitchenColors.PrimaryTealDeep,
+                                tint = FreshKitchenColors.Primary,
                                 modifier = Modifier.size(20.dp),
                             )
                             Column {
@@ -582,7 +582,7 @@ fun AuthOnboardingScreen(
                             onCheckedChange = { createDefaultLocations = it },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = FreshKitchenColors.PrimaryTealDeep,
+                                checkedTrackColor = FreshKitchenColors.Primary,
                             ),
                         )
                     }
@@ -596,7 +596,7 @@ fun AuthOnboardingScreen(
                         enabled = householdName.isNotBlank(),
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                            containerColor = FreshKitchenColors.Primary,
                             contentColor = Color.White,
                         ),
                         modifier = Modifier
@@ -680,7 +680,7 @@ fun AuthOnboardingScreen(
                                     letterSpacing = 2.sp,
                                     textAlign = TextAlign.Center,
                                 ),
-                                cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
+                                cursorBrush = SolidColor(FreshKitchenColors.Primary),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -720,7 +720,7 @@ fun AuthOnboardingScreen(
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (inviteCode.isNotBlank()) {
-                                FreshKitchenColors.PrimaryTealDeep
+                                FreshKitchenColors.Primary
                             } else {
                                 FreshKitchenColors.SurfaceMuted
                             },
@@ -760,7 +760,7 @@ private fun AuthSegmentTab(
     modifier: Modifier = Modifier,
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (selected) FreshKitchenColors.PrimaryTealDeep else Color.Transparent,
+        targetValue = if (selected) FreshKitchenColors.Primary else Color.Transparent,
         animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
         label = "segment_bg",
     )
@@ -837,7 +837,7 @@ private fun SoftInputField(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                 ),
-                cursorBrush = SolidColor(FreshKitchenColors.PrimaryTealDeep),
+                cursorBrush = SolidColor(FreshKitchenColors.Primary),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

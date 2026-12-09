@@ -131,7 +131,7 @@ internal fun AiFreeUsageDashboardCard(
                 Icon(
                     imageVector = Icons.Outlined.DataUsage,
                     contentDescription = null,
-                    tint = FreshKitchenColors.PrimaryTealDeep,
+                    tint = FreshKitchenColors.Primary,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(6.dp))
@@ -146,7 +146,7 @@ internal fun AiFreeUsageDashboardCard(
                     text = "자세히",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = FreshKitchenColors.PrimaryTealDeep,
+                    color = FreshKitchenColors.Primary,
                 )
             }
             quotas.forEach { bucket ->
@@ -250,7 +250,7 @@ internal fun AiUsageDetailBottomSheet(
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
-                        color = FreshKitchenColors.PrimaryTealDeep,
+                        color = FreshKitchenColors.Primary,
                     )
                 } else {
                     IconButton(onClick = onRefresh) {
@@ -270,7 +270,7 @@ internal fun AiUsageDetailBottomSheet(
                         Icon(
                             imageVector = Icons.Outlined.Shield,
                             contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
+                            tint = FreshKitchenColors.Primary,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(8.dp))
@@ -684,7 +684,7 @@ internal fun FreeQuotaExhaustedCard(
                             onClick = { onTryWithPreference(pref) },
                             enabled = actionsEnabled,
                             shape = FreshKitchenShapes.Pill,
-                            border = BorderStroke(1.dp, FreshKitchenColors.PrimaryTealDeep),
+                            border = BorderStroke(1.dp, FreshKitchenColors.Primary),
                         ) {
                             Text("${pref.label}로 다시 추천", style = MaterialTheme.typography.labelSmall)
                         }
@@ -703,7 +703,7 @@ internal fun FreeQuotaExhaustedCard(
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.PrimarySoft,
-                    contentColor = FreshKitchenColors.PrimaryTealDeep,
+                    contentColor = FreshKitchenColors.Primary,
                 ),
                 modifier = Modifier.fillMaxWidth(),
             ) {

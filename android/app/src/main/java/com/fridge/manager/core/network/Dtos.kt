@@ -220,6 +220,10 @@ data class UpdateItemRequest(
     @SerialName("expiry_type") val expiryType: String? = null,
     val memo: String? = null,
     @SerialName("clear_memo") val clearMemo: Boolean = false,
+    // Phase 32: 사진 교체(업로드한 새 키) / 삭제. 사진을 건드리지 않으면 보내지 않는다.
+    @SerialName("detail_image_key") val detailImageKey: String? = null,
+    @SerialName("thumb_image_key") val thumbImageKey: String? = null,
+    @SerialName("clear_images") val clearImages: Boolean = false,
 )
 
 @Serializable

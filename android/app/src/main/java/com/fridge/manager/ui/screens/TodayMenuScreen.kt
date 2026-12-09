@@ -391,7 +391,7 @@ fun TodayMenuScreen(
                                 color = if (AI_MENU_TEMPORARILY_DISABLED || isDailyLimitReached) {
                                     FreshKitchenColors.TextMuted
                                 } else {
-                                    FreshKitchenColors.PrimaryTealDeep
+                                    FreshKitchenColors.Primary
                                 },
                             )
                         }
@@ -427,7 +427,7 @@ fun TodayMenuScreen(
                             .height(50.dp),
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = FreshKitchenColors.PrimaryTealDeep,
+                            containerColor = FreshKitchenColors.Primary,
                             contentColor = FreshKitchenColors.SurfaceWhite,
                             disabledContainerColor = FreshKitchenColors.SurfaceSubtle,
                             disabledContentColor = FreshKitchenColors.TextSecondary,
@@ -498,7 +498,7 @@ fun TodayMenuScreen(
                         )
                     } else if (isDailyLimitReached) {
                         Text(
-                            text = "하루 1회 추천 결과는 가족과 함께 공유됩니다.",
+                            text = "오늘 ${aiMenuStatus?.dailyLimit ?: 0}회 추천을 모두 사용했어요. 추천 결과는 가족과 함께 공유됩니다.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextMuted,
                         )
@@ -613,7 +613,7 @@ fun TodayMenuScreen(
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                                    selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
+                                    selectedLabelColor = FreshKitchenColors.Primary,
                                 ),
                             )
                         }
@@ -804,8 +804,8 @@ fun TodayMenuScreen(
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.PrimaryTealDeep,
-                            selectedLeadingIconColor = FreshKitchenColors.PrimaryTealDeep,
+                            selectedLabelColor = FreshKitchenColors.Primary,
+                            selectedLeadingIconColor = FreshKitchenColors.Primary,
                         ),
                     )
                 }
@@ -901,7 +901,7 @@ fun TodayMenuScreen(
                         onCheckedChange = { prioritizeExpiring = it },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = FreshKitchenColors.SurfaceWhite,
-                            checkedTrackColor = FreshKitchenColors.PrimaryTealDeep,
+                            checkedTrackColor = FreshKitchenColors.Primary,
                         ),
                     )
                 }
@@ -910,7 +910,7 @@ fun TodayMenuScreen(
                     onClick = { showConditionSheet = false },
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.PrimaryTealDeep,
+                        containerColor = FreshKitchenColors.Primary,
                         contentColor = FreshKitchenColors.SurfaceWhite,
                     ),
                     modifier = Modifier
@@ -1062,19 +1062,19 @@ private fun RecommendedMenuCard(
                         onClick = { onOpenUrl(menu.recipeUrl) },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         shape = FreshKitchenShapes.Pill,
-                        border = BorderStroke(1.dp, FreshKitchenColors.PrimaryTealDeep),
+                        border = BorderStroke(1.dp, FreshKitchenColors.Primary),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
+                            tint = FreshKitchenColors.Primary,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "${menu.recipeSource} 보기",
                             style = MaterialTheme.typography.labelSmall,
-                            color = FreshKitchenColors.PrimaryTealDeep,
+                            color = FreshKitchenColors.Primary,
                         )
                     }
                 }
@@ -1098,7 +1098,7 @@ private fun RecommendedMenuCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     menu.usedSelectedItems.forEach { name ->
-                        Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.PrimaryTealDeep) {
+                        Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.Primary) {
                             Text(
                                 text = "주재료 · $name",
                                 style = MaterialTheme.typography.labelSmall,
@@ -1119,7 +1119,7 @@ private fun RecommendedMenuCard(
                     Icon(
                         imageVector = Icons.Outlined.CheckCircle,
                         contentDescription = null,
-                        tint = FreshKitchenColors.PrimaryTealDeep,
+                        tint = FreshKitchenColors.Primary,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
@@ -1212,7 +1212,7 @@ private fun RecommendedMenuCard(
                                 Text(
                                     text = "인터넷 쇼핑 예상: ${formatKrw(menu.estimatedMissingCostOnlineKrw)}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = FreshKitchenColors.PrimaryTealDeep,
+                                    color = FreshKitchenColors.Primary,
                                 )
                             }
                         }
@@ -1234,7 +1234,7 @@ private fun RecommendedMenuCard(
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FreshKitchenColors.PrimarySoft,
-                            contentColor = FreshKitchenColors.PrimaryTealDeep,
+                            contentColor = FreshKitchenColors.Primary,
                         ),
                     ) {
                         Icon(
@@ -1314,7 +1314,7 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
                 text = ing.name,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.PrimaryTealDeep,
+                color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.Primary,
             )
             Text(
                 text = qtyText,
@@ -1326,7 +1326,7 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
                     text = dDayText,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.PrimaryTealDeep,
+                    color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.Primary,
                 )
             }
         }
@@ -1361,7 +1361,7 @@ private fun MissingIngredientBlock(
                     checked = checked,
                     onCheckedChange = onCheckedChange,
                     colors = CheckboxDefaults.colors(
-                        checkedColor = FreshKitchenColors.PrimaryTealDeep,
+                        checkedColor = FreshKitchenColors.Primary,
                     ),
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -1408,7 +1408,7 @@ private fun MissingIngredientBlock(
                         Icon(
                             imageVector = Icons.Outlined.ShoppingBag,
                             contentDescription = null,
-                            tint = FreshKitchenColors.PrimaryTealDeep,
+                            tint = FreshKitchenColors.Primary,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(4.dp))
@@ -1416,7 +1416,7 @@ private fun MissingIngredientBlock(
                             text = "인터넷 쇼핑",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = FreshKitchenColors.PrimaryTealDeep,
+                            color = FreshKitchenColors.Primary,
                         )
                     }
                     ingredient.onlineShoppingOptions.forEach { opt ->
@@ -1479,7 +1479,7 @@ private fun PriceOptionRow(
                     text = option.priceDisplay,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = FreshKitchenColors.PrimaryTealDeep,
+                    color = FreshKitchenColors.Primary,
                 )
                 if (!option.url.isNullOrBlank()) {
                     Spacer(Modifier.width(4.dp))
