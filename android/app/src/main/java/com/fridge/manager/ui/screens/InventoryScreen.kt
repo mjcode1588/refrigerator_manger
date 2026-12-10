@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -145,6 +146,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.UpdateItemRequest
+import com.fridge.manager.domain.item.ConsumePreset
+import com.fridge.manager.domain.item.ConsumePresets
+import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
@@ -214,6 +218,8 @@ fun InventoryScreen(
     onMoveItem: (itemId: Long, newLocationId: Long) -> Unit,
     onConsumeItem: (itemId: Long, amount: Double?, remainingQuantity: Double?, note: String?) -> Unit,
     onDiscardItem: (Long) -> Unit,
+    // Phase 36: 상세 시트 묶음 작업 (null 이면 묶음 섹션 숨김)
+    lotCallbacks: ItemLotCallbacks? = null,
     onOpenProfile: () -> Unit = {},
 ) {
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -1129,6 +1135,7 @@ fun InventoryScreen(
                 onDiscardItem = { _ ->
                     discardTargetItem = detailTargetItem
                 },
+                lotCallbacks = lotCallbacks,
             )
         }
     }
@@ -1468,7 +1475,22 @@ private fun FreshItemCard(
                             color = FreshKitchenColors.TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        // Phase 36: 묶음 2개 이상 `묶음 N`, 개봉 묶음이 있으면 `개봉`
+                        val lotBadges = ItemLots.badges(item)
+                        lotBadges.lotCountLabel?.let { label ->
+                            Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.SurfaceMuted) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FreshKitchenColors.TextSecondary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (lotBadges.showOpened) LotOpenedChip("개봉")
                     }
 
                     if (!item.memo.isNullOrBlank()) {
@@ -1673,12 +1695,16 @@ private fun FoodItemDetailSheetContent(
     onRecordRemaining: (itemId: Long, remainingQuantity: Double, note: String?) -> Unit,
     onConsumeItem: (Long) -> Unit,
     onDiscardItem: (Long) -> Unit,
+    lotCallbacks: ItemLotCallbacks? = null,
 ) {
     val catMeta = remember(item.category, categories) {
         resolveCategoryVisual(item.category, categories)
     }
     val badgeStyle = resolveExpiryBadgeStyle(item)
     val qtyDisplay = formatQuantity(item.quantity)
+    // Phase 36: 묶음 2개 이상이면 합계 칩 + 묶음 섹션이 수량·부분 소비 카드를 대신한다
+    val showLotSection = lotCallbacks != null && item.lots.isNotEmpty() && item.status == "ACTIVE"
+    val multiLot = showLotSection && item.lots.size >= 2
 
     val statusLabel = when (item.status) {
         "CONSUMED" -> "소비 완료"
@@ -1772,6 +1798,7 @@ private fun FoodItemDetailSheetContent(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
+                    if (multiLot) LotTotalChip(item)
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = badgeStyle.bgColor,
@@ -1854,8 +1881,12 @@ private fun FoodItemDetailSheetContent(
             }
         }
 
-        // 1. Current Quantity Card
-        Surface(
+        if (multiLot) {
+            ItemLotSection(item = item, callbacks = lotCallbacks)
+        }
+
+        // 1. Current Quantity Card (묶음 2개 이상이면 묶음 섹션이 대신함)
+        if (!multiLot) Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             color = FreshKitchenColors.SurfaceMuted,
@@ -1933,13 +1964,21 @@ private fun FoodItemDetailSheetContent(
         }
 
         // 1.5 Inline Partial Consumption & Remaining Quantity Card
-        if (item.status == "ACTIVE" && item.quantity > 0.0) {
+        // (묶음 1개면 그 묶음 = 품목이라 기존 카드가 그대로 동작, 2개 이상이면 묶음별 카드 사용)
+        if (!multiLot && item.status == "ACTIVE" && item.quantity > 0.0) {
             PartialConsumeInlineCard(
-                item = item,
+                stateKey = item.id,
+                totalQuantity = item.quantity,
+                unit = item.unit,
                 onRecordRemaining = { remaining, note ->
                     onRecordRemaining(item.id, remaining, note)
                 },
             )
+        }
+
+        // Phase 36: 묶음 1개 — 접힌 한 줄로 시작 (펼치면 개봉·수정·폐기·묶음 추가)
+        if (showLotSection && !multiLot) {
+            ItemLotSection(item = item, callbacks = lotCallbacks)
         }
 
         // 2. Storage Location Card
@@ -2255,6 +2294,56 @@ private fun FoodItemDetailSheetContent(
     }
 }
 
+@Composable
+private fun ConsumePresetSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = FreshKitchenColors.TextMuted,
+    )
+}
+
+@Composable
+private fun ConsumePresetChip(
+    preset: ConsumePreset,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = if (isSelected) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceWhite,
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = preset.title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isSelected) Color.White else FreshKitchenColors.TextPrimary,
+                maxLines = 1,
+            )
+            Text(
+                text = preset.subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isSelected) Color.White.copy(alpha = 0.85f) else FreshKitchenColors.TextMuted,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 private fun formatQuantityValue(value: Double): String {
     val rounded = (value * 100.0).roundToInt() / 100.0
     return if (rounded % 1.0 == 0.0) {
@@ -2264,20 +2353,29 @@ private fun formatQuantityValue(value: Double): String {
     }
 }
 
+/**
+ * 먹고 남긴 양 기록 카드. 품목 전체(기존) 또는 묶음 1개(Phase 36, [lotMode]) 기준으로 동작한다.
+ * [lotMode] 이면 Stitch 시안대로 제목 `이 묶음에서 먹은 양`, 미리보기·메모 없이
+ * 하단에 [lotActions](개봉·수정·폐기)와 `남은 양 기록` 버튼을 둔다.
+ */
 @Composable
-private fun PartialConsumeInlineCard(
-    item: FoodItem,
+internal fun PartialConsumeInlineCard(
+    stateKey: Any,
+    totalQuantity: Double,
+    unit: String,
     onRecordRemaining: (remainingQuantity: Double, note: String?) -> Unit,
+    lotMode: Boolean = false,
+    lotActions: @Composable RowScope.() -> Unit = {},
 ) {
-    val totalQty = item.quantity.coerceAtLeast(0.0)
+    val totalQty = totalQuantity.coerceAtLeast(0.0)
     // Phase 33: 기본값은 "아직 안 먹음" — 먹은 양 0 / 남은 양 100%, 프리셋 미선택
     val initialConsumed = 0.0
     val initialRemaining = (totalQty * 100.0).roundToInt() / 100.0
 
-    var selectedPresetIndex by remember(item.id, item.quantity) { mutableStateOf<Int?>(null) }
-    var consumedText by remember(item.id, item.quantity) { mutableStateOf(formatQuantityValue(initialConsumed)) }
-    var remainingText by remember(item.id, item.quantity) { mutableStateOf(formatQuantityValue(initialRemaining)) }
-    var noteText by remember(item.id) { mutableStateOf("") }
+    var selectedPresetKey by remember(stateKey, totalQuantity) { mutableStateOf<String?>(null) }
+    var consumedText by remember(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialConsumed)) }
+    var remainingText by remember(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialRemaining)) }
+    var noteText by remember(stateKey) { mutableStateOf("") }
 
     val parsedRemaining = remainingText.toDoubleOrNull()?.coerceIn(0.0, totalQty)
     val parsedConsumed = consumedText.toDoubleOrNull()?.coerceIn(0.0, totalQty)
@@ -2287,24 +2385,34 @@ private fun PartialConsumeInlineCard(
     val remainingPercent = (remainingRatio * 100f).roundToInt()
     val isValid = parsedRemaining != null && effectiveConsumed > 0.0
 
-    val presets = listOf(
-        ("1/4 먹음" to "75% 남음") to 0.25,
-        ("절반 먹음" to "50% 남음") to 0.50,
-        ("3/4 먹음" to "25% 남음") to 0.75,
-        ("전부 먹음" to "소비 완료") to 1.00,
-    )
+    // Phase 35: 여러 개 중 1개를 일부만 먹은 경우용 "1{단위} 기준" 줄 + 전체 기준 비율 프리셋
+    val presetGroups = remember(totalQty, unit) { ConsumePresets.build(totalQty, unit) }
+    val applyPreset: (ConsumePreset) -> Unit = { preset ->
+        selectedPresetKey = preset.key
+        val c = ConsumePresets.round2(preset.consumed.coerceIn(0.0, totalQty))
+        consumedText = formatQuantityValue(c)
+        remainingText = formatQuantityValue((totalQty - c).coerceAtLeast(0.0))
+    }
 
+    val inputFill = if (lotMode) FreshKitchenColors.SurfaceWhite else FreshKitchenColors.SurfaceMuted
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = FreshKitchenColors.SurfaceWhite,
-        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+        color = if (lotMode) FreshKitchenColors.PrimarySoft else FreshKitchenColors.SurfaceWhite,
+        border = if (lotMode) null else BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
+            if (lotMode) {
+                Text(
+                    text = "이 묶음에서 먹은 양",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+            } else Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -2322,52 +2430,37 @@ private fun PartialConsumeInlineCard(
                 )
             }
 
-            // Quick Ratio Chips (2x2)
-            presets.chunked(2).forEachIndexed { rowIdx, rowItems ->
+            if (presetGroups.perUnit.isNotEmpty()) {
+                ConsumePresetSectionLabel("1${presetGroups.unitLabel} 기준 (여러 개 중 하나만 먹었을 때)")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    rowItems.forEachIndexed { colIdx, (labels, consumeRatio) ->
-                        val idx = rowIdx * 2 + colIdx
-                        val (title, sub) = labels
-                        val isSelected = selectedPresetIndex == idx
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    selectedPresetIndex = idx
-                                    val c = ((totalQty * consumeRatio) * 100.0).roundToInt() / 100.0
-                                    val r = ((totalQty - c) * 100.0).roundToInt() / 100.0
-                                    consumedText = formatQuantityValue(c)
-                                    remainingText = formatQuantityValue(r.coerceAtLeast(0.0))
-                                },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceWhite,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
-                            ),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(1.dp),
-                            ) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) Color.White else FreshKitchenColors.TextPrimary,
-                                )
-                                Text(
-                                    text = sub,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) Color.White.copy(alpha = 0.85f) else FreshKitchenColors.TextMuted,
-                                )
-                            }
-                        }
+                    presetGroups.perUnit.forEach { preset ->
+                        ConsumePresetChip(
+                            preset = preset,
+                            isSelected = selectedPresetKey == preset.key,
+                            onClick = { applyPreset(preset) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                ConsumePresetSectionLabel("전체 기준")
+            }
+
+            // Quick Ratio Chips (2x2)
+            presetGroups.whole.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowItems.forEach { preset ->
+                        ConsumePresetChip(
+                            preset = preset,
+                            isSelected = selectedPresetKey == preset.key,
+                            onClick = { applyPreset(preset) },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -2382,19 +2475,20 @@ private fun PartialConsumeInlineCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "먹은 양 (${item.unit})",
+                        text = "먹은 양 ($unit)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = FreshKitchenColors.TextMuted,
                     )
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = FreshKitchenColors.SurfaceMuted,
+                        color = inputFill,
+                        border = if (lotMode) BorderStroke(1.dp, FreshKitchenColors.BorderSubtle) else null,
                     ) {
                         BasicTextField(
                             value = consumedText,
                             onValueChange = { raw ->
-                                selectedPresetIndex = null
+                                selectedPresetKey = null
                                 consumedText = raw
                                 val num = raw.toDoubleOrNull()
                                 if (num != null && num >= 0.0) {
@@ -2420,19 +2514,20 @@ private fun PartialConsumeInlineCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "남은 양 (${item.unit})",
+                        text = "남은 양 ($unit)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = FreshKitchenColors.Primary,
                     )
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = FreshKitchenColors.SurfaceMuted,
+                        color = inputFill,
+                        border = if (lotMode) BorderStroke(1.dp, FreshKitchenColors.BorderSubtle) else null,
                     ) {
                         BasicTextField(
                             value = remainingText,
                             onValueChange = { raw ->
-                                selectedPresetIndex = null
+                                selectedPresetKey = null
                                 remainingText = raw
                                 val num = raw.toDoubleOrNull()
                                 if (num != null && num >= 0.0) {
@@ -2454,6 +2549,30 @@ private fun PartialConsumeInlineCard(
                 }
             }
 
+            if (lotMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    lotActions()
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = { onRecordRemaining(effectiveRemaining, null) },
+                        enabled = isValid,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FreshKitchenColors.Primary,
+                            contentColor = Color.White,
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text("남은 양 기록", fontWeight = FontWeight.Bold)
+                    }
+                }
+                return@Column
+            }
+
             // Mint preview banner
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -2468,9 +2587,9 @@ private fun PartialConsumeInlineCard(
                         text = if (effectiveRemaining <= 0.0) {
                             "전량 소비 완료 처리됩니다"
                         } else if (effectiveConsumed <= 0.0) {
-                            "먹은 양을 고르거나 입력해 주세요 (현재 ${formatQuantityValue(effectiveRemaining)} ${item.unit}, 100%)"
+                            "먹은 양을 고르거나 입력해 주세요 (현재 ${formatQuantityValue(effectiveRemaining)} $unit, 100%)"
                         } else {
-                            "기록 후 남은 양: ${formatQuantityValue(effectiveRemaining)} ${item.unit} ($remainingPercent% 남음)"
+                            "기록 후 남은 양: ${formatQuantityValue(effectiveRemaining)} $unit ($remainingPercent% 남음)"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,

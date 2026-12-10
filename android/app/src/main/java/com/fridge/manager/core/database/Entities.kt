@@ -36,6 +36,8 @@ data class ItemEntity(
     val detailImageUrl: String? = null,
     val thumbImageUrl: String? = null,
     val updatedAt: String,
+    // Phase 36: ACTIVE 묶음 목록(FIFO 순서, JSON 으로 저장 — ItemLotConverters)
+    val lots: List<CachedItemLot> = emptyList(),
 )
 
 @Entity(tableName = "shopping_items")

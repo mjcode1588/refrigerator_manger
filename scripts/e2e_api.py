@@ -144,6 +144,31 @@ check("create item2 (default quantity)", s in (200, 201), (s, it2))
 s, b = req("POST", f"/households/{H}/items/{it2['id']}/discard", {}, token=TA)
 check("discard -> DISCARDED", s == 200 and b.get("status") == "DISCARDED", (s, b))
 
+# 6a. item lots (Phase 36): 기한 다른 묶음 → 목록 lots → 개봉 분할 → 묶음 소비 → FIFO 소비 → 다묶음 기한 PATCH 409 → 묶음 폐기
+d10 = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+d20 = (datetime.date.today() + datetime.timedelta(days=20)).isoformat()
+d3 = (datetime.date.today() + datetime.timedelta(days=3)).isoformat()
+s, lt = req("POST", f"/households/{H}/items", {"location_id": sub["id"], "name": "E2E 김", "category": cat_code, "unit": "봉", "expiry_type": "BEST_BEFORE", "lots": [{"quantity": 2, "expiry_date": d10}, {"quantity": 1, "expiry_date": d20, "memo": "e2e"}]}, token=TA)
+check("create item with 2 lots (sum 3, earliest expiry)", s == 201 and lt.get("quantity") == 3 and lt.get("expiry_date") == d10 and lt.get("lot_count") == 2, (s, lt))
+L = lt["id"]
+lot_a, lot_b = lt["lots"][0]["id"], lt["lots"][1]["id"]
+s, b = req("GET", f"/households/{H}/items?location_id={sub['id']}", token=TB)
+row = next((x for x in rows(b) if x["id"] == L), {})
+check("list items includes lots (FIFO)", s == 200 and [x["id"] for x in row.get("lots", [])] == [lot_a, lot_b], (s, row))
+s, b = req("POST", f"/households/{H}/items/{L}/lots/{lot_a}/open", {"quantity": 1, "expiry_date": d3}, token=TA)
+opened = (b.get("lots") or [{}])[0] if isinstance(b, dict) else {}
+check("open lot splits (3 lots, opened first, expiry d3)", s == 200 and b.get("lot_count") == 3 and opened.get("opened_at") and b.get("expiry_date") == d3, (s, b))
+s, b = req("POST", f"/households/{H}/items/{L}/lots/{opened.get('id')}/consume", {"remaining_quantity": 0.5}, token=TB)
+check("consume opened lot to 0.5 (item 2.5)", s == 200 and b.get("quantity") == 2.5, (s, b))
+s, b = req("POST", f"/households/{H}/items/{L}/consume", {"amount": 1}, token=TA)
+check("item consume FIFO (opened lot gone, 1.5 left, 2 lots)", s == 200 and b.get("quantity") == 1.5 and b.get("lot_count") == 2 and b["lots"][0]["quantity"] == 0.5, (s, b))
+s, b = req("PATCH", f"/households/{H}/items/{L}", {"expiry_date": d3, "name": "E2E 김 수정"}, token=TA)
+check("multi-lot expiry PATCH -> 409 ITEM_HAS_MULTIPLE_LOTS", s == 409 and err_code(b) == "ITEM_HAS_MULTIPLE_LOTS", (s, b))
+s, b = req("POST", f"/households/{H}/items/{L}/lots/{lot_a}/discard", {}, token=TA)
+check("discard lot (1 lot left, ACTIVE)", s == 200 and b.get("lot_count") == 1 and b.get("status") == "ACTIVE" and b.get("quantity") == 1, (s, b))
+s, b = req("POST", f"/households/{H}/items/{L}/lots/{lot_b}/discard", {}, token=TA)
+check("discard last lot -> item DISCARDED", s == 200 and b.get("status") == "DISCARDED" and b.get("lot_count") == 0, (s, b))
+
 # 6b. photo upload (minimal WebP container; server validates RIFF/WEBP signature)
 webp = b"RIFF" + struct.pack("<I", 4 + 18) + b"WEBP" + b"VP8L" + struct.pack("<I", 10) + b"\x2f" + b"\x00" * 9
 s, up = req("POST", f"/households/{H}/items/photo-upload-url", {"detail_size_bytes": len(webp), "thumb_size_bytes": len(webp), "content_type": "image/webp"}, token=TA)

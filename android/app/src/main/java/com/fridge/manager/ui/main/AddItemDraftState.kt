@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.domain.item.ItemLots
+import com.fridge.manager.domain.item.LotDraftRow
 import com.fridge.manager.domain.item.ResolvedItemImport
 import java.time.LocalDate
 
@@ -36,6 +38,12 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
     var scanModeName by mutableStateOf<String?>(null)
     var photos by mutableStateOf<CompressedItemPhotos?>(null)
 
+    /**
+     * Phase 36: `유통기한이 다른 묶음 추가`로 늘린 2번째 이후 수량·기한 행.
+     * 첫 행은 [quantity]·[expiryDate] 이다. 행이 2개 이상이면 `lots` 로 전송한다.
+     */
+    var extraLots by mutableStateOf<List<LotDraftRow>>(emptyList())
+
     var isSubmitting by mutableStateOf(false)
     var submitError by mutableStateOf<String?>(null)
 
@@ -59,7 +67,32 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
             expiryType != DEFAULT_EXPIRY_TYPE ||
             expiryDate != defaultExpiryDate() ||
             importText.isNotBlank() ||
-            importQueue.isNotEmpty()
+            importQueue.isNotEmpty() ||
+            extraLots.isNotEmpty()
+
+    /** 첫 행([quantity]·[expiryDate])을 포함한 모든 수량·기한 행. */
+    val lotRows: List<LotDraftRow>
+        get() = listOf(LotDraftRow(quantity, expiryDate)) + extraLots
+
+    val canAddLotRow: Boolean
+        get() = 1 + extraLots.size < ItemLots.MAX_LOTS
+
+    /** 새 묶음 행을 추가한다 (수량 1, 기한은 첫 행과 같게 시작). */
+    fun addLotRow() {
+        if (!canAddLotRow) return
+        extraLots = extraLots + LotDraftRow(quantity = DEFAULT_QUANTITY, expiryDate = expiryDate)
+    }
+
+    /** [index] 는 [extraLots] 기준 (첫 행 제외). */
+    fun updateExtraLot(index: Int, row: LotDraftRow) {
+        if (index !in extraLots.indices) return
+        extraLots = extraLots.toMutableList().also { it[index] = row }
+    }
+
+    fun removeExtraLot(index: Int) {
+        if (index !in extraLots.indices) return
+        extraLots = extraLots.filterIndexed { i, _ -> i != index }
+    }
 
     /** 초안의 보관 장소가 아직 존재하면 그대로, 아니면 [fallback]. */
     fun resolveLocationId(validIds: Collection<Long>, fallback: Long): Long =
@@ -114,6 +147,7 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         expiryDate = item.expiryDate ?: defaultExpiryDate()
         memo = item.memo.orEmpty()
         photos = null
+        extraLots = emptyList()
         submitError = null
     }
 
@@ -133,6 +167,7 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         memo = ""
         scanModeName = null
         photos = null
+        extraLots = emptyList()
         isSubmitting = false
         submitError = null
     }

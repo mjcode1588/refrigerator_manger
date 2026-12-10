@@ -465,6 +465,20 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **VM 설정 정리**: `server/.env` 백업 후 중복 `COMPOSE_PROFILES`(`local-db` / `py-ai`)를 `local-db,py-ai` 한 줄로 통합, `~/$HOME/refrigerator_manger/server/releases`의 APK·`latest.json`을 실제 releases 경로로 이전
 - [x] **운영 전환 배포**: 전환 직전 `pg_dump` 백업 → `main` 배포로 Rust 전환(마이그레이션 `0011` 자동 적용) → 운영 스모크 재검증, 실패 시 FastAPI 이미지(`server-api`)로 롤백
 
+### Phase 35: 여러 개 중 1개 부분 소비 프리셋 (1개 단위)
+김 3개 중 1개를 반만 먹은 경우처럼, 전체 비율이 아닌 1개 기준으로 먹은 양을 빠르게 기록합니다. 명세: [02-storage-and-inventory.md](../03-features/02-storage-and-inventory.md) 부분 소비 절. 기존 소비 카드 안의 작은 변경이라 Stitch 시안은 생략합니다.
+- [x] **설계 문서 선 업데이트 및 Phase 35 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`)
+- [ ] **Android 구현**: 프리셋 계산을 순수 함수(`domain/item/ConsumePresets.kt`)로 분리, `PartialConsumeInlineCard`에 `1{단위} 기준` 줄 추가 및 전체 기준 이름 구분
+- [ ] **검증**: 프리셋 단위 테스트(`ConsumePresetsTest`), Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과
+
+### Phase 36: 품목 묶음(로트) — 유통기한·개봉 상태별 수량 관리
+같은 품목이라도 유통기한이 다르거나 일부만 개봉한 경우를 한 품목 안의 묶음으로 관리합니다. 명세: [06-item-lots.md](../03-features/06-item-lots.md). 작업은 Herdr 멀티 에이전트로 `server/`(서버 에이전트)와 `android/`(Android 에이전트)를 나눠 병렬 진행하고, 리드가 계약 문서·Stitch 시안·통합 검증을 맡습니다.
+- [x] **설계 문서 선 업데이트 및 Phase 36 등록** (`06-item-lots.md` 신설, `03-database-erd.md`, `04-api-spec.md`, `02-storage-and-inventory.md`, `README.md`)
+- [x] **Stitch 시안**: 품목 상세 시트 묶음 섹션(`3d0c40f1f2c947bea2df7bd3a3ab99f4`), 등록 탭 묶음 행·개봉 다이얼로그(`1c4da1b211fd4c6dbb30bc0db8686412`)
+- [ ] **서버 구현 (`server/`)**: 마이그레이션 `0012_add_item_lots`(PostgreSQL·SQLite, 백필), 품목 캐시 재계산, `ItemResponse.lots`(N+1 없음), 품목 생성 `lots[]`·수정 호환 규칙·소비 `lot_id`/FIFO, 묶음 추가·수정·소비·개봉(분할)·폐기 API, 활동 이력, 통합 테스트(SQLite + PostgreSQL)
+- [ ] **Android 구현 (`android/`)**: DTO·API·Room(묶음 JSON, DB 버전 증가)·Repository·ViewModel, 품목 카드 배지, 상세 시트 묶음 섹션·묶음 소비(Phase 35 프리셋)·개봉/수정/폐기·묶음 추가, 등록 탭 묶음 행, 알림 문구, 단위 테스트
+- [ ] **통합 검증**: `cargo fmt/clippy/test`, Gradle `testDebugUnitTest`·`assembleDebug`, 운영 DB 복제본 리허설(마이그레이션 `0012` + `scripts/e2e_api.py` 묶음 시나리오 추가)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)

@@ -86,6 +86,7 @@ import com.fridge.manager.ui.screens.AuthOnboardingScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
 import com.fridge.manager.ui.screens.AddItemScreen
 import com.fridge.manager.ui.screens.InventoryScreen
+import com.fridge.manager.ui.screens.ItemLotCallbacks
 import com.fridge.manager.ui.screens.LaunchConnectionGateScreen
 import com.fridge.manager.ui.screens.LocalOkHttpClient
 import com.fridge.manager.ui.screens.ShoppingListScreen
@@ -697,6 +698,17 @@ class MainActivity : ComponentActivity() {
                                                 vm.consumeItem(id, amount, remainingQuantity, note)
                                             },
                                             onDiscardItem = vm::discardItem,
+                                            lotCallbacks = remember(vm) {
+                                                ItemLotCallbacks(
+                                                    onConsumeLot = { itemId, lotId, remaining, note ->
+                                                        vm.consumeItemLot(itemId, lotId, remaining, note)
+                                                    },
+                                                    onOpenLot = { itemId, lotId, input -> vm.openItemLot(itemId, lotId, input) },
+                                                    onUpdateLot = { itemId, lotId, input -> vm.updateItemLot(itemId, lotId, input) },
+                                                    onDiscardLot = { itemId, lotId -> vm.discardItemLot(itemId, lotId) },
+                                                    onAddLot = { itemId, input -> vm.addItemLot(itemId, input) },
+                                                )
+                                            },
                                             onOpenProfile = { selectedTab = TAB_ALL },
                                         )
                                         TAB_SHOPPING -> ShoppingListScreen(

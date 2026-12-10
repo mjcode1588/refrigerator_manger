@@ -5,6 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import com.fridge.manager.domain.item.CreateLotsPlan
+import com.fridge.manager.domain.item.ItemLots
+import com.fridge.manager.domain.item.LotDraftRow
 import org.junit.Test
 import java.time.LocalDate
 
@@ -103,6 +106,47 @@ class AddItemDraftStateTest {
         }
         draft.reset()
         assertNull(draft.defaultLocationId)
+        assertFalse(draft.hasContent)
+    }
+
+    // ---- Phase 36: 등록 탭 묶음 행 ----
+
+    @Test
+    fun `묶음 행 추가 수정 삭제와 lots 전송 행 목록`() {
+        val draft = newDraft().apply {
+            quantity = 2.0
+            expiryDate = "2026-12-20"
+        }
+        assertEquals(1, draft.lotRows.size)
+
+        draft.addLotRow()
+        assertTrue(draft.hasContent)
+        assertEquals(LotDraftRow(1.0, "2026-12-20"), draft.extraLots.single())
+
+        draft.updateExtraLot(0, LotDraftRow(1.0, "2026-12-31"))
+        assertEquals(
+            listOf(LotDraftRow(2.0, "2026-12-20"), LotDraftRow(1.0, "2026-12-31")),
+            draft.lotRows,
+        )
+        val plan = ItemLots.buildCreateLots(draft.lotRows, draft.expiryType)
+        assertTrue(plan is CreateLotsPlan.Multiple)
+
+        draft.removeExtraLot(0)
+        assertTrue(draft.extraLots.isEmpty())
+        draft.updateExtraLot(5, LotDraftRow(1.0, "")) // 범위 밖은 무시
+        draft.removeExtraLot(5)
+        assertTrue(draft.extraLots.isEmpty())
+    }
+
+    @Test
+    fun `묶음 행은 최대 20개, 초기화하면 비운다`() {
+        val draft = newDraft()
+        repeat(30) { draft.addLotRow() }
+        assertEquals(ItemLots.MAX_LOTS, draft.lotRows.size)
+        assertFalse(draft.canAddLotRow)
+
+        draft.clearFields()
+        assertTrue(draft.extraLots.isEmpty())
         assertFalse(draft.hasContent)
     }
 }

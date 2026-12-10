@@ -730,6 +730,21 @@ async fn move_shopping_items_to_inventory(
                 ],
             )
             .await?;
+        // Phase 36: 품목마다 ACTIVE 묶음 1개 (같은 이름 품목이 있어도 합치지 않음 — 기존 동작)
+        crate::routes::items::lots::insert_lot(
+            &mut tx,
+            item_id,
+            hh_id,
+            user_id,
+            &crate::routes::items::lots::NewLot {
+                quantity: shopping.quantity,
+                initial_quantity: shopping.quantity,
+                expiry_date: entry.expiry_date,
+                opened_at: None,
+                memo: None,
+            },
+        )
+        .await?;
         created_item_ids.push(item_id);
         moved_names.push(shopping.name.clone());
         tx.execute(
