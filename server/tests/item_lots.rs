@@ -683,7 +683,7 @@ async fn validation_and_ownership() {
     ] {
         let r = app.post(&items, Some(t), with(lots.clone())).await;
         assert_eq!(r.status, 422, "{lots} → {}", r.text());
-        assert_eq!(r.json()["error"]["detail"][0]["loc"], loc_path, "{lots}");
+        assert_eq!(r.json()["detail"][0]["loc"], loc_path, "{lots}");
     }
     let too_many: Vec<Value> = (0..21).map(|_| json!({"quantity": 1})).collect();
     let r = app.post(&items, Some(t), with(json!(too_many))).await;
