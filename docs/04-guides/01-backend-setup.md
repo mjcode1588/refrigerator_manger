@@ -296,7 +296,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 ### 9.4 워커 롤백
 - **기능 롤백(가장 빠름)**: `PY_AI_WORKER_URL`을 비우거나 `AI_MENU_PIPELINE=fast`로 바꾸고 `api`를 재생성하면 워커 없이 `fast`로 동작합니다(앱·REST 계약 영향 없음).
-- **이미지 롤백**: CI가 `fridge-ai-worker:<sha>` 태그를 함께 적재하므로 VM에서 이전 태그로 되돌립니다(`docker image prune -f`는 태그 없는 이미지만 지우므로 이전 sha 태그는 남아 있음).
+- **이미지 롤백**: CI가 `fridge-ai-worker:<sha>` 태그를 함께 적재하므로 VM에서 이전 태그로 되돌립니다. 배포 후 정리 단계가 이미지별 최신 `<sha>` 태그 3개만 남기므로 되돌릴 수 있는 것은 직전 2개 배포까지입니다(Phase 37) (`docker image prune -f`는 태그 없는 이미지만 지우므로 이전 sha 태그는 남아 있음).
   ```bash
   docker image ls fridge-ai-worker                       # 이전 sha 태그 확인
   docker tag fridge-ai-worker:<이전-sha> fridge-ai-worker:latest
@@ -320,4 +320,5 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영으로 전면 개편** — Rust 툴체인·`cargo run/test/fmt/clippy` 개발 절차, `DB_PROVIDER`(sqlite/postgres/supabase, Oracle 지원 종료)·URL 형식 호환·`SUPABASE_USE_TRANSACTION_POOLER`, 신규 환경 변수(`HOST`, `PORT`, `FORWARDED_ALLOW_IPS`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `RUST_LOG`), SQL 마이그레이션(`alembic_version` 호환, 기동 시 5회 재시도, `fridge-server migrate`, 추가 규칙), CI 이미지 빌드 → `docker save/load` 배포, FastAPI 롤백 절차 추가 | `server/`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-10 | **Phase 34 배포 파이프라인 결함 수정** — 7절: 원격 스크립트 stdin 소비 주의(`run -T`/`</dev/null`), 헬스체크 후 실행 이미지 ID 대조, `OCI_APP_DIR`의 `$HOME`/`~` 해석 규칙. 4절: `CORS_ALLOW_ORIGINS=*` 동작(요청 Origin 반사) 및 `.env` 중복 키 금지 | `.github/workflows/deploy-server.yml`, `.github/workflows/deploy-android-apk.yml`, `server/src/lib.rs` |
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 9절 신설(활성 조건·`PY_AI_WORKER_*` 환경 변수, 로컬 실행, `ai-worker` Compose 배포·켜기/끄기, 워커 기능·이미지 롤백), 4절 환경 변수 표(`AI_MENU_PIPELINE` 위임 동작, `PY_AI_WORKER_URL`/`TOKEN`/`TIMEOUT_SECONDS`), 6.3절 `py-ai` 프로필, 7절 CI(`worker-test` Job, `py-ai` 감지 시 워커 이미지 빌드·전달, 워커 헬스 경고 처리) 갱신 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/app/worker.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-10 | 9.4 이미지 롤백 범위 명시 — 배포 후 `fridge-server`·`fridge-ai-worker` 최신 `<sha>` 태그 3개만 유지, 7일 지난 빌드 캐시 삭제 (Phase 37) | `.github/workflows/deploy-server.yml` |
 | 2026-12-10 | 6.6 일일 DB 자동 백업 추가 — VM에 `cron`이 없어 백업이 돌지 않던 문제를 systemd 타이머로 해결, 설치·복원 리허설·실제 복원 절차 (Phase 37) | `docs/04-guides/01-backend-setup.md`, `scripts/systemd/` |

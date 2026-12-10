@@ -272,6 +272,13 @@ jobs:
                 fi
               fi
               docker image prune -f >/dev/null 2>&1 || true
+              # Keep only the 3 newest <sha> tags per image (current + 2 for rollback); latest is never removed.
+              for repo in fridge-server fridge-ai-worker; do
+                docker image ls "$repo" --format '{{.CreatedAt}}|{{.Tag}}' \
+                  | grep -v '|latest$' | sort -r | tail -n +4 | cut -d'|' -f2 \
+                  | while read -r tag; do docker rmi "$repo:$tag" >/dev/null 2>&1 || true; done
+              done
+              docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
               exit 0
             fi
             sleep 3

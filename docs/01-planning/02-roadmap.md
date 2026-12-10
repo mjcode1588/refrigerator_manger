@@ -83,7 +83,7 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `uv sync --frozen --extra dev` 및 `uv run --extra dev` 적용으로 `[project.optional-dependencies] dev`(`ruff`, `pytest`) 미설치 오류(`Failed to spawn: ruff`) 해결 및 `ruff check` 린트 통과 확인
 - [ ] Android ↔ OCI 백엔드 API(Phase 25부터 Rust) ↔ PostgreSQL 종단간(E2E) 연동 검증 (Oracle ADB는 Phase 25에서 지원 종료)
 - [ ] 네트워크 오프라인/지연 상황에서의 Room 캐시 폴백 및 에러 처리 검증
-- [ ] 무료 티어 리소스 사용량(CPU/RAM/DB 스토리지/트래픽) 및 7일 미사용 자동 중지/일시정지 대응 점검
+- [x] 무료 티어 리소스 사용량(CPU/RAM/DB 스토리지/트래픽) 및 7일 미사용 자동 중지/일시정지 대응 점검 *(2026-12-10 Phase 37에서 점검 — 결과는 Phase 37 참고)*
 - [ ] 가족 구성원 기기 설치(APK 배포 또는 Google Play 내부 테스트 트랙) 및 추후 확장 기능(바코드/AI/레시피 등) 검토
 
 ### Phase 5.1: 가족 전용 자체 인증 전환 (카카오 로그인 제거)
@@ -485,6 +485,9 @@ Phase 36 배포 후 운영 VM 점검에서, Phase 12에 완료로 체크된 일�
 - [x] **복원 리허설**: 최신 백업을 임시 DB에 복원 → 오류 0건, 주요 테이블 행 수 운영과 일치(users 2, households 2, items 14, item_lots 14, activity_logs 31) 후 임시 DB 삭제
 - [x] **Phase 29 밀린 체크 정리**: 서버 검증·운영 반영 확인 (위 Phase 29 참고)
 - [x] **VM `.env` 중복 키 정리**: `SITE_ADDRESS`(앞의 `:80` 줄)·`AI_MENU_MODE`(뒤의 같은 값 줄) 삭제, 실효값은 그대로(`docker compose config`로 확인), 백업 `~/env-backup-*` 보관
+- [x] **무료 티어 리소스 점검** (E2.1.Micro, 19일 가동): 부하 0.3, RAM 사용 가능 592MB/952MB(스왑 250MB 사용), 디스크 15G/45G(34%), 네트워크 19일 누적 수신 3.3GB·송신 1.9GB, 컨테이너 메모리 api 8MiB·postgres 48MiB·ai-worker 18MiB. Supabase 미사용이라 7일 일시정지 대상 아님. OCI 유휴 회수 정책(CPU 사용률이 낮은 Always Free 인스턴스)은 위험으로 남음 → 아래 원격 백업 항목
+- [x] **배포 이미지·빌드 캐시 자동 정리**: 배포마다 `fridge-server`(169MB)·`fridge-ai-worker`(738MB) `<sha>` 태그와 빌드 캐시(8.2GB, 회수 가능 6.9GB)가 쌓이던 문제 — `deploy-server.yml` 배포 성공 후 이미지별 최신 `<sha>` 태그 3개만 남기고(현재 + 롤백용 2개, `latest`·FastAPI 롤백 이미지 유지) 7일 지난 빌드 캐시 삭제. VM에서 삭제 대상 미리보기로 확인
+- [ ] **원격(VM 밖) 백업**: 백업이 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라짐. OCI Object Storage(Always Free 20GB) 또는 사용자 PC로 주기 복사 필요 *(OCI 인증 설정 필요 — 사용자 결정)*
 - [ ] **ampere-watcher 설정**: `config.toml`의 `fingerprint` 형식 오류로 대기 중 *(OCI API 키 지문 확인 필요 — 사용자 작업)*
 
 ### Phase 38: 다시 산 품목을 기존 품목의 묶음으로 합치기
@@ -507,7 +510,7 @@ Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 �
 
 ## 변경 이력
 
-- **2026-12-10**: **Phase 37 완료(ampere-watcher 제외)·Phase 38 등록** — 운영 VM에 `cron`이 없어 일일 DB 백업이 한 번도 돌지 않았던 것을 발견, systemd 타이머로 실가동하고 복원 리허설(행 수 일치) 통과. Phase 29 밀린 체크 2건 확인 후 완료 처리, VM `.env` 중복 키 2개 정리. Phase 38(다시 산 품목을 기존 품목 묶음으로 합치기) 명세·체크리스트 등록.
+- **2026-12-10**: **Phase 37 완료(ampere-watcher 제외)·Phase 38 등록** — 운영 VM에 `cron`이 없어 일일 DB 백업이 한 번도 돌지 않았던 것을 발견, systemd 타이머로 실가동하고 복원 리허설(행 수 일치) 통과. Phase 29 밀린 체크 2건 확인 후 완료 처리, VM `.env` 중복 키 2개 정리. 무료 티어 리소스 점검, 배포 이미지·빌드 캐시 자동 정리(`deploy-server.yml`, 최신 `<sha>` 3개 유지). Phase 38(다시 산 품목을 기존 품목 묶음으로 합치기) 명세·체크리스트 등록.
 - **2026-12-10**: **Phase 35·36 운영 배포 완료** — PR #5 머지 배포에서 운영 마이그레이션 `0012_add_item_lots` 적용(품목 14 → 묶음 14 백필, ACTIVE 품목 중 묶음 없는 것 0), 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, APK v0.1.38 배포(health `latest_android_version_code` 38). 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.
 - **2026-12-10**: **Phase 36 운영 DB 복제본 리허설 통과** — 브랜치 이미지(로컬 Docker 빌드)를 VM으로 옮겨 운영 DB 복제본에서 마이그레이션 `0012_add_item_lots` 적용, 백필 정합성(묶음 없는 품목 0, 수량·상태·기한 불일치 0), API E2E 65/65(묶음 시나리오 8개 포함) 통과 후 정리. 배포 전 운영 DB 백업 `~/db-backups/fridge-pre-phase36-*.sql.gz`.
 - **2026-12-10**: **Phase 35·36 구현 (Herdr 멀티 에이전트)** — 리드가 계약 문서(`06-item-lots.md`)·Stitch 시안 2종을 확정한 뒤 `server-lots`(server/)·`android-lots`(android/) 에이전트가 병렬 구현. 구현 중 계약 확정: `expiry_state` 값 `EXPIRING_SOON`, 같은 기한 PATCH 허용, `NONE` 전환 시 묶음 기한 비움, `INVALID_OPEN_QUANTITY`, 개봉 칩 중립색 등. 서버: 마이그레이션 `0012`, `routes/items/lots.rs`, 통합 테스트 `tests/item_lots.rs` 7개 — PR #5 CI에서 fmt·clippy·test(SQLite+PostgreSQL) 통과. Android: 묶음 DTO·Room v5·상세 시트 묶음 섹션·개봉/수정/추가 다이얼로그·등록 탭 묶음 행·알림 문구, 단위 테스트 143개 통과. Phase 35 프리셋 테스트 기대값 1건을 명세에 맞게 수정.
