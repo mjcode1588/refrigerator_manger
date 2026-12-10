@@ -31,7 +31,7 @@ use crate::state::AppState;
 use crate::time::{serde_dt, today_kst, utc_now};
 
 pub const MAX_LOTS_PER_CREATE: usize = 20;
-const LOT_MEMO_MAX: usize = 200;
+pub const LOT_MEMO_MAX: usize = 200;
 
 pub const LOT_COLUMNS: &str = "id, item_id, household_id, quantity, initial_quantity, expiry_date, \
      opened_at, memo, status, created_by, created_at, updated_at";
@@ -496,7 +496,11 @@ fn check_not_future(loc: &[&str], d: Option<NaiveDate>) -> AppResult<()> {
     Ok(())
 }
 
-fn check_expiry_allowed(loc: &[&str], expiry_type: &str, d: Option<NaiveDate>) -> AppResult<()> {
+pub fn check_expiry_allowed(
+    loc: &[&str],
+    expiry_type: &str,
+    d: Option<NaiveDate>,
+) -> AppResult<()> {
     if expiry_type == "NONE" && d.is_some() {
         return Err(AppError::validation(
             loc,
@@ -577,18 +581,21 @@ fn lot_brief(lot: &LotRow) -> serde_json::Value {
     })
 }
 
-/// `POST .../items/{item_id}/lots` — 묶음 추가 (다 먹은 품목이면 ACTIVE 로 복귀).
-async fn add_lot(
-    State(state): State<AppState>,
-    member: HouseholdMember,
-    ApiPath((_, item_id)): ApiPath<(i64, i64)>,
-    ApiJson(body): ApiJson<LotInput>,
-) -> AppResult<(StatusCode, Json<ItemResponse>)> {
-    let household_id = member.household_id;
-    let user_id = member.user.id;
-    let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
-    let new_lot = body.validate(&["body"], &original.expiry_type)?;
+/// 합치기 대상 품목 조회 (다른 가구 품목이면 `404 ITEM_NOT_FOUND`). 장보기 입고에서 사용.
+pub async fn get_item_for_lot(tx: &mut Tx, household_id: i64, item_id: i64) -> AppResult<ItemRow> {
+    get_item_or_404(tx, household_id, item_id).await
+}
+
+/// 묶음 추가 핵심 규칙(4.7): 품목이 ACTIVE 가 아니면 다시 ACTIVE 로 되돌리고 묶음을 추가한 뒤
+/// 품목 캐시를 갱신하고 `LOT_ADDED` 이력을 남긴다. `extra` 는 이력 상세에 덧붙일 키.
+/// `POST .../lots` 와 장보기 입고 합치기(Phase 38)가 함께 쓴다. 커밋은 호출자가 한다.
+pub async fn add_lot_to_item(
+    tx: &mut Tx,
+    original: &ItemRow,
+    user_id: i64,
+    new_lot: &NewLot,
+    extra: serde_json::Map<String, serde_json::Value>,
+) -> AppResult<i64> {
     let mut item = original.clone();
     let reactivated = item.status != "ACTIVE";
     if reactivated {
@@ -601,32 +608,53 @@ async fn add_lot(
         item.status = "ACTIVE".into();
         item.initial_quantity = new_lot.quantity;
     } else {
-        ensure_active_lots(&mut tx, &item).await?;
+        ensure_active_lots(tx, &item).await?;
         item.initial_quantity = q2(item.initial_quantity + new_lot.quantity);
     }
-    let lot_id = insert_lot(&mut tx, item.id, household_id, user_id, &new_lot).await?;
-    let lots = fetch_active_lots(&mut tx, item.id).await?;
+    let lot_id = insert_lot(tx, item.id, item.household_id, user_id, new_lot).await?;
+    let lots = fetch_active_lots(tx, item.id).await?;
     apply_cache(&mut item, &lots);
     item.updated_by = user_id;
-    save_item_touch(&mut tx, &item).await?;
+    save_item_touch(tx, &item).await?;
+    let mut detail = json!({
+        "name": item.name,
+        "lot_id": lot_id,
+        "quantity": decimal_to_f64(&new_lot.quantity),
+        "expiry_date": new_lot.expiry_date,
+        "unit": item.unit,
+        "reactivated": reactivated,
+    });
+    if let Some(obj) = detail.as_object_mut() {
+        obj.extend(extra);
+    }
     record_activity(
-        &mut tx,
-        household_id,
+        tx,
+        item.household_id,
         user_id,
         "ITEM",
         item.id,
         "LOT_ADDED",
-        Some(json!({
-            "name": item.name,
-            "lot_id": lot_id,
-            "quantity": decimal_to_f64(&new_lot.quantity),
-            "expiry_date": new_lot.expiry_date,
-            "unit": item.unit,
-            "reactivated": reactivated,
-        })),
+        Some(detail),
     )
     .await?;
-    let resp = reload_response(&state, &mut tx, household_id, item.id).await?;
+    Ok(lot_id)
+}
+
+/// `POST .../items/{item_id}/lots` — 묶음 추가 (다 먹은 품목이면 ACTIVE 로 복귀).
+async fn add_lot(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_, item_id)): ApiPath<(i64, i64)>,
+    ApiJson(body): ApiJson<LotInput>,
+) -> AppResult<(StatusCode, Json<ItemResponse>)> {
+    let household_id = member.household_id;
+    let user_id = member.user.id;
+    let mut tx = state.db.begin().await?;
+    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let new_lot = body.validate(&["body"], &original.expiry_type)?;
+    let extra = serde_json::Map::new();
+    add_lot_to_item(&mut tx, &original, user_id, &new_lot, extra).await?;
+    let resp = reload_response(&state, &mut tx, household_id, original.id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(resp)))
 }

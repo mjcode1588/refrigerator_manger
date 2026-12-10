@@ -32,6 +32,7 @@ use crate::state::AppState;
 use crate::time::utc_now;
 
 const EXPIRY_TYPES: &[&str] = &["USE_BY", "BEST_BEFORE", "NONE"];
+const MERGE_UNIT_MISMATCH_MSG: &str = "단위가 달라 기존 품목에 합칠 수 없습니다.";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -152,6 +153,8 @@ struct ClearPurchasedResponse {
 struct MoveToInventoryResponse {
     moved_count: i64,
     created_item_ids: Vec<i64>,
+    /// Phase 38: 기존 품목에 묶음으로 합친 품목 id (요청 순서, 중복 제거)
+    merged_item_ids: Vec<i64>,
 }
 
 /// Python `float(Decimal)`
@@ -309,10 +312,14 @@ impl UpdateShoppingItemRequest {
 }
 
 struct MoveEntry {
+    /// 요청 `items[]` 안의 위치 (검증 오류 loc 용)
+    index: usize,
     shopping_item_id: i64,
     location_id: i64,
     expiry_date: Option<NaiveDate>,
     expiry_type: String,
+    /// Phase 38: 지정하면 새 품목 대신 이 품목에 묶음을 추가한다.
+    merge_into_item_id: Option<i64>,
 }
 
 fn parse_move_request(body: &Value) -> AppResult<Vec<MoveEntry>> {
@@ -359,6 +366,7 @@ fn parse_move_request(body: &Value) -> AppResult<Vec<MoveEntry>> {
             let expiry_type = e.with_default("expiry_type", "USE_BY".to_string(), |v| {
                 pyval::literal(v, EXPIRY_TYPES).map_err(|(_, m)| ("enum", m))
             });
+            let merge_into_item_id = e.optional("merge_into_item_id", pyval::integer);
             for err in e.take_errors() {
                 b.push_raw(err);
             }
@@ -367,13 +375,21 @@ fn parse_move_request(body: &Value) -> AppResult<Vec<MoveEntry>> {
                 Some(location_id),
                 Some(expiry_date),
                 Some(expiry_type),
-            ) = (shopping_item_id, location_id, expiry_date, expiry_type)
-            {
+                Some(merge_into_item_id),
+            ) = (
+                shopping_item_id,
+                location_id,
+                expiry_date,
+                expiry_type,
+                merge_into_item_id,
+            ) {
                 entries.push(MoveEntry {
+                    index: idx,
                     shopping_item_id,
                     location_id,
                     expiry_date,
                     expiry_type,
+                    merge_into_item_id,
                 });
             }
         }
@@ -687,6 +703,8 @@ async fn move_shopping_items_to_inventory(
     }
 
     let mut created_item_ids: Vec<i64> = Vec::new();
+    let mut merged_item_ids: Vec<i64> = Vec::new();
+    let mut moved_count: i64 = 0;
     let mut moved_names: Vec<String> = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
 
@@ -695,6 +713,19 @@ async fn move_shopping_items_to_inventory(
             continue;
         }
         let shopping = get_shopping_item_or_404(&mut tx, hh_id, entry.shopping_item_id).await?;
+        if let Some(target_id) = entry.merge_into_item_id {
+            merge_into_item(&mut tx, hh_id, user_id, entry, &shopping, target_id).await?;
+            if !merged_item_ids.contains(&target_id) {
+                merged_item_ids.push(target_id);
+            }
+            moved_count += 1;
+            tx.execute(
+                "DELETE FROM shopping_items WHERE id = $1",
+                params![shopping.id],
+            )
+            .await?;
+            continue;
+        }
         let category_code = match validate_category_code(&mut tx, hh_id, &shopping.category).await {
             Ok(code) => code,
             Err(e) if e.code == "INVALID_CATEGORY" => fallback_code.clone(),
@@ -730,7 +761,7 @@ async fn move_shopping_items_to_inventory(
                 ],
             )
             .await?;
-        // Phase 36: 품목마다 ACTIVE 묶음 1개 (같은 이름 품목이 있어도 합치지 않음 — 기존 동작)
+        // Phase 36: 새 품목은 ACTIVE 묶음 1개 (합치기는 `merge_into_item_id` 로 명시할 때만 — Phase 38)
         crate::routes::items::lots::insert_lot(
             &mut tx,
             item_id,
@@ -746,6 +777,7 @@ async fn move_shopping_items_to_inventory(
         )
         .await?;
         created_item_ids.push(item_id);
+        moved_count += 1;
         moved_names.push(shopping.name.clone());
         tx.execute(
             "DELETE FROM shopping_items WHERE id = $1",
@@ -779,8 +811,61 @@ async fn move_shopping_items_to_inventory(
     Ok((
         StatusCode::CREATED,
         Json(MoveToInventoryResponse {
-            moved_count: created_item_ids.len() as i64,
+            moved_count,
             created_item_ids,
+            merged_item_ids,
         }),
     ))
+}
+
+/// Phase 38 (`06-item-lots.md` 4.12): 장보기 항목을 기존 품목의 새 묶음으로 합친다 (4.7 규칙 재사용).
+/// `location_id`·`expiry_type` 은 무시하고 품목 값을 유지한다.
+async fn merge_into_item(
+    tx: &mut Tx,
+    hh_id: i64,
+    user_id: i64,
+    entry: &MoveEntry,
+    shopping: &ShoppingItem,
+    target_id: i64,
+) -> AppResult<()> {
+    use crate::routes::items::lots;
+
+    // 같은 요청에서 여러 번 합칠 수 있으므로 매번 최신 상태를 다시 읽는다.
+    let item = lots::get_item_for_lot(tx, hh_id, target_id).await?;
+    let shopping_unit = shopping.unit.trim();
+    if !shopping_unit.is_empty() && shopping_unit != item.unit.trim() {
+        let details = json!({
+            "item_id": item.id,
+            "shopping_item_id": shopping.id,
+            "item_unit": item.unit,
+            "shopping_unit": shopping.unit,
+        });
+        let err = AppError::new("MERGE_UNIT_MISMATCH", MERGE_UNIT_MISMATCH_MSG, 409);
+        return Err(err.with_details(details));
+    }
+    let idx = entry.index.to_string();
+    lots::check_expiry_allowed(
+        &["body", "items", idx.as_str(), "expiry_date"],
+        &item.expiry_type,
+        entry.expiry_date,
+    )?;
+    // 장보기 메모는 최대 500자, 묶음 메모는 최대 200자 → 200자로 자른다.
+    let memo = shopping
+        .memo
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|m| m.chars().take(lots::LOT_MEMO_MAX).collect::<String>());
+    let new_lot = lots::NewLot {
+        quantity: shopping.quantity,
+        initial_quantity: shopping.quantity,
+        expiry_date: entry.expiry_date,
+        opened_at: None,
+        memo,
+    };
+    let mut extra = serde_json::Map::new();
+    extra.insert("source".into(), json!("SHOPPING"));
+    extra.insert("shopping_item_id".into(), json!(shopping.id));
+    lots::add_lot_to_item(tx, &item, user_id, &new_lot, extra).await?;
+    Ok(())
 }
