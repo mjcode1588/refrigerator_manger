@@ -1,0 +1,10 @@
+[Unit]
+Description=Fridge Manager daily PostgreSQL backup (scripts/backup_db.sh, 14-day retention)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+Environment=HOME=/home/ubuntu
+ExecStart=/bin/bash -c '/home/ubuntu/refrigerator_manger/scripts/backup_db.sh >> /home/ubuntu/fridge_backups/backup.log 2>&1'

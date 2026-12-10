@@ -425,8 +425,8 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **설계 문서 선 업데이트 및 Phase 29 등록** (`02-roadmap.md`, `05-ai-menu-recommendation.md`, `04-api-spec.md`)
 - [x] **서버**: `config.rs` 기본값 `ai_menu_daily_limit_per_household = 3`, `server/.env.example` `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD=3`
 - [x] **Android**: 하드코딩된 "하루 1회" 안내 문구를 서버 `daily_limit` 값 기반으로 변경 (`MainViewModel`, `TodayMenuScreen`)
-- [ ] **검증**: `cargo fmt`·`clippy`·`cargo test`, Gradle `testDebugUnitTest`·`assembleDebug` *(Android: Gradle 8.12 `testDebugUnitTest`·`assembleDebug` 통과. 서버: 로컬 PC에 Rust 툴체인이 없어 미실행 — CI `deploy-server.yml`에서 확인 필요)*
-- [ ] **운영 반영**: VM `server/.env`의 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 확인·변경 후 서버 컨테이너 재기동 *(사용자 작업)*
+- [x] **검증**: `cargo fmt`·`clippy`·`cargo test`, Gradle `testDebugUnitTest`·`assembleDebug` *(Android: Gradle 8.12 통과. 서버: 이후 CI `deploy-server.yml`(SQLite+PostgreSQL)에서 계속 통과 — 2026-12-10 Phase 37에서 확인)*
+- [x] **운영 반영**: VM `server/.env`에 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`가 없어 서버 기본값 3이 적용됨. Phase 34(2026-12-10)에서 운영이 Rust 서버로 실제 전환되면서 반영 — Phase 37에서 확인
 
 ### Phase 30: 품목 등록을 바텀시트에서 하단 탭 페이지로 전환
 `새 품목 등록`을 냉장고 탭 위에 뜨는 바텀시트(임시 창) 대신 **하단 내비게이션의 독립 탭 `등록`** 전체 페이지로 옮깁니다. 바텀시트는 쓸어내리기·바깥 터치로 쉽게 닫히고, 긴 폼(AI 붙여넣기·사진·장소·카테고리·수량·기한·메모)을 좁은 시트 안에서 스크롤해야 하며, 키보드와 겹치는 문제가 있었습니다. 입력값 보관(Phase 27 `AddItemDraftState`)과 AI 붙여넣기(Phase 28) 동작은 그대로 유지합니다. ([보관 장소·재고 명세 2.2.3절](../03-features/02-storage-and-inventory.md), [UI 디자인 지침](../04-guides/05-ui-design-guidelines.md))
@@ -479,6 +479,22 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **Android 구현 (`android/`)**: DTO·API·Room(묶음 JSON, DB 버전 증가)·Repository·ViewModel, 품목 카드 배지, 상세 시트 묶음 섹션·묶음 소비(Phase 35 프리셋)·개봉/수정/폐기·묶음 추가, 등록 탭 묶음 행, 알림 문구, 단위 테스트
 - [x] **통합 검증**: `cargo fmt/clippy/test` SQLite·PostgreSQL(PR #5 CI), Gradle `testDebugUnitTest`(143개)·`assembleDebug`, 운영 DB 복제본 리허설(브랜치 이미지 로컬 빌드 → VM, 마이그레이션 `0012` 적용, 백필 품목 14 = 묶음 14·불일치 0, `scripts/e2e_api.py` 65/65 통과)
 
+### Phase 37: 운영 점검 정리 — DB 자동 백업 실가동, 밀린 체크 정리
+Phase 36 배포 후 운영 VM 점검에서, Phase 12에 완료로 체크된 일일 DB 백업(`scripts/backup_db.sh`)이 실제로는 등록되지 않았던 것을 확인했습니다(VM에 `cron` 미설치, 백업 0건). 백업을 실제로 돌게 하고 복원까지 확인합니다.
+- [x] **DB 자동 백업 실가동**: `cron` 대신 systemd 타이머(`scripts/systemd/fridge-db-backup.{service,timer}`, 매일 03:30 KST·`Persistent=true`)로 등록, 수동 1회 실행 성공 (`~/fridge_backups/`, 14일 보관). 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md) 6.6
+- [x] **복원 리허설**: 최신 백업을 임시 DB에 복원 → 오류 0건, 주요 테이블 행 수 운영과 일치(users 2, households 2, items 14, item_lots 14, activity_logs 31) 후 임시 DB 삭제
+- [x] **Phase 29 밀린 체크 정리**: 서버 검증·운영 반영 확인 (위 Phase 29 참고)
+- [x] **VM `.env` 중복 키 정리**: `SITE_ADDRESS`(앞의 `:80` 줄)·`AI_MENU_MODE`(뒤의 같은 값 줄) 삭제, 실효값은 그대로(`docker compose config`로 확인), 백업 `~/env-backup-*` 보관
+- [ ] **ampere-watcher 설정**: `config.toml`의 `fingerprint` 형식 오류로 대기 중 *(OCI API 키 지문 확인 필요 — 사용자 작업)*
+
+### Phase 38: 다시 산 품목을 기존 품목의 묶음으로 합치기
+Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 오면 지금은 새 품목이 하나 더 생겨 목록에 `김`이 두 줄로 보입니다. 장보기 `냉장고에 넣기`와 등록 탭에서 같은 이름의 품목이 이미 있으면 **그 품목의 새 묶음으로 추가**할 수 있게 합니다. 명세: [06-item-lots.md](../03-features/06-item-lots.md) 4.12·5.3, [04-shopping-list.md](../03-features/04-shopping-list.md). 작업은 Phase 36처럼 Herdr 멀티 에이전트(`server/`·`android/`)로 나눠 진행합니다.
+- [x] **설계 문서 선 업데이트 및 Phase 38 등록** (`02-roadmap.md`, `06-item-lots.md`, `04-shopping-list.md`, `04-api-spec.md`)
+- [ ] **Stitch 시안**: `냉장고에 넣기` 시트의 `기존 품목에 묶음으로 추가` 행, 등록 탭의 같은 이름 품목 안내 카드
+- [ ] **서버 구현 (`server/`)**: `move-to-inventory` 원소에 `merge_into_item_id`(선택), 단위 불일치 `409 MERGE_UNIT_MISMATCH`, 기한 없는 품목에 기한 `422`, 응답 `merged_item_ids`, 이력 `LOT_ADDED`(`source: SHOPPING`), 통합 테스트(SQLite + PostgreSQL)
+- [ ] **Android 구현 (`android/`)**: 같은 품목 찾기 순수 함수(이름 정규화·단위 일치), `냉장고에 넣기` 행별 합치기 스위치(기본 켬)·후보 선택, 등록 탭 안내 카드 → 묶음 추가(`POST .../lots`), 단위 테스트
+- [ ] **통합 검증**: `cargo fmt/clippy/test`, Gradle `testDebugUnitTest`·`assembleDebug`, 운영 DB 복제본 리허설(`scripts/e2e_api.py` 합치기 시나리오 추가)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -491,6 +507,7 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 
 ## 변경 이력
 
+- **2026-12-10**: **Phase 37 완료(ampere-watcher 제외)·Phase 38 등록** — 운영 VM에 `cron`이 없어 일일 DB 백업이 한 번도 돌지 않았던 것을 발견, systemd 타이머로 실가동하고 복원 리허설(행 수 일치) 통과. Phase 29 밀린 체크 2건 확인 후 완료 처리, VM `.env` 중복 키 2개 정리. Phase 38(다시 산 품목을 기존 품목 묶음으로 합치기) 명세·체크리스트 등록.
 - **2026-12-10**: **Phase 35·36 운영 배포 완료** — PR #5 머지 배포에서 운영 마이그레이션 `0012_add_item_lots` 적용(품목 14 → 묶음 14 백필, ACTIVE 품목 중 묶음 없는 것 0), 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, APK v0.1.38 배포(health `latest_android_version_code` 38). 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.
 - **2026-12-10**: **Phase 36 운영 DB 복제본 리허설 통과** — 브랜치 이미지(로컬 Docker 빌드)를 VM으로 옮겨 운영 DB 복제본에서 마이그레이션 `0012_add_item_lots` 적용, 백필 정합성(묶음 없는 품목 0, 수량·상태·기한 불일치 0), API E2E 65/65(묶음 시나리오 8개 포함) 통과 후 정리. 배포 전 운영 DB 백업 `~/db-backups/fridge-pre-phase36-*.sql.gz`.
 - **2026-12-10**: **Phase 35·36 구현 (Herdr 멀티 에이전트)** — 리드가 계약 문서(`06-item-lots.md`)·Stitch 시안 2종을 확정한 뒤 `server-lots`(server/)·`android-lots`(android/) 에이전트가 병렬 구현. 구현 중 계약 확정: `expiry_state` 값 `EXPIRING_SOON`, 같은 기한 PATCH 허용, `NONE` 전환 시 묶음 기한 비움, `INVALID_OPEN_QUANTITY`, 개봉 칩 중립색 등. 서버: 마이그레이션 `0012`, `routes/items/lots.rs`, 통합 테스트 `tests/item_lots.rs` 7개 — PR #5 CI에서 fmt·clippy·test(SQLite+PostgreSQL) 통과. Android: 묶음 DTO·Room v5·상세 시트 묶음 섹션·개봉/수정/추가 다이얼로그·등록 탭 묶음 행·알림 문구, 단위 테스트 143개 통과. Phase 35 프리셋 테스트 기대값 1건을 명세에 맞게 수정.
