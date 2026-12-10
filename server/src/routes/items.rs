@@ -30,15 +30,14 @@ use crate::services::media::{
 };
 use crate::state::AppState;
 use crate::time::{KST, serde_dt, today_kst, utc_now};
-use lots::{
-    LotInput, LotRow, LotUsage, NewLot, apply_cache, apply_item_patch_to_lots, clear_active_lot_expiry,
-    ensure_active_lots,
-    fetch_active_lots, fetch_active_lots_by_household, fifo_deduct, insert_lot, save_lots, to_lot_response,
-    usages_json, validate_create_lots,
-};
 use common::{
     QueryMap, blank_to_none, check_enum, check_len, check_opt_len, de_decimal_opt, decimal_to_f64,
     err_ge, err_gt, err_le, placeholders, present,
+};
+use lots::{
+    LotInput, LotRow, LotUsage, NewLot, apply_cache, apply_item_patch_to_lots,
+    clear_active_lot_expiry, ensure_active_lots, fetch_active_lots, fetch_active_lots_by_household,
+    fifo_deduct, insert_lot, save_lots, to_lot_response, usages_json, validate_create_lots,
 };
 
 pub fn router() -> Router<AppState> {

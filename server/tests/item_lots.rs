@@ -279,10 +279,10 @@ async fn create_with_lots_open_split_consume_fifo_and_discard() {
     assert_eq!(
         act["detail"],
         json!({"name": "김", "consumed": 1.0, "remaining": 1.5, "unit": "봉", "note": "점심",
-               "lots": [
-                   {"lot_id": new_lot_id, "consumed": 0.5, "remaining": 0.0},
-                   {"lot_id": lot_early, "consumed": 0.5, "remaining": 0.5}
-               ]})
+        "lots": [
+            {"lot_id": new_lot_id, "consumed": 0.5, "remaining": 0.0},
+            {"lot_id": lot_early, "consumed": 0.5, "remaining": 0.5}
+        ]})
     );
     // 다 먹은 묶음 → 409 LOT_NOT_ACTIVE
     let r = app
@@ -321,7 +321,10 @@ async fn create_with_lots_open_split_consume_fifo_and_discard() {
     assert_eq!(b["status"], "ACTIVE");
     assert_eq!(b["quantity"], json!(0.75));
     assert_eq!(b["expiry_date"], day(21));
-    assert_eq!(latest_activity(&app, hh, t).await["action_type"], "LOT_DISCARDED");
+    assert_eq!(
+        latest_activity(&app, hh, t).await["action_type"],
+        "LOT_DISCARDED"
+    );
     let r = app
         .post_empty(&format!("{items}/{id}/lots/{lot_late}/discard"), Some(t))
         .await;
@@ -350,7 +353,10 @@ async fn create_with_lots_open_split_consume_fifo_and_discard() {
     assert_eq!(b["initial_quantity"], json!(4.0));
     assert_eq!(b["expiry_date"], day(30));
     assert_eq!(b["lot_count"], 1);
-    assert_eq!(latest_activity(&app, hh, t).await["action_type"], "LOT_ADDED");
+    assert_eq!(
+        latest_activity(&app, hh, t).await["action_type"],
+        "LOT_ADDED"
+    );
 
     // 품목 소비 전량(본문 없음) → 묶음·품목 CONSUMED
     let b = app
@@ -630,7 +636,10 @@ async fn patch_expiry_type_none_clears_all_lot_expiry() {
         .json();
     assert_eq!(v["expiry_date"], Value::Null);
     assert_eq!(v["lots"][0]["expiry_date"], Value::Null);
-    let listed = app.get(&format!("{items}/expiring?within_days=30"), Some(t)).await.json();
+    let listed = app
+        .get(&format!("{items}/expiring?within_days=30"), Some(t))
+        .await
+        .json();
     assert!(
         !listed
             .as_array()
@@ -655,7 +664,10 @@ async fn validation_and_ownership() {
 
     for (lots, loc_path) in [
         (json!([]), json!(["body", "lots"])),
-        (json!([{"quantity": 0}]), json!(["body", "lots", 0, "quantity"])),
+        (
+            json!([{"quantity": 0}]),
+            json!(["body", "lots", 0, "quantity"]),
+        ),
         (
             json!([{"quantity": 1}, {"expiry_date": day(1)}]),
             json!(["body", "lots", 1, "quantity"]),
@@ -742,11 +754,21 @@ async fn validation_and_ownership() {
         .await
         .json();
     assert_eq!(v["lot_count"], 3);
-    assert!(v["lots"].as_array().unwrap().iter().all(|l| !l["opened_at"].is_null()));
+    assert!(
+        v["lots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| !l["opened_at"].is_null())
+    );
 
     // 다른 품목의 묶음 / 없는 묶음 → 404 LOT_NOT_FOUND
     let other = app
-        .post(&items, Some(t), json!({"location_id": loc, "name": "다른 품목"}))
+        .post(
+            &items,
+            Some(t),
+            json!({"location_id": loc, "name": "다른 품목"}),
+        )
         .await
         .json();
     let other_lot = other["lots"][0]["id"].as_i64().unwrap();
@@ -781,7 +803,11 @@ async fn validation_and_ownership() {
     assert_eq!(r.status, 404);
     assert_eq!(r.error_code(), "ITEM_NOT_FOUND");
     let r = app
-        .post(&format!("{items}/{sid}/lots"), Some(&t2), json!({"quantity": 1}))
+        .post(
+            &format!("{items}/{sid}/lots"),
+            Some(&t2),
+            json!({"quantity": 1}),
+        )
         .await;
     assert_eq!(r.status, 403);
     let r = app
@@ -891,14 +917,21 @@ async fn backfill_sql_and_self_heal_for_items_without_lots() {
     let v = app.get(&format!("{items}/{active}"), Some(t)).await.json();
     assert_eq!(v["lot_count"], 1);
     assert_eq!(v["lots"][0]["quantity"], json!(3.0));
-    let v = app.get(&format!("{items}/{consumed}"), Some(t)).await.json();
+    let v = app
+        .get(&format!("{items}/{consumed}"), Some(t))
+        .await
+        .json();
     assert_eq!(v["lot_count"], 0);
 
     // 묶음 없는 ACTIVE 품목: 조회는 빈 lots, 변경 시 품목 캐시로 묶음 1개를 만들어 처리
     let v = app.get(&format!("{items}/{heal}"), Some(t)).await.json();
     assert_eq!(v["lot_count"], 0);
     let v = app
-        .post(&format!("{items}/{heal}/consume"), Some(t), json!({"amount": 0.5}))
+        .post(
+            &format!("{items}/{heal}/consume"),
+            Some(t),
+            json!({"amount": 0.5}),
+        )
         .await
         .json();
     assert_eq!(v["quantity"], json!(1.5));
