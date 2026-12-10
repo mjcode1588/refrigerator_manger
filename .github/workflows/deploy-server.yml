@@ -234,17 +234,27 @@ jobs:
             rm -f /tmp/fridge-ai-worker.tar.gz
           else
             # py-ai 프로필을 끈 경우 이전에 떠 있던 워커 컨테이너 정리 (없으면 아무 일도 하지 않음)
-            docker compose -f server/compose.prod.yml --profile py-ai rm -sf ai-worker >/dev/null 2>&1 || true
+            docker compose -f server/compose.prod.yml --profile py-ai rm -sf ai-worker </dev/null >/dev/null 2>&1 || true
           fi
 
-          docker compose -f server/compose.prod.yml build ampere-watcher
-          docker compose -f server/compose.prod.yml run --rm --no-deps --user root --entrypoint sh api -c "mkdir -p /app/data/media && chown -R appuser:appuser /app/data/media"
-          docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans
+          docker compose -f server/compose.prod.yml build ampere-watcher </dev/null
+          # 이 스크립트는 ssh stdin(bash -s)으로 전달된다. `run` 이 stdin 을 물려받으면 이후 스크립트를
+          # 삼켜 `up -d`·헬스체크가 실행되지 않고 exit 0 으로 끝난다 (Phase 34) → -T 와 </dev/null 필수.
+          docker compose -f server/compose.prod.yml run -T --rm --no-deps --user root --entrypoint sh api -c "mkdir -p /app/data/media && chown -R appuser:appuser /app/data/media" </dev/null
+          docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans </dev/null
 
+          EXPECTED_IMAGE=$(docker image inspect -f '{{.Id}}' fridge-server:latest)
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:8000/api/v1/health; then
               echo ""
-              echo "Deploy healthcheck passed!"
+              # 헬스 응답만으로는 이전 컨테이너가 계속 떠 있는 경우를 구분할 수 없으므로 이미지 ID 를 대조
+              API_CID=$(docker compose -f server/compose.prod.yml ps -q api </dev/null)
+              RUNNING_IMAGE=$(docker inspect -f '{{.Image}}' "$API_CID" 2>/dev/null || echo unknown)
+              if [ "$RUNNING_IMAGE" != "$EXPECTED_IMAGE" ]; then
+                echo "::error::api container runs $RUNNING_IMAGE, expected $EXPECTED_IMAGE (fridge-server:latest)" >&2
+                exit 1
+              fi
+              echo "Deploy healthcheck passed! (api image ${EXPECTED_IMAGE})"
               if [ "$PY_AI" = "true" ]; then
                 # 워커 이상은 배포 실패로 보지 않음 (api 가 fast 로 폴백) — 경고만 출력
                 WORKER_STATUS=unknown

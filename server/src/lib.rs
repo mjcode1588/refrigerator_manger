@@ -32,7 +32,7 @@ use serde_json::json;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
-use tower_http::cors::{AllowHeaders, AllowMethods, CorsLayer};
+use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 
 use crate::error::{AppError, REQUEST_ID};
 use crate::state::AppState;
@@ -132,15 +132,23 @@ pub fn build_app(state: AppState) -> Router {
             ),
         );
 
-    let origins: Vec<HeaderValue> = settings
-        .cors_origins_list()
-        .iter()
-        .filter_map(|o| HeaderValue::from_str(o).ok())
-        .collect();
-    if !origins.is_empty() {
+    let origin_list = settings.cors_origins_list();
+    // FastAPI(Starlette) 는 `allow_origins=["*"]` + `allow_credentials=True` 일 때 요청 Origin 을
+    // 그대로 반사한다. tower-http 의 `AllowOrigin::list` 는 `*` 를 받으면 기동 시 panic 하므로
+    // `*` 가 하나라도 있으면 같은 동작인 `mirror_request()` 를 사용한다 (Phase 34).
+    let allow_origin = if origin_list.iter().any(|o| o.trim() == "*") {
+        Some(AllowOrigin::mirror_request())
+    } else {
+        let origins: Vec<HeaderValue> = origin_list
+            .iter()
+            .filter_map(|o| HeaderValue::from_str(o).ok())
+            .collect();
+        (!origins.is_empty()).then(|| AllowOrigin::list(origins))
+    };
+    if let Some(allow_origin) = allow_origin {
         app = app.layer(
             CorsLayer::new()
-                .allow_origin(origins)
+                .allow_origin(allow_origin)
                 .allow_credentials(true)
                 .allow_methods(AllowMethods::mirror_request())
                 .allow_headers(AllowHeaders::mirror_request())

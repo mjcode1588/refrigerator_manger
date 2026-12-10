@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-10  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -209,9 +209,21 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 4. **WorkManager 로컬 알림 실기기 검증**: 실기기 배터리 최적화/알림 권한(`POST_NOTIFICATIONS`) 허용 상태에서 임박 품목 알림 수신 및 알림 탭 시 딥링크 이동 확인
 5. **무료 티어 안전 점검**: OCI Budget Alert 정상 설정 여부 및 DB 자동 중지 방지 `cron` 동작 확인
 
+### 4.5 운영 DB 복제본 기반 배포 전 리허설 (Phase 34)
+운영 계정 수가 `MAX_REGISTERED_USERS`에 도달해 운영 서버에서 가입이 막혀 있고, 운영 데이터에 테스트 흔적을 남기지 않기 위해 **API E2E는 VM에서 운영 DB 복제본 위에 임시 서버를 띄워** 실행합니다. 운영 컨테이너는 건드리지 않습니다.
+
+1. **복제**: `server-postgres-1` 안에서 `createdb fridge_e2e` → `pg_dump fridge | psql fridge_e2e` (운영 DB 크기 ~10MB)
+2. **임시 서버 기동**: 배포 대상 이미지(`fridge-server:<sha>`)를 `server_default` 네트워크, `127.0.0.1:18000`으로 `docker run`. 운영 `.env`를 그대로 쓰되 `DATABASE_URL`(→`fridge_e2e`), `MAX_REGISTERED_USERS`, `FAMILY_REGISTRATION_CODE`, `AI_MENU_MODE=stub`, `PY_AI_WORKER_URL=`, `DAISO_MCP_ENABLED=false`, `OPENAI_API_KEY=`, `GEMINI_API_KEY=`, `MEDIA_STORAGE_DIR=/tmp/media`만 덮어써 외부 과금 호출을 차단합니다. 기동 로그에서 마이그레이션 적용(예: `0010→0011`)과 panic 여부를 확인합니다.
+3. **API E2E (`scripts/e2e_api.py BASE REG_CODE`, 표준 라이브러리만 사용)**: 가입(잘못된 코드 403·중복 409)·로그인·토큰 회전/재사용 차단·로그아웃, 가구 생성·초대·참여·비구성원 차단·탈퇴 후 접근 차단, 보관 장소 트리, 카테고리 생성·이관 삭제, 품목 등록·검증 오류·하위 장소 포함 조회·임박 조회·수정/이동·부분/전체 소비·폐기·삭제, 사진 업로드 URL·WebP 업로드·비 WebP 거부·인증 미디어 조회, 변경 이력, 장보기 추가·구매 토글·완료 비우기·삭제, 위치 설정·AI 메뉴(stub) 생성·이력 공유 — 총 57개 검증
+4. **운영 읽기 전용 스모크**: `/api/v1/health` 200, 토큰 없는 `/users/me` 401, `/docs`·`/openapi.json` 404, HTTP→HTTPS 308, 인증서 만료일
+5. **정리**: 임시 컨테이너 삭제 및 `dropdb fridge_e2e`
+
+> 2026-12-10 리허설에서 운영 `.env`의 `CORS_ALLOW_ORIGINS=*`로 Rust 서버가 기동 시 panic하는 결함이 발견되어 Phase 34에서 수정했습니다. 배포 전 리허설을 반드시 거치는 이유입니다.
+
 ---
 
 ## 변경 이력
+- **2026-12-10**: **Phase 34 배포 전 리허설 절차 추가** — 4.5절 신설(운영 DB 복제본 + 임시 Rust 서버 기반 API E2E 57개, 운영 읽기 전용 스모크, 정리 절차), CORS 와일드카드 회귀 테스트(`server/tests/health.rs`). (`docs/04-guides/03-testing-strategy.md`, `server/tests/health.rs`)
 - **2026-12-09**: **Phase 26 Python AI 워커 테스트 반영** — 2.7절 신설(워커 pytest `tests/test_ai_worker.py`: 헬스·토큰 `401`·요청/응답·오류 `details.usage` 계약 / Rust 가짜 워커 HTTP 서버 테스트: 위임·사용량 기록·`fast` 폴백·비폴백 오류·`/status` 실효값), 4.2절 CI `worker-test` Job(`ruff` + 워커 pytest, `deploy` 선행 조건) 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/tests/test_ai_worker.py`)
 - **2026-12-09**: **Phase 25 백엔드 Rust 전환 반영** — 백엔드 테스트를 `cargo test`(단위 55개 + 통합 140개 = 195개, SQLite/`TEST_PG_URL` PostgreSQL 모드) 기준으로 재작성, AI 파이프라인 테스트를 fast/stub 구조로 축소(LangGraph/DeepAgents 계층 삭제), FastAPI ↔ Rust 차등 비교 하네스(`scripts/parity_check.py`, 533/554 일치·허용 차이 21건) 및 CI(`cargo fmt`/`clippy`/`test` + PostgreSQL 서비스) 반영. (`docs/04-guides/03-testing-strategy.md`, `server/tests/`, `scripts/parity_check.py`, `.github/workflows/deploy-server.yml`)
 - **2026-12-06**: CI에 **Release APK 에뮬레이터 스모크 게이트**(실제 서명 Release APK 설치·부팅·Logcat 무크래시·UI 렌더링 검증 후 통과 시에만 배포) 및 `fridge-manager-latest.apk` 승격 분리 정책 반영. (`docs/04-guides/03-testing-strategy.md`)

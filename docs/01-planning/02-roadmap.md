@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-10  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -456,6 +456,15 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **Android 구현**: `PartialConsumeInlineCard` 초기값·프리셋 미선택, 미입력 상태 안내 문구
 - [x] **검증**: Gradle `testDebugUnitTest`·`assembleDebug` 통과 (실기기 확인은 미실시)
 
+### Phase 34: 운영 서버 Rust 실전환 및 배포 파이프라인 결함 수정
+2026-12-10 OCI VM 점검·E2E 리허설에서 Phase 25 이후 서버 배포가 실제로는 한 번도 적용되지 않았음(운영 `api`가 여전히 FastAPI)을 확인했습니다. 원인과 전환을 막는 결함을 고치고 운영을 Rust로 전환합니다.
+- [x] **점검·리허설 기록**: 운영 DB 복제본(`fridge_e2e`) + `fridge-server:dc7aea1` 임시 컨테이너에서 마이그레이션 `0010→0011` 및 API E2E 57/57 통과, 운영 읽기 전용 스모크 통과 (`docs/04-guides/03-testing-strategy.md` 4.5절)
+- [x] **CORS 와일드카드 panic 수정 (`server/src/lib.rs`)**: `CORS_ALLOW_ORIGINS`에 `*`가 있으면 tower-http `AllowOrigin::list`가 기동 시 panic → `*` 포함 시 요청 Origin 반사(`AllowOrigin::mirror_request()`, FastAPI `allow_origins=["*"]`+`allow_credentials` 동작과 동일)로 처리, 회귀 테스트 추가
+- [x] **서버 배포 stdin 소비 버그 수정 (`deploy-server.yml`)**: `ssh ... bash -s <<EOF` 스크립트 안의 `docker compose run`이 `-T` 없이 stdin을 물려받아 이후 `up -d`·헬스체크를 삼키고 exit 0 → `run -T ... </dev/null` 적용, 헬스체크 통과 후 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 이미지와 같은지 검증(불일치 시 실패)
+- [x] **APK 배포 경로 수정 (`deploy-android-apk.yml`)**: `OCI_APP_DIR`에 `$HOME`/`~`가 글자 그대로 들어오면 `~/$HOME/...`에 배포되던 문제 → 원격에서 선행 `$HOME`/`~`를 실제 홈으로 치환
+- [x] **VM 설정 정리**: `server/.env` 백업 후 중복 `COMPOSE_PROFILES`(`local-db` / `py-ai`)를 `local-db,py-ai` 한 줄로 통합, `~/$HOME/refrigerator_manger/server/releases`의 APK·`latest.json`을 실제 releases 경로로 이전
+- [ ] **운영 전환 배포**: 전환 직전 `pg_dump` 백업 → `main` 배포로 Rust 전환(마이그레이션 `0011` 자동 적용) → 운영 스모크 재검증, 실패 시 FastAPI 이미지(`server-api`)로 롤백
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -468,6 +477,7 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 
 ## 변경 이력
 
+- **2026-12-10**: **Phase 34(운영 Rust 실전환·배포 파이프라인 결함 수정) 등록 및 구현** — OCI VM 점검 결과 Phase 25~33 서버 배포가 실제 미적용(운영 `api`가 FastAPI)임을 확인. 원인: `deploy-server.yml` 원격 스크립트의 `docker compose run`이 stdin을 소비해 `up -d`·헬스체크 없이 exit 0. 운영 DB 복제본 리허설(마이그레이션 `0010→0011`, `scripts/e2e_api.py` API E2E 57/57)에서 `CORS_ALLOW_ORIGINS=*` 기동 panic 추가 발견 → `server/src/lib.rs` 요청 Origin 반사로 수정(회귀 테스트 2개). 배포 후 실행 이미지 ID 대조, APK 배포 `OCI_APP_DIR`의 `$HOME` 해석 수정. VM `.env` `COMPOSE_PROFILES=local-db,py-ai` 통합(백업 보관), `~/'$HOME'/…/releases` APK를 실제 경로로 이전(인앱 업데이트 `latest_android_version_code` 36 복구), 롤백 이미지 `fridge-api-fastapi:rollback`(12-08 FastAPI, `0011` 인지) 태그. Docker `rust:1-slim-trixie`에서 `cargo fmt --check`·`clippy -D warnings`·`cargo test` 통과.
 - **2026-12-09**: **Phase 31·32·33 구현** — `Theme.kt` v2 색상·토큰 이름 정리(184곳), 가구 전환 체크 아이콘·`전체` 탭 `Menu` 아이콘, Stitch 디자인 시스템 v2 갱신 / 품목 수정 시트 사진 변경·삭제(`ItemPhotoPicker`, `UpdateItemRequest` 사진 필드, 업로드 후 PATCH) / 먹고 남긴 양 기본 100%. Gradle 8.12 `testDebugUnitTest`(100 passed)·`assembleDebug` 통과.
 - **2026-12-09**: **Phase 33(먹고 남긴 양 기본값 100%) 등록** — 기본 프리셋 `절반 먹음` 선택 제거, 먹은 양 입력 전 기록 버튼 비활성.
 - **2026-12-09**: **Phase 31(디자인 기준 정비·대비 개선)·Phase 32(품목 수정 시 사진 변경) 등록** — 디자인 지침 3절·`android/DESIGN.md`를 실제 앱 기준 v2로 재작성, 품목 수정 사진 변경 규칙을 `02-storage-and-inventory.md`·`04-api-spec.md`에 반영.

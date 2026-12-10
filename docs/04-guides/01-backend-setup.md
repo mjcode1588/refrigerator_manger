@@ -1,7 +1,7 @@
 # 01. 백엔드 개발 및 배포 가이드 (Rust Axum + SQLx / PostgreSQL · SQLite)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-10  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
 
 > [!NOTE]
@@ -125,6 +125,7 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `PY_AI_WORKER_TOKEN` | (빈 값) | Rust ↔ 워커 공유 비밀(`X-Worker-Token` 헤더). 운영에서 URL 설정 시 필수 |
 | `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 `fast` 폴백 |
 | `DB_PROVIDER` | `sqlite` | `sqlite` / `postgres` / `supabase` (`oracle` 불가) |
+| `CORS_ALLOW_ORIGINS` | `http://localhost:3000,http://localhost:5173` | 쉼표 구분 허용 Origin. 값에 `*`가 있으면 FastAPI(`allow_origins=["*"]` + credentials)와 동일하게 **요청 Origin을 반사**합니다(Phase 34 — 이전에는 `*`로 기동 시 panic). Android 앱은 CORS와 무관 |
 
 ```env
 # 운영 예시 (server/.env)
@@ -136,6 +137,8 @@ JWT_SECRET_KEY=<32자 이상 랜덤 문자열>
 ALLOW_DEV_LOGIN=false
 SITE_ADDRESS=myfridges.duckdns.org
 ```
+
+> **`.env` 중복 키 금지 (Phase 34)**: 같은 키가 두 번 있으면 마지막 값만 적용됩니다. 예를 들어 `COMPOSE_PROFILES=local-db`와 `COMPOSE_PROFILES=py-ai`가 따로 있으면 `local-db`가 빠져 compose 모델에서 `postgres`가 사라집니다. 프로필은 `COMPOSE_PROFILES=local-db,py-ai`처럼 한 줄로 씁니다.
 
 ---
 
@@ -197,7 +200,7 @@ SITE_ADDRESS=myfridges.duckdns.org
 
 `.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
 
-1. **GitHub Repository Secrets**: `OCI_HOST`, `OCI_USER`(예: `opc`), `OCI_SSH_KEY`, 선택 `OCI_SSH_KNOWN_HOSTS`, 선택 `OCI_APP_DIR`(기본 `$HOME/refrigerator_manger`).
+1. **GitHub Repository Secrets**: `OCI_HOST`, `OCI_USER`(예: `opc`), `OCI_SSH_KEY`, 선택 `OCI_SSH_KNOWN_HOSTS`, 선택 `OCI_APP_DIR`(기본 `$HOME/refrigerator_manger`). `$HOME/...`·`~/...` 형태로 넣어도 서버·APK 배포 모두 VM 홈 기준 절대경로로 해석됩니다(Phase 34 이전 APK 배포는 `~/'$HOME'/...`에 잘못 배포됨).
 2. **`test` Job (PR 및 `main` push)**: `cargo fmt --all -- --check` → `cargo clippy --all-targets --locked -- -D warnings` → `cargo test --locked`(SQLite) → PostgreSQL 16 서비스 컨테이너로 `TEST_PG_URL`/`TEST_DATABASE_URL` 지정 후 `cargo test --locked`.
 3. **`worker-test` Job (PR 및 `main` push, `test`와 병렬)**: `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `uv run ruff check .` → AI 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) `pytest -q`.
 4. **`deploy` Job (`main` push / 수동 실행만, `test`·`worker-test` 통과 후)**:
@@ -205,8 +208,9 @@ SITE_ADDRESS=myfridges.duckdns.org
    2. SSH로 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있는지 판별(`PY_AI=true|false`)
    3. Docker Buildx로 `server/` 이미지 빌드(`fridge-server:latest`, `fridge-server:<sha>`, GHA 캐시). `PY_AI=true`이면 `legacy/fastapi-server/Dockerfile.worker` 이미지도 빌드(`fridge-ai-worker:latest`, `fridge-ai-worker:<sha>`, GHA 캐시 scope `ai-worker`)
    4. `docker save | gzip` → `scp`로 VM `/tmp` 전송 → VM에서 `docker load` (워커 이미지는 `PY_AI=true`일 때만)
-   5. VM에서 `git fetch` + `git reset --hard origin/main`(→ `legacy/` 포함 저장소 전체 동기화) → `PY_AI=false`이면 남아 있는 `ai-worker` 컨테이너 제거 → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정 → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
-   6. `/api/v1/health` 최대 20회(3초 간격) 확인, 실패 시 `api` 로그 출력 후 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
+   5. VM에서 `git fetch` + `git reset --hard origin/main`(→ `legacy/` 포함 저장소 전체 동기화) → `PY_AI=false`이면 남아 있는 `ai-worker` 컨테이너 제거 → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정(`docker compose run -T ... </dev/null`) → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
+      - **주의 (Phase 34)**: 원격 스크립트는 `ssh ... bash -s <<EOF`로 stdin을 통해 전달됩니다. 그 안의 `docker compose run`/`exec` 등 stdin을 읽는 명령은 반드시 `-T`와 `</dev/null`로 분리해야 합니다. 그렇지 않으면 남은 스크립트를 삼켜 `up -d`·헬스체크 없이 **exit 0(성공)**으로 끝납니다(Phase 25~33 배포가 실제 미적용된 원인).
+   6. `/api/v1/health` 최대 20회(3초 간격) 확인 후, 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 `fridge-server:latest`와 같은지 대조(다르면 실패, Phase 34). 실패 시 `api` 로그 출력 후 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
    - 프로필이 꺼진 기본 배포 경로는 Phase 25와 동일하며, 판별용 SSH 1회만 추가됩니다.
 
 ---
@@ -301,4 +305,5 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-11-25 | Caddy 정적 APK 호스팅(`/releases/{$APK_DOWNLOAD_PATH:apk}/*`, `./releases:/srv/releases:ro`) 및 `APK_DOWNLOAD_PATH` 환경변수 설정 반영 | `server/compose.prod.yml`, `server/Caddyfile`, `server/.env.example`, `.gitignore`, `docs/04-guides/01-backend-setup.md` |
 | 2026-11-30 | Alembic 리비전 ID 32자 제한(`alembic_version.version_num` `VARCHAR(32)`) 규칙 명시 및 `0006` 리비전 ID 단축(`0006_add_menu_recommendations`)·길이 회귀 테스트 추가 | `server/alembic/versions/0006_add_menu_recommendations.py`, `server/tests/test_db_and_health.py`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영으로 전면 개편** — Rust 툴체인·`cargo run/test/fmt/clippy` 개발 절차, `DB_PROVIDER`(sqlite/postgres/supabase, Oracle 지원 종료)·URL 형식 호환·`SUPABASE_USE_TRANSACTION_POOLER`, 신규 환경 변수(`HOST`, `PORT`, `FORWARDED_ALLOW_IPS`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `RUST_LOG`), SQL 마이그레이션(`alembic_version` 호환, 기동 시 5회 재시도, `fridge-server migrate`, 추가 규칙), CI 이미지 빌드 → `docker save/load` 배포, FastAPI 롤백 절차 추가 | `server/`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-10 | **Phase 34 배포 파이프라인 결함 수정** — 7절: 원격 스크립트 stdin 소비 주의(`run -T`/`</dev/null`), 헬스체크 후 실행 이미지 ID 대조, `OCI_APP_DIR`의 `$HOME`/`~` 해석 규칙. 4절: `CORS_ALLOW_ORIGINS=*` 동작(요청 Origin 반사) 및 `.env` 중복 키 금지 | `.github/workflows/deploy-server.yml`, `.github/workflows/deploy-android-apk.yml`, `server/src/lib.rs` |
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 9절 신설(활성 조건·`PY_AI_WORKER_*` 환경 변수, 로컬 실행, `ai-worker` Compose 배포·켜기/끄기, 워커 기능·이미지 롤백), 4절 환경 변수 표(`AI_MENU_PIPELINE` 위임 동작, `PY_AI_WORKER_URL`/`TOKEN`/`TIMEOUT_SECONDS`), 6.3절 `py-ai` 프로필, 7절 CI(`worker-test` Job, `py-ai` 감지 시 워커 이미지 빌드·전달, 워커 헬스 경고 처리) 갱신 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/app/worker.py`, `docs/04-guides/01-backend-setup.md` |
