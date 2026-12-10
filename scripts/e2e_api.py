@@ -211,6 +211,41 @@ check("clear purchased -> 1", s == 200 and b.get("deleted_count") == 1, (s, b))
 s, b = req("DELETE", f"/households/{H}/shopping-items/{si2['id']}", token=TA)
 check("delete shopping item 204", s == 204, (s, b))
 
+# 8a. shopping -> inventory merge (Phase 38): 장보기 추가 → 구매 완료 → merge 입고 → 품목 lot_count 증가
+def buy(name, qty, unit):
+    s1, sh = req("POST", f"/households/{H}/shopping-items", {"name": name, "category": cat_code, "quantity": qty, "unit": unit}, token=TA)
+    s2, _ = req("PATCH", f"/households/{H}/shopping-items/{sh.get('id')}", {"is_purchased": True}, token=TB)
+    return sh.get("id") if s1 == 201 and s2 == 200 else None
+
+MOVE = f"/households/{H}/shopping-items/move-to-inventory"
+d5 = (datetime.date.today() + datetime.timedelta(days=5)).isoformat()
+s, gm = req("POST", f"/households/{H}/items", {"location_id": sub["id"], "name": "E2E 조미김", "category": cat_code, "quantity": 1, "unit": "봉", "expiry_type": "BEST_BEFORE", "expiry_date": d10}, token=TA)
+check("merge target item created", s == 201 and gm.get("lot_count") == 1, (s, gm))
+G = gm["id"]
+sh1 = buy("E2E 조미김", 2, "봉")
+s, b = req("POST", MOVE, {"items": [{"shopping_item_id": sh1, "location_id": top["id"], "expiry_date": d5, "merge_into_item_id": G}]}, token=TB)
+check("move merge -> merged_item_ids, no new item", s == 201 and b.get("merged_item_ids") == [G] and b.get("created_item_ids") == [] and b.get("moved_count") == 1, (s, b))
+s, b = req("GET", f"/households/{H}/items/{G}", token=TA)
+check("merged item lot_count 2, qty 3, earliest expiry, location kept", s == 200 and b.get("lot_count") == 2 and b.get("quantity") == 3 and b.get("expiry_date") == d5 and b.get("location_id") == sub["id"], (s, b))
+sh_bad = buy("E2E 조미김", 1, "개")
+s, b = req("POST", MOVE, {"items": [{"shopping_item_id": sh_bad, "location_id": sub["id"], "merge_into_item_id": G}]}, token=TA)
+check("merge unit mismatch -> 409 MERGE_UNIT_MISMATCH", s == 409 and err_code(b) == "MERGE_UNIT_MISMATCH", (s, b))
+s, b = req("GET", f"/households/{H}/shopping-items", token=TA)
+check("unit mismatch rolled back (shopping item kept)", s == 200 and any(x.get("id") == sh_bad for x in rows(b)), (s, b))
+req("DELETE", f"/households/{H}/shopping-items/{sh_bad}", token=TA)
+# 다 먹은 품목(E2E 우유, CONSUMED) 재활성화 + 같은 요청에서 새 품목 섞기
+sh_milk = buy("E2E 우유", 1, "개")
+sh_new = buy("E2E 양파", 3, "개")
+s, b = req("POST", MOVE, {"items": [{"shopping_item_id": sh_milk, "location_id": sub["id"], "expiry_date": d10, "merge_into_item_id": I}, {"shopping_item_id": sh_new, "location_id": sub["id"]}]}, token=TA)
+check("mixed merge + new item", s == 201 and b.get("merged_item_ids") == [I] and len(b.get("created_item_ids") or []) == 1 and b.get("moved_count") == 2, (s, b))
+s, b = req("GET", f"/households/{H}/items/{I}", token=TA)
+check("consumed item reactivated by merge (ACTIVE, 1 lot)", s == 200 and b.get("status") == "ACTIVE" and b.get("lot_count") == 1 and b.get("quantity") == 1, (s, b))
+# 기한 없는 품목(E2E 두부, NONE)에 기한 → 422
+sh_tofu = buy("E2E 두부", 1, "모")
+s, b = req("POST", MOVE, {"items": [{"shopping_item_id": sh_tofu, "location_id": sub["id"], "expiry_date": d10, "merge_into_item_id": it2["id"]}]}, token=TA)
+check("merge expiry into NONE item -> 422", s == 422 and isinstance(b, dict) and "detail" in b, (s, b))
+req("DELETE", f"/households/{H}/shopping-items/{sh_tofu}", token=TA)
+
 # 9. category delete with move
 s, b = req("DELETE", f"/households/{H}/categories/{cc['id']}?move_to_code=ETC", token=TA)
 check("delete custom category", s in (200, 204), (s, b))

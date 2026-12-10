@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Fridge Manager DB backup daily at 03:30 KST (18:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 18:30:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

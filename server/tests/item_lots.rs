@@ -971,3 +971,375 @@ async fn shopping_move_to_inventory_creates_one_lot_per_item() {
     assert_eq!(v["lots"][0]["quantity"], json!(10.0));
     assert_eq!(v["lots"][0]["expiry_date"], day(14));
 }
+
+// ---------------------------------------------------------------------------
+// Phase 38: 장보기 → 재고 이동 시 기존 품목의 묶음으로 합치기 (4.12)
+
+/// 장보기 항목 추가 + 구매 완료 → 장보기 id
+async fn buy(app: &TestApp, hh: i64, t: &str, name: &str, qty: i64, unit: &str) -> i64 {
+    let body = json!({"name": name, "quantity": qty, "unit": unit});
+    buy_with(app, hh, t, body).await
+}
+
+async fn buy_with(app: &TestApp, hh: i64, t: &str, body: Value) -> i64 {
+    let base = format!("/api/v1/households/{hh}/shopping-items");
+    let r = app.post(&base, Some(t), body).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let id = r.json()["id"].as_i64().unwrap();
+    let body = json!({"is_purchased": true});
+    let r = app.patch(&format!("{base}/{id}"), Some(t), body).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    id
+}
+
+async fn create_item(app: &TestApp, hh: i64, t: &str, body: Value) -> Value {
+    let r = app
+        .post(&format!("/api/v1/households/{hh}/items"), Some(t), body)
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    r.json()
+}
+
+async fn get_item(app: &TestApp, hh: i64, t: &str, id: i64) -> Value {
+    app.get(&format!("/api/v1/households/{hh}/items/{id}"), Some(t))
+        .await
+        .json()
+}
+
+async fn shopping_count(app: &TestApp, hh: i64, t: &str) -> usize {
+    app.get(&format!("/api/v1/households/{hh}/shopping-items"), Some(t))
+        .await
+        .json()
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+/// (action_type, entity_id, detail) — 오래된 순
+async fn activities(app: &TestApp, hh: i64) -> Vec<(String, i64, Value)> {
+    let mut tx = app.state.db.begin().await.unwrap();
+    let rows = tx
+        .fetch_all(
+            "SELECT action_type, entity_id, detail_json FROM activity_logs \
+             WHERE household_id = $1 AND entity_type = 'ITEM' ORDER BY id",
+            params![hh],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    rows.iter()
+        .map(|r| {
+            let detail: Option<String> = r.get("detail_json").unwrap();
+            (
+                r.get::<String>("action_type").unwrap(),
+                r.get::<i64>("entity_id").unwrap(),
+                detail
+                    .map(|d| serde_json::from_str(&d).unwrap())
+                    .unwrap_or(Value::Null),
+            )
+        })
+        .collect()
+}
+
+fn move_url(hh: i64) -> String {
+    format!("/api/v1/households/{hh}/shopping-items/move-to-inventory")
+}
+
+#[tokio::test]
+async fn move_to_inventory_merges_into_existing_item() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let t = t.as_str();
+    let locations = format!("/api/v1/households/{hh}/locations");
+    let body = json!({"name": "팬트리"});
+    let r = app.post(&locations, Some(t), body).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let other_loc = r.json()["id"].as_i64().unwrap();
+
+    let gim = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "김", "category": "ETC", "unit": "봉",
+               "expiry_type": "BEST_BEFORE", "quantity": 2, "expiry_date": day(10)}),
+    )
+    .await;
+    let gim_id = gim["id"].as_i64().unwrap();
+    let before_acts = activities(&app, hh).await.len();
+
+    let body = json!({"name": "김", "quantity": 3, "unit": "봉", "memo": "  행사분 "});
+    let s1 = buy_with(&app, hh, t, body).await;
+    let s2 = buy(&app, hh, t, "우유", 1, "팩").await;
+    let s3 = buy(&app, hh, t, "김", 1, "봉").await;
+
+    // 새 품목 + 같은 품목에 두 번 합치기를 한 요청에 섞는다.
+    // location_id(다른 장소)·expiry_type 은 합칠 때 무시된다.
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [
+                {"shopping_item_id": s1, "location_id": other_loc, "expiry_date": day(5),
+                 "expiry_type": "USE_BY", "merge_into_item_id": gim_id},
+                {"shopping_item_id": s2, "location_id": loc, "expiry_date": day(7),
+                 "expiry_type": "USE_BY", "merge_into_item_id": null},
+                {"shopping_item_id": s3, "location_id": loc, "merge_into_item_id": gim_id}
+            ]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let data = r.json();
+    let expected = ["moved_count", "created_item_ids", "merged_item_ids"];
+    assert_eq!(keys(&data), expected);
+    assert_eq!(data["moved_count"], 3);
+    assert_eq!(data["merged_item_ids"], json!([gim_id]));
+    let created = data["created_item_ids"].as_array().unwrap();
+    assert_eq!(created.len(), 1);
+    let milk_id = created[0].as_i64().unwrap();
+    assert_eq!(shopping_count(&app, hh, t).await, 0);
+
+    // 합계 2+3+1, 가장 빠른 기한, 묶음 3개, 장소·기한 종류 유지
+    let v = get_item(&app, hh, t, gim_id).await;
+    assert_eq!(v["status"], "ACTIVE");
+    assert_eq!(v["quantity"], json!(6.0));
+    assert_eq!(v["initial_quantity"], json!(6.0));
+    assert_eq!(v["expiry_date"], day(5));
+    assert_eq!(v["expiry_type"], "BEST_BEFORE");
+    assert_eq!(v["location_id"], loc);
+    assert_eq!(v["lot_count"], 3);
+    assert_eq!(lot_qtys(&v), vec![3.0, 2.0, 1.0]); // FIFO: 5일, 10일, 기한 없음
+    assert_eq!(v["lots"][0]["memo"], "행사분");
+    assert_eq!(v["lots"][2]["expiry_date"], Value::Null);
+    assert_eq!(v["lots"][2]["memo"], Value::Null);
+
+    let milk = get_item(&app, hh, t, milk_id).await;
+    assert_eq!(milk["name"], "우유");
+    assert_eq!(milk["lot_count"], 1);
+
+    // 이력: 합친 항목마다 LOT_ADDED(source SHOPPING) + 새 품목 요약 CREATED 1건
+    let acts = activities(&app, hh).await;
+    let new_acts = &acts[before_acts..];
+    let lot_added: Vec<_> = new_acts.iter().filter(|a| a.0 == "LOT_ADDED").collect();
+    assert_eq!(lot_added.len(), 2);
+    for (a, sid) in lot_added.iter().zip([s1, s3]) {
+        assert_eq!(a.1, gim_id);
+        assert_eq!(a.2["source"], "SHOPPING");
+        assert_eq!(a.2["shopping_item_id"], sid);
+        assert_eq!(a.2["reactivated"], false);
+        assert_eq!(a.2["unit"], "봉");
+    }
+    assert_eq!(lot_added[0].2["quantity"], json!(3.0));
+    let created_acts: Vec<_> = new_acts.iter().filter(|a| a.0 == "CREATED").collect();
+    assert_eq!(created_acts.len(), 1);
+    assert_eq!(created_acts[0].1, milk_id);
+    assert_eq!(created_acts[0].2["moved_count"], 1);
+    assert_eq!(created_acts[0].2["name"], "우유");
+
+    // 합치기만 있는 요청 → 요약 이력 없음
+    let s4 = buy(&app, hh, t, "김", 1, "봉").await;
+    let n = activities(&app, hh).await.len();
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [{"shopping_item_id": s4, "location_id": loc,
+                              "expiry_date": day(30), "merge_into_item_id": gim_id}]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(r.json()["created_item_ids"], json!([]));
+    assert_eq!(r.json()["merged_item_ids"], json!([gim_id]));
+    assert_eq!(r.json()["moved_count"], 1);
+    let acts = activities(&app, hh).await;
+    assert_eq!(acts.len(), n + 1);
+    assert_eq!(acts[n].0, "LOT_ADDED");
+    assert_eq!(get_item(&app, hh, t, gim_id).await["lot_count"], 4);
+}
+
+#[tokio::test]
+async fn move_to_inventory_merge_reactivates_consumed_item() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let t = t.as_str();
+    let item = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "두부", "unit": "모",
+               "expiry_type": "USE_BY", "quantity": 1, "expiry_date": day(3)}),
+    )
+    .await;
+    let id = item["id"].as_i64().unwrap();
+    let consume = format!("/api/v1/households/{hh}/items/{id}/consume");
+    let r = app.post_empty(&consume, Some(t)).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["status"], "CONSUMED");
+
+    let s = buy(&app, hh, t, "두부", 2, "모").await;
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [{"shopping_item_id": s, "location_id": loc,
+                              "expiry_date": day(4), "merge_into_item_id": id}]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(r.json()["merged_item_ids"], json!([id]));
+
+    let v = get_item(&app, hh, t, id).await;
+    assert_eq!(v["status"], "ACTIVE");
+    assert_eq!(v["quantity"], json!(2.0));
+    assert_eq!(v["initial_quantity"], json!(2.0));
+    assert_eq!(v["expiry_date"], day(4));
+    assert_eq!(v["lot_count"], 1);
+    let acts = activities(&app, hh).await;
+    let last = acts.last().unwrap();
+    assert_eq!(last.0, "LOT_ADDED");
+    assert_eq!(last.2["reactivated"], true);
+    assert_eq!(last.2["source"], "SHOPPING");
+}
+
+#[tokio::test]
+async fn move_to_inventory_merge_errors_roll_back() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let t = t.as_str();
+    let gim = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "김", "unit": "봉",
+               "expiry_type": "BEST_BEFORE", "quantity": 2, "expiry_date": day(10)}),
+    )
+    .await;
+    let gim_id = gim["id"].as_i64().unwrap();
+    let salt = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "소금", "unit": "봉", "expiry_type": "NONE"}),
+    )
+    .await;
+    let salt_id = salt["id"].as_i64().unwrap();
+
+    let ok = buy(&app, hh, t, "김", 1, "봉").await;
+    let wrong_unit = buy(&app, hh, t, "김", 1, "개").await;
+
+    // 1) 단위 불일치 409 → 앞선 합치기·새 품목까지 전부 롤백
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [
+                {"shopping_item_id": ok, "location_id": loc, "merge_into_item_id": gim_id},
+                {"shopping_item_id": wrong_unit, "location_id": loc, "merge_into_item_id": gim_id}
+            ]}),
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert_eq!(r.error_code(), "MERGE_UNIT_MISMATCH");
+    assert_eq!(shopping_count(&app, hh, t).await, 2);
+    let v = get_item(&app, hh, t, gim_id).await;
+    assert_eq!(v["lot_count"], 1);
+    assert_eq!(v["quantity"], json!(2.0));
+    assert_eq!(count_lots(&app, gim_id, None).await, 1);
+
+    // 2) 기한 없는 품목에 기한 → 422 (FastAPI 형식 detail, loc 에 요청 위치)
+    let s_salt = buy(&app, hh, t, "소금", 1, "봉").await;
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [
+                {"shopping_item_id": ok, "location_id": loc, "merge_into_item_id": gim_id},
+                {"shopping_item_id": s_salt, "location_id": loc, "expiry_date": day(100),
+                 "merge_into_item_id": salt_id}
+            ]}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    let body = r.json();
+    assert_eq!(keys(&body), ["detail"]);
+    let loc_path = json!(["body", "items", 1, "expiry_date"]);
+    assert_eq!(body["detail"][0]["loc"], loc_path);
+    assert_eq!(shopping_count(&app, hh, t).await, 3);
+    assert_eq!(get_item(&app, hh, t, gim_id).await["lot_count"], 1);
+
+    // 3) 다른 가구 품목 / 없는 품목 → 404 ITEM_NOT_FOUND
+    let (other_uid, other_t) = app.seed_user("남", None).await;
+    let other_hh = app.seed_household(other_uid, "남의집").await;
+    let flat = format!("/api/v1/households/{other_hh}/locations?format=flat");
+    let flat_list = app.get(&flat, Some(&other_t)).await.json();
+    let other_loc = flat_list[0]["id"].as_i64().unwrap();
+    let foreign = create_item(
+        &app,
+        other_hh,
+        &other_t,
+        json!({"location_id": other_loc, "name": "김", "unit": "봉"}),
+    )
+    .await;
+    for target in [foreign["id"].as_i64().unwrap(), 999_999] {
+        let r = app
+            .post(
+                &move_url(hh),
+                Some(t),
+                json!({"items": [{"shopping_item_id": ok, "location_id": loc,
+                                  "merge_into_item_id": target}]}),
+            )
+            .await;
+        assert_eq!(r.status, 404, "{}", r.text());
+        assert_eq!(r.error_code(), "ITEM_NOT_FOUND");
+    }
+    assert_eq!(shopping_count(&app, hh, t).await, 3);
+    let foreign_id = foreign["id"].as_i64().unwrap();
+    let v = get_item(&app, other_hh, &other_t, foreign_id).await;
+    assert_eq!(v["lot_count"], 1);
+
+    // 4) 잘못된 merge_into_item_id 타입 → 422
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [{"shopping_item_id": ok, "location_id": loc,
+                              "merge_into_item_id": "abc"}]}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+
+    // 5) 기한 없는 품목에 기한 없이 합치기 → 성공, expiry_type 은 품목 값(NONE) 유지
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [{"shopping_item_id": s_salt, "location_id": loc,
+                              "expiry_type": "USE_BY", "merge_into_item_id": salt_id}]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let v = get_item(&app, hh, t, salt_id).await;
+    assert_eq!(v["expiry_type"], "NONE");
+    assert_eq!(v["lot_count"], 2);
+    assert_eq!(v["expiry_date"], Value::Null);
+
+    // 6) 장보기 단위가 비어 있으면(구 데이터) 단위 검사 통과, 앞뒤 공백은 무시
+    let mut tx = app.state.db.begin().await.unwrap();
+    let sql = "UPDATE shopping_items SET unit = $1 WHERE id = $2";
+    tx.execute(sql, params!["", wrong_unit]).await.unwrap();
+    tx.execute(sql, params![" 봉 ", ok]).await.unwrap();
+    tx.commit().await.unwrap();
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [
+                {"shopping_item_id": ok, "location_id": loc, "merge_into_item_id": gim_id},
+                {"shopping_item_id": wrong_unit, "location_id": loc, "merge_into_item_id": gim_id}
+            ]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(r.json()["moved_count"], 2);
+    assert_eq!(get_item(&app, hh, t, gim_id).await["lot_count"], 3);
+    assert_eq!(shopping_count(&app, hh, t).await, 0);
+}

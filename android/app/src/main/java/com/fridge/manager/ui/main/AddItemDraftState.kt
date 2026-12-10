@@ -32,6 +32,12 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
     var category by mutableStateOf<String?>(null)
     var quantity by mutableStateOf(DEFAULT_QUANTITY)
     var unit by mutableStateOf(DEFAULT_UNIT)
+
+    /**
+     * Phase 38: 사용자가 단위 칸을 직접 바꿨는지. 바꾸지 않았으면(기본값 그대로) 같은 품목 찾기에서
+     * 단위를 '비어 있음'으로 보고 이름만으로 후보를 찾는다. [updateUnit]·AI 가져오기에서 켜고 초기화 때 끈다.
+     */
+    var unitEdited by mutableStateOf(false)
     var expiryType by mutableStateOf(DEFAULT_EXPIRY_TYPE)
     var expiryDate by mutableStateOf(defaultExpiryDate())
     var memo by mutableStateOf("")
@@ -70,6 +76,17 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
             importQueue.isNotEmpty() ||
             extraLots.isNotEmpty()
 
+    /** 화면에서 단위를 바꿀 때 쓴다. 값이 실제로 달라질 때만 [unitEdited] 를 켠다. */
+    fun updateUnit(value: String) {
+        if (value == unit) return
+        unit = value
+        unitEdited = true
+    }
+
+    /** Phase 38: 같은 품목 찾기에 쓸 단위. 사용자가 단위를 바꾸지 않았으면 null(단위 비교 생략). */
+    val unitForMatching: String?
+        get() = unit.takeIf { unitEdited }
+
     /** 첫 행([quantity]·[expiryDate])을 포함한 모든 수량·기한 행. */
     val lotRows: List<LotDraftRow>
         get() = listOf(LotDraftRow(quantity, expiryDate)) + extraLots
@@ -92,6 +109,21 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
     fun removeExtraLot(index: Int) {
         if (index !in extraLots.indices) return
         extraLots = extraLots.filterIndexed { i, _ -> i != index }
+    }
+
+    /**
+     * Phase 38: `기존 품목에 묶음 추가`가 중간에 실패했을 때, 이미 추가된 앞쪽 [count]개 행을 지운다.
+     * 남은 첫 행이 [quantity]·[expiryDate] 가 되고 나머지가 [extraLots] 가 되므로 다시 누르면 남은 행만 보낸다.
+     * [count] 가 0 이하이면 아무것도 바꾸지 않는다(행 1개 입력에서 첫 요청이 실패한 경우 포함).
+     * 모든 행을 지우게 되면(전부 추가됨) 바꾸지 않는다. 그때는 성공 처리로 초기화한다.
+     */
+    fun dropLeadingLotRows(count: Int) {
+        if (count <= 0) return
+        val remaining = lotRows.drop(count)
+        val first = remaining.firstOrNull() ?: return
+        quantity = first.quantity
+        expiryDate = first.expiryDate
+        extraLots = remaining.drop(1)
     }
 
     /** 초안의 보관 장소가 아직 존재하면 그대로, 아니면 [fallback]. */
@@ -143,6 +175,8 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         locationId = item.locationId
         quantity = item.quantity ?: DEFAULT_QUANTITY
         unit = item.unit ?: DEFAULT_UNIT
+        // AI 답변에 단위가 있으면 지정된 단위로 본다
+        unitEdited = item.unit != null
         expiryType = item.expiryType
         expiryDate = item.expiryDate ?: defaultExpiryDate()
         memo = item.memo.orEmpty()
@@ -162,6 +196,7 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         category = null
         quantity = DEFAULT_QUANTITY
         unit = DEFAULT_UNIT
+        unitEdited = false
         expiryType = DEFAULT_EXPIRY_TYPE
         expiryDate = defaultExpiryDate()
         memo = ""

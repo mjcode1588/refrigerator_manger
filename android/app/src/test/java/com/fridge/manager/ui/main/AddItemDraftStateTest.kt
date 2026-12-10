@@ -8,6 +8,12 @@ import org.junit.Assert.assertTrue
 import com.fridge.manager.domain.item.CreateLotsPlan
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.item.LotDraftRow
+import com.fridge.manager.domain.item.LotInput
+import com.fridge.manager.domain.item.LotInputResult
+import com.fridge.manager.domain.item.SameItemMatcher
+import com.fridge.manager.domain.model.ExpiryState
+import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.domain.item.ResolvedItemImport
 import org.junit.Test
 import java.time.LocalDate
 
@@ -148,5 +154,139 @@ class AddItemDraftStateTest {
         draft.clearFields()
         assertTrue(draft.extraLots.isEmpty())
         assertFalse(draft.hasContent)
+    }
+
+    // ---- Phase 38: 단위 직접 수정 여부 (같은 품목 찾기) ----
+
+    @Test
+    fun `단위를 바꾸지 않으면 찾기용 단위는 null`() {
+        val draft = newDraft()
+        assertFalse(draft.unitEdited)
+        assertNull(draft.unitForMatching)
+        // 기본값과 같은 값을 다시 고른 것은 바꾼 것이 아니다
+        draft.updateUnit("개")
+        assertFalse(draft.unitEdited)
+        assertNull(draft.unitForMatching)
+    }
+
+    @Test
+    fun `단위를 직접 바꾸면 찾기용 단위가 그 값`() {
+        val draft = newDraft()
+        draft.updateUnit("봉")
+        assertTrue(draft.unitEdited)
+        assertEquals("봉", draft.unitForMatching)
+        // 다시 기본값으로 돌려도 직접 고른 단위로 본다
+        draft.updateUnit("개")
+        assertEquals("개", draft.unitForMatching)
+    }
+
+    @Test
+    fun `clearFields 와 reset 은 단위 수정 여부도 되돌린다`() {
+        val draft = newDraft()
+        draft.updateUnit("봉")
+        draft.clearFields()
+        assertFalse(draft.unitEdited)
+        assertEquals("개", draft.unit)
+
+        draft.updateUnit("팩")
+        draft.reset()
+        assertFalse(draft.unitEdited)
+        assertNull(draft.unitForMatching)
+    }
+
+    @Test
+    fun `등록 성공 후 입력이 비면 단위 수정 여부도 꺼진다`() {
+        val draft = newDraft()
+        draft.updateUnit("봉")
+        draft.onSubmitSucceeded()
+        assertFalse(draft.unitEdited)
+    }
+
+    @Test
+    fun `AI 가져오기는 단위가 있으면 지정된 것으로, 없으면 기본값 그대로 본다`() {
+        fun import(unit: String?) = ResolvedItemImport(
+            name = "김",
+            categoryCode = null,
+            locationId = null,
+            quantity = 1.0,
+            unit = unit,
+            expiryType = "USE_BY",
+            expiryDate = null,
+            memo = null,
+        )
+        val draft = newDraft()
+        draft.loadImports(listOf(import("봉"), import(null)))
+        assertEquals("봉", draft.unitForMatching)
+        draft.advanceImportQueue()
+        assertFalse(draft.unitEdited)
+        assertNull(draft.unitForMatching)
+    }
+
+    // ---- Phase 38: 합치기 중간 실패 후 이미 추가된 행 지우기 ----
+
+    private fun threeRowDraft() = newDraft().apply {
+        quantity = 2.0
+        expiryDate = "2026-12-20"
+        addLotRow()
+        addLotRow()
+        updateExtraLot(0, LotDraftRow(1.0, "2026-12-25"))
+        updateExtraLot(1, LotDraftRow(3.0, "2026-12-31"))
+    }
+
+    @Test
+    fun `앞쪽 1개가 추가된 뒤 실패하면 남은 2개 행만 남는다`() {
+        val draft = threeRowDraft()
+        draft.dropLeadingLotRows(1)
+        assertEquals(
+            listOf(LotDraftRow(1.0, "2026-12-25"), LotDraftRow(3.0, "2026-12-31")),
+            draft.lotRows,
+        )
+        assertEquals(1.0, draft.quantity, 0.0)
+        assertEquals("2026-12-25", draft.expiryDate)
+        assertEquals(listOf(LotDraftRow(3.0, "2026-12-31")), draft.extraLots)
+    }
+
+    @Test
+    fun `앞쪽 2개가 추가된 뒤 실패하면 마지막 행이 단일 입력이 된다`() {
+        val draft = threeRowDraft()
+        draft.dropLeadingLotRows(2)
+        assertEquals(listOf(LotDraftRow(3.0, "2026-12-31")), draft.lotRows)
+        assertTrue(draft.extraLots.isEmpty())
+    }
+
+    @Test
+    fun `추가된 것이 없으면 행을 그대로 둔다 - 단일 입력 첫 요청 실패 포함`() {
+        val multi = threeRowDraft()
+        val before = multi.lotRows
+        multi.dropLeadingLotRows(0)
+        assertEquals(before, multi.lotRows)
+
+        val single = newDraft().apply {
+            quantity = 4.0
+            expiryDate = "2026-12-22"
+        }
+        single.dropLeadingLotRows(0)
+        assertEquals(listOf(LotDraftRow(4.0, "2026-12-22")), single.lotRows)
+    }
+
+    @Test
+    fun `행 수 이상을 지우라고 하면 바꾸지 않는다`() {
+        val draft = threeRowDraft()
+        val before = draft.lotRows
+        draft.dropLeadingLotRows(3)
+        assertEquals(before, draft.lotRows)
+    }
+
+    @Test
+    fun `남은 행으로 다시 만든 합치기 요청에는 이미 추가된 묶음이 없다`() {
+        val draft = threeRowDraft()
+        draft.dropLeadingLotRows(1)
+        val target = FoodItem(
+            id = 7, householdId = 1, locationId = 3, locationPath = "냉장고", name = "김", category = "ETC",
+            quantity = 2.0, unit = "봉", expiryDate = null, expiryType = "BEST_BEFORE", dDay = null,
+            expiryState = ExpiryState.NONE, status = "ACTIVE", memo = null,
+        )
+        val result = SameItemMatcher.buildMergeLots(draft.lotRows, draft.expiryType, target) as LotInputResult.Ok
+        assertEquals(listOf(LotInput(1.0, "2026-12-25"), LotInput(3.0, "2026-12-31")), result.value)
     }
 }

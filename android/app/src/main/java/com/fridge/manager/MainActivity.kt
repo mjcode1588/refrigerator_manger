@@ -724,6 +724,7 @@ class MainActivity : ComponentActivity() {
                                             onDeleteItem = vm::deleteShoppingItem,
                                             onClearPurchased = vm::clearPurchasedShoppingItems,
                                             onMoveToInventory = vm::moveShoppingItemsToInventory,
+                                            activeItems = activeItems,
                                         )
                                         TAB_ADD -> AddItemScreen(
                                             householdName = currentHousehold?.name ?: "우리집 냉장고",
@@ -732,6 +733,8 @@ class MainActivity : ComponentActivity() {
                                             flatLocations = flatLocations,
                                             onSubmit = { req, photos -> vm.createItem(req, photos) },
                                             onGoToInventory = { selectedTab = TAB_FRIDGE },
+                                            activeItems = activeItems,
+                                            onMergeIntoItem = { target, lots -> vm.mergeDraftIntoItem(target, lots) },
                                         )
                                         TAB_MENU -> TodayMenuScreen(
                                             household = currentHousehold,

@@ -116,6 +116,7 @@
 | `PATCH` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 정보 수정 및 `is_purchased` 구매 완료/취소 토글 (`purchased_by`, `purchased_at` 자동 기록/초기화) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) | `MEMBER`+ |
 
 ### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -542,4 +543,5 @@
 | 2026-12-05 | `POST /households/{id}/shopping-items/move-to-inventory` 일괄 입고, `GET /households/{id}/items/stats` 월간 소비·폐기 통계, `POST /auth/refresh` 5초 회전 유예 및 `GZipMiddleware` 응답 압축 명세 추가 (Phase 16) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | AI 메뉴 추천 가구당 일일 한도 기본값 `1` → `3`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`), `/status` 예시 갱신 (Phase 29) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |

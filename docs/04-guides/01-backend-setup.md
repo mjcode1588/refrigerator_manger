@@ -196,6 +196,19 @@ SITE_ADDRESS=myfridges.duckdns.org
 
 ---
 
+### 6.6 일일 DB 자동 백업 (systemd 타이머)
+- VM(Ubuntu 최소 설치)에는 `cron`이 없으므로 systemd 타이머로 `scripts/backup_db.sh`를 매일 03:30 KST(18:30 UTC)에 실행합니다. 백업은 `~/fridge_backups/fridge_pg_*.sql.gz`(권한 600), 14일 지난 파일은 자동 삭제, 로그는 `~/fridge_backups/backup.log`.
+- 설치(1회):
+  ```bash
+  cd ~/refrigerator_manger
+  sudo install -m 644 scripts/systemd/fridge-db-backup.service scripts/systemd/fridge-db-backup.timer /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now fridge-db-backup.timer
+  sudo systemctl start fridge-db-backup.service   # 즉시 1회 실행해 확인
+  systemctl list-timers fridge-db-backup.timer     # 다음 실행 시각
+  ```
+- 복원 리허설(운영 DB는 건드리지 않음): 임시 DB `fridge_restore_test`를 만들어 최신 백업을 `gunzip -c … | docker exec -i server-postgres-1 psql …`로 넣고, 주요 테이블 행 수를 운영과 비교한 뒤 임시 DB를 삭제합니다.
+- 실제 복원: `docker compose -f server/compose.prod.yml stop api` → 백업을 운영 DB에 적용(백업은 `--clean --if-exists`라 기존 객체를 지우고 다시 만듦) → `up -d api`.
+
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
 `.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
@@ -283,7 +296,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 ### 9.4 워커 롤백
 - **기능 롤백(가장 빠름)**: `PY_AI_WORKER_URL`을 비우거나 `AI_MENU_PIPELINE=fast`로 바꾸고 `api`를 재생성하면 워커 없이 `fast`로 동작합니다(앱·REST 계약 영향 없음).
-- **이미지 롤백**: CI가 `fridge-ai-worker:<sha>` 태그를 함께 적재하므로 VM에서 이전 태그로 되돌립니다(`docker image prune -f`는 태그 없는 이미지만 지우므로 이전 sha 태그는 남아 있음).
+- **이미지 롤백**: CI가 `fridge-ai-worker:<sha>` 태그를 함께 적재하므로 VM에서 이전 태그로 되돌립니다. 배포 후 정리 단계가 이미지별 최신 `<sha>` 태그 3개만 남기므로 되돌릴 수 있는 것은 직전 2개 배포까지입니다(Phase 37) (`docker image prune -f`는 태그 없는 이미지만 지우므로 이전 sha 태그는 남아 있음).
   ```bash
   docker image ls fridge-ai-worker                       # 이전 sha 태그 확인
   docker tag fridge-ai-worker:<이전-sha> fridge-ai-worker:latest
@@ -307,3 +320,5 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영으로 전면 개편** — Rust 툴체인·`cargo run/test/fmt/clippy` 개발 절차, `DB_PROVIDER`(sqlite/postgres/supabase, Oracle 지원 종료)·URL 형식 호환·`SUPABASE_USE_TRANSACTION_POOLER`, 신규 환경 변수(`HOST`, `PORT`, `FORWARDED_ALLOW_IPS`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL`, `RUST_LOG`), SQL 마이그레이션(`alembic_version` 호환, 기동 시 5회 재시도, `fridge-server migrate`, 추가 규칙), CI 이미지 빌드 → `docker save/load` 배포, FastAPI 롤백 절차 추가 | `server/`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-10 | **Phase 34 배포 파이프라인 결함 수정** — 7절: 원격 스크립트 stdin 소비 주의(`run -T`/`</dev/null`), 헬스체크 후 실행 이미지 ID 대조, `OCI_APP_DIR`의 `$HOME`/`~` 해석 규칙. 4절: `CORS_ALLOW_ORIGINS=*` 동작(요청 Origin 반사) 및 `.env` 중복 키 금지 | `.github/workflows/deploy-server.yml`, `.github/workflows/deploy-android-apk.yml`, `server/src/lib.rs` |
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 9절 신설(활성 조건·`PY_AI_WORKER_*` 환경 변수, 로컬 실행, `ai-worker` Compose 배포·켜기/끄기, 워커 기능·이미지 롤백), 4절 환경 변수 표(`AI_MENU_PIPELINE` 위임 동작, `PY_AI_WORKER_URL`/`TOKEN`/`TIMEOUT_SECONDS`), 6.3절 `py-ai` 프로필, 7절 CI(`worker-test` Job, `py-ai` 감지 시 워커 이미지 빌드·전달, 워커 헬스 경고 처리) 갱신 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/app/worker.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-10 | 9.4 이미지 롤백 범위 명시 — 배포 후 `fridge-server`·`fridge-ai-worker` 최신 `<sha>` 태그 3개만 유지, 7일 지난 빌드 캐시 삭제 (Phase 37) | `.github/workflows/deploy-server.yml` |
+| 2026-12-10 | 6.6 일일 DB 자동 백업 추가 — VM에 `cron`이 없어 백업이 돌지 않던 문제를 systemd 타이머로 해결, 설치·복원 리허설·실제 복원 절차 (Phase 37) | `docs/04-guides/01-backend-setup.md`, `scripts/systemd/` |

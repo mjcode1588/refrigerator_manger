@@ -397,7 +397,10 @@ async fn move_shopping_items_to_inventory() {
     assert_eq!(data["moved_count"], 2);
     assert_eq!(data["created_item_ids"].as_array().unwrap().len(), 2);
     let keys: Vec<&String> = data.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["moved_count", "created_item_ids"]);
+    let expected = ["moved_count", "created_item_ids", "merged_item_ids"];
+    assert_eq!(keys, expected);
+    // Phase 38: 합치기 없는 기존 요청은 빈 배열
+    assert_eq!(data["merged_item_ids"], json!([]));
 
     assert_eq!(app.get(&base, Some(&token)).await.json(), json!([]));
 
