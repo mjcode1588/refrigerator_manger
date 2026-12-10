@@ -15,6 +15,7 @@ import com.fridge.manager.core.network.AiMenuStatusDto
 import com.fridge.manager.core.network.AiMenuUsageDto
 import com.fridge.manager.core.network.AiQuotaBucketStatusDto
 import com.fridge.manager.core.network.AiUsageSummaryDto
+import com.fridge.manager.core.network.ApiErrorBody
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.CategoryDto
@@ -40,6 +41,7 @@ import com.fridge.manager.core.network.MenuRecommendationRequestDto
 import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
 import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import com.fridge.manager.core.network.MoveToInventoryRequestDto
+import com.fridge.manager.core.network.MoveToInventoryResponseDto
 import com.fridge.manager.core.network.PhotoUploadUrlRequest
 import com.fridge.manager.core.network.PriceOptionDto
 import com.fridge.manager.core.network.RegisterRequest
@@ -240,11 +242,15 @@ class FridgeRepository @Inject constructor(
         }
     }
 
-    internal fun extractErrorMessage(err: HttpException): String? {
+    internal fun extractErrorMessage(err: HttpException): String? =
+        extractErrorBody(err)?.message?.takeIf { it.isNotBlank() }
+
+    /** 공통 오류 본문 `{"error": {"code", "message", ...}}`. 오류 본문은 한 번만 읽을 수 있다. */
+    internal fun extractErrorBody(err: HttpException): ApiErrorBody? {
         val raw = runCatching { err.response()?.errorBody()?.string() }.getOrNull() ?: return null
         return runCatching {
-            errorJson.decodeFromString<ApiErrorEnvelope>(raw).error?.message
-        }.getOrNull()?.takeIf { it.isNotBlank() }
+            errorJson.decodeFromString<ApiErrorEnvelope>(raw).error
+        }.getOrNull()
     }
 
     companion object {
@@ -527,6 +533,7 @@ class FridgeRepository @Inject constructor(
                     detailImageUrl = resolveMediaUrl(entity.detailImageUrl),
                     thumbImageUrl = resolveMediaUrl(entity.thumbImageUrl),
                     lots = entity.lots.map { it.toDomain(calculateDDayUseCase, alertDays) },
+                    updatedAt = entity.updatedAt,
                 )
             }
         }
@@ -779,14 +786,14 @@ class FridgeRepository @Inject constructor(
     suspend fun moveShoppingItemsToInventory(
         householdId: Long,
         entries: List<MoveShoppingItemEntryDto>,
-    ): Int {
+    ): MoveToInventoryResponseDto {
         val res = apiService.moveShoppingItemsToInventory(
             householdId,
             MoveToInventoryRequestDto(items = entries),
         )
         syncItems(householdId)
         getShoppingItems(householdId)
-        return res.movedCount
+        return res
     }
 
     suspend fun getMonthlyItemStats(householdId: Long): MonthlyItemStats {

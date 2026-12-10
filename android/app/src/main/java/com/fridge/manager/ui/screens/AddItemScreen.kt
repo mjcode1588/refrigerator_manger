@@ -93,6 +93,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -146,6 +147,9 @@ import com.fridge.manager.core.network.CreateItemLotRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.domain.item.CreateLotsPlan
 import com.fridge.manager.domain.item.ItemLots
+import com.fridge.manager.domain.item.LotInput
+import com.fridge.manager.domain.item.LotInputResult
+import com.fridge.manager.domain.item.SameItemMatcher
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
@@ -189,6 +193,10 @@ fun AddItemScreen(
     flatLocations: List<StorageLocationNode>,
     onSubmit: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
     onGoToInventory: () -> Unit,
+    /** Phase 38: 같은 품목 찾기 대상(로컬 캐시의 ACTIVE 품목). */
+    activeItems: List<FoodItem> = emptyList(),
+    /** Phase 38: `기존 품목에 묶음 추가` — 대상 품목과 추가할 묶음들. */
+    onMergeIntoItem: (FoodItem, List<LotInput>) -> Unit = { _, _ -> },
 ) {
     // 동기화 중 보관 장소 목록이 순간적으로 비어도 폼이 사라지지 않도록 마지막 목록을 유지
     var lastNonEmptyLocations by remember { mutableStateOf(flatLocations) }
@@ -222,6 +230,8 @@ fun AddItemScreen(
                 categories = categories,
                 initialLocationId = initialLocationId,
                 onSubmit = onSubmit,
+                activeItems = activeItems,
+                onMergeIntoItem = onMergeIntoItem,
             )
         }
     }
@@ -341,6 +351,8 @@ private fun AddItemForm(
     categories: List<HouseholdCategory>,
     initialLocationId: Long,
     onSubmit: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
+    activeItems: List<FoodItem>,
+    onMergeIntoItem: (FoodItem, List<LotInput>) -> Unit,
 ) {
     val context = LocalContext.current
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -355,7 +367,10 @@ private fun AddItemForm(
         set = { draft.category = it },
     )
     var qty by draft::quantity
-    var unit by draft::unit
+    var unit by DraftField(
+        get = { draft.unit },
+        set = { draft.updateUnit(it) },
+    )
     var expiryType by draft::expiryType
     var expiryDate by draft::expiryDate
     var memo by draft::memo
@@ -722,6 +737,25 @@ private fun AddItemForm(
                             )
                         }
                     }
+                }
+
+                // Phase 38: 이름이 기존 품목과 같으면 묶음으로 합치기 안내 (명세 5.3)
+                // 단위를 직접 바꾸지 않았으면 이름만으로 찾는다 (리드 결정, 계약 질문 2)
+                val matchUnit = draft.unitForMatching
+                val sameItem = remember(name, matchUnit, activeItems) {
+                    SameItemMatcher.findCandidates(name, matchUnit, activeItems).firstOrNull()
+                }
+                if (sameItem != null) {
+                    SameItemMergeCard(
+                        target = sameItem,
+                        enabled = !draft.isSubmitting && !isCompressingPhoto,
+                        onMerge = {
+                            when (val result = SameItemMatcher.buildMergeLots(draft.lotRows, expiryType, sameItem)) {
+                                is LotInputResult.Invalid -> draft.submitError = result.message
+                                is LotInputResult.Ok -> onMergeIntoItem(sameItem, result.value)
+                            }
+                        },
+                    )
                 }
             }
 
@@ -1323,6 +1357,68 @@ private fun LotDraftRowCard(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Phase 38: 등록 탭 이름 칸 아래 같은 품목 안내 카드.
+ * `이미 '{이름}'이 있어요` + `{장소} · {합계 수량}{단위}` + 안내 + 토널 버튼 `기존 품목에 묶음 추가`.
+ */
+@Composable
+private fun SameItemMergeCard(
+    target: FoodItem,
+    enabled: Boolean,
+    onMerge: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = FreshKitchenColors.AccentSurface,
+        border = BorderStroke(1.dp, FreshKitchenColors.AccentBorder),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "이미 '${target.name}'이 있어요",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = FreshKitchenColors.TextPrimary,
+            )
+            Text(
+                text = SameItemMatcher.candidateLabel(target),
+                style = MaterialTheme.typography.labelMedium,
+                color = FreshKitchenColors.TextSecondary,
+            )
+            Text(
+                text = "사진·카테고리·장소는 기존 품목 그대로예요",
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.TextMuted,
+            )
+            if (SameItemMatcher.isNoExpiry(target)) {
+                Text(
+                    text = "기한 없는 품목이라 기한은 저장되지 않아요",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FreshKitchenColors.TextMuted,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            FilledTonalButton(
+                onClick = onMerge,
+                enabled = enabled,
+                shape = FreshKitchenShapes.Control,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = FreshKitchenColors.PrimarySoft,
+                    contentColor = FreshKitchenColors.PrimaryPressed,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+            ) {
+                Text(text = "기존 품목에 묶음 추가", fontWeight = FontWeight.Bold)
             }
         }
     }

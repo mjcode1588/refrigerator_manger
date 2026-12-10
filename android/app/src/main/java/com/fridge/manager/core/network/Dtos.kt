@@ -612,6 +612,8 @@ data class MoveShoppingItemEntryDto(
     @SerialName("location_id") val locationId: Long,
     @SerialName("expiry_date") val expiryDate: String? = null,
     @SerialName("expiry_type") val expiryType: String = "USE_BY",
+    /** Phase 38: 지정하면 새 품목 대신 이 품목에 묶음으로 합친다. null 이면 키를 보내지 않는다(새 품목). */
+    @SerialName("merge_into_item_id") val mergeIntoItemId: Long? = null,
 )
 
 @Serializable
@@ -623,6 +625,8 @@ data class MoveToInventoryRequestDto(
 data class MoveToInventoryResponseDto(
     @SerialName("moved_count") val movedCount: Int,
     @SerialName("created_item_ids") val createdItemIds: List<Long> = emptyList(),
+    /** Phase 38: 묶음으로 합친 품목(요청 순서, 중복 제거). 구버전 서버는 보내지 않는다. */
+    @SerialName("merged_item_ids") val mergedItemIds: List<Long> = emptyList(),
 )
 
 @Serializable

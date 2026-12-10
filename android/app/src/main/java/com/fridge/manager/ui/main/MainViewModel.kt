@@ -34,6 +34,7 @@ import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.FeatureRequestItem
 import com.fridge.manager.domain.item.LotInput
+import com.fridge.manager.domain.item.SameItemMatcher
 import com.fridge.manager.domain.item.LotUpdateInput
 import com.fridge.manager.domain.item.OpenLotInput
 import com.fridge.manager.domain.model.FoodItem
@@ -316,7 +317,10 @@ class MainViewModel @Inject constructor(
 
     private fun readableError(err: Throwable, fallback: String): String {
         if (err is HttpException) {
-            repository.extractErrorMessage(err)?.let { return it }
+            val body = repository.extractErrorBody(err)
+            // Phase 38: 화면에서 대처 방법을 알려 줘야 하는 코드는 앱 문구로 바꾼다
+            SameItemMatcher.userMessageForErrorCode(body?.code)?.let { return it }
+            body?.message?.takeIf { it.isNotBlank() }?.let { return it }
         }
         return err.message?.takeIf { it.isNotBlank() } ?: fallback
     }
@@ -920,6 +924,48 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Phase 38: 등록 탭 `기존 품목에 묶음 추가`. 묶음마다 `POST .../items/{id}/lots` 를 차례로 호출한다.
+     * 모두 성공하면 등록 성공처럼 입력을 비우고, 중간에 실패하면 멈추고 입력은 그대로 둔다
+     * (이미 추가된 묶음은 유지). 명세: `06-item-lots.md` 5.3절.
+     */
+    fun mergeDraftIntoItem(target: FoodItem, lots: List<LotInput>) = viewModelScope.launch {
+        if (addItemDraft.isSubmitting || lots.isEmpty()) return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        addItemDraft.isSubmitting = true
+        addItemDraft.submitError = null
+        var added = 0
+        var failure: Throwable? = null
+        for (lot in lots) {
+            val result = runCatching { repository.addItemLot(hhId, target.id, lot) }
+            if (result.isFailure) {
+                failure = result.exceptionOrNull()
+                break
+            }
+            added++
+        }
+        if (added > 0) {
+            runCatching { repository.syncItems(hhId) }
+            runCatching { _activities.value = repository.getActivities(hhId) }
+        }
+        val error = failure
+        if (error == null) {
+            addItemDraft.onSubmitSucceeded()
+            _message.value = SameItemMatcher.mergeSuccessMessage(target.name, added)
+        } else {
+            val text = SameItemMatcher.mergePartialFailureMessage(
+                readableError(error, "묶음 추가에 실패했습니다."),
+                added,
+            )
+            // 다시 눌렀을 때 이미 추가된 묶음이 중복되지 않도록 추가된 앞쪽 행은 지우고 남은 행만 둔다.
+            // lots 는 lotRows 와 같은 순서로 1:1 이다(기한 없음 입력은 행 1개라 added 가 0).
+            addItemDraft.dropLeadingLotRows(added)
+            addItemDraft.isSubmitting = false
+            addItemDraft.submitError = text
+            _message.value = text
+        }
+    }
+
     fun updateItem(
         itemId: Long,
         request: UpdateItemRequest,
@@ -1222,9 +1268,15 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         if (entries.isEmpty()) return@launch
         runCatching {
-            val movedCount = repository.moveShoppingItemsToInventory(hhId, entries)
+            val res = repository.moveShoppingItemsToInventory(hhId, entries)
             _activities.value = repository.getActivities(hhId)
-            _message.value = "구매 완료 ${movedCount}개 품목을 냉장고에 입고했습니다."
+            // Phase 38: 기존 품목에 합친 항목 수는 요청 기준 (응답 merged_item_ids 는 품목 중복 제거)
+            val mergedCount = entries.count { it.mergeIntoItemId != null }
+            _message.value = if (mergedCount > 0) {
+                "구매 완료 ${res.movedCount}개 품목을 냉장고에 넣었어요. 그중 ${mergedCount}개는 기존 품목에 묶음으로 추가했어요."
+            } else {
+                "구매 완료 ${res.movedCount}개 품목을 냉장고에 입고했습니다."
+            }
         }.onFailure { _message.value = readableError(it, "냉장고 입고에 실패했습니다.") }
     }
 

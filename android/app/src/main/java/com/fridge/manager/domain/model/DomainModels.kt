@@ -60,6 +60,8 @@ data class FoodItem(
     val thumbImageUrl: String? = null,
     /** Phase 36: ACTIVE 묶음(FIFO 순서). 구버전 서버·캐시에서는 빈 목록일 수 있다. */
     val lots: List<ItemLot> = emptyList(),
+    /** Phase 38: 서버 `updated_at`(ISO-8601). 같은 품목 후보 정렬(최근 수정 순)에 쓴다. */
+    val updatedAt: String? = null,
 )
 
 /** Phase 36: 품목 안에서 수량·유통기한·개봉일이 같은 단위(묶음, 로트). */
