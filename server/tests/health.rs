@@ -48,3 +48,59 @@ async fn seed_helpers_work() {
     let (_token, hh) = app.seed_owner_household().await;
     assert!(hh > 0);
 }
+
+/// Phase 34: 운영 `.env` 의 `CORS_ALLOW_ORIGINS=*` 로 기동 시 panic 하던 회귀 방지.
+/// FastAPI 와 동일하게 요청 Origin 을 반사하고 credentials 를 허용해야 한다.
+#[tokio::test]
+async fn cors_wildcard_origin_mirrors_request_origin_without_panic() {
+    let app = common::TestApp::with_settings(|s| {
+        s.cors_allow_origins = "*".to_string();
+    })
+    .await;
+    let r = app
+        .request(
+            axum::http::Method::GET,
+            "/api/v1/health",
+            None,
+            None,
+            &[("origin", "https://example.app")],
+        )
+        .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(
+        r.headers["access-control-allow-origin"],
+        "https://example.app"
+    );
+    assert_eq!(r.headers["access-control-allow-credentials"], "true");
+}
+
+#[tokio::test]
+async fn cors_explicit_list_only_allows_listed_origins() {
+    let app = common::TestApp::with_settings(|s| {
+        s.cors_allow_origins = "https://a.example, https://b.example".to_string();
+    })
+    .await;
+    let ok = app
+        .request(
+            axum::http::Method::GET,
+            "/api/v1/health",
+            None,
+            None,
+            &[("origin", "https://b.example")],
+        )
+        .await;
+    assert_eq!(
+        ok.headers["access-control-allow-origin"],
+        "https://b.example"
+    );
+    let denied = app
+        .request(
+            axum::http::Method::GET,
+            "/api/v1/health",
+            None,
+            None,
+            &[("origin", "https://evil.example")],
+        )
+        .await;
+    assert!(denied.headers.get("access-control-allow-origin").is_none());
+}

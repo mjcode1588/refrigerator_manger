@@ -262,7 +262,17 @@ jobs:
             cat <<'EOF'
           set -euo pipefail
           APP_DIR="${OCI_APP_DIR:-$HOME/refrigerator_manger}"
+          # OCI_APP_DIR 은 printf %q 로 전달되어 '$HOME' 이 글자 그대로 남는다 (Phase 34:
+          # ~/'$HOME'/refrigerator_manger 에 APK 가 쌓이던 버그). 선행 $HOME/${HOME}/~ 를 실제 홈으로 치환.
+          case "$APP_DIR" in
+            '$HOME'*) APP_DIR="${HOME}${APP_DIR#'$HOME'}" ;;
+            '${HOME}'*) APP_DIR="${HOME}${APP_DIR#'${HOME}'}" ;;
+          esac
           APP_DIR="${APP_DIR/#\~/$HOME}"
+          case "$APP_DIR" in
+            /*) ;;
+            *) echo "OCI_APP_DIR must resolve to an absolute path: ${APP_DIR}" >&2; exit 1 ;;
+          esac
           REMOTE_RELEASES_DIR="${APP_DIR%/}/server/releases"
           mkdir -p "${REMOTE_RELEASES_DIR}"
           mv -f "${REMOTE_TMP_APK}" "${REMOTE_RELEASES_DIR}/${APK_NAME}"
