@@ -477,7 +477,7 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **Stitch 시안**: 품목 상세 시트 묶음 섹션(`3d0c40f1f2c947bea2df7bd3a3ab99f4`), 등록 탭 묶음 행·개봉 다이얼로그(`1c4da1b211fd4c6dbb30bc0db8686412`)
 - [x] **서버 구현 (`server/`)**: 마이그레이션 `0012_add_item_lots`(PostgreSQL·SQLite, 백필), 품목 캐시 재계산, `ItemResponse.lots`(N+1 없음), 품목 생성 `lots[]`·수정 호환 규칙·소비 `lot_id`/FIFO, 묶음 추가·수정·소비·개봉(분할)·폐기 API, 활동 이력, 통합 테스트(SQLite + PostgreSQL)
 - [x] **Android 구현 (`android/`)**: DTO·API·Room(묶음 JSON, DB 버전 증가)·Repository·ViewModel, 품목 카드 배지, 상세 시트 묶음 섹션·묶음 소비(Phase 35 프리셋)·개봉/수정/폐기·묶음 추가, 등록 탭 묶음 행, 알림 문구, 단위 테스트
-- [ ] **통합 검증**: [x] `cargo fmt/clippy/test` SQLite·PostgreSQL(PR #5 CI — 로컬 Docker 엔진 장애로 CI 사용), [x] Gradle `testDebugUnitTest`(143개)·`assembleDebug`, [ ] 운영 DB 복제본 리허설(마이그레이션 `0012` + `scripts/e2e_api.py` 묶음 시나리오) — 이미지 빌드용 로컬 Docker 복구 필요
+- [x] **통합 검증**: `cargo fmt/clippy/test` SQLite·PostgreSQL(PR #5 CI), Gradle `testDebugUnitTest`(143개)·`assembleDebug`, 운영 DB 복제본 리허설(브랜치 이미지 로컬 빌드 → VM, 마이그레이션 `0012` 적용, 백필 품목 14 = 묶음 14·불일치 0, `scripts/e2e_api.py` 65/65 통과)
 
 ---
 
@@ -491,6 +491,7 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 
 ## 변경 이력
 
+- **2026-12-10**: **Phase 36 운영 DB 복제본 리허설 통과** — 브랜치 이미지(로컬 Docker 빌드)를 VM으로 옮겨 운영 DB 복제본에서 마이그레이션 `0012_add_item_lots` 적용, 백필 정합성(묶음 없는 품목 0, 수량·상태·기한 불일치 0), API E2E 65/65(묶음 시나리오 8개 포함) 통과 후 정리. 배포 전 운영 DB 백업 `~/db-backups/fridge-pre-phase36-*.sql.gz`.
 - **2026-12-10**: **Phase 35·36 구현 (Herdr 멀티 에이전트)** — 리드가 계약 문서(`06-item-lots.md`)·Stitch 시안 2종을 확정한 뒤 `server-lots`(server/)·`android-lots`(android/) 에이전트가 병렬 구현. 구현 중 계약 확정: `expiry_state` 값 `EXPIRING_SOON`, 같은 기한 PATCH 허용, `NONE` 전환 시 묶음 기한 비움, `INVALID_OPEN_QUANTITY`, 개봉 칩 중립색 등. 서버: 마이그레이션 `0012`, `routes/items/lots.rs`, 통합 테스트 `tests/item_lots.rs` 7개 — PR #5 CI에서 fmt·clippy·test(SQLite+PostgreSQL) 통과. Android: 묶음 DTO·Room v5·상세 시트 묶음 섹션·개봉/수정/추가 다이얼로그·등록 탭 묶음 행·알림 문구, 단위 테스트 143개 통과. Phase 35 프리셋 테스트 기대값 1건을 명세에 맞게 수정.
 - **2026-12-10**: **Phase 34 운영 전환 완료** — PR #3 머지 배포에서 처음으로 `up -d`·헬스체크·이미지 ID 대조가 실제 실행되어 운영 `api`가 Rust(`fridge-server`)로 전환, 마이그레이션 `0011_add_ai_usage_logs` 적용(기존 사용자 2·품목 14 유지), AI 워커 헬스 통과. 같은 머지의 APK 배포가 실제 경로에 v0.1.37을 배포해 health `latest_android_version_code` 37 확인(경로 수정 검증) 후 잘못된 `~/'$HOME'` 폴더 삭제. 운영 스모크: health 200, 미인증 401, `/docs` 404, HTTP→HTTPS 308, CORS Origin 반사. 메모리: api 14MiB(FastAPI 대비 감소). 참고: `ampere-watcher`는 `config.toml`의 `fingerprint` 형식 오류로 대기 상태.
 - **2026-12-10**: **Phase 34(운영 Rust 실전환·배포 파이프라인 결함 수정) 등록 및 구현** — OCI VM 점검 결과 Phase 25~33 서버 배포가 실제 미적용(운영 `api`가 FastAPI)임을 확인. 원인: `deploy-server.yml` 원격 스크립트의 `docker compose run`이 stdin을 소비해 `up -d`·헬스체크 없이 exit 0. 운영 DB 복제본 리허설(마이그레이션 `0010→0011`, `scripts/e2e_api.py` API E2E 57/57)에서 `CORS_ALLOW_ORIGINS=*` 기동 panic 추가 발견 → `server/src/lib.rs` 요청 Origin 반사로 수정(회귀 테스트 2개). 배포 후 실행 이미지 ID 대조, APK 배포 `OCI_APP_DIR`의 `$HOME` 해석 수정. VM `.env` `COMPOSE_PROFILES=local-db,py-ai` 통합(백업 보관), `~/'$HOME'/…/releases` APK를 실제 경로로 이전(인앱 업데이트 `latest_android_version_code` 36 복구), 롤백 이미지 `fridge-api-fastapi:rollback`(12-08 FastAPI, `0011` 인지) 태그. Docker `rust:1-slim-trixie`에서 `cargo fmt --check`·`clippy -D warnings`·`cargo test` 통과.
