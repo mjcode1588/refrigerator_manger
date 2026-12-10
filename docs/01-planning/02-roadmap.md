@@ -510,6 +510,7 @@ Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 �
 
 ## 변경 이력
 
+- **2026-12-10**: **Phase 37·38 운영 배포 완료** — PR #7 머지 배포: 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, 서버 오류 로그 0건, 품목 14·묶음 14 유지, APK v0.1.39 배포(health `latest_android_version_code` 39). 배포 후 이미지 정리가 처음 실행되어 `fridge-server`·`fridge-ai-worker` 최근 `<sha>` 태그 3개만 남김, 빌드 캐시 8.2GB → 3.2GB, 디스크 34% → 23%. 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.
 - **2026-12-10**: **Phase 38 운영 DB 복제본 리허설 통과** — 마이그레이션 없음, 묶음 정합성 불일치 0, API E2E 73/73(합치기 시나리오 8개 포함), 서버 오류 로그 0건.
 - **2026-12-10**: **Phase 38 구현 (Herdr 멀티 에이전트 `server-merge`·`android-merge`)** — 서버: `add_lot` 핵심을 `add_lot_to_item`으로 분리해 장보기 합치기와 공유, `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH`, 통합 테스트 3개(PR #7 CI SQLite+PostgreSQL 통과). Android: `SameItemMatcher`, `냉장고에 넣기` 합치기 스위치·후보 선택, 등록 탭 안내 카드, 단위 테스트 179개 통과. 리드 결정: 장소는 경로 전체, 등록 탭 단위 미수정 시 이름만으로 찾기, 중간 실패 시 추가된 묶음 행 제거, 묶음 메모 200자 자르기.
 - **2026-12-10**: **Phase 37 완료(ampere-watcher 제외)·Phase 38 등록** — 운영 VM에 `cron`이 없어 일일 DB 백업이 한 번도 돌지 않았던 것을 발견, systemd 타이머로 실가동하고 복원 리허설(행 수 일치) 통과. Phase 29 밀린 체크 2건 확인 후 완료 처리, VM `.env` 중복 키 2개 정리. 무료 티어 리소스 점검, 배포 이미지·빌드 캐시 자동 정리(`deploy-server.yml`, 최신 `<sha>` 3개 유지). Phase 38(다시 산 품목을 기존 품목 묶음으로 합치기) 명세·체크리스트 등록.
