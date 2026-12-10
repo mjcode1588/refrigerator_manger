@@ -463,7 +463,7 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 - [x] **서버 배포 stdin 소비 버그 수정 (`deploy-server.yml`)**: `ssh ... bash -s <<EOF` 스크립트 안의 `docker compose run`이 `-T` 없이 stdin을 물려받아 이후 `up -d`·헬스체크를 삼키고 exit 0 → `run -T ... </dev/null` 적용, 헬스체크 통과 후 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 이미지와 같은지 검증(불일치 시 실패)
 - [x] **APK 배포 경로 수정 (`deploy-android-apk.yml`)**: `OCI_APP_DIR`에 `$HOME`/`~`가 글자 그대로 들어오면 `~/$HOME/...`에 배포되던 문제 → 원격에서 선행 `$HOME`/`~`를 실제 홈으로 치환
 - [x] **VM 설정 정리**: `server/.env` 백업 후 중복 `COMPOSE_PROFILES`(`local-db` / `py-ai`)를 `local-db,py-ai` 한 줄로 통합, `~/$HOME/refrigerator_manger/server/releases`의 APK·`latest.json`을 실제 releases 경로로 이전
-- [ ] **운영 전환 배포**: 전환 직전 `pg_dump` 백업 → `main` 배포로 Rust 전환(마이그레이션 `0011` 자동 적용) → 운영 스모크 재검증, 실패 시 FastAPI 이미지(`server-api`)로 롤백
+- [x] **운영 전환 배포**: 전환 직전 `pg_dump` 백업 → `main` 배포로 Rust 전환(마이그레이션 `0011` 자동 적용) → 운영 스모크 재검증, 실패 시 FastAPI 이미지(`server-api`)로 롤백
 
 ---
 
@@ -477,6 +477,7 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 
 ## 변경 이력
 
+- **2026-12-10**: **Phase 34 운영 전환 완료** — PR #3 머지 배포에서 처음으로 `up -d`·헬스체크·이미지 ID 대조가 실제 실행되어 운영 `api`가 Rust(`fridge-server`)로 전환, 마이그레이션 `0011_add_ai_usage_logs` 적용(기존 사용자 2·품목 14 유지), AI 워커 헬스 통과. 같은 머지의 APK 배포가 실제 경로에 v0.1.37을 배포해 health `latest_android_version_code` 37 확인(경로 수정 검증) 후 잘못된 `~/'$HOME'` 폴더 삭제. 운영 스모크: health 200, 미인증 401, `/docs` 404, HTTP→HTTPS 308, CORS Origin 반사. 메모리: api 14MiB(FastAPI 대비 감소). 참고: `ampere-watcher`는 `config.toml`의 `fingerprint` 형식 오류로 대기 상태.
 - **2026-12-10**: **Phase 34(운영 Rust 실전환·배포 파이프라인 결함 수정) 등록 및 구현** — OCI VM 점검 결과 Phase 25~33 서버 배포가 실제 미적용(운영 `api`가 FastAPI)임을 확인. 원인: `deploy-server.yml` 원격 스크립트의 `docker compose run`이 stdin을 소비해 `up -d`·헬스체크 없이 exit 0. 운영 DB 복제본 리허설(마이그레이션 `0010→0011`, `scripts/e2e_api.py` API E2E 57/57)에서 `CORS_ALLOW_ORIGINS=*` 기동 panic 추가 발견 → `server/src/lib.rs` 요청 Origin 반사로 수정(회귀 테스트 2개). 배포 후 실행 이미지 ID 대조, APK 배포 `OCI_APP_DIR`의 `$HOME` 해석 수정. VM `.env` `COMPOSE_PROFILES=local-db,py-ai` 통합(백업 보관), `~/'$HOME'/…/releases` APK를 실제 경로로 이전(인앱 업데이트 `latest_android_version_code` 36 복구), 롤백 이미지 `fridge-api-fastapi:rollback`(12-08 FastAPI, `0011` 인지) 태그. Docker `rust:1-slim-trixie`에서 `cargo fmt --check`·`clippy -D warnings`·`cargo test` 통과.
 - **2026-12-09**: **Phase 31·32·33 구현** — `Theme.kt` v2 색상·토큰 이름 정리(184곳), 가구 전환 체크 아이콘·`전체` 탭 `Menu` 아이콘, Stitch 디자인 시스템 v2 갱신 / 품목 수정 시트 사진 변경·삭제(`ItemPhotoPicker`, `UpdateItemRequest` 사진 필드, 업로드 후 PATCH) / 먹고 남긴 양 기본 100%. Gradle 8.12 `testDebugUnitTest`(100 passed)·`assembleDebug` 통과.
 - **2026-12-09**: **Phase 33(먹고 남긴 양 기본값 100%) 등록** — 기본 프리셋 `절반 먹음` 선택 제거, 먹은 양 입력 전 기록 버튼 비활성.
