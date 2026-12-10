@@ -58,7 +58,24 @@ data class FoodItem(
     val memo: String?,
     val detailImageUrl: String? = null,
     val thumbImageUrl: String? = null,
+    /** Phase 36: ACTIVE 묶음(FIFO 순서). 구버전 서버·캐시에서는 빈 목록일 수 있다. */
+    val lots: List<ItemLot> = emptyList(),
 )
+
+/** Phase 36: 품목 안에서 수량·유통기한·개봉일이 같은 단위(묶음, 로트). */
+data class ItemLot(
+    val id: Long,
+    val quantity: Double,
+    val initialQuantity: Double = quantity,
+    val expiryDate: String?,
+    val dDay: Int?,
+    val expiryState: ExpiryState,
+    val openedAt: String? = null,
+    val memo: String? = null,
+) {
+    val isOpened: Boolean
+        get() = openedAt != null
+}
 
 data class ActivityLogItem(
     val id: Long,

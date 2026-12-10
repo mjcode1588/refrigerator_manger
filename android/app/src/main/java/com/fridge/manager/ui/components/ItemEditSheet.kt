@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.network.UpdateItemRequest
+import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.StorageLocationNode
@@ -106,9 +107,11 @@ fun ItemEditBottomSheet(
         unfocusedBorderColor = Color.Transparent,
     )
 
+    // Phase 36: 묶음이 2개 이상이면 수량·기한은 상세 화면의 묶음별로 수정한다 (품목 PATCH 기한 변경은 409)
+    val lotLocked = !ItemLots.allowsItemLevelQuantityExpiryEdit(item.lots.size)
     val parsedQty = quantityText.toDoubleOrNull()?.takeIf { it > 0.0 }
     val validDate = expiryDateText.isBlank() || runCatching { LocalDate.parse(expiryDateText.trim()) }.isSuccess
-    val canSave = name.trim().isNotEmpty() && parsedQty != null && validDate
+    val canSave = name.trim().isNotEmpty() && (lotLocked || (parsedQty != null && validDate))
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -160,16 +163,18 @@ fun ItemEditBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = quantityText,
-                    onValueChange = { quantityText = it },
-                    label = { Text("수량") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    colors = fieldColors,
-                    modifier = Modifier.weight(1f),
-                )
+                if (!lotLocked) {
+                    OutlinedTextField(
+                        value = quantityText,
+                        onValueChange = { quantityText = it },
+                        label = { Text("수량") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = FreshKitchenShapes.Control,
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 OutlinedTextField(
                     value = unit,
                     onValueChange = { unit = it },
@@ -270,7 +275,13 @@ fun ItemEditBottomSheet(
                 }
             }
 
-            if (expiryType != "NONE") {
+            if (lotLocked) {
+                Text(
+                    text = "묶음이 ${item.lots.size}개인 품목이에요. 수량과 기한은 상세 화면의 묶음에서 수정해 주세요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextMuted,
+                )
+            } else if (expiryType != "NONE") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -322,7 +333,7 @@ fun ItemEditBottomSheet(
 
             Button(
                 onClick = {
-                    val qty = parsedQty ?: return@Button
+                    val qty = if (lotLocked) null else parsedQty ?: return@Button
                     val normalizedDate = if (expiryType == "NONE") {
                         null
                     } else {
@@ -336,8 +347,8 @@ fun ItemEditBottomSheet(
                             category = categoryCode,
                             quantity = qty,
                             unit = unit.trim().ifEmpty { "개" },
-                            expiryDate = normalizedDate,
-                            clearExpiryDate = normalizedDate == null,
+                            expiryDate = if (lotLocked) null else normalizedDate,
+                            clearExpiryDate = !lotLocked && normalizedDate == null,
                             expiryType = expiryType,
                             memo = normalizedMemo,
                             clearMemo = normalizedMemo == null,

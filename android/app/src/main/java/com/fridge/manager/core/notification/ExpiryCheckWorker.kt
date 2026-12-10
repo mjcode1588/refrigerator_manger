@@ -8,10 +8,13 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.fridge.manager.core.database.ItemDao
-import com.fridge.manager.core.database.ItemEntity
 import com.fridge.manager.core.datastore.NotificationPreferences
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.network.ApiService
+import com.fridge.manager.data.repository.toItemEntity
+import com.fridge.manager.domain.item.ExpiryAlertEntry
+import com.fridge.manager.domain.item.ExpiryNotificationText
+import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import dagger.assisted.Assisted
@@ -48,28 +51,7 @@ class ExpiryCheckWorker @AssistedInject constructor(
         // 네트워크 동기화 시도: 전체 ACTIVE 재고로 Room 교체(타 기기 소비·폐기 유령 알림 방지), 실패 시 로컬 캐시 폴백
         runCatching {
             val remote = apiService.getItems(householdId, status = "ACTIVE")
-            val entities = remote.map { dto ->
-                ItemEntity(
-                    id = dto.id,
-                    householdId = dto.householdId,
-                    locationId = dto.locationId,
-                    locationPath = dto.locationPath,
-                    name = dto.name,
-                    category = dto.category,
-                    quantity = dto.quantity,
-                    initialQuantity = dto.initialQuantity ?: dto.quantity,
-                    unit = dto.unit,
-                    expiryDate = dto.expiryDate,
-                    expiryType = dto.expiryType,
-                    status = dto.status,
-                    memo = dto.memo,
-                    detailImageKey = dto.detailImageKey,
-                    thumbImageKey = dto.thumbImageKey,
-                    detailImageUrl = dto.detailImageUrl,
-                    thumbImageUrl = dto.thumbImageUrl,
-                    updatedAt = dto.updatedAt,
-                )
-            }
+            val entities = remote.map { it.toItemEntity() }
             itemDao.replaceHouseholdItems(householdId, "ACTIVE", entities)
         }
 
@@ -84,19 +66,27 @@ class ExpiryCheckWorker @AssistedInject constructor(
             }
         }
 
-        if (alertItems.isNotEmpty()) {
-            val first = alertItems.first()
-            val title = if (alertItems.size == 1) {
-                "⏰ 유통기한 임박: ${first.name}"
-            } else {
-                "⏰ 유통기한 확인 필요 (${alertItems.size}건)"
-            }
-            val body = if (alertItems.size == 1) {
-                "${first.locationPath} · 기한 ${first.expiryDate}"
-            } else {
-                "${first.name} 외 ${alertItems.size - 1}개 품목의 기한을 확인하세요."
-            }
-            notificationHelper.showExpirySummary(title, body)
+        val content = ExpiryNotificationText.build(
+            alertItems.map { item ->
+                val (dDay, _) = calculateDDayUseCase(item.expiryDate, settings.alertDays, today)
+                ExpiryAlertEntry(
+                    name = item.name,
+                    unit = item.unit,
+                    locationPath = item.locationPath,
+                    expiryDate = item.expiryDate,
+                    dDay = dDay,
+                    // Phase 36: 묶음 2개 이상이면 가장 빠른 기한 묶음 수량을 문구에 붙인다
+                    earliestLotQuantity = ItemLots.earliestLotQuantity(
+                        lots = item.lots,
+                        itemExpiryDate = item.expiryDate,
+                        quantity = { it.quantity },
+                        expiryDate = { it.expiryDate },
+                    ),
+                )
+            },
+        )
+        if (content != null) {
+            notificationHelper.showExpirySummary(content.title, content.body)
             notificationPreferences.setLastNotifiedDate(todayIso)
         }
 

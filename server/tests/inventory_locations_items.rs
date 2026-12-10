@@ -231,7 +231,9 @@ async fn items_crud_consume_discard_expiring_and_activity_logs() {
             "thumb_image_key",
             "detail_image_url",
             "thumb_image_url",
-            "updated_at"
+            "updated_at",
+            "lots",
+            "lot_count"
         ]
     );
     // float 직렬화 (Pydantic: 2.0)
@@ -398,9 +400,12 @@ async fn items_crud_consume_discard_expiring_and_activity_logs() {
         .find(|a| a["action_type"] == "CONSUMED")
         .unwrap();
     assert_eq!(consumed["actor_nickname"], "민수");
+    // Phase 36: 묶음별 차감 내역(lots) 추가
+    let milk_lot = milk["lots"][0]["id"].clone();
     assert_eq!(
         consumed["detail"],
-        json!({"name": "서울우유 1L", "consumed": 3.0, "remaining": 0.0, "unit": "팩"})
+        json!({"name": "서울우유 1L", "consumed": 3.0, "remaining": 0.0, "unit": "팩",
+               "lots": [{"lot_id": milk_lot, "consumed": 3.0, "remaining": 0.0}]})
     );
     assert_eq!(
         keys(consumed),

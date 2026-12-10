@@ -58,6 +58,9 @@ import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.core.network.UpdateUserMeRequest
 import com.fridge.manager.core.database.AppDatabase
 import com.fridge.manager.core.datastore.TokenStorage
+import com.fridge.manager.domain.item.LotInput
+import com.fridge.manager.domain.item.LotUpdateInput
+import com.fridge.manager.domain.item.OpenLotInput
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.AiQuotaBucket
@@ -523,6 +526,7 @@ class FridgeRepository @Inject constructor(
                     memo = entity.memo,
                     detailImageUrl = resolveMediaUrl(entity.detailImageUrl),
                     thumbImageUrl = resolveMediaUrl(entity.thumbImageUrl),
+                    lots = entity.lots.map { it.toDomain(calculateDDayUseCase, alertDays) },
                 )
             }
         }
@@ -600,6 +604,54 @@ class FridgeRepository @Inject constructor(
         itemDao.upsert(updated.toEntity())
     }
 
+    // ---- Phase 36: 품목 묶음(로트). 모두 갱신된 품목을 캐시에 반영하고 품목 상태를 돌려준다. ----
+
+    suspend fun addItemLot(householdId: Long, itemId: Long, lot: LotInput): String {
+        val updated = apiService.addItemLot(householdId, itemId, lot.toRequest())
+        itemDao.upsert(updated.toEntity())
+        return updated.status
+    }
+
+    suspend fun consumeItemLot(
+        householdId: Long,
+        itemId: Long,
+        lotId: Long,
+        amount: Double? = null,
+        remainingQuantity: Double? = null,
+        note: String? = null,
+    ): String {
+        val updated = apiService.consumeItemLot(
+            householdId,
+            itemId,
+            lotId,
+            ConsumeItemRequest(
+                amount = amount,
+                remainingQuantity = remainingQuantity,
+                note = note?.trim()?.takeIf { it.isNotEmpty() },
+            ),
+        )
+        itemDao.upsert(updated.toEntity())
+        return updated.status
+    }
+
+    suspend fun openItemLot(householdId: Long, itemId: Long, lotId: Long, input: OpenLotInput): String {
+        val updated = apiService.openItemLot(householdId, itemId, lotId, input.toRequest())
+        itemDao.upsert(updated.toEntity())
+        return updated.status
+    }
+
+    suspend fun updateItemLot(householdId: Long, itemId: Long, lotId: Long, input: LotUpdateInput): String {
+        val updated = apiService.updateItemLot(householdId, itemId, lotId, input.toRequest())
+        itemDao.upsert(updated.toEntity())
+        return updated.status
+    }
+
+    suspend fun discardItemLot(householdId: Long, itemId: Long, lotId: Long): String {
+        val updated = apiService.discardItemLot(householdId, itemId, lotId)
+        itemDao.upsert(updated.toEntity())
+        return updated.status
+    }
+
     suspend fun createInvite(householdId: Long): String {
         return apiService.createInvite(householdId).code
     }
@@ -657,26 +709,7 @@ class FridgeRepository @Inject constructor(
         fullPath = fullPath,
     )
 
-    private fun ItemDto.toEntity() = ItemEntity(
-        id = id,
-        householdId = householdId,
-        locationId = locationId,
-        locationPath = locationPath,
-        name = name,
-        category = category,
-        quantity = quantity,
-        initialQuantity = initialQuantity ?: quantity,
-        unit = unit,
-        expiryDate = expiryDate,
-        expiryType = expiryType,
-        status = status,
-        memo = memo,
-        detailImageKey = detailImageKey,
-        thumbImageKey = thumbImageKey,
-        detailImageUrl = detailImageUrl,
-        thumbImageUrl = thumbImageUrl,
-        updatedAt = updatedAt,
-    )
+    private fun ItemDto.toEntity(): ItemEntity = toItemEntity()
 
     private fun resolveMediaUrl(rawUrl: String?): String? {
         if (rawUrl.isNullOrBlank()) return null

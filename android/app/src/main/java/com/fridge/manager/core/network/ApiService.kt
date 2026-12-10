@@ -183,6 +183,45 @@ interface ApiService {
         @Path("itemId") itemId: Long,
     ): ItemDto
 
+    // Phase 36: 품목 묶음(로트). 모두 갱신된 ItemResponse 를 돌려준다.
+    @POST("households/{householdId}/items/{itemId}/lots")
+    suspend fun addItemLot(
+        @Path("householdId") householdId: Long,
+        @Path("itemId") itemId: Long,
+        @Body body: CreateItemLotRequest,
+    ): ItemDto
+
+    @POST("households/{householdId}/items/{itemId}/lots/{lotId}/consume")
+    suspend fun consumeItemLot(
+        @Path("householdId") householdId: Long,
+        @Path("itemId") itemId: Long,
+        @Path("lotId") lotId: Long,
+        @Body body: ConsumeItemRequest = ConsumeItemRequest(),
+    ): ItemDto
+
+    @POST("households/{householdId}/items/{itemId}/lots/{lotId}/open")
+    suspend fun openItemLot(
+        @Path("householdId") householdId: Long,
+        @Path("itemId") itemId: Long,
+        @Path("lotId") lotId: Long,
+        @Body body: OpenItemLotRequest = OpenItemLotRequest(),
+    ): ItemDto
+
+    @PATCH("households/{householdId}/items/{itemId}/lots/{lotId}")
+    suspend fun updateItemLot(
+        @Path("householdId") householdId: Long,
+        @Path("itemId") itemId: Long,
+        @Path("lotId") lotId: Long,
+        @Body body: UpdateItemLotRequest,
+    ): ItemDto
+
+    @POST("households/{householdId}/items/{itemId}/lots/{lotId}/discard")
+    suspend fun discardItemLot(
+        @Path("householdId") householdId: Long,
+        @Path("itemId") itemId: Long,
+        @Path("lotId") lotId: Long,
+    ): ItemDto
+
     @GET("households/{householdId}/activities")
     suspend fun getActivities(
         @Path("householdId") householdId: Long,

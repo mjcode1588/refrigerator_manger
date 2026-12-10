@@ -1,0 +1,194 @@
+# 06. 품목 묶음(로트) — 유통기한·개봉 상태별 수량 관리 명세
+
+> **상태**: 검토 중 (Review)  
+> **최종 수정일**: 2026-12-10  
+> **관련 문서**: [재고 관리 명세](./02-storage-and-inventory.md), [유통기한 알림](./03-expiry-notification.md), [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [개발 로드맵 Phase 36](../01-planning/02-roadmap.md)
+
+---
+
+## 1. 배경과 목표
+
+지금까지 품목(`items`) 1개에는 수량 1개와 유통기한 1개만 있었습니다. 그래서 아래 상황을 한 품목으로 표현할 수 없었습니다.
+
+- 김 3개를 샀는데 **유통기한이 서로 다름** (2개는 12/20, 1개는 12/31)
+- 김 3개 중 **1개를 뜯어서 반만 먹음** → 미개봉 2개와 개봉한 0.5개는 상하는 속도가 다름
+
+**묶음(로트, lot)** 은 한 품목 안에서 `수량 · 유통기한 · 개봉일`이 같은 단위입니다. 품목은 이름·카테고리·보관 장소·사진을 갖고, 묶음은 실제 수량과 기한을 갖습니다.
+
+```
+김 (품목, 냉장고 > 위칸)           합계 2.5개 · 가장 빠른 기한 12/13
+ ├─ 0.5개 · 개봉 12/10 · ~12/13   ← 개봉분 (먼저 먹음)
+ ├─ 1개   · ~12/20
+ └─ 1개   · ~12/31
+```
+
+## 2. 핵심 규칙
+
+1. **모든 품목은 ACTIVE 묶음을 1개 이상 가진다** (품목이 `ACTIVE`인 동안). 묶음을 따로 만들지 않은 품목은 묶음 1개짜리입니다.
+2. **품목의 `quantity`·`expiry_date`는 묶음에서 계산한 캐시**입니다. 서버가 묶음을 바꿀 때마다 같은 트랜잭션에서 갱신합니다.
+   - `items.quantity` = ACTIVE 묶음 수량 합계
+   - `items.expiry_date` = ACTIVE 묶음 중 가장 빠른 `expiry_date` (모두 NULL이면 NULL)
+   - 그래서 기존 목록 조회·임박 조회(`/items/expiring`)·AI 메뉴 추천·월간 통계·**구버전 앱**은 바뀌지 않고 그대로 동작합니다.
+3. **소비 순서(FIFO)**: 묶음을 지정하지 않고 품목 단위로 소비하면 아래 순서로 차감합니다.
+   1. 개봉한 묶음(`opened_at` 있음) 먼저
+   2. `expiry_date` 빠른 순 (NULL은 맨 뒤)
+   3. `id` 오름차순 (먼저 등록한 것)
+   - 앱의 묶음 목록 표시 순서도 같은 정렬을 씁니다.
+4. 묶음 수량이 0이 되면 그 묶음은 `CONSUMED`. ACTIVE 묶음이 하나도 남지 않으면 품목도 `CONSUMED`. 묶음 폐기로 ACTIVE 묶음이 하나도 남지 않으면 품목은 `DISCARDED`. (일부 소비·일부 폐기가 섞여도 마지막 묶음을 처리한 동작을 따릅니다.)
+5. `expiry_type`(`USE_BY`/`BEST_BEFORE`/`NONE`)은 품목 단위로 유지합니다. `NONE`이면 묶음의 `expiry_date`는 NULL이어야 합니다.
+6. 수량은 소수 둘째 자리까지(기존 `quantity` 규칙과 같음), 묶음 수량은 0보다 커야 합니다(생성·수정 시).
+
+## 3. 사용자 시나리오
+
+| 상황 | 앱에서 하는 일 | 서버 동작 |
+|---|---|---|
+| 기한이 다른 김 3개 등록 | `등록` 탭에서 `유통기한이 다른 묶음 추가`로 `2개 12/20`, `1개 12/31` 입력 | `POST /items`에 `lots` 2개 |
+| 같은 김을 더 사 옴 | 품목 상세 → `묶음 추가` | `POST /items/{id}/lots` |
+| 1개를 뜯어서 반 먹음 | 묶음 `1개 12/20` → `개봉` (개봉 후 기한 입력 선택) → 개봉 묶음에서 `1개 중 반`(Phase 35 프리셋) | `POST .../lots/{lot_id}/open` → `POST .../lots/{new_lot_id}/consume` |
+| 그냥 "하나 먹었어" | 품목 카드 `소비` (묶음 미지정) | `POST /items/{id}/consume` → FIFO 차감 |
+| 개봉분이 상해서 버림 | 개봉 묶음 → `폐기` | `POST .../lots/{lot_id}/discard` |
+| 기한 잘못 입력 | 묶음 → `수정` | `PATCH .../lots/{lot_id}` |
+
+## 4. API 계약
+
+모든 경로 앞에 `/api/v1/households/{household_id}/items/{item_id}`가 붙습니다(품목 생성만 예외). 권한은 기존 품목 API와 같이 `MEMBER`+이고, 다른 가구 품목·묶음은 `404 ITEM_NOT_FOUND` / `404 LOT_NOT_FOUND`입니다. 오류 형식은 공통 `{"error": {"code", "message", ...}}`입니다.
+
+### 4.1 응답: `ItemLotResponse`
+
+```json
+{
+  "id": 41,
+  "item_id": 17,
+  "quantity": 0.5,
+  "initial_quantity": 1.0,
+  "expiry_date": "2026-12-13",
+  "d_day": 3,
+  "expiry_state": "EXPIRING_SOON",
+  "opened_at": "2026-12-10",
+  "memo": null,
+  "status": "ACTIVE",
+  "created_at": "2026-12-10T11:00:00Z",
+  "updated_at": "2026-12-10T11:05:00Z"
+}
+```
+
+- `d_day`·`expiry_state`는 품목과 같은 계산(`compute_expiry_meta`)을 묶음의 `expiry_date`와 품목의 `expiry_type`으로 수행합니다.
+- `initial_quantity`: 묶음을 만들 때의 수량(진행 바 기준).
+- 품목 `initial_quantity`: 묶음을 추가하면 그만큼 늘고, 다 먹은 품목을 묶음 추가로 되살리면 새 묶음 수량으로 바뀝니다. 그 밖에는 ACTIVE 합계보다 작으면 합계로 올립니다.
+
+### 4.2 기존 `ItemResponse`에 추가되는 필드
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `lots` | `ItemLotResponse[]` | **ACTIVE 묶음만**, FIFO 순서. 품목이 `CONSUMED`/`DISCARDED`면 빈 배열 |
+| `lot_count` | `int` | `lots` 길이 |
+
+목록(`GET /items`), 임박(`GET /items/expiring`), 상세, 생성·수정·소비·폐기 응답 등 `ItemResponse`를 돌려주는 모든 곳에 포함합니다(N+1 없이 한 번에 조회). 기존 필드는 의미가 그대로입니다.
+
+### 4.3 품목 생성 `POST /households/{household_id}/items` (확장)
+
+기존 본문에 선택 필드 `lots`를 추가합니다.
+
+```json
+{
+  "location_id": 3, "name": "김", "category": "ETC", "unit": "봉", "expiry_type": "BEST_BEFORE",
+  "lots": [
+    {"quantity": 2, "expiry_date": "2026-12-20"},
+    {"quantity": 1, "expiry_date": "2026-12-31", "memo": "마트 행사분"}
+  ]
+}
+```
+
+- `lots`가 없으면 기존처럼 `quantity`(기본 1)·`expiry_date`로 묶음 1개를 만듭니다.
+- `lots`가 있으면 최상위 `quantity`·`expiry_date`는 무시하고, 품목 캐시는 2절 규칙으로 계산합니다.
+- 묶음 원소: `quantity`(필수, > 0), `expiry_date`(선택), `opened_at`(선택, 오늘 포함 과거 날짜 — 미래 불가), `memo`(선택, ≤ 200자). 1~20개. 위반 시 `422`(기존 검증 오류 형식, `detail`).
+- `expiry_type = NONE`인데 `expiry_date`가 있는 묶음이 있으면 `422`.
+
+### 4.4 품목 수정 `PATCH .../items/{item_id}` (기존 동작 호환)
+
+구버전 앱이 계속 보내는 `quantity`·`expiry_date`를 묶음에 반영합니다.
+
+- **ACTIVE 묶음 1개**: 그 묶음의 `quantity`·`expiry_date`를 바꿉니다(기존과 같은 결과).
+- **ACTIVE 묶음 2개 이상**:
+  - `quantity` 감소 → 차이만큼 FIFO 순서로 묶음에서 차감(0이 된 묶음은 `CONSUMED`).
+  - `quantity` 증가 → 차이만큼 가장 최근에 만든 ACTIVE 묶음에 더함.
+  - `expiry_date` 변경 → `409 ITEM_HAS_MULTIPLE_LOTS` ("묶음이 여러 개인 품목은 묶음별로 기한을 수정하세요."). 다른 필드도 함께 왔다면 아무것도 바꾸지 않습니다. **현재 캐시와 같은 값**이 오면 변경으로 보지 않습니다(구버전 앱이 모든 필드를 보내는 경우).
+- `expiry_type`을 `NONE`으로 바꾸면 ACTIVE 묶음의 `expiry_date`를 모두 비웁니다(묶음 개수와 무관, 규칙 5 유지).
+- 이름·카테고리·장소·메모·사진 등 품목 필드는 기존과 같습니다.
+
+### 4.5 품목 소비 `POST .../items/{item_id}/consume` (확장)
+
+- 본문에 선택 필드 `lot_id`를 추가합니다. 있으면 4.8 묶음 소비와 같습니다.
+- `lot_id`가 없으면 `amount` / `remaining_quantity`(품목 합계 기준)를 FIFO로 분배해 차감합니다. 기존 규칙(미지정·전량 이상이면 전부 소비, `remaining_quantity > 합계`면 `422 INVALID_REMAINING_QUANTITY`)은 그대로입니다.
+- `note`는 기존처럼 품목 `memo`에 기록합니다.
+- 이력 `CONSUMED` 상세에 `lots: [{"lot_id", "consumed", "remaining"}]`를 추가합니다.
+
+### 4.6 품목 폐기·삭제
+
+- `POST .../discard`: ACTIVE 묶음 전부 `DISCARDED`, 품목 `DISCARDED`(기존과 같음).
+- `DELETE .../items/{item_id}`: 묶음도 함께 삭제(`ON DELETE CASCADE`).
+
+### 4.7 묶음 추가 `POST .../items/{item_id}/lots` → `201 ItemResponse`
+
+본문: 4.3의 묶음 원소 1개. 품목이 `ACTIVE`가 아니면 다시 `ACTIVE`로 되돌리고(다 먹은 품목을 다시 사 온 경우) 묶음을 추가합니다. 이력 `LOT_ADDED`.
+
+### 4.8 묶음 소비 `POST .../items/{item_id}/lots/{lot_id}/consume` → `200 ItemResponse`
+
+본문(선택): `amount` 또는 `remaining_quantity`(**이 묶음 기준**), `note`. 의미는 품목 소비와 같습니다. 묶음이 `ACTIVE`가 아니면 `409 LOT_NOT_ACTIVE`. 이력 `CONSUMED`(상세에 `lot_id`).
+
+### 4.9 묶음 개봉 `POST .../items/{item_id}/lots/{lot_id}/open` → `200 ItemResponse`
+
+본문(모두 선택):
+
+| 필드 | 기본값 | 설명 |
+|---|---|---|
+| `quantity` | `min(1, 묶음 수량)` | 개봉할 수량. 묶음 수량 이하, > 0 |
+| `expiry_date` | 원래 묶음 기한 | 개봉 후 기한(예: 개봉 후 3일). `expiry_type = NONE`이면 무시 |
+| `opened_at` | 오늘(서버 KST 날짜) | |
+
+- `quantity`가 묶음 수량보다 크면 `422 INVALID_OPEN_QUANTITY`.
+- `quantity`가 묶음 수량과 같으면 **그 묶음을 그대로** 개봉 상태로 바꿉니다(이력 `new_lot_id`는 `null`).
+- 작으면 **묶음을 나눕니다**: 원래 묶음에서 `quantity`를 빼고, 새 묶음(`opened_at`, 개봉 후 기한, `initial_quantity = quantity`, 원래 묶음 메모 승계)을 만듭니다.
+- 이미 개봉한 묶음이면 `409 LOT_ALREADY_OPENED`. 이력 `LOT_OPENED`(상세: `lot_id`, `new_lot_id`, `quantity`).
+
+### 4.10 묶음 수정 `PATCH .../items/{item_id}/lots/{lot_id}` → `200 ItemResponse`
+
+본문(모두 선택): `quantity`(> 0), `expiry_date`, `clear_expiry_date: true`, `opened_at`, `clear_opened_at: true`, `memo`, `clear_memo: true`. ACTIVE 묶음만 수정 가능(`409 LOT_NOT_ACTIVE`). 이력 `LOT_UPDATED`(변경 전후 값).
+
+### 4.11 묶음 폐기 `POST .../items/{item_id}/lots/{lot_id}/discard` → `200 ItemResponse`
+
+묶음 `DISCARDED`. 마지막 ACTIVE 묶음이었으면 품목도 `DISCARDED`. 이력 `LOT_DISCARDED`.
+
+### 4.12 장보기 → 재고 이동
+
+장보기 구매 항목을 재고로 옮기는 기존 흐름(`shopping_items`)은 **같은 이름·같은 보관 장소의 ACTIVE 품목이 있어도 새 품목을 만듭니다**(기존 동작 유지). 기존 품목에 묶음으로 합치는 기능은 이번 범위가 아닙니다.
+
+## 5. Android 화면
+
+- **품목 카드**: 합계 수량, 가장 빠른 기한(D-day). 묶음이 2개 이상이면 `묶음 2` 배지, 개봉 묶음이 있으면 `개봉` 배지.
+- **품목 상세 시트**: `묶음` 섹션에 ACTIVE 묶음을 FIFO 순서로 나열(수량, 기한·D-day, 개봉일, 메모). 묶음을 누르면 그 묶음 기준 소비 카드(Phase 35 1개 단위 프리셋 포함)와 `개봉`·`수정`·`폐기` 버튼. 섹션 아래 `묶음 추가`.
+  - 묶음이 1개뿐이면 섹션을 접어 기존 화면과 거의 같게 보입니다(기존 소비 카드가 그 묶음을 대상으로 동작).
+- **개봉 다이얼로그**: 개봉 수량(기본 1), 개봉 후 기한(`원래 기한 유지`(기본, 서버 기본값과 같음) / `오늘부터 N일`(기본 3일) / 날짜 선택). 기한 없는 품목이면 기한 선택을 숨깁니다.
+- **`개봉` 칩 색**: D-day 상태 색(주황·빨강 등)과 헷갈리지 않도록 기한 상태 토큰이 아닌 중립·강조 토큰을 씁니다.
+- **등록 탭**: 수량·유통기한 입력 아래 `유통기한이 다른 묶음 추가`. 누르면 수량+기한 행이 추가되고, 행이 2개 이상이면 `lots`로 전송.
+- **알림(WorkManager)**: 기존처럼 품목 `expiry_date`(= 가장 빠른 묶음 기한) 기준. 알림 문구에 묶음이 2개 이상이면 해당 묶음 수량을 덧붙입니다(예: `김 1봉이 내일까지예요`).
+- **로컬 캐시(Room)**: 품목 행에 묶음 목록을 JSON으로 보관(TypeConverter). DB 버전 증가, 캐시이므로 파괴적 마이그레이션 허용.
+
+### 5.1 공통 구현 규칙
+- 활동 이력은 `entity_type = ITEM`, `entity_id = 품목 id`로 기록하고 묶음 id는 상세(`lot_id`, `new_lot_id`)에 넣습니다.
+- 묶음을 바꾸는 요청은 품목 `updated_at`도 갱신합니다(앱 동기화·최근순 정렬).
+- 품목·마지막 묶음 폐기 시 품목 `quantity`·`expiry_date` 캐시는 폐기 시점 값을 유지합니다(기존 폐기 동작). 소비로 0이 되면 수량 0.
+- 묶음이 하나도 없는 ACTIVE 품목(롤백 후 FastAPI가 만든 품목 등)은 첫 변경 요청 때 품목 캐시 값으로 묶음 1개를 만듭니다.
+
+## 6. 하위 호환
+
+- 구버전 앱: 새 필드는 무시(`ignoreUnknownKeys`), 품목 `quantity`·`expiry_date`는 캐시로 계속 정확, 수정은 4.4 규칙으로 처리. 묶음이 여러 개인 품목의 기한 수정만 `409`가 납니다.
+- 기존 데이터: 마이그레이션 `0012`가 모든 품목에 묶음 1개를 만듭니다(품목 수량·기한·상태 복사, `opened_at` NULL).
+- FastAPI(롤백용 `legacy/`)는 묶음을 모릅니다. 롤백하면 `item_lots` 테이블은 무시되고 품목 캐시 값으로 동작합니다(묶음 정보만 잃음).
+
+## 변경 이력
+
+| 날짜 | 변경 내용 | 주요 파일 |
+|---|---|---|
+| 2026-12-10 | 구현 중 계약 확정 — `expiry_state` 실제 값 `EXPIRING_SOON`, 같은 기한 PATCH 허용, `NONE` 전환 시 묶음 기한 비움, `INVALID_OPEN_QUANTITY`, `opened_at` 오늘 포함, 품목 `initial_quantity` 규칙, 개봉 다이얼로그 기본값·칩 색, 5.1 공통 구현 규칙 | `docs/03-features/06-item-lots.md` |
+| 2026-12-10 | 최초 작성 — 품목 묶음(로트) 모델, FIFO 소비, 개봉(분할), 하위 호환 규칙, API·Android 화면 계약 (`Phase 36`) | `docs/03-features/06-item-lots.md` |

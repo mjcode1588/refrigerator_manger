@@ -1,6 +1,7 @@
 //! `app/api/routers/items.py` 포팅 — 재고 품목 CRUD/소비/폐기/통계/사진 업로드 URL.
 
 pub mod common;
+pub mod lots;
 
 use std::collections::HashMap;
 
@@ -11,6 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
 use rust_decimal::Decimal;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -31,6 +33,11 @@ use crate::time::{KST, serde_dt, today_kst, utc_now};
 use common::{
     QueryMap, blank_to_none, check_enum, check_len, check_opt_len, de_decimal_opt, decimal_to_f64,
     err_ge, err_gt, err_le, placeholders, present,
+};
+use lots::{
+    LotInput, LotRow, LotUsage, NewLot, apply_cache, apply_item_patch_to_lots,
+    clear_active_lot_expiry, ensure_active_lots, fetch_active_lots, fetch_active_lots_by_household,
+    fifo_deduct, insert_lot, save_lots, to_lot_response, usages_json, validate_create_lots,
 };
 
 pub fn router() -> Router<AppState> {
@@ -63,6 +70,7 @@ pub fn router() -> Router<AppState> {
             "/households/{household_id}/items/{item_id}/discard",
             post(discard_item),
         )
+        .merge(lots::router())
 }
 
 const EXPIRY_TYPES: &[&str] = &["USE_BY", "BEST_BEFORE", "NONE"];
@@ -141,6 +149,15 @@ async fn save_item(tx: &mut Tx, original: &ItemRow, item: &ItemRow) -> AppResult
     if !item.differs(original) {
         return Ok(());
     }
+    write_item(tx, item).await
+}
+
+/// 묶음 변경 시: 품목 캐시가 같아도 `updated_at` 을 갱신해 동기화·최근순 정렬에 반영한다.
+async fn save_item_touch(tx: &mut Tx, item: &ItemRow) -> AppResult<()> {
+    write_item(tx, item).await
+}
+
+async fn write_item(tx: &mut Tx, item: &ItemRow) -> AppResult<()> {
     tx.execute(
         "UPDATE items SET location_id = $1, name = $2, category = $3, quantity = $4, initial_quantity = $5, \
          unit = $6, expiry_date = $7, expiry_type = $8, status = $9, memo = $10, detail_image_key = $11, \
@@ -211,6 +228,9 @@ pub struct ItemResponse {
     pub thumb_image_url: Option<String>,
     #[serde(with = "serde_dt")]
     pub updated_at: DateTime<Utc>,
+    /// Phase 36: ACTIVE 묶음 (FIFO 순서). 품목이 ACTIVE 가 아니면 빈 배열.
+    pub lots: Vec<lots::ItemLotResponse>,
+    pub lot_count: usize,
 }
 
 fn to_item_response(
@@ -218,8 +238,19 @@ fn to_item_response(
     item: &ItemRow,
     paths: &HashMap<i64, String>,
     alert_days: i64,
+    item_lots: &[LotRow],
 ) -> ItemResponse {
-    let (d_day, expiry_state) = compute_expiry_meta(item.expiry_date, alert_days, today_kst());
+    let today = today_kst();
+    let (d_day, expiry_state) = compute_expiry_meta(item.expiry_date, alert_days, today);
+    let lots: Vec<lots::ItemLotResponse> = if item.status == "ACTIVE" {
+        item_lots
+            .iter()
+            .filter(|l| l.status == "ACTIVE")
+            .map(|l| to_lot_response(l, alert_days, today))
+            .collect()
+    } else {
+        Vec::new()
+    };
     ItemResponse {
         id: item.id,
         household_id: item.household_id,
@@ -241,6 +272,8 @@ fn to_item_response(
         detail_image_url: build_media_url(&state.settings, item.detail_image_key.as_deref()),
         thumb_image_url: build_media_url(&state.settings, item.thumb_image_key.as_deref()),
         updated_at: item.updated_at,
+        lot_count: lots.len(),
+        lots,
     }
 }
 
@@ -320,7 +353,8 @@ async fn reload_response(
         .await?
         .ok_or_else(|| AppError::internal("item vanished", "NoResultFound"))?;
     let (_, paths) = location_paths(tx, household_id).await?;
-    Ok(to_item_response(state, &item, &paths, 3))
+    let item_lots = fetch_active_lots(tx, item_id).await?;
+    Ok(to_item_response(state, &item, &paths, 3, &item_lots))
 }
 
 fn qty_detail(item: &ItemRow) -> serde_json::Value {
@@ -390,6 +424,11 @@ async fn list_items(
         .iter()
         .map(ItemRow::from_row)
         .collect::<AppResult<_>>()?;
+    let lots_by_item = if status == "ACTIVE" {
+        fetch_active_lots_by_household(&mut tx, household_id).await?
+    } else {
+        HashMap::new()
+    };
     tx.commit().await?;
 
     match sort.as_str() {
@@ -411,7 +450,10 @@ async fn list_items(
     Ok(Json(
         items
             .iter()
-            .map(|it| to_item_response(&state, it, &paths, 3))
+            .map(|it| {
+                let l = lots_by_item.get(&it.id).map(Vec::as_slice).unwrap_or(&[]);
+                to_item_response(&state, it, &paths, 3, l)
+            })
             .collect(),
     ))
 }
@@ -443,11 +485,15 @@ async fn list_expiring_items(
         .iter()
         .map(ItemRow::from_row)
         .collect::<AppResult<_>>()?;
+    let lots_by_item = fetch_active_lots_by_household(&mut tx, household_id).await?;
     tx.commit().await?;
     Ok(Json(
         items
             .iter()
-            .map(|it| to_item_response(&state, it, &paths, within_days))
+            .map(|it| {
+                let l = lots_by_item.get(&it.id).map(Vec::as_slice).unwrap_or(&[]);
+                to_item_response(&state, it, &paths, within_days, l)
+            })
             .collect(),
     ))
 }
@@ -644,6 +690,9 @@ pub struct CreateItemRequest {
     detail_image_key: Option<String>,
     #[serde(default)]
     thumb_image_key: Option<String>,
+    /// Phase 36: 있으면 최상위 quantity·expiry_date 는 무시하고 묶음별로 등록.
+    #[serde(default)]
+    lots: Option<Vec<LotInput>>,
 }
 
 fn default_category() -> String {
@@ -657,13 +706,15 @@ fn default_expiry_type() -> String {
 }
 
 impl CreateItemRequest {
-    fn validate(mut self) -> AppResult<(Self, Decimal)> {
+    /// → (본문, 등록할 묶음들). `lots` 가 없으면 `quantity`(기본 1)·`expiry_date` 로 묶음 1개.
+    fn validate(mut self) -> AppResult<(Self, Vec<NewLot>)> {
         self.name = self.name.trim().to_string();
         check_len(&["body", "name"], &self.name, 1, 150)?;
         self.category = self.category.trim().to_uppercase();
         check_len(&["body", "category"], &self.category, 1, 30)?;
+        let lots_input = self.lots.take();
         let quantity = self.quantity.unwrap_or(Decimal::ONE);
-        if quantity <= Decimal::ZERO {
+        if lots_input.is_none() && quantity <= Decimal::ZERO {
             return Err(err_gt(&["body", "quantity"], "0"));
         }
         self.unit = self.unit.trim().to_string();
@@ -683,7 +734,17 @@ impl CreateItemRequest {
             0,
             255,
         )?;
-        Ok((self, quantity))
+        let lots = match lots_input {
+            Some(lots) => validate_create_lots(lots, &self.expiry_type)?,
+            None => vec![NewLot {
+                quantity: q2(quantity),
+                initial_quantity: q2(quantity),
+                expiry_date: self.expiry_date,
+                opened_at: None,
+                memo: None,
+            }],
+        };
+        Ok((self, lots))
     }
 }
 
@@ -692,7 +753,9 @@ async fn create_item(
     member: HouseholdMember,
     ApiJson(body): ApiJson<CreateItemRequest>,
 ) -> AppResult<(StatusCode, Json<ItemResponse>)> {
-    let (body, quantity) = body.validate()?;
+    let (body, new_lots) = body.validate()?;
+    let quantity = q2(new_lots.iter().map(|l| l.quantity).sum());
+    let expiry_date = new_lots.iter().filter_map(|l| l.expiry_date).min();
     let household_id = member.household_id;
     let user_id = member.user.id;
 
@@ -721,7 +784,7 @@ async fn create_item(
                 quantity,
                 quantity,
                 &body.unit,
-                body.expiry_date,
+                expiry_date,
                 &body.expiry_type,
                 &body.memo,
                 &detail_key,
@@ -733,6 +796,17 @@ async fn create_item(
             ],
         )
         .await?;
+    for lot in &new_lots {
+        insert_lot(&mut tx, id, household_id, user_id, lot).await?;
+    }
+    let mut detail = json!({
+        "name": body.name,
+        "quantity": decimal_to_f64(&quantity),
+        "unit": body.unit,
+    });
+    if new_lots.len() > 1 {
+        detail["lot_count"] = json!(new_lots.len());
+    }
     record_activity(
         &mut tx,
         household_id,
@@ -740,11 +814,7 @@ async fn create_item(
         "ITEM",
         id,
         "CREATED",
-        Some(json!({
-            "name": body.name,
-            "quantity": decimal_to_f64(&quantity),
-            "unit": body.unit,
-        })),
+        Some(detail),
     )
     .await?;
     let resp = reload_response(&state, &mut tx, household_id, id).await?;
@@ -760,8 +830,9 @@ async fn get_item(
     let mut tx = state.db.begin().await?;
     let item = get_item_or_404(&mut tx, member.household_id, item_id).await?;
     let (_, paths) = location_paths(&mut tx, member.household_id).await?;
+    let item_lots = fetch_active_lots(&mut tx, item.id).await?;
     tx.commit().await?;
-    Ok(Json(to_item_response(&state, &item, &paths, 3)))
+    Ok(Json(to_item_response(&state, &item, &paths, 3, &item_lots)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -869,8 +940,28 @@ async fn update_item(
     if let Some(c) = &body.category {
         item.category = validate_category_code(&mut tx, household_id, c).await?;
     }
+    // Phase 36: quantity·expiry_date 는 묶음에 반영한 뒤 캐시로 다시 계산 (4.4 호환 규칙).
+    // 묶음이 여러 개인데 기한을 바꾸려 하면 409 — 다른 필드도 바꾸지 않도록 가장 먼저 처리한다.
+    // expiry_type 을 NONE 으로 바꾸면 ACTIVE 묶음 기한을 모두 비운다(묶음 개수 무관) → 기한 변경 요청은 무시.
+    let lots_applied = item.status == "ACTIVE";
+    let to_none = lots_applied && body.expiry_type.as_deref() == Some("NONE");
+    let new_expiry = if to_none {
+        None
+    } else if body.clear_expiry_date {
+        Some(None)
+    } else {
+        body.expiry_date.map(Some)
+    };
+    if lots_applied {
+        apply_item_patch_to_lots(&mut tx, &mut item, body.quantity, new_expiry).await?;
+    }
+    if to_none {
+        clear_active_lot_expiry(&mut tx, &mut item).await?;
+    }
     if let Some(q) = body.quantity {
-        item.quantity = q;
+        if !lots_applied {
+            item.quantity = q;
+        }
         if q > item.initial_quantity {
             item.initial_quantity = q;
         }
@@ -878,10 +969,8 @@ async fn update_item(
     if let Some(u) = &body.unit {
         item.unit = u.clone();
     }
-    if body.clear_expiry_date {
-        item.expiry_date = None;
-    } else if body.expiry_date.is_some() {
-        item.expiry_date = body.expiry_date;
+    if !lots_applied && let Some(e) = new_expiry {
+        item.expiry_date = e;
     }
     if let Some(et) = &body.expiry_type {
         item.expiry_type = et.clone();
@@ -949,6 +1038,9 @@ pub struct ConsumeItemRequest {
     remaining_quantity: Option<Decimal>,
     #[serde(default)]
     note: Option<String>,
+    /// Phase 36: 지정하면 그 묶음 기준 소비 (`POST .../lots/{lot_id}/consume` 과 같음).
+    #[serde(default)]
+    lot_id: Option<i64>,
 }
 
 impl ConsumeItemRequest {
@@ -972,8 +1064,8 @@ impl ConsumeItemRequest {
     }
 }
 
-/// `body: ConsumeItemRequest | None = None` — 빈 본문/null 이면 None.
-fn parse_optional_consume_body(bytes: &[u8]) -> AppResult<Option<ConsumeItemRequest>> {
+/// `body: Model | None = None` — 빈 본문/null 이면 None.
+fn parse_optional_body<T: DeserializeOwned>(bytes: &[u8]) -> AppResult<Option<T>> {
     if bytes.iter().all(|b| b.is_ascii_whitespace()) {
         return Ok(None);
     }
@@ -985,7 +1077,7 @@ fn parse_optional_consume_body(bytes: &[u8]) -> AppResult<Option<ConsumeItemRequ
         ));
     }
     let de = &mut serde_json::Deserializer::from_slice(bytes);
-    match serde_path_to_error::deserialize::<_, Option<ConsumeItemRequest>>(de) {
+    match serde_path_to_error::deserialize::<_, Option<T>>(de) {
         Ok(v) => Ok(v),
         Err(e) => {
             let path = e.path().to_string();
@@ -1021,13 +1113,25 @@ async fn consume_item(
     ApiPath((_, item_id)): ApiPath<(i64, i64)>,
     body: Bytes,
 ) -> AppResult<Json<ItemResponse>> {
-    let body = parse_optional_consume_body(&body)?
+    let body = parse_optional_body::<ConsumeItemRequest>(&body)?
         .map(ConsumeItemRequest::validate)
         .transpose()?
         .unwrap_or_default();
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
     let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    if let Some(lot_id) = body.lot_id {
+        let resp =
+            lots::consume_single_lot(&state, &mut tx, &member, &original, lot_id, &body).await?;
+        tx.commit().await?;
+        return Ok(Json(resp));
+    }
+    if original.status == "ACTIVE" {
+        let resp = consume_item_fifo(&state, &mut tx, &member, &original, &body).await?;
+        tx.commit().await?;
+        return Ok(Json(resp));
+    }
+    // 비활성 품목: 묶음 없이 기존 동작 그대로.
     let mut item = original.clone();
     let before = item.quantity;
 
@@ -1085,6 +1189,68 @@ async fn consume_item(
     Ok(Json(resp))
 }
 
+/// ACTIVE 품목의 품목 단위 소비 — 합계 기준 `amount`/`remaining_quantity` 를 FIFO 로 묶음에 분배.
+async fn consume_item_fifo(
+    state: &AppState,
+    tx: &mut Tx,
+    member: &HouseholdMember,
+    original: &ItemRow,
+    body: &ConsumeItemRequest,
+) -> AppResult<ItemResponse> {
+    let household_id = member.household_id;
+    let originals = ensure_active_lots(tx, original).await?;
+    let before = q2(originals.iter().map(|l| l.quantity).sum());
+    let consume = if let Some(remaining) = body.remaining_quantity {
+        if remaining > before {
+            return Err(AppError::new(
+                "INVALID_REMAINING_QUANTITY",
+                "남은 수량은 현재 보유 수량보다 클 수 없습니다.",
+                422,
+            ));
+        }
+        q2(before - q2(remaining))
+    } else if body.amount.is_none_or(|a| a >= before) {
+        before
+    } else {
+        q2(body.amount.unwrap_or_default())
+    };
+    let mut item_lots = originals.clone();
+    let usages: Vec<LotUsage> = fifo_deduct(&mut item_lots, consume);
+    save_lots(tx, &originals, &item_lots).await?;
+    let mut item = original.clone();
+    if !apply_cache(&mut item, &item_lots) {
+        item.quantity = q2(Decimal::ZERO);
+        item.status = "CONSUMED".into();
+    }
+    if let Some(note) = &body.note {
+        item.memo = Some(note.clone());
+    }
+    item.updated_by = member.user.id;
+
+    let mut detail = json!({
+        "name": item.name,
+        "consumed": decimal_to_f64(&consume),
+        "remaining": decimal_to_f64(&item.quantity),
+        "unit": item.unit,
+        "lots": usages_json(&usages),
+    });
+    if let Some(note) = &body.note {
+        detail["note"] = json!(note);
+    }
+    save_item_touch(tx, &item).await?;
+    record_activity(
+        tx,
+        household_id,
+        member.user.id,
+        "ITEM",
+        item.id,
+        "CONSUMED",
+        Some(detail),
+    )
+    .await?;
+    reload_response(state, tx, household_id, item.id).await
+}
+
 async fn discard_item(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -1096,6 +1262,12 @@ async fn discard_item(
     let mut item = original.clone();
     item.status = "DISCARDED".into();
     item.updated_by = member.user.id;
+    // Phase 36: ACTIVE 묶음도 전부 폐기 (품목 수량·기한 캐시는 폐기 시점 값 유지 — 기존 동작)
+    tx.execute(
+        "UPDATE item_lots SET status = 'DISCARDED', updated_at = $1 WHERE item_id = $2 AND status = 'ACTIVE'",
+        params![utc_now(), item.id],
+    )
+    .await?;
     save_item(&mut tx, &original, &item).await?;
     record_activity(
         &mut tx,

@@ -2,6 +2,7 @@ package com.fridge.manager.core.database
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 
 @Database(
     entities = [
@@ -10,9 +11,11 @@ import androidx.room.RoomDatabase
         ShoppingItemEntity::class,
         CategoryEntity::class,
     ],
-    version = 4,
+    // Phase 36: 품목 묶음 JSON 컬럼 추가 (캐시이므로 파괴적 마이그레이션)
+    version = 5,
     exportSchema = false,
 )
+@TypeConverters(ItemLotConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun locationDao(): LocationDao
     abstract fun itemDao(): ItemDao

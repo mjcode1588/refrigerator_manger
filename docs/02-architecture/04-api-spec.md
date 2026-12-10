@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-10  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -95,6 +95,13 @@
 | `POST` | `/households/{household_id}/items/{item_id}/consume` | 소비 처리 (`amount` 또는 `remaining_quantity` 지정 시 부분 수량 차감·남은 양 기록, 미지정 또는 0 남김 시 `CONSUMED` 전환, `note` 선택) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/discard` | 폐기 처리 (`DISCARDED` 전환) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/items/{item_id}` | 오등록 품목 영구 삭제 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items/{item_id}/lots` | **Phase 36** 묶음 추가 (`201`, 다 먹은 품목이면 `ACTIVE`로 복귀) | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/items/{item_id}/lots/{lot_id}` | **Phase 36** 묶음 수량·기한·개봉일·메모 수정 (`clear_*` 지원, 비활성 묶음 `409 LOT_NOT_ACTIVE`) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items/{item_id}/lots/{lot_id}/consume` | **Phase 36** 묶음 기준 소비 (`amount`/`remaining_quantity`/`note`) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items/{item_id}/lots/{lot_id}/open` | **Phase 36** 개봉: 일부 수량이면 묶음 분할 + 개봉 후 기한 (`409 LOT_ALREADY_OPENED`) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items/{item_id}/lots/{lot_id}/discard` | **Phase 36** 묶음 폐기 (마지막 묶음이면 품목 `DISCARDED`) | `MEMBER`+ |
+
+> **Phase 36 품목 묶음(로트)**: 모든 `ItemResponse`에 `lots`(ACTIVE 묶음, FIFO 순서)·`lot_count`가 추가되고, 품목 `quantity`·`expiry_date`는 묶음 합계·최솟값 캐시입니다. 품목 생성은 선택 `lots[]`, 품목 소비는 선택 `lot_id`와 FIFO 분배를 지원하며, 묶음이 여러 개인 품목의 `PATCH expiry_date`는 `409 ITEM_HAS_MULTIPLE_LOTS`입니다. 요청·응답·오류 상세는 [품목 묶음 명세 4절](../03-features/06-item-lots.md#4-api-계약)이 기준입니다.
 
 ### 2.6 변경 이력 (`activities`)
 | Method | Endpoint | 설명 | 권한 |
@@ -535,3 +542,4 @@
 | 2026-12-05 | `POST /households/{id}/shopping-items/move-to-inventory` 일괄 입고, `GET /households/{id}/items/stats` 월간 소비·폐기 통계, `POST /auth/refresh` 5초 회전 유예 및 `GZipMiddleware` 응답 압축 명세 추가 (Phase 16) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | AI 메뉴 추천 가구당 일일 한도 기본값 `1` → `3`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`), `/status` 예시 갱신 (Phase 29) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |

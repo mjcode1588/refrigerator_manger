@@ -33,6 +33,9 @@ import com.fridge.manager.data.repository.ServerUnavailableException
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.FeatureRequestItem
+import com.fridge.manager.domain.item.LotInput
+import com.fridge.manager.domain.item.LotUpdateInput
+import com.fridge.manager.domain.item.OpenLotInput
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
@@ -997,6 +1000,72 @@ class MainViewModel @Inject constructor(
             }
         }.onFailure { _message.value = it.message }
     }
+
+    // ---- Phase 36: 품목 묶음(로트) ----
+
+    /** 묶음 작업 공통: 실행 → 이력 갱신 → 품목이 더 이상 ACTIVE 가 아니면 다시 담기 안내. */
+    private fun runLotAction(
+        itemId: Long,
+        successMessage: String,
+        failureMessage: String,
+        action: suspend (hhId: Long) -> String,
+    ) = viewModelScope.launch {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val targetItem = activeItems.value.find { it.id == itemId }
+        runCatching {
+            val status = action(hhId)
+            runCatching { _activities.value = repository.getActivities(hhId) }
+            if (status != "ACTIVE") {
+                runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+                if (targetItem != null) {
+                    _readdPromptItem.value = targetItem
+                    return@runCatching
+                }
+            }
+            _message.value = successMessage
+        }.onFailure { _message.value = readableError(it, failureMessage) }
+    }
+
+    fun addItemLot(itemId: Long, lot: LotInput) = runLotAction(
+        itemId = itemId,
+        successMessage = "묶음을 추가했어요.",
+        failureMessage = "묶음 추가에 실패했습니다.",
+    ) { hhId -> repository.addItemLot(hhId, itemId, lot) }
+
+    fun consumeItemLot(
+        itemId: Long,
+        lotId: Long,
+        remainingQuantity: Double?,
+        note: String?,
+    ) = runLotAction(
+        itemId = itemId,
+        successMessage = if (remainingQuantity != null && remainingQuantity > 0.0) {
+            "먹고 남은 양을 기록했습니다."
+        } else {
+            "묶음을 다 먹었어요."
+        },
+        failureMessage = "소비 기록에 실패했습니다.",
+    ) { hhId ->
+        repository.consumeItemLot(hhId, itemId, lotId, remainingQuantity = remainingQuantity, note = note)
+    }
+
+    fun openItemLot(itemId: Long, lotId: Long, input: OpenLotInput) = runLotAction(
+        itemId = itemId,
+        successMessage = "개봉 처리했어요.",
+        failureMessage = "개봉 처리에 실패했습니다.",
+    ) { hhId -> repository.openItemLot(hhId, itemId, lotId, input) }
+
+    fun updateItemLot(itemId: Long, lotId: Long, input: LotUpdateInput) = runLotAction(
+        itemId = itemId,
+        successMessage = "묶음 정보를 수정했어요.",
+        failureMessage = "묶음 수정에 실패했습니다.",
+    ) { hhId -> repository.updateItemLot(hhId, itemId, lotId, input) }
+
+    fun discardItemLot(itemId: Long, lotId: Long) = runLotAction(
+        itemId = itemId,
+        successMessage = "묶음을 폐기했어요.",
+        failureMessage = "묶음 폐기에 실패했습니다.",
+    ) { hhId -> repository.discardItemLot(hhId, itemId, lotId) }
 
     fun addFoodItemToShopping(item: FoodItem) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch

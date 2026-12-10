@@ -206,6 +206,54 @@ data class CreateItemRequest(
     val memo: String? = null,
     @SerialName("detail_image_key") val detailImageKey: String? = null,
     @SerialName("thumb_image_key") val thumbImageKey: String? = null,
+    // Phase 36: 2개 이상이면 묶음별 수량·기한으로 등록 (있으면 서버가 최상위 quantity·expiry_date 무시)
+    val lots: List<CreateItemLotRequest>? = null,
+)
+
+/** Phase 36: 품목 생성 `lots[]` 원소이자 `POST .../items/{id}/lots` 본문. */
+@Serializable
+data class CreateItemLotRequest(
+    val quantity: Double,
+    @SerialName("expiry_date") val expiryDate: String? = null,
+    @SerialName("opened_at") val openedAt: String? = null,
+    val memo: String? = null,
+)
+
+/** Phase 36: `POST .../lots/{lot_id}/open` 본문 (모두 선택, 생략 시 서버 기본값). */
+@Serializable
+data class OpenItemLotRequest(
+    val quantity: Double? = null,
+    @SerialName("expiry_date") val expiryDate: String? = null,
+    @SerialName("opened_at") val openedAt: String? = null,
+)
+
+/** Phase 36: `PATCH .../lots/{lot_id}` 본문. */
+@Serializable
+data class UpdateItemLotRequest(
+    val quantity: Double? = null,
+    @SerialName("expiry_date") val expiryDate: String? = null,
+    @SerialName("clear_expiry_date") val clearExpiryDate: Boolean = false,
+    @SerialName("opened_at") val openedAt: String? = null,
+    @SerialName("clear_opened_at") val clearOpenedAt: Boolean = false,
+    val memo: String? = null,
+    @SerialName("clear_memo") val clearMemo: Boolean = false,
+)
+
+/** Phase 36: `ItemLotResponse`. */
+@Serializable
+data class ItemLotDto(
+    val id: Long,
+    @SerialName("item_id") val itemId: Long,
+    val quantity: Double,
+    @SerialName("initial_quantity") val initialQuantity: Double? = null,
+    @SerialName("expiry_date") val expiryDate: String? = null,
+    @SerialName("d_day") val dDay: Int? = null,
+    @SerialName("expiry_state") val expiryState: String? = null,
+    @SerialName("opened_at") val openedAt: String? = null,
+    val memo: String? = null,
+    val status: String = "ACTIVE",
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
 )
 
 @Serializable
@@ -231,6 +279,8 @@ data class ConsumeItemRequest(
     val amount: Double? = null,
     @SerialName("remaining_quantity") val remainingQuantity: Double? = null,
     val note: String? = null,
+    // Phase 36: 있으면 그 묶음만 소비, 없으면 서버가 FIFO로 분배. 묶음 소비 API 본문에서는 비워 둔다.
+    @SerialName("lot_id") val lotId: Long? = null,
 )
 
 @Serializable
@@ -255,6 +305,9 @@ data class ItemDto(
     @SerialName("detail_image_url") val detailImageUrl: String? = null,
     @SerialName("thumb_image_url") val thumbImageUrl: String? = null,
     @SerialName("updated_at") val updatedAt: String,
+    // Phase 36: ACTIVE 묶음(FIFO 순서). 구버전 서버는 보내지 않으므로 빈 목록.
+    val lots: List<ItemLotDto> = emptyList(),
+    @SerialName("lot_count") val lotCount: Int? = null,
 )
 
 @Serializable

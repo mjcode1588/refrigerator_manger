@@ -1035,6 +1035,11 @@ private fun ActivityCompactRow(log: ActivityLogItem) {
         "DISCARDED", "DELETED" -> Triple("삭제", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
         "MOVED" -> Triple("이동", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
         "JOINED" -> Triple("참여", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
+        // Phase 36: 품목 묶음 이력
+        "LOT_ADDED" -> Triple("묶음 추가", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
+        "LOT_UPDATED" -> Triple("묶음 수정", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
+        "LOT_OPENED" -> Triple("개봉", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
+        "LOT_DISCARDED" -> Triple("묶음 폐기", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
         else -> Triple(log.actionType, FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
     }
 

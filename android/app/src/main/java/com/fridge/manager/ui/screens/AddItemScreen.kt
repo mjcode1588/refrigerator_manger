@@ -142,7 +142,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.ImageCompressor
+import com.fridge.manager.core.network.CreateItemLotRequest
 import com.fridge.manager.core.network.CreateItemRequest
+import com.fridge.manager.domain.item.CreateLotsPlan
+import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
@@ -858,91 +861,41 @@ private fun AddItemForm(
                 }
             }
 
-            // Quantity & Unit
+            // Unit (Phase 36: 수량은 아래 `수량 · 유통기한` 행으로 이동)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "수량 및 단위",
+                    text = "단위",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = FreshKitchenColors.TextPrimary,
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(FreshKitchenColors.SurfaceMuted)
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Stitch stepper with teal + button
-                    Row(
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(FreshKitchenColors.SurfaceMuted)
-                            .padding(horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(FreshKitchenColors.SurfaceWhite)
-                                .clickable { if (qty > 1.0) qty -= 1.0 },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("−", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        }
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)) {
-                                    append(if (qty % 1.0 == 0.0) qty.toInt().toString() else qty.toString())
-                                }
-                                withStyle(SpanStyle(fontSize = 12.sp, color = FreshKitchenColors.TextMuted)) {
-                                    append(" 수량")
-                                }
-                            },
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(FreshKitchenColors.Primary)
-                                .clickable { qty += 1.0 },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("+", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-                        }
-                    }
-
-                    // Unit soft input
-                    Row(
-                        modifier = Modifier
-                            .weight(0.9f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(FreshKitchenColors.SurfaceMuted)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "단위:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FreshKitchenColors.TextMuted,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        BasicTextField(
-                            value = unit,
-                            onValueChange = { unit = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = FreshKitchenColors.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                    Text(
+                        text = "단위:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextMuted,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    BasicTextField(
+                        value = unit,
+                        onValueChange = { unit = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = FreshKitchenColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        cursorBrush = SolidColor(FreshKitchenColors.Primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 Row(
@@ -1046,51 +999,19 @@ private fun AddItemForm(
                             }
                         }
                     }
-
-                    if (expiryType != "NONE") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(FreshKitchenColors.SurfaceWhite)
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BasicTextField(
-                                value = expiryDate,
-                                onValueChange = { expiryDate = it },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = FreshKitchenColors.TextPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월").forEach { (days, label) ->
-                                Surface(
-                                    onClick = { expiryDate = LocalDate.now().plusDays(days).toString() },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = FreshKitchenColors.SurfaceWhite,
-                                    border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = FreshKitchenColors.TextPrimary,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
+
+            // Phase 36: 수량 · 유통기한 행 (2개 이상이면 `lots` 로 등록) — Stitch `1c4da1b2…`
+            LotRowsSection(
+                draft = draft,
+                quantity = qty,
+                onQuantityChange = { qty = it },
+                expiryDate = expiryDate,
+                onExpiryDateChange = { expiryDate = it },
+                unit = unit,
+                hasExpiry = expiryType != "NONE",
+            )
 
             // Memo (optional)
             Row(
@@ -1148,19 +1069,31 @@ private fun AddItemForm(
                     Button(
                         onClick = {
                             if (name.isNotBlank() && !draft.isSubmitting) {
-                                onSubmit(
-                                    CreateItemRequest(
-                                        locationId = locationId,
-                                        name = name.trim(),
-                                        category = category,
-                                        quantity = qty,
-                                        unit = unit.ifBlank { "개" },
-                                        expiryDate = if (expiryType == "NONE") null else expiryDate.trim().ifBlank { null },
-                                        expiryType = expiryType,
-                                        memo = memo.trim().ifBlank { null },
-                                    ),
-                                    compressedPhotos,
+                                val base = CreateItemRequest(
+                                    locationId = locationId,
+                                    name = name.trim(),
+                                    category = category,
+                                    quantity = qty,
+                                    unit = unit.ifBlank { "개" },
+                                    expiryDate = if (expiryType == "NONE") null else expiryDate.trim().ifBlank { null },
+                                    expiryType = expiryType,
+                                    memo = memo.trim().ifBlank { null },
                                 )
+                                // Phase 36: 행이 2개 이상이면 `lots` 로 보내고, 1개면 기존 요청 그대로
+                                when (val plan = ItemLots.buildCreateLots(draft.lotRows, expiryType)) {
+                                    is CreateLotsPlan.Invalid -> draft.submitError = plan.message
+                                    is CreateLotsPlan.Single -> onSubmit(base, compressedPhotos)
+                                    is CreateLotsPlan.Multiple -> onSubmit(
+                                        base.copy(
+                                            quantity = plan.totalQuantity,
+                                            expiryDate = plan.lots.mapNotNull { it.expiryDate }.minOrNull(),
+                                            lots = plan.lots.map {
+                                                CreateItemLotRequest(quantity = it.quantity, expiryDate = it.expiryDate)
+                                            },
+                                        ),
+                                        compressedPhotos,
+                                    )
+                                }
                             }
                         },
                         enabled = name.isNotBlank() && !draft.isSubmitting && !isCompressingPhoto,
@@ -1210,4 +1143,187 @@ private fun AddItemForm(
     }
 }
 
+/**
+ * Phase 36: `수량 · 유통기한` 섹션. 행마다 수량 스테퍼 + 날짜 칸, 2번째 행부터 삭제 버튼,
+ * 아래 `유통기한이 다른 묶음 추가`. 행이 2개 이상이면 `합계 3봉 · 묶음 2개` 요약을 보여준다.
+ * 첫 행은 기존 초안 필드([quantity]·[expiryDate])이고 나머지는 [AddItemDraftState.extraLots].
+ * 기한 없음이면 묶음 행을 쓰지 않는다 (첫 행 수량만).
+ */
+@Composable
+private fun LotRowsSection(
+    draft: AddItemDraftState,
+    quantity: Double,
+    onQuantityChange: (Double) -> Unit,
+    expiryDate: String,
+    onExpiryDateChange: (String) -> Unit,
+    unit: String,
+    hasExpiry: Boolean,
+) {
+    val extras = if (hasExpiry) draft.extraLots else emptyList()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (hasExpiry) "수량 · 유통기한" else "수량",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = FreshKitchenColors.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            if (extras.isNotEmpty()) {
+                Text(
+                    text = ItemLots.totalSummary(
+                        totalQuantity = quantity + extras.sumOf { it.quantity },
+                        unit = unit,
+                        lotCount = 1 + extras.size,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FreshKitchenColors.TextMuted,
+                )
+            }
+        }
 
+        LotDraftRowCard(
+            quantity = quantity,
+            onQuantityChange = onQuantityChange,
+            expiryDate = expiryDate,
+            onExpiryDateChange = onExpiryDateChange,
+            hasExpiry = hasExpiry,
+            onRemove = null,
+        )
+        if (hasExpiry) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월").forEach { (days, label) ->
+                    Surface(
+                        onClick = { onExpiryDateChange(LocalDate.now().plusDays(days).toString()) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = FreshKitchenColors.SurfaceWhite,
+                        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.TextPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        extras.forEachIndexed { index, row ->
+            LotDraftRowCard(
+                quantity = row.quantity,
+                onQuantityChange = { draft.updateExtraLot(index, row.copy(quantity = it)) },
+                expiryDate = row.expiryDate,
+                onExpiryDateChange = { draft.updateExtraLot(index, row.copy(expiryDate = it)) },
+                hasExpiry = true,
+                onRemove = { draft.removeExtraLot(index) },
+            )
+        }
+
+        if (hasExpiry && draft.canAddLotRow) {
+            Surface(
+                onClick = { draft.addLotRow() },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = FreshKitchenColors.AccentSurface,
+                border = BorderStroke(1.dp, FreshKitchenColors.AccentBorder),
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = FreshKitchenColors.Primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "유통기한이 다른 묶음 추가",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = FreshKitchenColors.Primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LotDraftRowCard(
+    quantity: Double,
+    onQuantityChange: (Double) -> Unit,
+    expiryDate: String,
+    onExpiryDateChange: (String) -> Unit,
+    hasExpiry: Boolean,
+    onRemove: (() -> Unit)?,
+) {
+    val validDate = expiryDate.isBlank() || ItemLots.parseDate(expiryDate) != null
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = FreshKitchenColors.SurfaceWhite,
+        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+    ) {
+        Row(
+            modifier = Modifier.padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LotQuantityStepper(
+                value = quantity,
+                onDecrease = { if (quantity > 1.0) onQuantityChange(quantity - 1.0) },
+                onIncrease = { onQuantityChange(quantity + 1.0) },
+            )
+            if (hasExpiry) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(FreshKitchenColors.SurfaceMuted)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicTextField(
+                        value = expiryDate,
+                        onValueChange = onExpiryDateChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = if (validDate) FreshKitchenColors.TextPrimary else MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        cursorBrush = SolidColor(FreshKitchenColors.Primary),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarToday,
+                        contentDescription = null,
+                        tint = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (onRemove != null) {
+                IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "묶음 삭제",
+                        tint = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
