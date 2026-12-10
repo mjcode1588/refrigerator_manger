@@ -494,8 +494,8 @@ Phase 36 배포 후 운영 VM 점검에서, Phase 12에 완료로 체크된 일�
 Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 오면 지금은 새 품목이 하나 더 생겨 목록에 `김`이 두 줄로 보입니다. 장보기 `냉장고에 넣기`와 등록 탭에서 같은 이름의 품목이 이미 있으면 **그 품목의 새 묶음으로 추가**할 수 있게 합니다. 명세: [06-item-lots.md](../03-features/06-item-lots.md) 4.12·5.3, [04-shopping-list.md](../03-features/04-shopping-list.md). 작업은 Phase 36처럼 Herdr 멀티 에이전트(`server/`·`android/`)로 나눠 진행합니다.
 - [x] **설계 문서 선 업데이트 및 Phase 38 등록** (`02-roadmap.md`, `06-item-lots.md`, `04-shopping-list.md`, `04-api-spec.md`)
 - [x] **Stitch 시안**: `냉장고에 넣기` 시트의 `기존 품목에 묶음으로 추가` 행, 등록 탭의 같은 이름 품목 안내 카드(`8d9fd19f6e634b3481e011ea4d0dcca8`)
-- [ ] **서버 구현 (`server/`)**: `move-to-inventory` 원소에 `merge_into_item_id`(선택), 단위 불일치 `409 MERGE_UNIT_MISMATCH`, 기한 없는 품목에 기한 `422`, 응답 `merged_item_ids`, 이력 `LOT_ADDED`(`source: SHOPPING`), 통합 테스트(SQLite + PostgreSQL)
-- [ ] **Android 구현 (`android/`)**: 같은 품목 찾기 순수 함수(이름 정규화·단위 일치), `냉장고에 넣기` 행별 합치기 스위치(기본 켬)·후보 선택, 등록 탭 안내 카드 → 묶음 추가(`POST .../lots`), 단위 테스트
+- [x] **서버 구현 (`server/`)**: `move-to-inventory` 원소에 `merge_into_item_id`(선택), 단위 불일치 `409 MERGE_UNIT_MISMATCH`, 기한 없는 품목에 기한 `422`, 응답 `merged_item_ids`, 이력 `LOT_ADDED`(`source: SHOPPING`), 통합 테스트 3개(SQLite + PostgreSQL, PR #7 CI 통과), `scripts/e2e_api.py` 합치기 시나리오(8a)
+- [x] **Android 구현 (`android/`)**: 같은 품목 찾기 순수 함수(이름 정규화·단위 일치), `냉장고에 넣기` 행별 합치기 스위치(기본 켬)·후보 선택, 등록 탭 안내 카드 → 묶음 추가(`POST .../lots`, 중간 실패 시 추가된 행 제거로 재시도 중복 방지), 등록 탭 단위 미수정 시 이름만으로 찾기, 단위 테스트 36개 추가(총 179개 통과)·`assembleDebug` 성공
 - [ ] **통합 검증**: `cargo fmt/clippy/test`, Gradle `testDebugUnitTest`·`assembleDebug`, 운영 DB 복제본 리허설(`scripts/e2e_api.py` 합치기 시나리오 추가)
 
 ---
@@ -510,6 +510,7 @@ Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 �
 
 ## 변경 이력
 
+- **2026-12-10**: **Phase 38 구현 (Herdr 멀티 에이전트 `server-merge`·`android-merge`)** — 서버: `add_lot` 핵심을 `add_lot_to_item`으로 분리해 장보기 합치기와 공유, `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH`, 통합 테스트 3개(PR #7 CI SQLite+PostgreSQL 통과). Android: `SameItemMatcher`, `냉장고에 넣기` 합치기 스위치·후보 선택, 등록 탭 안내 카드, 단위 테스트 179개 통과. 리드 결정: 장소는 경로 전체, 등록 탭 단위 미수정 시 이름만으로 찾기, 중간 실패 시 추가된 묶음 행 제거, 묶음 메모 200자 자르기.
 - **2026-12-10**: **Phase 37 완료(ampere-watcher 제외)·Phase 38 등록** — 운영 VM에 `cron`이 없어 일일 DB 백업이 한 번도 돌지 않았던 것을 발견, systemd 타이머로 실가동하고 복원 리허설(행 수 일치) 통과. Phase 29 밀린 체크 2건 확인 후 완료 처리, VM `.env` 중복 키 2개 정리. 무료 티어 리소스 점검, 배포 이미지·빌드 캐시 자동 정리(`deploy-server.yml`, 최신 `<sha>` 3개 유지). Phase 38(다시 산 품목을 기존 품목 묶음으로 합치기) 명세·체크리스트 등록.
 - **2026-12-10**: **Phase 35·36 운영 배포 완료** — PR #5 머지 배포에서 운영 마이그레이션 `0012_add_item_lots` 적용(품목 14 → 묶음 14 백필, ACTIVE 품목 중 묶음 없는 것 0), 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, APK v0.1.38 배포(health `latest_android_version_code` 38). 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.
 - **2026-12-10**: **Phase 36 운영 DB 복제본 리허설 통과** — 브랜치 이미지(로컬 Docker 빌드)를 VM으로 옮겨 운영 DB 복제본에서 마이그레이션 `0012_add_item_lots` 적용, 백필 정합성(묶음 없는 품목 0, 수량·상태·기한 불일치 0), API E2E 65/65(묶음 시나리오 8개 포함) 통과 후 정리. 배포 전 운영 DB 백업 `~/db-backups/fridge-pre-phase36-*.sql.gz`.
