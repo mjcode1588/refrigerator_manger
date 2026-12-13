@@ -81,7 +81,7 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `HttpLoggingInterceptor.redactHeader("Authorization")` 마스킹, `proguard-rules.pro` 직렬화/Retrofit 규칙 추가 및 `.gitignore`에 `android/local.properties` 등록
 - [x] **GitHub Actions CI/CD (`deploy-server.yml`) 보완**:
   - [x] `uv sync --frozen --extra dev` 및 `uv run --extra dev` 적용으로 `[project.optional-dependencies] dev`(`ruff`, `pytest`) 미설치 오류(`Failed to spawn: ruff`) 해결 및 `ruff check` 린트 통과 확인
-- [ ] Android ↔ OCI 백엔드 API(Phase 25부터 Rust) ↔ PostgreSQL 종단간(E2E) 연동 검증 (Oracle ADB는 Phase 25에서 지원 종료)
+- [ ] Android ↔ OCI 백엔드 API(Phase 25부터 Rust) ↔ PostgreSQL 종단간(E2E) 연동 검증 (Oracle ADB는 Phase 25에서 지원 종료) *(앱 네트워크 계층 ↔ 서버 계약은 Phase 39에서 86/86 통과, 실기기 화면 E2E는 남음)*
 - [ ] 네트워크 오프라인/지연 상황에서의 Room 캐시 폴백 및 에러 처리 검증
 - [x] 무료 티어 리소스 사용량(CPU/RAM/DB 스토리지/트래픽) 및 7일 미사용 자동 중지/일시정지 대응 점검 *(2026-12-10 Phase 37에서 점검 — 결과는 Phase 37 참고)*
 - [ ] 가족 구성원 기기 설치(APK 배포 또는 Google Play 내부 테스트 트랙) 및 추후 확장 기능(바코드/AI/레시피 등) 검토
@@ -498,6 +498,13 @@ Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 �
 - [x] **Android 구현 (`android/`)**: 같은 품목 찾기 순수 함수(이름 정규화·단위 일치), `냉장고에 넣기` 행별 합치기 스위치(기본 켬)·후보 선택, 등록 탭 안내 카드 → 묶음 추가(`POST .../lots`, 중간 실패 시 추가된 행 제거로 재시도 중복 방지), 등록 탭 단위 미수정 시 이름만으로 찾기, 단위 테스트 36개 추가(총 179개 통과)·`assembleDebug` 성공
 - [x] **통합 검증**: `cargo fmt/clippy/test` SQLite·PostgreSQL(PR #7 CI), Gradle `testDebugUnitTest`(179개)·`assembleDebug`, 운영 DB 복제본 리허설(브랜치 이미지 → VM, 묶음 정합성 불일치 0, `scripts/e2e_api.py` 73/73 — 합치기 시나리오 8개 포함)
 
+### Phase 39: Android 클라이언트 ↔ Rust 서버 계약 E2E (Android SDK 없이 JVM 실행)
+Phase 5의 `Android ↔ 백엔드 ↔ PostgreSQL 종단간 연동 검증` 중 **앱 네트워크 계층** 부분을 자동화합니다. 지금까지의 API E2E(`scripts/e2e_api.py`)는 Python으로 서버만 검증해서, 앱의 Kotlin DTO가 실제 서버 응답을 받아들이는지(필수 필드 누락·타입 불일치 시 `SerializationException`)는 확인되지 않았습니다. 앱 원본 `ApiService.kt`·`Dtos.kt`를 그대로 JVM에서 컴파일해 실행 중인 서버에 붙입니다. 앱 소스는 바꾸지 않습니다.
+- [x] **도구 추가 (`tools/android-api-contract/`)**: 앱과 같은 Retrofit 2.11·kotlinx.serialization 1.7.3·`Json { ignoreUnknownKeys; coerceInputValues }` 설정. 인증·가구/초대/참여·카테고리·보관 장소·품목·사진 업로드·묶음(추가/소비/개봉 분할/수정/폐기)·변경 이력·장보기·`냉장고에 넣기`(새 품목 + Phase 38 합치기)·AI 메뉴(stub, 비동기 폴링·부족 재료 장보기 추가)·진단·의견·로그아웃 후 refresh 차단 — 앱 `ApiService` 메서드 전부를 호출하는 86개 검증
+- [x] **검증**: 로컬 `fridge-server`(main `9d4a632`) SQLite·PostgreSQL 16 각각 **86/86 통과**. 절차: [03-testing-strategy.md](../04-guides/03-testing-strategy.md) 4.6
+- [ ] **실기기/에뮬레이터 화면 E2E**: Room 캐시·UI·WorkManager까지 포함한 종단간 확인 *(Android SDK·KVM 필요 — 이 세션 환경에서는 불가)*
+- [ ] **오프라인/지연 Room 폴백 검증**: Robolectric 또는 계측 테스트 *(Android SDK 필요)*
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -510,6 +517,7 @@ Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 �
 
 ## 변경 이력
 
+- **2026-12-13**: **Phase 39 등록·완료(실기기 E2E·오프라인 검증 제외)** — 앱 원본 `ApiService.kt`·`Dtos.kt`를 JVM에서 컴파일해 실행 중인 서버를 호출하는 클라이언트 계약 E2E `tools/android-api-contract/` 추가, 로컬 `fridge-server`(SQLite·PostgreSQL) 86/86 통과. Phase 5 E2E 항목에 진행 상황 주석. (`tools/android-api-contract/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-10**: **Phase 37·38 운영 배포 완료** — PR #7 머지 배포: 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, 서버 오류 로그 0건, 품목 14·묶음 14 유지, APK v0.1.39 배포(health `latest_android_version_code` 39). 배포 후 이미지 정리가 처음 실행되어 `fridge-server`·`fridge-ai-worker` 최근 `<sha>` 태그 3개만 남김, 빌드 캐시 8.2GB → 3.2GB, 디스크 34% → 23%. 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.
 - **2026-12-10**: **Phase 38 운영 DB 복제본 리허설 통과** — 마이그레이션 없음, 묶음 정합성 불일치 0, API E2E 73/73(합치기 시나리오 8개 포함), 서버 오류 로그 0건.
 - **2026-12-10**: **Phase 38 구현 (Herdr 멀티 에이전트 `server-merge`·`android-merge`)** — 서버: `add_lot` 핵심을 `add_lot_to_item`으로 분리해 장보기 합치기와 공유, `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH`, 통합 테스트 3개(PR #7 CI SQLite+PostgreSQL 통과). Android: `SameItemMatcher`, `냉장고에 넣기` 합치기 스위치·후보 선택, 등록 탭 안내 카드, 단위 테스트 179개 통과. 리드 결정: 장소는 경로 전체, 등록 탭 단위 미수정 시 이름만으로 찾기, 중간 실패 시 추가된 묶음 행 제거, 묶음 메모 200자 자르기.

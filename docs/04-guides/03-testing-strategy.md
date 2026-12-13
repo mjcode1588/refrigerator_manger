@@ -220,9 +220,23 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 
 > 2026-12-10 리허설에서 운영 `.env`의 `CORS_ALLOW_ORIGINS=*`로 Rust 서버가 기동 시 panic하는 결함이 발견되어 Phase 34에서 수정했습니다. 배포 전 리허설을 반드시 거치는 이유입니다.
 
+### 4.6 Android 클라이언트 계약 E2E (Phase 39, Android SDK 불필요)
+`scripts/e2e_api.py`는 서버만 검증합니다. 앱이 실제로 쓰는 요청 본문과 응답 디코딩이 서버와 맞는지는 **앱 원본 `ApiService.kt`·`Dtos.kt`를 JVM에서 컴파일한** `tools/android-api-contract/`로 확인합니다. Retrofit·kotlinx.serialization 버전과 `Json { ignoreUnknownKeys = true; coerceInputValues = true }` 설정은 앱(`AppModule.provideJson`)과 같습니다. 응답에 DTO 필수 필드가 없거나 타입이 다르면 앱과 똑같이 `SerializationException`으로 실패합니다.
+
+1. **서버 기동** (운영 서버 금지 — 테스트 계정·가구가 생성됨): 로컬 `fridge-server`를 `AI_MENU_MODE=stub`, `RATE_LIMIT_ENABLED=false`, `MAX_REGISTERED_USERS` 충분히 크게, SQLite 또는 PostgreSQL로 띄웁니다. 4.5절 VM 임시 서버(`127.0.0.1:18000`)에도 그대로 쓸 수 있습니다.
+2. **실행** (JDK 21, Gradle 8.x):
+   ```bash
+   cd tools/android-api-contract && gradle run --args="http://127.0.0.1:18000/api/v1/ <FAMILY_REGISTRATION_CODE>"
+   ```
+3. **범위**: 앱 `ApiService`의 모든 메서드 — 인증(가입·로그인·refresh·로그아웃 후 재사용 차단, 오류 봉투 `ApiErrorEnvelope` 파싱), 가구·초대·참여·구성원, 카테고리·보관 장소 CRUD, 품목 등록(단일·묶음)·조회·임박·통계·사진 업로드/교체/삭제·소비·폐기, 묶음 추가·소비·개봉 분할·수정·폐기, 변경 이력, 장보기 CRUD·`냉장고에 넣기`(Phase 38 합치기 포함)·완료 비우기, AI 메뉴 상태·사용량·비동기 생성 폴링·부족 재료 장보기 추가, 진단 리포트, 의견 — 총 86개 검증
+4. **2026-12-13 결과**: main `9d4a632` 서버, SQLite·PostgreSQL 16 각각 **86/86 통과**
+
+> 앱 DTO(`Dtos.kt`)나 서버 응답 스키마를 바꾸는 PR은 이 검사를 함께 돌립니다. Room 캐시·UI·오프라인 폴백은 이 도구의 범위 밖이며 Android SDK가 있는 환경의 계측 테스트로 확인합니다.
+
 ---
 
 ## 변경 이력
+- **2026-12-13**: **Phase 39 Android 클라이언트 계약 E2E 추가** — 4.6절 신설(앱 원본 `ApiService`·DTO를 JVM에서 컴파일해 서버 호출, 86개 검증, SQLite·PostgreSQL 86/86 통과). (`docs/04-guides/03-testing-strategy.md`, `tools/android-api-contract/`)
 - **2026-12-10**: **Phase 34 배포 전 리허설 절차 추가** — 4.5절 신설(운영 DB 복제본 + 임시 Rust 서버 기반 API E2E 57개, 운영 읽기 전용 스모크, 정리 절차), CORS 와일드카드 회귀 테스트(`server/tests/health.rs`). (`docs/04-guides/03-testing-strategy.md`, `server/tests/health.rs`)
 - **2026-12-09**: **Phase 26 Python AI 워커 테스트 반영** — 2.7절 신설(워커 pytest `tests/test_ai_worker.py`: 헬스·토큰 `401`·요청/응답·오류 `details.usage` 계약 / Rust 가짜 워커 HTTP 서버 테스트: 위임·사용량 기록·`fast` 폴백·비폴백 오류·`/status` 실효값), 4.2절 CI `worker-test` Job(`ruff` + 워커 pytest, `deploy` 선행 조건) 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/tests/test_ai_worker.py`)
 - **2026-12-09**: **Phase 25 백엔드 Rust 전환 반영** — 백엔드 테스트를 `cargo test`(단위 55개 + 통합 140개 = 195개, SQLite/`TEST_PG_URL` PostgreSQL 모드) 기준으로 재작성, AI 파이프라인 테스트를 fast/stub 구조로 축소(LangGraph/DeepAgents 계층 삭제), FastAPI ↔ Rust 차등 비교 하네스(`scripts/parity_check.py`, 533/554 일치·허용 차이 21건) 및 CI(`cargo fmt`/`clippy`/`test` + PostgreSQL 서비스) 반영. (`docs/04-guides/03-testing-strategy.md`, `server/tests/`, `scripts/parity_check.py`, `.github/workflows/deploy-server.yml`)
