@@ -16,6 +16,7 @@ from __future__ import annotations
 import itertools
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -453,6 +454,10 @@ def _search_available(status: AiQuotaBucketStatus) -> bool:
 # ---------------------------------------------------------------------------
 
 
+class WorkerDeadlineExceeded(TimeoutError):
+    """Phase 66: the per-request worker deadline passed (classified as `504 AI_TIMEOUT`)."""
+
+
 class AiUsageContext:
     """Routing/recording facade passed through one recommendation run."""
 
@@ -474,6 +479,21 @@ class AiUsageContext:
         self.notices: list[str] = []
         self.synthesis_model: str | None = None
         self.search_skipped = False
+        # Phase 66: 절대 마감 시각(time.monotonic 기준). None이면 전체 제한 없음(이전 동작).
+        self.deadline: float | None = None
+
+    # --- deadline (Phase 66) -----------------------------------------------
+    def remaining_seconds(self) -> float | None:
+        if self.deadline is None:
+            return None
+        return self.deadline - time.monotonic()
+
+    def check_deadline(self, where: str) -> None:
+        """Raise `WorkerDeadlineExceeded` once the request deadline has passed, so no further
+        LLM or search call starts after the Rust server has given up on this request."""
+        remaining = self.remaining_seconds()
+        if remaining is not None and remaining <= 0:
+            raise WorkerDeadlineExceeded(f"worker deadline exceeded before {where}")
 
     # --- status -----------------------------------------------------------
     def statuses(self, *, include_reservations: bool = True) -> dict[str, AiQuotaBucketStatus]:

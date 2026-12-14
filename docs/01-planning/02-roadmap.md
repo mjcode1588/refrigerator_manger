@@ -734,9 +734,9 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 66: AI 워커 전체 제한 시간 (워커·서버)
 AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120초에 포기해도 워커 스레드는 SUPERVISOR 호출·검색을 계속해, 기록되지 않는 사용량이 생기고 스레드가 쌓일 수 있습니다.
-- [ ] **마감 시각 전달**: 서버가 워커 요청에 남은 시간(마감)을 보내고, 워커는 LLM 호출 제한 시간·재시도를 남은 시간 안으로 줄이며 마감이 지나면 도구·LLM 호출을 멈추고 `504 AI_TIMEOUT`(사용량 포함)으로 끝냄
-- [ ] **서버 설정 보정**: `PY_AI_WORKER_TIMEOUT_SECONDS`가 작업 전체 제한 시간을 다 써서 빠른 추천으로 넘어갈 시간이 없지 않도록 제한
-- [ ] **테스트**: 워커 pytest, `cargo test` SQLite·PostgreSQL
+- [x] **마감 시각 전달**: 서버가 워커 요청에 남은 시간(마감)을 보내고, 워커는 LLM 호출 제한 시간·재시도를 남은 시간 안으로 줄이며 마감이 지나면 도구·LLM 호출을 멈추고 `504 AI_TIMEOUT`(사용량 포함)으로 끝냄 — 요청 `deadline_seconds`(HTTP 제한 시간 − 5초), 재시도 1회·호출 직전 제한 시간 축소, LLM 시작 콜백·Gemini 검색 도구에서 마감 확인
+- [x] **서버 설정 보정**: `PY_AI_WORKER_TIMEOUT_SECONDS`가 작업 전체 제한 시간을 다 써서 빠른 추천으로 넘어갈 시간이 없지 않도록 제한 — `min(설정값, 작업 제한 시간 − 90)`(상한 최소 10초), 기본값에서는 120초 그대로
+- [x] **테스트**: 워커 pytest, `cargo test` SQLite·PostgreSQL — 워커 테스트 7개 추가(`test_ai_worker.py` 28개 통과), Rust 설정 단위 테스트 1개 추가·요청 본문 테스트 확장(SQLite·PostgreSQL 각 271개 통과)
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -744,6 +744,7 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 66 구현** — 서버가 워커 요청에 `deadline_seconds`(보정한 HTTP 제한 시간 − 5초)를 보내고, 워커는 SUPERVISOR 재시도 1회·LLM 호출마다 제한 시간을 남은 시간으로 줄이며 마감이 지나면 LLM·Gemini 검색을 시작하지 않고 `504 AI_TIMEOUT`(사용량 포함)으로 끝냄(Rust는 사용량 기록 후 `fast` 폴백). 워커 HTTP 제한 시간은 `fast` 폴백 90초를 남기도록 보정(상한 최소 10초). 워커 pytest 7개·Rust 테스트 1개 추가(SQLite·PostgreSQL 각 271개 통과). (`server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `server/tests/ai_py_worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `server/.env.example`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-14**: **Phase 65·66 등록(구현 전)** — 인증·AI 워커 교차 검토 결과: 리프레시 토큰 재사용 감지 경합·JWT 알고리즘 검증(65), AI 워커 전체 제한 시간(66). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 62·63 병합, 보완** — 병합 후 교차 검토에서 보관 장소 연쇄 삭제가 `media_uploads` → 품목 순으로 잠가 품목 수정·삭제·사진 정리와 교착할 수 있음을 확인, PostgreSQL에서 품목 행을 먼저 잠그도록 수정하고 전역 잠금 순서에 `media_uploads` 추가. `cargo test` SQLite·PostgreSQL 각 270개 통과. (`server/src/routes/locations.rs`, `server/src/services/household_lock.rs`, `server/tests/media_uploads.rs`)
 - **2026-12-14**: **Phase 63 구현** — 전역 잠금 순서(가구 advisory lock → 보관 장소 행 → 장보기 행 → 품목 행 → 묶음 행, 같은 단계는 id 순)를 `household_lock.rs`에 문서화하고 맞춤: `냉장고에 넣기`는 장보기 행·합칠 품목 행을 id 순으로 먼저 잠금(잠그기 전에 보이던 행이 사라지면 Phase 51과 같이 `409 SHOPPING_ITEM_ALREADY_MOVED`), 카테고리 삭제는 카테고리 가구 잠금 뒤 장보기 → 품목 순으로 id 순 잠금 후 일괄 수정, 품목 수정은 이동할 장소를 품목보다 먼저 확인·잠금, 로그인 실패 카운터는 잠금 만료 판단까지 한 문장 `UPDATE … CASE`로 처리. 테스트 4개 추가(SQLite·PostgreSQL 각 262개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)

@@ -91,6 +91,8 @@ class WorkerRequest(BaseModel):
     usage_totals: dict[QuotaBucketKey, BucketUsageTotals] = Field(default_factory=dict)
     household_id: int | None = None
     recommendation_id: int | None = None
+    # Phase 66: 서버가 이 요청을 기다리는 남은 시간(초). 없으면 전체 제한 없음(이전 동작).
+    deadline_seconds: float | None = Field(default=None, gt=0, le=3600)
 
 
 def _usage_entry_json(entry: UsageEntry) -> dict[str, Any]:
@@ -189,6 +191,8 @@ def run_deepagents(payload: WorkerRequest) -> JSONResponse:
         provider_preference=payload.provider_preference or payload.request.provider_preference,
         strict=payload.strict,
     )
+    if payload.deadline_seconds is not None:
+        ctx.deadline = time.monotonic() + payload.deadline_seconds
     stage_holder = {"stage": "init"}
     started = time.perf_counter()
     try:

@@ -1439,6 +1439,36 @@ def build_usage_callback(
     from langchain_core.callbacks import BaseCallbackHandler
 
     class _UsageCallback(BaseCallbackHandler):
+        # Phase 66: 마감 초과 예외가 LangChain에 삼켜지지 않고 그래프 밖으로 전파되도록 한다.
+        raise_error = True
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.llm: Any | None = None
+            self.base_timeout: float | None = None
+
+        def on_chat_model_start(self, serialized: Any, messages: Any, **kwargs: Any) -> None:
+            self._before_call()
+
+        def on_llm_start(self, serialized: Any, prompts: Any, **kwargs: Any) -> None:
+            self._before_call()
+
+        def _before_call(self) -> None:
+            """Stop before a new LLM call once the deadline has passed and shrink the HTTP
+            timeout of the next call to the remaining budget (Phase 66)."""
+            ctx.check_deadline("llm_call")
+            remaining = ctx.remaining_seconds()
+            if remaining is None or self.llm is None or self.base_timeout is None:
+                return
+            timeout = max(1.0, min(self.base_timeout, remaining))
+            root_client = getattr(self.llm, "root_client", None)
+            if root_client is None or not hasattr(root_client, "with_options"):
+                return
+            try:
+                self.llm.root_client = root_client.with_options(timeout=timeout)
+            except Exception:  # pragma: no cover - 클라이언트 구조가 바뀐 경우 기존 제한 유지
+                logger.debug("could not shrink SUPERVISOR timeout", exc_info=True)
+
         def on_llm_end(self, response: Any, **kwargs: Any) -> None:
             for generations in getattr(response, "generations", []) or []:
                 for gen in generations:
@@ -1547,11 +1577,13 @@ def build_grounded_search_tools(ctx: AiUsageContext) -> tuple[Any, Any]:
     @tool
     def google_recipe_search(query: str) -> str:
         """Google 검색(Gemini Grounding)으로 실존 한국어 레시피·유튜브 영상 URL을 찾습니다."""
+        ctx.check_deadline("recipe_search")
         return grounded_research(ctx, TASK_RECIPE_RESEARCH, query[:500]) or unavailable
 
     @tool
     def google_price_search(query: str) -> str:
         """Google 검색(Gemini Grounding)으로 식재료의 마트·온라인 쇼핑 가격과 링크를 찾습니다."""
+        ctx.check_deadline("price_search")
         return grounded_research(ctx, TASK_PRICE_RESEARCH, query[:500]) or unavailable
 
     return google_recipe_search, google_price_search
@@ -1617,18 +1649,27 @@ def _run_live_langgraph_deepagent(
         from langchain_openai import ChatOpenAI
 
         model_name = bucket_configs()[bucket].model_name
+        usage_callback = build_usage_callback(
+            ctx, bucket=bucket, model_name=model_name, task_role=TASK_SUPERVISOR
+        )
+        base_timeout = float(settings.ai_menu_timeout_seconds)
+        llm_limits: dict[str, Any] = {"timeout": base_timeout}
+        remaining = ctx.remaining_seconds()
+        if remaining is not None:
+            # Phase 66: 남은 시간 안에서만 호출 — 재시도 1회, 호출당 제한 = min(기본, 남은 시간)
+            ctx.check_deadline("build_agent")
+            llm_limits = {"timeout": max(1.0, min(base_timeout, remaining)), "max_retries": 1}
         llm = ChatOpenAI(
             model=model_name,
             api_key=settings.openai_api_key,
             use_responses_api=True,
-            timeout=settings.ai_menu_timeout_seconds,
             max_tokens=settings.ai_max_output_tokens_per_call,
-            callbacks=[
-                build_usage_callback(
-                    ctx, bucket=bucket, model_name=model_name, task_role=TASK_SUPERVISOR
-                )
-            ],
+            callbacks=[usage_callback],
+            **llm_limits,
         )
+        if remaining is not None:
+            usage_callback.llm = llm
+            usage_callback.base_timeout = base_timeout
         recipe_tool: Any | None = None
         price_tool: Any | None = None
         if bucket_configs()[BUCKET_GEMINI_FREE].configured:

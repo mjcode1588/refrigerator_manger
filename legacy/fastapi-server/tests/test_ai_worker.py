@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -424,6 +425,100 @@ def test_exception_is_classified_and_consumed_usage_returned(
             "search_calls": 0,
         }
     ]
+
+
+# ---------------------------------------------------------------------------
+# Phase 66: per-request deadline (`deadline_seconds`)
+# ---------------------------------------------------------------------------
+
+
+def _supervisor_usage_entry() -> dict[str, Any]:
+    return {
+        "provider": BUCKET_OPENAI_BULK,
+        "model_name": settings.openai_bulk_model,
+        "task_role": "SUPERVISOR",
+        "input_tokens": 3000,
+        "output_tokens": 500,
+        "total_tokens": 3500,
+        "search_calls": 0,
+    }
+
+
+def test_deadline_stops_search_tool_and_returns_timeout_with_usage(
+    worker_client: TestClient,
+    worker_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
+    monkeypatch.setattr(menu_agent, "GeminiClient", _FakeGemini)
+    _FakeGemini.calls = []
+
+    def slow_then_search(captured: dict[str, Any]) -> None:
+        time.sleep(1.2)  # 마감(1초)을 넘긴 뒤 검색 도구 호출
+        _call_recipe_tool(captured)
+        captured["after_search"] = True
+
+    worker_env["action"] = slow_then_search
+    res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=1), headers=HEADERS)
+    assert res.status_code == 504, res.text
+    error = res.json()["error"]
+    assert error["code"] == "AI_TIMEOUT"
+    assert error["details"]["stage"] == "deep_research"
+    assert error["details"]["usage"] == [_supervisor_usage_entry()]
+    # 마감 뒤에는 검색(Gemini)을 호출하지 않고 파이프라인이 멈춘다
+    assert _FakeGemini.calls == []
+    assert "after_search" not in worker_env
+
+
+def test_deadline_stops_next_llm_call_before_network(
+    worker_client: TestClient,
+    worker_env: dict[str, Any],
+) -> None:
+    def slow_then_llm(captured: dict[str, Any]) -> None:
+        llm = captured["llm"]
+        captured["max_retries"] = llm.max_retries
+        captured["timeout"] = llm.request_timeout
+        time.sleep(1.2)
+        # 시작 콜백에서 마감 초과로 멈추므로 실제 OpenAI 요청은 나가지 않는다
+        llm.invoke("다음 단계")
+        captured["after_llm"] = True
+
+    worker_env["action"] = slow_then_llm
+    res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=1), headers=HEADERS)
+    assert res.status_code == 504, res.text
+    error = res.json()["error"]
+    assert error["code"] == "AI_TIMEOUT"
+    assert error["details"]["usage"] == [_supervisor_usage_entry()]
+    assert "after_llm" not in worker_env
+    assert worker_env["max_retries"] == 1
+    assert worker_env["timeout"] <= 1
+
+
+def test_deadline_shrinks_llm_timeout_and_retries(
+    worker_client: TestClient, worker_env: dict[str, Any]
+) -> None:
+    res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=30), headers=HEADERS)
+    assert res.status_code == 200, res.text
+    llm = worker_env["llm"]
+    assert llm.max_retries == 1
+    assert 0 < llm.request_timeout <= 30
+
+
+def test_without_deadline_keeps_previous_llm_limits(
+    worker_client: TestClient, worker_env: dict[str, Any]
+) -> None:
+    res = worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+    assert res.status_code == 200, res.text
+    llm = worker_env["llm"]
+    assert llm.request_timeout == settings.ai_menu_timeout_seconds
+    assert llm.max_retries is None  # SDK 기본 재시도(2회) 그대로
+
+
+@pytest.mark.parametrize("value", [0, -1, "x"])
+def test_invalid_deadline_is_validation_error(worker_client: TestClient, value: Any) -> None:
+    res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=value), headers=HEADERS)
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 # ---------------------------------------------------------------------------

@@ -376,7 +376,8 @@ async fn worker_request_body_matches_contract() {
             "strict",
             "usage_totals",
             "household_id",
-            "recommendation_id"
+            "recommendation_id",
+            "deadline_seconds"
         ]
     );
     assert_eq!(
@@ -407,6 +408,8 @@ async fn worker_request_body_matches_contract() {
     );
     assert_eq!(body["household_id"], 7);
     assert_eq!(body["recommendation_id"], 42);
+    // Phase 66: 워커 HTTP 제한 시간(기본 120초)보다 5초 짧은 마감
+    assert_eq!(body["deadline_seconds"], 115);
 
     // null 허용 필드
     let r = run(s, success(to_value(&worker_output()), vec![], vec![])).await;
