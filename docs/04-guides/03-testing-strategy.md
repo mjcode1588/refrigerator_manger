@@ -176,6 +176,7 @@ cd server && cargo test
 - **확인하는 계약**: 연결이 끊겨도 체크는 기기에 남는다. 다음 동기화는 대기 체크를 먼저 보낸 뒤 목록을 받는다. 동기화가 다시 실패해도(연결 끊김, `503`) 대기 체크는 남는다. 여러 번 바꾼 품목은 마지막 값만 한 번 보낸다. 서버가 거절하면 되돌린다. 서버에서 지워진 품목(`404`)은 캐시에서도 지운다.
 - **실행**: `gradle -p android testDebugUnitTest --tests '*ShoppingOfflinePurchaseTest'`
 - **연결 복구 판단 (Phase 47)**: `ReconnectSyncTest`(5개) — 끊겼다 돌아온 순간에만, 밀린 일이 있을 때만 동기화하는지와 `NetworkAvailabilityMonitor`가 현재 연결 상태를 먼저 내보내는지 확인합니다. 실제 네트워크 전환 콜백은 실기기에서 확인합니다.
+- 오프라인은 OkHttp 인터셉터에서 `UnknownHostException`을 던져 흉내 냅니다. MockWebServer의 소켓 끊김 정책을 연달아 쓰면 다음 요청이 `ConnectException`으로 실패하는 경우가 있어(2026-12-14 CI에서 발생) 쓰지 않습니다.
 - 테스트 함수 이름은 영문으로 씁니다. `= runBlocking { }` 본문은 함수 이름이 들어간 클래스 파일을 만드는데, 로캘이 UTF-8이 아닌 환경에서는 한글 파일 이름 때문에 컴파일이 실패합니다.
 
 ---

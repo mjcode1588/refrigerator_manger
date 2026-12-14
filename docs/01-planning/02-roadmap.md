@@ -571,6 +571,7 @@ Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.
 - [x] **재전송**: `getShoppingItems`가 목록을 받기 전에 대기 체크를 먼저 전송. 목록 교체 시 대기 체크 유지, 서버에서 지워진 품목(`404`)은 캐시에서 삭제
 - [x] **화면**: 대기 건수 안내 띠(`지금 반영`)와 행의 `반영 대기` 표시. 냉장고 탭 동기화 실패 띠와 같은 모양이라 새 시안은 만들지 않음
 - [x] **테스트**: `ShoppingOfflinePurchaseTest` 9개. `testDebugUnitTest` 213개 통과, `assembleDebug` 성공
+- [x] **CI 실패 수정 (2026-12-14)**: PR 검사에서 `onlyLastOfflineValueIsSentOnce`가 `ConnectException`으로 1회 실패 — 테스트가 MockWebServer 소켓 끊김(`DISCONNECT_AFTER_REQUEST`) 타이밍에 기대고 있었음. 요청이 서버에 닿기 전에 연결 오류를 던지는 인터셉터로 바꿔 타이밍과 무관하게 함(전체 3회 연속 218개 통과). 앱 코드 변경 없음
 - [ ] **실기기 확인**: 비행기 모드에서 체크 → 연결 복구 후 자동 반영, 안내 띠 표시 *(KVM 없음 — Phase 41·42와 함께 확인)*
 - 범위 밖: 품목 추가·수정·삭제의 오프라인 대기, 앱을 닫은 동안의 백그라운드 전송
 

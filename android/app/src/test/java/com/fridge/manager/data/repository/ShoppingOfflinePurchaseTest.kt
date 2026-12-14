@@ -12,6 +12,7 @@ import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.usecase.BuildLocationTreeUseCase
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import java.io.IOException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -20,7 +21,6 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
-import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +50,10 @@ class ShoppingOfflinePurchaseTest {
     private lateinit var db: AppDatabase
     private lateinit var repository: FridgeRepository
 
+    /** true 면 요청이 서버에 닿기 전에 연결 오류로 끝난다 (소켓 타이밍에 기대지 않는 오프라인 흉내) */
+    @Volatile
+    private var offline = false
+
     @Before
     fun setUp() {
         server = MockWebServer().apply { start() }
@@ -58,6 +62,10 @@ class ShoppingOfflinePurchaseTest {
             .allowMainThreadQueries()
             .build()
         val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (offline) throw UnknownHostException("offline")
+                chain.proceed(chain.request())
+            }
             .connectTimeout(1, TimeUnit.SECONDS)
             .readTimeout(500, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
@@ -102,7 +110,14 @@ class ShoppingOfflinePurchaseTest {
     private fun ok(body: String) = MockResponse().setResponseCode(200)
         .setHeader("Content-Type", "application/json").setBody(body)
 
-    private fun disconnected() = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+    private suspend fun purchaseOffline(id: Long, purchased: Boolean): ShoppingPurchaseResult {
+        offline = true
+        return try {
+            repository.setShoppingItemPurchased(hh, id, purchased)
+        } finally {
+            offline = false
+        }
+    }
 
     private fun cached(): Map<Long, ShoppingItem> = runBlocking {
         repository.observeShoppingItems(hh).first().associateBy { it.id }
@@ -132,9 +147,8 @@ class ShoppingOfflinePurchaseTest {
     /** 오프라인 체크는 기기에 남고 대기 상태가 된다 */
     @Test
     fun offlineCheckStaysOnDeviceAsPending(): Unit = runBlocking {
-        server.enqueue(disconnected())
 
-        val result = repository.setShoppingItemPurchased(hh, 5, true)
+        val result = purchaseOffline(5, true)
 
         assertEquals(ShoppingPurchaseResult.QUEUED, result)
         val milk = cached().getValue(5)
@@ -146,9 +160,7 @@ class ShoppingOfflinePurchaseTest {
     /** 다음 동기화에서 대기 체크를 먼저 보낸 뒤 목록을 받는다 */
     @Test
     fun nextSyncSendsPendingCheckBeforeFetchingList(): Unit = runBlocking {
-        server.enqueue(disconnected())
-        repository.setShoppingItemPurchased(hh, 5, true)
-        server.takeRequest()
+        purchaseOffline(5, true)
 
         server.enqueue(ok(shoppingJson(5, "우유", true)))
         server.enqueue(ok(listJson(shoppingJson(5, "우유", true), shoppingJson(6, "두부", false))))
@@ -165,11 +177,11 @@ class ShoppingOfflinePurchaseTest {
     /** 동기화가 다시 실패해도 대기 체크는 지워지지 않는다 */
     @Test
     fun pendingCheckSurvivesAnotherFailedSync(): Unit = runBlocking {
-        server.enqueue(disconnected())
-        repository.setShoppingItemPurchased(hh, 5, true)
-        server.enqueue(disconnected())
+        purchaseOffline(5, true)
+        offline = true
 
         val error = runCatching { repository.getShoppingItems(hh) }.exceptionOrNull()
+        offline = false
         assertTrue(error is IOException)
 
         val milk = cached().getValue(5)
@@ -180,12 +192,8 @@ class ShoppingOfflinePurchaseTest {
     /** 오프라인에서 체크했다 푼 품목은 마지막 값 한 번만 보낸다 */
     @Test
     fun onlyLastOfflineValueIsSentOnce(): Unit = runBlocking {
-        server.enqueue(disconnected())
-        repository.setShoppingItemPurchased(hh, 5, true)
-        server.enqueue(disconnected())
-        repository.setShoppingItemPurchased(hh, 5, false)
-        server.takeRequest()
-        server.takeRequest()
+        purchaseOffline(5, true)
+        purchaseOffline(5, false)
 
         server.enqueue(ok(shoppingJson(5, "우유", false)))
         server.enqueue(ok(listJson(shoppingJson(5, "우유", false), shoppingJson(6, "두부", false))))
@@ -193,7 +201,7 @@ class ShoppingOfflinePurchaseTest {
 
         assertTrue(takePatch().body.readUtf8().contains("\"is_purchased\":false"))
         assertEquals("GET", server.takeRequest().method)
-        assertEquals(0, server.requestCount - 5)
+        assertEquals(3, server.requestCount) // 초기 목록 1 + PATCH 1 + 목록 1
         assertFalse(cached().getValue(5).isPurchased)
         assertFalse(cached().getValue(5).isPendingSync)
     }
@@ -215,8 +223,7 @@ class ShoppingOfflinePurchaseTest {
     /** 대기 중 다른 사람이 지운 품목은 동기화 때 캐시에서도 사라진다 */
     @Test
     fun itemDeletedOnServerIsRemovedFromCacheOnSync(): Unit = runBlocking {
-        server.enqueue(disconnected())
-        repository.setShoppingItemPurchased(hh, 5, true)
+        purchaseOffline(5, true)
 
         server.enqueue(MockResponse().setResponseCode(404).setBody("{}"))
         server.enqueue(ok(listJson(shoppingJson(6, "두부", false))))
@@ -229,8 +236,7 @@ class ShoppingOfflinePurchaseTest {
     /** 대기 체크가 있는 동안 서버 목록으로 교체해도 체크가 유지된다 */
     @Test
     fun pendingCheckSurvivesListReplace(): Unit = runBlocking {
-        server.enqueue(disconnected())
-        repository.setShoppingItemPurchased(hh, 5, true)
+        purchaseOffline(5, true)
         val serverRows = db.shoppingItemDao().observeByHousehold(hh).first()
             .map { it.copy(isPurchased = false, purchasedAt = null, pendingPurchased = null) }
 
@@ -245,8 +251,7 @@ class ShoppingOfflinePurchaseTest {
     /** 서버 오류로 동기화가 실패하면 대기 체크를 남긴다 */
     @Test
     fun pendingCheckSurvivesServerErrorDuringSync(): Unit = runBlocking {
-        server.enqueue(disconnected())
-        repository.setShoppingItemPurchased(hh, 5, true)
+        purchaseOffline(5, true)
         server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
 
         val error = runCatching { repository.getShoppingItems(hh) }.exceptionOrNull()
