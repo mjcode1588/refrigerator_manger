@@ -616,7 +616,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 - [x] **알림 시각 변경 반영**: `ExpiryCheckWorker` 예약이 `ExistingPeriodicWorkPolicy.UPDATE`라, 한 번 실행된 뒤에는 첫 실행 기준 24시간 주기가 유지되어 알림 시각을 바꿔도 반영되지 않을 수 있었고, `refreshAll`마다 다시 예약됨 → 예약한 시·분을 저장해 바뀌었을 때만 다시 예약(`CANCEL_AND_REENQUEUE`), 같으면 `KEEP` — `DataStore` `scheduled_hour`·`scheduled_minute`, `ExpiryCheckScheduler`. 대기 중인 작업이 없거나 저장된 시각이 없을 때도 다시 예약, 끄기·로그아웃 시 저장 시각 삭제
 - [x] **알림 권한 안내**: Android 13+에서 권한을 거부하면 설정에서 알림을 켜도 아무 안내 없이 알림이 오지 않음 → `전체` 탭 알림 설정에 권한 상태와 `권한 허용`(또는 시스템 설정 열기) 버튼, 알림을 켤 때 권한 요청. 알림을 보내지 못한 날은 `lastNotifiedDate`를 기록하지 않음 — 시트 안 한 줄 안내(`NotificationPermissionNotice`, 새 화면이 아니라 Stitch 시안 없음), 시스템 설정에서 알림을 끈 경우(`areNotificationsEnabled() == false`)도 `설정 열기`로 안내, 화면 복귀 시 다시 확인. `NotificationHelper.showExpirySummary`가 보냈는지 `Boolean` 반환
 - [x] **테스트**: 예약 지연 계산·알림 대상 필터를 순수 함수로 분리해 단위 테스트, 예약 정책(시각 변경 시만 재예약) 테스트 — `ExpiryAlertScheduleTest` 12개, `NotificationPermissionStateTest` 6개(순수 JVM 18개 통과), `ExpiryCheckSchedulerTest` 5개(Robolectric + `work-testing`, 컴파일만 확인). `compileDebugUnitTestKotlin`·`assembleDebug` 성공
-- [ ] **전체 테스트 실행**: 작업 환경에서 Maven Central `429`로 Robolectric jar(`android-all-instrumented`)를 받지 못해 `testDebugUnitTest` 전체(`ExpiryCheckSchedulerTest` 포함)는 미실행 → PR 검사(CI)에서 확인
+- [x] **전체 테스트 실행**: 작업 환경에서 Maven Central `429`로 Robolectric jar(`android-all-instrumented`)를 받지 못해 `testDebugUnitTest` 전체(`ExpiryCheckSchedulerTest` 포함)는 미실행 → PR 검사(CI)에서 확인 → **PR #13 CI(`0b8404a`)에서 `testDebugUnitTest` 전체·`assembleDebug` 통과 (2026-12-14)**
 - [ ] **실기기 확인**: 알림 시각 변경 후 다음 날 새 시각에 알림, 권한 거부·다시 묻지 않음·시스템 설정 끄기별 안내와 버튼 동작 (KVM 없어 미실시)
 
 ### Phase 53: 화면 상태·오류 처리 정리 (Android)
@@ -626,7 +626,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 - [x] **세션 만료 정리**: 토큰 갱신이 거절되면 토큰만 지워져 이전 계정의 화면 데이터(변경 이력·메뉴·의견 등)가 남던 문제 → 로그아웃과 같은 정리 + `로그인이 만료되었어요. 다시 로그인해 주세요.` 안내. 로그아웃 시 `기능 의견` 목록도 비움 (`TokenAuthenticator` → `SessionEvents` → `MainViewModel.clearSession`, 새 토큰 저장 실패로 토큰을 지운 경우 포함)
 - [x] **D-day 날짜 갱신**: 앱을 켜 둔 채 자정(KST)을 넘기면 D-day·임박 개수가 갱신되지 않던 문제 → 화면 복귀(`ON_START`) 시 날짜 다시 계산(`KstToday`를 품목 Flow에 묶음). `+N일` 빠른 입력(등록·수정·`냉장고에 넣기`)과 AI 사진 인식 프롬프트 날짜도 기기 시간대 대신 KST 기준
 - [x] **가구 전환 시 필터 초기화**: 다른 가구로 바꿔도 이전 가구의 보관 장소·카테고리·검색 필터가 남아 목록이 비어 보이던 문제 → `InventoryScreen` 필터 상태를 가구 ID 기준으로 초기화
-- [ ] **테스트**: 단위 테스트 18개 추가(`RunCatchingCancellableTest` 5, `KstTodayTest` 3, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). `compileDebugUnitTestKotlin`·`assembleDebug` 성공. `testDebugUnitTest` 실행은 Maven Central `429`로 Robolectric jar(`android-all-instrumented`, `nativeruntime-dist-compat`)를 받지 못해 로컬에서 못 함 → PR 검사(CI)에서 확인 필요(예상 236개 = 218 + 18)
+- [x] **테스트**: 단위 테스트 18개 추가(`RunCatchingCancellableTest` 5, `KstTodayTest` 3, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). `compileDebugUnitTestKotlin`·`assembleDebug` 성공. `testDebugUnitTest` 실행은 Maven Central `429`로 Robolectric jar(`android-all-instrumented`, `nativeruntime-dist-compat`)를 받지 못해 로컬에서 못 함 → PR 검사(CI)에서 확인 필요(예상 236개 = 218 + 18) → **PR #13 CI(`0b8404a`)에서 `testDebugUnitTest` 전체·`assembleDebug` 통과 (2026-12-14)**
 - [ ] **실기기 확인**: 가구 전환 중 AI 추천 → 오류 카드 없음, 리프레시 토큰 폐기 후 세션 만료 안내·로그인 화면 복귀, 자정 넘긴 뒤 복귀 시 D-day 변경, 가구 전환 시 필터 초기화 *(KVM 없음 — Phase 46·47과 함께 확인)*
 
 ### Phase 54: 월별 통계 기준 시각 분리·API 스펙 누락 보완 (서버)
