@@ -716,7 +716,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 교차 검토(2026-12-14)에서 확인: Phase 53 세션 만료 정리가 Phase 55에서 지키려던 보내지 못한 장보기 체크(`pendingPurchased`)를 묻지 않고 지웁니다(오프라인에서 체크 → 리프레시 토큰 만료 후 복귀).
 - [x] **보존**: 세션 만료 시 대기 체크가 있는 장보기 행은 지우지 않고 소유 사용자와 함께 보관, 같은 사용자가 다시 로그인하면 전송, 다른 사용자가 로그인하면 삭제 — `PendingPurchaseVault`(앱 전용 SharedPreferences, 사용자 id는 로그인·사용자 정보 조회 때 기록), 재로그인 시 Room에 대기 상태로 되살려 기존 전송 경로 재사용
 - [x] **이벤트 유실 방지**: 화면이 구독하지 않는 동안 난 세션 만료 이벤트도 다음 구독 때 처리 — `SessionEvents.expiredPending`(상태) + `consumeExpired()`(한 번만), 로그인 직전에도 처리·로그인과 직렬화
-- [x] **테스트**: 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — 순수 JVM 15개 직접 실행 통과, `assembleDebug` 성공. Robolectric·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 → CI 확인
+- [x] **테스트**: 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — 순수 JVM 15개 직접 실행 통과, `assembleDebug` 성공. Robolectric·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 → CI 확인 → **PR #13 CI(`9da7606`)에서 `testDebugUnitTest` 전체(Robolectric 포함)·`assembleDebug` 통과**
 
 ---
 
