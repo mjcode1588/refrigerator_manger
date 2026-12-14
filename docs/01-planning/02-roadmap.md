@@ -626,6 +626,13 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 - [ ] **가구 전환 시 필터 초기화**: 다른 가구로 바꿔도 이전 가구의 보관 장소·카테고리·검색 필터가 남아 목록이 비어 보이던 문제
 - [ ] **테스트**: 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 54: 월별 통계 기준 시각 분리·API 스펙 누락 보완 (서버)
+코드 점검(2026-12-14)에서 확인한 항목과 Phase 50에서 남긴 항목입니다.
+- [ ] **월별 통계 기준 시각**: 소비·폐기 통계(`GET /items/stats`)가 `updated_at`으로 월을 나눠, 사진 정리 작업(소비 30일 뒤)·카테고리 삭제·보관 장소 삭제(`move`)·완료된 품목 수정만으로 과거 품목이 이번 달로 옮겨지던 문제 → `finished_at` 컬럼 추가(소비·폐기될 때 기록, 기존 행은 `updated_at`으로 채움), 통계는 `finished_at` 기준. PostgreSQL·SQLite 마이그레이션
+- [ ] **소비·개봉 수량 검증**: 소비(`consume`)·개봉 분할 `amount`도 Phase 50 수량 기준(반올림 후 `> 0`, 상한) 적용
+- [ ] **API 스펙 누락 보완**: `GET /items/stats`, `POST /auth/dev-login`, `PUT /media/upload/{key}`·`GET /media/{key}`(오류 코드 `INVALID_MEDIA_KEY`·`MEDIA_FILE_TOO_LARGE` 413·`INVALID_MEDIA_FORMAT`)를 `04-api-spec.md`에 추가
+- [ ] **테스트**: 통계 회귀 테스트(정리 작업·카테고리 삭제 뒤에도 월별 통계 불변), `cargo test` SQLite·PostgreSQL
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -638,6 +645,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 54 등록(구현 전)** — 월별 통계 기준 시각(`finished_at`) 분리, 소비·개봉 수량 검증, API 스펙 누락 엔드포인트 보완. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 51 구현** — PostgreSQL에서 수량·묶음을 바꾸는 요청은 품목 행을 `FOR UPDATE`로 먼저 잠금, `냉장고에 넣기` 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, 가입 인원 상한을 advisory lock으로 직렬화. 동시 요청 테스트 4개 추가(SQLite·PostgreSQL 각 231개 통과). (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 50 구현** — 수량 검증 통일(반올림 후 `> 0`·`<= 99,999,999.99`, 묶음 합계 상한), `sort_order` `INTEGER` 범위, 품목 검색어 100자 상한·`LIKE` 이스케이프, 잠금 만료 후 로그인 실패 카운터 1회부터 다시 셈. 서버 테스트 6개 추가(SQLite·PostgreSQL 각 233개 통과). (`server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 49 등록·구현, Phase 50–53 등록(구현 전)** — CI Robolectric jar 캐시·재시도. 코드 점검으로 찾은 서버 입력 검증·로그인 잠금(50), PostgreSQL 동시 요청 안전성(51), 알림 시각·권한(52), Android 화면 상태·오류 처리(53) 등록. (`.github/workflows/pr-check.yml`, `.github/workflows/deploy-android-apk.yml`, `docs/01-planning/02-roadmap.md`)
