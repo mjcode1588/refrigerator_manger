@@ -641,8 +641,9 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 - [x] **스키마 내보내기**: `exportSchema = true`, Room 스키마 JSON(`android/app/schemas/`)을 저장소에 보관해 다음 버전부터 실제 `Migration`을 작성할 수 있게 함
 - [x] **파괴적 마이그레이션 범위 축소**: 스키마 기록이 없는 v1–v5에서 올라올 때만 캐시를 다시 만들고(`fallbackToDestructiveMigrationFrom`), v6 이후는 `Migration` 없이 올리면 빌드·테스트에서 드러나게 함
 - [x] **로그아웃 전 대기 체크 전송**: 로그아웃 시 보내지 못한 장보기 체크를 먼저 전송하고, 실패하면 확인 대화상자에서 `보내지 못한 장보기 체크 N건이 사라져요` 안내 후 선택
-- [ ] **테스트**: `MigrationTestHelper`로 v6 스키마 생성·열기 확인, 로그아웃 전 전송(성공·실패) 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **테스트**: `MigrationTestHelper`로 v6 스키마 생성·열기 확인, 로그아웃 전 전송(성공·실패) 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 진행(2026-12-14): 테스트 10개 작성, `assembleDebug`·`compileDebugUnitTestKotlin` 성공, 순수 JVM 4개 통과. Robolectric 6개·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 — **CI 확인** 후 체크
+  - CI 확인(2026-12-14): PR #13 `36bcf64`에서 `testDebugUnitTest` 전체(Robolectric 6개 포함)·`assembleDebug` 통과
 
 ### Phase 56: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서 (서버)
 2차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md)
