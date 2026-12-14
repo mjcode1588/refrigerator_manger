@@ -1,5 +1,5 @@
 [Unit]
-Description=Fridge Manager daily PostgreSQL backup (scripts/backup_db.sh, 14-day retention)
+Description=Fridge Manager daily PostgreSQL backup (scripts/backup_db.sh, 14-day local retention + OCI Object Storage copy)
 Wants=docker.service
 After=docker.service
 

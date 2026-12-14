@@ -70,6 +70,7 @@ refrigerator_manger/
 ├── 📂 web-proto/               # 기능 실험용 경량 웹 프로토타입
 ├── 📂 legacy/fastapi-server/   # Phase 25 이전 FastAPI 백엔드 (참고·롤백용) + Phase 26 Python AI 워커(app/worker.py, py-ai 프로필)
 ├── 📂 scripts/                 # 운영 스크립트 (DB 백업, 인박스, FastAPI↔Rust 차등 비교 등)
+├── 📂 tools/android-api-contract/ # 앱 ApiService·DTO ↔ 서버 계약 E2E (JVM, Android SDK 불필요)
 ├── 📂 docs/                    # 설계·명세·가이드 문서 (단일 기준)
 ├── 📂 backend/, front/         # 초기 저장소 코드 (참고용)
 ├── 📄 docker-compose.yml       # 초기 backend/front용 Compose (참고용)

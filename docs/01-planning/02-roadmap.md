@@ -81,7 +81,7 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
   - [x] `HttpLoggingInterceptor.redactHeader("Authorization")` 마스킹, `proguard-rules.pro` 직렬화/Retrofit 규칙 추가 및 `.gitignore`에 `android/local.properties` 등록
 - [x] **GitHub Actions CI/CD (`deploy-server.yml`) 보완**:
   - [x] `uv sync --frozen --extra dev` 및 `uv run --extra dev` 적용으로 `[project.optional-dependencies] dev`(`ruff`, `pytest`) 미설치 오류(`Failed to spawn: ruff`) 해결 및 `ruff check` 린트 통과 확인
-- [ ] Android ↔ OCI 백엔드 API(Phase 25부터 Rust) ↔ PostgreSQL 종단간(E2E) 연동 검증 (Oracle ADB는 Phase 25에서 지원 종료)
+- [ ] Android ↔ OCI 백엔드 API(Phase 25부터 Rust) ↔ PostgreSQL 종단간(E2E) 연동 검증 (Oracle ADB는 Phase 25에서 지원 종료) *(앱 네트워크 계층 ↔ 서버 계약은 Phase 39에서 86/86 통과, 실기기 화면 E2E는 남음)*
 - [ ] 네트워크 오프라인/지연 상황에서의 Room 캐시 폴백 및 에러 처리 검증
 - [x] 무료 티어 리소스 사용량(CPU/RAM/DB 스토리지/트래픽) 및 7일 미사용 자동 중지/일시정지 대응 점검 *(2026-12-10 Phase 37에서 점검 — 결과는 Phase 37 참고)*
 - [ ] 가족 구성원 기기 설치(APK 배포 또는 Google Play 내부 테스트 트랙) 및 추후 확장 기능(바코드/AI/레시피 등) 검토
@@ -487,8 +487,8 @@ Phase 36 배포 후 운영 VM 점검에서, Phase 12에 완료로 체크된 일�
 - [x] **VM `.env` 중복 키 정리**: `SITE_ADDRESS`(앞의 `:80` 줄)·`AI_MENU_MODE`(뒤의 같은 값 줄) 삭제, 실효값은 그대로(`docker compose config`로 확인), 백업 `~/env-backup-*` 보관
 - [x] **무료 티어 리소스 점검** (E2.1.Micro, 19일 가동): 부하 0.3, RAM 사용 가능 592MB/952MB(스왑 250MB 사용), 디스크 15G/45G(34%), 네트워크 19일 누적 수신 3.3GB·송신 1.9GB, 컨테이너 메모리 api 8MiB·postgres 48MiB·ai-worker 18MiB. Supabase 미사용이라 7일 일시정지 대상 아님. OCI 유휴 회수 정책(CPU 사용률이 낮은 Always Free 인스턴스)은 위험으로 남음 → 아래 원격 백업 항목
 - [x] **배포 이미지·빌드 캐시 자동 정리**: 배포마다 `fridge-server`(169MB)·`fridge-ai-worker`(738MB) `<sha>` 태그와 빌드 캐시(8.2GB, 회수 가능 6.9GB)가 쌓이던 문제 — `deploy-server.yml` 배포 성공 후 이미지별 최신 `<sha>` 태그 3개만 남기고(현재 + 롤백용 2개, `latest`·FastAPI 롤백 이미지 유지) 7일 지난 빌드 캐시 삭제. VM에서 삭제 대상 미리보기로 확인
-- [ ] **원격(VM 밖) 백업**: 백업이 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라짐. OCI Object Storage(Always Free 20GB) 또는 사용자 PC로 주기 복사 필요 *(OCI 인증 설정 필요 — 사용자 결정)*
-- [ ] **ampere-watcher 설정**: `config.toml`의 `fingerprint` 형식 오류로 대기 중 *(OCI API 키 지문 확인 필요 — 사용자 작업)*
+- [ ] **원격(VM 밖) 백업**: 백업이 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라짐 → 2026-12-14 사용자 결정으로 **OCI Object Storage**로 진행, Phase 40에서 구현
+- **보류 — ampere-watcher 설정** *(2026-12-14 사용자 결정으로 할 일 목록에서 제외. 서비스 코드·Compose 구성은 그대로 두며, 재개 시 `config.toml`의 `fingerprint` 형식 오류(OCI API 키 지문)부터 해결)*
 
 ### Phase 38: 다시 산 품목을 기존 품목의 묶음으로 합치기
 Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 오면 지금은 새 품목이 하나 더 생겨 목록에 `김`이 두 줄로 보입니다. 장보기 `냉장고에 넣기`와 등록 탭에서 같은 이름의 품목이 이미 있으면 **그 품목의 새 묶음으로 추가**할 수 있게 합니다. 명세: [06-item-lots.md](../03-features/06-item-lots.md) 4.12·5.3, [04-shopping-list.md](../03-features/04-shopping-list.md). 작업은 Phase 36처럼 Herdr 멀티 에이전트(`server/`·`android/`)로 나눠 진행합니다.
@@ -497,6 +497,23 @@ Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 �
 - [x] **서버 구현 (`server/`)**: `move-to-inventory` 원소에 `merge_into_item_id`(선택), 단위 불일치 `409 MERGE_UNIT_MISMATCH`, 기한 없는 품목에 기한 `422`, 응답 `merged_item_ids`, 이력 `LOT_ADDED`(`source: SHOPPING`), 통합 테스트 3개(SQLite + PostgreSQL, PR #7 CI 통과), `scripts/e2e_api.py` 합치기 시나리오(8a)
 - [x] **Android 구현 (`android/`)**: 같은 품목 찾기 순수 함수(이름 정규화·단위 일치), `냉장고에 넣기` 행별 합치기 스위치(기본 켬)·후보 선택, 등록 탭 안내 카드 → 묶음 추가(`POST .../lots`, 중간 실패 시 추가된 행 제거로 재시도 중복 방지), 등록 탭 단위 미수정 시 이름만으로 찾기, 단위 테스트 36개 추가(총 179개 통과)·`assembleDebug` 성공
 - [x] **통합 검증**: `cargo fmt/clippy/test` SQLite·PostgreSQL(PR #7 CI), Gradle `testDebugUnitTest`(179개)·`assembleDebug`, 운영 DB 복제본 리허설(브랜치 이미지 → VM, 묶음 정합성 불일치 0, `scripts/e2e_api.py` 73/73 — 합치기 시나리오 8개 포함)
+
+### Phase 39: Android 클라이언트 ↔ Rust 서버 계약 E2E (Android SDK 없이 JVM 실행)
+Phase 5의 `Android ↔ 백엔드 ↔ PostgreSQL 종단간 연동 검증` 중 **앱 네트워크 계층** 부분을 자동화합니다. 지금까지의 API E2E(`scripts/e2e_api.py`)는 Python으로 서버만 검증해서, 앱의 Kotlin DTO가 실제 서버 응답을 받아들이는지(필수 필드 누락·타입 불일치 시 `SerializationException`)는 확인되지 않았습니다. 앱 원본 `ApiService.kt`·`Dtos.kt`를 그대로 JVM에서 컴파일해 실행 중인 서버에 붙입니다. 앱 소스는 바꾸지 않습니다.
+- [x] **도구 추가 (`tools/android-api-contract/`)**: 앱과 같은 Retrofit 2.11·kotlinx.serialization 1.7.3·`Json { ignoreUnknownKeys; coerceInputValues }` 설정. 인증·가구/초대/참여·카테고리·보관 장소·품목·사진 업로드·묶음(추가/소비/개봉 분할/수정/폐기)·변경 이력·장보기·`냉장고에 넣기`(새 품목 + Phase 38 합치기)·AI 메뉴(stub, 비동기 폴링·부족 재료 장보기 추가)·진단·의견·로그아웃 후 refresh 차단 — 앱 `ApiService` 메서드 전부를 호출하는 86개 검증
+- [x] **검증**: 로컬 `fridge-server`(main `9d4a632`) SQLite·PostgreSQL 16 각각 **86/86 통과**. 절차: [03-testing-strategy.md](../04-guides/03-testing-strategy.md) 4.6
+- [ ] **실기기/에뮬레이터 화면 E2E**: Room 캐시·UI·WorkManager까지 포함한 종단간 확인 *(Android SDK·KVM 필요 — 이 세션 환경에서는 불가)*
+- [ ] **오프라인/지연 Room 폴백 검증**: Robolectric 또는 계측 테스트 *(Android SDK 필요)*
+
+### Phase 40: DB 백업 원격 복사 — OCI Object Storage
+Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 백업(`~/fridge_backups/`)을 OCI Object Storage(Always Free 20GB) 버킷에도 복사해, VM이 회수되거나 디스크가 망가져도 백업이 남게 합니다. VM에는 버킷 단위 **쓰기 전용 PAR** URL 하나만 두고 `curl`로 올립니다(OCI SDK·API 키 불필요, 유출돼도 읽기·삭제 불가). 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md) 6.7
+- [x] **설계 문서 선 업데이트 및 Phase 40 등록** (`02-roadmap.md`, `01-backend-setup.md` 6.7, `02-oci-always-free-infra.md`)
+- [x] **업로드 스크립트 (`scripts/upload_backup_oci.sh`)**: PAR 파일(`~/.config/fridge/oci_backup_par_url`, 600) 또는 `OCI_BACKUP_PAR_URL`, 객체 이름 `db/<파일명>`, `Content-MD5` 검증, 최대 4회 재시도, PAR 미설정 시 건너뜀(0)·실패 시 1, 로그에 토큰 미기록
+- [x] **백업 스크립트 연동 (`scripts/backup_db.sh`)**: 로컬 백업·로테이션 후 원격 복사, 실패해도 로컬 백업 유지
+- [x] **테스트**: `scripts/tests/test_upload_backup_oci.py` 7개(가짜 PAR 서버 — 경로·본문·MD5, 미설정 건너뜀, 일시 오류 재시도, 최대 횟수 실패, 잘못된 PAR 거부, 끝 `/` 보정, 파일 없음) 통과, Android 워크플로의 `scripts/tests` 단위 테스트 단계에서 함께 실행
+- [x] **자동 설정 워크플로 (`setup-oci-backup.yml` + `scripts/oci_backup_setup.py`)**: 수동 실행 시 VM에서 ampere-watcher 이미지·OCI 키(지문은 개인 키에서 재계산, config 읽기 전용)로 버킷 생성/확인 → 수명 주기 규칙 → 쓰기 전용 PAR 1년 발급·VM 저장·이전 PAR 삭제 → 백업 1회 실행·업로드 로그 확인. 설정 스크립트 단위 테스트 9개(가짜 OCI 클라이언트, 지문=openssl 대조) 통과
+- [ ] **운영 실행·첫 업로드 확인** *(PR 머지 후 워크플로 실행)*: 실패 시(키 미등록 401 등) 수동 콘솔 절차(6.7)로 대체
+- [ ] **원격 백업 복원 리허설**: 버킷 객체를 내려받아 임시 DB에 복원, 행 수 운영과 비교
 
 ---
 
@@ -510,6 +527,10 @@ Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 �
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 40 자동 설정 워크플로 추가** — `setup-oci-backup.yml`·`scripts/oci_backup_setup.py`로 콘솔 작업 없이 버킷·PAR·수명 주기·VM 등록·첫 업로드 확인을 수행(ampere-watcher OCI 키 재사용). 단위 테스트 9개 추가. (`.github/workflows/setup-oci-backup.yml`, `scripts/`, `docs/`)
+- **2026-12-14**: **Phase 40 등록·구현(콘솔·VM 설정 제외)** — DB 백업 OCI Object Storage 원격 복사: `scripts/upload_backup_oci.sh`(쓰기 전용 PAR + curl), `backup_db.sh` 연동, 단위 테스트 7개 통과. 남은 일: OCI 콘솔 버킷·PAR 생성, VM PAR 등록·첫 업로드 확인, 원격 백업 복원 리허설. (`scripts/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`)
+- **2026-12-14**: **Phase 37 ampere-watcher 설정 항목 보류** — 사용자 결정으로 할 일 목록에서 제외(체크박스 → 보류 메모). 코드·운영 구성 변경 없음. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-13**: **Phase 39 등록·완료(실기기 E2E·오프라인 검증 제외)** — 앱 원본 `ApiService.kt`·`Dtos.kt`를 JVM에서 컴파일해 실행 중인 서버를 호출하는 클라이언트 계약 E2E `tools/android-api-contract/` 추가, 로컬 `fridge-server`(SQLite·PostgreSQL) 86/86 통과. Phase 5 E2E 항목에 진행 상황 주석. (`tools/android-api-contract/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-10**: **Phase 37·38 운영 배포 완료** — PR #7 머지 배포: 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, 서버 오류 로그 0건, 품목 14·묶음 14 유지, APK v0.1.39 배포(health `latest_android_version_code` 39). 배포 후 이미지 정리가 처음 실행되어 `fridge-server`·`fridge-ai-worker` 최근 `<sha>` 태그 3개만 남김, 빌드 캐시 8.2GB → 3.2GB, 디스크 34% → 23%. 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.
 - **2026-12-10**: **Phase 38 운영 DB 복제본 리허설 통과** — 마이그레이션 없음, 묶음 정합성 불일치 0, API E2E 73/73(합치기 시나리오 8개 포함), 서버 오류 로그 0건.
 - **2026-12-10**: **Phase 38 구현 (Herdr 멀티 에이전트 `server-merge`·`android-merge`)** — 서버: `add_lot` 핵심을 `add_lot_to_item`으로 분리해 장보기 합치기와 공유, `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH`, 통합 테스트 3개(PR #7 CI SQLite+PostgreSQL 통과). Android: `SameItemMatcher`, `냉장고에 넣기` 합치기 스위치·후보 선택, 등록 탭 안내 카드, 단위 테스트 179개 통과. 리드 결정: 장소는 경로 전체, 등록 탭 단위 미수정 시 이름만으로 찾기, 중간 실패 시 추가된 묶음 행 제거, 묶음 메모 200자 자르기.
