@@ -13,6 +13,7 @@ import com.fridge.manager.domain.item.LotUpdateInput
 import com.fridge.manager.domain.item.OpenLotInput
 import com.fridge.manager.domain.model.ItemLot
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import java.time.LocalDate
 
 /** `ItemResponse` → Room 캐시 행. 리포지토리와 알림 워커가 같이 쓴다. */
 internal fun ItemDto.toItemEntity() = ItemEntity(
@@ -53,8 +54,9 @@ internal fun ItemLotDto.toCachedLot() = CachedItemLot(
 internal fun CachedItemLot.toDomain(
     calculateDDay: CalculateDDayUseCase,
     alertDays: Int,
+    today: LocalDate = LocalDate.now(CalculateDDayUseCase.KST_ZONE),
 ): ItemLot {
-    val (dDay, state) = calculateDDay(expiryDate, alertDays)
+    val (dDay, state) = calculateDDay(expiryDate, alertDays, today)
     return ItemLot(
         id = id,
         quantity = quantity,

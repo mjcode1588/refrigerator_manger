@@ -53,6 +53,7 @@ import retrofit2.HttpException
 import java.io.IOException
 import java.net.URI
 import java.time.Instant
+import java.time.LocalDate
 import com.fridge.manager.core.network.UpdateCategoryRequest
 import com.fridge.manager.core.network.UpdateHouseholdLocationRequest
 import com.fridge.manager.core.network.UpdateHouseholdRequest
@@ -516,10 +517,17 @@ class FridgeRepository @Inject constructor(
         syncItems(householdId)
     }
 
-    fun observeActiveItems(householdId: Long, alertDays: Int = 3): Flow<List<FoodItem>> {
+    /**
+     * @param today D-day 기준 날짜(KST). Phase 53: 자정이 지나면 호출 측이 새 날짜로 다시 구독해 D-day 를 갱신한다.
+     */
+    fun observeActiveItems(
+        householdId: Long,
+        alertDays: Int = 3,
+        today: LocalDate = LocalDate.now(CalculateDDayUseCase.KST_ZONE),
+    ): Flow<List<FoodItem>> {
         return itemDao.observeItems(householdId, status = "ACTIVE").map { entities ->
             entities.map { entity ->
-                val (dDay, state) = calculateDDayUseCase(entity.expiryDate, alertDays)
+                val (dDay, state) = calculateDDayUseCase(entity.expiryDate, alertDays, today)
                 FoodItem(
                     id = entity.id,
                     householdId = entity.householdId,
@@ -538,7 +546,7 @@ class FridgeRepository @Inject constructor(
                     memo = entity.memo,
                     detailImageUrl = resolveMediaUrl(entity.detailImageUrl),
                     thumbImageUrl = resolveMediaUrl(entity.thumbImageUrl),
-                    lots = entity.lots.map { it.toDomain(calculateDDayUseCase, alertDays) },
+                    lots = entity.lots.map { it.toDomain(calculateDDayUseCase, alertDays, today) },
                     updatedAt = entity.updatedAt,
                 )
             }

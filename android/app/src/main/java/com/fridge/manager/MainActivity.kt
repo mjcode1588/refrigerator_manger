@@ -60,6 +60,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,6 +76,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.core.update.ApkDownloadState
@@ -159,6 +162,15 @@ class MainActivity : ComponentActivity() {
                 val serverConnectionState by vm.serverConnectionState.collectAsState()
                 val apkDownloadState by inAppApkUpdater.state.collectAsState()
                 val updateScope = rememberCoroutineScope()
+
+                // Phase 53: 화면 복귀 시 D-day 기준 날짜(KST)를 다시 계산한다
+                DisposableEffect(vm) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_START) vm.onAppStart()
+                    }
+                    lifecycle.addObserver(observer)
+                    onDispose { lifecycle.removeObserver(observer) }
+                }
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 var selectedTab by remember { mutableIntStateOf(TAB_FRIDGE) }

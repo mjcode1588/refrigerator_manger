@@ -223,17 +223,18 @@ fun InventoryScreen(
     onOpenProfile: () -> Unit = {},
 ) {
     val availableCategories = remember(categories) { effectiveCategories(categories) }
-    var selectedLocationId by remember { mutableStateOf<Long?>(null) }
-    var includeSubLocations by remember { mutableStateOf(true) }
-    var searchQuery by remember { mutableStateOf("") }
+    // Phase 53: 가구를 바꾸면 이전 가구의 보관 장소·카테고리·검색 필터를 초기화한다
+    var selectedLocationId by remember(currentHouseholdId) { mutableStateOf<Long?>(null) }
+    var includeSubLocations by remember(currentHouseholdId) { mutableStateOf(true) }
+    var searchQuery by remember(currentHouseholdId) { mutableStateOf("") }
     var expiryFilter by remember(expiringOnlyInitial) {
         mutableStateOf(if (expiringOnlyInitial) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL)
     }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember(currentHouseholdId) { mutableStateOf<String?>(null) }
     var sortByName by remember { mutableStateOf(false) }
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
-    var searchOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember(currentHouseholdId) { mutableStateOf(false) }
     var showEditHouseholdNameDialog by remember { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
     var moveTargetItem by remember { mutableStateOf<FoodItem?>(null) }

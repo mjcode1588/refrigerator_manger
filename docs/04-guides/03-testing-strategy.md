@@ -179,6 +179,14 @@ cd server && cargo test
 - 오프라인은 OkHttp 인터셉터에서 `UnknownHostException`을 던져 흉내 냅니다. MockWebServer의 소켓 끊김 정책을 연달아 쓰면 다음 요청이 `ConnectException`으로 실패하는 경우가 있어(2026-12-14 CI에서 발생) 쓰지 않습니다.
 - 테스트 함수 이름은 영문으로 씁니다. `= runBlocking { }` 본문은 함수 이름이 들어간 클래스 파일을 만드는데, 로캘이 UTF-8이 아닌 환경에서는 한글 파일 이름 때문에 컴파일이 실패합니다.
 
+### 3.5 화면 상태·오류 처리 테스트 (Phase 53, `src/test`)
+
+- **취소는 실패가 아님**: `RunCatchingCancellableTest`(5개) — 폴링과 같은 구조의 작업을 취소하면 `onFailure`가 실행되지 않고, 블록 안 `withTimeout` 시간 초과는 실패로 돌아오는지 확인합니다. 표준 `runCatching`이 취소를 실패로 삼키던 동작도 회귀 기준으로 남겨 둡니다.
+- **오류 문구**: `NetworkErrorMessagesTest`에 5개 추가 — 서버 메시지 없는 `HTTP 409`는 기본 문구, 서버 메시지·앱 문구 코드·연결 문제 안내 순서.
+- **세션 만료**: `AuthNetworkTest`에 4개 추가·1개 보강 — `/auth/refresh` `401`·`403`·토큰 저장 실패 시 세션 만료 알림 1회, `503`에서는 알림 없음, `SessionEvents` 전달.
+- **D-day 날짜**: `KstTodayTest`(3개) — 시계를 바꿔 KST 자정 전후 `refresh` 결과 확인. `OfflineCacheFallbackTest`에 1개 추가 — 같은 캐시 품목이 기준 날짜에 따라 D-day·상태가 다시 계산되는지.
+- `MainViewModel` 전체 흐름(세션 만료 시 화면 상태 초기화, 가구 전환 시 필터 초기화)은 Hilt·Android 의존이 커서 JVM 테스트 대상이 아니며 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -256,6 +264,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 53 반영** — 3.5절 신설(`RunCatchingCancellableTest` 5개, `KstTodayTest` 3개, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). 컴파일만 확인, 실행은 Maven Central `429`로 로컬 미실시(CI 확인 필요, 예상 236개). (`android/app/src/test/java/com/fridge/manager/`)
 - **2026-12-14**: **Phase 47 반영** — 3.4절에 `ReconnectSyncTest` 5개 추가. `testDebugUnitTest` 218개 통과. (`android/app/src/test/java/com/fridge/manager/core/network/ReconnectSyncTest.kt`)
 - **2026-12-14**: **Phase 46 반영** — 3.4절 신설(`ShoppingOfflinePurchaseTest` 9개: 오프라인 구매 체크 대기·재전송). `testDebugUnitTest` 213개 통과. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)
 - **2026-12-14**: **Phase 44 PR Check 워크플로 반영** — 4.2절에 `pr-check.yml` 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/pr-check.yml`)

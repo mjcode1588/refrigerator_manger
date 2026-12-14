@@ -1,13 +1,16 @@
 package com.fridge.manager
 
 import com.fridge.manager.core.datastore.AuthTokenStore
+import com.fridge.manager.core.datastore.SessionEvents
 import com.fridge.manager.core.datastore.TokenEncryptionException
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.AuthInterceptor
 import com.fridge.manager.core.network.TokenAuthenticator
 import com.fridge.manager.core.network.isSafeExternalWebUrl
 import com.fridge.manager.data.repository.FridgeRepository
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -154,6 +157,71 @@ class AuthNetworkTest {
         assertNull(store.refreshToken)
     }
 
+    // ---- Phase 53: 세션 만료 시 화면 쪽 정리 요청 ----
+
+    private fun refreshApi(): ApiService = Retrofit.Builder()
+        .baseUrl(server.url("/api/v1/"))
+        .addConverterFactory(Json { ignoreUnknownKeys = true }.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(ApiService::class.java)
+
+    private fun callWithExpiredAccess(store: AuthTokenStore, onSessionExpired: () -> Unit) {
+        val client = OkHttpClient.Builder()
+            .addInterceptor(AuthInterceptor(store, allowedHost = server.url("/").host))
+            .authenticator(TokenAuthenticator(store, Provider { refreshApi() }, onSessionExpired))
+            .build()
+        client.newCall(Request.Builder().url(server.url("/api/v1/households")).build()).execute().close()
+    }
+
+    @Test
+    fun `TokenAuthenticator signals session expiry once when refresh is rejected with 401`() {
+        val store = FakeTokenStore(accessToken = "expired-access", refreshToken = "revoked-refresh")
+        var expiredCount = 0
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid_token"}"""))
+
+        callWithExpiredAccess(store) { expiredCount++ }
+
+        assertTrue(store.cleared)
+        assertEquals("Session expiry must be signalled exactly once", 1, expiredCount)
+    }
+
+    @Test
+    fun `TokenAuthenticator signals session expiry when refresh is rejected with 403`() {
+        val store = FakeTokenStore(accessToken = "expired-access", refreshToken = "revoked-refresh")
+        var expiredCount = 0
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(403))
+
+        callWithExpiredAccess(store) { expiredCount++ }
+
+        assertTrue(store.cleared)
+        assertEquals(1, expiredCount)
+    }
+
+    @Test
+    fun `TokenAuthenticator does not signal session expiry on transient 503`() {
+        val store = FakeTokenStore(accessToken = "expired-access", refreshToken = "valid-refresh")
+        var expiredCount = 0
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(503))
+
+        callWithExpiredAccess(store) { expiredCount++ }
+
+        assertFalse(store.cleared)
+        assertEquals(0, expiredCount)
+    }
+
+    @Test
+    fun `SessionEvents delivers expiry to an active collector`() = runBlocking {
+        val events = SessionEvents()
+        val received = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(2_000L) { events.expired.first() }
+        }
+        events.notifyExpired()
+        assertEquals(Unit, received.await())
+    }
+
     @Test
     fun `TokenAuthenticator handles 5 concurrent 401 requests without Dispatcher deadlock`() = runBlocking {
         val store = FakeTokenStore(accessToken = "expired-access", refreshToken = "valid-refresh")
@@ -239,6 +307,7 @@ class AuthNetworkTest {
                 cleared = true
             }
         }
+        var expiredCount = 0
         val json = Json { ignoreUnknownKeys = true }
         val refreshApi = Retrofit.Builder()
             .baseUrl(server.url("/api/v1/"))
@@ -248,7 +317,7 @@ class AuthNetworkTest {
 
         val client = OkHttpClient.Builder()
             .addInterceptor(AuthInterceptor(failingStore, allowedHost = server.url("/").host))
-            .authenticator(TokenAuthenticator(failingStore, Provider { refreshApi }))
+            .authenticator(TokenAuthenticator(failingStore, Provider { refreshApi }, { expiredCount++ }))
             .build()
 
         server.enqueue(MockResponse().setResponseCode(401))
@@ -273,6 +342,7 @@ class AuthNetworkTest {
 
         assertEquals(401, response.code)
         assertTrue("Encryption failure during token rotation must clear tokens safely", failingStore.cleared)
+        assertEquals("Cleared tokens must trigger the same cleanup as session expiry", 1, expiredCount)
     }
 
     @Test

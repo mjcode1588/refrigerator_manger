@@ -9,10 +9,12 @@ import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.di.AppModule
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.domain.usecase.BuildLocationTreeUseCase
+import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -279,5 +281,23 @@ class OfflineCacheFallbackTest {
 
         assertEquals(listOf("두부", "김치"), cachedItemNames())
         assertEquals(listOf("별장 사과"), repository.observeActiveItems(other).first().map { it.name })
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 53: 자정이 지나면 캐시 품목의 D-day 를 새 날짜로 다시 계산
+    // ------------------------------------------------------------------
+
+    @Test
+    fun cachedItemDDay_isRecalculatedForGivenToday() = runBlocking {
+        server.enqueue(ok(itemsJson(itemJson(1, "두부").replace("\"expiry_date\":null", "\"expiry_date\":\"2026-12-15\""))))
+        repository.syncItems(hh)
+
+        val before = repository.observeActiveItems(hh, alertDays = 3, today = LocalDate.of(2026, 12, 14)).first().single()
+        val after = repository.observeActiveItems(hh, alertDays = 3, today = LocalDate.of(2026, 12, 15)).first().single()
+
+        assertEquals(1, before.dDay)
+        assertEquals(ExpiryState.EXPIRING_SOON, before.expiryState)
+        assertEquals(0, after.dDay)
+        assertEquals(ExpiryState.TODAY, after.expiryState)
     }
 }

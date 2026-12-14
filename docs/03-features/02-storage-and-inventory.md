@@ -1,7 +1,7 @@
 # 02. 보관 장소(자유 트리) 및 재고 관리 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md)
 
 ---
@@ -145,6 +145,12 @@
 - **검색**: 품목명 및 메모 키워드 검색 (Room 로컬 캐시 기반 즉시 필터링 + 서버 검색).
 - **필터**: 보관 장소(하위 포함), 카테고리, 상태(`보관 중` / `소비 완료` / `폐기`), 기한 상태(`만료` / `임박` / `여유` / `기한 없음`).
 - **정렬**: 유통기한 임박순(기본값, 기한 없는 품목은 하단 배치), 최근 등록순, 이름순.
+- **가구 전환 시 초기화 (Phase 53)**: 다른 가구(냉장고)로 바꾸면 보관 장소·카테고리·검색어 필터와 검색창 열림 상태를 처음 상태로 되돌립니다. 이전 가구의 보관 장소 ID가 남아 목록이 비어 보이던 문제를 막습니다.
+
+### 2.4 화면 상태·오류 안내 (Phase 53)
+- **D-Day 날짜 갱신**: D-Day·임박 개수는 KST 오늘 날짜 기준으로 계산하며, 앱을 켜 둔 채 자정(KST)을 넘긴 뒤 화면에 돌아오면(`ON_START`) 새 날짜로 다시 계산합니다(`KstToday` → `FridgeRepository.observeActiveItems(today)`). 품목 등록·수정·장보기 `냉장고에 넣기`의 `+N일` 빠른 입력도 기기 시간대가 아니라 KST 오늘을 기준으로 합니다.
+- **품목 동작 오류 문구**: 수량 변경·소비·폐기·장소 이동·초대 코드 생성이 실패하면 서버 오류 메시지 → 연결 문제 안내 → 기본 문구(`수량 변경에 실패했습니다.` 등) 순으로 보여 줍니다. OkHttp 영문 문구나 `HTTP 409` 같은 Retrofit 문구는 보여 주지 않습니다(`NetworkErrorMessages.userMessage`).
+- **동작 성공 후 이력 새로고침**: 소비·폐기·수량 변경·이동이 성공한 뒤 변경 이력 새로고침이 실패해도 동작 실패로 안내하지 않습니다.
 
 ---
 
@@ -165,3 +171,4 @@
 | 2026-12-09 | 품목 수정 시 사진 변경·삭제 추가(`Phase 32`) — 수정 시트 사진 영역, 업로드 후 `detail_image_key`·`thumb_image_key` 교체 / `clear_images` 삭제. 남은 양 진행 바 색상을 디자인 지침 참조로 변경(`Phase 31`) | `docs/03-features/02-storage-and-inventory.md`, `android/` |
 | 2026-12-09 | 먹고 남긴 양 기록 기본값을 50%에서 100% 남음(프리셋 미선택)으로 변경, 먹은 양 입력 전 기록 버튼 비활성(`Phase 33`) | `docs/03-features/02-storage-and-inventory.md`, `android/` |
 | 2026-12-10 | 여러 개 중 1개를 일부만 먹은 경우를 위한 `1{단위} 기준` 프리셋(`1/4`·`반`·`1{단위} 다`) 추가, 표시 조건(수량 > 1, 셀 수 있는 단위)과 전체 기준 프리셋 이름 구분(`Phase 35`) | `docs/03-features/02-storage-and-inventory.md`, `android/.../ui/screens/InventoryScreen.kt`, `android/.../domain/item/ConsumePresets.kt` |
+| 2026-12-14 | 화면 상태·오류 처리 정리(`Phase 53`) — 가구 전환 시 필터 초기화, 자정(KST) 이후 화면 복귀 시 D-Day 재계산, `+N일` 빠른 입력 KST 기준, 품목 동작 오류 문구 통일, 소비 성공 후 이력 새로고침 실패 분리 | `docs/03-features/02-storage-and-inventory.md`, `android/.../ui/screens/InventoryScreen.kt`, `android/.../domain/usecase/KstToday.kt`, `android/.../ui/main/MainViewModel.kt`, `android/.../core/network/NetworkErrorMessages.kt` |
