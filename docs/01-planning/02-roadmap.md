@@ -555,7 +555,7 @@ Phase 5·39에 남아 있던 `오프라인/지연 Room 폴백 검증`입니다. 
 ### Phase 44: PR 단계 Android·스크립트 자동 검사
 Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.yml`)에야 테스트가 돌아, PR에서는 아무 검사도 실행되지 않았습니다(PR #12에서 확인). 머지 전에 문제를 잡도록 PR 검사를 추가합니다. 절차: [03-testing-strategy.md](../04-guides/03-testing-strategy.md) 4.2
 - [x] **워크플로 추가 (`.github/workflows/pr-check.yml`)**: `android/**`·`scripts/**` 변경 PR에서 `scripts/tests` 단위 테스트, `testDebugUnitTest`, `assembleDebug` 실행. 배포·서명·Secret 미사용, 실패 시 테스트 리포트 업로드
-- [ ] **첫 실행 확인**: PR #12에서 두 작업 통과 확인 (Robolectric 의존성이 GitHub 러너에서 받아지는지 포함)
+- [x] **첫 실행 확인**: PR #12(`c750092`)에서 `Scripts unit tests`·`Android unit tests & debug build` 통과(약 4분). Robolectric 의존성도 GitHub 러너에서 정상 수신
 
 ---
 
