@@ -515,6 +515,20 @@ Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 
 - [ ] **운영 실행·첫 업로드 확인** *(PR 머지 후 워크플로 실행)*: 실패 시(키 미등록 401 등) 수동 콘솔 절차(6.7)로 대체
 - [ ] **원격 백업 복원 리허설**: 버킷 객체를 내려받아 임시 DB에 복원, 행 수 운영과 비교
 
+### Phase 41: `오늘 메뉴` 화면 단순화
+추천을 여러 번 받으면 `오늘 메뉴` 탭이 길고 복잡해진다는 사용 의견(2026-12-14)에 따른 화면 정리입니다. 추천 결과 위의 카드 3장을 조건 카드 하나로 줄이고, 메뉴 카드는 접힌 요약 행으로 보여 줍니다. 서버·API·데이터 모델은 바꾸지 않습니다. 명세: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md) 4.1
+- [x] **설계 문서 선 업데이트 및 Phase 41 등록** (`02-roadmap.md`, `05-ai-menu-recommendation.md` 4.1, `05-ui-design-guidelines.md`)
+- [ ] **Stitch 시안 확정**: `오늘 메뉴 (단순화)` — 조건 카드(요약 한 줄 + 추천 버튼), `최근 추천` 시각 칩, 펼친 메뉴 카드 1개 + 접힌 메뉴 카드 2개 *(2026-12-14 생성 요청 — 응답이 60초 제한으로 끊겨 Screen ID 미확인, 사용자 확인 대기)*
+- [ ] **Android 구현 (`android/`)** *(사용자 구현 지시 후 착수)*:
+  - [ ] 조건 카드 축소: 요약 한 줄 + `조건 변경` + `메뉴 추천받기`. 주재료 선택·`냉장고에 있는 재료로만 추천`·`AI 엔진 선택`을 `추천 조건 설정` 시트로 이동
+  - [ ] `무료 AI 잔여 사용량` 카드 삭제, 잔여 적음(`LOW`)일 때만 한 줄 안내
+  - [ ] `최근 추천` 칩을 받은 시각으로 표기(오늘/어제/날짜), 추천 메타 한 줄로 축소
+  - [ ] 메뉴 카드 접기/펼치기(기본 첫 메뉴만 펼침, 한 번에 하나), 접힌 요약 줄(조리 시간·보유 재료 수·부족 수 또는 `장보기 불필요`)
+  - [ ] 부족 재료 한 행 표시(체크박스·이름·필요량·최저가), 행을 누르면 매장별 가격 펼침, 예상 금액 한 줄
+  - [ ] `이번 추천 사용량` 줄 삭제(사용량 시트 `최근 실행 내역`으로 대체)
+  - [ ] 순수 함수 단위 테스트: 조건 요약 줄, 추천 시각 라벨, 메뉴 요약 줄, 재료별 최저가 선택
+- [ ] **검증**: Gradle `testDebugUnitTest`·`assembleDebug`, 에뮬레이터 화면 확인
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -527,6 +541,7 @@ Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 41 등록(`오늘 메뉴` 화면 단순화, 구현 전)** — 조건 카드 축소, `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제, 메뉴 카드 접기, 부족 재료 한 행 표시, `최근 추천` 시각 칩. 명세 4.1절 추가, Stitch 시안 생성 요청. 앱 코드 변경 없음. (`docs/01-planning/02-roadmap.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/05-ui-design-guidelines.md`)
 - **2026-12-14**: **Phase 8·24·28·30 Stitch 시안 생성·확정** — 구현은 끝났지만 시안이 없던 4개 Phase의 시안 7개를 v2 디자인 시스템으로 만들고 앱 코드와 대조(상단 앱바 제거, AI 엔진 선택 칩, 상태 칩 색, 완료 문구를 앱에 맞춰 수정). 체크박스 `[x]` 처리. 앱 코드 변경 없음. (`docs/01-planning/02-roadmap.md`, `docs/04-guides/05-ui-design-guidelines.md`)
 - **2026-12-14**: **Phase 40 자동 설정 워크플로 추가** — `setup-oci-backup.yml`·`scripts/oci_backup_setup.py`로 콘솔 작업 없이 버킷·PAR·수명 주기·VM 등록·첫 업로드 확인을 수행(ampere-watcher OCI 키 재사용). 단위 테스트 9개 추가. (`.github/workflows/setup-oci-backup.yml`, `scripts/`, `docs/`)
 - **2026-12-14**: **Phase 40 등록·구현(콘솔·VM 설정 제외)** — DB 백업 OCI Object Storage 원격 복사: `scripts/upload_backup_oci.sh`(쓰기 전용 PAR + curl), `backup_db.sh` 연동, 단위 테스트 7개 통과. 남은 일: OCI 콘솔 버킷·PAR 생성, VM PAR 등록·첫 업로드 확인, 원격 백업 복원 리허설. (`scripts/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`)
