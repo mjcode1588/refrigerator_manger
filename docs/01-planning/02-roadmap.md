@@ -574,6 +574,14 @@ Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.
 - [ ] **실기기 확인**: 비행기 모드에서 체크 → 연결 복구 후 자동 반영, 안내 띠 표시 *(KVM 없음 — Phase 41·42와 함께 확인)*
 - 범위 밖: 품목 추가·수정·삭제의 오프라인 대기, 앱을 닫은 동안의 백그라운드 전송
 
+### Phase 47: 연결 복구 시 자동 동기화
+Phase 46의 대기 체크와 냉장고 탭의 동기화 실패 표시는, 앱을 켜 둔 채 연결만 돌아온 경우 사용자가 직접 새로고침해야 풀렸습니다. 연결 복구를 감지해 스스로 동기화합니다. 명세: [04-shopping-list.md](../03-features/04-shopping-list.md) 3.1
+- [x] **연결 감지 (`NetworkAvailabilityMonitor`)**: 기본 네트워크의 인터넷 연결 여부를 Flow로 제공 (`registerDefaultNetworkCallback`, 기존 `ACCESS_NETWORK_STATE` 권한 사용)
+- [x] **자동 동기화 (`MainViewModel`)**: 끊겼다 돌아온 순간에만, 보내지 못한 장보기 체크나 동기화 실패 표시가 있을 때만 1.5초 뒤 `refreshAll`. 시작 화면이 연결 실패 상태면 연결 확인 재시도
+- [x] **테스트**: `ReconnectSyncTest` 5개. `testDebugUnitTest` 218개 통과, `assembleDebug` 성공
+- [ ] **실기기 확인**: 비행기 모드 해제 후 안내 띠가 저절로 사라지는지 *(KVM 없음 — Phase 46과 함께 확인)*
+- 범위 밖: 앱을 닫은 동안의 백그라운드 전송(WorkManager)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -586,6 +594,7 @@ Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 47 등록·구현** — 연결 복구를 감지해 밀린 장보기 체크·동기화 실패를 스스로 다시 동기화. 테스트 5개 추가(전체 218개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 46 등록·구현** — 장보기 구매 체크를 기기에 먼저 반영하고 오프라인이면 대기 후 다음 동기화 때 전송. 테스트 9개 추가(전체 213개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Entities.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 45 등록·구현** — 백업 복원 자동 검증(`verify_backup.sh`)을 일일 백업에 연결, 통합 테스트 8개. 운영 VM 확인은 미실시. (`scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-14**: **Phase 44 등록·구현** — PR 단계 Android·스크립트 자동 검사 워크플로 `pr-check.yml` 추가. (`.github/workflows/pr-check.yml`, `docs/04-guides/03-testing-strategy.md`)

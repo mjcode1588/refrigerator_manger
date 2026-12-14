@@ -817,6 +817,10 @@ class FridgeRepository @Inject constructor(
         return sent
     }
 
+    /** Phase 47: 서버에 보내지 못한 구매 체크가 남아 있는지 */
+    suspend fun hasPendingShoppingPurchases(householdId: Long): Boolean =
+        shoppingItemDao.getPendingPurchases(householdId).isNotEmpty()
+
     fun observeShoppingItems(householdId: Long): Flow<List<ShoppingItem>> {
         return shoppingItemDao.observeByHousehold(householdId).map { list ->
             list.map {

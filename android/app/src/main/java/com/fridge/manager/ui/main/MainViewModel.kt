@@ -17,7 +17,9 @@ import com.fridge.manager.core.diagnostics.DiagnosticLogStore
 import com.fridge.manager.core.diagnostics.LaunchConnectionClassifier
 import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.network.NetworkAvailabilityMonitor
 import com.fridge.manager.core.network.NetworkErrorMessages
+import com.fridge.manager.core.network.ReconnectSyncDecider
 import com.fridge.manager.core.network.CreateDiagnosticReportRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
@@ -64,6 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,6 +92,7 @@ class MainViewModel @Inject constructor(
     private val notificationPreferences: NotificationPreferences,
     private val diagnosticLogStore: DiagnosticLogStore,
     private val aiMenuPreferences: AiMenuPreferences,
+    private val networkAvailabilityMonitor: NetworkAvailabilityMonitor,
 ) : ViewModel() {
 
     val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
@@ -229,6 +233,28 @@ class MainViewModel @Inject constructor(
 
     init {
         checkServerConnectionOnLaunch()
+        observeReconnectForSync()
+    }
+
+    /**
+     * Phase 47: 연결이 끊겼다가 돌아오면, 보내지 못한 장보기 체크나 동기화 실패 표시가 있을 때 스스로 다시 동기화한다.
+     * 연결 직후에는 DNS·경로가 아직 준비되지 않은 경우가 있어 잠깐 기다린 뒤 시도한다.
+     */
+    private fun observeReconnectForSync() {
+        val decider = ReconnectSyncDecider()
+        viewModelScope.launch {
+            networkAvailabilityMonitor.isOnline.collectLatest { online ->
+                val hasPendingWork = _syncError.value != null ||
+                    tokenStorage.getCurrentHouseholdId()?.let { repository.hasPendingShoppingPurchases(it) } == true
+                if (!decider.onConnectivityChanged(online, hasPendingWork)) return@collectLatest
+                delay(RECONNECT_SYNC_DELAY_MS)
+                when {
+                    _serverConnectionState.value is ServerConnectionState.Failed -> checkServerConnectionOnLaunch()
+                    _serverConnectionState.value is ServerConnectionState.Connected ->
+                        refreshAll(force = false, showIndicator = false)
+                }
+            }
+        }
     }
 
     fun checkServerConnectionOnLaunch() {
@@ -717,6 +743,7 @@ class MainViewModel @Inject constructor(
         private const val LAUNCH_HEALTH_TIMEOUT_MS = 8_000L
         private const val STEP_REFRESH_TIMEOUT_MS = 10_000L
         private const val CORE_REFRESH_TIMEOUT_MS = 12_000L
+        private const val RECONNECT_SYNC_DELAY_MS = 1_500L
     }
 
     fun switchHousehold(householdId: Long) = viewModelScope.launch {

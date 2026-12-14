@@ -175,6 +175,7 @@ cd server && cargo test
 
 - **확인하는 계약**: 연결이 끊겨도 체크는 기기에 남는다. 다음 동기화는 대기 체크를 먼저 보낸 뒤 목록을 받는다. 동기화가 다시 실패해도(연결 끊김, `503`) 대기 체크는 남는다. 여러 번 바꾼 품목은 마지막 값만 한 번 보낸다. 서버가 거절하면 되돌린다. 서버에서 지워진 품목(`404`)은 캐시에서도 지운다.
 - **실행**: `gradle -p android testDebugUnitTest --tests '*ShoppingOfflinePurchaseTest'`
+- **연결 복구 판단 (Phase 47)**: `ReconnectSyncTest`(5개) — 끊겼다 돌아온 순간에만, 밀린 일이 있을 때만 동기화하는지와 `NetworkAvailabilityMonitor`가 현재 연결 상태를 먼저 내보내는지 확인합니다. 실제 네트워크 전환 콜백은 실기기에서 확인합니다.
 - 테스트 함수 이름은 영문으로 씁니다. `= runBlocking { }` 본문은 함수 이름이 들어간 클래스 파일을 만드는데, 로캘이 UTF-8이 아닌 환경에서는 한글 파일 이름 때문에 컴파일이 실패합니다.
 
 ---
@@ -254,6 +255,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 47 반영** — 3.4절에 `ReconnectSyncTest` 5개 추가. `testDebugUnitTest` 218개 통과. (`android/app/src/test/java/com/fridge/manager/core/network/ReconnectSyncTest.kt`)
 - **2026-12-14**: **Phase 46 반영** — 3.4절 신설(`ShoppingOfflinePurchaseTest` 9개: 오프라인 구매 체크 대기·재전송). `testDebugUnitTest` 213개 통과. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)
 - **2026-12-14**: **Phase 44 PR Check 워크플로 반영** — 4.2절에 `pr-check.yml` 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/pr-check.yml`)
 - **2026-12-14**: **Phase 43 오프라인·지연 Room 캐시 폴백 테스트 추가** — 3.3절 신설(Robolectric + 메모리 Room + MockWebServer, 10개). (`docs/04-guides/03-testing-strategy.md`, `android/app/src/test/java/com/fridge/manager/data/repository/OfflineCacheFallbackTest.kt`)
