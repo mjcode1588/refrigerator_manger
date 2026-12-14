@@ -896,10 +896,12 @@ async fn open_lot(
     ApiPath((_, item_id, lot_id)): ApiPath<(i64, i64, i64)>,
     body: Bytes,
 ) -> AppResult<Json<ItemResponse>> {
-    let body = parse_optional_body::<OpenLotRequest>(&body)?.unwrap_or_default();
-    if body.quantity.is_some_and(|q| q <= Decimal::ZERO) {
-        return Err(err_gt(&["body", "quantity"], "0"));
-    }
+    let mut body = parse_optional_body::<OpenLotRequest>(&body)?.unwrap_or_default();
+    // Phase 54: Phase 50 수량 기준(반올림 후 `> 0`, 상한).
+    body.quantity = body
+        .quantity
+        .map(|q| check_quantity(&["body", "quantity"], q))
+        .transpose()?;
     check_not_future(&["body", "opened_at"], body.opened_at)?;
 
     let household_id = member.household_id;

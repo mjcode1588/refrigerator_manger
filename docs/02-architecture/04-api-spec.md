@@ -42,6 +42,7 @@
 | 대상 | 규칙 | 위반 시 `type` |
 |---|---|---|
 | 수량 `quantity` — 품목 생성·수정, 장보기 생성·수정, 묶음 추가·수정, 품목 생성 `lots[].quantity` | 소수 둘째 자리 반올림(ROUND_HALF_EVEN) 후 `> 0` 이고 `<= 99,999,999.99`(`NUMERIC(10,2)`). 저장 값은 반올림한 값(예: `1.234` → `1.23`, `0.004` → 거절) | `greater_than` / `less_than_equal` |
+| 소비 `amount` — 품목 소비(`lot_id` 지정 포함)·묶음 소비, 개봉 분할 `quantity` — 묶음 개봉 (Phase 54) | 위 수량과 같은 기준(반올림 후 `> 0`, `<= 99,999,999.99`). 반올림한 값으로 소비·분할(예: `0.004` → 거절, `0.505` → `0.50`) | `greater_than` / `less_than_equal` |
 | 묶음 합계 | 품목의 ACTIVE 묶음 수량 합계도 `<= 99,999,999.99`. 품목 생성 `lots[]` 합계(`loc: ["body", "lots"]`), 묶음 추가·수정 후 합계(`loc: ["body", "quantity"]`) | `less_than_equal` |
 | 정렬 순서 `sort_order` — 보관 장소·카테고리 생성·수정 | `0 <= sort_order <= 2147483647`(`INTEGER`). 카테고리 생성에서 생략 시 자동 부여 값(최댓값 + 1)도 이 범위로 맞춤 | `greater_than_equal` / `less_than_equal` |
 | 품목 검색어 `q` (`GET /items`) | 최대 100자(넘으면 자르지 않고 거절, `loc: ["query", "q"]`). `%`·`_`·`\`는 와일드카드가 아닌 글자 그대로 찾음(이름·메모 부분 일치, 대소문자 무시) | `string_too_long` |
@@ -58,13 +59,14 @@
 | `GET` | `/releases/android/latest.apk` | 최신 Android 서명 APK 파일 스트리밍 다운로드 (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, 경로 순회 차단 및 **IP Rate Limit 적용**) | 필요 |
 
 ### 2.2 인증 (`auth`)
-> **Rate Limiting**: `/auth/*` 엔드포인트는 IP 기준 분당 요청 횟수 제한을 적용하며 초과 시 `429 TOO_MANY_REQUESTS`를 반환합니다.
+> **Rate Limiting**: `/auth/*` 엔드포인트는 IP 기준 분당 요청 횟수 제한을 적용하며 초과 시 `429 RATE_LIMITED`를 반환합니다.
 
 | Method | Endpoint | 설명 | 인증 |
 |---|---|---|---|
 | `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명, 동시 가입 시에도 보장 — Phase 51) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
 | `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금(잠금이 끝난 뒤의 첫 실패는 1회로 다시 셈, Phase 50). 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
 | `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token **DB 조건부 `UPDATE ... WHERE revoked_at IS NULL` 기반 원자적 재발급** (Rotation). **이미 폐기된 토큰 재사용 감지 시(유예 윈도우 외) 해당 사용자의 전체 Refresh Token 일괄 폐기** | 불필요 |
+| `POST` | `/auth/dev-login` | **개발·체험 전용** 닉네임 기반 로그인. 요청 `{"nickname": "1~100자", "email": "선택, 255자 이하"}` → 같은 닉네임(앞뒤 공백 제거, 소문자 비교)이면 기존 사용자, 없으면 새 사용자 생성 후 `/auth/login`과 같은 토큰 응답(`200 OK`, `access_token`·`refresh_token`·`token_type`·`expires_in`·`user`). `ALLOW_DEV_LOGIN=false`이면 `404 NOT_FOUND`. 운영 환경(`APP_ENV`가 `local`이 아님)에서 `ALLOW_DEV_LOGIN=true`이면 서버가 기동을 거부함(`server/src/config.rs` `validate_production_security`) | 불필요 |
 | `POST` | `/auth/logout` | 현재 사용자의 본인 소유(`user_id` 일치) Refresh Token 폐기 | 필요 |
 | `GET` | `/users/me` | 내 프로필 및 소속 가구 목록 조회 | 필요 |
 | `PATCH` | `/users/me` | 닉네임 등 프로필 수정 | 필요 |
@@ -100,6 +102,7 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/items` | 품목 목록 조회 (필터: `location_id`, `include_sublocations`, `status`, `category`, `q`, `sort`) | `MEMBER`+ |
+| `GET` | `/households/{household_id}/items/stats` | 월별 소비·폐기 통계. 쿼리 `month=YYYY-MM`(선택, 기본 KST 이번 달). 그 달(KST 1일 0시 ~ 다음 달 1일 0시)에 소비·폐기된 품목을 소비·폐기 시각(`finished_at`, Phase 54 — 이전에는 `updated_at`이라 사진 정리·카테고리 삭제 등으로 달이 바뀌었음) 기준으로 셈. 응답 `{"month": "2026-12", "consumed_count": 2, "discarded_count": 1, "consumption_rate_percent": 67, "top_discarded_category": "FRESH"}` — 비율은 소비/(소비+폐기)×100 반올림(짝수 쪽), 대상이 없으면 `null`. `top_discarded_category`는 가장 많이 폐기된 카테고리 코드(동률이면 먼저 나온 것, 없으면 `null`). 에러: 형식 불일치(`2026-1` 등) `422`, 월이 1~12가 아니면 `400 INVALID_MONTH` | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/expiring` | 유통기한 임박/만료 품목 조회 (`within_days=7`, WorkManager 동기화용) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/photo-upload-url` | 품목 사진(`detail` 1280px WebP ≤500KB, `thumb` 400px WebP ≤100KB) 직접 업로드용 Pre-signed URL 발급 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items` | 품목 등록 (`detail_image_key`, `thumb_image_key` 선택 포함) | `MEMBER`+ |
@@ -115,6 +118,16 @@
 | `POST` | `/households/{household_id}/items/{item_id}/lots/{lot_id}/discard` | **Phase 36** 묶음 폐기 (마지막 묶음이면 품목 `DISCARDED`) | `MEMBER`+ |
 
 > **Phase 36 품목 묶음(로트)**: 모든 `ItemResponse`에 `lots`(ACTIVE 묶음, FIFO 순서)·`lot_count`가 추가되고, 품목 `quantity`·`expiry_date`는 묶음 합계·최솟값 캐시입니다. 품목 생성은 선택 `lots[]`, 품목 소비는 선택 `lot_id`와 FIFO 분배를 지원하며, 묶음이 여러 개인 품목의 `PATCH expiry_date`는 `409 ITEM_HAS_MULTIPLE_LOTS`입니다. 요청·응답·오류 상세는 [품목 묶음 명세 4절](../03-features/06-item-lots.md#4-api-계약)이 기준입니다.
+
+### 2.5.1 품목 사진 파일 (`media`)
+`photo-upload-url`이 내려준 `detail_upload_url`·`thumb_upload_url`로 올리고, 품목 응답의 `detail_image_url`·`thumb_image_url`로 받습니다. 미디어 키 형식은 `households/{household_id}/items/{YYYYMMDD}/{32자 hex}_(detail|thumb).webp`이며, 키의 `household_id` 가구 구성원만 접근할 수 있습니다.
+
+| Method | Endpoint | 설명 | 권한 |
+|---|---|---|---|
+| `PUT` | `/media/upload/{key}` | 본문에 WebP 바이트 그대로(`Content-Type: image/webp`) 업로드 → `200 {"image_key": "...", "status": "uploaded"}`. 상한: `_detail.webp` 500KB(`MEDIA_MAX_DETAIL_BYTES`), `_thumb.webp` 100KB(`MEDIA_MAX_THUMB_BYTES`). IP 기준 분당 30회(`RATE_LIMIT_MEDIA_UPLOAD_PER_MINUTE`, 인증보다 먼저 검사). 에러: `429 RATE_LIMITED`, `401 UNAUTHORIZED`(토큰 없음)·`TOKEN_EXPIRED`·`INVALID_TOKEN`, `400 INVALID_MEDIA_KEY`(키 형식 불일치·경로 탈출), `403 FORBIDDEN`(키의 가구 구성원 아님), `413 MEDIA_FILE_TOO_LARGE`, `400 EMPTY_MEDIA_FILE`(빈 본문), `400 INVALID_MEDIA_FORMAT`(`RIFF....WEBP` 헤더 아님) | 키의 가구 `MEMBER`+ |
+| `GET` | `/media/{key}` | 사진 파일 다운로드 (`Content-Type: image/webp`, `Cache-Control: private, max-age=3600`). `Range` 미지원. 에러: `401`(위와 같음), `400 INVALID_MEDIA_KEY`, `403 FORBIDDEN`, `404 MEDIA_NOT_FOUND`(파일 없음 — 소비·폐기 후 `MEDIA_CLEANUP_RETENTION_DAYS`(기본 30일)가 지나 정리된 `detail` 사진 포함) | 키의 가구 `MEMBER`+ |
+
+> 소비·폐기 후 보관 기간이 지난 품목의 `detail` 사진은 매일 정리 작업이 지우고 `detail_image_key`를 비웁니다. 보관 기간은 소비·폐기 시각(`finished_at`, Phase 54) 기준입니다.
 
 ### 2.6 변경 이력 (`activities`)
 | Method | Endpoint | 설명 | 권한 |
@@ -530,6 +543,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 54 누락 엔드포인트 보완 — `GET /households/{id}/items/stats`(쿼리·응답·오류, 통계 기준 시각 `finished_at`), `POST /auth/dev-login`(개발 전용, 운영 기동 차단), `PUT /media/upload/{key}`·`GET /media/{key}`(2.5.1절, 상한·오류 코드). 입력 검증 규칙에 소비 `amount`·개봉 분할 `quantity` 추가 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/auth.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 50 입력 검증 규칙(1절) 추가 — 수량 반올림 후 `> 0`·`<= 99,999,999.99`와 묶음 합계 상한(품목·장보기·묶음 공통), `sort_order` `INTEGER` 범위, 품목 검색어 `q` 100자 상한·`LIKE` 와일드카드 글자 그대로 검색. 모두 `422`(이전에는 PostgreSQL에서 `500` 또는 잘못된 저장). 로그인 잠금 만료 후 첫 실패를 1회로 다시 세도록 설명 보완 | `server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 26 `/status` `pipeline_mode` 실효값 설명 추가(`deepagents`는 `PY_AI_WORKER_URL` 설정 시에만, 미설정 시 `fast`) — 경로·필드·타입 변경 없음 | `server/src/routes/menu_recommendations.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 25 백엔드 Rust(Axum + SQLx) 전환 — REST 계약(경로·JSON 필드·에러 코드·상태 코드)은 변경 없음. 요청 검증 `422` 설명에서 FastAPI 의존 표현 제거. 차등 비교로 확인된 허용 차이(느슨한 타입 입력 `422`, 인증 누락 시 `401` 우선, 끝 슬래시 리다이렉트 없음, 미디어 `Range` 미지원 등)는 [테스팅 전략 2.6절](../04-guides/03-testing-strategy.md#26-fastapi--rust-차등-비교-하네스-scriptsparity_checkpy) 참고 | `server/src/routes/`, `docs/02-architecture/04-api-spec.md` |
@@ -559,4 +573,5 @@
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |
-| 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |
+| 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |- **2026-12-14**: 인증 엔드포인트 요청 제한 초과 응답 코드를 실제 서버와 맞춤(`429 TOO_MANY_REQUESTS` → `429 RATE_LIMITED`). 코드 변경 없음.
+

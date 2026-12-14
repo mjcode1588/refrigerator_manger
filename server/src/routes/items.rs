@@ -157,11 +157,16 @@ async fn save_item_touch(tx: &mut Tx, item: &ItemRow) -> AppResult<()> {
     write_item(tx, item).await
 }
 
+/// Phase 54: `finished_at` 은 상태 전이 때만 바뀐다 — `ACTIVE` 로 돌아가면 NULL,
+/// 다른 완료 상태(`CONSUMED`/`DISCARDED`)로 바뀌면 지금 시각, 같은 상태면 그대로.
+/// (SET 절의 `status` 는 UPDATE 이전 값을 가리킨다.)
 async fn write_item(tx: &mut Tx, item: &ItemRow) -> AppResult<()> {
     tx.execute(
         "UPDATE items SET location_id = $1, name = $2, category = $3, quantity = $4, initial_quantity = $5, \
          unit = $6, expiry_date = $7, expiry_type = $8, status = $9, memo = $10, detail_image_key = $11, \
-         thumb_image_key = $12, updated_by = $13, updated_at = $14 WHERE id = $15",
+         thumb_image_key = $12, updated_by = $13, updated_at = $14, \
+         finished_at = CASE WHEN $9 = 'ACTIVE' THEN NULL WHEN status = $9 THEN finished_at ELSE $14 END \
+         WHERE id = $15",
         params![
             item.location_id,
             &item.name,
@@ -607,7 +612,8 @@ async fn get_monthly_item_stats(
     let rows = tx
         .fetch_all(
             "SELECT status, category FROM items WHERE household_id = $1 \
-             AND status IN ('CONSUMED', 'DISCARDED') AND updated_at >= $2 AND updated_at < $3 ORDER BY id",
+             AND status IN ('CONSUMED', 'DISCARDED') \
+             AND COALESCE(finished_at, updated_at) >= $2 AND COALESCE(finished_at, updated_at) < $3 ORDER BY id",
             params![member.household_id, start_utc, end_utc],
         )
         .await?;
@@ -1086,9 +1092,11 @@ pub struct ConsumeItemRequest {
 
 impl ConsumeItemRequest {
     fn validate(mut self) -> AppResult<Self> {
-        if self.amount.is_some_and(|a| a <= Decimal::ZERO) {
-            return Err(err_gt(&["body", "amount"], "0"));
-        }
+        // Phase 54: Phase 50 수량 기준(반올림 후 `> 0`, 상한) — 반올림한 값으로 바꿔 둔다.
+        self.amount = self
+            .amount
+            .map(|a| check_quantity(&["body", "amount"], a))
+            .transpose()?;
         if self.remaining_quantity.is_some_and(|r| r < Decimal::ZERO) {
             return Err(err_ge(&["body", "remaining_quantity"], "0"));
         }
