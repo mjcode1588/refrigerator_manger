@@ -246,7 +246,7 @@ erDiagram
 - `items.status`: `ACTIVE` | `CONSUMED` | `DISCARDED`
 - `items.finished_at` (Nullable, Phase 54): 소비·폐기된 시각. 상태가 `CONSUMED`/`DISCARDED`로 **바뀔 때만** 기록하고, 다시 `ACTIVE`가 되면(묶음 추가·장보기 입고 합치기) `NULL`로 지웁니다. 같은 상태에서의 수정·사진 정리·카테고리 이관·보관 장소 이동은 `updated_at`만 바꾸고 이 값은 그대로 둡니다. 월별 통계(`GET /items/stats`)와 `detail` 사진 정리 기준은 `COALESCE(finished_at, updated_at)`입니다. 마이그레이션 `0013_add_item_finished_at`이 기존 완료 품목을 `updated_at`으로 채운 뒤, `activity_logs`에 마지막 소비·폐기 기록(`CONSUMED`·`DISCARDED`·`LOT_DISCARDED`)이 있으면 그 시각으로 보정합니다. API 응답에는 노출하지 않습니다.
 - `items.detail_image_key` / `items.thumb_image_key` (Nullable): DB에 이미지 바이너리를 저장하지 않고, OCI Object Storage(또는 `/data/media`) 오브젝트 키만 보관합니다. `CONSUMED`/`DISCARDED` 전환(`finished_at`) 후 30일이 지난 품목의 `detail_image_key`는 배치/TTL 정책에 의해 정리(`NULL` 초기화 및 오브젝트 삭제)됩니다.
-- `activity_logs`: `entity_type`(`ITEM`|`LOCATION`|`CATEGORY`|`MEMBER`|`SHOPPING_ITEM`), `action_type`(`CREATED`|`UPDATED`|`MOVED`|`CONSUMED`|`DISCARDED`|`DELETED`|`JOINED`|`PURCHASED`|`UNPURCHASED`|`CLEARED`), `detail_json` 저장.
+- `activity_logs`: `entity_type`(`ITEM`|`LOCATION`|`CATEGORY`|`MEMBER`|`SHOPPING_ITEM`), `action_type`(`CREATED`|`UPDATED`|`MOVED`|`CONSUMED`|`DISCARDED`|`DELETED`|`JOINED`|`LEFT`|`OWNER_TRANSFERRED`(Phase 59)|`PURCHASED`|`UNPURCHASED`|`CLEARED`), `detail_json` 저장.
 
 ### 4.4.1 `item_lots` (품목 묶음, Phase 36)
 - 한 품목 안에서 `수량 · 유통기한 · 개봉일`이 같은 단위. 상세 규칙: [품목 묶음 명세](../03-features/06-item-lots.md).
@@ -350,3 +350,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-10 | **Phase 36 품목 묶음(로트)** — `item_lots` 테이블(수량·유통기한·개봉일·상태), `items.quantity`/`expiry_date`를 ACTIVE 묶음 합계·최솟값 캐시로 정의, 인덱스 `(item_id, status)`·`(household_id, status, expiry_date)`, 마이그레이션 `0012_add_item_lots` 백필 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0012_add_item_lots.sql` |
 | 2026-12-14 | **Phase 48** — `refresh_tokens`·`invite_codes` 만료 후 7일 경과 행 주기 삭제 규칙 추가(4.1, 4.2) | `server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `docs/02-architecture/03-database-erd.md` |
 | 2026-12-14 | **Phase 54** — `items.finished_at`(소비·폐기 시각, Nullable) 추가. 월별 통계·`detail` 사진 정리 기준을 `updated_at`에서 `finished_at`으로 변경, 마이그레이션 `0013_add_item_finished_at` 백필(`updated_at` → 활동 기록 보정) | `server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/routes/items.rs`, `server/src/services/media.rs`, `docs/02-architecture/03-database-erd.md` |
+| 2026-12-14 | **Phase 59** — 활동 기록 `action_type`에 `LEFT`(기존 누락)·`OWNER_TRANSFERRED`(방장 넘기기) 명시. 마지막 구성원이 가구를 나가면 그 가구의 `invite_codes` 행 삭제(가구 데이터는 유지). 스키마 변경 없음 | `server/src/routes/households.rs`, `docs/02-architecture/03-database-erd.md` |

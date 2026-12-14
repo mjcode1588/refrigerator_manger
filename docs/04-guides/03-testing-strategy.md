@@ -34,7 +34,7 @@ flowchart TB
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
 | **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 64개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (183개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (189개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
 | **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0013`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
@@ -46,6 +46,7 @@ flowchart TB
    - 타 가구의 `location_id`, `item_id` 조회/수정/삭제 시 `403 Forbidden` 반환 확인
    - `MEMBER`가 초대 코드 발급(`POST /invites`)이나 가구명 수정 시 `403 Forbidden` 반환 확인
    - 만료된 초대 코드, 사용 횟수 초과 초대 코드 거부 확인
+   - **방장 넘기기·소유자 없는 가구 방지 (Phase 59, `household_ownership.rs`)**: 혼자 남은 방장이 나가면 초대 코드 삭제·예전 코드로 참여 불가, 방장 없는 가구 참여 `409 HOUSEHOLD_HAS_NO_OWNER`, 넘기기 후 이전 방장 탈퇴 가능·권한 이동·활동 기록, 넘기기 오류(`403`·`404`·`400`·`422`), 마지막 방장 탈퇴 ↔ 참여 동시 요청과 두 넘기기 동시 요청(가구 행 잠금 없으면 PostgreSQL에서 실패함을 확인)
 3. **자유 트리 보관 장소 (`locations`)**
    - 자기 자신 또는 자신의 하위 노드를 `parent_id`로 지정 시 `LOCATION_CYCLE_DETECTED` 에러 검증
    - `DELETE` 전략(`restrict` / `move` / `cascade`)별 하위 장소·품목 처리 및 트랜잭션 롤백 검증
@@ -62,6 +63,7 @@ server/tests/
 ├── ai_support/mod.rs              # 가짜 LLM·daiso·YouTube 구현 (외부 호출 없음)
 ├── health.rs                      # 헬스체크·점검 모드·앱 버전
 ├── auth_households.rs             # 가족 자체 인증, JWT 발급/갱신, 가구 생성·초대·권한 격리
+├── household_ownership.rs         # Phase 59 방장 넘기기, 마지막 구성원 탈퇴 시 초대 코드 삭제, 방장 없는 가구 참여 거부, 탈퇴·참여 동시 요청
 ├── auth_security.rs               # Fail-Fast, 토큰 재사용 감지, Rate Limiting, 운영 설정
 ├── inventory_categories.rs        # 카테고리
 ├── inventory_locations_items.rs   # 자유 트리 CRUD, 순환 참조 방지, 품목·변경 이력
@@ -297,6 +299,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 59 반영** — `household_ownership.rs` 6개 추가(혼자 남은 방장 탈퇴 시 초대 코드 삭제·참여 거부, 방장 없는 가구 참여 `409`, 방장 넘기기 후 탈퇴·활동 기록, 넘기기 오류, 탈퇴 ↔ 참여 동시 요청, 넘기기 동시 요청). 2.1절 개수 갱신(단위 64개 + 통합 189개 = 253개, SQLite·PostgreSQL 16 모드 각각 통과). (`server/tests/household_ownership.rs`)
 - **2026-12-14**: **Phase 61 반영** — 3.8절 신설(`PhotoSizingTest` 14개: `inSampleSize` 계산, EXIF 방향 → 회전·반전, 용량 초과 시 크기 축소 반복). 컴파일된 클래스로 직접 실행해 기존 `ImageCompressorTest`와 함께 17개 통과, 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). `assembleDebug`·`compileDebugUnitTestKotlin` 성공. (`android/app/src/main/java/com/fridge/manager/core/media/PhotoSizing.kt`, `android/app/src/test/java/com/fridge/manager/core/media/PhotoSizingTest.kt`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — `test_backup_db.py`가 CI에서 간헐 실패하던 원인(스크립트의 `pipefail` + `grep -q` SIGPIPE 경합)을 스크립트에서 제거. 테스트 변경 없음. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)
 - **2026-12-14**: **Phase 56 반영** — `ai_menu_api.rs` 3개(작업 전체 제한 시간 초과 시 `FAILED`·`504 AI_TIMEOUT`·진행 중 예약 추정치 기록, 정리된 작업에 늦게 도착한 결과 미저장 `AI_JOB_STALE`, 주기 정리 작업에서 모든 가구의 멈춘 작업 정리), `ai_py_worker.rs` 1개(워커 시간 초과 시 `TIMEOUT_ESTIMATE` 기록, 연결 실패는 미기록), `inventory_hardening.rs` 1개(트리거로 DB 갱신을 실패시켜 사진 파일·키 유지 확인 후 정상 정리), 단위 2개(`config.rs` 제한 시간 보정, `quota.rs` 미해제 예약 정산) 추가. 2.1절 개수 갱신(단위 64개 + 통합 183개 = 247개, SQLite·PostgreSQL 16 모드 각각 통과). 가짜 LLM에 지연·대기(`delay`·`gate`) 추가. (`server/tests/ai_menu_api.rs`, `server/tests/ai_py_worker.rs`, `server/tests/inventory_hardening.rs`, `server/tests/ai_support/mod.rs`)
