@@ -64,7 +64,7 @@
 - **방장의 탈퇴**: 다른 구성원이 있으면 유일한 방장은 나갈 수 없고(`400 LAST_OWNER_CANNOT_LEAVE`), 먼저 방장을 넘긴 뒤 `MEMBER`로서 나갑니다. 혼자 남은 방장은 바로 나갈 수 있습니다.
 - **마지막 구성원이 나갈 때**: 그 가구의 남은 초대 코드를 같은 트랜잭션에서 지웁니다. 예전에는 코드가 남아 그 코드로 들어온 사람이 방장 없는 가구(이름 변경·초대 불가)의 구성원이 됐습니다. 가구 데이터(보관 장소·품목·이력 등)는 지우지 않습니다.
 - **참여 시 방장 확인**: 방장이 없는 가구에는 참여할 수 없습니다(`409 HOUSEHOLD_HAS_NO_OWNER`, 사용 횟수 미차감). Phase 59 이전에 생긴 방장 없는 가구를 막기 위한 확인입니다.
-- **동시 요청**: 탈퇴·추방, 참여, 방장 넘기기, 초대 코드 발급은 PostgreSQL에서 가구 행을 `FOR UPDATE`로 잠근 뒤(SQLite는 `BEGIN IMMEDIATE`) 요청자 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 둘 중 하나만 성공하고, 두 방장 넘기기가 동시에 와도 하나만 성공합니다.
+- **동시 요청**: 탈퇴·추방, 참여, 방장 넘기기, 초대 코드 발급은 PostgreSQL에서 가구 단위 advisory lock(`Members` 범위)을 잡은 뒤(SQLite는 `BEGIN IMMEDIATE`) 요청자 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 둘 중 하나만 성공하고, 두 방장 넘기기가 동시에 와도 하나만 성공합니다.
 - **앱 화면**: 방장 넘기기 버튼·확인 대화상자는 별도 Phase에서 Stitch 시안을 먼저 확정한 뒤 구현합니다(현재는 서버 API만).
 
 ### 2.3 초대 코드 및 남용 방지 정책
@@ -95,6 +95,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
 | 2026-11-21 | 운영 로그인 제공자를 Kakao 단일로 변경하고 카카오톡 로그인 구현 체크리스트(Kakao Developers·Android·FastAPI) 추가 | `docs/03-features/01-auth-and-household.md` |
 | 2026-11-21 | `/health` 점검 모드·최소 앱 버전 필드 추가, 4초 짧은 헬스체크 타임아웃 및 재방문 사용자 오프라인 우선 진입 구현 | `docs/03-features/01-auth-and-household.md`, `server/app/core/config.py`, `server/app/main.py`, `android/...` |
 | 2026-11-21 | Google 로그인 버튼 제거, `카카오로 시작하기` 버튼 임시 무반응 처리, `/auth/dev-login` 404 해소를 위해 `ALLOW_DEV_LOGIN` 설정 도입 (`true` 기본값) | `docs/03-features/01-auth-and-household.md`, `server/app/core/config.py`, `server/app/api/routers/auth.py`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt` |

@@ -83,7 +83,7 @@
 | `POST` | `/households/{household_id}/invites` | 초대 코드 생성 (만료시간, 최대 사용 횟수 설정) | `OWNER` |
 | `POST` | `/households/join` | 초대 코드 입력하여 가구 참여 (**원자적 `used_count` 차감 및 무차별 대입 방어용 Rate Limiting 적용**). 에러: 없는 코드 `404 INVALID_INVITE_CODE`, 만료 `400 INVITE_CODE_EXPIRED`, 사용 횟수 초과 `400 INVITE_CODE_EXHAUSTED`, 이미 구성원 `409 ALREADY_HOUSEHOLD_MEMBER`, **Phase 59** 가구에 방장이 없으면 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감) | 로그인 사용자 |
 
-> **Phase 59 가구 행 잠금**: 탈퇴·추방, 참여, 소유자 넘기기, 초대 코드 발급은 PostgreSQL에서 `households` 행을 `SELECT … FOR UPDATE`로 먼저 잠그고(SQLite는 `BEGIN IMMEDIATE`로 직렬화), 잠금 뒤 요청자의 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 탈퇴가 먼저면 참여가 거부되고(`404 INVALID_INVITE_CODE` 또는 `409 HOUSEHOLD_HAS_NO_OWNER`), 참여가 먼저면 탈퇴가 `400 LAST_OWNER_CANNOT_LEAVE`로 막혀 방장 없는 구성원이 생기지 않습니다.
+> **Phase 59 가구 행 잠금**: 탈퇴·추방, 참여, 소유자 넘기기, 초대 코드 발급은 PostgreSQL에서 가구 단위 advisory lock(`pg_advisory_xact_lock`, `Members` 범위)을 먼저 잡고(SQLite는 `BEGIN IMMEDIATE`로 직렬화), 잠금 뒤 요청자의 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 탈퇴가 먼저면 참여가 거부되고(`404 INVALID_INVITE_CODE` 또는 `409 HOUSEHOLD_HAS_NO_OWNER`), 참여가 먼저면 탈퇴가 `400 LAST_OWNER_CANNOT_LEAVE`로 막혀 방장 없는 구성원이 생기지 않습니다.
 
 ### 2.4 보관 장소 트리 (`locations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -548,6 +548,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
 | 2026-12-14 | Phase 60 — 보관 장소 `restrict` 삭제와 품목 등록 동시 요청 결과(`409 LOCATION_NOT_EMPTY` 또는 품목 쪽 `404 LOCATION_NOT_FOUND`), 카테고리 동시 생성 `409 CATEGORY_NAME_DUPLICATE`·유니크 위반 `409 CATEGORY_CONFLICT`, 변경 없는 `PATCH`(보관 장소·카테고리·장보기)는 활동 기록 없음 명시 | `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 59 — 소유자 넘기기 `PATCH /households/{id}/members/{user_id}`(`{"role":"OWNER"}`, `400 CANNOT_TRANSFER_TO_SELF`, 활동 `OWNER_TRANSFERRED`) 추가, 마지막 구성원 탈퇴 시 초대 코드 삭제, 참여 오류 코드 정리와 `409 HOUSEHOLD_HAS_NO_OWNER` 추가, 가구 행 잠금 설명 | `server/src/routes/households.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 56 — `POST /menu-recommendations` 오류 표에 작업 전체 제한 시간 초과 `504 AI_TIMEOUT`, 정리된 작업의 늦은 결과 `504 AI_JOB_STALE` 추가(둘 다 일일 한도 미차감) | `docs/02-architecture/04-api-spec.md` |

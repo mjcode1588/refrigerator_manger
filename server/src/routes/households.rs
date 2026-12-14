@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::{CurrentUser, HouseholdMember, HouseholdOwner};
-use crate::db::{DbKind, Row, Tx};
+use crate::db::{Row, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath};
 use crate::params;
@@ -184,18 +184,18 @@ async fn load_household(
 
 /// 가구 구성 변경(탈퇴·참여·소유자 넘기기·초대 코드 발급) 트랜잭션의 첫 단계 (Phase 59).
 ///
-/// PostgreSQL(READ COMMITTED)에서는 `households` 행을 `FOR UPDATE` 로 잠가, 마지막 소유자의 탈퇴와
+/// PostgreSQL(READ COMMITTED)에서는 가구 단위 advisory lock(`Members` 범위)으로, 마지막 소유자의 탈퇴와
 /// 초대 코드 참여·소유자 넘기기가 서로 끼어들지 못하게 직렬화한다. 잠금을 얻은 뒤의 조회는 앞선
 /// 트랜잭션이 커밋한 결과를 본다. SQLite 는 `BEGIN IMMEDIATE` 로 이미 쓰기 트랜잭션이 직렬화된다.
 async fn lock_household(tx: &mut Tx, household_id: i64) -> AppResult<()> {
-    if tx.kind() == DbKind::Postgres {
-        tx.fetch_optional(
-            "SELECT id FROM households WHERE id = $1 FOR UPDATE",
-            params![household_id],
-        )
-        .await?;
-    }
-    Ok(())
+    // households 행 `FOR UPDATE` 대신 advisory lock: 품목·장보기 등 가구를 참조하는 모든 INSERT 가
+    // FK 로 households 행에 `FOR KEY SHARE` 를 잡으므로, 행 잠금은 관계없는 쓰기까지 막는다 (Phase 60 과 같은 방식).
+    crate::services::household_lock::lock_household(
+        tx,
+        household_id,
+        crate::services::household_lock::HouseholdLockScope::Members,
+    )
+    .await
 }
 
 /// 트랜잭션 안에서 다시 읽은 구성원 역할 (`None` 이면 구성원 아님).

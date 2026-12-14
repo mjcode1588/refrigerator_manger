@@ -23,6 +23,8 @@ pub enum HouseholdLockScope {
     Locations,
     /// 카테고리 (이름 중복 검사·코드 생성)
     Categories,
+    /// 구성원 (탈퇴·참여·소유자 넘기기·초대 코드 생성, Phase 59)
+    Members,
 }
 
 impl HouseholdLockScope {
@@ -31,6 +33,7 @@ impl HouseholdLockScope {
             // 임의의 고정값 ("FL01", "FC01")
             HouseholdLockScope::Locations => 0x464C_3031,
             HouseholdLockScope::Categories => 0x4643_3031,
+            HouseholdLockScope::Members => 0x464D_3031,
         }
     }
 }

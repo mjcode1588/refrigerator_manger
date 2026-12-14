@@ -677,6 +677,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 - [x] **소유자 없는 가구 방지**: 혼자 남은 소유자가 나가면 가구와 유효한 초대 코드가 남아, 그 코드로 들어온 사람은 소유자 없는 가구의 구성원이 됨(이름 변경·초대 불가) → 마지막 구성원이 나갈 때 남은 초대 코드 삭제, 참여 시 가구에 소유자가 없으면 거부(가구 행 잠금으로 동시 탈퇴·참여 경합도 차단). 가구 데이터는 지우지 않음. 참여 거부 코드는 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감), 초대 코드 발급도 같은 잠금 뒤 방장 여부를 다시 확인
 - [x] **소유자 넘기기 API**: 소유자가 다른 구성원을 소유자로 지정(`PATCH /households/{id}/members/{user_id}` `{"role":"OWNER"}`, 소유자만). 그동안 다른 구성원이 있으면 소유자는 나갈 수 없었음(`LAST_OWNER_CANNOT_LEAVE`). 앱 화면은 별도 Phase(시안 필요). 방장은 한 명으로 유지(대상 `OWNER`, 요청자 `MEMBER`), 자기 자신 `400 CANNOT_TRANSFER_TO_SELF`, 활동 기록 `OWNER_TRANSFERRED`
 - [x] **앱 활동 표시 (2026-12-14 추가)**: `전체` 탭 최근 활동에서 `LEFT`·`OWNER_TRANSFERRED`가 원문 코드로 보이지 않게 `나감`·`소유자 변경` 배지 추가(`FamilyAndSettingsScreen.kt`). 넘기기 화면 자체는 별도 Phase
+- [x] **잠금 방식 통일 (2026-12-14 병합 후)**: `households` 행 `FOR UPDATE` 대신 Phase 60의 가구 단위 advisory lock 헬퍼(`Members` 범위)로 변경 — 가구를 참조하는 모든 INSERT가 FK로 그 행에 `FOR KEY SHARE`를 잡아, 행 잠금은 관계없는 품목·장보기 쓰기까지 막았음. SQLite·PostgreSQL 각 258개 통과
 - [x] **테스트**: `server/tests/household_ownership.rs` 6개(동시 요청 2개는 잠금을 빼면 PostgreSQL에서 실패함을 확인), `cargo test` SQLite·PostgreSQL 각 253개 통과
 
 ### Phase 60: 보관 장소·카테고리 동시 변경 안전성 (서버)
