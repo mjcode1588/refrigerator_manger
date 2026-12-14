@@ -216,15 +216,6 @@ fn username_taken() -> AppError {
     )
 }
 
-/// DB 유니크 제약 위반 여부 (SQLite / PostgreSQL).
-fn is_unique_violation(err: &AppError) -> bool {
-    err.internal_message.as_deref().is_some_and(|m| {
-        m.contains("UNIQUE constraint failed")
-            || m.contains("duplicate key value")
-            || m.contains("23505")
-    })
-}
-
 /// scrypt 해시/검증은 CPU 를 오래 쓰므로 블로킹 스레드에서 실행한다.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
     tokio::task::spawn_blocking(f)
@@ -385,7 +376,7 @@ async fn register(
     .await
     {
         Ok(u) => u,
-        Err(e) if is_unique_violation(&e) => {
+        Err(e) if e.is_unique_violation() => {
             let _ = tx.rollback().await;
             return Err(username_taken());
         }

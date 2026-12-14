@@ -756,3 +756,109 @@ async fn media_cleanup_keeps_files_when_db_update_fails() {
     assert!(!detail_path.exists());
     assert_eq!(key_of(&app).await, None);
 }
+
+async fn activity_count(app: &TestApp, hh: i64) -> i64 {
+    let mut tx = app.state.db.begin().await.unwrap();
+    let n = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM activity_logs WHERE household_id = $1",
+            fridge_server::params![hh],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
+/// Phase 60: 내용이 같은 `PATCH` 는 활동 기록을 남기지 않는다 (보관 장소·카테고리·장보기).
+#[tokio::test]
+async fn noop_patch_does_not_record_activity() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app, "기록").await;
+
+    // 보관 장소: 같은 이름·같은 상위(change_parent 로 현재 상위 그대로)
+    let locs = format!("/api/v1/households/{hh}/locations");
+    let current = app
+        .get(&format!("{locs}?format=flat"), Some(&t))
+        .await
+        .json()[0]
+        .clone();
+    let before = activity_count(&app, hh).await;
+    let r = app
+        .patch(
+            &format!("{locs}/{loc}"),
+            Some(&t),
+            json!({"name": current["name"], "change_parent": true, "parent_id": current["parent_id"],
+                   "sort_order": current["sort_order"]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(activity_count(&app, hh).await, before);
+    // 실제로 바뀌면 기록된다
+    let r = app
+        .patch(
+            &format!("{locs}/{loc}"),
+            Some(&t),
+            json!({"name": "새 이름"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(activity_count(&app, hh).await, before + 1);
+
+    // 카테고리
+    let cats = format!("/api/v1/households/{hh}/categories");
+    let cat = app.get(&cats, Some(&t)).await.json()[0].clone();
+    let cat_id = cat["id"].as_i64().unwrap();
+    let before = activity_count(&app, hh).await;
+    let r = app
+        .patch(
+            &format!("{cats}/{cat_id}"),
+            Some(&t),
+            json!({"name": cat["name"], "icon": cat["icon"], "color_hex": cat["color_hex"],
+                   "sort_order": cat["sort_order"]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(activity_count(&app, hh).await, before);
+    let r = app
+        .patch(
+            &format!("{cats}/{cat_id}"),
+            Some(&t),
+            json!({"name": "바뀐 이름"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(activity_count(&app, hh).await, before + 1);
+
+    // 장보기: 같은 값, 이미 구매 안 함 상태에서 is_purchased=false
+    let shop = format!("/api/v1/households/{hh}/shopping-items");
+    let s = app
+        .post(
+            &shop,
+            Some(&t),
+            json!({"name": "우유", "category": "DAIRY", "quantity": 2, "unit": "팩"}),
+        )
+        .await;
+    assert_eq!(s.status, 201, "{}", s.text());
+    let sid = s.json()["id"].as_i64().unwrap();
+    let before = activity_count(&app, hh).await;
+    let r = app
+        .patch(
+            &format!("{shop}/{sid}"),
+            Some(&t),
+            json!({"name": "우유", "quantity": 2, "unit": "팩", "is_purchased": false}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(activity_count(&app, hh).await, before);
+    let r = app
+        .patch(
+            &format!("{shop}/{sid}"),
+            Some(&t),
+            json!({"is_purchased": true}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["is_purchased"], json!(true));
+    assert_eq!(activity_count(&app, hh).await, before + 1);
+}

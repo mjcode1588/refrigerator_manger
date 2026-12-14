@@ -29,6 +29,7 @@ use crate::routes::diagnostics::pyval::{self, Body};
 use crate::routes::items::common::quantity_rule;
 use crate::services::activity::record_activity;
 use crate::services::categories::{ensure_default_categories, validate_category_code};
+use crate::services::household_lock::key_share_suffix;
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -556,9 +557,8 @@ async fn update_shopping_item(
             action_type = "UNPURCHASED";
         }
     }
-    next.updated_by = user_id;
-
-    // SQLAlchemy 는 값이 실제로 바뀐 컬럼이 있을 때만 UPDATE(+ updated_at onupdate) 를 실행한다.
+    // Phase 60: 내용이 하나도 바뀌지 않은 수정은 UPDATE·활동 기록을 하지 않는다
+    // (이전에는 `updated_by` 만 바뀌어도, 또는 같은 값의 `PATCH` 에도 `UPDATED` 가 쌓였다).
     let changed = next.name != current.name
         || next.category != current.category
         || next.quantity != current.quantity
@@ -566,9 +566,9 @@ async fn update_shopping_item(
         || next.memo != current.memo
         || next.is_purchased != current.is_purchased
         || next.purchased_by != current.purchased_by
-        || next.purchased_at != current.purchased_at
-        || next.updated_by != current.updated_by;
+        || next.purchased_at != current.purchased_at;
     if changed {
+        next.updated_by = user_id;
         tx.execute(
             "UPDATE shopping_items SET name = $1, category = $2, quantity = $3, unit = $4, memo = $5, \
              is_purchased = $6, purchased_by = $7, purchased_at = $8, updated_by = $9, updated_at = $10 \
@@ -588,17 +588,17 @@ async fn update_shopping_item(
             ],
         )
         .await?;
+        record_activity(
+            &mut tx,
+            hh_id,
+            user_id,
+            "SHOPPING_ITEM",
+            next.id,
+            action_type,
+            Some(json!({"name": next.name, "is_purchased": next.is_purchased})),
+        )
+        .await?;
     }
-    record_activity(
-        &mut tx,
-        hh_id,
-        user_id,
-        "SHOPPING_ITEM",
-        next.id,
-        action_type,
-        Some(json!({"name": next.name, "is_purchased": next.is_purchased})),
-    )
-    .await?;
     let item = get_shopping_item_or_404(&mut tx, hh_id, next.id).await?;
     tx.commit().await?;
     Ok(Json(item.to_response()))
@@ -686,16 +686,20 @@ async fn move_shopping_items_to_inventory(
         .collect();
     let mut loc_params = params![hh_id];
     loc_params.extend(requested.iter().map(|id| (*id).into()));
+    // Phase 60: 장소 행을 `FOR KEY SHARE` 로 잠가, 동시에 삭제되는 장소에 입고되지 않게 한다
+    // (삭제가 먼저 끝나면 행이 보이지 않아 404, 입고가 먼저면 삭제 쪽에서 비어 있지 않음으로 거절).
     let valid = tx
-        .scalar_i64(
+        .fetch_all(
             &format!(
-                "SELECT COUNT(*) FROM storage_locations WHERE household_id = $1 AND id IN ({})",
-                placeholders.join(", ")
+                "SELECT id FROM storage_locations WHERE household_id = $1 AND id IN ({}) ORDER BY id{}",
+                placeholders.join(", "),
+                key_share_suffix(&tx)
             ),
             loc_params,
         )
-        .await?;
-    if valid as usize != requested.len() {
+        .await?
+        .len();
+    if valid != requested.len() {
         return Err(AppError::new(
             "LOCATION_NOT_FOUND",
             "입고할 보관 장소를 찾을 수 없습니다.",

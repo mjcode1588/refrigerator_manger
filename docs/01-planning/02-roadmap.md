@@ -680,11 +680,11 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 60: 보관 장소·카테고리 동시 변경 안전성 (서버)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
-- [ ] **`restrict` 보관 장소 삭제 경합**: 비어 있는지 확인한 뒤 삭제하는 사이에 다른 구성원이 품목을 넣으면 FK `ON DELETE CASCADE`로 그 품목이 조용히 함께 삭제됨 → 삭제할 장소 행을 먼저 잠그고(PostgreSQL `FOR UPDATE`) 확인·삭제
-- [ ] **상위 장소 순환**: 두 장소를 동시에 서로의 하위로 옮기면 순환 검사를 둘 다 통과해 두 장소와 그 아래가 트리에서 사라짐 → 가구 단위 잠금 뒤 순환 검사
-- [ ] **카테고리 이름 중복**: 이름 중복 검사가 앱 코드뿐이라 동시 생성 시 중복·코드 충돌 `500` → 가구 단위 잠금, 유니크 위반은 `409`
-- [ ] **변경 없는 수정의 활동 기록**: 내용이 같은 `PATCH`도 `UPDATED` 활동이 쌓이던 문제(보관 장소·카테고리·장보기) → 바뀐 것이 있을 때만 기록
-- [ ] **테스트**: PostgreSQL 동시 요청 테스트, `cargo test` SQLite·PostgreSQL
+- [x] **`restrict` 보관 장소 삭제 경합**: 비어 있는지 확인한 뒤 삭제하는 사이에 다른 구성원이 품목을 넣으면 FK `ON DELETE CASCADE`로 그 품목이 조용히 함께 삭제됨 → 삭제할 장소 행을 먼저 잠그고(PostgreSQL `FOR UPDATE`) 확인·삭제
+- [x] **상위 장소 순환**: 두 장소를 동시에 서로의 하위로 옮기면 순환 검사를 둘 다 통과해 두 장소와 그 아래가 트리에서 사라짐 → 가구 단위 잠금 뒤 순환 검사
+- [x] **카테고리 이름 중복**: 이름 중복 검사가 앱 코드뿐이라 동시 생성 시 중복·코드 충돌 `500` → 가구 단위 잠금, 유니크 위반은 `409`
+- [x] **변경 없는 수정의 활동 기록**: 내용이 같은 `PATCH`도 `UPDATED` 활동이 쌓이던 문제(보관 장소·카테고리·장보기) → 바뀐 것이 있을 때만 기록
+- [x] **테스트**: PostgreSQL 동시 요청 테스트, `cargo test` SQLite·PostgreSQL — 동시 요청 3개(`concurrency.rs`)·변경 없는 수정 1개(`inventory_hardening.rs`) 추가, SQLite·PostgreSQL 각 251개 통과(잠금을 빼면 PostgreSQL에서 새 동시 요청 테스트 3개 모두 실패 확인)
 
 ### Phase 61: 사진 첨부 메모리·방향 보완 (Android)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
@@ -705,6 +705,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 60 구현** — 가구 단위 advisory lock(`pg_advisory_xact_lock(int4, int4)`, 보관 장소·카테고리 범위 분리) 헬퍼 추가, 보관 장소 삭제는 가구 잠금 + 대상 행 `FOR UPDATE` 뒤 확인·삭제(`cascade`는 하위 장소도 잠금), 상위 장소 변경은 가구 잠금 뒤 순환 검사, 품목 등록·이동·`냉장고에 넣기`·하위 장소 생성은 장소 행 `FOR KEY SHARE`로 조회해 동시에 삭제된 장소는 FK 위반 `500` 대신 `404`, 카테고리 생성·수정은 가구 잠금 뒤 이름 검사·유니크 위반은 `409 CATEGORY_CONFLICT`, 보관 장소·카테고리·장보기 `PATCH`는 바뀐 것이 있을 때만 활동 기록(장보기는 `updated_by`만 바뀌는 경우도 제외). FK 정의는 그대로(마이그레이션 없음). 테스트 4개 추가(SQLite·PostgreSQL 각 251개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/src/error.rs`, `server/tests/concurrency.rs`, `server/tests/inventory_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 59–61 등록(구현 전)** — 3차 코드 점검 결과: 소유자 없는 가구 방지·소유자 넘기기 API(59), 보관 장소·카테고리 동시 변경 안전성(60), 사진 첨부 메모리·방향(61). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 58 등록·구현** — 앱 AI 메뉴 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)과 맞춤. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — 백업 스크립트의 `pipefail` + `grep -q` SIGPIPE 경합 제거. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)

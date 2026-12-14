@@ -22,6 +22,7 @@ use crate::services::activity::record_activity;
 use crate::services::categories::{
     HouseholdCategory, ensure_default_categories, generate_custom_category_code,
 };
+use crate::services::household_lock::{HouseholdLockScope, lock_household};
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -144,6 +145,20 @@ impl UpdateCategoryRequest {
     }
 }
 
+/// 카테고리 유니크 제약(`household_id, code`) 위반을 `409` 로 바꾼다 (Phase 60). 가구 단위 잠금으로
+/// 동시 생성은 직렬화되지만, 잠금 밖 경로(기본 카테고리 시드 등)와 겹친 경우에도 `500` 이 되지 않게 한다.
+fn map_category_conflict(err: AppError) -> AppError {
+    if err.is_unique_violation() {
+        AppError::new(
+            "CATEGORY_CONFLICT",
+            "다른 요청과 겹쳐 카테고리를 저장하지 못했습니다. 다시 시도해 주세요.",
+            409,
+        )
+    } else {
+        err
+    }
+}
+
 async fn list_categories(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -164,6 +179,8 @@ async fn create_category(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 60: 이름 중복 검사·코드 생성은 목록을 읽고 판단하므로 가구 단위 잠금으로 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
     let existing_codes: HashSet<String> = categories.iter().map(|c| c.code.clone()).collect();
     if categories.iter().any(|c| c.name == body.name) {
@@ -190,7 +207,8 @@ async fn create_category(
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
             params![household_id, &code, &body.name, &icon, &color, next_order, false, now, now],
         )
-        .await?;
+        .await
+        .map_err(map_category_conflict)?;
     record_activity(
         &mut tx,
         household_id,
@@ -226,6 +244,8 @@ async fn update_category(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 60: 이름 중복 검사·코드 생성은 목록을 읽고 판단하므로 가구 단위 잠금으로 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
     let Some(original) = categories.iter().find(|c| c.id == category_id) else {
         return Err(AppError::not_found(
@@ -278,18 +298,20 @@ async fn update_category(
                 target.id
             ],
         )
+        .await
+        .map_err(map_category_conflict)?;
+        // Phase 60: 바뀐 것이 없는 수정은 활동 기록을 남기지 않는다.
+        record_activity(
+            &mut tx,
+            household_id,
+            member.user.id,
+            "CATEGORY",
+            target.id,
+            "UPDATED",
+            Some(json!({"code": target.code, "name": target.name})),
+        )
         .await?;
     }
-    record_activity(
-        &mut tx,
-        household_id,
-        member.user.id,
-        "CATEGORY",
-        target.id,
-        "UPDATED",
-        Some(json!({"code": target.code, "name": target.name})),
-    )
-    .await?;
     tx.commit().await?;
     Ok(Json(CategoryResponse::from(&target)))
 }

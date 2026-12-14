@@ -1,4 +1,7 @@
-//! Phase 51 — 같은 대상에 대한 동시 요청 안전성.
+//! Phase 51·60 — 같은 대상에 대한 동시 요청 안전성.
+//!
+//! Phase 60: 보관 장소 `restrict` 삭제와 품목 등록, 서로 반대 방향 상위 장소 이동, 같은 이름 카테고리
+//! 동시 생성.
 //!
 //! 요청을 `join_all` 로 동시에 보낸다. PostgreSQL(`TEST_PG_URL`)에서는 각 요청이 풀의 다른 연결에서
 //! READ COMMITTED 트랜잭션으로 실행되므로, 품목 행 잠금·장보기 행 삭제 확인·가입 advisory lock 이
@@ -225,4 +228,131 @@ async fn concurrent_registrations_respect_user_cap() {
         .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(n, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 60 — 보관 장소·카테고리
+// ---------------------------------------------------------------------------
+
+async fn create_location(app: &TestApp, t: &str, hh: i64, name: &str) -> i64 {
+    let r = app
+        .post(
+            &format!("/api/v1/households/{hh}/locations"),
+            Some(t),
+            json!({"name": name}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    r.json()["id"].as_i64().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restrict_location_delete_never_cascades_concurrent_item() {
+    let app = TestApp::new().await;
+    let (t, hh) = app.seed_owner_household().await;
+    let items = format!("/api/v1/households/{hh}/items");
+
+    for round in 0..ROUNDS {
+        let loc = create_location(&app, &t, hh, &format!("빈 칸{round}")).await;
+        let del_url = format!("/api/v1/households/{hh}/locations/{loc}?strategy=restrict");
+        let body = json!({
+            "location_id": loc, "name": format!("두부{round}"), "category": "ETC", "unit": "모", "quantity": 1,
+        });
+        // 확인과 삭제 사이에 품목이 끼어들면 FK CASCADE 로 품목이 조용히 사라지던 경합
+        let (del, created) = tokio::join!(
+            app.delete(&del_url, Some(&t)),
+            app.post(&items, Some(&t), body)
+        );
+        match (del.status, created.status) {
+            (200, 404) => assert_eq!(created.error_code(), "LOCATION_NOT_FOUND"),
+            (409, 201) => {
+                assert_eq!(del.error_code(), "LOCATION_NOT_EMPTY");
+                let id = created.json()["id"].as_i64().unwrap();
+                let got = app.get(&format!("{items}/{id}"), Some(&t)).await;
+                assert_eq!(got.status, 200, "item vanished: {}", got.text());
+                assert_eq!(got.json()["location_id"], json!(loc));
+            }
+            other => panic!(
+                "unexpected statuses {other:?}: delete={} item={}",
+                del.text(),
+                created.text()
+            ),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn opposite_parent_moves_cannot_create_cycle() {
+    let app = TestApp::new().await;
+    let (t, hh) = app.seed_owner_household().await;
+    let base = format!("/api/v1/households/{hh}/locations");
+
+    for round in 0..ROUNDS {
+        let a = create_location(&app, &t, hh, &format!("A{round}")).await;
+        let b = create_location(&app, &t, hh, &format!("B{round}")).await;
+        // A → B 아래, B → A 아래를 동시에: 둘 다 순환 검사를 통과하면 두 장소가 트리에서 사라진다
+        let (url_a, url_b) = (format!("{base}/{a}"), format!("{base}/{b}"));
+        let (ra, rb) = tokio::join!(
+            app.patch(&url_a, Some(&t), json!({"parent_id": b})),
+            app.patch(&url_b, Some(&t), json!({"parent_id": a}))
+        );
+        let mut s = vec![ra.status, rb.status];
+        s.sort_unstable();
+        assert_eq!(s, vec![200, 400], "{} / {}", ra.text(), rb.text());
+        let failed = if ra.status == 400 { &ra } else { &rb };
+        assert_eq!(failed.error_code(), "LOCATION_CYCLE_DETECTED");
+    }
+
+    // 트리에 모든 장소가 남아 있어야 한다
+    fn count_nodes(nodes: &Value) -> usize {
+        nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| 1 + count_nodes(&n["children"]))
+            .sum()
+    }
+    let flat = app
+        .get(&format!("{base}?format=flat"), Some(&t))
+        .await
+        .json();
+    let tree = app.get(&base, Some(&t)).await.json();
+    let n_db = count(
+        &app,
+        "SELECT COUNT(*) FROM storage_locations WHERE household_id = $1",
+        hh,
+    )
+    .await;
+    assert_eq!(flat.as_array().unwrap().len() as i64, n_db);
+    assert_eq!(count_nodes(&tree) as i64, n_db);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_same_name_category_creates_one() {
+    let app = TestApp::new().await;
+    let (t, hh) = app.seed_owner_household().await;
+    let url = format!("/api/v1/households/{hh}/categories");
+
+    for round in 0..ROUNDS {
+        let name = format!("간식{round}");
+        let rs = join_all((0..2).map(|_| app.post(&url, Some(&t), json!({"name": name})))).await;
+        assert_eq!(
+            statuses(&rs),
+            vec![201, 409],
+            "{:?}",
+            rs.iter().map(TestResponse::text).collect::<Vec<_>>()
+        );
+        let dup = rs.iter().find(|r| r.status == 409).unwrap();
+        assert_eq!(dup.error_code(), "CATEGORY_NAME_DUPLICATE");
+        let mut tx = app.state.db.begin().await.unwrap();
+        let n = tx
+            .scalar_i64(
+                "SELECT COUNT(*) FROM household_categories WHERE household_id = $1 AND name = $2",
+                params![hh, &name],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(n, 1);
+    }
 }
