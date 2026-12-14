@@ -10,7 +10,9 @@ import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.datastore.AiMenuPreferences
 import com.fridge.manager.core.datastore.NotificationPreferences
 import com.fridge.manager.core.datastore.NotificationSettings
+import com.fridge.manager.core.datastore.SessionEvents
 import com.fridge.manager.core.datastore.TokenStorage
+import com.fridge.manager.core.coroutines.runCatchingCancellable
 import com.fridge.manager.core.diagnostics.DiagnosticErrorKind
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.diagnostics.DiagnosticLogStore
@@ -55,6 +57,7 @@ import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.data.repository.ShoppingPurchaseResult
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.domain.usecase.KstToday
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -93,7 +96,11 @@ class MainViewModel @Inject constructor(
     private val diagnosticLogStore: DiagnosticLogStore,
     private val aiMenuPreferences: AiMenuPreferences,
     private val networkAvailabilityMonitor: NetworkAvailabilityMonitor,
+    private val sessionEvents: SessionEvents,
 ) : ViewModel() {
+
+    /** Phase 53: D-day 기준 날짜(KST). 화면 복귀 시 [onAppStart] 로 갱신한다. */
+    private val kstToday = KstToday()
 
     val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
 
@@ -122,9 +129,10 @@ class MainViewModel @Inject constructor(
     val activeItems: StateFlow<List<FoodItem>> = combine(
         currentHouseholdId.filterNotNull(),
         notificationSettings.map { it.alertDays }.distinctUntilChanged(),
-    ) { householdId, alertDays -> householdId to alertDays }
-        .flatMapLatest { (householdId, alertDays) ->
-            repository.observeActiveItems(householdId, alertDays)
+        kstToday.today,
+    ) { householdId, alertDays, today -> Triple(householdId, alertDays, today) }
+        .flatMapLatest { (householdId, alertDays, today) ->
+            repository.observeActiveItems(householdId, alertDays, today)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -234,6 +242,29 @@ class MainViewModel @Inject constructor(
     init {
         checkServerConnectionOnLaunch()
         observeReconnectForSync()
+        observeSessionExpiry()
+    }
+
+    /**
+     * Phase 53: 앱이 다시 화면에 보일 때(`ON_START`) 호출한다.
+     * 켜 둔 채 자정(KST)을 넘겼으면 D-day·임박 개수를 새 날짜로 다시 계산한다.
+     */
+    fun onAppStart() {
+        kstToday.refresh()
+    }
+
+    /**
+     * Phase 53: 토큰 갱신이 거절되어 네트워크 계층이 토큰을 지우면, 로그아웃과 같은 정리를 하고 안내한다.
+     * 토큰만 지워지고 이전 계정의 변경 이력·메뉴·의견 등이 화면에 남던 문제를 막는다.
+     */
+    private fun observeSessionExpiry() {
+        viewModelScope.launch {
+            sessionEvents.expired.collect {
+                // 정리 중 오류가 나도 구독은 유지하고, 토큰은 이미 지워졌으므로 안내는 보여 준다
+                runCatchingCancellable { clearSession() }
+                _message.value = SESSION_EXPIRED_MESSAGE
+            }
+        }
     }
 
     /**
@@ -271,7 +302,7 @@ class MainViewModel @Inject constructor(
             val startedNs = System.nanoTime()
             val latestLogIdBefore = diagnosticLogStore.events.value.firstOrNull()?.id
 
-            val healthOutcome = runCatching {
+            val healthOutcome = runCatchingCancellable {
                 repository.checkServerHealth(timeoutMs = LAUNCH_HEALTH_TIMEOUT_MS)
             }
 
@@ -324,7 +355,7 @@ class MainViewModel @Inject constructor(
     }
 
     private fun isDeviceNetworkAvailable(): Boolean {
-        return runCatching {
+        return runCatchingCancellable {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return true
             val activeNetwork = cm.activeNetwork ?: return false
@@ -344,15 +375,9 @@ class MainViewModel @Inject constructor(
     }
 
     private fun readableError(err: Throwable, fallback: String): String {
-        if (err is HttpException) {
-            val body = repository.extractErrorBody(err)
-            // Phase 38: 화면에서 대처 방법을 알려 줘야 하는 코드는 앱 문구로 바꾼다
-            SameItemMatcher.userMessageForErrorCode(body?.code)?.let { return it }
-            body?.message?.takeIf { it.isNotBlank() }?.let { return it }
-        }
-        // Phase 43: 오프라인·지연 시 OkHttp 영문 내부 문구 대신 안내 문구를 보여 준다
-        NetworkErrorMessages.forConnectivity(err)?.let { return it }
-        return err.message?.takeIf { it.isNotBlank() } ?: fallback
+        val body = (err as? HttpException)?.let { repository.extractErrorBody(it) }
+        // Phase 38·43·53: 서버 오류 코드·메시지, 오프라인·지연 안내, 기본 문구 순으로 정한다
+        return NetworkErrorMessages.userMessage(err, body, fallback)
     }
 
     fun showMessage(text: String) {
@@ -381,7 +406,7 @@ class MainViewModel @Inject constructor(
                 Build.MODEL?.takeIf { it.isNotBlank() },
             ).joinToString(" ").ifBlank { "Android" }
 
-            runCatching {
+            runCatchingCancellable {
                 repository.submitDiagnosticReport(
                     CreateDiagnosticReportRequest(
                         appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -410,7 +435,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun refreshFeatureRequests() = viewModelScope.launch {
-        runCatching {
+        runCatchingCancellable {
             _featureRequests.value = repository.getFeatureRequests()
         }
     }
@@ -419,7 +444,7 @@ class MainViewModel @Inject constructor(
         if (_isSubmittingFeatureRequest.value) return@launch
         _isSubmittingFeatureRequest.value = true
         try {
-            runCatching {
+            runCatchingCancellable {
                 val created = repository.createFeatureRequest(
                     category = category,
                     title = redactClientSecrets(title).take(120),
@@ -437,7 +462,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun deleteFeatureRequest(feedbackId: Long) = viewModelScope.launch {
-        runCatching {
+        runCatchingCancellable {
             repository.deleteFeatureRequest(feedbackId)
             _featureRequests.value = _featureRequests.value.filterNot { it.id == feedbackId }
             _message.value = "메모를 삭제했습니다."
@@ -511,7 +536,7 @@ class MainViewModel @Inject constructor(
         if (_isLoginLoading.value) return@launch
         _isLoginLoading.value = true
         try {
-            runCatching {
+            runCatchingCancellable {
                 repository.checkServerHealth()
             }.onFailure { err ->
                 _message.value = if (err is ServerUnavailableException) {
@@ -522,7 +547,7 @@ class MainViewModel @Inject constructor(
                 return@launch
             }
 
-            runCatching {
+            runCatchingCancellable {
                 authBlock()
             }.onFailure { err ->
                 _message.value = when (err) {
@@ -536,7 +561,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun createHousehold(name: String, createDefaultLocations: Boolean = true) = viewModelScope.launch {
-        runCatching {
+        runCatchingCancellable {
             repository.createHousehold(name, createDefaultLocations)
             _households.value = repository.fetchAndSelectHousehold()
             ensureNotificationScheduleSynced()
@@ -545,7 +570,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun joinHousehold(code: String) = viewModelScope.launch {
-        runCatching {
+        runCatchingCancellable {
             repository.joinHousehold(code)
             _households.value = repository.fetchAndSelectHousehold()
             ensureNotificationScheduleSynced()
@@ -744,6 +769,7 @@ class MainViewModel @Inject constructor(
         private const val STEP_REFRESH_TIMEOUT_MS = 10_000L
         private const val CORE_REFRESH_TIMEOUT_MS = 12_000L
         private const val RECONNECT_SYNC_DELAY_MS = 1_500L
+        internal const val SESSION_EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
     }
 
     fun switchHousehold(householdId: Long) = viewModelScope.launch {
@@ -775,7 +801,7 @@ class MainViewModel @Inject constructor(
     fun updateNickname(newNickname: String) = viewModelScope.launch {
         val trimmed = newNickname.trim()
         if (trimmed.isEmpty()) return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.updateNickname(trimmed)
             _message.value = "닉네임을 변경했습니다."
         }.onFailure { _message.value = readableError(it, "닉네임 변경에 실패했습니다.") }
@@ -785,7 +811,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return@launch
-        runCatching {
+        runCatchingCancellable {
             val updated = repository.updateHouseholdName(hhId, trimmed)
             _households.value = _households.value.map { if (it.id == updated.id) updated else it }
             _message.value = "냉장고 이름을 변경했습니다."
@@ -798,7 +824,7 @@ class MainViewModel @Inject constructor(
         colorHex: String?,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.createCategory(hhId, name = name, icon = icon, colorHex = colorHex)
             repository.getCategories(hhId)
             _activities.value = repository.getActivities(hhId)
@@ -814,7 +840,7 @@ class MainViewModel @Inject constructor(
         sortOrder: Int? = null,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.updateCategory(
                 householdId = hhId,
                 categoryId = categoryId,
@@ -833,7 +859,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val firstOrder = first.sortOrder
         val secondOrder = if (second.sortOrder == firstOrder) firstOrder + 1 else second.sortOrder
-        runCatching {
+        runCatchingCancellable {
             repository.updateCategory(hhId, first.id, sortOrder = secondOrder)
             repository.updateCategory(hhId, second.id, sortOrder = firstOrder)
             repository.getCategories(hhId)
@@ -842,7 +868,7 @@ class MainViewModel @Inject constructor(
 
     fun deleteCategory(categoryId: Long, moveToCode: String?) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.deleteCategory(hhId, categoryId, moveToCode)
             repository.getCategories(hhId)
             repository.getShoppingItems(hhId)
@@ -859,7 +885,7 @@ class MainViewModel @Inject constructor(
         sortOrder: Int = 0,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.createLocation(hhId, parentId, name, storageType, icon, sortOrder)
             _activities.value = repository.getActivities(hhId)
             _message.value = "보관 장소를 추가했습니다."
@@ -876,7 +902,7 @@ class MainViewModel @Inject constructor(
         sortOrder: Int? = null,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.updateLocation(
                 householdId = hhId,
                 locationId = locationId,
@@ -898,7 +924,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val firstOrder = first.sortOrder
         val secondOrder = if (second.sortOrder == firstOrder) firstOrder + 1 else second.sortOrder
-        runCatching {
+        runCatchingCancellable {
             repository.updateLocation(hhId, first.id, UpdateLocationRequest(sortOrder = secondOrder))
             repository.updateLocation(hhId, second.id, UpdateLocationRequest(sortOrder = firstOrder))
         }.onFailure { _message.value = readableError(it, "정렬 순서 변경에 실패했습니다.") }
@@ -910,7 +936,7 @@ class MainViewModel @Inject constructor(
         moveToLocationId: Long? = null,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.deleteLocation(hhId, locationId, strategy, moveToLocationId)
             _activities.value = repository.getActivities(hhId)
             _message.value = "보관 장소를 삭제했습니다."
@@ -932,7 +958,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         addItemDraft.isSubmitting = true
         addItemDraft.submitError = null
-        runCatching {
+        runCatchingCancellable {
             val finalRequest = if (photos != null) {
                 val (detailKey, thumbKey) = repository.uploadItemPhotos(hhId, photos)
                 request.copy(detailImageKey = detailKey, thumbImageKey = thumbKey)
@@ -945,7 +971,7 @@ class MainViewModel @Inject constructor(
             // Phase 30: 등록 탭에 머물러 연속 등록할 수 있도록 결과는 스낵바로 알린다
             addItemDraft.onSubmitSucceeded()
             _message.value = "'${request.name}'을(를) 등록했어요."
-            runCatching { _activities.value = repository.getActivities(hhId) }
+            runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
         }.onFailure {
             // 실패 시 입력은 그대로 두고 등록 버튼 위에 오류를 표시한다
             val text = readableError(it, "품목 등록에 실패했습니다.")
@@ -968,7 +994,7 @@ class MainViewModel @Inject constructor(
         var added = 0
         var failure: Throwable? = null
         for (lot in lots) {
-            val result = runCatching { repository.addItemLot(hhId, target.id, lot) }
+            val result = runCatchingCancellable { repository.addItemLot(hhId, target.id, lot) }
             if (result.isFailure) {
                 failure = result.exceptionOrNull()
                 break
@@ -976,8 +1002,8 @@ class MainViewModel @Inject constructor(
             added++
         }
         if (added > 0) {
-            runCatching { repository.syncItems(hhId) }
-            runCatching { _activities.value = repository.getActivities(hhId) }
+            runCatchingCancellable { repository.syncItems(hhId) }
+            runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
         }
         val error = failure
         if (error == null) {
@@ -1003,7 +1029,7 @@ class MainViewModel @Inject constructor(
         newPhotos: CompressedItemPhotos? = null,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             // Phase 32: 새 사진이 있으면 먼저 업로드하고 키를 담아 교체한다 (서버가 이전 파일 삭제)
             val finalRequest = if (newPhotos != null) {
                 val (detailKey, thumbKey) = repository.uploadItemPhotos(hhId, newPhotos)
@@ -1017,19 +1043,26 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "품목 수정에 실패했습니다.") }
     }
 
+    /** 품목 동작이 성공한 뒤 변경 이력만 다시 받는다. 실패해도 동작 결과 안내는 바꾸지 않는다. */
+    private suspend fun refreshActivitiesQuietly(hhId: Long) {
+        runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
+    }
+
     fun adjustQuantity(item: FoodItem, delta: Double) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             val next = item.quantity + delta
             if (next <= 0.0) {
                 repository.consumeItem(hhId, item.id)
                 _readdPromptItem.value = item
-                runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+                runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
             } else {
                 repository.updateQuantity(hhId, item.id, next)
             }
-            _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message }
+        }.onSuccess {
+            // Phase 53: 변경 이력 새로고침 실패를 수량 변경 실패로 표시하지 않는다
+            refreshActivitiesQuietly(hhId)
+        }.onFailure { _message.value = readableError(it, "수량 변경에 실패했습니다.") }
     }
 
     fun consumeItem(
@@ -1040,7 +1073,7 @@ class MainViewModel @Inject constructor(
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val targetItem = activeItems.value.find { it.id == itemId }
-        runCatching {
+        runCatchingCancellable {
             repository.consumeItem(
                 householdId = hhId,
                 itemId = itemId,
@@ -1048,34 +1081,37 @@ class MainViewModel @Inject constructor(
                 remainingQuantity = remainingQuantity,
                 note = note,
             )
-            _activities.value = repository.getActivities(hhId)
+        }.onSuccess {
+            // Phase 53: 소비는 이미 성공했으므로 이력 새로고침 실패는 소비 실패로 표시하지 않는다
+            refreshActivitiesQuietly(hhId)
             val isPartial = (remainingQuantity != null && remainingQuantity > 0.0) || amount != null
             if (isPartial) {
                 _message.value = "먹고 남은 양을 기록했습니다."
             } else {
-                runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+                runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
                 if (targetItem != null) {
                     _readdPromptItem.value = targetItem
                 } else {
                     _message.value = "소비 완료 처리했습니다."
                 }
             }
-        }.onFailure { _message.value = it.message }
+        }.onFailure { _message.value = readableError(it, "소비 처리에 실패했습니다.") }
     }
 
     fun discardItem(itemId: Long) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val targetItem = activeItems.value.find { it.id == itemId }
-        runCatching {
+        runCatchingCancellable {
             repository.discardItem(hhId, itemId)
-            _activities.value = repository.getActivities(hhId)
-            runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+        }.onSuccess {
+            refreshActivitiesQuietly(hhId)
+            runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
             if (targetItem != null) {
                 _readdPromptItem.value = targetItem
             } else {
                 _message.value = "폐기 처리했습니다."
             }
-        }.onFailure { _message.value = it.message }
+        }.onFailure { _message.value = readableError(it, "폐기 처리에 실패했습니다.") }
     }
 
     // ---- Phase 36: 품목 묶음(로트) ----
@@ -1089,14 +1125,14 @@ class MainViewModel @Inject constructor(
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val targetItem = activeItems.value.find { it.id == itemId }
-        runCatching {
+        runCatchingCancellable {
             val status = action(hhId)
-            runCatching { _activities.value = repository.getActivities(hhId) }
+            runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
             if (status != "ACTIVE") {
-                runCatching { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+                runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
                 if (targetItem != null) {
                     _readdPromptItem.value = targetItem
-                    return@runCatching
+                    return@runCatchingCancellable
                 }
             }
             _message.value = successMessage
@@ -1154,7 +1190,7 @@ class MainViewModel @Inject constructor(
             _message.value = "'$normalizedName'은(는) 이미 장보기 리스트에 있어요."
             return@launch
         }
-        runCatching {
+        runCatchingCancellable {
             repository.createShoppingItem(
                 hhId,
                 CreateShoppingItemRequest(
@@ -1172,18 +1208,19 @@ class MainViewModel @Inject constructor(
 
     fun moveItem(itemId: Long, newLocationId: Long) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.moveItem(hhId, itemId, newLocationId)
-            _activities.value = repository.getActivities(hhId)
+        }.onSuccess {
+            refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 이동했습니다."
-        }.onFailure { _message.value = it.message }
+        }.onFailure { _message.value = readableError(it, "보관 장소 이동에 실패했습니다.") }
     }
 
     fun generateInviteCode() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             _inviteCode.value = repository.createInvite(hhId)
-        }.onFailure { _message.value = it.message }
+        }.onFailure { _message.value = readableError(it, "초대 코드 생성에 실패했습니다.") }
     }
 
     fun updateNotificationSettings(newSettings: NotificationSettings) = viewModelScope.launch {
@@ -1216,7 +1253,7 @@ class MainViewModel @Inject constructor(
         memo: String?,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.createShoppingItem(
                 hhId,
                 CreateShoppingItemRequest(
@@ -1235,7 +1272,7 @@ class MainViewModel @Inject constructor(
     fun toggleShoppingItemPurchased(item: ShoppingItem) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val nextPurchased = !item.isPurchased
-        runCatching {
+        runCatchingCancellable {
             // Phase 46: 체크는 기기에 먼저 반영된다. 오프라인이면 대기 상태로 남고 다음 동기화 때 서버에 보낸다.
             val result = repository.setShoppingItemPurchased(hhId, item.id, nextPurchased)
             if (result == ShoppingPurchaseResult.SYNCED) {
@@ -1255,7 +1292,7 @@ class MainViewModel @Inject constructor(
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val normalizedMemo = memo?.trim()?.takeIf { it.isNotEmpty() }
-        runCatching {
+        runCatchingCancellable {
             repository.updateShoppingItem(
                 hhId,
                 itemId,
@@ -1275,7 +1312,7 @@ class MainViewModel @Inject constructor(
 
     fun deleteShoppingItem(itemId: Long) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             repository.deleteShoppingItem(hhId, itemId)
             repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
@@ -1284,7 +1321,7 @@ class MainViewModel @Inject constructor(
 
     fun clearPurchasedShoppingItems() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             val count = repository.clearPurchasedShoppingItems(hhId)
             repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
@@ -1297,7 +1334,7 @@ class MainViewModel @Inject constructor(
     fun moveShoppingItemsToInventory(entries: List<MoveShoppingItemEntryDto>) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         if (entries.isEmpty()) return@launch
-        runCatching {
+        runCatchingCancellable {
             val res = repository.moveShoppingItemsToInventory(hhId, entries)
             _activities.value = repository.getActivities(hhId)
             // Phase 38: 기존 품목에 합친 항목 수는 요청 기준 (응답 merged_item_ids 는 품목 중복 제거)
@@ -1315,7 +1352,7 @@ class MainViewModel @Inject constructor(
         preferredMarts: String?,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             val updated = repository.updateHouseholdLocationSettings(
                 householdId = hhId,
                 regionName = regionName,
@@ -1328,10 +1365,10 @@ class MainViewModel @Inject constructor(
 
     fun refreshMenuRecommendations() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
+        runCatchingCancellable {
             _menuRecommendations.value = repository.getMenuRecommendations(hhId)
         }
-        runCatching {
+        runCatchingCancellable {
             _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
         }
         loadAiUsage(hhId)
@@ -1340,14 +1377,14 @@ class MainViewModel @Inject constructor(
     /** Phase 24: 무료 AI 사용량 대시보드 수동 새로고침 (바텀시트 진입·당겨서 새로고침). */
     fun refreshAiUsage() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+        runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
         loadAiUsage(hhId)
     }
 
     private suspend fun loadAiUsage(hhId: Long) {
         _isAiUsageLoading.value = true
         try {
-            runCatching { _aiUsage.value = repository.getAiMenuUsage(hhId) }
+            runCatchingCancellable { _aiUsage.value = repository.getAiMenuUsage(hhId) }
         } finally {
             _isAiUsageLoading.value = false
         }
@@ -1355,7 +1392,7 @@ class MainViewModel @Inject constructor(
 
     /** Phase 24: 선택한 AI 엔진 선호를 기기에 저장 (다음 진입 시 복원). */
     fun setProviderPreference(preference: AiProviderPreference) = viewModelScope.launch {
-        runCatching { aiMenuPreferences.setProviderPreference(preference) }
+        runCatchingCancellable { aiMenuPreferences.setProviderPreference(preference) }
     }
 
     fun clearFreeQuotaNotice() {
@@ -1364,7 +1401,7 @@ class MainViewModel @Inject constructor(
 
     /** 비동기 FAILED / 동기 429 공통: 최신 quotas로 보완한 무료 한도 소진 안내 상태 구성. */
     private suspend fun applyFreeQuotaExhausted(hhId: Long, parsed: FreeQuotaExhaustedNotice?, fallbackMessage: String?) {
-        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+        runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
         loadAiUsage(hhId)
         val quotas = _aiUsage.value?.quotas?.takeIf { it.isNotEmpty() } ?: _aiMenuStatus.value?.quotas.orEmpty()
         _freeQuotaNotice.value = AiUsageLogic.buildFreeQuotaNotice(parsed, fallbackMessage, quotas)
@@ -1407,7 +1444,7 @@ class MainViewModel @Inject constructor(
         // 요청 직전 현재 보유(ACTIVE) 품목 기준으로 선택 ID 정규화 (중복·소진 품목·30개 초과 제거)
         val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems.value)
         try {
-            runCatching {
+            runCatchingCancellable {
                 val initial = repository.generateMenuRecommendation(
                     householdId = hhId,
                     request = MenuRecommendationRequestDto(
@@ -1431,7 +1468,7 @@ class MainViewModel @Inject constructor(
                     var consecutivePollErrors = 0
                     for (attempt in 1..60) {
                         delay(2_000L)
-                        val polled = runCatching {
+                        val polled = runCatchingCancellable {
                             repository.getMenuRecommendation(hhId, initial.id)
                         }.getOrElse { pollErr ->
                             consecutivePollErrors += 1
@@ -1457,8 +1494,8 @@ class MainViewModel @Inject constructor(
                             _menuRecommendations.value.filterNot { it.id == finalResult.id }
                         // Phase 23: 화면이 방금 완료된 신규 추천을 즉시 자동 선택하도록 알림
                         _latestCompletedMenuRecommendationId.value = finalResult.id
-                        runCatching { _activities.value = repository.getActivities(hhId) }
-                        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                        runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
+                        runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                         // Phase 24: 추천 완료 시 무료 AI 잔여 사용량 자동 갱신
                         loadAiUsage(hhId)
                         _message.value = "오늘의 메뉴 ${finalResult.menus.size}가지를 추천했습니다."
@@ -1488,7 +1525,7 @@ class MainViewModel @Inject constructor(
                         if (AiUsageLogic.classifyFailure(finalResult.errorCode, null) == MenuFailureKind.FREE_QUOTA_EXHAUSTED) {
                             applyFreeQuotaExhausted(hhId, null, finalResult.errorMessage)
                         } else {
-                            runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                            runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                             loadAiUsage(hhId)
                         }
                         _message.value = "${event.badgeLabel()}: ${event.summary}"
@@ -1534,11 +1571,11 @@ class MainViewModel @Inject constructor(
                 when (AiUsageLogic.classifyFailure(event.serverErrorCode, event.statusCode)) {
                     MenuFailureKind.DAILY_LIMIT_REACHED -> {
                         // 다른 구성원이 받은 오늘 추천을 즉시 동기화
-                        runCatching { _menuRecommendations.value = repository.getMenuRecommendations(hhId) }
-                        runCatching { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                        runCatchingCancellable { _menuRecommendations.value = repository.getMenuRecommendations(hhId) }
+                        runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                     }
                     MenuFailureKind.FREE_QUOTA_EXHAUSTED -> {
-                        val rawBody = runCatching {
+                        val rawBody = runCatchingCancellable {
                             (err as? HttpException)?.response()?.errorBody()?.string()
                         }.getOrNull()
                         applyFreeQuotaExhausted(hhId, AiUsageLogic.parseFreeQuotaError(rawBody), event.summary)
@@ -1562,7 +1599,7 @@ class MainViewModel @Inject constructor(
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         if (selectedIngredients.isEmpty()) return@launch
-        runCatching {
+        runCatchingCancellable {
             val entries = selectedIngredients.map { ing ->
                 val nearbyBest = ing.nearbyMartOptions.firstOrNull()
                 val onlineBest = ing.onlineShoppingOptions.firstOrNull()
@@ -1590,6 +1627,11 @@ class MainViewModel @Inject constructor(
     }
 
     fun logout() = viewModelScope.launch {
+        clearSession()
+    }
+
+    /** 로그아웃·세션 만료 공통 정리: 진행 중 작업 취소, 토큰·Room 캐시 삭제, 알림 예약 취소, 화면 상태 초기화. */
+    private suspend fun clearSession() {
         refreshJob?.cancel()
         refreshJob = null
         secondaryRefreshJob?.cancel()
@@ -1618,5 +1660,6 @@ class MainViewModel @Inject constructor(
         _inviteCode.value = null
         _isGeneratingMenu.value = false
         _menuGenerationStage.value = null
+        _featureRequests.value = emptyList()
     }
 }

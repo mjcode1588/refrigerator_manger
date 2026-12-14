@@ -234,6 +234,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   - `NO_FRIDGE_ONLY_MENU_FOUND` 실패 시에는 일일 횟수가 차감되지 않았음을 안내하고 **`식재료 다시 선택`** / **`장보기 포함 추천으로 전환`** 버튼을 제공합니다.
 - **추천 실행 중 스피너 & 완료 시 자동 콘텐츠 반영 (`Phase 23`)**:
   - `isGenerating == true` 상태에서는 조건 카드 하단에 전용 **`MenuGeneratingProgressCard`**(애니메이션 `CircularProgressIndicator`, `"AI가 오늘의 메뉴를 추천하고 있어요"`, 실시간 `progress_stage`, 경과 시간 `N초 경과`, 스켈레톤 플레이스홀더)를 표시해 실행 중 상태를 명확히 알립니다.
+  - **폴링 취소 (`Phase 53`)**: 가구 전환·로그아웃·세션 만료로 진행 중인 폴링을 취소하면 실패로 처리하지 않습니다(진단 로그 기록·오류 카드·안내 없음). 블록 안 `withTimeout` 시간 초과만 실패로 다룹니다(`runCatchingCancellable`).
   - 추천이 `SUCCEEDED`로 완료되면 `TodayMenuScreen`의 `selectedRecommendationId`를 방금 완료된 신규 추천 ID로 자동 전환하고 `AnimatedContent`로 새 메뉴 카드 및 레시피·영상 콘텐츠를 즉시 채워 표시합니다.
 - **유튜브 레시피 영상 바로 보기 (`Phase 23`)**:
   - `youtube_video_id`가 존재하면 메뉴 카드 내부에 **16:9 유튜브 썸네일 프리뷰 카드**(`https://img.youtube.com/vi/{videoId}/hqdefault.jpg` + 레드 재생 버튼 오버레이 + 영상 제목 + `"바로 재생"` 배지)를 표시합니다.
@@ -318,3 +319,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-09 | **Phase 29 일일 한도 상향** — `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 기본값 `1` → `3`, 가구 공동 차감·`today_recommendation_id`(가장 최근 추천) 명시, Android 안내 문구를 서버 `daily_limit` 기반으로 변경 | `server/src/config.rs`, `server/.env.example`, `android/.../MainViewModel.kt`, `android/.../TodayMenuScreen.kt` |
 | 2026-12-14 | `오늘 메뉴` 화면 단순화 명세 추가(4.1절, Phase 41): 조건 카드 축소, `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제, 메뉴 카드 접기, 부족 재료 한 행 표시, `최근 추천` 칩 시각 표기 | `docs/03-features/05-ai-menu-recommendation.md`, `docs/01-planning/02-roadmap.md` |
 | 2026-12-14 | Phase 41 Android 구현 반영 — 4.1절을 구현 내용에 맞춤(요약 줄 규칙, 시각 칩 대체 문구, 접기 동작, 배지 정리) | `docs/03-features/05-ai-menu-recommendation.md`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt` |
+| 2026-12-14 | Phase 53 — 가구 전환·로그아웃으로 폴링을 취소하면 오류 카드·안내·진단 로그가 남던 문제 수정(취소는 실패로 처리하지 않음) | `docs/03-features/05-ai-menu-recommendation.md`, `android/.../ui/main/MainViewModel.kt`, `android/.../core/coroutines/RunCatchingCancellable.kt` |

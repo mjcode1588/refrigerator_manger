@@ -93,6 +93,7 @@ import com.fridge.manager.domain.item.MoveEntryPlan
 import com.fridge.manager.domain.item.SameItemMatcher
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.round
@@ -1020,7 +1021,7 @@ private fun MovePurchasedToInventoryBottomSheet(
 
             Button(
                 onClick = {
-                    val expiryIso = expiryOffsetDays?.let { LocalDate.now().plusDays(it.toLong()).toString() }
+                    val expiryIso = expiryOffsetDays?.let { LocalDate.now(CalculateDDayUseCase.KST_ZONE).plusDays(it.toLong()).toString() }
                     val entries = purchasedItems.map { item ->
                         SameItemMatcher.buildMoveEntry(
                             shoppingItemId = item.id,

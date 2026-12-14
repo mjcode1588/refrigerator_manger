@@ -618,13 +618,14 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 - [ ] **테스트**: 예약 지연 계산·알림 대상 필터를 순수 함수로 분리해 단위 테스트, 예약 정책(시각 변경 시만 재예약) 테스트
 
 ### Phase 53: 화면 상태·오류 처리 정리 (Android)
-코드 점검(2026-12-14)에서 확인한, 사용자에게 잘못된 정보가 보이는 문제들입니다.
-- [ ] **AI 메뉴 폴링 취소 오류**: 가구 전환·로그아웃으로 폴링을 취소하면 `CancellationException`이 실패로 처리되어 새 화면에 오류 카드·안내가 뜨던 문제 → 취소는 오류로 처리하지 않음
-- [ ] **품목 동작 오류 문구**: 수량 변경·소비·폐기·이동·초대 코드 생성 실패 시 OkHttp 영문 문구나 `HTTP 409`가 그대로 보이던 문제 → `readableError`로 통일. 소비 성공 후 변경 이력 새로고침 실패를 소비 실패로 표시하던 문제 분리
-- [ ] **세션 만료 정리**: 토큰 갱신이 거절되면 토큰만 지워져 이전 계정의 화면 데이터(변경 이력·메뉴·의견 등)가 남던 문제 → 로그아웃과 같은 정리 + `로그인이 만료되었어요. 다시 로그인해 주세요.` 안내. 로그아웃 시 `기능 의견` 목록도 비움
-- [ ] **D-day 날짜 갱신**: 앱을 켜 둔 채 자정(KST)을 넘기면 D-day·임박 개수가 갱신되지 않던 문제 → 화면 복귀(`ON_START`) 시 날짜 다시 계산. `+N일` 빠른 입력도 기기 시간대 대신 KST 기준
-- [ ] **가구 전환 시 필터 초기화**: 다른 가구로 바꿔도 이전 가구의 보관 장소·카테고리·검색 필터가 남아 목록이 비어 보이던 문제
-- [ ] **테스트**: 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+코드 점검(2026-12-14)에서 확인한, 사용자에게 잘못된 정보가 보이는 문제들입니다. 명세: [01-auth-and-household.md](../03-features/01-auth-and-household.md) 1.2, [02-storage-and-inventory.md](../03-features/02-storage-and-inventory.md) 2.3·2.4, [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md) 4
+- [x] **AI 메뉴 폴링 취소 오류**: 가구 전환·로그아웃으로 폴링을 취소하면 `CancellationException`이 실패로 처리되어 새 화면에 오류 카드·안내가 뜨던 문제 → 취소는 오류로 처리하지 않음. 취소를 다시 던지는 `runCatchingCancellable`(블록 안 `withTimeout` 시간 초과만 실패)을 만들어 `MainViewModel`의 `runCatching` 전체에 적용
+- [x] **품목 동작 오류 문구**: 수량 변경·소비·폐기·이동·초대 코드 생성 실패 시 OkHttp 영문 문구나 `HTTP 409`가 그대로 보이던 문제 → `readableError`로 통일(문구 결정은 `NetworkErrorMessages.userMessage`로 분리, 서버 메시지 없는 HTTP 오류는 기본 문구). 소비 성공 후 변경 이력 새로고침 실패를 소비 실패로 표시하던 문제 분리(폐기·수량 변경·이동도 같게)
+- [x] **세션 만료 정리**: 토큰 갱신이 거절되면 토큰만 지워져 이전 계정의 화면 데이터(변경 이력·메뉴·의견 등)가 남던 문제 → 로그아웃과 같은 정리 + `로그인이 만료되었어요. 다시 로그인해 주세요.` 안내. 로그아웃 시 `기능 의견` 목록도 비움 (`TokenAuthenticator` → `SessionEvents` → `MainViewModel.clearSession`, 새 토큰 저장 실패로 토큰을 지운 경우 포함)
+- [x] **D-day 날짜 갱신**: 앱을 켜 둔 채 자정(KST)을 넘기면 D-day·임박 개수가 갱신되지 않던 문제 → 화면 복귀(`ON_START`) 시 날짜 다시 계산(`KstToday`를 품목 Flow에 묶음). `+N일` 빠른 입력(등록·수정·`냉장고에 넣기`)과 AI 사진 인식 프롬프트 날짜도 기기 시간대 대신 KST 기준
+- [x] **가구 전환 시 필터 초기화**: 다른 가구로 바꿔도 이전 가구의 보관 장소·카테고리·검색 필터가 남아 목록이 비어 보이던 문제 → `InventoryScreen` 필터 상태를 가구 ID 기준으로 초기화
+- [ ] **테스트**: 단위 테스트 18개 추가(`RunCatchingCancellableTest` 5, `KstTodayTest` 3, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). `compileDebugUnitTestKotlin`·`assembleDebug` 성공. `testDebugUnitTest` 실행은 Maven Central `429`로 Robolectric jar(`android-all-instrumented`, `nativeruntime-dist-compat`)를 받지 못해 로컬에서 못 함 → PR 검사(CI)에서 확인 필요(예상 236개 = 218 + 18)
+- [ ] **실기기 확인**: 가구 전환 중 AI 추천 → 오류 카드 없음, 리프레시 토큰 폐기 후 세션 만료 안내·로그인 화면 복귀, 자정 넘긴 뒤 복귀 시 D-day 변경, 가구 전환 시 필터 초기화 *(KVM 없음 — Phase 46·47과 함께 확인)*
 
 ### Phase 54: 월별 통계 기준 시각 분리·API 스펙 누락 보완 (서버)
 코드 점검(2026-12-14)에서 확인한 항목과 Phase 50에서 남긴 항목입니다.
@@ -645,6 +646,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 53 구현** — AI 메뉴 폴링 취소를 오류로 처리하지 않음(`runCatchingCancellable`), 품목 동작 오류 문구 통일·이력 새로고침 실패 분리, 토큰 갱신 거절 시 로그아웃과 같은 정리·안내(`SessionEvents`), 화면 복귀 시 D-day 날짜(KST) 재계산·`+N일` KST 기준, 가구 전환 시 필터 초기화. 테스트 18개 추가(컴파일·`assembleDebug` 성공, 실행은 Maven Central `429`로 로컬 미실시 — CI 확인 필요). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/SessionEvents.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/RunCatchingCancellable.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/KstToday.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `docs/03-features/`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 54 등록(구현 전)** — 월별 통계 기준 시각(`finished_at`) 분리, 소비·개봉 수량 검증, API 스펙 누락 엔드포인트 보완. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 51 구현** — PostgreSQL에서 수량·묶음을 바꾸는 요청은 품목 행을 `FOR UPDATE`로 먼저 잠금, `냉장고에 넣기` 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, 가입 인원 상한을 advisory lock으로 직렬화. 동시 요청 테스트 4개 추가(SQLite·PostgreSQL 각 231개 통과). (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 50 구현** — 수량 검증 통일(반올림 후 `> 0`·`<= 99,999,999.99`, 묶음 합계 상한), `sort_order` `INTEGER` 범위, 품목 검색어 100자 상한·`LIKE` 이스케이프, 잠금 만료 후 로그인 실패 카운터 1회부터 다시 셈. 서버 테스트 6개 추가(SQLite·PostgreSQL 각 233개 통과). (`server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md`, `docs/04-guides/03-testing-strategy.md`)
