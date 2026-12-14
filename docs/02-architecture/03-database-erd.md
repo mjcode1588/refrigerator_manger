@@ -30,6 +30,8 @@ erDiagram
     storage_locations ||--o{ storage_locations : "parent_of (tree)"
     storage_locations ||--o{ items : "stores"
     items ||--o{ item_lots : "has lots"
+    households ||--o{ media_uploads : "issues photo keys"
+    items |o--o{ media_uploads : "claims"
     households ||--o{ items : "owns"
     households ||--o{ shopping_items : "plans"
     users ||--o{ shopping_items : "purchases"
@@ -153,6 +155,16 @@ erDiagram
         TIMESTAMPTZ updated_at
     }
 
+    media_uploads {
+        VARCHAR key PK
+        BIGINT household_id FK
+        BIGINT issued_by FK
+        TIMESTAMPTZ issued_at
+        TIMESTAMPTZ expires_at
+        TIMESTAMPTZ uploaded_at
+        BIGINT claimed_item_id FK
+    }
+
     activity_logs {
         BIGINT id PK
         BIGINT household_id FK
@@ -254,6 +266,13 @@ erDiagram
 - **`items.quantity`·`items.expiry_date`는 ACTIVE 묶음의 합계·최솟값 캐시**이며 서버가 묶음 변경과 같은 트랜잭션에서 갱신합니다. 기존 인덱스·조회(임박 품목, AI 메뉴, 통계)는 그대로 품목 캐시를 씁니다.
 - 마이그레이션 `0012_add_item_lots`(PostgreSQL·SQLite): 테이블·인덱스 생성 후 모든 기존 품목에 묶음 1개를 백필(품목의 `quantity`·`initial_quantity`·`expiry_date`·`status`·`created_by`·시각 복사).
 
+### 4.4.2 `media_uploads` (사진 업로드 키 발급 기록, Phase 62)
+- `photo-upload-url`이 발급한 detail·thumb 키 1개당 1행. 발급된 키만 업로드·품목 연결을 허용하고 한 키를 한 품목만 쓰게 합니다. 규칙: [API 명세 2.5.1절](./04-api-spec.md#251-품목-사진-파일-media).
+- 컬럼: `key`(`VARCHAR(255)`, PK — 미디어 키), `household_id`(FK → `households.id`, `ON DELETE CASCADE`), `issued_by`(FK → `users.id`, `ON DELETE SET NULL`, NULL 허용), `issued_at`, `expires_at`(발급 + 300초), `uploaded_at`(NULL = 아직 업로드 전), `claimed_item_id`(FK → `items.id`, `ON DELETE SET NULL`, NULL = 품목에 연결 전).
+- 품목 사진 교체·삭제, 품목 삭제, 보관 장소 일괄 삭제, 소비·폐기 후 `detail` 사진 정리 때 이전 키의 행을 지웁니다(`ON DELETE SET NULL`은 놓친 경로의 안전망 — 연결이 풀린 행은 미사용 정리 대상). `claimed_item_id IS NULL`이고 `expires_at`이 24시간 넘게 지난 행은 주기 정리 작업이 지우고 커밋 뒤 파일을 지웁니다.
+- 마이그레이션 `0014_add_media_uploads`(PostgreSQL·SQLite): 테이블·인덱스 생성 후 기존 품목의 `detail_image_key`·`thumb_image_key`(빈 문자열 제외)를 연결된 키로 백필(`issued_by` = 품목 `created_by`, `issued_at`·`expires_at`·`uploaded_at` = 품목 `created_at`). 같은 키를 여러 품목이 쓰고 있으면 id가 가장 작은 품목에 연결합니다.
+- **운영 반영 위험**: 운영은 PostgreSQL이며 백필은 `items` 전체를 한 번 훑는 `INSERT … SELECT`(품목당 최대 2행)라 현재 규모(품목 수십 개)에서는 즉시 끝납니다. 배포 전 `SELECT detail_image_key, COUNT(*) FROM items GROUP BY 1 HAVING COUNT(*) > 1`(thumb도 같음)로 공유 키가 있는지 확인하고, 있으면 연결받지 못한 품목은 자기 키를 유지·조회할 수는 있지만 그 사진을 교체·삭제해도 파일이 남는다는 점을 기록합니다. 되돌릴 때는 서버를 이전 버전으로 돌려도 테이블이 남아 있을 뿐 동작에 영향이 없습니다(이전 서버는 테이블을 읽지 않음).
+
 ### 4.5 `shopping_items` (가구 공유 장보기 리스트)
 - 가구당 단일 공유 장보기 리스트 항목을 저장합니다.
 - `is_purchased`: 구매 완료 여부(기본 `false`).
@@ -323,6 +342,7 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | `items` | `(household_id, location_id, status)` | 특정 보관 장소 내 재고 목록 조회 |
 | `item_lots` | `(item_id, status)` | 품목별 ACTIVE 묶음 조회·캐시 재계산 |
 | `item_lots` | `(household_id, status, expiry_date)` | 가구 단위 묶음 기한 조회 |
+| `media_uploads` | `(claimed_item_id)` / `(expires_at)` | 품목별 연결 키 조회, 미사용 키 정리 (Phase 62) |
 | `shopping_items` | `(household_id, is_purchased, created_at)` | 장보기 리스트 미구매/구매완료 분리 정렬 조회 |
 | `menu_recommendations` | `(household_id, created_at)` | 가구별 AI 메뉴 추천 히스토리 최신순 조회 |
 | `activity_logs` | `(household_id, created_at)` | 가구별 최신 변경 이력 조회 |
@@ -351,3 +371,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-14 | **Phase 48** — `refresh_tokens`·`invite_codes` 만료 후 7일 경과 행 주기 삭제 규칙 추가(4.1, 4.2) | `server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `docs/02-architecture/03-database-erd.md` |
 | 2026-12-14 | **Phase 54** — `items.finished_at`(소비·폐기 시각, Nullable) 추가. 월별 통계·`detail` 사진 정리 기준을 `updated_at`에서 `finished_at`으로 변경, 마이그레이션 `0013_add_item_finished_at` 백필(`updated_at` → 활동 기록 보정) | `server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/routes/items.rs`, `server/src/services/media.rs`, `docs/02-architecture/03-database-erd.md` |
 | 2026-12-14 | **Phase 59** — 활동 기록 `action_type`에 `LEFT`(기존 누락)·`OWNER_TRANSFERRED`(방장 넘기기) 명시. 마지막 구성원이 가구를 나가면 그 가구의 `invite_codes` 행 삭제(가구 데이터는 유지). 스키마 변경 없음 | `server/src/routes/households.rs`, `docs/02-architecture/03-database-erd.md` |
+| 2026-12-14 | **Phase 62** — `media_uploads` 테이블(사진 업로드 키 발급·업로드·품목 연결 기록), 인덱스 `(claimed_item_id)`·`(expires_at)`, 마이그레이션 `0014_add_media_uploads`(기존 품목 키를 연결된 키로 백필), 운영 반영 위험 메모 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql` |

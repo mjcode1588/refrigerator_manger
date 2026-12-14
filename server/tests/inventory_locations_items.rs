@@ -574,7 +574,26 @@ async fn item_photo_upload_and_registration() {
     assert_eq!(fetched.status, 404);
     assert_eq!(fetched.error_code(), "MEDIA_NOT_FOUND");
 
-    // 상한 초과 → 413, 빈 파일 → 400
+    // Phase 62: 사진을 지우면 그 키의 발급 기록도 지워져 다시 올릴 수 없다
+    let r = put_bytes(
+        &app,
+        urls["thumb_upload_url"].as_str().unwrap(),
+        t,
+        thumb_bytes,
+    )
+    .await;
+    assert_eq!(r.status, 404);
+    assert_eq!(r.error_code(), "MEDIA_KEY_NOT_ISSUED");
+
+    // 상한 초과 → 413, 빈 파일 → 400 (새로 발급받은 키)
+    let urls = app
+        .post(
+            &url,
+            Some(t),
+            json!({"detail_size_bytes": 1, "thumb_size_bytes": 1}),
+        )
+        .await
+        .json();
     let big = vec![0u8; 100 * 1024 + 1];
     let r = put_bytes(&app, urls["thumb_upload_url"].as_str().unwrap(), t, &big).await;
     assert_eq!(r.status, 413);

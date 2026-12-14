@@ -17,6 +17,12 @@ pub async fn run_cleanup_once(state: &AppState) {
         Ok(_) => {}
         Err(e) => tracing::error!("Periodic media cleanup failed: {e}"),
     }
+    // Phase 62: 발급 후 품목에 쓰이지 않은 업로드 키·파일 정리
+    match crate::services::media::cleanup_unclaimed_media_uploads(&state.db, s).await {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} unclaimed media upload(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Unclaimed media upload cleanup failed: {e}"),
+    }
     match crate::services::diagnostics::cleanup_expired_diagnostic_reports(&state.db).await {
         Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired diagnostic report(s)."),
         Ok(_) => {}

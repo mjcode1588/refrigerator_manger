@@ -699,10 +699,11 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 62: 사진 키 발급 기록·재사용 방지 (서버)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 지금은 형식만 맞으면 어떤 키로든 업로드·품목 등록이 되어, 같은 키를 두 품목이 공유하면 한쪽 삭제·사진 교체가 다른 품목의 사진까지 지우고, 기존 파일을 덮어쓸 수 있습니다. 업로드 뒤 품목 등록이 실패한 파일은 계속 남습니다.
-- [ ] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부
-- [ ] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부
-- [ ] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함
+- [x] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부 — `media_uploads`(마이그레이션 `0014`, 기존 품목 키 백필). 미발급 `404 MEDIA_KEY_NOT_ISSUED`, 발급자 아님 `403`, 만료 `410 MEDIA_UPLOAD_EXPIRED`, 품목에 연결된 키 `409 MEDIA_ALREADY_UPLOADED`. 연결 전 같은 사용자의 재업로드는 허용(앱 네트워크 재시도·토큰 갱신 재전송 대비)
+- [x] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부 — `400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, detail·thumb 종류 불일치 `400 INVALID_MEDIA_KEY`, 같은 트랜잭션에서 연결 기록. 교체·삭제·품목 삭제·보관 장소 일괄 삭제 때 기록 정리, 다른 품목이 쓰는 파일은 남김
+- [x] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제 — 만료 24시간 뒤, DB 커밋 후 파일 삭제
+- [x] **사진 정리 경합(코드 점검 추가)**: 소비·폐기 후 `detail` 사진 정리가 대상을 고른 뒤 품목이 다시 `ACTIVE`가 되거나 사진이 바뀌면 새 키를 비우고 옛 파일을 지우던 문제 — 키·상태·기준 시각이 그대로일 때만 비우고, 비운 경우에만 파일 삭제
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함 — 7개 추가, SQLite·PostgreSQL 각 265개 통과. 운영(PostgreSQL) 배포 전 공유 키 확인 쿼리는 [DB ERD 4.4.2절](../02-architecture/03-database-erd.md) 참고
 
 ### Phase 63: 잠금 순서·교착 방지 (서버)
 오늘 병합한 Phase 50–62 전체 diff 교차 검토(2026-12-14)에서 확인한, 여러 작업이 만나는 지점의 경합입니다.
@@ -730,6 +731,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 62 구현** — 사진 업로드 키 발급 기록 `media_uploads`(마이그레이션 `0014_add_media_uploads`, 기존 품목 키를 연결된 키로 백필), 발급된 키만·발급자만·만료(300초) 전 업로드, 품목 연결 전 같은 사용자 재업로드 허용·연결 후 `409 MEDIA_ALREADY_UPLOADED`, 품목 등록·수정 시 미발급·업로드 전·다른 품목 키 거부(같은 트랜잭션에서 연결), 사진 교체·삭제·품목 삭제·보관 장소 일괄 삭제·`detail` 정리 때 기록 정리, 만료 24시간 지난 미사용 키·파일 주기 정리(커밋 뒤 파일 삭제), `detail` 사진 정리 경합 수정. 앱 변경 없음. 테스트 7개 추가(SQLite·PostgreSQL 각 265개 통과). (`server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql`, `server/src/db/migrate.rs`, `server/src/services/media.rs`, `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/routes/locations.rs`, `server/src/jobs.rs`, `server/tests/media_uploads.rs`, `server/tests/inventory_locations_items.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 64 구현** — 세션 만료(토큰 갱신 거절) 시 보내지 못한 장보기 체크를 Room에서 지우기 전 사용자 id와 함께 기기 보관함(`PendingPurchaseVault`)에 옮기고, 같은 사용자가 다시 로그인하면 Room에 대기 상태로 되살려 기존 전송 경로(목록 새로고침 전 전송·`404` 삭제·연결 문제면 대기 유지·연결 복구·로그아웃 전 확인)로 보냄, 다른 사용자가 로그인하면 버림(처리 전 앱 종료로 남은 이전 사용자 캐시도 삭제). 직접 로그아웃은 Phase 55 그대로·보관함도 삭제. 만료 신호를 `SharedFlow` 이벤트에서 상태(`expiredPending` + `consumeExpired()`)로 바꿔 구독 전 만료도 처리, 로그인 직전 남은 만료를 먼저 처리하고 로그인과 직렬화. 테스트 17개 추가·1개 교체(순수 JVM 15개 직접 실행 통과, Robolectric과 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/datastore/PendingPurchaseVault.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/SessionEvents.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 57 보완** — 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않음. (`.github/workflows/deploy-server.yml`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-14**: **Phase 63·64 등록(구현 전)** — 오늘 변경 전체 교차 검토 결과: 잠금 순서·교착 방지(63), 세션 만료 시 보내지 못한 장보기 체크 보존(64). (`docs/01-planning/02-roadmap.md`)

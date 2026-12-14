@@ -34,8 +34,8 @@ flowchart TB
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
 | **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 64개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (194개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
-| **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0013`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (201개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0014`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
 ### 2.2 필수 테스트 시나리오
@@ -68,6 +68,7 @@ server/tests/
 ├── auth_security.rs               # Fail-Fast, 토큰 재사용 감지, Rate Limiting, 운영 설정
 ├── inventory_categories.rs        # 카테고리
 ├── inventory_locations_items.rs   # 자유 트리 CRUD, 순환 참조 방지, 품목·변경 이력
+├── media_uploads.rs               # Phase 62 사진 키 발급 기록: 앱 흐름·연결 전 재업로드, 미발급·다른 구성원·만료 키 업로드 거부, 다른 품목 키 재사용 거부, 교체·삭제 시 기록 정리, 미사용 키 정리, `0014` 백필, 사진 정리 경합(PostgreSQL)
 ├── inventory_hardening.rs         # 미디어 업로드/다운로드·월간 통계 하드닝, 통계 기준 시각 `finished_at`(Phase 54)·`0013` 백필, 사진 정리 DB 실패 시 파일 유지(Phase 56), 변경 없는 `PATCH` 활동 기록 제외(Phase 60)
 ├── shopping_items_api.rs          # 가구 공유 장보기 리스트 CRUD·구매 토글·중복 방지
 ├── input_validation.rs            # Phase 50 입력 검증(수량 범위·묶음 합계, 소비·개봉 수량(Phase 54), sort_order 범위, 검색어 길이·LIKE 이스케이프)·로그인 잠금 만료 후 카운터
@@ -309,6 +310,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 62 반영** — `media_uploads.rs` 7개 추가(앱 흐름·연결 전 재업로드·연결 후 `409`, 미발급 `404`·다른 구성원 `403`·만료 `410`·업로드 전 연결 `400`·종류 불일치, 다른 품목 키 재사용 `409`, 교체·삭제·품목 삭제 시 기록·파일 정리, 미사용 키 정리, `0014` 백필(공유 키 포함), 사진 정리 대상 선택 뒤 사진이 바뀐 경우(PostgreSQL 행 잠금으로 재현)), `inventory_locations_items.rs` 사진 테스트를 지운 키 재업로드 `404`로 수정. 단위 64개 + 통합 201개 = 265개, SQLite·PostgreSQL 16 각각 통과. (`server/tests/media_uploads.rs`, `server/tests/inventory_locations_items.rs`)
 - **2026-12-14**: **Phase 64 반영** — 3.9절 신설(`PendingPurchaseVaultTest` 10개, `SessionEventsTest` 5개, `AuthNetworkTest` 만료 신호 테스트 교체, `LogoutPendingFlushTest` +2). 순수 JVM 15개는 컴파일된 클래스로 직접 실행해 통과, Robolectric 테스트와 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). `assembleDebug`·`compileDebugUnitTestKotlin` 성공. (`android/app/src/test/java/com/fridge/manager/core/datastore/`, `android/app/src/test/java/com/fridge/manager/data/repository/`, `android/app/src/test/java/com/fridge/manager/AuthNetworkTest.kt`)
 - **2026-12-14**: **Phase 59·60 병합 확인** — `concurrency.rs`에 기본 카테고리 첫 생성 동시 조회 테스트 1개 추가. 합친 상태에서 단위 64개 + 통합 194개 = 258개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-14**: **Phase 60 반영** — `concurrency.rs` 3개(보관 장소 `restrict` 삭제·품목 등록 동시 요청, 반대 방향 상위 장소 동시 이동, 같은 이름 카테고리 동시 생성), `inventory_hardening.rs` 1개(변경 없는 `PATCH` 활동 기록 제외). 통합 테스트 183 → 187개, SQLite·PostgreSQL 각 251개 통과. (`server/tests/concurrency.rs`, `server/tests/inventory_hardening.rs`)
