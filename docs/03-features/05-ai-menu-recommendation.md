@@ -1,7 +1,7 @@
-# 05. AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
+# 05. AI 오늘의 메뉴 추천 & 온라인 쇼핑몰별 가격 비교
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [장보기 리스트 명세](./04-shopping-list.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md)
 
 ---
@@ -11,9 +11,12 @@
 가정의 냉장고 속 보유 식재료(유통기한 임박 품목 또는 사용자가 직접 선택한 주재료)를 최대한 활용해 **오늘의 메뉴**를 추천하고,
 1. 실제 조리에 참고할 수 있는 **검증된 한국어 레시피 링크**를 제공하며,
 2. 레시피 재료 중 **내 냉장고에 있는 재료**는 보유 수량과 유통기한(`D-Day`)을 함께 매칭해 보여주고,
-3. **냉장고에 없는 부족한 재료**는 **내 주변 오프라인 마트**, **주변 편의점(실시간 재고/가격)**, **인터넷 쇼핑(쿠팡·네이버쇼핑·컬리·이마트몰 등)** 가격 및 링크를 동시에 비교해 제공하며,
+3. **냉장고에 없는 부족한 재료**는 **같은 품목·같은 규격**(예: 국산콩 두부 300g)을 정해 **온라인 쇼핑몰(쿠팡·네이버쇼핑·컬리·SSG.COM(이마트몰)·홈플러스·롯데ON 등)마다 얼마인지** 가격과 링크를 나란히 비교해 제공하며(최저가 순 정렬),
 4. 부족한 재료를 버튼 한 번으로 기존 **가구 공유 장보기 리스트(Phase 6)**에 바로 추가하는 기능입니다.
 5. 사용자가 **특정 식재료 여러 개를 직접 지정(`selected_item_ids`)**하거나 **추가 장보기 없이 냉장고 재료(+ 기본 양념류)만으로 요리 가능한 메뉴만 추천(`fridge_only`)**받을 수 있습니다.
+
+> [!NOTE]
+> **2026-12-14 주변 마트·편의점 가격 비교 삭제.** 대형마트 매장별 재고는 공식 공개 API가 없어(앱 전용) 동네 매장 재고·가격을 신뢰성 있게 받을 수 없으므로, `daiso-mcp` 주변 마트·편의점 조회와 GPS·동네·선호 마트 입력을 모두 제거하고 **온라인 쇼핑몰별 가격 비교만** 제공합니다. `households.region_name`/`preferred_marts` 컬럼과 `PATCH .../location-settings` API는 하위 호환을 위해 남아 있지만 추천에는 쓰이지 않습니다.
 
 ---
 
@@ -24,11 +27,11 @@
 
 ### 2.1 단계 구성 (`run_fast_structured_pipeline`)
 1. **재고 로드**: DB에서 가구 `ACTIVE` 재고를 조회해 유통기한 임박순으로 정리하고(`AI_MENU_MAX_INVENTORY_ITEMS` 상한), `selected_item_ids` 지정 시 선택 주재료(`selected_inventory`)와 보조 재고(`other_inventory`)를 분리 구성.
-2. **주변 마트 프리패치** (`fridge_only=false`일 때만): **`daiso-mcp`**(`https://mcp.aka.page`, 5초 타임아웃)로 **네이버 지역 검색(주변 마트 위치)** 및 **편의점(GS25·CU·세븐일레븐·이마트24) 실시간 가격·재고** 조회. 장애/지연 시 예외 없이 자동 폴백.
-3. **웹 리서치 (`RECIPE_RESEARCH` / `PRICE_RESEARCH`)**: `gemini_free` Google Search Grounding으로 실제 한국어 레시피·유튜브 영상 및 (가격 비교 시) 마트·인터넷 쇼핑 시세를 텍스트로 수집. 사용할 수 없으면 검색 없이 진행하고 결정론적 검색 링크로 대체합니다. 버킷·순서는 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정합니다.
+2. ~~주변 마트 프리패치~~ (2026-12-14 삭제): `daiso-mcp` 주변 마트·편의점 조회와 지역(`resolved_region`)·선호 마트 프롬프트 주입을 제거했습니다.
+3. **웹 리서치 (`RECIPE_RESEARCH` / `PRICE_RESEARCH`)**: `gemini_free` Google Search Grounding으로 실제 한국어 레시피·유튜브 영상 및 (가격 비교 시) 부족 재료별 **같은 규격 품목의 온라인 쇼핑몰별 가격**을 텍스트로 수집. 사용할 수 없으면 검색 없이 진행하고 결정론적 검색 링크로 대체합니다. 버킷·순서는 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정합니다.
 4. **구조화 합성 (`SYNTHESIS`, 실패 시 `REPAIR` 1회)**: 재고·조건·리서치 결과를 넣어 `MenuRecommendationAgentOutput` 스키마의 JSON을 생성(`openai_bulk` → `gemini_free` JSON 모드 순서 등).
 5. **유튜브 보강 (선택)**: `YOUTUBE_API_KEY` 설정 시 YouTube Data API v3로 실존 영상 보강.
-6. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
+6. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 쇼핑몰 가격 옵션 정리(같은 쇼핑몰 중복 제거·가격 오름차순(미확인 가격은 뒤)·최대 6개, `channel`은 `ONLINE_SHOPPING`으로 정규화, `estimated_missing_cost_online_krw`는 재료별 최저가 합), 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
 7. **결과 저장**: 최종 결과를 `menu_recommendations` 테이블에 저장.
 
 ### 2.2 OCI 1GB RAM 경량화 & 보안 원칙
@@ -65,11 +68,11 @@
   - 추가 장보기 없이 조리 가능 여부를 판정할 때, 가정 내 상비 기본 양념류 **12종**(`물`, `소금`, `설탕`, `간장`, `식용유`, `후추`, `참기름`, `고춧가루`, `고추장`, `된장`, `식초`, `마늘(다진마늘)`)만 냉장고 DB 재고가 없어도 예외로 허용합니다.
   - 주재료(고기·생선·채소·계란·두부·면·밥·유제품 등)나 특수 소스·재료(굴소스·치즈·버터·생크림 등)는 **DB `ACTIVE` 재고에 없는 한 절대 사용할 수 없습니다.**
 - **프롬프트 & 검증 제약**:
-  - `fridge_only=true` 시 AI 출력의 `missing_ingredients`는 반드시 빈 배열(`[]`)이어야 하며, `estimated_missing_cost_nearby_krw = None`, `estimated_missing_cost_online_krw = None`으로 강제합니다.
+  - `fridge_only=true` 시 AI 출력의 `missing_ingredients`는 반드시 빈 배열(`[]`)이어야 하며, `estimated_missing_cost_online_krw = None`으로 강제합니다.
   - 조리에 필요한 기본 양념류는 메뉴별 `pantry_seasonings` 필드에 표시합니다.
   - `verify_and_match_output`은 `fridge_only=true`일 때 `available_ingredients`의 모든 항목이 실제 DB 재고(`matched_item_id != None`) 또는 `BASIC_PANTRY_STAPLES`에 해당하는지 검증하고, 미매칭 주재료나 `missing_ingredients`가 남아 있으면 해당 메뉴를 제외하거나 보정합니다.
 - **불필요한 가격 비교 단계 생략 (속도·토큰 최적화)**:
-  - `Fast` 구조화 파이프라인(`AI_MENU_PIPELINE=fast`): `daiso-mcp` 주변 마트 프리패치와 `PRICE_RESEARCH` 단계를 건너뛰고, 시스템·사용자 프롬프트에서 주변 마트·편의점·인터넷 쇼핑 가격 조사 지시를 제거합니다.
+  - `Fast` 구조화 파이프라인(`AI_MENU_PIPELINE=fast`): `PRICE_RESEARCH` 단계를 건너뛰고, 시스템·사용자 프롬프트에서 쇼핑몰 가격 조사 지시를 제거합니다.
   - `Stub` 모드(`AI_MENU_MODE=stub`): `missing_ingredients=[]`, `fridge_only=True`, `pantry_seasonings`, 선택 재료 반영 `used_selected_items`를 반환합니다.
 - **빈 냉장고 사전 차단**: `fridge_only=true` 요청 시 가구에 `ACTIVE` 식재료가 0건이면 일일 한도를 선점하지 않고 즉시 **`400 EMPTY_FRIDGE_INVENTORY`**를 반환합니다.
 
@@ -122,7 +125,7 @@
 | `task_role` | 설명 | `auto`(기본) 순서 |
 |---|---|---|
 | `RECIPE_RESEARCH` | 실제 레시피·유튜브 영상 웹검색 | `gemini_free`(Grounding) → `openai_bulk`(검색 없이 지식 기반 + 결정론적 검색 링크) |
-| `PRICE_RESEARCH` | 부족 재료 가격 조사 (`fridge_only=false`일 때만) | `daiso-mcp`(무료) + `gemini_free`(Grounding) → `openai_bulk`(검색 없이 검색 링크만 생성) |
+| `PRICE_RESEARCH` | 부족 재료의 온라인 쇼핑몰별 가격 조사 (`fridge_only=false`일 때만) | `gemini_free`(Grounding) → `openai_bulk`(검색 없이 네이버쇼핑 검색 링크만 생성) |
 | `SUPERVISOR` | (deepagents 전용 — Rust 서버 미사용) | `openai_bulk` |
 | `SYNTHESIS` | 최종 구조화 JSON 생성 | `openai_bulk` → `gemini_free`(JSON 모드) |
 | `REPAIR` | 스키마 검증 실패 시 1회 보정 | `openai_premium`(강등 조건 미해당 시) → `openai_bulk` |
@@ -181,8 +184,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 {
   "inventory": [ /* build_inventory_snapshot 결과 (Rust·Python 동일 스키마) */ ],
   "request": { /* MenuRecommendationRequest (snake_case, API와 동일) */ },
-  "resolved_region": "서울 마포구",
-  "preferred_marts": "이마트,GS25",          // null 가능
+  "resolved_region": "대한민국",            // 하위 호환 고정 라벨 (위치 미사용)
   "bucket": "openai_bulk",                   // Rust가 예약한 SUPERVISOR 버킷 (워커는 재라우팅하지 않음)
   "provider_preference": "auto",
   "strict": true,                            // AI_STRICT_FREE_TIER_GUARD
@@ -212,16 +214,16 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
-- **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
+- **`households` 확장**: `region_name`, `preferred_marts` 컬럼은 남아 있으나 2026-12-14부터 추천·앱에서 사용하지 않습니다(마이그레이션 위험으로 컬럼 삭제는 보류).
 - **`menu_recommendations`**: 가구별 추천 요청 컨텍스트(`request_context_json`)와 추천 결과(`result_json`), 사용 모델명(`model_name`)을 DB 벤더 중립 `Text`로 저장. 기존 `(household_id, created_at)` 인덱스를 활용해 별도 테이블/마이그레이션 없이 일일 사용량을 집계하며, Phase 23의 `selected_item_ids`, `fridge_only`, `selected_item_names`, `used_selected_items`, `pantry_seasonings`, `fallback_notice` 및 메뉴별 `youtube_url`, `youtube_video_id`, `youtube_title` 역시 기존 JSON 컬럼에 하위 호환으로 저장됩니다.
-- **장보기 리스트 원클릭 추가 (`POST .../add-to-shopping`)**: 선택한 부족 재료를 `shopping_items`에 일괄 등록하며, 예상 가격·구매처 정보를 `memo`에 자동 기록합니다.
+- **장보기 리스트 원클릭 추가 (`POST .../add-to-shopping`)**: 선택한 부족 재료를 `shopping_items`에 일괄 등록하며, 최저가 쇼핑몰·가격(`최저가 쿠팡 1,980원`)을 `memo`에 자동 기록합니다.
 
 ---
 
 ## 4. UI/UX 규칙 (Minimal Modern White)
 
 - 하단 `NavigationBar`에 3번째 탭 **`오늘 메뉴`** (`Icons.Outlined.RestaurantMenu`) 배치.
-- GPS(`ACCESS_COARSE_LOCATION`) 권한이 허용되면 현재 좌표를 전달하고, 거부/미설정 시 가구에 저장된 `region_name`으로 자동 폴백.
+- 위치 권한·GPS·동네 입력은 사용하지 않습니다(2026-12-14 삭제, `ACCESS_COARSE_LOCATION` 권한 제거). 추천 결과 상단에는 `쇼핑몰 가격 비교 포함 추천` / `냉장고 재료 전용 추천`을 표시합니다.
 - **일일 횟수 제한 및 공유 표시**:
   - 상단 상태 배지 또는 조건 카드에 오늘 잔여 횟수(`오늘 2/3회` 또는 `오늘 추천 완료 · 내일 0시 초기화`)를 표시합니다. 안내 문구의 횟수는 하드코딩하지 않고 서버 `daily_limit` 값을 사용합니다(Phase 29).
   - 오늘 가구의 일일 한도를 모두 사용한 경우 **새 추천 생성 버튼을 비활성화**하고, 누가 언제 받은 추천인지(`예: OO님이 받은 오늘의 추천`)와 함께 두 구성원 모두 동일한 메뉴 카드를 바로 공유해 볼 수 있도록 표시합니다.
@@ -246,7 +248,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   - 추천 결과 카드 하단에 **`이번 추천 사용량`** 한 줄(`21,480 토큰 · 검색 2회 · gemini-3.8-flash, gpt-5.6-luna`)과 펼치기(`breakdown`: 단계·모델·토큰)를 제공합니다.
   - `AI_FREE_QUOTA_EXHAUSTED`는 HTTP 상태가 아닌 `error.code`로 판별해 일일 한도(`AI_DAILY_LIMIT_REACHED`) 안내와 구분하고, `"무료 AI 사용량이 모두 소진되었어요 · 오늘 추천 횟수는 차감되지 않았어요"` 안내 카드와 가장 이른 리셋 시각을 표시합니다. `active_providers`가 비어 있으면 추천 버튼을 비활성화합니다.
   - 이 UI는 구현 전 Stitch MCP 시안을 먼저 확정합니다.
-- 메뉴 카드 내부에 **참고 레시피 보기 링크**, **냉장고 보유 재료 칩(수량·D-Day)**, **부족 재료별 주변 마트/편의점 vs 인터넷 쇼핑 가격 비교 카드**(`fridge_only=false`이면서 부족 재료가 있을 때만 표시), **장보기 리스트에 추가 CTA** 배치.
+- 메뉴 카드 내부에 **참고 레시피 보기 링크**, **냉장고 보유 재료 칩(수량·D-Day)**, **부족 재료별 쇼핑몰 가격 비교 카드**(비교 기준 품목명 + 쇼핑몰별 가격 목록·`최저가` 배지·`최저가 기준 예상 합계`, `fridge_only=false`이면서 부족 재료가 있을 때만 표시), **장보기 리스트에 추가 CTA** 배치.
 
 ---
 
@@ -266,3 +268,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Rust 서버는 `fast` 구조화 파이프라인·`stub` 모드만 제공(`AI_MENU_PIPELINE=deepagents`는 경고 후 `fast`로 실행), LangGraph/DeepAgents/langchain 의존성 제거, OpenAI는 Chat Completions 구조화 출력(`json_schema`)·Gemini는 REST를 일반 HTTP로 호출(`OPENAI_BASE_URL`/`GEMINI_BASE_URL`), Phase 24 쿼터·라우팅은 그대로 포팅. 2절 아키텍처를 fast 파이프라인 단계 기준으로 재작성 | `server/src/ai/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
 | 2026-12-09 | **Phase 26 Rust ↔ Python 하이브리드 실행 정책 추가** — 2.6절 신설: `deepagents` 파이프라인을 Python AI 워커(`POST /internal/v1/menu-agent/deepagents`, `X-Worker-Token`)에 위임, `PY_AI_WORKER_URL`·`PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_TIMEOUT_SECONDS`, 쿼터·사용량 기록·검증은 Rust 유지, 워커 장애 시 `fast` 폴백 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/ai/`, `legacy/fastapi-server/app/worker.py` |
 | 2026-12-09 | **Phase 29 일일 한도 상향** — `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 기본값 `1` → `3`, 가구 공동 차감·`today_recommendation_id`(가장 최근 추천) 명시, Android 안내 문구를 서버 `daily_limit` 기반으로 변경 | `server/src/config.rs`, `server/.env.example`, `android/.../MainViewModel.kt`, `android/.../TodayMenuScreen.kt` |
+| 2026-12-14 | **주변 마트·편의점 가격 비교 삭제, 온라인 쇼핑몰별 동일 품목 가격 비교로 전환** — `daiso-mcp`·`DAISO_MCP_*` 설정·`/status`의 `daiso_mcp_enabled`, 요청 `latitude`/`longitude`/`region_override`, 응답 `nearby_mart_options`/`estimated_missing_cost_nearby_krw` 제거, Android GPS·동네·선호 마트 UI 및 위치 권한 제거 | `server/src/ai/`, `android/.../TodayMenuScreen.kt`, `android/.../FamilyAndSettingsScreen.kt` |

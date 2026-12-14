@@ -31,7 +31,7 @@
 | [03-expiry-notification.md](./03-features/03-expiry-notification.md) | 유통기한/소비기한 D-Day 정책 및 Android WorkManager 로컬 알림 명세 | 초안 |
 | [04-shopping-list.md](./03-features/04-shopping-list.md) | 가구 공유 장보기 리스트 및 중복 구매 방지(구매자·구매 시각 표시) 명세 | 확정 |
 | [06-item-lots.md](./03-features/06-item-lots.md) | 품목 묶음(로트) — 유통기한·개봉 상태가 다른 수량을 한 품목 안에서 관리, FIFO 소비·개봉 분할 API·Android 화면 계약 (Phase 36) | 검토 중 |
-| [05-ai-menu-recommendation.md](./03-features/05-ai-menu-recommendation.md) | OpenAI·Gemini 티어드 라우팅 fast 구조화 파이프라인 + `daiso-mcp` 기반 오늘의 메뉴 추천 및 마트·온라인 가격 비교 명세, `deepagents` 파이프라인 Python AI 워커 위임 계약(2.6절) | 확정 |
+| [05-ai-menu-recommendation.md](./03-features/05-ai-menu-recommendation.md) | OpenAI·Gemini 티어드 라우팅 fast 구조화 파이프라인 기반 오늘의 메뉴 추천 및 온라인 쇼핑몰별 가격 비교 명세, `deepagents` 파이프라인 Python AI 워커 위임 계약(2.6절) | 확정 |
 
 ### 04. 개발 및 운영 가이드 (`04-guides/`)
 | 문서 | 설명 | 상태 |

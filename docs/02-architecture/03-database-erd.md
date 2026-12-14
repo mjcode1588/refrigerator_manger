@@ -257,8 +257,8 @@ erDiagram
 - `purchased_by` / `purchased_at`: 누군가 구매 완료 체크 시 구매자 `users.id`와 구매 시각(UTC)을 기록하여 다른 가족이 중복 구매하지 않도록 표시합니다. 구매 취소 시 `NULL`로 초기화됩니다.
 
 ### 4.6 `households` 위치 설정 & `menu_recommendations` (AI 오늘의 메뉴 추천)
-- `households.region_name` (`String(100)`, Nullable): 주변 마트 검색 기본 동네 주소 (예: `"서울 강남구 역삼동"`).
-- `households.preferred_marts` (`String(255)`, Nullable): 쉼표 구분 선호 마트/쇼핑몰 목록 (예: `"이마트,홈플러스,쿠팡"`).
+- `households.region_name` (`String(100)`, Nullable): 동네 주소 (예: `"서울 강남구 역삼동"`). **2026-12-14 주변 마트 기능 삭제로 미사용** (컬럼은 유지).
+- `households.preferred_marts` (`String(255)`, Nullable): 쉼표 구분 선호 마트/쇼핑몰 목록 (예: `"이마트,홈플러스,쿠팡"`). **2026-12-14부터 미사용** (컬럼은 유지).
 - `menu_recommendations`: `id`, `household_id`(FK), `requested_by`(FK), `request_context_json`(`Text`), `result_json`(`Text`), `model_name`(`String(64)`), `created_at`(`TIMESTAMPTZ`) 저장.
 
 ### 4.7 `diagnostic_reports` (원격 진단 리포트 — 14일 자동 만료, Phase 18)

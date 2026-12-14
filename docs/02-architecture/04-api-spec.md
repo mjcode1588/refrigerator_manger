@@ -121,7 +121,7 @@
 ### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
-| `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 — **2026-12-14부터 앱 미사용·추천 미반영(하위 호환 유지)** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출). **Phase 24 확장: `quotas`(`AiQuotaBucketStatus[]`), `routing_strategy`, `strict_free_tier_guard`, `active_providers`** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/usage` | **Phase 24** 무료 AI 버킷별 잔여 사용량(`quotas`) 및 현재 가구 최근 실행 사용 내역(`recent_runs`, `limit` 1~50, 기본 10), `routing_strategy`, `strict_free_tier_guard`, `quota_reset_timezone`, `resets_at` 조회 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 1회(KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)** | `MEMBER`+ |
@@ -196,10 +196,7 @@
   "exclude_ingredients": ["고수"],
   "prioritize_expiring": true,
   "selected_item_ids": [105, 108, 112],
-  "fridge_only": true,
-  "latitude": null,
-  "longitude": null,
-  "region_override": "서울 강남구 역삼동"
+  "fridge_only": true
 }
 ```
 
@@ -214,7 +211,7 @@
   "progress_stage": "완료",
   "error_code": null,
   "error_message": null,
-  "resolved_region": "서울 강남구 역삼동",
+  "resolved_region": "대한민국",
   "fridge_only": true,
   "selected_item_ids": [105, 108, 112],
   "selected_item_names": ["삼겹살", "배추김치", "양파"],
@@ -244,13 +241,14 @@
         }
       ],
       "missing_ingredients": [],
-      "estimated_missing_cost_nearby_krw": null,
       "estimated_missing_cost_online_krw": null
     }
   ],
   "created_at": "2026-12-08T11:00:00Z"
 }
 ```
+> 참고: 2026-12-14부터 요청의 `latitude`/`longitude`/`region_override`는 받지 않으며(보내도 무시), 응답 `resolved_region`은 하위 호환용 고정 라벨(`대한민국`)입니다. `missing_ingredients[].online_shopping_options`는 같은 규격 품목의 쇼핑몰별 가격(`channel`=`ONLINE_SHOPPING`, 같은 쇼핑몰 중복 제거, 가격 오름차순, 최대 6개)이며, `nearby_mart_options`·`estimated_missing_cost_nearby_krw`는 삭제되었습니다.
+>
 > 참고: `youtube_url`, `youtube_video_id`, `youtube_title`은 선택 필드이며 검증된 유튜브 레시피 영상이 없을 경우 `null`로 반환됩니다(유튜브 호스트 허용 목록 및 oEmbed 실존 검증 적용).
 
 **Phase 23 주요 에러 코드 (`POST /households/{household_id}/menu-recommendations`)**:
@@ -355,7 +353,6 @@
   "openai_model": "gpt-5.6-luna",
   "fallback_models": [],
   "api_key_configured": true,
-  "daiso_mcp_enabled": true,
   "daily_limit": 3,
   "used_today": 0,
   "remaining_today": 3,
@@ -542,6 +539,7 @@
 | 2026-12-05 | `PATCH /items/{id}` `clear_memo` 필드 추가, 품목 등록/수정 시 `detail_image_key`/`thumb_image_key` 가구 소속 검증(`400 INVALID_MEDIA_KEY`), `/items/{id}/consume` 422 표준 `AppError` 통일 및 고착 `RUNNING` AI 작업 자동 복구(`AI_JOB_STALE`) 명세 반영 (Phase 15) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-05 | `POST /households/{id}/shopping-items/move-to-inventory` 일괄 입고, `GET /households/{id}/items/stats` 월간 소비·폐기 통계, `POST /auth/refresh` 5초 회전 유예 및 `GZipMiddleware` 응답 압축 명세 추가 (Phase 16) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | AI 메뉴 추천 가구당 일일 한도 기본값 `1` → `3`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`), `/status` 예시 갱신 (Phase 29) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-14 | AI 메뉴 추천 주변 마트·편의점 가격 비교 삭제 — 요청 위치 필드·응답 `nearby_mart_options`/`estimated_missing_cost_nearby_krw`·`/status` `daiso_mcp_enabled` 제거, `location-settings` 앱 미사용 표시 | `docs/02-architecture/04-api-spec.md`, `server/src/ai/` |
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |
