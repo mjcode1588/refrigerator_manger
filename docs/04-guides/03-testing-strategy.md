@@ -167,6 +167,7 @@ cd server && cargo test
 - **확인하는 계약**: 동기화가 실패해도(연결 불가, 시간 초과, 본문 중간 끊김, `5xx`, 깨진 응답) 이미 받아 둔 캐시는 지워지지 않고 `observe*` Flow로 계속 나온다. 오프라인 중 변경은 실패하고 캐시 값은 그대로다.
 - **실행**: `gradle -p android testDebugUnitTest --tests '*OfflineCacheFallbackTest'` (전체 `testDebugUnitTest`에도 포함, CI에서 함께 실행)
 - **프레임워크 jar**: Robolectric이 쓰는 Android 프레임워크 jar(`android-all-instrumented`, SDK 34·35)는 Gradle이 의존성으로 받아 `app/build/robolectric-android-all/`에 두고, 테스트는 오프라인 모드(`robolectric.offline=true`)로 그 폴더를 읽습니다. 테스트 실행 중에 Robolectric이 Maven Central에서 직접 내려받게 두면 요청 제한(`429`)에 걸릴 때 테스트가 통째로 실패합니다(2026-12-14 CI에서 발생). Robolectric 버전이나 `@Config(sdk)`를 바꾸면 `libs.versions.toml`의 `robolectricAndroidAll*` 버전도 함께 맞춥니다.
+- **저장소 순서**: `android/settings.gradle.kts`는 `google()` → Maven Central의 Google 미러(`maven-central.storage-download.googleapis.com`) → `mavenCentral()` 순서로 찾습니다. CI 러너에서 `repo.maven.apache.org`가 `429`로 거절해 빌드가 실패한 적이 있어(2026-12-14) 미러를 먼저 씁니다.
 - 새 저장소 동작을 추가할 때는 `실패 시 캐시 유지` 테스트를 이 파일에 함께 추가합니다.
 
 ### 3.4 장보기 오프라인 구매 체크 테스트 (Phase 46, `src/test`)
