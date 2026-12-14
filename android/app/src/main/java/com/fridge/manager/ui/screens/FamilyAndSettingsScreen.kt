@@ -78,6 +78,7 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.domain.notification.NotificationPermissionState
+import com.fridge.manager.domain.shopping.LogoutPendingDecision
 import com.fridge.manager.ui.components.CategoryManagementBottomSheet
 import com.fridge.manager.ui.components.DiagnosticLogBottomSheet
 import com.fridge.manager.ui.components.FeatureRequestBottomSheet
@@ -136,6 +137,10 @@ fun FamilyAndSettingsScreen(
     onDeleteFeatureRequest: (Long) -> Unit = {},
     onCopiedMessage: (String) -> Unit,
     onLogout: () -> Unit,
+    // Phase 55: 로그아웃 전 전송하지 못한 장보기 체크 건수 (null 이면 대화상자 없음)
+    logoutUnsentPurchaseCount: Int? = null,
+    onConfirmLogoutDiscardingPending: () -> Unit = {},
+    onCancelLogoutWithPending: () -> Unit = {},
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
@@ -964,6 +969,49 @@ fun FamilyAndSettingsScreen(
             },
         )
     }
+
+    LogoutPendingDialogHost(
+        unsentCount = logoutUnsentPurchaseCount,
+        onConfirm = onConfirmLogoutDiscardingPending,
+        onCancel = onCancelLogoutWithPending,
+    )
+}
+
+@Composable
+private fun LogoutPendingDialogHost(
+    unsentCount: Int?,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    if (unsentCount == null) return
+    // Phase 55: 기존 로그아웃 확인 대화상자와 같은 모양(AlertDialog + FreshKitchenColors)
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = FreshKitchenColors.SurfaceWhite,
+        title = {
+            Text(
+                text = "로그아웃",
+                fontWeight = FontWeight.Bold,
+                color = FreshKitchenColors.TextPrimary,
+            )
+        },
+        text = {
+            Text(
+                text = LogoutPendingDecision.discardMessage(unsentCount),
+                color = FreshKitchenColors.TextSecondary,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("로그아웃", color = FreshKitchenColors.ExpiredText, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text("취소", color = FreshKitchenColors.TextMuted)
+            }
+        },
+    )
 }
 
 private data class SettingsMenuRowData(

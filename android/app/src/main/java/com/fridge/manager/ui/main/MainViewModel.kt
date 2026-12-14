@@ -57,6 +57,7 @@ import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.data.repository.ShoppingPurchaseResult
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.domain.shopping.LogoutPendingDecision
 import com.fridge.manager.domain.usecase.KstToday
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -1623,8 +1624,32 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
 
+    /** Phase 55: 로그아웃하면 사라질, 보내지 못한 장보기 체크 건수 (null 이면 확인 대화상자 없음) */
+    private val _logoutUnsentPurchaseCount = MutableStateFlow<Int?>(null)
+    val logoutUnsentPurchaseCount: StateFlow<Int?> = _logoutUnsentPurchaseCount.asStateFlow()
+
+    /**
+     * 로그아웃. Phase 55: 지우기 전에 보내지 못한 장보기 체크를 먼저 보내 보고,
+     * 남은 체크가 있으면 바로 지우지 않고 [logoutUnsentPurchaseCount] 로 확인을 받는다.
+     */
     fun logout() = viewModelScope.launch {
+        val unsent = runCatchingCancellable { repository.flushPendingShoppingPurchasesBeforeLogout() }
+            .getOrElse { runCatchingCancellable { repository.countPendingShoppingPurchases() }.getOrDefault(0) }
+        when (val decision = LogoutPendingDecision.decide(unsent)) {
+            LogoutPendingDecision.Proceed -> clearSession()
+            is LogoutPendingDecision.ConfirmDiscard -> _logoutUnsentPurchaseCount.value = decision.unsentCount
+        }
+    }
+
+    /** Phase 55: 보내지 못한 체크가 사라져도 로그아웃 */
+    fun confirmLogoutDiscardingPending() = viewModelScope.launch {
+        _logoutUnsentPurchaseCount.value = null
         clearSession()
+    }
+
+    /** Phase 55: 로그아웃 취소 (체크는 남아 다음 동기화 때 전송) */
+    fun cancelLogoutWithPending() {
+        _logoutUnsentPurchaseCount.value = null
     }
 
     /** 로그아웃·세션 만료 공통 정리: 진행 중 작업 취소, 토큰·Room 캐시 삭제, 알림 예약 취소, 화면 상태 초기화. */
@@ -1637,6 +1662,7 @@ class MainViewModel @Inject constructor(
         menuPollingJob?.cancel()
         menuPollingJob = null
         repository.logout()
+        _logoutUnsentPurchaseCount.value = null
         ExpiryCheckWorker.cancel(appContext, notificationPreferences)
         addItemDraft.reset()
         _isRefreshing.value = false

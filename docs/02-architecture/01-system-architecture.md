@@ -1,7 +1,7 @@
 # 01. 전체 시스템 아키텍처 (System Architecture)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](./02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](./03-database-erd.md), [API 명세](./04-api-spec.md)
 
 ---
@@ -74,6 +74,7 @@ flowchart TB
 - **Data Layer**:
   - `RemoteDataSource`: Retrofit 기반 백엔드 REST API 통신, OkHttp `Interceptor`로 Access Token 주입 및 `Authenticator`로 Refresh Token 자동 갱신
   - `LocalDataSource`: Room DB를 활용한 보관 장소/품목 캐싱(빠른 초기 로딩 및 오프라인 조회 지원)
+    - **스키마 보존 (Phase 55)**: Room DB(현재 v6)는 스키마를 `android/app/schemas/`에 JSON으로 내보내 저장소에 보관합니다. 스키마 기록이 없는 v1–v5에서 올라올 때만 캐시를 지우고 다시 만들며(`fallbackToDestructiveMigrationFrom(1..5)`), v6부터는 서버에 아직 보내지 못한 장보기 체크(`shopping_items.pendingPurchased`)가 들어 있으므로 다음 버전으로 올릴 때 반드시 `Migration`을 작성합니다(없으면 앱 실행·`MigrationTestHelper` 테스트에서 실패).
 - **Background Layer**: `WorkManager`가 하루 1~2회 백그라운드에서 서버 최신 품목 동기화(가능 시) 후 Room 데이터 기준으로 임박/만료 품목을 판별하여 Android 로컬 알림 발송
 
 ### 2.2 백엔드 API 서버 (Rust Axum + SQLx) — DB 벤더 중립 설계
@@ -122,5 +123,6 @@ Rust로 포팅하지 않은 `LangGraph` + `DeepAgents` 파이프라인(`AI_MENU_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | **Phase 55 Room 스키마 보존 반영** — 2.1절 `LocalDataSource`에 스키마 내보내기·파괴적 마이그레이션 범위(v1–v5만)·v6 이후 `Migration` 필수 규칙 추가 | `android/app/schemas/`, `android/app/src/main/java/com/fridge/manager/core/database/AppDatabase.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt` |
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 구성도에 `ai-worker`(프로필 `py-ai`, 내부 `:8100`)·외부 LLM API 추가, 2.3절 신설(Rust ↔ 워커 역할 경계·내부 통신·선택 기동·`fast` 폴백·`mem_limit`), 2.2절 `legacy/fastapi-server/` 설명 갱신 | `server/compose.prod.yml`, `legacy/fastapi-server/app/worker.py`, `docs/02-architecture/01-system-architecture.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — 구성도의 API 서버를 Rust(Axum 0.8 + SQLx 0.9) `fridge-server`로, DB 옵션을 PostgreSQL(운영/Supabase) + SQLite(개발·테스트)로 갱신(Oracle ADB 제거), 2.2절 백엔드 계층 구조 재작성, `legacy/fastapi-server/` 보존 명시 | `server/`, `legacy/fastapi-server/`, `docs/02-architecture/01-system-architecture.md` |

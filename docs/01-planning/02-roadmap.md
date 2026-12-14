@@ -638,10 +638,11 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ### Phase 55: Room 스키마 보존·보내지 못한 장보기 체크 보호 (Android)
 Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendingPurchased`)가 저장되지만, DB는 `fallbackToDestructiveMigration()`·`exportSchema = false`라 다음 스키마 변경 앱 업데이트에서 이 값이 경고 없이 지워집니다. 로그아웃도 `clearAllTables()`로 대기 체크를 그냥 지웁니다.
-- [ ] **스키마 내보내기**: `exportSchema = true`, Room 스키마 JSON(`android/app/schemas/`)을 저장소에 보관해 다음 버전부터 실제 `Migration`을 작성할 수 있게 함
-- [ ] **파괴적 마이그레이션 범위 축소**: 스키마 기록이 없는 v1–v5에서 올라올 때만 캐시를 다시 만들고(`fallbackToDestructiveMigrationFrom`), v6 이후는 `Migration` 없이 올리면 빌드·테스트에서 드러나게 함
-- [ ] **로그아웃 전 대기 체크 전송**: 로그아웃 시 보내지 못한 장보기 체크를 먼저 전송하고, 실패하면 확인 대화상자에서 `보내지 못한 장보기 체크 N건이 사라져요` 안내 후 선택
+- [x] **스키마 내보내기**: `exportSchema = true`, Room 스키마 JSON(`android/app/schemas/`)을 저장소에 보관해 다음 버전부터 실제 `Migration`을 작성할 수 있게 함
+- [x] **파괴적 마이그레이션 범위 축소**: 스키마 기록이 없는 v1–v5에서 올라올 때만 캐시를 다시 만들고(`fallbackToDestructiveMigrationFrom`), v6 이후는 `Migration` 없이 올리면 빌드·테스트에서 드러나게 함
+- [x] **로그아웃 전 대기 체크 전송**: 로그아웃 시 보내지 못한 장보기 체크를 먼저 전송하고, 실패하면 확인 대화상자에서 `보내지 못한 장보기 체크 N건이 사라져요` 안내 후 선택
 - [ ] **테스트**: `MigrationTestHelper`로 v6 스키마 생성·열기 확인, 로그아웃 전 전송(성공·실패) 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 진행(2026-12-14): 테스트 10개 작성, `assembleDebug`·`compileDebugUnitTestKotlin` 성공, 순수 JVM 4개 통과. Robolectric 6개·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 — **CI 확인** 후 체크
 
 ---
 
@@ -655,6 +656,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 55 구현** — Room 스키마 내보내기(`android/app/schemas/` v6 JSON 보관), 파괴적 마이그레이션을 v1–v5에서 올라올 때만으로 축소(`fallbackToDestructiveMigrationFrom`), 로그아웃 전 모든 가구의 보내지 못한 장보기 체크 전송·남으면 `보내지 못한 장보기 체크 N건이 있어요. 로그아웃하면 사라져요.` 확인 대화상자(기존 로그아웃 대화상자 모양이라 Stitch 시안 없음), 세션 만료 시에는 확인 없이 정리. 테스트 10개 추가(순수 JVM 4개 통과, Robolectric 6개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/build.gradle.kts`, `android/app/schemas/`, `android/app/src/main/java/com/fridge/manager/core/database/`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/LogoutPendingDecision.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/02-architecture/01-system-architecture.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 55 등록(구현 전)** — Room 스키마 내보내기, 파괴적 마이그레이션 범위 축소, 로그아웃 전 보내지 못한 장보기 체크 전송·안내. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 52 구현** — 알림 시각이 바뀌었을 때만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), `전체` 탭 알림 설정에 권한 상태 안내·`권한 허용`/`설정 열기`, 알림을 보내지 못한 날 `lastNotifiedDate` 미기록. 테스트 23개 추가(순수 JVM 18개 통과, Robolectric 5개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI에서 확인)·`assembleDebug` 성공. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/build.gradle.kts`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 54 구현** — 월별 통계를 `items.finished_at`(소비·폐기 시각) 기준으로 변경(마이그레이션 `0013_add_item_finished_at`, 활동 기록으로 백필 보정), 사진 정리 기준도 `finished_at`, 소비·개봉 수량에 Phase 50 수량 검증 적용, API 스펙에 `GET /items/stats`·`POST /auth/dev-login`·`PUT /media/upload/{key}`·`GET /media/{key}` 추가. 테스트 3개 추가(SQLite·PostgreSQL 각 240개 통과). (`server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/db/migrate.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/services/media.rs`, `server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)

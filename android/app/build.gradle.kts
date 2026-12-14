@@ -99,6 +99,18 @@ android {
             isIncludeAndroidResources = true
         }
     }
+    sourceSets {
+        // Phase 55: 내보낸 Room 스키마 JSON 을 assets 로 넣어 MigrationTestHelper 가 읽게 한다.
+        // Robolectric 단위 테스트는 test 소스 세트 assets 가 아니라 앱의 mergeDebugAssets 를 읽으므로 debug 에 넣는다
+        // (debug APK 에만 JSON 몇 KB 가 들어가고 release 에는 들어가지 않는다). 기기 테스트는 androidTest.
+        getByName("debug").assets.srcDir("$projectDir/schemas")
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+// Phase 55: Room 스키마를 버전별 JSON 으로 내보내 저장소에 보관한다 (다음 버전 Migration 작성·검증 기준)
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 kotlin {
@@ -164,6 +176,8 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     // Phase 52: 알림 예약 정책(시각 변경 시만 재예약) 검증
     testImplementation(libs.work.testing)
+    // Phase 55: Room 스키마(v6) 생성·열기 검증 (MigrationTestHelper)
+    testImplementation(libs.room.testing)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)
