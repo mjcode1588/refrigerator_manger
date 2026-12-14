@@ -18,7 +18,7 @@ use serde_json::json;
 use super::common::{QUANTITY_MAX, check_quantity, check_quantity_total, err_gt, present};
 use super::common::{blank_to_none, check_len, check_opt_len, de_decimal_opt, decimal_to_f64};
 use super::{
-    ConsumeItemRequest, ItemResponse, ItemRow, compute_expiry_meta, get_item_or_404,
+    ConsumeItemRequest, ItemResponse, ItemRow, compute_expiry_meta, get_item_for_update,
     parse_optional_body, q2, reload_response, save_item_touch,
 };
 use crate::auth::HouseholdMember;
@@ -582,9 +582,9 @@ fn lot_brief(lot: &LotRow) -> serde_json::Value {
     })
 }
 
-/// 합치기 대상 품목 조회 (다른 가구 품목이면 `404 ITEM_NOT_FOUND`). 장보기 입고에서 사용.
+/// 합치기 대상 품목 조회·잠금 (다른 가구 품목이면 `404 ITEM_NOT_FOUND`). 장보기 입고에서 사용.
 pub async fn get_item_for_lot(tx: &mut Tx, household_id: i64, item_id: i64) -> AppResult<ItemRow> {
-    get_item_or_404(tx, household_id, item_id).await
+    get_item_for_update(tx, household_id, item_id).await
 }
 
 /// 묶음 추가 핵심 규칙(4.7): 품목이 ACTIVE 가 아니면 다시 ACTIVE 로 되돌리고 묶음을 추가한 뒤
@@ -654,7 +654,7 @@ async fn add_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let new_lot = body.validate(&["body"], &original.expiry_type)?;
     let extra = serde_json::Map::new();
     add_lot_to_item(&mut tx, &original, user_id, &new_lot, extra).await?;
@@ -700,7 +700,7 @@ async fn update_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original_item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     if !body.clear_expiry_date {
@@ -873,7 +873,7 @@ async fn consume_lot(
         .transpose()?
         .unwrap_or_default();
     let mut tx = state.db.begin().await?;
-    let item = get_item_or_404(&mut tx, member.household_id, item_id).await?;
+    let item = get_item_for_update(&mut tx, member.household_id, item_id).await?;
     let resp = consume_single_lot(&state, &mut tx, &member, &item, lot_id, &body).await?;
     tx.commit().await?;
     Ok(Json(resp))
@@ -905,7 +905,7 @@ async fn open_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original_item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     if original.opened_at.is_some() {
@@ -996,7 +996,7 @@ async fn discard_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original_item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     let mut lot = original.clone();

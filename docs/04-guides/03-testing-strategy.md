@@ -34,7 +34,7 @@ flowchart TB
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
 | **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 62개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (171개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (175개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
 | **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0011`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
@@ -52,6 +52,7 @@ flowchart TB
 4. **품목 재고 및 변경 이력 (`items` & `activities`)**
    - 등록·수량 수정·부분 소비·전량 소비(`CONSUMED`)·폐기(`DISCARDED`) 시 `activity_logs`가 **동일 트랜잭션 내**에 함께 기록되는지 검증
    - 공백 문자열 필드 `NULL` 정규화 검증
+   - **동시 요청 (Phase 51, `concurrency.rs`)**: 같은 품목 동시 소비·묶음 소비 후 수량 정확, 같은 장보기 항목 동시 입고 → 품목 1개(`409 SHOPPING_ITEM_ALREADY_MOVED`), 동시 가입 → 인원 상한 유지. `join_all`로 동시에 보내므로 `TEST_PG_URL`(PostgreSQL READ COMMITTED)에서 의미가 있고, SQLite에서도 같은 결과를 확인
 5. **AI 메뉴 추천 (`menu_recommendations`)**: stub 모드 API, fast 파이프라인·티어드 라우팅(가짜 LLM 주입), Gemini/OpenAI HTTP 클라이언트(로컬 mock HTTP 서버) 검증
 
 ### 2.3 디렉토리 구조 (`server/tests/`)
@@ -71,6 +72,7 @@ server/tests/
 ├── ai_menu_api.rs                 # 메뉴 추천 API(stub/live+가짜 LLM), 일일 한도, Phase 23/24 계약
 ├── ai_menu_agent.rs               # 재고 스냅샷·지역 해석·URL 정제·재매칭·fast 파이프라인·라우팅 단위 테스트
 ├── ai_llm_clients.rs              # Gemini REST·OpenAI Chat Completions 구조화 호출 (mock HTTP 서버)
+├── concurrency.rs                 # Phase 51 동시 요청(소비·입고·가입) 직렬화
 └── parity_regressions.rs          # 차등 비교에서 발견된 불일치 회귀 테스트
 ```
 
@@ -257,6 +259,8 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 50·51 병합 확인** — 두 작업을 합친 상태에서 `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 각 237개 통과(Phase 48 기준 227개 + `input_validation.rs` 6개 + `concurrency.rs` 4개).
+- **2026-12-14**: **Phase 51 반영** — 2.2·2.3절에 동시 요청 테스트 `concurrency.rs` 4개 추가. SQLite·PostgreSQL 각 231개 통과. (`server/tests/concurrency.rs`)
 - **2026-12-14**: **Phase 50 반영** — 2.3절에 `input_validation.rs`(6개) 추가, 2.1절 개수를 현재 기준으로 갱신(단위 62개 + 통합 171개 = 233개, SQLite·PostgreSQL 16 모드 각각 통과). (`server/tests/input_validation.rs`)
 - **2026-12-14**: **Phase 47 반영** — 3.4절에 `ReconnectSyncTest` 5개 추가. `testDebugUnitTest` 218개 통과. (`android/app/src/test/java/com/fridge/manager/core/network/ReconnectSyncTest.kt`)
 - **2026-12-14**: **Phase 46 반영** — 3.4절 신설(`ShoppingOfflinePurchaseTest` 9개: 오프라인 구매 체크 대기·재전송). `testDebugUnitTest` 213개 통과. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)

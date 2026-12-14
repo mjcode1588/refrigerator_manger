@@ -714,17 +714,13 @@ async fn move_shopping_items_to_inventory(
             continue;
         }
         let shopping = get_shopping_item_or_404(&mut tx, hh_id, entry.shopping_item_id).await?;
+        claim_shopping_item(&mut tx, hh_id, shopping.id).await?;
         if let Some(target_id) = entry.merge_into_item_id {
             merge_into_item(&mut tx, hh_id, user_id, entry, &shopping, target_id).await?;
             if !merged_item_ids.contains(&target_id) {
                 merged_item_ids.push(target_id);
             }
             moved_count += 1;
-            tx.execute(
-                "DELETE FROM shopping_items WHERE id = $1",
-                params![shopping.id],
-            )
-            .await?;
             continue;
         }
         let category_code = match validate_category_code(&mut tx, hh_id, &shopping.category).await {
@@ -780,11 +776,6 @@ async fn move_shopping_items_to_inventory(
         created_item_ids.push(item_id);
         moved_count += 1;
         moved_names.push(shopping.name.clone());
-        tx.execute(
-            "DELETE FROM shopping_items WHERE id = $1",
-            params![shopping.id],
-        )
-        .await?;
     }
 
     if let Some(first_id) = created_item_ids.first() {
@@ -817,6 +808,27 @@ async fn move_shopping_items_to_inventory(
             merged_item_ids,
         }),
     ))
+}
+
+/// Phase 51: 입고할 장보기 행을 품목을 만들기 전에 먼저 지운다. 1행을 지우지 못하면(동시에 들어온
+/// 같은 요청이 이미 입고함) 품목이 두 번 생기지 않도록 `409 SHOPPING_ITEM_ALREADY_MOVED` 로 끝낸다
+/// (트랜잭션은 커밋하지 않으므로 롤백). PostgreSQL 에서는 `DELETE` 가 행 잠금을 잡아 늦은 요청이
+/// 앞선 요청의 커밋을 기다린 뒤 0행을 얻는다.
+async fn claim_shopping_item(tx: &mut Tx, hh_id: i64, shopping_item_id: i64) -> AppResult<()> {
+    let deleted = tx
+        .execute(
+            "DELETE FROM shopping_items WHERE id = $1 AND household_id = $2",
+            params![shopping_item_id, hh_id],
+        )
+        .await?;
+    if deleted != 1 {
+        return Err(AppError::new(
+            "SHOPPING_ITEM_ALREADY_MOVED",
+            "이미 냉장고에 넣었거나 삭제된 장보기 항목입니다. 목록을 새로고침해 주세요.",
+            409,
+        ));
+    }
+    Ok(())
 }
 
 /// Phase 38 (`06-item-lots.md` 4.12): 장보기 항목을 기존 품목의 새 묶음으로 합친다 (4.7 규칙 재사용).
