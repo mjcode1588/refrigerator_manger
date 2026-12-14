@@ -236,6 +236,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   - `NO_FRIDGE_ONLY_MENU_FOUND` 실패 시에는 일일 횟수가 차감되지 않았음을 안내하고 **`식재료 다시 선택`** / **`장보기 포함 추천으로 전환`** 버튼을 제공합니다.
 - **추천 실행 중 스피너 & 완료 시 자동 콘텐츠 반영 (`Phase 23`)**:
   - `isGenerating == true` 상태에서는 조건 카드 하단에 전용 **`MenuGeneratingProgressCard`**(애니메이션 `CircularProgressIndicator`, `"AI가 오늘의 메뉴를 추천하고 있어요"`, 실시간 `progress_stage`, 경과 시간 `N초 경과`, 스켈레톤 플레이스홀더)를 표시해 실행 중 상태를 명확히 알립니다.
+  - **폴링 시간 (`Phase 58`)**: 앱은 2초 간격으로 최대 130회(260초) 상태를 조회합니다. 서버 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초)보다 길게 잡아, 서버에서 성공해 하루 횟수가 차감된 추천이 화면에는 시간 초과로 보이는 일을 막습니다. 서버 제한 시간을 늘리면 앱의 `MENU_POLL_MAX_ATTEMPTS`도 함께 늘립니다.
   - **폴링 취소 (`Phase 53`)**: 가구 전환·로그아웃·세션 만료로 진행 중인 폴링을 취소하면 실패로 처리하지 않습니다(진단 로그 기록·오류 카드·안내 없음). 블록 안 `withTimeout` 시간 초과만 실패로 다룹니다(`runCatchingCancellable`).
   - 추천이 `SUCCEEDED`로 완료되면 `TodayMenuScreen`의 `selectedRecommendationId`를 방금 완료된 신규 추천 ID로 자동 전환하고 `AnimatedContent`로 새 메뉴 카드 및 레시피·영상 콘텐츠를 즉시 채워 표시합니다.
 - **유튜브 레시피 영상 바로 보기 (`Phase 23`)**:
@@ -323,3 +324,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-14 | Phase 41 Android 구현 반영 — 4.1절을 구현 내용에 맞춤(요약 줄 규칙, 시각 칩 대체 문구, 접기 동작, 배지 정리) | `docs/03-features/05-ai-menu-recommendation.md`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt` |
 | 2026-12-14 | Phase 53 — 가구 전환·로그아웃으로 폴링을 취소하면 오류 카드·안내·진단 로그가 남던 문제 수정(취소는 실패로 처리하지 않음) | `docs/03-features/05-ai-menu-recommendation.md`, `android/.../ui/main/MainViewModel.kt`, `android/.../core/coroutines/RunCatchingCancellable.kt` |
 | 2026-12-14 | Phase 56 — 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 30초 이상 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 시간 초과 호출의 예약 추정치 기록(`TIMEOUT_ESTIMATE`) | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs` |
+| 2026-12-14 | Phase 58 — 앱 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)보다 길게 맞춤(시간 초과로 보였지만 서버에서는 성공·차감되던 문제). (`android/.../ui/main/MainViewModel.kt`) |

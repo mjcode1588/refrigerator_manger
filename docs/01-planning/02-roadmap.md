@@ -666,6 +666,12 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 - [ ] **운영 확인**: 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인(정적 검증 + 모의 실행)했고 실제 실패 배포는 겪어 보지 않음 → 다음 실제 배포에서 로그의 `Previous state: commit …, api image …` 줄과 `:previous` 태그 생성, `setup-oci-backup.yml`과의 대기 동작을 확인. VM의 `/etc/systemd/system/fridge-db-backup.service`를 새 단위로 다시 설치(`install` + `daemon-reload`)한 뒤 다음 백업에서 `backup.log` 확인
   - 주의: 이 PR은 Phase 54 마이그레이션 `0013_add_item_finished_at`을 함께 배포하므로, 첫 배포에서 마이그레이션 적용 후 헬스체크가 실패하면 이전 바이너리가 새 마이그레이션을 몰라 되돌리기가 동작하지 않음 → 첫 배포는 직접 지켜보고, 실패 시 `01-backend-setup.md` 7절 수동 복구 절차를 따름
 
+### Phase 58: AI 메뉴 폴링 시간과 서버 제한 시간 맞춤 (Android)
+Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱은 120초(2초 × 60회)만 기다린 뒤 `시간 초과`로 표시했습니다. 120–240초 사이에 끝난 작업은 서버에서 성공·하루 횟수 차감까지 됐는데 화면에는 실패로 보였습니다.
+- [x] **폴링 시간 연장**: 2초 × 130회(260초, 서버 기본 제한 시간 + 여유 20초). 상수 `MENU_POLL_INTERVAL_MS`·`MENU_POLL_MAX_ATTEMPTS`로 분리, 시간 초과 안내 문구의 초도 상수에서 계산
+- [x] **명세**: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md) 4절 `폴링 시간`
+- [x] **검증**: `assembleDebug`·`compileDebugUnitTestKotlin` 통과(동작 변경은 상수뿐이라 새 테스트 없음), PR CI `testDebugUnitTest`로 확인
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -678,6 +684,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 58 등록·구현** — 앱 AI 메뉴 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)과 맞춤. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — 백업 스크립트의 `pipefail` + `grep -q` SIGPIPE 경합 제거. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)
 - **2026-12-14**: **Phase 56 구현** — AI 메뉴 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 워커 시간 초과·작업 중단 시 예약 추정치 기록(`TIMEOUT_ESTIMATE`), 사진 정리는 커밋 뒤 파일 삭제. 테스트 7개 추가(SQLite·PostgreSQL 각 247개 통과). (`server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs`, `server/src/services/media.rs`, `server/.env.example`, `server/tests/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 57 구현** — 배포 시 VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞추고 실패하면 직전 커밋·이미지(`fridge-server:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `setup-oci-backup.yml`과 같은 `concurrency` 그룹 `oci-vm-ops`로 직렬화, `backup_db.sh` 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리·`local-db`인데 `postgres`가 꺼져 있으면 실패(`verify_backup.sh` 동일), systemd 단위 `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김, `compose.prod.yml` `api`·`caddy`·`postgres` 로그 제한과 `api` `256m`·`caddy` `128m` 메모리 한도(`postgres`는 복원 검증 때문에 한도 없음). 테스트 10개 추가(`scripts/tests` 38개 통과·6개 건너뜀), `shellcheck`·`actionlint`·`docker compose config` 통과, 배포 원격 스크립트는 모의 실행으로 성공·되돌리기·첫 배포 경로 확인. 실제 VM 확인은 미실시(운영 확인 항목 남김). (`.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py`, `server/compose.prod.yml`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`, `docs/04-guides/03-testing-strategy.md`)

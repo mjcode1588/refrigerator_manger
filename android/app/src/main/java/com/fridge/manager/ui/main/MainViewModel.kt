@@ -770,6 +770,13 @@ class MainViewModel @Inject constructor(
         private const val LAUNCH_HEALTH_TIMEOUT_MS = 8_000L
         private const val STEP_REFRESH_TIMEOUT_MS = 10_000L
         private const val CORE_REFRESH_TIMEOUT_MS = 12_000L
+
+        /**
+         * Phase 58: AI 메뉴 비동기 작업 폴링. 서버 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초)보다
+         * 짧게 포기하면, 서버에서는 성공해 하루 횟수가 차감됐는데 화면에는 시간 초과로 보였다. 기본 제한 시간 + 여유 20초.
+         */
+        private const val MENU_POLL_INTERVAL_MS = 2_000L
+        private const val MENU_POLL_MAX_ATTEMPTS = 130
         private const val RECONNECT_SYNC_DELAY_MS = 1_500L
         internal const val SESSION_EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
     }
@@ -1464,8 +1471,8 @@ class MainViewModel @Inject constructor(
                 if (initial.status != "SUCCEEDED" && initial.status != "FAILED") {
                     _menuGenerationStage.value = initial.progressStage ?: "AI가 메뉴를 생성 중입니다..."
                     var consecutivePollErrors = 0
-                    for (attempt in 1..60) {
-                        delay(2_000L)
+                    for (attempt in 1..MENU_POLL_MAX_ATTEMPTS) {
+                        delay(MENU_POLL_INTERVAL_MS)
                         val polled = runCatchingCancellable {
                             repository.getMenuRecommendation(hhId, initial.id)
                         }.getOrElse { pollErr ->
@@ -1534,7 +1541,7 @@ class MainViewModel @Inject constructor(
                             path = "/api/v1/households/$hhId/menu-recommendations/${finalResult.id}",
                             errorKind = DiagnosticErrorKind.TIMEOUT,
                             elapsedMs = elapsedMs,
-                            summary = "AI 추천 생성이 120초 내에 완료되지 않았습니다. 잠시 후 다시 확인해 주세요.",
+                            summary = "AI 추천 생성이 ${MENU_POLL_MAX_ATTEMPTS * MENU_POLL_INTERVAL_MS / 1000}초 내에 완료되지 않았습니다. 잠시 후 다시 확인해 주세요.",
                             stage = finalResult.progressStage,
                             model = finalResult.modelName,
                         )
