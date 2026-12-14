@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
@@ -92,8 +91,6 @@ fun FamilyAndSettingsScreen(
     householdRole: String? = null,
     memberCount: Int? = null,
     monthlyStats: MonthlyItemStats? = null,
-    regionName: String?,
-    preferredMarts: String?,
     inviteCode: String?,
     activities: List<ActivityLogItem>,
     categories: List<HouseholdCategory>,
@@ -106,7 +103,6 @@ fun FamilyAndSettingsScreen(
     notificationSettings: NotificationSettings,
     onGenerateInvite: () -> Unit,
     onUpdateNotificationSettings: (NotificationSettings) -> Unit,
-    onUpdateLocationSettings: (String?, String?) -> Unit,
     onUpdateNickname: (String) -> Unit,
     onUpdateHouseholdName: (String) -> Unit,
     onCreateCategory: (name: String, icon: String?, colorHex: String?) -> Unit,
@@ -141,7 +137,6 @@ fun FamilyAndSettingsScreen(
     var showProfileSheet by remember { mutableStateOf(false) }
     var showLocationSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
-    var showRegionSheet by remember { mutableStateOf(false) }
     var showInviteSheet by remember { mutableStateOf(false) }
     var showNotificationSheet by remember { mutableStateOf(false) }
     var showActivitySheet by remember { mutableStateOf(false) }
@@ -385,12 +380,6 @@ fun FamilyAndSettingsScreen(
                         meta = "${effectiveCatCount}개",
                         onClick = { showCategorySheet = true },
                     ),
-                    SettingsMenuRowData(
-                        icon = Icons.Outlined.LocationOn,
-                        title = "동네 · 단골 마트",
-                        meta = regionName?.takeIf { it.isNotBlank() } ?: "미설정",
-                        onClick = { showRegionSheet = true },
-                    ),
                 ),
             )
         }
@@ -501,76 +490,6 @@ fun FamilyAndSettingsScreen(
                         showProfileSheet = false
                     },
                     enabled = nicknameInput.trim().isNotEmpty() && householdInput.trim().isNotEmpty(),
-                    shape = FreshKitchenShapes.Control,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.Primary,
-                        contentColor = Color.White,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                ) {
-                    Text("저장하기", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-
-    if (showRegionSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var regionInput by remember(regionName) { mutableStateOf(regionName.orEmpty()) }
-        var martsInput by remember(preferredMarts) { mutableStateOf(preferredMarts.orEmpty()) }
-
-        ModalBottomSheet(
-            onDismissRequest = { showRegionSheet = false },
-            sheetState = sheetState,
-            containerColor = FreshKitchenColors.SurfaceWhite,
-            shape = FreshKitchenShapes.Sheet,
-            dragHandle = { FreshSheetDragHandle() },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text(
-                    text = "동네 · 단골 마트 설정",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = FreshKitchenColors.TextPrimary,
-                )
-                Text(
-                    text = "오늘 메뉴 추천 시 주변 마트·편의점 가격 비교 기준으로 사용됩니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FreshKitchenColors.TextMuted,
-                )
-                OutlinedTextField(
-                    value = regionInput,
-                    onValueChange = { regionInput = it },
-                    label = { Text("기본 동네") },
-                    placeholder = { Text("예: 서울 마포구 망원동") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = martsInput,
-                    onValueChange = { martsInput = it },
-                    label = { Text("선호 마트 (선택)") },
-                    placeholder = { Text("예: 이마트, 쿠팡, 다이소") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = {
-                        onUpdateLocationSettings(
-                            regionInput.trim().takeIf { it.isNotEmpty() },
-                            martsInput.trim().takeIf { it.isNotEmpty() },
-                        )
-                        showRegionSheet = false
-                    },
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FreshKitchenColors.Primary,

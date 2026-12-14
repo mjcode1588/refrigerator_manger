@@ -3,6 +3,7 @@ package com.fridge.manager.domain.menu
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
+import com.fridge.manager.domain.model.PriceOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -198,5 +199,43 @@ class TodayMenuLogicTest {
         assertEquals("0초 경과", TodayMenuLogic.formatElapsed(-3))
         assertEquals("8초 경과", TodayMenuLogic.formatElapsed(8))
         assertEquals("1분 5초 경과", TodayMenuLogic.formatElapsed(65))
+    }
+
+    private fun mall(store: String, product: String, price: Int?) = PriceOption(
+        channel = "ONLINE_SHOPPING",
+        storeName = store,
+        productName = product,
+        priceKrw = price,
+        priceDisplay = price?.let { "${it}원" } ?: "검색 결과에서 확인",
+        distanceOrDelivery = null,
+        url = null,
+        note = null,
+    )
+
+    @Test
+    fun `쇼핑몰별 가격 비교 - 같은 품목이면 공통 품목명을 쓴다`() {
+        val same = listOf(
+            mall("쿠팡", "국산콩 찌개두부 300g", 1980),
+            mall("컬리", " 국산콩  찌개두부 300G ", 2690),
+        )
+        assertEquals("국산콩 찌개두부 300g", TodayMenuLogic.commonProductName(same))
+        val different = listOf(
+            mall("쿠팡", "두부 300g", 1980),
+            mall("컬리", "연두부 250g", 2190),
+        )
+        assertNull(TodayMenuLogic.commonProductName(different))
+        assertNull(TodayMenuLogic.commonProductName(emptyList()))
+    }
+
+    @Test
+    fun `쇼핑몰별 가격 비교 - 가격 확인된 곳이 2곳 이상일 때만 최저가`() {
+        assertEquals(
+            1980,
+            TodayMenuLogic.lowestPrice(
+                listOf(mall("SSG.COM", "두부", 2480), mall("쿠팡", "두부", 1980), mall("네이버쇼핑", "두부", null)),
+            ),
+        )
+        assertNull(TodayMenuLogic.lowestPrice(listOf(mall("쿠팡", "두부", 1980), mall("컬리", "두부", null))))
+        assertNull(TodayMenuLogic.lowestPrice(emptyList()))
     }
 }

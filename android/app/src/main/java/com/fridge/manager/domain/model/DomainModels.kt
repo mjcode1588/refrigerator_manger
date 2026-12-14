@@ -12,8 +12,6 @@ data class HouseholdInfo(
     val id: Long,
     val name: String,
     val role: String,
-    val regionName: String? = null,
-    val preferredMarts: String? = null,
 )
 
 data class HouseholdCategory(
@@ -129,7 +127,6 @@ data class MissingIngredient(
     val name: String,
     val requiredAmount: String,
     val category: String,
-    val nearbyMartOptions: List<PriceOption>,
     val onlineShoppingOptions: List<PriceOption>,
 )
 
@@ -143,7 +140,6 @@ data class RecommendedMenu(
     val usedExpiringItems: List<String>,
     val availableIngredients: List<AvailableIngredient>,
     val missingIngredients: List<MissingIngredient>,
-    val estimatedMissingCostNearbyKrw: Int?,
     val estimatedMissingCostOnlineKrw: Int?,
     // Phase 23 확장 필드
     val usedSelectedItems: List<String> = emptyList(),
@@ -159,7 +155,6 @@ data class AiMenuStatus(
     val openaiModel: String,
     val fallbackModels: List<String>,
     val apiKeyConfigured: Boolean,
-    val daisoMcpEnabled: Boolean,
     val dailyLimit: Int = 1,
     val usedToday: Int = 0,
     val remainingToday: Int = 1,

@@ -52,7 +52,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
 import java.net.URI
 import com.fridge.manager.core.network.UpdateCategoryRequest
-import com.fridge.manager.core.network.UpdateHouseholdLocationRequest
 import com.fridge.manager.core.network.UpdateHouseholdRequest
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
@@ -357,8 +356,6 @@ class FridgeRepository @Inject constructor(
             id = dto.id,
             name = dto.name,
             role = dto.role,
-            regionName = dto.regionName,
-            preferredMarts = dto.preferredMarts,
         )
     }
 
@@ -856,31 +853,8 @@ class FridgeRepository @Inject constructor(
                 id = it.id,
                 name = it.name,
                 role = it.role,
-                regionName = it.regionName,
-                preferredMarts = it.preferredMarts,
             )
         }
-    }
-
-    suspend fun updateHouseholdLocationSettings(
-        householdId: Long,
-        regionName: String?,
-        preferredMarts: String?,
-    ): HouseholdInfo {
-        val dto = apiService.updateHouseholdLocationSettings(
-            householdId = householdId,
-            body = UpdateHouseholdLocationRequest(
-                regionName = regionName?.trim()?.takeIf { it.isNotEmpty() },
-                preferredMarts = preferredMarts?.trim()?.takeIf { it.isNotEmpty() },
-            ),
-        )
-        return HouseholdInfo(
-            id = dto.id,
-            name = dto.name,
-            role = dto.role,
-            regionName = dto.regionName,
-            preferredMarts = dto.preferredMarts,
-        )
     }
 
     suspend fun getAiMenuStatus(householdId: Long): AiMenuStatus {
@@ -1009,11 +983,9 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
                     name = miss.name,
                     requiredAmount = miss.requiredAmount,
                     category = miss.category,
-                    nearbyMartOptions = miss.nearbyMartOptions.map { it.toPriceOptionDomain() },
                     onlineShoppingOptions = miss.onlineShoppingOptions.map { it.toPriceOptionDomain() },
                 )
             },
-            estimatedMissingCostNearbyKrw = menu.estimatedMissingCostNearbyKrw,
             estimatedMissingCostOnlineKrw = menu.estimatedMissingCostOnlineKrw,
             usedSelectedItems = menu.usedSelectedItems.orEmpty(),
             pantrySeasonings = menu.pantrySeasonings.orEmpty(),
@@ -1050,7 +1022,6 @@ internal fun AiMenuStatusDto.toAiMenuStatusDomain() = AiMenuStatus(
     openaiModel = openaiModel,
     fallbackModels = fallbackModels,
     apiKeyConfigured = apiKeyConfigured,
-    daisoMcpEnabled = daisoMcpEnabled,
     dailyLimit = dailyLimit,
     usedToday = usedToday,
     remainingToday = remainingToday,

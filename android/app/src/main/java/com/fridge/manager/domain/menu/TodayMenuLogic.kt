@@ -2,6 +2,7 @@ package com.fridge.manager.domain.menu
 
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
+import com.fridge.manager.domain.model.PriceOption
 import java.net.URI
 import java.util.Locale
 
@@ -221,6 +222,23 @@ object TodayMenuLogic {
         val safe = elapsedSeconds.coerceAtLeast(0)
         return if (safe < 60) "${safe}초 경과" else "${safe / 60}분 ${safe % 60}초 경과"
     }
+
+    /**
+     * 쇼핑몰별 가격 비교의 기준 품목명. 모든 쇼핑몰 옵션이 같은 품목(대소문자·공백 무시)이면
+     * 그 이름을, 서로 다르면 null(행마다 품목명을 표시)을 반환합니다.
+     */
+    fun commonProductName(options: List<PriceOption>): String? {
+        val first = options.firstOrNull()?.productName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val key = first.lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
+        val allSame = options.all {
+            it.productName.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "") == key
+        }
+        return if (allSame) first else null
+    }
+
+    /** 가격이 확인된 쇼핑몰이 2곳 이상일 때의 최저가 (비교 대상이 없으면 null). 같은 최저가가 여럿이면 모두 표시됩니다. */
+    fun lowestPrice(options: List<PriceOption>): Int? =
+        if (options.count { it.priceKrw != null } < 2) null else options.mapNotNull { it.priceKrw }.minOrNull()
 
     private fun parseUri(url: String?): URI? {
         val trimmed = url?.trim()

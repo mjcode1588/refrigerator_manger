@@ -1280,22 +1280,6 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "냉장고 입고에 실패했습니다.") }
     }
 
-    fun updateHouseholdLocationSettings(
-        regionName: String?,
-        preferredMarts: String?,
-    ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatching {
-            val updated = repository.updateHouseholdLocationSettings(
-                householdId = hhId,
-                regionName = regionName,
-                preferredMarts = preferredMarts,
-            )
-            _households.value = _households.value.map { if (it.id == updated.id) updated else it }
-            _message.value = "우리집 동네·선호 마트 설정을 저장했습니다."
-        }.onFailure { _message.value = it.message ?: "동네 설정 저장 실패" }
-    }
-
     fun refreshMenuRecommendations() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatching {
@@ -1345,9 +1329,6 @@ class MainViewModel @Inject constructor(
         maxCookMinutes: Int?,
         stylePreference: String?,
         prioritizeExpiring: Boolean,
-        latitude: Double?,
-        longitude: Double?,
-        regionOverride: String?,
         selectedItemIds: List<Long> = emptyList(),
         fridgeOnly: Boolean = false,
         providerPreference: AiProviderPreference? = null,
@@ -1388,9 +1369,6 @@ class MainViewModel @Inject constructor(
                         selectedItemIds = sanitizedSelectedIds,
                         fridgeOnly = fridgeOnly,
                         providerPreference = preference.wire,
-                        latitude = latitude,
-                        longitude = longitude,
-                        regionOverride = regionOverride?.trim()?.takeIf { it.isNotEmpty() },
                     ),
                     asyncMode = true,
                 )
@@ -1534,18 +1512,14 @@ class MainViewModel @Inject constructor(
         if (selectedIngredients.isEmpty()) return@launch
         runCatching {
             val entries = selectedIngredients.map { ing ->
-                val nearbyBest = ing.nearbyMartOptions.firstOrNull()
-                val onlineBest = ing.onlineShoppingOptions.firstOrNull()
-                val memoParts = buildList {
-                    if (nearbyBest != null) add("${nearbyBest.storeName} ${nearbyBest.priceDisplay}")
-                    if (onlineBest != null) add("${onlineBest.storeName} ${onlineBest.priceDisplay}")
-                }
+                // 서버가 쇼핑몰 옵션을 가격 오름차순으로 정렬해 주므로 첫 항목이 최저가
+                val cheapest = ing.onlineShoppingOptions.firstOrNull()
                 MissingIngredientShoppingEntryDto(
                     name = ing.name,
                     category = ing.category,
                     quantity = 1.0,
                     unit = "개",
-                    memo = memoParts.joinToString(" / ").takeIf { it.isNotBlank() },
+                    memo = cheapest?.let { "최저가 ${it.storeName} ${it.priceDisplay}" },
                 )
             }
             val addedCount = repository.addMissingIngredientsToShopping(

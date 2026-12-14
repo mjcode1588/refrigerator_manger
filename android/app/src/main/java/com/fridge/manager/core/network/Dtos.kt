@@ -95,18 +95,10 @@ data class JoinHouseholdRequest(
 )
 
 @Serializable
-data class UpdateHouseholdLocationRequest(
-    @SerialName("region_name") val regionName: String? = null,
-    @SerialName("preferred_marts") val preferredMarts: String? = null,
-)
-
-@Serializable
 data class HouseholdDto(
     val id: Long,
     val name: String,
     val role: String,
-    @SerialName("region_name") val regionName: String? = null,
-    @SerialName("preferred_marts") val preferredMarts: String? = null,
     @SerialName("created_at") val createdAt: String,
 )
 
@@ -423,9 +415,6 @@ data class MenuRecommendationRequestDto(
     @SerialName("fridge_only") val fridgeOnly: Boolean = false,
     // Phase 24: "auto" | "openai_bulk" | "gemini_free" | "balanced_premium" (null이면 서버 routing_strategy 사용)
     @SerialName("provider_preference") val providerPreference: String? = null,
-    val latitude: Double? = null,
-    val longitude: Double? = null,
-    @SerialName("region_override") val regionOverride: String? = null,
 )
 
 @Serializable
@@ -455,7 +444,6 @@ data class MissingIngredientDto(
     val name: String,
     @SerialName("required_amount") val requiredAmount: String = "1개",
     val category: String = "ETC",
-    @SerialName("nearby_mart_options") val nearbyMartOptions: List<PriceOptionDto> = emptyList(),
     @SerialName("online_shopping_options") val onlineShoppingOptions: List<PriceOptionDto> = emptyList(),
 )
 
@@ -475,7 +463,6 @@ data class RecommendedMenuDto(
     @SerialName("pantry_seasonings") val pantrySeasonings: List<String>? = null,
     @SerialName("available_ingredients") val availableIngredients: List<AvailableIngredientDto> = emptyList(),
     @SerialName("missing_ingredients") val missingIngredients: List<MissingIngredientDto> = emptyList(),
-    @SerialName("estimated_missing_cost_nearby_krw") val estimatedMissingCostNearbyKrw: Int? = null,
     @SerialName("estimated_missing_cost_online_krw") val estimatedMissingCostOnlineKrw: Int? = null,
 )
 
@@ -486,7 +473,6 @@ data class AiMenuStatusDto(
     @SerialName("openai_model") val openaiModel: String,
     @SerialName("fallback_models") val fallbackModels: List<String> = emptyList(),
     @SerialName("api_key_configured") val apiKeyConfigured: Boolean = false,
-    @SerialName("daiso_mcp_enabled") val daisoMcpEnabled: Boolean = true,
     @SerialName("daily_limit") val dailyLimit: Int = 1,
     @SerialName("used_today") val usedToday: Int = 0,
     @SerialName("remaining_today") val remainingToday: Int = 1,

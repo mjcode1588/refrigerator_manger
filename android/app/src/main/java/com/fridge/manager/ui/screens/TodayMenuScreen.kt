@@ -1,12 +1,5 @@
 package com.fridge.manager.ui.screens
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.pm.PackageManager
-import android.location.LocationManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -39,11 +32,9 @@ import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Kitchen
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ShoppingBag
-import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -75,12 +66,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.network.isSafeExternalWebUrl
 import com.fridge.manager.domain.menu.AiProviderPreference
@@ -136,16 +125,12 @@ fun TodayMenuScreen(
         maxCookMinutes: Int?,
         stylePreference: String?,
         prioritizeExpiring: Boolean,
-        latitude: Double?,
-        longitude: Double?,
-        regionOverride: String?,
         selectedItemIds: List<Long>,
         fridgeOnly: Boolean,
         providerPreference: AiProviderPreference?,
     ) -> Unit,
     onAddMissingToShopping: (Long, List<MissingIngredient>) -> Unit,
 ) {
-    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
     // Phase 23: 내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천
@@ -162,13 +147,8 @@ fun TodayMenuScreen(
     var servings by remember { mutableIntStateOf(2) }
     var maxCookMinutes by remember { mutableStateOf<Int?>(30) }
     var stylePreference by remember { mutableStateOf("") }
-    var regionInput by remember(household?.regionName) {
-        mutableStateOf(household?.regionName.orEmpty())
-    }
     var prioritizeExpiring by remember { mutableStateOf(true) }
-    var useGps by remember { mutableStateOf(false) }
     var showConditionSheet by remember { mutableStateOf(false) }
-    var gpsCoords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var selectedRecommendationId by remember { mutableStateOf<Long?>(null) }
 
     // 탭 진입 시 다른 가족 구성원이 받은 오늘 추천 결과 및 일일 잔여 횟수 최신화
@@ -189,18 +169,6 @@ fun TodayMenuScreen(
     LaunchedEffect(latestCompletedRecommendationId) {
         if (latestCompletedRecommendationId != null) {
             selectedRecommendationId = latestCompletedRecommendationId
-        }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            useGps = true
-            gpsCoords = readLastKnownCoarseLocation(context)
-        } else {
-            useGps = false
-            gpsCoords = null
         }
     }
 
@@ -230,9 +198,6 @@ fun TodayMenuScreen(
             maxCookMinutes,
             stylePreference,
             prioritizeExpiring,
-            if (useGps) gpsCoords?.first else null,
-            if (useGps) gpsCoords?.second else null,
-            regionInput,
             TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems),
             fridgeOnlyOverride,
             preferenceOverride,
@@ -654,7 +619,7 @@ fun TodayMenuScreen(
                             text = if (AI_MENU_TEMPORARILY_DISABLED) {
                                 "현재 AI 메뉴 추천 기능이 일시 중단되어 있습니다. 준비가 완료되면 다시 이용하실 수 있어요."
                             } else {
-                                "위 버튼을 누르면 냉장고 재료를 분석해 레시피 링크와 주변 마트·인터넷 쇼핑 가격을 비교해 드립니다."
+                                "위 버튼을 누르면 냉장고 재료를 분석해 레시피 링크와 부족한 재료의 쇼핑몰별 가격을 비교해 드립니다."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextSecondary,
@@ -770,44 +735,6 @@ fun TodayMenuScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = FreshKitchenColors.TextPrimary,
                     )
-                    FilterChip(
-                        selected = useGps,
-                        onClick = {
-                            if (useGps) {
-                                useGps = false
-                                gpsCoords = null
-                            } else {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    useGps = true
-                                    gpsCoords = readLastKnownCoarseLocation(context)
-                                } else {
-                                    permissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                }
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = if (useGps) "GPS 사용 중" else "현재 GPS",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.LocationOn,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.Primary,
-                            selectedLeadingIconColor = FreshKitchenColors.Primary,
-                        ),
-                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -863,16 +790,6 @@ fun TodayMenuScreen(
                     onValueChange = { stylePreference = it },
                     label = { Text("원하는 스타일 (선택)") },
                     placeholder = { Text("예: 얼큰한 국물, 아이 반찬") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                OutlinedTextField(
-                    value = regionInput,
-                    onValueChange = { regionInput = it },
-                    label = { Text("주변 마트 기준 동네") },
-                    placeholder = { Text("예: 서울 강남구 역삼동") },
                     singleLine = true,
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
@@ -945,7 +862,7 @@ private fun RecommendationMetaHeader(rec: MenuRecommendation) {
                 text = if (rec.fridgeOnly) {
                     "${requesterPrefix}냉장고 재료 전용 추천"
                 } else {
-                    "${requesterPrefix}기준 위치: ${rec.resolvedRegion}"
+                    "${requesterPrefix}쇼핑몰 가격 비교 포함 추천"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = FreshKitchenColors.TextSecondary,
@@ -1187,13 +1104,13 @@ private fun RecommendedMenuCard(
                 HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "부족한 재료 & 가격 비교 (${menu.missingIngredients.size})",
+                        text = "부족한 재료 & 쇼핑몰별 가격 (${menu.missingIngredients.size})",
                         style = MaterialTheme.typography.labelLarge,
                         color = FreshKitchenColors.TextPrimary,
                     )
 
                     // Cost summary banner
-                    if (menu.estimatedMissingCostNearbyKrw != null || menu.estimatedMissingCostOnlineKrw != null) {
+                    if (menu.estimatedMissingCostOnlineKrw != null) {
                         Surface(
                             shape = FreshKitchenShapes.Control,
                             color = FreshKitchenColors.SurfaceSubtle,
@@ -1205,13 +1122,14 @@ private fun RecommendedMenuCard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "주변 마트 예상: ${formatKrw(menu.estimatedMissingCostNearbyKrw)}",
+                                    text = "최저가 기준 예상 합계",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = FreshKitchenColors.TextPrimary,
                                 )
                                 Text(
-                                    text = "인터넷 쇼핑 예상: ${formatKrw(menu.estimatedMissingCostOnlineKrw)}",
+                                    text = formatKrw(menu.estimatedMissingCostOnlineKrw),
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
                                     color = FreshKitchenColors.Primary,
                                 )
                             }
@@ -1379,30 +1297,10 @@ private fun MissingIngredientBlock(
                 }
             }
 
-            if (ingredient.nearbyMartOptions.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Storefront,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.TextSecondary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "주변 마트 · 편의점",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FreshKitchenColors.TextSecondary,
-                        )
-                    }
-                    ingredient.nearbyMartOptions.forEach { opt ->
-                        PriceOptionRow(option = opt, onOpenUrl = onOpenUrl)
-                    }
-                }
-            }
-
-            if (ingredient.onlineShoppingOptions.isNotEmpty()) {
+            val options = ingredient.onlineShoppingOptions
+            if (options.isNotEmpty()) {
+                val comparedProduct = TodayMenuLogic.commonProductName(options)
+                val lowestPrice = TodayMenuLogic.lowestPrice(options)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -1413,14 +1311,21 @@ private fun MissingIngredientBlock(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "인터넷 쇼핑",
+                            text = comparedProduct?.let { "쇼핑몰별 가격 · $it" } ?: "쇼핑몰별 가격",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = FreshKitchenColors.Primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    ingredient.onlineShoppingOptions.forEach { opt ->
-                        PriceOptionRow(option = opt, onOpenUrl = onOpenUrl)
+                    options.forEach { opt ->
+                        PriceOptionRow(
+                            option = opt,
+                            showProductName = comparedProduct == null,
+                            isLowest = lowestPrice != null && opt.priceKrw == lowestPrice,
+                            onOpenUrl = onOpenUrl,
+                        )
                     }
                 }
             }
@@ -1431,6 +1336,8 @@ private fun MissingIngredientBlock(
 @Composable
 private fun PriceOptionRow(
     option: PriceOption,
+    showProductName: Boolean,
+    isLowest: Boolean,
     onOpenUrl: (String) -> Unit,
 ) {
     Surface(
@@ -1455,26 +1362,35 @@ private fun PriceOptionRow(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${option.storeName} · ${option.productName}",
+                    text = if (showProductName) {
+                        "${option.storeName} · ${option.productName}"
+                    } else {
+                        option.storeName
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = FreshKitchenColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val sub = listOfNotNull(option.distanceOrDelivery, option.note).joinToString(" · ")
-                if (sub.isNotBlank()) {
-                    Text(
-                        text = sub,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FreshKitchenColors.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
             Spacer(Modifier.width(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isLowest) {
+                    Surface(
+                        shape = FreshKitchenShapes.Control,
+                        color = FreshKitchenColors.PrimarySoft,
+                    ) {
+                        Text(
+                            text = "최저가",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.Primary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
                     text = option.priceDisplay,
                     style = MaterialTheme.typography.labelMedium,
@@ -1498,20 +1414,4 @@ private fun PriceOptionRow(
 private fun formatKrw(amount: Int?): String {
     if (amount == null) return "-"
     return "${NumberFormat.getNumberInstance(Locale.KOREA).format(amount)}원"
-}
-
-@SuppressLint("MissingPermission")
-private fun readLastKnownCoarseLocation(context: Context): Pair<Double, Double>? {
-    return runCatching {
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            ?: return null
-        val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-        for (provider in providers) {
-            val loc = manager.getLastKnownLocation(provider)
-            if (loc != null) {
-                return loc.latitude to loc.longitude
-            }
-        }
-        null
-    }.getOrNull()
 }

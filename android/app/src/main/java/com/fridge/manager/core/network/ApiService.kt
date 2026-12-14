@@ -53,12 +53,6 @@ interface ApiService {
         @Body body: UpdateHouseholdRequest,
     ): HouseholdDto
 
-    @PATCH("households/{householdId}/location-settings")
-    suspend fun updateHouseholdLocationSettings(
-        @Path("householdId") householdId: Long,
-        @Body body: UpdateHouseholdLocationRequest,
-    ): HouseholdDto
-
     @POST("households/join")
     suspend fun joinHousehold(@Body body: JoinHouseholdRequest): HouseholdDto
 
