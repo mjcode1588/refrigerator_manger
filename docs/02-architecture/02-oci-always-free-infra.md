@@ -28,7 +28,7 @@
 | **Compute VM** | `VM.Standard.E2.1.Micro` (AMD 1/8 OCPU, 1GB RAM + 2GB Swap) 또는 `VM.Standard.A1.Flex` (ARM Ampere, 1~2 OCPU / 6~12GB RAM) | Rust API 서버(`fridge-server`) + Caddy(HTTPS) + PostgreSQL 컨테이너 실행, 선택적으로 Python AI 워커(`ai-worker`, 프로필 `py-ai`) (OS: Oracle Linux 9, `opc` 계정) | Boot Volume 50GB 이하 유지 (현재 46.6GB, 총 Block Volume 무료 한도 200GB). `ap-tokyo-1` 리전 `A1.Flex` 재고 부족 시 `E2.1.Micro` 우선 사용 |
 | **VCN / Subnet** | VCN `RefriManager` (`10.0.0.0/16`), Public Subnet (`10.0.0.0/24`), Internet Gateway 1개 | 외부 HTTP/HTTPS(80, 443) 및 SSH(22) 인바운드, 외부 DB/OAuth 아웃바운드 | NAT Gateway는 유료이므로 사용 금지. OS `firewalld`에서도 `http`/`https` 개방 필수 |
 | **Reverse Proxy** | VM 내부 Caddy (Let's Encrypt 자동 TLS) | 무료 HTTPS 종단 | 유료 OCI Load Balancer 대체 |
-| **Object Storage** | **OCI Object Storage (Always Free 20GB)** | 품목 상세(`1280px`)·썸네일(`400px`) WebP 이미지 저장 | Pre-signed URL(PAR) 직전송으로 1GB RAM VM 부하 우회. 미연동 시 VM 볼륨(`/data/media`) + Caddy 정적 서빙 대안 사용 |
+| **Object Storage** | **OCI Object Storage (Always Free 20GB)** | 품목 상세(`1280px`)·썸네일(`400px`) WebP 이미지 저장, **일일 DB 백업 원격 복사**(버킷 `fridge-db-backups`, 쓰기 전용 PAR, Phase 40) | Pre-signed URL(PAR) 직전송으로 1GB RAM VM 부하 우회. 미연동 시 VM 볼륨(`/data/media`) + Caddy 정적 서빙 대안 사용 |
 | **Outbound Data** | 월 10TB 무료 | API JSON 트래픽, 외부 DB 통신 및 이미지 서빙 | 클라이언트 WebP 2단계 압축으로 트래픽 최소화 |
 
 ---
@@ -150,3 +150,4 @@ flowchart LR
 | 2026-12-08 | OCI Ampere(A1) 자리 감시/알림 서비스 `ampere-watcher`(Docker Compose 서비스, notify/launch 모드, 알림 채널, VM 전용 설정·키 관리, CI 재빌드) 반영 | `server/ampere-watcher/`, `server/compose.prod.yml`, `.github/workflows/deploy-server.yml`, `.gitignore` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Oracle ADB 지원 종료 및 2단계 ADB 운영 전환 계획 폐기(운영 DB는 VM 내 Docker PostgreSQL, 대안 Supabase), DB 옵션 비교표·네트워크 구성도 갱신, CI 이미지 빌드 → `docker save/load` 배포 흐름 및 롤백 절차 링크 반영 | `server/compose.prod.yml`, `server/Dockerfile`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 5절 6항 신설(`py-ai` 프로필 기본 비활성, 1GB VM 메모리 예산표, `ai-worker` `mem_limit: 384m`, OOM 시 `fast` 폴백), 컴퓨트 표·네트워크 구성도에 내부 전용 `ai-worker:8100` 추가, 6절 CI(워커 ruff·pytest, `py-ai` 시에만 워커 이미지 전달) 반영 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
+| 2026-12-14 | **Phase 40** — Object Storage 용도에 일일 DB 백업 원격 복사(버킷 `fridge-db-backups`, 쓰기 전용 PAR, 90일 수명 주기 권장) 추가. 절차: `01-backend-setup.md` 6.7 | `docs/02-architecture/02-oci-always-free-infra.md` |

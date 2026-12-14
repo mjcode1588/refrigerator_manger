@@ -197,6 +197,7 @@ SITE_ADDRESS=myfridges.duckdns.org
 ---
 
 ### 6.6 일일 DB 자동 백업 (systemd 타이머)
+- 원격 복사(OCI Object Storage)는 6.7을 참고하세요.
 - VM(Ubuntu 최소 설치)에는 `cron`이 없으므로 systemd 타이머로 `scripts/backup_db.sh`를 매일 03:30 KST(18:30 UTC)에 실행합니다. 백업은 `~/fridge_backups/fridge_pg_*.sql.gz`(권한 600), 14일 지난 파일은 자동 삭제, 로그는 `~/fridge_backups/backup.log`.
 - 설치(1회):
   ```bash
@@ -208,6 +209,38 @@ SITE_ADDRESS=myfridges.duckdns.org
   ```
 - 복원 리허설(운영 DB는 건드리지 않음): 임시 DB `fridge_restore_test`를 만들어 최신 백업을 `gunzip -c … | docker exec -i server-postgres-1 psql …`로 넣고, 주요 테이블 행 수를 운영과 비교한 뒤 임시 DB를 삭제합니다.
 - 실제 복원: `docker compose -f server/compose.prod.yml stop api` → 백업을 운영 DB에 적용(백업은 `--clean --if-exists`라 기존 객체를 지우고 다시 만듦) → `up -d api`.
+
+### 6.7 백업 원격 복사 — OCI Object Storage (Phase 40)
+6.6의 로컬 백업은 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라집니다. `scripts/backup_db.sh`는 로컬 백업을 만든 뒤 `scripts/upload_backup_oci.sh`로 같은 파일을 OCI Object Storage 버킷에 복사합니다.
+
+- **인증 방식**: 버킷 단위 **쓰기 전용 사전 인증 요청(PAR)** URL 하나만 씁니다. VM에 OCI CLI·SDK·API 키가 필요 없고 `curl`만 씁니다. PAR이 유출돼도 객체를 읽거나 목록을 보거나 지울 수 없습니다. 업로드 시 `Content-MD5`를 보내 Object Storage가 내용을 검증하고, 실패하면 최대 4회 재시도합니다. 로그에는 PAR 토큰을 남기지 않습니다.
+- **동작**: PAR이 설정되지 않았으면 원격 복사만 건너뛰고 종료 코드 0. 업로드가 끝내 실패하면 로컬 백업은 그대로 두고 종료 코드 1 → `systemctl status fridge-db-backup.service`가 `failed`로 보입니다.
+- **비용**: Always Free Object Storage 20GB 안에서 동작합니다. 백업 1개는 수 MB(gzip) 수준이라 90일 보관해도 1GB 미만입니다.
+
+**1회 설정 (OCI 콘솔)**
+1. **버킷 생성**: `스토리지 → 오브젝트 스토리지 → 버킷 → 버킷 생성` — 이름 `fridge-db-backups`, 기본 스토리지 계층 `표준`, 가시성 `전용(Private)`. 버킷은 VM과 같은 리전에 만듭니다.
+2. **쓰기 전용 PAR 생성**: 버킷 → `사전 인증된 요청 → 사전 인증된 요청 생성`
+   - 대상: `버킷`, 액세스 유형: **`객체 쓰기 허용`**(읽기·목록 허용 끄기)
+   - 만료: 1년 뒤 등 먼 날짜. **만료일을 캘린더에 기록**하고, 만료 전에 새 PAR로 교체합니다.
+   - 생성 직후 한 번만 보이는 URL(`https://objectstorage.<리전>.oraclecloud.com/p/<토큰>/n/<네임스페이스>/b/fridge-db-backups/o/`)을 복사합니다.
+3. **(권장) 보관 기간 규칙**: 버킷 → `수명 주기 정책 규칙 → 규칙 생성` — 대상 접두사 `db/`, 동작 `삭제`, `90`일. 규칙 생성이 권한 오류로 막히면 테넌시 루트 구획에 정책 `Allow service objectstorage-<리전 식별자> to manage object-family in tenancy`을 추가한 뒤 다시 만듭니다. 규칙 없이 두면 백업이 계속 쌓이므로 가끔 콘솔에서 오래된 객체를 지웁니다.
+
+**1회 설정 (VM)**
+```bash
+cd ~/refrigerator_manger && git pull --ff-only    # 서버 배포 시에도 자동 동기화됨
+install -d -m 700 ~/.config/fridge
+( umask 077; read -r -s -p "PAR URL: " U && printf '%s\n' "$U" > ~/.config/fridge/oci_backup_par_url ); echo
+sudo systemctl start fridge-db-backup.service      # 즉시 1회 실행
+tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Storage: db/fridge_pg_….sql.gz" 확인
+```
+콘솔의 버킷 `객체` 목록에 `db/fridge_pg_<UTC 시각>.sql.gz`가 생겼는지도 확인합니다. PAR URL은 저장소나 `server/.env`에 넣지 않습니다.
+
+**복원 (원격 백업에서)**: 쓰기 전용 PAR로는 내려받을 수 없으므로 OCI 콘솔에서 객체를 다운로드(또는 그 객체에만 짧은 만료의 읽기 PAR을 만들어 `curl -o`)한 뒤 6.6의 복원 절차를 따릅니다.
+
+**점검**
+- `systemctl list-timers fridge-db-backup.timer` — 다음 실행 시각
+- `grep -c "Uploaded to OCI" ~/fridge_backups/backup.log` — 누적 업로드 횟수, `grep ERROR ~/fridge_backups/backup.log` — 실패 기록
+- PAR 교체: 새 PAR을 만들어 위 `read` 명령으로 파일을 덮어쓴 뒤 기존 PAR 삭제
 
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
@@ -322,3 +355,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 9절 신설(활성 조건·`PY_AI_WORKER_*` 환경 변수, 로컬 실행, `ai-worker` Compose 배포·켜기/끄기, 워커 기능·이미지 롤백), 4절 환경 변수 표(`AI_MENU_PIPELINE` 위임 동작, `PY_AI_WORKER_URL`/`TOKEN`/`TIMEOUT_SECONDS`), 6.3절 `py-ai` 프로필, 7절 CI(`worker-test` Job, `py-ai` 감지 시 워커 이미지 빌드·전달, 워커 헬스 경고 처리) 갱신 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/app/worker.py`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-10 | 9.4 이미지 롤백 범위 명시 — 배포 후 `fridge-server`·`fridge-ai-worker` 최신 `<sha>` 태그 3개만 유지, 7일 지난 빌드 캐시 삭제 (Phase 37) | `.github/workflows/deploy-server.yml` |
 | 2026-12-10 | 6.6 일일 DB 자동 백업 추가 — VM에 `cron`이 없어 백업이 돌지 않던 문제를 systemd 타이머로 해결, 설치·복원 리허설·실제 복원 절차 (Phase 37) | `docs/04-guides/01-backend-setup.md`, `scripts/systemd/` |
+| 2026-12-14 | **Phase 40 백업 원격 복사** — 6.7 신설: `scripts/upload_backup_oci.sh`(버킷 단위 쓰기 전용 PAR + `curl`, `Content-MD5` 검증, 재시도, 토큰 비로그), OCI 콘솔 버킷·PAR·수명 주기 규칙 설정, VM PAR 파일(`~/.config/fridge/oci_backup_par_url`) 등록, 원격 백업 복원·점검 절차 | `scripts/backup_db.sh`, `scripts/upload_backup_oci.sh`, `scripts/tests/test_upload_backup_oci.py`, `scripts/systemd/fridge-db-backup.service`, `docs/04-guides/01-backend-setup.md` |

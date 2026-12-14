@@ -487,7 +487,7 @@ Phase 36 배포 후 운영 VM 점검에서, Phase 12에 완료로 체크된 일�
 - [x] **VM `.env` 중복 키 정리**: `SITE_ADDRESS`(앞의 `:80` 줄)·`AI_MENU_MODE`(뒤의 같은 값 줄) 삭제, 실효값은 그대로(`docker compose config`로 확인), 백업 `~/env-backup-*` 보관
 - [x] **무료 티어 리소스 점검** (E2.1.Micro, 19일 가동): 부하 0.3, RAM 사용 가능 592MB/952MB(스왑 250MB 사용), 디스크 15G/45G(34%), 네트워크 19일 누적 수신 3.3GB·송신 1.9GB, 컨테이너 메모리 api 8MiB·postgres 48MiB·ai-worker 18MiB. Supabase 미사용이라 7일 일시정지 대상 아님. OCI 유휴 회수 정책(CPU 사용률이 낮은 Always Free 인스턴스)은 위험으로 남음 → 아래 원격 백업 항목
 - [x] **배포 이미지·빌드 캐시 자동 정리**: 배포마다 `fridge-server`(169MB)·`fridge-ai-worker`(738MB) `<sha>` 태그와 빌드 캐시(8.2GB, 회수 가능 6.9GB)가 쌓이던 문제 — `deploy-server.yml` 배포 성공 후 이미지별 최신 `<sha>` 태그 3개만 남기고(현재 + 롤백용 2개, `latest`·FastAPI 롤백 이미지 유지) 7일 지난 빌드 캐시 삭제. VM에서 삭제 대상 미리보기로 확인
-- [ ] **원격(VM 밖) 백업**: 백업이 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라짐. OCI Object Storage(Always Free 20GB) 또는 사용자 PC로 주기 복사 필요 *(OCI 인증 설정 필요 — 사용자 결정)*
+- [ ] **원격(VM 밖) 백업**: 백업이 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라짐 → 2026-12-14 사용자 결정으로 **OCI Object Storage**로 진행, Phase 40에서 구현
 - **보류 — ampere-watcher 설정** *(2026-12-14 사용자 결정으로 할 일 목록에서 제외. 서비스 코드·Compose 구성은 그대로 두며, 재개 시 `config.toml`의 `fingerprint` 형식 오류(OCI API 키 지문)부터 해결)*
 
 ### Phase 38: 다시 산 품목을 기존 품목의 묶음으로 합치기
@@ -505,6 +505,16 @@ Phase 5의 `Android ↔ 백엔드 ↔ PostgreSQL 종단간 연동 검증` 중 **
 - [ ] **실기기/에뮬레이터 화면 E2E**: Room 캐시·UI·WorkManager까지 포함한 종단간 확인 *(Android SDK·KVM 필요 — 이 세션 환경에서는 불가)*
 - [ ] **오프라인/지연 Room 폴백 검증**: Robolectric 또는 계측 테스트 *(Android SDK 필요)*
 
+### Phase 40: DB 백업 원격 복사 — OCI Object Storage
+Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 백업(`~/fridge_backups/`)을 OCI Object Storage(Always Free 20GB) 버킷에도 복사해, VM이 회수되거나 디스크가 망가져도 백업이 남게 합니다. VM에는 버킷 단위 **쓰기 전용 PAR** URL 하나만 두고 `curl`로 올립니다(OCI SDK·API 키 불필요, 유출돼도 읽기·삭제 불가). 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md) 6.7
+- [x] **설계 문서 선 업데이트 및 Phase 40 등록** (`02-roadmap.md`, `01-backend-setup.md` 6.7, `02-oci-always-free-infra.md`)
+- [x] **업로드 스크립트 (`scripts/upload_backup_oci.sh`)**: PAR 파일(`~/.config/fridge/oci_backup_par_url`, 600) 또는 `OCI_BACKUP_PAR_URL`, 객체 이름 `db/<파일명>`, `Content-MD5` 검증, 최대 4회 재시도, PAR 미설정 시 건너뜀(0)·실패 시 1, 로그에 토큰 미기록
+- [x] **백업 스크립트 연동 (`scripts/backup_db.sh`)**: 로컬 백업·로테이션 후 원격 복사, 실패해도 로컬 백업 유지
+- [x] **테스트**: `scripts/tests/test_upload_backup_oci.py` 7개(가짜 PAR 서버 — 경로·본문·MD5, 미설정 건너뜀, 일시 오류 재시도, 최대 횟수 실패, 잘못된 PAR 거부, 끝 `/` 보정, 파일 없음) 통과, Android 워크플로의 `scripts/tests` 단위 테스트 단계에서 함께 실행
+- [ ] **OCI 콘솔 설정** *(사용자 작업)*: 버킷 `fridge-db-backups`(Private) 생성, `객체 쓰기 허용` PAR 생성(만료일 기록), 수명 주기 규칙 `db/` 90일 삭제(권장)
+- [ ] **VM 설정·첫 업로드 확인** *(PAR URL 필요 — 사용자 작업 또는 PAR 전달 후 진행)*: PAR 파일 등록 → `systemctl start fridge-db-backup.service` → 로그 `Uploaded to OCI Object Storage`와 콘솔 객체 확인
+- [ ] **원격 백업 복원 리허설**: 버킷 객체를 내려받아 임시 DB에 복원, 행 수 운영과 비교
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -517,6 +527,7 @@ Phase 5의 `Android ↔ 백엔드 ↔ PostgreSQL 종단간 연동 검증` 중 **
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 40 등록·구현(콘솔·VM 설정 제외)** — DB 백업 OCI Object Storage 원격 복사: `scripts/upload_backup_oci.sh`(쓰기 전용 PAR + curl), `backup_db.sh` 연동, 단위 테스트 7개 통과. 남은 일: OCI 콘솔 버킷·PAR 생성, VM PAR 등록·첫 업로드 확인, 원격 백업 복원 리허설. (`scripts/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`)
 - **2026-12-14**: **Phase 37 ampere-watcher 설정 항목 보류** — 사용자 결정으로 할 일 목록에서 제외(체크박스 → 보류 메모). 코드·운영 구성 변경 없음. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-13**: **Phase 39 등록·완료(실기기 E2E·오프라인 검증 제외)** — 앱 원본 `ApiService.kt`·`Dtos.kt`를 JVM에서 컴파일해 실행 중인 서버를 호출하는 클라이언트 계약 E2E `tools/android-api-contract/` 추가, 로컬 `fridge-server`(SQLite·PostgreSQL) 86/86 통과. Phase 5 E2E 항목에 진행 상황 주석. (`tools/android-api-contract/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-10**: **Phase 37·38 운영 배포 완료** — PR #7 머지 배포: 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, 서버 오류 로그 0건, 품목 14·묶음 14 유지, APK v0.1.39 배포(health `latest_android_version_code` 39). 배포 후 이미지 정리가 처음 실행되어 `fridge-server`·`fridge-ai-worker` 최근 `<sha>` 태그 3개만 남김, 빌드 캐시 8.2GB → 3.2GB, 디스크 34% → 23%. 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.

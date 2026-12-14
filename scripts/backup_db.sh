@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# OCI VM 일일 DB 자동 백업 + 로테이션 스크립트
-# 사용 예 (crontab -e):
-#   30 3 * * * /home/ubuntu/refrigerator_manger/scripts/backup_db.sh >> /home/ubuntu/fridge_backups/backup.log 2>&1
+# OCI VM 일일 DB 자동 백업 + 로테이션 + OCI Object Storage 원격 복사 스크립트
+# 실행: systemd 타이머 scripts/systemd/fridge-db-backup.{service,timer} (매일 03:30 KST)
+# 원격 복사: scripts/upload_backup_oci.sh (PAR 설정 시). 절차: docs/04-guides/01-backend-setup.md 6.6·6.7
 
 set -euo pipefail
 
@@ -67,3 +67,7 @@ fi
 # 지정 보관 기간(기본 14일) 경과 백업 삭제
 find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'fridge_*.gz' -mtime "+${RETENTION_DAYS}" -delete
 echo "[$(date -u '+%F %T UTC')] Rotation complete (retention=${RETENTION_DAYS}d)."
+
+# Phase 40: VM 밖 원격 복사 (OCI Object Storage, 쓰기 전용 PAR). PAR 미설정이면 건너뜀.
+# 업로드가 실패해도 로컬 백업은 남기고, 종료 코드 1로 systemd 서비스 실패를 표시한다.
+"${APP_DIR}/scripts/upload_backup_oci.sh" "${OUT_FILE}"
