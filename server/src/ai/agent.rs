@@ -1698,6 +1698,8 @@ pub async fn build_worker_request(
         "usage_totals": usage_totals_json(ctx).await?,
         "household_id": ctx.household_id,
         "recommendation_id": ctx.recommendation_id,
+        // Phase 66: 워커가 이 시간 안에 스스로 멈추고 504 AI_TIMEOUT(사용량 포함)으로 응답
+        "deadline_seconds": ctx.settings.py_ai_worker_deadline_seconds(),
     }))
 }
 

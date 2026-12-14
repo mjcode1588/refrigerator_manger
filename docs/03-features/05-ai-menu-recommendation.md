@@ -171,7 +171,8 @@
 Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않은 `LangGraph` + `DeepAgents` 파이프라인은 **Python AI 워커**에 위임합니다. Rust가 인증·일일 한도·쿼터 예약·`ai_usage_logs` 기록·결과 검증의 유일한 권한자이며, 워커는 DB·JWT 없이 LLM 호출만 수행하는 무상태 내부 서비스입니다.
 
 - **활성 조건**: `AI_MENU_MODE=live` + `AI_MENU_PIPELINE=deepagents` + `PY_AI_WORKER_URL` 설정. `PY_AI_WORKER_URL`이 비어 있으면 Phase 25와 동일하게 경고 후 `fast`로 실행합니다.
-- **Rust 설정**: `PY_AI_WORKER_URL`(기본 빈 값, 예: `http://ai-worker:8100`), `PY_AI_WORKER_TOKEN`(공유 비밀, 운영에서 URL 설정 시 필수), `PY_AI_WORKER_TIMEOUT_SECONDS`(기본 `120`).
+- **Rust 설정**: `PY_AI_WORKER_URL`(기본 빈 값, 예: `http://ai-worker:8100`), `PY_AI_WORKER_TOKEN`(공유 비밀, 운영에서 URL 설정 시 필수), `PY_AI_WORKER_TIMEOUT_SECONDS`(기본 `120`). 워커 HTTP 제한 시간은 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`)에서 `fast` 폴백 몫 90초를 남기도록 `min(PY_AI_WORKER_TIMEOUT_SECONDS, 작업 제한 시간 − 90)`(줄인 상한 최소 10초)으로 보정합니다(Phase 66, 기본값에서는 120초 그대로).
+- **워커 마감 (Phase 66)**: Rust는 요청 본문 `deadline_seconds`(= 보정한 HTTP 제한 시간 − 5초, 최소 1초)를 보냅니다. 워커는 받은 시각부터 이 시간 안에서만 일합니다 — `SUPERVISOR` `ChatOpenAI` 재시도 1회, 각 LLM 호출 직전 HTTP 제한 시간을 `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간)`으로 줄이고, 마감이 지나면 다음 LLM 호출·Gemini 검색 도구를 시작하지 않고 `504 AI_TIMEOUT`(이미 쓴 사용량 `details.usage` 포함)으로 끝냅니다. Rust는 이 응답을 다른 워커 오류와 같이 사용량을 기록한 뒤 `fast`로 폴백합니다. 서버가 먼저 포기한 뒤에도 워커 스레드가 몇 분씩 LLM·검색을 계속해 기록되지 않는 사용량이 생기던 문제를 막습니다. `deadline_seconds`가 없으면(이전 Rust) 전체 제한 없이 이전과 같이 동작합니다.
 - **흐름**: Rust가 `SUPERVISOR` 역할로 버킷을 라우팅·예약 → 진행 문구 `딥리서치 에이전트 실행 중...` → 워커 호출 → 반환된 사용량 엔트리를 `ai_usage_logs`에 기록 → Rust `verify_and_match_output`·`ensure_fridge_only_menus` 수행. 응답 `model_name`은 워커의 `synthesis_model`입니다.
 - **폴백**: 워커 연결 실패·타임아웃·`5xx`·응답 파싱 실패·`AI_NOT_CONFIGURED`(`OPENAI_API_KEY` 미설정 시 워커 호출 없이 바로 폴백)·쿼터 소진(`AI_FREE_QUOTA_EXHAUSTED` — 실제 소진이면 `fast`가 `429`를 반환)·워커 토큰 불일치(`401 WORKER_UNAUTHORIZED`, 설정 문제) 등은 예약을 해제하고 `fast` 파이프라인으로 폴백합니다(레거시 FastAPI 동작과 동일). 워커 응답의 `error.code`가 `AI_AUTH_ERROR`(LLM 인증 오류) 또는 `NO_FRIDGE_ONLY_MENU_FOUND`이면 폴백하지 않고 그대로 실패 처리합니다.
 - **`/status`**: `pipeline_mode`는 실효값을 반환합니다(워커 미설정 상태의 `deepagents` → `fast`).
@@ -194,7 +195,8 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
     "gemini_free":    {"tokens": 0, "requests": 0, "searches": 0}
   },
   "household_id": 1,
-  "recommendation_id": 10                    // null 가능
+  "recommendation_id": 10,                   // null 가능
+  "deadline_seconds": 115                    // Phase 66, 선택 — 워커 마감(초, 0 초과). 없으면 제한 없음
 }
 // 200 응답
 {
@@ -325,3 +327,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-14 | Phase 53 — 가구 전환·로그아웃으로 폴링을 취소하면 오류 카드·안내·진단 로그가 남던 문제 수정(취소는 실패로 처리하지 않음) | `docs/03-features/05-ai-menu-recommendation.md`, `android/.../ui/main/MainViewModel.kt`, `android/.../core/coroutines/RunCatchingCancellable.kt` |
 | 2026-12-14 | Phase 56 — 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 30초 이상 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 시간 초과 호출의 예약 추정치 기록(`TIMEOUT_ESTIMATE`) | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs` |
 | 2026-12-14 | Phase 58 — 앱 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)보다 길게 맞춤(시간 초과로 보였지만 서버에서는 성공·차감되던 문제). (`android/.../ui/main/MainViewModel.kt`) |
+| 2026-12-14 | Phase 66 — 워커 요청 `deadline_seconds`(워커가 마감 뒤 LLM·검색을 멈추고 `504 AI_TIMEOUT`+사용량 반환, LLM 재시도 1회·호출 제한 시간을 남은 시간으로 축소), 워커 HTTP 제한 시간을 `fast` 폴백 90초를 남기도록 보정 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py` |
