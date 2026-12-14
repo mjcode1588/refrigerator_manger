@@ -1,8 +1,16 @@
 package com.fridge.manager.domain.menu
 
 import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.domain.model.AiQuotaBucket
 import com.fridge.manager.domain.model.HouseholdCategory
+import com.fridge.manager.domain.model.MissingIngredient
+import com.fridge.manager.domain.model.PriceOption
+import com.fridge.manager.domain.model.RecommendedMenu
 import java.net.URI
+import java.text.NumberFormat
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /**
@@ -227,4 +235,83 @@ object TodayMenuLogic {
         if (trimmed.isNullOrEmpty()) return null
         return runCatching { URI(trimmed) }.getOrNull()?.takeIf { it.host != null }
     }
+
+    // ---------------------------------------------------------------------
+    // Phase 41: 화면 단순화용 요약 문구
+    // ---------------------------------------------------------------------
+
+    /** 조건 카드 요약 줄: `2인분 · 30분 이내 · 임박 재료 우선 · 주재료 3개 · 냉장고 재료만`. */
+    fun conditionSummary(
+        servings: Int,
+        maxCookMinutes: Int?,
+        prioritizeExpiring: Boolean,
+        stylePreference: String?,
+        selectedCount: Int,
+        fridgeOnly: Boolean,
+    ): String = listOfNotNull(
+        "${servings}인분",
+        maxCookMinutes?.let { "${it}분 이내" } ?: "시간 제한 없음",
+        "임박 재료 우선".takeIf { prioritizeExpiring },
+        "주재료 ${selectedCount}개".takeIf { selectedCount > 0 },
+        "냉장고 재료만".takeIf { fridgeOnly },
+        stylePreference?.trim()?.takeIf { it.isNotEmpty() },
+    ).joinToString(" · ")
+
+    /**
+     * `최근 추천` 칩 글자(KST): 오늘 `오늘 오후 6:20`, 어제 `어제 오후 7:05`, 그 이전 `12월 12일`.
+     * 시각을 해석할 수 없으면 null (화면에서 첫 메뉴 이름으로 대체).
+     */
+    fun recommendationTimeLabel(createdAtIso: String?, now: Instant = Instant.now()): String? {
+        val created = AiUsageLogic.parseInstant(createdAtIso)?.atZone(AiUsageLogic.KST) ?: return null
+        val today = now.atZone(AiUsageLogic.KST).toLocalDate()
+        val time = created.format(DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN))
+        return when (ChronoUnit.DAYS.between(created.toLocalDate(), today)) {
+            0L -> "오늘 $time"
+            1L -> "어제 $time"
+            else -> created.format(DateTimeFormatter.ofPattern("M월 d일", Locale.KOREAN))
+        }
+    }
+
+    /** 접힌 메뉴 카드 요약. [noShoppingNeeded]이면 `부족 N개` 대신 `장보기 불필요` 배지를 붙입니다. */
+    data class MenuCardSummary(val text: String, val noShoppingNeeded: Boolean)
+
+    /** 접힌 메뉴 카드 요약 줄: `25분 · 보유 재료 6개 · 부족 2개`. */
+    fun menuCardSummary(menu: RecommendedMenu, fridgeOnly: Boolean): MenuCardSummary {
+        val noShopping = fridgeOnly || menu.missingIngredients.isEmpty()
+        val text = listOfNotNull(
+            menu.cookMinutes?.let { "${it}분" },
+            "보유 재료 ${menu.availableIngredients.size}개",
+            "부족 ${menu.missingIngredients.size}개".takeIf { !noShopping },
+        ).joinToString(" · ")
+        return MenuCardSummary(text, noShopping)
+    }
+
+    /** 부족 재료의 가장 싼 구매처 (주변 마트 + 인터넷 쇼핑 중 가격이 있는 것, 동률이면 주변 마트 우선). */
+    fun cheapestPriceOption(ingredient: MissingIngredient): PriceOption? =
+        (ingredient.nearbyMartOptions + ingredient.onlineShoppingOptions)
+            .filter { (it.priceKrw ?: 0) > 0 }
+            .minByOrNull { it.priceKrw ?: Int.MAX_VALUE }
+
+    /** 부족 재료 행 오른쪽 최저가 문구: `이마트 3,980원`. 가격 정보가 없으면 null. */
+    fun cheapestPriceLabel(ingredient: MissingIngredient): String? {
+        val option = cheapestPriceOption(ingredient) ?: return null
+        val price = formatKrw(option.priceKrw ?: return null)
+        return listOf(option.storeName.trim(), price).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    /** 부족 재료 예상 금액: 주변 마트와 인터넷 쇼핑 예상 중 낮은 쪽. 둘 다 없으면 null. */
+    fun estimatedMissingCost(menu: RecommendedMenu): Int? =
+        listOfNotNull(menu.estimatedMissingCostNearbyKrw, menu.estimatedMissingCostOnlineKrw)
+            .filter { it > 0 }
+            .minOrNull()
+
+    fun formatKrw(amount: Int): String =
+        "${NumberFormat.getNumberInstance(Locale.KOREA).format(amount)}원"
+
+    /** 잔여 적음(`LOW`) 버킷이 있으면 조건 카드 아래에 한 줄 안내를 보여 줍니다. */
+    fun hasLowQuota(quotas: List<AiQuotaBucket>): Boolean =
+        quotas.any { AiUsageLogic.resolveStatus(it) == AiQuotaStatus.LOW }
+
+    /** 펼칠 메뉴 전환: 같은 카드를 다시 누르면 접고(null), 다른 카드를 누르면 그것만 펼칩니다. */
+    fun toggleExpandedMenu(current: Int?, tapped: Int): Int? = if (current == tapped) null else tapped
 }

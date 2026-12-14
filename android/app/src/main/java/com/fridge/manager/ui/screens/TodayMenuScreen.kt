@@ -8,6 +8,7 @@ import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,16 +33,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Kitchen
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.RestaurantMenu
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Button
@@ -75,6 +77,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -101,8 +106,6 @@ import com.fridge.manager.ui.components.DiagnosticErrorBannerCard
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
-import java.text.NumberFormat
-import java.util.Locale
 
 /** AI 메뉴 추천 기능 임시 비활성화 플래그 (운영상 일시 중단 시 true로 변경, Phase 23 재오픈) */
 private const val AI_MENU_TEMPORARILY_DISABLED = false
@@ -333,26 +336,16 @@ fun TodayMenuScreen(
             }
         }
 
-        // Phase 24: 무료 AI 잔여 사용량 대시보드 카드
-        if (quotas.isNotEmpty()) {
-            item(key = "ai_free_usage_dashboard") {
-                AiFreeUsageDashboardCard(
-                    quotas = quotas,
-                    strictFreeTierGuard = strictFreeTierGuard,
-                    onOpenDetail = {
-                        showUsageSheet = true
-                        onRefreshAiUsage()
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-        }
-
         // Compact 1-Line Condition Summary + Primary CTA (Form hidden in BottomSheet!)
         item {
-            val timeSummary = maxCookMinutes?.let { "${it}분 이내" } ?: "시간 제한 없음"
-            val expiringSummary = if (prioritizeExpiring) "임박 우선" else "전체 재료"
-            val styleSummary = stylePreference.trim().takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
+            val conditionSummary = TodayMenuLogic.conditionSummary(
+                servings = servings,
+                maxCookMinutes = maxCookMinutes,
+                prioritizeExpiring = prioritizeExpiring,
+                stylePreference = stylePreference,
+                selectedCount = selectedItems.size,
+                fridgeOnly = fridgeOnly,
+            )
             val conditionEditable = !AI_MENU_TEMPORARILY_DISABLED && !isDailyLimitReached && !isGenerating
             Surface(
                 modifier = Modifier
@@ -371,7 +364,7 @@ fun TodayMenuScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${servings}인분 · $timeSummary · $expiringSummary$styleSummary",
+                            text = conditionSummary,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = FreshKitchenColors.TextSecondary,
@@ -381,7 +374,7 @@ fun TodayMenuScreen(
                         )
                         TextButton(
                             onClick = { showConditionSheet = true },
-                            enabled = !AI_MENU_TEMPORARILY_DISABLED && !isDailyLimitReached && !isGenerating,
+                            enabled = conditionEditable,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
@@ -397,28 +390,6 @@ fun TodayMenuScreen(
                         }
                     }
 
-                    HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
-
-                    SelectedIngredientsPreview(
-                        selectedItems = selectedItems,
-                        enabled = conditionEditable,
-                        onOpenPicker = { showIngredientPicker = true },
-                        onRemove = { id -> selectedItemIds = selectedItemIds - id },
-                    )
-
-                    FridgeOnlyCheckboxRow(
-                        checked = fridgeOnly,
-                        enabled = conditionEditable,
-                        onCheckedChange = { fridgeOnly = it },
-                    )
-
-                    // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
-                    AiProviderPreferenceSelector(
-                        selected = providerPreference,
-                        quotas = quotas,
-                        enabled = conditionEditable,
-                        onSelect = onProviderPreferenceChange,
-                    )
                     Button(
                         onClick = { triggerGenerate() },
                         enabled = canTriggerGenerate,
@@ -476,7 +447,7 @@ fun TodayMenuScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "지금 냉장고로 메뉴 추천받기",
+                                text = "메뉴 추천받기",
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -501,6 +472,39 @@ fun TodayMenuScreen(
                             text = "오늘 ${aiMenuStatus?.dailyLimit ?: 0}회 추천을 모두 사용했어요. 추천 결과는 가족과 함께 공유됩니다.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextMuted,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Phase 41: 잔여 적음(LOW) 버킷이 있을 때만 한 줄 안내 (대시보드 카드 대체)
+        if (TodayMenuLogic.hasLowQuota(quotas) && !isFreeQuotaFailure) {
+            item(key = "ai_low_quota_notice") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "무료 AI 사용량이 얼마 남지 않았어요",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.ExpiringText,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            showUsageSheet = true
+                            onRefreshAiUsage()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            text = "자세히",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = FreshKitchenColors.Primary,
                         )
                     }
                 }
@@ -590,23 +594,25 @@ fun TodayMenuScreen(
         if (validRecommendations.size > 1) {
             item {
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "최근 추천 히스토리",
+                        text = "최근 추천",
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextSecondary,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(validRecommendations, key = { it.id }) { rec ->
-                            val firstTitle = rec.menus.firstOrNull()?.title ?: "추천 #${rec.id}"
+                            val chipLabel = TodayMenuLogic.recommendationTimeLabel(rec.createdAt)
+                                ?: rec.menus.firstOrNull()?.title
+                                ?: "추천 #${rec.id}"
                             FilterChip(
                                 selected = rec.id == currentRecommendation?.id,
                                 onClick = { selectedRecommendationId = rec.id },
                                 label = {
                                     Text(
-                                        text = firstTitle,
+                                        text = chipLabel,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -654,7 +660,7 @@ fun TodayMenuScreen(
                             text = if (AI_MENU_TEMPORARILY_DISABLED) {
                                 "현재 AI 메뉴 추천 기능이 일시 중단되어 있습니다. 준비가 완료되면 다시 이용하실 수 있어요."
                             } else {
-                                "위 버튼을 누르면 냉장고 재료를 분석해 레시피 링크와 주변 마트·인터넷 쇼핑 가격을 비교해 드립니다."
+                                "위 버튼을 누르면 냉장고 재료로 만들 수 있는 메뉴를 추천해 드려요."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextSecondary,
@@ -673,6 +679,8 @@ fun TodayMenuScreen(
                     transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) },
                     label = "menu_recommendation_content",
                 ) { rec ->
+                    // 새 추천이 오거나 다른 추천을 고르면 첫 메뉴만 펼침 (한 번에 하나)
+                    var expandedMenuIndex by remember(rec.id) { mutableStateOf<Int?>(0) }
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         RecommendationMetaHeader(rec)
                         rec.fallbackNotice?.let { notice ->
@@ -681,12 +689,16 @@ fun TodayMenuScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
-                        rec.menus.forEach { menu ->
-                            key("${rec.id}_${menu.title}") {
+                        rec.menus.forEachIndexed { index, menu ->
+                            key("${rec.id}_${index}_${menu.title}") {
                                 RecommendedMenuCard(
                                     recommendationId = rec.id,
                                     menu = menu,
                                     fridgeOnly = rec.fridgeOnly,
+                                    expanded = expandedMenuIndex == index,
+                                    onToggleExpanded = {
+                                        expandedMenuIndex = TodayMenuLogic.toggleExpandedMenu(expandedMenuIndex, index)
+                                    },
                                     onOpenUrl = { url ->
                                         if (isSafeExternalWebUrl(url)) {
                                             runCatching { uriHandler.openUri(url.trim()) }
@@ -697,11 +709,6 @@ fun TodayMenuScreen(
                                 )
                             }
                         }
-                        // Phase 24: 이번 추천 사용량 요약 (사용 모델·소모 토큰·웹검색 횟수, 단계별 펼치기)
-                        RecommendationUsageStrip(
-                            summary = rec.usageSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
                     }
                 }
             }
@@ -756,6 +763,7 @@ fun TodayMenuScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -858,24 +866,19 @@ fun TodayMenuScreen(
                     }
                 }
 
-                OutlinedTextField(
-                    value = stylePreference,
-                    onValueChange = { stylePreference = it },
-                    label = { Text("원하는 스타일 (선택)") },
-                    placeholder = { Text("예: 얼큰한 국물, 아이 반찬") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
+                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+
+                SelectedIngredientsPreview(
+                    selectedItems = selectedItems,
+                    enabled = true,
+                    onOpenPicker = { showIngredientPicker = true },
+                    onRemove = { id -> selectedItemIds = selectedItemIds - id },
                 )
 
-                OutlinedTextField(
-                    value = regionInput,
-                    onValueChange = { regionInput = it },
-                    label = { Text("주변 마트 기준 동네") },
-                    placeholder = { Text("예: 서울 강남구 역삼동") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
+                FridgeOnlyCheckboxRow(
+                    checked = fridgeOnly,
+                    enabled = true,
+                    onCheckedChange = { fridgeOnly = it },
                 )
 
                 Row(
@@ -906,6 +909,36 @@ fun TodayMenuScreen(
                     )
                 }
 
+                OutlinedTextField(
+                    value = stylePreference,
+                    onValueChange = { stylePreference = it },
+                    label = { Text("원하는 스타일 (선택)") },
+                    placeholder = { Text("예: 얼큰한 국물, 아이 반찬") },
+                    singleLine = true,
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = regionInput,
+                    onValueChange = { regionInput = it },
+                    label = { Text("주변 마트 기준 동네") },
+                    placeholder = { Text("예: 서울 강남구 역삼동") },
+                    singleLine = true,
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+
+                // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
+                AiProviderPreferenceSelector(
+                    selected = providerPreference,
+                    quotas = quotas,
+                    enabled = true,
+                    onSelect = onProviderPreferenceChange,
+                )
+
                 Button(
                     onClick = { showConditionSheet = false },
                     shape = FreshKitchenShapes.Control,
@@ -930,54 +963,33 @@ private fun RecommendationMetaHeader(rec: MenuRecommendation) {
         ?.takeIf { it.isNotBlank() }
         ?.let { "${it}님이 받은 추천 · " }
         ?: ""
-    Column(
+    Text(
+        text = if (rec.fridgeOnly) {
+            "${requesterPrefix}냉장고 재료 전용"
+        } else {
+            "${requesterPrefix}${rec.resolvedRegion}"
+        },
+        style = MaterialTheme.typography.labelMedium,
+        color = FreshKitchenColors.TextMuted,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (rec.fridgeOnly) {
-                    "${requesterPrefix}냉장고 재료 전용 추천"
-                } else {
-                    "${requesterPrefix}기준 위치: ${rec.resolvedRegion}"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = FreshKitchenColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = rec.modelName,
-                style = MaterialTheme.typography.labelSmall,
-                color = FreshKitchenColors.TextMuted,
-            )
-        }
-        if (rec.selectedItemNames.isNotEmpty()) {
-            Text(
-                text = "선택 주재료: ${rec.selectedItemNames.joinToString(", ")}",
-                style = MaterialTheme.typography.labelSmall,
-                color = FreshKitchenColors.TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+            .padding(horizontal = 20.dp),
+    )
 }
 
+/**
+ * Phase 41: 접힌 요약 행(썸네일·제목·요약 줄)이 기본이고, 누르면 상세가 펼쳐지는 메뉴 카드.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecommendedMenuCard(
     recommendationId: Long,
     menu: RecommendedMenu,
     fridgeOnly: Boolean,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onPlayVideo: (videoId: String, title: String?) -> Unit,
     onAddMissingToShopping: (Long, List<MissingIngredient>) -> Unit,
@@ -986,7 +998,9 @@ private fun RecommendedMenuCard(
         TodayMenuLogic.resolveYoutubeVideoId(menu.youtubeVideoId, menu.youtubeUrl)
     }
     val youtubeLink = menu.youtubeUrl?.takeIf { TodayMenuLogic.isAllowedYoutubeUrl(it) }
-    val showPriceComparison = !fridgeOnly && menu.missingIngredients.isNotEmpty()
+    val showMissing = !fridgeOnly && menu.missingIngredients.isNotEmpty()
+    val summary = remember(menu, fridgeOnly) { TodayMenuLogic.menuCardSummary(menu, fridgeOnly) }
+    // 접어도 체크 상태가 유지되도록 카드 수준에서 보관
     val selectedMap = remember(recommendationId, menu.title, menu.missingIngredients) {
         mutableStateMapOf<String, Boolean>().apply {
             menu.missingIngredients.forEach { put(it.name, true) }
@@ -1001,281 +1015,247 @@ private fun RecommendedMenuCard(
         shape = FreshKitchenShapes.Card,
         color = FreshKitchenColors.SurfaceWhite,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (fridgeOnly) {
-                Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.SafeBg) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Kitchen,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.SafeText,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "냉장고 재료 전용 · 장보기 불필요",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = FreshKitchenColors.SafeText,
-                        )
-                    }
-                }
-            }
-
-            // Title & meta
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = menu.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = FreshKitchenColors.TextPrimary,
-                )
-                Text(
-                    text = menu.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FreshKitchenColors.TextSecondary,
-                )
-            }
-
+        Column {
+            // 요약 행 (항상 표시)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        onClickLabel = if (expanded) "접기" else "펼치기",
+                        onClick = onToggleExpanded,
+                    )
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (menu.cookMinutes != null) {
-                    MetaPill(
-                        icon = Icons.Outlined.Schedule,
-                        text = "${menu.cookMinutes}분",
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(FreshKitchenShapes.Control)
+                        .background(FreshKitchenColors.SurfaceMuted),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.RestaurantMenu,
+                        contentDescription = null,
+                        tint = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(26.dp),
                     )
-                }
-                MetaPill(
-                    icon = Icons.Outlined.RestaurantMenu,
-                    text = menu.difficulty,
-                )
-                if (!menu.recipeUrl.isNullOrBlank()) {
-                    OutlinedButton(
-                        onClick = { onOpenUrl(menu.recipeUrl) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        shape = FreshKitchenShapes.Pill,
-                        border = BorderStroke(1.dp, FreshKitchenColors.Primary),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.Primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "${menu.recipeSource} 보기",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FreshKitchenColors.Primary,
-                        )
+                    if (videoId != null) {
+                        YoutubeThumbnailImage(videoId = videoId, modifier = Modifier.fillMaxSize())
                     }
                 }
-            }
-
-            // Phase 23: 유튜브 레시피 영상 (16:9 썸네일 프리뷰 → 인앱 플레이어, ID 없으면 외부 링크)
-            if (videoId != null) {
-                YoutubePreviewCard(
-                    videoId = videoId,
-                    title = menu.youtubeTitle,
-                    onPlay = { onPlayVideo(videoId, menu.youtubeTitle) },
-                )
-            } else if (youtubeLink != null) {
-                YoutubeExternalLinkButton(onClick = { onOpenUrl(youtubeLink) })
-            }
-
-            // Phase 23: 선택 주재료 강조 칩
-            if (menu.usedSelectedItems.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    menu.usedSelectedItems.forEach { name ->
-                        Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.Primary) {
+                    Text(
+                        text = menu.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = FreshKitchenColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = summary.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextMuted,
+                    )
+                    if (summary.noShoppingNeeded) {
+                        Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.SafeBg) {
                             Text(
-                                text = "주재료 · $name",
+                                text = "장보기 불필요",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.SurfaceWhite,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                color = FreshKitchenColors.SafeText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             )
                         }
                     }
                 }
-            }
-
-            HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
-
-            // Available Fridge Ingredients
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        tint = FreshKitchenColors.Primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "내 냉장고 보유 재료 (${menu.availableIngredients.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = FreshKitchenColors.TextPrimary,
-                    )
-                }
-                if (menu.availableIngredients.isEmpty()) {
-                    Text(
-                        text = "매칭된 보유 재료가 없습니다.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FreshKitchenColors.TextMuted,
-                    )
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        menu.availableIngredients.forEach { ing ->
-                            AvailableIngredientChip(ing)
-                        }
-                    }
-                }
-            }
-
-            // Phase 23: 기본 양념 안내 (pantry_seasonings)
-            if (menu.pantrySeasonings.isNotEmpty()) {
-                Text(
-                    text = "기본 양념: ${menu.pantrySeasonings.joinToString(", ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FreshKitchenColors.TextSecondary,
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = FreshKitchenColors.TextMuted,
                 )
             }
 
-            // Phase 23: 장보기 불필요 확인 스트립
-            if (fridgeOnly) {
-                Surface(shape = FreshKitchenShapes.Control, color = FreshKitchenColors.SafeBg) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CheckCircle,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.SafeText,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (menu.summary.isNotBlank()) {
                         Text(
-                            text = "추가 장보기 없이 지금 바로 만들 수 있어요",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FreshKitchenColors.SafeText,
+                            text = menu.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextSecondary,
                         )
                     }
-                }
-            }
 
-            // Missing Ingredients & Price Comparison (냉장고 재료 전용 추천에서는 표시하지 않음)
-            if (showPriceComparison) {
-                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "부족한 재료 & 가격 비교 (${menu.missingIngredients.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = FreshKitchenColors.TextPrimary,
-                    )
+                    // 유튜브 레시피 영상 (16:9 썸네일 프리뷰 → 인앱 플레이어, ID 없으면 외부 링크)
+                    if (videoId != null) {
+                        YoutubePreviewCard(
+                            videoId = videoId,
+                            title = menu.youtubeTitle,
+                            onPlay = { onPlayVideo(videoId, menu.youtubeTitle) },
+                        )
+                    } else if (youtubeLink != null) {
+                        YoutubeExternalLinkButton(onClick = { onOpenUrl(youtubeLink) })
+                    }
 
-                    // Cost summary banner
-                    if (menu.estimatedMissingCostNearbyKrw != null || menu.estimatedMissingCostOnlineKrw != null) {
-                        Surface(
-                            shape = FreshKitchenShapes.Control,
-                            color = FreshKitchenColors.SurfaceSubtle,
+                    if (!menu.recipeUrl.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(FreshKitchenShapes.Control)
+                                .clickable { onOpenUrl(menu.recipeUrl) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Text(
+                                text = "${menu.recipeSource} 보기",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FreshKitchenColors.Primary,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.Primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+
+                    // 냉장고에 있는 재료 (선택 주재료 강조 칩 포함)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "냉장고에 있는 재료",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.TextSecondary,
+                        )
+                        if (menu.availableIngredients.isEmpty() && menu.usedSelectedItems.isEmpty()) {
+                            Text(
+                                text = "매칭된 보유 재료가 없습니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.TextMuted,
+                            )
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                menu.usedSelectedItems.forEach { name ->
+                                    Surface(shape = FreshKitchenShapes.Control, color = FreshKitchenColors.Primary) {
+                                        Text(
+                                            text = "주재료 · $name",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = FreshKitchenColors.SurfaceWhite,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                                menu.availableIngredients.forEach { ing ->
+                                    AvailableIngredientChip(ing)
+                                }
+                            }
+                        }
+                    }
+
+                    if (menu.pantrySeasonings.isNotEmpty()) {
+                        Text(
+                            text = "기본 양념: ${menu.pantrySeasonings.joinToString(", ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                    }
+
+                    if (fridgeOnly) {
+                        Surface(shape = FreshKitchenShapes.Control, color = FreshKitchenColors.SafeBg) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = "주변 마트 예상: ${formatKrw(menu.estimatedMissingCostNearbyKrw)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = FreshKitchenColors.TextPrimary,
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    tint = FreshKitchenColors.SafeText,
+                                    modifier = Modifier.size(16.dp),
                                 )
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "인터넷 쇼핑 예상: ${formatKrw(menu.estimatedMissingCostOnlineKrw)}",
+                                    text = "추가 장보기 없이 지금 바로 만들 수 있어요",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = FreshKitchenColors.Primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FreshKitchenColors.SafeText,
                                 )
                             }
                         }
                     }
 
-                    menu.missingIngredients.forEach { miss ->
-                        MissingIngredientBlock(
-                            ingredient = miss,
-                            checked = selectedMap[miss.name] == true,
-                            onCheckedChange = { checked -> selectedMap[miss.name] = checked },
-                            onOpenUrl = onOpenUrl,
-                        )
-                    }
+                    // 부족한 재료 (냉장고 재료 전용 추천에서는 표시하지 않음)
+                    if (showMissing) {
+                        Column {
+                            Text(
+                                text = "부족한 재료",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FreshKitchenColors.TextSecondary,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            menu.missingIngredients.forEach { miss ->
+                                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+                                MissingIngredientRow(
+                                    ingredient = miss,
+                                    checked = selectedMap[miss.name] == true,
+                                    onCheckedChange = { checked -> selectedMap[miss.name] = checked },
+                                    onOpenUrl = onOpenUrl,
+                                )
+                            }
+                            HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+                            TodayMenuLogic.estimatedMissingCost(menu)?.let { cost ->
+                                Text(
+                                    text = "부족 재료 예상 약 ${TodayMenuLogic.formatKrw(cost)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FreshKitchenColors.TextMuted,
+                                    modifier = Modifier.padding(top = 10.dp),
+                                )
+                            }
+                        }
 
-                    Button(
-                        onClick = { onAddMissingToShopping(recommendationId, selectedMissing) },
-                        enabled = selectedMissing.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = FreshKitchenShapes.Control,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = FreshKitchenColors.PrimarySoft,
-                            contentColor = FreshKitchenColors.Primary,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AddShoppingCart,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("선택한 부족 재료 장보기 리스트에 추가 (${selectedMissing.size}개)")
+                        OutlinedButton(
+                            onClick = { onAddMissingToShopping(recommendationId, selectedMissing) },
+                            enabled = selectedMissing.isNotEmpty(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            shape = FreshKitchenShapes.Control,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selectedMissing.isNotEmpty()) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddShoppingCart,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "부족 재료 ${selectedMissing.size}개 장보기에 추가",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MetaPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    text: String,
-) {
-    Surface(
-        shape = FreshKitchenShapes.Pill,
-        color = FreshKitchenColors.SurfaceSubtle,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = FreshKitchenColors.TextSecondary,
-                modifier = Modifier.size(13.dp),
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = FreshKitchenColors.TextSecondary,
-            )
         }
     }
 }
@@ -1303,7 +1283,7 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
 
     Surface(
         shape = FreshKitchenShapes.Control,
-        color = if (isUrgent) FreshKitchenColors.ExpiringBg else FreshKitchenColors.PrimarySoft,
+        color = if (isUrgent) FreshKitchenColors.ExpiringBg else FreshKitchenColors.SurfaceMuted,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1314,7 +1294,7 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
                 text = ing.name,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.Primary,
+                color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextPrimary,
             )
             Text(
                 text = qtyText,
@@ -1326,104 +1306,139 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
                     text = dDayText,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.Primary,
+                    color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextSecondary,
                 )
             }
         }
     }
 }
 
+/**
+ * Phase 41: 부족 재료 한 행(체크박스·이름·필요량·최저가). 행을 누르면 매장별 가격 목록이 펼쳐집니다.
+ */
 @Composable
-private fun MissingIngredientBlock(
+private fun MissingIngredientRow(
     ingredient: MissingIngredient,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
-    Surface(
-        shape = FreshKitchenShapes.Control,
-        color = FreshKitchenColors.CanvasBackground,
-        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
-    ) {
-        Column(
+    val hasOptions = ingredient.nearbyMartOptions.isNotEmpty() || ingredient.onlineShoppingOptions.isNotEmpty()
+    val cheapestLabel = remember(ingredient) { TodayMenuLogic.cheapestPriceLabel(ingredient) }
+    var pricesExpanded by remember(ingredient) { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .then(
+                    if (hasOptions) {
+                        Modifier.clickable(
+                            onClickLabel = if (pricesExpanded) "가격 접기" else "가격 비교 보기",
+                        ) { pricesExpanded = !pricesExpanded }
+                    } else {
+                        Modifier
+                    },
+                ),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = FreshKitchenColors.Primary,
+                ),
+            )
+            Text(
+                text = listOf(ingredient.name, ingredient.requiredAmount)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = FreshKitchenColors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (cheapestLabel != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = cheapestLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FreshKitchenColors.TextSecondary,
+                    maxLines = 1,
+                )
+            }
+            if (hasOptions) {
+                Icon(
+                    imageVector = if (pricesExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = FreshKitchenColors.TextMuted,
+                    modifier = Modifier
+                        .padding(start = 2.dp)
+                        .size(18.dp),
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = pricesExpanded && hasOptions) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onCheckedChange(!checked) },
+                    .padding(bottom = 10.dp)
+                    .clip(FreshKitchenShapes.Control)
+                    .background(FreshKitchenColors.SurfaceMuted)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Checkbox(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange,
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = FreshKitchenColors.Primary,
-                    ),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = ingredient.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = FreshKitchenColors.TextPrimary,
+                if (ingredient.nearbyMartOptions.isNotEmpty()) {
+                    PriceOptionGroup(
+                        icon = Icons.Outlined.Storefront,
+                        label = "주변 마트 · 편의점",
+                        tint = FreshKitchenColors.TextSecondary,
+                        options = ingredient.nearbyMartOptions,
+                        onOpenUrl = onOpenUrl,
                     )
-                    Text(
-                        text = "필요량: ${ingredient.requiredAmount}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FreshKitchenColors.TextSecondary,
+                }
+                if (ingredient.onlineShoppingOptions.isNotEmpty()) {
+                    PriceOptionGroup(
+                        icon = Icons.Outlined.ShoppingBag,
+                        label = "인터넷 쇼핑",
+                        tint = FreshKitchenColors.Primary,
+                        options = ingredient.onlineShoppingOptions,
+                        onOpenUrl = onOpenUrl,
                     )
                 }
             }
+        }
+    }
+}
 
-            if (ingredient.nearbyMartOptions.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Storefront,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.TextSecondary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "주변 마트 · 편의점",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FreshKitchenColors.TextSecondary,
-                        )
-                    }
-                    ingredient.nearbyMartOptions.forEach { opt ->
-                        PriceOptionRow(option = opt, onOpenUrl = onOpenUrl)
-                    }
-                }
-            }
-
-            if (ingredient.onlineShoppingOptions.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.ShoppingBag,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.Primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "인터넷 쇼핑",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FreshKitchenColors.Primary,
-                        )
-                    }
-                    ingredient.onlineShoppingOptions.forEach { opt ->
-                        PriceOptionRow(option = opt, onOpenUrl = onOpenUrl)
-                    }
-                }
-            }
+@Composable
+private fun PriceOptionGroup(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    options: List<PriceOption>,
+    onOpenUrl: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = tint,
+            )
+        }
+        options.forEach { opt ->
+            PriceOptionRow(option = opt, onOpenUrl = onOpenUrl)
         }
     }
 }
@@ -1493,11 +1508,6 @@ private fun PriceOptionRow(
             }
         }
     }
-}
-
-private fun formatKrw(amount: Int?): String {
-    if (amount == null) return "-"
-    return "${NumberFormat.getNumberInstance(Locale.KOREA).format(amount)}원"
 }
 
 @SuppressLint("MissingPermission")
