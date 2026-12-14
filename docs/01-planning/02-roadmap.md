@@ -594,7 +594,7 @@ Phase 46의 대기 체크와 냉장고 탭의 동기화 실패 표시는, 앱을
 PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레임워크 jar를 받다가 `429 Too Many Requests`로 실패했습니다(`copyRobolectricAndroidAll`, 테스트 실행 전 중단). 코드 문제가 아니라 외부 요청 제한이므로, 매번 받지 않도록 캐시하고 실패하면 다시 시도합니다.
 - [x] **캐시**: `pr-check.yml`·`deploy-android-apk.yml`에 `~/.gradle/caches/modules-2/files-2.1/org.robolectric`를 `libs.versions.toml` 해시 키로 캐시(`actions/cache@v4`)
 - [x] **재시도**: 테스트 전에 `:app:copyRobolectricAndroidAll`만 먼저 실행하고, 실패하면 30·60·90초 간격으로 최대 4회 시도
-- [ ] **CI 확인**: 이 변경이 들어간 PR의 `Android unit tests & debug build` 통과
+- [x] **CI 확인**: PR #13(`6a6f9a1`)에서 `Android unit tests & debug build` 통과(jar 받기 첫 시도 성공, 약 4분)
 
 ### Phase 50: 서버 입력 검증·로그인 잠금 보완
 코드 점검(2026-12-14)에서 확인한 입력 검증 빈틈입니다. 모두 잘못된 값이 들어오면 PostgreSQL에서 `500`이 나거나 의미 없는 데이터가 저장되는 문제입니다. API 스펙: [04-api-spec.md](../02-architecture/04-api-spec.md)
