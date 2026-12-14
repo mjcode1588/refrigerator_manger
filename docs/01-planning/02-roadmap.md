@@ -643,6 +643,23 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 - [ ] **로그아웃 전 대기 체크 전송**: 로그아웃 시 보내지 못한 장보기 체크를 먼저 전송하고, 실패하면 확인 대화상자에서 `보내지 못한 장보기 체크 N건이 사라져요` 안내 후 선택
 - [ ] **테스트**: `MigrationTestHelper`로 v6 스키마 생성·열기 확인, 로그아웃 전 전송(성공·실패) 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 56: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서 (서버)
+2차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md)
+- [ ] **작업 전체 시간 제한**: 워커 시간 초과(120초) 뒤 빠른 경로 폴백까지 이어지면 5분을 넘겨 오래된 작업 정리(`STALE_RUNNING_JOB_MINUTES`)가 아직 도는 작업을 `FAILED`로 바꾸고, 이후 원래 작업이 `SUCCEEDED`로 덮어써 하루 한도를 넘겨 두 번 과금될 수 있었음 → 추천 생성 전체를 정리 기준보다 짧은 `tokio::time::timeout`으로 감싸고, 성공·실패 기록은 `status = 'RUNNING'`일 때만
+- [ ] **서버 재시작 뒤 멈춘 작업 정리**: `RUNNING`으로 남은 작업을 해당 가구가 상태를 조회할 때만 정리하던 것을 주기 정리 작업(`jobs.rs`)에서도 정리
+- [ ] **워커 시간 초과 사용량**: 워커가 시간 초과로 끊기면 사용량이 기록되지 않고 예약도 풀려 무료 한도 보호가 실제보다 적게 셈 → 시간 초과 시 예약을 보수적으로 기록(또는 만료까지 유지)
+- [ ] **사진 정리 순서**: 사진 파일을 DB 커밋 전에 지워, 커밋이 실패하면 품목이 없는 파일을 가리키던 문제 → 커밋 뒤 파일 삭제
+- [ ] **테스트**: 가짜 워커·LLM으로 시간 초과·덮어쓰기 방지·사용량 기록, 사진 정리 실패 시 파일 유지. `cargo test` SQLite·PostgreSQL
+
+### Phase 57: 배포·백업·컨테이너 운영 안정성
+2차 코드 점검(2026-12-14)에서 확인한 운영 항목입니다. 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md)
+- [ ] **배포 코드·이미지 일치와 실패 시 되돌리기**: VM이 `origin/main`으로 맞춰 이미지(`github.sha` 태그)와 다른 커밋의 compose·Caddyfile을 쓸 수 있었고, 헬스체크 실패 시 깨진 컨테이너가 그대로 남음 → 워크플로 커밋(`GITHUB_SHA`)으로 맞추고, 실패하면 직전 이미지 태그로 되돌려 다시 기동
+- [ ] **VM 작업 동시 실행 방지**: `deploy-server.yml`과 `setup-oci-backup.yml`이 같은 VM 체크아웃을 동시에 건드릴 수 있음 → 같은 `concurrency` 그룹
+- [ ] **백업 스크립트**: 실패 시 `*.gz.tmp`가 남아 디스크를 채우던 문제(`trap`으로 삭제), DB 컨테이너가 없을 때 성공으로 끝나던 문제(실패로 표시)
+- [ ] **백업 로그**: systemd 단위의 로그 경로 폴더 보장, `backup.log` 크기 제한
+- [ ] **컨테이너 로그·메모리**: `server/compose.prod.yml`의 `api`·`caddy`·`postgres`에 로그 크기 제한(`max-size`·`max-file`), 메모리 한도는 VM 여유를 계산해 보수적으로
+- [ ] **테스트**: `scripts/tests`에 백업 스크립트 실패 경로 테스트, `shellcheck`, `docker compose config` 검증
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -655,6 +672,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 56·57 등록(구현 전)** — 2차 코드 점검 결과: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서(56), 배포 커밋 일치·되돌리기·VM 작업 동시 실행 방지·백업 스크립트·컨테이너 로그(57). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 55 등록(구현 전)** — Room 스키마 내보내기, 파괴적 마이그레이션 범위 축소, 로그아웃 전 보내지 못한 장보기 체크 전송·안내. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 52 구현** — 알림 시각이 바뀌었을 때만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), `전체` 탭 알림 설정에 권한 상태 안내·`권한 허용`/`설정 열기`, 알림을 보내지 못한 날 `lastNotifiedDate` 미기록. 테스트 23개 추가(순수 JVM 18개 통과, Robolectric 5개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI에서 확인)·`assembleDebug` 성공. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/build.gradle.kts`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 54 구현** — 월별 통계를 `items.finished_at`(소비·폐기 시각) 기준으로 변경(마이그레이션 `0013_add_item_finished_at`, 활동 기록으로 백필 보정), 사진 정리 기준도 `finished_at`, 소비·개봉 수량에 Phase 50 수량 검증 적용, API 스펙에 `GET /items/stats`·`POST /auth/dev-login`·`PUT /media/upload/{key}`·`GET /media/{key}` 추가. 테스트 3개 추가(SQLite·PostgreSQL 각 240개 통과). (`server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/db/migrate.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/services/media.rs`, `server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
