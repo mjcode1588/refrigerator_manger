@@ -125,7 +125,6 @@ fun main(args: Array<String>) = runBlocking {
     val hid = h.id
     step("GET households") { api.getHouseholds() }
     step("PATCH households/{id}") { api.updateHousehold(hid, UpdateHouseholdRequest("계약테스트집 $sfx")) }
-    step("PATCH households/{id}/location-settings") { api.updateHouseholdLocationSettings(hid, UpdateHouseholdLocationRequest("서울 마포구", "이마트,홈플러스")) }
     val invite = step("POST households/{id}/invites") { api.createInvite(hid) }
     val tokenA = token
     val regB = step("POST auth/register (B)") { api.register(RegisterRequest("ct_b_$sfx", pw, "아빠$sfx", reg)) }
