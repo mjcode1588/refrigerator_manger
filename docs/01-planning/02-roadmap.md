@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -136,7 +136,7 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
 ### Phase 8: 앱 내 카테고리·냉장고 이름·품목·보관장소 통합 설정 및 수정
 앱에서 가구(냉장고) 이름, 내 닉네임, 가구별 커스텀 카테고리, 품목 상세 정보, 그리고 보관 장소(추가·이름/유형/아이콘 수정·상위 이동·정렬·삭제 전략)를 직접 설정·수정할 수 있도록 백엔드·Android를 확장합니다.
 - [x] **설계 문서 업데이트**: `02-storage-and-inventory.md`, `03-database-erd.md`, `04-api-spec.md`, `02-roadmap.md` 갱신
-- [ ] **UI/UX 시안 확정 (Stitch MCP)**: 설정 탭(냉장고 이름·닉네임·카테고리 관리·보관 장소 설정) 및 보관 장소/카테고리/품목 편집 바텀시트 시안 확정 *(현 환경 Stitch MCP 미연결로 기존 확정 `Fresh Kitchen Material` 시스템 준수 구현)*
+- [x] **UI/UX 시안 확정 (Stitch MCP)**: 설정 탭(냉장고 이름·닉네임·카테고리 관리·보관 장소 설정) 및 보관 장소/카테고리/품목 편집 바텀시트 시안 확정 — `전체` 탭(`4b72cc33aa35453c98c58be0d4abd9ab`), `카테고리 관리` 시트(`52d68935cadc4c4188e6037e9ff5a04b`), `보관 장소 설정` 시트(`36bb9db678124b08af990c3cddffe9ba`) *(2026-12-14 구현 후 시안 생성·대조, 앱과의 차이는 `05-ui-design-guidelines.md` 2.1절)*
 - [x] **FastAPI 백엔드(`server/`) 구현**:
   - [x] `HouseholdCategory` 모델 및 Alembic 마이그레이션(`0007_add_household_categories`), 신규/기존 가구 기본 7종 자동 시드
   - [x] `/households/{id}/categories` CRUD API(`GET`/`POST`/`PATCH`/`DELETE`, 삭제 시 `move_to_code` 일괄 이관 및 마지막 1개 보호)
@@ -371,7 +371,7 @@ Release APK 실기기/에뮬레이터 설치 시 메인화면 무한 로딩(빙�
 ### Phase 24: 멀티 LLM 티어드 라우팅 & 무료 한도 사용량 관리 (OpenAI 무료 토큰 + Gemini 무료 API)
 OpenAI Build 등급 무료 일일 토큰 안에서 대량 작업은 `gpt-5.6-luna`(`openai_bulk`, 2,000,000 tok/day)가 맡고 상위 모델 `gpt-6-luna`(`openai_premium`, 250,000 tok/day)는 최소한으로만 사용하도록 티어드 라우팅을 구성합니다. Gemini 무료 API(`gemini_free`, `gemini-3.8-flash`, `httpx` REST + Google Search Grounding)를 추가하고, 모델별 토큰·요청·웹검색 사용량을 `ai_usage_logs`에 기록해 Android에서 잔여 무료 한도를 확인·관리할 수 있게 합니다. 명세: [AI 메뉴 추천 2.5절](../03-features/05-ai-menu-recommendation.md#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24), [API 명세](../02-architecture/04-api-spec.md), [DB ERD 4.9절](../02-architecture/03-database-erd.md).
 - [x] **설계 문서 선 업데이트**: `05-ai-menu-recommendation.md`(2.5절 라우팅·무료 한도·가드 정책, 4절 Android 대시보드 UI 규칙), `04-api-spec.md`(`provider_preference`, `usage_summary`, `AiQuotaBucketStatus`, `/status` 확장, 신규 `/usage`, `429 AI_FREE_QUOTA_EXHAUSTED`), `03-database-erd.md`(`ai_usage_logs`), `02-roadmap.md` 갱신 및 Phase 24 등록
-- [ ] **Stitch MCP UI 시안**: `오늘 메뉴` 조건 카드 `AI 모델 선택`(`provider_preference`) 세그먼트, `무료 AI 사용량` 대시보드(버킷별 토큰·요청·검색 진행 바, 상태 칩, 리셋 시각), 추천 결과 카드 `이번 추천 사용량` 요약, `AI_FREE_QUOTA_EXHAUSTED` 안내 카드 시안 생성·확정 후 `05-ui-design-guidelines.md` 등록 (Android 구현 전 선행)
+- [x] **Stitch MCP UI 시안**: `오늘 메뉴` 조건 카드 `AI 모델 선택`(`provider_preference`) 세그먼트, `무료 AI 사용량` 대시보드(버킷별 토큰·요청·검색 진행 바, 상태 칩, 리셋 시각), 추천 결과 카드 `이번 추천 사용량` 요약, `AI_FREE_QUOTA_EXHAUSTED` 안내 카드 시안 생성·확정 후 `05-ui-design-guidelines.md` 등록 (Android 구현 전 선행) — 엔진 선택·사용량 대시보드(`9c8d0518c4d049a4952e117edb8d0207`), 이번 추천 사용량·소진 안내(`d7da8f4d55584384b587fbd69a2ef370`) *(2026-12-14 구현 후 생성·대조)*
 - [x] **FastAPI 백엔드(`server/`) 구현**:
   - [x] `ai_usage_logs` 모델 및 Alembic `0011_add_ai_usage_logs`(리비전 ID 32자 이내) 추가 — 인덱스 `(provider, created_at)`, `(household_id, created_at)`, `(recommendation_id)`, FK `ON DELETE SET NULL`
   - [x] `config.py`·`.env.example`에 버킷/라우팅/가드 환경변수 추가 (`OPENAI_BULK_MODEL`, `OPENAI_BULK_DAILY_TOKEN_LIMIT`, `OPENAI_PREMIUM_MODEL`, `OPENAI_PREMIUM_DAILY_TOKEN_LIMIT`, `OPENAI_QUOTA_RESET_TIMEZONE`, `GEMINI_API_KEY`, `GEMINI_MODEL`(기본 `gemini-3.8-flash`), `GEMINI_FALLBACK_MODELS`(기본 `gemini-3.5-flash-lite,gemini-4-hydrogen`), `GEMINI_DAILY_TOKEN_LIMIT`, `GEMINI_DAILY_REQUEST_LIMIT`, `GEMINI_DAILY_SEARCH_LIMIT`, `GEMINI_QUOTA_RESET_TIMEZONE`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_THINKING_BUDGET`, `AI_ROUTING_STRATEGY`, `AI_STRICT_FREE_TIER_GUARD`, `AI_QUOTA_SAFETY_MARGIN_PERCENT`, `AI_QUOTA_LOW_PERCENT`, `AI_PREMIUM_MIN_REMAINING_TOKENS`, `AI_MENU_ESTIMATED_TOKENS_PER_RUN`, `AI_MAX_OUTPUT_TOKENS_PER_CALL`, `AI_USAGE_LOG_RETENTION_DAYS`)
@@ -416,7 +416,7 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 ### Phase 28: AI 챗봇 사진 인식 결과(JSON) 붙여넣기 품목 자동 채우기
 `새 품목 등록` 시트에 **외부 AI 챗봇(ChatGPT·Claude·Gemini 등) 연계 등록**을 추가합니다. 앱이 안내 프롬프트를 복사해 주면 사용자가 챗봇에 재료 사진·유통기한 사진과 함께 붙여 넣고, 챗봇이 돌려준 JSON을 앱에 붙여 넣으면 이름·카테고리·보관 장소·수량·단위·기한이 자동으로 채워집니다. 서버·API 변경과 앱 내 LLM 호출은 없습니다(사진은 사용자가 직접 챗봇에 전달). ([보관 장소·재고 명세 2.2.2절](../03-features/02-storage-and-inventory.md))
 - [x] **설계 문서 선 업데이트 및 Phase 28 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`)
-- [ ] **UI/UX 시안 확정 (Stitch MCP)** *(현 환경 Stitch MCP 미연결로 기존 확정 `Fresh Kitchen Material` 시스템을 준수해 구현 — 후속 시안 생성·대조 필요)*
+- [x] **UI/UX 시안 확정 (Stitch MCP)**: `AI로 자동 채우기` 펼친 상태(`23b9df3db49b4b90a2898e4226545fa1`) *(2026-12-14 구현 후 생성·대조 — 처음에는 Stitch 미연결로 기존 시스템을 따라 구현)*
 - [x] **Android 구현**: 프롬프트 생성·JSON 파서(`domain/item/AiItemImport.kt`), 등록 시트 `AI로 자동 채우기` 섹션(`ui/components/AiItemImportSection.kt` — 프롬프트 복사·붙여넣기·내용 채우기), 여러 품목 순차 등록 대기열(`AddItemDraftState`)
 - [x] **검증**: `AiItemImportTest` 10개 추가, Gradle 8.12 `testDebugUnitTest`(98 passed)·`assembleDebug` 통과 (실기기 동작 및 실제 챗봇 응답으로의 확인은 미실시)
 
@@ -431,14 +431,14 @@ Phase 25에서 Rust로 포팅된 기능(인증·가구·재고·장보기·진�
 ### Phase 30: 품목 등록을 바텀시트에서 하단 탭 페이지로 전환
 `새 품목 등록`을 냉장고 탭 위에 뜨는 바텀시트(임시 창) 대신 **하단 내비게이션의 독립 탭 `등록`** 전체 페이지로 옮깁니다. 바텀시트는 쓸어내리기·바깥 터치로 쉽게 닫히고, 긴 폼(AI 붙여넣기·사진·장소·카테고리·수량·기한·메모)을 좁은 시트 안에서 스크롤해야 하며, 키보드와 겹치는 문제가 있었습니다. 입력값 보관(Phase 27 `AddItemDraftState`)과 AI 붙여넣기(Phase 28) 동작은 그대로 유지합니다. ([보관 장소·재고 명세 2.2.3절](../03-features/02-storage-and-inventory.md), [UI 디자인 지침](../04-guides/05-ui-design-guidelines.md))
 - [x] **설계 문서 선 업데이트 및 Phase 30 등록** (`02-roadmap.md`, `02-storage-and-inventory.md`, `05-ui-design-guidelines.md`)
-- [ ] **UI/UX 시안 확정 (Stitch MCP)**: `새 품목 등록 (탭 페이지)` 시안 생성 — 5개 탭 하단 내비게이션, 상단 제목·`초기화`, 하단 고정 `등록하기` CTA *(2026-12-09 생성 요청이 시간 초과로 끝나 시안 미생성. 기존 확정 `새 품목 등록 (바텀시트)` 시안의 폼 구성과 `Fresh Kitchen Material`을 그대로 따라 구현 — 후속 시안 생성·대조 필요)*
+- [x] **UI/UX 시안 확정 (Stitch MCP)**: `새 품목 등록 (탭 페이지)` 시안 생성 — 5개 탭 하단 내비게이션, 상단 제목·`초기화`, 하단 고정 `등록하기` CTA (`4c817debe86342beb284ef735a86bc47`) *(2026-12-09 요청은 시간 초과, 2026-12-14 v2 디자인 시스템으로 생성·대조 완료)*
 - [x] **Android 구현**: 하단 탭 5개(`냉장고`·`장보기`·`등록`·`오늘 메뉴`·`전체`), `AddItemScreen`(기존 시트 폼을 페이지로 이전, 하단 고정 CTA, 키보드 대응, 보관 장소 없음 안내), 냉장고 탭 `품목 추가` FAB → `등록` 탭 이동(선택 중인 보관 장소를 기본값으로 전달), 바텀시트·`isSheetOpen` 제거, 등록 성공 스낵바
 - [x] **검증**: `AddItemDraftStateTest`·`AiItemImportTest` 갱신(시트 닫기 테스트 삭제, 기본 보관 장소 테스트 추가), Gradle 8.12 `testDebugUnitTest`(97 passed)·`assembleDebug` 통과 (실기기 동작 확인은 미실시)
 
 ### Phase 31: 디자인 기준 정비 및 글자 대비(접근성) 개선
 디자인 점검 결과, Phase 13에서 앱을 Minimal Modern White(블루 `#3182F6`)로 개편했지만 디자인 지침 3절·`android/DESIGN.md`·Stitch 디자인 시스템은 이전 `Fresh Kitchen Material`(틸 `#00685F`) 기준으로 남아 있었고, D-Day 배지(2.4~3.3:1)·보조 글씨 `TextMuted`(3.0:1)·Primary 버튼 흰 글씨(3.7:1)가 WCAG AA(4.5:1)에 미달했습니다. ([UI 디자인 지침 3절](../04-guides/05-ui-design-guidelines.md))
 - [x] **설계 문서 선 업데이트 및 Phase 31 등록** (`02-roadmap.md`, `05-ui-design-guidelines.md` 3절 재작성, `android/DESIGN.md` v2)
-- [x] **Stitch 디자인 시스템 갱신**: `assets/9c307ebc22af45ef88f956585df4f82a`를 `Minimal Modern White v2`로 갱신(Primary `#1B64DA`, Noto Sans, ROUND_TWELVE, designMd), v2 기준 `새 품목 등록 (탭 페이지)` 시안 생성 요청 완료(세션 `16956867617618524606`) *(생성 응답은 성공했으나 화면 목록 반영 전이라 Screen ID 미확인)*
+- [x] **Stitch 디자인 시스템 갱신**: `assets/9c307ebc22af45ef88f956585df4f82a`를 `Minimal Modern White v2`로 갱신(Primary `#1B64DA`, Noto Sans, ROUND_TWELVE, designMd), v2 기준 `새 품목 등록 (탭 페이지)` 시안 생성 요청 완료(세션 `16956867617618524606`) *(생성 응답은 성공했으나 화면 목록 반영 전이라 Screen ID 미확인 → 2026-12-14 Phase 30 시안 `4c817debe86342beb284ef735a86bc47`로 대체. 그때 남은 `e54c2b6f8ef6438c83eba6f7a292078d`(`새 품목 등록 (전체 페이지)`)는 v1 틸 색이라 사용하지 않음)*
 - [x] **Android 구현**: `Theme.kt` v2 색상(Primary `#1B64DA`, Pressed `#174FB0`, TextMuted `#5F6B78`, 배지 글자 `#C9252F`/`#C2410C`/`#B45309`/`#047857`/`#5F6B78`), 오해 소지 토큰 이름 정리(`PrimaryTealDeep`→`Primary`, `PrimaryTeal`→`PrimaryPressed`, `PrimaryMint`→`PrimaryHighlight`, `MintGlow`→`AccentSurface`, `MintBorder`→`AccentBorder`), 가구 전환 목록 `✓` 문자 → 체크 아이콘, `전체` 탭 아이콘 `Group` → `Menu`
 - [x] **검증**: Gradle 8.12 `testDebugUnitTest`(100 passed)·`assembleDebug` 통과, 에뮬레이터(Pixel 7 Pro API 35)에서 런치·로그인 화면 v2 색상 확인
 - [ ] **에뮬레이터 로그인 후 화면별 캡처 점검** *(운영 서버 계정 로그인 필요 — 사용자 로그인 대기)*
@@ -527,6 +527,7 @@ Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 8·24·28·30 Stitch 시안 생성·확정** — 구현은 끝났지만 시안이 없던 4개 Phase의 시안 7개를 v2 디자인 시스템으로 만들고 앱 코드와 대조(상단 앱바 제거, AI 엔진 선택 칩, 상태 칩 색, 완료 문구를 앱에 맞춰 수정). 체크박스 `[x]` 처리. 앱 코드 변경 없음. (`docs/01-planning/02-roadmap.md`, `docs/04-guides/05-ui-design-guidelines.md`)
 - **2026-12-14**: **Phase 40 자동 설정 워크플로 추가** — `setup-oci-backup.yml`·`scripts/oci_backup_setup.py`로 콘솔 작업 없이 버킷·PAR·수명 주기·VM 등록·첫 업로드 확인을 수행(ampere-watcher OCI 키 재사용). 단위 테스트 9개 추가. (`.github/workflows/setup-oci-backup.yml`, `scripts/`, `docs/`)
 - **2026-12-14**: **Phase 40 등록·구현(콘솔·VM 설정 제외)** — DB 백업 OCI Object Storage 원격 복사: `scripts/upload_backup_oci.sh`(쓰기 전용 PAR + curl), `backup_db.sh` 연동, 단위 테스트 7개 통과. 남은 일: OCI 콘솔 버킷·PAR 생성, VM PAR 등록·첫 업로드 확인, 원격 백업 복원 리허설. (`scripts/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`)
 - **2026-12-14**: **Phase 37 ampere-watcher 설정 항목 보류** — 사용자 결정으로 할 일 목록에서 제외(체크박스 → 보류 메모). 코드·운영 구성 변경 없음. (`docs/01-planning/02-roadmap.md`)
