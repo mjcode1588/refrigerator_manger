@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -739,12 +739,37 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 - [x] **서버 설정 보정**: `PY_AI_WORKER_TIMEOUT_SECONDS`가 작업 전체 제한 시간을 다 써서 빠른 추천으로 넘어갈 시간이 없지 않도록 제한 — `min(설정값, 작업 제한 시간 − 90)`(상한 최소 10초), 기본값에서는 120초 그대로
 - [x] **테스트**: 워커 pytest, `cargo test` SQLite·PostgreSQL — 워커 테스트 7개 추가(`test_ai_worker.py` 28개 통과), Rust 설정 단위 테스트 1개 추가·요청 본문 테스트 확장(SQLite·PostgreSQL 각 271개 통과)
 
+### Phase 67: 어제 남긴 낮은 위험 항목 (워커·배포)
+2026-12-14 교차 검토에서 낮은 위험으로 남겨 둔 항목입니다.
+- [x] **AI 워커 인증 오류 판별**: 예외 문자열에 `api key`·`unauthorized` 등이 들어 있으면 인증 오류(`AI_AUTH_ERROR`, 서버가 빠른 추천으로 넘어가지 않는 치명 오류)로 판단 → 알려진 예외 타입(OpenAI 인증·권한 오류, Gemini `401`/`403`) 우선, LLM 출력 검증 오류에는 문자열 추측을 쓰지 않음 — `_is_auth_error`(원인 예외까지 확인), 분류기도 같은 함수 사용. Gemini 오류는 이전처럼 다음 버킷으로
+- [x] **배포 로그에 새 DB 리비전 출력**: 2026-12-15 첫 배포에서 이전 리비전(`0012`)만 기록되고 적용 후 리비전은 남지 않음 → 헬스체크 통과 뒤 `이전 → 현재` 리비전 출력
+- [x] **테스트**: 워커 pytest·ruff, 배포 스크립트 `bash -n`·shellcheck — 워커 테스트 1개 추가(29개 통과), `ruff check` 통과, 원격 스크립트 `bash -n` 통과
+
+### Phase 68: AI 메뉴 추천 패닉·예약 누수 (서버)
+2026-12-15 AI 파이프라인 교차 검토에서 확인한 항목입니다.
+- [ ] **유튜브 제목 패닉(높음)**: `html_unescape`가 엔티티 끝(`;`)을 바이트 12까지 잘라 찾아, 한글 제목(`엄마&#39;s 김치찌개`)에서 글자 중간을 잘라 패닉 → 작업이 `RUNNING`으로 남고 오늘 횟수에 잡히며, 사용량 예약이 프로세스 재시작까지 남아 버킷 사용량이 부풀어 오름 → 글자 단위로 찾기
+- [ ] **패닉 방어**: 비동기 추천 작업이 패닉하면 `FAILED`로 기록, 추천 실행 컨텍스트가 사라질 때 남은 사용량 예약 해제
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+
+### Phase 69: 새로고침이 방금 한 변경을 덮어쓰는 문제·성공 후 동기화 실패 (Android)
+2026-12-15 Android 데이터 계층 교차 검토에서 확인한 항목입니다.
+- [ ] **오래된 새로고침 응답**: 새로고침 요청이 나간 뒤 사용자가 소비·이동·등록하면, 늦게 도착한 목록이 Room을 통째로 바꿔 방금 바꾼 품목이 예전 상태로 돌아옴 → 가구별 변경 번호로 요청 이후 변경이 있으면 덮어쓰지 않음(품목·보관 장소)
+- [ ] **성공한 동작을 실패로 표시**: 서버 요청이 성공한 뒤 이어지는 목록 동기화·활동 조회가 실패하면 동작 전체를 실패로 알려, 다시 누르면 장보기 중복 추가·`냉장고에 넣기` 재시도 오류 → 서버 응답을 Room에 먼저 반영하고 뒤따르는 동기화는 실패해도 성공으로 처리
+- [ ] **알림 워커 취소 처리**: `ExpiryCheckWorker`가 `runCatching`으로 취소 예외까지 삼킴 → `runCatchingCancellable`
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
+
+### Phase 70: 활동 기록 조회 인덱스 (서버)
+- [ ] **인덱스**: 활동 기록 목록은 `household_id` + `id` 역순 키셋 조회인데 인덱스는 `(household_id, created_at)`뿐 → 마이그레이션 `0015`로 `(household_id, id)` 인덱스 추가(PostgreSQL·SQLite)
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 67 구현, Phase 68·69·70 등록** — AI 워커 인증 오류를 예외 타입 기준으로 판별(출력 검증 오류는 문자열 추측 안 함), 배포 로그에 적용 후 DB 리비전 출력. 교차 검토 결과 등록: AI 추천 유튜브 제목 패닉·예약 누수(68), Android 오래된 새로고침 덮어쓰기·성공 후 동기화 실패(69), 활동 기록 인덱스(70). (`legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `.github/workflows/deploy-server.yml`, `docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 67 등록(구현 전)** — AI 워커 인증 오류 판별을 예외 타입 기준으로, 배포 로그에 적용 후 DB 리비전 출력. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 65·66 병합 확인** — 워커 사용량 기록 오류가 `raise_error=True`로 추천 실패가 되지 않도록 `on_llm_end`에서 기록 오류는 로그만 남기게 보완. 합친 상태에서 `cargo test` SQLite·PostgreSQL 각 273개, 워커 테스트 28개 통과. (`legacy/fastapi-server/app/services/menu_agent.py`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 66 구현** — 서버가 워커 요청에 `deadline_seconds`(보정한 HTTP 제한 시간 − 5초)를 보내고, 워커는 SUPERVISOR 재시도 1회·LLM 호출마다 제한 시간을 남은 시간으로 줄이며 마감이 지나면 LLM·Gemini 검색을 시작하지 않고 `504 AI_TIMEOUT`(사용량 포함)으로 끝냄(Rust는 사용량 기록 후 `fast` 폴백). 워커 HTTP 제한 시간은 `fast` 폴백 90초를 남기도록 보정(상한 최소 10초). 워커 pytest 7개·Rust 테스트 1개 추가(SQLite·PostgreSQL 각 271개 통과). (`server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `server/tests/ai_py_worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `server/.env.example`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-14**: **Phase 65 구현** — 리프레시 토큰 회전·재사용 처리를 PostgreSQL 사용자 단위 advisory lock으로 직렬화(재사용 시 진행 중 회전의 새 토큰도 폐기), 운영 환경에서 HS256·HS384·HS512가 아닌 `JWT_ALGORITHM` 기동 차단. 테스트 2개 추가. (`server/src/routes/auth.rs`, `server/src/services/household_lock.rs`, `server/src/config.rs`, `server/tests/auth_security.rs`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)

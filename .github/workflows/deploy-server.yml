@@ -346,6 +346,8 @@ jobs:
                 exit 1
               fi
               echo "Deploy healthcheck passed! (api image ${EXPECTED_IMAGE})"
+              # Phase 67: 적용된 마이그레이션을 배포 로그에 남긴다 (조회 실패는 배포 실패로 보지 않음).
+              echo "DB revision: ${PREV_DB_REV:-unknown} -> $(db_revision || true)"
               # 여기부터는 새 버전이 정상 기동한 상태 — 아래 워커 확인·이미지 정리가 실패해도 되돌리지 않는다.
               SWITCHED=0
               if [ "$PY_AI" = "true" ]; then

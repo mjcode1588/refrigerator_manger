@@ -542,3 +542,51 @@ def test_worker_import_does_not_load_db_engine_or_jwt() -> None:
         check=True,
     )
     assert result.stdout.strip() == ""
+
+
+# --- Phase 67: 인증 오류 판별 -------------------------------------------------------
+
+
+def _openai_status_error(cls: type[Exception], status: int) -> Exception:
+    import httpx
+
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    response = httpx.Response(status, request=request)
+    return cls("error", response=response, body=None)  # type: ignore[call-arg]
+
+
+def test_is_auth_error_prefers_known_exception_types() -> None:
+    import openai
+    from pydantic import BaseModel, ValidationError
+
+    from app.services.gemini_client import GeminiError
+
+    assert menu_agent._is_auth_error(_openai_status_error(openai.AuthenticationError, 401))
+    assert menu_agent._is_auth_error(_openai_status_error(openai.PermissionDeniedError, 403))
+    # 다른 HTTP 오류는 메시지와 관계없이 인증 오류가 아니다
+    assert not menu_agent._is_auth_error(_openai_status_error(openai.BadRequestError, 400))
+    # 감싼 예외도 원인을 따라가 판별
+    try:
+        try:
+            raise _openai_status_error(openai.AuthenticationError, 401)
+        except Exception as inner:
+            raise RuntimeError("wrapped") from inner
+    except RuntimeError as wrapped:
+        assert menu_agent._is_auth_error(wrapped)
+    # Gemini 오류는 다음 버킷으로 넘어가도록 인증 오류로 보지 않는다
+    assert not menu_agent._is_auth_error(GeminiError("Gemini HTTP 401", status_code=401))
+
+    # LLM 출력 검증 오류는 출력에 'api key'·'unauthorized'가 섞여도 인증 오류가 아니다
+    class Menu(BaseModel):
+        title: int
+
+    try:
+        Menu.model_validate({"title": "unauthorized api key 김치찌개"})
+    except ValidationError as exc:
+        assert not menu_agent._is_auth_error(exc)
+    assert not menu_agent._is_auth_error(
+        menu_agent.StructuredOutputError("authentication failed?", raw_text="api key")
+    )
+    # 알 수 없는 예외는 예전처럼 문자열로 판별
+    assert menu_agent._is_auth_error(RuntimeError("AuthenticationError: invalid api key"))
+    assert not menu_agent._is_auth_error(RuntimeError("boom"))

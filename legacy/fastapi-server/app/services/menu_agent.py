@@ -1273,12 +1273,7 @@ def _classify_ai_exception(
             504,
             details=details,
         )
-    if (
-        "authentication" in err_lower
-        or "api key" in err_lower
-        or "unauthorized" in err_lower
-        or "permissiondenied" in err_lower
-    ):
+    if _is_auth_error(exc):
         return AppError(
             "AI_AUTH_ERROR",
             "OpenAI API 인증에 실패했습니다. 서버의 OPENAI_API_KEY 설정을 확인해 주세요.",
@@ -1488,13 +1483,41 @@ def build_usage_callback(
     return _UsageCallback()
 
 
-def _is_auth_error(exc: Exception) -> bool:
+_AUTH_ERROR_HINTS = ("authentication", "api key", "unauthorized", "permissiondenied")
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and current not in chain and len(chain) < 8:
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+def _is_auth_error(exc: BaseException) -> bool:
+    """OpenAI 키·권한 오류인지 (Phase 67).
+
+    `AI_AUTH_ERROR`는 서버가 빠른 추천으로 넘어가지 않는 치명 오류이므로,
+    알려진 예외 타입을 먼저 본다. LLM 출력 검증 오류(`StructuredOutputError`,
+    pydantic `ValidationError`·JSON 오류 = `ValueError`)는 메시지에 출력 내용이
+    섞이므로 문자열로 추측하지 않는다. Gemini 오류는 다음 버킷으로 넘어가도록
+    인증 오류로 보지 않는다(이전 동작 유지).
+    """
+    try:
+        import openai
+    except ImportError:  # pragma: no cover - 워커 의존성에는 항상 포함
+        openai = None  # type: ignore[assignment]
+    for err in _exception_chain(exc):
+        if openai is not None:
+            if isinstance(err, (openai.AuthenticationError, openai.PermissionDeniedError)):
+                return True
+            if isinstance(err, openai.APIStatusError):
+                return False
+        if isinstance(err, (GeminiError, StructuredOutputError, ValueError)):
+            return False
     err_lower = f"{type(exc).__name__} {exc}".lower()
-    return (
-        "authentication" in err_lower
-        or "api key" in err_lower
-        or "unauthorized" in err_lower
-    )
+    return any(hint in err_lower for hint in _AUTH_ERROR_HINTS)
 
 
 def _is_quota_error(exc: Exception) -> bool:
