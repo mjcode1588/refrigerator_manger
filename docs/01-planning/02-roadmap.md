@@ -558,6 +558,13 @@ Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.
 - [x] **워크플로 추가 (`.github/workflows/pr-check.yml`)**: `android/**`·`scripts/**` 변경 PR에서 `scripts/tests` 단위 테스트, `testDebugUnitTest`, `assembleDebug` 실행. 배포·서명·Secret 미사용, 실패 시 테스트 리포트 업로드
 - [x] **첫 실행 확인**: PR #12(`c750092`)에서 `Scripts unit tests`·`Android unit tests & debug build` 통과(약 4분). Robolectric 의존성도 GitHub 러너에서 정상 수신
 
+### Phase 45: 백업 복원 자동 검증
+복원 리허설은 Phase 37에서 수동으로 한 번만 했고, 매일 만들어지는 백업이 실제로 복원되는지는 확인하지 않았습니다. 백업 직후 자동으로 복원해 보도록 합니다. 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md) 6.8
+- [x] **검증 스크립트 (`scripts/verify_backup.sh`)**: gzip 무결성 → 임시 DB에 전체 복원 → 필수 테이블(`users`·`households`·`items`) 존재·빈 테이블 확인 → 임시 DB 삭제. 운영 DB는 읽기만
+- [x] **백업에 연결 (`scripts/backup_db.sh`)**: PostgreSQL 백업 뒤 검증 실행. 원격 복사가 실패해도 검증은 수행하고, 둘 중 하나라도 실패하면 서비스 실패로 표시. `VERIFY_BACKUP=0`으로 끌 수 있음
+- [x] **테스트**: `scripts/tests/test_verify_backup.py` 8개 — 임시 PostgreSQL 16 서버에서 실제 복원(정상, 잘린 파일, 빈 파일, SQL 오류, 테이블 누락, 빈 테이블, 백업 없음, 없는 파일). `scripts/tests` 전체 28개 통과(6개는 `oci` 패키지 없어 건너뜀)
+- [ ] **운영 VM 확인**: 배포 후 첫 03:30 KST 실행 뒤 `backup.log`에 `Backup verified by restore` 기록 확인 (Docker 경로는 로컬에서 실행 불가, 테스트는 `psql` 직접 연결 경로로 수행)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -570,6 +577,7 @@ Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 45 등록·구현** — 백업 복원 자동 검증(`verify_backup.sh`)을 일일 백업에 연결, 통합 테스트 8개. 운영 VM 확인은 미실시. (`scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-14**: **Phase 44 등록·구현** — PR 단계 Android·스크립트 자동 검사 워크플로 `pr-check.yml` 추가. (`.github/workflows/pr-check.yml`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 43 등록·완료** — 오프라인·지연 상황 Room 캐시 폴백 자동 테스트(`OfflineCacheFallbackTest` 10개, Robolectric) 추가, 오프라인 오류 문구 수정(`NetworkErrorMessages`, 테스트 3개). `testDebugUnitTest` 204개 통과. Phase 5·39의 해당 항목 체크. (`android/app/build.gradle.kts`, `android/gradle/libs.versions.toml`, `android/app/src/test/java/com/fridge/manager/data/repository/OfflineCacheFallbackTest.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 42 등록·구현** — `전체` 탭 메뉴 묶음 카드 3개에 제목 추가(시안 `4b72cc33…` 반영). `testDebugUnitTest`(191개)·`assembleDebug` 통과, 화면 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `docs/04-guides/05-ui-design-guidelines.md`)

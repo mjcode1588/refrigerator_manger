@@ -1,7 +1,7 @@
 # 01. 백엔드 개발 및 배포 가이드 (Rust Axum + SQLx / PostgreSQL · SQLite)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
 
 > [!NOTE]
@@ -207,7 +207,7 @@ SITE_ADDRESS=myfridges.duckdns.org
   sudo systemctl start fridge-db-backup.service   # 즉시 1회 실행해 확인
   systemctl list-timers fridge-db-backup.timer     # 다음 실행 시각
   ```
-- 복원 리허설(운영 DB는 건드리지 않음): 임시 DB `fridge_restore_test`를 만들어 최신 백업을 `gunzip -c … | docker exec -i server-postgres-1 psql …`로 넣고, 주요 테이블 행 수를 운영과 비교한 뒤 임시 DB를 삭제합니다.
+- 복원 리허설(운영 DB는 건드리지 않음): `scripts/verify_backup.sh`가 매일 백업 직후 자동으로 수행합니다(6.8). 수동 실행도 같은 스크립트를 씁니다.
 - 실제 복원: `docker compose -f server/compose.prod.yml stop api` → 백업을 운영 DB에 적용(백업은 `--clean --if-exists`라 기존 객체를 지우고 다시 만듦) → `up -d api`.
 
 ### 6.7 백업 원격 복사 — OCI Object Storage (Phase 40)
@@ -257,8 +257,27 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 
 **점검**
 - `systemctl list-timers fridge-db-backup.timer` — 다음 실행 시각
+- `grep "Backup verified" ~/fridge_backups/backup.log | tail -n 3` — 최근 복원 검증 결과(6.8), `grep "VERIFY FAILED" ~/fridge_backups/backup.log` — 검증 실패 기록
 - `grep -c "Uploaded to OCI" ~/fridge_backups/backup.log` — 누적 업로드 횟수, `grep ERROR ~/fridge_backups/backup.log` — 실패 기록
 - PAR 교체: 새 PAR을 만들어 위 `read` 명령으로 파일을 덮어쓴 뒤 기존 PAR 삭제
+
+### 6.8 백업 복원 자동 검증 (Phase 45)
+백업 파일이 만들어졌다는 것만으로는 복원이 되는지 알 수 없습니다. `scripts/backup_db.sh`는 PostgreSQL 백업을 만든 뒤(원격 복사 성공 여부와 무관하게) `scripts/verify_backup.sh`로 그 파일을 실제로 복원해 봅니다.
+
+| 단계 | 내용 | 실패 시 |
+| --- | --- | --- |
+| 1 | 파일 존재·크기·`gzip -t` 무결성 확인 | 종료 코드 1 |
+| 2 | 임시 DB `fridge_verify_<시각>_<PID>` 생성 후 백업 전체 복원(`ON_ERROR_STOP`) | 종료 코드 1, 첫 오류 한 줄 기록 |
+| 3 | 필수 테이블(`users`·`households`·`items`, `REQUIRED_TABLES`로 변경 가능) 존재 확인. 운영 DB에는 행이 있는데 백업에서 0행이면 실패 | 종료 코드 1 |
+| 4 | 임시 DB 삭제(성공·실패 모두) | 경고 기록 |
+
+- 운영 DB는 행 수 조회(읽기)만 합니다. 행 수가 운영과 정확히 같은지는 비교하지 않습니다(백업 이후 변경분 때문).
+- 성공 로그: `Backup verified by restore: fridge_pg_….sql.gz (N tables, M rows; users=… households=… items=…)`. 실패 로그: `VERIFY FAILED: …` — 둘 다 `~/fridge_backups/backup.log`.
+- 검증이 실패하면 `fridge-db-backup.service`가 실패 상태가 됩니다(`systemctl status fridge-db-backup.service`). 백업 파일과 원격 복사본은 지우지 않습니다.
+- 별도 설치는 없습니다. VM의 저장소가 갱신되면 다음 03:30 KST 실행부터 적용됩니다. 끄려면 서비스 환경에 `VERIFY_BACKUP=0`.
+- 수동 실행: `scripts/verify_backup.sh`(최신 백업) 또는 `scripts/verify_backup.sh ~/fridge_backups/fridge_pg_….sql.gz`. PostgreSQL 컨테이너가 꺼져 있거나 백업이 없으면 건너뜁니다(종료 코드 0).
+- 디스크: 임시 DB가 운영 DB와 비슷한 크기를 잠시 차지합니다.
+- 테스트: `scripts/tests/test_verify_backup.py` — 임시 PostgreSQL 서버에서 정상·손상 파일·SQL 오류·테이블 누락·빈 테이블·백업 없음 8개 경우 확인.
 
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
@@ -376,3 +395,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-14 | **Phase 40 백업 원격 복사** — 6.7 신설: `scripts/upload_backup_oci.sh`(버킷 단위 쓰기 전용 PAR + `curl`, `Content-MD5` 검증, 재시도, 토큰 비로그), OCI 콘솔 버킷·PAR·수명 주기 규칙 설정, VM PAR 파일(`~/.config/fridge/oci_backup_par_url`) 등록, 원격 백업 복원·점검 절차 | `scripts/backup_db.sh`, `scripts/upload_backup_oci.sh`, `scripts/tests/test_upload_backup_oci.py`, `scripts/systemd/fridge-db-backup.service`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | **Phase 40 자동 설정** — 6.7에 GitHub Actions `Set up OCI Object Storage DB Backup`(ampere-watcher OCI 키 재사용·지문 재계산, 버킷·수명 주기·쓰기 전용 PAR 발급, VM 등록, 첫 업로드 확인) 절차 추가, 기존 콘솔 절차는 수동 대안으로 정리 | `.github/workflows/setup-oci-backup.yml`, `scripts/oci_backup_setup.py`, `scripts/tests/test_oci_backup_setup.py`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | 6.7 자동 설정 첫 실행 결과(VM에 OCI 개인 키 없음, OCI 변경 없음)와 대안 `OCI_BACKUP_PAR_URL` Secret 경로 추가 | `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | **Phase 45 백업 복원 자동 검증** — 6.8 신설: 매일 백업 직후 임시 DB에 복원해 필수 테이블을 확인하고 삭제(`scripts/verify_backup.sh`), 원격 복사가 실패해도 검증 수행, 6.6 리허설·6.7 점검 항목 갱신 | `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md` |

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # OCI VM 일일 DB 자동 백업 + 로테이션 + OCI Object Storage 원격 복사 스크립트
 # 실행: systemd 타이머 scripts/systemd/fridge-db-backup.{service,timer} (매일 03:30 KST)
-# 원격 복사: scripts/upload_backup_oci.sh (PAR 설정 시). 절차: docs/04-guides/01-backend-setup.md 6.6·6.7
+# 원격 복사: scripts/upload_backup_oci.sh (PAR 설정 시), 복원 검증: scripts/verify_backup.sh
+# 절차: docs/04-guides/01-backend-setup.md 6.6·6.7·6.8
 
 set -euo pipefail
 
@@ -70,4 +71,16 @@ echo "[$(date -u '+%F %T UTC')] Rotation complete (retention=${RETENTION_DAYS}d)
 
 # Phase 40: VM 밖 원격 복사 (OCI Object Storage, 쓰기 전용 PAR). PAR 미설정이면 건너뜀.
 # 업로드가 실패해도 로컬 백업은 남기고, 종료 코드 1로 systemd 서비스 실패를 표시한다.
-"${APP_DIR}/scripts/upload_backup_oci.sh" "${OUT_FILE}"
+UPLOAD_STATUS=0
+"${APP_DIR}/scripts/upload_backup_oci.sh" "${OUT_FILE}" || UPLOAD_STATUS=$?
+
+# Phase 45: 방금 만든 PostgreSQL 백업을 임시 DB에 복원해 보고 지운다 (VERIFY_BACKUP=0 이면 건너뜀).
+# 원격 복사가 실패해도 검증은 하고, 둘 중 하나라도 실패하면 종료 코드 1.
+VERIFY_STATUS=0
+if [ "${VERIFY_BACKUP:-1}" != "0" ] && [[ "${OUT_FILE}" == *.sql.gz ]]; then
+  "${APP_DIR}/scripts/verify_backup.sh" "${OUT_FILE}" || VERIFY_STATUS=$?
+fi
+
+if [ "${UPLOAD_STATUS}" -ne 0 ] || [ "${VERIFY_STATUS}" -ne 0 ]; then
+  exit 1
+fi

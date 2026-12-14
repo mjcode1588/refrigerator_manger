@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# DB 백업 복원 검증 (Phase 45)
+# 최신 백업(또는 인자로 준 파일)을 임시 DB에 실제로 복원해 보고, 주요 테이블이 들어 있는지 확인한 뒤 임시 DB를 지운다.
+# 운영 DB는 읽기(행 수 조회)만 한다. backup_db.sh 가 백업·원격 복사 뒤에 호출한다.
+# 수동 실행: scripts/verify_backup.sh [백업 파일]. 절차: docs/04-guides/01-backend-setup.md 6.8
+#
+# 환경 변수
+#   BACKUP_DIR         백업 폴더 (기본 ~/fridge_backups)
+#   REQUIRED_TABLES    반드시 복원돼야 하는 테이블 (기본 "users households items")
+#   VERIFY_PG_MODE     docker(기본): compose 의 postgres 컨테이너 안에서 psql 실행
+#                      direct: 이 셸의 psql 을 PGHOST/PGPORT 로 직접 실행 (테스트용)
+
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+BACKUP_DIR="${BACKUP_DIR:-$HOME/fridge_backups}"
+COMPOSE_FILE="${APP_DIR}/server/compose.prod.yml"
+ENV_FILE="${APP_DIR}/server/.env"
+REQUIRED_TABLES="${REQUIRED_TABLES:-users households items}"
+VERIFY_PG_MODE="${VERIFY_PG_MODE:-docker}"
+
+log() { echo "[$(date -u '+%F %T UTC')] $*"; }
+fail() { log "VERIFY FAILED: $*" >&2; exit 1; }
+
+read_env_value() {
+  local key="$1" default_val="$2" line val
+  [ -f "${ENV_FILE}" ] || { printf '%s' "${default_val}"; return; }
+  line="$(grep -E "^[[:space:]]*${key}=" "${ENV_FILE}" | tail -n 1 || true)"
+  [ -n "${line}" ] || { printf '%s' "${default_val}"; return; }
+  val="${line#*=}"
+  val="${val%$'\r'}"
+  if [[ "${val}" =~ ^\"(.*)\"$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  elif [[ "${val}" =~ ^\'(.*)\'$ ]]; then
+    val="${BASH_REMATCH[1]}"
+  fi
+  printf '%s' "${val:-$default_val}"
+}
+
+POSTGRES_USER="${POSTGRES_USER:-$(read_env_value POSTGRES_USER fridge_user)}"
+POSTGRES_DB="${POSTGRES_DB:-$(read_env_value POSTGRES_DB fridge)}"
+
+# psql 실행 위치를 한곳에서 정한다 (표준 입력은 그대로 전달)
+pg_psql() {
+  if [ "${VERIFY_PG_MODE}" = "direct" ]; then
+    psql -U "${POSTGRES_USER}" -v ON_ERROR_STOP=1 -X -q "$@"
+  else
+    docker compose -f "${COMPOSE_FILE}" exec -T postgres \
+      psql -U "${POSTGRES_USER}" -v ON_ERROR_STOP=1 -X -q "$@"
+  fi
+}
+
+# 1) 대상 백업 파일
+BACKUP_FILE="${1:-}"
+if [ -z "${BACKUP_FILE}" ]; then
+  BACKUP_FILE="$(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'fridge_pg_*.sql.gz' 2>/dev/null | sort | tail -n 1 || true)"
+fi
+if [ -z "${BACKUP_FILE}" ]; then
+  log "No PostgreSQL backup (fridge_pg_*.sql.gz) in ${BACKUP_DIR}; skipping verification."
+  exit 0
+fi
+[ -f "${BACKUP_FILE}" ] || fail "backup file not found: ${BACKUP_FILE}"
+[ -s "${BACKUP_FILE}" ] || fail "backup file is empty: ${BACKUP_FILE}"
+gzip -t "${BACKUP_FILE}" 2>/dev/null || fail "backup file is not a valid gzip archive: ${BACKUP_FILE}"
+
+if [ "${VERIFY_PG_MODE}" != "direct" ]; then
+  if ! command -v docker >/dev/null 2>&1 || \
+     ! docker compose -f "${COMPOSE_FILE}" ps --status running --services 2>/dev/null | grep -qx "postgres"; then
+    log "PostgreSQL container is not running; skipping verification."
+    exit 0
+  fi
+fi
+
+# 2) 임시 DB에 복원 (끝나면 성공·실패와 무관하게 삭제)
+TMP_DB="fridge_verify_$(date -u '+%Y%m%d%H%M%S')_$$"
+cleanup() {
+  pg_psql -d postgres -c "DROP DATABASE IF EXISTS \"${TMP_DB}\"" >/dev/null 2>&1 || \
+    log "WARNING: could not drop temporary database ${TMP_DB}; drop it manually." >&2
+}
+trap cleanup EXIT
+
+pg_psql -d postgres -c "CREATE DATABASE \"${TMP_DB}\"" >/dev/null || fail "could not create temporary database"
+RESTORE_ERR="$(mktemp)"
+if ! gunzip -c "${BACKUP_FILE}" | pg_psql -d "${TMP_DB}" >/dev/null 2>"${RESTORE_ERR}"; then
+  first_error="$(grep -m1 -i 'error' "${RESTORE_ERR}" || head -n 1 "${RESTORE_ERR}")"
+  rm -f "${RESTORE_ERR}"
+  fail "restore into temporary database failed: ${first_error}"
+fi
+rm -f "${RESTORE_ERR}"
+
+# 3) 테이블별 행 수 ("테이블=행수" 한 줄씩)
+COUNT_SQL="SELECT table_name || '=' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
+RESTORED_COUNTS="$(pg_psql -d "${TMP_DB}" -At -c "${COUNT_SQL}")" || fail "could not read restored tables"
+LIVE_COUNTS="$(pg_psql -d "${POSTGRES_DB}" -At -c "${COUNT_SQL}" 2>/dev/null || true)"
+
+count_of() { # $1=목록 $2=테이블 → 행 수(없으면 빈 문자열)
+  printf '%s\n' "$1" | awk -F= -v t="$2" '$1 == t { print $2; exit }'
+}
+
+[ -n "${RESTORED_COUNTS}" ] || fail "restored database has no tables"
+
+# 4) 필수 테이블 확인
+for table in ${REQUIRED_TABLES}; do
+  restored="$(count_of "${RESTORED_COUNTS}" "${table}")"
+  [ -n "${restored}" ] || fail "required table '${table}' is missing from the backup"
+  live="$(count_of "${LIVE_COUNTS}" "${table}")"
+  if [ "${restored}" = "0" ] && [ -n "${live}" ] && [ "${live}" != "0" ]; then
+    fail "required table '${table}' is empty in the backup but has ${live} rows in the live database"
+  fi
+done
+
+# 운영에는 있는데 백업에 없는 테이블은 경고만 (백업 이후 마이그레이션일 수 있음)
+while IFS='=' read -r table _; do
+  [ -n "${table}" ] || continue
+  [ -n "$(count_of "${RESTORED_COUNTS}" "${table}")" ] || log "WARNING: table '${table}' exists in the live database but not in the backup."
+done <<< "${LIVE_COUNTS}"
+
+TABLE_COUNT="$(printf '%s\n' "${RESTORED_COUNTS}" | grep -c '=')"
+ROW_TOTAL="$(printf '%s\n' "${RESTORED_COUNTS}" | awk -F= '{ s += $2 } END { print s + 0 }')"
+SUMMARY=""
+for table in ${REQUIRED_TABLES}; do
+  SUMMARY="${SUMMARY} ${table}=$(count_of "${RESTORED_COUNTS}" "${table}")"
+done
+log "Backup verified by restore: $(basename "${BACKUP_FILE}") (${TABLE_COUNT} tables, ${ROW_TOTAL} rows;${SUMMARY})"
