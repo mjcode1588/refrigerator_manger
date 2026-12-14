@@ -37,6 +37,10 @@
   1. `restrict` (기본값): 하위 항목이 있으면 삭제 거부 (비어있는 장소는 즉시 확인 후 삭제)
   2. `move`: 하위 장소/품목을 지정한 다른 장소(또는 상위 장소)로 이동 후 삭제 (앱에서 이동 대상 피커 제공)
   3. `cascade`: 하위 장소 및 소속 품목 일괄 삭제 (2차 확인 다이얼로그 필수)
+- **동시 변경 안전성 (Phase 60)**: 가족 여러 명이 같은 가구를 동시에 바꿔도 트리와 품목이 깨지지 않도록 서버가 직렬화함(PostgreSQL 기준, SQLite는 쓰기 트랜잭션이 원래 직렬화됨).
+  - 보관 장소 생성(상위 지정)·이동·삭제와 카테고리 생성·수정은 판단 전에 가구 단위 잠금(`pg_advisory_xact_lock`, 보관 장소·카테고리 범위 분리)을 잡음 → 두 장소를 동시에 서로의 하위로 옮겨도 하나만 성공(`LOCATION_CYCLE_DETECTED`), 같은 이름 카테고리 동시 추가도 하나만 성공(`CATEGORY_NAME_DUPLICATE`).
+  - 삭제는 대상 장소 행을 `FOR UPDATE`로 잠근 뒤 비어 있는지 확인함. 품목 등록·이동·`냉장고에 넣기`는 장소 행을 `FOR KEY SHARE`로 조회하므로, 동시에 오면 먼저 끝난 쪽 기준으로 `restrict` 삭제가 거부되거나 품목 쪽이 `404 LOCATION_NOT_FOUND`가 됨. 이전에는 확인과 삭제 사이에 들어온 품목이 FK `ON DELETE CASCADE`로 조용히 함께 지워질 수 있었음(FK 정의는 그대로 두고 잠금으로 해결).
+- **변경 없는 수정**: 보관 장소·카테고리·장보기 `PATCH`에서 실제로 바뀐 값이 없으면 활동 기록(`UPDATED`/`MOVED`)을 남기지 않음(Phase 60).
 - **하위 포함 조회**: `주방 양문형 냉장고`를 선택하면 해당 장소와 모든 하위 구역의 품목을 한 번에 볼 수 있는 토글(`하위 구역 포함`) 제공.
 
 ---
@@ -181,4 +185,5 @@
 | 2026-12-09 | 먹고 남긴 양 기록 기본값을 50%에서 100% 남음(프리셋 미선택)으로 변경, 먹은 양 입력 전 기록 버튼 비활성(`Phase 33`) | `docs/03-features/02-storage-and-inventory.md`, `android/` |
 | 2026-12-10 | 여러 개 중 1개를 일부만 먹은 경우를 위한 `1{단위} 기준` 프리셋(`1/4`·`반`·`1{단위} 다`) 추가, 표시 조건(수량 > 1, 셀 수 있는 단위)과 전체 기준 프리셋 이름 구분(`Phase 35`) | `docs/03-features/02-storage-and-inventory.md`, `android/.../ui/screens/InventoryScreen.kt`, `android/.../domain/item/ConsumePresets.kt` |
 | 2026-12-14 | 화면 상태·오류 처리 정리(`Phase 53`) — 가구 전환 시 필터 초기화, 자정(KST) 이후 화면 복귀 시 D-Day 재계산, `+N일` 빠른 입력 KST 기준, 품목 동작 오류 문구 통일, 소비 성공 후 이력 새로고침 실패 분리 | `docs/03-features/02-storage-and-inventory.md`, `android/.../ui/screens/InventoryScreen.kt`, `android/.../domain/usecase/KstToday.kt`, `android/.../ui/main/MainViewModel.kt`, `android/.../core/network/NetworkErrorMessages.kt` |
+| 2026-12-14 | 동시 변경 안전성(`Phase 60`) — 보관 장소 삭제·순환 검사·카테고리 이름 중복을 가구 단위 잠금·장소 행 잠금으로 직렬화, 변경 없는 `PATCH`는 활동 기록 제외 | `server/src/services/household_lock.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs` |
 | 2026-12-14 | 사진 압축 처리 규칙 추가(`Phase 61`) — 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩, EXIF 방향(회전·반전) 반영, 최저 품질로도 용량을 넘으면 크기를 `0.8`배씩 줄여 다시 압축·끝내 넘으면 첨부 거절 | `docs/03-features/02-storage-and-inventory.md`, `android/.../core/media/ImageCompressor.kt` |

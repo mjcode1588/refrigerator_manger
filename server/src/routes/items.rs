@@ -23,6 +23,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::services::activity::record_activity;
 use crate::services::categories::validate_category_code;
+use crate::services::household_lock::key_share_suffix;
 use crate::services::locations::{StorageLocation, build_location_paths, collect_descendant_ids};
 use crate::services::media::{
     build_media_url, build_upload_url, delete_media_file, extract_household_id_from_media_key,
@@ -339,13 +340,14 @@ async fn get_item_for_update(tx: &mut Tx, household_id: i64, item_id: i64) -> Ap
     check_item_household(item, household_id)
 }
 
+/// 보관 장소가 가구 소속인지 확인한다. PostgreSQL 에서는 장소 행을 `FOR KEY SHARE` 로 잠가, 같은 장소를
+/// 삭제 중인 요청이 있으면 끝날 때까지 기다린 뒤 삭제됐으면 `false`(→ 404)가 되게 한다 (Phase 60).
 async fn location_belongs(tx: &mut Tx, location_id: i64, household_id: i64) -> AppResult<bool> {
-    let row = tx
-        .fetch_optional(
-            "SELECT household_id FROM storage_locations WHERE id = $1",
-            params![location_id],
-        )
-        .await?;
+    let sql = format!(
+        "SELECT household_id FROM storage_locations WHERE id = $1{}",
+        key_share_suffix(tx)
+    );
+    let row = tx.fetch_optional(&sql, params![location_id]).await?;
     Ok(match row {
         Some(r) => r.get::<i64>("household_id")? == household_id,
         None => false,

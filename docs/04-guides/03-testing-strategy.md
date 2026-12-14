@@ -34,7 +34,7 @@ flowchart TB
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
 | **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 64개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (189개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (193개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
 | **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0013`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
@@ -54,6 +54,7 @@ flowchart TB
    - 등록·수량 수정·부분 소비·전량 소비(`CONSUMED`)·폐기(`DISCARDED`) 시 `activity_logs`가 **동일 트랜잭션 내**에 함께 기록되는지 검증
    - 공백 문자열 필드 `NULL` 정규화 검증
    - **동시 요청 (Phase 51, `concurrency.rs`)**: 같은 품목 동시 소비·묶음 소비 후 수량 정확, 같은 장보기 항목 동시 입고 → 품목 1개(`409 SHOPPING_ITEM_ALREADY_MOVED`), 동시 가입 → 인원 상한 유지. `join_all`로 동시에 보내므로 `TEST_PG_URL`(PostgreSQL READ COMMITTED)에서 의미가 있고, SQLite에서도 같은 결과를 확인
+   - **동시 요청 (Phase 60, `concurrency.rs`)**: 보관 장소 `restrict` 삭제 + 같은 장소 품목 등록 → 삭제 `409 LOCATION_NOT_EMPTY`·품목 유지 또는 삭제 성공·품목 `404`(품목이 조용히 사라지지 않음), 두 장소를 서로의 하위로 동시 이동 → 하나만 성공·트리에 모든 장소 유지, 같은 이름 카테고리 동시 생성 → `201`·`409 CATEGORY_NAME_DUPLICATE`. 변경 없는 `PATCH`(보관 장소·카테고리·장보기) 활동 기록 미생성은 `inventory_hardening.rs`
 5. **AI 메뉴 추천 (`menu_recommendations`)**: stub 모드 API, fast 파이프라인·티어드 라우팅(가짜 LLM 주입), Gemini/OpenAI HTTP 클라이언트(로컬 mock HTTP 서버) 검증
 
 ### 2.3 디렉토리 구조 (`server/tests/`)
@@ -67,14 +68,14 @@ server/tests/
 ├── auth_security.rs               # Fail-Fast, 토큰 재사용 감지, Rate Limiting, 운영 설정
 ├── inventory_categories.rs        # 카테고리
 ├── inventory_locations_items.rs   # 자유 트리 CRUD, 순환 참조 방지, 품목·변경 이력
-├── inventory_hardening.rs         # 미디어 업로드/다운로드·월간 통계 하드닝, 통계 기준 시각 `finished_at`(Phase 54)·`0013` 백필, 사진 정리 DB 실패 시 파일 유지(Phase 56)
+├── inventory_hardening.rs         # 미디어 업로드/다운로드·월간 통계 하드닝, 통계 기준 시각 `finished_at`(Phase 54)·`0013` 백필, 사진 정리 DB 실패 시 파일 유지(Phase 56), 변경 없는 `PATCH` 활동 기록 제외(Phase 60)
 ├── shopping_items_api.rs          # 가구 공유 장보기 리스트 CRUD·구매 토글·중복 방지
 ├── input_validation.rs            # Phase 50 입력 검증(수량 범위·묶음 합계, 소비·개봉 수량(Phase 54), sort_order 범위, 검색어 길이·LIKE 이스케이프)·로그인 잠금 만료 후 카운터
 ├── diagnostics_api.rs / feedback_api.rs / releases_api.rs   # 진단 리포트·기능 제안 인박스·인증 APK 배포
 ├── ai_menu_api.rs                 # 메뉴 추천 API(stub/live+가짜 LLM), 일일 한도, Phase 23/24 계약, 작업 제한 시간·늦은 결과 덮어쓰기 방지·주기 정리(Phase 56)
 ├── ai_menu_agent.rs               # 재고 스냅샷·지역 해석·URL 정제·재매칭·fast 파이프라인·라우팅 단위 테스트
 ├── ai_llm_clients.rs              # Gemini REST·OpenAI Chat Completions 구조화 호출 (mock HTTP 서버)
-├── concurrency.rs                 # Phase 51 동시 요청(소비·입고·가입) 직렬화
+├── concurrency.rs                 # Phase 51 동시 요청(소비·입고·가입) 직렬화, Phase 60 보관 장소 삭제·순환·카테고리 이름
 └── parity_regressions.rs          # 차등 비교에서 발견된 불일치 회귀 테스트
 ```
 
@@ -299,6 +300,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 60 반영** — `concurrency.rs` 3개(보관 장소 `restrict` 삭제·품목 등록 동시 요청, 반대 방향 상위 장소 동시 이동, 같은 이름 카테고리 동시 생성), `inventory_hardening.rs` 1개(변경 없는 `PATCH` 활동 기록 제외). 통합 테스트 183 → 187개, SQLite·PostgreSQL 각 251개 통과. (`server/tests/concurrency.rs`, `server/tests/inventory_hardening.rs`)
 - **2026-12-14**: **Phase 59 반영** — `household_ownership.rs` 6개 추가(혼자 남은 방장 탈퇴 시 초대 코드 삭제·참여 거부, 방장 없는 가구 참여 `409`, 방장 넘기기 후 탈퇴·활동 기록, 넘기기 오류, 탈퇴 ↔ 참여 동시 요청, 넘기기 동시 요청). 2.1절 개수 갱신(단위 64개 + 통합 189개 = 253개, SQLite·PostgreSQL 16 모드 각각 통과). (`server/tests/household_ownership.rs`)
 - **2026-12-14**: **Phase 61 반영** — 3.8절 신설(`PhotoSizingTest` 14개: `inSampleSize` 계산, EXIF 방향 → 회전·반전, 용량 초과 시 크기 축소 반복). 컴파일된 클래스로 직접 실행해 기존 `ImageCompressorTest`와 함께 17개 통과, 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). `assembleDebug`·`compileDebugUnitTestKotlin` 성공. (`android/app/src/main/java/com/fridge/manager/core/media/PhotoSizing.kt`, `android/app/src/test/java/com/fridge/manager/core/media/PhotoSizingTest.kt`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — `test_backup_db.py`가 CI에서 간헐 실패하던 원인(스크립트의 `pipefail` + `grep -q` SIGPIPE 경합)을 스크립트에서 제거. 테스트 변경 없음. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)
