@@ -613,9 +613,11 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ### Phase 52: 유통기한 알림 시각 변경 반영·알림 권한 안내 (Android)
 코드 점검(2026-12-14)에서 확인한 알림 문제입니다. 명세: [03-expiry-notification.md](../03-features/03-expiry-notification.md)
-- [ ] **알림 시각 변경 반영**: `ExpiryCheckWorker` 예약이 `ExistingPeriodicWorkPolicy.UPDATE`라, 한 번 실행된 뒤에는 첫 실행 기준 24시간 주기가 유지되어 알림 시각을 바꿔도 반영되지 않을 수 있었고, `refreshAll`마다 다시 예약됨 → 예약한 시·분을 저장해 바뀌었을 때만 다시 예약(`CANCEL_AND_REENQUEUE`), 같으면 `KEEP`
-- [ ] **알림 권한 안내**: Android 13+에서 권한을 거부하면 설정에서 알림을 켜도 아무 안내 없이 알림이 오지 않음 → `전체` 탭 알림 설정에 권한 상태와 `권한 허용`(또는 시스템 설정 열기) 버튼, 알림을 켤 때 권한 요청. 알림을 보내지 못한 날은 `lastNotifiedDate`를 기록하지 않음
-- [ ] **테스트**: 예약 지연 계산·알림 대상 필터를 순수 함수로 분리해 단위 테스트, 예약 정책(시각 변경 시만 재예약) 테스트
+- [x] **알림 시각 변경 반영**: `ExpiryCheckWorker` 예약이 `ExistingPeriodicWorkPolicy.UPDATE`라, 한 번 실행된 뒤에는 첫 실행 기준 24시간 주기가 유지되어 알림 시각을 바꿔도 반영되지 않을 수 있었고, `refreshAll`마다 다시 예약됨 → 예약한 시·분을 저장해 바뀌었을 때만 다시 예약(`CANCEL_AND_REENQUEUE`), 같으면 `KEEP` — `DataStore` `scheduled_hour`·`scheduled_minute`, `ExpiryCheckScheduler`. 대기 중인 작업이 없거나 저장된 시각이 없을 때도 다시 예약, 끄기·로그아웃 시 저장 시각 삭제
+- [x] **알림 권한 안내**: Android 13+에서 권한을 거부하면 설정에서 알림을 켜도 아무 안내 없이 알림이 오지 않음 → `전체` 탭 알림 설정에 권한 상태와 `권한 허용`(또는 시스템 설정 열기) 버튼, 알림을 켤 때 권한 요청. 알림을 보내지 못한 날은 `lastNotifiedDate`를 기록하지 않음 — 시트 안 한 줄 안내(`NotificationPermissionNotice`, 새 화면이 아니라 Stitch 시안 없음), 시스템 설정에서 알림을 끈 경우(`areNotificationsEnabled() == false`)도 `설정 열기`로 안내, 화면 복귀 시 다시 확인. `NotificationHelper.showExpirySummary`가 보냈는지 `Boolean` 반환
+- [x] **테스트**: 예약 지연 계산·알림 대상 필터를 순수 함수로 분리해 단위 테스트, 예약 정책(시각 변경 시만 재예약) 테스트 — `ExpiryAlertScheduleTest` 12개, `NotificationPermissionStateTest` 6개(순수 JVM 18개 통과), `ExpiryCheckSchedulerTest` 5개(Robolectric + `work-testing`, 컴파일만 확인). `compileDebugUnitTestKotlin`·`assembleDebug` 성공
+- [ ] **전체 테스트 실행**: 작업 환경에서 Maven Central `429`로 Robolectric jar(`android-all-instrumented`)를 받지 못해 `testDebugUnitTest` 전체(`ExpiryCheckSchedulerTest` 포함)는 미실행 → PR 검사(CI)에서 확인
+- [ ] **실기기 확인**: 알림 시각 변경 후 다음 날 새 시각에 알림, 권한 거부·다시 묻지 않음·시스템 설정 끄기별 안내와 버튼 동작 (KVM 없어 미실시)
 
 ### Phase 53: 화면 상태·오류 처리 정리 (Android)
 코드 점검(2026-12-14)에서 확인한, 사용자에게 잘못된 정보가 보이는 문제들입니다.
@@ -638,6 +640,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 52 구현** — 알림 시각이 바뀌었을 때만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), `전체` 탭 알림 설정에 권한 상태 안내·`권한 허용`/`설정 열기`, 알림을 보내지 못한 날 `lastNotifiedDate` 미기록. 테스트 23개 추가(순수 JVM 18개 통과, Robolectric 5개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI에서 확인)·`assembleDebug` 성공. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/build.gradle.kts`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 49 등록·구현, Phase 50–53 등록(구현 전)** — CI Robolectric jar 캐시·재시도. 코드 점검으로 찾은 서버 입력 검증·로그인 잠금(50), PostgreSQL 동시 요청 안전성(51), 알림 시각·권한(52), Android 화면 상태·오류 처리(53) 등록. (`.github/workflows/pr-check.yml`, `.github/workflows/deploy-android-apk.yml`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 48 등록·구현** — 만료 후 7일 지난 리프레시 토큰·초대 코드를 주기 정리 작업에서 삭제. 서버 테스트 3개 추가(SQLite·PostgreSQL 각 227개 통과). 운영 확인은 미실시. (`server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `server/tests/auth_security.rs`, `docs/02-architecture/03-database-erd.md`)
 - **2026-12-14**: **Phase 47 등록·구현** — 연결 복구를 감지해 밀린 장보기 체크·동기화 실패를 스스로 다시 동기화. 테스트 5개 추가(전체 218개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)

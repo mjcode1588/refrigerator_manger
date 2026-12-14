@@ -3,8 +3,6 @@ package com.fridge.manager.core.notification
 import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.fridge.manager.core.database.ItemDao
@@ -15,14 +13,12 @@ import com.fridge.manager.data.repository.toItemEntity
 import com.fridge.manager.domain.item.ExpiryAlertEntry
 import com.fridge.manager.domain.item.ExpiryNotificationText
 import com.fridge.manager.domain.item.ItemLots
-import com.fridge.manager.domain.model.ExpiryState
+import com.fridge.manager.domain.notification.ExpiryAlertFilter
+import com.fridge.manager.domain.notification.ScheduleAction
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import java.time.Duration
 import java.time.LocalDate
-import java.time.ZonedDateTime
-import java.util.concurrent.TimeUnit
 
 @HiltWorker
 class ExpiryCheckWorker @AssistedInject constructor(
@@ -33,7 +29,6 @@ class ExpiryCheckWorker @AssistedInject constructor(
     private val tokenStorage: TokenStorage,
     private val notificationPreferences: NotificationPreferences,
     private val notificationHelper: NotificationHelper,
-    private val calculateDDayUseCase: CalculateDDayUseCase,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -57,18 +52,16 @@ class ExpiryCheckWorker @AssistedInject constructor(
 
         val cutoffIso = today.plusDays(settings.alertDays.toLong()).toString()
         val candidates = itemDao.getExpiringItems(householdId, cutoffIso)
-        val alertItems = candidates.filter { item ->
-            val (_, state) = calculateDDayUseCase(item.expiryDate, settings.alertDays, today)
-            when (state) {
-                ExpiryState.EXPIRED -> settings.includeExpired
-                ExpiryState.TODAY, ExpiryState.EXPIRING_SOON -> true
-                else -> false
-            }
-        }
+        val alertItems = ExpiryAlertFilter.select(
+            items = candidates,
+            expiryDate = { it.expiryDate },
+            alertDays = settings.alertDays,
+            includeExpired = settings.includeExpired,
+            today = today,
+        )
 
         val content = ExpiryNotificationText.build(
-            alertItems.map { item ->
-                val (dDay, _) = calculateDDayUseCase(item.expiryDate, settings.alertDays, today)
+            alertItems.map { (item, dDay) ->
                 ExpiryAlertEntry(
                     name = item.name,
                     unit = item.unit,
@@ -86,8 +79,11 @@ class ExpiryCheckWorker @AssistedInject constructor(
             },
         )
         if (content != null) {
-            notificationHelper.showExpirySummary(content.title, content.body)
-            notificationPreferences.setLastNotifiedDate(todayIso)
+            // Phase 52: 권한이 없어 실제로 보내지 못한 날은 기록하지 않는다 (권한을 켜면 같은 날 다시 시도)
+            val posted = notificationHelper.showExpirySummary(content.title, content.body)
+            if (posted) {
+                notificationPreferences.setLastNotifiedDate(todayIso)
+            }
         }
 
         return Result.success()
@@ -96,27 +92,18 @@ class ExpiryCheckWorker @AssistedInject constructor(
     companion object {
         const val WORK_NAME = "daily_expiry_check"
 
-        fun scheduleDaily(context: Context, hour: Int, minute: Int) {
-            val now = ZonedDateTime.now(CalculateDDayUseCase.KST_ZONE)
-            var nextRun = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
-            if (!nextRun.isAfter(now)) {
-                nextRun = nextRun.plusDays(1)
-            }
-            val initialDelayMinutes = Duration.between(now, nextRun).toMinutes().coerceAtLeast(1)
+        /**
+         * Phase 52: 알림 시각이 바뀌었거나 예약이 없을 때만 다시 예약(`CANCEL_AND_REENQUEUE`), 같으면 유지(`KEEP`).
+         */
+        suspend fun scheduleDaily(
+            context: Context,
+            hour: Int,
+            minute: Int,
+            store: ScheduledAlertTimeStore,
+        ): ScheduleAction = ExpiryCheckScheduler(WorkManager.getInstance(context), store).schedule(hour, minute)
 
-            val request = PeriodicWorkRequestBuilder<ExpiryCheckWorker>(24, TimeUnit.HOURS)
-                .setInitialDelay(initialDelayMinutes, TimeUnit.MINUTES)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                request,
-            )
-        }
-
-        fun cancel(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        suspend fun cancel(context: Context, store: ScheduledAlertTimeStore) {
+            ExpiryCheckScheduler(WorkManager.getInstance(context), store).cancel()
         }
     }
 }

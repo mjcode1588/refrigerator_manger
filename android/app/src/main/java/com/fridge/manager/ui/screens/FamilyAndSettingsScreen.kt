@@ -77,9 +77,12 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.domain.notification.NotificationPermissionState
 import com.fridge.manager.ui.components.CategoryManagementBottomSheet
 import com.fridge.manager.ui.components.DiagnosticLogBottomSheet
 import com.fridge.manager.ui.components.FeatureRequestBottomSheet
+import com.fridge.manager.ui.components.NotificationPermissionNotice
+import com.fridge.manager.ui.components.rememberNotificationPermissionController
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
@@ -149,6 +152,9 @@ fun FamilyAndSettingsScreen(
     var showActivitySheet by remember { mutableStateOf(false) }
     var showDiagnosticSheet by remember { mutableStateOf(false) }
     var showFeatureRequestSheet by remember { mutableStateOf(false) }
+    // Phase 52: 알림 권한 상태 (화면 복귀 시 다시 확인)
+    val notificationPermission = rememberNotificationPermissionController()
+    val notificationPermissionState = notificationPermission.state
 
     val otherMembers = remember(activities, displayName) {
         activities.map { it.actorNickname }
@@ -158,9 +164,11 @@ fun FamilyAndSettingsScreen(
     }
     val resolvedMemberCount = memberCount ?: (1 + otherMembers.size)
     val effectiveCatCount = remember(categories) { effectiveCategories(categories).size }
-    val notificationMeta = remember(notificationSettings) {
+    val notificationMeta = remember(notificationSettings, notificationPermissionState) {
         if (!notificationSettings.enabled) {
             "꺼짐"
+        } else if (notificationPermissionState != NotificationPermissionState.GRANTED) {
+            "권한 필요"
         } else {
             val h = notificationSettings.hour
             val ampm = if (h < 12) "오전" else "오후"
@@ -719,6 +727,8 @@ fun FamilyAndSettingsScreen(
                         checked = notificationSettings.enabled,
                         onCheckedChange = {
                             onUpdateNotificationSettings(notificationSettings.copy(enabled = it))
+                            // Phase 52: 켤 때 권한이 없으면 바로 요청
+                            if (it) notificationPermission.requestIfRequestable()
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
@@ -728,6 +738,11 @@ fun FamilyAndSettingsScreen(
                 }
 
                 if (notificationSettings.enabled) {
+                    NotificationPermissionNotice(
+                        state = notificationPermissionState,
+                        onAction = notificationPermission::resolve,
+                    )
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "알림 기준일",

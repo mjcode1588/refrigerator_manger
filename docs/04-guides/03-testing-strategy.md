@@ -179,6 +179,14 @@ cd server && cargo test
 - 오프라인은 OkHttp 인터셉터에서 `UnknownHostException`을 던져 흉내 냅니다. MockWebServer의 소켓 끊김 정책을 연달아 쓰면 다음 요청이 `ConnectException`으로 실패하는 경우가 있어(2026-12-14 CI에서 발생) 쓰지 않습니다.
 - 테스트 함수 이름은 영문으로 씁니다. `= runBlocking { }` 본문은 함수 이름이 들어간 클래스 파일을 만드는데, 로캘이 UTF-8이 아닌 환경에서는 한글 파일 이름 때문에 컴파일이 실패합니다.
 
+### 3.5 유통기한 알림 예약·권한 상태 테스트 (Phase 52, `src/test`)
+
+- **`ExpiryAlertScheduleTest`(12개, 순수 JVM)**: 다음 알림 시각까지의 초기 지연(시각 전·후·정각·1분 미만·기기 시간대와 무관한 KST 기준), 예약 정책(같은 시각+작업 있음 → `KEEP`, 시각 변경·저장 시각 없음·작업 없음 → 다시 예약), 알림 대상 필터(만료 포함/제외, 기준일)
+- **`NotificationPermissionStateTest`(6개, 순수 JVM)**: Android 버전·권한·알림 켜짐·다시 묻기 가능 여부에 따른 `권한 허용`/`설정 열기` 안내 결정
+- **`ExpiryCheckSchedulerTest`(5개, Robolectric + `work-testing`)**: `WorkManagerTestInitHelper`로 실제 WorkManager에 예약해, 같은 시각이면 작업 id가 그대로이고 시각을 바꾸면 새 id·새 초기 지연으로 바뀌는지, 끄면 작업과 저장 시각이 지워지는지 확인 (고정 `Clock` 주입)
+- **실행**: `gradle -p android testDebugUnitTest --tests '*notification*'`
+- 실제 알림 표시·권한 대화상자·시스템 설정 이동은 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -256,6 +264,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 52 반영** — 3.5절 신설(`ExpiryAlertScheduleTest` 12개, `NotificationPermissionStateTest` 6개, `ExpiryCheckSchedulerTest` 5개). 순수 JVM 18개 통과, `ExpiryCheckSchedulerTest`와 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/ExpiryCheckSchedulerTest.kt`, `android/app/build.gradle.kts`)
 - **2026-12-14**: **Phase 47 반영** — 3.4절에 `ReconnectSyncTest` 5개 추가. `testDebugUnitTest` 218개 통과. (`android/app/src/test/java/com/fridge/manager/core/network/ReconnectSyncTest.kt`)
 - **2026-12-14**: **Phase 46 반영** — 3.4절 신설(`ShoppingOfflinePurchaseTest` 9개: 오프라인 구매 체크 대기·재전송). `testDebugUnitTest` 213개 통과. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)
 - **2026-12-14**: **Phase 44 PR Check 워크플로 반영** — 4.2절에 `pr-check.yml` 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/pr-check.yml`)

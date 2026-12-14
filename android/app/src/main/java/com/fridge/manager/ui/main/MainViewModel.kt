@@ -501,9 +501,10 @@ class MainViewModel @Inject constructor(
     private suspend fun ensureNotificationScheduleSynced() {
         val settings = notificationPreferences.getSettings()
         if (settings.enabled) {
-            ExpiryCheckWorker.scheduleDaily(appContext, settings.hour, settings.minute)
+            // Phase 52: 예약 시각이 그대로면 KEEP, 바뀌었을 때만 다시 예약
+            ExpiryCheckWorker.scheduleDaily(appContext, settings.hour, settings.minute, notificationPreferences)
         } else {
-            ExpiryCheckWorker.cancel(appContext)
+            ExpiryCheckWorker.cancel(appContext, notificationPreferences)
         }
     }
 
@@ -1188,11 +1189,7 @@ class MainViewModel @Inject constructor(
 
     fun updateNotificationSettings(newSettings: NotificationSettings) = viewModelScope.launch {
         notificationPreferences.updateSettings(newSettings)
-        if (newSettings.enabled) {
-            ExpiryCheckWorker.scheduleDaily(appContext, newSettings.hour, newSettings.minute)
-        } else {
-            ExpiryCheckWorker.cancel(appContext)
-        }
+        ensureNotificationScheduleSynced()
         _message.value = "알림 설정을 저장했습니다."
     }
 
@@ -1598,7 +1595,7 @@ class MainViewModel @Inject constructor(
         menuPollingJob?.cancel()
         menuPollingJob = null
         repository.logout()
-        ExpiryCheckWorker.cancel(appContext)
+        ExpiryCheckWorker.cancel(appContext, notificationPreferences)
         addItemDraft.reset()
         _isRefreshing.value = false
         _isShoppingRefreshing.value = false
