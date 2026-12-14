@@ -61,14 +61,24 @@ read_env_value() {
 POSTGRES_USER="${POSTGRES_USER:-$(read_env_value POSTGRES_USER fridge_user)}"
 POSTGRES_DB="${POSTGRES_DB:-$(read_env_value POSTGRES_DB fridge)}"
 
+# 실행 중인 compose 서비스 목록에 postgres 가 있는지 (파이프 + grep -q 의 SIGPIPE 경합을 피하려고 출력을 먼저 받는다)
+postgres_running() {
+  command -v docker >/dev/null 2>&1 || return 1
+  local services
+  services="$(docker compose -f "${COMPOSE_FILE}" ps --status running --services 2>/dev/null || true)"
+  [[ $'\n'"${services}"$'\n' == *$'\npostgres\n'* ]]
+}
+
 # server/.env(또는 환경 변수)의 COMPOSE_PROFILES 에 해당 프로필이 있는지
 profile_enabled() {
   local profiles="${COMPOSE_PROFILES:-$(read_env_value COMPOSE_PROFILES "")}"
-  printf '%s' "${profiles}" | tr -d "\"' \r" | tr ',' '\n' | grep -qx "$1"
+  # pipefail 에서 `... | grep -q` 는 grep 이 먼저 끝나면 앞 명령이 SIGPIPE 로 실패해 거짓이 될 수 있어 파이프 없이 비교한다
+  profiles="$(printf '%s' "${profiles}" | tr -d "\"' \r")"
+  [[ ",${profiles}," == *",$1,"* ]]
 }
 
 # 1) Docker PostgreSQL 컨테이너가 기동 중인 경우 pg_dump 수행
-if command -v docker >/dev/null 2>&1 && docker compose -f "${COMPOSE_FILE}" ps --status running --services 2>/dev/null | grep -qx "postgres"; then
+if command -v docker >/dev/null 2>&1 && postgres_running; then
   OUT_FILE="${BACKUP_DIR}/fridge_pg_${TIMESTAMP}.sql.gz"
   TMP_FILE="${OUT_FILE}.tmp"
   docker compose -f "${COMPOSE_FILE}" exec -T postgres \
