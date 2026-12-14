@@ -590,6 +590,42 @@ Phase 46의 대기 체크와 냉장고 탭의 동기화 실패 표시는, 앱을
 - [x] **테스트**: `tests/auth_security.rs` 3개(오래 만료된 토큰만 삭제, 폐기·미만료 토큰 유지, 오래 만료된 초대 코드만 삭제). `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 모드 각각 227개 통과
 - [ ] **운영 확인**: 배포 후 서버 로그의 `Cleaned N expired refresh token(s)` 기록 확인 (첫 실행에서 그동안 쌓인 행이 한 번에 삭제됨)
 
+### Phase 49: PR 검사 Robolectric jar 다운로드 요청 제한(429) 대응
+PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레임워크 jar를 받다가 `429 Too Many Requests`로 실패했습니다(`copyRobolectricAndroidAll`, 테스트 실행 전 중단). 코드 문제가 아니라 외부 요청 제한이므로, 매번 받지 않도록 캐시하고 실패하면 다시 시도합니다.
+- [x] **캐시**: `pr-check.yml`·`deploy-android-apk.yml`에 `~/.gradle/caches/modules-2/files-2.1/org.robolectric`를 `libs.versions.toml` 해시 키로 캐시(`actions/cache@v4`)
+- [x] **재시도**: 테스트 전에 `:app:copyRobolectricAndroidAll`만 먼저 실행하고, 실패하면 30·60·90초 간격으로 최대 4회 시도
+- [ ] **CI 확인**: 이 변경이 들어간 PR의 `Android unit tests & debug build` 통과
+
+### Phase 50: 서버 입력 검증·로그인 잠금 보완
+코드 점검(2026-12-14)에서 확인한 입력 검증 빈틈입니다. 모두 잘못된 값이 들어오면 PostgreSQL에서 `500`이 나거나 의미 없는 데이터가 저장되는 문제입니다. API 스펙: [04-api-spec.md](../02-architecture/04-api-spec.md)
+- [ ] **수량 검증 통일**: 품목 생성·수정(`routes/items.rs`), 장보기 생성·수정(`routes/shopping_items.rs`)이 `quantity <= 0`만 확인해 `0.004`처럼 소수 둘째 자리 반올림 후 `0.00`이 되는 값을 받았고, 상한이 없어 `NUMERIC(10,2)` 범위를 넘으면 PostgreSQL에서 `500`. 묶음 입력(`lots.rs`)과 같은 기준(반올림 후 `> 0`, `<= 99,999,999.99`)으로 통일하고 묶음 합계도 상한 확인 → `422`
+- [ ] **정렬 순서 범위**: 보관 장소·카테고리 `sort_order`가 i64로 받아져 `INTEGER` 범위를 넘으면 `500` → 범위 밖이면 `422`
+- [ ] **품목 검색어**: `q` 길이 상한(100자)과 `LIKE` 와일드카드(`%`·`_`·`\`) 이스케이프 — `q=%`가 모든 품목에 맞던 문제
+- [ ] **로그인 잠금 카운터 초기화**: 잠금(`locked_until`)이 끝난 뒤에도 실패 횟수가 남아 한 번만 틀려도 다시 15분 잠기던 문제 → 잠금 만료 후 첫 실패는 1회로 다시 셈
+- [ ] **테스트**: 각 항목 회귀 테스트, `cargo fmt`·`clippy -D warnings`·`cargo test`(SQLite·PostgreSQL 16)
+
+### Phase 51: PostgreSQL 동시 요청 안전성
+운영 DB(PostgreSQL, READ COMMITTED)에서는 같은 품목에 대한 동시 요청이 직렬화되지 않습니다(SQLite는 `BEGIN IMMEDIATE`로 직렬화). 두 기기에서 동시에 소비하거나 `입고` 버튼을 두 번 누르는 경우를 막습니다.
+- [ ] **품목 행 잠금**: 수량을 읽고 쓰는 소비(FIFO)·묶음 변경 경로에서 PostgreSQL일 때 `SELECT … FOR UPDATE`로 품목 행을 먼저 잠금(`menu_recommendations.rs`의 기존 방식 사용)
+- [ ] **장보기 → 냉장고 중복 입고 방지**: `냉장고에 넣기`에서 장보기 행 `DELETE`가 1행을 지우지 못하면 롤백하고 `409`
+- [ ] **가입 인원 상한 경합**: 가입 시 사용자 수를 센 뒤 삽입하는 사이의 경합 → 같은 트랜잭션에서 삽입 후 다시 세어 상한 초과면 롤백(`REGISTRATION_CLOSED`)
+- [ ] **테스트**: PostgreSQL 모드(`TEST_PG_URL`) 동시 요청 테스트(동시 소비 2건 → 수량 정확, 동시 입고 2건 → 품목 1개)
+
+### Phase 52: 유통기한 알림 시각 변경 반영·알림 권한 안내 (Android)
+코드 점검(2026-12-14)에서 확인한 알림 문제입니다. 명세: [03-expiry-notification.md](../03-features/03-expiry-notification.md)
+- [ ] **알림 시각 변경 반영**: `ExpiryCheckWorker` 예약이 `ExistingPeriodicWorkPolicy.UPDATE`라, 한 번 실행된 뒤에는 첫 실행 기준 24시간 주기가 유지되어 알림 시각을 바꿔도 반영되지 않을 수 있었고, `refreshAll`마다 다시 예약됨 → 예약한 시·분을 저장해 바뀌었을 때만 다시 예약(`CANCEL_AND_REENQUEUE`), 같으면 `KEEP`
+- [ ] **알림 권한 안내**: Android 13+에서 권한을 거부하면 설정에서 알림을 켜도 아무 안내 없이 알림이 오지 않음 → `전체` 탭 알림 설정에 권한 상태와 `권한 허용`(또는 시스템 설정 열기) 버튼, 알림을 켤 때 권한 요청. 알림을 보내지 못한 날은 `lastNotifiedDate`를 기록하지 않음
+- [ ] **테스트**: 예약 지연 계산·알림 대상 필터를 순수 함수로 분리해 단위 테스트, 예약 정책(시각 변경 시만 재예약) 테스트
+
+### Phase 53: 화면 상태·오류 처리 정리 (Android)
+코드 점검(2026-12-14)에서 확인한, 사용자에게 잘못된 정보가 보이는 문제들입니다.
+- [ ] **AI 메뉴 폴링 취소 오류**: 가구 전환·로그아웃으로 폴링을 취소하면 `CancellationException`이 실패로 처리되어 새 화면에 오류 카드·안내가 뜨던 문제 → 취소는 오류로 처리하지 않음
+- [ ] **품목 동작 오류 문구**: 수량 변경·소비·폐기·이동·초대 코드 생성 실패 시 OkHttp 영문 문구나 `HTTP 409`가 그대로 보이던 문제 → `readableError`로 통일. 소비 성공 후 변경 이력 새로고침 실패를 소비 실패로 표시하던 문제 분리
+- [ ] **세션 만료 정리**: 토큰 갱신이 거절되면 토큰만 지워져 이전 계정의 화면 데이터(변경 이력·메뉴·의견 등)가 남던 문제 → 로그아웃과 같은 정리 + `로그인이 만료되었어요. 다시 로그인해 주세요.` 안내. 로그아웃 시 `기능 의견` 목록도 비움
+- [ ] **D-day 날짜 갱신**: 앱을 켜 둔 채 자정(KST)을 넘기면 D-day·임박 개수가 갱신되지 않던 문제 → 화면 복귀(`ON_START`) 시 날짜 다시 계산. `+N일` 빠른 입력도 기기 시간대 대신 KST 기준
+- [ ] **가구 전환 시 필터 초기화**: 다른 가구로 바꿔도 이전 가구의 보관 장소·카테고리·검색 필터가 남아 목록이 비어 보이던 문제
+- [ ] **테스트**: 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -602,6 +638,7 @@ Phase 46의 대기 체크와 냉장고 탭의 동기화 실패 표시는, 앱을
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 49 등록·구현, Phase 50–53 등록(구현 전)** — CI Robolectric jar 캐시·재시도. 코드 점검으로 찾은 서버 입력 검증·로그인 잠금(50), PostgreSQL 동시 요청 안전성(51), 알림 시각·권한(52), Android 화면 상태·오류 처리(53) 등록. (`.github/workflows/pr-check.yml`, `.github/workflows/deploy-android-apk.yml`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 48 등록·구현** — 만료 후 7일 지난 리프레시 토큰·초대 코드를 주기 정리 작업에서 삭제. 서버 테스트 3개 추가(SQLite·PostgreSQL 각 227개 통과). 운영 확인은 미실시. (`server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `server/tests/auth_security.rs`, `docs/02-architecture/03-database-erd.md`)
 - **2026-12-14**: **Phase 47 등록·구현** — 연결 복구를 감지해 밀린 장보기 체크·동기화 실패를 스스로 다시 동기화. 테스트 5개 추가(전체 218개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 46 등록·구현** — 장보기 구매 체크를 기기에 먼저 반영하고 오프라인이면 대기 후 다음 동기화 때 전송. 테스트 9개 추가(전체 213개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Entities.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
