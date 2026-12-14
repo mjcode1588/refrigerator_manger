@@ -696,6 +696,13 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 - [x] **용량 초과 결과**: 최저 품질로도 용량 제한을 넘으면 그대로 올려 서버가 `422`로 거절 → 크기를 더 줄여 다시 압축
 - [x] **테스트**: 축소 비율·방향 계산 순수 함수 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — `PhotoSizingTest` 14개 직접 실행 통과, `assembleDebug` 성공, 전체 `testDebugUnitTest`는 CI 확인 → **PR #13 CI(`b54859f`)에서 `testDebugUnitTest` 전체·`assembleDebug` 통과**
 
+### Phase 62: 사진 키 발급 기록·재사용 방지 (서버)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 지금은 형식만 맞으면 어떤 키로든 업로드·품목 등록이 되어, 같은 키를 두 품목이 공유하면 한쪽 삭제·사진 교체가 다른 품목의 사진까지 지우고, 기존 파일을 덮어쓸 수 있습니다. 업로드 뒤 품목 등록이 실패한 파일은 계속 남습니다.
+- [ ] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부
+- [ ] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부
+- [ ] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -708,6 +715,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 62 등록(구현 전)** — 사진 키 발급 기록·재사용 방지·미사용 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 59·60 병합, Phase 60 보완** — 기본 카테고리 첫 생성 동시 요청 `500` 수정. 병합 후 `cargo test` SQLite·PostgreSQL 각 258개 통과. (`server/src/services/categories.rs`, `server/tests/concurrency.rs`)
 - **2026-12-14**: **Phase 60 구현** — 가구 단위 advisory lock(`pg_advisory_xact_lock(int4, int4)`, 보관 장소·카테고리 범위 분리) 헬퍼 추가, 보관 장소 삭제는 가구 잠금 + 대상 행 `FOR UPDATE` 뒤 확인·삭제(`cascade`는 하위 장소도 잠금), 상위 장소 변경은 가구 잠금 뒤 순환 검사, 품목 등록·이동·`냉장고에 넣기`·하위 장소 생성은 장소 행 `FOR KEY SHARE`로 조회해 동시에 삭제된 장소는 FK 위반 `500` 대신 `404`, 카테고리 생성·수정은 가구 잠금 뒤 이름 검사·유니크 위반은 `409 CATEGORY_CONFLICT`, 보관 장소·카테고리·장보기 `PATCH`는 바뀐 것이 있을 때만 활동 기록(장보기는 `updated_by`만 바뀌는 경우도 제외). FK 정의는 그대로(마이그레이션 없음). 테스트 4개 추가(SQLite·PostgreSQL 각 251개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/src/error.rs`, `server/tests/concurrency.rs`, `server/tests/inventory_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 59 구현** — 마지막 구성원이 나가면 남은 초대 코드 삭제(가구 데이터 유지), 방장 없는 가구 참여 거부 `409 HOUSEHOLD_HAS_NO_OWNER`, 탈퇴·참여·방장 넘기기·초대 코드 발급에 가구 행 잠금(PostgreSQL `FOR UPDATE`) 후 역할 재확인, 방장 넘기기 `PATCH /households/{id}/members/{user_id}`(`{"role":"OWNER"}`). 테스트 6개 추가(SQLite·PostgreSQL 각 253개 통과). 앱 화면은 별도 Phase(Stitch 시안 필요). (`server/src/routes/households.rs`, `server/tests/household_ownership.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
