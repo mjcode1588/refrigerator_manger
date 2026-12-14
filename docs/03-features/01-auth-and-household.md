@@ -56,7 +56,16 @@
 | 변경 이력 조회 | O | O |
 | 초대 코드 발급 및 관리 | O | X |
 | 가구 이름 변경 / 구성원 추방 | O | X |
-| 가구 탈퇴 | (다른 OWNER 위임 후 가능) | O |
+| 방장 넘기기 (Phase 59) | O | X |
+| 가구 탈퇴 | (다른 구성원이 있으면 방장을 넘긴 뒤 가능) | O |
+
+### 2.2.1 방장 넘기기와 소유자 없는 가구 방지 (Phase 59)
+- **방장은 한 명**: 가구를 만든 사람이 `OWNER`이고 나머지는 `MEMBER`입니다. 방장 넘기기(`PATCH /households/{id}/members/{user_id}`, 본문 `{"role": "OWNER"}`)는 대상 구성원을 `OWNER`로, 요청한 방장을 `MEMBER`로 한 번에 바꿔 방장이 늘 한 명이 되게 합니다. 방장만 호출할 수 있고(`403`), 대상은 같은 가구 구성원이어야 하며(`404 MEMBER_NOT_FOUND`), 자기 자신에게는 넘길 수 없습니다(`400 CANNOT_TRANSFER_TO_SELF`). 변경 이력에 `MEMBER`/`OWNER_TRANSFERRED`로 남깁니다.
+- **방장의 탈퇴**: 다른 구성원이 있으면 유일한 방장은 나갈 수 없고(`400 LAST_OWNER_CANNOT_LEAVE`), 먼저 방장을 넘긴 뒤 `MEMBER`로서 나갑니다. 혼자 남은 방장은 바로 나갈 수 있습니다.
+- **마지막 구성원이 나갈 때**: 그 가구의 남은 초대 코드를 같은 트랜잭션에서 지웁니다. 예전에는 코드가 남아 그 코드로 들어온 사람이 방장 없는 가구(이름 변경·초대 불가)의 구성원이 됐습니다. 가구 데이터(보관 장소·품목·이력 등)는 지우지 않습니다.
+- **참여 시 방장 확인**: 방장이 없는 가구에는 참여할 수 없습니다(`409 HOUSEHOLD_HAS_NO_OWNER`, 사용 횟수 미차감). Phase 59 이전에 생긴 방장 없는 가구를 막기 위한 확인입니다.
+- **동시 요청**: 탈퇴·추방, 참여, 방장 넘기기, 초대 코드 발급은 PostgreSQL에서 가구 행을 `FOR UPDATE`로 잠근 뒤(SQLite는 `BEGIN IMMEDIATE`) 요청자 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 둘 중 하나만 성공하고, 두 방장 넘기기가 동시에 와도 하나만 성공합니다.
+- **앱 화면**: 방장 넘기기 버튼·확인 대화상자는 별도 Phase에서 Stitch 시안을 먼저 확정한 뒤 구현합니다(현재는 서버 API만).
 
 ### 2.3 초대 코드 및 남용 방지 정책
 - 혼동되기 쉬운 문자(`0`, `O`, `1`, `I`, `L`)를 제외한 영문 대문자+숫자 8자리 생성.
@@ -74,7 +83,7 @@
 ### 기록 대상 이벤트
 - **품목**: 등록(`CREATED`), 수량/정보 수정(`UPDATED`), 보관 장소 이동(`MOVED`), 소비 완료(`CONSUMED`), 폐기(`DISCARDED`), 삭제(`DELETED`)
 - **보관 장소**: 생성(`CREATED`), 이름/위치 변경(`UPDATED`), 삭제(`DELETED`)
-- **구성원**: 초대 코드로 합류(`JOINED`), 탈퇴(`LEFT`)
+- **구성원**: 초대 코드로 합류(`JOINED`), 탈퇴(`LEFT`), 방장 넘기기(`OWNER_TRANSFERRED`, Phase 59)
 
 ### UI 표시 예시
 - *"민수님이 `주방 냉장고 > 냉장실`에 **서울우유 1L (2팩)**을 등록했습니다. · 10분 전"*
@@ -93,4 +102,5 @@
 | 2026-11-22 | 백엔드 보안 하드닝 구현 완료 (Fail-Fast, Reuse Detection, 로그아웃 소유권 403, 초대 코드 원자적 차감, Rate Limiting 429) | server/app/core/config.py, server/app/core/rate_limit.py, server/app/main.py, server/app/api/routers/auth.py, server/app/api/routers/households.py, server/Caddyfile, server/entrypoint.sh, server/tests/test_security_hardening.py |
 | 2026-11-22 | Android 로그아웃 일괄 정리(/auth/logout 호출 + TokenStorage.clear() + Room clearAllTables() + ExpiryCheckWorker.cancel()) 구현 | android/.../FridgeRepository.kt, MainViewModel.kt |
 | 2026-11-25 | Kakao/Google 소셜 로그인 제거 및 부부 2인 전용 백엔드 자체 인증(아이디·비밀번호 + `FAMILY_REGISTRATION_CODE`, 최대 2명 제한, scrypt 해싱, 5회 실패 시 15분 잠금) 명세로 개편 | `docs/03-features/01-auth-and-household.md` |
+| 2026-12-14 | Phase 59: 방장 넘기기 API(2.2.1절), 마지막 구성원 탈퇴 시 초대 코드 삭제, 방장 없는 가구 참여 거부(`409 HOUSEHOLD_HAS_NO_OWNER`), 가구 행 잠금으로 탈퇴·참여·넘기기 경합 차단. 앱 화면은 별도 Phase(시안 필요) | `server/src/routes/households.rs`, `server/tests/household_ownership.rs` |
 | 2026-12-14 | Phase 53: 토큰 갱신 거절(세션 만료) 시 로그아웃과 같은 정리 + 안내 문구, 로그아웃 시 기능 의견 목록도 비움 | `android/.../core/network/AuthNetwork.kt`, `android/.../core/datastore/SessionEvents.kt`, `android/.../ui/main/MainViewModel.kt` |

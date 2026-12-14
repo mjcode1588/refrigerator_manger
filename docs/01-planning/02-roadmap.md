@@ -674,9 +674,9 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 59: 소유자 없는 가구 방지·소유자 넘기기 (서버)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [01-auth-and-household.md](../03-features/01-auth-and-household.md)
-- [ ] **소유자 없는 가구 방지**: 혼자 남은 소유자가 나가면 가구와 유효한 초대 코드가 남아, 그 코드로 들어온 사람은 소유자 없는 가구의 구성원이 됨(이름 변경·초대 불가) → 마지막 구성원이 나갈 때 남은 초대 코드 삭제, 참여 시 가구에 소유자가 없으면 거부(가구 행 잠금으로 동시 탈퇴·참여 경합도 차단). 가구 데이터는 지우지 않음
-- [ ] **소유자 넘기기 API**: 소유자가 다른 구성원을 소유자로 지정(`PATCH /households/{id}/members/{user_id}` `{"role":"OWNER"}`, 소유자만). 그동안 다른 구성원이 있으면 소유자는 나갈 수 없었음(`LAST_OWNER_CANNOT_LEAVE`). 앱 화면은 별도 Phase(시안 필요)
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- [x] **소유자 없는 가구 방지**: 혼자 남은 소유자가 나가면 가구와 유효한 초대 코드가 남아, 그 코드로 들어온 사람은 소유자 없는 가구의 구성원이 됨(이름 변경·초대 불가) → 마지막 구성원이 나갈 때 남은 초대 코드 삭제, 참여 시 가구에 소유자가 없으면 거부(가구 행 잠금으로 동시 탈퇴·참여 경합도 차단). 가구 데이터는 지우지 않음. 참여 거부 코드는 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감), 초대 코드 발급도 같은 잠금 뒤 방장 여부를 다시 확인
+- [x] **소유자 넘기기 API**: 소유자가 다른 구성원을 소유자로 지정(`PATCH /households/{id}/members/{user_id}` `{"role":"OWNER"}`, 소유자만). 그동안 다른 구성원이 있으면 소유자는 나갈 수 없었음(`LAST_OWNER_CANNOT_LEAVE`). 앱 화면은 별도 Phase(시안 필요). 방장은 한 명으로 유지(대상 `OWNER`, 요청자 `MEMBER`), 자기 자신 `400 CANNOT_TRANSFER_TO_SELF`, 활동 기록 `OWNER_TRANSFERRED`
+- [x] **테스트**: `server/tests/household_ownership.rs` 6개(동시 요청 2개는 잠금을 빼면 PostgreSQL에서 실패함을 확인), `cargo test` SQLite·PostgreSQL 각 253개 통과
 
 ### Phase 60: 보관 장소·카테고리 동시 변경 안전성 (서버)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
@@ -705,6 +705,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 59 구현** — 마지막 구성원이 나가면 남은 초대 코드 삭제(가구 데이터 유지), 방장 없는 가구 참여 거부 `409 HOUSEHOLD_HAS_NO_OWNER`, 탈퇴·참여·방장 넘기기·초대 코드 발급에 가구 행 잠금(PostgreSQL `FOR UPDATE`) 후 역할 재확인, 방장 넘기기 `PATCH /households/{id}/members/{user_id}`(`{"role":"OWNER"}`). 테스트 6개 추가(SQLite·PostgreSQL 각 253개 통과). 앱 화면은 별도 Phase(Stitch 시안 필요). (`server/src/routes/households.rs`, `server/tests/household_ownership.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 59–61 등록(구현 전)** — 3차 코드 점검 결과: 소유자 없는 가구 방지·소유자 넘기기 API(59), 보관 장소·카테고리 동시 변경 안전성(60), 사진 첨부 메모리·방향(61). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 58 등록·구현** — 앱 AI 메뉴 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)과 맞춤. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — 백업 스크립트의 `pipefail` + `grep -q` SIGPIPE 경합 제거. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)

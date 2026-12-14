@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::{CurrentUser, HouseholdMember, HouseholdOwner};
-use crate::db::{Row, Tx};
+use crate::db::{DbKind, Row, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath};
 use crate::params;
@@ -39,7 +39,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/households/{household_id}/members/{target_user_id}",
-            delete(remove_or_leave_member),
+            delete(remove_or_leave_member).patch(update_member_role),
         )
         .route("/households/{household_id}/invites", post(create_invite))
 }
@@ -112,6 +112,11 @@ impl CreateInviteRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct UpdateMemberRoleRequest {
+    pub role: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct JoinHouseholdRequest {
     pub code: String,
 }
@@ -175,6 +180,37 @@ async fn load_household(
         Some(r) => HouseholdResponse::from_row(&r, role),
         None => Err(AppError::not_found("NOT_FOUND", "가구를 찾을 수 없습니다.")),
     }
+}
+
+/// 가구 구성 변경(탈퇴·참여·소유자 넘기기·초대 코드 발급) 트랜잭션의 첫 단계 (Phase 59).
+///
+/// PostgreSQL(READ COMMITTED)에서는 `households` 행을 `FOR UPDATE` 로 잠가, 마지막 소유자의 탈퇴와
+/// 초대 코드 참여·소유자 넘기기가 서로 끼어들지 못하게 직렬화한다. 잠금을 얻은 뒤의 조회는 앞선
+/// 트랜잭션이 커밋한 결과를 본다. SQLite 는 `BEGIN IMMEDIATE` 로 이미 쓰기 트랜잭션이 직렬화된다.
+async fn lock_household(tx: &mut Tx, household_id: i64) -> AppResult<()> {
+    if tx.kind() == DbKind::Postgres {
+        tx.fetch_optional(
+            "SELECT id FROM households WHERE id = $1 FOR UPDATE",
+            params![household_id],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// 트랜잭션 안에서 다시 읽은 구성원 역할 (`None` 이면 구성원 아님).
+async fn member_role(tx: &mut Tx, household_id: i64, user_id: i64) -> AppResult<Option<String>> {
+    tx.fetch_optional(
+        "SELECT role FROM household_members WHERE household_id = $1 AND user_id = $2",
+        params![household_id, user_id],
+    )
+    .await?
+    .map(|r| r.get::<String>("role"))
+    .transpose()
+}
+
+fn owner_required() -> AppError {
+    AppError::forbidden("가구 방장(OWNER) 권한이 필요합니다.")
 }
 
 /// `_create_default_locations`: 주방 냉장고(냉장실/냉동실) + 팬트리.
@@ -352,17 +388,24 @@ async fn list_household_members(
     member: HouseholdMember,
 ) -> AppResult<Json<Vec<HouseholdMemberResponse>>> {
     let mut tx = state.db.begin().await?;
+    let list = fetch_member_rows(&mut tx, member.household_id).await?;
+    tx.commit().await?;
+    Ok(Json(list))
+}
+
+async fn fetch_member_rows(
+    tx: &mut Tx,
+    household_id: i64,
+) -> AppResult<Vec<HouseholdMemberResponse>> {
     let rows = tx
         .fetch_all(
             "SELECT u.id AS user_id, u.nickname, u.email, m.role, m.joined_at \
              FROM household_members m JOIN users u ON u.id = m.user_id \
              WHERE m.household_id = $1 ORDER BY m.joined_at, m.id",
-            params![member.household_id],
+            params![household_id],
         )
         .await?;
-    tx.commit().await?;
-    let list = rows
-        .iter()
+    rows.iter()
         .map(|r| {
             Ok(HouseholdMemberResponse {
                 user_id: r.get("user_id")?,
@@ -372,8 +415,7 @@ async fn list_household_members(
                 joined_at: r.get("joined_at")?,
             })
         })
-        .collect::<AppResult<Vec<_>>>()?;
-    Ok(Json(list))
+        .collect::<AppResult<Vec<_>>>()
 }
 
 /// `DELETE /households/{household_id}/members/{target_user_id}` — 내보내기 / 탈퇴.
@@ -387,6 +429,7 @@ async fn remove_or_leave_member(
         return Err(AppError::forbidden("다른 구성원을 내보낼 권한이 없습니다."));
     }
     let mut tx = state.db.begin().await?;
+    lock_household(&mut tx, household_id).await?;
     let target = tx
         .fetch_optional(
             "SELECT id, role FROM household_members WHERE household_id = $1 AND user_id = $2",
@@ -400,17 +443,26 @@ async fn remove_or_leave_member(
         ));
     };
     let target_member_id: i64 = target.get("id")?;
+    // 잠금 뒤 다시 확인: 그사이 소유자를 넘겼다면 다른 구성원은 내보낼 수 없다.
+    if actor.user.id != target_user_id
+        && member_role(&mut tx, household_id, actor.user.id)
+            .await?
+            .as_deref()
+            != Some("OWNER")
+    {
+        return Err(AppError::forbidden("다른 구성원을 내보낼 권한이 없습니다."));
+    }
+    let other_members = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM household_members WHERE household_id = $1 AND user_id != $2",
+            params![household_id, target_user_id],
+        )
+        .await?;
     if target.get::<String>("role")? == "OWNER" {
         let other_owners = tx
             .scalar_i64(
                 "SELECT COUNT(*) FROM household_members \
                  WHERE household_id = $1 AND role = 'OWNER' AND user_id != $2",
-                params![household_id, target_user_id],
-            )
-            .await?;
-        let other_members = tx
-            .scalar_i64(
-                "SELECT COUNT(*) FROM household_members WHERE household_id = $1 AND user_id != $2",
                 params![household_id, target_user_id],
             )
             .await?;
@@ -427,6 +479,15 @@ async fn remove_or_leave_member(
         params![target_member_id],
     )
     .await?;
+    if other_members == 0 {
+        // Phase 59: 마지막 구성원이 나가면 남은 초대 코드를 지워, 소유자 없는 가구에 누가 들어오는
+        // 일을 막는다. 가구 데이터(품목·장소·이력 등)는 지우지 않는다.
+        tx.execute(
+            "DELETE FROM invite_codes WHERE household_id = $1",
+            params![household_id],
+        )
+        .await?;
+    }
     record_activity(
         &mut tx,
         household_id,
@@ -441,6 +502,75 @@ async fn remove_or_leave_member(
     Ok(Json(json!({"status": "ok"})))
 }
 
+/// `PATCH /households/{household_id}/members/{target_user_id}` (OWNER) — 소유자 넘기기 (Phase 59).
+///
+/// 본문 `{"role": "OWNER"}` 만 받는다. 대상 구성원을 `OWNER` 로, 요청자를 `MEMBER` 로 바꿔
+/// 가구에 방장이 한 명만 있게 유지한다. 응답은 바뀐 구성원 목록.
+async fn update_member_role(
+    State(state): State<AppState>,
+    HouseholdOwner(actor): HouseholdOwner,
+    ApiPath((_household_id, target_user_id)): ApiPath<(i64, i64)>,
+    ApiJson(body): ApiJson<UpdateMemberRoleRequest>,
+) -> AppResult<Json<Vec<HouseholdMemberResponse>>> {
+    if body.role != "OWNER" {
+        return Err(AppError::validation_typed(
+            &["body", "role"],
+            "literal_error",
+            "Input should be 'OWNER'",
+        ));
+    }
+    let household_id = actor.household_id;
+    if target_user_id == actor.user.id {
+        return Err(AppError::new(
+            "CANNOT_TRANSFER_TO_SELF",
+            "자기 자신에게는 방장을 넘길 수 없습니다.",
+            400,
+        ));
+    }
+    let mut tx = state.db.begin().await?;
+    lock_household(&mut tx, household_id).await?;
+    // 잠금 뒤 다시 확인: 동시에 들어온 다른 넘기기 요청으로 이미 방장이 아닐 수 있다.
+    if member_role(&mut tx, household_id, actor.user.id)
+        .await?
+        .as_deref()
+        != Some("OWNER")
+    {
+        return Err(owner_required());
+    }
+    if member_role(&mut tx, household_id, target_user_id)
+        .await?
+        .is_none()
+    {
+        return Err(AppError::not_found(
+            "MEMBER_NOT_FOUND",
+            "구성원을 찾을 수 없습니다.",
+        ));
+    }
+    tx.execute(
+        "UPDATE household_members SET role = 'OWNER' WHERE household_id = $1 AND user_id = $2",
+        params![household_id, target_user_id],
+    )
+    .await?;
+    tx.execute(
+        "UPDATE household_members SET role = 'MEMBER' WHERE household_id = $1 AND user_id = $2",
+        params![household_id, actor.user.id],
+    )
+    .await?;
+    record_activity(
+        &mut tx,
+        household_id,
+        actor.user.id,
+        "MEMBER",
+        target_user_id,
+        "OWNER_TRANSFERRED",
+        Some(json!({"from_user_id": actor.user.id, "to_user_id": target_user_id})),
+    )
+    .await?;
+    let rows = fetch_member_rows(&mut tx, household_id).await?;
+    tx.commit().await?;
+    Ok(Json(rows))
+}
+
 /// `POST /households/{household_id}/invites` (OWNER)
 async fn create_invite(
     State(state): State<AppState>,
@@ -451,6 +581,15 @@ async fn create_invite(
     let now = utc_now();
     let expires_at = now + Duration::hours(body.expires_in_hours);
     let mut tx = state.db.begin().await?;
+    // Phase 59: 소유자가 나가거나 넘긴 직후 발급되는 코드가 남지 않도록 잠금 뒤 역할을 다시 확인.
+    lock_household(&mut tx, member.household_id).await?;
+    if member_role(&mut tx, member.household_id, member.user.id)
+        .await?
+        .as_deref()
+        != Some("OWNER")
+    {
+        return Err(owner_required());
+    }
     // 코드 충돌(UNIQUE) 시 500 대신 재생성
     let mut code = generate_invite_code(8);
     for _ in 0..10 {
@@ -532,6 +671,23 @@ async fn join_household(
     }
     if invite.get::<i64>("used_count")? >= invite.get::<i64>("max_uses")? {
         return Err(exhausted());
+    }
+    // Phase 59: 가구 행을 잠근 뒤 소유자가 있는지 확인한다. 마지막 소유자의 탈퇴와 동시에 들어와도
+    // 탈퇴가 먼저 커밋되면 여기서 거부되고(초대 코드도 지워진 상태), 참여가 먼저면 탈퇴가
+    // `LAST_OWNER_CANNOT_LEAVE` 로 막힌다.
+    lock_household(&mut tx, household_id).await?;
+    let owners = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM household_members WHERE household_id = $1 AND role = 'OWNER'",
+            params![household_id],
+        )
+        .await?;
+    if owners == 0 {
+        return Err(AppError::new(
+            "HOUSEHOLD_HAS_NO_OWNER",
+            "방장이 없는 가구라 참여할 수 없습니다.",
+            409,
+        ));
     }
     let existing = tx
         .fetch_optional(

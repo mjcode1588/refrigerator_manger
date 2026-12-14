@@ -78,9 +78,12 @@
 | `GET` | `/households` | 내가 속한 가구 목록 조회 | 로그인 사용자 |
 | `PATCH` | `/households/{household_id}` | 가구 이름 수정 | `OWNER` |
 | `GET` | `/households/{household_id}/members` | 가구 구성원 목록 조회 | `MEMBER`+ |
-| `DELETE` | `/households/{household_id}/members/{user_id}` | 구성원 추방 또는 본인 탈퇴 | `OWNER` 또는 본인 |
+| `PATCH` | `/households/{household_id}/members/{user_id}` | **Phase 59** 소유자 넘기기. 본문 `{"role": "OWNER"}`만 허용(그 밖의 값·형식 오류 `422`). 대상 구성원을 `OWNER`로, 요청자를 `MEMBER`로 바꿔 방장을 한 명으로 유지하고 활동 기록 `MEMBER`/`OWNER_TRANSFERRED`(`detail`: `from_user_id`, `to_user_id`)를 남김. 응답 `200`: 바뀐 구성원 목록(`GET .../members`와 같은 모양). 에러: 방장이 아니면 `403 FORBIDDEN`(동시에 들어온 다른 넘기기로 이미 방장이 아니게 된 경우 포함), 대상이 구성원이 아니면 `404 MEMBER_NOT_FOUND`, 자기 자신이면 `400 CANNOT_TRANSFER_TO_SELF` | `OWNER` |
+| `DELETE` | `/households/{household_id}/members/{user_id}` | 구성원 추방 또는 본인 탈퇴. 유일한 방장은 다른 구성원이 있으면 `400 LAST_OWNER_CANNOT_LEAVE`(먼저 `PATCH`로 넘김). **Phase 59** 마지막 구성원이 나가면 그 가구의 남은 초대 코드를 함께 삭제(가구 데이터는 유지) | `OWNER` 또는 본인 |
 | `POST` | `/households/{household_id}/invites` | 초대 코드 생성 (만료시간, 최대 사용 횟수 설정) | `OWNER` |
-| `POST` | `/households/join` | 초대 코드 입력하여 가구 참여 (**원자적 `used_count` 차감 및 무차별 대입 방어용 Rate Limiting 적용**) | 로그인 사용자 |
+| `POST` | `/households/join` | 초대 코드 입력하여 가구 참여 (**원자적 `used_count` 차감 및 무차별 대입 방어용 Rate Limiting 적용**). 에러: 없는 코드 `404 INVALID_INVITE_CODE`, 만료 `400 INVITE_CODE_EXPIRED`, 사용 횟수 초과 `400 INVITE_CODE_EXHAUSTED`, 이미 구성원 `409 ALREADY_HOUSEHOLD_MEMBER`, **Phase 59** 가구에 방장이 없으면 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감) | 로그인 사용자 |
+
+> **Phase 59 가구 행 잠금**: 탈퇴·추방, 참여, 소유자 넘기기, 초대 코드 발급은 PostgreSQL에서 `households` 행을 `SELECT … FOR UPDATE`로 먼저 잠그고(SQLite는 `BEGIN IMMEDIATE`로 직렬화), 잠금 뒤 요청자의 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 탈퇴가 먼저면 참여가 거부되고(`404 INVALID_INVITE_CODE` 또는 `409 HOUSEHOLD_HAS_NO_OWNER`), 참여가 먼저면 탈퇴가 `400 LAST_OWNER_CANNOT_LEAVE`로 막혀 방장 없는 구성원이 생기지 않습니다.
 
 ### 2.4 보관 장소 트리 (`locations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -545,6 +548,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 59 — 소유자 넘기기 `PATCH /households/{id}/members/{user_id}`(`{"role":"OWNER"}`, `400 CANNOT_TRANSFER_TO_SELF`, 활동 `OWNER_TRANSFERRED`) 추가, 마지막 구성원 탈퇴 시 초대 코드 삭제, 참여 오류 코드 정리와 `409 HOUSEHOLD_HAS_NO_OWNER` 추가, 가구 행 잠금 설명 | `server/src/routes/households.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 56 — `POST /menu-recommendations` 오류 표에 작업 전체 제한 시간 초과 `504 AI_TIMEOUT`, 정리된 작업의 늦은 결과 `504 AI_JOB_STALE` 추가(둘 다 일일 한도 미차감) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 54 누락 엔드포인트 보완 — `GET /households/{id}/items/stats`(쿼리·응답·오류, 통계 기준 시각 `finished_at`), `POST /auth/dev-login`(개발 전용, 운영 기동 차단), `PUT /media/upload/{key}`·`GET /media/{key}`(2.5.1절, 상한·오류 코드). 입력 검증 규칙에 소비 `amount`·개봉 분할 `quantity` 추가 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/auth.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 50 입력 검증 규칙(1절) 추가 — 수량 반올림 후 `> 0`·`<= 99,999,999.99`와 묶음 합계 상한(품목·장보기·묶음 공통), `sort_order` `INTEGER` 범위, 품목 검색어 `q` 100자 상한·`LIKE` 와일드카드 글자 그대로 검색. 모두 `422`(이전에는 PostgreSQL에서 `500` 또는 잘못된 저장). 로그인 잠금 만료 후 첫 실패를 1회로 다시 세도록 설명 보완 | `server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `docs/02-architecture/04-api-spec.md` |
