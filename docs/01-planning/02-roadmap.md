@@ -692,7 +692,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 - [x] **큰 사진 메모리**: 원본 해상도로 한 번에 디코딩해(50MP 이상이면 수백 MB) 메모리가 적은 기기에서 첨부 실패 → 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩
 - [x] **회전 방향**: EXIF 방향 정보를 무시해 일부 기기 카메라 사진이 옆으로 누워 저장됨 → `ExifInterface`로 회전 반영
 - [x] **용량 초과 결과**: 최저 품질로도 용량 제한을 넘으면 그대로 올려 서버가 `422`로 거절 → 크기를 더 줄여 다시 압축
-- [x] **테스트**: 축소 비율·방향 계산 순수 함수 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — `PhotoSizingTest` 14개 직접 실행 통과, `assembleDebug` 성공, 전체 `testDebugUnitTest`는 CI 확인
+- [x] **테스트**: 축소 비율·방향 계산 순수 함수 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — `PhotoSizingTest` 14개 직접 실행 통과, `assembleDebug` 성공, 전체 `testDebugUnitTest`는 CI 확인 → **PR #13 CI(`b54859f`)에서 `testDebugUnitTest` 전체·`assembleDebug` 통과**
 
 ---
 
