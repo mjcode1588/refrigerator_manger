@@ -1,7 +1,7 @@
 # 06. 품목 묶음(로트) — 유통기한·개봉 상태별 수량 관리 명세
 
 > **상태**: 검토 중 (Review)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [재고 관리 명세](./02-storage-and-inventory.md), [유통기한 알림](./03-expiry-notification.md), [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [개발 로드맵 Phase 36](../01-planning/02-roadmap.md)
 
 ---
@@ -101,7 +101,7 @@
 
 - `lots`가 없으면 기존처럼 `quantity`(기본 1)·`expiry_date`로 묶음 1개를 만듭니다.
 - `lots`가 있으면 최상위 `quantity`·`expiry_date`는 무시하고, 품목 캐시는 2절 규칙으로 계산합니다.
-- 묶음 원소: `quantity`(필수, > 0), `expiry_date`(선택), `opened_at`(선택, 오늘 포함 과거 날짜 — 미래 불가), `memo`(선택, ≤ 200자). 1~20개. 위반 시 `422`(기존 검증 오류 형식, `detail`).
+- 묶음 원소: `quantity`(필수, 소수 둘째 자리 반올림 후 > 0, ≤ 99,999,999.99 — 묶음 합계도 같은 상한, Phase 50), `expiry_date`(선택), `opened_at`(선택, 오늘 포함 과거 날짜 — 미래 불가), `memo`(선택, ≤ 200자). 1~20개. 위반 시 `422`(기존 검증 오류 형식, `detail`).
 - `expiry_type = NONE`인데 `expiry_date`가 있는 묶음이 있으면 `422`.
 
 ### 4.4 품목 수정 `PATCH .../items/{item_id}` (기존 동작 호환)
@@ -153,7 +153,7 @@
 
 ### 4.10 묶음 수정 `PATCH .../items/{item_id}/lots/{lot_id}` → `200 ItemResponse`
 
-본문(모두 선택): `quantity`(> 0), `expiry_date`, `clear_expiry_date: true`, `opened_at`, `clear_opened_at: true`, `memo`, `clear_memo: true`. ACTIVE 묶음만 수정 가능(`409 LOT_NOT_ACTIVE`). 이력 `LOT_UPDATED`(변경 전후 값).
+본문(모두 선택): `quantity`(반올림 후 > 0, ≤ 99,999,999.99, 수정 후 묶음 합계도 상한 이하), `expiry_date`, `clear_expiry_date: true`, `opened_at`, `clear_opened_at: true`, `memo`, `clear_memo: true`. ACTIVE 묶음만 수정 가능(`409 LOT_NOT_ACTIVE`). 이력 `LOT_UPDATED`(변경 전후 값).
 
 ### 4.11 묶음 폐기 `POST .../items/{item_id}/lots/{lot_id}/discard` → `200 ItemResponse`
 
@@ -229,6 +229,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 50 — 묶음 수량 상한(`≤ 99,999,999.99`)과 묶음 합계 상한 명시(위반 시 `422`). 기준은 [API 명세 1절 입력 검증 규칙](../02-architecture/04-api-spec.md) | `server/src/routes/items/lots.rs`, `server/src/routes/items/common.rs` |
 | 2026-12-10 | **Phase 38** 다시 산 품목 합치기 — `move-to-inventory` `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH`(4.12), 같은 품목 찾기 규칙·`냉장고에 넣기` 합치기 스위치·등록 탭 안내 카드(5.3) | `docs/03-features/06-item-lots.md` |
 | 2026-12-10 | 구현 중 계약 확정 — `expiry_state` 실제 값 `EXPIRING_SOON`, 같은 기한 PATCH 허용, `NONE` 전환 시 묶음 기한 비움, `INVALID_OPEN_QUANTITY`, `opened_at` 오늘 포함, 품목 `initial_quantity` 규칙, 개봉 다이얼로그 기본값·칩 색, 5.1 공통 구현 규칙 | `docs/03-features/06-item-lots.md` |
 | 2026-12-10 | 최초 작성 — 품목 묶음(로트) 모델, FIFO 소비, 개봉(분할), 하위 호환 규칙, API·Android 화면 계약 (`Phase 36`) | `docs/03-features/06-item-lots.md` |

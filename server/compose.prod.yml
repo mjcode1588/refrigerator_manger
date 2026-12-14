@@ -19,6 +19,12 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    # Phase 57: mem_limit 없음 — 매일 백업 복원 검증(verify_backup.sh)이 같은 컨테이너에서 임시 DB 에
+    # 전체 백업을 복원하므로 피크를 예측하기 어렵고, 한도에 걸리면 운영 DB 가 OOM 종료된다.
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   api:
     # CI(GitHub Actions)에서 빌드한 이미지를 docker load 로 적재해 사용 (VM에서 Rust 컴파일하지 않음)
@@ -43,6 +49,12 @@ services:
       timeout: 10s
       start_period: 15s
       retries: 3
+    # Phase 57: 상주 ~50MB(Rust) 대비 5배 여유. 누수·폭주 시 api 만 재기동되고 VM 전체 OOM 을 막는다.
+    mem_limit: 256m
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   caddy:
     image: caddy:2-alpine
@@ -59,6 +71,12 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    # Phase 57: 상주 ~30MB 대비 4배 여유 (TLS 인증서 갱신 포함)
+    mem_limit: 128m
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # Phase 26: Python AI 워커 (deepagents 파이프라인 위임, 05-ai-menu-recommendation.md 2.6절)
   # 기본 비활성 — server/.env 의 COMPOSE_PROFILES 에 py-ai 를 추가한 경우에만 기동

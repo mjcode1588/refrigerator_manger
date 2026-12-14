@@ -53,6 +53,23 @@ jobs:
         with:
           gradle-version: "8.12"
 
+      - name: Cache Robolectric framework jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/modules-2/files-2.1/org.robolectric
+          key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
+
+      # Phase 49: Maven Central 이 요청 제한(429)을 걸면 큰 jar 다운로드가 실패해 테스트가 통째로 빠진다.
+      # 테스트 전에 따로 받아 두고, 실패하면 간격을 두고 다시 시도한다(캐시 적중 시 즉시 끝남).
+      - name: Fetch Robolectric framework jars (retry)
+        run: |
+          for attempt in 1 2 3 4; do
+            if gradle -p android :app:copyRobolectricAndroidAll; then exit 0; fi
+            echo "::warning::Robolectric jar fetch failed (attempt $attempt), retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
+          exit 1
+
       - name: Run Android unit tests
         run: gradle -p android testDebugUnitTest
 

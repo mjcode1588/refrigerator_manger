@@ -462,3 +462,199 @@ async fn test_all_tables_created_and_tree_crud_works() {
     let (_t, hh) = app.seed_owner_household().await;
     assert!(hh > 0);
 }
+
+// ---------------------------------------------------------------------------
+// Phase 48: 만료된 리프레시 토큰·초대 코드 정리
+// ---------------------------------------------------------------------------
+
+async fn scalar(app: &TestApp, sql: &str) -> i64 {
+    let mut tx = app.state.db.begin().await.unwrap();
+    let n = tx.scalar_i64(sql, params![]).await.unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
+#[tokio::test]
+async fn test_cleanup_removes_only_long_expired_refresh_tokens() {
+    use fridge_server::services::auth_cleanup::cleanup_expired_auth_rows;
+    let app = TestApp::new().await;
+    let now = fridge_server::time::utc_now();
+
+    // 로그인 3번 → 토큰 3개: 하나는 8일 전 만료(삭제 대상), 하나는 1일 전 만료(유예 기간 안), 하나는 유효
+    let old = login(&app, "cleanup-user").await;
+    let recent = login(&app, "cleanup-user").await;
+    let valid = login(&app, "cleanup-user").await;
+    for (tokens, days) in [(&old, 8), (&recent, 1)] {
+        let hash = fridge_server::security::hash_token(tokens["refresh_token"].as_str().unwrap());
+        let mut tx = app.state.db.begin().await.unwrap();
+        let n = tx
+            .execute(
+                "UPDATE refresh_tokens SET expires_at = $1 WHERE token_hash = $2",
+                params![now - chrono::Duration::days(days), hash],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(n, 1);
+    }
+
+    let (tokens, invites) = cleanup_expired_auth_rows(&app.state.db).await.unwrap();
+    assert_eq!((tokens, invites), (1, 0));
+    assert_eq!(
+        scalar(&app, "SELECT COUNT(*) AS n FROM refresh_tokens").await,
+        2
+    );
+
+    // 유효한 토큰은 그대로 갱신된다
+    let r = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": valid["refresh_token"]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    // 지워진 토큰은 만료 토큰과 같은 응답을 받는다
+    let r = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": old["refresh_token"]}),
+        )
+        .await;
+    assert_eq!(r.status, 401, "{}", r.text());
+
+    // 다시 돌려도 더 지울 것이 없다
+    assert_eq!(
+        cleanup_expired_auth_rows(&app.state.db).await.unwrap(),
+        (0, 0)
+    );
+}
+
+#[tokio::test]
+async fn test_cleanup_keeps_revoked_but_unexpired_refresh_tokens() {
+    use fridge_server::services::auth_cleanup::cleanup_expired_auth_rows;
+    let app = TestApp::new().await;
+    let tokens = login(&app, "rotate-user").await;
+    // 갱신하면 이전 토큰은 폐기 표시만 되고 남는다 (재사용 탐지용)
+    let r = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": tokens["refresh_token"]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        scalar(
+            &app,
+            "SELECT COUNT(*) AS n FROM refresh_tokens WHERE revoked_at IS NOT NULL"
+        )
+        .await,
+        1
+    );
+
+    assert_eq!(
+        cleanup_expired_auth_rows(&app.state.db).await.unwrap(),
+        (0, 0)
+    );
+    assert_eq!(
+        scalar(&app, "SELECT COUNT(*) AS n FROM refresh_tokens").await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn test_cleanup_removes_only_long_expired_invite_codes() {
+    use fridge_server::services::auth_cleanup::cleanup_expired_auth_rows;
+    let app = TestApp::new().await;
+    let (token, household_id) = app.setup_household().await;
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        let invite = app
+            .post(
+                &format!("/api/v1/households/{household_id}/invites"),
+                Some(&token),
+                json!({}),
+            )
+            .await;
+        assert!(matches!(invite.status, 200 | 201), "{}", invite.text());
+        codes.push(invite.json()["code"].as_str().unwrap().to_string());
+    }
+    let now = fridge_server::time::utc_now();
+    for (code, days) in [(&codes[0], 8), (&codes[1], 1)] {
+        let mut tx = app.state.db.begin().await.unwrap();
+        tx.execute(
+            "UPDATE invite_codes SET expires_at = $1 WHERE code = $2",
+            params![now - chrono::Duration::days(days), code.as_str()],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let (_, invites) = cleanup_expired_auth_rows(&app.state.db).await.unwrap();
+    assert_eq!(invites, 1);
+    assert_eq!(
+        scalar(&app, "SELECT COUNT(*) AS n FROM invite_codes").await,
+        2
+    );
+    assert_eq!(
+        scalar(&app, "SELECT COUNT(*) AS n FROM households").await,
+        1
+    );
+}
+
+/// Phase 65: 폐기된 토큰 재사용 처리는 진행 중인(미커밋) 회전이 끝난 뒤 새 토큰까지 폐기한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_refresh_reuse_waits_for_in_flight_rotation() {
+    use fridge_server::services::household_lock::lock_user_refresh_tokens;
+    let app = TestApp::new().await;
+    if app.state.db.kind() != fridge_server::db::DbKind::Postgres {
+        return;
+    }
+    let tokens = login(&app, "inflight").await;
+    let old = tokens["refresh_token"].as_str().unwrap().to_string();
+    let rotated = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+        .await;
+    assert_eq!(rotated.status, 200, "{}", rotated.text());
+    let user_id = scalar(
+        &app,
+        "SELECT user_id AS n FROM refresh_tokens ORDER BY id DESC LIMIT 1",
+    )
+    .await;
+
+    // 회전처럼: 사용자 잠금을 잡고 새 토큰을 넣은 채 잠시 커밋하지 않는다
+    let raw = fridge_server::security::generate_refresh_token();
+    let now = fridge_server::time::utc_now();
+    let mut tx = app.state.db.begin().await.unwrap();
+    lock_user_refresh_tokens(&mut tx, user_id).await.unwrap();
+    tx.execute(
+        "INSERT INTO refresh_tokens (user_id, token_hash, expires_at, revoked_at, created_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+        params![
+            user_id,
+            fridge_server::security::hash_token(&raw),
+            now + chrono::Duration::days(30),
+            None::<chrono::DateTime<chrono::Utc>>,
+            now
+        ],
+    )
+    .await
+    .unwrap();
+    let rotation = async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tx.commit().await.unwrap();
+    };
+    let ((), reuse) = tokio::join!(
+        rotation,
+        app.post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+    );
+    assert_eq!(reuse.status, 401, "{}", reuse.text());
+    // 재사용 처리가 회전 커밋을 기다렸으므로 그 사이 발급된 토큰도 폐기됐다
+    let r = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": raw}))
+        .await;
+    assert_eq!(r.status, 401, "{}", r.text());
+}

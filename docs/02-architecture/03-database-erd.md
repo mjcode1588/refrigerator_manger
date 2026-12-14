@@ -1,7 +1,7 @@
 # 03. 데이터베이스 설계 (DB 벤더 중립 ERD 및 호환성 가이드)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [보관 장소 및 재고 명세](../03-features/02-storage-and-inventory.md), [장보기 리스트 명세](../03-features/04-shopping-list.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -30,6 +30,8 @@ erDiagram
     storage_locations ||--o{ storage_locations : "parent_of (tree)"
     storage_locations ||--o{ items : "stores"
     items ||--o{ item_lots : "has lots"
+    households ||--o{ media_uploads : "issues photo keys"
+    items |o--o{ media_uploads : "claims"
     households ||--o{ items : "owns"
     households ||--o{ shopping_items : "plans"
     users ||--o{ shopping_items : "purchases"
@@ -135,6 +137,7 @@ erDiagram
         BIGINT updated_by FK
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
+        TIMESTAMPTZ finished_at
     }
 
     item_lots {
@@ -150,6 +153,16 @@ erDiagram
         BIGINT created_by FK
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
+    }
+
+    media_uploads {
+        VARCHAR key PK
+        BIGINT household_id FK
+        BIGINT issued_by FK
+        TIMESTAMPTZ issued_at
+        TIMESTAMPTZ expires_at
+        TIMESTAMPTZ uploaded_at
+        BIGINT claimed_item_id FK
     }
 
     activity_logs {
@@ -225,10 +238,11 @@ erDiagram
 - `users`: 자체 로그인용 `username`(64자, 유니크, Nullable), `password_hash`(255자, `scrypt` 솔트 해시, Nullable), `failed_login_attempts`(기본 0), `locked_until`(TIMESTAMPTZ, Nullable) 포함.
 - `social_accounts`: `(provider, provider_user_id)` 복합 유니크 제약(로컬 체험 로그인 `DEV` 및 레거시 호환용으로 테이블 유지).
 - `refresh_tokens`: SHA-256 해시(`token_hash`) 저장, 로그아웃/회전 시 `revoked_at` 기록.
+  - **보존 (Phase 48)**: 갱신할 때마다 새 행이 생기고 이전 행은 폐기 표시만 됩니다. 만료(`expires_at`) 후 7일이 지난 행은 주기 정리 작업(운영 환경, 기동 60초 후와 이후 `MEDIA_CLEANUP_INTERVAL_HOURS`마다)에서 삭제합니다. 폐기됐지만 아직 만료 전인 행은 재사용 탐지에 쓰이므로 남깁니다.
 
 ### 4.2 `households` / `household_members` / `invite_codes`
 - `household_members`: `(household_id, user_id)` 유니크 제약, `role`은 `OWNER` | `MEMBER`.
-- `invite_codes`: 영숫자 8자리 유니크 코드, 만료 시간(`expires_at`) 및 최대 사용 횟수(`max_uses`).
+- `invite_codes`: 영숫자 8자리 유니크 코드, 만료 시간(`expires_at`) 및 최대 사용 횟수(`max_uses`). 만료 후 7일이 지난 행은 같은 주기 정리 작업에서 삭제합니다(Phase 48).
 
 ### 4.3 `storage_locations` (자유 트리 구조)
 - `parent_id`: 최상위 보관 장소는 `NULL`, 하위 구역은 부모 `storage_locations.id` 참조.
@@ -242,14 +256,22 @@ erDiagram
 - `items.category`: `String(30)` — 해당 가구의 `household_categories.code` 값 저장 (기본 7종 및 커스텀 카테고리 코드 지원).
 - `items.expiry_type`: `USE_BY` | `BEST_BEFORE` | `NONE`
 - `items.status`: `ACTIVE` | `CONSUMED` | `DISCARDED`
-- `items.detail_image_key` / `items.thumb_image_key` (Nullable): DB에 이미지 바이너리를 저장하지 않고, OCI Object Storage(또는 `/data/media`) 오브젝트 키만 보관합니다. `CONSUMED`/`DISCARDED` 전환 후 30일이 지난 품목의 `detail_image_key`는 배치/TTL 정책에 의해 정리(`NULL` 초기화 및 오브젝트 삭제)됩니다.
-- `activity_logs`: `entity_type`(`ITEM`|`LOCATION`|`CATEGORY`|`MEMBER`|`SHOPPING_ITEM`), `action_type`(`CREATED`|`UPDATED`|`MOVED`|`CONSUMED`|`DISCARDED`|`DELETED`|`JOINED`|`PURCHASED`|`UNPURCHASED`|`CLEARED`), `detail_json` 저장.
+- `items.finished_at` (Nullable, Phase 54): 소비·폐기된 시각. 상태가 `CONSUMED`/`DISCARDED`로 **바뀔 때만** 기록하고, 다시 `ACTIVE`가 되면(묶음 추가·장보기 입고 합치기) `NULL`로 지웁니다. 같은 상태에서의 수정·사진 정리·카테고리 이관·보관 장소 이동은 `updated_at`만 바꾸고 이 값은 그대로 둡니다. 월별 통계(`GET /items/stats`)와 `detail` 사진 정리 기준은 `COALESCE(finished_at, updated_at)`입니다. 마이그레이션 `0013_add_item_finished_at`이 기존 완료 품목을 `updated_at`으로 채운 뒤, `activity_logs`에 마지막 소비·폐기 기록(`CONSUMED`·`DISCARDED`·`LOT_DISCARDED`)이 있으면 그 시각으로 보정합니다. API 응답에는 노출하지 않습니다.
+- `items.detail_image_key` / `items.thumb_image_key` (Nullable): DB에 이미지 바이너리를 저장하지 않고, OCI Object Storage(또는 `/data/media`) 오브젝트 키만 보관합니다. `CONSUMED`/`DISCARDED` 전환(`finished_at`) 후 30일이 지난 품목의 `detail_image_key`는 배치/TTL 정책에 의해 정리(`NULL` 초기화 및 오브젝트 삭제)됩니다.
+- `activity_logs`: `entity_type`(`ITEM`|`LOCATION`|`CATEGORY`|`MEMBER`|`SHOPPING_ITEM`), `action_type`(`CREATED`|`UPDATED`|`MOVED`|`CONSUMED`|`DISCARDED`|`DELETED`|`JOINED`|`LEFT`|`OWNER_TRANSFERRED`(Phase 59)|`PURCHASED`|`UNPURCHASED`|`CLEARED`), `detail_json` 저장.
 
 ### 4.4.1 `item_lots` (품목 묶음, Phase 36)
 - 한 품목 안에서 `수량 · 유통기한 · 개봉일`이 같은 단위. 상세 규칙: [품목 묶음 명세](../03-features/06-item-lots.md).
 - 컬럼: `item_id`(FK → `items.id`, `ON DELETE CASCADE`), `household_id`(FK, 가구 범위 조회·권한 확인용 중복 보관), `quantity`/`initial_quantity`(`NUMERIC(10,2)`), `expiry_date`(NULL 허용), `opened_at`(DATE, NULL = 미개봉), `memo`(`VARCHAR(200)`), `status`(`ACTIVE`|`CONSUMED`|`DISCARDED`), `created_by`(FK → `users.id`), `created_at`/`updated_at`.
 - **`items.quantity`·`items.expiry_date`는 ACTIVE 묶음의 합계·최솟값 캐시**이며 서버가 묶음 변경과 같은 트랜잭션에서 갱신합니다. 기존 인덱스·조회(임박 품목, AI 메뉴, 통계)는 그대로 품목 캐시를 씁니다.
 - 마이그레이션 `0012_add_item_lots`(PostgreSQL·SQLite): 테이블·인덱스 생성 후 모든 기존 품목에 묶음 1개를 백필(품목의 `quantity`·`initial_quantity`·`expiry_date`·`status`·`created_by`·시각 복사).
+
+### 4.4.2 `media_uploads` (사진 업로드 키 발급 기록, Phase 62)
+- `photo-upload-url`이 발급한 detail·thumb 키 1개당 1행. 발급된 키만 업로드·품목 연결을 허용하고 한 키를 한 품목만 쓰게 합니다. 규칙: [API 명세 2.5.1절](./04-api-spec.md#251-품목-사진-파일-media).
+- 컬럼: `key`(`VARCHAR(255)`, PK — 미디어 키), `household_id`(FK → `households.id`, `ON DELETE CASCADE`), `issued_by`(FK → `users.id`, `ON DELETE SET NULL`, NULL 허용), `issued_at`, `expires_at`(발급 + 300초), `uploaded_at`(NULL = 아직 업로드 전), `claimed_item_id`(FK → `items.id`, `ON DELETE SET NULL`, NULL = 품목에 연결 전).
+- 품목 사진 교체·삭제, 품목 삭제, 보관 장소 일괄 삭제, 소비·폐기 후 `detail` 사진 정리 때 이전 키의 행을 지웁니다(`ON DELETE SET NULL`은 놓친 경로의 안전망 — 연결이 풀린 행은 미사용 정리 대상). `claimed_item_id IS NULL`이고 `expires_at`이 24시간 넘게 지난 행은 주기 정리 작업이 지우고 커밋 뒤 파일을 지웁니다.
+- 마이그레이션 `0014_add_media_uploads`(PostgreSQL·SQLite): 테이블·인덱스 생성 후 기존 품목의 `detail_image_key`·`thumb_image_key`(빈 문자열 제외)를 연결된 키로 백필(`issued_by` = 품목 `created_by`, `issued_at`·`expires_at`·`uploaded_at` = 품목 `created_at`). 같은 키를 여러 품목이 쓰고 있으면 id가 가장 작은 품목에 연결합니다.
+- **운영 반영 위험**: 운영은 PostgreSQL이며 백필은 `items` 전체를 한 번 훑는 `INSERT … SELECT`(품목당 최대 2행)라 현재 규모(품목 수십 개)에서는 즉시 끝납니다. 배포 전 `SELECT detail_image_key, COUNT(*) FROM items GROUP BY 1 HAVING COUNT(*) > 1`(thumb도 같음)로 공유 키가 있는지 확인하고, 있으면 연결받지 못한 품목은 자기 키를 유지·조회할 수는 있지만 그 사진을 교체·삭제해도 파일이 남는다는 점을 기록합니다. 되돌릴 때는 서버를 이전 버전으로 돌려도 테이블이 남아 있을 뿐 동작에 영향이 없습니다(이전 서버는 테이블을 읽지 않음).
 
 ### 4.5 `shopping_items` (가구 공유 장보기 리스트)
 - 가구당 단일 공유 장보기 리스트 항목을 저장합니다.
@@ -320,6 +342,7 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | `items` | `(household_id, location_id, status)` | 특정 보관 장소 내 재고 목록 조회 |
 | `item_lots` | `(item_id, status)` | 품목별 ACTIVE 묶음 조회·캐시 재계산 |
 | `item_lots` | `(household_id, status, expiry_date)` | 가구 단위 묶음 기한 조회 |
+| `media_uploads` | `(claimed_item_id)` / `(expires_at)` | 품목별 연결 키 조회, 미사용 키 정리 (Phase 62) |
 | `shopping_items` | `(household_id, is_purchased, created_at)` | 장보기 리스트 미구매/구매완료 분리 정렬 조회 |
 | `menu_recommendations` | `(household_id, created_at)` | 가구별 AI 메뉴 추천 히스토리 최신순 조회 |
 | `activity_logs` | `(household_id, created_at)` | 가구별 최신 변경 이력 조회 |
@@ -345,3 +368,7 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-11-30 | `household_categories` 테이블·유니크/정렬 인덱스 추가 및 `items.category`/`shopping_items.category` 커스텀 코드 연동 명세 반영 (Phase 8) | `docs/02-architecture/03-database-erd.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — 지원 DB를 PostgreSQL(운영/Supabase) + SQLite(개발·테스트)로 정리(Oracle ADB 지원 종료), 타입 매핑표를 PostgreSQL/SQLite 기준으로 교체, 마이그레이션 관리 위치(`server/migrations/{postgres,sqlite}/`, `alembic_version` 호환) 및 SQLite `0005`~`0007` PK 보정 명시 | `server/migrations/`, `server/src/db/migrate.rs`, `docs/02-architecture/03-database-erd.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트)** — `item_lots` 테이블(수량·유통기한·개봉일·상태), `items.quantity`/`expiry_date`를 ACTIVE 묶음 합계·최솟값 캐시로 정의, 인덱스 `(item_id, status)`·`(household_id, status, expiry_date)`, 마이그레이션 `0012_add_item_lots` 백필 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0012_add_item_lots.sql` |
+| 2026-12-14 | **Phase 48** — `refresh_tokens`·`invite_codes` 만료 후 7일 경과 행 주기 삭제 규칙 추가(4.1, 4.2) | `server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `docs/02-architecture/03-database-erd.md` |
+| 2026-12-14 | **Phase 54** — `items.finished_at`(소비·폐기 시각, Nullable) 추가. 월별 통계·`detail` 사진 정리 기준을 `updated_at`에서 `finished_at`으로 변경, 마이그레이션 `0013_add_item_finished_at` 백필(`updated_at` → 활동 기록 보정) | `server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/routes/items.rs`, `server/src/services/media.rs`, `docs/02-architecture/03-database-erd.md` |
+| 2026-12-14 | **Phase 59** — 활동 기록 `action_type`에 `LEFT`(기존 누락)·`OWNER_TRANSFERRED`(방장 넘기기) 명시. 마지막 구성원이 가구를 나가면 그 가구의 `invite_codes` 행 삭제(가구 데이터는 유지). 스키마 변경 없음 | `server/src/routes/households.rs`, `docs/02-architecture/03-database-erd.md` |
+| 2026-12-14 | **Phase 62** — `media_uploads` 테이블(사진 업로드 키 발급·업로드·품목 연결 기록), 인덱스 `(claimed_item_id)`·`(expires_at)`, 마이그레이션 `0014_add_media_uploads`(기존 품목 키를 연결된 키로 백필), 운영 반영 위험 메모 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql` |

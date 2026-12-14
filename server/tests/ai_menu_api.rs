@@ -1392,3 +1392,135 @@ async fn usage_log_retention_cleanup() {
     assert_eq!(removed, 1);
     assert_eq!(count(&app, "SELECT COUNT(*) FROM ai_usage_logs").await, 1);
 }
+
+// ===========================================================================
+// Phase 56: 작업 전체 제한 시간·덮어쓰기 방지·주기 정리
+// ===========================================================================
+
+#[tokio::test]
+async fn job_deadline_marks_failed_ai_timeout_and_settles_reservations() {
+    let mut app = TestApp::with_settings(|s| {
+        live_keys(s);
+        s.ai_menu_job_deadline_seconds = 1;
+    })
+    .await;
+    let fakes = install_fake_llms(&mut app, None);
+    *fakes.openai.delay.lock().unwrap() = Some(std::time::Duration::from_secs(3));
+    let (_, token, hh) = new_user_household(&app, "느림", "느린집").await;
+
+    let r = app.post(&menu_url(hh), Some(&token), json!({})).await;
+    assert_eq!(r.status, 504, "{}", r.text());
+    assert_eq!(r.error_code(), "AI_TIMEOUT");
+    let history = app.get(&menu_url(hh), Some(&token)).await.json();
+    assert_eq!(history[0]["status"], "FAILED");
+    assert_eq!(history[0]["error_code"], "AI_TIMEOUT");
+    assert_eq!(history[0]["progress_stage"], "실패");
+    // FAILED 는 일일 한도에서 빼고, 진행 중이던 호출의 예약은 추정치로 기록 후 해제
+    assert_eq!(status(&app, &token, hh).await["used_today"], 0);
+    assert!(app.state.ai.reservations.is_empty().await);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM ai_usage_logs WHERE task_role = 'TIMEOUT_ESTIMATE'"
+        )
+        .await,
+        1
+    );
+
+    // 느린 호출이 끝났을 시점에도 결과가 기록되지 않는다
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    let history = app.get(&menu_url(hh), Some(&token)).await.json();
+    assert_eq!(history[0]["status"], "FAILED");
+    assert_eq!(history[0]["menus"], json!([]));
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM activity_logs WHERE entity_type = 'MENU_RECOMMENDATION'"
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn late_success_does_not_overwrite_reaped_job() {
+    let mut app = TestApp::with_settings(live_keys).await;
+    let fakes = install_fake_llms(&mut app, None);
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *fakes.openai.gate.lock().unwrap() = Some(gate.clone());
+    let (_, token, hh) = new_user_household(&app, "늦은성공", "늦은집").await;
+
+    let url = menu_url(hh);
+    let request = app.post(&url, Some(&token), json!({}));
+    let reap = async {
+        for _ in 0..500 {
+            if !fakes.openai.calls().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(
+            !fakes.openai.calls().is_empty(),
+            "LLM 호출 대기 중이어야 함"
+        );
+        // 작업이 오래된 것처럼 만들고 실제 정리 경로(상태 조회)로 FAILED 처리
+        exec(
+            &app,
+            "UPDATE menu_recommendations SET created_at = $1 WHERE household_id = $2",
+            params![utc_now() - Duration::minutes(6), hh],
+        )
+        .await;
+        assert_eq!(status(&app, &token, hh).await["used_today"], 0);
+        gate.add_permits(100);
+    };
+    let (r, ()) = tokio::join!(request, reap);
+    assert_eq!(r.status, 504, "{}", r.text());
+    assert_eq!(r.error_code(), "AI_JOB_STALE");
+
+    let history = app.get(&menu_url(hh), Some(&token)).await.json();
+    assert_eq!(history[0]["status"], "FAILED");
+    assert_eq!(history[0]["error_code"], "AI_JOB_STALE");
+    assert_eq!(history[0]["menus"], json!([]));
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM activity_logs WHERE entity_type = 'MENU_RECOMMENDATION'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(status(&app, &token, hh).await["used_today"], 0);
+}
+
+#[tokio::test]
+async fn periodic_cleanup_reaps_stale_running_jobs_for_all_households() {
+    let app = TestApp::with_settings(stub_settings).await;
+    let (uid1, _, hh1) = new_user_household(&app, "정리1", "정리집1").await;
+    let (uid2, _, hh2) = new_user_household(&app, "정리2", "정리집2").await;
+    for (hh, uid, minutes) in [(hh1, uid1, 6), (hh2, uid2, 30), (hh1, uid1, 1)] {
+        exec(
+            &app,
+            "INSERT INTO menu_recommendations (household_id, requested_by, request_context_json, result_json, model_name, \
+             created_at, status, progress_stage) VALUES ($1, $2, '{}', '{}', 'gpt-5.6-luna', $3, 'RUNNING', '분석 중')",
+            params![hh, uid, utc_now() - Duration::minutes(minutes)],
+        )
+        .await;
+    }
+    fridge_server::jobs::run_cleanup_once(&app.state).await;
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM menu_recommendations WHERE status = 'FAILED' AND error_code = 'AI_JOB_STALE'"
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM menu_recommendations WHERE status = 'RUNNING'"
+        )
+        .await,
+        1
+    );
+}

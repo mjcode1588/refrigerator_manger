@@ -1,7 +1,7 @@
 # 05. AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [장보기 리스트 명세](./04-shopping-list.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md)
 
 ---
@@ -41,6 +41,7 @@
   - 환경변수 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` (기본값 `3`, Phase 29에서 `1` → `3`으로 상향. `0`이면 무제한)로 가구별 일일 AI 요청 한도를 제어합니다.
   - 기준 일자는 **한국 표준시(KST, `Asia/Seoul`, UTC+9) 당일 `00:00:00` ~ 익일 `00:00:00`**이며, 서버가 재시작되어도 DB(`menu_recommendations`) 기록을 기준으로 제한이 유지됩니다.
   - `status`가 **`RUNNING` 또는 `SUCCEEDED`**인 레코드만 일일 사용 횟수로 집계합니다. (`FAILED`는 횟수를 차감하지 않아 장애 시 재시도 가능하며, `RUNNING` 중복 동시 요청도 차단합니다.)
+  - **작업 전체 제한 시간과 멈춘 작업 정리 (Phase 56)**: 추천 생성 전체(워커 위임 → `fast` 폴백 포함)를 `AI_MENU_JOB_DEADLINE_SECONDS`(기본 `240`초)로 감쌉니다. 이 값은 오래된 작업 정리 기준(`RUNNING` 5분, `AI_MENU_STALE_RUNNING_JOB_MINUTES`)보다 항상 30초 이상 짧게 보정되므로(최대 270초), 아직 도는 작업이 정리되어 `FAILED`로 바뀌는 일이 없습니다. 제한 시간을 넘기면 `FAILED`·`504 AI_TIMEOUT`(일일 한도 미차감)으로 기록합니다. 성공(`SUCCEEDED`)·실패(`FAILED`) 기록은 `status = 'RUNNING'`일 때만 반영하므로, 다른 경로에서 이미 정리된 작업에 늦게 도착한 결과는 저장하지 않고(활동 기록도 남기지 않음) 동기 요청에는 `504 AI_JOB_STALE`을 반환합니다. 5분 넘게 `RUNNING`으로 남은 작업(서버 재시작 등)은 해당 가구의 상태 조회 때뿐 아니라 주기 정리 작업(`jobs.rs`, 기동 60초 뒤·이후 `MEDIA_CLEANUP_INTERVAL_HOURS`마다)에서도 모든 가구를 대상으로 `FAILED`(`AI_JOB_STALE`) 처리합니다.
   - 한도 도달 시 `POST /menu-recommendations`는 **`429 AI_DAILY_LIMIT_REACHED`**를 반환하며, `details`에 `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id`를 포함합니다.
 - **가족 구성원(2인) 결과 공유**:
   - 추천 결과는 가구(`household_id`) 단위로 저장·조회되므로, 한 명의 구성원이 오늘의 메뉴를 추천받으면 다른 구성원도 **`오늘 메뉴` 탭에서 동일한 추천 결과를 즉시 함께 조회**할 수 있습니다. 일일 한도는 가구 구성원 전체가 함께 차감합니다(예: 3회 중 한 명이 2회 사용 시 가구 잔여 1회).
@@ -160,6 +161,7 @@
 - OpenAI(Chat Completions): `usage.prompt_tokens` → `input_tokens`, `usage.completion_tokens` → `output_tokens`, `usage.total_tokens`, Gemini: 위 `usageMetadata` 매핑을 사용합니다.
 - 버킷 잔여량은 리셋 기준 시간대의 당일 0시 이후 `ai_usage_logs` 합계로 계산합니다. 서버 재시작 후에도 유지됩니다.
 - 동시 요청 경쟁: 단일 워커 운영(OCI 1GB) 기준으로 프로세스 내 락 아래에서 "잔여량 확인 → 추정치 예약"을 원자적으로 수행합니다.
+- **시간 초과 사용량 (Phase 56)**: 시간 초과로 끊긴 호출은 상대 서비스가 이미 토큰을 썼을 수 있지만 실제 `usage`를 받지 못합니다. 0으로 두면 무료 한도 보호가 실제보다 적게 세므로, 그 호출의 예약 추정치(`AI_MENU_ESTIMATED_TOKENS_PER_RUN` 토큰, 요청 1회, 검색 예약 시 검색 1회)를 `task_role = TIMEOUT_ESTIMATE` 행으로 기록한 뒤 예약을 풉니다. 적용 대상: ① Python 워커 호출이 `PY_AI_WORKER_TIMEOUT_SECONDS`로 끊긴 경우(연결 실패는 호출이 없었으므로 기록하지 않음), ② 작업 전체 제한 시간으로 중단될 때 아직 풀리지 않은 예약 전부. 메모리 예약에는 만료가 없어 ②를 정리하지 않으면 재시작 전까지 한도를 계속 막기 때문에, 예약을 유지하는 대신 기록 후 해제하는 방식을 택했습니다.
 - 보존 기간: `AI_USAGE_LOG_RETENTION_DAYS`(기본 `90`)일이 지난 행은 주기적으로 삭제합니다.
 
 ---
@@ -169,7 +171,8 @@
 Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않은 `LangGraph` + `DeepAgents` 파이프라인은 **Python AI 워커**에 위임합니다. Rust가 인증·일일 한도·쿼터 예약·`ai_usage_logs` 기록·결과 검증의 유일한 권한자이며, 워커는 DB·JWT 없이 LLM 호출만 수행하는 무상태 내부 서비스입니다.
 
 - **활성 조건**: `AI_MENU_MODE=live` + `AI_MENU_PIPELINE=deepagents` + `PY_AI_WORKER_URL` 설정. `PY_AI_WORKER_URL`이 비어 있으면 Phase 25와 동일하게 경고 후 `fast`로 실행합니다.
-- **Rust 설정**: `PY_AI_WORKER_URL`(기본 빈 값, 예: `http://ai-worker:8100`), `PY_AI_WORKER_TOKEN`(공유 비밀, 운영에서 URL 설정 시 필수), `PY_AI_WORKER_TIMEOUT_SECONDS`(기본 `120`).
+- **Rust 설정**: `PY_AI_WORKER_URL`(기본 빈 값, 예: `http://ai-worker:8100`), `PY_AI_WORKER_TOKEN`(공유 비밀, 운영에서 URL 설정 시 필수), `PY_AI_WORKER_TIMEOUT_SECONDS`(기본 `120`). 워커 HTTP 제한 시간은 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`)에서 `fast` 폴백 몫 90초를 남기도록 `min(PY_AI_WORKER_TIMEOUT_SECONDS, 작업 제한 시간 − 90)`(줄인 상한 최소 10초)으로 보정합니다(Phase 66, 기본값에서는 120초 그대로).
+- **워커 마감 (Phase 66)**: Rust는 요청 본문 `deadline_seconds`(= 보정한 HTTP 제한 시간 − 5초, 최소 1초)를 보냅니다. 워커는 받은 시각부터 이 시간 안에서만 일합니다 — `SUPERVISOR` `ChatOpenAI` 재시도 1회, 각 LLM 호출 직전 HTTP 제한 시간을 `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간)`으로 줄이고, 마감이 지나면 다음 LLM 호출·Gemini 검색 도구를 시작하지 않고 `504 AI_TIMEOUT`(이미 쓴 사용량 `details.usage` 포함)으로 끝냅니다. Rust는 이 응답을 다른 워커 오류와 같이 사용량을 기록한 뒤 `fast`로 폴백합니다. 서버가 먼저 포기한 뒤에도 워커 스레드가 몇 분씩 LLM·검색을 계속해 기록되지 않는 사용량이 생기던 문제를 막습니다. `deadline_seconds`가 없으면(이전 Rust) 전체 제한 없이 이전과 같이 동작합니다.
 - **흐름**: Rust가 `SUPERVISOR` 역할로 버킷을 라우팅·예약 → 진행 문구 `딥리서치 에이전트 실행 중...` → 워커 호출 → 반환된 사용량 엔트리를 `ai_usage_logs`에 기록 → Rust `verify_and_match_output`·`ensure_fridge_only_menus` 수행. 응답 `model_name`은 워커의 `synthesis_model`입니다.
 - **폴백**: 워커 연결 실패·타임아웃·`5xx`·응답 파싱 실패·`AI_NOT_CONFIGURED`(`OPENAI_API_KEY` 미설정 시 워커 호출 없이 바로 폴백)·쿼터 소진(`AI_FREE_QUOTA_EXHAUSTED` — 실제 소진이면 `fast`가 `429`를 반환)·워커 토큰 불일치(`401 WORKER_UNAUTHORIZED`, 설정 문제) 등은 예약을 해제하고 `fast` 파이프라인으로 폴백합니다(레거시 FastAPI 동작과 동일). 워커 응답의 `error.code`가 `AI_AUTH_ERROR`(LLM 인증 오류) 또는 `NO_FRIDGE_ONLY_MENU_FOUND`이면 폴백하지 않고 그대로 실패 처리합니다.
 - **`/status`**: `pipeline_mode`는 실효값을 반환합니다(워커 미설정 상태의 `deepagents` → `fast`).
@@ -192,7 +195,8 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
     "gemini_free":    {"tokens": 0, "requests": 0, "searches": 0}
   },
   "household_id": 1,
-  "recommendation_id": 10                    // null 가능
+  "recommendation_id": 10,                   // null 가능
+  "deadline_seconds": 115                    // Phase 66, 선택 — 워커 마감(초, 0 초과). 없으면 제한 없음
 }
 // 200 응답
 {
@@ -234,6 +238,8 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   - `NO_FRIDGE_ONLY_MENU_FOUND` 실패 시에는 일일 횟수가 차감되지 않았음을 안내하고 **`식재료 다시 선택`** / **`장보기 포함 추천으로 전환`** 버튼을 제공합니다.
 - **추천 실행 중 스피너 & 완료 시 자동 콘텐츠 반영 (`Phase 23`)**:
   - `isGenerating == true` 상태에서는 조건 카드 하단에 전용 **`MenuGeneratingProgressCard`**(애니메이션 `CircularProgressIndicator`, `"AI가 오늘의 메뉴를 추천하고 있어요"`, 실시간 `progress_stage`, 경과 시간 `N초 경과`, 스켈레톤 플레이스홀더)를 표시해 실행 중 상태를 명확히 알립니다.
+  - **폴링 시간 (`Phase 58`)**: 앱은 2초 간격으로 최대 130회(260초) 상태를 조회합니다. 서버 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초)보다 길게 잡아, 서버에서 성공해 하루 횟수가 차감된 추천이 화면에는 시간 초과로 보이는 일을 막습니다. 서버 제한 시간을 늘리면 앱의 `MENU_POLL_MAX_ATTEMPTS`도 함께 늘립니다.
+  - **폴링 취소 (`Phase 53`)**: 가구 전환·로그아웃·세션 만료로 진행 중인 폴링을 취소하면 실패로 처리하지 않습니다(진단 로그 기록·오류 카드·안내 없음). 블록 안 `withTimeout` 시간 초과만 실패로 다룹니다(`runCatchingCancellable`).
   - 추천이 `SUCCEEDED`로 완료되면 `TodayMenuScreen`의 `selectedRecommendationId`를 방금 완료된 신규 추천 ID로 자동 전환하고 `AnimatedContent`로 새 메뉴 카드 및 레시피·영상 콘텐츠를 즉시 채워 표시합니다.
 - **유튜브 레시피 영상 바로 보기 (`Phase 23`)**:
   - `youtube_video_id`가 존재하면 메뉴 카드 내부에 **16:9 유튜브 썸네일 프리뷰 카드**(`https://img.youtube.com/vi/{videoId}/hqdefault.jpg` + 레드 재생 버튼 오버레이 + 영상 제목 + `"바로 재생"` 배지)를 표시합니다.
@@ -247,6 +253,56 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   - `AI_FREE_QUOTA_EXHAUSTED`는 HTTP 상태가 아닌 `error.code`로 판별해 일일 한도(`AI_DAILY_LIMIT_REACHED`) 안내와 구분하고, `"무료 AI 사용량이 모두 소진되었어요 · 오늘 추천 횟수는 차감되지 않았어요"` 안내 카드와 가장 이른 리셋 시각을 표시합니다. `active_providers`가 비어 있으면 추천 버튼을 비활성화합니다.
   - 이 UI는 구현 전 Stitch MCP 시안을 먼저 확정합니다.
 - 메뉴 카드 내부에 **참고 레시피 보기 링크**, **냉장고 보유 재료 칩(수량·D-Day)**, **부족 재료별 주변 마트/편의점 vs 인터넷 쇼핑 가격 비교 카드**(`fridge_only=false`이면서 부족 재료가 있을 때만 표시), **장보기 리스트에 추가 CTA** 배치.
+
+### 4.1 화면 단순화 (Phase 41, 구현 완료)
+
+추천을 여러 번 받으면 화면이 길고 복잡해진다는 사용 의견(2026-12-14)에 따라 `오늘 메뉴` 탭을 아래처럼 줄입니다. 서버·API·데이터 모델은 바꾸지 않고 Android 화면만 바꿉니다. 이 절이 위 4절의 배치 설명과 다르면 이 절을 따릅니다.
+
+**지금 화면이 복잡한 이유** (`TodayMenuScreen.kt` 기준)
+
+- 추천 결과 위에 카드가 3장 쌓여 있습니다: 헤더, `무료 AI 잔여 사용량` 카드, 조건 카드(요약·주재료 칩·체크박스·`AI 엔진 선택` 칩 4개·추천 버튼).
+- 메뉴 카드 3개가 모두 펼쳐져 있고, 카드마다 영상 미리보기·보유 재료 칩·기본 양념·부족 재료별 매장 가격 목록(주변 마트 + 인터넷 쇼핑)·장보기 버튼이 다 나옵니다.
+- 결과 아래에 `이번 추천 사용량`(토큰·모델) 줄이 또 붙습니다.
+- `최근 추천 히스토리` 칩이 첫 메뉴 이름만 보여 줘서 어느 추천인지 구분하기 어렵습니다.
+
+**바뀌는 배치** (위에서 아래)
+
+| 순서 | 영역 | 내용 |
+|---|---|---|
+| 1 | 헤더 | 제목 `오늘 메뉴`, 부제 `{가구이름} · 보유 식재료 N개`, 오른쪽 상태 칩(`오늘 2/3회` 등)과 `무료 AI 사용량` 아이콘 버튼. 지금과 같음 |
+| 2 | 조건 카드 | 조건 요약 한 줄 + `조건 변경`, 추천 버튼만 둠 |
+| 3 | 진행·오류 카드 | 추천 실행 중 카드, 무료 AI 소진 안내, 냉장고 재료 전용 실패 안내, 오류 배너. 지금과 같음 |
+| 4 | `최근 추천` 칩 | 추천이 2건 이상일 때만 표시. 칩 글자는 받은 시각 |
+| 5 | 추천 메타 한 줄 | `{닉네임}님이 받은 추천 · {기준 위치 또는 냉장고 재료 전용}` |
+| 6 | 메뉴 카드 | 접힌 요약 행으로 표시, 누르면 펼침 |
+
+**세부 규칙**
+
+- **조건 카드**
+  - 요약 줄: `2인분 · 30분 이내 · 임박 재료 우선`. 조리 시간 제한이 없으면 `시간 제한 없음`, 임박 재료 우선을 끄면 그 항목을 뺍니다. 주재료를 골랐으면 `· 주재료 3개`, 냉장고 재료만 켰으면 `· 냉장고 재료만`, 원하는 스타일을 적었으면 그 문구를 뒤에 붙입니다(`TodayMenuLogic.conditionSummary`).
+  - 추천 버튼 문구는 `메뉴 추천받기`로 줄입니다. 일시 중단·실행 중·무료 AI 소진·오늘 추천 완료 상태의 버튼 문구와 비활성 조건은 그대로 둡니다.
+  - `+ 식재료 선택`(주재료 칩), `냉장고에 있는 재료로만 추천`, `AI 엔진 선택`은 `조건 변경` 시트(`추천 조건 설정`)로 옮깁니다. 시트 안 순서: 인원수 → 조리 시간 → 주재료 선택 → 냉장고에 있는 재료로만 추천 → 임박 재료 우선 활용 → 원하는 스타일 → 주변 마트 기준 동네 → AI 엔진 선택.
+- **`무료 AI 잔여 사용량` 카드 삭제**
+  - 사용량은 헤더의 아이콘 버튼으로 여는 `무료 AI 사용량` 시트에서 봅니다.
+  - 버킷 상태가 `LOW`(잔여 적음)인 것이 있을 때만 조건 카드 아래에 한 줄 안내 `무료 AI 사용량이 얼마 남지 않았어요`와 `자세히`를 표시합니다. `EXHAUSTED`는 기존 소진 안내 카드가 맡습니다.
+- **`최근 추천` 칩**
+  - 칩 글자는 받은 시각입니다(KST): 오늘은 `오늘 오후 6:20`, 어제는 `어제 오후 7:05`, 그 이전은 `12월 12일`. 시각을 읽을 수 없으면 첫 메뉴 이름을 씁니다(`TodayMenuLogic.recommendationTimeLabel`).
+  - 라벨은 `최근 추천 히스토리` → `최근 추천`.
+- **추천 메타**: 모델 이름과 `선택 주재료` 줄은 빼고 한 줄만 둡니다. 선택 주재료는 메뉴 카드의 `주재료` 칩으로 이미 보입니다.
+- **메뉴 카드 — 접힌 상태(기본)**
+  - 한 행: 64dp 썸네일(유튜브 썸네일, 없으면 `RestaurantMenu` 아이콘 자리), 제목, 요약 줄, 오른쪽 펼침 화살표.
+  - 요약 줄: `25분 · 보유 재료 6개 · 부족 2개`. 부족 재료가 없거나 냉장고 재료 전용 추천이면 `부족 N개` 대신 초록 배지 `장보기 불필요`를 요약 줄 아래에 표시합니다.
+  - 새 추천이 도착하거나 다른 추천 칩을 고르면 첫 번째 메뉴만 펼치고 나머지는 접습니다. 한 번에 하나만 펼치고, 펼친 카드를 다시 누르면 접습니다. 접어도 부족 재료 체크 상태는 유지됩니다.
+- **메뉴 카드 — 펼친 상태**
+  - 순서: 메뉴 설명 한 줄 → 영상 미리보기(있을 때) → 레시피 링크 → `냉장고에 있는 재료` 칩(수량·D-Day, 선택 주재료 강조) → `기본 양념` 한 줄 → `부족한 재료` → 예상 금액 한 줄 → 장보기 버튼.
+  - `부족한 재료`는 재료마다 한 행: 체크박스, `이름 · 필요량`, 오른쪽에 최저가 한 건(`이마트 3,980원`). 가격 정보가 없으면 오른쪽을 비웁니다.
+  - 행을 누르면 그 재료의 주변 마트·인터넷 쇼핑 가격 목록이 펼쳐집니다(지금의 `MissingIngredientBlock` 내용).
+  - 예상 금액은 한 줄: `부족 재료 예상 약 5,480원`(주변 마트와 인터넷 쇼핑 예상 중 낮은 쪽).
+  - 장보기 버튼 문구: `부족 재료 N개 장보기에 추가`.
+  - `fallback_notice` 배너와 `추가 장보기 없이 지금 바로 만들 수 있어요` 줄은 그대로 둡니다. 카드 위의 `냉장고 재료 전용 · 장보기 불필요` 배지는 접힌 행의 `장보기 불필요` 배지로 대신하고, 난이도 표시는 뺍니다.
+- **`이번 추천 사용량` 줄 삭제**: 같은 내용이 `무료 AI 사용량` 시트의 `최근 실행 내역`에 있습니다.
+
+**바꾸지 않는 것**: 추천 조건의 종류와 기본값, 일일 한도·공유 정책, 식재료 선택 시트, 영상 재생 다이얼로그, 사용량 시트, 장보기 추가 동작.
 
 ---
 
@@ -266,3 +322,9 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Rust 서버는 `fast` 구조화 파이프라인·`stub` 모드만 제공(`AI_MENU_PIPELINE=deepagents`는 경고 후 `fast`로 실행), LangGraph/DeepAgents/langchain 의존성 제거, OpenAI는 Chat Completions 구조화 출력(`json_schema`)·Gemini는 REST를 일반 HTTP로 호출(`OPENAI_BASE_URL`/`GEMINI_BASE_URL`), Phase 24 쿼터·라우팅은 그대로 포팅. 2절 아키텍처를 fast 파이프라인 단계 기준으로 재작성 | `server/src/ai/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
 | 2026-12-09 | **Phase 26 Rust ↔ Python 하이브리드 실행 정책 추가** — 2.6절 신설: `deepagents` 파이프라인을 Python AI 워커(`POST /internal/v1/menu-agent/deepagents`, `X-Worker-Token`)에 위임, `PY_AI_WORKER_URL`·`PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_TIMEOUT_SECONDS`, 쿼터·사용량 기록·검증은 Rust 유지, 워커 장애 시 `fast` 폴백 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/ai/`, `legacy/fastapi-server/app/worker.py` |
 | 2026-12-09 | **Phase 29 일일 한도 상향** — `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 기본값 `1` → `3`, 가구 공동 차감·`today_recommendation_id`(가장 최근 추천) 명시, Android 안내 문구를 서버 `daily_limit` 기반으로 변경 | `server/src/config.rs`, `server/.env.example`, `android/.../MainViewModel.kt`, `android/.../TodayMenuScreen.kt` |
+| 2026-12-14 | `오늘 메뉴` 화면 단순화 명세 추가(4.1절, Phase 41): 조건 카드 축소, `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제, 메뉴 카드 접기, 부족 재료 한 행 표시, `최근 추천` 칩 시각 표기 | `docs/03-features/05-ai-menu-recommendation.md`, `docs/01-planning/02-roadmap.md` |
+| 2026-12-14 | Phase 41 Android 구현 반영 — 4.1절을 구현 내용에 맞춤(요약 줄 규칙, 시각 칩 대체 문구, 접기 동작, 배지 정리) | `docs/03-features/05-ai-menu-recommendation.md`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt` |
+| 2026-12-14 | Phase 53 — 가구 전환·로그아웃으로 폴링을 취소하면 오류 카드·안내·진단 로그가 남던 문제 수정(취소는 실패로 처리하지 않음) | `docs/03-features/05-ai-menu-recommendation.md`, `android/.../ui/main/MainViewModel.kt`, `android/.../core/coroutines/RunCatchingCancellable.kt` |
+| 2026-12-14 | Phase 56 — 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 30초 이상 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 시간 초과 호출의 예약 추정치 기록(`TIMEOUT_ESTIMATE`) | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs` |
+| 2026-12-14 | Phase 58 — 앱 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)보다 길게 맞춤(시간 초과로 보였지만 서버에서는 성공·차감되던 문제). (`android/.../ui/main/MainViewModel.kt`) |
+| 2026-12-14 | Phase 66 — 워커 요청 `deadline_seconds`(워커가 마감 뒤 LLM·검색을 멈추고 `504 AI_TIMEOUT`+사용량 반환, LLM 재시도 1회·호출 제한 시간을 남은 시간으로 축소), 워커 HTTP 제한 시간을 `fast` 폴백 90초를 남기도록 보정 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py` |

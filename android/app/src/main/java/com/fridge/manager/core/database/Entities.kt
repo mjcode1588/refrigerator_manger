@@ -56,6 +56,8 @@ data class ShoppingItemEntity(
     val createdBy: Long,
     val createdAt: String,
     val updatedAt: String,
+    /** Phase 46: 오프라인에서 바꾼 구매 체크 중 아직 서버에 보내지 못한 값. null 이면 대기 없음. */
+    val pendingPurchased: Boolean? = null,
 )
 
 @Entity(tableName = "household_categories")

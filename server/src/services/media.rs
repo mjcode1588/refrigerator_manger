@@ -7,10 +7,16 @@ use chrono::Duration;
 use regex::Regex;
 
 use crate::config::Settings;
-use crate::db::Db;
+use crate::db::{Db, Tx};
 use crate::error::{AppError, AppResult};
 use crate::params;
+use crate::services::household_lock::for_update_suffix;
 use crate::time::utc_now;
+
+/// 업로드 키 유효 시간(초). `photo-upload-url` 응답의 `expires_in_seconds` 와 같다.
+pub const MEDIA_UPLOAD_TTL_SECONDS: i64 = 300;
+/// 업로드 키가 만료된 뒤 품목에 쓰이지 않은 채 이 시간이 지나면 주기 정리 작업이 키·파일을 지운다 (Phase 62).
+pub const MEDIA_UPLOAD_UNCLAIMED_GRACE_HOURS: i64 = 24;
 
 static MEDIA_KEY_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^households/(\d+)/items/\d{8}/[0-9a-f]{32}_(detail|thumb)\.webp$").unwrap()
@@ -162,6 +168,9 @@ pub async fn delete_media_file(settings: &Settings, image_key: Option<&str>) {
 }
 
 /// 소비·폐기 후 retention_days 가 지난 품목의 detail 이미지를 정리한다.
+///
+/// Phase 56: DB 를 먼저 갱신·커밋한 뒤 파일을 지운다. 커밋 전에 지우면 커밋 실패 시 품목이
+/// 없는 파일을 가리키게 된다. 반대로 커밋 후 삭제가 실패하면 고아 파일만 남는다(경고 로그).
 pub async fn cleanup_expired_detail_images(
     db: &Db,
     settings: &Settings,
@@ -172,24 +181,261 @@ pub async fn cleanup_expired_detail_images(
     let rows = tx
         .fetch_all(
             "SELECT id, detail_image_key FROM items WHERE status IN ('CONSUMED', 'DISCARDED') \
-             AND detail_image_key IS NOT NULL AND updated_at <= $1",
+             AND detail_image_key IS NOT NULL AND COALESCE(finished_at, updated_at) <= $1",
             params![cutoff],
         )
         .await?;
-    let mut cleaned = 0u64;
+    let mut keys: Vec<String> = Vec::with_capacity(rows.len());
+    let mut cleaned: u64 = 0;
     for r in &rows {
         let id: i64 = r.get("id")?;
-        let key: Option<String> = r.get("detail_image_key")?;
-        delete_media_file(settings, key.as_deref()).await;
-        tx.execute(
-            "UPDATE items SET detail_image_key = NULL, updated_at = $1 WHERE id = $2",
-            params![utc_now(), id],
-        )
-        .await?;
+        let Some(key) = r.get::<Option<String>>("detail_image_key")? else {
+            continue;
+        };
+        // SELECT 뒤 같은 품목이 다시 ACTIVE 가 되거나(묶음 추가) 새 사진으로 바뀌었으면 건드리지 않는다.
+        // 품목 id 만으로 비우면 새 키를 지우고 옛 파일을 지워, 새 사진을 잃고 새 파일이 고아가 된다.
+        let updated = tx
+            .execute(
+                "UPDATE items SET detail_image_key = NULL, updated_at = $1 WHERE id = $2 \
+                 AND detail_image_key = $3 AND status IN ('CONSUMED', 'DISCARDED') \
+                 AND COALESCE(finished_at, updated_at) <= $4",
+                params![utc_now(), id, &key, cutoff],
+            )
+            .await?;
+        if updated != 1 {
+            continue;
+        }
         cleaned += 1;
+        // Phase 62: 업로드 키 기록도 함께 정리 (다른 품목이 쓰는 키면 파일을 남김)
+        keys.extend(release_media_keys(&mut tx, id, &[key]).await?);
     }
     tx.commit().await?;
+    for key in &keys {
+        remove_media_file_logged(settings, key).await;
+    }
     Ok(cleaned)
+}
+
+/// 커밋 뒤 파일 삭제. 실패해도 DB 는 이미 정리되었으므로 경고만 남긴다.
+async fn remove_media_file_logged(settings: &Settings, key: &str) {
+    let Ok(target) = resolve_media_path(settings, key) else {
+        tracing::warn!("Skipping media cleanup for invalid key {key:?}");
+        return;
+    };
+    match tokio::fs::remove_file(&target).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!("Failed to delete media file {key:?} after cleanup commit: {e}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 62: 업로드 키 발급 기록 (`media_uploads`)
+//
+// - 키 발급 시 detail·thumb 두 키를 가구·발급자·만료 시각과 함께 기록한다.
+// - PUT 은 발급된 키만, 발급받은 사용자만, 만료 전에만 받는다. 품목에 연결되기 전에는 같은 사용자가
+//   다시 올릴 수 있다(응답을 못 받은 네트워크 재시도·토큰 갱신 후 재전송 대비, 덮어쓰기). 품목에 연결된
+//   뒤에는 `409 MEDIA_ALREADY_UPLOADED`.
+// - 품목 생성·수정은 같은 가구에 발급되어 업로드까지 끝났고 다른 품목이 쓰지 않는 키만 받고, 같은
+//   트랜잭션에서 `claimed_item_id` 를 기록한다.
+// - 품목 사진 교체·삭제, 품목 삭제, 보관 장소 일괄 삭제, 소비·폐기 후 사진 정리 때 키 행도 지운다.
+
+struct MediaUploadRow {
+    household_id: i64,
+    issued_by: Option<i64>,
+    expires_at: chrono::DateTime<chrono::Utc>,
+    uploaded_at: Option<chrono::DateTime<chrono::Utc>>,
+    claimed_item_id: Option<i64>,
+}
+
+async fn fetch_media_upload(
+    tx: &mut Tx,
+    key: &str,
+    lock: bool,
+) -> AppResult<Option<MediaUploadRow>> {
+    let sql = format!(
+        "SELECT household_id, issued_by, expires_at, uploaded_at, claimed_item_id \
+         FROM media_uploads WHERE key = $1{}",
+        if lock { for_update_suffix(tx) } else { "" }
+    );
+    let Some(r) = tx.fetch_optional(&sql, params![key]).await? else {
+        return Ok(None);
+    };
+    Ok(Some(MediaUploadRow {
+        household_id: r.get("household_id")?,
+        issued_by: r.get("issued_by")?,
+        expires_at: r.get("expires_at")?,
+        uploaded_at: r.get("uploaded_at")?,
+        claimed_item_id: r.get("claimed_item_id")?,
+    }))
+}
+
+/// 발급한 업로드 키를 기록한다.
+pub async fn record_issued_media_keys(
+    tx: &mut Tx,
+    household_id: i64,
+    user_id: i64,
+    keys: &[&str],
+) -> AppResult<()> {
+    let now = utc_now();
+    let expires_at = now + Duration::seconds(MEDIA_UPLOAD_TTL_SECONDS);
+    for key in keys {
+        tx.execute(
+            "INSERT INTO media_uploads (key, household_id, issued_by, issued_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5)",
+            params![*key, household_id, user_id, now, expires_at],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// PUT 업로드 허용 여부. `lock` 이면 PostgreSQL 에서 키 행을 잠근다(같은 트랜잭션에서 업로드 기록).
+pub async fn check_media_upload_allowed(
+    tx: &mut Tx,
+    key: &str,
+    household_id: i64,
+    user_id: i64,
+    lock: bool,
+) -> AppResult<()> {
+    let row = fetch_media_upload(tx, key, lock)
+        .await?
+        .filter(|r| r.household_id == household_id)
+        .ok_or_else(|| {
+            AppError::not_found("MEDIA_KEY_NOT_ISSUED", "발급되지 않은 업로드 키입니다.")
+        })?;
+    if row.claimed_item_id.is_some() {
+        return Err(AppError::new(
+            "MEDIA_ALREADY_UPLOADED",
+            "이미 품목에 쓰인 사진은 다시 올릴 수 없습니다.",
+            409,
+        ));
+    }
+    if row.issued_by != Some(user_id) {
+        return Err(AppError::forbidden(
+            "업로드 키를 발급받은 사용자만 사진을 올릴 수 있습니다.",
+        ));
+    }
+    if utc_now() > row.expires_at {
+        return Err(AppError::new(
+            "MEDIA_UPLOAD_EXPIRED",
+            "업로드 키가 만료되었습니다. 다시 시도해 주세요.",
+            410,
+        ));
+    }
+    Ok(())
+}
+
+pub async fn mark_media_uploaded(tx: &mut Tx, key: &str) -> AppResult<()> {
+    tx.execute(
+        "UPDATE media_uploads SET uploaded_at = $1 WHERE key = $2",
+        params![utc_now(), key],
+    )
+    .await?;
+    Ok(())
+}
+
+/// 품목에 연결할 수 있는 키인지 확인하고 행을 잠근다. `item_id` 는 수정 중인 품목(생성이면 `None`).
+pub async fn check_media_key_claimable(
+    tx: &mut Tx,
+    household_id: i64,
+    key: &str,
+    item_id: Option<i64>,
+) -> AppResult<()> {
+    let row = fetch_media_upload(tx, key, true)
+        .await?
+        .filter(|r| r.household_id == household_id)
+        .ok_or_else(|| {
+            AppError::new(
+                "MEDIA_KEY_NOT_ISSUED",
+                "발급되지 않은 사진 키입니다. 사진을 다시 올려 주세요.",
+                400,
+            )
+        })?;
+    if let Some(owner) = row.claimed_item_id
+        && Some(owner) != item_id
+    {
+        return Err(AppError::new(
+            "MEDIA_KEY_ALREADY_USED",
+            "다른 품목에 이미 쓰인 사진 키입니다.",
+            409,
+        ));
+    }
+    if row.uploaded_at.is_none() {
+        return Err(AppError::new(
+            "MEDIA_NOT_UPLOADED",
+            "사진 업로드가 끝나지 않았습니다. 사진을 다시 올려 주세요.",
+            400,
+        ));
+    }
+    Ok(())
+}
+
+pub async fn claim_media_key(tx: &mut Tx, key: &str, item_id: i64) -> AppResult<()> {
+    tx.execute(
+        "UPDATE media_uploads SET claimed_item_id = $1 WHERE key = $2",
+        params![item_id, key],
+    )
+    .await?;
+    Ok(())
+}
+
+/// 품목이 더 이상 쓰지 않는 키의 기록을 지우고, 커밋 뒤 지워도 되는 파일 키를 돌려준다.
+///
+/// 다른 품목에 연결된 키(이전 버전에서 두 품목이 같은 키를 쓰게 된 경우)는 기록·파일을 남긴다.
+/// 기록이 없는 키(마이그레이션 전 데이터를 직접 넣은 경우 등)는 이전처럼 파일만 지운다.
+pub async fn release_media_keys(
+    tx: &mut Tx,
+    item_id: i64,
+    keys: &[String],
+) -> AppResult<Vec<String>> {
+    let mut deletable = Vec::with_capacity(keys.len());
+    for key in keys.iter().filter(|k| !k.is_empty()) {
+        match fetch_media_upload(tx, key, true).await? {
+            Some(row) if row.claimed_item_id.is_some_and(|owner| owner != item_id) => {}
+            Some(_) => {
+                tx.execute("DELETE FROM media_uploads WHERE key = $1", params![key])
+                    .await?;
+                deletable.push(key.clone());
+            }
+            None => deletable.push(key.clone()),
+        }
+    }
+    Ok(deletable)
+}
+
+/// 만료 후 `MEDIA_UPLOAD_UNCLAIMED_GRACE_HOURS` 가 지나도록 품목에 쓰이지 않은 업로드 키와 파일을 지운다.
+/// Phase 56 과 같이 DB 커밋 뒤 파일을 지운다. 품목이 키를 가리키고 있으면(기록 불일치) 지우지 않는다.
+pub async fn cleanup_unclaimed_media_uploads(db: &Db, settings: &Settings) -> AppResult<u64> {
+    let cutoff = utc_now() - Duration::hours(MEDIA_UPLOAD_UNCLAIMED_GRACE_HOURS);
+    let mut tx = db.begin().await?;
+    let rows = tx
+        .fetch_all(
+            "SELECT key FROM media_uploads WHERE claimed_item_id IS NULL AND expires_at < $1 \
+             AND key NOT IN (SELECT detail_image_key FROM items WHERE detail_image_key IS NOT NULL \
+             UNION SELECT thumb_image_key FROM items WHERE thumb_image_key IS NOT NULL) ORDER BY key",
+            params![cutoff],
+        )
+        .await?;
+    let mut keys = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let key: String = r.get("key")?;
+        // 그사이 품목에 연결된 키는 지우지 않는다 (PostgreSQL 은 연결 중인 행 잠금이 풀릴 때까지 기다림).
+        let deleted = tx
+            .execute(
+                "DELETE FROM media_uploads WHERE key = $1 AND claimed_item_id IS NULL",
+                params![&key],
+            )
+            .await?;
+        if deleted > 0 {
+            keys.push(key);
+        }
+    }
+    tx.commit().await?;
+    for key in &keys {
+        remove_media_file_logged(settings, key).await;
+    }
+    Ok(keys.len() as u64)
 }
 
 #[cfg(test)]

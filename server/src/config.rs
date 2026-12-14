@@ -38,6 +38,15 @@ impl FromStr for DbProvider {
     }
 }
 
+/// `RUNNING` 으로 이 시간(분) 넘게 남은 AI 메뉴 작업은 비정상 종료로 보고 `FAILED`(`AI_JOB_STALE`) 처리한다.
+pub const AI_MENU_STALE_RUNNING_JOB_MINUTES: i64 = 5;
+/// Phase 66: 워커 호출 뒤 `fast` 폴백에 남겨 둘 최소 시간(초).
+pub const AI_MENU_FAST_FALLBACK_RESERVE_SECONDS: u64 = 90;
+/// Phase 66: 보정한 워커 HTTP 제한 시간의 하한(초). 설정값이 더 작으면 설정값을 쓴다.
+pub const PY_AI_WORKER_MIN_TIMEOUT_SECONDS: u64 = 10;
+/// Phase 66: 워커 마감(`deadline_seconds`)을 HTTP 제한 시간보다 이만큼 짧게 보낸다.
+pub const PY_AI_WORKER_DEADLINE_MARGIN_SECONDS: u64 = 5;
+
 pub const WEAK_JWT_SECRETS: &[&str] = &[
     "dev-insecure-secret-change-in-production",
     "change-this-to-a-random-64-byte-hex-secret",
@@ -192,6 +201,8 @@ settings_struct! {
     ai_menu_recursion_limit: i64 = 15i64,
     ai_menu_daily_limit_per_household: i64 = 3i64,
     ai_menu_max_inventory_items: usize = 30usize,
+    // Phase 56: 추천 작업 1건 전체 제한 시간(초). 오래된 작업 정리 기준보다 항상 짧게 보정된다.
+    ai_menu_job_deadline_seconds: u64 = 240u64,
 
     // Phase 23 유튜브 검증
     ai_menu_youtube_verify_enabled: bool = true,
@@ -287,6 +298,34 @@ impl Settings {
     }
 
     /// Phase 26: 워커 URL 이 설정되어 있으면 `deepagents` 를 Python 워커에 위임한다.
+    /// Phase 56: 추천 작업 전체 제한 시간. `AI_MENU_STALE_RUNNING_JOB_MINUTES` 정리 기준보다
+    /// 최소 30초 짧게 보정해, 아직 도는 작업이 정리되어 `FAILED` 로 바뀌는 일이 없게 한다.
+    pub fn ai_menu_job_deadline(&self) -> std::time::Duration {
+        let max_secs = (AI_MENU_STALE_RUNNING_JOB_MINUTES * 60 - 30) as u64;
+        std::time::Duration::from_secs(self.ai_menu_job_deadline_seconds.clamp(1, max_secs))
+    }
+
+    /// Phase 66: 워커 HTTP 호출 제한 시간. 작업 전체 제한 시간에서 최소
+    /// [`AI_MENU_FAST_FALLBACK_RESERVE_SECONDS`]를 `fast` 폴백 몫으로 남기도록 줄인다
+    /// (줄인 상한은 최소 [`PY_AI_WORKER_MIN_TIMEOUT_SECONDS`]). 설정값이 더 작으면 그대로 쓴다.
+    pub fn py_ai_worker_timeout(&self) -> std::time::Duration {
+        let cap = self
+            .ai_menu_job_deadline()
+            .as_secs()
+            .saturating_sub(AI_MENU_FAST_FALLBACK_RESERVE_SECONDS)
+            .max(PY_AI_WORKER_MIN_TIMEOUT_SECONDS);
+        std::time::Duration::from_secs(self.py_ai_worker_timeout_seconds.clamp(1, cap))
+    }
+
+    /// Phase 66: 워커 요청 본문의 `deadline_seconds`. 워커가 HTTP 제한 시간보다 조금 먼저
+    /// (`PY_AI_WORKER_DEADLINE_MARGIN_SECONDS`) 스스로 멈추고 사용량을 담아 응답하도록 한다.
+    pub fn py_ai_worker_deadline_seconds(&self) -> u64 {
+        self.py_ai_worker_timeout()
+            .as_secs()
+            .saturating_sub(PY_AI_WORKER_DEADLINE_MARGIN_SECONDS)
+            .max(1)
+    }
+
     pub fn py_ai_worker_enabled(&self) -> bool {
         !self.py_ai_worker_url.trim().is_empty()
     }
@@ -326,6 +365,13 @@ impl Settings {
             || secret.chars().count() < 32
         {
             problems.push("JWT_SECRET_KEY가 기본값이거나 너무 짧습니다(32자 이상 필요).");
+        }
+        if !matches!(
+            self.jwt_algorithm.to_ascii_uppercase().as_str(),
+            "HS256" | "HS384" | "HS512"
+        ) {
+            // Phase 65: 지원하지 않는 값(예: RS256)을 조용히 HS256 으로 처리하지 않는다.
+            problems.push("JWT_ALGORITHM은 HS256·HS384·HS512 중 하나여야 합니다.");
         }
         if self.allow_dev_login {
             problems.push("운영 환경에서는 ALLOW_DEV_LOGIN=false 여야 합니다.");
@@ -399,6 +445,31 @@ mod tests {
     }
 
     #[test]
+    fn production_rejects_unsupported_jwt_algorithm() {
+        let base = Settings {
+            app_env: "production".into(),
+            allow_dev_login: false,
+            jwt_secret_key: "x".repeat(40),
+            ..Settings::default()
+        };
+        for alg in ["HS256", "hs384", "HS512"] {
+            let s = Settings {
+                jwt_algorithm: alg.into(),
+                ..base.clone()
+            };
+            assert!(s.validate_production_security().is_ok(), "{alg}");
+        }
+        for alg in ["RS256", "none", ""] {
+            let s = Settings {
+                jwt_algorithm: alg.into(),
+                ..base.clone()
+            };
+            let err = s.validate_production_security().unwrap_err();
+            assert!(err.contains("JWT_ALGORITHM"), "{alg}: {err}");
+        }
+    }
+
+    #[test]
     fn production_requires_worker_token_when_url_set() {
         let base = Settings {
             app_env: "production".into(),
@@ -420,6 +491,76 @@ mod tests {
             ..base
         };
         assert!(local.validate_production_security().is_ok());
+    }
+
+    #[test]
+    fn py_ai_worker_timeout_leaves_room_for_fast_fallback() {
+        let secs = |s: &Settings| s.py_ai_worker_timeout().as_secs();
+        // 기본값: 240 - 90 = 150 ≥ 120 → 그대로 120, 워커 마감 115
+        let d = Settings::default();
+        assert_eq!(secs(&d), 120);
+        assert_eq!(d.py_ai_worker_deadline_seconds(), 115);
+        // 워커 제한 시간이 작업 전체 제한 시간을 다 쓰면 90초를 남기도록 줄임
+        let long = Settings {
+            py_ai_worker_timeout_seconds: 600,
+            ..Settings::default()
+        };
+        assert_eq!(secs(&long), 150);
+        assert_eq!(long.py_ai_worker_deadline_seconds(), 145);
+        let short_job = Settings {
+            ai_menu_job_deadline_seconds: 150,
+            ..Settings::default()
+        };
+        assert_eq!(secs(&short_job), 60);
+        // 작업 제한 시간이 아주 짧아도 하한 10초
+        let tiny_job = Settings {
+            ai_menu_job_deadline_seconds: 30,
+            ..Settings::default()
+        };
+        assert_eq!(secs(&tiny_job), 10);
+        assert_eq!(tiny_job.py_ai_worker_deadline_seconds(), 5);
+        // 설정값이 더 작으면 그대로, 0 은 1초
+        let small = Settings {
+            py_ai_worker_timeout_seconds: 3,
+            ..Settings::default()
+        };
+        assert_eq!(secs(&small), 3);
+        assert_eq!(small.py_ai_worker_deadline_seconds(), 1);
+        let zero = Settings {
+            py_ai_worker_timeout_seconds: 0,
+            ..Settings::default()
+        };
+        assert_eq!(secs(&zero), 1);
+        assert_eq!(zero.py_ai_worker_deadline_seconds(), 1);
+    }
+
+    #[test]
+    fn ai_menu_job_deadline_stays_below_stale_window() {
+        let stale = std::time::Duration::from_secs((AI_MENU_STALE_RUNNING_JOB_MINUTES * 60) as u64);
+        let d = Settings::default();
+        assert_eq!(
+            d.ai_menu_job_deadline(),
+            std::time::Duration::from_secs(240)
+        );
+        assert!(d.ai_menu_job_deadline() < stale);
+        let mut m = HashMap::new();
+        m.insert(
+            "AI_MENU_JOB_DEADLINE_SECONDS".to_string(),
+            "3600".to_string(),
+        );
+        let big = Settings::from_map(&m).unwrap();
+        assert_eq!(
+            big.ai_menu_job_deadline(),
+            std::time::Duration::from_secs(270)
+        );
+        let zero = Settings {
+            ai_menu_job_deadline_seconds: 0,
+            ..Settings::default()
+        };
+        assert_eq!(
+            zero.ai_menu_job_deadline(),
+            std::time::Duration::from_secs(1)
+        );
     }
 
     #[test]

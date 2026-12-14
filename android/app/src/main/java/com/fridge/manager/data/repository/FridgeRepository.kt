@@ -50,7 +50,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.HttpException
+import java.io.IOException
 import java.net.URI
+import java.time.Instant
+import java.time.LocalDate
 import com.fridge.manager.core.network.UpdateCategoryRequest
 import com.fridge.manager.core.network.UpdateHouseholdLocationRequest
 import com.fridge.manager.core.network.UpdateHouseholdRequest
@@ -59,6 +62,7 @@ import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.core.network.UpdateUserMeRequest
 import com.fridge.manager.core.database.AppDatabase
+import com.fridge.manager.core.datastore.PendingPurchaseVault
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.domain.item.LotInput
 import com.fridge.manager.domain.item.LotUpdateInput
@@ -84,11 +88,13 @@ import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.domain.usecase.BuildLocationTreeUseCase
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import com.fridge.manager.core.coroutines.runCatchingCancellable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -103,6 +109,9 @@ class ServerUnavailableException(
 ) : Exception(userMessage)
 class AuthApiException(userMessage: String) : Exception(userMessage)
 
+/** Phase 46: 구매 체크 결과 — 서버 반영 완료 또는 기기에 저장 후 대기 */
+enum class ShoppingPurchaseResult { SYNCED, QUEUED }
+
 @Singleton
 class FridgeRepository @Inject constructor(
     private val apiService: ApiService,
@@ -112,6 +121,7 @@ class FridgeRepository @Inject constructor(
     private val categoryDao: CategoryDao,
     private val appDatabase: AppDatabase,
     private val tokenStorage: TokenStorage,
+    private val pendingPurchaseVault: PendingPurchaseVault,
     private val buildLocationTreeUseCase: BuildLocationTreeUseCase,
     private val calculateDDayUseCase: CalculateDDayUseCase,
 ) {
@@ -197,12 +207,49 @@ class FridgeRepository @Inject constructor(
             runCatching { withTimeout(4_000L) { apiService.logout(RefreshRequest(refreshToken)) } }
         }
         tokenStorage.clear()
+        // Phase 64: 직접 로그아웃은 Phase 55 확인을 거쳤으므로 세션 만료 보관함도 함께 지운다
+        pendingPurchaseVault.clear()
         withContext(Dispatchers.IO) { appDatabase.clearAllTables() }
+    }
+
+    /**
+     * Phase 64: 세션 만료(토큰 갱신 거절) 정리. 서버 토큰 폐기는 하지 않는다(이미 거절됨).
+     * 보내지 못한 장보기 체크는 지우기 전에 [PendingPurchaseVault] 에 사용자와 함께 보관해,
+     * 같은 사용자가 다시 로그인하면 [restoreVaultedPurchases] 로 되살려 보낸다. 보관한 건수를 돌려준다.
+     */
+    suspend fun clearAfterSessionExpired(): Int {
+        val stashed = withContext(Dispatchers.IO) {
+            pendingPurchaseVault.stash(shoppingItemDao.getAllPendingPurchases())
+        }
+        tokenStorage.clear()
+        withContext(Dispatchers.IO) { appDatabase.clearAllTables() }
+        return stashed
+    }
+
+    /**
+     * Phase 64: 로그인 성공 직후 호출. 사용자 id 를 기록하고, 같은 사용자가 세션 만료로 남긴 대기 체크가 있으면
+     * Room 에 대기 상태 그대로 다시 넣는다(다른 사용자 것이면 버림). 이후 전송은 기존 경로가 맡는다:
+     * 목록 새로고침 전 [flushPendingShoppingPurchases](404 는 삭제, 연결 문제면 대기 유지), 연결 복구(Phase 47),
+     * 로그아웃 전 전송·확인(Phase 55). 다시 넣은 건수를 돌려준다.
+     */
+    private suspend fun onLoggedIn(userId: Long): Int = withContext(Dispatchers.IO) {
+        // 만료 신호를 처리하기 전에 앱이 종료되면 이전 사용자의 캐시가 남을 수 있다. 다른 사용자면 지우고,
+        // 같은 사용자면 남은 대기 체크를 그대로 두어 다음 동기화 때 보낸다.
+        val previousUserId = pendingPurchaseVault.sessionUserId()
+        if (previousUserId != null && previousUserId != userId) appDatabase.clearAllTables()
+        pendingPurchaseVault.recordSessionUser(userId)
+        val restored = pendingPurchaseVault.pendingFor(userId)
+        if (restored.isNotEmpty()) {
+            shoppingItemDao.insertAll(restored.map { it.toEntity() })
+        }
+        pendingPurchaseVault.discardStash()
+        restored.size
     }
 
     suspend fun devLogin(nickname: String): List<HouseholdInfo> {
         val tokens = apiService.devLogin(DevLoginRequest(nickname = nickname))
         tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
 
@@ -211,6 +258,7 @@ class FridgeRepository @Inject constructor(
             apiService.login(LoginRequest(username = username.trim(), password = password))
         }
         tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
 
@@ -231,6 +279,7 @@ class FridgeRepository @Inject constructor(
             )
         }
         tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
 
@@ -271,6 +320,8 @@ class FridgeRepository @Inject constructor(
 
     suspend fun fetchAndSelectHousehold(): List<HouseholdInfo> {
         val me = apiService.getMe()
+        // Phase 64: 이 버전 이전부터 로그인해 있던 경우에도 세션 만료 때 소유자를 알 수 있게 기록한다
+        pendingPurchaseVault.recordSessionUser(me.id)
         val households = me.households.map { HouseholdInfo(it.id, it.name, it.role) }
         val current = tokenStorage.getCurrentHouseholdId()
         if (current == null || households.none { it.id == current }) {
@@ -510,10 +561,17 @@ class FridgeRepository @Inject constructor(
         syncItems(householdId)
     }
 
-    fun observeActiveItems(householdId: Long, alertDays: Int = 3): Flow<List<FoodItem>> {
+    /**
+     * @param today D-day 기준 날짜(KST). Phase 53: 자정이 지나면 호출 측이 새 날짜로 다시 구독해 D-day 를 갱신한다.
+     */
+    fun observeActiveItems(
+        householdId: Long,
+        alertDays: Int = 3,
+        today: LocalDate = LocalDate.now(CalculateDDayUseCase.KST_ZONE),
+    ): Flow<List<FoodItem>> {
         return itemDao.observeItems(householdId, status = "ACTIVE").map { entities ->
             entities.map { entity ->
-                val (dDay, state) = calculateDDayUseCase(entity.expiryDate, alertDays)
+                val (dDay, state) = calculateDDayUseCase(entity.expiryDate, alertDays, today)
                 FoodItem(
                     id = entity.id,
                     householdId = entity.householdId,
@@ -532,7 +590,7 @@ class FridgeRepository @Inject constructor(
                     memo = entity.memo,
                     detailImageUrl = resolveMediaUrl(entity.detailImageUrl),
                     thumbImageUrl = resolveMediaUrl(entity.thumbImageUrl),
-                    lots = entity.lots.map { it.toDomain(calculateDDayUseCase, alertDays) },
+                    lots = entity.lots.map { it.toDomain(calculateDDayUseCase, alertDays, today) },
                     updatedAt = entity.updatedAt,
                 )
             }
@@ -735,6 +793,8 @@ class FridgeRepository @Inject constructor(
     }
 
     suspend fun getShoppingItems(householdId: Long): List<ShoppingItem> {
+        // Phase 46: 오프라인에서 쌓인 구매 체크를 먼저 보낸 뒤 목록을 받는다
+        flushPendingShoppingPurchases(householdId)
         val dtos = apiService.getShoppingItems(householdId)
         shoppingItemDao.replaceHouseholdShoppingItems(
             householdId,
@@ -742,6 +802,94 @@ class FridgeRepository @Inject constructor(
         )
         return dtos.map { it.toDomain() }
     }
+
+    /**
+     * Phase 46: 구매 체크를 기기에 먼저 반영하고 서버에 보낸다.
+     * 연결 문제(IOException)로 보내지 못하면 체크를 유지한 채 대기 상태로 두고 [ShoppingPurchaseResult.QUEUED] 를 돌려준다.
+     * 서버가 거절(HTTP 오류)하면 체크를 되돌리고 예외를 던진다.
+     */
+    suspend fun setShoppingItemPurchased(
+        householdId: Long,
+        shoppingItemId: Long,
+        purchased: Boolean,
+    ): ShoppingPurchaseResult {
+        val before = shoppingItemDao.getById(shoppingItemId)
+        shoppingItemDao.setPurchasedLocally(
+            id = shoppingItemId,
+            isPurchased = purchased,
+            purchasedAt = if (purchased) Instant.now().toString() else null,
+            pending = purchased,
+        )
+        return try {
+            val dto = apiService.updateShoppingItem(
+                householdId,
+                shoppingItemId,
+                UpdateShoppingItemRequest(isPurchased = purchased),
+            )
+            // 보내는 사이 다시 바꾼 체크가 있으면 그 값을 남긴다
+            if (shoppingItemDao.getById(shoppingItemId)?.pendingPurchased == purchased) {
+                shoppingItemDao.insertAll(listOf(dto.toEntity()))
+            }
+            ShoppingPurchaseResult.SYNCED
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: IOException) {
+            ShoppingPurchaseResult.QUEUED
+        } catch (err: Throwable) {
+            if (before != null) shoppingItemDao.insertAll(listOf(before))
+            throw err
+        }
+    }
+
+    /**
+     * Phase 46: 대기 중인 구매 체크를 서버에 보낸다. 보낸 건수를 돌려준다.
+     * 연결 문제면 예외를 던지고 남은 체크는 그대로 둔다. 서버에서 이미 지워진 품목(404)은 캐시에서도 지운다.
+     */
+    suspend fun flushPendingShoppingPurchases(householdId: Long): Int {
+        var sent = 0
+        for (pending in shoppingItemDao.getPendingPurchases(householdId)) {
+            val desired = pending.pendingPurchased ?: continue
+            try {
+                apiService.updateShoppingItem(
+                    householdId,
+                    pending.id,
+                    UpdateShoppingItemRequest(isPurchased = desired),
+                )
+                shoppingItemDao.clearPendingPurchase(pending.id, desired)
+                sent++
+            } catch (err: HttpException) {
+                when (err.code()) {
+                    404 -> shoppingItemDao.deleteById(pending.id)
+                    // 서버가 받아 주지 않는 요청은 다시 보내도 같으므로 대기를 풀고 서버 값을 따른다
+                    400, 403, 409, 422 -> shoppingItemDao.clearPendingPurchase(pending.id, desired)
+                    else -> throw err
+                }
+            }
+        }
+        return sent
+    }
+
+    /**
+     * Phase 55: 로그아웃 전에 모든 가구의 보내지 못한 구매 체크를 보낸다.
+     * 가구마다 [flushPendingShoppingPurchases] 를 재사용하고, 연결 문제·서버 오류·시간 초과로 실패한 가구는 건너뛴다.
+     * 보내지 못하고 남은 체크 건수를 돌려준다 (0 이면 안심하고 지워도 됨).
+     */
+    suspend fun flushPendingShoppingPurchasesBeforeLogout(timeoutMs: Long = 5_000L): Int {
+        val householdIds = shoppingItemDao.getAllPendingPurchases().map { it.householdId }.distinct()
+        for (householdId in householdIds) {
+            runCatchingCancellable {
+                withTimeout(timeoutMs) { flushPendingShoppingPurchases(householdId) }
+            }
+        }
+        return countPendingShoppingPurchases()
+    }
+
+    /** Phase 55: 모든 가구에서 서버에 보내지 못한 구매 체크 건수 */
+    suspend fun countPendingShoppingPurchases(): Int = shoppingItemDao.getAllPendingPurchases().size
+
+    /** Phase 47: 서버에 보내지 못한 구매 체크가 남아 있는지 */
+    suspend fun hasPendingShoppingPurchases(householdId: Long): Boolean =
+        shoppingItemDao.getPendingPurchases(householdId).isNotEmpty()
 
     fun observeShoppingItems(householdId: Long): Flow<List<ShoppingItem>> {
         return shoppingItemDao.observeByHousehold(householdId).map { list ->
@@ -761,6 +909,7 @@ class FridgeRepository @Inject constructor(
                     createdBy = it.createdBy,
                     createdAt = it.createdAt,
                     updatedAt = it.updatedAt,
+                    isPendingSync = it.pendingPurchased != null,
                 )
             }
         }

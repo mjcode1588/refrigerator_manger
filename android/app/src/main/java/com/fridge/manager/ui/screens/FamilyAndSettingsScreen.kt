@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +67,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
@@ -75,9 +78,13 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.domain.notification.NotificationPermissionState
+import com.fridge.manager.domain.shopping.LogoutPendingDecision
 import com.fridge.manager.ui.components.CategoryManagementBottomSheet
 import com.fridge.manager.ui.components.DiagnosticLogBottomSheet
 import com.fridge.manager.ui.components.FeatureRequestBottomSheet
+import com.fridge.manager.ui.components.NotificationPermissionNotice
+import com.fridge.manager.ui.components.rememberNotificationPermissionController
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
@@ -131,6 +138,11 @@ fun FamilyAndSettingsScreen(
     onDeleteFeatureRequest: (Long) -> Unit = {},
     onCopiedMessage: (String) -> Unit,
     onLogout: () -> Unit,
+    // Phase 55: 로그아웃 전 전송하지 못한 장보기 체크 건수 (null 이면 대화상자 없음)
+    logoutUnsentPurchaseCount: Int? = null,
+    isLoggingOut: Boolean = false,
+    onConfirmLogoutDiscardingPending: () -> Unit = {},
+    onCancelLogoutWithPending: () -> Unit = {},
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
@@ -147,6 +159,9 @@ fun FamilyAndSettingsScreen(
     var showActivitySheet by remember { mutableStateOf(false) }
     var showDiagnosticSheet by remember { mutableStateOf(false) }
     var showFeatureRequestSheet by remember { mutableStateOf(false) }
+    // Phase 52: 알림 권한 상태 (화면 복귀 시 다시 확인)
+    val notificationPermission = rememberNotificationPermissionController()
+    val notificationPermissionState = notificationPermission.state
 
     val otherMembers = remember(activities, displayName) {
         activities.map { it.actorNickname }
@@ -156,9 +171,11 @@ fun FamilyAndSettingsScreen(
     }
     val resolvedMemberCount = memberCount ?: (1 + otherMembers.size)
     val effectiveCatCount = remember(categories) { effectiveCategories(categories).size }
-    val notificationMeta = remember(notificationSettings) {
+    val notificationMeta = remember(notificationSettings, notificationPermissionState) {
         if (!notificationSettings.enabled) {
             "꺼짐"
+        } else if (notificationPermissionState != NotificationPermissionState.GRANTED) {
+            "권한 필요"
         } else {
             val h = notificationSettings.hour
             val ampm = if (h < 12) "오전" else "오후"
@@ -192,9 +209,18 @@ fun FamilyAndSettingsScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = FreshKitchenColors.TextPrimary,
                 )
-                TextButton(onClick = { showLogoutConfirm = true }) {
+                TextButton(onClick = { showLogoutConfirm = true }, enabled = !isLoggingOut) {
+                    if (isLoggingOut) {
+                        // 로그아웃 전 보내지 못한 장보기 체크를 전송하는 중
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     Text(
-                        text = "로그아웃",
+                        text = if (isLoggingOut) "정리 중" else "로그아웃",
                         style = MaterialTheme.typography.labelLarge,
                         color = FreshKitchenColors.TextMuted,
                     )
@@ -371,6 +397,7 @@ fun FamilyAndSettingsScreen(
         // 3. Group 1: Fridge Management
         item {
             SettingsMenuGroupCard(
+                title = "냉장고 및 장보기 관리",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
                     SettingsMenuRowData(
@@ -398,6 +425,7 @@ fun FamilyAndSettingsScreen(
         // 4. Group 2: Family & Notifications
         item {
             SettingsMenuGroupCard(
+                title = "가족 및 알림",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
                     SettingsMenuRowData(
@@ -425,6 +453,7 @@ fun FamilyAndSettingsScreen(
         // 5. Group 3: Feedback & Diagnostics
         item {
             SettingsMenuGroupCard(
+                title = "지원 및 진단",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
                     SettingsMenuRowData(
@@ -714,6 +743,8 @@ fun FamilyAndSettingsScreen(
                         checked = notificationSettings.enabled,
                         onCheckedChange = {
                             onUpdateNotificationSettings(notificationSettings.copy(enabled = it))
+                            // Phase 52: 켤 때 권한이 없으면 바로 요청
+                            if (it) notificationPermission.requestIfRequestable()
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
@@ -723,6 +754,11 @@ fun FamilyAndSettingsScreen(
                 }
 
                 if (notificationSettings.enabled) {
+                    NotificationPermissionNotice(
+                        state = notificationPermissionState,
+                        onAction = notificationPermission::resolve,
+                    )
+
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "알림 기준일",
@@ -944,6 +980,49 @@ fun FamilyAndSettingsScreen(
             },
         )
     }
+
+    LogoutPendingDialogHost(
+        unsentCount = logoutUnsentPurchaseCount,
+        onConfirm = onConfirmLogoutDiscardingPending,
+        onCancel = onCancelLogoutWithPending,
+    )
+}
+
+@Composable
+private fun LogoutPendingDialogHost(
+    unsentCount: Int?,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    if (unsentCount == null) return
+    // Phase 55: 기존 로그아웃 확인 대화상자와 같은 모양(AlertDialog + FreshKitchenColors)
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = FreshKitchenColors.SurfaceWhite,
+        title = {
+            Text(
+                text = "로그아웃",
+                fontWeight = FontWeight.Bold,
+                color = FreshKitchenColors.TextPrimary,
+            )
+        },
+        text = {
+            Text(
+                text = LogoutPendingDecision.discardMessage(unsentCount),
+                color = FreshKitchenColors.TextSecondary,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("로그아웃", color = FreshKitchenColors.ExpiredText, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text("취소", color = FreshKitchenColors.TextMuted)
+            }
+        },
+    )
 }
 
 private data class SettingsMenuRowData(
@@ -955,68 +1034,81 @@ private data class SettingsMenuRowData(
 
 @Composable
 private fun SettingsMenuGroupCard(
+    title: String,
     rows: List<SettingsMenuRowData>,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = FreshKitchenShapes.Card,
-        color = FreshKitchenColors.SurfaceWhite,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            rows.forEachIndexed { index, row ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = row.onClick)
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        // Phase 42: 묶음 의미를 알 수 있도록 카드 위에 작은 제목 표시
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = FreshKitchenColors.TextMuted,
+            modifier = Modifier
+                .padding(start = 4.dp, bottom = 8.dp)
+                .semantics { heading() },
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = FreshKitchenShapes.Card,
+            color = FreshKitchenColors.SurfaceWhite,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                rows.forEachIndexed { index, row ->
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = row.onClick)
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f),
                     ) {
-                        Icon(
-                            imageVector = row.icon,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.TextSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = row.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = FreshKitchenColors.TextPrimary,
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (!row.meta.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = row.icon,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.TextSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
                             Text(
-                                text = row.meta,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = row.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = FreshKitchenColors.TextPrimary,
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronRight,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.NeutralTrack,
-                            modifier = Modifier.size(18.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (!row.meta.isNullOrBlank()) {
+                                Text(
+                                    text = row.meta,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FreshKitchenColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.NeutralTrack,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (index < rows.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            thickness = 0.5.dp,
+                            color = FreshKitchenColors.CanvasBackground,
                         )
                     }
-                }
-                if (index < rows.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        thickness = 0.5.dp,
-                        color = FreshKitchenColors.CanvasBackground,
-                    )
                 }
             }
         }
@@ -1035,6 +1127,9 @@ private fun ActivityCompactRow(log: ActivityLogItem) {
         "DISCARDED", "DELETED" -> Triple("삭제", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
         "MOVED" -> Triple("이동", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
         "JOINED" -> Triple("참여", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
+        // Phase 59: 서버가 기록하는 탈퇴·소유자 넘기기 이력 (원문 코드가 그대로 보이지 않게)
+        "LEFT" -> Triple("나감", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
+        "OWNER_TRANSFERRED" -> Triple("소유자 변경", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
         // Phase 36: 품목 묶음 이력
         "LOT_ADDED" -> Triple("묶음 추가", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
         "LOT_UPDATED" -> Triple("묶음 수정", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)

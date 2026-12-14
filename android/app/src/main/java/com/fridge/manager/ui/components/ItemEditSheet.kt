@@ -63,6 +63,7 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
+import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -309,7 +310,7 @@ fun ItemEditBottomSheet(
                         FilterChip(
                             selected = false,
                             onClick = {
-                                expiryDateText = LocalDate.now().plusDays(days.toLong()).toString()
+                                expiryDateText = LocalDate.now(CalculateDDayUseCase.KST_ZONE).plusDays(days.toLong()).toString()
                             },
                             label = { Text(label) },
                             shape = FreshKitchenShapes.Pill,

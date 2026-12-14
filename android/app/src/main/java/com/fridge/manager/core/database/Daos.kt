@@ -74,13 +74,44 @@ interface ShoppingItemDao {
     @Query("DELETE FROM shopping_items WHERE householdId = :householdId")
     suspend fun deleteByHousehold(householdId: Long)
 
+    @Query("SELECT * FROM shopping_items WHERE id = :id")
+    suspend fun getById(id: Long): ShoppingItemEntity?
+
+    @Query("SELECT * FROM shopping_items WHERE householdId = :householdId AND pendingPurchased IS NOT NULL ORDER BY id ASC")
+    suspend fun getPendingPurchases(householdId: Long): List<ShoppingItemEntity>
+
+    /** Phase 55: 모든 가구의 보내지 못한 구매 체크 (로그아웃 전 전송·남은 건수 확인) */
+    @Query("SELECT * FROM shopping_items WHERE pendingPurchased IS NOT NULL ORDER BY householdId ASC, id ASC")
+    suspend fun getAllPendingPurchases(): List<ShoppingItemEntity>
+
+    /** Phase 46: 구매 체크를 기기에 먼저 반영한다. [pending] 이 null 이 아니면 서버 반영 대기 상태. */
+    @Query(
+        "UPDATE shopping_items SET isPurchased = :isPurchased, purchasedAt = :purchasedAt, " +
+            "pendingPurchased = :pending WHERE id = :id"
+    )
+    suspend fun setPurchasedLocally(id: Long, isPurchased: Boolean, purchasedAt: String?, pending: Boolean?)
+
+    /** 보낸 값과 대기 값이 같을 때만 지운다 (보내는 사이 다시 바꾼 체크는 남긴다). */
+    @Query("UPDATE shopping_items SET pendingPurchased = NULL WHERE id = :id AND pendingPurchased = :sent")
+    suspend fun clearPendingPurchase(id: Long, sent: Boolean)
+
+    @Query("DELETE FROM shopping_items WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    /** 서버 목록으로 교체하되, 아직 보내지 못한 구매 체크는 그대로 둔다 (Phase 46). */
     @Transaction
     suspend fun replaceHouseholdShoppingItems(
         householdId: Long,
         items: List<ShoppingItemEntity>,
     ) {
+        val pending = getPendingPurchases(householdId)
         deleteByHousehold(householdId)
         insertAll(items)
+        val ids = items.mapTo(HashSet()) { it.id }
+        pending.filter { it.id in ids }.forEach {
+            val desired = it.pendingPurchased ?: return@forEach
+            setPurchasedLocally(it.id, desired, it.purchasedAt, desired)
+        }
     }
 }
 

@@ -103,6 +103,8 @@ data class ShoppingItem(
     val createdBy: Long,
     val createdAt: String,
     val updatedAt: String,
+    /** Phase 46: 구매 체크가 기기에만 저장되어 서버 반영을 기다리는 중 */
+    val isPendingSync: Boolean = false,
 )
 
 data class PriceOption(

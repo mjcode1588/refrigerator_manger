@@ -75,6 +75,18 @@ pub async fn ensure_default_categories(
     if !existing.is_empty() {
         return Ok((existing, false));
     }
+    // 처음 조회하는 두 요청이 동시에 기본 카테고리를 넣으면 (household_id, code) 유니크 위반으로 500 이 났다.
+    // 넣기 전에 카테고리 잠금(Phase 60, 같은 트랜잭션에서 다시 잡아도 됨)을 잡고 다시 읽는다.
+    crate::services::household_lock::lock_household(
+        tx,
+        household_id,
+        crate::services::household_lock::HouseholdLockScope::Categories,
+    )
+    .await?;
+    let existing = list_household_categories(tx, household_id).await?;
+    if !existing.is_empty() {
+        return Ok((existing, false));
+    }
     let now = utc_now();
     for (code, name, icon, color, sort) in DEFAULT_CATEGORIES {
         tx.execute(

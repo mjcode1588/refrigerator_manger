@@ -1,7 +1,7 @@
 # 01. 백엔드 개발 및 배포 가이드 (Rust Axum + SQLx / PostgreSQL · SQLite)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
 
 > [!NOTE]
@@ -123,7 +123,8 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `AI_MENU_RECURSION_LIMIT` | `15` | deepagents 전용 — Python AI 워커가 사용(Rust 서버는 사용하지 않음) |
 | `PY_AI_WORKER_URL` | (빈 값) | Python AI 워커 기본 URL (Compose: `http://ai-worker:8100`, 로컬: `http://127.0.0.1:8100`). 비어 있으면 워커 위임 비활성 |
 | `PY_AI_WORKER_TOKEN` | (빈 값) | Rust ↔ 워커 공유 비밀(`X-Worker-Token` 헤더). 운영에서 URL 설정 시 필수 |
-| `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 `fast` 폴백 |
+| `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 사용량을 예약 추정치로 기록하고 `fast` 폴백 (Phase 56) |
+| `AI_MENU_JOB_DEADLINE_SECONDS` | `240` | AI 메뉴 추천 작업 1건 전체 제한 시간(초, 워커·`fast` 폴백 포함). 오래된 작업 정리 기준(5분)보다 30초 이상 짧게 자동 보정(최대 270). 초과 시 `FAILED`·`504 AI_TIMEOUT` (Phase 56) |
 | `DB_PROVIDER` | `sqlite` | `sqlite` / `postgres` / `supabase` (`oracle` 불가) |
 | `CORS_ALLOW_ORIGINS` | `http://localhost:3000,http://localhost:5173` | 쉼표 구분 허용 Origin. 값에 `*`가 있으면 FastAPI(`allow_origins=["*"]` + credentials)와 동일하게 **요청 Origin을 반사**합니다(Phase 34 — 이전에는 `*`로 기동 시 panic). Android 앱은 CORS와 무관 |
 
@@ -199,6 +200,12 @@ SITE_ADDRESS=myfridges.duckdns.org
 ### 6.6 일일 DB 자동 백업 (systemd 타이머)
 - 원격 복사(OCI Object Storage)는 6.7을 참고하세요.
 - VM(Ubuntu 최소 설치)에는 `cron`이 없으므로 systemd 타이머로 `scripts/backup_db.sh`를 매일 03:30 KST(18:30 UTC)에 실행합니다. 백업은 `~/fridge_backups/fridge_pg_*.sql.gz`(권한 600), 14일 지난 파일은 자동 삭제, 로그는 `~/fridge_backups/backup.log`.
+- **실패 판정 (Phase 57)**: 아래 경우 종료 코드 1 → `systemctl status fridge-db-backup.service`가 `failed`로 보이고 `backup.log`에 `ERROR`가 남습니다.
+  - `server/.env`의 `COMPOSE_PROFILES`에 `local-db`가 있는데 `postgres` 컨테이너가 꺼져 있음(예전에는 "skipping backup"으로 성공 처리됐음). `local-db`가 없고 SQLite 파일도 없는 VM(외부 DB만 사용)은 지금처럼 건너뛰고 0으로 끝납니다.
+  - 덤프 실패(`pg_dump` 오류·디스크 부족 등), 원격 복사 실패(6.7), 복원 검증 실패(6.8).
+- **임시 파일**: 덤프는 `fridge_*.gz.tmp`에 쓴 뒤 이름을 바꿉니다. 도중에 실패하면 `trap`으로 임시 파일을 지우고, 강제 종료 등으로 남은 하루 넘은 `fridge_*.gz.tmp`는 다음 실행 시작 때 지웁니다.
+- **로그 폴더·크기 (Phase 57)**: 서비스의 `ExecStartPre`가 로그 리다이렉트 전에 `~/fridge_backups`를 만들고(첫 실행에서 로그 경로가 없어 실패하던 문제), `backup.log`가 5MB를 넘으면 실행 전에 `backup.log.1`로 넘깁니다(이전 `.1`은 덮어씀, 최대 약 10MB). 지난 기록을 찾을 때는 `backup.log.1`도 함께 봅니다.
+- **단위 파일을 바꾼 뒤**: `/etc/systemd/system/`의 복사본은 저장소 갱신으로 바뀌지 않으므로 아래 설치 명령의 `install`·`daemon-reload`를 다시 실행합니다(Phase 57 단위 변경 포함).
 - 설치(1회):
   ```bash
   cd ~/refrigerator_manger
@@ -207,7 +214,7 @@ SITE_ADDRESS=myfridges.duckdns.org
   sudo systemctl start fridge-db-backup.service   # 즉시 1회 실행해 확인
   systemctl list-timers fridge-db-backup.timer     # 다음 실행 시각
   ```
-- 복원 리허설(운영 DB는 건드리지 않음): 임시 DB `fridge_restore_test`를 만들어 최신 백업을 `gunzip -c … | docker exec -i server-postgres-1 psql …`로 넣고, 주요 테이블 행 수를 운영과 비교한 뒤 임시 DB를 삭제합니다.
+- 복원 리허설(운영 DB는 건드리지 않음): `scripts/verify_backup.sh`가 매일 백업 직후 자동으로 수행합니다(6.8). 수동 실행도 같은 스크립트를 씁니다.
 - 실제 복원: `docker compose -f server/compose.prod.yml stop api` → 백업을 운영 DB에 적용(백업은 `--clean --if-exists`라 기존 객체를 지우고 다시 만듦) → `up -d api`.
 
 ### 6.7 백업 원격 복사 — OCI Object Storage (Phase 40)
@@ -228,6 +235,12 @@ VM에 ampere-watcher의 OCI API 키·설정(`server/ampere-watcher/config/config
 4. 수명 주기 규칙이 권한 오류로 실패하면 경고만 남기고 계속합니다(업로드에는 영향 없음). 정책 추가 후 다시 실행하면 됩니다.
 5. **PAR 만료 전 교체**: 워크플로를 `force_new_par = true`로 다시 실행합니다(새 PAR 저장 후 이전 PAR 삭제). 로그에 만료일(`만료 YYYY-MM-DD`)이 찍힙니다.
 6. 버킷 리전은 ampere-watcher 설정의 `region`입니다(VM 리전과 달라도 동작하며, 다른 리전이면 재해 대비에 오히려 유리).
+
+**VM에 OCI API 키가 없을 때 — 콘솔 PAR + GitHub Secret (VM 접속 불필요)**
+2026-12-14 운영 VM에는 ampere-watcher `config.toml`만 있고 개인 키 `oci_api_key.pem`이 없어 위 자동 설정이 OCI 호출 전에 멈췄습니다. 이 경우:
+1. 아래 `수동 설정 (OCI 콘솔)` 1~3단계로 버킷·쓰기 전용 PAR·수명 주기 규칙을 만듭니다.
+2. GitHub → 저장소 `Settings → Secrets and variables → Actions → New repository secret` — 이름 `OCI_BACKUP_PAR_URL`, 값은 PAR URL(끝이 `/o/`).
+3. 같은 워크플로를 다시 실행합니다. Secret이 있으면 OCI API 단계를 건너뛰고 PAR을 VM에 저장(600)한 뒤 백업 1회 실행·업로드 확인까지 합니다. PAR 교체 시에는 Secret 값을 바꾸고 다시 실행합니다.
 
 **수동 설정 (OCI 콘솔) — 자동 설정을 못 쓸 때**
 1. **버킷 생성**: `스토리지 → 오브젝트 스토리지 → 버킷 → 버킷 생성` — 이름 `fridge-db-backups`, 기본 스토리지 계층 `표준`, 가시성 `전용(Private)`. 버킷은 VM과 같은 리전에 만듭니다.
@@ -251,8 +264,27 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 
 **점검**
 - `systemctl list-timers fridge-db-backup.timer` — 다음 실행 시각
+- `grep "Backup verified" ~/fridge_backups/backup.log | tail -n 3` — 최근 복원 검증 결과(6.8), `grep "VERIFY FAILED" ~/fridge_backups/backup.log` — 검증 실패 기록
 - `grep -c "Uploaded to OCI" ~/fridge_backups/backup.log` — 누적 업로드 횟수, `grep ERROR ~/fridge_backups/backup.log` — 실패 기록
 - PAR 교체: 새 PAR을 만들어 위 `read` 명령으로 파일을 덮어쓴 뒤 기존 PAR 삭제
+
+### 6.8 백업 복원 자동 검증 (Phase 45)
+백업 파일이 만들어졌다는 것만으로는 복원이 되는지 알 수 없습니다. `scripts/backup_db.sh`는 PostgreSQL 백업을 만든 뒤(원격 복사 성공 여부와 무관하게) `scripts/verify_backup.sh`로 그 파일을 실제로 복원해 봅니다.
+
+| 단계 | 내용 | 실패 시 |
+| --- | --- | --- |
+| 1 | 파일 존재·크기·`gzip -t` 무결성 확인 | 종료 코드 1 |
+| 2 | 임시 DB `fridge_verify_<시각>_<PID>` 생성 후 백업 전체 복원(`ON_ERROR_STOP`) | 종료 코드 1, 첫 오류 한 줄 기록 |
+| 3 | 필수 테이블(`users`·`households`·`items`, `REQUIRED_TABLES`로 변경 가능) 존재 확인. 운영 DB에는 행이 있는데 백업에서 0행이면 실패 | 종료 코드 1 |
+| 4 | 임시 DB 삭제(성공·실패 모두) | 경고 기록 |
+
+- 운영 DB는 행 수 조회(읽기)만 합니다. 행 수가 운영과 정확히 같은지는 비교하지 않습니다(백업 이후 변경분 때문).
+- 성공 로그: `Backup verified by restore: fridge_pg_….sql.gz (N tables, M rows; users=… households=… items=…)`. 실패 로그: `VERIFY FAILED: …` — 둘 다 `~/fridge_backups/backup.log`.
+- 검증이 실패하면 `fridge-db-backup.service`가 실패 상태가 됩니다(`systemctl status fridge-db-backup.service`). 백업 파일과 원격 복사본은 지우지 않습니다.
+- 별도 설치는 없습니다. VM의 저장소가 갱신되면 다음 03:30 KST 실행부터 적용됩니다. 끄려면 서비스 환경에 `VERIFY_BACKUP=0`.
+- 수동 실행: `scripts/verify_backup.sh`(최신 백업) 또는 `scripts/verify_backup.sh ~/fridge_backups/fridge_pg_….sql.gz`. 백업이 없으면 건너뜁니다(종료 코드 0). PostgreSQL 컨테이너가 꺼져 있으면 `COMPOSE_PROFILES`에 `local-db`가 있을 때는 실패(`VERIFY FAILED`, 종료 코드 1), 없을 때만 건너뜁니다(Phase 57).
+- 디스크: 임시 DB가 운영 DB와 비슷한 크기를 잠시 차지합니다.
+- 테스트: `scripts/tests/test_verify_backup.py` — 임시 PostgreSQL 서버에서 정상·손상 파일·SQL 오류·테이블 누락·빈 테이블·백업 없음 8개 경우 확인. `scripts/tests/test_backup_db.py`(Phase 57) — 가짜 `docker`로 `backup_db.sh` 실패 경로(덤프 도중 실패, `postgres` 꺼짐, 임시 파일 정리)와 `verify_backup.sh`의 `postgres` 꺼짐 처리 10개 경우 확인.
 
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
@@ -262,13 +294,17 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 2. **`test` Job (PR 및 `main` push)**: `cargo fmt --all -- --check` → `cargo clippy --all-targets --locked -- -D warnings` → `cargo test --locked`(SQLite) → PostgreSQL 16 서비스 컨테이너로 `TEST_PG_URL`/`TEST_DATABASE_URL` 지정 후 `cargo test --locked`.
 3. **`worker-test` Job (PR 및 `main` push, `test`와 병렬)**: `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `uv run ruff check .` → AI 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) `pytest -q`.
 4. **`deploy` Job (`main` push / 수동 실행만, `test`·`worker-test` 통과 후)**:
+   - **동시 실행 방지 (Phase 57)**: `deploy` Job은 `setup-oci-backup.yml`과 같은 `concurrency` 그룹 `oci-vm-ops`(진행 중 취소 없음)에 속해, 같은 VM 체크아웃을 두 워크플로가 동시에 건드리지 않습니다. GitHub는 그룹당 대기 실행을 하나만 두므로, 하나가 도는 동안 두 개가 더 대기하면 먼저 대기하던 쪽이 취소됩니다 → 취소된 워크플로는 끝난 뒤 다시 실행합니다.
    1. SSH로 VM의 `uname -m`을 확인해 `linux/amd64` 또는 `linux/arm64` 결정(arm64면 QEMU 설정)
    2. SSH로 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있는지 판별(`PY_AI=true|false`)
    3. Docker Buildx로 `server/` 이미지 빌드(`fridge-server:latest`, `fridge-server:<sha>`, GHA 캐시). `PY_AI=true`이면 `legacy/fastapi-server/Dockerfile.worker` 이미지도 빌드(`fridge-ai-worker:latest`, `fridge-ai-worker:<sha>`, GHA 캐시 scope `ai-worker`)
    4. `docker save | gzip` → `scp`로 VM `/tmp` 전송 → VM에서 `docker load` (워커 이미지는 `PY_AI=true`일 때만)
-   5. VM에서 `git fetch` + `git reset --hard origin/main`(→ `legacy/` 포함 저장소 전체 동기화) → `PY_AI=false`이면 남아 있는 `ai-worker` 컨테이너 제거 → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정(`docker compose run -T ... </dev/null`) → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
+   5. VM에서 바꾸기 전 상태(현재 커밋, 실행 중인 `api` 이미지 → `fridge-server:previous`, 워커 이미지 → `fridge-ai-worker:previous`)를 기록 → `git fetch` + `git reset --hard <워크플로 커밋 GITHUB_SHA>`(Phase 57: 이미지 `<sha>` 태그와 같은 커밋의 `compose.prod.yml`·`Caddyfile`을 씀. 예전에는 `origin/main`이라 사이에 다른 커밋이 들어오면 어긋날 수 있었음, `legacy/` 포함 저장소 전체 동기화) → `PY_AI=false`이면 남아 있는 `ai-worker` 컨테이너 제거 → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정(`docker compose run -T ... </dev/null`) → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
       - **주의 (Phase 34)**: 원격 스크립트는 `ssh ... bash -s <<EOF`로 stdin을 통해 전달됩니다. 그 안의 `docker compose run`/`exec` 등 stdin을 읽는 명령은 반드시 `-T`와 `</dev/null`로 분리해야 합니다. 그렇지 않으면 남은 스크립트를 삼켜 `up -d`·헬스체크 없이 **exit 0(성공)**으로 끝납니다(Phase 25~33 배포가 실제 미적용된 원인).
-   6. `/api/v1/health` 최대 20회(3초 간격) 확인 후, 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 `fridge-server:latest`와 같은지 대조(다르면 실패, Phase 34). 실패 시 `api` 로그 출력 후 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
+   6. `/api/v1/health` 최대 20회(3초 간격) 확인 후, 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 `fridge-server:latest`와 같은지 대조(다르면 실패, Phase 34). 실패 시 `api` 로그 출력 후 아래 7의 되돌리기를 거쳐 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
+   7. **실패 시 되돌리기 (Phase 57)**: 커밋 전환 이후 어떤 이유로든(헬스체크 실패·이미지 불일치·명령 실패) 0이 아닌 코드로 끝나면 직전 커밋으로 `git reset --hard`, `fridge-server:previous`를 `latest`로 다시 태그(`PY_AI=true`이고 이전 워커 이미지가 있으면 워커도) → `up -d --no-build --remove-orphans` → 헬스체크 최대 20회. 되돌리기에 성공해도 워크플로는 **실패(빨간색)**로 끝나므로 원인을 고쳐 다시 배포합니다. 헬스체크 통과 뒤의 워커 확인·이미지 정리 실패로는 되돌리지 않습니다.
+      - **되돌리지 못하는 경우**: 첫 배포라 이전 이미지가 없을 때, 새 버전이 DB 마이그레이션을 이미 적용했을 때(이전 바이너리는 알 수 없는 `alembic_version` 리비전이 있으면 기동을 멈춤, 5절). 로컬 PostgreSQL이면 전환 전·후 리비전을 비교해 바뀌었으면 이전 이미지로 바꾸지 않고 새 버전을 그대로 둔 채(늦게라도 뜰 수 있음) `DB migration moved … the new version is left running`을 남기고 실패로 끝납니다. 이 경우나 `Rollback did not pass the healthcheck either`가 남은 경우에는 원인을 고친 새 커밋을 배포하거나 `docker tag fridge-server:<sha> fridge-server:latest`로 고른 이미지를 직접 올립니다. 이미지 정리 시 `latest`·`previous`와 최근 `<sha>` 3개는 남깁니다.
+      - 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인했고 실제 VM에서 실패를 겪어 본 적은 없습니다(로드맵 Phase 57 운영 확인 항목).
    - 프로필이 꺼진 기본 배포 경로는 Phase 25와 동일하며, 판별용 SSH 1회만 추가됩니다.
 
 ---
@@ -355,6 +391,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않고 새 버전을 둠(7절). | `.github/workflows/deploy-server.yml` |
 | 2026-11-21 | OCI VM 배포 구성(`local-db` 테스트 ↔ OCI ADB 운영 전환), 운영 전환 전 보안 체크리스트 및 GitHub Actions 자동 배포 절차 추가 | `server/Dockerfile`, `server/entrypoint.sh`, `server/compose.prod.yml`, `server/Caddyfile`, `.github/workflows/deploy-server.yml`, `server/.env.example` |
 | 2026-11-21 | 운영 전환 전 보안 체크리스트 강화 — 운영 환경 `JWT_SECRET_KEY`·`ALLOW_DEV_LOGIN` Fail-Fast 검증, `/health` 내부 예외 미노출, Uvicorn 신뢰 프록시 IP 제한 및 Caddy 보안 헤더/요청 크기 상한 추가 | `docs/04-guides/01-backend-setup.md` |
 | 2026-11-21 | GitHub Actions CI/CD에서 `uv` 실행 시 `[project.optional-dependencies] dev`(`ruff`, `pytest`) 설치·실행을 위한 `--extra dev` 옵션 명세 추가 | `docs/04-guides/01-backend-setup.md` |
@@ -369,3 +406,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-10 | 6.6 일일 DB 자동 백업 추가 — VM에 `cron`이 없어 백업이 돌지 않던 문제를 systemd 타이머로 해결, 설치·복원 리허설·실제 복원 절차 (Phase 37) | `docs/04-guides/01-backend-setup.md`, `scripts/systemd/` |
 | 2026-12-14 | **Phase 40 백업 원격 복사** — 6.7 신설: `scripts/upload_backup_oci.sh`(버킷 단위 쓰기 전용 PAR + `curl`, `Content-MD5` 검증, 재시도, 토큰 비로그), OCI 콘솔 버킷·PAR·수명 주기 규칙 설정, VM PAR 파일(`~/.config/fridge/oci_backup_par_url`) 등록, 원격 백업 복원·점검 절차 | `scripts/backup_db.sh`, `scripts/upload_backup_oci.sh`, `scripts/tests/test_upload_backup_oci.py`, `scripts/systemd/fridge-db-backup.service`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | **Phase 40 자동 설정** — 6.7에 GitHub Actions `Set up OCI Object Storage DB Backup`(ampere-watcher OCI 키 재사용·지문 재계산, 버킷·수명 주기·쓰기 전용 PAR 발급, VM 등록, 첫 업로드 확인) 절차 추가, 기존 콘솔 절차는 수동 대안으로 정리 | `.github/workflows/setup-oci-backup.yml`, `scripts/oci_backup_setup.py`, `scripts/tests/test_oci_backup_setup.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | 6.7 자동 설정 첫 실행 결과(VM에 OCI 개인 키 없음, OCI 변경 없음)와 대안 `OCI_BACKUP_PAR_URL` Secret 경로 추가 | `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | **Phase 45 백업 복원 자동 검증** — 6.8 신설: 매일 백업 직후 임시 DB에 복원해 필수 테이블을 확인하고 삭제(`scripts/verify_backup.sh`), 원격 복사가 실패해도 검증 수행, 6.6 리허설·6.7 점검 항목 갱신 | `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | **Phase 56** — `AI_MENU_JOB_DEADLINE_SECONDS`(기본 240초, AI 메뉴 작업 전체 제한 시간) 추가, `PY_AI_WORKER_TIMEOUT_SECONDS` 초과 시 사용량 추정치 기록 명시 | `docs/04-guides/01-backend-setup.md`, `server/.env.example`, `server/src/config.rs` |
+| 2026-12-14 | **Phase 57 배포·백업 운영 안정성** — 7절: VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞춤, 실패 시 직전 커밋·이미지(`:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `oci-vm-ops` 그룹으로 직렬화. 6.6: 백업 실패 판정(`local-db`인데 `postgres` 꺼짐 → 실패), 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리, `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김. 6.8: `verify_backup.sh` 같은 실패 규칙 | `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py` |

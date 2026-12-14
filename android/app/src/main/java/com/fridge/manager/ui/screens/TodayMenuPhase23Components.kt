@@ -866,7 +866,7 @@ private object YoutubeThumbnailCache {
  * (앱 API용 `OkHttpClient`를 쓰지 않아 Bearer 토큰이 외부로 전송되지 않습니다.)
  */
 @Composable
-private fun YoutubeThumbnailImage(videoId: String, modifier: Modifier = Modifier) {
+internal fun YoutubeThumbnailImage(videoId: String, modifier: Modifier = Modifier) {
     var bitmap by remember(videoId) { mutableStateOf(YoutubeThumbnailCache.get(videoId)) }
     LaunchedEffect(videoId) {
         if (bitmap != null || !TodayMenuLogic.isValidYoutubeVideoId(videoId)) return@LaunchedEffect

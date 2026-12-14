@@ -41,6 +41,8 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!("0010_add_feature_requests"),
     migration!("0011_add_ai_usage_logs"),
     migration!("0012_add_item_lots"),
+    migration!("0013_add_item_finished_at"),
+    migration!("0014_add_media_uploads"),
 ];
 
 pub fn head_revision() -> &'static str {

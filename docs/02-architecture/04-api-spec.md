@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -33,6 +33,20 @@
 }
 ```
 
+### 입력 검증 규칙 (`422`, Phase 50)
+요청 본문·쿼리 값이 규칙에 맞지 않으면 위 형식 대신 아래 검증 오류 형식으로 `422 Unprocessable Entity`를 반환합니다(`detail[].loc`이 문제 위치).
+```json
+{ "detail": [ { "type": "less_than_equal", "loc": ["body", "quantity"], "msg": "Input should be less than or equal to 99999999.99" } ] }
+```
+
+| 대상 | 규칙 | 위반 시 `type` |
+|---|---|---|
+| 수량 `quantity` — 품목 생성·수정, 장보기 생성·수정, 묶음 추가·수정, 품목 생성 `lots[].quantity` | 소수 둘째 자리 반올림(ROUND_HALF_EVEN) 후 `> 0` 이고 `<= 99,999,999.99`(`NUMERIC(10,2)`). 저장 값은 반올림한 값(예: `1.234` → `1.23`, `0.004` → 거절) | `greater_than` / `less_than_equal` |
+| 소비 `amount` — 품목 소비(`lot_id` 지정 포함)·묶음 소비, 개봉 분할 `quantity` — 묶음 개봉 (Phase 54) | 위 수량과 같은 기준(반올림 후 `> 0`, `<= 99,999,999.99`). 반올림한 값으로 소비·분할(예: `0.004` → 거절, `0.505` → `0.50`) | `greater_than` / `less_than_equal` |
+| 묶음 합계 | 품목의 ACTIVE 묶음 수량 합계도 `<= 99,999,999.99`. 품목 생성 `lots[]` 합계(`loc: ["body", "lots"]`), 묶음 추가·수정 후 합계(`loc: ["body", "quantity"]`) | `less_than_equal` |
+| 정렬 순서 `sort_order` — 보관 장소·카테고리 생성·수정 | `0 <= sort_order <= 2147483647`(`INTEGER`). 카테고리 생성에서 생략 시 자동 부여 값(최댓값 + 1)도 이 범위로 맞춤 | `greater_than_equal` / `less_than_equal` |
+| 품목 검색어 `q` (`GET /items`) | 최대 100자(넘으면 자르지 않고 거절, `loc: ["query", "q"]`). `%`·`_`·`\`는 와일드카드가 아닌 글자 그대로 찾음(이름·메모 부분 일치, 대소문자 무시) | `string_too_long` |
+
 ---
 
 ## 2. 엔드포인트 목록
@@ -45,13 +59,14 @@
 | `GET` | `/releases/android/latest.apk` | 최신 Android 서명 APK 파일 스트리밍 다운로드 (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, 경로 순회 차단 및 **IP Rate Limit 적용**) | 필요 |
 
 ### 2.2 인증 (`auth`)
-> **Rate Limiting**: `/auth/*` 엔드포인트는 IP 기준 분당 요청 횟수 제한을 적용하며 초과 시 `429 TOO_MANY_REQUESTS`를 반환합니다.
+> **Rate Limiting**: `/auth/*` 엔드포인트는 IP 기준 분당 요청 횟수 제한을 적용하며 초과 시 `429 RATE_LIMITED`를 반환합니다.
 
 | Method | Endpoint | 설명 | 인증 |
 |---|---|---|---|
-| `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
-| `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금. 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
+| `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명, 동시 가입 시에도 보장 — Phase 51) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
+| `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금(잠금이 끝난 뒤의 첫 실패는 1회로 다시 셈, Phase 50). 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
 | `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token **DB 조건부 `UPDATE ... WHERE revoked_at IS NULL` 기반 원자적 재발급** (Rotation). **이미 폐기된 토큰 재사용 감지 시(유예 윈도우 외) 해당 사용자의 전체 Refresh Token 일괄 폐기** | 불필요 |
+| `POST` | `/auth/dev-login` | **개발·체험 전용** 닉네임 기반 로그인. 요청 `{"nickname": "1~100자", "email": "선택, 255자 이하"}` → 같은 닉네임(앞뒤 공백 제거, 소문자 비교)이면 기존 사용자, 없으면 새 사용자 생성 후 `/auth/login`과 같은 토큰 응답(`200 OK`, `access_token`·`refresh_token`·`token_type`·`expires_in`·`user`). `ALLOW_DEV_LOGIN=false`이면 `404 NOT_FOUND`. 운영 환경(`APP_ENV`가 `local`이 아님)에서 `ALLOW_DEV_LOGIN=true`이면 서버가 기동을 거부함(`server/src/config.rs` `validate_production_security`) | 불필요 |
 | `POST` | `/auth/logout` | 현재 사용자의 본인 소유(`user_id` 일치) Refresh Token 폐기 | 필요 |
 | `GET` | `/users/me` | 내 프로필 및 소속 가구 목록 조회 | 필요 |
 | `PATCH` | `/users/me` | 닉네임 등 프로필 수정 | 필요 |
@@ -63,9 +78,12 @@
 | `GET` | `/households` | 내가 속한 가구 목록 조회 | 로그인 사용자 |
 | `PATCH` | `/households/{household_id}` | 가구 이름 수정 | `OWNER` |
 | `GET` | `/households/{household_id}/members` | 가구 구성원 목록 조회 | `MEMBER`+ |
-| `DELETE` | `/households/{household_id}/members/{user_id}` | 구성원 추방 또는 본인 탈퇴 | `OWNER` 또는 본인 |
+| `PATCH` | `/households/{household_id}/members/{user_id}` | **Phase 59** 소유자 넘기기. 본문 `{"role": "OWNER"}`만 허용(그 밖의 값·형식 오류 `422`). 대상 구성원을 `OWNER`로, 요청자를 `MEMBER`로 바꿔 방장을 한 명으로 유지하고 활동 기록 `MEMBER`/`OWNER_TRANSFERRED`(`detail`: `from_user_id`, `to_user_id`)를 남김. 응답 `200`: 바뀐 구성원 목록(`GET .../members`와 같은 모양). 에러: 방장이 아니면 `403 FORBIDDEN`(동시에 들어온 다른 넘기기로 이미 방장이 아니게 된 경우 포함), 대상이 구성원이 아니면 `404 MEMBER_NOT_FOUND`, 자기 자신이면 `400 CANNOT_TRANSFER_TO_SELF` | `OWNER` |
+| `DELETE` | `/households/{household_id}/members/{user_id}` | 구성원 추방 또는 본인 탈퇴. 유일한 방장은 다른 구성원이 있으면 `400 LAST_OWNER_CANNOT_LEAVE`(먼저 `PATCH`로 넘김). **Phase 59** 마지막 구성원이 나가면 그 가구의 남은 초대 코드를 함께 삭제(가구 데이터는 유지) | `OWNER` 또는 본인 |
 | `POST` | `/households/{household_id}/invites` | 초대 코드 생성 (만료시간, 최대 사용 횟수 설정) | `OWNER` |
-| `POST` | `/households/join` | 초대 코드 입력하여 가구 참여 (**원자적 `used_count` 차감 및 무차별 대입 방어용 Rate Limiting 적용**) | 로그인 사용자 |
+| `POST` | `/households/join` | 초대 코드 입력하여 가구 참여 (**원자적 `used_count` 차감 및 무차별 대입 방어용 Rate Limiting 적용**). 에러: 없는 코드 `404 INVALID_INVITE_CODE`, 만료 `400 INVITE_CODE_EXPIRED`, 사용 횟수 초과 `400 INVITE_CODE_EXHAUSTED`, 이미 구성원 `409 ALREADY_HOUSEHOLD_MEMBER`, **Phase 59** 가구에 방장이 없으면 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감) | 로그인 사용자 |
+
+> **Phase 59 가구 행 잠금**: 탈퇴·추방, 참여, 소유자 넘기기, 초대 코드 발급은 PostgreSQL에서 가구 단위 advisory lock(`pg_advisory_xact_lock`, `Members` 범위)을 먼저 잡고(SQLite는 `BEGIN IMMEDIATE`로 직렬화), 잠금 뒤 요청자의 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 탈퇴가 먼저면 참여가 거부되고(`404 INVALID_INVITE_CODE` 또는 `409 HOUSEHOLD_HAS_NO_OWNER`), 참여가 먼저면 탈퇴가 `400 LAST_OWNER_CANNOT_LEAVE`로 막혀 방장 없는 구성원이 생기지 않습니다.
 
 ### 2.4 보관 장소 트리 (`locations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -73,25 +91,26 @@
 | `GET` | `/households/{household_id}/locations` | 가구의 전체 보관 장소 트리 조회 (`flat` 또는 `tree` 포맷) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/locations` | 새 보관 장소/하위 구역 생성 (`parent_id`, `storage_type`, `icon`, `sort_order` 선택) | `MEMBER`+ |
 | `PATCH` | `/households/{household_id}/locations/{location_id}` | 이름, 보관 유형(`storage_type`), 아이콘, 정렬 순서, `parent_id`(이동, `change_parent=true`로 최상위 승격 가능) 수정 | `MEMBER`+ |
-| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`, `move_to_location_id` 선택) | `MEMBER`+ |
+| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`, `move_to_location_id` 선택). `restrict`에서 하위 장소·품목이 있으면 `409 LOCATION_NOT_EMPTY` — 같은 장소에 품목을 넣는 요청과 동시에 오면 먼저 끝난 쪽이 이기고(품목이 먼저면 `409`, 삭제가 먼저면 품목 등록이 `404 LOCATION_NOT_FOUND`), 품목이 조용히 함께 삭제되지 않음(Phase 60) | `MEMBER`+ |
 
 ### 2.4.1 커스텀 카테고리 (`categories`)
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/categories` | 가구별 카테고리 목록 조회 (`sort_order, id` 순, 미등록 시 기본 7종 자동 시드) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/categories` | 새 커스텀 카테고리 생성 (`name`, `icon`, `color_hex`, `sort_order` — `201 Created`, 고유 `code` 자동 부여) | `MEMBER`+ |
-| `PATCH` | `/households/{household_id}/categories/{category_id}` | 카테고리 표시 이름(`name`), 아이콘(`icon`), 색상(`color_hex`), 정렬 순서(`sort_order`) 수정 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/categories` | 새 커스텀 카테고리 생성 (`name`, `icon`, `color_hex`, `sort_order` — `201 Created`, 고유 `code` 자동 부여). 같은 이름이 있으면 `409 CATEGORY_NAME_DUPLICATE`(동시 생성도 하나만 성공), 다른 요청과 겹쳐 유니크 제약에 걸리면 `409 CATEGORY_CONFLICT`(Phase 60) | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/categories/{category_id}` | 카테고리 표시 이름(`name`), 아이콘(`icon`), 색상(`color_hex`), 정렬 순서(`sort_order`) 수정. 이름 중복은 `409 CATEGORY_NAME_DUPLICATE`. 바뀐 값이 없으면 활동 기록을 남기지 않음(Phase 60, 보관 장소·장보기 `PATCH`도 같음) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/categories/{category_id}` | 카테고리 삭제 (`move_to_code` 쿼리로 소속 품목·장보기 항목 일괄 이관, 기본값 `ETC`, 마지막 1개 삭제 시 `400 LAST_CATEGORY_CANNOT_DELETE`) | `MEMBER`+ |
 
 ### 2.5 품목 재고 (`items`)
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/items` | 품목 목록 조회 (필터: `location_id`, `include_sublocations`, `status`, `category`, `q`, `sort`) | `MEMBER`+ |
+| `GET` | `/households/{household_id}/items/stats` | 월별 소비·폐기 통계. 쿼리 `month=YYYY-MM`(선택, 기본 KST 이번 달). 그 달(KST 1일 0시 ~ 다음 달 1일 0시)에 소비·폐기된 품목을 소비·폐기 시각(`finished_at`, Phase 54 — 이전에는 `updated_at`이라 사진 정리·카테고리 삭제 등으로 달이 바뀌었음) 기준으로 셈. 응답 `{"month": "2026-12", "consumed_count": 2, "discarded_count": 1, "consumption_rate_percent": 67, "top_discarded_category": "FRESH"}` — 비율은 소비/(소비+폐기)×100 반올림(짝수 쪽), 대상이 없으면 `null`. `top_discarded_category`는 가장 많이 폐기된 카테고리 코드(동률이면 먼저 나온 것, 없으면 `null`). 에러: 형식 불일치(`2026-1` 등) `422`, 월이 1~12가 아니면 `400 INVALID_MONTH` | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/expiring` | 유통기한 임박/만료 품목 조회 (`within_days=7`, WorkManager 동기화용) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/items/photo-upload-url` | 품목 사진(`detail` 1280px WebP ≤500KB, `thumb` 400px WebP ≤100KB) 직접 업로드용 Pre-signed URL 발급 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/items` | 품목 등록 (`detail_image_key`, `thumb_image_key` 선택 포함) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items/photo-upload-url` | 품목 사진(`detail` 1280px WebP ≤500KB, `thumb` 400px WebP ≤100KB) 직접 업로드용 Pre-signed URL 발급. 응답 `detail_image_key`·`thumb_image_key`·`detail_upload_url`·`thumb_upload_url`·`expires_in_seconds`(300). **Phase 62**: 두 키를 가구·발급자·만료 시각(발급 후 300초)과 함께 `media_uploads`에 기록하며, 발급된 키만 업로드·품목 연결에 쓸 수 있음(2.5.1절 규칙) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items` | 품목 등록 (`detail_image_key`, `thumb_image_key` 선택 포함). **Phase 62** 사진 키 오류: `400 INVALID_MEDIA_KEY`(형식·가구 불일치, detail 칸에 thumb 키 등 종류 불일치), `400 MEDIA_KEY_NOT_ISSUED`(이 가구에 발급되지 않았거나 정리된 키), `400 MEDIA_NOT_UPLOADED`(발급만 받고 업로드 전), `409 MEDIA_KEY_ALREADY_USED`(다른 품목이 쓰는 키) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/{item_id}` | 품목 상세 조회 | `MEMBER`+ |
-| `PATCH` | `/households/{household_id}/items/{item_id}` | 품목 정보/수량/보관 장소 수정. 사진 교체 `detail_image_key`·`thumb_image_key`(이전 파일 자동 삭제), 사진 삭제 `clear_images: true` | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/items/{item_id}` | 품목 정보/수량/보관 장소 수정. 사진 교체 `detail_image_key`·`thumb_image_key`(이전 파일 자동 삭제), 사진 삭제 `clear_images: true`. 지금 쓰는 키를 그대로 보내면 변경 없음(Phase 62 이전 키 포함). 새 키는 품목 등록과 같은 검사·오류(Phase 62) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/consume` | 소비 처리 (`amount` 또는 `remaining_quantity` 지정 시 부분 수량 차감·남은 양 기록, 미지정 또는 0 남김 시 `CONSUMED` 전환, `note` 선택) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/discard` | 폐기 처리 (`DISCARDED` 전환) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/items/{item_id}` | 오등록 품목 영구 삭제 | `MEMBER`+ |
@@ -102,6 +121,23 @@
 | `POST` | `/households/{household_id}/items/{item_id}/lots/{lot_id}/discard` | **Phase 36** 묶음 폐기 (마지막 묶음이면 품목 `DISCARDED`) | `MEMBER`+ |
 
 > **Phase 36 품목 묶음(로트)**: 모든 `ItemResponse`에 `lots`(ACTIVE 묶음, FIFO 순서)·`lot_count`가 추가되고, 품목 `quantity`·`expiry_date`는 묶음 합계·최솟값 캐시입니다. 품목 생성은 선택 `lots[]`, 품목 소비는 선택 `lot_id`와 FIFO 분배를 지원하며, 묶음이 여러 개인 품목의 `PATCH expiry_date`는 `409 ITEM_HAS_MULTIPLE_LOTS`입니다. 요청·응답·오류 상세는 [품목 묶음 명세 4절](../03-features/06-item-lots.md#4-api-계약)이 기준입니다.
+
+### 2.5.1 품목 사진 파일 (`media`)
+`photo-upload-url`이 내려준 `detail_upload_url`·`thumb_upload_url`로 올리고, 품목 응답의 `detail_image_url`·`thumb_image_url`로 받습니다. 미디어 키 형식은 `households/{household_id}/items/{YYYYMMDD}/{32자 hex}_(detail|thumb).webp`이며, 키의 `household_id` 가구 구성원만 접근할 수 있습니다.
+
+| Method | Endpoint | 설명 | 권한 |
+|---|---|---|---|
+| `PUT` | `/media/upload/{key}` | 본문에 WebP 바이트 그대로(`Content-Type: image/webp`) 업로드 → `200 {"image_key": "...", "status": "uploaded"}`. 상한: `_detail.webp` 500KB(`MEDIA_MAX_DETAIL_BYTES`), `_thumb.webp` 100KB(`MEDIA_MAX_THUMB_BYTES`). IP 기준 분당 30회(`RATE_LIMIT_MEDIA_UPLOAD_PER_MINUTE`, 인증보다 먼저 검사). 에러: `429 RATE_LIMITED`, `401 UNAUTHORIZED`(토큰 없음)·`TOKEN_EXPIRED`·`INVALID_TOKEN`, `400 INVALID_MEDIA_KEY`(키 형식 불일치·경로 탈출), `403 FORBIDDEN`(키의 가구 구성원 아님), `413 MEDIA_FILE_TOO_LARGE`, `400 EMPTY_MEDIA_FILE`(빈 본문), `400 INVALID_MEDIA_FORMAT`(`RIFF....WEBP` 헤더 아님). **Phase 62**: `404 MEDIA_KEY_NOT_ISSUED`(이 가구에 발급되지 않은 키), `403 FORBIDDEN`(같은 가구라도 키를 발급받은 사용자가 아님), `409 MEDIA_ALREADY_UPLOADED`(이미 품목에 연결된 키 — 덮어쓰기 금지), `410 MEDIA_UPLOAD_EXPIRED`(발급 후 300초 지남). 본문을 읽기 전에 한 번, 저장 직전 키 행을 잠그고 한 번 더 확인 | 키를 발급받은 가구 구성원 |
+| `GET` | `/media/{key}` | 사진 파일 다운로드 (`Content-Type: image/webp`, `Cache-Control: private, max-age=3600`). `Range` 미지원. 에러: `401`(위와 같음), `400 INVALID_MEDIA_KEY`, `403 FORBIDDEN`, `404 MEDIA_NOT_FOUND`(파일 없음 — 소비·폐기 후 `MEDIA_CLEANUP_RETENTION_DAYS`(기본 30일)가 지나 정리된 `detail` 사진 포함) | 키의 가구 `MEMBER`+ |
+
+> 소비·폐기 후 보관 기간이 지난 품목의 `detail` 사진은 매일 정리 작업이 지우고 `detail_image_key`를 비웁니다. 보관 기간은 소비·폐기 시각(`finished_at`, Phase 54) 기준입니다. 대상을 고른 뒤 그 품목이 다시 `ACTIVE`가 되거나 사진이 바뀌었으면 건드리지 않습니다(Phase 62 — 키·상태·기준 시각이 그대로일 때만 비우고, 비운 경우에만 파일 삭제).
+
+> **사진 키 규칙 (Phase 62)** — 한 키는 한 품목만 씁니다(`media_uploads.claimed_item_id`).
+> - **업로드 재시도**: 품목에 연결되기 전에는 키를 발급받은 사용자가 만료 전까지 같은 키로 다시 올릴 수 있고 파일을 덮어씁니다. 서버가 파일을 저장했지만 응답을 받지 못한 네트워크 재시도(OkHttp 자동 재시도)와 토큰 만료 후 재전송(`401` → 갱신 → 같은 요청)을 깨뜨리지 않기 위함입니다. 품목에 연결된 뒤에는 `409 MEDIA_ALREADY_UPLOADED`로 거부합니다.
+> - **품목 연결**: 품목 등록·수정은 같은 가구에 발급되고 업로드까지 끝난 키만 받으며, 같은 트랜잭션에서 품목에 연결합니다(PostgreSQL은 키 행 `FOR UPDATE` — 같은 키를 동시에 연결하면 하나만 성공). 발급자가 아니어도 같은 가구 구성원이면 연결할 수 있습니다. 만료(300초)는 업로드에만 적용되고, 업로드한 키는 정리되기 전까지 연결할 수 있습니다.
+> - **연결 해제**: 사진 교체·삭제(`clear_images`), 품목 삭제, 보관 장소 `cascade` 삭제, 소비·폐기 후 사진 정리 때 이전 키의 기록을 지우고 커밋 뒤 파일을 지웁니다. 이전 버전에서 두 품목이 같은 키를 쓰게 된 경우 키가 연결된 품목이 아닌 쪽의 교체·삭제는 파일을 남깁니다.
+> - **미사용 정리**: 만료 후 24시간이 지나도록 품목에 연결되지 않은 키(업로드 뒤 품목 등록이 실패한 사진, 발급만 받은 키)는 주기 정리 작업이 기록을 지우고 커밋 뒤 파일을 지웁니다.
+> - **앱 흐름**: 키 발급 → detail·thumb 업로드 → 품목 등록·수정 순서(`FridgeRepository.uploadItemPhotos`)는 그대로 통과합니다. 등록이 실패해 다시 `등록하기`를 누르면 새 키를 발급받으므로 이전 키는 정리 대상이 됩니다.
 
 ### 2.6 변경 이력 (`activities`)
 | Method | Endpoint | 설명 | 권한 |
@@ -116,7 +152,7 @@
 | `PATCH` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 정보 수정 및 `is_purchased` 구매 완료/취소 토글 (`purchased_by`, `purchased_at` 자동 기록/초기화) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) | `MEMBER`+ |
 
 ### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -260,6 +296,8 @@
 | `400` | `EMPTY_FRIDGE_INVENTORY` | `fridge_only=true` 요청 시 가구에 `ACTIVE` 재고가 0건인 경우 | 미차감 |
 | `422` | `NO_FRIDGE_ONLY_MENU_FOUND` | `fridge_only=true`에서 냉장고 재료 + 기본 양념만으로 조리 가능한 메뉴가 0건인 경우 (비동기 모드에서는 `status="FAILED"` 반환) | 미차감 |
 | `429` | `AI_DAILY_LIMIT_REACHED` | 당일(KST) 가구당 허용 횟수(`RUNNING`/`SUCCEEDED`) 도달 | - |
+| `504` | `AI_TIMEOUT` | 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준 5분보다 항상 30초 이상 짧게 보정) 초과 (Phase 56, 비동기 모드에서는 `status="FAILED"`) | 미차감 |
+| `504` | `AI_JOB_STALE` | 작업이 끝나기 전에 오래된 작업 정리(`RUNNING` 5분 초과)로 이미 `FAILED` 처리된 경우. 늦게 끝난 결과는 저장하지 않음 (Phase 56) | 미차감 |
 
 **구현 확정 사항 (Phase 23)**:
 - **검증 순서**: `400 INVALID_SELECTED_ITEMS` / `400 EMPTY_FRIDGE_INVENTORY` 검증은 일일 한도 확인(`429`)과 `RUNNING` 선점보다 먼저 수행되며, `async_mode=true`여도 POST 응답으로 즉시 반환됩니다(레코드 미생성). `INVALID_SELECTED_ITEMS`의 `details`에는 어떤 ID가 잘못되었는지 포함하지 않습니다.
@@ -517,6 +555,13 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | **Phase 62** — 사진 키 발급 기록(`media_uploads`), `PUT /media/upload/{key}` 새 오류(`404 MEDIA_KEY_NOT_ISSUED`·`403 FORBIDDEN`(발급자 아님)·`409 MEDIA_ALREADY_UPLOADED`·`410 MEDIA_UPLOAD_EXPIRED`), 품목 등록·수정 사진 키 오류(`400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, 종류 불일치 `400 INVALID_MEDIA_KEY`), 연결 전 같은 사용자 재업로드 허용, 미사용 키 24시간 뒤 정리, 사진 정리 경합 보호 | `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/services/media.rs` |
+| 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
+| 2026-12-14 | Phase 60 — 보관 장소 `restrict` 삭제와 품목 등록 동시 요청 결과(`409 LOCATION_NOT_EMPTY` 또는 품목 쪽 `404 LOCATION_NOT_FOUND`), 카테고리 동시 생성 `409 CATEGORY_NAME_DUPLICATE`·유니크 위반 `409 CATEGORY_CONFLICT`, 변경 없는 `PATCH`(보관 장소·카테고리·장보기)는 활동 기록 없음 명시 | `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `docs/02-architecture/04-api-spec.md` |
+| 2026-12-14 | Phase 59 — 소유자 넘기기 `PATCH /households/{id}/members/{user_id}`(`{"role":"OWNER"}`, `400 CANNOT_TRANSFER_TO_SELF`, 활동 `OWNER_TRANSFERRED`) 추가, 마지막 구성원 탈퇴 시 초대 코드 삭제, 참여 오류 코드 정리와 `409 HOUSEHOLD_HAS_NO_OWNER` 추가, 가구 행 잠금 설명 | `server/src/routes/households.rs`, `docs/02-architecture/04-api-spec.md` |
+| 2026-12-14 | Phase 56 — `POST /menu-recommendations` 오류 표에 작업 전체 제한 시간 초과 `504 AI_TIMEOUT`, 정리된 작업의 늦은 결과 `504 AI_JOB_STALE` 추가(둘 다 일일 한도 미차감) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-14 | Phase 54 누락 엔드포인트 보완 — `GET /households/{id}/items/stats`(쿼리·응답·오류, 통계 기준 시각 `finished_at`), `POST /auth/dev-login`(개발 전용, 운영 기동 차단), `PUT /media/upload/{key}`·`GET /media/{key}`(2.5.1절, 상한·오류 코드). 입력 검증 규칙에 소비 `amount`·개봉 분할 `quantity` 추가 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/auth.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `docs/02-architecture/04-api-spec.md` |
+| 2026-12-14 | Phase 50 입력 검증 규칙(1절) 추가 — 수량 반올림 후 `> 0`·`<= 99,999,999.99`와 묶음 합계 상한(품목·장보기·묶음 공통), `sort_order` `INTEGER` 범위, 품목 검색어 `q` 100자 상한·`LIKE` 와일드카드 글자 그대로 검색. 모두 `422`(이전에는 PostgreSQL에서 `500` 또는 잘못된 저장). 로그인 잠금 만료 후 첫 실패를 1회로 다시 세도록 설명 보완 | `server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 26 `/status` `pipeline_mode` 실효값 설명 추가(`deepagents`는 `PY_AI_WORKER_URL` 설정 시에만, 미설정 시 `fast`) — 경로·필드·타입 변경 없음 | `server/src/routes/menu_recommendations.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 25 백엔드 Rust(Axum + SQLx) 전환 — REST 계약(경로·JSON 필드·에러 코드·상태 코드)은 변경 없음. 요청 검증 `422` 설명에서 FastAPI 의존 표현 제거. 차등 비교로 확인된 허용 차이(느슨한 타입 입력 `422`, 인증 누락 시 `401` 우선, 끝 슬래시 리다이렉트 없음, 미디어 `Range` 미지원 등)는 [테스팅 전략 2.6절](../04-guides/03-testing-strategy.md#26-fastapi--rust-차등-비교-하네스-scriptsparity_checkpy) 참고 | `server/src/routes/`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-08 | Phase 24 구현 완료 반영 — `provider_preference` 생략/`null` 시 `AI_ROUTING_STRATEGY` 적용, `RUNNING` 자리표시 `model_name`=`openai_bulk` 모델(점검 중 수정), 서버↔Android 계약(`/status` 확장, `/usage` 전체 키, `usage_summary`, `AiQuotaBucketStatus`, `429 AI_FREE_QUOTA_EXHAUSTED` `details`) 일치 확인 | `docs/02-architecture/04-api-spec.md`, `server/app/schemas/menu_recommendation.py`, `server/app/api/routers/menu_recommendations.py` |
@@ -545,3 +590,5 @@
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |
+| 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |- **2026-12-14**: 인증 엔드포인트 요청 제한 초과 응답 코드를 실제 서버와 맞춤(`429 TOO_MANY_REQUESTS` → `429 RATE_LIMITED`). 코드 변경 없음.
+

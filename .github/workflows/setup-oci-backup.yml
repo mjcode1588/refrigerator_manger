@@ -7,6 +7,8 @@ name: Set up OCI Object Storage DB Backup
 #      → PAR URL 을 백업 서비스 사용자 홈 ~/.config/fridge/oci_backup_par_url(600)에 저장
 #   3) 백업 서비스 1회 실행 후 "Uploaded to OCI Object Storage" 로그로 업로드 확인
 # OCI 인증은 VM 의 ampere-watcher config(server/ampere-watcher/config/config.toml)를 읽기만 한다.
+# 대안: VM 에 OCI API 키가 없으면, 콘솔에서 만든 쓰기 전용 PAR URL 을 GitHub Secret
+#   OCI_BACKUP_PAR_URL 에 넣고 실행 → 2) 를 건너뛰고 그 URL 을 VM 에 저장한다.
 # PAR 토큰은 로그에 출력하지 않는다. 절차: docs/04-guides/01-backend-setup.md 6.7
 
 on:
@@ -49,33 +51,46 @@ jobs:
             echo "SSH_STRICT_HOST_KEY=accept-new" >> "$GITHUB_ENV"
           fi
 
+      - name: Upload PAR from secret (only when OCI_BACKUP_PAR_URL is set)
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_BACKUP_PAR_URL: ${{ secrets.OCI_BACKUP_PAR_URL }}
+        run: |
+          if [ -z "${OCI_BACKUP_PAR_URL:-}" ]; then echo "No OCI_BACKUP_PAR_URL secret; using OCI API setup."; exit 0; fi
+          case "$OCI_BACKUP_PAR_URL" in
+            https://*/p/*/o/|https://*/p/*/o) ;;
+            *) echo "::error::OCI_BACKUP_PAR_URL must be a bucket-level PAR URL ending in /o/" >&2; exit 1 ;;
+          esac
+          umask 077
+          printf '%s\n' "$OCI_BACKUP_PAR_URL" > par_url
+          scp -q -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" par_url "${OCI_USER}@${OCI_HOST}:/tmp/fridge_oci_par_url"
+          rm -f par_url
+
       - name: Create bucket, PAR and lifecycle rule; run first backup on VM
         env:
           OCI_HOST: ${{ secrets.OCI_HOST }}
           OCI_USER: ${{ secrets.OCI_USER }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
           FORCE_NEW_PAR: ${{ inputs.force_new_par }}
+          OCI_BACKUP_PAR_URL: ${{ secrets.OCI_BACKUP_PAR_URL }}
           RETENTION_DAYS: ${{ inputs.retention_days }}
         run: |
           ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
-            bash -s -- "${OCI_APP_DIR:-}" "${FORCE_NEW_PAR}" "${RETENTION_DAYS}" <<'EOF'
+            bash -s -- "${OCI_APP_DIR:-}" "${FORCE_NEW_PAR}" "${RETENTION_DAYS}" "$([ -n "${OCI_BACKUP_PAR_URL:-}" ] && echo secret || echo none)" <<'EOF'
           set -euo pipefail
           APP_DIR="${1:-$HOME/refrigerator_manger}"
           APP_DIR="${APP_DIR/#\$HOME/$HOME}"
           APP_DIR="${APP_DIR/#\~/$HOME}"
           FORCE="${2:-false}"
           RET="${3:-90}"
+          PAR_SOURCE="${4:-none}"
           cd "$APP_DIR"
 
           # 1) 백업 관련 스크립트만 main 기준으로 갱신 (다음 서버 배포의 reset --hard 와 충돌 없음)
           git fetch -q origin main
           git checkout origin/main -- scripts/backup_db.sh scripts/upload_backup_oci.sh scripts/oci_backup_setup.py
 
-          WATCHER_CFG=server/ampere-watcher/config/config.toml
-          if [ ! -f "$WATCHER_CFG" ]; then
-            echo "::error::$WATCHER_CFG not found on VM — OCI credentials are needed. Follow docs/04-guides/01-backend-setup.md 6.7 (console steps) instead." >&2
-            exit 1
-          fi
           SVC_USER=$(systemctl show -p User --value fridge-db-backup.service 2>/dev/null || true)
           if [ -z "$SVC_USER" ] || ! systemctl is-enabled -q fridge-db-backup.timer 2>/dev/null; then
             echo "::error::fridge-db-backup.timer is not installed/enabled — install it first (docs/04-guides/01-backend-setup.md 6.6)." >&2
@@ -87,27 +102,42 @@ jobs:
           [ "$SVC_USER" != "$(id -un)" ] && SUDO="sudo -n"
           $SUDO install -d -m 700 -o "$SVC_USER" -g "$(id -gn "$SVC_USER")" "$PAR_DIR"
 
-          SETUP_ARGS=(--retention-days "$RET")
-          if $SUDO test -s "$PAR_DIR/oci_backup_par_url" && [ "$FORCE" != "true" ]; then
-            echo "Existing PAR file found; keeping it (run with force_new_par=true to rotate)."
-            SETUP_ARGS+=(--no-par)
+          if [ "$PAR_SOURCE" = "secret" ]; then
+            # 2-a) 콘솔에서 만든 PAR (GitHub Secret) 을 그대로 저장. OCI API 호출 없음.
+            $SUDO install -m 600 -o "$SVC_USER" -g "$(id -gn "$SVC_USER")" /tmp/fridge_oci_par_url "$PAR_DIR/oci_backup_par_url"
+            rm -f /tmp/fridge_oci_par_url
+            echo "Saved PAR from OCI_BACKUP_PAR_URL secret (bucket/lifecycle are managed in the OCI console)."
+          else
+            WATCHER_CFG=server/ampere-watcher/config/config.toml
+            WATCHER_KEY=server/ampere-watcher/config/oci_api_key.pem
+            if [ ! -f "$WATCHER_CFG" ] || { grep -q '^[[:space:]]*auth[[:space:]]*=[[:space:]]*"api_key"' "$WATCHER_CFG" && [ ! -f "$WATCHER_KEY" ]; }; then
+              echo "::error::No OCI credentials on VM ($WATCHER_CFG / $WATCHER_KEY). Create the bucket and a write-only PAR in the OCI console, save the PAR URL as the GitHub secret OCI_BACKUP_PAR_URL and run this workflow again (docs/04-guides/01-backend-setup.md 6.7)." >&2
+              exit 1
+            fi
+            SETUP_ARGS=(--retention-days "$RET")
+            if $SUDO test -s "$PAR_DIR/oci_backup_par_url" && [ "$FORCE" != "true" ]; then
+              echo "Existing PAR file found; keeping it (run with force_new_par=true to rotate)."
+              SETUP_ARGS+=(--no-par)
+            fi
+            # 2-b) 버킷·수명 주기·PAR (ampere-watcher 이미지 재사용, 컨테이너는 실행 후 삭제)
+            #      `run` 은 반드시 -T 와 </dev/null (ssh stdin 스크립트를 삼키지 않도록, Phase 34)
+            docker compose -f server/compose.prod.yml run -T --rm --no-deps \
+              -e HOST_UID="$(id -u "$SVC_USER")" -e HOST_GID="$(id -g "$SVC_USER")" \
+              -v "$APP_DIR/scripts:/setup:ro" -v "$PAR_DIR:/out" \
+              --entrypoint python ampere-watcher /setup/oci_backup_setup.py "${SETUP_ARGS[@]}" </dev/null
           fi
-
-          # 2) 버킷·수명 주기·PAR (ampere-watcher 이미지 재사용, 컨테이너는 실행 후 삭제)
-          #    `run` 은 반드시 -T 와 </dev/null (ssh stdin 스크립트를 삼키지 않도록, Phase 34)
-          docker compose -f server/compose.prod.yml run -T --rm --no-deps \
-            -e HOST_UID="$(id -u "$SVC_USER")" -e HOST_GID="$(id -g "$SVC_USER")" \
-            -v "$APP_DIR/scripts:/setup:ro" -v "$PAR_DIR:/out" \
-            --entrypoint python ampere-watcher /setup/oci_backup_setup.py "${SETUP_ARGS[@]}" </dev/null
 
           # 3) 백업 1회 실행 후 이번 실행의 업로드 로그 확인
           LOG="$SVC_HOME/fridge_backups/backup.log"
           BEFORE=$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)
           if ! sudo -n systemctl start fridge-db-backup.service </dev/null; then
+            # Phase 57: 서비스가 실행 전에 backup.log 를 backup.log.1 로 넘겼으면(5MB 초과) 새 파일 처음부터 읽는다
+            if [ "$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)" -lt "$BEFORE" ]; then BEFORE=0; fi
             echo "::error::fridge-db-backup.service failed" >&2
             $SUDO tail -n +"$((BEFORE + 1))" "$LOG" 2>/dev/null || true
             exit 1
           fi
+          if [ "$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)" -lt "$BEFORE" ]; then BEFORE=0; fi
           NEW=$($SUDO tail -n +"$((BEFORE + 1))" "$LOG")
           printf '%s\n' "$NEW"
           if ! printf '%s\n' "$NEW" | grep -q "Uploaded to OCI Object Storage"; then

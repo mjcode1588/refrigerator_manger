@@ -21,13 +21,15 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::auth::HouseholdMember;
-use crate::db::{Row, Tx};
+use crate::db::{DbKind, Row, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath};
 use crate::params;
 use crate::routes::diagnostics::pyval::{self, Body};
+use crate::routes::items::common::quantity_rule;
 use crate::services::activity::record_activity;
 use crate::services::categories::{ensure_default_categories, validate_category_code};
+use crate::services::household_lock::key_share_suffix;
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -237,7 +239,7 @@ impl CreateShoppingItemRequest {
             pyval::string(v, strip_upper, 1, 30)
         });
         let quantity = b.with_default("quantity", Decimal::ONE, |v| {
-            pyval::decimal(v).and_then(pyval::gt_zero)
+            pyval::decimal(v).and_then(quantity_rule)
         });
         let unit = b.with_default("unit", "개".to_string(), |v| {
             pyval::string(v, strip, 1, 30)
@@ -274,7 +276,7 @@ impl UpdateShoppingItemRequest {
         let mut b = Body::new(body)?;
         let name = b.optional("name", |v| pyval::string(v, strip, 1, 150));
         let category = b.optional("category", |v| pyval::string(v, strip_upper, 1, 30));
-        let quantity = b.optional("quantity", |v| pyval::decimal(v).and_then(pyval::gt_zero));
+        let quantity = b.optional("quantity", |v| pyval::decimal(v).and_then(quantity_rule));
         let unit = b.optional("unit", |v| pyval::string(v, strip, 1, 30));
         let memo = parse_memo(&mut b);
         let clear_memo = b.with_default("clear_memo", false, pyval::boolean);
@@ -555,9 +557,8 @@ async fn update_shopping_item(
             action_type = "UNPURCHASED";
         }
     }
-    next.updated_by = user_id;
-
-    // SQLAlchemy 는 값이 실제로 바뀐 컬럼이 있을 때만 UPDATE(+ updated_at onupdate) 를 실행한다.
+    // Phase 60: 내용이 하나도 바뀌지 않은 수정은 UPDATE·활동 기록을 하지 않는다
+    // (이전에는 `updated_by` 만 바뀌어도, 또는 같은 값의 `PATCH` 에도 `UPDATED` 가 쌓였다).
     let changed = next.name != current.name
         || next.category != current.category
         || next.quantity != current.quantity
@@ -565,9 +566,9 @@ async fn update_shopping_item(
         || next.memo != current.memo
         || next.is_purchased != current.is_purchased
         || next.purchased_by != current.purchased_by
-        || next.purchased_at != current.purchased_at
-        || next.updated_by != current.updated_by;
+        || next.purchased_at != current.purchased_at;
     if changed {
+        next.updated_by = user_id;
         tx.execute(
             "UPDATE shopping_items SET name = $1, category = $2, quantity = $3, unit = $4, memo = $5, \
              is_purchased = $6, purchased_by = $7, purchased_at = $8, updated_by = $9, updated_at = $10 \
@@ -587,17 +588,17 @@ async fn update_shopping_item(
             ],
         )
         .await?;
+        record_activity(
+            &mut tx,
+            hh_id,
+            user_id,
+            "SHOPPING_ITEM",
+            next.id,
+            action_type,
+            Some(json!({"name": next.name, "is_purchased": next.is_purchased})),
+        )
+        .await?;
     }
-    record_activity(
-        &mut tx,
-        hh_id,
-        user_id,
-        "SHOPPING_ITEM",
-        next.id,
-        action_type,
-        Some(json!({"name": next.name, "is_purchased": next.is_purchased})),
-    )
-    .await?;
     let item = get_shopping_item_or_404(&mut tx, hh_id, next.id).await?;
     tx.commit().await?;
     Ok(Json(item.to_response()))
@@ -685,22 +686,31 @@ async fn move_shopping_items_to_inventory(
         .collect();
     let mut loc_params = params![hh_id];
     loc_params.extend(requested.iter().map(|id| (*id).into()));
+    // Phase 60: 장소 행을 `FOR KEY SHARE` 로 잠가, 동시에 삭제되는 장소에 입고되지 않게 한다
+    // (삭제가 먼저 끝나면 행이 보이지 않아 404, 입고가 먼저면 삭제 쪽에서 비어 있지 않음으로 거절).
     let valid = tx
-        .scalar_i64(
+        .fetch_all(
             &format!(
-                "SELECT COUNT(*) FROM storage_locations WHERE household_id = $1 AND id IN ({})",
-                placeholders.join(", ")
+                "SELECT id FROM storage_locations WHERE household_id = $1 AND id IN ({}) ORDER BY id{}",
+                placeholders.join(", "),
+                key_share_suffix(&tx)
             ),
             loc_params,
         )
-        .await?;
-    if valid as usize != requested.len() {
+        .await?
+        .len();
+    if valid != requested.len() {
         return Err(AppError::new(
             "LOCATION_NOT_FOUND",
             "입고할 보관 장소를 찾을 수 없습니다.",
             404,
         ));
     }
+
+    // Phase 63: 장보기 행 → 합칠 품목 행을 각각 id 순으로 먼저 잠근다(전역 잠금 순서는
+    // `services::household_lock` 모듈 설명). 요청 순서대로 잠그면 순서가 다른 두 요청이 서로 기다려
+    // PostgreSQL `40P01`(→ 500)이 난다.
+    let vanished = lock_move_targets(&mut tx, hh_id, &entries).await?;
 
     let mut created_item_ids: Vec<i64> = Vec::new();
     let mut merged_item_ids: Vec<i64> = Vec::new();
@@ -712,18 +722,17 @@ async fn move_shopping_items_to_inventory(
         if !seen.insert(entry.shopping_item_id) {
             continue;
         }
+        if vanished.contains(&entry.shopping_item_id) {
+            return Err(already_moved());
+        }
         let shopping = get_shopping_item_or_404(&mut tx, hh_id, entry.shopping_item_id).await?;
+        claim_shopping_item(&mut tx, hh_id, shopping.id).await?;
         if let Some(target_id) = entry.merge_into_item_id {
             merge_into_item(&mut tx, hh_id, user_id, entry, &shopping, target_id).await?;
             if !merged_item_ids.contains(&target_id) {
                 merged_item_ids.push(target_id);
             }
             moved_count += 1;
-            tx.execute(
-                "DELETE FROM shopping_items WHERE id = $1",
-                params![shopping.id],
-            )
-            .await?;
             continue;
         }
         let category_code = match validate_category_code(&mut tx, hh_id, &shopping.category).await {
@@ -779,11 +788,6 @@ async fn move_shopping_items_to_inventory(
         created_item_ids.push(item_id);
         moved_count += 1;
         moved_names.push(shopping.name.clone());
-        tx.execute(
-            "DELETE FROM shopping_items WHERE id = $1",
-            params![shopping.id],
-        )
-        .await?;
     }
 
     if let Some(first_id) = created_item_ids.first() {
@@ -816,6 +820,103 @@ async fn move_shopping_items_to_inventory(
             merged_item_ids,
         }),
     ))
+}
+
+/// Phase 51: 입고할 장보기 행을 품목을 만들기 전에 먼저 지운다. 1행을 지우지 못하면(동시에 들어온
+/// 같은 요청이 이미 입고함) 품목이 두 번 생기지 않도록 `409 SHOPPING_ITEM_ALREADY_MOVED` 로 끝낸다
+/// (트랜잭션은 커밋하지 않으므로 롤백). PostgreSQL 에서는 `DELETE` 가 행 잠금을 잡아 늦은 요청이
+/// 앞선 요청의 커밋을 기다린 뒤 0행을 얻는다.
+async fn claim_shopping_item(tx: &mut Tx, hh_id: i64, shopping_item_id: i64) -> AppResult<()> {
+    let deleted = tx
+        .execute(
+            "DELETE FROM shopping_items WHERE id = $1 AND household_id = $2",
+            params![shopping_item_id, hh_id],
+        )
+        .await?;
+    if deleted != 1 {
+        return Err(already_moved());
+    }
+    Ok(())
+}
+
+fn already_moved() -> AppError {
+    AppError::new(
+        "SHOPPING_ITEM_ALREADY_MOVED",
+        "이미 냉장고에 넣었거나 삭제된 장보기 항목입니다. 목록을 새로고침해 주세요.",
+        409,
+    )
+}
+
+/// Phase 63: `냉장고에 넣기` 대상 장보기 행과 합칠 품목 행을 id 순으로 미리 잠근다 (PostgreSQL 만).
+///
+/// 잠그기 전에 보이던 장보기 행이 잠근 뒤 사라졌으면(같은 항목을 넣는 다른 요청이 먼저 커밋)
+/// 그 id 집합을 돌려준다 → 호출자는 Phase 51 과 같이 `409 SHOPPING_ITEM_ALREADY_MOVED` 로 끝낸다.
+/// 처음부터 없던 행은 집합에 들어가지 않아 기존대로 `404` 가 된다.
+async fn lock_move_targets(
+    tx: &mut Tx,
+    hh_id: i64,
+    entries: &[MoveEntry],
+) -> AppResult<HashSet<i64>> {
+    if tx.kind() != DbKind::Postgres {
+        return Ok(HashSet::new());
+    }
+    let mut shopping_ids: Vec<i64> = entries.iter().map(|e| e.shopping_item_id).collect();
+    shopping_ids.sort_unstable();
+    shopping_ids.dedup();
+    if shopping_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut item_ids: Vec<i64> = entries
+        .iter()
+        .filter_map(|e| e.merge_into_item_id)
+        .collect();
+    item_ids.sort_unstable();
+    item_ids.dedup();
+
+    let id_set = |rows: Vec<Row>| -> AppResult<HashSet<i64>> {
+        rows.iter().map(|r| r.get::<i64>("id")).collect()
+    };
+    let in_list = (0..shopping_ids.len())
+        .map(|i| format!("${}", i + 2))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut shop_params = params![hh_id];
+    shop_params.extend(shopping_ids.iter().map(|id| (*id).into()));
+    let visible = id_set(
+        tx.fetch_all(
+            &format!("SELECT id FROM shopping_items WHERE household_id = $1 AND id IN ({in_list})"),
+            shop_params.clone(),
+        )
+        .await?,
+    )?;
+    let locked = id_set(
+        tx.fetch_all(
+            &format!(
+                "SELECT id FROM shopping_items WHERE household_id = $1 AND id IN ({in_list}) \
+                 ORDER BY id FOR UPDATE"
+            ),
+            shop_params,
+        )
+        .await?,
+    )?;
+
+    if !item_ids.is_empty() {
+        let in_list = (0..item_ids.len())
+            .map(|i| format!("${}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut item_params = params![hh_id];
+        item_params.extend(item_ids.iter().map(|id| (*id).into()));
+        tx.execute(
+            &format!(
+                "SELECT id FROM items WHERE household_id = $1 AND id IN ({in_list}) \
+                 ORDER BY id FOR UPDATE"
+            ),
+            item_params,
+        )
+        .await?;
+    }
+    Ok(visible.difference(&locked).copied().collect())
 }
 
 /// Phase 38 (`06-item-lots.md` 4.12): 장보기 항목을 기존 품목의 새 묶음으로 합친다 (4.7 규칙 재사용).

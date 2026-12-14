@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::{CurrentUser, USER_COLUMNS, User};
-use crate::db::Tx;
+use crate::db::{DbKind, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ClientIp};
 use crate::params;
@@ -21,6 +21,7 @@ use crate::security::{
     DUMMY_PASSWORD_HASH, constant_time_equals, create_access_token, generate_refresh_token,
     hash_password, hash_token, verify_password,
 };
+use crate::services::household_lock::lock_user_refresh_tokens;
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -216,15 +217,6 @@ fn username_taken() -> AppError {
     )
 }
 
-/// DB 유니크 제약 위반 여부 (SQLite / PostgreSQL).
-fn is_unique_violation(err: &AppError) -> bool {
-    err.internal_message.as_deref().is_some_and(|m| {
-        m.contains("UNIQUE constraint failed")
-            || m.contains("duplicate key value")
-            || m.contains("23505")
-    })
-}
-
 /// scrypt 해시/검증은 CPU 를 오래 쓰므로 블로킹 스레드에서 실행한다.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
     tokio::task::spawn_blocking(f)
@@ -302,6 +294,9 @@ async fn insert_user(
 // 엔드포인트
 // ---------------------------------------------------------------------------
 
+/// 가입 직렬화용 PostgreSQL advisory lock 키 (임의의 고정값, Phase 51).
+const REGISTRATION_ADVISORY_LOCK_KEY: i64 = 0x6672_6964_6765_0001;
+
 /// `POST /auth/register` — 가족 등록코드 + 최대 가입자 수 제한.
 async fn register(
     State(state): State<AppState>,
@@ -326,6 +321,16 @@ async fn register(
     }
 
     let mut tx = state.db.begin().await?;
+    // Phase 51: 인원 수를 센 뒤 삽입하기까지 동시 가입이 끼어들지 않도록 PostgreSQL 에서는
+    // 트랜잭션 범위 advisory lock 으로 가입을 직렬화한다 (READ COMMITTED 에서는 삽입 후 다시
+    // 세어도 서로의 미커밋 행이 보이지 않아 막을 수 없다). SQLite 는 `BEGIN IMMEDIATE` 로 이미 직렬화.
+    if tx.kind() == DbKind::Postgres {
+        tx.execute(
+            "SELECT pg_advisory_xact_lock($1)",
+            params![REGISTRATION_ADVISORY_LOCK_KEY],
+        )
+        .await?;
+    }
     let registered_count = tx
         .scalar_i64(
             "SELECT COUNT(id) FROM users WHERE username IS NOT NULL",
@@ -372,7 +377,7 @@ async fn register(
     .await
     {
         Ok(u) => u,
-        Err(e) if is_unique_violation(&e) => {
+        Err(e) if e.is_unique_violation() => {
             let _ = tx.rollback().await;
             return Err(username_taken());
         }
@@ -421,12 +426,18 @@ async fn login(
     let ok = blocking(move || verify_password(&password, &stored_hash)).await?;
     let mut tx = state.db.begin().await?;
     if !ok {
+        // Phase 50: 잠금이 끝난 뒤의 첫 실패는 1회로 다시 센다(남은 횟수로 즉시 재잠금하지 않음).
+        // Phase 63: 판단을 앞에서 읽은 값이 아니라 한 문장 안의 현재 행 값으로 해, 동시에 틀린 여러
+        // 요청이 모두 "첫 실패"로 1회만 세지 않게 한다 (PostgreSQL 은 행 잠금 뒤 최신 행으로 다시 계산).
+        let sql = "UPDATE users SET \
+             failed_login_attempts = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
+                 THEN 1 ELSE failed_login_attempts + 1 END, \
+             locked_until = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
+                 THEN NULL ELSE locked_until END, \
+             updated_at = $1 \
+             WHERE id = $2 RETURNING failed_login_attempts";
         let attempts = tx
-            .fetch_one(
-                "UPDATE users SET failed_login_attempts = failed_login_attempts + 1, updated_at = $1 \
-                 WHERE id = $2 RETURNING failed_login_attempts",
-                params![now, user.id],
-            )
+            .fetch_one(sql, params![now, user.id])
             .await?
             .get::<i64>("failed_login_attempts")?;
         if attempts >= state.settings.auth_max_failed_attempts {
@@ -555,6 +566,9 @@ async fn refresh_tokens(
     };
     let token_id: i64 = stored.get("id")?;
     let user_id: i64 = stored.get("user_id")?;
+    // Phase 65: 회전·재사용 처리를 사용자 단위로 직렬화한다. 잠금을 기다리는 동안 상태가 바뀌어도 아래
+    // 원자적 폐기(`revoked_at IS NULL` 조건)와 재조회가 처리하므로, 잠근 뒤 다시 읽지 않아도 된다.
+    lock_user_refresh_tokens(&mut tx, user_id).await?;
     if let Some(revoked_at) = stored.get::<Option<DateTime<Utc>>>("revoked_at")? {
         return Err(handle_revoked_refresh_reuse(tx, &state, user_id, revoked_at, now).await);
     }
@@ -579,6 +593,7 @@ async fn refresh_tokens(
     if claimed != 1 {
         tx.rollback().await?;
         let mut tx = state.db.begin().await?;
+        lock_user_refresh_tokens(&mut tx, user_id).await?;
         let fresh = tx
             .fetch_optional(&format!("{select} WHERE id = $1"), params![token_id])
             .await?;
