@@ -713,9 +713,9 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보존 (Android)
 교차 검토(2026-12-14)에서 확인: Phase 53 세션 만료 정리가 Phase 55에서 지키려던 보내지 못한 장보기 체크(`pendingPurchased`)를 묻지 않고 지웁니다(오프라인에서 체크 → 리프레시 토큰 만료 후 복귀).
-- [ ] **보존**: 세션 만료 시 대기 체크가 있는 장보기 행은 지우지 않고 소유 사용자와 함께 보관, 같은 사용자가 다시 로그인하면 전송, 다른 사용자가 로그인하면 삭제
-- [ ] **이벤트 유실 방지**: 화면이 구독하지 않는 동안 난 세션 만료 이벤트도 다음 구독 때 처리
-- [ ] **테스트**: 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
+- [x] **보존**: 세션 만료 시 대기 체크가 있는 장보기 행은 지우지 않고 소유 사용자와 함께 보관, 같은 사용자가 다시 로그인하면 전송, 다른 사용자가 로그인하면 삭제 — `PendingPurchaseVault`(앱 전용 SharedPreferences, 사용자 id는 로그인·사용자 정보 조회 때 기록), 재로그인 시 Room에 대기 상태로 되살려 기존 전송 경로 재사용
+- [x] **이벤트 유실 방지**: 화면이 구독하지 않는 동안 난 세션 만료 이벤트도 다음 구독 때 처리 — `SessionEvents.expiredPending`(상태) + `consumeExpired()`(한 번만), 로그인 직전에도 처리·로그인과 직렬화
+- [x] **테스트**: 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — 순수 JVM 15개 직접 실행 통과, `assembleDebug` 성공. Robolectric·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 → CI 확인
 
 ---
 
@@ -729,6 +729,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 64 구현** — 세션 만료(토큰 갱신 거절) 시 보내지 못한 장보기 체크를 Room에서 지우기 전 사용자 id와 함께 기기 보관함(`PendingPurchaseVault`)에 옮기고, 같은 사용자가 다시 로그인하면 Room에 대기 상태로 되살려 기존 전송 경로(목록 새로고침 전 전송·`404` 삭제·연결 문제면 대기 유지·연결 복구·로그아웃 전 확인)로 보냄, 다른 사용자가 로그인하면 버림(처리 전 앱 종료로 남은 이전 사용자 캐시도 삭제). 직접 로그아웃은 Phase 55 그대로·보관함도 삭제. 만료 신호를 `SharedFlow` 이벤트에서 상태(`expiredPending` + `consumeExpired()`)로 바꿔 구독 전 만료도 처리, 로그인 직전 남은 만료를 먼저 처리하고 로그인과 직렬화. 테스트 17개 추가·1개 교체(순수 JVM 15개 직접 실행 통과, Robolectric과 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/datastore/PendingPurchaseVault.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/SessionEvents.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 63·64 등록(구현 전)** — 오늘 변경 전체 교차 검토 결과: 잠금 순서·교착 방지(63), 세션 만료 시 보내지 못한 장보기 체크 보존(64). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 62 등록(구현 전)** — 사진 키 발급 기록·재사용 방지·미사용 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 59·60 병합, Phase 60 보완** — 기본 카테고리 첫 생성 동시 요청 `500` 수정. 병합 후 `cargo test` SQLite·PostgreSQL 각 258개 통과. (`server/src/services/categories.rs`, `server/tests/concurrency.rs`)
