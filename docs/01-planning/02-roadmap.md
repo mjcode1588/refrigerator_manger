@@ -532,6 +532,13 @@ Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 
 - [x] **검증**: Gradle 8.12 `testDebugUnitTest`(191개 통과, 신규 `TodayMenuSummaryLogicTest` 12개)·`assembleDebug` 성공
 - [ ] **에뮬레이터/실기기 화면 확인** *(이 세션 환경에는 KVM이 없어 에뮬레이터를 띄울 수 없음)*
 
+### Phase 42: `전체` 탭 메뉴 묶음 제목
+Phase 8 시안 대조(2026-12-14)에서 `다음 UI 작업 때 반영 검토`로 남긴 항목입니다. 시안(`4b72cc33…`)처럼 메뉴 묶음 카드 3개 위에 작은 제목을 붙여 묶음의 의미를 알 수 있게 합니다. ([UI 디자인 지침 2.1](../04-guides/05-ui-design-guidelines.md))
+- [x] **Android 구현**: `FamilyAndSettingsScreen.kt` `SettingsMenuGroupCard`에 제목(`냉장고 및 장보기 관리`·`가족 및 알림`·`지원 및 진단`, 화면 낭독기 제목 표시 포함) 추가
+- [x] **검증**: Gradle 8.12 `testDebugUnitTest`(191개)·`assembleDebug` 통과
+- [ ] **에뮬레이터/실기기 화면 확인** *(KVM 없음 — Phase 41과 함께 확인)*
+- 범위 제외: 카드 좌우 여백 16dp → 20dp. 다른 탭 카드도 모두 16dp라 한 탭만 바꾸면 어긋나므로, 바꾼다면 전체 탭을 한 번에 바꾸는 별도 작업으로 둡니다.
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -544,6 +551,7 @@ Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 42 등록·구현** — `전체` 탭 메뉴 묶음 카드 3개에 제목 추가(시안 `4b72cc33…` 반영). `testDebugUnitTest`(191개)·`assembleDebug` 통과, 화면 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `docs/04-guides/05-ui-design-guidelines.md`)
 - **2026-12-14**: **Phase 41 Android 구현** — `TodayMenuScreen.kt` 조건 카드 축소(주재료 선택·냉장고 재료만·AI 엔진 선택을 `추천 조건 설정` 시트로 이동), `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제(`AiFreeUsageDashboardCard`·`RecommendationUsageStrip` 제거), 잔여 적음 한 줄 안내, `최근 추천` 시각 칩, 메뉴 카드 접기/펼치기, 부족 재료 한 행 표시. `TodayMenuLogic`에 요약 문구 함수 추가, 단위 테스트 12개 추가(총 191개 통과)·`assembleDebug` 성공. 화면 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/ui/screens/`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt`)
 - **2026-12-14**: **Phase 41 등록(`오늘 메뉴` 화면 단순화, 구현 전)** — 조건 카드 축소, `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제, 메뉴 카드 접기, 부족 재료 한 행 표시, `최근 추천` 시각 칩. 명세 4.1절 추가, Stitch 시안 생성 요청. 앱 코드 변경 없음. (`docs/01-planning/02-roadmap.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/05-ui-design-guidelines.md`)
 - **2026-12-14**: **Phase 8·24·28·30 Stitch 시안 생성·확정** — 구현은 끝났지만 시안이 없던 4개 Phase의 시안 7개를 v2 디자인 시스템으로 만들고 앱 코드와 대조(상단 앱바 제거, AI 엔진 선택 칩, 상태 칩 색, 완료 문구를 앱에 맞춰 수정). 체크박스 `[x]` 처리. 앱 코드 변경 없음. (`docs/01-planning/02-roadmap.md`, `docs/04-guides/05-ui-design-guidelines.md`)

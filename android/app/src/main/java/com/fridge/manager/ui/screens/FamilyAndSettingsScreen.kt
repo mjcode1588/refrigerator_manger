@@ -66,6 +66,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
@@ -371,6 +373,7 @@ fun FamilyAndSettingsScreen(
         // 3. Group 1: Fridge Management
         item {
             SettingsMenuGroupCard(
+                title = "냉장고 및 장보기 관리",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
                     SettingsMenuRowData(
@@ -398,6 +401,7 @@ fun FamilyAndSettingsScreen(
         // 4. Group 2: Family & Notifications
         item {
             SettingsMenuGroupCard(
+                title = "가족 및 알림",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
                     SettingsMenuRowData(
@@ -425,6 +429,7 @@ fun FamilyAndSettingsScreen(
         // 5. Group 3: Feedback & Diagnostics
         item {
             SettingsMenuGroupCard(
+                title = "지원 및 진단",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
                     SettingsMenuRowData(
@@ -955,68 +960,81 @@ private data class SettingsMenuRowData(
 
 @Composable
 private fun SettingsMenuGroupCard(
+    title: String,
     rows: List<SettingsMenuRowData>,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = FreshKitchenShapes.Card,
-        color = FreshKitchenColors.SurfaceWhite,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            rows.forEachIndexed { index, row ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = row.onClick)
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        // Phase 42: 묶음 의미를 알 수 있도록 카드 위에 작은 제목 표시
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = FreshKitchenColors.TextMuted,
+            modifier = Modifier
+                .padding(start = 4.dp, bottom = 8.dp)
+                .semantics { heading() },
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = FreshKitchenShapes.Card,
+            color = FreshKitchenColors.SurfaceWhite,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                rows.forEachIndexed { index, row ->
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = row.onClick)
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f),
                     ) {
-                        Icon(
-                            imageVector = row.icon,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.TextSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = row.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = FreshKitchenColors.TextPrimary,
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (!row.meta.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = row.icon,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.TextSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
                             Text(
-                                text = row.meta,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = row.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = FreshKitchenColors.TextPrimary,
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronRight,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.NeutralTrack,
-                            modifier = Modifier.size(18.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (!row.meta.isNullOrBlank()) {
+                                Text(
+                                    text = row.meta,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FreshKitchenColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.NeutralTrack,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (index < rows.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                            thickness = 0.5.dp,
+                            color = FreshKitchenColors.CanvasBackground,
                         )
                     }
-                }
-                if (index < rows.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 18.dp),
-                        thickness = 0.5.dp,
-                        color = FreshKitchenColors.CanvasBackground,
-                    )
                 }
             }
         }
