@@ -217,7 +217,19 @@ SITE_ADDRESS=myfridges.duckdns.org
 - **동작**: PAR이 설정되지 않았으면 원격 복사만 건너뛰고 종료 코드 0. 업로드가 끝내 실패하면 로컬 백업은 그대로 두고 종료 코드 1 → `systemctl status fridge-db-backup.service`가 `failed`로 보입니다.
 - **비용**: Always Free Object Storage 20GB 안에서 동작합니다. 백업 1개는 수 MB(gzip) 수준이라 90일 보관해도 1GB 미만입니다.
 
-**1회 설정 (OCI 콘솔)**
+**자동 설정 (권장) — GitHub Actions `Set up OCI Object Storage DB Backup`**
+VM에 ampere-watcher의 OCI API 키·설정(`server/ampere-watcher/config/config.toml`, `oci_api_key.pem`)이 있으면 콘솔 작업 없이 버튼 한 번으로 끝납니다.
+1. GitHub → Actions → `Set up OCI Object Storage DB Backup` → `Run workflow` (기본값: 새 PAR은 기존 PAR 파일이 없을 때만 발급, 보관 90일)
+2. 워크플로가 SSH(배포용 `OCI_SSH_KEY`)로 VM에 접속해 다음을 수행합니다.
+   - 백업 스크립트 3개만 `main` 기준으로 갱신
+   - ampere-watcher 이미지(python + oci SDK) 안에서 `scripts/oci_backup_setup.py` 실행: 버킷 `fridge-db-backups`(Private, Standard, 테넌시 루트 구획) 생성 또는 확인 → 수명 주기 규칙(`db/` N일 삭제) → **쓰기 전용 PAR**(1년) 발급 → 백업 서비스 사용자 홈의 `~/.config/fridge/oci_backup_par_url`(600)에 저장 → 같은 이름의 이전 PAR 삭제
+   - `fridge-db-backup.service` 1회 실행 후 이번 실행 로그에 `Uploaded to OCI Object Storage`가 없으면 실패
+3. ampere-watcher `config.toml`은 **읽기만** 합니다. `fingerprint` 값이 틀려 있어도 개인 키에서 지문을 다시 계산해 씁니다(파일은 고치지 않음). 해당 API 키가 OCI 콘솔 `내 프로필 → API 키`에 등록돼 있어야 하며, 등록돼 있지 않으면 `NotAuthenticated`(401)로 실패합니다 → 아래 수동 설정으로 진행합니다.
+4. 수명 주기 규칙이 권한 오류로 실패하면 경고만 남기고 계속합니다(업로드에는 영향 없음). 정책 추가 후 다시 실행하면 됩니다.
+5. **PAR 만료 전 교체**: 워크플로를 `force_new_par = true`로 다시 실행합니다(새 PAR 저장 후 이전 PAR 삭제). 로그에 만료일(`만료 YYYY-MM-DD`)이 찍힙니다.
+6. 버킷 리전은 ampere-watcher 설정의 `region`입니다(VM 리전과 달라도 동작하며, 다른 리전이면 재해 대비에 오히려 유리).
+
+**수동 설정 (OCI 콘솔) — 자동 설정을 못 쓸 때**
 1. **버킷 생성**: `스토리지 → 오브젝트 스토리지 → 버킷 → 버킷 생성` — 이름 `fridge-db-backups`, 기본 스토리지 계층 `표준`, 가시성 `전용(Private)`. 버킷은 VM과 같은 리전에 만듭니다.
 2. **쓰기 전용 PAR 생성**: 버킷 → `사전 인증된 요청 → 사전 인증된 요청 생성`
    - 대상: `버킷`, 액세스 유형: **`객체 쓰기 허용`**(읽기·목록 허용 끄기)
@@ -225,7 +237,7 @@ SITE_ADDRESS=myfridges.duckdns.org
    - 생성 직후 한 번만 보이는 URL(`https://objectstorage.<리전>.oraclecloud.com/p/<토큰>/n/<네임스페이스>/b/fridge-db-backups/o/`)을 복사합니다.
 3. **(권장) 보관 기간 규칙**: 버킷 → `수명 주기 정책 규칙 → 규칙 생성` — 대상 접두사 `db/`, 동작 `삭제`, `90`일. 규칙 생성이 권한 오류로 막히면 테넌시 루트 구획에 정책 `Allow service objectstorage-<리전 식별자> to manage object-family in tenancy`을 추가한 뒤 다시 만듭니다. 규칙 없이 두면 백업이 계속 쌓이므로 가끔 콘솔에서 오래된 객체를 지웁니다.
 
-**1회 설정 (VM)**
+**수동 설정 (VM)**
 ```bash
 cd ~/refrigerator_manger && git pull --ff-only    # 서버 배포 시에도 자동 동기화됨
 install -d -m 700 ~/.config/fridge
@@ -356,3 +368,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-10 | 9.4 이미지 롤백 범위 명시 — 배포 후 `fridge-server`·`fridge-ai-worker` 최신 `<sha>` 태그 3개만 유지, 7일 지난 빌드 캐시 삭제 (Phase 37) | `.github/workflows/deploy-server.yml` |
 | 2026-12-10 | 6.6 일일 DB 자동 백업 추가 — VM에 `cron`이 없어 백업이 돌지 않던 문제를 systemd 타이머로 해결, 설치·복원 리허설·실제 복원 절차 (Phase 37) | `docs/04-guides/01-backend-setup.md`, `scripts/systemd/` |
 | 2026-12-14 | **Phase 40 백업 원격 복사** — 6.7 신설: `scripts/upload_backup_oci.sh`(버킷 단위 쓰기 전용 PAR + `curl`, `Content-MD5` 검증, 재시도, 토큰 비로그), OCI 콘솔 버킷·PAR·수명 주기 규칙 설정, VM PAR 파일(`~/.config/fridge/oci_backup_par_url`) 등록, 원격 백업 복원·점검 절차 | `scripts/backup_db.sh`, `scripts/upload_backup_oci.sh`, `scripts/tests/test_upload_backup_oci.py`, `scripts/systemd/fridge-db-backup.service`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | **Phase 40 자동 설정** — 6.7에 GitHub Actions `Set up OCI Object Storage DB Backup`(ampere-watcher OCI 키 재사용·지문 재계산, 버킷·수명 주기·쓰기 전용 PAR 발급, VM 등록, 첫 업로드 확인) 절차 추가, 기존 콘솔 절차는 수동 대안으로 정리 | `.github/workflows/setup-oci-backup.yml`, `scripts/oci_backup_setup.py`, `scripts/tests/test_oci_backup_setup.py`, `docs/04-guides/01-backend-setup.md` |

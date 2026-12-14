@@ -1,0 +1,122 @@
+name: Set up OCI Object Storage DB Backup
+
+# Phase 40: DB 백업 원격 복사(OCI Object Storage)를 버튼 한 번으로 설정한다.
+#   1) VM 의 백업 스크립트를 main 기준으로 갱신
+#   2) ampere-watcher 이미지(python + oci SDK) 안에서 scripts/oci_backup_setup.py 실행
+#      → 버킷 fridge-db-backups(Private)·수명 주기 규칙(db/ N일 삭제)·쓰기 전용 PAR 발급
+#      → PAR URL 을 백업 서비스 사용자 홈 ~/.config/fridge/oci_backup_par_url(600)에 저장
+#   3) 백업 서비스 1회 실행 후 "Uploaded to OCI Object Storage" 로그로 업로드 확인
+# OCI 인증은 VM 의 ampere-watcher config(server/ampere-watcher/config/config.toml)를 읽기만 한다.
+# PAR 토큰은 로그에 출력하지 않는다. 절차: docs/04-guides/01-backend-setup.md 6.7
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_new_par:
+        description: "Issue a new write-only PAR even if the VM already has one (use before expiry)"
+        type: boolean
+        default: false
+      retention_days:
+        description: "Delete backups under db/ in the bucket after N days"
+        type: number
+        default: 90
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oci-vm-ops
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Configure SSH key
+        env:
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SSH_KNOWN_HOSTS: ${{ secrets.OCI_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_key
+          chmod 600 ~/.ssh/oci_key
+          if [ -n "${OCI_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$OCI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            echo "SSH_STRICT_HOST_KEY=yes" >> "$GITHUB_ENV"
+          else
+            echo "SSH_STRICT_HOST_KEY=accept-new" >> "$GITHUB_ENV"
+          fi
+
+      - name: Create bucket, PAR and lifecycle rule; run first backup on VM
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
+          FORCE_NEW_PAR: ${{ inputs.force_new_par }}
+          RETENTION_DAYS: ${{ inputs.retention_days }}
+        run: |
+          ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+            bash -s -- "${OCI_APP_DIR:-}" "${FORCE_NEW_PAR}" "${RETENTION_DAYS}" <<'EOF'
+          set -euo pipefail
+          APP_DIR="${1:-$HOME/refrigerator_manger}"
+          APP_DIR="${APP_DIR/#\$HOME/$HOME}"
+          APP_DIR="${APP_DIR/#\~/$HOME}"
+          FORCE="${2:-false}"
+          RET="${3:-90}"
+          cd "$APP_DIR"
+
+          # 1) 백업 관련 스크립트만 main 기준으로 갱신 (다음 서버 배포의 reset --hard 와 충돌 없음)
+          git fetch -q origin main
+          git checkout origin/main -- scripts/backup_db.sh scripts/upload_backup_oci.sh scripts/oci_backup_setup.py
+
+          WATCHER_CFG=server/ampere-watcher/config/config.toml
+          if [ ! -f "$WATCHER_CFG" ]; then
+            echo "::error::$WATCHER_CFG not found on VM — OCI credentials are needed. Follow docs/04-guides/01-backend-setup.md 6.7 (console steps) instead." >&2
+            exit 1
+          fi
+          SVC_USER=$(systemctl show -p User --value fridge-db-backup.service 2>/dev/null || true)
+          if [ -z "$SVC_USER" ] || ! systemctl is-enabled -q fridge-db-backup.timer 2>/dev/null; then
+            echo "::error::fridge-db-backup.timer is not installed/enabled — install it first (docs/04-guides/01-backend-setup.md 6.6)." >&2
+            exit 1
+          fi
+          SVC_HOME=$(getent passwd "$SVC_USER" | cut -d: -f6)
+          PAR_DIR="$SVC_HOME/.config/fridge"
+          SUDO=""
+          [ "$SVC_USER" != "$(id -un)" ] && SUDO="sudo -n"
+          $SUDO install -d -m 700 -o "$SVC_USER" -g "$(id -gn "$SVC_USER")" "$PAR_DIR"
+
+          SETUP_ARGS=(--retention-days "$RET")
+          if $SUDO test -s "$PAR_DIR/oci_backup_par_url" && [ "$FORCE" != "true" ]; then
+            echo "Existing PAR file found; keeping it (run with force_new_par=true to rotate)."
+            SETUP_ARGS+=(--no-par)
+          fi
+
+          # 2) 버킷·수명 주기·PAR (ampere-watcher 이미지 재사용, 컨테이너는 실행 후 삭제)
+          #    `run` 은 반드시 -T 와 </dev/null (ssh stdin 스크립트를 삼키지 않도록, Phase 34)
+          docker compose -f server/compose.prod.yml run -T --rm --no-deps \
+            -e HOST_UID="$(id -u "$SVC_USER")" -e HOST_GID="$(id -g "$SVC_USER")" \
+            -v "$APP_DIR/scripts:/setup:ro" -v "$PAR_DIR:/out" \
+            --entrypoint python ampere-watcher /setup/oci_backup_setup.py "${SETUP_ARGS[@]}" </dev/null
+
+          # 3) 백업 1회 실행 후 이번 실행의 업로드 로그 확인
+          LOG="$SVC_HOME/fridge_backups/backup.log"
+          BEFORE=$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)
+          if ! sudo -n systemctl start fridge-db-backup.service </dev/null; then
+            echo "::error::fridge-db-backup.service failed" >&2
+            $SUDO tail -n +"$((BEFORE + 1))" "$LOG" 2>/dev/null || true
+            exit 1
+          fi
+          NEW=$($SUDO tail -n +"$((BEFORE + 1))" "$LOG")
+          printf '%s\n' "$NEW"
+          if ! printf '%s\n' "$NEW" | grep -q "Uploaded to OCI Object Storage"; then
+            echo "::error::backup ran but no OCI upload was logged" >&2
+            exit 1
+          fi
+          echo "OCI Object Storage backup is set up and the first upload succeeded."
+          EOF
+
+      - name: Clean up temporary SSH key
+        if: always()
+        run: rm -f ~/.ssh/oci_key
