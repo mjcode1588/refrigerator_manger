@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -33,6 +33,19 @@
 }
 ```
 
+### 입력 검증 규칙 (`422`, Phase 50)
+요청 본문·쿼리 값이 규칙에 맞지 않으면 위 형식 대신 아래 검증 오류 형식으로 `422 Unprocessable Entity`를 반환합니다(`detail[].loc`이 문제 위치).
+```json
+{ "detail": [ { "type": "less_than_equal", "loc": ["body", "quantity"], "msg": "Input should be less than or equal to 99999999.99" } ] }
+```
+
+| 대상 | 규칙 | 위반 시 `type` |
+|---|---|---|
+| 수량 `quantity` — 품목 생성·수정, 장보기 생성·수정, 묶음 추가·수정, 품목 생성 `lots[].quantity` | 소수 둘째 자리 반올림(ROUND_HALF_EVEN) 후 `> 0` 이고 `<= 99,999,999.99`(`NUMERIC(10,2)`). 저장 값은 반올림한 값(예: `1.234` → `1.23`, `0.004` → 거절) | `greater_than` / `less_than_equal` |
+| 묶음 합계 | 품목의 ACTIVE 묶음 수량 합계도 `<= 99,999,999.99`. 품목 생성 `lots[]` 합계(`loc: ["body", "lots"]`), 묶음 추가·수정 후 합계(`loc: ["body", "quantity"]`) | `less_than_equal` |
+| 정렬 순서 `sort_order` — 보관 장소·카테고리 생성·수정 | `0 <= sort_order <= 2147483647`(`INTEGER`). 카테고리 생성에서 생략 시 자동 부여 값(최댓값 + 1)도 이 범위로 맞춤 | `greater_than_equal` / `less_than_equal` |
+| 품목 검색어 `q` (`GET /items`) | 최대 100자(넘으면 자르지 않고 거절, `loc: ["query", "q"]`). `%`·`_`·`\`는 와일드카드가 아닌 글자 그대로 찾음(이름·메모 부분 일치, 대소문자 무시) | `string_too_long` |
+
 ---
 
 ## 2. 엔드포인트 목록
@@ -50,7 +63,7 @@
 | Method | Endpoint | 설명 | 인증 |
 |---|---|---|---|
 | `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
-| `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금. 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
+| `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금(잠금이 끝난 뒤의 첫 실패는 1회로 다시 셈, Phase 50). 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
 | `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token **DB 조건부 `UPDATE ... WHERE revoked_at IS NULL` 기반 원자적 재발급** (Rotation). **이미 폐기된 토큰 재사용 감지 시(유예 윈도우 외) 해당 사용자의 전체 Refresh Token 일괄 폐기** | 불필요 |
 | `POST` | `/auth/logout` | 현재 사용자의 본인 소유(`user_id` 일치) Refresh Token 폐기 | 필요 |
 | `GET` | `/users/me` | 내 프로필 및 소속 가구 목록 조회 | 필요 |
@@ -517,6 +530,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 50 입력 검증 규칙(1절) 추가 — 수량 반올림 후 `> 0`·`<= 99,999,999.99`와 묶음 합계 상한(품목·장보기·묶음 공통), `sort_order` `INTEGER` 범위, 품목 검색어 `q` 100자 상한·`LIKE` 와일드카드 글자 그대로 검색. 모두 `422`(이전에는 PostgreSQL에서 `500` 또는 잘못된 저장). 로그인 잠금 만료 후 첫 실패를 1회로 다시 세도록 설명 보완 | `server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 26 `/status` `pipeline_mode` 실효값 설명 추가(`deepagents`는 `PY_AI_WORKER_URL` 설정 시에만, 미설정 시 `fast`) — 경로·필드·타입 변경 없음 | `server/src/routes/menu_recommendations.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 25 백엔드 Rust(Axum + SQLx) 전환 — REST 계약(경로·JSON 필드·에러 코드·상태 코드)은 변경 없음. 요청 검증 `422` 설명에서 FastAPI 의존 표현 제거. 차등 비교로 확인된 허용 차이(느슨한 타입 입력 `422`, 인증 누락 시 `401` 우선, 끝 슬래시 리다이렉트 없음, 미디어 `Range` 미지원 등)는 [테스팅 전략 2.6절](../04-guides/03-testing-strategy.md#26-fastapi--rust-차등-비교-하네스-scriptsparity_checkpy) 참고 | `server/src/routes/`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-08 | Phase 24 구현 완료 반영 — `provider_preference` 생략/`null` 시 `AI_ROUTING_STRATEGY` 적용, `RUNNING` 자리표시 `model_name`=`openai_bulk` 모델(점검 중 수정), 서버↔Android 계약(`/status` 확장, `/usage` 전체 키, `usage_summary`, `AiQuotaBucketStatus`, `429 AI_FREE_QUOTA_EXHAUSTED` `details`) 일치 확인 | `docs/02-architecture/04-api-spec.md`, `server/app/schemas/menu_recommendation.py`, `server/app/api/routers/menu_recommendations.py` |

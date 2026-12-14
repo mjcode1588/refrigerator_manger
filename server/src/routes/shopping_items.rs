@@ -26,6 +26,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath};
 use crate::params;
 use crate::routes::diagnostics::pyval::{self, Body};
+use crate::routes::items::common::quantity_rule;
 use crate::services::activity::record_activity;
 use crate::services::categories::{ensure_default_categories, validate_category_code};
 use crate::state::AppState;
@@ -237,7 +238,7 @@ impl CreateShoppingItemRequest {
             pyval::string(v, strip_upper, 1, 30)
         });
         let quantity = b.with_default("quantity", Decimal::ONE, |v| {
-            pyval::decimal(v).and_then(pyval::gt_zero)
+            pyval::decimal(v).and_then(quantity_rule)
         });
         let unit = b.with_default("unit", "개".to_string(), |v| {
             pyval::string(v, strip, 1, 30)
@@ -274,7 +275,7 @@ impl UpdateShoppingItemRequest {
         let mut b = Body::new(body)?;
         let name = b.optional("name", |v| pyval::string(v, strip, 1, 150));
         let category = b.optional("category", |v| pyval::string(v, strip_upper, 1, 30));
-        let quantity = b.optional("quantity", |v| pyval::decimal(v).and_then(pyval::gt_zero));
+        let quantity = b.optional("quantity", |v| pyval::decimal(v).and_then(quantity_rule));
         let unit = b.optional("unit", |v| pyval::string(v, strip, 1, 30));
         let memo = parse_memo(&mut b);
         let clear_memo = b.with_default("clear_memo", false, pyval::boolean);

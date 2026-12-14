@@ -598,11 +598,11 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ### Phase 50: 서버 입력 검증·로그인 잠금 보완
 코드 점검(2026-12-14)에서 확인한 입력 검증 빈틈입니다. 모두 잘못된 값이 들어오면 PostgreSQL에서 `500`이 나거나 의미 없는 데이터가 저장되는 문제입니다. API 스펙: [04-api-spec.md](../02-architecture/04-api-spec.md)
-- [ ] **수량 검증 통일**: 품목 생성·수정(`routes/items.rs`), 장보기 생성·수정(`routes/shopping_items.rs`)이 `quantity <= 0`만 확인해 `0.004`처럼 소수 둘째 자리 반올림 후 `0.00`이 되는 값을 받았고, 상한이 없어 `NUMERIC(10,2)` 범위를 넘으면 PostgreSQL에서 `500`. 묶음 입력(`lots.rs`)과 같은 기준(반올림 후 `> 0`, `<= 99,999,999.99`)으로 통일하고 묶음 합계도 상한 확인 → `422`
-- [ ] **정렬 순서 범위**: 보관 장소·카테고리 `sort_order`가 i64로 받아져 `INTEGER` 범위를 넘으면 `500` → 범위 밖이면 `422`
-- [ ] **품목 검색어**: `q` 길이 상한(100자)과 `LIKE` 와일드카드(`%`·`_`·`\`) 이스케이프 — `q=%`가 모든 품목에 맞던 문제
-- [ ] **로그인 잠금 카운터 초기화**: 잠금(`locked_until`)이 끝난 뒤에도 실패 횟수가 남아 한 번만 틀려도 다시 15분 잠기던 문제 → 잠금 만료 후 첫 실패는 1회로 다시 셈
-- [ ] **테스트**: 각 항목 회귀 테스트, `cargo fmt`·`clippy -D warnings`·`cargo test`(SQLite·PostgreSQL 16)
+- [x] **수량 검증 통일**: 품목 생성·수정(`routes/items.rs`), 장보기 생성·수정(`routes/shopping_items.rs`)이 `quantity <= 0`만 확인해 `0.004`처럼 소수 둘째 자리 반올림 후 `0.00`이 되는 값을 받았고, 상한이 없어 `NUMERIC(10,2)` 범위를 넘으면 PostgreSQL에서 `500`. 묶음 입력(`lots.rs`)과 같은 기준(반올림 후 `> 0`, `<= 99,999,999.99`)으로 통일하고 묶음 합계도 상한 확인 → `422`. 공통 함수 `quantity_rule`·`check_quantity`·`check_quantity_total`(`routes/items/common.rs`)을 품목·장보기·묶음 추가·수정이 함께 사용. 장보기 수량도 반올림한 값으로 저장
+- [x] **정렬 순서 범위**: 보관 장소·카테고리 `sort_order`가 i64로 받아져 `INTEGER` 범위를 넘으면 `500` → 범위 밖이면 `422` (`check_sort_order`). 카테고리 자동 순서(최댓값 + 1)도 범위 안으로 맞춤
+- [x] **품목 검색어**: `q` 길이 상한(100자)과 `LIKE` 와일드카드(`%`·`_`·`\`) 이스케이프 — `q=%`가 모든 품목에 맞던 문제. 100자 초과는 자르지 않고 `422 string_too_long`(다른 쿼리 문자열 검증과 같은 방식), `ESCAPE '\'`로 SQLite·PostgreSQL 공통
+- [x] **로그인 잠금 카운터 초기화**: 잠금(`locked_until`)이 끝난 뒤에도 실패 횟수가 남아 한 번만 틀려도 다시 15분 잠기던 문제 → 잠금 만료 후 첫 실패는 1회로 다시 셈
+- [x] **테스트**: `tests/input_validation.rs` 6개(품목 수량, 묶음 수량·합계, 장보기 수량, `sort_order`, 검색어, 잠금 만료 후 카운터) + 단위 테스트 보강(`escape_like`·상한 상수). `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 모드 각각 233개 통과(1개 무시는 기존과 같음)
 
 ### Phase 51: PostgreSQL 동시 요청 안전성
 운영 DB(PostgreSQL, READ COMMITTED)에서는 같은 품목에 대한 동시 요청이 직렬화되지 않습니다(SQLite는 `BEGIN IMMEDIATE`로 직렬화). 두 기기에서 동시에 소비하거나 `입고` 버튼을 두 번 누르는 경우를 막습니다.
@@ -638,6 +638,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 50 구현** — 수량 검증 통일(반올림 후 `> 0`·`<= 99,999,999.99`, 묶음 합계 상한), `sort_order` `INTEGER` 범위, 품목 검색어 100자 상한·`LIKE` 이스케이프, 잠금 만료 후 로그인 실패 카운터 1회부터 다시 셈. 서버 테스트 6개 추가(SQLite·PostgreSQL 각 233개 통과). (`server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 49 등록·구현, Phase 50–53 등록(구현 전)** — CI Robolectric jar 캐시·재시도. 코드 점검으로 찾은 서버 입력 검증·로그인 잠금(50), PostgreSQL 동시 요청 안전성(51), 알림 시각·권한(52), Android 화면 상태·오류 처리(53) 등록. (`.github/workflows/pr-check.yml`, `.github/workflows/deploy-android-apk.yml`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 48 등록·구현** — 만료 후 7일 지난 리프레시 토큰·초대 코드를 주기 정리 작업에서 삭제. 서버 테스트 3개 추가(SQLite·PostgreSQL 각 227개 통과). 운영 확인은 미실시. (`server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `server/tests/auth_security.rs`, `docs/02-architecture/03-database-erd.md`)
 - **2026-12-14**: **Phase 47 등록·구현** — 연결 복구를 감지해 밀린 장보기 체크·동기화 실패를 스스로 다시 동기화. 테스트 5개 추가(전체 218개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)

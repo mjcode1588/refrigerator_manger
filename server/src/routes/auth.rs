@@ -421,12 +421,16 @@ async fn login(
     let ok = blocking(move || verify_password(&password, &stored_hash)).await?;
     let mut tx = state.db.begin().await?;
     if !ok {
+        // Phase 50: 잠금이 끝난 뒤의 첫 실패는 1회로 다시 센다(남은 횟수로 즉시 재잠금하지 않음).
+        let sql = if user.locked_until.is_some_and(|t| t <= now) {
+            "UPDATE users SET failed_login_attempts = 1, locked_until = NULL, updated_at = $1 \
+             WHERE id = $2 RETURNING failed_login_attempts"
+        } else {
+            "UPDATE users SET failed_login_attempts = failed_login_attempts + 1, updated_at = $1 \
+             WHERE id = $2 RETURNING failed_login_attempts"
+        };
         let attempts = tx
-            .fetch_one(
-                "UPDATE users SET failed_login_attempts = failed_login_attempts + 1, updated_at = $1 \
-                 WHERE id = $2 RETURNING failed_login_attempts",
-                params![now, user.id],
-            )
+            .fetch_one(sql, params![now, user.id])
             .await?
             .get::<i64>("failed_login_attempts")?;
         if attempts >= state.settings.auth_max_failed_attempts {

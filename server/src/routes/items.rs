@@ -31,8 +31,8 @@ use crate::services::media::{
 use crate::state::AppState;
 use crate::time::{KST, serde_dt, today_kst, utc_now};
 use common::{
-    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, de_decimal_opt, decimal_to_f64,
-    err_ge, err_gt, err_le, placeholders, present,
+    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, check_quantity, de_decimal_opt,
+    decimal_to_f64, err_ge, err_gt, err_le, placeholders, present, q2,
 };
 use lots::{
     LotInput, LotRow, LotUsage, NewLot, apply_cache, apply_item_patch_to_lots,
@@ -368,6 +368,21 @@ fn qty_detail(item: &ItemRow) -> serde_json::Value {
 // ---------------------------------------------------------------------------
 // 조회
 
+/// Phase 50: 품목 검색어 `q` 최대 길이(문자 수). 넘으면 `422 string_too_long`.
+const SEARCH_Q_MAX: usize = 100;
+
+/// `LIKE` 패턴에서 `\`·`%`·`_` 를 글자 그대로 찾도록 이스케이프 (`ESCAPE '\'` 와 함께 사용).
+fn escape_like(q: &str) -> String {
+    let mut out = String::with_capacity(q.len());
+    for c in q.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 async fn list_items(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -378,7 +393,7 @@ async fn list_items(
     let include_sub = query.boolean("include_sublocations", true)?;
     let status = query.literal("status", "ACTIVE", ITEM_STATUSES)?;
     let category = query.string("category", Some(30))?;
-    let q = query.string("q", None)?;
+    let q = query.string("q", Some(SEARCH_Q_MAX))?;
     let sort = query.literal("sort", "expiry", &["expiry", "recent", "name"])?;
     let household_id = member.household_id;
 
@@ -411,10 +426,11 @@ async fn list_items(
     if let Some(q) = q.as_deref().map(str::trim)
         && !q.is_empty()
     {
-        p.push(Value::from(format!("%{q}%")));
+        p.push(Value::from(format!("%{}%", escape_like(q))));
         let n = p.len();
         sql.push_str(&format!(
-            " AND (LOWER(name) LIKE LOWER(${n}) OR LOWER(memo) LIKE LOWER(${n}))"
+            " AND (LOWER(name) LIKE LOWER(${n}) ESCAPE '\\' \
+             OR LOWER(memo) LIKE LOWER(${n}) ESCAPE '\\')"
         ));
     }
     sql.push_str(" ORDER BY id");
@@ -714,8 +730,8 @@ impl CreateItemRequest {
         check_len(&["body", "category"], &self.category, 1, 30)?;
         let lots_input = self.lots.take();
         let quantity = self.quantity.unwrap_or(Decimal::ONE);
-        if lots_input.is_none() && quantity <= Decimal::ZERO {
-            return Err(err_gt(&["body", "quantity"], "0"));
+        if lots_input.is_none() {
+            check_quantity(&["body", "quantity"], quantity)?;
         }
         self.unit = self.unit.trim().to_string();
         check_len(&["body", "unit"], &self.unit, 1, 30)?;
@@ -877,8 +893,8 @@ impl UpdateItemRequest {
             check_len(&["body", "category"], &c, 1, 30)?;
             self.category = Some(c);
         }
-        if self.quantity.is_some_and(|q| q <= Decimal::ZERO) {
-            return Err(err_gt(&["body", "quantity"], "0"));
+        if let Some(q) = self.quantity {
+            check_quantity(&["body", "quantity"], q)?;
         }
         if let Some(u) = self.unit.take() {
             let u = u.trim().to_string();
@@ -1098,13 +1114,6 @@ fn parse_optional_body<T: DeserializeOwned>(bytes: &[u8]) -> AppResult<Option<T>
             }
         }
     }
-}
-
-fn q2(d: Decimal) -> Decimal {
-    // Decimal.quantize(Decimal("0.01")) — 기본 ROUND_HALF_EVEN
-    let mut r = d.round_dp(2);
-    r.rescale(2);
-    r
 }
 
 async fn consume_item(
@@ -1334,5 +1343,7 @@ mod tests {
         );
         assert_eq!(compute_expiry_meta(d(4), 3, today), (Some(4), "SAFE"));
         assert_eq!(q2(Decimal::new(125, 3)).to_string(), "0.12");
+        assert_eq!(common::QUANTITY_MAX, Decimal::new(9_999_999_999, 2));
+        assert_eq!(escape_like(r"50%_a\b"), r"50\%\_a\\b");
     }
 }

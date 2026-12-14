@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::items::common::{
-    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, err_ge, placeholders,
+    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, check_sort_order, placeholders,
 };
 use crate::services::activity::record_activity;
 use crate::services::locations::{
@@ -175,9 +175,7 @@ async fn create_location(
     let icon = blank_to_none(body.icon);
     check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
     let sort_order = body.sort_order.unwrap_or(0);
-    if sort_order < 0 {
-        return Err(err_ge(&["body", "sort_order"], "0"));
-    }
+    check_sort_order(&["body", "sort_order"], sort_order)?;
     let household_id = member.household_id;
 
     let mut tx = state.db.begin().await?;
@@ -241,8 +239,8 @@ async fn update_location(
     }
     let icon = blank_to_none(body.icon.clone());
     check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
-    if body.sort_order.is_some_and(|s| s < 0) {
-        return Err(err_ge(&["body", "sort_order"], "0"));
+    if let Some(s) = body.sort_order {
+        check_sort_order(&["body", "sort_order"], s)?;
     }
     let household_id = member.household_id;
 

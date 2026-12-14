@@ -16,7 +16,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::items::common::{
-    QueryMap, blank_to_none, check_len, check_opt_len, err_ge, present,
+    QueryMap, blank_to_none, check_len, check_opt_len, check_sort_order, present,
 };
 use crate::services::activity::record_activity;
 use crate::services::categories::{
@@ -101,8 +101,8 @@ impl CreateCategoryRequest {
         check_opt_len(&["body", "icon"], self.icon.as_deref(), 0, 50)?;
         self.color_hex = normalize_color_hex(self.color_hex)?;
         check_opt_len(&["body", "color_hex"], self.color_hex.as_deref(), 0, 16)?;
-        if self.sort_order.is_some_and(|s| s < 0) {
-            return Err(err_ge(&["body", "sort_order"], "0"));
+        if let Some(s) = self.sort_order {
+            check_sort_order(&["body", "sort_order"], s)?;
         }
         Ok(self)
     }
@@ -137,8 +137,8 @@ impl UpdateCategoryRequest {
             check_opt_len(&["body", "color_hex"], color.as_deref(), 0, 16)?;
             self.color_hex = Some(color);
         }
-        if self.sort_order.is_some_and(|s| s < 0) {
-            return Err(err_ge(&["body", "sort_order"], "0"));
+        if let Some(s) = self.sort_order {
+            check_sort_order(&["body", "sort_order"], s)?;
         }
         Ok(self)
     }
@@ -173,9 +173,10 @@ async fn create_category(
             409,
         ));
     }
-    let next_order = body
-        .sort_order
-        .unwrap_or_else(|| categories.iter().map(|c| c.sort_order).max().unwrap_or(-1) + 1);
+    let next_order = body.sort_order.unwrap_or_else(|| {
+        let next = categories.iter().map(|c| c.sort_order).max().unwrap_or(-1) + 1;
+        next.min(i64::from(i32::MAX))
+    });
     let code = generate_custom_category_code(&existing_codes)?;
     let icon = body.icon.clone().unwrap_or_else(|| "label".to_string());
     let color = body
