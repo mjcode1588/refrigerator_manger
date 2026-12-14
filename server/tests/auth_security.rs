@@ -604,3 +604,57 @@ async fn test_cleanup_removes_only_long_expired_invite_codes() {
         1
     );
 }
+
+/// Phase 65: 폐기된 토큰 재사용 처리는 진행 중인(미커밋) 회전이 끝난 뒤 새 토큰까지 폐기한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_refresh_reuse_waits_for_in_flight_rotation() {
+    use fridge_server::services::household_lock::lock_user_refresh_tokens;
+    let app = TestApp::new().await;
+    if app.state.db.kind() != fridge_server::db::DbKind::Postgres {
+        return;
+    }
+    let tokens = login(&app, "inflight").await;
+    let old = tokens["refresh_token"].as_str().unwrap().to_string();
+    let rotated = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+        .await;
+    assert_eq!(rotated.status, 200, "{}", rotated.text());
+    let user_id = scalar(
+        &app,
+        "SELECT user_id AS n FROM refresh_tokens ORDER BY id DESC LIMIT 1",
+    )
+    .await;
+
+    // 회전처럼: 사용자 잠금을 잡고 새 토큰을 넣은 채 잠시 커밋하지 않는다
+    let raw = fridge_server::security::generate_refresh_token();
+    let now = fridge_server::time::utc_now();
+    let mut tx = app.state.db.begin().await.unwrap();
+    lock_user_refresh_tokens(&mut tx, user_id).await.unwrap();
+    tx.execute(
+        "INSERT INTO refresh_tokens (user_id, token_hash, expires_at, revoked_at, created_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+        params![
+            user_id,
+            fridge_server::security::hash_token(&raw),
+            now + chrono::Duration::days(30),
+            None::<chrono::DateTime<chrono::Utc>>,
+            now
+        ],
+    )
+    .await
+    .unwrap();
+    let rotation = async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tx.commit().await.unwrap();
+    };
+    let ((), reuse) = tokio::join!(
+        rotation,
+        app.post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+    );
+    assert_eq!(reuse.status, 401, "{}", reuse.text());
+    // 재사용 처리가 회전 커밋을 기다렸으므로 그 사이 발급된 토큰도 폐기됐다
+    let r = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": raw}))
+        .await;
+    assert_eq!(r.status, 401, "{}", r.text());
+}

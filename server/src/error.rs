@@ -94,6 +94,15 @@ impl AppError {
         }
     }
 
+    /// DB 유니크 제약 위반 여부 (SQLite / PostgreSQL).
+    pub fn is_unique_violation(&self) -> bool {
+        self.internal_message.as_deref().is_some_and(|m| {
+            m.contains("UNIQUE constraint failed")
+                || m.contains("duplicate key value")
+                || m.contains("23505")
+        })
+    }
+
     pub fn internal(err: impl std::fmt::Display, error_type: &str) -> Self {
         tracing::error!(request_id = ?current_request_id(), "Unhandled error: {err}");
         AppError {

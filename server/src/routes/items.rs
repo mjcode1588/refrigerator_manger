@@ -17,22 +17,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::HouseholdMember;
-use crate::db::{Row, Tx, Value};
+use crate::db::{DbKind, Row, Tx, Value};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::services::activity::record_activity;
 use crate::services::categories::validate_category_code;
+use crate::services::household_lock::key_share_suffix;
 use crate::services::locations::{StorageLocation, build_location_paths, collect_descendant_ids};
 use crate::services::media::{
-    build_media_url, build_upload_url, delete_media_file, extract_household_id_from_media_key,
-    generate_item_image_keys,
+    MEDIA_UPLOAD_TTL_SECONDS, build_media_url, build_upload_url, check_media_key_claimable,
+    claim_media_key, delete_media_file, extract_household_id_from_media_key,
+    generate_item_image_keys, record_issued_media_keys, release_media_keys,
 };
 use crate::state::AppState;
 use crate::time::{KST, serde_dt, today_kst, utc_now};
 use common::{
-    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, de_decimal_opt, decimal_to_f64,
-    err_ge, err_gt, err_le, placeholders, present,
+    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, check_quantity, de_decimal_opt,
+    decimal_to_f64, err_ge, err_gt, err_le, placeholders, present, q2,
 };
 use lots::{
     LotInput, LotRow, LotUsage, NewLot, apply_cache, apply_item_patch_to_lots,
@@ -157,11 +159,16 @@ async fn save_item_touch(tx: &mut Tx, item: &ItemRow) -> AppResult<()> {
     write_item(tx, item).await
 }
 
+/// Phase 54: `finished_at` 은 상태 전이 때만 바뀐다 — `ACTIVE` 로 돌아가면 NULL,
+/// 다른 완료 상태(`CONSUMED`/`DISCARDED`)로 바뀌면 지금 시각, 같은 상태면 그대로.
+/// (SET 절의 `status` 는 UPDATE 이전 값을 가리킨다.)
 async fn write_item(tx: &mut Tx, item: &ItemRow) -> AppResult<()> {
     tx.execute(
         "UPDATE items SET location_id = $1, name = $2, category = $3, quantity = $4, initial_quantity = $5, \
          unit = $6, expiry_date = $7, expiry_type = $8, status = $9, memo = $10, detail_image_key = $11, \
-         thumb_image_key = $12, updated_by = $13, updated_at = $14 WHERE id = $15",
+         thumb_image_key = $12, updated_by = $13, updated_at = $14, \
+         finished_at = CASE WHEN $9 = 'ACTIVE' THEN NULL WHEN status = $9 THEN finished_at ELSE $14 END \
+         WHERE id = $15",
         params![
             item.location_id,
             &item.name,
@@ -300,7 +307,11 @@ async fn fetch_item(tx: &mut Tx, item_id: i64) -> AppResult<Option<ItemRow>> {
 }
 
 async fn get_item_or_404(tx: &mut Tx, household_id: i64, item_id: i64) -> AppResult<ItemRow> {
-    match fetch_item(tx, item_id).await? {
+    check_item_household(fetch_item(tx, item_id).await?, household_id)
+}
+
+fn check_item_household(item: Option<ItemRow>, household_id: i64) -> AppResult<ItemRow> {
+    match item {
         Some(item) if item.household_id == household_id => Ok(item),
         _ => Err(AppError::not_found(
             "ITEM_NOT_FOUND",
@@ -309,21 +320,48 @@ async fn get_item_or_404(tx: &mut Tx, household_id: i64, item_id: i64) -> AppRes
     }
 }
 
+/// 수량·묶음을 바꾸는 트랜잭션의 첫 조회 (Phase 51).
+///
+/// PostgreSQL(READ COMMITTED)에서는 `SELECT … FOR UPDATE` 로 품목 행을 잠가, 같은 품목에 대한
+/// 동시 요청(소비·묶음 변경·수정·폐기)이 수량을 읽고 쓰는 동안 직렬화되게 한다.
+/// SQLite 는 `BEGIN IMMEDIATE` 로 이미 쓰기 트랜잭션이 직렬화되므로 일반 조회와 같다.
+async fn get_item_for_update(tx: &mut Tx, household_id: i64, item_id: i64) -> AppResult<ItemRow> {
+    let lock = if tx.kind() == DbKind::Postgres {
+        " FOR UPDATE"
+    } else {
+        ""
+    };
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = $1{lock}");
+    let item = tx
+        .fetch_optional(&sql, params![item_id])
+        .await?
+        .as_ref()
+        .map(ItemRow::from_row)
+        .transpose()?;
+    check_item_household(item, household_id)
+}
+
+/// 보관 장소가 가구 소속인지 확인한다. PostgreSQL 에서는 장소 행을 `FOR KEY SHARE` 로 잠가, 같은 장소를
+/// 삭제 중인 요청이 있으면 끝날 때까지 기다린 뒤 삭제됐으면 `false`(→ 404)가 되게 한다 (Phase 60).
 async fn location_belongs(tx: &mut Tx, location_id: i64, household_id: i64) -> AppResult<bool> {
-    let row = tx
-        .fetch_optional(
-            "SELECT household_id FROM storage_locations WHERE id = $1",
-            params![location_id],
-        )
-        .await?;
+    let sql = format!(
+        "SELECT household_id FROM storage_locations WHERE id = $1{}",
+        key_share_suffix(tx)
+    );
+    let row = tx.fetch_optional(&sql, params![location_id]).await?;
     Ok(match row {
         Some(r) => r.get::<i64>("household_id")? == household_id,
         None => false,
     })
 }
 
-/// `_validate_item_image_key`
-fn validate_item_image_key(household_id: i64, key: Option<&str>) -> AppResult<Option<String>> {
+/// `_validate_item_image_key`. `kind` 는 `detail`·`thumb` — Phase 62 부터 키 종류도 맞아야 한다
+/// (detail 키를 thumb 칸에 넣으면 한 파일을 두 칸이 가리켜 한쪽 교체가 다른 쪽 파일을 지운다).
+fn validate_item_image_key(
+    household_id: i64,
+    key: Option<&str>,
+    kind: &str,
+) -> AppResult<Option<String>> {
     let Some(key) = key else {
         return Ok(None);
     };
@@ -336,6 +374,13 @@ fn validate_item_image_key(household_id: i64, key: Option<&str>) -> AppResult<Op
         return Err(AppError::new(
             "INVALID_MEDIA_KEY",
             "현재 가구에 속하지 않은 미디어 키입니다.",
+            400,
+        ));
+    }
+    if !clean.ends_with(&format!("_{kind}.webp")) {
+        return Err(AppError::new(
+            "INVALID_MEDIA_KEY",
+            format!("{kind} 사진 키가 아닙니다."),
             400,
         ));
     }
@@ -368,6 +413,21 @@ fn qty_detail(item: &ItemRow) -> serde_json::Value {
 // ---------------------------------------------------------------------------
 // 조회
 
+/// Phase 50: 품목 검색어 `q` 최대 길이(문자 수). 넘으면 `422 string_too_long`.
+const SEARCH_Q_MAX: usize = 100;
+
+/// `LIKE` 패턴에서 `\`·`%`·`_` 를 글자 그대로 찾도록 이스케이프 (`ESCAPE '\'` 와 함께 사용).
+fn escape_like(q: &str) -> String {
+    let mut out = String::with_capacity(q.len());
+    for c in q.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 async fn list_items(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -378,7 +438,7 @@ async fn list_items(
     let include_sub = query.boolean("include_sublocations", true)?;
     let status = query.literal("status", "ACTIVE", ITEM_STATUSES)?;
     let category = query.string("category", Some(30))?;
-    let q = query.string("q", None)?;
+    let q = query.string("q", Some(SEARCH_Q_MAX))?;
     let sort = query.literal("sort", "expiry", &["expiry", "recent", "name"])?;
     let household_id = member.household_id;
 
@@ -411,10 +471,11 @@ async fn list_items(
     if let Some(q) = q.as_deref().map(str::trim)
         && !q.is_empty()
     {
-        p.push(Value::from(format!("%{q}%")));
+        p.push(Value::from(format!("%{}%", escape_like(q))));
         let n = p.len();
         sql.push_str(&format!(
-            " AND (LOWER(name) LIKE LOWER(${n}) OR LOWER(memo) LIKE LOWER(${n}))"
+            " AND (LOWER(name) LIKE LOWER(${n}) ESCAPE '\\' \
+             OR LOWER(memo) LIKE LOWER(${n}) ESCAPE '\\')"
         ));
     }
     sql.push_str(" ORDER BY id");
@@ -566,7 +627,8 @@ async fn get_monthly_item_stats(
     let rows = tx
         .fetch_all(
             "SELECT status, category FROM items WHERE household_id = $1 \
-             AND status IN ('CONSUMED', 'DISCARDED') AND updated_at >= $2 AND updated_at < $3 ORDER BY id",
+             AND status IN ('CONSUMED', 'DISCARDED') \
+             AND COALESCE(finished_at, updated_at) >= $2 AND COALESCE(finished_at, updated_at) < $3 ORDER BY id",
             params![member.household_id, start_utc, end_utc],
         )
         .await?;
@@ -658,12 +720,22 @@ async fn create_photo_upload_url(
         ));
     }
     let (detail, thumb) = generate_item_image_keys(member.household_id);
+    // Phase 62: 발급 기록 — 발급된 키만 업로드·품목 연결을 허용한다.
+    let mut tx = state.db.begin().await?;
+    record_issued_media_keys(
+        &mut tx,
+        member.household_id,
+        member.user.id,
+        &[&detail, &thumb],
+    )
+    .await?;
+    tx.commit().await?;
     Ok(Json(PhotoUploadUrlResponse {
         detail_upload_url: build_upload_url(&state.settings, &detail),
         thumb_upload_url: build_upload_url(&state.settings, &thumb),
         detail_image_key: detail,
         thumb_image_key: thumb,
-        expires_in_seconds: 300,
+        expires_in_seconds: MEDIA_UPLOAD_TTL_SECONDS,
     }))
 }
 
@@ -714,8 +786,8 @@ impl CreateItemRequest {
         check_len(&["body", "category"], &self.category, 1, 30)?;
         let lots_input = self.lots.take();
         let quantity = self.quantity.unwrap_or(Decimal::ONE);
-        if lots_input.is_none() && quantity <= Decimal::ZERO {
-            return Err(err_gt(&["body", "quantity"], "0"));
+        if lots_input.is_none() {
+            check_quantity(&["body", "quantity"], quantity)?;
         }
         self.unit = self.unit.trim().to_string();
         check_len(&["body", "unit"], &self.unit, 1, 30)?;
@@ -767,8 +839,14 @@ async fn create_item(
         ));
     }
     let category = validate_category_code(&mut tx, household_id, &body.category).await?;
-    let detail_key = validate_item_image_key(household_id, body.detail_image_key.as_deref())?;
-    let thumb_key = validate_item_image_key(household_id, body.thumb_image_key.as_deref())?;
+    let detail_key =
+        validate_item_image_key(household_id, body.detail_image_key.as_deref(), "detail")?;
+    let thumb_key =
+        validate_item_image_key(household_id, body.thumb_image_key.as_deref(), "thumb")?;
+    // Phase 62: 발급·업로드된, 다른 품목이 쓰지 않는 키만 (행 잠금 → 아래에서 연결 기록)
+    for key in [&detail_key, &thumb_key].into_iter().flatten() {
+        check_media_key_claimable(&mut tx, household_id, key, None).await?;
+    }
     let now = utc_now();
     let id = tx
         .insert_returning_id(
@@ -796,6 +874,9 @@ async fn create_item(
             ],
         )
         .await?;
+    for key in [&detail_key, &thumb_key].into_iter().flatten() {
+        claim_media_key(&mut tx, key, id).await?;
+    }
     for lot in &new_lots {
         insert_lot(&mut tx, id, household_id, user_id, lot).await?;
     }
@@ -877,8 +958,8 @@ impl UpdateItemRequest {
             check_len(&["body", "category"], &c, 1, 30)?;
             self.category = Some(c);
         }
-        if self.quantity.is_some_and(|q| q <= Decimal::ZERO) {
-            return Err(err_gt(&["body", "quantity"], "0"));
+        if let Some(q) = self.quantity {
+            check_quantity(&["body", "quantity"], q)?;
         }
         if let Some(u) = self.unit.take() {
             let u = u.trim().to_string();
@@ -918,14 +999,23 @@ async fn update_item(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    // Phase 63: 장소 → 품목 순으로 잠근다(생성·`냉장고에 넣기`·장소 연쇄 삭제와 같은 순서). 품목을
+    // 먼저 잠그면 대상 장소를 `FOR UPDATE` 로 잠그고 품목을 지우려는 연쇄 삭제와 교착한다.
+    let target_location = match body.location_id {
+        Some(loc_id) => Some((
+            loc_id,
+            location_belongs(&mut tx, loc_id, household_id).await?,
+        )),
+        None => None,
+    };
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let mut item = original.clone();
     let mut moved = false;
 
-    if let Some(loc_id) = body.location_id
+    if let Some((loc_id, belongs)) = target_location
         && loc_id != item.location_id
     {
-        if !location_belongs(&mut tx, loc_id, household_id).await? {
+        if !belongs {
             return Err(AppError::not_found(
                 "LOCATION_NOT_FOUND",
                 "이동할 보관 장소를 찾을 수 없습니다.",
@@ -980,32 +1070,35 @@ async fn update_item(
     } else if let Some(m) = &body.memo {
         item.memo = m.clone();
     }
-    let mut files_to_delete: Vec<String> = Vec::new();
+    let mut released_keys: Vec<String> = Vec::new();
     if body.clear_images {
-        files_to_delete.extend(item.detail_image_key.take().filter(|k| !k.is_empty()));
-        files_to_delete.extend(item.thumb_image_key.take().filter(|k| !k.is_empty()));
+        released_keys.extend(item.detail_image_key.take().filter(|k| !k.is_empty()));
+        released_keys.extend(item.thumb_image_key.take().filter(|k| !k.is_empty()));
     } else {
-        if body.detail_image_key.is_some() {
-            let new_key = validate_item_image_key(household_id, body.detail_image_key.as_deref())?;
-            if let Some(old) = &item.detail_image_key
-                && !old.is_empty()
-                && Some(old) != new_key.as_ref()
-            {
-                files_to_delete.push(old.clone());
+        let item_id = item.id;
+        for (kind, requested, slot) in [
+            ("detail", &body.detail_image_key, &mut item.detail_image_key),
+            ("thumb", &body.thumb_image_key, &mut item.thumb_image_key),
+        ] {
+            if requested.is_none() {
+                continue;
             }
-            item.detail_image_key = new_key;
-        }
-        if body.thumb_image_key.is_some() {
-            let new_key = validate_item_image_key(household_id, body.thumb_image_key.as_deref())?;
-            if let Some(old) = &item.thumb_image_key
-                && !old.is_empty()
-                && Some(old) != new_key.as_ref()
-            {
-                files_to_delete.push(old.clone());
+            let new_key = validate_item_image_key(household_id, requested.as_deref(), kind)?;
+            if new_key.as_ref() == slot.as_ref() {
+                // 지금 쓰는 키를 그대로 보내면 바뀌는 것이 없다 (마이그레이션 전 키 포함).
+                continue;
             }
-            item.thumb_image_key = new_key;
+            if let Some(k) = &new_key {
+                // Phase 62: 발급·업로드된, 다른 품목이 쓰지 않는 키만 연결
+                check_media_key_claimable(&mut tx, household_id, k, Some(item_id)).await?;
+                claim_media_key(&mut tx, k, item_id).await?;
+            }
+            released_keys.extend(slot.take().filter(|k| !k.is_empty()));
+            *slot = new_key;
         }
     }
+    // 교체·삭제된 키의 발급 기록을 지우고, 커밋 뒤 지울 파일을 정한다 (다른 품목이 쓰는 파일은 남김).
+    let files_to_delete = release_media_keys(&mut tx, item.id, &released_keys).await?;
     item.updated_by = member.user.id;
 
     save_item(&mut tx, &original, &item).await?;
@@ -1045,9 +1138,11 @@ pub struct ConsumeItemRequest {
 
 impl ConsumeItemRequest {
     fn validate(mut self) -> AppResult<Self> {
-        if self.amount.is_some_and(|a| a <= Decimal::ZERO) {
-            return Err(err_gt(&["body", "amount"], "0"));
-        }
+        // Phase 54: Phase 50 수량 기준(반올림 후 `> 0`, 상한) — 반올림한 값으로 바꿔 둔다.
+        self.amount = self
+            .amount
+            .map(|a| check_quantity(&["body", "amount"], a))
+            .transpose()?;
         if self.remaining_quantity.is_some_and(|r| r < Decimal::ZERO) {
             return Err(err_ge(&["body", "remaining_quantity"], "0"));
         }
@@ -1100,13 +1195,6 @@ fn parse_optional_body<T: DeserializeOwned>(bytes: &[u8]) -> AppResult<Option<T>
     }
 }
 
-fn q2(d: Decimal) -> Decimal {
-    // Decimal.quantize(Decimal("0.01")) — 기본 ROUND_HALF_EVEN
-    let mut r = d.round_dp(2);
-    r.rescale(2);
-    r
-}
-
 async fn consume_item(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -1119,7 +1207,7 @@ async fn consume_item(
         .unwrap_or_default();
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     if let Some(lot_id) = body.lot_id {
         let resp =
             lots::consume_single_lot(&state, &mut tx, &member, &original, lot_id, &body).await?;
@@ -1258,7 +1346,7 @@ async fn discard_item(
 ) -> AppResult<Json<ItemResponse>> {
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let mut item = original.clone();
     item.status = "DISCARDED".into();
     item.updated_by = member.user.id;
@@ -1291,13 +1379,14 @@ async fn delete_item(
 ) -> AppResult<Json<serde_json::Value>> {
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let old_keys: Vec<String> = [&item.detail_image_key, &item.thumb_image_key]
         .into_iter()
         .flatten()
         .filter(|k| !k.is_empty())
         .cloned()
         .collect();
+    let old_keys = release_media_keys(&mut tx, item_id, &old_keys).await?;
     tx.execute("DELETE FROM items WHERE id = $1", params![item_id])
         .await?;
     record_activity(
@@ -1334,5 +1423,7 @@ mod tests {
         );
         assert_eq!(compute_expiry_meta(d(4), 3, today), (Some(4), "SAFE"));
         assert_eq!(q2(Decimal::new(125, 3)).to_string(), "0.12");
+        assert_eq!(common::QUANTITY_MAX, Decimal::new(9_999_999_999, 2));
+        assert_eq!(escape_like(r"50%_a\b"), r"50\%\_a\\b");
     }
 }

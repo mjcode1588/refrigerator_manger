@@ -12,16 +12,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::HouseholdMember;
+use crate::db::DbKind;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::items::common::{
-    QueryMap, blank_to_none, check_len, check_opt_len, err_ge, present,
+    QueryMap, blank_to_none, check_len, check_opt_len, check_sort_order, present,
 };
 use crate::services::activity::record_activity;
 use crate::services::categories::{
     HouseholdCategory, ensure_default_categories, generate_custom_category_code,
 };
+use crate::services::household_lock::{HouseholdLockScope, lock_household};
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -101,8 +103,8 @@ impl CreateCategoryRequest {
         check_opt_len(&["body", "icon"], self.icon.as_deref(), 0, 50)?;
         self.color_hex = normalize_color_hex(self.color_hex)?;
         check_opt_len(&["body", "color_hex"], self.color_hex.as_deref(), 0, 16)?;
-        if self.sort_order.is_some_and(|s| s < 0) {
-            return Err(err_ge(&["body", "sort_order"], "0"));
+        if let Some(s) = self.sort_order {
+            check_sort_order(&["body", "sort_order"], s)?;
         }
         Ok(self)
     }
@@ -137,10 +139,24 @@ impl UpdateCategoryRequest {
             check_opt_len(&["body", "color_hex"], color.as_deref(), 0, 16)?;
             self.color_hex = Some(color);
         }
-        if self.sort_order.is_some_and(|s| s < 0) {
-            return Err(err_ge(&["body", "sort_order"], "0"));
+        if let Some(s) = self.sort_order {
+            check_sort_order(&["body", "sort_order"], s)?;
         }
         Ok(self)
+    }
+}
+
+/// 카테고리 유니크 제약(`household_id, code`) 위반을 `409` 로 바꾼다 (Phase 60). 가구 단위 잠금으로
+/// 동시 생성은 직렬화되지만, 잠금 밖 경로(기본 카테고리 시드 등)와 겹친 경우에도 `500` 이 되지 않게 한다.
+fn map_category_conflict(err: AppError) -> AppError {
+    if err.is_unique_violation() {
+        AppError::new(
+            "CATEGORY_CONFLICT",
+            "다른 요청과 겹쳐 카테고리를 저장하지 못했습니다. 다시 시도해 주세요.",
+            409,
+        )
+    } else {
+        err
     }
 }
 
@@ -164,6 +180,8 @@ async fn create_category(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 60: 이름 중복 검사·코드 생성은 목록을 읽고 판단하므로 가구 단위 잠금으로 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
     let existing_codes: HashSet<String> = categories.iter().map(|c| c.code.clone()).collect();
     if categories.iter().any(|c| c.name == body.name) {
@@ -173,9 +191,10 @@ async fn create_category(
             409,
         ));
     }
-    let next_order = body
-        .sort_order
-        .unwrap_or_else(|| categories.iter().map(|c| c.sort_order).max().unwrap_or(-1) + 1);
+    let next_order = body.sort_order.unwrap_or_else(|| {
+        let next = categories.iter().map(|c| c.sort_order).max().unwrap_or(-1) + 1;
+        next.min(i64::from(i32::MAX))
+    });
     let code = generate_custom_category_code(&existing_codes)?;
     let icon = body.icon.clone().unwrap_or_else(|| "label".to_string());
     let color = body
@@ -189,7 +208,8 @@ async fn create_category(
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
             params![household_id, &code, &body.name, &icon, &color, next_order, false, now, now],
         )
-        .await?;
+        .await
+        .map_err(map_category_conflict)?;
     record_activity(
         &mut tx,
         household_id,
@@ -225,6 +245,8 @@ async fn update_category(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 60: 이름 중복 검사·코드 생성은 목록을 읽고 판단하므로 가구 단위 잠금으로 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
     let Some(original) = categories.iter().find(|c| c.id == category_id) else {
         return Err(AppError::not_found(
@@ -277,18 +299,20 @@ async fn update_category(
                 target.id
             ],
         )
+        .await
+        .map_err(map_category_conflict)?;
+        // Phase 60: 바뀐 것이 없는 수정은 활동 기록을 남기지 않는다.
+        record_activity(
+            &mut tx,
+            household_id,
+            member.user.id,
+            "CATEGORY",
+            target.id,
+            "UPDATED",
+            Some(json!({"code": target.code, "name": target.name})),
+        )
         .await?;
     }
-    record_activity(
-        &mut tx,
-        household_id,
-        member.user.id,
-        "CATEGORY",
-        target.id,
-        "UPDATED",
-        Some(json!({"code": target.code, "name": target.name})),
-    )
-    .await?;
     tx.commit().await?;
     Ok(Json(CategoryResponse::from(&target)))
 }
@@ -303,6 +327,8 @@ async fn delete_category(
     let move_to_code = query.string("move_to_code", Some(30))?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 63: 카테고리 가구 잠금으로 삭제·생성·수정을 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
     let Some(target) = categories.iter().find(|c| c.id == category_id).cloned() else {
         return Err(AppError::not_found(
@@ -343,13 +369,27 @@ async fn delete_category(
     };
 
     let now = utc_now();
+    // Phase 63: `냉장고에 넣기`와 같은 순서(장보기 행 → 품목 행, 각각 id 순)로 잠근 뒤 일괄 수정한다.
+    // 일괄 `UPDATE` 는 행을 훑는 순서대로 잠가 순서가 보장되지 않으므로 PostgreSQL 에서는 먼저
+    // `ORDER BY id FOR UPDATE` 로 잠근다 (전역 잠금 순서는 `services::household_lock` 모듈 설명).
+    if tx.kind() == DbKind::Postgres {
+        for table in ["shopping_items", "items"] {
+            tx.execute(
+                &format!(
+                    "SELECT id FROM {table} WHERE household_id = $1 AND category = $2 ORDER BY id FOR UPDATE"
+                ),
+                params![household_id, &target.code],
+            )
+            .await?;
+        }
+    }
     tx.execute(
-        "UPDATE items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
+        "UPDATE shopping_items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
         params![&resolved, now, household_id, &target.code],
     )
     .await?;
     tx.execute(
-        "UPDATE shopping_items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
+        "UPDATE items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
         params![&resolved, now, household_id, &target.code],
     )
     .await?;

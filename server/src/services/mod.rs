@@ -4,5 +4,6 @@ pub mod activity;
 pub mod auth_cleanup;
 pub mod categories;
 pub mod diagnostics;
+pub mod household_lock;
 pub mod locations;
 pub mod media;

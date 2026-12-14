@@ -1698,6 +1698,8 @@ pub async fn build_worker_request(
         "usage_totals": usage_totals_json(ctx).await?,
         "household_id": ctx.household_id,
         "recommendation_id": ctx.recommendation_id,
+        // Phase 66: 워커가 이 시간 안에 스스로 멈추고 504 AI_TIMEOUT(사용량 포함)으로 응답
+        "deadline_seconds": ctx.settings.py_ai_worker_deadline_seconds(),
     }))
 }
 
@@ -1810,11 +1812,17 @@ pub async fn run_deepagents_via_worker(
             return Err(DeepAgentsFailure::Fatal(e));
         }
     };
-    let usage: &[WorkerUsage] = match &outcome {
-        Ok(ok) => &ok.usage,
-        Err(e) => e.usage(),
-    };
-    record_worker_usage(ctx, &bucket, usage).await;
+    if let Err(WorkerError::Transport { timeout: true, .. }) = &outcome {
+        // Phase 56: 시간 초과로 끊기면 워커가 보고하던 사용량을 받지 못한다. 워커 쪽 LLM 은 이미
+        // 토큰을 썼을 수 있으므로 예약 추정치로 보수적으로 기록한 뒤 예약을 푼다.
+        ctx.record_reservation_estimate(&reservation).await;
+    } else {
+        let usage: &[WorkerUsage] = match &outcome {
+            Ok(ok) => &ok.usage,
+            Err(e) => e.usage(),
+        };
+        record_worker_usage(ctx, &bucket, usage).await;
+    }
     ctx.release(Some(reservation)).await;
 
     let success = outcome.map_err(|e| classify_worker_error(&e))?;

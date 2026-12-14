@@ -66,6 +66,60 @@ pub fn err_le(loc: &[&str], bound: &str) -> AppError {
     )
 }
 
+/// `NUMERIC(10, 2)` 수량 컬럼의 최댓값 (99,999,999.99).
+pub const QUANTITY_MAX: Decimal = Decimal::from_parts(1_410_065_407, 2, 0, false, 2);
+
+/// 수량을 소수 둘째 자리로 반올림 (`Decimal.quantize(Decimal("0.01"))`, ROUND_HALF_EVEN).
+pub fn q2(d: Decimal) -> Decimal {
+    let mut r = d.round_dp(2);
+    r.rescale(2);
+    r
+}
+
+/// Phase 50: 수량 공통 검증 — 반올림 후 `> 0` 이고 `<= 99,999,999.99`. 성공 시 반올림한 값.
+/// 품목·장보기·묶음 입력이 모두 이 기준을 쓴다. 실패 시 `(type, msg)` (Pydantic 형식).
+pub fn quantity_rule(q: Decimal) -> Result<Decimal, (&'static str, String)> {
+    let r = q2(q);
+    if r <= Decimal::ZERO {
+        return Err(("greater_than", "Input should be greater than 0".into()));
+    }
+    if r > QUANTITY_MAX {
+        return Err((
+            "less_than_equal",
+            format!("Input should be less than or equal to {QUANTITY_MAX}"),
+        ));
+    }
+    Ok(r)
+}
+
+/// [`quantity_rule`] 을 `422 VALIDATION_ERROR` 로 반환.
+pub fn check_quantity(loc: &[&str], q: Decimal) -> AppResult<Decimal> {
+    quantity_rule(q).map_err(|(t, msg)| AppError::validation_typed(loc, t, msg))
+}
+
+/// 묶음 합계(품목 수량)가 `NUMERIC(10, 2)` 범위를 넘지 않는지 확인.
+pub fn check_quantity_total(loc: &[&str], total: Decimal) -> AppResult<()> {
+    if total > QUANTITY_MAX {
+        return Err(AppError::validation_typed(
+            loc,
+            "less_than_equal",
+            format!("Value error, total quantity should be less than or equal to {QUANTITY_MAX}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Phase 50: `sort_order`(`INTEGER` 컬럼) 범위 — `0 <= v <= 2147483647`.
+pub fn check_sort_order(loc: &[&str], v: i64) -> AppResult<()> {
+    if v < 0 {
+        return Err(err_ge(loc, "0"));
+    }
+    if v > i64::from(i32::MAX) {
+        return Err(err_le(loc, &i32::MAX.to_string()));
+    }
+    Ok(())
+}
+
 pub fn check_enum(loc: &[&str], value: &str, allowed: &[&str]) -> AppResult<()> {
     if allowed.contains(&value) {
         return Ok(());

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import java.time.LocalDate
 
 /** 외부 AI 챗봇이 돌려준 JSON 의 품목 1개 (아직 가구 카테고리·보관 장소와 매칭하지 않은 원본). */
@@ -58,7 +59,7 @@ object AiItemImport {
     fun buildPrompt(
         categories: List<ImportCategory>,
         locations: List<ImportLocation>,
-        today: LocalDate = LocalDate.now(),
+        today: LocalDate = LocalDate.now(CalculateDDayUseCase.KST_ZONE),
     ): String {
         val categoryLines = categories.joinToString("\n") { "- ${it.code}: ${it.name}" }
             .ifBlank { "- ETC: 기타" }

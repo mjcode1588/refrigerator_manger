@@ -15,10 +15,10 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::common::{QUANTITY_MAX, check_quantity, check_quantity_total, err_gt, present};
 use super::common::{blank_to_none, check_len, check_opt_len, de_decimal_opt, decimal_to_f64};
-use super::common::{err_gt, present};
 use super::{
-    ConsumeItemRequest, ItemResponse, ItemRow, compute_expiry_meta, get_item_or_404,
+    ConsumeItemRequest, ItemResponse, ItemRow, compute_expiry_meta, get_item_for_update,
     parse_optional_body, q2, reload_response, save_item_touch,
 };
 use crate::auth::HouseholdMember;
@@ -525,9 +525,7 @@ impl LotInput {
                 "Field required",
             ));
         };
-        if quantity <= Decimal::ZERO || q2(quantity) <= Decimal::ZERO {
-            return Err(err_gt(&loc("quantity"), "0"));
-        }
+        let quantity = check_quantity(&loc("quantity"), quantity)?;
         check_not_future(&loc("opened_at"), self.opened_at)?;
         check_opt_len(&loc("memo"), self.memo.as_deref(), 0, LOT_MEMO_MAX)?;
         check_expiry_allowed(&loc("expiry_date"), expiry_type, self.expiry_date)?;
@@ -560,13 +558,16 @@ pub fn validate_create_lots(lots: Vec<LotInput>, expiry_type: &str) -> AppResult
             ),
         ));
     }
-    lots.into_iter()
+    let lots: Vec<NewLot> = lots
+        .into_iter()
         .enumerate()
         .map(|(i, l)| {
             let idx = i.to_string();
             l.validate(&["body", "lots", idx.as_str()], expiry_type)
         })
-        .collect()
+        .collect::<AppResult<_>>()?;
+    check_quantity_total(&["body", "lots"], lots.iter().map(|l| l.quantity).sum())?;
+    Ok(lots)
 }
 
 // ---------------------------------------------------------------------------
@@ -581,9 +582,9 @@ fn lot_brief(lot: &LotRow) -> serde_json::Value {
     })
 }
 
-/// 합치기 대상 품목 조회 (다른 가구 품목이면 `404 ITEM_NOT_FOUND`). 장보기 입고에서 사용.
+/// 합치기 대상 품목 조회·잠금 (다른 가구 품목이면 `404 ITEM_NOT_FOUND`). 장보기 입고에서 사용.
 pub async fn get_item_for_lot(tx: &mut Tx, household_id: i64, item_id: i64) -> AppResult<ItemRow> {
-    get_item_or_404(tx, household_id, item_id).await
+    get_item_for_update(tx, household_id, item_id).await
 }
 
 /// 묶음 추가 핵심 규칙(4.7): 품목이 ACTIVE 가 아니면 다시 ACTIVE 로 되돌리고 묶음을 추가한 뒤
@@ -608,8 +609,11 @@ pub async fn add_lot_to_item(
         item.status = "ACTIVE".into();
         item.initial_quantity = new_lot.quantity;
     } else {
-        ensure_active_lots(tx, &item).await?;
-        item.initial_quantity = q2(item.initial_quantity + new_lot.quantity);
+        let active = ensure_active_lots(tx, &item).await?;
+        let total: Decimal = active.iter().map(|l| l.quantity).sum();
+        check_quantity_total(&["body", "quantity"], total + new_lot.quantity)?;
+        // 기준 수량은 표시용(남은 비율)이라 범위를 넘으면 최댓값으로 맞춘다.
+        item.initial_quantity = q2(item.initial_quantity + new_lot.quantity).min(QUANTITY_MAX);
     }
     let lot_id = insert_lot(tx, item.id, item.household_id, user_id, new_lot).await?;
     let lots = fetch_active_lots(tx, item.id).await?;
@@ -650,7 +654,7 @@ async fn add_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let new_lot = body.validate(&["body"], &original.expiry_type)?;
     let extra = serde_json::Map::new();
     add_lot_to_item(&mut tx, &original, user_id, &new_lot, extra).await?;
@@ -684,11 +688,8 @@ async fn update_lot(
     ApiPath((_, item_id, lot_id)): ApiPath<(i64, i64, i64)>,
     ApiJson(body): ApiJson<UpdateLotRequest>,
 ) -> AppResult<Json<ItemResponse>> {
-    if body
-        .quantity
-        .is_some_and(|q| q <= Decimal::ZERO || q2(q) <= Decimal::ZERO)
-    {
-        return Err(err_gt(&["body", "quantity"], "0"));
+    if let Some(q) = body.quantity {
+        check_quantity(&["body", "quantity"], q)?;
     }
     check_not_future(&["body", "opened_at"], body.opened_at)?;
     let memo = body.memo.map(blank_to_none);
@@ -699,7 +700,7 @@ async fn update_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original_item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     if !body.clear_expiry_date {
@@ -731,6 +732,15 @@ async fn update_lot(
         lot.memo = None;
     } else if let Some(m) = memo {
         lot.memo = m;
+    }
+    if lot.quantity != original.quantity {
+        let others: Decimal = fetch_active_lots(&mut tx, original_item.id)
+            .await?
+            .iter()
+            .filter(|l| l.id != lot.id)
+            .map(|l| l.quantity)
+            .sum();
+        check_quantity_total(&["body", "quantity"], others + lot.quantity)?;
     }
     save_lot(&mut tx, &original, &lot).await?;
 
@@ -863,7 +873,7 @@ async fn consume_lot(
         .transpose()?
         .unwrap_or_default();
     let mut tx = state.db.begin().await?;
-    let item = get_item_or_404(&mut tx, member.household_id, item_id).await?;
+    let item = get_item_for_update(&mut tx, member.household_id, item_id).await?;
     let resp = consume_single_lot(&state, &mut tx, &member, &item, lot_id, &body).await?;
     tx.commit().await?;
     Ok(Json(resp))
@@ -886,16 +896,18 @@ async fn open_lot(
     ApiPath((_, item_id, lot_id)): ApiPath<(i64, i64, i64)>,
     body: Bytes,
 ) -> AppResult<Json<ItemResponse>> {
-    let body = parse_optional_body::<OpenLotRequest>(&body)?.unwrap_or_default();
-    if body.quantity.is_some_and(|q| q <= Decimal::ZERO) {
-        return Err(err_gt(&["body", "quantity"], "0"));
-    }
+    let mut body = parse_optional_body::<OpenLotRequest>(&body)?.unwrap_or_default();
+    // Phase 54: Phase 50 수량 기준(반올림 후 `> 0`, 상한).
+    body.quantity = body
+        .quantity
+        .map(|q| check_quantity(&["body", "quantity"], q))
+        .transpose()?;
     check_not_future(&["body", "opened_at"], body.opened_at)?;
 
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original_item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     if original.opened_at.is_some() {
@@ -986,7 +998,7 @@ async fn discard_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
-    let original_item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     let mut lot = original.clone();

@@ -1,7 +1,7 @@
 # 01. 인증 및 가족/동거인 공동 관리 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-11-25  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md)
 
 ---
@@ -18,7 +18,7 @@
 - **아이디·비밀번호 로그인 (`POST /api/v1/auth/login`)**:
   - `hashlib.scrypt`(N=16384, r=8, p=1, 16B 솔트, 32B 다이제스트)로 비밀번호를 해싱·검증하며, `hmac.compare_digest`로 상수시간 비교를 수행합니다.
   - 존재하지 않는 아이디로 로그인 시도 시에도 더미 scrypt 검증을 수행하여 계정 존재 유무를 응답 시간으로 유추하는 타이밍 공격을 방지합니다.
-  - **계정 잠금 (Brute-Force 방어)**: 연속 `AUTH_MAX_FAILED_ATTEMPTS`(기본 `5`회) 로그인 실패 시 해당 계정을 `AUTH_LOCKOUT_MINUTES`(기본 `15`분) 동안 잠그고 `429 ACCOUNT_LOCKED`를 반환합니다. 로그인 성공 시 실패 카운터(`failed_login_attempts`)와 잠금 시각(`locked_until`)을 즉시 초기화합니다.
+  - **계정 잠금 (Brute-Force 방어)**: 연속 `AUTH_MAX_FAILED_ATTEMPTS`(기본 `5`회) 로그인 실패 시 해당 계정을 `AUTH_LOCKOUT_MINUTES`(기본 `15`분) 동안 잠그고 `429 ACCOUNT_LOCKED`를 반환합니다. 로그인 성공 시 실패 카운터(`failed_login_attempts`)와 잠금 시각(`locked_until`)을 즉시 초기화합니다. 잠금이 끝난 뒤의 첫 실패는 1회부터 다시 세며(Phase 50), 이 판단과 증가는 한 문장 `UPDATE … CASE`로 현재 행 값에 대해 처리해 동시에 틀린 여러 요청도 모두 셉니다(Phase 63).
 - **최초 등록 후 가구 참여**: 첫 번째 가족 구성원이 로그인 후 **새 우리집 만들기**로 가구를 생성하고 초대 코드를 발급하면, 두 번째 구성원이 로그인 후 **초대 코드로 참여하기**로 합류합니다.
 
 ### 1.1.2 로그인 진행 시 백엔드 서버 연결 확인 (`/health`)
@@ -32,11 +32,12 @@
 ### 1.2 토큰 및 세션 보안 정책
 | 항목 | 정책 |
 |---|---|
-| **Access Token** | JWT (HS256 또는 RS256), 유효기간 **30분**, Payload에 `sub`(user_id), `exp`, `iat` 포함 |
+| **Access Token** | JWT (HS256, `JWT_ALGORITHM`으로 HS384·HS512 선택 가능), 유효기간 **30분**, Payload에 `sub`(user_id), `exp`, `iat` 포함 |
 | **Refresh Token** | 암호학적 난수 문자열, 유효기간 **30일**, DB `REFRESH_TOKENS`에 SHA-256 해시 저장 |
-| **Token Rotation & 탈취 감지** | `/auth/refresh` 호출 시 원자적으로 기존 Refresh Token을 폐기(`revoked_at`)한 뒤 새 토큰 쌍 발급. **이미 폐기된 Refresh Token이 재사용될 경우 토큰 탈취로 간주하여 해당 사용자의 모든 활성 Refresh Token을 즉시 일괄 폐기(Reuse Detection)** |
-| **운영 환경 Fail-Fast 검증** | `APP_ENV != "local"`일 때 기본 `JWT_SECRET_KEY`(또는 32바이트 미만 키) 사용, `ALLOW_DEV_LOGIN=true` 설정, 또는 8자 미만의 `FAMILY_REGISTRATION_CODE` 설정 시 서버 기동을 즉시 차단 |
-| **로그아웃 소유권 검증 및 세션 정리** | 백엔드 `POST /auth/logout`은 요청자의 `user_id`와 일치하는 Refresh Token만 폐기. Android 앱은 로그아웃 시 ① 서버 `/auth/logout` 호출 → ② `TokenStorage.clear()` → ③ 로컬 Room DB(`items`, `storage_locations`) 전체 삭제 → ④ `ExpiryCheckWorker.cancel()`을 일괄 수행하여 계정 전환 시 이전 데이터 잔류 및 알림 오발송을 방지 |
+| **Token Rotation & 탈취 감지** | `/auth/refresh` 호출 시 원자적으로 기존 Refresh Token을 폐기(`revoked_at`)한 뒤 새 토큰 쌍 발급. **이미 폐기된 Refresh Token이 재사용될 경우 토큰 탈취로 간주하여 해당 사용자의 모든 활성 Refresh Token을 즉시 일괄 폐기(Reuse Detection)**. PostgreSQL에서는 회전·재사용 처리가 사용자 단위 advisory lock을 먼저 잡아, 동시에 진행 중인 회전이 발급한 새 토큰도 일괄 폐기에 포함된다(Phase 65) |
+| **운영 환경 Fail-Fast 검증** | `APP_ENV != "local"`일 때 기본 `JWT_SECRET_KEY`(또는 32바이트 미만 키) 사용, `ALLOW_DEV_LOGIN=true` 설정, 8자 미만의 `FAMILY_REGISTRATION_CODE`, 또는 HS256·HS384·HS512가 아닌 `JWT_ALGORITHM`(Phase 65) 설정 시 서버 기동을 즉시 차단 |
+| **로그아웃 소유권 검증 및 세션 정리** | 백엔드 `POST /auth/logout`은 요청자의 `user_id`와 일치하는 Refresh Token만 폐기. Android 앱은 로그아웃 시 ① 서버 `/auth/logout` 호출 → ② `TokenStorage.clear()` → ③ 로컬 Room DB(`items`, `storage_locations`) 전체 삭제 → ④ `ExpiryCheckWorker.cancel()`을 일괄 수행하여 계정 전환 시 이전 데이터 잔류 및 알림 오발송을 방지. 화면 상태(가구 목록·변경 이력·메뉴 추천·AI 사용량·초대 코드·기능 의견 목록 등)도 함께 비움 |
+| **세션 만료 정리 (Phase 53)** | Android `TokenAuthenticator`가 `/auth/refresh`에서 `401`/`403`을 받거나 새 토큰을 저장하지 못해 토큰을 지우면 `SessionEvents`로 알리고, `MainViewModel`이 로그아웃과 같은 정리(진행 중 동기화·AI 추천 폴링 취소 → 토큰·Room 삭제 → `ExpiryCheckWorker.cancel()` → 화면 상태 초기화)를 한 뒤 `로그인이 만료되었어요. 다시 로그인해 주세요.`를 안내하고 로그인 화면으로 돌아감. 일시적인 `5xx`·네트워크 오류에서는 토큰을 유지하고 정리하지 않음. **Phase 64**: ① 만료 신호는 사라지는 이벤트가 아니라 "처리하지 않은 만료" 상태(`SessionEvents.expiredPending`)로 남아, 화면이 구독하지 않는 동안 난 만료도 다음 구독 때(또는 다음 로그인 직전에) 한 번만 처리하며 처리 후 다시 울리지 않음. 로그인과 만료 정리는 같은 잠금으로 직렬화해 이전 만료가 새 세션을 지우지 않음 ② 직접 로그아웃과 달리 보내지 못한 장보기 체크(`pendingPurchased`)는 지우기 전에 사용자 id와 함께 기기 보관함(`PendingPurchaseVault`, SharedPreferences `pending_purchase_vault`)에 옮기고, 같은 사용자가 다시 로그인하면 되살려 보냄, 다른 사용자가 로그인하면 버림([장보기 명세 3.1](./04-shopping-list.md)). 사용자 id는 로그인·사용자 정보 조회 때 같은 보관함에 기록(만료 시점엔 토큰이 이미 지워져 있음) |
 | **Android 저장소 및 백업 차단** | Android Keystore 기반 암호화 저장소에 보관하며, `allowBackup="false"` 또는 `data_extraction_rules.xml`을 통해 인증 토큰과 로컬 DB가 클라우드/ADB 백업으로 추출되지 않도록 차단 |
 
 ---
@@ -55,7 +56,16 @@
 | 변경 이력 조회 | O | O |
 | 초대 코드 발급 및 관리 | O | X |
 | 가구 이름 변경 / 구성원 추방 | O | X |
-| 가구 탈퇴 | (다른 OWNER 위임 후 가능) | O |
+| 방장 넘기기 (Phase 59) | O | X |
+| 가구 탈퇴 | (다른 구성원이 있으면 방장을 넘긴 뒤 가능) | O |
+
+### 2.2.1 방장 넘기기와 소유자 없는 가구 방지 (Phase 59)
+- **방장은 한 명**: 가구를 만든 사람이 `OWNER`이고 나머지는 `MEMBER`입니다. 방장 넘기기(`PATCH /households/{id}/members/{user_id}`, 본문 `{"role": "OWNER"}`)는 대상 구성원을 `OWNER`로, 요청한 방장을 `MEMBER`로 한 번에 바꿔 방장이 늘 한 명이 되게 합니다. 방장만 호출할 수 있고(`403`), 대상은 같은 가구 구성원이어야 하며(`404 MEMBER_NOT_FOUND`), 자기 자신에게는 넘길 수 없습니다(`400 CANNOT_TRANSFER_TO_SELF`). 변경 이력에 `MEMBER`/`OWNER_TRANSFERRED`로 남깁니다.
+- **방장의 탈퇴**: 다른 구성원이 있으면 유일한 방장은 나갈 수 없고(`400 LAST_OWNER_CANNOT_LEAVE`), 먼저 방장을 넘긴 뒤 `MEMBER`로서 나갑니다. 혼자 남은 방장은 바로 나갈 수 있습니다.
+- **마지막 구성원이 나갈 때**: 그 가구의 남은 초대 코드를 같은 트랜잭션에서 지웁니다. 예전에는 코드가 남아 그 코드로 들어온 사람이 방장 없는 가구(이름 변경·초대 불가)의 구성원이 됐습니다. 가구 데이터(보관 장소·품목·이력 등)는 지우지 않습니다.
+- **참여 시 방장 확인**: 방장이 없는 가구에는 참여할 수 없습니다(`409 HOUSEHOLD_HAS_NO_OWNER`, 사용 횟수 미차감). Phase 59 이전에 생긴 방장 없는 가구를 막기 위한 확인입니다.
+- **동시 요청**: 탈퇴·추방, 참여, 방장 넘기기, 초대 코드 발급은 PostgreSQL에서 가구 단위 advisory lock(`Members` 범위)을 잡은 뒤(SQLite는 `BEGIN IMMEDIATE`) 요청자 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 둘 중 하나만 성공하고, 두 방장 넘기기가 동시에 와도 하나만 성공합니다.
+- **앱 화면**: 방장 넘기기 버튼·확인 대화상자는 별도 Phase에서 Stitch 시안을 먼저 확정한 뒤 구현합니다(현재는 서버 API만).
 
 ### 2.3 초대 코드 및 남용 방지 정책
 - 혼동되기 쉬운 문자(`0`, `O`, `1`, `I`, `L`)를 제외한 영문 대문자+숫자 8자리 생성.
@@ -73,7 +83,7 @@
 ### 기록 대상 이벤트
 - **품목**: 등록(`CREATED`), 수량/정보 수정(`UPDATED`), 보관 장소 이동(`MOVED`), 소비 완료(`CONSUMED`), 폐기(`DISCARDED`), 삭제(`DELETED`)
 - **보관 장소**: 생성(`CREATED`), 이름/위치 변경(`UPDATED`), 삭제(`DELETED`)
-- **구성원**: 초대 코드로 합류(`JOINED`), 탈퇴(`LEFT`)
+- **구성원**: 초대 코드로 합류(`JOINED`), 탈퇴(`LEFT`), 방장 넘기기(`OWNER_TRANSFERRED`, Phase 59)
 
 ### UI 표시 예시
 - *"민수님이 `주방 냉장고 > 냉장실`에 **서울우유 1L (2팩)**을 등록했습니다. · 10분 전"*
@@ -85,6 +95,8 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 63: 로그인 실패 카운터의 잠금 만료 판단·증가를 한 문장으로 처리(동시 실패 누락 방지). | `server/src/routes/auth.rs` |
+| 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
 | 2026-11-21 | 운영 로그인 제공자를 Kakao 단일로 변경하고 카카오톡 로그인 구현 체크리스트(Kakao Developers·Android·FastAPI) 추가 | `docs/03-features/01-auth-and-household.md` |
 | 2026-11-21 | `/health` 점검 모드·최소 앱 버전 필드 추가, 4초 짧은 헬스체크 타임아웃 및 재방문 사용자 오프라인 우선 진입 구현 | `docs/03-features/01-auth-and-household.md`, `server/app/core/config.py`, `server/app/main.py`, `android/...` |
 | 2026-11-21 | Google 로그인 버튼 제거, `카카오로 시작하기` 버튼 임시 무반응 처리, `/auth/dev-login` 404 해소를 위해 `ALLOW_DEV_LOGIN` 설정 도입 (`true` 기본값) | `docs/03-features/01-auth-and-household.md`, `server/app/core/config.py`, `server/app/api/routers/auth.py`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt` |
@@ -92,3 +104,7 @@
 | 2026-11-22 | 백엔드 보안 하드닝 구현 완료 (Fail-Fast, Reuse Detection, 로그아웃 소유권 403, 초대 코드 원자적 차감, Rate Limiting 429) | server/app/core/config.py, server/app/core/rate_limit.py, server/app/main.py, server/app/api/routers/auth.py, server/app/api/routers/households.py, server/Caddyfile, server/entrypoint.sh, server/tests/test_security_hardening.py |
 | 2026-11-22 | Android 로그아웃 일괄 정리(/auth/logout 호출 + TokenStorage.clear() + Room clearAllTables() + ExpiryCheckWorker.cancel()) 구현 | android/.../FridgeRepository.kt, MainViewModel.kt |
 | 2026-11-25 | Kakao/Google 소셜 로그인 제거 및 부부 2인 전용 백엔드 자체 인증(아이디·비밀번호 + `FAMILY_REGISTRATION_CODE`, 최대 2명 제한, scrypt 해싱, 5회 실패 시 15분 잠금) 명세로 개편 | `docs/03-features/01-auth-and-household.md` |
+| 2026-12-14 | Phase 59: 방장 넘기기 API(2.2.1절), 마지막 구성원 탈퇴 시 초대 코드 삭제, 방장 없는 가구 참여 거부(`409 HOUSEHOLD_HAS_NO_OWNER`), 가구 행 잠금으로 탈퇴·참여·넘기기 경합 차단. 앱 화면은 별도 Phase(시안 필요) | `server/src/routes/households.rs`, `server/tests/household_ownership.rs` |
+| 2026-12-14 | Phase 64: 세션 만료 신호를 상태로 바꿔 구독 전 만료도 처리, 만료 시 보내지 못한 장보기 체크를 사용자와 함께 보관·같은 사용자 재로그인 때 전송 | `android/.../core/datastore/SessionEvents.kt`, `android/.../core/datastore/PendingPurchaseVault.kt`, `android/.../data/repository/FridgeRepository.kt`, `android/.../ui/main/MainViewModel.kt` |
+| 2026-12-14 | Phase 53: 토큰 갱신 거절(세션 만료) 시 로그아웃과 같은 정리 + 안내 문구, 로그아웃 시 기능 의견 목록도 비움 | `android/.../core/network/AuthNetwork.kt`, `android/.../core/datastore/SessionEvents.kt`, `android/.../ui/main/MainViewModel.kt` |
+| 2026-12-14 | Phase 65: 리프레시 토큰 회전·재사용 처리 사용자 단위 직렬화(PostgreSQL), 지원하지 않는 `JWT_ALGORITHM` 운영 기동 차단, 알고리즘 표기 수정(1.2절) | `server/src/routes/auth.rs`, `server/src/services/household_lock.rs`, `server/src/config.rs` |

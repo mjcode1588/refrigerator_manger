@@ -169,6 +169,7 @@ import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.io.File
 import java.net.URL
+import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -1231,7 +1232,7 @@ private fun LotRowsSection(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월").forEach { (days, label) ->
                     Surface(
-                        onClick = { onExpiryDateChange(LocalDate.now().plusDays(days).toString()) },
+                        onClick = { onExpiryDateChange(LocalDate.now(CalculateDDayUseCase.KST_ZONE).plusDays(days).toString()) },
                         shape = RoundedCornerShape(999.dp),
                         color = FreshKitchenColors.SurfaceWhite,
                         border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),

@@ -40,6 +40,21 @@ read_env_value() {
 POSTGRES_USER="${POSTGRES_USER:-$(read_env_value POSTGRES_USER fridge_user)}"
 POSTGRES_DB="${POSTGRES_DB:-$(read_env_value POSTGRES_DB fridge)}"
 
+# 실행 중인 compose 서비스 목록에 postgres 가 있는지 (파이프 + grep -q 의 SIGPIPE 경합을 피하려고 출력을 먼저 받는다)
+postgres_running() {
+  command -v docker >/dev/null 2>&1 || return 1
+  local services
+  services="$(docker compose -f "${COMPOSE_FILE}" ps --status running --services 2>/dev/null || true)"
+  [[ $'\n'"${services}"$'\n' == *$'\npostgres\n'* ]]
+}
+
+profile_enabled() {
+  local profiles="${COMPOSE_PROFILES:-$(read_env_value COMPOSE_PROFILES "")}"
+  # pipefail 에서 `... | grep -q` 는 grep 이 먼저 끝나면 앞 명령이 SIGPIPE 로 실패해 거짓이 될 수 있어 파이프 없이 비교한다
+  profiles="$(printf '%s' "${profiles}" | tr -d "\"' \r")"
+  [[ ",${profiles}," == *",$1,"* ]]
+}
+
 # psql 실행 위치를 한곳에서 정한다 (표준 입력은 그대로 전달)
 pg_psql() {
   if [ "${VERIFY_PG_MODE}" = "direct" ]; then
@@ -65,8 +80,12 @@ gzip -t "${BACKUP_FILE}" 2>/dev/null || fail "backup file is not a valid gzip ar
 
 if [ "${VERIFY_PG_MODE}" != "direct" ]; then
   if ! command -v docker >/dev/null 2>&1 || \
-     ! docker compose -f "${COMPOSE_FILE}" ps --status running --services 2>/dev/null | grep -qx "postgres"; then
-    log "PostgreSQL container is not running; skipping verification."
+     ! postgres_running; then
+    # Phase 57: 로컬 PostgreSQL 을 쓰도록 설정됐는데 꺼져 있으면 검증하지 못한 것이므로 실패
+    if profile_enabled local-db; then
+      fail "COMPOSE_PROFILES includes local-db but the postgres container is not running"
+    fi
+    log "PostgreSQL container is not running (COMPOSE_PROFILES without local-db); skipping verification."
     exit 0
   fi
 fi

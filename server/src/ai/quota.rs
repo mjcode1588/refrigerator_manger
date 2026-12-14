@@ -40,6 +40,8 @@ pub const TASK_RECIPE_RESEARCH: &str = "RECIPE_RESEARCH";
 pub const TASK_PRICE_RESEARCH: &str = "PRICE_RESEARCH";
 pub const TASK_SYNTHESIS: &str = "SYNTHESIS";
 pub const TASK_REPAIR: &str = "REPAIR";
+/// Phase 56: 시간 초과로 실제 사용량을 받지 못한 호출을 예약 추정치로 기록할 때 쓰는 역할.
+pub const TASK_TIMEOUT_ESTIMATE: &str = "TIMEOUT_ESTIMATE";
 
 pub const FREE_QUOTA_EXHAUSTED_CODE: &str = "AI_FREE_QUOTA_EXHAUSTED";
 pub const FREE_QUOTA_EXHAUSTED_MESSAGE: &str = "오늘 사용할 수 있는 무료 AI 사용량을 모두 사용했습니다. 리셋 이후 다시 시도해 주세요. (오늘 추천 횟수는 차감되지 않았습니다)";
@@ -572,6 +574,8 @@ pub struct AiUsageContext {
     pub notices: Vec<String>,
     pub synthesis_model: Option<String>,
     pub search_skipped: bool,
+    /// Phase 56: 아직 해제되지 않은 예약. 작업이 제한 시간으로 중단되면 이 목록을 정산한다.
+    held: std::sync::Mutex<Vec<Reservation>>,
 }
 
 impl AiUsageContext {
@@ -595,6 +599,7 @@ impl AiUsageContext {
             notices: vec![],
             synthesis_model: None,
             search_skipped: false,
+            held: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -677,17 +682,49 @@ impl AiUsageContext {
                 },
             ),
         );
-        Ok(Some(Reservation {
+        let reservation = Reservation {
             id,
             bucket: bucket.to_string(),
             with_search,
-        }))
+        };
+        self.held.lock().unwrap().push(reservation.clone());
+        Ok(Some(reservation))
     }
 
     pub async fn release(&self, reservation: Option<Reservation>) {
         if let Some(r) = reservation {
+            self.held.lock().unwrap().retain(|h| h.id != r.id);
             self.reservations.state.lock().await.entries.remove(&r.id);
         }
+    }
+
+    /// Phase 56: 시간 초과로 끊겨 실제 사용량을 알 수 없는 호출을 예약 추정치
+    /// (`AI_MENU_ESTIMATED_TOKENS_PER_RUN`, 요청 1회, 검색 예약 시 검색 1회)로 기록한다.
+    /// 상대 서비스는 이미 토큰을 썼을 수 있으므로 0으로 두지 않고 보수적으로 센다.
+    pub async fn record_reservation_estimate(&mut self, reservation: &Reservation) -> UsageEntry {
+        let est = estimated_tokens(&self.settings);
+        let model = bucket_config(&self.settings, &reservation.bucket).model_name;
+        self.record(
+            &reservation.bucket,
+            &model,
+            TASK_TIMEOUT_ESTIMATE,
+            0,
+            0,
+            Some(est),
+            reservation.with_search as i64,
+        )
+        .await
+    }
+
+    /// Phase 56: 작업이 제한 시간으로 중단되어 해제되지 못한 예약을 추정치로 기록한 뒤 해제한다.
+    /// 메모리 예약은 만료가 없으므로 여기서 정리하지 않으면 재시작 전까지 한도를 계속 막는다.
+    pub async fn settle_abandoned_reservations(&mut self) -> usize {
+        let held: Vec<Reservation> = std::mem::take(&mut *self.held.lock().unwrap());
+        for r in &held {
+            self.record_reservation_estimate(r).await;
+            self.reservations.state.lock().await.entries.remove(&r.id);
+        }
+        held.len()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1225,6 +1262,27 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn abandoned_reservations_are_recorded_as_estimates_and_released() {
+        let st = store(&[]);
+        let mut c = ctx(all_keys(), st.clone(), None);
+        let kept = c.reserve(BUCKET_OPENAI_BULK, false).await.unwrap();
+        let done = c.reserve(BUCKET_GEMINI_FREE, true).await.unwrap();
+        c.release(done).await;
+        assert_eq!(c.reservations.len().await, 1);
+        // 해제되지 못한 예약 1건만 추정치로 기록·해제
+        assert_eq!(c.settle_abandoned_reservations().await, 1);
+        assert!(c.reservations.is_empty().await);
+        let rows = st.snapshot();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].provider, BUCKET_OPENAI_BULK);
+        assert_eq!(rows[0].task_role, TASK_TIMEOUT_ESTIMATE);
+        assert_eq!(rows[0].total_tokens, 40_000);
+        assert_eq!(rows[0].search_calls, 0);
+        assert_eq!(c.settle_abandoned_reservations().await, 0);
+        drop(kept);
     }
 
     #[tokio::test]

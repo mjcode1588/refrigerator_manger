@@ -10,19 +10,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::HouseholdMember;
-use crate::db::{Tx, Value};
+use crate::db::{DbKind, Tx, Value};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::items::common::{
-    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, err_ge, placeholders,
+    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, check_sort_order, placeholders,
 };
 use crate::services::activity::record_activity;
+use crate::services::household_lock::{
+    HouseholdLockScope, for_update_suffix, key_share_suffix, lock_household,
+};
 use crate::services::locations::{
     LOCATION_COLUMNS, LocationNodeInfo, StorageLocation, build_location_paths, build_location_tree,
     collect_descendant_ids, would_create_cycle,
 };
-use crate::services::media::delete_media_file;
+use crate::services::media::{delete_media_file, release_media_keys};
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -175,19 +178,17 @@ async fn create_location(
     let icon = blank_to_none(body.icon);
     check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
     let sort_order = body.sort_order.unwrap_or(0);
-    if sort_order < 0 {
-        return Err(err_ge(&["body", "sort_order"], "0"));
-    }
+    check_sort_order(&["body", "sort_order"], sort_order)?;
     let household_id = member.household_id;
 
     let mut tx = state.db.begin().await?;
     if let Some(pid) = body.parent_id {
-        let parent_hh = tx
-            .fetch_optional(
-                "SELECT household_id FROM storage_locations WHERE id = $1",
-                params![pid],
-            )
-            .await?;
+        // Phase 60: 상위 장소가 동시에 삭제되면 FK 위반(500) 대신 404 가 되도록 참조 잠금을 잡는다.
+        let sql = format!(
+            "SELECT household_id FROM storage_locations WHERE id = $1{}",
+            key_share_suffix(&tx)
+        );
+        let parent_hh = tx.fetch_optional(&sql, params![pid]).await?;
         let ok = match parent_hh {
             Some(r) => r.get::<i64>("household_id")? == household_id,
             None => false,
@@ -241,12 +242,15 @@ async fn update_location(
     }
     let icon = blank_to_none(body.icon.clone());
     check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
-    if body.sort_order.is_some_and(|s| s < 0) {
-        return Err(err_ge(&["body", "sort_order"], "0"));
+    if let Some(s) = body.sort_order {
+        check_sort_order(&["body", "sort_order"], s)?;
     }
     let household_id = member.household_id;
 
     let mut tx = state.db.begin().await?;
+    // Phase 60: 순환 검사는 트리 전체를 읽고 판단하므로, 두 장소를 동시에 서로의 하위로 옮기면
+    // 둘 다 통과할 수 있다. 트리를 읽기 전에 가구 단위 잠금으로 트리 변경을 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Locations).await?;
     let locations = household_locations(&mut tx, household_id).await?;
     let by_id: HashMap<i64, &StorageLocation> = locations.iter().map(|l| (l.id, l)).collect();
     let Some(original) = by_id.get(&location_id).map(|l| (*l).clone()) else {
@@ -313,17 +317,18 @@ async fn update_location(
             ],
         )
         .await?;
+        // Phase 60: 바뀐 것이 없는 수정은 활동 기록을 남기지 않는다.
+        record_activity(
+            &mut tx,
+            household_id,
+            member.user.id,
+            "LOCATION",
+            loc.id,
+            if moved { "MOVED" } else { "UPDATED" },
+            Some(json!({"name": loc.name})),
+        )
+        .await?;
     }
-    record_activity(
-        &mut tx,
-        household_id,
-        member.user.id,
-        "LOCATION",
-        loc.id,
-        if moved { "MOVED" } else { "UPDATED" },
-        Some(json!({"name": loc.name})),
-    )
-    .await?;
     let resp = node_response(&mut tx, household_id, loc.id).await?;
     tx.commit().await?;
     Ok(Json(resp))
@@ -341,6 +346,27 @@ async fn delete_location(
     let household_id = member.household_id;
 
     let mut tx = state.db.begin().await?;
+    // Phase 60: 비어 있는지 확인한 뒤 삭제하는 사이에 다른 요청이 품목·하위 장소를 넣으면 FK
+    // `ON DELETE CASCADE` 로 그 행이 조용히 함께 삭제된다. 그래서 확인 전에
+    // 1) 가구 단위 잠금으로 트리 변경(장소 생성·이동·삭제)을 직렬화하고,
+    // 2) 삭제할 장소 행을 `FOR UPDATE` 로 잠근다. 이 장소를 참조하는 품목 삽입·이동은 FK 검사(및
+    //    품목 API 의 `FOR KEY SHARE` 조회)에서 이 잠금을 기다리므로, 먼저 커밋된 품목은 아래 확인에서
+    //    보이고(`409 LOCATION_NOT_EMPTY`), 나중 요청은 장소가 사라진 것을 보고 `404` 가 된다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Locations).await?;
+    let lock_sql = format!(
+        "SELECT id FROM storage_locations WHERE id = $1 AND household_id = $2{}",
+        for_update_suffix(&tx)
+    );
+    if tx
+        .fetch_optional(&lock_sql, params![location_id, household_id])
+        .await?
+        .is_none()
+    {
+        return Err(AppError::not_found(
+            "LOCATION_NOT_FOUND",
+            "보관 장소를 찾을 수 없습니다.",
+        ));
+    }
     let locations = household_locations(&mut tx, household_id).await?;
     let by_id: HashMap<i64, &StorageLocation> = locations.iter().map(|l| (l.id, l)).collect();
     let Some(target) = by_id.get(&location_id).map(|l| (*l).clone()) else {
@@ -412,25 +438,43 @@ async fn delete_location(
             let ids: Vec<i64> = descendants.iter().copied().collect();
             let in_list = placeholders(1, ids.len());
             let id_params: Vec<Value> = ids.iter().map(|i| Value::from(*i)).collect();
+            // Phase 60: 하위 장소도 잠가, 사진 키를 모은 뒤 들어온 품목이 사진 정리 없이 지워지지 않게 한다.
+            if tx.kind() == DbKind::Postgres {
+                tx.execute(
+                    &format!(
+                        "SELECT id FROM storage_locations WHERE id IN ({in_list}) ORDER BY id FOR UPDATE"
+                    ),
+                    id_params.clone(),
+                )
+                .await?;
+            }
+            // Phase 62 보완: PostgreSQL 에서는 품목 행을 먼저 id 순으로 잠근 뒤 사진 키 기록을 잠근다.
+            // 품목 수정·삭제·사진 정리는 품목 → `media_uploads` 순이라, 잠금 없이 읽고 키를 먼저 잠그면 교착한다.
+            let lock_items = if tx.kind() == DbKind::Postgres {
+                " FOR UPDATE"
+            } else {
+                ""
+            };
             let rows = tx
                 .fetch_all(
                     &format!(
-                        "SELECT detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id"
+                        "SELECT id, detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id{lock_items}"
                     ),
                     id_params.clone(),
                 )
                 .await?;
             for r in &rows {
-                if let Some(k) = r.get::<Option<String>>("detail_image_key")?
-                    && !k.is_empty()
-                {
-                    cascade_media_keys.push(k);
-                }
-                if let Some(k) = r.get::<Option<String>>("thumb_image_key")?
-                    && !k.is_empty()
-                {
-                    cascade_media_keys.push(k);
-                }
+                let keys: Vec<String> = [
+                    r.get::<Option<String>>("detail_image_key")?,
+                    r.get::<Option<String>>("thumb_image_key")?,
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|k| !k.is_empty())
+                .collect();
+                // Phase 62: 업로드 키 기록도 지우고, 다른 품목이 쓰는 파일은 남긴다.
+                cascade_media_keys
+                    .extend(release_media_keys(&mut tx, r.get::<i64>("id")?, &keys).await?);
             }
             tx.execute(
                 &format!("DELETE FROM items WHERE location_id IN ({in_list})"),

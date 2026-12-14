@@ -7,8 +7,6 @@
 //!
 //! 워커는 무상태이며 Rust 서버가 쿼터 예약·사용량 기록·결과 검증을 담당한다.
 
-use std::time::Duration;
-
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
@@ -239,7 +237,8 @@ pub struct HttpPyWorker {
 impl PyWorkerApi for HttpPyWorker {
     async fn run_deepagents(&self, settings: &Settings, body: &Value) -> WorkerResult {
         let url = deepagents_endpoint(&settings.py_ai_worker_url);
-        let timeout = Duration::from_secs(settings.py_ai_worker_timeout_seconds.max(1));
+        // Phase 66: fast 폴백 시간을 남기도록 보정한 제한 시간
+        let timeout = settings.py_ai_worker_timeout();
         let transport = |e: reqwest::Error| WorkerError::Transport {
             timeout: e.is_timeout(),
             message: e.to_string(),

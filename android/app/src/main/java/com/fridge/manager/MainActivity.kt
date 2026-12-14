@@ -60,6 +60,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,8 +76,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.notification.NotificationHelper
+import com.fridge.manager.core.notification.NotificationPermissions
 import com.fridge.manager.core.update.ApkDownloadState
 import com.fridge.manager.core.update.InAppApkUpdater
 import com.fridge.manager.domain.model.ExpiryState
@@ -124,6 +128,8 @@ class MainActivity : ComponentActivity() {
                 val householdId by vm.currentHouseholdId.collectAsState()
                 val households by vm.households.collectAsState()
                 val memberCount by vm.memberCount.collectAsState()
+                val logoutUnsentPurchaseCount by vm.logoutUnsentPurchaseCount.collectAsState()
+                val isLoggingOut by vm.isLoggingOut.collectAsState()
                 val monthlyStats by vm.monthlyStats.collectAsState()
                 val isRefreshing by vm.isRefreshing.collectAsState()
                 val isShoppingRefreshing by vm.isShoppingRefreshing.collectAsState()
@@ -159,6 +165,15 @@ class MainActivity : ComponentActivity() {
                 val serverConnectionState by vm.serverConnectionState.collectAsState()
                 val apkDownloadState by inAppApkUpdater.state.collectAsState()
                 val updateScope = rememberCoroutineScope()
+
+                // Phase 53: 화면 복귀 시 D-day 기준 날짜(KST)를 다시 계산한다
+                DisposableEffect(vm) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_START) vm.onAppStart()
+                    }
+                    lifecycle.addObserver(observer)
+                    onDispose { lifecycle.removeObserver(observer) }
+                }
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 var selectedTab by remember { mutableIntStateOf(TAB_FRIDGE) }
@@ -423,7 +438,7 @@ class MainActivity : ComponentActivity() {
                 var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
-                ) { /* 거부되어도 앱 내 임박 품목 대시보드로 정상 확인 가능 */ }
+                ) { /* 거부되어도 앱 내 임박 품목 대시보드로 확인 가능, `전체` 탭 알림 설정에서 다시 안내(Phase 52) */ }
 
                 LaunchedEffect(isServerConnected, isOnboarding, notificationSettings.enabled) {
                     if (
@@ -439,6 +454,8 @@ class MainActivity : ComponentActivity() {
                         ) == PackageManager.PERMISSION_GRANTED
                         hasRequestedNotificationPermission = true
                         if (!granted) {
+                            // Phase 52: 요청 기록 → 다시 묻지 않음 거부를 알림 설정에서 `설정 열기`로 안내
+                            NotificationPermissions.markRequested(this@MainActivity)
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }
@@ -805,6 +822,10 @@ class MainActivity : ComponentActivity() {
                                             onDeleteFeatureRequest = vm::deleteFeatureRequest,
                                             onCopiedMessage = vm::showMessage,
                                             onLogout = vm::logout,
+                                            logoutUnsentPurchaseCount = logoutUnsentPurchaseCount,
+                                            isLoggingOut = isLoggingOut,
+                                            onConfirmLogoutDiscardingPending = vm::confirmLogoutDiscardingPending,
+                                            onCancelLogoutWithPending = vm::cancelLogoutWithPending,
                                         )
                                     }
                                 }

@@ -591,18 +591,191 @@ Phase 46의 대기 체크와 냉장고 탭의 동기화 실패 표시는, 앱을
 - [x] **테스트**: `tests/auth_security.rs` 3개(오래 만료된 토큰만 삭제, 폐기·미만료 토큰 유지, 오래 만료된 초대 코드만 삭제). `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 모드 각각 227개 통과
 - [ ] **운영 확인**: 배포 후 서버 로그의 `Cleaned N expired refresh token(s)` 기록 확인 (첫 실행에서 그동안 쌓인 행이 한 번에 삭제됨)
 
+### Phase 49: PR 검사 Robolectric jar 다운로드 요청 제한(429) 대응
+PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레임워크 jar를 받다가 `429 Too Many Requests`로 실패했습니다(`copyRobolectricAndroidAll`, 테스트 실행 전 중단). 코드 문제가 아니라 외부 요청 제한이므로, 매번 받지 않도록 캐시하고 실패하면 다시 시도합니다.
+- [x] **캐시**: `pr-check.yml`·`deploy-android-apk.yml`에 `~/.gradle/caches/modules-2/files-2.1/org.robolectric`를 `libs.versions.toml` 해시 키로 캐시(`actions/cache@v4`)
+- [x] **재시도**: 테스트 전에 `:app:copyRobolectricAndroidAll`만 먼저 실행하고, 실패하면 30·60·90초 간격으로 최대 4회 시도
+- [x] **CI 확인**: PR #13(`6a6f9a1`)에서 `Android unit tests & debug build` 통과(jar 받기 첫 시도 성공, 약 4분)
+
+### Phase 50: 서버 입력 검증·로그인 잠금 보완
+코드 점검(2026-12-14)에서 확인한 입력 검증 빈틈입니다. 모두 잘못된 값이 들어오면 PostgreSQL에서 `500`이 나거나 의미 없는 데이터가 저장되는 문제입니다. API 스펙: [04-api-spec.md](../02-architecture/04-api-spec.md)
+- [x] **수량 검증 통일**: 품목 생성·수정(`routes/items.rs`), 장보기 생성·수정(`routes/shopping_items.rs`)이 `quantity <= 0`만 확인해 `0.004`처럼 소수 둘째 자리 반올림 후 `0.00`이 되는 값을 받았고, 상한이 없어 `NUMERIC(10,2)` 범위를 넘으면 PostgreSQL에서 `500`. 묶음 입력(`lots.rs`)과 같은 기준(반올림 후 `> 0`, `<= 99,999,999.99`)으로 통일하고 묶음 합계도 상한 확인 → `422`. 공통 함수 `quantity_rule`·`check_quantity`·`check_quantity_total`(`routes/items/common.rs`)을 품목·장보기·묶음 추가·수정이 함께 사용. 장보기 수량도 반올림한 값으로 저장
+- [x] **정렬 순서 범위**: 보관 장소·카테고리 `sort_order`가 i64로 받아져 `INTEGER` 범위를 넘으면 `500` → 범위 밖이면 `422` (`check_sort_order`). 카테고리 자동 순서(최댓값 + 1)도 범위 안으로 맞춤
+- [x] **품목 검색어**: `q` 길이 상한(100자)과 `LIKE` 와일드카드(`%`·`_`·`\`) 이스케이프 — `q=%`가 모든 품목에 맞던 문제. 100자 초과는 자르지 않고 `422 string_too_long`(다른 쿼리 문자열 검증과 같은 방식), `ESCAPE '\'`로 SQLite·PostgreSQL 공통
+- [x] **로그인 잠금 카운터 초기화**: 잠금(`locked_until`)이 끝난 뒤에도 실패 횟수가 남아 한 번만 틀려도 다시 15분 잠기던 문제 → 잠금 만료 후 첫 실패는 1회로 다시 셈
+- [x] **테스트**: `tests/input_validation.rs` 6개(품목 수량, 묶음 수량·합계, 장보기 수량, `sort_order`, 검색어, 잠금 만료 후 카운터) + 단위 테스트 보강(`escape_like`·상한 상수). `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 모드 각각 233개 통과(1개 무시는 기존과 같음)
+
+### Phase 51: PostgreSQL 동시 요청 안전성
+운영 DB(PostgreSQL, READ COMMITTED)에서는 같은 품목에 대한 동시 요청이 직렬화되지 않습니다(SQLite는 `BEGIN IMMEDIATE`로 직렬화). 두 기기에서 동시에 소비하거나 `입고` 버튼을 두 번 누르는 경우를 막습니다.
+- [x] **품목 행 잠금**: 수량을 읽고 쓰는 소비(FIFO)·묶음 변경 경로에서 PostgreSQL일 때 `SELECT … FOR UPDATE`로 품목 행을 먼저 잠금(`menu_recommendations.rs`의 기존 방식 사용) — `items.rs` `get_item_for_update`: 품목 수정·소비·폐기·삭제, 묶음 추가·수정·소비·개봉(분할)·폐기, 장보기 합치기 입고
+- [x] **장보기 → 냉장고 중복 입고 방지**: `냉장고에 넣기`에서 장보기 행 `DELETE`가 1행을 지우지 못하면 롤백하고 `409` — 품목을 만들기 전에 장보기 행을 먼저 지우고, 0행이면 `409 SHOPPING_ITEM_ALREADY_MOVED`
+- [x] **가입 인원 상한 경합**: 가입 시 사용자 수를 센 뒤 삽입하는 사이의 경합 → 같은 트랜잭션에서 삽입 후 다시 세어 상한 초과면 롤백(`REGISTRATION_CLOSED`) — 구현 시 변경: READ COMMITTED에서는 삽입 후 다시 세어도 서로의 미커밋 행이 보이지 않아 막지 못하므로, PostgreSQL에서 `pg_advisory_xact_lock`으로 가입 트랜잭션을 직렬화(SQLite는 `BEGIN IMMEDIATE`로 이미 직렬화)
+- [x] **테스트**: PostgreSQL 모드(`TEST_PG_URL`) 동시 요청 테스트(동시 소비 2건 → 수량 정확, 동시 입고 2건 → 품목 1개) — `server/tests/concurrency.rs` 4개(품목 소비, 묶음·FIFO 혼합 소비, 중복 입고, 동시 가입 4명 → 2명). 수정 전 코드에서는 PostgreSQL에서 실패 확인. SQLite·PostgreSQL 각 231개 통과
+
+### Phase 52: 유통기한 알림 시각 변경 반영·알림 권한 안내 (Android)
+코드 점검(2026-12-14)에서 확인한 알림 문제입니다. 명세: [03-expiry-notification.md](../03-features/03-expiry-notification.md)
+- [x] **알림 시각 변경 반영**: `ExpiryCheckWorker` 예약이 `ExistingPeriodicWorkPolicy.UPDATE`라, 한 번 실행된 뒤에는 첫 실행 기준 24시간 주기가 유지되어 알림 시각을 바꿔도 반영되지 않을 수 있었고, `refreshAll`마다 다시 예약됨 → 예약한 시·분을 저장해 바뀌었을 때만 다시 예약(`CANCEL_AND_REENQUEUE`), 같으면 `KEEP` — `DataStore` `scheduled_hour`·`scheduled_minute`, `ExpiryCheckScheduler`. 대기 중인 작업이 없거나 저장된 시각이 없을 때도 다시 예약, 끄기·로그아웃 시 저장 시각 삭제
+- [x] **알림 권한 안내**: Android 13+에서 권한을 거부하면 설정에서 알림을 켜도 아무 안내 없이 알림이 오지 않음 → `전체` 탭 알림 설정에 권한 상태와 `권한 허용`(또는 시스템 설정 열기) 버튼, 알림을 켤 때 권한 요청. 알림을 보내지 못한 날은 `lastNotifiedDate`를 기록하지 않음 — 시트 안 한 줄 안내(`NotificationPermissionNotice`, 새 화면이 아니라 Stitch 시안 없음), 시스템 설정에서 알림을 끈 경우(`areNotificationsEnabled() == false`)도 `설정 열기`로 안내, 화면 복귀 시 다시 확인. `NotificationHelper.showExpirySummary`가 보냈는지 `Boolean` 반환
+- [x] **테스트**: 예약 지연 계산·알림 대상 필터를 순수 함수로 분리해 단위 테스트, 예약 정책(시각 변경 시만 재예약) 테스트 — `ExpiryAlertScheduleTest` 12개, `NotificationPermissionStateTest` 6개(순수 JVM 18개 통과), `ExpiryCheckSchedulerTest` 5개(Robolectric + `work-testing`, 컴파일만 확인). `compileDebugUnitTestKotlin`·`assembleDebug` 성공
+- [x] **전체 테스트 실행**: 작업 환경에서 Maven Central `429`로 Robolectric jar(`android-all-instrumented`)를 받지 못해 `testDebugUnitTest` 전체(`ExpiryCheckSchedulerTest` 포함)는 미실행 → PR 검사(CI)에서 확인 → **PR #13 CI(`0b8404a`)에서 `testDebugUnitTest` 전체·`assembleDebug` 통과 (2026-12-14)**
+- [ ] **실기기 확인**: 알림 시각 변경 후 다음 날 새 시각에 알림, 권한 거부·다시 묻지 않음·시스템 설정 끄기별 안내와 버튼 동작 (KVM 없어 미실시)
+
+### Phase 53: 화면 상태·오류 처리 정리 (Android)
+코드 점검(2026-12-14)에서 확인한, 사용자에게 잘못된 정보가 보이는 문제들입니다. 명세: [01-auth-and-household.md](../03-features/01-auth-and-household.md) 1.2, [02-storage-and-inventory.md](../03-features/02-storage-and-inventory.md) 2.3·2.4, [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md) 4
+- [x] **AI 메뉴 폴링 취소 오류**: 가구 전환·로그아웃으로 폴링을 취소하면 `CancellationException`이 실패로 처리되어 새 화면에 오류 카드·안내가 뜨던 문제 → 취소는 오류로 처리하지 않음. 취소를 다시 던지는 `runCatchingCancellable`(블록 안 `withTimeout` 시간 초과만 실패)을 만들어 `MainViewModel`의 `runCatching` 전체에 적용
+- [x] **품목 동작 오류 문구**: 수량 변경·소비·폐기·이동·초대 코드 생성 실패 시 OkHttp 영문 문구나 `HTTP 409`가 그대로 보이던 문제 → `readableError`로 통일(문구 결정은 `NetworkErrorMessages.userMessage`로 분리, 서버 메시지 없는 HTTP 오류는 기본 문구). 소비 성공 후 변경 이력 새로고침 실패를 소비 실패로 표시하던 문제 분리(폐기·수량 변경·이동도 같게)
+- [x] **세션 만료 정리**: 토큰 갱신이 거절되면 토큰만 지워져 이전 계정의 화면 데이터(변경 이력·메뉴·의견 등)가 남던 문제 → 로그아웃과 같은 정리 + `로그인이 만료되었어요. 다시 로그인해 주세요.` 안내. 로그아웃 시 `기능 의견` 목록도 비움 (`TokenAuthenticator` → `SessionEvents` → `MainViewModel.clearSession`, 새 토큰 저장 실패로 토큰을 지운 경우 포함)
+- [x] **D-day 날짜 갱신**: 앱을 켜 둔 채 자정(KST)을 넘기면 D-day·임박 개수가 갱신되지 않던 문제 → 화면 복귀(`ON_START`) 시 날짜 다시 계산(`KstToday`를 품목 Flow에 묶음). `+N일` 빠른 입력(등록·수정·`냉장고에 넣기`)과 AI 사진 인식 프롬프트 날짜도 기기 시간대 대신 KST 기준
+- [x] **가구 전환 시 필터 초기화**: 다른 가구로 바꿔도 이전 가구의 보관 장소·카테고리·검색 필터가 남아 목록이 비어 보이던 문제 → `InventoryScreen` 필터 상태를 가구 ID 기준으로 초기화
+- [x] **테스트**: 단위 테스트 18개 추가(`RunCatchingCancellableTest` 5, `KstTodayTest` 3, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). `compileDebugUnitTestKotlin`·`assembleDebug` 성공. `testDebugUnitTest` 실행은 Maven Central `429`로 Robolectric jar(`android-all-instrumented`, `nativeruntime-dist-compat`)를 받지 못해 로컬에서 못 함 → PR 검사(CI)에서 확인 필요(예상 236개 = 218 + 18) → **PR #13 CI(`0b8404a`)에서 `testDebugUnitTest` 전체·`assembleDebug` 통과 (2026-12-14)**
+- [ ] **실기기 확인**: 가구 전환 중 AI 추천 → 오류 카드 없음, 리프레시 토큰 폐기 후 세션 만료 안내·로그인 화면 복귀, 자정 넘긴 뒤 복귀 시 D-day 변경, 가구 전환 시 필터 초기화 *(KVM 없음 — Phase 46·47과 함께 확인)*
+
+### Phase 54: 월별 통계 기준 시각 분리·API 스펙 누락 보완 (서버)
+코드 점검(2026-12-14)에서 확인한 항목과 Phase 50에서 남긴 항목입니다.
+- [x] **월별 통계 기준 시각**: 소비·폐기 통계(`GET /items/stats`)가 `updated_at`으로 월을 나눠, 사진 정리 작업(소비 30일 뒤)·카테고리 삭제·보관 장소 삭제(`move`)·완료된 품목 수정만으로 과거 품목이 이번 달로 옮겨지던 문제 → `finished_at` 컬럼 추가(소비·폐기될 때 기록, 기존 행은 `updated_at`으로 채움), 통계는 `finished_at` 기준. PostgreSQL·SQLite 마이그레이션 — `0013_add_item_finished_at`. 품목 저장(`write_item`) 한 곳에서 상태가 완료 상태로 바뀔 때만 기록하고 `ACTIVE`로 돌아가면(묶음 추가·장보기 입고 합치기) 지움. 백필은 `updated_at`으로 채운 뒤 활동 기록의 마지막 소비·폐기 시각이 있으면 그 값으로 보정(이미 밀린 운영 데이터 복구). 사진 정리 보관 기간 기준도 `finished_at`으로 변경. API 응답에는 노출하지 않음
+- [x] **소비·개봉 수량 검증**: 소비(`consume`)·개봉 분할 `amount`도 Phase 50 수량 기준(반올림 후 `> 0`, 상한) 적용 — 품목 소비(`lot_id` 지정 포함)·묶음 소비 `amount`, 묶음 개봉 `quantity`가 `check_quantity`를 쓰고 반올림한 값으로 처리(이전에는 `0.004`가 통과해 0만큼 소비한 이력이 남음)
+- [x] **API 스펙 누락 보완**: `GET /items/stats`, `POST /auth/dev-login`, `PUT /media/upload/{key}`·`GET /media/{key}`(오류 코드 `INVALID_MEDIA_KEY`·`MEDIA_FILE_TOO_LARGE` 413·`INVALID_MEDIA_FORMAT`)를 `04-api-spec.md`에 추가
+- [x] **테스트**: 통계 회귀 테스트(정리 작업·카테고리 삭제 뒤에도 월별 통계 불변), `cargo test` SQLite·PostgreSQL — `inventory_hardening.rs`에 2개(과거 달로 되돌린 품목에 사진 정리·카테고리 삭제·보관 장소 `move` 삭제·완료 품목 수정 후 통계 불변, `ACTIVE` 복귀 시 `finished_at` 해제 / `0013` 백필이 활동 기록 시각 우선), `input_validation.rs`에 1개(소비·묶음 소비·개봉 수량 반올림·상한). SQLite·PostgreSQL 각 240개 통과
+
+### Phase 55: Room 스키마 보존·보내지 못한 장보기 체크 보호 (Android)
+Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendingPurchased`)가 저장되지만, DB는 `fallbackToDestructiveMigration()`·`exportSchema = false`라 다음 스키마 변경 앱 업데이트에서 이 값이 경고 없이 지워집니다. 로그아웃도 `clearAllTables()`로 대기 체크를 그냥 지웁니다.
+- [x] **스키마 내보내기**: `exportSchema = true`, Room 스키마 JSON(`android/app/schemas/`)을 저장소에 보관해 다음 버전부터 실제 `Migration`을 작성할 수 있게 함
+- [x] **파괴적 마이그레이션 범위 축소**: 스키마 기록이 없는 v1–v5에서 올라올 때만 캐시를 다시 만들고(`fallbackToDestructiveMigrationFrom`), v6 이후는 `Migration` 없이 올리면 빌드·테스트에서 드러나게 함
+- [x] **로그아웃 전 대기 체크 전송**: 로그아웃 시 보내지 못한 장보기 체크를 먼저 전송하고, 실패하면 확인 대화상자에서 `보내지 못한 장보기 체크 N건이 사라져요` 안내 후 선택
+- [x] **테스트**: `MigrationTestHelper`로 v6 스키마 생성·열기 확인, 로그아웃 전 전송(성공·실패) 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 진행(2026-12-14): 테스트 10개 작성, `assembleDebug`·`compileDebugUnitTestKotlin` 성공, 순수 JVM 4개 통과. Robolectric 6개·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 — **CI 확인** 후 체크
+  - CI 확인(2026-12-14): PR #13 `36bcf64`에서 `testDebugUnitTest` 전체(Robolectric 6개 포함)·`assembleDebug` 통과
+- [x] **로그아웃 중 진행 표시 (2026-12-14 추가)**: 대기 체크 전송(가구당 최대 5초) 동안 `전체` 탭 상단 `로그아웃` 버튼을 `정리 중` + 작은 진행 표시로 바꾸고 비활성화, 중복 실행 방지(`MainViewModel.isLoggingOut`). `assembleDebug`·`compileDebugUnitTestKotlin` 통과
+
+### Phase 56: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서 (서버)
+2차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md)
+- [x] **작업 전체 시간 제한**: 워커 시간 초과(120초) 뒤 빠른 경로 폴백까지 이어지면 5분을 넘겨 오래된 작업 정리(`STALE_RUNNING_JOB_MINUTES`)가 아직 도는 작업을 `FAILED`로 바꾸고, 이후 원래 작업이 `SUCCEEDED`로 덮어써 하루 한도를 넘겨 두 번 과금될 수 있었음 → 추천 생성 전체를 정리 기준보다 짧은 `tokio::time::timeout`으로 감싸고, 성공·실패 기록은 `status = 'RUNNING'`일 때만 — `AI_MENU_JOB_DEADLINE_SECONDS`(기본 240초, 정리 기준 5분보다 30초 이상 짧게 보정), 초과 시 `FAILED`·`504 AI_TIMEOUT`, 늦은 결과는 저장·활동 기록 없이 `504 AI_JOB_STALE`
+- [x] **서버 재시작 뒤 멈춘 작업 정리**: `RUNNING`으로 남은 작업을 해당 가구가 상태를 조회할 때만 정리하던 것을 주기 정리 작업(`jobs.rs`)에서도 정리 — 같은 정리 함수를 가구 조건 없이 사용(`reap_all_stale_running_jobs`)
+- [x] **워커 시간 초과 사용량**: 워커가 시간 초과로 끊기면 사용량이 기록되지 않고 예약도 풀려 무료 한도 보호가 실제보다 적게 셈 → 시간 초과 시 예약을 보수적으로 기록(또는 만료까지 유지) — 메모리 예약에 만료가 없어 "기록 후 해제"를 택함: 예약 추정치를 `task_role = TIMEOUT_ESTIMATE`로 `ai_usage_logs`에 기록. 작업 전체 제한 시간으로 중단될 때 풀리지 않은 예약도 같은 방식으로 정산
+- [x] **사진 정리 순서**: 사진 파일을 DB 커밋 전에 지워, 커밋이 실패하면 품목이 없는 파일을 가리키던 문제 → 커밋 뒤 파일 삭제 — 삭제 실패는 경고 로그만(고아 파일), 정리 기준 `COALESCE(finished_at, updated_at)` 유지
+- [x] **테스트**: 가짜 워커·LLM으로 시간 초과·덮어쓰기 방지·사용량 기록, 사진 정리 실패 시 파일 유지. `cargo test` SQLite·PostgreSQL — 7개 추가(통합 5·단위 2), SQLite·PostgreSQL 16 각 247개 통과. 커밋 자체의 실패는 재현하기 어려워 DB 트리거로 커밋 전 갱신을 실패시켜 확인
+
+### Phase 57: 배포·백업·컨테이너 운영 안정성
+2차 코드 점검(2026-12-14)에서 확인한 운영 항목입니다. 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md)
+- [x] **배포 코드·이미지 일치와 실패 시 되돌리기**: VM이 `origin/main`으로 맞춰 이미지(`github.sha` 태그)와 다른 커밋의 compose·Caddyfile을 쓸 수 있었고, 헬스체크 실패 시 깨진 컨테이너가 그대로 남음 → 워크플로 커밋(`GITHUB_SHA`)으로 맞추고, 실패하면 직전 이미지 태그로 되돌려 다시 기동
+- [x] **VM 작업 동시 실행 방지**: `deploy-server.yml`과 `setup-oci-backup.yml`이 같은 VM 체크아웃을 동시에 건드릴 수 있음 → 같은 `concurrency` 그룹
+- [x] **백업 스크립트**: 실패 시 `*.gz.tmp`가 남아 디스크를 채우던 문제(`trap`으로 삭제), DB 컨테이너가 없을 때 성공으로 끝나던 문제(실패로 표시)
+- [x] **백업 로그**: systemd 단위의 로그 경로 폴더 보장, `backup.log` 크기 제한
+- [x] **컨테이너 로그·메모리**: `server/compose.prod.yml`의 `api`·`caddy`·`postgres`에 로그 크기 제한(`max-size`·`max-file`), 메모리 한도는 VM 여유를 계산해 보수적으로
+- [x] **테스트**: `scripts/tests`에 백업 스크립트 실패 경로 테스트, `shellcheck`, `docker compose config` 검증
+- [x] **CI 실패 수정 (2026-12-14)**: PR 검사 `Scripts unit tests`에서 `test_local_db_configured_but_postgres_not_running_fails`가 1회 실패 — `set -o pipefail` 아래 `printf … | tr … | grep -qx`는 `grep`이 첫 줄에서 끝나면 앞 명령이 SIGPIPE로 실패해 `local-db`가 있어도 "없음"으로 판정될 수 있었음(운영 VM에서도 같은 경합). `docker compose ps … | grep -qx postgres`도 같은 문제라, 새 실패 처리 규칙과 겹치면 정상 백업을 실패로 표시할 수 있었음 → `backup_db.sh`·`verify_backup.sh`에서 파이프+`grep -q` 대신 출력을 변수로 받아 bash 패턴으로 비교(`profile_enabled`, `postgres_running`). 해당 테스트 20회 연속·`scripts/tests` 전체 5회 연속 통과
+- [x] **마이그레이션 뒤 되돌리기 생략 (교차 검토 2026-12-14)**: 새 버전이 DB 마이그레이션을 적용한 뒤 헬스체크에 실패하면, 이전 이미지는 `알 수 없는 리비전`으로 기동하지 못해 늦게라도 뜰 수 있던 새 버전을 기동 불가 상태로 바꿨음 → 로컬 PostgreSQL이면 전환 전·후 `alembic_version`을 비교해 바뀌었으면 되돌리지 않고 새 버전을 둔 채 실패로 끝냄(`deploy-server.yml`). 원격 스크립트 `bash -n`·`shellcheck` 통과
+- [ ] **운영 확인**: 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인(정적 검증 + 모의 실행)했고 실제 실패 배포는 겪어 보지 않음 → 다음 실제 배포에서 로그의 `Previous state: commit …, api image …` 줄과 `:previous` 태그 생성, `setup-oci-backup.yml`과의 대기 동작을 확인. VM의 `/etc/systemd/system/fridge-db-backup.service`를 새 단위로 다시 설치(`install` + `daemon-reload`)한 뒤 다음 백업에서 `backup.log` 확인
+  - 주의: 이 PR은 Phase 54 마이그레이션 `0013_add_item_finished_at`을 함께 배포하므로, 첫 배포에서 마이그레이션 적용 후 헬스체크가 실패하면 이전 바이너리가 새 마이그레이션을 몰라 되돌리기가 동작하지 않음 → 첫 배포는 직접 지켜보고, 실패 시 `01-backend-setup.md` 7절 수동 복구 절차를 따름
+
+### Phase 58: AI 메뉴 폴링 시간과 서버 제한 시간 맞춤 (Android)
+Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱은 120초(2초 × 60회)만 기다린 뒤 `시간 초과`로 표시했습니다. 120–240초 사이에 끝난 작업은 서버에서 성공·하루 횟수 차감까지 됐는데 화면에는 실패로 보였습니다.
+- [x] **폴링 시간 연장**: 2초 × 130회(260초, 서버 기본 제한 시간 + 여유 20초). 상수 `MENU_POLL_INTERVAL_MS`·`MENU_POLL_MAX_ATTEMPTS`로 분리, 시간 초과 안내 문구의 초도 상수에서 계산
+- [x] **명세**: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md) 4절 `폴링 시간`
+- [x] **검증**: `assembleDebug`·`compileDebugUnitTestKotlin` 통과(동작 변경은 상수뿐이라 새 테스트 없음), PR CI `testDebugUnitTest`로 확인
+
+### Phase 59: 소유자 없는 가구 방지·소유자 넘기기 (서버)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [01-auth-and-household.md](../03-features/01-auth-and-household.md)
+- [x] **소유자 없는 가구 방지**: 혼자 남은 소유자가 나가면 가구와 유효한 초대 코드가 남아, 그 코드로 들어온 사람은 소유자 없는 가구의 구성원이 됨(이름 변경·초대 불가) → 마지막 구성원이 나갈 때 남은 초대 코드 삭제, 참여 시 가구에 소유자가 없으면 거부(가구 행 잠금으로 동시 탈퇴·참여 경합도 차단). 가구 데이터는 지우지 않음. 참여 거부 코드는 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감), 초대 코드 발급도 같은 잠금 뒤 방장 여부를 다시 확인
+- [x] **소유자 넘기기 API**: 소유자가 다른 구성원을 소유자로 지정(`PATCH /households/{id}/members/{user_id}` `{"role":"OWNER"}`, 소유자만). 그동안 다른 구성원이 있으면 소유자는 나갈 수 없었음(`LAST_OWNER_CANNOT_LEAVE`). 앱 화면은 별도 Phase(시안 필요). 방장은 한 명으로 유지(대상 `OWNER`, 요청자 `MEMBER`), 자기 자신 `400 CANNOT_TRANSFER_TO_SELF`, 활동 기록 `OWNER_TRANSFERRED`
+- [x] **앱 활동 표시 (2026-12-14 추가)**: `전체` 탭 최근 활동에서 `LEFT`·`OWNER_TRANSFERRED`가 원문 코드로 보이지 않게 `나감`·`소유자 변경` 배지 추가(`FamilyAndSettingsScreen.kt`). 넘기기 화면 자체는 별도 Phase
+- [x] **잠금 방식 통일 (2026-12-14 병합 후)**: `households` 행 `FOR UPDATE` 대신 Phase 60의 가구 단위 advisory lock 헬퍼(`Members` 범위)로 변경 — 가구를 참조하는 모든 INSERT가 FK로 그 행에 `FOR KEY SHARE`를 잡아, 행 잠금은 관계없는 품목·장보기 쓰기까지 막았음. SQLite·PostgreSQL 각 258개 통과
+- [x] **테스트**: `server/tests/household_ownership.rs` 6개(동시 요청 2개는 잠금을 빼면 PostgreSQL에서 실패함을 확인), `cargo test` SQLite·PostgreSQL 각 253개 통과
+
+### Phase 60: 보관 장소·카테고리 동시 변경 안전성 (서버)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
+- [x] **`restrict` 보관 장소 삭제 경합**: 비어 있는지 확인한 뒤 삭제하는 사이에 다른 구성원이 품목을 넣으면 FK `ON DELETE CASCADE`로 그 품목이 조용히 함께 삭제됨 → 삭제할 장소 행을 먼저 잠그고(PostgreSQL `FOR UPDATE`) 확인·삭제
+- [x] **상위 장소 순환**: 두 장소를 동시에 서로의 하위로 옮기면 순환 검사를 둘 다 통과해 두 장소와 그 아래가 트리에서 사라짐 → 가구 단위 잠금 뒤 순환 검사
+- [x] **카테고리 이름 중복**: 이름 중복 검사가 앱 코드뿐이라 동시 생성 시 중복·코드 충돌 `500` → 가구 단위 잠금, 유니크 위반은 `409`
+- [x] **변경 없는 수정의 활동 기록**: 내용이 같은 `PATCH`도 `UPDATED` 활동이 쌓이던 문제(보관 장소·카테고리·장보기) → 바뀐 것이 있을 때만 기록
+- [x] **기본 카테고리 첫 생성 경합 (2026-12-14 추가)**: 기본 카테고리가 없는 가구를 두 요청이 동시에 처음 조회하면 둘 다 기본 카테고리를 넣다가 `(household_id, code)` 유니크 위반으로 `500` → `ensure_default_categories`가 넣기 전에 카테고리 잠금을 잡고 다시 읽음(모든 호출 경로에 적용). `concurrency.rs` 1개 추가(수정 전 PostgreSQL에서 실패 확인)
+- [x] **테스트**: PostgreSQL 동시 요청 테스트, `cargo test` SQLite·PostgreSQL — 동시 요청 3개(`concurrency.rs`)·변경 없는 수정 1개(`inventory_hardening.rs`) 추가, SQLite·PostgreSQL 각 251개 통과(잠금을 빼면 PostgreSQL에서 새 동시 요청 테스트 3개 모두 실패 확인)
+
+### Phase 61: 사진 첨부 메모리·방향 보완 (Android)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
+- [x] **큰 사진 메모리**: 원본 해상도로 한 번에 디코딩해(50MP 이상이면 수백 MB) 메모리가 적은 기기에서 첨부 실패 → 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩
+- [x] **회전 방향**: EXIF 방향 정보를 무시해 일부 기기 카메라 사진이 옆으로 누워 저장됨 → `ExifInterface`로 회전 반영
+- [x] **용량 초과 결과**: 최저 품질로도 용량 제한을 넘으면 그대로 올려 서버가 `422`로 거절 → 크기를 더 줄여 다시 압축
+- [x] **테스트**: 축소 비율·방향 계산 순수 함수 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — `PhotoSizingTest` 14개 직접 실행 통과, `assembleDebug` 성공, 전체 `testDebugUnitTest`는 CI 확인 → **PR #13 CI(`b54859f`)에서 `testDebugUnitTest` 전체·`assembleDebug` 통과**
+
+### Phase 62: 사진 키 발급 기록·재사용 방지 (서버)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 지금은 형식만 맞으면 어떤 키로든 업로드·품목 등록이 되어, 같은 키를 두 품목이 공유하면 한쪽 삭제·사진 교체가 다른 품목의 사진까지 지우고, 기존 파일을 덮어쓸 수 있습니다. 업로드 뒤 품목 등록이 실패한 파일은 계속 남습니다.
+- [x] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부 — `media_uploads`(마이그레이션 `0014`, 기존 품목 키 백필). 미발급 `404 MEDIA_KEY_NOT_ISSUED`, 발급자 아님 `403`, 만료 `410 MEDIA_UPLOAD_EXPIRED`, 품목에 연결된 키 `409 MEDIA_ALREADY_UPLOADED`. 연결 전 같은 사용자의 재업로드는 허용(앱 네트워크 재시도·토큰 갱신 재전송 대비)
+- [x] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부 — `400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, detail·thumb 종류 불일치 `400 INVALID_MEDIA_KEY`, 같은 트랜잭션에서 연결 기록. 교체·삭제·품목 삭제·보관 장소 일괄 삭제 때 기록 정리, 다른 품목이 쓰는 파일은 남김
+- [x] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제 — 만료 24시간 뒤, DB 커밋 후 파일 삭제
+- [x] **사진 정리 경합(코드 점검 추가)**: 소비·폐기 후 `detail` 사진 정리가 대상을 고른 뒤 품목이 다시 `ACTIVE`가 되거나 사진이 바뀌면 새 키를 비우고 옛 파일을 지우던 문제 — 키·상태·기준 시각이 그대로일 때만 비우고, 비운 경우에만 파일 삭제
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함 — 7개 추가, SQLite·PostgreSQL 각 265개 통과. 운영(PostgreSQL) 배포 전 공유 키 확인 쿼리는 [DB ERD 4.4.2절](../02-architecture/03-database-erd.md) 참고
+
+### Phase 63: 잠금 순서·교착 방지 (서버)
+오늘 병합한 Phase 50–62 전체 diff 교차 검토(2026-12-14)에서 확인한, 여러 작업이 만나는 지점의 경합입니다.
+- [x] **`냉장고에 넣기` 교착**: 여러 장보기 항목을 한 번에 넣을 때 요청 순서대로 장보기 행·합칠 품목 행을 잠가, 순서가 다른 두 요청이 서로 기다리다 PostgreSQL `40P01`(→ `500`) → 장보기 행·품목 행을 id 순으로 먼저 잠금
+- [x] **카테고리 삭제 교착**: `delete_category`가 잠금 없이 품목·장보기를 차례로 일괄 수정해, `냉장고에 넣기`와 순환 대기 가능 → 카테고리 가구 잠금 + 같은 순서
+- [x] **품목 이동 vs 보관 장소 연쇄 삭제 교착**: `update_item`이 품목 → 장소 순으로, 연쇄 삭제는 장소 → 품목 순으로 잠금 → 품목 수정도 장소를 먼저 잠금(생성·`냉장고에 넣기`와 같은 순서)
+- [x] **보관 장소 연쇄 삭제 vs 사진 키 기록 교착(Phase 62·63 병합 후 교차 검토)**: 연쇄 삭제가 품목을 잠금 없이 읽고 `media_uploads`를 먼저 잠근 뒤 품목을 지워, 품목 행 → 키 기록 순으로 잠그는 품목 수정·삭제·사진 정리와 순환 대기 가능 → PostgreSQL에서 품목 행을 id 순 `FOR UPDATE`로 먼저 잠금, 전역 순서에 6단계 `media_uploads` 추가
+- [x] **로그인 잠금 카운터 경합**: 잠금 만료 후 첫 실패 판정을 이전에 읽은 값으로 해, 동시에 틀린 여러 요청이 1회로 셈 → 한 문장 `UPDATE … CASE`
+- [x] **테스트**: PostgreSQL 동시 요청 테스트, `cargo test` SQLite·PostgreSQL — `concurrency.rs` 4개 추가(수정 전 코드에서 4개 모두 실패·`500` 확인), SQLite·PostgreSQL 각 262개 통과. Phase 62 병합 후 `media_uploads.rs`에 연쇄 삭제 잠금 순서 테스트 1개 추가, 합친 상태에서 각 270개 통과
+
+### Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보존 (Android)
+교차 검토(2026-12-14)에서 확인: Phase 53 세션 만료 정리가 Phase 55에서 지키려던 보내지 못한 장보기 체크(`pendingPurchased`)를 묻지 않고 지웁니다(오프라인에서 체크 → 리프레시 토큰 만료 후 복귀).
+- [x] **보존**: 세션 만료 시 대기 체크가 있는 장보기 행은 지우지 않고 소유 사용자와 함께 보관, 같은 사용자가 다시 로그인하면 전송, 다른 사용자가 로그인하면 삭제 — `PendingPurchaseVault`(앱 전용 SharedPreferences, 사용자 id는 로그인·사용자 정보 조회 때 기록), 재로그인 시 Room에 대기 상태로 되살려 기존 전송 경로 재사용
+- [x] **이벤트 유실 방지**: 화면이 구독하지 않는 동안 난 세션 만료 이벤트도 다음 구독 때 처리 — `SessionEvents.expiredPending`(상태) + `consumeExpired()`(한 번만), 로그인 직전에도 처리·로그인과 직렬화
+- [x] **테스트**: 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — 순수 JVM 15개 직접 실행 통과, `assembleDebug` 성공. Robolectric·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 → CI 확인 → **PR #13 CI(`9da7606`)에서 `testDebugUnitTest` 전체(Robolectric 포함)·`assembleDebug` 통과**
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
 
 - 각 Phase의 모든 체크리스트 항목이 완료되고, 관련 `docs/` 문서가 실제 구현 내용과 일치하도록 업데이트되어야 합니다.
 - 백엔드 변경 시 핵심 비즈니스 로직(인증, 트리 무결성, 가구 권한, 이력 기록)의 자동화 테스트가 통과해야 합니다.
+### Phase 65: 리프레시 토큰 재사용 감지 경합·JWT 알고리즘 검증 (서버)
+인증 코드 교차 검토(2026-12-14)에서 확인한 낮은 위험 항목입니다.
+- [x] **재사용 감지 경합(PostgreSQL)**: 폐기된 토큰 재사용 시 "모두 폐기" `UPDATE`가 동시에 진행 중인(미커밋) 회전이 넣은 새 토큰을 보지 못해 살아남을 수 있음 → 회전·재사용 처리 모두 사용자 단위 advisory lock 을 잡은 뒤 진행 — `lock_user_refresh_tokens`(가구 잠금과 다른 네임스페이스)
+- [x] **JWT 알고리즘 설정 검증**: `JWT_ALGORITHM`이 HS256/384/512가 아니면 조용히 HS256으로 처리 → 운영 환경 시작 시 거부, 문서의 `RS256` 표기 수정 — `validate_production_security`
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL — 단위 1개(`production_rejects_unsupported_jwt_algorithm`)·통합 1개(`test_refresh_reuse_waits_for_in_flight_rotation`, PostgreSQL, 수정 전 코드에서 실패 확인), 각 272개 통과
+
+### Phase 66: AI 워커 전체 제한 시간 (워커·서버)
+AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120초에 포기해도 워커 스레드는 SUPERVISOR 호출·검색을 계속해, 기록되지 않는 사용량이 생기고 스레드가 쌓일 수 있습니다.
+- [x] **마감 시각 전달**: 서버가 워커 요청에 남은 시간(마감)을 보내고, 워커는 LLM 호출 제한 시간·재시도를 남은 시간 안으로 줄이며 마감이 지나면 도구·LLM 호출을 멈추고 `504 AI_TIMEOUT`(사용량 포함)으로 끝냄 — 요청 `deadline_seconds`(HTTP 제한 시간 − 5초), 재시도 1회·호출 직전 제한 시간 축소, LLM 시작 콜백·Gemini 검색 도구에서 마감 확인
+- [x] **서버 설정 보정**: `PY_AI_WORKER_TIMEOUT_SECONDS`가 작업 전체 제한 시간을 다 써서 빠른 추천으로 넘어갈 시간이 없지 않도록 제한 — `min(설정값, 작업 제한 시간 − 90)`(상한 최소 10초), 기본값에서는 120초 그대로
+- [x] **테스트**: 워커 pytest, `cargo test` SQLite·PostgreSQL — 워커 테스트 7개 추가(`test_ai_worker.py` 28개 통과), Rust 설정 단위 테스트 1개 추가·요청 본문 테스트 확장(SQLite·PostgreSQL 각 271개 통과)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 65·66 병합 확인** — 워커 사용량 기록 오류가 `raise_error=True`로 추천 실패가 되지 않도록 `on_llm_end`에서 기록 오류는 로그만 남기게 보완. 합친 상태에서 `cargo test` SQLite·PostgreSQL 각 273개, 워커 테스트 28개 통과. (`legacy/fastapi-server/app/services/menu_agent.py`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 66 구현** — 서버가 워커 요청에 `deadline_seconds`(보정한 HTTP 제한 시간 − 5초)를 보내고, 워커는 SUPERVISOR 재시도 1회·LLM 호출마다 제한 시간을 남은 시간으로 줄이며 마감이 지나면 LLM·Gemini 검색을 시작하지 않고 `504 AI_TIMEOUT`(사용량 포함)으로 끝냄(Rust는 사용량 기록 후 `fast` 폴백). 워커 HTTP 제한 시간은 `fast` 폴백 90초를 남기도록 보정(상한 최소 10초). 워커 pytest 7개·Rust 테스트 1개 추가(SQLite·PostgreSQL 각 271개 통과). (`server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `server/tests/ai_py_worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `server/.env.example`, `docs/03-features/05-ai-menu-recommendation.md`)
+- **2026-12-14**: **Phase 65 구현** — 리프레시 토큰 회전·재사용 처리를 PostgreSQL 사용자 단위 advisory lock으로 직렬화(재사용 시 진행 중 회전의 새 토큰도 폐기), 운영 환경에서 HS256·HS384·HS512가 아닌 `JWT_ALGORITHM` 기동 차단. 테스트 2개 추가. (`server/src/routes/auth.rs`, `server/src/services/household_lock.rs`, `server/src/config.rs`, `server/tests/auth_security.rs`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 65·66 등록(구현 전)** — 인증·AI 워커 교차 검토 결과: 리프레시 토큰 재사용 감지 경합·JWT 알고리즘 검증(65), AI 워커 전체 제한 시간(66). (`docs/01-planning/02-roadmap.md`)
+- **2026-12-14**: **Phase 62·63 병합, 보완** — 병합 후 교차 검토에서 보관 장소 연쇄 삭제가 `media_uploads` → 품목 순으로 잠가 품목 수정·삭제·사진 정리와 교착할 수 있음을 확인, PostgreSQL에서 품목 행을 먼저 잠그도록 수정하고 전역 잠금 순서에 `media_uploads` 추가. `cargo test` SQLite·PostgreSQL 각 270개 통과. (`server/src/routes/locations.rs`, `server/src/services/household_lock.rs`, `server/tests/media_uploads.rs`)
+- **2026-12-14**: **Phase 63 구현** — 전역 잠금 순서(가구 advisory lock → 보관 장소 행 → 장보기 행 → 품목 행 → 묶음 행, 같은 단계는 id 순)를 `household_lock.rs`에 문서화하고 맞춤: `냉장고에 넣기`는 장보기 행·합칠 품목 행을 id 순으로 먼저 잠금(잠그기 전에 보이던 행이 사라지면 Phase 51과 같이 `409 SHOPPING_ITEM_ALREADY_MOVED`), 카테고리 삭제는 카테고리 가구 잠금 뒤 장보기 → 품목 순으로 id 순 잠금 후 일괄 수정, 품목 수정은 이동할 장소를 품목보다 먼저 확인·잠금, 로그인 실패 카운터는 잠금 만료 판단까지 한 문장 `UPDATE … CASE`로 처리. 테스트 4개 추가(SQLite·PostgreSQL 각 262개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 62 구현** — 사진 업로드 키 발급 기록 `media_uploads`(마이그레이션 `0014_add_media_uploads`, 기존 품목 키를 연결된 키로 백필), 발급된 키만·발급자만·만료(300초) 전 업로드, 품목 연결 전 같은 사용자 재업로드 허용·연결 후 `409 MEDIA_ALREADY_UPLOADED`, 품목 등록·수정 시 미발급·업로드 전·다른 품목 키 거부(같은 트랜잭션에서 연결), 사진 교체·삭제·품목 삭제·보관 장소 일괄 삭제·`detail` 정리 때 기록 정리, 만료 24시간 지난 미사용 키·파일 주기 정리(커밋 뒤 파일 삭제), `detail` 사진 정리 경합 수정. 앱 변경 없음. 테스트 7개 추가(SQLite·PostgreSQL 각 265개 통과). (`server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql`, `server/src/db/migrate.rs`, `server/src/services/media.rs`, `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/routes/locations.rs`, `server/src/jobs.rs`, `server/tests/media_uploads.rs`, `server/tests/inventory_locations_items.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 64 구현** — 세션 만료(토큰 갱신 거절) 시 보내지 못한 장보기 체크를 Room에서 지우기 전 사용자 id와 함께 기기 보관함(`PendingPurchaseVault`)에 옮기고, 같은 사용자가 다시 로그인하면 Room에 대기 상태로 되살려 기존 전송 경로(목록 새로고침 전 전송·`404` 삭제·연결 문제면 대기 유지·연결 복구·로그아웃 전 확인)로 보냄, 다른 사용자가 로그인하면 버림(처리 전 앱 종료로 남은 이전 사용자 캐시도 삭제). 직접 로그아웃은 Phase 55 그대로·보관함도 삭제. 만료 신호를 `SharedFlow` 이벤트에서 상태(`expiredPending` + `consumeExpired()`)로 바꿔 구독 전 만료도 처리, 로그인 직전 남은 만료를 먼저 처리하고 로그인과 직렬화. 테스트 17개 추가·1개 교체(순수 JVM 15개 직접 실행 통과, Robolectric과 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/datastore/PendingPurchaseVault.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/SessionEvents.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 57 보완** — 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않음. (`.github/workflows/deploy-server.yml`, `docs/04-guides/01-backend-setup.md`)
+- **2026-12-14**: **Phase 63·64 등록(구현 전)** — 오늘 변경 전체 교차 검토 결과: 잠금 순서·교착 방지(63), 세션 만료 시 보내지 못한 장보기 체크 보존(64). (`docs/01-planning/02-roadmap.md`)
+- **2026-12-14**: **Phase 62 등록(구현 전)** — 사진 키 발급 기록·재사용 방지·미사용 파일 정리. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-14**: **Phase 59·60 병합, Phase 60 보완** — 기본 카테고리 첫 생성 동시 요청 `500` 수정. 병합 후 `cargo test` SQLite·PostgreSQL 각 258개 통과. (`server/src/services/categories.rs`, `server/tests/concurrency.rs`)
+- **2026-12-14**: **Phase 60 구현** — 가구 단위 advisory lock(`pg_advisory_xact_lock(int4, int4)`, 보관 장소·카테고리 범위 분리) 헬퍼 추가, 보관 장소 삭제는 가구 잠금 + 대상 행 `FOR UPDATE` 뒤 확인·삭제(`cascade`는 하위 장소도 잠금), 상위 장소 변경은 가구 잠금 뒤 순환 검사, 품목 등록·이동·`냉장고에 넣기`·하위 장소 생성은 장소 행 `FOR KEY SHARE`로 조회해 동시에 삭제된 장소는 FK 위반 `500` 대신 `404`, 카테고리 생성·수정은 가구 잠금 뒤 이름 검사·유니크 위반은 `409 CATEGORY_CONFLICT`, 보관 장소·카테고리·장보기 `PATCH`는 바뀐 것이 있을 때만 활동 기록(장보기는 `updated_by`만 바뀌는 경우도 제외). FK 정의는 그대로(마이그레이션 없음). 테스트 4개 추가(SQLite·PostgreSQL 각 251개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/src/error.rs`, `server/tests/concurrency.rs`, `server/tests/inventory_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 59 구현** — 마지막 구성원이 나가면 남은 초대 코드 삭제(가구 데이터 유지), 방장 없는 가구 참여 거부 `409 HOUSEHOLD_HAS_NO_OWNER`, 탈퇴·참여·방장 넘기기·초대 코드 발급에 가구 행 잠금(PostgreSQL `FOR UPDATE`) 후 역할 재확인, 방장 넘기기 `PATCH /households/{id}/members/{user_id}`(`{"role":"OWNER"}`). 테스트 6개 추가(SQLite·PostgreSQL 각 253개 통과). 앱 화면은 별도 Phase(Stitch 시안 필요). (`server/src/routes/households.rs`, `server/tests/household_ownership.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 61 구현** — 사진을 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩(50MP 이상도 저메모리 처리), `ExifInterface`로 EXIF 방향(회전·반전) 반영, 최저 품질로도 용량 제한(상세 512,000·썸네일 102,400바이트, 서버와 같음)을 넘으면 `0.8`배씩 최대 6회 축소해 다시 압축·끝내 넘으면 올리지 않고 안내, 메모리 부족도 한국어 안내. 테스트 14개 추가(순수 JVM, 직접 실행 통과 — 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt`, `android/app/src/main/java/com/fridge/manager/core/media/PhotoSizing.kt`, `android/app/src/test/java/com/fridge/manager/core/media/PhotoSizingTest.kt`, `android/gradle/libs.versions.toml`, `android/app/build.gradle.kts`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 59–61 등록(구현 전)** — 3차 코드 점검 결과: 소유자 없는 가구 방지·소유자 넘기기 API(59), 보관 장소·카테고리 동시 변경 안전성(60), 사진 첨부 메모리·방향(61). (`docs/01-planning/02-roadmap.md`)
+- **2026-12-14**: **Phase 58 등록·구현** — 앱 AI 메뉴 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)과 맞춤. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/05-ai-menu-recommendation.md`)
+- **2026-12-14**: **Phase 57 CI 실패 수정** — 백업 스크립트의 `pipefail` + `grep -q` SIGPIPE 경합 제거. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)
+- **2026-12-14**: **Phase 56 구현** — AI 메뉴 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 워커 시간 초과·작업 중단 시 예약 추정치 기록(`TIMEOUT_ESTIMATE`), 사진 정리는 커밋 뒤 파일 삭제. 테스트 7개 추가(SQLite·PostgreSQL 각 247개 통과). (`server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs`, `server/src/services/media.rs`, `server/.env.example`, `server/tests/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 57 구현** — 배포 시 VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞추고 실패하면 직전 커밋·이미지(`fridge-server:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `setup-oci-backup.yml`과 같은 `concurrency` 그룹 `oci-vm-ops`로 직렬화, `backup_db.sh` 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리·`local-db`인데 `postgres`가 꺼져 있으면 실패(`verify_backup.sh` 동일), systemd 단위 `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김, `compose.prod.yml` `api`·`caddy`·`postgres` 로그 제한과 `api` `256m`·`caddy` `128m` 메모리 한도(`postgres`는 복원 검증 때문에 한도 없음). 테스트 10개 추가(`scripts/tests` 38개 통과·6개 건너뜀), `shellcheck`·`actionlint`·`docker compose config` 통과, 배포 원격 스크립트는 모의 실행으로 성공·되돌리기·첫 배포 경로 확인. 실제 VM 확인은 미실시(운영 확인 항목 남김). (`.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py`, `server/compose.prod.yml`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 55 보완** — 로그아웃 전 대기 체크 전송 중 진행 표시·중복 실행 방지. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
+- **2026-12-14**: **Phase 55 구현** — Room 스키마 내보내기(`android/app/schemas/` v6 JSON 보관), 파괴적 마이그레이션을 v1–v5에서 올라올 때만으로 축소(`fallbackToDestructiveMigrationFrom`), 로그아웃 전 모든 가구의 보내지 못한 장보기 체크 전송·남으면 `보내지 못한 장보기 체크 N건이 있어요. 로그아웃하면 사라져요.` 확인 대화상자(기존 로그아웃 대화상자 모양이라 Stitch 시안 없음), 세션 만료 시에는 확인 없이 정리. 테스트 10개 추가(순수 JVM 4개 통과, Robolectric 6개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/build.gradle.kts`, `android/app/schemas/`, `android/app/src/main/java/com/fridge/manager/core/database/`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/LogoutPendingDecision.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/02-architecture/01-system-architecture.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 56·57 등록(구현 전)** — 2차 코드 점검 결과: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서(56), 배포 커밋 일치·되돌리기·VM 작업 동시 실행 방지·백업 스크립트·컨테이너 로그(57). (`docs/01-planning/02-roadmap.md`)
+- **2026-12-14**: **Phase 55 등록(구현 전)** — Room 스키마 내보내기, 파괴적 마이그레이션 범위 축소, 로그아웃 전 보내지 못한 장보기 체크 전송·안내. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-14**: **Phase 52 구현** — 알림 시각이 바뀌었을 때만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), `전체` 탭 알림 설정에 권한 상태 안내·`권한 허용`/`설정 열기`, 알림을 보내지 못한 날 `lastNotifiedDate` 미기록. 테스트 23개 추가(순수 JVM 18개 통과, Robolectric 5개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI에서 확인)·`assembleDebug` 성공. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/build.gradle.kts`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 54 구현** — 월별 통계를 `items.finished_at`(소비·폐기 시각) 기준으로 변경(마이그레이션 `0013_add_item_finished_at`, 활동 기록으로 백필 보정), 사진 정리 기준도 `finished_at`, 소비·개봉 수량에 Phase 50 수량 검증 적용, API 스펙에 `GET /items/stats`·`POST /auth/dev-login`·`PUT /media/upload/{key}`·`GET /media/{key}` 추가. 테스트 3개 추가(SQLite·PostgreSQL 각 240개 통과). (`server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/db/migrate.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/services/media.rs`, `server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 53 구현** — AI 메뉴 폴링 취소를 오류로 처리하지 않음(`runCatchingCancellable`), 품목 동작 오류 문구 통일·이력 새로고침 실패 분리, 토큰 갱신 거절 시 로그아웃과 같은 정리·안내(`SessionEvents`), 화면 복귀 시 D-day 날짜(KST) 재계산·`+N일` KST 기준, 가구 전환 시 필터 초기화. 테스트 18개 추가(컴파일·`assembleDebug` 성공, 실행은 Maven Central `429`로 로컬 미실시 — CI 확인 필요). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/SessionEvents.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/RunCatchingCancellable.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/KstToday.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `docs/03-features/`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 54 등록(구현 전)** — 월별 통계 기준 시각(`finished_at`) 분리, 소비·개봉 수량 검증, API 스펙 누락 엔드포인트 보완. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-14**: **Phase 51 구현** — PostgreSQL에서 수량·묶음을 바꾸는 요청은 품목 행을 `FOR UPDATE`로 먼저 잠금, `냉장고에 넣기` 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, 가입 인원 상한을 advisory lock으로 직렬화. 동시 요청 테스트 4개 추가(SQLite·PostgreSQL 각 231개 통과). (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 50 구현** — 수량 검증 통일(반올림 후 `> 0`·`<= 99,999,999.99`, 묶음 합계 상한), `sort_order` `INTEGER` 범위, 품목 검색어 100자 상한·`LIKE` 이스케이프, 잠금 만료 후 로그인 실패 카운터 1회부터 다시 셈. 서버 테스트 6개 추가(SQLite·PostgreSQL 각 233개 통과). (`server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 49 등록·구현, Phase 50–53 등록(구현 전)** — CI Robolectric jar 캐시·재시도. 코드 점검으로 찾은 서버 입력 검증·로그인 잠금(50), PostgreSQL 동시 요청 안전성(51), 알림 시각·권한(52), Android 화면 상태·오류 처리(53) 등록. (`.github/workflows/pr-check.yml`, `.github/workflows/deploy-android-apk.yml`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 48 등록·구현** — 만료 후 7일 지난 리프레시 토큰·초대 코드를 주기 정리 작업에서 삭제. 서버 테스트 3개 추가(SQLite·PostgreSQL 각 227개 통과). 운영 확인은 미실시. (`server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `server/tests/auth_security.rs`, `docs/02-architecture/03-database-erd.md`)
 - **2026-12-14**: **Phase 47 등록·구현** — 연결 복구를 감지해 밀린 장보기 체크·동기화 실패를 스스로 다시 동기화. 테스트 5개 추가(전체 218개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 46 등록·구현** — 장보기 구매 체크를 기기에 먼저 반영하고 오프라인이면 대기 후 다음 동기화 때 전송. 테스트 9개 추가(전체 213개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Entities.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)

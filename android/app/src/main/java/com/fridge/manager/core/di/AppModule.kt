@@ -2,6 +2,7 @@ package com.fridge.manager.core.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.database.AppDatabase
 import com.fridge.manager.core.database.CategoryDao
@@ -18,6 +19,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import com.fridge.manager.core.datastore.SharedPreferencesVaultStore
+import com.fridge.manager.core.datastore.VaultStore
 import kotlinx.serialization.json.Json
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,6 +35,11 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+
+    /** Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보관함의 저장소 */
+    @Provides
+    @Singleton
+    fun provideVaultStore(impl: SharedPreferencesVaultStore): VaultStore = impl
 
     @Provides
     @Singleton
@@ -146,10 +154,22 @@ object AppModule {
     @Provides
     @Singleton
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase {
-        return Room.databaseBuilder(context, AppDatabase::class.java, "fridge_manager.db")
-            .fallbackToDestructiveMigration()
+        return Room.databaseBuilder(context, AppDatabase::class.java, DATABASE_NAME)
+            .applyMigrationPolicy()
             .build()
     }
+
+    const val DATABASE_NAME = "fridge_manager.db"
+
+    /**
+     * Phase 55: 스키마 기록이 없는 v1–v5 에서 올라올 때만 캐시를 지우고 다시 만든다.
+     * v6 부터는 서버에 아직 보내지 못한 장보기 체크(`shopping_items.pendingPurchased`)가 들어 있으므로,
+     * 다음 버전(v7+)으로 올릴 때 `Migration` 을 추가하지 않으면 경고 없이 지우지 않고 열기에서 실패한다
+     * (`MigrationTestHelper` 테스트와 실행 중 `IllegalStateException` 으로 드러남).
+     * 테스트도 같은 설정을 쓰도록 빌더 확장으로 분리했다.
+     */
+    fun <T : RoomDatabase> RoomDatabase.Builder<T>.applyMigrationPolicy(): RoomDatabase.Builder<T> =
+        fallbackToDestructiveMigrationFrom(1, 2, 3, 4, 5)
 
     @Provides
     fun provideLocationDao(db: AppDatabase): LocationDao = db.locationDao()
