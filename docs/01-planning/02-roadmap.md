@@ -512,7 +512,9 @@ Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 
 - [x] **백업 스크립트 연동 (`scripts/backup_db.sh`)**: 로컬 백업·로테이션 후 원격 복사, 실패해도 로컬 백업 유지
 - [x] **테스트**: `scripts/tests/test_upload_backup_oci.py` 7개(가짜 PAR 서버 — 경로·본문·MD5, 미설정 건너뜀, 일시 오류 재시도, 최대 횟수 실패, 잘못된 PAR 거부, 끝 `/` 보정, 파일 없음) 통과, Android 워크플로의 `scripts/tests` 단위 테스트 단계에서 함께 실행
 - [x] **자동 설정 워크플로 (`setup-oci-backup.yml` + `scripts/oci_backup_setup.py`)**: 수동 실행 시 VM에서 ampere-watcher 이미지·OCI 키(지문은 개인 키에서 재계산, config 읽기 전용)로 버킷 생성/확인 → 수명 주기 규칙 → 쓰기 전용 PAR 1년 발급·VM 저장·이전 PAR 삭제 → 백업 1회 실행·업로드 로그 확인. 설정 스크립트 단위 테스트 9개(가짜 OCI 클라이언트, 지문=openssl 대조) 통과
-- [ ] **운영 실행·첫 업로드 확인** *(PR 머지 후 워크플로 실행)*: 실패 시(키 미등록 401 등) 수동 콘솔 절차(6.7)로 대체
+- [x] **자동 설정 1차 실행 (2026-12-14, PR #9 머지 후)**: VM에 ampere-watcher `config.toml`은 있으나 개인 키 `oci_api_key.pem`이 없어 OCI 호출 전에 실패 — OCI 리소스 변경 없음(VM에 빈 `~/.config/fridge/` 폴더만 생성)
+- [x] **대안 경로**: 콘솔에서 만든 PAR을 GitHub Secret `OCI_BACKUP_PAR_URL`에 넣으면 워크플로가 OCI API 단계 없이 VM에 저장·첫 업로드 확인
+- [ ] **운영 실행·첫 업로드 확인** *(사용자: 콘솔 버킷·PAR 생성 + Secret 등록 → 워크플로 재실행)*
 - [ ] **원격 백업 복원 리허설**: 버킷 객체를 내려받아 임시 DB에 복원, 행 수 운영과 비교
 
 ---
@@ -527,6 +529,7 @@ Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 40 자동 설정 1차 실행 실패·대안 추가** — VM에 OCI 개인 키가 없어 OCI 호출 전 중단(리소스 변경 없음). 콘솔 PAR을 GitHub Secret `OCI_BACKUP_PAR_URL`로 받아 VM에 저장하는 경로를 워크플로에 추가. (`.github/workflows/setup-oci-backup.yml`, `docs/`)
 - **2026-12-14**: **Phase 40 자동 설정 워크플로 추가** — `setup-oci-backup.yml`·`scripts/oci_backup_setup.py`로 콘솔 작업 없이 버킷·PAR·수명 주기·VM 등록·첫 업로드 확인을 수행(ampere-watcher OCI 키 재사용). 단위 테스트 9개 추가. (`.github/workflows/setup-oci-backup.yml`, `scripts/`, `docs/`)
 - **2026-12-14**: **Phase 40 등록·구현(콘솔·VM 설정 제외)** — DB 백업 OCI Object Storage 원격 복사: `scripts/upload_backup_oci.sh`(쓰기 전용 PAR + curl), `backup_db.sh` 연동, 단위 테스트 7개 통과. 남은 일: OCI 콘솔 버킷·PAR 생성, VM PAR 등록·첫 업로드 확인, 원격 백업 복원 리허설. (`scripts/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`)
 - **2026-12-14**: **Phase 37 ampere-watcher 설정 항목 보류** — 사용자 결정으로 할 일 목록에서 제외(체크박스 → 보류 메모). 코드·운영 구성 변경 없음. (`docs/01-planning/02-roadmap.md`)

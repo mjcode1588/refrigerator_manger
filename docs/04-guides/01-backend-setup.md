@@ -229,6 +229,12 @@ VM에 ampere-watcher의 OCI API 키·설정(`server/ampere-watcher/config/config
 5. **PAR 만료 전 교체**: 워크플로를 `force_new_par = true`로 다시 실행합니다(새 PAR 저장 후 이전 PAR 삭제). 로그에 만료일(`만료 YYYY-MM-DD`)이 찍힙니다.
 6. 버킷 리전은 ampere-watcher 설정의 `region`입니다(VM 리전과 달라도 동작하며, 다른 리전이면 재해 대비에 오히려 유리).
 
+**VM에 OCI API 키가 없을 때 — 콘솔 PAR + GitHub Secret (VM 접속 불필요)**
+2026-12-14 운영 VM에는 ampere-watcher `config.toml`만 있고 개인 키 `oci_api_key.pem`이 없어 위 자동 설정이 OCI 호출 전에 멈췄습니다. 이 경우:
+1. 아래 `수동 설정 (OCI 콘솔)` 1~3단계로 버킷·쓰기 전용 PAR·수명 주기 규칙을 만듭니다.
+2. GitHub → 저장소 `Settings → Secrets and variables → Actions → New repository secret` — 이름 `OCI_BACKUP_PAR_URL`, 값은 PAR URL(끝이 `/o/`).
+3. 같은 워크플로를 다시 실행합니다. Secret이 있으면 OCI API 단계를 건너뛰고 PAR을 VM에 저장(600)한 뒤 백업 1회 실행·업로드 확인까지 합니다. PAR 교체 시에는 Secret 값을 바꾸고 다시 실행합니다.
+
 **수동 설정 (OCI 콘솔) — 자동 설정을 못 쓸 때**
 1. **버킷 생성**: `스토리지 → 오브젝트 스토리지 → 버킷 → 버킷 생성` — 이름 `fridge-db-backups`, 기본 스토리지 계층 `표준`, 가시성 `전용(Private)`. 버킷은 VM과 같은 리전에 만듭니다.
 2. **쓰기 전용 PAR 생성**: 버킷 → `사전 인증된 요청 → 사전 인증된 요청 생성`
@@ -369,3 +375,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-10 | 6.6 일일 DB 자동 백업 추가 — VM에 `cron`이 없어 백업이 돌지 않던 문제를 systemd 타이머로 해결, 설치·복원 리허설·실제 복원 절차 (Phase 37) | `docs/04-guides/01-backend-setup.md`, `scripts/systemd/` |
 | 2026-12-14 | **Phase 40 백업 원격 복사** — 6.7 신설: `scripts/upload_backup_oci.sh`(버킷 단위 쓰기 전용 PAR + `curl`, `Content-MD5` 검증, 재시도, 토큰 비로그), OCI 콘솔 버킷·PAR·수명 주기 규칙 설정, VM PAR 파일(`~/.config/fridge/oci_backup_par_url`) 등록, 원격 백업 복원·점검 절차 | `scripts/backup_db.sh`, `scripts/upload_backup_oci.sh`, `scripts/tests/test_upload_backup_oci.py`, `scripts/systemd/fridge-db-backup.service`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | **Phase 40 자동 설정** — 6.7에 GitHub Actions `Set up OCI Object Storage DB Backup`(ampere-watcher OCI 키 재사용·지문 재계산, 버킷·수명 주기·쓰기 전용 PAR 발급, VM 등록, 첫 업로드 확인) 절차 추가, 기존 콘솔 절차는 수동 대안으로 정리 | `.github/workflows/setup-oci-backup.yml`, `scripts/oci_backup_setup.py`, `scripts/tests/test_oci_backup_setup.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | 6.7 자동 설정 첫 실행 결과(VM에 OCI 개인 키 없음, OCI 변경 없음)와 대안 `OCI_BACKUP_PAR_URL` Secret 경로 추가 | `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/01-backend-setup.md` |
