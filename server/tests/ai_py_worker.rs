@@ -20,7 +20,7 @@ use fridge_server::ai::agent::{
 };
 use fridge_server::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, MemoryUsageStore, ReservationRegistry,
-    UsageEntry,
+    TASK_TIMEOUT_ESTIMATE, UsageEntry,
 };
 use fridge_server::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, RecommendedMenu,
@@ -508,6 +508,48 @@ async fn worker_failures_fall_back_to_fast_pipeline() {
             "{name}: fast synthesis usage recorded"
         );
     }
+}
+
+#[tokio::test]
+async fn worker_transport_timeout_records_reservation_estimate() {
+    // Phase 56: 시간 초과는 워커가 이미 토큰을 썼을 수 있으므로 예약 추정치로 기록하고 예약을 푼다
+    let s = deep_settings(|_| {});
+    let r = run(
+        s.clone(),
+        Err(WorkerError::Transport {
+            message: "operation timed out".into(),
+            timeout: true,
+        }),
+    )
+    .await;
+    r.result.unwrap();
+    let rows = r.store.snapshot();
+    let est: Vec<_> = rows
+        .iter()
+        .filter(|e| e.task_role == TASK_TIMEOUT_ESTIMATE)
+        .collect();
+    assert_eq!(est.len(), 1);
+    assert_eq!(est[0].total_tokens, s.ai_menu_estimated_tokens_per_run);
+    assert_eq!(est[0].recommendation_id, Some(42));
+    assert!(r.ctx.reservations.is_empty().await);
+
+    // 연결 실패는 호출 자체가 없었으므로 추정치를 기록하지 않는다
+    let r = run(
+        s,
+        Err(WorkerError::Transport {
+            message: "connection refused".into(),
+            timeout: false,
+        }),
+    )
+    .await;
+    r.result.unwrap();
+    assert!(
+        !r.store
+            .snapshot()
+            .iter()
+            .any(|e| e.task_role == TASK_TIMEOUT_ESTIMATE)
+    );
+    assert!(r.ctx.reservations.is_empty().await);
 }
 
 #[tokio::test]

@@ -648,3 +648,111 @@ async fn finished_at_backfill_prefers_activity_log() {
     assert_eq!(stats_counts(&app, hh, t, Some("2001-03")).await, (1, 0));
     assert_eq!(stats_counts(&app, hh, t, Some("2001-05")).await, (1, 0));
 }
+
+/// Phase 56: 사진 정리는 DB 커밋 뒤 파일을 지운다. DB 갱신이 실패하면 파일·키가 그대로 남고,
+/// 성공하면 키 비움과 파일 삭제가 함께 반영된다.
+#[tokio::test]
+async fn media_cleanup_keeps_files_when_db_update_fails() {
+    use fridge_server::db::DbKind;
+
+    let app = TestApp::new().await;
+    let settings = app.state.settings.clone();
+    let (t, hh, loc) = setup(&app, "정리").await;
+    let urls = upload_urls(&app, hh, &t).await;
+    let r = put_bytes(
+        &app,
+        urls["detail_upload_url"].as_str().unwrap(),
+        Some(&t),
+        VALID_WEBP,
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    let created = app
+        .post(
+            &format!("/api/v1/households/{hh}/items"),
+            Some(&t),
+            json!({"location_id": loc, "name": "사진품목", "category": "FRESH", "quantity": 1,
+                   "unit": "개", "detail_image_key": urls["detail_image_key"]}),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let id = created.json()["id"].as_i64().unwrap();
+    let past = chrono::Utc::now() - chrono::Duration::days(60);
+    let detail_path =
+        resolve_media_path(&settings, urls["detail_image_key"].as_str().unwrap()).unwrap();
+    assert!(detail_path.exists());
+
+    let kind = app.state.db.kind();
+    let mut tx = app.state.db.begin().await.unwrap();
+    tx.execute(
+        "UPDATE items SET status = 'CONSUMED', finished_at = $1, updated_at = $1 WHERE id = $2",
+        fridge_server::params![past, id],
+    )
+    .await
+    .unwrap();
+    // 사진 정리의 UPDATE 를 실패시키는 트리거
+    let ddl: &[&str] = if kind == DbKind::Postgres {
+        &[
+            "CREATE FUNCTION block_media_cleanup() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'blocked'; END $$ LANGUAGE plpgsql",
+            "CREATE TRIGGER block_media_cleanup BEFORE UPDATE OF detail_image_key ON items \
+             FOR EACH ROW EXECUTE FUNCTION block_media_cleanup()",
+        ]
+    } else {
+        &[
+            "CREATE TRIGGER block_media_cleanup BEFORE UPDATE OF detail_image_key ON items \
+           BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+        ]
+    };
+    for sql in ddl {
+        tx.execute(sql, vec![]).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let key_of = |app: &TestApp| {
+        let db = app.state.db.clone();
+        async move {
+            let mut tx = db.begin().await.unwrap();
+            let row = tx
+                .fetch_one(
+                    "SELECT detail_image_key FROM items WHERE id = $1",
+                    fridge_server::params![id],
+                )
+                .await
+                .unwrap();
+            let k: Option<String> = row.get("detail_image_key").unwrap();
+            tx.commit().await.unwrap();
+            k
+        }
+    };
+
+    let failed =
+        fridge_server::services::media::cleanup_expired_detail_images(&app.state.db, &settings, 30)
+            .await;
+    assert!(failed.is_err(), "DB 갱신 실패가 전달되어야 함");
+    assert!(detail_path.exists(), "커밋 실패 시 파일은 남아야 함");
+    assert_eq!(
+        key_of(&app).await.as_deref(),
+        urls["detail_image_key"].as_str()
+    );
+
+    let mut tx = app.state.db.begin().await.unwrap();
+    tx.execute(
+        if kind == DbKind::Postgres {
+            "DROP TRIGGER block_media_cleanup ON items"
+        } else {
+            "DROP TRIGGER block_media_cleanup"
+        },
+        vec![],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let cleaned =
+        fridge_server::services::media::cleanup_expired_detail_images(&app.state.db, &settings, 30)
+            .await
+            .unwrap();
+    assert_eq!(cleaned, 1);
+    assert!(!detail_path.exists());
+    assert_eq!(key_of(&app).await, None);
+}

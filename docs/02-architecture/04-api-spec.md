@@ -286,6 +286,8 @@
 | `400` | `EMPTY_FRIDGE_INVENTORY` | `fridge_only=true` 요청 시 가구에 `ACTIVE` 재고가 0건인 경우 | 미차감 |
 | `422` | `NO_FRIDGE_ONLY_MENU_FOUND` | `fridge_only=true`에서 냉장고 재료 + 기본 양념만으로 조리 가능한 메뉴가 0건인 경우 (비동기 모드에서는 `status="FAILED"` 반환) | 미차감 |
 | `429` | `AI_DAILY_LIMIT_REACHED` | 당일(KST) 가구당 허용 횟수(`RUNNING`/`SUCCEEDED`) 도달 | - |
+| `504` | `AI_TIMEOUT` | 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준 5분보다 항상 30초 이상 짧게 보정) 초과 (Phase 56, 비동기 모드에서는 `status="FAILED"`) | 미차감 |
+| `504` | `AI_JOB_STALE` | 작업이 끝나기 전에 오래된 작업 정리(`RUNNING` 5분 초과)로 이미 `FAILED` 처리된 경우. 늦게 끝난 결과는 저장하지 않음 (Phase 56) | 미차감 |
 
 **구현 확정 사항 (Phase 23)**:
 - **검증 순서**: `400 INVALID_SELECTED_ITEMS` / `400 EMPTY_FRIDGE_INVENTORY` 검증은 일일 한도 확인(`429`)과 `RUNNING` 선점보다 먼저 수행되며, `async_mode=true`여도 POST 응답으로 즉시 반환됩니다(레코드 미생성). `INVALID_SELECTED_ITEMS`의 `details`에는 어떤 ID가 잘못되었는지 포함하지 않습니다.
@@ -543,6 +545,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 56 — `POST /menu-recommendations` 오류 표에 작업 전체 제한 시간 초과 `504 AI_TIMEOUT`, 정리된 작업의 늦은 결과 `504 AI_JOB_STALE` 추가(둘 다 일일 한도 미차감) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 54 누락 엔드포인트 보완 — `GET /households/{id}/items/stats`(쿼리·응답·오류, 통계 기준 시각 `finished_at`), `POST /auth/dev-login`(개발 전용, 운영 기동 차단), `PUT /media/upload/{key}`·`GET /media/{key}`(2.5.1절, 상한·오류 코드). 입력 검증 규칙에 소비 `amount`·개봉 분할 `quantity` 추가 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/auth.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 50 입력 검증 규칙(1절) 추가 — 수량 반올림 후 `> 0`·`<= 99,999,999.99`와 묶음 합계 상한(품목·장보기·묶음 공통), `sort_order` `INTEGER` 범위, 품목 검색어 `q` 100자 상한·`LIKE` 와일드카드 글자 그대로 검색. 모두 `422`(이전에는 PostgreSQL에서 `500` 또는 잘못된 저장). 로그인 잠금 만료 후 첫 실패를 1회로 다시 세도록 설명 보완 | `server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/auth.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | Phase 26 `/status` `pipeline_mode` 실효값 설명 추가(`deepagents`는 `PY_AI_WORKER_URL` 설정 시에만, 미설정 시 `fast`) — 경로·필드·타입 변경 없음 | `server/src/routes/menu_recommendations.rs`, `docs/02-architecture/04-api-spec.md` |

@@ -27,7 +27,8 @@ use crate::ai::schema::{
     truncate_chars,
 };
 use crate::auth::HouseholdMember;
-use crate::db::{DbKind, Row, Tx};
+use crate::config::AI_MENU_STALE_RUNNING_JOB_MINUTES;
+use crate::db::{Db, DbKind, Row, Tx};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::extract::{ApiJson, ApiPath, ClientIp};
 use crate::params;
@@ -38,7 +39,6 @@ use crate::state::AppState;
 use crate::time::{KST, utc_now};
 
 const COUNTED_STATUSES_SQL: &str = "('RUNNING', 'SUCCEEDED')";
-const STALE_RUNNING_JOB_MINUTES: i64 = 5;
 const REC_COLUMNS: &str = "id, household_id, requested_by, request_context_json, result_json, model_name, \
      created_at, status, progress_stage, error_code, error_message";
 
@@ -260,21 +260,38 @@ fn kst_today_bounds_utc() -> (DateTime<Utc>, DateTime<Utc>) {
     (start.with_timezone(&Utc), end.with_timezone(&Utc))
 }
 
-async fn reap_stale_running_jobs(tx: &mut Tx, household_id: i64) -> AppResult<()> {
-    let cutoff = utc_now() - Duration::minutes(STALE_RUNNING_JOB_MINUTES);
-    tx.execute(
+/// `AI_MENU_STALE_RUNNING_JOB_MINUTES` 넘게 `RUNNING` 으로 남은 작업을 `FAILED`(`AI_JOB_STALE`)로 바꾼다.
+/// `household_id` 가 `None` 이면 모든 가구 대상(주기 정리 작업). 바뀐 행 수를 반환한다.
+async fn reap_stale_running_jobs_in(tx: &mut Tx, household_id: Option<i64>) -> AppResult<u64> {
+    let cutoff = utc_now() - Duration::minutes(AI_MENU_STALE_RUNNING_JOB_MINUTES);
+    let mut sql = String::from(
         "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3 \
-         WHERE household_id = $4 AND status = 'RUNNING' AND created_at < $5",
-        params![
-            "시간 초과",
-            "AI_JOB_STALE",
-            "이전 추천 작업이 비정상 종료되어 자동 정리되었습니다. 다시 시도해 주세요.",
-            household_id,
-            cutoff
-        ],
-    )
-    .await?;
+         WHERE status = 'RUNNING' AND created_at < $4",
+    );
+    let mut params = params![
+        "시간 초과",
+        "AI_JOB_STALE",
+        "이전 추천 작업이 비정상 종료되어 자동 정리되었습니다. 다시 시도해 주세요.",
+        cutoff
+    ];
+    if let Some(hh) = household_id {
+        sql.push_str(" AND household_id = $5");
+        params.push(crate::db::Value::from(hh));
+    }
+    tx.execute(&sql, params).await
+}
+
+async fn reap_stale_running_jobs(tx: &mut Tx, household_id: i64) -> AppResult<()> {
+    reap_stale_running_jobs_in(tx, Some(household_id)).await?;
     Ok(())
+}
+
+/// Phase 56: 서버 재시작 등으로 `RUNNING` 으로 남은 작업을 모든 가구에서 정리한다 (주기 정리 작업용).
+pub async fn reap_all_stale_running_jobs(db: &Db) -> AppResult<u64> {
+    let mut tx = db.begin().await?;
+    let n = reap_stale_running_jobs_in(&mut tx, None).await?;
+    tx.commit().await?;
+    Ok(n)
 }
 
 struct DailyUsage {
@@ -516,23 +533,50 @@ async fn mark_failed(state: &AppState, recommendation_id: i64, err: &AppError) {
             (truncate_chars(&err.code, 64), msg)
         }
     };
-    let r: AppResult<()> = async {
+    let r: AppResult<u64> = async {
         let mut tx = state.db.begin().await?;
-        tx.execute(
-            "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3 \
-             WHERE id = $4",
-            params!["실패", code, truncate_chars(&message, 500), recommendation_id],
-        )
-        .await?;
-        tx.commit().await
+        // Phase 56: 이미 끝난(정리·성공) 작업은 덮어쓰지 않는다.
+        let n = tx
+            .execute(
+                "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3 \
+                 WHERE id = $4 AND status = 'RUNNING'",
+                params!["실패", code.clone(), truncate_chars(&message, 500), recommendation_id],
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(n)
     }
     .await;
+    if let Ok(0) = r {
+        tracing::warn!(
+            "menu recommendation {recommendation_id} is no longer RUNNING; FAILED ({code}) not recorded"
+        );
+    }
     if let Err(e) = r {
         tracing::error!(
             "failed to mark menu recommendation {recommendation_id} FAILED: {}",
             e.message
         );
     }
+}
+
+fn job_deadline_error(deadline: std::time::Duration) -> AppError {
+    AppError::new(
+        "AI_TIMEOUT",
+        format!(
+            "AI 메뉴 추천이 제한 시간({}초) 안에 끝나지 않았습니다. 잠시 후 다시 시도해 주세요.",
+            deadline.as_secs()
+        ),
+        504,
+    )
+}
+
+fn job_stale_error() -> AppError {
+    AppError::new(
+        "AI_JOB_STALE",
+        "이전 추천 작업이 비정상 종료되어 자동 정리되었습니다. 다시 시도해 주세요.",
+        504,
+    )
 }
 
 /// 파이프라인 실행 + SUCCEEDED 기록 (+ 활동 로그). 실패 시 FAILED 로 기록하고 에러 반환.
@@ -560,16 +604,41 @@ async fn execute_recommendation(
         );
         ctx.household_id = Some(household_id);
         ctx.recommendation_id = Some(recommendation_id);
-        let (output, model_name) =
-            generate_menu_recommendation(&state.ai, &household, &items, payload, progress, &mut ctx).await?;
+        // Phase 56: 생성 전체를 오래된 작업 정리 기준보다 짧은 제한 시간으로 감싼다.
+        let deadline = state.settings.ai_menu_job_deadline();
+        let generated = tokio::time::timeout(
+            deadline,
+            generate_menu_recommendation(&state.ai, &household, &items, payload, progress, &mut ctx),
+        )
+        .await;
+        let (output, model_name) = match generated {
+            Ok(r) => r?,
+            Err(_) => {
+                let settled = ctx.settle_abandoned_reservations().await;
+                tracing::warn!(
+                    "AI menu job {recommendation_id} exceeded {}s deadline; {settled} in-flight reservation(s) recorded as estimates",
+                    deadline.as_secs()
+                );
+                return Err(job_deadline_error(deadline));
+            }
+        };
 
         let mut tx = state.db.begin().await?;
-        tx.execute(
-            "UPDATE menu_recommendations SET result_json = $1, model_name = $2, status = 'SUCCEEDED', \
-             progress_stage = $3, error_code = NULL, error_message = NULL WHERE id = $4",
-            params![output.to_json_string(), model_name.clone(), "완료", recommendation_id],
-        )
-        .await?;
+        let updated = tx
+            .execute(
+                "UPDATE menu_recommendations SET result_json = $1, model_name = $2, status = 'SUCCEEDED', \
+                 progress_stage = $3, error_code = NULL, error_message = NULL WHERE id = $4 AND status = 'RUNNING'",
+                params![output.to_json_string(), model_name.clone(), "완료", recommendation_id],
+            )
+            .await?;
+        if updated == 0 {
+            // 이미 정리(FAILED)된 작업: 결과·활동 기록을 남기지 않는다 (일일 한도 이중 차감 방지).
+            tx.rollback().await?;
+            tracing::warn!(
+                "menu recommendation {recommendation_id} is no longer RUNNING; result discarded"
+            );
+            return Err(job_stale_error());
+        }
         let titles: Vec<&str> = output.menus.iter().map(|m| m.title.as_str()).collect();
         record_activity(
             &mut tx,

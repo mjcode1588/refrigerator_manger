@@ -645,11 +645,11 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ### Phase 56: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서 (서버)
 2차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md)
-- [ ] **작업 전체 시간 제한**: 워커 시간 초과(120초) 뒤 빠른 경로 폴백까지 이어지면 5분을 넘겨 오래된 작업 정리(`STALE_RUNNING_JOB_MINUTES`)가 아직 도는 작업을 `FAILED`로 바꾸고, 이후 원래 작업이 `SUCCEEDED`로 덮어써 하루 한도를 넘겨 두 번 과금될 수 있었음 → 추천 생성 전체를 정리 기준보다 짧은 `tokio::time::timeout`으로 감싸고, 성공·실패 기록은 `status = 'RUNNING'`일 때만
-- [ ] **서버 재시작 뒤 멈춘 작업 정리**: `RUNNING`으로 남은 작업을 해당 가구가 상태를 조회할 때만 정리하던 것을 주기 정리 작업(`jobs.rs`)에서도 정리
-- [ ] **워커 시간 초과 사용량**: 워커가 시간 초과로 끊기면 사용량이 기록되지 않고 예약도 풀려 무료 한도 보호가 실제보다 적게 셈 → 시간 초과 시 예약을 보수적으로 기록(또는 만료까지 유지)
-- [ ] **사진 정리 순서**: 사진 파일을 DB 커밋 전에 지워, 커밋이 실패하면 품목이 없는 파일을 가리키던 문제 → 커밋 뒤 파일 삭제
-- [ ] **테스트**: 가짜 워커·LLM으로 시간 초과·덮어쓰기 방지·사용량 기록, 사진 정리 실패 시 파일 유지. `cargo test` SQLite·PostgreSQL
+- [x] **작업 전체 시간 제한**: 워커 시간 초과(120초) 뒤 빠른 경로 폴백까지 이어지면 5분을 넘겨 오래된 작업 정리(`STALE_RUNNING_JOB_MINUTES`)가 아직 도는 작업을 `FAILED`로 바꾸고, 이후 원래 작업이 `SUCCEEDED`로 덮어써 하루 한도를 넘겨 두 번 과금될 수 있었음 → 추천 생성 전체를 정리 기준보다 짧은 `tokio::time::timeout`으로 감싸고, 성공·실패 기록은 `status = 'RUNNING'`일 때만 — `AI_MENU_JOB_DEADLINE_SECONDS`(기본 240초, 정리 기준 5분보다 30초 이상 짧게 보정), 초과 시 `FAILED`·`504 AI_TIMEOUT`, 늦은 결과는 저장·활동 기록 없이 `504 AI_JOB_STALE`
+- [x] **서버 재시작 뒤 멈춘 작업 정리**: `RUNNING`으로 남은 작업을 해당 가구가 상태를 조회할 때만 정리하던 것을 주기 정리 작업(`jobs.rs`)에서도 정리 — 같은 정리 함수를 가구 조건 없이 사용(`reap_all_stale_running_jobs`)
+- [x] **워커 시간 초과 사용량**: 워커가 시간 초과로 끊기면 사용량이 기록되지 않고 예약도 풀려 무료 한도 보호가 실제보다 적게 셈 → 시간 초과 시 예약을 보수적으로 기록(또는 만료까지 유지) — 메모리 예약에 만료가 없어 "기록 후 해제"를 택함: 예약 추정치를 `task_role = TIMEOUT_ESTIMATE`로 `ai_usage_logs`에 기록. 작업 전체 제한 시간으로 중단될 때 풀리지 않은 예약도 같은 방식으로 정산
+- [x] **사진 정리 순서**: 사진 파일을 DB 커밋 전에 지워, 커밋이 실패하면 품목이 없는 파일을 가리키던 문제 → 커밋 뒤 파일 삭제 — 삭제 실패는 경고 로그만(고아 파일), 정리 기준 `COALESCE(finished_at, updated_at)` 유지
+- [x] **테스트**: 가짜 워커·LLM으로 시간 초과·덮어쓰기 방지·사용량 기록, 사진 정리 실패 시 파일 유지. `cargo test` SQLite·PostgreSQL — 7개 추가(통합 5·단위 2), SQLite·PostgreSQL 16 각 247개 통과. 커밋 자체의 실패는 재현하기 어려워 DB 트리거로 커밋 전 갱신을 실패시켜 확인
 
 ### Phase 57: 배포·백업·컨테이너 운영 안정성
 2차 코드 점검(2026-12-14)에서 확인한 운영 항목입니다. 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md)
@@ -672,6 +672,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 56 구현** — AI 메뉴 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 워커 시간 초과·작업 중단 시 예약 추정치 기록(`TIMEOUT_ESTIMATE`), 사진 정리는 커밋 뒤 파일 삭제. 테스트 7개 추가(SQLite·PostgreSQL 각 247개 통과). (`server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs`, `server/src/services/media.rs`, `server/.env.example`, `server/tests/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 56·57 등록(구현 전)** — 2차 코드 점검 결과: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서(56), 배포 커밋 일치·되돌리기·VM 작업 동시 실행 방지·백업 스크립트·컨테이너 로그(57). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 55 등록(구현 전)** — Room 스키마 내보내기, 파괴적 마이그레이션 범위 축소, 로그아웃 전 보내지 못한 장보기 체크 전송·안내. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 52 구현** — 알림 시각이 바뀌었을 때만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), `전체` 탭 알림 설정에 권한 상태 안내·`권한 허용`/`설정 열기`, 알림을 보내지 못한 날 `lastNotifiedDate` 미기록. 테스트 23개 추가(순수 JVM 18개 통과, Robolectric 5개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI에서 확인)·`assembleDebug` 성공. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/build.gradle.kts`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)
