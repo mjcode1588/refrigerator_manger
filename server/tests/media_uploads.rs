@@ -525,3 +525,56 @@ async fn detail_cleanup_skips_item_whose_photo_changed_after_select() {
     assert!(file_exists(&app, &new_d));
     assert!(file_exists(&app, &old_d));
 }
+
+/// Phase 62 보완: 장소 연쇄 삭제는 품목 행을 먼저 잠근 뒤 사진 키 기록을 잠근다. 품목 행을 쥔 채 키 기록을
+/// 잠그는 수정·삭제·사진 정리와 반대 순서로 잠그면 PostgreSQL 에서 교착(`40P01` → `500`)한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cascade_location_delete_locks_items_before_media_uploads() {
+    let app = TestApp::new().await;
+    if app.state.db.kind() != DbKind::Postgres {
+        return;
+    }
+    let (t, _, hh, _) = setup(&app, "연쇄").await;
+    let base = format!("/api/v1/households/{hh}/locations");
+    let r = app.post(&base, Some(&t), json!({"name": "지울 칸"})).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let loc = r.json()["id"].as_i64().unwrap();
+    let (d, th) = issue_and_upload(&app, hh, &t).await;
+    let r = create_item(
+        &app,
+        hh,
+        loc,
+        &t,
+        json!({"detail_image_key": d, "thumb_image_key": th}),
+    )
+    .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let item = r.json()["id"].as_i64().unwrap();
+
+    // 품목 수정처럼: 품목 행을 잡고, 연쇄 삭제가 진행할 틈을 준 뒤 키 기록을 잠근다
+    let mut tx = app.state.db.begin().await.unwrap();
+    tx.execute(
+        "SELECT id FROM items WHERE id = $1 FOR UPDATE",
+        params![item],
+    )
+    .await
+    .unwrap();
+    let editor = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let r = tx
+            .execute(
+                "SELECT key FROM media_uploads WHERE claimed_item_id = $1 ORDER BY key FOR UPDATE",
+                params![item],
+            )
+            .await;
+        tx.commit().await.unwrap();
+        r
+    };
+    let del_url = format!("{base}/{loc}?strategy=cascade");
+    let (locked, deleted) = tokio::join!(editor, app.delete(&del_url, Some(&t)));
+    assert!(locked.is_ok(), "deadlock in editor: {locked:?}");
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    for k in [&d, &th] {
+        assert_eq!(upload_row(&app, k).await, None);
+    }
+}

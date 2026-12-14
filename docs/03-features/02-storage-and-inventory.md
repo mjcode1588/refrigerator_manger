@@ -197,3 +197,4 @@
 | 2026-12-14 | 사진 압축 처리 규칙 추가(`Phase 61`) — 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩, EXIF 방향(회전·반전) 반영, 최저 품질로도 용량을 넘으면 크기를 `0.8`배씩 줄여 다시 압축·끝내 넘으면 첨부 거절 | `docs/03-features/02-storage-and-inventory.md`, `android/.../core/media/ImageCompressor.kt` |
 | 2026-12-14 | 잠금 순서 통일(`Phase 63`) — 품목 수정은 장소를 먼저 잠금, 카테고리 삭제는 가구 잠금 뒤 장보기 → 품목 순, 전역 잠금 순서 문서화 | `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/categories.rs` |
 | 2026-12-14 | 사진 키 발급·재사용 방지·미사용 정리(`Phase 62`, 서버) — 발급된 키만·발급자만·만료 전 업로드, 연결 전 재업로드 허용·연결 후 거부, 한 키 한 품목, 미사용 키 만료 24시간 뒤 정리. 앱 흐름 변경 없음 | `docs/03-features/02-storage-and-inventory.md`, `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/services/media.rs` |
+| 2026-12-14 | 보관 장소 연쇄 삭제는 품목 행을 먼저 잠근 뒤 사진 키 기록을 정리(Phase 62·63 병합 보완, 품목 수정·삭제·사진 정리와 교착 방지) | `server/src/routes/locations.rs`, `server/src/services/household_lock.rs` |

@@ -448,10 +448,17 @@ async fn delete_location(
                 )
                 .await?;
             }
+            // Phase 62 보완: PostgreSQL 에서는 품목 행을 먼저 id 순으로 잠근 뒤 사진 키 기록을 잠근다.
+            // 품목 수정·삭제·사진 정리는 품목 → `media_uploads` 순이라, 잠금 없이 읽고 키를 먼저 잠그면 교착한다.
+            let lock_items = if tx.kind() == DbKind::Postgres {
+                " FOR UPDATE"
+            } else {
+                ""
+            };
             let rows = tx
                 .fetch_all(
                     &format!(
-                        "SELECT id, detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id"
+                        "SELECT id, detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id{lock_items}"
                     ),
                     id_params.clone(),
                 )
