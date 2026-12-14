@@ -552,6 +552,11 @@ Phase 5·39에 남아 있던 `오프라인/지연 Room 폴백 검증`입니다. 
 - [x] **검증**: Gradle 8.12 `testDebugUnitTest` 204개 통과·`assembleDebug` 성공
 - 범위 밖: 화면(Compose)·WorkManager까지 포함한 실기기 E2E (Phase 39 항목 유지)
 
+### Phase 44: PR 단계 Android·스크립트 자동 검사
+Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.yml`)에야 테스트가 돌아, PR에서는 아무 검사도 실행되지 않았습니다(PR #12에서 확인). 머지 전에 문제를 잡도록 PR 검사를 추가합니다. 절차: [03-testing-strategy.md](../04-guides/03-testing-strategy.md) 4.2
+- [x] **워크플로 추가 (`.github/workflows/pr-check.yml`)**: `android/**`·`scripts/**` 변경 PR에서 `scripts/tests` 단위 테스트, `testDebugUnitTest`, `assembleDebug` 실행. 배포·서명·Secret 미사용, 실패 시 테스트 리포트 업로드
+- [ ] **첫 실행 확인**: PR #12에서 두 작업 통과 확인 (Robolectric 의존성이 GitHub 러너에서 받아지는지 포함)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -564,6 +569,7 @@ Phase 5·39에 남아 있던 `오프라인/지연 Room 폴백 검증`입니다. 
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 44 등록·구현** — PR 단계 Android·스크립트 자동 검사 워크플로 `pr-check.yml` 추가. (`.github/workflows/pr-check.yml`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 43 등록·완료** — 오프라인·지연 상황 Room 캐시 폴백 자동 테스트(`OfflineCacheFallbackTest` 10개, Robolectric) 추가, 오프라인 오류 문구 수정(`NetworkErrorMessages`, 테스트 3개). `testDebugUnitTest` 204개 통과. Phase 5·39의 해당 항목 체크. (`android/app/build.gradle.kts`, `android/gradle/libs.versions.toml`, `android/app/src/test/java/com/fridge/manager/data/repository/OfflineCacheFallbackTest.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 42 등록·구현** — `전체` 탭 메뉴 묶음 카드 3개에 제목 추가(시안 `4b72cc33…` 반영). `testDebugUnitTest`(191개)·`assembleDebug` 통과, 화면 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `docs/04-guides/05-ui-design-guidelines.md`)
 - **2026-12-14**: **Phase 41 Android 구현** — `TodayMenuScreen.kt` 조건 카드 축소(주재료 선택·냉장고 재료만·AI 엔진 선택을 `추천 조건 설정` 시트로 이동), `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제(`AiFreeUsageDashboardCard`·`RecommendationUsageStrip` 제거), 잔여 적음 한 줄 안내, `최근 추천` 시각 칩, 메뉴 카드 접기/펼치기, 부족 재료 한 행 표시. `TodayMenuLogic`에 요약 문구 함수 추가, 단위 테스트 12개 추가(총 191개 통과)·`assembleDebug` 성공. 화면 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/ui/screens/`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt`)

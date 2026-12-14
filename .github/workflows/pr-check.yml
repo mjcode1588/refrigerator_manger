@@ -1,0 +1,69 @@
+name: PR Check (Android & Scripts)
+
+# Phase 44: Android 앱과 운영 스크립트 변경을 PR 단계에서 검증한다.
+# (deploy-android-apk.yml 은 main push 에서만 돌아, PR 에서는 아무 검사도 실행되지 않았다.)
+# 배포·서명·Secret 을 쓰지 않는다.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "scripts/**"
+      - ".github/workflows/pr-check.yml"
+
+concurrency:
+  group: pr-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts-test:
+    name: Scripts unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run scripts unit tests
+        run: python -m unittest discover -s scripts/tests -v
+
+  android-test:
+    name: Android unit tests & debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Gradle 8.12
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.12"
+
+      - name: Run Android unit tests
+        run: gradle -p android testDebugUnitTest
+
+      - name: Build debug APK
+        run: gradle -p android assembleDebug
+
+      - name: Upload test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-report
+          path: android/app/build/reports/tests/testDebugUnitTest
+          retention-days: 7

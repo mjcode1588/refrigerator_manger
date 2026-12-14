@@ -197,6 +197,7 @@ flowchart LR
 Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에서 PR/Push마다 자동 실행합니다.
 - **Backend Job (`deploy-server.yml` `test`)**: PR 및 `main` push마다 `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test`(SQLite) + PostgreSQL 16 서비스 컨테이너 기반 `cargo test` 실행. 통과 시에만 `main`에서 이미지 빌드·배포
 - **AI Worker Job (`deploy-server.yml` `worker-test`, Phase 26)**: `test`와 병렬로 `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `ruff check .` → 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) 실행. `deploy`는 `test`·`worker-test` 모두 통과해야 진행. 트리거 경로에 `legacy/fastapi-server/**` 포함
+- **PR Check (`pr-check.yml`, Phase 44)**: `android/**`·`scripts/**`를 바꾸는 PR마다 `scripts/tests` 단위 테스트, `testDebugUnitTest`(Robolectric 캐시 폴백 테스트 포함), `assembleDebug` 실행. 배포·서명·Secret을 쓰지 않음
 - **Android Build & Release Smoke Gate (`deploy-android-apk.yml`)**:
   1. `testDebugUnitTest` (JVM 단위 테스트 — 동기화 타임아웃·무한 로딩 방지, 인증/네트워크, 도메인 로직)
   2. `assembleRelease` + `apksigner verify` (R8 난독화 및 서명 적용된 실제 배포용 APK 생성)
@@ -245,6 +246,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 44 PR Check 워크플로 반영** — 4.2절에 `pr-check.yml` 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/pr-check.yml`)
 - **2026-12-14**: **Phase 43 오프라인·지연 Room 캐시 폴백 테스트 추가** — 3.3절 신설(Robolectric + 메모리 Room + MockWebServer, 10개). (`docs/04-guides/03-testing-strategy.md`, `android/app/src/test/java/com/fridge/manager/data/repository/OfflineCacheFallbackTest.kt`)
 - **2026-12-13**: **Phase 39 Android 클라이언트 계약 E2E 추가** — 4.6절 신설(앱 원본 `ApiService`·DTO를 JVM에서 컴파일해 서버 호출, 86개 검증, SQLite·PostgreSQL 86/86 통과). (`docs/04-guides/03-testing-strategy.md`, `tools/android-api-contract/`)
 - **2026-12-10**: **Phase 34 배포 전 리허설 절차 추가** — 4.5절 신설(운영 DB 복제본 + 임시 Rust 서버 기반 API E2E 57개, 운영 읽기 전용 스모크, 정리 절차), CORS 와일드카드 회귀 테스트(`server/tests/health.rs`). (`docs/04-guides/03-testing-strategy.md`, `server/tests/health.rs`)
