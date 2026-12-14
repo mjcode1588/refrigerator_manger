@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -139,6 +140,7 @@ fun FamilyAndSettingsScreen(
     onLogout: () -> Unit,
     // Phase 55: 로그아웃 전 전송하지 못한 장보기 체크 건수 (null 이면 대화상자 없음)
     logoutUnsentPurchaseCount: Int? = null,
+    isLoggingOut: Boolean = false,
     onConfirmLogoutDiscardingPending: () -> Unit = {},
     onCancelLogoutWithPending: () -> Unit = {},
 ) {
@@ -207,9 +209,18 @@ fun FamilyAndSettingsScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = FreshKitchenColors.TextPrimary,
                 )
-                TextButton(onClick = { showLogoutConfirm = true }) {
+                TextButton(onClick = { showLogoutConfirm = true }, enabled = !isLoggingOut) {
+                    if (isLoggingOut) {
+                        // 로그아웃 전 보내지 못한 장보기 체크를 전송하는 중
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     Text(
-                        text = "로그아웃",
+                        text = if (isLoggingOut) "정리 중" else "로그아웃",
                         style = MaterialTheme.typography.labelLarge,
                         color = FreshKitchenColors.TextMuted,
                     )

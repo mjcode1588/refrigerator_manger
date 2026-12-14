@@ -644,6 +644,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 - [x] **테스트**: `MigrationTestHelper`로 v6 스키마 생성·열기 확인, 로그아웃 전 전송(성공·실패) 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 진행(2026-12-14): 테스트 10개 작성, `assembleDebug`·`compileDebugUnitTestKotlin` 성공, 순수 JVM 4개 통과. Robolectric 6개·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 — **CI 확인** 후 체크
   - CI 확인(2026-12-14): PR #13 `36bcf64`에서 `testDebugUnitTest` 전체(Robolectric 6개 포함)·`assembleDebug` 통과
+- [x] **로그아웃 중 진행 표시 (2026-12-14 추가)**: 대기 체크 전송(가구당 최대 5초) 동안 `전체` 탭 상단 `로그아웃` 버튼을 `정리 중` + 작은 진행 표시로 바꾸고 비활성화, 중복 실행 방지(`MainViewModel.isLoggingOut`). `assembleDebug`·`compileDebugUnitTestKotlin` 통과
 
 ### Phase 56: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서 (서버)
 2차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md)
@@ -674,6 +675,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 55 보완** — 로그아웃 전 대기 체크 전송 중 진행 표시·중복 실행 방지. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-14**: **Phase 55 구현** — Room 스키마 내보내기(`android/app/schemas/` v6 JSON 보관), 파괴적 마이그레이션을 v1–v5에서 올라올 때만으로 축소(`fallbackToDestructiveMigrationFrom`), 로그아웃 전 모든 가구의 보내지 못한 장보기 체크 전송·남으면 `보내지 못한 장보기 체크 N건이 있어요. 로그아웃하면 사라져요.` 확인 대화상자(기존 로그아웃 대화상자 모양이라 Stitch 시안 없음), 세션 만료 시에는 확인 없이 정리. 테스트 10개 추가(순수 JVM 4개 통과, Robolectric 6개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/build.gradle.kts`, `android/app/schemas/`, `android/app/src/main/java/com/fridge/manager/core/database/`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/LogoutPendingDecision.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/02-architecture/01-system-architecture.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 56·57 등록(구현 전)** — 2차 코드 점검 결과: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서(56), 배포 커밋 일치·되돌리기·VM 작업 동시 실행 방지·백업 스크립트·컨테이너 로그(57). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 55 등록(구현 전)** — Room 스키마 내보내기, 파괴적 마이그레이션 범위 축소, 로그아웃 전 보내지 못한 장보기 체크 전송·안내. (`docs/01-planning/02-roadmap.md`)

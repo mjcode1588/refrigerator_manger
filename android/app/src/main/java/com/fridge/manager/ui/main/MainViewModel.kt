@@ -1628,16 +1628,29 @@ class MainViewModel @Inject constructor(
     private val _logoutUnsentPurchaseCount = MutableStateFlow<Int?>(null)
     val logoutUnsentPurchaseCount: StateFlow<Int?> = _logoutUnsentPurchaseCount.asStateFlow()
 
+    /** 로그아웃 전 대기 체크를 보내는 중인지 (화면에 진행 표시, 중복 실행 방지) */
+    private val _isLoggingOut = MutableStateFlow(false)
+    val isLoggingOut: StateFlow<Boolean> = _isLoggingOut.asStateFlow()
+
     /**
      * 로그아웃. Phase 55: 지우기 전에 보내지 못한 장보기 체크를 먼저 보내 보고,
      * 남은 체크가 있으면 바로 지우지 않고 [logoutUnsentPurchaseCount] 로 확인을 받는다.
      */
-    fun logout() = viewModelScope.launch {
-        val unsent = runCatchingCancellable { repository.flushPendingShoppingPurchasesBeforeLogout() }
-            .getOrElse { runCatchingCancellable { repository.countPendingShoppingPurchases() }.getOrDefault(0) }
-        when (val decision = LogoutPendingDecision.decide(unsent)) {
-            LogoutPendingDecision.Proceed -> clearSession()
-            is LogoutPendingDecision.ConfirmDiscard -> _logoutUnsentPurchaseCount.value = decision.unsentCount
+    fun logout() {
+        // 대기 체크 전송(가구당 최대 5초) 중에는 버튼을 다시 눌러도 한 번만 진행한다
+        if (_isLoggingOut.value) return
+        _isLoggingOut.value = true
+        viewModelScope.launch {
+            try {
+                val unsent = runCatchingCancellable { repository.flushPendingShoppingPurchasesBeforeLogout() }
+                    .getOrElse { runCatchingCancellable { repository.countPendingShoppingPurchases() }.getOrDefault(0) }
+                when (val decision = LogoutPendingDecision.decide(unsent)) {
+                    LogoutPendingDecision.Proceed -> clearSession()
+                    is LogoutPendingDecision.ConfirmDiscard -> _logoutUnsentPurchaseCount.value = decision.unsentCount
+                }
+            } finally {
+                _isLoggingOut.value = false
+            }
         }
     }
 

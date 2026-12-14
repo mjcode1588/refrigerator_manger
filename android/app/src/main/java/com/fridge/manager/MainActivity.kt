@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity() {
                 val households by vm.households.collectAsState()
                 val memberCount by vm.memberCount.collectAsState()
                 val logoutUnsentPurchaseCount by vm.logoutUnsentPurchaseCount.collectAsState()
+                val isLoggingOut by vm.isLoggingOut.collectAsState()
                 val monthlyStats by vm.monthlyStats.collectAsState()
                 val isRefreshing by vm.isRefreshing.collectAsState()
                 val isShoppingRefreshing by vm.isShoppingRefreshing.collectAsState()
@@ -822,6 +823,7 @@ class MainActivity : ComponentActivity() {
                                             onCopiedMessage = vm::showMessage,
                                             onLogout = vm::logout,
                                             logoutUnsentPurchaseCount = logoutUnsentPurchaseCount,
+                                            isLoggingOut = isLoggingOut,
                                             onConfirmLogoutDiscardingPending = vm::confirmLogoutDiscardingPending,
                                             onCancelLogoutWithPending = vm::cancelLogoutWithPending,
                                         )
