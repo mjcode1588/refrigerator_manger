@@ -728,9 +728,9 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 - 백엔드 변경 시 핵심 비즈니스 로직(인증, 트리 무결성, 가구 권한, 이력 기록)의 자동화 테스트가 통과해야 합니다.
 ### Phase 65: 리프레시 토큰 재사용 감지 경합·JWT 알고리즘 검증 (서버)
 인증 코드 교차 검토(2026-12-14)에서 확인한 낮은 위험 항목입니다.
-- [ ] **재사용 감지 경합(PostgreSQL)**: 폐기된 토큰 재사용 시 "모두 폐기" `UPDATE`가 동시에 진행 중인(미커밋) 회전이 넣은 새 토큰을 보지 못해 살아남을 수 있음 → 회전·재사용 처리 모두 사용자 단위 advisory lock 을 잡은 뒤 진행
-- [ ] **JWT 알고리즘 설정 검증**: `JWT_ALGORITHM`이 HS256/384/512가 아니면 조용히 HS256으로 처리 → 운영 환경 시작 시 거부, 문서의 `RS256` 표기 수정
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- [x] **재사용 감지 경합(PostgreSQL)**: 폐기된 토큰 재사용 시 "모두 폐기" `UPDATE`가 동시에 진행 중인(미커밋) 회전이 넣은 새 토큰을 보지 못해 살아남을 수 있음 → 회전·재사용 처리 모두 사용자 단위 advisory lock 을 잡은 뒤 진행 — `lock_user_refresh_tokens`(가구 잠금과 다른 네임스페이스)
+- [x] **JWT 알고리즘 설정 검증**: `JWT_ALGORITHM`이 HS256/384/512가 아니면 조용히 HS256으로 처리 → 운영 환경 시작 시 거부, 문서의 `RS256` 표기 수정 — `validate_production_security`
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL — 단위 1개(`production_rejects_unsupported_jwt_algorithm`)·통합 1개(`test_refresh_reuse_waits_for_in_flight_rotation`, PostgreSQL, 수정 전 코드에서 실패 확인), 각 272개 통과
 
 ### Phase 66: AI 워커 전체 제한 시간 (워커·서버)
 AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120초에 포기해도 워커 스레드는 SUPERVISOR 호출·검색을 계속해, 기록되지 않는 사용량이 생기고 스레드가 쌓일 수 있습니다.
@@ -744,6 +744,7 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 65 구현** — 리프레시 토큰 회전·재사용 처리를 PostgreSQL 사용자 단위 advisory lock으로 직렬화(재사용 시 진행 중 회전의 새 토큰도 폐기), 운영 환경에서 HS256·HS384·HS512가 아닌 `JWT_ALGORITHM` 기동 차단. 테스트 2개 추가. (`server/src/routes/auth.rs`, `server/src/services/household_lock.rs`, `server/src/config.rs`, `server/tests/auth_security.rs`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 65·66 등록(구현 전)** — 인증·AI 워커 교차 검토 결과: 리프레시 토큰 재사용 감지 경합·JWT 알고리즘 검증(65), AI 워커 전체 제한 시간(66). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 62·63 병합, 보완** — 병합 후 교차 검토에서 보관 장소 연쇄 삭제가 `media_uploads` → 품목 순으로 잠가 품목 수정·삭제·사진 정리와 교착할 수 있음을 확인, PostgreSQL에서 품목 행을 먼저 잠그도록 수정하고 전역 잠금 순서에 `media_uploads` 추가. `cargo test` SQLite·PostgreSQL 각 270개 통과. (`server/src/routes/locations.rs`, `server/src/services/household_lock.rs`, `server/tests/media_uploads.rs`)
 - **2026-12-14**: **Phase 63 구현** — 전역 잠금 순서(가구 advisory lock → 보관 장소 행 → 장보기 행 → 품목 행 → 묶음 행, 같은 단계는 id 순)를 `household_lock.rs`에 문서화하고 맞춤: `냉장고에 넣기`는 장보기 행·합칠 품목 행을 id 순으로 먼저 잠금(잠그기 전에 보이던 행이 사라지면 Phase 51과 같이 `409 SHOPPING_ITEM_ALREADY_MOVED`), 카테고리 삭제는 카테고리 가구 잠금 뒤 장보기 → 품목 순으로 id 순 잠금 후 일괄 수정, 품목 수정은 이동할 장소를 품목보다 먼저 확인·잠금, 로그인 실패 카운터는 잠금 만료 판단까지 한 문장 `UPDATE … CASE`로 처리. 테스트 4개 추가(SQLite·PostgreSQL 각 262개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)

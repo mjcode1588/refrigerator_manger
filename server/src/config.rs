@@ -339,6 +339,13 @@ impl Settings {
         {
             problems.push("JWT_SECRET_KEY가 기본값이거나 너무 짧습니다(32자 이상 필요).");
         }
+        if !matches!(
+            self.jwt_algorithm.to_ascii_uppercase().as_str(),
+            "HS256" | "HS384" | "HS512"
+        ) {
+            // Phase 65: 지원하지 않는 값(예: RS256)을 조용히 HS256 으로 처리하지 않는다.
+            problems.push("JWT_ALGORITHM은 HS256·HS384·HS512 중 하나여야 합니다.");
+        }
         if self.allow_dev_login {
             problems.push("운영 환경에서는 ALLOW_DEV_LOGIN=false 여야 합니다.");
         }
@@ -408,6 +415,31 @@ mod tests {
             ..Settings::default()
         };
         assert!(ok.validate_production_security().is_ok());
+    }
+
+    #[test]
+    fn production_rejects_unsupported_jwt_algorithm() {
+        let base = Settings {
+            app_env: "production".into(),
+            allow_dev_login: false,
+            jwt_secret_key: "x".repeat(40),
+            ..Settings::default()
+        };
+        for alg in ["HS256", "hs384", "HS512"] {
+            let s = Settings {
+                jwt_algorithm: alg.into(),
+                ..base.clone()
+            };
+            assert!(s.validate_production_security().is_ok(), "{alg}");
+        }
+        for alg in ["RS256", "none", ""] {
+            let s = Settings {
+                jwt_algorithm: alg.into(),
+                ..base.clone()
+            };
+            let err = s.validate_production_security().unwrap_err();
+            assert!(err.contains("JWT_ALGORITHM"), "{alg}: {err}");
+        }
     }
 
     #[test]

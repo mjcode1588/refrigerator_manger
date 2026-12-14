@@ -21,6 +21,7 @@ use crate::security::{
     DUMMY_PASSWORD_HASH, constant_time_equals, create_access_token, generate_refresh_token,
     hash_password, hash_token, verify_password,
 };
+use crate::services::household_lock::lock_user_refresh_tokens;
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -565,6 +566,9 @@ async fn refresh_tokens(
     };
     let token_id: i64 = stored.get("id")?;
     let user_id: i64 = stored.get("user_id")?;
+    // Phase 65: 회전·재사용 처리를 사용자 단위로 직렬화한다. 잠금을 기다리는 동안 상태가 바뀌어도 아래
+    // 원자적 폐기(`revoked_at IS NULL` 조건)와 재조회가 처리하므로, 잠근 뒤 다시 읽지 않아도 된다.
+    lock_user_refresh_tokens(&mut tx, user_id).await?;
     if let Some(revoked_at) = stored.get::<Option<DateTime<Utc>>>("revoked_at")? {
         return Err(handle_revoked_refresh_reuse(tx, &state, user_id, revoked_at, now).await);
     }
@@ -589,6 +593,7 @@ async fn refresh_tokens(
     if claimed != 1 {
         tx.rollback().await?;
         let mut tx = state.db.begin().await?;
+        lock_user_refresh_tokens(&mut tx, user_id).await?;
         let fresh = tx
             .fetch_optional(&format!("{select} WHERE id = $1"), params![token_id])
             .await?;

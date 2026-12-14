@@ -74,6 +74,27 @@ pub async fn lock_household(
     Ok(())
 }
 
+/// 사용자 단위 리프레시 토큰 잠금 네임스페이스 ("FR01", 가구 잠금 범위와 겹치지 않음).
+const USER_REFRESH_TOKENS_NAMESPACE: i32 = 0x4652_3031;
+
+/// 트랜잭션이 끝날 때까지 한 사용자의 리프레시 토큰 회전·재사용 처리를 직렬화한다 (PostgreSQL 만, Phase 65).
+///
+/// 폐기된 토큰 재사용 시 "모두 폐기" `UPDATE`는 다른 트랜잭션이 아직 커밋하지 않은 새 토큰을 보지 못한다.
+/// 회전과 재사용 처리가 모두 이 잠금을 먼저 잡으면, 재사용 처리는 진행 중인 회전이 커밋된 뒤 새 토큰까지
+/// 폐기하고, 뒤늦은 회전은 이미 폐기된 토큰을 보고 재사용으로 처리한다. 다른 잠금보다 먼저 잡는다.
+pub async fn lock_user_refresh_tokens(tx: &mut Tx, user_id: i64) -> AppResult<()> {
+    if tx.kind() != DbKind::Postgres {
+        return Ok(());
+    }
+    let key = user_id.rem_euclid(i64::from(i32::MAX)) as i32;
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(CAST($1 AS INTEGER), CAST($2 AS INTEGER))",
+        params![USER_REFRESH_TOKENS_NAMESPACE, key],
+    )
+    .await?;
+    Ok(())
+}
+
 /// 다른 트랜잭션이 삭제하지 못하도록 행을 참조용으로 잠그는 접미사 (PostgreSQL `FOR KEY SHARE`).
 ///
 /// 품목이 보관 장소를 참조할 때 쓰면, 그 장소를 `FOR UPDATE` 로 잠그고 삭제 중인 트랜잭션이 끝날 때까지
