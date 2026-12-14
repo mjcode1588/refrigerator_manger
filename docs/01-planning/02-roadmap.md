@@ -636,6 +636,13 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 - [x] **API 스펙 누락 보완**: `GET /items/stats`, `POST /auth/dev-login`, `PUT /media/upload/{key}`·`GET /media/{key}`(오류 코드 `INVALID_MEDIA_KEY`·`MEDIA_FILE_TOO_LARGE` 413·`INVALID_MEDIA_FORMAT`)를 `04-api-spec.md`에 추가
 - [x] **테스트**: 통계 회귀 테스트(정리 작업·카테고리 삭제 뒤에도 월별 통계 불변), `cargo test` SQLite·PostgreSQL — `inventory_hardening.rs`에 2개(과거 달로 되돌린 품목에 사진 정리·카테고리 삭제·보관 장소 `move` 삭제·완료 품목 수정 후 통계 불변, `ACTIVE` 복귀 시 `finished_at` 해제 / `0013` 백필이 활동 기록 시각 우선), `input_validation.rs`에 1개(소비·묶음 소비·개봉 수량 반올림·상한). SQLite·PostgreSQL 각 240개 통과
 
+### Phase 55: Room 스키마 보존·보내지 못한 장보기 체크 보호 (Android)
+Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendingPurchased`)가 저장되지만, DB는 `fallbackToDestructiveMigration()`·`exportSchema = false`라 다음 스키마 변경 앱 업데이트에서 이 값이 경고 없이 지워집니다. 로그아웃도 `clearAllTables()`로 대기 체크를 그냥 지웁니다.
+- [ ] **스키마 내보내기**: `exportSchema = true`, Room 스키마 JSON(`android/app/schemas/`)을 저장소에 보관해 다음 버전부터 실제 `Migration`을 작성할 수 있게 함
+- [ ] **파괴적 마이그레이션 범위 축소**: 스키마 기록이 없는 v1–v5에서 올라올 때만 캐시를 다시 만들고(`fallbackToDestructiveMigrationFrom`), v6 이후는 `Migration` 없이 올리면 빌드·테스트에서 드러나게 함
+- [ ] **로그아웃 전 대기 체크 전송**: 로그아웃 시 보내지 못한 장보기 체크를 먼저 전송하고, 실패하면 확인 대화상자에서 `보내지 못한 장보기 체크 N건이 사라져요` 안내 후 선택
+- [ ] **테스트**: `MigrationTestHelper`로 v6 스키마 생성·열기 확인, 로그아웃 전 전송(성공·실패) 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -648,6 +655,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 55 등록(구현 전)** — Room 스키마 내보내기, 파괴적 마이그레이션 범위 축소, 로그아웃 전 보내지 못한 장보기 체크 전송·안내. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 52 구현** — 알림 시각이 바뀌었을 때만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), `전체` 탭 알림 설정에 권한 상태 안내·`권한 허용`/`설정 열기`, 알림을 보내지 못한 날 `lastNotifiedDate` 미기록. 테스트 23개 추가(순수 JVM 18개 통과, Robolectric 5개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI에서 확인)·`assembleDebug` 성공. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/build.gradle.kts`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 54 구현** — 월별 통계를 `items.finished_at`(소비·폐기 시각) 기준으로 변경(마이그레이션 `0013_add_item_finished_at`, 활동 기록으로 백필 보정), 사진 정리 기준도 `finished_at`, 소비·개봉 수량에 Phase 50 수량 검증 적용, API 스펙에 `GET /items/stats`·`POST /auth/dev-login`·`PUT /media/upload/{key}`·`GET /media/{key}` 추가. 테스트 3개 추가(SQLite·PostgreSQL 각 240개 통과). (`server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/db/migrate.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/services/media.rs`, `server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 53 구현** — AI 메뉴 폴링 취소를 오류로 처리하지 않음(`runCatchingCancellable`), 품목 동작 오류 문구 통일·이력 새로고침 실패 분리, 토큰 갱신 거절 시 로그아웃과 같은 정리·안내(`SessionEvents`), 화면 복귀 시 D-day 날짜(KST) 재계산·`+N일` KST 기준, 가구 전환 시 필터 초기화. 테스트 18개 추가(컴파일·`assembleDebug` 성공, 실행은 Maven Central `429`로 로컬 미실시 — CI 확인 필요). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/SessionEvents.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/RunCatchingCancellable.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/KstToday.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `docs/03-features/`, `docs/04-guides/03-testing-strategy.md`)
