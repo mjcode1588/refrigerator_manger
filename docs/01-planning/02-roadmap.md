@@ -688,10 +688,10 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 61: 사진 첨부 메모리·방향 보완 (Android)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
-- [ ] **큰 사진 메모리**: 원본 해상도로 한 번에 디코딩해(50MP 이상이면 수백 MB) 메모리가 적은 기기에서 첨부 실패 → 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩
-- [ ] **회전 방향**: EXIF 방향 정보를 무시해 일부 기기 카메라 사진이 옆으로 누워 저장됨 → `ExifInterface`로 회전 반영
-- [ ] **용량 초과 결과**: 최저 품질로도 용량 제한을 넘으면 그대로 올려 서버가 `422`로 거절 → 크기를 더 줄여 다시 압축
-- [ ] **테스트**: 축소 비율·방향 계산 순수 함수 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
+- [x] **큰 사진 메모리**: 원본 해상도로 한 번에 디코딩해(50MP 이상이면 수백 MB) 메모리가 적은 기기에서 첨부 실패 → 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩
+- [x] **회전 방향**: EXIF 방향 정보를 무시해 일부 기기 카메라 사진이 옆으로 누워 저장됨 → `ExifInterface`로 회전 반영
+- [x] **용량 초과 결과**: 최저 품질로도 용량 제한을 넘으면 그대로 올려 서버가 `422`로 거절 → 크기를 더 줄여 다시 압축
+- [x] **테스트**: 축소 비율·방향 계산 순수 함수 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — `PhotoSizingTest` 14개 직접 실행 통과, `assembleDebug` 성공, 전체 `testDebugUnitTest`는 CI 확인
 
 ---
 
@@ -705,6 +705,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 61 구현** — 사진을 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩(50MP 이상도 저메모리 처리), `ExifInterface`로 EXIF 방향(회전·반전) 반영, 최저 품질로도 용량 제한(상세 512,000·썸네일 102,400바이트, 서버와 같음)을 넘으면 `0.8`배씩 최대 6회 축소해 다시 압축·끝내 넘으면 올리지 않고 안내, 메모리 부족도 한국어 안내. 테스트 14개 추가(순수 JVM, 직접 실행 통과 — 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt`, `android/app/src/main/java/com/fridge/manager/core/media/PhotoSizing.kt`, `android/app/src/test/java/com/fridge/manager/core/media/PhotoSizingTest.kt`, `android/gradle/libs.versions.toml`, `android/app/build.gradle.kts`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 59–61 등록(구현 전)** — 3차 코드 점검 결과: 소유자 없는 가구 방지·소유자 넘기기 API(59), 보관 장소·카테고리 동시 변경 안전성(60), 사진 첨부 메모리·방향(61). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 58 등록·구현** — 앱 AI 메뉴 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)과 맞춤. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — 백업 스크립트의 `pipefail` + `grep -q` SIGPIPE 경합 제거. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)

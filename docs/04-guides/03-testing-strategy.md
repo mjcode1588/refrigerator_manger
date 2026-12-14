@@ -208,6 +208,16 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*AppDatabaseSchemaTest' --tests '*LogoutPending*'`
 - 대화상자 표시·버튼 동작(`MainViewModel`·Compose)은 실기기에서 확인합니다.
 
+### 3.8 사진 압축 크기·방향 계산 테스트 (Phase 61, `src/test`)
+
+- **`PhotoSizingTest`(14개, 순수 JVM)**: `core/media/PhotoSizing.kt`의 순수 함수를 확인합니다.
+  - `computeSampleSize`: 원본이 기준(`1280px`) 이하이면 `1`, 디코딩 결과의 긴 변이 기준 이상인 가장 큰 2의 거듭제곱(예: `4000×3000` → `2`, 108MP `12000×9000` → `8`, 세로 사진도 긴 변 기준), 잘못된 값이면 `1`.
+  - `exifTransform`: EXIF 방향 1–8 → 회전(0/90/180/270)·좌우 반전, 알 수 없는 값(0, 99 등)은 변환 없음.
+  - `shrinkDimensions`·`encodeWithinLimit`: 가짜 인코더(바이트 수 = 픽셀 수 × 품질)로 품질 `85→35` 순서, 최저 품질로도 넘으면 `0.8`배씩 축소, 만든 그림을 모두 정리, 끝내 넘으면 `null`(제한을 넘는 바이트를 돌려주지 않음), 빈 결과 거절, 1×1에서 멈춤, 제한과 같은 크기 허용.
+- 기존 `ImageCompressorTest`(3개)는 `computeScaledDimensions`를 확인합니다.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*PhotoSizingTest' --tests '*ImageCompressorTest'`
+- 실제 비트맵 디코딩·EXIF 읽기·WebP 인코딩(`ImageCompressor.compressFromUri`)은 Robolectric 비트맵 지원이 제한적이라 자동 테스트하지 않고 실기기에서 확인합니다(옆으로 찍힌 사진, 50MP 이상 사진).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -287,6 +297,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 61 반영** — 3.8절 신설(`PhotoSizingTest` 14개: `inSampleSize` 계산, EXIF 방향 → 회전·반전, 용량 초과 시 크기 축소 반복). 컴파일된 클래스로 직접 실행해 기존 `ImageCompressorTest`와 함께 17개 통과, 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). `assembleDebug`·`compileDebugUnitTestKotlin` 성공. (`android/app/src/main/java/com/fridge/manager/core/media/PhotoSizing.kt`, `android/app/src/test/java/com/fridge/manager/core/media/PhotoSizingTest.kt`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — `test_backup_db.py`가 CI에서 간헐 실패하던 원인(스크립트의 `pipefail` + `grep -q` SIGPIPE 경합)을 스크립트에서 제거. 테스트 변경 없음. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)
 - **2026-12-14**: **Phase 56 반영** — `ai_menu_api.rs` 3개(작업 전체 제한 시간 초과 시 `FAILED`·`504 AI_TIMEOUT`·진행 중 예약 추정치 기록, 정리된 작업에 늦게 도착한 결과 미저장 `AI_JOB_STALE`, 주기 정리 작업에서 모든 가구의 멈춘 작업 정리), `ai_py_worker.rs` 1개(워커 시간 초과 시 `TIMEOUT_ESTIMATE` 기록, 연결 실패는 미기록), `inventory_hardening.rs` 1개(트리거로 DB 갱신을 실패시켜 사진 파일·키 유지 확인 후 정상 정리), 단위 2개(`config.rs` 제한 시간 보정, `quota.rs` 미해제 예약 정산) 추가. 2.1절 개수 갱신(단위 64개 + 통합 183개 = 247개, SQLite·PostgreSQL 16 모드 각각 통과). 가짜 LLM에 지연·대기(`delay`·`gate`) 추가. (`server/tests/ai_menu_api.rs`, `server/tests/ai_py_worker.rs`, `server/tests/inventory_hardening.rs`, `server/tests/ai_support/mod.rs`)
 - **2026-12-14**: **Phase 57 반영** — `scripts/tests/test_backup_db.py` 10개 추가(가짜 `docker`로 백업 실패 경로 확인, `scripts/tests` 전체 38개 통과·6개 건너뜀). 4.2절에 개수와 배포 원격 스크립트·`compose.prod.yml` 확인 방법 추가. (`scripts/tests/test_backup_db.py`)
