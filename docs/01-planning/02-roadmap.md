@@ -672,6 +672,27 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 - [x] **명세**: [05-ai-menu-recommendation.md](../03-features/05-ai-menu-recommendation.md) 4절 `폴링 시간`
 - [x] **검증**: `assembleDebug`·`compileDebugUnitTestKotlin` 통과(동작 변경은 상수뿐이라 새 테스트 없음), PR CI `testDebugUnitTest`로 확인
 
+### Phase 59: 소유자 없는 가구 방지·소유자 넘기기 (서버)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 명세: [01-auth-and-household.md](../03-features/01-auth-and-household.md)
+- [ ] **소유자 없는 가구 방지**: 혼자 남은 소유자가 나가면 가구와 유효한 초대 코드가 남아, 그 코드로 들어온 사람은 소유자 없는 가구의 구성원이 됨(이름 변경·초대 불가) → 마지막 구성원이 나갈 때 남은 초대 코드 삭제, 참여 시 가구에 소유자가 없으면 거부(가구 행 잠금으로 동시 탈퇴·참여 경합도 차단). 가구 데이터는 지우지 않음
+- [ ] **소유자 넘기기 API**: 소유자가 다른 구성원을 소유자로 지정(`PATCH /households/{id}/members/{user_id}` `{"role":"OWNER"}`, 소유자만). 그동안 다른 구성원이 있으면 소유자는 나갈 수 없었음(`LAST_OWNER_CANNOT_LEAVE`). 앱 화면은 별도 Phase(시안 필요)
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+
+### Phase 60: 보관 장소·카테고리 동시 변경 안전성 (서버)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
+- [ ] **`restrict` 보관 장소 삭제 경합**: 비어 있는지 확인한 뒤 삭제하는 사이에 다른 구성원이 품목을 넣으면 FK `ON DELETE CASCADE`로 그 품목이 조용히 함께 삭제됨 → 삭제할 장소 행을 먼저 잠그고(PostgreSQL `FOR UPDATE`) 확인·삭제
+- [ ] **상위 장소 순환**: 두 장소를 동시에 서로의 하위로 옮기면 순환 검사를 둘 다 통과해 두 장소와 그 아래가 트리에서 사라짐 → 가구 단위 잠금 뒤 순환 검사
+- [ ] **카테고리 이름 중복**: 이름 중복 검사가 앱 코드뿐이라 동시 생성 시 중복·코드 충돌 `500` → 가구 단위 잠금, 유니크 위반은 `409`
+- [ ] **변경 없는 수정의 활동 기록**: 내용이 같은 `PATCH`도 `UPDATED` 활동이 쌓이던 문제(보관 장소·카테고리·장보기) → 바뀐 것이 있을 때만 기록
+- [ ] **테스트**: PostgreSQL 동시 요청 테스트, `cargo test` SQLite·PostgreSQL
+
+### Phase 61: 사진 첨부 메모리·방향 보완 (Android)
+3차 코드 점검(2026-12-14)에서 확인한 항목입니다.
+- [ ] **큰 사진 메모리**: 원본 해상도로 한 번에 디코딩해(50MP 이상이면 수백 MB) 메모리가 적은 기기에서 첨부 실패 → 크기만 먼저 읽고 `inSampleSize`로 줄여 디코딩
+- [ ] **회전 방향**: EXIF 방향 정보를 무시해 일부 기기 카메라 사진이 옆으로 누워 저장됨 → `ExifInterface`로 회전 반영
+- [ ] **용량 초과 결과**: 최저 품질로도 용량 제한을 넘으면 그대로 올려 서버가 `422`로 거절 → 크기를 더 줄여 다시 압축
+- [ ] **테스트**: 축소 비율·방향 계산 순수 함수 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -684,6 +705,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 59–61 등록(구현 전)** — 3차 코드 점검 결과: 소유자 없는 가구 방지·소유자 넘기기 API(59), 보관 장소·카테고리 동시 변경 안전성(60), 사진 첨부 메모리·방향(61). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 58 등록·구현** — 앱 AI 메뉴 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)과 맞춤. (`android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-14**: **Phase 57 CI 실패 수정** — 백업 스크립트의 `pipefail` + `grep -q` SIGPIPE 경합 제거. (`scripts/backup_db.sh`, `scripts/verify_backup.sh`)
 - **2026-12-14**: **Phase 56 구현** — AI 메뉴 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 워커 시간 초과·작업 중단 시 예약 추정치 기록(`TIMEOUT_ESTIMATE`), 사진 정리는 커밋 뒤 파일 삭제. 테스트 7개 추가(SQLite·PostgreSQL 각 247개 통과). (`server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs`, `server/src/services/media.rs`, `server/.env.example`, `server/tests/`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
