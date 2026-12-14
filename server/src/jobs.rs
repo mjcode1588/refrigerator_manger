@@ -27,6 +27,13 @@ pub async fn run_cleanup_once(state: &AppState) {
         Ok(_) => {}
         Err(e) => tracing::error!("AI usage log cleanup failed: {e}"),
     }
+    match crate::services::auth_cleanup::cleanup_expired_auth_rows(&state.db).await {
+        Ok((tokens, invites)) if tokens + invites > 0 => tracing::info!(
+            "Cleaned {tokens} expired refresh token(s) and {invites} expired invite code(s)."
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Expired auth row cleanup failed: {e}"),
+    }
 }
 
 /// 운영 환경에서 기동 60초 후 1차 실행, 이후 MEDIA_CLEANUP_INTERVAL_HOURS 마다 실행.

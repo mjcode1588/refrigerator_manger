@@ -583,6 +583,13 @@ Phase 46의 대기 체크와 냉장고 탭의 동기화 실패 표시는, 앱을
 - [ ] **실기기 확인**: 비행기 모드 해제 후 안내 띠가 저절로 사라지는지 *(KVM 없음 — Phase 46과 함께 확인)*
 - 범위 밖: 앱을 닫은 동안의 백그라운드 전송(WorkManager)
 
+### Phase 48: 만료된 로그인 토큰·초대 코드 정리
+`refresh_tokens`는 앱이 토큰을 갱신할 때마다 행이 하나씩 늘고, 만료·폐기된 행과 만료된 `invite_codes`를 지우는 곳이 없어 계속 쌓였습니다. 기존 주기 정리 작업에 추가합니다. 명세: [03-database-erd.md](../02-architecture/03-database-erd.md) 4.1·4.2
+- [x] **정리 함수 (`server/src/services/auth_cleanup.rs`)**: 만료 후 7일이 지난 리프레시 토큰·초대 코드 삭제. 폐기됐지만 만료 전인 토큰은 재사용 탐지용으로 유지
+- [x] **주기 작업 연결 (`server/src/jobs.rs`)**: 미디어·진단 리포트·AI 사용량 정리와 같은 주기로 실행(운영 환경). 새 환경 변수·마이그레이션 없음
+- [x] **테스트**: `tests/auth_security.rs` 3개(오래 만료된 토큰만 삭제, 폐기·미만료 토큰 유지, 오래 만료된 초대 코드만 삭제). `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 모드 각각 227개 통과
+- [ ] **운영 확인**: 배포 후 서버 로그의 `Cleaned N expired refresh token(s)` 기록 확인 (첫 실행에서 그동안 쌓인 행이 한 번에 삭제됨)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -595,6 +602,7 @@ Phase 46의 대기 체크와 냉장고 탭의 동기화 실패 표시는, 앱을
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 48 등록·구현** — 만료 후 7일 지난 리프레시 토큰·초대 코드를 주기 정리 작업에서 삭제. 서버 테스트 3개 추가(SQLite·PostgreSQL 각 227개 통과). 운영 확인은 미실시. (`server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `server/tests/auth_security.rs`, `docs/02-architecture/03-database-erd.md`)
 - **2026-12-14**: **Phase 47 등록·구현** — 연결 복구를 감지해 밀린 장보기 체크·동기화 실패를 스스로 다시 동기화. 테스트 5개 추가(전체 218개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 46 등록·구현** — 장보기 구매 체크를 기기에 먼저 반영하고 오프라인이면 대기 후 다음 동기화 때 전송. 테스트 9개 추가(전체 213개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Entities.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 45 등록·구현** — 백업 복원 자동 검증(`verify_backup.sh`)을 일일 백업에 연결, 통합 테스트 8개. 운영 VM 확인은 미실시. (`scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md`)

@@ -1,7 +1,7 @@
 # 03. 데이터베이스 설계 (DB 벤더 중립 ERD 및 호환성 가이드)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [보관 장소 및 재고 명세](../03-features/02-storage-and-inventory.md), [장보기 리스트 명세](../03-features/04-shopping-list.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -225,10 +225,11 @@ erDiagram
 - `users`: 자체 로그인용 `username`(64자, 유니크, Nullable), `password_hash`(255자, `scrypt` 솔트 해시, Nullable), `failed_login_attempts`(기본 0), `locked_until`(TIMESTAMPTZ, Nullable) 포함.
 - `social_accounts`: `(provider, provider_user_id)` 복합 유니크 제약(로컬 체험 로그인 `DEV` 및 레거시 호환용으로 테이블 유지).
 - `refresh_tokens`: SHA-256 해시(`token_hash`) 저장, 로그아웃/회전 시 `revoked_at` 기록.
+  - **보존 (Phase 48)**: 갱신할 때마다 새 행이 생기고 이전 행은 폐기 표시만 됩니다. 만료(`expires_at`) 후 7일이 지난 행은 주기 정리 작업(운영 환경, 기동 60초 후와 이후 `MEDIA_CLEANUP_INTERVAL_HOURS`마다)에서 삭제합니다. 폐기됐지만 아직 만료 전인 행은 재사용 탐지에 쓰이므로 남깁니다.
 
 ### 4.2 `households` / `household_members` / `invite_codes`
 - `household_members`: `(household_id, user_id)` 유니크 제약, `role`은 `OWNER` | `MEMBER`.
-- `invite_codes`: 영숫자 8자리 유니크 코드, 만료 시간(`expires_at`) 및 최대 사용 횟수(`max_uses`).
+- `invite_codes`: 영숫자 8자리 유니크 코드, 만료 시간(`expires_at`) 및 최대 사용 횟수(`max_uses`). 만료 후 7일이 지난 행은 같은 주기 정리 작업에서 삭제합니다(Phase 48).
 
 ### 4.3 `storage_locations` (자유 트리 구조)
 - `parent_id`: 최상위 보관 장소는 `NULL`, 하위 구역은 부모 `storage_locations.id` 참조.
@@ -345,3 +346,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-11-30 | `household_categories` 테이블·유니크/정렬 인덱스 추가 및 `items.category`/`shopping_items.category` 커스텀 코드 연동 명세 반영 (Phase 8) | `docs/02-architecture/03-database-erd.md` |
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — 지원 DB를 PostgreSQL(운영/Supabase) + SQLite(개발·테스트)로 정리(Oracle ADB 지원 종료), 타입 매핑표를 PostgreSQL/SQLite 기준으로 교체, 마이그레이션 관리 위치(`server/migrations/{postgres,sqlite}/`, `alembic_version` 호환) 및 SQLite `0005`~`0007` PK 보정 명시 | `server/migrations/`, `server/src/db/migrate.rs`, `docs/02-architecture/03-database-erd.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트)** — `item_lots` 테이블(수량·유통기한·개봉일·상태), `items.quantity`/`expiry_date`를 ACTIVE 묶음 합계·최솟값 캐시로 정의, 인덱스 `(item_id, status)`·`(household_id, status, expiry_date)`, 마이그레이션 `0012_add_item_lots` 백필 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0012_add_item_lots.sql` |
+| 2026-12-14 | **Phase 48** — `refresh_tokens`·`invite_codes` 만료 후 7일 경과 행 주기 삭제 규칙 추가(4.1, 4.2) | `server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `docs/02-architecture/03-database-erd.md` |
