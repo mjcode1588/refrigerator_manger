@@ -93,6 +93,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import com.fridge.manager.core.coroutines.runCatchingCancellable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -824,6 +825,24 @@ class FridgeRepository @Inject constructor(
         }
         return sent
     }
+
+    /**
+     * Phase 55: 로그아웃 전에 모든 가구의 보내지 못한 구매 체크를 보낸다.
+     * 가구마다 [flushPendingShoppingPurchases] 를 재사용하고, 연결 문제·서버 오류·시간 초과로 실패한 가구는 건너뛴다.
+     * 보내지 못하고 남은 체크 건수를 돌려준다 (0 이면 안심하고 지워도 됨).
+     */
+    suspend fun flushPendingShoppingPurchasesBeforeLogout(timeoutMs: Long = 5_000L): Int {
+        val householdIds = shoppingItemDao.getAllPendingPurchases().map { it.householdId }.distinct()
+        for (householdId in householdIds) {
+            runCatchingCancellable {
+                withTimeout(timeoutMs) { flushPendingShoppingPurchases(householdId) }
+            }
+        }
+        return countPendingShoppingPurchases()
+    }
+
+    /** Phase 55: 모든 가구에서 서버에 보내지 못한 구매 체크 건수 */
+    suspend fun countPendingShoppingPurchases(): Int = shoppingItemDao.getAllPendingPurchases().size
 
     /** Phase 47: 서버에 보내지 못한 구매 체크가 남아 있는지 */
     suspend fun hasPendingShoppingPurchases(householdId: Long): Boolean =

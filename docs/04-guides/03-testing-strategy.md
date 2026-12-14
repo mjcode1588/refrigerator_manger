@@ -198,6 +198,16 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*notification*'`
 - 실제 알림 표시·권한 대화상자·시스템 설정 이동은 실기기에서 확인합니다.
 
+### 3.7 Room 스키마 보존·로그아웃 전 대기 체크 전송 테스트 (Phase 55, `src/test`)
+
+- **스키마 내보내기**: `AppDatabase`는 `exportSchema = true`이고 KSP 인자 `room.schemaLocation`으로 `android/app/schemas/<DB 클래스>/<버전>.json`을 만듭니다(`assembleDebug`·컴파일 때 생성). **엔티티를 바꾸면 버전을 올리고, 새 JSON을 함께 커밋하며, `Migration`을 작성**합니다. 스키마 폴더는 `debug`·`androidTest` assets로 등록되어 있습니다. Robolectric은 `test` 소스 세트 assets가 아니라 앱의 `mergeDebugAssets`를 읽기 때문에 `debug`에 넣었으며, debug APK에만 JSON 몇 KB가 들어가고 release APK에는 들어가지 않습니다.
+- **`AppDatabaseSchemaTest`(2개, Robolectric + `room-testing`)**: `MigrationTestHelper`로 보관한 v6 스키마 DB를 만들고 대기 체크 행을 넣은 뒤, 앱과 같은 빌더 설정(`AppModule.applyMigrationPolicy()`)으로 열어 행이 남는지 확인합니다. 엔티티를 바꾸고 버전·JSON을 그대로 두면 Room 식별 해시 불일치로 실패합니다. 스키마 기록이 없는 v5 DB는 지우고 v6으로 다시 만드는지도 확인합니다.
+- **v7 이후 마이그레이션 테스트**: 버전을 올릴 때 `helper.createDatabase(name, 6)` → `helper.runMigrationsAndValidate(name, 7, true, MIGRATION_6_7)` 테스트를 같은 클래스에 추가합니다.
+- **`LogoutPendingFlushTest`(4개, Robolectric + 메모리 Room + MockWebServer, 3.4와 같은 구성)**: 두 가구에 걸친 대기 체크 3건을 모두 보내면 남은 건수 0(대화상자 없음), 오프라인이면 3건 그대로 보고, 한 가구만 `503`이면 그 가구 건수만 남음, 대기 체크가 없으면 요청 없음.
+- **`LogoutPendingDecisionTest`(4개, 순수 JVM)**: 남은 건수 → 바로 로그아웃/확인 대화상자 결정과 안내 문구.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*AppDatabaseSchemaTest' --tests '*LogoutPending*'`
+- 대화상자 표시·버튼 동작(`MainViewModel`·Compose)은 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -275,6 +285,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 55 반영** — 3.7절 신설(`AppDatabaseSchemaTest` 2개, `LogoutPendingFlushTest` 4개, `LogoutPendingDecisionTest` 4개), Room 스키마 JSON 보관·`room-testing` 단위 테스트 의존성 추가. 순수 JVM 4개는 컴파일된 클래스로 직접 실행해 통과, Robolectric 6개와 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). `assembleDebug`·`compileDebugUnitTestKotlin` 성공. (`android/app/build.gradle.kts`, `android/app/schemas/`, `android/app/src/test/java/com/fridge/manager/core/database/AppDatabaseSchemaTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LogoutPendingFlushTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/LogoutPendingDecisionTest.kt`)
 - **2026-12-14**: **Phase 52 반영** — 3.6절 신설(`ExpiryAlertScheduleTest` 12개, `NotificationPermissionStateTest` 6개, `ExpiryCheckSchedulerTest` 5개). 순수 JVM 18개 통과, `ExpiryCheckSchedulerTest`와 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/ExpiryCheckSchedulerTest.kt`, `android/app/build.gradle.kts`)
 - **2026-12-14**: **Phase 54 반영** — `inventory_hardening.rs` 2개(과거 달에 소비·폐기한 품목에 사진 정리·카테고리 삭제·보관 장소 `move` 삭제·완료 품목 수정 후 월별 통계 불변, `0013` 백필), `input_validation.rs` 1개(소비·묶음 소비·개봉 수량 반올림·상한) 추가. 2.1절 개수 갱신(단위 62개 + 통합 178개 = 240개, SQLite·PostgreSQL 16 모드 각각 통과), DB 호환성 마이그레이션 범위 `0013`까지. (`server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`)
 - **2026-12-14**: **Phase 53 반영** — 3.5절 신설(`RunCatchingCancellableTest` 5개, `KstTodayTest` 3개, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). 컴파일만 확인, 실행은 Maven Central `429`로 로컬 미실시(CI 확인 필요, 예상 236개). (`android/app/src/test/java/com/fridge/manager/`)

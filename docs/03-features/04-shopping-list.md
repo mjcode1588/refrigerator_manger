@@ -78,7 +78,13 @@
 - **화면**: 대기 중인 체크가 있으면 목록 위에 안내 띠(`체크 N건을 기기에 저장했어요. 연결되면 자동으로 반영됩니다.` + `지금 반영`)가 나오고, 해당 행의 보조 문구에 `반영 대기`가 붙습니다. 안내 띠는 냉장고 탭의 동기화 실패 띠와 같은 모양입니다.
 - **범위 밖**: 품목 추가·수정·삭제, `완료 비우기`, `냉장고에 넣기`는 지금처럼 연결이 있어야 합니다. 앱을 닫은 동안의 자동 전송(백그라운드 작업)은 하지 않으며, 앱을 다시 열어 서버에 연결될 때 보냅니다.
 - **연결 복구 자동 동기화 (Phase 47)**: 앱이 켜져 있는 동안 기기의 연결이 끊겼다가 돌아오면, 보내지 못한 체크나 동기화 실패 표시가 있을 때 1.5초 뒤 스스로 동기화합니다. 밀린 일이 없으면 아무것도 하지 않습니다. 시작 화면이 연결 실패 상태였다면 연결 확인을 다시 시도합니다.
-- **주의**: 대기 값은 Room 캐시(`shopping_items.pendingPurchased`)에 있습니다. 로그아웃하거나 앱 데이터를 지우면 보내지 못한 체크도 함께 사라집니다.
+- **주의**: 대기 값은 Room 캐시(`shopping_items.pendingPurchased`)에 있습니다. 앱 데이터를 지우면 보내지 못한 체크도 함께 사라집니다.
+- **로그아웃 전 전송 (Phase 55)**: `전체` 탭에서 로그아웃을 확인하면, 캐시를 지우기 전에 모든 가구의 보내지 못한 체크를 먼저 서버에 보냅니다(가구마다 최대 5초, 다음 동기화 때와 같은 전송 규칙).
+  - 모두 보냈으면 그대로 로그아웃합니다.
+  - 연결 문제·서버 오류로 남은 체크가 있으면 확인 대화상자 `보내지 못한 장보기 체크 N건이 있어요. 로그아웃하면 사라져요.`(`로그아웃` / `취소`)를 띄웁니다. `로그아웃`은 남은 체크를 지우고 로그아웃, `취소`는 로그아웃하지 않고 체크를 남겨 다음 동기화 때 보냅니다.
+  - 대화상자는 기존 로그아웃 확인 대화상자와 같은 모양(`AlertDialog` + `FreshKitchenColors`)이라 별도 Stitch 시안은 만들지 않았습니다.
+  - **세션 만료(Phase 53)**: 토큰 갱신이 거절되어 토큰이 이미 지워진 경우에는 보낼 수도 물을 수도 없으므로, 남은 체크는 확인 없이 다른 캐시와 함께 지워집니다.
+- **앱 업데이트 (Phase 55)**: Room 스키마를 저장소에 보관하고 v6 이후 버전은 `Migration`을 작성하도록 바꿔, 앱 업데이트로 DB 구조가 바뀌어도 대기 체크가 경고 없이 지워지지 않습니다.
 
 ---
 
@@ -86,6 +92,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 55 — 로그아웃 전 보내지 못한 체크 전송·남으면 확인 대화상자, 세션 만료 시 동작, 앱 업데이트 시 대기 체크 보존(3.1) | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/LogoutPendingDecision.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt` |
 | 2026-12-14 | Phase 51 — `냉장고에 넣기` 동시 중복 입고 방지(`409 SHOPPING_ITEM_ALREADY_MOVED`) | `docs/03-features/04-shopping-list.md`, `server/src/routes/shopping_items.rs` |
 | 2026-12-14 | Phase 47 — 연결 복구 자동 동기화 추가(3.1) | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-14 | Phase 46 — 3.1 오프라인 구매 체크(기기 우선 반영, 대기·재전송, 안내 띠) 추가 | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt` |

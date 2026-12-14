@@ -80,6 +80,10 @@ interface ShoppingItemDao {
     @Query("SELECT * FROM shopping_items WHERE householdId = :householdId AND pendingPurchased IS NOT NULL ORDER BY id ASC")
     suspend fun getPendingPurchases(householdId: Long): List<ShoppingItemEntity>
 
+    /** Phase 55: 모든 가구의 보내지 못한 구매 체크 (로그아웃 전 전송·남은 건수 확인) */
+    @Query("SELECT * FROM shopping_items WHERE pendingPurchased IS NOT NULL ORDER BY householdId ASC, id ASC")
+    suspend fun getAllPendingPurchases(): List<ShoppingItemEntity>
+
     /** Phase 46: 구매 체크를 기기에 먼저 반영한다. [pending] 이 null 이 아니면 서버 반영 대기 상태. */
     @Query(
         "UPDATE shopping_items SET isPurchased = :isPurchased, purchasedAt = :purchasedAt, " +
