@@ -13,7 +13,8 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiPath, ClientIp};
 use crate::rate_limit::Bucket;
 use crate::services::media::{
-    extract_household_id_from_media_key, resolve_media_path, save_media_bytes,
+    check_media_upload_allowed, extract_household_id_from_media_key, mark_media_uploaded,
+    resolve_media_path, save_media_bytes,
 };
 use crate::state::AppState;
 
@@ -53,7 +54,15 @@ async fn upload_media_object(
             &mut parts, &state,
         )
         .await?;
-    check_membership(&state, &image_key, &user).await?;
+    // Phase 62: 가구 구성원 + 발급된 키·발급자·만료·품목 미연결 확인 (본문을 읽기 전에 먼저 거절).
+    let image_key = image_key.trim_start_matches('/').to_string();
+    let household_id = extract_household_id_from_media_key(&image_key)?;
+    {
+        let mut tx = state.db.begin().await?;
+        get_household_membership(&mut tx, household_id, &user).await?;
+        check_media_upload_allowed(&mut tx, &image_key, household_id, user.id, false).await?;
+        tx.commit().await?;
+    }
 
     let max_bytes = if image_key.ends_with("_thumb.webp") {
         state.settings.media_max_thumb_bytes
@@ -71,7 +80,13 @@ async fn upload_media_object(
             ));
         }
     };
+    // 본문을 다 받은 뒤 키 행을 잠그고 다시 확인한 다음 저장·업로드 시각을 기록한다. 그사이 품목에
+    // 연결되었으면 덮어쓰지 않는다. 품목에 연결되기 전 같은 사용자의 재전송은 덮어쓴다(재시도 허용).
+    let mut tx = state.db.begin().await?;
+    check_media_upload_allowed(&mut tx, &image_key, household_id, user.id, true).await?;
     save_media_bytes(&state.settings, &image_key, &payload).await?;
+    mark_media_uploaded(&mut tx, &image_key).await?;
+    tx.commit().await?;
     Ok(Json(json!({"image_key": image_key, "status": "uploaded"})))
 }
 

@@ -26,8 +26,9 @@ use crate::services::categories::validate_category_code;
 use crate::services::household_lock::key_share_suffix;
 use crate::services::locations::{StorageLocation, build_location_paths, collect_descendant_ids};
 use crate::services::media::{
-    build_media_url, build_upload_url, delete_media_file, extract_household_id_from_media_key,
-    generate_item_image_keys,
+    MEDIA_UPLOAD_TTL_SECONDS, build_media_url, build_upload_url, check_media_key_claimable,
+    claim_media_key, delete_media_file, extract_household_id_from_media_key,
+    generate_item_image_keys, record_issued_media_keys, release_media_keys,
 };
 use crate::state::AppState;
 use crate::time::{KST, serde_dt, today_kst, utc_now};
@@ -354,8 +355,13 @@ async fn location_belongs(tx: &mut Tx, location_id: i64, household_id: i64) -> A
     })
 }
 
-/// `_validate_item_image_key`
-fn validate_item_image_key(household_id: i64, key: Option<&str>) -> AppResult<Option<String>> {
+/// `_validate_item_image_key`. `kind` 는 `detail`·`thumb` — Phase 62 부터 키 종류도 맞아야 한다
+/// (detail 키를 thumb 칸에 넣으면 한 파일을 두 칸이 가리켜 한쪽 교체가 다른 쪽 파일을 지운다).
+fn validate_item_image_key(
+    household_id: i64,
+    key: Option<&str>,
+    kind: &str,
+) -> AppResult<Option<String>> {
     let Some(key) = key else {
         return Ok(None);
     };
@@ -368,6 +374,13 @@ fn validate_item_image_key(household_id: i64, key: Option<&str>) -> AppResult<Op
         return Err(AppError::new(
             "INVALID_MEDIA_KEY",
             "현재 가구에 속하지 않은 미디어 키입니다.",
+            400,
+        ));
+    }
+    if !clean.ends_with(&format!("_{kind}.webp")) {
+        return Err(AppError::new(
+            "INVALID_MEDIA_KEY",
+            format!("{kind} 사진 키가 아닙니다."),
             400,
         ));
     }
@@ -707,12 +720,22 @@ async fn create_photo_upload_url(
         ));
     }
     let (detail, thumb) = generate_item_image_keys(member.household_id);
+    // Phase 62: 발급 기록 — 발급된 키만 업로드·품목 연결을 허용한다.
+    let mut tx = state.db.begin().await?;
+    record_issued_media_keys(
+        &mut tx,
+        member.household_id,
+        member.user.id,
+        &[&detail, &thumb],
+    )
+    .await?;
+    tx.commit().await?;
     Ok(Json(PhotoUploadUrlResponse {
         detail_upload_url: build_upload_url(&state.settings, &detail),
         thumb_upload_url: build_upload_url(&state.settings, &thumb),
         detail_image_key: detail,
         thumb_image_key: thumb,
-        expires_in_seconds: 300,
+        expires_in_seconds: MEDIA_UPLOAD_TTL_SECONDS,
     }))
 }
 
@@ -816,8 +839,14 @@ async fn create_item(
         ));
     }
     let category = validate_category_code(&mut tx, household_id, &body.category).await?;
-    let detail_key = validate_item_image_key(household_id, body.detail_image_key.as_deref())?;
-    let thumb_key = validate_item_image_key(household_id, body.thumb_image_key.as_deref())?;
+    let detail_key =
+        validate_item_image_key(household_id, body.detail_image_key.as_deref(), "detail")?;
+    let thumb_key =
+        validate_item_image_key(household_id, body.thumb_image_key.as_deref(), "thumb")?;
+    // Phase 62: 발급·업로드된, 다른 품목이 쓰지 않는 키만 (행 잠금 → 아래에서 연결 기록)
+    for key in [&detail_key, &thumb_key].into_iter().flatten() {
+        check_media_key_claimable(&mut tx, household_id, key, None).await?;
+    }
     let now = utc_now();
     let id = tx
         .insert_returning_id(
@@ -845,6 +874,9 @@ async fn create_item(
             ],
         )
         .await?;
+    for key in [&detail_key, &thumb_key].into_iter().flatten() {
+        claim_media_key(&mut tx, key, id).await?;
+    }
     for lot in &new_lots {
         insert_lot(&mut tx, id, household_id, user_id, lot).await?;
     }
@@ -1038,32 +1070,35 @@ async fn update_item(
     } else if let Some(m) = &body.memo {
         item.memo = m.clone();
     }
-    let mut files_to_delete: Vec<String> = Vec::new();
+    let mut released_keys: Vec<String> = Vec::new();
     if body.clear_images {
-        files_to_delete.extend(item.detail_image_key.take().filter(|k| !k.is_empty()));
-        files_to_delete.extend(item.thumb_image_key.take().filter(|k| !k.is_empty()));
+        released_keys.extend(item.detail_image_key.take().filter(|k| !k.is_empty()));
+        released_keys.extend(item.thumb_image_key.take().filter(|k| !k.is_empty()));
     } else {
-        if body.detail_image_key.is_some() {
-            let new_key = validate_item_image_key(household_id, body.detail_image_key.as_deref())?;
-            if let Some(old) = &item.detail_image_key
-                && !old.is_empty()
-                && Some(old) != new_key.as_ref()
-            {
-                files_to_delete.push(old.clone());
+        let item_id = item.id;
+        for (kind, requested, slot) in [
+            ("detail", &body.detail_image_key, &mut item.detail_image_key),
+            ("thumb", &body.thumb_image_key, &mut item.thumb_image_key),
+        ] {
+            if requested.is_none() {
+                continue;
             }
-            item.detail_image_key = new_key;
-        }
-        if body.thumb_image_key.is_some() {
-            let new_key = validate_item_image_key(household_id, body.thumb_image_key.as_deref())?;
-            if let Some(old) = &item.thumb_image_key
-                && !old.is_empty()
-                && Some(old) != new_key.as_ref()
-            {
-                files_to_delete.push(old.clone());
+            let new_key = validate_item_image_key(household_id, requested.as_deref(), kind)?;
+            if new_key.as_ref() == slot.as_ref() {
+                // 지금 쓰는 키를 그대로 보내면 바뀌는 것이 없다 (마이그레이션 전 키 포함).
+                continue;
             }
-            item.thumb_image_key = new_key;
+            if let Some(k) = &new_key {
+                // Phase 62: 발급·업로드된, 다른 품목이 쓰지 않는 키만 연결
+                check_media_key_claimable(&mut tx, household_id, k, Some(item_id)).await?;
+                claim_media_key(&mut tx, k, item_id).await?;
+            }
+            released_keys.extend(slot.take().filter(|k| !k.is_empty()));
+            *slot = new_key;
         }
     }
+    // 교체·삭제된 키의 발급 기록을 지우고, 커밋 뒤 지울 파일을 정한다 (다른 품목이 쓰는 파일은 남김).
+    let files_to_delete = release_media_keys(&mut tx, item.id, &released_keys).await?;
     item.updated_by = member.user.id;
 
     save_item(&mut tx, &original, &item).await?;
@@ -1351,6 +1386,7 @@ async fn delete_item(
         .filter(|k| !k.is_empty())
         .cloned()
         .collect();
+    let old_keys = release_media_keys(&mut tx, item_id, &old_keys).await?;
     tx.execute("DELETE FROM items WHERE id = $1", params![item_id])
         .await?;
     record_activity(

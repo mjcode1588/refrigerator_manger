@@ -84,7 +84,12 @@
   - 모두 보냈으면 그대로 로그아웃합니다.
   - 연결 문제·서버 오류로 남은 체크가 있으면 확인 대화상자 `보내지 못한 장보기 체크 N건이 있어요. 로그아웃하면 사라져요.`(`로그아웃` / `취소`)를 띄웁니다. `로그아웃`은 남은 체크를 지우고 로그아웃, `취소`는 로그아웃하지 않고 체크를 남겨 다음 동기화 때 보냅니다.
   - 대화상자는 기존 로그아웃 확인 대화상자와 같은 모양(`AlertDialog` + `FreshKitchenColors`)이라 별도 Stitch 시안은 만들지 않았습니다.
-  - **세션 만료(Phase 53)**: 토큰 갱신이 거절되어 토큰이 이미 지워진 경우에는 보낼 수도 물을 수도 없으므로, 남은 체크는 확인 없이 다른 캐시와 함께 지워집니다.
+  - **세션 만료(Phase 53 → Phase 64)**: 토큰 갱신이 거절되어 토큰이 이미 지워진 경우에는 보낼 수도 물을 수도 없습니다. Phase 64부터는 남은 체크를 지우지 않고 보관합니다.
+    - 캐시를 지우기 직전, 대기 체크가 있는 장보기 행을 체크한 사용자 id와 함께 기기 보관함(`PendingPurchaseVault`, 앱 전용 SharedPreferences)에 옮깁니다. 행 값 전체를 그대로 담습니다.
+    - **같은 사용자가 다시 로그인**하면 보관한 행을 대기 상태 그대로 Room에 다시 넣고 보관함을 비웁니다. 전송은 기존 경로를 그대로 씁니다: 장보기 목록을 받기 전 전송(서버에서 지워진 품목 `404`는 버림, 받아 주지 않는 요청 `400`·`403`·`409`·`422`는 대기 해제), 연결 문제면 대기로 남아 연결 복구(Phase 47)·다음 동기화 때 다시 보내고, 로그아웃할 때는 위 확인 절차를 거칩니다. 지금 보고 있지 않은 가구의 체크는 그 가구로 전환할 때 보냅니다.
+    - **다른 사용자가 로그인**하면 보관함을 버립니다(다른 사람 계정으로 보내지 않음). 체크한 사용자를 알 수 없는 보관분도 버립니다.
+    - 만료 신호를 처리하기 전에 앱이 종료되어 캐시가 남아 있었다면, 다음 로그인이 같은 사용자일 때는 남은 체크를 그대로 보내고 다른 사용자일 때는 캐시를 모두 지웁니다.
+    - 직접 로그아웃(위 확인 절차)은 보관함도 함께 지웁니다.
 - **앱 업데이트 (Phase 55)**: Room 스키마를 저장소에 보관하고 v6 이후 버전은 `Migration`을 작성하도록 바꿔, 앱 업데이트로 DB 구조가 바뀌어도 대기 체크가 경고 없이 지워지지 않습니다.
 
 ---
@@ -94,6 +99,7 @@
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
 | 2026-12-14 | Phase 63 — 여러 항목 `냉장고에 넣기` 시 장보기 행·합칠 품목 행을 id 순으로 먼저 잠가 교착 방지 | `docs/03-features/04-shopping-list.md`, `server/src/routes/shopping_items.rs` |
+| 2026-12-14 | Phase 64 — 세션 만료 시 보내지 못한 체크를 사용자와 함께 보관, 같은 사용자 재로그인 때 전송·다른 사용자면 삭제(3.1) | `android/app/src/main/java/com/fridge/manager/core/datastore/PendingPurchaseVault.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-14 | Phase 55 — 로그아웃 전 보내지 못한 체크 전송·남으면 확인 대화상자, 세션 만료 시 동작, 앱 업데이트 시 대기 체크 보존(3.1) | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/LogoutPendingDecision.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt` |
 | 2026-12-14 | Phase 51 — `냉장고에 넣기` 동시 중복 입고 방지(`409 SHOPPING_ITEM_ALREADY_MOVED`) | `docs/03-features/04-shopping-list.md`, `server/src/routes/shopping_items.rs` |
 | 2026-12-14 | Phase 47 — 연결 복구 자동 동기화 추가(3.1) | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

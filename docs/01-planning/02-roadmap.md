@@ -663,6 +663,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 - [x] **컨테이너 로그·메모리**: `server/compose.prod.yml`의 `api`·`caddy`·`postgres`에 로그 크기 제한(`max-size`·`max-file`), 메모리 한도는 VM 여유를 계산해 보수적으로
 - [x] **테스트**: `scripts/tests`에 백업 스크립트 실패 경로 테스트, `shellcheck`, `docker compose config` 검증
 - [x] **CI 실패 수정 (2026-12-14)**: PR 검사 `Scripts unit tests`에서 `test_local_db_configured_but_postgres_not_running_fails`가 1회 실패 — `set -o pipefail` 아래 `printf … | tr … | grep -qx`는 `grep`이 첫 줄에서 끝나면 앞 명령이 SIGPIPE로 실패해 `local-db`가 있어도 "없음"으로 판정될 수 있었음(운영 VM에서도 같은 경합). `docker compose ps … | grep -qx postgres`도 같은 문제라, 새 실패 처리 규칙과 겹치면 정상 백업을 실패로 표시할 수 있었음 → `backup_db.sh`·`verify_backup.sh`에서 파이프+`grep -q` 대신 출력을 변수로 받아 bash 패턴으로 비교(`profile_enabled`, `postgres_running`). 해당 테스트 20회 연속·`scripts/tests` 전체 5회 연속 통과
+- [x] **마이그레이션 뒤 되돌리기 생략 (교차 검토 2026-12-14)**: 새 버전이 DB 마이그레이션을 적용한 뒤 헬스체크에 실패하면, 이전 이미지는 `알 수 없는 리비전`으로 기동하지 못해 늦게라도 뜰 수 있던 새 버전을 기동 불가 상태로 바꿨음 → 로컬 PostgreSQL이면 전환 전·후 `alembic_version`을 비교해 바뀌었으면 되돌리지 않고 새 버전을 둔 채 실패로 끝냄(`deploy-server.yml`). 원격 스크립트 `bash -n`·`shellcheck` 통과
 - [ ] **운영 확인**: 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인(정적 검증 + 모의 실행)했고 실제 실패 배포는 겪어 보지 않음 → 다음 실제 배포에서 로그의 `Previous state: commit …, api image …` 줄과 `:previous` 태그 생성, `setup-oci-backup.yml`과의 대기 동작을 확인. VM의 `/etc/systemd/system/fridge-db-backup.service`를 새 단위로 다시 설치(`install` + `daemon-reload`)한 뒤 다음 백업에서 `backup.log` 확인
   - 주의: 이 PR은 Phase 54 마이그레이션 `0013_add_item_finished_at`을 함께 배포하므로, 첫 배포에서 마이그레이션 적용 후 헬스체크가 실패하면 이전 바이너리가 새 마이그레이션을 몰라 되돌리기가 동작하지 않음 → 첫 배포는 직접 지켜보고, 실패 시 `01-backend-setup.md` 7절 수동 복구 절차를 따름
 
@@ -698,10 +699,11 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 62: 사진 키 발급 기록·재사용 방지 (서버)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 지금은 형식만 맞으면 어떤 키로든 업로드·품목 등록이 되어, 같은 키를 두 품목이 공유하면 한쪽 삭제·사진 교체가 다른 품목의 사진까지 지우고, 기존 파일을 덮어쓸 수 있습니다. 업로드 뒤 품목 등록이 실패한 파일은 계속 남습니다.
-- [ ] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부
-- [ ] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부
-- [ ] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함
+- [x] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부 — `media_uploads`(마이그레이션 `0014`, 기존 품목 키 백필). 미발급 `404 MEDIA_KEY_NOT_ISSUED`, 발급자 아님 `403`, 만료 `410 MEDIA_UPLOAD_EXPIRED`, 품목에 연결된 키 `409 MEDIA_ALREADY_UPLOADED`. 연결 전 같은 사용자의 재업로드는 허용(앱 네트워크 재시도·토큰 갱신 재전송 대비)
+- [x] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부 — `400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, detail·thumb 종류 불일치 `400 INVALID_MEDIA_KEY`, 같은 트랜잭션에서 연결 기록. 교체·삭제·품목 삭제·보관 장소 일괄 삭제 때 기록 정리, 다른 품목이 쓰는 파일은 남김
+- [x] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제 — 만료 24시간 뒤, DB 커밋 후 파일 삭제
+- [x] **사진 정리 경합(코드 점검 추가)**: 소비·폐기 후 `detail` 사진 정리가 대상을 고른 뒤 품목이 다시 `ACTIVE`가 되거나 사진이 바뀌면 새 키를 비우고 옛 파일을 지우던 문제 — 키·상태·기준 시각이 그대로일 때만 비우고, 비운 경우에만 파일 삭제
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함 — 7개 추가, SQLite·PostgreSQL 각 265개 통과. 운영(PostgreSQL) 배포 전 공유 키 확인 쿼리는 [DB ERD 4.4.2절](../02-architecture/03-database-erd.md) 참고
 
 ### Phase 63: 잠금 순서·교착 방지 (서버)
 오늘 병합한 Phase 50–62 전체 diff 교차 검토(2026-12-14)에서 확인한, 여러 작업이 만나는 지점의 경합입니다.
@@ -713,9 +715,9 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보존 (Android)
 교차 검토(2026-12-14)에서 확인: Phase 53 세션 만료 정리가 Phase 55에서 지키려던 보내지 못한 장보기 체크(`pendingPurchased`)를 묻지 않고 지웁니다(오프라인에서 체크 → 리프레시 토큰 만료 후 복귀).
-- [ ] **보존**: 세션 만료 시 대기 체크가 있는 장보기 행은 지우지 않고 소유 사용자와 함께 보관, 같은 사용자가 다시 로그인하면 전송, 다른 사용자가 로그인하면 삭제
-- [ ] **이벤트 유실 방지**: 화면이 구독하지 않는 동안 난 세션 만료 이벤트도 다음 구독 때 처리
-- [ ] **테스트**: 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
+- [x] **보존**: 세션 만료 시 대기 체크가 있는 장보기 행은 지우지 않고 소유 사용자와 함께 보관, 같은 사용자가 다시 로그인하면 전송, 다른 사용자가 로그인하면 삭제 — `PendingPurchaseVault`(앱 전용 SharedPreferences, 사용자 id는 로그인·사용자 정보 조회 때 기록), 재로그인 시 Room에 대기 상태로 되살려 기존 전송 경로 재사용
+- [x] **이벤트 유실 방지**: 화면이 구독하지 않는 동안 난 세션 만료 이벤트도 다음 구독 때 처리 — `SessionEvents.expiredPending`(상태) + `consumeExpired()`(한 번만), 로그인 직전에도 처리·로그인과 직렬화
+- [x] **테스트**: 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug` — 순수 JVM 15개 직접 실행 통과, `assembleDebug` 성공. Robolectric·전체 `testDebugUnitTest`는 Maven Central `429`로 로컬 미실행 → CI 확인 → **PR #13 CI(`9da7606`)에서 `testDebugUnitTest` 전체(Robolectric 포함)·`assembleDebug` 통과**
 
 ---
 
@@ -730,6 +732,9 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 ## 변경 이력
 
 - **2026-12-14**: **Phase 63 구현** — 전역 잠금 순서(가구 advisory lock → 보관 장소 행 → 장보기 행 → 품목 행 → 묶음 행, 같은 단계는 id 순)를 `household_lock.rs`에 문서화하고 맞춤: `냉장고에 넣기`는 장보기 행·합칠 품목 행을 id 순으로 먼저 잠금(잠그기 전에 보이던 행이 사라지면 Phase 51과 같이 `409 SHOPPING_ITEM_ALREADY_MOVED`), 카테고리 삭제는 카테고리 가구 잠금 뒤 장보기 → 품목 순으로 id 순 잠금 후 일괄 수정, 품목 수정은 이동할 장소를 품목보다 먼저 확인·잠금, 로그인 실패 카운터는 잠금 만료 판단까지 한 문장 `UPDATE … CASE`로 처리. 테스트 4개 추가(SQLite·PostgreSQL 각 262개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 62 구현** — 사진 업로드 키 발급 기록 `media_uploads`(마이그레이션 `0014_add_media_uploads`, 기존 품목 키를 연결된 키로 백필), 발급된 키만·발급자만·만료(300초) 전 업로드, 품목 연결 전 같은 사용자 재업로드 허용·연결 후 `409 MEDIA_ALREADY_UPLOADED`, 품목 등록·수정 시 미발급·업로드 전·다른 품목 키 거부(같은 트랜잭션에서 연결), 사진 교체·삭제·품목 삭제·보관 장소 일괄 삭제·`detail` 정리 때 기록 정리, 만료 24시간 지난 미사용 키·파일 주기 정리(커밋 뒤 파일 삭제), `detail` 사진 정리 경합 수정. 앱 변경 없음. 테스트 7개 추가(SQLite·PostgreSQL 각 265개 통과). (`server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql`, `server/src/db/migrate.rs`, `server/src/services/media.rs`, `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/routes/locations.rs`, `server/src/jobs.rs`, `server/tests/media_uploads.rs`, `server/tests/inventory_locations_items.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 64 구현** — 세션 만료(토큰 갱신 거절) 시 보내지 못한 장보기 체크를 Room에서 지우기 전 사용자 id와 함께 기기 보관함(`PendingPurchaseVault`)에 옮기고, 같은 사용자가 다시 로그인하면 Room에 대기 상태로 되살려 기존 전송 경로(목록 새로고침 전 전송·`404` 삭제·연결 문제면 대기 유지·연결 복구·로그아웃 전 확인)로 보냄, 다른 사용자가 로그인하면 버림(처리 전 앱 종료로 남은 이전 사용자 캐시도 삭제). 직접 로그아웃은 Phase 55 그대로·보관함도 삭제. 만료 신호를 `SharedFlow` 이벤트에서 상태(`expiredPending` + `consumeExpired()`)로 바꿔 구독 전 만료도 처리, 로그인 직전 남은 만료를 먼저 처리하고 로그인과 직렬화. 테스트 17개 추가·1개 교체(순수 JVM 15개 직접 실행 통과, Robolectric과 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI 확인)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/datastore/PendingPurchaseVault.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/SessionEvents.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-14**: **Phase 57 보완** — 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않음. (`.github/workflows/deploy-server.yml`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-14**: **Phase 63·64 등록(구현 전)** — 오늘 변경 전체 교차 검토 결과: 잠금 순서·교착 방지(63), 세션 만료 시 보내지 못한 장보기 체크 보존(64). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 62 등록(구현 전)** — 사진 키 발급 기록·재사용 방지·미사용 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 59·60 병합, Phase 60 보완** — 기본 카테고리 첫 생성 동시 요청 `500` 수정. 병합 후 `cargo test` SQLite·PostgreSQL 각 258개 통과. (`server/src/services/categories.rs`, `server/tests/concurrency.rs`)

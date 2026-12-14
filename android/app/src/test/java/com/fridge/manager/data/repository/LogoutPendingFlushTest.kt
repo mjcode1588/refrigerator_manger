@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.fridge.manager.core.database.AppDatabase
+import com.fridge.manager.core.datastore.InMemoryVaultStore
+import com.fridge.manager.core.datastore.PendingPurchaseVault
 import com.fridge.manager.core.datastore.TokenCipher
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.di.AppModule
@@ -42,6 +44,7 @@ class LogoutPendingFlushTest {
     private lateinit var server: MockWebServer
     private lateinit var db: AppDatabase
     private lateinit var repository: FridgeRepository
+    private val vault = PendingPurchaseVault(InMemoryVaultStore())
 
     @Volatile
     private var offline = false
@@ -76,6 +79,7 @@ class LogoutPendingFlushTest {
             categoryDao = db.categoryDao(),
             appDatabase = db,
             tokenStorage = TokenStorage(context, TokenCipher()),
+            pendingPurchaseVault = vault,
             buildLocationTreeUseCase = BuildLocationTreeUseCase(),
             calculateDDayUseCase = CalculateDDayUseCase(),
         )
@@ -175,5 +179,35 @@ class LogoutPendingFlushTest {
 
         assertEquals(0, repository.flushPendingShoppingPurchasesBeforeLogout())
         assertEquals(before, server.requestCount)
+    }
+
+    /** Phase 64: 세션 만료 정리는 대기 체크를 보관함에 넣은 뒤 Room 을 비우고, 서버에는 아무것도 보내지 않는다 */
+    @Test
+    fun sessionExpiryStashesPendingChecksBeforeClearing(): Unit = runBlocking {
+        vault.recordSessionUser(42)
+        queueThreeOfflineChecks()
+        val before = server.requestCount
+
+        val stashed = repository.clearAfterSessionExpired()
+
+        assertEquals(3, stashed)
+        assertEquals(0, repository.countPendingShoppingPurchases())
+        assertEquals(before, server.requestCount)
+        val kept = vault.pendingFor(42)
+        assertEquals(listOf(5L, 6L, 7L), kept.map { it.id }.sorted())
+        assertTrue(kept.all { it.pendingPurchased })
+    }
+
+    /** Phase 64: 직접 로그아웃(Phase 55 확인 후)은 보관함도 지운다 */
+    @Test
+    fun explicitLogoutClearsVault(): Unit = runBlocking {
+        vault.recordSessionUser(42)
+        queueThreeOfflineChecks()
+        repository.clearAfterSessionExpired()
+
+        repository.logout()
+
+        assertEquals(0, vault.storedCount())
+        assertEquals(null, vault.sessionUserId())
     }
 }

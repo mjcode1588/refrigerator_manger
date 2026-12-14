@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.fridge.manager.core.database.AppDatabase
+import com.fridge.manager.core.datastore.InMemoryVaultStore
+import com.fridge.manager.core.datastore.PendingPurchaseVault
 import com.fridge.manager.core.datastore.TokenCipher
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.di.AppModule
@@ -84,6 +86,7 @@ class ShoppingOfflinePurchaseTest {
             categoryDao = db.categoryDao(),
             appDatabase = db,
             tokenStorage = TokenStorage(context, TokenCipher()),
+            pendingPurchaseVault = PendingPurchaseVault(InMemoryVaultStore()),
             buildLocationTreeUseCase = BuildLocationTreeUseCase(),
             calculateDDayUseCase = CalculateDDayUseCase(),
         )

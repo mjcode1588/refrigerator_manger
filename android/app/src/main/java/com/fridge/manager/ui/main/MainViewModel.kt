@@ -77,10 +77,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
 import java.io.IOException
@@ -102,6 +105,9 @@ class MainViewModel @Inject constructor(
 
     /** Phase 53: D-day 기준 날짜(KST). 화면 복귀 시 [onAppStart] 로 갱신한다. */
     private val kstToday = KstToday()
+
+    /** Phase 64: 세션 만료 정리와 로그인이 겹쳐 새 세션을 지우지 않게 직렬화한다. */
+    private val sessionMutex = Mutex()
 
     val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
 
@@ -257,15 +263,20 @@ class MainViewModel @Inject constructor(
     /**
      * Phase 53: 토큰 갱신이 거절되어 네트워크 계층이 토큰을 지우면, 로그아웃과 같은 정리를 하고 안내한다.
      * 토큰만 지워지고 이전 계정의 변경 이력·메뉴·의견 등이 화면에 남던 문제를 막는다.
+     * Phase 64: 만료 신호는 상태로 남아 있어 구독 전에 난 만료도 처리하고, 보내지 못한 장보기 체크는 보관한 뒤 지운다.
      */
     private fun observeSessionExpiry() {
         viewModelScope.launch {
-            sessionEvents.expired.collect {
-                // 정리 중 오류가 나도 구독은 유지하고, 토큰은 이미 지워졌으므로 안내는 보여 준다
-                runCatchingCancellable { clearSession() }
-                _message.value = SESSION_EXPIRED_MESSAGE
-            }
+            sessionEvents.expiredPending.filter { it }.collect { handlePendingSessionExpiry() }
         }
+    }
+
+    /** Phase 64: 처리하지 않은 세션 만료가 있으면 한 번만 정리·안내한다. 로그인과 겹치지 않게 [sessionMutex] 안에서 실행. */
+    private suspend fun handlePendingSessionExpiry() = sessionMutex.withLock {
+        if (!sessionEvents.consumeExpired()) return@withLock
+        // 정리 중 오류가 나도 구독은 유지하고, 토큰은 이미 지워졌으므로 안내는 보여 준다
+        runCatchingCancellable { clearSession(preservePendingPurchases = true) }
+        _message.value = SESSION_EXPIRED_MESSAGE
     }
 
     /**
@@ -549,8 +560,10 @@ class MainViewModel @Inject constructor(
                 return@launch
             }
 
+            // Phase 64: 아직 처리하지 않은 이전 세션 만료가 있으면 먼저 정리한다 (새 세션을 지우지 않게)
+            handlePendingSessionExpiry()
             runCatchingCancellable {
-                authBlock()
+                sessionMutex.withLock { authBlock() }
             }.onFailure { err ->
                 _message.value = when (err) {
                     is AuthApiException -> err.message
@@ -1672,8 +1685,11 @@ class MainViewModel @Inject constructor(
         _logoutUnsentPurchaseCount.value = null
     }
 
-    /** 로그아웃·세션 만료 공통 정리: 진행 중 작업 취소, 토큰·Room 캐시 삭제, 알림 예약 취소, 화면 상태 초기화. */
-    private suspend fun clearSession() {
+    /**
+     * 로그아웃·세션 만료 공통 정리: 진행 중 작업 취소, 토큰·Room 캐시 삭제, 알림 예약 취소, 화면 상태 초기화.
+     * Phase 64: 세션 만료([preservePendingPurchases])면 보내지 못한 장보기 체크를 보관한 뒤 지운다.
+     */
+    private suspend fun clearSession(preservePendingPurchases: Boolean = false) {
         refreshJob?.cancel()
         refreshJob = null
         secondaryRefreshJob?.cancel()
@@ -1681,7 +1697,7 @@ class MainViewModel @Inject constructor(
         activeRefreshHouseholdId = null
         menuPollingJob?.cancel()
         menuPollingJob = null
-        repository.logout()
+        if (preservePendingPurchases) repository.clearAfterSessionExpired() else repository.logout()
         _logoutUnsentPurchaseCount.value = null
         ExpiryCheckWorker.cancel(appContext, notificationPreferences)
         addItemDraft.reset()

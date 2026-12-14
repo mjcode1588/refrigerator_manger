@@ -19,6 +19,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import com.fridge.manager.core.datastore.SharedPreferencesVaultStore
+import com.fridge.manager.core.datastore.VaultStore
 import kotlinx.serialization.json.Json
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
@@ -33,6 +35,11 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+
+    /** Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보관함의 저장소 */
+    @Provides
+    @Singleton
+    fun provideVaultStore(impl: SharedPreferencesVaultStore): VaultStore = impl
 
     @Provides
     @Singleton

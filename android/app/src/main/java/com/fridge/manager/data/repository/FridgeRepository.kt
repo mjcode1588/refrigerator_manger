@@ -62,6 +62,7 @@ import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.core.network.UpdateUserMeRequest
 import com.fridge.manager.core.database.AppDatabase
+import com.fridge.manager.core.datastore.PendingPurchaseVault
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.domain.item.LotInput
 import com.fridge.manager.domain.item.LotUpdateInput
@@ -120,6 +121,7 @@ class FridgeRepository @Inject constructor(
     private val categoryDao: CategoryDao,
     private val appDatabase: AppDatabase,
     private val tokenStorage: TokenStorage,
+    private val pendingPurchaseVault: PendingPurchaseVault,
     private val buildLocationTreeUseCase: BuildLocationTreeUseCase,
     private val calculateDDayUseCase: CalculateDDayUseCase,
 ) {
@@ -205,12 +207,49 @@ class FridgeRepository @Inject constructor(
             runCatching { withTimeout(4_000L) { apiService.logout(RefreshRequest(refreshToken)) } }
         }
         tokenStorage.clear()
+        // Phase 64: 직접 로그아웃은 Phase 55 확인을 거쳤으므로 세션 만료 보관함도 함께 지운다
+        pendingPurchaseVault.clear()
         withContext(Dispatchers.IO) { appDatabase.clearAllTables() }
+    }
+
+    /**
+     * Phase 64: 세션 만료(토큰 갱신 거절) 정리. 서버 토큰 폐기는 하지 않는다(이미 거절됨).
+     * 보내지 못한 장보기 체크는 지우기 전에 [PendingPurchaseVault] 에 사용자와 함께 보관해,
+     * 같은 사용자가 다시 로그인하면 [restoreVaultedPurchases] 로 되살려 보낸다. 보관한 건수를 돌려준다.
+     */
+    suspend fun clearAfterSessionExpired(): Int {
+        val stashed = withContext(Dispatchers.IO) {
+            pendingPurchaseVault.stash(shoppingItemDao.getAllPendingPurchases())
+        }
+        tokenStorage.clear()
+        withContext(Dispatchers.IO) { appDatabase.clearAllTables() }
+        return stashed
+    }
+
+    /**
+     * Phase 64: 로그인 성공 직후 호출. 사용자 id 를 기록하고, 같은 사용자가 세션 만료로 남긴 대기 체크가 있으면
+     * Room 에 대기 상태 그대로 다시 넣는다(다른 사용자 것이면 버림). 이후 전송은 기존 경로가 맡는다:
+     * 목록 새로고침 전 [flushPendingShoppingPurchases](404 는 삭제, 연결 문제면 대기 유지), 연결 복구(Phase 47),
+     * 로그아웃 전 전송·확인(Phase 55). 다시 넣은 건수를 돌려준다.
+     */
+    private suspend fun onLoggedIn(userId: Long): Int = withContext(Dispatchers.IO) {
+        // 만료 신호를 처리하기 전에 앱이 종료되면 이전 사용자의 캐시가 남을 수 있다. 다른 사용자면 지우고,
+        // 같은 사용자면 남은 대기 체크를 그대로 두어 다음 동기화 때 보낸다.
+        val previousUserId = pendingPurchaseVault.sessionUserId()
+        if (previousUserId != null && previousUserId != userId) appDatabase.clearAllTables()
+        pendingPurchaseVault.recordSessionUser(userId)
+        val restored = pendingPurchaseVault.pendingFor(userId)
+        if (restored.isNotEmpty()) {
+            shoppingItemDao.insertAll(restored.map { it.toEntity() })
+        }
+        pendingPurchaseVault.discardStash()
+        restored.size
     }
 
     suspend fun devLogin(nickname: String): List<HouseholdInfo> {
         val tokens = apiService.devLogin(DevLoginRequest(nickname = nickname))
         tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
 
@@ -219,6 +258,7 @@ class FridgeRepository @Inject constructor(
             apiService.login(LoginRequest(username = username.trim(), password = password))
         }
         tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
 
@@ -239,6 +279,7 @@ class FridgeRepository @Inject constructor(
             )
         }
         tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
 
@@ -279,6 +320,8 @@ class FridgeRepository @Inject constructor(
 
     suspend fun fetchAndSelectHousehold(): List<HouseholdInfo> {
         val me = apiService.getMe()
+        // Phase 64: 이 버전 이전부터 로그인해 있던 경우에도 세션 만료 때 소유자를 알 수 있게 기록한다
+        pendingPurchaseVault.recordSessionUser(me.id)
         val households = me.households.map { HouseholdInfo(it.id, it.name, it.role) }
         val current = tokenStorage.getCurrentHouseholdId()
         if (current == null || households.none { it.id == current }) {
