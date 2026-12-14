@@ -705,11 +705,11 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 63: 잠금 순서·교착 방지 (서버)
 오늘 병합한 Phase 50–62 전체 diff 교차 검토(2026-12-14)에서 확인한, 여러 작업이 만나는 지점의 경합입니다.
-- [ ] **`냉장고에 넣기` 교착**: 여러 장보기 항목을 한 번에 넣을 때 요청 순서대로 장보기 행·합칠 품목 행을 잠가, 순서가 다른 두 요청이 서로 기다리다 PostgreSQL `40P01`(→ `500`) → 장보기 행·품목 행을 id 순으로 먼저 잠금
-- [ ] **카테고리 삭제 교착**: `delete_category`가 잠금 없이 품목·장보기를 차례로 일괄 수정해, `냉장고에 넣기`와 순환 대기 가능 → 카테고리 가구 잠금 + 같은 순서
-- [ ] **품목 이동 vs 보관 장소 연쇄 삭제 교착**: `update_item`이 품목 → 장소 순으로, 연쇄 삭제는 장소 → 품목 순으로 잠금 → 품목 수정도 장소를 먼저 잠금(생성·`냉장고에 넣기`와 같은 순서)
-- [ ] **로그인 잠금 카운터 경합**: 잠금 만료 후 첫 실패 판정을 이전에 읽은 값으로 해, 동시에 틀린 여러 요청이 1회로 셈 → 한 문장 `UPDATE … CASE`
-- [ ] **테스트**: PostgreSQL 동시 요청 테스트, `cargo test` SQLite·PostgreSQL
+- [x] **`냉장고에 넣기` 교착**: 여러 장보기 항목을 한 번에 넣을 때 요청 순서대로 장보기 행·합칠 품목 행을 잠가, 순서가 다른 두 요청이 서로 기다리다 PostgreSQL `40P01`(→ `500`) → 장보기 행·품목 행을 id 순으로 먼저 잠금
+- [x] **카테고리 삭제 교착**: `delete_category`가 잠금 없이 품목·장보기를 차례로 일괄 수정해, `냉장고에 넣기`와 순환 대기 가능 → 카테고리 가구 잠금 + 같은 순서
+- [x] **품목 이동 vs 보관 장소 연쇄 삭제 교착**: `update_item`이 품목 → 장소 순으로, 연쇄 삭제는 장소 → 품목 순으로 잠금 → 품목 수정도 장소를 먼저 잠금(생성·`냉장고에 넣기`와 같은 순서)
+- [x] **로그인 잠금 카운터 경합**: 잠금 만료 후 첫 실패 판정을 이전에 읽은 값으로 해, 동시에 틀린 여러 요청이 1회로 셈 → 한 문장 `UPDATE … CASE`
+- [x] **테스트**: PostgreSQL 동시 요청 테스트, `cargo test` SQLite·PostgreSQL — `concurrency.rs` 4개 추가(수정 전 코드에서 4개 모두 실패·`500` 확인), SQLite·PostgreSQL 각 262개 통과
 
 ### Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보존 (Android)
 교차 검토(2026-12-14)에서 확인: Phase 53 세션 만료 정리가 Phase 55에서 지키려던 보내지 못한 장보기 체크(`pendingPurchased`)를 묻지 않고 지웁니다(오프라인에서 체크 → 리프레시 토큰 만료 후 복귀).
@@ -729,6 +729,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 63 구현** — 전역 잠금 순서(가구 advisory lock → 보관 장소 행 → 장보기 행 → 품목 행 → 묶음 행, 같은 단계는 id 순)를 `household_lock.rs`에 문서화하고 맞춤: `냉장고에 넣기`는 장보기 행·합칠 품목 행을 id 순으로 먼저 잠금(잠그기 전에 보이던 행이 사라지면 Phase 51과 같이 `409 SHOPPING_ITEM_ALREADY_MOVED`), 카테고리 삭제는 카테고리 가구 잠금 뒤 장보기 → 품목 순으로 id 순 잠금 후 일괄 수정, 품목 수정은 이동할 장소를 품목보다 먼저 확인·잠금, 로그인 실패 카운터는 잠금 만료 판단까지 한 문장 `UPDATE … CASE`로 처리. 테스트 4개 추가(SQLite·PostgreSQL 각 262개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 63·64 등록(구현 전)** — 오늘 변경 전체 교차 검토 결과: 잠금 순서·교착 방지(63), 세션 만료 시 보내지 못한 장보기 체크 보존(64). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 62 등록(구현 전)** — 사진 키 발급 기록·재사용 방지·미사용 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 59·60 병합, Phase 60 보완** — 기본 카테고리 첫 생성 동시 요청 `500` 수정. 병합 후 `cargo test` SQLite·PostgreSQL 각 258개 통과. (`server/src/services/categories.rs`, `server/tests/concurrency.rs`)

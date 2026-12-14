@@ -426,13 +426,15 @@ async fn login(
     let mut tx = state.db.begin().await?;
     if !ok {
         // Phase 50: 잠금이 끝난 뒤의 첫 실패는 1회로 다시 센다(남은 횟수로 즉시 재잠금하지 않음).
-        let sql = if user.locked_until.is_some_and(|t| t <= now) {
-            "UPDATE users SET failed_login_attempts = 1, locked_until = NULL, updated_at = $1 \
-             WHERE id = $2 RETURNING failed_login_attempts"
-        } else {
-            "UPDATE users SET failed_login_attempts = failed_login_attempts + 1, updated_at = $1 \
-             WHERE id = $2 RETURNING failed_login_attempts"
-        };
+        // Phase 63: 판단을 앞에서 읽은 값이 아니라 한 문장 안의 현재 행 값으로 해, 동시에 틀린 여러
+        // 요청이 모두 "첫 실패"로 1회만 세지 않게 한다 (PostgreSQL 은 행 잠금 뒤 최신 행으로 다시 계산).
+        let sql = "UPDATE users SET \
+             failed_login_attempts = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
+                 THEN 1 ELSE failed_login_attempts + 1 END, \
+             locked_until = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
+                 THEN NULL ELSE locked_until END, \
+             updated_at = $1 \
+             WHERE id = $2 RETURNING failed_login_attempts";
         let attempts = tx
             .fetch_one(sql, params![now, user.id])
             .await?

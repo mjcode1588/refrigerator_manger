@@ -967,14 +967,23 @@ async fn update_item(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 63: 장소 → 품목 순으로 잠근다(생성·`냉장고에 넣기`·장소 연쇄 삭제와 같은 순서). 품목을
+    // 먼저 잠그면 대상 장소를 `FOR UPDATE` 로 잠그고 품목을 지우려는 연쇄 삭제와 교착한다.
+    let target_location = match body.location_id {
+        Some(loc_id) => Some((
+            loc_id,
+            location_belongs(&mut tx, loc_id, household_id).await?,
+        )),
+        None => None,
+    };
     let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let mut item = original.clone();
     let mut moved = false;
 
-    if let Some(loc_id) = body.location_id
+    if let Some((loc_id, belongs)) = target_location
         && loc_id != item.location_id
     {
-        if !location_belongs(&mut tx, loc_id, household_id).await? {
+        if !belongs {
             return Err(AppError::not_found(
                 "LOCATION_NOT_FOUND",
                 "이동할 보관 장소를 찾을 수 없습니다.",

@@ -11,6 +11,20 @@
 //!
 //! 두 정수 키 공간은 가입 직렬화(`auth.rs`)가 쓰는 단일 bigint 키 공간과 겹치지 않는다.
 //! SQLite 는 `BEGIN IMMEDIATE` 로 쓰기 트랜잭션이 이미 직렬화되므로 아무것도 하지 않는다.
+//!
+//! ## 전역 잠금 순서 (Phase 63)
+//!
+//! PostgreSQL 교착(`40P01` → `500`)을 막기 위해 한 트랜잭션이 여러 잠금을 잡을 때는 항상 아래 순서를 따른다.
+//! 같은 단계에서 여러 행을 잠글 때는 `ORDER BY id FOR UPDATE`(또는 `FOR KEY SHARE`)로 id 오름차순으로 잠근다.
+//!
+//! 1. 가구 단위 advisory lock (`lock_household`, 범위별로 독립)
+//! 2. 보관 장소 행 (`storage_locations`: 삭제는 `FOR UPDATE`, 품목 등록·이동·`냉장고에 넣기`는 `FOR KEY SHARE`)
+//! 3. 장보기 행 (`shopping_items`: `냉장고에 넣기`·카테고리 삭제)
+//! 4. 품목 행 (`items`: `get_item_for_update`, `냉장고에 넣기` 합치기 대상, 카테고리 삭제, 장소 연쇄 삭제)
+//! 5. 묶음 행 (`item_lots`)
+//!
+//! 예: 품목 수정(`update_item`)은 이동할 장소를 먼저 확인·잠근 뒤 품목 행을 잠근다. 일괄 `UPDATE`·`DELETE`는
+//! 행을 훑는 순서대로 잠그므로, 다른 요청과 겹칠 수 있으면 먼저 id 순으로 잠근 뒤 실행한다.
 
 use crate::db::{DbKind, Tx};
 use crate::error::AppResult;

@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::auth::HouseholdMember;
-use crate::db::{Row, Tx};
+use crate::db::{DbKind, Row, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath};
 use crate::params;
@@ -707,6 +707,11 @@ async fn move_shopping_items_to_inventory(
         ));
     }
 
+    // Phase 63: 장보기 행 → 합칠 품목 행을 각각 id 순으로 먼저 잠근다(전역 잠금 순서는
+    // `services::household_lock` 모듈 설명). 요청 순서대로 잠그면 순서가 다른 두 요청이 서로 기다려
+    // PostgreSQL `40P01`(→ 500)이 난다.
+    let vanished = lock_move_targets(&mut tx, hh_id, &entries).await?;
+
     let mut created_item_ids: Vec<i64> = Vec::new();
     let mut merged_item_ids: Vec<i64> = Vec::new();
     let mut moved_count: i64 = 0;
@@ -716,6 +721,9 @@ async fn move_shopping_items_to_inventory(
     for entry in &entries {
         if !seen.insert(entry.shopping_item_id) {
             continue;
+        }
+        if vanished.contains(&entry.shopping_item_id) {
+            return Err(already_moved());
         }
         let shopping = get_shopping_item_or_404(&mut tx, hh_id, entry.shopping_item_id).await?;
         claim_shopping_item(&mut tx, hh_id, shopping.id).await?;
@@ -826,13 +834,89 @@ async fn claim_shopping_item(tx: &mut Tx, hh_id: i64, shopping_item_id: i64) -> 
         )
         .await?;
     if deleted != 1 {
-        return Err(AppError::new(
-            "SHOPPING_ITEM_ALREADY_MOVED",
-            "이미 냉장고에 넣었거나 삭제된 장보기 항목입니다. 목록을 새로고침해 주세요.",
-            409,
-        ));
+        return Err(already_moved());
     }
     Ok(())
+}
+
+fn already_moved() -> AppError {
+    AppError::new(
+        "SHOPPING_ITEM_ALREADY_MOVED",
+        "이미 냉장고에 넣었거나 삭제된 장보기 항목입니다. 목록을 새로고침해 주세요.",
+        409,
+    )
+}
+
+/// Phase 63: `냉장고에 넣기` 대상 장보기 행과 합칠 품목 행을 id 순으로 미리 잠근다 (PostgreSQL 만).
+///
+/// 잠그기 전에 보이던 장보기 행이 잠근 뒤 사라졌으면(같은 항목을 넣는 다른 요청이 먼저 커밋)
+/// 그 id 집합을 돌려준다 → 호출자는 Phase 51 과 같이 `409 SHOPPING_ITEM_ALREADY_MOVED` 로 끝낸다.
+/// 처음부터 없던 행은 집합에 들어가지 않아 기존대로 `404` 가 된다.
+async fn lock_move_targets(
+    tx: &mut Tx,
+    hh_id: i64,
+    entries: &[MoveEntry],
+) -> AppResult<HashSet<i64>> {
+    if tx.kind() != DbKind::Postgres {
+        return Ok(HashSet::new());
+    }
+    let mut shopping_ids: Vec<i64> = entries.iter().map(|e| e.shopping_item_id).collect();
+    shopping_ids.sort_unstable();
+    shopping_ids.dedup();
+    if shopping_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut item_ids: Vec<i64> = entries
+        .iter()
+        .filter_map(|e| e.merge_into_item_id)
+        .collect();
+    item_ids.sort_unstable();
+    item_ids.dedup();
+
+    let id_set = |rows: Vec<Row>| -> AppResult<HashSet<i64>> {
+        rows.iter().map(|r| r.get::<i64>("id")).collect()
+    };
+    let in_list = (0..shopping_ids.len())
+        .map(|i| format!("${}", i + 2))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut shop_params = params![hh_id];
+    shop_params.extend(shopping_ids.iter().map(|id| (*id).into()));
+    let visible = id_set(
+        tx.fetch_all(
+            &format!("SELECT id FROM shopping_items WHERE household_id = $1 AND id IN ({in_list})"),
+            shop_params.clone(),
+        )
+        .await?,
+    )?;
+    let locked = id_set(
+        tx.fetch_all(
+            &format!(
+                "SELECT id FROM shopping_items WHERE household_id = $1 AND id IN ({in_list}) \
+                 ORDER BY id FOR UPDATE"
+            ),
+            shop_params,
+        )
+        .await?,
+    )?;
+
+    if !item_ids.is_empty() {
+        let in_list = (0..item_ids.len())
+            .map(|i| format!("${}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut item_params = params![hh_id];
+        item_params.extend(item_ids.iter().map(|id| (*id).into()));
+        tx.execute(
+            &format!(
+                "SELECT id FROM items WHERE household_id = $1 AND id IN ({in_list}) \
+                 ORDER BY id FOR UPDATE"
+            ),
+            item_params,
+        )
+        .await?;
+    }
+    Ok(visible.difference(&locked).copied().collect())
 }
 
 /// Phase 38 (`06-item-lots.md` 4.12): 장보기 항목을 기존 품목의 새 묶음으로 합친다 (4.7 규칙 재사용).

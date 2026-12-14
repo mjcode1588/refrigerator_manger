@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::HouseholdMember;
+use crate::db::DbKind;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
@@ -326,6 +327,8 @@ async fn delete_category(
     let move_to_code = query.string("move_to_code", Some(30))?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 63: 카테고리 가구 잠금으로 삭제·생성·수정을 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
     let Some(target) = categories.iter().find(|c| c.id == category_id).cloned() else {
         return Err(AppError::not_found(
@@ -366,13 +369,27 @@ async fn delete_category(
     };
 
     let now = utc_now();
+    // Phase 63: `냉장고에 넣기`와 같은 순서(장보기 행 → 품목 행, 각각 id 순)로 잠근 뒤 일괄 수정한다.
+    // 일괄 `UPDATE` 는 행을 훑는 순서대로 잠가 순서가 보장되지 않으므로 PostgreSQL 에서는 먼저
+    // `ORDER BY id FOR UPDATE` 로 잠근다 (전역 잠금 순서는 `services::household_lock` 모듈 설명).
+    if tx.kind() == DbKind::Postgres {
+        for table in ["shopping_items", "items"] {
+            tx.execute(
+                &format!(
+                    "SELECT id FROM {table} WHERE household_id = $1 AND category = $2 ORDER BY id FOR UPDATE"
+                ),
+                params![household_id, &target.code],
+            )
+            .await?;
+        }
+    }
     tx.execute(
-        "UPDATE items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
+        "UPDATE shopping_items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
         params![&resolved, now, household_id, &target.code],
     )
     .await?;
     tx.execute(
-        "UPDATE shopping_items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
+        "UPDATE items SET category = $1, updated_at = $2 WHERE household_id = $3 AND category = $4",
         params![&resolved, now, household_id, &target.code],
     )
     .await?;
