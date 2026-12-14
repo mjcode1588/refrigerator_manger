@@ -34,8 +34,8 @@ flowchart TB
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
 | **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 62개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (175개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
-| **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0011`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (178개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0013`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
 ### 2.2 필수 테스트 시나리오
@@ -65,9 +65,9 @@ server/tests/
 ├── auth_security.rs               # Fail-Fast, 토큰 재사용 감지, Rate Limiting, 운영 설정
 ├── inventory_categories.rs        # 카테고리
 ├── inventory_locations_items.rs   # 자유 트리 CRUD, 순환 참조 방지, 품목·변경 이력
-├── inventory_hardening.rs         # 미디어 업로드/다운로드·월간 통계 하드닝
+├── inventory_hardening.rs         # 미디어 업로드/다운로드·월간 통계 하드닝, 통계 기준 시각 `finished_at`(Phase 54)·`0013` 백필
 ├── shopping_items_api.rs          # 가구 공유 장보기 리스트 CRUD·구매 토글·중복 방지
-├── input_validation.rs            # Phase 50 입력 검증(수량 범위·묶음 합계, sort_order 범위, 검색어 길이·LIKE 이스케이프)·로그인 잠금 만료 후 카운터
+├── input_validation.rs            # Phase 50 입력 검증(수량 범위·묶음 합계, 소비·개봉 수량(Phase 54), sort_order 범위, 검색어 길이·LIKE 이스케이프)·로그인 잠금 만료 후 카운터
 ├── diagnostics_api.rs / feedback_api.rs / releases_api.rs   # 진단 리포트·기능 제안 인박스·인증 APK 배포
 ├── ai_menu_api.rs                 # 메뉴 추천 API(stub/live+가짜 LLM), 일일 한도, Phase 23/24 계약
 ├── ai_menu_agent.rs               # 재고 스냅샷·지역 해석·URL 정제·재매칭·fast 파이프라인·라우팅 단위 테스트
@@ -259,6 +259,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 54 반영** — `inventory_hardening.rs` 2개(과거 달에 소비·폐기한 품목에 사진 정리·카테고리 삭제·보관 장소 `move` 삭제·완료 품목 수정 후 월별 통계 불변, `0013` 백필), `input_validation.rs` 1개(소비·묶음 소비·개봉 수량 반올림·상한) 추가. 2.1절 개수 갱신(단위 62개 + 통합 178개 = 240개, SQLite·PostgreSQL 16 모드 각각 통과), DB 호환성 마이그레이션 범위 `0013`까지. (`server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`)
 - **2026-12-14**: **Phase 50·51 병합 확인** — 두 작업을 합친 상태에서 `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 각 237개 통과(Phase 48 기준 227개 + `input_validation.rs` 6개 + `concurrency.rs` 4개).
 - **2026-12-14**: **Phase 51 반영** — 2.2·2.3절에 동시 요청 테스트 `concurrency.rs` 4개 추가. SQLite·PostgreSQL 각 231개 통과. (`server/tests/concurrency.rs`)
 - **2026-12-14**: **Phase 50 반영** — 2.3절에 `input_validation.rs`(6개) 추가, 2.1절 개수를 현재 기준으로 갱신(단위 62개 + 통합 171개 = 233개, SQLite·PostgreSQL 16 모드 각각 통과). (`server/tests/input_validation.rs`)

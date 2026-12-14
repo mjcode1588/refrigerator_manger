@@ -135,6 +135,7 @@ erDiagram
         BIGINT updated_by FK
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
+        TIMESTAMPTZ finished_at
     }
 
     item_lots {
@@ -243,7 +244,8 @@ erDiagram
 - `items.category`: `String(30)` — 해당 가구의 `household_categories.code` 값 저장 (기본 7종 및 커스텀 카테고리 코드 지원).
 - `items.expiry_type`: `USE_BY` | `BEST_BEFORE` | `NONE`
 - `items.status`: `ACTIVE` | `CONSUMED` | `DISCARDED`
-- `items.detail_image_key` / `items.thumb_image_key` (Nullable): DB에 이미지 바이너리를 저장하지 않고, OCI Object Storage(또는 `/data/media`) 오브젝트 키만 보관합니다. `CONSUMED`/`DISCARDED` 전환 후 30일이 지난 품목의 `detail_image_key`는 배치/TTL 정책에 의해 정리(`NULL` 초기화 및 오브젝트 삭제)됩니다.
+- `items.finished_at` (Nullable, Phase 54): 소비·폐기된 시각. 상태가 `CONSUMED`/`DISCARDED`로 **바뀔 때만** 기록하고, 다시 `ACTIVE`가 되면(묶음 추가·장보기 입고 합치기) `NULL`로 지웁니다. 같은 상태에서의 수정·사진 정리·카테고리 이관·보관 장소 이동은 `updated_at`만 바꾸고 이 값은 그대로 둡니다. 월별 통계(`GET /items/stats`)와 `detail` 사진 정리 기준은 `COALESCE(finished_at, updated_at)`입니다. 마이그레이션 `0013_add_item_finished_at`이 기존 완료 품목을 `updated_at`으로 채운 뒤, `activity_logs`에 마지막 소비·폐기 기록(`CONSUMED`·`DISCARDED`·`LOT_DISCARDED`)이 있으면 그 시각으로 보정합니다. API 응답에는 노출하지 않습니다.
+- `items.detail_image_key` / `items.thumb_image_key` (Nullable): DB에 이미지 바이너리를 저장하지 않고, OCI Object Storage(또는 `/data/media`) 오브젝트 키만 보관합니다. `CONSUMED`/`DISCARDED` 전환(`finished_at`) 후 30일이 지난 품목의 `detail_image_key`는 배치/TTL 정책에 의해 정리(`NULL` 초기화 및 오브젝트 삭제)됩니다.
 - `activity_logs`: `entity_type`(`ITEM`|`LOCATION`|`CATEGORY`|`MEMBER`|`SHOPPING_ITEM`), `action_type`(`CREATED`|`UPDATED`|`MOVED`|`CONSUMED`|`DISCARDED`|`DELETED`|`JOINED`|`PURCHASED`|`UNPURCHASED`|`CLEARED`), `detail_json` 저장.
 
 ### 4.4.1 `item_lots` (품목 묶음, Phase 36)
@@ -347,3 +349,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — 지원 DB를 PostgreSQL(운영/Supabase) + SQLite(개발·테스트)로 정리(Oracle ADB 지원 종료), 타입 매핑표를 PostgreSQL/SQLite 기준으로 교체, 마이그레이션 관리 위치(`server/migrations/{postgres,sqlite}/`, `alembic_version` 호환) 및 SQLite `0005`~`0007` PK 보정 명시 | `server/migrations/`, `server/src/db/migrate.rs`, `docs/02-architecture/03-database-erd.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트)** — `item_lots` 테이블(수량·유통기한·개봉일·상태), `items.quantity`/`expiry_date`를 ACTIVE 묶음 합계·최솟값 캐시로 정의, 인덱스 `(item_id, status)`·`(household_id, status, expiry_date)`, 마이그레이션 `0012_add_item_lots` 백필 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0012_add_item_lots.sql` |
 | 2026-12-14 | **Phase 48** — `refresh_tokens`·`invite_codes` 만료 후 7일 경과 행 주기 삭제 규칙 추가(4.1, 4.2) | `server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `docs/02-architecture/03-database-erd.md` |
+| 2026-12-14 | **Phase 54** — `items.finished_at`(소비·폐기 시각, Nullable) 추가. 월별 통계·`detail` 사진 정리 기준을 `updated_at`에서 `finished_at`으로 변경, 마이그레이션 `0013_add_item_finished_at` 백필(`updated_at` → 활동 기록 보정) | `server/migrations/{postgres,sqlite}/0013_add_item_finished_at.sql`, `server/src/routes/items.rs`, `server/src/services/media.rs`, `docs/02-architecture/03-database-erd.md` |

@@ -400,3 +400,72 @@ async fn test_login_failure_after_lock_expiry_counts_from_one() {
     let r = app.post("/api/v1/auth/login", None, wrong).await;
     assert_eq!(r.error_code(), "ACCOUNT_LOCKED");
 }
+
+/// Phase 54: 소비 `amount`·개봉 분할 `quantity` 도 Phase 50 수량 기준(반올림 후 `> 0`, 상한).
+#[tokio::test]
+async fn test_consume_and_open_amount_same_rule() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let items = format!("/api/v1/households/{hh}/items");
+    let t = Some(t.as_str());
+    let r = app
+        .post(
+            &items,
+            t,
+            json!({"location_id": loc, "name": "우유", "quantity": 3}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let item = r.json();
+    let id = item["id"].as_i64().unwrap();
+    let lot_id = item["lots"][0]["id"].as_i64().unwrap();
+
+    let consume_paths = [
+        format!("{items}/{id}/consume"),
+        format!("{items}/{id}/lots/{lot_id}/consume"),
+    ];
+    for path in &consume_paths {
+        // 반올림하면 0.00 → 422 (이전에는 0 만큼 소비한 이력이 남았다)
+        let r = app.post(path, t, json!({"amount": 0.004})).await;
+        assert_validation(&r, "greater_than", json!(["body", "amount"]));
+        let r = app.post(path, t, json!({"amount": 0})).await;
+        assert_validation(&r, "greater_than", json!(["body", "amount"]));
+        // 상한 초과 (반올림 후 포함)
+        let r = app.post(path, t, json!({"amount": "99999999.995"})).await;
+        assert_validation(&r, "less_than_equal", json!(["body", "amount"]));
+    }
+    // lot_id 지정 품목 소비도 같은 검증
+    let r = app
+        .post(
+            &consume_paths[0],
+            t,
+            json!({"lot_id": lot_id, "amount": 0.001}),
+        )
+        .await;
+    assert_validation(&r, "greater_than", json!(["body", "amount"]));
+
+    // 반올림한 값으로 소비 (0.505 → 0.50, ROUND_HALF_EVEN)
+    let r = app
+        .post(&consume_paths[0], t, json!({"amount": "0.505"}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["quantity"], 2.5);
+
+    let open = format!("{items}/{id}/lots/{lot_id}/open");
+    let r = app.post(&open, t, json!({"quantity": 0.004})).await;
+    assert_validation(&r, "greater_than", json!(["body", "quantity"]));
+    let r = app.post(&open, t, json!({"quantity": "100000000"})).await;
+    assert_validation(&r, "less_than_equal", json!(["body", "quantity"]));
+    // 정상 분할: 1.004 → 1.00 개봉, 1.50 남음
+    let r = app.post(&open, t, json!({"quantity": "1.004"})).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let lots = r.json()["lots"].clone();
+    let mut qs: Vec<f64> = lots
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["quantity"].as_f64().unwrap())
+        .collect();
+    qs.sort_by(f64::total_cmp);
+    assert_eq!(qs, vec![1.0, 1.5]);
+}
