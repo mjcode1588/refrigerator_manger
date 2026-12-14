@@ -199,6 +199,12 @@ SITE_ADDRESS=myfridges.duckdns.org
 ### 6.6 일일 DB 자동 백업 (systemd 타이머)
 - 원격 복사(OCI Object Storage)는 6.7을 참고하세요.
 - VM(Ubuntu 최소 설치)에는 `cron`이 없으므로 systemd 타이머로 `scripts/backup_db.sh`를 매일 03:30 KST(18:30 UTC)에 실행합니다. 백업은 `~/fridge_backups/fridge_pg_*.sql.gz`(권한 600), 14일 지난 파일은 자동 삭제, 로그는 `~/fridge_backups/backup.log`.
+- **실패 판정 (Phase 57)**: 아래 경우 종료 코드 1 → `systemctl status fridge-db-backup.service`가 `failed`로 보이고 `backup.log`에 `ERROR`가 남습니다.
+  - `server/.env`의 `COMPOSE_PROFILES`에 `local-db`가 있는데 `postgres` 컨테이너가 꺼져 있음(예전에는 "skipping backup"으로 성공 처리됐음). `local-db`가 없고 SQLite 파일도 없는 VM(외부 DB만 사용)은 지금처럼 건너뛰고 0으로 끝납니다.
+  - 덤프 실패(`pg_dump` 오류·디스크 부족 등), 원격 복사 실패(6.7), 복원 검증 실패(6.8).
+- **임시 파일**: 덤프는 `fridge_*.gz.tmp`에 쓴 뒤 이름을 바꿉니다. 도중에 실패하면 `trap`으로 임시 파일을 지우고, 강제 종료 등으로 남은 하루 넘은 `fridge_*.gz.tmp`는 다음 실행 시작 때 지웁니다.
+- **로그 폴더·크기 (Phase 57)**: 서비스의 `ExecStartPre`가 로그 리다이렉트 전에 `~/fridge_backups`를 만들고(첫 실행에서 로그 경로가 없어 실패하던 문제), `backup.log`가 5MB를 넘으면 실행 전에 `backup.log.1`로 넘깁니다(이전 `.1`은 덮어씀, 최대 약 10MB). 지난 기록을 찾을 때는 `backup.log.1`도 함께 봅니다.
+- **단위 파일을 바꾼 뒤**: `/etc/systemd/system/`의 복사본은 저장소 갱신으로 바뀌지 않으므로 아래 설치 명령의 `install`·`daemon-reload`를 다시 실행합니다(Phase 57 단위 변경 포함).
 - 설치(1회):
   ```bash
   cd ~/refrigerator_manger
@@ -275,9 +281,9 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 - 성공 로그: `Backup verified by restore: fridge_pg_….sql.gz (N tables, M rows; users=… households=… items=…)`. 실패 로그: `VERIFY FAILED: …` — 둘 다 `~/fridge_backups/backup.log`.
 - 검증이 실패하면 `fridge-db-backup.service`가 실패 상태가 됩니다(`systemctl status fridge-db-backup.service`). 백업 파일과 원격 복사본은 지우지 않습니다.
 - 별도 설치는 없습니다. VM의 저장소가 갱신되면 다음 03:30 KST 실행부터 적용됩니다. 끄려면 서비스 환경에 `VERIFY_BACKUP=0`.
-- 수동 실행: `scripts/verify_backup.sh`(최신 백업) 또는 `scripts/verify_backup.sh ~/fridge_backups/fridge_pg_….sql.gz`. PostgreSQL 컨테이너가 꺼져 있거나 백업이 없으면 건너뜁니다(종료 코드 0).
+- 수동 실행: `scripts/verify_backup.sh`(최신 백업) 또는 `scripts/verify_backup.sh ~/fridge_backups/fridge_pg_….sql.gz`. 백업이 없으면 건너뜁니다(종료 코드 0). PostgreSQL 컨테이너가 꺼져 있으면 `COMPOSE_PROFILES`에 `local-db`가 있을 때는 실패(`VERIFY FAILED`, 종료 코드 1), 없을 때만 건너뜁니다(Phase 57).
 - 디스크: 임시 DB가 운영 DB와 비슷한 크기를 잠시 차지합니다.
-- 테스트: `scripts/tests/test_verify_backup.py` — 임시 PostgreSQL 서버에서 정상·손상 파일·SQL 오류·테이블 누락·빈 테이블·백업 없음 8개 경우 확인.
+- 테스트: `scripts/tests/test_verify_backup.py` — 임시 PostgreSQL 서버에서 정상·손상 파일·SQL 오류·테이블 누락·빈 테이블·백업 없음 8개 경우 확인. `scripts/tests/test_backup_db.py`(Phase 57) — 가짜 `docker`로 `backup_db.sh` 실패 경로(덤프 도중 실패, `postgres` 꺼짐, 임시 파일 정리)와 `verify_backup.sh`의 `postgres` 꺼짐 처리 10개 경우 확인.
 
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
@@ -287,13 +293,17 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 2. **`test` Job (PR 및 `main` push)**: `cargo fmt --all -- --check` → `cargo clippy --all-targets --locked -- -D warnings` → `cargo test --locked`(SQLite) → PostgreSQL 16 서비스 컨테이너로 `TEST_PG_URL`/`TEST_DATABASE_URL` 지정 후 `cargo test --locked`.
 3. **`worker-test` Job (PR 및 `main` push, `test`와 병렬)**: `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `uv run ruff check .` → AI 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) `pytest -q`.
 4. **`deploy` Job (`main` push / 수동 실행만, `test`·`worker-test` 통과 후)**:
+   - **동시 실행 방지 (Phase 57)**: `deploy` Job은 `setup-oci-backup.yml`과 같은 `concurrency` 그룹 `oci-vm-ops`(진행 중 취소 없음)에 속해, 같은 VM 체크아웃을 두 워크플로가 동시에 건드리지 않습니다. GitHub는 그룹당 대기 실행을 하나만 두므로, 하나가 도는 동안 두 개가 더 대기하면 먼저 대기하던 쪽이 취소됩니다 → 취소된 워크플로는 끝난 뒤 다시 실행합니다.
    1. SSH로 VM의 `uname -m`을 확인해 `linux/amd64` 또는 `linux/arm64` 결정(arm64면 QEMU 설정)
    2. SSH로 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있는지 판별(`PY_AI=true|false`)
    3. Docker Buildx로 `server/` 이미지 빌드(`fridge-server:latest`, `fridge-server:<sha>`, GHA 캐시). `PY_AI=true`이면 `legacy/fastapi-server/Dockerfile.worker` 이미지도 빌드(`fridge-ai-worker:latest`, `fridge-ai-worker:<sha>`, GHA 캐시 scope `ai-worker`)
    4. `docker save | gzip` → `scp`로 VM `/tmp` 전송 → VM에서 `docker load` (워커 이미지는 `PY_AI=true`일 때만)
-   5. VM에서 `git fetch` + `git reset --hard origin/main`(→ `legacy/` 포함 저장소 전체 동기화) → `PY_AI=false`이면 남아 있는 `ai-worker` 컨테이너 제거 → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정(`docker compose run -T ... </dev/null`) → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
+   5. VM에서 바꾸기 전 상태(현재 커밋, 실행 중인 `api` 이미지 → `fridge-server:previous`, 워커 이미지 → `fridge-ai-worker:previous`)를 기록 → `git fetch` + `git reset --hard <워크플로 커밋 GITHUB_SHA>`(Phase 57: 이미지 `<sha>` 태그와 같은 커밋의 `compose.prod.yml`·`Caddyfile`을 씀. 예전에는 `origin/main`이라 사이에 다른 커밋이 들어오면 어긋날 수 있었음, `legacy/` 포함 저장소 전체 동기화) → `PY_AI=false`이면 남아 있는 `ai-worker` 컨테이너 제거 → `ampere-watcher` 빌드 → 미디어 볼륨 소유권 보정(`docker compose run -T ... </dev/null`) → `docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans`
       - **주의 (Phase 34)**: 원격 스크립트는 `ssh ... bash -s <<EOF`로 stdin을 통해 전달됩니다. 그 안의 `docker compose run`/`exec` 등 stdin을 읽는 명령은 반드시 `-T`와 `</dev/null`로 분리해야 합니다. 그렇지 않으면 남은 스크립트를 삼켜 `up -d`·헬스체크 없이 **exit 0(성공)**으로 끝납니다(Phase 25~33 배포가 실제 미적용된 원인).
-   6. `/api/v1/health` 최대 20회(3초 간격) 확인 후, 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 `fridge-server:latest`와 같은지 대조(다르면 실패, Phase 34). 실패 시 `api` 로그 출력 후 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
+   6. `/api/v1/health` 최대 20회(3초 간격) 확인 후, 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 `fridge-server:latest`와 같은지 대조(다르면 실패, Phase 34). 실패 시 `api` 로그 출력 후 아래 7의 되돌리기를 거쳐 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
+   7. **실패 시 되돌리기 (Phase 57)**: 커밋 전환 이후 어떤 이유로든(헬스체크 실패·이미지 불일치·명령 실패) 0이 아닌 코드로 끝나면 직전 커밋으로 `git reset --hard`, `fridge-server:previous`를 `latest`로 다시 태그(`PY_AI=true`이고 이전 워커 이미지가 있으면 워커도) → `up -d --no-build --remove-orphans` → 헬스체크 최대 20회. 되돌리기에 성공해도 워크플로는 **실패(빨간색)**로 끝나므로 원인을 고쳐 다시 배포합니다. 헬스체크 통과 뒤의 워커 확인·이미지 정리 실패로는 되돌리지 않습니다.
+      - **되돌리지 못하는 경우**: 첫 배포라 이전 이미지가 없을 때, 새 버전이 DB 마이그레이션을 이미 적용했을 때(이전 바이너리는 알 수 없는 `alembic_version` 리비전이 있으면 기동을 멈춤, 5절). 이때 로그에 `Rollback did not pass the healthcheck either`가 남으며, 원인을 고친 새 커밋을 배포하거나 `docker tag fridge-server:<sha> fridge-server:latest`로 고른 이미지를 직접 올립니다. 이미지 정리 시 `latest`·`previous`와 최근 `<sha>` 3개는 남깁니다.
+      - 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인했고 실제 VM에서 실패를 겪어 본 적은 없습니다(로드맵 Phase 57 운영 확인 항목).
    - 프로필이 꺼진 기본 배포 경로는 Phase 25와 동일하며, 판별용 SSH 1회만 추가됩니다.
 
 ---
@@ -396,3 +406,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-14 | **Phase 40 자동 설정** — 6.7에 GitHub Actions `Set up OCI Object Storage DB Backup`(ampere-watcher OCI 키 재사용·지문 재계산, 버킷·수명 주기·쓰기 전용 PAR 발급, VM 등록, 첫 업로드 확인) 절차 추가, 기존 콘솔 절차는 수동 대안으로 정리 | `.github/workflows/setup-oci-backup.yml`, `scripts/oci_backup_setup.py`, `scripts/tests/test_oci_backup_setup.py`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | 6.7 자동 설정 첫 실행 결과(VM에 OCI 개인 키 없음, OCI 변경 없음)와 대안 `OCI_BACKUP_PAR_URL` Secret 경로 추가 | `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | **Phase 45 백업 복원 자동 검증** — 6.8 신설: 매일 백업 직후 임시 DB에 복원해 필수 테이블을 확인하고 삭제(`scripts/verify_backup.sh`), 원격 복사가 실패해도 검증 수행, 6.6 리허설·6.7 점검 항목 갱신 | `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | **Phase 57 배포·백업 운영 안정성** — 7절: VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞춤, 실패 시 직전 커밋·이미지(`:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `oci-vm-ops` 그룹으로 직렬화. 6.6: 백업 실패 판정(`local-db`인데 `postgres` 꺼짐 → 실패), 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리, `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김. 6.8: `verify_backup.sh` 같은 실패 규칙 | `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py` |

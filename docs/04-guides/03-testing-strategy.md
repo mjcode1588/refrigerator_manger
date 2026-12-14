@@ -227,6 +227,8 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 - **Backend Job (`deploy-server.yml` `test`)**: PR 및 `main` push마다 `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test`(SQLite) + PostgreSQL 16 서비스 컨테이너 기반 `cargo test` 실행. 통과 시에만 `main`에서 이미지 빌드·배포
 - **AI Worker Job (`deploy-server.yml` `worker-test`, Phase 26)**: `test`와 병렬로 `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `ruff check .` → 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) 실행. `deploy`는 `test`·`worker-test` 모두 통과해야 진행. 트리거 경로에 `legacy/fastapi-server/**` 포함
 - **PR Check (`pr-check.yml`, Phase 44)**: `android/**`·`scripts/**`를 바꾸는 PR마다 `scripts/tests` 단위 테스트, `testDebugUnitTest`(Robolectric 캐시 폴백 테스트 포함), `assembleDebug` 실행. 배포·서명·Secret을 쓰지 않음
+  - `scripts/tests`(`python -m unittest discover -s scripts/tests -v`)는 38개입니다(Phase 57 기준, `oci` SDK가 없으면 6개 건너뜀). 이 중 `test_backup_db.py` 10개(Phase 57)는 PATH 앞에 둔 가짜 `docker`로 `backup_db.sh`의 덤프 도중 실패 시 `*.gz.tmp` 삭제, `COMPOSE_PROFILES`에 `local-db`가 있는데 `postgres`가 꺼져 있으면 실패(종료 코드 1), 하루 넘은 `fridge_*.gz.tmp` 정리, 로컬 DB가 없는 VM은 건너뜀(0), SQLite 폴백과 `verify_backup.sh`의 같은 실패·건너뜀 규칙을 확인합니다.
+  - 배포 워크플로의 VM 원격 스크립트(되돌리기 포함)는 자동 테스트가 없습니다. 바꿀 때는 `actionlint`, 원격 스크립트를 따로 꺼낸 `shellcheck`, 가짜 `git`·`docker`·`curl`로 성공·헬스체크 실패(되돌리기)·첫 배포(되돌릴 이미지 없음)를 한 번씩 돌려 봅니다(Phase 57에서 수행). `server/compose.prod.yml`은 `docker compose -f server/compose.prod.yml --profile local-db --profile py-ai config -q`로 확인합니다.
 - **Android Build & Release Smoke Gate (`deploy-android-apk.yml`)**:
   1. `testDebugUnitTest` (JVM 단위 테스트 — 동기화 타임아웃·무한 로딩 방지, 인증/네트워크, 도메인 로직)
   2. `assembleRelease` + `apksigner verify` (R8 난독화 및 서명 적용된 실제 배포용 APK 생성)
@@ -275,6 +277,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 57 반영** — `scripts/tests/test_backup_db.py` 10개 추가(가짜 `docker`로 백업 실패 경로 확인, `scripts/tests` 전체 38개 통과·6개 건너뜀). 4.2절에 개수와 배포 원격 스크립트·`compose.prod.yml` 확인 방법 추가. (`scripts/tests/test_backup_db.py`)
 - **2026-12-14**: **Phase 52 반영** — 3.6절 신설(`ExpiryAlertScheduleTest` 12개, `NotificationPermissionStateTest` 6개, `ExpiryCheckSchedulerTest` 5개). 순수 JVM 18개 통과, `ExpiryCheckSchedulerTest`와 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/ExpiryCheckSchedulerTest.kt`, `android/app/build.gradle.kts`)
 - **2026-12-14**: **Phase 54 반영** — `inventory_hardening.rs` 2개(과거 달에 소비·폐기한 품목에 사진 정리·카테고리 삭제·보관 장소 `move` 삭제·완료 품목 수정 후 월별 통계 불변, `0013` 백필), `input_validation.rs` 1개(소비·묶음 소비·개봉 수량 반올림·상한) 추가. 2.1절 개수 갱신(단위 62개 + 통합 178개 = 240개, SQLite·PostgreSQL 16 모드 각각 통과), DB 호환성 마이그레이션 범위 `0013`까지. (`server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`)
 - **2026-12-14**: **Phase 53 반영** — 3.5절 신설(`RunCatchingCancellableTest` 5개, `KstTodayTest` 3개, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). 컴파일만 확인, 실행은 Maven Central `429`로 로컬 미실시(CI 확인 필요, 예상 236개). (`android/app/src/test/java/com/fridge/manager/`)

@@ -40,6 +40,11 @@ read_env_value() {
 POSTGRES_USER="${POSTGRES_USER:-$(read_env_value POSTGRES_USER fridge_user)}"
 POSTGRES_DB="${POSTGRES_DB:-$(read_env_value POSTGRES_DB fridge)}"
 
+profile_enabled() {
+  local profiles="${COMPOSE_PROFILES:-$(read_env_value COMPOSE_PROFILES "")}"
+  printf '%s' "${profiles}" | tr -d "\"' \r" | tr ',' '\n' | grep -qx "$1"
+}
+
 # psql 실행 위치를 한곳에서 정한다 (표준 입력은 그대로 전달)
 pg_psql() {
   if [ "${VERIFY_PG_MODE}" = "direct" ]; then
@@ -66,7 +71,11 @@ gzip -t "${BACKUP_FILE}" 2>/dev/null || fail "backup file is not a valid gzip ar
 if [ "${VERIFY_PG_MODE}" != "direct" ]; then
   if ! command -v docker >/dev/null 2>&1 || \
      ! docker compose -f "${COMPOSE_FILE}" ps --status running --services 2>/dev/null | grep -qx "postgres"; then
-    log "PostgreSQL container is not running; skipping verification."
+    # Phase 57: 로컬 PostgreSQL 을 쓰도록 설정됐는데 꺼져 있으면 검증하지 못한 것이므로 실패
+    if profile_enabled local-db; then
+      fail "COMPOSE_PROFILES includes local-db but the postgres container is not running"
+    fi
+    log "PostgreSQL container is not running (COMPOSE_PROFILES without local-db); skipping verification."
     exit 0
   fi
 fi

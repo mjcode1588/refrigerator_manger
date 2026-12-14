@@ -653,12 +653,13 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ### Phase 57: 배포·백업·컨테이너 운영 안정성
 2차 코드 점검(2026-12-14)에서 확인한 운영 항목입니다. 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md)
-- [ ] **배포 코드·이미지 일치와 실패 시 되돌리기**: VM이 `origin/main`으로 맞춰 이미지(`github.sha` 태그)와 다른 커밋의 compose·Caddyfile을 쓸 수 있었고, 헬스체크 실패 시 깨진 컨테이너가 그대로 남음 → 워크플로 커밋(`GITHUB_SHA`)으로 맞추고, 실패하면 직전 이미지 태그로 되돌려 다시 기동
-- [ ] **VM 작업 동시 실행 방지**: `deploy-server.yml`과 `setup-oci-backup.yml`이 같은 VM 체크아웃을 동시에 건드릴 수 있음 → 같은 `concurrency` 그룹
-- [ ] **백업 스크립트**: 실패 시 `*.gz.tmp`가 남아 디스크를 채우던 문제(`trap`으로 삭제), DB 컨테이너가 없을 때 성공으로 끝나던 문제(실패로 표시)
-- [ ] **백업 로그**: systemd 단위의 로그 경로 폴더 보장, `backup.log` 크기 제한
-- [ ] **컨테이너 로그·메모리**: `server/compose.prod.yml`의 `api`·`caddy`·`postgres`에 로그 크기 제한(`max-size`·`max-file`), 메모리 한도는 VM 여유를 계산해 보수적으로
-- [ ] **테스트**: `scripts/tests`에 백업 스크립트 실패 경로 테스트, `shellcheck`, `docker compose config` 검증
+- [x] **배포 코드·이미지 일치와 실패 시 되돌리기**: VM이 `origin/main`으로 맞춰 이미지(`github.sha` 태그)와 다른 커밋의 compose·Caddyfile을 쓸 수 있었고, 헬스체크 실패 시 깨진 컨테이너가 그대로 남음 → 워크플로 커밋(`GITHUB_SHA`)으로 맞추고, 실패하면 직전 이미지 태그로 되돌려 다시 기동
+- [x] **VM 작업 동시 실행 방지**: `deploy-server.yml`과 `setup-oci-backup.yml`이 같은 VM 체크아웃을 동시에 건드릴 수 있음 → 같은 `concurrency` 그룹
+- [x] **백업 스크립트**: 실패 시 `*.gz.tmp`가 남아 디스크를 채우던 문제(`trap`으로 삭제), DB 컨테이너가 없을 때 성공으로 끝나던 문제(실패로 표시)
+- [x] **백업 로그**: systemd 단위의 로그 경로 폴더 보장, `backup.log` 크기 제한
+- [x] **컨테이너 로그·메모리**: `server/compose.prod.yml`의 `api`·`caddy`·`postgres`에 로그 크기 제한(`max-size`·`max-file`), 메모리 한도는 VM 여유를 계산해 보수적으로
+- [x] **테스트**: `scripts/tests`에 백업 스크립트 실패 경로 테스트, `shellcheck`, `docker compose config` 검증
+- [ ] **운영 확인**: 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인(정적 검증 + 모의 실행)했고 실제 실패 배포는 겪어 보지 않음 → 다음 실제 배포에서 로그의 `Previous state: commit …, api image …` 줄과 `:previous` 태그 생성, `setup-oci-backup.yml`과의 대기 동작을 확인. VM의 `/etc/systemd/system/fridge-db-backup.service`를 새 단위로 다시 설치(`install` + `daemon-reload`)한 뒤 다음 백업에서 `backup.log` 확인
 
 ---
 
@@ -672,6 +673,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 57 구현** — 배포 시 VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞추고 실패하면 직전 커밋·이미지(`fridge-server:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `setup-oci-backup.yml`과 같은 `concurrency` 그룹 `oci-vm-ops`로 직렬화, `backup_db.sh` 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리·`local-db`인데 `postgres`가 꺼져 있으면 실패(`verify_backup.sh` 동일), systemd 단위 `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김, `compose.prod.yml` `api`·`caddy`·`postgres` 로그 제한과 `api` `256m`·`caddy` `128m` 메모리 한도(`postgres`는 복원 검증 때문에 한도 없음). 테스트 10개 추가(`scripts/tests` 38개 통과·6개 건너뜀), `shellcheck`·`actionlint`·`docker compose config` 통과, 배포 원격 스크립트는 모의 실행으로 성공·되돌리기·첫 배포 경로 확인. 실제 VM 확인은 미실시(운영 확인 항목 남김). (`.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py`, `server/compose.prod.yml`, `docs/04-guides/01-backend-setup.md`, `docs/02-architecture/02-oci-always-free-infra.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 56·57 등록(구현 전)** — 2차 코드 점검 결과: AI 메뉴 작업 시간 제한·사용량 기록·사진 정리 순서(56), 배포 커밋 일치·되돌리기·VM 작업 동시 실행 방지·백업 스크립트·컨테이너 로그(57). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 55 등록(구현 전)** — Room 스키마 내보내기, 파괴적 마이그레이션 범위 축소, 로그아웃 전 보내지 못한 장보기 체크 전송·안내. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 52 구현** — 알림 시각이 바뀌었을 때만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), `전체` 탭 알림 설정에 권한 상태 안내·`권한 허용`/`설정 열기`, 알림을 보내지 못한 날 `lastNotifiedDate` 미기록. 테스트 23개 추가(순수 JVM 18개 통과, Robolectric 5개와 전체 `testDebugUnitTest`는 Maven Central `429`로 미실행 → CI에서 확인)·`assembleDebug` 성공. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/build.gradle.kts`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)

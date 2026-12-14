@@ -1,0 +1,211 @@
+"""scripts/backup_db.sh 실패 경로 테스트 (Phase 57).
+
+PATH 앞에 가짜 `docker` 를 두어 postgres 컨테이너 기동 여부와 pg_dump 성공·도중 실패를 흉내 냅니다.
+원격 복사·복원 검증 스크립트는 임시 APP_DIR 의 스텁으로 바꿔 호출 여부만 기록합니다.
+verify_backup.sh 의 "postgres 가 꺼져 있을 때" 동작도 같은 가짜 docker 로 확인합니다.
+실행: python -m unittest discover -s scripts/tests -v
+"""
+
+import gzip
+import os
+import pathlib
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
+
+SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
+BACKUP_SCRIPT = SCRIPTS / "backup_db.sh"
+VERIFY_SCRIPT = SCRIPTS / "verify_backup.sh"
+
+# FAKE_PG_RUNNING=1 이면 `compose ps --services` 에 postgres 가 보이고,
+# FAKE_DUMP_FAIL=1 이면 pg_dump 가 일부를 출력한 뒤 실패한다.
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "docker $*" >> "${FAKE_DOCKER_LOG}"
+[ "$1" = "compose" ] || exit 0
+case " $* " in
+  *" ps "*)
+    [ "${FAKE_PG_RUNNING:-0}" = "1" ] && echo postgres
+    exit 0 ;;
+  *" pg_dump "*)
+    echo "-- PostgreSQL database dump"
+    echo "CREATE TABLE users (id int);"
+    if [ "${FAKE_DUMP_FAIL:-0}" = "1" ]; then
+      echo "pg_dump: error: connection lost" >&2
+      exit 1
+    fi
+    echo "-- dump complete"
+    exit 0 ;;
+esac
+exit 0
+"""
+
+
+def _write_exec(path, text):
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("gzip"), "bash/gzip required")
+class BackupDbTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="backup_db_"))
+        self.app = self.tmp / "app"
+        (self.app / "server").mkdir(parents=True)
+        (self.app / "scripts").mkdir()
+        (self.app / "server" / "compose.prod.yml").write_text("services: {}\n")
+        self.calls = self.tmp / "calls.log"
+        for name in ("upload_backup_oci.sh", "verify_backup.sh"):
+            _write_exec(self.app / "scripts" / name,
+                        f'#!/usr/bin/env bash\necho "{name} $*" >> "{self.calls}"\n')
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        _write_exec(self.bin / "docker", FAKE_DOCKER)
+        self.backups = self.tmp / "backups"
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.env = {
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(self.home),
+            "APP_DIR": str(self.app),
+            "BACKUP_DIR": str(self.backups),
+            "FAKE_DOCKER_LOG": str(self.tmp / "docker.log"),
+        }
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def set_profiles(self, value):
+        (self.app / "server" / ".env").write_text(f"POSTGRES_USER=fridge_user\nCOMPOSE_PROFILES={value}\n")
+
+    def run_backup(self, **env):
+        return subprocess.run(["bash", str(BACKUP_SCRIPT)], env={**self.env, **env},
+                              capture_output=True, text=True, timeout=60)
+
+    def files(self, pattern):
+        return sorted(p.name for p in self.backups.glob(pattern)) if self.backups.exists() else []
+
+    def test_successful_dump_is_kept_and_verified(self):
+        self.set_profiles("local-db")
+        res = self.run_backup(FAKE_PG_RUNNING="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        dumps = self.files("fridge_pg_*.sql.gz")
+        self.assertEqual(len(dumps), 1)
+        self.assertEqual(self.files("*.tmp"), [])
+        with gzip.open(self.backups / dumps[0], "rt") as fh:
+            self.assertIn("dump complete", fh.read())
+        calls = self.calls.read_text()
+        self.assertIn("upload_backup_oci.sh", calls)
+        self.assertIn("verify_backup.sh", calls)
+
+    def test_dump_failure_midway_removes_tmp_and_fails(self):
+        self.set_profiles("local-db")
+        res = self.run_backup(FAKE_PG_RUNNING="1", FAKE_DUMP_FAIL="1")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(self.files("*.tmp"), [])
+        self.assertEqual(self.files("fridge_pg_*"), [])
+        self.assertFalse(self.calls.exists(), "upload/verify must not run after a failed dump")
+
+    def test_local_db_configured_but_postgres_not_running_fails(self):
+        self.set_profiles('"local-db,py-ai"')
+        res = self.run_backup(FAKE_PG_RUNNING="0")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("ERROR", res.stderr)
+        self.assertIn("postgres container is not running", res.stderr)
+        self.assertEqual(self.files("fridge_*"), [])
+
+    def test_compose_profiles_env_var_overrides_env_file(self):
+        self.set_profiles("py-ai")
+        res = self.run_backup(FAKE_PG_RUNNING="0", COMPOSE_PROFILES="local-db")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+
+    def test_no_local_db_is_skipped(self):
+        # 외부 DB(Supabase 등)만 쓰는 VM: COMPOSE_PROFILES 에 local-db 없음 + SQLite 파일 없음 → 건너뜀(0)
+        self.set_profiles("py-ai")
+        res = self.run_backup(FAKE_PG_RUNNING="0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("skipping backup", res.stdout)
+        self.assertFalse(self.calls.exists())
+
+    def test_sqlite_fallback_still_works(self):
+        self.set_profiles("")
+        (self.app / "server" / "local_dev.db").write_bytes(b"SQLite format 3\x00" + b"x" * 100)
+        res = self.run_backup(FAKE_PG_RUNNING="0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(self.files("fridge_sqlite_*.db.gz")), 1)
+        self.assertEqual(self.files("*.tmp"), [])
+
+    def test_stale_tmp_older_than_a_day_is_removed(self):
+        self.set_profiles("local-db")
+        self.backups.mkdir()
+        stale = self.backups / "fridge_pg_20261201_183000.sql.gz.tmp"
+        fresh = self.backups / "fridge_pg_20261214_000000.sql.gz.tmp"
+        other = self.backups / "notes.tmp"
+        for path in (stale, fresh, other):
+            path.write_bytes(b"partial")
+        two_days_ago = time.time() - 2 * 86400
+        os.utime(stale, (two_days_ago, two_days_ago))
+        os.utime(other, (two_days_ago, two_days_ago))
+        res = self.run_backup(FAKE_PG_RUNNING="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists(), "a tmp file younger than a day may belong to a running backup")
+        self.assertTrue(other.exists(), "only fridge_*.gz.tmp files are cleaned up")
+
+    def test_stale_tmp_is_removed_even_when_backup_fails(self):
+        self.set_profiles("local-db")
+        self.backups.mkdir()
+        stale = self.backups / "fridge_pg_20261201_183000.sql.gz.tmp"
+        stale.write_bytes(b"partial")
+        two_days_ago = time.time() - 2 * 86400
+        os.utime(stale, (two_days_ago, two_days_ago))
+        res = self.run_backup(FAKE_PG_RUNNING="0")
+        self.assertEqual(res.returncode, 1)
+        self.assertFalse(stale.exists())
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("gzip"), "bash/gzip required")
+class VerifyBackupPostgresDownTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="verify_down_"))
+        self.app = self.tmp / "app"
+        (self.app / "server").mkdir(parents=True)
+        (self.app / "server" / "compose.prod.yml").write_text("services: {}\n")
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        _write_exec(self.bin / "docker", FAKE_DOCKER)
+        self.backup = self.tmp / "fridge_pg_20261214_183000.sql.gz"
+        with gzip.open(self.backup, "wt") as fh:
+            fh.write("CREATE TABLE users (id int);\n")
+        self.env = {
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(self.tmp),
+            "APP_DIR": str(self.app),
+            "BACKUP_DIR": str(self.tmp),
+            "FAKE_DOCKER_LOG": str(self.tmp / "docker.log"),
+            "FAKE_PG_RUNNING": "0",
+        }
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_verify(self, profiles):
+        (self.app / "server" / ".env").write_text(f"COMPOSE_PROFILES={profiles}\n")
+        return subprocess.run(["bash", str(VERIFY_SCRIPT), str(self.backup)], env=self.env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_fails_when_local_db_configured(self):
+        res = self.run_verify("local-db")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("VERIFY FAILED", res.stderr)
+
+    def test_skips_without_local_db(self):
+        res = self.run_verify("py-ai")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("skipping verification", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
