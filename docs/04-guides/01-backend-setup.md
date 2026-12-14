@@ -303,7 +303,7 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
       - **주의 (Phase 34)**: 원격 스크립트는 `ssh ... bash -s <<EOF`로 stdin을 통해 전달됩니다. 그 안의 `docker compose run`/`exec` 등 stdin을 읽는 명령은 반드시 `-T`와 `</dev/null`로 분리해야 합니다. 그렇지 않으면 남은 스크립트를 삼켜 `up -d`·헬스체크 없이 **exit 0(성공)**으로 끝납니다(Phase 25~33 배포가 실제 미적용된 원인).
    6. `/api/v1/health` 최대 20회(3초 간격) 확인 후, 실행 중인 `api` 컨테이너 이미지 ID가 방금 로드한 `fridge-server:latest`와 같은지 대조(다르면 실패, Phase 34). 실패 시 `api` 로그 출력 후 아래 7의 되돌리기를 거쳐 실패 처리. `PY_AI=true`이면 `ai-worker` 헬스 상태를 최대 60초 확인하되, 비정상이어도 **경고만** 남기고 배포는 성공 처리(`api`가 `fast`로 폴백)
    7. **실패 시 되돌리기 (Phase 57)**: 커밋 전환 이후 어떤 이유로든(헬스체크 실패·이미지 불일치·명령 실패) 0이 아닌 코드로 끝나면 직전 커밋으로 `git reset --hard`, `fridge-server:previous`를 `latest`로 다시 태그(`PY_AI=true`이고 이전 워커 이미지가 있으면 워커도) → `up -d --no-build --remove-orphans` → 헬스체크 최대 20회. 되돌리기에 성공해도 워크플로는 **실패(빨간색)**로 끝나므로 원인을 고쳐 다시 배포합니다. 헬스체크 통과 뒤의 워커 확인·이미지 정리 실패로는 되돌리지 않습니다.
-      - **되돌리지 못하는 경우**: 첫 배포라 이전 이미지가 없을 때, 새 버전이 DB 마이그레이션을 이미 적용했을 때(이전 바이너리는 알 수 없는 `alembic_version` 리비전이 있으면 기동을 멈춤, 5절). 이때 로그에 `Rollback did not pass the healthcheck either`가 남으며, 원인을 고친 새 커밋을 배포하거나 `docker tag fridge-server:<sha> fridge-server:latest`로 고른 이미지를 직접 올립니다. 이미지 정리 시 `latest`·`previous`와 최근 `<sha>` 3개는 남깁니다.
+      - **되돌리지 못하는 경우**: 첫 배포라 이전 이미지가 없을 때, 새 버전이 DB 마이그레이션을 이미 적용했을 때(이전 바이너리는 알 수 없는 `alembic_version` 리비전이 있으면 기동을 멈춤, 5절). 로컬 PostgreSQL이면 전환 전·후 리비전을 비교해 바뀌었으면 이전 이미지로 바꾸지 않고 새 버전을 그대로 둔 채(늦게라도 뜰 수 있음) `DB migration moved … the new version is left running`을 남기고 실패로 끝납니다. 이 경우나 `Rollback did not pass the healthcheck either`가 남은 경우에는 원인을 고친 새 커밋을 배포하거나 `docker tag fridge-server:<sha> fridge-server:latest`로 고른 이미지를 직접 올립니다. 이미지 정리 시 `latest`·`previous`와 최근 `<sha>` 3개는 남깁니다.
       - 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인했고 실제 VM에서 실패를 겪어 본 적은 없습니다(로드맵 Phase 57 운영 확인 항목).
    - 프로필이 꺼진 기본 배포 경로는 Phase 25와 동일하며, 판별용 SSH 1회만 추가됩니다.
 
@@ -391,6 +391,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않고 새 버전을 둠(7절). | `.github/workflows/deploy-server.yml` |
 | 2026-11-21 | OCI VM 배포 구성(`local-db` 테스트 ↔ OCI ADB 운영 전환), 운영 전환 전 보안 체크리스트 및 GitHub Actions 자동 배포 절차 추가 | `server/Dockerfile`, `server/entrypoint.sh`, `server/compose.prod.yml`, `server/Caddyfile`, `.github/workflows/deploy-server.yml`, `server/.env.example` |
 | 2026-11-21 | 운영 전환 전 보안 체크리스트 강화 — 운영 환경 `JWT_SECRET_KEY`·`ALLOW_DEV_LOGIN` Fail-Fast 검증, `/health` 내부 예외 미노출, Uvicorn 신뢰 프록시 IP 제한 및 Caddy 보안 헤더/요청 크기 상한 추가 | `docs/04-guides/01-backend-setup.md` |
 | 2026-11-21 | GitHub Actions CI/CD에서 `uv` 실행 시 `[project.optional-dependencies] dev`(`ruff`, `pytest`) 설치·실행을 위한 `--extra dev` 옵션 명세 추가 | `docs/04-guides/01-backend-setup.md` |

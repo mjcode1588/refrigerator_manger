@@ -663,6 +663,7 @@ Phase 46부터 Room에 서버로 아직 보내지 못한 장보기 체크(`pendi
 - [x] **컨테이너 로그·메모리**: `server/compose.prod.yml`의 `api`·`caddy`·`postgres`에 로그 크기 제한(`max-size`·`max-file`), 메모리 한도는 VM 여유를 계산해 보수적으로
 - [x] **테스트**: `scripts/tests`에 백업 스크립트 실패 경로 테스트, `shellcheck`, `docker compose config` 검증
 - [x] **CI 실패 수정 (2026-12-14)**: PR 검사 `Scripts unit tests`에서 `test_local_db_configured_but_postgres_not_running_fails`가 1회 실패 — `set -o pipefail` 아래 `printf … | tr … | grep -qx`는 `grep`이 첫 줄에서 끝나면 앞 명령이 SIGPIPE로 실패해 `local-db`가 있어도 "없음"으로 판정될 수 있었음(운영 VM에서도 같은 경합). `docker compose ps … | grep -qx postgres`도 같은 문제라, 새 실패 처리 규칙과 겹치면 정상 백업을 실패로 표시할 수 있었음 → `backup_db.sh`·`verify_backup.sh`에서 파이프+`grep -q` 대신 출력을 변수로 받아 bash 패턴으로 비교(`profile_enabled`, `postgres_running`). 해당 테스트 20회 연속·`scripts/tests` 전체 5회 연속 통과
+- [x] **마이그레이션 뒤 되돌리기 생략 (교차 검토 2026-12-14)**: 새 버전이 DB 마이그레이션을 적용한 뒤 헬스체크에 실패하면, 이전 이미지는 `알 수 없는 리비전`으로 기동하지 못해 늦게라도 뜰 수 있던 새 버전을 기동 불가 상태로 바꿨음 → 로컬 PostgreSQL이면 전환 전·후 `alembic_version`을 비교해 바뀌었으면 되돌리지 않고 새 버전을 둔 채 실패로 끝냄(`deploy-server.yml`). 원격 스크립트 `bash -n`·`shellcheck` 통과
 - [ ] **운영 확인**: 되돌리기 경로는 가짜 `git`·`docker`·`curl`로 흐름만 확인(정적 검증 + 모의 실행)했고 실제 실패 배포는 겪어 보지 않음 → 다음 실제 배포에서 로그의 `Previous state: commit …, api image …` 줄과 `:previous` 태그 생성, `setup-oci-backup.yml`과의 대기 동작을 확인. VM의 `/etc/systemd/system/fridge-db-backup.service`를 새 단위로 다시 설치(`install` + `daemon-reload`)한 뒤 다음 백업에서 `backup.log` 확인
   - 주의: 이 PR은 Phase 54 마이그레이션 `0013_add_item_finished_at`을 함께 배포하므로, 첫 배포에서 마이그레이션 적용 후 헬스체크가 실패하면 이전 바이너리가 새 마이그레이션을 몰라 되돌리기가 동작하지 않음 → 첫 배포는 직접 지켜보고, 실패 시 `01-backend-setup.md` 7절 수동 복구 절차를 따름
 
@@ -729,6 +730,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 57 보완** — 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않음. (`.github/workflows/deploy-server.yml`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-14**: **Phase 63·64 등록(구현 전)** — 오늘 변경 전체 교차 검토 결과: 잠금 순서·교착 방지(63), 세션 만료 시 보내지 못한 장보기 체크 보존(64). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 62 등록(구현 전)** — 사진 키 발급 기록·재사용 방지·미사용 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 59·60 병합, Phase 60 보완** — 기본 카테고리 첫 생성 동시 요청 `500` 수정. 병합 후 `cargo test` SQLite·PostgreSQL 각 258개 통과. (`server/src/services/categories.rs`, `server/tests/concurrency.rs`)
