@@ -488,7 +488,7 @@ Phase 36 배포 후 운영 VM 점검에서, Phase 12에 완료로 체크된 일�
 - [x] **무료 티어 리소스 점검** (E2.1.Micro, 19일 가동): 부하 0.3, RAM 사용 가능 592MB/952MB(스왑 250MB 사용), 디스크 15G/45G(34%), 네트워크 19일 누적 수신 3.3GB·송신 1.9GB, 컨테이너 메모리 api 8MiB·postgres 48MiB·ai-worker 18MiB. Supabase 미사용이라 7일 일시정지 대상 아님. OCI 유휴 회수 정책(CPU 사용률이 낮은 Always Free 인스턴스)은 위험으로 남음 → 아래 원격 백업 항목
 - [x] **배포 이미지·빌드 캐시 자동 정리**: 배포마다 `fridge-server`(169MB)·`fridge-ai-worker`(738MB) `<sha>` 태그와 빌드 캐시(8.2GB, 회수 가능 6.9GB)가 쌓이던 문제 — `deploy-server.yml` 배포 성공 후 이미지별 최신 `<sha>` 태그 3개만 남기고(현재 + 롤백용 2개, `latest`·FastAPI 롤백 이미지 유지) 7일 지난 빌드 캐시 삭제. VM에서 삭제 대상 미리보기로 확인
 - [ ] **원격(VM 밖) 백업**: 백업이 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라짐. OCI Object Storage(Always Free 20GB) 또는 사용자 PC로 주기 복사 필요 *(OCI 인증 설정 필요 — 사용자 결정)*
-- [ ] **ampere-watcher 설정**: `config.toml`의 `fingerprint` 형식 오류로 대기 중 *(OCI API 키 지문 확인 필요 — 사용자 작업)*
+- **보류 — ampere-watcher 설정** *(2026-12-14 사용자 결정으로 할 일 목록에서 제외. 서비스 코드·Compose 구성은 그대로 두며, 재개 시 `config.toml`의 `fingerprint` 형식 오류(OCI API 키 지문)부터 해결)*
 
 ### Phase 38: 다시 산 품목을 기존 품목의 묶음으로 합치기
 Phase 36에서 범위 밖으로 둔 부분입니다. 같은 김을 다시 사 오면 지금은 새 품목이 하나 더 생겨 목록에 `김`이 두 줄로 보입니다. 장보기 `냉장고에 넣기`와 등록 탭에서 같은 이름의 품목이 이미 있으면 **그 품목의 새 묶음으로 추가**할 수 있게 합니다. 명세: [06-item-lots.md](../03-features/06-item-lots.md) 4.12·5.3, [04-shopping-list.md](../03-features/04-shopping-list.md). 작업은 Phase 36처럼 Herdr 멀티 에이전트(`server/`·`android/`)로 나눠 진행합니다.
@@ -517,6 +517,7 @@ Phase 5의 `Android ↔ 백엔드 ↔ PostgreSQL 종단간 연동 검증` 중 **
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 37 ampere-watcher 설정 항목 보류** — 사용자 결정으로 할 일 목록에서 제외(체크박스 → 보류 메모). 코드·운영 구성 변경 없음. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-13**: **Phase 39 등록·완료(실기기 E2E·오프라인 검증 제외)** — 앱 원본 `ApiService.kt`·`Dtos.kt`를 JVM에서 컴파일해 실행 중인 서버를 호출하는 클라이언트 계약 E2E `tools/android-api-contract/` 추가, 로컬 `fridge-server`(SQLite·PostgreSQL) 86/86 통과. Phase 5 E2E 항목에 진행 상황 주석. (`tools/android-api-contract/`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-10**: **Phase 37·38 운영 배포 완료** — PR #7 머지 배포: 헬스체크·이미지 ID 대조·AI 워커 헬스 통과, 서버 오류 로그 0건, 품목 14·묶음 14 유지, APK v0.1.39 배포(health `latest_android_version_code` 39). 배포 후 이미지 정리가 처음 실행되어 `fridge-server`·`fridge-ai-worker` 최근 `<sha>` 태그 3개만 남김, 빌드 캐시 8.2GB → 3.2GB, 디스크 34% → 23%. 운영 스모크: health 200, 미인증 401, `/docs` 404. 실기기 화면 확인은 미실시.
 - **2026-12-10**: **Phase 38 운영 DB 복제본 리허설 통과** — 마이그레이션 없음, 묶음 정합성 불일치 0, API E2E 73/73(합치기 시나리오 8개 포함), 서버 오류 로그 0건.
