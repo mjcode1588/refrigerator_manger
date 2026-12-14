@@ -1,0 +1,228 @@
+//! Phase 51 — 같은 대상에 대한 동시 요청 안전성.
+//!
+//! 요청을 `join_all` 로 동시에 보낸다. PostgreSQL(`TEST_PG_URL`)에서는 각 요청이 풀의 다른 연결에서
+//! READ COMMITTED 트랜잭션으로 실행되므로, 품목 행 잠금·장보기 행 삭제 확인·가입 advisory lock 이
+//! 없으면 실패한다. SQLite 에서는 `BEGIN IMMEDIATE` 로 직렬화되므로 같은 결과가 나와야 한다.
+
+mod common;
+
+use common::{TestApp, TestResponse};
+use fridge_server::params;
+use futures::future::join_all;
+use serde_json::{Value, json};
+
+const CODE: &str = "our-home-secret-2026";
+
+async fn first_location(app: &TestApp, hh: i64) -> i64 {
+    let mut tx = app.state.db.begin().await.unwrap();
+    let id = tx
+        .scalar_i64(
+            "SELECT id FROM storage_locations WHERE household_id = $1 ORDER BY id LIMIT 1",
+            params![hh],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+async fn count(app: &TestApp, sql: &str, hh: i64) -> i64 {
+    let mut tx = app.state.db.begin().await.unwrap();
+    let n = tx.scalar_i64(sql, params![hh]).await.unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
+/// 수량 5 품목 → (token, household_id, item_id, items 경로)
+async fn item_with_quantity(app: &TestApp, lots: Option<Value>) -> (String, i64, i64, String) {
+    let (t, hh) = app.seed_owner_household().await;
+    let loc = first_location(app, hh).await;
+    let items = format!("/api/v1/households/{hh}/items");
+    let mut body = json!({
+        "location_id": loc, "name": "계란", "category": "ETC", "unit": "개", "quantity": 5,
+    });
+    if let Some(l) = lots {
+        body["lots"] = l;
+    }
+    let r = app.post(&items, Some(&t), body).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let id = r.json()["id"].as_i64().unwrap();
+    (t, hh, id, items)
+}
+
+fn statuses(rs: &[TestResponse]) -> Vec<u16> {
+    let mut s: Vec<u16> = rs.iter().map(|r| r.status).collect();
+    s.sort_unstable();
+    s
+}
+
+/// 경합이 매번 겹치지는 않으므로 여러 번 반복해 잠금이 없을 때 실패할 확률을 높인다.
+const ROUNDS: usize = 5;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_item_consumes_are_serialized() {
+    let app = TestApp::new().await;
+    let (t, _hh, first_id, items) = item_with_quantity(&app, None).await;
+    let mut ids = vec![first_id];
+    let loc = app
+        .get(&format!("{items}/{first_id}"), Some(&t))
+        .await
+        .json()["location_id"]
+        .clone();
+    for _ in 1..ROUNDS {
+        let body = json!({"location_id": loc, "name": "계란", "category": "ETC", "unit": "개", "quantity": 5});
+        let r = app.post(&items, Some(&t), body).await;
+        assert_eq!(r.status, 201, "{}", r.text());
+        ids.push(r.json()["id"].as_i64().unwrap());
+    }
+
+    for id in ids {
+        let url = format!("{items}/{id}/consume");
+        // 5개 중 2개씩 동시에 두 번 → 1개 남아야 한다 (잠금이 없으면 둘 다 3을 씀)
+        let rs = join_all((0..2).map(|_| app.post(&url, Some(&t), json!({"amount": 2})))).await;
+        assert_eq!(
+            statuses(&rs),
+            vec![200, 200],
+            "{:?}",
+            rs.iter().map(TestResponse::text).collect::<Vec<_>>()
+        );
+        let item = app.get(&format!("{items}/{id}"), Some(&t)).await.json();
+        assert_eq!(item["quantity"], json!(1.0));
+        assert_eq!(item["lots"][0]["quantity"], json!(1.0));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_lot_consumes_are_serialized() {
+    let app = TestApp::new().await;
+    let (t, _hh, id, items) =
+        item_with_quantity(&app, Some(json!([{"quantity": 3}, {"quantity": 3}]))).await;
+    let item = app.get(&format!("{items}/{id}"), Some(&t)).await.json();
+    assert_eq!(item["quantity"], json!(6.0));
+    // FIFO 는 첫 묶음부터 쓰므로 묶음 지정 소비는 두 번째 묶음을 대상으로 한다 (각 묶음 3 → 1)
+    let lot_id = item["lots"][1]["id"].as_i64().unwrap();
+    let lot_url = format!("{items}/{id}/lots/{lot_id}/consume");
+    let item_url = format!("{items}/{id}/consume");
+
+    // 묶음 소비 1개 ×2 + 품목 FIFO 소비 1개 ×2 를 동시에 → 6 - 4 = 2
+    let mut futs = Vec::new();
+    for _ in 0..2 {
+        futs.push(app.post(&lot_url, Some(&t), json!({"amount": 1})));
+        futs.push(app.post(&item_url, Some(&t), json!({"amount": 1})));
+    }
+    let rs = join_all(futs).await;
+    assert_eq!(
+        statuses(&rs),
+        vec![200; 4],
+        "{:?}",
+        rs.iter().map(TestResponse::text).collect::<Vec<_>>()
+    );
+    let item = app.get(&format!("{items}/{id}"), Some(&t)).await.json();
+    assert_eq!(item["quantity"], json!(2.0));
+    let lot_sum: f64 = item["lots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["quantity"].as_f64().unwrap())
+        .sum();
+    assert_eq!(lot_sum, 2.0);
+    assert_eq!(item["lots"][0]["quantity"], json!(1.0));
+    assert_eq!(item["lots"][1]["quantity"], json!(1.0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_move_to_inventory_creates_one_item() {
+    let app = TestApp::new().await;
+    let (t, hh) = app.seed_owner_household().await;
+    let loc = first_location(&app, hh).await;
+    let base = format!("/api/v1/households/{hh}/shopping-items");
+    let url = format!("{base}/move-to-inventory");
+
+    for round in 0..ROUNDS {
+        let s = app
+            .post(
+                &base,
+                Some(&t),
+                json!({"name": format!("우유{round}"), "category": "DAIRY", "quantity": 2, "unit": "팩"}),
+            )
+            .await
+            .json();
+        let body = json!({"items": [{"shopping_item_id": s["id"], "location_id": loc}]});
+
+        // `냉장고에 넣기` 여러 번 누름 → 품목 1개, 나머지 요청은 409(진행 중 경합) 또는 404(이미 끝남)
+        let rs = join_all((0..3).map(|_| app.post(&url, Some(&t), body.clone()))).await;
+        let ok = rs.iter().filter(|r| r.status == 201).count();
+        assert_eq!(
+            ok,
+            1,
+            "{:?}",
+            rs.iter().map(TestResponse::text).collect::<Vec<_>>()
+        );
+        for r in rs.iter().filter(|r| r.status != 201) {
+            match r.status {
+                409 => assert_eq!(r.error_code(), "SHOPPING_ITEM_ALREADY_MOVED"),
+                404 => assert_eq!(r.error_code(), "SHOPPING_ITEM_NOT_FOUND"),
+                other => panic!("unexpected status {other}: {}", r.text()),
+            }
+        }
+    }
+    let n_items = count(
+        &app,
+        "SELECT COUNT(*) FROM items WHERE household_id = $1",
+        hh,
+    )
+    .await;
+    assert_eq!(n_items, ROUNDS as i64);
+    let n_lots = count(
+        &app,
+        "SELECT COUNT(*) FROM item_lots WHERE household_id = $1",
+        hh,
+    )
+    .await;
+    assert_eq!(n_lots, ROUNDS as i64);
+    let n_shop = count(
+        &app,
+        "SELECT COUNT(*) FROM shopping_items WHERE household_id = $1",
+        hh,
+    )
+    .await;
+    assert_eq!(n_shop, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_registrations_respect_user_cap() {
+    let app = TestApp::with_settings(|s| s.family_registration_code = CODE.into()).await;
+    // 상한 기본 2명 → 동시에 4명 가입해도 2명만 성공
+    let rs = join_all((0..4).map(|i| {
+        app.post(
+            "/api/v1/auth/register",
+            None,
+            json!({
+                "username": format!("member{i}"),
+                "password": "password-1234",
+                "nickname": format!("가족{i}"),
+                "registration_code": CODE,
+            }),
+        )
+    }))
+    .await;
+    assert_eq!(
+        statuses(&rs),
+        vec![201, 201, 403, 403],
+        "{:?}",
+        rs.iter().map(TestResponse::text).collect::<Vec<_>>()
+    );
+    for r in rs.iter().filter(|r| r.status == 403) {
+        assert_eq!(r.error_code(), "REGISTRATION_CLOSED");
+    }
+    let mut tx = app.state.db.begin().await.unwrap();
+    let n = tx
+        .scalar_i64(
+            "SELECT COUNT(id) FROM users WHERE username IS NOT NULL",
+            params![],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(n, 2);
+}

@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -49,7 +49,7 @@
 
 | Method | Endpoint | 설명 | 인증 |
 |---|---|---|---|
-| `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
+| `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명, 동시 가입 시에도 보장 — Phase 51) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
 | `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금. 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
 | `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token **DB 조건부 `UPDATE ... WHERE revoked_at IS NULL` 기반 원자적 재발급** (Rotation). **이미 폐기된 토큰 재사용 감지 시(유예 윈도우 외) 해당 사용자의 전체 Refresh Token 일괄 폐기** | 불필요 |
 | `POST` | `/auth/logout` | 현재 사용자의 본인 소유(`user_id` 일치) Refresh Token 폐기 | 필요 |
@@ -116,7 +116,7 @@
 | `PATCH` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 정보 수정 및 `is_purchased` 구매 완료/취소 토글 (`purchased_by`, `purchased_at` 자동 기록/초기화) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) | `MEMBER`+ |
 
 ### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -545,3 +545,4 @@
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |
+| 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |

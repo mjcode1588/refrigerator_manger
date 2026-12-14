@@ -606,10 +606,10 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ### Phase 51: PostgreSQL 동시 요청 안전성
 운영 DB(PostgreSQL, READ COMMITTED)에서는 같은 품목에 대한 동시 요청이 직렬화되지 않습니다(SQLite는 `BEGIN IMMEDIATE`로 직렬화). 두 기기에서 동시에 소비하거나 `입고` 버튼을 두 번 누르는 경우를 막습니다.
-- [ ] **품목 행 잠금**: 수량을 읽고 쓰는 소비(FIFO)·묶음 변경 경로에서 PostgreSQL일 때 `SELECT … FOR UPDATE`로 품목 행을 먼저 잠금(`menu_recommendations.rs`의 기존 방식 사용)
-- [ ] **장보기 → 냉장고 중복 입고 방지**: `냉장고에 넣기`에서 장보기 행 `DELETE`가 1행을 지우지 못하면 롤백하고 `409`
-- [ ] **가입 인원 상한 경합**: 가입 시 사용자 수를 센 뒤 삽입하는 사이의 경합 → 같은 트랜잭션에서 삽입 후 다시 세어 상한 초과면 롤백(`REGISTRATION_CLOSED`)
-- [ ] **테스트**: PostgreSQL 모드(`TEST_PG_URL`) 동시 요청 테스트(동시 소비 2건 → 수량 정확, 동시 입고 2건 → 품목 1개)
+- [x] **품목 행 잠금**: 수량을 읽고 쓰는 소비(FIFO)·묶음 변경 경로에서 PostgreSQL일 때 `SELECT … FOR UPDATE`로 품목 행을 먼저 잠금(`menu_recommendations.rs`의 기존 방식 사용) — `items.rs` `get_item_for_update`: 품목 수정·소비·폐기·삭제, 묶음 추가·수정·소비·개봉(분할)·폐기, 장보기 합치기 입고
+- [x] **장보기 → 냉장고 중복 입고 방지**: `냉장고에 넣기`에서 장보기 행 `DELETE`가 1행을 지우지 못하면 롤백하고 `409` — 품목을 만들기 전에 장보기 행을 먼저 지우고, 0행이면 `409 SHOPPING_ITEM_ALREADY_MOVED`
+- [x] **가입 인원 상한 경합**: 가입 시 사용자 수를 센 뒤 삽입하는 사이의 경합 → 같은 트랜잭션에서 삽입 후 다시 세어 상한 초과면 롤백(`REGISTRATION_CLOSED`) — 구현 시 변경: READ COMMITTED에서는 삽입 후 다시 세어도 서로의 미커밋 행이 보이지 않아 막지 못하므로, PostgreSQL에서 `pg_advisory_xact_lock`으로 가입 트랜잭션을 직렬화(SQLite는 `BEGIN IMMEDIATE`로 이미 직렬화)
+- [x] **테스트**: PostgreSQL 모드(`TEST_PG_URL`) 동시 요청 테스트(동시 소비 2건 → 수량 정확, 동시 입고 2건 → 품목 1개) — `server/tests/concurrency.rs` 4개(품목 소비, 묶음·FIFO 혼합 소비, 중복 입고, 동시 가입 4명 → 2명). 수정 전 코드에서는 PostgreSQL에서 실패 확인. SQLite·PostgreSQL 각 231개 통과
 
 ### Phase 52: 유통기한 알림 시각 변경 반영·알림 권한 안내 (Android)
 코드 점검(2026-12-14)에서 확인한 알림 문제입니다. 명세: [03-expiry-notification.md](../03-features/03-expiry-notification.md)
@@ -638,6 +638,7 @@ PR #12 검사 재실행에서 Gradle이 Maven Central에서 Robolectric 프레�
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 51 구현** — PostgreSQL에서 수량·묶음을 바꾸는 요청은 품목 행을 `FOR UPDATE`로 먼저 잠금, `냉장고에 넣기` 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, 가입 인원 상한을 advisory lock으로 직렬화. 동시 요청 테스트 4개 추가(SQLite·PostgreSQL 각 231개 통과). (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/tests/concurrency.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 49 등록·구현, Phase 50–53 등록(구현 전)** — CI Robolectric jar 캐시·재시도. 코드 점검으로 찾은 서버 입력 검증·로그인 잠금(50), PostgreSQL 동시 요청 안전성(51), 알림 시각·권한(52), Android 화면 상태·오류 처리(53) 등록. (`.github/workflows/pr-check.yml`, `.github/workflows/deploy-android-apk.yml`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 48 등록·구현** — 만료 후 7일 지난 리프레시 토큰·초대 코드를 주기 정리 작업에서 삭제. 서버 테스트 3개 추가(SQLite·PostgreSQL 각 227개 통과). 운영 확인은 미실시. (`server/src/services/auth_cleanup.rs`, `server/src/jobs.rs`, `server/tests/auth_security.rs`, `docs/02-architecture/03-database-erd.md`)
 - **2026-12-14**: **Phase 47 등록·구현** — 연결 복구를 감지해 밀린 장보기 체크·동기화 실패를 스스로 다시 동기화. 테스트 5개 추가(전체 218개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)

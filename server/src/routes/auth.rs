@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::{CurrentUser, USER_COLUMNS, User};
-use crate::db::Tx;
+use crate::db::{DbKind, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ClientIp};
 use crate::params;
@@ -302,6 +302,9 @@ async fn insert_user(
 // 엔드포인트
 // ---------------------------------------------------------------------------
 
+/// 가입 직렬화용 PostgreSQL advisory lock 키 (임의의 고정값, Phase 51).
+const REGISTRATION_ADVISORY_LOCK_KEY: i64 = 0x6672_6964_6765_0001;
+
 /// `POST /auth/register` — 가족 등록코드 + 최대 가입자 수 제한.
 async fn register(
     State(state): State<AppState>,
@@ -326,6 +329,16 @@ async fn register(
     }
 
     let mut tx = state.db.begin().await?;
+    // Phase 51: 인원 수를 센 뒤 삽입하기까지 동시 가입이 끼어들지 않도록 PostgreSQL 에서는
+    // 트랜잭션 범위 advisory lock 으로 가입을 직렬화한다 (READ COMMITTED 에서는 삽입 후 다시
+    // 세어도 서로의 미커밋 행이 보이지 않아 막을 수 없다). SQLite 는 `BEGIN IMMEDIATE` 로 이미 직렬화.
+    if tx.kind() == DbKind::Postgres {
+        tx.execute(
+            "SELECT pg_advisory_xact_lock($1)",
+            params![REGISTRATION_ADVISORY_LOCK_KEY],
+        )
+        .await?;
+    }
     let registered_count = tx
         .scalar_i64(
             "SELECT COUNT(id) FROM users WHERE username IS NOT NULL",

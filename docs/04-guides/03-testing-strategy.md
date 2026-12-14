@@ -52,6 +52,7 @@ flowchart TB
 4. **품목 재고 및 변경 이력 (`items` & `activities`)**
    - 등록·수량 수정·부분 소비·전량 소비(`CONSUMED`)·폐기(`DISCARDED`) 시 `activity_logs`가 **동일 트랜잭션 내**에 함께 기록되는지 검증
    - 공백 문자열 필드 `NULL` 정규화 검증
+   - **동시 요청 (Phase 51, `concurrency.rs`)**: 같은 품목 동시 소비·묶음 소비 후 수량 정확, 같은 장보기 항목 동시 입고 → 품목 1개(`409 SHOPPING_ITEM_ALREADY_MOVED`), 동시 가입 → 인원 상한 유지. `join_all`로 동시에 보내므로 `TEST_PG_URL`(PostgreSQL READ COMMITTED)에서 의미가 있고, SQLite에서도 같은 결과를 확인
 5. **AI 메뉴 추천 (`menu_recommendations`)**: stub 모드 API, fast 파이프라인·티어드 라우팅(가짜 LLM 주입), Gemini/OpenAI HTTP 클라이언트(로컬 mock HTTP 서버) 검증
 
 ### 2.3 디렉토리 구조 (`server/tests/`)
@@ -70,6 +71,7 @@ server/tests/
 ├── ai_menu_api.rs                 # 메뉴 추천 API(stub/live+가짜 LLM), 일일 한도, Phase 23/24 계약
 ├── ai_menu_agent.rs               # 재고 스냅샷·지역 해석·URL 정제·재매칭·fast 파이프라인·라우팅 단위 테스트
 ├── ai_llm_clients.rs              # Gemini REST·OpenAI Chat Completions 구조화 호출 (mock HTTP 서버)
+├── concurrency.rs                 # Phase 51 동시 요청(소비·입고·가입) 직렬화
 └── parity_regressions.rs          # 차등 비교에서 발견된 불일치 회귀 테스트
 ```
 
@@ -256,6 +258,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 51 반영** — 2.2·2.3절에 동시 요청 테스트 `concurrency.rs` 4개 추가. SQLite·PostgreSQL 각 231개 통과. (`server/tests/concurrency.rs`)
 - **2026-12-14**: **Phase 47 반영** — 3.4절에 `ReconnectSyncTest` 5개 추가. `testDebugUnitTest` 218개 통과. (`android/app/src/test/java/com/fridge/manager/core/network/ReconnectSyncTest.kt`)
 - **2026-12-14**: **Phase 46 반영** — 3.4절 신설(`ShoppingOfflinePurchaseTest` 9개: 오프라인 구매 체크 대기·재전송). `testDebugUnitTest` 213개 통과. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)
 - **2026-12-14**: **Phase 44 PR Check 워크플로 반영** — 4.2절에 `pr-check.yml` 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/pr-check.yml`)

@@ -19,6 +19,7 @@
    - 장보기가 모두 끝난 후에는 개별 삭제 또는 `구매 완료 비우기`로 완료 항목을 일괄 정리할 수 있습니다.
 5. **냉장고 원클릭 입고 & 역방향 순환 (Phase 16)**:
    - 구매 완료 항목을 **`냉장고에 넣기`**(`POST /households/{id}/shopping-items/move-to-inventory`)로 보관 장소·선택 유통기한과 함께 일괄 입고하고 장보기 리스트에서 자동 정리할 수 있습니다.
+   - **중복 입고 방지 (Phase 51)**: `냉장고에 넣기`를 두 번 누르거나 두 기기에서 동시에 같은 항목을 입고해도 품목은 1개만 생깁니다. 늦은 요청은 `409 SHOPPING_ITEM_ALREADY_MOVED`(이미 끝난 뒤면 `404`)로 끝나고 아무것도 바뀌지 않습니다.
    - 반대로 냉장고에서 품목을 **전량 소비**하거나 **폐기**하면 스낵바 액션(`장보기에 추가`)으로 1탭 재등록할 수 있습니다(이미 미구매 동일 품목이 있으면 중복 등록 방지).
    - **다시 산 품목 합치기 (Phase 38)**: 같은 이름·같은 단위의 품목이 냉장고에 이미 있으면 `냉장고에 넣기` 행에 `기존 품목에 묶음으로 추가` 스위치가 기본으로 켜져, 새 품목 대신 그 품목의 새 묶음(유통기한별 수량)으로 들어갑니다(`merge_into_item_id`). 규칙: [06-item-lots.md](./06-item-lots.md) 4.12·5.3
    - Android Room 오프라인 캐시(`ShoppingItemEntity`)로 마트 지하 등 통신이 불안정한 환경에서도 장보기 목록을 즉시 조회할 수 있습니다.
@@ -85,6 +86,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | Phase 51 — `냉장고에 넣기` 동시 중복 입고 방지(`409 SHOPPING_ITEM_ALREADY_MOVED`) | `docs/03-features/04-shopping-list.md`, `server/src/routes/shopping_items.rs` |
 | 2026-12-14 | Phase 47 — 연결 복구 자동 동기화 추가(3.1) | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkAvailabilityMonitor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-14 | Phase 46 — 3.1 오프라인 구매 체크(기기 우선 반영, 대기·재전송, 안내 띠) 추가 | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt` |
 | 2026-11-26 | 가구 공유 장보기 리스트(중복 구매 방지용 구매자·시각 표시 및 하단 유지) 기능 명세 최초 작성 | `docs/03-features/04-shopping-list.md` |

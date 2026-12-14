@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::auth::HouseholdMember;
-use crate::db::{Row, Tx, Value};
+use crate::db::{DbKind, Row, Tx, Value};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
@@ -300,13 +300,38 @@ async fn fetch_item(tx: &mut Tx, item_id: i64) -> AppResult<Option<ItemRow>> {
 }
 
 async fn get_item_or_404(tx: &mut Tx, household_id: i64, item_id: i64) -> AppResult<ItemRow> {
-    match fetch_item(tx, item_id).await? {
+    check_item_household(fetch_item(tx, item_id).await?, household_id)
+}
+
+fn check_item_household(item: Option<ItemRow>, household_id: i64) -> AppResult<ItemRow> {
+    match item {
         Some(item) if item.household_id == household_id => Ok(item),
         _ => Err(AppError::not_found(
             "ITEM_NOT_FOUND",
             "품목을 찾을 수 없습니다.",
         )),
     }
+}
+
+/// 수량·묶음을 바꾸는 트랜잭션의 첫 조회 (Phase 51).
+///
+/// PostgreSQL(READ COMMITTED)에서는 `SELECT … FOR UPDATE` 로 품목 행을 잠가, 같은 품목에 대한
+/// 동시 요청(소비·묶음 변경·수정·폐기)이 수량을 읽고 쓰는 동안 직렬화되게 한다.
+/// SQLite 는 `BEGIN IMMEDIATE` 로 이미 쓰기 트랜잭션이 직렬화되므로 일반 조회와 같다.
+async fn get_item_for_update(tx: &mut Tx, household_id: i64, item_id: i64) -> AppResult<ItemRow> {
+    let lock = if tx.kind() == DbKind::Postgres {
+        " FOR UPDATE"
+    } else {
+        ""
+    };
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = $1{lock}");
+    let item = tx
+        .fetch_optional(&sql, params![item_id])
+        .await?
+        .as_ref()
+        .map(ItemRow::from_row)
+        .transpose()?;
+    check_item_household(item, household_id)
 }
 
 async fn location_belongs(tx: &mut Tx, location_id: i64, household_id: i64) -> AppResult<bool> {
@@ -918,7 +943,7 @@ async fn update_item(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let mut item = original.clone();
     let mut moved = false;
 
@@ -1119,7 +1144,7 @@ async fn consume_item(
         .unwrap_or_default();
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     if let Some(lot_id) = body.lot_id {
         let resp =
             lots::consume_single_lot(&state, &mut tx, &member, &original, lot_id, &body).await?;
@@ -1258,7 +1283,7 @@ async fn discard_item(
 ) -> AppResult<Json<ItemResponse>> {
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let original = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let mut item = original.clone();
     item.status = "DISCARDED".into();
     item.updated_by = member.user.id;
@@ -1291,7 +1316,7 @@ async fn delete_item(
 ) -> AppResult<Json<serde_json::Value>> {
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let item = get_item_or_404(&mut tx, household_id, item_id).await?;
+    let item = get_item_for_update(&mut tx, household_id, item_id).await?;
     let old_keys: Vec<String> = [&item.detail_image_key, &item.thumb_image_key]
         .into_iter()
         .flatten()
