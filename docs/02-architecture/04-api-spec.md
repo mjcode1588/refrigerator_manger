@@ -107,10 +107,10 @@
 | `GET` | `/households/{household_id}/items` | 품목 목록 조회 (필터: `location_id`, `include_sublocations`, `status`, `category`, `q`, `sort`) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/stats` | 월별 소비·폐기 통계. 쿼리 `month=YYYY-MM`(선택, 기본 KST 이번 달). 그 달(KST 1일 0시 ~ 다음 달 1일 0시)에 소비·폐기된 품목을 소비·폐기 시각(`finished_at`, Phase 54 — 이전에는 `updated_at`이라 사진 정리·카테고리 삭제 등으로 달이 바뀌었음) 기준으로 셈. 응답 `{"month": "2026-12", "consumed_count": 2, "discarded_count": 1, "consumption_rate_percent": 67, "top_discarded_category": "FRESH"}` — 비율은 소비/(소비+폐기)×100 반올림(짝수 쪽), 대상이 없으면 `null`. `top_discarded_category`는 가장 많이 폐기된 카테고리 코드(동률이면 먼저 나온 것, 없으면 `null`). 에러: 형식 불일치(`2026-1` 등) `422`, 월이 1~12가 아니면 `400 INVALID_MONTH` | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/expiring` | 유통기한 임박/만료 품목 조회 (`within_days=7`, WorkManager 동기화용) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/items/photo-upload-url` | 품목 사진(`detail` 1280px WebP ≤500KB, `thumb` 400px WebP ≤100KB) 직접 업로드용 Pre-signed URL 발급 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/items` | 품목 등록 (`detail_image_key`, `thumb_image_key` 선택 포함) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items/photo-upload-url` | 품목 사진(`detail` 1280px WebP ≤500KB, `thumb` 400px WebP ≤100KB) 직접 업로드용 Pre-signed URL 발급. 응답 `detail_image_key`·`thumb_image_key`·`detail_upload_url`·`thumb_upload_url`·`expires_in_seconds`(300). **Phase 62**: 두 키를 가구·발급자·만료 시각(발급 후 300초)과 함께 `media_uploads`에 기록하며, 발급된 키만 업로드·품목 연결에 쓸 수 있음(2.5.1절 규칙) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items` | 품목 등록 (`detail_image_key`, `thumb_image_key` 선택 포함). **Phase 62** 사진 키 오류: `400 INVALID_MEDIA_KEY`(형식·가구 불일치, detail 칸에 thumb 키 등 종류 불일치), `400 MEDIA_KEY_NOT_ISSUED`(이 가구에 발급되지 않았거나 정리된 키), `400 MEDIA_NOT_UPLOADED`(발급만 받고 업로드 전), `409 MEDIA_KEY_ALREADY_USED`(다른 품목이 쓰는 키) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/{item_id}` | 품목 상세 조회 | `MEMBER`+ |
-| `PATCH` | `/households/{household_id}/items/{item_id}` | 품목 정보/수량/보관 장소 수정. 사진 교체 `detail_image_key`·`thumb_image_key`(이전 파일 자동 삭제), 사진 삭제 `clear_images: true` | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/items/{item_id}` | 품목 정보/수량/보관 장소 수정. 사진 교체 `detail_image_key`·`thumb_image_key`(이전 파일 자동 삭제), 사진 삭제 `clear_images: true`. 지금 쓰는 키를 그대로 보내면 변경 없음(Phase 62 이전 키 포함). 새 키는 품목 등록과 같은 검사·오류(Phase 62) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/consume` | 소비 처리 (`amount` 또는 `remaining_quantity` 지정 시 부분 수량 차감·남은 양 기록, 미지정 또는 0 남김 시 `CONSUMED` 전환, `note` 선택) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/discard` | 폐기 처리 (`DISCARDED` 전환) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/items/{item_id}` | 오등록 품목 영구 삭제 | `MEMBER`+ |
@@ -127,10 +127,17 @@
 
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
-| `PUT` | `/media/upload/{key}` | 본문에 WebP 바이트 그대로(`Content-Type: image/webp`) 업로드 → `200 {"image_key": "...", "status": "uploaded"}`. 상한: `_detail.webp` 500KB(`MEDIA_MAX_DETAIL_BYTES`), `_thumb.webp` 100KB(`MEDIA_MAX_THUMB_BYTES`). IP 기준 분당 30회(`RATE_LIMIT_MEDIA_UPLOAD_PER_MINUTE`, 인증보다 먼저 검사). 에러: `429 RATE_LIMITED`, `401 UNAUTHORIZED`(토큰 없음)·`TOKEN_EXPIRED`·`INVALID_TOKEN`, `400 INVALID_MEDIA_KEY`(키 형식 불일치·경로 탈출), `403 FORBIDDEN`(키의 가구 구성원 아님), `413 MEDIA_FILE_TOO_LARGE`, `400 EMPTY_MEDIA_FILE`(빈 본문), `400 INVALID_MEDIA_FORMAT`(`RIFF....WEBP` 헤더 아님) | 키의 가구 `MEMBER`+ |
+| `PUT` | `/media/upload/{key}` | 본문에 WebP 바이트 그대로(`Content-Type: image/webp`) 업로드 → `200 {"image_key": "...", "status": "uploaded"}`. 상한: `_detail.webp` 500KB(`MEDIA_MAX_DETAIL_BYTES`), `_thumb.webp` 100KB(`MEDIA_MAX_THUMB_BYTES`). IP 기준 분당 30회(`RATE_LIMIT_MEDIA_UPLOAD_PER_MINUTE`, 인증보다 먼저 검사). 에러: `429 RATE_LIMITED`, `401 UNAUTHORIZED`(토큰 없음)·`TOKEN_EXPIRED`·`INVALID_TOKEN`, `400 INVALID_MEDIA_KEY`(키 형식 불일치·경로 탈출), `403 FORBIDDEN`(키의 가구 구성원 아님), `413 MEDIA_FILE_TOO_LARGE`, `400 EMPTY_MEDIA_FILE`(빈 본문), `400 INVALID_MEDIA_FORMAT`(`RIFF....WEBP` 헤더 아님). **Phase 62**: `404 MEDIA_KEY_NOT_ISSUED`(이 가구에 발급되지 않은 키), `403 FORBIDDEN`(같은 가구라도 키를 발급받은 사용자가 아님), `409 MEDIA_ALREADY_UPLOADED`(이미 품목에 연결된 키 — 덮어쓰기 금지), `410 MEDIA_UPLOAD_EXPIRED`(발급 후 300초 지남). 본문을 읽기 전에 한 번, 저장 직전 키 행을 잠그고 한 번 더 확인 | 키를 발급받은 가구 구성원 |
 | `GET` | `/media/{key}` | 사진 파일 다운로드 (`Content-Type: image/webp`, `Cache-Control: private, max-age=3600`). `Range` 미지원. 에러: `401`(위와 같음), `400 INVALID_MEDIA_KEY`, `403 FORBIDDEN`, `404 MEDIA_NOT_FOUND`(파일 없음 — 소비·폐기 후 `MEDIA_CLEANUP_RETENTION_DAYS`(기본 30일)가 지나 정리된 `detail` 사진 포함) | 키의 가구 `MEMBER`+ |
 
-> 소비·폐기 후 보관 기간이 지난 품목의 `detail` 사진은 매일 정리 작업이 지우고 `detail_image_key`를 비웁니다. 보관 기간은 소비·폐기 시각(`finished_at`, Phase 54) 기준입니다.
+> 소비·폐기 후 보관 기간이 지난 품목의 `detail` 사진은 매일 정리 작업이 지우고 `detail_image_key`를 비웁니다. 보관 기간은 소비·폐기 시각(`finished_at`, Phase 54) 기준입니다. 대상을 고른 뒤 그 품목이 다시 `ACTIVE`가 되거나 사진이 바뀌었으면 건드리지 않습니다(Phase 62 — 키·상태·기준 시각이 그대로일 때만 비우고, 비운 경우에만 파일 삭제).
+
+> **사진 키 규칙 (Phase 62)** — 한 키는 한 품목만 씁니다(`media_uploads.claimed_item_id`).
+> - **업로드 재시도**: 품목에 연결되기 전에는 키를 발급받은 사용자가 만료 전까지 같은 키로 다시 올릴 수 있고 파일을 덮어씁니다. 서버가 파일을 저장했지만 응답을 받지 못한 네트워크 재시도(OkHttp 자동 재시도)와 토큰 만료 후 재전송(`401` → 갱신 → 같은 요청)을 깨뜨리지 않기 위함입니다. 품목에 연결된 뒤에는 `409 MEDIA_ALREADY_UPLOADED`로 거부합니다.
+> - **품목 연결**: 품목 등록·수정은 같은 가구에 발급되고 업로드까지 끝난 키만 받으며, 같은 트랜잭션에서 품목에 연결합니다(PostgreSQL은 키 행 `FOR UPDATE` — 같은 키를 동시에 연결하면 하나만 성공). 발급자가 아니어도 같은 가구 구성원이면 연결할 수 있습니다. 만료(300초)는 업로드에만 적용되고, 업로드한 키는 정리되기 전까지 연결할 수 있습니다.
+> - **연결 해제**: 사진 교체·삭제(`clear_images`), 품목 삭제, 보관 장소 `cascade` 삭제, 소비·폐기 후 사진 정리 때 이전 키의 기록을 지우고 커밋 뒤 파일을 지웁니다. 이전 버전에서 두 품목이 같은 키를 쓰게 된 경우 키가 연결된 품목이 아닌 쪽의 교체·삭제는 파일을 남깁니다.
+> - **미사용 정리**: 만료 후 24시간이 지나도록 품목에 연결되지 않은 키(업로드 뒤 품목 등록이 실패한 사진, 발급만 받은 키)는 주기 정리 작업이 기록을 지우고 커밋 뒤 파일을 지웁니다.
+> - **앱 흐름**: 키 발급 → detail·thumb 업로드 → 품목 등록·수정 순서(`FridgeRepository.uploadItemPhotos`)는 그대로 통과합니다. 등록이 실패해 다시 `등록하기`를 누르면 새 키를 발급받으므로 이전 키는 정리 대상이 됩니다.
 
 ### 2.6 변경 이력 (`activities`)
 | Method | Endpoint | 설명 | 권한 |
@@ -548,6 +555,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-14 | **Phase 62** — 사진 키 발급 기록(`media_uploads`), `PUT /media/upload/{key}` 새 오류(`404 MEDIA_KEY_NOT_ISSUED`·`403 FORBIDDEN`(발급자 아님)·`409 MEDIA_ALREADY_UPLOADED`·`410 MEDIA_UPLOAD_EXPIRED`), 품목 등록·수정 사진 키 오류(`400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, 종류 불일치 `400 INVALID_MEDIA_KEY`), 연결 전 같은 사용자 재업로드 허용, 미사용 키 24시간 뒤 정리, 사진 정리 경합 보호 | `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/services/media.rs` |
 | 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
 | 2026-12-14 | Phase 60 — 보관 장소 `restrict` 삭제와 품목 등록 동시 요청 결과(`409 LOCATION_NOT_EMPTY` 또는 품목 쪽 `404 LOCATION_NOT_FOUND`), 카테고리 동시 생성 `409 CATEGORY_NAME_DUPLICATE`·유니크 위반 `409 CATEGORY_CONFLICT`, 변경 없는 `PATCH`(보관 장소·카테고리·장보기)는 활동 기록 없음 명시 | `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `docs/02-architecture/04-api-spec.md` |
 | 2026-12-14 | Phase 59 — 소유자 넘기기 `PATCH /households/{id}/members/{user_id}`(`{"role":"OWNER"}`, `400 CANNOT_TRANSFER_TO_SELF`, 활동 `OWNER_TRANSFERRED`) 추가, 마지막 구성원 탈퇴 시 초대 코드 삭제, 참여 오류 코드 정리와 `409 HOUSEHOLD_HAS_NO_OWNER` 추가, 가구 행 잠금 설명 | `server/src/routes/households.rs`, `docs/02-architecture/04-api-spec.md` |

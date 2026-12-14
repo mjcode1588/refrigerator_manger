@@ -25,7 +25,7 @@ use crate::services::locations::{
     LOCATION_COLUMNS, LocationNodeInfo, StorageLocation, build_location_paths, build_location_tree,
     collect_descendant_ids, would_create_cycle,
 };
-use crate::services::media::delete_media_file;
+use crate::services::media::{delete_media_file, release_media_keys};
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -451,22 +451,23 @@ async fn delete_location(
             let rows = tx
                 .fetch_all(
                     &format!(
-                        "SELECT detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id"
+                        "SELECT id, detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id"
                     ),
                     id_params.clone(),
                 )
                 .await?;
             for r in &rows {
-                if let Some(k) = r.get::<Option<String>>("detail_image_key")?
-                    && !k.is_empty()
-                {
-                    cascade_media_keys.push(k);
-                }
-                if let Some(k) = r.get::<Option<String>>("thumb_image_key")?
-                    && !k.is_empty()
-                {
-                    cascade_media_keys.push(k);
-                }
+                let keys: Vec<String> = [
+                    r.get::<Option<String>>("detail_image_key")?,
+                    r.get::<Option<String>>("thumb_image_key")?,
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|k| !k.is_empty())
+                .collect();
+                // Phase 62: 업로드 키 기록도 지우고, 다른 품목이 쓰는 파일은 남긴다.
+                cascade_media_keys
+                    .extend(release_media_keys(&mut tx, r.get::<i64>("id")?, &keys).await?);
             }
             tx.execute(
                 &format!("DELETE FROM items WHERE location_id IN ({in_list})"),

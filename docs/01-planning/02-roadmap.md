@@ -698,10 +698,11 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ### Phase 62: 사진 키 발급 기록·재사용 방지 (서버)
 3차 코드 점검(2026-12-14)에서 확인한 항목입니다. 지금은 형식만 맞으면 어떤 키로든 업로드·품목 등록이 되어, 같은 키를 두 품목이 공유하면 한쪽 삭제·사진 교체가 다른 품목의 사진까지 지우고, 기존 파일을 덮어쓸 수 있습니다. 업로드 뒤 품목 등록이 실패한 파일은 계속 남습니다.
-- [ ] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부
-- [ ] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부
-- [ ] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함
+- [x] **발급 기록**: 업로드용 키를 발급할 때 가구·만료 시각과 함께 기록, 발급되지 않았거나 이미 올라간 키로의 업로드 거부 — `media_uploads`(마이그레이션 `0014`, 기존 품목 키 백필). 미발급 `404 MEDIA_KEY_NOT_ISSUED`, 발급자 아님 `403`, 만료 `410 MEDIA_UPLOAD_EXPIRED`, 품목에 연결된 키 `409 MEDIA_ALREADY_UPLOADED`. 연결 전 같은 사용자의 재업로드는 허용(앱 네트워크 재시도·토큰 갱신 재전송 대비)
+- [x] **재사용 방지**: 품목 생성·수정 시 발급되지 않았거나 이미 다른 품목에 쓰인 키 거부 — `400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, detail·thumb 종류 불일치 `400 INVALID_MEDIA_KEY`, 같은 트랜잭션에서 연결 기록. 교체·삭제·품목 삭제·보관 장소 일괄 삭제 때 기록 정리, 다른 품목이 쓰는 파일은 남김
+- [x] **미사용 파일 정리**: 발급 후 일정 시간 안에 품목에 쓰이지 않은 키·파일을 주기 정리 작업에서 삭제 — 만료 24시간 뒤, DB 커밋 후 파일 삭제
+- [x] **사진 정리 경합(코드 점검 추가)**: 소비·폐기 후 `detail` 사진 정리가 대상을 고른 뒤 품목이 다시 `ACTIVE`가 되거나 사진이 바뀌면 새 키를 비우고 옛 파일을 지우던 문제 — 키·상태·기준 시각이 그대로일 때만 비우고, 비운 경우에만 파일 삭제
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL. 앱이 쓰는 흐름(키 발급 → 업로드 → 품목 등록)은 그대로 동작해야 함 — 7개 추가, SQLite·PostgreSQL 각 265개 통과. 운영(PostgreSQL) 배포 전 공유 키 확인 쿼리는 [DB ERD 4.4.2절](../02-architecture/03-database-erd.md) 참고
 
 ---
 
@@ -715,6 +716,7 @@ Phase 56에서 서버 작업 전체 제한 시간을 240초로 정했지만, 앱
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 62 구현** — 사진 업로드 키 발급 기록 `media_uploads`(마이그레이션 `0014_add_media_uploads`, 기존 품목 키를 연결된 키로 백필), 발급된 키만·발급자만·만료(300초) 전 업로드, 품목 연결 전 같은 사용자 재업로드 허용·연결 후 `409 MEDIA_ALREADY_UPLOADED`, 품목 등록·수정 시 미발급·업로드 전·다른 품목 키 거부(같은 트랜잭션에서 연결), 사진 교체·삭제·품목 삭제·보관 장소 일괄 삭제·`detail` 정리 때 기록 정리, 만료 24시간 지난 미사용 키·파일 주기 정리(커밋 뒤 파일 삭제), `detail` 사진 정리 경합 수정. 앱 변경 없음. 테스트 7개 추가(SQLite·PostgreSQL 각 265개 통과). (`server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql`, `server/src/db/migrate.rs`, `server/src/services/media.rs`, `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/routes/locations.rs`, `server/src/jobs.rs`, `server/tests/media_uploads.rs`, `server/tests/inventory_locations_items.rs`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 62 등록(구현 전)** — 사진 키 발급 기록·재사용 방지·미사용 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 59·60 병합, Phase 60 보완** — 기본 카테고리 첫 생성 동시 요청 `500` 수정. 병합 후 `cargo test` SQLite·PostgreSQL 각 258개 통과. (`server/src/services/categories.rs`, `server/tests/concurrency.rs`)
 - **2026-12-14**: **Phase 60 구현** — 가구 단위 advisory lock(`pg_advisory_xact_lock(int4, int4)`, 보관 장소·카테고리 범위 분리) 헬퍼 추가, 보관 장소 삭제는 가구 잠금 + 대상 행 `FOR UPDATE` 뒤 확인·삭제(`cascade`는 하위 장소도 잠금), 상위 장소 변경은 가구 잠금 뒤 순환 검사, 품목 등록·이동·`냉장고에 넣기`·하위 장소 생성은 장소 행 `FOR KEY SHARE`로 조회해 동시에 삭제된 장소는 FK 위반 `500` 대신 `404`, 카테고리 생성·수정은 가구 잠금 뒤 이름 검사·유니크 위반은 `409 CATEGORY_CONFLICT`, 보관 장소·카테고리·장보기 `PATCH`는 바뀐 것이 있을 때만 활동 기록(장보기는 `updated_by`만 바뀌는 경우도 제외). FK 정의는 그대로(마이그레이션 없음). 테스트 4개 추가(SQLite·PostgreSQL 각 251개 통과). (`server/src/services/household_lock.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs`, `server/src/error.rs`, `server/tests/concurrency.rs`, `server/tests/inventory_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
