@@ -162,6 +162,8 @@ dependencies {
     // Phase 43: Room 캐시 폴백 검증 (JVM에서 실제 Room + MockWebServer)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    // Phase 52: 알림 예약 정책(시각 변경 시만 재예약) 검증
+    testImplementation(libs.work.testing)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)

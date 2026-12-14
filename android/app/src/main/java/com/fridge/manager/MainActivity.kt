@@ -80,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.notification.NotificationHelper
+import com.fridge.manager.core.notification.NotificationPermissions
 import com.fridge.manager.core.update.ApkDownloadState
 import com.fridge.manager.core.update.InAppApkUpdater
 import com.fridge.manager.domain.model.ExpiryState
@@ -435,7 +436,7 @@ class MainActivity : ComponentActivity() {
                 var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
-                ) { /* 거부되어도 앱 내 임박 품목 대시보드로 정상 확인 가능 */ }
+                ) { /* 거부되어도 앱 내 임박 품목 대시보드로 확인 가능, `전체` 탭 알림 설정에서 다시 안내(Phase 52) */ }
 
                 LaunchedEffect(isServerConnected, isOnboarding, notificationSettings.enabled) {
                     if (
@@ -451,6 +452,8 @@ class MainActivity : ComponentActivity() {
                         ) == PackageManager.PERMISSION_GRANTED
                         hasRequestedNotificationPermission = true
                         if (!granted) {
+                            // Phase 52: 요청 기록 → 다시 묻지 않음 거부를 알림 설정에서 `설정 열기`로 안내
+                            NotificationPermissions.markRequested(this@MainActivity)
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }

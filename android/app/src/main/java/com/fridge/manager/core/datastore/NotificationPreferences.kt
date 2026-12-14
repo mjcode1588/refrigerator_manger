@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.fridge.manager.core.notification.ScheduledAlertTimeStore
+import com.fridge.manager.domain.notification.ScheduledAlertTime
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -26,13 +28,17 @@ data class NotificationSettings(
 @Singleton
 class NotificationPreferences @Inject constructor(
     @ApplicationContext private val context: Context,
-) {
+) : ScheduledAlertTimeStore {
     private val keyEnabled = booleanPreferencesKey("enabled")
     private val keyAlertDays = intPreferencesKey("alert_days")
     private val keyHour = intPreferencesKey("hour")
     private val keyMinute = intPreferencesKey("minute")
     private val keyIncludeExpired = booleanPreferencesKey("include_expired")
     private val keyLastNotifiedDate = stringPreferencesKey("last_notified_date")
+
+    // Phase 52: 마지막으로 WorkManager에 예약한 알림 시각 (설정값과 다르면 다시 예약)
+    private val keyScheduledHour = intPreferencesKey("scheduled_hour")
+    private val keyScheduledMinute = intPreferencesKey("scheduled_minute")
 
     val settingsFlow: Flow<NotificationSettings> = context.notificationDataStore.data.map { prefs ->
         NotificationSettings(
@@ -62,6 +68,27 @@ class NotificationPreferences @Inject constructor(
     suspend fun setLastNotifiedDate(dateIso: String) {
         context.notificationDataStore.edit { prefs ->
             prefs[keyLastNotifiedDate] = dateIso
+        }
+    }
+
+    override suspend fun getScheduledAlertTime(): ScheduledAlertTime? {
+        val prefs = context.notificationDataStore.data.first()
+        val hour = prefs[keyScheduledHour] ?: return null
+        val minute = prefs[keyScheduledMinute] ?: return null
+        return ScheduledAlertTime(hour, minute)
+    }
+
+    override suspend fun setScheduledAlertTime(time: ScheduledAlertTime) {
+        context.notificationDataStore.edit { prefs ->
+            prefs[keyScheduledHour] = time.hour
+            prefs[keyScheduledMinute] = time.minute
+        }
+    }
+
+    override suspend fun clearScheduledAlertTime() {
+        context.notificationDataStore.edit { prefs ->
+            prefs.remove(keyScheduledHour)
+            prefs.remove(keyScheduledMinute)
         }
     }
 }

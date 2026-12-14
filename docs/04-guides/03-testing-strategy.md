@@ -190,6 +190,14 @@ cd server && cargo test
 - **D-day 날짜**: `KstTodayTest`(3개) — 시계를 바꿔 KST 자정 전후 `refresh` 결과 확인. `OfflineCacheFallbackTest`에 1개 추가 — 같은 캐시 품목이 기준 날짜에 따라 D-day·상태가 다시 계산되는지.
 - `MainViewModel` 전체 흐름(세션 만료 시 화면 상태 초기화, 가구 전환 시 필터 초기화)은 Hilt·Android 의존이 커서 JVM 테스트 대상이 아니며 실기기에서 확인합니다.
 
+### 3.6 유통기한 알림 예약·권한 상태 테스트 (Phase 52, `src/test`)
+
+- **`ExpiryAlertScheduleTest`(12개, 순수 JVM)**: 다음 알림 시각까지의 초기 지연(시각 전·후·정각·1분 미만·기기 시간대와 무관한 KST 기준), 예약 정책(같은 시각+작업 있음 → `KEEP`, 시각 변경·저장 시각 없음·작업 없음 → 다시 예약), 알림 대상 필터(만료 포함/제외, 기준일)
+- **`NotificationPermissionStateTest`(6개, 순수 JVM)**: Android 버전·권한·알림 켜짐·다시 묻기 가능 여부에 따른 `권한 허용`/`설정 열기` 안내 결정
+- **`ExpiryCheckSchedulerTest`(5개, Robolectric + `work-testing`)**: `WorkManagerTestInitHelper`로 실제 WorkManager에 예약해, 같은 시각이면 작업 id가 그대로이고 시각을 바꾸면 새 id·새 초기 지연으로 바뀌는지, 끄면 작업과 저장 시각이 지워지는지 확인 (고정 `Clock` 주입)
+- **실행**: `gradle -p android testDebugUnitTest --tests '*notification*'`
+- 실제 알림 표시·권한 대화상자·시스템 설정 이동은 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -267,6 +275,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 52 반영** — 3.6절 신설(`ExpiryAlertScheduleTest` 12개, `NotificationPermissionStateTest` 6개, `ExpiryCheckSchedulerTest` 5개). 순수 JVM 18개 통과, `ExpiryCheckSchedulerTest`와 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/ExpiryCheckSchedulerTest.kt`, `android/app/build.gradle.kts`)
 - **2026-12-14**: **Phase 54 반영** — `inventory_hardening.rs` 2개(과거 달에 소비·폐기한 품목에 사진 정리·카테고리 삭제·보관 장소 `move` 삭제·완료 품목 수정 후 월별 통계 불변, `0013` 백필), `input_validation.rs` 1개(소비·묶음 소비·개봉 수량 반올림·상한) 추가. 2.1절 개수 갱신(단위 62개 + 통합 178개 = 240개, SQLite·PostgreSQL 16 모드 각각 통과), DB 호환성 마이그레이션 범위 `0013`까지. (`server/tests/inventory_hardening.rs`, `server/tests/input_validation.rs`)
 - **2026-12-14**: **Phase 53 반영** — 3.5절 신설(`RunCatchingCancellableTest` 5개, `KstTodayTest` 3개, `NetworkErrorMessagesTest` +5, `AuthNetworkTest` +4, `OfflineCacheFallbackTest` +1). 컴파일만 확인, 실행은 Maven Central `429`로 로컬 미실시(CI 확인 필요, 예상 236개). (`android/app/src/test/java/com/fridge/manager/`)
 - **2026-12-14**: **Phase 50·51 병합 확인** — 두 작업을 합친 상태에서 `cargo fmt`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 16 각 237개 통과(Phase 48 기준 227개 + `input_validation.rs` 6개 + `concurrency.rs` 4개).

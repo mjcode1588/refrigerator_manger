@@ -1,16 +1,12 @@
 package com.fridge.manager.core.notification
 
-import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import com.fridge.manager.MainActivity
 import com.fridge.manager.R
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,14 +29,11 @@ class NotificationHelper @Inject constructor(
         manager.createNotificationChannel(channel)
     }
 
-    fun showExpirySummary(title: String, body: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
+    /**
+     * 요약 알림을 띄운다. Phase 52: 권한이 없거나 알림이 꺼져 있어 보내지 못하면 `false`.
+     */
+    fun showExpirySummary(title: String, body: String): Boolean {
+        if (!NotificationPermissions.canPostNotifications(context)) return false
 
         ensureChannel()
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -63,7 +56,12 @@ class NotificationHelper @Inject constructor(
             .setContentIntent(pendingIntent)
             .build()
 
-        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        return try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            true
+        } catch (e: SecurityException) {
+            false
+        }
     }
 
     companion object {
