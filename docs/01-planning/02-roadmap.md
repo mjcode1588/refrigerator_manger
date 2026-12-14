@@ -550,6 +550,7 @@ Phase 5·39에 남아 있던 `오프라인/지연 Room 폴백 검증`입니다. 
   - 실패 후 다음 성공 동기화에서 캐시 교체, 한 가구의 실패가 다른 가구 캐시에 영향 없음
 - [x] **찾은 문제 수정 — 오프라인 오류 문구**: 변경 동작(수량 변경·장보기 추가 등)이 오프라인에서 실패하면 OkHttp 영문 내부 문구(`Unable to resolve host ...`, `timeout`)가 그대로 화면에 나왔음 → `NetworkErrorMessages`로 `네트워크 연결을 확인한 뒤 다시 시도해 주세요.` / `서버 응답이 지연되고 있어요. 잠시 후 다시 시도해 주세요.` 표시. `MainViewModel`의 `it.message ?: "..."` 9곳과 로그인 실패 문구를 `readableError`로 통일(서버 오류 메시지도 함께 표시됨). 단위 테스트 3개
 - [x] **검증**: Gradle 8.12 `testDebugUnitTest` 204개 통과·`assembleDebug` 성공
+- [x] **CI 실패 수정 (2026-12-14)**: PR 검사 두 번째 실행에서 Robolectric이 테스트 중 Maven Central에서 프레임워크 jar를 내려받다 실패(`MavenArtifactFetcher` `IOException`, 10개 전부 실패) → Gradle이 jar(SDK 34·35)를 의존성으로 받아 오프라인 모드로 넘기도록 변경(`copyRobolectricAndroidAll`)
 - 범위 밖: 화면(Compose)·WorkManager까지 포함한 실기기 E2E (Phase 39 항목 유지)
 
 ### Phase 44: PR 단계 Android·스크립트 자동 검사

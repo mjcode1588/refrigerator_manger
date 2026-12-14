@@ -107,6 +107,23 @@ kotlin {
     }
 }
 
+// Phase 43: Robolectric 이 테스트 실행 중에 Maven Central 에서 프레임워크 jar 를 직접 내려받으면
+// 요청 제한(429) 때 테스트가 통째로 실패한다. Gradle 이 의존성으로 받아(재시도·캐시) 오프라인 모드로 넘긴다.
+// 같은 모듈의 두 버전(SDK 34·35)이 모두 필요하므로, 버전 충돌 해소로 하나만 남지 않게 버전마다 따로 해석한다.
+val robolectricAndroidAllJars = listOf(libs.robolectric.android.all.sdk34, libs.robolectric.android.all.sdk35).map { jar ->
+    configurations.detachedConfiguration(dependencies.create(jar.get())).apply { isTransitive = false }
+}
+val robolectricAndroidAllDir = layout.buildDirectory.dir("robolectric-android-all")
+val copyRobolectricAndroidAll by tasks.registering(Sync::class) {
+    from(robolectricAndroidAllJars)
+    into(robolectricAndroidAllDir)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(copyRobolectricAndroidAll)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricAndroidAllDir.get().asFile.absolutePath)
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
