@@ -41,6 +41,7 @@
   - 환경변수 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` (기본값 `3`, Phase 29에서 `1` → `3`으로 상향. `0`이면 무제한)로 가구별 일일 AI 요청 한도를 제어합니다.
   - 기준 일자는 **한국 표준시(KST, `Asia/Seoul`, UTC+9) 당일 `00:00:00` ~ 익일 `00:00:00`**이며, 서버가 재시작되어도 DB(`menu_recommendations`) 기록을 기준으로 제한이 유지됩니다.
   - `status`가 **`RUNNING` 또는 `SUCCEEDED`**인 레코드만 일일 사용 횟수로 집계합니다. (`FAILED`는 횟수를 차감하지 않아 장애 시 재시도 가능하며, `RUNNING` 중복 동시 요청도 차단합니다.)
+  - **작업 전체 제한 시간과 멈춘 작업 정리 (Phase 56)**: 추천 생성 전체(워커 위임 → `fast` 폴백 포함)를 `AI_MENU_JOB_DEADLINE_SECONDS`(기본 `240`초)로 감쌉니다. 이 값은 오래된 작업 정리 기준(`RUNNING` 5분, `AI_MENU_STALE_RUNNING_JOB_MINUTES`)보다 항상 30초 이상 짧게 보정되므로(최대 270초), 아직 도는 작업이 정리되어 `FAILED`로 바뀌는 일이 없습니다. 제한 시간을 넘기면 `FAILED`·`504 AI_TIMEOUT`(일일 한도 미차감)으로 기록합니다. 성공(`SUCCEEDED`)·실패(`FAILED`) 기록은 `status = 'RUNNING'`일 때만 반영하므로, 다른 경로에서 이미 정리된 작업에 늦게 도착한 결과는 저장하지 않고(활동 기록도 남기지 않음) 동기 요청에는 `504 AI_JOB_STALE`을 반환합니다. 5분 넘게 `RUNNING`으로 남은 작업(서버 재시작 등)은 해당 가구의 상태 조회 때뿐 아니라 주기 정리 작업(`jobs.rs`, 기동 60초 뒤·이후 `MEDIA_CLEANUP_INTERVAL_HOURS`마다)에서도 모든 가구를 대상으로 `FAILED`(`AI_JOB_STALE`) 처리합니다.
   - 한도 도달 시 `POST /menu-recommendations`는 **`429 AI_DAILY_LIMIT_REACHED`**를 반환하며, `details`에 `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id`를 포함합니다.
 - **가족 구성원(2인) 결과 공유**:
   - 추천 결과는 가구(`household_id`) 단위로 저장·조회되므로, 한 명의 구성원이 오늘의 메뉴를 추천받으면 다른 구성원도 **`오늘 메뉴` 탭에서 동일한 추천 결과를 즉시 함께 조회**할 수 있습니다. 일일 한도는 가구 구성원 전체가 함께 차감합니다(예: 3회 중 한 명이 2회 사용 시 가구 잔여 1회).
@@ -160,6 +161,7 @@
 - OpenAI(Chat Completions): `usage.prompt_tokens` → `input_tokens`, `usage.completion_tokens` → `output_tokens`, `usage.total_tokens`, Gemini: 위 `usageMetadata` 매핑을 사용합니다.
 - 버킷 잔여량은 리셋 기준 시간대의 당일 0시 이후 `ai_usage_logs` 합계로 계산합니다. 서버 재시작 후에도 유지됩니다.
 - 동시 요청 경쟁: 단일 워커 운영(OCI 1GB) 기준으로 프로세스 내 락 아래에서 "잔여량 확인 → 추정치 예약"을 원자적으로 수행합니다.
+- **시간 초과 사용량 (Phase 56)**: 시간 초과로 끊긴 호출은 상대 서비스가 이미 토큰을 썼을 수 있지만 실제 `usage`를 받지 못합니다. 0으로 두면 무료 한도 보호가 실제보다 적게 세므로, 그 호출의 예약 추정치(`AI_MENU_ESTIMATED_TOKENS_PER_RUN` 토큰, 요청 1회, 검색 예약 시 검색 1회)를 `task_role = TIMEOUT_ESTIMATE` 행으로 기록한 뒤 예약을 풉니다. 적용 대상: ① Python 워커 호출이 `PY_AI_WORKER_TIMEOUT_SECONDS`로 끊긴 경우(연결 실패는 호출이 없었으므로 기록하지 않음), ② 작업 전체 제한 시간으로 중단될 때 아직 풀리지 않은 예약 전부. 메모리 예약에는 만료가 없어 ②를 정리하지 않으면 재시작 전까지 한도를 계속 막기 때문에, 예약을 유지하는 대신 기록 후 해제하는 방식을 택했습니다.
 - 보존 기간: `AI_USAGE_LOG_RETENTION_DAYS`(기본 `90`)일이 지난 행은 주기적으로 삭제합니다.
 
 ---
@@ -320,3 +322,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-14 | `오늘 메뉴` 화면 단순화 명세 추가(4.1절, Phase 41): 조건 카드 축소, `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제, 메뉴 카드 접기, 부족 재료 한 행 표시, `최근 추천` 칩 시각 표기 | `docs/03-features/05-ai-menu-recommendation.md`, `docs/01-planning/02-roadmap.md` |
 | 2026-12-14 | Phase 41 Android 구현 반영 — 4.1절을 구현 내용에 맞춤(요약 줄 규칙, 시각 칩 대체 문구, 접기 동작, 배지 정리) | `docs/03-features/05-ai-menu-recommendation.md`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt` |
 | 2026-12-14 | Phase 53 — 가구 전환·로그아웃으로 폴링을 취소하면 오류 카드·안내·진단 로그가 남던 문제 수정(취소는 실패로 처리하지 않음) | `docs/03-features/05-ai-menu-recommendation.md`, `android/.../ui/main/MainViewModel.kt`, `android/.../core/coroutines/RunCatchingCancellable.kt` |
+| 2026-12-14 | Phase 56 — 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 30초 이상 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 시간 초과 호출의 예약 추정치 기록(`TIMEOUT_ESTIMATE`) | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs` |

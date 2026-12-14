@@ -38,6 +38,9 @@ impl FromStr for DbProvider {
     }
 }
 
+/// `RUNNING` 으로 이 시간(분) 넘게 남은 AI 메뉴 작업은 비정상 종료로 보고 `FAILED`(`AI_JOB_STALE`) 처리한다.
+pub const AI_MENU_STALE_RUNNING_JOB_MINUTES: i64 = 5;
+
 pub const WEAK_JWT_SECRETS: &[&str] = &[
     "dev-insecure-secret-change-in-production",
     "change-this-to-a-random-64-byte-hex-secret",
@@ -192,6 +195,8 @@ settings_struct! {
     ai_menu_recursion_limit: i64 = 15i64,
     ai_menu_daily_limit_per_household: i64 = 3i64,
     ai_menu_max_inventory_items: usize = 30usize,
+    // Phase 56: 추천 작업 1건 전체 제한 시간(초). 오래된 작업 정리 기준보다 항상 짧게 보정된다.
+    ai_menu_job_deadline_seconds: u64 = 240u64,
 
     // Phase 23 유튜브 검증
     ai_menu_youtube_verify_enabled: bool = true,
@@ -287,6 +292,13 @@ impl Settings {
     }
 
     /// Phase 26: 워커 URL 이 설정되어 있으면 `deepagents` 를 Python 워커에 위임한다.
+    /// Phase 56: 추천 작업 전체 제한 시간. `AI_MENU_STALE_RUNNING_JOB_MINUTES` 정리 기준보다
+    /// 최소 30초 짧게 보정해, 아직 도는 작업이 정리되어 `FAILED` 로 바뀌는 일이 없게 한다.
+    pub fn ai_menu_job_deadline(&self) -> std::time::Duration {
+        let max_secs = (AI_MENU_STALE_RUNNING_JOB_MINUTES * 60 - 30) as u64;
+        std::time::Duration::from_secs(self.ai_menu_job_deadline_seconds.clamp(1, max_secs))
+    }
+
     pub fn py_ai_worker_enabled(&self) -> bool {
         !self.py_ai_worker_url.trim().is_empty()
     }
@@ -420,6 +432,35 @@ mod tests {
             ..base
         };
         assert!(local.validate_production_security().is_ok());
+    }
+
+    #[test]
+    fn ai_menu_job_deadline_stays_below_stale_window() {
+        let stale = std::time::Duration::from_secs((AI_MENU_STALE_RUNNING_JOB_MINUTES * 60) as u64);
+        let d = Settings::default();
+        assert_eq!(
+            d.ai_menu_job_deadline(),
+            std::time::Duration::from_secs(240)
+        );
+        assert!(d.ai_menu_job_deadline() < stale);
+        let mut m = HashMap::new();
+        m.insert(
+            "AI_MENU_JOB_DEADLINE_SECONDS".to_string(),
+            "3600".to_string(),
+        );
+        let big = Settings::from_map(&m).unwrap();
+        assert_eq!(
+            big.ai_menu_job_deadline(),
+            std::time::Duration::from_secs(270)
+        );
+        let zero = Settings {
+            ai_menu_job_deadline_seconds: 0,
+            ..Settings::default()
+        };
+        assert_eq!(
+            zero.ai_menu_job_deadline(),
+            std::time::Duration::from_secs(1)
+        );
     }
 
     #[test]

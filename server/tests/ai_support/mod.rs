@@ -42,6 +42,10 @@ pub struct FakeOpenAi {
     pub usage: Option<TokenUsage>,
     /// 항상 이 에러로 실패 (usage 보고 후)
     pub error: Option<LlmError>,
+    /// Phase 56: 매 호출 응답 전 지연 (제한 시간 테스트)
+    pub delay: Mutex<Option<std::time::Duration>>,
+    /// Phase 56: 설정되면 매 호출이 허가(permit)를 하나 얻을 때까지 대기
+    pub gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 impl FakeOpenAi {
@@ -57,6 +61,8 @@ impl FakeOpenAi {
                 search_calls: 0,
             }),
             error: None,
+            delay: Mutex::new(None),
+            gate: Mutex::new(None),
         }
     }
 
@@ -91,6 +97,14 @@ impl OpenAiChat for FakeOpenAi {
             system: system.into(),
             user: user.into(),
         });
+        let gate = self.gate.lock().unwrap().clone();
+        if let Some(g) = gate {
+            g.acquire().await.unwrap().forget();
+        }
+        let delay = *self.delay.lock().unwrap();
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         let step = self.script.lock().unwrap().pop_front();
         let result = match (step, &self.error) {
             (Some(s), _) => s,

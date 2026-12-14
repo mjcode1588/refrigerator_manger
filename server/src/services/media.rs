@@ -162,6 +162,9 @@ pub async fn delete_media_file(settings: &Settings, image_key: Option<&str>) {
 }
 
 /// 소비·폐기 후 retention_days 가 지난 품목의 detail 이미지를 정리한다.
+///
+/// Phase 56: DB 를 먼저 갱신·커밋한 뒤 파일을 지운다. 커밋 전에 지우면 커밋 실패 시 품목이
+/// 없는 파일을 가리키게 된다. 반대로 커밋 후 삭제가 실패하면 고아 파일만 남는다(경고 로그).
 pub async fn cleanup_expired_detail_images(
     db: &Db,
     settings: &Settings,
@@ -176,20 +179,35 @@ pub async fn cleanup_expired_detail_images(
             params![cutoff],
         )
         .await?;
-    let mut cleaned = 0u64;
+    let mut keys: Vec<String> = Vec::with_capacity(rows.len());
     for r in &rows {
         let id: i64 = r.get("id")?;
         let key: Option<String> = r.get("detail_image_key")?;
-        delete_media_file(settings, key.as_deref()).await;
         tx.execute(
             "UPDATE items SET detail_image_key = NULL, updated_at = $1 WHERE id = $2",
             params![utc_now(), id],
         )
         .await?;
-        cleaned += 1;
+        keys.extend(key.filter(|k| !k.is_empty()));
     }
     tx.commit().await?;
-    Ok(cleaned)
+    for key in &keys {
+        remove_media_file_logged(settings, key).await;
+    }
+    Ok(rows.len() as u64)
+}
+
+/// 커밋 뒤 파일 삭제. 실패해도 DB 는 이미 정리되었으므로 경고만 남긴다.
+async fn remove_media_file_logged(settings: &Settings, key: &str) {
+    let Ok(target) = resolve_media_path(settings, key) else {
+        tracing::warn!("Skipping media cleanup for invalid key {key:?}");
+        return;
+    };
+    match tokio::fs::remove_file(&target).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!("Failed to delete media file {key:?} after cleanup commit: {e}"),
+    }
 }
 
 #[cfg(test)]

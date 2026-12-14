@@ -123,7 +123,8 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `AI_MENU_RECURSION_LIMIT` | `15` | deepagents 전용 — Python AI 워커가 사용(Rust 서버는 사용하지 않음) |
 | `PY_AI_WORKER_URL` | (빈 값) | Python AI 워커 기본 URL (Compose: `http://ai-worker:8100`, 로컬: `http://127.0.0.1:8100`). 비어 있으면 워커 위임 비활성 |
 | `PY_AI_WORKER_TOKEN` | (빈 값) | Rust ↔ 워커 공유 비밀(`X-Worker-Token` 헤더). 운영에서 URL 설정 시 필수 |
-| `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 `fast` 폴백 |
+| `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 사용량을 예약 추정치로 기록하고 `fast` 폴백 (Phase 56) |
+| `AI_MENU_JOB_DEADLINE_SECONDS` | `240` | AI 메뉴 추천 작업 1건 전체 제한 시간(초, 워커·`fast` 폴백 포함). 오래된 작업 정리 기준(5분)보다 30초 이상 짧게 자동 보정(최대 270). 초과 시 `FAILED`·`504 AI_TIMEOUT` (Phase 56) |
 | `DB_PROVIDER` | `sqlite` | `sqlite` / `postgres` / `supabase` (`oracle` 불가) |
 | `CORS_ALLOW_ORIGINS` | `http://localhost:3000,http://localhost:5173` | 쉼표 구분 허용 Origin. 값에 `*`가 있으면 FastAPI(`allow_origins=["*"]` + credentials)와 동일하게 **요청 Origin을 반사**합니다(Phase 34 — 이전에는 `*`로 기동 시 panic). Android 앱은 CORS와 무관 |
 
@@ -406,4 +407,5 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-14 | **Phase 40 자동 설정** — 6.7에 GitHub Actions `Set up OCI Object Storage DB Backup`(ampere-watcher OCI 키 재사용·지문 재계산, 버킷·수명 주기·쓰기 전용 PAR 발급, VM 등록, 첫 업로드 확인) 절차 추가, 기존 콘솔 절차는 수동 대안으로 정리 | `.github/workflows/setup-oci-backup.yml`, `scripts/oci_backup_setup.py`, `scripts/tests/test_oci_backup_setup.py`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | 6.7 자동 설정 첫 실행 결과(VM에 OCI 개인 키 없음, OCI 변경 없음)와 대안 `OCI_BACKUP_PAR_URL` Secret 경로 추가 | `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | **Phase 45 백업 복원 자동 검증** — 6.8 신설: 매일 백업 직후 임시 DB에 복원해 필수 테이블을 확인하고 삭제(`scripts/verify_backup.sh`), 원격 복사가 실패해도 검증 수행, 6.6 리허설·6.7 점검 항목 갱신 | `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md` |
+| 2026-12-14 | **Phase 56** — `AI_MENU_JOB_DEADLINE_SECONDS`(기본 240초, AI 메뉴 작업 전체 제한 시간) 추가, `PY_AI_WORKER_TIMEOUT_SECONDS` 초과 시 사용량 추정치 기록 명시 | `docs/04-guides/01-backend-setup.md`, `server/.env.example`, `server/src/config.rs` |
 | 2026-12-14 | **Phase 57 배포·백업 운영 안정성** — 7절: VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞춤, 실패 시 직전 커밋·이미지(`:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `oci-vm-ops` 그룹으로 직렬화. 6.6: 백업 실패 판정(`local-db`인데 `postgres` 꺼짐 → 실패), 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리, `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김. 6.8: `verify_backup.sh` 같은 실패 규칙 | `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py` |

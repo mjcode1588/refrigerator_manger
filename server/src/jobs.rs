@@ -27,6 +27,12 @@ pub async fn run_cleanup_once(state: &AppState) {
         Ok(_) => {}
         Err(e) => tracing::error!("AI usage log cleanup failed: {e}"),
     }
+    // Phase 56: 서버 재시작 등으로 RUNNING 에 남은 AI 메뉴 작업을 가구 조회 없이도 정리
+    match crate::routes::menu_recommendations::reap_all_stale_running_jobs(&state.db).await {
+        Ok(n) if n > 0 => tracing::info!("Marked {n} stale AI menu job(s) FAILED."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Stale AI menu job cleanup failed: {e}"),
+    }
     match crate::services::auth_cleanup::cleanup_expired_auth_rows(&state.db).await {
         Ok((tokens, invites)) if tokens + invites > 0 => tracing::info!(
             "Cleaned {tokens} expired refresh token(s) and {invites} expired invite code(s)."
