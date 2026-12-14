@@ -82,7 +82,7 @@ Android 네이티브 앱 개발 전에 핵심 도메인 로직과 사용자 흐�
 - [x] **GitHub Actions CI/CD (`deploy-server.yml`) 보완**:
   - [x] `uv sync --frozen --extra dev` 및 `uv run --extra dev` 적용으로 `[project.optional-dependencies] dev`(`ruff`, `pytest`) 미설치 오류(`Failed to spawn: ruff`) 해결 및 `ruff check` 린트 통과 확인
 - [ ] Android ↔ OCI 백엔드 API(Phase 25부터 Rust) ↔ PostgreSQL 종단간(E2E) 연동 검증 (Oracle ADB는 Phase 25에서 지원 종료) *(앱 네트워크 계층 ↔ 서버 계약은 Phase 39에서 86/86 통과, 실기기 화면 E2E는 남음)*
-- [ ] 네트워크 오프라인/지연 상황에서의 Room 캐시 폴백 및 에러 처리 검증
+- [x] 네트워크 오프라인/지연 상황에서의 Room 캐시 폴백 및 에러 처리 검증 *(2026-12-14 Phase 43 — JVM 자동 테스트. 실기기 화면 확인은 Phase 39 항목으로 남음)*
 - [x] 무료 티어 리소스 사용량(CPU/RAM/DB 스토리지/트래픽) 및 7일 미사용 자동 중지/일시정지 대응 점검 *(2026-12-10 Phase 37에서 점검 — 결과는 Phase 37 참고)*
 - [ ] 가족 구성원 기기 설치(APK 배포 또는 Google Play 내부 테스트 트랙) 및 추후 확장 기능(바코드/AI/레시피 등) 검토
 
@@ -503,7 +503,7 @@ Phase 5의 `Android ↔ 백엔드 ↔ PostgreSQL 종단간 연동 검증` 중 **
 - [x] **도구 추가 (`tools/android-api-contract/`)**: 앱과 같은 Retrofit 2.11·kotlinx.serialization 1.7.3·`Json { ignoreUnknownKeys; coerceInputValues }` 설정. 인증·가구/초대/참여·카테고리·보관 장소·품목·사진 업로드·묶음(추가/소비/개봉 분할/수정/폐기)·변경 이력·장보기·`냉장고에 넣기`(새 품목 + Phase 38 합치기)·AI 메뉴(stub, 비동기 폴링·부족 재료 장보기 추가)·진단·의견·로그아웃 후 refresh 차단 — 앱 `ApiService` 메서드 전부를 호출하는 86개 검증
 - [x] **검증**: 로컬 `fridge-server`(main `9d4a632`) SQLite·PostgreSQL 16 각각 **86/86 통과**. 절차: [03-testing-strategy.md](../04-guides/03-testing-strategy.md) 4.6
 - [ ] **실기기/에뮬레이터 화면 E2E**: Room 캐시·UI·WorkManager까지 포함한 종단간 확인 *(Android SDK·KVM 필요 — 이 세션 환경에서는 불가)*
-- [ ] **오프라인/지연 Room 폴백 검증**: Robolectric 또는 계측 테스트 *(Android SDK 필요)*
+- [x] **오프라인/지연 Room 폴백 검증**: Robolectric 테스트로 완료 (Phase 43)
 
 ### Phase 40: DB 백업 원격 복사 — OCI Object Storage
 Phase 37에서 남긴 `원격(VM 밖) 백업`입니다. 매일 만드는 로컬 백업(`~/fridge_backups/`)을 OCI Object Storage(Always Free 20GB) 버킷에도 복사해, VM이 회수되거나 디스크가 망가져도 백업이 남게 합니다. VM에는 버킷 단위 **쓰기 전용 PAR** URL 하나만 두고 `curl`로 올립니다(OCI SDK·API 키 불필요, 유출돼도 읽기·삭제 불가). 절차: [01-backend-setup.md](../04-guides/01-backend-setup.md) 6.7
@@ -539,6 +539,19 @@ Phase 8 시안 대조(2026-12-14)에서 `다음 UI 작업 때 반영 검토`로 
 - [ ] **에뮬레이터/실기기 화면 확인** *(KVM 없음 — Phase 41과 함께 확인)*
 - 범위 제외: 카드 좌우 여백 16dp → 20dp. 다른 탭 카드도 모두 16dp라 한 탭만 바꾸면 어긋나므로, 바꾼다면 전체 탭을 한 번에 바꾸는 별도 작업으로 둡니다.
 
+### Phase 43: 오프라인·지연 상황 Room 캐시 폴백 검증
+Phase 5·39에 남아 있던 `오프라인/지연 Room 폴백 검증`입니다. 서버에 닿지 않거나 응답이 늦을 때, 이미 받아 둔 목록이 지워지지 않고 화면에 계속 나오는지를 자동 테스트로 확인합니다. 절차: [03-testing-strategy.md](../04-guides/03-testing-strategy.md) 3.3
+- [x] **테스트 환경**: Robolectric 4.14.1·`androidx.test:core` 추가(`testImplementation`), `unitTests.isIncludeAndroidResources = true`. 에뮬레이터 없이 `testDebugUnitTest`에서 실행
+- [x] **`OfflineCacheFallbackTest` 10개**: 실제 `FridgeRepository` + 메모리 Room + 앱과 같은 Retrofit/Json 설정, 서버는 MockWebServer
+  - 서버 연결 불가: 동기화는 실패하고 품목·보관 장소(목록/트리)·장보기·카테고리 캐시는 그대로 조회됨
+  - 캐시가 빈 첫 실행 + 오프라인: 오류 대신 빈 목록
+  - 응답 지연(읽기 시간 초과), 응답 본문 중간 끊김, `503`/`500`, 필수 필드가 빠진 응답: 캐시 유지
+  - 오프라인 중 수량 변경: 실패하고 캐시 값은 그대로
+  - 실패 후 다음 성공 동기화에서 캐시 교체, 한 가구의 실패가 다른 가구 캐시에 영향 없음
+- [x] **찾은 문제 수정 — 오프라인 오류 문구**: 변경 동작(수량 변경·장보기 추가 등)이 오프라인에서 실패하면 OkHttp 영문 내부 문구(`Unable to resolve host ...`, `timeout`)가 그대로 화면에 나왔음 → `NetworkErrorMessages`로 `네트워크 연결을 확인한 뒤 다시 시도해 주세요.` / `서버 응답이 지연되고 있어요. 잠시 후 다시 시도해 주세요.` 표시. `MainViewModel`의 `it.message ?: "..."` 9곳과 로그인 실패 문구를 `readableError`로 통일(서버 오류 메시지도 함께 표시됨). 단위 테스트 3개
+- [x] **검증**: Gradle 8.12 `testDebugUnitTest` 204개 통과·`assembleDebug` 성공
+- 범위 밖: 화면(Compose)·WorkManager까지 포함한 실기기 E2E (Phase 39 항목 유지)
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -551,6 +564,7 @@ Phase 8 시안 대조(2026-12-14)에서 `다음 UI 작업 때 반영 검토`로 
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 43 등록·완료** — 오프라인·지연 상황 Room 캐시 폴백 자동 테스트(`OfflineCacheFallbackTest` 10개, Robolectric) 추가, 오프라인 오류 문구 수정(`NetworkErrorMessages`, 테스트 3개). `testDebugUnitTest` 204개 통과. Phase 5·39의 해당 항목 체크. (`android/app/build.gradle.kts`, `android/gradle/libs.versions.toml`, `android/app/src/test/java/com/fridge/manager/data/repository/OfflineCacheFallbackTest.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 42 등록·구현** — `전체` 탭 메뉴 묶음 카드 3개에 제목 추가(시안 `4b72cc33…` 반영). `testDebugUnitTest`(191개)·`assembleDebug` 통과, 화면 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `docs/04-guides/05-ui-design-guidelines.md`)
 - **2026-12-14**: **Phase 41 Android 구현** — `TodayMenuScreen.kt` 조건 카드 축소(주재료 선택·냉장고 재료만·AI 엔진 선택을 `추천 조건 설정` 시트로 이동), `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제(`AiFreeUsageDashboardCard`·`RecommendationUsageStrip` 제거), 잔여 적음 한 줄 안내, `최근 추천` 시각 칩, 메뉴 카드 접기/펼치기, 부족 재료 한 행 표시. `TodayMenuLogic`에 요약 문구 함수 추가, 단위 테스트 12개 추가(총 191개 통과)·`assembleDebug` 성공. 화면 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/ui/screens/`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt`)
 - **2026-12-14**: **Phase 41 등록(`오늘 메뉴` 화면 단순화, 구현 전)** — 조건 카드 축소, `무료 AI 잔여 사용량` 카드·`이번 추천 사용량` 줄 삭제, 메뉴 카드 접기, 부족 재료 한 행 표시, `최근 추천` 시각 칩. 명세 4.1절 추가, Stitch 시안 생성 요청. 앱 코드 변경 없음. (`docs/01-planning/02-roadmap.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/05-ui-design-guidelines.md`)

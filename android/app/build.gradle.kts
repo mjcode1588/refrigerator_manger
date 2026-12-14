@@ -93,6 +93,12 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests {
+            // Robolectric 이 매니페스트·리소스를 읽을 수 있게 한다 (Phase 43)
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 kotlin {
@@ -136,6 +142,9 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
     testImplementation(libs.okhttp.mockwebserver)
+    // Phase 43: Room 캐시 폴백 검증 (JVM에서 실제 Room + MockWebServer)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)

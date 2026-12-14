@@ -17,6 +17,7 @@ import com.fridge.manager.core.diagnostics.DiagnosticLogStore
 import com.fridge.manager.core.diagnostics.LaunchConnectionClassifier
 import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.network.NetworkErrorMessages
 import com.fridge.manager.core.network.CreateDiagnosticReportRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
@@ -322,6 +323,8 @@ class MainViewModel @Inject constructor(
             SameItemMatcher.userMessageForErrorCode(body?.code)?.let { return it }
             body?.message?.takeIf { it.isNotBlank() }?.let { return it }
         }
+        // Phase 43: 오프라인·지연 시 OkHttp 영문 내부 문구 대신 안내 문구를 보여 준다
+        NetworkErrorMessages.forConnectivity(err)?.let { return it }
         return err.message?.takeIf { it.isNotBlank() } ?: fallback
     }
 
@@ -497,7 +500,7 @@ class MainViewModel @Inject constructor(
             }.onFailure { err ->
                 _message.value = when (err) {
                     is AuthApiException -> err.message
-                    else -> err.message ?: "로그인 실패"
+                    else -> readableError(err, "로그인 실패")
                 }
             }
         } finally {
@@ -511,7 +514,7 @@ class MainViewModel @Inject constructor(
             _households.value = repository.fetchAndSelectHousehold()
             ensureNotificationScheduleSynced()
             refreshAll(force = false, showIndicator = false)
-        }.onFailure { _message.value = it.message ?: "가구 생성 실패" }
+        }.onFailure { _message.value = readableError(it, "가구 생성 실패") }
     }
 
     fun joinHousehold(code: String) = viewModelScope.launch {
@@ -520,7 +523,7 @@ class MainViewModel @Inject constructor(
             _households.value = repository.fetchAndSelectHousehold()
             ensureNotificationScheduleSynced()
             refreshAll(force = false, showIndicator = false)
-        }.onFailure { _message.value = it.message ?: "초대 참여 실패" }
+        }.onFailure { _message.value = readableError(it, "초대 참여 실패") }
     }
 
     fun refreshAll(force: Boolean = true, showIndicator: Boolean = false) {
@@ -1198,7 +1201,7 @@ class MainViewModel @Inject constructor(
             )
             repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message ?: "장보기 품목 추가 실패" }
+        }.onFailure { _message.value = readableError(it, "장보기 품목 추가 실패") }
     }
 
     fun toggleShoppingItemPurchased(item: ShoppingItem) = viewModelScope.launch {
@@ -1212,7 +1215,7 @@ class MainViewModel @Inject constructor(
             )
             repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message ?: "구매 상태 변경 실패" }
+        }.onFailure { _message.value = readableError(it, "구매 상태 변경 실패") }
     }
 
     fun updateShoppingItem(
@@ -1240,7 +1243,7 @@ class MainViewModel @Inject constructor(
             )
             repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message ?: "장보기 품목 수정 실패" }
+        }.onFailure { _message.value = readableError(it, "장보기 품목 수정 실패") }
     }
 
     fun deleteShoppingItem(itemId: Long) = viewModelScope.launch {
@@ -1249,7 +1252,7 @@ class MainViewModel @Inject constructor(
             repository.deleteShoppingItem(hhId, itemId)
             repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
-        }.onFailure { _message.value = it.message ?: "장보기 품목 삭제 실패" }
+        }.onFailure { _message.value = readableError(it, "장보기 품목 삭제 실패") }
     }
 
     fun clearPurchasedShoppingItems() = viewModelScope.launch {
@@ -1261,7 +1264,7 @@ class MainViewModel @Inject constructor(
             if (count > 0) {
                 _message.value = "구매 완료 항목 ${count}개를 정리했습니다."
             }
-        }.onFailure { _message.value = it.message ?: "구매 완료 정리 실패" }
+        }.onFailure { _message.value = readableError(it, "구매 완료 정리 실패") }
     }
 
     fun moveShoppingItemsToInventory(entries: List<MoveShoppingItemEntryDto>) = viewModelScope.launch {
@@ -1293,7 +1296,7 @@ class MainViewModel @Inject constructor(
             )
             _households.value = _households.value.map { if (it.id == updated.id) updated else it }
             _message.value = "우리집 동네·선호 마트 설정을 저장했습니다."
-        }.onFailure { _message.value = it.message ?: "동네 설정 저장 실패" }
+        }.onFailure { _message.value = readableError(it, "동네 설정 저장 실패") }
     }
 
     fun refreshMenuRecommendations() = viewModelScope.launch {
@@ -1556,7 +1559,7 @@ class MainViewModel @Inject constructor(
             repository.getShoppingItems(hhId)
             _activities.value = repository.getActivities(hhId)
             _message.value = "부족한 재료 ${addedCount}개를 장보기 리스트에 추가했습니다."
-        }.onFailure { _message.value = it.message ?: "장보기 리스트 추가 실패" }
+        }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
 
     fun logout() = viewModelScope.launch {

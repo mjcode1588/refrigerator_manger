@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-10  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -160,6 +160,15 @@ cd server && cargo test
   - 보관 장소 트리 펼치기/접기 및 하위 구역 이동
   - 품목 빠른 수량 조절(`-` / `+`) 및 수량 `0` 도달 시 소비 완료 확인 다이얼로그 표시
 
+### 3.3 오프라인·지연 Room 캐시 폴백 테스트 (Phase 43, `src/test` — 에뮬레이터 불필요)
+
+`OfflineCacheFallbackTest`는 Robolectric으로 JVM에서 실제 Room(메모리 DB)을 띄우고, 실제 `FridgeRepository`와 앱과 같은 Retrofit/Json 설정을 MockWebServer에 붙여 실행합니다.
+
+- **확인하는 계약**: 동기화가 실패해도(연결 불가, 시간 초과, 본문 중간 끊김, `5xx`, 깨진 응답) 이미 받아 둔 캐시는 지워지지 않고 `observe*` Flow로 계속 나온다. 오프라인 중 변경은 실패하고 캐시 값은 그대로다.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*OfflineCacheFallbackTest'` (전체 `testDebugUnitTest`에도 포함, CI에서 함께 실행)
+- **참고**: Robolectric은 첫 실행 때 Android 프레임워크 jar(`android-all-instrumented`)를 Maven Central에서 내려받습니다. Maven Central이 `429`로 막힌 환경에서는 `-Drobolectric.dependency.repo.url=<미러 주소>`로 미러를 지정합니다.
+- 새 저장소 동작을 추가할 때는 `실패 시 캐시 유지` 테스트를 이 파일에 함께 추가합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -236,6 +245,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 43 오프라인·지연 Room 캐시 폴백 테스트 추가** — 3.3절 신설(Robolectric + 메모리 Room + MockWebServer, 10개). (`docs/04-guides/03-testing-strategy.md`, `android/app/src/test/java/com/fridge/manager/data/repository/OfflineCacheFallbackTest.kt`)
 - **2026-12-13**: **Phase 39 Android 클라이언트 계약 E2E 추가** — 4.6절 신설(앱 원본 `ApiService`·DTO를 JVM에서 컴파일해 서버 호출, 86개 검증, SQLite·PostgreSQL 86/86 통과). (`docs/04-guides/03-testing-strategy.md`, `tools/android-api-contract/`)
 - **2026-12-10**: **Phase 34 배포 전 리허설 절차 추가** — 4.5절 신설(운영 DB 복제본 + 임시 Rust 서버 기반 API E2E 57개, 운영 읽기 전용 스모크, 정리 절차), CORS 와일드카드 회귀 테스트(`server/tests/health.rs`). (`docs/04-guides/03-testing-strategy.md`, `server/tests/health.rs`)
 - **2026-12-09**: **Phase 26 Python AI 워커 테스트 반영** — 2.7절 신설(워커 pytest `tests/test_ai_worker.py`: 헬스·토큰 `401`·요청/응답·오류 `details.usage` 계약 / Rust 가짜 워커 HTTP 서버 테스트: 위임·사용량 기록·`fast` 폴백·비폴백 오류·`/status` 실효값), 4.2절 CI `worker-test` Job(`ruff` + 워커 pytest, `deploy` 선행 조건) 추가. (`docs/04-guides/03-testing-strategy.md`, `.github/workflows/deploy-server.yml`, `legacy/fastapi-server/tests/test_ai_worker.py`)
