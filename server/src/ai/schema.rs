@@ -26,7 +26,8 @@ pub const ITEM_CATEGORIES: [&str; 7] = [
     "SAUCE",
     "ETC",
 ];
-pub const PRICE_CHANNELS: [&str; 3] = ["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"];
+/// 가격 비교는 온라인 쇼핑몰만 대상으로 한다 (주변 마트·편의점 채널은 삭제됨).
+pub const PRICE_CHANNELS: [&str; 1] = ["ONLINE_SHOPPING"];
 
 pub static YOUTUBE_VIDEO_ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{11}$").unwrap());
@@ -272,12 +273,8 @@ impl PriceOption {
     pub fn from_value(v: &Value) -> VResult<Self> {
         let o = Obj::new(v, "PriceOption")?;
         Ok(PriceOption {
-            channel: prefixed(
-                "channel",
-                o.get("channel")
-                    .ok_or_else(|| "Field required".to_string())
-                    .and_then(|v| enum_value(v, &PRICE_CHANNELS)),
-            )?,
+            // 과거 결과·워커 출력의 다른 채널 값은 온라인 쇼핑으로 정규화한다.
+            channel: PRICE_CHANNELS[0].into(),
             store_name: o.req_str("store_name", 1, 120)?,
             product_name: o.req_str("product_name", 1, 200)?,
             price_krw: o.opt_int("price_krw", Some(0), None)?,
@@ -329,7 +326,6 @@ pub struct MissingIngredient {
     pub name: String,
     pub required_amount: String,
     pub category: String,
-    pub nearby_mart_options: Vec<PriceOption>,
     pub online_shopping_options: Vec<PriceOption>,
 }
 
@@ -339,7 +335,6 @@ impl MissingIngredient {
             name: name.to_string(),
             required_amount: "1개".into(),
             category: "ETC".into(),
-            nearby_mart_options: vec![],
             online_shopping_options: vec![],
         }
     }
@@ -353,7 +348,6 @@ impl MissingIngredient {
                 None => "ETC".into(),
                 Some(v) => prefixed("category", enum_value(v, &ITEM_CATEGORIES))?,
             },
-            nearby_mart_options: o.list("nearby_mart_options", PriceOption::from_value)?,
             online_shopping_options: o.list("online_shopping_options", PriceOption::from_value)?,
         })
     }
@@ -375,7 +369,6 @@ pub struct RecommendedMenu {
     pub pantry_seasonings: Vec<String>,
     pub available_ingredients: Vec<AvailableIngredient>,
     pub missing_ingredients: Vec<MissingIngredient>,
-    pub estimated_missing_cost_nearby_krw: Option<i64>,
     pub estimated_missing_cost_online_krw: Option<i64>,
 }
 
@@ -430,7 +423,6 @@ impl RecommendedMenu {
             pantry_seasonings: vec![],
             available_ingredients: vec![],
             missing_ingredients: vec![],
-            estimated_missing_cost_nearby_krw: None,
             estimated_missing_cost_online_krw: None,
         }
     }
@@ -454,11 +446,6 @@ impl RecommendedMenu {
             available_ingredients: o
                 .list("available_ingredients", AvailableIngredient::from_value)?,
             missing_ingredients: o.list("missing_ingredients", MissingIngredient::from_value)?,
-            estimated_missing_cost_nearby_krw: o.opt_int(
-                "estimated_missing_cost_nearby_krw",
-                Some(0),
-                None,
-            )?,
             estimated_missing_cost_online_krw: o.opt_int(
                 "estimated_missing_cost_online_krw",
                 Some(0),
@@ -550,9 +537,6 @@ pub struct MenuRecommendationRequest {
     pub selected_item_ids: Vec<i64>,
     pub fridge_only: bool,
     pub provider_preference: Option<String>,
-    pub latitude: Option<f64>,
-    pub longitude: Option<f64>,
-    pub region_override: Option<String>,
 }
 
 impl Default for MenuRecommendationRequest {
@@ -566,9 +550,6 @@ impl Default for MenuRecommendationRequest {
             selected_item_ids: vec![],
             fridge_only: false,
             provider_preference: None,
-            latitude: None,
-            longitude: None,
-            region_override: None,
         }
     }
 }
@@ -590,22 +571,6 @@ fn blank_to_none(v: Option<&Value>, field: &str, max: usize) -> VResult<Option<S
             type_name(other)
         )),
     }
-}
-
-fn range_f(field: &str, v: Option<f64>, lo: f64, hi: f64) -> VResult<Option<f64>> {
-    if let Some(x) = v {
-        if x.is_nan() || x < lo {
-            return Err(format!(
-                "{field}: Input should be greater than or equal to {lo}"
-            ));
-        }
-        if x > hi {
-            return Err(format!(
-                "{field}: Input should be less than or equal to {hi}"
-            ));
-        }
-    }
-    Ok(v)
 }
 
 impl MenuRecommendationRequest {
@@ -703,9 +668,8 @@ impl MenuRecommendationRequest {
                 enum_value(v, &PROVIDER_PREFERENCES),
             )?),
         };
-        let latitude = range_f("latitude", o.opt_float("latitude")?, -90.0, 90.0)?;
-        let longitude = range_f("longitude", o.opt_float("longitude")?, -180.0, 180.0)?;
-        let region_override = blank_to_none(o.get("region_override"), "region_override", 100)?;
+        // 주변 마트 기능 삭제로 위치 필드(latitude/longitude/region_override)는 받지 않는다.
+        // 구버전 앱이 보내도 무시된다(알 수 없는 키는 검증하지 않음).
         Ok(MenuRecommendationRequest {
             servings,
             max_cook_minutes,
@@ -715,9 +679,6 @@ impl MenuRecommendationRequest {
             selected_item_ids,
             fridge_only,
             provider_preference,
-            latitude,
-            longitude,
-            region_override,
         })
     }
 
@@ -737,9 +698,6 @@ impl MenuRecommendationRequest {
             "selected_item_ids": self.selected_item_ids,
             "fridge_only": self.fridge_only,
             "provider_preference": self.provider_preference,
-            "latitude": self.latitude,
-            "longitude": self.longitude,
-            "region_override": self.region_override,
         })
     }
 }
@@ -798,7 +756,6 @@ pub struct AiMenuStatusResponse {
     pub openai_model: String,
     pub fallback_models: Vec<String>,
     pub api_key_configured: bool,
-    pub daiso_mcp_enabled: bool,
     pub daily_limit: i64,
     pub used_today: i64,
     pub remaining_today: i64,
@@ -1037,10 +994,8 @@ mod tests {
         assert!(req(json!({"servings": 11})).is_err());
         assert!(req(json!({"fridge_only": "yes"})).unwrap().fridge_only);
         assert!(req(json!({"fridge_only": 2})).is_err());
-        assert_eq!(
-            req(json!({"latitude": "37.5"})).unwrap().latitude,
-            Some(37.5)
-        );
+        // 구버전 앱의 위치 필드는 값이 이상해도 무시한다.
+        assert!(req(json!({"latitude": "abc", "region_override": 1})).is_ok());
         assert_eq!(
             req(json!({"exclude_ingredients": [" a ", "", 3, "b"]}))
                 .unwrap()
@@ -1062,7 +1017,7 @@ mod tests {
         );
         assert_eq!(
             crate::services::activity::python_json_dumps(&req(json!({})).unwrap().to_json()),
-            r#"{"servings": 2, "max_cook_minutes": null, "style_preference": null, "exclude_ingredients": [], "prioritize_expiring": true, "selected_item_ids": [], "fridge_only": false, "provider_preference": null, "latitude": null, "longitude": null, "region_override": null}"#
+            r#"{"servings": 2, "max_cook_minutes": null, "style_preference": null, "exclude_ingredients": [], "prioritize_expiring": true, "selected_item_ids": [], "fridge_only": false, "provider_preference": null}"#
         );
     }
 
@@ -1096,7 +1051,7 @@ mod tests {
         let out = AgentOutput::with_menus("서울", vec![menu]);
         assert_eq!(
             out.to_json_string(),
-            r#"{"resolved_region":"서울","fridge_only":false,"selected_item_ids":[],"selected_item_names":[],"fallback_notice":null,"menus":[{"title":"a","summary":"b","cook_minutes":null,"difficulty":"보통","recipe_url":null,"recipe_source":"웹 레시피","youtube_url":null,"youtube_video_id":null,"youtube_title":null,"used_expiring_items":[],"used_selected_items":[],"pantry_seasonings":[],"available_ingredients":[{"name":"x","required_amount":"적당량","matched_item_id":null,"fridge_quantity":400.0,"fridge_unit":null,"days_until_expiry":null}],"missing_ingredients":[],"estimated_missing_cost_nearby_krw":null,"estimated_missing_cost_online_krw":null}]}"#
+            r#"{"resolved_region":"서울","fridge_only":false,"selected_item_ids":[],"selected_item_names":[],"fallback_notice":null,"menus":[{"title":"a","summary":"b","cook_minutes":null,"difficulty":"보통","recipe_url":null,"recipe_source":"웹 레시피","youtube_url":null,"youtube_video_id":null,"youtube_title":null,"used_expiring_items":[],"used_selected_items":[],"pantry_seasonings":[],"available_ingredients":[{"name":"x","required_amount":"적당량","matched_item_id":null,"fridge_quantity":400.0,"fridge_unit":null,"days_until_expiry":null}],"missing_ingredients":[],"estimated_missing_cost_online_krw":null}]}"#
         );
         assert_eq!(
             AgentOutput::from_json_str(&out.to_json_string()).unwrap(),

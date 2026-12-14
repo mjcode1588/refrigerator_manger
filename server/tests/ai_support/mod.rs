@@ -1,4 +1,4 @@
-//! AI 메뉴 추천 테스트 공용 가짜 LLM / YouTube / daiso 및 DB 시드 헬퍼.
+//! AI 메뉴 추천 테스트 공용 가짜 LLM / YouTube 및 DB 시드 헬퍼.
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use fridge_server::ai::AiServices;
 use fridge_server::ai::llm::{
@@ -15,7 +15,7 @@ use fridge_server::ai::llm::{
     TokenUsage,
 };
 use fridge_server::ai::schema::AgentOutput;
-use fridge_server::ai::tools::{DaisoApi, OembedResult, YoutubeApi};
+use fridge_server::ai::tools::{OembedResult, YoutubeApi};
 use fridge_server::config::Settings;
 use fridge_server::params;
 use fridge_server::state::AppState;
@@ -181,7 +181,7 @@ impl GeminiApi for FakeGemini {
 }
 
 // ---------------------------------------------------------------------------
-// Fake YouTube / daiso
+// Fake YouTube
 // ---------------------------------------------------------------------------
 
 pub type OembedFn = dyn Fn(&str) -> OembedResult + Send + Sync;
@@ -238,28 +238,6 @@ impl YoutubeApi for FakeYoutube {
     }
 }
 
-#[derive(Default)]
-pub struct FakeDaiso {
-    pub mart_calls: Mutex<Vec<String>>,
-}
-
-#[async_trait]
-impl DaisoApi for FakeDaiso {
-    async fn search_nearby_marts(&self, _settings: &Settings, region: &str) -> Value {
-        self.mart_calls.lock().unwrap().push(region.into());
-        json!({"ok": true, "fallback": false, "data": [{"name": "이마트 역삼점"}]})
-    }
-
-    async fn search_convenience_store_products(
-        &self,
-        _s: &Settings,
-        _i: &str,
-        _svc: &str,
-    ) -> Value {
-        json!({"ok": false, "fallback": true})
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Fakes bundle
 // ---------------------------------------------------------------------------
@@ -268,7 +246,6 @@ pub struct Fakes {
     pub openai: Arc<FakeOpenAi>,
     pub gemini: Arc<FakeGemini>,
     pub youtube: Arc<FakeYoutube>,
-    pub daiso: Arc<FakeDaiso>,
 }
 
 impl Fakes {
@@ -277,7 +254,6 @@ impl Fakes {
             openai: Arc::new(FakeOpenAi::new(output.clone(), openai_usage)),
             gemini: Arc::new(FakeGemini::new(output)),
             youtube: Arc::new(FakeYoutube::default()),
-            daiso: Arc::new(FakeDaiso::default()),
         }
     }
 
@@ -286,7 +262,6 @@ impl Fakes {
             .with_openai(self.openai.clone())
             .with_gemini(self.gemini.clone())
             .with_youtube(self.youtube.clone())
-            .with_daiso(self.daiso.clone())
     }
 }
 

@@ -800,11 +800,12 @@ mod tests {
             menu["properties"]["youtube_url"],
             json!({"type": "STRING", "nullable": true})
         );
-        let price = &menu["properties"]["missing_ingredients"]["items"]["properties"]["nearby_mart_options"]
-            ["items"];
+        let missing = &menu["properties"]["missing_ingredients"]["items"]["properties"];
+        assert!(missing.get("nearby_mart_options").is_none());
+        let price = &missing["online_shopping_options"]["items"];
         assert_eq!(
             price["properties"]["channel"]["enum"],
-            json!(["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"])
+            json!(["ONLINE_SHOPPING"])
         );
     }
 

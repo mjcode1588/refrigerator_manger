@@ -25,9 +25,7 @@ use fridge_server::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
     RecommendedMenu,
 };
-use fridge_server::ai::tools::{
-    DaisoApi, DaisoMcpClient, HttpDaiso, HttpYoutube, YoutubeApi, canonical_youtube_watch_url,
-};
+use fridge_server::ai::tools::{HttpYoutube, YoutubeApi, canonical_youtube_watch_url};
 use fridge_server::config::Settings;
 use fridge_server::error::AppResult;
 use fridge_server::time::today_kst;
@@ -88,9 +86,9 @@ fn output(region: &str, menus: Vec<RecommendedMenu>) -> AgentOutput {
     AgentOutput::with_menus(region, menus)
 }
 
-fn price(channel: &str, store: &str, product: &str, krw: i64, url: Option<&str>) -> PriceOption {
+fn price(store: &str, product: &str, krw: i64, url: Option<&str>) -> PriceOption {
     PriceOption {
-        channel: channel.into(),
+        channel: "ONLINE_SHOPPING".into(),
         store_name: store.into(),
         product_name: product.into(),
         price_krw: Some(krw),
@@ -173,20 +171,15 @@ async fn url_sanitization_and_inventory_rematching() {
             missing_ingredients: vec![MissingIngredient {
                 required_amount: "1/3개".into(),
                 category: "FRESH".into(),
-                nearby_mart_options: vec![price(
-                    "NEARBY_MART",
-                    "이마트",
-                    "당근 1봉",
-                    2500,
-                    Some("javascript:bad()"),
-                )],
-                online_shopping_options: vec![price(
-                    "ONLINE_SHOPPING",
-                    "쿠팡",
-                    "당근 500g",
-                    2100,
-                    Some("https://www.coupang.com/np/search?q=carrot"),
-                )],
+                online_shopping_options: vec![
+                    price("SSG.COM", "당근 500g", 2500, Some("javascript:bad()")),
+                    price(
+                        "쿠팡",
+                        "당근 500g",
+                        2100,
+                        Some("https://www.coupang.com/np/search?q=carrot"),
+                    ),
+                ],
                 ..MissingIngredient::named("당근")
             }],
             ..RecommendedMenu::new("계란말이", "간단 반찬")
@@ -206,14 +199,15 @@ async fn url_sanitization_and_inventory_rematching() {
     assert_eq!(m.recipe_url, None);
     assert_eq!(m.available_ingredients[0].matched_item_id, Some(77));
     assert_eq!(m.available_ingredients[0].fridge_quantity, Some(10.0));
-    assert_eq!(m.missing_ingredients[0].nearby_mart_options[0].url, None);
+    // 가격 오름차순 정렬: 쿠팡(2,100) → SSG.COM(2,500, 위험 URL 제거)
+    let opts = &m.missing_ingredients[0].online_shopping_options;
+    assert_eq!(opts[0].store_name, "쿠팡");
     assert_eq!(
-        m.missing_ingredients[0].online_shopping_options[0]
-            .url
-            .as_deref(),
+        opts[0].url.as_deref(),
         Some("https://www.coupang.com/np/search?q=carrot")
     );
-    assert_eq!(m.estimated_missing_cost_nearby_krw, Some(2500));
+    assert_eq!(opts[1].store_name, "SSG.COM");
+    assert_eq!(opts[1].url, None);
     assert_eq!(m.estimated_missing_cost_online_krw, Some(2100));
 }
 
@@ -276,49 +270,11 @@ fn build_inventory_snapshot_sorts_expiring_soonest_and_none_last() {
     assert_eq!(snap[3].days_until_expiry, None);
 }
 
-#[test]
-fn resolve_region_label_priority() {
-    let with_region = HouseholdInfo {
-        region_name: Some("서울 강남구 역삼동".into()),
-        preferred_marts: None,
-    };
-    let empty = HouseholdInfo::default();
-    let req = |o: Option<&str>, lat: Option<f64>, lng: Option<f64>| MenuRecommendationRequest {
-        region_override: o.map(String::from),
-        latitude: lat,
-        longitude: lng,
-        ..Default::default()
-    };
-    assert_eq!(
-        resolve_region_label(
-            &with_region,
-            &req(Some("부산 해운대구"), Some(37.5), Some(127.0))
-        ),
-        "부산 해운대구"
-    );
-    assert_eq!(
-        resolve_region_label(&with_region, &req(None, Some(37.4979), Some(127.0276))),
-        "서울 강남구 역삼동 (GPS 37.4979, 127.0276)"
-    );
-    assert_eq!(
-        resolve_region_label(&empty, &req(None, Some(37.4979), Some(127.0276))),
-        "GPS (37.4979, 127.0276)"
-    );
-    assert_eq!(
-        resolve_region_label(&with_region, &req(None, None, None)),
-        "서울 강남구 역삼동"
-    );
-    assert_eq!(
-        resolve_region_label(&empty, &req(None, None, None)),
-        "대한민국"
-    );
-}
-
 fn sample_agent_output(
     region: &str,
     recipe_url: &str,
     matched: Option<i64>,
-    nearby_url: Option<&str>,
+    ssg_url: Option<&str>,
 ) -> AgentOutput {
     output(
         region,
@@ -336,23 +292,16 @@ fn sample_agent_output(
             missing_ingredients: vec![MissingIngredient {
                 required_amount: "1모".into(),
                 category: "FRESH".into(),
-                nearby_mart_options: vec![
+                online_shopping_options: vec![
+                    price("SSG.COM", "찌개두부 300g", 3200, ssg_url),
+                    price("컬리", "찌개두부 300g", 2200, None),
                     price(
-                        "NEARBY_MART",
-                        "이마트 역삼점",
+                        "쿠팡",
                         "찌개두부 300g",
-                        3200,
-                        nearby_url,
+                        1980,
+                        Some("https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80"),
                     ),
-                    price("CONVENIENCE_STORE", "GS25", "두부 290g", 2200, None),
                 ],
-                online_shopping_options: vec![price(
-                    "ONLINE_SHOPPING",
-                    "쿠팡",
-                    "곰곰 찌개두부 300g",
-                    1980,
-                    Some("https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80"),
-                )],
                 ..MissingIngredient::named("두부")
             }],
             ..RecommendedMenu::new(
@@ -398,112 +347,16 @@ async fn verify_and_match_output_rematches_by_name_and_computes_min_costs() {
     assert_eq!(m.available_ingredients[0].matched_item_id, Some(101));
     assert_eq!(m.available_ingredients[0].fridge_quantity, Some(1.0));
     assert_eq!(m.available_ingredients[0].days_until_expiry, Some(1));
-    assert_eq!(m.missing_ingredients[0].nearby_mart_options[0].url, None);
-    assert_eq!(m.estimated_missing_cost_nearby_krw, Some(2200));
+    let opts = &m.missing_ingredients[0].online_shopping_options;
+    assert_eq!(
+        opts.iter()
+            .map(|o| o.store_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["쿠팡", "컬리", "SSG.COM"]
+    );
+    assert!(opts.iter().all(|o| o.channel == "ONLINE_SHOPPING"));
+    assert_eq!(opts[2].url, None);
     assert_eq!(m.estimated_missing_cost_online_krw, Some(1980));
-}
-
-// ---------------------------------------------------------------------------
-// daiso-mcp client (local mock server instead of httpx monkeypatch)
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn daiso_mcp_client_parses_json_and_sse_responses() {
-    let server = MockServer::start(|_req, n| {
-        if n == 1 {
-            Some((
-                200,
-                "application/json",
-                json!({"jsonrpc": "2.0", "id": 1, "result": {"places": ["이마트 역삼점"]}})
-                    .to_string(),
-            ))
-        } else {
-            let payload =
-                r#"{"jsonrpc":"2.0","id":1,"result":{"products":[{"name":"두부","price":2200}]}}"#;
-            Some((
-                200,
-                "text/event-stream",
-                format!("event: message\ndata: {payload}\n\n"),
-            ))
-        }
-    })
-    .await;
-    let client = DaisoMcpClient {
-        base_url: server.base.clone(),
-        timeout_seconds: 2.0,
-        enabled: true,
-        http: local_http(),
-    };
-    let r = client.search_nearby_marts("서울 강남구").await;
-    assert_eq!(r["ok"], true);
-    assert_eq!(r["fallback"], false);
-    assert_eq!(r["data"], json!({"places": ["이마트 역삼점"]}));
-    let r = client
-        .search_convenience_store_products("두부", "gs25")
-        .await;
-    assert_eq!(r["ok"], true);
-    assert_eq!(r["data"]["products"][0]["price"], 2200);
-
-    let reqs = server.requests();
-    let body = reqs[0].json();
-    assert_eq!(body["method"], "tools/call");
-    assert_eq!(
-        body["params"],
-        json!({"name": "search_places", "arguments": {"service": "naver", "query": "서울 강남구 마트", "pageSize": 5}})
-    );
-    assert_eq!(
-        reqs[0].headers["accept"],
-        "application/json, text/event-stream"
-    );
-}
-
-#[tokio::test]
-async fn daiso_mcp_client_graceful_fallback_on_timeout_and_disabled() {
-    let server = MockServer::start(|_req, _n| None).await;
-    let client = DaisoMcpClient {
-        base_url: server.base.clone(),
-        timeout_seconds: 0.3,
-        enabled: true,
-        http: local_http(),
-    };
-    let r = client.search_nearby_marts("서울 강남구").await;
-    assert_eq!(r["ok"], false);
-    assert_eq!(r["fallback"], true);
-
-    let disabled = DaisoMcpClient {
-        enabled: false,
-        ..client
-    };
-    let r = disabled
-        .search_convenience_store_products("두부", "gs25")
-        .await;
-    assert_eq!(r["ok"], false);
-    assert_eq!(r["reason"], "daiso_mcp_disabled");
-}
-
-#[tokio::test]
-async fn daiso_tools_enforce_brand_whitelist() {
-    let server = MockServer::start(|_req, _n| {
-        Some((200, "application/json", json!({"result": {}}).to_string()))
-    })
-    .await;
-    let s = settings_with(|s| {
-        s.daiso_mcp_enabled = true;
-        s.daiso_mcp_base_url = server.base.clone();
-    });
-    let daiso = HttpDaiso { http: local_http() };
-    daiso
-        .search_convenience_store_products(&s, "두부", "unknown_brand")
-        .await;
-    daiso
-        .search_convenience_store_products(&s, "두부", " CU ")
-        .await;
-    let reqs = server.requests();
-    assert_eq!(
-        reqs[0].json()["params"],
-        json!({"name": "search_products", "arguments": {"service": "gs25", "query": "두부", "pageSize": 3}})
-    );
-    assert_eq!(reqs[1].json()["params"]["arguments"]["service"], "cu");
 }
 
 // ===========================================================================
@@ -629,7 +482,7 @@ async fn verify_fridge_only_strict_whitelist() {
     let s = settings_with(|_| {});
     let mut oyster = MissingIngredient::named("굴소스");
     oyster.category = "ETC".into();
-    oyster.online_shopping_options = vec![price("ONLINE_SHOPPING", "쿠팡", "굴소스", 3000, None)];
+    oyster.online_shopping_options = vec![price("쿠팡", "굴소스", 3000, None)];
     let raw = output(
         "서울",
         vec![
@@ -680,7 +533,6 @@ async fn verify_fridge_only_strict_whitelist() {
     );
     let m = &v.menus[0];
     assert!(m.missing_ingredients.is_empty());
-    assert_eq!(m.estimated_missing_cost_nearby_krw, None);
     assert_eq!(m.estimated_missing_cost_online_krw, None);
     assert!(
         m.available_ingredients
@@ -1084,14 +936,13 @@ fn ctx_for(
 async fn generate(
     svc: &fridge_server::ai::AiServices,
     settings: &Arc<Settings>,
-    household: &HouseholdInfo,
     items: &[InventoryItem],
     request: &MenuRecommendationRequest,
     progress: Option<&dyn ProgressSink>,
     ctx: &mut AiUsageContext,
 ) -> AppResult<(AgentOutput, String)> {
     assert!(Arc::ptr_eq(settings, &ctx.settings));
-    generate_menu_recommendation(svc, household, items, request, progress, ctx).await
+    generate_menu_recommendation(svc, items, request, progress, ctx).await
 }
 
 #[tokio::test]
@@ -1099,17 +950,13 @@ async fn stub_mode_fridge_only_with_selected_items() {
     let s = settings_with(|s| s.ai_menu_mode = "stub".into());
     let fakes = Fakes::new(AgentOutput::default(), None);
     let svc = fakes.services(s.clone());
-    let hh = HouseholdInfo {
-        region_name: Some("서울 강남구".into()),
-        preferred_marts: Some("이마트".into()),
-    };
     let req = MenuRecommendationRequest {
         fridge_only: true,
         selected_item_ids: vec![15, 13],
         ..Default::default()
     };
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
-    let (out, model) = generate(&svc, &s, &hh, &stub_items(), &req, None, &mut ctx)
+    let (out, model) = generate(&svc, &s, &stub_items(), &req, None, &mut ctx)
         .await
         .unwrap();
     assert!(model.ends_with("-stub"));
@@ -1119,7 +966,7 @@ async fn stub_mode_fridge_only_with_selected_items() {
     assert_eq!(out.selected_item_names, vec!["애호박", "양파"]);
     let m = &out.menus[0];
     assert!(m.missing_ingredients.is_empty());
-    assert_eq!(m.estimated_missing_cost_nearby_krw, None);
+    assert_eq!(m.estimated_missing_cost_online_krw, None);
     let used: BTreeSet<&str> = m.used_selected_items.iter().map(String::as_str).collect();
     assert_eq!(used, BTreeSet::from(["애호박", "양파"]));
     let matched: BTreeSet<i64> = m
@@ -1148,17 +995,9 @@ async fn stub_mode_fridge_only_empty_inventory_raises_422() {
         ..Default::default()
     };
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
-    let err = generate(
-        &svc,
-        &s,
-        &HouseholdInfo::default(),
-        &[],
-        &req,
-        None,
-        &mut ctx,
-    )
-    .await
-    .unwrap_err();
+    let err = generate(&svc, &s, &[], &req, None, &mut ctx)
+        .await
+        .unwrap_err();
     assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
 }
 
@@ -1212,20 +1051,12 @@ fn fast_live_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
         s.ai_menu_pipeline = "fast".into();
         s.openai_api_key = "sk-test-dummy".into();
         s.openai_fallback_models = "gpt-4.1-mini".into();
-        s.daiso_mcp_enabled = true;
         f(s);
     })
 }
 
-fn household(region: &str, marts: Option<&str>) -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some(region.into()),
-        preferred_marts: marts.map(String::from),
-    }
-}
-
 #[tokio::test]
-async fn fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt() {
+async fn fast_pipeline_fridge_only_uses_dedicated_prompt() {
     let s = fast_live_settings(|_| {});
     let fakes = Fakes::new(fridge_only_output(), None);
     let svc = fakes.services(s.clone());
@@ -1236,24 +1067,13 @@ async fn fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
         ..Default::default()
     };
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
-    let (out, model) = generate(
-        &svc,
-        &s,
-        &household("서울", Some("이마트")),
-        &pipeline_items(),
-        &req,
-        Some(&stages),
-        &mut ctx,
-    )
-    .await
-    .unwrap();
-    assert!(fakes.daiso.mart_calls.lock().unwrap().is_empty());
+    let (out, model) = generate(&svc, &s, &pipeline_items(), &req, Some(&stages), &mut ctx)
+        .await
+        .unwrap();
     let calls = fakes.openai.calls();
     assert_eq!(calls.len(), 1);
     assert!(calls[0].system.contains("냉장고 재료 전용 모드"));
     assert!(!calls[0].system.contains("online_shopping_options"));
-    assert!(!calls[0].user.contains("선호 마트"));
-    assert!(!calls[0].user.contains("주변 마트 조회 참고"));
     assert!(calls[0].user.contains("selected_inventory"));
     let stages = stages.0.lock().unwrap().clone();
     assert!(!stages.iter().any(|s| s.contains("주변 마트")));
@@ -1276,7 +1096,7 @@ async fn fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
 }
 
 #[tokio::test]
-async fn fast_pipeline_default_still_prefetches_marts() {
+async fn fast_pipeline_default_compares_online_mall_prices_only() {
     let s = fast_live_settings(|_| {});
     let fakes = Fakes::new(fridge_only_output(), None);
     let svc = fakes.services(s.clone());
@@ -1284,7 +1104,6 @@ async fn fast_pipeline_default_still_prefetches_marts() {
     let (out, _) = generate(
         &svc,
         &s,
-        &household("서울", Some("이마트")),
         &pipeline_items(),
         &MenuRecommendationRequest::default(),
         None,
@@ -1292,14 +1111,14 @@ async fn fast_pipeline_default_still_prefetches_marts() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        *fakes.daiso.mart_calls.lock().unwrap(),
-        vec!["서울".to_string()]
-    );
     let calls = fakes.openai.calls();
     assert!(calls[0].system.contains("online_shopping_options"));
-    assert!(calls[0].user.contains("선호 마트"));
-    assert!(calls[0].user.contains("이마트 역삼점"));
+    assert!(calls[0].system.contains("같은 규격"));
+    assert!(!calls[0].system.contains("nearby_mart_options"));
+    // 주변 마트·지역 정보는 더 이상 프롬프트에 들어가지 않는다
+    for c in &calls {
+        assert!(!c.user.contains("선호 마트") && !c.user.contains("기준 지역"));
+    }
     assert_eq!(out.menus.len(), 2);
 }
 
@@ -1315,17 +1134,9 @@ async fn fast_pipeline_fridge_only_no_menu_raises_422_once() {
         ..Default::default()
     };
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
-    let err = generate(
-        &svc,
-        &s,
-        &household("서울", None),
-        &pipeline_items(),
-        &req,
-        None,
-        &mut ctx,
-    )
-    .await
-    .unwrap_err();
+    let err = generate(&svc, &s, &pipeline_items(), &req, None, &mut ctx)
+        .await
+        .unwrap_err();
     assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
     assert_eq!(fakes.openai.calls().len(), 1);
 }
@@ -1354,17 +1165,9 @@ async fn fast_pipeline_youtube_api_enrichment_and_oembed_verification() {
     let svc = fakes.services(s.clone());
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
     let req = MenuRecommendationRequest::default();
-    let (o, _) = generate(
-        &svc,
-        &s,
-        &household("서울", None),
-        &pipeline_items(),
-        &req,
-        None,
-        &mut ctx,
-    )
-    .await
-    .unwrap();
+    let (o, _) = generate(&svc, &s, &pipeline_items(), &req, None, &mut ctx)
+        .await
+        .unwrap();
     assert_eq!(
         *fakes.youtube.search_calls.lock().unwrap(),
         vec!["김치찌개 레시피".to_string()]
@@ -1379,17 +1182,9 @@ async fn fast_pipeline_youtube_api_enrichment_and_oembed_verification() {
 
     fakes.youtube.set_oembed(|_| (Some(false), None));
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
-    let (o2, _) = generate(
-        &svc,
-        &s,
-        &household("서울", None),
-        &pipeline_items(),
-        &req,
-        None,
-        &mut ctx,
-    )
-    .await
-    .unwrap();
+    let (o2, _) = generate(&svc, &s, &pipeline_items(), &req, None, &mut ctx)
+        .await
+        .unwrap();
     assert_eq!(o2.menus[0].youtube_video_id, None);
     assert_eq!(o2.menus[0].youtube_url, None);
 }
@@ -1404,17 +1199,9 @@ async fn deepagents_pipeline_setting_runs_fast_pipeline() {
         fridge_only: true,
         ..Default::default()
     };
-    let (out, model) = generate(
-        &svc,
-        &s,
-        &household("서울", None),
-        &pipeline_items(),
-        &req,
-        None,
-        &mut ctx,
-    )
-    .await
-    .unwrap();
+    let (out, model) = generate(&svc, &s, &pipeline_items(), &req, None, &mut ctx)
+        .await
+        .unwrap();
     assert_eq!(model, s.openai_bulk_model);
     assert_eq!(out.menus.len(), 1);
     assert_eq!(fakes.openai.calls().len(), 1);
@@ -1441,17 +1228,12 @@ fn routing_output(recipe_url: Option<&str>) -> AgentOutput {
     )
 }
 
-fn routing_household() -> HouseholdInfo {
-    household("서울 강남구 역삼동", Some("이마트"))
-}
-
 fn routing_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
     settings_with(|s| {
         s.ai_menu_mode = "live".into();
         s.ai_menu_pipeline = "fast".into();
         s.openai_api_key = "sk-test".into();
         s.gemini_api_key = "gm-test".into();
-        s.daiso_mcp_enabled = false;
         s.ai_strict_free_tier_guard = true;
         f(s);
     })
@@ -1498,16 +1280,7 @@ async fn run_routing(
 ) -> (AppResult<(AgentOutput, String)>, AiUsageContext) {
     let svc = fakes.services(s.clone());
     let mut ctx = ctx_for(s, store, pref);
-    let r = generate(
-        &svc,
-        s,
-        &routing_household(),
-        &pipeline_items(),
-        &req,
-        None,
-        &mut ctx,
-    )
-    .await;
+    let r = generate(&svc, s, &pipeline_items(), &req, None, &mut ctx).await;
     (r, ctx)
 }
 
@@ -1515,11 +1288,7 @@ async fn run_routing(
 async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     let s = routing_settings(|_| {});
     let fakes = routing_fakes();
-    let req = MenuRecommendationRequest {
-        latitude: Some(37.4979),
-        longitude: Some(127.0276),
-        ..Default::default()
-    };
+    let req = MenuRecommendationRequest::default();
     let (r, ctx) = run_routing(&fakes, &s, store(vec![]), None, req).await;
     let (out, model) = r.unwrap();
     assert_eq!(model, "gpt-5.6-luna");
@@ -1541,10 +1310,7 @@ async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     let mut prompts = vec![user];
     prompts.extend(fakes.gemini.calls().into_iter().map(|c| c.prompt));
     for p in prompts {
-        assert!(
-            !p.contains("37.4979") && !p.contains("127.0276") && !p.contains("GPS"),
-            "{p}"
-        );
+        assert!(!p.contains("GPS") && !p.contains("주변 마트"), "{p}");
     }
     assert_eq!(
         out.menus[0].recipe_url.as_deref(),
@@ -1860,13 +1626,7 @@ async fn non_quota_llm_errors_are_classified() {
 }
 
 #[test]
-fn privacy_safe_region_and_no_search_links() {
-    assert_eq!(
-        privacy_safe_region("서울 강남구 (GPS 37.4979, 127.0276)"),
-        "서울 강남구"
-    );
-    assert_eq!(privacy_safe_region("GPS (37.4979, 127.0276)"), "대한민국");
-    assert_eq!(privacy_safe_region("부산 해운대구"), "부산 해운대구");
+fn no_search_links() {
     let out = apply_no_search_links(routing_output(None), false);
     assert_eq!(out.menus[0].recipe_source, "만개의레시피 검색");
     assert!(

@@ -95,7 +95,8 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert_eq!(r.status, 201, "{}", r.text());
     let rec = r.json();
     assert_eq!(rec["model_name"], "gpt-6-luna-stub");
-    assert_eq!(rec["resolved_region"], "서울 강남구 역삼동");
+    // 주변 마트 기능 삭제: 가구 지역·선호 마트는 추천에 쓰이지 않는다 (하위 호환 고정 라벨)
+    assert_eq!(rec["resolved_region"], "대한민국");
     assert_eq!(rec["status"], "SUCCEEDED");
     assert_eq!(rec["progress_stage"], "완료");
     assert_eq!(rec["requested_by_nickname"], "민수");
@@ -141,22 +142,27 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert!(matched.contains(&pork) && matched.contains(&kimchi));
     let missing = menu["missing_ingredients"].as_array().unwrap();
     assert!(!missing.is_empty());
-    let channels = |key: &str| -> Vec<String> {
-        missing[0][key]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|o| o["channel"].as_str().unwrap().to_string())
-            .collect()
-    };
-    assert!(channels("nearby_mart_options").contains(&"NEARBY_MART".to_string()));
-    assert!(channels("nearby_mart_options").contains(&"CONVENIENCE_STORE".to_string()));
-    assert!(channels("online_shopping_options").contains(&"ONLINE_SHOPPING".to_string()));
-    assert_eq!(
-        missing[0]["nearby_mart_options"][0]["store_name"],
-        "이마트 (서울 강남구 역삼동)"
-    );
-    assert_eq!(menu["estimated_missing_cost_nearby_krw"], 2200 + 2980);
+    assert!(missing[0].get("nearby_mart_options").is_none());
+    assert!(menu.get("estimated_missing_cost_nearby_krw").is_none());
+    // 같은 품목을 쇼핑몰별 가격 오름차순으로 비교
+    let opts = missing[0]["online_shopping_options"].as_array().unwrap();
+    assert!(opts.len() >= 2);
+    assert!(opts.iter().all(|o| o["channel"] == "ONLINE_SHOPPING"));
+    let stores: Vec<&str> = opts
+        .iter()
+        .map(|o| o["store_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(stores, vec!["쿠팡", "SSG.COM (이마트몰)", "컬리"]);
+    let products: BTreeSet<&str> = opts
+        .iter()
+        .map(|o| o["product_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(products.len(), 1, "same product across malls");
+    let prices: Vec<i64> = opts
+        .iter()
+        .map(|o| o["price_krw"].as_i64().unwrap())
+        .collect();
+    assert!(prices.windows(2).all(|w| w[0] <= w[1]));
     assert_eq!(menu["estimated_missing_cost_online_krw"], 1980 + 2690);
 
     // 목록 / 상세
@@ -195,7 +201,7 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
         json!({
             "model_name": "gpt-6-luna-stub",
             "menu_titles": ["냉장고 털이 돼지고기 김치찌개 (얼큰한 한식)"],
-            "resolved_region": "서울 강남구 역삼동",
+            "resolved_region": "대한민국",
             "fridge_only": false,
             "selected_item_count": 0,
             "provider_preference": "auto"
@@ -208,8 +214,8 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
             &format!("{}/{id}/add-to-shopping", menu_url(hh)),
             Some(&token),
             json!({"items": [
-                {"name": "두부 1모", "category": "FRESH", "quantity": 1, "unit": "모", "memo": "쿠팡 1,980원 / GS25 2,200원"},
-                {"name": "대파", "category": "FRESH", "quantity": 1, "unit": "단", "memo": "이마트 약 2,980원"}
+                {"name": "두부 1모", "category": "FRESH", "quantity": 1, "unit": "모", "memo": "쿠팡 1,980원 / 컬리 2,690원"},
+                {"name": "대파", "category": "FRESH", "quantity": 1, "unit": "단", "memo": "네이버쇼핑 2,690원"}
             ]}),
         )
         .await;
@@ -456,7 +462,6 @@ async fn selected_items_fridge_only_success_returns_extended_fields() {
     assert_eq!(body["fallback_notice"], Value::Null);
     let menu = &body["menus"][0];
     assert_eq!(menu["missing_ingredients"], json!([]));
-    assert_eq!(menu["estimated_missing_cost_nearby_krw"], Value::Null);
     assert_eq!(menu["estimated_missing_cost_online_krw"], Value::Null);
     let used: BTreeSet<String> = menu["used_selected_items"]
         .as_array()
@@ -513,7 +518,7 @@ async fn selected_items_fridge_only_success_returns_extended_fields() {
         format!(
             "{{\"servings\": 2, \"max_cook_minutes\": null, \"style_preference\": null, \"exclude_ingredients\": [], \
              \"prioritize_expiring\": true, \"selected_item_ids\": [{kimchi}, {pork}, {onion}], \"fridge_only\": true, \
-             \"provider_preference\": \"auto\", \"latitude\": null, \"longitude\": null, \"region_override\": null}}"
+             \"provider_preference\": \"auto\"}}"
         )
     );
 }
@@ -649,7 +654,6 @@ fn unmakeable_stub(
     _inv: &[fridge_server::ai::agent::InventoryRow],
     _req: &fridge_server::ai::schema::MenuRecommendationRequest,
     region: &str,
-    _marts: Option<&str>,
 ) -> AgentOutput {
     let mut missing = MissingIngredient::named("굴소스");
     missing.category = "ETC".into();
@@ -836,7 +840,6 @@ fn base(s: &mut Settings) {
     s.ai_menu_daily_limit_per_household = 1;
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
-    s.daiso_mcp_enabled = false;
     s.openai_fallback_models = "gpt-4.1-mini,gpt-4o-mini".into();
 }
 
@@ -910,7 +913,6 @@ async fn status_extended_fields_unconfigured() {
             "openai_model",
             "fallback_models",
             "api_key_configured",
-            "daiso_mcp_enabled",
             "daily_limit",
             "used_today",
             "remaining_today",

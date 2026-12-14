@@ -228,11 +228,6 @@ settings_struct! {
     py_ai_worker_token: String = "",
     py_ai_worker_timeout_seconds: u64 = 120u64,
 
-    // daiso-mcp
-    daiso_mcp_enabled: bool = true,
-    daiso_mcp_base_url: String = "https://mcp.aka.page",
-    daiso_mcp_timeout_seconds: f64 = 5.0f64,
-
     // 서버 바인딩 (uvicorn --host/--port 대체)
     host: String = "0.0.0.0",
     port: u16 = 8000u16,
@@ -352,7 +347,6 @@ impl Settings {
             database_url: "sqlite::memory:".into(),
             ai_menu_mode: "stub".into(),
             ai_menu_youtube_verify_enabled: false,
-            daiso_mcp_enabled: false,
             media_storage_dir: std::env::temp_dir()
                 .join(format!("fridge-media-{}", uuid::Uuid::new_v4().simple()))
                 .to_string_lossy()

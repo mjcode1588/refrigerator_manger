@@ -12,7 +12,7 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub db: Db,
     pub rate_limiter: Arc<RateLimiter>,
-    /// 외부 HTTP 호출(OpenAI/Gemini/YouTube/daiso-mcp)용 공유 클라이언트
+    /// 외부 HTTP 호출(OpenAI/Gemini/YouTube)용 공유 클라이언트
     pub http: reqwest::Client,
     /// AI 메뉴 추천 서비스 (LLM 클라이언트·쿼터 예약 등, 테스트에서 교체 가능)
     pub ai: Arc<crate::ai::AiServices>,

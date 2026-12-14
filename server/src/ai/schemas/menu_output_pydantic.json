@@ -100,13 +100,6 @@
      "$ref": "#/$defs/ItemCategory",
      "default": "ETC"
     },
-    "nearby_mart_options": {
-     "items": {
-      "$ref": "#/$defs/PriceOption"
-     },
-     "title": "Nearby Mart Options",
-     "type": "array"
-    },
     "online_shopping_options": {
      "items": {
       "$ref": "#/$defs/PriceOption"
@@ -125,8 +118,6 @@
    "properties": {
     "channel": {
      "enum": [
-      "NEARBY_MART",
-      "CONVENIENCE_STORE",
       "ONLINE_SHOPPING"
      ],
      "title": "Channel",
@@ -338,19 +329,6 @@
      },
      "title": "Missing Ingredients",
      "type": "array"
-    },
-    "estimated_missing_cost_nearby_krw": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "title": "Estimated Missing Cost Nearby Krw"
     },
     "estimated_missing_cost_online_krw": {
      "anyOf": [

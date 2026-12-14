@@ -132,61 +132,11 @@
          ],
          "type": "STRING"
         },
-        "nearby_mart_options": {
-         "items": {
-          "properties": {
-           "channel": {
-            "enum": [
-             "NEARBY_MART",
-             "CONVENIENCE_STORE",
-             "ONLINE_SHOPPING"
-            ],
-            "type": "STRING"
-           },
-           "store_name": {
-            "type": "STRING"
-           },
-           "product_name": {
-            "type": "STRING"
-           },
-           "price_krw": {
-            "minimum": 0,
-            "type": "INTEGER",
-            "nullable": true
-           },
-           "price_display": {
-            "type": "STRING"
-           },
-           "distance_or_delivery": {
-            "type": "STRING",
-            "nullable": true
-           },
-           "url": {
-            "type": "STRING",
-            "nullable": true
-           },
-           "note": {
-            "type": "STRING",
-            "nullable": true
-           }
-          },
-          "required": [
-           "channel",
-           "store_name",
-           "product_name",
-           "price_display"
-          ],
-          "type": "OBJECT"
-         },
-         "type": "ARRAY"
-        },
         "online_shopping_options": {
          "items": {
           "properties": {
            "channel": {
             "enum": [
-             "NEARBY_MART",
-             "CONVENIENCE_STORE",
              "ONLINE_SHOPPING"
             ],
             "type": "STRING"
@@ -235,11 +185,6 @@
        "type": "OBJECT"
       },
       "type": "ARRAY"
-     },
-     "estimated_missing_cost_nearby_krw": {
-      "minimum": 0,
-      "type": "INTEGER",
-      "nullable": true
      },
      "estimated_missing_cost_online_krw": {
       "minimum": 0,

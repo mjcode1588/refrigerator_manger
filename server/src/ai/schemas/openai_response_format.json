@@ -115,13 +115,6 @@
        "title": "ItemCategory",
        "type": "string"
       },
-      "nearby_mart_options": {
-       "items": {
-        "$ref": "#/$defs/PriceOption"
-       },
-       "title": "Nearby Mart Options",
-       "type": "array"
-      },
       "online_shopping_options": {
        "items": {
         "$ref": "#/$defs/PriceOption"
@@ -134,7 +127,6 @@
       "name",
       "required_amount",
       "category",
-      "nearby_mart_options",
       "online_shopping_options"
      ],
      "title": "MissingIngredient",
@@ -145,8 +137,6 @@
      "properties": {
       "channel": {
        "enum": [
-        "NEARBY_MART",
-        "CONVENIENCE_STORE",
         "ONLINE_SHOPPING"
        ],
        "title": "Channel",
@@ -355,18 +345,6 @@
        "title": "Missing Ingredients",
        "type": "array"
       },
-      "estimated_missing_cost_nearby_krw": {
-       "anyOf": [
-        {
-         "minimum": 0,
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Estimated Missing Cost Nearby Krw"
-      },
       "estimated_missing_cost_online_krw": {
        "anyOf": [
         {
@@ -395,7 +373,6 @@
       "pantry_seasonings",
       "available_ingredients",
       "missing_ingredients",
-      "estimated_missing_cost_nearby_krw",
       "estimated_missing_cost_online_krw"
      ],
      "title": "RecommendedMenu",

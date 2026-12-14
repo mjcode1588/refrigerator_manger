@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use ai_support::*;
 use common::TestApp;
 use fridge_server::ai::agent::{
-    DEEPAGENTS_PROGRESS, HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation,
+    DEEPAGENTS_PROGRESS, InventoryItem, ProgressSink, generate_menu_recommendation,
 };
 use fridge_server::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, MemoryUsageStore, ReservationRegistry,
@@ -106,13 +106,6 @@ fn items() -> Vec<InventoryItem> {
     ]
 }
 
-fn household(marts: Option<&str>) -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        preferred_marts: marts.map(String::from),
-    }
-}
-
 fn avail(name: &str, id: Option<i64>) -> AvailableIngredient {
     AvailableIngredient {
         matched_item_id: id,
@@ -193,7 +186,6 @@ async fn run_with(
     reply: WorkerResult,
     request: MenuRecommendationRequest,
     seed: Vec<UsageEntry>,
-    marts: Option<&str>,
 ) -> Run {
     let fakes = Fakes::new(fast_output(), Some((900, 100, 1000)));
     let worker = FakeWorker::new(reply);
@@ -210,15 +202,8 @@ async fn run_with(
     ctx.household_id = Some(7);
     ctx.recommendation_id = Some(42);
     let stages = Stages::default();
-    let result = generate_menu_recommendation(
-        &svc,
-        &household(marts),
-        &items(),
-        &request,
-        Some(&stages),
-        &mut ctx,
-    )
-    .await;
+    let result =
+        generate_menu_recommendation(&svc, &items(), &request, Some(&stages), &mut ctx).await;
     assert!(
         ctx.reservations.is_empty().await,
         "reservations must be released"
@@ -240,7 +225,6 @@ async fn run(settings: Arc<Settings>, reply: WorkerResult) -> Run {
         reply,
         MenuRecommendationRequest::default(),
         vec![],
-        None,
     )
     .await
 }
@@ -287,7 +271,7 @@ async fn worker_success_records_usage_verifies_output_and_uses_synthesis_model()
     );
 
     // Rust verify_and_match_output 수행: 재고 재매칭, 위험 URL 제거, 지역 덮어쓰기
-    assert_eq!(out.resolved_region, "서울 마포구");
+    assert_eq!(out.resolved_region, "대한민국");
     let menu = &out.menus[0];
     assert_eq!(menu.recipe_url, None);
     let ids: Vec<Option<i64>> = menu
@@ -351,7 +335,6 @@ async fn worker_request_body_matches_contract() {
         success(to_value(&worker_output()), vec![], vec![]),
         request.clone(),
         seed,
-        Some("이마트,GS25"),
     )
     .await;
     r.result.unwrap();
@@ -370,7 +353,6 @@ async fn worker_request_body_matches_contract() {
             "inventory",
             "request",
             "resolved_region",
-            "preferred_marts",
             "bucket",
             "provider_preference",
             "strict",
@@ -391,8 +373,7 @@ async fn worker_request_body_matches_contract() {
     assert_eq!(body["request"], request.to_json());
     assert_eq!(body["request"]["servings"], 3);
     assert_eq!(body["request"]["selected_item_ids"], json!([102]));
-    assert_eq!(body["resolved_region"], "서울 마포구");
-    assert_eq!(body["preferred_marts"], "이마트,GS25");
+    assert_eq!(body["resolved_region"], "대한민국");
     assert_eq!(body["bucket"], "openai_bulk");
     assert_eq!(body["provider_preference"], "auto");
     assert_eq!(body["strict"], true);
@@ -412,7 +393,6 @@ async fn worker_request_body_matches_contract() {
     let r = run(s, success(to_value(&worker_output()), vec![], vec![])).await;
     r.result.unwrap();
     let body = &r.worker.calls()[0];
-    assert_eq!(body["preferred_marts"], Value::Null);
     assert_eq!(body["request"]["style_preference"], Value::Null);
 }
 
@@ -570,7 +550,6 @@ async fn llm_auth_error_and_no_fridge_only_menu_do_not_fall_back() {
             ..Default::default()
         },
         vec![],
-        None,
     )
     .await;
     let err = r.result.unwrap_err();
@@ -609,7 +588,6 @@ async fn supervisor_quota_exhausted_or_no_openai_key_falls_back_without_worker_c
         success(to_value(&worker_output()), vec![], vec![]),
         MenuRecommendationRequest::default(),
         seed,
-        None,
     )
     .await;
     let (_, model) = r.result.unwrap();
@@ -642,7 +620,6 @@ fn api_settings(s: &mut Settings) {
     s.ai_menu_daily_limit_per_household = 1;
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
-    s.daiso_mcp_enabled = false;
     s.ai_menu_mode = "live".into();
     s.ai_menu_pipeline = "deepagents".into();
     s.openai_api_key = "sk-test".into();

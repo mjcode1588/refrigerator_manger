@@ -235,11 +235,10 @@ pub struct InventoryRow {
     pub memo: Option<String>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct HouseholdInfo {
-    pub region_name: Option<String>,
-    pub preferred_marts: Option<String>,
-}
+/// 가격 비교는 온라인 쇼핑몰 기준이므로 위치 대신 고정 라벨을 쓴다 (`resolved_region` 하위 호환 필드).
+pub const DEFAULT_RESOLVED_REGION: &str = "대한민국";
+/// 부족 재료 1개당 보여 줄 쇼핑몰 가격 최대 개수.
+pub const MAX_SHOPPING_OPTIONS: usize = 6;
 
 /// Serialize ACTIVE fridge items sorted by expiry urgency (soonest first, None last).
 pub fn build_inventory_snapshot(items: &[InventoryItem]) -> Vec<InventoryRow> {
@@ -320,25 +319,6 @@ pub fn compact_inventory_for_prompt(
         .collect()
 }
 
-pub fn resolve_region_label(
-    household: &HouseholdInfo,
-    request: &MenuRecommendationRequest,
-) -> String {
-    if let Some(r) = &request.region_override {
-        return r.clone();
-    }
-    let region = household.region_name.as_deref().filter(|r| !r.is_empty());
-    if let (Some(lat), Some(lng)) = (request.latitude, request.longitude) {
-        return match region {
-            Some(r) => format!("{r} (GPS {lat:.4}, {lng:.4})"),
-            None => format!("GPS ({lat:.4}, {lng:.4})"),
-        };
-    }
-    region
-        .map(String::from)
-        .unwrap_or_else(|| "대한민국".into())
-}
-
 fn normalize_name(text: &str) -> String {
     text.to_lowercase().split_whitespace().collect()
 }
@@ -349,41 +329,40 @@ fn add_unique(target: &mut Vec<String>, value: &str) {
     }
 }
 
-fn verify_price_options(
-    missing: &[MissingIngredient],
-) -> (Vec<MissingIngredient>, Option<i64>, Option<i64>) {
+/// 쇼핑몰별 가격 옵션 정제: URL 정제, 같은 쇼핑몰 중복 제거(최저가 유지), 가격 오름차순
+/// (가격 미확인은 뒤로) 정렬 후 상한 적용. 합계는 재료별 최저가의 합.
+fn verify_price_options(missing: &[MissingIngredient]) -> (Vec<MissingIngredient>, Option<i64>) {
     let mut out = Vec::new();
-    let (mut nearby, mut has_nearby, mut online, mut has_online) = (0, false, 0, false);
+    let (mut online, mut has_online) = (0, false);
     for miss in missing {
-        let clean = |opts: &[PriceOption]| -> Vec<PriceOption> {
-            opts.iter()
-                .map(|o| PriceOption {
-                    url: sanitize_url(o.url.as_deref()),
-                    ..o.clone()
-                })
-                .collect()
-        };
-        let cn = clean(&miss.nearby_mart_options);
-        let co = clean(&miss.online_shopping_options);
-        if let Some(m) = cn.iter().filter_map(|o| o.price_krw).min() {
-            nearby += m;
-            has_nearby = true;
+        let mut opts: Vec<PriceOption> = miss
+            .online_shopping_options
+            .iter()
+            .map(|o| PriceOption {
+                url: sanitize_url(o.url.as_deref()),
+                ..o.clone()
+            })
+            .collect();
+        // 가격 오름차순(미확인 가격은 뒤) — stable sort 라 같은 가격은 원래 순서 유지
+        opts.sort_by_key(|o| (o.price_krw.is_none(), o.price_krw.unwrap_or(0)));
+        let mut deduped: Vec<PriceOption> = Vec::new();
+        for o in opts {
+            let key = normalize_name(&o.store_name);
+            if deduped.iter().all(|d| normalize_name(&d.store_name) != key) {
+                deduped.push(o);
+            }
         }
-        if let Some(m) = co.iter().filter_map(|o| o.price_krw).min() {
+        deduped.truncate(MAX_SHOPPING_OPTIONS);
+        if let Some(m) = deduped.iter().filter_map(|o| o.price_krw).min() {
             online += m;
             has_online = true;
         }
         out.push(MissingIngredient {
-            nearby_mart_options: cn,
-            online_shopping_options: co,
+            online_shopping_options: deduped,
             ..miss.clone()
         });
     }
-    (
-        out,
-        has_nearby.then_some(nearby),
-        has_online.then_some(online),
-    )
+    (out, has_online.then_some(online))
 }
 
 struct Matcher<'a> {
@@ -522,7 +501,7 @@ pub async fn verify_and_match_output(
             }
         }
 
-        let (missing, nearby_total, online_total);
+        let (missing, online_total);
         if fridge_only {
             for miss in &menu.missing_ingredients {
                 if let Some(s) = match_pantry_staple(Some(&miss.name)) {
@@ -547,12 +526,10 @@ pub async fn verify_and_match_output(
                 continue;
             }
             missing = Vec::new();
-            nearby_total = None;
             online_total = None;
         } else {
-            let (vm, cn, co) = verify_price_options(&menu.missing_ingredients);
+            let (vm, co) = verify_price_options(&menu.missing_ingredients);
             missing = vm;
-            nearby_total = menu.estimated_missing_cost_nearby_krw.or(cn);
             online_total = menu.estimated_missing_cost_online_krw.or(co);
         }
 
@@ -569,7 +546,6 @@ pub async fn verify_and_match_output(
             missing_ingredients: missing,
             pantry_seasonings: pantry,
             used_selected_items: used_selected,
-            estimated_missing_cost_nearby_krw: nearby_total,
             estimated_missing_cost_online_krw: online_total,
             ..menu.clone()
         });
@@ -777,28 +753,25 @@ pub const STUB_YOUTUBE_VIDEO_ID: &str = "dQw4w9WgXcQ";
 pub const STUB_YOUTUBE_TITLE: &str = "[샘플] 냉장고 재료 레시피 영상 (Stub)";
 
 /// 테스트에서 stub 출력을 바꿔 끼우기 위한 함수 타입 (Python `_generate_stub_output` monkeypatch).
-pub type StubGenerator = dyn Fn(&[InventoryRow], &MenuRecommendationRequest, &str, Option<&str>) -> AgentOutput
-    + Send
-    + Sync;
+pub type StubGenerator =
+    dyn Fn(&[InventoryRow], &MenuRecommendationRequest, &str) -> AgentOutput + Send + Sync;
 
-#[allow(clippy::too_many_arguments)]
 fn price(
-    channel: &str,
     store: &str,
     product: &str,
     krw: i64,
     display: &str,
-    dist: &str,
+    delivery: &str,
     url: Option<&str>,
     note: Option<&str>,
 ) -> PriceOption {
     PriceOption {
-        channel: channel.into(),
+        channel: "ONLINE_SHOPPING".into(),
         store_name: store.into(),
         product_name: product.into(),
         price_krw: Some(krw),
         price_display: display.into(),
-        distance_or_delivery: Some(dist.into()),
+        distance_or_delivery: Some(delivery.into()),
         url: url.map(String::from),
         note: note.map(String::from),
     }
@@ -809,12 +782,7 @@ pub fn generate_stub_output(
     inventory: &[InventoryRow],
     request: &MenuRecommendationRequest,
     resolved_region: &str,
-    preferred_marts: Option<&str>,
 ) -> AgentOutput {
-    let primary_mart = match preferred_marts {
-        Some(p) if !p.trim().is_empty() => p.split(',').next().unwrap_or("").trim().to_string(),
-        _ => "이마트".into(),
-    };
     let sel = &request.selected_item_ids;
     let selected_rows: Vec<&InventoryRow> =
         inventory.iter().filter(|r| sel.contains(&r.id)).collect();
@@ -875,68 +843,67 @@ pub fn generate_stub_output(
         return AgentOutput::with_menus(resolved_region, vec![menu]);
     }
 
-    let store = format!("{primary_mart} ({resolved_region})");
+    // 같은 품목(규격)을 쇼핑몰별 가격으로 나란히 비교한다.
     let tofu = MissingIngredient {
         name: "두부 1모".into(),
         required_amount: "1모 (300g)".into(),
         category: "FRESH".into(),
-        nearby_mart_options: vec![
+        online_shopping_options: vec![
             price(
-                "NEARBY_MART",
-                &store,
-                "풀무원 국산콩 찌개두부 300g",
-                3480,
-                "약 3,480원",
-                "주변 마트 기준",
-                Some("https://emart.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80"),
-                Some("주변 마트 행사 시 2,980원대"),
+                "쿠팡",
+                "국산콩 찌개두부 300g",
+                1980,
+                "1,980원",
+                "로켓프레시 새벽배송",
+                Some("https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80%20300g"),
+                Some("15,000원 이상 무료배송"),
             ),
             price(
-                "CONVENIENCE_STORE",
-                "GS25 (주변 편의점)",
-                "찌개용 두부 290g",
-                2200,
-                "2,200원",
-                "도보권 편의점 즉시 구매",
+                "SSG.COM (이마트몰)",
+                "국산콩 찌개두부 300g",
+                2480,
+                "2,480원",
+                "쓱배송 당일",
+                Some("https://www.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80%20300g"),
                 None,
-                Some("daiso-mcp 편의점 실시간 조회 기준"),
+            ),
+            price(
+                "컬리",
+                "국산콩 찌개두부 300g",
+                2690,
+                "2,690원",
+                "샛별배송",
+                Some("https://www.kurly.com/search?sword=%EB%91%90%EB%B6%80%20300g"),
+                None,
             ),
         ],
-        online_shopping_options: vec![price(
-            "ONLINE_SHOPPING",
-            "쿠팡",
-            "곰곰 국산콩 찌개두부 300g",
-            1980,
-            "1,980원 (로켓프레시)",
-            "새벽배송",
-            Some("https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80"),
-            Some("15,000원 이상 무료배송"),
-        )],
     };
     let scallion = MissingIngredient {
         name: "대파".into(),
         required_amount: "1대".into(),
         category: "FRESH".into(),
-        nearby_mart_options: vec![price(
-            "NEARBY_MART",
-            &store,
-            "국산 흙대파 1단",
-            2980,
-            "약 2,980원",
-            "주변 마트 기준",
-            Some("https://emart.ssg.com/search.ssg?query=%EB%8C%80%ED%8C%8C"),
-            None,
-        )],
-        online_shopping_options: vec![price(
-            "ONLINE_SHOPPING",
-            "네이버쇼핑",
-            "국내산 손질 대파 500g",
-            2690,
-            "2,690원",
-            "택배 1~2일",
-            Some("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C"),
-            Some("배송비 별도 3,000원"),
-        )],
+        online_shopping_options: vec![
+            price(
+                "네이버쇼핑",
+                "국내산 손질 대파 500g",
+                2690,
+                "2,690원",
+                "택배 1~2일",
+                Some(
+                    "https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C%20500g",
+                ),
+                Some("배송비 별도 3,000원"),
+            ),
+            price(
+                "쿠팡",
+                "국내산 손질 대파 500g",
+                2980,
+                "2,980원",
+                "로켓프레시 새벽배송",
+                Some("https://www.coupang.com/np/search?q=%EB%8C%80%ED%8C%8C%20500g"),
+                None,
+            ),
+        ],
     };
     let menu = RecommendedMenu {
         cook_minutes: Some(request.max_cook_minutes.unwrap_or(25).min(25)),
@@ -998,7 +965,7 @@ pub fn phase23_prompt_rules(fridge_only: bool, has_selected: bool, web_search: b
     }
     if fridge_only {
         rules.push(format!(
-            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념({})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료(굴소스·치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. 주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요.",
+            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념({})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료(굴소스·치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. 쇼핑몰 가격은 조사하지 마세요.",
             pantry_staples_text()
         ));
     }
@@ -1010,26 +977,9 @@ pub fn phase23_prompt_rules(fridge_only: bool, has_selected: bool, web_search: b
     rules.join("\n")
 }
 
-static GPS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\(?GPS[^)]*\)?").unwrap());
-
-/// Strip exact GPS coordinates; only the region name goes to LLM prompts.
-pub fn privacy_safe_region(resolved_region: &str) -> String {
-    let cleaned = GPS_RE.replace_all(resolved_region, "").trim().to_string();
-    if cleaned.is_empty() {
-        "대한민국".into()
-    } else {
-        cleaned
-    }
-}
-
-/// Request conditions for prompts without exact coordinates.
+/// Request conditions for prompts.
 pub fn prompt_request_context(request: &MenuRecommendationRequest) -> Value {
-    let mut v = request.to_json();
-    if let Some(m) = v.as_object_mut() {
-        m.shift_remove("latitude");
-        m.shift_remove("longitude");
-    }
-    v
+    request.to_json()
 }
 
 // ---------------------------------------------------------------------------
@@ -1486,14 +1436,13 @@ pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
 }
 
 const FAST_SYSTEM_FRIDGE_ONLY_HEAD: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념";
-const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = "만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
-const FAST_SYSTEM_DEFAULT: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
+const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = "만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
+const FAST_SYSTEM_DEFAULT: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 및 온라인 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. 부족한 재료(missing_ingredients)마다 같은 품목·같은 규격(예: 국산콩 두부 300g)을 하나 정하고, 그 품목이 온라인 쇼핑몰(쿠팡·네이버쇼핑·컬리·SSG.COM(이마트몰)·홈플러스·롯데ON 등)마다 얼마인지 online_shopping_options에 쇼핑몰당 1개씩 2~5개 채우세요. store_name은 쇼핑몰 이름, product_name은 비교 기준 품목명(모든 쇼핑몰에서 같은 규격), url은 해당 쇼핑몰 상품 또는 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)입니다. 가격을 모르면 price_krw는 null, price_display는 \"검색 결과에서 확인\"으로 두세요. 오프라인 매장·편의점 가격은 넣지 마세요.\n3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
 
 pub struct PipelineInput<'a> {
     pub inventory: &'a [InventoryRow],
     pub request: &'a MenuRecommendationRequest,
     pub resolved_region: &'a str,
-    pub preferred_marts: Option<&'a str>,
 }
 
 /// Fast pipeline: (Gemini grounded research) -> routed SYNTHESIS -> verify.
@@ -1508,24 +1457,6 @@ pub async fn run_fast_structured_pipeline(
     require_llm_configured(&settings)?;
     let request = input.request;
     let fridge_only = request.fridge_only;
-    let region = privacy_safe_region(input.resolved_region);
-
-    let mut mart_context = String::new();
-    if settings.daiso_mcp_enabled && !fridge_only {
-        *stage = "prefetch_marts".into();
-        if let Some(p) = progress {
-            p.update("주변 마트 정보 확인 중...").await;
-        }
-        let res = svc.daiso.search_nearby_marts(&settings, &region).await;
-        let fallback = res.get("fallback").is_some_and(|f| match f {
-            Value::Bool(b) => *b,
-            Value::Null => false,
-            _ => true,
-        });
-        if !fallback {
-            mart_context = truncate_chars(&dumps(&res), 1200);
-        }
-    }
 
     let system_prompt = if fridge_only {
         format!(
@@ -1563,29 +1494,13 @@ pub async fn run_fast_structured_pipeline(
     if !fridge_only {
         *stage = "price_research".into();
         let price_prompt = format!(
-            "지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
+            "위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)마다 같은 규격의 품목 하나를 정해, 그 품목의 온라인 쇼핑몰별(쿠팡·네이버쇼핑·컬리·SSG.COM(이마트몰)·홈플러스·롯데ON 등) 현재 가격과 상품/검색 링크를 찾아 주세요."
         );
         price_research = grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
     }
 
     let rules_text =
         phase23_prompt_rules(fridge_only, !selected.is_empty(), recipe_research.is_some());
-    let market_lines = if fridge_only {
-        String::new()
-    } else {
-        format!(
-            "선호 마트/쇼핑몰: {}\n주변 마트 조회 참고: {}\n",
-            input
-                .preferred_marts
-                .filter(|p| !p.is_empty())
-                .unwrap_or("지정 없음"),
-            if mart_context.is_empty() {
-                "일반 대형마트(이마트/홈플러스/하나로마트) 기준"
-            } else {
-                &mart_context
-            }
-        )
-    };
     let mut research_lines = String::new();
     if let Some(r) = recipe_research.as_deref().filter(|r| !r.is_empty()) {
         research_lines.push_str(&format!("웹검색 참고(레시피·영상):\n{r}\n\n"));
@@ -1594,14 +1509,14 @@ pub async fn run_fast_structured_pipeline(
         research_lines.push_str(&format!("웹검색 참고(가격):\n{p}\n\n"));
     }
     let user_prompt = format!(
-        "기준 지역: {region}\n{market_lines}요청 조건: {}\n{inventory_block}\n\n{research_lines}추가 규칙:\n{rules_text}",
+        "요청 조건: {}\n{inventory_block}\n\n{research_lines}추가 규칙:\n{rules_text}",
         dumps(&prompt_request_context(request))
     );
 
     let label = if fridge_only {
         "냉장고 재료 전용 메뉴 생성 중"
     } else {
-        "AI 메뉴·가격 생성 중"
+        "AI 메뉴·쇼핑몰 가격 생성 중"
     };
     let (mut raw_output, model_name) = synthesize_with_routing(
         svc,
@@ -1691,7 +1606,6 @@ pub async fn build_worker_request(
         "inventory": input.inventory.iter().map(inventory_row_json).collect::<Vec<_>>(),
         "request": input.request.to_json(),
         "resolved_region": input.resolved_region,
-        "preferred_marts": input.preferred_marts,
         "bucket": bucket,
         "provider_preference": ctx.provider_preference,
         "strict": ctx.strict,
@@ -1854,7 +1768,6 @@ static DEEPAGENTS_NOTICE: std::sync::Once = std::sync::Once::new();
 /// Run stub, deepagents (Python worker) or fast (tiered routing) pipeline -> (verified_output, model_name).
 pub async fn generate_menu_recommendation(
     svc: &AiServices,
-    household: &HouseholdInfo,
     items: &[InventoryItem],
     request: &MenuRecommendationRequest,
     progress: Option<&dyn ProgressSink>,
@@ -1862,22 +1775,12 @@ pub async fn generate_menu_recommendation(
 ) -> AppResult<(AgentOutput, String)> {
     let settings: Arc<Settings> = ctx.settings.clone();
     let inventory = build_inventory_snapshot(items);
-    let resolved_region = resolve_region_label(household, request);
+    let resolved_region = DEFAULT_RESOLVED_REGION.to_string();
 
     if settings.ai_menu_mode.trim().to_lowercase() == "stub" {
         let raw = match &svc.stub_generator {
-            Some(f) => f(
-                &inventory,
-                request,
-                &resolved_region,
-                household.preferred_marts.as_deref(),
-            ),
-            None => generate_stub_output(
-                &inventory,
-                request,
-                &resolved_region,
-                household.preferred_marts.as_deref(),
-            ),
+            Some(f) => f(&inventory, request, &resolved_region),
+            None => generate_stub_output(&inventory, request, &resolved_region),
         };
         let verified = verify_and_match_output(
             &settings,
@@ -1902,7 +1805,6 @@ pub async fn generate_menu_recommendation(
         inventory: &inventory,
         request,
         resolved_region: &resolved_region,
-        preferred_marts: household.preferred_marts.as_deref(),
     };
     if settings.ai_menu_pipeline.trim().to_lowercase() == "deepagents" {
         if settings.py_ai_worker_enabled() {

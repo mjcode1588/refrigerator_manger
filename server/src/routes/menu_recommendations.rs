@@ -15,7 +15,7 @@ use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Value, json};
 
 use crate::ai::agent::{
-    HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, resolve_region_label,
+    DEFAULT_RESOLVED_REGION, InventoryItem, ProgressSink, generate_menu_recommendation,
 };
 use crate::ai::quota::{
     AiUsageContext, DbUsageStore, UsageStore, active_providers, effective_openai_fallback_models,
@@ -418,27 +418,20 @@ async fn validate_phase23_inputs(
     Ok(names)
 }
 
-async fn load_household(
-    tx: &mut Tx,
-    household_id: i64,
-    for_update: bool,
-) -> AppResult<HouseholdInfo> {
+/// 가구 존재 확인 (+ PG 행 잠금). 주변 마트 기능 삭제로 지역·선호 마트 컬럼은 읽지 않는다.
+async fn ensure_household(tx: &mut Tx, household_id: i64, for_update: bool) -> AppResult<()> {
     let lock = if for_update && tx.kind() == DbKind::Postgres {
         " FOR UPDATE"
     } else {
         ""
     };
-    let row = tx
-        .fetch_optional(
-            &format!("SELECT region_name, preferred_marts FROM households WHERE id = $1{lock}"),
-            params![household_id],
-        )
-        .await?
-        .ok_or_else(|| AppError::new("NOT_FOUND", "가구를 찾을 수 없습니다.", 404))?;
-    Ok(HouseholdInfo {
-        region_name: row.get("region_name")?,
-        preferred_marts: row.get("preferred_marts")?,
-    })
+    tx.fetch_optional(
+        &format!("SELECT id FROM households WHERE id = $1{lock}"),
+        params![household_id],
+    )
+    .await?
+    .ok_or_else(|| AppError::new("NOT_FOUND", "가구를 찾을 수 없습니다.", 404))?;
+    Ok(())
 }
 
 async fn load_active_items(tx: &mut Tx, household_id: i64) -> AppResult<Vec<InventoryItem>> {
@@ -547,7 +540,7 @@ async fn execute_recommendation(
 ) -> AppResult<()> {
     let result: AppResult<()> = async {
         let mut tx = state.db.begin().await?;
-        let household = load_household(&mut tx, household_id, false).await?;
+        ensure_household(&mut tx, household_id, false).await?;
         let items = load_active_items(&mut tx, household_id).await?;
         tx.commit().await?;
 
@@ -561,7 +554,7 @@ async fn execute_recommendation(
         ctx.household_id = Some(household_id);
         ctx.recommendation_id = Some(recommendation_id);
         let (output, model_name) =
-            generate_menu_recommendation(&state.ai, &household, &items, payload, progress, &mut ctx).await?;
+            generate_menu_recommendation(&state.ai, &items, payload, progress, &mut ctx).await?;
 
         let mut tx = state.db.begin().await?;
         tx.execute(
@@ -625,7 +618,6 @@ async fn get_ai_menu_status(
         openai_model: settings.openai_bulk_model.clone(),
         fallback_models: effective_openai_fallback_models(&settings),
         api_key_configured: !settings.openai_api_key.trim().is_empty(),
-        daiso_mcp_enabled: settings.daiso_mcp_enabled,
         daily_limit: u.daily_limit,
         used_today: u.used_today,
         remaining_today: u.remaining_today,
@@ -725,7 +717,7 @@ async fn create_menu_recommendation(
     {
         let _guard = lock.lock().await;
         let mut tx = state.db.begin().await?;
-        load_household(&mut tx, household_id, false).await?;
+        ensure_household(&mut tx, household_id, false).await?;
         let usage = get_daily_usage(&mut tx, &settings, household_id).await?;
         tx.commit().await?;
         if usage.daily_limit > 0 && usage.used_today >= usage.daily_limit {
@@ -747,18 +739,17 @@ async fn create_menu_recommendation(
 
         // 가구 행 잠금(PG) 후 한도 재확인 + RUNNING 선점 (다중 프로세스 대비)
         let mut tx = state.db.begin().await?;
-        let household = load_household(&mut tx, household_id, true).await?;
+        ensure_household(&mut tx, household_id, true).await?;
         let usage = get_daily_usage(&mut tx, &settings, household_id).await?;
         if usage.daily_limit > 0 && usage.used_today >= usage.daily_limit {
             tx.rollback().await?;
             return Err(daily_limit_error(&usage));
         }
-        let resolved_region = resolve_region_label(&household, &payload);
         let empty_output = AgentOutput {
             fridge_only: payload.fridge_only,
             selected_item_ids: payload.selected_item_ids.clone(),
             selected_item_names: selected_names,
-            ..AgentOutput::with_menus(&resolved_region, vec![])
+            ..AgentOutput::with_menus(DEFAULT_RESOLVED_REGION, vec![])
         };
         let now = utc_now();
         record_id = tx
