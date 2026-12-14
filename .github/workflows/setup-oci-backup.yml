@@ -131,10 +131,13 @@ jobs:
           LOG="$SVC_HOME/fridge_backups/backup.log"
           BEFORE=$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)
           if ! sudo -n systemctl start fridge-db-backup.service </dev/null; then
+            # Phase 57: 서비스가 실행 전에 backup.log 를 backup.log.1 로 넘겼으면(5MB 초과) 새 파일 처음부터 읽는다
+            if [ "$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)" -lt "$BEFORE" ]; then BEFORE=0; fi
             echo "::error::fridge-db-backup.service failed" >&2
             $SUDO tail -n +"$((BEFORE + 1))" "$LOG" 2>/dev/null || true
             exit 1
           fi
+          if [ "$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)" -lt "$BEFORE" ]; then BEFORE=0; fi
           NEW=$($SUDO tail -n +"$((BEFORE + 1))" "$LOG")
           printf '%s\n' "$NEW"
           if ! printf '%s\n' "$NEW" | grep -q "Uploaded to OCI Object Storage"; then

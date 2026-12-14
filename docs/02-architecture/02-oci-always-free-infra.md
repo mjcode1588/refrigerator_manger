@@ -1,7 +1,7 @@
 # 02. OCI Always Free 및 무료 DB 인프라 설계
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-14  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [백엔드 개발·배포 가이드](../04-guides/01-backend-setup.md)
 
 ---
@@ -88,12 +88,14 @@ flowchart LR
      | 구성 요소 | 상주 메모리(대략) | 제한 |
      |---|---|---|
      | OS + Docker 데몬 | ~250MB | — |
-     | `api` (Rust `fridge-server`) | ~50MB | — |
-     | `caddy` | ~30MB | — |
-     | `postgres` (`local-db` 프로필) | ~100MB | — |
+     | `api` (Rust `fridge-server`) | ~50MB | `mem_limit: 256m` (Phase 57) |
+     | `caddy` | ~30MB | `mem_limit: 128m` (Phase 57) |
+     | `postgres` (`local-db` 프로필) | ~100MB, 매일 백업 복원 검증 시 증가 | 없음 (아래 참고) |
      | `ampere-watcher` | ~60MB | `mem_limit: 256m` |
      | **`ai-worker`** (`py-ai` 프로필, Python + LangGraph/DeepAgents) | ~200MB, 추천 실행 시 피크 증가 | **`mem_limit: 384m`** |
 
+   - **한도 설정 기준 (Phase 57)**: `api`·`caddy`는 상주 메모리의 4~5배로 잡아 정상 동작에는 걸리지 않고, 누수·폭주 시 해당 컨테이너만 OOM 종료 후 `restart: unless-stopped`로 재기동되도록 했습니다. `postgres`는 한도를 두지 않습니다 — 매일 백업 복원 검증(`scripts/verify_backup.sh`)이 같은 컨테이너에서 임시 DB에 전체 백업을 복원하므로 피크를 예측하기 어렵고, 한도에 걸리면 운영 DB가 강제 종료되기 때문입니다. 한도는 예약이 아니라 상한이므로 합계(최대 1,024MB)가 RAM을 넘어도 문제없습니다.
+   - **컨테이너 로그 (Phase 57)**: 모든 서비스에 Docker 로그 크기 제한을 둡니다 — `api`·`caddy`·`postgres`·`ai-worker` `10MB × 3개`, `ampere-watcher` `5MB × 2개`(최대 약 125MB).
    - 워커가 한도를 넘으면 워커 컨테이너만 OOM 종료되고 `restart: unless-stopped`로 재기동되며, 그동안 Rust API는 `fast` 파이프라인으로 폴백해 서비스가 유지됩니다(`api`는 워커에 `depends_on`하지 않음). 스왑(2GB) 사용이 잦으면 워커를 끄거나 `A1.Flex`(6GB 이상)로 이전한 뒤 켜는 것을 권장합니다.
    - 워커 포트(`8100`)는 호스트·외부에 공개하지 않고 Compose 내부 네트워크에서만 `api`가 호출하므로 Security List 변경은 필요 없습니다. 추가 OCI 리소스·과금도 없습니다.
 
@@ -107,7 +109,7 @@ flowchart LR
 - **API 서버**: Rust `fridge-server` 이미지(`fridge-server:latest`)를 `compose.prod.yml`의 `api` 서비스로 실행하며, 기동 시 DB 마이그레이션(`alembic_version` 호환)을 자동 적용합니다. FastAPI 서버는 `legacy/fastapi-server/`에 롤백용으로만 보존합니다.
 - **자동 배포 (CI/CD)**: `.github/workflows/deploy-server.yml`
   - PR·`main` push: `cargo fmt` / `cargo clippy -D warnings` / `cargo test`(SQLite + PostgreSQL 서비스 컨테이너)
-  - `main` push: SSH로 VM 아키텍처(`uname -m`) 확인 → Buildx로 이미지 빌드(1GB VM에서 Rust 컴파일 회피) → `docker save | gzip` → `scp` → VM에서 `docker load` → `git reset --hard origin/main` → `docker compose -f server/compose.prod.yml up -d --no-build` → `/api/v1/health` 헬스체크 루프
+  - `main` push: SSH로 VM 아키텍처(`uname -m`) 확인 → Buildx로 이미지 빌드(1GB VM에서 Rust 컴파일 회피) → `docker save | gzip` → `scp` → VM에서 `docker load` → `git reset --hard <워크플로 커밋>`(Phase 57, 이미지와 같은 커밋) → `docker compose -f server/compose.prod.yml up -d --no-build` → `/api/v1/health` 헬스체크 루프. 실패하면 직전 커밋·이미지(`fridge-server:previous`)로 되돌려 다시 기동하고 워크플로는 실패로 끝납니다. VM을 건드리는 `deploy` Job과 `setup-oci-backup.yml`은 같은 `concurrency` 그룹 `oci-vm-ops`로 하나씩만 실행됩니다.
   - (Phase 26) PR·`main` push에서 `legacy/fastapi-server` `ruff check` + AI 워커 pytest를 Rust 테스트와 병렬로 실행합니다. 배포 시 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있을 때만 워커 이미지(`fridge-ai-worker`)도 CI에서 빌드해 같은 방식(`docker save/load`)으로 전달하며, 프로필이 꺼져 있으면 기존 배포 경로와 동일합니다(판별 SSH 1회만 추가).
   - 롤백 절차: [백엔드 개발·배포 가이드 8절](../04-guides/01-backend-setup.md#8-롤백-절차-fastapi-서버로-되돌리기)
 
@@ -151,3 +153,4 @@ flowchart LR
 | 2026-12-09 | **Phase 25 백엔드 Rust 전환 반영** — Oracle ADB 지원 종료 및 2단계 ADB 운영 전환 계획 폐기(운영 DB는 VM 내 Docker PostgreSQL, 대안 Supabase), DB 옵션 비교표·네트워크 구성도 갱신, CI 이미지 빌드 → `docker save/load` 배포 흐름 및 롤백 절차 링크 반영 | `server/compose.prod.yml`, `server/Dockerfile`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 5절 6항 신설(`py-ai` 프로필 기본 비활성, 1GB VM 메모리 예산표, `ai-worker` `mem_limit: 384m`, OOM 시 `fast` 폴백), 컴퓨트 표·네트워크 구성도에 내부 전용 `ai-worker:8100` 추가, 6절 CI(워커 ruff·pytest, `py-ai` 시에만 워커 이미지 전달) 반영 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-12-14 | **Phase 40** — Object Storage 용도에 일일 DB 백업 원격 복사(버킷 `fridge-db-backups`, 쓰기 전용 PAR, 90일 수명 주기 권장) 추가. 절차: `01-backend-setup.md` 6.7 | `docs/02-architecture/02-oci-always-free-infra.md` |
+| 2026-12-14 | **Phase 57** — 5절 메모리 예산표에 `api` `256m`·`caddy` `128m` 한도 추가(`postgres`는 백업 복원 검증 때문에 한도 없음), 전 서비스 로그 크기 제한, 6절 배포 흐름에 워크플로 커밋 고정·실패 시 되돌리기·`oci-vm-ops` 동시 실행 방지 반영 | `server/compose.prod.yml`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
