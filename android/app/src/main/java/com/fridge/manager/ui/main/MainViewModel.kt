@@ -50,6 +50,7 @@ import com.fridge.manager.domain.model.AiUsageOverview
 import com.fridge.manager.domain.model.FreeQuotaExhaustedNotice
 import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.MonthlyItemStats
+import com.fridge.manager.data.repository.ShoppingPurchaseResult
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -1208,13 +1209,12 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val nextPurchased = !item.isPurchased
         runCatching {
-            repository.updateShoppingItem(
-                hhId,
-                item.id,
-                UpdateShoppingItemRequest(isPurchased = nextPurchased),
-            )
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            // Phase 46: 체크는 기기에 먼저 반영된다. 오프라인이면 대기 상태로 남고 다음 동기화 때 서버에 보낸다.
+            val result = repository.setShoppingItemPurchased(hhId, item.id, nextPurchased)
+            if (result == ShoppingPurchaseResult.SYNCED) {
+                repository.getShoppingItems(hhId)
+                _activities.value = repository.getActivities(hhId)
+            }
         }.onFailure { _message.value = readableError(it, "구매 상태 변경 실패") }
     }
 

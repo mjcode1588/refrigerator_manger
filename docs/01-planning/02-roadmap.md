@@ -565,6 +565,15 @@ Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.
 - [x] **테스트**: `scripts/tests/test_verify_backup.py` 8개 — 임시 PostgreSQL 16 서버에서 실제 복원(정상, 잘린 파일, 빈 파일, SQL 오류, 테이블 누락, 빈 테이블, 백업 없음, 없는 파일). `scripts/tests` 전체 28개 통과(6개는 `oci` 패키지 없어 건너뜀)
 - [ ] **운영 VM 확인**: 배포 후 첫 03:30 KST 실행 뒤 `backup.log`에 `Backup verified by restore` 기록 확인 (Docker 경로는 로컬에서 실행 불가, 테스트는 `psql` 직접 연결 경로로 수행)
 
+### Phase 46: 장보기 구매 체크 오프라인 반영
+장보기 목록은 오프라인에서도 보이지만(Phase 43), 체크는 서버 응답을 두 번 기다린 뒤에야 화면에 반영됐고 연결이 끊기면 실패했습니다. 매장 안에서 가장 자주 쓰는 동작이므로 연결과 무관하게 되도록 합니다. 명세: [04-shopping-list.md](../03-features/04-shopping-list.md) 3.1
+- [x] **기기 우선 반영 + 대기**: 체크를 Room에 먼저 쓰고 서버에 전송. 연결 문제면 `pendingPurchased`로 대기, 서버 거절이면 되돌림 (`FridgeRepository.setShoppingItemPurchased`, Room 버전 6)
+- [x] **재전송**: `getShoppingItems`가 목록을 받기 전에 대기 체크를 먼저 전송. 목록 교체 시 대기 체크 유지, 서버에서 지워진 품목(`404`)은 캐시에서 삭제
+- [x] **화면**: 대기 건수 안내 띠(`지금 반영`)와 행의 `반영 대기` 표시. 냉장고 탭 동기화 실패 띠와 같은 모양이라 새 시안은 만들지 않음
+- [x] **테스트**: `ShoppingOfflinePurchaseTest` 9개. `testDebugUnitTest` 213개 통과, `assembleDebug` 성공
+- [ ] **실기기 확인**: 비행기 모드에서 체크 → 연결 복구 후 자동 반영, 안내 띠 표시 *(KVM 없음 — Phase 41·42와 함께 확인)*
+- 범위 밖: 품목 추가·수정·삭제의 오프라인 대기, 앱을 닫은 동안의 백그라운드 전송
+
 ---
 
 ## 3. 단계 완료 기준 (Definition of Done)
@@ -577,6 +586,7 @@ Android 앱과 `scripts/` 변경은 `main`에 올라간 뒤(`deploy-android-apk.
 
 ## 변경 이력
 
+- **2026-12-14**: **Phase 46 등록·구현** — 장보기 구매 체크를 기기에 먼저 반영하고 오프라인이면 대기 후 다음 동기화 때 전송. 테스트 9개 추가(전체 213개 통과). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Entities.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 45 등록·구현** — 백업 복원 자동 검증(`verify_backup.sh`)을 일일 백업에 연결, 통합 테스트 8개. 운영 VM 확인은 미실시. (`scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-14**: **Phase 44 등록·구현** — PR 단계 Android·스크립트 자동 검사 워크플로 `pr-check.yml` 추가. (`.github/workflows/pr-check.yml`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-14**: **Phase 43 등록·완료** — 오프라인·지연 상황 Room 캐시 폴백 자동 테스트(`OfflineCacheFallbackTest` 10개, Robolectric) 추가, 오프라인 오류 문구 수정(`NetworkErrorMessages`, 테스트 3개). `testDebugUnitTest` 204개 통과. Phase 5·39의 해당 항목 체크. (`android/app/build.gradle.kts`, `android/gradle/libs.versions.toml`, `android/app/src/test/java/com/fridge/manager/data/repository/OfflineCacheFallbackTest.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/04-guides/03-testing-strategy.md`)

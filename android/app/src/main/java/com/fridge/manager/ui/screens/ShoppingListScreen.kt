@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -116,6 +117,7 @@ fun ShoppingListScreen(
 ) {
     val unpurchasedItems = remember(items) { items.filter { !it.isPurchased } }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
+    val pendingSyncCount = remember(items) { items.count { it.isPendingSync } }
     val defaultCategoryCode = remember(categories) {
         effectiveCategories(categories).firstOrNull()?.code ?: "ETC"
     }
@@ -206,6 +208,48 @@ fun ShoppingListScreen(
                             contentDescription = "새로고침",
                             tint = FreshKitchenColors.TextSecondary,
                         )
+                    }
+                }
+            }
+        }
+
+        // 1.5. Phase 46: 오프라인에서 한 체크가 아직 서버에 반영되지 않았을 때 안내 (냉장고 탭 동기화 배너와 같은 모양)
+        if (pendingSyncCount > 0) {
+            item(key = "pending-sync-banner") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = FreshKitchenColors.TodayBg,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.TodayText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "체크 ${pendingSyncCount}건을 기기에 저장했어요. 연결되면 자동으로 반영됩니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRefresh) {
+                            Text(
+                                text = "지금 반영",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = FreshKitchenColors.Primary,
+                            )
+                        }
                     }
                 }
             }
@@ -603,7 +647,9 @@ private fun ShoppingChecklistRow(
                     append(" · ")
                     append(item.memo)
                 }
-                if (purchased) {
+                if (item.isPendingSync) {
+                    append(" · 반영 대기")
+                } else if (purchased) {
                     append(" · ")
                     append(purchasedSummary)
                 }
