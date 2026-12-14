@@ -213,13 +213,14 @@ class AuthNetworkTest {
     }
 
     @Test
-    fun `SessionEvents delivers expiry to an active collector`() = runBlocking {
+    fun `SessionEvents keeps expiry until a collector consumes it`() = runBlocking {
         val events = SessionEvents()
-        val received = async(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(2_000L) { events.expired.first() }
-        }
+        // Phase 64: 구독자가 없을 때 난 만료도 남아 있다가 나중에 구독하면 받는다
         events.notifyExpired()
-        assertEquals(Unit, received.await())
+        val received = withTimeout(2_000L) { events.expiredPending.first { it } }
+        assertEquals(true, received)
+        assertEquals(true, events.consumeExpired())
+        assertEquals(false, events.consumeExpired())
     }
 
     @Test

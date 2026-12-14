@@ -221,6 +221,15 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*PhotoSizingTest' --tests '*ImageCompressorTest'`
 - 실제 비트맵 디코딩·EXIF 읽기·WebP 인코딩(`ImageCompressor.compressFromUri`)은 Robolectric 비트맵 지원이 제한적이라 자동 테스트하지 않고 실기기에서 확인합니다(옆으로 찍힌 사진, 50MP 이상 사진).
 
+### 3.9 세션 만료 시 대기 체크 보관·만료 신호 테스트 (Phase 64, `src/test`)
+
+- **`PendingPurchaseVaultTest`(10개, 순수 JVM)**: 메모리 저장소(`InMemoryVaultStore`)로 보관함 규칙을 확인합니다. 같은 사용자는 행을 그대로 돌려받음, 대기 체크 없는 행은 보관하지 않음, 다른 사용자 로그인·소유자 모름이면 버림, `discardStash`는 사용자 기록 유지, 같은 사용자의 연속 만료는 합치고 새 값 우선, 다른 사용자의 만료는 덮어씀, 빈 보관 요청은 기존 내용 유지, `clear`는 모두 삭제, 읽을 수 없는 내용은 버림.
+- **`SessionEventsTest`(5개, 순수 JVM)**: 처음엔 만료 없음, 구독자 없이 난 만료가 남아 있다가 한 번만 처리됨, 처리 후 다시 울리지 않음, 처리 전 여러 번 난 만료도 한 번, 처리 후 새 만료는 다시 알림.
+- **`AuthNetworkTest`**: 기존 "구독 중일 때 전달" 테스트를 "구독 전 만료가 남아 있다가 처리됨"으로 바꿨습니다.
+- **`LogoutPendingFlushTest` +2(Robolectric)**: 세션 만료 정리는 대기 체크 3건을 보관함에 넣고 Room을 비우며 서버에 요청하지 않음, 직접 로그아웃은 보관함과 사용자 기록을 지움.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*PendingPurchaseVaultTest' --tests '*SessionEventsTest' --tests '*LogoutPendingFlushTest' --tests '*AuthNetworkTest'`
+- 재로그인 후 Room 복원·전송(`FridgeRepository.onLoggedIn` → 기존 `flushPendingShoppingPurchases`)과 `MainViewModel`의 만료 처리·로그인 직렬화는 로그인 시 `TokenCipher`(Android Keystore)가 필요해 자동 테스트하지 않고 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -300,6 +309,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-14**: **Phase 64 반영** — 3.9절 신설(`PendingPurchaseVaultTest` 10개, `SessionEventsTest` 5개, `AuthNetworkTest` 만료 신호 테스트 교체, `LogoutPendingFlushTest` +2). 순수 JVM 15개는 컴파일된 클래스로 직접 실행해 통과, Robolectric 테스트와 전체 `testDebugUnitTest`는 작업 환경의 Maven Central `429`로 미실행(CI에서 확인). `assembleDebug`·`compileDebugUnitTestKotlin` 성공. (`android/app/src/test/java/com/fridge/manager/core/datastore/`, `android/app/src/test/java/com/fridge/manager/data/repository/`, `android/app/src/test/java/com/fridge/manager/AuthNetworkTest.kt`)
 - **2026-12-14**: **Phase 59·60 병합 확인** — `concurrency.rs`에 기본 카테고리 첫 생성 동시 조회 테스트 1개 추가. 합친 상태에서 단위 64개 + 통합 194개 = 258개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-14**: **Phase 60 반영** — `concurrency.rs` 3개(보관 장소 `restrict` 삭제·품목 등록 동시 요청, 반대 방향 상위 장소 동시 이동, 같은 이름 카테고리 동시 생성), `inventory_hardening.rs` 1개(변경 없는 `PATCH` 활동 기록 제외). 통합 테스트 183 → 187개, SQLite·PostgreSQL 각 251개 통과. (`server/tests/concurrency.rs`, `server/tests/inventory_hardening.rs`)
 - **2026-12-14**: **Phase 59 반영** — `household_ownership.rs` 6개 추가(혼자 남은 방장 탈퇴 시 초대 코드 삭제·참여 거부, 방장 없는 가구 참여 `409`, 방장 넘기기 후 탈퇴·활동 기록, 넘기기 오류, 탈퇴 ↔ 참여 동시 요청, 넘기기 동시 요청). 2.1절 개수 갱신(단위 64개 + 통합 189개 = 253개, SQLite·PostgreSQL 16 모드 각각 통과). (`server/tests/household_ownership.rs`)
