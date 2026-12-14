@@ -356,3 +356,44 @@ async fn concurrent_same_name_category_creates_one() {
         assert_eq!(n, 1);
     }
 }
+
+/// 기본 카테고리가 없는 가구를 두 요청이 동시에 처음 조회해도 기본 카테고리를 한 번만 넣는다(500 없음).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_first_category_list_seeds_defaults_once() {
+    let app = TestApp::new().await;
+    let (t, hh) = app.seed_owner_household().await;
+    let url = format!("/api/v1/households/{hh}/categories");
+
+    for _ in 0..ROUNDS {
+        let mut tx = app.state.db.begin().await.unwrap();
+        tx.execute(
+            "DELETE FROM household_categories WHERE household_id = $1",
+            params![hh],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let rs = join_all((0..3).map(|_| app.get(&url, Some(&t)))).await;
+        assert_eq!(
+            statuses(&rs),
+            vec![200, 200, 200],
+            "{:?}",
+            rs.iter().map(TestResponse::text).collect::<Vec<_>>()
+        );
+        let lens: Vec<usize> = rs
+            .iter()
+            .map(|r| r.json().as_array().unwrap().len())
+            .collect();
+        assert!(lens.iter().all(|n| *n == lens[0] && *n > 0), "{lens:?}");
+        assert_eq!(
+            count(
+                &app,
+                "SELECT COUNT(*) FROM household_categories WHERE household_id = $1",
+                hh
+            )
+            .await,
+            lens[0] as i64
+        );
+    }
+}
