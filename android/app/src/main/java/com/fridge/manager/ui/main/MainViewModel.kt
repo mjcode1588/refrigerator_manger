@@ -1635,8 +1635,9 @@ class MainViewModel @Inject constructor(
                         runCatchingCancellable { AiShareFiles.createShareCopy(appContext, uri) }.getOrNull()
                     }
                     if (shareFile != null) {
-                        addItemDraft.attachAiShareFile(shareFile.absolutePath)
-                    } else {
+                        // Phase 135: 사본을 만드는 사이 초기화·다시 고르기를 했으면 붙이지 않고 지운다
+                        addItemDraft.attachAiShareFileIfCurrent(generation, shareFile.absolutePath)
+                    } else if (addItemDraft.isAiSharePickCurrent(generation)) {
                         addItemDraft.importNotice = null
                         addItemDraft.importError = AiShareFlow.PREPARE_FAILED
                     }

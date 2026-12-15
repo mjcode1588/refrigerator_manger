@@ -162,6 +162,22 @@ class AddItemDraftState(
         return photoPicks.finish(generation)
     }
 
+    /** Phase 135: [generation] AI 공유 선택이 아직 최신인지. */
+    fun isAiSharePickCurrent(generation: Int): Boolean = aiSharePickGeneration == generation
+
+    /**
+     * Phase 135: [generation] 선택이 아직 최신(초기화·다시 고르기 없음)일 때만 원본 사본을 붙인다.
+     * 아니면 늦게 끝난 사본 파일을 지우고 공유 창을 띄우지 않는다. 붙였으면 `true`.
+     */
+    fun attachAiShareFileIfCurrent(generation: Int, path: String): Boolean {
+        if (aiSharePickGeneration != generation) {
+            onAiShareFileReleased?.invoke(path)
+            return false
+        }
+        attachAiShareFile(path)
+        return true
+    }
+
     /** Phase 131: 원본 사본을 만들었다. 앞선 사본은 지우고 화면에 공유 요청을 남긴다. */
     fun attachAiShareFile(path: String) {
         val previous = aiShareFilePath

@@ -507,7 +507,8 @@ pub async fn check_media_issue_quota(
     if photo_cap > 0 {
         let photos: i64 = tx
             .fetch_one(
-                "SELECT COUNT(*) AS n FROM items WHERE household_id = $1 \
+                // Phase 135: 끝난 품목(소비·폐기)의 썸네일은 지워지지 않으므로 ACTIVE 품목만 센다
+                "SELECT COUNT(*) AS n FROM items WHERE household_id = $1 AND status = 'ACTIVE' \
                  AND (detail_image_key IS NOT NULL OR thumb_image_key IS NOT NULL)",
                 params![household_id],
             )
@@ -517,7 +518,7 @@ pub async fn check_media_issue_quota(
             return Err(AppError::new(
                 "MEDIA_QUOTA_EXCEEDED",
                 format!(
-                    "냉장고에 저장할 수 있는 사진 수({photo_cap}장)를 넘었습니다. 다 쓴 품목을 정리하거나 사진을 지운 뒤 다시 시도해 주세요."
+                    "냉장고에 저장할 수 있는 사진 수({photo_cap}장)를 넘었습니다. 사용 중인 품목의 사진을 지우거나 다 쓴 품목을 소비·폐기 처리한 뒤 다시 시도해 주세요."
                 ),
                 409,
             ));

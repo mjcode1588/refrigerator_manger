@@ -1717,9 +1717,12 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 135: Phase 128~134 회귀 검토 보완 — 사진 할당량이 끝난 품목까지 셈, 늦게 뜨는 AI 공유 창 (서버·Android)
 2026-12-15 Phase 128~134 회귀 검토 결과입니다. `Items` 잠금 순서·교착 없음, 동시 요청 허가 해제, 리프레시 토큰 상한 표시값, 보존 정리, 접근성 클릭, 냉장고 이동 이벤트, 지난 날짜 확인은 문제 없음. main 배포(서버·APK·워커·감시기)는 성공.
-- [ ] **사진 할당량이 끝난 품목까지 셈(중간, 서버)**: 할당량이 상태와 관계없이 사진 키가 있는 품목을 모두 세고, 끝난 품목의 썸네일은 지워지지 않아 1년 남짓이면 2000장에 닿아 사진 등록이 영구히 막힘 → `ACTIVE` 품목만 셈
-- [ ] **늦게 뜨는 AI 공유 창(낮음, Android)**: 큰 사진의 공유 사본을 만드는 사이 초기화하거나 다시 고르면 늦게 끝난 사본이 붙어 빈 화면에서 공유 창이 열림 → 같은 선택 번호일 때만 붙이고 아니면 파일 삭제
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- [x] **사진 할당량이 끝난 품목까지 셈(중간, 서버)**: 할당량이 상태와 관계없이 사진 키가 있는 품목을 모두 세고, 끝난 품목의 썸네일은 지워지지 않아 1년 남짓이면 2000장에 닿아 사진 등록이 영구히 막힘 → `ACTIVE` 품목만 셈
+  - 결과: `check_media_issue_quota`가 `status = 'ACTIVE'` 품목만 셈, 안내 문구를 `사용 중인 품목의 사진을 지우거나 다 쓴 품목을 소비·폐기 처리`로. `phase129_abuse.rs`에 끝난 품목 사진은 세지 않는 경우 추가.
+- [x] **늦게 뜨는 AI 공유 창(낮음, Android)**: 큰 사진의 공유 사본을 만드는 사이 초기화하거나 다시 고르면 늦게 끝난 사본이 붙어 빈 화면에서 공유 창이 열림 → 같은 선택 번호일 때만 붙이고 아니면 파일 삭제
+  - 결과: `AddItemDraftState.attachAiShareFileIfCurrent`(같은 선택 번호일 때만 붙이고 아니면 사본 삭제), 준비 실패 문구도 최신 선택일 때만. `Phase135AiShareGenerationTest` 2개 추가.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+  - 결과: Android `testDebugUnitTest` 706개·`assembleDebug` 통과, 서버 `cargo fmt --check`·`clippy -D warnings`·`cargo test` SQLite·PostgreSQL 각 379개 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1727,6 +1730,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 135 구현** — 사진 할당량은 사용 중(`ACTIVE`) 품목만 셈, 늦게 끝난 AI 공유 사본은 초기화·다시 고르기 뒤 붙이지 않고 삭제. (`server/src/services/media.rs`, `server/tests/phase129_abuse.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 135 등록(구현 전)** — Phase 128~134 회귀 검토: 사진 할당량이 끝난 품목까지 셈, 늦게 뜨는 AI 공유 창. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 134 구현** — Android: `유통기한 다른 병 추가`·묶음 `수정` 창과 품목 `수정` 시트(묶음 1개 이하)에서 기한을 오늘(KST)보다 이전 날짜로 정하면 저장 전 `이미 지난 날짜예요` 확인(`날짜 고치기`·`그대로 저장`, Phase 133 판정 재사용, 바꾸지 않은 지난 날짜는 묻지 않음, 저장 추적·진행 중 막기 유지). JVM 테스트 4개 추가(전체 704개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`, `docs/03-features/06-item-lots.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 134 등록(구현 전)** — Phase 133 보류분: 묶음 추가·수정 창과 품목 수정 시트의 지난 날짜 확인. (`docs/01-planning/02-roadmap.md`)

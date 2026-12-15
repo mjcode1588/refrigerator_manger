@@ -692,6 +692,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 135 반영** — `phase129_abuse.rs` 사진 상한 테스트에 끝난 품목 사진 제외 경우 추가, `Phase135AiShareGenerationTest`(2개) 추가. Android 706개 통과. (`server/tests/phase129_abuse.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase135AiShareGenerationTest.kt`)
 - **2026-12-15**: **Phase 134 반영(Android)** — 3.53절 신설(`Phase134PoliciesTest` 4개). 전체 `testDebugUnitTest` 704개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`)
 - **2026-12-15**: **Phase 133 반영(Android)** — 3.52절 신설(`Phase133PoliciesTest` 5개, `AiItemImportTest` 프롬프트 검사 보강). 전체 `testDebugUnitTest` 692개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)
 - **2026-12-15**: **Phase 132 반영(Android)** — 3.51절 신설(`Phase132PoliciesTest` 8개). 전체 `testDebugUnitTest` 695개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase132PoliciesTest.kt`)

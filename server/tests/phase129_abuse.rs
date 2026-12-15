@@ -167,6 +167,31 @@ async fn claimed_keys_do_not_count_as_pending_and_stored_photos_are_capped() {
     )
     .await;
     assert_eq!(issue(&app, hh, &token).await.status, 200);
+
+    // Phase 135: 끝난(소비·폐기) 품목의 사진은 세지 않는다 — 다시 2장이 된 뒤 하나를 소비 처리하면 발급
+    exec(
+        &app,
+        "UPDATE items SET detail_image_key = thumb_image_key WHERE household_id = $1 AND name = $2",
+        params![hh, "사진1"],
+    )
+    .await;
+    exec(
+        &app,
+        "UPDATE items SET thumb_image_key = 'x' WHERE household_id = $1 AND name = $2",
+        params![hh, "사진0"],
+    )
+    .await;
+    assert_eq!(
+        issue(&app, hh, &token).await.error_code(),
+        "MEDIA_QUOTA_EXCEEDED"
+    );
+    exec(
+        &app,
+        "UPDATE items SET status = 'CONSUMED' WHERE household_id = $1 AND name = $2",
+        params![hh, "사진0"],
+    )
+    .await;
+    assert_eq!(issue(&app, hh, &token).await.status, 200);
 }
 
 #[tokio::test]
