@@ -33,6 +33,8 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    # Phase 97: 종료 신호 뒤 진행 중 요청을 마칠 시간 (서버는 25초까지만 기다리고 스스로 종료)
+    stop_grace_period: 30s
     env_file:
       - .env
     ports:

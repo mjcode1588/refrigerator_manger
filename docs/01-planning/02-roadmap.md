@@ -1142,12 +1142,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 97: APK 응답 압축 제외, 프록시 시간 제한, 정리 작업 분리·패닉 격리, 종료 유예, 마이그레이션 잠금 (서버·배포 설정)
 2026-12-15 서버 기동·미들웨어·DB·백그라운드 작업·배포 설정 검토에서 확인한 항목입니다.
-- [ ] **APK 응답 압축(중간)**: APK 내려받기도 gzip 압축을 거쳐, 이미 압축된 수십 MB 파일에 작은 VM CPU를 쓰고 `Content-Length`가 빠짐 → APK 형식은 압축 제외
-- [ ] **프록시 시간 제한(중간)**: Caddy에 요청 본문·헤더 읽기 시간 제한이 없어 느린 클라이언트가 연결과 버퍼를 오래 잡을 수 있음 → 헤더 10초·본문 30초·유휴 2분, 응답 헤더 대기 300초(동기 메뉴 추천 고려)
-- [ ] **정리 작업이 사진 정리 설정에 묶임(중간~낮음)**: `MEDIA_CLEANUP_ENABLED=false`면 만료 토큰·초대·진단·AI 사용 기록 정리와 멈춘 추천 작업 정리까지 멈춤, 보관 일수 0 이하면 소비한 품목 사진을 바로 지움, 한 번의 패닉으로 정리 반복이 영구히 멈춤 → 반복은 항상 돌리고 사진 단계만 설정 확인, 보관 일수 최소 1일, 회차마다 별도 작업으로 실행해 패닉 기록 후 계속
-- [ ] **종료 유예(중간~낮음)**: Docker가 종료 신호 10초 뒤 강제 종료해 진행 중 요청이 끊기고 사진 파일이 남을 수 있음 → `stop_grace_period: 30s`, 서버는 신호 뒤 최대 25초까지만 기다림
-- [ ] **마이그레이션 잠금(낮음)**: 백업 등이 테이블을 잡고 있으면 `ALTER TABLE`이 끝없이 기다리고, `migrate` 명령과 서버 기동이 동시에 돌면 버전 갱신이 0행이어도 모름 → PostgreSQL에서 마이그레이션 전체에 advisory lock, 회차마다 `lock_timeout` 10초(기존 5회 재시도), 버전 갱신 1행 확인
-- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, Compose·Caddy 설정 검사
+- [x] **APK 응답 압축(중간)**: APK 내려받기도 gzip 압축을 거쳐, 이미 압축된 수십 MB 파일에 작은 VM CPU를 쓰고 `Content-Length`가 빠짐 → APK 형식은 압축 제외
+  - 결과: 압축 조건에 `NotForContentType(application/vnd.android.package-archive)` 추가. 4KB APK는 `Content-Encoding` 없이 `Content-Length` 유지, JSON 목록은 계속 gzip임을 테스트로 확인.
+- [x] **프록시 시간 제한(중간)**: Caddy에 요청 본문·헤더 읽기 시간 제한이 없어 느린 클라이언트가 연결과 버퍼를 오래 잡을 수 있음 → 헤더 10초·본문 30초·유휴 2분, 응답 헤더 대기 300초(동기 메뉴 추천 고려)
+  - 결과: `Caddyfile` 전역 `servers { timeouts { read_header 10s; read_body 30s; idle 2m } }`, `reverse_proxy` `transport http { response_header_timeout 300s }`. Caddy 2.8.4 `caddy validate` 통과.
+- [x] **정리 작업이 사진 정리 설정에 묶임(중간~낮음)**: `MEDIA_CLEANUP_ENABLED=false`면 만료 토큰·초대·진단·AI 사용 기록 정리와 멈춘 추천 작업 정리까지 멈춤, 보관 일수 0 이하면 소비한 품목 사진을 바로 지움, 한 번의 패닉으로 정리 반복이 영구히 멈춤 → 반복은 항상 돌리고 사진 단계만 설정 확인, 보관 일수 최소 1일, 회차마다 별도 작업으로 실행해 패닉 기록 후 계속
+  - 결과: `spawn_periodic_cleanup`은 운영이면 항상 실행, `run_cleanup_once`에서 사진 두 단계만 `MEDIA_CLEANUP_ENABLED` 확인, `media_retention_days`(최소 1일), 회차를 `tokio::spawn`으로 돌려 `JoinError`(패닉) 기록 후 다음 회차 계속.
+- [x] **종료 유예(중간~낮음)**: Docker가 종료 신호 10초 뒤 강제 종료해 진행 중 요청이 끊기고 사진 파일이 남을 수 있음 → `stop_grace_period: 30s`, 서버는 신호 뒤 최대 25초까지만 기다림
+  - 결과: `compose.prod.yml` api `stop_grace_period: 30s`, `main.rs`는 종료 신호 뒤 `SHUTDOWN_GRACE`(25초)가 지나면 남은 요청을 끊고 DB 연결을 닫음.
+- [x] **마이그레이션 잠금(낮음)**: 백업 등이 테이블을 잡고 있으면 `ALTER TABLE`이 끝없이 기다리고, `migrate` 명령과 서버 기동이 동시에 돌면 버전 갱신이 0행이어도 모름 → PostgreSQL에서 마이그레이션 전체에 advisory lock, 회차마다 `lock_timeout` 10초(기존 5회 재시도), 버전 갱신 1행 확인
+  - 결과: PostgreSQL에서 회차마다 `pg_advisory_xact_lock`·`SET LOCAL lock_timeout = '10s'`, 잠금 뒤 `alembic_version`을 다시 읽어 바뀌었으면 실패(기동 재시도에서 이어서 적용), 버전 `UPDATE`가 1행이 아니면 실패. 문장 분리기(`;` 기준)는 현재 파일에 문제없어 그대로 둠.
+- [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, Compose·Caddy 설정 검사
+  - 결과: `tests/phase97_runtime.rs` 1개, `jobs.rs` 단위 1개 추가. 서버 SQLite·PostgreSQL 16 각각 306개 통과, `fmt`·`clippy -D warnings` 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1155,6 +1161,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 97 구현** — 서버·배포 설정: APK 응답 압축 제외, Caddy 읽기 시간 제한·응답 헤더 대기, 주기 정리를 사진 정리 설정과 분리·보관 일수 최소 1일·패닉 격리, `stop_grace_period`·서버 종료 대기 25초, 마이그레이션 advisory lock·`lock_timeout`. (`server/Caddyfile`, `server/compose.prod.yml`, `server/src/main.rs`, `server/src/lib.rs`, `server/src/jobs.rs`, `server/src/db/migrate.rs`, `server/tests/phase97_runtime.rs`)
 - **2026-12-15**: **Phase 97 등록(구현 전)** — 서버 기동·백그라운드 작업 검토: APK 응답 압축, Caddy 시간 제한, 정리 작업 분리·보관 일수·패닉 격리, 종료 유예, 마이그레이션 잠금. 비정상 컨테이너 자동 재시작은 메모리·운영 방식 결정이 필요해 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 96 구현** — 앱 내 업데이트: 강제 업데이트인데 최신 버전이 최소 버전보다 낮거나 없으면 내려받기 주소 없이 `준비 중` 안내·`다시 확인`, 받은 APK versionCode가 안내 값과 같고 현재보다 높은지 확인, 내려받기를 업데이트 관리자 범위에서 실행·취소 시 요청 취소와 받던 파일 삭제, `다시 시도` 때 정보 다시 받기. (`android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/core/update/Phase96Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 95 구현** — APK 배포: 동시 실행 그룹·낮은 versionCode면 최신 정보 유지, VM 배포를 Play 업로드보다 먼저, `latestFileName` 버전별 파일·가리키는 파일 정리 제외, `version_name` 형식 검사, 서버 versionCode 범위 검사. (`.github/workflows/deploy-android-apk.yml`, `server/src/routes/releases.rs`, `server/tests/health.rs`, `docs/04-guides/02-android-setup.md`)

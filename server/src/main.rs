@@ -81,12 +81,25 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("Listening on http://{addr}");
-    axum::serve(
+    // Phase 97: 종료 신호 뒤에는 진행 중 요청을 최대 SHUTDOWN_GRACE 동안만 기다린다
+    // (Compose `stop_grace_period: 30s` 보다 짧게, 강제 종료 전에 DB 연결을 정리하도록).
+    let signalled = std::sync::Arc::new(tokio::sync::Notify::new());
+    let notify = signalled.clone();
+    let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
-    .await?;
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        notify.notify_one();
+    });
+    tokio::select! {
+        r = serve => r?,
+        _ = async {
+            signalled.notified().await;
+            tokio::time::sleep(SHUTDOWN_GRACE).await;
+        } => tracing::warn!("Graceful shutdown timed out after {:?}; closing remaining requests.", SHUTDOWN_GRACE),
+    }
 
     if let Some(h) = cleanup {
         h.abort();
@@ -94,6 +107,9 @@ async fn main() -> anyhow::Result<()> {
     state.db.close().await;
     Ok(())
 }
+
+/// Phase 97: 종료 신호 뒤 진행 중 요청을 기다리는 최대 시간.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(25);
 
 async fn shutdown_signal() {
     let ctrl_c = async {

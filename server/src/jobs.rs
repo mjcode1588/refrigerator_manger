@@ -4,24 +4,32 @@ use std::time::Duration;
 
 use crate::state::AppState;
 
+/// Phase 97: 보관 일수가 0 이하이면 기준 시각이 지금이 되어 소비·폐기한 품목 사진을 바로 지우므로 최소 1일.
+pub fn media_retention_days(configured: i64) -> i64 {
+    configured.max(1)
+}
+
 pub async fn run_cleanup_once(state: &AppState) {
     let s = &state.settings;
-    match crate::services::media::cleanup_expired_detail_images(
-        &state.db,
-        s,
-        s.media_cleanup_retention_days,
-    )
-    .await
-    {
-        Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired detail media file(s)."),
-        Ok(_) => {}
-        Err(e) => tracing::error!("Periodic media cleanup failed: {e}"),
-    }
-    // Phase 62: 발급 후 품목에 쓰이지 않은 업로드 키·파일 정리
-    match crate::services::media::cleanup_unclaimed_media_uploads(&state.db, s).await {
-        Ok(n) if n > 0 => tracing::info!("Cleaned {n} unclaimed media upload(s)."),
-        Ok(_) => {}
-        Err(e) => tracing::error!("Unclaimed media upload cleanup failed: {e}"),
+    // Phase 97: `MEDIA_CLEANUP_ENABLED` 는 사진 정리 두 단계만 끈다 (토큰·진단·AI 기록 정리는 계속).
+    if s.media_cleanup_enabled {
+        match crate::services::media::cleanup_expired_detail_images(
+            &state.db,
+            s,
+            media_retention_days(s.media_cleanup_retention_days),
+        )
+        .await
+        {
+            Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired detail media file(s)."),
+            Ok(_) => {}
+            Err(e) => tracing::error!("Periodic media cleanup failed: {e}"),
+        }
+        // Phase 62: 발급 후 품목에 쓰이지 않은 업로드 키·파일 정리
+        match crate::services::media::cleanup_unclaimed_media_uploads(&state.db, s).await {
+            Ok(n) if n > 0 => tracing::info!("Cleaned {n} unclaimed media upload(s)."),
+            Ok(_) => {}
+            Err(e) => tracing::error!("Unclaimed media upload cleanup failed: {e}"),
+        }
     }
     match crate::services::diagnostics::cleanup_expired_diagnostic_reports(&state.db).await {
         Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired diagnostic report(s)."),
@@ -50,15 +58,30 @@ pub async fn run_cleanup_once(state: &AppState) {
 
 /// 운영 환경에서 기동 60초 후 1차 실행, 이후 MEDIA_CLEANUP_INTERVAL_HOURS 마다 실행.
 pub fn spawn_periodic_cleanup(state: AppState) -> Option<tokio::task::JoinHandle<()>> {
-    if !(state.settings.media_cleanup_enabled && state.settings.is_production()) {
+    // Phase 97: 사진 정리 설정과 무관하게 운영에서는 항상 돈다 (사진 단계만 설정을 본다).
+    if !state.settings.is_production() {
         return None;
     }
     let interval = Duration::from_secs(state.settings.media_cleanup_interval_hours.max(1) * 3600);
     Some(tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(60)).await;
         loop {
-            run_cleanup_once(&state).await;
+            // Phase 97: 회차마다 별도 작업으로 돌려, 한 번의 패닉이 정리 반복 전체를 멈추지 않게 한다.
+            let pass_state = state.clone();
+            if let Err(e) = tokio::spawn(async move { run_cleanup_once(&pass_state).await }).await {
+                tracing::error!("Periodic cleanup pass panicked: {e}");
+            }
             tokio::time::sleep(interval).await;
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn media_retention_days_is_at_least_one() {
+        assert_eq!(super::media_retention_days(0), 1);
+        assert_eq!(super::media_retention_days(-5), 1);
+        assert_eq!(super::media_retention_days(30), 30);
+    }
 }

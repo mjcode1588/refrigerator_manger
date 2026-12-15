@@ -47,6 +47,9 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!("0016_add_refresh_replaced_by"),
 ];
 
+/// Phase 97: 마이그레이션 직렬화용 PostgreSQL advisory lock 키 (임의의 고정값).
+const MIGRATION_ADVISORY_LOCK_KEY: i64 = 0x6672_6964_6765_0002;
+
 pub fn head_revision() -> &'static str {
     MIGRATIONS.last().map(|m| m.revision).unwrap_or("")
 }
@@ -100,6 +103,28 @@ pub async fn run(db: &Db) -> anyhow::Result<Vec<&'static str>> {
             DbKind::Sqlite => m.sqlite,
         };
         let mut tx = db.begin().await?;
+        if db.kind() == DbKind::Postgres {
+            // Phase 97: `migrate` 명령과 서버 기동이 동시에 돌아도 한쪽만 적용하고, 백업 등이 테이블을
+            // 잡고 있으면 끝없이 기다리지 않고 실패해 기동 재시도(최대 5회)로 넘긴다.
+            tx.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                params![MIGRATION_ADVISORY_LOCK_KEY],
+            )
+            .await?;
+            tx.execute("SET LOCAL lock_timeout = '10s'", params![])
+                .await?;
+        }
+        // 잠금을 얻은 뒤 버전을 다시 확인한다 (다른 프로세스가 먼저 적용했으면 다시 시작하게 실패).
+        let now = tx
+            .fetch_optional("SELECT version_num FROM alembic_version", params![])
+            .await?
+            .map(|r| r.get::<String>("version_num"))
+            .transpose()?;
+        if now != prev {
+            anyhow::bail!(
+                "alembic_version 이 적용 중에 바뀌었습니다({prev:?} → {now:?}). 다시 시도합니다."
+            );
+        }
         for stmt in split_statements(sql) {
             tx.execute(&stmt, params![]).await.map_err(|e| {
                 anyhow::anyhow!(
@@ -117,11 +142,18 @@ pub async fn run(db: &Db) -> anyhow::Result<Vec<&'static str>> {
                 .await?;
             }
             Some(p) => {
-                tx.execute(
-                    "UPDATE alembic_version SET version_num = $1 WHERE version_num = $2",
-                    params![m.revision, p.as_str()],
-                )
-                .await?;
+                let updated = tx
+                    .execute(
+                        "UPDATE alembic_version SET version_num = $1 WHERE version_num = $2",
+                        params![m.revision, p.as_str()],
+                    )
+                    .await?;
+                if updated != 1 {
+                    anyhow::bail!(
+                        "migration {}: alembic_version 갱신 행 수가 {updated} 입니다(1 이어야 함).",
+                        m.revision
+                    );
+                }
             }
         }
         tx.commit().await?;

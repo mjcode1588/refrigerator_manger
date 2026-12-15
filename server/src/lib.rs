@@ -163,7 +163,11 @@ pub fn build_app(state: AppState) -> Router {
             CompressionLayer::new().gzip(true).compress_when(
                 SizeAbove::new(500)
                     .and(NotForContentType::GRPC)
-                    .and(NotForContentType::IMAGES),
+                    .and(NotForContentType::IMAGES)
+                    // Phase 97: 이미 압축된 APK 는 다시 압축하지 않는다 (작은 VM CPU 절약, Content-Length 유지).
+                    .and(NotForContentType::const_new(
+                        "application/vnd.android.package-archive",
+                    )),
             ),
         );
 

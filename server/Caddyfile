@@ -1,3 +1,14 @@
+# Phase 97: 느린 클라이언트가 연결·버퍼를 오래 잡지 못하게 읽기 시간 제한을 둔다.
+{
+    servers {
+        timeouts {
+            read_header 10s
+            read_body 30s
+            idle 2m
+        }
+    }
+}
+
 # 테스트(IP 접속): SITE_ADDRESS=:80 (기본값)
 # 운영(도메인 HTTPS): SITE_ADDRESS=api.yourdomain.duckdns.org
 {$SITE_ADDRESS::80} {
@@ -16,6 +27,11 @@
 
     # APK 다운로드는 인증 기반 FastAPI(/api/v1/releases/android/latest.apk)로만 제공
     handle {
-        reverse_proxy api:8000
+        reverse_proxy api:8000 {
+            # 동기 메뉴 추천(작업 제한 시간 약 240초)을 고려한 응답 헤더 대기 상한
+            transport http {
+                response_header_timeout 300s
+            }
+        }
     }
 }

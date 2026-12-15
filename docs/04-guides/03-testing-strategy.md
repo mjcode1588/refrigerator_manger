@@ -406,6 +406,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 97 반영** — 통합 1개(`phase97_runtime.rs`: APK 응답 gzip 제외·`Content-Length` 유지, JSON 목록은 gzip), 단위 1개(사진 보관 일수 최소 1일). 단위 72개 + 통합 234개 = 306개, SQLite·PostgreSQL 16 각각 통과. `Caddyfile`은 Caddy 2.8.4 `caddy validate`로 확인.
 - **2026-12-15**: **Phase 96 반영** — 3.21절 신설(9개: `Phase96PoliciesTest` 5, `Phase96DownloadTest` 4). 전체 `testDebugUnitTest` 494개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/update/Phase96PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/Phase96DownloadTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/InAppApkUpdaterTest.kt`)
 - **2026-12-15**: **Phase 95 반영** — `health.rs`에 `latest.json` versionCode `0`·`-3`·`3000000000`·`true`를 최신 정보 없음으로 보는지 확인 추가(테스트 수 변화 없음, SQLite·PostgreSQL 16 각각 304개 통과). 배포 워크플로 변경은 YAML 파싱과 셸 조각 로컬 확인.
 - **2026-12-15**: **Phase 94 반영** — 3.20절 신설(10개: `Phase94PoliciesTest` 8, `Phase94SavedStateTest` 2). 전체 `testDebugUnitTest` 473개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase94PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase94SavedStateTest.kt`)
