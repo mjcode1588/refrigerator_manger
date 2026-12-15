@@ -31,6 +31,65 @@ use crate::state::AppState;
 use crate::time::{serde_dt, today_kst, utc_now};
 
 pub const MAX_LOTS_PER_CREATE: usize = 20;
+/// 품목당 ACTIVE 묶음 수 상한 (Phase 128). 품목 등록의 `lots`(최대 20개)는 새 품목이라 항상 이 안이다.
+pub const MAX_ACTIVE_LOTS_PER_ITEM: i64 = 50;
+/// 가구당 ACTIVE 품목 수 상한 (Phase 128). 다 쓴 품목을 묶음 추가·합치기로 되살릴 때도 센다.
+pub const MAX_ACTIVE_ITEMS_PER_HOUSEHOLD: i64 = 2000;
+
+/// 가구의 ACTIVE 품목 수 상한 확인용 잠금 (PostgreSQL 만, Phase 128).
+///
+/// "센 뒤 추가"가 동시 요청끼리 서로의 미커밋 품목을 못 보고 상한을 넘기지 않도록, 품목 등록·`냉장고에 넣기`·
+/// 묶음 추가는 장소·장보기·품목 행보다 먼저 잡는다(카테고리 공유 잠금 다음, `household_lock` 잠금 순서).
+pub async fn lock_item_capacity(tx: &mut Tx, household_id: i64) -> AppResult<()> {
+    crate::services::household_lock::lock_household(
+        tx,
+        household_id,
+        crate::services::household_lock::HouseholdLockScope::Items,
+    )
+    .await
+}
+
+/// ACTIVE 품목을 `adding` 개 더 둘 수 있는지 확인한다 (넘으면 `409 ITEM_LIMIT_REACHED`, Phase 128).
+/// 호출 전에 [`lock_item_capacity`] 를 잡아야 한다.
+pub async fn ensure_item_capacity(tx: &mut Tx, household_id: i64, adding: i64) -> AppResult<()> {
+    let count = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM items WHERE household_id = $1 AND status = 'ACTIVE'",
+            params![household_id],
+        )
+        .await?;
+    if count + adding > MAX_ACTIVE_ITEMS_PER_HOUSEHOLD {
+        return Err(AppError::new(
+            "ITEM_LIMIT_REACHED",
+            format!(
+                "보관 중인 품목은 가구당 최대 {MAX_ACTIVE_ITEMS_PER_HOUSEHOLD}개까지 둘 수 있습니다. 다 먹거나 버린 품목을 정리한 뒤 다시 시도해 주세요."
+            ),
+            409,
+        ));
+    }
+    Ok(())
+}
+
+/// 품목에 ACTIVE 묶음을 하나 더 둘 수 있는지 확인한다 (넘으면 `409 LOT_LIMIT_REACHED`, Phase 128).
+/// 품목 행을 `FOR UPDATE` 로 잠근 뒤 부른다(같은 품목의 묶음 추가는 그 잠금으로 직렬화된다).
+pub async fn ensure_lot_capacity(tx: &mut Tx, item_id: i64) -> AppResult<()> {
+    let count = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM item_lots WHERE item_id = $1 AND status = 'ACTIVE'",
+            params![item_id],
+        )
+        .await?;
+    if count >= MAX_ACTIVE_LOTS_PER_ITEM {
+        return Err(AppError::new(
+            "LOT_LIMIT_REACHED",
+            format!(
+                "한 품목에는 묶음을 최대 {MAX_ACTIVE_LOTS_PER_ITEM}개까지 둘 수 있습니다. 다 먹은 묶음을 정리하거나 새 품목으로 등록해 주세요."
+            ),
+            409,
+        ));
+    }
+    Ok(())
+}
 pub const LOT_MEMO_MAX: usize = 200;
 
 pub const LOT_COLUMNS: &str = "id, item_id, household_id, quantity, initial_quantity, expiry_date, \
@@ -627,6 +686,8 @@ pub async fn add_lot_to_item(
             params![&item.status, utc_now(), item.id],
         )
         .await?;
+        // Phase 128: 되살린 품목도 ACTIVE 품목 수 상한에 센다 (호출자가 품목 행보다 먼저 `lock_item_capacity`)
+        ensure_item_capacity(tx, item.household_id, 1).await?;
         item.status = "ACTIVE".into();
         item.initial_quantity = new_lot.quantity;
     } else {
@@ -636,6 +697,8 @@ pub async fn add_lot_to_item(
         // 기준 수량은 표시용(남은 비율)이라 범위를 넘으면 최댓값으로 맞춘다.
         item.initial_quantity = q2(item.initial_quantity + new_lot.quantity).min(QUANTITY_MAX);
     }
+    // Phase 128: 품목당 ACTIVE 묶음 상한 (되살린 품목은 위에서 묶음을 정리해 0개부터)
+    ensure_lot_capacity(tx, item.id).await?;
     let lot_id = insert_lot(tx, item.id, item.household_id, user_id, new_lot).await?;
     let lots = fetch_active_lots(tx, item.id).await?;
     apply_cache(&mut item, &lots);
@@ -675,6 +738,8 @@ async fn add_lot(
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
+    // Phase 128: 다 쓴 품목을 되살리면 ACTIVE 품목 수가 늘어나므로 품목 행보다 먼저 상한 잠금을 잡는다.
+    lock_item_capacity(&mut tx, household_id).await?;
     let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let new_lot = body.validate(&["body"], &original.expiry_type)?;
     let extra = serde_json::Map::new();
@@ -986,6 +1051,8 @@ async fn open_lot(
         // Phase 118: 나눠 간 만큼 처음 수량도 줄인다(먹지 않았는데 줄어든 것처럼 보이지 않게, 남은 양 아래로는 안 내려감).
         lot.initial_quantity = q2((original.initial_quantity - open_qty).max(lot.quantity));
         save_lot(&mut tx, &original, &lot).await?;
+        // Phase 128: 일부 개봉으로 묶음을 나눌 때도 품목당 ACTIVE 묶음 상한을 지킨다
+        ensure_lot_capacity(&mut tx, original_item.id).await?;
         let id = insert_lot(
             &mut tx,
             original_item.id,

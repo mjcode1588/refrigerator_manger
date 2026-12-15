@@ -24,6 +24,8 @@
 //!    (`lock_categories_shared`)로 잡으므로, 장소·장보기·품목 행보다 먼저 확인한다.
 //!    Phase 91: 장보기 수정도 카테고리 공유 잠금 → 장보기 행 `FOR UPDATE` 순, 장보기 추가는 카테고리 공유
 //!    잠금 → `Shopping` 배타 잠금 순(가구당 항목 수 상한)으로 잡는다.
+//!    Phase 128: 품목 등록·`냉장고에 넣기`·묶음 추가는 카테고리 공유 잠금 다음(묶음 추가는 카테고리를 잡지 않음),
+//!    장소·장보기·품목 행보다 먼저 `Items` 배타 잠금을 잡는다(가구당 ACTIVE 품목 수 상한, 다 쓴 품목 되살리기 포함).
 //! 2. 보관 장소 행 (`storage_locations`: 삭제는 `FOR UPDATE`, 품목 등록·이동·`냉장고에 넣기`는 `FOR KEY SHARE`)
 //! 3. 장보기 행 (`shopping_items`: `냉장고에 넣기`·카테고리 삭제)
 //! 4. 품목 행 (`items`: `get_item_for_update`, `냉장고에 넣기` 합치기 대상, 카테고리 삭제, 장소 연쇄 삭제)
@@ -50,6 +52,8 @@ pub enum HouseholdLockScope {
     Members,
     /// 장보기 일괄 추가 (부족 재료 장보기 추가의 이름 중복 검사, Phase 73)
     Shopping,
+    /// ACTIVE 품목 수 상한 (품목 등록·`냉장고에 넣기`·묶음 추가로 되살리기, Phase 128)
+    Items,
 }
 
 impl HouseholdLockScope {
@@ -60,6 +64,7 @@ impl HouseholdLockScope {
             HouseholdLockScope::Categories => 0x4643_3031,
             HouseholdLockScope::Members => 0x464D_3031,
             HouseholdLockScope::Shopping => 0x4653_3031,
+            HouseholdLockScope::Items => 0x4649_3031,
         }
     }
 }

@@ -610,6 +610,9 @@ async fn update_member_role(
     Ok(Json(rows))
 }
 
+/// 가구당 활성 초대 코드 수 상한 (Phase 128). 넘으면 가장 오래된 활성 코드를 폐기한다.
+pub const MAX_ACTIVE_INVITES_PER_HOUSEHOLD: i64 = 10;
+
 /// `POST /households/{household_id}/invites` (OWNER)
 async fn create_invite(
     State(state): State<AppState>,
@@ -628,6 +631,23 @@ async fn create_invite(
         != Some("OWNER")
     {
         return Err(owner_required());
+    }
+    // Phase 128: 가구당 활성 초대 코드(만료 전·남은 사용 횟수 있음)는 최대 10개. 새로 만들면 넘치는 만큼
+    // 가장 오래된 활성 코드를 폐기(삭제)한다 — 방장이 초대를 못 만드는 일은 없게 한다. 구성원 잠금 안에서 센다.
+    let active = tx
+        .fetch_all(
+            "SELECT id FROM invite_codes WHERE household_id = $1 AND expires_at >= $2 \
+             AND used_count < max_uses ORDER BY created_at, id",
+            params![member.household_id, now],
+        )
+        .await?;
+    let overflow = (active.len() as i64 + 1 - MAX_ACTIVE_INVITES_PER_HOUSEHOLD).max(0) as usize;
+    for row in active.iter().take(overflow) {
+        tx.execute(
+            "DELETE FROM invite_codes WHERE id = $1",
+            params![row.get::<i64>("id")?],
+        )
+        .await?;
     }
     // 코드 충돌(UNIQUE) 시 500 대신 재생성
     let mut code = generate_invite_code(8);

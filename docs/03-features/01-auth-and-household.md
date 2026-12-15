@@ -85,6 +85,7 @@
 ### 2.3 초대 코드 및 남용 방지 정책
 - 혼동되기 쉬운 문자(`0`, `O`, `1`, `I`, `L`)를 제외한 영문 대문자+숫자 8자리 생성.
 - 기본 만료 시간 24시간, 기본 최대 사용 횟수 5회 (생성 시 변경 가능).
+- **활성 초대 코드 수 상한 (Phase 128)**: 가구당 활성 코드(만료 전이고 사용 횟수가 남은 코드)는 최대 10개입니다. 11번째를 만들면 오류로 막지 않고 가장 오래된 활성 코드를 폐기(삭제)한 뒤 새 코드를 만듭니다 — 방장이 초대를 못 하게 되는 일이 없고, 오래 묵은 코드가 쌓이지 않습니다. 폐기된 코드로 참여하면 `404 INVALID_INVITE_CODE`입니다. 만료·다 쓴 코드는 세지 않습니다(만료 코드는 기존 정리 작업이 지움). 개수 확인과 폐기는 구성원 잠금(`Members`) 안에서 합니다.
 - **앱의 초대 코드 표시 (Phase 93, Android)**: 발급 응답의 `expires_at`·`max_uses`·`used_count`를 함께 보관하고 코드 아래에 `12/16 14:30까지 · 5회 사용 가능`(KST)을 보여 줍니다. 화면은 30초마다 현재 시각과 비교해 만료된 코드를 지우고(메뉴 행·시트 모두 `발급된 코드 없음`으로), 발급 요청 중에는 버튼을 비활성화하고 `발급하는 중...`을 보여 줘 연타로 코드가 여러 개 생기지 않게 합니다(`InviteCodeDisplay`, `MainViewModel.generateInviteCode`의 진행 중 확인). 남은 횟수는 발급 시점 값이라 다른 사람이 참여해도 바로 줄지 않습니다.
 - 이미 해당 가구에 소속된 사용자가 코드를 입력하면 중복 가입 없이 안내 메시지 반환.
 - **동시 참여 경합(Race Condition) 방지**: `/households/join` 처리 시 `used_count < max_uses` 조건을 포함한 원자적 업데이트(또는 행 잠금)로 동시 요청 시 최대 사용 횟수 초과 가입을 방지합니다.
@@ -115,6 +116,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 128: 가구당 활성 초대 코드 10개 — 넘으면 가장 오래된 활성 코드를 폐기하고 새로 만듦(2.3) | `server/src/routes/households.rs`, `server/tests/phase128_limits.rs` |
 | 2026-12-15 | Phase 122: 계정 잠금 항목(1.1)에 Phase 111 서버 남은 잠금 시간(문구의 분 — 올림·최소 1, `details.retry_after_seconds` 남은 초) 반영(문서만) | `server/src/routes/auth.rs` |
 | 2026-12-15 | Phase 114(Android): 가족·설정 화면 — 구성원 수를 모르면 활동 작성자 수로 짐작하지 않고 `가족 –명`, 최근 활동 메뉴 `최근 N건`, 진단 기록 `비우기`·의견 메모 삭제 확인 창·메모 삭제 진행 중 막기, 의견 초안 회전 유지, 알림 스위치 행 토글 역할 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase114Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 111(Android): 가구 설정 단계에서 로그아웃(또는 로그인 성공)하면 비밀번호·가족 등록코드·보기 상태 비움, 서버 `422`(`detail[0]`)를 필드별 한국어 문구로(가입 검증 오류에 `인증에 실패했습니다` 안 보임), 가입 입력 규칙을 서버와 같게(아이디 `^[A-Za-z0-9_-]{3,32}$`·비밀번호 8~128 코드 포인트·닉네임 1~100자·제어 문자 없음) 입력칸 아래 안내, 우리집 별칭·닉네임·냉장고 이름 100자 제한·제어 문자 거절, 가구 만들기·참여 성공 뒤 사용자 정보 조회만 실패하면 실패 문구 대신 안내·가구 선택 유지 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase111Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ValidationErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt` |
