@@ -1469,12 +1469,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 118: 수량 기록 정확도 — 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화 (서버)
 2026-12-15 품목·묶음 수량 검토 결과입니다. 수량 합계·대표 기한 불변식, 선입선출 소비, 동시 소비 행 잠금, 소수 비교, 활동 기록 숫자 형식, 묶음 없는 예전 품목 처리는 문제 없음.
-- [ ] **소비 0 기록(낮음)**: 남은 양이 지금과 같아 실제 소비가 0이어도 `CONSUMED` 활동을 남기고 메모를 덮어씀 → 소비량 0이면 아무것도 바꾸지 않고 현재 상태 반환
-- [ ] **수량 줄이기 묶음 기록(낮음)**: 묶음 여러 개 품목의 수량을 PATCH로 줄이면 묶음이 조용히 소비 처리되고 활동에 어떤 묶음인지 없음 → `UPDATED` 활동에 차감한 묶음 목록
-- [ ] **일부 개봉 처음 수량(낮음)**: 일부만 개봉해 묶음을 나누면 원래 묶음의 처음 수량이 그대로라 먹지 않았는데 줄어든 것처럼 보임 → 원래 묶음 처음 수량도 나눈 만큼 줄임
-- [ ] **합치기 오류 위치(낮음)**: 장보기에서 합치기로 수량 상한을 넘으면 오류 위치가 `body.quantity`로 나옴 → 실제 `body.items[i]` 위치
-- [ ] **월별 통계 기준(중간, 문서)**: 통계는 품목의 마지막 처리(소비·폐기) 기준이라 묶음 일부 폐기·일부 소비가 반영되지 않음 → 현재 기준을 문서에 명시(묶음 단위 통계는 사용자 결정으로 보류)
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- [x] **소비 0 기록(낮음)**: 남은 양이 지금과 같아 실제 소비가 0이어도 `CONSUMED` 활동을 남기고 메모를 덮어씀 → 소비량 0이면 아무것도 바꾸지 않고 현재 상태 반환
+  - 결과: 품목 소비(FIFO, `consume_item_fifo`)·묶음 소비(`consume_single_lot`, 품목 소비 `lot_id` 포함)에서 반올림한 소비량이 0이고 지금 수량이 0보다 크면 묶음·품목을 저장하지 않고 활동도 남기지 않은 채 현재 상태를 `200`으로 돌려줌(메모·`updated_at` 그대로). 수량 0인 묶음·품목의 전량 소비는 기존대로.
+- [x] **수량 줄이기 묶음 기록(낮음)**: 묶음 여러 개 품목의 수량을 PATCH로 줄이면 묶음이 조용히 소비 처리되고 활동에 어떤 묶음인지 없음 → `UPDATED` 활동에 차감한 묶음 목록
+  - 결과: `apply_item_patch_to_lots`가 FIFO 차감 내역(`Vec<LotUsage>`)을 돌려주고, 품목 PATCH 활동 상세에 `lots: [{"lot_id", "consumed", "remaining"}]`(`CONSUMED`와 같은 형식)를 넣음. 같은 요청에서 장소도 바꾸면 활동 이름은 기존대로 `MOVED`. 묶음 1개 품목·수량 증가에는 넣지 않음(기존 형식 그대로).
+- [x] **일부 개봉 처음 수량(낮음)**: 일부만 개봉해 묶음을 나누면 원래 묶음의 처음 수량이 그대로라 먹지 않았는데 줄어든 것처럼 보임 → 원래 묶음 처음 수량도 나눈 만큼 줄임
+  - 결과: 묶음 나누기에서 원래 묶음 `initial_quantity = q2(max(initial_quantity - 개봉 수량, 남은 수량))`. 품목 `initial_quantity`는 그대로(품목 합계는 변하지 않음).
+- [x] **합치기 오류 위치(낮음)**: 장보기에서 합치기로 수량 상한을 넘으면 오류 위치가 `body.quantity`로 나옴 → 실제 `body.items[i]` 위치
+  - 결과: `add_lot_to_item`이 합계 상한 오류 위치를 인자로 받음(`merge_into_item`의 `check_expiry_allowed`와 같은 방식). 장보기 입고 합치기는 `["body","items",i,"quantity"]`, 묶음 추가 라우트는 그대로 `["body","quantity"]`.
+- [x] **월별 통계 기준(중간, 문서)**: 통계는 품목의 마지막 처리(소비·폐기) 기준이라 묶음 일부 폐기·일부 소비가 반영되지 않음 → 현재 기준을 문서에 명시(묶음 단위 통계는 사용자 결정으로 보류)
+  - 결과: `06-item-lots.md` 2절 규칙 4와 API 명세 `/items/stats` 설명에 집계 기준(`items.status`의 `CONSUMED`·`DISCARDED`로 품목 1건, 월은 `COALESCE(finished_at, updated_at)`, 묶음 일부 처리 미반영, 묶음 단위 통계 보류)을 적음. 코드 변경 없음.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+  - 결과: `item_lots.rs`에 3개 추가(`patch_lowering_quantity_records_deducted_lots`·`partial_open_split_reduces_original_initial_quantity`·`merge_overflow_reports_request_item_location`), `finished_items_expiry_none_and_quantity_rounding`에 소비 0(품목·묶음) 활동 없음·메모·`updated_at` 그대로 검사 추가. SQLite·PostgreSQL 각 347개 통과.
 - 보류: 묶음 단위 월별 통계(정의 변경 — 사용자 결정 필요), 끝난 품목 PATCH의 수량·기한 변경 허용(기존 의도)
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
@@ -1483,6 +1489,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 118 구현** — 서버: 반올림한 소비량 0인 품목·묶음 소비는 아무것도 바꾸지 않고(활동·메모·`updated_at` 그대로) 현재 상태 `200`, 묶음 여러 개 품목의 PATCH 수량 감소 활동에 FIFO 차감 묶음 `lots`(`CONSUMED`와 같은 형식), 일부 개봉으로 나눈 원래 묶음 `initial_quantity = max(처음 - 개봉, 남은)`, 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`(묶음 추가는 `["body","quantity"]` 유지), 월별 통계가 품목의 마지막 처리 기준임을 문서에 명시. SQLite·PostgreSQL 각 347개 통과. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/item_lots.rs`, `docs/03-features/06-item-lots.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 118 등록(구현 전)** — 품목·묶음 수량 검토: 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 117 구현** — 묶음 화면: 묶음별 진행 중 표시(`InFlightKeys`, `"$itemId:$lotId"`)로 같은 묶음 반복 요청 무시·`남은 양 기록`·개봉·수정·폐기 버튼 막기, 개봉·수정·폐기·추가 창은 Phase 116 저장 결과(`lot-open`·`lot-edit`·`lot-discard`·`lot-add`)로 성공했을 때만 닫고 실패 문구는 창 안에(회전 뒤에도 같음), 묶음 창·입력·카드 입력 `rememberSaveable`(묶음 id로 찾고 사라지면 닫기), 남은 양 소수 2자리 반올림 값으로 검사·전송·문구, `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY` `422`와 묶음 추가 `404`에도 품목 다시 받기(오류 본문은 소비하지 않고 읽음), 묶음 날짜 1900-01-01~9999-12-31 범위 안내, 묶음 행 버튼 역할·동작 이름·펼침 상태·메모 합치기. `testDebugUnitTest` 644개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase117Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 117 등록(구현 전)** — 묶음 화면 검토: 동작 두 번 누름·진행 표시, 실패 시 창 유지, 회전 유지, 소비량 반올림, 오래된 묶음 수량, 묶음 추가 404, 날짜 범위, 접근성. (`docs/01-planning/02-roadmap.md`)

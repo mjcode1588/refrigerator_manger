@@ -1,7 +1,7 @@
 # 06. 품목 묶음(로트) — 유통기한·개봉 상태별 수량 관리 명세
 
 > **상태**: 검토 중 (Review)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [재고 관리 명세](./02-storage-and-inventory.md), [유통기한 알림](./03-expiry-notification.md), [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [개발 로드맵 Phase 36](../01-planning/02-roadmap.md)
 
 ---
@@ -35,6 +35,7 @@
    3. `id` 오름차순 (먼저 등록한 것)
    - 앱의 묶음 목록 표시 순서도 같은 정렬을 씁니다.
 4. 묶음 수량이 0이 되면 그 묶음은 `CONSUMED`. ACTIVE 묶음이 하나도 남지 않으면 품목도 `CONSUMED`. 묶음 폐기로 ACTIVE 묶음이 하나도 남지 않으면 품목은 `DISCARDED`. (일부 소비·일부 폐기가 섞여도 마지막 묶음을 처리한 동작을 따릅니다.)
+   - **월별 통계(`GET /items/stats`) 기준(Phase 118 명시)**: 통계는 품목의 **마지막 처리** 기준입니다. 품목 `items.status`가 `CONSUMED`면 소비, `DISCARDED`면 폐기로 1건 세고, 월은 `COALESCE(finished_at, updated_at)`(KST)으로 정합니다. 그래서 묶음 일부 폐기·일부 소비(예: 묶음 하나를 버리고 나머지를 먹음)는 통계에 따로 반영되지 않고 마지막 묶음을 처리한 동작 1건으로만 셉니다. 묶음 단위 통계는 정의가 바뀌는 일이라 사용자 결정으로 보류했습니다.
 5. `expiry_type`(`USE_BY`/`BEST_BEFORE`/`NONE`)은 품목 단위로 유지합니다. `NONE`이면 묶음의 `expiry_date`는 NULL이어야 합니다.
 6. 수량은 소수 둘째 자리까지(기존 `quantity` 규칙과 같음), 묶음 수량은 0보다 커야 합니다(생성·수정 시).
 
@@ -110,7 +111,7 @@
 
 - **ACTIVE 묶음 1개**: 그 묶음의 `quantity`·`expiry_date`를 바꿉니다(기존과 같은 결과).
 - **ACTIVE 묶음 2개 이상**:
-  - `quantity` 감소 → 차이만큼 FIFO 순서로 묶음에서 차감(0이 된 묶음은 `CONSUMED`).
+  - `quantity` 감소 → 차이만큼 FIFO 순서로 묶음에서 차감(0이 된 묶음은 `CONSUMED`). 이력(`UPDATED`, 장소도 바꾸면 `MOVED`) 상세에 차감한 묶음 `lots: [{"lot_id", "consumed", "remaining"}]`(4.5 `CONSUMED`와 같은 형식)를 넣습니다(Phase 118). 묶음 1개 품목·수량 증가에는 넣지 않습니다.
   - `quantity` 증가 → 차이만큼 가장 최근에 만든 ACTIVE 묶음에 더함.
   - `expiry_date` 변경 → `409 ITEM_HAS_MULTIPLE_LOTS` ("묶음이 여러 개인 품목은 묶음별로 기한을 수정하세요."). 다른 필드도 함께 왔다면 아무것도 바꾸지 않습니다. **현재 캐시와 같은 값**이 오면 변경으로 보지 않습니다(구버전 앱이 모든 필드를 보내는 경우).
 - `expiry_type`을 `NONE`으로 바꾸면 ACTIVE 묶음의 `expiry_date`를 모두 비웁니다(묶음 개수와 무관, 규칙 5 유지).
@@ -122,6 +123,7 @@
 - `lot_id`가 없으면 `amount` / `remaining_quantity`(품목 합계 기준)를 FIFO로 분배해 차감합니다. 기존 규칙(미지정·전량 이상이면 전부 소비, `remaining_quantity > 합계`면 `422 INVALID_REMAINING_QUANTITY`)은 그대로입니다.
 - `note`는 기존처럼 품목 `memo`에 기록합니다.
 - 이력 `CONSUMED` 상세에 `lots: [{"lot_id", "consumed", "remaining"}]`를 추가합니다.
+- 반올림한 소비량이 0이면(`remaining_quantity`가 지금 수량과 같음, 예: 1.00에 `"1.004"`) 아무것도 바꾸지 않고(이력·메모·`updated_at` 그대로) 현재 상태를 `200`으로 돌려줍니다(Phase 118, 4.8 묶음 소비도 같음).
 
 ### 4.6 품목 폐기·삭제
 
@@ -130,7 +132,7 @@
 
 ### 4.7 묶음 추가 `POST .../items/{item_id}/lots` → `201 ItemResponse`
 
-본문: 4.3의 묶음 원소 1개. 품목이 `ACTIVE`가 아니면 다시 `ACTIVE`로 되돌리고(다 먹은 품목을 다시 사 온 경우) 묶음을 추가합니다. 이력 `LOT_ADDED`.
+본문: 4.3의 묶음 원소 1개. 품목이 `ACTIVE`가 아니면 다시 `ACTIVE`로 되돌리고(다 먹은 품목을 다시 사 온 경우) 묶음을 추가합니다. 이력 `LOT_ADDED`. 추가 후 묶음 합계가 상한을 넘으면 `422`(loc `["body","quantity"]`).
 
 ### 4.8 묶음 소비 `POST .../items/{item_id}/lots/{lot_id}/consume` → `200 ItemResponse`
 
@@ -148,7 +150,7 @@
 
 - `quantity`가 묶음 수량보다 크면 `422 INVALID_OPEN_QUANTITY`.
 - `quantity`가 묶음 수량과 같으면 **그 묶음을 그대로** 개봉 상태로 바꿉니다(이력 `new_lot_id`는 `null`).
-- 작으면 **묶음을 나눕니다**: 원래 묶음에서 `quantity`를 빼고, 새 묶음(`opened_at`, 개봉 후 기한, `initial_quantity = quantity`, 원래 묶음 메모 승계)을 만듭니다.
+- 작으면 **묶음을 나눕니다**: 원래 묶음에서 `quantity`를 빼고, 새 묶음(`opened_at`, 개봉 후 기한, `initial_quantity = quantity`, 원래 묶음 메모 승계)을 만듭니다. 원래 묶음의 `initial_quantity`도 `max(initial_quantity - quantity, 남은 수량)`(소수 둘째 자리)으로 줄여, 먹지 않았는데 줄어든 것처럼 보이지 않게 합니다(Phase 118).
 - 이미 개봉한 묶음이면 `409 LOT_ALREADY_OPENED`. 이력 `LOT_OPENED`(상세: `lot_id`, `new_lot_id`, `quantity`).
 
 ### 4.10 묶음 수정 `PATCH .../items/{item_id}/lots/{lot_id}` → `200 ItemResponse`
@@ -169,7 +171,7 @@
   - 품목이 `ACTIVE`가 아니면(다 먹었거나 버린 품목) 다시 `ACTIVE`로 되돌립니다(4.7과 같음).
   - 단위: 장보기 `unit`이 비어 있지 않고 품목 `unit`과 다르면(앞뒤 공백 제거 후 비교) `409 MERGE_UNIT_MISMATCH`.
   - 묶음 수량 = 장보기 수량, 묶음 기한 = `expiry_date`, 묶음 메모 = 장보기 메모.
-  - 품목 `expiry_type`이 `NONE`인데 `expiry_date`를 보내면 `422`(loc `["body","items",i,"expiry_date"]`). `expiry_type` 필드는 합칠 때 무시합니다(품목 값 유지).
+  - 품목 `expiry_type`이 `NONE`인데 `expiry_date`를 보내면 `422`(loc `["body","items",i,"expiry_date"]`). 합친 뒤 묶음 합계가 상한을 넘으면 `422`(loc `["body","items",i,"quantity"]`, Phase 118). `expiry_type` 필드는 합칠 때 무시합니다(품목 값 유지).
   - `location_id`는 하위 호환을 위해 계속 필수이고 소속 검증도 그대로 하지만, 합칠 때는 **무시**합니다(품목은 원래 장소에 그대로).
   - 한 요청에서 같은 품목에 여러 번 합쳐도 됩니다(묶음이 그만큼 생김).
   - 이력: 합친 품목마다 `LOT_ADDED`(details에 `"source": "SHOPPING"`, `shopping_item_id` 추가). 기존 일괄 입고 요약 이력은 **새로 만든 품목이 있을 때만** 남깁니다.
@@ -229,6 +231,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 118 — 반올림한 소비량 0인 소비(품목·묶음)는 아무것도 바꾸지 않고 현재 상태 반환(4.5), 묶음 여러 개 품목의 PATCH 수량 감소 이력에 차감한 묶음 `lots`(4.4), 일부 개봉 시 원래 묶음 `initial_quantity`도 줄임(4.9), 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`(4.12), 월별 통계가 품목의 마지막 처리 기준임을 명시(2절 규칙 4) | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/item_lots.rs` |
 | 2026-12-14 | Phase 50 — 묶음 수량 상한(`≤ 99,999,999.99`)과 묶음 합계 상한 명시(위반 시 `422`). 기준은 [API 명세 1절 입력 검증 규칙](../02-architecture/04-api-spec.md) | `server/src/routes/items/lots.rs`, `server/src/routes/items/common.rs` |
 | 2026-12-10 | **Phase 38** 다시 산 품목 합치기 — `move-to-inventory` `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH`(4.12), 같은 품목 찾기 규칙·`냉장고에 넣기` 합치기 스위치·등록 탭 안내 카드(5.3) | `docs/03-features/06-item-lots.md` |
 | 2026-12-10 | 구현 중 계약 확정 — `expiry_state` 실제 값 `EXPIRING_SOON`, 같은 기한 PATCH 허용, `NONE` 전환 시 묶음 기한 비움, `INVALID_OPEN_QUANTITY`, `opened_at` 오늘 포함, 품목 `initial_quantity` 규칙, 개봉 다이얼로그 기본값·칩 색, 5.1 공통 구현 규칙 | `docs/03-features/06-item-lots.md` |

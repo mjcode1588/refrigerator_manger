@@ -367,22 +367,24 @@ pub fn add_to_newest(lots: &mut [LotRow], amount: Decimal) {
 
 /// `PATCH /items/{id}` 의 `quantity`·`expiry_date` 를 묶음에 반영 (4.4 호환 규칙).
 /// `new_expiry`: `Some(v)` 이면 기한을 `v` 로 바꾸려는 요청.
+/// 반환: 묶음이 여러 개인 품목의 수량을 줄여 FIFO 로 차감한 묶음 내역(Phase 118, 그 밖에는 빈 목록).
 pub async fn apply_item_patch_to_lots(
     tx: &mut Tx,
     item: &mut ItemRow,
     new_quantity: Option<Decimal>,
     new_expiry: Option<Option<NaiveDate>>,
-) -> AppResult<()> {
+) -> AppResult<Vec<LotUsage>> {
     let originals = ensure_active_lots(tx, item).await?;
     let expiry_changed = new_expiry.is_some_and(|e| e != item.expiry_date);
     let qty_changed = new_quantity.is_some_and(|q| q2(q) != item.quantity);
     if !expiry_changed && !qty_changed {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut lots = originals.clone();
+    let mut usages = Vec::new();
     match lots.len() {
         // 비활성 품목: 묶음 없이 기존처럼 품목 값만 바꾼다.
-        0 => return Ok(()),
+        0 => return Ok(usages),
         1 => {
             let lot = &mut lots[0];
             if let Some(q) = new_quantity {
@@ -408,7 +410,7 @@ pub async fn apply_item_patch_to_lots(
                 let target = q2(q);
                 match target.cmp(&total) {
                     std::cmp::Ordering::Less => {
-                        fifo_deduct(&mut lots, total - target);
+                        usages = fifo_deduct(&mut lots, total - target);
                     }
                     std::cmp::Ordering::Greater => add_to_newest(&mut lots, target - total),
                     std::cmp::Ordering::Equal => {}
@@ -418,7 +420,7 @@ pub async fn apply_item_patch_to_lots(
     }
     save_lots(tx, &originals, &lots).await?;
     apply_cache(item, &lots);
-    Ok(())
+    Ok(usages)
 }
 
 /// 품목 `expiry_type` 이 NONE 으로 바뀔 때: ACTIVE 묶음 기한을 모두 비우고 품목 캐시를 다시 계산.
@@ -606,12 +608,15 @@ pub async fn get_item_for_lot(tx: &mut Tx, household_id: i64, item_id: i64) -> A
 /// 묶음 추가 핵심 규칙(4.7): 품목이 ACTIVE 가 아니면 다시 ACTIVE 로 되돌리고 묶음을 추가한 뒤
 /// 품목 캐시를 갱신하고 `LOT_ADDED` 이력을 남긴다. `extra` 는 이력 상세에 덧붙일 키.
 /// `POST .../lots` 와 장보기 입고 합치기(Phase 38)가 함께 쓴다. 커밋은 호출자가 한다.
+/// `quantity_loc`: 합계 상한을 넘을 때 오류 위치 (Phase 118: 묶음 추가는 `["body", "quantity"]`,
+/// 장보기 입고 합치기는 `["body", "items", i, "quantity"]`).
 pub async fn add_lot_to_item(
     tx: &mut Tx,
     original: &ItemRow,
     user_id: i64,
     new_lot: &NewLot,
     extra: serde_json::Map<String, serde_json::Value>,
+    quantity_loc: &[&str],
 ) -> AppResult<i64> {
     let mut item = original.clone();
     let reactivated = item.status != "ACTIVE";
@@ -627,7 +632,7 @@ pub async fn add_lot_to_item(
     } else {
         let active = ensure_active_lots(tx, &item).await?;
         let total: Decimal = active.iter().map(|l| l.quantity).sum();
-        check_quantity_total(&["body", "quantity"], total + new_lot.quantity)?;
+        check_quantity_total(quantity_loc, total + new_lot.quantity)?;
         // 기준 수량은 표시용(남은 비율)이라 범위를 넘으면 최댓값으로 맞춘다.
         item.initial_quantity = q2(item.initial_quantity + new_lot.quantity).min(QUANTITY_MAX);
     }
@@ -673,7 +678,15 @@ async fn add_lot(
     let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     let new_lot = body.validate(&["body"], &original.expiry_type)?;
     let extra = serde_json::Map::new();
-    add_lot_to_item(&mut tx, &original, user_id, &new_lot, extra).await?;
+    add_lot_to_item(
+        &mut tx,
+        &original,
+        user_id,
+        &new_lot,
+        extra,
+        &["body", "quantity"],
+    )
+    .await?;
     let resp = reload_response(&state, &mut tx, household_id, original.id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -834,6 +847,10 @@ pub async fn consume_single_lot(
         lot.quantity = q2(before - amount);
         amount
     };
+    // Phase 118: 반올림한 소비량이 0 이면(남은 양 = 지금 양) 아무것도 바꾸지 않고 현재 상태를 돌려준다.
+    if consumed <= Decimal::ZERO && lot.quantity > Decimal::ZERO {
+        return reload_response(state, tx, household_id, original_item.id).await;
+    }
     if lot.quantity <= Decimal::ZERO {
         lot.quantity = q2(Decimal::ZERO);
         lot.status = "CONSUMED".into();
@@ -966,6 +983,8 @@ async fn open_lot(
         None
     } else {
         lot.quantity = q2(original.quantity - open_qty);
+        // Phase 118: 나눠 간 만큼 처음 수량도 줄인다(먹지 않았는데 줄어든 것처럼 보이지 않게, 남은 양 아래로는 안 내려감).
+        lot.initial_quantity = q2((original.initial_quantity - open_qty).max(lot.quantity));
         save_lot(&mut tx, &original, &lot).await?;
         let id = insert_lot(
             &mut tx,

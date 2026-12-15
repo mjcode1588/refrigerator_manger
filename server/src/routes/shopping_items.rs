@@ -1057,6 +1057,7 @@ async fn merge_into_item(
     let mut extra = serde_json::Map::new();
     extra.insert("source".into(), json!("SHOPPING"));
     extra.insert("shopping_item_id".into(), json!(shopping.id));
-    lots::add_lot_to_item(tx, &item, user_id, &new_lot, extra).await?;
+    let quantity_loc = ["body", "items", idx.as_str(), "quantity"];
+    lots::add_lot_to_item(tx, &item, user_id, &new_lot, extra, &quantity_loc).await?;
     Ok(())
 }
