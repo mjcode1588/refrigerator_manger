@@ -1,7 +1,7 @@
 # 01. 인증 및 가족/동거인 공동 관리 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md)
 
 ---
@@ -48,6 +48,8 @@
 - 로그인 직후 소속된 가구가 없는 사용자는 다음 두 가지 중 하나를 선택합니다:
   1. **새 우리집 만들기**: 가구 이름(예: "우리집") 입력 → 기본 보관 장소 템플릿(냉장고 > 냉장실/냉동실, 팬트리 등) 자동 생성 옵션 제공.
   2. **초대 코드로 참여하기**: 가족이 공유한 6~8자리 초대 코드 입력 → 즉시 가구 구성원(`MEMBER`)으로 합류.
+- **중복 요청 방지 (Phase 72)**: `냉장고 공간 생성하기`·`참여하기` 요청이 끝날 때까지 두 버튼을 비활성화하고 생성 버튼에 진행 표시를 띄웁니다. 앱도 진행 중 요청을 다시 보내지 않아 느린 네트워크에서 두 번 눌러도 가구가 2개 생기지 않습니다.
+- **가구 전환 뒤 늦은 결과 (Phase 72)**: 가구를 바꾸면 새 가구 id를 먼저 저장한 뒤 화면 상태를 비웁니다. 이전 가구에서 시작한 소비·폐기·묶음 작업·초대 코드 발급·변경 이력·월별 통계·AI 메뉴 조회 결과는 반영 직전에 시작한 가구가 아직 현재 가구인지 확인하고, 아니면 화면에 반영하지 않습니다(이전 가구의 `다시 담기` 안내나 초대 코드가 새 가구 화면에 뜨지 않음). 품목 등록 중 전환하면 새 가구의 등록 입력을 지우지 않고 `이전 우리집에 등록했어요` 안내만 띄웁니다.
 
 ### 2.2 역할 및 권한 매트릭스
 | 기능 | OWNER (방장) | MEMBER (구성원) |
@@ -95,6 +97,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 72: 우리집 만들기·참여 진행 중 버튼 비활성·중복 요청 방지, 가구 전환 뒤 이전 가구 결과 반영 안 함(2.1) | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt` |
 | 2026-12-14 | Phase 63: 로그인 실패 카운터의 잠금 만료 판단·증가를 한 문장으로 처리(동시 실패 누락 방지). | `server/src/routes/auth.rs` |
 | 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
 | 2026-11-21 | 운영 로그인 제공자를 Kakao 단일로 변경하고 카카오톡 로그인 구현 체크리스트(Kakao Developers·Android·FastAPI) 추가 | `docs/03-features/01-auth-and-household.md` |

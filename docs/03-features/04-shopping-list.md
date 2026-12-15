@@ -91,6 +91,7 @@
     - 만료 신호를 처리하기 전에 앱이 종료되어 캐시가 남아 있었다면, 다음 로그인이 같은 사용자일 때는 남은 체크를 그대로 보내고 다른 사용자일 때는 캐시를 모두 지웁니다.
     - 직접 로그아웃(위 확인 절차)은 보관함도 함께 지웁니다.
 - **성공 후 동기화 실패 (Phase 69)**: 장보기 추가·수정·삭제는 서버 응답을 Room에 바로 반영하고, `냉장고에 넣기`는 입고한 장보기 행을 기기에서 먼저 지웁니다. 그 뒤 목록·재고·변경 이력 새로고침이 실패해도 동작은 성공으로 안내하므로, 다시 눌러 같은 항목이 두 번 추가되거나 `409 SHOPPING_ITEM_ALREADY_MOVED`가 나지 않습니다. 장보기 목록도 품목과 같은 가구별 변경 번호를 써서, 요청 뒤 끝난 변경을 늦게 도착한 목록으로 덮어쓰지 않습니다.
+- **AI 추천 부족 재료 추가 중복 (Phase 72)**: `오늘 메뉴`의 `부족 재료 N개 장보기에 추가`는 서버가 받은 재료를 그대로 추가하므로, 요청이 끝날 때까지 버튼을 비활성화하고 진행 중 다시 누른 요청은 보내지 않습니다. 성공하면 추가한 재료의 체크를 풀어 다시 눌러도 같은 재료가 두 번 들어가지 않습니다.
 - **앱 업데이트 (Phase 55)**: Room 스키마를 저장소에 보관하고 v6 이후 버전은 `Migration`을 작성하도록 바꿔, 앱 업데이트로 DB 구조가 바뀌어도 대기 체크가 경고 없이 지워지지 않습니다.
 
 ---
@@ -99,6 +100,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 72 — `부족 재료 N개 장보기에 추가` 진행 중 버튼 비활성·중복 요청 방지, 성공 뒤 선택 해제 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
 | 2026-12-15 | Phase 69 — 장보기 추가·수정·삭제 응답 즉시 Room 반영, `냉장고에 넣기` 후 장보기 행 먼저 삭제, 뒤따르는 동기화 실패를 성공으로 처리, 늦은 목록 응답 무시 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-14 | Phase 63 — 여러 항목 `냉장고에 넣기` 시 장보기 행·합칠 품목 행을 id 순으로 먼저 잠가 교착 방지 | `docs/03-features/04-shopping-list.md`, `server/src/routes/shopping_items.rs` |
 | 2026-12-14 | Phase 64 — 세션 만료 시 보내지 못한 체크를 사용자와 함께 보관, 같은 사용자 재로그인 때 전송·다른 사용자면 삭제(3.1) | `android/app/src/main/java/com/fridge/manager/core/datastore/PendingPurchaseVault.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

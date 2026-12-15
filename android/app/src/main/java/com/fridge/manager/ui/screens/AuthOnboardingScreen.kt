@@ -91,6 +91,8 @@ fun AuthOnboardingScreen(
     onDevLogin: (String) -> Unit,
     onCreateHousehold: (name: String, createDefaultLocations: Boolean) -> Unit,
     onJoinHousehold: (String) -> Unit,
+    // Phase 72: 우리집 만들기·참여 요청 중(두 번 눌러 가구가 2개 생기지 않게 버튼 비활성)
+    isSettingUpHousehold: Boolean = false,
 ) {
     val clipboardManager = LocalClipboardManager.current
     var authTab by remember { mutableIntStateOf(0) } // 0: 로그인, 1: 가족 등록
@@ -589,11 +591,11 @@ fun AuthOnboardingScreen(
 
                     Button(
                         onClick = {
-                            if (householdName.isNotBlank()) {
+                            if (householdName.isNotBlank() && !isSettingUpHousehold) {
                                 onCreateHousehold(householdName.trim(), createDefaultLocations)
                             }
                         },
-                        enabled = householdName.isNotBlank(),
+                        enabled = householdName.isNotBlank() && !isSettingUpHousehold,
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FreshKitchenColors.Primary,
@@ -603,6 +605,14 @@ fun AuthOnboardingScreen(
                             .fillMaxWidth()
                             .height(50.dp),
                     ) {
+                        if (isSettingUpHousehold) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Text("냉장고 공간 생성하기", style = MaterialTheme.typography.labelLarge)
                         Spacer(Modifier.width(6.dp))
                         Icon(
@@ -715,8 +725,10 @@ fun AuthOnboardingScreen(
                     }
 
                     Button(
-                        onClick = { if (inviteCode.isNotBlank()) onJoinHousehold(inviteCode.trim()) },
-                        enabled = inviteCode.isNotBlank(),
+                        onClick = {
+                            if (inviteCode.isNotBlank() && !isSettingUpHousehold) onJoinHousehold(inviteCode.trim())
+                        },
+                        enabled = inviteCode.isNotBlank() && !isSettingUpHousehold,
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (inviteCode.isNotBlank()) {

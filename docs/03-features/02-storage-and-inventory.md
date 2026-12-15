@@ -173,6 +173,8 @@
 - **품목 동작 오류 문구**: 수량 변경·소비·폐기·장소 이동·초대 코드 생성이 실패하면 서버 오류 메시지 → 연결 문제 안내 → 기본 문구(`수량 변경에 실패했습니다.` 등) 순으로 보여 줍니다. OkHttp 영문 문구나 `HTTP 409` 같은 Retrofit 문구는 보여 주지 않습니다(`NetworkErrorMessages.userMessage`).
 - **동작 성공 후 이력 새로고침**: 소비·폐기·수량 변경·이동이 성공한 뒤 변경 이력 새로고침이 실패해도 동작 실패로 안내하지 않습니다.
 - **늦은 새로고침 응답 (Phase 69)**: 품목·보관 장소 목록은 가구별 변경 번호를 둡니다. 서버가 성공한 변경(등록·수정·수량 변경·이동·소비·폐기·묶음 변경, 보관 장소 추가·수정·삭제, 카테고리 삭제)은 Room 반영과 함께 번호를 올리고, 목록 새로고침은 요청을 보내기 전 번호를 읽어 두었다가 응답이 왔을 때 번호가 그대로일 때만 Room을 통째로 바꿉니다. 그 사이 변경이 있었으면 늦은 응답은 버리고 한 번 더 받으며, 그래도 겹치면 캐시를 그대로 두고 다음 새로고침에 맡깁니다. 유통기한 알림 워커도 같은 동기화를 씁니다.
+- **기본 유통기한 날짜·동기화 실패 문구 (Phase 72)**: `등록` 탭의 기본 유통기한 날짜(오늘 + 7일)도 기기 시간대가 아니라 KST 오늘 기준입니다. 동기화 안내 띠는 시간 초과·연결 문제·서버 오류가 아닌 예외에도 예외 원문 대신 `동기화에 실패해 오프라인 캐시를 표시 중입니다.`를 보여 줍니다.
+- **가구 전환 뒤 늦은 결과 (Phase 72)**: 가구 A에서 시작한 소비·폐기·수량 변경·묶음 작업의 `다시 담기` 안내, 월별 통계, 변경 이력은 결과가 도착했을 때 A가 아직 현재 가구일 때만 반영합니다. 품목 등록·묶음 추가 중 B로 전환하면 B의 등록 입력은 지우지 않습니다.
 - **성공 후 동기화 실패 (Phase 69)**: 보관 장소 추가·수정은 서버 응답을 Room에 먼저 넣고, 보관 장소 추가·수정·삭제와 카테고리 삭제 뒤의 목록·이력 새로고침은 실패해도 기록만 남기고 동작은 성공으로 안내합니다(다음 새로고침에 맞춰짐).
 
 ---
@@ -181,6 +183,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 72 — 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거, 가구 전환 뒤 이전 가구 결과(다시 담기 안내·통계·이력·등록 초안 초기화) 반영 안 함 | `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 69 — 가구별 변경 번호로 늦은 품목·보관 장소 목록 응답이 방금 한 변경을 덮어쓰지 않게 함, 보관 장소·카테고리 변경 후 동기화 실패를 성공으로 처리 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/HouseholdSyncGuard.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt` |
 | 2026-11-21 | Android 전량 소비(`consumeItem`) 호출 시 Retrofit `@Body` null 전달 오류 수정 및 소비·폐기 완료 스낵바 피드백 추가 | `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-11-21 | 식재료 카드 클릭 시 상세정보 모달 바텀시트(`FoodItemDetailSheetContent`) 표시 명세 및 Android UI 구현 반영 | `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `docs/04-guides/05-ui-design-guidelines.md` |

@@ -109,6 +109,19 @@ class MainViewModel @Inject constructor(
     /** Phase 64: 세션 만료 정리와 로그인이 겹쳐 새 세션을 지우지 않게 직렬화한다. */
     private val sessionMutex = Mutex()
 
+    /** Phase 72: 늦게 도착한 가구 A 결과를 가구 B 화면에 반영하지 않기 위한 확인. */
+    private val householdCheck = CurrentHouseholdCheck { tokenStorage.getCurrentHouseholdId() }
+
+    private suspend fun isCurrentHousehold(hhId: Long): Boolean = householdCheck.isCurrent(hhId)
+
+    /** Phase 72: `새 우리집 만들기`·`참여하기` 진행 중(중복 실행 방지·버튼 비활성). */
+    private val householdSetupFlag = InFlightFlag()
+    val isSettingUpHousehold: StateFlow<Boolean> = householdSetupFlag.active
+
+    /** Phase 72: `부족 재료 N개 장보기에 추가` 진행 중(중복 실행 방지·버튼 비활성). */
+    private val addMissingFlag = InFlightFlag()
+    val isAddingMissing: StateFlow<Boolean> = addMissingFlag.active
+
     val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
 
     val isLoggedIn: StateFlow<String?> = tokenStorage.accessTokenFlow
@@ -575,22 +588,37 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun createHousehold(name: String, createDefaultLocations: Boolean = true) = viewModelScope.launch {
-        runCatchingCancellable {
-            repository.createHousehold(name, createDefaultLocations)
-            _households.value = repository.fetchAndSelectHousehold()
-            ensureNotificationScheduleSynced()
-            refreshAll(force = false, showIndicator = false)
-        }.onFailure { _message.value = readableError(it, "가구 생성 실패") }
+    fun createHousehold(name: String, createDefaultLocations: Boolean = true) {
+        // Phase 72: 느린 네트워크에서 두 번 눌러 가구가 2개 생기지 않게 한다
+        if (!householdSetupFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                runCatchingCancellable {
+                    repository.createHousehold(name, createDefaultLocations)
+                    _households.value = repository.fetchAndSelectHousehold()
+                    ensureNotificationScheduleSynced()
+                    refreshAll(force = false, showIndicator = false)
+                }.onFailure { _message.value = readableError(it, "가구 생성 실패") }
+            } finally {
+                householdSetupFlag.finish()
+            }
+        }
     }
 
-    fun joinHousehold(code: String) = viewModelScope.launch {
-        runCatchingCancellable {
-            repository.joinHousehold(code)
-            _households.value = repository.fetchAndSelectHousehold()
-            ensureNotificationScheduleSynced()
-            refreshAll(force = false, showIndicator = false)
-        }.onFailure { _message.value = readableError(it, "초대 참여 실패") }
+    fun joinHousehold(code: String) {
+        if (!householdSetupFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                runCatchingCancellable {
+                    repository.joinHousehold(code)
+                    _households.value = repository.fetchAndSelectHousehold()
+                    ensureNotificationScheduleSynced()
+                    refreshAll(force = false, showIndicator = false)
+                }.onFailure { _message.value = readableError(it, "초대 참여 실패") }
+            } finally {
+                householdSetupFlag.finish()
+            }
+        }
     }
 
     fun refreshAll(force: Boolean = true, showIndicator: Boolean = false) {
@@ -773,9 +801,8 @@ class MainViewModel @Inject constructor(
             is HttpException ->
                 repository.extractErrorMessage(err)
                     ?: "서버 오류가 발생했습니다 (HTTP ${err.code()})."
-            else ->
-                err.message?.takeIf { it.isNotBlank() }
-                    ?: "동기화에 실패해 오프라인 캐시를 표시 중입니다."
+            // Phase 72: 예외 원문(영문·내부 정보)을 보여 주지 않는다
+            else -> SYNC_FAILURE_FALLBACK
         }
     }
 
@@ -791,11 +818,15 @@ class MainViewModel @Inject constructor(
         private const val MENU_POLL_INTERVAL_MS = 2_000L
         private const val MENU_POLL_MAX_ATTEMPTS = 130
         private const val RECONNECT_SYNC_DELAY_MS = 1_500L
+        internal const val SYNC_FAILURE_FALLBACK = "동기화에 실패해 오프라인 캐시를 표시 중입니다."
         internal const val SESSION_EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
     }
 
     fun switchHousehold(householdId: Long) = viewModelScope.launch {
         if (tokenStorage.getCurrentHouseholdId() == householdId) return@launch
+        // Phase 72: 새 가구 id 를 먼저 저장한다. 이후 도착한 이전 가구 결과는 isCurrentHousehold 에서 걸러지고,
+        // 그 전에 도착한 결과는 아래에서 비운다(저장 뒤 비우기까지 중단 지점 없음).
+        tokenStorage.saveCurrentHouseholdId(householdId)
         secondaryRefreshJob?.cancel()
         secondaryRefreshJob = null
         menuPollingJob?.cancel()
@@ -816,7 +847,6 @@ class MainViewModel @Inject constructor(
         _aiUsage.value = null
         _freeQuotaNotice.value = null
         addItemDraft.reset()
-        tokenStorage.saveCurrentHouseholdId(householdId)
         refreshAll(force = false, showIndicator = false)
     }
 
@@ -985,16 +1015,24 @@ class MainViewModel @Inject constructor(
             }
             repository.createItem(hhId, finalRequest)
         }.onSuccess {
+            // Phase 72: 등록 중 다른 가구로 전환했으면 새 가구의 입력 내용을 지우지 않는다
+            // (전환 때 초안은 이미 비웠고 등록 중 표시도 풀렸다)
+            if (!isCurrentHousehold(hhId)) {
+                _message.value = "'${request.name}'을(를) 이전 우리집에 등록했어요."
+                return@onSuccess
+            }
             // 등록이 끝난 뒤에만 초안을 비운다 (AI 가져오기 대기열이 있으면 다음 품목을 채움)
             // Phase 30: 등록 탭에 머물러 연속 등록할 수 있도록 결과는 스낵바로 알린다
             addItemDraft.onSubmitSucceeded()
             _message.value = "'${request.name}'을(를) 등록했어요."
-            runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
+            refreshActivitiesQuietly(hhId)
         }.onFailure {
             // 실패 시 입력은 그대로 두고 등록 버튼 위에 오류를 표시한다
             val text = readableError(it, "품목 등록에 실패했습니다.")
-            addItemDraft.isSubmitting = false
-            addItemDraft.submitError = text
+            if (isCurrentHousehold(hhId)) {
+                addItemDraft.isSubmitting = false
+                addItemDraft.submitError = text
+            }
             _message.value = text
         }
     }
@@ -1021,9 +1059,18 @@ class MainViewModel @Inject constructor(
         }
         if (added > 0) {
             runCatchingCancellable { repository.syncItems(hhId) }
-            runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
+            refreshActivitiesQuietly(hhId)
         }
         val error = failure
+        // Phase 72: 진행 중 다른 가구로 전환했으면 새 가구의 입력 내용은 건드리지 않고 결과만 알린다
+        if (!isCurrentHousehold(hhId)) {
+            _message.value = if (error == null) {
+                SameItemMatcher.mergeSuccessMessage(target.name, added)
+            } else {
+                readableError(error, "묶음 추가에 실패했습니다.")
+            }
+            return@launch
+        }
         if (error == null) {
             addItemDraft.onSubmitSucceeded()
             _message.value = SameItemMatcher.mergeSuccessMessage(target.name, added)
@@ -1063,8 +1110,24 @@ class MainViewModel @Inject constructor(
 
     /** 품목 동작이 성공한 뒤 변경 이력만 다시 받는다. 실패해도 동작 결과 안내는 바꾸지 않는다. */
     private suspend fun refreshActivitiesQuietly(hhId: Long) {
-        runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
+        runCatchingCancellable {
+            val list = repository.getActivities(hhId)
+            // Phase 72: 그사이 가구를 바꿨으면 이전 가구 이력을 보여 주지 않는다
+            if (isCurrentHousehold(hhId)) _activities.value = list
+        }
     }
+
+    /** Phase 72: 월별 통계를 다시 받되, 그사이 가구를 바꿨으면 반영하지 않는다. */
+    private suspend fun refreshMonthlyStatsQuietly(hhId: Long) {
+        runCatchingCancellable {
+            val stats = repository.getMonthlyItemStats(hhId)
+            if (isCurrentHousehold(hhId)) _monthlyStats.value = stats
+        }
+    }
+
+    /** Phase 72: 다 쓴 품목 다시 담기 안내. 시작한 가구가 아직 현재 가구일 때만 띄운다. */
+    private suspend fun showReaddPrompt(hhId: Long, item: FoodItem): Boolean =
+        householdCheck.ifCurrent(hhId) { _readdPromptItem.value = item }
 
     /**
      * Phase 69: 서버 변경이 성공한 뒤의 목록·활동 새로고침. 실패해도 동작을 실패로 알리지 않는다
@@ -1086,8 +1149,8 @@ class MainViewModel @Inject constructor(
             val next = item.quantity + delta
             if (next <= 0.0) {
                 repository.consumeItem(hhId, item.id)
-                _readdPromptItem.value = item
-                runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
+                showReaddPrompt(hhId, item)
+                refreshMonthlyStatsQuietly(hhId)
             } else {
                 repository.updateQuantity(hhId, item.id, next)
             }
@@ -1120,10 +1183,8 @@ class MainViewModel @Inject constructor(
             if (isPartial) {
                 _message.value = "먹고 남은 양을 기록했습니다."
             } else {
-                runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
-                if (targetItem != null) {
-                    _readdPromptItem.value = targetItem
-                } else {
+                refreshMonthlyStatsQuietly(hhId)
+                if (targetItem == null || !showReaddPrompt(hhId, targetItem)) {
                     _message.value = "소비 완료 처리했습니다."
                 }
             }
@@ -1137,10 +1198,8 @@ class MainViewModel @Inject constructor(
             repository.discardItem(hhId, itemId)
         }.onSuccess {
             refreshActivitiesQuietly(hhId)
-            runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
-            if (targetItem != null) {
-                _readdPromptItem.value = targetItem
-            } else {
+            refreshMonthlyStatsQuietly(hhId)
+            if (targetItem == null || !showReaddPrompt(hhId, targetItem)) {
                 _message.value = "폐기 처리했습니다."
             }
         }.onFailure { _message.value = readableError(it, "폐기 처리에 실패했습니다.") }
@@ -1159,11 +1218,10 @@ class MainViewModel @Inject constructor(
         val targetItem = activeItems.value.find { it.id == itemId }
         runCatchingCancellable {
             val status = action(hhId)
-            runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
+            refreshActivitiesQuietly(hhId)
             if (status != "ACTIVE") {
-                runCatchingCancellable { _monthlyStats.value = repository.getMonthlyItemStats(hhId) }
-                if (targetItem != null) {
-                    _readdPromptItem.value = targetItem
+                refreshMonthlyStatsQuietly(hhId)
+                if (targetItem != null && showReaddPrompt(hhId, targetItem)) {
                     return@runCatchingCancellable
                 }
             }
@@ -1250,7 +1308,9 @@ class MainViewModel @Inject constructor(
     fun generateInviteCode() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
-            _inviteCode.value = repository.createInvite(hhId)
+            val code = repository.createInvite(hhId)
+            // Phase 72: 전환한 가구 화면에서 이전 가구 초대 코드를 공유하지 않게 한다
+            if (isCurrentHousehold(hhId)) _inviteCode.value = code
         }.onFailure { _message.value = readableError(it, "초대 코드 생성에 실패했습니다.") }
     }
 
@@ -1388,25 +1448,35 @@ class MainViewModel @Inject constructor(
     fun refreshMenuRecommendations() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
-            _menuRecommendations.value = repository.getMenuRecommendations(hhId)
+            val list = repository.getMenuRecommendations(hhId)
+            if (isCurrentHousehold(hhId)) _menuRecommendations.value = list
         }
-        runCatchingCancellable {
-            _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
-        }
+        loadAiMenuStatus(hhId)
         loadAiUsage(hhId)
     }
 
     /** Phase 24: 무료 AI 사용량 대시보드 수동 새로고침 (바텀시트 진입·당겨서 새로고침). */
     fun refreshAiUsage() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+        loadAiMenuStatus(hhId)
         loadAiUsage(hhId)
+    }
+
+    private suspend fun loadAiMenuStatus(hhId: Long) {
+        runCatchingCancellable {
+            val status = repository.getAiMenuStatus(hhId)
+            if (isCurrentHousehold(hhId)) _aiMenuStatus.value = status
+        }
     }
 
     private suspend fun loadAiUsage(hhId: Long) {
         _isAiUsageLoading.value = true
         try {
-            runCatchingCancellable { _aiUsage.value = repository.getAiMenuUsage(hhId) }
+            runCatchingCancellable {
+                val usage = repository.getAiMenuUsage(hhId)
+                // Phase 72: 그사이 가구를 바꿨으면 이전 가구 사용량을 보여 주지 않는다
+                if (isCurrentHousehold(hhId)) _aiUsage.value = usage
+            }
         } finally {
             _isAiUsageLoading.value = false
         }
@@ -1423,8 +1493,9 @@ class MainViewModel @Inject constructor(
 
     /** 비동기 FAILED / 동기 429 공통: 최신 quotas로 보완한 무료 한도 소진 안내 상태 구성. */
     private suspend fun applyFreeQuotaExhausted(hhId: Long, parsed: FreeQuotaExhaustedNotice?, fallbackMessage: String?) {
-        runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+        loadAiMenuStatus(hhId)
         loadAiUsage(hhId)
+        if (!isCurrentHousehold(hhId)) return
         val quotas = _aiUsage.value?.quotas?.takeIf { it.isNotEmpty() } ?: _aiMenuStatus.value?.quotas.orEmpty()
         _freeQuotaNotice.value = AiUsageLogic.buildFreeQuotaNotice(parsed, fallbackMessage, quotas)
     }
@@ -1615,12 +1686,32 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Phase 72: 서버는 받은 재료를 그대로 추가하므로 진행 중에 다시 누르면 같은 재료가 두 번 들어간다.
+     * 진행 중에는 무시하고([isAddingMissing] 로 버튼 비활성), 성공하면 [onAdded] 로 화면의 선택을 비운다.
+     */
     fun addMissingIngredientsToShopping(
         recommendationId: Long,
         selectedIngredients: List<MissingIngredient>,
-    ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        if (selectedIngredients.isEmpty()) return@launch
+        onAdded: () -> Unit = {},
+    ) {
+        if (selectedIngredients.isEmpty()) return
+        if (!addMissingFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                addMissingIngredients(recommendationId, selectedIngredients, onAdded)
+            } finally {
+                addMissingFlag.finish()
+            }
+        }
+    }
+
+    private suspend fun addMissingIngredients(
+        recommendationId: Long,
+        selectedIngredients: List<MissingIngredient>,
+        onAdded: () -> Unit,
+    ) {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         runCatchingCancellable {
             val entries = selectedIngredients.map { ing ->
                 val nearbyBest = ing.nearbyMartOptions.firstOrNull()
@@ -1644,6 +1735,7 @@ class MainViewModel @Inject constructor(
             )
             refreshAfterChange(hhId, shopping = true)
             _message.value = "부족한 재료 ${addedCount}개를 장보기 리스트에 추가했습니다."
+            if (isCurrentHousehold(hhId)) onAdded()
         }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
 

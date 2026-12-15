@@ -146,7 +146,9 @@ fun TodayMenuScreen(
         fridgeOnly: Boolean,
         providerPreference: AiProviderPreference?,
     ) -> Unit,
-    onAddMissingToShopping: (Long, List<MissingIngredient>) -> Unit,
+    // Phase 72: 성공하면 세 번째 인자(onAdded)를 불러 선택을 비운다
+    onAddMissingToShopping: (Long, List<MissingIngredient>, () -> Unit) -> Unit,
+    isAddingMissing: Boolean = false,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -706,6 +708,7 @@ fun TodayMenuScreen(
                                     },
                                     onPlayVideo = { videoId, title -> playingVideo = videoId to title },
                                     onAddMissingToShopping = onAddMissingToShopping,
+                                    isAddingMissing = isAddingMissing,
                                 )
                             }
                         }
@@ -992,7 +995,8 @@ private fun RecommendedMenuCard(
     onToggleExpanded: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onPlayVideo: (videoId: String, title: String?) -> Unit,
-    onAddMissingToShopping: (Long, List<MissingIngredient>) -> Unit,
+    onAddMissingToShopping: (Long, List<MissingIngredient>, () -> Unit) -> Unit,
+    isAddingMissing: Boolean,
 ) {
     val videoId = remember(menu.youtubeVideoId, menu.youtubeUrl) {
         TodayMenuLogic.resolveYoutubeVideoId(menu.youtubeVideoId, menu.youtubeUrl)
@@ -1231,15 +1235,26 @@ private fun RecommendedMenuCard(
                         }
 
                         OutlinedButton(
-                            onClick = { onAddMissingToShopping(recommendationId, selectedMissing) },
-                            enabled = selectedMissing.isNotEmpty(),
+                            onClick = {
+                                val names = selectedMissing.map { it.name }
+                                onAddMissingToShopping(recommendationId, selectedMissing) {
+                                    // Phase 72: 추가한 재료는 선택을 풀어 다시 눌러도 중복 추가되지 않게 한다
+                                    names.forEach { selectedMap[it] = false }
+                                }
+                            },
+                            // Phase 72: 추가 중에는 다시 누를 수 없다
+                            enabled = selectedMissing.isNotEmpty() && !isAddingMissing,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp),
                             shape = FreshKitchenShapes.Control,
                             border = BorderStroke(
                                 1.dp,
-                                if (selectedMissing.isNotEmpty()) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
+                                if (selectedMissing.isNotEmpty() && !isAddingMissing) {
+                                    FreshKitchenColors.Primary
+                                } else {
+                                    FreshKitchenColors.BorderSubtle
+                                },
                             ),
                         ) {
                             Icon(

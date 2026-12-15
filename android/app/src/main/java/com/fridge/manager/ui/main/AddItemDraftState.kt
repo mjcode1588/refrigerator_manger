@@ -8,6 +8,8 @@ import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.item.LotDraftRow
 import com.fridge.manager.domain.item.ResolvedItemImport
+import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import java.time.Clock
 import java.time.LocalDate
 
 /**
@@ -20,7 +22,10 @@ import java.time.LocalDate
  * [resolveLocationId] / [resolveCategory] 로 기본값을 정한다.
  */
 @Stable
-class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
+class AddItemDraftState(
+    // Phase 72: 기본 유통기한 날짜는 기기 시간대가 아닌 한국 시간(KST) 기준
+    private val today: () -> LocalDate = { kstDate(Clock.systemUTC()) },
+) {
     /**
      * Phase 30: `냉장고` 탭의 `품목 추가` 버튼으로 들어올 때 넘겨받은 기본 보관 장소.
      * 사용자가 장소를 직접 고르기 전까지만 쓰이며 [hasContent] 에는 포함하지 않는다.
@@ -223,3 +228,6 @@ class AddItemDraftState(private val today: () -> LocalDate = LocalDate::now) {
         const val FALLBACK_CATEGORY = "ETC"
     }
 }
+
+/** Phase 72: 기기 시간대와 관계없이 [clock] 시각의 한국 날짜. */
+internal fun kstDate(clock: Clock): LocalDate = LocalDate.now(clock.withZone(CalculateDDayUseCase.KST_ZONE))
