@@ -1523,12 +1523,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase120ImageCacheTest` 5개·`Phase120ResilientDnsTest` 8개·`Phase120ReconnectSyncGateTest` 3개·`Phase120DownloadProgressThrottleTest` 4개 추가(전체 664개 통과), `assembleDebug` 성공. 실기기 확인은 미실시.
 
+### Phase 121: 앱 보안 소품목 — 초대 코드 클립보드, 외부 링크 https, 영상 화면 이동 범위, 인증 화면 캡처, 잠금 화면 알림, 릴리스 로그 (Android)
+2026-12-15 Android 보안 점검 결과입니다. 높음·중간 없음. 딥 링크 없음, 외부에서 받은 인텐트로 로그아웃·가구 전환·링크 열기 불가, 진단 기록에 헤더·토큰·쿼리 없음, 앱 내 업데이트 해시·서명·호스트 검사, 내보낸 구성 요소 보호는 문제 없음.
+- [ ] **초대 코드 클립보드(낮음)**: 초대 코드를 민감 표시 없이 복사해 Android 13+ 미리보기·다른 앱에 노출 → 민감 클립 표시
+- [ ] **외부 링크 https(낮음)**: AI가 준 `http` 레시피 링크를 그대로 외부 브라우저로 엶 → `https`로 올려서 열기
+- [ ] **영상 화면 이동 범위(낮음)**: 영상 플레이어 WebView 안에서 `*.google.com` 등 넓은 도메인으로 페이지 이동 가능 → 페이지 이동은 YouTube 도메인만, 그 밖은 외부 브라우저
+- [ ] **인증 화면 캡처(낮음)**: 가입 코드·비밀번호를 보이게 한 상태가 스크린샷·최근 앱 미리보기에 남을 수 있음 → 인증 화면에서 `FLAG_SECURE`
+- [ ] **잠금 화면 알림(낮음)**: 알림 공개 범위를 지정하지 않음 → 잠금 화면용 공개 버전(품목 이름 없이 개수만)
+- [ ] **릴리스 로그(낮음)**: 릴리스에 예외 전체를 남기는 `Log.w` → 릴리스에서 `android.util.Log` 호출 제거 규칙
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 121 등록(구현 전)** — Android 보안 점검(높음·중간 없음): 초대 코드 클립보드, 외부 링크 https, 영상 화면 이동 범위, 인증 화면 캡처, 잠금 화면 알림, 릴리스 로그. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 120 구현** — Android 성능: 사진 전용 OkHttp HTTP 디스크 캐시(50MB, 서버 `private, max-age=3600` 존중)·표시 크기 디코딩(`inSampleSize`)·주소+크기 메모리 캐시, `enqueue`+취소 가능한 사진 요청, 실패 사진 주소 5분 기억·로그아웃/가구 전환 캐시 비움, DNS 실패 시 기억한 주소 먼저·DoH 백그라운드 갱신·캐시 없을 때 동시 조회·바뀔 때만 저장, `collectAsStateWithLifecycle`·다시 연결 동기화는 앱이 보일 때만, Room 목록 변환 `Dispatchers.Default`·사진 주소 기준 한 번 계산, 크기 모르는 APK 진행 갱신 간격. JVM 테스트 20개 추가(전체 664개). (`android/app/src/main/java/com/fridge/manager/core/media/RemoteImageLoader.kt`, `android/app/src/main/java/com/fridge/manager/core/media/RemoteImageCache.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ResilientDns.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 120 등록(구현 전)** — Android 성능 점검: 사진 캐시·크기 맞춤 디코딩, 사진 요청 취소, 실패 사진 재요청, DNS 대체 순서, 백그라운드 수집, 품목 변환 스레드, 내려받기 진행 갱신. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 119 구현** — 서버: 동기 AI 실패 응답에서 `hint`·`error_type`·`model` 제거(로그에만), 가림 규칙에 `AIza…`·가려진 `sk-…` 키 추가, AI 작업을 요청 id 범위·`ai_job` 추적 구간에서 실행하고 워커 호출에 `X-Request-ID`, 버린 메뉴 이름 대신 순번, 오류 원문 로그 가림·500자 제한(`openai_status_error` 본문 포함), 처리기 패닉 내용 기록·AI 작업 패닉 이중 기록 제거, 중복 키 충돌 debug, 워커 대체 사유에 가린 단계·힌트. 워커: `logging.basicConfig`(`LOG_LEVEL`), 실패 로그에 요청 id. SQLite·PostgreSQL 각 355개, 워커 pytest 60개 통과. (`server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/src/ai/worker.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/error.rs`, `server/src/lib.rs`, `server/tests/phase119.rs`, `server/tests/ai_py_worker.rs`, `server/tests/ai_menu_api.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `docs/04-guides/03-testing-strategy.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/01-backend-setup.md`)
