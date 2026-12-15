@@ -1535,12 +1535,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 122: 문서를 코드와 맞춤 — AI 오류 상세, 재료 이름 규칙, 이동 개수 한도, 빠진 오류 코드, 잠금 남은 시간, 환경 변수 예시, 테스트 수 표 (문서)
 2026-12-15 Phase 100~120 문서·코드 대조 결과입니다. 로드맵 구조(결과 줄·구현/등록 순서·병합 표시)와 새 오류 코드·날짜 범위·제어 문자 규칙 대부분은 일치.
-- [ ] **API 명세(중간)**: 동기 AI 오류 상세(Phase 119 이후 `stage`·`elapsed_ms`만), 공통 오류 예시의 `error_type`·`model`, 부족 재료 이름 제어 문자(Phase 116: 공백으로 바꿈), `move-to-inventory` 1~50개(`too_short`·`too_long`), `AI_RATE_LIMITED` 판정(상태 429), 추천 생성 행에 `NO_MENU_FOUND`, 빠진 오류 코드(`MENU_RECOMMENDATION_NOT_FOUND`·`INVALID_INBOX_KEY`·`CATEGORY_CODE_GENERATION_FAILED`), Phase 112·116·119 변경 이력, 표 행에 붙은 목록 줄 정리
-- [ ] **기능 문서(낮음)**: 인증 문서에 계정 잠금 남은 시간(Phase 111 서버), 장보기 문서 표 행에 붙은 목록 줄
-- [ ] **환경 변수 예시(낮음)**: `.env.example`에 워커 `LOG_LEVEL` 안내, `MEDIA_MAX_*` 주석에 업로드 주소 발급 검사 포함
-- [ ] **Android 설정 문서(낮음)**: `targetSdk` 36
-- [ ] **테스트 전략 문서(낮음)**: 상단 표 단위·통합 테스트 수(77·278), 마이그레이션 `0016`까지, Phase 115 Android 수 표기(병합 전 브랜치 기준), Phase 111 서버 변경 이력
-- [ ] **테스트**: 문서만 변경(코드 테스트 영향 없음)
+- [x] **API 명세(중간)**: 동기 AI 오류 상세(Phase 119 이후 `stage`·`elapsed_ms`만), 공통 오류 예시의 `error_type`·`model`, 부족 재료 이름 제어 문자(Phase 116: 공백으로 바꿈), `move-to-inventory` 1~50개(`too_short`·`too_long`), `AI_RATE_LIMITED` 판정(상태 429), 추천 생성 행에 `NO_MENU_FOUND`, 빠진 오류 코드(`MENU_RECOMMENDATION_NOT_FOUND`·`INVALID_INBOX_KEY`·`CATEGORY_CODE_GENERATION_FAILED`), Phase 112·116·119 변경 이력, 표 행에 붙은 목록 줄 정리
+  - 결과: `04-api-spec.md` — 공통 오류 예시에서 `error_type`·`model` 제거·작업 마감 `AI_TIMEOUT`은 빈 `details` 안내, AI 호출 오류 `details`를 `stage`·`elapsed_ms`로(`AI_NOT_CONFIGURED`는 `stage`만, `client_facing_ai_error`), 한 줄 필드 제어 문자 규칙은 부족 재료 단위만·부족 재료 이름은 Phase 116 공백 치환(`strip_required(generated)`), `move-to-inventory` `items` 1~50개(`too_short`·`too_long`, `loc ["body","items"]`), `AI_RATE_LIMITED`는 문구 `ratelimit`·`quota` 또는 HTTP 상태 `429`, 추천 생성 행에 `422 NO_MENU_FOUND`, 추천 상세·`add-to-shopping` `404 MENU_RECOMMENDATION_NOT_FOUND`, 진단·의견 조회 `401 INVALID_INBOX_KEY`, 카테고리 생성 `500 CATEGORY_CODE_GENERATION_FAILED`, 묶음 오류 코드(`INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY`·`LOT_NOT_FOUND`)는 `06-item-lots.md` 안내, 변경 이력에 Phase 112·116·119·122 행, 표 행에 붙은 `2026-12-14` 목록 줄을 별도 행으로.
+- [x] **기능 문서(낮음)**: 인증 문서에 계정 잠금 남은 시간(Phase 111 서버), 장보기 문서 표 행에 붙은 목록 줄
+  - 결과: `01-auth-and-household.md` 계정 잠금에 남은 시간(문구의 분 — 올림·최소 1, `details.retry_after_seconds` 남은 초), `04-shopping-list.md` 변경 이력 Phase 16 행에 붙은 목록 줄을 별도 행으로. 두 문서 변경 이력 추가.
+- [x] **환경 변수 예시(낮음)**: `.env.example`에 워커 `LOG_LEVEL` 안내, `MEDIA_MAX_*` 주석에 업로드 주소 발급 검사 포함
+  - 결과: `server/.env.example` 워커 절에 주석 `# LOG_LEVEL=INFO`(`compose.prod.yml` `ai-worker`가 넘기지 않아 운영 워커는 기본 INFO), `MEDIA_MAX_*` 주석에 `photo-upload-url` `detail_size_bytes`·`thumb_size_bytes` 상한(Phase 108).
+- [x] **Android 설정 문서(낮음)**: `targetSdk` 36
+  - 결과: `02-android-setup.md` 최소 지원 SDK 항목을 `targetSdk = 36`·`compileSdk = 36`(`android/app/build.gradle.kts`)으로, 변경 이력 추가.
+- [x] **테스트 전략 문서(낮음)**: 상단 표 단위·통합 테스트 수(77·278), 마이그레이션 `0016`까지, Phase 115 Android 수 표기(병합 전 브랜치 기준), Phase 111 서버 변경 이력
+  - 결과: 2.1절 표 단위 77개·통합 278개(`server/src`·`server/tests`의 `#[test]`·`#[tokio::test]` 수, 합 355개)·마이그레이션 `0001`~`0016`(`server/src/db/migrate.rs`), Phase 115 Android 609개에 `병합 후 622` 표시(3.38절·변경 이력), Phase 111 서버 기록(`input_validation.rs` `retry_after_seconds` 검사), 상단 Phase 122 변경 이력.
+- [x] **테스트**: 문서만 변경(코드 테스트 영향 없음)
+  - 결과: 문서·`.env.example` 주석만 변경, 코드 변경 없음(테스트 실행 불필요).
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1548,6 +1554,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 122 구현** — 문서를 코드와 맞춤(코드 변경 없음): API 명세 동기 AI 오류 상세(`stage`·`elapsed_ms`)·공통 오류 예시·부족 재료 이름 제어 문자(Phase 116 공백 치환)·`move-to-inventory` 1~50개·`AI_RATE_LIMITED` 판정·`NO_MENU_FOUND`·빠진 오류 코드(`MENU_RECOMMENDATION_NOT_FOUND`·`INVALID_INBOX_KEY`·`CATEGORY_CODE_GENERATION_FAILED`)·Phase 112·116·119 변경 이력·표에 붙은 목록 줄, 인증 문서 잠금 남은 시간(Phase 111), 장보기 문서 표 정리, `.env.example` 워커 `LOG_LEVEL`·`MEDIA_MAX_*` 주석, Android `targetSdk` 36, 테스트 전략 단위 77·통합 278·마이그레이션 `0016`·Phase 115 Android 병합 후 622·Phase 111 서버 기록. (`docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `server/.env.example`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 122 등록(구현 전)** — Phase 100~120 문서·코드 대조: API 명세 AI 오류 상세·재료 이름 규칙·이동 개수 한도·빠진 오류 코드, 잠금 남은 시간, 환경 변수 예시, Android `targetSdk`, 테스트 수 표. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 121 등록(구현 전)** — Android 보안 점검(높음·중간 없음): 초대 코드 클립보드, 외부 링크 https, 영상 화면 이동 범위, 인증 화면 캡처, 잠금 화면 알림, 릴리스 로그. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 120 구현** — Android 성능: 사진 전용 OkHttp HTTP 디스크 캐시(50MB, 서버 `private, max-age=3600` 존중)·표시 크기 디코딩(`inSampleSize`)·주소+크기 메모리 캐시, `enqueue`+취소 가능한 사진 요청, 실패 사진 주소 5분 기억·로그아웃/가구 전환 캐시 비움, DNS 실패 시 기억한 주소 먼저·DoH 백그라운드 갱신·캐시 없을 때 동시 조회·바뀔 때만 저장, `collectAsStateWithLifecycle`·다시 연결 동기화는 앱이 보일 때만, Room 목록 변환 `Dispatchers.Default`·사진 주소 기준 한 번 계산, 크기 모르는 APK 진행 갱신 간격. JVM 테스트 20개 추가(전체 664개). (`android/app/src/main/java/com/fridge/manager/core/media/RemoteImageLoader.kt`, `android/app/src/main/java/com/fridge/manager/core/media/RemoteImageCache.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ResilientDns.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
