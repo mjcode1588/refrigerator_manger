@@ -843,12 +843,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: 14개 추가(`TokenRefresherTest` 4, `LogoutTokenRefreshTest` 1(Robolectric), `AppUpdateDecisionTest` 5, `InAppApkUpdaterTest` 4). 전체 `testDebugUnitTest` 346개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
+### Phase 78: 끝난 품목 다시 소비·폐기, 기한 없음 품목의 기한, 수량 반올림 (서버)
+2026-12-15 서버 품목·묶음 수량 교차 검토에서 확인한 항목입니다(SQLite 임시 테스트로 재현).
+- [ ] **끝난 품목 소비·폐기(높음)**: 소비·폐기된 품목에 다시 `consume`·`discard`를 보내면 200으로 상태가 서로 바뀌고 `finished_at`이 지금으로 바뀌어 월별 통계의 소비·폐기 수와 달이 바뀜, 활동 기록도 중복 → `ACTIVE`가 아니면 `409 ITEM_NOT_ACTIVE`. 묶음 경로(`lot_id` 소비, 묶음 수정·개봉·폐기·소비)도 같게
+- [ ] **기한 없음 품목의 기한(중간)**: `expiry_type: NONE`인데 묶음 없이 등록하거나 `PATCH expiry_date`로 기한을 넣으면 그대로 저장돼 임박 목록에 나옴 → 묶음 등록과 같이 `422`
+- [ ] **수량 반올림(낮음)**: 끝난 품목 `PATCH quantity`와 `initial_quantity`가 반올림 전 값을 저장(PostgreSQL은 반올림 규칙이 달라 5.005 → 5.01), 남은 수량 비교가 반올림 전 값 기준(`1.004`가 `1.00`보다 크다고 422) → `q2` 후 저장·비교
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- 보류: 끝난 품목에 묶음을 더하거나 장보기 `냉장고에 넣기`로 합치면 다시 `ACTIVE`가 되며 `finished_at`이 지워져 지난달 통계에서 빠짐. 새 품목으로 만들지, 통계를 활동 기록 기준으로 바꿀지 결정이 필요해 이번에는 하지 않음
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 78 등록(구현 전)** — 서버 품목·묶음 수량 교차 검토 결과: 끝난 품목 다시 소비·폐기, 기한 없음 품목의 기한, 수량 반올림. 끝난 품목 재활성화 시 지난달 통계 변화는 결정 필요로 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 77 구현** — 토큰 갱신·로그인 저장·지우기를 `TokenRefresher`로 모아 세션 번호로 묶음(로그아웃 뒤 늦게 끝난 갱신은 저장하지 않고 새 리프레시 토큰 폐기), 로그아웃 중 갱신되면 새 리프레시 토큰으로 한 번 더 폐기 요청, APK 다운로드 401이면 같은 갱신 경로로 한 번 갱신 후 재시도, 강제 업데이트 여부를 먼저 판단(최신 버전 코드 없을 때도 안내), 다운로드 중복 요청 무시·앱 시작 때 남은 APK 정리. 테스트 14개 추가(전체 `testDebugUnitTest` 346개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/TokenRefresher.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 76 구현** — 리프레시 회전 응답을 못 받은 앱의 유예 시간(기본 120초) 안 재시도는 후속 토큰이 살아 있으면 새 토큰 재발급(모든 기기 로그아웃 방지), `refresh_tokens.replaced_by_id`(마이그레이션 `0016_add_refresh_replaced_by`). `cargo test` SQLite·PostgreSQL 각 279개 통과. (`server/src/routes/auth.rs`, `server/src/config.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0016_add_refresh_replaced_by.sql`, `server/tests/auth_security.rs`, `server/tests/auth_households.rs`, `server/.env.example`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 76·77 등록(구현 전)** — Android 인증·업데이트 교차 검토 결과: 리프레시 응답 유실 시 모든 기기 로그아웃(76, 서버), 로그아웃 경합·APK 다운로드 토큰 만료·강제 업데이트 누락·다운로드 중복(77). (`docs/01-planning/02-roadmap.md`)
