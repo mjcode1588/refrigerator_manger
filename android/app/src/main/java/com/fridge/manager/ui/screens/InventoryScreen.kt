@@ -1341,6 +1341,8 @@ fun InventoryScreen(
             flatLocations = flatLocations,
             isSaving = editSavingItemId == editing.id,
             saveError = editSaveError,
+            // Phase 132: 수정 시트에서도 `유통기한 다른 병 추가`(상세 시트와 같은 콜백·저장 추적)
+            lotCallbacks = lotCallbacks,
             onDismiss = { editTargetItemId = null },
             onSave = { req, newPhotos ->
                 // Phase 92: 저장 중 연타는 무시하고, 결과를 기다려 성공했을 때만 시트를 닫는다
@@ -1942,7 +1944,7 @@ private fun FoodItemDetailSheetContent(
             )
         }
 
-        // Phase 36: 묶음 1개 — 접힌 한 줄로 시작 (펼치면 개봉·수정·폐기·묶음 추가)
+        // Phase 36: 묶음 1개 — 접힌 한 줄로 시작 (펼치면 개봉·수정·폐기). Phase 132: `유통기한 다른 병 추가`는 접혀 있어도 바로 보임
         if (showLotSection && !multiLot) {
             ItemLotSection(item = item, callbacks = lotCallbacks)
         }
