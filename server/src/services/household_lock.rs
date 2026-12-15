@@ -17,7 +17,8 @@
 //! PostgreSQL 교착(`40P01` → `500`)을 막기 위해 한 트랜잭션이 여러 잠금을 잡을 때는 항상 아래 순서를 따른다.
 //! 같은 단계에서 여러 행을 잠글 때는 `ORDER BY id FOR UPDATE`(또는 `FOR KEY SHARE`)로 id 오름차순으로 잠근다.
 //!
-//! 1. 가구 단위 advisory lock (`lock_household`, 범위별로 독립)
+//! 1. 가구 단위 advisory lock (`lock_household`, 범위별로 독립. 한 트랜잭션에서 둘을 잡을 때는
+//!    `Categories` → `Shopping` 순: 부족 재료 장보기 추가는 기본 카테고리 확인 뒤 `Shopping`을 잡는다)
 //! 2. 보관 장소 행 (`storage_locations`: 삭제는 `FOR UPDATE`, 품목 등록·이동·`냉장고에 넣기`는 `FOR KEY SHARE`)
 //! 3. 장보기 행 (`shopping_items`: `냉장고에 넣기`·카테고리 삭제)
 //! 4. 품목 행 (`items`: `get_item_for_update`, `냉장고에 넣기` 합치기 대상, 카테고리 삭제, 장소 연쇄 삭제)
@@ -42,6 +43,8 @@ pub enum HouseholdLockScope {
     Categories,
     /// 구성원 (탈퇴·참여·소유자 넘기기·초대 코드 생성, Phase 59)
     Members,
+    /// 장보기 일괄 추가 (부족 재료 장보기 추가의 이름 중복 검사, Phase 73)
+    Shopping,
 }
 
 impl HouseholdLockScope {
@@ -51,6 +54,7 @@ impl HouseholdLockScope {
             HouseholdLockScope::Locations => 0x464C_3031,
             HouseholdLockScope::Categories => 0x4643_3031,
             HouseholdLockScope::Members => 0x464D_3031,
+            HouseholdLockScope::Shopping => 0x4653_3031,
         }
     }
 }

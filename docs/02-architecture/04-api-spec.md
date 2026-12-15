@@ -163,7 +163,7 @@
 | `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 1회(KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`). **Phase 73: 아직 사지 않은 같은 이름(앞뒤 공백·대소문자 무시)·요청 안 중복은 건너뛰고 응답 `skipped_names`에 담음, `added_count`는 실제 추가 수** | `MEMBER`+ |
 
 ---
 
@@ -594,3 +594,4 @@
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |
 | 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |- **2026-12-14**: 인증 엔드포인트 요청 제한 초과 응답 코드를 실제 서버와 맞춤(`429 TOO_MANY_REQUESTS` → `429 RATE_LIMITED`). 코드 변경 없음.
 | 2026-12-15 | Phase 71 — 진단 리포트·기능 제안 사용자별 하루 작성 제한(`429 DAILY_SUBMISSION_LIMIT`) | `server/src/services/diagnostics.rs` |
+| 2026-12-15 | Phase 73 — `POST .../add-to-shopping`이 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고 응답에 `skipped_names` 추가 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |

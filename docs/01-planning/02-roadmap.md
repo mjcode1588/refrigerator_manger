@@ -782,12 +782,22 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 - [ ] **동기화 실패 문구(낮음)**: 동기화 안내 띠에 예외 원문이 보일 수 있음 → 일반 문구
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 73: 부족 재료 장보기 추가 서버 중복 방지 (서버)
+Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버전에서 같은 요청이 와도 중복이 쌓이지 않게 서버에서도 막습니다.
+- [x] **이미 담긴 재료 건너뛰기**: `POST .../add-to-shopping`이 아직 사지 않은 장보기 항목과 이름이 같은 재료(앞뒤 공백·대소문자 무시)와 한 요청 안의 같은 이름을 건너뜀. 응답에 `skipped_names` 추가(`added_count`는 실제 추가 수)
+  - 결과: 이미 산 항목은 막지 않음. 모두 건너뛰면 `added_count: 0`이고 활동 기록을 남기지 않음
+- [x] **동시 요청 직렬화**: PostgreSQL에서 같은 가구의 이 요청을 가구 단위 잠금(`Shopping` 범위)으로 직렬화해 두 번 동시에 눌러도 한 번만 들어감
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL
+  - 결과: `ai_menu_api.rs` 종단 테스트에 다시 담기·요청 안 중복·이미 산 항목·동시 2회 확인 추가. 테스트 환경에서는 잠금 없이도 동시 요청이 겹치지 않아 동시 확인은 회귀를 잡지 못함(잠금은 코드 검토로 확인)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 73 구현** — 부족 재료 장보기 추가가 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고(`skipped_names`), PostgreSQL에서 가구 단위 `Shopping` 잠금으로 직렬화. (`server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs`, `server/src/services/household_lock.rs`, `server/tests/ai_menu_api.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`)
+- **2026-12-15**: **Phase 73 등록(구현 전)** — 부족 재료 장보기 추가 시 이미 담긴(아직 사지 않은) 재료·같은 요청 안 중복 이름 건너뛰기, 동시 요청 직렬화. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 71 구현, Phase 72 등록** — 진단 리포트·기능 제안 사용자별 하루 20건 제한(`429 DAILY_SUBMISSION_LIMIT`), `CORS_ALLOW_ORIGINS=*`일 때 자격 증명 허용 제거. Android 화면 상태 교차 검토 결과 등록: 부족 재료 장보기·우리집 만들기 중복, 가구 전환 뒤 늦은 결과 반영(72). `cargo test` SQLite·PostgreSQL 각 277개 통과. (`server/src/services/diagnostics.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/feedback.rs`, `server/src/lib.rs`, `server/tests/diagnostics_api.rs`, `server/tests/health.rs`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-15**: **Phase 71 등록(구현 전)** — 서버 보안 교차 검토(높음·중간 없음) 낮은 위험 항목: 진단·제안 사용자별 하루 작성 제한, CORS `*`일 때 자격 증명 허용 제거. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 68·70 구현** — 한글 유튜브 제목 HTML 엔티티 해석 패닉 수정, 추천 파이프라인 패닉 시 작업 `FAILED` 기록·남은 사용량 예약 해제, `activity_logs (household_id, id)` 인덱스(마이그레이션 `0015_add_activity_household_ix`). 처음 붙인 리비전 이름이 `alembic_version` 32자 제한을 넘어 PostgreSQL에서만 실패하는 것을 테스트로 발견해 줄이고 길이 테스트 추가. `cargo test` SQLite·PostgreSQL 각 276개 통과. (`server/src/ai/tools.rs`, `server/src/ai/quota.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql`, `server/tests/ai_menu_api.rs`, `docs/02-architecture/03-database-erd.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)

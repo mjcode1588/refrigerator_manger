@@ -218,7 +218,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 
 - **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
 - **`menu_recommendations`**: 가구별 추천 요청 컨텍스트(`request_context_json`)와 추천 결과(`result_json`), 사용 모델명(`model_name`)을 DB 벤더 중립 `Text`로 저장. 기존 `(household_id, created_at)` 인덱스를 활용해 별도 테이블/마이그레이션 없이 일일 사용량을 집계하며, Phase 23의 `selected_item_ids`, `fridge_only`, `selected_item_names`, `used_selected_items`, `pantry_seasonings`, `fallback_notice` 및 메뉴별 `youtube_url`, `youtube_video_id`, `youtube_title` 역시 기존 JSON 컬럼에 하위 호환으로 저장됩니다.
-- **장보기 리스트 원클릭 추가 (`POST .../add-to-shopping`)**: 선택한 부족 재료를 `shopping_items`에 일괄 등록하며, 예상 가격·구매처 정보를 `memo`에 자동 기록합니다.
+- **장보기 리스트 원클릭 추가 (`POST .../add-to-shopping`)**: 선택한 부족 재료를 `shopping_items`에 일괄 등록하며, 예상 가격·구매처 정보를 `memo`에 자동 기록합니다. 아직 사지 않은 같은 이름의 항목이 있거나 한 요청에 같은 이름이 두 번 있으면 건너뛰고 `skipped_names`로 알려줍니다(Phase 73, PostgreSQL은 가구 단위 잠금으로 동시 요청 직렬화).
 
 ---
 
@@ -329,3 +329,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-14 | Phase 58 — 앱 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)보다 길게 맞춤(시간 초과로 보였지만 서버에서는 성공·차감되던 문제). (`android/.../ui/main/MainViewModel.kt`) |
 | 2026-12-14 | Phase 66 — 워커 요청 `deadline_seconds`(워커가 마감 뒤 LLM·검색을 멈추고 `504 AI_TIMEOUT`+사용량 반환, LLM 재시도 1회·호출 제한 시간을 남은 시간으로 축소), 워커 HTTP 제한 시간을 `fast` 폴백 90초를 남기도록 보정 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py` |
 | 2026-12-15 | Phase 68 — 유튜브 제목 HTML 엔티티 해석이 한글 제목에서 패닉하던 문제 수정, 추천 파이프라인이 패닉해도 작업을 `FAILED`(`AI_RECOMMENDATION_FAILED`)로 기록하고 남은 사용량 예약을 해제. Phase 67 — 워커 인증 오류(`AI_AUTH_ERROR`)를 예외 타입 기준으로 판별 | `server/src/ai/tools.rs`, `server/src/ai/quota.rs`, `server/src/routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py` |
+| 2026-12-15 | Phase 73 — 부족 재료 장보기 추가 시 아직 사지 않은 같은 이름·요청 안 중복 건너뛰기(`skipped_names`), PostgreSQL 가구 단위 `Shopping` 잠금으로 동시 요청 직렬화 | `server/src/routes/menu_recommendations.rs`, `server/src/services/household_lock.rs`, `server/tests/ai_menu_api.rs` |

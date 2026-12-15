@@ -1,6 +1,6 @@
 //! `app/api/routers/menu_recommendations.py` 포팅.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
@@ -37,6 +37,7 @@ use crate::params;
 use crate::rate_limit::Bucket;
 use crate::services::activity::{python_json_dumps, record_activity};
 use crate::services::categories::{ensure_default_categories, validate_category_code};
+use crate::services::household_lock::{HouseholdLockScope, lock_household};
 use crate::state::AppState;
 use crate::time::{KST, utc_now};
 
@@ -967,8 +968,26 @@ async fn add_missing_ingredients_to_shopping(
         .map(|c| c.code.clone())
         .unwrap_or_else(|| "ETC".into());
 
+    // 같은 가구의 동시 요청(두 번 누름·재시도)이 서로의 미커밋 추가를 못 보고 둘 다 넣지 않도록 직렬화
+    lock_household(&mut tx, household_id, HouseholdLockScope::Shopping).await?;
+    let mut seen: HashSet<String> = tx
+        .fetch_all(
+            "SELECT name FROM shopping_items WHERE household_id = $1 AND is_purchased = $2",
+            params![household_id, false],
+        )
+        .await?
+        .iter()
+        .map(|r| r.get::<String>("name").map(|n| shopping_name_key(&n)))
+        .collect::<AppResult<_>>()?;
+
     let mut created_ids: Vec<i64> = Vec::new();
+    let mut added_names: Vec<&str> = Vec::new();
+    let mut skipped_names: Vec<String> = Vec::new();
     for entry in &entries {
+        if !seen.insert(shopping_name_key(&entry.name)) {
+            skipped_names.push(entry.name.clone());
+            continue;
+        }
         let category = match validate_category_code(&mut tx, household_id, &entry.category).await {
             Ok(c) => c,
             Err(e) if matches!(e.kind, ErrorKind::App) => fallback_code.clone(),
@@ -998,8 +1017,18 @@ async fn add_missing_ingredients_to_shopping(
             )
             .await?;
         created_ids.push(id);
+        added_names.push(entry.name.as_str());
     }
-    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    if created_ids.is_empty() {
+        // 모두 이미 담겨 있으면 아무것도 바꾸지 않았으므로 활동 기록도 남기지 않는다
+        tx.commit().await?;
+        return Ok(created(AddMissingToShoppingResponse {
+            added_count: 0,
+            shopping_item_ids: created_ids,
+            skipped_names,
+        }));
+    }
+    let names = added_names;
     record_activity(
         &mut tx,
         household_id,
@@ -1019,5 +1048,11 @@ async fn add_missing_ingredients_to_shopping(
     Ok(created(AddMissingToShoppingResponse {
         added_count: created_ids.len() as i64,
         shopping_item_ids: created_ids,
+        skipped_names,
     }))
+}
+
+/// 장보기 이름 비교 키: 앞뒤 공백 제거·소문자 (한글은 그대로).
+fn shopping_name_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }

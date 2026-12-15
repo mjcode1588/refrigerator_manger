@@ -230,6 +230,67 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert_eq!(rows[0].get::<String>("category").unwrap(), "FRESH");
     assert!(!rows[0].get::<bool>("is_purchased").unwrap());
 
+    // Phase 73: 다시 누르면 아직 사지 않은 같은 이름(공백·대소문자 무시)과 요청 안 중복은 건너뜀
+    let again = app
+        .post(
+            &format!("{}/{id}/add-to-shopping", menu_url(hh)),
+            Some(&token),
+            json!({"items": [
+                {"name": " 두부 1모 ", "category": "FRESH"},
+                {"name": "Tofu", "category": "FRESH"},
+                {"name": "tofu", "category": "FRESH"}
+            ]}),
+        )
+        .await;
+    assert_eq!(again.status, 201, "{}", again.text());
+    assert_eq!(again.json()["added_count"], 1);
+    assert_eq!(again.json()["skipped_names"], json!(["두부 1모", "tofu"]));
+    // 모두 이미 있으면 0개, 활동 기록도 남기지 않음
+    let before = shopping_activity_count(&app, hh).await;
+    let none = app
+        .post(
+            &format!("{}/{id}/add-to-shopping", menu_url(hh)),
+            Some(&token),
+            json!({"items": [{"name": "대파", "category": "FRESH"}]}),
+        )
+        .await;
+    assert_eq!(none.status, 201, "{}", none.text());
+    assert_eq!(none.json()["added_count"], 0);
+    assert_eq!(none.json()["shopping_item_ids"], json!([]));
+    assert_eq!(shopping_activity_count(&app, hh).await, before);
+    // 이미 산 항목은 막지 않음
+    exec(
+        &app,
+        "UPDATE shopping_items SET is_purchased = $1 WHERE household_id = $2 AND name = '대파'",
+        params![true, hh],
+    )
+    .await;
+    let rebuy = app
+        .post(
+            &format!("{}/{id}/add-to-shopping", menu_url(hh)),
+            Some(&token),
+            json!({"items": [{"name": "대파", "category": "FRESH"}]}),
+        )
+        .await;
+    assert_eq!(rebuy.json()["added_count"], 1, "{}", rebuy.text());
+    // 동시에 두 번 보내도 한 번만 들어감
+    let url = format!("{}/{id}/add-to-shopping", menu_url(hh));
+    let body = json!({"items": [{"name": "애호박", "category": "FRESH"}]});
+    let (a, b) = tokio::join!(
+        app.post(&url, Some(&token), body.clone()),
+        app.post(&url, Some(&token), body.clone())
+    );
+    assert_eq!(
+        (a.status, b.status),
+        (201, 201),
+        "{} / {}",
+        a.text(),
+        b.text()
+    );
+    let total =
+        a.json()["added_count"].as_i64().unwrap() + b.json()["added_count"].as_i64().unwrap();
+    assert_eq!(total, 1);
+
     // ItemCategory 가 아닌 값은 422, 가구에 없는 카테고리는 첫 카테고리로 대체
     let bad = app
         .post(
@@ -1569,4 +1630,19 @@ async fn periodic_cleanup_reaps_stale_running_jobs_for_all_households() {
         .await,
         1
     );
+}
+
+async fn shopping_activity_count(app: &TestApp, hh: i64) -> i64 {
+    let mut tx = app.state.db.begin().await.unwrap();
+    let n: i64 = tx
+        .fetch_one(
+            "SELECT COUNT(*) AS n FROM activity_logs WHERE household_id = $1 AND entity_type = 'SHOPPING_ITEM'",
+            params![hh],
+        )
+        .await
+        .unwrap()
+        .get("n")
+        .unwrap();
+    tx.commit().await.unwrap();
+    n
 }

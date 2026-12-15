@@ -966,6 +966,8 @@ pub fn parse_add_to_shopping(v: &Value) -> Result<Vec<MissingIngredientShoppingE
 pub struct AddMissingToShoppingResponse {
     pub added_count: i64,
     pub shopping_item_ids: Vec<i64>,
+    /// 이미 장보기에 (아직 사지 않은 상태로) 있거나 같은 요청에 두 번 들어 있어 건너뛴 이름 (Phase 73)
+    pub skipped_names: Vec<String>,
 }
 
 #[cfg(test)]
