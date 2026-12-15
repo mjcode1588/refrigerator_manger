@@ -125,6 +125,11 @@ class FridgeRepository @Inject constructor(
     private val buildLocationTreeUseCase: BuildLocationTreeUseCase,
     private val calculateDDayUseCase: CalculateDDayUseCase,
 ) {
+    // Phase 69: 늦게 도착한 목록 응답이 방금 한 변경을 덮어쓰지 않게 하는 가구별 변경 번호
+    private val itemSyncGuard = HouseholdSyncGuard()
+    private val locationSyncGuard = HouseholdSyncGuard()
+    private val shoppingSyncGuard = HouseholdSyncGuard()
+
     suspend fun checkServerHealth(timeoutMs: Long = 8_000L): HealthResponseDto {
         val health = withTimeout(timeoutMs) {
             apiService.getHealth()
@@ -303,6 +308,10 @@ class FridgeRepository @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "FridgeRepository"
+
+        /** Phase 69: 목록 동기화 중 변경이 끼어들면 한 번 더 받아 본다 */
+        private const val SYNC_ATTEMPTS = 2
         private val errorJson = Json { ignoreUnknownKeys = true }
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
 
@@ -391,9 +400,26 @@ class FridgeRepository @Inject constructor(
         }
     }
 
+    /**
+     * Phase 69: 요청을 보낸 뒤 보관 장소가 바뀌었으면 늦은 응답으로 덮어쓰지 않고 한 번 더 받는다.
+     * 그래도 바뀌면 캐시를 그대로 두고 다음 새로고침에 맡긴다.
+     */
     suspend fun syncLocations(householdId: Long) {
-        val remote = apiService.getLocations(householdId, format = "flat")
-        locationDao.replaceHouseholdLocations(householdId, remote.map { it.toEntity() })
+        repeat(SYNC_ATTEMPTS) {
+            val seen = locationSyncGuard.epoch(householdId)
+            val remote = apiService.getLocations(householdId, format = "flat")
+            val replaced = locationSyncGuard.replaceIfUnchanged(householdId, seen) {
+                locationDao.replaceHouseholdLocations(householdId, remote.map { it.toEntity() })
+            }
+            if (replaced) return
+        }
+    }
+
+    /** Phase 69: 서버 변경은 성공했으니 뒤따르는 동기화 실패는 기록만 하고 넘어간다 (다음 새로고침에 맞춰짐) */
+    private suspend fun syncQuietly(what: String, block: suspend () -> Unit) {
+        runCatchingCancellable { block() }.onFailure {
+            android.util.Log.w(TAG, "follow-up $what sync failed after successful change", it)
+        }
     }
 
     suspend fun updateNickname(nickname: String): String {
@@ -497,7 +523,8 @@ class FridgeRepository @Inject constructor(
         if (!res.isSuccessful) {
             throw HttpException(res)
         }
-        syncItems(householdId)
+        itemSyncGuard.bump(householdId)
+        syncQuietly("items") { syncItems(householdId) }
     }
 
     private fun CategoryDto.toDomain() = HouseholdCategory(
@@ -519,7 +546,7 @@ class FridgeRepository @Inject constructor(
         icon: String? = null,
         sortOrder: Int = 0,
     ) {
-        apiService.createLocation(
+        val created = apiService.createLocation(
             householdId,
             CreateLocationRequest(
                 parentId = parentId,
@@ -529,7 +556,8 @@ class FridgeRepository @Inject constructor(
                 sortOrder = sortOrder,
             ),
         )
-        syncLocations(householdId)
+        locationSyncGuard.write(householdId) { locationDao.insertAll(listOf(created.toEntity())) }
+        syncQuietly("locations") { syncLocations(householdId) }
     }
 
     suspend fun updateLocation(
@@ -537,9 +565,12 @@ class FridgeRepository @Inject constructor(
         locationId: Long,
         request: UpdateLocationRequest,
     ) {
-        apiService.updateLocation(householdId, locationId, request)
-        syncLocations(householdId)
-        syncItems(householdId)
+        val updated = apiService.updateLocation(householdId, locationId, request)
+        // 하위 장소 경로·품목 경로는 서버 목록으로 맞춘다
+        locationSyncGuard.write(householdId) { locationDao.insertAll(listOf(updated.toEntity())) }
+        itemSyncGuard.bump(householdId)
+        syncQuietly("locations") { syncLocations(householdId) }
+        syncQuietly("items") { syncItems(householdId) }
     }
 
     suspend fun deleteLocation(
@@ -557,8 +588,10 @@ class FridgeRepository @Inject constructor(
         if (!res.isSuccessful) {
             throw HttpException(res)
         }
-        syncLocations(householdId)
-        syncItems(householdId)
+        locationSyncGuard.bump(householdId)
+        itemSyncGuard.bump(householdId)
+        syncQuietly("locations") { syncLocations(householdId) }
+        syncQuietly("items") { syncItems(householdId) }
     }
 
     /**
@@ -597,9 +630,20 @@ class FridgeRepository @Inject constructor(
         }
     }
 
+    /** Phase 69: [syncLocations] 와 같이 요청 이후 품목 변경이 있으면 늦은 응답으로 덮어쓰지 않는다 */
     suspend fun syncItems(householdId: Long) {
-        val remote = apiService.getItems(householdId, status = "ACTIVE")
-        itemDao.replaceHouseholdItems(householdId, "ACTIVE", remote.map { it.toEntity() })
+        repeat(SYNC_ATTEMPTS) {
+            val seen = itemSyncGuard.epoch(householdId)
+            val remote = apiService.getItems(householdId, status = "ACTIVE")
+            val replaced = itemSyncGuard.replaceIfUnchanged(householdId, seen) {
+                itemDao.replaceHouseholdItems(householdId, "ACTIVE", remote.map { it.toEntity() })
+            }
+            if (replaced) return
+        }
+    }
+
+    private suspend fun upsertItem(householdId: Long, dto: ItemDto) {
+        itemSyncGuard.write(householdId) { itemDao.upsert(dto.toEntity()) }
     }
 
     suspend fun uploadItemPhotos(
@@ -627,22 +671,22 @@ class FridgeRepository @Inject constructor(
 
     suspend fun createItem(householdId: Long, request: CreateItemRequest) {
         val created = apiService.createItem(householdId, request)
-        itemDao.upsert(created.toEntity())
+        upsertItem(householdId, created)
     }
 
     suspend fun updateItem(householdId: Long, itemId: Long, request: UpdateItemRequest) {
         val updated = apiService.updateItem(householdId, itemId, request)
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
     }
 
     suspend fun updateQuantity(householdId: Long, itemId: Long, newQuantity: Double) {
         val updated = apiService.updateItem(householdId, itemId, UpdateItemRequest(quantity = newQuantity))
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
     }
 
     suspend fun moveItem(householdId: Long, itemId: Long, newLocationId: Long) {
         val updated = apiService.updateItem(householdId, itemId, UpdateItemRequest(locationId = newLocationId))
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
     }
 
     suspend fun consumeItem(
@@ -661,19 +705,19 @@ class FridgeRepository @Inject constructor(
                 note = note?.trim()?.takeIf { it.isNotEmpty() },
             ),
         )
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
     }
 
     suspend fun discardItem(householdId: Long, itemId: Long) {
         val updated = apiService.discardItem(householdId, itemId)
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
     }
 
     // ---- Phase 36: 품목 묶음(로트). 모두 갱신된 품목을 캐시에 반영하고 품목 상태를 돌려준다. ----
 
     suspend fun addItemLot(householdId: Long, itemId: Long, lot: LotInput): String {
         val updated = apiService.addItemLot(householdId, itemId, lot.toRequest())
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
         return updated.status
     }
 
@@ -695,25 +739,25 @@ class FridgeRepository @Inject constructor(
                 note = note?.trim()?.takeIf { it.isNotEmpty() },
             ),
         )
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
         return updated.status
     }
 
     suspend fun openItemLot(householdId: Long, itemId: Long, lotId: Long, input: OpenLotInput): String {
         val updated = apiService.openItemLot(householdId, itemId, lotId, input.toRequest())
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
         return updated.status
     }
 
     suspend fun updateItemLot(householdId: Long, itemId: Long, lotId: Long, input: LotUpdateInput): String {
         val updated = apiService.updateItemLot(householdId, itemId, lotId, input.toRequest())
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
         return updated.status
     }
 
     suspend fun discardItemLot(householdId: Long, itemId: Long, lotId: Long): String {
         val updated = apiService.discardItemLot(householdId, itemId, lotId)
-        itemDao.upsert(updated.toEntity())
+        upsertItem(householdId, updated)
         return updated.status
     }
 
@@ -795,11 +839,16 @@ class FridgeRepository @Inject constructor(
     suspend fun getShoppingItems(householdId: Long): List<ShoppingItem> {
         // Phase 46: 오프라인에서 쌓인 구매 체크를 먼저 보낸 뒤 목록을 받는다
         flushPendingShoppingPurchases(householdId)
-        val dtos = apiService.getShoppingItems(householdId)
-        shoppingItemDao.replaceHouseholdShoppingItems(
-            householdId,
-            dtos.map { it.toEntity() },
-        )
+        // Phase 69: 요청 이후 장보기 변경이 있으면 늦은 응답으로 덮어쓰지 않는다
+        var dtos: List<ShoppingItemDto> = emptyList()
+        for (attempt in 1..SYNC_ATTEMPTS) {
+            val seen = shoppingSyncGuard.epoch(householdId)
+            dtos = apiService.getShoppingItems(householdId)
+            val replaced = shoppingSyncGuard.replaceIfUnchanged(householdId, seen) {
+                shoppingItemDao.replaceHouseholdShoppingItems(householdId, dtos.map { it.toEntity() })
+            }
+            if (replaced) break
+        }
         return dtos.map { it.toDomain() }
     }
 
@@ -827,8 +876,10 @@ class FridgeRepository @Inject constructor(
                 UpdateShoppingItemRequest(isPurchased = purchased),
             )
             // 보내는 사이 다시 바꾼 체크가 있으면 그 값을 남긴다
-            if (shoppingItemDao.getById(shoppingItemId)?.pendingPurchased == purchased) {
-                shoppingItemDao.insertAll(listOf(dto.toEntity()))
+            shoppingSyncGuard.write(householdId) {
+                if (shoppingItemDao.getById(shoppingItemId)?.pendingPurchased == purchased) {
+                    shoppingItemDao.insertAll(listOf(dto.toEntity()))
+                }
             }
             ShoppingPurchaseResult.SYNCED
         } catch (err: CancellationException) {
@@ -940,8 +991,14 @@ class FridgeRepository @Inject constructor(
             householdId,
             MoveToInventoryRequestDto(items = entries),
         )
-        syncItems(householdId)
-        getShoppingItems(householdId)
+        // Phase 69: 서버가 입고한 장보기 항목은 목록에서 정리되므로 기기에서도 먼저 지운다.
+        // 뒤따르는 동기화가 실패해도 성공으로 알리고, 다시 눌러 `409` 가 나는 일이 없게 한다.
+        shoppingSyncGuard.write(householdId) {
+            entries.forEach { shoppingItemDao.deleteById(it.shoppingItemId) }
+        }
+        itemSyncGuard.bump(householdId)
+        syncQuietly("items") { syncItems(householdId) }
+        syncQuietly("shopping") { getShoppingItems(householdId) }
         return res
     }
 
@@ -960,7 +1017,10 @@ class FridgeRepository @Inject constructor(
         householdId: Long,
         request: CreateShoppingItemRequest,
     ): ShoppingItem {
-        return apiService.createShoppingItem(householdId, request).toDomain()
+        val dto = apiService.createShoppingItem(householdId, request)
+        // Phase 69: 뒤따르는 목록 새로고침이 실패해도 추가한 항목이 보이도록 바로 반영 (다시 눌러 중복 추가 방지)
+        shoppingSyncGuard.write(householdId) { shoppingItemDao.insertAll(listOf(dto.toEntity())) }
+        return dto.toDomain()
     }
 
     suspend fun updateShoppingItem(
@@ -968,7 +1028,14 @@ class FridgeRepository @Inject constructor(
         shoppingItemId: Long,
         request: UpdateShoppingItemRequest,
     ): ShoppingItem {
-        return apiService.updateShoppingItem(householdId, shoppingItemId, request).toDomain()
+        val dto = apiService.updateShoppingItem(householdId, shoppingItemId, request)
+        shoppingSyncGuard.write(householdId) {
+            // 아직 보내지 못한 구매 체크가 있으면 그 값은 다음 전송에 맡긴다
+            if (shoppingItemDao.getById(shoppingItemId)?.pendingPurchased == null) {
+                shoppingItemDao.insertAll(listOf(dto.toEntity()))
+            }
+        }
+        return dto.toDomain()
     }
 
     suspend fun deleteShoppingItem(householdId: Long, shoppingItemId: Long) {
@@ -976,10 +1043,13 @@ class FridgeRepository @Inject constructor(
         if (!res.isSuccessful) {
             throw HttpException(res)
         }
+        shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteById(shoppingItemId) }
     }
 
     suspend fun clearPurchasedShoppingItems(householdId: Long): Int {
-        return apiService.clearPurchasedShoppingItems(householdId).deletedCount
+        val count = apiService.clearPurchasedShoppingItems(householdId).deletedCount
+        shoppingSyncGuard.bump(householdId)
+        return count
     }
 
     private fun ShoppingItemDto.toDomain() = ShoppingItem(

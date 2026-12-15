@@ -848,8 +848,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             repository.createCategory(hhId, name = name, icon = icon, colorHex = colorHex)
-            repository.getCategories(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, categories = true)
             _message.value = "카테고리를 추가했습니다."
         }.onFailure { _message.value = readableError(it, "카테고리 추가에 실패했습니다.") }
     }
@@ -871,8 +870,7 @@ class MainViewModel @Inject constructor(
                 colorHex = colorHex,
                 sortOrder = sortOrder,
             )
-            repository.getCategories(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, categories = true)
             _message.value = "카테고리를 수정했습니다."
         }.onFailure { _message.value = readableError(it, "카테고리 수정에 실패했습니다.") }
     }
@@ -892,9 +890,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             repository.deleteCategory(hhId, categoryId, moveToCode)
-            repository.getCategories(hhId)
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, categories = true, shopping = true)
             _message.value = "카테고리를 삭제했습니다."
         }.onFailure { _message.value = readableError(it, "카테고리 삭제에 실패했습니다.") }
     }
@@ -909,7 +905,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             repository.createLocation(hhId, parentId, name, storageType, icon, sortOrder)
-            _activities.value = repository.getActivities(hhId)
+            refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 추가했습니다."
         }.onFailure { _message.value = readableError(it, "보관 장소 추가에 실패했습니다.") }
     }
@@ -937,7 +933,7 @@ class MainViewModel @Inject constructor(
                     sortOrder = sortOrder,
                 ),
             )
-            _activities.value = repository.getActivities(hhId)
+            refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 수정했습니다."
         }.onFailure { _message.value = readableError(it, "보관 장소 수정에 실패했습니다.") }
     }
@@ -960,7 +956,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             repository.deleteLocation(hhId, locationId, strategy, moveToLocationId)
-            _activities.value = repository.getActivities(hhId)
+            refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 삭제했습니다."
         }.onFailure { _message.value = readableError(it, "보관 장소 삭제에 실패했습니다.") }
     }
@@ -1060,7 +1056,7 @@ class MainViewModel @Inject constructor(
                 request
             }
             repository.updateItem(hhId, itemId, finalRequest)
-            _activities.value = repository.getActivities(hhId)
+            refreshActivitiesQuietly(hhId)
             _message.value = "품목 정보를 수정했습니다."
         }.onFailure { _message.value = readableError(it, "품목 수정에 실패했습니다.") }
     }
@@ -1068,6 +1064,20 @@ class MainViewModel @Inject constructor(
     /** 품목 동작이 성공한 뒤 변경 이력만 다시 받는다. 실패해도 동작 결과 안내는 바꾸지 않는다. */
     private suspend fun refreshActivitiesQuietly(hhId: Long) {
         runCatchingCancellable { _activities.value = repository.getActivities(hhId) }
+    }
+
+    /**
+     * Phase 69: 서버 변경이 성공한 뒤의 목록·활동 새로고침. 실패해도 동작을 실패로 알리지 않는다
+     * (저장소가 서버 응답을 Room 에 먼저 반영하므로 다시 눌러 중복 추가되지 않음, 다음 새로고침에 맞춰짐).
+     */
+    private suspend fun refreshAfterChange(
+        hhId: Long,
+        categories: Boolean = false,
+        shopping: Boolean = false,
+    ) {
+        if (categories) runCatchingCancellable { repository.getCategories(hhId) }
+        if (shopping) runCatchingCancellable { repository.getShoppingItems(hhId) }
+        refreshActivitiesQuietly(hhId)
     }
 
     fun adjustQuantity(item: FoodItem, delta: Double) = viewModelScope.launch {
@@ -1222,8 +1232,7 @@ class MainViewModel @Inject constructor(
                     unit = item.unit.ifBlank { "개" },
                 ),
             )
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, shopping = true)
             _message.value = "'$normalizedName'을(를) 장보기 리스트에 추가했습니다."
         }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
@@ -1282,8 +1291,7 @@ class MainViewModel @Inject constructor(
                     memo = memo?.trim()?.takeIf { it.isNotEmpty() },
                 ),
             )
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, shopping = true)
         }.onFailure { _message.value = readableError(it, "장보기 품목 추가 실패") }
     }
 
@@ -1294,8 +1302,7 @@ class MainViewModel @Inject constructor(
             // Phase 46: 체크는 기기에 먼저 반영된다. 오프라인이면 대기 상태로 남고 다음 동기화 때 서버에 보낸다.
             val result = repository.setShoppingItemPurchased(hhId, item.id, nextPurchased)
             if (result == ShoppingPurchaseResult.SYNCED) {
-                repository.getShoppingItems(hhId)
-                _activities.value = repository.getActivities(hhId)
+                refreshAfterChange(hhId, shopping = true)
             }
         }.onFailure { _message.value = readableError(it, "구매 상태 변경 실패") }
     }
@@ -1323,8 +1330,7 @@ class MainViewModel @Inject constructor(
                     clearMemo = normalizedMemo == null,
                 ),
             )
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, shopping = true)
         }.onFailure { _message.value = readableError(it, "장보기 품목 수정 실패") }
     }
 
@@ -1332,8 +1338,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             repository.deleteShoppingItem(hhId, itemId)
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, shopping = true)
         }.onFailure { _message.value = readableError(it, "장보기 품목 삭제 실패") }
     }
 
@@ -1341,8 +1346,7 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             val count = repository.clearPurchasedShoppingItems(hhId)
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, shopping = true)
             if (count > 0) {
                 _message.value = "구매 완료 항목 ${count}개를 정리했습니다."
             }
@@ -1354,7 +1358,7 @@ class MainViewModel @Inject constructor(
         if (entries.isEmpty()) return@launch
         runCatchingCancellable {
             val res = repository.moveShoppingItemsToInventory(hhId, entries)
-            _activities.value = repository.getActivities(hhId)
+            refreshActivitiesQuietly(hhId)
             // Phase 38: 기존 품목에 합친 항목 수는 요청 기준 (응답 merged_item_ids 는 품목 중복 제거)
             val mergedCount = entries.count { it.mergeIntoItemId != null }
             _message.value = if (mergedCount > 0) {
@@ -1638,8 +1642,7 @@ class MainViewModel @Inject constructor(
                 recommendationId = recommendationId,
                 items = entries,
             )
-            repository.getShoppingItems(hhId)
-            _activities.value = repository.getActivities(hhId)
+            refreshAfterChange(hhId, shopping = true)
             _message.value = "부족한 재료 ${addedCount}개를 장보기 리스트에 추가했습니다."
         }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
