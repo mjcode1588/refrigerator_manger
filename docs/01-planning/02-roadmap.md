@@ -1207,12 +1207,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 102: 장보기 체크 404·오래 거절되는 보내기 대기, 끝난 품목 캐시, 다른 가구 대기 체크, 체크 연타 순서 (Android)
 2026-12-15 Android 로컬 DB·오프라인 동기화 검토 결과입니다. Room 버전·이전 규칙·트랜잭션·가구 분리는 문제 없음.
-- [ ] **이미 지워진 품목 체크(중간)**: 다른 구성원이 지운 장보기 품목을 체크하면 서버 404에 행이 되살아나고 `구매 상태 변경 실패`만 보임 → 404·410이면 로컬 행 삭제 후 `ShoppingItemGoneException`(Phase 92 수정·삭제와 같은 규칙)
-- [ ] **계속 거절되는 대기 체크(중간)**: 보내기 대기 중인 체크 하나가 서버에서 계속 5xx 등으로 거절되면 장보기 새로고침과 구매 완료 비우기가 매번 실패 → 새로고침은 네트워크 오류(`IOException`)일 때만 멈추고, 그 밖의 거절은 대기 체크를 남긴 채 나머지 품목 보내기와 목록 받기를 계속
-- [ ] **끝난 품목 캐시 누적(낮음)**: 소비·폐기 응답(`CONSUMED`·`DISCARDED`)을 로컬 품목 표에 저장해 로그아웃까지 쌓임 → ACTIVE가 아니면 로컬 행 삭제
-- [ ] **다른 가구 대기 체크(낮음)**: 연결이 돌아와도 현재 가구의 대기 체크만 보냄 → 대기 체크가 있는 모든 가구를 보냄(로그아웃 경로와 같은 방식)
-- [ ] **체크 연타 순서(낮음)**: 같은 품목 체크·해제를 빠르게 누르면 요청 순서가 뒤바뀔 수 있음 → 품목별로 차례대로 보냄(Phase 79 수량 버튼과 같은 방식)
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **이미 지워진 품목 체크(중간)**: 다른 구성원이 지운 장보기 품목을 체크하면 서버 404에 행이 되살아나고 `구매 상태 변경 실패`만 보임 → 404·410이면 로컬 행 삭제 후 `ShoppingItemGoneException`(Phase 92 수정·삭제와 같은 규칙)
+  - 결과: `setShoppingItemPurchased`가 `HttpException`이고 `ShoppingItemGone.isGone`(Phase 92, `404`)이면 이전 행을 되살리지 않고 `shoppingSyncGuard.write` 안에서 행을 지운 뒤 `ShoppingItemGoneException`을 던짐(대기 체크도 함께 사라짐). 화면은 수정 경로와 같은 `readableError`로 `이미 삭제된 항목이에요. 목록에서 지웠어요.`를 보여 줌. 그 밖의 HTTP 거절은 지금처럼 체크를 되돌리고 오류를 던짐. 서버는 장보기 품목에 `410`을 주지 않아 Phase 92 판정(`404`)을 그대로 씀.
+- [x] **계속 거절되는 대기 체크(중간)**: 보내기 대기 중인 체크 하나가 서버에서 계속 5xx 등으로 거절되면 장보기 새로고침과 구매 완료 비우기가 매번 실패 → 새로고침은 네트워크 오류(`IOException`)일 때만 멈추고, 그 밖의 거절은 대기 체크를 남긴 채 나머지 품목 보내기와 목록 받기를 계속
+  - 결과: 대기 체크 전송 실패 처리를 `PendingPurchaseFlushPolicy`로 분리 — `IOException`은 멈추고 던짐(새로고침도 멈춤), `404`는 행 삭제, `400`·`403`·`409`·`422`는 대기 해제, 그 밖(5xx·`401`·`429`·응답 해석 실패)은 대기를 남기고 다음 품목으로 넘어감. `getShoppingItems`는 연결 문제일 때만 멈추고 그 밖에는 목록을 받으며(대기 체크는 목록 교체 뒤에도 유지), `clearPurchasedShoppingItems`는 Phase 82 규칙대로 남은 대기 체크가 있으면 `PendingShoppingPurchasesException`으로 비우지 않음. 로그아웃 전 전송은 같은 함수를 쓰고 남은 건수로 판단하므로 그대로 맞음.
+- [x] **끝난 품목 캐시 누적(낮음)**: 소비·폐기 응답(`CONSUMED`·`DISCARDED`)을 로컬 품목 표에 저장해 로그아웃까지 쌓임 → ACTIVE가 아니면 로컬 행 삭제
+  - 결과: `upsertItem`이 응답 상태가 `ACTIVE`가 아니면(`ItemCachePolicy.keepInCache`) 저장하지 않고 `ItemDao.deleteItem`(가구·품목 id 조건, 스키마 변경 없음)으로 기기 행을 지움. 품목·묶음 소비·폐기·개봉·수정 응답 모두 같은 경로.
+- [x] **다른 가구 대기 체크(낮음)**: 연결이 돌아와도 현재 가구의 대기 체크만 보냄 → 대기 체크가 있는 모든 가구를 보냄(로그아웃 경로와 같은 방식)
+  - 결과: 연결 복구 판단이 모든 가구의 대기 체크 건수(`countPendingShoppingPurchases`)를 보고, 서버 연결 상태면 새로고침 전에 `flushPendingShoppingPurchasesForAllHouseholds`(로그아웃 전 전송과 공용, `PendingPurchaseHouseholds.toFlush`로 가구 번호 순 한 번씩, 가구마다 5초)로 보냄. 한 가구의 연결 문제·시간 초과는 그 가구만 건너뜀.
+- [x] **체크 연타 순서(낮음)**: 같은 품목 체크·해제를 빠르게 누르면 요청 순서가 뒤바뀔 수 있음 → 품목별로 차례대로 보냄(Phase 79 수량 버튼과 같은 방식)
+  - 결과: `toggleShoppingItemPurchased`가 Phase 79 `KeyedSerialRunner<Long>`(품목 id 열쇠)로 `setShoppingItemPurchased`를 감싸, 같은 품목은 앞선 요청이 끝난 뒤 보내고 다른 품목은 막지 않음. 보낼 값은 누를 때 본 상태의 반대로 정함.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase102PoliciesTest` 5개·`Phase102ShoppingSyncTest` 6개(Robolectric·메모리 Room·MockWebServer)·`Phase102PurchaseToggleOrderTest` 2개 추가, `ShoppingOfflinePurchaseTest.pendingCheckSurvivesServerErrorDuringSync`를 새 규칙(503이어도 목록 받음·대기 유지)으로 수정. 전체 `testDebugUnitTest` 537개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
 ### Phase 103: 백업 서비스 멈춤, 받은 편지함 훅 신뢰 경계, CI에서 빠진 테스트, 백업 업로드·검증·배포 연기 시험 정확도 (운영 스크립트)
 2026-12-15 운영 스크립트 검토 결과입니다. Phase 74 백업·검증·보존 규칙은 문제 없음.
@@ -1235,6 +1241,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 103 등록(구현 전)** — 운영 스크립트 검토: 백업 서비스 제한 시간, 받은 편지함 훅 신뢰 경계, CI의 OCI 설정 테스트, 업로드 토큰 인자 노출, 건너뛴 검증 표시, APK 연기 시험 정확도, 받은 편지함 조회 범위, 수명 주기 규칙 합치기, PAR 파일 정리. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 102 구현** — 장보기 체크 `404`는 행을 되살리지 않고 지운 뒤 `이미 삭제된 항목` 안내, 대기 체크 전송은 연결 문제일 때만 멈추고 그 밖의 거절(5xx·`401`·`429` 등)은 대기를 남긴 채 다음 품목·목록 받기 계속(완료 비우기는 남은 대기가 있으면 거절 유지), 소비·폐기 응답이 `ACTIVE`가 아니면 기기 품목 행 삭제, 연결 복구 시 대기 체크가 있는 모든 가구 전송(한 가구 실패가 다른 가구를 막지 않음), 같은 품목 체크·해제 차례 전송. 테스트 13개 추가(전체 537개). (`android/app/src/main/java/com/fridge/manager/domain/shopping/Phase102Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 102 등록(구현 전)** — Android 로컬 DB·오프라인 동기화 검토: 지워진 품목 체크 404, 계속 거절되는 대기 체크가 새로고침을 막음, 끝난 품목 캐시 누적, 다른 가구 대기 체크, 체크 연타 순서. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 101 구현** — 재고 화면 `냉장고 이름 수정`을 방장만(구성원은 비활성·`방장만 변경할 수 있어요`, 역할 모르면 구성원), 카테고리 관리 시트 위·아래 버튼을 순서 바꾸기 진행 중 비활성, 진단 `hint`는 앱 예외만 원문·그 밖은 예외 종류와 호스트·IP 가린 원문(AI 메뉴·동기화 실패·시작 연결 확인). 테스트 7개 추가(전체 524개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase101Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/DiagnosticInterceptor.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/LaunchConnectionDiagnostics.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 101 등록(구현 전)** — 보류 소품목: 재고 화면 이름 변경 권한, 카테고리 순서 변경 중 버튼, 진단 힌트 원문. 서버 쿼리 성능 검토 결과 2인 가족 3년 규모에서 문제 없음(끝난 품목 목록 페이지 나눔·장소 쿼리 가구 조건·사용량 조회 열 축소는 낮음으로 보류). (`docs/01-planning/02-roadmap.md`)

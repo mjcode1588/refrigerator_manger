@@ -251,16 +251,18 @@ class ShoppingOfflinePurchaseTest {
         assertEquals(1, db.shoppingItemDao().getPendingPurchases(hh).size)
     }
 
-    /** 서버 오류로 동기화가 실패하면 대기 체크를 남긴다 */
+    /** 서버 오류로 대기 체크 전송이 거절되면 체크를 남긴다 (Phase 102: 목록 받기는 계속한다) */
     @Test
     fun pendingCheckSurvivesServerErrorDuringSync(): Unit = runBlocking {
         purchaseOffline(5, true)
         server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
+        server.enqueue(ok(listJson(shoppingJson(5, "우유", false), shoppingJson(6, "두부", false))))
 
         val error = runCatching { repository.getShoppingItems(hh) }.exceptionOrNull()
-        assertTrue(error is HttpException)
+        assertNull(error)
 
         assertTrue(cached().getValue(5).isPendingSync)
+        assertTrue(cached().getValue(5).isPurchased)
     }
 
     /** Phase 82: 완료 비우기 전에 오프라인에서 푼 체크를 먼저 보낸 뒤 비운다 */

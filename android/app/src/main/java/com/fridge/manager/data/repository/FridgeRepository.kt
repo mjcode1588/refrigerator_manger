@@ -2,6 +2,10 @@ package com.fridge.manager.data.repository
 
 import com.fridge.manager.domain.shopping.ShoppingItemGone
 import com.fridge.manager.domain.shopping.ShoppingItemGoneException
+import com.fridge.manager.domain.shopping.ItemCachePolicy
+import com.fridge.manager.domain.shopping.PendingPurchaseFailureAction
+import com.fridge.manager.domain.shopping.PendingPurchaseFlushPolicy
+import com.fridge.manager.domain.shopping.PendingPurchaseHouseholds
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.update.AppUpdateOfferPolicy
 import com.fridge.manager.core.database.CategoryDao
@@ -815,8 +819,15 @@ class FridgeRepository @Inject constructor(
         }
     }
 
+    /** Phase 102: 응답 상태가 사용 중이 아니면(소비·폐기로 끝남) 저장하지 않고 기기 행을 지운다. */
     private suspend fun upsertItem(householdId: Long, dto: ItemDto) {
-        itemSyncGuard.write(householdId) { itemDao.upsert(dto.toEntity()) }
+        itemSyncGuard.write(householdId) {
+            if (ItemCachePolicy.keepInCache(dto.status)) {
+                itemDao.upsert(dto.toEntity())
+            } else {
+                itemDao.deleteItem(householdId, dto.id)
+            }
+        }
     }
 
     suspend fun uploadItemPhotos(
@@ -1038,7 +1049,8 @@ class FridgeRepository @Inject constructor(
     }
 
     suspend fun getShoppingItems(householdId: Long): List<ShoppingItem> {
-        // Phase 46: 오프라인에서 쌓인 구매 체크를 먼저 보낸 뒤 목록을 받는다
+        // Phase 46: 오프라인에서 쌓인 구매 체크를 먼저 보낸 뒤 목록을 받는다.
+        // Phase 102: 연결 문제(IOException)일 때만 여기서 멈춘다. 서버가 거절한 체크는 대기로 남고 목록은 받는다.
         flushPendingShoppingPurchases(householdId)
         // Phase 69: 요청 이후 장보기 변경이 있으면 늦은 응답으로 덮어쓰지 않는다
         var dtos: List<ShoppingItemDto> = emptyList()
@@ -1057,6 +1069,7 @@ class FridgeRepository @Inject constructor(
      * Phase 46: 구매 체크를 기기에 먼저 반영하고 서버에 보낸다.
      * 연결 문제(IOException)로 보내지 못하면 체크를 유지한 채 대기 상태로 두고 [ShoppingPurchaseResult.QUEUED] 를 돌려준다.
      * 서버가 거절(HTTP 오류)하면 체크를 되돌리고 예외를 던진다.
+     * Phase 102: 다른 가족이 먼저 지운 품목(`404`)이면 되돌리지 않고 기기 목록에서 지운 뒤 [ShoppingItemGoneException].
      */
     suspend fun setShoppingItemPurchased(
         householdId: Long,
@@ -1087,6 +1100,13 @@ class FridgeRepository @Inject constructor(
             throw err
         } catch (err: IOException) {
             ShoppingPurchaseResult.QUEUED
+        } catch (err: HttpException) {
+            if (!ShoppingItemGone.isGone(err.code())) {
+                if (before != null) shoppingItemDao.insertAll(listOf(before))
+                throw err
+            }
+            shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteById(shoppingItemId) }
+            throw ShoppingItemGoneException()
         } catch (err: Throwable) {
             if (before != null) shoppingItemDao.insertAll(listOf(before))
             throw err
@@ -1096,6 +1116,8 @@ class FridgeRepository @Inject constructor(
     /**
      * Phase 46: 대기 중인 구매 체크를 서버에 보낸다. 보낸 건수를 돌려준다.
      * 연결 문제면 예외를 던지고 남은 체크는 그대로 둔다. 서버에서 이미 지워진 품목(404)은 캐시에서도 지운다.
+     * Phase 102: 그 밖의 거절(5xx·401·429 등)은 던지지 않고 그 체크를 대기로 남긴 채 다음 품목을 보낸다
+     * ([PendingPurchaseFlushPolicy]). 남은 체크는 [hasPendingShoppingPurchases] 로 확인한다.
      */
     suspend fun flushPendingShoppingPurchases(householdId: Long): Int {
         var sent = 0
@@ -1109,12 +1131,16 @@ class FridgeRepository @Inject constructor(
                 )
                 shoppingItemDao.clearPendingPurchase(pending.id, desired)
                 sent++
-            } catch (err: HttpException) {
-                when (err.code()) {
-                    404 -> shoppingItemDao.deleteById(pending.id)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Throwable) {
+                when (PendingPurchaseFlushPolicy.onFailure(err, (err as? HttpException)?.code())) {
+                    PendingPurchaseFailureAction.STOP -> throw err
+                    PendingPurchaseFailureAction.DROP_ITEM -> shoppingItemDao.deleteById(pending.id)
                     // 서버가 받아 주지 않는 요청은 다시 보내도 같으므로 대기를 풀고 서버 값을 따른다
-                    400, 403, 409, 422 -> shoppingItemDao.clearPendingPurchase(pending.id, desired)
-                    else -> throw err
+                    PendingPurchaseFailureAction.CLEAR_PENDING -> shoppingItemDao.clearPendingPurchase(pending.id, desired)
+                    // 일시적일 수 있는 거절: 대기를 남기고 다음 동기화에서 다시 보낸다
+                    PendingPurchaseFailureAction.KEEP_PENDING -> Unit
                 }
             }
         }
@@ -1126,8 +1152,17 @@ class FridgeRepository @Inject constructor(
      * 가구마다 [flushPendingShoppingPurchases] 를 재사용하고, 연결 문제·서버 오류·시간 초과로 실패한 가구는 건너뛴다.
      * 보내지 못하고 남은 체크 건수를 돌려준다 (0 이면 안심하고 지워도 됨).
      */
-    suspend fun flushPendingShoppingPurchasesBeforeLogout(timeoutMs: Long = 5_000L): Int {
-        val householdIds = shoppingItemDao.getAllPendingPurchases().map { it.householdId }.distinct()
+    suspend fun flushPendingShoppingPurchasesBeforeLogout(timeoutMs: Long = 5_000L): Int =
+        flushPendingShoppingPurchasesForAllHouseholds(timeoutMs)
+
+    /**
+     * Phase 102: 대기 체크가 있는 모든 가구의 체크를 보낸다(연결 복구·로그아웃 전 공용).
+     * 한 가구가 연결 문제·시간 초과로 실패해도 다른 가구는 계속 보낸다. 남은 체크 건수를 돌려준다.
+     */
+    suspend fun flushPendingShoppingPurchasesForAllHouseholds(timeoutMs: Long = 5_000L): Int {
+        val householdIds = PendingPurchaseHouseholds.toFlush(
+            shoppingItemDao.getAllPendingPurchases().map { it.householdId },
+        )
         for (householdId in householdIds) {
             runCatchingCancellable {
                 withTimeout(timeoutMs) { flushPendingShoppingPurchases(householdId) }
@@ -1259,6 +1294,7 @@ class FridgeRepository @Inject constructor(
      * Phase 82: 서버의 구매 완료 항목을 지우기 전에 대기 중인 구매 체크를 먼저 보낸다.
      * 오프라인에서 체크를 푼 항목이 서버에는 아직 구매 완료로 남아 있으면 함께 지워지기 때문이다.
      * 보내지 못하고 남은 체크가 있으면 지우지 않고 [PendingShoppingPurchasesException] 을 던진다.
+     * Phase 102: 전송이 서버 거절로 일부 남아도(예외 없이) 아래 남은 체크 확인에서 같은 규칙으로 멈춘다.
      */
     suspend fun clearPurchasedShoppingItems(householdId: Long): Int {
         try {

@@ -54,6 +54,10 @@ interface ItemDao {
     @Query("DELETE FROM items WHERE householdId = :householdId")
     suspend fun deleteByHousehold(householdId: Long)
 
+    /** Phase 102: 소비·폐기로 끝난 품목은 기기 품목 표에 남기지 않는다. */
+    @Query("DELETE FROM items WHERE householdId = :householdId AND id = :itemId")
+    suspend fun deleteItem(householdId: Long, itemId: Long)
+
     @Query("DELETE FROM items WHERE householdId = :householdId AND status = :status")
     suspend fun deleteByHouseholdAndStatus(householdId: Long, status: String)
 
