@@ -886,11 +886,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 81: 내보낸 구성원 초대 코드 재사용, 점검 모드 서버 적용, /health 최신 버전 일치, 이름 변경 권한 재확인 (서버)
 2026-12-15 서버 가구·초대·배포 파일 교차 검토에서 확인한 항목입니다.
-- [ ] **내보낸 구성원 재가입(중간)**: 내보낸 구성원이 아직 살아 있는 같은 초대 코드로 다시 들어올 수 있음 → 구성원을 내보내면 그 가구의 초대 코드를 모두 지움
-- [ ] **점검 모드 서버 적용(낮음~중간)**: `MAINTENANCE_MODE=true`여도 서버는 알려 주기만 하고 요청을 받음 → `/api/v1/health`·`/api/v1/releases/*` 외에는 `503 MAINTENANCE`
-- [ ] **/health 최신 버전 일치(낮음)**: `/health`가 APK 파일이 없거나 파일 이름이 안전하지 않아도 `latest.json` 버전을 알려 줘 앱이 받을 수 없는 업데이트를 띄움 → `/releases`와 같은 읽기·파일 확인 사용
-- [ ] **이름 변경 권한 재확인(낮음)**: 가구 이름 변경만 잠금 안에서 소유자 권한을 다시 확인하지 않음 → 다른 변경 경로처럼 재확인
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- [x] **내보낸 구성원 재가입(중간)**: 내보낸 구성원이 아직 살아 있는 같은 초대 코드로 다시 들어올 수 있음 → 구성원을 내보내면 그 가구의 초대 코드를 모두 지움
+  - 결과: 다른 구성원을 내보낼 때도(마지막 구성원 탈퇴와 같이) `invite_codes`를 지움. 내보낸 사람이 같은 코드로 참여하면 `404 INVALID_INVITE_CODE`. 본인 탈퇴는 그대로(코드 유지).
+- [x] **점검 모드 서버 적용(낮음~중간)**: `MAINTENANCE_MODE=true`여도 서버는 알려 주기만 하고 요청을 받음 → `/api/v1/health`·`/api/v1/releases/*` 외에는 `503 MAINTENANCE`
+  - 결과: `MAINTENANCE_MODE=true`로 기동하면 미들웨어가 API 경로 중 `/health`·`/releases`·`/releases/*` 외를 `503 MAINTENANCE`로 거절(메시지는 `MAINTENANCE_MESSAGE`, 없으면 기본 문구). 앱은 `503` 갱신 실패에서 토큰을 지우지 않음(Phase 77).
+- [x] **/health 최신 버전 일치(낮음)**: `/health`가 APK 파일이 없거나 파일 이름이 안전하지 않아도 `latest.json` 버전을 알려 줘 앱이 받을 수 없는 업데이트를 띄움 → `/releases`와 같은 읽기·파일 확인 사용
+  - 결과: `/health`가 `releases::load_latest_android_release_meta` + APK 파일 존재 확인을 그대로 씀. 파일 이름이 없거나 `../` 같은 이름, APK가 없으면 `null`.
+- [x] **이름 변경 권한 재확인(낮음)**: 가구 이름 변경만 잠금 안에서 소유자 권한을 다시 확인하지 않음 → 다른 변경 경로처럼 재확인
+  - 결과: `PATCH /households/{id}`가 가구 잠금 뒤 `member_role`을 다시 읽어 방장이 아니면 `403`.
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL
+  - 결과: 단위 1개·통합 1개 추가, 기존 3개 보강. SQLite·PostgreSQL 각 283개 통과.
 
 ### Phase 82: 장보기 완료 비우기·냉장고에 넣기·의견 보내기 안정화 (Android)
 2026-12-15 Android 장보기·설정 화면 검토에서 확인한 항목입니다.
@@ -908,6 +913,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 81 구현** — 구성원 내보내면 초대 코드 삭제, 점검 모드 서버 `503 MAINTENANCE`, `/health` 최신 버전을 `/releases`와 같은 검사로, 이름 변경 잠금 안 권한 재확인. `cargo test` SQLite·PostgreSQL 각 283개 통과. (`server/src/routes/households.rs`, `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/releases.rs`, `server/tests/health.rs`, `server/tests/parity_regressions.rs`, `server/tests/auth_households.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 81·82 등록(구현 전)** — 서버 가구·초대 검토(내보낸 구성원 초대 코드 재사용, 점검 모드 서버 적용, `/health` 최신 버전, 이름 변경 권한)와 Android 장보기·설정 검토(완료 비우기 전 대기 체크, 냉장고에 넣기 대상 고정·중복 전송, 의견·진단 보내기). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 80 구현** — `냉장고에 넣기` 기한 규칙·합치기 항목 장소 미검사, `ETC` 삭제 뒤 기본 카테고리 대체, 끝난 품목만 있는 장소 기본 삭제(기록은 옮김), 장소 아이콘 지우기. `cargo test` SQLite·PostgreSQL 각 281개 통과. (`server/src/routes/shopping_items.rs`, `server/src/services/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/locations.rs`, `server/tests/inventory_locations_items.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 80 등록(구현 전)** — 서버 장보기·카테고리·보관 장소 교차 검토 결과: 입고 기한 규칙, `ETC` 삭제 뒤 기본 카테고리, 끝난 품목만 있는 장소 삭제, 장소 아이콘 지우기, 합치기 항목 장소 검사. 개수·깊이 상한은 보류. (`docs/01-planning/02-roadmap.md`)

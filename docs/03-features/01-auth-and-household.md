@@ -25,7 +25,7 @@
 - 로그인 화면에 서버 내부 상태(`db_provider` 등)를 직접 노출하지 않습니다.
 - 사용자가 로그인 또는 가족 등록을 진행하면 로딩 스피너(`"서버에 연결 중입니다..."`)를 표시하고 버튼을 비활성화(중복 클릭 방지)한 뒤 `GET /api/v1/health`로 백엔드 연결 가능 여부를 먼저 확인합니다.
   - **짧은 타임아웃**: `/health` 확인 요청은 **4초 타임아웃**을 적용해 서버 미응답 시 빠르게 안내합니다.
-  - **점검 모드 및 최소 앱 버전 확인**: `/health` 응답의 `maintenance`, `maintenance_message`, `min_android_version_code`를 확인하여 서버 점검 중이거나 필수 업데이트가 필요한 경우 로그인 진입을 차단하고 안내 메시지를 표시합니다.
+  - **점검 모드 및 최소 앱 버전 확인**: `/health` 응답의 `maintenance`, `maintenance_message`, `min_android_version_code`를 확인하여 서버 점검 중이거나 필수 업데이트가 필요한 경우 로그인 진입을 차단하고 안내 메시지를 표시합니다. **Phase 81**: 서버도 점검 모드(`MAINTENANCE_MODE=true`)에서는 `/health`·`/releases/*` 외의 API 요청을 `503 MAINTENANCE`(메시지는 `MAINTENANCE_MESSAGE`)로 거절해 오래된 앱이나 직접 호출도 막습니다. `latest_android_version_code`는 `/releases/android/latest`가 실제로 내려줄 수 있는(안전한 파일 이름, APK 파일 있음) 버전만 알립니다.
 - 서버가 정상(`healthy`) 응답하면 백엔드 인증 및 가구 목록 조회를 완료한 뒤 홈 화면으로 진입하며, 연결 실패 시 내부 상세 정보 대신 사용자 친화적 안내(`"서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."`)를 표시합니다.
 - **재방문 사용자 오프라인 우선 진입**: 이미 토큰과 가구 ID가 저장된 사용자는 앱 실행 시 로컬 Room DB 데이터를 즉시 홈 화면에 표시하고, 백그라운드에서 조용히 서버 동기화를 수행합니다(네트워크 실패 시 기존 로컬 데이터 유지).
 
@@ -49,6 +49,7 @@
   1. **새 우리집 만들기**: 가구 이름(예: "우리집") 입력 → 기본 보관 장소 템플릿(냉장고 > 냉장실/냉동실, 팬트리 등) 자동 생성 옵션 제공.
   2. **초대 코드로 참여하기**: 가족이 공유한 6~8자리 초대 코드 입력 → 즉시 가구 구성원(`MEMBER`)으로 합류.
 - **중복 요청 방지 (Phase 72)**: `냉장고 공간 생성하기`·`참여하기` 요청이 끝날 때까지 두 버튼을 비활성화하고 생성 버튼에 진행 표시를 띄웁니다. 앱도 진행 중 요청을 다시 보내지 않아 느린 네트워크에서 두 번 눌러도 가구가 2개 생기지 않습니다.
+- **내보낸 구성원 재가입 차단 (Phase 81)**: 방장이 다른 구성원을 내보내면 그 가구의 초대 코드를 모두 지웁니다. 내보낸 사람이 아직 살아 있는 같은 코드로 바로 다시 들어오지 못하게 하기 위해서이며, 남은 가족을 부르려면 코드를 새로 발급합니다(본인이 나가는 경우는 마지막 구성원일 때만 지움). 가구 이름 변경도 다른 변경처럼 잠금 안에서 방장 권한을 다시 확인합니다.
 - **가구 전환 뒤 늦은 결과 (Phase 72)**: 가구를 바꾸면 새 가구 id를 먼저 저장한 뒤 화면 상태를 비웁니다. 이전 가구에서 시작한 소비·폐기·묶음 작업·초대 코드 발급·변경 이력·월별 통계·AI 메뉴 조회 결과는 반영 직전에 시작한 가구가 아직 현재 가구인지 확인하고, 아니면 화면에 반영하지 않습니다(이전 가구의 `다시 담기` 안내나 초대 코드가 새 가구 화면에 뜨지 않음). 품목 등록 중 전환하면 새 가구의 등록 입력을 지우지 않고 `이전 우리집에 등록했어요` 안내만 띄웁니다.
 
 ### 2.2 역할 및 권한 매트릭스
@@ -97,6 +98,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 81: 구성원 내보내면 초대 코드 삭제, 점검 모드 서버 `503 MAINTENANCE`, `/health` 최신 버전을 `/releases`와 같은 검사로, 이름 변경 잠금 안 권한 재확인 | `server/src/routes/households.rs`, `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/releases.rs` |
 | 2026-12-15 | Phase 77: 로그아웃 뒤 늦게 끝난 토큰 갱신이 토큰을 저장하지 않음(세션 번호), 로그아웃 중 갱신되면 새 리프레시 토큰도 폐기 요청 | `android/app/src/main/java/com/fridge/manager/core/network/TokenRefresher.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
 | 2026-12-15 | Phase 75: 로그아웃·세션 만료 시 마지막 유통기한 알림 날짜(`last_notified_date`) 삭제 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt` |
 | 2026-12-15 | Phase 72: 우리집 만들기·참여 진행 중 버튼 비활성·중복 요청 방지, 가구 전환 뒤 이전 가구 결과 반영 안 함(2.1) | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt` |

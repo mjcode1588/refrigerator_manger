@@ -46,9 +46,9 @@ pub fn router() -> Router<AppState> {
 // latest.json 로딩 (Python 의 관대한 int()/str() 변환 규칙 재현)
 // ---------------------------------------------------------------------------
 
-struct ReleaseMeta {
-    version_code: i64,
-    version_name: Option<String>,
+pub(crate) struct ReleaseMeta {
+    pub(crate) version_code: i64,
+    pub(crate) version_name: Option<String>,
     sha256: Option<String>,
     size_bytes: Option<i64>,
 }
@@ -134,7 +134,9 @@ fn resolve_path(p: &Path) -> PathBuf {
         .unwrap_or_else(|_| p.to_path_buf())
 }
 
-fn load_latest_android_release_meta(releases_dir: &str) -> Option<(ReleaseMeta, PathBuf)> {
+pub(crate) fn load_latest_android_release_meta(
+    releases_dir: &str,
+) -> Option<(ReleaseMeta, PathBuf)> {
     let base_dir = resolve_path(Path::new(releases_dir));
     let latest_file = base_dir.join("latest.json");
     if !latest_file.is_file() {

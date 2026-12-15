@@ -835,6 +835,12 @@ async fn members_list_remove_and_leave() {
         )
         .await;
     assert_eq!(r.status, 200);
+    // Phase 81: 내보낸 구성원은 아직 남은 같은 초대 코드로 다시 들어올 수 없다(코드를 지움).
+    let r = app
+        .post("/api/v1/households/join", Some(b_t), json!({"code": code}))
+        .await;
+    assert_eq!(r.status, 404, "{}", r.text());
+    assert_eq!(r.error_code(), "INVALID_INVITE_CODE");
     // 혼자 남은 OWNER 는 떠날 수 있다
     let r = app
         .delete(

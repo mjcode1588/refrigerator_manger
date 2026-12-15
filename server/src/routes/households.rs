@@ -341,6 +341,15 @@ async fn update_household(
 ) -> AppResult<Json<HouseholdResponse>> {
     validate_name(&mut body.name)?;
     let mut tx = state.db.begin().await?;
+    lock_household(&mut tx, member.household_id).await?;
+    // Phase 81: 잠금 뒤 다시 확인 — 그사이 소유자를 넘겼다면 이전 소유자의 이름 변경은 막는다.
+    if member_role(&mut tx, member.household_id, member.user.id)
+        .await?
+        .as_deref()
+        != Some("OWNER")
+    {
+        return Err(owner_required());
+    }
     let current = load_household(&mut tx, member.household_id, &member.role).await?;
     let name = body.name.trim().to_string();
     if current.name != name {
@@ -479,7 +488,9 @@ async fn remove_or_leave_member(
         params![target_member_id],
     )
     .await?;
-    if other_members == 0 {
+    if other_members == 0 || actor.user.id != target_user_id {
+        // Phase 81: 다른 구성원을 내보냈을 때도 지운다. 내보낸 사람이 아직 살아 있는 같은 초대
+        // 코드로 바로 다시 들어오는 일을 막기 위해서다(남은 구성원은 새 코드를 발급받으면 된다).
         // Phase 59: 마지막 구성원이 나가면 남은 초대 코드를 지워, 소유자 없는 가구에 누가 들어오는
         // 일을 막는다. 가구 데이터(품목·장소·이력 등)는 지우지 않는다.
         tx.execute(

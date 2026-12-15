@@ -93,6 +93,18 @@ fn panic_response(_err: Box<dyn std::any::Any + Send + 'static>) -> Response {
     AppError::internal("handler panicked", "Exception").into_response()
 }
 
+/// 점검 모드에서 막을 경로인지: API 경로 중 `/health`·`/releases/*` 는 열어 둔다.
+fn is_blocked_during_maintenance(prefix: &str, path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(prefix) else {
+        return false;
+    };
+    if !(rest.is_empty() || rest.starts_with('/')) {
+        return false;
+    }
+    let rest = rest.trim_end_matches('/');
+    !(rest == "/health" || rest == "/releases" || rest.starts_with("/releases/"))
+}
+
 /// 설정/DB 가 준비된 상태로 전체 라우터를 조립한다 (테스트에서도 사용).
 pub fn build_app(state: AppState) -> Router {
     let settings = state.settings.clone();
@@ -120,8 +132,31 @@ pub fn build_app(state: AppState) -> Router {
             );
     }
 
+    let mut app = app.with_state(state);
+    if settings.maintenance_mode {
+        // Phase 81: 점검 모드는 앱이 막는 것만으로는 부족하다(오래된 앱·직접 호출). 서버도
+        // `/health`·`/releases/*` 외의 API 요청을 `503 MAINTENANCE` 로 거절한다.
+        let prefix = settings.api_v1_prefix.trim_end_matches('/').to_string();
+        let message = settings
+            .maintenance_message
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or("서버 점검 중입니다. 잠시 후 다시 시도해 주세요.")
+            .to_string();
+        app = app.layer(middleware::from_fn(move |req: Request, next: Next| {
+            let blocked = is_blocked_during_maintenance(&prefix, req.uri().path());
+            let message = message.clone();
+            async move {
+                if blocked {
+                    AppError::new("MAINTENANCE", message, 503).into_response()
+                } else {
+                    next.run(req).await
+                }
+            }
+        }));
+    }
     let mut app = app
-        .with_state(state)
         .layer(CatchPanicLayer::custom(panic_response))
         .layer(middleware::from_fn(request_id_middleware))
         .layer(
@@ -160,4 +195,23 @@ pub fn build_app(state: AppState) -> Router {
     }
     let _ = Method::GET;
     app
+}
+
+#[cfg(test)]
+mod maintenance_tests {
+    use super::is_blocked_during_maintenance as blocked;
+
+    #[test]
+    fn maintenance_path_rules() {
+        assert!(!blocked("/api/v1", "/api/v1/health"));
+        assert!(!blocked("/api/v1", "/api/v1/health/"));
+        assert!(!blocked("/api/v1", "/api/v1/releases/android/latest"));
+        assert!(!blocked("/api/v1", "/api/v1/releases/android/latest.apk"));
+        assert!(!blocked("/api/v1", "/web/index.html"));
+        assert!(!blocked("/api/v1", "/api/v10/items"));
+        assert!(blocked("/api/v1", "/api/v1/auth/login"));
+        assert!(blocked("/api/v1", "/api/v1/households/1/items"));
+        assert!(blocked("/api/v1", "/api/v1/healthz"));
+        assert!(blocked("/api/v1", "/api/v1/releasesx"));
+    }
 }

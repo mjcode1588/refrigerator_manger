@@ -18,10 +18,12 @@ async fn array_body_is_rejected_like_pydantic() {
 #[tokio::test]
 async fn health_parses_version_code_like_python_int() {
     let app = common::TestApp::new().await;
-    std::fs::create_dir_all(&app.state.settings.releases_dir).unwrap();
+    let dir = std::path::Path::new(&app.state.settings.releases_dir);
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("app-14.apk"), b"apk").unwrap();
     std::fs::write(
-        std::path::Path::new(&app.state.settings.releases_dir).join("latest.json"),
-        r#"{"versionCode": 14.0, "versionName": 1.5}"#,
+        dir.join("latest.json"),
+        r#"{"versionCode": 14.0, "versionName": 1.5, "fileName": "app-14.apk"}"#,
     )
     .unwrap();
     let body = app.get("/api/v1/health", None).await.json();

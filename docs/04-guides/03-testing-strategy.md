@@ -344,6 +344,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 81 반영** — 단위 1개(`maintenance_tests::maintenance_path_rules`), 통합 1개(`health.rs` `maintenance_mode_blocks_api_except_health_and_releases`) 추가, `health_reports_db_and_release_info`·`health_parses_version_code_like_python_int`에 APK 파일·파일 이름 조건 반영, `members_list_remove_and_leave`에 내보낸 구성원 재참여 `404` 확인. 단위 69개 + 통합 214개 = 283개, SQLite·PostgreSQL 16 각각 통과. 이름 변경 잠금 안 재확인은 순서대로 보내는 테스트로는 재현되지 않아(추출기에서 먼저 막힘) 코드 검토로 확인.
 - **2026-12-15**: **Phase 80 반영** — 통합 1개(`inventory_locations_items.rs` `phase80_location_delete_icon_default_category_and_move_rules`). 단위 68개 + 통합 213개 = 281개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 79 반영** — 3.13절 신설(26개: `QuantityRoundingTest` 7, `ItemEditRequestTest` 9, `Phase79DraftAndAdjustTest` 10, 모두 순수 JVM). 전체 `testDebugUnitTest` 373개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/item/QuantityRoundingTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/components/ItemEditRequestTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase79DraftAndAdjustTest.kt`)
 - **2026-12-15**: **Phase 78 반영** — 통합 1개(`item_lots.rs` `finished_items_expiry_none_and_quantity_rounding`) 추가, 폐기된 품목의 묶음 폐기 재시도 기대 오류를 `ITEM_NOT_ACTIVE`로 갱신. Android `StaleRefreshAndFollowUpSyncTest`에 `consumeOfItemFinishedElsewhereRefreshesListAndRethrows` 1개(전체 347개). 단위 68개 + 통합 212개 = 280개, SQLite·PostgreSQL 16 각각 통과.

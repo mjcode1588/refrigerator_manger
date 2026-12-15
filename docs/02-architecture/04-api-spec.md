@@ -54,7 +54,7 @@
 ### 2.1 시스템 / 헬스체크 / 릴리즈
 | Method | Endpoint | 설명 | 인증 |
 |---|---|---|---|
-| `GET` | `/health` | 서버 및 DB 상태, 점검 모드(`maintenance`), 최소 앱 버전(`min_android_version_code`), 최신 앱 버전 코드/이름(`latest_android_version_code`, `latest_android_version_name`) 확인. **보안상 APK 다운로드 URL(`android_download_url`)이나 비밀 경로(`APK_DOWNLOAD_PATH`), DB 장애(`503`) 내부 예외 문자열(`detail`)은 노출하지 않음** | 불필요 |
+| `GET` | `/health` | 서버 및 DB 상태, 점검 모드(`maintenance`), 최소 앱 버전(`min_android_version_code`), 최신 앱 버전 코드/이름(`latest_android_version_code`, `latest_android_version_name`) 확인. **보안상 APK 다운로드 URL(`android_download_url`)이나 비밀 경로(`APK_DOWNLOAD_PATH`), DB 장애(`503`) 내부 예외 문자열(`detail`)은 노출하지 않음**. Phase 81: 최신 버전은 `/releases/android/latest`와 같은 검사(안전한 파일 이름·APK 파일 있음)를 통과할 때만 알림. 점검 모드에서는 이 경로와 `/releases/*` 외의 모든 API가 `503 MAINTENANCE` | 불필요 |
 | `GET` | `/releases/android/latest` | 최신 Android APK 메타데이터(`latest_android_version_code`, `latest_android_version_name`, `sha256`, `size_bytes`, `download_url`) 조회 (**IP Rate Limit 적용**) | 필요 |
 | `GET` | `/releases/android/latest.apk` | 최신 Android 서명 APK 파일 스트리밍 다운로드 (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, 경로 순회 차단 및 **IP Rate Limit 적용**) | 필요 |
 
@@ -557,6 +557,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 81** — 점검 모드 `503 MAINTENANCE`(`/health`·`/releases/*` 제외), `/health` 최신 버전 검사 일치, 구성원 내보내기 때 가구 초대 코드 삭제(이후 그 코드로 참여하면 `404 INVALID_INVITE_CODE`) | `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/households.rs` |
 | 2026-12-14 | **Phase 62** — 사진 키 발급 기록(`media_uploads`), `PUT /media/upload/{key}` 새 오류(`404 MEDIA_KEY_NOT_ISSUED`·`403 FORBIDDEN`(발급자 아님)·`409 MEDIA_ALREADY_UPLOADED`·`410 MEDIA_UPLOAD_EXPIRED`), 품목 등록·수정 사진 키 오류(`400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, 종류 불일치 `400 INVALID_MEDIA_KEY`), 연결 전 같은 사용자 재업로드 허용, 미사용 키 24시간 뒤 정리, 사진 정리 경합 보호 | `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/services/media.rs` |
 | 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
 | 2026-12-14 | Phase 60 — 보관 장소 `restrict` 삭제와 품목 등록 동시 요청 결과(`409 LOCATION_NOT_EMPTY` 또는 품목 쪽 `404 LOCATION_NOT_FOUND`), 카테고리 동시 생성 `409 CATEGORY_NAME_DUPLICATE`·유니크 위반 `409 CATEGORY_CONFLICT`, 변경 없는 `PATCH`(보관 장소·카테고리·장보기)는 활동 기록 없음 명시 | `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `docs/02-architecture/04-api-spec.md` |

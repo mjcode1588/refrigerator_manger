@@ -1,7 +1,5 @@
 //! `GET /api/v1/health` (DB 헬스체크 + 점검 모드/앱 버전 정보).
 
-use std::path::Path;
-
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -15,36 +13,17 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/health", get(health_check))
 }
 
-/// releases/latest.json 에서 최신 Android APK 버전 코드/이름만 읽는다.
+/// 최신 Android APK 버전 코드/이름. Phase 81: `/releases/android/latest` 와 같은 읽기·검사
+/// (안전한 파일 이름, 경로 이탈 차단)를 쓰고 APK 파일이 실제로 있을 때만 알려, 앱이 받을 수 없는
+/// 업데이트를 띄우지 않게 한다.
 pub fn read_latest_android_release(releases_dir: &str) -> (Value, Value) {
-    let file = Path::new(releases_dir).join("latest.json");
-    let empty = (Value::Null, Value::Null);
-    let Ok(text) = std::fs::read_to_string(&file) else {
-        return empty;
-    };
-    let Ok(data) = serde_json::from_str::<Value>(&text) else {
-        tracing::warn!("Failed to parse {}", file.display());
-        return empty;
-    };
-    // Python: int(data.get("versionCode")), str(data.get("versionName") or "").strip() or None
-    let Some(code) = data
-        .get("versionCode")
-        .and_then(crate::routes::releases::py_int)
-    else {
-        tracing::warn!("Failed to parse {}", file.display());
-        return empty;
-    };
-    let name = crate::routes::releases::py_str_or_empty(data.get("versionName"))
-        .trim()
-        .to_string();
-    (
-        json!(code),
-        if name.is_empty() {
-            Value::Null
-        } else {
-            json!(name)
-        },
-    )
+    match crate::routes::releases::load_latest_android_release_meta(releases_dir) {
+        Some((meta, apk_path)) if apk_path.is_file() => (
+            json!(meta.version_code),
+            meta.version_name.map_or(Value::Null, |n| json!(n)),
+        ),
+        _ => (Value::Null, Value::Null),
+    }
 }
 
 async fn health_check(State(state): State<AppState>) -> Response {

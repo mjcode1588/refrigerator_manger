@@ -14,12 +14,20 @@ async fn health_reports_db_and_release_info() {
     assert_eq!(body["latest_android_version_code"], json!(null));
     assert!(r.headers.get("x-request-id").is_some());
 
-    std::fs::create_dir_all(&app.state.settings.releases_dir).unwrap();
-    std::fs::write(
-        std::path::Path::new(&app.state.settings.releases_dir).join("latest.json"),
+    let dir = std::path::Path::new(&app.state.settings.releases_dir);
+    std::fs::create_dir_all(dir).unwrap();
+    // Phase 81: `/releases` 가 내려줄 수 없는 버전(파일 이름 없음·안전하지 않음·APK 없음)은 알리지 않는다.
+    for meta in [
         r#"{"versionCode": 7, "versionName": "1.0.7"}"#,
-    )
-    .unwrap();
+        r#"{"versionCode": 7, "versionName": "1.0.7", "fileName": "../x.apk"}"#,
+        r#"{"versionCode": 7, "versionName": "1.0.7", "fileName": "app-7.apk"}"#,
+    ] {
+        std::fs::write(dir.join("latest.json"), meta).unwrap();
+        let body = app.get("/api/v1/health", None).await.json();
+        assert_eq!(body["latest_android_version_code"], json!(null), "{meta}");
+        assert_eq!(body["latest_android_version_name"], json!(null), "{meta}");
+    }
+    std::fs::write(dir.join("app-7.apk"), b"apk").unwrap();
     let body = app.get("/api/v1/health", None).await.json();
     assert_eq!(body["latest_android_version_code"], 7);
     assert_eq!(body["latest_android_version_name"], "1.0.7");
@@ -108,4 +116,39 @@ async fn cors_explicit_list_only_allows_listed_origins() {
         )
         .await;
     assert!(denied.headers.get("access-control-allow-origin").is_none());
+}
+
+/// Phase 81: 점검 모드에서는 `/health`·`/releases/*` 외의 API 를 `503 MAINTENANCE` 로 거절한다.
+#[tokio::test]
+async fn maintenance_mode_blocks_api_except_health_and_releases() {
+    let app = common::TestApp::with_settings(|s| {
+        s.maintenance_mode = true;
+        s.maintenance_message = Some("  밤 10시까지 점검합니다.  ".to_string());
+    })
+    .await;
+    let health = app.get("/api/v1/health", None).await;
+    assert_eq!(health.status, 200);
+    assert_eq!(health.json()["maintenance"], true);
+
+    let release = app.get("/api/v1/releases/android/latest", None).await;
+    assert_ne!(release.status, 503, "{}", release.text());
+
+    let login = app
+        .post(
+            "/api/v1/auth/login",
+            None,
+            json!({"username": "a", "password": "b"}),
+        )
+        .await;
+    assert_eq!(login.status, 503, "{}", login.text());
+    assert_eq!(login.error_code(), "MAINTENANCE");
+    assert!(
+        login.text().contains("밤 10시까지 점검합니다."),
+        "{}",
+        login.text()
+    );
+    assert!(login.headers.get("x-request-id").is_some());
+
+    let items = app.get("/api/v1/households/1/items", None).await;
+    assert_eq!(items.status, 503);
 }
