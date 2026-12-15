@@ -1446,12 +1446,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
   - 결과: 서버 `tests/phase116.rs` 1개·`text::tests` 1개 추가 — SQLite·PostgreSQL 각 344개 통과, `fmt`·`clippy` 통과. Android `Phase116SaveRequestTrackerTest` 6개·`Phase116EditSheetPhotoFilesTest` 4개 추가, `Phase108PoliciesTest` 사진 저장 기대값을 상한 없음으로 수정 — 전체 `testDebugUnitTest` 632개 통과, `assembleDebug` 성공. 실기기 회전 확인은 미실시.
 
+### Phase 117: 묶음 화면 — 동작 두 번 누름·진행 표시, 실패 시 창 유지, 회전 유지, 소비량 반올림, 오래된 묶음 수량, 묶음 추가 404, 날짜 범위, 접근성 (Android)
+2026-12-15 묶음(lot) 화면 검토 결과입니다. 선입선출 순서·반올림 규칙·초과 소비 입력 제한·개봉일 KST·다른 구성원이 처리한 품목 동기화는 문제 없음.
+- [ ] **묶음 동작 두 번 누름·진행 표시(높음)**: `남은 양 기록`·개봉·수정·폐기가 진행 중에도 눌려 두 번째 요청이 409 오류나 빈 소비 기록을 남김 → 묶음별 진행 중 표시로 버튼 막기
+- [ ] **실패 시 창 유지(높음)**: 개봉·수정·폐기·추가 창이 서버 응답 전에 닫혀 실패하면 입력이 사라짐 → 성공했을 때만 닫고 오류는 창 안에
+- [ ] **회전 유지(중간)**: 묶음 창·입력과 카드 입력이 회전에 사라짐 → `rememberSaveable`, 묶음은 id로 찾기
+- [ ] **소비량 반올림(중간)**: 남은 양을 소수 2자리로 반올림하지 않아 0.004처럼 실제로는 변화 없는 소비가 가능하고, 다 먹은 경우에도 일부 기록 문구 → 반올림 값으로 검사·전송·문구
+- [ ] **오래된 묶음 수량(중간)**: 다른 구성원이 먼저 줄인 묶음에 `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY` 422가 와도 목록을 새로 받지 않음 → 이 오류면 품목 다시 받기
+- [ ] **묶음 추가 404(중간)**: 다른 구성원이 지운 품목에 묶음 추가·합치기가 계속 404 → 묶음 추가도 오래된 상태면 다시 받기
+- [ ] **날짜 범위(낮음)**: 묶음 날짜 입력이 1900~9999 밖도 받아 서버에서야 거절 → 앱에서 먼저 막고 안내
+- [ ] **묶음 행 접근성(낮음)**: 행이 역할·상태 없이 눌리고 메모가 따로 읽힘 → 버튼 역할·펼침 상태·메모 합치기
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 117 등록(구현 전)** — 묶음 화면 검토: 동작 두 번 누름·진행 표시, 실패 시 창 유지, 회전 유지, 소비량 반올림, 오래된 묶음 수량, 묶음 추가 404, 날짜 범위, 접근성. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 116 구현** — Android: 장보기 빠른 추가·편집 시트, 카테고리·장소 추가·수정 창의 저장 진행 중 표시와 결과를 뷰모델(`SaveRequestTracker`, 이름별 진행 중 집합·번호 붙은 결과)에 둬 저장 중 회전 뒤에도 저장 버튼을 막고(같은 이름 두 번째 요청 무시) 결과로 복원된 창을 닫거나 문구 표시, 수정 시트 새 사진은 캐시 파일(`cache/edit_sheet_photos`)에 쓰고 저장 상태에는 키만(파일 없으면 새 사진만 빠짐, 바꾸거나 닫으면 지움, 하루 지난 파일은 앱 시작 때 정리). 서버: AI 부족 재료 장보기 추가의 이름은 제어 문자를 공백으로 바꿔 저장(`text::sanitize_generated_line`). 서버 SQLite·PostgreSQL 각 344개, `testDebugUnitTest` 632개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/SaveResultEffect.kt`, `android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `server/src/text.rs`, `server/src/ai/schema.rs`, `server/tests/phase116.rs`)
 - **2026-12-15**: **Phase 116 등록(구현 전)** — Phase 106~115 회귀 검토: 저장 중 회전 뒤 중복 생성, 수정 시트 사진 저장 상태 크기, AI 재료 이름 줄바꿈. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 115 구현** — 서버: 일반 요청의 최종 메뉴 0개를 `422 NO_MENU_FOUND`(`FAILED`·일일 한도 미차감·사용량 기록, 동기·비동기 같음), 저장 직전 검사도 0개 거절. Android: 0개 성공을 실패 안내로(방금 완료 추천으로 고르지 않음), `INVALID_SELECTED_ITEMS`·`EMPTY_FRIDGE_INVENTORY`면 품목 새로 받기, 코드별 사용자 문구·실제 상태·서버 문구는 진단 힌트에만·정상 결과는 `HTTP` 배지 없음, 가구 전환 뒤 진행 중 추천 이어서 확인, 안전한 주소만 링크, 펼친 제목 전체·재료 이름 말줄임. 서버 SQLite·PostgreSQL 각 342개, `testDebugUnitTest` 609개 통과. (`server/src/ai/agent.rs`, `server/tests/ai_menu_agent.rs`, `server/tests/ai_menu_api.rs`, `server/tests/phase112_ai.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase115Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
