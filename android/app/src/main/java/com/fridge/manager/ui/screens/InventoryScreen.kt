@@ -123,6 +123,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -183,6 +186,7 @@ import com.fridge.manager.ui.main.InventoryItemOrder
 import com.fridge.manager.ui.main.InventoryLotChips
 import com.fridge.manager.ui.main.LargeFontRowLayout
 import com.fridge.manager.ui.main.Phase130A11y
+import com.fridge.manager.ui.main.ZoneTabScroll
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import com.fridge.manager.ui.main.ItemEditSaveOutcome
@@ -691,29 +695,27 @@ fun InventoryScreen(
             // 2. Single-Row Zone Tabs (전체 · 냉장 · 냉동 · 실온...) + Urgent Chip
             // Phase 110: 키가 없으면 배너가 뜰 때 가로 스크롤 위치가 초기화된다
             item(key = "zone-tabs") {
+                // Phase 131: 맨 끝 `전체`가 선택돼 있는데 줄이 넘쳐 안 보이면 처음 표시 때 한 번만 그쪽으로 바로 이동한다
+                // (애니메이션 없이 흔들림 없게, 사용자가 옮긴 스크롤은 그 뒤로 건드리지 않음)
+                val zoneRowState = rememberLazyListState()
+                var zoneRowRevealedOnce by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    if (zoneRowRevealedOnce) return@LaunchedEffect
+                    val info = snapshotFlow { zoneRowState.layoutInfo }.first { it.totalItemsCount > 0 }
+                    val lastFullyVisible = info.visibleItemsInfo.lastOrNull { item ->
+                        item.offset + item.size <= info.viewportEndOffset
+                    }?.index ?: -1
+                    if (ZoneTabScroll.shouldRevealAll(selectedLocationId == null, info.totalItemsCount, lastFullyVisible)) {
+                        zoneRowState.scrollToItem(info.totalItemsCount - 1)
+                    }
+                    zoneRowRevealedOnce = true
+                }
                 LazyRow(
+                    state = zoneRowState,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    item(key = "zone-all") {
-                        val selected = selectedLocationId == null
-                        // Phase 130: 선택이 색뿐이지 않도록 선택 상태 의미를 준다
-                        Surface(
-                            selected = selected,
-                            onClick = { selectedLocationId = null },
-                            shape = FreshKitchenShapes.Pill,
-                            color = if (selected) FreshKitchenColors.TextPrimary else FreshKitchenColors.SurfaceWhite,
-                        ) {
-                            Text(
-                                text = "전체 $totalCount",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) Color.White else FreshKitchenColors.TextSecondary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
                     items(rootLocations, key = { "zone-${it.id}" }) { loc ->
                         val selected = selectedLocationId == loc.id
                         Surface(
@@ -756,6 +758,25 @@ fun InventoryScreen(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 )
                             }
+                        }
+                    }
+                    // Phase 131: `전체`는 장소·`임박` 뒤 맨 끝(선택 기본값은 그대로 전체)
+                    item(key = "zone-all") {
+                        val selected = selectedLocationId == null
+                        // Phase 130: 선택이 색뿐이지 않도록 선택 상태 의미를 준다
+                        Surface(
+                            selected = selected,
+                            onClick = { selectedLocationId = null },
+                            shape = FreshKitchenShapes.Pill,
+                            color = if (selected) FreshKitchenColors.TextPrimary else FreshKitchenColors.SurfaceWhite,
+                        ) {
+                            Text(
+                                text = "전체 $totalCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else FreshKitchenColors.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
                         }
                     }
                 }

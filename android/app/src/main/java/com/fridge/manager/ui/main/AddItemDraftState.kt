@@ -88,7 +88,11 @@ class AddItemDraftState(
     var photoError by mutableStateOf<String?>(null)
 
     /** Phase 88: 카메라·앨범에서 새로 고를 때마다 번호를 올려, 앞서 고른 사진이 늦게 끝나도 덮어쓰지 않게 한다. */
-    fun beginPhotoPick(): Int = photoPicks.begin()
+    fun beginPhotoPick(): Int {
+        // Phase 131: 새로 고른 사진이 앞선 AI 공유 사진 압축을 대신한다
+        aiSharePickGeneration = null
+        return photoPicks.begin()
+    }
 
     /** Phase 88: 압축 실패 때 진행 표시를 내린다. [generation] 이 최신이면 `true`(오류를 보여 줘도 됨). */
     fun finishPhotoPick(generation: Int): Boolean = photoPicks.finish(generation)
@@ -97,13 +101,91 @@ class AddItemDraftState(
     fun removePhoto() {
         photos = null
         photoPicks.invalidate()
+        photoFromAiShare = false
+        aiSharePickGeneration = null
     }
 
     /** Phase 79: [generation] 이후 초안이 비워지지 않았을 때만 압축된 사진을 넣는다. 넣었으면 `true`. */
     fun acceptCompressedPhotos(generation: Int, compressed: CompressedItemPhotos): Boolean {
         if (!photoPicks.finish(generation)) return false
         photos = compressed
+        // Phase 131: `사진` 칸에서 직접 고른 사진은 AI 공유 사진이 아니다
+        photoFromAiShare = false
         return true
+    }
+
+    // Phase 131: `사진 찍고 AI에 보내기` — 한 번 찍은 사진을 품목 사진과 챗봇 공유에 함께 쓴다.
+    /** 지금 붙은 사진이 AI 공유로 찍은 사진인지. 그렇다면 붙여 넣은 답을 채워도 사진을 지우지 않는다. */
+    var photoFromAiShare by mutableStateOf(false)
+        private set
+
+    /** 대기열 품목에 다시 붙일 AI 공유 사진(메모리에만, Phase 94 저장 상태에는 넣지 않음). */
+    var aiSharePhotos by mutableStateOf<CompressedItemPhotos?>(null)
+        private set
+
+    /** `대기열 품목에도 같은 사진 쓰기`(기본 켬). */
+    var reuseAiPhotoForQueue by mutableStateOf(true)
+
+    /** 화면이 띄울 공유 요청. 화면이 공유 시트를 띄우기 전에 [consumeAiShareRequest] 로 비운다. */
+    var pendingAiShare by mutableStateOf<AiShareRequest?>(null)
+        private set
+
+    /** 챗봇에 보낸 원본 사본 파일 경로. 대기열이 끝나거나 초안을 비우면 [onAiShareFileReleased] 로 지운다. */
+    var aiShareFilePath: String? = null
+        private set
+
+    /** 뷰모델이 사본 파일을 지우는 함수를 넣는다. */
+    var onAiShareFileReleased: ((String) -> Unit)? = null
+
+    private var aiShareRequestCounter = 0
+
+    /** AI 공유 사진이 압축 중일 때의 선택 번호(답을 먼저 붙여 넣어도 압축 결과를 버리지 않게). */
+    private var aiSharePickGeneration: Int? = null
+
+    /** Phase 131: AI 공유용으로 새 사진 압축을 시작한다. */
+    fun beginAiSharePhotoPick(): Int = photoPicks.begin().also { aiSharePickGeneration = it }
+
+    /** Phase 131: AI 공유 사진 압축 결과. 최신 선택이면 품목 사진으로 넣고 대기열용으로 기억한다. */
+    fun acceptAiSharePhotos(generation: Int, compressed: CompressedItemPhotos): Boolean {
+        if (aiSharePickGeneration == generation) aiSharePickGeneration = null
+        if (!photoPicks.finish(generation)) return false
+        photos = compressed
+        aiSharePhotos = compressed
+        photoFromAiShare = true
+        return true
+    }
+
+    /** Phase 131: AI 공유 사진 압축 실패 등으로 끝났을 때 진행 표시를 내린다. */
+    fun finishAiSharePhotoPick(generation: Int): Boolean {
+        if (aiSharePickGeneration == generation) aiSharePickGeneration = null
+        return photoPicks.finish(generation)
+    }
+
+    /** Phase 131: 원본 사본을 만들었다. 앞선 사본은 지우고 화면에 공유 요청을 남긴다. */
+    fun attachAiShareFile(path: String) {
+        val previous = aiShareFilePath
+        if (previous != null && previous != path) onAiShareFileReleased?.invoke(previous)
+        aiShareFilePath = path
+        aiShareRequestCounter += 1
+        pendingAiShare = AiShareRequest(aiShareRequestCounter, path)
+    }
+
+    /** Phase 131: 화면이 공유 시트를 띄우기 전에 부른다. 같은 요청이면 비우고 `true`. */
+    fun consumeAiShareRequest(request: AiShareRequest): Boolean {
+        if (pendingAiShare != request) return false
+        pendingAiShare = null
+        return true
+    }
+
+    /** Phase 131: 사본 파일·기억한 사진·공유 요청을 비운다(대기열 끝·초안 비우기). */
+    private fun releaseAiShare() {
+        aiShareFilePath?.let { path -> onAiShareFileReleased?.invoke(path) }
+        aiShareFilePath = null
+        aiSharePhotos = null
+        photoFromAiShare = false
+        pendingAiShare = null
+        aiSharePickGeneration = null
+        reuseAiPhotoForQueue = true
     }
 
     /**
@@ -199,7 +281,13 @@ class AddItemDraftState(
     /** AI 가져오기 결과를 폼에 채운다. 첫 품목은 바로 채우고 나머지는 대기열에 둔다. */
     fun loadImports(items: List<ResolvedItemImport>) {
         val first = items.firstOrNull() ?: return
-        applyImport(first)
+        // Phase 131: AI 공유로 찍은 사진(압축 중 포함)이면 붙여 넣은 답을 채워도 사진을 그대로 둔다
+        val photoAction = AiQueuePhotoReuse.forFirstImport(
+            photoFromAiShare = photoFromAiShare,
+            hasPhotos = photos != null,
+            aiSharePickPending = aiSharePickGeneration != null && isCompressingPhoto,
+        )
+        applyImport(first, photoAction)
         importQueue = items.drop(1)
         importText = ""
         importError = null
@@ -256,7 +344,14 @@ class AddItemDraftState(
     fun advanceImportQueue(): Boolean {
         val next = importQueue.firstOrNull() ?: return false
         val rest = importQueue.drop(1)
-        applyImport(next)
+        // Phase 131: `대기열 품목에도 같은 사진 쓰기`가 켜져 있으면 같은 AI 공유 사진을 다시 붙인다
+        applyImport(
+            next,
+            AiQueuePhotoReuse.forQueuedItem(
+                hasSharedPhotos = aiSharePhotos != null,
+                reuseForQueue = reuseAiPhotoForQueue,
+            ),
+        )
         importQueue = rest
         importNotice = if (rest.isEmpty()) {
             "마지막 품목입니다. 확인 후 등록해 주세요."
@@ -266,14 +361,19 @@ class AddItemDraftState(
         return true
     }
 
-    /** 등록 성공 후: 대기 중인 품목이 있으면 이어서 채우고, 없으면 전부 비운다. */
-    fun onSubmitSucceeded() {
+    /**
+     * 등록 성공 후: 대기 중인 품목이 있으면 이어서 채우고, 없으면 전부 비운다.
+     * Phase 131: 다음 품목을 채웠으면 `true`(그때는 `등록` 탭에 머문다).
+     */
+    fun onSubmitSucceeded(): Boolean {
         isSubmitting = false
         submitError = null
-        if (!advanceImportQueue()) reset()
+        val continued = advanceImportQueue()
+        if (!continued) reset()
+        return continued
     }
 
-    private fun applyImport(item: ResolvedItemImport) {
+    private fun applyImport(item: ResolvedItemImport, photoAction: AiQueuePhotoReuse.Action) {
         name = item.name
         category = item.categoryCode
         locationId = item.locationId
@@ -284,8 +384,21 @@ class AddItemDraftState(
         expiryType = item.expiryType
         editedExpiryDate = item.expiryDate
         memo = item.memo.orEmpty()
-        photos = null
-        photoPicks.invalidate()
+        when (photoAction) {
+            AiQueuePhotoReuse.Action.KEEP -> Unit
+            AiQueuePhotoReuse.Action.ATTACH_SHARED -> {
+                photoPicks.invalidate()
+                aiSharePickGeneration = null
+                photos = aiSharePhotos
+                photoFromAiShare = aiSharePhotos != null
+            }
+            AiQueuePhotoReuse.Action.CLEAR -> {
+                photos = null
+                photoPicks.invalidate()
+                photoFromAiShare = false
+                aiSharePickGeneration = null
+            }
+        }
         extraLots = emptyList()
         submitError = null
         importedSnapshot = currentFormSnapshot()
@@ -314,6 +427,8 @@ class AddItemDraftState(
         isSubmitting = false
         submitError = null
         importedSnapshot = null
+        // Phase 131: 챗봇에 보낸 원본 사본과 기억한 사진도 비운다
+        releaseAiShare()
     }
 
     /** 입력과 기본 보관 장소를 모두 비운다 (등록 성공·로그아웃·가구 전환). */

@@ -92,7 +92,7 @@ object ImageCompressor {
         }
     }
 
-    private fun readExifOrientation(open: () -> InputStream): Int =
+    internal fun readExifOrientation(open: () -> InputStream): Int =
         runCatching {
             open().use { stream ->
                 ExifInterface(stream).getAttributeInt(
@@ -103,7 +103,7 @@ object ImageCompressor {
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
     /** 변환이 필요하면 새 비트맵을 만들고 [source]를 정리한다. */
-    private fun applyExifTransform(source: Bitmap, transform: ExifTransform): Bitmap {
+    internal fun applyExifTransform(source: Bitmap, transform: ExifTransform): Bitmap {
         if (transform.isIdentity) return source
         val matrix = Matrix().apply {
             if (transform.rotationDegrees != 0) postRotate(transform.rotationDegrees.toFloat())

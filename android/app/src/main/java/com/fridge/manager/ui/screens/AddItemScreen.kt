@@ -203,6 +203,8 @@ fun AddItemScreen(
     onMergeIntoItem: (FoodItem, List<LotInput>) -> Unit = { _, _ -> },
     /** Phase 108: 고른 사진(카메라 촬영본이면 임시 파일 경로 포함)을 뷰모델에서 압축한다. */
     onPhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
+    /** Phase 131: `사진 찍고 AI에 보내기` — 한 장으로 품목 사진과 챗봇 공유를 함께 한다. */
+    onAiSharePhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
 ) {
     // 동기화 중 보관 장소 목록이 순간적으로 비어도 폼이 사라지지 않도록 마지막 목록을 유지
     var lastNonEmptyLocations by remember { mutableStateOf(flatLocations) }
@@ -239,6 +241,7 @@ fun AddItemScreen(
                 activeItems = activeItems,
                 onMergeIntoItem = onMergeIntoItem,
                 onPhotoPicked = onPhotoPicked,
+                onAiSharePhotoPicked = onAiSharePhotoPicked,
             )
         }
     }
@@ -363,6 +366,7 @@ private fun AddItemForm(
     activeItems: List<FoodItem>,
     onMergeIntoItem: (FoodItem, List<LotInput>) -> Unit,
     onPhotoPicked: (Uri, String?) -> Unit,
+    onAiSharePhotoPicked: (Uri, String?) -> Unit,
 ) {
     val context = LocalContext.current
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -453,6 +457,7 @@ private fun AddItemForm(
                 draft = draft,
                 categories = availableCategories,
                 locations = flatLocations,
+                onSharePhotoPicked = onAiSharePhotoPicked,
             )
 
             // Photo Registration Section (Optional)

@@ -20,6 +20,7 @@ import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.diagnostics.DiagnosticLogStore
 import com.fridge.manager.core.diagnostics.LaunchConnectionClassifier
 import com.fridge.manager.core.diagnostics.ServerConnectionState
+import com.fridge.manager.core.media.AiShareFiles
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.ImageCompressor
 import com.fridge.manager.core.network.NetworkAvailabilityMonitor
@@ -89,6 +90,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -1591,6 +1593,63 @@ class MainViewModel @Inject constructor(
         // Phase 94: 프로세스 종료 뒤 되살린 초안(붙여 넣은 답변·대기열·입력값, 사진 제외)을 채우고,
         // 저장할 때마다 지금 초안을 JSON 으로 넘긴다(100KB 를 넘으면 답변·대기열을 빼고, 그래도 넘으면 저장 안 함)
         AddItemDraftSaved.attach(savedStateHandle, addItemDraft)
+        // Phase 131: 대기열이 끝나거나 초안을 비우면 챗봇에 보낸 원본 사본을 지운다
+        addItemDraft.onAiShareFileReleased = { path ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { AiShareFiles.delete(appContext.cacheDir, path) }
+            }
+        }
+    }
+
+    /**
+     * Phase 131: 등록 성공 뒤 `냉장고` 탭으로 옮기라는 요청 번호(0 은 요청 없음). 화면이 옮긴 뒤
+     * [consumeGoToFridgeRequest] 로 비우므로 회전해도 다시 옮기지 않는다.
+     */
+    private val _goToFridgeRequest = MutableStateFlow(0)
+    val goToFridgeRequest: StateFlow<Int> = _goToFridgeRequest.asStateFlow()
+
+    fun consumeGoToFridgeRequest(request: Int) {
+        _goToFridgeRequest.compareAndSet(request, 0)
+    }
+
+    private fun requestGoToFridgeAfterRegister(queueRemaining: Int) {
+        _goToFridgeRequest.update {
+            AfterRegisterNavigation.nextRequest(it, AfterRegisterNavigation.shouldGoToFridge(queueRemaining))
+        }
+    }
+
+    /**
+     * Phase 131: `사진 찍고 AI에 보내기`·`앨범 사진으로 AI에 보내기`. 한 장으로
+     * (1) 챗봇에 보낼 원본 사본(`cache/ai_share`)을 만들어 화면에 공유 요청을 남기고
+     * (2) Phase 108 압축으로 품목 사진을 넣는다(붙여 넣은 답을 채워도 유지, 대기열 품목에도 다시 씀).
+     */
+    fun shareDraftPhotoToAi(uri: Uri, tempFilePath: String?) {
+        val generation = addItemDraft.beginAiSharePhotoPick()
+        addItemDraft.photoError = null
+        addItemDraft.importError = null
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            PhotoPickRun.run(
+                compress = {
+                    // 촬영 임시 파일을 지우기 전에 원본 사본부터 만든다
+                    val shareFile = withContext(Dispatchers.IO) {
+                        runCatchingCancellable { AiShareFiles.createShareCopy(appContext, uri) }.getOrNull()
+                    }
+                    if (shareFile != null) {
+                        addItemDraft.attachAiShareFile(shareFile.absolutePath)
+                    } else {
+                        addItemDraft.importNotice = null
+                        addItemDraft.importError = AiShareFlow.PREPARE_FAILED
+                    }
+                    withContext(Dispatchers.IO) { ImageCompressor.compressFromUri(appContext, uri) }
+                },
+                deleteTemp = { if (!tempFilePath.isNullOrBlank()) File(tempFilePath).delete() },
+                accept = { photos ->
+                    if (addItemDraft.acceptAiSharePhotos(generation, photos)) addItemDraft.photoError = null
+                },
+                release = { addItemDraft.finishAiSharePhotoPick(generation) },
+                onError = { message -> addItemDraft.photoError = message },
+            )
+        }
     }
 
     /**
@@ -1654,8 +1713,11 @@ class MainViewModel @Inject constructor(
                 return@onSuccess
             }
             // 등록이 끝난 뒤에만 초안을 비운다 (AI 가져오기 대기열이 있으면 다음 품목을 채움)
-            // Phase 30: 등록 탭에 머물러 연속 등록할 수 있도록 결과는 스낵바로 알린다
+            // 결과는 스낵바로 알린다(Phase 131: 대기열이 끝났으면 `냉장고` 탭으로 옮김)
+            // Phase 131: 대기열에 다음 품목이 없었으면 `냉장고` 탭으로 옮긴다
+            val queueRemaining = addItemDraft.importQueue.size
             addItemDraft.onSubmitSucceeded()
+            requestGoToFridgeAfterRegister(queueRemaining)
             _message.value = "'${request.name}'을(를) 등록했어요."
             refreshActivitiesQuietly(hhId)
         }.onFailure {
@@ -1720,7 +1782,9 @@ class MainViewModel @Inject constructor(
             return
         }
         if (error == null) {
+            val queueRemaining = addItemDraft.importQueue.size
             addItemDraft.onSubmitSucceeded()
+            requestGoToFridgeAfterRegister(queueRemaining)
             _message.value = SameItemMatcher.mergeSuccessMessage(target.name, added)
         } else {
             val text = SameItemMatcher.mergePartialFailureMessage(

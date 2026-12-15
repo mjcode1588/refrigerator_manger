@@ -90,6 +90,7 @@ import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
 import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.ui.main.SaveRequestUiState
+import com.fridge.manager.core.media.AiShareFiles
 import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.core.media.EditSheetPhotoFiles
 import com.fridge.manager.core.notification.ExpiryNotificationLaunch
@@ -103,6 +104,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import androidx.lifecycle.lifecycleScope
 import com.fridge.manager.ui.main.MainViewModel
+import com.fridge.manager.ui.main.AfterRegisterNavigation
 import com.fridge.manager.ui.screens.AuthOnboardingScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
 import com.fridge.manager.ui.screens.AddItemScreen
@@ -175,6 +177,8 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch(Dispatchers.IO) { runCatching { CameraTempFiles.cleanupStale(cacheDir) } }
             // Phase 116: 수정 시트가 열린 채 종료돼 남은 하루 지난 새 사진 캐시 파일 정리
             lifecycleScope.launch(Dispatchers.IO) { runCatching { EditSheetPhotoFiles.cleanupStale(cacheDir) } }
+            // Phase 131: 챗봇에 보낸 뒤 지우지 못한 하루 지난 원본 사본 정리
+            lifecycleScope.launch(Dispatchers.IO) { runCatching { AiShareFiles.cleanupStale(cacheDir) } }
         }
 
         setContent {
@@ -263,6 +267,17 @@ class MainActivity : ComponentActivity() {
                 val openExpiringRequest = expiringOpenRequest
                 LaunchedEffect(openExpiringRequest) {
                     if (openExpiringRequest > 0) selectedTab = TAB_FRIDGE
+                }
+                // Phase 131: 등록에 성공하면(AI 대기열이 남지 않았을 때) `냉장고` 탭으로 옮긴다.
+                // 처리한 요청은 뷰모델에서 비우므로 회전해도 다시 옮기지 않는다.
+                val goToFridgeRequest by vm.goToFridgeRequest.collectAsStateWithLifecycle()
+                LaunchedEffect(goToFridgeRequest) {
+                    if (goToFridgeRequest > 0) {
+                        if (AfterRegisterNavigation.appliesTo(onAddTab = selectedTab == TAB_ADD)) {
+                            selectedTab = TAB_FRIDGE
+                        }
+                        vm.consumeGoToFridgeRequest(goToFridgeRequest)
+                    }
                 }
                 val hasUrgentAlerts = activeItems.any {
                     it.expiryState == ExpiryState.EXPIRED ||
@@ -980,6 +995,7 @@ class MainActivity : ComponentActivity() {
                                             activeItems = activeItems,
                                             onMergeIntoItem = { target, lots -> vm.mergeDraftIntoItem(target, lots) },
                                             onPhotoPicked = vm::compressDraftPhoto,
+                                            onAiSharePhotoPicked = vm::shareDraftPhotoToAi,
                                         )
                                         TAB_MENU -> TodayMenuScreen(
                                             household = currentHousehold,

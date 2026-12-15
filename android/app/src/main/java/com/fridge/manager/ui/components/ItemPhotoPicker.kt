@@ -138,7 +138,7 @@ fun rememberItemPhotoPicker(onPicked: (CompressedItemPhotos) -> Unit): ItemPhoto
     return picker
 }
 
-private fun createCameraTarget(context: Context): Pair<Uri, String> {
+internal fun createCameraTarget(context: Context): Pair<Uri, String> {
     val photoDir = CameraTempFiles.dir(context.cacheDir).apply { mkdirs() }
     val photoFile = File.createTempFile("item_", ".jpg", photoDir)
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)

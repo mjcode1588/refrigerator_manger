@@ -555,6 +555,13 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(676개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 최소 높이·`SystemBarStyle`·`heading`·`toggleable`/`selectable`·`Surface(selected)`·`stateDescription`은 화면 코드에서 위 규칙을 부르거나 Compose 기본 의미를 쓰며, 큰 글꼴(1.3·1.5·2.0배) 화면 테스트는 Compose UI 테스트 의존성이 필요해 보류(실기기 확인).
 
+### 3.50 등록 뒤 냉장고 이동·장소 탭 `전체` 스크롤·AI 공유 사진 한 번 찍기 테스트 (Phase 131, `src/test`)
+
+- **`Phase131PoliciesTest`(10개, 순수 JVM)**: `AfterRegisterNavigation` — 대기열 0개면 이동, 남아 있으면 머묾, 요청 번호 올리기, `등록` 탭일 때만 적용. 초안 `onSubmitSucceeded`가 다음 품목을 채웠는지 돌려줌. `AiQueuePhotoReuse` — 첫 품목은 AI 공유 사진(압축 중 포함)이면 유지·그 밖은 지움, 대기열 품목은 체크가 켜져 있고 기억한 사진이 있을 때만 다시 붙임, 체크 표시 조건. 초안 흐름 — AI 공유 사진은 붙여 넣어 채워도 유지(가져온 직후 `고친 내용 없음`)·다음 품목에 같은 사진·체크를 끄면 지움, 직접 고른 사진은 지금처럼 지움, 압축 중 붙여 넣어도 결과가 들어옴, 사본 파일은 다시 찍을 때·대기열 끝·`초기화`에 해제(공유 요청은 한 번만 소비). `AiShareCopyScaling` — JPEG·4MB 이하만 그대로 복사, 크기 모름·JPEG 아님은 다시 인코딩, 긴 변 2560px 축소. `ZoneTabScroll.shouldRevealAll`. `AiShareFiles` — 하루 지난 사본만 정리, 사본 폴더 밖 경로는 지우지 않음.
+- **`Phase131ShareIntentTest`(1개, Robolectric)**: 공유 Intent가 선택 창(`ACTION_CHOOSER`)으로 감싼 `ACTION_SEND`이고 `image/jpeg`·`EXTRA_STREAM`(사진 주소)·`EXTRA_TEXT`(프롬프트)·`ClipData`·읽기 권한 플래그를 가짐.
+- **실행**: Android `gradle -p android testDebugUnitTest`(687개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 카메라·앨범·공유 시트 실행과 탭 이동 화면 동작은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -634,6 +641,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 131 반영(Android)** — 3.50절 신설(`Phase131PoliciesTest` 10개·`Phase131ShareIntentTest` 1개). 전체 `testDebugUnitTest` 687개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase131PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131ShareIntentTest.kt`)
 - **2026-12-15**: **Phase 130 반영(Android)** — 3.49절 신설(`Phase130PoliciesTest` 4개). 전체 `testDebugUnitTest` 676개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase130PoliciesTest.kt`)
 - **2026-12-15**: **Phase 124 반영(워커·서버)** — 3.46절 신설(워커 9개·서버 단위 1개 추가, 마감 없는 요청 테스트를 기본 마감 기준으로·다이소 해석 테스트를 `MockTransport`로 수정). 워커 CI 테스트 69개, 서버 SQLite·PostgreSQL 각 356개 통과. (`legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`)
 - **2026-12-15**: **Phase 127 반영** — `scripts/e2e_api.py` 리프레시 재사용 검사를 유예 규칙(Phase 76)과 맞춤. 로컬 SQLite 서버(`AI_MENU_MODE=stub`, 새 DB)에서 E2E 73/73 통과(같은 DB로 다시 돌리면 가입 상한 2명 때문에 실패하므로 매번 새 DB 사용). (`scripts/e2e_api.py`)

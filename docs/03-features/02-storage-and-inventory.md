@@ -143,7 +143,7 @@
 - **진입**: `등록` 탭을 누르거나, `냉장고` 탭의 `품목 추가` 버튼을 누르면 `등록` 탭으로 이동합니다. `냉장고` 탭에서 특정 보관 장소를 필터로 고른 상태라면 그 장소를 기본 보관 장소로 넘깁니다(사용자가 이미 고른 장소가 있으면 덮어쓰지 않음).
 - **페이지 구성**: 상단 제목 `새 품목 등록`과 `초기화`(입력이 있을 때만), 스크롤 본문(AI로 자동 채우기 → 사진 → 품목명 → 보관 장소 → 카테고리 → 수량·단위 → 기한 → 메모), **하단 고정 `등록하기` 버튼**. 키보드가 올라오면 하단 버튼이 키보드 위로 올라옵니다. 닫기(×) 버튼은 없습니다.
 - **입력 유지**: 다른 탭에 다녀와도 Phase 27 초안(`AddItemDraftState`)이 그대로 남습니다. 초기화 시점은 등록 성공·`초기화`·로그아웃·가구 전환으로 동일합니다.
-- **등록 성공**: 입력을 비우고 `등록` 탭에 머물러 연속 등록할 수 있게 하며, 스낵바 `'{이름}'을(를) 등록했어요.`를 표시합니다. AI 가져오기 대기열이 남아 있으면 다음 품목이 채워집니다(Phase 28).
+- **등록 성공**: 입력을 비우고 스낵바 `'{이름}'을(를) 등록했어요.`를 표시합니다. **Phase 131**: 등록한 품목을 바로 볼 수 있게 `냉장고` 탭으로 이동합니다(`기존 품목에 묶음 추가` 성공도 같음). 단, AI 가져오기 대기열에 다음 품목이 남아 있어 그 품목이 채워졌으면(Phase 28) `등록` 탭에 머물고, 마지막 품목을 등록하면 이동합니다. 이동 요청은 뷰모델의 번호로 남겨 화면이 처리한 뒤 비우므로 회전해도 다시 이동하지 않으며, 등록 중 다른 탭으로 갔으면 그 탭을 그대로 둡니다.
 - **등록 실패**: 입력을 유지하고 `등록하기` 버튼 위에 오류 문구를 표시합니다.
 - **보관 장소 없음**: 가구에 보관 장소가 하나도 없으면 폼 대신 `보관 장소를 먼저 만들어 주세요` 안내와 `냉장고 탭으로 이동` 버튼을 표시합니다.
 
@@ -154,6 +154,18 @@
 1. **프롬프트 복사**: 앱이 안내 프롬프트를 클립보드에 복사합니다. 프롬프트에는 오늘 날짜, 현재 가구의 카테고리 목록(`code`: 이름), 보관 장소 전체 경로 목록(Phase 88, 예: `주방 냉장고 > 냉장실` — 이름이 같은 장소 구분), 출력 JSON 형식과 규칙(코드 블록·설명 없이 JSON만 출력, 모르는 값은 `null`)이 들어갑니다.
 2. **챗봇에 전달**: 사용자가 ChatGPT·Claude·Gemini 등에 프롬프트와 재료 사진·유통기한 사진을 함께 보냅니다.
 3. **붙여넣기 → 내용 채우기**: 챗봇의 답을 복사해 앱에 붙여 넣고 `내용 채우기`를 누르면 등록 폼이 채워집니다. 사용자가 확인·수정한 뒤 `등록하기`로 등록합니다(자동 등록하지 않음).
+
+**사진 한 번 찍기 (Phase 131)**: 챗봇 앱에서 사진을 찍고 앱에서 제품 사진을 다시 찍던 이중 작업을 없앴습니다. 섹션 맨 위의 `사진 찍고 AI에 보내기`(카메라, `TakePicture`라 카메라 권한 불필요) 또는 `앨범 사진으로 AI에 보내기`로 한 장을 고르면:
+
+1. 그 사진을 `사진` 칸에서 고른 것과 똑같이 압축(Phase 108, 뷰모델 범위)해 품목 사진으로 넣습니다.
+2. 유통기한 글자를 읽기 좋도록 원본 사본을 `cache/ai_share`에 만듭니다(JPEG이고 4MB 이하면 그대로, 아니면 긴 변 2560px·품질 90 JPEG로 다시 만들며 EXIF 방향 반영).
+3. `프롬프트 복사`와 같은 프롬프트를 클립보드에 복사하고, 사진(FileProvider 주소, 읽기 권한)과 프롬프트를 담은 `ACTION_SEND`(image/jpeg)를 선택 창으로 띄워 챗봇 앱(ChatGPT·Gemini·Claude 등)에 보냅니다. 안내 `챗봇 앱에서 보낸 뒤 답을 복사해 아래에 붙여 넣으세요. 프롬프트는 클립보드에도 복사했어요.`를 보여 줍니다.
+4. 챗봇의 답을 붙여 넣어 `내용 채우기`를 하면 폼은 채워지고 **AI 공유로 찍은 사진은 그대로 유지**됩니다(압축 중이어도 유지). `사진` 칸에서 직접 고른 사진은 예전처럼 가져올 때 지웁니다(다른 품목에 엉뚱한 사진이 남지 않게).
+5. 여러 품목이면 대기열 아래 `대기열 품목에도 같은 사진 쓰기`(기본 켬)가 보이며, 켜져 있으면 등록 뒤(또는 건너뛰기 뒤) 다음 품목에 같은 압축 사진을 다시 붙입니다. 사진은 메모리에만 두며 Phase 94 저장 상태에 넣지 않아 프로세스가 종료되면 사진만 빠집니다.
+
+- 촬영을 취소하면 아무것도 바뀌지 않습니다. 카메라·앨범을 열 수 없거나 사진을 받을 앱이 없으면(`ActivityNotFoundException`) 섹션 안에 안내 문구를 보여 주고 `프롬프트 복사`로 직접 보내는 기존 흐름을 쓰면 됩니다.
+- 원본 사본은 다시 찍을 때(앞 사본), 대기열이 끝날 때(마지막 품목 등록), `초기화`·로그아웃·가구 전환 때 지우고, 지우지 못한 파일은 앱 시작 때 하루가 지났으면 지웁니다.
+- 기존 `프롬프트 복사`·`붙여넣기` 흐름은 그대로입니다.
 
 **JSON 형식** (최대 30개, `{"items": [...]}`·배열·단일 객체 모두 허용)
 
@@ -174,6 +186,7 @@
 ### 2.3 검색 및 필터링
 - **검색**: 품목명 및 메모 키워드 검색 (Room 로컬 캐시 기반 즉시 필터링 + 서버 검색).
 - **필터**: 보관 장소(하위 포함), 카테고리, 상태(`보관 중` / `소비 완료` / `폐기`), 기한 상태(`만료` / `임박` / `여유` / `기한 없음`).
+- **장소 탭 줄 순서 (Phase 131)**: 냉장고 화면 위 가로 탭 줄은 `최상위 장소들 · 임박 N(임박 품목이 있거나 켜져 있을 때) · 전체 N` 순서로 `전체`가 맨 끝입니다. 선택 기본값은 그대로 `전체`이며, 줄이 넘쳐 `전체`가 안 보이면 처음 표시 때 한 번만 애니메이션 없이 끝으로 이동합니다(그 뒤 사용자 스크롤은 건드리지 않음). 필터 시트의 카테고리 `전체` 칩은 바꾸지 않습니다.
 - **정렬**: 유통기한 임박순(기본값, 기한 없는 품목은 하단 배치), 최근 등록순, 이름순.
 - **가구 전환 시 초기화 (Phase 53)**: 다른 가구(냉장고)로 바꾸면 보관 장소·카테고리·검색어 필터와 검색창 열림 상태를 처음 상태로 되돌립니다. 이전 가구의 보관 장소 ID가 남아 목록이 비어 보이던 문제를 막습니다.
 - **검색 NFC·이름순·필터 정리 (Phase 110)**: 검색은 검색어·이름·메모를 NFC로 맞춘 뒤 대소문자 구분 없이 비교해 macOS·iOS에서 붙여 넣은 분리형 한글 이름도 찾습니다. 이름순은 NFC 이름을 한국어 정렬 규칙(`Collator`)으로 비교하고 같으면 id 순이며, 임박순에서 기한이 같으면 같은 이름 규칙을 씁니다. 선택한 보관 장소·카테고리가 지워지면 선택을 풀고, 가구를 바꾸면 `임박` 필터도 풉니다(알림으로 연 `임박`은 그 가구에서 유지). 목록 카드 이름 옆에 묶음이 2개 이상이면 `묶음 N`, 개봉한 묶음이 있으면 `개봉` 칩을 보여 줍니다. 폐기 확인 창은 품목 id로 지금 목록에서 다시 찾아, 그사이 다른 구성원이 처리했으면 닫습니다. 월별 리포트는 앱을 켜 둔 채 KST 월이 바뀌면 앱 시작·자정 확인 때 다시 불러옵니다.
@@ -199,6 +212,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 131 — 등록·묶음 추가 성공 뒤 `냉장고` 탭으로 이동(AI 대기열의 다음 품목이 채워지면 머묾), 장소 탭 줄 `전체`를 `임박` 뒤 맨 끝으로(처음 표시 때 안 보이면 끝으로 이동), `AI로 자동 채우기`의 `사진 찍고 AI에 보내기`·`앨범 사진으로 AI에 보내기`(한 장으로 품목 사진 + 챗봇 공유, 답을 채워도 사진 유지, `대기열 품목에도 같은 사진 쓰기`) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase131Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/media/AiShareFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt` |
 | 2026-12-15 | Phase 117 — 품목 묶음: 묶음별 진행 중 표시로 같은 묶음의 남은 양 기록·개봉·수정·폐기 반복 요청을 막고, 개봉·수정·폐기·추가 창은 성공했을 때만 닫고 실패 문구는 창 안에(저장 중 회전 뒤에도 같음), 묶음 창·입력·소비 카드 입력 회전 유지(묶음 id로 찾고 사라지면 닫기), 남은 양 소수 2자리 반올림 값으로 검사·전송·문구, 묶음 수량 `422`(`INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY`)와 묶음 추가 `404`에도 품목 다시 받기, 묶음 날짜 1900-01-01~9999-12-31 범위 안내, 묶음 행 버튼 역할·펼침 상태·메모 합치기 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase117Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt` |
 | 2026-12-15 | Phase 116 — 카테고리·보관 장소 추가·수정 창의 저장 진행 중 표시와 결과를 뷰모델에 둬 저장 중 회전 뒤에도 저장 버튼을 막고 결과로 복원된 창을 닫거나 문구 표시(중복 생성 방지). 품목 수정 시트의 새 사진은 저장 상태 대신 캐시 파일(`cache/edit_sheet_photos`, 저장 상태에는 키만)에 두어 약 1MB 한도를 넘지 않게 함(파일이 없으면 새 사진만 빠짐, 바꾸거나 닫으면 지움, 하루 지난 파일은 앱 시작 때 정리) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 114 — 카테고리·보관 장소 추가·수정 창은 서버가 받아들였을 때만 닫고 실패 문구는 창 안에(입력 유지·저장 중 버튼 막기), 이름 상한 카테고리 50·장소 100 코드 포인트(서버와 같음), 시트 안 창·장소 삭제 방식 재선택·편집 입력 회전 유지(id 저장·사라지면 닫기), 행별 버튼 설명에 항목 이름·카테고리 색상 견본 라디오 역할 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase114Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
