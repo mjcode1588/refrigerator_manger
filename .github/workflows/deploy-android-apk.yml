@@ -34,11 +34,26 @@ concurrency:
 jobs:
   build-and-deploy:
     name: Test, Sign & Deploy APK to OCI Server
+    # Phase 125: 릴리스 서명·VM 최신 버전·Play 배포는 main 또는 main에 포함된 v* 태그만
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require tag commit to be on main
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::태그 커밋이 main에 포함되어 있지 않아 배포하지 않습니다." >&2
+            exit 1
+          }
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -142,10 +157,8 @@ jobs:
             -PAPI_BASE_URL="${API_BASE_URL:-https://myfridges.duckdns.org/api/v1/}" \
             -PANDROID_VERSION_CODE="${VERSION_CODE}" \
             -PANDROID_VERSION_NAME="${VERSION_NAME}" \
-            -PANDROID_KEYSTORE_PATH="${RUNNER_TEMP}/release-keystore.jks" \
-            -PANDROID_KEYSTORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}" \
-            -PANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS}" \
-            -PANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
+            -PANDROID_KEYSTORE_PATH="${RUNNER_TEMP}/release-keystore.jks"
+          # Phase 125: 비밀번호·별칭은 -P 인자(프로세스 목록에 보임) 대신 위 env로만 전달(build.gradle.kts가 getenv로 읽음)
 
       - name: Verify APK signature and prepare APK/AAB artifacts
         run: |
@@ -253,6 +266,9 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "${OCI_SSH_KEY}" > ~/.ssh/oci_key
           chmod 600 ~/.ssh/oci_key
+          # Phase 125: VM 연결이 끊겨도 작업이 오래 멈추지 않게
+          printf 'Host *\n  ConnectTimeout 20\n  ServerAliveInterval 30\n  ServerAliveCountMax 4\n' >> ~/.ssh/config
+          chmod 600 ~/.ssh/config
           if [ -n "${OCI_SSH_KNOWN_HOSTS:-}" ]; then
             printf '%s\n' "${OCI_SSH_KNOWN_HOSTS}" > ~/.ssh/known_hosts
             chmod 644 ~/.ssh/known_hosts
@@ -376,6 +392,11 @@ jobs:
 
       # Phase 95: VM 배포를 Play 업로드보다 먼저 한다. Play 는 같은 versionCode 재업로드를 거절하므로
       # VM 단계에서 실패한 배포를 재실행해도 VM 배포까지 닿게 한다.
+      # Phase 125: Play 업로드(외부 액션) 전에 SSH 키를 지운다(아래 always 정리는 실패 대비로 유지)
+      - name: Remove SSH key after VM deploy
+        if: always()
+        run: rm -f ~/.ssh/oci_key
+
       - name: Check Google Play upload configuration
         id: play_config
         env:

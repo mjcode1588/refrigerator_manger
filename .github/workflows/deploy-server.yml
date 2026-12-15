@@ -27,6 +27,7 @@ env:
 
 jobs:
   test:
+    timeout-minutes: 30
     name: fmt · clippy · test (SQLite + PostgreSQL)
     runs-on: ubuntu-latest
     defaults:
@@ -75,6 +76,7 @@ jobs:
 
   # Phase 26: Python AI 워커 검증 (Rust test 잡과 병렬 실행 — 배포 소요 시간에 영향 최소화)
   worker-test:
+    timeout-minutes: 30
     name: AI worker · ruff · pytest
     runs-on: ubuntu-latest
     defaults:
@@ -112,12 +114,15 @@ jobs:
     needs: [test, worker-test]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     # Phase 57: setup-oci-backup.yml 과 같은 VM 체크아웃을 건드리므로 같은 그룹으로 직렬화 (배포는 취소하지 않음)
     concurrency:
       group: oci-vm-ops
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Configure SSH key
         env:
@@ -127,6 +132,9 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_key
           chmod 600 ~/.ssh/oci_key
+          # Phase 125: VM 연결이 끊겨도 작업이 오래 멈추지 않게
+          printf 'Host *\n  ConnectTimeout 20\n  ServerAliveInterval 30\n  ServerAliveCountMax 4\n' >> ~/.ssh/config
+          chmod 600 ~/.ssh/config
           if [ -n "${OCI_SSH_KNOWN_HOSTS:-}" ]; then
             printf '%s\n' "$OCI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
             chmod 644 ~/.ssh/known_hosts
