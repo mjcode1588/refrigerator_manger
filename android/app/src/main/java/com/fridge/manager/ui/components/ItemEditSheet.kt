@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -276,7 +277,10 @@ fun ItemEditBottomSheet(
                         shape = FreshKitchenShapes.Pill,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = visual.softBg,
-                            selectedLabelColor = visual.accent,
+                            // Phase 130: 옅은 같은 색 배경 위 강조색 글자는 대비가 낮아 글자는 기본·보조 글자색, 강조색은 아이콘·배경에만
+                            labelColor = FreshKitchenColors.TextSecondary,
+                            selectedLabelColor = FreshKitchenColors.TextPrimary,
+                            selectedLeadingIconColor = visual.accent,
                         ),
                     )
                 }
@@ -435,7 +439,7 @@ fun ItemEditBottomSheet(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .heightIn(min = 48.dp),
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(

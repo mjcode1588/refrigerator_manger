@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -53,6 +55,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.selection.selectable
+import com.fridge.manager.ui.main.InputFieldLabels
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -247,7 +252,7 @@ internal fun ItemLotSection(
                 enabled = lots.size < ItemLots.MAX_LOTS,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .heightIn(min = 48.dp),
                 shape = FreshKitchenShapes.Control,
                 border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
             ) {
@@ -612,7 +617,10 @@ internal fun OpenLotDialog(
                                     textStyle = MaterialTheme.typography.titleSmall.copy(
                                         color = FreshKitchenColors.Primary,
                                     ),
-                                    modifier = Modifier.width(32.dp),
+                                    // Phase 130: 입력란 이름
+                                    modifier = Modifier
+                                        .width(32.dp)
+                                        .semantics { contentDescription = InputFieldLabels.OPEN_DAYS },
                                 )
                                 Text("일", style = MaterialTheme.typography.bodyMedium, color = FreshKitchenColors.TextSecondary)
                             }
@@ -678,7 +686,8 @@ private fun OpenExpiryOption(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSelect),
+            // Phase 130: 행 전체가 라디오 버튼 역할(선택 상태 읽힘), 안쪽 라디오는 눌림 없음
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect),
         shape = FreshKitchenShapes.Control,
         color = if (selected) FreshKitchenColors.AccentSurface else FreshKitchenColors.SurfaceWhite,
         border = BorderStroke(
@@ -690,11 +699,13 @@ private fun OpenExpiryOption(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RadioButton(
-                selected = selected,
-                onClick = onSelect,
-                colors = RadioButtonDefaults.colors(selectedColor = FreshKitchenColors.Primary),
-            )
+            Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                    colors = RadioButtonDefaults.colors(selectedColor = FreshKitchenColors.Primary),
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,

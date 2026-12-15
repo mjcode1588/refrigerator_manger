@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -163,6 +164,11 @@ import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.AddItemDraftState
+import com.fridge.manager.ui.main.InputFieldLabels
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.fridge.manager.ui.main.PhotoErrorText
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
@@ -261,6 +267,8 @@ private fun AddItemPageHeader(
                         text = "새 품목 등록",
                         style = MaterialTheme.typography.titleLarge,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 130: 화면 구역 제목
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
                         text = "${householdName}에 식재료를 추가해요",
@@ -468,6 +476,8 @@ private fun AddItemForm(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = FreshKitchenColors.TextPrimary,
+                            // Phase 130: 화면 구역 제목
+                            modifier = Modifier.semantics { heading() },
                         )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -699,11 +709,13 @@ private fun AddItemForm(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 130: 화면 구역 제목
+                    modifier = Modifier.semantics { heading() },
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .heightIn(min = 50.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(FreshKitchenColors.SurfaceMuted)
                         .padding(horizontal = 14.dp),
@@ -715,6 +727,8 @@ private fun AddItemForm(
                                 text = "예: 서울우유 1L, 대파 1단",
                                 color = FreshKitchenColors.TextMuted,
                                 fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         BasicTextField(
@@ -727,11 +741,15 @@ private fun AddItemForm(
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                            modifier = Modifier.fillMaxWidth(),
+                            // Phase 130: 입력 후에도 `편집 상자`가 아니라 칸 이름으로 읽힌다
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = InputFieldLabels.ITEM_NAME },
                         )
                     }
                     if (name.isNotEmpty()) {
-                        IconButton(onClick = { name = "" }, modifier = Modifier.size(26.dp)) {
+                        // Phase 130: 버튼 크기를 줄이지 않고(48dp 누름 영역) 아이콘만 작게, offset으로 아이콘 위치 유지
+                        IconButton(onClick = { name = "" }, modifier = Modifier.offset(x = 11.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Cancel,
                                 contentDescription = "지우기",
@@ -774,6 +792,8 @@ private fun AddItemForm(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 130: 화면 구역 제목
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
                         text = "장소 선택 가능",
@@ -880,6 +900,8 @@ private fun AddItemForm(
                     text = "카테고리",
                     style = MaterialTheme.typography.labelLarge,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 130: 화면 구역 제목
+                    modifier = Modifier.semantics { heading() },
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -905,11 +927,13 @@ private fun AddItemForm(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 130: 화면 구역 제목
+                    modifier = Modifier.semantics { heading() },
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(FreshKitchenColors.SurfaceMuted)
                         .padding(horizontal = 12.dp),
@@ -931,7 +955,9 @@ private fun AddItemForm(
                             fontWeight = FontWeight.Bold,
                         ),
                         cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = InputFieldLabels.UNIT },
                     )
                 }
 
@@ -1054,7 +1080,7 @@ private fun AddItemForm(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
+                    .heightIn(min = 46.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(FreshKitchenColors.SurfaceMuted)
                     .padding(horizontal = 14.dp),
@@ -1066,6 +1092,8 @@ private fun AddItemForm(
                             text = "메모 (선택, 예: 소분 밀폐 포장)",
                             color = FreshKitchenColors.TextMuted,
                             fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     BasicTextField(
@@ -1077,7 +1105,9 @@ private fun AddItemForm(
                             fontSize = 14.sp,
                         ),
                         cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = InputFieldLabels.MEMO },
                     )
                 }
             }
@@ -1141,7 +1171,7 @@ private fun AddItemForm(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp),
+                            .heightIn(min = 54.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
@@ -1324,7 +1354,7 @@ private fun LotDraftRowCard(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(FreshKitchenColors.SurfaceMuted)
                         .padding(horizontal = 12.dp),
@@ -1339,7 +1369,9 @@ private fun LotDraftRowCard(
                             fontWeight = FontWeight.SemiBold,
                         ),
                         cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = InputFieldLabels.EXPIRY_DATE },
                     )
                     Icon(
                         imageVector = Icons.Rounded.CalendarToday,
@@ -1352,7 +1384,8 @@ private fun LotDraftRowCard(
                 Spacer(Modifier.weight(1f))
             }
             if (onRemove != null) {
-                IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
+                // Phase 130: 버튼은 기본 48dp 누름 영역, 아이콘만 작게
+                IconButton(onClick = onRemove) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "묶음 삭제",
@@ -1419,7 +1452,7 @@ private fun SameItemMergeCard(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp),
+                    .heightIn(min = 44.dp),
             ) {
                 Text(text = "기존 품목에 묶음 추가", fontWeight = FontWeight.Bold)
             }

@@ -70,6 +70,9 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.ui.components.validateQuantityText
 import com.fridge.manager.ui.main.MoveLocationSelection
+import com.fridge.manager.ui.main.LargeFontRowLayout
+import com.fridge.manager.ui.main.Phase130A11y
+import androidx.compose.ui.platform.LocalDensity
 import com.fridge.manager.ui.main.ShoppingEditFields
 import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.ui.main.SheetTargetPresence
@@ -93,6 +96,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.components.resolveCategoryVisual
@@ -279,6 +283,8 @@ fun ShoppingListScreen(
                         text = "장보기",
                         style = MaterialTheme.typography.titleLarge,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 130: 화면 구역 제목
+                        modifier = Modifier.semantics { heading() },
                     )
                     if (unpurchasedItems.isNotEmpty()) {
                         Text(
@@ -407,22 +413,23 @@ fun ShoppingListScreen(
                                 contentColor = Color.White,
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp),
+                            modifier = Modifier.heightIn(min = 36.dp),
                         ) {
                             Text("추가", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                     } else {
+                        // Phase 130: 버튼은 기본 48dp 누름 영역, 아이콘 크기만 지정
                         IconButton(
                             onClick = {
                                 editingItemId = null
                                 showEditorSheet = true
                             },
-                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Add,
                                 contentDescription = "상세 입력으로 추가",
                                 tint = FreshKitchenColors.Primary,
+                                modifier = Modifier.size(24.dp),
                             )
                         }
                     }
@@ -774,6 +781,8 @@ private fun ShoppingChecklistRow(
         if (timeText != null) "$who · $timeText" else who
     }
 
+    val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+
     // Phase 113: 행 전체가 체크 상자 역할(상태 읽힘). 앞의 동그라미는 장식이라 따로 초점을 받지 않는다.
     // 행 높이(위아래 12dp + 내용)·전체 폭이 누르는 영역이라 48dp 이상을 유지한다.
     Row(
@@ -834,24 +843,17 @@ private fun ShoppingChecklistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Phase 130: 큰 글꼴(1.3배 이상)에서는 수량 칩을 이름 아래 줄로
+            if (stackedRow) {
+                ShoppingQuantityChip(formattedQty)
+            }
         }
 
         Spacer(Modifier.width(8.dp))
 
         // Phase 113: 긴 단위가 이름을 밀어내지 않게 폭 제한·한 줄 말줄임
-        Surface(
-            shape = FreshKitchenShapes.Pill,
-            color = FreshKitchenColors.SurfaceMuted,
-            modifier = Modifier.widthIn(max = 96.dp),
-        ) {
-            Text(
-                text = formattedQty,
-                style = MaterialTheme.typography.labelSmall,
-                color = FreshKitchenColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+        if (!stackedRow) {
+            ShoppingQuantityChip(formattedQty)
         }
 
         // Phase 92: 터치 영역 48dp
@@ -877,6 +879,25 @@ private fun ShoppingChecklistRow(
                 modifier = Modifier.size(17.dp),
             )
         }
+    }
+}
+
+/** Phase 113·130: 장보기 행 수량 칩(폭 제한·한 줄 말줄임). */
+@Composable
+private fun ShoppingQuantityChip(formattedQty: String) {
+    Surface(
+        shape = FreshKitchenShapes.Pill,
+        color = FreshKitchenColors.SurfaceMuted,
+        modifier = Modifier.widthIn(max = 96.dp),
+    ) {
+        Text(
+            text = formattedQty,
+            style = MaterialTheme.typography.labelSmall,
+            color = FreshKitchenColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 
@@ -949,6 +970,8 @@ private fun ShoppingItemEditorBottomSheet(
                 text = if (initialItem == null) "장보기 품목 추가" else "장보기 품목 수정",
                 style = MaterialTheme.typography.titleMedium,
                 color = FreshKitchenColors.TextPrimary,
+                // Phase 130: 화면 구역 제목
+                modifier = Modifier.semantics { heading() },
             )
 
             OutlinedTextField(
@@ -1086,7 +1109,7 @@ private fun ShoppingItemEditorBottomSheet(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .heightIn(min = 50.dp),
             ) {
                 Text(
                     text = if (initialItem == null) "리스트에 추가" else "수정 저장",
@@ -1163,6 +1186,8 @@ private fun MovePurchasedToInventoryBottomSheet(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 130: 화면 구역 제목
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = "${purchasedItems.size}개 품목을 냉장고에 한 번에 등록하고 장보기 리스트에서 정리합니다.",
@@ -1297,7 +1322,7 @@ private fun MovePurchasedToInventoryBottomSheet(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .heightIn(min = 50.dp),
             ) {
                 Text(
                     text = "${purchasedItems.size}개 냉장고에 입고하기",
@@ -1363,8 +1388,25 @@ private fun MergeCandidateRow(
                 Box {
                     Row(
                         modifier = Modifier
+                            // Phase 130: 고를 수 있을 때 48dp 누름 영역·버튼 역할·누름 안내
+                            .then(
+                                if (canChoose) {
+                                    Modifier.heightIn(min = Phase130A11y.MIN_TOUCH_TARGET_DP.dp)
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .clip(FreshKitchenShapes.Pill)
-                            .then(if (canChoose) Modifier.clickable { showChooser = true } else Modifier)
+                            .then(
+                                if (canChoose) {
+                                    Modifier.clickable(
+                                        role = Role.Button,
+                                        onClickLabel = Phase130A11y.MERGE_TARGET_CLICK_LABEL,
+                                    ) { showChooser = true }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

@@ -1642,16 +1642,26 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 130: 접근성 — 큰 글꼴에서 잘리는 버튼·입력란, 다크 모드 상태 표시줄, 카테고리 글자 대비, 목록 행 배치, 행·체크 중복 초점, 칩 선택 상태, 하단 탭 알림 점, 입력란 이름, 제목, 작은 누름 영역 (Android)
 2026-12-15 Android 접근성 전체 점검 결과입니다. 테마 글자색 대비(D-day 배지·보조 글자 4.5:1 이상), 기한 상태의 글자 표기, sp·dp 단위, 장식 아이콘 처리, 대화상자 버튼 줄바꿈은 문제 없음.
-- [ ] **큰 글꼴에서 잘리는 버튼·입력란(높음)**: 버튼·입력란이 고정 높이라 글자가 두 줄이 되면 잘림(오늘 메뉴 버튼은 1.5배부터) → 최소 높이로 바꾸고 안내 문구 한 줄 말줄임
-- [ ] **다크 모드 상태 표시줄(높음)**: 앱은 밝은 테마뿐인데 시스템 다크 모드에서 상태 표시줄 아이콘이 흰색이 되어 안 보임 → 밝은 배경용 상태·탐색 표시줄 지정
-- [ ] **카테고리 글자 대비(높음)**: 카테고리 칩 글자가 같은 색 옅은 배경 위라 대비 2.3~3.7 → 글자는 기본·보조 글자색, 강조색은 아이콘·배경에만
-- [ ] **목록 행 배치(중간)**: 큰 글꼴에서 D-day 배지·묶음 칩이 먼저 자리를 차지해 이름이 거의 안 보임 → 글꼴 1.3배 이상이면 배지·칩을 다음 줄로, 칩 말줄임
-- [ ] **행·체크 중복 초점(중간)**: 눌리는 행 안에 따로 눌리는 체크 상자·라디오가 있어 화면 낭독기가 두 번 멈추고 상태를 안 읽음 → 행에 토글·선택 역할, 안쪽 컨트롤은 눌림 없음
-- [ ] **칩 선택 상태(중간)**: 장소 탭·장소 칩의 선택이 색으로만 표시 → 선택 상태 의미 부여
-- [ ] **하단 탭 알림 점·글자(중간)**: 장보기·임박 알림 점이 색뿐이고 읽히지 않음, 탭 글자가 큰 글꼴에서 줄바꿈 → 상태 설명, 한 줄 말줄임
-- [ ] **입력란 이름(중간)**: 등록 화면 입력란에 이름이 없어 입력 후 `편집 상자`로만 읽힘 → 입력란 설명
-- [ ] **제목·작은 누름 영역(낮음)**: 화면 구역 제목이 제목으로 표시되지 않음, 일부 행·아이콘 버튼 누름 영역이 48dp 미만 → 제목 의미, 최소 48dp·역할
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **큰 글꼴에서 잘리는 버튼·입력란(높음)**: 버튼·입력란이 고정 높이라 글자가 두 줄이 되면 잘림(오늘 메뉴 버튼은 1.5배부터) → 최소 높이로 바꾸고 안내 문구 한 줄 말줄임
+  - 결과: 버튼 고정 높이(`.height(N.dp)`)를 최소 높이(`.heightIn(min = N.dp)`)로 — 오늘 메뉴·재고·등록·장보기·가족·설정·인증·시작 연결 확인 화면과 수정 시트·묶음 추가 버튼 26곳(점검 목록에 없던 재고 필터 시트 `보관 장소 추가 · 편집하기`·설정 알림 시트 닫기·수정 시트 저장·묶음 추가 버튼 포함). 등록 화면 이름·단위·메모·유통기한 입력 행과 인증 입력 행도 최소 높이, 안내 문구는 `maxLines = 1`·말줄임. 보통 글꼴에서는 높이가 같음(버튼 안쪽 기본 최소 높이는 바깥 최소 높이가 있으면 적용되지 않음).
+- [x] **다크 모드 상태 표시줄(높음)**: 앱은 밝은 테마뿐인데 시스템 다크 모드에서 상태 표시줄 아이콘이 흰색이 되어 안 보임 → 밝은 배경용 상태·탐색 표시줄 지정
+  - 결과: `MainActivity`의 `enableEdgeToEdge`에 상태·탐색 표시줄 모두 `SystemBarStyle.light(투명, 투명)` 지정 — 시스템 다크 모드에서도 어두운 아이콘.
+- [x] **카테고리 글자 대비(높음)**: 카테고리 칩 글자가 같은 색 옅은 배경 위라 대비 2.3~3.7 → 글자는 기본·보조 글자색, 강조색은 아이콘·배경에만
+  - 결과: 재고 상세 시트 카테고리 칩 글자를 `TextPrimary`로, 수정 시트 카테고리 `FilterChip`은 선택 글자 `TextPrimary`·미선택 글자 `TextSecondary`·선택 아이콘은 카테고리 강조색. 배경(`softBg`)과 아이콘은 강조색 그대로.
+- [x] **목록 행 배치(중간)**: 큰 글꼴에서 D-day 배지·묶음 칩이 먼저 자리를 차지해 이름이 거의 안 보임 → 글꼴 1.3배 이상이면 배지·칩을 다음 줄로, 칩 말줄임
+  - 결과: `LargeFontRowLayout.useStackedRow`(글꼴 배율 1.3 이상)이면 재고 행의 D-day 배지·묶음 칩을 이름 아래 `FlowRow`로 내리고, 묶음 칩은 한 줄 말줄임. 재고 상세 시트 머리 칩 줄을 `FlowRow`로. 장보기 행은 같은 기준에서 수량 칩을 이름·부가 정보 아래로.
+- [x] **행·체크 중복 초점(중간)**: 눌리는 행 안에 따로 눌리는 체크 상자·라디오가 있어 화면 낭독기가 두 번 멈추고 상태를 안 읽음 → 행에 토글·선택 역할, 안쪽 컨트롤은 눌림 없음
+  - 결과: 오늘 메뉴 `냉장고 재료로만` 행·식재료 선택 행을 `toggleable(role = Role.Checkbox)`로, 안쪽 `Checkbox`는 `onCheckedChange = null`. 개봉 기한 선택 행(`OpenExpiryOption`)은 `selectable(role = Role.RadioButton)`·안쪽 `RadioButton`은 `onClick = null`. 안쪽 컨트롤은 48dp 상자에 넣어 배치 유지.
+- [x] **칩 선택 상태(중간)**: 장소 탭·장소 칩의 선택이 색으로만 표시 → 선택 상태 의미 부여
+  - 결과: 재고 장소 탭(전체·장소·임박)과 `LocationPillChip`을 `Surface(selected = …, onClick = …)`로 바꿔 선택 상태를 의미로 줌.
+- [x] **하단 탭 알림 점·글자(중간)**: 장보기·임박 알림 점이 색뿐이고 읽히지 않음, 탭 글자가 큰 글꼴에서 줄바꿈 → 상태 설명, 한 줄 말줄임
+  - 결과: 장보기·전체 탭에 점이 보일 때 `stateDescription`(`새 항목 있음`·`임박 품목 있음`, `BottomNavDotState`), 탭 글자 5개 모두 `maxLines = 1`·`softWrap = false`·말줄임.
+- [x] **입력란 이름(중간)**: 등록 화면 입력란에 이름이 없어 입력 후 `편집 상자`로만 읽힘 → 입력란 설명
+  - 결과: 등록 화면 품목 이름·단위·메모·유통기한 입력란과 개봉 후 사용 일수 입력란에 `semantics { contentDescription }`(`InputFieldLabels`).
+- [x] **제목·작은 누름 영역(낮음)**: 화면 구역 제목이 제목으로 표시되지 않음, 일부 행·아이콘 버튼 누름 영역이 48dp 미만 → 제목 의미, 최소 48dp·역할
+  - 결과: 재고(필터 시트·상세 시트 이름), 등록(화면 제목·사진·품목명·보관 장소·카테고리·단위), 장보기(화면 제목·품목 추가/수정 시트·입고 시트), 오늘 메뉴(화면 제목·추천 조건) 제목에 `heading()`. 재고 상단 가구 메뉴 행·장보기 합칠 품목 선택 행에 48dp 최소 높이·`Role.Button`·누름 안내. 48dp 미만 아이콘 버튼(등록 이름 지우기·묶음 삭제, 오늘 메뉴 안내 닫기 2곳, 재고 상세 수정·닫기, 장보기 상세 입력 추가)은 버튼 크기 지정을 빼고 아이콘(재고 상세는 36dp 원 배경)만 크기 지정.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase130PoliciesTest` 4개 추가(전체 676개 통과), `assembleDebug` 성공. 실기기·큰 글꼴 화면 확인은 미실시.
 - 보류: 큰 글꼴 화면 테스트(Compose UI 테스트 의존성 추가 필요)
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
@@ -1660,6 +1670,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 130 구현** — Android 접근성: 버튼·입력 행 최소 높이·안내 문구 한 줄 말줄임, 밝은 배경용 상태·탐색 표시줄, 카테고리 칩 글자 기본·보조 글자색, 글꼴 1.3배 이상 목록 행 배지·칩 다음 줄, 체크·라디오 행 토글·선택 역할, 장소 탭·칩 선택 상태, 하단 탭 알림 점 상태 설명·글자 한 줄, 등록 입력란 이름, 구역 제목·48dp 누름 영역. JVM 테스트 4개 추가(전체 676개). 큰 글꼴 화면 테스트는 보류. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase130Policies.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase24Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/LaunchConnectionGateScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase130PoliciesTest.kt`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 130 등록(구현 전)** — Android 접근성 점검: 큰 글꼴에서 잘리는 버튼·입력란, 다크 모드 상태 표시줄, 카테고리 글자 대비, 목록 행 배치, 행·체크 중복 초점, 칩 선택 상태, 하단 탭 알림 점, 입력란 이름, 제목·작은 누름 영역. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 129 등록(구현 전)** — 남용 방지 2: 사진 업로드 할당량, 정리 작업 확대(활동·의견), 동시 요청 상한·상태 확인 캐시, 리프레시 토큰 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 128 등록(구현 전)** — 남용 방지 1: 장소 개수·깊이, 품목·묶음·카테고리·초대 코드 상한, 끝난 품목 목록 상한. (`docs/01-planning/02-roadmap.md`)

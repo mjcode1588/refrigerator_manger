@@ -18,6 +18,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -140,7 +142,7 @@ internal fun SelectedIngredientsPreview(
                     1.dp,
                     if (enabled) FreshKitchenColors.Primary else FreshKitchenColors.BorderSubtle,
                 ),
-                modifier = Modifier.height(32.dp),
+                modifier = Modifier.heightIn(min = 32.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
@@ -223,16 +225,24 @@ internal fun FridgeOnlyCheckboxRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(FreshKitchenShapes.Control)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            // Phase 130: 행 전체가 체크 상자 역할(화면 낭독기가 한 번 멈추고 상태를 읽음), 안쪽 체크 상자는 눌림 없음
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = onCheckedChange,
+            )
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.Primary),
-        )
+        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.Primary),
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "냉장고에 있는 재료로만 추천",
@@ -405,7 +415,7 @@ internal fun IngredientPickerBottomSheet(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .heightIn(min = 50.dp),
             ) {
                 Text(
                     text = if (draft.isEmpty()) "전체 재료로 추천받기" else "${draft.size}개 식재료 적용하기",
@@ -449,18 +459,26 @@ private fun PickerItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(FreshKitchenShapes.Control)
-            .clickable(enabled = enabled, onClick = onToggle),
+            // Phase 130: 행 전체가 체크 상자 역할, 안쪽 체크 상자는 눌림 없음
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() },
+            ),
     ) {
         Row(
             modifier = Modifier.padding(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = { onToggle() },
-                enabled = enabled,
-                colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.Primary),
-            )
+            Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                    colors = CheckboxDefaults.colors(checkedColor = FreshKitchenColors.Primary),
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.name,
@@ -665,7 +683,8 @@ internal fun FridgeOnlyFallbackGuideCard(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                // Phase 130: 버튼은 기본 48dp 누름 영역, 아이콘만 작게
+                IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "닫기",

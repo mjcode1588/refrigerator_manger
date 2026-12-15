@@ -629,7 +629,7 @@ fun FamilyAndSettingsScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
+                        .heightIn(min = 50.dp),
                 ) {
                     if (isSavingProfile) {
                         CircularProgressIndicator(
@@ -725,7 +725,7 @@ fun FamilyAndSettingsScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
+                        .heightIn(min = 50.dp),
                 ) {
                     if (isSavingRegion) {
                         CircularProgressIndicator(
@@ -840,7 +840,7 @@ fun FamilyAndSettingsScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
+                            .heightIn(min = 50.dp),
                     ) {
                         if (isGeneratingInvite) {
                             CircularProgressIndicator(
@@ -1032,7 +1032,7 @@ fun FamilyAndSettingsScreen(
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .heightIn(min = 48.dp),
                 ) {
                     Text("닫기", color = FreshKitchenColors.TextSecondary, fontWeight = FontWeight.SemiBold)
                 }

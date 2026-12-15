@@ -455,7 +455,8 @@ internal fun FreeQuotaExhaustedCard(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                // Phase 130: 버튼은 기본 48dp 누름 영역, 아이콘만 작게
+                IconButton(onClick = onDismiss) {
                     Icon(
                         Icons.Outlined.Close,
                         contentDescription = "닫기",

@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -73,7 +74,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.fridge.manager.ui.main.BottomNavDotState
+import com.fridge.manager.ui.main.Phase130A11y
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -155,7 +161,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Phase 130: 앱은 밝은 테마뿐이라 시스템 다크 모드에서도 어두운 상태·탐색 표시줄 아이콘을 쓴다
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
         // Phase 75: 회전 등으로 다시 만들어질 때는 알림 Intent를 다시 처리하지 않는다
         handleExpiryNotificationIntent(intent, restoredFromSavedState = savedInstanceState != null)
         if (savedInstanceState == null) {
@@ -677,6 +687,10 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "냉장고",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    // Phase 130: 큰 글꼴에서 줄바꿈 대신 한 줄 말줄임
+                                                    maxLines = Phase130A11y.NAV_LABEL_MAX_LINES,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     fontWeight = if (selectedTab == TAB_FRIDGE) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
@@ -685,6 +699,10 @@ class MainActivity : ComponentActivity() {
                                         NavigationBarItem(
                                             selected = selectedTab == TAB_SHOPPING,
                                             onClick = { selectedTab = TAB_SHOPPING },
+                                            // Phase 130: 알림 점은 색뿐이라 상태 설명으로도 알린다
+                                            modifier = Modifier.semantics {
+                                                BottomNavDotState.shopping(hasPendingShopping)?.let { stateDescription = it }
+                                            },
                                             icon = {
                                                 Box {
                                                     Icon(
@@ -711,6 +729,10 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "장보기",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    // Phase 130: 큰 글꼴에서 줄바꿈 대신 한 줄 말줄임
+                                                    maxLines = Phase130A11y.NAV_LABEL_MAX_LINES,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     fontWeight = if (selectedTab == TAB_SHOPPING) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
@@ -734,6 +756,10 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "등록",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    // Phase 130: 큰 글꼴에서 줄바꿈 대신 한 줄 말줄임
+                                                    maxLines = Phase130A11y.NAV_LABEL_MAX_LINES,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     fontWeight = if (selectedTab == TAB_ADD) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
@@ -756,6 +782,10 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "오늘 메뉴",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    // Phase 130: 큰 글꼴에서 줄바꿈 대신 한 줄 말줄임
+                                                    maxLines = Phase130A11y.NAV_LABEL_MAX_LINES,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     fontWeight = if (selectedTab == TAB_MENU) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },
@@ -764,6 +794,10 @@ class MainActivity : ComponentActivity() {
                                         NavigationBarItem(
                                             selected = selectedTab == TAB_ALL,
                                             onClick = { selectedTab = TAB_ALL },
+                                            // Phase 130: 알림 점은 색뿐이라 상태 설명으로도 알린다
+                                            modifier = Modifier.semantics {
+                                                BottomNavDotState.allTab(hasUrgentAlerts)?.let { stateDescription = it }
+                                            },
                                             icon = {
                                                 Box {
                                                     Icon(
@@ -790,6 +824,10 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "전체",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    // Phase 130: 큰 글꼴에서 줄바꿈 대신 한 줄 말줄임
+                                                    maxLines = Phase130A11y.NAV_LABEL_MAX_LINES,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     fontWeight = if (selectedTab == TAB_ALL) FontWeight.Bold else FontWeight.Medium,
                                                 )
                                             },

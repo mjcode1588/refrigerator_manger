@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,6 +94,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import com.fridge.manager.ui.main.ExternalLinkOpen
 import com.fridge.manager.ui.main.GpsCoordsSaver
 import com.fridge.manager.ui.main.NoFreeAiNotice
@@ -335,6 +337,8 @@ fun TodayMenuScreen(
                             text = "오늘 메뉴",
                             style = MaterialTheme.typography.titleLarge,
                             color = FreshKitchenColors.TextPrimary,
+                            // Phase 130: 화면 구역 제목
+                            modifier = Modifier.semantics { heading() },
                         )
                         Text(
                             text = "${household?.name ?: "우리집"} · 보유 식재료 ${activeItemCount}개",
@@ -466,7 +470,7 @@ fun TodayMenuScreen(
                         enabled = canTriggerGenerate,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
+                            .heightIn(min = 50.dp),
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FreshKitchenColors.Primary,
@@ -850,6 +854,8 @@ fun TodayMenuScreen(
                         text = "추천 조건 설정",
                         style = MaterialTheme.typography.titleMedium,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 130: 화면 구역 제목
+                        modifier = Modifier.semantics { heading() },
                     )
                     FilterChip(
                         selected = useGps,
@@ -1028,7 +1034,7 @@ fun TodayMenuScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
+                        .heightIn(min = 50.dp),
                 ) {
                     Text("조건 적용하기", fontWeight = FontWeight.Bold)
                 }
@@ -1328,7 +1334,7 @@ private fun RecommendedMenuCard(
                             enabled = selectedMissing.isNotEmpty() && !isAddingMissing,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp),
+                                .heightIn(min = 46.dp),
                             shape = FreshKitchenShapes.Control,
                             border = BorderStroke(
                                 1.dp,

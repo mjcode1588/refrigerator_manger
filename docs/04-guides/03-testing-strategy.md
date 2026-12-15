@@ -549,6 +549,12 @@ cd server && cargo test
 - **서버(1개 신규, `config.rs` 단위)**: `production_warns_when_ai_menu_mode_is_stub` — 운영에서 `AI_MENU_MODE= Stub `이면 경고 1개(기동은 허용), 로컬 stub은 경고 없음.
 - **실행**: 워커 `uv run ruff check .`·`AI_MENU_MODE=stub uv run pytest -q tests/test_*worker*.py`(69개), `cargo test`(SQLite 356개)·`TEST_PG_URL=… cargo test`(PostgreSQL 356개). 워커 이미지(`Dockerfile.worker`)는 이 환경에 docker가 없어 빌드하지 않음.
 
+### 3.49 큰 글꼴 목록 배치 기준·하단 탭 알림 점 상태 설명·입력란 이름 테스트 (Phase 130, `src/test`)
+
+- **`Phase130PoliciesTest`(4개, 순수 JVM)**: `LargeFontRowLayout.useStackedRow` — 글꼴 배율 1.0·1.15·1.29는 한 줄, 1.3·1.5·2.0은 배지·칩 다음 줄, `NaN`은 한 줄, 칩 최대 1줄. `BottomNavDotState` — 장보기 점이 있으면 `새 항목 있음`, 전체 탭 점이 있으면 `임박 품목 있음`, 점이 없으면 `null`. `InputFieldLabels` 이름이 비지 않고 서로 다름, 최소 누름 영역 48dp·탭 글자 1줄·누름 안내 문구.
+- **실행**: Android `gradle -p android testDebugUnitTest`(676개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 최소 높이·`SystemBarStyle`·`heading`·`toggleable`/`selectable`·`Surface(selected)`·`stateDescription`은 화면 코드에서 위 규칙을 부르거나 Compose 기본 의미를 쓰며, 큰 글꼴(1.3·1.5·2.0배) 화면 테스트는 Compose UI 테스트 의존성이 필요해 보류(실기기 확인).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -628,6 +634,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 130 반영(Android)** — 3.49절 신설(`Phase130PoliciesTest` 4개). 전체 `testDebugUnitTest` 676개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase130PoliciesTest.kt`)
 - **2026-12-15**: **Phase 124 반영(워커·서버)** — 3.46절 신설(워커 9개·서버 단위 1개 추가, 마감 없는 요청 테스트를 기본 마감 기준으로·다이소 해석 테스트를 `MockTransport`로 수정). 워커 CI 테스트 69개, 서버 SQLite·PostgreSQL 각 356개 통과. (`legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`)
 - **2026-12-15**: **Phase 127 반영** — `scripts/e2e_api.py` 리프레시 재사용 검사를 유예 규칙(Phase 76)과 맞춤. 로컬 SQLite 서버(`AI_MENU_MODE=stub`, 새 DB)에서 E2E 73/73 통과(같은 DB로 다시 돌리면 가입 상한 2명 때문에 실패하므로 매번 새 DB 사용). (`scripts/e2e_api.py`)
 - **2026-12-15**: **Phase 126 반영** — `Phase123UrlPortTest`에 퍼센트 인코딩 경우 추가(Android 672개 유지), 워커 `test_failure_log_omits_model_output_for_output_validation_errors` 추가(70개). (`android/app/src/test/java/com/fridge/manager/core/network/Phase123UrlPortTest.kt`, `legacy/fastapi-server/tests/test_ai_worker.py`)

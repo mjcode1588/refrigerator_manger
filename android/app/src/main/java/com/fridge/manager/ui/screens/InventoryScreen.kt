@@ -27,6 +27,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -178,6 +181,10 @@ import com.fridge.manager.ui.main.ExpiringOpenTracker
 import com.fridge.manager.ui.main.InventoryFilterSelection
 import com.fridge.manager.ui.main.InventoryItemOrder
 import com.fridge.manager.ui.main.InventoryLotChips
+import com.fridge.manager.ui.main.LargeFontRowLayout
+import com.fridge.manager.ui.main.Phase130A11y
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import com.fridge.manager.ui.main.ItemEditSaveOutcome
 import com.fridge.manager.ui.main.QuantityStepDecision
 import com.fridge.manager.ui.main.RestoredSheetTarget
@@ -202,7 +209,7 @@ private enum class ExpiryQuickFilter(val label: String) {
 internal fun resolveLocationVector(loc: StorageLocationNode): ImageVector =
     resolveLocationIconVector(loc)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun InventoryScreen(
     households: List<HouseholdInfo>,
@@ -490,9 +497,14 @@ fun InventoryScreen(
                     } else {
                         Box(modifier = Modifier.weight(1f)) {
                             Row(
+                                // Phase 130: 48dp 누름 영역·버튼 역할·누름 안내
                                 modifier = Modifier
+                                    .heightIn(min = Phase130A11y.MIN_TOUCH_TARGET_DP.dp)
                                     .clip(FreshKitchenShapes.Control)
-                                    .clickable { showHouseholdMenu = true }
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = Phase130A11y.HOUSEHOLD_MENU_CLICK_LABEL,
+                                    ) { showHouseholdMenu = true }
                                     .padding(vertical = 4.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -686,7 +698,9 @@ fun InventoryScreen(
                 ) {
                     item(key = "zone-all") {
                         val selected = selectedLocationId == null
+                        // Phase 130: 선택이 색뿐이지 않도록 선택 상태 의미를 준다
                         Surface(
+                            selected = selected,
                             onClick = { selectedLocationId = null },
                             shape = FreshKitchenShapes.Pill,
                             color = if (selected) FreshKitchenColors.TextPrimary else FreshKitchenColors.SurfaceWhite,
@@ -703,6 +717,7 @@ fun InventoryScreen(
                     items(rootLocations, key = { "zone-${it.id}" }) { loc ->
                         val selected = selectedLocationId == loc.id
                         Surface(
+                            selected = selected,
                             onClick = {
                                 selectedLocationId = if (selected) null else loc.id
                             },
@@ -722,6 +737,7 @@ fun InventoryScreen(
                         item(key = "zone-urgent") {
                             val urgentSelected = expiryFilter != ExpiryQuickFilter.ALL
                             Surface(
+                                selected = urgentSelected,
                                 onClick = {
                                     expiryFilter = if (urgentSelected) {
                                         ExpiryQuickFilter.ALL
@@ -830,6 +846,7 @@ fun InventoryScreen(
                         resolveCategoryVisual(item.category, availableCategories)
                     }
                     val badgeStyle = resolveExpiryBadgeStyle(item)
+                    val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
                     val locLabel = locationNameMap[item.locationId] ?: "보관 중"
                     val qtyText = "${formatQuantity(item.quantity)}${item.unit}"
 
@@ -909,20 +926,18 @@ fun InventoryScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
-                                        lotChips.forEach { label ->
-                                            Surface(
-                                                shape = FreshKitchenShapes.Pill,
-                                                color = FreshKitchenColors.SurfaceMuted,
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = FreshKitchenColors.TextSecondary,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                                )
-                                            }
+                                        if (!stackedRow) {
+                                            lotChips.forEach { label -> InventoryLotChip(label) }
+                                        }
+                                    }
+                                    // Phase 130: 큰 글꼴(1.3배 이상)에서는 배지·묶음 칩을 이름 아래 줄로
+                                    if (stackedRow) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            InventoryDDayBadge(badgeStyle)
+                                            lotChips.forEach { label -> InventoryLotChip(label) }
                                         }
                                     }
                                     Text(
@@ -935,17 +950,8 @@ fun InventoryScreen(
                                 }
 
                                 // Right D-Day Badge
-                                Surface(
-                                    shape = FreshKitchenShapes.Pill,
-                                    color = badgeStyle.bgColor,
-                                ) {
-                                    Text(
-                                        text = badgeStyle.text,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeStyle.textColor,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    )
+                                if (!stackedRow) {
+                                    InventoryDDayBadge(badgeStyle)
                                 }
                             }
 
@@ -989,6 +995,8 @@ fun InventoryScreen(
                         text = "필터 · 정렬 · 장소",
                         style = MaterialTheme.typography.titleMedium,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 130: 화면 구역 제목
+                        modifier = Modifier.semantics { heading() },
                     )
                     if (hasActiveFilters || sortByName) {
                         TextButton(
@@ -1077,7 +1085,7 @@ fun InventoryScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
+                        .heightIn(min = 48.dp),
                 ) {
                     Text("보관 장소 추가 · 편집하기", fontWeight = FontWeight.Bold)
                 }
@@ -1450,7 +1458,9 @@ internal fun LocationPillChip(
         animationSpec = tween(durationMillis = FreshKitchenMotion.FastMs),
         label = "chip_content",
     )
+    // Phase 130: 선택 상태를 색뿐 아니라 의미로도 준다
     Surface(
+        selected = selected,
         onClick = onClick,
         shape = FreshKitchenShapes.Pill,
         color = containerColor,
@@ -1489,6 +1499,43 @@ internal fun LocationPillChip(
                 }
             }
         }
+    }
+}
+
+/** Phase 110·130: 목록 행 묶음 칩(한 줄 말줄임). */
+@Composable
+private fun InventoryLotChip(label: String) {
+    Surface(
+        shape = FreshKitchenShapes.Pill,
+        color = FreshKitchenColors.SurfaceMuted,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = FreshKitchenColors.TextSecondary,
+            maxLines = LargeFontRowLayout.CHIP_MAX_LINES,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
+}
+
+/** Phase 130: 목록 행 D-day 배지(넓은 배치는 오른쪽, 큰 글꼴은 이름 아래 줄). */
+@Composable
+private fun InventoryDDayBadge(badgeStyle: ExpiryBadgeStyle) {
+    Surface(
+        shape = FreshKitchenShapes.Pill,
+        color = badgeStyle.bgColor,
+    ) {
+        Text(
+            text = badgeStyle.text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = badgeStyle.textColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -1542,6 +1589,7 @@ private fun resolveExpiryBadgeStyle(item: FoodItem): ExpiryBadgeStyle {
 // Phase 79: `Int` 범위를 넘는 수량·지수 표기 없이 공통 수량 표기 함수를 쓴다
 private fun formatQuantity(quantity: Double): String = ConsumePresets.formatQuantity(quantity)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FoodItemDetailSheetContent(
     item: FoodItem,
@@ -1641,18 +1689,20 @@ private fun FoodItemDetailSheetContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
+                // Phase 130: 큰 글꼴에서 칩이 넘치면 다음 줄로
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = catMeta.softBg,
                     ) {
+                        // Phase 130: 같은 색 옅은 배경 위 강조색 글자는 대비가 낮아 글자는 기본 글자색
                         Text(
                             text = catMeta.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = catMeta.accent,
+                            color = FreshKitchenColors.TextPrimary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
@@ -1673,37 +1723,45 @@ private fun FoodItemDetailSheetContent(
                     text = item.name,
                     style = MaterialTheme.typography.titleLarge,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 130: 상세 시트 제목
+                    modifier = Modifier.semantics { heading() },
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                IconButton(
-                    onClick = onEditClick,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(FreshKitchenColors.PrimarySoft),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "정보 수정",
-                        tint = FreshKitchenColors.Primary,
-                        modifier = Modifier.size(18.dp),
-                    )
+            Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                // Phase 130: 버튼은 기본 48dp 누름 영역, 36dp 원 배경은 안쪽에 그린다
+                IconButton(onClick = onEditClick) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(FreshKitchenColors.PrimarySoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "정보 수정",
+                            tint = FreshKitchenColors.Primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(FreshKitchenColors.SurfaceMuted),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "닫기",
-                        tint = FreshKitchenColors.TextMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
+                // Phase 130: 버튼은 기본 48dp 누름 영역, 36dp 원 배경은 안쪽에 그린다
+                IconButton(onClick = onDismiss) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(FreshKitchenColors.SurfaceMuted),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "닫기",
+                            tint = FreshKitchenColors.TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
@@ -2140,7 +2198,7 @@ private fun FoodItemDetailSheetContent(
                 onClick = { onDiscardItem(item.id) },
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp),
+                    .heightIn(min = 50.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.ExpiredBg,
@@ -2161,7 +2219,7 @@ private fun FoodItemDetailSheetContent(
                 onClick = { onConsumeItem(item.id) },
                 modifier = Modifier
                     .weight(1.3f)
-                    .height(50.dp),
+                    .heightIn(min = 50.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.Primary,
