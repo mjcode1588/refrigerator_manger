@@ -485,6 +485,13 @@ cd server && cargo test
 - **실행**: 서버 `cargo test`(SQLite 344개)·`TEST_PG_URL=… cargo test`(PostgreSQL 344개), Android `gradle -p android testDebugUnitTest`(632개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 화면 연결(`SaveResultEffect`·저장 버튼 막기·사진 저장기·`DisposableEffect` 파일 지우기)은 위 규칙을 부르기만 하며, 실기기 회전·백그라운드 전환 확인은 하지 않았습니다.
 
+### 3.40 묶음 진행 중 표시·소비량 반올림·오래된 묶음 동기화·날짜 범위·행 접근성 테스트 (Phase 117, `src/test`)
+
+- **`Phase117PoliciesTest`(9개, 순수 JVM)**: `LotActionKeys` 이름(`"$itemId:$lotId"`·`lot-open:<lotId>`·`lot-edit:<lotId>`·`lot-discard:<lotId>`·`lot-add:<itemId>`). `ConsumeAmountPlan` — 남은 양 반올림(1.234→1.23), 0.004만 먹은 입력은 반올림하면 변화 없어 기록 불가, 해석할 수 없는 남은 양은 불가, 반올림해 0이 되면 다 먹음 문구, 보내기 전 반올림(음수는 0)·문구(`묶음을 다 먹었어요.`/`먹고 남은 양을 기록했습니다.`). `LotStaleErrors` — `404`·`409`, `422` 중 `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY`만 동기화. `LotTargetLookup` — id로 찾기·없으면 `null`. `LotRowA11y` — `묶음 작업 열기/닫기`·`접힘`/`펼침, 처리 중`. `ItemLots.parseDate` — 1900-01-01·9999-12-31 경계 허용, 1899-12-31·0001-01-01·+10000-01-01 거절, 범위 밖 문구와 형식 오류 문구 구분(`buildAddLotInput` 포함).
+- **`Phase117InFlightKeysTest`(3개, 순수 JVM)**: `InFlightKeys` — 같은 묶음 반복 요청 무시, 다른 묶음·다른 품목은 따로, 끝나면 다시 시작 가능.
+- **실행**: Android `gradle -p android testDebugUnitTest`(644개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 화면 연결(묶음 버튼 막기·`SaveResultEffect`·`rememberSaveable`·행 semantics)과 저장소 `refreshItemsIfStale`·오류 본문 비소비 읽기는 위 규칙을 부르기만 하며, 실기기 회전·읽기 화면 확인은 하지 않았습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -564,6 +571,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 117 반영(Android)** — 3.40절 신설(12개: `Phase117PoliciesTest` 9, `Phase117InFlightKeysTest` 3). 전체 `testDebugUnitTest` 644개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117InFlightKeysTest.kt`)
 - **2026-12-15**: **Phase 116 반영(서버·Android)** — 3.39절 신설(서버 2개: `tests/phase116.rs` 1·`text::tests` 1, Android 10개: `Phase116SaveRequestTrackerTest` 6·`Phase116EditSheetPhotoFilesTest` 4). `Phase108PoliciesTest` 사진 저장 기대값을 상한 없음으로 수정. SQLite·PostgreSQL 각 344개, `testDebugUnitTest` 632개 통과, `assembleDebug` 성공. (`server/tests/phase116.rs`, `server/src/text.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase116SaveRequestTrackerTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase116EditSheetPhotoFilesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)
 - **2026-12-15**: **Phase 115 반영(서버·Android)** — 3.38절 신설(서버 3개: `ai_menu_agent.rs` 2·`ai_menu_api.rs` 1, Android 8개: `Phase115PoliciesTest`). `ensure_fridge_only_menus_raises_422`·`resolved_region_is_truncated_to_120_chars`를 메뉴 1개로 수정(의도 유지). SQLite·PostgreSQL 각 342개, `testDebugUnitTest` 609개 통과, `assembleDebug` 성공. (`server/tests/ai_menu_agent.rs`, `server/tests/ai_menu_api.rs`, `server/tests/phase112_ai.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`)
 - **2026-12-15**: **Phase 114 반영(Android)** — 3.37절 신설(13개: `Phase114PoliciesTest` 10, `Phase114InFlightIdsTest` 3). 전체 `testDebugUnitTest` 614개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase114PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase114InFlightIdsTest.kt`)

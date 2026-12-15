@@ -168,6 +168,7 @@ import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
+import com.fridge.manager.ui.main.ConsumeAmountPlan
 import com.fridge.manager.ui.main.InventoryHouseholdRename
 import com.fridge.manager.ui.main.InventorySearch
 import com.fridge.manager.ui.main.DiscardConfirmTarget
@@ -2237,6 +2238,8 @@ internal fun PartialConsumeInlineCard(
     unit: String,
     onRecordRemaining: (remainingQuantity: Double, note: String?) -> Unit,
     lotMode: Boolean = false,
+    // Phase 117: 이 묶음 동작이 진행 중이면 `남은 양 기록`을 막는다
+    actionInFlight: Boolean = false,
     lotActions: @Composable RowScope.() -> Unit = {},
 ) {
     val totalQty = totalQuantity.coerceAtLeast(0.0)
@@ -2244,18 +2247,19 @@ internal fun PartialConsumeInlineCard(
     val initialConsumed = 0.0
     val initialRemaining = ConsumePresets.round2(totalQty)
 
-    var selectedPresetKey by remember(stateKey, totalQuantity) { mutableStateOf<String?>(null) }
-    var consumedText by remember(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialConsumed)) }
-    var remainingText by remember(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialRemaining)) }
-    var noteText by remember(stateKey) { mutableStateOf("") }
+    // Phase 117: 회전에도 입력이 남도록 저장한다
+    var selectedPresetKey by rememberSaveable(stateKey, totalQuantity) { mutableStateOf<String?>(null) }
+    var consumedText by rememberSaveable(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialConsumed)) }
+    var remainingText by rememberSaveable(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialRemaining)) }
+    var noteText by rememberSaveable(stateKey) { mutableStateOf("") }
 
-    val parsedRemaining = ConsumePresets.parseQuantity(remainingText)?.coerceIn(0.0, totalQty)
-    val parsedConsumed = ConsumePresets.parseQuantity(consumedText)?.coerceIn(0.0, totalQty)
-    val effectiveRemaining = parsedRemaining ?: (totalQty - (parsedConsumed ?: 0.0)).coerceAtLeast(0.0)
-    val effectiveConsumed = (totalQty - effectiveRemaining).coerceAtLeast(0.0)
+    // Phase 117: 남은 양은 소수 2자리로 반올림하고, 반올림한 먹은 양이 0보다 클 때만 기록(보내는 값도 반올림)
+    val amountPlan = ConsumeAmountPlan.plan(totalQty, remainingText, consumedText)
+    val effectiveRemaining = amountPlan.remaining
+    val effectiveConsumed = amountPlan.consumed
     val remainingRatio = if (totalQty > 0.0) (effectiveRemaining / totalQty).toFloat().coerceIn(0f, 1f) else 0f
     val remainingPercent = (remainingRatio * 100f).roundToInt()
-    val isValid = parsedRemaining != null && effectiveConsumed > 0.0
+    val isValid = amountPlan.isValid
 
     // Phase 35: 여러 개 중 1개를 일부만 먹은 경우용 "1{단위} 기준" 줄 + 전체 기준 비율 프리셋
     val presetGroups = remember(totalQty, unit) { ConsumePresets.build(totalQty, unit) }
@@ -2432,7 +2436,7 @@ internal fun PartialConsumeInlineCard(
                     Spacer(Modifier.weight(1f))
                     Button(
                         onClick = { onRecordRemaining(effectiveRemaining, null) },
-                        enabled = isValid,
+                        enabled = isValid && !actionInFlight,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FreshKitchenColors.Primary,

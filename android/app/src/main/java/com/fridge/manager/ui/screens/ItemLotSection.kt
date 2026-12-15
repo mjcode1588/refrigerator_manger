@@ -42,12 +42,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +70,11 @@ import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.ItemLot
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import com.fridge.manager.ui.components.SaveResultEffect
+import com.fridge.manager.ui.main.LotActionKeys
+import com.fridge.manager.ui.main.LotRowA11y
+import com.fridge.manager.ui.main.LotTargetLookup
+import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import java.time.LocalDate
@@ -75,6 +86,9 @@ data class ItemLotCallbacks(
     val onUpdateLot: (itemId: Long, lotId: Long, input: LotUpdateInput) -> Unit,
     val onDiscardLot: (itemId: Long, lotId: Long) -> Unit,
     val onAddLot: (itemId: Long, input: LotInput) -> Unit,
+    // Phase 117: 묶음별 진행 중 표시(`LotActionKeys.lot`)와 창 저장 상태(`LotActionKeys.open` 등, Phase 116 방식)
+    val busyLots: Set<String> = emptySet(),
+    val saveState: SaveRequestUiState = SaveRequestUiState.Empty,
 )
 
 private fun todayKst(): LocalDate = LocalDate.now(CalculateDDayUseCase.KST_ZONE)
@@ -131,12 +145,24 @@ internal fun ItemLotSection(
     val lots = remember(item.lots) { ItemLots.sortedFifo(item.lots) }
     if (lots.isEmpty()) return
 
-    var expanded by remember(item.id) { mutableStateOf(lots.size >= 2) }
-    var selectedLotId by remember(item.id) { mutableStateOf<Long?>(null) }
-    var openTarget by remember(item.id) { mutableStateOf<ItemLot?>(null) }
-    var editTarget by remember(item.id) { mutableStateOf<ItemLot?>(null) }
-    var discardTarget by remember(item.id) { mutableStateOf<ItemLot?>(null) }
-    var showAddDialog by remember(item.id) { mutableStateOf(false) }
+    // Phase 117: 회전에도 남도록 저장하고, 창 대상은 묶음 id로 저장해 지금 목록에서 다시 찾는다
+    var expanded by rememberSaveable(item.id) { mutableStateOf(lots.size >= 2) }
+    var selectedLotId by rememberSaveable(item.id) { mutableStateOf<Long?>(null) }
+    var openTargetId by rememberSaveable(item.id) { mutableStateOf<Long?>(null) }
+    var editTargetId by rememberSaveable(item.id) { mutableStateOf<Long?>(null) }
+    var discardTargetId by rememberSaveable(item.id) { mutableStateOf<Long?>(null) }
+    var showAddDialog by rememberSaveable(item.id) { mutableStateOf(false) }
+    val openTarget = LotTargetLookup.find(lots, openTargetId)
+    val editTarget = LotTargetLookup.find(lots, editTargetId)
+    val discardTarget = LotTargetLookup.find(lots, discardTargetId)
+    // 그사이 사라진 묶음(다른 구성원이 처리·폐기)의 창은 닫는다
+    LaunchedEffect(openTargetId, editTargetId, discardTargetId, selectedLotId, lots) {
+        if (openTargetId != null && openTarget == null) openTargetId = null
+        if (editTargetId != null && editTarget == null) editTargetId = null
+        if (discardTargetId != null && discardTarget == null) discardTargetId = null
+        if (selectedLotId != null && LotTargetLookup.find(lots, selectedLotId) == null) selectedLotId = null
+    }
+    val isBusy: (ItemLot) -> Boolean = { lot -> LotActionKeys.lot(item.id, lot.id) in callbacks.busyLots }
     val unit = ItemLots.unitLabel(item.unit)
 
     // 묶음이 2개 이상이면(묶음 추가·개봉 분할 후 포함) 항상 펼쳐 보여준다
@@ -181,10 +207,12 @@ internal fun ItemLotSection(
         if (showLots) {
             lots.forEach { lot ->
                 val selected = selectedLotId == lot.id
+                val busy = isBusy(lot)
                 LotRow(
                     lot = lot,
                     unit = unit,
                     selected = selected,
+                    busy = busy,
                     onClick = { selectedLotId = if (selected) null else lot.id },
                 ) {
                     PartialConsumeInlineCard(
@@ -195,12 +223,20 @@ internal fun ItemLotSection(
                             callbacks.onConsumeLot(item.id, lot.id, remaining, note)
                         },
                         lotMode = true,
+                        // Phase 117: 이 묶음 동작이 진행 중이면 `남은 양 기록`·개봉·수정·폐기를 막는다
+                        actionInFlight = busy,
                         lotActions = {
                             if (!lot.isOpened) {
-                                LotTextAction("개봉", FreshKitchenColors.TextSecondary) { openTarget = lot }
+                                LotTextAction("개봉", FreshKitchenColors.TextSecondary, enabled = !busy) {
+                                    openTargetId = lot.id
+                                }
                             }
-                            LotTextAction("수정", FreshKitchenColors.TextSecondary) { editTarget = lot }
-                            LotTextAction("폐기", FreshKitchenColors.ExpiredText) { discardTarget = lot }
+                            LotTextAction("수정", FreshKitchenColors.TextSecondary, enabled = !busy) {
+                                editTargetId = lot.id
+                            }
+                            LotTextAction("폐기", FreshKitchenColors.ExpiredText, enabled = !busy) {
+                                discardTargetId = lot.id
+                            }
                         },
                     )
                 }
@@ -227,16 +263,17 @@ internal fun ItemLotSection(
         }
     }
 
+    // Phase 117: 창은 성공했을 때만 닫고 실패 문구는 창 안에(저장 이름별 결과, 회전 뒤에도 같음)
     openTarget?.let { lot ->
         OpenLotDialog(
             lot = lot,
             unit = item.unit,
             expiryType = item.expiryType,
-            onDismiss = { openTarget = null },
-            onConfirm = { input ->
-                callbacks.onOpenLot(item.id, lot.id, input)
-                openTarget = null
-            },
+            saveKey = LotActionKeys.open(lot.id),
+            saveState = callbacks.saveState,
+            lotBusy = isBusy(lot),
+            onDismiss = { openTargetId = null },
+            onConfirm = { input -> callbacks.onOpenLot(item.id, lot.id, input) },
         )
     }
     editTarget?.let { lot ->
@@ -244,19 +281,66 @@ internal fun ItemLotSection(
             lot = lot,
             unit = item.unit,
             expiryType = item.expiryType,
-            onDismiss = { editTarget = null },
-            onSave = { input ->
-                if (!input.isEmpty) callbacks.onUpdateLot(item.id, lot.id, input)
-                editTarget = null
-            },
+            saveKey = LotActionKeys.edit(lot.id),
+            saveState = callbacks.saveState,
+            lotBusy = isBusy(lot),
+            onDismiss = { editTargetId = null },
+            onSave = { input -> callbacks.onUpdateLot(item.id, lot.id, input) },
         )
     }
     discardTarget?.let { lot ->
-        val isLast = lots.size == 1
-        AlertDialog(
-            onDismissRequest = { discardTarget = null },
-            title = { Text("이 묶음을 폐기할까요?") },
-            text = {
+        LotDiscardDialog(
+            lot = lot,
+            unit = unit,
+            isLast = lots.size == 1,
+            saveKey = LotActionKeys.discard(lot.id),
+            saveState = callbacks.saveState,
+            lotBusy = isBusy(lot),
+            onDismiss = { discardTargetId = null },
+            onDiscard = { callbacks.onDiscardLot(item.id, lot.id) },
+            onDiscarded = {
+                if (selectedLotId == lot.id) selectedLotId = null
+                discardTargetId = null
+            },
+        )
+    }
+    if (showAddDialog) {
+        AddLotDialog(
+            unit = item.unit,
+            expiryType = item.expiryType,
+            saveKey = LotActionKeys.add(item.id),
+            saveState = callbacks.saveState,
+            onDismiss = { showAddDialog = false },
+            onAdd = { input -> callbacks.onAddLot(item.id, input) },
+        )
+    }
+}
+
+/** Phase 117: 묶음 폐기 확인 창. 성공했을 때만 닫고([onDiscarded]) 실패 문구는 창 안에 보여 준다. */
+@Composable
+private fun LotDiscardDialog(
+    lot: ItemLot,
+    unit: String,
+    isLast: Boolean,
+    saveKey: String,
+    saveState: SaveRequestUiState,
+    lotBusy: Boolean,
+    onDismiss: () -> Unit,
+    onDiscard: () -> Unit,
+    onDiscarded: () -> Unit,
+) {
+    var awaiting by rememberSaveable(saveKey) { mutableStateOf(false) }
+    var error by rememberSaveable(saveKey) { mutableStateOf<String?>(null) }
+    SaveResultEffect(saveKey, awaiting, saveState) { err ->
+        awaiting = false
+        if (err == null) onDiscarded() else error = err
+    }
+    val saving = saveState.isSaving(saveKey)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("이 묶음을 폐기할까요?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     buildString {
                         append("${ConsumePresets.formatQuantity(lot.quantity)}$unit")
@@ -265,26 +349,32 @@ internal fun ItemLotSection(
                         if (isLast) append("\n마지막 묶음이라 품목도 폐기 처리됩니다.")
                     },
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    callbacks.onDiscardLot(item.id, lot.id)
-                    if (selectedLotId == lot.id) selectedLotId = null
-                    discardTarget = null
-                }) { Text("폐기", color = FreshKitchenColors.ExpiredText) }
-            },
-            dismissButton = { TextButton(onClick = { discardTarget = null }) { Text("취소") } },
-        )
-    }
-    if (showAddDialog) {
-        AddLotDialog(
-            unit = item.unit,
-            expiryType = item.expiryType,
-            onDismiss = { showAddDialog = false },
-            onAdd = { input ->
-                callbacks.onAddLot(item.id, input)
-                showAddDialog = false
-            },
+                LotDialogError(error)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    error = null
+                    awaiting = true
+                    onDiscard()
+                },
+                enabled = !saving && !lotBusy,
+            ) { Text(if (saving) "폐기 중…" else "폐기", color = FreshKitchenColors.ExpiredText) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+/** Phase 117: 창 안 실패 문구(읽기 화면이 바로 읽도록 `liveRegion`). */
+@Composable
+private fun LotDialogError(error: String?) {
+    error?.let {
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
 }
@@ -294,6 +384,7 @@ private fun LotRow(
     lot: ItemLot,
     unit: String,
     selected: Boolean,
+    busy: Boolean,
     onClick: () -> Unit,
     expandedContent: @Composable () -> Unit,
 ) {
@@ -307,39 +398,51 @@ private fun LotRow(
         ),
     ) {
         Column {
-            Row(
+            // Phase 117: 행과 메모를 한 버튼으로 묶어 역할·동작 이름·펼침 상태를 알린다
+            val rowState = LotRowA11y.stateDescription(selected, busy)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onClick)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .semantics(mergeDescendants = true) { stateDescription = rowState }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = LotRowA11y.clickLabel(selected),
+                        onClick = onClick,
+                    ),
             ) {
-                Text(
-                    text = "${ConsumePresets.formatQuantity(lot.quantity)}$unit",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = FreshKitchenColors.TextPrimary,
-                    maxLines = 1,
-                )
-                ItemLots.openedLabel(lot.openedAt)?.let { LotOpenedChip(it) }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = ItemLots.expiryLabel(lot.expiryDate, lot.dDay),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = lotExpiryColor(lot.expiryState),
-                    maxLines = 1,
-                )
-            }
-            if (!lot.memo.isNullOrBlank()) {
-                Text(
-                    text = lot.memo,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FreshKitchenColors.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "${ConsumePresets.formatQuantity(lot.quantity)}$unit",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = FreshKitchenColors.TextPrimary,
+                        maxLines = 1,
+                    )
+                    ItemLots.openedLabel(lot.openedAt)?.let { LotOpenedChip(it) }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = ItemLots.expiryLabel(lot.expiryDate, lot.dDay),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = lotExpiryColor(lot.expiryState),
+                        maxLines = 1,
+                    )
+                }
+                if (!lot.memo.isNullOrBlank()) {
+                    Text(
+                        text = lot.memo,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    )
+                }
             }
             if (selected) {
                 Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
@@ -351,13 +454,18 @@ private fun LotRow(
 }
 
 @Composable
-private fun LotTextAction(label: String, color: Color, onClick: () -> Unit) {
+private fun LotTextAction(label: String, color: Color, enabled: Boolean = true, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
+        enabled = enabled,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
         modifier = Modifier.widthIn(min = 40.dp),
     ) {
-        Text(label, fontWeight = FontWeight.SemiBold, color = color)
+        Text(
+            label,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) color else FreshKitchenColors.TextMuted,
+        )
     }
 }
 
@@ -400,15 +508,25 @@ internal fun OpenLotDialog(
     lot: ItemLot,
     unit: String,
     expiryType: String,
+    saveKey: String,
+    saveState: SaveRequestUiState,
+    lotBusy: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (OpenLotInput) -> Unit,
 ) {
     val today = remember { todayKst() }
-    var quantity by remember(lot.id) { mutableStateOf(ItemLots.defaultOpenQuantity(lot.quantity)) }
-    var mode by remember(lot.id) { mutableStateOf(OpenExpiryMode.KEEP) }
-    var daysText by remember(lot.id) { mutableStateOf("3") }
-    var dateText by remember(lot.id) { mutableStateOf(lot.expiryDate.orEmpty()) }
-    var error by remember(lot.id) { mutableStateOf<String?>(null) }
+    // Phase 117: 입력·실패 문구·결과 기다림을 회전에도 남긴다
+    var quantity by rememberSaveable(lot.id) { mutableStateOf(ItemLots.defaultOpenQuantity(lot.quantity)) }
+    var mode by rememberSaveable(lot.id) { mutableStateOf(OpenExpiryMode.KEEP) }
+    var daysText by rememberSaveable(lot.id) { mutableStateOf("3") }
+    var dateText by rememberSaveable(lot.id) { mutableStateOf(lot.expiryDate.orEmpty()) }
+    var error by rememberSaveable(lot.id) { mutableStateOf<String?>(null) }
+    var awaiting by rememberSaveable(lot.id) { mutableStateOf(false) }
+    SaveResultEffect(saveKey, awaiting, saveState) { err ->
+        awaiting = false
+        if (err == null) onDismiss() else error = err
+    }
+    val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
 
     val choice: OpenExpiryChoice = when (mode) {
@@ -513,9 +631,7 @@ internal fun OpenLotDialog(
                         )
                     }
                 }
-                error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
+                LotDialogError(error)
             }
         },
         confirmButton = {
@@ -533,15 +649,20 @@ internal fun OpenLotDialog(
                 Button(
                     onClick = {
                         when (val result = ItemLots.buildOpenInput(lot, quantity, choice, expiryType, today)) {
-                            is LotInputResult.Ok -> onConfirm(result.value)
+                            is LotInputResult.Ok -> {
+                                error = null
+                                awaiting = true
+                                onConfirm(result.value)
+                            }
                             is LotInputResult.Invalid -> error = result.message
                         }
                     },
+                    enabled = !saving && !lotBusy,
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.Primary),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                     modifier = Modifier.weight(1f),
-                ) { Text("개봉", fontWeight = FontWeight.Bold) }
+                ) { Text(if (saving) "개봉 중…" else "개봉", fontWeight = FontWeight.Bold) }
             }
         },
     )
@@ -608,6 +729,12 @@ private fun LotDateField(
         label = { Text(label) },
         placeholder = { Text("예: 2026-12-31") },
         isError = !valid,
+        // Phase 117: 형식은 맞지만 1900~9999 밖이면 범위를 안내한다
+        supportingText = if (!valid) {
+            { Text(ItemLots.dateErrorMessage(value, "YYYY-MM-DD 형식으로 입력해 주세요.")) }
+        } else {
+            null
+        },
         singleLine = true,
         shape = FreshKitchenShapes.Control,
         colors = lotFieldColors(),
@@ -636,15 +763,25 @@ internal fun LotEditDialog(
     lot: ItemLot,
     unit: String,
     expiryType: String,
+    saveKey: String,
+    saveState: SaveRequestUiState,
+    lotBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (LotUpdateInput) -> Unit,
 ) {
     val today = remember { todayKst() }
-    var quantityText by remember(lot.id) { mutableStateOf(ConsumePresets.formatQuantity(lot.quantity)) }
-    var expiryText by remember(lot.id) { mutableStateOf(lot.expiryDate.orEmpty()) }
-    var openedText by remember(lot.id) { mutableStateOf(lot.openedAt.orEmpty()) }
-    var memoText by remember(lot.id) { mutableStateOf(lot.memo.orEmpty()) }
-    var error by remember(lot.id) { mutableStateOf<String?>(null) }
+    // Phase 117: 입력·실패 문구·결과 기다림을 회전에도 남긴다
+    var quantityText by rememberSaveable(lot.id) { mutableStateOf(ConsumePresets.formatQuantity(lot.quantity)) }
+    var expiryText by rememberSaveable(lot.id) { mutableStateOf(lot.expiryDate.orEmpty()) }
+    var openedText by rememberSaveable(lot.id) { mutableStateOf(lot.openedAt.orEmpty()) }
+    var memoText by rememberSaveable(lot.id) { mutableStateOf(lot.memo.orEmpty()) }
+    var error by rememberSaveable(lot.id) { mutableStateOf<String?>(null) }
+    var awaiting by rememberSaveable(lot.id) { mutableStateOf(false) }
+    SaveResultEffect(saveKey, awaiting, saveState) { err ->
+        awaiting = false
+        if (err == null) onDismiss() else error = err
+    }
+    val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
 
     AlertDialog(
@@ -681,13 +818,11 @@ internal fun LotEditDialog(
                     colors = lotFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
+                LotDialogError(error)
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = !saving && !lotBusy, onClick = {
                 when (
                     val result = ItemLots.buildLotUpdate(
                         original = lot,
@@ -699,10 +834,17 @@ internal fun LotEditDialog(
                         today = today,
                     )
                 ) {
-                    is LotInputResult.Ok -> onSave(result.value)
+                    is LotInputResult.Ok -> if (result.value.isEmpty) {
+                        // 바뀐 것이 없으면 보내지 않고 닫는다
+                        onDismiss()
+                    } else {
+                        error = null
+                        awaiting = true
+                        onSave(result.value)
+                    }
                     is LotInputResult.Invalid -> error = result.message
                 }
-            }) { Text("저장", fontWeight = FontWeight.Bold) }
+            }) { Text(if (saving) "저장 중…" else "저장", fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
@@ -713,14 +855,23 @@ internal fun LotEditDialog(
 internal fun AddLotDialog(
     unit: String,
     expiryType: String,
+    saveKey: String,
+    saveState: SaveRequestUiState,
     onDismiss: () -> Unit,
     onAdd: (LotInput) -> Unit,
 ) {
     val today = remember { todayKst() }
-    var quantityText by remember { mutableStateOf("1") }
-    var expiryText by remember { mutableStateOf(today.plusDays(7).toString()) }
-    var memoText by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    // Phase 117: 입력·실패 문구·결과 기다림을 회전에도 남긴다
+    var quantityText by rememberSaveable { mutableStateOf("1") }
+    var expiryText by rememberSaveable { mutableStateOf(today.plusDays(7).toString()) }
+    var memoText by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var awaiting by rememberSaveable { mutableStateOf(false) }
+    SaveResultEffect(saveKey, awaiting, saveState) { err ->
+        awaiting = false
+        if (err == null) onDismiss() else error = err
+    }
+    val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
 
     AlertDialog(
@@ -756,18 +907,20 @@ internal fun AddLotDialog(
                     colors = lotFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
+                LotDialogError(error)
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = !saving, onClick = {
                 when (val result = ItemLots.buildAddLotInput(quantityText, expiryText, memoText, expiryType)) {
-                    is LotInputResult.Ok -> onAdd(result.value)
+                    is LotInputResult.Ok -> {
+                        error = null
+                        awaiting = true
+                        onAdd(result.value)
+                    }
                     is LotInputResult.Invalid -> error = result.message
                 }
-            }) { Text("추가", fontWeight = FontWeight.Bold) }
+            }) { Text(if (saving) "추가 중…" else "추가", fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )

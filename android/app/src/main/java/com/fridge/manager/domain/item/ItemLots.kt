@@ -120,7 +120,9 @@ object ItemLots {
                 today.plusDays(choice.days.toLong()).toString()
             }
             is OpenExpiryChoice.Date -> parseDate(choice.isoDate)?.toString()
-                ?: return LotInputResult.Invalid("날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                ?: return LotInputResult.Invalid(
+                    dateErrorMessage(choice.isoDate, "날짜를 YYYY-MM-DD 형식으로 입력해 주세요."),
+                )
         }
         return LotInputResult.Ok(OpenLotInput(qty, expiry))
     }
@@ -144,7 +146,10 @@ object ItemLots {
                 null
             } else {
                 parseDate(row.expiryDate)?.toString()
-                    ?: return CreateLotsPlan.Invalid("${index + 1}번째 묶음의 날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                    ?: return CreateLotsPlan.Invalid(
+                        dateErrorMessage(row.expiryDate, "${index + 1}번째 묶음의 날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                            .let { if (it == DATE_RANGE_MESSAGE) "${index + 1}번째 묶음: $it" else it },
+                    )
             }
             LotInput(quantity = qty, expiryDate = expiry)
         }
@@ -166,7 +171,7 @@ object ItemLots {
             null
         } else {
             parseDate(expiryText)?.toString()
-                ?: return LotInputResult.Invalid("날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                ?: return LotInputResult.Invalid(dateErrorMessage(expiryText, "날짜를 YYYY-MM-DD 형식으로 입력해 주세요."))
         }
         val memo = memoText.trim().takeIf { it.isNotEmpty() }
         if (memo != null && memo.length > MAX_MEMO) return LotInputResult.Invalid("메모는 ${MAX_MEMO}자 이내로 입력해 주세요.")
@@ -193,12 +198,13 @@ object ItemLots {
             null
         } else {
             parseDate(expiryText)?.toString()
-                ?: return LotInputResult.Invalid("기한 날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
+                ?: return LotInputResult.Invalid(dateErrorMessage(expiryText, "기한 날짜를 YYYY-MM-DD 형식으로 입력해 주세요."))
         }
         val newOpened = if (openedText.isBlank()) {
             null
         } else {
-            val d = parseDate(openedText) ?: return LotInputResult.Invalid("개봉일을 YYYY-MM-DD 형식으로 입력해 주세요.")
+            val d = parseDate(openedText)
+                ?: return LotInputResult.Invalid(dateErrorMessage(openedText, "개봉일을 YYYY-MM-DD 형식으로 입력해 주세요."))
             if (d.isAfter(today)) return LotInputResult.Invalid("개봉일은 오늘 이후로 정할 수 없어요.")
             d.toString()
         }
@@ -268,7 +274,22 @@ object ItemLots {
         return "이"
     }
 
-    fun parseDate(raw: String): LocalDate? = try {
+    /** Phase 117: 서버가 받는 날짜 범위(1900-01-01~9999-12-31). 밖이면 [parseDate] 가 `null`. */
+    val MIN_DATE: LocalDate = LocalDate.of(1900, 1, 1)
+    val MAX_DATE: LocalDate = LocalDate.of(9999, 12, 31)
+    const val DATE_RANGE_MESSAGE = "1900-01-01~9999-12-31 사이 날짜를 입력해 주세요."
+
+    /** `YYYY-MM-DD` 이고 [MIN_DATE]~[MAX_DATE] 안일 때만 날짜. */
+    fun parseDate(raw: String): LocalDate? =
+        parseDateFormat(raw)?.takeIf { !it.isBefore(MIN_DATE) && !it.isAfter(MAX_DATE) }
+
+    /**
+     * Phase 117: [parseDate] 가 `null` 인 이유 문구. 형식은 맞지만 범위 밖이면 [DATE_RANGE_MESSAGE], 아니면 [formatMessage].
+     */
+    fun dateErrorMessage(raw: String, formatMessage: String): String =
+        if (parseDateFormat(raw) != null) DATE_RANGE_MESSAGE else formatMessage
+
+    private fun parseDateFormat(raw: String): LocalDate? = try {
         LocalDate.parse(raw.trim())
     } catch (e: DateTimeParseException) {
         null
