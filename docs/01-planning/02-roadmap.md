@@ -1693,10 +1693,14 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 133: 지난 날짜 기한 방지 — AI 프롬프트 제조일자 구분, AI 가져오기 지난 날짜 확인, 등록 시 지난 날짜 확인 (Android)
 2026-12-15 사용자 제보: 기한이 오래 남은 올리브유가 `D+839 만료`로 `임박`에 뜸. 앱 계산(KST 오늘과 대표 기한의 날짜 차)은 맞고, 저장된 대표 기한(가장 빠른 묶음 기한)이 2024년이었던 것으로 보임 — AI 자동 채우기에서 챗봇이 유통기한 대신 제조일자를 읽었을 가능성이 큼(프롬프트에 제조일자 구분 규칙 없음).
-- [ ] **AI 프롬프트 제조일자 구분**: 제조일자·생산일·포장일·로트 번호는 기한이 아니라고 명시, `제조일로부터 N개월` 표시는 계산, 기한이 오늘보다 이전이면 제조일인지 다시 확인하고 확실하지 않으면 `null`
-- [ ] **AI 가져오기 지난 날짜 확인**: 가져온 기한이 오늘보다 이전이면 자동으로 채우지 않고 `AI가 읽은 날짜(…)가 이미 지났어요. 제조일자일 수 있어요` 안내와 함께 기한 칸을 비워 둠(사용자가 그 날짜를 쓰려면 한 번 눌러 적용)
-- [ ] **등록 시 지난 날짜 확인**: 새 품목 등록에서 기한이 오늘 이전이면 `이미 지난 날짜예요. 이대로 등록할까요?` 확인
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **AI 프롬프트 제조일자 구분**: 제조일자·생산일·포장일·로트 번호는 기한이 아니라고 명시, `제조일로부터 N개월` 표시는 계산, 기한이 오늘보다 이전이면 제조일인지 다시 확인하고 확실하지 않으면 `null`
+  - 결과: `AiItemImport.buildPrompt` 규칙에 세 줄 추가 — `제조일자·제조일·생산일·포장일·LOT/로트 번호는 유통기한·소비기한이 아닙니다`(expiry_date에 넣지 않음), `제조일로부터 N개월까지`·`N년까지`는 제조일자에 더해 계산, 읽은 기한이 오늘 날짜보다 이전이면 제조일자인지 다시 확인하고 확실하지 않으면 `null`·memo에 `제조일 YYYY-MM-DD`. 출력 JSON 형식은 그대로.
+- [x] **AI 가져오기 지난 날짜 확인**: 가져온 기한이 오늘보다 이전이면 자동으로 채우지 않고 `AI가 읽은 날짜(…)가 이미 지났어요. 제조일자일 수 있어요` 안내와 함께 기한 칸을 비워 둠(사용자가 그 날짜를 쓰려면 한 번 눌러 적용)
+  - 결과: 초안이 품목을 채울 때마다(첫 품목·대기열 다음 품목) `AiImportPastExpiry.apply`로 기한이 오늘(KST)보다 이전이면 유형을 `기한 없음`·날짜를 비우고(유형만 남기면 기본 날짜 오늘+7일을 지어내게 됨) 날짜·유형을 초안에 보류(`importPastExpiryDate`·`importPastExpiryType`, Phase 94 저장 상태에도 넣음). `기한 관리` 카드 아래에 안내와 `이 날짜 그대로 쓰기`(보류한 유형·날짜 적용)를 보이며, 사용자가 유형이나 날짜를 직접 고르면 숨김. 오늘 날짜는 지난 날짜로 보지 않음.
+- [x] **등록 시 지난 날짜 확인**: 새 품목 등록에서 기한이 오늘 이전이면 `이미 지난 날짜예요. 이대로 등록할까요?` 확인
+  - 결과: `등록하기`와 `기존 품목에 묶음 추가`가 보내기 전에 `SubmitPastDateConfirm.decide`(첫 행·추가 묶음 행, 유형 `기한 없음`이면 확인 안 함)로 가장 이른 지난 날짜가 있으면 창 `이미 지난 날짜예요` / `유통기한 YYYY-MM-DD은(는) 오늘보다 이전이에요. 이대로 등록할까요?` / `날짜 고치기`·`그대로 등록`을 띄움(창 상태 `rememberSaveable`). `그대로 등록`은 기존 보내기 경로(`createItem`·`mergeDraftIntoItem`, Phase 108 `DraftSubmitGate`·Phase 131 냉장고 이동)를 그대로 부름.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase133PoliciesTest` 5개 추가, `AiItemImportTest` 프롬프트 검사에 제조일자 규칙 추가(전체 692개 통과), `assembleDebug` 성공. 실기기 확인은 미실시.
 - 보류: 묶음 추가·수정 창의 지난 날짜 확인(Phase 132와 같은 파일 — 이어서 반영), 이미 저장된 데이터 수정은 사용자가 품목 상세의 해당 병(묶음)에서 기한 수정
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
@@ -1705,6 +1709,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 133 구현** — Android: AI 프롬프트에 제조일자·생산일·포장일·로트 번호 구분과 `제조일로부터 N개월` 계산, 지난 날짜면 다시 확인·확실하지 않으면 `null`·memo에 제조일 규칙 추가. AI 가져오기에서 오늘(KST)보다 이전 기한은 채우지 않고 `기한 없음`으로 두고 안내·`이 날짜 그대로 쓰기`(품목마다, 저장 상태 보존). `등록하기`·`기존 품목에 묶음 추가` 전에 지난 날짜(추가 묶음 포함)면 `이미 지난 날짜예요` 확인. JVM 테스트 5개 추가(전체 692개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase133Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/AiItemImport.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 133 등록(구현 전)** — 사용자 제보(기한 많이 남은 올리브유가 `D+839 만료`): AI 프롬프트 제조일자 구분, AI 가져오기 지난 날짜 확인, 등록 시 지난 날짜 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 132 등록(구현 전)** — 사용자 요청: 품목 수정 시트에서 유통기한이 다른 병(묶음) 추가, 상세 시트에서도 바로 보이게. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 131 구현** — Android: 등록·묶음 추가 성공 뒤 `냉장고` 탭으로 이동(AI 대기열에 다음 품목이 채워지면 머묾, 뷰모델 이동 요청 번호), 장소 탭 `전체`를 `임박` 뒤 맨 끝으로(처음 표시 때 안 보이면 끝으로 이동), `AI로 자동 채우기`에 `사진 찍고 AI에 보내기`·`앨범 사진으로 AI에 보내기` — 한 장으로 품목 사진(Phase 108 압축)과 챗봇 공유(원본 사본 `cache/ai_share`, 프롬프트 클립보드·`ACTION_SEND`)를 함께, 답을 채워도 사진 유지, `대기열 품목에도 같은 사진 쓰기`(기본 켬), 사본은 대기열 끝·초기화·하루 지난 파일 정리. JVM 테스트 11개 추가(전체 687개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase131Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/media/AiShareFiles.kt`, `android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/res/xml/file_paths.xml`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131ShareIntentTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)

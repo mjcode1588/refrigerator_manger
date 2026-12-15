@@ -170,6 +170,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.fridge.manager.ui.main.PhotoErrorText
+import com.fridge.manager.ui.main.AiImportPastExpiry
+import com.fridge.manager.ui.main.SubmitPastDateConfirm
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -432,6 +434,80 @@ private fun AddItemForm(
     }
 
     val selectedLoc = flatLocations.find { it.id == locationId } ?: flatLocations.first()
+
+    // Phase 38: 이름이 기존 품목과 같은 후보. 단위를 직접 바꾸지 않았으면 이름만으로 찾는다 (리드 결정, 계약 질문 2)
+    val matchUnit = draft.unitForMatching
+    val sameItem = remember(name, matchUnit, activeItems) {
+        SameItemMatcher.findCandidates(name, matchUnit, activeItems).firstOrNull()
+    }
+
+    // Phase 133: 지난 날짜 확인 창(회전 유지). 날짜가 있으면 열림, 묶음 추가에서 열었는지 함께 저장
+    var pastDateConfirmDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var pastDateConfirmForMerge by rememberSaveable { mutableStateOf(false) }
+
+    val mergeNow: () -> Unit = {
+        val target = sameItem
+        if (target != null && !draft.isSubmitting) {
+            when (val result = SameItemMatcher.buildMergeLots(draft.lotRows, expiryType, target)) {
+                is LotInputResult.Invalid -> draft.submitError = result.message
+                is LotInputResult.Ok -> onMergeIntoItem(target, result.value)
+            }
+        }
+    }
+
+    val submitNow: () -> Unit = {
+        if (name.isNotBlank() && !draft.isSubmitting) {
+            val base = CreateItemRequest(
+                locationId = locationId,
+                name = name.trim(),
+                category = category,
+                quantity = qty,
+                unit = unit.ifBlank { "개" },
+                expiryDate = if (expiryType == "NONE") null else expiryDate.trim().ifBlank { null },
+                expiryType = expiryType,
+                memo = memo.trim().ifBlank { null },
+            )
+            // Phase 36: 행이 2개 이상이면 `lots` 로 보내고, 1개면 기존 요청 그대로
+            when (val plan = ItemLots.buildCreateLots(draft.lotRows, expiryType)) {
+                is CreateLotsPlan.Invalid -> draft.submitError = plan.message
+                is CreateLotsPlan.Single -> onSubmit(base, compressedPhotos)
+                is CreateLotsPlan.Multiple -> onSubmit(
+                    base.copy(
+                        quantity = plan.totalQuantity,
+                        expiryDate = plan.lots.mapNotNull { it.expiryDate }.minOrNull(),
+                        lots = plan.lots.map {
+                            CreateItemLotRequest(quantity = it.quantity, expiryDate = it.expiryDate)
+                        },
+                    ),
+                    compressedPhotos,
+                )
+            }
+        }
+    }
+
+    pastDateConfirmDate?.let { date ->
+        val dismiss = {
+            pastDateConfirmDate = null
+            pastDateConfirmForMerge = false
+        }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(SubmitPastDateConfirm.TITLE) },
+            text = { Text(SubmitPastDateConfirm.message(date)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val forMerge = pastDateConfirmForMerge
+                        dismiss()
+                        if (forMerge) mergeNow() else submitNow()
+                    },
+                ) { Text(SubmitPastDateConfirm.PROCEED_LABEL) }
+            },
+            dismissButton = {
+                TextButton(onClick = dismiss) { Text(SubmitPastDateConfirm.FIX_LABEL) }
+            },
+        )
+    }
 
     // 입력칸(SurfaceMuted)이 캔버스 배경과 같은 색이라 페이지 배경은 흰색으로 둔다
     Column(
@@ -766,19 +842,20 @@ private fun AddItemForm(
                 }
 
                 // Phase 38: 이름이 기존 품목과 같으면 묶음으로 합치기 안내 (명세 5.3)
-                // 단위를 직접 바꾸지 않았으면 이름만으로 찾는다 (리드 결정, 계약 질문 2)
-                val matchUnit = draft.unitForMatching
-                val sameItem = remember(name, matchUnit, activeItems) {
-                    SameItemMatcher.findCandidates(name, matchUnit, activeItems).firstOrNull()
-                }
                 if (sameItem != null) {
                     SameItemMergeCard(
                         target = sameItem,
                         enabled = !draft.isSubmitting && !isCompressingPhoto,
                         onMerge = {
-                            when (val result = SameItemMatcher.buildMergeLots(draft.lotRows, expiryType, sameItem)) {
-                                is LotInputResult.Invalid -> draft.submitError = result.message
-                                is LotInputResult.Ok -> onMergeIntoItem(sameItem, result.value)
+                            // Phase 133: 지난 날짜가 있으면 먼저 확인
+                            when (
+                                val decision = SubmitPastDateConfirm.decide(draft.lotRows, expiryType, draft.todayKst)
+                            ) {
+                                SubmitPastDateConfirm.Decision.Proceed -> mergeNow()
+                                is SubmitPastDateConfirm.Decision.Confirm -> {
+                                    pastDateConfirmForMerge = true
+                                    pastDateConfirmDate = decision.date
+                                }
                             }
                         },
                     )
@@ -1067,6 +1144,36 @@ private fun AddItemForm(
                             }
                         }
                     }
+
+                    // Phase 133: AI가 읽은 지난 날짜(제조일자일 수 있음)는 채우지 않고 안내
+                    val pastImportDate = draft.importPastExpiryDate
+                    if (pastImportDate != null && draft.showPastImportNotice) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.errorContainer)
+                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = AiImportPastExpiry.notice(pastImportDate),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { draft.usePastImportDate() }) {
+                                Text(AiImportPastExpiry.USE_ANYWAY_LABEL)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1141,30 +1248,19 @@ private fun AddItemForm(
                     Button(
                         onClick = {
                             if (name.isNotBlank() && !draft.isSubmitting) {
-                                val base = CreateItemRequest(
-                                    locationId = locationId,
-                                    name = name.trim(),
-                                    category = category,
-                                    quantity = qty,
-                                    unit = unit.ifBlank { "개" },
-                                    expiryDate = if (expiryType == "NONE") null else expiryDate.trim().ifBlank { null },
-                                    expiryType = expiryType,
-                                    memo = memo.trim().ifBlank { null },
-                                )
-                                // Phase 36: 행이 2개 이상이면 `lots` 로 보내고, 1개면 기존 요청 그대로
-                                when (val plan = ItemLots.buildCreateLots(draft.lotRows, expiryType)) {
-                                    is CreateLotsPlan.Invalid -> draft.submitError = plan.message
-                                    is CreateLotsPlan.Single -> onSubmit(base, compressedPhotos)
-                                    is CreateLotsPlan.Multiple -> onSubmit(
-                                        base.copy(
-                                            quantity = plan.totalQuantity,
-                                            expiryDate = plan.lots.mapNotNull { it.expiryDate }.minOrNull(),
-                                            lots = plan.lots.map {
-                                                CreateItemLotRequest(quantity = it.quantity, expiryDate = it.expiryDate)
-                                            },
-                                        ),
-                                        compressedPhotos,
+                                // Phase 133: 기한(첫 행·추가 묶음)이 오늘(KST)보다 이전이면 먼저 확인
+                                when (
+                                    val decision = SubmitPastDateConfirm.decide(
+                                        draft.lotRows,
+                                        expiryType,
+                                        draft.todayKst,
                                     )
+                                ) {
+                                    SubmitPastDateConfirm.Decision.Proceed -> submitNow()
+                                    is SubmitPastDateConfirm.Decision.Confirm -> {
+                                        pastDateConfirmForMerge = false
+                                        pastDateConfirmDate = decision.date
+                                    }
                                 }
                             }
                         },

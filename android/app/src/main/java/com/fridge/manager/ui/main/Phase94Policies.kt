@@ -60,6 +60,9 @@ data class AddItemDraftSnapshot(
     val importNotice: String? = null,
     val importQueue: List<SavedImport> = emptyList(),
     val importedBaseline: SavedImportBaseline? = null,
+    // Phase 133: AI가 읽었지만 지난 날짜라 채우지 않은 기한(작은 문자열)
+    val importPastExpiryDate: String? = null,
+    val importPastExpiryType: String? = null,
 )
 
 @Serializable
