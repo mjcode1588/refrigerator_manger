@@ -169,6 +169,7 @@ import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.InventorySearch
 import com.fridge.manager.ui.main.ItemEditSaveOutcome
 import com.fridge.manager.ui.main.QuantityStepDecision
+import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.ui.main.SheetTargetPresence
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
@@ -203,6 +204,8 @@ fun InventoryScreen(
     locationsTree: List<StorageLocationNode>,
     flatLocations: List<StorageLocationNode>,
     items: List<FoodItem>,
+    /** Phase 98: 지금 가구의 목록을 로컬 DB에서 읽었으면 그 id들, 아직이면 `null`(복원된 시트 대상 정리용). */
+    loadedItemIds: Set<Long>? = null,
     expiringOnlyInitial: Boolean,
     isRefreshing: Boolean = false,
     syncError: String? = null,
@@ -1182,12 +1185,21 @@ fun InventoryScreen(
 
     // Phase 79: 수정 중인 품목이 목록에서 사라지면(다른 가족이 소비·폐기) 시트를 닫는다
     // Phase 92: 복원 직후 목록이 비어 있는 동안에는 닫지 않고, 한 번 찾은 뒤 사라졌을 때만 닫는다
+    // Phase 98: 복원된 대상이 한 번도 나타나지 않아도(프로세스 종료 중 지워짐) 목록을 읽은 뒤 없으면 지운다
     var editTargetSeen by remember(editTargetItemId) { mutableStateOf(false) }
-    LaunchedEffect(editTargetItemId, editTargetItem) {
+    LaunchedEffect(editTargetItemId, editTargetItem, loadedItemIds) {
         if (editTargetItem != null) {
             editTargetSeen = true
-        } else if (SheetTargetPresence.shouldClose(editTargetItemId, editTargetSeen, foundNow = false)) {
+        } else if (
+            SheetTargetPresence.shouldClose(editTargetItemId, editTargetSeen, foundNow = false) ||
+            RestoredSheetTarget.shouldClear(editTargetItemId, loadedItemIds)
+        ) {
             editTargetItemId = null
+        }
+    }
+    LaunchedEffect(detailTargetItemId, loadedItemIds) {
+        if (RestoredSheetTarget.shouldClear(detailTargetItemId, loadedItemIds)) {
+            detailTargetItemId = null
         }
     }
     editTargetItem?.let { editing ->

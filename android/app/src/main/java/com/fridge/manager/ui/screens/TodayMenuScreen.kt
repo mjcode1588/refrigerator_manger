@@ -68,12 +68,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,7 +96,7 @@ import androidx.compose.ui.semantics.semantics
 import com.fridge.manager.ui.main.ExternalLinkOpen
 import com.fridge.manager.ui.main.GpsCoordsSaver
 import com.fridge.manager.ui.main.NoFreeAiNotice
-import com.fridge.manager.ui.main.SelectedIdsSaver
+import com.fridge.manager.ui.main.TodayMenuHouseholdInputs
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.network.isSafeExternalWebUrl
@@ -172,9 +174,39 @@ fun TodayMenuScreen(
 
     // Phase 23: 내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천
     // Phase 94: 조건 입력은 `rememberSaveable` 로 보존한다(탭 이동·회전·프로세스 종료). 고른 재료는 가구별.
-    var selectedItemIds by rememberSaveable(household?.id, stateSaver = SelectedIdsSaver) {
-        mutableStateOf<List<Long>>(emptyList())
+    // Phase 98: 고른 재료·고른 추천·지역 입력은 저장한 가구 번호와 함께 키 없이 저장한다. 복원 직후 가구가 아직
+    // 없을 때 키가 바뀌어 값이 버려지지 않게 하고, 가구가 정해졌는데 저장한 가구와 다르면 기본값으로 되돌린다.
+    val currentHouseholdId = household?.id
+    val currentHouseholdRegion = household?.regionName
+    var savedHouseholdInputs by rememberSaveable(stateSaver = TodayMenuHouseholdInputs.Saver) {
+        mutableStateOf(
+            TodayMenuHouseholdInputs.initial(currentHouseholdId, currentHouseholdRegion, initialSelectedRecommendationId),
+        )
     }
+    val latestHouseholdId by rememberUpdatedState(currentHouseholdId)
+    val latestHouseholdRegion by rememberUpdatedState(currentHouseholdRegion)
+    val latestInitialRecommendationId by rememberUpdatedState(initialSelectedRecommendationId)
+    val householdInputs = TodayMenuHouseholdInputs.reconcile(
+        savedHouseholdInputs,
+        currentHouseholdId,
+        currentHouseholdRegion,
+        initialSelectedRecommendationId,
+    )
+    SideEffect {
+        if (savedHouseholdInputs != householdInputs) savedHouseholdInputs = householdInputs
+    }
+    fun updateHouseholdInputs(change: (TodayMenuHouseholdInputs) -> TodayMenuHouseholdInputs) {
+        val current = TodayMenuHouseholdInputs.reconcile(
+            savedHouseholdInputs,
+            latestHouseholdId,
+            latestHouseholdRegion,
+            latestInitialRecommendationId,
+        )
+        savedHouseholdInputs = change(current)
+    }
+    val selectedItemIds = householdInputs.selectedItemIds
+    val selectedRecommendationId = householdInputs.selectedRecommendationId
+    val regionInput = householdInputs.regionInput
     var fridgeOnly by rememberSaveable { mutableStateOf(false) }
     var showIngredientPicker by rememberSaveable { mutableStateOf(false) }
     var playingVideo by remember { mutableStateOf<Pair<String, String?>?>(null) }
@@ -187,14 +219,10 @@ fun TodayMenuScreen(
     var servings by rememberSaveable { mutableIntStateOf(2) }
     var maxCookMinutes by rememberSaveable { mutableStateOf<Int?>(30) }
     var stylePreference by rememberSaveable { mutableStateOf("") }
-    var regionInput by rememberSaveable(household?.regionName) {
-        mutableStateOf(household?.regionName.orEmpty())
-    }
     var prioritizeExpiring by rememberSaveable { mutableStateOf(true) }
     var useGps by rememberSaveable { mutableStateOf(false) }
     var showConditionSheet by rememberSaveable { mutableStateOf(false) }
     var gpsCoords by rememberSaveable(stateSaver = GpsCoordsSaver) { mutableStateOf<Pair<Double, Double>?>(null) }
-    var selectedRecommendationId by rememberSaveable(household?.id) { mutableStateOf(initialSelectedRecommendationId) }
     LaunchedEffect(selectedRecommendationId) {
         onSelectedRecommendationChange(selectedRecommendationId)
     }
@@ -208,15 +236,22 @@ fun TodayMenuScreen(
 
     LaunchedEffect(recommendations.firstOrNull()?.id) {
         val latestId = recommendations.firstOrNull()?.id
-        if (latestId != null && (selectedRecommendationId == null || recommendations.none { it.id == selectedRecommendationId })) {
-            selectedRecommendationId = latestId
+        if (latestId != null) {
+            updateHouseholdInputs { current ->
+                val selected = current.selectedRecommendationId
+                if (selected == null || recommendations.none { it.id == selected }) {
+                    current.copy(selectedRecommendationId = latestId)
+                } else {
+                    current
+                }
+            }
         }
     }
 
     // Phase 23: 추천 완료(SUCCEEDED) 시 방금 생성된 신규 추천 ID로 자동 전환
     LaunchedEffect(latestCompletedRecommendationId) {
         if (latestCompletedRecommendationId != null) {
-            selectedRecommendationId = latestCompletedRecommendationId
+            updateHouseholdInputs { it.copy(selectedRecommendationId = latestCompletedRecommendationId) }
             onLatestCompletedConsumed()
         }
     }
@@ -636,7 +671,7 @@ fun TodayMenuScreen(
                                 ?: "추천 #${rec.id}"
                             FilterChip(
                                 selected = rec.id == currentRecommendation?.id,
-                                onClick = { selectedRecommendationId = rec.id },
+                                onClick = { updateHouseholdInputs { it.copy(selectedRecommendationId = rec.id) } },
                                 label = {
                                     Text(
                                         text = chipLabel,
@@ -763,7 +798,7 @@ fun TodayMenuScreen(
             initialSelectedIds = selectedItemIds,
             onDismiss = { showIngredientPicker = false },
             onApply = { ids ->
-                selectedItemIds = ids
+                updateHouseholdInputs { it.copy(selectedItemIds = ids) }
                 showIngredientPicker = false
             },
         )
@@ -904,7 +939,7 @@ fun TodayMenuScreen(
                     selectedItems = selectedItems,
                     enabled = true,
                     onOpenPicker = { showIngredientPicker = true },
-                    onRemove = { id -> selectedItemIds = selectedItemIds - id },
+                    onRemove = { id -> updateHouseholdInputs { it.copy(selectedItemIds = it.selectedItemIds - id) } },
                 )
 
                 FridgeOnlyCheckboxRow(
@@ -960,7 +995,7 @@ fun TodayMenuScreen(
 
                 OutlinedTextField(
                     value = regionInput,
-                    onValueChange = { regionInput = it },
+                    onValueChange = { text -> updateHouseholdInputs { it.copy(regionInput = text, regionEdited = true) } },
                     label = { Text("주변 마트 기준 동네") },
                     placeholder = { Text("예: 서울 강남구 역삼동") },
                     singleLine = true,

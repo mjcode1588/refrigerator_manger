@@ -71,6 +71,7 @@ import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.ui.components.validateQuantityText
 import com.fridge.manager.ui.main.MoveLocationSelection
 import com.fridge.manager.ui.main.ShoppingEditFields
+import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.ui.main.SheetTargetPresence
 import com.fridge.manager.ui.main.ShoppingPurchasedTime
 import com.fridge.manager.ui.main.ShoppingQuantityText
@@ -110,6 +111,8 @@ import java.time.LocalDate
 fun ShoppingListScreen(
     householdName: String,
     items: List<ShoppingItem>,
+    /** Phase 98: 지금 가구의 목록을 로컬 DB에서 읽었으면 그 id들, 아직이면 `null`(복원된 편집 대상 정리용). */
+    loadedItemIds: Set<Long>? = null,
     categories: List<HouseholdCategory>,
     flatLocations: List<StorageLocationNode> = emptyList(),
     isRefreshing: Boolean = false,
@@ -142,10 +145,14 @@ fun ShoppingListScreen(
     }
     // 수정 중인 항목이 목록에서 사라지면(다른 가족이 삭제·입고) 시트를 닫는다. 복원 직후 목록이 비어 있는 동안은 기다린다
     var editingItemSeen by remember(editingItemId) { mutableStateOf(false) }
-    LaunchedEffect(editingItemId, editingItem) {
+    // Phase 98: 한 번도 나타나지 않은 복원 대상(프로세스 종료 중 삭제)도 목록을 읽은 뒤 없으면 지운다
+    LaunchedEffect(editingItemId, editingItem, loadedItemIds) {
         if (editingItem != null) {
             editingItemSeen = true
-        } else if (SheetTargetPresence.shouldClose(editingItemId, editingItemSeen, foundNow = false)) {
+        } else if (
+            SheetTargetPresence.shouldClose(editingItemId, editingItemSeen, foundNow = false) ||
+            RestoredSheetTarget.shouldClear(editingItemId, loadedItemIds)
+        ) {
             showEditorSheet = false
             editingItemId = null
         }
