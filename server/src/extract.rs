@@ -50,6 +50,82 @@ fn de_error(prefix: &str, path: String, msg: String) -> AppError {
     ])
 }
 
+/// NUL 문자(`\u0000`) 거절 오류의 `type`·`msg` (Phase 91).
+///
+/// PostgreSQL `text` 는 NUL 을 저장하지 못해 `22021` 로 `500` 이 나고, SQLite 는 그대로 저장해 DB 마다
+/// 결과가 달랐다. 문자열 길이 검사 헬퍼(`fields::check_len`·`pyval::check_len`·`items::common::check_len`)와
+/// 아래 본문·쿼리 추출기가 같은 형식의 `422` 를 낸다.
+pub const NUL_ERROR_TYPE: &str = "string_pattern_mismatch";
+pub const NUL_ERROR_MSG: &str = "String should match pattern '^[^\\x00]*$'";
+
+/// NUL 문자 거절 `422` (loc 는 FastAPI 형식 `["body", "name"]` 등).
+pub fn nul_error(loc: Vec<serde_json::Value>) -> AppError {
+    AppError::validation_many(vec![
+        json!({"type": NUL_ERROR_TYPE, "loc": loc, "msg": NUL_ERROR_MSG}),
+    ])
+}
+
+/// JSON 값 안에서 NUL 문자가 든 첫 문자열(객체 키 포함)의 위치를 찾는다.
+fn find_nul(value: &serde_json::Value, loc: &mut Vec<serde_json::Value>) -> bool {
+    match value {
+        serde_json::Value::String(s) => s.contains('\0'),
+        serde_json::Value::Array(items) => {
+            for (i, v) in items.iter().enumerate() {
+                loc.push(json!(i));
+                if find_nul(v, loc) {
+                    return true;
+                }
+                loc.pop();
+            }
+            false
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                loc.push(json!(k));
+                if k.contains('\0') || find_nul(v, loc) {
+                    return true;
+                }
+                loc.pop();
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// 본문 어디에든 NUL 문자가 있으면 `422` (Phase 91). 모든 JSON 본문 핸들러에 한 곳에서 적용한다.
+/// JSON 문자열 안의 NUL 은 반드시 `\u0000` 이스케이프로 오므로(날 NUL 바이트는 문법 오류), 그 글자가
+/// 있을 때만 다시 파싱해 위치를 찾는다. 파싱 실패는 아래 본 역직렬화가 같은 오류로 처리한다.
+fn reject_nul_in_json(bytes: &[u8]) -> Result<(), AppError> {
+    if !bytes.windows(5).any(|w| w == b"u0000") {
+        return Ok(());
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Ok(());
+    };
+    let mut loc = vec![json!("body")];
+    if find_nul(&value, &mut loc) {
+        return Err(nul_error(loc));
+    }
+    Ok(())
+}
+
+/// 쿼리 문자열(퍼센트 디코딩 뒤)의 키·값에 NUL 문자가 있으면 `422` (Phase 91, `%00`).
+fn reject_nul_in_query(query: &str) -> Result<(), AppError> {
+    if !query.contains("%00") {
+        return Ok(());
+    }
+    let Ok(pairs) = serde_urlencoded_deserializer::<Vec<(String, String)>>(query) else {
+        return Ok(());
+    };
+    for (k, v) in pairs {
+        if k.contains('\0') || v.contains('\0') {
+            return Err(nul_error(vec![json!("query"), json!(k)]));
+        }
+    }
+    Ok(())
+}
+
 /// JSON 본문 추출기. 파싱/역직렬화 실패 시 422 `{"detail": [...]}`.
 pub struct ApiJson<T>(pub T);
 
@@ -83,6 +159,7 @@ where
                 "Input should be a valid dictionary or object to extract fields from",
             ));
         }
+        reject_nul_in_json(&bytes)?;
         let de = &mut serde_json::Deserializer::from_slice(&bytes);
         match serde_path_to_error::deserialize::<_, T>(de) {
             Ok(v) => Ok(ApiJson(v)),
@@ -115,6 +192,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let query = parts.uri.query().unwrap_or("");
+        reject_nul_in_query(query)?;
         let de = serde_urlencoded_deserializer(query);
         match de {
             Ok(v) => Ok(ApiQuery(v)),

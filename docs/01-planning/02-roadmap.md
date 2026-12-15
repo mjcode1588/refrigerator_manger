@@ -1049,12 +1049,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 91: 문자열 NUL, 장보기 수정 덮어쓰기·삭제 기록, 초대 참여 오류, 목록·가구 수 상한 (서버)
 2026-12-15 서버 가구·초대·장보기·활동 기록 검토에서 확인한 항목입니다.
-- [ ] **문자열 NUL 문자(중간)**: 문자열에 `\u0000`이 있으면 PostgreSQL이 거부해 `500`과 오류 로그가 남고 SQLite는 그대로 저장함 → 공통 길이 검사에서 NUL을 `422`로 거절
-- [ ] **장보기 수정 덮어쓰기(중간, PostgreSQL)**: 수정이 잠금 없이 읽은 값으로 모든 열을 다시 써, 동시에 다른 사람이 바꾼 값(구매 체크·메모)을 되돌리고, 카테고리 삭제와 겹치면 삭제된 카테고리 코드를 되살림 → 카테고리 공유 잠금 뒤 행을 잠그고 읽어 계산
-- [ ] **장보기 삭제 기록(낮음)**: 삭제 전에 활동 기록을 남기고 삭제 행 수를 보지 않아, 동시 삭제나 냉장고로 옮기기와 겹치면 기록이 두 번 또는 사실과 다르게 남음 → 먼저 삭제하고 1행일 때만 기록, 아니면 `404`
-- [ ] **초대 참여 오류(낮음)**: 잠금 전에 읽은 초대로 판단해, 그 사이 초대가 지워지면 `INVITE_CODE_EXHAUSTED`, 만료는 다시 보지 않음 → 잠금 뒤 다시 읽어 없으면 `404`, 만료 확인
-- [ ] **목록·가구 수 상한(낮음)**: 사용자당 가구 수, 가구당 장보기 항목 수에 상한이 없음 → 사용자당 가구 20개, 가구당 장보기 500개를 넘으면 `409`
-- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트
+- [x] **문자열 NUL 문자(중간)**: 문자열에 `\u0000`이 있으면 PostgreSQL이 거부해 `500`과 오류 로그가 남고 SQLite는 그대로 저장함 → 공통 길이 검사에서 NUL을 `422`로 거절
+  - 결과: 본문 추출기 `ApiJson`이 본문 전체(배열·객체 키 포함)를, `ApiQuery`가 쿼리 키·값(`%00`)을 한 곳에서 검사해 `422 string_pattern_mismatch`(`loc`에 위치). 공통 길이 검사 3곳(`fields::check_len`·`pyval::check_len`·`items::common::check_len`)과 `QueryMap::string`도 같은 형식으로 거절.
+- [x] **장보기 수정 덮어쓰기(중간, PostgreSQL)**: 수정이 잠금 없이 읽은 값으로 모든 열을 다시 써, 동시에 다른 사람이 바꾼 값(구매 체크·메모)을 되돌리고, 카테고리 삭제와 겹치면 삭제된 카테고리 코드를 되살림 → 카테고리 공유 잠금 뒤 행을 잠그고 읽어 계산
+  - 결과: `update_shopping_item`이 `lock_categories_shared` → `get_shopping_item_for_update`(`id`·`household_id` 조건 + `for_update_suffix`) 순으로 잡은 뒤 계산. 품목 수정(`update_item`)은 Phase 83부터 카테고리 공유 잠금 뒤 `get_item_for_update`로 읽어 같은 문제가 없어 그대로 둠. 잠금 순서 문서(`household_lock.rs`) 갱신.
+- [x] **장보기 삭제 기록(낮음)**: 삭제 전에 활동 기록을 남기고 삭제 행 수를 보지 않아, 동시 삭제나 냉장고로 옮기기와 겹치면 기록이 두 번 또는 사실과 다르게 남음 → 먼저 삭제하고 1행일 때만 기록, 아니면 `404`
+  - 결과: `DELETE … WHERE id AND household_id RETURNING id, name`으로 먼저 지우고, 행이 없으면 `404 SHOPPING_ITEM_NOT_FOUND`, 있을 때만 `DELETED` 기록.
+- [x] **초대 참여 오류(낮음)**: 잠금 전에 읽은 초대로 판단해, 그 사이 초대가 지워지면 `INVITE_CODE_EXHAUSTED`, 만료는 다시 보지 않음 → 잠금 뒤 다시 읽어 없으면 `404`, 만료 확인
+  - 결과: 초대 확인을 `load_valid_invite`로 묶어 가구 잠금 전후 두 번 실행(잠금 뒤 없으면 `404 INVALID_INVITE_CODE`, 만료 `400 INVITE_CODE_EXPIRED`, 횟수 `400 INVITE_CODE_EXHAUSTED`, 다른 가구 코드로 바뀌었으면 `404`).
+- [x] **목록·가구 수 상한(낮음)**: 사용자당 가구 수, 가구당 장보기 항목 수에 상한이 없음 → 사용자당 가구 20개, 가구당 장보기 500개를 넘으면 `409`
+  - 결과: 가구 생성·초대 참여는 사용자 단위 잠금(`lock_user_households`, 가구 잠금보다 먼저) 뒤 소속 수를 세어 20개면 `409 HOUSEHOLD_LIMIT_REACHED`(참여는 사용 횟수 미차감). 장보기 추가는 카테고리 공유 잠금 → `Shopping` 잠금 뒤 구매 완료 포함 500개면 `409 SHOPPING_LIMIT_REACHED`, AI 추천 부족 재료 일괄 추가도 같은 상한(넘으면 전체 롤백).
+- [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트
+  - 결과: `tests/phase91_hardening.rs` 7개(NUL 여러 엔드포인트·쿼리 `422`, 두 번 삭제 `404`·기록 1개, 수정 시 다른 필드 유지, 동시 수정·카테고리 삭제 대기(PostgreSQL에서 수정 전 코드로는 실패 확인), 잠금 대기 중 초대 삭제 `404`·만료, 가구 20개·장보기 500개 `409`). SQLite·PostgreSQL 16 각각 304개 통과, `fmt`·`clippy -D warnings` 통과.
 
 ### Phase 92: 화면 회전 시 입력 유지, 수정 실패 시 시트 유지, 마지막 수량 줄이기 확인, 장보기 수정 범위, 접근성 (Android)
 2026-12-15 Android 재고·장보기 화면 검토에서 확인한 항목입니다.
@@ -1080,6 +1086,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 - **2026-12-15**: **Phase 92 구현** — 탭·품목 상세·수정 시트·장보기 편집 시트와 입력값 `rememberSaveable` 보존(사진 바이트 제외, 복원 직후 시트 유지), 품목 수정 저장 중 표시·성공했을 때만 닫기·실패 시 입력 유지, 상세 `−`로 0 이하면 `모두 먹음으로 처리할까요?` 확인, 장보기 편집 수량 검사·바뀐 필드만 전송·`404` 삭제는 성공·수정은 목록에서 지우고 안내, 상세 `−`/`+` 48dp·이름, 입력칸 이름, 장보기 버튼 48dp, 검색어 공백, 구매 시각 날짜, 수량 표기, 옮기기 장소 선택 유지, 기한 날짜 해석 실패는 기한 없음, 쓰지 않는 카드 삭제. JVM 테스트 16개 추가(전체 463개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/CalculateDDayUseCase.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 92 등록(구현 전)** — Android 재고·장보기 화면 검토: 회전·프로세스 종료 시 입력 유실, 수정 실패 시 시트 닫힘, 수량 1에서 `−`, 장보기 편집 수량·덮어쓰기·`404`, 접근성·표시. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 91 구현** — 서버: 요청 본문·쿼리 문자열 NUL 문자 `422 string_pattern_mismatch`(추출기·공통 길이 검사), 장보기 수정 카테고리 공유 잠금 → 행 잠금 뒤 계산, 장보기 삭제 먼저 지우고 1행일 때만 기록(아니면 `404`), 초대 참여 잠금 뒤 재확인(`404`·만료), 사용자당 가구 20개 `409 HOUSEHOLD_LIMIT_REACHED`·가구당 장보기 500개 `409 SHOPPING_LIMIT_REACHED`. `cargo test` SQLite·PostgreSQL 각 304개 통과. (`server/src/extract.rs`, `server/src/routes/auth/fields.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/src/routes/items/common.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/households.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/services/household_lock.rs`, `server/tests/phase91_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 91 등록(구현 전)** — 서버 가구·초대·장보기 검토: 문자열 NUL `500`, 장보기 수정 덮어쓰기·카테고리 되살림, 삭제 기록 순서, 초대 참여 오류, 가구·장보기 수 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 90 구현** — 서버: 비밀번호 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, `503 AUTH_BUSY`), 로그인 시도 선점으로 잠금 상한 경쟁 해소, 운영 설정 범위·보호 장치 끄기 기동 차단, IPv6 /64 레이트리밋·버킷별 키 상한, 가입 마감 먼저 확인. (`server/src/routes/auth.rs`, `server/src/config.rs`, `server/src/rate_limit.rs`, `server/src/state.rs`, `server/tests/phase90_auth.rs`)
 - **2026-12-15**: **Phase 90 등록(구현 전)** — 서버 인증·레이트리밋 검토: 비밀번호 해시 동시 실행 상한, 잠금 판정 경쟁, 운영 설정 범위 검사, IPv6 레이트리밋 키, 가입 마감 뒤 등록코드 확인. (`docs/01-planning/02-roadmap.md`)
