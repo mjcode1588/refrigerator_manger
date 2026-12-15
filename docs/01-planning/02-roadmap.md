@@ -1047,12 +1047,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트
   - 결과: `tests/phase90_auth.rs` 4개, 단위 2개 추가. SQLite·PostgreSQL 16 각각 297개 통과, `fmt`·`clippy -D warnings` 통과.
 
+### Phase 91: 문자열 NUL, 장보기 수정 덮어쓰기·삭제 기록, 초대 참여 오류, 목록·가구 수 상한 (서버)
+2026-12-15 서버 가구·초대·장보기·활동 기록 검토에서 확인한 항목입니다.
+- [ ] **문자열 NUL 문자(중간)**: 문자열에 `\u0000`이 있으면 PostgreSQL이 거부해 `500`과 오류 로그가 남고 SQLite는 그대로 저장함 → 공통 길이 검사에서 NUL을 `422`로 거절
+- [ ] **장보기 수정 덮어쓰기(중간, PostgreSQL)**: 수정이 잠금 없이 읽은 값으로 모든 열을 다시 써, 동시에 다른 사람이 바꾼 값(구매 체크·메모)을 되돌리고, 카테고리 삭제와 겹치면 삭제된 카테고리 코드를 되살림 → 카테고리 공유 잠금 뒤 행을 잠그고 읽어 계산
+- [ ] **장보기 삭제 기록(낮음)**: 삭제 전에 활동 기록을 남기고 삭제 행 수를 보지 않아, 동시 삭제나 냉장고로 옮기기와 겹치면 기록이 두 번 또는 사실과 다르게 남음 → 먼저 삭제하고 1행일 때만 기록, 아니면 `404`
+- [ ] **초대 참여 오류(낮음)**: 잠금 전에 읽은 초대로 판단해, 그 사이 초대가 지워지면 `INVITE_CODE_EXHAUSTED`, 만료는 다시 보지 않음 → 잠금 뒤 다시 읽어 없으면 `404`, 만료 확인
+- [ ] **목록·가구 수 상한(낮음)**: 사용자당 가구 수, 가구당 장보기 항목 수에 상한이 없음 → 사용자당 가구 20개, 가구당 장보기 500개를 넘으면 `409`
+- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 91 등록(구현 전)** — 서버 가구·초대·장보기 검토: 문자열 NUL `500`, 장보기 수정 덮어쓰기·카테고리 되살림, 삭제 기록 순서, 초대 참여 오류, 가구·장보기 수 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 90 구현** — 서버: 비밀번호 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, `503 AUTH_BUSY`), 로그인 시도 선점으로 잠금 상한 경쟁 해소, 운영 설정 범위·보호 장치 끄기 기동 차단, IPv6 /64 레이트리밋·버킷별 키 상한, 가입 마감 먼저 확인. (`server/src/routes/auth.rs`, `server/src/config.rs`, `server/src/rate_limit.rs`, `server/src/state.rs`, `server/tests/phase90_auth.rs`)
 - **2026-12-15**: **Phase 90 등록(구현 전)** — 서버 인증·레이트리밋 검토: 비밀번호 해시 동시 실행 상한, 잠금 판정 경쟁, 운영 설정 범위 검사, IPv6 레이트리밋 키, 가입 마감 뒤 등록코드 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 89 구현** — 토큰 함께 암호화·일시 오류에 키 지우지 않음(키가 깨졌을 때만 새 키로 둘 다 다시 저장), 복호화 값·영구 무효·일시 오류 구분과 짧은 재시도(화면은 마지막 값 유지, 토큰 읽기는 `TokenUnavailableException`, 로그아웃은 다시 읽어 서버 폐기), 입출력 스레드 복호화·암호문 캐시, DataStore 손상 시 빈 설정, 앱 예외만 원문 표시, 진단 본문 대신 요약·호스트 가림, 기본 주소 해석 실패면 토큰 미첨부. JVM 테스트 17개 추가(전체 447개). (`android/app/src/main/java/com/fridge/manager/core/datastore/TokenCipher.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenStorage.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenReadPolicy.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/DataStoreCorruption.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt`, `android/app/src/main/java/com/fridge/manager/core/error/UserFacingException.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/core/network/DiagnosticInterceptor.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/AiItemImport.kt`, `android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
