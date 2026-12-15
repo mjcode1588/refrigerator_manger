@@ -1,6 +1,7 @@
 package com.fridge.manager.domain.item
 
-import kotlin.math.roundToInt
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /** 부분 소비 카드의 원터치 프리셋 1개. [consumed] 는 이 프리셋을 누르면 채워질 "먹은 양". */
 data class ConsumePreset(
@@ -81,14 +82,36 @@ object ConsumePresets {
         return ConsumePresetGroups(unitLabel = unitLabel, perUnit = perUnit, whole = whole)
     }
 
-    fun round2(value: Double): Double = (value * 100.0).roundToInt() / 100.0
+    /**
+     * 소수 둘째 자리 반올림. Phase 79: 서버 `q2`(ROUND_HALF_EVEN)와 같게 [BigDecimal] 로 계산해
+     * `Int` 범위(약 2,147만)를 넘는 수량도 그대로 둔다. 유한하지 않은 값(NaN·무한대)은 바꾸지 않는다.
+     */
+    fun round2(value: Double): Double {
+        if (!value.isFinite()) return value
+        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_EVEN).toDouble()
+    }
 
     fun formatQuantity(value: Double): String {
-        val rounded = round2(value)
-        return if (rounded % 1.0 == 0.0) {
-            rounded.toLong().toString()
-        } else {
-            rounded.toString().trimEnd('0').trimEnd('.')
-        }
+        if (!value.isFinite()) return value.toString()
+        // Phase 79: 큰 수량도 지수 표기(9.99E7) 없이 보여 준다
+        val plain = BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_EVEN)
+            .stripTrailingZeros()
+            .toPlainString()
+        return if (plain == "-0") "0" else plain
     }
+
+    /**
+     * Phase 79: 사용자가 입력한 수량 문자열을 숫자로 바꾼다. 앞뒤 공백은 무시하고,
+     * 쉼표 1개 뒤에 1~2자리가 오면(`1,5`) 소수점으로 본다. `1,000` 같은 천 단위 구분이나
+     * `NaN`·`Infinity`·지수 표기처럼 유한한 십진수가 아닌 값은 `null`.
+     */
+    fun parseQuantity(text: String): Double? {
+        val trimmed = text.trim()
+        val normalized = if (DECIMAL_COMMA.matches(trimmed)) trimmed.replace(',', '.') else trimmed
+        if (!PLAIN_DECIMAL.matches(normalized)) return null
+        return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
+    private val DECIMAL_COMMA = Regex("""[+-]?\d+,\d{1,2}""")
+    private val PLAIN_DECIMAL = Regex("""[+-]?(\d+(\.\d*)?|\.\d+)""")
 }

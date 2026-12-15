@@ -718,6 +718,13 @@ class FridgeRepository @Inject constructor(
         upsertItem(householdId, updated)
     }
 
+    /**
+     * Phase 79: 로컬(Room)에 저장된 최신 품목 수량. 서버 응답은 저장소가 Room 에 먼저 반영하므로
+     * 앞선 수량 변경이 끝난 뒤 읽으면 그 결과가 들어 있다. 사용 중이 아니거나 없으면 `null`.
+     */
+    suspend fun currentItemQuantity(householdId: Long, itemId: Long): Double? =
+        itemDao.getItem(householdId, itemId)?.takeIf { it.status == "ACTIVE" }?.quantity
+
     suspend fun updateQuantity(householdId: Long, itemId: Long, newQuantity: Double) {
         val updated = apiService.updateItem(householdId, itemId, UpdateItemRequest(quantity = newQuantity))
         upsertItem(householdId, updated)
