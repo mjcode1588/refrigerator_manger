@@ -18,7 +18,9 @@
 //! 같은 단계에서 여러 행을 잠글 때는 `ORDER BY id FOR UPDATE`(또는 `FOR KEY SHARE`)로 id 오름차순으로 잠근다.
 //!
 //! 1. 가구 단위 advisory lock (`lock_household`, 범위별로 독립. 한 트랜잭션에서 둘을 잡을 때는
-//!    `Categories` → `Shopping` 순: 부족 재료 장보기 추가는 기본 카테고리 확인 뒤 `Shopping`을 잡는다)
+//!    `Categories` → `Shopping` 순: 부족 재료 장보기 추가는 기본 카테고리 확인 뒤 `Shopping`을 잡는다).
+//!    Phase 83: 카테고리 코드를 확인해 쓰는 품목·장보기 요청은 `Categories` 를 공유 모드
+//!    (`lock_categories_shared`)로 잡으므로, 장소·장보기·품목 행보다 먼저 확인한다.
 //! 2. 보관 장소 행 (`storage_locations`: 삭제는 `FOR UPDATE`, 품목 등록·이동·`냉장고에 넣기`는 `FOR KEY SHARE`)
 //! 3. 장보기 행 (`shopping_items`: `냉장고에 넣기`·카테고리 삭제)
 //! 4. 품목 행 (`items`: `get_item_for_update`, `냉장고에 넣기` 합치기 대상, 카테고리 삭제, 장소 연쇄 삭제)
@@ -72,6 +74,28 @@ pub async fn lock_household(
     let key = household_id.rem_euclid(i64::from(i32::MAX)) as i32;
     tx.execute(
         "SELECT pg_advisory_xact_lock(CAST($1 AS INTEGER), CAST($2 AS INTEGER))",
+        params![scope.namespace(), key],
+    )
+    .await?;
+    Ok(())
+}
+
+/// [`lock_household`] 의 공유 모드 (PostgreSQL 만, Phase 83).
+///
+/// 같은 범위의 공유 잠금끼리는 막지 않고 배타 잠금([`lock_household`])과만 직렬화한다. 카테고리 코드를
+/// 확인하고 그 코드로 품목·장보기를 쓰는 요청이 카테고리 생성·수정·삭제(배타)와 겹치지 않게 할 때 쓴다.
+/// 같은 트랜잭션에서 공유를 잡은 뒤 배타를 잡지 않는다(두 요청이 서로 기다릴 수 있음).
+pub async fn lock_household_shared(
+    tx: &mut Tx,
+    household_id: i64,
+    scope: HouseholdLockScope,
+) -> AppResult<()> {
+    if tx.kind() != DbKind::Postgres {
+        return Ok(());
+    }
+    let key = household_id.rem_euclid(i64::from(i32::MAX)) as i32;
+    tx.execute(
+        "SELECT pg_advisory_xact_lock_shared(CAST($1 AS INTEGER), CAST($2 AS INTEGER))",
         params![scope.namespace(), key],
     )
     .await?;

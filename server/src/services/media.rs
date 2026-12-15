@@ -151,7 +151,24 @@ pub async fn save_media_bytes(
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tokio::fs::write(&target, payload).await?;
+    // Phase 83: 같은 키 재업로드가 최종 경로에 바로 쓰면 동시에 읽는 요청이 잘린 파일을 받고, 쓰다 실패하면
+    // 깨진 파일이 남는다. 같은 디렉터리의 임시 파일에 다 쓴 뒤 이름을 바꿔 한 번에 교체한다.
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = target.with_file_name(format!(
+        ".{file_name}.tmp-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    if let Err(err) = tokio::fs::write(&tmp, payload).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err.into());
+    }
+    if let Err(err) = tokio::fs::rename(&tmp, &target).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err.into());
+    }
     Ok(target)
 }
 

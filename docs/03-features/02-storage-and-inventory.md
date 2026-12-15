@@ -57,6 +57,7 @@
   - 예시: `"신선식품"` → `"채소/과일"`로 이름 변경, `"반찬"`, `"밀키트"`, `"간식"` 등 신규 카테고리 추가.
 - **하위 호환성**: 기본 7종은 기존 코드(`FRESH`, `MEAT_FISH`, `DAIRY`, `PROCESSED`, `BEVERAGE`, `SAUCE`, `ETC`)를 그대로 유지하며, 신규 가구 생성 시 자동 시드(기존 가구는 최초 조회 시 자동 시드)됨.
 - **카테고리 삭제 안전 정책**:
+  - **Phase 83**: 품목·장보기 등록·수정, `냉장고에 넣기`, 부족 재료 장보기 추가는 카테고리 코드를 확인할 때 가구 카테고리 잠금을 공유 모드로 잡음. 카테고리 생성·수정·삭제(배타 모드)와 서로 기다리므로, 확인한 카테고리가 커밋 전에 지워져 없는 코드가 남는 PostgreSQL 경합이 없음. 카테고리 확인은 장소·장보기·품목 행 잠금보다 먼저 함.
   - 최소 1개 이상의 카테고리는 유지되어야 함(마지막 카테고리 삭제 불가).
   - 삭제하려는 카테고리에 속한 재고 품목(`items`)이나 장보기 품목(`shopping_items`)이 있는 경우, 지정한 대체 카테고리(`move_to_code`, 기본값 `ETC` 또는 첫 번째 잔여 카테고리)로 일괄 이관한 뒤 삭제함.
 - **앱 전역 반영**: 수정된 카테고리 목록은 `재고·장소`(필터, 카드 배지, 품목 등록/수정), `장보기 리스트`(카테고리 선택)에 즉시 반영됨.
@@ -184,6 +185,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 83: 카테고리 확인 공유 잠금(삭제 경합 방지), 월별 통계 오래된 달 `500` 수정 | `server/src/services/categories.rs`, `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | Phase 72 — 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거, 가구 전환 뒤 이전 가구 결과(다시 담기 안내·통계·이력·등록 초안 초기화) 반영 안 함 | `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 69 — 가구별 변경 번호로 늦은 품목·보관 장소 목록 응답이 방금 한 변경을 덮어쓰지 않게 함, 보관 장소·카테고리 변경 후 동기화 실패를 성공으로 처리 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/HouseholdSyncGuard.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt` |
 | 2026-11-21 | Android 전량 소비(`consumeItem`) 호출 시 Retrofit `@Body` null 전달 오류 수정 및 소비·폐기 완료 스낵바 피드백 추가 | `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

@@ -29,7 +29,7 @@ use crate::routes::diagnostics::pyval::{self, Body};
 use crate::routes::items::common::quantity_rule;
 use crate::services::activity::record_activity;
 use crate::services::categories::{
-    ensure_default_categories, validate_category_code, validate_category_code_or_default,
+    lock_categories_shared, validate_category_code, validate_category_code_or_default,
 };
 use crate::services::household_lock::key_share_suffix;
 use crate::state::AppState;
@@ -680,7 +680,8 @@ async fn move_shopping_items_to_inventory(
     let user_id = member.user.id;
 
     let mut tx = state.db.begin().await?;
-    let (fallback_categories, _) = ensure_default_categories(&mut tx, hh_id).await?;
+    // Phase 83: 카테고리 공유 잠금을 장소·장보기·품목 행보다 먼저 잡는다(뒤의 확인은 다시 잡아도 바로 통과).
+    let fallback_categories = lock_categories_shared(&mut tx, hh_id).await?;
     let fallback_code = fallback_categories
         .first()
         .map(|c| c.code.clone())

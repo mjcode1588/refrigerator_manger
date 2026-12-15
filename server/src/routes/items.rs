@@ -615,9 +615,17 @@ async fn get_monthly_item_stats(
         (year, mon + 1)
     };
     let kst_midnight = |y: i32, m: u32| -> AppResult<DateTime<Utc>> {
+        // Phase 83: 서울 시간대 역사상 자정이 없거나 두 번인 달(예: 1948-06)은 `single()` 이 None 이라
+        // `500` 이었다. 이른 쪽을 쓰고, 자정이 없으면 고정 +09:00 으로 계산한다.
         KST.with_ymd_and_hms(y, m, 1, 0, 0, 0)
-            .single()
+            .earliest()
             .map(|d| d.with_timezone(&Utc))
+            .or_else(|| {
+                chrono::FixedOffset::east_opt(9 * 3600)?
+                    .with_ymd_and_hms(y, m, 1, 0, 0, 0)
+                    .single()
+                    .map(|d| d.with_timezone(&Utc))
+            })
             .ok_or_else(|| AppError::internal("invalid month boundary", "ValueError"))
     };
     let start_utc = kst_midnight(year, mon)?;
@@ -840,13 +848,14 @@ async fn create_item(
     let user_id = member.user.id;
 
     let mut tx = state.db.begin().await?;
+    // Phase 83: 카테고리(공유 잠금) → 장소 순 (household_lock 잠금 순서)
+    let category = validate_category_code_or_default(&mut tx, household_id, &body.category).await?;
     if !location_belongs(&mut tx, body.location_id, household_id).await? {
         return Err(AppError::not_found(
             "LOCATION_NOT_FOUND",
             "보관 장소를 찾을 수 없습니다.",
         ));
     }
-    let category = validate_category_code_or_default(&mut tx, household_id, &body.category).await?;
     let detail_key =
         validate_item_image_key(household_id, body.detail_image_key.as_deref(), "detail")?;
     let thumb_key =
@@ -1007,6 +1016,11 @@ async fn update_item(
     let body = body.validate()?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 83: 카테고리는 공유 잠금을 잡으므로 장소·품목 행보다 먼저 확인한다.
+    let new_category = match &body.category {
+        Some(c) => Some(validate_category_code(&mut tx, household_id, c).await?),
+        None => None,
+    };
     // Phase 63: 장소 → 품목 순으로 잠근다(생성·`냉장고에 넣기`·장소 연쇄 삭제와 같은 순서). 품목을
     // 먼저 잠그면 대상 장소를 `FOR UPDATE` 로 잠그고 품목을 지우려는 연쇄 삭제와 교착한다.
     let target_location = match body.location_id {
@@ -1035,8 +1049,8 @@ async fn update_item(
     if let Some(n) = &body.name {
         item.name = n.clone();
     }
-    if let Some(c) = &body.category {
-        item.category = validate_category_code(&mut tx, household_id, c).await?;
+    if let Some(c) = new_category {
+        item.category = c;
     }
     // Phase 36: quantity·expiry_date 는 묶음에 반영한 뒤 캐시로 다시 계산 (4.4 호환 규칙).
     // 묶음이 여러 개인데 기한을 바꾸려 하면 409 — 다른 필드도 바꾸지 않도록 가장 먼저 처리한다.

@@ -915,11 +915,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 83: 카테고리 삭제 경합, 월별 통계 오래된 달, 사진 저장 원자성, 업로드 오류 구분 (서버)
 2026-12-15 서버 통계·사진·활동·카테고리 검토에서 확인한 항목입니다.
-- [ ] **카테고리 삭제 경합(낮음~중간, PostgreSQL)**: 품목·장보기 등록·수정이 카테고리를 확인한 뒤 커밋 전에 그 카테고리가 삭제되면, 삭제 쪽 일괄 변경이 미커밋 행을 못 봐 없는 카테고리 코드가 남음 → 카테고리를 확인하는 요청은 가구 카테고리 잠금을 공유 모드로 잡아 카테고리 생성·수정·삭제(배타 모드)와 직렬화
-- [ ] **월별 통계 오래된 달(낮음)**: 서울 시간대 역사상 자정이 없거나 두 번인 달(예: `1948-06`)을 조회하면 `500` → 고정 `+09:00` 경계 사용
-- [ ] **사진 저장 원자성(낮음)**: 같은 키 재업로드가 최종 경로에 바로 써서, 동시에 읽으면 잘린 파일을 받고 쓰다 실패하면 파일이 깨진 채 남음 → 임시 파일에 쓴 뒤 이름 바꾸기
-- [ ] **업로드 오류 구분(낮음)**: 본문 읽기 오류(연결 끊김 등)를 모두 `413 MEDIA_FILE_TOO_LARGE`로 응답 → 크기 초과만 `413`, 나머지는 `400`
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- [x] **카테고리 삭제 경합(낮음~중간, PostgreSQL)**: 품목·장보기 등록·수정이 카테고리를 확인한 뒤 커밋 전에 그 카테고리가 삭제되면, 삭제 쪽 일괄 변경이 미커밋 행을 못 봐 없는 카테고리 코드가 남음 → 카테고리를 확인하는 요청은 가구 카테고리 잠금을 공유 모드로 잡아 카테고리 생성·수정·삭제(배타 모드)와 직렬화
+  - 결과: `lock_categories_shared`(기본 카테고리 확인 뒤 `pg_advisory_xact_lock_shared`)를 `validate_category_code(_or_default)`·`냉장고에 넣기`·부족 재료 장보기 추가에서 사용. 품목 등록·수정은 카테고리를 장소·품목 행보다 먼저 확인하도록 순서 변경(잠금 순서 문서 갱신). SQLite는 `BEGIN IMMEDIATE`라 변화 없음.
+- [x] **월별 통계 오래된 달(낮음)**: 서울 시간대 역사상 자정이 없거나 두 번인 달(예: `1948-06`)을 조회하면 `500` → 고정 `+09:00` 경계 사용
+  - 결과: 자정이 두 번이면 이른 쪽, 자정이 없으면 고정 `+09:00`으로 계산. `1908-04`·`1948-06` 등 `200`.
+- [x] **사진 저장 원자성(낮음)**: 같은 키 재업로드가 최종 경로에 바로 써서, 동시에 읽으면 잘린 파일을 받고 쓰다 실패하면 파일이 깨진 채 남음 → 임시 파일에 쓴 뒤 이름 바꾸기
+  - 결과: 같은 디렉터리의 `.이름.tmp-uuid`에 쓴 뒤 `rename`, 실패하면 임시 파일 삭제.
+- [x] **업로드 오류 구분(낮음)**: 본문 읽기 오류(연결 끊김 등)를 모두 `413 MEDIA_FILE_TOO_LARGE`로 응답 → 크기 초과만 `413`, 나머지는 `400`
+  - 결과: 원인 사슬에 `LengthLimitError`가 있을 때만 `413 MEDIA_FILE_TOO_LARGE`, 그 밖은 `400 MEDIA_UPLOAD_INCOMPLETE`(`http-body-util`을 일반 의존성으로).
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL
+  - 결과: `phase83_hardening.rs` 3개 추가, SQLite·PostgreSQL 각 286개 통과. 실제 동시 삭제 경합은 잠금 충돌 확인으로 대신함.
 - 보류: 끝난 품목에 묶음을 추가해 다시 진행 중이 되면 이전 달 통계에서 빠짐(Phase 78 보류와 같음, 통계를 활동 기록 기준으로 바꿀지 결정 필요)
 
 ### Phase 84: 오프라인·점검 중 저장된 목록 보기, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복 (Android)
@@ -941,6 +946,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 83 구현** — 카테고리 확인 공유 잠금(삭제 경합), 월별 통계 오래된 달 `500`, 사진 임시 파일 저장, 업로드 본문 오류 `400`. `cargo test` SQLite·PostgreSQL 각 286개 통과. (`server/src/services/categories.rs`, `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `server/Cargo.toml`, `server/tests/phase83_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 84 등록(구현 전)** — Android 재고·메뉴·동기화·접속 화면 검토: 오프라인·점검 중 저장된 목록 보기, 연결 화면 자동 재시도, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복, 늦은 보조 새로고침, 카테고리 동기화, 재고 화면 작은 문제. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 83 등록(구현 전)** — 서버 통계·사진·활동·카테고리 검토: 카테고리 삭제 경합, 월별 통계 오래된 달 `500`, 사진 저장 원자성, 업로드 오류 `413` 구분. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 82 구현** — `완료 비우기` 전에 대기 구매 체크를 먼저 보내고 못 보내면 비우지 않음, `냉장고에 넣기` 대상을 시트를 열 때 본 항목으로 고정·진행 중 버튼 비활성, 의견 보내기는 성공했을 때만 입력란 비움, 진단 보고는 성공하면 보낸 기록을 지움. JVM 테스트 14개 추가(전체 387개). (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/DiagnosticLogStore.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshot.kt`, `android/app/src/main/java/com/fridge/manager/domain/feedback/FeedbackDraft.kt`, `docs/03-features/04-shopping-list.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)

@@ -353,6 +353,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 83 반영** — 통합 3개(`phase83_hardening.rs`: 월별 통계 오래된 달, 사진 원자 저장·본문 오류 `400`·크기 초과 `413`, 카테고리 확인 공유 잠금이 배타 잠금을 막음(PostgreSQL)). 단위 69개 + 통합 217개 = 286개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 82 반영** — 3.14절 신설(14개: `ShoppingOfflinePurchaseTest` 3, `MoveToInventorySnapshotTest` 5, `FeedbackDraftTest` 3, `DiagnosticLogStoreTest` 3). 전체 `testDebugUnitTest` 387개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshotTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/feedback/FeedbackDraftTest.kt`, `android/app/src/test/java/com/fridge/manager/core/diagnostics/DiagnosticLogStoreTest.kt`)
 - **2026-12-15**: **Phase 81 반영** — 단위 1개(`maintenance_tests::maintenance_path_rules`), 통합 1개(`health.rs` `maintenance_mode_blocks_api_except_health_and_releases`) 추가, `health_reports_db_and_release_info`·`health_parses_version_code_like_python_int`에 APK 파일·파일 이름 조건 반영, `members_list_remove_and_leave`에 내보낸 구성원 재참여 `404` 확인. 단위 69개 + 통합 214개 = 283개, SQLite·PostgreSQL 16 각각 통과. 이름 변경 잠금 안 재확인은 순서대로 보내는 테스트로는 재현되지 않아(추출기에서 먼저 막힘) 코드 검토로 확인.
 - **2026-12-15**: **Phase 80 반영** — 통합 1개(`inventory_locations_items.rs` `phase80_location_delete_icon_default_category_and_move_rules`). 단위 68개 + 통합 213개 = 281개, SQLite·PostgreSQL 16 각각 통과.

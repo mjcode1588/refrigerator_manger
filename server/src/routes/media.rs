@@ -72,11 +72,20 @@ async fn upload_media_object(
     // 상한을 넘는 본문은 끝까지 읽지 않고 413 으로 처리 (Python 은 전체를 읽은 뒤 같은 에러를 낸다).
     let payload = match axum::body::to_bytes(body, max_bytes + 1).await {
         Ok(b) => b,
-        Err(_) => {
+        Err(err) if is_length_limit_error(&err) => {
             return Err(AppError::new(
                 "MEDIA_FILE_TOO_LARGE",
                 format!("이미지 크기가 상한({}KB)을 초과했습니다.", max_bytes / 1024),
                 413,
+            ));
+        }
+        // Phase 83: 연결 끊김 등 다른 본문 읽기 오류는 크기 초과가 아니다.
+        Err(err) => {
+            tracing::warn!("media upload body read failed: {err}");
+            return Err(AppError::new(
+                "MEDIA_UPLOAD_INCOMPLETE",
+                "이미지를 끝까지 받지 못했습니다. 다시 시도해 주세요.",
+                400,
             ));
         }
     };
@@ -88,6 +97,18 @@ async fn upload_media_object(
     mark_media_uploaded(&mut tx, &image_key).await?;
     tx.commit().await?;
     Ok(Json(json!({"image_key": image_key, "status": "uploaded"})))
+}
+
+/// 본문 읽기 오류가 크기 상한 초과인지 (`to_bytes` 의 `LengthLimitError` 를 원인 사슬에서 찾는다).
+fn is_length_limit_error(err: &axum::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = source {
+        if e.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        source = e.source();
+    }
+    false
 }
 
 async fn serve(state: &AppState, image_key: &str, user: &crate::auth::User) -> AppResult<Response> {

@@ -118,6 +118,25 @@ pub fn generate_custom_category_code(
     ))
 }
 
+/// 카테고리 코드를 확인해 쓰기 전에 잡는 공유 잠금 (Phase 83, PostgreSQL 만 의미 있음).
+///
+/// 확인한 카테고리가 이 트랜잭션이 끝나기 전에 삭제되면(삭제 쪽 일괄 변경은 아직 커밋하지 않은 품목을
+/// 보지 못한다) 없는 코드가 남는다. 카테고리 생성·수정·삭제는 같은 범위를 배타로 잡으므로 서로 기다린다.
+/// 기본 카테고리 시드(배타 잠금)는 공유 잠금을 잡기 전에 끝낸다. 같은 트랜잭션에서 다시 불러도 된다.
+pub async fn lock_categories_shared(
+    tx: &mut Tx,
+    household_id: i64,
+) -> AppResult<Vec<HouseholdCategory>> {
+    ensure_default_categories(tx, household_id).await?;
+    crate::services::household_lock::lock_household_shared(
+        tx,
+        household_id,
+        crate::services::household_lock::HouseholdLockScope::Categories,
+    )
+    .await?;
+    list_household_categories(tx, household_id).await
+}
+
 /// 코드 정규화(trim+upper) 후 가구 카테고리에 존재하는지 검증.
 /// 등록 기본 카테고리(`ETC`)를 지운 가구에서는 카테고리를 보내지 않은 등록이 `400` 이 되지 않도록
 /// 가구의 첫 카테고리로 대체한다 (Phase 80, `냉장고에 넣기`와 같은 규칙). 그 밖의 코드는 [`validate_category_code`].
@@ -128,7 +147,7 @@ pub async fn validate_category_code_or_default(
 ) -> AppResult<String> {
     let normalized = code.trim().to_uppercase();
     if normalized == DEFAULT_CATEGORY_CODE {
-        let (categories, _) = ensure_default_categories(tx, household_id).await?;
+        let categories = lock_categories_shared(tx, household_id).await?;
         if !categories.iter().any(|c| c.code == normalized)
             && let Some(first) = categories.first()
         {
@@ -147,7 +166,7 @@ pub async fn validate_category_code(
     code: &str,
 ) -> AppResult<String> {
     let normalized = code.trim().to_uppercase();
-    let (categories, _) = ensure_default_categories(tx, household_id).await?;
+    let categories = lock_categories_shared(tx, household_id).await?;
     if !categories.iter().any(|c| c.code == normalized) {
         return Err(AppError::new(
             "INVALID_CATEGORY",

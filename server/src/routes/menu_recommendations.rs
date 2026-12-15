@@ -36,7 +36,7 @@ use crate::extract::{ApiJson, ApiPath, ClientIp};
 use crate::params;
 use crate::rate_limit::Bucket;
 use crate::services::activity::{python_json_dumps, record_activity};
-use crate::services::categories::{ensure_default_categories, validate_category_code};
+use crate::services::categories::{lock_categories_shared, validate_category_code};
 use crate::services::household_lock::{HouseholdLockScope, lock_household};
 use crate::state::AppState;
 use crate::time::{KST, utc_now};
@@ -962,7 +962,8 @@ async fn add_missing_ingredients_to_shopping(
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
     let rec = get_recommendation_or_404(&mut tx, household_id, recommendation_id).await?;
-    let (fallback_categories, _) = ensure_default_categories(&mut tx, household_id).await?;
+    // Phase 83: 카테고리 공유 잠금 → `Shopping` 잠금 순 (카테고리 삭제와 직렬화)
+    let fallback_categories = lock_categories_shared(&mut tx, household_id).await?;
     let fallback_code = fallback_categories
         .first()
         .map(|c| c.code.clone())
