@@ -1664,12 +1664,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `Phase130PoliciesTest` 4개 추가(전체 676개 통과), `assembleDebug` 성공. 실기기·큰 글꼴 화면 확인은 미실시.
 - 보류: 큰 글꼴 화면 테스트(Compose UI 테스트 의존성 추가 필요)
 
+### Phase 131: 등록 뒤 냉장고로 이동, 장소 탭 `전체` 맨 뒤, AI 등록 사진 한 번만 찍기 (Android)
+2026-12-15 사용자 요청입니다.
+- [ ] **등록 뒤 냉장고로 이동**: `등록하기`에 성공하면 `등록` 탭에 머물던 것을 `냉장고` 탭으로 이동. 단, AI 가져오기 대기열에 다음 품목이 남아 있으면 이어서 채워야 하므로 `등록` 탭에 머물고, 마지막 품목을 등록하면 이동
+- [ ] **장소 탭 `전체` 맨 뒤**: 냉장고 화면 위 장소 탭 줄에서 `전체 N`을 장소·`임박 N` 뒤 맨 마지막으로(선택 기본값은 그대로 `전체`)
+- [ ] **AI 등록 사진 한 번만 찍기**: 지금은 챗봇 앱에서 사진을 찍어 보내고 앱에서 제품 사진을 다시 찍어야 함 → `AI로 자동 채우기`에 `사진 찍고 AI에 보내기` 추가: 앱 카메라로 한 번 찍으면 (1) 그 사진을 품목 사진으로 바로 넣고 (2) 원본 사진과 안내 프롬프트를 공유 시트로 챗봇 앱(ChatGPT·Gemini·Claude 등)에 보냄. 답을 붙여 넣으면 폼이 채워지고 사진은 그대로 유지, 여러 품목이면 같은 사진을 대기열 품목에도 쓸지 선택(기본 사용). 갤러리에서 고르기도 같은 흐름
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 131 등록(구현 전)** — 사용자 요청: 등록 뒤 냉장고 탭으로 이동(AI 대기열이 남으면 머묾), 장소 탭 `전체`를 맨 뒤로, AI 등록 시 사진을 한 번만 찍어 품목 사진과 챗봇 공유에 함께 사용. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 130 구현** — Android 접근성: 버튼·입력 행 최소 높이·안내 문구 한 줄 말줄임, 밝은 배경용 상태·탐색 표시줄, 카테고리 칩 글자 기본·보조 글자색, 글꼴 1.3배 이상 목록 행 배지·칩 다음 줄, 체크·라디오 행 토글·선택 역할, 장소 탭·칩 선택 상태, 하단 탭 알림 점 상태 설명·글자 한 줄, 등록 입력란 이름, 구역 제목·48dp 누름 영역. JVM 테스트 4개 추가(전체 676개). 큰 글꼴 화면 테스트는 보류. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase130Policies.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase24Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/LaunchConnectionGateScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase130PoliciesTest.kt`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 130 등록(구현 전)** — Android 접근성 점검: 큰 글꼴에서 잘리는 버튼·입력란, 다크 모드 상태 표시줄, 카테고리 글자 대비, 목록 행 배치, 행·체크 중복 초점, 칩 선택 상태, 하단 탭 알림 점, 입력란 이름, 제목·작은 누름 영역. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 129 등록(구현 전)** — 남용 방지 2: 사진 업로드 할당량, 정리 작업 확대(활동·의견), 동시 요청 상한·상태 확인 캐시, 리프레시 토큰 상한. (`docs/01-planning/02-roadmap.md`)
