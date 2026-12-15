@@ -16,6 +16,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::items::common::{
     QueryMap, blank_to_none, check_enum, check_len, check_opt_len, check_sort_order, placeholders,
+    present,
 };
 use crate::services::activity::record_activity;
 use crate::services::household_lock::{
@@ -130,8 +131,9 @@ pub struct UpdateLocationRequest {
     name: Option<String>,
     #[serde(default)]
     storage_type: Option<String>,
-    #[serde(default)]
-    icon: Option<String>,
+    /// Phase 80: 보내지 않음 = 그대로, `null`·`""` = 지움 (카테고리와 같은 규칙)
+    #[serde(default, deserialize_with = "present")]
+    icon: Option<Option<String>>,
     #[serde(default)]
     sort_order: Option<i64>,
 }
@@ -240,8 +242,13 @@ async fn update_location(
     if let Some(st) = &body.storage_type {
         check_enum(&["body", "storage_type"], st, STORAGE_TYPES)?;
     }
-    let icon = blank_to_none(body.icon.clone());
-    check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
+    let icon: Option<Option<String>> = body.icon.clone().map(blank_to_none);
+    check_opt_len(
+        &["body", "icon"],
+        icon.as_ref().and_then(|i| i.as_deref()),
+        0,
+        50,
+    )?;
     if let Some(s) = body.sort_order {
         check_sort_order(&["body", "sort_order"], s)?;
     }
@@ -290,7 +297,7 @@ async fn update_location(
     if let Some(st) = &body.storage_type {
         loc.storage_type = st.clone();
     }
-    if icon.is_some() {
+    if let Some(icon) = icon {
         loc.icon = icon;
     }
     if let Some(o) = body.sort_order {
@@ -383,16 +390,48 @@ async fn delete_location(
         )
         .await?
         .is_some();
+    // Phase 80: 기본 삭제는 화면에 보이는 진행 중 품목만 센다(소비·폐기 기록은 목록에 없음)
+    let has_active_items = has_items
+        && tx
+            .fetch_optional(
+                "SELECT id FROM items WHERE household_id = $1 AND location_id = $2 AND status = 'ACTIVE' LIMIT 1",
+                params![household_id, location_id],
+            )
+            .await?
+            .is_some();
 
     let mut cascade_media_keys: Vec<String> = Vec::new();
     match strategy.as_str() {
         "restrict" => {
-            if has_children || has_items {
+            if has_children || has_active_items {
                 return Err(AppError::new(
                     "LOCATION_NOT_EMPTY",
                     "하위 보관 장소나 품목이 있어 삭제할 수 없습니다.",
                     409,
                 ));
+            }
+            if has_items {
+                // Phase 80: 남은 것은 소비·폐기 기록뿐 — 함께 지우면 월별 소비·폐기 통계가 바뀌므로
+                // 상위 장소(없으면 가장 먼저 만든 다른 장소)로 옮긴 뒤 지운다. 옮길 곳이 없으면 그대로 거절.
+                let keep_at = target.parent_id.or_else(|| {
+                    locations
+                        .iter()
+                        .filter(|l| l.id != location_id)
+                        .map(|l| l.id)
+                        .min()
+                });
+                let Some(dest) = keep_at else {
+                    return Err(AppError::new(
+                        "LOCATION_NOT_EMPTY",
+                        "하위 보관 장소나 품목이 있어 삭제할 수 없습니다.",
+                        409,
+                    ));
+                };
+                tx.execute(
+                    "UPDATE items SET location_id = $1 WHERE household_id = $2 AND location_id = $3",
+                    params![dest, household_id, location_id],
+                )
+                .await?;
             }
             tx.execute(
                 "DELETE FROM storage_locations WHERE id = $1",

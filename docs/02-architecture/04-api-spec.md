@@ -90,8 +90,8 @@
 |---|---|---|---|
 | `GET` | `/households/{household_id}/locations` | 가구의 전체 보관 장소 트리 조회 (`flat` 또는 `tree` 포맷) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/locations` | 새 보관 장소/하위 구역 생성 (`parent_id`, `storage_type`, `icon`, `sort_order` 선택) | `MEMBER`+ |
-| `PATCH` | `/households/{household_id}/locations/{location_id}` | 이름, 보관 유형(`storage_type`), 아이콘, 정렬 순서, `parent_id`(이동, `change_parent=true`로 최상위 승격 가능) 수정 | `MEMBER`+ |
-| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`, `move_to_location_id` 선택). `restrict`에서 하위 장소·품목이 있으면 `409 LOCATION_NOT_EMPTY` — 같은 장소에 품목을 넣는 요청과 동시에 오면 먼저 끝난 쪽이 이기고(품목이 먼저면 `409`, 삭제가 먼저면 품목 등록이 `404 LOCATION_NOT_FOUND`), 품목이 조용히 함께 삭제되지 않음(Phase 60) | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/locations/{location_id}` | 이름, 보관 유형(`storage_type`), 아이콘, 정렬 순서, `parent_id`(이동, `change_parent=true`로 최상위 승격 가능) 수정 **Phase 80: `icon`은 보내지 않으면 유지, `null`·`""`이면 지움** | `MEMBER`+ |
+| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`, `move_to_location_id` 선택). `restrict`에서 하위 장소·품목이 있으면 `409 LOCATION_NOT_EMPTY` — 같은 장소에 품목을 넣는 요청과 동시에 오면 먼저 끝난 쪽이 이기고(품목이 먼저면 `409`, 삭제가 먼저면 품목 등록이 `404 LOCATION_NOT_FOUND`), 품목이 조용히 함께 삭제되지 않음(Phase 60) **Phase 80: `restrict`는 진행 중 품목·하위 장소만 막고, 소비·폐기 기록은 상위 장소(없으면 가장 먼저 만든 다른 장소)로 옮긴 뒤 삭제** | `MEMBER`+ |
 
 ### 2.4.1 커스텀 카테고리 (`categories`)
 | Method | Endpoint | 설명 | 권한 |
@@ -152,7 +152,7 @@
 | `PATCH` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 정보 수정 및 `is_purchased` 구매 완료/취소 토글 (`purchased_by`, `purchased_at` 자동 기록/초기화) | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) **Phase 80: 새 품목 항목의 `expiry_type: NONE` + 기한은 `422`, 기존 품목에 합치는 항목은 `location_id`를 검사하지 않음** | `MEMBER`+ |
 
 ### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -597,3 +597,4 @@
 | 2026-12-15 | Phase 73 — `POST .../add-to-shopping`이 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고 응답에 `skipped_names` 추가 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |
 | 2026-12-15 | Phase 76 — `POST /auth/refresh` 회전 응답 유실 후 유예 시간 안 재시도는 새 토큰 재발급 | `server/src/routes/auth.rs` |
 | 2026-12-15 | Phase 78 — 끝난 품목 소비·폐기·묶음 변경 `409 ITEM_NOT_ACTIVE`, `expiry_type: NONE` 품목 기한 입력(묶음 없는 등록·`PATCH`) `422`, 수량 반올림 후 저장·비교 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs` |
+| 2026-12-15 | Phase 80 — 장소 `icon` 지우기, `restrict` 삭제는 진행 중 품목만 막음(끝난 품목은 옮김), `냉장고에 넣기` 기한 규칙·합치기 항목 장소 미검사, `ETC`를 지운 가구의 기본 카테고리는 첫 카테고리 | `server/src/routes/locations.rs`, `server/src/routes/shopping_items.rs`, `server/src/services/categories.rs`, `server/src/routes/items.rs` |

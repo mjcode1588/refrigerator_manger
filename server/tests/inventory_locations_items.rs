@@ -602,3 +602,145 @@ async fn item_photo_upload_and_registration() {
     assert_eq!(r.status, 400);
     assert_eq!(r.error_code(), "EMPTY_MEDIA_FILE");
 }
+
+/// Phase 80: 끝난 품목만 남은 장소의 기본 삭제, 장소 아이콘 지우기, `ETC` 삭제 뒤 기본 카테고리,
+/// `냉장고에 넣기` 기한 규칙과 합치기 항목의 장소 검사.
+#[tokio::test]
+async fn phase80_location_delete_icon_default_category_and_move_rules() {
+    let app = TestApp::new().await;
+    let (t, hh) = app.seed_owner_household().await;
+    let t = t.as_str();
+    let base = format!("/api/v1/households/{hh}/locations");
+    let items = format!("/api/v1/households/{hh}/items");
+    let tree = app
+        .get(&format!("{base}?format=tree"), Some(t))
+        .await
+        .json();
+    let fridge = find(&tree, "주방 냉장고").clone();
+    let cold = find(&fridge["children"], "냉장실").clone();
+
+    // 아이콘: 설정 → 보내지 않으면 유지 → null 로 지움
+    let shelf = app
+        .post(
+            &base,
+            Some(t),
+            json!({"parent_id": cold["id"], "name": "야채칸", "storage_type": "FRIDGE", "icon": "eco"}),
+        )
+        .await
+        .json();
+    let shelf_id = shelf["id"].as_i64().unwrap();
+    assert_eq!(shelf["icon"], "eco");
+    let r = app
+        .patch(
+            &format!("{base}/{shelf_id}"),
+            Some(t),
+            json!({"name": "채소칸"}),
+        )
+        .await;
+    assert_eq!(r.json()["icon"], "eco", "{}", r.text());
+    let r = app
+        .patch(
+            &format!("{base}/{shelf_id}"),
+            Some(t),
+            json!({"icon": null}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["icon"], Value::Null);
+
+    // 끝난 품목만 있는 장소는 기본 삭제 가능, 기록은 상위 장소로 옮겨져 남음
+    let item = app
+        .post(
+            &items,
+            Some(t),
+            json!({"location_id": shelf_id, "name": "시금치", "quantity": 1, "unit": "단"}),
+        )
+        .await
+        .json();
+    let item_id = item["id"].as_i64().unwrap();
+    let r = app
+        .delete(&format!("{base}/{shelf_id}?strategy=restrict"), Some(t))
+        .await;
+    assert_eq!(
+        r.error_code(),
+        "LOCATION_NOT_EMPTY",
+        "active items still block"
+    );
+    app.post_empty(&format!("{items}/{item_id}/discard"), Some(t))
+        .await;
+    let r = app
+        .delete(&format!("{base}/{shelf_id}?strategy=restrict"), Some(t))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let kept = app.get(&format!("{items}/{item_id}"), Some(t)).await;
+    assert_eq!(kept.status, 200, "{}", kept.text());
+    assert_eq!(kept.json()["status"], "DISCARDED");
+    assert_eq!(kept.json()["location_id"], cold["id"]);
+
+    // ETC 를 지운 뒤 카테고리 없이 등록 → 첫 카테고리로 대체
+    let cats = app
+        .get(&format!("/api/v1/households/{hh}/categories"), Some(t))
+        .await
+        .json();
+    let etc = cats
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["code"] == "ETC")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let r = app
+        .delete(
+            &format!("/api/v1/households/{hh}/categories/{etc}"),
+            Some(t),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = app
+        .post(
+            &items,
+            Some(t),
+            json!({"location_id": cold["id"], "name": "두부", "quantity": 1, "unit": "모"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_ne!(r.json()["category"], "ETC");
+    let shop = format!("/api/v1/households/{hh}/shopping-items");
+    let r = app.post(&shop, Some(t), json!({"name": "계란"})).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let egg = r.json()["id"].as_i64().unwrap();
+    // 없는 다른 코드는 여전히 400
+    let r = app
+        .post(&shop, Some(t), json!({"name": "콩", "category": "NOPE"}))
+        .await;
+    assert_eq!(r.status, 400);
+
+    // 냉장고에 넣기: 새 품목 항목의 NONE + 기한은 422, 합치기 항목은 장소 id 를 검사하지 않음
+    let mv = format!("{shop}/move-to-inventory");
+    let r = app
+        .post(
+            &mv,
+            Some(t),
+            json!({"items": [{"shopping_item_id": egg, "location_id": cold["id"],
+                              "expiry_type": "NONE", "expiry_date": "2030-01-01"}]}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    let tofu = app.get(&format!("{items}?q=두부"), Some(t)).await.json()[0]["id"]
+        .as_i64()
+        .unwrap();
+    let r = app
+        .post(&shop, Some(t), json!({"name": "두부", "unit": "모"}))
+        .await;
+    let tofu_shop = r.json()["id"].as_i64().unwrap();
+    let r = app
+        .post(
+            &mv,
+            Some(t),
+            json!({"items": [{"shopping_item_id": tofu_shop, "location_id": 999_999,
+                              "merge_into_item_id": tofu}]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+}

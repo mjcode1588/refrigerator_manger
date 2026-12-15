@@ -119,6 +119,28 @@ pub fn generate_custom_category_code(
 }
 
 /// 코드 정규화(trim+upper) 후 가구 카테고리에 존재하는지 검증.
+/// 등록 기본 카테고리(`ETC`)를 지운 가구에서는 카테고리를 보내지 않은 등록이 `400` 이 되지 않도록
+/// 가구의 첫 카테고리로 대체한다 (Phase 80, `냉장고에 넣기`와 같은 규칙). 그 밖의 코드는 [`validate_category_code`].
+pub async fn validate_category_code_or_default(
+    tx: &mut Tx,
+    household_id: i64,
+    code: &str,
+) -> AppResult<String> {
+    let normalized = code.trim().to_uppercase();
+    if normalized == DEFAULT_CATEGORY_CODE {
+        let (categories, _) = ensure_default_categories(tx, household_id).await?;
+        if !categories.iter().any(|c| c.code == normalized)
+            && let Some(first) = categories.first()
+        {
+            return Ok(first.code.clone());
+        }
+    }
+    validate_category_code(tx, household_id, &normalized).await
+}
+
+/// 카테고리를 보내지 않은 품목·장보기 등록의 기본값
+pub const DEFAULT_CATEGORY_CODE: &str = "ETC";
+
 pub async fn validate_category_code(
     tx: &mut Tx,
     household_id: i64,

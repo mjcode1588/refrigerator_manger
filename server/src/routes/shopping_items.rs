@@ -28,7 +28,9 @@ use crate::params;
 use crate::routes::diagnostics::pyval::{self, Body};
 use crate::routes::items::common::quantity_rule;
 use crate::services::activity::record_activity;
-use crate::services::categories::{ensure_default_categories, validate_category_code};
+use crate::services::categories::{
+    ensure_default_categories, validate_category_code, validate_category_code_or_default,
+};
 use crate::services::household_lock::key_share_suffix;
 use crate::state::AppState;
 use crate::time::utc_now;
@@ -466,7 +468,7 @@ async fn create_shopping_item(
     let user_id = member.user.id;
 
     let mut tx = state.db.begin().await?;
-    let category = validate_category_code(&mut tx, hh_id, &payload.category).await?;
+    let category = validate_category_code_or_default(&mut tx, hh_id, &payload.category).await?;
     let now = utc_now();
     let id = tx
         .insert_returning_id(
@@ -664,6 +666,16 @@ async fn move_shopping_items_to_inventory(
     ApiJson(body): ApiJson<Value>,
 ) -> AppResult<(StatusCode, Json<MoveToInventoryResponse>)> {
     let entries = parse_move_request(&body)?;
+    // Phase 80: 새 품목으로 들어가는 항목도 품목 등록과 같이 기한 없음(NONE)이면 기한을 둘 수 없다
+    // (합치는 항목은 대상 품목의 기한 종류로 `merge_into_item` 에서 검사)
+    for entry in entries.iter().filter(|e| e.merge_into_item_id.is_none()) {
+        let idx = entry.index.to_string();
+        crate::routes::items::lots::check_expiry_allowed(
+            &["body", "items", idx.as_str(), "expiry_date"],
+            &entry.expiry_type,
+            entry.expiry_date,
+        )?;
+    }
     let hh_id = member.household_id;
     let user_id = member.user.id;
 
@@ -674,9 +686,10 @@ async fn move_shopping_items_to_inventory(
         .map(|c| c.code.clone())
         .unwrap_or_else(|| "ETC".to_string());
 
-    // 모든 대상 위치 소속 선검증
+    // 모든 대상 위치 소속 선검증 (Phase 80: 합치는 항목은 장소를 쓰지 않으므로 새 품목 항목만)
     let requested: Vec<i64> = entries
         .iter()
+        .filter(|e| e.merge_into_item_id.is_none())
         .map(|e| e.location_id)
         .collect::<HashSet<_>>()
         .into_iter()
@@ -688,8 +701,10 @@ async fn move_shopping_items_to_inventory(
     loc_params.extend(requested.iter().map(|id| (*id).into()));
     // Phase 60: 장소 행을 `FOR KEY SHARE` 로 잠가, 동시에 삭제되는 장소에 입고되지 않게 한다
     // (삭제가 먼저 끝나면 행이 보이지 않아 404, 입고가 먼저면 삭제 쪽에서 비어 있지 않음으로 거절).
-    let valid = tx
-        .fetch_all(
+    let valid = if requested.is_empty() {
+        0
+    } else {
+        tx.fetch_all(
             &format!(
                 "SELECT id FROM storage_locations WHERE household_id = $1 AND id IN ({}) ORDER BY id{}",
                 placeholders.join(", "),
@@ -698,7 +713,8 @@ async fn move_shopping_items_to_inventory(
             loc_params,
         )
         .await?
-        .len();
+        .len()
+    };
     if valid != requested.len() {
         return Err(AppError::new(
             "LOCATION_NOT_FOUND",

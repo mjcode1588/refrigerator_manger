@@ -22,7 +22,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::services::activity::record_activity;
-use crate::services::categories::validate_category_code;
+use crate::services::categories::{validate_category_code, validate_category_code_or_default};
 use crate::services::household_lock::key_share_suffix;
 use crate::services::locations::{StorageLocation, build_location_paths, collect_descendant_ids};
 use crate::services::media::{
@@ -846,7 +846,7 @@ async fn create_item(
             "보관 장소를 찾을 수 없습니다.",
         ));
     }
-    let category = validate_category_code(&mut tx, household_id, &body.category).await?;
+    let category = validate_category_code_or_default(&mut tx, household_id, &body.category).await?;
     let detail_key =
         validate_item_image_key(household_id, body.detail_image_key.as_deref(), "detail")?;
     let thumb_key =

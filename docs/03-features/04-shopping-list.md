@@ -111,4 +111,4 @@
 | 2026-11-26 | 가구 공유 장보기 리스트(중복 구매 방지용 구매자·시각 표시 및 하단 유지) 기능 명세 최초 작성 | `docs/03-features/04-shopping-list.md` |
 | 2026-12-10 | Phase 38 — `냉장고에 넣기`에서 같은 품목이 있으면 기존 품목의 묶음으로 합치기(`merge_into_item_id`) | `docs/03-features/04-shopping-list.md` |
 | 2026-12-05 | Phase 16 반영 — 구매 완료 → 냉장고 일괄 입고(`move-to-inventory`), 전량 소비/폐기 → 장보기 1탭 추가, Room 오프라인 캐시 명세 추가 | `docs/03-features/04-shopping-list.md` |- **2026-12-14**: 로그아웃 전 대기 체크를 보내는 동안 `전체` 탭 `로그아웃` 버튼에 `정리 중` 진행 표시, 다시 눌러도 한 번만 진행 (Phase 55 보완).
-
+| 2026-12-15 | Phase 80: `냉장고에 넣기` 새 품목 항목의 기한 없음(`NONE`) + 기한 `422`, 합치는 항목은 장소 id 미검사, `ETC`를 지운 가구에서 카테고리 없는 장보기 등록은 첫 카테고리 | `server/src/routes/shopping_items.rs` |
