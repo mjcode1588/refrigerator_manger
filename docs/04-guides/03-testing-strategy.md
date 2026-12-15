@@ -357,6 +357,12 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase102*'`
 - 연결 복구 시 다른 가구의 대기 체크 전송(`MainViewModel.observeReconnectForSync`)과 체크 연타의 화면 반영은 실기기에서 확인합니다(뷰모델 흐름은 단위 테스트 없음).
 
+### 3.27 활동 기록 KST 날짜·무료 AI 초기화 시각·자정 뒤 AI 메뉴 상태 다시 불러오기 테스트 (Phase 104, `src/test`)
+
+- **`Phase104PoliciesTest`(7개, 순수 JVM)**: 활동 기록 날짜는 KST(`2026-12-14T23:30:00Z` → `2026-12-15`, 소수 초·시간대 없는 문자열은 UTC로), 해석 못 하면 앞 10자리(`ActivityLogDate`). 무료 AI 없음 안내의 초기화 시각은 설정됨·소진 칸만(OpenAI 미설정 00:00Z·Gemini 소진 08:00Z → `오늘 오후 5:00 초기화`), 소진 칸 중 가장 이른 시각·사용 가능 칸 무시, 소진 칸이 없거나 시각이 없으면 전체 최솟값·빈 목록은 `null`(`NoFreeAiReset`). 앱 시작·자정 다시 불러오기는 가구가 없으면 부르지 않고 있으면 그 가구로, 불러오는 중에는 겹쳐 부르지 않고 끝나면 다시 부름(`AiMenuStatusDayReload`).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase104*'`
+- 밤에 한도를 다 쓴 뒤 화면을 켜 둔 채 자정을 넘기거나 아침에 앱으로 돌아왔을 때 `오늘 추천 완료 · 내일 0시 초기화`와 비활성 버튼이 풀리는지는 실기기에서 확인합니다(`MainViewModel.onAppStart` 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -436,6 +442,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 104 반영(Android)** — 3.27절 신설(7개: `Phase104PoliciesTest` 7). 전체 `testDebugUnitTest` 544개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase104PoliciesTest.kt`)
 - **2026-12-15**: **Phase 102 반영** — 3.25절 신설(13개: `Phase102PoliciesTest` 5, `Phase102ShoppingSyncTest` 6, `Phase102PurchaseToggleOrderTest` 2), `ShoppingOfflinePurchaseTest` 1개를 새 규칙으로 수정. 전체 `testDebugUnitTest` 537개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/shopping/Phase102PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase102ShoppingSyncTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase102PurchaseToggleOrderTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)
 - **2026-12-15**: **Phase 101 반영** — 3.24절 신설(7개: `Phase101PoliciesTest` 3, `Phase101DiagnosticHintTest` 4). 전체 `testDebugUnitTest` 524개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase101PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase101DiagnosticHintTest.kt`)
 - **2026-12-15**: **Phase 100 반영** — 3.23절 신설(13개: `Phase100PoliciesTest` 9, `Phase100ExpiryWorkerTest` 4). 전체 `testDebugUnitTest` 517개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/Phase100PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase100ExpiryWorkerTest.kt`)

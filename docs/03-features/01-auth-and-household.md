@@ -107,6 +107,7 @@
 ### UI 표시 예시
 - *"민수님이 `주방 냉장고 > 냉장실`에 **서울우유 1L (2팩)**을 등록했습니다. · 10분 전"*
 - *"지영님이 **계란 30구** 수량을 `12개 → 8개`로 소비했습니다. · 1시간 전"*
+- **날짜는 KST (Phase 104)**: 서버는 `created_at`을 UTC(`...Z`)로 보내므로 앱 설정 화면의 변경 이력 줄은 KST 날짜(`yyyy-MM-dd`)로 바꿔 보여 줍니다(00:00~08:59 KST 기록이 전날로 보이지 않음). 시각을 해석하지 못하면 문자열 앞 10자리를 그대로 씁니다.
 
 ---
 
@@ -114,6 +115,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 104: 변경 이력 날짜를 UTC 문자열 앞 10자리 대신 KST 날짜로 표시(해석 실패 시 앞 10자리)(3) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt` |
 | 2026-12-15 | Phase 101: `냉장고` 탭 가구 메뉴의 `냉장고 이름 수정`도 방장만(구성원·역할 모름은 비활성·`방장만 변경할 수 있어요`, 역할이 바뀌면 열린 창 닫음)(2.2) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase101Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt` |
 | 2026-12-15 | Phase 93: 초대 코드 붙여넣기는 공유 문장에서 서버 글자 8자리 코드를 찾아 넣고(없으면 영문·숫자 앞 8자), 직접 입력은 영문·숫자만 대문자 8자·영문 키보드·자동 수정 끔·`이동` 키로 참여, 구성원에게 초대 코드 발급 숨김·냉장고 이름 읽기 전용(`방장만 변경할 수 있어요`), 프로필 시트는 한 번의 요청으로 저장하고 안내를 합쳐 성공했을 때만 닫음(지역 시트도), 로그인·가구 설정 입력과 설정 시트 `rememberSaveable`, 초대 코드 만료 시각·남은 횟수 표시·만료 시 지우기·발급 중 막기, 만들기/참여 진행 표시 분리, 완료 키로 제출·입력칸 이름·48dp·`Role.Tab`(2.1, 2.2, 2.3) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase93Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 91: 초대 참여는 가구 잠금 뒤 초대를 다시 읽어 지워졌으면 `404 INVALID_INVITE_CODE`·만료 재확인, 사용자당 가구(소속) 20개 상한 `409 HOUSEHOLD_LIMIT_REACHED`(생성·참여, 사용자 단위 잠금), 요청 문자열 NUL 문자 `422` | `server/src/routes/households.rs`, `server/src/services/household_lock.rs`, `server/src/extract.rs`, `server/src/routes/auth/fields.rs`, `server/tests/phase91_hardening.rs` |

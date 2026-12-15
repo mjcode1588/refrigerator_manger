@@ -229,6 +229,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - GPS(`ACCESS_COARSE_LOCATION`) 권한이 허용되면 현재 좌표를 전달하고, 거부/미설정 시 가구에 저장된 `region_name`으로 자동 폴백.
 - **일일 횟수 제한 및 공유 표시**:
   - 상단 상태 배지 또는 조건 카드에 오늘 잔여 횟수(`오늘 2/3회` 또는 `오늘 추천 완료 · 내일 0시 초기화`)를 표시합니다. 안내 문구의 횟수는 하드코딩하지 않고 서버 `daily_limit` 값을 사용합니다(Phase 29).
+  - 앱이 다시 화면에 보일 때(`ON_START`)와 화면을 켜 둔 채 KST 자정을 넘길 때 AI 메뉴 상태를 다시 불러와, 밤에 한도를 다 쓴 뒤 아침에 돌아와도 `오늘 추천 완료`와 비활성 버튼이 남지 않습니다(Phase 104, 이미 불러오는 중이면 겹쳐 부르지 않음).
   - 오늘 가구의 일일 한도를 모두 사용한 경우 **새 추천 생성 버튼을 비활성화**하고, 누가 언제 받은 추천인지(`예: OO님이 받은 오늘의 추천`)와 함께 두 구성원 모두 동일한 메뉴 카드를 바로 공유해 볼 수 있도록 표시합니다.
 - **임시 비활성화 모드 (`Phase 14.1`)**:
   - 운영 정책상 AI 추천 기능을 일시 중단할 필요가 있을 때, `TodayMenuScreen.kt`의 `AI_MENU_TEMPORARILY_DISABLED` 플래그로 추천 생성 버튼(`지금 냉장고로 메뉴 추천받기`), `조건 변경` 버튼, 식재료 선택 액션, 오류 배너 재시도 버튼을 일괄 비활성화하고 상태 배지를 `일시 중단`으로 표시합니다. 기존에 저장된 추천 히스토리 열람은 유지됩니다.
@@ -311,7 +312,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 ### 4.2 입력 보존·진행 중 추천 기억·늦은 목록 (Phase 94)
 
 - **입력 보존**: 인원·조리 시간·원하는 스타일·지역·임박 재료 우선·냉장고 재료만·GPS·열린 조건 시트·재료 선택 시트·고른 재료(가구별)·고른 추천 칩(가구별)은 다른 탭에 다녀오거나 회전·프로세스 종료 뒤에도 유지합니다(탭별 저장 상태 + `rememberSaveable`).
-- **무료 AI 없음 안내**: `사용 가능한 무료 AI가 없어요 · 오늘 오후 3:00 초기화`처럼 가장 이른 초기화 시각을 붙입니다. 시각을 모르면 `사용 가능한 무료 AI가 없어요.`
+- **무료 AI 없음 안내**: `사용 가능한 무료 AI가 없어요 · 오늘 오후 3:00 초기화`처럼 가장 이른 초기화 시각을 붙입니다. Phase 104부터 설정됨(`configured`)·소진(`EXHAUSTED`) 칸 중 가장 이른 시각을 쓰고(설정 안 된 OpenAI의 UTC 0시 = 09:00 KST를 안내하지 않음), 그런 칸이 없으면 전체 칸 중 최솟값을 씁니다. 시각을 모르면 `사용 가능한 무료 AI가 없어요.`
 - **진행 중 추천 기억**: 확인 중인 추천(가구 id·추천 id·기억한 시각)을 기기 설정 저장소에 남깁니다. 앱을 다시 켰을 때 지금 고른 가구와 같으면 새로 요청하지 않고 바로 이어서 확인하고(이미 실패·삭제로 끝났으면 목록만 다시 받음), 다른 가구면 그 가구에서 `다시 시도`할 때 확인합니다. 성공·실패로 끝나거나 24시간이 지나거나 로그아웃하면 지웁니다.
 - **늦은 목록**: 목록 새로고침을 시작한 뒤 이 기기에서 성공한 추천이 늦게 온 응답에 없으면 지우지 않고 앞에 남깁니다.
 - **접근성·링크**: 부족 재료 체크박스 이름 `{재료} 장보기 선택`, `임박 재료 우선 활용` 행 전체가 스위치, 작은 버튼·레시피 링크 48dp. 레시피·영상 링크를 열 앱이 없으면 `링크를 열 수 있는 앱이 없어요`를 보여 주고 영상 창은 그대로 둡니다.
@@ -350,3 +351,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-15 | Phase 87 — Python 워커: 마감이 있으면 OpenAI SDK 재시도 0회·호출 제한 시간 `min(기본, 남은 시간 − 1.5초)`, Gemini·다이소 호출 제한 시간도 남은 시간으로 줄이고 시도마다 마감 확인, 동시 실행 상한 `PY_AI_WORKER_MAX_CONCURRENCY`(기본 1, 넘으면 `503 WORKER_BUSY` → `fast` 대체), 마감은 요청을 받은 시각부터, 토큰 없는 로컬은 루프백 요청만 허용, 본문 상한 `PY_AI_WORKER_MAX_BODY_BYTES`(기본 2MB, `413 PAYLOAD_TOO_LARGE`) | `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/core/config.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py`, `legacy/fastapi-server/app/services/gemini_client.py`, `legacy/fastapi-server/app/services/daiso_mcp_client.py` |
 | 2026-12-15 | Phase 94 — 탭별 저장 상태로 추천 조건·고른 재료·고른 추천 칩 보존(`rememberSaveable`), 무료 AI 없음 안내에 초기화 시각, 진행 중 추천을 설정 저장소에 기억해 다시 켜면 새 요청 없이 이어서 확인(24시간·로그아웃 때 삭제), 늦은 목록 새로고침이 방금 성공한 추천을 지우지 않음, 부족 재료 체크박스·임박 재료 스위치 이름·48dp, 링크 열 앱 없음 안내 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 98 — 프로세스 종료 뒤 고른 재료·고른 추천·지역 입력이 가구가 정해지는 순간 초기화되던 문제: 가구 번호와 값을 함께 키 없이 저장하고 가구가 다를 때만 기본값, 지역은 직접 고치지 않았을 때만 가구 지역을 따름 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
+| 2026-12-15 | Phase 104 (Android) — 무료 AI 없음 안내의 초기화 시각을 설정됨·소진 칸 기준으로 계산(없으면 전체 최솟값), 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러와 `오늘 추천 완료`·비활성 버튼 해제 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

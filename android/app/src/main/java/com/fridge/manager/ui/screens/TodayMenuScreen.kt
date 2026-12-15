@@ -96,6 +96,7 @@ import androidx.compose.ui.semantics.semantics
 import com.fridge.manager.ui.main.ExternalLinkOpen
 import com.fridge.manager.ui.main.GpsCoordsSaver
 import com.fridge.manager.ui.main.NoFreeAiNotice
+import com.fridge.manager.ui.main.NoFreeAiReset
 import com.fridge.manager.ui.main.TodayMenuHouseholdInputs
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
@@ -522,9 +523,9 @@ fun TodayMenuScreen(
                         )
                     } else if (!hasActiveProvider) {
                         Text(
-                            // Phase 94: 초기화 시각을 함께 보여 준다
+                            // Phase 94: 초기화 시각을 함께 보여 준다(Phase 104: 설정됨·소진 칸 기준)
                             text = NoFreeAiNotice.text(
-                                AiUsageLogic.formatResetKst(AiUsageLogic.earliestResetAt(quotas)),
+                                AiUsageLogic.formatResetKst(NoFreeAiReset.resetAt(quotas)),
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.ExpiredText,

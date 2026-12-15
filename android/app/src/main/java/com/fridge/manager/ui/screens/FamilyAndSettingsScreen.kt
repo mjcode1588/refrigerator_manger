@@ -94,6 +94,7 @@ import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.theme.FreshKitchenColors
+import com.fridge.manager.ui.main.ActivityLogDate
 import com.fridge.manager.ui.main.HouseholdRolePolicy
 import com.fridge.manager.ui.main.InviteCodeDisplay
 import com.fridge.manager.ui.main.InviteCodeInfo
@@ -1313,7 +1314,7 @@ private fun ActivityCompactRow(log: ActivityLogItem) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = log.createdAt.take(10),
+                text = ActivityLogDate.label(log.createdAt), // Phase 104: KST 날짜
                 style = MaterialTheme.typography.labelSmall,
                 color = FreshKitchenColors.TextMuted,
             )
