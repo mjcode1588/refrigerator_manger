@@ -1435,12 +1435,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
   - 결과: 서버 3개 추가(`ai_menu_agent.rs` 2·`ai_menu_api.rs` 1), 빈 성공을 기대하던 2개를 메뉴 1개로 수정(의도 유지) — SQLite·PostgreSQL 각 342개 통과, `fmt`·`clippy` 통과. Android `Phase115PoliciesTest` 8개 추가(전체 609개 통과), `assembleDebug` 성공.
 
+### Phase 116: Phase 106~115 회귀 검토 보완 — 저장 중 회전 뒤 중복 생성, 수정 시트 사진 저장 상태 크기, AI 재료 이름 줄바꿈 (Android·서버)
+2026-12-15 Phase 106~115 회귀 검토 결과입니다. 심각한 회귀는 없음(텍스트 정규화가 아이디·초대 코드·사진 키·이모지에 영향 없음, 사용량 이중 기록 없음, 장보기 잠금 순서·나눠 넣기·제출 문 정상).
+- [ ] **저장 중 회전 뒤 중복 생성(낮음~중간)**: 장보기 추가·수정, 카테고리·장소 추가 창이 결과 콜백을 기다리는 사이 화면을 돌리면 복원된 창이 열린 채 저장 버튼이 다시 켜져 한 번 더 누르면 중복 생성 → 진행 중 표시를 뷰모델에 두어 회전 뒤에도 버튼을 막고, 결과가 오면 복원된 창도 닫힘
+- [ ] **수정 시트 사진 저장 상태 크기(낮음)**: 새 사진을 최대 400KB까지 저장 상태에 넣어 다른 상태와 합쳐 Android 저장 상태 한도(약 1MB)를 넘으면 백그라운드 전환 때 앱이 죽을 수 있음 → 사진은 캐시 파일에 두고 경로만 저장(또는 100KB 상한)
+- [ ] **AI 재료 이름 줄바꿈(낮음, 서버)**: Phase 109 이후 AI가 만든 부족 재료 이름에 줄바꿈·탭이 있으면 장보기 추가 전체가 422 → 사용자 입력이 아닌 AI 생성 이름은 제어 문자를 공백으로 바꿔 저장
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 116 등록(구현 전)** — Phase 106~115 회귀 검토: 저장 중 회전 뒤 중복 생성, 수정 시트 사진 저장 상태 크기, AI 재료 이름 줄바꿈. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 115 구현** — 서버: 일반 요청의 최종 메뉴 0개를 `422 NO_MENU_FOUND`(`FAILED`·일일 한도 미차감·사용량 기록, 동기·비동기 같음), 저장 직전 검사도 0개 거절. Android: 0개 성공을 실패 안내로(방금 완료 추천으로 고르지 않음), `INVALID_SELECTED_ITEMS`·`EMPTY_FRIDGE_INVENTORY`면 품목 새로 받기, 코드별 사용자 문구·실제 상태·서버 문구는 진단 힌트에만·정상 결과는 `HTTP` 배지 없음, 가구 전환 뒤 진행 중 추천 이어서 확인, 안전한 주소만 링크, 펼친 제목 전체·재료 이름 말줄임. 서버 SQLite·PostgreSQL 각 342개, `testDebugUnitTest` 609개 통과. (`server/src/ai/agent.rs`, `server/tests/ai_menu_agent.rs`, `server/tests/ai_menu_api.rs`, `server/tests/phase112_ai.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase115Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 115 등록(구현 전)** — 오늘 메뉴 검토: 빈 추천 결과, 사라진 선택 품목 재시도, 실패 문구·상태 코드, 가구 전환 뒤 진행 표시, 열 수 없는 링크, 긴 제목. 가족·설정 화면 검토에서 구성원 관리 화면이 앱에 없음을 확인(새 기능 — 사용자 결정 필요). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 114 구현** — 설정 화면: 카테고리·장소 추가·수정 결과 콜백·성공 때만 창 닫기·창 안 실패 문구·이름 상한(카테고리 50·장소 100 코드 포인트), 시트 안 창·장소 삭제 방식 재선택·의견 초안 `rememberSaveable`(id 저장·사라지면 닫기), 진단 기록 `비우기`·의견 메모 삭제 확인 창·메모 삭제 id별 진행 중 막기, 구성원 수 모르면 `가족 –명`·활동 `최근 N건`·쓰이지 않던 `take(30)` 제거, 알림 스위치 행 `toggleable`(스위치 역할)·행별 버튼 설명에 항목 이름·색상 견본 라디오 역할. `testDebugUnitTest` 614개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase114Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
