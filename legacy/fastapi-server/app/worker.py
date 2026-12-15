@@ -11,11 +11,20 @@ there. This worker only runs the LangGraph + DeepAgents pipeline that was not po
 No DB engine, JWT or Alembic is touched: usage is held in a per-request `MemoryUsageStore`
 seeded from the Rust usage snapshot (`usage_totals`) and only the entries created during this
 run are returned. Run with `uvicorn app.worker:app --host 0.0.0.0 --port 8100`.
+
+Phase 87 guards (all errors keep `{"error": {"code", "message", "details": {"usage": []}}}`):
+- no `PY_AI_WORKER_TOKEN` (local only) -> only loopback clients are accepted, others `401`;
+- `Content-Length` (and the streamed body) above `PY_AI_WORKER_MAX_BODY_BYTES` -> `413`;
+- more than `PY_AI_WORKER_MAX_CONCURRENCY` runs at once -> `503 WORKER_BUSY` (Rust falls back
+  to the fast pipeline);
+- the deadline (`deadline_seconds`) counts from when the request was received.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import ipaddress
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -51,6 +60,9 @@ TOKEN_HEADER = "X-Worker-Token"
 MAX_SEED_ENTRIES_PER_BUCKET = 10_000
 SNAPSHOT_MODEL_NAME = "rust-usage-snapshot"
 SNAPSHOT_TASK_ROLE = "SNAPSHOT"
+WORKER_BUSY_CODE = "WORKER_BUSY"
+PAYLOAD_TOO_LARGE_CODE = "PAYLOAD_TOO_LARGE"
+_LOOPBACK_HOSTNAMES = frozenset({"localhost"})
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +160,21 @@ def _expected_token() -> str:
     return settings.py_ai_worker_token.strip()
 
 
+def is_loopback_host(host: str | None) -> bool:
+    """True for 127.0.0.0/8, ::1 (incl. IPv4-mapped) and `localhost`."""
+    if not host:
+        return False
+    cleaned = host.strip().lower()
+    if cleaned in _LOOPBACK_HOSTNAMES:
+        return True
+    try:
+        addr = ipaddress.ip_address(cleaned.strip("[]").split("%", 1)[0])
+    except ValueError:
+        return False
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return bool(addr.is_loopback or (mapped is not None and mapped.is_loopback))
+
+
 def _check_worker_token(request: Request) -> None:
     expected = _expected_token()
     if not expected:
@@ -158,7 +185,16 @@ def _check_worker_token(request: Request) -> None:
                 "PY_AI_WORKER_TOKEN이 설정되어 있지 않아 요청을 처리할 수 없습니다.",
                 status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return  # 로컬 개발: 토큰 미설정 시 인증 생략
+        # Phase 87: 로컬 개발에서 토큰이 없으면 같은 기기(루프백)에서 온 요청만 허용한다
+        # (0.0.0.0으로 띄운 워커를 같은 네트워크의 다른 기기가 인증 없이 쓰지 못하게).
+        client_host = request.client.host if request.client else None
+        if is_loopback_host(client_host):
+            return
+        raise AppError(
+            "WORKER_UNAUTHORIZED",
+            "워커 토큰이 설정되어 있지 않아 이 기기(루프백)의 요청만 허용합니다.",
+            status.HTTP_401_UNAUTHORIZED,
+        )
     provided = request.headers.get(TOKEN_HEADER) or ""
     if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
         raise AppError(
@@ -181,8 +217,11 @@ def _error_response(err: AppError, usage: list[dict[str, Any]]) -> JSONResponse:
     )
 
 
-def run_deepagents(payload: WorkerRequest) -> JSONResponse:
-    """Run `_run_live_langgraph_deepagent` on the Rust-reserved bucket (no re-routing)."""
+def run_deepagents(payload: WorkerRequest, received_at: float | None = None) -> JSONResponse:
+    """Run `_run_live_langgraph_deepagent` on the Rust-reserved bucket (no re-routing).
+
+    `received_at` (`time.monotonic()` at handler entry) anchors the deadline so time spent
+    reading the body or waiting for a pool thread counts against it (Phase 87)."""
     store = seed_usage_store(dict(payload.usage_totals))
     ctx = AiUsageContext(
         store=store,
@@ -192,7 +231,8 @@ def run_deepagents(payload: WorkerRequest) -> JSONResponse:
         strict=payload.strict,
     )
     if payload.deadline_seconds is not None:
-        ctx.deadline = time.monotonic() + payload.deadline_seconds
+        start = received_at if received_at is not None else time.monotonic()
+        ctx.deadline = start + payload.deadline_seconds
     stage_holder = {"stage": "init"}
     started = time.perf_counter()
     try:
@@ -257,6 +297,51 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+def _max_body_bytes() -> int:
+    return max(1, int(settings.py_ai_worker_max_body_bytes))
+
+
+def _payload_too_large(limit: int) -> AppError:
+    return AppError(
+        PAYLOAD_TOO_LARGE_CODE,
+        "워커 요청 본문이 너무 큽니다.",
+        413,
+        details={"max_bytes": limit},
+    )
+
+
+def _check_content_length(request: Request, limit: int) -> None:
+    """Reject by `Content-Length` before reading any of the body."""
+    raw = request.headers.get("content-length")
+    if raw is None:
+        return
+    try:
+        declared = int(raw)
+    except ValueError:
+        declared = -1
+    if declared < 0:
+        raise AppError(
+            "VALIDATION_ERROR",
+            "Content-Length 헤더가 올바르지 않습니다.",
+            status.HTTP_400_BAD_REQUEST,
+        )
+    if declared > limit:
+        raise _payload_too_large(limit)
+
+
+async def _read_body_limited(request: Request, limit: int) -> bytes:
+    """Read the body in chunks and stop as soon as it exceeds `limit` (chunked uploads or a
+    wrong `Content-Length`)."""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise _payload_too_large(limit)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Refrigerator Manager AI Worker",
@@ -266,6 +351,15 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
     register_exception_handlers(app)
+    # Phase 87: 프로세스 전체 동시 실행 상한(이 앱의 이벤트 루프 하나에서만 사용).
+    max_concurrency = max(1, int(settings.py_ai_worker_max_concurrency))
+    run_slots = asyncio.Semaphore(max_concurrency)
+    app.state.max_concurrency = max_concurrency
+
+    @app.exception_handler(AppError)
+    async def worker_app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
+        # 워커 오류는 모두 Rust가 읽는 형태(details.usage 포함)로 응답한다.
+        return _error_response(exc, [])
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -273,9 +367,25 @@ def create_app() -> FastAPI:
 
     @app.post(WORKER_PATH)
     async def run_menu_agent_deepagents(request: Request) -> JSONResponse:
+        # Phase 87: 마감은 요청을 받은 시각부터 센다(본문 읽기·스레드 대기 포함).
+        received_at = time.monotonic()
         # 토큰을 본문 파싱보다 먼저 검증한다(미인증 요청에 검증 오류 정보 노출 방지).
         _check_worker_token(request)
-        body = await request.body()
+        limit = _max_body_bytes()
+        _check_content_length(request, limit)
+        if run_slots.locked():
+            # 기다리지 않고 바로 거절 → Rust가 빠른 경로(fast)로 대체한다.
+            raise AppError(
+                WORKER_BUSY_CODE,
+                "AI 워커가 다른 추천을 처리하고 있습니다.",
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                details={"max_concurrency": max_concurrency},
+            )
+        async with run_slots:
+            return await _handle_run(request, limit, received_at)
+
+    async def _handle_run(request: Request, limit: int, received_at: float) -> JSONResponse:
+        body = await _read_body_limited(request, limit)
         try:
             payload = WorkerRequest.model_validate_json(body)
         except ValidationError as exc:
@@ -289,7 +399,8 @@ def create_app() -> FastAPI:
                 },
             ) from exc
         # LLM 호출은 동기 블로킹 → 스레드풀에서 실행해 이벤트 루프를 막지 않는다.
-        return await run_in_threadpool(run_deepagents, payload)
+        # 클라이언트가 끊겨도 스레드가 끝날 때까지 기다리므로 슬롯은 실제 실행 동안 유지된다.
+        return await run_in_threadpool(run_deepagents, payload, received_at)
 
     return app
 

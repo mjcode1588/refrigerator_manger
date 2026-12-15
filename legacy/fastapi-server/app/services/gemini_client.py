@@ -8,6 +8,8 @@
   without the thinking config.
 - 429 / 503 / 404 on a model -> next model from `GEMINI_FALLBACK_MODELS` (left to right).
 - `usageMetadata` -> input/output(+thoughts)/total tokens; grounded requests -> search_calls=1.
+- Phase 87: with a `deadline` (e.g. `AiUsageContext`) every attempt re-checks the deadline
+  (raising its deadline exception) and uses `min(timeout_seconds, remaining - buffer)`.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel
@@ -77,6 +79,15 @@ class GeminiResult:
 
 
 UsageCallback = Callable[[GeminiResult], None]
+
+
+class DeadlineBudget(Protocol):
+    """Phase 87: per-request deadline (implemented by `AiUsageContext`).
+
+    `call_timeout` raises the deadline exception once the deadline has passed, otherwise
+    returns the HTTP timeout for one call (`configured` when no deadline is set)."""
+
+    def call_timeout(self, configured: float, where: str) -> float: ...
 
 
 def _strip_code_fence(text: str) -> str:
@@ -215,14 +226,15 @@ class GeminiClient:
                 chain.append(cleaned)
         return chain
 
-    def _post(self, model_name: str, body: dict[str, Any]) -> httpx.Response:
+    def _post(
+        self, model_name: str, body: dict[str, Any], timeout: float | None = None
+    ) -> httpx.Response:
         url = f"{self.base_url}/models/{model_name}:generateContent"
         headers = {"x-goog-api-key": self.api_key, "Content-Type": "application/json"}
+        effective = self.timeout_seconds if timeout is None else timeout
         if self._http_client is not None:
-            return self._http_client.post(
-                url, json=body, headers=headers, timeout=self.timeout_seconds
-            )
-        return httpx.post(url, json=body, headers=headers, timeout=self.timeout_seconds)
+            return self._http_client.post(url, json=body, headers=headers, timeout=effective)
+        return httpx.post(url, json=body, headers=headers, timeout=effective)
 
     def _build_body(
         self,
@@ -257,9 +269,14 @@ class GeminiClient:
         use_search: bool = False,
         response_schema: dict[str, Any] | None = None,
         on_usage: UsageCallback | None = None,
+        deadline: DeadlineBudget | None = None,
     ) -> GeminiResult:
         """Call generateContent with model fallback. `on_usage` fires for every response
-        that carries usageMetadata (including ones later rejected as empty)."""
+        that carries usageMetadata (including ones later rejected as empty).
+
+        With `deadline`, each attempt (thinking retry, fallback model) first re-checks it —
+        the deadline exception propagates, it is not turned into `GeminiError` — and the
+        HTTP timeout is limited to the remaining budget."""
         if not self.configured:
             raise GeminiError("GEMINI_API_KEY is not configured")
         if use_search and response_schema is not None:
@@ -276,8 +293,13 @@ class GeminiClient:
                     response_schema=response_schema,
                     include_thinking=include_thinking,
                 )
+                timeout = (
+                    deadline.call_timeout(self.timeout_seconds, "gemini_call")
+                    if deadline is not None
+                    else self.timeout_seconds
+                )
                 try:
-                    resp = self._post(model_name, body)
+                    resp = self._post(model_name, body, timeout)
                 except httpx.HTTPError as exc:
                     last_error = GeminiError(f"Gemini network error ({type(exc).__name__})")
                     break

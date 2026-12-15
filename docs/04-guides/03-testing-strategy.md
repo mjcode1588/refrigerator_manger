@@ -132,7 +132,7 @@ cd server && cargo fmt --all -- --check && cargo clippy --all-targets -- -D warn
 
 | 쪽 | 위치 | 외부 호출 | 핵심 검증 항목 |
 |---|---|---|---|
-| **Python 워커 (pytest)** | `legacy/fastapi-server/tests/test_ai_worker.py` | 없음 (LLM·파이프라인 주입/모킹) | `GET /healthz` → `{"status":"ok"}`, `X-Worker-Token` 불일치·누락 시 `401`, 요청 스키마(`inventory`·`request`·`bucket`·`usage_totals` 등) 수용, Rust가 지정한 `bucket` 미재라우팅, `200` 응답의 `output`·`synthesis_model`·`usage[]`·`notices`, 실패 시 `{"error":{"code","message","details"}}` + `details.usage` |
+| **Python 워커 (pytest)** | `legacy/fastapi-server/tests/test_ai_worker.py` | 없음 (LLM·파이프라인 주입/모킹) | `GET /healthz` → `{"status":"ok"}`, `X-Worker-Token` 불일치·누락 시 `401`, 요청 스키마(`inventory`·`request`·`bucket`·`usage_totals` 등) 수용, Rust가 지정한 `bucket` 미재라우팅, `200` 응답의 `output`·`synthesis_model`·`usage[]`·`notices`, 실패 시 `{"error":{"code","message","details"}}` + `details.usage`, 마감 시 OpenAI 재시도 0회·제한 시간 여유·Gemini·다이소 제한 시간 축소와 시도마다 마감 확인, 동시 실행 초과 `503 WORKER_BUSY`, 토큰 없는 로컬은 루프백만, 본문 상한 `413`, 요청 시각 기준 마감(Phase 87) |
 | **Rust 위임 클라이언트 (cargo test)** | `server/tests/ai_py_worker.rs` (가짜 워커 주입 + 로컬 목 HTTP 서버) | 없음 (가짜 워커) | `PY_AI_WORKER_URL` 미설정 시 `fast` 실행, 워커 성공 시 사용량 `ai_usage_logs` 기록·`verify_and_match_output`·`model_name`=`synthesis_model`, 연결 실패·타임아웃·`5xx`·파싱 실패·`AI_NOT_CONFIGURED` 시 예약 해제 후 `fast` 폴백, `401`/`403` 계열·`NO_FRIDGE_ONLY_MENU_FOUND`는 폴백 없이 실패, `/status` `pipeline_mode` 실효값 |
 
 ```bash
@@ -360,6 +360,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 87 반영** — 워커 `tests/test_ai_worker.py` 25개 추가·3개 갱신(토큰 없는 로컬 루프백 허용·비루프백 `401`, `is_loopback_host`, OpenAI 재시도 `0`·제한 시간 여유, 콜백 축소, Gemini 시도마다 마감 확인·제한 시간 축소, 다이소 제한 시간·마감 예외, `503 WORKER_BUSY`, `Content-Length`·분할 전송 `413`, 잘못된 `Content-Length` `400`, 요청 시각 기준 마감). CI와 같은 선택(`tests/**/test_*worker*.py`) 53개 통과, `ruff check .` 통과. 전체 `pytest` 276개 통과·1개 건너뜀(`test_web_prototype_served`는 `legacy/web-proto` 경로가 없어 이번 변경 전부터 실패).
 - **2026-12-15**: **Phase 86 반영** — 통합 2개(`inventory_locations_items.rs` `phase86_location_sort_order_cascade_keeps_history_last_location`, `ai_py_worker.rs` `worker_crash_records_estimate_and_hint_is_not_exposed`), 워커 전송 오류 테스트에 `sent` 필드 반영. 단위 69개 + 통합 222개 = 291개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 85 반영** — 통합 3개(`ai_menu_api.rs` `interrupted_jobs_failed_on_startup_and_detail_reaps_stale`·`failed_job_message_omits_provider_error_text`, `ai_menu_agent.rs` `synthesis_timeout_records_reservation_estimate`). 단위 69개 + 통합 220개 = 289개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 84 반영** — 3.15절 신설(17개: `Phase84PoliciesTest` 12, `LoginHouseholdCheckAndCategoryGuardTest` 5). 전체 `testDebugUnitTest` 404개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase84PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LoginHouseholdCheckAndCategoryGuardTest.kt`)
