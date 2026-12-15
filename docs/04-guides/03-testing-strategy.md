@@ -501,6 +501,19 @@ cd server && cargo test
 - **기존 테스트 보강**: `finished_items_expiry_none_and_quantity_rounding` — 남은 수량 `"1.004"`(1.00 품목)를 품목 소비·묶음 소비로 보내면 `200`·`ACTIVE`·메모(`note` 무시)·`updated_at` 그대로, 그 품목의 `CONSUMED` 활동 0건.
 - **실행**: `cargo test`(SQLite 347개)·`TEST_PG_URL=… cargo test`(PostgreSQL 347개).
 
+### 3.42 동기 AI 오류 원문 제거·AI 작업 요청 id·워커 로그 설정·로그 정리 테스트 (Phase 119, `server/tests`·`legacy/fastapi-server/tests`)
+
+- **서버(8개 신규)**:
+  - `ai_menu_api.rs` `sync_failure_response_omits_provider_error_text`: 동기 추천이 `502 AI_AUTH_ERROR`로 실패하면 `details`에 `hint`·`error_type`·`model`이 없고 `stage`는 남으며, 응답 본문에 공급자 원문(`secret-detail-xyz`·가려진 키 끝 `abcd`)이 없음. 작업은 `FAILED`.
+  - `ai_py_worker.rs` `ai_job_runs_inside_request_id_scope`: `X-Request-ID: req-p119-sync`(동기)·`req-p119-async`(비동기) 요청에서 가짜 워커가 본 `current_request_id()`가 각각 같은 값(`tokio::spawn` 너머 전달).
+  - `ai_py_worker.rs` `http_worker_forwards_request_id_header`: `REQUEST_ID` 범위 안의 HTTP 워커 호출은 `x-request-id`를 싣고, 범위 밖이면 싣지 않음.
+  - `ai_py_worker.rs` `fallback_reason_includes_scrubbed_stage_and_hint`: 워커 `500` 대체 사유에 `stage=supervisor`·`hint=…`가 붙고 `AIza…` 키는 가려지며 500자 이하.
+  - `phase119.rs` `scrub_masks_gemini_and_masked_openai_keys`·`scrub_truncates_to_max_len`: `AIza…`·`sk-proj-****abcd`·예전 형식(`sk-…`·`Bearer …`)을 `[REDACTED]`로, 일반 문장은 그대로, 500자 제한.
+  - `phase119.rs` `openai_status_error_truncates_non_json_body`: JSON이 아닌 긴 본문은 메시지 500자(`...`로 끝남), 짧은 JSON 오류 메시지는 그대로.
+  - `phase119.rs` `panic_message_extracts_str_and_string_payloads`: `&str`·`String` 패닉 내용 추출, 그 밖은 `unknown panic`.
+- **워커(2개 신규, `test_ai_worker.py`)**: `test_request_id_header_is_included_in_failure_logs`(실패 로그에 `[request_id=req-p119-worker]`, 규칙에 안 맞는 값은 `[request_id=-]`·위조 줄 없음), `test_worker_module_configures_logging`(새 프로세스에서 `app.worker`를 불러오면 루트 로거에 처리기가 있고 `LOG_LEVEL=debug`가 적용됨).
+- **실행**: `cargo test`(SQLite 355개)·`TEST_PG_URL=… cargo test`(PostgreSQL 355개), 워커 `uv run ruff check .`·`AI_MENU_MODE=stub uv run pytest -q tests/test_*worker*.py`(60개).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -580,6 +593,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 119 반영(서버·워커)** — 3.42절 신설(서버 8개: `tests/phase119.rs` 4·`ai_py_worker.rs` 3·`ai_menu_api.rs` 1, 워커 2개: `test_ai_worker.py`). SQLite·PostgreSQL 각 355개, 워커 pytest 60개 통과. (`server/tests/phase119.rs`, `server/tests/ai_py_worker.rs`, `server/tests/ai_menu_api.rs`, `legacy/fastapi-server/tests/test_ai_worker.py`)
 - **2026-12-15**: **Phase 118 반영(서버)** — 3.41절 신설(3개: `tests/item_lots.rs`), `finished_items_expiry_none_and_quantity_rounding`에 소비 0 활동·메모·`updated_at` 검사 추가. SQLite·PostgreSQL 각 347개 통과. (`server/tests/item_lots.rs`)
 - **2026-12-15**: **Phase 117 반영(Android)** — 3.40절 신설(12개: `Phase117PoliciesTest` 9, `Phase117InFlightKeysTest` 3). 전체 `testDebugUnitTest` 644개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117InFlightKeysTest.kt`)
 - **2026-12-15**: **Phase 116 반영(서버·Android)** — 3.39절 신설(서버 2개: `tests/phase116.rs` 1·`text::tests` 1, Android 10개: `Phase116SaveRequestTrackerTest` 6·`Phase116EditSheetPhotoFilesTest` 4). `Phase108PoliciesTest` 사진 저장 기대값을 상한 없음으로 수정. SQLite·PostgreSQL 각 344개, `testDebugUnitTest` 632개 통과, `assembleDebug` 성공. (`server/tests/phase116.rs`, `server/src/text.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase116SaveRequestTrackerTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase116EditSheetPhotoFilesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)

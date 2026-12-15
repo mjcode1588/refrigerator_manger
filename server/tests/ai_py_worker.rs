@@ -972,3 +972,136 @@ async fn worker_crash_records_estimate_and_hint_is_not_exposed() {
         other => panic!("expected fatal, got {other:?}"),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Phase 119: AI 작업 요청 id·워커 대체 사유
+// ---------------------------------------------------------------------------
+
+/// 호출될 때의 요청 id(`REQUEST_ID` task-local)를 기록하는 가짜 워커.
+struct RequestIdWorker {
+    seen: Mutex<Vec<Option<String>>>,
+}
+
+#[async_trait]
+impl PyWorkerApi for RequestIdWorker {
+    async fn run_deepagents(&self, _settings: &Settings, _body: &Value) -> WorkerResult {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(fridge_server::error::current_request_id());
+        success(to_value(&worker_output()), vec![], vec![])
+    }
+}
+
+/// Phase 119: 동기·비동기 AI 작업 모두 요청의 `X-Request-ID` 범위 안에서 돈다(`tokio::spawn` 너머).
+#[tokio::test]
+async fn ai_job_runs_inside_request_id_scope() {
+    let mut app = TestApp::with_settings(|s| {
+        api_settings(s);
+        s.ai_menu_daily_limit_per_household = 5;
+        s.py_ai_worker_url = "http://ai-worker.invalid:8100".into();
+        s.py_ai_worker_token = "worker-secret".into();
+    })
+    .await;
+    let worker = Arc::new(RequestIdWorker {
+        seen: Mutex::new(vec![]),
+    });
+    let w2 = worker.clone();
+    reconfigure(
+        &mut app,
+        |_| {},
+        move |s| {
+            Fakes::new(fast_output(), Some((900, 100, 1000)))
+                .services(s)
+                .with_py_worker(w2)
+        },
+    );
+    let (uid, token) = app.seed_user("요청id", None).await;
+    let hh = app.seed_household(uid, "요청id집").await;
+    add_item(&app, hh, uid, "배추김치", 7, "FRESH").await;
+
+    let r = app
+        .request(
+            axum::http::Method::POST,
+            &menu_url(hh),
+            Some(&token),
+            Some(json!({"servings": 2})),
+            &[("x-request-id", "req-p119-sync")],
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+
+    let r = app
+        .request(
+            axum::http::Method::POST,
+            &format!("{}?async_mode=true", menu_url(hh)),
+            Some(&token),
+            Some(json!({"servings": 2})),
+            &[("x-request-id", "req-p119-async")],
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while worker.seen.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        *worker.seen.lock().unwrap(),
+        vec![
+            Some("req-p119-sync".to_string()),
+            Some("req-p119-async".to_string())
+        ]
+    );
+}
+
+/// Phase 119: HTTP 워커 호출은 요청 id 범위 안에서 `X-Request-ID`를 싣고, 범위 밖이면 싣지 않는다.
+#[tokio::test]
+async fn http_worker_forwards_request_id_header() {
+    let reply = json!({
+        "output": to_value(&worker_output()),
+        "synthesis_model": SYNTH_MODEL,
+        "usage": [],
+        "notices": []
+    });
+    let server =
+        MockServer::start(move |_r, _n| Some((200, "application/json", reply.to_string()))).await;
+    let worker = HttpPyWorker { http: local_http() };
+    let settings = http_settings(&server.base, 5);
+    let body = json!({"bucket": "openai_bulk"});
+    fridge_server::error::REQUEST_ID
+        .scope(
+            "req-p119-http".to_string(),
+            worker.run_deepagents(&settings, &body),
+        )
+        .await
+        .unwrap();
+    worker.run_deepagents(&settings, &body).await.unwrap();
+    let reqs = server.requests();
+    assert_eq!(reqs[0].headers["x-request-id"], "req-p119-http");
+    assert!(reqs[1].headers.get("x-request-id").is_none());
+}
+
+/// Phase 119: fast 대체 사유(로그 전용)에 워커가 보고한 단계·힌트를 가려서 붙인다.
+#[test]
+fn fallback_reason_includes_scrubbed_stage_and_hint() {
+    let err = WorkerError::Status {
+        status: 500,
+        code: Some("AI_RECOMMENDATION_FAILED".into()),
+        message: "worker failed".into(),
+        details: serde_json::from_value(json!({
+            "stage": "supervisor",
+            "hint": "upstream said key=AIzaSyA1234567890abcdefghijk is invalid",
+        }))
+        .unwrap(),
+        usage: vec![],
+    };
+    match fridge_server::ai::agent::classify_worker_error(&err) {
+        fridge_server::ai::agent::DeepAgentsFailure::Fallback(reason) => {
+            assert!(reason.contains("stage=supervisor"), "{reason}");
+            assert!(reason.contains("hint=upstream said"), "{reason}");
+            assert!(!reason.contains("AIzaSy"), "{reason}");
+            assert!(reason.chars().count() <= 500);
+        }
+        other => panic!("expected fallback, got {other:?}"),
+    }
+}

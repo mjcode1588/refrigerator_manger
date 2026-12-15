@@ -3,6 +3,8 @@ error format with `details.usage` (docs/03-features/05-ai-menu-recommendation.md
 
 from __future__ import annotations
 
+import logging
+import os
 import subprocess
 import sys
 import time
@@ -37,6 +39,7 @@ from app.services.ai_quota import (
 from app.services.daiso_mcp_client import DaisoMcpClient
 from app.services.gemini_client import GeminiClient, GeminiError, GeminiResult
 from app.worker import (
+    REQUEST_ID_HEADER,
     SNAPSHOT_MODEL_NAME,
     TOKEN_HEADER,
     WORKER_PATH,
@@ -903,3 +906,53 @@ def test_deadline_counts_from_request_receipt(worker_env: dict[str, Any]) -> Non
     res = run_deepagents(payload, received_at=time.monotonic() - 1.5)
     assert res.status_code == 504
     assert b"AI_TIMEOUT" in res.body
+
+
+# ---------------------------------------------------------------------------
+# Phase 119: request id in worker logs, logging config
+# ---------------------------------------------------------------------------
+
+
+def test_request_id_header_is_included_in_failure_logs(
+    worker_client: TestClient,
+    worker_env: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(_captured: dict[str, Any]) -> None:
+        raise RuntimeError("boom")
+
+    worker_env["action"] = fail
+    with caplog.at_level(logging.WARNING, logger="app.worker"):
+        res = worker_client.post(
+            WORKER_PATH,
+            json=_payload(),
+            headers={**HEADERS, REQUEST_ID_HEADER: "req-p119-worker"},
+        )
+        assert res.status_code >= 400
+        # 규칙에 맞지 않는 요청 id는 `-`로 남긴다(로그 위조 방지).
+        worker_client.post(
+            WORKER_PATH,
+            json=_payload(),
+            headers={**HEADERS, REQUEST_ID_HEADER: "bad id\nforged"},
+        )
+    lines = [r.getMessage() for r in caplog.records if r.name == "app.worker"]
+    assert any("[request_id=req-p119-worker]" in line for line in lines), lines
+    assert any("[request_id=-]" in line for line in lines), lines
+    assert not any("forged" in line for line in lines), lines
+
+
+def test_worker_module_configures_logging() -> None:
+    """`app.worker`를 불러오면 루트 로거에 처리기가 있다(직접 실행한 프로세스에서 확인)."""
+    code = (
+        "import logging, app.worker; "
+        "root = logging.getLogger(); "
+        "assert root.handlers, 'no handler'; "
+        "assert root.level == logging.DEBUG, root.level"
+    )
+    env = {**os.environ, "LOG_LEVEL": "debug", "AI_MENU_MODE": "stub"}
+    subprocess.run(
+        [sys.executable, "-c", code],
+        check=True,
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+    )

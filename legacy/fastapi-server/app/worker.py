@@ -26,6 +26,8 @@ import asyncio
 import hmac
 import ipaddress
 import logging
+import os
+import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -53,6 +55,26 @@ from app.services.ai_quota import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Phase 119: 워커 로그 설정 — 설정이 없으면 info 로그가 버려지고 나머지도 수준·이름 없이 나갔다.
+# 이미 루트 로거에 처리기가 있으면(`basicConfig`는 그때 아무것도 하지 않음) 그 설정을 그대로 쓴다.
+# 사용자 내용(재고·요청 본문)은 로그에 남기지 않는다.
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+
+# Phase 119: Rust 서버가 보내는 요청 id(`X-Request-ID`).
+# Rust와 같은 문자 규칙(영숫자·`._-`, 4~64자)만 받는다.
+REQUEST_ID_HEADER = "X-Request-ID"
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
+
+
+def request_id_from(request: Request) -> str:
+    """`X-Request-ID` 헤더 값(규칙에 맞지 않거나 없으면 `-`)."""
+    raw = (request.headers.get(REQUEST_ID_HEADER) or "").strip()
+    return raw if _SAFE_REQUEST_ID.fullmatch(raw) else "-"
 
 WORKER_PATH = "/internal/v1/menu-agent/deepagents"
 TOKEN_HEADER = "X-Worker-Token"
@@ -217,7 +239,9 @@ def _error_response(err: AppError, usage: list[dict[str, Any]]) -> JSONResponse:
     )
 
 
-def run_deepagents(payload: WorkerRequest, received_at: float | None = None) -> JSONResponse:
+def run_deepagents(
+    payload: WorkerRequest, received_at: float | None = None, request_id: str = "-"
+) -> JSONResponse:
     """Run `_run_live_langgraph_deepagent` on the Rust-reserved bucket (no re-routing).
 
     `received_at` (`time.monotonic()` at handler entry) anchors the deadline so time spent
@@ -248,15 +272,20 @@ def run_deepagents(payload: WorkerRequest, received_at: float | None = None) -> 
             verify_youtube=False,
         )
     except AppError as app_err:
-        logger.warning("AI worker deepagents failed: %s (stage=%s)", app_err.code,
-                       stage_holder["stage"])
+        logger.warning(
+            "AI worker deepagents failed: %s (stage=%s) [request_id=%s]",
+            app_err.code,
+            stage_holder["stage"],
+            request_id,
+        )
         return _error_response(app_err, [_usage_entry_json(e) for e in ctx.records])
     except Exception as exc:
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         logger.exception(
-            "AI worker deepagents pipeline failed at stage=%s (%dms)",
+            "AI worker deepagents pipeline failed at stage=%s (%dms) [request_id=%s]",
             stage_holder["stage"],
             elapsed_ms,
+            request_id,
         )
         classified = menu_agent._classify_ai_exception(
             exc, stage=stage_holder["stage"], elapsed_ms=elapsed_ms
@@ -400,7 +429,9 @@ def create_app() -> FastAPI:
             ) from exc
         # LLM 호출은 동기 블로킹 → 스레드풀에서 실행해 이벤트 루프를 막지 않는다.
         # 클라이언트가 끊겨도 스레드가 끝날 때까지 기다리므로 슬롯은 실제 실행 동안 유지된다.
-        return await run_in_threadpool(run_deepagents, payload, received_at)
+        return await run_in_threadpool(
+            run_deepagents, payload, received_at, request_id_from(request)
+        )
 
     return app
 

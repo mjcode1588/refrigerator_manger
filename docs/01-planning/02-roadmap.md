@@ -1485,15 +1485,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 119: 로그·개인정보 — 동기 AI 오류의 공급자 원문, AI 작업 요청 id, 워커 로그 설정, 메뉴 이름 로그, 오류 원문 정리, 패닉 로그, 중복 키 오류 수준 (서버·워커)
 2026-12-15 로그·개인정보 점검 결과입니다. Rust 로그에 비밀번호·토큰·가입·초대 코드·IP 없음, 요청 로그는 경로·상태·시간·요청 id만, Caddy 접근 로그 꺼짐, 500 응답에 내부 정보 없음, 공급자 키는 헤더로만 전송.
-- [ ] **동기 AI 오류의 공급자 원문(중간)**: 동기 추천 실패 응답 `details.hint`에 공급자 오류 원문(가림 규칙이 Gemini `AIza…` 키·가려진 OpenAI 키 형식을 놓침)이 그대로 → 응답에서 `hint` 등 내부 값 제거(로그에만), 가림 규칙에 `AIza…` 추가
-- [ ] **AI 작업 요청 id(중간)**: 백그라운드 AI 작업 로그에 요청 id·추천 id가 없어 동시에 돈 작업을 구분 못 함, 워커 호출에 `X-Request-ID` 없음 → 작업을 요청 id 범위·추적 구간으로 실행, 워커에 요청 id 전달·로그에 포함
-- [ ] **워커 로그 설정(중간)**: 워커에 로그 설정이 없어 info 로그가 버려지고 나머지도 수준·이름 없이 출력 → `logging.basicConfig`
-- [ ] **메뉴 이름 로그(낮음)**: 냉장고만 모드에서 버린 메뉴 이름(가구 재고 기반)을 info로 기록 → 개수·순번만
-- [ ] **오류 원문 정리(낮음)**: 공급자 오류 원문을 가림·길이 제한 없이 로그에 남김(프록시 HTML 전체 등) → 가림·500자 제한
-- [ ] **패닉 로그(낮음)**: 처리기 패닉의 내용이 로그에 없음, AI 작업 패닉 이중 기록 → 패닉 내용 포함, 중복 제거
-- [ ] **중복 키 오류 수준(낮음)**: 처리되는 중복 키 충돌도 ERROR로 기록 → 중복 키는 debug
-- [ ] **워커 대체 사유(낮음)**: 워커 실패 후 대체할 때 단계·힌트가 빠져 원인을 알 수 없음 → 가린 단계·힌트를 로그 사유에
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), 워커 ruff·pytest
+- [x] **동기 AI 오류의 공급자 원문(중간)**: 동기 추천 실패 응답 `details.hint`에 공급자 오류 원문(가림 규칙이 Gemini `AIza…` 키·가려진 OpenAI 키 형식을 놓침)이 그대로 → 응답에서 `hint` 등 내부 값 제거(로그에만), 가림 규칙에 `AIza…` 추가
+  - 결과: 동기 추천이 돌려주는 AI 오류(`AppError` 업무 오류)에서 `details.hint`(공급자 오류 원문)·`error_type`·`model`을 빼고(`client_facing_ai_error`, 비동기 Phase 85·워커 Phase 86과 같은 규칙) `stage`·`elapsed_ms` 등은 유지. 원문은 `mark_failed`가 가려서(500자) 로그에만 남김. 가림 규칙(`scrub_error_hint`)에 Gemini 키 `AIza[0-9A-Za-z_-]{20,}`와 가려진 OpenAI 키(`sk-proj-****abcd`, `sk-[A-Za-z0-9_*-]{4,}`) 추가. 내부 분류 결과(`classify_ai_exception`)의 `hint`는 그대로라 기존 단위 테스트는 변경 없음.
+- [x] **AI 작업 요청 id(중간)**: 백그라운드 AI 작업 로그에 요청 id·추천 id가 없어 동시에 돈 작업을 구분 못 함, 워커 호출에 `X-Request-ID` 없음 → 작업을 요청 id 범위·추적 구간으로 실행, 워커에 요청 id 전달·로그에 포함
+  - 결과: 동기·비동기 AI 작업을 띄우기 전에 요청 id를 잡아 `REQUEST_ID.scope` 안에서, `ai_job` 추적 구간(`recommendation_id`·`request_id`, `.instrument`)으로 실행(`spawn_ai_job`). Rust→워커 호출에 `X-Request-ID`를 실음(요청 id가 있을 때만). 워커는 헤더를 Rust와 같은 문자 규칙(영숫자·`._-`, 4~64자)으로 받아(아니면 `-`) 실패 로그(`logger.warning`·`logger.exception`)에 `[request_id=…]`로 남김.
+- [x] **워커 로그 설정(중간)**: 워커에 로그 설정이 없어 info 로그가 버려지고 나머지도 수준·이름 없이 출력 → `logging.basicConfig`
+  - 결과: `app/worker.py`를 불러올 때 루트 로거에 처리기가 없으면 `logging.basicConfig(level=LOG_LEVEL(기본 INFO), format="%(asctime)s %(levelname)s %(name)s %(message)s")`. 운영 compose는 `LOG_LEVEL`을 넘기지 않아(Phase 106 키 목록 유지) INFO. 사용자 내용은 로그에 넣지 않음.
+- [x] **메뉴 이름 로그(낮음)**: 냉장고만 모드에서 버린 메뉴 이름(가구 재고 기반)을 info로 기록 → 개수·순번만
+  - 결과: 냉장고만 모드에서 버린 메뉴는 이름 대신 순번(`dropped menu #N`)과 판정 값만 info로 남김.
+- [x] **오류 원문 정리(낮음)**: 공급자 오류 원문을 가림·길이 제한 없이 로그에 남김(프록시 HTML 전체 등) → 가림·500자 제한
+  - 결과: 파이프라인 실패 로그(`{e}`)·워커 인증 오류 힌트 로그·작업 실패 힌트 로그(`mark_failed`)에 `scrub_error_hint(…, 500)` 적용. `openai_status_error`는 JSON이 아닌 본문(프록시 HTML 등)이나 통째 직렬화한 본문을 500자(`OPENAI_ERROR_MESSAGE_MAX_CHARS`)로 자름.
+- [x] **패닉 로그(낮음)**: 처리기 패닉의 내용이 로그에 없음, AI 작업 패닉 이중 기록 → 패닉 내용 포함, 중복 제거
+  - 결과: 처리기 패닉(`panic_response`)은 패닉 내용(`&str`·`String`, 공용 `panic_message`)을 `handler panicked: …`로 로그에 남김. 응답은 지금처럼 일반 500(`details.error_type`도 `Exception` 그대로). AI 작업 실패 시 내부 오류를 다시 남기던 두 번째 로그를 지움(`AppError::internal`이 이미 기록).
+- [x] **중복 키 오류 수준(낮음)**: 처리되는 중복 키 충돌도 ERROR로 기록 → 중복 키는 debug
+  - 결과: `From<sqlx::Error>`가 중복 키 충돌(`is_unique_violation`)이면 debug로만 남기고, 응답·`internal_message`(호출한 쪽의 `is_unique_violation` 판정)는 그대로.
+- [x] **워커 대체 사유(낮음)**: 워커 실패 후 대체할 때 단계·힌트가 빠져 원인을 알 수 없음 → 가린 단계·힌트를 로그 사유에
+  - 결과: fast 대체 사유(로그 전용)에 워커가 보고한 `details.stage`·`details.hint`를 가려 붙이고(각 200자) 전체를 500자로 제한.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), 워커 ruff·pytest
+  - 결과: 서버 8개 추가(`tests/phase119.rs` 4, `ai_py_worker.rs` 3, `ai_menu_api.rs` 1, 테스트 문서 3.42절). 기존 테스트 수정 없음(`ai_menu_api.rs`에 동기 응답의 `hint`를 확인하는 테스트는 없었음). SQLite·PostgreSQL 각 355개 통과. 워커 2개 추가(`test_ai_worker.py`), ruff 통과, 워커 pytest 60개 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1501,6 +1510,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 119 구현** — 서버: 동기 AI 실패 응답에서 `hint`·`error_type`·`model` 제거(로그에만), 가림 규칙에 `AIza…`·가려진 `sk-…` 키 추가, AI 작업을 요청 id 범위·`ai_job` 추적 구간에서 실행하고 워커 호출에 `X-Request-ID`, 버린 메뉴 이름 대신 순번, 오류 원문 로그 가림·500자 제한(`openai_status_error` 본문 포함), 처리기 패닉 내용 기록·AI 작업 패닉 이중 기록 제거, 중복 키 충돌 debug, 워커 대체 사유에 가린 단계·힌트. 워커: `logging.basicConfig`(`LOG_LEVEL`), 실패 로그에 요청 id. SQLite·PostgreSQL 각 355개, 워커 pytest 60개 통과. (`server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/src/ai/worker.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/error.rs`, `server/src/lib.rs`, `server/tests/phase119.rs`, `server/tests/ai_py_worker.rs`, `server/tests/ai_menu_api.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `docs/04-guides/03-testing-strategy.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-15**: **Phase 119 등록(구현 전)** — 로그·개인정보 점검: 동기 AI 오류의 공급자 원문, AI 작업 요청 id, 워커 로그 설정, 메뉴 이름 로그, 오류 원문 정리, 패닉 로그, 중복 키 오류 수준, 워커 대체 사유. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 118 구현** — 서버: 반올림한 소비량 0인 품목·묶음 소비는 아무것도 바꾸지 않고(활동·메모·`updated_at` 그대로) 현재 상태 `200`, 묶음 여러 개 품목의 PATCH 수량 감소 활동에 FIFO 차감 묶음 `lots`(`CONSUMED`와 같은 형식), 일부 개봉으로 나눈 원래 묶음 `initial_quantity = max(처음 - 개봉, 남은)`, 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`(묶음 추가는 `["body","quantity"]` 유지), 월별 통계가 품목의 마지막 처리 기준임을 문서에 명시. SQLite·PostgreSQL 각 347개 통과. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/item_lots.rs`, `docs/03-features/06-item-lots.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 118 등록(구현 전)** — 품목·묶음 수량 검토: 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화. (`docs/01-planning/02-roadmap.md`)

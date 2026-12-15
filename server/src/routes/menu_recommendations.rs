@@ -15,10 +15,11 @@ use futures::FutureExt;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Value, json};
+use tracing::Instrument;
 
 use crate::ai::agent::{
     HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, resolve_region_label,
-    validate_for_storage,
+    scrub_error_hint, validate_for_storage,
 };
 use crate::ai::quota::{
     AiUsageContext, DbUsageStore, UsageStore, active_providers, effective_openai_fallback_models,
@@ -32,7 +33,7 @@ use crate::ai::schema::{
 use crate::auth::HouseholdMember;
 use crate::config::AI_MENU_STALE_RUNNING_JOB_MINUTES;
 use crate::db::{Db, DbKind, Row, Tx};
-use crate::error::{AppError, AppResult, ErrorKind};
+use crate::error::{AppError, AppResult, ErrorKind, REQUEST_ID, current_request_id};
 use crate::extract::{ApiJson, ApiPath, ClientIp};
 use crate::params;
 use crate::rate_limit::Bucket;
@@ -539,6 +540,36 @@ impl ProgressSink for DbProgress {
     }
 }
 
+/// Phase 119: AI 작업을 요청 id 범위(`REQUEST_ID`)와 `ai_job` 추적 구간(추천 id·요청 id) 안에서 실행한다.
+/// `tokio::spawn`은 task-local을 물려받지 않으므로 띄우기 전에 요청 id를 잡아 둔다.
+fn spawn_ai_job<F>(recommendation_id: i64, job: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let request_id = current_request_id();
+    let span = tracing::info_span!(
+        "ai_job",
+        recommendation_id,
+        request_id = request_id.as_deref().unwrap_or("-")
+    );
+    match request_id {
+        Some(id) => tokio::spawn(REQUEST_ID.scope(id, job).instrument(span)),
+        None => tokio::spawn(job.instrument(span)),
+    }
+}
+
+/// Phase 119: 동기 요청이 돌려주는 AI 오류에서 공급자 원문(`hint`)·예외 타입·모델 이름을 뺀다.
+/// 비동기 작업(Phase 85)·워커 경로(Phase 86)와 같은 규칙이며, 원문은 `mark_failed`가 가려서 로그에 남긴다.
+pub fn client_facing_ai_error(mut err: AppError) -> AppError {
+    if matches!(err.kind, ErrorKind::App) {
+        for key in ["hint", "error_type", "model"] {
+            err.details.remove(key);
+        }
+    }
+    err
+}
+
 async fn mark_failed(state: &AppState, recommendation_id: i64, err: &AppError) {
     let (code, message) = match &err.kind {
         ErrorKind::Internal { error_type } => (
@@ -553,9 +584,14 @@ async fn mark_failed(state: &AppState, recommendation_id: i64, err: &AppError) {
                 Value::String(s) => !s.is_empty(),
                 _ => true,
             }) {
+                let hint = match hint {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
                 tracing::warn!(
-                    "AI menu job {recommendation_id} failed ({}): {hint}",
-                    err.code
+                    "AI menu job {recommendation_id} failed ({}): {}",
+                    err.code,
+                    scrub_error_hint(&hint, 500)
                 );
             }
             (truncate_chars(&err.code, 64), err.message.clone())
@@ -708,24 +744,15 @@ async fn execute_recommendation(
     let result: AppResult<()> = match AssertUnwindSafe(job).catch_unwind().await {
         Ok(r) => r,
         Err(panic) => {
-            let what = panic
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_string())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_string());
+            let what = crate::panic_message(panic.as_ref());
             Err(AppError::internal(
                 format!("AI menu job {recommendation_id} panicked: {what}"),
                 "Panic",
             ))
         }
     };
+    // Phase 119: 내부 오류(패닉 포함)는 `AppError::internal`이 만들 때 이미 기록하므로 다시 남기지 않는다.
     if let Err(e) = &result {
-        if matches!(e.kind, ErrorKind::Internal { .. }) {
-            tracing::error!(
-                "AI menu job failed (id={recommendation_id}): {:?}",
-                e.internal_message
-            );
-        }
         mark_failed(state, recommendation_id, e).await;
     }
     result
@@ -927,7 +954,7 @@ async fn create_menu_recommendation(
     if async_mode {
         let job_state = state.clone();
         let job_payload = payload.clone();
-        tokio::spawn(async move {
+        let job = async move {
             let progress = DbProgress {
                 state: job_state.clone(),
                 recommendation_id: record_id,
@@ -941,7 +968,8 @@ async fn create_menu_recommendation(
                 Some(&progress),
             )
             .await;
-        });
+        };
+        spawn_ai_job(record_id, job);
         return Ok(created(to_response(&record_row, nickname, None)));
     }
 
@@ -949,7 +977,7 @@ async fn create_menu_recommendation(
     // 끝까지 돌아 `SUCCEEDED`/`FAILED` 를 기록한다(전에는 `RUNNING` 으로 남았다).
     let job_state = state.clone();
     let job_payload = payload.clone();
-    let job = tokio::spawn(async move {
+    let job = async move {
         execute_recommendation(
             &job_state,
             record_id,
@@ -959,9 +987,10 @@ async fn create_menu_recommendation(
             None,
         )
         .await
-    });
+    };
+    let job = spawn_ai_job(record_id, job);
     match job.await {
-        Ok(r) => r?,
+        Ok(r) => r.map_err(client_facing_ai_error)?,
         Err(e) => {
             return Err(AppError::internal(
                 format!("AI menu job {record_id} task failed: {e}"),

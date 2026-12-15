@@ -492,7 +492,7 @@ pub async fn verify_and_match_output(
     let fridge_only = opts.fridge_only;
 
     let mut verified_menus: Vec<RecommendedMenu> = Vec::new();
-    for menu in &output.menus {
+    for (menu_index, menu) in output.menus.iter().enumerate() {
         let mut avail: Vec<AvailableIngredient> = Vec::new();
         let mut pantry: Vec<String> = Vec::new();
         let mut violates = false;
@@ -562,9 +562,9 @@ pub async fn verify_and_match_output(
             }
             let has_fridge_item = avail.iter().any(|a| a.matched_item_id.is_some());
             if violates || !has_fridge_item {
+                // Phase 119: 메뉴 이름(가구 재고 기반)은 로그에 남기지 않고 순번만 남긴다.
                 tracing::info!(
-                    "fridge_only: dropped menu {:?} (violates={violates}, has_fridge_item={has_fridge_item})",
-                    menu.title
+                    "fridge_only: dropped menu #{menu_index} (violates={violates}, has_fridge_item={has_fridge_item})"
                 );
                 continue;
             }
@@ -1091,8 +1091,11 @@ impl From<AppError> for PipelineError {
 type PResult<T> = Result<T, PipelineError>;
 
 static SECRET_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]+|api[_-]?key\s*[:=]\s*\S+)")
-        .unwrap()
+    // Phase 119: Gemini 키(`AIza…`)와 공급자가 가려 돌려준 OpenAI 키(`sk-proj-****abcd`)도 가린다.
+    Regex::new(
+        r"(?i)(sk-[A-Za-z0-9_*-]{4,}|AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._-]+|api[_-]?key\s*[:=]\s*\S+)",
+    )
+    .unwrap()
 });
 
 pub fn scrub_error_hint(message: &str, max_len: usize) -> String {
@@ -1892,14 +1895,30 @@ pub fn classify_worker_error(err: &WorkerError) -> DeepAgentsFailure {
         details.remove("usage");
         // Phase 86: 워커 예외 원문(`hint`)·예외 타입은 사용자 오류에 싣지 않고 로그에만 남긴다.
         if let Some(hint) = details.remove("hint") {
-            tracing::warn!("AI worker {code}: {hint}");
+            tracing::warn!(
+                "AI worker {code}: {}",
+                scrub_error_hint(&hint.to_string(), 500)
+            );
         }
         details.remove("error_type");
         let mut e = AppError::new(code.clone(), message.clone(), *status);
         e.details = details;
         return DeepAgentsFailure::Fatal(e);
     }
-    DeepAgentsFailure::Fallback(err.to_string())
+    // Phase 119: 대체 사유(로그 전용)에 워커가 보고한 단계·힌트를 가려서 붙인다.
+    let mut reason = err.to_string();
+    if let WorkerError::Status { details, .. } = err {
+        for key in ["stage", "hint"] {
+            if let Some(v) = details.get(key).filter(|v| !v.is_null()) {
+                let text = match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                reason.push_str(&format!(", {key}={}", scrub_error_hint(&text, 200)));
+            }
+        }
+    }
+    DeepAgentsFailure::Fallback(scrub_error_hint(&reason, 500))
 }
 
 /// SUPERVISOR 예약 → 워커 호출 → 사용량 기록 → 예약 해제 → 검증.
@@ -2127,7 +2146,8 @@ pub async fn generate_menu_recommendation(
         Err(PipelineError::Llm(e)) => {
             let elapsed_ms = started.elapsed().as_millis() as i64;
             tracing::error!(
-                "AI menu recommendation pipeline failed at stage={stage} ({elapsed_ms}ms): {e}"
+                "AI menu recommendation pipeline failed at stage={stage} ({elapsed_ms}ms): {}",
+                scrub_error_hint(&e.to_string(), 500)
             );
             Err(classify_ai_exception(&settings, &e, &stage, elapsed_ms))
         }

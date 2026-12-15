@@ -15,6 +15,8 @@ use crate::config::Settings;
 
 pub const WORKER_DEEPAGENTS_PATH: &str = "/internal/v1/menu-agent/deepagents";
 pub const WORKER_TOKEN_HEADER: &str = "X-Worker-Token";
+/// Phase 119: 워커 호출에 싣는 요청 id 헤더.
+pub const REQUEST_ID_HEADER: &str = "X-Request-ID";
 /// Phase 112: 워커 응답 본문 최대 크기(1 MB). 넘으면 끝까지 읽지 않고 잘못된 응답으로 본다.
 pub const WORKER_MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Phase 112: 워커 결과에서 받아들이는 메뉴 수 상한.
@@ -303,16 +305,18 @@ impl PyWorkerApi for HttpPyWorker {
             sent: !e.is_connect(),
             message: e.to_string(),
         };
-        let resp = self
+        let req = self
             .http
             .post(&url)
             // Phase 86: 워커는 토큰 앞뒤 공백을 지우고 비교하므로 같은 값을 보낸다(.env 끝 공백·CR).
             .header(WORKER_TOKEN_HEADER, settings.py_ai_worker_token.trim())
-            .timeout(timeout)
-            .json(body)
-            .send()
-            .await
-            .map_err(transport)?;
+            .timeout(timeout);
+        // Phase 119: 워커 로그에서 같은 요청을 찾을 수 있게 요청 id를 넘긴다(AI 작업은 `REQUEST_ID` 범위 안).
+        let req = match crate::error::current_request_id() {
+            Some(id) if !id.is_empty() => req.header(REQUEST_ID_HEADER, id),
+            _ => req,
+        };
+        let resp = req.json(body).send().await.map_err(transport)?;
         let status = resp.status().as_u16();
         let Some(text) = read_body_limited(resp, WORKER_MAX_BODY_BYTES)
             .await
