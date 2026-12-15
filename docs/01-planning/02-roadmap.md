@@ -1691,12 +1691,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **상세 시트에서 찾기 쉽게**: 묶음이 1개여서 접혀 있을 때도 `유통기한 다른 병 추가`를 바로 보이게
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 133: 지난 날짜 기한 방지 — AI 프롬프트 제조일자 구분, AI 가져오기 지난 날짜 확인, 등록 시 지난 날짜 확인 (Android)
+2026-12-15 사용자 제보: 기한이 오래 남은 올리브유가 `D+839 만료`로 `임박`에 뜸. 앱 계산(KST 오늘과 대표 기한의 날짜 차)은 맞고, 저장된 대표 기한(가장 빠른 묶음 기한)이 2024년이었던 것으로 보임 — AI 자동 채우기에서 챗봇이 유통기한 대신 제조일자를 읽었을 가능성이 큼(프롬프트에 제조일자 구분 규칙 없음).
+- [ ] **AI 프롬프트 제조일자 구분**: 제조일자·생산일·포장일·로트 번호는 기한이 아니라고 명시, `제조일로부터 N개월` 표시는 계산, 기한이 오늘보다 이전이면 제조일인지 다시 확인하고 확실하지 않으면 `null`
+- [ ] **AI 가져오기 지난 날짜 확인**: 가져온 기한이 오늘보다 이전이면 자동으로 채우지 않고 `AI가 읽은 날짜(…)가 이미 지났어요. 제조일자일 수 있어요` 안내와 함께 기한 칸을 비워 둠(사용자가 그 날짜를 쓰려면 한 번 눌러 적용)
+- [ ] **등록 시 지난 날짜 확인**: 새 품목 등록에서 기한이 오늘 이전이면 `이미 지난 날짜예요. 이대로 등록할까요?` 확인
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- 보류: 묶음 추가·수정 창의 지난 날짜 확인(Phase 132와 같은 파일 — 이어서 반영), 이미 저장된 데이터 수정은 사용자가 품목 상세의 해당 병(묶음)에서 기한 수정
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 133 등록(구현 전)** — 사용자 제보(기한 많이 남은 올리브유가 `D+839 만료`): AI 프롬프트 제조일자 구분, AI 가져오기 지난 날짜 확인, 등록 시 지난 날짜 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 132 등록(구현 전)** — 사용자 요청: 품목 수정 시트에서 유통기한이 다른 병(묶음) 추가, 상세 시트에서도 바로 보이게. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 131 구현** — Android: 등록·묶음 추가 성공 뒤 `냉장고` 탭으로 이동(AI 대기열에 다음 품목이 채워지면 머묾, 뷰모델 이동 요청 번호), 장소 탭 `전체`를 `임박` 뒤 맨 끝으로(처음 표시 때 안 보이면 끝으로 이동), `AI로 자동 채우기`에 `사진 찍고 AI에 보내기`·`앨범 사진으로 AI에 보내기` — 한 장으로 품목 사진(Phase 108 압축)과 챗봇 공유(원본 사본 `cache/ai_share`, 프롬프트 클립보드·`ACTION_SEND`)를 함께, 답을 채워도 사진 유지, `대기열 품목에도 같은 사진 쓰기`(기본 켬), 사본은 대기열 끝·초기화·하루 지난 파일 정리. JVM 테스트 11개 추가(전체 687개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase131Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/media/AiShareFiles.kt`, `android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/res/xml/file_paths.xml`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131ShareIntentTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 131 등록(구현 전)** — 사용자 요청: 등록 뒤 냉장고 탭으로 이동(AI 대기열이 남으면 머묾), 장소 탭 `전체`를 맨 뒤로, AI 등록 시 사진을 한 번만 찍어 품목 사진과 챗봇 공유에 함께 사용. (`docs/01-planning/02-roadmap.md`)
