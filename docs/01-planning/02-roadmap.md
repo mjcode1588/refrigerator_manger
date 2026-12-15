@@ -1604,12 +1604,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 세 워크플로 YAML 파싱, 모든 `run` 블록 `bash -n` 통과. 실제 실행은 다음 main 배포에서 확인.
 - 보류: 외부 액션 커밋 SHA 고정·Dependabot(이 세션에서 외부 저장소 조회 불가), 서버 배포에서 SSH 키를 이미지 빌드 뒤로 옮기기(아키텍처 감지에 ssh 필요), 수동 백업 설정 실행이 같은 그룹 대기열에서 취소될 수 있음(문서화)
 
+### Phase 126: Phase 123~125 회귀 검토 보완 — 80 포트 제거 시 이중 인코딩, 워커 실패 로그의 모델 출력, ssh 유지 시간 (Android·워커·배포)
+2026-12-15 Phase 123~125 회귀 검토 결과입니다. 회전 시 사진 보존 판정·사진 전용 디스패처·운영 stub 경고·워커 이미지 권한(가상 환경 읽기 가능, `/app` 쓰기 없음)·다이소 상한·호출 수 상한·워크플로 게이트·서명 env·SSH 키 정리는 문제 없음.
+- [ ] **80 포트 제거 시 이중 인코딩(낮음~중간)**: `URI` 7인자 생성자가 이미 인코딩된 `%`를 다시 인코딩해 `%20`이 `%2520`이 됨 → 원문 문자열에서 `:80`만 지움, 퍼센트 인코딩 테스트
+- [ ] **워커 실패 로그의 모델 출력(낮음)**: 출력 검증 오류의 요약에 `input_value='…메뉴…'`가 남음 → 출력 검증 계열 예외는 종류만 기록
+- [ ] **ssh 유지 시간(낮음)**: `ServerAliveCountMax 4`(약 2분)는 1GB VM이 `docker load` 중 응답이 늦을 때 원격 배포를 끊을 수 있음 → 10(약 5분)
+- [ ] **중복 키 기록 문구(낮음, 문서)**: 직접 처리하는 두 곳도 변환 시점에 warn이 남음 — 드물고 값이 없어 그대로 두고 Phase 123 결과 문구를 실제 동작으로 고침
+- [ ] **테스트**: Android JVM 단위 테스트, 워커 pytest, 워크플로 YAML 파싱
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 126 등록(구현 전)** — Phase 123~125 회귀 검토: 80 포트 제거 시 이중 인코딩, 워커 실패 로그의 모델 출력, ssh 유지 시간, 중복 키 기록 문구. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 125 구현** — APK 배포를 main·main에 포함된 `v*` 태그로 제한, 작업 시간 제한·ssh 연결 유지 설정, 서명 비밀번호 `-P` 인자 제거, 체크아웃 토큰 미보관, APK 작업 SSH 키를 VM 배포 직후 삭제. (`.github/workflows/deploy-android-apk.yml`, `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/02-android-setup.md`)
 - **2026-12-15**: **Phase 125 등록(구현 전)** — GitHub 워크플로 검토: APK 배포 브랜치 제한, 작업 시간 제한·ssh 유지, 서명 비밀번호 인자, 체크아웃 토큰, SSH 키 정리 시점. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 124 구현** — 다이소 호출을 스트리밍으로 읽으며 256KB·전체 시간 상한, 워커 이미지의 `chown -R` 계층 제거, 실행당 LLM 호출 20회 상한(`AI_RECURSION_LIMIT`), 마감 없는 요청에 기본 마감(2 × `AI_MENU_TIMEOUT_SECONDS`), 실패 로그는 예외 종류·가린 요약만(추적은 DEBUG)·진단 모델 이름은 실제 버킷 모델, 운영 `AI_MENU_MODE=stub` 기동 경고, 본문 읽기 중 연결 끊김은 `499`로 조용히 처리. (`legacy/fastapi-server/app/services/daiso_mcp_client.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/Dockerfile.worker`, `legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`, `docs/04-guides/03-testing-strategy.md`, `docs/03-features/05-ai-menu-recommendation.md`)
