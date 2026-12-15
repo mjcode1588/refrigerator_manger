@@ -1048,6 +1048,8 @@ fun FamilyAndSettingsScreen(
             onUpdateCategory = onUpdateCategory,
             onSwapOrder = onSwapCategoryOrder,
             onDeleteCategory = onDeleteCategory,
+            // Phase 101: 카테고리·장소 순서 바꾸기는 같은 진행 표시를 쓴다
+            isReordering = isReorderingLocations,
         )
     }
 

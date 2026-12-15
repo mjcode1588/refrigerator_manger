@@ -2,6 +2,7 @@ package com.fridge.manager.core.network
 
 import com.fridge.manager.core.diagnostics.DiagnosticErrorKind
 import com.fridge.manager.core.diagnostics.DiagnosticLogStore
+import com.fridge.manager.core.error.UserFacingException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -144,6 +145,20 @@ internal object DiagnosticSummaries {
     /** 네트워크 예외 원문에서 호스트·IP·포트를 `<host>` 로 가린다. 원문이 없으면 null. */
     fun redactNetworkMessage(message: String?): String? =
         message?.takeIf { it.isNotBlank() }?.let { redactHosts(it).take(HINT_MAX) }
+
+    /**
+     * Phase 101: 앱 코드에서 잡은 예외를 진단 `hint` 로 싣는 규칙(Phase 89 요약 규칙과 같음).
+     * 앱이 만든 예외([UserFacingException])는 원문을 그대로(200자까지), 그 밖은 예외 종류와 호스트·IP 를 가린
+     * 원문만 싣는다(`ConnectException: Failed to connect to <host>`). 원문이 없으면 종류만.
+     */
+    fun exceptionHint(err: Throwable): String {
+        if (err is UserFacingException) {
+            err.message?.takeIf { it.isNotBlank() }?.let { return it.take(HINT_MAX) }
+        }
+        val type = err.javaClass.simpleName.ifBlank { err.javaClass.name }
+        val redacted = redactNetworkMessage(err.message) ?: return type.take(HINT_MAX)
+        return "$type: $redacted".take(HINT_MAX)
+    }
 
     private fun redactHosts(text: String): String =
         text.replace(ipv4Regex, "<host>")

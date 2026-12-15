@@ -1,5 +1,6 @@
 package com.fridge.manager.core.diagnostics
 
+import com.fridge.manager.core.network.DiagnosticSummaries
 import com.fridge.manager.data.repository.ServerUnavailableException
 import kotlinx.coroutines.TimeoutCancellationException
 import retrofit2.HttpException
@@ -46,6 +47,8 @@ data class LaunchFailureClassification(
 
 /**
  * 서버 연결 실패 예외를 사용자 안내 문구와 진단 로그 메타데이터로 분류하는 순수 함수 헬퍼.
+ *
+ * Phase 101: 진단 `hint` 는 [DiagnosticSummaries.exceptionHint] 로 싣는다(앱 예외만 원문, 그 밖은 종류·호스트 가림).
  */
 object LaunchConnectionClassifier {
 
@@ -94,7 +97,7 @@ object LaunchConnectionClassifier {
                 detail = "Wi-Fi 또는 모바일 데이터 연결 상태를 확인한 뒤 다시 시도해 주세요.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = err.javaClass.simpleName,
-                hint = "기기 네트워크 오프라인 (${err.message ?: "no active network"})",
+                hint = "기기 네트워크 오프라인 (${err.message?.let { DiagnosticSummaries.exceptionHint(err) } ?: "no active network"})",
             )
 
             err is UnknownHostException -> LaunchFailureClassification(
@@ -103,7 +106,7 @@ object LaunchConnectionClassifier {
                 detail = "도메인 조회에 실패했습니다. Wi-Fi↔모바일 데이터를 전환하거나 사설 DNS·VPN 설정을 확인해 주세요.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = "UnknownHostException",
-                hint = err.message?.take(200),
+                hint = DiagnosticSummaries.exceptionHint(err),
             )
 
             err is TimeoutCancellationException || err is SocketTimeoutException -> LaunchFailureClassification(
@@ -112,7 +115,11 @@ object LaunchConnectionClassifier {
                 detail = "${elapsedSec}초 동안 서버 응답이 없었습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.",
                 errorKind = DiagnosticErrorKind.TIMEOUT,
                 errorType = err.javaClass.simpleName,
-                hint = err.message?.take(200) ?: "Launch health check timed out after ${elapsedMs}ms",
+                hint = if (err.message.isNullOrBlank()) {
+                    "Launch health check timed out after ${elapsedMs}ms"
+                } else {
+                    DiagnosticSummaries.exceptionHint(err)
+                },
             )
 
             err is SSLException -> LaunchFailureClassification(
@@ -121,7 +128,7 @@ object LaunchConnectionClassifier {
                 detail = "기기 날짜/시간 설정이나 공용 Wi-Fi 로그인 포털 여부를 확인해 주세요.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = err.javaClass.simpleName,
-                hint = err.message?.take(200),
+                hint = DiagnosticSummaries.exceptionHint(err),
             )
 
             err is ConnectException -> LaunchFailureClassification(
@@ -130,7 +137,7 @@ object LaunchConnectionClassifier {
                 detail = "서버가 응답하지 않거나 네트워크 방화벽에 의해 차단되었습니다.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = "ConnectException",
-                hint = err.message?.take(200),
+                hint = DiagnosticSummaries.exceptionHint(err),
             )
 
             err is HttpException -> LaunchFailureClassification(
@@ -140,7 +147,7 @@ object LaunchConnectionClassifier {
                 errorKind = DiagnosticErrorKind.HTTP_ERROR,
                 statusCode = err.code(),
                 errorType = "HttpException(${err.code()})",
-                hint = err.message?.take(200),
+                hint = DiagnosticSummaries.exceptionHint(err),
             )
 
             err is IOException -> LaunchFailureClassification(
@@ -149,7 +156,7 @@ object LaunchConnectionClassifier {
                 detail = "네트워크가 불안정합니다 (${err.javaClass.simpleName}). 잠시 후 다시 시도해 주세요.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = err.javaClass.simpleName,
-                hint = err.message?.take(200),
+                hint = DiagnosticSummaries.exceptionHint(err),
             )
 
             else -> LaunchFailureClassification(
@@ -159,7 +166,7 @@ object LaunchConnectionClassifier {
                     ?: "알 수 없는 오류로 서버 연결에 실패했습니다.",
                 errorKind = DiagnosticErrorKind.UNKNOWN,
                 errorType = err.javaClass.simpleName,
-                hint = err.message?.take(200),
+                hint = DiagnosticSummaries.exceptionHint(err),
             )
         }
     }

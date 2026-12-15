@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
+import com.fridge.manager.ui.main.ReorderButtons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +65,8 @@ fun CategoryManagementBottomSheet(
     onUpdateCategory: (categoryId: Long, name: String?, icon: String?, colorHex: String?) -> Unit,
     onSwapOrder: (HouseholdCategory, HouseholdCategory) -> Unit,
     onDeleteCategory: (categoryId: Long, moveToCode: String?) -> Unit,
+    // Phase 101: 순서 바꾸기 진행 중이면 위·아래 버튼 비활성(뷰모델 `isReordering`, 장소와 공용)
+    isReordering: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showAddDialog by remember { mutableStateOf(false) }
@@ -168,7 +171,7 @@ fun CategoryManagementBottomSheet(
                                 onClick = {
                                     if (index > 0) onSwapOrder(category, categories[index - 1])
                                 },
-                                enabled = index > 0,
+                                enabled = ReorderButtons.canMoveUp(index, isReordering),
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
@@ -183,7 +186,7 @@ fun CategoryManagementBottomSheet(
                                         onSwapOrder(category, categories[index + 1])
                                     }
                                 },
-                                enabled = index < categories.lastIndex,
+                                enabled = ReorderButtons.canMoveDown(index, categories.lastIndex, isReordering),
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(

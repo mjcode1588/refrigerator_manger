@@ -22,6 +22,7 @@ import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.NetworkAvailabilityMonitor
 import com.fridge.manager.core.network.NetworkErrorMessages
+import com.fridge.manager.core.network.DiagnosticSummaries
 import com.fridge.manager.core.network.ReconnectPendingWork
 import com.fridge.manager.core.network.ReconnectSyncDecider
 import com.fridge.manager.core.network.CreateDiagnosticReportRequest
@@ -929,7 +930,7 @@ class MainViewModel @Inject constructor(
                             summary = "핵심 데이터 동기화가 ${CORE_REFRESH_TIMEOUT_MS / 1000}초를 초과해 중단되었습니다.",
                             stage = "refresh_all_core",
                             errorType = "TimeoutCancellationException",
-                            hint = err.message?.take(200),
+                            hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
                         )
                         coreFailureReason = "서버 응답이 12초 이상 지연되어 오프라인 캐시를 표시 중입니다."
                     }
@@ -1069,7 +1070,7 @@ class MainViewModel @Inject constructor(
                 summary = "$stepName 동기화 응답이 ${STEP_REFRESH_TIMEOUT_MS / 1000}초를 초과했습니다.",
                 stage = "refresh_all:$stepName",
                 errorType = "TimeoutCancellationException",
-                hint = err.message?.take(200),
+                hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
             )
         }
     }
@@ -2150,7 +2151,7 @@ class MainViewModel @Inject constructor(
                         elapsedMs = elapsedMs,
                         summary = readableError(err, "메뉴 추천 생성 중 오류가 발생했습니다."),
                         errorType = err.javaClass.simpleName,
-                        hint = err.message?.take(200),
+                        hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
                     )
                 }
                 // Phase 24: 같은 429라도 error.code로 일일 한도 / 무료 AI 한도 소진을 구분

@@ -1196,10 +1196,14 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 101: 보류 소품목 정리 — 재고 화면 이름 변경 권한, 카테고리 순서 변경 중 버튼, 진단 힌트 원문 (Android)
 2026-12-15 Phase 88·89·93에서 보류한 작은 항목입니다.
-- [ ] **재고 화면 냉장고 이름 변경(낮음~중간)**: Phase 93에서 설정 화면은 방장만 바꾸게 했지만 재고 화면의 이름 변경 창은 구성원에게도 열려 항상 `403` → 같은 권한 규칙 적용
-- [ ] **카테고리 순서 변경 중 버튼(낮음)**: 카테고리 관리 시트의 위·아래 버튼이 진행 중에도 눌림(뷰모델이 무시하지만 눌린 것처럼 보임) → 진행 중 비활성화
-- [ ] **진단 힌트 원문(낮음)**: AI 메뉴·동기화 실패 진단 기록에 예외 원문(호스트·IP 포함 가능)을 그대로 남김 → Phase 89 진단 요약 규칙(앱 예외는 원문, 그 외는 종류만·호스트 가림) 적용
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **재고 화면 냉장고 이름 변경(낮음~중간)**: Phase 93에서 설정 화면은 방장만 바꾸게 했지만 재고 화면의 이름 변경 창은 구성원에게도 열려 항상 `403` → 같은 권한 규칙 적용
+  - 결과: 재고 화면 상단 가구 메뉴의 `냉장고 이름 수정`을 Phase 93 규칙(`HouseholdRolePolicy.canRenameHousehold`, 역할을 모르면 구성원)으로 구성원에게 비활성·`방장만 변경할 수 있어요` 안내로 표시하고 이름 변경 창을 열지 않음. 창이 열린 채 역할이 바뀌면(방장 위임·가구 전환) 닫음. 역할은 이미 받는 가구 목록(`HouseholdInfo.role`)에서 찾음(`InventoryHouseholdRename`).
+- [x] **카테고리 순서 변경 중 버튼(낮음)**: 카테고리 관리 시트의 위·아래 버튼이 진행 중에도 눌림(뷰모델이 무시하지만 눌린 것처럼 보임) → 진행 중 비활성화
+  - 결과: 카테고리 관리 시트에 뷰모델의 순서 바꾸기 진행 표시(`isReordering`, Phase 88 장소와 공용 `InFlightFlag`)를 넘겨 진행 중 위·아래 버튼 비활성(`ReorderButtons`).
+- [x] **진단 힌트 원문(낮음)**: AI 메뉴·동기화 실패 진단 기록에 예외 원문(호스트·IP 포함 가능)을 그대로 남김 → Phase 89 진단 요약 규칙(앱 예외는 원문, 그 외는 종류만·호스트 가림) 적용
+  - 결과: `DiagnosticSummaries.exceptionHint` 추가 — 앱 예외(`UserFacingException`)는 원문(200자), 그 밖은 `예외 종류: 호스트·IP 가린 원문`(원문 없으면 종류만). AI 메뉴 추천 실패·핵심 동기화 시간 초과·단계별 동기화 시간 초과 기록과 시작 연결 확인(`LaunchConnectionClassifier`) 진단에 적용.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase101PoliciesTest` 3개·`Phase101DiagnosticHintTest` 4개 추가(전체 524개 통과), `assembleDebug` 성공.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1207,6 +1211,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 101 구현** — 재고 화면 `냉장고 이름 수정`을 방장만(구성원은 비활성·`방장만 변경할 수 있어요`, 역할 모르면 구성원), 카테고리 관리 시트 위·아래 버튼을 순서 바꾸기 진행 중 비활성, 진단 `hint`는 앱 예외만 원문·그 밖은 예외 종류와 호스트·IP 가린 원문(AI 메뉴·동기화 실패·시작 연결 확인). 테스트 7개 추가(전체 524개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase101Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/DiagnosticInterceptor.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/LaunchConnectionDiagnostics.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 101 등록(구현 전)** — 보류 소품목: 재고 화면 이름 변경 권한, 카테고리 순서 변경 중 버튼, 진단 힌트 원문. 서버 쿼리 성능 검토 결과 2인 가족 3년 규모에서 문제 없음(끝난 품목 목록 페이지 나눔·장소 쿼리 가구 조건·사용량 조회 열 축소는 낮음으로 보류). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 100 구현** — 앱 시작 때 알림 예약 다시 맞춤·워커 끝부분 오류에도 다음 예약 유지, 로그아웃 시 작업 취소를 저장소 비우기보다 먼저·요약 알림 지우기(가구 전환 포함)·토큰 없으면 워커가 예약 취소, 알림 누르면 열린 화면 재사용(`SINGLE_TOP`·`onNewIntent`), 예약 지연 올림. 테스트 13개 추가(전체 517개). (`docs/01-planning/02-roadmap.md`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`, `android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/Phase100Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 100 등록(구현 전)** — Android 백그라운드·알림 검토: 알림 예약 복구, 로그아웃 시 알림·작업 정리, 알림 눌러 열기 시 화면 재사용, 예약 시각 올림. (`docs/01-planning/02-roadmap.md`)

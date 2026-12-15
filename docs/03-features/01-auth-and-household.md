@@ -71,7 +71,7 @@
 | 방장 넘기기 (Phase 59) | O | X |
 | 가구 탈퇴 | (다른 구성원이 있으면 방장을 넘긴 뒤 가능) | O |
 
-- **앱의 방장 전용 동작 (Phase 93, Android)**: 서버가 방장에게만 허용(`403`)하는 동작은 화면에서도 구성원에게 막습니다(`HouseholdRolePolicy`, 역할을 모르면 구성원으로 봄). `전체` 탭 초대 코드 시트는 구성원에게 발급 버튼 대신 `초대 코드는 방장만 발급할 수 있어요`를 보여 주고 메뉴 행에는 `방장만 발급`을 표시합니다. `내 정보 · 냉장고 이름` 시트의 냉장고 이름은 구성원에게 읽기 전용(비활성)이며 `방장만 변경할 수 있어요` 안내를 붙이고, 저장할 때 냉장고 이름은 보내지 않습니다.
+- **앱의 방장 전용 동작 (Phase 93, Android)**: 서버가 방장에게만 허용(`403`)하는 동작은 화면에서도 구성원에게 막습니다(`HouseholdRolePolicy`, 역할을 모르면 구성원으로 봄). `전체` 탭 초대 코드 시트는 구성원에게 발급 버튼 대신 `초대 코드는 방장만 발급할 수 있어요`를 보여 주고 메뉴 행에는 `방장만 발급`을 표시합니다. `내 정보 · 냉장고 이름` 시트의 냉장고 이름은 구성원에게 읽기 전용(비활성)이며 `방장만 변경할 수 있어요` 안내를 붙이고, 저장할 때 냉장고 이름은 보내지 않습니다. **Phase 101**: `냉장고` 탭 상단 가구 메뉴의 `냉장고 이름 수정`도 같은 규칙으로 구성원에게 비활성·`방장만 변경할 수 있어요` 안내를 붙이고 이름 변경 창을 열지 않습니다(창이 열린 채 방장 위임·가구 전환으로 역할이 바뀌면 닫음, `InventoryHouseholdRename`).
 - **프로필·지역 시트 저장 결과 (Phase 93, Android)**: `내 정보 · 냉장고 이름` 시트는 바뀐 값만(`ProfileSaveRequest`) 한 번의 `MainViewModel.updateProfile`로 닉네임 → 냉장고 이름 순서로 보내고, 결과를 한 안내로 합칩니다(`닉네임과 냉장고 이름을 변경했습니다.`, 한쪽 실패면 `닉네임을 변경했습니다.` + `냉장고 이름: …`, `ProfileSaveOutcome`). 저장 중에는 `저장하는 중...`·버튼 비활성, 모두 성공했을 때만 시트를 닫고, 실패하면 입력을 둔 채 시트 안에 이유를 보여 줍니다(성공한 쪽은 다시 보내지 않음). `동네 · 단골 마트` 시트도 결과 콜백으로 성공했을 때만 닫습니다. 두 시트와 다른 설정 시트의 열림 상태·입력은 `rememberSaveable`로 보존합니다.
 
 ### 2.2.1 방장 넘기기와 소유자 없는 가구 방지 (Phase 59)
@@ -114,6 +114,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 101: `냉장고` 탭 가구 메뉴의 `냉장고 이름 수정`도 방장만(구성원·역할 모름은 비활성·`방장만 변경할 수 있어요`, 역할이 바뀌면 열린 창 닫음)(2.2) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase101Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt` |
 | 2026-12-15 | Phase 93: 초대 코드 붙여넣기는 공유 문장에서 서버 글자 8자리 코드를 찾아 넣고(없으면 영문·숫자 앞 8자), 직접 입력은 영문·숫자만 대문자 8자·영문 키보드·자동 수정 끔·`이동` 키로 참여, 구성원에게 초대 코드 발급 숨김·냉장고 이름 읽기 전용(`방장만 변경할 수 있어요`), 프로필 시트는 한 번의 요청으로 저장하고 안내를 합쳐 성공했을 때만 닫음(지역 시트도), 로그인·가구 설정 입력과 설정 시트 `rememberSaveable`, 초대 코드 만료 시각·남은 횟수 표시·만료 시 지우기·발급 중 막기, 만들기/참여 진행 표시 분리, 완료 키로 제출·입력칸 이름·48dp·`Role.Tab`(2.1, 2.2, 2.3) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase93Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 91: 초대 참여는 가구 잠금 뒤 초대를 다시 읽어 지워졌으면 `404 INVALID_INVITE_CODE`·만료 재확인, 사용자당 가구(소속) 20개 상한 `409 HOUSEHOLD_LIMIT_REACHED`(생성·참여, 사용자 단위 잠금), 요청 문자열 NUL 문자 `422` | `server/src/routes/households.rs`, `server/src/services/household_lock.rs`, `server/src/extract.rs`, `server/src/routes/auth/fields.rs`, `server/tests/phase91_hardening.rs` |
 | 2026-12-15 | Phase 90: 로그인 시도를 비밀번호 검사 전에 먼저 세어 동시 시도도 잠금 상한까지만 검사, 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, 초과 대기 시 `503 AUTH_BUSY`), 가입 마감 여부를 등록코드보다 먼저 확인 | `server/src/routes/auth.rs`, `server/src/state.rs`, `server/src/config.rs` |

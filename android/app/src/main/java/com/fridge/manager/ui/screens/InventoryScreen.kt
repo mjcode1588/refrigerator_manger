@@ -166,6 +166,7 @@ import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
+import com.fridge.manager.ui.main.InventoryHouseholdRename
 import com.fridge.manager.ui.main.InventorySearch
 import com.fridge.manager.ui.main.ItemEditSaveOutcome
 import com.fridge.manager.ui.main.QuantityStepDecision
@@ -277,6 +278,9 @@ fun InventoryScreen(
         detailTargetItemId?.let { id -> items.find { it.id == id } }
     }
     val currentHouseholdName = households.find { it.id == currentHouseholdId }?.name ?: "우리집 냉장고"
+    // Phase 101: 이름 변경은 방장만(서버 `403`). 역할을 모르면 구성원으로 본다(Phase 93 규칙)
+    val currentHouseholdRole = households.find { it.id == currentHouseholdId }?.role
+    val renameEntry = InventoryHouseholdRename.entry(currentHouseholdRole)
     val hasActiveFilters = selectedLocationId != null ||
         selectedCategory != null ||
         expiryFilter != ExpiryQuickFilter.ALL ||
@@ -515,14 +519,31 @@ fun InventoryScreen(
                                         Icon(
                                             imageVector = Icons.Outlined.Edit,
                                             contentDescription = null,
-                                            tint = FreshKitchenColors.Primary,
+                                            tint = if (renameEntry.enabled) {
+                                                FreshKitchenColors.Primary
+                                            } else {
+                                                FreshKitchenColors.TextMuted
+                                            },
                                             modifier = Modifier.size(18.dp),
                                         )
                                     },
-                                    text = { Text("냉장고 이름 수정") },
+                                    text = {
+                                        Column {
+                                            Text("냉장고 이름 수정")
+                                            renameEntry.hint?.let { hint ->
+                                                Text(
+                                                    text = hint,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = FreshKitchenColors.TextMuted,
+                                                )
+                                            }
+                                        }
+                                    },
+                                    // Phase 101: 구성원에게는 비활성 + `방장만 변경할 수 있어요`
+                                    enabled = renameEntry.enabled,
                                     onClick = {
                                         showHouseholdMenu = false
-                                        showEditHouseholdNameDialog = true
+                                        if (renameEntry.enabled) showEditHouseholdNameDialog = true
                                     },
                                 )
                             }
@@ -1010,6 +1031,13 @@ fun InventoryScreen(
             onDeleteLocation = onDeleteLocation,
             isReordering = isReorderingLocations,
         )
+    }
+
+    // Phase 101: 창이 열린 채 역할이 바뀌면(방장 위임·가구 전환) 닫는다
+    LaunchedEffect(currentHouseholdRole, showEditHouseholdNameDialog) {
+        if (showEditHouseholdNameDialog && !InventoryHouseholdRename.canOpenDialog(currentHouseholdRole)) {
+            showEditHouseholdNameDialog = false
+        }
     }
 
     if (showEditHouseholdNameDialog) {

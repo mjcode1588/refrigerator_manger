@@ -341,6 +341,13 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase100PoliciesTest' --tests '*Phase100ExpiryWorkerTest'`
 - 앱이 열려 있을 때 알림을 누르면 입력 중이던 시트가 남은 채 `임박` 목록이 열리는지, 로그아웃 뒤 알림창이 비는지, 작업 기록을 지운 뒤 앱을 다시 켜면 예약이 되살아나는지는 실기기에서 확인합니다(`onNewIntent`·Compose 흐름과 `MainViewModel` 시작 예약은 단위 테스트 없음).
 
+### 3.24 재고 화면 이름 변경 권한·순서 버튼 진행 중 비활성·진단 힌트 요약 테스트 (Phase 101, `src/test`)
+
+- **`Phase101PoliciesTest`(3개, 순수 JVM)**: 재고 화면 `냉장고 이름 수정`은 방장(대소문자 무시)만 활성, 구성원·역할 모름(`null`·빈 값·모르는 값)은 비활성·`방장만 변경할 수 있어요`·창 열지 않음(`InventoryHouseholdRename`), 순서 바꾸기 진행 중이면 위·아래 모두 비활성, 처음은 위로·끝은 아래로·하나뿐이면 둘 다 못 감(`ReorderButtons`).
+- **`Phase101DiagnosticHintTest`(4개, 순수 JVM)**: 앱 예외(`UserFacingException`)는 원문 그대로, 그 밖은 `예외 종류: 원문`에서 호스트·IP를 `<host>`로 가림, 원문 없으면 종류만·200자 상한(`DiagnosticSummaries.exceptionHint`), 시작 연결 확인 분류(`LaunchConnectionClassifier`)도 같은 규칙.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase101PoliciesTest' --tests '*Phase101DiagnosticHintTest'`
+- 구성원 계정으로 재고 화면 가구 메뉴의 `냉장고 이름 수정`이 비활성·안내로 보이는지, 카테고리 위·아래를 누른 직후 버튼이 잠깐 비활성되는지는 실기기에서 확인합니다(Compose 흐름과 `MainViewModel` 진단 기록은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -420,6 +427,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 101 반영** — 3.24절 신설(7개: `Phase101PoliciesTest` 3, `Phase101DiagnosticHintTest` 4). 전체 `testDebugUnitTest` 524개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase101PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase101DiagnosticHintTest.kt`)
 - **2026-12-15**: **Phase 100 반영** — 3.23절 신설(13개: `Phase100PoliciesTest` 9, `Phase100ExpiryWorkerTest` 4). 전체 `testDebugUnitTest` 517개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/Phase100PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase100ExpiryWorkerTest.kt`)
 - **2026-12-15**: **Phase 98 반영** — 3.22절 신설(10개: `Phase98PoliciesTest` 9, `Phase98SavedStateTest` 1). 전체 `testDebugUnitTest` 504개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase98PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase98SavedStateTest.kt`)
 - **2026-12-15**: **Phase 97 반영** — 통합 1개(`phase97_runtime.rs`: APK 응답 gzip 제외·`Content-Length` 유지, JSON 목록은 gzip), 단위 1개(사진 보관 일수 최소 1일). 단위 72개 + 통합 234개 = 306개, SQLite·PostgreSQL 16 각각 통과. `Caddyfile`은 Caddy 2.8.4 `caddy validate`로 확인.
