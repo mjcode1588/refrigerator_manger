@@ -1706,12 +1706,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `Phase133PoliciesTest` 5개 추가, `AiItemImportTest` 프롬프트 검사에 제조일자 규칙 추가(전체 692개 통과), `assembleDebug` 성공. 실기기 확인은 미실시.
 - 보류: 묶음 추가·수정 창의 지난 날짜 확인(Phase 132와 같은 파일 — 이어서 반영), 이미 저장된 데이터 수정은 사용자가 품목 상세의 해당 병(묶음)에서 기한 수정
 
+### Phase 134: 묶음 추가·수정 창과 품목 수정 시트의 지난 날짜 확인 (Android)
+2026-12-15 Phase 133에서 보류한 항목입니다(Phase 132와 같은 파일이라 미룸).
+- [ ] **묶음 창 지난 날짜 확인**: `유통기한 다른 병 추가`·묶음 수정 창에서 기한이 오늘(KST) 이전이면 저장 전에 `이미 지난 날짜예요. 이대로 저장할까요?` 확인(날짜 고치기·그대로 저장)
+- [ ] **품목 수정 시트 지난 날짜 확인**: 묶음이 1개라 기한을 바꿀 수 있는 수정 시트에서 기한을 오늘 이전으로 바꾸면 같은 확인
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 134 등록(구현 전)** — Phase 133 보류분: 묶음 추가·수정 창과 품목 수정 시트의 지난 날짜 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 133 구현** — Android: AI 프롬프트에 제조일자·생산일·포장일·로트 번호 구분과 `제조일로부터 N개월` 계산, 지난 날짜면 다시 확인·확실하지 않으면 `null`·memo에 제조일 규칙 추가. AI 가져오기에서 오늘(KST)보다 이전 기한은 채우지 않고 `기한 없음`으로 두고 안내·`이 날짜 그대로 쓰기`(품목마다, 저장 상태 보존). `등록하기`·`기존 품목에 묶음 추가` 전에 지난 날짜(추가 묶음 포함)면 `이미 지난 날짜예요` 확인. JVM 테스트 5개 추가(전체 692개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase133Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/AiItemImport.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 133 등록(구현 전)** — 사용자 제보(기한 많이 남은 올리브유가 `D+839 만료`): AI 프롬프트 제조일자 구분, AI 가져오기 지난 날짜 확인, 등록 시 지난 날짜 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 132 구현** — Android: 품목 `수정` 시트에 `유통기한 다른 병 추가`(상세 시트와 같은 묶음 추가 창·콜백·`lot-add:<itemId>` 저장 추적, 보관 중 품목만, 묶음 50개면 끄고 안내), 성공 뒤 시트 유지·새 품목 값으로 수량·기한 입력과 비교 기준 맞춤(그동안·묶음 2개 이상이면 수량·기한 안 보냄), 잠긴 품목에 합계·대표 기한과 묶음별 관리 안내, 상세 시트 묶음 1개로 접혀 있어도 `유통기한 다른 병 추가` 바로 표시, `묶음 추가` 버튼·창 제목을 `유통기한 다른 병 추가`로. JVM 테스트 8개 추가(전체 695개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase132Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase132PoliciesTest.kt`, `docs/03-features/06-item-lots.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
