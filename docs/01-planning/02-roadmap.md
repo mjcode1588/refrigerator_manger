@@ -1194,12 +1194,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase100PoliciesTest` 9개, `Phase100ExpiryWorkerTest` 4개(Robolectric·WorkManager 테스트 도구) 추가, 전체 `testDebugUnitTest` 517개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
+### Phase 101: 보류 소품목 정리 — 재고 화면 이름 변경 권한, 카테고리 순서 변경 중 버튼, 진단 힌트 원문 (Android)
+2026-12-15 Phase 88·89·93에서 보류한 작은 항목입니다.
+- [ ] **재고 화면 냉장고 이름 변경(낮음~중간)**: Phase 93에서 설정 화면은 방장만 바꾸게 했지만 재고 화면의 이름 변경 창은 구성원에게도 열려 항상 `403` → 같은 권한 규칙 적용
+- [ ] **카테고리 순서 변경 중 버튼(낮음)**: 카테고리 관리 시트의 위·아래 버튼이 진행 중에도 눌림(뷰모델이 무시하지만 눌린 것처럼 보임) → 진행 중 비활성화
+- [ ] **진단 힌트 원문(낮음)**: AI 메뉴·동기화 실패 진단 기록에 예외 원문(호스트·IP 포함 가능)을 그대로 남김 → Phase 89 진단 요약 규칙(앱 예외는 원문, 그 외는 종류만·호스트 가림) 적용
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 101 등록(구현 전)** — 보류 소품목: 재고 화면 이름 변경 권한, 카테고리 순서 변경 중 버튼, 진단 힌트 원문. 서버 쿼리 성능 검토 결과 2인 가족 3년 규모에서 문제 없음(끝난 품목 목록 페이지 나눔·장소 쿼리 가구 조건·사용량 조회 열 축소는 낮음으로 보류). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 100 구현** — 앱 시작 때 알림 예약 다시 맞춤·워커 끝부분 오류에도 다음 예약 유지, 로그아웃 시 작업 취소를 저장소 비우기보다 먼저·요약 알림 지우기(가구 전환 포함)·토큰 없으면 워커가 예약 취소, 알림 누르면 열린 화면 재사용(`SINGLE_TOP`·`onNewIntent`), 예약 지연 올림. 테스트 13개 추가(전체 517개). (`docs/01-planning/02-roadmap.md`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`, `android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/Phase100Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 100 등록(구현 전)** — Android 백그라운드·알림 검토: 알림 예약 복구, 로그아웃 시 알림·작업 정리, 알림 눌러 열기 시 화면 재사용, 예약 시각 올림. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 99 구현** — API 명세·환경 변수 예시를 코드와 맞춤: 메뉴 추천 하루 횟수 기본 3회, 빠진 오류 코드(인증 공통·가입·갱신·장소·카테고리·`INVALID_CATEGORY`·AI 오류(동기 HTTP·비동기 `error_code`)·릴리즈·진단·의견), 로그아웃 본문·`403`, 최신 버전 `min_android_version_code`, 진단 본문 자름, 냉장고로 옮기기 `location_id` 필수, 사진 조회 호환 경로, `.env.example` 누락 키 20개 주석 추가. 코드 변경 없음. (`docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`, `server/.env.example`)
