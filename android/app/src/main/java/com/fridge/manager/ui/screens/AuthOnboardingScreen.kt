@@ -93,6 +93,12 @@ fun AuthOnboardingScreen(
     onJoinHousehold: (String) -> Unit,
     // Phase 72: 우리집 만들기·참여 요청 중(두 번 눌러 가구가 2개 생기지 않게 버튼 비활성)
     isSettingUpHousehold: Boolean = false,
+    // Phase 84: 토큰은 있는데 가구 id 가 없을 때 가구 다시 확인 중·실패 안내(실패하면 만들기·참여 대신 다시 확인·로그아웃)
+    isCheckingHousehold: Boolean = false,
+    householdCheckError: String? = null,
+    onRetryHouseholdCheck: () -> Unit = {},
+    onLogout: () -> Unit = {},
+    isLoggingOut: Boolean = false,
 ) {
     val clipboardManager = LocalClipboardManager.current
     var authTab by remember { mutableIntStateOf(0) } // 0: 로그인, 1: 가족 등록
@@ -468,6 +474,14 @@ fun AuthOnboardingScreen(
                 color = FreshKitchenColors.TextMuted,
                 textAlign = TextAlign.Center,
             )
+        } else if (isCheckingHousehold || householdCheckError != null) {
+            HouseholdRecheckCard(
+                isChecking = isCheckingHousehold,
+                errorMessage = householdCheckError,
+                onRetry = onRetryHouseholdCheck,
+                onLogout = onLogout,
+                isLoggingOut = isLoggingOut,
+            )
         } else {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -761,6 +775,83 @@ fun AuthOnboardingScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * Phase 84: 로그인은 되어 있지만 가구 정보를 아직 확인하지 못한 경우. 확인 전에는 가구 만들기·참여를 보여 주지 않아
+ * 가구가 있는 사용자가 가구를 하나 더 만들지 않게 하고, 실패하면 `다시 확인`·`로그아웃`을 제공한다.
+ */
+@Composable
+private fun HouseholdRecheckCard(
+    isChecking: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onLogout: () -> Unit,
+    isLoggingOut: Boolean,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = FreshKitchenShapes.Card,
+        color = FreshKitchenColors.SurfaceWhite,
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (isChecking) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    strokeWidth = 3.dp,
+                    color = FreshKitchenColors.Primary,
+                )
+                Text(
+                    text = "우리집 정보를 확인하고 있어요...",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = FreshKitchenColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                Text(
+                    text = "우리집 정보를 확인하지 못했어요",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FreshKitchenColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = errorMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextMuted,
+                    textAlign = TextAlign.Center,
+                )
+                Button(
+                    onClick = onRetry,
+                    enabled = !isLoggingOut,
+                    shape = FreshKitchenShapes.Control,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FreshKitchenColors.Primary,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                ) {
+                    Text("다시 확인", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            androidx.compose.material3.TextButton(
+                onClick = onLogout,
+                enabled = !isLoggingOut,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (isLoggingOut) "로그아웃 중..." else "로그아웃",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FreshKitchenColors.TextSecondary,
+                )
+            }
+        }
     }
 }
 

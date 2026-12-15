@@ -149,6 +149,13 @@ fun TodayMenuScreen(
     // Phase 72: 성공하면 세 번째 인자(onAdded)를 불러 선택을 비운다
     onAddMissingToShopping: (Long, List<MissingIngredient>, () -> Unit) -> Unit,
     isAddingMissing: Boolean = false,
+    // Phase 84: 방금 완료된 추천으로 한 번 전환한 뒤 알린다(탭에 다시 들어와도 고른 추천을 바꾸지 않게)
+    onLatestCompletedConsumed: () -> Unit = {},
+    // Phase 84: 고른 추천 칩을 탭 밖(가구별)에서 기억해 탭에 다시 들어와도 유지한다
+    initialSelectedRecommendationId: Long? = null,
+    onSelectedRecommendationChange: (Long?) -> Unit = {},
+    // Phase 84: 확인이 끊긴 진행 중 추천이 있으면 한도에 닿아도 `다시 시도`로 이어서 확인할 수 있다
+    hasPendingRecommendation: Boolean = false,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -174,7 +181,10 @@ fun TodayMenuScreen(
     var useGps by remember { mutableStateOf(false) }
     var showConditionSheet by remember { mutableStateOf(false) }
     var gpsCoords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var selectedRecommendationId by remember { mutableStateOf<Long?>(null) }
+    var selectedRecommendationId by remember { mutableStateOf(initialSelectedRecommendationId) }
+    LaunchedEffect(selectedRecommendationId) {
+        onSelectedRecommendationChange(selectedRecommendationId)
+    }
 
     // 탭 진입 시 다른 가족 구성원이 받은 오늘 추천 결과 및 일일 잔여 횟수 최신화
     LaunchedEffect(household?.id) {
@@ -194,6 +204,7 @@ fun TodayMenuScreen(
     LaunchedEffect(latestCompletedRecommendationId) {
         if (latestCompletedRecommendationId != null) {
             selectedRecommendationId = latestCompletedRecommendationId
+            onLatestCompletedConsumed()
         }
     }
 
@@ -580,7 +591,7 @@ fun TodayMenuScreen(
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     DiagnosticErrorBannerCard(
                         event = lastMenuError,
-                        onRetry = if (canTriggerGenerate) {
+                        onRetry = if (canTriggerGenerate || (hasPendingRecommendation && !isGenerating)) {
                             { triggerGenerate() }
                         } else {
                             null

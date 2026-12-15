@@ -929,15 +929,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 84: 오프라인·점검 중 저장된 목록 보기, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복 (Android)
 2026-12-15 Android 재고·메뉴·동기화·접속 화면 검토에서 확인한 항목입니다.
-- [ ] **오프라인·점검 중 진입(높음)**: 로그인·가구 정보와 저장된 목록이 있어도 `/health`가 실패하면 연결 화면에서 넘어가지 못함(문서의 "재방문 사용자 오프라인 우선 진입"과 다름) → 강제 업데이트가 아니면 연결 화면에 `저장된 목록 보기`를 두고, 들어가면 연결 상태를 배너로 안내
-- [ ] **연결 화면 자동 재시도(높음)**: 네트워크가 돌아와도 `다시 연결하기`를 눌러야 함 → 연결 화면 실패 상태도 네트워크 복구 때 다시 확인
-- [ ] **로그인 반쯤 성공(중간~높음)**: 토큰 저장 뒤 `/users/me`가 실패하면 가구가 있는 사용자도 `우리집 만들기` 단계에 머물러 가구를 하나 더 만들 수 있음 → 로그인 직후 가구 확인 실패면 세션을 지우고 오류 안내, 토큰은 있는데 가구 id가 없으면 가구 목록을 다시 확인하고 재시도·로그아웃 제공
-- [ ] **가구에서 내보내짐(중간)**: 내보내진 뒤에도 이전 가구의 저장된 목록이 계속 보이고 동기화가 `403`으로 계속 실패 → 가구 목록에 현재 가구가 없거나 동기화가 `403`이면 다른 가구로 바꾸거나(없으면 가구 선택 단계) 그 가구의 저장 데이터를 지움
-- [ ] **메뉴 추천 재시도 중복(중간)**: 확인이 끊긴 뒤 `다시 시도`가 새 추천을 요청해 사용량을 두 번 씀 → 진행 중인 추천 id를 기억해 먼저 상태를 확인하고, 실패·시간 초과 때 추천 목록을 다시 받음
-- [ ] **가구 전환 뒤 늦은 보조 새로고침(중간~낮음)**: 이전 가구의 구성원 수·활동·메뉴가 새 가구 화면에 보일 수 있음 → 반영 전 현재 가구 확인, 전환 때 진행 중 새로고침 취소
-- [ ] **카테고리 동기화 덮어쓰기(낮음)**: 늦게 온 카테고리 응답이 방금 만든 카테고리를 지움 → 품목·장소와 같은 가구별 변경 번호 적용
-- [ ] **재고 화면 작은 문제(낮음)**: 필터 `초기화`가 검색어를 지우지 않음, 앱을 켜 둔 채 자정이 지나면 D-day가 어제 기준, 메뉴 탭에 다시 들어오면 고른 추천이 최근 완료 추천으로 바뀜
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **오프라인·점검 중 진입(높음)**: 로그인·가구 정보와 저장된 목록이 있어도 `/health`가 실패하면 연결 화면에서 넘어가지 못함(문서의 "재방문 사용자 오프라인 우선 진입"과 다름) → 강제 업데이트가 아니면 연결 화면에 `저장된 목록 보기`를 두고, 들어가면 연결 상태를 배너로 안내
+  - 결과: 토큰·가구 id가 있고 실패 원인이 강제 업데이트가 아니면(`ServerConnectionState.Failed.isForceUpdate`, `OfflineEntryPolicy.canEnter`) 연결 화면에 `저장된 목록 보기`를 둠. 누르면 메인 화면(Room 목록)으로 들어가고 위에 동기화 실패 배너와 같은 모양의 연결 상태 배너(점검이면 점검 문구, `다시 시도`)를 보여 줌. 당겨서 새로고침은 먼저 연결을 다시 확인(`refreshFromUser`). 연결되면 배너가 사라지고 평소처럼 동기화, 강제 업데이트로 확인되면 연결 화면으로 돌아감. 로그아웃하면 풀림.
+- [x] **연결 화면 자동 재시도(높음)**: 네트워크가 돌아와도 `다시 연결하기`를 눌러야 함 → 연결 화면 실패 상태도 네트워크 복구 때 다시 확인
+  - 결과: 연결 복구 때 다시 확인할 `밀린 일`(`ReconnectPendingWork.has`)에 연결 화면 실패 상태와 `저장된 목록 보기` 중을 더함. 끊겼다가 돌아오면 1.5초 뒤 `/health`를 다시 확인.
+- [x] **로그인 반쯤 성공(중간~높음)**: 토큰 저장 뒤 `/users/me`가 실패하면 가구가 있는 사용자도 `우리집 만들기` 단계에 머물러 가구를 하나 더 만들 수 있음 → 로그인 직후 가구 확인 실패면 세션을 지우고 오류 안내, 토큰은 있는데 가구 id가 없으면 가구 목록을 다시 확인하고 재시도·로그아웃 제공
+  - 결과: 로그인·가입·체험 로그인이 `FridgeRepository.completeLogin`을 거침. `/users/me`가 실패하면 리프레시 토큰 폐기(4초, 실패 무시)·토큰 삭제 후 `AuthApiException`(`로그인 후 우리집 정보를 확인하지 못했어요. …`). 세션 만료 보관 체크 복원(Phase 64)은 가구 확인 뒤로 옮김. 서버 연결이 확인됐을 때 토큰만 있고 가구 id가 없으면 가구 목록을 다시 확인하고, 확인 중·실패면 가구 만들기·참여 대신 진행 표시 또는 `다시 확인`·`로그아웃`(대기 장보기 체크가 있으면 확인 대화상자)을 보여 줌. 가구가 하나도 없으면 이전 가구 선택을 지움.
+- [x] **가구에서 내보내짐(중간)**: 내보내진 뒤에도 이전 가구의 저장된 목록이 계속 보이고 동기화가 `403`으로 계속 실패 → 가구 목록에 현재 가구가 없거나 동기화가 `403`이면 다른 가구로 바꾸거나(없으면 가구 선택 단계) 그 가구의 저장 데이터를 지움
+  - 결과: `refreshAll`이 받은 가구 목록(품목·보관 장소 동기화가 `403`이면 목록을 다시 받음)에 현재 가구가 없으면 그 가구의 Room 품목·장소·장보기·카테고리를 지우고(`forgetHousehold`, 변경 번호도 올림) 첫 가구로 전환하거나, 남은 가구가 없으면 가구 선택을 지워 가구 만들기·참여 단계로 보냄(`HouseholdMembershipDecision`). 안내 문구를 띄우고 이전 가구의 동기화 오류는 남기지 않음.
+- [x] **메뉴 추천 재시도 중복(중간)**: 확인이 끊긴 뒤 `다시 시도`가 새 추천을 요청해 사용량을 두 번 씀 → 진행 중인 추천 id를 기억해 먼저 상태를 확인하고, 실패·시간 초과 때 추천 목록을 다시 받음
+  - 결과: 진행 중 추천 id를 가구와 함께 기억(`PendingMenuRecommendation`)하고, 다음 시도는 한도·엔진 확인 전에 먼저 그 추천을 조회해 진행 중이면 이어서 확인, 성공이면 그 결과 표시, 실패·`404`면 새로 요청. 진행 중 추천이 있으면 한도에 닿아도 오류 카드 `다시 시도` 가능. 확인 실패·시간 초과 때 `refreshMenuRecommendations()`. `(n/3)` 표시와 멈춤 기준을 `MenuPollRetry.MAX_RETRIES`(3)로 통일(3번 다시 확인 뒤 다음 오류에서 멈춤).
+- [x] **가구 전환 뒤 늦은 보조 새로고침(중간~낮음)**: 이전 가구의 구성원 수·활동·메뉴가 새 가구 화면에 보일 수 있음 → 반영 전 현재 가구 확인, 전환 때 진행 중 새로고침 취소
+  - 결과: `launchSecondaryRefresh`의 구성원 수·활동·월별 통계·추천·AI 상태·사용량 반영을 모두 `householdCheck.ifCurrent(hhId)`로 감쌈. 가구 전환(`resetHouseholdScopedState`)이 `refreshJob`·`secondaryRefreshJob`·메뉴 확인을 바로 취소하고, 핵심 새로고침도 끝난 뒤 현재 가구가 아니면 오류 배너를 쓰지 않음.
+- [x] **카테고리 동기화 덮어쓰기(낮음)**: 늦게 온 카테고리 응답이 방금 만든 카테고리를 지움 → 품목·장소와 같은 가구별 변경 번호 적용
+  - 결과: `categorySyncGuard`(`HouseholdSyncGuard`) 추가. `getCategories`는 번호가 그대로일 때만 Room을 바꾸고 아니면 한 번 더 받음. 추가·수정은 서버 응답을 Room에 바로 넣으며 번호를 올리고, 삭제는 번호만 올림.
+- [x] **재고 화면 작은 문제(낮음)**: 필터 `초기화`가 검색어를 지우지 않음, 앱을 켜 둔 채 자정이 지나면 D-day가 어제 기준, 메뉴 탭에 다시 들어오면 고른 추천이 최근 완료 추천으로 바뀜
+  - 결과: 필터 시트 `초기화`가 검색어도 지우고 검색창을 닫음. 화면에 보이는 동안 다음 KST 자정(+1초)에 날짜를 다시 계산(`KstToday.millisUntilNextMidnight`, `ON_STOP`에 멈춤). 완료 추천 자동 전환 신호는 한 번 쓰면 지우고(`consumeLatestCompletedMenuRecommendation`), 고른 추천 칩은 `MainActivity`에서 가구별로 기억해 탭에 다시 들어와도 유지.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: 17개 추가(`Phase84PoliciesTest` 12, `LoginHouseholdCheckAndCategoryGuardTest` 5). 전체 `testDebugUnitTest` 404개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 - 보류: 로그아웃 중 진행 중인 변경 작업이 Room에 다시 쓰는 문제(세션 범위 작업 관리 필요), 이동·폐기 대화상자가 품목 사본을 쓰는 문제(실패 시 이미 목록을 다시 받음)
 
 ### Phase 85: 배포 뒤 멈춘 AI 추천 작업, 동기 요청 취소, 시간 초과 사용량, 오류 원문 (서버)
@@ -963,6 +972,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 85 구현** — 서버 시작 때 멈춘 AI 추천 작업 정리, 단건·목록 조회 정리, 동기 요청 분리 실행, 시간 초과 예약 추정치, 진행 단계 덮어쓰기 방지, 실패 메시지 원문 제거. `cargo test` SQLite·PostgreSQL 각 289개 통과. (`server/src/routes/menu_recommendations.rs`, `server/src/main.rs`, `server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/tests/ai_menu_api.rs`, `server/tests/ai_menu_agent.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-15**: **Phase 84 구현** — 연결 화면 `저장된 목록 보기`(강제 업데이트 제외)·연결 상태 배너, 연결 화면 실패 상태도 네트워크 복구 때 자동 재확인, 로그인 직후 가구 확인 실패면 세션 삭제·안내와 가구 다시 확인·`다시 확인`·`로그아웃`, 내보내진 가구 감지(목록에 없음·`403`) 시 저장 데이터 삭제 후 다른 가구 또는 가구 선택 단계, 진행 중 AI 추천 이어서 확인(사용량 중복 방지)·`(n/3)` 기준 통일, 보조 새로고침 현재 가구 확인·전환 시 즉시 취소, 카테고리 목록 변경 번호, 필터 초기화 검색어·KST 자정 갱신·고른 추천 유지. JVM 테스트 17개 추가(전체 404개). (`android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase84Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/LaunchConnectionGateScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/MenuRecommendationResume.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 85 등록(구현 전)** — 서버 AI 메뉴 추천 작업 흐름 검토: 배포·재시작 뒤 멈춘 작업, 동기 요청 취소, 시간 초과 사용량, 늦은 진행 단계, 오류 원문 노출. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 83 구현** — 카테고리 확인 공유 잠금(삭제 경합), 월별 통계 오래된 달 `500`, 사진 임시 파일 저장, 업로드 본문 오류 `400`. `cargo test` SQLite·PostgreSQL 각 286개 통과. (`server/src/services/categories.rs`, `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `server/Cargo.toml`, `server/tests/phase83_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 84 등록(구현 전)** — Android 재고·메뉴·동기화·접속 화면 검토: 오프라인·점검 중 저장된 목록 보기, 연결 화면 자동 재시도, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복, 늦은 보조 새로고침, 카테고리 동기화, 재고 화면 작은 문제. (`docs/01-planning/02-roadmap.md`)

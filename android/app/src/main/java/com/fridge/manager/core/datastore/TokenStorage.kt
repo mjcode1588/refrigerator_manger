@@ -61,6 +61,13 @@ class TokenStorage @Inject constructor(
         }
     }
 
+    /** Phase 84: 내보내져 남은 가구가 없으면 현재 가구 선택을 지워 가구 선택 단계로 보낸다. */
+    suspend fun clearCurrentHouseholdId() {
+        context.authDataStore.edit { prefs ->
+            prefs.remove(keyHouseholdId)
+        }
+    }
+
     suspend fun saveNickname(nickname: String) {
         context.authDataStore.edit { prefs ->
             prefs[keyNickname] = nickname

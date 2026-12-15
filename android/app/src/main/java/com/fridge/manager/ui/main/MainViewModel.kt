@@ -21,6 +21,7 @@ import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.NetworkAvailabilityMonitor
 import com.fridge.manager.core.network.NetworkErrorMessages
+import com.fridge.manager.core.network.ReconnectPendingWork
 import com.fridge.manager.core.network.ReconnectSyncDecider
 import com.fridge.manager.core.network.CreateDiagnosticReportRequest
 import com.fridge.manager.core.network.CreateItemRequest
@@ -50,6 +51,8 @@ import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.menu.AiProviderPreference
 import com.fridge.manager.domain.menu.AiUsageLogic
 import com.fridge.manager.domain.menu.MenuFailureKind
+import com.fridge.manager.domain.menu.MenuPollRetry
+import com.fridge.manager.domain.menu.PendingMenuRecommendation
 import com.fridge.manager.domain.menu.MissingShoppingMessage
 import com.fridge.manager.domain.menu.TodayMenuLogic
 import com.fridge.manager.domain.model.AiUsageOverview
@@ -265,6 +268,28 @@ class MainViewModel @Inject constructor(
     )
     val serverConnectionState: StateFlow<ServerConnectionState> = _serverConnectionState.asStateFlow()
 
+    /**
+     * Phase 84: 연결 화면에서 `저장된 목록 보기`로 들어왔는지(오프라인·점검 중 진입).
+     * 연결 확인이 성공하면 풀리고, 강제 업데이트가 필요하다고 확인되면 연결 화면으로 돌아간다.
+     */
+    private val _offlineEntry = MutableStateFlow(false)
+    val offlineEntry: StateFlow<Boolean> = _offlineEntry.asStateFlow()
+
+    /** Phase 84: 토큰은 있는데 가구 id 가 없을 때 가구 다시 확인 상태(가구 선택 단계의 `다시 확인`·`로그아웃`). */
+    private val _householdRecheck = MutableStateFlow<HouseholdRecheckState>(HouseholdRecheckState.Idle)
+    val householdRecheck: StateFlow<HouseholdRecheckState> = _householdRecheck.asStateFlow()
+
+    /** Phase 84: 확인이 끊긴 진행 중 AI 추천. `다시 시도`는 새로 요청하지 않고 먼저 이 추천을 확인한다. */
+    private val pendingMenuRecommendation = PendingMenuRecommendation()
+    val hasPendingMenuRecommendation: StateFlow<Boolean> = combine(
+        pendingMenuRecommendation.pending,
+        currentHouseholdId,
+    ) { pending, hhId -> pending != null && pending.householdId == hhId }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Phase 84: 화면에 보이는 동안 다음 KST 자정에 D-day 기준 날짜를 다시 계산하는 작업 */
+    private var midnightTickJob: Job? = null
+
     init {
         checkServerConnectionOnLaunch()
         observeReconnectForSync()
@@ -277,6 +302,20 @@ class MainViewModel @Inject constructor(
      */
     fun onAppStart() {
         kstToday.refresh()
+        // Phase 84: 켜 둔 채 자정을 넘겨도(화면에 보이는 동안) D-day 를 새 날짜로 다시 계산한다
+        midnightTickJob?.cancel()
+        midnightTickJob = viewModelScope.launch {
+            while (true) {
+                delay(kstToday.millisUntilNextMidnight() + MIDNIGHT_TICK_SLACK_MS)
+                kstToday.refresh()
+            }
+        }
+    }
+
+    /** Phase 84: 화면이 보이지 않게 되면(`ON_STOP`) 자정 확인을 멈춘다. 다시 보이면 [onAppStart] 에서 확인한다. */
+    fun onAppStop() {
+        midnightTickJob?.cancel()
+        midnightTickJob = null
     }
 
     /**
@@ -306,8 +345,14 @@ class MainViewModel @Inject constructor(
         val decider = ReconnectSyncDecider()
         viewModelScope.launch {
             networkAvailabilityMonitor.isOnline.collectLatest { online ->
-                val hasPendingWork = _syncError.value != null ||
-                    tokenStorage.getCurrentHouseholdId()?.let { repository.hasPendingShoppingPurchases(it) } == true
+                // Phase 84: 연결 화면 실패 상태·저장된 목록 보기 중에도 연결이 돌아오면 다시 확인한다
+                val hasPendingWork = ReconnectPendingWork.has(
+                    serverCheckFailed = _serverConnectionState.value is ServerConnectionState.Failed,
+                    offlineEntry = _offlineEntry.value,
+                    hasSyncError = _syncError.value != null,
+                    hasPendingPurchases = tokenStorage.getCurrentHouseholdId()
+                        ?.let { repository.hasPendingShoppingPurchases(it) } == true,
+                )
                 if (!decider.onConnectivityChanged(online, hasPendingWork)) return@collectLatest
                 delay(RECONNECT_SYNC_DELAY_MS)
                 when {
@@ -340,6 +385,9 @@ class MainViewModel @Inject constructor(
             healthOutcome.onSuccess { health ->
                 _appUpdateInfo.value = repository.extractAppUpdateInfo(health)
                 _serverConnectionState.value = ServerConnectionState.Connected
+                // Phase 84: 연결되면 저장된 목록 보기(제한 모드)를 풀고 평소처럼 동기화한다
+                _offlineEntry.value = false
+                recheckHouseholdIfMissing()
             }.onFailure { err ->
                 if (err is CancellationException && err !is TimeoutCancellationException) {
                     throw err
@@ -380,9 +428,73 @@ class MainViewModel @Inject constructor(
                     logPreview = LaunchConnectionClassifier.formatLogPreview(recordedEvent),
                     isMaintenance = classified.isMaintenance,
                     attempt = attempt,
+                    isForceUpdate = classified.isForceUpdate,
                 )
+                // Phase 84: 강제 업데이트가 필요하면 저장된 목록 보기 중이어도 연결 화면으로 돌아가 막는다
+                if (classified.isForceUpdate) _offlineEntry.value = false
             }
         }
+    }
+
+    /**
+     * Phase 84: 연결 화면의 `저장된 목록 보기`. 로그인·가구 정보가 있고 강제 업데이트가 아니면
+     * 기기에 저장된 목록으로 메인 화면에 들어간다(상단 배너로 연결 상태 안내).
+     */
+    fun enterSavedListMode() = viewModelScope.launch {
+        val allowed = OfflineEntryPolicy.canEnter(
+            state = _serverConnectionState.value,
+            hasToken = !tokenStorage.getAccessToken().isNullOrBlank(),
+            householdId = tokenStorage.getCurrentHouseholdId(),
+        )
+        if (allowed) _offlineEntry.value = true
+    }
+
+    /**
+     * Phase 84: 당겨서 새로고침·배너 `다시 시도`. 서버에 연결되지 않은 상태(저장된 목록 보기)면 먼저 연결을 다시 확인하고,
+     * 연결되면 화면이 평소처럼 동기화한다.
+     */
+    fun refreshFromUser() {
+        if (_serverConnectionState.value is ServerConnectionState.Connected) {
+            refreshAll(force = true, showIndicator = true)
+        } else if (_serverConnectionState.value is ServerConnectionState.Failed) {
+            checkServerConnectionOnLaunch()
+        }
+    }
+
+    /** Phase 84: 앱 시작 때 토큰은 있는데 가구 id 가 없으면(로그인 반쯤 성공 등) 가구 목록을 다시 확인한다. */
+    private fun recheckHouseholdIfMissing() {
+        viewModelScope.launch {
+            if (tokenStorage.getAccessToken().isNullOrBlank()) return@launch
+            if (tokenStorage.getCurrentHouseholdId() != null) return@launch
+            recheckHouseholdNow()
+        }
+    }
+
+    /** Phase 84: 가구 선택 단계의 `다시 확인` */
+    fun retryHouseholdCheck() {
+        viewModelScope.launch { recheckHouseholdNow() }
+    }
+
+    private suspend fun recheckHouseholdNow() {
+        if (_householdRecheck.value == HouseholdRecheckState.Checking) return
+        _householdRecheck.value = HouseholdRecheckState.Checking
+        runCatchingCancellable { repository.fetchAndSelectHousehold() }
+            .onSuccess { list ->
+                _households.value = list
+                _householdRecheck.value = HouseholdRecheckState.Idle
+                // 가구가 골라졌으면 화면이 가구 id 변화를 보고 동기화한다
+                if (tokenStorage.getCurrentHouseholdId() != null) {
+                    runCatchingCancellable { ensureNotificationScheduleSynced() }
+                }
+            }
+            .onFailure { err ->
+                // 확인하는 사이 로그아웃했으면 안내하지 않는다
+                _householdRecheck.value = if (tokenStorage.getAccessToken().isNullOrBlank()) {
+                    HouseholdRecheckState.Idle
+                } else {
+                    HouseholdRecheckState.Failed(readableError(err, HOUSEHOLD_RECHECK_FAILED_MESSAGE))
+                }
+            }
     }
 
     private fun isDeviceNetworkAvailable(): Boolean {
@@ -594,6 +706,7 @@ class MainViewModel @Inject constructor(
             handlePendingSessionExpiry()
             runCatchingCancellable {
                 sessionMutex.withLock { authBlock() }
+                _householdRecheck.value = HouseholdRecheckState.Idle
             }.onFailure { err ->
                 _message.value = when (err) {
                     is AuthApiException -> err.message
@@ -653,19 +766,13 @@ class MainViewModel @Inject constructor(
                 try {
                     runCatching { ensureNotificationScheduleSynced() }
                     var coreFailureReason: String? = null
+                    var membershipChanged = false
                     try {
                         // 1단계: 냉장고·장보기 핵심 데이터만 병렬 동기화 (개별 10초 / 전체 12초 하드 타임아웃)
                         withTimeout(CORE_REFRESH_TIMEOUT_MS) {
                             supervisorScope {
                                 val householdsDeferred = async {
-                                    runStepWithTimeout {
-                                        val full = repository.getFullHouseholds()
-                                        if (full.isNotEmpty()) {
-                                            _households.value = full
-                                        } else if (_households.value.isEmpty()) {
-                                            _households.value = repository.fetchAndSelectHousehold()
-                                        }
-                                    }
+                                    runStepWithTimeout { repository.getFullHouseholds() }
                                 }
                                 val locationsDeferred = async {
                                     runStepWithTimeout { repository.syncLocations(hhId) }
@@ -692,6 +799,19 @@ class MainViewModel @Inject constructor(
                                 recordStepTimeoutIfNeeded("categories", categoriesResult)
                                 recordStepTimeoutIfNeeded("shopping", shoppingResult)
 
+                                // Phase 84: 가구 목록에 현재 가구가 없거나 동기화가 403 이면(내보내짐) 가구를 다시 확인한다
+                                val forbidden = isForbidden(locResult.exceptionOrNull()) ||
+                                    isForbidden(itemsResult.exceptionOrNull())
+                                val membershipList = if (forbidden) {
+                                    runStepWithTimeout { repository.getFullHouseholds() }.getOrNull()
+                                } else {
+                                    householdsResult.getOrNull()
+                                }
+                                if (membershipList != null && applyHouseholdMembership(hhId, membershipList)) {
+                                    membershipChanged = true
+                                    return@supervisorScope
+                                }
+
                                 val firstCoreError = locResult.exceptionOrNull() ?: itemsResult.exceptionOrNull()
                                 if (firstCoreError != null) {
                                     coreFailureReason = formatSyncFailureReason(firstCoreError)
@@ -712,6 +832,11 @@ class MainViewModel @Inject constructor(
                         coreFailureReason = "서버 응답이 12초 이상 지연되어 오프라인 캐시를 표시 중입니다."
                     }
 
+                    if (membershipChanged) {
+                        // 가구를 바꿨거나 가구 선택 단계로 보냈다 — 이전 가구의 오류·보조 데이터는 반영하지 않는다
+                        return@launch
+                    }
+                    if (!isCurrentHousehold(hhId)) return@launch
                     if (coreFailureReason != null) {
                         _syncError.value = coreFailureReason
                         _message.value = "동기화 실패 (오프라인 캐시 표시 중)"
@@ -735,34 +860,41 @@ class MainViewModel @Inject constructor(
         secondaryRefreshJob?.cancel()
         secondaryRefreshJob = viewModelScope.launch {
             supervisorScope {
+                // Phase 84: 응답이 늦게 와 그사이 가구를 바꿨으면 이전 가구 값을 새 가구 화면에 쓰지 않는다
                 async {
                     runStepWithTimeout {
-                        _memberCount.value = repository.getMembersCount(hhId)
+                        val count = repository.getMembersCount(hhId)
+                        householdCheck.ifCurrent(hhId) { _memberCount.value = count }
                     }
                 }
                 async {
                     runStepWithTimeout {
-                        _activities.value = repository.getActivities(hhId)
+                        val list = repository.getActivities(hhId)
+                        householdCheck.ifCurrent(hhId) { _activities.value = list }
                     }
                 }
                 async {
                     runStepWithTimeout {
-                        _monthlyStats.value = repository.getMonthlyItemStats(hhId)
+                        val stats = repository.getMonthlyItemStats(hhId)
+                        householdCheck.ifCurrent(hhId) { _monthlyStats.value = stats }
                     }
                 }
                 async {
                     runStepWithTimeout {
-                        _menuRecommendations.value = repository.getMenuRecommendations(hhId)
+                        val list = repository.getMenuRecommendations(hhId)
+                        householdCheck.ifCurrent(hhId) { _menuRecommendations.value = list }
                     }
                 }
                 async {
                     runStepWithTimeout {
-                        _aiMenuStatus.value = repository.getAiMenuStatus(hhId)
+                        val status = repository.getAiMenuStatus(hhId)
+                        householdCheck.ifCurrent(hhId) { _aiMenuStatus.value = status }
                     }
                 }
                 async {
                     runStepWithTimeout {
-                        _aiUsage.value = repository.getAiMenuUsage(hhId)
+                        val usage = repository.getAiMenuUsage(hhId)
+                        householdCheck.ifCurrent(hhId) { _aiUsage.value = usage }
                     }
                 }
                 if (BuildConfig.ENABLE_IN_APP_APK_UPDATER) {
@@ -774,6 +906,34 @@ class MainViewModel @Inject constructor(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private fun isForbidden(err: Throwable?): Boolean = (err as? HttpException)?.code() == 403
+
+    /**
+     * Phase 84: 가구 목록을 반영하고, 현재 가구([hhId])가 목록에 없으면(내보내짐·삭제) 그 가구의 저장된 목록을 지운 뒤
+     * 다른 가구로 바꾸거나(첫 가구) 남은 가구가 없으면 가구 선택 단계로 보낸다. 가구를 바꿨으면 `true`.
+     * 그사이 사용자가 다른 가구로 바꿨으면 목록만 반영한다.
+     */
+    private suspend fun applyHouseholdMembership(hhId: Long, households: List<HouseholdInfo>): Boolean {
+        _households.value = households
+        if (!isCurrentHousehold(hhId)) return false
+        return when (val decision = HouseholdMembershipDecision.decide(hhId, households)) {
+            HouseholdMembershipDecision.Keep -> false
+            is HouseholdMembershipDecision.SwitchTo -> {
+                runCatchingCancellable { repository.forgetHousehold(hhId) }
+                _message.value = REMOVED_FROM_HOUSEHOLD_SWITCHED_MESSAGE
+                switchHousehold(decision.householdId)
+                true
+            }
+            HouseholdMembershipDecision.NoHousehold -> {
+                runCatchingCancellable { repository.forgetHousehold(hhId) }
+                tokenStorage.clearCurrentHouseholdId()
+                resetHouseholdScopedState()
+                _message.value = REMOVED_FROM_HOUSEHOLD_NO_HOUSEHOLD_MESSAGE
+                true
             }
         }
     }
@@ -837,6 +997,15 @@ class MainViewModel @Inject constructor(
         private const val RECONNECT_SYNC_DELAY_MS = 1_500L
         internal const val SYNC_FAILURE_FALLBACK = "동기화에 실패해 오프라인 캐시를 표시 중입니다."
         internal const val SESSION_EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
+
+        /** Phase 84: 자정 직후 확인이 KST 날짜 경계보다 조금 늦게 실행되도록 더하는 여유 */
+        private const val MIDNIGHT_TICK_SLACK_MS = 1_000L
+        internal const val HOUSEHOLD_RECHECK_FAILED_MESSAGE =
+            "우리집 정보를 확인하지 못했어요. 연결을 확인한 뒤 다시 확인해 주세요."
+        internal const val REMOVED_FROM_HOUSEHOLD_SWITCHED_MESSAGE =
+            "이전 우리집에 더 이상 참여하고 있지 않아 다른 우리집으로 바꿨어요."
+        internal const val REMOVED_FROM_HOUSEHOLD_NO_HOUSEHOLD_MESSAGE =
+            "우리집에 더 이상 참여하고 있지 않아요. 새 우리집을 만들거나 초대 코드로 참여해 주세요."
     }
 
     fun switchHousehold(householdId: Long) = viewModelScope.launch {
@@ -844,6 +1013,19 @@ class MainViewModel @Inject constructor(
         // Phase 72: 새 가구 id 를 먼저 저장한다. 이후 도착한 이전 가구 결과는 isCurrentHousehold 에서 걸러지고,
         // 그 전에 도착한 결과는 아래에서 비운다(저장 뒤 비우기까지 중단 지점 없음).
         tokenStorage.saveCurrentHouseholdId(householdId)
+        resetHouseholdScopedState()
+        refreshAll(force = false, showIndicator = false)
+    }
+
+    /**
+     * 가구 전환·가구에서 내보내짐 공통: 진행 중인 새로고침·메뉴 확인을 취소하고 가구별 화면 상태를 비운다.
+     * Phase 84: 진행 중인 핵심 새로고침([refreshJob])도 바로 취소한다(이전 가구 결과가 늦게 반영되지 않게).
+     */
+    private fun resetHouseholdScopedState() {
+        refreshJob?.cancel()
+        refreshJob = null
+        activeRefreshHouseholdId = null
+        _isRefreshing.value = false
         secondaryRefreshJob?.cancel()
         secondaryRefreshJob = null
         menuPollingJob?.cancel()
@@ -864,7 +1046,6 @@ class MainViewModel @Inject constructor(
         _aiUsage.value = null
         _freeQuotaNotice.value = null
         addItemDraft.reset()
-        refreshAll(force = false, showIndicator = false)
     }
 
     fun updateNickname(newNickname: String) = viewModelScope.launch {
@@ -1560,13 +1741,16 @@ class MainViewModel @Inject constructor(
         menuPollingJob?.cancel()
         menuPollingJob = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        if (_aiMenuStatus.value?.isDailyLimitReached == true) {
+        // Phase 84: 확인이 끊긴 진행 중 추천이 있으면 새로 요청하지 않고 먼저 그 추천을 이어서 확인한다
+        // (진행 중 추천이 이미 오늘 횟수를 썼을 수 있어 한도·엔진 확인보다 먼저)
+        val resumeId = pendingMenuRecommendation.resumeIdFor(hhId)
+        if (resumeId == null && _aiMenuStatus.value?.isDailyLimitReached == true) {
             val limit = _aiMenuStatus.value?.dailyLimit ?: 0
             _message.value = "오늘의 AI 메뉴 추천은 하루 ${limit}회까지 이용할 수 있습니다. 내일 0시(KST)에 초기화됩니다."
             refreshMenuRecommendations()
             return@launch
         }
-        if (!AiUsageLogic.hasActiveProvider(_aiMenuStatus.value)) {
+        if (resumeId == null && !AiUsageLogic.hasActiveProvider(_aiMenuStatus.value)) {
             _message.value = "사용 가능한 무료 AI가 없어 추천을 시작할 수 없어요. 초기화 이후 다시 시도해 주세요."
             return@launch
         }
@@ -1574,7 +1758,7 @@ class MainViewModel @Inject constructor(
         _isGeneratingMenu.value = true
         _lastMenuError.value = null
         _freeQuotaNotice.value = null
-        _menuGenerationStage.value = "AI 추천 요청 전송 중..."
+        _menuGenerationStage.value = if (resumeId != null) "진행 중인 추천 확인 중..." else "AI 추천 요청 전송 중..."
         val beforeEventId = diagnosticLogStore.events.value.firstOrNull()?.id ?: 0L
         val startedMs = System.currentTimeMillis()
         _menuGenerationStartedAtMs.value = startedMs
@@ -1582,7 +1766,8 @@ class MainViewModel @Inject constructor(
         val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems.value)
         try {
             runCatchingCancellable {
-                val initial = repository.generateMenuRecommendation(
+                val resumed = resumeId?.let { id -> resumePendingMenuRecommendation(hhId, id) }
+                val initial = resumed ?: repository.generateMenuRecommendation(
                     householdId = hhId,
                     request = MenuRecommendationRequestDto(
                         servings = servings,
@@ -1600,7 +1785,9 @@ class MainViewModel @Inject constructor(
                 )
 
                 var finalResult = initial
-                if (initial.status != "SUCCEEDED" && initial.status != "FAILED") {
+                if (PendingMenuRecommendation.isInProgress(initial.status)) {
+                    // Phase 84: 확인이 끊겨도 다음 `다시 시도`가 이 추천을 이어서 확인하도록 기억한다
+                    pendingMenuRecommendation.track(hhId, initial.id)
                     _menuGenerationStage.value = initial.progressStage ?: "AI가 메뉴를 생성 중입니다..."
                     var consecutivePollErrors = 0
                     for (attempt in 1..MENU_POLL_MAX_ATTEMPTS) {
@@ -1609,8 +1796,9 @@ class MainViewModel @Inject constructor(
                             repository.getMenuRecommendation(hhId, initial.id)
                         }.getOrElse { pollErr ->
                             consecutivePollErrors += 1
-                            if (consecutivePollErrors >= 4) throw pollErr
-                            _menuGenerationStage.value = "네트워크 재연결 중... ($consecutivePollErrors/3)"
+                            // Phase 84: 표시 `(n/3)` 과 멈추는 기준이 같은 상수를 쓴다(3번 다시 확인 뒤 멈춤)
+                            _menuGenerationStage.value = MenuPollRetry.stageAfterError(consecutivePollErrors)
+                                ?: throw pollErr
                             null
                         }
                         if (polled != null) {
@@ -1625,6 +1813,9 @@ class MainViewModel @Inject constructor(
                 }
 
                 val elapsedMs = System.currentTimeMillis() - startedMs
+                if (!PendingMenuRecommendation.isInProgress(finalResult.status)) {
+                    pendingMenuRecommendation.clear(finalResult.id)
+                }
                 when (finalResult.status) {
                     "SUCCEEDED" -> {
                         _menuRecommendations.value = listOf(finalResult) +
@@ -1679,6 +1870,8 @@ class MainViewModel @Inject constructor(
                         )
                         _lastMenuError.value = event
                         _message.value = "${event.badgeLabel()}: ${event.summary}"
+                        // Phase 84: 시간 초과여도 서버에서 끝났을 수 있어 추천 목록·남은 횟수를 다시 받는다
+                        refreshMenuRecommendations()
                     }
                 }
             }.onFailure { err ->
@@ -1717,7 +1910,10 @@ class MainViewModel @Inject constructor(
                         }.getOrNull()
                         applyFreeQuotaExhausted(hhId, AiUsageLogic.parseFreeQuotaError(rawBody), event.summary)
                     }
-                    else -> Unit
+                    else -> {
+                        // Phase 84: 확인이 끊겨도 서버에서는 추천이 끝났을 수 있어 목록·남은 횟수를 다시 받는다
+                        refreshMenuRecommendations()
+                    }
                 }
                 _lastMenuError.value = event
                 _message.value = "${event.badgeLabel()}: ${event.summary}"
@@ -1728,6 +1924,33 @@ class MainViewModel @Inject constructor(
             _menuGenerationStartedAtMs.value = null
         }
         }
+    }
+
+    /**
+     * Phase 84: 기억해 둔 진행 중 추천을 먼저 확인한다. 아직 진행 중이거나 이미 성공했으면 그 추천을 돌려주고
+     * (새 요청 없이 이어서 확인·표시), 실패로 끝났거나 없어졌으면(`404`) 기억을 지우고 `null`(새로 요청).
+     * 확인 자체가 실패(연결 끊김 등)하면 기억은 그대로 두고 오류를 던진다.
+     */
+    private suspend fun resumePendingMenuRecommendation(hhId: Long, recommendationId: Long): MenuRecommendation? {
+        val existing = try {
+            repository.getMenuRecommendation(hhId, recommendationId)
+        } catch (err: HttpException) {
+            if (err.code() == 404) {
+                pendingMenuRecommendation.clear(recommendationId)
+                return null
+            }
+            throw err
+        }
+        if (existing.status == "FAILED") {
+            pendingMenuRecommendation.clear(recommendationId)
+            return null
+        }
+        return existing
+    }
+
+    /** Phase 84: 화면이 방금 완료된 추천으로 한 번 전환한 뒤 부른다(탭에 다시 들어와도 고른 추천을 바꾸지 않게). */
+    fun consumeLatestCompletedMenuRecommendation() {
+        _latestCompletedMenuRecommendationId.value = null
     }
 
     /**
@@ -1861,5 +2084,9 @@ class MainViewModel @Inject constructor(
         _isGeneratingMenu.value = false
         _menuGenerationStage.value = null
         _featureRequests.value = emptyList()
+        // Phase 84: 저장된 목록 보기·가구 다시 확인·진행 중 추천 기억도 지운다(다른 계정에 이어지지 않게)
+        _offlineEntry.value = false
+        _householdRecheck.value = HouseholdRecheckState.Idle
+        pendingMenuRecommendation.clearAll()
     }
 }

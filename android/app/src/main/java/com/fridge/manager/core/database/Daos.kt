@@ -50,6 +50,10 @@ interface ItemDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: ItemEntity)
 
+    /** Phase 84: 내보내진 가구의 저장된 품목을 지운다. */
+    @Query("DELETE FROM items WHERE householdId = :householdId")
+    suspend fun deleteByHousehold(householdId: Long)
+
     @Query("DELETE FROM items WHERE householdId = :householdId AND status = :status")
     suspend fun deleteByHouseholdAndStatus(householdId: Long, status: String)
 

@@ -240,6 +240,8 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   - `isGenerating == true` 상태에서는 조건 카드 하단에 전용 **`MenuGeneratingProgressCard`**(애니메이션 `CircularProgressIndicator`, `"AI가 오늘의 메뉴를 추천하고 있어요"`, 실시간 `progress_stage`, 경과 시간 `N초 경과`, 스켈레톤 플레이스홀더)를 표시해 실행 중 상태를 명확히 알립니다.
   - **폴링 시간 (`Phase 58`)**: 앱은 2초 간격으로 최대 130회(260초) 상태를 조회합니다. 서버 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초)보다 길게 잡아, 서버에서 성공해 하루 횟수가 차감된 추천이 화면에는 시간 초과로 보이는 일을 막습니다. 서버 제한 시간을 늘리면 앱의 `MENU_POLL_MAX_ATTEMPTS`도 함께 늘립니다.
   - **폴링 취소 (`Phase 53`)**: 가구 전환·로그아웃·세션 만료로 진행 중인 폴링을 취소하면 실패로 처리하지 않습니다(진단 로그 기록·오류 카드·안내 없음). 블록 안 `withTimeout` 시간 초과만 실패로 다룹니다(`runCatchingCancellable`).
+  - **재시도 중복 방지 (`Phase 84`)**: 비동기 추천을 요청해 진행 중(`PENDING`·`RUNNING`)이면 추천 id를 가구와 함께 기억합니다. 상태 확인이 끊기거나 시간 초과로 끝난 뒤 `다시 시도`(또는 추천 버튼)를 누르면 새로 요청하지 않고 먼저 그 추천을 조회해, 아직 진행 중이면 이어서 확인하고 이미 성공했으면 그 결과를 보여 줍니다(하루 사용량을 두 번 쓰지 않음). 실패로 끝났거나 없어졌으면(`404`) 기억을 지우고 새로 요청합니다. 진행 중 추천이 있으면 하루 한도에 닿아도 오류 카드의 `다시 시도`로 이어서 확인할 수 있습니다. 확인 실패·시간 초과 때는 서버에서 끝났을 수 있으므로 추천 목록·남은 횟수를 다시 받습니다. 연속 확인 오류는 3번까지 `(n/3)`으로 보여 주며 다시 확인하고, 그다음 오류에서 멈춥니다(표시와 기준이 같은 상수 `MenuPollRetry.MAX_RETRIES`).
+  - **고른 추천 유지 (`Phase 84`)**: 방금 완료된 추천으로 자동 전환하는 신호는 한 번 쓰면 지웁니다. 고른 추천 칩은 탭 밖(가구별)에서 기억해, 다른 탭에 다녀와도 사용자가 고른 추천이 최근 완료 추천으로 바뀌지 않습니다.
   - 추천이 `SUCCEEDED`로 완료되면 `TodayMenuScreen`의 `selectedRecommendationId`를 방금 완료된 신규 추천 ID로 자동 전환하고 `AnimatedContent`로 새 메뉴 카드 및 레시피·영상 콘텐츠를 즉시 채워 표시합니다.
 - **유튜브 레시피 영상 바로 보기 (`Phase 23`)**:
   - `youtube_video_id`가 존재하면 메뉴 카드 내부에 **16:9 유튜브 썸네일 프리뷰 카드**(`https://img.youtube.com/vi/{videoId}/hqdefault.jpg` + 레드 재생 버튼 오버레이 + 영상 제목 + `"바로 재생"` 배지)를 표시합니다.
@@ -311,6 +313,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 84 — 진행 중 추천 id를 기억해 `다시 시도`가 새 추천 대신 먼저 상태 확인(사용량 중복 방지), 확인 실패·시간 초과 시 추천 목록 다시 받기, `(n/3)` 표시와 멈춤 기준 통일, 완료 추천 자동 전환은 한 번만·고른 추천 칩 유지, 가구 전환 뒤 늦은 추천·상태·사용량 반영 안 함 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/MenuRecommendationResume.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-11-30 | AI 오늘의 메뉴 추천(`LangGraph` + `DeepAgents` 하이브리드, `gpt-6-luna`, `daiso-mcp` 경량 보조 툴, 주변 마트·편의점·인터넷 쇼핑 가격 비교 및 장보기 연동) 기능 명세 최초 작성 | `docs/03-features/05-ai-menu-recommendation.md` |
 | 2026-11-30 | `LangGraph` + `DeepAgents` 4계층 테스트 전략 링크 반영 (`Phase 7.1`) | `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md` |
 | 2026-12-01 | 토큰 절감을 위한 **가구당 하루 1회(KST 자정 초기화) DB 기반 요청 제한**, 가족 구성원 결과 공유 표시 및 입력 재고 토큰 경량화 정책 추가 (`Phase 14`) | `docs/03-features/05-ai-menu-recommendation.md` |

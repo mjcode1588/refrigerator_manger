@@ -49,6 +49,8 @@ import com.fridge.manager.core.network.PhotoUploadUrlRequest
 import com.fridge.manager.core.network.PriceOptionDto
 import com.fridge.manager.core.network.RegisterRequest
 import com.fridge.manager.core.network.ShoppingItemDto
+import com.fridge.manager.core.network.TokenResponseDto
+import com.fridge.manager.core.network.UserMeDto
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -93,6 +95,7 @@ import com.fridge.manager.domain.usecase.BuildLocationTreeUseCase
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -138,6 +141,9 @@ class FridgeRepository @Inject constructor(
     private val itemSyncGuard = HouseholdSyncGuard()
     private val locationSyncGuard = HouseholdSyncGuard()
     private val shoppingSyncGuard = HouseholdSyncGuard()
+
+    // Phase 84: 늦게 온 카테고리 목록이 방금 만든·고친·지운 카테고리를 되돌리지 않게 한다
+    private val categorySyncGuard = HouseholdSyncGuard()
 
     suspend fun checkServerHealth(timeoutMs: Long = 8_000L): HealthResponseDto {
         val health = withTimeout(timeoutMs) {
@@ -277,18 +283,39 @@ class FridgeRepository @Inject constructor(
 
     suspend fun devLogin(nickname: String): List<HouseholdInfo> {
         val tokens = apiService.devLogin(DevLoginRequest(nickname = nickname))
+        return completeLogin(tokens)
+    }
+
+    /**
+     * Phase 84: 로그인·가입 응답을 받은 뒤 공통 처리. 토큰을 저장하고 `/users/me` 로 가구를 확인한다.
+     * 가구 확인이 실패하면(연결 끊김·서버 오류 등) 토큰만 남아 가구가 있는 사용자도 `우리집 만들기` 단계에 머물러
+     * 가구를 하나 더 만들 수 있었다 → 리프레시 토큰을 폐기(실패해도 무시)하고 세션을 지운 뒤 오류를 알린다.
+     * 대기 체크 복원([onLoggedIn])은 가구 확인이 끝난 뒤에 해, 세션을 지울 때 복원한 체크가 사라지지 않게 한다.
+     */
+    private suspend fun completeLogin(tokens: TokenResponseDto): List<HouseholdInfo> {
         tokenRefresher.startSession(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        val me = try {
+            apiService.getMe()
+        } catch (err: Throwable) {
+            withContext(NonCancellable) { abortHalfLogin() }
+            if (err is CancellationException) throw err
+            throw AuthApiException(LOGIN_HOUSEHOLD_CHECK_FAILED_MESSAGE)
+        }
         onLoggedIn(tokens.user.id)
-        return fetchAndSelectHousehold()
+        return selectHousehold(me)
+    }
+
+    /** Phase 84: 로그인 직후 가구 확인 실패 — 서버 토큰 폐기(최대 4초, 실패 무시) 후 기기 토큰 삭제. */
+    private suspend fun abortHalfLogin() {
+        runCatching { withTimeout(4_000L) { revokeCurrentRefreshToken() } }
+        tokenRefresher.clearSession()
     }
 
     suspend fun login(username: String, password: String): List<HouseholdInfo> {
         val tokens = executeAuthCall {
             apiService.login(LoginRequest(username = username.trim(), password = password))
         }
-        tokenRefresher.startSession(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
-        onLoggedIn(tokens.user.id)
-        return fetchAndSelectHousehold()
+        return completeLogin(tokens)
     }
 
     suspend fun register(
@@ -307,9 +334,7 @@ class FridgeRepository @Inject constructor(
                 ),
             )
         }
-        tokenRefresher.startSession(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
-        onLoggedIn(tokens.user.id)
-        return fetchAndSelectHousehold()
+        return completeLogin(tokens)
     }
 
     private suspend fun <T> executeAuthCall(block: suspend () -> T): T {
@@ -333,6 +358,10 @@ class FridgeRepository @Inject constructor(
 
     companion object {
         private const val TAG = "FridgeRepository"
+
+        /** Phase 84: 로그인은 됐지만 가구 확인(`/users/me`)이 실패해 세션을 지웠을 때 안내 */
+        internal const val LOGIN_HOUSEHOLD_CHECK_FAILED_MESSAGE =
+            "로그인 후 우리집 정보를 확인하지 못했어요. 연결을 확인한 뒤 다시 로그인해 주세요."
 
         /** Phase 69: 목록 동기화 중 변경이 끼어들면 한 번 더 받아 본다 */
         private const val SYNC_ATTEMPTS = 2
@@ -374,12 +403,36 @@ class FridgeRepository @Inject constructor(
         val me = apiService.getMe()
         // Phase 64: 이 버전 이전부터 로그인해 있던 경우에도 세션 만료 때 소유자를 알 수 있게 기록한다
         pendingPurchaseVault.recordSessionUser(me.id)
+        return selectHousehold(me)
+    }
+
+    /**
+     * 현재 가구가 목록에 없으면 첫 가구를 고른다.
+     * Phase 84: 남은 가구가 없으면 이전 가구 선택을 지워 가구 선택 단계로 보낸다(내보내진 가구가 남지 않게).
+     */
+    private suspend fun selectHousehold(me: UserMeDto): List<HouseholdInfo> {
         val households = me.households.map { HouseholdInfo(it.id, it.name, it.role) }
         val current = tokenStorage.getCurrentHouseholdId()
         if (current == null || households.none { it.id == current }) {
-            households.firstOrNull()?.let { tokenStorage.saveCurrentHouseholdId(it.id) }
+            val first = households.firstOrNull()
+            if (first != null) {
+                tokenStorage.saveCurrentHouseholdId(first.id)
+            } else if (current != null) {
+                tokenStorage.clearCurrentHouseholdId()
+            }
         }
         return households
+    }
+
+    /**
+     * Phase 84: 내보내진(또는 접근할 수 없게 된) 가구의 저장된 목록을 지운다.
+     * 진행 중인 그 가구의 목록 동기화가 늦게 다시 쓰지 않도록 변경 번호도 올린다.
+     */
+    suspend fun forgetHousehold(householdId: Long) {
+        itemSyncGuard.write(householdId) { itemDao.deleteByHousehold(householdId) }
+        locationSyncGuard.write(householdId) { locationDao.deleteByHousehold(householdId) }
+        shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteByHousehold(householdId) }
+        categorySyncGuard.write(householdId) { categoryDao.deleteByHousehold(householdId) }
     }
 
     suspend fun createHousehold(
@@ -482,12 +535,23 @@ class FridgeRepository @Inject constructor(
         )
     }
 
+    /**
+     * Phase 84: 품목·장소([syncItems]·[syncLocations])처럼 요청 이후 카테고리 변경이 있었으면
+     * 늦은 응답으로 덮어쓰지 않고 한 번 더 받는다. 그래도 바뀌면 캐시는 그대로 두고 다음 새로고침에 맡긴다.
+     */
     suspend fun getCategories(householdId: Long): List<HouseholdCategory> {
-        val dtos = apiService.getCategories(householdId)
-        categoryDao.replaceHouseholdCategories(
-            householdId,
-            dtos.map { it.toEntity() },
-        )
+        var dtos: List<CategoryDto> = emptyList()
+        repeat(SYNC_ATTEMPTS) {
+            val seen = categorySyncGuard.epoch(householdId)
+            dtos = apiService.getCategories(householdId)
+            val replaced = categorySyncGuard.replaceIfUnchanged(householdId, seen) {
+                categoryDao.replaceHouseholdCategories(
+                    householdId,
+                    dtos.map { it.toEntity() },
+                )
+            }
+            if (replaced) return dtos.map { it.toDomain() }
+        }
         return dtos.map { it.toDomain() }
     }
 
@@ -526,7 +590,7 @@ class FridgeRepository @Inject constructor(
         colorHex: String? = null,
         sortOrder: Int? = null,
     ): HouseholdCategory {
-        return apiService.createCategory(
+        val created = apiService.createCategory(
             householdId,
             CreateCategoryRequest(
                 name = name.trim(),
@@ -534,7 +598,10 @@ class FridgeRepository @Inject constructor(
                 colorHex = colorHex?.trim()?.takeIf { it.isNotEmpty() },
                 sortOrder = sortOrder,
             ),
-        ).toDomain()
+        )
+        // Phase 84: 바로 Room 에 넣고 번호를 올려, 진행 중이던 이전 목록 응답이 새 카테고리를 지우지 않게 한다
+        categorySyncGuard.write(householdId) { categoryDao.insertAll(listOf(created.toEntity())) }
+        return created.toDomain()
     }
 
     suspend fun updateCategory(
@@ -545,7 +612,7 @@ class FridgeRepository @Inject constructor(
         colorHex: String? = null,
         sortOrder: Int? = null,
     ): HouseholdCategory {
-        return apiService.updateCategory(
+        val updated = apiService.updateCategory(
             householdId,
             categoryId,
             UpdateCategoryRequest(
@@ -554,7 +621,9 @@ class FridgeRepository @Inject constructor(
                 colorHex = colorHex?.trim()?.takeIf { it.isNotEmpty() },
                 sortOrder = sortOrder,
             ),
-        ).toDomain()
+        )
+        categorySyncGuard.write(householdId) { categoryDao.insertAll(listOf(updated.toEntity())) }
+        return updated.toDomain()
     }
 
     suspend fun deleteCategory(
@@ -566,6 +635,7 @@ class FridgeRepository @Inject constructor(
         if (!res.isSuccessful) {
             throw HttpException(res)
         }
+        categorySyncGuard.bump(householdId)
         itemSyncGuard.bump(householdId)
         syncQuietly("items") { syncItems(householdId) }
     }

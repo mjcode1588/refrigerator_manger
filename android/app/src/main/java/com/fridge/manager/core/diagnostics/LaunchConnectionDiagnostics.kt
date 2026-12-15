@@ -27,6 +27,8 @@ sealed interface ServerConnectionState {
         val logPreview: String,
         val isMaintenance: Boolean = false,
         val attempt: Int = 1,
+        /** Phase 84: 강제 업데이트가 필요해 실패한 경우(저장된 목록 보기로도 들어가지 않음) */
+        val isForceUpdate: Boolean = false,
     ) : ServerConnectionState
 }
 
@@ -39,6 +41,7 @@ data class LaunchFailureClassification(
     val errorType: String,
     val hint: String?,
     val isMaintenance: Boolean = false,
+    val isForceUpdate: Boolean = false,
 )
 
 /**
@@ -72,6 +75,7 @@ object LaunchConnectionClassifier {
                 statusCode = 426,
                 errorType = "ForceUpdateRequired",
                 hint = err.userMessage,
+                isForceUpdate = true,
             )
 
             err is ServerUnavailableException -> LaunchFailureClassification(
