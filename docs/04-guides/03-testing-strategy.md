@@ -298,6 +298,13 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase89TokenTest' --tests '*Phase89TokenStorageTest' --tests '*Phase89NetworkTest' --tests '*NetworkErrorMessagesTest' --tests '*TokenCipherTest'`
 - 실제 Android Keystore 일시 오류·키 무효화(잠금 화면 변경 등)와 로그인 화면 유지 여부는 실기기에서 확인합니다(Robolectric에는 Keystore가 없어 메모리 키로 대신함).
 
+### 3.18 검색어 공백·마지막 수량 줄이기 확인·수정 저장 결과·장보기 바뀐 필드만 전송·이미 지워진 항목·표시 테스트 (Phase 92, `src/test`)
+
+- **`Phase92PoliciesTest`(13개, 순수 JVM)**: 검색어 앞뒤 공백 무시(`InventorySearch`), 수량 1·0.5에서 `−`면 확인 창·그 밖은 바로 조정(`QuantityStepDecision`), 수정 저장은 성공(`null`)일 때만 시트 닫고 실패하면 문구 유지(`ItemEditSaveOutcome`), 장보기 수정 요청이 바꾼 필드만 담음·손대지 않은 필드는 다른 가족이 바꾼 값을 되돌리지 않음·메모는 사용자가 지웠을 때만 `clear_memo`·최신 값과 같거나 공백·대소문자만 다르면 보내지 않음·JSON에 바뀐 필드만(`{"unit":"팩"}`)(`ShoppingItemUpdate`), 구매 시각 오늘(KST)이면 `HH:mm`·아니면 `M/d HH:mm`·UTC 같은 날이라도 KST 전날이면 날짜 표시(`ShoppingPurchasedTime`), 큰 수량 지수 표기 없음(`ShoppingQuantityText`), 옮기기 시트 장소 선택 유지·사라지면 첫 장소(`MoveLocationSelection`), 복원 직후 목록이 비어 있으면 시트를 닫지 않음(`SheetTargetPresence`), 서버 날짜 형식 오류는 기한 없음(`CalculateDDayUseCase`).
+- **`Phase92ShoppingGoneTest`(3개, Robolectric + MockWebServer)**: 이미 지워진 장보기 항목 삭제(`404`)는 성공으로 보고 기기 목록에서 지움, `500`은 실패로 남고 목록 유지, 수정 `404`는 기기 목록에서 지우고 `ShoppingItemGoneException`(`이미 삭제된 항목이에요. 목록에서 지웠어요.`).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase92PoliciesTest' --tests '*Phase92ShoppingGoneTest'`
+- 회전·`개발자 옵션 > 활동 유지 안 함`으로 탭·상세·수정·장보기 편집 시트와 입력값 복원, 수정 저장 중 표시·실패 시 시트 유지, `−` 확인 창, 상세 시트 `−`/`+`·입력칸의 TalkBack 이름, 48dp 터치 영역은 실기기에서 확인합니다(Compose 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -377,6 +384,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 92 반영** — 3.18절 신설(16개: `Phase92PoliciesTest` 13, `Phase92ShoppingGoneTest` 3). 전체 `testDebugUnitTest` 463개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase92PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase92ShoppingGoneTest.kt`)
 - **2026-12-15**: **Phase 90 반영** — 통합 4개(`phase90_auth.rs`: 동시에 몰린 틀린 시도 12건 중 5건만 검사·7건 `ACCOUNT_LOCKED`·잠긴 뒤 맞는 비밀번호도 `429`, 상한 직전 성공 시 횟수·잠금 초기화, 해시 차례 대기 초과 `503 AUTH_BUSY`, 가입 마감 시 틀린 코드도 `REGISTRATION_CLOSED`), 단위 2개(운영 설정 범위·보호 장치 끄기 거부와 짧은 워커 토큰 경고, 레이트리밋 버킷별 키 상한·IPv6 /64 묶음). 단위 71개 + 통합 226개 = 297개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 89 반영** — 3.17절 신설(17개: `Phase89TokenTest` 8, `Phase89TokenStorageTest` 4, `Phase89NetworkTest` 4, `NetworkErrorMessagesTest` +1), `TokenCipherTest` 일시 오류 재시도 기대값 갱신. 전체 `testDebugUnitTest` 447개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/datastore/Phase89TokenTest.kt`, `android/app/src/test/java/com/fridge/manager/core/datastore/Phase89TokenStorageTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase89NetworkTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/NetworkErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/datastore/TokenCipherTest.kt`)
 - **2026-12-15**: **Phase 88 반영** — 3.16절 신설(26개: `Phase88PoliciesTest` 17, `Phase88PhotoTest` 5, `NotificationPermissionStateTest` +4). 전체 `testDebugUnitTest` 430개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase88PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase88PhotoTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/notification/NotificationPermissionStateTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)

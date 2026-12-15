@@ -49,6 +49,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +77,9 @@ fun ItemEditBottomSheet(
     flatLocations: List<StorageLocationNode>,
     onDismiss: () -> Unit,
     onSave: (UpdateItemRequest, CompressedItemPhotos?) -> Unit,
+    // Phase 92: 저장 중이면 버튼을 끄고 진행 표시, 실패하면 입력을 그대로 두고 문구를 보여 준다
+    isSaving: Boolean = false,
+    saveError: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -83,18 +88,19 @@ fun ItemEditBottomSheet(
     // 다른 가족의 변경으로 목록이 갱신되어도 작성 중인 값이 초기화되지 않게 하고,
     // 열 때의 값([initialFields])과 비교해 바뀐 필드만 보낸다.
     val initialFields = remember(item.id) { ItemEditFields.fromItem(item) }
-    var name by remember(item.id) { mutableStateOf(item.name) }
-    var categoryCode by remember(item.id) { mutableStateOf(item.category) }
-    var locationId by remember(item.id) { mutableStateOf(item.locationId) }
-    var quantityText by remember(item.id) { mutableStateOf(ConsumePresets.formatQuantity(item.quantity)) }
-    var unit by remember(item.id) { mutableStateOf(item.unit) }
-    var expiryType by remember(item.id) { mutableStateOf(item.expiryType) }
-    var expiryDateText by remember(item.id) { mutableStateOf(item.expiryDate.orEmpty()) }
-    var memo by remember(item.id) { mutableStateOf(item.memo.orEmpty()) }
+    // Phase 92: 회전·프로세스 종료 뒤에도 작성 중인 값을 유지한다(새 사진 바이트는 크기 때문에 저장하지 않음)
+    var name by rememberSaveable(item.id) { mutableStateOf(item.name) }
+    var categoryCode by rememberSaveable(item.id) { mutableStateOf(item.category) }
+    var locationId by rememberSaveable(item.id) { mutableStateOf(item.locationId) }
+    var quantityText by rememberSaveable(item.id) { mutableStateOf(ConsumePresets.formatQuantity(item.quantity)) }
+    var unit by rememberSaveable(item.id) { mutableStateOf(item.unit) }
+    var expiryType by rememberSaveable(item.id) { mutableStateOf(item.expiryType) }
+    var expiryDateText by rememberSaveable(item.id) { mutableStateOf(item.expiryDate.orEmpty()) }
+    var memo by rememberSaveable(item.id) { mutableStateOf(item.memo.orEmpty()) }
 
     // Phase 32: 사진 변경·삭제
     var newPhotos by remember(item.id) { mutableStateOf<CompressedItemPhotos?>(null) }
-    var removePhoto by remember(item.id) { mutableStateOf(false) }
+    var removePhoto by rememberSaveable(item.id) { mutableStateOf(false) }
     val photoPicker = rememberItemPhotoPicker { picked ->
         newPhotos = picked
         removePhoto = false
@@ -338,8 +344,17 @@ fun ItemEditBottomSheet(
 
             Spacer(Modifier.height(4.dp))
 
+            if (saveError != null && !isSaving) {
+                Text(
+                    text = saveError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.ExpiredText,
+                )
+            }
+
             Button(
                 onClick = {
+                    if (isSaving) return@Button
                     if (!lotLocked && parsedQty == null) return@Button
                     val request = buildItemUpdateRequest(
                         initial = initialFields,
@@ -363,7 +378,7 @@ fun ItemEditBottomSheet(
                         onSave(request, newPhotos)
                     }
                 },
-                enabled = canSave && !photoPicker.isCompressing,
+                enabled = canSave && !photoPicker.isCompressing && !isSaving,
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.Primary,
@@ -372,7 +387,17 @@ fun ItemEditBottomSheet(
                     .fillMaxWidth()
                     .height(48.dp),
             ) {
-                Text("수정 내용 저장")
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("저장하는 중...")
+                } else {
+                    Text("수정 내용 저장")
+                }
             }
         }
     }

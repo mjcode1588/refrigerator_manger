@@ -68,13 +68,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
+import com.fridge.manager.ui.components.validateQuantityText
+import com.fridge.manager.ui.main.MoveLocationSelection
+import com.fridge.manager.ui.main.ShoppingEditFields
+import com.fridge.manager.ui.main.SheetTargetPresence
+import com.fridge.manager.ui.main.ShoppingPurchasedTime
+import com.fridge.manager.ui.main.ShoppingQuantityText
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
-import java.time.OffsetDateTime
-import java.time.ZoneId
 import androidx.compose.material.icons.outlined.Kitchen
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -96,8 +104,6 @@ import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import com.fridge.manager.domain.shopping.MoveToInventorySnapshot
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import kotlin.math.round
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,7 +116,8 @@ fun ShoppingListScreen(
     onRefresh: () -> Unit,
     onTogglePurchased: (ShoppingItem) -> Unit,
     onCreateItem: (name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
-    onUpdateItem: (itemId: Long, name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
+    /** Phase 92: 시트를 열 때 값과 편집한 값 — 바뀐 필드만 보내도록 뷰모델이 비교한다. */
+    onUpdateItem: (itemId: Long, initial: ShoppingEditFields, edited: ShoppingEditFields) -> Unit,
     onDeleteItem: (Long) -> Unit,
     onClearPurchased: () -> Unit,
     onMoveToInventory: (List<MoveShoppingItemEntryDto>) -> Unit = {},
@@ -126,9 +133,23 @@ fun ShoppingListScreen(
         effectiveCategories(categories).firstOrNull()?.code ?: "ETC"
     }
 
-    var quickInput by remember { mutableStateOf("") }
-    var showEditorSheet by remember { mutableStateOf(false) }
-    var editingItem by remember { mutableStateOf<ShoppingItem?>(null) }
+    // Phase 92: 회전·프로세스 종료 뒤에도 입력·편집 시트를 유지한다. 편집 대상은 id 만 저장하고 최신 목록에서 찾는다
+    var quickInput by rememberSaveable { mutableStateOf("") }
+    var showEditorSheet by rememberSaveable { mutableStateOf(false) }
+    var editingItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val editingItem = remember(items, editingItemId) {
+        editingItemId?.let { id -> items.find { it.id == id } }
+    }
+    // 수정 중인 항목이 목록에서 사라지면(다른 가족이 삭제·입고) 시트를 닫는다. 복원 직후 목록이 비어 있는 동안은 기다린다
+    var editingItemSeen by remember(editingItemId) { mutableStateOf(false) }
+    LaunchedEffect(editingItemId, editingItem) {
+        if (editingItem != null) {
+            editingItemSeen = true
+        } else if (SheetTargetPresence.shouldClose(editingItemId, editingItemSeen, foundNow = false)) {
+            showEditorSheet = false
+            editingItemId = null
+        }
+    }
     var confirmClearPurchased by remember { mutableStateOf(false) }
     // Phase 82: 시트를 열 때 본 구매 완료 항목 id. null 이면 시트가 닫힌 상태.
     var moveSnapshotIds by remember { mutableStateOf<List<Long>?>(null) }
@@ -303,7 +324,10 @@ fun ShoppingListScreen(
                             cursorBrush = SolidColor(FreshKitchenColors.Primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { submitQuickAdd() }),
-                            modifier = Modifier.fillMaxWidth(),
+                            // Phase 92: 라벨 없는 입력칸에 이름을 붙인다
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = "장보기 품목 바로 추가" },
                         )
                     }
 
@@ -323,7 +347,7 @@ fun ShoppingListScreen(
                     } else {
                         IconButton(
                             onClick = {
-                                editingItem = null
+                                editingItemId = null
                                 showEditorSheet = true
                             },
                             modifier = Modifier.size(36.dp),
@@ -398,7 +422,7 @@ fun ShoppingListScreen(
                                 categories = categories,
                                 onTogglePurchased = { onTogglePurchased(item) },
                                 onEdit = {
-                                    editingItem = item
+                                    editingItemId = item.id
                                     showEditorSheet = true
                                 },
                                 onDelete = { pendingDeleteItem = item },
@@ -471,7 +495,7 @@ fun ShoppingListScreen(
                                     categories = categories,
                                     onTogglePurchased = { onTogglePurchased(item) },
                                     onEdit = {
-                                        editingItem = item
+                                        editingItemId = item.id
                                         showEditorSheet = true
                                     },
                                     onDelete = { pendingDeleteItem = item },
@@ -506,19 +530,24 @@ fun ShoppingListScreen(
         )
     }
 
-    if (showEditorSheet) {
+    if (showEditorSheet && (editingItemId == null || editingItem != null)) {
         ShoppingItemEditorBottomSheet(
             initialItem = editingItem,
             categories = categories,
-            onDismiss = { showEditorSheet = false },
-            onSave = { name, category, quantity, unit, memo ->
+            onDismiss = {
+                showEditorSheet = false
+                editingItemId = null
+            },
+            onSave = { initial, edited ->
                 val target = editingItem
                 if (target == null) {
-                    onCreateItem(name, category, quantity, unit, memo)
+                    val fields = edited.normalized()
+                    onCreateItem(fields.name, fields.category, fields.quantity, fields.unit, fields.memo.takeIf { it.isNotEmpty() })
                 } else {
-                    onUpdateItem(target.id, name, category, quantity, unit, memo)
+                    onUpdateItem(target.id, initial, edited)
                 }
                 showEditorSheet = false
+                editingItemId = null
             },
         )
     }
@@ -606,19 +635,14 @@ private fun ShoppingChecklistRow(
     val categoryVisual = remember(item.category, categories) {
         resolveCategoryVisual(item.category, categories)
     }
+    // Phase 92: 재고와 같은 수량 표기(큰 수량도 지수 표기 없음)
     val formattedQty = remember(item.quantity, item.unit) {
-        val rounded = round(item.quantity * 100.0) / 100.0
-        val numText = if (rounded % 1.0 == 0.0) {
-            rounded.toLong().toString()
-        } else {
-            rounded.toString().trimEnd('0').trimEnd('.')
-        }
-        "$numText ${item.unit}"
+        ShoppingQuantityText.format(item.quantity, item.unit)
     }
     val purchasedSummary = remember(item.purchasedByNickname, item.purchasedAt) {
         val who = item.purchasedByNickname?.takeIf { it.isNotBlank() }?.let { "${it}님 구매" }
             ?: "구매 완료"
-        val timeText = formatPurchasedTime(item.purchasedAt)
+        val timeText = ShoppingPurchasedTime.format(item.purchasedAt)
         if (timeText != null) "$who · $timeText" else who
     }
 
@@ -691,24 +715,25 @@ private fun ShoppingChecklistRow(
             )
         }
 
+        // Phase 92: 터치 영역 48dp
         IconButton(
             onClick = onEdit,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.Edit,
-                contentDescription = "수정",
+                contentDescription = "${item.name} 수정",
                 tint = FreshKitchenColors.TextMuted,
                 modifier = Modifier.size(17.dp),
             )
         }
         IconButton(
             onClick = onDelete,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = "삭제",
+                contentDescription = "${item.name} 삭제",
                 tint = FreshKitchenColors.TextMuted,
                 modifier = Modifier.size(17.dp),
             )
@@ -722,24 +747,35 @@ private fun ShoppingItemEditorBottomSheet(
     initialItem: ShoppingItem?,
     categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
-    onSave: (name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
+    /** Phase 92: 시트를 열 때 값([initial])과 편집한 값([edited]). */
+    onSave: (initial: ShoppingEditFields, edited: ShoppingEditFields) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableCategories = remember(categories) { effectiveCategories(categories) }
-    var name by remember(initialItem) { mutableStateOf(initialItem?.name.orEmpty()) }
-    var category by remember(initialItem, availableCategories) {
-        mutableStateOf(
-            initialItem?.category ?: availableCategories.firstOrNull()?.code ?: "ETC",
+    // Phase 92: 입력값은 항목 id 기준으로 저장해 회전·프로세스 종료·목록 갱신에도 유지한다.
+    // 열 때 값([initialFields])도 저장해 두고 바뀐 필드만 보내는 데 쓴다.
+    val itemKey = initialItem?.id
+    val initialFields = rememberSaveable(itemKey, saver = ShoppingEditFieldsSaver) {
+        initialItem?.let(ShoppingEditFields::fromItem) ?: ShoppingEditFields(
+            name = "",
+            category = availableCategories.firstOrNull()?.code ?: "ETC",
+            quantity = 1.0,
+            unit = "개",
+            memo = "",
         )
     }
-    var quantityText by remember(initialItem) {
-        mutableStateOf(ConsumePresets.formatQuantity(initialItem?.quantity ?: 1.0))
+    var name by rememberSaveable(itemKey) { mutableStateOf(initialFields.name) }
+    var category by rememberSaveable(itemKey) { mutableStateOf(initialFields.category) }
+    var quantityText by rememberSaveable(itemKey) {
+        mutableStateOf(ConsumePresets.formatQuantity(initialFields.quantity))
     }
-    var unit by remember(initialItem) { mutableStateOf(initialItem?.unit ?: "개") }
-    var memo by remember(initialItem) { mutableStateOf(initialItem?.memo.orEmpty()) }
+    var unit by rememberSaveable(itemKey) { mutableStateOf(initialFields.unit) }
+    var memo by rememberSaveable(itemKey) { mutableStateOf(initialFields.memo) }
 
-    val parsedQty = ConsumePresets.parseQuantity(quantityText)
-    val canSave = name.trim().isNotEmpty() && parsedQty != null && parsedQty > 0.0
+    // Phase 92: 품목 수정과 같은 수량 검사(0 이하·상한 초과·형식 오류)와 입력칸 아래 오류 문구
+    val quantityState = validateQuantityText(quantityText)
+    val parsedQty = quantityState.value
+    val canSave = name.trim().isNotEmpty() && parsedQty != null
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -811,6 +847,8 @@ private fun ShoppingItemEditorBottomSheet(
                     value = quantityText,
                     onValueChange = { quantityText = it },
                     label = { Text("수량") },
+                    isError = quantityState.error != null,
+                    supportingText = quantityState.error?.let { message -> { Text(message) } },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = FreshKitchenShapes.Control,
@@ -851,13 +889,16 @@ private fun ShoppingItemEditorBottomSheet(
 
             Button(
                 onClick = {
-                    val qty = parsedQty ?: 1.0
+                    val qty = parsedQty ?: return@Button
                     onSave(
-                        name.trim(),
-                        category,
-                        qty,
-                        unit.trim().ifEmpty { "개" },
-                        memo.trim().takeIf { it.isNotEmpty() },
+                        initialFields,
+                        ShoppingEditFields(
+                            name = name,
+                            category = category,
+                            quantity = qty,
+                            unit = unit,
+                            memo = memo,
+                        ).normalized(),
                     )
                 },
                 enabled = canSave,
@@ -890,8 +931,10 @@ private fun MovePurchasedToInventoryBottomSheet(
     onConfirm: (List<MoveShoppingItemEntryDto>) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedLocationId by remember(flatLocations) {
-        mutableStateOf(flatLocations.first().id)
+    // Phase 92: 목록이 갱신되어도 고른 장소가 남아 있으면 유지하고, 사라졌을 때만 첫 장소로 바꾼다
+    var chosenLocationId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val selectedLocationId = remember(chosenLocationId, flatLocations) {
+        MoveLocationSelection.resolve(chosenLocationId, flatLocations.map { it.id }) ?: flatLocations.first().id
     }
     var expiryOffsetDays by remember { mutableStateOf<Int?>(7) }
 
@@ -982,7 +1025,7 @@ private fun MovePurchasedToInventoryBottomSheet(
                         items(flatLocations, key = { it.id }) { loc ->
                             FilterChip(
                                 selected = selectedLocationId == loc.id,
-                                onClick = { selectedLocationId = loc.id },
+                                onClick = { chosenLocationId = loc.id },
                                 label = { Text(loc.name) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = FreshKitchenColors.TextPrimary,
@@ -1172,12 +1215,16 @@ private fun MoveEntryPlan.toDto() = MoveShoppingItemEntryDto(
     mergeIntoItemId = mergeIntoItemId,
 )
 
-private fun formatPurchasedTime(isoUtc: String?): String? {
-    if (isoUtc.isNullOrBlank()) return null
-    return runCatching {
-        val local = OffsetDateTime.parse(isoUtc)
-            .atZoneSameInstant(ZoneId.systemDefault())
-            .toLocalTime()
-        local.format(DateTimeFormatter.ofPattern("HH:mm"))
-    }.getOrNull()
-}
+/** Phase 92: 장보기 편집 시트를 열 때 값 저장용. */
+private val ShoppingEditFieldsSaver = listSaver<ShoppingEditFields, Any>(
+    save = { listOf(it.name, it.category, it.quantity, it.unit, it.memo) },
+    restore = {
+        ShoppingEditFields(
+            name = it[0] as String,
+            category = it[1] as String,
+            quantity = it[2] as Double,
+            unit = it[3] as String,
+            memo = it[4] as String,
+        )
+    },
+)

@@ -207,7 +207,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val snackbarHostState = remember { SnackbarHostState() }
-                var selectedTab by remember { mutableIntStateOf(TAB_FRIDGE) }
+                // Phase 92: 회전·프로세스 종료 뒤에도 선택한 탭 유지
+                var selectedTab by rememberSaveable { mutableIntStateOf(TAB_FRIDGE) }
                 val hasUrgentAlerts = activeItems.any {
                     it.expiryState == ExpiryState.EXPIRED ||
                         it.expiryState == ExpiryState.TODAY ||

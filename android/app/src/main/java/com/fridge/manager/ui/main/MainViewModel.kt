@@ -31,7 +31,6 @@ import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
 import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
-import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.core.notification.ExpiryCheckWorker
 import com.fridge.manager.data.repository.AuthApiException
 import com.fridge.manager.data.repository.FridgeRepository
@@ -1346,12 +1345,20 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Phase 92: [onResult] 로 결과를 알린다(성공 `null`, 실패면 사용자 문구). 화면은 성공했을 때만 수정 시트를 닫는다.
+     */
     fun updateItem(
         itemId: Long,
         request: UpdateItemRequest,
         newPhotos: CompressedItemPhotos? = null,
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         runCatchingCancellable {
             // Phase 32: 새 사진이 있으면 먼저 업로드하고 키를 담아 교체한다 (서버가 이전 파일 삭제)
             val finalRequest = if (newPhotos != null) {
@@ -1361,9 +1368,14 @@ class MainViewModel @Inject constructor(
                 request
             }
             repository.updateItem(hhId, itemId, finalRequest)
-            refreshActivitiesQuietly(hhId)
             _message.value = "품목 정보를 수정했습니다."
-        }.onFailure { _message.value = readableError(it, "품목 수정에 실패했습니다.") }
+            onResult(null)
+            refreshActivitiesQuietly(hhId)
+        }.onFailure {
+            val text = readableError(it, "품목 수정에 실패했습니다.")
+            _message.value = text
+            onResult(text)
+        }
     }
 
     /** 품목 동작이 성공한 뒤 변경 이력만 다시 받는다. 실패해도 동작 결과 안내는 바꾸지 않는다. */
@@ -1413,9 +1425,9 @@ class MainViewModel @Inject constructor(
                     ?: return@run // 그사이 소비·폐기되어 목록에서 빠진 품목
                 val next = adjustedQuantity(current, delta)
                 if (next == null) {
-                    repository.consumeItem(hhId, item.id)
-                    showReaddPrompt(hhId, item)
-                    refreshMonthlyStatsQuietly(hhId)
+                    // Phase 92: `−`로 0 이하가 되면 화면이 확인 창을 띄우고 `consumeItem` 으로 처리한다.
+                    // 연타로 화면 값보다 최신 수량이 먼저 줄어 여기서 0 이하가 되면 확인 없이 다 먹음 처리하지 않는다.
+                    _message.value = QuantityStepDecision.STALE_MESSAGE
                 } else {
                     repository.updateQuantity(hhId, item.id, next)
                 }
@@ -1633,29 +1645,21 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "구매 상태 변경 실패") }
     }
 
+    /**
+     * Phase 92: 시트를 열 때 값([initial])과 편집한 값([edited])을 받아, 사용자가 바꾼 필드 중 목록의 최신 값과
+     * 다른 것만 보낸다(손대지 않은 필드는 다른 가족이 바꾼 값을 되돌리지 않음, 메모는 지웠을 때만 `clear_memo`).
+     */
     fun updateShoppingItem(
         itemId: Long,
-        name: String,
-        category: String,
-        quantity: Double,
-        unit: String,
-        memo: String?,
+        initial: ShoppingEditFields,
+        edited: ShoppingEditFields,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        val normalizedMemo = memo?.trim()?.takeIf { it.isNotEmpty() }
+        val latest = shoppingItems.value.find { it.id == itemId }?.let(ShoppingEditFields::fromItem)
+        val request = ShoppingItemUpdate.build(initial = initial, edited = edited, latest = latest)
+        if (ShoppingItemUpdate.hasNoChanges(request)) return@launch
         runCatchingCancellable {
-            repository.updateShoppingItem(
-                hhId,
-                itemId,
-                UpdateShoppingItemRequest(
-                    name = name.trim(),
-                    category = category,
-                    quantity = quantity,
-                    unit = unit.trim().ifEmpty { "개" },
-                    memo = normalizedMemo,
-                    clearMemo = normalizedMemo == null,
-                ),
-            )
+            repository.updateShoppingItem(hhId, itemId, request)
             refreshAfterChange(hhId, shopping = true)
         }.onFailure { _message.value = readableError(it, "장보기 품목 수정 실패") }
     }

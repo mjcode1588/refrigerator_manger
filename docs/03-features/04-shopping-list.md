@@ -95,6 +95,7 @@
 - **완료 비우기 전 대기 체크 전송 (Phase 82)**: `완료 비우기`는 서버에 비우기 요청을 보내기 전에 대기 중인 구매 체크를 먼저 보냅니다. 오프라인에서 체크를 푼 항목이 서버에는 아직 구매 완료로 남아 함께 지워지는 일을 막기 위해서입니다. 연결 문제·서버 오류로 보내지 못했거나 대기 체크가 남아 있으면 비우지 않고 `아직 보내지 못한 구매 체크가 있어 비우지 않았어요. 연결을 확인한 뒤 다시 시도해 주세요.`를 안내합니다. 확인 대화상자의 개수는 대기 체크가 반영된 기기 목록 기준입니다.
 - **냉장고에 넣기 대상 고정·중복 전송 방지 (Phase 82)**: 시트를 열 때 본 구매 완료 항목만 옮깁니다. 시트를 연 뒤 새로고침으로 들어온 다른 가족의 구매 완료 항목은 넣지 않고, 그사이 지워졌거나 체크를 푼 항목은 뺍니다(대상이 모두 사라지면 시트를 닫음). 요청이 끝날 때까지 `냉장고에 넣기` 버튼과 시트의 입고 버튼을 비활성화하고, 진행 중 다시 누른 요청은 보내지 않습니다.
 - **앱 업데이트 (Phase 55)**: Room 스키마를 저장소에 보관하고 v6 이후 버전은 `Migration`을 작성하도록 바꿔, 앱 업데이트로 DB 구조가 바뀌어도 대기 체크가 경고 없이 지워지지 않습니다.
+- **편집 시트 보존·바뀐 필드만 전송·이미 지워진 항목 (Phase 92)**: 바로 추가 입력, 편집 시트 열림 여부와 편집 대상(항목 id, 최신 목록에서 다시 찾음), 편집 입력값은 `rememberSaveable`로 저장해 화면 회전·프로세스 종료 뒤에도 유지합니다. 수량은 품목 수정과 같은 검사(빈 값·형식 오류·0 이하(반올림 포함)·`99,999,999.99` 초과)로 칸 아래에 이유를 보여 줍니다. 수정은 시트를 열 때 값과 비교해 **사용자가 바꾼 필드 중 목록의 최신 값과 다른 것만** `PATCH`로 보내고(손대지 않은 필드는 다른 가족이 바꾼 값을 되돌리지 않음), 메모는 사용자가 지웠을 때만 `clear_memo`를 보냅니다. 바뀐 것이 없으면 요청을 보내지 않습니다. 이미 지워진 항목 삭제(`404`)는 성공으로 보고 기기 목록에서도 지우며, 수정 `404`는 기기 목록에서 지우고 `이미 삭제된 항목이에요. 목록에서 지웠어요.`를 안내합니다. 구매 시각은 오늘(KST)이 아니면 `M/d HH:mm`으로 날짜를 함께 보여 주고, 수량은 재고와 같은 표기(큰 수량도 지수 표기 없음)를 씁니다. 행의 수정·삭제 버튼은 터치 영역 48dp에 `이름 수정/삭제` 이름을 갖고, 바로 추가 입력칸에도 이름을 붙였습니다. `냉장고에 넣기` 시트의 장소 선택은 목록이 갱신되어도 고른 장소가 남아 있으면 유지합니다.
 
 ---
 
@@ -102,6 +103,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 92 — 바로 추가·편집 시트·편집 입력값 `rememberSaveable` 보존(편집 대상은 id), 수량 검사·칸 아래 오류(품목 수정과 같음), 바꾼 필드만 전송·메모는 지웠을 때만 `clear_memo`, 삭제 `404`는 성공·수정 `404`는 목록에서 지우고 `이미 삭제된 항목` 안내, 구매 시각 날짜 표시(KST 오늘이 아니면), 수량 표기 통일, 수정·삭제 버튼 48dp·이름, 옮기기 시트 장소 선택 유지 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt` |
 | 2026-12-15 | Phase 82 — `완료 비우기` 전 대기 구매 체크 먼저 전송(못 보내면 비우지 않음), `냉장고에 넣기` 대상을 시트를 열 때 본 항목으로 고정, 진행 중 버튼 비활성·중복 요청 방지 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshot.kt` |
 | 2026-12-15 | Phase 72 — `부족 재료 N개 장보기에 추가` 진행 중 버튼 비활성·중복 요청 방지, 성공 뒤 선택 해제 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
 | 2026-12-15 | Phase 69 — 장보기 추가·수정·삭제 응답 즉시 Room 반영, `냉장고에 넣기` 후 장보기 행 먼저 삭제, 뒤따르는 동기화 실패를 성공으로 처리, 늦은 목록 응답 무시 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

@@ -1058,12 +1058,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 92: 화면 회전 시 입력 유지, 수정 실패 시 시트 유지, 마지막 수량 줄이기 확인, 장보기 수정 범위, 접근성 (Android)
 2026-12-15 Android 재고·장보기 화면 검토에서 확인한 항목입니다.
-- [ ] **화면 회전·프로세스 종료 시 입력 유실(높음)**: 선택한 탭, 열린 품목 상세·수정 시트, 장보기 편집 시트와 입력값이 `remember`라 회전하거나 카메라 앱에 다녀오는 사이 앱이 종료되면 냉장고 탭으로 돌아가고 입력이 사라짐 → `rememberSaveable`로 보존(사진 바이트는 제외)
-- [ ] **품목 수정 실패 시 입력 유실(중간)**: 저장을 누르면 결과를 기다리지 않고 시트를 닫아, 실패하면 모든 입력을 다시 해야 하고 연타하면 사진이 두 번 올라감 → 저장 중 표시, 성공했을 때만 닫기
-- [ ] **수량 1에서 `−` 한 번에 다 먹음 처리(중간)**: 확인·되돌리기 없이 품목이 사라지고 통계에 들어감 → 0 이하가 되면 확인 창
-- [ ] **장보기 편집(중간~낮음)**: 수량 상한이 없고 0으로 반올림되는 값도 통과, 모든 필드를 보내 다른 사람이 바꾼 값을 되돌림, 이미 지워진 항목 삭제·수정이 오류로 남음 → 품목 수정과 같은 수량 검사·오류 표시, 바뀐 필드만 전송, `404`는 지워진 것으로 보고 목록에서 제거
-- [ ] **접근성·작은 표시(낮음)**: 상세 시트 `−`/`+`가 32dp에 이름 없음, 이름 없는 입력칸, 검색어 앞뒤 공백, 장보기 구매 시각에 날짜 없음·큰 수량 지수 표기, 옮기기 시트 장소 선택이 목록 갱신 때 초기화, 서버 날짜 형식 오류 시 목록 실패, 쓰지 않는 카드 코드 → 48dp·이름 부여, 공백 제거, 오늘이 아니면 날짜 표시·수량 형식 통일, 고른 장소가 있으면 유지, 날짜 해석 실패는 기한 없음으로, 미사용 코드 삭제
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **화면 회전·프로세스 종료 시 입력 유실(높음)**: 선택한 탭, 열린 품목 상세·수정 시트, 장보기 편집 시트와 입력값이 `remember`라 회전하거나 카메라 앱에 다녀오는 사이 앱이 종료되면 냉장고 탭으로 돌아가고 입력이 사라짐 → `rememberSaveable`로 보존(사진 바이트는 제외)
+  - 결과: 선택한 탭(`MainActivity`), 품목 상세·수정 시트 대상 id·`−` 확인 대상 id(`InventoryScreen`), 수정 시트 입력값(`ItemEditSheet`, `rememberSaveable(item.id)`, 새 사진 바이트는 제외), 장보기 바로 추가 입력·편집 시트 열림·편집 대상 id(최신 목록에서 다시 찾음)·편집 입력값과 열 때 값(`listSaver`)을 `rememberSaveable`로 바꿈. 프로세스 종료 뒤 복원 직후 목록이 아직 비어 있으면 시트를 닫지 않고, 한 번 찾은 뒤 사라졌을 때만 닫음(`SheetTargetPresence`). `LocalDate` 상태는 해당 화면에 없어 별도 `Saver`는 쓰지 않음.
+- [x] **품목 수정 실패 시 입력 유실(중간)**: 저장을 누르면 결과를 기다리지 않고 시트를 닫아, 실패하면 모든 입력을 다시 해야 하고 연타하면 사진이 두 번 올라감 → 저장 중 표시, 성공했을 때만 닫기
+  - 결과: `MainViewModel.updateItem`이 결과 콜백(성공 `null`·실패 문구)을 받고, 수정 시트는 저장 중 버튼을 끄고 `저장하는 중...`을 보여 주며 연타를 무시(사진 중복 업로드 방지). 성공했을 때만 닫고, 실패하면 입력을 그대로 두고 기존 오류 문구를 시트 안과 스낵바에 보여 줌(`ItemEditSaveOutcome`).
+- [x] **수량 1에서 `−` 한 번에 다 먹음 처리(중간)**: 확인·되돌리기 없이 품목이 사라지고 통계에 들어감 → 0 이하가 되면 확인 창
+  - 결과: 상세 시트 `−`의 결과가 0 이하이면(`QuantityStepDecision.decide`) `모두 먹음으로 처리할까요?` 확인 창(기존 대화상자 형식)을 띄우고 `모두 먹음`을 누르면 `consumeItem`으로 소비 완료. 연타로 최신 수량이 화면 값보다 먼저 줄어 `adjustQuantity`에서 0 이하가 되면 확인 없이 소비하지 않고 `남은 수량이 바뀌었어요. 다시 확인한 뒤 눌러 주세요.`를 보여 줌.
+- [x] **장보기 편집(중간~낮음)**: 수량 상한이 없고 0으로 반올림되는 값도 통과, 모든 필드를 보내 다른 사람이 바꾼 값을 되돌림, 이미 지워진 항목 삭제·수정이 오류로 남음 → 품목 수정과 같은 수량 검사·오류 표시, 바뀐 필드만 전송, `404`는 지워진 것으로 보고 목록에서 제거
+  - 결과: 편집 시트 수량을 `validateQuantityText`(품목 수정과 같음)로 검사해 칸 아래에 이유 표시. 수정은 열 때 값과 비교해 사용자가 바꾼 필드 중 목록의 최신 값과 다른 것만 보내고 메모는 지웠을 때만 `clear_memo`, 바뀐 것이 없으면 요청하지 않음(`ShoppingItemUpdate`). `deleteShoppingItem`은 `404`를 성공으로 보고 Room에서 지우고, `updateShoppingItem` `404`는 Room에서 지운 뒤 `ShoppingItemGoneException`(`이미 삭제된 항목이에요. 목록에서 지웠어요.`).
+- [x] **접근성·작은 표시(낮음)**: 상세 시트 `−`/`+`가 32dp에 이름 없음, 이름 없는 입력칸, 검색어 앞뒤 공백, 장보기 구매 시각에 날짜 없음·큰 수량 지수 표기, 옮기기 시트 장소 선택이 목록 갱신 때 초기화, 서버 날짜 형식 오류 시 목록 실패, 쓰지 않는 카드 코드 → 48dp·이름 부여, 공백 제거, 오늘이 아니면 날짜 표시·수량 형식 통일, 고른 장소가 있으면 유지, 날짜 해석 실패는 기한 없음으로, 미사용 코드 삭제
+  - 결과: 상세 시트 `−`/`+`를 `minimumInteractiveComponentSize`(48dp)·`Role.Button`·`이름 1 줄이기/늘리기`로, 검색·바로 추가·먹은 양·남은 양·소비 메모 입력칸에 `contentDescription`, 장보기 행 수정·삭제 버튼 48dp·`이름 수정/삭제`. 검색어 앞뒤 공백 무시(`InventorySearch`), 구매 시각은 KST 오늘이 아니면 `M/d HH:mm`(`ShoppingPurchasedTime`), 장보기 수량은 `ConsumePresets.formatQuantity`(`ShoppingQuantityText`), 옮기기 시트 장소 선택은 고른 장소가 남아 있으면 유지(`MoveLocationSelection`), `CalculateDDayUseCase`가 날짜 해석 실패를 기한 없음으로, 쓰지 않던 `FreshItemCard`·`ActionPillButton` 삭제.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: 16개 추가(`Phase92PoliciesTest` 13, `Phase92ShoppingGoneTest` 3(Robolectric + MockWebServer)). 전체 `testDebugUnitTest` 463개 통과, `assembleDebug` 성공. 실기기(회전·활동 유지 안 함, TalkBack) 확인은 미실시.
+- 보류: 수정 시트를 열 때 값(`ItemEditFields`)은 복원 시 최신 품목에서 다시 만듦(입력값은 보존), 저장 중 화면이 다시 만들어지면 저장 중 표시는 풀림(결과 문구는 스낵바로 표시)
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1071,6 +1078,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 92 구현** — 탭·품목 상세·수정 시트·장보기 편집 시트와 입력값 `rememberSaveable` 보존(사진 바이트 제외, 복원 직후 시트 유지), 품목 수정 저장 중 표시·성공했을 때만 닫기·실패 시 입력 유지, 상세 `−`로 0 이하면 `모두 먹음으로 처리할까요?` 확인, 장보기 편집 수량 검사·바뀐 필드만 전송·`404` 삭제는 성공·수정은 목록에서 지우고 안내, 상세 `−`/`+` 48dp·이름, 입력칸 이름, 장보기 버튼 48dp, 검색어 공백, 구매 시각 날짜, 수량 표기, 옮기기 장소 선택 유지, 기한 날짜 해석 실패는 기한 없음, 쓰지 않는 카드 삭제. JVM 테스트 16개 추가(전체 463개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/CalculateDDayUseCase.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 92 등록(구현 전)** — Android 재고·장보기 화면 검토: 회전·프로세스 종료 시 입력 유실, 수정 실패 시 시트 닫힘, 수량 1에서 `−`, 장보기 편집 수량·덮어쓰기·`404`, 접근성·표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 91 등록(구현 전)** — 서버 가구·초대·장보기 검토: 문자열 NUL `500`, 장보기 수정 덮어쓰기·카테고리 되살림, 삭제 기록 순서, 초대 참여 오류, 가구·장보기 수 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 90 구현** — 서버: 비밀번호 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, `503 AUTH_BUSY`), 로그인 시도 선점으로 잠금 상한 경쟁 해소, 운영 설정 범위·보호 장치 끄기 기동 차단, IPv6 /64 레이트리밋·버킷별 키 상한, 가입 마감 먼저 확인. (`server/src/routes/auth.rs`, `server/src/config.rs`, `server/src/rate_limit.rs`, `server/src/state.rs`, `server/tests/phase90_auth.rs`)

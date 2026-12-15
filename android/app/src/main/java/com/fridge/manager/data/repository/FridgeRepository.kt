@@ -1,5 +1,7 @@
 package com.fridge.manager.data.repository
 
+import com.fridge.manager.domain.shopping.ShoppingItemGone
+import com.fridge.manager.domain.shopping.ShoppingItemGoneException
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.database.CategoryDao
 import com.fridge.manager.core.database.CategoryEntity
@@ -1200,7 +1202,14 @@ class FridgeRepository @Inject constructor(
         shoppingItemId: Long,
         request: UpdateShoppingItemRequest,
     ): ShoppingItem {
-        val dto = apiService.updateShoppingItem(householdId, shoppingItemId, request)
+        val dto = try {
+            apiService.updateShoppingItem(householdId, shoppingItemId, request)
+        } catch (err: HttpException) {
+            // Phase 92: 다른 가족이 먼저 지운 항목 — 기기 목록에서도 지우고 `이미 삭제된 항목`으로 안내한다
+            if (!ShoppingItemGone.isGone(err.code())) throw err
+            shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteById(shoppingItemId) }
+            throw ShoppingItemGoneException()
+        }
         shoppingSyncGuard.write(householdId) {
             // 아직 보내지 못한 구매 체크가 있으면 그 값은 다음 전송에 맡긴다
             if (shoppingItemDao.getById(shoppingItemId)?.pendingPurchased == null) {
@@ -1212,7 +1221,8 @@ class FridgeRepository @Inject constructor(
 
     suspend fun deleteShoppingItem(householdId: Long, shoppingItemId: Long) {
         val res = apiService.deleteShoppingItem(householdId, shoppingItemId)
-        if (!res.isSuccessful) {
+        // Phase 92: 이미 지워진 항목(`404`)은 성공으로 보고 기기 목록에서도 지운다
+        if (!res.isSuccessful && !ShoppingItemGone.isGone(res.code())) {
             throw HttpException(res)
         }
         shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteById(shoppingItemId) }
