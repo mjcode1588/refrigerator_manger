@@ -1272,11 +1272,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 106: AI 워커 환경 변수 최소화, Postgres OOM 우선순위, 감시기 빌드·메모리, 배포 전 디스크 확인 (운영)
 2026-12-15 운영 컨테이너·배포 검토 결과입니다. 상태 확인·비루트 실행(api·워커)·로그 상한·볼륨·되돌리기·Caddy 보안 헤더는 문제 없음. 모두 OCI 비용 추가 없음.
-- [ ] **AI 워커 환경 변수(중간)**: 워커가 `.env` 전체(`JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키)를 받음 → 워커가 실제로 읽는 값만 넘김
-- [ ] **Postgres OOM 우선순위(중간)**: 1GB VM에서 메모리가 모자라면 Postgres가 먼저 죽을 수 있음 → `oom_score_adj`로 Postgres를 보호하고 워커·감시기를 먼저 정리 대상으로
-- [ ] **감시기 빌드·메모리(중간)**: 설정이 없거나 꺼져 있어도 OCI SDK를 불러와 메모리 사용, 배포마다 VM에서 감시기를 빌드하고 버전 고정이 없어 빌드 실패가 API 배포 전체를 되돌림 → SDK를 필요할 때 불러오기, 버전 고정, 감시기 빌드 실패는 경고만
-- [ ] **배포 전 디스크 확인(중간)**: 여유 공간 확인 없이 이미지 업로드·`docker load` → 부족하면 전환 전에 중단
-- [ ] **테스트**: 워커·감시기 단위 테스트, compose·워크플로 YAML 파싱, `bash -n`
+- [x] **AI 워커 환경 변수(중간)**: 워커가 `.env` 전체(`JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키)를 받음 → 워커가 실제로 읽는 값만 넘김
+  - 결과: `ai-worker`의 `env_file: .env`를 없애고, `app.worker`가 불러오는 모듈이 읽는 `Settings` 필드 40개(`APP_ENV`, `PY_AI_WORKER_*` 3개, OpenAI 8개, Gemini 9개, `AI_*` 14개, `YOUTUBE_*` 2개, `DAISO_MCP_*` 3개)만 `environment:`에 `KEY: "${KEY-기본값}"`으로 넘김. 같은 `server/.env`에서 Compose 보간으로 읽고, `-`(콜론 없음)라 빈 값은 빈 값 그대로·없는 키만 워커 기본값이 들어가 예전과 동작이 같음(`docker compose config`로 확인). 워커 기동 경로는 JWT·DB 설정을 요구하지 않음(`validate_production_security`는 워커에서 호출하지 않음). OpenAI SDK가 읽는 `OPENAI_BASE_URL`은 Rust 전용이고 넘기면 동작이 바뀌어 제외.
+- [x] **Postgres OOM 우선순위(중간)**: 1GB VM에서 메모리가 모자라면 Postgres가 먼저 죽을 수 있음 → `oom_score_adj`로 Postgres를 보호하고 워커·감시기를 먼저 정리 대상으로
+  - 결과: `postgres` `oom_score_adj: -900`, `ai-worker`·`ampere-watcher` `oom_score_adj: 500`(`api`·`caddy`는 기본값 0). Postgres 메모리 설정은 그대로.
+- [x] **감시기 빌드·메모리(중간)**: 설정이 없거나 꺼져 있어도 OCI SDK를 불러와 메모리 사용, 배포마다 VM에서 감시기를 빌드하고 버전 고정이 없어 빌드 실패가 API 배포 전체를 되돌림 → SDK를 필요할 때 불러오기, 버전 고정, 감시기 빌드 실패는 경고만
+  - 결과: `watcher.py`는 `oci`를 모듈 맨 위에서 불러오지 않고 감시를 시작할 때(`notify`/`launch`의 클라이언트 생성)만 불러옴 — 설정 없음·`mode = "off"`에서는 불러오지 않음. `requirements.txt`를 `oci==2.194.0`으로 고정(PR 검사 설치 버전도 같게). 배포의 감시기 빌드가 실패하면 `::warning::`만 남기고 계속하며, 빌드 실패 시 이미지 태그가 그대로라 `up -d --no-build`가 이전 감시기 이미지를 씀. 이전 이미지도 없으면 그 배포의 `up -d`(되돌리기 포함)에 `--scale ampere-watcher=0`을 붙여 감시기만 띄우지 않음.
+- [x] **배포 전 디스크 확인(중간)**: 여유 공간 확인 없이 이미지 업로드·`docker load` → 부족하면 전환 전에 중단
+  - 결과: 이미지 업로드(`scp`) 전에 SSH로 Docker 루트(`docker info`의 `DockerRootDir`, 없으면 `/var/lib/docker`·`/`)와 `/tmp`의 여유 공간을 확인해 각각 2048MB 미만이면 `::error::Not enough disk space on the VM …`으로 실패(업로드·`git reset`·`SWITCHED=1` 전이라 되돌릴 것 없음).
+- [x] **테스트**: 워커·감시기 단위 테스트, compose·워크플로 YAML 파싱, `bash -n`
+  - 결과: 워커 `tests/test_phase106_worker_env.py` 5개(워커 테스트 58개 통과, `ruff` 통과), `scripts/tests/test_ampere_watcher.py` 8개(`scripts/tests` 69개 통과), compose·워크플로 YAML 파싱, `deploy-server.yml` 셸·원격 스크립트 `bash -n`, `docker compose config`로 보간 결과 확인.
 - 보류: 감시기 OCI API 키 권한(테넌시 관리자 키라면 인스턴스 주체·최소 권한으로 바꿔야 함 — 사용자 IAM 설정 확인 필요), Postgres 메모리 설정 조정, api의 postgres `depends_on`(VM의 Compose 버전 확인 필요), 감시기 비루트 실행(VM 사용자 uid 확인 필요), `OCI_SSH_KNOWN_HOSTS` 필수화
 
 ### Phase 107: 오늘 변경분 회귀 검토 보완 — 꺼진 AI 칸 초기화 시각, 체크 화면 반영 지연, 다시 연결 시 보내기와 체크 경합 (Android)
@@ -1293,6 +1298,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 107 등록(구현 전)** — Phase 99~105 회귀 검토: 꺼진 AI 칸 초기화 시각, 체크 화면 반영 지연, 다시 연결 시 보내기와 체크 경합. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 106 구현** — AI 워커는 `env_file` 대신 워커가 읽는 설정 40개만 `${KEY-기본값}`으로 받음(`JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키 제외), `postgres` `oom_score_adj: -900`·`ai-worker`·`ampere-watcher` `500`, 감시기 OCI SDK 필요할 때 불러오기·`oci==2.194.0` 고정·배포 시 감시기 빌드 실패는 경고만(이전 이미지 유지, 없으면 감시기만 제외), 이미지 업로드 전 VM Docker 루트·`/tmp` 여유 공간 각 2048MB 확인. 테스트 13개 추가(워커 58개·`scripts/tests` 69개). (`server/compose.prod.yml`, `server/ampere-watcher/watcher.py`, `server/ampere-watcher/requirements.txt`, `server/ampere-watcher/README.md`, `.github/workflows/deploy-server.yml`, `.github/workflows/pr-check.yml`, `legacy/fastapi-server/tests/test_phase106_worker_env.py`, `scripts/tests/test_ampere_watcher.py`, `docs/02-architecture/02-oci-always-free-infra.md`, `docs/04-guides/01-backend-setup.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 106 등록(구현 전)** — 운영 컨테이너·배포 검토: AI 워커 환경 변수 최소화, Postgres OOM 우선순위, 감시기 빌드·메모리, 배포 전 디스크 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 105 구현** — 릴리스 빌드 예외 클래스 이름 유지(진단 보고·연결 확인 문구), R8 `mapping.txt`를 워크플로 산출물로 90일 보관, 네트워크 보안 설정 주석 수정. (`android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml`, `android/app/src/main/res/xml/network_security_config.xml`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 105 등록(구현 전)** — 릴리스 빌드 검토: 예외 이름 난독화, R8 매핑 보관, 네트워크 보안 설정 주석. 서버 권한(다른 가구 id) 전수 검토 결과 문제 없음(받은 편지함 관리자를 사용자 이름으로 지정하는 점은 운영 설정 결정으로 남김). (`docs/01-planning/02-roadmap.md`)

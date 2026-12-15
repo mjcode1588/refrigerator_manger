@@ -21,6 +21,9 @@ services:
       retries: 10
     # Phase 57: mem_limit 없음 — 매일 백업 복원 검증(verify_backup.sh)이 같은 컨테이너에서 임시 DB 에
     # 전체 백업을 복원하므로 피크를 예측하기 어렵고, 한도에 걸리면 운영 DB 가 OOM 종료된다.
+    # Phase 106: 1GB VM 이 메모리 부족이면 커널 OOM killer 가 가장 큰 프로세스(Postgres)를 먼저 고를 수 있다.
+    # -900 으로 거의 마지막 대상으로 두고, 다시 띄우면 되는 ai-worker·ampere-watcher(+500)를 먼저 정리하게 한다.
+    oom_score_adj: -900
     logging:
       options:
         max-size: "10m"
@@ -92,8 +95,55 @@ services:
       dockerfile: Dockerfile.worker
     profiles: ["py-ai"]
     restart: unless-stopped
-    env_file:
-      - .env
+    # Phase 106: .env 전체(env_file)를 넘기지 않고 워커가 실제로 읽는 값만 넘긴다
+    # (JWT_SECRET_KEY·DATABASE_URL·FAMILY_REGISTRATION_CODE·INBOX_READ_KEY 등은 워커에 없음).
+    # 값은 server/.env 에서 Compose 보간(${KEY-기본값})으로 읽는다. `-`(콜론 없음)라서 .env 에 빈 값으로
+    # 적은 키는 빈 값 그대로, 없는 키만 기본값이 들어가 env_file 때와 같다. 기본값은 워커 Settings
+    # (legacy/fastapi-server/app/core/config.py)의 기본값과 같아야 한다 — tests/test_phase106_worker_env.py 가 확인.
+    # 워커 코드가 새 설정을 읽으면 여기에도 추가해야 한다(같은 테스트가 빠진 키를 잡는다).
+    environment:
+      APP_ENV: "${APP_ENV-local}"
+      PY_AI_WORKER_TOKEN: "${PY_AI_WORKER_TOKEN-}"
+      PY_AI_WORKER_MAX_CONCURRENCY: "${PY_AI_WORKER_MAX_CONCURRENCY-1}"
+      PY_AI_WORKER_MAX_BODY_BYTES: "${PY_AI_WORKER_MAX_BODY_BYTES-2097152}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY-}"
+      OPENAI_MODEL: "${OPENAI_MODEL-gpt-6-luna}"
+      OPENAI_FALLBACK_MODELS: "${OPENAI_FALLBACK_MODELS-gpt-4.1-mini,gpt-4o-mini}"
+      OPENAI_BULK_MODEL: "${OPENAI_BULK_MODEL-gpt-5.6-luna}"
+      OPENAI_BULK_DAILY_TOKEN_LIMIT: "${OPENAI_BULK_DAILY_TOKEN_LIMIT-2000000}"
+      OPENAI_PREMIUM_MODEL: "${OPENAI_PREMIUM_MODEL-gpt-6-luna}"
+      OPENAI_PREMIUM_DAILY_TOKEN_LIMIT: "${OPENAI_PREMIUM_DAILY_TOKEN_LIMIT-250000}"
+      OPENAI_QUOTA_RESET_TIMEZONE: "${OPENAI_QUOTA_RESET_TIMEZONE-UTC}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY-}"
+      GEMINI_MODEL: "${GEMINI_MODEL-gemini-3.8-flash}"
+      GEMINI_FALLBACK_MODELS: "${GEMINI_FALLBACK_MODELS-gemini-3.5-flash-lite,gemini-4-hydrogen}"
+      GEMINI_DAILY_TOKEN_LIMIT: "${GEMINI_DAILY_TOKEN_LIMIT-1000000}"
+      GEMINI_DAILY_REQUEST_LIMIT: "${GEMINI_DAILY_REQUEST_LIMIT-20}"
+      GEMINI_DAILY_SEARCH_LIMIT: "${GEMINI_DAILY_SEARCH_LIMIT-20}"
+      GEMINI_QUOTA_RESET_TIMEZONE: "${GEMINI_QUOTA_RESET_TIMEZONE-America/Los_Angeles}"
+      GEMINI_TIMEOUT_SECONDS: "${GEMINI_TIMEOUT_SECONDS-20.0}"
+      GEMINI_THINKING_BUDGET: "${GEMINI_THINKING_BUDGET-0}"
+      AI_MENU_MODE: "${AI_MENU_MODE-live}"
+      AI_MENU_PIPELINE: "${AI_MENU_PIPELINE-fast}"
+      AI_MENU_TIMEOUT_SECONDS: "${AI_MENU_TIMEOUT_SECONDS-75}"
+      AI_MENU_RECURSION_LIMIT: "${AI_MENU_RECURSION_LIMIT-15}"
+      AI_MENU_MAX_INVENTORY_ITEMS: "${AI_MENU_MAX_INVENTORY_ITEMS-30}"
+      AI_MENU_YOUTUBE_VERIFY_ENABLED: "${AI_MENU_YOUTUBE_VERIFY_ENABLED-true}"
+      AI_MENU_ESTIMATED_TOKENS_PER_RUN: "${AI_MENU_ESTIMATED_TOKENS_PER_RUN-40000}"
+      AI_ROUTING_STRATEGY: "${AI_ROUTING_STRATEGY-auto}"
+      AI_STRICT_FREE_TIER_GUARD: "${AI_STRICT_FREE_TIER_GUARD-true}"
+      AI_QUOTA_SAFETY_MARGIN_PERCENT: "${AI_QUOTA_SAFETY_MARGIN_PERCENT-10}"
+      AI_QUOTA_LOW_PERCENT: "${AI_QUOTA_LOW_PERCENT-80}"
+      AI_PREMIUM_MIN_REMAINING_TOKENS: "${AI_PREMIUM_MIN_REMAINING_TOKENS-60000}"
+      AI_MAX_OUTPUT_TOKENS_PER_CALL: "${AI_MAX_OUTPUT_TOKENS_PER_CALL-4000}"
+      AI_USAGE_LOG_RETENTION_DAYS: "${AI_USAGE_LOG_RETENTION_DAYS-90}"
+      YOUTUBE_API_KEY: "${YOUTUBE_API_KEY-}"
+      YOUTUBE_TIMEOUT_SECONDS: "${YOUTUBE_TIMEOUT_SECONDS-3.0}"
+      DAISO_MCP_ENABLED: "${DAISO_MCP_ENABLED-true}"
+      DAISO_MCP_BASE_URL: "${DAISO_MCP_BASE_URL-https://mcp.aka.page}"
+      DAISO_MCP_TIMEOUT_SECONDS: "${DAISO_MCP_TIMEOUT_SECONDS-5.0}"
+    # Phase 106: 메모리가 모자라면 커널이 워커를 먼저 정리하도록 (postgres -900 과 반대 방향)
+    oom_score_adj: 500
     # 포트 미공개: Compose 내부 네트워크 전용 (api 가 PY_AI_WORKER_URL=http://ai-worker:8100 으로 호출)
     expose:
       - "8100"
@@ -122,6 +172,8 @@ services:
     volumes:
       - ./ampere-watcher/config:/config:ro
     mem_limit: 256m
+    # Phase 106: 메모리 부족 시 api·postgres 보다 먼저 정리 대상 (감시기는 재시작하면 그만)
+    oom_score_adj: 500
     logging:
       options:
         max-size: "5m"

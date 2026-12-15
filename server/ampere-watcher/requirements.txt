@@ -1,1 +1,4 @@
-oci>=2.120
+# Phase 106: 정확한 버전 고정 — VM 에서 배포마다 빌드하므로 새 SDK 릴리스가 빌드를 깨지 않게.
+# 올릴 때는 scripts/tests (test_ampere_watcher.py·test_oci_backup_setup.py)를 이 버전으로 돌려 확인하고
+# .github/workflows/pr-check.yml 의 설치 버전도 같이 바꾼다.
+oci==2.194.0
