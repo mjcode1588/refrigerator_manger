@@ -102,7 +102,7 @@ import com.fridge.manager.ui.main.NoFreeAiReset
 import com.fridge.manager.ui.main.TodayMenuHouseholdInputs
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
-import com.fridge.manager.core.network.isSafeExternalWebUrl
+import com.fridge.manager.core.network.toSafeExternalHttpsUrl
 import com.fridge.manager.domain.menu.AiProviderPreference
 import com.fridge.manager.domain.menu.AiUsageLogic
 import com.fridge.manager.domain.menu.TodayMenuLogic
@@ -174,6 +174,13 @@ fun TodayMenuScreen(
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    // Phase 121: 외부 링크는 http를 https로 올려서 열고, 그 밖의 스킴은 열지 않는다. Phase 94: 열 앱이 없으면 안내한다
+    val openExternalUrl: (String) -> Unit = { url ->
+        toSafeExternalHttpsUrl(url)?.let { safe ->
+            runCatching { uriHandler.openUri(safe) }
+                .onFailure { onCopiedMessage(ExternalLinkOpen.NO_APP_MESSAGE) }
+        }
+    }
 
     // Phase 23: 내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천
     // Phase 94: 조건 입력은 `rememberSaveable` 로 보존한다(탭 이동·회전·프로세스 종료). 고른 재료는 가구별.
@@ -765,13 +772,7 @@ fun TodayMenuScreen(
                                     onToggleExpanded = {
                                         expandedMenuIndex = TodayMenuLogic.toggleExpandedMenu(expandedMenuIndex, index)
                                     },
-                                    onOpenUrl = { url ->
-                                        if (isSafeExternalWebUrl(url)) {
-                                            // Phase 94: 열 앱이 없으면 안내한다
-                                            runCatching { uriHandler.openUri(url.trim()) }
-                                                .onFailure { onCopiedMessage(ExternalLinkOpen.NO_APP_MESSAGE) }
-                                        }
-                                    },
+                                    onOpenUrl = openExternalUrl,
                                     onPlayVideo = { videoId, title -> playingVideo = videoId to title },
                                     onAddMissingToShopping = onAddMissingToShopping,
                                     isAddingMissing = isAddingMissing,
@@ -818,6 +819,7 @@ fun TodayMenuScreen(
                     .onSuccess { playingVideo = null }
                     .onFailure { onCopiedMessage(ExternalLinkOpen.NO_APP_MESSAGE) }
             },
+            onOpenExternalUrl = openExternalUrl,
             onDismiss = { playingVideo = null },
         )
     }

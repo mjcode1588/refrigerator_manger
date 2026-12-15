@@ -67,9 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.selection.toggleable
@@ -77,6 +75,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.fridge.manager.core.clipboard.copySensitiveText
+import com.fridge.manager.ui.main.SensitiveClipPolicy
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.domain.model.ActivityLogItem
@@ -184,7 +184,6 @@ fun FamilyAndSettingsScreen(
     onConfirmLogoutDiscardingPending: () -> Unit = {},
     onCancelLogoutWithPending: () -> Unit = {},
 ) {
-    val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val displayName = nickname?.takeIf { it.isNotBlank() } ?: "사용자"
     val isOwner = HouseholdRolePolicy.isOwner(householdRole)
@@ -802,8 +801,10 @@ fun FamilyAndSettingsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 TextButton(
                                     onClick = {
-                                        clipboardManager.setText(AnnotatedString(code))
-                                        onCopiedMessage("초대 코드를 복사했습니다.")
+                                        // Phase 121: 민감 클립으로 복사(Android 13+ 복사 미리보기에서 가림)
+                                        if (copySensitiveText(context, SensitiveClipPolicy.INVITE_CODE_LABEL, code)) {
+                                            onCopiedMessage("초대 코드를 복사했습니다.")
+                                        }
                                     },
                                 ) {
                                     Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))

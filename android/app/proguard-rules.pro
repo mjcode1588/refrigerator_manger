@@ -20,3 +20,11 @@
 
 # Phase 105: 진단 보고·연결 확인 문구가 javaClass.simpleName을 쓰므로 예외 클래스 이름은 유지
 -keepnames class * extends java.lang.Throwable
+
+# Phase 121: 릴리스에서 android.util.Log v·d·i·w 호출 제거(예외 전체·내부 정보가 logcat에 남지 않게). e는 유지.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}

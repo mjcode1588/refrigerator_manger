@@ -349,6 +349,7 @@ class AuthNetworkTest {
     @Test
     fun `isSafeExternalWebUrl permits only http and https with host`() {
         assertTrue(isSafeExternalWebUrl("https://www.10000recipe.com/recipe/1"))
+        // Phase 121: http는 열 때 https로 올리므로 안전한 주소로 본다
         assertTrue(isSafeExternalWebUrl("  http://emart.ssg.com/search  "))
         assertFalse(isSafeExternalWebUrl(null))
         assertFalse(isSafeExternalWebUrl("   "))
@@ -357,6 +358,7 @@ class AuthNetworkTest {
         assertFalse(isSafeExternalWebUrl("file:///etc/passwd"))
         assertFalse(isSafeExternalWebUrl("data:text/html,<script>alert(1)</script>"))
         assertFalse(isSafeExternalWebUrl("https:///no-host"))
+        assertFalse(isSafeExternalWebUrl("ftp://emart.ssg.com/file"))
     }
 
     @Test

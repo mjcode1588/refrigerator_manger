@@ -2,7 +2,7 @@ package com.fridge.manager.ui.main
 
 import com.fridge.manager.core.diagnostics.DiagnosticErrorKind
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
-import com.fridge.manager.core.network.isSafeExternalWebUrl
+import com.fridge.manager.core.network.toSafeExternalHttpsUrl
 import com.fridge.manager.domain.menu.AiUsageLogic
 import com.fridge.manager.domain.menu.TodayMenuLogic
 
@@ -113,7 +113,7 @@ object Phase115HouseholdSwitchResume {
     fun shouldResume(resumeId: Long?, isGenerating: Boolean): Boolean = resumeId != null && !isGenerating
 }
 
-/** Phase 115: 열 수 있는(안전한 http/https) 주소만 링크로 보여 준다. */
+/** Phase 115: 열 수 있는(안전한 http/https) 주소만 링크로 보여 준다. Phase 121: `http`는 `https`로 올린 주소. */
 object Phase115LinkPolicy {
-    fun linkOrNull(url: String?): String? = url?.trim()?.takeIf { isSafeExternalWebUrl(it) }
+    fun linkOrNull(url: String?): String? = toSafeExternalHttpsUrl(url)
 }

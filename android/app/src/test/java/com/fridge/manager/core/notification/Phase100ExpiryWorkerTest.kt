@@ -186,7 +186,7 @@ class Phase100ExpiryWorkerTest {
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        assertTrue(helper.showExpirySummary("임박 1개", "우유 D-1"))
+        assertTrue(helper.showExpirySummary("임박 1개", "우유 D-1", itemCount = 1))
         val posted = shadowOf(manager).allNotifications
         assertEquals(1, posted.size)
         val intent = shadowOf(posted.single().contentIntent).savedIntent
