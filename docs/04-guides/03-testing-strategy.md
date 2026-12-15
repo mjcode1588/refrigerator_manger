@@ -501,6 +501,15 @@ cd server && cargo test
 - **기존 테스트 보강**: `finished_items_expiry_none_and_quantity_rounding` — 남은 수량 `"1.004"`(1.00 품목)를 품목 소비·묶음 소비로 보내면 `200`·`ACTIVE`·메모(`note` 무시)·`updated_at` 그대로, 그 품목의 `CONSUMED` 활동 0건.
 - **실행**: `cargo test`(SQLite 347개)·`TEST_PG_URL=… cargo test`(PostgreSQL 347개).
 
+### 3.43 사진 캐시·크기 맞춤 디코딩·DNS 대체 순서·다시 연결 동기화·APK 진행 갱신 테스트 (Phase 120, `src/test`)
+
+- **`Phase120ImageCacheTest`(5개, 순수 JVM)**: `ImageSampleSize.compute` — 가로·세로가 모두 목표 이상으로 남는 가장 큰 2의 거듭제곱(1024×768→48px 16, 4000×3000→1080×500 2, 400→100 4·399→100 2), 원본이 작거나 크기를 모르면 1. `cacheKey`에 표시 크기 포함. `FailedUrlRegistry` — 실패 주소 5분 동안 다시 요청 안 함·5분 지나면 잊고 다시 시도, `clear`로 모두 잊음.
+- **`Phase120ResilientDnsTest`(8개, 순수 JVM·가짜 저장소·실행기)**: `ResilientDnsResolver` — 시스템 DNS 성공은 IP 묶음이 바뀔 때만 저장, 실패 시 기억한 주소를 DoH 없이 바로 돌려주고 DoH 갱신은 백그라운드 한 번(대기 중 중복 없음, 갱신 결과 저장), 백그라운드 갱신은 호스트별 1분에 한 번·실패해도 이전 주소 유지, 24시간 지난 캐시는 쓰지 않고 DoH, 캐시가 없으면 DoH 두 곳 동시 조회(빠른 쪽 결과로 2초 안에 끝남), 모두 실패면 `UnknownHostException`, 아무도 답하지 않으면 대기 상한에서 끝남. `DnsPersistPolicy` — 처음·묶음 변경(순서 무시)·저장 시각이 TTL 절반보다 오래됐을 때만 씀.
+- **`Phase120ReconnectSyncGateTest`(3개, 순수 JVM)**: `ReconnectSyncGate` — 보이는 중이면 바로 실행, 보이지 않는 동안 다시 연결되면 다음 시작 때 한 번만, 첫 시작 전 다시 연결도 미룸.
+- **`Phase120DownloadProgressThrottleTest`(4개, 순수 JVM)**: `DownloadProgressThrottle` — 첫 호출은 내보내고 200ms 안의 16KB 버퍼는 버림, 256KB와 200ms를 함께 채워야 내보냄, 느린 내려받기도 1초마다, 10MB/s 1초 동안 5번.
+- **실행**: Android `gradle -p android testDebugUnitTest`(664개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 사진 받기(`enqueue` 취소·HTTP 디스크 캐시·`BitmapFactory` 디코딩)·`collectAsStateWithLifecycle`·`Dispatchers.Default` 변환은 위 규칙을 부르기만 하며, 실기기 스크롤·백그라운드 전환 확인은 하지 않았습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -580,6 +589,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 120 반영(Android)** — 3.43절 신설(20개: `Phase120ImageCacheTest` 5, `Phase120ResilientDnsTest` 8, `Phase120ReconnectSyncGateTest` 3, `Phase120DownloadProgressThrottleTest` 4). 전체 `testDebugUnitTest` 664개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/media/Phase120ImageCacheTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase120ResilientDnsTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase120ReconnectSyncGateTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/Phase120DownloadProgressThrottleTest.kt`)
 - **2026-12-15**: **Phase 118 반영(서버)** — 3.41절 신설(3개: `tests/item_lots.rs`), `finished_items_expiry_none_and_quantity_rounding`에 소비 0 활동·메모·`updated_at` 검사 추가. SQLite·PostgreSQL 각 347개 통과. (`server/tests/item_lots.rs`)
 - **2026-12-15**: **Phase 117 반영(Android)** — 3.40절 신설(12개: `Phase117PoliciesTest` 9, `Phase117InFlightKeysTest` 3). 전체 `testDebugUnitTest` 644개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117InFlightKeysTest.kt`)
 - **2026-12-15**: **Phase 116 반영(서버·Android)** — 3.39절 신설(서버 2개: `tests/phase116.rs` 1·`text::tests` 1, Android 10개: `Phase116SaveRequestTrackerTest` 6·`Phase116EditSheetPhotoFilesTest` 4). `Phase108PoliciesTest` 사진 저장 기대값을 상한 없음으로 수정. SQLite·PostgreSQL 각 344개, `testDebugUnitTest` 632개 통과, `assembleDebug` 성공. (`server/tests/phase116.rs`, `server/src/text.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase116SaveRequestTrackerTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase116EditSheetPhotoFilesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)

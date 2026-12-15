@@ -27,6 +27,8 @@ import com.fridge.manager.core.network.NetworkErrorMessages
 import com.fridge.manager.core.network.DiagnosticSummaries
 import com.fridge.manager.core.network.ReconnectPendingWork
 import com.fridge.manager.core.network.ReconnectSyncDecider
+import com.fridge.manager.core.network.ReconnectSyncGate
+import com.fridge.manager.core.media.RemoteImageCache
 import com.fridge.manager.core.network.CreateDiagnosticReportRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
@@ -103,6 +105,7 @@ import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.time.YearMonth
+import okhttp3.Cache
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -116,6 +119,8 @@ class MainViewModel @Inject constructor(
     private val aiMenuPreferences: AiMenuPreferences,
     private val networkAvailabilityMonitor: NetworkAvailabilityMonitor,
     private val sessionEvents: SessionEvents,
+    /** Phase 120: 사진 HTTP 디스크 캐시(로그아웃 때 비움) */
+    private val mediaHttpCache: Cache,
     // Phase 94: 등록 탭 초안(AI 가져오기 대기열 포함)을 프로세스 종료 뒤에도 되살린다
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
@@ -320,6 +325,9 @@ class MainViewModel @Inject constructor(
     /** Phase 94: 늦게 도착한 추천 목록 새로고침이 방금 끝난 추천을 지우지 않게 한다. */
     private val menuListFreshness = MenuListFreshness()
 
+    /** Phase 120: 다시 연결 동기화는 앱이 보일 때만(보이지 않는 동안 다시 연결되면 복귀 때 한 번) */
+    private val reconnectSyncGate = ReconnectSyncGate()
+
     /** Phase 84: 화면에 보이는 동안 다음 KST 자정에 D-day 기준 날짜를 다시 계산하는 작업 */
     private var midnightTickJob: Job? = null
 
@@ -409,6 +417,10 @@ class MainViewModel @Inject constructor(
      */
     fun onAppStart() {
         kstToday.refresh()
+        // Phase 120: 보이지 않는 동안 연결이 돌아왔으면 다시 연결 동기화를 한 번 실행한다
+        if (reconnectSyncGate.onStart()) {
+            viewModelScope.launch { runReconnectSync() }
+        }
         // Phase 104: 밤에 하루 추천 한도를 다 쓰고 아침에 돌아와도 `오늘 추천 완료`가 남지 않게 다시 불러온다
         reloadAiMenuStatusForNewDay()
         // Phase 110: 켜 둔 채 KST 월이 바뀌었으면 지난달 리포트 대신 이번 달 리포트를 불러온다
@@ -458,6 +470,7 @@ class MainViewModel @Inject constructor(
 
     /** Phase 84: 화면이 보이지 않게 되면(`ON_STOP`) 자정 확인을 멈춘다. 다시 보이면 [onAppStart] 에서 확인한다. */
     fun onAppStop() {
+        reconnectSyncGate.onStop()
         midnightTickJob?.cancel()
         midnightTickJob = null
     }
@@ -498,17 +511,24 @@ class MainViewModel @Inject constructor(
                     hasPendingPurchases = repository.countPendingShoppingPurchases() > 0,
                 )
                 if (!decider.onConnectivityChanged(online, hasPendingWork)) return@collectLatest
+                // Phase 120: 앱이 보이지 않으면 미뤄 두고 다음 화면 복귀(onAppStart) 때 한 번 실행한다
+                if (!reconnectSyncGate.onReconnectSyncNeeded()) return@collectLatest
                 delay(RECONNECT_SYNC_DELAY_MS)
-                if (_serverConnectionState.value is ServerConnectionState.Connected) {
-                    // Phase 102: 대기 체크가 있는 모든 가구를 보낸다(로그아웃 전 전송과 같은 방식, 한 가구 실패가 다른 가구를 막지 않음)
-                    runCatchingCancellable { repository.flushPendingShoppingPurchasesForAllHouseholds() }
-                }
-                when {
-                    _serverConnectionState.value is ServerConnectionState.Failed -> checkServerConnectionOnLaunch()
-                    _serverConnectionState.value is ServerConnectionState.Connected ->
-                        refreshAll(force = false, showIndicator = false)
-                }
+                runReconnectSync()
             }
+        }
+    }
+
+    /** Phase 47·102: 대기 체크를 보내고, 서버 연결 상태에 따라 다시 확인하거나 조용히 새로고침한다. */
+    private suspend fun runReconnectSync() {
+        if (_serverConnectionState.value is ServerConnectionState.Connected) {
+            // Phase 102: 대기 체크가 있는 모든 가구를 보낸다(로그아웃 전 전송과 같은 방식, 한 가구 실패가 다른 가구를 막지 않음)
+            runCatchingCancellable { repository.flushPendingShoppingPurchasesForAllHouseholds() }
+        }
+        when {
+            _serverConnectionState.value is ServerConnectionState.Failed -> checkServerConnectionOnLaunch()
+            _serverConnectionState.value is ServerConnectionState.Connected ->
+                refreshAll(force = false, showIndicator = false)
         }
     }
 
@@ -1246,6 +1266,8 @@ class MainViewModel @Inject constructor(
         _freeQuotaNotice.value = null
         menuListFreshness.reset()
         addItemDraft.reset()
+        // Phase 120: 이전 가구 사진 메모리 캐시·실패 주소 기억을 비운다
+        RemoteImageCache.clear()
     }
 
     fun updateHouseholdName(newName: String) = viewModelScope.launch {
@@ -2749,5 +2771,8 @@ class MainViewModel @Inject constructor(
         // Phase 94: 설정 저장소의 진행 중 추천 기억·늦은 목록 비교 기록도 지운다
         runCatchingCancellable { aiMenuPreferences.clearPendingRecommendation() }
         menuListFreshness.reset()
+        // Phase 120: 사진 메모리 캐시·실패 주소 기억과 사진 HTTP 디스크 캐시를 비운다(다른 계정에 남지 않게)
+        RemoteImageCache.clear()
+        runCatchingCancellable { withContext(Dispatchers.IO) { mediaHttpCache.evictAll() } }
     }
 }

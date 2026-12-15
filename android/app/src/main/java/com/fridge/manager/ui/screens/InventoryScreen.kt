@@ -1,9 +1,6 @@
 package com.fridge.manager.ui.screens
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
@@ -135,12 +132,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.ImageCompressor
+import com.fridge.manager.core.media.ImageSampleSize
+import com.fridge.manager.core.media.RemoteImageCache
+import com.fridge.manager.core.media.RemoteImageLoader
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -183,12 +185,8 @@ import com.fridge.manager.ui.main.SheetTargetPresence
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.net.URL
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.reflect.KProperty
@@ -864,9 +862,12 @@ fun InventoryScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         if (!item.thumbImageUrl.isNullOrBlank()) {
+                                            val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }
                                             RemoteWebpImage(
                                                 imageUrl = item.thumbImageUrl,
                                                 contentDescription = item.name,
+                                                targetWidthPx = thumbPx,
+                                                targetHeightPx = thumbPx,
                                                 modifier = Modifier.fillMaxSize(),
                                                 fallback = {
                                                     Icon(
@@ -1717,9 +1718,15 @@ private fun FoodItemDetailSheetContent(
                 color = FreshKitchenColors.SurfaceMuted,
                 border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
             ) {
+                // Phase 120: 상세 사진은 화면 너비 × 190dp 크기로 디코딩
+                val density = LocalDensity.current
+                val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
+                val detailHeightPx = with(density) { 190.dp.roundToPx() }
                 RemoteWebpImage(
                     imageUrl = highResUrl,
                     contentDescription = item.name,
+                    targetWidthPx = screenWidthPx,
+                    targetHeightPx = detailHeightPx,
                     modifier = Modifier.fillMaxSize(),
                     fallback = {
                         Box(
@@ -2546,56 +2553,30 @@ internal fun PartialConsumeInlineCard(
     }
 }
 
-private object RemoteWebpImageCache {
-    private const val MAX_CACHE_BYTES = 16 * 1024 * 1024 // 16MB
-    private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-    }
-
-    fun get(url: String): Bitmap? = cache.get(url)
-    fun put(url: String, bitmap: Bitmap) {
-        cache.put(url, bitmap)
-    }
-}
-
+/**
+ * 서버 사진 표시. Phase 120: [targetWidthPx]·[targetHeightPx](표시 크기)에 맞춰 디코딩하고,
+ * 메모리 캐시는 주소+크기로, 디스크 캐시는 사진 전용 OkHttp HTTP 캐시가 맡는다.
+ * 화면에서 사라지면 요청을 취소하고, 실패한 주소는 5분 동안 다시 요청하지 않는다([RemoteImageLoader]).
+ */
 @Composable
 internal fun RemoteWebpImage(
     imageUrl: String,
     contentDescription: String?,
+    targetWidthPx: Int,
+    targetHeightPx: Int,
     modifier: Modifier = Modifier,
     fallback: @Composable () -> Unit = {},
 ) {
     val okHttpClient = LocalOkHttpClient.current
-    var loadedBitmap by remember(imageUrl) {
-        mutableStateOf(RemoteWebpImageCache.get(imageUrl)?.asImageBitmap())
+    val cacheKey = ImageSampleSize.cacheKey(imageUrl, targetWidthPx, targetHeightPx)
+    var loadedBitmap by remember(cacheKey) {
+        mutableStateOf(RemoteImageCache.get(cacheKey)?.asImageBitmap())
     }
 
-    LaunchedEffect(imageUrl, okHttpClient) {
+    LaunchedEffect(cacheKey, okHttpClient) {
         if (loadedBitmap != null) return@LaunchedEffect
-        val cached = RemoteWebpImageCache.get(imageUrl)
-        if (cached != null) {
-            loadedBitmap = cached.asImageBitmap()
-            return@LaunchedEffect
-        }
-        val fetched = withContext(Dispatchers.IO) {
-            runCatching {
-                if (okHttpClient != null) {
-                    val req = Request.Builder().url(imageUrl).get().build()
-                    okHttpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use null
-                        resp.body?.byteStream()?.use { stream ->
-                            BitmapFactory.decodeStream(stream)
-                        }
-                    }
-                } else {
-                    URL(imageUrl).openStream().use { stream ->
-                        BitmapFactory.decodeStream(stream)
-                    }
-                }
-            }.getOrNull()
-        }
+        val fetched = RemoteImageLoader.load(okHttpClient, imageUrl, targetWidthPx, targetHeightPx)
         if (fetched != null) {
-            RemoteWebpImageCache.put(imageUrl, fetched)
             loadedBitmap = fetched.asImageBitmap()
         }
     }

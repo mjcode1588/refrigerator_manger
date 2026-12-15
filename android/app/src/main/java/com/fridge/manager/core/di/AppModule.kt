@@ -22,12 +22,14 @@ import dagger.hilt.components.SingletonComponent
 import com.fridge.manager.core.datastore.SharedPreferencesVaultStore
 import com.fridge.manager.core.datastore.VaultStore
 import kotlinx.serialization.json.Json
+import okhttp3.Cache
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Named
 import javax.inject.Singleton
@@ -35,6 +37,8 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+
+    private const val MEDIA_HTTP_CACHE_BYTES = 50L shl 20 // 50MB
 
     /** Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보관함의 저장소 */
     @Provides
@@ -76,6 +80,28 @@ object AppModule {
             .addInterceptor(logging)
             .build()
     }
+
+    /**
+     * Phase 120: 사진 디스크 캐시(50MB, `cacheDir/http`). OkHttp 캐시는 기기 전용(private) 캐시라
+     * 인증된 `/media` GET 응답의 `Cache-Control: private, max-age=3600` 을 그대로 지킨다.
+     * 로그아웃 때 [com.fridge.manager.ui.main.MainViewModel] 이 비운다.
+     */
+    @Provides
+    @Singleton
+    fun provideMediaHttpCache(@ApplicationContext context: Context): Cache =
+        Cache(File(context.cacheDir, "http"), MEDIA_HTTP_CACHE_BYTES)
+
+    /**
+     * Phase 120: 사진 전용 OkHttpClient. 메인 클라이언트에서 파생해 연결 풀·Dispatcher·인증·DNS 를 그대로 공유하고
+     * HTTP 디스크 캐시만 더한다. 메인 클라이언트에 캐시를 달면 캐시 헤더가 없는 모든 JSON 응답까지 디스크에 쓰이므로 분리했다.
+     */
+    @Provides
+    @Singleton
+    @Named("media")
+    fun provideMediaOkHttpClient(okHttpClient: OkHttpClient, cache: Cache): OkHttpClient =
+        okHttpClient.newBuilder()
+            .cache(cache)
+            .build()
 
     /**
      * TokenAuthenticator 전용 OkHttpClient.

@@ -348,6 +348,8 @@ class InAppApkUpdater internal constructor(
                                 val buffer = ByteArray(16 * 1024)
                                 var downloaded = 0L
                                 var lastPercent = -1
+                                // Phase 120: 크기를 모를 때 버퍼(16KB)마다 내보내지 않게 줄인다
+                                val throttle = DownloadProgressThrottle()
                                 while (true) {
                                     ensureActive()
                                     val read = input.read(buffer)
@@ -361,7 +363,11 @@ class InAppApkUpdater internal constructor(
                                     val percent = totalBytes?.let {
                                         ((downloaded * 100L) / it).toInt().coerceIn(0, 100)
                                     }
-                                    val shouldEmit = percent == null || percent != lastPercent
+                                    val shouldEmit = if (percent == null) {
+                                        throttle.shouldEmit(downloaded, android.os.SystemClock.elapsedRealtime())
+                                    } else {
+                                        percent != lastPercent
+                                    }
                                     if (shouldEmit) {
                                         lastPercent = percent ?: -1
                                         _state.value = ApkDownloadState.Downloading(
@@ -467,5 +473,33 @@ class InAppApkUpdater internal constructor(
         private const val APK_DIR_NAME = "apk_updates"
         private const val ALLOWED_RELEASE_PATH_PREFIX = "/api/v1/releases/"
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+    }
+}
+
+/**
+ * Phase 120 — 크기(`Content-Length`)를 모르는 APK 내려받기의 진행 상태 내보내기 간격.
+ * 마지막으로 내보낸 뒤 [minIntervalMs](200ms)가 지났고, 그 사이 [minBytes](256KB)를 더 받았거나 [maxSilentMs](1초)가 지났을 때만 내보낸다.
+ * 첫 호출은 바로 내보낸다. 크기를 알 때는 지금처럼 백분율이 바뀔 때만 내보낸다(최대 100번).
+ */
+class DownloadProgressThrottle(
+    private val minBytes: Long = 256L * 1024L,
+    private val minIntervalMs: Long = 200L,
+    private val maxSilentMs: Long = 1_000L,
+) {
+    private var lastBytes = -1L
+    private var lastAtMs = 0L
+
+    fun shouldEmit(downloadedBytes: Long, nowMs: Long): Boolean {
+        if (lastBytes < 0) return mark(downloadedBytes, nowMs)
+        val elapsed = nowMs - lastAtMs
+        if (elapsed < minIntervalMs) return false
+        if (downloadedBytes - lastBytes >= minBytes || elapsed >= maxSilentMs) return mark(downloadedBytes, nowMs)
+        return false
+    }
+
+    private fun mark(downloadedBytes: Long, nowMs: Long): Boolean {
+        lastBytes = downloadedBytes
+        lastAtMs = nowMs
+        return true
     }
 }

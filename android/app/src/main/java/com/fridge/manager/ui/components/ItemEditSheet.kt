@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -495,6 +496,8 @@ private fun ItemPhotoEditor(
                     !existingThumbUrl.isNullOrBlank() -> RemoteWebpImage(
                         imageUrl = existingThumbUrl,
                         contentDescription = itemName,
+                        targetWidthPx = with(LocalDensity.current) { 72.dp.roundToPx() },
+                        targetHeightPx = with(LocalDensity.current) { 72.dp.roundToPx() },
                         modifier = Modifier.fillMaxSize(),
                         fallback = { PhotoPlaceholderIcon() },
                     )

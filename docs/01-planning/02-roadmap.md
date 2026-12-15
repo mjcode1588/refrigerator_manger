@@ -1497,14 +1497,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 120: 앱 성능 — 사진 캐시·크기 맞춤 디코딩, 사진 요청 취소, 실패 사진 재요청, DNS 대체 순서, 백그라운드 수집, 품목 변환 스레드, 내려받기 진행 갱신 (Android)
 2026-12-15 Android 성능 점검 결과입니다. OkHttp 단일 클라이언트·시작 작업 비차단·지연 목록·기억된 필터·진단 기록 상한은 문제 없음.
-- [ ] **사진 캐시·크기 맞춤 디코딩(높음)**: 메모리 16MB 캐시만 있고 디스크 캐시가 없어 스크롤마다 다시 받음, 원본 크기로 디코딩 → OkHttp 디스크 캐시(50MB, 서버 `private, max-age` 존중), 표시 크기에 맞춘 디코딩
-- [ ] **사진 요청 취소(높음)**: 블로킹 호출이라 화면에서 사라진 행의 내려받기가 끝까지 진행되어 빠른 스크롤에 요청이 몰림 → 취소 가능한 비동기 호출
-- [ ] **실패 사진 재요청(중간)**: 403·404 사진을 행이 보일 때마다 다시 요청, 캐시가 로그아웃·가구 전환에도 남음 → 실패 주소 5분 기억, 로그아웃·가구 전환 때 캐시 비움
-- [ ] **DNS 대체 순서(중간)**: 시스템 DNS 실패 시 DoH 두 곳을 차례로 기다린 뒤에야 기억해 둔 주소를 써 시작 연결 확인(8초)이 실패 → 기억한 주소를 먼저 쓰고 DoH는 갱신용, 바뀌었을 때만 저장
-- [ ] **백그라운드 수집(중간)**: 앱이 백그라운드여도 화면 상태 수집·네트워크 변경 시 전체 동기화가 계속 → 수명 주기 인식 수집, 다시 연결 동기화는 앱이 보일 때만
-- [ ] **품목 변환 스레드(중간)**: DB 변경마다 수백 개 품목 변환(D-day·사진 주소)이 메인 스레드에서 → 기본 디스패처로, 사진 주소 기준은 한 번만 계산
-- [ ] **내려받기 진행 갱신(낮음)**: 크기를 모르는 APK 내려받기에서 버퍼마다 진행 상태를 내보내 앱 전체가 계속 다시 그려짐 → 256KB·200ms마다
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **사진 캐시·크기 맞춤 디코딩(높음)**: 메모리 16MB 캐시만 있고 디스크 캐시가 없어 스크롤마다 다시 받음, 원본 크기로 디코딩 → OkHttp 디스크 캐시(50MB, 서버 `private, max-age` 존중), 표시 크기에 맞춘 디코딩
+  - 결과: 사진 전용 OkHttp 클라이언트(`@Named("media")`, 메인 클라이언트 `newBuilder()`로 연결 풀·Dispatcher·인증·DNS 공유)에 HTTP 디스크 캐시 `Cache(cacheDir/http, 50MB)`를 붙임 — 서버 `/media`는 `Cache-Control: private, max-age=3600`이고 OkHttp 캐시는 기기 전용이라 인증된 응답도 저장·1시간 재사용. 메인 클라이언트에 달면 캐시 헤더 없는 JSON 응답까지 디스크에 쓰여 사진 전용으로 분리. `RemoteWebpImage`가 표시 크기(목록 48dp·수정 시트 72dp·상세 화면 너비×190dp)를 받아 `inJustDecodeBounds`+`inSampleSize`(`ImageSampleSize`)로 디코딩, 메모리 캐시(16MB) 열쇠는 주소+크기. Coil 추가 없음.
+- [x] **사진 요청 취소(높음)**: 블로킹 호출이라 화면에서 사라진 행의 내려받기가 끝까지 진행되어 빠른 스크롤에 요청이 몰림 → 취소 가능한 비동기 호출
+  - 결과: `RemoteImageLoader`가 `call.enqueue`를 `suspendCancellableCoroutine`으로 감싸고 `invokeOnCancellation { call.cancel() }` — 행이 화면에서 사라져 `LaunchedEffect`가 취소되면 요청도 끊김. 디코딩은 `Dispatchers.Default`.
+- [x] **실패 사진 재요청(중간)**: 403·404 사진을 행이 보일 때마다 다시 요청, 캐시가 로그아웃·가구 전환에도 남음 → 실패 주소 5분 기억, 로그아웃·가구 전환 때 캐시 비움
+  - 결과: `FailedUrlRegistry`(5분)에 4xx 응답·디코딩 실패 주소를 기억해 그동안 다시 요청하지 않음(연결 문제·5xx는 기억 안 함). `MainViewModel.resetHouseholdScopedState`(가구 전환·내보내짐)와 `clearSession`(로그아웃·세션 만료)에서 `RemoteImageCache.clear()`(메모리 캐시·실패 기억), 로그아웃 때는 사진 HTTP 디스크 캐시도 `evictAll`.
+- [x] **DNS 대체 순서(중간)**: 시스템 DNS 실패 시 DoH 두 곳을 차례로 기다린 뒤에야 기억해 둔 주소를 써 시작 연결 확인(8초)이 실패 → 기억한 주소를 먼저 쓰고 DoH는 갱신용, 바뀌었을 때만 저장
+  - 결과: 조회 순서를 `ResilientDnsResolver`로 분리 — 시스템 DNS 실패 시 유효한(24시간) 마지막 정상 주소를 바로 돌려주고 DoH는 백그라운드 갱신(호스트별 1분에 한 번, 겹치지 않음). 기억한 주소가 없을 때만 DoH 두 곳을 동시에(각 연결·읽기 2초, 최대 2.5초 대기) 묻고 먼저 성공한 결과를 씀. SharedPreferences는 IP 묶음(순서 무시)이 바뀌었을 때만 쓰고, 같아도 저장 시각이 12시간(TTL 절반)보다 오래됐으면 시각만 새로 씀(주소가 그대로인 서버의 캐시가 24시간 뒤 사라지지 않게, `DnsPersistPolicy`).
+- [x] **백그라운드 수집(중간)**: 앱이 백그라운드여도 화면 상태 수집·네트워크 변경 시 전체 동기화가 계속 → 수명 주기 인식 수집, 다시 연결 동기화는 앱이 보일 때만
+  - 결과: `androidx.lifecycle:lifecycle-runtime-compose` 2.8.7(기존 lifecycle 버전) 추가, `MainActivity`의 화면 상태 수집을 모두 `collectAsStateWithLifecycle()`로 바꿈. 다시 연결 동기화는 `ReconnectSyncGate`로 `onAppStart`~`onAppStop` 사이에만 실행하고, 보이지 않는 동안 다시 연결되면 다음 `onAppStart`에서 한 번 실행.
+- [x] **품목 변환 스레드(중간)**: DB 변경마다 수백 개 품목 변환(D-day·사진 주소)이 메인 스레드에서 → 기본 디스패처로, 사진 주소 기준은 한 번만 계산
+  - 결과: `observeActiveItems`·`observeLocationTree`·`observeFlatLocations`·`observeCategories`·`observeShoppingItems`의 `.map {}` 뒤에 `.flowOn(Dispatchers.Default)`. 사진 주소 기준(API 주소 scheme·host·port)은 `private val mediaOrigin`(lazy)으로 한 번만 계산.
+- [x] **내려받기 진행 갱신(낮음)**: 크기를 모르는 APK 내려받기에서 버퍼마다 진행 상태를 내보내 앱 전체가 계속 다시 그려짐 → 256KB·200ms마다
+  - 결과: 크기를 모를 때 `DownloadProgressThrottle` — 마지막 내보내기 뒤 200ms가 지났고 256KB를 더 받았거나 1초가 지났을 때만 내보냄(초당 최대 5번, 느린 내려받기도 1초마다). 크기를 알면 지금처럼 백분율이 바뀔 때만.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase120ImageCacheTest` 5개·`Phase120ResilientDnsTest` 8개·`Phase120ReconnectSyncGateTest` 3개·`Phase120DownloadProgressThrottleTest` 4개 추가(전체 664개 통과), `assembleDebug` 성공. 실기기 확인은 미실시.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1512,6 +1520,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 120 구현** — Android 성능: 사진 전용 OkHttp HTTP 디스크 캐시(50MB, 서버 `private, max-age=3600` 존중)·표시 크기 디코딩(`inSampleSize`)·주소+크기 메모리 캐시, `enqueue`+취소 가능한 사진 요청, 실패 사진 주소 5분 기억·로그아웃/가구 전환 캐시 비움, DNS 실패 시 기억한 주소 먼저·DoH 백그라운드 갱신·캐시 없을 때 동시 조회·바뀔 때만 저장, `collectAsStateWithLifecycle`·다시 연결 동기화는 앱이 보일 때만, Room 목록 변환 `Dispatchers.Default`·사진 주소 기준 한 번 계산, 크기 모르는 APK 진행 갱신 간격. JVM 테스트 20개 추가(전체 664개). (`android/app/src/main/java/com/fridge/manager/core/media/RemoteImageLoader.kt`, `android/app/src/main/java/com/fridge/manager/core/media/RemoteImageCache.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ResilientDns.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 120 등록(구현 전)** — Android 성능 점검: 사진 캐시·크기 맞춤 디코딩, 사진 요청 취소, 실패 사진 재요청, DNS 대체 순서, 백그라운드 수집, 품목 변환 스레드, 내려받기 진행 갱신. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 119 등록(구현 전)** — 로그·개인정보 점검: 동기 AI 오류의 공급자 원문, AI 작업 요청 id, 워커 로그 설정, 메뉴 이름 로그, 오류 원문 정리, 패닉 로그, 중복 키 오류 수준, 워커 대체 사유. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 118 구현** — 서버: 반올림한 소비량 0인 품목·묶음 소비는 아무것도 바꾸지 않고(활동·메모·`updated_at` 그대로) 현재 상태 `200`, 묶음 여러 개 품목의 PATCH 수량 감소 활동에 FIFO 차감 묶음 `lots`(`CONSUMED`와 같은 형식), 일부 개봉으로 나눈 원래 묶음 `initial_quantity = max(처음 - 개봉, 남은)`, 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`(묶음 추가는 `["body","quantity"]` 유지), 월별 통계가 품목의 마지막 처리 기준임을 문서에 명시. SQLite·PostgreSQL 각 347개 통과. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/item_lots.rs`, `docs/03-features/06-item-lots.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)

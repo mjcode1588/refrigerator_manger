@@ -112,6 +112,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -559,7 +560,7 @@ class FridgeRepository @Inject constructor(
                 )
             }
             buildLocationTreeUseCase(flat)
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     fun observeFlatLocations(householdId: Long): Flow<List<StorageLocationNode>> {
@@ -577,7 +578,7 @@ class FridgeRepository @Inject constructor(
                     fullPath = it.fullPath,
                 )
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     /**
@@ -653,7 +654,7 @@ class FridgeRepository @Inject constructor(
                     isDefault = it.isDefault,
                 )
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     private fun CategoryDto.toEntity() = CategoryEntity(
@@ -833,7 +834,7 @@ class FridgeRepository @Inject constructor(
                     updatedAt = entity.updatedAt,
                 )
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     /** Phase 69: [syncLocations] 와 같이 요청 이후 품목 변경이 있으면 늦은 응답으로 덮어쓰지 않는다 */
@@ -1067,8 +1068,14 @@ class FridgeRepository @Inject constructor(
     private fun resolveMediaUrl(rawUrl: String?): String? {
         if (rawUrl.isNullOrBlank()) return null
         if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) return rawUrl
+        val origin = mediaOrigin
+        return if (rawUrl.startsWith("/")) "$origin$rawUrl" else "$origin/$rawUrl"
+    }
+
+    /** Phase 120: 사진 주소 기준(API 주소의 scheme·host·port)은 품목마다가 아니라 한 번만 계산한다. */
+    private val mediaOrigin: String by lazy {
         val baseUri = URI(BuildConfig.API_BASE_URL)
-        val origin = buildString {
+        buildString {
             append(baseUri.scheme)
             append("://")
             append(baseUri.host)
@@ -1077,7 +1084,6 @@ class FridgeRepository @Inject constructor(
                 append(baseUri.port)
             }
         }
-        return if (rawUrl.startsWith("/")) "$origin$rawUrl" else "$origin/$rawUrl"
     }
 
     suspend fun getShoppingItems(householdId: Long): List<ShoppingItem> {
@@ -1317,7 +1323,7 @@ class FridgeRepository @Inject constructor(
                     isPendingSync = it.pendingPurchased != null,
                 )
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
     private fun ShoppingItemDto.toEntity() = ShoppingItemEntity(

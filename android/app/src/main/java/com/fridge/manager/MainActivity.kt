@@ -62,7 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -112,10 +112,13 @@ import com.fridge.manager.ui.theme.FridgeTheme
 import dagger.hilt.android.AndroidEntryPoint
 import okhttp3.OkHttpClient
 import javax.inject.Inject
+import javax.inject.Named
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    /** Phase 120: 사진 전용 클라이언트(메인 클라이언트 + HTTP 디스크 캐시) */
     @Inject
+    @field:Named("media")
     lateinit var okHttpClient: OkHttpClient
 
     @Inject
@@ -168,66 +171,66 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalOkHttpClient provides okHttpClient) {
             FridgeTheme {
                 val vm: MainViewModel = hiltViewModel()
-                val token by vm.isLoggedIn.collectAsState()
-                val householdId by vm.currentHouseholdId.collectAsState()
-                val households by vm.households.collectAsState()
-                val memberCount by vm.memberCount.collectAsState()
-                val logoutUnsentPurchaseCount by vm.logoutUnsentPurchaseCount.collectAsState()
-                val isLoggingOut by vm.isLoggingOut.collectAsState()
-                val monthlyStats by vm.monthlyStats.collectAsState()
-                val isRefreshing by vm.isRefreshing.collectAsState()
-                val isShoppingRefreshing by vm.isShoppingRefreshing.collectAsState()
-                val syncError by vm.syncError.collectAsState()
-                val readdPromptItem by vm.readdPromptItem.collectAsState()
-                val categories by vm.categories.collectAsState()
-                val nickname by vm.nickname.collectAsState()
-                val locationsTree by vm.locationTree.collectAsState()
-                val flatLocations by vm.flatLocations.collectAsState()
-                val activeItems by vm.activeItems.collectAsState()
-                val activities by vm.activities.collectAsState()
-                val shoppingItems by vm.shoppingItems.collectAsState()
+                val token by vm.isLoggedIn.collectAsStateWithLifecycle()
+                val householdId by vm.currentHouseholdId.collectAsStateWithLifecycle()
+                val households by vm.households.collectAsStateWithLifecycle()
+                val memberCount by vm.memberCount.collectAsStateWithLifecycle()
+                val logoutUnsentPurchaseCount by vm.logoutUnsentPurchaseCount.collectAsStateWithLifecycle()
+                val isLoggingOut by vm.isLoggingOut.collectAsStateWithLifecycle()
+                val monthlyStats by vm.monthlyStats.collectAsStateWithLifecycle()
+                val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
+                val isShoppingRefreshing by vm.isShoppingRefreshing.collectAsStateWithLifecycle()
+                val syncError by vm.syncError.collectAsStateWithLifecycle()
+                val readdPromptItem by vm.readdPromptItem.collectAsStateWithLifecycle()
+                val categories by vm.categories.collectAsStateWithLifecycle()
+                val nickname by vm.nickname.collectAsStateWithLifecycle()
+                val locationsTree by vm.locationTree.collectAsStateWithLifecycle()
+                val flatLocations by vm.flatLocations.collectAsStateWithLifecycle()
+                val activeItems by vm.activeItems.collectAsStateWithLifecycle()
+                val activities by vm.activities.collectAsStateWithLifecycle()
+                val shoppingItems by vm.shoppingItems.collectAsStateWithLifecycle()
                 // Phase 98: 실제로 읽은 목록(가구 번호 포함) — 복원된 시트 대상이 끝내 없을 때 지우는 데 쓴다
-                val activeItemsSnapshot by vm.activeItemsSnapshot.collectAsState()
-                val shoppingItemsSnapshot by vm.shoppingItemsSnapshot.collectAsState()
-                val menuRecommendations by vm.menuRecommendations.collectAsState()
-                val isGeneratingMenu by vm.isGeneratingMenu.collectAsState()
-                val isAddingMissing by vm.isAddingMissing.collectAsState()
-                val isMovingToInventory by vm.isMovingToInventory.collectAsState()
-                val isReordering by vm.isReordering.collectAsState()
-                val isSettingUpHousehold by vm.isSettingUpHousehold.collectAsState()
-                val aiMenuStatus by vm.aiMenuStatus.collectAsState()
-                val menuGenerationStage by vm.menuGenerationStage.collectAsState()
-                val lastMenuError by vm.lastMenuError.collectAsState()
-                val menuGenerationStartedAtMs by vm.menuGenerationStartedAtMs.collectAsState()
-                val latestCompletedMenuRecommendationId by vm.latestCompletedMenuRecommendationId.collectAsState()
-                val aiUsage by vm.aiUsage.collectAsState()
-                val isAiUsageLoading by vm.isAiUsageLoading.collectAsState()
-                val freeQuotaNotice by vm.freeQuotaNotice.collectAsState()
-                val aiProviderPreference by vm.providerPreference.collectAsState()
-                val diagnosticLogs by vm.diagnosticLogs.collectAsState()
-                val isSendingDiagnosticReport by vm.isSendingDiagnosticReport.collectAsState()
-                val featureRequests by vm.featureRequests.collectAsState()
-                val isSubmittingFeatureRequest by vm.isSubmittingFeatureRequest.collectAsState()
-                val deletingFeatureRequestIds by vm.deletingFeatureRequestIds.collectAsState()
+                val activeItemsSnapshot by vm.activeItemsSnapshot.collectAsStateWithLifecycle()
+                val shoppingItemsSnapshot by vm.shoppingItemsSnapshot.collectAsStateWithLifecycle()
+                val menuRecommendations by vm.menuRecommendations.collectAsStateWithLifecycle()
+                val isGeneratingMenu by vm.isGeneratingMenu.collectAsStateWithLifecycle()
+                val isAddingMissing by vm.isAddingMissing.collectAsStateWithLifecycle()
+                val isMovingToInventory by vm.isMovingToInventory.collectAsStateWithLifecycle()
+                val isReordering by vm.isReordering.collectAsStateWithLifecycle()
+                val isSettingUpHousehold by vm.isSettingUpHousehold.collectAsStateWithLifecycle()
+                val aiMenuStatus by vm.aiMenuStatus.collectAsStateWithLifecycle()
+                val menuGenerationStage by vm.menuGenerationStage.collectAsStateWithLifecycle()
+                val lastMenuError by vm.lastMenuError.collectAsStateWithLifecycle()
+                val menuGenerationStartedAtMs by vm.menuGenerationStartedAtMs.collectAsStateWithLifecycle()
+                val latestCompletedMenuRecommendationId by vm.latestCompletedMenuRecommendationId.collectAsStateWithLifecycle()
+                val aiUsage by vm.aiUsage.collectAsStateWithLifecycle()
+                val isAiUsageLoading by vm.isAiUsageLoading.collectAsStateWithLifecycle()
+                val freeQuotaNotice by vm.freeQuotaNotice.collectAsStateWithLifecycle()
+                val aiProviderPreference by vm.providerPreference.collectAsStateWithLifecycle()
+                val diagnosticLogs by vm.diagnosticLogs.collectAsStateWithLifecycle()
+                val isSendingDiagnosticReport by vm.isSendingDiagnosticReport.collectAsStateWithLifecycle()
+                val featureRequests by vm.featureRequests.collectAsStateWithLifecycle()
+                val isSubmittingFeatureRequest by vm.isSubmittingFeatureRequest.collectAsStateWithLifecycle()
+                val deletingFeatureRequestIds by vm.deletingFeatureRequestIds.collectAsStateWithLifecycle()
                 // Phase 116: 저장 진행 중 표시·결과(회전 뒤 다시 만든 창이 쓰도록 뷰모델에 둠)
-                val inFlightSaves by vm.inFlightSaves.collectAsState()
-                val saveResults by vm.saveResults.collectAsState()
+                val inFlightSaves by vm.inFlightSaves.collectAsStateWithLifecycle()
+                val saveResults by vm.saveResults.collectAsStateWithLifecycle()
                 val saveState = remember(inFlightSaves, saveResults, vm) {
                     SaveRequestUiState(inFlightSaves, saveResults, vm::consumeSaveResult)
                 }
                 // Phase 117: 묶음별 진행 중 표시(남은 양 기록·개봉·수정·폐기 버튼을 막음)
-                val inFlightLotActions by vm.inFlightLotActions.collectAsState()
-                val inviteCode by vm.inviteCode.collectAsState()
-                val isGeneratingInvite by vm.isGeneratingInvite.collectAsState()
-                val notificationSettings by vm.notificationSettings.collectAsState()
-                val message by vm.message.collectAsState()
-                val isLoginLoading by vm.isLoginLoading.collectAsState()
-                val appUpdateInfo by vm.appUpdateInfo.collectAsState()
-                val serverConnectionState by vm.serverConnectionState.collectAsState()
-                val offlineEntry by vm.offlineEntry.collectAsState()
-                val householdRecheck by vm.householdRecheck.collectAsState()
-                val hasPendingMenuRecommendation by vm.hasPendingMenuRecommendation.collectAsState()
-                val apkDownloadState by inAppApkUpdater.state.collectAsState()
+                val inFlightLotActions by vm.inFlightLotActions.collectAsStateWithLifecycle()
+                val inviteCode by vm.inviteCode.collectAsStateWithLifecycle()
+                val isGeneratingInvite by vm.isGeneratingInvite.collectAsStateWithLifecycle()
+                val notificationSettings by vm.notificationSettings.collectAsStateWithLifecycle()
+                val message by vm.message.collectAsStateWithLifecycle()
+                val isLoginLoading by vm.isLoginLoading.collectAsStateWithLifecycle()
+                val appUpdateInfo by vm.appUpdateInfo.collectAsStateWithLifecycle()
+                val serverConnectionState by vm.serverConnectionState.collectAsStateWithLifecycle()
+                val offlineEntry by vm.offlineEntry.collectAsStateWithLifecycle()
+                val householdRecheck by vm.householdRecheck.collectAsStateWithLifecycle()
+                val hasPendingMenuRecommendation by vm.hasPendingMenuRecommendation.collectAsStateWithLifecycle()
+                val apkDownloadState by inAppApkUpdater.state.collectAsStateWithLifecycle()
 
                 // Phase 53: 화면 복귀 시 D-day 기준 날짜(KST)를 다시 계산한다
                 // Phase 84: 화면에 보이는 동안에는 다음 KST 자정에도 다시 계산하고, 안 보이면 멈춘다

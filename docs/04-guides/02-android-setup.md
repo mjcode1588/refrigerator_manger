@@ -56,6 +56,9 @@ app/src/main/java/com/fridge/manager/
 - **Single Source of Truth (읽기)**: UI는 Room의 `Flow<List<ItemEntity>>`를 구독하여 화면 진입 시 즉시 데이터를 표시합니다.
 - **네트워크 갱신**: 화면 진입 또는 Pull-to-Refresh 시 백엔드 API(Phase 25부터 Rust 서버)에서 최신 데이터를 받아 Room을 트랜잭션으로 갱신(`@Transaction` upsert/replace)합니다.
 - **쓰기 작업**: 품목 등록/수정/소비/폐기는 서버 API 성공 후 응답 결과를 Room에 즉시 반영하여 데이터 일관성을 유지합니다.
+- **Phase 120 사진 캐시**: 품목 사진은 사진 전용 `OkHttpClient`(`@Named("media")`, 메인 클라이언트에서 파생해 연결 풀·인증·DNS 공유)의 HTTP 디스크 캐시(`cacheDir/http`, 50MB)에 남습니다. 서버 `/media` 응답의 `Cache-Control: private, max-age=3600`을 따르므로 1시간 안에는 다시 받지 않습니다(OkHttp 캐시는 기기 전용이라 `private` 응답도 저장). JSON API 응답은 캐시하지 않습니다(메인 클라이언트에는 캐시 없음). 사진은 표시 크기(목록 48dp·수정 시트 72dp·상세 화면 너비×190dp)에 맞춰 `inSampleSize`로 디코딩하고, 메모리 캐시(16MB)는 주소+크기를 열쇠로 씁니다. 화면에서 사라진 행의 요청은 취소하고, 4xx·디코딩 실패 주소는 5분 동안 다시 요청하지 않습니다. 로그아웃 때 메모리·디스크 캐시와 실패 기억을, 가구 전환 때 메모리 캐시와 실패 기억을 비웁니다.
+- **Phase 120 DNS 대체 순서(`ResilientDns`)**: 시스템 DNS가 실패하면 마지막 정상 주소(24시간 유효)를 바로 쓰고 DoH(1.1.1.1·8.8.8.8)는 백그라운드 갱신(호스트별 1분에 한 번)에만 씁니다. 기억한 주소가 없을 때만 DoH 두 곳을 동시에(각 2초, 최대 2.5초 대기) 묻습니다. SharedPreferences는 IP 묶음이 바뀌었거나 저장 시각이 12시간보다 오래됐을 때만 씁니다.
+- **Phase 120 백그라운드**: 화면 상태는 `collectAsStateWithLifecycle()`(`androidx.lifecycle:lifecycle-runtime-compose` 2.8.7)로 앱이 보일 때만 수집하고, 연결이 돌아왔을 때의 동기화는 앱이 보일 때만 실행합니다(보이지 않는 동안 다시 연결되면 다음 화면 복귀 때 한 번). Room 목록 변환(D-day·사진 주소)은 `Dispatchers.Default`에서 합니다.
 
 ---
 
@@ -163,6 +166,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 120 — 사진 전용 OkHttp 클라이언트 HTTP 디스크 캐시(50MB)·표시 크기 디코딩·요청 취소·실패 주소 5분 기억·로그아웃/가구 전환 캐시 비움, DNS 실패 시 기억한 주소 먼저·DoH 백그라운드 갱신·동시 조회·바뀔 때만 저장, `lifecycle-runtime-compose` 추가·수명 주기 인식 수집·다시 연결 동기화는 보일 때만, 목록 변환 `Dispatchers.Default`, 크기 모르는 APK 진행 갱신 간격 | `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/core/media/RemoteImageCache.kt`, `android/app/src/main/java/com/fridge/manager/core/media/RemoteImageLoader.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ResilientDns.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/gradle/libs.versions.toml` |
 | 2026-12-15 | Phase 105 — 예외 이름 유지 규칙, R8 매핑 산출물 90일 보관 | `android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml` |
 | 2026-12-15 | Phase 96 — 최신 버전이 최소 버전보다 낮으면 내려받기 없이 준비 중 안내·`다시 확인`, 받은 APK versionCode 확인, 내려받기를 업데이트 관리자 범위에서 실행·취소 시 요청 취소·받던 파일 삭제, `다시 시도` 때 정보 다시 받기 | `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/core/update/Phase96Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 95 — APK 배포 동시 실행 그룹·낮은 versionCode면 최신 정보 유지, VM 배포를 Play 업로드보다 먼저, `latestFileName`을 버전별 파일로·가리키는 파일 정리 제외, `version_name` 형식 검사, 서버 versionCode 범위 검사 | `.github/workflows/deploy-android-apk.yml`, `server/src/routes/releases.rs` |
