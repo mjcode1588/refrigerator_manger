@@ -1168,12 +1168,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, JVM 단위 테스트
   - 결과: 서버 SQLite·PostgreSQL 16 각각 306개 통과(`phase90_auth.rs` 확인 추가), Android `Phase98PoliciesTest` 9개·`Phase98SavedStateTest` 1개 추가로 `testDebugUnitTest` 504개 통과·`assembleDebug` 통과.
 
+### Phase 99: API 명세·환경 변수 예시를 코드와 맞춤 (문서)
+2026-12-15 API 명세·기능 문서·환경 변수 문서를 서버 코드·Android 클라이언트와 대조한 결과입니다. 클라이언트와 서버 계약 불일치는 없었습니다.
+- [ ] **잘못된 값**: API 명세의 메뉴 추천 하루 횟수가 1회로 적혀 있음(기본 3회) → 코드 기준으로 수정
+- [ ] **빠진 오류 코드**: 서버가 돌려주지만 명세에 없는 코드(`AUTH_BUSY`, `INVALID_NICKNAME`, `INVALID_PASSWORD`, `INVALID_REFRESH_TOKEN`, `USER_NOT_FOUND`, 장소·카테고리 이동 대상 오류, `INVALID_CATEGORY`, AI 오류 코드, `RELEASE_NOT_FOUND`, `EMPTY_DIAGNOSTIC_REPORT`, 의견 오류) → 명세 표에 추가
+- [ ] **덜 적힌 내용**: 로그아웃 요청 본문·`403`, 최신 버전 응답의 `min_android_version_code`, 진단 본문은 거절이 아니라 32,768자로 자름, 냉장고로 옮기기의 `location_id` 필수, 사진 조회 호환 경로 → 명세 보완
+- [ ] **환경 변수 예시 누락**: `.env.example`이 "전체 목록"이라면서 설정 키 20개가 빠짐 → 기본값과 함께 주석으로 추가
+- [ ] **검증**: 문서 대조, 서버 설정 기본값 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 99 등록(구현 전)** — API 명세·환경 변수 예시 대조: 메뉴 추천 하루 횟수, 빠진 오류 코드, 덜 적힌 요청·응답, `.env.example` 누락 키. 활동 기록 더 보기(커서)는 화면 추가가 필요해 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 98 구현** — 회귀 보완: 로그인은 해시 차례를 먼저 얻고 시도를 셈(`AUTH_BUSY`가 실패로 세지지 않음), versionName을 서버 APK 파일 이름 규칙으로 검사, 프로세스 종료 뒤 메뉴 추천 선택을 가구 번호와 함께 복원, 복원된 시트 대상이 첫 목록에 없으면 정리. (`server/src/routes/auth.rs`, `server/tests/phase90_auth.rs`, `.github/workflows/deploy-android-apk.yml`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 98 등록(구현 전)** — Phase 89–97 회귀 검토: `AUTH_BUSY` 로그인도 실패로 셈, versionName `+`로 최신 정보 사라짐, 프로세스 종료 뒤 메뉴 추천 선택 유실, 복원된 시트 대상 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 97 구현** — 서버·배포 설정: APK 응답 압축 제외, Caddy 읽기 시간 제한·응답 헤더 대기, 주기 정리를 사진 정리 설정과 분리·보관 일수 최소 1일·패닉 격리, `stop_grace_period`·서버 종료 대기 25초, 마이그레이션 advisory lock·`lock_timeout`. (`server/Caddyfile`, `server/compose.prod.yml`, `server/src/main.rs`, `server/src/lib.rs`, `server/src/jobs.rs`, `server/src/db/migrate.rs`, `server/tests/phase97_runtime.rs`)
