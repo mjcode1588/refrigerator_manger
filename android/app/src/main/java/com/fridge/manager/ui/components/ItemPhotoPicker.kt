@@ -18,6 +18,9 @@ import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.PhotoPickSequencer
 import com.fridge.manager.core.media.ImageCompressor
+import com.fridge.manager.ui.main.PhotoErrorText
+import com.fridge.manager.ui.main.PhotoPickRun
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,25 +70,24 @@ fun rememberItemPhotoPicker(onPicked: (CompressedItemPhotos) -> Unit): ItemPhoto
     latestOnPicked = onPicked
 
     fun handle(uri: Uri, tempFilePath: String?) {
-        val picker = holder[0] ?: return
+        val picker = holder[0]
+        if (picker == null) {
+            if (!tempFilePath.isNullOrBlank()) runCatching { File(tempFilePath).delete() }
+            return
+        }
         val token = picker.picks.begin()
-        scope.launch {
-            picker.error = null
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    Result.success(ImageCompressor.compressFromUri(context, uri))
-                } catch (err: Throwable) {
-                    Result.failure(err)
-                } finally {
-                    if (!tempFilePath.isNullOrBlank()) {
-                        runCatching { File(tempFilePath).delete() }
-                    }
-                }
-            }
-            // Phase 88: 그사이 다시 골랐거나 지웠으면 이 결과는 버린다
-            if (!picker.picks.finish(token)) return@launch
-            result.onSuccess { latestOnPicked(it) }
-                .onFailure { picker.error = it.message ?: "이미지를 처리할 수 없습니다." }
+        picker.error = null
+        // Phase 108: 바로 시작해(UNDISPATCHED) 시트가 닫히거나 회전해 범위가 취소돼도 마무리(finally)가 돈다.
+        // 어느 길이든 진행 표시를 내리고 임시 파일을 지우며, 오류 문구는 앱 문구만 원문([PhotoErrorText]).
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            PhotoPickRun.run(
+                compress = { withContext(Dispatchers.IO) { ImageCompressor.compressFromUri(context, uri) } },
+                deleteTemp = { if (!tempFilePath.isNullOrBlank()) File(tempFilePath).delete() },
+                // Phase 88: 그사이 다시 골랐거나 지웠으면 이 결과는 버린다
+                accept = { photos -> if (picker.picks.finish(token)) latestOnPicked(photos) },
+                release = { picker.picks.finish(token) },
+                onError = { message -> picker.error = message },
+            )
         }
     }
 
@@ -122,7 +124,7 @@ fun rememberItemPhotoPicker(onPicked: (CompressedItemPhotos) -> Unit): ItemPhoto
                             },
                         ) { cameraLauncher.launch(uri) }
                     }
-                    .onFailure { holder[0]?.error = it.message ?: "카메라를 실행할 수 없습니다." }
+                    .onFailure { holder[0]?.error = PhotoErrorText.of(it, PhotoErrorText.CAMERA_DEFAULT) }
             },
             launchGalleryAction = {
                 CameraTempFiles.launchSafely(

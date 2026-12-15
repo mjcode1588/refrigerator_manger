@@ -1,6 +1,7 @@
 package com.fridge.manager.ui.components
 
 import android.graphics.BitmapFactory
+import android.os.Bundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.setValue
@@ -67,7 +69,33 @@ import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import com.fridge.manager.ui.main.EditSheetPhotoSaving
 import java.time.LocalDate
+
+/**
+ * Phase 108: 수정 시트의 새 사진 저장기. 크면 저장하지 않고(`null`) 회전 뒤 새 사진만 빠진다.
+ * 저장 상태 묶음에는 `Bundle`(바이트 두 개)로 넣는다.
+ */
+private val NewPhotosSaver: Saver<CompressedItemPhotos?, Any> = Saver(
+    save = { photos ->
+        if (photos != null && EditSheetPhotoSaving.shouldSave(photos)) {
+            Bundle().apply {
+                putByteArray(SAVED_DETAIL_KEY, photos.detailBytes)
+                putByteArray(SAVED_THUMB_KEY, photos.thumbBytes)
+            }
+        } else {
+            null
+        }
+    },
+    restore = { saved ->
+        (saved as? Bundle)?.let {
+            EditSheetPhotoSaving.restore(it.getByteArray(SAVED_DETAIL_KEY), it.getByteArray(SAVED_THUMB_KEY))
+        }
+    },
+)
+
+private const val SAVED_DETAIL_KEY = "detail"
+private const val SAVED_THUMB_KEY = "thumb"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -88,7 +116,7 @@ fun ItemEditBottomSheet(
     // 다른 가족의 변경으로 목록이 갱신되어도 작성 중인 값이 초기화되지 않게 하고,
     // 열 때의 값([initialFields])과 비교해 바뀐 필드만 보낸다.
     val initialFields = remember(item.id) { ItemEditFields.fromItem(item) }
-    // Phase 92: 회전·프로세스 종료 뒤에도 작성 중인 값을 유지한다(새 사진 바이트는 크기 때문에 저장하지 않음)
+    // Phase 92: 회전·프로세스 종료 뒤에도 작성 중인 값을 유지한다(Phase 108: 새 사진은 작을 때만 바이트 저장)
     var name by rememberSaveable(item.id) { mutableStateOf(item.name) }
     var categoryCode by rememberSaveable(item.id) { mutableStateOf(item.category) }
     var locationId by rememberSaveable(item.id) { mutableStateOf(item.locationId) }
@@ -99,7 +127,10 @@ fun ItemEditBottomSheet(
     var memo by rememberSaveable(item.id) { mutableStateOf(item.memo.orEmpty()) }
 
     // Phase 32: 사진 변경·삭제
-    var newPhotos by remember(item.id) { mutableStateOf<CompressedItemPhotos?>(null) }
+    // Phase 108: 새로 고른 사진도 회전에 유지한다(두 사진 합계가 작을 때만 바이트 저장, [EditSheetPhotoSaving])
+    var newPhotos by rememberSaveable(item.id, stateSaver = NewPhotosSaver) {
+        mutableStateOf<CompressedItemPhotos?>(null)
+    }
     var removePhoto by rememberSaveable(item.id) { mutableStateOf(false) }
     val photoPicker = rememberItemPhotoPicker { picked ->
         newPhotos = picked

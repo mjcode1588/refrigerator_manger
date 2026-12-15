@@ -917,6 +917,7 @@ class MainActivity : ComponentActivity() {
                                             onGoToInventory = { selectedTab = TAB_FRIDGE },
                                             activeItems = activeItems,
                                             onMergeIntoItem = { target, lots -> vm.mergeDraftIntoItem(target, lots) },
+                                            onPhotoPicked = vm::compressDraftPhoto,
                                         )
                                         TAB_MENU -> TodayMenuScreen(
                                             household = currentHousehold,

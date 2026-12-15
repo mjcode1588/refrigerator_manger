@@ -117,7 +117,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -143,7 +142,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.core.media.CompressedItemPhotos
-import com.fridge.manager.core.media.ImageCompressor
 import com.fridge.manager.core.network.CreateItemLotRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.domain.item.CreateLotsPlan
@@ -165,6 +163,7 @@ import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.AddItemDraftState
+import com.fridge.manager.ui.main.PhotoErrorText
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -175,9 +174,6 @@ import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.reflect.KProperty
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -199,6 +195,8 @@ fun AddItemScreen(
     activeItems: List<FoodItem> = emptyList(),
     /** Phase 38: `기존 품목에 묶음 추가` — 대상 품목과 추가할 묶음들. */
     onMergeIntoItem: (FoodItem, List<LotInput>) -> Unit = { _, _ -> },
+    /** Phase 108: 고른 사진(카메라 촬영본이면 임시 파일 경로 포함)을 뷰모델에서 압축한다. */
+    onPhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
 ) {
     // 동기화 중 보관 장소 목록이 순간적으로 비어도 폼이 사라지지 않도록 마지막 목록을 유지
     var lastNonEmptyLocations by remember { mutableStateOf(flatLocations) }
@@ -234,6 +232,7 @@ fun AddItemScreen(
                 onSubmit = onSubmit,
                 activeItems = activeItems,
                 onMergeIntoItem = onMergeIntoItem,
+                onPhotoPicked = onPhotoPicked,
             )
         }
     }
@@ -355,6 +354,7 @@ private fun AddItemForm(
     onSubmit: (CreateItemRequest, CompressedItemPhotos?) -> Unit,
     activeItems: List<FoodItem>,
     onMergeIntoItem: (FoodItem, List<LotInput>) -> Unit,
+    onPhotoPicked: (Uri, String?) -> Unit,
 ) {
     val context = LocalContext.current
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -384,38 +384,17 @@ private fun AddItemForm(
         set = { draft.scanModeName = it.name },
     )
     var compressedPhotos by draft::photos
-    var photoError by remember { mutableStateOf<String?>(null) }
+    // Phase 108: 압축이 뷰모델 범위에서 끝나므로 오류 문구도 초안에 둔다(화면이 다시 만들어져도 보임)
+    var photoError by draft::photoError
     // Phase 88: 최신 선택이 압축 중일 때만 (사진을 지우거나 비우면 바로 내림)
     val isCompressingPhoto = draft.isCompressingPhoto
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
-    val coroutineScope = rememberCoroutineScope()
 
+    // Phase 108: 압축은 화면이 아닌 뷰모델 범위에서 돌린다. 회전·탭 전환으로 화면이 사라져도
+    // 압축이 끝나 초안에 반영되고, 어느 길이든 `압축 중` 표시를 내리고 임시 파일을 지운다.
     val handlePickedUri: (Uri, String?) -> Unit = { uri, tempFilePath ->
-        coroutineScope.launch {
-            // Phase 79: 압축 중 `초기화`되면 끝난 결과를 초안에 다시 넣지 않는다
-            // Phase 88: 새로 고를 때·지울 때도 번호를 올려 늦게 끝난 앞 사진이 덮어쓰지 않게 한다
-            val generation = draft.beginPhotoPick()
-            photoError = null
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    Result.success(ImageCompressor.compressFromUri(context, uri))
-                } catch (err: Throwable) {
-                    Result.failure(err)
-                } finally {
-                    if (!tempFilePath.isNullOrBlank()) {
-                        runCatching { File(tempFilePath).delete() }
-                    }
-                }
-            }
-            result.onSuccess { photos ->
-                if (draft.acceptCompressedPhotos(generation, photos)) photoError = null
-            }.onFailure { err ->
-                if (draft.finishPhotoPick(generation)) {
-                    photoError = err.message ?: "이미지를 처리할 수 없습니다."
-                }
-            }
-        }
+        onPhotoPicked(uri, tempFilePath)
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(
@@ -567,7 +546,8 @@ private fun AddItemForm(
                                         },
                                     ) { cameraLauncher.launch(uri) }
                                 }.onFailure { err ->
-                                    photoError = err.message ?: "카메라를 실행할 수 없습니다."
+                                    // Phase 108: 시스템 예외 원문(영문·경로)은 보여 주지 않는다
+                                    photoError = PhotoErrorText.of(err, PhotoErrorText.CAMERA_DEFAULT)
                                 }
                             },
                             modifier = Modifier.weight(1f),

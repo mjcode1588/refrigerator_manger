@@ -21,6 +21,10 @@ data class CompressedItemPhotos(
 /** 최저 품질·크기 축소로도 용량 제한을 맞추지 못했을 때(Phase 61). */
 class PhotoTooLargeException(message: String) : IllegalStateException(message), UserFacingException
 
+/** Phase 108: 압축기가 만든 알려진 오류(읽기 실패·형식·메모리 부족). 문구를 그대로 보여 줘도 된다. */
+class PhotoProcessingException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause), UserFacingException
+
 object ImageCompressor {
     const val DETAIL_MAX_DIMENSION = 1280
 
@@ -52,13 +56,14 @@ object ImageCompressor {
 
     fun compressFromUri(context: Context, uri: Uri): CompressedItemPhotos {
         val resolver = context.contentResolver
-        fun open(): InputStream = resolver.openInputStream(uri) ?: error(MESSAGE_UNREADABLE)
+        fun open(): InputStream = resolver.openInputStream(uri)
+            ?: throw PhotoProcessingException(MESSAGE_UNREADABLE)
 
         try {
             // 1) 크기만 먼저 읽기
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             open().use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error(MESSAGE_UNSUPPORTED)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw PhotoProcessingException(MESSAGE_UNSUPPORTED)
 
             // 2) inSampleSize 로 줄여 디코딩
             val options = BitmapFactory.Options().apply {
@@ -69,7 +74,7 @@ object ImageCompressor {
                 )
             }
             val decoded = open().use { BitmapFactory.decodeStream(it, null, options) }
-                ?: error(MESSAGE_UNSUPPORTED)
+                ?: throw PhotoProcessingException(MESSAGE_UNSUPPORTED)
 
             // 3) EXIF 방향 반영
             val orientation = readExifOrientation { open() }
@@ -83,7 +88,7 @@ object ImageCompressor {
                 oriented.recycle()
             }
         } catch (oom: OutOfMemoryError) {
-            throw IllegalStateException(MESSAGE_OUT_OF_MEMORY, oom)
+            throw PhotoProcessingException(MESSAGE_OUT_OF_MEMORY, oom)
         }
     }
 
