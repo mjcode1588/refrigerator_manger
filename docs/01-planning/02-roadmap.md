@@ -866,12 +866,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 - 보류: 같은 이름 합치기에서 단위가 다르면(1000 ml 품목에 1개) 경고 없이 합쳐짐(현재 설계 결정), 등록 수량이 1 단위 스테퍼뿐(입력 방식 변경은 화면 시안이 필요)
 
+### Phase 80: 장보기 입고 기한 규칙, 기타 카테고리 삭제 뒤 등록, 빈 장소 삭제, 아이콘 지우기 (서버)
+2026-12-15 서버 장보기·카테고리·보관 장소 교차 검토에서 확인한 항목입니다(SQLite 임시 테스트로 재현).
+- [ ] **장보기 입고 기한 규칙(중간)**: `냉장고에 넣기` 새 품목 경로는 `expiry_type: NONE`인데 기한이 있어도 그대로 저장 → 품목 등록과 같이 `422`(잠금 전에 검사)
+- [ ] **기타 카테고리 삭제 뒤 등록(중간)**: `ETC`를 지울 수 있는데 품목·장보기 등록은 카테고리를 안 보내면 `ETC`로 보고 `400 INVALID_CATEGORY` → `ETC`가 없으면 가구의 첫 카테고리로 대체(`냉장고에 넣기`와 같은 규칙)
+- [ ] **빈 장소 삭제(낮음)**: 기본 삭제(`restrict`)가 소비·폐기된 품목까지 세어 목록이 빈 장소도 `409 LOCATION_NOT_EMPTY`, 결국 `cascade`로 지우면 폐기 통계 기록까지 사라짐 → 진행 중 품목만 세고, 끝난 품목은 상위 장소(없으면 다른 장소)로 옮긴 뒤 삭제
+- [ ] **장소 아이콘 지우기(낮음)**: `"icon": null`·`""`로 지울 수 없음 → 카테고리처럼 보낸 경우 지움
+- [ ] **합치기 항목 장소 검사(낮음)**: 기존 품목에 합치는 항목도 쓰지 않는 `location_id`가 가구 장소여야 해 `404` → 새 품목 항목만 검사
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- 보류: 장소 깊이·개수, 카테고리 개수 상한(앱이 쓰는 범위 확인 필요)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 80 등록(구현 전)** — 서버 장보기·카테고리·보관 장소 교차 검토 결과: 입고 기한 규칙, `ETC` 삭제 뒤 기본 카테고리, 끝난 품목만 있는 장소 삭제, 장소 아이콘 지우기, 합치기 항목 장소 검사. 개수·깊이 상한은 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 79 등록(구현 전)** — Android 등록·재고 화면 교차 검토 결과: 등록 기본 기한이 오래됨, 수정 시트가 다른 가족 변경을 되돌림, 수량 버튼 연타 누락, 큰 수량·NaN, 수정 시트 오류 표시, 초기화 뒤 사진 복귀. 단위 다른 합치기·소수 등록 수량은 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 78 구현** — 끝난 품목 소비·폐기·묶음 변경 `409 ITEM_NOT_ACTIVE`(앱은 이 오류에 품목 목록을 다시 받음), 기한 없음 품목 기한 입력 `422`, 수량 반올림 후 저장·비교. `cargo test` SQLite·PostgreSQL 각 280개 통과. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/tests/item_lots.rs`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/StaleRefreshAndFollowUpSyncTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 78 등록(구현 전)** — 서버 품목·묶음 수량 교차 검토 결과: 끝난 품목 다시 소비·폐기, 기한 없음 품목의 기한, 수량 반올림. 끝난 품목 재활성화 시 지난달 통계 변화는 결정 필요로 보류. (`docs/01-planning/02-roadmap.md`)
