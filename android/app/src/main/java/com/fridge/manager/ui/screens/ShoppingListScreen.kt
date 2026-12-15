@@ -75,6 +75,17 @@ import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.ui.main.SheetTargetPresence
 import com.fridge.manager.ui.main.ShoppingPurchasedTime
 import com.fridge.manager.ui.main.ShoppingQuantityText
+import com.fridge.manager.ui.main.ItemEditSaveOutcome
+import com.fridge.manager.ui.main.MoveSheetStateCodec
+import com.fridge.manager.ui.main.MoveToInventoryEntry
+import com.fridge.manager.ui.main.ShoppingInputLimits
+import com.fridge.manager.ui.main.ShoppingMoveOutcome
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
@@ -118,12 +129,26 @@ fun ShoppingListScreen(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
     onTogglePurchased: (ShoppingItem) -> Unit,
-    onCreateItem: (name: String, category: String, quantity: Double, unit: String, memo: String?) -> Unit,
-    /** Phase 92: 시트를 열 때 값과 편집한 값 — 바뀐 필드만 보내도록 뷰모델이 비교한다. */
-    onUpdateItem: (itemId: Long, initial: ShoppingEditFields, edited: ShoppingEditFields) -> Unit,
+    /** Phase 113: 마지막 인자로 결과(성공 `null`, 실패면 문구)를 받아 성공했을 때만 입력을 비운다. */
+    onCreateItem: (
+        name: String,
+        category: String,
+        quantity: Double,
+        unit: String,
+        memo: String?,
+        onResult: (error: String?) -> Unit,
+    ) -> Unit,
+    /** Phase 92: 시트를 열 때 값과 편집한 값 — 바뀐 필드만 보내도록 뷰모델이 비교한다. Phase 113: 결과 콜백. */
+    onUpdateItem: (
+        itemId: Long,
+        initial: ShoppingEditFields,
+        edited: ShoppingEditFields,
+        onResult: (error: String?) -> Unit,
+    ) -> Unit,
     onDeleteItem: (Long) -> Unit,
     onClearPurchased: () -> Unit,
-    onMoveToInventory: (List<MoveShoppingItemEntryDto>) -> Unit = {},
+    /** Phase 113: 결과를 받아 모두 성공했을 때만 시트를 닫는다. */
+    onMoveToInventory: (List<MoveShoppingItemEntryDto>, (ShoppingMoveOutcome) -> Unit) -> Unit = { _, _ -> },
     /** Phase 38: 같은 품목 찾기 대상(로컬 캐시의 ACTIVE 품목). */
     activeItems: List<FoodItem> = emptyList(),
     /** Phase 82: `냉장고에 넣기` 요청 진행 중이면 버튼을 막는다. */
@@ -157,23 +182,42 @@ fun ShoppingListScreen(
             editingItemId = null
         }
     }
-    var confirmClearPurchased by remember { mutableStateOf(false) }
+    // Phase 113: 확인 창·이동 시트·삭제 대상도 회전 뒤에 남긴다(삭제 대상은 id 로 저장하고 최신 목록에서 찾음)
+    var confirmClearPurchased by rememberSaveable { mutableStateOf(false) }
     // Phase 82: 시트를 열 때 본 구매 완료 항목 id. null 이면 시트가 닫힌 상태.
-    var moveSnapshotIds by remember { mutableStateOf<List<Long>?>(null) }
-    val itemsToMove = remember(moveSnapshotIds, items) {
+    var moveSnapshotRaw by rememberSaveable { mutableStateOf<LongArray?>(null) }
+    val moveSnapshotIds: List<Long>? = moveSnapshotRaw?.toList()
+    // Phase 113: 장소가 하나도 없을 때 `냉장고에 넣기` 를 누르면 시트 대신 안내
+    var showNoLocationNotice by rememberSaveable { mutableStateOf(false) }
+    val itemsToMove = remember(moveSnapshotRaw, items) {
         moveSnapshotIds?.let { MoveToInventorySnapshot.itemsToMove(it, items) }.orEmpty()
     }
-    LaunchedEffect(moveSnapshotIds, itemsToMove.isEmpty()) {
+    LaunchedEffect(moveSnapshotRaw, itemsToMove.isEmpty()) {
         // 시트를 연 뒤 대상이 모두 사라지면(다른 기기에서 입고·삭제) 닫는다
-        if (moveSnapshotIds != null && itemsToMove.isEmpty()) moveSnapshotIds = null
+        if (moveSnapshotRaw != null && itemsToMove.isEmpty()) moveSnapshotRaw = null
     }
-    var pendingDeleteItem by remember { mutableStateOf<ShoppingItem?>(null) }
+    var pendingDeleteItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val pendingDeleteItem = remember(items, pendingDeleteItemId) {
+        pendingDeleteItemId?.let { id -> items.find { it.id == id } }
+    }
+
+    // Phase 113: 빠른 추가는 성공했을 때만 입력을 비운다. 실패하면 입력을 두고 입력칸 아래에 이유를 보여 준다
+    var quickAddError by rememberSaveable { mutableStateOf<String?>(null) }
+    var quickAddBusy by remember { mutableStateOf(false) }
 
     fun submitQuickAdd() {
         val trimmed = quickInput.trim()
-        if (trimmed.isNotEmpty()) {
-            onCreateItem(trimmed, defaultCategoryCode, 1.0, "개", null)
-            quickInput = ""
+        if (trimmed.isEmpty() || quickAddBusy) return
+        quickAddBusy = true
+        quickAddError = null
+        onCreateItem(trimmed, defaultCategoryCode, 1.0, "개", null) { error ->
+            quickAddBusy = false
+            if (error == null) {
+                // 보내는 사이 새로 입력했으면 그 입력은 남긴다
+                if (quickInput.trim() == trimmed) quickInput = ""
+            } else {
+                quickAddError = error
+            }
         }
     }
 
@@ -323,7 +367,10 @@ fun ShoppingListScreen(
                         }
                         BasicTextField(
                             value = quickInput,
-                            onValueChange = { quickInput = it },
+                            onValueChange = {
+                                quickInput = ShoppingInputLimits.cap(it, ShoppingInputLimits.NAME_MAX)
+                                quickAddError = null
+                            },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = FreshKitchenColors.TextPrimary,
@@ -341,6 +388,7 @@ fun ShoppingListScreen(
                     if (quickInput.isNotBlank()) {
                         Button(
                             onClick = { submitQuickAdd() },
+                            enabled = !quickAddBusy,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = FreshKitchenColors.Primary,
@@ -367,6 +415,20 @@ fun ShoppingListScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (quickAddError != null) {
+            item(key = "quick-add-error") {
+                Text(
+                    text = quickAddError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
         }
 
@@ -432,7 +494,7 @@ fun ShoppingListScreen(
                                     editingItemId = item.id
                                     showEditorSheet = true
                                 },
-                                onDelete = { pendingDeleteItem = item },
+                                onDelete = { pendingDeleteItemId = item.id },
                             )
                             if (index < unpurchasedItems.lastIndex) {
                                 HorizontalDivider(
@@ -468,9 +530,16 @@ fun ShoppingListScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = FreshKitchenColors.TextMuted,
                         )
-                        if (flatLocations.isNotEmpty()) {
+                        // Phase 113: 장소가 없어도 버튼은 보이고, 누르면 장소를 먼저 추가하라고 안내한다
+                        Box {
                             TextButton(
-                                onClick = { moveSnapshotIds = MoveToInventorySnapshot.take(purchasedItems) },
+                                onClick = {
+                                    if (MoveToInventoryEntry.canOpenSheet(flatLocations.size)) {
+                                        moveSnapshotRaw = MoveSheetStateCodec.encodeIds(MoveToInventorySnapshot.take(purchasedItems))
+                                    } else {
+                                        showNoLocationNotice = true
+                                    }
+                                },
                                 enabled = !isMovingToInventory,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             ) {
@@ -505,7 +574,7 @@ fun ShoppingListScreen(
                                         editingItemId = item.id
                                         showEditorSheet = true
                                     },
-                                    onDelete = { pendingDeleteItem = item },
+                                    onDelete = { pendingDeleteItemId = item.id },
                                 )
                                 if (index < purchasedItems.lastIndex) {
                                     HorizontalDivider(
@@ -529,10 +598,38 @@ fun ShoppingListScreen(
             flatLocations = flatLocations,
             activeItems = activeItems,
             isMoving = isMovingToInventory,
-            onDismiss = { moveSnapshotIds = null },
-            onConfirm = { entries ->
-                moveSnapshotIds = null
-                onMoveToInventory(entries)
+            onDismiss = { moveSnapshotRaw = null },
+            onConfirm = { entries, report ->
+                // Phase 113: 모두 성공했을 때만 닫는다(실패하면 선택을 두고 시트 안에 이유를 보여 줌)
+                onMoveToInventory(entries) { outcome ->
+                    if (outcome.closeSheet) moveSnapshotRaw = null
+                    report(outcome)
+                }
+            },
+        )
+    }
+
+    if (showNoLocationNotice) {
+        AlertDialog(
+            onDismissRequest = { showNoLocationNotice = false },
+            containerColor = FreshKitchenColors.SurfaceWhite,
+            title = {
+                Text(
+                    text = "보관 장소가 없어요",
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = MoveToInventoryEntry.NO_LOCATION_MESSAGE,
+                    color = FreshKitchenColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showNoLocationNotice = false }) {
+                    Text("확인", color = FreshKitchenColors.Primary, fontWeight = FontWeight.Bold)
+                }
             },
         )
     }
@@ -545,16 +642,23 @@ fun ShoppingListScreen(
                 showEditorSheet = false
                 editingItemId = null
             },
-            onSave = { initial, edited ->
+            onSave = { initial, edited, report ->
                 val target = editingItem
+                // Phase 113: 성공했을 때만 시트를 닫고, 실패하면 입력을 두고 시트 안에 이유를 보여 준다
+                val done: (String?) -> Unit = { error ->
+                    val outcome = ItemEditSaveOutcome.of(error)
+                    if (outcome.closeSheet) {
+                        showEditorSheet = false
+                        editingItemId = null
+                    }
+                    report(outcome.errorText)
+                }
                 if (target == null) {
                     val fields = edited.normalized()
-                    onCreateItem(fields.name, fields.category, fields.quantity, fields.unit, fields.memo.takeIf { it.isNotEmpty() })
+                    onCreateItem(fields.name, fields.category, fields.quantity, fields.unit, fields.memo.takeIf { it.isNotEmpty() }, done)
                 } else {
-                    onUpdateItem(target.id, initial, edited)
+                    onUpdateItem(target.id, initial, edited, done)
                 }
-                showEditorSheet = false
-                editingItemId = null
             },
         )
     }
@@ -596,7 +700,7 @@ fun ShoppingListScreen(
 
     pendingDeleteItem?.let { target ->
         AlertDialog(
-            onDismissRequest = { pendingDeleteItem = null },
+            onDismissRequest = { pendingDeleteItemId = null },
             containerColor = FreshKitchenColors.SurfaceWhite,
             title = {
                 Text(
@@ -614,7 +718,7 @@ fun ShoppingListScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        pendingDeleteItem = null
+                        pendingDeleteItemId = null
                         onDeleteItem(target.id)
                     },
                 ) {
@@ -622,7 +726,7 @@ fun ShoppingListScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteItem = null }) {
+                TextButton(onClick = { pendingDeleteItemId = null }) {
                     Text("취소", color = FreshKitchenColors.TextMuted)
                 }
             },
@@ -653,20 +757,27 @@ private fun ShoppingChecklistRow(
         if (timeText != null) "$who · $timeText" else who
     }
 
+    // Phase 113: 행 전체가 체크 상자 역할(상태 읽힘). 앞의 동그라미는 장식이라 따로 초점을 받지 않는다.
+    // 행 높이(위아래 12dp + 내용)·전체 폭이 누르는 영역이라 48dp 이상을 유지한다.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onTogglePurchased)
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = purchased,
+                role = Role.Checkbox,
+                onValueChange = { onTogglePurchased() },
+            )
             .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(
-            onClick = onTogglePurchased,
+        Box(
             modifier = Modifier.size(36.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = if (purchased) Icons.Rounded.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                contentDescription = if (purchased) "구매 완료 해제" else "구매 완료 표시",
+                contentDescription = null,
                 tint = if (purchased) FreshKitchenColors.Primary else FreshKitchenColors.NeutralTrack,
                 modifier = Modifier.size(22.dp),
             )
@@ -710,14 +821,18 @@ private fun ShoppingChecklistRow(
 
         Spacer(Modifier.width(8.dp))
 
+        // Phase 113: 긴 단위가 이름을 밀어내지 않게 폭 제한·한 줄 말줄임
         Surface(
             shape = FreshKitchenShapes.Pill,
             color = FreshKitchenColors.SurfaceMuted,
+            modifier = Modifier.widthIn(max = 96.dp),
         ) {
             Text(
                 text = formattedQty,
                 style = MaterialTheme.typography.labelSmall,
                 color = FreshKitchenColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
@@ -754,8 +869,8 @@ private fun ShoppingItemEditorBottomSheet(
     initialItem: ShoppingItem?,
     categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
-    /** Phase 92: 시트를 열 때 값([initial])과 편집한 값([edited]). */
-    onSave: (initial: ShoppingEditFields, edited: ShoppingEditFields) -> Unit,
+    /** Phase 92: 시트를 열 때 값([initial])과 편집한 값([edited]). Phase 113: [report] 로 결과(실패 문구)를 받는다. */
+    onSave: (initial: ShoppingEditFields, edited: ShoppingEditFields, report: (error: String?) -> Unit) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -778,11 +893,14 @@ private fun ShoppingItemEditorBottomSheet(
     }
     var unit by rememberSaveable(itemKey) { mutableStateOf(initialFields.unit) }
     var memo by rememberSaveable(itemKey) { mutableStateOf(initialFields.memo) }
+    // Phase 113: 저장 실패 문구(입력은 그대로). 저장 중에는 버튼을 막아 두 번 보내지 않는다
+    var saveError by rememberSaveable(itemKey) { mutableStateOf<String?>(null) }
+    var saving by remember(itemKey) { mutableStateOf(false) }
 
     // Phase 92: 품목 수정과 같은 수량 검사(0 이하·상한 초과·형식 오류)와 입력칸 아래 오류 문구
     val quantityState = validateQuantityText(quantityText)
     val parsedQty = quantityState.value
-    val canSave = name.trim().isNotEmpty() && parsedQty != null
+    val canSave = name.trim().isNotEmpty() && parsedQty != null && !saving
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -806,7 +924,10 @@ private fun ShoppingItemEditorBottomSheet(
 
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it },
+                onValueChange = {
+                    name = ShoppingInputLimits.cap(it, ShoppingInputLimits.NAME_MAX)
+                    saveError = null
+                },
                 label = { Text("품목명") },
                 placeholder = { Text("예: 서울우유 1L, 양파") },
                 singleLine = true,
@@ -852,7 +973,10 @@ private fun ShoppingItemEditorBottomSheet(
             ) {
                 OutlinedTextField(
                     value = quantityText,
-                    onValueChange = { quantityText = it },
+                    onValueChange = {
+                        quantityText = it
+                        saveError = null
+                    },
                     label = { Text("수량") },
                     isError = quantityState.error != null,
                     supportingText = quantityState.error?.let { message -> { Text(message) } },
@@ -867,7 +991,10 @@ private fun ShoppingItemEditorBottomSheet(
                 )
                 OutlinedTextField(
                     value = unit,
-                    onValueChange = { unit = it },
+                    onValueChange = {
+                        unit = ShoppingInputLimits.cap(it, ShoppingInputLimits.UNIT_MAX)
+                        saveError = null
+                    },
                     label = { Text("단위") },
                     placeholder = { Text("개, 팩, 봉") },
                     singleLine = true,
@@ -882,7 +1009,10 @@ private fun ShoppingItemEditorBottomSheet(
 
             OutlinedTextField(
                 value = memo,
-                onValueChange = { memo = it },
+                onValueChange = {
+                    memo = ShoppingInputLimits.cap(it, ShoppingInputLimits.MEMO_MAX)
+                    saveError = null
+                },
                 label = { Text("메모 (선택)") },
                 placeholder = { Text("예: 1+1 행사 제품") },
                 singleLine = true,
@@ -894,9 +1024,20 @@ private fun ShoppingItemEditorBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            saveError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+
             Button(
                 onClick = {
                     val qty = parsedQty ?: return@Button
+                    saving = true
+                    saveError = null
                     onSave(
                         initialFields,
                         ShoppingEditFields(
@@ -906,7 +1047,10 @@ private fun ShoppingItemEditorBottomSheet(
                             unit = unit,
                             memo = memo,
                         ).normalized(),
-                    )
+                    ) { error ->
+                        saving = false
+                        saveError = error
+                    }
                 },
                 enabled = canSave,
                 shape = FreshKitchenShapes.Control,
@@ -935,7 +1079,8 @@ private fun MovePurchasedToInventoryBottomSheet(
     activeItems: List<FoodItem>,
     isMoving: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (List<MoveShoppingItemEntryDto>) -> Unit,
+    /** Phase 113: [report] 로 결과를 받아 실패 문구를 보여 주고, 단위 불일치 품목의 합치기를 끈다. */
+    onConfirm: (entries: List<MoveShoppingItemEntryDto>, report: (ShoppingMoveOutcome) -> Unit) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Phase 92: 목록이 갱신되어도 고른 장소가 남아 있으면 유지하고, 사라졌을 때만 첫 장소로 바꾼다
@@ -943,7 +1088,9 @@ private fun MovePurchasedToInventoryBottomSheet(
     val selectedLocationId = remember(chosenLocationId, flatLocations) {
         MoveLocationSelection.resolve(chosenLocationId, flatLocations.map { it.id }) ?: flatLocations.first().id
     }
-    var expiryOffsetDays by remember { mutableStateOf<Int?>(7) }
+    // Phase 113: 시트 안 선택(기한·합치기 끔·고른 후보)도 회전 뒤에 남긴다
+    var expiryOffsetDays by rememberSaveable { mutableStateOf<Int?>(7) }
+    var moveError by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Phase 38: 구매 완료 항목별 같은 품목 후보 (명세 5.3 찾기 규칙)
     val candidatesByShoppingId = remember(purchasedItems, activeItems) {
@@ -951,9 +1098,11 @@ private fun MovePurchasedToInventoryBottomSheet(
             .filterValues { it.isNotEmpty() }
     }
     // 스위치 기본 켬. 끈 항목만 기억한다.
-    var mergeOffIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var mergeOffRaw by rememberSaveable { mutableStateOf(LongArray(0)) }
+    val mergeOffIds: Set<Long> = MoveSheetStateCodec.decodeIds(mergeOffRaw)
     // 사용자가 고른 후보 (없으면 첫 후보)
-    var chosenTargetIds by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+    var chosenTargetRaw by rememberSaveable { mutableStateOf(LongArray(0)) }
+    val chosenTargetIds: Map<Long, Long> = MoveSheetStateCodec.decodeMap(chosenTargetRaw)
 
     fun mergeTargetOf(shoppingId: Long): FoodItem? {
         if (shoppingId in mergeOffIds) return null
@@ -1011,10 +1160,15 @@ private fun MovePurchasedToInventoryBottomSheet(
                             mergeEnabled = shopping.id !in mergeOffIds,
                             target = mergeTargetOf(shopping.id) ?: candidates.first(),
                             onToggle = { on ->
-                                mergeOffIds = if (on) mergeOffIds - shopping.id else mergeOffIds + shopping.id
+                                val current = MoveSheetStateCodec.decodeIds(mergeOffRaw)
+                                mergeOffRaw = MoveSheetStateCodec.encodeIds(
+                                    if (on) current - shopping.id else current + shopping.id,
+                                )
                             },
                             onChooseTarget = { item ->
-                                chosenTargetIds = chosenTargetIds + (shopping.id to item.id)
+                                chosenTargetRaw = MoveSheetStateCodec.encodeMap(
+                                    MoveSheetStateCodec.decodeMap(chosenTargetRaw) + (shopping.id to item.id),
+                                )
                             },
                         )
                     }
@@ -1080,6 +1234,15 @@ private fun MovePurchasedToInventoryBottomSheet(
                 }
             }
 
+            moveError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+
             Button(
                 onClick = {
                     val expiryIso = expiryOffsetDays?.let { LocalDate.now(CalculateDDayUseCase.KST_ZONE).plusDays(it.toLong()).toString() }
@@ -1091,7 +1254,14 @@ private fun MovePurchasedToInventoryBottomSheet(
                             mergeTarget = targets[item.id],
                         ).toDto()
                     }
-                    onConfirm(entries)
+                    moveError = null
+                    onConfirm(entries) { outcome ->
+                        moveError = outcome.errorText
+                        // 단위 불일치 품목은 합치기를 꺼서 다시 누르면 새 품목으로 넣는다
+                        outcome.mergeOffShoppingItemId?.let { id ->
+                            mergeOffRaw = MoveSheetStateCodec.encodeIds(MoveSheetStateCodec.decodeIds(mergeOffRaw) + id)
+                        }
+                    }
                 },
                 enabled = !isMoving,
                 shape = FreshKitchenShapes.Control,
@@ -1141,7 +1311,7 @@ private fun MergeCandidateRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${shopping.name} ${ConsumePresets.formatQuantity(shopping.quantity)}${shopping.unit.trim()}",
+                        text = "${shopping.name} ${ShoppingQuantityText.format(shopping.quantity, shopping.unit)}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = FreshKitchenColors.TextPrimary,

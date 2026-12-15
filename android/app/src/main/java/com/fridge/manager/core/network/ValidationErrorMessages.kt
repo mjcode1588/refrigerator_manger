@@ -117,6 +117,19 @@ object ValidationErrorMessages {
                 ?: "${value}이 너무 커요."
             "less_than_equal" -> rangeBound?.let { "${label}${josa(label, "은", "는")} $it 이하여야 해요." }
                 ?: "${value}이 너무 커요."
+            // Phase 113: 목록 길이(`items` 최대 50개 등). 한도는 영문 원문 `at most 50 items` 에서 읽는다
+            "too_long" ->
+                if (lengthBound == null) {
+                    "${label}${josa(label, "이", "가")} 너무 많아요. 나눠서 다시 보내 주세요."
+                } else {
+                    "${label}${josa(label, "은", "는")} 한 번에 최대 ${lengthBound}개까지 보낼 수 있어요."
+                }
+            "too_short" ->
+                if (lengthBound == null || lengthBound == "1") {
+                    "${label}${josa(label, "을", "를")} 1개 이상 골라 주세요."
+                } else {
+                    "${label}${josa(label, "은", "는")} ${lengthBound}개 이상이어야 해요."
+                }
             "json_invalid" -> JSON_INVALID
             else -> if (field == null) GENERIC else "${value}이 올바르지 않아요."
         }

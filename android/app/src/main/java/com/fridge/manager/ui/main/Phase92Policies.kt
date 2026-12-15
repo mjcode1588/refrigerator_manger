@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.domain.item.ItemLots
+
 import com.fridge.manager.core.network.UpdateShoppingItemRequest
 import com.fridge.manager.domain.item.ConsumePresets
 import com.fridge.manager.domain.model.ShoppingItem
@@ -152,7 +154,8 @@ object ShoppingPurchasedTime {
 
 /** Phase 92: 장보기 수량 표시. 재고와 같은 수량 표기(지수 표기 없음)를 쓴다. */
 object ShoppingQuantityText {
-    fun format(quantity: Double, unit: String): String = "${ConsumePresets.formatQuantity(quantity)} $unit"
+    /** Phase 113: 합치기 행·후보 문구와 같은 붙여 쓰기(`1개`)로 통일([ItemLots.quantityLabel]). */
+    fun format(quantity: Double, unit: String): String = ItemLots.quantityLabel(quantity, unit)
 }
 
 /**

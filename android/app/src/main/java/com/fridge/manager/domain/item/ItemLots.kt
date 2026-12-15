@@ -79,6 +79,10 @@ object ItemLots {
 
     fun unitLabel(unit: String): String = unit.trim().ifEmpty { "개" }
 
+    /** Phase 113: 수량·단위 표기 `1개`·`1.5팩`(붙여 씀). 장보기 목록·합치기 행·후보 문구가 같이 쓴다. */
+    fun quantityLabel(quantity: Double, unit: String): String =
+        "${ConsumePresets.formatQuantity(quantity)}${unitLabel(unit)}"
+
     // ---- 개봉 (명세 4.9, 5절 개봉 다이얼로그) ----
 
     /** 개봉 수량 기본값: `min(1, 묶음 수량)`. */

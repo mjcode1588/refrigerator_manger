@@ -1328,9 +1328,14 @@ class FridgeRepository @Inject constructor(
         updatedAt = updatedAt,
     )
 
+    /**
+     * Phase 113: [syncAfter] 가 false 면 기기 행 삭제까지만 하고 목록 동기화는 건너뛴다(50개씩 나눠 보낼 때
+     * 묶음마다 동기화하지 않고, 마지막에 [syncAfterInventoryMove] 를 한 번 부른다).
+     */
     suspend fun moveShoppingItemsToInventory(
         householdId: Long,
         entries: List<MoveShoppingItemEntryDto>,
+        syncAfter: Boolean = true,
     ): MoveToInventoryResponseDto {
         val res = apiService.moveShoppingItemsToInventory(
             householdId,
@@ -1342,9 +1347,14 @@ class FridgeRepository @Inject constructor(
             entries.forEach { shoppingItemDao.deleteById(it.shoppingItemId) }
         }
         itemSyncGuard.bump(householdId)
+        if (syncAfter) syncAfterInventoryMove(householdId)
+        return res
+    }
+
+    /** 냉장고에 넣기 뒤 품목·장보기 목록을 조용히 다시 받는다(실패해도 던지지 않음). */
+    suspend fun syncAfterInventoryMove(householdId: Long) {
         syncQuietly("items") { syncItems(householdId) }
         syncQuietly("shopping") { getShoppingItems(householdId) }
-        return res
     }
 
     suspend fun getMonthlyItemStats(householdId: Long): MonthlyItemStats {

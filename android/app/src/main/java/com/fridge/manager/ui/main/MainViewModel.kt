@@ -1906,14 +1906,23 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Phase 113: [onResult] 로 결과를 알린다(성공 `null`, 실패면 사용자 문구). 화면은 성공했을 때만 입력을 비우거나
+     * 시트를 닫는다(Phase 92 [ItemEditSaveOutcome] 과 같은 방식).
+     */
     fun createShoppingItem(
         name: String,
         category: String,
         quantity: Double,
         unit: String,
         memo: String?,
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         runCatchingCancellable {
             repository.createShoppingItem(
                 hhId,
@@ -1925,8 +1934,13 @@ class MainViewModel @Inject constructor(
                     memo = memo?.trim()?.takeIf { it.isNotEmpty() },
                 ),
             )
+            onResult(null)
             refreshAfterChange(hhId, shopping = true)
-        }.onFailure { _message.value = readableError(it, "장보기 품목 추가 실패") }
+        }.onFailure {
+            val text = readableError(it, "장보기 품목 추가 실패")
+            _message.value = text
+            onResult(text)
+        }
     }
 
     fun toggleShoppingItemPurchased(item: ShoppingItem) = viewModelScope.launch {
@@ -1951,15 +1965,29 @@ class MainViewModel @Inject constructor(
         itemId: Long,
         initial: ShoppingEditFields,
         edited: ShoppingEditFields,
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         val latest = shoppingItems.value.find { it.id == itemId }?.let(ShoppingEditFields::fromItem)
         val request = ShoppingItemUpdate.build(initial = initial, edited = edited, latest = latest)
-        if (ShoppingItemUpdate.hasNoChanges(request)) return@launch
+        if (ShoppingItemUpdate.hasNoChanges(request)) {
+            onResult(null)
+            return@launch
+        }
         runCatchingCancellable {
             repository.updateShoppingItem(hhId, itemId, request)
+            onResult(null)
             refreshAfterChange(hhId, shopping = true)
-        }.onFailure { _message.value = readableError(it, "장보기 품목 수정 실패") }
+        }.onFailure {
+            val text = readableError(it, "장보기 품목 수정 실패")
+            _message.value = text
+            // Phase 113: 이미 지워진 항목이면 입력을 지켜도 저장할 곳이 없다 — 시트는 목록에서 사라져 닫힌다
+            onResult(text)
+        }
     }
 
     fun deleteShoppingItem(itemId: Long) = viewModelScope.launch {
@@ -1988,32 +2016,58 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun moveShoppingItemsToInventory(entries: List<MoveShoppingItemEntryDto>) {
+    /**
+     * Phase 113: 50개씩 나눠 차례로 보내고, [onResult] 로 결과를 알린다(모두 성공했을 때만 시트를 닫음).
+     * 한 묶음이 실패하면 멈추고 `N개 넣었고, 나머지 M개는 …` 로 안내한다. 단위 불일치(`409 MERGE_UNIT_MISMATCH`)면
+     * 그 품목 이름으로 안내하고 시트가 그 품목의 합치기를 끄게 한다.
+     */
+    fun moveShoppingItemsToInventory(
+        entries: List<MoveShoppingItemEntryDto>,
+        onResult: (ShoppingMoveOutcome) -> Unit = {},
+    ) {
         if (entries.isEmpty()) return
         // Phase 82: 진행 중이면 다시 보내지 않는다 (두 번째 요청의 409 가 성공 안내를 덮지 않게)
         if (!moveToInventoryFlag.tryStart()) return
         viewModelScope.launch {
             try {
-                moveShoppingItemsToInventoryNow(entries)
+                onResult(moveShoppingItemsToInventoryNow(entries))
             } finally {
                 moveToInventoryFlag.finish()
             }
         }
     }
 
-    private suspend fun moveShoppingItemsToInventoryNow(entries: List<MoveShoppingItemEntryDto>) {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
-        runCatchingCancellable {
-            val res = repository.moveShoppingItemsToInventory(hhId, entries)
+    private suspend fun moveShoppingItemsToInventoryNow(entries: List<MoveShoppingItemEntryDto>): ShoppingMoveOutcome {
+        val hhId = tokenStorage.getCurrentHouseholdId()
+            ?: return ShoppingMoveOutcome.failure(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+        // 오류의 품목 이름을 찾도록 보내기 전 이름을 기억한다(앞 묶음이 성공하면 목록에서 빠짐)
+        val namesById = shoppingItems.value.associate { it.id to it.name }
+        val result = ShoppingMoveChunks.run(entries) { chunk ->
+            repository.moveShoppingItemsToInventory(hhId, chunk, syncAfter = false)
+        }
+        if (result.sent.isNotEmpty()) {
+            repository.syncAfterInventoryMove(hhId)
             refreshActivitiesQuietly(hhId)
+        }
+        val movedCount = result.responses.sumOf { it.movedCount }
+        val error = result.error
+        if (error == null) {
             // Phase 38: 기존 품목에 합친 항목 수는 요청 기준 (응답 merged_item_ids 는 품목 중복 제거)
             val mergedCount = entries.count { it.mergeIntoItemId != null }
-            _message.value = if (mergedCount > 0) {
-                "구매 완료 ${res.movedCount}개 품목을 냉장고에 넣었어요. 그중 ${mergedCount}개는 기존 품목에 묶음으로 추가했어요."
-            } else {
-                "구매 완료 ${res.movedCount}개 품목을 냉장고에 입고했습니다."
-            }
-        }.onFailure { _message.value = readableError(it, "냉장고 입고에 실패했습니다.") }
+            _message.value = ShoppingMoveChunks.successMessage(movedCount, mergedCount)
+            return ShoppingMoveOutcome.SUCCESS
+        }
+        // 오류 본문은 한 번만 읽을 수 있으므로 문구와 단위 불일치 품목을 같은 본문에서 정한다
+        val body = (error as? HttpException)?.let { repository.extractErrorBody(it) }
+        val mismatchId = MergeUnitMismatch.shoppingItemId(body)
+        val reason = if (body?.code == MergeUnitMismatch.CODE) {
+            MergeUnitMismatch.message(mismatchId?.let { namesById[it] })
+        } else {
+            NetworkErrorMessages.userMessage(error, body, "냉장고 입고에 실패했습니다.")
+        }
+        val text = ShoppingMoveChunks.partialFailureMessage(result.sent.size, result.failed.size, reason)
+        _message.value = text
+        return ShoppingMoveOutcome.failure(text, mismatchId)
     }
 
     /** Phase 93: [onResult] 로 결과를 알린다(성공 `null`, 실패면 문구). 화면은 성공했을 때만 시트를 닫는다. */

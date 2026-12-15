@@ -434,6 +434,14 @@ cd server && cargo test
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다.
 - 화면(로그아웃 뒤 입력칸 비움·입력칸 아래 안내)과 뷰모델 후속 실패 흐름은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
 
+### 3.36 장보기 50개씩 나눠 넣기·일부 실패 안내·단위 불일치 품목·입력 상한·합치기 후보 NFC 테스트 (Phase 113, `src/test`)
+
+- **`Phase113PoliciesTest`(13개, 순수 JVM)**: `ShoppingMoveChunks` — 50개씩 나누기(120→50·50·20, 51→50·1, 빈 목록), 실패한 묶음에서 멈추고 보낸·못 보낸 항목 구분, 모두 성공, `N개 넣었고, 나머지 M개는 …` 문구(하나도 못 넣었으면 이유만). `MergeUnitMismatch` — `details.shopping_item_id` 읽기(코드가 다르거나 `details`가 없으면 `null`), 받침에 따른 `'우유'는`·`'식빵'은`. `ShoppingMoveOutcome` 성공 때만 닫기. `ValidationErrorMessages` 목록 `too_long`·`too_short`(원문 한도 읽기, `fromRawBody`). `ShoppingInputLimits` 서버 상한(150·30·500)·코드 포인트 자르기(서로게이트 쌍 유지). 장소 없음 안내, 시트 상태 저장 값 왕복, 목록·합치기 행 수량 표기 동일(`1개`), `SameItemMatcher.normalizeName` NFD 이름.
+- **`Phase113ChunkedMoveTest`(2개, Robolectric·메모리 Room·MockWebServer·실제 `FridgeRepository`)**: 구매 완료 120개를 50·50·20개 요청으로 보내고 기기 목록이 비는지, 두 번째 요청이 `409 MERGE_UNIT_MISMATCH`면 세 번째를 보내지 않고 첫 묶음 50개 행만 지워지며 `extractErrorBody`의 `details.shopping_item_id`를 읽는지.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase113*'`
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다.
+- 화면(입력 유지·시트 안 오류 문구·체크 행 접근성·회전 유지)은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -513,6 +521,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 113 반영(Android)** — 3.36절 신설(15개: `Phase113PoliciesTest` 13, `Phase113ChunkedMoveTest` 2), `Phase92PoliciesTest` 수량 표기 기대값 수정(`2 개`→`2개`). 전체 `testDebugUnitTest` 601개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase113PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase113ChunkedMoveTest.kt`)
 - **2026-12-15**: **Phase 111 반영(Android)** — 3.34절 신설(14개: `Phase111PoliciesTest`·`Phase111ValidationErrorMessagesTest`·`Phase111ValidationErrorRepositoryTest`). 전체 `testDebugUnitTest` 586개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase111PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase111ValidationErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase111ValidationErrorRepositoryTest.kt`)
 - **2026-12-15**: **Phase 110 반영(Android)** — 3.33절 신설(10개: `Phase110PoliciesTest`). 전체 `testDebugUnitTest` 572개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase110PoliciesTest.kt`)
 - **2026-12-15**: **Phase 109·108(서버) 반영** — 3.32절 신설(10개: `tests/phase109_text.rs` 8, `text::tests` 2). SQLite·PostgreSQL 각 318개 통과, 기존 테스트 수정 없음. (`server/tests/phase109_text.rs`, `server/src/text.rs`)
