@@ -1161,9 +1161,12 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `acquire_hash_permit`로 차례를 먼저 얻은 뒤 시도를 세고 같은 차례(`hash_with_permit`)로 검증. 차례를 못 얻은 실제 계정 로그인 6회 뒤에도 실패 횟수 0임을 `phase90_auth.rs`에 추가 확인.
 - [x] **versionName의 `+`(중간)**: Phase 95에서 `latestFileName`이 버전별 파일 이름이 되었는데, 워크플로는 `+`를 허용하고 태그 이름은 검사하지 않아 서버 파일 이름 검사에 걸려 최신 버전 정보가 사라질 수 있음 → 워크플로 `+` 제외, 태그에서 만든 이름도 같은 검사
   - 결과: 직접 입력 검사를 없애고 최종 `VERSION_NAME`(입력·태그·기본값 모두)을 `^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$`로 검사(서버 APK 파일 이름 규칙과 같은 글자). `0.1.150`·`1.0-rc.1` 허용, `1.2.0+hotfix`·공백 거부 확인.
-- [ ] **프로세스 종료 뒤 메뉴 추천 선택 유실(낮음~중간)**: 고른 재료·추천·지역 입력의 저장 키가 처음에 비어 있는 가구 번호라, 복원 직후 가구가 정해지면 초기화됨 → 가구 번호와 값을 함께 저장하고 가구가 다르면 무시
-- [ ] **복원된 시트 대상이 끝내 없을 때(낮음)**: 프로세스 종료 중 지워진 품목·장보기 항목이면 숨은 시트 상태가 계속 남음 → 첫 목록 불러오기가 끝났는데 없으면 지움
-- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, JVM 단위 테스트
+- [x] **프로세스 종료 뒤 메뉴 추천 선택 유실(낮음~중간)**: 고른 재료·추천·지역 입력의 저장 키가 처음에 비어 있는 가구 번호라, 복원 직후 가구가 정해지면 초기화됨 → 가구 번호와 값을 함께 저장하고 가구가 다르면 무시
+  - 결과: 고른 재료·고른 추천·지역 입력을 저장한 가구 번호와 함께 키 없이 하나의 상태로 저장(`TodayMenuHouseholdInputs.reconcile`). 복원 직후 가구를 아직 모르면 값을 그대로 두고, 저장한 가구와 다를 때만 기본값으로 되돌리며, 지역은 직접 고치지 않았을 때만 가구 지역을 따름.
+- [x] **복원된 시트 대상이 끝내 없을 때(낮음)**: 프로세스 종료 중 지워진 품목·장보기 항목이면 숨은 시트 상태가 계속 남음 → 첫 목록 불러오기가 끝났는데 없으면 지움
+  - 결과: 뷰모델이 로컬 DB에서 읽은 목록을 가구 번호와 함께 둬(`HouseholdListSnapshot`) 첫 목록 불러오기 완료를 판단하고, 복원된 품목 상세·수정 시트와 장보기 편집 대상이 그 목록에 없으면 지움(`RestoredSheetTarget`).
+- [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, JVM 단위 테스트
+  - 결과: 서버 SQLite·PostgreSQL 16 각각 306개 통과(`phase90_auth.rs` 확인 추가), Android `Phase98PoliciesTest` 9개·`Phase98SavedStateTest` 1개 추가로 `testDebugUnitTest` 504개 통과·`assembleDebug` 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1171,6 +1174,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 98 구현** — 회귀 보완: 로그인은 해시 차례를 먼저 얻고 시도를 셈(`AUTH_BUSY`가 실패로 세지지 않음), versionName을 서버 APK 파일 이름 규칙으로 검사, 프로세스 종료 뒤 메뉴 추천 선택을 가구 번호와 함께 복원, 복원된 시트 대상이 첫 목록에 없으면 정리. (`server/src/routes/auth.rs`, `server/tests/phase90_auth.rs`, `.github/workflows/deploy-android-apk.yml`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 98 등록(구현 전)** — Phase 89–97 회귀 검토: `AUTH_BUSY` 로그인도 실패로 셈, versionName `+`로 최신 정보 사라짐, 프로세스 종료 뒤 메뉴 추천 선택 유실, 복원된 시트 대상 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 97 구현** — 서버·배포 설정: APK 응답 압축 제외, Caddy 읽기 시간 제한·응답 헤더 대기, 주기 정리를 사진 정리 설정과 분리·보관 일수 최소 1일·패닉 격리, `stop_grace_period`·서버 종료 대기 25초, 마이그레이션 advisory lock·`lock_timeout`. (`server/Caddyfile`, `server/compose.prod.yml`, `server/src/main.rs`, `server/src/lib.rs`, `server/src/jobs.rs`, `server/src/db/migrate.rs`, `server/tests/phase97_runtime.rs`)
 - **2026-12-15**: **Phase 97 등록(구현 전)** — 서버 기동·백그라운드 작업 검토: APK 응답 압축, Caddy 시간 제한, 정리 작업 분리·보관 일수·패닉 격리, 종료 유예, 마이그레이션 잠금. 비정상 컨테이너 자동 재시작은 메모리·운영 방식 결정이 필요해 보류. (`docs/01-planning/02-roadmap.md`)
