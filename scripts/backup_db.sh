@@ -8,6 +8,11 @@
 #   0  백업 생성(·원격 복사·복원 검증) 성공, 또는 이 VM 에 로컬 DB 가 없음(COMPOSE_PROFILES 에 local-db 없고 SQLite 파일도 없음)
 #   1  백업 실패, server/.env 의 COMPOSE_PROFILES 에 local-db 가 있는데 postgres 컨테이너가 꺼져 있음,
 #      원격 복사 실패, 복원 검증 실패
+#
+# 환경 변수 (Phase 74)
+#   BACKUP_TAG=_predeploy  파일 이름 끝에 붙일 표시 (영문·숫자·_·- 만). 배포 전 백업 구분용
+#   UPLOAD_BACKUP=0        원격 복사 생략,  VERIFY_BACKUP=0  복원 검증 생략
+# 복원 검증에 성공한 백업 옆에는 <파일>.verified 표시를 남기고, 보관 기간이 지나도 가장 최근에 검증된 백업 1개는 지우지 않는다.
 
 set -euo pipefail
 
@@ -17,6 +22,11 @@ RETENTION_DAYS="${RETENTION_DAYS:-14}"
 COMPOSE_FILE="${APP_DIR}/server/compose.prod.yml"
 ENV_FILE="${APP_DIR}/server/.env"
 TIMESTAMP="$(date -u '+%Y%m%d_%H%M%S')"
+BACKUP_TAG="${BACKUP_TAG:-}"
+if [[ ! "${BACKUP_TAG}" =~ ^[A-Za-z0-9_-]*$ ]]; then
+  echo "[$(date -u '+%F %T UTC')] ERROR: BACKUP_TAG may contain only letters, digits, '_' and '-'." >&2
+  exit 1
+fi
 
 mkdir -p "${BACKUP_DIR}"
 chmod 700 "${BACKUP_DIR}"
@@ -79,7 +89,7 @@ profile_enabled() {
 
 # 1) Docker PostgreSQL 컨테이너가 기동 중인 경우 pg_dump 수행
 if command -v docker >/dev/null 2>&1 && postgres_running; then
-  OUT_FILE="${BACKUP_DIR}/fridge_pg_${TIMESTAMP}.sql.gz"
+  OUT_FILE="${BACKUP_DIR}/fridge_pg_${TIMESTAMP}${BACKUP_TAG}.sql.gz"
   TMP_FILE="${OUT_FILE}.tmp"
   docker compose -f "${COMPOSE_FILE}" exec -T postgres \
     pg_dump -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" --clean --if-exists \
@@ -94,7 +104,7 @@ elif profile_enabled local-db; then
   exit 1
 elif [ -f "${APP_DIR}/server/local_dev.db" ]; then
   # 2) SQLite 로컬 파일 폴백
-  OUT_FILE="${BACKUP_DIR}/fridge_sqlite_${TIMESTAMP}.db.gz"
+  OUT_FILE="${BACKUP_DIR}/fridge_sqlite_${TIMESTAMP}${BACKUP_TAG}.db.gz"
   TMP_FILE="${OUT_FILE}.tmp"
   gzip -9 -c "${APP_DIR}/server/local_dev.db" > "${TMP_FILE}"
   mv -f "${TMP_FILE}" "${OUT_FILE}"
@@ -107,20 +117,41 @@ else
   exit 0
 fi
 
-# 지정 보관 기간(기본 14일) 경과 백업 삭제
-find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'fridge_*.gz' -mtime "+${RETENTION_DAYS}" -delete
+# 지정 보관 기간(기본 14일) 경과 백업 삭제.
+# Phase 74: 복원 검증이 계속 실패해도 검증된 백업이 모두 사라지지 않도록 가장 최근에 검증된 백업 1개는 남긴다.
+# (파일 이름이 UTC 시각으로 시작하므로 이름순 마지막이 가장 최근)
+KEEP_VERIFIED=""
+while IFS= read -r marker; do
+  if [ -f "${marker%.verified}" ]; then
+    KEEP_VERIFIED="${marker%.verified}"
+  fi
+done < <(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'fridge_*.gz.verified' | sort)
+while IFS= read -r old; do
+  if [ "${old}" != "${KEEP_VERIFIED}" ]; then
+    rm -f "${old}" "${old}.verified"
+  fi
+done < <(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'fridge_*.gz' -mtime "+${RETENTION_DAYS}")
+# 백업 파일이 없는 검증 표시 정리
+while IFS= read -r marker; do
+  [ -f "${marker%.verified}" ] || rm -f "${marker}"
+done < <(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'fridge_*.gz.verified')
 echo "[$(date -u '+%F %T UTC')] Rotation complete (retention=${RETENTION_DAYS}d)."
 
 # Phase 40: VM 밖 원격 복사 (OCI Object Storage, 쓰기 전용 PAR). PAR 미설정이면 건너뜀.
 # 업로드가 실패해도 로컬 백업은 남기고, 종료 코드 1로 systemd 서비스 실패를 표시한다.
 UPLOAD_STATUS=0
-"${APP_DIR}/scripts/upload_backup_oci.sh" "${OUT_FILE}" || UPLOAD_STATUS=$?
+if [ "${UPLOAD_BACKUP:-1}" != "0" ]; then
+  "${APP_DIR}/scripts/upload_backup_oci.sh" "${OUT_FILE}" || UPLOAD_STATUS=$?
+fi
 
 # Phase 45: 방금 만든 PostgreSQL 백업을 임시 DB에 복원해 보고 지운다 (VERIFY_BACKUP=0 이면 건너뜀).
 # 원격 복사가 실패해도 검증은 하고, 둘 중 하나라도 실패하면 종료 코드 1.
 VERIFY_STATUS=0
 if [ "${VERIFY_BACKUP:-1}" != "0" ] && [[ "${OUT_FILE}" == *.sql.gz ]]; then
   "${APP_DIR}/scripts/verify_backup.sh" "${OUT_FILE}" || VERIFY_STATUS=$?
+  if [ "${VERIFY_STATUS}" -eq 0 ]; then
+    touch "${OUT_FILE}.verified"
+  fi
 fi
 
 if [ "${UPLOAD_STATUS}" -ne 0 ] || [ "${VERIFY_STATUS}" -ne 0 ]; then

@@ -800,11 +800,15 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 74: 배포 전 DB 백업, 외부 DB 되돌리기 보호, 백업 스크립트 보완 (운영)
 2026-12-15 운영 스크립트 교차 검토에서 확인한 항목입니다.
-- [ ] **배포 전 백업(중간)**: 배포가 `server/migrations`를 바꾸면 마이그레이션 적용(`up -d`) 전에 `scripts/backup_db.sh`로 즉시 백업(원격 복사·복원 검증 생략). 마지막 정기 백업은 최대 하루 전이라, 데이터를 바꾸는 마이그레이션이 성공한 뒤 문제가 보이면 되돌릴 방법이 없음. 백업이 실패하면 배포 중단(이전 상태로 되돌림)
-- [ ] **외부 DB 되돌리기 보호(높음)**: 리비전 확인은 로컬 `postgres` 컨테이너만 보므로 Supabase 등 외부 DB면 리비전을 몰라 "마이그레이션이 움직였으면 되돌리지 않음" 보호가 빠짐 → 리비전을 모르고 이번 배포가 마이그레이션을 바꿨으면 이전 이미지로 되돌리지 않음(이전 바이너리는 모르는 리비전에서 기동 실패)
-- [ ] **백업 보관 정리(낮음)**: 복원 검증이 14일 넘게 계속 실패하면 검증된 로컬 백업이 모두 지워질 수 있음 → 가장 최근에 검증된 백업 1개는 보관 기간이 지나도 남김
-- [ ] **백업 설정 워크플로(낮음)**: `setup-oci-backup.yml`이 백업 스크립트를 갱신할 때 `verify_backup.sh`를 빠뜨림 → 함께 갱신
-- [ ] **테스트**: `bash -n`·shellcheck, 임시 디렉터리에서 보관 정리 동작 확인
+- [x] **배포 전 백업(중간)**: 배포가 `server/migrations`를 바꾸면 마이그레이션 적용(`up -d`) 전에 `scripts/backup_db.sh`로 즉시 백업(원격 복사·복원 검증 생략). 마지막 정기 백업은 최대 하루 전이라, 데이터를 바꾸는 마이그레이션이 성공한 뒤 문제가 보이면 되돌릴 방법이 없음. 백업이 실패하면 배포 중단(이전 상태로 되돌림)
+  - 결과: `BACKUP_TAG=_predeploy`·`UPLOAD_BACKUP=0` 추가, 로컬 DB가 없으면 스크립트가 건너뜀
+- [x] **외부 DB 되돌리기 보호(높음)**: 리비전 확인은 로컬 `postgres` 컨테이너만 보므로 Supabase 등 외부 DB면 리비전을 몰라 "마이그레이션이 움직였으면 되돌리지 않음" 보호가 빠짐 → 리비전을 모르고 이번 배포가 마이그레이션을 바꿨으면 이전 이미지로 되돌리지 않음(이전 바이너리는 모르는 리비전에서 기동 실패)
+  - 결과: `git diff --quiet PREV DEPLOY -- server/migrations`로 판단(이전 커밋을 모르면 바뀐 것으로 봄). 현재 운영은 로컬 DB라 기존 리비전 비교가 그대로 동작
+- [x] **백업 보관 정리(낮음)**: 복원 검증이 14일 넘게 계속 실패하면 검증된 로컬 백업이 모두 지워질 수 있음 → 가장 최근에 검증된 백업 1개는 보관 기간이 지나도 남김
+  - 결과: 검증 성공 시 `<파일>.verified` 표시, 정리 때 고아 표시도 삭제
+- [x] **백업 설정 워크플로(낮음)**: `setup-oci-backup.yml`이 백업 스크립트를 갱신할 때 `verify_backup.sh`를 빠뜨림 → 함께 갱신
+- [x] **테스트**: `bash -n`·shellcheck, 임시 디렉터리에서 보관 정리 동작 확인
+  - 결과: `test_backup_db.py` 5개 추가, `scripts/tests` 43개 통과(6개 건너뜀). 워크플로 원격 스크립트 추출본 `bash -n`·shellcheck 통과. 실제 VM 배포 경로는 다음 배포에서 확인
 
 ### Phase 75: 유통기한 알림 시각 밀림·채널 끔·로그아웃 (Android)
 2026-12-15 Android 백그라운드 작업 교차 검토에서 확인한 항목입니다.
@@ -820,6 +824,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 74 구현** — 마이그레이션을 바꾸는 배포는 적용 전 즉시 DB 백업, 외부 DB라 리비전을 모를 때 마이그레이션 배포 실패 시 되돌리지 않음, 가장 최근 검증된 백업 보관, `setup-oci-backup.yml`이 `verify_backup.sh` 갱신. (`.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/tests/test_backup_db.py`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 74·75 등록(구현 전)** — 운영·Android 백그라운드 작업 교차 검토 결과: 마이그레이션 배포 전 DB 백업, 외부 DB일 때 되돌리기 보호, 검증된 백업 보관, 백업 설정 워크플로 누락(74). 알림 시각 밀림, 채널만 끈 경우, 로그아웃 시 마지막 알림 날짜, 회전 시 다시 이동(75). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 73 구현** — 부족 재료 장보기 추가가 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고(`skipped_names`), PostgreSQL에서 가구 단위 `Shopping` 잠금으로 직렬화. 앱은 건너뛴 재료를 안내. (`server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs`, `server/src/services/household_lock.rs`, `server/tests/ai_menu_api.rs`, `android/app/src/main/java/com/fridge/manager/domain/menu/MissingShoppingMessage.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-15**: **Phase 73 등록(구현 전)** — 부족 재료 장보기 추가 시 이미 담긴(아직 사지 않은) 재료·같은 요청 안 중복 이름 건너뛰기, 동시 요청 직렬화. (`docs/01-planning/02-roadmap.md`)

@@ -276,7 +276,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 - **Backend Job (`deploy-server.yml` `test`)**: PR 및 `main` push마다 `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test`(SQLite) + PostgreSQL 16 서비스 컨테이너 기반 `cargo test` 실행. 통과 시에만 `main`에서 이미지 빌드·배포
 - **AI Worker Job (`deploy-server.yml` `worker-test`, Phase 26)**: `test`와 병렬로 `legacy/fastapi-server`에서 `uv sync --frozen --extra dev` → `ruff check .` → 워커 테스트(`tests/**/test_*worker*.py`, 없으면 실패) 실행. `deploy`는 `test`·`worker-test` 모두 통과해야 진행. 트리거 경로에 `legacy/fastapi-server/**` 포함
 - **PR Check (`pr-check.yml`, Phase 44)**: `android/**`·`scripts/**`를 바꾸는 PR마다 `scripts/tests` 단위 테스트, `testDebugUnitTest`(Robolectric 캐시 폴백 테스트 포함), `assembleDebug` 실행. 배포·서명·Secret을 쓰지 않음
-  - `scripts/tests`(`python -m unittest discover -s scripts/tests -v`)는 38개입니다(Phase 57 기준, `oci` SDK가 없으면 6개 건너뜀). 이 중 `test_backup_db.py` 10개(Phase 57)는 PATH 앞에 둔 가짜 `docker`로 `backup_db.sh`의 덤프 도중 실패 시 `*.gz.tmp` 삭제, `COMPOSE_PROFILES`에 `local-db`가 있는데 `postgres`가 꺼져 있으면 실패(종료 코드 1), 하루 넘은 `fridge_*.gz.tmp` 정리, 로컬 DB가 없는 VM은 건너뜀(0), SQLite 폴백과 `verify_backup.sh`의 같은 실패·건너뜀 규칙을 확인합니다.
+  - `scripts/tests`(`python -m unittest discover -s scripts/tests -v`)는 43개입니다(Phase 74 기준, `oci` SDK가 없으면 6개 건너뜀). 이 중 `test_backup_db.py` 15개(Phase 57·74)는 PATH 앞에 둔 가짜 `docker`로 `backup_db.sh`의 덤프 도중 실패 시 `*.gz.tmp` 삭제, `COMPOSE_PROFILES`에 `local-db`가 있는데 `postgres`가 꺼져 있으면 실패(종료 코드 1), 하루 넘은 `fridge_*.gz.tmp` 정리, 로컬 DB가 없는 VM은 건너뜀(0), SQLite 폴백과 `verify_backup.sh`의 같은 실패·건너뜀 규칙, (Phase 74) 검증 성공 시 `.verified` 표시·실패 시 없음, 보관 기간이 지나도 가장 최근에 검증된 백업 유지·고아 표시 정리, `BACKUP_TAG`·`UPLOAD_BACKUP=0`, 잘못된 태그 거부를 확인합니다.
   - 배포 워크플로의 VM 원격 스크립트(되돌리기 포함)는 자동 테스트가 없습니다. 바꿀 때는 `actionlint`, 원격 스크립트를 따로 꺼낸 `shellcheck`, 가짜 `git`·`docker`·`curl`로 성공·헬스체크 실패(되돌리기)·첫 배포(되돌릴 이미지 없음)를 한 번씩 돌려 봅니다(Phase 57에서 수행). `server/compose.prod.yml`은 `docker compose -f server/compose.prod.yml --profile local-db --profile py-ai config -q`로 확인합니다.
 - **Android Build & Release Smoke Gate (`deploy-android-apk.yml`)**:
   1. `testDebugUnitTest` (JVM 단위 테스트 — 동기화 타임아웃·무한 로딩 방지, 인증/네트워크, 도메인 로직)
@@ -326,6 +326,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 74 반영** — `test_backup_db.py` 5개 추가(`scripts/tests` 43개 통과·6개 건너뜀). 배포 원격 스크립트는 워크플로에서 추출해 `bash -n`·shellcheck로 확인.
 - **2026-12-15**: **Phase 73 반영** — Android `MissingShoppingMessageTest` 3개(3.11절), 서버 `ai_menu_api.rs` 종단 테스트에 부족 재료 중복 건너뛰기 확인 추가(통합 테스트 수 변화 없음).
 - **2026-12-15**: **Phase 72 반영** — 3.11절 신설(`ActionGuardsTest` 6개, 순수 JVM). 전체 `testDebugUnitTest` 314개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/ActionGuardsTest.kt`)
 - **2026-12-15**: **Phase 71 반영** — 통합 1개(`diagnostics_api.rs` `daily_submission_limit_per_user_and_kind`) 추가, `health.rs` CORS 테스트 2개는 자격 증명 헤더 확인으로 갱신. 단위 68개 + 통합 209개 = 277개, SQLite·PostgreSQL 16 각각 통과.

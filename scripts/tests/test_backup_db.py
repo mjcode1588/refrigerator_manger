@@ -165,6 +165,63 @@ class BackupDbTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertFalse(stale.exists())
 
+    # Phase 74
+    def _old(self, name, days=20, verified=False):
+        self.backups.mkdir(exist_ok=True)
+        path = self.backups / name
+        path.write_bytes(b"old")
+        past = time.time() - days * 86400
+        os.utime(path, (past, past))
+        if verified:
+            marker = self.backups / (name + ".verified")
+            marker.write_bytes(b"")
+        return path
+
+    def test_successful_verification_leaves_marker(self):
+        self.set_profiles("local-db")
+        res = self.run_backup(FAKE_PG_RUNNING="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        dumps = self.files("fridge_pg_*.sql.gz")
+        self.assertEqual(self.files("*.verified"), [dumps[0] + ".verified"])
+
+    def test_failed_verification_leaves_no_marker(self):
+        self.set_profiles("local-db")
+        _write_exec(self.app / "scripts" / "verify_backup.sh", "#!/usr/bin/env bash\nexit 1\n")
+        res = self.run_backup(FAKE_PG_RUNNING="1")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(self.files("*.verified"), [])
+
+    def test_rotation_keeps_newest_verified_backup(self):
+        self.set_profiles("local-db")
+        older_verified = self._old("fridge_pg_20261101_183000.sql.gz", verified=True)
+        newest_verified = self._old("fridge_pg_20261110_183000.sql.gz", verified=True)
+        unverified = self._old("fridge_pg_20261111_183000.sql.gz")
+        orphan = self.backups / "fridge_pg_20261001_183000.sql.gz.verified"
+        orphan.write_bytes(b"")
+        _write_exec(self.app / "scripts" / "verify_backup.sh", "#!/usr/bin/env bash\nexit 1\n")
+        self.run_backup(FAKE_PG_RUNNING="1")
+        self.assertFalse(older_verified.exists())
+        self.assertFalse((self.backups / (older_verified.name + ".verified")).exists())
+        self.assertTrue(newest_verified.exists(), "the newest verified backup survives rotation")
+        self.assertFalse(unverified.exists())
+        self.assertFalse(orphan.exists())
+
+    def test_tag_and_skip_upload_for_predeploy_backup(self):
+        self.set_profiles("local-db")
+        res = self.run_backup(FAKE_PG_RUNNING="1", BACKUP_TAG="_predeploy",
+                              UPLOAD_BACKUP="0", VERIFY_BACKUP="0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        dumps = self.files("fridge_pg_*.sql.gz")
+        self.assertEqual(len(dumps), 1)
+        self.assertTrue(dumps[0].endswith("_predeploy.sql.gz"), dumps)
+        self.assertFalse(self.calls.exists(), "upload and verify are skipped")
+
+    def test_invalid_tag_is_rejected(self):
+        self.set_profiles("local-db")
+        res = self.run_backup(FAKE_PG_RUNNING="1", BACKUP_TAG="../x")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(self.files("fridge_*"), [])
+
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("gzip"), "bash/gzip required")
 class VerifyBackupPostgresDownTest(unittest.TestCase):

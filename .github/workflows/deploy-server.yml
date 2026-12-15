@@ -266,6 +266,8 @@ jobs:
 
           SWITCHED=0
           ROLLBACK_DONE=0
+          # Phase 74: 이번 배포가 server/migrations 를 바꾸는지 (새 커밋을 받은 뒤 계산, 그 전에 실패하면 마이그레이션은 돌지 않았음)
+          MIGRATIONS_CHANGED=0
           rollback() {
             ROLLBACK_DONE=1
             set +e
@@ -279,6 +281,12 @@ jobs:
             if [ -n "$PREV_DB_REV" ] && [ -n "$CUR_DB_REV" ] && [ "$CUR_DB_REV" != "$PREV_DB_REV" ]; then
               # 이전 이미지로 바꾸면 '알 수 없는 리비전'으로 기동조차 못 하므로 새 버전을 그대로 둔다 (늦게라도 뜰 수 있음).
               echo "::error::DB migration moved ${PREV_DB_REV} -> ${CUR_DB_REV}; the previous binary cannot start on it, so the new version is left running. Check it manually (docs/04-guides/01-backend-setup.md 7)." >&2
+              return
+            fi
+            if [ -z "$PREV_DB_REV" ] && [ "$MIGRATIONS_CHANGED" = 1 ]; then
+              # Phase 74: 외부 DB(Supabase 등)는 리비전을 읽을 수 없다. 이번 배포가 마이그레이션을 바꿨다면 이미 적용됐을 수
+              # 있고, 그러면 이전 바이너리는 모르는 리비전이라 기동하지 못하므로 새 버전을 그대로 둔다.
+              echo "::error::The DB revision cannot be read here and this deploy changes server/migrations; the previous binary may not start on the new schema, so the new version is left running. Check it manually (docs/04-guides/01-backend-setup.md 7)." >&2
               return
             fi
             [ -n "$PREV_SHA" ] && git reset --hard "$PREV_SHA" </dev/null
@@ -316,6 +324,11 @@ jobs:
             git fetch origin "$DEPLOY_SHA" </dev/null
           fi
           git reset --hard "$DEPLOY_SHA" </dev/null
+          # 이전 커밋을 모르거나 비교에 실패하면 바뀐 것으로 본다
+          if [ -z "$PREV_SHA" ] || ! git diff --quiet "$PREV_SHA" "$DEPLOY_SHA" -- server/migrations </dev/null; then
+            MIGRATIONS_CHANGED=1
+          fi
+          echo "Migrations changed in this deploy: ${MIGRATIONS_CHANGED}"
 
           gunzip -c /tmp/fridge-server.tar.gz | docker load
           rm -f /tmp/fridge-server.tar.gz
@@ -332,6 +345,11 @@ jobs:
           # 이 스크립트는 ssh stdin(bash -s)으로 전달된다. `run` 이 stdin 을 물려받으면 이후 스크립트를
           # 삼켜 `up -d`·헬스체크가 실행되지 않고 exit 0 으로 끝난다 (Phase 34) → -T 와 </dev/null 필수.
           docker compose -f server/compose.prod.yml run -T --rm --no-deps --user root --entrypoint sh api -c "mkdir -p /app/data/media && chown -R appuser:appuser /app/data/media" </dev/null
+          # Phase 74: 마이그레이션을 적용하기 전에 로컬 DB 를 바로 백업한다 (정기 백업은 최대 하루 전).
+          # 로컬 DB 가 없으면(외부 DB) 스크립트가 건너뛴다. 백업이 실패하면 여기서 끝나 이전 상태로 되돌린다.
+          if [ "$MIGRATIONS_CHANGED" = 1 ]; then
+            BACKUP_TAG=_predeploy UPLOAD_BACKUP=0 VERIFY_BACKUP=0 bash scripts/backup_db.sh </dev/null
+          fi
           docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans </dev/null
 
           EXPECTED_IMAGE=$(docker image inspect -f '{{.Id}}' fridge-server:latest)
