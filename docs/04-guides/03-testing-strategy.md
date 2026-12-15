@@ -348,6 +348,15 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase101PoliciesTest' --tests '*Phase101DiagnosticHintTest'`
 - 구성원 계정으로 재고 화면 가구 메뉴의 `냉장고 이름 수정`이 비활성·안내로 보이는지, 카테고리 위·아래를 누른 직후 버튼이 잠깐 비활성되는지는 실기기에서 확인합니다(Compose 흐름과 `MainViewModel` 진단 기록은 단위 테스트 없음).
 
+### 3.25 장보기 체크 404·계속 거절되는 대기 체크·끝난 품목 캐시·모든 가구 대기 체크·체크 연타 순서 테스트 (Phase 102, `src/test`)
+
+- **`Phase102PoliciesTest`(5개, 순수 JVM)**: 대기 체크 전송 실패 처리(`PendingPurchaseFlushPolicy`) — `IOException`(시간 초과 포함)은 멈춤, `404`는 행 삭제, `400`·`403`·`409`·`422`는 대기 해제, `401`·`429`·5xx와 HTTP·연결이 아닌 오류는 대기를 남기고 계속. `ACTIVE`만 기기 품목 표에 둠(`ItemCachePolicy`), 보낼 가구는 중복 없이 번호 순(`PendingPurchaseHouseholds`).
+- **`Phase102ShoppingSyncTest`(6개, Robolectric·메모리 Room·MockWebServer)**: 체크 `PATCH` `404`는 `ShoppingItemGoneException`·행 삭제·대기 0, 503으로 거절된 대기 체크는 남기고 다음 품목 `PATCH`와 목록 `GET`을 계속, 연결 문제면 첫 품목에서 멈추고 목록도 받지 않음, 거절로 남은 대기가 있으면 `완료 비우기` 요청을 보내지 않음(`PendingShoppingPurchasesException`), 모든 가구 전송은 가구 1이 연결 실패여도 가구 2를 보내고 남은 1건 반환, 소비·폐기 응답(`CONSUMED`·`DISCARDED`)은 기기 품목 행 삭제·부분 소비(`ACTIVE`)는 유지.
+- **`Phase102PurchaseToggleOrderTest`(2개, 순수 JVM)**: 같은 품목의 체크·해제는 앞선 요청이 끝난 뒤 순서대로(`KeyedSerialRunner`), 다른 품목은 서로 막지 않음.
+- **기존 테스트 수정**: `ShoppingOfflinePurchaseTest.pendingCheckSurvivesServerErrorDuringSync` — 대기 체크 전송이 503이어도 목록을 받고 대기 체크는 남음(예전에는 새로고침이 `HttpException`으로 실패).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase102*'`
+- 연결 복구 시 다른 가구의 대기 체크 전송(`MainViewModel.observeReconnectForSync`)과 체크 연타의 화면 반영은 실기기에서 확인합니다(뷰모델 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -427,6 +436,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 102 반영** — 3.25절 신설(13개: `Phase102PoliciesTest` 5, `Phase102ShoppingSyncTest` 6, `Phase102PurchaseToggleOrderTest` 2), `ShoppingOfflinePurchaseTest` 1개를 새 규칙으로 수정. 전체 `testDebugUnitTest` 537개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/shopping/Phase102PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase102ShoppingSyncTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase102PurchaseToggleOrderTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)
 - **2026-12-15**: **Phase 101 반영** — 3.24절 신설(7개: `Phase101PoliciesTest` 3, `Phase101DiagnosticHintTest` 4). 전체 `testDebugUnitTest` 524개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase101PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase101DiagnosticHintTest.kt`)
 - **2026-12-15**: **Phase 100 반영** — 3.23절 신설(13개: `Phase100PoliciesTest` 9, `Phase100ExpiryWorkerTest` 4). 전체 `testDebugUnitTest` 517개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/Phase100PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase100ExpiryWorkerTest.kt`)
 - **2026-12-15**: **Phase 98 반영** — 3.22절 신설(10개: `Phase98PoliciesTest` 9, `Phase98SavedStateTest` 1). 전체 `testDebugUnitTest` 504개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase98PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase98SavedStateTest.kt`)
