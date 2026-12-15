@@ -1448,15 +1448,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 117: 묶음 화면 — 동작 두 번 누름·진행 표시, 실패 시 창 유지, 회전 유지, 소비량 반올림, 오래된 묶음 수량, 묶음 추가 404, 날짜 범위, 접근성 (Android)
 2026-12-15 묶음(lot) 화면 검토 결과입니다. 선입선출 순서·반올림 규칙·초과 소비 입력 제한·개봉일 KST·다른 구성원이 처리한 품목 동기화는 문제 없음.
-- [ ] **묶음 동작 두 번 누름·진행 표시(높음)**: `남은 양 기록`·개봉·수정·폐기가 진행 중에도 눌려 두 번째 요청이 409 오류나 빈 소비 기록을 남김 → 묶음별 진행 중 표시로 버튼 막기
-- [ ] **실패 시 창 유지(높음)**: 개봉·수정·폐기·추가 창이 서버 응답 전에 닫혀 실패하면 입력이 사라짐 → 성공했을 때만 닫고 오류는 창 안에
-- [ ] **회전 유지(중간)**: 묶음 창·입력과 카드 입력이 회전에 사라짐 → `rememberSaveable`, 묶음은 id로 찾기
-- [ ] **소비량 반올림(중간)**: 남은 양을 소수 2자리로 반올림하지 않아 0.004처럼 실제로는 변화 없는 소비가 가능하고, 다 먹은 경우에도 일부 기록 문구 → 반올림 값으로 검사·전송·문구
-- [ ] **오래된 묶음 수량(중간)**: 다른 구성원이 먼저 줄인 묶음에 `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY` 422가 와도 목록을 새로 받지 않음 → 이 오류면 품목 다시 받기
-- [ ] **묶음 추가 404(중간)**: 다른 구성원이 지운 품목에 묶음 추가·합치기가 계속 404 → 묶음 추가도 오래된 상태면 다시 받기
-- [ ] **날짜 범위(낮음)**: 묶음 날짜 입력이 1900~9999 밖도 받아 서버에서야 거절 → 앱에서 먼저 막고 안내
-- [ ] **묶음 행 접근성(낮음)**: 행이 역할·상태 없이 눌리고 메모가 따로 읽힘 → 버튼 역할·펼침 상태·메모 합치기
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **묶음 동작 두 번 누름·진행 표시(높음)**: `남은 양 기록`·개봉·수정·폐기가 진행 중에도 눌려 두 번째 요청이 409 오류나 빈 소비 기록을 남김 → 묶음별 진행 중 표시로 버튼 막기
+  - 결과: 뷰모델에 묶음별 진행 중 표시(`InFlightKeys`, 이름 `"$itemId:$lotId"`, `inFlightLotActions: StateFlow`)를 두고 `runLotAction`이 같은 묶음이 진행 중이면 요청을 무시함(남은 양 기록·개봉·수정·폐기 공용). 서버 응답이 오면 바로 풀고(이력 새로고침을 기다리지 않음) 한 번만 풀어 다음 요청 표시를 지우지 않음. 화면은 그동안 그 묶음의 `남은 양 기록` 버튼과 개봉·수정·폐기 동작, 열린 창의 확인 버튼을 막음(`ItemLotCallbacks.busyLots`).
+- [x] **실패 시 창 유지(높음)**: 개봉·수정·폐기·추가 창이 서버 응답 전에 닫혀 실패하면 입력이 사라짐 → 성공했을 때만 닫고 오류는 창 안에
+  - 결과: 개봉·수정·폐기·추가 창을 Phase 116 방식으로 바꿈 — 저장 이름 `lot-open:<lotId>`·`lot-edit:<lotId>`·`lot-discard:<lotId>`·`lot-add:<itemId>`(`LotActionKeys`)로 `SaveRequestTracker`에 진행 중·결과를 남기고, 창은 저장을 눌렀는지(`awaiting`, `rememberSaveable`)와 `SaveResultEffect`로 성공이면 닫고 실패면 창 안 문구(`liveRegion`)를 보여 줌(회전 뒤 다시 만든 창도 같음). 저장 중에는 확인 버튼을 막고 `개봉 중…` 등으로 표시. 폐기 확인 창은 `LotDiscardDialog`로 분리(성공 때 펼친 묶음도 닫음). 수정에서 바뀐 것이 없으면 보내지 않고 닫음.
+- [x] **회전 유지(중간)**: 묶음 창·입력과 카드 입력이 회전에 사라짐 → `rememberSaveable`, 묶음은 id로 찾기
+  - 결과: 묶음 섹션의 펼침·선택 묶음·개봉/수정/폐기 대상·추가 창 표시, 개봉·수정·추가 창의 입력과 실패 문구, 먹고 남긴 양 카드의 프리셋·먹은 양·남은 양·메모를 `rememberSaveable`로 바꿈. 창 대상은 묶음 id(`Long?`)로 저장하고 지금 목록에서 다시 찾아(`LotTargetLookup`) 그사이 사라졌으면 창을 닫음(선택 묶음도 해제).
+- [x] **소비량 반올림(중간)**: 남은 양을 소수 2자리로 반올림하지 않아 0.004처럼 실제로는 변화 없는 소비가 가능하고, 다 먹은 경우에도 일부 기록 문구 → 반올림 값으로 검사·전송·문구
+  - 결과: `ConsumeAmountPlan.plan`이 남은 양을 `ConsumePresets.round2`로 반올림하고 반올림한 먹은 양이 0보다 클 때만 기록 가능(0.004 소비 불가). 카드는 반올림 값을 보내고, 뷰모델 `consumeItemLot`도 보내기 전 다시 반올림(`roundedRemaining`)해 그 값으로 문구를 정함(0이면 `묶음을 다 먹었어요.`).
+- [x] **오래된 묶음 수량(중간)**: 다른 구성원이 먼저 줄인 묶음에 `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY` 422가 와도 목록을 새로 받지 않음 → 이 오류면 품목 다시 받기
+  - 결과: `refreshItemsIfStale`이 `404`·`409`에 더해 `422`이고 코드가 `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY`면 품목을 다시 받음(`LotStaleErrors.shouldSync`). 같은 오류 본문을 화면 문구가 다시 읽으므로 `extractErrorBody`는 본문을 소비하지 않고 읽게 바꿈(버퍼 복사).
+- [x] **묶음 추가 404(중간)**: 다른 구성원이 지운 품목에 묶음 추가·합치기가 계속 404 → 묶음 추가도 오래된 상태면 다시 받기
+  - 결과: 저장소 `addItemLot`을 `refreshItemsIfStale`로 감싸 `404`(지워진 품목)면 목록을 다시 받음. 등록 탭 합치기 반복(`submitMergeIntoItem`)도 같은 함수를 써서 `404`면 동기화되어 오래된 합치기 카드가 사라짐.
+- [x] **날짜 범위(낮음)**: 묶음 날짜 입력이 1900~9999 밖도 받아 서버에서야 거절 → 앱에서 먼저 막고 안내
+  - 결과: `ItemLots.parseDate`가 1900-01-01~9999-12-31 밖이면 `null`. 묶음 개봉·추가·수정·등록 행 검증은 형식은 맞지만 범위 밖이면 `1900-01-01~9999-12-31 사이 날짜를 입력해 주세요.`(`dateErrorMessage`, 등록 행은 `N번째 묶음: ` 접두), 날짜 칸도 빨간 표시와 같은 안내를 보여 줌.
+- [x] **묶음 행 접근성(낮음)**: 행이 역할·상태 없이 눌리고 메모가 따로 읽힘 → 버튼 역할·펼침 상태·메모 합치기
+  - 결과: 묶음 행과 메모를 한 덩어리로 묶어 `clickable(role = Role.Button, onClickLabel = 묶음 작업 열기/닫기)`·`semantics(mergeDescendants = true) { stateDescription = 펼침/접힘(, 처리 중) }`(`LotRowA11y`). 막힌 개봉·수정·폐기 글자는 흐린 색.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase117PoliciesTest` 9개·`Phase117InFlightKeysTest` 3개 추가(전체 644개 통과), `assembleDebug` 성공. 실기기 회전·읽기 화면 확인은 미실시.
 
 ### Phase 118: 수량 기록 정확도 — 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화 (서버)
 2026-12-15 품목·묶음 수량 검토 결과입니다. 수량 합계·대표 기한 불변식, 선입선출 소비, 동시 소비 행 잠금, 소수 비교, 활동 기록 숫자 형식, 묶음 없는 예전 품목 처리는 문제 없음.
@@ -1475,6 +1484,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 118 등록(구현 전)** — 품목·묶음 수량 검토: 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 117 구현** — 묶음 화면: 묶음별 진행 중 표시(`InFlightKeys`, `"$itemId:$lotId"`)로 같은 묶음 반복 요청 무시·`남은 양 기록`·개봉·수정·폐기 버튼 막기, 개봉·수정·폐기·추가 창은 Phase 116 저장 결과(`lot-open`·`lot-edit`·`lot-discard`·`lot-add`)로 성공했을 때만 닫고 실패 문구는 창 안에(회전 뒤에도 같음), 묶음 창·입력·카드 입력 `rememberSaveable`(묶음 id로 찾고 사라지면 닫기), 남은 양 소수 2자리 반올림 값으로 검사·전송·문구, `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY` `422`와 묶음 추가 `404`에도 품목 다시 받기(오류 본문은 소비하지 않고 읽음), 묶음 날짜 1900-01-01~9999-12-31 범위 안내, 묶음 행 버튼 역할·동작 이름·펼침 상태·메모 합치기. `testDebugUnitTest` 644개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase117Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 117 등록(구현 전)** — 묶음 화면 검토: 동작 두 번 누름·진행 표시, 실패 시 창 유지, 회전 유지, 소비량 반올림, 오래된 묶음 수량, 묶음 추가 404, 날짜 범위, 접근성. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 116 구현** — Android: 장보기 빠른 추가·편집 시트, 카테고리·장소 추가·수정 창의 저장 진행 중 표시와 결과를 뷰모델(`SaveRequestTracker`, 이름별 진행 중 집합·번호 붙은 결과)에 둬 저장 중 회전 뒤에도 저장 버튼을 막고(같은 이름 두 번째 요청 무시) 결과로 복원된 창을 닫거나 문구 표시, 수정 시트 새 사진은 캐시 파일(`cache/edit_sheet_photos`)에 쓰고 저장 상태에는 키만(파일 없으면 새 사진만 빠짐, 바꾸거나 닫으면 지움, 하루 지난 파일은 앱 시작 때 정리). 서버: AI 부족 재료 장보기 추가의 이름은 제어 문자를 공백으로 바꿔 저장(`text::sanitize_generated_line`). 서버 SQLite·PostgreSQL 각 344개, `testDebugUnitTest` 632개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/SaveResultEffect.kt`, `android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `server/src/text.rs`, `server/src/ai/schema.rs`, `server/tests/phase116.rs`)
 - **2026-12-15**: **Phase 116 등록(구현 전)** — Phase 106~115 회귀 검토: 저장 중 회전 뒤 중복 생성, 수정 시트 사진 저장 상태 크기, AI 재료 이름 줄바꿈. (`docs/01-planning/02-roadmap.md`)

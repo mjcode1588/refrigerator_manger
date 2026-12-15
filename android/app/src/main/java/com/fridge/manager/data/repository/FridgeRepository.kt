@@ -1,5 +1,6 @@
 package com.fridge.manager.data.repository
 
+import com.fridge.manager.ui.main.LotStaleErrors
 import com.fridge.manager.domain.shopping.ShoppingItemGone
 import com.fridge.manager.domain.shopping.ShoppingItemGoneException
 import com.fridge.manager.domain.shopping.ItemCachePolicy
@@ -413,7 +414,12 @@ class FridgeRepository @Inject constructor(
      * `ApiErrorBody(message = …)` 로 돌려준다([ValidationErrorMessages]).
      */
     internal fun extractErrorBody(err: HttpException): ApiErrorBody? {
-        val raw = runCatching { err.response()?.errorBody()?.string() }.getOrNull() ?: return null
+        // Phase 117: 본문을 소비하지 않고 읽는다(묶음 오류 동기화 판단과 화면 문구가 같은 오류를 두 번 읽음)
+        val raw = runCatching {
+            val source = err.response()?.errorBody()?.source() ?: return@runCatching null
+            source.request(Long.MAX_VALUE)
+            source.buffer.clone().readUtf8()
+        }.getOrNull() ?: return null
         return runCatching {
             errorJson.decodeFromString<ApiErrorEnvelope>(raw).error
         }.getOrNull() ?: ValidationErrorMessages.fromRawBody(raw)
@@ -938,7 +944,9 @@ class FridgeRepository @Inject constructor(
         return try {
             block()
         } catch (err: HttpException) {
-            if (err.code() == 404 || err.code() == 409) {
+            // Phase 117: 묶음 수량이 그사이 줄어 생긴 `422`(`INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY`)도 다시 받는다
+            val code = if (LotStaleErrors.needsErrorCode(err.code())) extractErrorBody(err)?.code else null
+            if (LotStaleErrors.shouldSync(err.code(), code)) {
                 syncQuietly("items") { syncItems(householdId) }
             }
             throw err
@@ -948,7 +956,8 @@ class FridgeRepository @Inject constructor(
     // ---- Phase 36: 품목 묶음(로트). 모두 갱신된 품목을 캐시에 반영하고 품목 상태를 돌려준다. ----
 
     suspend fun addItemLot(householdId: Long, itemId: Long, lot: LotInput): String {
-        val updated = apiService.addItemLot(householdId, itemId, lot.toRequest())
+        // Phase 117: 다른 구성원이 지운 품목이면(`404`) 목록을 다시 받아 묶음 추가·합치기 후보에서 빠지게 한다
+        val updated = refreshItemsIfStale(householdId) { apiService.addItemLot(householdId, itemId, lot.toRequest()) }
         upsertItem(householdId, updated)
         return updated.status
     }

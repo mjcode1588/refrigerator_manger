@@ -1675,6 +1675,7 @@ class MainViewModel @Inject constructor(
         var added = 0
         var failure: Throwable? = null
         for (lot in lots) {
+            // Phase 117: 다른 구성원이 지운 품목이면(`404`) 저장소가 목록을 다시 받아 오래된 합치기 카드가 사라진다
             val result = runCatchingCancellable { repository.addItemLot(hhId, target.id, lot) }
             if (result.isFailure) {
                 failure = result.exceptionOrNull()
@@ -1854,30 +1855,92 @@ class MainViewModel @Inject constructor(
 
     // ---- Phase 36: 품목 묶음(로트) ----
 
-    /** 묶음 작업 공통: 실행 → 이력 갱신 → 품목이 더 이상 ACTIVE 가 아니면 다시 담기 안내. */
+    /**
+     * Phase 117: 묶음별 진행 중 표시(`"$itemId:$lotId"`). 남은 양 기록·개봉·수정·폐기가 함께 써서 진행 중이면
+     * 같은 묶음의 다른 요청을 무시하고, 화면은 그 묶음의 버튼을 막는다.
+     */
+    private val lotActionsInFlight = InFlightKeys()
+    val inFlightLotActions: StateFlow<Set<String>> = lotActionsInFlight.keys
+
+    /**
+     * 묶음 작업 공통: 실행 → 이력 갱신 → 품목이 더 이상 ACTIVE 가 아니면 다시 담기 안내.
+     *
+     * Phase 117: [lotId] 가 있으면 그 묶음이 진행 중일 때 무시한다. [saveKey] 가 있으면(창에서 연 동작) Phase 116
+     * [launchSave] 처럼 저장 이름별 진행 중 표시와 결과를 남겨 창이 성공했을 때만 닫히고 실패 문구를 창 안에 보여 준다
+     * (회전으로 다시 만든 창도 같은 결과를 받음).
+     */
     private fun runLotAction(
         itemId: Long,
+        lotId: Long?,
+        saveKey: String?,
         successMessage: String,
         failureMessage: String,
         action: suspend (hhId: Long) -> String,
-    ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        val targetItem = activeItems.value.find { it.id == itemId }
-        runCatchingCancellable {
-            val status = action(hhId)
-            refreshActivitiesQuietly(hhId)
-            if (status != "ACTIVE") {
-                refreshMonthlyStatsQuietly(hhId)
-                if (targetItem != null && showReaddPrompt(hhId, targetItem)) {
-                    return@runCatchingCancellable
+    ) {
+        val busyKey = lotId?.let { LotActionKeys.lot(itemId, it) }
+        if (busyKey != null && !lotActionsInFlight.tryStart(busyKey)) return
+        val token = if (saveKey != null) {
+            saveRequests.tryStart(saveKey) ?: run {
+                busyKey?.let(lotActionsInFlight::finish)
+                return
+            }
+        } else {
+            null
+        }
+        viewModelScope.launch {
+            var reported = false
+            var released = false
+            // 같은 묶음의 다음 요청이 이미 시작했을 수 있으니 진행 중 표시는 한 번만 푼다
+            val release: () -> Unit = {
+                if (!released) {
+                    released = true
+                    busyKey?.let(lotActionsInFlight::finish)
                 }
             }
-            _message.value = successMessage
-        }.onFailure { _message.value = readableError(it, failureMessage) }
+            val report: (String?) -> Unit = { error ->
+                if (!reported && saveKey != null && token != null) {
+                    reported = true
+                    saveRequests.finish(saveKey, token, error)
+                }
+            }
+            try {
+                val hhId = tokenStorage.getCurrentHouseholdId()
+                if (hhId == null) {
+                    release()
+                    report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+                    return@launch
+                }
+                val targetItem = activeItems.value.find { it.id == itemId }
+                val result = try {
+                    runCatchingCancellable { action(hhId) }
+                } finally {
+                    // 서버 응답이 오면 바로 버튼을 다시 켠다(이력 새로고침을 기다리지 않음)
+                    release()
+                }
+                result.onSuccess { status ->
+                    report(null)
+                    refreshActivitiesQuietly(hhId)
+                    if (status != "ACTIVE") {
+                        refreshMonthlyStatsQuietly(hhId)
+                        if (targetItem != null && showReaddPrompt(hhId, targetItem)) return@onSuccess
+                    }
+                    _message.value = successMessage
+                }.onFailure {
+                    val text = readableError(it, failureMessage)
+                    _message.value = text
+                    report(text)
+                }
+            } finally {
+                release()
+                if (!reported && saveKey != null && token != null) saveRequests.abandon(saveKey, token)
+            }
+        }
     }
 
     fun addItemLot(itemId: Long, lot: LotInput) = runLotAction(
         itemId = itemId,
+        lotId = null,
+        saveKey = LotActionKeys.add(itemId),
         successMessage = "묶음을 추가했어요.",
         failureMessage = "묶음 추가에 실패했습니다.",
     ) { hhId -> repository.addItemLot(hhId, itemId, lot) }
@@ -1887,32 +1950,40 @@ class MainViewModel @Inject constructor(
         lotId: Long,
         remainingQuantity: Double?,
         note: String?,
-    ) = runLotAction(
-        itemId = itemId,
-        successMessage = if (remainingQuantity != null && remainingQuantity > 0.0) {
-            "먹고 남은 양을 기록했습니다."
-        } else {
-            "묶음을 다 먹었어요."
-        },
-        failureMessage = "소비 기록에 실패했습니다.",
-    ) { hhId ->
-        repository.consumeItemLot(hhId, itemId, lotId, remainingQuantity = remainingQuantity, note = note)
+    ) {
+        // Phase 117: 반올림한 남은 양을 보내고, 문구도 그 값으로 정한다(0이면 다 먹음)
+        val rounded = ConsumeAmountPlan.roundedRemaining(remainingQuantity)
+        runLotAction(
+            itemId = itemId,
+            lotId = lotId,
+            saveKey = null,
+            successMessage = ConsumeAmountPlan.lotSuccessMessage(rounded),
+            failureMessage = "소비 기록에 실패했습니다.",
+        ) { hhId ->
+            repository.consumeItemLot(hhId, itemId, lotId, remainingQuantity = rounded, note = note)
+        }
     }
 
     fun openItemLot(itemId: Long, lotId: Long, input: OpenLotInput) = runLotAction(
         itemId = itemId,
+        lotId = lotId,
+        saveKey = LotActionKeys.open(lotId),
         successMessage = "개봉 처리했어요.",
         failureMessage = "개봉 처리에 실패했습니다.",
     ) { hhId -> repository.openItemLot(hhId, itemId, lotId, input) }
 
     fun updateItemLot(itemId: Long, lotId: Long, input: LotUpdateInput) = runLotAction(
         itemId = itemId,
+        lotId = lotId,
+        saveKey = LotActionKeys.edit(lotId),
         successMessage = "묶음 정보를 수정했어요.",
         failureMessage = "묶음 수정에 실패했습니다.",
     ) { hhId -> repository.updateItemLot(hhId, itemId, lotId, input) }
 
     fun discardItemLot(itemId: Long, lotId: Long) = runLotAction(
         itemId = itemId,
+        lotId = lotId,
+        saveKey = LotActionKeys.discard(lotId),
         successMessage = "묶음을 폐기했어요.",
         failureMessage = "묶음 폐기에 실패했습니다.",
     ) { hhId -> repository.discardItemLot(hhId, itemId, lotId) }

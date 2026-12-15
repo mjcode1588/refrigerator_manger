@@ -215,6 +215,8 @@ class MainActivity : ComponentActivity() {
                 val saveState = remember(inFlightSaves, saveResults, vm) {
                     SaveRequestUiState(inFlightSaves, saveResults, vm::consumeSaveResult)
                 }
+                // Phase 117: 묶음별 진행 중 표시(남은 양 기록·개봉·수정·폐기 버튼을 막음)
+                val inFlightLotActions by vm.inFlightLotActions.collectAsState()
                 val inviteCode by vm.inviteCode.collectAsState()
                 val isGeneratingInvite by vm.isGeneratingInvite.collectAsState()
                 val notificationSettings by vm.notificationSettings.collectAsState()
@@ -890,7 +892,7 @@ class MainActivity : ComponentActivity() {
                                                 vm.consumeItem(id, amount, remainingQuantity, note)
                                             },
                                             onDiscardItem = vm::discardItem,
-                                            lotCallbacks = remember(vm) {
+                                            lotCallbacks = remember(vm, inFlightLotActions, saveState) {
                                                 ItemLotCallbacks(
                                                     onConsumeLot = { itemId, lotId, remaining, note ->
                                                         vm.consumeItemLot(itemId, lotId, remaining, note)
@@ -899,6 +901,8 @@ class MainActivity : ComponentActivity() {
                                                     onUpdateLot = { itemId, lotId, input -> vm.updateItemLot(itemId, lotId, input) },
                                                     onDiscardLot = { itemId, lotId -> vm.discardItemLot(itemId, lotId) },
                                                     onAddLot = { itemId, input -> vm.addItemLot(itemId, input) },
+                                                    busyLots = inFlightLotActions,
+                                                    saveState = saveState,
                                                 )
                                             },
                                             onOpenProfile = { selectedTab = TAB_ALL },
