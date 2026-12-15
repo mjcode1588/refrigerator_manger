@@ -4,6 +4,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -34,6 +35,16 @@ interface ApiService {
 
     @POST("auth/logout")
     suspend fun logout(@Body body: RefreshRequest): Response<Unit>
+
+    /**
+     * Phase 77: 로그아웃 뒤에 끝난 토큰 갱신의 새 리프레시 토큰을 폐기할 때 쓴다(인증 인터셉터가 없는
+     * `authRefresh` 클라이언트에서 갱신 응답의 액세스 토큰을 직접 붙임).
+     */
+    @POST("auth/logout")
+    suspend fun logoutWithAccessToken(
+        @Header("Authorization") authorization: String,
+        @Body body: RefreshRequest,
+    ): Response<Unit>
 
     @GET("users/me")
     suspend fun getMe(): UserMeDto

@@ -12,6 +12,7 @@ import androidx.core.content.FileProvider
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.datastore.AuthTokenStore
 import com.fridge.manager.core.datastore.TokenStorage
+import com.fridge.manager.core.network.TokenRefresher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -137,12 +139,15 @@ class InAppApkUpdater internal constructor(
     private val canRequestInstallsProvider: () -> Boolean,
     private val allowHttpForTesting: Boolean = false,
     private val maxApkBytes: Long = MAX_APK_BYTES,
+    // Phase 77: 401 이면 API 클라이언트와 같은 갱신 경로(TokenRefresher, 같은 잠금)로 한 번 갱신해 새 토큰을 받는다
+    private val refreshAccessToken: (failedAccessToken: String?) -> String? = { null },
 ) {
     @Inject
     constructor(
         @ApplicationContext context: Context,
         @Named("apkDownload") okHttpClient: OkHttpClient,
         tokenStorage: TokenStorage,
+        tokenRefresher: TokenRefresher,
     ) : this(
         context = context,
         okHttpClient = okHttpClient,
@@ -157,6 +162,7 @@ class InAppApkUpdater internal constructor(
                 true
             }
         },
+        refreshAccessToken = tokenRefresher::refreshBlocking,
     )
 
     private val _state = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
@@ -168,7 +174,36 @@ class InAppApkUpdater internal constructor(
 
     fun canRequestPackageInstalls(): Boolean = canRequestInstallsProvider()
 
+    // Phase 77: 다운로드 중 다시 눌러도 같은 파일을 동시에 지우고 쓰지 않도록 하나만 진행한다
+    private val downloadInProgress = AtomicBoolean(false)
+
+    /**
+     * Phase 77: 앞선 실행에서 받아 두고 남은 APK 를 지운다(앱 시작 때 호출). 이번 실행에서 다운로드 중이거나
+     * 설치 대기(설치기가 읽고 있을 수 있음)이면 지우지 않는다. 지웠으면 true.
+     */
+    fun cleanupLeftoverApk(): Boolean {
+        if (_state.value !is ApkDownloadState.Idle && _state.value !is ApkDownloadState.Failed) return false
+        if (!downloadInProgress.compareAndSet(false, true)) return false
+        try {
+            val dir = File(cacheDirProvider(), APK_DIR_NAME)
+            val files = dir.listFiles().orEmpty()
+            files.forEach { it.delete() }
+            return files.isNotEmpty()
+        } finally {
+            downloadInProgress.set(false)
+        }
+    }
+
     suspend fun downloadApk(downloadUrl: String, expectedSha256: String?) {
+        if (!downloadInProgress.compareAndSet(false, true)) return
+        try {
+            downloadApkExclusive(downloadUrl, expectedSha256)
+        } finally {
+            downloadInProgress.set(false)
+        }
+    }
+
+    private suspend fun downloadApkExclusive(downloadUrl: String, expectedSha256: String?) {
         val normalizedSha = expectedSha256?.trim()?.lowercase(Locale.US)
         if (normalizedSha == null || !SHA256_REGEX.matches(normalizedSha)) {
             _state.value = ApkDownloadState.Failed(
@@ -204,20 +239,34 @@ class InAppApkUpdater internal constructor(
             val expectedHashBytes = hexToBytes(normalizedSha)
 
             val verifiedFile = withContext(Dispatchers.IO) {
-                val dir = File(cacheDirProvider(), "apk_updates").apply { mkdirs() }
+                val dir = File(cacheDirProvider(), APK_DIR_NAME).apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
                 val target = File(dir, "fridge-manager-update.apk")
                 outFile = target
 
-                val reqBuilder = Request.Builder()
-                    .url(parsedUrl)
-                    .header("Cache-Control", "no-cache")
-                if (!accessToken.isNullOrBlank()) {
-                    reqBuilder.header("Authorization", "Bearer $accessToken")
+                fun execute(token: String?): okhttp3.Response {
+                    val reqBuilder = Request.Builder()
+                        .url(parsedUrl)
+                        .header("Cache-Control", "no-cache")
+                    if (!token.isNullOrBlank()) {
+                        reqBuilder.header("Authorization", "Bearer $token")
+                    }
+                    return okHttpClient.newCall(reqBuilder.build()).execute()
+                }
+
+                var firstResponse = execute(accessToken)
+                if (firstResponse.code == 401) {
+                    // 마지막 API 호출 뒤 액세스 토큰이 만료됐을 수 있다: 공용 갱신 경로로 한 번 갱신 후 재시도
+                    firstResponse.close()
+                    val refreshed = refreshAccessToken(accessToken)
+                        ?: throw IllegalStateException(
+                            "로그인 정보가 만료되어 다운로드할 수 없습니다. 다시 로그인한 뒤 시도해 주세요. (HTTP 401)",
+                        )
+                    firstResponse = execute(refreshed)
                 }
 
                 val digest = MessageDigest.getInstance("SHA-256")
-                okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                firstResponse.use { response ->
                     if (response.isRedirect) {
                         throw SecurityException("업데이트 다운로드 리다이렉트는 허용되지 않습니다.")
                     }
@@ -339,6 +388,7 @@ class InAppApkUpdater internal constructor(
 
     companion object {
         const val MAX_APK_BYTES: Long = 100L * 1024L * 1024L
+        private const val APK_DIR_NAME = "apk_updates"
         private const val ALLOWED_RELEASE_PATH_PREFIX = "/api/v1/releases/"
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
     }

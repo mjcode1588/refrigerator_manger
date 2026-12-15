@@ -830,11 +830,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: `cargo test` SQLite·PostgreSQL — 유예 안 재시도 성공, 로그아웃한 토큰·후속이 폐기된 토큰·유예 지난 토큰 재사용은 거부·전체 폐기
 
 ### Phase 77: 로그아웃 경합, APK 다운로드 토큰 만료, 강제 업데이트 누락 (Android)
-- [ ] **로그아웃 경합(중간)**: 액세스 토큰이 만료된 상태로 로그아웃하면 `logout` 요청이 401 → 토큰 갱신을 타고, 4초 제한으로 취소돼도 갱신 스레드가 지운 뒤에 새 토큰을 저장해 다음 실행 때 다시 로그인됨. 재시도한 로그아웃은 옛 리프레시 토큰을 보내 새 토큰은 서버에서 폐기되지 않음 → 토큰 지우기와 갱신 저장을 같은 잠금으로 묶고 지운 뒤에는 저장하지 않음, 로그아웃은 갱신 뒤의 리프레시 토큰을 보냄
-- [ ] **APK 다운로드 401(중간)**: 다운로드 클라이언트에 토큰 갱신이 없어 마지막 API 호출 뒤 30분이 지나면 `HTTP 401`이 계속 남(강제 업데이트면 막힘) → 401이면 공용 갱신 경로로 한 번 갱신 후 재시도
-- [ ] **강제 업데이트 누락(중간)**: 최신 버전 코드가 비어 있으면 최소 버전보다 낮아도 강제 업데이트 안내를 건너뜀 → 강제 여부를 먼저 판단
-- [ ] **다운로드 중복(낮음)**: 다운로드 중 다시 누르면 같은 파일을 동시에 지우고 써서 검증 실패·잘린 파일 → 진행 중이면 무시, 설치 뒤 남은 APK는 다음 실행 때 정리
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **로그아웃 경합(중간)**: 액세스 토큰이 만료된 상태로 로그아웃하면 `logout` 요청이 401 → 토큰 갱신을 타고, 4초 제한으로 취소돼도 갱신 스레드가 지운 뒤에 새 토큰을 저장해 다음 실행 때 다시 로그인됨. 재시도한 로그아웃은 옛 리프레시 토큰을 보내 새 토큰은 서버에서 폐기되지 않음 → 토큰 지우기와 갱신 저장을 같은 잠금으로 묶고 지운 뒤에는 저장하지 않음, 로그아웃은 갱신 뒤의 리프레시 토큰을 보냄
+  - 결과: 갱신·로그인 저장·지우기를 `TokenRefresher` 한곳으로 모으고 같은 `Mutex` 안에서 세션 번호를 올림. 갱신은 시작 때 번호를 기억했다가 저장 직전 다시 확인해, 그 사이 로그아웃·다른 로그인이 있었으면 저장하지 않고 새 리프레시 토큰을 서버에서 폐기만 시도(늦은 거절도 새 세션을 지우거나 만료 신호를 보내지 않음). 로그아웃은 요청 뒤 저장된 리프레시 토큰이 바뀌었으면(갱신됨) 새 토큰으로 한 번 더 보냄.
+- [x] **APK 다운로드 401(중간)**: 다운로드 클라이언트에 토큰 갱신이 없어 마지막 API 호출 뒤 30분이 지나면 `HTTP 401`이 계속 남(강제 업데이트면 막힘) → 401이면 공용 갱신 경로로 한 번 갱신 후 재시도
+  - 결과: `InAppApkUpdater`가 401이면 `TokenRefresher.refreshBlocking`(API 클라이언트 `TokenAuthenticator`와 같은 잠금)으로 한 번 갱신해 재시도, 갱신할 수 없으면 `다시 로그인` 안내로 실패.
+- [x] **강제 업데이트 누락(중간)**: 최신 버전 코드가 비어 있으면 최소 버전보다 낮아도 강제 업데이트 안내를 건너뜀 → 강제 여부를 먼저 판단
+  - 결과: `FridgeRepository.decideAppUpdate`로 강제 여부를 먼저 판단(`/releases/android/latest`·`/health` 공통). 최신 버전 코드가 없거나 최소 버전보다 낮으면 표시 버전은 최소 버전 코드.
+- [x] **다운로드 중복(낮음)**: 다운로드 중 다시 누르면 같은 파일을 동시에 지우고 써서 검증 실패·잘린 파일 → 진행 중이면 무시, 설치 뒤 남은 APK는 다음 실행 때 정리
+  - 결과: 진행 중이면 두 번째 다운로드 요청을 무시(`AtomicBoolean`). 앱 시작(`MainActivity` 처음 생성) 때 남은 APK를 지우되, 이번 실행에서 다운로드 중이거나 설치 대기(`ReadyToInstall`·`PermissionRequired`)면 건너뜀.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: 14개 추가(`TokenRefresherTest` 4, `LogoutTokenRefreshTest` 1(Robolectric), `AppUpdateDecisionTest` 5, `InAppApkUpdaterTest` 4). 전체 `testDebugUnitTest` 346개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -842,6 +847,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 77 구현** — 토큰 갱신·로그인 저장·지우기를 `TokenRefresher`로 모아 세션 번호로 묶음(로그아웃 뒤 늦게 끝난 갱신은 저장하지 않고 새 리프레시 토큰 폐기), 로그아웃 중 갱신되면 새 리프레시 토큰으로 한 번 더 폐기 요청, APK 다운로드 401이면 같은 갱신 경로로 한 번 갱신 후 재시도, 강제 업데이트 여부를 먼저 판단(최신 버전 코드 없을 때도 안내), 다운로드 중복 요청 무시·앱 시작 때 남은 APK 정리. 테스트 14개 추가(전체 `testDebugUnitTest` 346개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/TokenRefresher.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 76·77 등록(구현 전)** — Android 인증·업데이트 교차 검토 결과: 리프레시 응답 유실 시 모든 기기 로그아웃(76, 서버), 로그아웃 경합·APK 다운로드 토큰 만료·강제 업데이트 누락·다운로드 중복(77). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 75 구현** — 유통기한 알림을 한 번 실행 작업으로 바꿔 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산(절전 지연 누적 방지, 이전 주기 작업 정리), 유통기한 채널만 끈 경우도 꺼짐으로 판단, 로그아웃 시 마지막 알림 날짜 삭제, 알림으로 연 화면은 처음 생성될 때만 `임박` 목록으로 이동. 테스트 15개 추가(전체 `testDebugUnitTest` 332개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/03-expiry-notification.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 74 구현** — 마이그레이션을 바꾸는 배포는 적용 전 즉시 DB 백업, 외부 DB라 리비전을 모를 때 마이그레이션 배포 실패 시 되돌리지 않음, 가장 최근 검증된 백업 보관, `setup-oci-backup.yml`이 `verify_backup.sh` 갱신. (`.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/tests/test_backup_db.py`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)

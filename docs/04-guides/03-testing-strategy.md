@@ -248,6 +248,15 @@ cd server && cargo test
 - `MainViewModel`에 이 확인을 연결한 부분(버튼 비활성, 각 결과 반영 전 확인)과 동기화 실패 문구는 ViewModel 테스트 기반이 없어 코드 검토와 실기기에서 확인합니다.
 - **`MissingShoppingMessageTest`(3개, 순수 JVM, Phase 73)**: 부족 재료 장보기 추가 결과 문구 — 모두 추가, 일부 건너뜀(`이미 있는 N개는 건너뜀`), 모두 이미 있음. 서버 쪽 건너뛰기는 `server/tests/ai_menu_api.rs` 종단 테스트에서 확인
 
+### 3.12 로그아웃·토큰 갱신 경합, 앱 업데이트 테스트 (Phase 77, `src/test`)
+
+- **`TokenRefresherTest`(4개, MockWebServer)**: 갱신 요청을 서버에서 붙잡아 둔 사이 로그아웃(`clearSession`)하면 갱신 결과를 저장하지 않고 새 리프레시 토큰을 `Bearer <새 액세스 토큰>`으로 `/auth/logout`에 폐기 요청, 그 사이 다른 로그인(`startSession`)이 있으면 로그인 토큰 유지, 늦게 온 갱신 거절(`401`)은 새 세션을 지우거나 만료 신호를 보내지 않음, 끼어든 것이 없으면 저장하고 새 액세스 토큰 반환
+- **`LogoutTokenRefreshTest`(1개, Robolectric + 메모리 Room + MockWebServer)**: 액세스 토큰이 만료된 상태의 `FridgeRepository.logout()` — `401` → 갱신(R1→R2) → 재시도(R1) 뒤 R2로 한 번 더 폐기 요청, 끝나면 토큰 없음(Keystore가 없어 메모리 AES 키 사용)
+- **`AppUpdateDecisionTest`(5개, 순수 JVM)**: 최신 버전 코드가 없어도 최소 버전 미만이면 강제(표시 버전은 최소 버전), 강제 아니고 최신 없음·같음이면 안내 없음, 최신이 최소보다 낮으면 최소 버전 표시
+- **`InAppApkUpdaterTest` 4개 추가**: `401`이면 한 번 갱신 후 새 토큰으로 재시도, 갱신할 수 없으면 `다시 로그인` 안내로 실패(요청 1회), 다운로드 중 두 번째 요청 무시(요청 1회), 남은 APK는 처음엔 지우고 설치 대기 중이면 남김
+- **실행**: `gradle -p android testDebugUnitTest --tests '*TokenRefresherTest' --tests '*LogoutTokenRefreshTest' --tests '*AppUpdateDecisionTest' --tests '*InAppApkUpdaterTest'`
+- 실제 설치기·4초 제한으로 끊긴 로그아웃의 실행 간 동작은 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -327,6 +336,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 77 반영** — 3.12절 신설(14개: `TokenRefresherTest` 4, `LogoutTokenRefreshTest` 1, `AppUpdateDecisionTest` 5, `InAppApkUpdaterTest` 4). 전체 `testDebugUnitTest` 346개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/network/TokenRefresherTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LogoutTokenRefreshTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/AppUpdateDecisionTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/InAppApkUpdaterTest.kt`)
 - **2026-12-15**: **Phase 75 반영** — 3.6절에 15개 추가(순수 JVM 10개, Robolectric 5개). 전체 `testDebugUnitTest` 332개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/`, `android/app/src/test/java/com/fridge/manager/core/datastore/NotificationPreferencesTest.kt`)
 - **2026-12-15**: **Phase 74 반영** — `test_backup_db.py` 5개 추가(`scripts/tests` 43개 통과·6개 건너뜀). 배포 원격 스크립트는 워크플로에서 추출해 `bash -n`·shellcheck로 확인.
 - **2026-12-15**: **Phase 73 반영** — Android `MissingShoppingMessageTest` 3개(3.11절), 서버 `ai_menu_api.rs` 종단 테스트에 부족 재료 중복 건너뛰기 확인 추가(통합 테스트 수 변화 없음).

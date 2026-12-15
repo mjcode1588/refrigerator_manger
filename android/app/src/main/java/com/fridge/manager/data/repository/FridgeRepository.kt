@@ -27,6 +27,8 @@ import com.fridge.manager.core.network.CreateDiagnosticReportResponse
 import com.fridge.manager.core.network.CreateFeatureRequestDto
 import com.fridge.manager.core.network.FeatureRequestDto
 import com.fridge.manager.core.network.RefreshRequest
+import com.fridge.manager.core.network.TokenRefresher
+import javax.inject.Provider
 import com.fridge.manager.core.network.CreateHouseholdRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.core.network.CreateLocationRequest
@@ -125,6 +127,8 @@ class FridgeRepository @Inject constructor(
     private val pendingPurchaseVault: PendingPurchaseVault,
     private val buildLocationTreeUseCase: BuildLocationTreeUseCase,
     private val calculateDDayUseCase: CalculateDDayUseCase,
+    // Phase 77: 로그인 저장·로그아웃 지우기를 토큰 갱신과 같은 세션 번호로 묶는다(테스트는 기본값 사용)
+    private val tokenRefresher: TokenRefresher = TokenRefresher(tokenStorage, Provider { apiService }),
 ) {
     // Phase 69: 늦게 도착한 목록 응답이 방금 한 변경을 덮어쓰지 않게 하는 가구별 변경 번호
     private val itemSyncGuard = HouseholdSyncGuard()
@@ -156,17 +160,18 @@ class FridgeRepository @Inject constructor(
 
     /** 이미 조회한 /health 응답에서 앱 업데이트 버전 정보를 추출한다 (다운로드 URL은 미포함). */
     fun extractAppUpdateInfo(health: HealthResponseDto): com.fridge.manager.domain.model.AppUpdateInfo? {
-        val latestCode = health.latestAndroidVersionCode ?: return null
-        val isForce = BuildConfig.VERSION_CODE < health.minAndroidVersionCode
-        if (!isForce && latestCode <= BuildConfig.VERSION_CODE) {
-            return null
-        }
+        val decision = decideAppUpdate(
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            minVersionCode = health.minAndroidVersionCode,
+            latestVersionCode = health.latestAndroidVersionCode,
+            latestVersionName = health.latestAndroidVersionName,
+        ) ?: return null
         return com.fridge.manager.domain.model.AppUpdateInfo(
-            latestVersionCode = latestCode,
-            latestVersionName = health.latestAndroidVersionName ?: "0.1.$latestCode",
+            latestVersionCode = decision.versionCode,
+            latestVersionName = decision.versionName,
             downloadUrl = null,
             expectedSha256 = null,
-            isForceUpdate = isForce,
+            isForceUpdate = decision.isForce,
         )
     }
 
@@ -182,21 +187,22 @@ class FridgeRepository @Inject constructor(
                 withTimeout(5_000L) { apiService.getLatestAndroidRelease() }
             }.getOrNull()
             if (release != null) {
-                val latestCode = release.latestAndroidVersionCode ?: return null
-                val isForce = BuildConfig.VERSION_CODE < release.minAndroidVersionCode
-                if (!isForce && latestCode <= BuildConfig.VERSION_CODE) {
-                    return null
-                }
+                val decision = decideAppUpdate(
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    minVersionCode = release.minAndroidVersionCode,
+                    latestVersionCode = release.latestAndroidVersionCode,
+                    latestVersionName = release.latestAndroidVersionName,
+                ) ?: return null
                 val resolvedUrl = resolveMediaUrl(release.downloadUrl)
                     ?.takeIf { isTrustedApiUrl(it) }
                 val validSha = release.sha256?.trim()?.lowercase()
                     ?.takeIf { SHA256_REGEX.matches(it) }
                 return com.fridge.manager.domain.model.AppUpdateInfo(
-                    latestVersionCode = latestCode,
-                    latestVersionName = release.latestAndroidVersionName ?: "0.1.$latestCode",
+                    latestVersionCode = decision.versionCode,
+                    latestVersionName = decision.versionName,
                     downloadUrl = if (resolvedUrl != null && validSha != null) resolvedUrl else null,
                     expectedSha256 = if (resolvedUrl != null && validSha != null) validSha else null,
-                    isForceUpdate = isForce,
+                    isForceUpdate = decision.isForce,
                 )
             }
         }
@@ -208,14 +214,27 @@ class FridgeRepository @Inject constructor(
 
     /** 서버 Refresh Token 폐기(실패해도 무시) 후 토큰·Room 캐시를 일괄 삭제한다. */
     suspend fun logout() {
-        val refreshToken = tokenStorage.getRefreshToken()
-        if (!refreshToken.isNullOrBlank()) {
-            runCatching { withTimeout(4_000L) { apiService.logout(RefreshRequest(refreshToken)) } }
-        }
-        tokenStorage.clear()
+        runCatching { withTimeout(4_000L) { revokeCurrentRefreshToken() } }
+        // Phase 77: 세션 번호를 올리고 지워, 제한 시간으로 끊긴 로그아웃 요청의 토큰 갱신이 뒤늦게 저장하지 못하게 한다
+        tokenRefresher.clearSession()
         // Phase 64: 직접 로그아웃은 Phase 55 확인을 거쳤으므로 세션 만료 보관함도 함께 지운다
         pendingPurchaseVault.clear()
         withContext(Dispatchers.IO) { appDatabase.clearAllTables() }
+    }
+
+    /**
+     * Phase 77: 로그아웃 요청이 액세스 토큰 만료로 401 → 갱신(R1→R2)을 타면 재시도한 요청 본문은 옛 R1 이라
+     * 새 R2 가 서버에 남는다. 요청 뒤 저장된 리프레시 토큰이 바뀌었으면(=갱신됨) 새 토큰으로 한 번 더 보낸다.
+     * 두 번째 요청은 방금 받은 액세스 토큰을 쓰므로 다시 갱신되지 않는다.
+     */
+    private suspend fun revokeCurrentRefreshToken() {
+        var sent: String? = null
+        repeat(2) {
+            val current = tokenStorage.getRefreshToken()
+            if (current.isNullOrBlank() || current == sent) return
+            apiService.logout(RefreshRequest(current))
+            sent = current
+        }
     }
 
     /**
@@ -227,7 +246,7 @@ class FridgeRepository @Inject constructor(
         val stashed = withContext(Dispatchers.IO) {
             pendingPurchaseVault.stash(shoppingItemDao.getAllPendingPurchases())
         }
-        tokenStorage.clear()
+        tokenRefresher.clearSession()
         withContext(Dispatchers.IO) { appDatabase.clearAllTables() }
         return stashed
     }
@@ -254,7 +273,7 @@ class FridgeRepository @Inject constructor(
 
     suspend fun devLogin(nickname: String): List<HouseholdInfo> {
         val tokens = apiService.devLogin(DevLoginRequest(nickname = nickname))
-        tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        tokenRefresher.startSession(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
         onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
@@ -263,7 +282,7 @@ class FridgeRepository @Inject constructor(
         val tokens = executeAuthCall {
             apiService.login(LoginRequest(username = username.trim(), password = password))
         }
-        tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        tokenRefresher.startSession(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
         onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
@@ -284,7 +303,7 @@ class FridgeRepository @Inject constructor(
                 ),
             )
         }
-        tokenStorage.saveTokens(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
+        tokenRefresher.startSession(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
         onLoggedIn(tokens.user.id)
         return fetchAndSelectHousehold()
     }
@@ -315,6 +334,25 @@ class FridgeRepository @Inject constructor(
         private const val SYNC_ATTEMPTS = 2
         private val errorJson = Json { ignoreUnknownKeys = true }
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+
+        internal data class AppUpdateDecision(val versionCode: Int, val versionName: String, val isForce: Boolean)
+
+        /**
+         * Phase 77: 강제 여부를 먼저 판단한다. 최소 버전보다 낮으면 최신 버전 코드가 비어 있어도 강제 업데이트로
+         * 안내하고(버전 표시는 최소 버전 코드), 강제가 아니면 최신 버전이 현재보다 높을 때만 안내한다.
+         */
+        internal fun decideAppUpdate(
+            currentVersionCode: Int,
+            minVersionCode: Int,
+            latestVersionCode: Int?,
+            latestVersionName: String?,
+        ): AppUpdateDecision? {
+            val isForce = currentVersionCode < minVersionCode
+            if (!isForce && (latestVersionCode == null || latestVersionCode <= currentVersionCode)) return null
+            val code = latestVersionCode?.takeIf { it >= minVersionCode } ?: minVersionCode
+            val name = latestVersionName?.takeIf { code == latestVersionCode && it.isNotBlank() } ?: "0.1.$code"
+            return AppUpdateDecision(versionCode = code, versionName = name, isForce = isForce)
+        }
 
         internal fun isTrustedApiUrl(
             url: String,
