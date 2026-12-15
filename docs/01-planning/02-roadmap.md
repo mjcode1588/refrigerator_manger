@@ -1412,12 +1412,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 - 보류: 구성원 관리 화면(구성원 목록·내보내기·방장 넘기기·가구 나가기 — 사용자 결정·Stitch 시안 필요), 가구 전환 뒤 늦게 뜨는 성공 알림
 
+### Phase 115: 오늘 메뉴 — 빈 추천 결과, 사라진 선택 품목 재시도, 실패 문구·상태 코드, 가구 전환 뒤 진행 표시, 열 수 없는 링크, 긴 제목 (Android·서버)
+2026-12-15 오늘 메뉴 화면 검토 결과입니다. 진행 확인 주기·시간 초과·404·두 번 누름·부족 재료 장보기 추가·링크 안전성·기본 접근성은 문제 없음.
+- [ ] **빈 추천 결과(중간)**: 일반 요청에서 메뉴가 0개여도 성공으로 저장돼 하루 횟수를 쓰고 `0가지를 추천했습니다` 뒤 빈 화면 → 서버는 메뉴 0개를 실패(횟수 미차감)로, 앱은 0개 성공을 실패 안내로
+- [ ] **사라진 선택 품목 재시도(중간)**: 다른 구성원이 쓴 품목이 선택에 남아 `INVALID_SELECTED_ITEMS`가 반복 → 이 오류·`EMPTY_FRIDGE_INVENTORY`면 품목 목록을 새로 받아 선택 정리
+- [ ] **실패 문구·상태 코드(중간)**: 실패를 항상 `HTTP 502`로 표시, 서버 설정 안내(환경 변수 이름)를 사용자에게 그대로 보여 줌 → 오류 코드별 사용자 문구와 실제 상태, 서버 원문은 진단 기록에만
+- [ ] **가구 전환 뒤 진행 표시(낮음)**: 추천 중 다른 가구로 갔다 돌아오면 진행 카드가 사라짐 → 돌아온 가구에 남은 작업이 있으면 이어서 확인
+- [ ] **열 수 없는 링크(낮음)**: 안전하지 않은 주소도 링크처럼 보이지만 눌러도 반응 없음 → 안전한 주소일 때만 링크 표시
+- [ ] **긴 제목·재료 이름(낮음)**: 메뉴 제목이 펼쳐도 2줄에서 잘림, 긴 재료 이름이 수량·D-day를 밀어냄 → 펼치면 전체 제목, 재료 이름 말줄임
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 115 등록(구현 전)** — 오늘 메뉴 검토: 빈 추천 결과, 사라진 선택 품목 재시도, 실패 문구·상태 코드, 가구 전환 뒤 진행 표시, 열 수 없는 링크, 긴 제목. 가족·설정 화면 검토에서 구성원 관리 화면이 앱에 없음을 확인(새 기능 — 사용자 결정 필요). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 114 등록(구현 전)** — 가족·설정 화면 검토: 카테고리·장소 편집 실패 시 입력 유지·길이 상한, 시트 안 상태 회전 유지, 되돌릴 수 없는 동작 확인, 구성원 수 표시, 접근성. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 113 구현** — 장보기 화면: `냉장고에 넣기` 50개씩 나눠 보내기·일부 실패 개수 안내·목록 길이 검증 문구, 추가·수정 실패 시 입력 유지·결과 콜백·길이 상한(이름 150·단위 30·메모 500), 단위 불일치 품목 이름 안내·그 품목 합치기 끄기·성공 때만 시트 닫기, 체크 행 `toggleable`(체크 상자 역할), 합치기 후보 NFC, 수량 표시 폭 제한·`1개` 표기 통일, 장소 없음 안내, 시트·확인 창 회전 유지. `testDebugUnitTest` 601개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase113Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ValidationErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`)
 - **2026-12-15**: **Phase 113 등록(구현 전)** — 장보기 화면 검토: 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지. (`docs/01-planning/02-roadmap.md`)
