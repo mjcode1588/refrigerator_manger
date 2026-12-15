@@ -130,7 +130,9 @@ fun FamilyAndSettingsScreen(
         icon: String?,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
-    onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
+    // Phase 88: 마지막 인자는 `409 LOCATION_NOT_EMPTY` 때 삭제 방식을 다시 고르게 하는 콜백
+    onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?, onNotEmpty: () -> Unit) -> Unit,
+    isReorderingLocations: Boolean = false,
     onClearDiagnosticLogs: () -> Unit,
     onSendDiagnosticReport: () -> Unit = {},
     onRefreshFeatureRequests: () -> Unit = {},
@@ -922,6 +924,7 @@ fun FamilyAndSettingsScreen(
             onUpdateLocation = onUpdateLocation,
             onSwapLocationOrder = onSwapLocationOrder,
             onDeleteLocation = onDeleteLocation,
+            isReordering = isReorderingLocations,
         )
     }
 

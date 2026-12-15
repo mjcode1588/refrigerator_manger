@@ -63,7 +63,8 @@ object AiItemImport {
     ): String {
         val categoryLines = categories.joinToString("\n") { "- ${it.code}: ${it.name}" }
             .ifBlank { "- ETC: 기타" }
-        val locationNames = locations.map { it.name }.distinct()
+        // Phase 88: 이름이 같은 장소(예: 두 냉장고의 `냉장실`)를 구분하도록 전체 경로를 보여 준다
+        val locationNames = locations.map { it.displayPath() }.distinct()
         val locationLine = if (locationNames.isEmpty()) {
             "null"
         } else {
@@ -83,7 +84,7 @@ object AiItemImport {
             |- 사진에 보이는 품목마다 items 배열에 하나씩 넣습니다. (최대 ${MAX_ITEMS}개)
             |- name: 한국어로 간단히 씁니다. (예: "우유", "닭가슴살", "대파")
             |- category: 아래 [카테고리]의 코드 중 가장 알맞은 것 하나를 씁니다.
-            |- location: 아래 [보관 장소] 중 가장 알맞은 것 하나를 그대로 쓰고, 판단하기 어려우면 null로 둡니다.
+            |- location: 아래 [보관 장소] 중 가장 알맞은 것 하나를 경로 그대로 쓰고, 판단하기 어려우면 null로 둡니다.
             |- quantity: 숫자만 씁니다. 알 수 없으면 1.
             |- unit: 개, 팩, 봉, 병, g, kg, ml, L 처럼 짧게 씁니다. 알 수 없으면 "개".
             |- expiry_type: 포장에 "소비기한"이면 "USE_BY", "유통기한"이면 "BEST_BEFORE", 기한 표시가 없으면 "NONE".
@@ -138,10 +139,7 @@ object AiItemImport {
         val locationId = if (locationKey.isEmpty()) {
             null
         } else {
-            (
-                locations.firstOrNull { it.name.trim().equals(locationKey, ignoreCase = true) }
-                    ?: locations.firstOrNull { it.fullPath.trim().equals(locationKey, ignoreCase = true) }
-                )?.id
+            matchLocation(locationKey, locations)?.id
         }
         return ResolvedItemImport(
             name = item.name,
@@ -154,6 +152,24 @@ object AiItemImport {
             memo = item.memo,
         )
     }
+
+    /**
+     * Phase 88: 전체 경로가 같으면 그 장소, 아니면 이름이 하나뿐일 때만 그 장소. 이름이 같은 장소가 여럿이면
+     * 첫 장소에 넣지 않고 `null`(화면 기본 장소 유지) — 사용자가 직접 고른다.
+     */
+    internal fun matchLocation(key: String, locations: List<ImportLocation>): ImportLocation? {
+        val normalizedKey = normalizePath(key)
+        locations.firstOrNull { normalizePath(it.displayPath()).equals(normalizedKey, ignoreCase = true) }
+            ?.let { return it }
+        val byName = locations.filter { it.name.trim().equals(key.trim(), ignoreCase = true) }
+        return byName.singleOrNull()
+    }
+
+    private fun ImportLocation.displayPath(): String = fullPath.trim().ifBlank { name.trim() }
+
+    /** `냉장고>냉장실`, `냉장고 >  냉장실` 처럼 구분자 주변 공백이 달라도 같은 경로로 본다. */
+    private fun normalizePath(path: String): String =
+        path.split('>').joinToString(" > ") { it.trim() }
 
     /** `YYYY-MM-DD`, `YYYY.MM.DD`, `YYYY/MM/DD`, `YYYYMMDD` → `YYYY-MM-DD`. 해석 불가 시 `null`. */
     fun normalizeDate(raw: String?): String? {

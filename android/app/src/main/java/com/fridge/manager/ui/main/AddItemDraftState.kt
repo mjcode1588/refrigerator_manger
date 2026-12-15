@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.media.PhotoPickSequencer
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.item.LotDraftRow
 import com.fridge.manager.domain.item.ResolvedItemImport
@@ -68,14 +69,33 @@ class AddItemDraftState(
 
     /**
      * Phase 79: 사진을 비울 때(`초기화`·등록 성공·AI 가져오기)마다 늘어나는 세대 번호.
+     * Phase 88: 새로 고를 때·사진을 지울 때도 늘린다([beginPhotoPick]·[removePhoto]).
      * 압축을 시작할 때 값을 받아 두고, 끝났을 때 값이 달라졌으면 결과를 버린다([acceptCompressedPhotos]).
      */
-    var photoGeneration: Int = 0
-        private set
+    private val photoPicks = PhotoPickSequencer()
+
+    val photoGeneration: Int
+        get() = photoPicks.generation
+
+    /** Phase 88: 최신 선택이 아직 압축 중인지(지우거나 비우면 바로 `false`). */
+    val isCompressingPhoto: Boolean
+        get() = photoPicks.isBusy
+
+    /** Phase 88: 카메라·앨범에서 새로 고를 때마다 번호를 올려, 앞서 고른 사진이 늦게 끝나도 덮어쓰지 않게 한다. */
+    fun beginPhotoPick(): Int = photoPicks.begin()
+
+    /** Phase 88: 압축 실패 때 진행 표시를 내린다. [generation] 이 최신이면 `true`(오류를 보여 줘도 됨). */
+    fun finishPhotoPick(generation: Int): Boolean = photoPicks.finish(generation)
+
+    /** Phase 88: 사진만 지운다. 압축 중이던 사진도 버린다. */
+    fun removePhoto() {
+        photos = null
+        photoPicks.invalidate()
+    }
 
     /** Phase 79: [generation] 이후 초안이 비워지지 않았을 때만 압축된 사진을 넣는다. 넣었으면 `true`. */
     fun acceptCompressedPhotos(generation: Int, compressed: CompressedItemPhotos): Boolean {
-        if (generation != photoGeneration) return false
+        if (!photoPicks.finish(generation)) return false
         photos = compressed
         return true
     }
@@ -184,6 +204,48 @@ class AddItemDraftState(
         }
     }
 
+    /** Phase 88: AI 가져오기로 채운 직후의 폼 값. 사용자가 그 뒤에 고쳤는지 확인할 때 쓴다. */
+    private var importedSnapshot: ImportedFormSnapshot? = null
+
+    private data class ImportedFormSnapshot(
+        val name: String,
+        val category: String?,
+        val locationId: Long?,
+        val quantity: Double,
+        val unit: String,
+        val expiryType: String,
+        val expiryDate: String?,
+        val memo: String,
+        val hasPhotos: Boolean,
+        val extraLots: List<LotDraftRow>,
+    )
+
+    private fun currentFormSnapshot() = ImportedFormSnapshot(
+        name = name,
+        category = category,
+        locationId = locationId,
+        quantity = quantity,
+        unit = unit,
+        expiryType = expiryType,
+        expiryDate = editedExpiryDate,
+        memo = memo,
+        hasPhotos = photos != null,
+        extraLots = extraLots,
+    )
+
+    /**
+     * Phase 88: AI 가져오기로 채운 품목을 사용자가 고쳤는지(`이 품목 건너뛰기` 전에 확인을 물을지).
+     * 가져온 품목이 아니면 `false`.
+     */
+    val hasEditsSinceImport: Boolean
+        get() = importedSnapshot?.let { it != currentFormSnapshot() } ?: false
+
+    /**
+     * Phase 88: 지금 폼에 채워진(가져온) 품목을 등록하지 않고 버리고 대기열의 다음 품목을 채운다.
+     * (화면 문구 `이 품목 건너뛰기` — 예전 `다음 품목: X [건너뛰기]` 는 X 가 아니라 이 품목을 버렸다.)
+     */
+    fun skipCurrentImport(): Boolean = advanceImportQueue()
+
     /** 대기열의 다음 품목을 폼에 채운다. 대기열이 비어 있으면 `false`. */
     fun advanceImportQueue(): Boolean {
         val next = importQueue.firstOrNull() ?: return false
@@ -217,9 +279,10 @@ class AddItemDraftState(
         editedExpiryDate = item.expiryDate
         memo = item.memo.orEmpty()
         photos = null
-        photoGeneration++
+        photoPicks.invalidate()
         extraLots = emptyList()
         submitError = null
+        importedSnapshot = currentFormSnapshot()
     }
 
     /** 입력만 비운다 (`초기화` 버튼). 넘겨받은 기본 보관 장소는 유지한다. */
@@ -239,10 +302,11 @@ class AddItemDraftState(
         memo = ""
         scanModeName = null
         photos = null
-        photoGeneration++
+        photoPicks.invalidate()
         extraLots = emptyList()
         isSubmitting = false
         submitError = null
+        importedSnapshot = null
     }
 
     /** 입력과 기본 보관 장소를 모두 비운다 (등록 성공·로그아웃·가구 전환). */

@@ -52,6 +52,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.ui.main.LocationDeleteCopy
+import com.fridge.manager.ui.main.LocationDeleteFailure
+import com.fridge.manager.ui.main.LocationIconChange
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 
@@ -109,7 +112,9 @@ fun StorageLocationManagementBottomSheet(
         icon: String?,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
-    onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
+    onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?, onNotEmpty: () -> Unit) -> Unit,
+    // Phase 88: 순서 바꾸기 진행 중에는 위·아래 버튼을 막는다
+    isReordering: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val orderedLocations = remember(flatLocations) { buildOrderedFlatTree(flatLocations) }
@@ -123,6 +128,10 @@ fun StorageLocationManagementBottomSheet(
     var showAddDialog by remember { mutableStateOf(false) }
     var editingLocation by remember { mutableStateOf<StorageLocationNode?>(null) }
     var deletingLocation by remember { mutableStateOf<StorageLocationNode?>(null) }
+    // Phase 88: 서버가 `409 LOCATION_NOT_EMPTY` 로 거절해 다시 연 삭제 대화상자(옮기기·함께 삭제를 보여 줌)
+    var deleteNeedsStrategy by remember { mutableStateOf(false) }
+    // Phase 88: 장소가 하나뿐이면 삭제를 막는다(서버도 `409 LAST_LOCATION`)
+    val canDeleteAny = LocationDeleteFailure.canDelete(flatLocations.size)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -240,7 +249,7 @@ fun StorageLocationManagementBottomSheet(
                                             onSwapLocationOrder(loc, siblings[siblingIdx - 1])
                                         }
                                     },
-                                    enabled = siblingIdx > 0,
+                                    enabled = siblingIdx > 0 && !isReordering,
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
@@ -255,7 +264,7 @@ fun StorageLocationManagementBottomSheet(
                                             onSwapLocationOrder(loc, siblings[siblingIdx + 1])
                                         }
                                     },
-                                    enabled = siblingIdx in 0 until siblings.lastIndex,
+                                    enabled = siblingIdx in 0 until siblings.lastIndex && !isReordering,
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
@@ -290,13 +299,17 @@ fun StorageLocationManagementBottomSheet(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { deletingLocation = loc },
+                                    onClick = {
+                                        deleteNeedsStrategy = false
+                                        deletingLocation = loc
+                                    },
+                                    enabled = canDeleteAny,
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "삭제",
-                                        tint = FreshKitchenColors.ExpiredText,
+                                        contentDescription = if (canDeleteAny) "삭제" else "마지막 보관 장소는 삭제할 수 없어요",
+                                        tint = if (canDeleteAny) FreshKitchenColors.ExpiredText else FreshKitchenColors.TextMuted,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -335,7 +348,8 @@ fun StorageLocationManagementBottomSheet(
                     parentChanged,
                     name,
                     storageType,
-                    icon,
+                    // Phase 88: 바뀐 경우에만 보내고, 기본(유형 따라)으로 바꾸면 "" 로 지운다
+                    LocationIconChange.requestValue(target.icon, icon),
                 )
                 editingLocation = null
             },
@@ -347,9 +361,17 @@ fun StorageLocationManagementBottomSheet(
             target = target,
             flatLocations = orderedLocations,
             activeItems = activeItems,
-            onDismiss = { deletingLocation = null },
+            serverSaysNotEmpty = deleteNeedsStrategy,
+            onDismiss = {
+                deletingLocation = null
+                deleteNeedsStrategy = false
+            },
             onConfirmDelete = { strategy, moveToId ->
-                onDeleteLocation(target.id, strategy, moveToId)
+                onDeleteLocation(target.id, strategy, moveToId) {
+                    // Phase 88: 목록을 다시 받은 뒤 옮기기·함께 삭제를 다시 고르게 한다
+                    deleteNeedsStrategy = true
+                    deletingLocation = target
+                }
                 deletingLocation = null
             },
         )
@@ -367,7 +389,10 @@ private fun LocationEditorDialog(
 ) {
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
     var storageType by remember(initial) { mutableStateOf(initial?.storageType ?: "FRIDGE") }
-    var iconKey by remember(initial) { mutableStateOf(initial?.icon ?: "kitchen") }
+    // Phase 88: null = 기본(유형 따라) — 아이콘이 없는 장소를 수정해도 `kitchen` 이 저장되지 않게 한다
+    var iconKey by remember(initial) {
+        mutableStateOf(initial?.icon?.takeIf { it.isNotBlank() })
+    }
     var selectedParentId by remember(initial, initialParentId) { mutableStateOf(initialParentId) }
 
     val forbiddenParentIds = remember(initial, flatLocations) {
@@ -433,6 +458,36 @@ private fun LocationEditorDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    val defaultSelected = iconKey == null
+                    FilterChip(
+                        selected = defaultSelected,
+                        onClick = { iconKey = null },
+                        label = { Text("기본(유형 따라)") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = resolveLocationIconVector(
+                                    StorageLocationNode(
+                                        id = 0L,
+                                        householdId = 0L,
+                                        parentId = null,
+                                        name = "",
+                                        storageType = storageType,
+                                        icon = null,
+                                        sortOrder = 0,
+                                        depth = 0,
+                                        fullPath = "",
+                                    ),
+                                ),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        shape = FreshKitchenShapes.Pill,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = FreshKitchenColors.PrimarySoft,
+                            selectedLabelColor = FreshKitchenColors.Primary,
+                        ),
+                    )
                     LOCATION_ICON_CHOICES.forEach { choice ->
                         val selected = iconKey.equals(choice.key, ignoreCase = true)
                         Surface(
@@ -535,6 +590,7 @@ private fun LocationDeleteDialog(
     target: StorageLocationNode,
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
+    serverSaysNotEmpty: Boolean,
     onDismiss: () -> Unit,
     onConfirmDelete: (strategy: String, moveToLocationId: Long?) -> Unit,
 ) {
@@ -543,7 +599,8 @@ private fun LocationDeleteDialog(
     }
     val hasChildren = descendants.size > 1
     val itemCount = activeItems.count { it.locationId in descendants }
-    val isNonEmpty = hasChildren || itemCount > 0
+    // Phase 88: 서버가 비어 있지 않다고 거절했으면(그사이 바뀜) 앱 목록과 달라도 삭제 방식을 고르게 한다
+    val isNonEmpty = hasChildren || itemCount > 0 || serverSaysNotEmpty
 
     val moveCandidates = remember(flatLocations, descendants) {
         flatLocations.filter { it.id !in descendants }
@@ -570,7 +627,7 @@ private fun LocationDeleteDialog(
             title = { Text("정말 일괄 삭제할까요?") },
             text = {
                 Text(
-                    "'${target.name}' 및 하위 구역(${descendants.size - 1}개)과 보관 중인 품목 ${itemCount}개가 모두 영구 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
+                    LocationDeleteCopy.cascadeConfirm(target.name, descendants.size - 1, itemCount),
                 )
             },
             confirmButton = {
@@ -609,7 +666,7 @@ private fun LocationDeleteDialog(
                     )
                 } else {
                     Text(
-                        text = "하위 구역 ${descendants.size - 1}개, 보관 품목 ${itemCount}개가 있습니다. 삭제 방식을 선택해 주세요.",
+                        text = LocationDeleteCopy.strategyPrompt(descendants.size - 1, itemCount, serverSaysNotEmpty),
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextSecondary,
                     )
@@ -675,7 +732,7 @@ private fun LocationDeleteDialog(
                                 color = FreshKitchenColors.ExpiredText,
                             )
                             Text(
-                                "소속된 모든 하위 구역과 식재료가 함께 삭제됩니다.",
+                                "하위 구역과 보관 중인 식재료가 함께 삭제됩니다. 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FreshKitchenColors.TextMuted,
                             )

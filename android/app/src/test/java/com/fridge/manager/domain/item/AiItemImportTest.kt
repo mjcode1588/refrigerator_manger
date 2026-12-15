@@ -26,7 +26,8 @@ class AiItemImportTest {
         val prompt = AiItemImport.buildPrompt(categories, locations, today)
         assertTrue(prompt.contains("오늘 날짜: 2026-12-09"))
         assertTrue(prompt.contains("- DAIRY: 유제품"))
-        assertTrue(prompt.contains("\"냉장실\", \"냉동실\""))
+        // Phase 88: 이름이 같은 장소를 구분하도록 전체 경로를 보여 준다
+        assertTrue(prompt.contains("\"우리집 냉장고 > 냉장실\", \"우리집 냉장고 > 냉동실\""))
         assertTrue(prompt.contains("{\"items\": ["))
         assertTrue(prompt.contains("\"expiry_date\": \"YYYY-MM-DD\""))
         // 여백 접두사가 남지 않았는지 (JSON 예시 줄의 들여쓰기 2칸은 의도된 것)

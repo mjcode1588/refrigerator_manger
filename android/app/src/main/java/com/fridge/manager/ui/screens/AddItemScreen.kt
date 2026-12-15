@@ -141,6 +141,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.ImageCompressor
 import com.fridge.manager.core.network.CreateItemLotRequest
@@ -384,7 +385,8 @@ private fun AddItemForm(
     )
     var compressedPhotos by draft::photos
     var photoError by remember { mutableStateOf<String?>(null) }
-    var isCompressingPhoto by remember { mutableStateOf(false) }
+    // Phase 88: 최신 선택이 압축 중일 때만 (사진을 지우거나 비우면 바로 내림)
+    val isCompressingPhoto = draft.isCompressingPhoto
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
@@ -392,8 +394,8 @@ private fun AddItemForm(
     val handlePickedUri: (Uri, String?) -> Unit = { uri, tempFilePath ->
         coroutineScope.launch {
             // Phase 79: 압축 중 `초기화`되면 끝난 결과를 초안에 다시 넣지 않는다
-            val generation = draft.photoGeneration
-            isCompressingPhoto = true
+            // Phase 88: 새로 고를 때·지울 때도 번호를 올려 늦게 끝난 앞 사진이 덮어쓰지 않게 한다
+            val generation = draft.beginPhotoPick()
             photoError = null
             val result = withContext(Dispatchers.IO) {
                 try {
@@ -406,13 +408,12 @@ private fun AddItemForm(
                     }
                 }
             }
-            isCompressingPhoto = false
-            if (generation != draft.photoGeneration) return@launch
             result.onSuccess { photos ->
-                draft.acceptCompressedPhotos(generation, photos)
-                photoError = null
+                if (draft.acceptCompressedPhotos(generation, photos)) photoError = null
             }.onFailure { err ->
-                photoError = err.message ?: "이미지를 처리할 수 없습니다."
+                if (draft.finishPhotoPick(generation)) {
+                    photoError = err.message ?: "이미지를 처리할 수 없습니다."
+                }
             }
         }
     }
@@ -544,7 +545,7 @@ private fun AddItemForm(
                         Surface(
                             onClick = {
                                 runCatching {
-                                    val photoDir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+                                    val photoDir = CameraTempFiles.dir(context.cacheDir).apply { mkdirs() }
                                     val photoFile = File.createTempFile("item_", ".jpg", photoDir)
                                     val uri = FileProvider.getUriForFile(
                                         context,
@@ -555,7 +556,16 @@ private fun AddItemForm(
                                 }.onSuccess { (uri, path) ->
                                     pendingCameraUri = uri
                                     pendingCameraFilePath = path
-                                    cameraLauncher.launch(uri)
+                                    // Phase 88: 카메라 앱이 없거나 막혀 있으면 종료하지 않고 안내, 임시 파일 삭제
+                                    CameraTempFiles.launchSafely(
+                                        CameraTempFiles.CAMERA_UNAVAILABLE,
+                                        onFailure = { message ->
+                                            pendingCameraUri = null
+                                            pendingCameraFilePath = null
+                                            runCatching { File(path).delete() }
+                                            photoError = message
+                                        },
+                                    ) { cameraLauncher.launch(uri) }
                                 }.onFailure { err ->
                                     photoError = err.message ?: "카메라를 실행할 수 없습니다."
                                 }
@@ -587,7 +597,12 @@ private fun AddItemForm(
                         }
 
                         Surface(
-                            onClick = { galleryLauncher.launch("image/*") },
+                            onClick = {
+                                CameraTempFiles.launchSafely(
+                                    CameraTempFiles.GALLERY_UNAVAILABLE,
+                                    onFailure = { photoError = it },
+                                ) { galleryLauncher.launch("image/*") }
+                            },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                             color = FreshKitchenColors.SurfaceWhite,
@@ -671,7 +686,11 @@ private fun AddItemForm(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { compressedPhotos = null },
+                                    onClick = {
+                                        // Phase 88: 압축 중이던 사진도 버린다
+                                        draft.removePhoto()
+                                        photoError = null
+                                    },
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(

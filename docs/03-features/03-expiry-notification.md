@@ -65,10 +65,11 @@ sequenceDiagram
   | 상태 | 조건 | 안내 문구 | 버튼 |
   |---|---|---|---|
   | 요청 가능 | Android 13+ 권한 없음, 아직 요청 전이거나 다시 물을 수 있음 | `알림 권한이 없어 알림이 오지 않아요.` | `권한 허용` (권한 요청) |
-  | 설정에서 차단 | 13+ 다시 묻지 않음 거부(요청 기록이 있고 `shouldShowRequestPermissionRationale == false`), 또는 모든 버전에서 `areNotificationsEnabled() == false`, 또는 유통기한 채널만 끔(Phase 75) | `알림이 꺼져 있어요. 시스템 설정에서 켜 주세요.` | `설정 열기` (`Settings.ACTION_APP_NOTIFICATION_SETTINGS`) |
+  | 설정에서 차단 | 13+ 다시 묻지 않음 거부(Phase 88: 요청 결과가 "거부 + `shouldShowRequestPermissionRationale == false`"로 연달아 두 번 돌아옴), 또는 모든 버전에서 `areNotificationsEnabled() == false`, 또는 유통기한 채널만 끔(Phase 75) | `알림이 꺼져 있어요. 시스템 설정에서 켜 주세요.` | `설정 열기` (`Settings.ACTION_APP_NOTIFICATION_SETTINGS`) |
   - 알림 스위치를 켤 때 `요청 가능` 상태면 바로 권한을 요청합니다(설정 화면으로 강제 이동하지 않음).
   - 시스템 설정에서 돌아오면(`ON_RESUME`) 상태를 다시 확인해 안내를 없앱니다.
   - "다시 묻지 않음"은 첫 요청 전과 구분되지 않으므로 앱에서 권한을 요청한 적이 있는지 `SharedPreferences`(`notification_permission`)에 기록합니다.
+  - **첫 거절 (Phase 88)**: 권한 창을 바깥을 눌러 닫아도 결과는 "거부 + 설명 불가"라, 예전에는 바로 `설정 열기`만 보였습니다. 이제 요청 결과마다 "설명 불가 거부" 연속 횟수를 기록하고(허용되거나 설명할 수 있으면 0), 한 번뿐이면 `권한 허용`으로 한 번 더 묻습니다. 두 번째도 같은 결과면(시스템이 대화상자를 띄우지 않음) 그때 시스템 알림 설정을 열고 이후 `설정 열기`로 안내합니다. 예전 요청 기록만 있으면 1로 봅니다(`NotificationPermissionState.afterRequestResult`·`migratedDenials`). 앱 시작 때 자동 요청의 결과도 기록하지만 자동으로 설정을 열지는 않습니다.
   - 새 화면이 아니라 기존 시트 안의 한 줄 안내라 Stitch 시안은 만들지 않았습니다.
 
 ### 2.3 알림 채널 및 메시지 포맷
@@ -87,6 +88,7 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-15**: Phase 88 반영 — 알림 권한 창을 바깥을 눌러 닫은 첫 거절은 `설정 열기` 대신 한 번 더 `권한 허용`으로 요청, 요청 결과가 연달아 "거부 + 설명 불가"면 시스템 알림 설정을 열고 `설정 열기`로 안내. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/domain/notification/NotificationPermissionState.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/NotificationPermissions.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: Phase 75 반영 — 24시간 주기 작업 대신 한 번 실행 작업으로 예약하고 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산(절전 지연 누적 방지, 이전 주기 작업 정리), 유통기한 채널만 끈 경우도 꺼짐으로 판단, 로그아웃 시 `last_notified_date` 삭제, 알림으로 연 화면은 처음 생성될 때만 `임박` 목록으로 이동. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-14**: Phase 52 반영 — 알림 시각을 바꾸면 예약한 시·분을 비교해 바뀐 경우에만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), 알림 설정 시트에 권한 상태 안내·`권한 허용`/`설정 열기` 버튼, 알림을 보내지 못한 날은 `last_notified_date` 미기록. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`)
 - **2026-12-09**: Phase 25 백엔드 Rust 전환에 따라 시퀀스 다이어그램의 서버 참여자 명칭을 `Backend API Server`로 변경(동작·API 변경 없음).

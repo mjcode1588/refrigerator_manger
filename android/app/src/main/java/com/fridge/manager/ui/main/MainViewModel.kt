@@ -1103,15 +1103,33 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "카테고리 수정에 실패했습니다.") }
     }
 
+    /** Phase 88: 순서 바꾸기 진행 중 연타 방지(카테고리·장소 공용 — 하나씩 처리). */
+    private val reorderFlag = InFlightFlag()
+    val isReordering: StateFlow<Boolean> = reorderFlag.active
+
+    /**
+     * Phase 88: 화면 순서대로 0부터 다시 매기며 두 카테고리 자리를 바꾸고, 정렬 순서가 바뀐 것만 보낸다
+     * (같은 순서끼리 값만 맞바꾸면 반대로 움직이던 문제). 진행 중이면 무시하고, 끝나면(실패해도) 목록을 다시 받는다.
+     */
     fun swapCategoryOrder(first: HouseholdCategory, second: HouseholdCategory) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        val firstOrder = first.sortOrder
-        val secondOrder = if (second.sortOrder == firstOrder) firstOrder + 1 else second.sortOrder
-        runCatchingCancellable {
-            repository.updateCategory(hhId, first.id, sortOrder = secondOrder)
-            repository.updateCategory(hhId, second.id, sortOrder = firstOrder)
-            repository.getCategories(hhId)
-        }.onFailure { _message.value = readableError(it, "카테고리 순서 변경에 실패했습니다.") }
+        if (!reorderFlag.tryStart()) return@launch
+        try {
+            val siblings = categories.value.takeIf { list -> list.any { it.id == first.id } }
+                ?: listOf(first, second)
+            val changes = SiblingReorder.swapAndRenumber(
+                siblings.map { SiblingReorder.Entry(it.id, it.sortOrder) },
+                first.id,
+                second.id,
+            )
+            runCatchingCancellable {
+                changes.forEach { (id, order) -> repository.updateCategory(hhId, id, sortOrder = order) }
+            }.onFailure { _message.value = readableError(it, "카테고리 순서 변경에 실패했습니다.") }
+            // 일부만 저장됐어도 서버 순서로 맞춘다
+            runCatchingCancellable { repository.getCategories(hhId) }
+        } finally {
+            reorderFlag.finish()
+        }
     }
 
     fun deleteCategory(categoryId: Long, moveToCode: String?) = viewModelScope.launch {
@@ -1128,7 +1146,8 @@ class MainViewModel @Inject constructor(
         name: String,
         storageType: String = "CUSTOM",
         icon: String? = null,
-        sortOrder: Int = 0,
+        // Phase 88: 보내지 않으면 서버가 같은 상위의 마지막 순서 + 1 로 정한다(Phase 86)
+        sortOrder: Int? = null,
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
@@ -1157,7 +1176,8 @@ class MainViewModel @Inject constructor(
                     changeParent = changeParent,
                     name = name?.trim()?.takeIf { it.isNotEmpty() },
                     storageType = storageType,
-                    icon = icon?.trim()?.takeIf { it.isNotEmpty() },
+                    // Phase 88: null = 그대로, "" = 지움(기본 아이콘), 그 밖 = 새 아이콘 ([LocationIconChange])
+                    icon = icon?.trim(),
                     sortOrder = sortOrder,
                 ),
             )
@@ -1166,27 +1186,67 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "보관 장소 수정에 실패했습니다.") }
     }
 
+    /** Phase 88: [swapCategoryOrder] 와 같은 규칙으로 같은 상위 장소 안에서 순서를 바꾼다. */
     fun swapLocationOrder(first: StorageLocationNode, second: StorageLocationNode) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        val firstOrder = first.sortOrder
-        val secondOrder = if (second.sortOrder == firstOrder) firstOrder + 1 else second.sortOrder
-        runCatchingCancellable {
-            repository.updateLocation(hhId, first.id, UpdateLocationRequest(sortOrder = secondOrder))
-            repository.updateLocation(hhId, second.id, UpdateLocationRequest(sortOrder = firstOrder))
-        }.onFailure { _message.value = readableError(it, "정렬 순서 변경에 실패했습니다.") }
+        if (!reorderFlag.tryStart()) return@launch
+        try {
+            val current = flatLocations.value
+            val parentId = current.find { it.id == first.id }?.parentId ?: first.parentId
+            val siblings = current.filter { it.parentId == parentId }
+                .takeIf { list -> list.any { it.id == first.id } && list.any { it.id == second.id } }
+                ?: listOf(first, second)
+            val changes = SiblingReorder.swapAndRenumber(
+                siblings.map { SiblingReorder.Entry(it.id, it.sortOrder) },
+                first.id,
+                second.id,
+            )
+            runCatchingCancellable {
+                changes.forEach { (id, order) ->
+                    repository.updateLocation(hhId, id, UpdateLocationRequest(sortOrder = order), syncAfter = false)
+                }
+            }.onFailure { _message.value = readableError(it, "정렬 순서 변경에 실패했습니다.") }
+            // 일부만 저장됐어도 서버 순서로 맞춘다
+            runCatchingCancellable { repository.refreshLocationsAndItems(hhId) }
+        } finally {
+            reorderFlag.finish()
+        }
     }
 
+    /**
+     * Phase 88: `409 LOCATION_NOT_EMPTY`(그사이 하위 장소·품목이 생김)면 목록을 다시 받고 [onNotEmpty] 를 불러
+     * 삭제 방식(옮기기·함께 삭제)을 다시 고르게 한다. `409 LAST_LOCATION` 은 마지막 장소라 지울 수 없다고 안내한다.
+     */
     fun deleteLocation(
         locationId: Long,
         strategy: String = "restrict",
         moveToLocationId: Long? = null,
+        onNotEmpty: () -> Unit = {},
     ) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             repository.deleteLocation(hhId, locationId, strategy, moveToLocationId)
             refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 삭제했습니다."
-        }.onFailure { _message.value = readableError(it, "보관 장소 삭제에 실패했습니다.") }
+        }.onFailure { err ->
+            val http = err as? HttpException
+            val body = http?.let { repository.extractErrorBody(it) }
+            when (LocationDeleteFailure.classify(http?.code(), body?.code)) {
+                LocationDeleteFailure.NOT_EMPTY -> {
+                    runCatchingCancellable { repository.refreshLocationsAndItems(hhId) }
+                    if (isCurrentHousehold(hhId)) {
+                        _message.value = LocationDeleteFailure.NOT_EMPTY_MESSAGE
+                        onNotEmpty()
+                    }
+                }
+                LocationDeleteFailure.LAST_LOCATION -> {
+                    runCatchingCancellable { repository.refreshLocationsAndItems(hhId) }
+                    _message.value = LocationDeleteFailure.LAST_LOCATION_MESSAGE
+                }
+                LocationDeleteFailure.OTHER ->
+                    _message.value = NetworkErrorMessages.userMessage(err, body, "보관 장소 삭제에 실패했습니다.")
+            }
+        }
     }
 
     /**

@@ -210,7 +210,9 @@ fun InventoryScreen(
         icon: String?,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
-    onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?) -> Unit,
+    // Phase 88: 마지막 인자는 `409 LOCATION_NOT_EMPTY` 때 삭제 방식을 다시 고르게 하는 콜백
+    onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?, onNotEmpty: () -> Unit) -> Unit,
+    isReorderingLocations: Boolean = false,
     // Phase 30: 품목 등록은 `등록` 탭 페이지에서 한다. 인자는 현재 선택된 보관 장소(기본값 전달용).
     onOpenAddItem: (Long?) -> Unit,
     onUpdateItem: (itemId: Long, request: UpdateItemRequest, newPhotos: CompressedItemPhotos?) -> Unit,
@@ -978,6 +980,7 @@ fun InventoryScreen(
             onUpdateLocation = onUpdateLocation,
             onSwapLocationOrder = onSwapLocationOrder,
             onDeleteLocation = onDeleteLocation,
+            isReordering = isReorderingLocations,
         )
     }
 
