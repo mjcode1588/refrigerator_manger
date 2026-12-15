@@ -1570,14 +1570,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 124: AI 워커 — 다이소 호출 전체 시간·크기 상한, 이미지 계층 크기, 실행당 호출 수 상한, 기본 마감, 모델 출력 로그, 운영 stub 경고, 연결 끊김 로그 (워커·서버)
 2026-12-15 Python AI 워커 검토 결과입니다. 본문 크기 제한 순서·토큰 상수 시간 비교·동시 실행 슬롯 해제·응답 스키마·호출별 마감 축소·오류 코드·전역 캐시 없음·SSRF·TLS·잠금 파일 고정·비루트 실행은 문제 없음.
-- [ ] **다이소 호출 전체 시간·크기 상한(중간)**: 단계별 시간 제한만 있어 서버가 조금씩 보내면 한 호출이 무한히 걸려 워커 슬롯을 계속 잡고, 큰 본문을 통째로 읽음 → 스트리밍으로 읽으며 전체 시간·256KB 상한, 넘으면 기존 대체 결과
-- [ ] **이미지 계층 크기(중간)**: 의존성 설치 뒤 `chown -R`로 가상 환경 전체가 새 계층에 복사되어 이미지가 약 두 배 → `/app`은 root 소유·읽기 전용, 필요한 곳만 `COPY --chown`
-- [ ] **실행당 호출 수 상한(낮음)**: 재귀 한도가 그래프마다 따로라 하위 작업이 많으면 전체 호출 수가 마감까지 늘어남 → 실행당 LLM 호출 수 상한(20)
-- [ ] **기본 마감(낮음)**: 마감 없이 호출되면 전체 시간 제한이 없음(운영은 항상 마감 전달) → 기본 마감
-- [ ] **모델 출력 로그(낮음)**: 실패 시 전체 추적을 남겨 모델 출력(메뉴·재료 이름)이 로그에 들어감, 진단 모델 이름이 실제 쓴 모델과 다름 → 예외 종류와 가린 요약만, 추적은 DEBUG에서만, 실제 모델 이름
-- [ ] **운영 stub 경고(낮음, 서버)**: 운영에서 `AI_MENU_MODE=stub`이 남아 있어도 경고 없이 고정 메뉴를 돌려줌 → 시작 시 경고
-- [ ] **연결 끊김 로그(낮음)**: 본문 읽는 중 연결이 끊기면 ERROR와 추적이 남음 → 조용히 처리
-- [ ] **테스트**: 워커 ruff·pytest, 서버 테스트(SQLite·PostgreSQL)
+- [x] **다이소 호출 전체 시간·크기 상한(중간)**: 단계별 시간 제한만 있어 서버가 조금씩 보내면 한 호출이 무한히 걸려 워커 슬롯을 계속 잡고, 큰 본문을 통째로 읽음 → 스트리밍으로 읽으며 전체 시간·256KB 상한, 넘으면 기존 대체 결과
+  - 결과: `DaisoMcpClient`가 `client.stream("POST", …)`·`iter_bytes()`로 읽으며 256KB(`MAX_RESPONSE_BYTES`)를 넘거나 전체 시간(기존 호출 제한 = min(`DAISO_MCP_TIMEOUT_SECONDS`, 워커 마감 남은 시간 - 1.5초))이 지나면 멈추고 기존 대체 결과(`fallback: true`, 사유 문자열)를 돌려줌. 남은 한계: 조각 하나를 기다리는 시간은 여전히 단계별 제한(최대 같은 값)까지 걸릴 수 있음. 테스트용 `transport` 인자(`httpx.MockTransport`) 추가.
+- [x] **이미지 계층 크기(중간)**: 의존성 설치 뒤 `chown -R`로 가상 환경 전체가 새 계층에 복사되어 이미지가 약 두 배 → `/app`은 root 소유·읽기 전용, 필요한 곳만 `COPY --chown`
+  - 결과: `Dockerfile.worker`에서 `appuser`를 의존성 설치 전에 만들고 `chown -R`을 없앰(`/app`·가상 환경은 root 소유, 기본 권한으로 누구나 읽기). 워커는 `/app`에 쓰지 않아(`PYTHONDONTWRITEBYTECODE=1`, `uvicorn` 직접 실행, 임시 파일은 `/tmp`, 홈은 `/home/appuser`) `COPY --chown`할 곳이 없음. `USER appuser`·HEALTHCHECK 유지. 이 환경에 docker가 없어 이미지 빌드·크기는 확인하지 못함(배포 빌드에서 확인 필요).
+- [x] **실행당 호출 수 상한(낮음)**: 재귀 한도가 그래프마다 따로라 하위 작업이 많으면 전체 호출 수가 마감까지 늘어남 → 실행당 LLM 호출 수 상한(20)
+  - 결과: `_UsageCallback._before_call`이 실행(콜백)마다 호출 수를 세어 21번째 호출 시작 전에 `LlmCallLimitExceeded`를 던짐 → 기존 코드 `AI_RECURSION_LIMIT`(502). 상한은 새 환경 변수 없이 모듈 상수 `MAX_LLM_CALLS_PER_RUN = 20`(운영 설정·compose 변경 없음).
+- [x] **기본 마감(낮음)**: 마감 없이 호출되면 전체 시간 제한이 없음(운영은 항상 마감 전달) → 기본 마감
+  - 결과: `deadline_seconds`가 없으면 `2 × AI_MENU_TIMEOUT_SECONDS`(기본 150초, `default_deadline_seconds`)를 요청 수신 시각부터 적용. 마감이 있는 요청과 같이 SDK 재시도 0회·호출당 제한 축소가 적용됨(예전 "마감 없으면 이전 제한 유지" 테스트를 기본 마감 기준으로 수정).
+- [x] **모델 출력 로그(낮음)**: 실패 시 전체 추적을 남겨 모델 출력(메뉴·재료 이름)이 로그에 들어감, 진단 모델 이름이 실제 쓴 모델과 다름 → 예외 종류와 가린 요약만, 추적은 DEBUG에서만, 실제 모델 이름
+  - 결과: 워커 파이프라인 실패 로그를 `logger.exception`에서 `logger.error`(예외 종류 + `_scrub_error_hint` 요약)로 바꾸고 추적(`exc_info`)은 로거가 DEBUG일 때만 붙임. `_classify_ai_exception`에 `model` 인자를 추가해 워커는 Rust가 정한 버킷의 모델(`bucket_configs()[bucket].model_name`)을 `details.model`·`AI_MODEL_ERROR` 문구에 씀(인자가 없으면 이전처럼 `OPENAI_MODEL`).
+- [x] **운영 stub 경고(낮음, 서버)**: 운영에서 `AI_MENU_MODE=stub`이 남아 있어도 경고 없이 고정 메뉴를 돌려줌 → 시작 시 경고
+  - 결과: `Settings::production_security_warnings`가 운영(`APP_ENV != local`)에서 `AI_MENU_MODE`가 `stub`(대소문자·공백 무시)이면 경고를 추가 — 기존 경고와 같이 기동 시 `tracing::warn!`으로 남기고 기동은 막지 않음.
+- [x] **연결 끊김 로그(낮음)**: 본문 읽는 중 연결이 끊기면 ERROR와 추적이 남음 → 조용히 처리
+  - 결과: `_handle_run`이 본문 읽기 중 starlette `ClientDisconnect`를 잡아 INFO 한 줄만 남기고 `499 CLIENT_DISCONNECTED`(`details.usage: []`)로 끝냄. 동시 실행 슬롯은 바깥 `async with`가 그대로 해제.
+- [x] **테스트**: 워커 ruff·pytest, 서버 테스트(SQLite·PostgreSQL)
+  - 결과: `tests/test_ai_worker.py`에 9개 추가(다이소 크기·전체 시간·마감 상한·작은 응답, 호출 수 상한 2개, 기본 마감, 실패 로그, 연결 끊김) — 워커 CI 테스트 69개 통과(이전 60개), `ruff check` 통과, `tests/ai` 145개 통과(다이소 파싱 테스트를 `MockTransport`로 수정). 서버 `cargo fmt --check`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 각 356개 통과(단위 테스트 1개 추가).
 - 보류: 워커 전용 의존성 그룹(설치 목록 분리 — 배포 이미지 구성 변경), 기본 이미지 다이제스트 고정
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
@@ -1586,6 +1594,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 124 구현** — 다이소 호출을 스트리밍으로 읽으며 256KB·전체 시간 상한, 워커 이미지의 `chown -R` 계층 제거, 실행당 LLM 호출 20회 상한(`AI_RECURSION_LIMIT`), 마감 없는 요청에 기본 마감(2 × `AI_MENU_TIMEOUT_SECONDS`), 실패 로그는 예외 종류·가린 요약만(추적은 DEBUG)·진단 모델 이름은 실제 버킷 모델, 운영 `AI_MENU_MODE=stub` 기동 경고, 본문 읽기 중 연결 끊김은 `499`로 조용히 처리. (`legacy/fastapi-server/app/services/daiso_mcp_client.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/Dockerfile.worker`, `legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`, `docs/04-guides/03-testing-strategy.md`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-15**: **Phase 124 등록(구현 전)** — Python AI 워커 검토: 다이소 호출 전체 시간·크기 상한, 이미지 계층 크기, 실행당 호출 수 상한, 기본 마감, 모델 출력 로그, 운영 stub 경고, 연결 끊김 로그. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 123 구현** — 수정 시트 새 사진 캐시 파일을 회전(Android 10+) 중에 지우지 않음, 처리 안 된 중복 키 충돌을 warn으로 기록, 사진 전용 디스패처(호스트당 6개), `http://…:80`을 https로 올릴 때 포트 제거. (`android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `server/src/error.rs`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 123 등록(구현 전)** — Phase 116~121 회귀 검토: 회전 시 수정 시트 새 사진 삭제, 처리 안 된 중복 키 로그, 사진 요청 동시 한도, https 올림 포트. (`docs/01-planning/02-roadmap.md`)

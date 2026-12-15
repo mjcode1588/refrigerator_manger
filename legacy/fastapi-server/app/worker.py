@@ -17,7 +17,8 @@ Phase 87 guards (all errors keep `{"error": {"code", "message", "details": {"usa
 - `Content-Length` (and the streamed body) above `PY_AI_WORKER_MAX_BODY_BYTES` -> `413`;
 - more than `PY_AI_WORKER_MAX_CONCURRENCY` runs at once -> `503 WORKER_BUSY` (Rust falls back
   to the fast pipeline);
-- the deadline (`deadline_seconds`) counts from when the request was received.
+- the deadline (`deadline_seconds`) counts from when the request was received; without one the
+  default is `2 * AI_MENU_TIMEOUT_SECONDS` (Phase 124).
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from app.core.config import settings
 from app.core.errors import AppError, register_exception_handlers
@@ -84,6 +86,9 @@ SNAPSHOT_MODEL_NAME = "rust-usage-snapshot"
 SNAPSHOT_TASK_ROLE = "SNAPSHOT"
 WORKER_BUSY_CODE = "WORKER_BUSY"
 PAYLOAD_TOO_LARGE_CODE = "PAYLOAD_TOO_LARGE"
+# Phase 124: 본문을 받는 중 호출자가 끊음(nginx 관례 499, 실제로 받는 쪽은 없음)
+CLIENT_DISCONNECTED_CODE = "CLIENT_DISCONNECTED"
+CLIENT_CLOSED_REQUEST = 499
 _LOOPBACK_HOSTNAMES = frozenset({"localhost"})
 
 
@@ -125,8 +130,15 @@ class WorkerRequest(BaseModel):
     usage_totals: dict[QuotaBucketKey, BucketUsageTotals] = Field(default_factory=dict)
     household_id: int | None = None
     recommendation_id: int | None = None
-    # Phase 66: 서버가 이 요청을 기다리는 남은 시간(초). 없으면 전체 제한 없음(이전 동작).
+    # Phase 66: 서버가 이 요청을 기다리는 남은 시간(초).
+    # Phase 124: 없으면 기본 마감(`default_deadline_seconds`)을 쓴다.
     deadline_seconds: float | None = Field(default=None, gt=0, le=3600)
+
+
+def default_deadline_seconds() -> float:
+    """Phase 124: deadline used when the request carries none (`2 * AI_MENU_TIMEOUT_SECONDS`).
+    The Rust server always sends one; this only bounds direct/older callers."""
+    return 2.0 * max(1, int(settings.ai_menu_timeout_seconds))
 
 
 def _usage_entry_json(entry: UsageEntry) -> dict[str, Any]:
@@ -254,9 +266,13 @@ def run_deepagents(
         provider_preference=payload.provider_preference or payload.request.provider_preference,
         strict=payload.strict,
     )
-    if payload.deadline_seconds is not None:
-        start = received_at if received_at is not None else time.monotonic()
-        ctx.deadline = start + payload.deadline_seconds
+    deadline_seconds = (
+        payload.deadline_seconds
+        if payload.deadline_seconds is not None
+        else default_deadline_seconds()
+    )
+    start = received_at if received_at is not None else time.monotonic()
+    ctx.deadline = start + deadline_seconds
     stage_holder = {"stage": "init"}
     started = time.perf_counter()
     try:
@@ -281,14 +297,23 @@ def run_deepagents(
         return _error_response(app_err, [_usage_entry_json(e) for e in ctx.records])
     except Exception as exc:
         elapsed_ms = int((time.perf_counter() - started) * 1000)
-        logger.exception(
-            "AI worker deepagents pipeline failed at stage=%s (%dms) [request_id=%s]",
+        # Phase 124: 전체 추적에는 모델 출력(메뉴·재료 이름)이 섞일 수 있어 예외 종류와 가린
+        # 요약만 남기고, 추적은 DEBUG일 때만 붙인다.
+        logger.error(
+            "AI worker deepagents pipeline failed at stage=%s (%dms) [request_id=%s]: %s: %s",
             stage_holder["stage"],
             elapsed_ms,
             request_id,
+            type(exc).__name__,
+            menu_agent._scrub_error_hint(exc),
+            exc_info=exc if logger.isEnabledFor(logging.DEBUG) else None,
         )
         classified = menu_agent._classify_ai_exception(
-            exc, stage=stage_holder["stage"], elapsed_ms=elapsed_ms
+            exc,
+            stage=stage_holder["stage"],
+            elapsed_ms=elapsed_ms,
+            # Phase 124: 이 실행이 실제로 쓴 모델(Rust가 정한 버킷의 모델)
+            model=bucket_configs()[payload.bucket].model_name,
         )
         return _error_response(classified, [_usage_entry_json(e) for e in ctx.records])
 
@@ -414,7 +439,25 @@ def create_app() -> FastAPI:
             return await _handle_run(request, limit, received_at)
 
     async def _handle_run(request: Request, limit: int, received_at: float) -> JSONResponse:
-        body = await _read_body_limited(request, limit)
+        try:
+            body = await _read_body_limited(request, limit)
+        except ClientDisconnect:
+            # Phase 124: 본문을 읽는 중 호출자가 끊으면 받을 사람이 없으므로 조용히 끝낸다
+            # (ERROR·추적 없이). 슬롯은 호출한 쪽의 `async with`가 해제한다.
+            logger.info(
+                "AI worker client disconnected while sending the body [request_id=%s]",
+                request_id_from(request),
+            )
+            return JSONResponse(
+                status_code=CLIENT_CLOSED_REQUEST,
+                content={
+                    "error": {
+                        "code": CLIENT_DISCONNECTED_CODE,
+                        "message": "요청 본문을 받는 중 연결이 끊겼습니다.",
+                        "details": {"usage": []},
+                    }
+                },
+            )
         try:
             payload = WorkerRequest.model_validate_json(body)
         except ValidationError as exc:

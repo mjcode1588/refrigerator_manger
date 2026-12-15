@@ -537,6 +537,18 @@ cd server && cargo test
 - **`Phase123UrlPortTest`(1개, 순수 JVM)**: `http://host:80` → `https://host`, 다른 포트·https 443은 그대로.
 - 서버 중복 키 기록 수준 변경(warn)은 응답 동작이 같아 기존 테스트로 확인.
 
+### 3.46 다이소 호출 상한·실행당 호출 수·기본 마감·실패 로그·연결 끊김·운영 stub 경고 테스트 (Phase 124, `legacy/fastapi-server/tests`·`server/src`)
+
+- **워커(9개 신규, `test_ai_worker.py`)**:
+  - 다이소 클라이언트(`httpx.MockTransport` + 조각 단위 스트리밍 본문): 1.6MB 응답은 256KB를 넘는 순간 멈추고 대체 결과(`fallback: true`, `exceeded`)·전체를 읽지 않음, 조금씩 보내는 응답은 전체 시간(0.3초)에서 멈춤(1.5초 안), 워커 마감 남은 2초면 설정값 5초 대신 0.5초에서 멈춤, 작은 응답은 정상 해석.
+  - 실행당 LLM 호출 수: 콜백이 20번까지 허용하고 21번째 시작에서 `LlmCallLimitExceeded` → `AI_RECURSION_LIMIT`, 워커 요청에서 상한 0이면 실제 OpenAI 요청 없이 `502 AI_RECURSION_LIMIT`·`details.model`이 실제 버킷 모델(`OPENAI_BULK_MODEL`)·사용량 유지.
+  - 기본 마감: `default_deadline_seconds() == 2 × AI_MENU_TIMEOUT_SECONDS`, 마감 없는 요청도 그 시간이 지나면 `504 AI_TIMEOUT`.
+  - 실패 로그: INFO에서는 예외 종류·가린 요약(`[REDACTED]`, 키 원문 없음)만·`exc_info` 없음, DEBUG에서만 추적.
+  - 연결 끊김: ASGI로 본문 일부 뒤 `http.disconnect`를 보내면 `499`·ERROR 로그 없음·파이프라인 미실행, 이어서 같은 앱(동시 실행 1개)의 정상 요청이 `200`(슬롯 해제).
+- **기존 테스트 갱신**: `test_without_deadline_keeps_previous_llm_limits` → `test_without_deadline_uses_default_deadline`(호출당 제한은 설정값 그대로, 재시도 0회), `tests/ai/test_menu_agent_unit.py`의 다이소 JSON·SSE 해석 테스트를 `httpx.Client.post` 바꿔치기 대신 `MockTransport`로.
+- **서버(1개 신규, `config.rs` 단위)**: `production_warns_when_ai_menu_mode_is_stub` — 운영에서 `AI_MENU_MODE= Stub `이면 경고 1개(기동은 허용), 로컬 stub은 경고 없음.
+- **실행**: 워커 `uv run ruff check .`·`AI_MENU_MODE=stub uv run pytest -q tests/test_*worker*.py`(69개), `cargo test`(SQLite 356개)·`TEST_PG_URL=… cargo test`(PostgreSQL 356개). 워커 이미지(`Dockerfile.worker`)는 이 환경에 docker가 없어 빌드하지 않음.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -616,6 +628,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 124 반영(워커·서버)** — 3.46절 신설(워커 9개·서버 단위 1개 추가, 마감 없는 요청 테스트를 기본 마감 기준으로·다이소 해석 테스트를 `MockTransport`로 수정). 워커 CI 테스트 69개, 서버 SQLite·PostgreSQL 각 356개 통과. (`legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`)
 - **2026-12-15**: **Phase 123 반영** — 3.45절 신설(`Phase123UrlPortTest` 1개, `Phase116EditSheetPhotoFilesTest` 보강). Android `testDebugUnitTest` 672개, 서버 SQLite·PostgreSQL 각 355개 통과. (`android/app/src/test/java/com/fridge/manager/core/network/Phase123UrlPortTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase116EditSheetPhotoFilesTest.kt`)
 - **2026-12-15**: **Phase 122 반영(문서)** — 2.1절 표 단위 77개·통합 278개(합 355개, `#[test]`·`#[tokio::test]` 수 확인)·마이그레이션 `0001`~`0016`으로 갱신, Phase 115 Android 테스트 수 609개는 브랜치 기준(병합 후 622)으로 표시, Phase 111 서버 테스트 기록 보완. 코드·테스트 변경 없음. (`docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 121 반영(Android)** — 3.44절 신설(7개: `Phase121PoliciesTest` 5, `Phase121AndroidTest` 2), `AuthNetworkTest`·`Phase115PoliciesTest`·`Phase100ExpiryWorkerTest` 갱신. 전체 `testDebugUnitTest` 671개 통과, `assembleDebug`·`assembleRelease` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase121PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase121AndroidTest.kt`, `android/app/src/test/java/com/fridge/manager/AuthNetworkTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase100ExpiryWorkerTest.kt`)

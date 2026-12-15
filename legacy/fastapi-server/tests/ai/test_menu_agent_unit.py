@@ -141,35 +141,36 @@ def test_verify_and_match_output_rematches_by_name_and_computes_min_costs(
     assert menu.estimated_missing_cost_online_krw == 1980
 
 
-def test_daiso_mcp_client_parses_json_and_sse_responses(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def _post_json(*args, **kwargs) -> httpx.Response:
+def test_daiso_mcp_client_parses_json_and_sse_responses() -> None:
+    # Phase 124: 클라이언트가 스트리밍으로 읽으므로 전송 계층(MockTransport)으로 응답을 꾸민다.
+    def _json(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             headers={"content-type": "application/json"},
             json={"jsonrpc": "2.0", "id": 1, "result": {"places": ["이마트 역삼점"]}},
-            request=httpx.Request("POST", "https://mcp.aka.page"),
         )
 
-    monkeypatch.setattr(httpx.Client, "post", _post_json)
-    client = DaisoMcpClient(base_url="https://mcp.aka.page", timeout_seconds=2.0, enabled=True)
+    client = DaisoMcpClient(
+        base_url="https://mcp.aka.page",
+        timeout_seconds=2.0,
+        enabled=True,
+        transport=httpx.MockTransport(_json),
+    )
     res_json = client.search_nearby_marts("서울 강남구")
     assert res_json["ok"] is True
     assert res_json["fallback"] is False
     assert res_json["data"] == {"places": ["이마트 역삼점"]}
 
-    def _post_sse(*args, **kwargs) -> httpx.Response:
+    def _sse(request: httpx.Request) -> httpx.Response:
         payload = '{"jsonrpc":"2.0","id":1,"result":{"products":[{"name":"두부","price":2200}]}}'
         sse_body = f"event: message\ndata: {payload}\n\n"
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
             text=sse_body,
-            request=httpx.Request("POST", "https://mcp.aka.page"),
         )
 
-    monkeypatch.setattr(httpx.Client, "post", _post_sse)
+    client.transport = httpx.MockTransport(_sse)
     res_sse = client.search_convenience_store_products("두부", service="gs25")
     assert res_sse["ok"] is True
     assert res_sse["data"]["products"][0]["price"] == 2200

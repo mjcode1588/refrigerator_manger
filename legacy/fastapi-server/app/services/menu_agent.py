@@ -1240,6 +1240,20 @@ _SECRET_TOKEN_RE = re.compile(
 )
 
 
+# Phase 124: 한 실행(요청)에서 허용하는 DeepAgents LLM 호출 수 상한. 재귀 한도는 그래프마다
+# 따로 세므로 하위 작업이 많으면 전체 호출 수가 마감까지 늘어날 수 있다.
+MAX_LLM_CALLS_PER_RUN = 20
+
+
+class LlmCallLimitExceeded(RuntimeError):
+    """Phase 124: more than `MAX_LLM_CALLS_PER_RUN` LLM calls in one run
+    (classified as `AI_RECURSION_LIMIT`)."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"llm call limit exceeded (recursion guard): more than {limit} calls")
+        self.limit = limit
+
+
 def _scrub_error_hint(exc: Exception, max_len: int = 200) -> str:
     raw = " ".join(str(exc).split())
     scrubbed = _SECRET_TOKEN_RE.sub("[REDACTED]", raw)
@@ -1253,13 +1267,16 @@ def _classify_ai_exception(
     *,
     stage: str,
     elapsed_ms: int,
+    model: str | None = None,
 ) -> AppError:
+    """`model`: the model that actually ran (Phase 124); falls back to `OPENAI_MODEL`."""
     err_name = type(exc).__name__
     err_lower = f"{err_name} {exc}".lower()
+    model_name = model or settings.openai_model
     details: dict[str, Any] = {
         "stage": stage,
         "error_type": err_name,
-        "model": settings.openai_model,
+        "model": model_name,
         "elapsed_ms": elapsed_ms,
         "hint": _scrub_error_hint(exc),
     }
@@ -1297,13 +1314,13 @@ def _classify_ai_exception(
         return AppError(
             "AI_MODEL_ERROR",
             (
-                f"AI 모델({settings.openai_model}) 호출에 실패했습니다. "
+                f"AI 모델({model_name}) 호출에 실패했습니다. "
                 "모델명 또는 요청 형식을 확인해 주세요."
             ),
             502,
             details=details,
         )
-    if "recursion" in err_lower:
+    if isinstance(exc, LlmCallLimitExceeded) or "recursion" in err_lower:
         return AppError(
             "AI_RECURSION_LIMIT",
             "AI 탐색 단계가 허용 한도를 초과했습니다. 조건을 간단히 하여 다시 시도해 주세요.",
@@ -1442,6 +1459,8 @@ def build_usage_callback(
             super().__init__()
             self.llm: Any | None = None
             self.base_timeout: float | None = None
+            # Phase 124: 이 실행에서 시작한 LLM 호출 수(콜백은 실행마다 새로 만든다)
+            self.call_count = 0
 
         def on_chat_model_start(self, serialized: Any, messages: Any, **kwargs: Any) -> None:
             self._before_call()
@@ -1451,8 +1470,12 @@ def build_usage_callback(
 
         def _before_call(self) -> None:
             """Stop before a new LLM call once the deadline has passed and shrink the HTTP
-            timeout of the next call to the remaining budget (Phase 66)."""
+            timeout of the next call to the remaining budget (Phase 66), and stop once the run
+            has made `MAX_LLM_CALLS_PER_RUN` calls (Phase 124)."""
             ctx.check_deadline("llm_call")
+            if self.call_count >= MAX_LLM_CALLS_PER_RUN:
+                raise LlmCallLimitExceeded(MAX_LLM_CALLS_PER_RUN)
+            self.call_count += 1
             remaining = ctx.remaining_seconds()
             if remaining is None or self.llm is None or self.base_timeout is None:
                 return

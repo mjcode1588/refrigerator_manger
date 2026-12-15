@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, Protocol
 
 import httpx
@@ -19,6 +20,13 @@ import httpx
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Phase 124: 응답 본문 상한(바이트). 넘으면 더 읽지 않고 대체 결과를 돌려준다.
+MAX_RESPONSE_BYTES = 256 * 1024
+
+
+class DaisoResponseLimitError(Exception):
+    """Phase 124: the response went over the size limit or the total time limit."""
 
 
 class DeadlineBudget(Protocol):
@@ -37,6 +45,7 @@ class DaisoMcpClient:
         timeout_seconds: float | None = None,
         enabled: bool | None = None,
         deadline: DeadlineBudget | None = None,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.base_url = (base_url or settings.daiso_mcp_base_url).rstrip("/")
         self.timeout_seconds = (
@@ -46,6 +55,8 @@ class DaisoMcpClient:
         )
         self.enabled = settings.daiso_mcp_enabled if enabled is None else enabled
         self.deadline = deadline
+        # Phase 124: 테스트용 전송 계층(`httpx.MockTransport`). 운영은 None(기본 전송).
+        self.transport = transport
 
     def _call_mcp_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.enabled:
@@ -72,10 +83,12 @@ class DaisoMcpClient:
             else self.timeout_seconds
         )
         try:
-            with httpx.Client(timeout=timeout) as client:
-                response = client.post(self.base_url, json=payload, headers=headers)
-                response.raise_for_status()
-                parsed = self._parse_response(response)
+            client_kwargs: dict[str, Any] = {"timeout": timeout}
+            if self.transport is not None:
+                client_kwargs["transport"] = self.transport
+            with httpx.Client(**client_kwargs) as client:
+                content_type, body = self._read_limited(client, payload, headers, timeout)
+                parsed = self._parse_body(content_type, body)
                 return {"ok": True, "fallback": False, "data": parsed}
         except Exception as exc:
             logger.warning(
@@ -90,10 +103,38 @@ class DaisoMcpClient:
                 "data": [],
             }
 
+    def _read_limited(
+        self,
+        client: httpx.Client,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+        total_timeout: float,
+    ) -> tuple[str, bytes]:
+        """Phase 124: stream the body and stop once it passes `MAX_RESPONSE_BYTES` or the total
+        time (`total_timeout`, already capped by the worker deadline) — `httpx` timeouts only
+        bound each I/O phase, so a server trickling bytes could otherwise hold the call (and the
+        worker slot) much longer. A single read can still wait up to the per-phase timeout."""
+        stop_at = time.monotonic() + total_timeout
+        with client.stream("POST", self.base_url, json=payload, headers=headers) as response:
+            response.raise_for_status()
+            chunks: list[bytes] = []
+            size = 0
+            for chunk in response.iter_bytes():
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:
+                    raise DaisoResponseLimitError(
+                        f"daiso-mcp response exceeded {MAX_RESPONSE_BYTES} bytes"
+                    )
+                chunks.append(chunk)
+                if time.monotonic() > stop_at:
+                    raise DaisoResponseLimitError(
+                        f"daiso-mcp response exceeded total timeout {total_timeout:.1f}s"
+                    )
+            return response.headers.get("content-type", ""), b"".join(chunks)
+
     @staticmethod
-    def _parse_response(response: httpx.Response) -> Any:
-        content_type = response.headers.get("content-type", "")
-        text = response.text.strip()
+    def _parse_body(content_type: str, body: bytes) -> Any:
+        text = body.decode("utf-8", errors="replace").strip()
         is_sse = (
             "text/event-stream" in content_type
             or text.startswith("event:")
@@ -105,11 +146,11 @@ class DaisoMcpClient:
                 if line.startswith("data:"):
                     raw_json = line[len("data:") :].strip()
                     if raw_json:
-                        body = json.loads(raw_json)
-                        return body.get("result", body)
+                        parsed = json.loads(raw_json)
+                        return parsed.get("result", parsed)
             return {"raw": text[:1500]}
-        body = response.json()
-        return body.get("result", body)
+        parsed = json.loads(text)
+        return parsed.get("result", parsed)
 
     def search_nearby_marts(self, region: str) -> dict[str, Any]:
         """Search real nearby grocery marts using Naver Local Search via daiso-mcp."""

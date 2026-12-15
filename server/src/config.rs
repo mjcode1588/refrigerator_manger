@@ -364,6 +364,12 @@ impl Settings {
         {
             warnings.push("PY_AI_WORKER_TOKEN이 16자보다 짧습니다(openssl rand -hex 32 권장).");
         }
+        // Phase 124: 운영에서 stub이 남아 있으면 실제 추천 대신 고정 메뉴를 돌려준다.
+        if self.is_production() && self.ai_menu_mode.trim().eq_ignore_ascii_case("stub") {
+            warnings.push(
+                "AI_MENU_MODE=stub입니다: AI 메뉴 추천이 고정 메뉴를 돌려줍니다(운영은 live 권장).",
+            );
+        }
         warnings
     }
 
@@ -643,6 +649,32 @@ mod tests {
         assert!(short.validate_production_security().is_ok());
         assert_eq!(short.production_security_warnings().len(), 1);
         assert!(base.production_security_warnings().is_empty());
+    }
+
+    #[test]
+    fn production_warns_when_ai_menu_mode_is_stub() {
+        let base = Settings {
+            app_env: "production".into(),
+            allow_dev_login: false,
+            jwt_secret_key: "x".repeat(40),
+            ..Settings::default()
+        };
+        assert!(base.production_security_warnings().is_empty());
+        let stub = Settings {
+            ai_menu_mode: " Stub ".into(),
+            ..base.clone()
+        };
+        // 기동은 허용하고 경고만 남긴다
+        assert!(stub.validate_production_security().is_ok());
+        let warnings = stub.production_security_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("AI_MENU_MODE=stub"));
+        // 로컬에서는 stub이 정상(테스트·개발 기본값)
+        assert!(
+            Settings::for_tests()
+                .production_security_warnings()
+                .is_empty()
+        );
     }
 
     #[test]

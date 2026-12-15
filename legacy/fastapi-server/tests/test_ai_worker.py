@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
@@ -583,14 +584,16 @@ def test_callback_shrinks_timeout_with_buffer_before_each_call() -> None:
         callback.on_llm_start({}, ["p"])
 
 
-def test_without_deadline_keeps_previous_llm_limits(
+def test_without_deadline_uses_default_deadline(
     worker_client: TestClient, worker_env: dict[str, Any]
 ) -> None:
+    """Phase 124: 마감 없이 오면 기본 마감(2 × AI_MENU_TIMEOUT_SECONDS)을 쓴다 — 호출당 제한은
+    설정값 그대로(남은 시간이 더 길다), 마감이 있는 요청과 같이 SDK 재시도는 0회."""
     res = worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
     assert res.status_code == 200, res.text
     llm = worker_env["llm"]
     assert llm.request_timeout == settings.ai_menu_timeout_seconds
-    assert llm.max_retries is None  # SDK 기본 재시도(2회) 그대로
+    assert llm.max_retries == 0
 
 
 @pytest.mark.parametrize("value", [0, -1, "x"])
@@ -956,3 +959,220 @@ def test_worker_module_configures_logging() -> None:
         cwd=Path(__file__).resolve().parents[1],
         env=env,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 124: daiso total time/size limit, per-run LLM call cap, default deadline,
+# failure logs without tracebacks, client disconnect while reading the body
+# ---------------------------------------------------------------------------
+
+
+class _TrickleStream(httpx.SyncByteStream):
+    """Streamed response body: `count` chunks of `size` bytes, `delay` seconds apart."""
+
+    def __init__(self, *, count: int, size: int, delay: float = 0.0) -> None:
+        self.count = count
+        self.size = size
+        self.delay = delay
+        self.sent = 0
+
+    def __iter__(self) -> Any:
+        for _ in range(self.count):
+            if self.delay:
+                time.sleep(self.delay)
+            self.sent += 1
+            yield b" " * self.size
+
+
+def _daiso_with_stream(
+    stream: _TrickleStream, *, timeout_seconds: float = 5.0, deadline: Any = None
+) -> DaisoMcpClient:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "application/json"}, stream=stream)
+
+    return DaisoMcpClient(
+        timeout_seconds=timeout_seconds,
+        enabled=True,
+        deadline=deadline,
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def test_daiso_response_over_size_limit_falls_back_without_reading_all() -> None:
+    from app.services.daiso_mcp_client import MAX_RESPONSE_BYTES
+
+    assert MAX_RESPONSE_BYTES == 256 * 1024
+    stream = _TrickleStream(count=100, size=16 * 1024)  # 1.6MB
+    result = _daiso_with_stream(stream).search_nearby_marts("서울")
+    assert result["ok"] is False
+    assert result["fallback"] is True
+    assert result["data"] == []
+    assert "exceeded" in result["reason"]
+    # 상한(256KB)을 넘는 순간 멈춘다 — 본문 전체를 읽지 않음
+    assert stream.sent <= MAX_RESPONSE_BYTES // (16 * 1024) + 1
+
+
+def test_daiso_trickling_response_stops_at_total_timeout() -> None:
+    stream = _TrickleStream(count=50, size=10, delay=0.05)  # 약 2.5초 동안 조금씩
+    started = time.monotonic()
+    result = _daiso_with_stream(stream, timeout_seconds=0.3).search_nearby_marts("서울")
+    elapsed = time.monotonic() - started
+    assert result["fallback"] is True
+    assert "total timeout" in result["reason"]
+    assert elapsed < 1.5
+    assert stream.sent < 50
+
+
+def test_daiso_total_timeout_is_capped_by_worker_deadline() -> None:
+    ctx = AiUsageContext(store=MemoryUsageStore())
+    # 남은 2초 - 여유 1.5초 → 이 호출의 전체 제한은 0.5초(설정값 5초보다 짧음)
+    ctx.deadline = time.monotonic() + 2.0
+    stream = _TrickleStream(count=60, size=10, delay=0.05)
+    started = time.monotonic()
+    result = _daiso_with_stream(stream, timeout_seconds=5.0, deadline=ctx).search_nearby_marts(
+        "서울"
+    )
+    assert result["fallback"] is True
+    assert time.monotonic() - started < 1.5
+
+
+def test_daiso_small_streamed_response_is_parsed() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"result": {"places": ["이마트"]}})
+
+    client = DaisoMcpClient(
+        timeout_seconds=2.0, enabled=True, transport=httpx.MockTransport(handler)
+    )
+    result = client.search_nearby_marts("서울")
+    assert result == {"ok": True, "fallback": False, "data": {"places": ["이마트"]}}
+
+
+def test_callback_stops_after_max_llm_calls_per_run() -> None:
+    assert menu_agent.MAX_LLM_CALLS_PER_RUN == 20
+    callback = menu_agent.build_usage_callback(
+        AiUsageContext(store=MemoryUsageStore()),
+        bucket=BUCKET_OPENAI_BULK,
+        model_name="m",
+        task_role="SUPERVISOR",
+    )
+    for _ in range(menu_agent.MAX_LLM_CALLS_PER_RUN):
+        callback.on_llm_start({}, ["p"])
+    with pytest.raises(menu_agent.LlmCallLimitExceeded) as info:
+        callback.on_chat_model_start({}, [[]])
+    classified = menu_agent._classify_ai_exception(info.value, stage="deep_research", elapsed_ms=1)
+    assert classified.code == "AI_RECURSION_LIMIT"
+
+
+def test_llm_call_cap_returns_recursion_limit_with_actual_model(
+    worker_client: TestClient,
+    worker_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 상한 0 → 다음 LLM 호출은 시작 콜백에서 멈추고 실제 OpenAI 요청은 나가지 않는다
+    monkeypatch.setattr(menu_agent, "MAX_LLM_CALLS_PER_RUN", 0)
+
+    def call_llm(captured: dict[str, Any]) -> None:
+        captured["llm"].invoke("다음 단계")
+        captured["after_llm"] = True
+
+    worker_env["action"] = call_llm
+    res = worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+    assert res.status_code == 502, res.text
+    error = res.json()["error"]
+    assert error["code"] == "AI_RECURSION_LIMIT"
+    # 진단 모델 이름은 이 실행이 실제로 쓴 버킷(openai_bulk)의 모델
+    assert error["details"]["model"] == settings.openai_bulk_model
+    assert error["details"]["usage"] == [_supervisor_usage_entry()]
+    assert "after_llm" not in worker_env
+
+
+def test_default_deadline_applies_when_request_has_none(worker_env: dict[str, Any]) -> None:
+    from app.worker import default_deadline_seconds
+
+    assert default_deadline_seconds() == 2 * settings.ai_menu_timeout_seconds
+    payload = WorkerRequest.model_validate(_payload())
+    assert payload.deadline_seconds is None
+    res = run_deepagents(
+        payload, received_at=time.monotonic() - default_deadline_seconds() - 1
+    )
+    assert res.status_code == 504
+    assert b"AI_TIMEOUT" in res.body
+
+
+def test_failure_log_has_type_and_scrubbed_hint_without_traceback(
+    worker_client: TestClient,
+    worker_env: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(_captured: dict[str, Any]) -> None:
+        raise RuntimeError("bad output sk-abcdefghijklmnop")
+
+    worker_env["action"] = fail
+    with caplog.at_level(logging.INFO, logger="app.worker"):
+        res = worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+    assert res.status_code == 502
+    records = [r for r in caplog.records if r.name == "app.worker"]
+    failure = next(r for r in records if "pipeline failed" in r.getMessage())
+    assert "RuntimeError" in failure.getMessage()
+    assert "[REDACTED]" in failure.getMessage()
+    assert "sk-abcdefghijklmnop" not in failure.getMessage()
+    assert failure.exc_info is None
+
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="app.worker"):
+        worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+    failure = next(
+        r for r in caplog.records if r.name == "app.worker" and "pipeline failed" in r.getMessage()
+    )
+    assert failure.exc_info is not None
+
+
+def test_client_disconnect_while_reading_body_is_quiet_and_releases_slot(
+    worker_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import asyncio
+
+    monkeypatch.setattr(settings, "py_ai_worker_max_concurrency", 1)
+    app = create_app()
+    messages = [
+        {"type": "http.request", "body": b'{"inventory": [', "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return messages.pop(0)
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": WORKER_PATH,
+        "raw_path": WORKER_PATH.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (TOKEN_HEADER.lower().encode(), TOKEN.encode()),
+            (b"content-type", b"application/json"),
+            (b"transfer-encoding", b"chunked"),
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 8100),
+    }
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(app(scope, receive, send))
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 499
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "llm" not in worker_env
+    # 슬롯(동시 실행 1개)이 풀려 다음 요청은 정상 실행된다
+    with TestClient(app) as client:
+        res = client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+    assert res.status_code == 200, res.text
