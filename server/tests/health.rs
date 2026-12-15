@@ -28,6 +28,25 @@ async fn health_reports_db_and_release_info() {
         assert_eq!(body["latest_android_version_name"], json!(null), "{meta}");
     }
     std::fs::write(dir.join("app-7.apk"), b"apk").unwrap();
+    // Phase 95: 0·음수·32비트 범위를 넘는 versionCode 는 알리지 않는다.
+    for code in ["0", "-3", "3000000000", "true"] {
+        std::fs::write(
+            dir.join("latest.json"),
+            format!(
+                r#"{{"versionCode": {code}, "versionName": "1.0.7", "fileName": "app-7.apk"}}"#
+            ),
+        )
+        .unwrap();
+        let body = app.get("/api/v1/health", None).await.json();
+        assert_eq!(body["latest_android_version_code"], json!(null), "{code}");
+        let r = app.get("/api/v1/releases/android/latest", None).await;
+        assert_ne!(r.status, 200, "{code}");
+    }
+    std::fs::write(
+        dir.join("latest.json"),
+        r#"{"versionCode": 7, "versionName": "1.0.7", "fileName": "app-7.apk"}"#,
+    )
+    .unwrap();
     let body = app.get("/api/v1/health", None).await.json();
     assert_eq!(body["latest_android_version_code"], 7);
     assert_eq!(body["latest_android_version_name"], "1.0.7");

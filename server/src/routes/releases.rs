@@ -91,6 +91,9 @@ pub(crate) fn py_str_or_empty(v: Option<&Value>) -> String {
     }
 }
 
+/// Phase 95: Android versionCode 상한 (Google Play 허용 최대값).
+const MAX_ANDROID_VERSION_CODE: i64 = 2_100_000_000;
+
 /// Python `int(x)` — 실패 시 None
 pub(crate) fn py_int(v: &Value) -> Option<i64> {
     match v {
@@ -148,7 +151,11 @@ pub(crate) fn load_latest_android_release_meta(
         let obj = data.as_object().ok_or("latest.json is not an object")?;
         let version_code = obj
             .get("versionCode")
+            .filter(|v| !v.is_boolean())
             .and_then(py_int)
+            // Phase 95: 앱은 versionCode 를 32비트 정수로 받으므로 Android 허용 범위(1~2,100,000,000)
+            // 밖의 값은 최신 버전 정보가 없는 것으로 본다 (`/health` 해석 실패 방지).
+            .filter(|c| (1..=MAX_ANDROID_VERSION_CODE).contains(c))
             .ok_or("invalid versionCode")?;
         let version_name = {
             let s = py_str_or_empty(obj.get("versionName"));

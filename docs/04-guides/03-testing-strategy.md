@@ -398,6 +398,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 95 반영** — `health.rs`에 `latest.json` versionCode `0`·`-3`·`3000000000`·`true`를 최신 정보 없음으로 보는지 확인 추가(테스트 수 변화 없음, SQLite·PostgreSQL 16 각각 304개 통과). 배포 워크플로 변경은 YAML 파싱과 셸 조각 로컬 확인.
 - **2026-12-15**: **Phase 94 반영** — 3.20절 신설(10개: `Phase94PoliciesTest` 8, `Phase94SavedStateTest` 2). 전체 `testDebugUnitTest` 473개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase94PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase94SavedStateTest.kt`)
 - **2026-12-15**: **Phase 93 반영** — 3.19절 신설(12개: `Phase93PoliciesTest` 11, `NotificationPreferencesTest` +1). 전체 `testDebugUnitTest` 475개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase93PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/datastore/NotificationPreferencesTest.kt`)
 - **2026-12-15**: **Phase 92 반영** — 3.18절 신설(16개: `Phase92PoliciesTest` 13, `Phase92ShoppingGoneTest` 3). 전체 `testDebugUnitTest` 463개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase92PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase92ShoppingGoneTest.kt`)

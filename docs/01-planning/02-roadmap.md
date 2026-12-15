@@ -1118,11 +1118,17 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 95: APK 배포 동시 실행, 재실행 순서, 최신 파일 이름, 버전 값 검사 (배포 워크플로·서버)
 2026-12-15 APK 배포·앱 내 업데이트 경로 검토에서 확인한 항목 중 배포 워크플로와 서버 쪽입니다.
-- [ ] **배포 동시 실행(중간)**: 연달아 push하거나 같은 커밋에 태그를 붙이면 두 배포가 동시에 돌아, 늦게 끝난 이전 빌드가 `latest.json`을 덮어써 새 버전 알림이 사라질 수 있음 → 워크플로 동시 실행 그룹(취소 없이 차례로), VM에서 기존보다 낮은 versionCode면 최신 정보를 바꾸지 않음
-- [ ] **실패한 배포 재실행(중간~낮음)**: Google Play 업로드가 VM 배포보다 먼저라, VM 단계에서 실패한 뒤 재실행하면 같은 versionCode로 Play가 거절해 VM 배포에 닿지 못함 → VM 배포를 먼저
-- [ ] **최신 정보가 덮어써지는 파일을 가리킴(낮음~중간)**: `latest.json`이 매번 덮어쓰는 `fridge-manager-latest.apk`를 가리켜, 정보를 받은 뒤 새 배포가 끝나면 해시가 맞지 않아 재시도도 계속 실패 → 버전별 파일 이름을 가리킴(최근 5개 보관), 고정 이름 파일은 웹 내려받기용으로 유지
-- [ ] **버전 값 검사(낮음)**: `latest.json`의 versionCode가 0·음수·지나치게 큰 값이어도 그대로 내보내 앱이 `/health`를 해석하지 못할 수 있음, 직접 실행 때 넣는 versionName에 줄바꿈·따옴표가 들어가면 환경 변수·JSON·HTML이 깨짐 → versionCode 1~2,100,000,000만 인정, versionName 형식 검사
-- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, 워크플로 YAML 검사
+- 보류: 앱 내 업데이터는 `REQUEST_INSTALL_PACKAGES` 없이는 설치할 수 없음(Play 정책으로 제거됨). 사이드로드용 빌드 변형과 서명 키(Play 앱 서명 사용 여부) 결정이 필요. `OCI_SSH_KNOWN_HOSTS` 미설정 시 실패로 바꾸는 것은 현재 Secret 설정을 확인할 수 없어 보류.
+- [x] **배포 동시 실행(중간)**: 연달아 push하거나 같은 커밋에 태그를 붙이면 두 배포가 동시에 돌아, 늦게 끝난 이전 빌드가 `latest.json`을 덮어써 새 버전 알림이 사라질 수 있음 → 워크플로 동시 실행 그룹(취소 없이 차례로), VM에서 기존보다 낮은 versionCode면 최신 정보를 바꾸지 않음
+  - 결과: `deploy-android-apk.yml`에 `concurrency: android-apk-deploy`(`cancel-in-progress: false`), VM 스크립트가 기존 `latest.json`의 versionCode가 더 높으면 `UPDATE_LATEST=false`로 바꿔 최신 정보·고정 이름 파일을 그대로 둠.
+- [x] **실패한 배포 재실행(중간~낮음)**: Google Play 업로드가 VM 배포보다 먼저라, VM 단계에서 실패한 뒤 재실행하면 같은 versionCode로 Play가 거절해 VM 배포에 닿지 못함 → VM 배포를 먼저
+  - 결과: Play 설정 확인·AAB 업로드 단계를 VM 배포 뒤로 옮김.
+- [x] **최신 정보가 덮어써지는 파일을 가리킴(낮음~중간)**: `latest.json`이 매번 덮어쓰는 `fridge-manager-latest.apk`를 가리켜, 정보를 받은 뒤 새 배포가 끝나면 해시가 맞지 않아 재시도도 계속 실패 → 버전별 파일 이름을 가리킴(최근 5개 보관), 고정 이름 파일은 웹 내려받기용으로 유지
+  - 결과: `latestFileName`을 버전별 `${APK_NAME}`으로, 웹 페이지 기본 버튼은 고정 이름 파일 유지. 5개 보관 정리에서 `latest.json`이 가리키는 파일은 제외(`set -o pipefail`에서 `grep` 빈 결과로 멈추지 않게 처리).
+- [x] **버전 값 검사(낮음)**: `latest.json`의 versionCode가 0·음수·지나치게 큰 값이어도 그대로 내보내 앱이 `/health`를 해석하지 못할 수 있음, 직접 실행 때 넣는 versionName에 줄바꿈·따옴표가 들어가면 환경 변수·JSON·HTML이 깨짐 → versionCode 1~2,100,000,000만 인정, versionName 형식 검사
+  - 결과: 서버 `load_latest_android_release_meta`가 불린·1~2,100,000,000 밖 versionCode를 거부(`/health`·`/releases` 모두 최신 정보 없음). 워크플로 `version_name` 입력을 `^[0-9A-Za-z.+-]{1,32}$`로 제한.
+- [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, 워크플로 YAML 검사
+  - 결과: `tests/health.rs`에 versionCode `0`·`-3`·`3000000000`·`true` 거부 확인 추가. 워크플로 YAML 파싱·셸 조각(`grep`/`sed` 추출, 빈 결과 파이프) 로컬 확인. 서버 SQLite·PostgreSQL 16 각각 304개 통과, `fmt`·`clippy -D warnings` 통과.
 
 ### Phase 96: 앱 내 업데이트 내려받기 취소, 최소 버전보다 낮은 최신 버전, 받은 APK 버전 확인 (Android)
 2026-12-15 APK 배포·앱 내 업데이트 경로 검토에서 확인한 항목 중 앱 쪽입니다.
@@ -1136,6 +1142,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 95 구현** — APK 배포: 동시 실행 그룹·낮은 versionCode면 최신 정보 유지, VM 배포를 Play 업로드보다 먼저, `latestFileName` 버전별 파일·가리키는 파일 정리 제외, `version_name` 형식 검사, 서버 versionCode 범위 검사. (`.github/workflows/deploy-android-apk.yml`, `server/src/routes/releases.rs`, `server/tests/health.rs`, `docs/04-guides/02-android-setup.md`)
 - **2026-12-15**: **Phase 95·96 등록(구현 전)** — APK 배포·앱 내 업데이트 검토: 배포 동시 실행, 재실행 순서, 최신 파일 이름, 버전 값 검사(워크플로·서버), 최소 버전보다 낮은 최신 버전·받은 APK 버전 확인, 내려받기 취소(Android). 앱 내 업데이터가 설치 권한 없이 동작하지 않는 점은 Play 정책·서명 결정이 필요해 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 94 구현** — 탭별 저장 상태(`rememberSaveableStateHolder`)와 메뉴 추천 조건·고른 재료 `rememberSaveable`, 무료 AI 없음 안내에 초기화 시각, 등록 초안(AI 가져오기 답변·대기열·입력값, 사진 제외)을 `SavedStateHandle`에 JSON으로 보존(100KB 상한), 진행 중 추천을 `AiMenuPreferences`에 기억해 다시 켜면 이어서 확인(새 요청 없음, 24시간·로그아웃 때 삭제), 늦은 추천 목록 새로고침이 방금 성공한 추천을 지우지 않음, 체크박스·스위치 이름·48dp·가져오기 라벨·링크 열 앱 없음 안내. JVM 테스트 10개 추가(전체 473개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase24Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 94 등록(구현 전)** — Android AI 메뉴·가져오기 화면 검토: 추천 입력 유실, 무료 AI 초기화 시각 누락, 가져오기 대기열 유실, 진행 중 추천 기억, 늦은 목록 덮어쓰기, 접근성·링크. (`docs/01-planning/02-roadmap.md`)

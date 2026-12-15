@@ -141,7 +141,8 @@ keytool -genkeypair -v \
    - 프로세스 생존, Logcat `FATAL EXCEPTION`/`ANR` 0건, UI 정상 렌더링을 검증하며, 실패 시 OCI 배포를 중단합니다.
 4. **OCI 서버 배포 및 `latest` 자동 승격 (스모크 게이트 통과 시)**:
    - `scp`로 서명된 `fridge-manager-v{versionName}-b{versionCode}.apk`를 OCI VM `server/releases/`에 업로드하고 `latest.json`(`sha256` 포함)을 갱신합니다.
-   - 최근 5개 버전만 유지하도록 구버전 APK를 자동 정리합니다.
+   - 최근 5개 버전만 유지하도록 구버전 APK를 자동 정리합니다(`latest.json`이 가리키는 파일은 프리뷰 배포가 이어져도 남김).
+   - **Phase 95**: 워크플로는 동시 실행 그룹(`android-apk-deploy`, 진행 중 배포는 취소하지 않고 차례로)으로 돌고, VM에 이미 더 높은 versionCode의 `latest.json`이 있으면 최신 정보를 바꾸지 않습니다. `latest.json`의 `latestFileName`은 덮어쓰지 않는 버전별 파일을 가리켜, 정보를 받은 뒤 새 배포가 끝나도 해시가 맞는 파일을 받을 수 있습니다(고정 이름 `fridge-manager-latest.apk`는 웹 내려받기용으로 유지). VM 배포를 Google Play 업로드보다 먼저 해, VM 단계에서 실패한 배포를 재실행해도 같은 versionCode를 Play가 거절하기 전에 VM 배포가 끝납니다. 직접 실행 때 넣는 `version_name`은 `^[0-9A-Za-z.+-]{1,32}$`만 허용합니다. 서버는 versionCode가 1~2,100,000,000 밖이거나 불린이면 최신 버전 정보가 없는 것으로 봅니다.
 5. **업데이트 안내 및 보안 검증 (`InAppApkUpdater`)**:
    - **Play 배포 기본 모드 (`BuildConfig.ENABLE_IN_APP_APK_UPDATER = false`)**: Google Play 정책 준수를 위해 앱 내 APK 자가 다운로드를 비활성화하고, 새 버전 감지 시 **`Google Play로 이동`** 버튼을 제공합니다.
    - **사이드로드 전용 빌드 (`-PENABLE_IN_APP_APK_UPDATER=true`)**: 로그인 후 인증된 `/api/v1/releases/android/latest`에서 메타데이터를 받아 리다이렉트가 비활성화된 전용 `OkHttpClient`로 다운로드하며, **API 호스트·`/api/v1/releases/` 경로 고정, 100MB 용량 상한, SHA-256 상수시간 무결성 검증, `PackageManager` 패키지명·서명 인증서 일치 검증**을 모두 통과한 경우에만 설치를 실행합니다(브라우저 폴백 제거).
@@ -160,6 +161,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 95 — APK 배포 동시 실행 그룹·낮은 versionCode면 최신 정보 유지, VM 배포를 Play 업로드보다 먼저, `latestFileName`을 버전별 파일로·가리키는 파일 정리 제외, `version_name` 형식 검사, 서버 versionCode 범위 검사 | `.github/workflows/deploy-android-apk.yml`, `server/src/routes/releases.rs` |
 | 2026-12-15 | Phase 89 — 토큰 함께 암호화·일시 오류에 키 삭제 안 함, 복호화 결과 3분류·일시 오류 재시도·암호문 캐시, DataStore 손상 시 빈 설정 | `android/app/src/main/java/com/fridge/manager/core/datastore/TokenCipher.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenStorage.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenReadPolicy.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/DataStoreCorruption.kt` |
 | 2026-12-15 | Phase 77 — APK 다운로드 401이면 공용 갱신 경로로 한 번 갱신 후 재시도, 다운로드 중복 요청 무시·남은 APK 정리, 강제 업데이트 여부 먼저 판단 | `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-09 | Phase 25 백엔드 Rust 전환 반영 — 네트워크 갱신 설명의 서버 명칭 갱신(REST 계약 동일, 앱 변경 없음) | `docs/04-guides/02-android-setup.md` |
