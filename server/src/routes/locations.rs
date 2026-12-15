@@ -179,8 +179,9 @@ async fn create_location(
     check_enum(&["body", "storage_type"], &storage_type, STORAGE_TYPES)?;
     let icon = blank_to_none(body.icon);
     check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
-    let sort_order = body.sort_order.unwrap_or(0);
-    check_sort_order(&["body", "sort_order"], sort_order)?;
+    if let Some(v) = body.sort_order {
+        check_sort_order(&["body", "sort_order"], v)?;
+    }
     let household_id = member.household_id;
 
     let mut tx = state.db.begin().await?;
@@ -202,6 +203,30 @@ async fn create_location(
             ));
         }
     }
+    // Phase 86: 정렬 순서를 보내지 않으면 같은 상위의 마지막 순서 + 1 (카테고리와 같은 규칙). 전에는 모두 0 이라
+    // 같은 순서끼리 겹쳐 앱의 위·아래 이동이 반대로 움직였다.
+    let sort_order = match body.sort_order {
+        Some(v) => v,
+        None => {
+            let max = match body.parent_id {
+                Some(pid) => {
+                    tx.scalar_i64(
+                        "SELECT COALESCE(MAX(sort_order), -1) FROM storage_locations WHERE household_id = $1 AND parent_id = $2",
+                        params![household_id, pid],
+                    )
+                    .await?
+                }
+                None => {
+                    tx.scalar_i64(
+                        "SELECT COALESCE(MAX(sort_order), -1) FROM storage_locations WHERE household_id = $1 AND parent_id IS NULL",
+                        params![household_id],
+                    )
+                    .await?
+                }
+            };
+            (max + 1).min(i64::from(i32::MAX))
+        }
+    };
     let now = utc_now();
     let id = tx
         .insert_returning_id(
@@ -400,6 +425,24 @@ async fn delete_location(
             .await?
             .is_some();
 
+    // Phase 86: 마지막 보관 장소(지우면 가구에 장소가 하나도 남지 않음)는 지울 수 없다. 앱이 "비어 있음"으로
+    // 안내한 뒤 서버가 "하위 장소나 품목이 있어"로 거절하던 모순을 코드로 구분한다.
+    let remaining_after = match strategy.as_str() {
+        "cascade" => {
+            let doomed = collect_descendant_ids(&locations, location_id);
+            locations.iter().filter(|l| !doomed.contains(&l.id)).count()
+        }
+        "move" => usize::MAX,
+        _ => locations.len().saturating_sub(1),
+    };
+    if remaining_after == 0 {
+        return Err(AppError::new(
+            "LAST_LOCATION",
+            "마지막 보관 장소는 삭제할 수 없습니다. 다른 보관 장소를 먼저 만들어 주세요.",
+            409,
+        ));
+    }
+
     let mut cascade_media_keys: Vec<String> = Vec::new();
     match strategy.as_str() {
         "restrict" => {
@@ -497,12 +540,35 @@ async fn delete_location(
             let rows = tx
                 .fetch_all(
                     &format!(
-                        "SELECT id, detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id{lock_items}"
+                        "SELECT id, status, detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id{lock_items}"
                     ),
                     id_params.clone(),
                 )
                 .await?;
-            for r in &rows {
+            // Phase 86: 소비·폐기로 끝난 품목(통계 기록)은 지우지 않고 지우는 트리 밖의 상위 장소(없으면 트리 밖
+            // 가장 먼저 만든 장소)로 옮긴다. 마지막 장소 검사로 트리 밖 장소는 항상 있다.
+            let keep_at = target.parent_id.or_else(|| {
+                locations
+                    .iter()
+                    .filter(|l| !descendants.contains(&l.id))
+                    .map(|l| l.id)
+                    .min()
+            });
+            if let Some(dest) = keep_at {
+                let mut move_params = vec![Value::from(dest)];
+                move_params.extend(id_params.iter().cloned());
+                tx.execute(
+                    &format!(
+                        "UPDATE items SET location_id = $1 WHERE location_id IN ({}) AND status <> 'ACTIVE'",
+                        placeholders(2, ids.len())
+                    ),
+                    move_params,
+                )
+                .await?;
+            }
+            for r in rows.iter().filter(|r| {
+                keep_at.is_none() || r.get::<String>("status").is_ok_and(|s| s == "ACTIVE")
+            }) {
                 let keys: Vec<String> = [
                     r.get::<Option<String>>("detail_image_key")?,
                     r.get::<Option<String>>("thumb_image_key")?,

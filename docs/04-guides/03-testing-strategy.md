@@ -360,6 +360,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 86 반영** — 통합 2개(`inventory_locations_items.rs` `phase86_location_sort_order_cascade_keeps_history_last_location`, `ai_py_worker.rs` `worker_crash_records_estimate_and_hint_is_not_exposed`), 워커 전송 오류 테스트에 `sent` 필드 반영. 단위 69개 + 통합 222개 = 291개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 85 반영** — 통합 3개(`ai_menu_api.rs` `interrupted_jobs_failed_on_startup_and_detail_reaps_stale`·`failed_job_message_omits_provider_error_text`, `ai_menu_agent.rs` `synthesis_timeout_records_reservation_estimate`). 단위 69개 + 통합 220개 = 289개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 84 반영** — 3.15절 신설(17개: `Phase84PoliciesTest` 12, `LoginHouseholdCheckAndCategoryGuardTest` 5). 전체 `testDebugUnitTest` 404개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase84PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LoginHouseholdCheckAndCategoryGuardTest.kt`)
 - **2026-12-15**: **Phase 83 반영** — 통합 3개(`phase83_hardening.rs`: 월별 통계 오래된 달, 사진 원자 저장·본문 오류 `400`·크기 초과 `413`, 카테고리 확인 공유 잠금이 배타 잠금을 막음(PostgreSQL)). 단위 69개 + 통합 217개 = 286개, SQLite·PostgreSQL 16 각각 통과.

@@ -438,6 +438,7 @@ async fn worker_failures_fall_back_to_fast_pipeline() {
             Err(WorkerError::Transport {
                 message: "operation timed out".into(),
                 timeout: true,
+                sent: true,
             }),
             0,
         ),
@@ -446,6 +447,7 @@ async fn worker_failures_fall_back_to_fast_pipeline() {
             Err(WorkerError::Transport {
                 message: "connection refused".into(),
                 timeout: false,
+                sent: false,
             }),
             0,
         ),
@@ -522,6 +524,7 @@ async fn worker_transport_timeout_records_reservation_estimate() {
         Err(WorkerError::Transport {
             message: "operation timed out".into(),
             timeout: true,
+            sent: true,
         }),
     )
     .await;
@@ -542,6 +545,7 @@ async fn worker_transport_timeout_records_reservation_estimate() {
         Err(WorkerError::Transport {
             message: "connection refused".into(),
             timeout: false,
+            sent: false,
         }),
     )
     .await;
@@ -914,4 +918,57 @@ async fn http_worker_timeout_and_connection_failure_are_transport_errors() {
         matches!(err, WorkerError::InvalidResponse { .. }),
         "{err:?}"
     );
+}
+
+/// Phase 86: 요청을 보낸 뒤 연결이 끊기거나(워커 메모리 부족 종료 등) 사용량 없는 깨진 응답도 예약 추정치로
+/// 기록한다. 워커 오류 원문(`hint`)·예외 타입은 사용자 오류 `details` 에 싣지 않는다.
+#[tokio::test]
+async fn worker_crash_records_estimate_and_hint_is_not_exposed() {
+    let s = deep_settings(|_| {});
+    for reply in [
+        Err(WorkerError::Transport {
+            message: "connection reset by peer".into(),
+            timeout: false,
+            sent: true,
+        }),
+        Err(WorkerError::InvalidResponse {
+            message: "EOF while parsing".into(),
+            usage: vec![],
+        }),
+    ] {
+        let r = run(s.clone(), reply).await;
+        r.result.unwrap();
+        let est = r
+            .store
+            .snapshot()
+            .into_iter()
+            .filter(|e| e.task_role == TASK_TIMEOUT_ESTIMATE)
+            .count();
+        assert_eq!(est, 1);
+        assert!(r.ctx.reservations.is_empty().await);
+    }
+
+    let err = WorkerError::Status {
+        status: 401,
+        code: Some("AI_AUTH_ERROR".into()),
+        message: "AI 인증 오류".into(),
+        details: serde_json::from_value(json!({
+            "hint": "Incorrect API key provided: sk-proj-***xyz",
+            "error_type": "AuthenticationError",
+            "stage": "supervisor",
+            "usage": []
+        }))
+        .unwrap(),
+        usage: vec![],
+    };
+    match fridge_server::ai::agent::classify_worker_error(&err) {
+        fridge_server::ai::agent::DeepAgentsFailure::Fatal(e) => {
+            assert_eq!(e.code, "AI_AUTH_ERROR");
+            assert!(e.details.get("hint").is_none(), "{:?}", e.details);
+            assert!(e.details.get("error_type").is_none());
+            assert!(e.details.get("usage").is_none());
+            assert_eq!(e.details["stage"], "supervisor");
+        }
+        other => panic!("expected fatal, got {other:?}"),
+    }
 }

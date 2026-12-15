@@ -39,7 +39,12 @@ pub struct WorkerSuccess {
 #[derive(Debug, Clone)]
 pub enum WorkerError {
     /// 연결 실패 / 타임아웃 / 본문 수신 실패.
-    Transport { message: String, timeout: bool },
+    Transport {
+        message: String,
+        timeout: bool,
+        /// Phase 86: 요청을 보낸 뒤의 실패(연결 끊김·본문 수신 실패 등). 연결 자체가 실패하면 `false`.
+        sent: bool,
+    },
     /// 비 2xx 응답. `code` 는 `error.code` (본문이 에러 포맷이 아니면 None).
     Status {
         status: u16,
@@ -64,6 +69,17 @@ impl WorkerError {
         }
     }
 
+    /// Phase 86: 워커가 이미 LLM 토큰을 썼을 수 있는데 사용량을 받지 못한 실패
+    /// (시간 초과, 요청을 보낸 뒤 연결이 끊김 — 워커 메모리 부족 종료 등, 사용량 없는 깨진 응답).
+    /// 호출한 쪽이 예약 추정치로 기록한다. 연결 자체 실패는 호출이 없었으므로 제외.
+    pub fn may_have_consumed(&self) -> bool {
+        match self {
+            WorkerError::Transport { timeout, sent, .. } => *timeout || *sent,
+            WorkerError::InvalidResponse { usage, .. } => usage.is_empty(),
+            WorkerError::Status { .. } => false,
+        }
+    }
+
     pub fn code(&self) -> Option<&str> {
         match self {
             WorkerError::Status { code, .. } => code.as_deref(),
@@ -75,7 +91,9 @@ impl WorkerError {
 impl std::fmt::Display for WorkerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            WorkerError::Transport { message, timeout } => {
+            WorkerError::Transport {
+                message, timeout, ..
+            } => {
                 if *timeout {
                     write!(f, "worker timeout: {message}")
                 } else {
@@ -241,12 +259,14 @@ impl PyWorkerApi for HttpPyWorker {
         let timeout = settings.py_ai_worker_timeout();
         let transport = |e: reqwest::Error| WorkerError::Transport {
             timeout: e.is_timeout(),
+            sent: !e.is_connect(),
             message: e.to_string(),
         };
         let resp = self
             .http
             .post(&url)
-            .header(WORKER_TOKEN_HEADER, settings.py_ai_worker_token.as_str())
+            // Phase 86: 워커는 토큰 앞뒤 공백을 지우고 비교하므로 같은 값을 보낸다(.env 끝 공백·CR).
+            .header(WORKER_TOKEN_HEADER, settings.py_ai_worker_token.trim())
             .timeout(timeout)
             .json(body)
             .send()

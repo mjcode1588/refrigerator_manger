@@ -744,3 +744,112 @@ async fn phase80_location_delete_icon_default_category_and_move_rules() {
         .await;
     assert_eq!(r.status, 201, "{}", r.text());
 }
+
+/// Phase 86: 정렬 순서를 보내지 않은 새 장소는 같은 상위의 마지막 + 1, `cascade` 삭제는 끝난 품목(통계 기록)을
+/// 트리 밖으로 옮겨 남기고, 마지막 보관 장소는 `409 LAST_LOCATION`.
+#[tokio::test]
+async fn phase86_location_sort_order_cascade_keeps_history_last_location() {
+    let app = TestApp::new().await;
+    let (t, hh) = app.seed_owner_household().await;
+    let t = t.as_str();
+    let base = format!("/api/v1/households/{hh}/locations");
+    let items = format!("/api/v1/households/{hh}/items");
+    let flat = app
+        .get(&format!("{base}?format=flat"), Some(t))
+        .await
+        .json();
+    let root_max = flat
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| l["parent_id"].is_null())
+        .map(|l| l["sort_order"].as_i64().unwrap())
+        .max()
+        .unwrap();
+    let veranda = app
+        .post(
+            &base,
+            Some(t),
+            json!({"name": "베란다", "storage_type": "CUSTOM"}),
+        )
+        .await
+        .json();
+    assert_eq!(veranda["sort_order"], root_max + 1);
+    let veranda_id = veranda["id"].as_i64().unwrap();
+    let shelf = app
+        .post(
+            &base,
+            Some(t),
+            json!({"name": "선반", "parent_id": veranda_id}),
+        )
+        .await
+        .json();
+    assert_eq!(shelf["sort_order"], 0);
+    let shelf2 = app
+        .post(
+            &base,
+            Some(t),
+            json!({"name": "선반2", "parent_id": veranda_id}),
+        )
+        .await
+        .json();
+    assert_eq!(shelf2["sort_order"], 1);
+    let explicit = app
+        .post(&base, Some(t), json!({"name": "명시", "sort_order": 7}))
+        .await
+        .json();
+    assert_eq!(explicit["sort_order"], 7);
+
+    // 선반에 진행 중 1개 + 소비 1개
+    let shelf_id = shelf["id"].as_i64().unwrap();
+    let mk = |name: &str| json!({"location_id": shelf_id, "name": name, "quantity": 1});
+    let active = app.post(&items, Some(t), mk("진행중")).await.json()["id"]
+        .as_i64()
+        .unwrap();
+    let done = app.post(&items, Some(t), mk("다씀")).await.json()["id"]
+        .as_i64()
+        .unwrap();
+    let r = app
+        .post(&format!("{items}/{done}/consume"), Some(t), json!({}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    let r = app
+        .delete(&format!("{base}/{veranda_id}?strategy=cascade"), Some(t))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        app.get(&format!("{items}/{active}"), Some(t)).await.status,
+        404
+    );
+    let kept = app.get(&format!("{items}/{done}"), Some(t)).await;
+    assert_eq!(kept.status, 200, "{}", kept.text());
+    assert_eq!(kept.json()["status"], "CONSUMED");
+    let flat = app
+        .get(&format!("{base}?format=flat"), Some(t))
+        .await
+        .json();
+    let kept_loc = kept.json()["location_id"].as_i64().unwrap();
+    assert!(flat.as_array().unwrap().iter().any(|l| l["id"] == kept_loc));
+
+    // 마지막 보관 장소: 다른 장소를 모두 지운 뒤
+    let mut ids: Vec<(i64, bool)> = flat
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["id"].as_i64().unwrap(), l["parent_id"].is_null()))
+        .collect();
+    ids.sort();
+    let roots: Vec<i64> = ids.iter().filter(|(_, r)| *r).map(|(i, _)| *i).collect();
+    for id in &roots[1..] {
+        let r = app
+            .delete(&format!("{base}/{id}?strategy=cascade"), Some(t))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    let r = app
+        .delete(&format!("{base}/{}?strategy=cascade", roots[0]), Some(t))
+        .await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert_eq!(r.error_code(), "LAST_LOCATION");
+}

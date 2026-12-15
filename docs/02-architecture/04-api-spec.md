@@ -89,9 +89,9 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/locations` | 가구의 전체 보관 장소 트리 조회 (`flat` 또는 `tree` 포맷) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/locations` | 새 보관 장소/하위 구역 생성 (`parent_id`, `storage_type`, `icon`, `sort_order` 선택) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/locations` | 새 보관 장소/하위 구역 생성 (`parent_id`, `storage_type`, `icon`, `sort_order` 선택) **Phase 86**: `sort_order`를 보내지 않으면 같은 상위의 마지막 순서 + 1 | `MEMBER`+ |
 | `PATCH` | `/households/{household_id}/locations/{location_id}` | 이름, 보관 유형(`storage_type`), 아이콘, 정렬 순서, `parent_id`(이동, `change_parent=true`로 최상위 승격 가능) 수정 **Phase 80: `icon`은 보내지 않으면 유지, `null`·`""`이면 지움** | `MEMBER`+ |
-| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`, `move_to_location_id` 선택). `restrict`에서 하위 장소·품목이 있으면 `409 LOCATION_NOT_EMPTY` — 같은 장소에 품목을 넣는 요청과 동시에 오면 먼저 끝난 쪽이 이기고(품목이 먼저면 `409`, 삭제가 먼저면 품목 등록이 `404 LOCATION_NOT_FOUND`), 품목이 조용히 함께 삭제되지 않음(Phase 60) **Phase 80: `restrict`는 진행 중 품목·하위 장소만 막고, 소비·폐기 기록은 상위 장소(없으면 가장 먼저 만든 다른 장소)로 옮긴 뒤 삭제** | `MEMBER`+ |
+| `DELETE` | `/households/{household_id}/locations/{location_id}` | 보관 장소 삭제 (`strategy=restrict\|move\|cascade`, `move_to_location_id` 선택). `restrict`에서 하위 장소·품목이 있으면 `409 LOCATION_NOT_EMPTY` — 같은 장소에 품목을 넣는 요청과 동시에 오면 먼저 끝난 쪽이 이기고(품목이 먼저면 `409`, 삭제가 먼저면 품목 등록이 `404 LOCATION_NOT_FOUND`), 품목이 조용히 함께 삭제되지 않음(Phase 60) **Phase 80: `restrict`는 진행 중 품목·하위 장소만 막고, 소비·폐기 기록은 상위 장소(없으면 가장 먼저 만든 다른 장소)로 옮긴 뒤 삭제** **Phase 86: `cascade`도 소비·폐기 기록은 지우는 트리 밖 상위 장소(없으면 트리 밖 가장 먼저 만든 장소)로 옮겨 남기고 진행 중 품목·하위 장소만 삭제. 지우면 장소가 하나도 남지 않는 삭제(`restrict`·`cascade`)는 `409 LAST_LOCATION`** | `MEMBER`+ |
 
 ### 2.4.1 커스텀 카테고리 (`categories`)
 | Method | Endpoint | 설명 | 권한 |
@@ -559,6 +559,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 86** — 보관 장소 생성 `sort_order` 기본값(마지막 + 1), `cascade` 삭제의 소비·폐기 기록 보존, 마지막 장소 삭제 `409 LAST_LOCATION` | `server/src/routes/locations.rs` |
 | 2026-12-15 | **Phase 85** — 메뉴 추천 단건·목록 조회도 5분 넘은 `RUNNING`을 `FAILED`(`AI_JOB_STALE`)로 정리, 서버 시작 때 남은 작업 정리, 실패 작업 `error_message`에 제공자 오류 원문 미포함 | `server/src/routes/menu_recommendations.rs`, `server/src/main.rs` |
 | 2026-12-15 | **Phase 83** — 사진 업로드 본문 읽기 오류 `400 MEDIA_UPLOAD_INCOMPLETE`(크기 초과만 `413`), 사진 저장 임시 파일→이름 바꾸기, 월별 통계 오래된 달 `500` 수정 | `server/src/routes/media.rs`, `server/src/services/media.rs`, `server/src/routes/items.rs` |
 | 2026-12-15 | Phase 82 — 앱 동작 메모: 진단 리포트 전송 성공 시 보낸 기록 삭제, 의견 보내기는 성공했을 때만 입력란 비움(API 변경 없음) | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/DiagnosticLogStore.kt` |

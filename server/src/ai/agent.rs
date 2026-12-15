@@ -1724,7 +1724,13 @@ pub async fn build_worker_request(
     ctx: &AiUsageContext,
 ) -> AppResult<Value> {
     Ok(json!({
-        "inventory": input.inventory.iter().map(inventory_row_json).collect::<Vec<_>>(),
+        // Phase 86: 워커 스키마 상한(2000개)을 넘으면 항상 422 로 폴백하므로 앞에서 자른다.
+        "inventory": input
+            .inventory
+            .iter()
+            .take(WORKER_MAX_INVENTORY)
+            .map(inventory_row_json)
+            .collect::<Vec<_>>(),
         "request": input.request.to_json(),
         "resolved_region": input.resolved_region,
         "preferred_marts": input.preferred_marts,
@@ -1735,7 +1741,8 @@ pub async fn build_worker_request(
         "household_id": ctx.household_id,
         "recommendation_id": ctx.recommendation_id,
         // Phase 66: 워커가 이 시간 안에 스스로 멈추고 504 AI_TIMEOUT(사용량 포함)으로 응답
-        "deadline_seconds": ctx.settings.py_ai_worker_deadline_seconds(),
+        // Phase 86: 워커 스키마 상한(3600초)
+        "deadline_seconds": ctx.settings.py_ai_worker_deadline_seconds().min(3600),
     }))
 }
 
@@ -1781,6 +1788,9 @@ async fn record_worker_usage(
 /// 워커 오류 응답 → (폴백 / 실패) 분류. 레거시 `generate_menu_recommendation` 의 deepagents 분기와 동일:
 /// LLM 인증 오류와 NO_FRIDGE_ONLY_MENU_FOUND 는 실패, 그 외(AI_NOT_CONFIGURED, 쿼터 소진, 5xx,
 /// 타임아웃, 워커 토큰 불일치 등)는 fast 폴백.
+/// 워커 요청 스키마의 `inventory` 최대 개수 (`legacy/fastapi-server/app/worker.py`)
+const WORKER_MAX_INVENTORY: usize = 2000;
+
 pub fn classify_worker_error(err: &WorkerError) -> DeepAgentsFailure {
     if let WorkerError::Status {
         status,
@@ -1793,6 +1803,11 @@ pub fn classify_worker_error(err: &WorkerError) -> DeepAgentsFailure {
     {
         let mut details = details.clone();
         details.remove("usage");
+        // Phase 86: 워커 예외 원문(`hint`)·예외 타입은 사용자 오류에 싣지 않고 로그에만 남긴다.
+        if let Some(hint) = details.remove("hint") {
+            tracing::warn!("AI worker {code}: {hint}");
+        }
+        details.remove("error_type");
         let mut e = AppError::new(code.clone(), message.clone(), *status);
         e.details = details;
         return DeepAgentsFailure::Fatal(e);
@@ -1848,7 +1863,8 @@ pub async fn run_deepagents_via_worker(
             return Err(DeepAgentsFailure::Fatal(e));
         }
     };
-    if let Err(WorkerError::Transport { timeout: true, .. }) = &outcome {
+    if matches!(&outcome, Err(e) if e.may_have_consumed()) {
+        // Phase 86: 요청을 보낸 뒤 연결이 끊기거나(워커 메모리 부족 종료 등) 응답이 깨져 사용량이 없을 때도 같다.
         // Phase 56: 시간 초과로 끊기면 워커가 보고하던 사용량을 받지 못한다. 워커 쪽 LLM 은 이미
         // 토큰을 썼을 수 있으므로 예약 추정치로 보수적으로 기록한 뒤 예약을 푼다.
         ctx.record_reservation_estimate(&reservation).await;

@@ -36,7 +36,8 @@
 - **삭제 정책**: 하위 보관 장소나 보관 중인 품목(`ACTIVE`)이 존재할 경우 실수 방지를 위해 3가지 중 선택:
   1. `restrict` (기본값): 하위 항목이 있으면 삭제 거부 (비어있는 장소는 즉시 확인 후 삭제)
   2. `move`: 하위 장소/품목을 지정한 다른 장소(또는 상위 장소)로 이동 후 삭제 (앱에서 이동 대상 피커 제공)
-  3. `cascade`: 하위 장소 및 소속 품목 일괄 삭제 (2차 확인 다이얼로그 필수)
+  3. `cascade`: 하위 장소 및 소속 품목 일괄 삭제 (2차 확인 다이얼로그 필수). **Phase 86**: 소비·폐기로 끝난 품목(월별 통계 기록)은 지우지 않고 지우는 트리 밖 상위 장소(없으면 트리 밖 가장 먼저 만든 장소)로 옮김
+  - **마지막 보관 장소 (Phase 86)**: 지우면 가구에 장소가 하나도 남지 않는 삭제는 `409 LAST_LOCATION`. 새 장소는 정렬 순서를 보내지 않으면 같은 상위의 마지막 순서 + 1(위·아래 이동이 겹치지 않음)
 - **동시 변경 안전성 (Phase 60)**: 가족 여러 명이 같은 가구를 동시에 바꿔도 트리와 품목이 깨지지 않도록 서버가 직렬화함(PostgreSQL 기준, SQLite는 쓰기 트랜잭션이 원래 직렬화됨).
   - 보관 장소 생성(상위 지정)·이동·삭제와 카테고리 생성·수정은 판단 전에 가구 단위 잠금(`pg_advisory_xact_lock`, 보관 장소·카테고리 범위 분리)을 잡음 → 두 장소를 동시에 서로의 하위로 옮겨도 하나만 성공(`LOCATION_CYCLE_DETECTED`), 같은 이름 카테고리 동시 추가도 하나만 성공(`CATEGORY_NAME_DUPLICATE`).
   - 삭제는 대상 장소 행을 `FOR UPDATE`로 잠근 뒤 비어 있는지 확인함. 품목 등록·이동·`냉장고에 넣기`는 장소 행을 `FOR KEY SHARE`로 조회하므로, 동시에 오면 먼저 끝난 쪽 기준으로 `restrict` 삭제가 거부되거나 품목 쪽이 `404 LOCATION_NOT_FOUND`가 됨. 이전에는 확인과 삭제 사이에 들어온 품목이 FK `ON DELETE CASCADE`로 조용히 함께 지워질 수 있었음(FK 정의는 그대로 두고 잠금으로 해결).
@@ -187,6 +188,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 86: 새 장소 정렬 순서 기본값, `cascade` 삭제 소비·폐기 기록 보존, 마지막 장소 `409 LAST_LOCATION` | `server/src/routes/locations.rs` |
 | 2026-12-15 | Phase 84 — 카테고리 목록 가구별 변경 번호(추가·수정은 Room에 바로 반영, 늦은 목록 응답이 새 카테고리를 지우지 않음), 내보내진 가구 저장 데이터 삭제, 필터 `초기화`가 검색어도 지움, 화면에 보이는 동안 KST 자정에 D-day 재계산 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/KstToday.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 83: 카테고리 확인 공유 잠금(삭제 경합 방지), 월별 통계 오래된 달 `500` 수정 | `server/src/services/categories.rs`, `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | Phase 72 — 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거, 가구 전환 뒤 이전 가구 결과(다시 담기 안내·통계·이력·등록 초안 초기화) 반영 안 함 | `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
