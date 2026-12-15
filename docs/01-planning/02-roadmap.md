@@ -1305,12 +1305,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
 - 보류: 응답 유실 후 다시 등록 시 중복 품목(요청 id 기반 중복 방지 — 서버 열 추가 필요)
 
+### Phase 109: 텍스트 입력 정규화 — AI 장보기 수량 검사, 한글 NFC, 보이지 않는 문자·제어 문자, 날짜 범위, 카테고리 대소문자 (서버)
+2026-12-15 서버 텍스트 입력 검토 결과입니다. 앞뒤 공백 제거·길이(코드 포인트, 열 크기와 일치)·검색 와일드카드 이스케이프·정렬 값 제한·숫자 NaN 거부는 문제 없음.
+- [ ] **AI 장보기 수량 검사(높음)**: 메뉴 추천의 부족 재료 장보기 추가가 공통 수량 규칙(소수 2자리 반올림·상한)을 건너뛰어 PG에서 큰 값은 500, `0.001`은 수량 0으로 저장 → 공통 `quantity_rule` 적용
+- [ ] **한글 NFC(중간)**: 정규화가 없어 macOS·iOS에서 붙여 넣은 NFD 한글이 중복 검사·검색·길이 제한을 피함 → 입력 문자열을 NFC로 통일
+- [ ] **보이지 않는 문자·제어 문자(중간)**: 폭 없는 공백(U+200B 등)·BOM이 공백 제거를 통과해 빈 것처럼 보이는 이름·중복 생성, 한 줄 필드에 줄바꿈·제어 문자 허용 → 형식 문자 제거 후 공백 제거, 한 줄 필드의 제어 문자 422(메모·의견 본문은 줄바꿈·탭 허용)
+- [ ] **날짜 범위(중간)**: 기원전 날짜는 PG에서 500, 0년·먼 미래 날짜는 저장 → 1900-01-01~9999-12-31 밖이면 422
+- [ ] **카테고리 이름 대소문자(낮음)**: `Snack`과 `snack`이 함께 생김 → 대소문자 무시 비교
+- [ ] **빈 앱 버전·메모 길이 순서(낮음)**: 공백뿐인 `app_version`이 빈 문자열로 저장, 묶음 메모는 공백 제거 전에 길이 검사 → 공백 제거 먼저
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- 보류: 개발 로그인 동시 같은 별명 500(개발 전용), 합치기 단위 대소문자, SQLite `LOWER()` 영문 외 차이
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 109 등록(구현 전)** — 서버 텍스트 입력 검토: AI 장보기 수량 검사, 한글 NFC, 보이지 않는 문자·제어 문자, 날짜 범위, 카테고리 대소문자, 공백 제거 순서. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 108 등록(구현 전)** — 품목 등록·사진 흐름 검토: 압축 중 화면 이탈 시 등록 버튼 멈춤, 등록 두 번 누름, 사진 오류 원문, 수정 시트 새 사진 회전, 사진 크기 한도 설정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 107 구현** — 무료 AI 없음 안내의 초기화 시각에서 한도 0으로 끈 칸 제외, 장보기 체크는 누르는 즉시 기기에 반영하고 서버 보내기만 품목별 차례(거절 시 되돌리기는 가장 나중 탭 요청일 때만), 대기 체크 보내기도 같은 품목별 차례를 거치고 차례 안에서 대기 값을 다시 읽음. 테스트 11개 추가(전체 555개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/Phase107Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/KeyedSerialRunner.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/04-shopping-list.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 107 등록(구현 전)** — Phase 99~105 회귀 검토: 꺼진 AI 칸 초기화 시각, 체크 화면 반영 지연, 다시 연결 시 보내기와 체크 경합. (`docs/01-planning/02-roadmap.md`)
