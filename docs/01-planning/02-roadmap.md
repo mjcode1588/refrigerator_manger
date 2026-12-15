@@ -1402,12 +1402,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase113PoliciesTest` 13개·`Phase113ChunkedMoveTest` 2개(Robolectric·메모리 Room·MockWebServer, 120개를 50·50·20으로 보내고 두 번째 묶음 `409`에서 멈춤·남은 행 유지·`shopping_item_id` 읽기) 추가, `Phase92PoliciesTest` 수량 표기 기대값을 붙여 쓰기로 수정. 전체 `testDebugUnitTest` 601개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
+### Phase 114: 설정 화면 — 카테고리·장소 편집 실패 시 입력 유지·길이 상한, 시트 안 상태 회전 유지, 되돌릴 수 없는 동작 확인, 구성원 수 표시, 접근성 (Android)
+2026-12-15 가족·설정 화면 검토 결과입니다. 진단 하루 한도 문구·초대 공유·알림 기준일·카테고리 삭제 이동 대상·가구 전환 중 결과 무시·로그아웃 확인은 문제 없음. 구성원 목록·내보내기·방장 넘기기·가구 나가기 화면은 앱에 없음(서버 API만 있음 — 새 기능이라 별도 결정·화면 시안 필요).
+- [ ] **카테고리·장소 편집 실패 시 입력 유지(중간)**: 추가·수정 창이 서버 응답 전에 닫혀 중복 이름·길이 초과 오류에 입력이 사라짐, 이름 길이 상한 없음 → 성공했을 때만 닫고 오류는 창 안에, 카테고리 50자·장소 100자 상한
+- [ ] **시트 안 상태 회전 유지(중간)**: 카테고리·장소 시트 안 창, 장소 삭제 방식 재선택, 의견 작성 중 제목·본문이 회전에 사라짐 → `rememberSaveable`, 객체 대신 id 저장
+- [ ] **되돌릴 수 없는 동작 확인(낮음)**: 진단 기록 `비우기`가 확인 없이 바로 지움, 의견 메모 삭제가 확인·진행 중 막기 없이 두 번 보내짐 → 확인 창, 진행 중 막기
+- [ ] **구성원 수 표시(낮음)**: 구성원 수를 모를 때 최근 활동 작성자 수로 대신 보여 나간 구성원까지 셈, 활동 `20건`이 전체처럼 보임 → 모르면 `–명`, `최근 20건`
+- [ ] **접근성(낮음)**: 알림 스위치 이름 없음, 행별 수정·삭제·위로·아래로 버튼에 항목 이름 없음, 색상 견본 역할·선택 상태 없음 → 스위치 행 토글 역할, 버튼 설명에 이름, 견본에 라디오 역할
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- 보류: 구성원 관리 화면(구성원 목록·내보내기·방장 넘기기·가구 나가기 — 사용자 결정·Stitch 시안 필요), 가구 전환 뒤 늦게 뜨는 성공 알림
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 114 등록(구현 전)** — 가족·설정 화면 검토: 카테고리·장소 편집 실패 시 입력 유지·길이 상한, 시트 안 상태 회전 유지, 되돌릴 수 없는 동작 확인, 구성원 수 표시, 접근성. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 113 구현** — 장보기 화면: `냉장고에 넣기` 50개씩 나눠 보내기·일부 실패 개수 안내·목록 길이 검증 문구, 추가·수정 실패 시 입력 유지·결과 콜백·길이 상한(이름 150·단위 30·메모 500), 단위 불일치 품목 이름 안내·그 품목 합치기 끄기·성공 때만 시트 닫기, 체크 행 `toggleable`(체크 상자 역할), 합치기 후보 NFC, 수량 표시 폭 제한·`1개` 표기 통일, 장소 없음 안내, 시트·확인 창 회전 유지. `testDebugUnitTest` 601개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase113Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ValidationErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`)
 - **2026-12-15**: **Phase 113 등록(구현 전)** — 장보기 화면 검토: 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 112 구현** — OpenAI 형식 오류를 수리(REPAIR) 대상으로, 속도 제한은 상태 코드로 판정, 작업 마감 안에서 호출 제한 시간·재시도 대기 조정, `insufficient_quota`는 재시도 없이 Gemini로, 검색 링크·지역·가격 한도와 저장 전 재검증(실패 시 `FAILED`), 사용량 없는 응답은 예약 추정치로 기록, 모델 이름 64자, 워커 응답 본문 1MB·메뉴 5개·목록 20개. (`server/src/ai/llm.rs`, `server/src/ai/agent.rs`, `server/src/ai/quota.rs`, `server/src/ai/worker.rs`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase112_ai.rs`)
