@@ -1170,11 +1170,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 99: API 명세·환경 변수 예시를 코드와 맞춤 (문서)
 2026-12-15 API 명세·기능 문서·환경 변수 문서를 서버 코드·Android 클라이언트와 대조한 결과입니다. 클라이언트와 서버 계약 불일치는 없었습니다.
-- [ ] **잘못된 값**: API 명세의 메뉴 추천 하루 횟수가 1회로 적혀 있음(기본 3회) → 코드 기준으로 수정
-- [ ] **빠진 오류 코드**: 서버가 돌려주지만 명세에 없는 코드(`AUTH_BUSY`, `INVALID_NICKNAME`, `INVALID_PASSWORD`, `INVALID_REFRESH_TOKEN`, `USER_NOT_FOUND`, 장소·카테고리 이동 대상 오류, `INVALID_CATEGORY`, AI 오류 코드, `RELEASE_NOT_FOUND`, `EMPTY_DIAGNOSTIC_REPORT`, 의견 오류) → 명세 표에 추가
-- [ ] **덜 적힌 내용**: 로그아웃 요청 본문·`403`, 최신 버전 응답의 `min_android_version_code`, 진단 본문은 거절이 아니라 32,768자로 자름, 냉장고로 옮기기의 `location_id` 필수, 사진 조회 호환 경로 → 명세 보완
-- [ ] **환경 변수 예시 누락**: `.env.example`이 "전체 목록"이라면서 설정 키 20개가 빠짐 → 기본값과 함께 주석으로 추가
-- [ ] **검증**: 문서 대조, 서버 설정 기본값 테스트
+- [x] **잘못된 값**: API 명세의 메뉴 추천 하루 횟수가 1회로 적혀 있음(기본 3회) → 코드 기준으로 수정
+  - 결과: 2.8절을 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`회(기본 3회, `0`이면 무제한, KST 자정 초기화)로 고침. 지난 변경 이력의 1회 기록은 그대로 둠.
+- [x] **빠진 오류 코드**: 서버가 돌려주지만 명세에 없는 코드(`AUTH_BUSY`, `INVALID_NICKNAME`, `INVALID_PASSWORD`, `INVALID_REFRESH_TOKEN`, `USER_NOT_FOUND`, 장소·카테고리 이동 대상 오류, `INVALID_CATEGORY`, AI 오류 코드, `RELEASE_NOT_FOUND`, `EMPTY_DIAGNOSTIC_REPORT`, 의견 오류) → 명세 표에 추가
+  - 결과: 1절에 인증 공통 오류(`401 UNAUTHORIZED`·`TOKEN_EXPIRED`·`INVALID_TOKEN`·`USER_NOT_FOUND`), 가입 `400 INVALID_NICKNAME`·`400 INVALID_PASSWORD`·`503 AUTH_BUSY`, 로그인 `503 AUTH_BUSY`, 갱신 `401 INVALID_REFRESH_TOKEN`·`404 USER_NOT_FOUND`(갱신에서는 `404`), 장소 `404 PARENT_LOCATION_NOT_FOUND`·`400 LOCATION_CYCLE_DETECTED`·`400 MOVE_TARGET_REQUIRED`·`400 INVALID_MOVE_TARGET`, 카테고리 `404 CATEGORY_NOT_FOUND`·`400 INVALID_MOVE_TARGET`, 품목·장보기 등록·수정 `400 INVALID_CATEGORY`, `404 RELEASE_NOT_FOUND`, `400 EMPTY_DIAGNOSTIC_REPORT`, `400 INVALID_FEEDBACK`·`404 FEEDBACK_NOT_FOUND` 추가. AI 오류(`503 AI_NOT_CONFIGURED`, `502 AI_AUTH_ERROR`·`AI_MODEL_ERROR`·`AI_RECURSION_LIMIT`·`AI_RECOMMENDATION_FAILED`, `429 AI_RATE_LIMITED`)는 동기 모드 POST 응답 HTTP 상태와 비동기 모드 폴링 `error_code`로 나눠 표로 정리(모두 일일 한도 미차감).
+- [x] **덜 적힌 내용**: 로그아웃 요청 본문·`403`, 최신 버전 응답의 `min_android_version_code`, 진단 본문은 거절이 아니라 32,768자로 자름, 냉장고로 옮기기의 `location_id` 필수, 사진 조회 호환 경로 → 명세 보완
+  - 결과: 로그아웃 본문 `{"refresh_token"}` 필수·없는 토큰도 `200`·남의 토큰 `403 FORBIDDEN`, 최신 버전 응답 `min_android_version_code`(정보 없으면 나머지 `null`), 진단 `payload_text` 1~65,536자(넘으면 `422`)·마스킹 뒤 32,768자 넘으면 잘라 저장, 냉장고로 옮기기는 합치는 항목도 `location_id` 필수(`422`, 값은 검사 안 함), 장소 목록 `format` 기본 `tree` 반영. `GET /media/upload/{key}`는 `upload/`까지 키로 봐 키 형식에 맞지 않으므로 실제로는 항상 `400 INVALID_MEDIA_KEY`임을 적음.
+- [x] **환경 변수 예시 누락**: `.env.example`이 "전체 목록"이라면서 설정 키 20개가 빠짐 → 기본값과 함께 주석으로 추가
+  - 결과: 20개를 `# KEY=기본값` 주석으로 추가(점검·앱 버전·릴리즈, 사진 저장소 새 묶음, 그 밖은 DB·JWT·Rate Limiting·인박스 묶음). 사진 상한은 바이트(`512000`·`102400`). `DB_ECHO`·`ORACLE_WALLET_*`·`APK_DOWNLOAD_PATH`는 읽기만 하고 쓰지 않는 호환용임을 적음. 주석이라 파일을 복사한 설정의 동작은 그대로. 백엔드 가이드 4절 표는 새로 쓰거나 의미가 바뀐 항목만 다루므로 그대로 둠.
+- [x] **검증**: 문서 대조, 서버 설정 기본값 테스트
+  - 결과: 명세에 더한 값을 모두 서버 코드에서 확인. `config.rs`의 설정 키가 모두 `.env.example`에 있음(주석 포함)을 스크립트로 대조. `.env.example`을 읽는 테스트는 없고 활성 줄은 바뀌지 않아 서버 빌드·테스트는 돌리지 않음.
 
 ### Phase 100: 유통기한 알림 예약 복구, 로그아웃 시 알림·작업 정리, 알림 눌러 열기 (Android)
 2026-12-15 Android 백그라운드 작업·알림·오프라인 대기열 검토에서 확인한 항목입니다.
@@ -1191,6 +1196,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 100 등록(구현 전)** — Android 백그라운드·알림 검토: 알림 예약 복구, 로그아웃 시 알림·작업 정리, 알림 눌러 열기 시 화면 재사용, 예약 시각 올림. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 99 구현** — API 명세·환경 변수 예시를 코드와 맞춤: 메뉴 추천 하루 횟수 기본 3회, 빠진 오류 코드(인증 공통·가입·갱신·장소·카테고리·`INVALID_CATEGORY`·AI 오류(동기 HTTP·비동기 `error_code`)·릴리즈·진단·의견), 로그아웃 본문·`403`, 최신 버전 `min_android_version_code`, 진단 본문 자름, 냉장고로 옮기기 `location_id` 필수, 사진 조회 호환 경로, `.env.example` 누락 키 20개 주석 추가. 코드 변경 없음. (`docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`, `server/.env.example`)
 - **2026-12-15**: **Phase 99 등록(구현 전)** — API 명세·환경 변수 예시 대조: 메뉴 추천 하루 횟수, 빠진 오류 코드, 덜 적힌 요청·응답, `.env.example` 누락 키. 활동 기록 더 보기(커서)는 화면 추가가 필요해 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 98 구현** — 회귀 보완: 로그인은 해시 차례를 먼저 얻고 시도를 셈(`AUTH_BUSY`가 실패로 세지지 않음), versionName을 서버 APK 파일 이름 규칙으로 검사, 프로세스 종료 뒤 메뉴 추천 선택을 가구 번호와 함께 복원, 복원된 시트 대상이 첫 목록에 없으면 정리. (`server/src/routes/auth.rs`, `server/tests/phase90_auth.rs`, `.github/workflows/deploy-android-apk.yml`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 98 등록(구현 전)** — Phase 89–97 회귀 검토: `AUTH_BUSY` 로그인도 실패로 셈, versionName `+`로 최신 정보 사라짐, 프로세스 종료 뒤 메뉴 추천 선택 유실, 복원된 시트 대상 정리. (`docs/01-planning/02-roadmap.md`)

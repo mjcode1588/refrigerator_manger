@@ -286,7 +286,7 @@ erDiagram
 - `menu_recommendations`: `id`, `household_id`(FK), `requested_by`(FK), `request_context_json`(`Text`), `result_json`(`Text`), `model_name`(`String(64)`), `created_at`(`TIMESTAMPTZ`) 저장.
 
 ### 4.7 `diagnostic_reports` (원격 진단 리포트 — 14일 자동 만료, Phase 18)
-- `id` (PK), `user_id` (FK → `users.id`, `ON DELETE CASCADE`), `app_version` (`String(64)`), `device_model` (`String(100)`), `android_version` (`String(32)`), `event_count` (`Integer`), `summary` (`String(300)`), `payload_text` (`Text`, 최대 32KB·민감정보 마스킹 완료), `created_at` (`TIMESTAMPTZ`), `expires_at` (`TIMESTAMPTZ`, 기본 `created_at + 14일`).
+- `id` (PK), `user_id` (FK → `users.id`, `ON DELETE CASCADE`), `app_version` (`String(64)`), `device_model` (`String(100)`), `android_version` (`String(32)`), `event_count` (`Integer`), `summary` (`String(300)`), `payload_text` (`Text`, 요청은 1~65,536자, 민감정보 마스킹 후 `DIAGNOSTIC_REPORT_MAX_CHARS`(기본 32,768자)로 잘라 저장), `created_at` (`TIMESTAMPTZ`), `expires_at` (`TIMESTAMPTZ`, 기본 `created_at + 14일`).
 - 인덱스: `(created_at)`, `(expires_at)` — 최신 리포트 조회 및 주기적 만료 정리 최적화.
 
 ### 4.8 `feature_requests` (인앱 기능 제안 · 개발 메모, Phase 19)
@@ -376,3 +376,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-14 | **Phase 62** — `media_uploads` 테이블(사진 업로드 키 발급·업로드·품목 연결 기록), 인덱스 `(claimed_item_id)`·`(expires_at)`, 마이그레이션 `0014_add_media_uploads`(기존 품목 키를 연결된 키로 백필), 운영 반영 위험 메모 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql` |
 | 2026-12-15 | **Phase 70** — `activity_logs (household_id, id)` 인덱스, 마이그레이션 `0015_add_activity_household_ix` | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql` |
 | 2026-12-15 | **Phase 76** — `refresh_tokens.replaced_by_id`(후속 토큰 id) 추가, 마이그레이션 `0016_add_refresh_replaced_by` | `server/migrations/{postgres,sqlite}/0016_add_refresh_replaced_by.sql`, `server/src/routes/auth.rs` |
+| 2026-12-15 | **Phase 99** — `diagnostic_reports.payload_text` 크기 설명을 코드와 맞춤(요청 1~65,536자, 마스킹 후 32,768자로 자름) | `server/src/routes/diagnostics/mod.rs`, `server/src/config.rs` |
