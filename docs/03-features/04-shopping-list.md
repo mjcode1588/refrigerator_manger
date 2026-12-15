@@ -1,7 +1,7 @@
 # 04. 가구 공유 장보기 리스트 (Shopping List)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [보관 장소 및 재고 명세](./02-storage-and-inventory.md)
 
 ---
@@ -90,6 +90,7 @@
     - **다른 사용자가 로그인**하면 보관함을 버립니다(다른 사람 계정으로 보내지 않음). 체크한 사용자를 알 수 없는 보관분도 버립니다.
     - 만료 신호를 처리하기 전에 앱이 종료되어 캐시가 남아 있었다면, 다음 로그인이 같은 사용자일 때는 남은 체크를 그대로 보내고 다른 사용자일 때는 캐시를 모두 지웁니다.
     - 직접 로그아웃(위 확인 절차)은 보관함도 함께 지웁니다.
+- **성공 후 동기화 실패 (Phase 69)**: 장보기 추가·수정·삭제는 서버 응답을 Room에 바로 반영하고, `냉장고에 넣기`는 입고한 장보기 행을 기기에서 먼저 지웁니다. 그 뒤 목록·재고·변경 이력 새로고침이 실패해도 동작은 성공으로 안내하므로, 다시 눌러 같은 항목이 두 번 추가되거나 `409 SHOPPING_ITEM_ALREADY_MOVED`가 나지 않습니다. 장보기 목록도 품목과 같은 가구별 변경 번호를 써서, 요청 뒤 끝난 변경을 늦게 도착한 목록으로 덮어쓰지 않습니다.
 - **앱 업데이트 (Phase 55)**: Room 스키마를 저장소에 보관하고 v6 이후 버전은 `Migration`을 작성하도록 바꿔, 앱 업데이트로 DB 구조가 바뀌어도 대기 체크가 경고 없이 지워지지 않습니다.
 
 ---
@@ -98,6 +99,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 69 — 장보기 추가·수정·삭제 응답 즉시 Room 반영, `냉장고에 넣기` 후 장보기 행 먼저 삭제, 뒤따르는 동기화 실패를 성공으로 처리, 늦은 목록 응답 무시 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-14 | Phase 63 — 여러 항목 `냉장고에 넣기` 시 장보기 행·합칠 품목 행을 id 순으로 먼저 잠가 교착 방지 | `docs/03-features/04-shopping-list.md`, `server/src/routes/shopping_items.rs` |
 | 2026-12-14 | Phase 64 — 세션 만료 시 보내지 못한 체크를 사용자와 함께 보관, 같은 사용자 재로그인 때 전송·다른 사용자면 삭제(3.1) | `android/app/src/main/java/com/fridge/manager/core/datastore/PendingPurchaseVault.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-14 | Phase 55 — 로그아웃 전 보내지 못한 체크 전송·남으면 확인 대화상자, 세션 만료 시 동작, 앱 업데이트 시 대기 체크 보존(3.1) | `docs/03-features/04-shopping-list.md`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/LogoutPendingDecision.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt` |

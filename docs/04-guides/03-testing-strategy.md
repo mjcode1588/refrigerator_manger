@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -233,6 +233,13 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*PendingPurchaseVaultTest' --tests '*SessionEventsTest' --tests '*LogoutPendingFlushTest' --tests '*AuthNetworkTest'`
 - 재로그인 후 Room 복원·전송(`FridgeRepository.onLoggedIn` → 기존 `flushPendingShoppingPurchases`)과 `MainViewModel`의 만료 처리·로그인 직렬화는 로그인 시 `TokenCipher`(Android Keystore)가 필요해 자동 테스트하지 않고 실기기에서 확인합니다.
 
+### 3.10 늦은 새로고침 응답·성공 후 동기화 실패 테스트 (Phase 69, `src/test`)
+
+- **`HouseholdSyncGuardTest`(4개, 순수 JVM)**: `CompletableDeferred`로 붙잡아 둔 목록 응답이 그 사이 끝난 변경 뒤에 오면 버림, 요청 전에 끝난 변경은 상관없음, 다른 가구의 변경은 막지 않음, Room 반영이 실패해도 진행 중인 응답은 버림.
+- **`StaleRefreshAndFollowUpSyncTest`(4개, Robolectric + 메모리 Room + MockWebServer `Dispatcher`)**: 새로고침 GET을 붙잡아 둔 사이 `consumeItem`이 끝나면 늦은 응답으로 수량이 되돌아가지 않고 한 번 더 받음(변경 번호 검사를 끄면 실패하는 것 확인), `냉장고에 넣기` 뒤 재고·장보기 동기화가 끊겨도(`IOException`) 성공하고 입고한 장보기 행은 Room에서 지워짐, 장보기 추가 뒤 목록 새로고침이 실패해도 Room에 행이 남음, 보관 장소 추가·수정·삭제 뒤 동기화가 끊겨도 예외 없이 Room에 반영됨.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*HouseholdSyncGuardTest' --tests '*StaleRefreshAndFollowUpSyncTest'`
+- `MainViewModel`의 후속 새로고침 최선 노력 처리(`refreshAfterChange`)는 ViewModel 테스트 기반이 없어 코드 검토와 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -312,6 +319,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 69 반영** — 3.10절 신설(`HouseholdSyncGuardTest` 4개 순수 JVM, `StaleRefreshAndFollowUpSyncTest` 4개 Robolectric). 이번 작업 환경에서는 Robolectric 파일이 캐시에 있어 전체 `testDebugUnitTest` 308개가 통과했고 `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/data/repository/`)
 - **2026-12-14**: **Phase 66 반영** — 워커 `tests/test_ai_worker.py` 7개 추가(마감 초과 시 `504 AI_TIMEOUT`·사용량 포함·이후 호출 없음, `deadline_seconds` 검증 등, 28개 통과), Rust `config.rs` 워커 제한 시간 보정 단위 테스트 1개·요청 본문 `deadline_seconds` 확인. Phase 65와 합친 상태에서 단위 66개 + 통합 207개 = 273개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-14**: **Phase 65 반영** — `auth_security.rs`에 `test_refresh_reuse_waits_for_in_flight_rotation`(PostgreSQL 전용, 미커밋 회전 중 재사용 → 새 토큰도 폐기), `config.rs` 단위 테스트 `production_rejects_unsupported_jwt_algorithm` 추가. 단위 65개 + 통합 207개 = 272개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-14**: **Phase 62·63 병합 확인** — `media_uploads.rs`에 `cascade_location_delete_locks_items_before_media_uploads` 1개 추가(품목 행을 쥔 트랜잭션이 키 기록을 잠그는 사이 연쇄 삭제 실행, PostgreSQL 전용). 단위 64개 + 통합 206개 = 270개, SQLite·PostgreSQL 16 각각 통과.

@@ -753,10 +753,14 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ### Phase 69: 새로고침이 방금 한 변경을 덮어쓰는 문제·성공 후 동기화 실패 (Android)
 2026-12-15 Android 데이터 계층 교차 검토에서 확인한 항목입니다.
-- [ ] **오래된 새로고침 응답**: 새로고침 요청이 나간 뒤 사용자가 소비·이동·등록하면, 늦게 도착한 목록이 Room을 통째로 바꿔 방금 바꾼 품목이 예전 상태로 돌아옴 → 가구별 변경 번호로 요청 이후 변경이 있으면 덮어쓰지 않음(품목·보관 장소)
-- [ ] **성공한 동작을 실패로 표시**: 서버 요청이 성공한 뒤 이어지는 목록 동기화·활동 조회가 실패하면 동작 전체를 실패로 알려, 다시 누르면 장보기 중복 추가·`냉장고에 넣기` 재시도 오류 → 서버 응답을 Room에 먼저 반영하고 뒤따르는 동기화는 실패해도 성공으로 처리
-- [ ] **알림 워커 취소 처리**: `ExpiryCheckWorker`가 `runCatching`으로 취소 예외까지 삼킴 → `runCatchingCancellable`
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
+- [x] **오래된 새로고침 응답**: 새로고침 요청이 나간 뒤 사용자가 소비·이동·등록하면, 늦게 도착한 목록이 Room을 통째로 바꿔 방금 바꾼 품목이 예전 상태로 돌아옴 → 가구별 변경 번호로 요청 이후 변경이 있으면 덮어쓰지 않음(품목·보관 장소)
+  - 결과: `HouseholdSyncGuard`(Mutex 안에서 "번호 확인 + 교체", 변경은 Room 반영과 번호 증가를 같은 잠금에서) 품목·보관 장소·장보기 목록별로 적용, 겹치면 늦은 응답을 버리고 1회 다시 받음. 알림 워커도 저장소 동기화 사용
+- [x] **성공한 동작을 실패로 표시**: 서버 요청이 성공한 뒤 이어지는 목록 동기화·활동 조회가 실패하면 동작 전체를 실패로 알려, 다시 누르면 장보기 중복 추가·`냉장고에 넣기` 재시도 오류 → 서버 응답을 Room에 먼저 반영하고 뒤따르는 동기화는 실패해도 성공으로 처리
+  - 결과: 장보기 추가·수정·삭제·보관 장소 추가·수정 응답을 Room에 반영, `냉장고에 넣기`는 입고한 장보기 행을 먼저 삭제, 저장소 후속 동기화(`syncQuietly`)·ViewModel 후속 새로고침(`refreshAfterChange`)은 `runCatchingCancellable`로 실패를 기록만 함. 기존 스낵바 문구 그대로(새 화면 없음)
+- [x] **알림 워커 취소 처리**: `ExpiryCheckWorker`가 `runCatching`으로 취소 예외까지 삼킴 → `runCatchingCancellable`
+  - 결과: `runCatchingCancellable { repository.syncItems() }`로 변경
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
+  - 결과: 순수 JVM 4개 + Robolectric 4개 추가, 전체 `testDebugUnitTest` 308개 통과·`assembleDebug` 성공. 실기기 확인은 미실시
 
 ### Phase 70: 활동 기록 조회 인덱스 (서버)
 - [ ] **인덱스**: 활동 기록 목록은 `household_id` + `id` 역순 키셋 조회인데 인덱스는 `(household_id, created_at)`뿐 → 마이그레이션 `0015`로 `(household_id, id)` 인덱스 추가(PostgreSQL·SQLite)
@@ -768,6 +772,7 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 69 구현** — 가구별 변경 번호(`HouseholdSyncGuard`)로 늦은 품목·보관 장소·장보기 목록 응답이 방금 한 변경을 덮어쓰지 않게 함(겹치면 1회 다시 받음), 서버 성공 뒤 응답을 Room에 먼저 반영하고 후속 동기화·변경 이력 새로고침 실패는 성공으로 처리(장보기 중복 추가·`냉장고에 넣기` 재시도 `409` 방지), 알림 워커 `runCatchingCancellable`·저장소 동기화 사용. 테스트 8개 추가(전체 `testDebugUnitTest` 308개 통과)·`assembleDebug` 성공. (`android/app/src/main/java/com/fridge/manager/data/repository/HouseholdSyncGuard.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 67 구현, Phase 68·69·70 등록** — AI 워커 인증 오류를 예외 타입 기준으로 판별(출력 검증 오류는 문자열 추측 안 함), 배포 로그에 적용 후 DB 리비전 출력. 교차 검토 결과 등록: AI 추천 유튜브 제목 패닉·예약 누수(68), Android 오래된 새로고침 덮어쓰기·성공 후 동기화 실패(69), 활동 기록 인덱스(70). (`legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `.github/workflows/deploy-server.yml`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 67 등록(구현 전)** — AI 워커 인증 오류 판별을 예외 타입 기준으로, 배포 로그에 적용 후 DB 리비전 출력. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-14**: **Phase 65·66 병합 확인** — 워커 사용량 기록 오류가 `raise_error=True`로 추천 실패가 되지 않도록 `on_llm_end`에서 기록 오류는 로그만 남기게 보완. 합친 상태에서 `cargo test` SQLite·PostgreSQL 각 273개, 워커 테스트 28개 통과. (`legacy/fastapi-server/app/services/menu_agent.py`, `docs/04-guides/03-testing-strategy.md`)
