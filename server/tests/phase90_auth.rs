@@ -126,6 +126,27 @@ async fn hash_concurrency_limit_returns_auth_busy() {
         .await;
     assert_eq!(r.status, 503);
     assert_eq!(r.error_code(), "AUTH_BUSY");
+    // Phase 98: 차례를 못 얻은 실제 계정 로그인은 실패 횟수에 들어가지 않는다
+    for _ in 0..6 {
+        let r = app
+            .post(
+                "/api/v1/auth/login",
+                None,
+                json!({"username": "husband", "password": "StrongPassword!1"}),
+            )
+            .await;
+        assert_eq!(r.error_code(), "AUTH_BUSY");
+    }
+    let mut tx = app.state.db.begin().await.unwrap();
+    let attempts = tx
+        .scalar_i64(
+            "SELECT failed_login_attempts FROM users WHERE username = 'husband'",
+            params![],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(attempts, 0);
     drop(held);
     let r = app
         .post(

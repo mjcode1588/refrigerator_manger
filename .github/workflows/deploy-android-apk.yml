@@ -90,10 +90,6 @@ jobs:
         run: |
           VERSION_CODE="${GITHUB_RUN_NUMBER}"
           # Phase 95: 직접 입력한 versionName 이 환경 변수·latest.json·index.html 을 깨지 않게 형식을 제한한다.
-          if [ -n "${INPUT_VERSION_NAME}" ] && ! [[ "${INPUT_VERSION_NAME}" =~ ^[0-9A-Za-z.+-]{1,32}$ ]]; then
-            echo "version_name must match ^[0-9A-Za-z.+-]{1,32}\$" >&2
-            exit 1
-          fi
           if [ -n "${INPUT_VERSION_NAME}" ]; then
             VERSION_NAME="${INPUT_VERSION_NAME}"
           elif [ "${GITHUB_REF_TYPE}" = "tag" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
@@ -108,6 +104,12 @@ jobs:
             SHOULD_UPDATE_LATEST="true"
           fi
 
+          # Phase 95/98: versionName 은 APK 파일 이름(서버 파일 이름 검사 `[A-Za-z0-9._-]`)과 latest.json·index.html 에
+          # 그대로 들어가므로 직접 입력·태그 모두 같은 형식만 허용한다 (`+` 는 서버 파일 이름 검사에 걸린다).
+          if ! [[ "${VERSION_NAME}" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$ ]]; then
+            echo "versionName '${VERSION_NAME}' must match ^[0-9A-Za-z][0-9A-Za-z._-]{0,31}\$" >&2
+            exit 1
+          fi
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "SHOULD_UPDATE_LATEST=${SHOULD_UPDATE_LATEST}" >> "$GITHUB_ENV"

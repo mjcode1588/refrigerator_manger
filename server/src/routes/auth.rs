@@ -233,7 +233,14 @@ async fn hash_blocking<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> AppResult<T> {
-    let permit = tokio::time::timeout(
+    let permit = acquire_hash_permit(state).await?;
+    hash_with_permit(permit, f).await
+}
+
+/// Phase 98: 해시 차례를 먼저 얻는다. 로그인은 차례를 얻은 뒤에 시도를 세어, `503 AUTH_BUSY` 로 끝난
+/// 요청이 실패 횟수에 들어가 몰린 요청만으로 계정이 잠기지 않게 한다.
+async fn acquire_hash_permit(state: &AppState) -> AppResult<tokio::sync::OwnedSemaphorePermit> {
+    tokio::time::timeout(
         AUTH_HASH_WAIT,
         state.auth_hash_permits.clone().acquire_owned(),
     )
@@ -246,7 +253,13 @@ async fn hash_blocking<T: Send + 'static>(
             "로그인 요청이 많아 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.",
             503,
         )
-    })?;
+    })
+}
+
+async fn hash_with_permit<T: Send + 'static>(
+    permit: tokio::sync::OwnedSemaphorePermit,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> AppResult<T> {
     blocking(move || {
         let out = f();
         drop(permit);
@@ -462,6 +475,7 @@ async fn login(
         }
     };
 
+    let permit = acquire_hash_permit(&state).await?;
     // Phase 90: 해시 전에 이번 시도를 먼저 센다. 잠긴 행은 갱신되지 않으므로(0행) 동시에 몰린
     // 시도도 상한까지만 검사되고, 잠긴 뒤 도착한 맞는 비밀번호에도 토큰을 주지 않는다.
     // Phase 50: 잠금이 끝난 뒤의 첫 시도는 1회로 다시 센다. Phase 63: 판단은 한 문장 안의 현재 행 값으로.
@@ -494,7 +508,7 @@ async fn login(
     }
     tx.commit().await?;
 
-    let ok = hash_blocking(&state, move || verify_password(&password, &stored_hash)).await?;
+    let ok = hash_with_permit(permit, move || verify_password(&password, &stored_hash)).await?;
     if !ok {
         return Err(invalid_credentials());
     }
