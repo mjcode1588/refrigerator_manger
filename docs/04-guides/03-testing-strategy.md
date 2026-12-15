@@ -372,6 +372,12 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase104*'`
 - 밤에 한도를 다 쓴 뒤 화면을 켜 둔 채 자정을 넘기거나 아침에 앱으로 돌아왔을 때 `오늘 추천 완료 · 내일 0시 초기화`와 비활성 버튼이 풀리는지는 실기기에서 확인합니다(`MainViewModel.onAppStart` 흐름은 단위 테스트 없음).
 
+### 3.28 릴리스 빌드 예외 이름 유지·R8 매핑 보관 확인 (Phase 105, 빌드 확인)
+
+- **`assembleRelease`(로컬, 서명 없이 `app-release-unsigned.apk`)**: `mapping.txt`에서 `TokenUnavailableException`·`retrofit2.HttpException`·`JsonDecodingException`·`StreamResetException`·`SerializationException`이 원래 이름 그대로인지 확인(`-keepnames class * extends java.lang.Throwable`).
+- **워크플로**: `deploy-android-apk.yml` YAML 파싱, R8 매핑 산출물(`mapping-v<버전>-b<코드>`, 90일, 파일 없으면 실패) 단계가 AAB 산출물 다음에 있음.
+- 축소된 클래스로 API 응답을 해석해 보는 자동 시험은 없음(보류).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -451,6 +457,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 105 반영** — 3.28절 신설(릴리스 빌드 매핑에서 예외 이름 유지 확인, 매핑 산출물 단계). (`android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml`)
 - **2026-12-15**: **Phase 104 반영(Android)** — 3.27절 신설(7개: `Phase104PoliciesTest` 7). 전체 `testDebugUnitTest` 544개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase104PoliciesTest.kt`)
 - **2026-12-15**: **Phase 103 반영** — 3.26절 신설(18개 추가: `test_check_inbox_hook.py` 8, `test_upload_backup_oci.py` 2, `test_backup_db.py` 4, `test_oci_backup_setup.py` 4). `scripts/tests` 61개 통과(`oci`·`cryptography` 설치 환경, 건너뜀 0). PR 검사에 `oci`·`cryptography` 설치 추가. (`scripts/tests/test_check_inbox_hook.py`, `scripts/tests/test_upload_backup_oci.py`, `scripts/tests/test_backup_db.py`, `scripts/tests/test_verify_backup.py`, `scripts/tests/test_oci_backup_setup.py`, `.github/workflows/pr-check.yml`)
 - **2026-12-15**: **Phase 102 반영** — 3.25절 신설(13개: `Phase102PoliciesTest` 5, `Phase102ShoppingSyncTest` 6, `Phase102PurchaseToggleOrderTest` 2), `ShoppingOfflinePurchaseTest` 1개를 새 규칙으로 수정. 전체 `testDebugUnitTest` 537개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/shopping/Phase102PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase102ShoppingSyncTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase102PurchaseToggleOrderTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`)

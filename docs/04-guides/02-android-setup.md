@@ -142,6 +142,7 @@ keytool -genkeypair -v \
 4. **OCI 서버 배포 및 `latest` 자동 승격 (스모크 게이트 통과 시)**:
    - `scp`로 서명된 `fridge-manager-v{versionName}-b{versionCode}.apk`를 OCI VM `server/releases/`에 업로드하고 `latest.json`(`sha256` 포함)을 갱신합니다.
    - 최근 5개 버전만 유지하도록 구버전 APK를 자동 정리합니다(`latest.json`이 가리키는 파일은 프리뷰 배포가 이어져도 남김).
+   - **Phase 105**: 릴리스 빌드는 예외 클래스 이름을 난독화하지 않습니다(`proguard-rules.pro`의 `-keepnames class * extends java.lang.Throwable`, 진단 보고·연결 확인 문구용). 워크플로는 R8 `mapping.txt`를 `mapping-v<버전>-b<코드>` 산출물로 90일 보관합니다(직접 배포 APK의 기록을 되돌릴 때 사용, AAB는 Play에 매핑 포함).
    - **Phase 95**: 워크플로는 동시 실행 그룹(`android-apk-deploy`, 진행 중 배포는 취소하지 않고 차례로)으로 돌고, VM에 이미 더 높은 versionCode의 `latest.json`이 있으면 최신 정보를 바꾸지 않습니다. `latest.json`의 `latestFileName`은 덮어쓰지 않는 버전별 파일을 가리켜, 정보를 받은 뒤 새 배포가 끝나도 해시가 맞는 파일을 받을 수 있습니다(고정 이름 `fridge-manager-latest.apk`는 웹 내려받기용으로 유지). VM 배포를 Google Play 업로드보다 먼저 해, VM 단계에서 실패한 배포를 재실행해도 같은 versionCode를 Play가 거절하기 전에 VM 배포가 끝납니다. versionName은 직접 입력·태그·기본값 모두 `^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$`만 허용합니다(서버 APK 파일 이름 규칙과 같음, Phase 98). 서버는 versionCode가 1~2,100,000,000 밖이거나 불린이면 최신 버전 정보가 없는 것으로 봅니다.
 5. **업데이트 안내 및 보안 검증 (`InAppApkUpdater`)**:
    - **Play 배포 기본 모드 (`BuildConfig.ENABLE_IN_APP_APK_UPDATER = false`)**: Google Play 정책 준수를 위해 앱 내 APK 자가 다운로드를 비활성화하고, 새 버전 감지 시 **`Google Play로 이동`** 버튼을 제공합니다.
@@ -162,6 +163,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 105 — 예외 이름 유지 규칙, R8 매핑 산출물 90일 보관 | `android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml` |
 | 2026-12-15 | Phase 96 — 최신 버전이 최소 버전보다 낮으면 내려받기 없이 준비 중 안내·`다시 확인`, 받은 APK versionCode 확인, 내려받기를 업데이트 관리자 범위에서 실행·취소 시 요청 취소·받던 파일 삭제, `다시 시도` 때 정보 다시 받기 | `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/core/update/Phase96Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 95 — APK 배포 동시 실행 그룹·낮은 versionCode면 최신 정보 유지, VM 배포를 Play 업로드보다 먼저, `latestFileName`을 버전별 파일로·가리키는 파일 정리 제외, `version_name` 형식 검사, 서버 versionCode 범위 검사 | `.github/workflows/deploy-android-apk.yml`, `server/src/routes/releases.rs` |
 | 2026-12-15 | Phase 89 — 토큰 함께 암호화·일시 오류에 키 삭제 안 함, 복호화 결과 3분류·일시 오류 재시도·암호문 캐시, DataStore 손상 시 빈 설정 | `android/app/src/main/java/com/fridge/manager/core/datastore/TokenCipher.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenStorage.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenReadPolicy.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/DataStoreCorruption.kt` |

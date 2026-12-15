@@ -17,3 +17,6 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Phase 105: 진단 보고·연결 확인 문구가 javaClass.simpleName을 쓰므로 예외 클래스 이름은 유지
+-keepnames class * extends java.lang.Throwable
