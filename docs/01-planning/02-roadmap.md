@@ -1708,9 +1708,12 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 134: 묶음 추가·수정 창과 품목 수정 시트의 지난 날짜 확인 (Android)
 2026-12-15 Phase 133에서 보류한 항목입니다(Phase 132와 같은 파일이라 미룸).
-- [ ] **묶음 창 지난 날짜 확인**: `유통기한 다른 병 추가`·묶음 수정 창에서 기한이 오늘(KST) 이전이면 저장 전에 `이미 지난 날짜예요. 이대로 저장할까요?` 확인(날짜 고치기·그대로 저장)
-- [ ] **품목 수정 시트 지난 날짜 확인**: 묶음이 1개라 기한을 바꿀 수 있는 수정 시트에서 기한을 오늘 이전으로 바꾸면 같은 확인
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **묶음 창 지난 날짜 확인**: `유통기한 다른 병 추가`·묶음 수정 창에서 기한이 오늘(KST) 이전이면 저장 전에 `이미 지난 날짜예요. 이대로 저장할까요?` 확인(날짜 고치기·그대로 저장)
+  - 결과: `AddLotDialog`·`LotEditDialog`가 `추가`·`저장` 전에 `PastDateChange.needsConfirm`(Phase 133 `PastExpiryDates.isPast` 재사용, 유형 `NONE`이면 묻지 않음)으로 확인 창 `이미 지난 날짜예요` / `유통기한 YYYY-MM-DD은(는) 오늘보다 이전이에요. 이대로 저장할까요?` / `날짜 고치기`·`그대로 저장`(`PastDateSaveConfirmDialog`, 상태 `rememberSaveable`)을 띄움. 묶음 수정 창은 보낼 값에 기한이 바뀐 경우에만 묻고(원래 지난 날짜를 그대로 두면 안 물음), `그대로 저장`은 원래 보내기 경로(Phase 116/117 저장 이름·성공 때만 닫힘·실패 문구는 창 안)를 그대로 부르며 저장 중(묶음 수정은 묶음 작업 중 포함)에는 꺼짐.
+- [x] **품목 수정 시트 지난 날짜 확인**: 묶음이 1개라 기한을 바꿀 수 있는 수정 시트에서 기한을 오늘 이전으로 바꾸면 같은 확인
+  - 결과: `ItemEditBottomSheet`의 `수정 내용 저장`이 묶음 잠금이 아니고(묶음 1개 이하·Phase 132 새 값 기다림 아님) 기한이 비교 기준(`initialFields`, 묶음 추가 뒤 새 값으로 맞춰짐)과 다른 지난 날짜일 때만 같은 확인 창을 띄움. 바꾸지 않은 지난 날짜·이름·메모만 수정은 바로 저장, `그대로 저장`은 원래 저장(Phase 92 저장 중 막기)을 진행.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase134PoliciesTest` 4개 추가(전체 704개 통과), `assembleDebug` 성공. 실기기 화면 확인은 미실시.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1718,6 +1721,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 134 구현** — Android: `유통기한 다른 병 추가`·묶음 `수정` 창과 품목 `수정` 시트(묶음 1개 이하)에서 기한을 오늘(KST)보다 이전 날짜로 정하면 저장 전 `이미 지난 날짜예요` 확인(`날짜 고치기`·`그대로 저장`, Phase 133 판정 재사용, 바꾸지 않은 지난 날짜는 묻지 않음, 저장 추적·진행 중 막기 유지). JVM 테스트 4개 추가(전체 704개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`, `docs/03-features/06-item-lots.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 134 등록(구현 전)** — Phase 133 보류분: 묶음 추가·수정 창과 품목 수정 시트의 지난 날짜 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 133 구현** — Android: AI 프롬프트에 제조일자·생산일·포장일·로트 번호 구분과 `제조일로부터 N개월` 계산, 지난 날짜면 다시 확인·확실하지 않으면 `null`·memo에 제조일 규칙 추가. AI 가져오기에서 오늘(KST)보다 이전 기한은 채우지 않고 `기한 없음`으로 두고 안내·`이 날짜 그대로 쓰기`(품목마다, 저장 상태 보존). `등록하기`·`기존 품목에 묶음 추가` 전에 지난 날짜(추가 묶음 포함)면 `이미 지난 날짜예요` 확인. JVM 테스트 5개 추가(전체 692개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase133Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/AiItemImport.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 133 등록(구현 전)** — 사용자 제보(기한 많이 남은 올리브유가 `D+839 만료`): AI 프롬프트 제조일자 구분, AI 가져오기 지난 날짜 확인, 등록 시 지난 날짜 확인. (`docs/01-planning/02-roadmap.md`)

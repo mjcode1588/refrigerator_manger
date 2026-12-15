@@ -79,6 +79,8 @@ import com.fridge.manager.ui.main.AddLotEntryPolicy
 import com.fridge.manager.ui.main.EditSheetLotHint
 import com.fridge.manager.ui.main.LotActionKeys
 import com.fridge.manager.ui.main.LotAddRebase
+import com.fridge.manager.ui.screens.PastDateSaveConfirmDialog
+import com.fridge.manager.ui.main.PastDateChange
 import com.fridge.manager.ui.screens.AddLotDialog
 import com.fridge.manager.ui.screens.ItemLotCallbacks
 import androidx.compose.material.icons.outlined.Add
@@ -214,6 +216,45 @@ fun ItemEditBottomSheet(
     val parsedQty = quantityState.value
     val validDate = expiryDateText.isBlank() || runCatching { LocalDate.parse(expiryDateText.trim()) }.isSuccess
     val canSave = name.trim().isNotEmpty() && (lotLocked || (parsedQty != null && validDate))
+    // Phase 134: 묶음이 1개 이하라 기한을 바꿀 수 있을 때, 기한을 오늘(KST) 이전으로 바꿨으면 저장 전에 확인
+    var pastConfirmDate by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
+
+    fun submit(confirmed: Boolean) {
+        if (isSaving) return
+        if (!lotLocked && parsedQty == null) return
+        if (!confirmed && !lotLocked && PastDateChange.needsConfirm(
+                original = initialFields.expiryDate,
+                edited = expiryDateText,
+                expiryType = expiryType,
+                today = LocalDate.now(CalculateDDayUseCase.KST_ZONE),
+            )
+        ) {
+            // 원래부터 지난 날짜였고 바꾸지 않았으면 묻지 않는다
+            pastConfirmDate = PastDateChange.display(expiryDateText)
+            return
+        }
+        val request = buildItemUpdateRequest(
+            initial = initialFields,
+            edited = ItemEditFields(
+                name = name,
+                category = categoryCode,
+                locationId = locationId,
+                quantity = parsedQty,
+                unit = unit,
+                expiryType = expiryType,
+                expiryDate = expiryDateText,
+                memo = memo,
+            ),
+            lotLocked = lotLocked,
+            // 새 사진은 ViewModel 이 업로드한 뒤 키를 채운다
+            clearImages = removePhoto && newPhotos == null,
+        )
+        if (request.hasNoChanges() && newPhotos == null) {
+            onDismiss()
+        } else {
+            onSave(request, newPhotos)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -493,31 +534,7 @@ fun ItemEditBottomSheet(
             }
 
             Button(
-                onClick = {
-                    if (isSaving) return@Button
-                    if (!lotLocked && parsedQty == null) return@Button
-                    val request = buildItemUpdateRequest(
-                        initial = initialFields,
-                        edited = ItemEditFields(
-                            name = name,
-                            category = categoryCode,
-                            locationId = locationId,
-                            quantity = parsedQty,
-                            unit = unit,
-                            expiryType = expiryType,
-                            expiryDate = expiryDateText,
-                            memo = memo,
-                        ),
-                        lotLocked = lotLocked,
-                        // 새 사진은 ViewModel 이 업로드한 뒤 키를 채운다
-                        clearImages = removePhoto && newPhotos == null,
-                    )
-                    if (request.hasNoChanges() && newPhotos == null) {
-                        onDismiss()
-                    } else {
-                        onSave(request, newPhotos)
-                    }
-                },
+                onClick = { submit(confirmed = false) },
                 enabled = canSave && !photoPicker.isCompressing && !isSaving,
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
@@ -540,6 +557,18 @@ fun ItemEditBottomSheet(
                 }
             }
         }
+    }
+
+    pastConfirmDate?.let { date ->
+        PastDateSaveConfirmDialog(
+            date = date,
+            proceedEnabled = canSave && !photoPicker.isCompressing && !isSaving,
+            onFix = { pastConfirmDate = null },
+            onProceed = {
+                pastConfirmDate = null
+                submit(confirmed = true)
+            },
+        )
     }
 
     // Phase 132: 보관 중이 아니게 되면(다른 구성원이 처리) 창을 닫는다

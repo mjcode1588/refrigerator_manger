@@ -607,6 +607,12 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(692개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 확인 창·안내 줄 화면 동작은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.53 묶음 창·수정 시트 지난 날짜 확인 테스트 (Phase 134, `src/test`)
+
+- **`Phase134PoliciesTest`(4개, 순수 JVM)**: `PastDateChange.needsConfirm` — 묶음 추가(원래 날짜 없음)의 지난 날짜, 미래→지난 날짜, 지난 날짜→다른 지난 날짜, 앞뒤 공백은 확인. 원래부터 지난 날짜를 바꾸지 않음(공백만 다름 포함)은 묻지 않음. 오늘·미래·빈 값·해석 불가·유형 `NONE`은 묻지 않음. `SavePastDateConfirm` — 제목·`날짜 고치기`(Phase 133과 같음)·`그대로 저장`·문구 `유통기한 YYYY-MM-DD은(는) 오늘보다 이전이에요. 이대로 저장할까요?`.
+- **실행**: Android `gradle -p android testDebugUnitTest`(704개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 확인 창 화면 동작(묶음 창·수정 시트 위에 뜨기, 회전 유지)은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -686,6 +692,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 134 반영(Android)** — 3.53절 신설(`Phase134PoliciesTest` 4개). 전체 `testDebugUnitTest` 704개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`)
 - **2026-12-15**: **Phase 133 반영(Android)** — 3.52절 신설(`Phase133PoliciesTest` 5개, `AiItemImportTest` 프롬프트 검사 보강). 전체 `testDebugUnitTest` 692개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)
 - **2026-12-15**: **Phase 132 반영(Android)** — 3.51절 신설(`Phase132PoliciesTest` 8개). 전체 `testDebugUnitTest` 695개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase132PoliciesTest.kt`)
 - **2026-12-15**: **Phase 131 반영(Android)** — 3.50절 신설(`Phase131PoliciesTest` 10개·`Phase131ShareIntentTest` 1개). 전체 `testDebugUnitTest` 687개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase131PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131ShareIntentTest.kt`)

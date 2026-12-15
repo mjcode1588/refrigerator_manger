@@ -80,6 +80,8 @@ import com.fridge.manager.ui.main.LotActionKeys
 import com.fridge.manager.ui.main.AddLotEntryPolicy
 import com.fridge.manager.ui.main.LotRowA11y
 import com.fridge.manager.ui.main.LotTargetLookup
+import com.fridge.manager.ui.main.PastDateChange
+import com.fridge.manager.ui.main.SavePastDateConfirm
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -828,12 +830,47 @@ internal fun LotEditDialog(
     var memoText by rememberSaveable(lot.id) { mutableStateOf(lot.memo.orEmpty()) }
     var error by rememberSaveable(lot.id) { mutableStateOf<String?>(null) }
     var awaiting by rememberSaveable(lot.id) { mutableStateOf(false) }
+    // Phase 134: 기한을 오늘(KST) 이전으로 바꿨으면 저장 전에 확인한다(확인 중인 날짜)
+    var pastConfirmDate by rememberSaveable(lot.id) { mutableStateOf<String?>(null) }
     SaveResultEffect(saveKey, awaiting, saveState) { err ->
         awaiting = false
         if (err == null) onDismiss() else error = err
     }
     val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
+
+    fun submit(confirmed: Boolean) {
+        when (
+            val result = ItemLots.buildLotUpdate(
+                original = lot,
+                quantityText = quantityText,
+                expiryText = expiryText,
+                openedText = openedText,
+                memoText = memoText,
+                expiryType = expiryType,
+                today = today,
+            )
+        ) {
+            is LotInputResult.Ok -> {
+                val input = result.value
+                val edited = input.expiryDate
+                if (input.isEmpty) {
+                    // 바뀐 것이 없으면 보내지 않고 닫는다
+                    onDismiss()
+                } else if (!confirmed && edited != null &&
+                    PastDateChange.needsConfirm(lot.expiryDate, edited, expiryType, today)
+                ) {
+                    // 원래부터 지난 날짜였고 바꾸지 않았으면(edited == null) 묻지 않는다
+                    pastConfirmDate = PastDateChange.display(edited)
+                } else {
+                    error = null
+                    awaiting = true
+                    onSave(input)
+                }
+            }
+            is LotInputResult.Invalid -> error = result.message
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -873,31 +910,49 @@ internal fun LotEditDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = !saving && !lotBusy, onClick = {
-                when (
-                    val result = ItemLots.buildLotUpdate(
-                        original = lot,
-                        quantityText = quantityText,
-                        expiryText = expiryText,
-                        openedText = openedText,
-                        memoText = memoText,
-                        expiryType = expiryType,
-                        today = today,
-                    )
-                ) {
-                    is LotInputResult.Ok -> if (result.value.isEmpty) {
-                        // 바뀐 것이 없으면 보내지 않고 닫는다
-                        onDismiss()
-                    } else {
-                        error = null
-                        awaiting = true
-                        onSave(result.value)
-                    }
-                    is LotInputResult.Invalid -> error = result.message
-                }
-            }) { Text(if (saving) "저장 중…" else "저장", fontWeight = FontWeight.Bold) }
+            TextButton(enabled = !saving && !lotBusy, onClick = { submit(confirmed = false) }) {
+                Text(if (saving) "저장 중…" else "저장", fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+
+    pastConfirmDate?.let { date ->
+        PastDateSaveConfirmDialog(
+            date = date,
+            proceedEnabled = !saving && !lotBusy,
+            onFix = { pastConfirmDate = null },
+            onProceed = {
+                pastConfirmDate = null
+                submit(confirmed = true)
+            },
+        )
+    }
+}
+
+/**
+ * Phase 134: 묶음 창·품목 수정 시트에서 기한을 오늘(KST) 이전으로 정했을 때 저장 전 확인 창.
+ * `날짜 고치기`는 창만 닫아 입력으로 돌아가고, `그대로 저장`은 원래 저장 경로를 부른다.
+ */
+@Composable
+internal fun PastDateSaveConfirmDialog(
+    date: String,
+    proceedEnabled: Boolean,
+    onFix: () -> Unit,
+    onProceed: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onFix,
+        containerColor = FreshKitchenColors.SurfaceWhite,
+        shape = FreshKitchenShapes.Card,
+        title = { Text(SavePastDateConfirm.TITLE, style = MaterialTheme.typography.titleLarge) },
+        text = { Text(SavePastDateConfirm.message(date)) },
+        confirmButton = {
+            TextButton(enabled = proceedEnabled, onClick = onProceed) {
+                Text(SavePastDateConfirm.PROCEED_LABEL, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = { TextButton(onClick = onFix) { Text(SavePastDateConfirm.FIX_LABEL) } },
     )
 }
 
@@ -923,12 +978,32 @@ internal fun AddLotDialog(
     var memoText by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var awaiting by rememberSaveable { mutableStateOf(false) }
+    // Phase 134: 기한이 오늘(KST) 이전이면 추가 전에 확인한다(확인 중인 날짜)
+    var pastConfirmDate by rememberSaveable { mutableStateOf<String?>(null) }
     SaveResultEffect(saveKey, awaiting, saveState) { err ->
         awaiting = false
         if (err == null) onAdded() else error = err
     }
     val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
+
+    fun submit(confirmed: Boolean) {
+        when (val result = ItemLots.buildAddLotInput(quantityText, expiryText, memoText, expiryType)) {
+            is LotInputResult.Ok -> {
+                val edited = result.value.expiryDate
+                if (!confirmed && edited != null &&
+                    PastDateChange.needsConfirm(null, edited, expiryType, today)
+                ) {
+                    pastConfirmDate = PastDateChange.display(edited)
+                } else {
+                    error = null
+                    awaiting = true
+                    onAdd(result.value)
+                }
+            }
+            is LotInputResult.Invalid -> error = result.message
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -967,17 +1042,22 @@ internal fun AddLotDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = !saving, onClick = {
-                when (val result = ItemLots.buildAddLotInput(quantityText, expiryText, memoText, expiryType)) {
-                    is LotInputResult.Ok -> {
-                        error = null
-                        awaiting = true
-                        onAdd(result.value)
-                    }
-                    is LotInputResult.Invalid -> error = result.message
-                }
-            }) { Text(if (saving) "추가 중…" else "추가", fontWeight = FontWeight.Bold) }
+            TextButton(enabled = !saving, onClick = { submit(confirmed = false) }) {
+                Text(if (saving) "추가 중…" else "추가", fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
+
+    pastConfirmDate?.let { date ->
+        PastDateSaveConfirmDialog(
+            date = date,
+            proceedEnabled = !saving,
+            onFix = { pastConfirmDate = null },
+            onProceed = {
+                pastConfirmDate = null
+                submit(confirmed = true)
+            },
+        )
+    }
 }
