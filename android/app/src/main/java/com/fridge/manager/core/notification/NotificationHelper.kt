@@ -37,7 +37,8 @@ class NotificationHelper @Inject constructor(
 
         ensureChannel()
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            // Phase 100: 앱이 열려 있으면 화면을 다시 만들지 않고 기존 화면의 onNewIntent 로 전달한다
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_EXPIRING, true)
         }
         val pendingIntent = PendingIntent.getActivity(
@@ -64,7 +65,17 @@ class NotificationHelper @Inject constructor(
         }
     }
 
+    /** Phase 100: 로그아웃·가구 전환 때 이전 가구 품목이 적힌 요약 알림을 알림창에서 지운다. */
+    fun cancelExpirySummary() {
+        cancelExpirySummary(context)
+    }
+
     companion object {
+        /** Phase 100: 요약 알림 지우기(보낸 적 없으면 아무 일도 하지 않음). */
+        fun cancelExpirySummary(context: Context) {
+            NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+        }
+
         const val CHANNEL_ID = "expiry_alert_channel"
         const val NOTIFICATION_ID = 2001
         const val EXTRA_OPEN_EXPIRING = "open_expiring"

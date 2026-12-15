@@ -207,6 +207,8 @@ fun InventoryScreen(
     /** Phase 98: 지금 가구의 목록을 로컬 DB에서 읽었으면 그 id들, 아직이면 `null`(복원된 시트 대상 정리용). */
     loadedItemIds: Set<Long>? = null,
     expiringOnlyInitial: Boolean,
+    /** Phase 100: 알림을 다시 눌러 연 요청 번호. 바뀌면 `임박` 필터를 다시 켠다. */
+    expiringOpenRequest: Int = 0,
     isRefreshing: Boolean = false,
     syncError: String? = null,
     onRefresh: () -> Unit = {},
@@ -247,7 +249,7 @@ fun InventoryScreen(
     var selectedLocationId by remember(currentHouseholdId) { mutableStateOf<Long?>(null) }
     var includeSubLocations by remember(currentHouseholdId) { mutableStateOf(true) }
     var searchQuery by remember(currentHouseholdId) { mutableStateOf("") }
-    var expiryFilter by remember(expiringOnlyInitial) {
+    var expiryFilter by remember(expiringOnlyInitial, expiringOpenRequest) {
         mutableStateOf(if (expiringOnlyInitial) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL)
     }
     var selectedCategory by remember(currentHouseholdId) { mutableStateOf<String?>(null) }

@@ -27,7 +27,10 @@ enum class ScheduleAction {
  */
 object ExpiryAlertSchedule {
 
-    /** `now` 기준으로 다음 `hour:minute`(KST)까지 남은 분. 최소 1분. */
+    /**
+     * `now` 기준으로 다음 `hour:minute`(KST)까지 남은 분. 최소 1분.
+     * Phase 100: 초 단위 나머지는 올림해 설정 시각보다 일찍 실행되지 않게 한다.
+     */
     fun initialDelayMinutes(
         now: ZonedDateTime,
         hour: Int,
@@ -39,7 +42,7 @@ object ExpiryAlertSchedule {
         if (!nextRun.isAfter(local)) {
             nextRun = nextRun.plusDays(1)
         }
-        return Duration.between(local, nextRun).toMinutes().coerceAtLeast(1)
+        return Phase100Policies.ceilMinutes(Duration.between(local, nextRun)).coerceAtLeast(1)
     }
 
     /**
