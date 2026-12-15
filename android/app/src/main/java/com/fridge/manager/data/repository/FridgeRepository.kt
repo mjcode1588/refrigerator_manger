@@ -3,6 +3,7 @@ package com.fridge.manager.data.repository
 import com.fridge.manager.domain.shopping.ShoppingItemGone
 import com.fridge.manager.domain.shopping.ShoppingItemGoneException
 import com.fridge.manager.BuildConfig
+import com.fridge.manager.core.update.AppUpdateOfferPolicy
 import com.fridge.manager.core.database.CategoryDao
 import com.fridge.manager.core.database.CategoryEntity
 import com.fridge.manager.core.database.ItemDao
@@ -189,6 +190,7 @@ class FridgeRepository @Inject constructor(
             downloadUrl = null,
             expectedSha256 = null,
             isForceUpdate = decision.isForce,
+            isPreparing = decision.isPreparing,
         )
     }
 
@@ -198,7 +200,13 @@ class FridgeRepository @Inject constructor(
      *   신뢰 호스트 URL과 SHA-256 무결성 해시를 받아온다.
      * - Play 기본 모드 또는 비로그인 상태에서는 /health 메타데이터로 업데이트 안내만 제공한다.
      */
-    suspend fun checkAppUpdate(): com.fridge.manager.domain.model.AppUpdateInfo? {
+    suspend fun checkAppUpdate(): com.fridge.manager.domain.model.AppUpdateInfo? = checkAppUpdateResult().getOrNull()
+
+    /**
+     * Phase 96: [checkAppUpdate]와 같지만 서버에 닿지 못한 경우(실패)와 업데이트가 필요 없음(null)을 구분한다.
+     * `다시 확인`·`다시 시도`에서 연결 실패로 강제 업데이트 창이 사라지지 않게 쓴다.
+     */
+    suspend fun checkAppUpdateResult(): Result<com.fridge.manager.domain.model.AppUpdateInfo?> {
         if (BuildConfig.ENABLE_IN_APP_APK_UPDATER && tokenStorage.hasAccessToken()) {
             val release = runCatching {
                 withTimeout(5_000L) { apiService.getLatestAndroidRelease() }
@@ -209,24 +217,30 @@ class FridgeRepository @Inject constructor(
                     minVersionCode = release.minAndroidVersionCode,
                     latestVersionCode = release.latestAndroidVersionCode,
                     latestVersionName = release.latestAndroidVersionName,
-                ) ?: return null
+                ) ?: return Result.success(null)
+                // Phase 96: 최신 버전이 최소 버전을 채우지 못하면(또는 모르면) 받아도 다시 강제 업데이트가 뜨므로 주소를 주지 않는다
+                val canOfferDownload = AppUpdateOfferPolicy.canOfferDownload(
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    minVersionCode = release.minAndroidVersionCode,
+                    latestVersionCode = release.latestAndroidVersionCode,
+                )
                 val resolvedUrl = resolveMediaUrl(release.downloadUrl)
-                    ?.takeIf { isTrustedApiUrl(it) }
+                    ?.takeIf { canOfferDownload && isTrustedApiUrl(it) }
                 val validSha = release.sha256?.trim()?.lowercase()
                     ?.takeIf { SHA256_REGEX.matches(it) }
-                return com.fridge.manager.domain.model.AppUpdateInfo(
+                return Result.success(com.fridge.manager.domain.model.AppUpdateInfo(
                     latestVersionCode = decision.versionCode,
                     latestVersionName = decision.versionName,
                     downloadUrl = if (resolvedUrl != null && validSha != null) resolvedUrl else null,
                     expectedSha256 = if (resolvedUrl != null && validSha != null) validSha else null,
                     isForceUpdate = decision.isForce,
-                )
+                    isPreparing = decision.isPreparing,
+                ))
             }
         }
-        val health = runCatching {
+        return runCatching {
             withTimeout(5_000L) { apiService.getHealth() }
-        }.getOrNull() ?: return null
-        return extractAppUpdateInfo(health)
+        }.map { health -> extractAppUpdateInfo(health) }
     }
 
     /** 서버 Refresh Token 폐기(실패해도 무시) 후 토큰·Room 캐시를 일괄 삭제한다. */
@@ -394,7 +408,13 @@ class FridgeRepository @Inject constructor(
         private val errorJson = Json { ignoreUnknownKeys = true }
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
 
-        internal data class AppUpdateDecision(val versionCode: Int, val versionName: String, val isForce: Boolean)
+        /** Phase 96: [isPreparing] — 강제인데 최신 버전이 최소 버전보다 낮거나 없어 받을 APK 가 없음(안내만) */
+        internal data class AppUpdateDecision(
+            val versionCode: Int,
+            val versionName: String,
+            val isForce: Boolean,
+            val isPreparing: Boolean = false,
+        )
 
         /**
          * Phase 77: 강제 여부를 먼저 판단한다. 최소 버전보다 낮으면 최신 버전 코드가 비어 있어도 강제 업데이트로
@@ -410,7 +430,12 @@ class FridgeRepository @Inject constructor(
             if (!isForce && (latestVersionCode == null || latestVersionCode <= currentVersionCode)) return null
             val code = latestVersionCode?.takeIf { it >= minVersionCode } ?: minVersionCode
             val name = latestVersionName?.takeIf { code == latestVersionCode && it.isNotBlank() } ?: "0.1.$code"
-            return AppUpdateDecision(versionCode = code, versionName = name, isForce = isForce)
+            return AppUpdateDecision(
+                versionCode = code,
+                versionName = name,
+                isForce = isForce,
+                isPreparing = AppUpdateOfferPolicy.isPreparing(currentVersionCode, minVersionCode, latestVersionCode),
+            )
         }
 
         internal fun isTrustedApiUrl(

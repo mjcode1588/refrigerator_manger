@@ -34,10 +34,11 @@ class InAppApkUpdaterTest {
         }
     }
 
+    // Phase 96: 검증기가 APK versionCode 를 돌려준다(기본은 현재 앱보다 충분히 높은 값)
     private class FakeArchiveVerifier(
-        var outcome: Result<Unit> = Result.success(Unit),
+        var outcome: Result<Long> = Result.success(1_000_000L),
     ) : ApkArchiveVerifier {
-        override fun verify(apkFile: File): Result<Unit> = outcome
+        override fun verify(apkFile: File): Result<Long> = outcome
     }
 
     @Before
@@ -255,7 +256,7 @@ class InAppApkUpdaterTest {
             okHttpClient = buildClient(),
             tokenStore = FakeTokenStore("jwt-for-release"),
             allowedOrigin = server.url("/"),
-            archiveVerifier = FakeArchiveVerifier(Result.success(Unit)),
+            archiveVerifier = FakeArchiveVerifier(),
             cacheDirProvider = { tempCacheDir },
             canRequestInstallsProvider = { installAllowed },
             allowHttpForTesting = true,

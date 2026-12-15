@@ -67,7 +67,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -88,6 +87,7 @@ import com.fridge.manager.core.notification.ExpiryNotificationLaunch
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.core.notification.NotificationPermissions
 import com.fridge.manager.core.update.ApkDownloadState
+import com.fridge.manager.core.update.AppUpdateOfferPolicy
 import com.fridge.manager.core.update.InAppApkUpdater
 import com.fridge.manager.domain.model.ExpiryState
 import kotlinx.coroutines.launch
@@ -192,7 +192,6 @@ class MainActivity : ComponentActivity() {
                 val householdRecheck by vm.householdRecheck.collectAsState()
                 val hasPendingMenuRecommendation by vm.hasPendingMenuRecommendation.collectAsState()
                 val apkDownloadState by inAppApkUpdater.state.collectAsState()
-                val updateScope = rememberCoroutineScope()
 
                 // Phase 53: 화면 복귀 시 D-day 기준 날짜(KST)를 다시 계산한다
                 // Phase 84: 화면에 보이는 동안에는 다음 KST 자정에도 다시 계산하고, 안 보이면 멈춘다
@@ -259,6 +258,9 @@ class MainActivity : ComponentActivity() {
                         !update.downloadUrl.isNullOrBlank() &&
                         !update.expectedSha256.isNullOrBlank()
                     val isDownloading = canInAppDownload && apkDownloadState is ApkDownloadState.Downloading
+                    // Phase 96: 최소 버전을 채우는 새 APK 가 아직 없으면 내려받기 없이 준비 중 안내만(사용은 계속 막음)
+                    val isPreparing = BuildConfig.ENABLE_IN_APP_APK_UPDATER && update.isForceUpdate &&
+                        update.isPreparing && !canInAppDownload
                     AlertDialog(
                         onDismissRequest = {
                             if (!update.isForceUpdate && !isDownloading) {
@@ -277,7 +279,9 @@ class MainActivity : ComponentActivity() {
                         text = {
                             Column {
                                 Text(
-                                    text = if (canInAppDownload) {
+                                    text = if (isPreparing) {
+                                        AppUpdateOfferPolicy.PREPARING_MESSAGE
+                                    } else if (canInAppDownload) {
                                         "최신 버전 v${update.latestVersionName} (Build ${update.latestVersionCode})을 앱 안에서 바로 다운로드하고 설치할 수 있어요."
                                     } else {
                                         "Google Play에서 최신 버전 v${update.latestVersionName} (Build ${update.latestVersionCode})으로 업데이트할 수 있어요."
@@ -343,7 +347,17 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         confirmButton = {
-                            if (!canInAppDownload) {
+                            if (isPreparing) {
+                                Button(
+                                    onClick = { vm.recheckAppUpdate() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = FreshKitchenColors.Primary,
+                                        contentColor = FreshKitchenColors.SurfaceWhite,
+                                    ),
+                                ) {
+                                    Text("다시 확인")
+                                }
+                            } else if (!canInAppDownload) {
                                 Button(
                                     onClick = {
                                         val marketIntent = Intent(
@@ -413,8 +427,13 @@ class MainActivity : ComponentActivity() {
                                     is ApkDownloadState.Failed -> {
                                         Button(
                                             onClick = {
-                                                updateScope.launch {
-                                                    inAppApkUpdater.downloadApk(downloadUrl, expectedSha256)
+                                                // Phase 96: 해시 불일치 등은 정보가 바뀐 경우가 많아 정보를 다시 받은 뒤 내려받는다
+                                                vm.recheckAppUpdate { fresh ->
+                                                    val url = fresh?.downloadUrl
+                                                    val sha = fresh?.expectedSha256
+                                                    if (!url.isNullOrBlank() && !sha.isNullOrBlank()) {
+                                                        inAppApkUpdater.startDownload(url, sha, fresh.latestVersionCode)
+                                                    }
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(
@@ -428,9 +447,12 @@ class MainActivity : ComponentActivity() {
                                     ApkDownloadState.Idle -> {
                                         Button(
                                             onClick = {
-                                                updateScope.launch {
-                                                    inAppApkUpdater.downloadApk(downloadUrl, expectedSha256)
-                                                }
+                                                // Phase 96: 업데이트 관리자 범위에서 실행(회전해도 이어짐), 진행 중이면 무시
+                                                inAppApkUpdater.startDownload(
+                                                    downloadUrl,
+                                                    expectedSha256,
+                                                    update.latestVersionCode,
+                                                )
                                             },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = FreshKitchenColors.Primary,

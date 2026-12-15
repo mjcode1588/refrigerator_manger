@@ -319,6 +319,14 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase94PoliciesTest' --tests '*Phase94SavedStateTest'`
 - 다른 탭에 다녀오기·회전·`활동 유지 안 함`으로 메뉴 추천 조건·재료 선택 유지, 앱 종료 뒤 진행 중 추천 이어서 확인, 체크박스·스위치·버튼의 TalkBack 이름과 48dp, 링크 열 앱 없음 안내는 실기기에서 확인합니다(Compose 흐름은 단위 테스트 없음).
 
+### 3.21 최소 버전보다 낮은 최신 버전·받은 APK 버전 확인·내려받기 취소 테스트 (Phase 96, `src/test`)
+
+- **`Phase96PoliciesTest`(5개, 순수 JVM)**: 강제 업데이트인데 최신 버전이 최소 버전보다 낮거나 없으면 `준비 중`·내려받기 없음, 최신 버전이 최소 버전을 채우거나 선택 업데이트면 내려받기 허용(현재보다 높을 때만)(`AppUpdateOfferPolicy`), `decideAppUpdate`의 `isPreparing` 표시, 받은 APK versionCode가 안내 값과 다르거나 현재 이하·읽지 못하면 거부(`ApkVersionCheck`).
+- **`Phase96DownloadTest`(4개, MockWebServer)**: 안내 버전과 다른 APK·현재보다 높지 않은 APK 거부와 파일 삭제, `startDownload`가 업데이트 관리자 범위에서 실행되고 진행 중 두 번째 시작은 무시, 아주 천천히 오는 본문을 받는 중 `cancelDownload()`하면 막힌 읽기가 바로 끊기고 `Idle`·받던 파일 삭제·다시 시작 가능.
+- `InAppApkUpdaterTest`의 가짜 검증기는 APK versionCode를 돌려주도록 바뀜(테스트 수 변화 없음).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase96PoliciesTest' --tests '*Phase96DownloadTest' --tests '*InAppApkUpdaterTest'`
+- 내려받기 중 화면 회전(진행 표시 유지), 준비 중 안내의 `다시 확인`, 실패 뒤 `다시 시도`가 정보를 다시 받는지는 사이드로드 빌드 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -398,6 +406,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 96 반영** — 3.21절 신설(9개: `Phase96PoliciesTest` 5, `Phase96DownloadTest` 4). 전체 `testDebugUnitTest` 494개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/update/Phase96PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/Phase96DownloadTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/InAppApkUpdaterTest.kt`)
 - **2026-12-15**: **Phase 95 반영** — `health.rs`에 `latest.json` versionCode `0`·`-3`·`3000000000`·`true`를 최신 정보 없음으로 보는지 확인 추가(테스트 수 변화 없음, SQLite·PostgreSQL 16 각각 304개 통과). 배포 워크플로 변경은 YAML 파싱과 셸 조각 로컬 확인.
 - **2026-12-15**: **Phase 94 반영** — 3.20절 신설(10개: `Phase94PoliciesTest` 8, `Phase94SavedStateTest` 2). 전체 `testDebugUnitTest` 473개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase94PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase94SavedStateTest.kt`)
 - **2026-12-15**: **Phase 93 반영** — 3.19절 신설(12개: `Phase93PoliciesTest` 11, `NotificationPreferencesTest` +1). 전체 `testDebugUnitTest` 475개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase93PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/datastore/NotificationPreferencesTest.kt`)

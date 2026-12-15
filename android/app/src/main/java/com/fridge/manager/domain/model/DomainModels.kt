@@ -277,6 +277,8 @@ data class AppUpdateInfo(
     val downloadUrl: String? = null,
     val expectedSha256: String? = null,
     val isForceUpdate: Boolean,
+    /** Phase 96: 강제 업데이트인데 최소 버전을 채우는 새 버전이 아직 없음(내려받기 없이 준비 중 안내) */
+    val isPreparing: Boolean = false,
 )
 
 data class MonthlyItemStats(
