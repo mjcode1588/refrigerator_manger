@@ -8,12 +8,16 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Phase 92: 재고 검색. 검색어 앞뒤 공백은 무시하고 이름·메모에서 대소문자 구분 없이 찾는다. */
+/**
+ * Phase 92: 재고 검색. 검색어 앞뒤 공백은 무시하고 이름·메모에서 대소문자 구분 없이 찾는다.
+ * Phase 110: 검색어·이름·메모를 NFC 로 맞춘 뒤 비교한다(분리형 한글 이름도 찾음).
+ */
 object InventorySearch {
     fun matches(query: String, name: String, memo: String?): Boolean {
-        val q = query.trim()
+        val q = KoreanText.nfc(query.trim())
         if (q.isEmpty()) return true
-        return name.contains(q, ignoreCase = true) || memo?.contains(q, ignoreCase = true) == true
+        return KoreanText.nfc(name).contains(q, ignoreCase = true) ||
+            memo?.let { KoreanText.nfc(it).contains(q, ignoreCase = true) } == true
     }
 }
 

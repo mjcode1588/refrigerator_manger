@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -148,7 +149,12 @@ internal fun ItemLotSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = lots.size == 1) { expanded = !showLots },
+                // Phase 110: 묶음 1개일 때 펼치기 줄에 버튼 역할·동작 이름을 준다
+                .clickable(
+                    enabled = lots.size == 1,
+                    role = Role.Button,
+                    onClickLabel = if (showLots) "묶음 접기" else "묶음 펼치기",
+                ) { expanded = !showLots },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

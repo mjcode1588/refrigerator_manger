@@ -102,6 +102,7 @@ import retrofit2.HttpException
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.time.YearMonth
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -325,6 +326,13 @@ class MainViewModel @Inject constructor(
     /** Phase 104: 앱 시작·KST 자정에 AI 메뉴 상태를 다시 불러오는 중인지(겹쳐 부르지 않음) */
     private val aiMenuStatusDayReload = AiMenuStatusDayReload()
 
+    /** Phase 110: 월별 리포트를 불러온 KST 월(불러온 적 없으면 `null`). 월이 바뀌면 다시 불러온다. */
+    @Volatile
+    private var monthlyStatsLoadedMonth: YearMonth? = null
+
+    /** Phase 110: 월 바뀜 리포트 다시 불러오기(겹쳐 부르지 않음) */
+    private var monthlyStatsRolloverJob: Job? = null
+
     init {
         checkServerConnectionOnLaunch()
         observeReconnectForSync()
@@ -403,6 +411,8 @@ class MainViewModel @Inject constructor(
         kstToday.refresh()
         // Phase 104: 밤에 하루 추천 한도를 다 쓰고 아침에 돌아와도 `오늘 추천 완료`가 남지 않게 다시 불러온다
         reloadAiMenuStatusForNewDay()
+        // Phase 110: 켜 둔 채 KST 월이 바뀌었으면 지난달 리포트 대신 이번 달 리포트를 불러온다
+        reloadMonthlyStatsIfMonthChanged()
         // Phase 84: 켜 둔 채 자정을 넘겨도(화면에 보이는 동안) D-day 를 새 날짜로 다시 계산한다
         midnightTickJob?.cancel()
         midnightTickJob = viewModelScope.launch {
@@ -410,6 +420,7 @@ class MainViewModel @Inject constructor(
                 delay(kstToday.millisUntilNextMidnight() + MIDNIGHT_TICK_SLACK_MS)
                 kstToday.refresh()
                 reloadAiMenuStatusForNewDay()
+                reloadMonthlyStatsIfMonthChanged()
             }
         }
     }
@@ -421,6 +432,28 @@ class MainViewModel @Inject constructor(
             currentHouseholdId = { runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull() },
             load = { loadAiMenuStatus(it) },
         )
+    }
+
+    /** Phase 110: 리포트를 불러온 뒤 KST 월이 바뀌었으면 지금 가구의 월별 리포트를 다시 불러온다. */
+    private fun reloadMonthlyStatsIfMonthChanged() {
+        if (!MonthlyStatsMonthRollover.shouldReload(monthlyStatsLoadedMonth, kstToday.today.value)) return
+        if (monthlyStatsRolloverJob?.isActive == true) return
+        monthlyStatsRolloverJob = viewModelScope.launch {
+            val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull() ?: return@launch
+            refreshMonthlyStatsQuietly(hhId)
+        }
+    }
+
+    /** Phase 110: 월별 리포트를 화면에 반영하고, 요청한 때의 KST 월을 기억한다. */
+    private fun setMonthlyStats(stats: MonthlyItemStats, requestedMonth: YearMonth) {
+        _monthlyStats.value = stats
+        monthlyStatsLoadedMonth = requestedMonth
+    }
+
+    /** Phase 110: 월별 리포트를 비울 때 불러온 월도 잊는다. */
+    private fun clearMonthlyStats() {
+        _monthlyStats.value = null
+        monthlyStatsLoadedMonth = null
     }
 
     /** Phase 84: 화면이 보이지 않게 되면(`ON_STOP`) 자정 확인을 멈춘다. 다시 보이면 [onAppStart] 에서 확인한다. */
@@ -1003,8 +1036,9 @@ class MainViewModel @Inject constructor(
                 }
                 async {
                     runStepWithTimeout {
+                        val month = YearMonth.from(kstToday.today.value)
                         val stats = repository.getMonthlyItemStats(hhId)
-                        householdCheck.ifCurrent(hhId) { _monthlyStats.value = stats }
+                        householdCheck.ifCurrent(hhId) { setMonthlyStats(stats, month) }
                     }
                 }
                 async {
@@ -1171,7 +1205,7 @@ class MainViewModel @Inject constructor(
         _menuGenerationStage.value = null
         _inviteCode.value = null
         _memberCount.value = null
-        _monthlyStats.value = null
+        clearMonthlyStats()
         _readdPromptItem.value = null
         _activities.value = emptyList()
         _menuRecommendations.value = emptyList()
@@ -1612,8 +1646,9 @@ class MainViewModel @Inject constructor(
     /** Phase 72: 월별 통계를 다시 받되, 그사이 가구를 바꿨으면 반영하지 않는다. */
     private suspend fun refreshMonthlyStatsQuietly(hhId: Long) {
         runCatchingCancellable {
+            val month = YearMonth.from(kstToday.today.value)
             val stats = repository.getMonthlyItemStats(hhId)
-            if (isCurrentHousehold(hhId)) _monthlyStats.value = stats
+            if (isCurrentHousehold(hhId)) setMonthlyStats(stats, month)
         }
     }
 
@@ -2426,7 +2461,7 @@ class MainViewModel @Inject constructor(
         _syncError.value = null
         _households.value = emptyList()
         _memberCount.value = null
-        _monthlyStats.value = null
+        clearMonthlyStats()
         _readdPromptItem.value = null
         _activities.value = emptyList()
         _menuRecommendations.value = emptyList()

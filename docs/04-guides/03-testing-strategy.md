@@ -418,6 +418,13 @@ cd server && cargo test
 - **실행**: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`(SQLite 318개), `TEST_PG_URL=postgres://postgres:postgres@localhost:5432 cargo test`(PostgreSQL 318개). 기존 테스트 수정 없음.
 - 이미 저장된 NFD·형식 문자 행은 바꾸지 않습니다(마이그레이션 없음). 비교가 필요한 곳(카테고리 이름·AI 장보기 중복)만 저장 값도 정규화해 비교합니다.
 
+### 3.33 재고 검색 NFC·이름 정렬·월 바뀜 리포트·필터 정리·폐기 확인·묶음 표시 테스트 (Phase 110, `src/test`)
+
+- **`Phase110PoliciesTest`(10개, 순수 JVM)**: `InventorySearch` — 분리형(NFD) 이름·검색어·메모도 찾고 대소문자 구분 없음. `InventoryItemOrder` — 이름순은 NFC 이름을 한국어 `Collator`로 비교(분리형 이름이 맨 앞으로 가지 않음)·같은 이름은 id 순, 대소문자는 1차 기준이 아님, 기한순은 D-day 빠른 순·기한 없음 맨 뒤·같은 D-day는 이름순 규칙. `InventoryFilterSelection` — 없어진 장소 id·카테고리 코드는 선택 해제. `ExpiringOpenTracker` — 알림 열기 요청이면 `임박`을 켜고 가구가 바뀌면 끄며 A→B→A로 돌아와도 다시 켜지 않음, 새 요청이면 다시 켬, 가구를 아직 모를 때 연 요청은 처음 정해지는 가구에서 유지. `MonthlyStatsMonthRollover` — 불러온 월과 KST 오늘의 월이 다를 때만 다시 불러옴(불러온 적 없으면 아님). `DiscardConfirmTarget` — id로 지금 목록에서 찾고 없으면 `null`. `InventoryLotChips` — 묶음 2개 이상이면 `묶음 N`, 개봉 묶음이 있으면 `개봉`.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase110*'`
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름에 한글 설명 주석을 붙였습니다.
+- 실기기에서 TalkBack 읽기·48dp 누름 영역, 동기화 배너가 뜰 때 장소 탭 가로 스크롤 유지, 켜 둔 채 월이 바뀔 때 리포트 갱신은 확인하지 않았습니다(화면·뷰모델은 위 규칙을 부르기만 함).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -497,6 +504,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 110 반영(Android)** — 3.33절 신설(10개: `Phase110PoliciesTest`). 전체 `testDebugUnitTest` 572개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase110PoliciesTest.kt`)
 - **2026-12-15**: **Phase 109·108(서버) 반영** — 3.32절 신설(10개: `tests/phase109_text.rs` 8, `text::tests` 2). SQLite·PostgreSQL 각 318개 통과, 기존 테스트 수정 없음. (`server/tests/phase109_text.rs`, `server/src/text.rs`)
 - **2026-12-15**: **Phase 108 반영(Android)** — 3.31절 신설(7개: `Phase108PhotoPickRunTest` 4, `Phase108PoliciesTest` 3). 전체 `testDebugUnitTest` 562개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase108PhotoPickRunTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)
 - **2026-12-15**: **Phase 107 반영** — 3.30절 신설(11개: `Phase107NoFreeAiResetTest` 1, `Phase107PoliciesTest` 5, `Phase107ShoppingPurchaseOrderTest` 5). 전체 `testDebugUnitTest` 555개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase107NoFreeAiResetTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/Phase107PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase107ShoppingPurchaseOrderTest.kt`)
