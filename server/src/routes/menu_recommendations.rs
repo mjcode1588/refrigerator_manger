@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::ai::agent::{
     HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, resolve_region_label,
+    validate_for_storage,
 };
 use crate::ai::quota::{
     AiUsageContext, DbUsageStore, UsageStore, active_providers, effective_openai_fallback_models,
@@ -638,8 +639,11 @@ async fn execute_recommendation(
         ctx.recommendation_id = Some(recommendation_id);
         // Phase 56: 생성 전체를 오래된 작업 정리 기준보다 짧은 제한 시간으로 감싼다.
         let deadline = state.settings.ai_menu_job_deadline();
+        let remaining = deadline.saturating_sub(job_started.elapsed());
+        // Phase 112: LLM 호출이 남은 시간 안에서 제한 시간·재시도 대기를 줄이도록 마감을 넘긴다.
+        ctx.deadline = Some(tokio::time::Instant::now() + remaining);
         let generated = tokio::time::timeout(
-            deadline.saturating_sub(job_started.elapsed()),
+            remaining,
             generate_menu_recommendation(
                 &state.ai, &household, &items, payload, progress, &mut ctx,
             ),
@@ -656,6 +660,11 @@ async fn execute_recommendation(
                 return Err(job_deadline_error(deadline));
             }
         };
+
+        // Phase 112: 다시 읽을 수 없는 결과는 저장하지 않고 실패로 기록한다(빈 메뉴로 보이며 한도 차감 방지).
+        validate_for_storage(&output, Some(recommendation_id))?;
+        // Phase 112: `model_name` 열은 VARCHAR(64) — 워커가 준 긴 이름에 PG 가 거절했다.
+        let model_name = truncate_chars(&model_name, 64);
 
         let mut tx = state.db.begin().await?;
         let updated = tx
@@ -897,7 +906,7 @@ async fn create_menu_recommendation(
                     user_id,
                     python_json_dumps(&payload.to_json()),
                     empty_output.to_json_string(),
-                    settings.openai_bulk_model.clone(),
+                    truncate_chars(&settings.openai_bulk_model, 64),
                     now,
                     "RUNNING",
                     "냉장고 재료 분석 중..."

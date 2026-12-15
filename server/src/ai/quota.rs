@@ -574,6 +574,10 @@ pub struct AiUsageContext {
     pub notices: Vec<String>,
     pub synthesis_model: Option<String>,
     pub search_skipped: bool,
+    /// Phase 112: 작업 전체 마감. LLM 호출마다 남은 시간으로 제한 시간·재시도 대기를 줄인다.
+    pub deadline: Option<tokio::time::Instant>,
+    /// Phase 112: OpenAI `429 insufficient_quota` 를 받음 → 이번 실행의 나머지 OpenAI 호출을 건너뜀.
+    pub openai_insufficient_quota: bool,
     /// Phase 56: 아직 해제되지 않은 예약. 작업이 제한 시간으로 중단되면 이 목록을 정산한다.
     held: std::sync::Mutex<Vec<Reservation>>,
 }
@@ -635,6 +639,8 @@ impl AiUsageContext {
             notices: vec![],
             synthesis_model: None,
             search_skipped: false,
+            deadline: None,
+            openai_insufficient_quota: false,
             held: std::sync::Mutex::new(Vec::new()),
         }
     }

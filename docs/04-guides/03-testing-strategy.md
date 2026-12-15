@@ -434,6 +434,19 @@ cd server && cargo test
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다.
 - 화면(로그아웃 뒤 입력칸 비움·입력칸 아래 안내)과 뷰모델 후속 실패 흐름은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
 
+### 3.35 AI 추천 형식 오류 수리·마감 안 재시도·저장 결과 재검증·사용량 집계 테스트 (Phase 112, `server/tests`)
+
+- **`tests/phase112_ai.rs`(21개, 신규)**:
+  - 형식 오류: 목 OpenAI 서버가 스키마에 맞지 않는 본문을 주면 대체 모델이 있어도 요청은 합성 1회 + 수리 1회(수리 프롬프트에 원문 포함, 기록 `SYNTHESIS`·`REPAIR`), JSON 아닌 본문도 `StructuredOutputError`(원문 8000자). `classify_ai_exception`은 문구의 `4290` 같은 숫자로는 `AI_RATE_LIMITED`가 아니고 `status_code = 429`면 `AI_RATE_LIMITED`.
+  - 마감: `deadline_call_timeout`(마감 없음·넉넉함·남은 시간 − 20초·5초 미만 `None`·지난 마감)과 `retry_fits`를 직접 정한 시각(가짜 시계)으로 확인. 목 서버로 재시도 대기 뒤 시간이 모자라면 `429` 재시도 없이 1회, 마감이 넉넉하면 `500` 뒤 재시도, 마감이 10초 남으면 OpenAI·Gemini 모두 요청 0건(`AI_TIMEOUT`), `429 insufficient_quota`는 재시도 없음. 가짜 LLM으로 `insufficient_quota`면 `balanced_premium`의 premium → bulk(대체 모델 포함)를 건너뛰고 Gemini 합성, 작업 마감이 OpenAI·Gemini 호출에 그대로 전달됨.
+  - 저장 결과: 147자 한글 메뉴 이름·150자 재료 이름의 검색 링크가 500자 안·글자 단위로 잘림·재검증 통과, GPS가 붙은 100자 지역이 120자, `i64::MAX` 가격이 1억 원으로·합계 포화, 151자 메뉴 이름은 `validate_for_storage`가 `502 AI_RECOMMENDATION_FAILED`. API로 같은 결과를 내면 `FAILED`·`used_today` 0.
+  - 사용량: 가짜 OpenAI가 사용량 없이 성공하면 `TIMEOUT_ESTIMATE`(예약 추정치) 1건, 사용량이 있으면 `SYNTHESIS`만, Gemini 검색이 사용량 없이 성공하면 검색 1회 포함 추정치. 워커가 사용량 없이 성공하면 추정치 기록·메뉴 5개·목록 20개.
+  - 워커 응답: `cap_worker_output` 목록별 상한, 목 워커가 1MB 넘는 본문을 주면 `InvalidResponse`(`may_have_consumed`), 작은 본문은 그대로 읽음.
+  - 모델 이름: `OPENAI_MODEL`·`OPENAI_BULK_MODEL` 70자로 비동기 추천 → `RUNNING`·`SUCCEEDED` 모두 64자(PostgreSQL `VARCHAR(64)`에서도 통과).
+- **기존 테스트 수정**: `ai_llm_clients.rs` 스키마 불일치 응답 → `StructuredOutputError`·원문·재시도 없음, `ai_menu_agent.rs` `synthesis_timeout_records_reservation_estimate`의 연결 실패 경우는 뒤이은 성공 호출이 사용량을 보고하게 함(의도: 연결 실패는 추정치 없음). 가짜 OpenAI에 받은 마감 기록·`usage_on_error`, 가짜 Gemini에 받은 마감·`usage_missing` 추가.
+- **실행**: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`(SQLite 339개), `TEST_PG_URL=postgres://postgres:postgres@localhost:5432 cargo test`(PostgreSQL 339개).
+- 실제 OpenAI·Gemini의 `Retry-After` 헤더 대기는 목 서버가 헤더를 보내지 않아 기본 0.5초 대기로 확인했습니다(같은 `retry_fits` 규칙).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -513,6 +526,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 112 반영(서버)** — 3.35절 신설(21개: `tests/phase112_ai.rs`). `ai_llm_clients.rs` 스키마 불일치 검사·`ai_menu_agent.rs` 연결 실패 추정치 검사 수정. SQLite·PostgreSQL 각 339개 통과. (`server/tests/phase112_ai.rs`, `server/tests/ai_support/mod.rs`)
 - **2026-12-15**: **Phase 111 반영(Android)** — 3.34절 신설(14개: `Phase111PoliciesTest`·`Phase111ValidationErrorMessagesTest`·`Phase111ValidationErrorRepositoryTest`). 전체 `testDebugUnitTest` 586개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase111PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase111ValidationErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase111ValidationErrorRepositoryTest.kt`)
 - **2026-12-15**: **Phase 110 반영(Android)** — 3.33절 신설(10개: `Phase110PoliciesTest`). 전체 `testDebugUnitTest` 572개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase110PoliciesTest.kt`)
 - **2026-12-15**: **Phase 109·108(서버) 반영** — 3.32절 신설(10개: `tests/phase109_text.rs` 8, `text::tests` 2). SQLite·PostgreSQL 각 318개 통과, 기존 테스트 수정 없음. (`server/tests/phase109_text.rs`, `server/src/text.rs`)

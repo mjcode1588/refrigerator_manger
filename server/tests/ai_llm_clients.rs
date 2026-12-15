@@ -76,6 +76,7 @@ fn req<'a>(prompt: &'a str) -> GeminiRequest<'a> {
         system_instruction: None,
         use_search: false,
         response_schema: None,
+        deadline: None,
     }
 }
 
@@ -378,12 +379,17 @@ async fn openai_structured_call_retries_once_and_reports_usage() {
         s.ai_max_output_tokens_per_call
     );
 
-    // 스키마 불일치 응답: 사용량은 보고되고 ValidationError
+    // 스키마 불일치 응답: 사용량은 보고되고, Phase 112부터 원문을 담은 수리 대상 오류
+    // (Python `StructuredOutputError(raw_text[:8000])`)
     let server = MockServer::start(|_r, _n| ok(completion("{\"menus\": \"oops\"}"))).await;
     let s = openai_settings(&server);
     let outcome = client.invoke_structured(&s, "gpt-5.6-luna", "s", "u").await;
     assert!(outcome.usage.is_some());
-    assert_eq!(outcome.result.unwrap_err().type_name, "ValidationError");
+    let err = outcome.result.unwrap_err();
+    assert_eq!(err.type_name, "StructuredOutputError");
+    assert_eq!(err.structured_raw.as_deref(), Some("{\"menus\": \"oops\"}"));
+    assert_eq!(err.status_code, Some(200));
+    assert_eq!(server.requests().len(), 1, "형식 오류는 재시도하지 않음");
 }
 
 #[tokio::test]

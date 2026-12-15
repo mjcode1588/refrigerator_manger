@@ -1365,13 +1365,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 112: AI 추천 견고성 — OpenAI 형식 오류 수리, 전체 마감 안의 재시도·대체, 저장 결과 재검증, 사용량 없는 응답 집계, 모델 이름 길이, 워커 응답 상한 (서버)
 2026-12-15 AI 추천 파이프라인 검토 결과입니다. 모델 출력의 NUL·제어 문자·NaN·빠진 필드 처리, YouTube·다이소 호출 실패 격리, 워커 응답 재검증, 두 공급자 미설정 시 503은 문제 없음.
-- [ ] **OpenAI 형식 오류 수리(높음)**: 스키마 검증 실패가 수리(REPAIR) 없이 대체 모델 전체를 다시 돌다 502 → 응답 본문이 있으면 수리 대상 오류로 넘김, `429` 문자열 포함만으로 속도 제한으로 분류하던 것을 상태 코드로
-- [ ] **전체 마감 안의 재시도·대체(중간)**: 모델별 45초×2회·최대 60초 대기가 전체 240초를 넘겨 Gemini 대체가 돌기 전에 시간 초과, `insufficient_quota` 429도 재시도 → 남은 시간으로 호출 제한·재시도 대기 상한, `insufficient_quota`는 재시도 없이 다음 칸
-- [ ] **저장 결과 재검증(중간)**: 검색 링크 URL·지역 이름·가격 합계가 자체 검증 한도를 넘어 저장된 결과가 빈 메뉴로 보임 → 생성 링크 길이 제한, 지역 120자 자르기, 가격 상한·포화 덧셈, 저장 전 재검증 실패는 오류 기록
-- [ ] **사용량 없는 응답 집계(중간)**: 응답에 사용량이 없으면 사용 기록이 남지 않아 하루 요청·검색 한도와 무료 보호를 우회 → 응답을 받았는데 사용량이 없으면 예약 추정치로 기록
-- [ ] **모델 이름 길이(낮음)**: 워커가 준 64자 넘는 모델 이름을 그대로 저장해 PG에서 오류 → 64자 자르기
-- [ ] **워커 응답 상한(낮음)**: 워커 응답의 메뉴·목록·본문 크기 제한 없음 → 메뉴 5개·목록 20개·본문 크기 상한
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- [x] **OpenAI 형식 오류 수리(높음)**: 스키마 검증 실패가 수리(REPAIR) 없이 대체 모델 전체를 다시 돌다 502 → 응답 본문이 있으면 수리 대상 오류로 넘김, `429` 문자열 포함만으로 속도 제한으로 분류하던 것을 상태 코드로
+  - 결과: `parse_openai_completion`이 본문(`content`)이 있는데 JSON이 아니거나 스키마 검증에 실패하면 원문 8000자를 담은 `StructuredOutputError`(`LlmError::structured`)를 돌려줌(Python과 같음) → 대체 모델을 돌지 않고 수리 1회. 2xx 응답 뒤의 실패에는 `status_code = 200`을 붙임. `classify_ai_exception`은 `429` 문자열 대신 `status_code == Some(429)`로 판정(`ratelimit`·`quota` 문자열 규칙은 유지).
+- [x] **전체 마감 안의 재시도·대체(중간)**: 모델별 45초×2회·최대 60초 대기가 전체 240초를 넘겨 Gemini 대체가 돌기 전에 시간 초과, `insufficient_quota` 429도 재시도 → 남은 시간으로 호출 제한·재시도 대기 상한, `insufficient_quota`는 재시도 없이 다음 칸
+  - 결과: 작업 마감(`tokio::time::Instant`)을 `AiUsageContext.deadline`에 넣어 OpenAI(`OpenAiChat::invoke_structured_by`)·Gemini(`GeminiRequest.deadline`) 호출까지 전달. 호출마다 제한 시간 = `min(설정값, 남은 시간 − 20초)`(`deadline_call_timeout`), 남는 몫이 5초 미만이면 보내지 않고 `AI_TIMEOUT`으로 분류되는 오류(`AIDeadlineSkipped`), 재시도 대기(`Retry-After`·0.5초)는 기다린 뒤에도 5초 이상 남을 때만(`retry_fits`). `429` 본문에 `insufficient_quota`가 있으면 재시도하지 않고(`is_openai_insufficient_quota`) 그 버킷의 남은 모델과 이번 실행의 다른 OpenAI 버킷(합성·수리)을 건너뛰어 Gemini로 넘어감(`ctx.openai_insufficient_quota`).
+- [x] **저장 결과 재검증(중간)**: 검색 링크 URL·지역 이름·가격 합계가 자체 검증 한도를 넘어 저장된 결과가 빈 메뉴로 보임 → 생성 링크 길이 제한, 지역 120자 자르기, 가격 상한·포화 덧셈, 저장 전 재검증 실패는 오류 기록
+  - 결과: 검색 링크(`apply_no_search_links`)는 검색어를 글자 단위로 인코딩해 500자를 넘기 전에 멈춤(`bounded_search_link`, 글자 중간에서 자르지 않음), `resolve_region_label` 120자 자르기, `verify_price_options`는 가격을 0~1억 원으로 제한하고 합계는 포화 덧셈. 저장 직전 `validate_for_storage`(`from_json_str(to_json_string(x))`)가 실패하면 이유를 오류 로그로 남기고 `502 AI_RECOMMENDATION_FAILED`(`details.stage = validate_result`)로 `FAILED` 기록 — 다시 읽을 수 없는 결과를 `SUCCEEDED`로 저장하면 빈 메뉴로 보이고 일일 추천 1회가 차감되므로, 한도를 차감하지 않고 다시 시도하게 하는 쪽을 택함.
+- [x] **사용량 없는 응답 집계(중간)**: 응답에 사용량이 없으면 사용 기록이 남지 않아 하루 요청·검색 한도와 무료 보호를 우회 → 응답을 받았는데 사용량이 없으면 예약 추정치로 기록
+  - 결과: Gemini 검색·합성과 OpenAI 합성·수리에서 응답(성공 또는 2xx 뒤 실패)을 받았는데 사용량이 없으면 기존 시간 초과와 같이 예약 추정치(`record_reservation_estimate`, `TIMEOUT_ESTIMATE`, 검색 예약이면 검색 1회)로 기록. 워커가 성공(`Ok`)인데 사용량 목록이 비어 있어도 같음.
+- [x] **모델 이름 길이(낮음)**: 워커가 준 64자 넘는 모델 이름을 그대로 저장해 PG에서 오류 → 64자 자르기
+  - 결과: `SUCCEEDED` 갱신과 `RUNNING` 생성의 `model_name`을 `truncate_chars(.., 64)`로 자름.
+- [x] **워커 응답 상한(낮음)**: 워커 응답의 메뉴·목록·본문 크기 제한 없음 → 메뉴 5개·목록 20개·본문 크기 상한
+  - 결과: 워커 응답 본문은 1MB까지만 읽음(`read_body_limited`, `Content-Length`가 크면 바로 거절) — 넘으면 사용량 없는 잘못된 응답으로 보고 예약 추정치 기록 후 fast 폴백. `AgentOutput::from_value` 뒤 메뉴 5개, 메뉴 안 재료·양념·사용 품목·가격 선택지 목록은 20개로 자름(`cap_worker_output`).
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+  - 결과: `tests/phase112_ai.rs` 21개 추가, `ai_llm_clients.rs` 스키마 불일치 검사를 `StructuredOutputError`로, `ai_menu_agent.rs` 연결 실패 추정치 검사를 성공 호출이 사용량을 보고하게 수정(가짜 OpenAI에 `usage_on_error`·마감 기록, 가짜 Gemini에 `usage_missing` 추가). SQLite·PostgreSQL 각 339개 통과.
 - 보류: 외부 연구 글·지역·마트 이름을 데이터로 구분하는 프롬프트 구분자(형식은 스키마가 강제해 영향 작음)
 
 ### Phase 113: 장보기 화면 — 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지 (Android)
@@ -1393,6 +1400,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 113 등록(구현 전)** — 장보기 화면 검토: 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 112 구현** — OpenAI 형식 오류를 수리(REPAIR) 대상으로, 속도 제한은 상태 코드로 판정, 작업 마감 안에서 호출 제한 시간·재시도 대기 조정, `insufficient_quota`는 재시도 없이 Gemini로, 검색 링크·지역·가격 한도와 저장 전 재검증(실패 시 `FAILED`), 사용량 없는 응답은 예약 추정치로 기록, 모델 이름 64자, 워커 응답 본문 1MB·메뉴 5개·목록 20개. (`server/src/ai/llm.rs`, `server/src/ai/agent.rs`, `server/src/ai/quota.rs`, `server/src/ai/worker.rs`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase112_ai.rs`)
 - **2026-12-15**: **Phase 112 등록(구현 전)** — AI 추천 파이프라인 검토: OpenAI 형식 오류 수리, 전체 마감 안의 재시도·대체, 저장 결과 재검증, 사용량 없는 응답 집계, 모델 이름 길이, 워커 응답 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 111 구현(서버)** — `ACCOUNT_LOCKED`에 남은 잠금 시간(문구의 분·`details.retry_after_seconds`). (`server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 111 구현(Android)** — 로그인 상태가 바뀔 때(가구 설정 단계 로그아웃·로그인 성공) 비밀번호·가족 등록코드·보기 상태 비움(처음 그린 로그아웃 상태는 유지), 서버 `422` `detail[0]`의 필드·종류를 한국어 문구로 바꿔 `ApiErrorBody(message)`로 돌려줌(가입 검증 오류에 `인증에 실패했습니다` 안 보임), 가입 입력 규칙을 서버와 같게(아이디 `^[A-Za-z0-9_-]{3,32}$`·비밀번호 8~128 코드 포인트·닉네임 1~100자·제어 문자 없음) 입력칸 아래 안내, 우리집 별칭·프로필 시트 닉네임·냉장고 이름 100자 제한·제어 문자 거절, 가구 만들기·참여 성공 뒤 사용자 정보 조회만 실패하면 실패 문구 대신 부드러운 안내·가구 선택 유지. 테스트 14개 추가(전체 586개). 서버 계정 잠금 시간 항목은 별도. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase111Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ValidationErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase111PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase111ValidationErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase111ValidationErrorRepositoryTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)

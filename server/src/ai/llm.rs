@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 
-use crate::ai::schema::AgentOutput;
+use crate::ai::schema::{AgentOutput, truncate_chars};
 use crate::config::Settings;
 
 /// Python 예외에 대응하는 LLM 호출 오류. `type_name` 은 Python 예외 클래스명과 같게 맞춘다
@@ -23,7 +24,7 @@ pub struct LlmError {
     pub type_name: String,
     pub message: String,
     pub status_code: Option<u16>,
-    /// GeminiError.quota_exhausted
+    /// GeminiError.quota_exhausted. Phase 112: OpenAI `429` 본문에 `insufficient_quota` 가 있을 때도 `true`.
     pub quota_exhausted: bool,
     /// StructuredOutputError(raw_text) — 스키마 검증 실패 → REPAIR 1회
     pub structured_raw: Option<String>,
@@ -63,6 +64,33 @@ impl LlmError {
         self.type_name == "GeminiError"
     }
 
+    /// Phase 112: 전체 마감이 가까워 호출을 보내지 않고 건너뜀. 요청을 보내지 않았으므로 사용량도 없다.
+    /// 문구에 `timeout` 을 넣어 `classify_ai_exception` 이 `AI_TIMEOUT` 으로 분류하게 한다.
+    pub fn deadline_skipped(gemini: bool) -> Self {
+        let message = "call skipped: overall AI deadline nearly reached (timeout)";
+        if gemini {
+            LlmError::gemini(format!("Gemini {message}"), None, false)
+        } else {
+            LlmError::new(DEADLINE_SKIPPED_TYPE, message)
+        }
+    }
+
+    pub fn is_deadline_skipped(&self) -> bool {
+        self.type_name == DEADLINE_SKIPPED_TYPE
+            || (self.is_gemini() && self.message.contains("overall AI deadline nearly reached"))
+    }
+
+    /// Phase 112: OpenAI `429 insufficient_quota` (크레딧 소진). 재시도해도 같으므로 같은 공급자의
+    /// 나머지 모델·버킷을 건너뛴다.
+    pub fn is_openai_insufficient_quota(&self) -> bool {
+        !self.is_gemini() && self.status_code == Some(429) && self.quota_exhausted
+    }
+
+    /// Phase 112: 2xx 응답을 받은 뒤의 실패(형식 오류·거절·빈 본문). 제공자가 토큰을 썼을 수 있다.
+    pub fn after_response(&self) -> bool {
+        self.status_code.is_some_and(|s| (200..300).contains(&s))
+    }
+
     pub fn lower(&self) -> String {
         format!("{} {}", self.type_name, self.message).to_lowercase()
     }
@@ -87,7 +115,7 @@ impl LlmError {
 
     /// `_is_quota_error`
     pub fn is_quota_error(&self) -> bool {
-        if self.is_gemini() {
+        if self.is_gemini() || self.quota_exhausted {
             return self.quota_exhausted;
         }
         let l = self.lower();
@@ -126,6 +154,51 @@ pub trait OpenAiChat: Send + Sync {
         system: &str,
         user: &str,
     ) -> OpenAiOutcome;
+
+    /// Phase 112: 전체 마감(`deadline`)을 넘지 않도록 호출 제한 시간·재시도 대기를 줄인다.
+    /// 기본 구현은 마감을 무시한다(테스트용 가짜 구현).
+    async fn invoke_structured_by(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+        deadline: Option<Instant>,
+    ) -> OpenAiOutcome {
+        let _ = deadline;
+        self.invoke_structured(settings, model, system, user).await
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 112: 전체 마감
+// ---------------------------------------------------------------------------
+
+pub const DEADLINE_SKIPPED_TYPE: &str = "AIDeadlineSkipped";
+/// 호출마다 남겨 두는 시간. 다음 버킷(Gemini 등)과 결과 저장이 돌 수 있게 한다.
+pub const DEADLINE_RESERVE: Duration = Duration::from_secs(20);
+/// 이보다 짧은 호출은 보내지 않는다(응답을 받을 가망이 거의 없음).
+pub const MIN_CALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 호출 1회의 제한 시간: `min(configured, 남은 시간 - DEADLINE_RESERVE)`.
+/// 마감이 없으면 `configured`, 남는 몫이 [`MIN_CALL_TIMEOUT`]보다 짧으면 `None`(보내지 않음).
+pub fn deadline_call_timeout(
+    configured: Duration,
+    deadline: Option<Instant>,
+    now: Instant,
+) -> Option<Duration> {
+    let Some(deadline) = deadline else {
+        return Some(configured);
+    };
+    let budget = deadline
+        .saturating_duration_since(now)
+        .saturating_sub(DEADLINE_RESERVE);
+    (budget >= MIN_CALL_TIMEOUT).then(|| configured.min(budget))
+}
+
+/// `wait` 만큼 기다린 뒤에도 호출 1회를 보낼 시간이 남는지.
+pub fn retry_fits(wait: Duration, deadline: Option<Instant>, now: Instant) -> bool {
+    deadline_call_timeout(MIN_CALL_TIMEOUT, deadline, now + wait).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +237,8 @@ fn openai_status_error(status: u16, body: &str) -> LlmError {
         .unwrap_or_else(|| body.to_string());
     LlmError {
         status_code: Some(status),
+        // Phase 112: 크레딧 소진은 재시도·같은 공급자 대체로 풀리지 않는다.
+        quota_exhausted: status == 429 && body.contains("insufficient_quota"),
         ..LlmError::new(type_name, format!("Error code: {status} - {msg}"))
     }
 }
@@ -228,7 +303,17 @@ impl HttpOpenAi {
     }
 }
 
+/// 2xx 응답 본문 해석. 실패 오류에는 `status_code = 200` 을 붙여 응답을 받은 뒤의 실패임을 표시한다
+/// (Phase 112: 사용량이 없으면 호출한 쪽이 예약 추정치로 기록).
 pub fn parse_openai_completion(text: &str) -> OpenAiOutcome {
+    let mut outcome = parse_openai_completion_inner(text);
+    if let Err(e) = &mut outcome.result {
+        e.status_code = Some(200);
+    }
+    outcome
+}
+
+fn parse_openai_completion_inner(text: &str) -> OpenAiOutcome {
     let payload: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
@@ -251,17 +336,20 @@ pub fn parse_openai_completion(text: &str) -> OpenAiOutcome {
     let content = message
         .and_then(|m| m.get("content"))
         .and_then(|c| c.as_str());
+    // Phase 112: 본문이 있으면 Python `StructuredOutputError(raw_text[:8000])` 처럼 수리(REPAIR) 대상으로 넘긴다.
     let result = match content {
         Some(c) => match serde_json::from_str::<Value>(c) {
             Ok(v) => AgentOutput::from_value(&v).map_err(|e| {
-                LlmError::new(
-                    "ValidationError",
-                    format!("1 validation error for MenuRecommendationAgentOutput\n{e}"),
+                LlmError::structured(
+                    format!(
+                        "Structured output parsing failed: 1 validation error for MenuRecommendationAgentOutput\n{e}"
+                    ),
+                    truncate_chars(c, 8000),
                 )
             }),
-            Err(e) => Err(LlmError::new(
-                "ValidationError",
-                format!("Invalid JSON: {e}"),
+            Err(e) => Err(LlmError::structured(
+                format!("Structured output parsing failed: Invalid JSON: {e}"),
+                truncate_chars(c, 8000),
             )),
         },
         None => {
@@ -289,36 +377,56 @@ impl OpenAiChat for HttpOpenAi {
         system: &str,
         user: &str,
     ) -> OpenAiOutcome {
-        let timeout = Duration::from_secs(settings.ai_menu_timeout_seconds.clamp(15, 45));
+        self.invoke_structured_by(settings, model, system, user, None)
+            .await
+    }
+
+    async fn invoke_structured_by(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+        deadline: Option<Instant>,
+    ) -> OpenAiOutcome {
+        let fail = |e: LlmError| OpenAiOutcome {
+            usage: None,
+            result: Err(e),
+        };
+        let configured = Duration::from_secs(settings.ai_menu_timeout_seconds.clamp(15, 45));
         let body = Self::build_body(settings, model, system, user);
         let mut attempt = 0;
         loop {
             attempt += 1;
             let last = attempt > 1; // max_retries=1
+            // Phase 112: 남은 시간으로 제한 시간을 줄이고, 모자라면 보내지 않는다.
+            let Some(timeout) = deadline_call_timeout(configured, deadline, Instant::now()) else {
+                return fail(LlmError::deadline_skipped(false));
+            };
             match self.send_once(settings, &body, timeout).await {
                 Ok((200..=299, _, text)) => return parse_openai_completion(&text),
                 Ok((status, retry_after, text)) => {
-                    if !last && is_retryable_status(status) {
+                    let err = openai_status_error(status, &text);
+                    if !last && is_retryable_status(status) && !err.is_openai_insufficient_quota() {
                         let wait = retry_after
                             .filter(|s| *s > 0 && *s <= 60)
-                            .map(Duration::from_secs);
-                        tokio::time::sleep(wait.unwrap_or(Duration::from_millis(500))).await;
-                        continue;
+                            .map(Duration::from_secs)
+                            .unwrap_or(Duration::from_millis(500));
+                        // Phase 112: 기다린 뒤 호출할 시간이 없으면 재시도하지 않는다.
+                        if retry_fits(wait, deadline, Instant::now()) {
+                            tokio::time::sleep(wait).await;
+                            continue;
+                        }
                     }
-                    return OpenAiOutcome {
-                        usage: None,
-                        result: Err(openai_status_error(status, &text)),
-                    };
+                    return fail(err);
                 }
                 Err(e) => {
-                    if !last {
-                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    let wait = Duration::from_millis(500);
+                    if !last && retry_fits(wait, deadline, Instant::now()) {
+                        tokio::time::sleep(wait).await;
                         continue;
                     }
-                    return OpenAiOutcome {
-                        usage: None,
-                        result: Err(e),
-                    };
+                    return fail(e);
                 }
             }
         }
@@ -367,6 +475,8 @@ pub struct GeminiRequest<'a> {
     pub system_instruction: Option<&'a str>,
     pub use_search: bool,
     pub response_schema: Option<&'a Value>,
+    /// Phase 112: 전체 마감. 시도마다 남은 시간으로 제한 시간을 줄이고, 모자라면 보내지 않는다.
+    pub deadline: Option<Instant>,
 }
 
 /// `generate()` 결과. `usage` 는 usageMetadata 가 있는 응답마다 `on_usage` 로 보고되던 값
@@ -658,9 +768,17 @@ impl GeminiClient {
             ));
         }
         let mut last_error: Option<LlmError> = None;
-        for model_name in self.model_chain() {
+        let configured = Duration::from_secs_f64(self.timeout_seconds.max(0.001));
+        'models: for model_name in self.model_chain() {
             let mut include_thinking = true;
             for _attempt in 0..2 {
+                let Some(timeout) = deadline_call_timeout(configured, req.deadline, Instant::now())
+                else {
+                    // 앞 모델의 실제 오류(429 등)가 있으면 그것을 돌려준다(쿼터 판정 유지).
+                    last_error =
+                        Some(last_error.unwrap_or_else(|| LlmError::deadline_skipped(true)));
+                    break 'models;
+                };
                 let body = self.build_body(&req, include_thinking);
                 let url = format!("{}/models/{}:generateContent", self.base_url, model_name);
                 let resp = self
@@ -668,7 +786,7 @@ impl GeminiClient {
                     .post(url)
                     .header("x-goog-api-key", &self.api_key)
                     .json(&body)
-                    .timeout(Duration::from_secs_f64(self.timeout_seconds.max(0.001)))
+                    .timeout(timeout)
                     .send()
                     .await;
                 let resp = match resp {

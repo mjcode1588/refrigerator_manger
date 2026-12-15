@@ -320,7 +320,22 @@ pub fn compact_inventory_for_prompt(
         .collect()
 }
 
+/// 결과의 `resolved_region` 최대 길이 (`MenuRecommendationAgentOutput.resolved_region`).
+pub const RESOLVED_REGION_MAX_CHARS: usize = 120;
+
+/// Phase 112: 결과 스키마 한도(120자)로 자른다. 가구 지역 이름에 GPS 좌표가 붙으면 넘을 수 있어,
+/// 넘긴 채 저장하면 다시 읽을 때 검증에 실패해 빈 메뉴로 보였다.
 pub fn resolve_region_label(
+    household: &HouseholdInfo,
+    request: &MenuRecommendationRequest,
+) -> String {
+    truncate_chars(
+        &resolve_region_label_full(household, request),
+        RESOLVED_REGION_MAX_CHARS,
+    )
+}
+
+fn resolve_region_label_full(
     household: &HouseholdInfo,
     request: &MenuRecommendationRequest,
 ) -> String {
@@ -349,16 +364,21 @@ fn add_unique(target: &mut Vec<String>, value: &str) {
     }
 }
 
-fn verify_price_options(
+/// Phase 112: 가격 하나의 상한(1억 원). 모델이 터무니없이 큰 값을 주면 합계가 넘쳐(음수) 저장된
+/// 결과가 자체 검증(0 이상)에 실패했다.
+pub const MAX_PRICE_KRW: i64 = 100_000_000;
+
+pub fn verify_price_options(
     missing: &[MissingIngredient],
 ) -> (Vec<MissingIngredient>, Option<i64>, Option<i64>) {
     let mut out = Vec::new();
-    let (mut nearby, mut has_nearby, mut online, mut has_online) = (0, false, 0, false);
+    let (mut nearby, mut has_nearby, mut online, mut has_online) = (0i64, false, 0i64, false);
     for miss in missing {
         let clean = |opts: &[PriceOption]| -> Vec<PriceOption> {
             opts.iter()
                 .map(|o| PriceOption {
                     url: sanitize_url(o.url.as_deref()),
+                    price_krw: o.price_krw.map(|p| p.clamp(0, MAX_PRICE_KRW)),
                     ..o.clone()
                 })
                 .collect()
@@ -366,11 +386,11 @@ fn verify_price_options(
         let cn = clean(&miss.nearby_mart_options);
         let co = clean(&miss.online_shopping_options);
         if let Some(m) = cn.iter().filter_map(|o| o.price_krw).min() {
-            nearby += m;
+            nearby = nearby.saturating_add(m);
             has_nearby = true;
         }
         if let Some(m) = co.iter().filter_map(|o| o.price_krw).min() {
-            online += m;
+            online = online.saturating_add(m);
             has_online = true;
         }
         out.push(MissingIngredient {
@@ -1101,7 +1121,8 @@ pub fn classify_ai_exception(
             "OpenAI API 인증에 실패했습니다. 서버의 OPENAI_API_KEY 설정을 확인해 주세요.".into(),
             502,
         )
-    } else if l.contains("ratelimit") || l.contains("quota") || l.contains("429") {
+    } else if l.contains("ratelimit") || l.contains("quota") || exc.status_code == Some(429) {
+        // Phase 112: 문구에 `429` 가 들어 있다는 것만으로(예: 모델 출력·토큰 수) 속도 제한으로 보지 않는다.
         (
             "AI_RATE_LIMITED",
             "OpenAI API 호출 한도 또는 크레딧이 초과되었습니다.".into(),
@@ -1227,13 +1248,15 @@ pub async fn grounded_research(
                 system_instruction: Some(GROUNDED_SYSTEM),
                 use_search: true,
                 response_schema: None,
+                deadline: ctx.deadline,
             },
         )
         .await;
     if let Some(u) = &outcome.usage {
         record_gemini(ctx, task_role, u).await;
-    } else if matches!(&outcome.result, Err(e) if e.may_have_consumed()) {
+    } else if usage_unknown(&outcome.result) {
         // Phase 85: 시간 초과로 사용량을 못 받았으면 예약 추정치로 보수적으로 기록한다.
+        // Phase 112: 응답은 왔는데 사용량이 없을 때도 같다.
         ctx.record_reservation_estimate(&reservation).await;
     }
     ctx.release(Some(reservation)).await;
@@ -1259,8 +1282,17 @@ pub async fn grounded_research(
     Ok(Some(text))
 }
 
+/// 사용량 없이 끝난 호출이 제공자의 토큰을 썼을 수 있는지: 시간 초과 등(Phase 85) 또는
+/// 응답(2xx)을 받았는데 사용량 수치가 없음(Phase 112). 호출한 쪽이 예약 추정치로 기록한다.
+fn usage_unknown<T>(result: &Result<T, LlmError>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(e) => e.may_have_consumed() || e.after_response(),
+    }
+}
+
 /// `unknown_usage`: 요청을 보냈지만 시간 초과 등으로 사용량을 받지 못한 호출이 있었으면 `true`
-/// (Phase 85, 호출한 쪽이 예약 추정치를 기록).
+/// (Phase 85, 호출한 쪽이 예약 추정치를 기록). Phase 112: 응답을 받았는데 사용량이 없을 때도 `true`.
 async fn call_bucket(
     svc: &AiServices,
     ctx: &mut AiUsageContext,
@@ -1281,12 +1313,13 @@ async fn call_bucket(
                     system_instruction: Some(system),
                     use_search: false,
                     response_schema: Some(&MENU_OUTPUT_GEMINI_SCHEMA),
+                    deadline: ctx.deadline,
                 },
             )
             .await;
         if let Some(u) = &outcome.usage {
             record_gemini(ctx, task_role, u).await;
-        } else if matches!(&outcome.result, Err(e) if e.may_have_consumed()) {
+        } else if usage_unknown(&outcome.result) {
             *unknown_usage = true;
         }
         let result = outcome.result.map_err(PipelineError::Llm)?;
@@ -1306,7 +1339,7 @@ async fn call_bucket(
     for (owner, model) in openai_model_chain(&settings, bucket) {
         let outcome = svc
             .openai
-            .invoke_structured(&settings, &model, system, user)
+            .invoke_structured_by(&settings, &model, system, user, ctx.deadline)
             .await;
         if let Some(u) = outcome.usage {
             ctx.record(
@@ -1319,12 +1352,24 @@ async fn call_bucket(
                 u.search_calls,
             )
             .await;
-        } else if matches!(&outcome.result, Err(e) if e.may_have_consumed()) {
+        } else if usage_unknown(&outcome.result) {
             *unknown_usage = true;
         }
         match outcome.result {
             Ok(o) => return Ok((o, model)),
             Err(e) if e.structured_raw.is_some() || e.is_auth_error() => {
+                return Err(PipelineError::Llm(e));
+            }
+            Err(e) if e.is_openai_insufficient_quota() || e.is_deadline_skipped() => {
+                // Phase 112: 크레딧 소진은 같은 계정의 다른 모델도 같고, 마감이 가까우면 다음 모델도
+                // 보낼 수 없다. 남은 모델을 건너뛰고 다음 버킷(Gemini 등)으로 넘긴다.
+                if e.is_openai_insufficient_quota() {
+                    ctx.openai_insufficient_quota = true;
+                }
+                tracing::warn!(
+                    "OpenAI model {model} failed ({}); skipping the rest of the OpenAI chain",
+                    e.type_name
+                );
                 return Err(PipelineError::Llm(e));
             }
             Err(e) => {
@@ -1341,6 +1386,11 @@ async fn call_bucket(
     })))
 }
 
+/// Phase 112: 이번 실행에서 OpenAI `insufficient_quota` 를 받았으면 다른 OpenAI 버킷도 건너뛴다.
+fn skip_openai_bucket(ctx: &AiUsageContext, bucket: &str) -> bool {
+    bucket != BUCKET_GEMINI_FREE && ctx.openai_insufficient_quota
+}
+
 async fn repair_output(
     svc: &AiServices,
     ctx: &mut AiUsageContext,
@@ -1352,6 +1402,9 @@ async fn repair_output(
         truncate_chars(raw_text, 6000)
     );
     for bucket in ctx.route(TASK_REPAIR).await? {
+        if skip_openai_bucket(ctx, &bucket) {
+            continue;
+        }
         let Some(res) = ctx.reserve(&bucket, false).await? else {
             continue;
         };
@@ -1399,6 +1452,9 @@ pub async fn synthesize_with_routing(
     let mut last: Option<LlmError> = None;
     let mut only_quota = true;
     for bucket in candidates {
+        if skip_openai_bucket(ctx, &bucket) {
+            continue;
+        }
         let Some(reservation) = ctx.reserve(&bucket, false).await? else {
             continue;
         };
@@ -1459,18 +1515,30 @@ pub async fn synthesize_with_routing(
     }
 }
 
+/// 결과 스키마의 URL 최대 길이 (`recipe_url`·`PriceOption.url`).
+pub const MAX_RESULT_URL_CHARS: usize = 500;
+
+/// Phase 112: `prefix` 뒤에 검색어를 인코딩해 붙이되 전체가 [`MAX_RESULT_URL_CHARS`]를 넘지 않게
+/// 검색어 뒤쪽을 글자 단위로 자른다(한글은 한 글자가 `%XX` 9자로 늘어 150자 제목이 1,350자가 됐다).
+pub fn bounded_search_link(prefix: &str, query: &str) -> String {
+    let mut url = String::from(prefix);
+    let mut buf = [0u8; 4];
+    for ch in query.chars() {
+        let enc = urlencoding::encode(ch.encode_utf8(&mut buf));
+        if url.len() + enc.len() > MAX_RESULT_URL_CHARS {
+            break;
+        }
+        url.push_str(&enc);
+    }
+    url
+}
+
 fn recipe_search_link(title: &str) -> String {
-    format!(
-        "https://www.10000recipe.com/recipe/list.html?q={}",
-        urlencoding::encode(title)
-    )
+    bounded_search_link("https://www.10000recipe.com/recipe/list.html?q=", title)
 }
 
 fn shopping_search_link(name: &str) -> String {
-    format!(
-        "https://search.shopping.naver.com/search/all?query={}",
-        urlencoding::encode(name)
-    )
+    bounded_search_link("https://search.shopping.naver.com/search/all?query=", name)
 }
 
 /// Deterministic search-result links when web search was skipped.
@@ -1863,7 +1931,9 @@ pub async fn run_deepagents_via_worker(
             return Err(DeepAgentsFailure::Fatal(e));
         }
     };
-    if matches!(&outcome, Err(e) if e.may_have_consumed()) {
+    // Phase 112: 성공 응답인데 사용량 목록이 비어 있으면 기록이 남지 않아 한도를 우회했다 → 추정치로 기록.
+    let no_usage_success = matches!(&outcome, Ok(ok) if ok.usage.is_empty());
+    if no_usage_success || matches!(&outcome, Err(e) if e.may_have_consumed()) {
         // Phase 86: 요청을 보낸 뒤 연결이 끊기거나(워커 메모리 부족 종료 등) 응답이 깨져 사용량이 없을 때도 같다.
         // Phase 56: 시간 초과로 끊기면 워커가 보고하던 사용량을 받지 못한다. 워커 쪽 LLM 은 이미
         // 토큰을 썼을 수 있으므로 예약 추정치로 보수적으로 기록한 뒤 예약을 푼다.
@@ -1881,6 +1951,8 @@ pub async fn run_deepagents_via_worker(
     let mut raw = AgentOutput::from_value(&success.output).map_err(|e| {
         DeepAgentsFailure::Fallback(format!("worker output validation failed: {e}"))
     })?;
+    // Phase 112: 워커 응답의 메뉴·목록 개수 상한
+    crate::ai::worker::cap_worker_output(&mut raw);
     raw.resolved_region = input.resolved_region.to_string();
     for n in &success.notices {
         ctx.add_notice(n);
@@ -1907,6 +1979,26 @@ pub async fn run_deepagents_via_worker(
     )
     .await;
     Ok((verified, model_name))
+}
+
+/// Phase 112: 저장 직전 재검증. 저장할 JSON 을 다시 읽어(`from_json_str(to_json_string(x))`) 자체
+/// 검증을 통과하는지 확인한다. 실패한 결과를 그대로 저장하면 조회 때 빈 메뉴로 보이고 일일 추천
+/// 1회가 차감되므로, 오류를 기록하고 `AI_RECOMMENDATION_FAILED`(502)로 실패 처리한다(한도 미차감).
+pub fn validate_for_storage(output: &AgentOutput, recommendation_id: Option<i64>) -> AppResult<()> {
+    match AgentOutput::from_json_str(&output.to_json_string()) {
+        Ok(_) => Ok(()),
+        Err(reason) => {
+            tracing::error!(
+                "AI menu result {recommendation_id:?} failed its own validation before saving: {reason}"
+            );
+            Err(AppError::new(
+                "AI_RECOMMENDATION_FAILED",
+                "오늘의 메뉴 추천 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+                502,
+            )
+            .with_details(json!({"stage": "validate_result"})))
+        }
+    }
 }
 
 static DEEPAGENTS_NOTICE: std::sync::Once = std::sync::Once::new();

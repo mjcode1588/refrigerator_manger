@@ -215,6 +215,16 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **워커 환경 변수**: Rust 서버와 같은 `server/.env`에 적습니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT`, 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`·`PY_AI_WORKER_MAX_BODY_BYTES`(Phase 87) 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다. (Phase 106) 운영 컨테이너에는 `.env` 전체가 아니라 워커 코드가 읽는 설정 40개만 들어갑니다(`compose.prod.yml` `environment:`의 `${KEY-기본값}`, 목록은 [백엔드 가이드 9.1](../04-guides/01-backend-setup.md#91-활성-조건과-환경-변수)). `JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키는 워커에 없습니다.
 - **배포**: `compose.prod.yml`의 `ai-worker` 서비스(프로필 `py-ai`, 포트 미공개·Compose 내부 네트워크 전용, `mem_limit`). 1GB VM 메모리 보호를 위해 기본 비활성이며 `COMPOSE_PROFILES`에 `py-ai`를 추가한 경우에만 기동합니다. `mem_limit`은 `384m`(추정치, 운영 실측 후 조정)이며, CI는 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있을 때만 워커 이미지(`fridge-ai-worker:latest`/`<sha>`)를 빌드해 `docker save/load`로 전달합니다. 워커 헬스 실패는 배포 실패가 아닌 경고로 처리합니다(`fast` 폴백).
 
+### 2.7 견고성: 형식 오류 수리·전체 마감·저장 전 재검증·사용량 집계 (Phase 112)
+
+- **OpenAI 형식 오류**: 응답 본문(`content`)이 JSON이 아니거나 스키마 검증에 실패하면 원문(8000자까지)을 담은 `StructuredOutputError`로 보고 대체 모델을 돌지 않고 수리(`REPAIR`)를 1회 부릅니다(Python과 같음). 거절(`refusal`)·빈 본문은 그대로 다음 모델로 넘깁니다.
+- **속도 제한 분류**: `AI_RATE_LIMITED`는 오류 문구의 `ratelimit`·`quota`나 HTTP 상태 `429`로 판정합니다(문구에 `429`가 들어 있는 것만으로는 판정하지 않음).
+- **전체 마감**: 작업 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초)의 마감 시각을 LLM 호출까지 넘깁니다. 호출 1회의 제한 시간은 `min(설정값, 남은 시간 − 20초)`이고, 남는 몫이 5초 미만이면 요청을 보내지 않습니다(`AI_TIMEOUT`으로 분류, 사용량 없음). OpenAI 재시도 대기(`Retry-After` 최대 60초, 없으면 0.5초)도 기다린 뒤 5초 이상 남을 때만 합니다. 20초는 다음 버킷(Gemini)과 결과 저장 몫입니다.
+- **`insufficient_quota`**: OpenAI `429` 본문에 `insufficient_quota`가 있으면 재시도하지 않고 같은 버킷의 남은 대체 모델과 이번 실행의 다른 OpenAI 버킷(합성·수리)을 건너뛰어 Gemini로 넘어갑니다.
+- **저장 결과 한도**: 웹 검색 없이 만든 검색 링크는 500자 안으로(검색어 뒤쪽을 글자 단위로 자름), 결과 지역(`resolved_region`)은 120자, 가격은 0~1억 원·합계는 포화 덧셈. 저장 직전에 결과를 다시 읽어 검증하고(`from_json_str(to_json_string(x))`), 실패하면 이유를 오류 로그로 남기고 `502 AI_RECOMMENDATION_FAILED`로 `FAILED` 기록합니다(일일 한도 미차감 — 빈 메뉴가 `SUCCEEDED`로 남지 않게).
+- **사용량 없는 응답**: 응답(성공 또는 2xx 뒤 형식 오류)을 받았는데 사용량이 없으면 시간 초과와 같이 예약 추정치(`TIMEOUT_ESTIMATE`)로 기록합니다. 워커가 성공했는데 `usage`가 비어 있어도 같습니다.
+- **모델 이름·워커 응답 상한**: 저장하는 `model_name`은 64자로 자릅니다. 워커 응답 본문은 1MB까지만 읽고(넘으면 사용량 없는 잘못된 응답 → 예약 추정치 기록 후 `fast` 폴백), 결과는 메뉴 5개·메뉴 안 목록(재료·양념·사용 품목·가격 선택지)마다 20개로 자릅니다.
+
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
 - **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
@@ -354,3 +364,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-15 | Phase 104 (Android) — 무료 AI 없음 안내의 초기화 시각을 설정됨·소진 칸 기준으로 계산(없으면 전체 최솟값), 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러와 `오늘 추천 완료`·비활성 버튼 해제 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 106 — 운영 워커 컨테이너는 `.env` 전체(`env_file`) 대신 워커가 읽는 설정 40개만 받음(`JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키 제외), 메모리 부족 시 먼저 정리(`oom_score_adj: 500`) | `server/compose.prod.yml`, `legacy/fastapi-server/tests/test_phase106_worker_env.py` |
 | 2026-12-15 | Phase 107 — 무료 AI 없음 안내의 초기화 시각 후보에서 한도 0으로 끈 칸(`token_limit` ≤ 0, 서버가 `EXHAUSTED`로 보냄) 제외(서버 `earliest_usable_reset`과 같은 기준, 없으면 전체 최솟값 유지) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt` |
+| 2026-12-15 | Phase 112 — OpenAI 형식 오류를 수리(REPAIR) 1회 대상으로, 속도 제한은 상태 코드 `429`로 판정, 작업 마감 안에서 호출 제한 시간·재시도 대기 조정(20초 예약·5초 최소), `insufficient_quota`는 재시도 없이 Gemini로, 검색 링크 500자·지역 120자·가격 1억 원 상한과 저장 전 재검증(실패 시 `FAILED`), 사용량 없는 응답·워커 성공은 예약 추정치로 기록, 모델 이름 64자, 워커 응답 본문 1MB·메뉴 5개·목록 20개 (2.7절) | `server/src/ai/llm.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `server/src/routes/menu_recommendations.rs` |
