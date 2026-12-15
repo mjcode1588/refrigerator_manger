@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -28,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +61,7 @@ fun AiItemImportSection(
 ) {
     val clipboard = LocalClipboardManager.current
     var expandedByUser by rememberSaveable { mutableStateOf(false) }
+    var confirmSkip by remember { mutableStateOf(false) }
     // 붙여 넣은 내용·대기 중인 품목·안내 문구가 있으면 접혀 있지 않게 한다
     val expanded = expandedByUser ||
         draft.importText.isNotBlank() ||
@@ -135,24 +138,59 @@ fun AiItemImportSection(
             }
 
             if (draft.importQueue.isNotEmpty()) {
+                // Phase 88: 건너뛰기는 지금 입력 중인 품목을 버린다 → 그 품목 옆에 `이 품목 건너뛰기`로 둔다
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "다음 품목: ${draft.importQueue.first().name}" +
-                            " (남은 품목 ${draft.importQueue.size}개)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FreshKitchenColors.TextSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "지금 입력 중: ${draft.name.ifBlank { "이름 없음" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = FreshKitchenColors.TextPrimary,
+                        )
+                        Text(
+                            text = "다음 품목: ${draft.importQueue.first().name}" +
+                                " (남은 품목 ${draft.importQueue.size}개)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextSecondary,
+                        )
+                    }
                     TextButton(
-                        onClick = { draft.advanceImportQueue() },
+                        onClick = {
+                            if (draft.hasEditsSinceImport) {
+                                confirmSkip = true
+                            } else {
+                                draft.skipCurrentImport()
+                            }
+                        },
                         enabled = !draft.isSubmitting,
                     ) {
-                        Text("건너뛰기")
+                        Text("이 품목 건너뛰기")
                     }
                 }
+            }
+
+            if (confirmSkip) {
+                AlertDialog(
+                    onDismissRequest = { confirmSkip = false },
+                    title = { Text("이 품목을 건너뛸까요?") },
+                    text = {
+                        Text("'${draft.name.ifBlank { "이름 없음" }}'에 고친 내용이 있어요. 건너뛰면 등록하지 않고 다음 품목을 채웁니다.")
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmSkip = false
+                                draft.skipCurrentImport()
+                            },
+                        ) { Text("건너뛰기") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmSkip = false }) { Text("계속 입력") }
+                    },
+                )
             }
 
             AnimatedVisibility(visible = expanded) {

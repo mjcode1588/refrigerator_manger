@@ -68,8 +68,11 @@ fun rememberNotificationPermissionController(): NotificationPermissionController
     val activity = remember(context) { context.findActivity() }
     var state by remember { mutableStateOf(NotificationPermissions.currentState(activity, context)) }
     val refresh = { state = NotificationPermissions.currentState(activity, context) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Phase 88: 첫 "설명 불가 거부"(창을 그냥 닫음 포함)는 한 번 더 요청하게 두고, 연달아 거부되면 설정으로 안내
+        val becameBlocked = NotificationPermissions.recordRequestResult(activity, context, granted)
         refresh()
+        if (becameBlocked) NotificationPermissions.openAppNotificationSettings(context)
     }
     LifecycleResumeEffect(context) {
         refresh()
@@ -80,7 +83,6 @@ fun rememberNotificationPermissionController(): NotificationPermissionController
             stateProvider = { state },
             onRequest = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    NotificationPermissions.markRequested(context)
                     launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
                     NotificationPermissions.openAppNotificationSettings(context)

@@ -148,7 +148,8 @@ fun ItemEditBottomSheet(
                 onRemove = {
                     newPhotos = null
                     removePhoto = hasExistingPhoto
-                    photoPicker.clearError()
+                    // Phase 88: 압축 중이던 사진이 끝나도 되살아나지 않게 한다
+                    photoPicker.discardPending()
                 },
             )
 

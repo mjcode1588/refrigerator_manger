@@ -82,6 +82,7 @@ import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.ui.components.ConnectionStatusBanner
 import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
+import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.core.notification.ExpiryNotificationLaunch
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.core.notification.NotificationPermissions
@@ -134,6 +135,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             // Phase 77: 앞선 실행에서 설치하고 남은 업데이트 APK 정리(이번 실행의 다운로드·설치 대기 중이면 건너뜀)
             lifecycleScope.launch(Dispatchers.IO) { inAppApkUpdater.cleanupLeftoverApk() }
+            // Phase 88: 촬영 중 종료돼 남은 하루 지난 카메라 임시 파일 정리
+            lifecycleScope.launch(Dispatchers.IO) { runCatching { CameraTempFiles.cleanupStale(cacheDir) } }
         }
 
         setContent {
@@ -162,6 +165,7 @@ class MainActivity : ComponentActivity() {
                 val isGeneratingMenu by vm.isGeneratingMenu.collectAsState()
                 val isAddingMissing by vm.isAddingMissing.collectAsState()
                 val isMovingToInventory by vm.isMovingToInventory.collectAsState()
+                val isReordering by vm.isReordering.collectAsState()
                 val isSettingUpHousehold by vm.isSettingUpHousehold.collectAsState()
                 val aiMenuStatus by vm.aiMenuStatus.collectAsState()
                 val menuGenerationStage by vm.menuGenerationStage.collectAsState()
@@ -470,7 +474,11 @@ class MainActivity : ComponentActivity() {
                 var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
-                ) { /* 거부되어도 앱 내 임박 품목 대시보드로 확인 가능, `전체` 탭 알림 설정에서 다시 안내(Phase 52) */ }
+                ) { granted ->
+                    // 거부되어도 앱 내 임박 품목 대시보드로 확인 가능, `전체` 탭 알림 설정에서 다시 안내(Phase 52)
+                    // Phase 88: 결과를 기록해 창을 그냥 닫은 첫 거절은 `권한 허용`으로 한 번 더 묻게 한다(자동으로 설정을 열지는 않음)
+                    NotificationPermissions.recordRequestResult(this@MainActivity, this@MainActivity, granted)
+                }
 
                 LaunchedEffect(isServerConnected, isOnboarding, notificationSettings.enabled) {
                     if (
@@ -486,8 +494,7 @@ class MainActivity : ComponentActivity() {
                         ) == PackageManager.PERMISSION_GRANTED
                         hasRequestedNotificationPermission = true
                         if (!granted) {
-                            // Phase 52: 요청 기록 → 다시 묻지 않음 거부를 알림 설정에서 `설정 열기`로 안내
-                            NotificationPermissions.markRequested(this@MainActivity)
+                            // Phase 52·88: 결과를 기록해 연달아 거부되면 알림 설정에서 `설정 열기`로 안내
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }
@@ -786,6 +793,7 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
+                                            isReorderingLocations = isReordering,
                                             onOpenAddItem = { locationId ->
                                                 vm.addItemDraft.defaultLocationId = locationId
                                                 selectedTab = TAB_ADD
@@ -903,6 +911,7 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
+                                            isReorderingLocations = isReordering,
                                             onClearDiagnosticLogs = vm::clearDiagnosticLogs,
                                             onSendDiagnosticReport = vm::sendDiagnosticReport,
                                             onRefreshFeatureRequests = vm::refreshFeatureRequests,

@@ -139,7 +139,8 @@ data class CreateLocationRequest(
     val name: String,
     @SerialName("storage_type") val storageType: String = "CUSTOM",
     val icon: String? = null,
-    @SerialName("sort_order") val sortOrder: Int = 0,
+    // Phase 88: 기본값(null)은 JSON 에 싣지 않는다 → 서버가 같은 상위의 마지막 순서 + 1 (Phase 86)
+    @SerialName("sort_order") val sortOrder: Int? = null,
 )
 
 @Serializable
@@ -148,6 +149,7 @@ data class UpdateLocationRequest(
     @SerialName("change_parent") val changeParent: Boolean = false,
     val name: String? = null,
     @SerialName("storage_type") val storageType: String? = null,
+    /** Phase 88: null = 보내지 않음(그대로), `""` = 지움(유형 따라 기본 아이콘) */
     val icon: String? = null,
     @SerialName("sort_order") val sortOrder: Int? = null,
 )

@@ -30,6 +30,8 @@
 ### 1.2 핵심 기능 요구사항
 - **생성/수정**: 보관 장소 이름, 유형(`FRIDGE` 냉장, `FREEZER` 냉동, `PANTRY` 팬트리, `ROOM_TEMP` 실온, `CUSTOM` 기타), 아이콘, 정렬 순서(`sort_order`) 설정.
   - **앱 내 통합 설정 UI**: `재고·장소` 탭의 보관 장소 트리 관리 바텀시트 및 `가족·알림 설정` 탭의 `보관 장소 설정` 카드 양쪽에서 보관 장소 추가·이름/유형/아이콘 수정·상위 장소 이동·정렬 순서(`▲`/`▼`) 조정·삭제를 수행할 수 있음.
+  - **위·아래 이동 (Android, Phase 88)**: `▲`/`▼`는 같은 상위의 형제 목록을 화면 순서(`sort_order`, `id`)대로 `0`부터 다시 매기면서 두 장소 자리를 바꾸고, 정렬 순서가 실제로 바뀐 장소만 `PATCH`합니다(`SiblingReorder`). 같은 순서끼리 값만 맞바꾸던 예전 방식은 새 장소(모두 `0`)에서 `▲`가 아래로 가거나 그대로였습니다. 진행 중에는 버튼을 막고(연타 무시), 끝나면(일부만 저장돼 실패해도) 장소·품목 목록을 서버 기준으로 다시 받습니다. 카테고리 순서 바꾸기도 같은 규칙입니다. 새 장소는 `sort_order`를 보내지 않아 서버가 같은 상위의 마지막 순서 + 1로 정합니다(Phase 86).
+  - **아이콘 기본값 (Android, Phase 88)**: 아이콘 선택에 `기본(유형 따라)`이 있어 아이콘 없이 저장할 수 있습니다(유형별 기본 아이콘으로 표시). 아이콘이 없는 장소를 수정해도 `kitchen`이 저장되지 않고, 수정 때는 아이콘이 바뀐 경우에만 보내며 `기본`으로 바꾸면 `"icon": ""`로 지웁니다(서버는 `null`·`""`를 지움으로 처리, `LocationIconChange`).
 - **이동(Reparenting)**: 특정 보관 장소를 다른 보관 장소의 하위로 이동하거나 최상위(Root)로 승격 가능.
   - **제약**: 자기 자신 또는 자신의 하위 노드를 부모로 지정할 수 없음 (`LOCATION_CYCLE_DETECTED`). UI 트리 피커에서도 자기 자신과 하위 노드는 선택 비활성화 처리.
   - **권장 UX 깊이**: 기술적으로는 무제한이나, 모바일 화면 가독성을 위해 5단계 이상 중첩 시 UI에서 브레드크럼(Breadcrumb) 경로 축약 표시(`... > 냉동실 > 하단 서랍`).
@@ -37,6 +39,7 @@
   1. `restrict` (기본값): 하위 항목이 있으면 삭제 거부 (비어있는 장소는 즉시 확인 후 삭제)
   2. `move`: 하위 장소/품목을 지정한 다른 장소(또는 상위 장소)로 이동 후 삭제 (앱에서 이동 대상 피커 제공)
   3. `cascade`: 하위 장소 및 소속 품목 일괄 삭제 (2차 확인 다이얼로그 필수)
+  - **삭제 안내 (Android, Phase 88)**: 함께 삭제 2차 확인은 `'이름' 장소와 보관 중 품목 N개와 하위 장소 M개가 삭제되고, 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요.`로 안내합니다(서버 Phase 86에서 끝난 품목을 트리 밖으로 옮김). 서버가 `409 LOCATION_NOT_EMPTY`(그사이 하위 장소·품목이 생김)로 거절하면 장소·품목 목록을 다시 받고 삭제 대화상자를 옮기기·함께 삭제 선택으로 다시 엽니다. 장소가 하나뿐이면 삭제 버튼을 비활성화하고, 서버가 `409 LAST_LOCATION`을 주면 `마지막 보관 장소는 삭제할 수 없어요.`를 보여 줍니다.
 - **동시 변경 안전성 (Phase 60)**: 가족 여러 명이 같은 가구를 동시에 바꿔도 트리와 품목이 깨지지 않도록 서버가 직렬화함(PostgreSQL 기준, SQLite는 쓰기 트랜잭션이 원래 직렬화됨).
   - 보관 장소 생성(상위 지정)·이동·삭제와 카테고리 생성·수정은 판단 전에 가구 단위 잠금(`pg_advisory_xact_lock`, 보관 장소·카테고리 범위 분리)을 잡음 → 두 장소를 동시에 서로의 하위로 옮겨도 하나만 성공(`LOCATION_CYCLE_DETECTED`), 같은 이름 카테고리 동시 추가도 하나만 성공(`CATEGORY_NAME_DUPLICATE`).
   - 삭제는 대상 장소 행을 `FOR UPDATE`로 잠근 뒤 비어 있는지 확인함. 품목 등록·이동·`냉장고에 넣기`는 장소 행을 `FOR KEY SHARE`로 조회하므로, 동시에 오면 먼저 끝난 쪽 기준으로 `restrict` 삭제가 거부되거나 품목 쪽이 `404 LOCATION_NOT_FOUND`가 됨. 이전에는 확인과 삭제 사이에 들어온 품목이 FK `ON DELETE CASCADE`로 조용히 함께 지워질 수 있었음(FK 정의는 그대로 두고 잠금으로 해결).
@@ -85,7 +88,9 @@
 3. **방향 반영**: `ExifInterface`로 EXIF 방향(`Orientation`)을 읽어 회전(90°/180°/270°)·좌우 반전을 적용합니다(`exifTransform`). 방향 정보가 없거나 읽지 못하면 그대로 둡니다. 상세·썸네일 모두 회전된 그림에서 만듭니다.
 4. **크기·품질 맞추기**: 긴 변을 상세 `1280px`·썸네일 `400px`로 줄인 뒤 WebP 품질 `85`부터 `10`씩 낮춰(최저 `35`) 용량 제한(상세 `500KB`=512,000바이트, 썸네일 `100KB`=102,400바이트, 서버 `photo-upload-url` 검증과 같음) 이하가 되면 사용합니다.
 5. **용량 초과 시 크기 축소**: 최저 품질로도 제한을 넘으면 가로·세로를 `0.8`배로 줄여 4단계를 다시 시도합니다(최대 6회). 그래도 넘으면 제한을 넘는 결과를 올리지 않고 `사진 용량이 너무 커서 첨부할 수 없어요. 다른 사진을 선택해 주세요.`를 사진 영역에 보여 줍니다.
-6. **오류 문구**: 사진을 열 수 없으면 `이미지를 읽을 수 없습니다.`, 디코딩할 수 없는 형식이면 `지원하지 않는 이미지 형식입니다.`, 메모리 부족이면 `사진이 너무 커서 처리할 수 없어요. 다른 사진을 선택해 주세요.`를 보여 줍니다.
+6. **선택 순서 (Phase 88)**: 카메라·앨범에서 고를 때마다 번호를 매기고(`PhotoPickSequencer`), 압축이 끝났을 때 번호가 최신일 때만 결과를 씁니다. 두 장을 연달아 고르면 마지막에 고른 사진이 남고, 압축 중에 사진을 지우면(`사진 제거`) 끝나도 되살아나지 않습니다. 품목 수정 시트와 등록 화면 모두 같습니다(등록 화면은 Phase 79 `초기화`·가져오기 때의 번호와 합침).
+7. **실행 실패 (Phase 88)**: 카메라·앨범 앱이 없거나 정책으로 막혀 실행 예외(`ActivityNotFoundException` 등)가 나면 앱을 종료하지 않고 `카메라 앱을 열 수 없어요. 앨범에서 사진을 골라 주세요.`/`사진을 고를 수 있는 앱을 열 수 없어요.`를 보여 주며 촬영 임시 파일을 지웁니다. 앱을 처음 시작할 때 `cache/camera_photos`에 하루 넘게 남은 촬영 임시 파일을 지웁니다(`CameraTempFiles.cleanupStale`).
+8. **오류 문구**: 사진을 열 수 없으면 `이미지를 읽을 수 없습니다.`, 디코딩할 수 없는 형식이면 `지원하지 않는 이미지 형식입니다.`, 메모리 부족이면 `사진이 너무 커서 처리할 수 없어요. 다른 사진을 선택해 주세요.`를 보여 줍니다.
 
 ### 2.1.2 사진 키 발급·재사용 방지·미사용 정리 (서버, Phase 62)
 - **업로드 순서**: 앱은 `photo-upload-url`로 detail·thumb 키를 받고 두 파일을 `PUT /media/upload/{key}`로 올린 뒤 품목 등록·수정에 두 키를 담습니다(`FridgeRepository.uploadItemPhotos`). 서버는 발급한 키를 가구·발급자·만료 시각(300초)과 함께 `media_uploads`에 기록합니다.
@@ -144,7 +149,7 @@
 
 `새 품목 등록` 시트의 `AI로 자동 채우기` 섹션에서 외부 AI 챗봇의 사진 인식 결과를 가져옵니다. 앱은 LLM을 직접 호출하지 않으며 사진도 앱 밖(챗봇)에서만 전달됩니다.
 
-1. **프롬프트 복사**: 앱이 안내 프롬프트를 클립보드에 복사합니다. 프롬프트에는 오늘 날짜, 현재 가구의 카테고리 목록(`code`: 이름), 보관 장소 이름 목록, 출력 JSON 형식과 규칙(코드 블록·설명 없이 JSON만 출력, 모르는 값은 `null`)이 들어갑니다.
+1. **프롬프트 복사**: 앱이 안내 프롬프트를 클립보드에 복사합니다. 프롬프트에는 오늘 날짜, 현재 가구의 카테고리 목록(`code`: 이름), 보관 장소 전체 경로 목록(Phase 88, 예: `주방 냉장고 > 냉장실` — 이름이 같은 장소 구분), 출력 JSON 형식과 규칙(코드 블록·설명 없이 JSON만 출력, 모르는 값은 `null`)이 들어갑니다.
 2. **챗봇에 전달**: 사용자가 ChatGPT·Claude·Gemini 등에 프롬프트와 재료 사진·유통기한 사진을 함께 보냅니다.
 3. **붙여넣기 → 내용 채우기**: 챗봇의 답을 복사해 앱에 붙여 넣고 `내용 채우기`를 누르면 등록 폼이 채워집니다. 사용자가 확인·수정한 뒤 `등록하기`로 등록합니다(자동 등록하지 않음).
 
@@ -158,9 +163,9 @@
 ```
 
 - **너그러운 해석**: 앞뒤 설명 문장·코드 펜스(```` ```json ````)가 섞여 있어도 JSON 부분만 추출합니다. `expiryDate`/`expiryType` 같은 camelCase 키와 문자열 숫자(`"2"`)도 허용합니다. 날짜는 `YYYY-MM-DD` 외에 `YYYY.MM.DD`, `YYYY/MM/DD`, `YYYYMMDD`를 정규화하고, 해석할 수 없으면 비웁니다.
-- **매칭 규칙**: `category`는 가구 카테고리의 `code` 또는 이름과(대소문자 무시) 일치할 때만 적용하고, `location`은 보관 장소 이름 또는 전체 경로와 일치할 때만 적용합니다. 일치하지 않으면 기존 기본값을 유지합니다.
+- **매칭 규칙**: `category`는 가구 카테고리의 `code` 또는 이름과(대소문자 무시) 일치할 때만 적용하고, `location`은 전체 경로와 먼저 맞추고(구분자 `>` 주변 공백 무시), 아니면 이름이 하나뿐인 장소와 맞춥니다(Phase 88 — 이름이 같은 장소가 여럿이면 첫 장소에 넣지 않음). 일치하지 않으면 기존 기본값을 유지합니다.
 - **기한 유형**: `USE_BY`(소비기한)/`BEST_BEFORE`(유통기한)/`NONE`. 유형이 없거나 잘못된 경우 날짜가 있으면 `BEST_BEFORE`, 없으면 `NONE`으로 둡니다.
-- **여러 품목**: 첫 품목을 폼에 채우고 나머지는 대기열에 둡니다. 등록에 성공하면 다음 품목이 자동으로 채워지고(시트 유지), `건너뛰기`로 현재 품목을 넘길 수 있습니다. 대기열은 Phase 27 초안 상태에 함께 보관되어 시트를 닫아도 유지됩니다.
+- **여러 품목**: 첫 품목을 폼에 채우고 나머지는 대기열에 둡니다. 등록에 성공하면 다음 품목이 자동으로 채워지고(시트 유지), `이 품목 건너뛰기`로 지금 입력 중인 품목을 등록하지 않고 넘길 수 있습니다(Phase 88: 예전 `다음 품목: X [건너뛰기]`는 X가 아니라 지금 품목을 버려 헷갈렸음 → `지금 입력 중: 이름` 줄 옆에 두고, 다음 품목은 아래 줄에 표시. 가져온 뒤 고친 내용이 있으면 건너뛰기 전에 확인). 대기열은 Phase 27 초안 상태에 함께 보관되어 시트를 닫아도 유지됩니다.
 - **오류**: JSON을 찾을 수 없거나 이름이 있는 품목이 하나도 없으면 폼을 바꾸지 않고 시트 안에 오류 문구를 표시합니다.
 
 ### 2.3 검색 및 필터링
@@ -187,6 +192,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 88 — 장소·카테고리 위·아래 이동(형제 목록 0부터 다시 매김·바뀐 것만 전송·연타 막음·끝나면 다시 받음), 새 장소 `sort_order` 미전송, 장소 아이콘 `기본(유형 따라)`·바뀐 경우만 전송·`""`로 지움, 삭제 안내 문구(소비·폐기 기록 보존)·`409` 때 다시 선택·마지막 장소 삭제 막음, 사진 선택 번호(늦은 결과·지운 뒤 결과 버림), 카메라·앨범 실행 실패 안내·하루 지난 촬영 임시 파일 정리, AI 가져오기 `이 품목 건너뛰기`·전체 경로 장소 매칭 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase88Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/media/PhotoPickSequencer.kt`, `android/app/src/main/java/com/fridge/manager/core/media/CameraTempFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/AiItemImport.kt` |
 | 2026-12-15 | Phase 84 — 카테고리 목록 가구별 변경 번호(추가·수정은 Room에 바로 반영, 늦은 목록 응답이 새 카테고리를 지우지 않음), 내보내진 가구 저장 데이터 삭제, 필터 `초기화`가 검색어도 지움, 화면에 보이는 동안 KST 자정에 D-day 재계산 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/KstToday.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 83: 카테고리 확인 공유 잠금(삭제 경합 방지), 월별 통계 오래된 달 `500` 수정 | `server/src/services/categories.rs`, `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | Phase 72 — 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거, 가구 전환 뒤 이전 가구 결과(다시 담기 안내·통계·이력·등록 초안 초기화) 반영 안 함 | `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

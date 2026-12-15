@@ -281,6 +281,14 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase84PoliciesTest' --tests '*LoginHouseholdCheckAndCategoryGuardTest'`
 - 연결 화면 `저장된 목록 보기`·배너·네트워크 복구 자동 재확인, 가구 선택 단계 `다시 확인`·`로그아웃`, 내보내진 뒤 가구 전환, 메뉴 `다시 시도`가 진행 중 추천을 이어서 확인하는지, 자정 갱신은 실기기에서 확인합니다(`MainViewModel` 흐름은 단위 테스트 없음).
 
+### 3.16 장소 순서·삭제 안내·아이콘, 사진 선택 순서, AI 가져오기 건너뛰기, 알림 권한 첫 거절 테스트 (Phase 88, `src/test`)
+
+- **`Phase88PoliciesTest`(17개, 순수 JVM)**: 순서 바꾸기(같은 순서 `0` 형제에서 `▲`가 실제로 위로, 바뀌지 않는 항목은 보내지 않음, 띄엄띄엄한 순서 0부터 다시 매김, 입력 순서 무관, 없는·같은 id면 전송 없음), 삭제 `409` 코드 구분(`LOCATION_NOT_EMPTY`·`LAST_LOCATION`·그 밖)과 장소 하나면 삭제 막음, 함께 삭제 확인 문구(기록은 상위 장소로 옮겨 통계 유지)·`409` 뒤 안내, 아이콘 변경 값(그대로면 `null`·기본으로 바꾸면 `""`·대소문자 무시), 등록 초안 사진 선택 번호(연달아 고르면 늦은 앞 사진 버림·압축 중 지우면 되살아나지 않음·실패 시 진행 표시 내림), `이 품목 건너뛰기`(지금 품목 버리고 다음 품목 채움, 가져온 뒤 고쳤는지 판단), 장소 매칭(전체 경로 먼저·`>` 주변 공백 무시·같은 이름 여럿이면 매칭 안 함·이름 하나뿐이면 매칭)과 프롬프트 전체 경로.
+- **`Phase88PhotoTest`(5개, Robolectric)**: `PhotoPickSequencer`(마지막 선택만 최신·지우면 진행 표시 내림), 하루 지난 촬영 임시 파일만 삭제·폴더 없음, 카메라 실행 `ActivityNotFoundException`이면 종료하지 않고 안내 문구.
+- **`NotificationPermissionStateTest`(+4개, 순수 JVM)**: "설명 불가 거부" 한 번은 `권한 허용` 유지, 두 번이면 `설정 열기`·처음 막힘 확정 때만 설정 열기, 허용·설명 가능 거부면 0으로, 예전 요청 기록만 있으면 1. `AiItemImportTest` 프롬프트 장소 목록 기대값을 전체 경로로 바꿈.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase88PoliciesTest' --tests '*Phase88PhotoTest' --tests '*NotificationPermissionStateTest' --tests '*AiItemImportTest'`
+- 장소 `▲`/`▼`(진행 중 비활성·실패 뒤 다시 받음), `409` 뒤 삭제 대화상자 다시 열림, 아이콘 `기본(유형 따라)` 저장, 카메라 없는 기기·연달아 사진 고르기, 건너뛰기 확인 대화상자, 알림 권한 창 바깥 눌러 닫기 뒤 동작은 실기기에서 확인합니다(`MainViewModel`·Compose 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -360,6 +368,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 88 반영** — 3.16절 신설(26개: `Phase88PoliciesTest` 17, `Phase88PhotoTest` 5, `NotificationPermissionStateTest` +4). 전체 `testDebugUnitTest` 430개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase88PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase88PhotoTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/notification/NotificationPermissionStateTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)
 - **2026-12-15**: **Phase 85 반영** — 통합 3개(`ai_menu_api.rs` `interrupted_jobs_failed_on_startup_and_detail_reaps_stale`·`failed_job_message_omits_provider_error_text`, `ai_menu_agent.rs` `synthesis_timeout_records_reservation_estimate`). 단위 69개 + 통합 220개 = 289개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 84 반영** — 3.15절 신설(17개: `Phase84PoliciesTest` 12, `LoginHouseholdCheckAndCategoryGuardTest` 5). 전체 `testDebugUnitTest` 404개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase84PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LoginHouseholdCheckAndCategoryGuardTest.kt`)
 - **2026-12-15**: **Phase 83 반영** — 통합 3개(`phase83_hardening.rs`: 월별 통계 오래된 달, 사진 원자 저장·본문 오류 `400`·크기 초과 `413`, 카테고리 확인 공유 잠금이 배타 잠금을 막음(PostgreSQL)). 단위 69개 + 통합 217개 = 286개, SQLite·PostgreSQL 16 각각 통과.

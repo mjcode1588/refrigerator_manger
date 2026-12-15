@@ -657,7 +657,7 @@ class FridgeRepository @Inject constructor(
         name: String,
         storageType: String = "CUSTOM",
         icon: String? = null,
-        sortOrder: Int = 0,
+        sortOrder: Int? = null,
     ) {
         val created = apiService.createLocation(
             householdId,
@@ -677,11 +677,20 @@ class FridgeRepository @Inject constructor(
         householdId: Long,
         locationId: Long,
         request: UpdateLocationRequest,
+        syncAfter: Boolean = true,
     ) {
         val updated = apiService.updateLocation(householdId, locationId, request)
         // 하위 장소 경로·품목 경로는 서버 목록으로 맞춘다
         locationSyncGuard.write(householdId) { locationDao.insertAll(listOf(updated.toEntity())) }
         itemSyncGuard.bump(householdId)
+        // Phase 88: 순서 바꾸기처럼 여러 번 고칠 때는 마지막에 한 번만 받는다([refreshLocationsAndItems])
+        if (!syncAfter) return
+        syncQuietly("locations") { syncLocations(householdId) }
+        syncQuietly("items") { syncItems(householdId) }
+    }
+
+    /** Phase 88: 보관 장소·품목 목록을 서버 기준으로 다시 받는다(순서 바꾸기 뒤·삭제 `409` 뒤). */
+    suspend fun refreshLocationsAndItems(householdId: Long) {
         syncQuietly("locations") { syncLocations(householdId) }
         syncQuietly("items") { syncItems(householdId) }
     }
