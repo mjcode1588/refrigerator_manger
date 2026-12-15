@@ -1782,7 +1782,7 @@ class MainViewModel @Inject constructor(
     }
 
     /**
-     * 로그아웃·세션 만료 공통 정리: 진행 중 작업 취소, 토큰·Room 캐시 삭제, 알림 예약 취소, 화면 상태 초기화.
+     * 로그아웃·세션 만료 공통 정리: 진행 중 작업 취소, 토큰·Room 캐시 삭제, 알림 예약 취소·마지막 알림 날짜 삭제, 화면 상태 초기화.
      * Phase 64: 세션 만료([preservePendingPurchases])면 보내지 못한 장보기 체크를 보관한 뒤 지운다.
      */
     private suspend fun clearSession(preservePendingPurchases: Boolean = false) {
@@ -1796,6 +1796,8 @@ class MainViewModel @Inject constructor(
         if (preservePendingPurchases) repository.clearAfterSessionExpired() else repository.logout()
         _logoutUnsentPurchaseCount.value = null
         ExpiryCheckWorker.cancel(appContext, notificationPreferences)
+        // Phase 75: 같은 기기에서 다른 사용자가 같은 날 로그인해도 알림을 받도록 마지막 알림 날짜를 지운다
+        notificationPreferences.clearLastNotifiedDate()
         addItemDraft.reset()
         _isRefreshing.value = false
         _isShoppingRefreshing.value = false

@@ -201,8 +201,9 @@ cd server && cargo test
 - **`ExpiryAlertScheduleTest`(12개, 순수 JVM)**: 다음 알림 시각까지의 초기 지연(시각 전·후·정각·1분 미만·기기 시간대와 무관한 KST 기준), 예약 정책(같은 시각+작업 있음 → `KEEP`, 시각 변경·저장 시각 없음·작업 없음 → 다시 예약), 알림 대상 필터(만료 포함/제외, 기준일)
 - **`NotificationPermissionStateTest`(6개, 순수 JVM)**: Android 버전·권한·알림 켜짐·다시 묻기 가능 여부에 따른 `권한 허용`/`설정 열기` 안내 결정
 - **`ExpiryCheckSchedulerTest`(5개, Robolectric + `work-testing`)**: `WorkManagerTestInitHelper`로 실제 WorkManager에 예약해, 같은 시각이면 작업 id가 그대로이고 시각을 바꾸면 새 id·새 초기 지연으로 바뀌는지, 끄면 작업과 저장 시각이 지워지는지 확인 (고정 `Clock` 주입)
-- **실행**: `gradle -p android testDebugUnitTest --tests '*notification*'`
-- 실제 알림 표시·권한 대화상자·시스템 설정 이동은 실기기에서 확인합니다.
+- **Phase 75 추가**: `ExpiryAlertScheduleTest` 2개(늦게 실행돼도 다음 예약은 다음 날 제시각, 실행 후 다시 예약 조건), `NotificationPermissionStateTest` 4개(유통기한 채널 중요도 `IMPORTANCE_NONE`이면 꺼짐, 채널 없음·앱 알림 꺼짐), `ExpiryNotificationLaunchTest` 4개(순수 JVM — 처음 생성될 때만 `임박` 이동, 회전·최근 앱 목록 재실행 무시), `ExpiryCheckSchedulerTest` 4개(한 번 실행 작업 사용, 이전 주기 작업 예약·취소 시 정리, 09:40 실행 뒤 다음 예약 지연 23시간 20분), `NotificationPreferencesTest` 1개(Robolectric — 마지막 알림 날짜만 지우고 설정 유지)
+- **실행**: `gradle -p android testDebugUnitTest --tests '*notification*' --tests '*NotificationPreferencesTest'`
+- 실제 알림 표시·권한 대화상자·시스템 설정 이동·절전 상태의 실행 시각·화면 회전은 실기기에서 확인합니다.
 
 ### 3.7 Room 스키마 보존·로그아웃 전 대기 체크 전송 테스트 (Phase 55, `src/test`)
 
@@ -326,6 +327,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 75 반영** — 3.6절에 15개 추가(순수 JVM 10개, Robolectric 5개). 전체 `testDebugUnitTest` 332개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/`, `android/app/src/test/java/com/fridge/manager/core/datastore/NotificationPreferencesTest.kt`)
 - **2026-12-15**: **Phase 74 반영** — `test_backup_db.py` 5개 추가(`scripts/tests` 43개 통과·6개 건너뜀). 배포 원격 스크립트는 워크플로에서 추출해 `bash -n`·shellcheck로 확인.
 - **2026-12-15**: **Phase 73 반영** — Android `MissingShoppingMessageTest` 3개(3.11절), 서버 `ai_menu_api.rs` 종단 테스트에 부족 재료 중복 건너뛰기 확인 추가(통합 테스트 수 변화 없음).
 - **2026-12-15**: **Phase 72 반영** — 3.11절 신설(`ActionGuardsTest` 6개, 순수 JVM). 전체 `testDebugUnitTest` 314개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/ActionGuardsTest.kt`)

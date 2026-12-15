@@ -71,6 +71,13 @@ class NotificationPreferences @Inject constructor(
         }
     }
 
+    /** Phase 75: 로그아웃·세션 만료 때 지워 같은 날 다른 사용자가 로그인해도 그날 알림을 받게 한다. */
+    suspend fun clearLastNotifiedDate() {
+        context.notificationDataStore.edit { prefs ->
+            prefs.remove(keyLastNotifiedDate)
+        }
+    }
+
     override suspend fun getScheduledAlertTime(): ScheduledAlertTime? {
         val prefs = context.notificationDataStore.data.first()
         val hour = prefs[keyScheduledHour] ?: return null
