@@ -913,12 +913,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 14개 추가(`ShoppingOfflinePurchaseTest` 3, `MoveToInventorySnapshotTest` 5, `FeedbackDraftTest` 3, `DiagnosticLogStoreTest` 3). 전체 `testDebugUnitTest` 387개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 - 보류: 냉장고에 넣기 항목별 장소·기한 선택(화면 시안 필요)
 
+### Phase 83: 카테고리 삭제 경합, 월별 통계 오래된 달, 사진 저장 원자성, 업로드 오류 구분 (서버)
+2026-12-15 서버 통계·사진·활동·카테고리 검토에서 확인한 항목입니다.
+- [ ] **카테고리 삭제 경합(낮음~중간, PostgreSQL)**: 품목·장보기 등록·수정이 카테고리를 확인한 뒤 커밋 전에 그 카테고리가 삭제되면, 삭제 쪽 일괄 변경이 미커밋 행을 못 봐 없는 카테고리 코드가 남음 → 카테고리를 확인하는 요청은 가구 카테고리 잠금을 공유 모드로 잡아 카테고리 생성·수정·삭제(배타 모드)와 직렬화
+- [ ] **월별 통계 오래된 달(낮음)**: 서울 시간대 역사상 자정이 없거나 두 번인 달(예: `1948-06`)을 조회하면 `500` → 고정 `+09:00` 경계 사용
+- [ ] **사진 저장 원자성(낮음)**: 같은 키 재업로드가 최종 경로에 바로 써서, 동시에 읽으면 잘린 파일을 받고 쓰다 실패하면 파일이 깨진 채 남음 → 임시 파일에 쓴 뒤 이름 바꾸기
+- [ ] **업로드 오류 구분(낮음)**: 본문 읽기 오류(연결 끊김 등)를 모두 `413 MEDIA_FILE_TOO_LARGE`로 응답 → 크기 초과만 `413`, 나머지는 `400`
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- 보류: 끝난 품목에 묶음을 추가해 다시 진행 중이 되면 이전 달 통계에서 빠짐(Phase 78 보류와 같음, 통계를 활동 기록 기준으로 바꿀지 결정 필요)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 83 등록(구현 전)** — 서버 통계·사진·활동·카테고리 검토: 카테고리 삭제 경합, 월별 통계 오래된 달 `500`, 사진 저장 원자성, 업로드 오류 `413` 구분. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 82 구현** — `완료 비우기` 전에 대기 구매 체크를 먼저 보내고 못 보내면 비우지 않음, `냉장고에 넣기` 대상을 시트를 열 때 본 항목으로 고정·진행 중 버튼 비활성, 의견 보내기는 성공했을 때만 입력란 비움, 진단 보고는 성공하면 보낸 기록을 지움. JVM 테스트 14개 추가(전체 387개). (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/DiagnosticLogStore.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshot.kt`, `android/app/src/main/java/com/fridge/manager/domain/feedback/FeedbackDraft.kt`, `docs/03-features/04-shopping-list.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 81 구현** — 구성원 내보내면 초대 코드 삭제, 점검 모드 서버 `503 MAINTENANCE`, `/health` 최신 버전을 `/releases`와 같은 검사로, 이름 변경 잠금 안 권한 재확인. `cargo test` SQLite·PostgreSQL 각 283개 통과. (`server/src/routes/households.rs`, `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/releases.rs`, `server/tests/health.rs`, `server/tests/parity_regressions.rs`, `server/tests/auth_households.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 81·82 등록(구현 전)** — 서버 가구·초대 검토(내보낸 구성원 초대 코드 재사용, 점검 모드 서버 적용, `/health` 최신 버전, 이름 변경 권한)와 Android 장보기·설정 검토(완료 비우기 전 대기 체크, 냉장고에 넣기 대상 고정·중복 전송, 의견·진단 보내기). (`docs/01-planning/02-roadmap.md`)
