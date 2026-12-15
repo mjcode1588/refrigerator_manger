@@ -378,6 +378,14 @@ cd server && cargo test
 - **워크플로**: `deploy-android-apk.yml` YAML 파싱, R8 매핑 산출물(`mapping-v<버전>-b<코드>`, 90일, 파일 없으면 실패) 단계가 AAB 산출물 다음에 있음.
 - 축소된 클래스로 API 응답을 해석해 보는 자동 시험은 없음(보류).
 
+### 3.30 꺼진 AI 칸 초기화 시각·체크 화면 즉시 반영·대기 체크 보내기 차례 테스트 (Phase 107, `src/test`)
+
+- **`Phase107NoFreeAiResetTest`(1개, 순수 JVM)**: 한도 0으로 끈 칸은 `EXHAUSTED`여도 초기화 시각 후보가 아님(한도 0 칸 01:00Z·한도 있는 소진 칸 08:00Z → 08:00Z), 한도 있는 소진 칸이 없으면 전체 최솟값.
+- **`Phase107PoliciesTest`(5개, 순수 JVM)**: 보낼 값은 기기 최신 상태의 반대(행이 없으면 화면 값의 반대, `PurchaseToggleDecision`). `PurchaseToggleTracker` — 첫 요청 거절은 더 나중 탭이 있으면 그대로·마지막 탭 거절은 처음 상태로, 앞선 요청이 받아들여졌으면 그 서버 값으로 되돌림, 나중 탭이 있으면 응답을 쓰지 않음, 끝난 요청은 다시 되돌리지 않음·품목끼리 분리, 대기 체크 전송 성공이 기준 값을 맞춤.
+- **`Phase107ShoppingPurchaseOrderTest`(5개, Robolectric·메모리 Room·MockWebServer)**: 첫 `PATCH`를 붙잡은 채 — 두 번째 탭이 기기에 바로 보이고 앞 요청이 끝난 뒤 해제를 보냄, 세 번 연타는 체크·해제·체크 순서로 가고 마지막 값이 남음, 첫 요청 500이어도 두 번째 탭 값을 되돌리지 않음, 보내는 중인 대기 체크가 끝난 뒤에 사용자 해제를 보냄, 보내는 중인 사용자 체크 뒤의 대기 체크 보내기는 차례를 기다렸다가 대기가 풀렸으면 다시 보내지 않음.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase107*'`
+- 실기기의 느린 네트워크에서 연타했을 때 화면 반영은 확인하지 않았습니다(뷰모델은 저장소 함수를 부르기만 함).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -457,6 +465,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 107 반영** — 3.30절 신설(11개: `Phase107NoFreeAiResetTest` 1, `Phase107PoliciesTest` 5, `Phase107ShoppingPurchaseOrderTest` 5). 전체 `testDebugUnitTest` 555개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase107NoFreeAiResetTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/Phase107PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase107ShoppingPurchaseOrderTest.kt`)
 - **2026-12-15**: **Phase 105 반영** — 3.28절 신설(릴리스 빌드 매핑에서 예외 이름 유지 확인, 매핑 산출물 단계). (`android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml`)
 - **2026-12-15**: **Phase 104 반영(Android)** — 3.27절 신설(7개: `Phase104PoliciesTest` 7). 전체 `testDebugUnitTest` 544개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase104PoliciesTest.kt`)
 - **2026-12-15**: **Phase 103 반영** — 3.26절 신설(18개 추가: `test_check_inbox_hook.py` 8, `test_upload_backup_oci.py` 2, `test_backup_db.py` 4, `test_oci_backup_setup.py` 4). `scripts/tests` 61개 통과(`oci`·`cryptography` 설치 환경, 건너뜀 0). PR 검사에 `oci`·`cryptography` 설치 추가. (`scripts/tests/test_check_inbox_hook.py`, `scripts/tests/test_upload_backup_oci.py`, `scripts/tests/test_backup_db.py`, `scripts/tests/test_verify_backup.py`, `scripts/tests/test_oci_backup_setup.py`, `.github/workflows/pr-check.yml`)

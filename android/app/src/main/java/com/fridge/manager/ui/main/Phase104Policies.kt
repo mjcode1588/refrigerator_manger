@@ -25,11 +25,14 @@ object ActivityLogDate {
  *
  * 설정 안 된 칸(OpenAI 등, 서버가 UTC 0시 = 09:00 KST 를 줌)까지 보면 실제로 풀리지 않는 시각을 안내하게 되므로
  * 설정됨(`configured`)·소진(`EXHAUSTED`) 칸 중 가장 빠른 초기화 시각을 고른다. 그런 칸이 없으면 예전처럼 전체 중 최솟값.
+ *
+ * Phase 107: 서버는 한도 0(`token_limit <= 0`)으로 끈 칸도 `EXHAUSTED` 로 보내므로 한도 > 0 칸만 본다
+ * (서버 `earliest_usable_reset` 과 같은 기준).
  */
 object NoFreeAiReset {
     fun resetAt(quotas: List<AiQuotaBucket>): String? {
         val exhausted = quotas.filter {
-            it.configured && it.status.equals(AiQuotaStatus.EXHAUSTED.wire, ignoreCase = true)
+            it.configured && it.tokenLimit > 0 && it.status.equals(AiQuotaStatus.EXHAUSTED.wire, ignoreCase = true)
         }
         return AiUsageLogic.earliestResetAt(exhausted) ?: AiUsageLogic.earliestResetAt(quotas)
     }

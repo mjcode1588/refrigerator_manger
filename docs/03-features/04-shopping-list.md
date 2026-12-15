@@ -77,7 +77,7 @@
 | --- | --- |
 | 체크를 누름 | 기기(Room)에 먼저 반영해 화면이 바로 바뀌고, 그다음 서버에 보냅니다. |
 | 연결 문제로 보내지 못함 | 체크를 유지하고 `반영 대기` 상태로 둡니다. 오류 문구는 띄우지 않습니다. |
-| 서버가 거절함(HTTP 오류) | 체크를 되돌리고 오류 문구를 보여 줍니다. 단 `404`(다른 가족이 먼저 지움)는 되돌리지 않고 기기 목록에서 지운 뒤 `이미 삭제된 항목이에요. 목록에서 지웠어요.`를 안내합니다(Phase 102). |
+| 서버가 거절함(HTTP 오류) | 체크를 되돌리고 오류 문구를 보여 줍니다. 단 `404`(다른 가족이 먼저 지움)는 되돌리지 않고 기기 목록에서 지운 뒤 `이미 삭제된 항목이에요. 목록에서 지웠어요.`를 안내합니다(Phase 102). 그 뒤에 같은 품목을 다시 눌렀으면 되돌리지 않고 나중 탭 값을 남깁니다(Phase 107). |
 | 다음 동기화(연결 복구 자동 감지, 앱 시작, 새로고침, `지금 반영`, 다른 장보기 동작 성공) | 대기 중인 체크를 먼저 서버에 보낸 뒤 목록을 받습니다. 다시 실패하면 대기 상태를 유지합니다. 연결 문제면 거기서 멈추고, 서버 거절(5xx·`401`·`429` 등)은 그 체크만 대기로 남긴 채 나머지 체크와 목록 받기를 계속합니다(Phase 102). |
 | 대기 중 다른 가족이 그 품목을 삭제 | 동기화 때 기기에서도 지웁니다. |
 | 같은 품목을 여러 번 바꿈 | 마지막 값만 한 번 보냅니다. 다른 가족의 변경과 겹치면 나중에 도착한 값이 남습니다. |
@@ -107,6 +107,10 @@
   - **완료 비우기**: Phase 82 규칙 그대로, 전송 뒤 남은 대기 체크가 하나라도 있으면 비우지 않고 같은 안내를 보여 줍니다.
   - **연결 복구 시 모든 가구**: 연결 복구 판단은 모든 가구의 대기 체크를 보고, 서버에 연결된 상태면 새로고침 전에 대기 체크가 있는 모든 가구를 가구 번호 순으로 보냅니다(로그아웃 전 전송과 같은 함수, 가구마다 최대 5초). 한 가구가 실패해도 다른 가구는 계속 보냅니다.
   - **체크 연타 순서**: 같은 품목의 체크·해제는 품목별로 차례대로 보냅니다(Phase 79 수량 버튼과 같은 `KeyedSerialRunner`). 다른 품목은 서로 기다리지 않습니다.
+- **체크 화면 즉시 반영·대기 체크 보내기 차례 (Phase 107)**:
+  - **화면은 즉시, 보내기만 차례대로**: 체크·해제는 누르는 즉시 기기(Room)에 반영하고, 서버 보내기만 품목별 차례(`KeyedSerialRunner`, 저장소가 가짐)를 기다립니다. 느린 네트워크에서도 두 번째 탭이 바로 보입니다. 보낼 값은 누를 때 기기의 최신 상태의 반대로 정하므로(앞선 탭이 이미 반영됨) 세 번 눌러도 체크·해제·체크가 순서대로 갑니다(`PurchaseToggleDecision`).
+  - **결과 맞추기**(`PurchaseToggleTracker`): 서버가 받아 준 응답은 그 품목의 가장 나중 탭 요청일 때만 기기 행에 씁니다. 거절되면 가장 나중 탭 요청일 때만 마지막으로 서버가 받은 상태로 되돌리고, 더 나중 탭이 있으면 그대로 둡니다(첫 요청 실패가 두 번째 탭 값을 덮어쓰지 않음). 연결 문제면 지금처럼 대기로 남깁니다.
+  - **대기 체크 보내기도 같은 차례**: 연결 복구·새로고침·완료 비우기·로그아웃 전의 대기 체크 보내기도 품목마다 같은 차례를 거치고, 차례 안에서 대기 값을 다시 읽어 최신 값을 보내거나 대기가 없어졌으면 건너뜁니다. 보내는 중인 대기 체크와 사용자의 체크 해제가 순서가 뒤바뀌어 서버에 닿지 않습니다. 한 번에 한 품목의 차례만 잡고, 네트워크를 기다리는 동안 기기 반영 잠금은 잡지 않습니다.
 - **편집 시트 보존·바뀐 필드만 전송·이미 지워진 항목 (Phase 92)**: 바로 추가 입력, 편집 시트 열림 여부와 편집 대상(항목 id, 최신 목록에서 다시 찾음), 편집 입력값은 `rememberSaveable`로 저장해 화면 회전·프로세스 종료 뒤에도 유지합니다. 수량은 품목 수정과 같은 검사(빈 값·형식 오류·0 이하(반올림 포함)·`99,999,999.99` 초과)로 칸 아래에 이유를 보여 줍니다. 수정은 시트를 열 때 값과 비교해 **사용자가 바꾼 필드 중 목록의 최신 값과 다른 것만** `PATCH`로 보내고(손대지 않은 필드는 다른 가족이 바꾼 값을 되돌리지 않음), 메모는 사용자가 지웠을 때만 `clear_memo`를 보냅니다. 바뀐 것이 없으면 요청을 보내지 않습니다. 이미 지워진 항목 삭제(`404`)는 성공으로 보고 기기 목록에서도 지우며, 수정 `404`는 기기 목록에서 지우고 `이미 삭제된 항목이에요. 목록에서 지웠어요.`를 안내합니다. 구매 시각은 오늘(KST)이 아니면 `M/d HH:mm`으로 날짜를 함께 보여 주고, 수량은 재고와 같은 표기(큰 수량도 지수 표기 없음)를 씁니다. 행의 수정·삭제 버튼은 터치 영역 48dp에 `이름 수정/삭제` 이름을 갖고, 바로 추가 입력칸에도 이름을 붙였습니다. `냉장고에 넣기` 시트의 장소 선택은 목록이 갱신되어도 고른 장소가 남아 있으면 유지합니다.
 
 ---
@@ -115,6 +119,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 107 — 체크·해제는 누르는 즉시 기기에 반영하고 서버 보내기만 품목별 차례(보낼 값은 기기 최신 상태의 반대), 거절 시 되돌리기는 가장 나중 탭 요청일 때만(마지막으로 서버가 받은 상태로), 대기 체크 보내기도 같은 품목별 차례를 거치고 차례 안에서 대기 값을 다시 읽음 | `android/app/src/main/java/com/fridge/manager/domain/shopping/Phase107Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/KeyedSerialRunner.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 102 — 체크 `404`는 행을 지우고 `이미 삭제된 항목` 안내, 대기 체크 전송은 연결 문제일 때만 멈추고 그 밖의 거절은 대기를 남긴 채 다음 체크·목록 받기 계속(완료 비우기는 남은 대기가 있으면 거절 유지), 연결 복구 시 모든 가구 대기 체크 전송, 같은 품목 체크·해제 차례 전송 | `android/app/src/main/java/com/fridge/manager/domain/shopping/Phase102Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 92 — 바로 추가·편집 시트·편집 입력값 `rememberSaveable` 보존(편집 대상은 id), 수량 검사·칸 아래 오류(품목 수정과 같음), 바꾼 필드만 전송·메모는 지웠을 때만 `clear_memo`, 삭제 `404`는 성공·수정 `404`는 목록에서 지우고 `이미 삭제된 항목` 안내, 구매 시각 날짜 표시(KST 오늘이 아니면), 수량 표기 통일, 수정·삭제 버튼 48dp·이름, 옮기기 시트 장소 선택 유지 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt` |
 | 2026-12-15 | Phase 91 — 서버: 장보기 수정은 카테고리 공유 잠금·행 잠금 뒤 읽어 보낸 필드만 반영, 삭제는 먼저 지우고 1행일 때만 기록(아니면 `404`), 가구당 500개 상한 `409 SHOPPING_LIMIT_REACHED`(부족 재료 일괄 추가 포함), 이름·메모 NUL 문자 `422` | `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/tests/phase91_hardening.rs` |
