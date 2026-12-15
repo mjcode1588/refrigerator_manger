@@ -1374,12 +1374,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
 - 보류: 외부 연구 글·지역·마트 이름을 데이터로 구분하는 프롬프트 구분자(형식은 스키마가 강제해 영향 작음)
 
+### Phase 113: 장보기 화면 — 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지 (Android)
+2026-12-15 장보기 화면 검토 결과입니다. 빈 입력 추가 방지·추가 폼 회전 유지·정렬 안정성·이동 원자성·장소 목록 변경 처리는 문제 없음.
+- [ ] **50개 넘는 냉장고에 넣기(높음)**: 구매 완료 51개 이상을 한 번에 보내 서버가 422(`too_long`)로 거절, `품목 값이 올바르지 않아요`만 보임 → 50개씩 나눠 차례로 보내고 일부만 성공하면 개수 안내, `too_long`·`too_short` 문구 추가
+- [ ] **추가·수정 실패 시 입력 유지(높음)**: 빠른 추가·수정 시트가 결과를 기다리지 않고 입력을 비우거나 닫아 오프라인·한도·길이 오류에 입력이 사라짐 → 성공했을 때만 비우거나 닫고, 길이 상한(이름 150·단위 30·메모 500)
+- [ ] **단위 불일치 안내(중간)**: `MERGE_UNIT_MISMATCH`에서 어떤 품목인지 모르고 이동 시트가 이미 닫혀 선택이 사라짐 → 성공 때만 닫고, 오류의 품목 이름을 안내하며 그 품목의 합치기를 끔
+- [ ] **체크 접근성(중간)**: 행이 체크 역할·상태 없이 눌리고 안쪽 버튼이 따로 읽힘 → 행 전체를 체크 상자 역할로
+- [ ] **합치기 후보 NFC(중간)**: 같은 품목 찾기가 NFC를 쓰지 않아 예전에 분리형으로 저장된 이름이 후보에서 빠짐 → 이름 비교에 NFC
+- [ ] **긴 단위·수량 표기(낮음)**: 긴 단위가 이름을 밀어냄, 목록 `1 개`와 합치기 행 `1개` 표기가 다름 → 수량 표시 폭 제한·말줄임, 표기 통일
+- [ ] **장소 없음 안내(낮음)**: 보관 장소가 없으면 `냉장고에 넣기` 버튼이 그냥 사라짐 → 버튼을 두고 장소를 먼저 추가하라고 안내
+- [ ] **회전 유지(낮음)**: 이동 시트·확인 창과 시트 안 선택이 회전에 사라짐 → `rememberSaveable`
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 113 등록(구현 전)** — 장보기 화면 검토: 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 112 등록(구현 전)** — AI 추천 파이프라인 검토: OpenAI 형식 오류 수리, 전체 마감 안의 재시도·대체, 저장 결과 재검증, 사용량 없는 응답 집계, 모델 이름 길이, 워커 응답 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 111 구현(서버)** — `ACCOUNT_LOCKED`에 남은 잠금 시간(문구의 분·`details.retry_after_seconds`). (`server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 111 구현(Android)** — 로그인 상태가 바뀔 때(가구 설정 단계 로그아웃·로그인 성공) 비밀번호·가족 등록코드·보기 상태 비움(처음 그린 로그아웃 상태는 유지), 서버 `422` `detail[0]`의 필드·종류를 한국어 문구로 바꿔 `ApiErrorBody(message)`로 돌려줌(가입 검증 오류에 `인증에 실패했습니다` 안 보임), 가입 입력 규칙을 서버와 같게(아이디 `^[A-Za-z0-9_-]{3,32}$`·비밀번호 8~128 코드 포인트·닉네임 1~100자·제어 문자 없음) 입력칸 아래 안내, 우리집 별칭·프로필 시트 닉네임·냉장고 이름 100자 제한·제어 문자 거절, 가구 만들기·참여 성공 뒤 사용자 정보 조회만 실패하면 실패 문구 대신 부드러운 안내·가구 선택 유지. 테스트 14개 추가(전체 586개). 서버 계정 잠금 시간 항목은 별도. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase111Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ValidationErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase111PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase111ValidationErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase111ValidationErrorRepositoryTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
