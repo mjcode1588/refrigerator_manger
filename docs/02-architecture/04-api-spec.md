@@ -26,13 +26,12 @@
     "request_id": "a1b2c3d4e5f6",
     "details": {
       "stage": "deep_research",
-      "error_type": "APITimeoutError",
-      "model": "gpt-6-luna",
       "elapsed_ms": 75210
     }
   }
 }
 ```
+> 위 예시는 제공자 호출이 시간 초과된 동기 AI 오류입니다. Phase 119부터 동기 AI 오류 `details`에는 `stage`·`elapsed_ms`만 남습니다(`hint`·`error_type`·`model`은 서버 로그에만, `server/src/routes/menu_recommendations.rs` `client_facing_ai_error`). 작업 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`)을 넘긴 `504 AI_TIMEOUT`은 `details`가 빈 객체(`{}`)입니다.
 
 ### 입력 검증 규칙 (`422`, Phase 50)
 요청 본문·쿼리 값이 규칙에 맞지 않으면 위 형식 대신 아래 검증 오류 형식으로 `422 Unprocessable Entity`를 반환합니다(`detail[].loc`이 문제 위치).
@@ -49,7 +48,7 @@
 | 모든 문자열 — 본문(배열·객체 키 포함)·쿼리 값 (Phase 91) | NUL 문자(`\u0000`, 쿼리 `%00`) 거절. PostgreSQL `text`가 저장하지 못해 `500`이 나던 문제(SQLite는 그대로 저장) 방지. `msg`: `String should match pattern '^[^\\x00]*$'` | `string_pattern_mismatch` |
 | 품목 검색어 `q` (`GET /items`) | 최대 100자(넘으면 자르지 않고 거절, `loc: ["query", "q"]`). `%`·`_`·`\`는 와일드카드가 아닌 글자 그대로 찾음(이름·메모 부분 일치, 대소문자 무시). Phase 109: 아래 텍스트 정규화를 거친 값으로 길이 검사·검색(`category` 쿼리도 같음) | `string_too_long` |
 | 텍스트 정규화 — 사용자가 입력하는 문자열 전부(품목·장보기·보관 장소·카테고리·가구 이름, 단위, 카테고리 코드, 메모, 별명, 지역·마트, 의견 제목·본문, AI 메뉴 요청 문자열, 부족 재료 이름·단위·메모, 진단 기록) (Phase 109) | 보이지 않는 형식 문자(U+200B~U+200F 폭 없는 공백·결합자·방향 표시, U+202A~U+202E·U+2066~U+2069 방향 제어, U+2060~U+2064, U+206A~U+206F, U+FEFF BOM, U+00AD, U+180E)를 지우고 NFC로 맞춘 뒤 앞뒤 공백 제거. 길이 제한·중복 검사·검색은 정규화한 값을 보고, 정규화한 값을 저장(이미 저장된 행은 바꾸지 않음). 형식 문자만 있는 이름은 빈 값 | `string_too_short`(필수 필드가 비면) |
-| 제어 문자 — 한 줄 필드(품목·장보기·보관 장소·카테고리·가구 이름, 단위, 카테고리 코드, 아이콘, 별명, 지역·마트, 의견 제목, AI 메뉴 `region_override`·`exclude_ingredients`, 부족 재료 이름·단위) (Phase 109) | `char::is_control()`(U+0000~U+001F, U+007F~U+009F) 거절 — 줄바꿈·탭 포함(앞뒤에 있으면 공백 제거로 사라짐). `msg`: `String should match pattern '^[^\x00-\x1F\x7F-\x9F]*$'` (NUL은 위 Phase 91 메시지) | `string_pattern_mismatch` |
+| 제어 문자 — 한 줄 필드(품목·장보기·보관 장소·카테고리·가구 이름, 단위, 카테고리 코드, 아이콘, 별명, 지역·마트, 의견 제목, AI 메뉴 `region_override`·`exclude_ingredients`, 부족 재료 단위) (Phase 109) | `char::is_control()`(U+0000~U+001F, U+007F~U+009F) 거절 — 줄바꿈·탭 포함(앞뒤에 있으면 공백 제거로 사라짐). `msg`: `String should match pattern '^[^\x00-\x1F\x7F-\x9F]*$'` (NUL은 위 Phase 91 메시지). **Phase 116**: AI 추천 부족 재료 장보기 추가(`add-to-shopping`)의 부족 재료 이름(`items[].name`)은 AI가 만든 값이라 거절하지 않고 제어 문자를 공백으로 바꿔 저장(`server/src/ai/schema.rs` `strip_required(generated)`, 직접 입력 `POST /shopping-items` 이름은 그대로 거절) | `string_pattern_mismatch` |
 | 제어 문자 — 여러 줄 필드(품목·장보기·묶음 메모, 소비·폐기 `note`, 의견 본문, AI 메뉴 `style_preference`, 부족 재료 메모) (Phase 109) | 줄바꿈(`\n`)·탭(`\t`)만 허용, 그 밖의 제어 문자(`\r` 포함) 거절. `msg`: `String should match pattern '^[^\x00-\x08\x0B-\x1F\x7F-\x9F]*$'`. 메모 길이는 공백 제거 뒤에 셈(묶음 메모 포함) | `string_pattern_mismatch` |
 | 진단 기록 문자열(`POST /diagnostics/reports`, 의견 `app_version`) (Phase 109) | 거절하지 않고 제어 문자를 지움(`summary`·`payload_text`는 줄바꿈·탭 유지). 공백뿐인 선택 필드(`device_model`·`android_version`·`summary`·의견 `app_version`)는 `null` | — |
 | 날짜 — 품목 `expiry_date`(생성·수정), 묶음 `expiry_date`·`opened_at`(생성 `lots[]`·추가·수정·개봉), 장보기 → 재고 `items[].expiry_date` (Phase 109) | `1900-01-01 <= 날짜 <= 9999-12-31`. 기원전 날짜(PostgreSQL `500`)·0년·먼 미래 날짜 거절. `msg` 예: `Input should be greater than or equal to 1900-01-01` | `greater_than_equal` / `less_than_equal` |
@@ -106,7 +105,7 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/categories` | 가구별 카테고리 목록 조회 (`sort_order, id` 순, 미등록 시 기본 7종 자동 시드) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/categories` | 새 커스텀 카테고리 생성 (`name`, `icon`, `color_hex`, `sort_order` — `201 Created`, 고유 `code` 자동 부여). 같은 이름이 있으면 `409 CATEGORY_NAME_DUPLICATE`(동시 생성도 하나만 성공), 다른 요청과 겹쳐 유니크 제약에 걸리면 `409 CATEGORY_CONFLICT`(Phase 60) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/categories` | 새 커스텀 카테고리 생성 (`name`, `icon`, `color_hex`, `sort_order` — `201 Created`, 고유 `code` 자동 부여). 같은 이름이 있으면 `409 CATEGORY_NAME_DUPLICATE`(동시 생성도 하나만 성공), 다른 요청과 겹쳐 유니크 제약에 걸리면 `409 CATEGORY_CONFLICT`(Phase 60). 자동 코드(`CUSTOM_` + 8자리) 후보 20개가 모두 기존 코드와 겹치면 `500 CATEGORY_CODE_GENERATION_FAILED`(`server/src/services/categories.rs`, 사실상 발생하지 않음) | `MEMBER`+ |
 | `PATCH` | `/households/{household_id}/categories/{category_id}` | 카테고리 표시 이름(`name`), 아이콘(`icon`), 색상(`color_hex`), 정렬 순서(`sort_order`) 수정. 이름 중복은 `409 CATEGORY_NAME_DUPLICATE`. 바뀐 값이 없으면 활동 기록을 남기지 않음(Phase 60, 보관 장소·장보기 `PATCH`도 같음). 카테고리 없음 `404 CATEGORY_NOT_FOUND` | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/categories/{category_id}` | 카테고리 삭제 (`move_to_code` 쿼리로 소속 품목·장보기 항목 일괄 이관, 기본값 `ETC`, 마지막 1개 삭제 시 `400 LAST_CATEGORY_CANNOT_DELETE`). 에러: 카테고리 없음 `404 CATEGORY_NOT_FOUND`, `move_to_code`가 삭제 후 남는 카테고리에 없음(삭제 대상 자신 포함) `400 INVALID_MOVE_TARGET` | `MEMBER`+ |
 
@@ -129,7 +128,7 @@
 | `POST` | `/households/{household_id}/items/{item_id}/lots/{lot_id}/open` | **Phase 36** 개봉: 일부 수량이면 묶음 분할 + 개봉 후 기한 (`409 LOT_ALREADY_OPENED`) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/lots/{lot_id}/discard` | **Phase 36** 묶음 폐기 (마지막 묶음이면 품목 `DISCARDED`) | `MEMBER`+ |
 
-> **Phase 36 품목 묶음(로트)**: 모든 `ItemResponse`에 `lots`(ACTIVE 묶음, FIFO 순서)·`lot_count`가 추가되고, 품목 `quantity`·`expiry_date`는 묶음 합계·최솟값 캐시입니다. 품목 생성은 선택 `lots[]`, 품목 소비는 선택 `lot_id`와 FIFO 분배를 지원하며, 묶음이 여러 개인 품목의 `PATCH expiry_date`는 `409 ITEM_HAS_MULTIPLE_LOTS`입니다. 요청·응답·오류 상세는 [품목 묶음 명세 4절](../03-features/06-item-lots.md#4-api-계약)이 기준입니다.
+> **Phase 36 품목 묶음(로트)**: 모든 `ItemResponse`에 `lots`(ACTIVE 묶음, FIFO 순서)·`lot_count`가 추가되고, 품목 `quantity`·`expiry_date`는 묶음 합계·최솟값 캐시입니다. 품목 생성은 선택 `lots[]`, 품목 소비는 선택 `lot_id`와 FIFO 분배를 지원하며, 묶음이 여러 개인 품목의 `PATCH expiry_date`는 `409 ITEM_HAS_MULTIPLE_LOTS`입니다. 요청·응답·오류 상세는 [품목 묶음 명세 4절](../03-features/06-item-lots.md#4-api-계약)이 기준입니다. 묶음 오류 코드 `422 INVALID_REMAINING_QUANTITY`(남은 양이 합계·묶음 수량보다 큼, 품목 소비도 같음)·`422 INVALID_OPEN_QUANTITY`(개봉 수량이 묶음 수량보다 큼)·`404 LOT_NOT_FOUND`(없거나 다른 품목·가구의 묶음)도 그 문서에 있습니다.
 
 ### 2.5.1 품목 사진 파일 (`media`)
 `photo-upload-url`이 내려준 `detail_upload_url`·`thumb_upload_url`로 올리고, 품목 응답의 `detail_image_url`·`thumb_image_url`로 받습니다. 미디어 키 형식은 `households/{household_id}/items/{YYYYMMDD}/{32자 hex}_(detail|thumb).webp`이며, 키의 `household_id` 가구 구성원만 접근할 수 있습니다.
@@ -162,7 +161,7 @@
 | `PATCH` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 정보 수정 및 `is_purchased` 구매 완료/취소 토글 (`purchased_by`, `purchased_at` 자동 기록/초기화). **Phase 91** 보내지 않은 필드는 잠근 뒤 읽은 최신 값을 유지(동시에 바뀐 구매 체크·메모를 되돌리지 않음). 가구에 없는 `category`면 `400 INVALID_CATEGORY` | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`). **Phase 91** 실제로 지웠을 때만 `DELETED` 기록, 이미 지워졌거나 옮겨졌으면 `404 SHOPPING_ITEM_NOT_FOUND` | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) **Phase 80: 새 품목 항목의 `expiry_type: NONE` + 기한은 `422`, 기존 품목에 합치는 항목은 `location_id` 값을 검사하지 않음** — 다만 모든 항목에 `location_id`는 필수라 합치는 항목도 빠지면 `422`(`loc: ["body", "items", n, "location_id"]`). 장보기 항목의 카테고리가 가구에 없으면 오류 없이 대체 카테고리로 입고 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) **Phase 80: 새 품목 항목의 `expiry_type: NONE` + 기한은 `422`, 기존 품목에 합치는 항목은 `location_id` 값을 검사하지 않음** — 다만 모든 항목에 `location_id`는 필수라 합치는 항목도 빠지면 `422`(`loc: ["body", "items", n, "location_id"]`). 장보기 항목의 카테고리가 가구에 없으면 오류 없이 대체 카테고리로 입고. `items`는 1~50개 — 0개면 `422 too_short`, 51개 이상이면 `422 too_long`(`loc: ["body", "items"]`, 항목 검증 뒤 길이 검사) | `MEMBER`+ |
 
 ### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
 | Method | Endpoint | 설명 | 권한 |
@@ -170,10 +169,10 @@
 | `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장 | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출). **Phase 24 확장: `quotas`(`AiQuotaBucketStatus[]`), `routing_strategy`, `strict_free_tier_guard`, `active_providers`** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/usage` | **Phase 24** 무료 AI 버킷별 잔여 사용량(`quotas`) 및 현재 가구 최근 실행 사용 내역(`recent_runs`, `limit` 1~50, 기본 10), `routing_strategy`, `strict_free_tier_guard`, `quota_reset_timezone`, `resets_at` 조회 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`회(기본 3회, `0`이면 무제한, KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)** | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`회(기본 3회, `0`이면 무제한, KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)**. **Phase 115**: 일반 요청에서 최종 메뉴가 0건이면 `422 NO_MENU_FOUND`(일일 한도 미차감, 비동기 모드는 `status="FAILED"`) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
-| `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`). **Phase 73: 아직 사지 않은 같은 이름(앞뒤 공백·대소문자 무시)·요청 안 중복은 건너뛰고 응답 `skipped_names`에 담음, `added_count`는 실제 추가 수** | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회. 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND`(`add-to-shopping`도 같음) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`). **Phase 73: 아직 사지 않은 같은 이름(앞뒤 공백·대소문자 무시)·요청 안 중복은 건너뛰고 응답 `skipped_names`에 담음, `added_count`는 실제 추가 수**. 추천 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND` | `MEMBER`+ |
 
 ---
 
@@ -311,13 +310,13 @@
 | `504` | `AI_TIMEOUT` | 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준 5분보다 항상 30초 이상 짧게 보정) 초과 (Phase 56, 비동기 모드에서는 `status="FAILED"`) | 미차감 |
 | `504` | `AI_JOB_STALE` | 작업이 끝나기 전에 오래된 작업 정리(`RUNNING` 5분 초과)로 이미 `FAILED` 처리된 경우. 늦게 끝난 결과는 저장하지 않음 (Phase 56) | 미차감 |
 
-**AI 호출 오류 코드 (`POST /households/{household_id}/menu-recommendations`, `server/src/ai/agent.rs`)** — `RUNNING` 선점 뒤 파이프라인 실행 중에 나는 오류입니다. 동기 모드(`async_mode` 생략·`false`)는 작업을 `FAILED`로 기록한 뒤 아래 HTTP 상태의 에러 봉투로 POST에 응답하고(`details`: `stage`, `error_type`, `model`, `elapsed_ms`, 마스킹된 `hint` — `AI_NOT_CONFIGURED`는 `stage: "config_check"`, `model`), 비동기 모드(`async_mode=true`, Android 기본)는 POST가 `201 RUNNING`으로 끝나고 `GET /menu-recommendations/{id}` 폴링에서 `status="FAILED"`, `error_code`로 전달됩니다(HTTP 상태 없음). `FAILED` 작업은 일일 횟수에 세지 않습니다.
+**AI 호출 오류 코드 (`POST /households/{household_id}/menu-recommendations`, `server/src/ai/agent.rs`)** — `RUNNING` 선점 뒤 파이프라인 실행 중에 나는 오류입니다. 동기 모드(`async_mode` 생략·`false`)는 작업을 `FAILED`로 기록한 뒤 아래 HTTP 상태의 에러 봉투로 POST에 응답하고(`details`: `stage`, `elapsed_ms` — `AI_NOT_CONFIGURED`는 `stage: "config_check"`만. Phase 119부터 `hint`·`error_type`·`model`은 응답에서 빼고 가려서 서버 로그에만 남김, `client_facing_ai_error`), 비동기 모드(`async_mode=true`, Android 기본)는 POST가 `201 RUNNING`으로 끝나고 `GET /menu-recommendations/{id}` 폴링에서 `status="FAILED"`, `error_code`로 전달됩니다(HTTP 상태 없음). `FAILED` 작업은 일일 횟수에 세지 않습니다.
 
 | HTTP(동기) | Error Code | 발생 조건 | 일일 한도 차감 |
 |---|---|---|---|
 | `503` | `AI_NOT_CONFIGURED` | `live` 모드 `fast` 파이프라인 실행 시 `OPENAI_API_KEY`·`GEMINI_API_KEY`가 모두 비어 있음 | 미차감 |
 | `502` | `AI_AUTH_ERROR` | LLM 제공자 인증 실패(오류에 `authentication`·`api key`·`unauthorized`·`permissiondenied` 포함). Python 워커가 인증 실패를 보고한 경우도 같은 코드(`fast` 폴백 없음) | 미차감 |
-| `429` | `AI_RATE_LIMITED` | 제공자 호출 한도·크레딧 초과(`ratelimit`·`quota`·`429`). 서버 무료 한도 판정 `AI_FREE_QUOTA_EXHAUSTED`·일일 횟수 `AI_DAILY_LIMIT_REACHED`와 다름 | 미차감 |
+| `429` | `AI_RATE_LIMITED` | 제공자 호출 한도·크레딧 초과. 오류 문구의 `ratelimit`·`quota`나 HTTP 상태 `429`로 판정합니다(문구에 `429`가 들어 있는 것만으로는 판정하지 않음, Phase 112). 서버 무료 한도 판정 `AI_FREE_QUOTA_EXHAUSTED`·일일 횟수 `AI_DAILY_LIMIT_REACHED`와 다름 | 미차감 |
 | `502` | `AI_MODEL_ERROR` | 모델 없음·잘못된 요청(`notfound`·`model_not_found`·`does not exist`·`badrequest`) | 미차감 |
 | `502` | `AI_RECURSION_LIMIT` | 탐색 단계 한도 초과(`recursion`) | 미차감 |
 | `502` | `AI_RECOMMENDATION_FAILED` | 위에 해당하지 않는 제공자 오류. 비동기 모드에서는 서버 내부 오류(동기 모드 `500`)도 이 코드로 기록 | 미차감 |
@@ -569,6 +568,7 @@
 - **`GET /api/v1/diagnostics/reports?limit=20`** (`200 OK`):
   - 최근 저장된(만료되지 않은) 진단 리포트 목록을 최신순으로 반환하며 `limit_inbox` Rate Limit(분당 30회)을 적용합니다.
   - **권한 분리**: 로컬 훅/CLI 전용 `X-Inbox-Key: <INBOX_READ_KEY>` 또는 `INBOX_ADMIN_USERNAMES` 운영자 계정은 전체 리포트를 조회하고, 일반 앱 JWT 사용자는 본인(`user_id`)이 제출한 리포트만 조회할 수 있습니다(일반 가구/재고 API는 `X-Inbox-Key`로 접근 불가).
+  - **`401 INVALID_INBOX_KEY`**: `X-Inbox-Key` 헤더를 보냈는데 값이 `INBOX_READ_KEY`와 다르거나 서버 키가 비었거나 24자 미만이면 JWT로 넘어가지 않고 바로 거절합니다(`server/src/auth.rs` `InboxPrincipal`). `GET /diagnostics/reports`, `GET /feedback`, `PATCH /feedback/{id}`에 같습니다.
 
 ### 인앱 기능 제안 · 개발 메모 (`POST/GET/PATCH/DELETE /feedback`, Phase 19)
 - **목적**: 앱 사용 중 필요한 기능이나 개선 사항을 바로 메모해 서버 DB에 저장하고, 개발 PC에서 CLI(`scripts/fetch_feedback.py`)로 조회해 개발에 반영합니다.
@@ -588,8 +588,12 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 122** — 문서를 코드와 맞춤(API 변경 없음): 공통 오류 예시·동기 AI 오류 `details`를 `stage`·`elapsed_ms`로(작업 마감 `AI_TIMEOUT`은 빈 `details`), 한 줄 필드 제어 문자 규칙에서 부족 재료 이름 제외·Phase 116 공백 치환 안내, `move-to-inventory` `items` 1~50개(`too_short`·`too_long`), `AI_RATE_LIMITED` 판정(문구 `ratelimit`·`quota` 또는 HTTP 상태 `429`), 추천 생성 행에 `422 NO_MENU_FOUND`, 빠진 오류 코드 `404 MENU_RECOMMENDATION_NOT_FOUND`·`401 INVALID_INBOX_KEY`·`500 CATEGORY_CODE_GENERATION_FAILED`와 묶음 오류 코드 안내, 변경 이력 표에 붙은 목록 줄 정리 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/routes/shopping_items.rs`, `server/src/auth.rs`, `server/src/services/categories.rs` |
+| 2026-12-15 | **Phase 119** — 동기 AI 실패 응답 `details`에서 `hint`·`error_type`·`model` 제거(`stage`·`elapsed_ms`만, `AI_NOT_CONFIGURED`는 `stage`만). 원문은 가려서 서버 로그에만 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/agent.rs` |
 | 2026-12-15 | **Phase 118** — 반올림한 소비량 0인 소비(품목·묶음)는 활동·메모·`updated_at`을 바꾸지 않고 현재 상태 `200` 반환, 묶음 여러 개 품목의 `PATCH` 수량 감소 이력(`UPDATED`/`MOVED`)에 차감한 묶음 `lots`, 일부 개봉 시 원래 묶음 `initial_quantity`도 줄임, 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`, `/items/stats` 집계 기준(품목의 마지막 처리·`COALESCE(finished_at, updated_at)`, 묶음 일부 처리 미반영) 명시 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `docs/03-features/06-item-lots.md` |
+| 2026-12-15 | **Phase 116** — AI 추천 부족 재료 장보기 추가(`add-to-shopping`)의 부족 재료 이름은 제어 문자(줄바꿈·탭 포함)를 거절하지 않고 공백으로 바꿔 저장(직접 입력 장보기 이름은 그대로 `422`) | `server/src/ai/schema.rs` |
 | 2026-12-15 | **Phase 115** — 일반 요청의 최종 메뉴 0건을 `422 NO_MENU_FOUND`로 실패 처리(냉장고 전용 `NO_FRIDGE_ONLY_MENU_FOUND`와 같은 규칙: `FAILED` 기록·일일 한도 미차감·사용량 기록, 비동기는 `FAILED`), 저장 직전 검사도 메뉴 0건 거절 | `server/src/ai/agent.rs` |
+| 2026-12-15 | **Phase 112** — `AI_RATE_LIMITED`는 오류 문구의 `ratelimit`·`quota`나 HTTP 상태 `429`로 판정(문구에 `429`가 들어 있는 것만으로는 판정하지 않음) | `server/src/ai/agent.rs` |
 | 2026-12-15 | **Phase 111** — `ACCOUNT_LOCKED`에 남은 잠금 시간(문구의 분, `details.retry_after_seconds`) | `server/src/routes/auth.rs` |
 | 2026-12-15 | **Phase 109·108(서버)** — 입력 검증 규칙(1절)에 텍스트 정규화(형식 문자 제거·NFC·공백 제거, 정규화한 값으로 길이·중복·검색), 한 줄 필드 제어 문자 `422 string_pattern_mismatch`(여러 줄 필드는 줄바꿈·탭 허용, 진단은 지움), 날짜 `1900-01-01~9999-12-31`(`greater_than_equal`/`less_than_equal`), 카테고리 이름 대소문자 무시 중복, AI 부족 재료 장보기 추가 수량 공통 규칙(`greater_than`/`less_than_equal`), 공백뿐인 선택 필드 `null`·묶음 메모 공백 제거 뒤 길이, 사진 업로드 주소 크기 한도를 설정 값으로 검사 추가 | `server/src/text.rs`, `server/src/routes/items/common.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/src/routes/auth/fields.rs`, `server/src/ai/schema.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/categories.rs`, `server/src/routes/feedback.rs`, `server/src/routes/diagnostics/mod.rs` |
 | 2026-12-15 | **Phase 104** — `/usage`의 `resets_at`은 설정되고 한도가 있는 버킷만 보고 계산(설정 안 된 OpenAI 버킷의 UTC 자정이 Gemini 초기화보다 앞서 보이던 문제) | `server/src/routes/menu_recommendations.rs` |
@@ -636,7 +640,8 @@
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |
-| 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |- **2026-12-14**: 인증 엔드포인트 요청 제한 초과 응답 코드를 실제 서버와 맞춤(`429 TOO_MANY_REQUESTS` → `429 RATE_LIMITED`). 코드 변경 없음.
+| 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |
+| 2026-12-14 | 인증 엔드포인트 요청 제한 초과 응답 코드를 실제 서버와 맞춤(`429 TOO_MANY_REQUESTS` → `429 RATE_LIMITED`). 코드 변경 없음 (Phase 122에서 표 행 끝에 붙어 있던 목록 줄을 별도 행으로 정리) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-15 | Phase 71 — 진단 리포트·기능 제안 사용자별 하루 작성 제한(`429 DAILY_SUBMISSION_LIMIT`) | `server/src/services/diagnostics.rs` |
 | 2026-12-15 | Phase 73 — `POST .../add-to-shopping`이 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고 응답에 `skipped_names` 추가 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |
 | 2026-12-15 | Phase 76 — `POST /auth/refresh` 회전 응답 유실 후 유예 시간 안 재시도는 새 토큰 재발급 | `server/src/routes/auth.rs` |

@@ -68,7 +68,7 @@ app/src/main/java/com/fridge/manager/
   ```properties
   API_BASE_URL=https://myfridges.duckdns.org/api/v1/
   ```
-- **최소 지원 SDK**: `minSdk = 26` (Android 8.0, Notification Channel 및 `java.time` 기본 지원), `targetSdk = 35`.
+- **최소 지원 SDK**: `minSdk = 26` (Android 8.0, Notification Channel 및 `java.time` 기본 지원), `targetSdk = 36`·`compileSdk = 36` (Phase 21.1, `android/app/build.gradle.kts`).
 - **빌드 유형별 네트워크 보안 (`network_security_config.xml`)**:
   - `AndroidManifest.xml`에서 전역 `android:usesCleartextTraffic="true"`를 제거합니다.
   - `src/main/res/xml/network_security_config.xml`에서 `cleartextTrafficPermitted="false"`로 평문 HTTP를 차단하며, **Debug/Release 모두 HTTPS만 허용**합니다(debug 예외 없음). 개발 중에도 HTTPS 서버(도메인 + Caddy 자동 인증서) 또는 신뢰 가능한 인증서를 사용하는 터널을 `API_BASE_URL`로 지정해야 합니다.
@@ -166,6 +166,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 122 — 최소 지원 SDK 항목의 `targetSdk`를 실제 값 36으로 맞춤(Phase 21.1부터 36, 문서만) | `android/app/build.gradle.kts` |
 | 2026-12-15 | Phase 121 — 초대 코드 민감 클립(플랫폼 `ClipboardManager`·`EXTRA_IS_SENSITIVE`), 외부 링크 `http`→`https`, 영상 플레이어 페이지 이동 YouTube 도메인만·그 밖은 외부 브라우저, 로그아웃 상태 인증 화면 `FLAG_SECURE`, 유통기한 알림 `VISIBILITY_PRIVATE`·공개 버전, 릴리스 R8 `android.util.Log` v·d·i·w 제거 규칙 | `android/app/proguard-rules.pro`, `android/app/src/main/java/com/fridge/manager/core/clipboard/SensitiveClipboard.kt`, `android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase121Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/NotificationHelper.kt` |
 | 2026-12-15 | Phase 120 — 사진 전용 OkHttp 클라이언트 HTTP 디스크 캐시(50MB)·표시 크기 디코딩·요청 취소·실패 주소 5분 기억·로그아웃/가구 전환 캐시 비움, DNS 실패 시 기억한 주소 먼저·DoH 백그라운드 갱신·동시 조회·바뀔 때만 저장, `lifecycle-runtime-compose` 추가·수명 주기 인식 수집·다시 연결 동기화는 보일 때만, 목록 변환 `Dispatchers.Default`, 크기 모르는 APK 진행 갱신 간격 | `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/core/media/RemoteImageCache.kt`, `android/app/src/main/java/com/fridge/manager/core/media/RemoteImageLoader.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ResilientDns.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/gradle/libs.versions.toml` |
 | 2026-12-15 | Phase 105 — 예외 이름 유지 규칙, R8 매핑 산출물 90일 보관 | `android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml` |
