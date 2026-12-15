@@ -1042,6 +1042,8 @@ async fn add_missing_ingredients_to_shopping(
             skipped_names.push(entry.name.clone());
             continue;
         }
+        // Phase 91: 가구당 장보기 항목 수 상한 (`Shopping` 잠금 안에서 확인, 넘으면 전체 롤백 `409`)
+        crate::routes::shopping_items::ensure_shopping_capacity(&mut tx, household_id, 1).await?;
         let category = match validate_category_code(&mut tx, household_id, &entry.category).await {
             Ok(c) => c,
             Err(e) if matches!(e.kind, ErrorKind::App) => fallback_code.clone(),

@@ -14,7 +14,15 @@ pub fn blank_to_none(v: Option<String>) -> Option<String> {
 }
 
 /// 문자열 길이(문자 수) 검증 — Pydantic `min_length`/`max_length`.
+/// Phase 91: NUL 문자(`\0`)가 있으면 `string_pattern_mismatch` `422` (PostgreSQL 저장 오류 `500` 방지).
 pub fn check_len(loc: &[&str], value: &str, min: usize, max: usize) -> AppResult<()> {
+    if value.contains('\0') {
+        return Err(AppError::validation_typed(
+            loc,
+            crate::extract::NUL_ERROR_TYPE,
+            crate::extract::NUL_ERROR_MSG,
+        ));
+    }
     let n = value.chars().count();
     if n < min {
         let unit = if min == 1 { "character" } else { "characters" };
@@ -219,9 +227,7 @@ impl QueryMap {
         match self.get(key) {
             None => Ok(None),
             Some(raw) => {
-                if let Some(max) = max_len {
-                    check_len(&["query", key], raw, 0, max)?;
-                }
+                check_len(&["query", key], raw, 0, max_len.unwrap_or(usize::MAX))?;
                 Ok(Some(raw.to_string()))
             }
         }

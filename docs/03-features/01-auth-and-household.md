@@ -81,6 +81,9 @@
 - 기본 만료 시간 24시간, 기본 최대 사용 횟수 5회 (생성 시 변경 가능).
 - 이미 해당 가구에 소속된 사용자가 코드를 입력하면 중복 가입 없이 안내 메시지 반환.
 - **동시 참여 경합(Race Condition) 방지**: `/households/join` 처리 시 `used_count < max_uses` 조건을 포함한 원자적 업데이트(또는 행 잠금)로 동시 요청 시 최대 사용 횟수 초과 가입을 방지합니다.
+- **잠금 뒤 초대 재확인 (Phase 91)**: 참여는 가구 잠금(`Members`)을 잡은 뒤 초대 코드를 다시 읽습니다. 잠금을 기다리는 사이 탈퇴·내보내기로 초대가 지워졌으면 `404 INVALID_INVITE_CODE`(예전에는 `400 INVITE_CODE_EXHAUSTED`), 그사이 만료됐으면 `400 INVITE_CODE_EXPIRED`입니다.
+- **사용자당 가구 수 상한 (Phase 91)**: 한 사람이 만들거나 참여한 가구(소속)는 최대 20개입니다. 넘으면 가구 생성·초대 참여 모두 `409 HOUSEHOLD_LIMIT_REACHED`(`가구는 한 사람당 최대 20개까지 만들거나 참여할 수 있습니다. …`)이고 초대 사용 횟수는 차감하지 않습니다. 같은 사용자의 동시 생성·참여는 사용자 단위 잠금(PostgreSQL advisory lock, 가구 잠금보다 먼저)으로 직렬화해 상한을 넘지 않습니다.
+- **문자열 NUL 문자 (Phase 91)**: 가구 이름·닉네임·초대 코드 등 모든 요청 문자열에 NUL 문자(`\u0000`)가 있으면 `422`(`string_pattern_mismatch`)로 거절합니다. 예전에는 PostgreSQL이 저장을 거부해 `500`이 났습니다.
 - **Rate Limiting (무차별 대입 방어)**: 8자리 초대 코드 무차별 대입 및 인증 남용을 막기 위해 `/households/join` 및 `/auth/*` 엔드포인트에 IP/사용자 기준 요청 횟수 제한(`429 TOO_MANY_REQUESTS`)을 적용합니다.
 
 ---
@@ -104,6 +107,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 91: 초대 참여는 가구 잠금 뒤 초대를 다시 읽어 지워졌으면 `404 INVALID_INVITE_CODE`·만료 재확인, 사용자당 가구(소속) 20개 상한 `409 HOUSEHOLD_LIMIT_REACHED`(생성·참여, 사용자 단위 잠금), 요청 문자열 NUL 문자 `422` | `server/src/routes/households.rs`, `server/src/services/household_lock.rs`, `server/src/extract.rs`, `server/src/routes/auth/fields.rs`, `server/tests/phase91_hardening.rs` |
 | 2026-12-15 | Phase 90: 로그인 시도를 비밀번호 검사 전에 먼저 세어 동시 시도도 잠금 상한까지만 검사, 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, 초과 대기 시 `503 AUTH_BUSY`), 가입 마감 여부를 등록코드보다 먼저 확인 | `server/src/routes/auth.rs`, `server/src/state.rs`, `server/src/config.rs` |
 | 2026-12-15 | Phase 89: 토큰 함께 암호화·일시 오류에 키 지우지 않음(키가 깨졌을 때만 새 키로 둘 다 다시 저장), 복호화 일시 오류와 영구 오류 구분(일시 오류는 다시 시도·로그인 상태 유지·로그아웃 서버 폐기 유지), 입출력 스레드 복호화·암호문 캐시, 설정 파일 손상 시 빈 설정, 기본 주소 해석 실패면 토큰 미첨부(1.2) | `android/app/src/main/java/com/fridge/manager/core/datastore/TokenCipher.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenStorage.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenReadPolicy.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/DataStoreCorruption.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
 | 2026-12-15 | Phase 84: 연결 화면 `저장된 목록 보기`(오프라인·점검 중 진입, 강제 업데이트는 계속 막음)·연결 상태 배너, 연결 화면 실패 상태도 네트워크 복구 때 자동 재확인, 로그인 직후 가구 확인 실패면 세션 삭제·안내, 토큰만 있고 가구 ID가 없으면 가구 다시 확인·`다시 확인`·`로그아웃`, 내보내진 가구 감지(목록에 없음·동기화 `403`) 시 저장 데이터 삭제 후 다른 가구 또는 가구 선택 단계, 늦은 보조 새로고침 반영 안 함 | `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/LaunchConnectionGateScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase84Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |

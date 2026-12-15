@@ -45,6 +45,7 @@
 | 소비 `amount` — 품목 소비(`lot_id` 지정 포함)·묶음 소비, 개봉 분할 `quantity` — 묶음 개봉 (Phase 54) | 위 수량과 같은 기준(반올림 후 `> 0`, `<= 99,999,999.99`). 반올림한 값으로 소비·분할(예: `0.004` → 거절, `0.505` → `0.50`) | `greater_than` / `less_than_equal` |
 | 묶음 합계 | 품목의 ACTIVE 묶음 수량 합계도 `<= 99,999,999.99`. 품목 생성 `lots[]` 합계(`loc: ["body", "lots"]`), 묶음 추가·수정 후 합계(`loc: ["body", "quantity"]`) | `less_than_equal` |
 | 정렬 순서 `sort_order` — 보관 장소·카테고리 생성·수정 | `0 <= sort_order <= 2147483647`(`INTEGER`). 카테고리 생성에서 생략 시 자동 부여 값(최댓값 + 1)도 이 범위로 맞춤 | `greater_than_equal` / `less_than_equal` |
+| 모든 문자열 — 본문(배열·객체 키 포함)·쿼리 값 (Phase 91) | NUL 문자(`\u0000`, 쿼리 `%00`) 거절. PostgreSQL `text`가 저장하지 못해 `500`이 나던 문제(SQLite는 그대로 저장) 방지. `msg`: `String should match pattern '^[^\\x00]*$'` | `string_pattern_mismatch` |
 | 품목 검색어 `q` (`GET /items`) | 최대 100자(넘으면 자르지 않고 거절, `loc: ["query", "q"]`). `%`·`_`·`\`는 와일드카드가 아닌 글자 그대로 찾음(이름·메모 부분 일치, 대소문자 무시) | `string_too_long` |
 
 ---
@@ -74,14 +75,14 @@
 ### 2.3 가구 및 가족 공유 (`households`)
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
-| `POST` | `/households` | 새 가구(우리집) 생성 (생성자가 `OWNER`) | 로그인 사용자 |
+| `POST` | `/households` | 새 가구(우리집) 생성 (생성자가 `OWNER`). **Phase 91** 사용자당 소속 가구 20개 상한(넘으면 `409 HOUSEHOLD_LIMIT_REACHED`) | 로그인 사용자 |
 | `GET` | `/households` | 내가 속한 가구 목록 조회 | 로그인 사용자 |
 | `PATCH` | `/households/{household_id}` | 가구 이름 수정 | `OWNER` |
 | `GET` | `/households/{household_id}/members` | 가구 구성원 목록 조회 | `MEMBER`+ |
 | `PATCH` | `/households/{household_id}/members/{user_id}` | **Phase 59** 소유자 넘기기. 본문 `{"role": "OWNER"}`만 허용(그 밖의 값·형식 오류 `422`). 대상 구성원을 `OWNER`로, 요청자를 `MEMBER`로 바꿔 방장을 한 명으로 유지하고 활동 기록 `MEMBER`/`OWNER_TRANSFERRED`(`detail`: `from_user_id`, `to_user_id`)를 남김. 응답 `200`: 바뀐 구성원 목록(`GET .../members`와 같은 모양). 에러: 방장이 아니면 `403 FORBIDDEN`(동시에 들어온 다른 넘기기로 이미 방장이 아니게 된 경우 포함), 대상이 구성원이 아니면 `404 MEMBER_NOT_FOUND`, 자기 자신이면 `400 CANNOT_TRANSFER_TO_SELF` | `OWNER` |
 | `DELETE` | `/households/{household_id}/members/{user_id}` | 구성원 추방 또는 본인 탈퇴. 유일한 방장은 다른 구성원이 있으면 `400 LAST_OWNER_CANNOT_LEAVE`(먼저 `PATCH`로 넘김). **Phase 59** 마지막 구성원이 나가면 그 가구의 남은 초대 코드를 함께 삭제(가구 데이터는 유지) | `OWNER` 또는 본인 |
 | `POST` | `/households/{household_id}/invites` | 초대 코드 생성 (만료시간, 최대 사용 횟수 설정) | `OWNER` |
-| `POST` | `/households/join` | 초대 코드 입력하여 가구 참여 (**원자적 `used_count` 차감 및 무차별 대입 방어용 Rate Limiting 적용**). 에러: 없는 코드 `404 INVALID_INVITE_CODE`, 만료 `400 INVITE_CODE_EXPIRED`, 사용 횟수 초과 `400 INVITE_CODE_EXHAUSTED`, 이미 구성원 `409 ALREADY_HOUSEHOLD_MEMBER`, **Phase 59** 가구에 방장이 없으면 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감) | 로그인 사용자 |
+| `POST` | `/households/join` | 초대 코드 입력하여 가구 참여 (**원자적 `used_count` 차감 및 무차별 대입 방어용 Rate Limiting 적용**). 에러: 없는 코드 `404 INVALID_INVITE_CODE`, 만료 `400 INVITE_CODE_EXPIRED`, 사용 횟수 초과 `400 INVITE_CODE_EXHAUSTED`, 이미 구성원 `409 ALREADY_HOUSEHOLD_MEMBER`, **Phase 59** 가구에 방장이 없으면 `409 HOUSEHOLD_HAS_NO_OWNER`(사용 횟수 미차감). **Phase 91** 가구 잠금 뒤 초대를 다시 읽어 그사이 지워졌으면 `404 INVALID_INVITE_CODE`, 만료됐으면 `400 INVITE_CODE_EXPIRED`, 소속 가구 20개면 `409 HOUSEHOLD_LIMIT_REACHED`(사용 횟수 미차감) | 로그인 사용자 |
 
 > **Phase 59 가구 행 잠금**: 탈퇴·추방, 참여, 소유자 넘기기, 초대 코드 발급은 PostgreSQL에서 가구 단위 advisory lock(`pg_advisory_xact_lock`, `Members` 범위)을 먼저 잡고(SQLite는 `BEGIN IMMEDIATE`로 직렬화), 잠금 뒤 요청자의 역할을 다시 확인합니다. 마지막 방장의 탈퇴와 참여가 동시에 와도 탈퇴가 먼저면 참여가 거부되고(`404 INVALID_INVITE_CODE` 또는 `409 HOUSEHOLD_HAS_NO_OWNER`), 참여가 먼저면 탈퇴가 `400 LAST_OWNER_CANNOT_LEAVE`로 막혀 방장 없는 구성원이 생기지 않습니다.
 
@@ -148,9 +149,9 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/shopping-items` | 가구 공유 장보기 리스트 조회 (미구매 상단 최신순 + 구매 완료 하단 최근 구매순, `purchased_by_nickname` 포함) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/shopping-items` | 장보기 품목 추가 (`201 Created`) | `MEMBER`+ |
-| `PATCH` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 정보 수정 및 `is_purchased` 구매 완료/취소 토글 (`purchased_by`, `purchased_at` 자동 기록/초기화) | `MEMBER`+ |
-| `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/shopping-items` | 장보기 품목 추가 (`201 Created`). **Phase 91** 가구당 500개(구매 완료 포함) 상한, 넘으면 `409 SHOPPING_LIMIT_REACHED`(AI 추천 부족 재료 일괄 추가도 같은 상한, 넘으면 전체 롤백) | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 정보 수정 및 `is_purchased` 구매 완료/취소 토글 (`purchased_by`, `purchased_at` 자동 기록/초기화). **Phase 91** 보내지 않은 필드는 잠근 뒤 읽은 최신 값을 유지(동시에 바뀐 구매 체크·메모를 되돌리지 않음) | `MEMBER`+ |
+| `DELETE` | `/households/{household_id}/shopping-items/{shopping_item_id}` | 장보기 품목 개별 삭제 (`204 No Content`). **Phase 91** 실제로 지웠을 때만 `DELETED` 기록, 이미 지워졌거나 옮겨졌으면 `404 SHOPPING_ITEM_NOT_FOUND` | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) **Phase 80: 새 품목 항목의 `expiry_type: NONE` + 기한은 `422`, 기존 품목에 합치는 항목은 `location_id`를 검사하지 않음** | `MEMBER`+ |
 
@@ -559,6 +560,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 91** — 모든 문자열 NUL 문자 `422 string_pattern_mismatch`, 가구 생성·참여 사용자당 20개 상한 `409 HOUSEHOLD_LIMIT_REACHED`, 장보기 추가 가구당 500개 상한 `409 SHOPPING_LIMIT_REACHED`, 참여 시 잠금 뒤 초대 재확인(`404`·만료), 장보기 수정 최신 값 유지·삭제 `404`·기록 한 번 | `server/src/extract.rs`, `server/src/routes/households.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | **Phase 86** — 보관 장소 생성 `sort_order` 기본값(마지막 + 1), `cascade` 삭제의 소비·폐기 기록 보존, 마지막 장소 삭제 `409 LAST_LOCATION` | `server/src/routes/locations.rs` |
 | 2026-12-15 | **Phase 85** — 메뉴 추천 단건·목록 조회도 5분 넘은 `RUNNING`을 `FAILED`(`AI_JOB_STALE`)로 정리, 서버 시작 때 남은 작업 정리, 실패 작업 `error_message`에 제공자 오류 원문 미포함 | `server/src/routes/menu_recommendations.rs`, `server/src/main.rs` |
 | 2026-12-15 | **Phase 83** — 사진 업로드 본문 읽기 오류 `400 MEDIA_UPLOAD_INCOMPLETE`(크기 초과만 `413`), 사진 저장 임시 파일→이름 바꾸기, 월별 통계 오래된 달 `500` 수정 | `server/src/routes/media.rs`, `server/src/services/media.rs`, `server/src/routes/items.rs` |

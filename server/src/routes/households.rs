@@ -198,6 +198,30 @@ async fn lock_household(tx: &mut Tx, household_id: i64) -> AppResult<()> {
     .await
 }
 
+/// 사용자당 가구(소속) 수 상한 (Phase 91).
+pub const MAX_HOUSEHOLDS_PER_USER: i64 = 20;
+
+/// 가구를 하나 더 만들거나 참여할 수 있는지 확인한다 (넘으면 `409 HOUSEHOLD_LIMIT_REACHED`, Phase 91).
+/// 호출 전에 `lock_user_households` 를 잡아야 동시 요청이 상한을 넘기지 않는다.
+async fn ensure_household_capacity(tx: &mut Tx, user_id: i64) -> AppResult<()> {
+    let count = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM household_members WHERE user_id = $1",
+            params![user_id],
+        )
+        .await?;
+    if count >= MAX_HOUSEHOLDS_PER_USER {
+        return Err(AppError::new(
+            "HOUSEHOLD_LIMIT_REACHED",
+            format!(
+                "가구는 한 사람당 최대 {MAX_HOUSEHOLDS_PER_USER}개까지 만들거나 참여할 수 있습니다. 쓰지 않는 가구에서 나간 뒤 다시 시도해 주세요."
+            ),
+            409,
+        ));
+    }
+    Ok(())
+}
+
 /// 트랜잭션 안에서 다시 읽은 구성원 역할 (`None` 이면 구성원 아님).
 async fn member_role(tx: &mut Tx, household_id: i64, user_id: i64) -> AppResult<Option<String>> {
     tx.fetch_optional(
@@ -291,6 +315,9 @@ async fn create_household(
     validate_name(&mut body.name)?;
     let now = utc_now();
     let mut tx = state.db.begin().await?;
+    // Phase 91: 사용자당 가구 수 상한 (동시 생성·참여는 사용자 잠금으로 직렬화)
+    crate::services::household_lock::lock_user_households(&mut tx, user.id).await?;
+    ensure_household_capacity(&mut tx, user.id).await?;
     let household_id = tx
         .insert_returning_id(
             "INSERT INTO households (name, created_by, created_at) VALUES ($1, $2, $3) RETURNING id",
@@ -641,6 +668,44 @@ async fn create_invite(
     ))
 }
 
+fn invalid_invite_code() -> AppError {
+    AppError::not_found("INVALID_INVITE_CODE", "존재하지 않는 초대 코드입니다.")
+}
+
+fn invite_exhausted() -> AppError {
+    AppError::new(
+        "INVITE_CODE_EXHAUSTED",
+        "사용 횟수를 초과한 초대 코드입니다.",
+        400,
+    )
+}
+
+/// 초대 코드를 읽어 없으면 `404`, 만료면 `INVITE_CODE_EXPIRED`, 횟수를 다 썼으면 `INVITE_CODE_EXHAUSTED`.
+/// (초대 id, 가구 id) 반환. 참여는 가구 잠금 전후 두 번 부른다 (Phase 91).
+async fn load_valid_invite(tx: &mut Tx, code: &str) -> AppResult<(i64, i64)> {
+    let invite = tx
+        .fetch_optional(
+            "SELECT id, household_id, expires_at, max_uses, used_count FROM invite_codes WHERE code = $1",
+            params![code],
+        )
+        .await?;
+    let Some(invite) = invite else {
+        return Err(invalid_invite_code());
+    };
+    let expires_at: DateTime<Utc> = invite.get("expires_at")?;
+    if expires_at < utc_now() {
+        return Err(AppError::new(
+            "INVITE_CODE_EXPIRED",
+            "만료된 초대 코드입니다.",
+            400,
+        ));
+    }
+    if invite.get::<i64>("used_count")? >= invite.get::<i64>("max_uses")? {
+        return Err(invite_exhausted());
+    }
+    Ok((invite.get("id")?, invite.get("household_id")?))
+}
+
 /// `POST /households/join` — 초대 코드로 가구 참여.
 async fn join_household(
     State(state): State<AppState>,
@@ -651,42 +716,19 @@ async fn join_household(
     check_len("code", &body.code, 4, 16)?;
     let normalized = body.code.trim().to_uppercase();
     let mut tx = state.db.begin().await?;
-    let invite = tx
-        .fetch_optional(
-            "SELECT id, household_id, expires_at, max_uses, used_count FROM invite_codes WHERE code = $1",
-            params![&normalized],
-        )
-        .await?;
-    let Some(invite) = invite else {
-        return Err(AppError::not_found(
-            "INVALID_INVITE_CODE",
-            "존재하지 않는 초대 코드입니다.",
-        ));
-    };
-    let invite_id: i64 = invite.get("id")?;
-    let household_id: i64 = invite.get("household_id")?;
-    let expires_at: DateTime<Utc> = invite.get("expires_at")?;
-    let exhausted = || {
-        AppError::new(
-            "INVITE_CODE_EXHAUSTED",
-            "사용 횟수를 초과한 초대 코드입니다.",
-            400,
-        )
-    };
-    if expires_at < utc_now() {
-        return Err(AppError::new(
-            "INVITE_CODE_EXPIRED",
-            "만료된 초대 코드입니다.",
-            400,
-        ));
-    }
-    if invite.get::<i64>("used_count")? >= invite.get::<i64>("max_uses")? {
-        return Err(exhausted());
-    }
+    // Phase 91: 사용자 잠금 → 가구 잠금 순 (사용자당 가구 수 상한은 잠금 뒤 소속을 센다)
+    crate::services::household_lock::lock_user_households(&mut tx, user.id).await?;
+    let (_, household_id) = load_valid_invite(&mut tx, &normalized).await?;
     // Phase 59: 가구 행을 잠근 뒤 소유자가 있는지 확인한다. 마지막 소유자의 탈퇴와 동시에 들어와도
     // 탈퇴가 먼저 커밋되면 여기서 거부되고(초대 코드도 지워진 상태), 참여가 먼저면 탈퇴가
     // `LAST_OWNER_CANNOT_LEAVE` 로 막힌다.
     lock_household(&mut tx, household_id).await?;
+    // Phase 91: 잠금 전에 읽은 초대로 판단하면, 그 사이 초대가 지워졌을 때 `INVITE_CODE_EXHAUSTED` 가 되고
+    // 만료도 다시 보지 않았다. 잠금 뒤 다시 읽어 없으면 `404 INVALID_INVITE_CODE`, 만료·횟수를 다시 확인한다.
+    let (invite_id, locked_household_id) = load_valid_invite(&mut tx, &normalized).await?;
+    if locked_household_id != household_id {
+        return Err(invalid_invite_code());
+    }
     let owners = tx
         .scalar_i64(
             "SELECT COUNT(*) FROM household_members WHERE household_id = $1 AND role = 'OWNER'",
@@ -713,6 +755,7 @@ async fn join_household(
             409,
         ));
     }
+    ensure_household_capacity(&mut tx, user.id).await?;
     let claimed = tx
         .execute(
             "UPDATE invite_codes SET used_count = used_count + 1 WHERE id = $1 AND used_count < max_uses",
@@ -721,7 +764,7 @@ async fn join_household(
         .await?;
     if claimed != 1 {
         tx.rollback().await?;
-        return Err(exhausted());
+        return Err(invite_exhausted());
     }
     tx.execute(
         "INSERT INTO household_members (household_id, user_id, role, joined_at) VALUES ($1, $2, $3, $4)",

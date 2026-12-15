@@ -9,7 +9,15 @@ use serde_json::Value;
 use crate::error::{AppError, AppResult};
 
 /// `min_length` / `max_length` 검사 (위반 시 422).
+/// Phase 91: NUL 문자(`\0`)가 있으면 `string_pattern_mismatch` `422` (PostgreSQL 저장 오류 `500` 방지).
 pub fn check_len(field: &str, value: &str, min: usize, max: usize) -> AppResult<()> {
+    if value.contains('\0') {
+        return Err(AppError::validation_typed(
+            &["body", field],
+            crate::extract::NUL_ERROR_TYPE,
+            crate::extract::NUL_ERROR_MSG,
+        ));
+    }
     let n = value.chars().count();
     if n < min {
         let unit = if min == 1 { "character" } else { "characters" };
@@ -148,5 +156,6 @@ mod tests {
         assert!(check_len("x", "", 1, 3).is_err());
         assert!(check_username_pattern("u", "Husband_01-x").is_ok());
         assert!(check_username_pattern("u", "bad name").is_err());
+        assert!(check_len("x", "가\0나", 1, 3).is_err());
     }
 }

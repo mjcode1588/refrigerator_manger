@@ -17,10 +17,13 @@
 //! PostgreSQL 교착(`40P01` → `500`)을 막기 위해 한 트랜잭션이 여러 잠금을 잡을 때는 항상 아래 순서를 따른다.
 //! 같은 단계에서 여러 행을 잠글 때는 `ORDER BY id FOR UPDATE`(또는 `FOR KEY SHARE`)로 id 오름차순으로 잠근다.
 //!
+//! 0. 사용자 단위 가구 소속 잠금 (`lock_user_households`, Phase 91: 가구 생성·초대 참여의 사용자당 가구 수 상한)
 //! 1. 가구 단위 advisory lock (`lock_household`, 범위별로 독립. 한 트랜잭션에서 둘을 잡을 때는
 //!    `Categories` → `Shopping` 순: 부족 재료 장보기 추가는 기본 카테고리 확인 뒤 `Shopping`을 잡는다).
 //!    Phase 83: 카테고리 코드를 확인해 쓰는 품목·장보기 요청은 `Categories` 를 공유 모드
 //!    (`lock_categories_shared`)로 잡으므로, 장소·장보기·품목 행보다 먼저 확인한다.
+//!    Phase 91: 장보기 수정도 카테고리 공유 잠금 → 장보기 행 `FOR UPDATE` 순, 장보기 추가는 카테고리 공유
+//!    잠금 → `Shopping` 배타 잠금 순(가구당 항목 수 상한)으로 잡는다.
 //! 2. 보관 장소 행 (`storage_locations`: 삭제는 `FOR UPDATE`, 품목 등록·이동·`냉장고에 넣기`는 `FOR KEY SHARE`)
 //! 3. 장보기 행 (`shopping_items`: `냉장고에 넣기`·카테고리 삭제)
 //! 4. 품목 행 (`items`: `get_item_for_update`, `냉장고에 넣기` 합치기 대상, 카테고리 삭제, 장소 연쇄 삭제)
@@ -118,6 +121,26 @@ pub async fn lock_user_refresh_tokens(tx: &mut Tx, user_id: i64) -> AppResult<()
     tx.execute(
         "SELECT pg_advisory_xact_lock(CAST($1 AS INTEGER), CAST($2 AS INTEGER))",
         params![USER_REFRESH_TOKENS_NAMESPACE, key],
+    )
+    .await?;
+    Ok(())
+}
+
+/// 사용자 단위 가구 소속 잠금 네임스페이스 ("FH01", 가구 잠금 범위·리프레시 토큰 잠금과 겹치지 않음).
+const USER_HOUSEHOLDS_NAMESPACE: i32 = 0x4648_3031;
+
+/// 트랜잭션이 끝날 때까지 한 사용자의 가구 생성·참여를 직렬화한다 (PostgreSQL 만, Phase 91).
+///
+/// 사용자당 가구 수 상한을 "소속 수를 센 뒤 추가"로 확인하므로, 같은 사용자의 동시 생성·참여가 서로의
+/// 미커밋 소속을 못 보고 상한을 넘기지 않도록 세기 전에 잡는다. 가구 단위 잠금(`lock_household`)보다 먼저 잡는다.
+pub async fn lock_user_households(tx: &mut Tx, user_id: i64) -> AppResult<()> {
+    if tx.kind() != DbKind::Postgres {
+        return Ok(());
+    }
+    let key = user_id.rem_euclid(i64::from(i32::MAX)) as i32;
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(CAST($1 AS INTEGER), CAST($2 AS INTEGER))",
+        params![USER_HOUSEHOLDS_NAMESPACE, key],
     )
     .await?;
     Ok(())

@@ -168,7 +168,14 @@ pub fn as_str(v: &Value) -> Result<&str, FieldError> {
 }
 
 /// Pydantic `min_length`/`max_length` (코드포인트 수 기준)
+/// Phase 91: NUL 문자(`\0`)가 있으면 `string_pattern_mismatch` (PostgreSQL 저장 오류 `500` 방지).
 pub fn check_len(s: &str, min: usize, max: usize) -> Result<(), FieldError> {
+    if s.contains('\0') {
+        return Err((
+            crate::extract::NUL_ERROR_TYPE,
+            crate::extract::NUL_ERROR_MSG.to_string(),
+        ));
+    }
     let n = s.chars().count();
     if n < min {
         let unit = if min == 1 { "character" } else { "characters" };

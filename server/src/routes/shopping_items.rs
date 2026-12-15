@@ -31,7 +31,9 @@ use crate::services::activity::record_activity;
 use crate::services::categories::{
     lock_categories_shared, validate_category_code, validate_category_code_or_default,
 };
-use crate::services::household_lock::key_share_suffix;
+use crate::services::household_lock::{
+    HouseholdLockScope, for_update_suffix, key_share_suffix, lock_household,
+};
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -168,6 +170,36 @@ fn decimal_to_f64(d: Decimal) -> f64 {
         .unwrap_or_else(|_| d.to_f64().unwrap_or(0.0))
 }
 
+/// 가구당 장보기 항목 수 상한 (Phase 91, 구매 완료 포함).
+pub const MAX_SHOPPING_ITEMS_PER_HOUSEHOLD: i64 = 500;
+
+/// 장보기 항목을 `adding` 개 더 넣을 수 있는지 확인한다 (넘으면 `409 SHOPPING_LIMIT_REACHED`, Phase 91).
+///
+/// 같은 가구의 동시 추가가 서로의 미커밋 행을 못 보고 상한을 넘기지 않도록, 호출 전에
+/// `HouseholdLockScope::Shopping` 배타 잠금을 잡아야 한다(카테고리 공유 잠금 다음, 장보기 행보다 먼저).
+pub async fn ensure_shopping_capacity(
+    tx: &mut Tx,
+    household_id: i64,
+    adding: i64,
+) -> AppResult<()> {
+    let count = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM shopping_items WHERE household_id = $1",
+            params![household_id],
+        )
+        .await?;
+    if count + adding > MAX_SHOPPING_ITEMS_PER_HOUSEHOLD {
+        return Err(AppError::new(
+            "SHOPPING_LIMIT_REACHED",
+            format!(
+                "장보기 목록에는 최대 {MAX_SHOPPING_ITEMS_PER_HOUSEHOLD}개까지 담을 수 있습니다. 구매한 항목을 정리한 뒤 다시 시도해 주세요."
+            ),
+            409,
+        ));
+    }
+    Ok(())
+}
+
 fn not_found() -> AppError {
     AppError::new(
         "SHOPPING_ITEM_NOT_FOUND",
@@ -197,6 +229,27 @@ async fn get_shopping_item_or_404(
         }
         None => Err(not_found()),
     }
+}
+
+/// 수정·삭제용으로 장보기 행을 잠그고 읽는다 (PostgreSQL `FOR UPDATE`, Phase 91).
+/// 다른 가구의 항목이거나 없으면(이미 삭제·`냉장고에 넣기`) `404`.
+async fn get_shopping_item_for_update(
+    tx: &mut Tx,
+    household_id: i64,
+    shopping_item_id: i64,
+) -> AppResult<ShoppingItem> {
+    let sql = format!(
+        "SELECT id FROM shopping_items WHERE id = $1 AND household_id = $2{}",
+        for_update_suffix(tx)
+    );
+    if tx
+        .fetch_optional(&sql, params![shopping_item_id, household_id])
+        .await?
+        .is_none()
+    {
+        return Err(not_found());
+    }
+    get_shopping_item_or_404(tx, household_id, shopping_item_id).await
 }
 
 // ---------------------------------------------------------------------------
@@ -469,6 +522,9 @@ async fn create_shopping_item(
 
     let mut tx = state.db.begin().await?;
     let category = validate_category_code_or_default(&mut tx, hh_id, &payload.category).await?;
+    // Phase 91: 카테고리 공유 잠금 → `Shopping` 잠금 순으로 잡고 가구당 항목 수 상한을 확인한다.
+    lock_household(&mut tx, hh_id, HouseholdLockScope::Shopping).await?;
+    ensure_shopping_capacity(&mut tx, hh_id, 1).await?;
     let now = utc_now();
     let id = tx
         .insert_returning_id(
@@ -524,7 +580,11 @@ async fn update_shopping_item(
     let user_id = member.user.id;
 
     let mut tx = state.db.begin().await?;
-    let current = get_shopping_item_or_404(&mut tx, hh_id, shopping_item_id).await?;
+    // Phase 91: 잠금 없이 읽은 행으로 모든 열을 다시 쓰면 동시에 바뀐 값(구매 체크·메모)을 되돌리고,
+    // 카테고리 삭제와 겹치면 삭제된 코드를 되살렸다. 전역 잠금 순서대로 카테고리 공유 잠금 → 장보기 행
+    // `FOR UPDATE` 로 잡은 뒤 읽어 계산한다 (카테고리 삭제는 배타 잠금 뒤 장보기 행을 잠근다).
+    lock_categories_shared(&mut tx, hh_id).await?;
+    let current = get_shopping_item_for_update(&mut tx, hh_id, shopping_item_id).await?;
     let mut next = current.clone();
 
     if let Some(name) = payload.name {
@@ -613,19 +673,29 @@ async fn delete_shopping_item(
 ) -> AppResult<StatusCode> {
     let hh_id = member.household_id;
     let mut tx = state.db.begin().await?;
-    let item = get_shopping_item_or_404(&mut tx, hh_id, shopping_item_id).await?;
+    // Phase 91: 먼저 지우고 실제로 1행을 지웠을 때만 기록한다(없으면 `404`). 이전에는 읽은 뒤 기록부터
+    // 남기고 삭제 행 수를 보지 않아, 동시 삭제나 `냉장고에 넣기`와 겹치면 `DELETED` 가 두 번 또는 사실과
+    // 다르게 남았다. PostgreSQL 에서 동시 삭제는 행 잠금을 기다린 뒤 0행이 된다.
+    let deleted = tx
+        .fetch_optional(
+            "DELETE FROM shopping_items WHERE id = $1 AND household_id = $2 RETURNING id, name",
+            params![shopping_item_id, hh_id],
+        )
+        .await?;
+    let Some(deleted) = deleted else {
+        return Err(not_found());
+    };
+    let name: String = deleted.get("name")?;
     record_activity(
         &mut tx,
         hh_id,
         member.user.id,
         "SHOPPING_ITEM",
-        item.id,
+        shopping_item_id,
         "DELETED",
-        Some(json!({"name": item.name})),
+        Some(json!({"name": name})),
     )
     .await?;
-    tx.execute("DELETE FROM shopping_items WHERE id = $1", params![item.id])
-        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
