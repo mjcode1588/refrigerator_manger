@@ -1295,12 +1295,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase107NoFreeAiResetTest` 1개·`Phase107PoliciesTest` 5개·`Phase107ShoppingPurchaseOrderTest` 5개(Robolectric·메모리 Room·MockWebServer) 추가, 전체 `testDebugUnitTest` 555개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
+### Phase 108: 사진 압축 중 화면 이탈 시 등록 버튼 멈춤, 등록 두 번 누름, 사진 오류 원문, 수정 시트 새 사진 회전, 사진 크기 한도 설정 (Android·서버)
+2026-12-15 품목 등록·사진 흐름 검토 결과입니다. 업로드 뒤 생성 순서·키 재사용 방지·크기 보장·EXIF·임시 파일 정리·카메라 권한은 문제 없음.
+- [ ] **압축 중 화면 이탈(높음)**: 사진 압축 중 회전·탭 전환으로 화면이 사라지면 압축 중 표시가 계속 남아 `등록하기`가 영영 비활성 → 압축을 뷰모델 범위에서 실행하거나 취소 시 표시 해제
+- [ ] **등록 두 번 누름(중간)**: `isSubmitting`을 저장소 읽기(일시 중단) 뒤에 켜서 빠른 두 번 누름이 두 품목을 만듦(합치기도 같음) → 첫 일시 중단 전에 켬
+- [ ] **사진 오류 원문(낮음)**: 사진 처리 실패 시 시스템 예외 원문(영문·URI)을 보여 줌 → 앱 예외·알려진 압축 오류만 원문, 그 밖은 `이미지를 처리할 수 없습니다.`
+- [ ] **수정 시트 새 사진 회전(낮음)**: 수정 시트에서 고른 새 사진이 회전하면 사라짐 → 회전에도 유지
+- [ ] **사진 크기 한도 설정(낮음, 서버)**: 업로드 주소 발급은 고정 값(500KB·100KB)으로, 업로드는 설정 값으로 검사해 운영자가 한도를 낮추면 업로드 단계에서야 413 → 발급도 설정 값으로 검사
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- 보류: 응답 유실 후 다시 등록 시 중복 품목(요청 id 기반 중복 방지 — 서버 열 추가 필요)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 108 등록(구현 전)** — 품목 등록·사진 흐름 검토: 압축 중 화면 이탈 시 등록 버튼 멈춤, 등록 두 번 누름, 사진 오류 원문, 수정 시트 새 사진 회전, 사진 크기 한도 설정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 107 구현** — 무료 AI 없음 안내의 초기화 시각에서 한도 0으로 끈 칸 제외, 장보기 체크는 누르는 즉시 기기에 반영하고 서버 보내기만 품목별 차례(거절 시 되돌리기는 가장 나중 탭 요청일 때만), 대기 체크 보내기도 같은 품목별 차례를 거치고 차례 안에서 대기 값을 다시 읽음. 테스트 11개 추가(전체 555개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/Phase107Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/KeyedSerialRunner.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/04-shopping-list.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 107 등록(구현 전)** — Phase 99~105 회귀 검토: 꺼진 AI 칸 초기화 시각, 체크 화면 반영 지연, 다시 연결 시 보내기와 체크 경합. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 106 구현** — AI 워커는 `env_file` 대신 워커가 읽는 설정 40개만 `${KEY-기본값}`으로 받음(`JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키 제외), `postgres` `oom_score_adj: -900`·`ai-worker`·`ampere-watcher` `500`, 감시기 OCI SDK 필요할 때 불러오기·`oci==2.194.0` 고정·배포 시 감시기 빌드 실패는 경고만(이전 이미지 유지, 없으면 감시기만 제외), 이미지 업로드 전 VM Docker 루트·`/tmp` 여유 공간 각 2048MB 확인. 테스트 13개 추가(워커 58개·`scripts/tests` 69개). (`server/compose.prod.yml`, `server/ampere-watcher/watcher.py`, `server/ampere-watcher/requirements.txt`, `server/ampere-watcher/README.md`, `.github/workflows/deploy-server.yml`, `.github/workflows/pr-check.yml`, `legacy/fastapi-server/tests/test_phase106_worker_env.py`, `scripts/tests/test_ampere_watcher.py`, `docs/02-architecture/02-oci-always-free-infra.md`, `docs/04-guides/01-backend-setup.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
