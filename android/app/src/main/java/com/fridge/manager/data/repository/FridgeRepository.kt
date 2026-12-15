@@ -37,6 +37,7 @@ import com.fridge.manager.core.network.CreateLocationRequest
 import com.fridge.manager.core.network.CreateShoppingItemRequest
 import com.fridge.manager.core.network.DevLoginRequest
 import com.fridge.manager.core.network.HealthResponseDto
+import com.fridge.manager.core.network.InviteCodeDto
 import com.fridge.manager.core.network.ItemDto
 import com.fridge.manager.core.network.JoinHouseholdRequest
 import com.fridge.manager.core.network.LocationNodeDto
@@ -935,8 +936,9 @@ class FridgeRepository @Inject constructor(
         return updated.status
     }
 
-    suspend fun createInvite(householdId: Long): String {
-        return apiService.createInvite(householdId).code
+    /** Phase 93: 만료 시각·사용 횟수도 함께 돌려준다. */
+    suspend fun createInvite(householdId: Long): InviteCodeDto {
+        return apiService.createInvite(householdId)
     }
 
     suspend fun getActivities(householdId: Long): List<ActivityLogItem> {

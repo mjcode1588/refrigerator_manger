@@ -57,13 +57,33 @@ class NotificationPreferences @Inject constructor(
     suspend fun getSettings(): NotificationSettings = settingsFlow.first()
 
     suspend fun updateSettings(settings: NotificationSettings) {
+        updateSettings { settings }
+    }
+
+    /**
+     * Phase 93: 저장소 `edit` 안에서 지금 저장된 값을 읽어 [transform] 으로 바꾼다.
+     * 화면이 들고 있던 이전 값으로 덮어쓰지 않아 연달아 바꿔도 앞의 변경이 사라지지 않는다.
+     * 저장 실패(`IOException`)는 호출한 쪽에서 처리한다. 바꾼 뒤 값을 돌려준다.
+     */
+    suspend fun updateSettings(transform: (NotificationSettings) -> NotificationSettings): NotificationSettings {
+        var result = NotificationSettings()
         context.notificationDataStore.edit { prefs ->
+            val current = NotificationSettings(
+                enabled = prefs[keyEnabled] ?: true,
+                alertDays = prefs[keyAlertDays] ?: 3,
+                hour = prefs[keyHour] ?: 9,
+                minute = prefs[keyMinute] ?: 0,
+                includeExpired = prefs[keyIncludeExpired] ?: true,
+            )
+            val settings = transform(current)
             prefs[keyEnabled] = settings.enabled
             prefs[keyAlertDays] = settings.alertDays
             prefs[keyHour] = settings.hour
             prefs[keyMinute] = settings.minute
             prefs[keyIncludeExpired] = settings.includeExpired
+            result = settings
         }
+        return result
     }
 
     suspend fun getLastNotifiedDate(): String? =

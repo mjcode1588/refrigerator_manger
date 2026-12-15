@@ -84,10 +84,12 @@ sequenceDiagram
 - 알림 기준 일수 선택 (기본 `D-3`, 선택지: 1일 / 3일 / 5일 / 7일 전)
 - 알림 희망 시간 설정 (기본 오전 09:00)
 - 만료된 품목 재알림 포함 여부 (기본 ON)
+- **설정 저장 (Phase 93)**: 화면이 들고 있던 이전 값으로 덮어쓰지 않도록, 설정 변경은 DataStore `edit` 안에서 지금 저장된 값을 읽어 바꾸는 변환(`NotificationPreferences.updateSettings { it.copy(...) }`)으로 저장합니다. 기준일·시각을 빠르게 연달아 바꿔도 앞의 변경이 사라지지 않습니다. 저장에 실패하면(`IOException`) 앱을 끝내지 않고 `알림 설정을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.`를 보여 주며, 누를 때마다 뜨던 `알림 설정을 저장했습니다.` 스낵바는 없앴습니다(바뀐 선택이 화면에 바로 보임). 기준일·시각 칩은 줄바꿈 배치(`FlowRow`)라 큰 글씨에서도 잘리지 않습니다.
 
 ---
 
 ## 변경 이력
+- **2026-12-15**: Phase 93 반영 — 알림 설정을 저장소 안에서 지금 값에 변환으로 적용(연속 변경 덮어쓰기 방지), 저장 오류(`IOException`) 시 안내만 하고 종료하지 않음, 변경마다 띄우던 저장 스낵바 제거, 기준일·시각 칩 줄바꿈 배치(2.4절). (`android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`)
 - **2026-12-15**: Phase 88 반영 — 알림 권한 창을 바깥을 눌러 닫은 첫 거절은 `설정 열기` 대신 한 번 더 `권한 허용`으로 요청, 요청 결과가 연달아 "거부 + 설명 불가"면 시스템 알림 설정을 열고 `설정 열기`로 안내. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/domain/notification/NotificationPermissionState.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/NotificationPermissions.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: Phase 75 반영 — 24시간 주기 작업 대신 한 번 실행 작업으로 예약하고 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산(절전 지연 누적 방지, 이전 주기 작업 정리), 유통기한 채널만 끈 경우도 꺼짐으로 판단, 로그아웃 시 `last_notified_date` 삭제, 알림으로 연 화면은 처음 생성될 때만 `임박` 목록으로 이동. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-14**: Phase 52 반영 — 알림 시각을 바꾸면 예약한 시·분을 비교해 바뀐 경우에만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), 알림 설정 시트에 권한 상태 안내·`권한 허용`/`설정 열기` 버튼, 알림을 보내지 못한 날은 `last_notified_date` 미기록. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`)

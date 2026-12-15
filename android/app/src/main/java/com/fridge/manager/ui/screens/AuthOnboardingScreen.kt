@@ -11,7 +11,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -60,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,9 +71,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -78,6 +85,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fridge.manager.BuildConfig
+import com.fridge.manager.ui.main.InviteCodeInput
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -101,17 +109,45 @@ fun AuthOnboardingScreen(
     isLoggingOut: Boolean = false,
 ) {
     val clipboardManager = LocalClipboardManager.current
-    var authTab by remember { mutableIntStateOf(0) } // 0: 로그인, 1: 가족 등록
-    var username by remember { mutableStateOf("") }
+    // Phase 93: 회전·다크 모드 전환·채팅 앱 다녀오기에도 입력을 보존한다(비밀번호는 저장하지 않음)
+    var authTab by rememberSaveable { mutableIntStateOf(0) } // 0: 로그인, 1: 가족 등록
+    var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var nickname by remember { mutableStateOf("") }
-    var registrationCode by remember { mutableStateOf("") }
-    var registrationCodeVisible by remember { mutableStateOf(false) }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var nickname by rememberSaveable { mutableStateOf("") }
+    var registrationCode by rememberSaveable { mutableStateOf("") }
+    var registrationCodeVisible by rememberSaveable { mutableStateOf(false) }
 
-    var householdName by remember { mutableStateOf("행복한 우리집") }
-    var createDefaultLocations by remember { mutableStateOf(true) }
-    var inviteCode by remember { mutableStateOf("") }
+    var householdName by rememberSaveable { mutableStateOf("행복한 우리집") }
+    var createDefaultLocations by rememberSaveable { mutableStateOf(true) }
+    var inviteCode by rememberSaveable { mutableStateOf("") }
+    // Phase 93: 마지막으로 누른 동작(만들기/참여)에만 진행 표시를 띄운다
+    var setupByJoin by rememberSaveable { mutableStateOf(false) }
+
+    val canLogin = !isLoggingIn && username.isNotBlank() && password.isNotBlank()
+    val submitLogin = { if (canLogin) onLogin(username.trim(), password) }
+    val canRegister = !isLoggingIn &&
+        nickname.isNotBlank() &&
+        username.trim().length >= 3 &&
+        password.length >= 8 &&
+        registrationCode.isNotBlank()
+    val submitRegister = {
+        if (canRegister) {
+            onRegister(
+                username.trim(),
+                password,
+                nickname.trim(),
+                registrationCode.trim(),
+            )
+        }
+    }
+    val canJoin = InviteCodeInput.isComplete(inviteCode) && !isSettingUpHousehold
+    val submitJoin = {
+        if (canJoin) {
+            setupByJoin = true
+            onJoinHousehold(inviteCode)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -171,7 +207,8 @@ fun AuthOnboardingScreen(
                             .fillMaxWidth()
                             .clip(FreshKitchenShapes.Control)
                             .background(FreshKitchenColors.SurfaceMuted)
-                            .padding(4.dp),
+                            .padding(4.dp)
+                            .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         AuthSegmentTab(
@@ -229,6 +266,7 @@ fun AuthOnboardingScreen(
                                     keyboardType = KeyboardType.Ascii,
                                     imeAction = ImeAction.Next,
                                 ),
+                                fieldLabel = "아이디",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -251,13 +289,15 @@ fun AuthOnboardingScreen(
                                     keyboardType = KeyboardType.Password,
                                     imeAction = ImeAction.Done,
                                 ),
+                                // Phase 93: 완료 키로 로그인
+                                keyboardActions = KeyboardActions(onDone = { submitLogin() }),
+                                fieldLabel = "비밀번호",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
 
-                        val canLogin = !isLoggingIn && username.isNotBlank() && password.isNotBlank()
                         Button(
-                            onClick = { onLogin(username.trim(), password) },
+                            onClick = { submitLogin() },
                             enabled = canLogin,
                             shape = FreshKitchenShapes.Control,
                             colors = ButtonDefaults.buttonColors(
@@ -301,6 +341,7 @@ fun AuthOnboardingScreen(
                                 placeholder = "예: 남편, 아내",
                                 leadingIcon = Icons.Outlined.Badge,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                fieldLabel = "닉네임",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -320,6 +361,7 @@ fun AuthOnboardingScreen(
                                     keyboardType = KeyboardType.Ascii,
                                     imeAction = ImeAction.Next,
                                 ),
+                                fieldLabel = "아이디",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -342,6 +384,7 @@ fun AuthOnboardingScreen(
                                     keyboardType = KeyboardType.Password,
                                     imeAction = ImeAction.Next,
                                 ),
+                                fieldLabel = "비밀번호",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -366,24 +409,15 @@ fun AuthOnboardingScreen(
                                     keyboardType = KeyboardType.Password,
                                     imeAction = ImeAction.Done,
                                 ),
+                                // Phase 93: 완료 키로 등록
+                                keyboardActions = KeyboardActions(onDone = { submitRegister() }),
+                                fieldLabel = "가족 등록코드",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
 
-                        val canRegister = !isLoggingIn &&
-                            nickname.isNotBlank() &&
-                            username.trim().length >= 3 &&
-                            password.length >= 8 &&
-                            registrationCode.isNotBlank()
                         Button(
-                            onClick = {
-                                onRegister(
-                                    username.trim(),
-                                    password,
-                                    nickname.trim(),
-                                    registrationCode.trim(),
-                                )
-                            },
+                            onClick = { submitRegister() },
                             enabled = canRegister,
                             shape = FreshKitchenShapes.Control,
                             colors = ButtonDefaults.buttonColors(
@@ -556,6 +590,7 @@ fun AuthOnboardingScreen(
                         value = householdName,
                         onValueChange = { householdName = it },
                         placeholder = "예: 행복한 우리집",
+                        fieldLabel = "우리집 별칭",
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -606,6 +641,7 @@ fun AuthOnboardingScreen(
                     Button(
                         onClick = {
                             if (householdName.isNotBlank() && !isSettingUpHousehold) {
+                                setupByJoin = false
                                 onCreateHousehold(householdName.trim(), createDefaultLocations)
                             }
                         },
@@ -619,7 +655,7 @@ fun AuthOnboardingScreen(
                             .fillMaxWidth()
                             .height(50.dp),
                     ) {
-                        if (isSettingUpHousehold) {
+                        if (isSettingUpHousehold && !setupByJoin) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
@@ -686,7 +722,7 @@ fun AuthOnboardingScreen(
                         ) {
                             if (inviteCode.isEmpty()) {
                                 Text(
-                                    text = "A 7 K 9 M 2 P Q",
+                                    text = InviteCodeInput.PLACEHOLDER,
                                     color = FreshKitchenColors.TextMuted.copy(alpha = 0.6f),
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 2.sp,
@@ -695,8 +731,16 @@ fun AuthOnboardingScreen(
                             }
                             BasicTextField(
                                 value = inviteCode,
-                                onValueChange = { inviteCode = it.uppercase().take(12) },
+                                // Phase 93: 영문·숫자만 남겨 대문자 8자(띄어쓰기·`-`는 버림, 문장을 붙여넣으면 코드만)
+                                onValueChange = { inviteCode = InviteCodeInput.onFieldChange(it) },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Characters,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Ascii,
+                                    imeAction = ImeAction.Go,
+                                ),
+                                keyboardActions = KeyboardActions(onGo = { submitJoin() }),
                                 textStyle = TextStyle(
                                     color = FreshKitchenColors.TextPrimary,
                                     fontWeight = FontWeight.Bold,
@@ -705,16 +749,20 @@ fun AuthOnboardingScreen(
                                     textAlign = TextAlign.Center,
                                 ),
                                 cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "초대 코드 8자리" },
                             )
                         }
                         Surface(
                             onClick = {
+                                // Phase 93: "우리집 냉장고 초대 코드: XXXXXXXX" 처럼 문장을 붙여넣어도 코드만 넣는다
                                 val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
                                 if (pasted.isNotEmpty()) {
-                                    inviteCode = pasted.uppercase().take(12)
+                                    inviteCode = InviteCodeInput.extractFromPasted(pasted)
                                 }
                             },
+                            modifier = Modifier.semantics { contentDescription = "초대 코드 붙여넣기" },
                             shape = RoundedCornerShape(10.dp),
                             color = FreshKitchenColors.BorderSubtle,
                         ) {
@@ -738,11 +786,17 @@ fun AuthOnboardingScreen(
                         }
                     }
 
+                    if (InviteCodeInput.hasCharsOutsideAlphabet(inviteCode)) {
+                        Text(
+                            text = InviteCodeInput.AMBIGUOUS_HINT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                    }
+
                     Button(
-                        onClick = {
-                            if (inviteCode.isNotBlank() && !isSettingUpHousehold) onJoinHousehold(inviteCode.trim())
-                        },
-                        enabled = inviteCode.isNotBlank() && !isSettingUpHousehold,
+                        onClick = { submitJoin() },
+                        enabled = canJoin,
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (inviteCode.isNotBlank()) {
@@ -762,11 +816,19 @@ fun AuthOnboardingScreen(
                             .fillMaxWidth()
                             .height(50.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.GroupAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        if (isSettingUpHousehold && setupByJoin) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = FreshKitchenColors.TextMuted,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.GroupAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Spacer(Modifier.width(6.dp))
                         Text("가족 공간 참여하기", style = MaterialTheme.typography.labelLarge)
                     }
@@ -876,7 +938,8 @@ private fun AuthSegmentTab(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
-            .clickable(onClick = onClick)
+            // Phase 93: 탭 역할·선택 상태를 화면 읽기에 알린다
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -899,6 +962,10 @@ private fun SoftInputField(
     passwordVisible: Boolean = false,
     onTogglePasswordVisibility: (() -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    // Phase 93: 완료 키 동작, 화면 읽기용 입력칸 이름
+    // (자동 완성 종류 `semantics { contentType }` 는 현재 Compose UI 1.7.5 에서 internal 이라 쓰지 않음)
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    fieldLabel: String? = null,
 ) {
     Row(
         modifier = modifier
@@ -930,6 +997,7 @@ private fun SoftInputField(
                 onValueChange = onValueChange,
                 singleLine = true,
                 keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
                 visualTransformation = if (isPassword && !passwordVisible) {
                     PasswordVisualTransformation()
                 } else {
@@ -941,13 +1009,15 @@ private fun SoftInputField(
                     fontWeight = FontWeight.Medium,
                 ),
                 cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { fieldLabel?.let { contentDescription = it } },
             )
         }
+        // Phase 93: 아이콘 버튼은 기본 크기(터치 영역 48dp)로 둔다
         if (isPassword && onTogglePasswordVisibility != null) {
             IconButton(
                 onClick = onTogglePasswordVisibility,
-                modifier = Modifier.size(28.dp),
             ) {
                 Icon(
                     imageVector = if (passwordVisible) {
@@ -955,7 +1025,11 @@ private fun SoftInputField(
                     } else {
                         Icons.Outlined.Visibility
                     },
-                    contentDescription = if (passwordVisible) "숨기기" else "표시",
+                    contentDescription = if (passwordVisible) {
+                        "${fieldLabel ?: "입력"} 숨기기"
+                    } else {
+                        "${fieldLabel ?: "입력"} 표시"
+                    },
                     tint = FreshKitchenColors.TextMuted,
                     modifier = Modifier.size(18.dp),
                 )
@@ -963,11 +1037,10 @@ private fun SoftInputField(
         } else if (value.isNotEmpty()) {
             IconButton(
                 onClick = { onValueChange("") },
-                modifier = Modifier.size(28.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Cancel,
-                    contentDescription = "지우기",
+                    contentDescription = "${fieldLabel ?: "입력"} 지우기",
                     tint = FreshKitchenColors.TextMuted.copy(alpha = 0.7f),
                     modifier = Modifier.size(18.dp),
                 )

@@ -241,8 +241,13 @@ class MainViewModel @Inject constructor(
     val providerPreference: StateFlow<AiProviderPreference> = aiMenuPreferences.providerPreferenceFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AiProviderPreference.AUTO)
 
-    private val _inviteCode = MutableStateFlow<String?>(null)
-    val inviteCode: StateFlow<String?> = _inviteCode.asStateFlow()
+    // Phase 93: 코드와 함께 만료 시각·사용 횟수를 둔다(화면이 만료 여부를 현재 시각과 비교해 지운다)
+    private val _inviteCode = MutableStateFlow<InviteCodeInfo?>(null)
+    val inviteCode: StateFlow<InviteCodeInfo?> = _inviteCode.asStateFlow()
+
+    /** Phase 93: 초대 코드 발급 중(연타로 코드가 여러 개 생기지 않게) */
+    private val inviteFlag = InFlightFlag()
+    val isGeneratingInvite: StateFlow<Boolean> = inviteFlag.active
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -1047,15 +1052,6 @@ class MainViewModel @Inject constructor(
         addItemDraft.reset()
     }
 
-    fun updateNickname(newNickname: String) = viewModelScope.launch {
-        val trimmed = newNickname.trim()
-        if (trimmed.isEmpty()) return@launch
-        runCatchingCancellable {
-            repository.updateNickname(trimmed)
-            _message.value = "닉네임을 변경했습니다."
-        }.onFailure { _message.value = readableError(it, "닉네임 변경에 실패했습니다.") }
-    }
-
     fun updateHouseholdName(newName: String) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         val trimmed = newName.trim()
@@ -1065,6 +1061,42 @@ class MainViewModel @Inject constructor(
             _households.value = _households.value.map { if (it.id == updated.id) updated else it }
             _message.value = "냉장고 이름을 변경했습니다."
         }.onFailure { _message.value = readableError(it, "냉장고 이름 변경에 실패했습니다.") }
+    }
+
+    /**
+     * Phase 93: 프로필 시트 저장. 닉네임·냉장고 이름을 차례로 바꾸고 결과를 한 안내로 합쳐 [onResult] 로 알린다
+     * (성공 `null`, 하나라도 실패하면 시트에 보여 줄 문구). 화면은 성공했을 때만 시트를 닫는다.
+     */
+    fun updateProfile(
+        nickname: String?,
+        householdName: String?,
+        onResult: (error: String?) -> Unit = {},
+    ) = viewModelScope.launch {
+        val nick = nickname?.trim()?.takeIf { it.isNotEmpty() }
+        val hhName = householdName?.trim()?.takeIf { it.isNotEmpty() }
+        val nickResult: ProfileStepResult? = nick?.let {
+            runCatchingCancellable { repository.updateNickname(it) }.fold(
+                onSuccess = { ProfileStepResult.Success },
+                onFailure = { e -> ProfileStepResult.Failure(readableError(e, "닉네임 변경에 실패했습니다.")) },
+            )
+        }
+        val hhResult: ProfileStepResult? = hhName?.let { name ->
+            val hhId = tokenStorage.getCurrentHouseholdId()
+            if (hhId == null) {
+                ProfileStepResult.Failure(ProfileSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            } else {
+                runCatchingCancellable {
+                    val updated = repository.updateHouseholdName(hhId, name)
+                    _households.value = _households.value.map { if (it.id == updated.id) updated else it }
+                }.fold(
+                    onSuccess = { ProfileStepResult.Success },
+                    onFailure = { e -> ProfileStepResult.Failure(readableError(e, "냉장고 이름 변경에 실패했습니다.")) },
+                )
+            }
+        }
+        val outcome = ProfileSaveOutcome.combine(nickResult, hhResult)
+        outcome.message?.let { _message.value = it }
+        onResult(outcome.error)
     }
 
     fun createCategory(
@@ -1583,19 +1615,42 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "보관 장소 이동에 실패했습니다.") }
     }
 
-    fun generateInviteCode() = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatchingCancellable {
-            val code = repository.createInvite(hhId)
-            // Phase 72: 전환한 가구 화면에서 이전 가구 초대 코드를 공유하지 않게 한다
-            if (isCurrentHousehold(hhId)) _inviteCode.value = code
-        }.onFailure { _message.value = readableError(it, "초대 코드 생성에 실패했습니다.") }
+    fun generateInviteCode() {
+        // Phase 93: 발급 중에는 다시 누르지 못하게 한다(연타로 코드가 여러 개 생기지 않게)
+        if (!inviteFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+                runCatchingCancellable {
+                    val dto = repository.createInvite(hhId)
+                    val info = InviteCodeInfo(
+                        code = dto.code,
+                        expiresAt = dto.expiresAt,
+                        maxUses = dto.maxUses,
+                        usedCount = dto.usedCount,
+                    )
+                    // Phase 72: 전환한 가구 화면에서 이전 가구 초대 코드를 공유하지 않게 한다
+                    if (isCurrentHousehold(hhId)) _inviteCode.value = info
+                }.onFailure { _message.value = readableError(it, "초대 코드 생성에 실패했습니다.") }
+            } finally {
+                inviteFlag.finish()
+            }
+        }
     }
 
-    fun updateNotificationSettings(newSettings: NotificationSettings) = viewModelScope.launch {
-        notificationPreferences.updateSettings(newSettings)
-        ensureNotificationScheduleSynced()
-        _message.value = "알림 설정을 저장했습니다."
+    /**
+     * Phase 93: 알림 설정을 저장소 안에서 지금 값에 [transform] 을 적용해 바꾼다(연속 변경이 서로 덮어쓰지 않게).
+     * 매번 스낵바를 띄우지 않고, 저장에 실패했을 때만 안내한다.
+     */
+    fun updateNotificationSettings(transform: (NotificationSettings) -> NotificationSettings) = viewModelScope.launch {
+        try {
+            notificationPreferences.updateSettings(transform)
+        } catch (e: IOException) {
+            _message.value = "알림 설정을 저장하지 못했어요. 잠시 후 다시 시도해 주세요."
+            return@launch
+        }
+        runCatchingCancellable { ensureNotificationScheduleSynced() }
+            .onFailure { _message.value = "알림 예약을 갱신하지 못했어요. 잠시 후 다시 시도해 주세요." }
     }
 
     fun refreshShoppingItems() = viewModelScope.launch {
@@ -1718,11 +1773,17 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "냉장고 입고에 실패했습니다.") }
     }
 
+    /** Phase 93: [onResult] 로 결과를 알린다(성공 `null`, 실패면 문구). 화면은 성공했을 때만 시트를 닫는다. */
     fun updateHouseholdLocationSettings(
         regionName: String?,
         preferredMarts: String?,
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ProfileSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         runCatchingCancellable {
             val updated = repository.updateHouseholdLocationSettings(
                 householdId = hhId,
@@ -1731,7 +1792,12 @@ class MainViewModel @Inject constructor(
             )
             _households.value = _households.value.map { if (it.id == updated.id) updated else it }
             _message.value = "우리집 동네·선호 마트 설정을 저장했습니다."
-        }.onFailure { _message.value = readableError(it, "동네 설정 저장 실패") }
+            onResult(null)
+        }.onFailure {
+            val text = readableError(it, "동네 설정 저장 실패")
+            _message.value = text
+            onResult(text)
+        }
     }
 
     fun refreshMenuRecommendations() = viewModelScope.launch {

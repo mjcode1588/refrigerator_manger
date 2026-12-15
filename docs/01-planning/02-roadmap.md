@@ -1080,14 +1080,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 93: 초대 코드 붙여넣기·입력, 구성원에게 방장 전용 동작 숨김, 프로필 시트 저장 결과, 로그인 화면 입력 보존·접근성 (Android)
 2026-12-15 Android 로그인·가구·설정 화면 검토에서 확인한 항목입니다.
-- [ ] **초대 메시지 붙여넣기(높음)**: 공유한 문장 "우리집 냉장고 초대 코드: ABCD1234"를 통째로 붙여넣으면 앞 12자가 들어가 잘못된 코드가 됨 → 붙여넣은 글에서 8자리 코드를 찾아 넣기
-- [ ] **초대 코드 입력(높음~중간)**: 안내 예시처럼 띄어 쓰거나 `-`를 넣으면 잘려 실패, 기본 한글 키보드·자동 수정 → 영문·숫자만 남겨 8자, 대문자·자동 수정 끔·`참여` 키
-- [ ] **구성원에게 방장 전용 동작(중간)**: 구성원이 초대 코드 발급·냉장고 이름 변경을 누르면 항상 `403` → 방장이 아니면 숨기거나 읽기 전용과 안내
-- [ ] **프로필·지역 시트 저장 결과(중간)**: 결과 전에 시트를 닫아 실패하면 입력이 사라지고, 닉네임·이름을 함께 바꾸면 한쪽 안내가 가려짐 → 성공했을 때만 닫고 안내를 합침
-- [ ] **로그인·가구 설정 화면 입력 보존(중간)**: 화면 회전·다크 모드 전환·채팅 앱 다녀오기에 아이디·닉네임·등록코드·초대 코드·설정 시트 입력이 사라짐 → `rememberSaveable`(비밀번호 제외)
-- [ ] **초대 코드 만료·재발급(중간~낮음)**: 앱이 하루 넘게 살아 있으면 만료된 코드를 보여 주고, 발급 버튼 연타로 코드가 여러 개 생김 → 만료 시각·남은 횟수 표시, 만료되면 지우기, 발급 중 막기
-- [ ] **작은 항목(낮음)**: 참여 중 표시가 만들기 버튼에 뜸, 비밀번호·등록코드 입력의 완료 키가 제출하지 않음·자동 완성 힌트 없음, 입력칸 이름·작은 버튼·탭 역할, 알림 설정 연속 변경 덮어쓰기·큰 글씨에서 칩 잘림·저장 오류 시 종료 → 버튼별 진행 표시, 완료 키로 제출·자동 완성 종류 지정, 이름·48dp·탭 역할, 설정 갱신을 저장소 안에서 변환·줄바꿈 배치·오류 처리
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **초대 메시지 붙여넣기(높음)**: 공유한 문장 "우리집 냉장고 초대 코드: ABCD1234"를 통째로 붙여넣으면 앞 12자가 들어가 잘못된 코드가 됨 → 붙여넣은 글에서 8자리 코드를 찾아 넣기
+  - 결과: `붙여넣기`가 클립보드 글에서 서버 글자(`server/src/security.rs` `INVITE_ALPHABET` = `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, 발급 길이 8)로 된 8자리 코드를 정규식(앞뒤가 영문·숫자가 아님, 대소문자 무시)으로 찾아 넣음(여러 개면 마지막). 못 찾으면 영문·숫자만 남겨 앞 8자(`InviteCodeInput.extractFromPasted`). 키보드 붙여넣기로 8자를 넘는 글이 들어와도 같은 방식(`onFieldChange`).
+- [x] **초대 코드 입력(높음~중간)**: 안내 예시처럼 띄어 쓰거나 `-`를 넣으면 잘려 실패, 기본 한글 키보드·자동 수정 → 영문·숫자만 남겨 8자, 대문자·자동 수정 끔·`참여` 키
+  - 결과: 직접 입력은 영문·숫자만 남겨 대문자 8자(`normalizeTyped`), 안내 예시 `A7K9M2PQ`(공백 없음). `KeyboardType.Ascii`·`KeyboardCapitalization.Characters`·`autoCorrectEnabled = false`·`ImeAction.Go`(`이동` 키로 참여), 8자를 채웠을 때만 참여 버튼 활성, 0·1·I·L·O가 있으면 `초대 코드에는 0·1·I·L·O가 쓰이지 않아요.` 안내.
+- [x] **구성원에게 방장 전용 동작(중간)**: 구성원이 초대 코드 발급·냉장고 이름 변경을 누르면 항상 `403` → 방장이 아니면 숨기거나 읽기 전용과 안내
+  - 결과: `HouseholdRolePolicy`(역할을 모르면 구성원). 초대 코드 시트는 구성원에게 발급 버튼 대신 `초대 코드는 방장만 발급할 수 있어요`, 메뉴 행 `방장만 발급`. 프로필 시트 냉장고 이름은 구성원에게 읽기 전용(비활성)·`방장만 변경할 수 있어요` 안내, 저장 때 보내지 않음. (재고 화면의 냉장고 이름 수정 대화상자는 이번 검토 범위 밖이라 그대로)
+- [x] **프로필·지역 시트 저장 결과(중간)**: 결과 전에 시트를 닫아 실패하면 입력이 사라지고, 닉네임·이름을 함께 바꾸면 한쪽 안내가 가려짐 → 성공했을 때만 닫고 안내를 합침
+  - 결과: 바뀐 값만(`ProfileSaveRequest.plan`) 한 번의 `MainViewModel.updateProfile(nickname, householdName, onResult)`로 닉네임 → 냉장고 이름 순서로 보내고 결과를 한 안내로 합침(`ProfileSaveOutcome.combine`: `닉네임과 냉장고 이름을 변경했습니다.`, 한쪽 실패면 성공 안내 + `냉장고 이름: …`). 저장 중 `저장하는 중...`·버튼 비활성, 모두 성공했을 때만 닫고 실패하면 입력을 둔 채 시트 안에 이유 표시(성공한 쪽은 다시 보내지 않음). `updateHouseholdLocationSettings`도 결과 콜백(성공 `null`·실패 문구)으로 지역 시트를 성공했을 때만 닫음. 쓰지 않게 된 `updateNickname` 제거.
+- [x] **로그인·가구 설정 화면 입력 보존(중간)**: 화면 회전·다크 모드 전환·채팅 앱 다녀오기에 아이디·닉네임·등록코드·초대 코드·설정 시트 입력이 사라짐 → `rememberSaveable`(비밀번호 제외)
+  - 결과: `AuthOnboardingScreen`의 탭·아이디·닉네임·등록코드·표시 여부·가구 별칭·기본 장소 선택·초대 코드·마지막으로 누른 동작을 `rememberSaveable`로(비밀번호는 `remember` 유지). `FamilyAndSettingsScreen`의 시트 열림 상태 10개, 프로필·지역 시트 입력과 오류 문구를 `rememberSaveable`로(시트를 열 때 지금 값으로 시작, 저장 실패에도 유지).
+- [x] **초대 코드 만료·재발급(중간~낮음)**: 앱이 하루 넘게 살아 있으면 만료된 코드를 보여 주고, 발급 버튼 연타로 코드가 여러 개 생김 → 만료 시각·남은 횟수 표시, 만료되면 지우기, 발급 중 막기
+  - 결과: 서버 발급 응답(`InviteCodeResponse`)에 `expires_at`·`max_uses`·`used_count`가 있어 `FridgeRepository.createInvite`가 `InviteCodeDto`를 돌려주고 ViewModel은 `InviteCodeInfo`로 보관. 시트에 `M/d HH:mm까지 · N회 사용 가능`(KST) 표시, 화면이 30초마다 현재 시각과 비교해 만료된 코드를 지움(`InviteCodeDisplay.visible`). 발급은 `InFlightFlag`로 진행 중 다시 보내지 않고 버튼 비활성·`발급하는 중...`.
+- [x] **작은 항목(낮음)**: 참여 중 표시가 만들기 버튼에 뜸, 비밀번호·등록코드 입력의 완료 키가 제출하지 않음·자동 완성 힌트 없음, 입력칸 이름·작은 버튼·탭 역할, 알림 설정 연속 변경 덮어쓰기·큰 글씨에서 칩 잘림·저장 오류 시 종료 → 버튼별 진행 표시, 완료 키로 제출·자동 완성 종류 지정, 이름·48dp·탭 역할, 설정 갱신을 저장소 안에서 변환·줄바꿈 배치·오류 처리
+  - 결과: 진행 표시는 마지막으로 누른 버튼(만들기/참여)에만. 로그인 비밀번호·가입 등록코드 칸의 완료 키로 제출(`KeyboardActions`). 입력칸 `contentDescription`(아이디·비밀번호·닉네임·가족 등록코드·우리집 별칭·초대 코드 8자리), 붙여넣기 버튼 이름, 표시·지우기 아이콘 버튼 28dp 고정 제거(기본 48dp 터치 영역)·`비밀번호 표시`처럼 칸 이름 포함, `로그인`/`가족 등록` 세그먼트 `selectable(role = Role.Tab)`·`selectableGroup`. 알림 설정은 `NotificationPreferences.updateSettings(transform)`이 `edit` 안에서 지금 값을 읽어 변환, `IOException`은 `알림 설정을 저장하지 못했어요. …` 안내(예약 갱신 실패도 안내), 변경마다 띄우던 저장 스낵바 제거, 기준일·시각 칩 `FlowRow`.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: 12개 추가(`Phase93PoliciesTest` 11, `NotificationPreferencesTest` +1(Robolectric, 연속 변환 유지)). 전체 `testDebugUnitTest` 475개 통과, `assembleDebug` 성공. 실기기(회전·키보드·클립보드·구성원 계정·TalkBack·큰 글씨) 확인은 미실시.
+- 보류: 자동 완성 종류(`semantics { contentType = ContentType.Username/Password/NewPassword }`)는 현재 Compose UI 1.7.5(BOM 2024.10.01)에서 internal이라 지정하지 못함(Compose UI 1.8 이상으로 올릴 때 적용). 초대 코드 남은 횟수는 발급 시점 값(다른 사람이 참여해도 바로 줄지 않음).
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1095,6 +1104,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 93 구현** — 초대 코드 붙여넣기는 공유 문장에서 서버 글자 8자리 코드를 찾아 넣고(없으면 영문·숫자 앞 8자), 직접 입력은 영문·숫자만 대문자 8자·영문 키보드·자동 수정 끔·`이동` 키로 참여, 구성원에게 초대 코드 발급 숨김·냉장고 이름 읽기 전용(`방장만 변경할 수 있어요`), 프로필 시트를 한 번의 요청·합친 안내로 저장하고 성공했을 때만 닫기(지역 시트도), 로그인·가구 설정 입력과 설정 시트 `rememberSaveable`(비밀번호 제외), 초대 코드 만료 시각·남은 횟수 표시·만료 시 지우기·발급 중 막기, 만들기/참여 진행 표시 분리, 완료 키로 제출·입력칸 이름·48dp·`Role.Tab`, 알림 설정 저장소 안 변환·오류 안내·칩 줄바꿈. 테스트 12개 추가, 전체 475개 통과. 자동 완성 종류는 Compose UI 1.7.5에서 internal이라 보류. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase93Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 93 등록(구현 전)** — Android 로그인·가구·설정 화면 검토: 초대 메시지 붙여넣기·코드 입력, 구성원에게 방장 전용 동작, 프로필 시트 저장 결과, 입력 보존, 초대 코드 만료, 접근성·알림 설정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 92 구현** — 탭·품목 상세·수정 시트·장보기 편집 시트와 입력값 `rememberSaveable` 보존(사진 바이트 제외, 복원 직후 시트 유지), 품목 수정 저장 중 표시·성공했을 때만 닫기·실패 시 입력 유지, 상세 `−`로 0 이하면 `모두 먹음으로 처리할까요?` 확인, 장보기 편집 수량 검사·바뀐 필드만 전송·`404` 삭제는 성공·수정은 목록에서 지우고 안내, 상세 `−`/`+` 48dp·이름, 입력칸 이름, 장보기 버튼 48dp, 검색어 공백, 구매 시각 날짜, 수량 표기, 옮기기 장소 선택 유지, 기한 날짜 해석 실패는 기한 없음, 쓰지 않는 카드 삭제. JVM 테스트 16개 추가(전체 463개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/CalculateDDayUseCase.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 92 등록(구현 전)** — Android 재고·장보기 화면 검토: 회전·프로세스 종료 시 입력 유실, 수정 실패 시 시트 닫힘, 수량 1에서 `−`, 장보기 편집 수량·덮어쓰기·`404`, 접근성·표시. (`docs/01-planning/02-roadmap.md`)

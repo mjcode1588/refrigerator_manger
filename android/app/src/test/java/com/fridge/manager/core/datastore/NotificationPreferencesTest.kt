@@ -31,4 +31,19 @@ class NotificationPreferencesTest {
         assertNull(prefs.getLastNotifiedDate())
         assertEquals(NotificationSettings(enabled = true, alertDays = 2, hour = 8, minute = 30), prefs.getSettings())
     }
+
+    /** Phase 93: 변환은 저장소 안의 지금 값에 적용되어 연달아 바꿔도 앞의 변경이 남는다. */
+    @Test
+    fun updateSettingsTransform_keepsEarlierChanges() = runBlocking {
+        prefs.updateSettings(NotificationSettings())
+        val stale = prefs.getSettings()
+
+        prefs.updateSettings { it.copy(alertDays = 7) }
+        val result = prefs.updateSettings { it.copy(hour = 18, minute = 0) }
+
+        assertEquals(NotificationSettings(alertDays = 7, hour = 18, minute = 0), result)
+        assertEquals(result, prefs.getSettings())
+        // 화면이 들고 있던 이전 값(stale)과 달리 두 변경이 모두 남는다
+        assertEquals(3, stale.alertDays)
+    }
 }
