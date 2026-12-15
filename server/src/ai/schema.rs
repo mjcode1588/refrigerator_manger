@@ -920,13 +920,27 @@ fn lax_decimal(v: &Value) -> VResult<Decimal> {
     }
 }
 
-fn strip_required(o: &Obj, k: &str, default: Option<&str>, max: usize) -> VResult<String> {
+/// `generated`: AI 가 만든 값(부족 재료 이름)이면 제어 문자를 거절하지 않고 공백으로 바꾼다 (Phase 116).
+fn strip_required(
+    o: &Obj,
+    k: &str,
+    default: Option<&str>,
+    max: usize,
+    generated: bool,
+) -> VResult<String> {
     let s = match o.get(k) {
         None => match default {
             Some(d) => return Ok(d.to_string()),
             None => return Err(format!("{k}: Field required")),
         },
-        Some(v) => crate::text::normalize_text(&prefixed(k, strict_str(v))?),
+        Some(v) => {
+            let raw = prefixed(k, strict_str(v))?;
+            if generated {
+                crate::text::normalize_text(&crate::text::sanitize_generated_line(&raw))
+            } else {
+                crate::text::normalize_text(&raw)
+            }
+        }
     };
     // Phase 109: 한 줄 필드 — 정규화 후 제어 문자(줄바꿈 포함) 거절
     prefixed(k, text_rule(&s, Lines::Single))?;
@@ -948,13 +962,15 @@ impl MissingIngredientShoppingEntry {
             crate::routes::items::common::quantity_rule(raw_quantity).map_err(|(_, m)| m),
         )?;
         Ok(MissingIngredientShoppingEntry {
-            name: strip_required(&o, "name", None, 150)?,
+            // Phase 116: 이름은 앱이 AI 추천 결과(부족 재료)를 그대로 돌려보내는 값 — 줄바꿈·탭이 섞여도
+            // 요청 전체를 `422` 로 거절하지 않고 공백으로 바꿔 저장한다(직접 입력 `POST /shopping-items` 는 그대로 거절).
+            name: strip_required(&o, "name", None, 150, true)?,
             category: match o.get("category") {
                 None => "ETC".into(),
                 Some(v) => prefixed("category", enum_value(v, &ITEM_CATEGORIES))?,
             },
             quantity,
-            unit: strip_required(&o, "unit", Some("개"), 30)?,
+            unit: strip_required(&o, "unit", Some("개"), 30, false)?,
             memo: blank_to_none(o.get("memo"), "memo", 500, Lines::Multi)?,
         })
     }

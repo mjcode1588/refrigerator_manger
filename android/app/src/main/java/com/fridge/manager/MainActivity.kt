@@ -83,7 +83,9 @@ import com.fridge.manager.ui.components.ConnectionStatusBanner
 import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
 import com.fridge.manager.ui.main.RestoredSheetTarget
+import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.core.media.CameraTempFiles
+import com.fridge.manager.core.media.EditSheetPhotoFiles
 import com.fridge.manager.core.notification.ExpiryNotificationLaunch
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.core.notification.NotificationPermissions
@@ -158,6 +160,8 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch(Dispatchers.IO) { inAppApkUpdater.cleanupLeftoverApk() }
             // Phase 88: 촬영 중 종료돼 남은 하루 지난 카메라 임시 파일 정리
             lifecycleScope.launch(Dispatchers.IO) { runCatching { CameraTempFiles.cleanupStale(cacheDir) } }
+            // Phase 116: 수정 시트가 열린 채 종료돼 남은 하루 지난 새 사진 캐시 파일 정리
+            lifecycleScope.launch(Dispatchers.IO) { runCatching { EditSheetPhotoFiles.cleanupStale(cacheDir) } }
         }
 
         setContent {
@@ -205,6 +209,12 @@ class MainActivity : ComponentActivity() {
                 val featureRequests by vm.featureRequests.collectAsState()
                 val isSubmittingFeatureRequest by vm.isSubmittingFeatureRequest.collectAsState()
                 val deletingFeatureRequestIds by vm.deletingFeatureRequestIds.collectAsState()
+                // Phase 116: 저장 진행 중 표시·결과(회전 뒤 다시 만든 창이 쓰도록 뷰모델에 둠)
+                val inFlightSaves by vm.inFlightSaves.collectAsState()
+                val saveResults by vm.saveResults.collectAsState()
+                val saveState = remember(inFlightSaves, saveResults, vm) {
+                    SaveRequestUiState(inFlightSaves, saveResults, vm::consumeSaveResult)
+                }
                 val inviteCode by vm.inviteCode.collectAsState()
                 val isGeneratingInvite by vm.isGeneratingInvite.collectAsState()
                 val notificationSettings by vm.notificationSettings.collectAsState()
@@ -859,20 +869,13 @@ class MainActivity : ComponentActivity() {
                                             onRefresh = vm::refreshFromUser,
                                             onSwitchHousehold = vm::switchHousehold,
                                             onUpdateHouseholdName = vm::updateHouseholdName,
-                                            onCreateLocation = { parentId, name, storageType, icon, onResult ->
-                                                vm.createLocation(parentId, name, storageType, icon, onResult = onResult)
+                                            onCreateLocation = { parentId, name, storageType, icon ->
+                                                vm.createLocation(parentId, name, storageType, icon)
                                             },
-                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon, onResult ->
-                                                vm.updateLocation(
-                                                    locId,
-                                                    parentId,
-                                                    changeParent,
-                                                    name,
-                                                    storageType,
-                                                    icon,
-                                                    onResult = onResult,
-                                                )
+                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon ->
+                                                vm.updateLocation(locId, parentId, changeParent, name, storageType, icon)
                                             },
+                                            saveState = saveState,
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
                                             isReorderingLocations = isReordering,
@@ -909,8 +912,13 @@ class MainActivity : ComponentActivity() {
                                             isRefreshing = isShoppingRefreshing,
                                             onRefresh = vm::refreshShoppingItems,
                                             onTogglePurchased = vm::toggleShoppingItemPurchased,
-                                            onCreateItem = vm::createShoppingItem,
-                                            onUpdateItem = vm::updateShoppingItem,
+                                            onCreateItem = { name, category, quantity, unit, memo, saveKey ->
+                                                vm.createShoppingItem(name, category, quantity, unit, memo, saveKey)
+                                            },
+                                            onUpdateItem = { itemId, initial, edited ->
+                                                vm.updateShoppingItem(itemId, initial, edited)
+                                            },
+                                            saveState = saveState,
                                             onDeleteItem = vm::deleteShoppingItem,
                                             onClearPurchased = vm::clearPurchasedShoppingItems,
                                             onMoveToInventory = vm::moveShoppingItemsToInventory,
@@ -982,28 +990,21 @@ class MainActivity : ComponentActivity() {
                                             onUpdateNotificationSettings = vm::updateNotificationSettings,
                                             onUpdateLocationSettings = vm::updateHouseholdLocationSettings,
                                             onUpdateProfile = vm::updateProfile,
-                                            onCreateCategory = { name, icon, colorHex, onResult ->
-                                                vm.createCategory(name, icon, colorHex, onResult)
+                                            onCreateCategory = { name, icon, colorHex ->
+                                                vm.createCategory(name, icon, colorHex)
                                             },
-                                            onUpdateCategory = { id, name, icon, colorHex, onResult ->
-                                                vm.updateCategory(id, name, icon, colorHex, onResult = onResult)
+                                            onUpdateCategory = { id, name, icon, colorHex ->
+                                                vm.updateCategory(id, name, icon, colorHex)
                                             },
                                             onSwapCategoryOrder = vm::swapCategoryOrder,
                                             onDeleteCategory = vm::deleteCategory,
-                                            onCreateLocation = { parentId, name, storageType, icon, onResult ->
-                                                vm.createLocation(parentId, name, storageType, icon, onResult = onResult)
+                                            onCreateLocation = { parentId, name, storageType, icon ->
+                                                vm.createLocation(parentId, name, storageType, icon)
                                             },
-                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon, onResult ->
-                                                vm.updateLocation(
-                                                    locId,
-                                                    parentId,
-                                                    changeParent,
-                                                    name,
-                                                    storageType,
-                                                    icon,
-                                                    onResult = onResult,
-                                                )
+                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon ->
+                                                vm.updateLocation(locId, parentId, changeParent, name, storageType, icon)
                                             },
+                                            saveState = saveState,
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
                                             isReorderingLocations = isReordering,

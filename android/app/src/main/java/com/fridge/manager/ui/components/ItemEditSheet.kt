@@ -1,7 +1,6 @@
 package com.fridge.manager.ui.components
 
 import android.graphics.BitmapFactory
-import android.os.Bundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +19,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.media.EditSheetPhotoFiles
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
 import com.fridge.manager.ui.screens.RemoteWebpImage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -73,29 +76,22 @@ import com.fridge.manager.ui.main.EditSheetPhotoSaving
 import java.time.LocalDate
 
 /**
- * Phase 108: 수정 시트의 새 사진 저장기. 크면 저장하지 않고(`null`) 회전 뒤 새 사진만 빠진다.
- * 저장 상태 묶음에는 `Bundle`(바이트 두 개)로 넣는다.
+ * Phase 108: 수정 시트의 새 사진 저장기. Phase 116: 바이트는 캐시 파일([EditSheetPhotoFiles])에 쓰고 저장 상태에는
+ * 파일 키(문자열)만 넣는다 — 사진이 저장 상태 한도(약 1MB)를 넘겨 백그라운드 전환 때 앱이 죽지 않게 한다.
+ * 복원할 때 파일이 없으면 새 사진은 빠진다.
  */
-private val NewPhotosSaver: Saver<CompressedItemPhotos?, Any> = Saver(
+private fun newPhotosSaver(cacheDir: File): Saver<CompressedItemPhotos?, Any> = Saver(
     save = { photos ->
         if (photos != null && EditSheetPhotoSaving.shouldSave(photos)) {
-            Bundle().apply {
-                putByteArray(SAVED_DETAIL_KEY, photos.detailBytes)
-                putByteArray(SAVED_THUMB_KEY, photos.thumbBytes)
-            }
+            EditSheetPhotoFiles.write(cacheDir, photos)
         } else {
             null
         }
     },
     restore = { saved ->
-        (saved as? Bundle)?.let {
-            EditSheetPhotoSaving.restore(it.getByteArray(SAVED_DETAIL_KEY), it.getByteArray(SAVED_THUMB_KEY))
-        }
+        (saved as? String)?.let { EditSheetPhotoFiles.read(cacheDir, it) }
     },
 )
-
-private const val SAVED_DETAIL_KEY = "detail"
-private const val SAVED_THUMB_KEY = "thumb"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -127,9 +123,29 @@ fun ItemEditBottomSheet(
     var memo by rememberSaveable(item.id) { mutableStateOf(item.memo.orEmpty()) }
 
     // Phase 32: 사진 변경·삭제
-    // Phase 108: 새로 고른 사진도 회전에 유지한다(두 사진 합계가 작을 때만 바이트 저장, [EditSheetPhotoSaving])
-    var newPhotos by rememberSaveable(item.id, stateSaver = NewPhotosSaver) {
+    // Phase 108: 새로 고른 사진도 회전에 유지한다. Phase 116: 바이트는 캐시 파일, 저장 상태에는 파일 키만
+    val context = LocalContext.current
+    val cacheDir = context.cacheDir
+    val photosSaver = remember(cacheDir) { newPhotosSaver(cacheDir) }
+    var newPhotos by rememberSaveable(item.id, stateSaver = photosSaver) {
         mutableStateOf<CompressedItemPhotos?>(null)
+    }
+    // Phase 116: 사진을 바꾸거나 지웠을 때, 시트가 저장·취소로 닫혔을 때 그 사진의 캐시 파일을 지운다.
+    // 회전·시스템 종료로 활동이 없어지는 중이면 복원에 쓰이므로 남긴다(남은 파일은 앱 시작 때 하루 뒤 정리)
+    val activity = remember(context) { context.findActivity() }
+    DisposableEffect(newPhotos) {
+        val shown = newPhotos
+        onDispose {
+            if (shown != null &&
+                EditSheetPhotoFiles.shouldDeleteOnDispose(
+                    activityDestroyed = activity?.isDestroyed ?: false,
+                    finishing = activity?.isFinishing ?: false,
+                    changingConfigurations = activity?.isChangingConfigurations ?: false,
+                )
+            ) {
+                EditSheetPhotoFiles.delete(cacheDir, shown)
+            }
+        }
     }
     var removePhoto by rememberSaveable(item.id) { mutableStateOf(false) }
     val photoPicker = rememberItemPhotoPicker { picked ->

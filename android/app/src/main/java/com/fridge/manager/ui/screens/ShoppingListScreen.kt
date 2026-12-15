@@ -80,6 +80,9 @@ import com.fridge.manager.ui.main.MoveSheetStateCodec
 import com.fridge.manager.ui.main.MoveToInventoryEntry
 import com.fridge.manager.ui.main.ShoppingInputLimits
 import com.fridge.manager.ui.main.ShoppingMoveOutcome
+import com.fridge.manager.ui.main.SaveKeys
+import com.fridge.manager.ui.main.SaveRequestUiState
+import com.fridge.manager.ui.components.SaveResultEffect
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
@@ -129,21 +132,23 @@ fun ShoppingListScreen(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
     onTogglePurchased: (ShoppingItem) -> Unit,
-    /** Phase 113: 마지막 인자로 결과(성공 `null`, 실패면 문구)를 받아 성공했을 때만 입력을 비운다. */
+    /**
+     * Phase 113: 성공했을 때만 입력을 비운다. Phase 116: 결과는 콜백 대신 [saveState] 에서 [saveKey] 로 받는다
+     * (빠른 추가 `SaveKeys.SHOPPING_QUICK_ADD`, 편집 시트 `SaveKeys.SHOPPING_CREATE`).
+     */
     onCreateItem: (
         name: String,
         category: String,
         quantity: Double,
         unit: String,
         memo: String?,
-        onResult: (error: String?) -> Unit,
+        saveKey: String,
     ) -> Unit,
-    /** Phase 92: 시트를 열 때 값과 편집한 값 — 바뀐 필드만 보내도록 뷰모델이 비교한다. Phase 113: 결과 콜백. */
+    /** Phase 92: 시트를 열 때 값과 편집한 값 — 바뀐 필드만 보내도록 뷰모델이 비교한다. Phase 116: 결과는 [saveState]. */
     onUpdateItem: (
         itemId: Long,
         initial: ShoppingEditFields,
         edited: ShoppingEditFields,
-        onResult: (error: String?) -> Unit,
     ) -> Unit,
     onDeleteItem: (Long) -> Unit,
     onClearPurchased: () -> Unit,
@@ -153,6 +158,8 @@ fun ShoppingListScreen(
     activeItems: List<FoodItem> = emptyList(),
     /** Phase 82: `냉장고에 넣기` 요청 진행 중이면 버튼을 막는다. */
     isMovingToInventory: Boolean = false,
+    /** Phase 116: 저장 진행 중 표시·결과(뷰모델에 있어 회전 뒤에도 저장 버튼을 막고 결과로 입력을 비우거나 시트를 닫음). */
+    saveState: SaveRequestUiState = SaveRequestUiState.Empty,
 ) {
     val unpurchasedItems = remember(items) { items.filter { !it.isPurchased } }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
@@ -203,22 +210,27 @@ fun ShoppingListScreen(
 
     // Phase 113: 빠른 추가는 성공했을 때만 입력을 비운다. 실패하면 입력을 두고 입력칸 아래에 이유를 보여 준다
     var quickAddError by rememberSaveable { mutableStateOf<String?>(null) }
-    var quickAddBusy by remember { mutableStateOf(false) }
+    // Phase 116: 진행 중 표시는 뷰모델에 둬 회전 뒤에도 다시 보내지 않는다. 보낸 입력은 회전에 저장해 두고
+    // 결과가 오면(회전 뒤라도) 그 입력과 같을 때만 비운다
+    val quickAddBusy = saveState.isSaving(SaveKeys.SHOPPING_QUICK_ADD)
+    var quickAddSentText by rememberSaveable { mutableStateOf<String?>(null) }
+    SaveResultEffect(SaveKeys.SHOPPING_QUICK_ADD, quickAddSentText != null, saveState) { error ->
+        val sent = quickAddSentText
+        quickAddSentText = null
+        if (error == null) {
+            // 보내는 사이 새로 입력했으면 그 입력은 남긴다
+            if (quickInput.trim() == sent) quickInput = ""
+        } else {
+            quickAddError = error
+        }
+    }
 
     fun submitQuickAdd() {
         val trimmed = quickInput.trim()
         if (trimmed.isEmpty() || quickAddBusy) return
-        quickAddBusy = true
+        quickAddSentText = trimmed
         quickAddError = null
-        onCreateItem(trimmed, defaultCategoryCode, 1.0, "개", null) { error ->
-            quickAddBusy = false
-            if (error == null) {
-                // 보내는 사이 새로 입력했으면 그 입력은 남긴다
-                if (quickInput.trim() == trimmed) quickInput = ""
-            } else {
-                quickAddError = error
-            }
-        }
+        onCreateItem(trimmed, defaultCategoryCode, 1.0, "개", null, SaveKeys.SHOPPING_QUICK_ADD)
     }
 
     val pullToRefreshState = rememberPullToRefreshState()
@@ -642,23 +654,28 @@ fun ShoppingListScreen(
                 showEditorSheet = false
                 editingItemId = null
             },
-            onSave = { initial, edited, report ->
+            saveKey = editingItem?.let { SaveKeys.shoppingUpdate(it.id) } ?: SaveKeys.SHOPPING_CREATE,
+            saveState = saveState,
+            onSave = { initial, edited ->
                 val target = editingItem
-                // Phase 113: 성공했을 때만 시트를 닫고, 실패하면 입력을 두고 시트 안에 이유를 보여 준다
-                val done: (String?) -> Unit = { error ->
-                    val outcome = ItemEditSaveOutcome.of(error)
-                    if (outcome.closeSheet) {
-                        showEditorSheet = false
-                        editingItemId = null
-                    }
-                    report(outcome.errorText)
-                }
                 if (target == null) {
                     val fields = edited.normalized()
-                    onCreateItem(fields.name, fields.category, fields.quantity, fields.unit, fields.memo.takeIf { it.isNotEmpty() }, done)
+                    onCreateItem(
+                        fields.name,
+                        fields.category,
+                        fields.quantity,
+                        fields.unit,
+                        fields.memo.takeIf { it.isNotEmpty() },
+                        SaveKeys.SHOPPING_CREATE,
+                    )
                 } else {
-                    onUpdateItem(target.id, initial, edited, done)
+                    onUpdateItem(target.id, initial, edited)
                 }
+            },
+            // Phase 113: 성공했을 때만 시트를 닫고, 실패하면 입력을 두고 시트 안에 이유를 보여 준다
+            onSaved = {
+                showEditorSheet = false
+                editingItemId = null
             },
         )
     }
@@ -869,8 +886,13 @@ private fun ShoppingItemEditorBottomSheet(
     initialItem: ShoppingItem?,
     categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
-    /** Phase 92: 시트를 열 때 값([initial])과 편집한 값([edited]). Phase 113: [report] 로 결과(실패 문구)를 받는다. */
-    onSave: (initial: ShoppingEditFields, edited: ShoppingEditFields, report: (error: String?) -> Unit) -> Unit,
+    /** Phase 116: 저장 진행 중 표시·결과 이름과 상태(회전 뒤 다시 만든 시트도 같은 결과를 받음). */
+    saveKey: String,
+    saveState: SaveRequestUiState,
+    /** Phase 92: 시트를 열 때 값([initial])과 편집한 값([edited]). */
+    onSave: (initial: ShoppingEditFields, edited: ShoppingEditFields) -> Unit,
+    /** Phase 113: 저장 성공 — 시트를 닫는다. 실패 문구는 시트 안에 보여 준다. */
+    onSaved: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -895,7 +917,14 @@ private fun ShoppingItemEditorBottomSheet(
     var memo by rememberSaveable(itemKey) { mutableStateOf(initialFields.memo) }
     // Phase 113: 저장 실패 문구(입력은 그대로). 저장 중에는 버튼을 막아 두 번 보내지 않는다
     var saveError by rememberSaveable(itemKey) { mutableStateOf<String?>(null) }
-    var saving by remember(itemKey) { mutableStateOf(false) }
+    // Phase 116: 저장을 눌러 결과를 기다리는 중(회전에 저장). 버튼은 뷰모델의 진행 중 표시로 막는다
+    var awaitingResult by rememberSaveable(itemKey) { mutableStateOf(false) }
+    val saving = saveState.isSaving(saveKey)
+    SaveResultEffect(saveKey, awaitingResult, saveState) { error ->
+        awaitingResult = false
+        val outcome = ItemEditSaveOutcome.of(error)
+        if (outcome.closeSheet) onSaved() else saveError = outcome.errorText
+    }
 
     // Phase 92: 품목 수정과 같은 수량 검사(0 이하·상한 초과·형식 오류)와 입력칸 아래 오류 문구
     val quantityState = validateQuantityText(quantityText)
@@ -1036,7 +1065,7 @@ private fun ShoppingItemEditorBottomSheet(
             Button(
                 onClick = {
                     val qty = parsedQty ?: return@Button
-                    saving = true
+                    awaitingResult = true
                     saveError = null
                     onSave(
                         initialFields,
@@ -1047,10 +1076,7 @@ private fun ShoppingItemEditorBottomSheet(
                             unit = unit,
                             memo = memo,
                         ).normalized(),
-                    ) { error ->
-                        saving = false
-                        saveError = error
-                    }
+                    )
                 },
                 enabled = canSave,
                 shape = FreshKitchenShapes.Control,

@@ -4,10 +4,8 @@ import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.ImageCompressor
 import com.fridge.manager.core.media.PhotoProcessingException
 import com.fridge.manager.core.media.PhotoTooLargeException
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -57,20 +55,14 @@ class Phase108PoliciesTest {
     }
 
     @Test
-    fun `수정 시트 새 사진 - 합계 400KB 이하만 저장, 복원은 둘 다 있을 때만`() {
+    fun `수정 시트 새 사진 - 두 사진이 모두 있을 때만 저장(Phase 116 파일 저장, 크기 상한 없음)`() {
         val small = CompressedItemPhotos(ByteArray(300 * 1024), ByteArray(100 * 1024))
         assertTrue(EditSheetPhotoSaving.shouldSave(small))
+        // Phase 116: 바이트는 캐시 파일에 쓰므로 저장 상태 한도와 상관없이 저장한다
         val big = CompressedItemPhotos(ByteArray(300 * 1024 + 1), ByteArray(100 * 1024))
-        assertFalse(EditSheetPhotoSaving.shouldSave(big))
+        assertTrue(EditSheetPhotoSaving.shouldSave(big))
         assertFalse(EditSheetPhotoSaving.shouldSave(null))
         assertFalse(EditSheetPhotoSaving.shouldSave(CompressedItemPhotos(ByteArray(0), ByteArray(10))))
-
-        val restored = EditSheetPhotoSaving.restore(byteArrayOf(1, 2), byteArrayOf(3))
-        assertNotNull(restored)
-        assertArrayEquals(byteArrayOf(1, 2), restored!!.detailBytes)
-        assertArrayEquals(byteArrayOf(3), restored.thumbBytes)
-        assertNull(EditSheetPhotoSaving.restore(byteArrayOf(1), null))
-        assertNull(EditSheetPhotoSaving.restore(null, byteArrayOf(1)))
-        assertNull(EditSheetPhotoSaving.restore(ByteArray(0), byteArrayOf(1)))
+        assertFalse(EditSheetPhotoSaving.shouldSave(CompressedItemPhotos(ByteArray(10), ByteArray(0))))
     }
 }

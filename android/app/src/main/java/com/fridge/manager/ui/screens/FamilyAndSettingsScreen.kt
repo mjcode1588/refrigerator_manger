@@ -97,6 +97,7 @@ import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.main.RegisterInputRules
+import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.ActivityLogDate
 import com.fridge.manager.ui.main.HouseholdRolePolicy
 import com.fridge.manager.ui.main.InviteCodeDisplay
@@ -139,14 +140,13 @@ fun FamilyAndSettingsScreen(
     onUpdateLocationSettings: (String?, String?, (String?) -> Unit) -> Unit,
     // Phase 93: 바꾸지 않는 값은 `null`. 결과 콜백(성공 `null`, 실패 문구)으로 성공했을 때만 시트를 닫는다
     onUpdateProfile: (nickname: String?, householdName: String?, onResult: (String?) -> Unit) -> Unit,
-    // Phase 114: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 창을 닫는다
-    onCreateCategory: (name: String, icon: String?, colorHex: String?, onResult: (String?) -> Unit) -> Unit,
+    // Phase 114: 성공했을 때만 창을 닫는다. Phase 116: 결과는 콜백 대신 뷰모델의 저장 상태([saveState])로 받는다
+    onCreateCategory: (name: String, icon: String?, colorHex: String?) -> Unit,
     onUpdateCategory: (
         categoryId: Long,
         name: String?,
         icon: String?,
         colorHex: String?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
     onSwapCategoryOrder: (HouseholdCategory, HouseholdCategory) -> Unit,
     onDeleteCategory: (categoryId: Long, moveToCode: String?) -> Unit,
@@ -155,7 +155,6 @@ fun FamilyAndSettingsScreen(
         name: String,
         storageType: String,
         icon: String?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
     onUpdateLocation: (
         locationId: Long,
@@ -164,12 +163,13 @@ fun FamilyAndSettingsScreen(
         name: String?,
         storageType: String?,
         icon: String?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     // Phase 88: 마지막 인자는 `409 LOCATION_NOT_EMPTY` 때 삭제 방식을 다시 고르게 하는 콜백
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?, onNotEmpty: () -> Unit) -> Unit,
     isReorderingLocations: Boolean = false,
+    // Phase 116: 저장 진행 중 표시·결과(회전 뒤에도 저장 버튼을 막고 결과로 창을 닫음)
+    saveState: SaveRequestUiState = SaveRequestUiState.Empty,
     onClearDiagnosticLogs: () -> Unit,
     onSendDiagnosticReport: () -> Unit = {},
     onRefreshFeatureRequests: () -> Unit = {},
@@ -1094,6 +1094,7 @@ fun FamilyAndSettingsScreen(
             onDeleteCategory = onDeleteCategory,
             // Phase 101: 카테고리·장소 순서 바꾸기는 같은 진행 표시를 쓴다
             isReordering = isReorderingLocations,
+            saveState = saveState,
         )
     }
 
@@ -1107,6 +1108,7 @@ fun FamilyAndSettingsScreen(
             onSwapLocationOrder = onSwapLocationOrder,
             onDeleteLocation = onDeleteLocation,
             isReordering = isReorderingLocations,
+            saveState = saveState,
         )
     }
 

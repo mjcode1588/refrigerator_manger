@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.main.EditorDialogResult
+import com.fridge.manager.ui.main.SaveKeys
+import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.LocationDeleteCopy
 import com.fridge.manager.ui.main.LocationDeleteFailure
 import com.fridge.manager.ui.main.LocationIconChange
@@ -111,13 +113,12 @@ fun StorageLocationManagementBottomSheet(
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
     onDismiss: () -> Unit,
-    // Phase 114: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 창을 닫는다
+    // Phase 114: 성공했을 때만 창을 닫는다. Phase 116: 결과는 콜백 대신 뷰모델의 저장 상태([saveState])로 받는다
     onCreateLocation: (
         parentId: Long?,
         name: String,
         storageType: String,
         icon: String?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
     onUpdateLocation: (
         locationId: Long,
@@ -126,12 +127,13 @@ fun StorageLocationManagementBottomSheet(
         name: String?,
         storageType: String?,
         icon: String?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?, onNotEmpty: () -> Unit) -> Unit,
     // Phase 88: 순서 바꾸기 진행 중에는 위·아래 버튼을 막는다
     isReordering: Boolean = false,
+    // Phase 116: 저장 진행 중 표시·결과(회전 뒤에도 저장 버튼을 막고 결과로 창을 닫음)
+    saveState: SaveRequestUiState = SaveRequestUiState.Empty,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val orderedLocations = remember(flatLocations) { buildOrderedFlatTree(flatLocations) }
@@ -359,13 +361,11 @@ fun StorageLocationManagementBottomSheet(
             initialParentId = addParentId,
             flatLocations = orderedLocations,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, storageType, icon, parentId, onResult ->
-                // Phase 114: 서버가 받아들였을 때만 닫는다(중복 이름·길이 초과면 입력을 지키고 창 안에 문구)
-                onCreateLocation(parentId, name, storageType, icon) { error ->
-                    onResult(error)
-                    if (EditorDialogResult.shouldClose(error)) showAddDialog = false
-                }
-            },
+            saveKey = SaveKeys.LOCATION_CREATE,
+            saveState = saveState,
+            onConfirm = { name, storageType, icon, parentId -> onCreateLocation(parentId, name, storageType, icon) },
+            // Phase 114: 서버가 받아들였을 때만 닫는다(중복 이름·길이 초과면 입력을 지키고 창 안에 문구)
+            onSaved = { showAddDialog = false },
         )
     }
 
@@ -375,7 +375,9 @@ fun StorageLocationManagementBottomSheet(
             initialParentId = target.parentId,
             flatLocations = orderedLocations,
             onDismiss = { editingLocationId = null },
-            onConfirm = { name, storageType, icon, parentId, onResult ->
+            saveKey = SaveKeys.locationUpdate(target.id),
+            saveState = saveState,
+            onConfirm = { name, storageType, icon, parentId ->
                 val parentChanged = parentId != target.parentId
                 onUpdateLocation(
                     target.id,
@@ -385,12 +387,10 @@ fun StorageLocationManagementBottomSheet(
                     storageType,
                     // Phase 88: 바뀐 경우에만 보내고, 기본(유형 따라)으로 바꾸면 "" 로 지운다
                     LocationIconChange.requestValue(target.icon, icon),
-                ) { error ->
-                    onResult(error)
-                    if (EditorDialogResult.shouldCloseEdit(error, editingLocationId, target.id)) {
-                        editingLocationId = null
-                    }
-                }
+                )
+            },
+            onSaved = {
+                if (EditorDialogResult.shouldCloseEdit(null, editingLocationId, target.id)) editingLocationId = null
             },
         )
     }
@@ -424,14 +424,17 @@ private fun LocationEditorDialog(
     initialParentId: Long?,
     flatLocations: List<StorageLocationNode>,
     onDismiss: () -> Unit,
-    // Phase 114: 마지막 인자는 결과 콜백 — 창이 문구를 보여 주고 저장 중 표시를 푼다
+    // Phase 116: 저장 진행 중 표시·결과는 뷰모델 저장 상태에서 읽는다(회전 뒤 다시 만든 창도 같은 결과를 받음)
+    saveKey: String,
+    saveState: SaveRequestUiState,
     onConfirm: (
         name: String,
         storageType: String,
         icon: String?,
         parentId: Long?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
+    /** 저장 성공 — 창을 닫는다. 실패 문구는 창 안에 보여 준다. */
+    onSaved: () -> Unit,
 ) {
     // Phase 114: 회전에도 입력을 지킨다(대상 id·상위가 바뀌면 새로 시작)
     val key = initial?.id
@@ -443,7 +446,13 @@ private fun LocationEditorDialog(
     }
     var selectedParentId by rememberSaveable(key, initialParentId) { mutableStateOf(initialParentId) }
     var saveError by rememberSaveable(key) { mutableStateOf<String?>(null) }
-    var saving by remember(key) { mutableStateOf(false) }
+    // Phase 116: 저장을 눌러 결과를 기다리는 중(회전에 저장). 버튼은 뷰모델의 진행 중 표시로 막는다
+    var awaitingResult by rememberSaveable(key) { mutableStateOf(false) }
+    val saving = saveState.isSaving(saveKey)
+    SaveResultEffect(saveKey, awaitingResult, saveState) { error ->
+        awaitingResult = false
+        if (EditorDialogResult.shouldClose(error)) onSaved() else saveError = error
+    }
 
     val forbiddenParentIds = remember(initial, flatLocations) {
         if (initial == null) emptySet()
@@ -630,12 +639,9 @@ private fun LocationEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    saving = true
+                    awaitingResult = true
                     saveError = null
-                    onConfirm(name.trim(), storageType, iconKey, selectedParentId) { error ->
-                        saving = false
-                        saveError = error
-                    }
+                    onConfirm(name.trim(), storageType, iconKey, selectedParentId)
                 },
                 enabled = !saving && name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(

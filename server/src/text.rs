@@ -114,6 +114,30 @@ pub fn strip_controls(s: &str, keep_newlines: bool) -> String {
         .collect()
 }
 
+/// Phase 116: AI 가 만든 한 줄 값(부족 재료 이름 등)용. 사용자 입력이 아니므로 줄바꿈·탭 같은 제어 문자를
+/// 거절하지 않고 공백 하나로 바꾼다. 바꾼 자리 주변 공백은 한 칸으로 줄인다(앞뒤 공백은 이후
+/// [`normalize_text`] 가 지움). 제어 문자가 없으면 그대로 돌려준다.
+pub fn sanitize_generated_line(s: &str) -> String {
+    if !s.chars().any(char::is_control) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut last_space = false;
+    for c in s.chars() {
+        let c = if c.is_control() { ' ' } else { c };
+        if c.is_whitespace() {
+            if !last_space {
+                out.push(' ');
+            }
+            last_space = true;
+        } else {
+            out.push(c);
+            last_space = false;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +157,15 @@ mod tests {
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
         assert_eq!(normalize_text(family), family);
         assert_eq!(normalize_text("\u{200D}\u{200C} "), "");
+    }
+
+    #[test]
+    fn sanitize_generated_line_replaces_controls() {
+        assert_eq!(sanitize_generated_line("대파\n"), "대파 ");
+        assert_eq!(sanitize_generated_line("두부\t\t(부침용)"), "두부 (부침용)");
+        assert_eq!(sanitize_generated_line("a\r\n \u{0}b"), "a b");
+        assert_eq!(sanitize_generated_line("우유  1L"), "우유  1L");
+        assert!(line_rule(&normalize_text(&sanitize_generated_line("\n양파\u{85}"))).is_ok());
     }
 
     #[test]

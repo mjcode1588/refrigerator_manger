@@ -167,6 +167,7 @@ import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.RegisterInputRules
+import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.InventoryHouseholdRename
 import com.fridge.manager.ui.main.InventorySearch
 import com.fridge.manager.ui.main.DiscardConfirmTarget
@@ -221,13 +222,12 @@ fun InventoryScreen(
     onRefresh: () -> Unit = {},
     onSwitchHousehold: (Long) -> Unit,
     onUpdateHouseholdName: (String) -> Unit,
-    // Phase 114: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 창을 닫는다
+    // Phase 114: 성공했을 때만 창을 닫는다. Phase 116: 결과는 콜백 대신 뷰모델의 저장 상태([saveState])로 받는다
     onCreateLocation: (
         parentId: Long?,
         name: String,
         storageType: String,
         icon: String?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
     onUpdateLocation: (
         locationId: Long,
@@ -236,12 +236,13 @@ fun InventoryScreen(
         name: String?,
         storageType: String?,
         icon: String?,
-        onResult: (String?) -> Unit,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     // Phase 88: 마지막 인자는 `409 LOCATION_NOT_EMPTY` 때 삭제 방식을 다시 고르게 하는 콜백
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?, onNotEmpty: () -> Unit) -> Unit,
     isReorderingLocations: Boolean = false,
+    // Phase 116: 저장 진행 중 표시·결과(회전 뒤에도 저장 버튼을 막고 결과로 창을 닫음)
+    saveState: SaveRequestUiState = SaveRequestUiState.Empty,
     // Phase 30: 품목 등록은 `등록` 탭 페이지에서 한다. 인자는 현재 선택된 보관 장소(기본값 전달용).
     onOpenAddItem: (Long?) -> Unit,
     // Phase 92: 결과 콜백 — 성공이면 `null`, 실패면 사용자 문구
@@ -1092,6 +1093,7 @@ fun InventoryScreen(
             onSwapLocationOrder = onSwapLocationOrder,
             onDeleteLocation = onDeleteLocation,
             isReordering = isReorderingLocations,
+            saveState = saveState,
         )
     }
 

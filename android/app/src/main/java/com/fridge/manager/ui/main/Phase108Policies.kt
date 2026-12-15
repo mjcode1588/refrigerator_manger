@@ -83,22 +83,13 @@ object DraftSubmitGate {
 /**
  * Phase 108: 수정 시트에서 새로 고른 사진을 회전(화면 다시 만들기)에도 유지하기 위한 저장 규칙.
  *
- * 저장 상태 묶음은 활동 전체가 약 1MB를 나눠 쓰므로(등록 초안 100KB 포함) 두 사진 합계가
- * [MAX_SAVED_BYTES] 이하일 때만 바이트를 저장한다. 넘으면 저장하지 않는다(회전 뒤 새 사진만 빠짐).
+ * Phase 116: 바이트는 저장 상태 묶음이 아니라 캐시 파일(`EditSheetPhotoFiles`)에 쓰고 묶음에는 파일 키만 넣는다.
+ * 예전 400KB 상한은 다른 상태와 합쳐 약 1MB 한도를 넘길 수 있어(백그라운드 전환 때 앱 종료) 없앴다.
+ * 두 사진이 모두 있을 때만 저장한다.
  */
 object EditSheetPhotoSaving {
-    const val MAX_SAVED_BYTES = 400 * 1024
-
     fun shouldSave(photos: CompressedItemPhotos?): Boolean =
         photos != null &&
             photos.detailBytes.isNotEmpty() &&
-            photos.thumbBytes.isNotEmpty() &&
-            photos.detailBytes.size + photos.thumbBytes.size <= MAX_SAVED_BYTES
-
-    fun restore(detail: ByteArray?, thumb: ByteArray?): CompressedItemPhotos? =
-        if (detail == null || thumb == null || detail.isEmpty() || thumb.isEmpty()) {
-            null
-        } else {
-            CompressedItemPhotos(detailBytes = detail, thumbBytes = thumb)
-        }
+            photos.thumbBytes.isNotEmpty()
 }

@@ -474,6 +474,17 @@ cd server && cargo test
 - **실행**: 서버 `cargo test`(SQLite 342개)·`TEST_PG_URL=… cargo test`(PostgreSQL 342개), Android `gradle -p android testDebugUnitTest`(609개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 화면(펼친 제목·재료 이름 말줄임·링크 행)과 뷰모델 연결은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
 
+### 3.39 저장 진행 중 표시·결과, 수정 시트 사진 캐시 파일, AI 재료 이름 제어 문자 테스트 (Phase 116, `server/tests`·`src/test`)
+
+- **서버(2개 신규)**:
+  - `phase116.rs` `ai_missing_ingredient_names_with_control_characters_are_sanitized`: `POST .../add-to-shopping` 이름의 줄바꿈·탭·`\r\n`을 공백 하나로 바꿔 `201`(`대파`·`두부 (부침용)`·`애호박 1개`), 메모 줄바꿈 유지, 바꾼 이름이 이미 있으면 `skipped_names`, 제어 문자만 있는 이름·단위의 탭·직접 입력 `POST /shopping-items` 이름의 줄바꿈은 그대로 `422`.
+  - `text::tests` `sanitize_generated_line_replaces_controls`: 제어 문자 → 공백·이어진 공백 한 칸, 제어 문자가 없으면 그대로(두 칸 공백 유지), 정규화 뒤 한 줄 검사 통과.
+- **`Phase116SaveRequestTrackerTest`(6개, 순수 JVM)**: `SaveRequestTracker` — 같은 이름 진행 중이면 두 번째 시작 무시·다른 이름은 따로, 끝내면 결과(번호·문구) 기록·진행 중 해제, 다시 시작하면 이전 결과 지움(번호 증가), 같은 번호만 지우기, 취소(`abandon`)·이미 끝난 번호로 끝내기는 결과 없음. `SaveRequestUiState` — 진행 중 판정, 기다리는 창만 결과 반영. `SaveKeys` 이름이 대상마다 다름.
+- **`Phase116EditSheetPhotoFilesTest`(4개, 순수 JVM·`TemporaryFolder`)**: `EditSheetPhotoFiles` — 500KB 사진도 64자 키만 저장·다시 읽으면 같은 바이트·같은 사진은 같은 키(파일 두 개), 파일을 지웠거나 키가 이상하면(`../` 등) 새 사진 빠짐·빈 사진은 쓰지 않음, 하루 지난 파일만 정리, 시트가 빠질 때 지울지(활동 살아 있음·사용자가 끝냄은 지움, 회전·시스템 종료는 남김).
+- **기존 테스트 수정**: `Phase108PoliciesTest` 수정 시트 새 사진 — 저장 상태 상한이 없어져 400KB 넘는 사진도 저장 대상(빈 사진은 제외), 바이트 복원 함수 검사 제거(파일 읽기로 옮김).
+- **실행**: 서버 `cargo test`(SQLite 344개)·`TEST_PG_URL=… cargo test`(PostgreSQL 344개), Android `gradle -p android testDebugUnitTest`(632개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 화면 연결(`SaveResultEffect`·저장 버튼 막기·사진 저장기·`DisposableEffect` 파일 지우기)은 위 규칙을 부르기만 하며, 실기기 회전·백그라운드 전환 확인은 하지 않았습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -553,6 +564,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 116 반영(서버·Android)** — 3.39절 신설(서버 2개: `tests/phase116.rs` 1·`text::tests` 1, Android 10개: `Phase116SaveRequestTrackerTest` 6·`Phase116EditSheetPhotoFilesTest` 4). `Phase108PoliciesTest` 사진 저장 기대값을 상한 없음으로 수정. SQLite·PostgreSQL 각 344개, `testDebugUnitTest` 632개 통과, `assembleDebug` 성공. (`server/tests/phase116.rs`, `server/src/text.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase116SaveRequestTrackerTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase116EditSheetPhotoFilesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)
 - **2026-12-15**: **Phase 115 반영(서버·Android)** — 3.38절 신설(서버 3개: `ai_menu_agent.rs` 2·`ai_menu_api.rs` 1, Android 8개: `Phase115PoliciesTest`). `ensure_fridge_only_menus_raises_422`·`resolved_region_is_truncated_to_120_chars`를 메뉴 1개로 수정(의도 유지). SQLite·PostgreSQL 각 342개, `testDebugUnitTest` 609개 통과, `assembleDebug` 성공. (`server/tests/ai_menu_agent.rs`, `server/tests/ai_menu_api.rs`, `server/tests/phase112_ai.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`)
 - **2026-12-15**: **Phase 114 반영(Android)** — 3.37절 신설(13개: `Phase114PoliciesTest` 10, `Phase114InFlightIdsTest` 3). 전체 `testDebugUnitTest` 614개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase114PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase114InFlightIdsTest.kt`)
 - **2026-12-15**: **Phase 113 반영(Android)** — 3.36절 신설(15개: `Phase113PoliciesTest` 13, `Phase113ChunkedMoveTest` 2), `Phase92PoliciesTest` 수량 표기 기대값 수정(`2 개`→`2개`). 전체 `testDebugUnitTest` 601개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase113PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase113ChunkedMoveTest.kt`)
