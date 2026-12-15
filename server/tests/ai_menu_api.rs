@@ -913,6 +913,7 @@ async fn status_extended_fields_unconfigured() {
             "openai_model",
             "fallback_models",
             "api_key_configured",
+            "naver_shopping_enabled",
             "daily_limit",
             "used_today",
             "remaining_today",

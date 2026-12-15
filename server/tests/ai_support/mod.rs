@@ -1,4 +1,4 @@
-//! AI 메뉴 추천 테스트 공용 가짜 LLM / YouTube 및 DB 시드 헬퍼.
+//! AI 메뉴 추천 테스트 공용 가짜 LLM / YouTube / 쇼핑 검색 및 DB 시드 헬퍼.
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
@@ -15,6 +15,7 @@ use fridge_server::ai::llm::{
     TokenUsage,
 };
 use fridge_server::ai::schema::AgentOutput;
+use fridge_server::ai::shopping::{ShopItem, ShoppingSearchApi};
 use fridge_server::ai::tools::{OembedResult, YoutubeApi};
 use fridge_server::config::Settings;
 use fridge_server::params;
@@ -242,10 +243,56 @@ impl YoutubeApi for FakeYoutube {
 // Fakes bundle
 // ---------------------------------------------------------------------------
 
+pub type ShopFn = dyn Fn(&str) -> Result<Vec<ShopItem>, String> + Send + Sync;
+
+/// 가짜 네이버 쇼핑 검색. 기본은 빈 결과.
+pub struct FakeShopping {
+    pub queries: Mutex<Vec<String>>,
+    pub search_fn: Mutex<Arc<ShopFn>>,
+}
+
+impl Default for FakeShopping {
+    fn default() -> Self {
+        FakeShopping {
+            queries: Mutex::new(vec![]),
+            search_fn: Mutex::new(Arc::new(|_| Ok(vec![]))),
+        }
+    }
+}
+
+impl FakeShopping {
+    pub fn set(&self, f: impl Fn(&str) -> Result<Vec<ShopItem>, String> + Send + Sync + 'static) {
+        *self.search_fn.lock().unwrap() = Arc::new(f);
+    }
+    pub fn queries(&self) -> Vec<String> {
+        self.queries.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl ShoppingSearchApi for FakeShopping {
+    async fn search(&self, _settings: &Settings, query: &str) -> Result<Vec<ShopItem>, String> {
+        self.queries.lock().unwrap().push(query.into());
+        let f = self.search_fn.lock().unwrap().clone();
+        f(query)
+    }
+}
+
+pub fn shop_item(title: &str, mall: &str, price: i64) -> ShopItem {
+    ShopItem {
+        title: title.into(),
+        link: format!("https://shopping.example.com/{}", urlencoding::encode(mall)),
+        lprice: Some(price),
+        mall_name: mall.into(),
+        product_type: Some(2),
+    }
+}
+
 pub struct Fakes {
     pub openai: Arc<FakeOpenAi>,
     pub gemini: Arc<FakeGemini>,
     pub youtube: Arc<FakeYoutube>,
+    pub shopping: Arc<FakeShopping>,
 }
 
 impl Fakes {
@@ -254,6 +301,7 @@ impl Fakes {
             openai: Arc::new(FakeOpenAi::new(output.clone(), openai_usage)),
             gemini: Arc::new(FakeGemini::new(output)),
             youtube: Arc::new(FakeYoutube::default()),
+            shopping: Arc::new(FakeShopping::default()),
         }
     }
 
@@ -262,6 +310,7 @@ impl Fakes {
             .with_openai(self.openai.clone())
             .with_gemini(self.gemini.clone())
             .with_youtube(self.youtube.clone())
+            .with_shopping(self.shopping.clone())
     }
 }
 

@@ -223,6 +223,13 @@ settings_struct! {
     ai_max_output_tokens_per_call: i64 = 4000i64,
     ai_usage_log_retention_days: i64 = 90i64,
 
+    // 네이버 쇼핑 검색 API (부족 재료의 쇼핑몰별 실제 가격). 키가 비어 있으면 비활성.
+    naver_client_id: String = "",
+    naver_client_secret: String = "",
+    naver_shopping_url: String = "https://openapi.naver.com/v1/search/shop.json",
+    naver_shopping_timeout_seconds: f64 = 3.0f64,
+    naver_shopping_display: i64 = 40i64,
+
     // Phase 26 Python AI 워커 위임 (AI_MENU_PIPELINE=deepagents)
     py_ai_worker_url: String = "",
     py_ai_worker_token: String = "",
@@ -282,6 +289,11 @@ impl Settings {
     }
 
     /// Phase 26: 워커 URL 이 설정되어 있으면 `deepagents` 를 Python 워커에 위임한다.
+    /// 네이버 쇼핑 검색 API 사용 가능 여부 (Client ID·Secret 모두 설정).
+    pub fn naver_shopping_enabled(&self) -> bool {
+        !self.naver_client_id.trim().is_empty() && !self.naver_client_secret.trim().is_empty()
+    }
+
     pub fn py_ai_worker_enabled(&self) -> bool {
         !self.py_ai_worker_url.trim().is_empty()
     }

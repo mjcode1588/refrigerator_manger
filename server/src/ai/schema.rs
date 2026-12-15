@@ -756,6 +756,8 @@ pub struct AiMenuStatusResponse {
     pub openai_model: String,
     pub fallback_models: Vec<String>,
     pub api_key_configured: bool,
+    /// 네이버 쇼핑 검색 API 로 실제 쇼핑몰 가격을 조회하는지 여부.
+    pub naver_shopping_enabled: bool,
     pub daily_limit: i64,
     pub used_today: i64,
     pub remaining_today: i64,

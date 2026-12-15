@@ -1642,3 +1642,190 @@ fn no_search_links() {
         Some("https://search.shopping.naver.com/search/all?query=%EB%91%90%EB%B6%80")
     );
 }
+
+// ===========================================================================
+// 네이버 쇼핑 검색 API 연동
+// ===========================================================================
+
+fn naver_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
+    routing_settings(|s| {
+        s.naver_client_id = "naver-id".into();
+        s.naver_client_secret = "naver-secret".into();
+        f(s);
+    })
+}
+
+fn naver_mall_items(_q: &str) -> Result<Vec<fridge_server::ai::shopping::ShopItem>, String> {
+    Ok(vec![
+        shop_item("<b>국산콩</b> 찌개두부 300g", "컬리", 2690),
+        shop_item("국산콩 찌개두부 300g", "쿠팡", 1980),
+        shop_item("국산콩 찌개두부 300g 2입", "쿠팡", 3500), // 같은 몰의 덜 관련된 상품
+        shop_item("국산콩 찌개두부 300g", "SSG.COM", 2480),
+    ])
+}
+
+#[tokio::test]
+async fn naver_shopping_replaces_prices_with_real_mall_prices_and_skips_price_research() {
+    let s = naver_settings(|_| {});
+    let fakes = routing_fakes();
+    // LLM 이 정한 비교 규격이 검색어가 되고, LLM 가격은 실제 값으로 교체된다
+    let mut o = routing_output(Some("https://www.10000recipe.com/recipe/1"));
+    o.menus[0].missing_ingredients[0].online_shopping_options =
+        vec![price("AI추정몰", "국산콩 찌개두부 300g", 999, None)];
+    o.menus[0].estimated_missing_cost_online_krw = Some(999);
+    fakes.openai.set_output(o);
+    fakes.shopping.set(naver_mall_items);
+    let (r, ctx) = run_routing(
+        &fakes,
+        &s,
+        store(vec![]),
+        None,
+        MenuRecommendationRequest::default(),
+    )
+    .await;
+    let (out, _) = r.unwrap();
+
+    assert_eq!(fakes.shopping.queries(), vec!["국산콩 찌개두부 300g"]);
+    let tr: Vec<&str> = ctx.records.iter().map(|r| r.task_role.as_str()).collect();
+    assert!(!tr.contains(&"PRICE_RESEARCH"), "{tr:?}");
+    let m = &out.menus[0];
+    let opts = &m.missing_ingredients[0].online_shopping_options;
+    assert_eq!(
+        opts.iter()
+            .map(|o| o.store_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["쿠팡", "SSG.COM", "컬리"]
+    );
+    assert_eq!(opts[0].product_name, "국산콩 찌개두부 300g");
+    assert_eq!(opts[0].price_display, "1,980원");
+    assert_eq!(opts[0].note.as_deref(), Some("네이버 쇼핑 검색 기준"));
+    assert!(opts[0].url.as_deref().unwrap().starts_with("https://"));
+    // 합계는 LLM 추정(999)이 아니라 실제 최저가
+    assert_eq!(m.estimated_missing_cost_online_krw, Some(1980));
+    assert_eq!(out.fallback_notice, None);
+}
+
+#[tokio::test]
+async fn naver_shopping_failure_keeps_llm_prices_with_notice() {
+    let s = naver_settings(|_| {});
+    let fakes = routing_fakes();
+    let mut o = routing_output(Some("https://www.10000recipe.com/recipe/1"));
+    o.menus[0].missing_ingredients[0].online_shopping_options =
+        vec![price("쿠팡", "두부 300g", 2100, None)];
+    fakes.openai.set_output(o);
+    fakes
+        .shopping
+        .set(|_| Err("naver shopping search HTTP 429".into()));
+    let (r, _) = run_routing(
+        &fakes,
+        &s,
+        store(vec![]),
+        None,
+        MenuRecommendationRequest::default(),
+    )
+    .await;
+    let (out, _) = r.unwrap();
+    let opts = &out.menus[0].missing_ingredients[0].online_shopping_options;
+    assert_eq!(opts.len(), 1);
+    assert_eq!(opts[0].store_name, "쿠팡");
+    assert_eq!(out.menus[0].estimated_missing_cost_online_krw, Some(2100));
+    assert!(
+        out.fallback_notice
+            .as_deref()
+            .unwrap()
+            .contains("실시간 쇼핑몰 가격 조회에 실패")
+    );
+}
+
+#[tokio::test]
+async fn naver_shopping_not_called_when_disabled_or_fridge_only() {
+    // 키 미설정: 기존대로 Gemini 가격 웹검색 사용
+    let s = routing_settings(|_| {});
+    let fakes = routing_fakes();
+    fakes.shopping.set(naver_mall_items);
+    let (r, ctx) = run_routing(
+        &fakes,
+        &s,
+        store(vec![]),
+        None,
+        MenuRecommendationRequest::default(),
+    )
+    .await;
+    r.unwrap();
+    assert!(fakes.shopping.queries().is_empty());
+    assert!(ctx.records.iter().any(|r| r.task_role == "PRICE_RESEARCH"));
+
+    // 냉장고 재료 전용: 조회 안 함
+    let s = naver_settings(|_| {});
+    let fakes = routing_fakes();
+    let mut o = routing_output(Some("https://www.10000recipe.com/recipe/1"));
+    o.menus[0].missing_ingredients.clear();
+    fakes.openai.set_output(o);
+    fakes.shopping.set(naver_mall_items);
+    let req = MenuRecommendationRequest {
+        fridge_only: true,
+        ..Default::default()
+    };
+    let (r, _) = run_routing(&fakes, &s, store(vec![]), None, req).await;
+    r.unwrap();
+    assert!(fakes.shopping.queries().is_empty());
+}
+
+#[tokio::test]
+async fn naver_shopping_http_client_sends_auth_headers_and_parses_items() {
+    use fridge_server::ai::shopping::{HttpNaverShopping, ShoppingSearchApi};
+    let server = MockServer::start(|req, _n| {
+        if req
+            .headers
+            .get("x-naver-client-id")
+            .map(|v| v.to_str().unwrap())
+            != Some("naver-id")
+        {
+            return Some((401, "application/json", r#"{"errorCode":"024"}"#.into()));
+        }
+        Some((
+            200,
+            "application/json",
+            json!({"items": [
+                {"title": "<b>대파</b> 1단", "link": "https://smartstore.naver.com/x/1",
+                 "lprice": "2690", "hprice": "", "mallName": "네이버쇼핑몰A", "productType": "2"},
+                {"title": "대파 1단", "link": "https://www.coupang.com/vp/products/1",
+                 "lprice": "2980", "mallName": "쿠팡", "productType": "3"}
+            ]})
+            .to_string(),
+        ))
+    })
+    .await;
+    let s = settings_with(|s| {
+        s.naver_client_id = "naver-id".into();
+        s.naver_client_secret = "naver-secret".into();
+        s.naver_shopping_url = format!("{}/v1/search/shop.json", server.base);
+        s.naver_shopping_display = 30;
+    });
+    let api = HttpNaverShopping { http: local_http() };
+    let items = api.search(&s, "대파 1단").await.unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].lprice, Some(2690));
+    assert_eq!(items[0].mall_name, "네이버쇼핑몰A");
+    assert_eq!(items[1].product_type, Some(3));
+    let req = &server.requests()[0];
+    assert_eq!(req.path, "/v1/search/shop.json");
+    assert_eq!(req.query_param("query").as_deref(), Some("대파 1단"));
+    assert_eq!(req.query_param("display").as_deref(), Some("30"));
+    assert_eq!(req.query_param("sort").as_deref(), Some("sim"));
+    assert_eq!(
+        req.query_param("exclude").as_deref(),
+        Some("used:rental:cbshop")
+    );
+    assert_eq!(req.headers["x-naver-client-secret"], "naver-secret");
+
+    // 인증 실패: 오류 메시지에 키가 들어가지 않는다
+    let bad = settings_with(|x| {
+        x.naver_client_id = "wrong-id".into();
+        x.naver_client_secret = "naver-secret".into();
+        x.naver_shopping_url = format!("{}/v1/search/shop.json", server.base);
+    });
+    let err = api.search(&bad, "대파").await.unwrap_err();
+    assert_eq!(err, "naver shopping search HTTP 401");
+    assert!(!err.contains("secret") && !err.contains("wrong-id"));
+}

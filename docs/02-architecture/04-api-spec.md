@@ -353,6 +353,7 @@
   "openai_model": "gpt-5.6-luna",
   "fallback_models": [],
   "api_key_configured": true,
+  "naver_shopping_enabled": true,
   "daily_limit": 3,
   "used_today": 0,
   "remaining_today": 3,
@@ -539,6 +540,7 @@
 | 2026-12-05 | `PATCH /items/{id}` `clear_memo` 필드 추가, 품목 등록/수정 시 `detail_image_key`/`thumb_image_key` 가구 소속 검증(`400 INVALID_MEDIA_KEY`), `/items/{id}/consume` 422 표준 `AppError` 통일 및 고착 `RUNNING` AI 작업 자동 복구(`AI_JOB_STALE`) 명세 반영 (Phase 15) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-05 | `POST /households/{id}/shopping-items/move-to-inventory` 일괄 입고, `GET /households/{id}/items/stats` 월간 소비·폐기 통계, `POST /auth/refresh` 5초 회전 유예 및 `GZipMiddleware` 응답 압축 명세 추가 (Phase 16) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-09 | AI 메뉴 추천 가구당 일일 한도 기본값 `1` → `3`(`AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`), `/status` 예시 갱신 (Phase 29) | `docs/02-architecture/04-api-spec.md` |
+| 2026-12-14 | `/status`에 `naver_shopping_enabled`(네이버 쇼핑 검색 API로 실제 쇼핑몰 가격 조회 여부) 추가 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-14 | AI 메뉴 추천 주변 마트·편의점 가격 비교 삭제 — 요청 위치 필드·응답 `nearby_mart_options`/`estimated_missing_cost_nearby_krw`·`/status` `daiso_mcp_enabled` 제거, `location-settings` 앱 미사용 표시 | `docs/02-architecture/04-api-spec.md`, `server/src/ai/` |
 | 2026-12-09 | `PATCH /items/{id}` 사진 교체(`detail_image_key`·`thumb_image_key`)·삭제(`clear_images`) 필드를 엔드포인트 표에 명시 (기존 서버 동작, Phase 32 Android 사용) | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |

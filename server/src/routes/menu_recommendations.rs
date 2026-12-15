@@ -618,6 +618,7 @@ async fn get_ai_menu_status(
         openai_model: settings.openai_bulk_model.clone(),
         fallback_models: effective_openai_fallback_models(&settings),
         api_key_configured: !settings.openai_api_key.trim().is_empty(),
+        naver_shopping_enabled: settings.naver_shopping_enabled(),
         daily_limit: u.daily_limit,
         used_today: u.used_today,
         remaining_today: u.remaining_today,

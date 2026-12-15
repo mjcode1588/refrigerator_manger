@@ -31,8 +31,13 @@
 3. **웹 리서치 (`RECIPE_RESEARCH` / `PRICE_RESEARCH`)**: `gemini_free` Google Search Grounding으로 실제 한국어 레시피·유튜브 영상 및 (가격 비교 시) 부족 재료별 **같은 규격 품목의 온라인 쇼핑몰별 가격**을 텍스트로 수집. 사용할 수 없으면 검색 없이 진행하고 결정론적 검색 링크로 대체합니다. 버킷·순서는 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정합니다.
 4. **구조화 합성 (`SYNTHESIS`, 실패 시 `REPAIR` 1회)**: 재고·조건·리서치 결과를 넣어 `MenuRecommendationAgentOutput` 스키마의 JSON을 생성(`openai_bulk` → `gemini_free` JSON 모드 순서 등).
 5. **유튜브 보강 (선택)**: `YOUTUBE_API_KEY` 설정 시 YouTube Data API v3로 실존 영상 보강.
-6. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 쇼핑몰 가격 옵션 정리(같은 쇼핑몰 중복 제거·가격 오름차순(미확인 가격은 뒤)·최대 6개, `channel`은 `ONLINE_SHOPPING`으로 정규화, `estimated_missing_cost_online_krw`는 재료별 최저가 합), 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
-7. **결과 저장**: 최종 결과를 `menu_recommendations` 테이블에 저장.
+6. **네이버 쇼핑 실제 가격 (선택, `fridge_only=false`)**: `NAVER_CLIENT_ID`·`NAVER_CLIENT_SECRET`이 설정되어 있으면 부족 재료마다 네이버 쇼핑 검색 API(`GET https://openapi.naver.com/v1/search/shop.json`, `sort=sim`, `exclude=used:rental:cbshop`, `NAVER_SHOPPING_TIMEOUT_SECONDS` 기본 3초)를 호출해 `online_shopping_options`를 실제 값으로 교체합니다. 이때 3단계의 Gemini 가격 웹검색(`PRICE_RESEARCH`)은 생략합니다.
+   - **검색어**: LLM이 정한 비교 규격(첫 옵션의 `product_name`, 예: `국산콩 찌개두부 300g`), 없으면 재료명. 같은 검색어는 한 번만, 추천 1회당 최대 10회(`MAX_SHOPPING_QUERIES`) 호출합니다.
+   - **같은 품목 비교**: 쇼핑몰마다 **검색 관련도가 가장 높은 상품 1개**를 고릅니다(쇼핑몰별 최저가를 고르면 소포장·부속품이 섞이기 쉬움). 3곳 이상이면 중앙값의 0.4배 미만·2.5배 초과 가격은 다른 규격으로 보고 제외하고, 가격 오름차순 최대 6개를 남깁니다. 중고·단종·판매예정 상품(`productType` 4~12)은 제외하며, 네이버 가격비교 카탈로그(`mallName=네이버`)는 `네이버 가격비교`로 표시합니다. `note`는 `네이버 쇼핑 검색 기준`입니다.
+   - **폴백**: 결과가 없거나 오류(타임아웃·`401`·`429` 등)인 재료는 LLM 가격을 그대로 두고, 오류가 있었으면 `fallback_notice`에 `"일부 재료는 실시간 쇼핑몰 가격 조회에 실패해 AI가 조사한 가격을 표시했어요."`를 붙입니다. 교체된 메뉴의 `estimated_missing_cost_online_krw`는 실제 최저가 합으로 다시 계산합니다.
+   - **보안**: 키는 요청 헤더(`X-Naver-Client-Id`, `X-Naver-Client-Secret`)로만 보내고 로그·오류 메시지에 남기지 않습니다. Python 워커(`deepagents`) 경로도 Rust가 검증 전에 같은 교체를 수행합니다.
+7. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 쇼핑몰 가격 옵션 정리(같은 쇼핑몰 중복 제거·가격 오름차순(미확인 가격은 뒤)·최대 6개, `channel`은 `ONLINE_SHOPPING`으로 정규화, `estimated_missing_cost_online_krw`는 재료별 최저가 합), 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
+8. **결과 저장**: 최종 결과를 `menu_recommendations` 테이블에 저장.
 
 ### 2.2 OCI 1GB RAM 경량화 & 보안 원칙
 - **경량 런타임**: 별도 에이전트 프레임워크 없이 단일 Rust 바이너리 안에서 HTTP 호출만 수행하므로 지연 임포트·가상 파일시스템 격리가 필요 없고, 호스트 디스크/셸 실행 도구를 LLM에 노출하지 않습니다.
@@ -269,3 +274,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-09 | **Phase 26 Rust ↔ Python 하이브리드 실행 정책 추가** — 2.6절 신설: `deepagents` 파이프라인을 Python AI 워커(`POST /internal/v1/menu-agent/deepagents`, `X-Worker-Token`)에 위임, `PY_AI_WORKER_URL`·`PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_TIMEOUT_SECONDS`, 쿼터·사용량 기록·검증은 Rust 유지, 워커 장애 시 `fast` 폴백 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/ai/`, `legacy/fastapi-server/app/worker.py` |
 | 2026-12-09 | **Phase 29 일일 한도 상향** — `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD` 기본값 `1` → `3`, 가구 공동 차감·`today_recommendation_id`(가장 최근 추천) 명시, Android 안내 문구를 서버 `daily_limit` 기반으로 변경 | `server/src/config.rs`, `server/.env.example`, `android/.../MainViewModel.kt`, `android/.../TodayMenuScreen.kt` |
 | 2026-12-14 | **주변 마트·편의점 가격 비교 삭제, 온라인 쇼핑몰별 동일 품목 가격 비교로 전환** — `daiso-mcp`·`DAISO_MCP_*` 설정·`/status`의 `daiso_mcp_enabled`, 요청 `latitude`/`longitude`/`region_override`, 응답 `nearby_mart_options`/`estimated_missing_cost_nearby_krw` 제거, Android GPS·동네·선호 마트 UI 및 위치 권한 제거 | `server/src/ai/`, `android/.../TodayMenuScreen.kt`, `android/.../FamilyAndSettingsScreen.kt` |
+| 2026-12-14 | **네이버 쇼핑 검색 API 연동** — `NAVER_CLIENT_ID`/`NAVER_CLIENT_SECRET` 설정 시 부족 재료의 쇼핑몰별 가격을 실제 검색 결과(쇼핑몰별 관련도 1위 상품, 이상치 제외)로 교체하고 Gemini 가격 웹검색 생략, 실패 시 LLM 가격 폴백 + 안내, `/status`에 `naver_shopping_enabled` 추가 | `server/src/ai/shopping.rs`, `server/src/ai/agent.rs` |

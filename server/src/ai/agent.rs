@@ -25,6 +25,7 @@ use crate::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
     RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
 };
+use crate::ai::shopping::{ShoppingSearchApi, mall_price_options, shopping_query};
 use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
 use crate::ai::worker::{WorkerError, WorkerUsage};
 use crate::config::Settings;
@@ -1419,6 +1420,81 @@ pub fn apply_no_search_links(output: AgentOutput, fill_prices: bool) -> AgentOut
     AgentOutput { menus, ..output }
 }
 
+/// 네이버 쇼핑 조회가 (일부라도) 실패했을 때의 안내.
+pub const SHOPPING_SEARCH_FAILED_NOTICE: &str =
+    "일부 재료는 실시간 쇼핑몰 가격 조회에 실패해 AI가 조사한 가격을 표시했어요.";
+/// 추천 1회당 네이버 쇼핑 검색 호출 상한 (일 25,000회 무료 한도 보호).
+pub const MAX_SHOPPING_QUERIES: usize = 10;
+
+fn spec_query(miss: &MissingIngredient) -> String {
+    shopping_query(
+        miss.online_shopping_options
+            .first()
+            .map(|o| o.product_name.as_str()),
+        &miss.name,
+    )
+}
+
+/// 네이버 쇼핑 검색으로 부족 재료의 쇼핑몰별 가격을 실제 값으로 교체한다.
+///
+/// 검색어는 LLM 이 정한 비교 규격(첫 옵션의 품목명) 또는 재료명이다. 결과가 없거나 오류가 난
+/// 재료는 LLM 결과를 그대로 둔다. 교체된 메뉴는 예상 합계를 비워 `verify_and_match_output` 이
+/// 실제 최저가 합으로 다시 계산하게 한다. 반환값의 bool 은 조회 오류 발생 여부.
+pub async fn enrich_with_shopping_search(
+    settings: &Settings,
+    api: &dyn ShoppingSearchApi,
+    mut output: AgentOutput,
+) -> (AgentOutput, bool) {
+    if !settings.naver_shopping_enabled() {
+        return (output, false);
+    }
+    let mut queries: Vec<String> = Vec::new();
+    for miss in output
+        .menus
+        .iter()
+        .flat_map(|m| m.missing_ingredients.iter())
+    {
+        let q = spec_query(miss);
+        if !q.is_empty() && !queries.contains(&q) && queries.len() < MAX_SHOPPING_QUERIES {
+            queries.push(q);
+        }
+    }
+    if queries.is_empty() {
+        return (output, false);
+    }
+    let results = futures::future::join_all(queries.iter().map(|q| api.search(settings, q))).await;
+    let mut failed = false;
+    let mut found: Vec<(String, Vec<PriceOption>)> = Vec::new();
+    for (q, r) in queries.iter().zip(results) {
+        match r {
+            Ok(items) => {
+                let opts = mall_price_options(&items, MAX_SHOPPING_OPTIONS);
+                if !opts.is_empty() {
+                    found.push((q.clone(), opts));
+                }
+            }
+            Err(e) => {
+                failed = true;
+                tracing::warn!("naver shopping search failed for one ingredient: {e}");
+            }
+        }
+    }
+    for menu in output.menus.iter_mut() {
+        let mut replaced = false;
+        for miss in menu.missing_ingredients.iter_mut() {
+            let q = spec_query(miss);
+            if let Some((_, opts)) = found.iter().find(|(fq, _)| *fq == q) {
+                miss.online_shopping_options = opts.clone();
+                replaced = true;
+            }
+        }
+        if replaced {
+            menu.estimated_missing_cost_online_krw = None;
+        }
+    }
+    (output, failed)
+}
+
 pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
     if notices.is_empty() {
         return output;
@@ -1491,7 +1567,8 @@ pub async fn run_fast_structured_pipeline(
     );
     let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
     let mut price_research: Option<String> = None;
-    if !fridge_only {
+    // 네이버 쇼핑 검색이 설정되어 있으면 실제 가격을 따로 조회하므로 Gemini 가격 웹검색은 생략한다.
+    if !fridge_only && !settings.naver_shopping_enabled() {
         *stage = "price_research".into();
         let price_prompt = format!(
             "위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)마다 같은 규격의 품목 하나를 정해, 그 품목의 온라인 쇼핑몰별(쿠팡·네이버쇼핑·컬리·SSG.COM(이마트몰)·홈플러스·롯데ON 등) 현재 가격과 상품/검색 링크를 찾아 주세요."
@@ -1531,6 +1608,18 @@ pub async fn run_fast_structured_pipeline(
     if !settings.youtube_api_key.trim().is_empty() {
         *stage = "youtube_search".into();
         raw_output = enrich_menus_with_youtube_search(&settings, &*svc.youtube, raw_output).await;
+    }
+    if !fridge_only && settings.naver_shopping_enabled() {
+        *stage = "shopping_search".into();
+        if let Some(p) = progress {
+            p.update("쇼핑몰 가격 확인 중...").await;
+        }
+        let (enriched, failed) =
+            enrich_with_shopping_search(&settings, &*svc.shopping, raw_output).await;
+        raw_output = enriched;
+        if failed {
+            ctx.add_notice(SHOPPING_SEARCH_FAILED_NOTICE);
+        }
     }
     *stage = "verify_and_match".into();
     let mut verified = verify_and_match_output(
@@ -1745,6 +1834,15 @@ pub async fn run_deepagents_via_worker(
         success.synthesis_model
     };
     ctx.synthesis_model = Some(model_name.clone());
+
+    if !input.request.fridge_only && settings.naver_shopping_enabled() {
+        *stage = "shopping_search".into();
+        let (enriched, failed) = enrich_with_shopping_search(&settings, &*svc.shopping, raw).await;
+        raw = enriched;
+        if failed {
+            ctx.add_notice(SHOPPING_SEARCH_FAILED_NOTICE);
+        }
+    }
 
     *stage = "verify_and_match".into();
     let verified = verify_and_match_output(
