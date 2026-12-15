@@ -112,7 +112,7 @@
 | `GET` | `/households/{household_id}/items/{item_id}` | 품목 상세 조회 | `MEMBER`+ |
 | `PATCH` | `/households/{household_id}/items/{item_id}` | 품목 정보/수량/보관 장소 수정. 사진 교체 `detail_image_key`·`thumb_image_key`(이전 파일 자동 삭제), 사진 삭제 `clear_images: true`. 지금 쓰는 키를 그대로 보내면 변경 없음(Phase 62 이전 키 포함). 새 키는 품목 등록과 같은 검사·오류(Phase 62) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/consume` | 소비 처리 (`amount` 또는 `remaining_quantity` 지정 시 부분 수량 차감·남은 양 기록, 미지정 또는 0 남김 시 `CONSUMED` 전환, `note` 선택) | `MEMBER`+ |
-| `POST` | `/households/{household_id}/items/{item_id}/discard` | 폐기 처리 (`DISCARDED` 전환) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/items/{item_id}/discard` | 폐기 처리 (`DISCARDED` 전환). **Phase 78: 소비·폐기·묶음 수정·개봉·폐기·소비는 품목이 `ACTIVE`가 아니면 `409 ITEM_NOT_ACTIVE`(끝난 품목의 상태·`finished_at`이 바뀌어 지난 통계가 달라지는 것 방지)** | `MEMBER`+ |
 | `DELETE` | `/households/{household_id}/items/{item_id}` | 오등록 품목 영구 삭제 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/{item_id}/lots` | **Phase 36** 묶음 추가 (`201`, 다 먹은 품목이면 `ACTIVE`로 복귀) | `MEMBER`+ |
 | `PATCH` | `/households/{household_id}/items/{item_id}/lots/{lot_id}` | **Phase 36** 묶음 수량·기한·개봉일·메모 수정 (`clear_*` 지원, 비활성 묶음 `409 LOT_NOT_ACTIVE`) | `MEMBER`+ |
@@ -596,3 +596,4 @@
 | 2026-12-15 | Phase 71 — 진단 리포트·기능 제안 사용자별 하루 작성 제한(`429 DAILY_SUBMISSION_LIMIT`) | `server/src/services/diagnostics.rs` |
 | 2026-12-15 | Phase 73 — `POST .../add-to-shopping`이 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고 응답에 `skipped_names` 추가 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |
 | 2026-12-15 | Phase 76 — `POST /auth/refresh` 회전 응답 유실 후 유예 시간 안 재시도는 새 토큰 재발급 | `server/src/routes/auth.rs` |
+| 2026-12-15 | Phase 78 — 끝난 품목 소비·폐기·묶음 변경 `409 ITEM_NOT_ACTIVE`, `expiry_type: NONE` 품목 기한 입력(묶음 없는 등록·`PATCH`) `422`, 수량 반올림 후 저장·비교 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs` |

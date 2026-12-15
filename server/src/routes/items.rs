@@ -808,13 +808,21 @@ impl CreateItemRequest {
         )?;
         let lots = match lots_input {
             Some(lots) => validate_create_lots(lots, &self.expiry_type)?,
-            None => vec![NewLot {
-                quantity: q2(quantity),
-                initial_quantity: q2(quantity),
-                expiry_date: self.expiry_date,
-                opened_at: None,
-                memo: None,
-            }],
+            None => {
+                // Phase 78: 묶음 없이 등록해도 기한 없음(NONE) 품목에는 기한을 둘 수 없다
+                lots::check_expiry_allowed(
+                    &["body", "expiry_date"],
+                    &self.expiry_type,
+                    self.expiry_date,
+                )?;
+                vec![NewLot {
+                    quantity: q2(quantity),
+                    initial_quantity: q2(quantity),
+                    expiry_date: self.expiry_date,
+                    opened_at: None,
+                    memo: None,
+                }]
+            }
         };
         Ok((self, lots))
     }
@@ -1035,6 +1043,11 @@ async fn update_item(
     // expiry_type 을 NONE 으로 바꾸면 ACTIVE 묶음 기한을 모두 비운다(묶음 개수 무관) → 기한 변경 요청은 무시.
     let lots_applied = item.status == "ACTIVE";
     let to_none = lots_applied && body.expiry_type.as_deref() == Some("NONE");
+    // Phase 78: 기한 없음(NONE)으로 남는 품목에 기한을 넣을 수 없다(묶음 수정과 같은 규칙)
+    if !to_none && !body.clear_expiry_date {
+        let effective_type = body.expiry_type.as_deref().unwrap_or(&item.expiry_type);
+        lots::check_expiry_allowed(&["body", "expiry_date"], effective_type, body.expiry_date)?;
+    }
     let new_expiry = if to_none {
         None
     } else if body.clear_expiry_date {
@@ -1048,7 +1061,7 @@ async fn update_item(
     if to_none {
         clear_active_lot_expiry(&mut tx, &mut item).await?;
     }
-    if let Some(q) = body.quantity {
+    if let Some(q) = body.quantity.map(q2) {
         if !lots_applied {
             item.quantity = q;
         }
@@ -1214,65 +1227,9 @@ async fn consume_item(
         tx.commit().await?;
         return Ok(Json(resp));
     }
-    if original.status == "ACTIVE" {
-        let resp = consume_item_fifo(&state, &mut tx, &member, &original, &body).await?;
-        tx.commit().await?;
-        return Ok(Json(resp));
-    }
-    // 비활성 품목: 묶음 없이 기존 동작 그대로.
-    let mut item = original.clone();
-    let before = item.quantity;
-
-    let consumed_amount;
-    if let Some(remaining) = body.remaining_quantity {
-        if remaining > before {
-            return Err(AppError::new(
-                "INVALID_REMAINING_QUANTITY",
-                "남은 수량은 현재 보유 수량보다 클 수 없습니다.",
-                422,
-            ));
-        }
-        item.quantity = q2(remaining);
-        consumed_amount = q2(before - item.quantity);
-        if item.quantity <= Decimal::ZERO {
-            item.quantity = q2(Decimal::ZERO);
-            item.status = "CONSUMED".into();
-        }
-    } else if body.amount.is_none_or(|a| a >= before) {
-        item.quantity = q2(Decimal::ZERO);
-        item.status = "CONSUMED".into();
-        consumed_amount = before;
-    } else {
-        let amount = body.amount.unwrap_or_default();
-        item.quantity = q2(before - amount);
-        consumed_amount = q2(amount);
-    }
-    if let Some(note) = &body.note {
-        item.memo = Some(note.clone());
-    }
-    item.updated_by = member.user.id;
-
-    let mut detail = json!({
-        "name": item.name,
-        "consumed": decimal_to_f64(&consumed_amount),
-        "remaining": decimal_to_f64(&item.quantity),
-        "unit": item.unit,
-    });
-    if let Some(note) = &body.note {
-        detail["note"] = json!(note);
-    }
-    save_item(&mut tx, &original, &item).await?;
-    record_activity(
-        &mut tx,
-        household_id,
-        member.user.id,
-        "ITEM",
-        item.id,
-        "CONSUMED",
-        Some(detail),
-    )
-    .await?;
-    let resp = reload_response(&state, &mut tx, household_id, item.id).await?;
+    // Phase 78: 끝난 품목을 다시 소비하면 폐기 ↔ 소비로 바뀌고 `finished_at` 이 바뀌어 지난 통계가 달라진다
+    lots::require_item_active(&original)?;
+    let resp = consume_item_fifo(&state, &mut tx, &member, &original, &body).await?;
     tx.commit().await?;
     Ok(Json(resp))
 }
@@ -1289,7 +1246,7 @@ async fn consume_item_fifo(
     let originals = ensure_active_lots(tx, original).await?;
     let before = q2(originals.iter().map(|l| l.quantity).sum());
     let consume = if let Some(remaining) = body.remaining_quantity {
-        if remaining > before {
+        if q2(remaining) > before {
             return Err(AppError::new(
                 "INVALID_REMAINING_QUANTITY",
                 "남은 수량은 현재 보유 수량보다 클 수 없습니다.",
@@ -1347,6 +1304,7 @@ async fn discard_item(
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
     let original = get_item_for_update(&mut tx, household_id, item_id).await?;
+    lots::require_item_active(&original)?;
     let mut item = original.clone();
     item.status = "DISCARDED".into();
     item.updated_by = member.user.id;

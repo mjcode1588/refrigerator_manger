@@ -34,7 +34,7 @@ flowchart TB
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
 | **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 68개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (211개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (212개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
 | **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0014`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
@@ -336,6 +336,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 78 반영** — 통합 1개(`item_lots.rs` `finished_items_expiry_none_and_quantity_rounding`) 추가, 폐기된 품목의 묶음 폐기 재시도 기대 오류를 `ITEM_NOT_ACTIVE`로 갱신. 단위 68개 + 통합 212개 = 280개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 77 반영** — 3.12절 신설(14개: `TokenRefresherTest` 4, `LogoutTokenRefreshTest` 1, `AppUpdateDecisionTest` 5, `InAppApkUpdaterTest` 4). 전체 `testDebugUnitTest` 346개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/network/TokenRefresherTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LogoutTokenRefreshTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/AppUpdateDecisionTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/InAppApkUpdaterTest.kt`)
 - **2026-12-15**: **Phase 76 반영** — 통합 2개(`auth_security.rs` `test_refresh_retry_after_lost_response_reissues_tokens`, `test_refresh_retry_is_not_allowed_after_logout_or_grace`) 추가, 유예 0초를 전제로 한 기존 테스트 2개는 유예 0초를 명시, `auth_households.rs` 회전 테스트는 후속 토큰을 쓴 뒤 재사용 거부로 갱신. 단위 68개 + 통합 211개 = 279개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 75 반영** — 3.6절에 15개 추가(순수 JVM 10개, Robolectric 5개). 전체 `testDebugUnitTest` 332개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/`, `android/app/src/test/java/com/fridge/manager/core/datastore/NotificationPreferencesTest.kt`)

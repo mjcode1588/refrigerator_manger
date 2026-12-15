@@ -460,6 +460,19 @@ fn lot_not_active() -> AppError {
     )
 }
 
+/// Phase 78: 소비·폐기로 끝난 품목은 다시 소비·폐기하거나 묶음을 고칠 수 없다(상태가 바뀌어 지난 통계가 달라짐).
+pub fn require_item_active(item: &ItemRow) -> AppResult<()> {
+    if item.status == "ACTIVE" {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "ITEM_NOT_ACTIVE",
+            "이미 소비되었거나 폐기된 품목입니다.",
+            409,
+        ))
+    }
+}
+
 fn require_active(lot: &LotRow) -> AppResult<()> {
     if lot.is_active() {
         Ok(())
@@ -701,6 +714,7 @@ async fn update_lot(
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
     let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
+    require_item_active(&original_item)?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     if !body.clear_expiry_date {
@@ -792,12 +806,13 @@ pub async fn consume_single_lot(
 ) -> AppResult<ItemResponse> {
     let household_id = member.household_id;
     let user_id = member.user.id;
+    require_item_active(original_item)?;
     let original = get_lot_or_404(tx, original_item, lot_id).await?;
     require_active(&original)?;
     let mut lot = original.clone();
     let before = lot.quantity;
     let consumed = if let Some(remaining) = body.remaining_quantity {
-        if remaining > before {
+        if q2(remaining) > before {
             return Err(AppError::new(
                 "INVALID_REMAINING_QUANTITY",
                 "남은 수량은 현재 보유 수량보다 클 수 없습니다.",
@@ -908,6 +923,7 @@ async fn open_lot(
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
     let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
+    require_item_active(&original_item)?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     if original.opened_at.is_some() {
@@ -999,6 +1015,7 @@ async fn discard_lot(
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
     let original_item = get_item_for_update(&mut tx, household_id, item_id).await?;
+    require_item_active(&original_item)?;
     let original = get_lot_or_404(&mut tx, &original_item, lot_id).await?;
     require_active(&original)?;
     let mut lot = original.clone();

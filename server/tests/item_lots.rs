@@ -336,7 +336,8 @@ async fn create_with_lots_open_split_consume_fifo_and_discard() {
         .post_empty(&format!("{items}/{id}/lots/{lot_late}/discard"), Some(t))
         .await;
     assert_eq!(r.status, 409);
-    assert_eq!(r.error_code(), "LOT_NOT_ACTIVE");
+    // Phase 78: 품목이 이미 폐기됐으므로 품목 상태로 먼저 거절
+    assert_eq!(r.error_code(), "ITEM_NOT_ACTIVE");
 
     // 다 쓴 품목에 묶음 추가 → ACTIVE 복귀
     let r = app
@@ -1342,4 +1343,184 @@ async fn move_to_inventory_merge_errors_roll_back() {
     assert_eq!(r.json()["moved_count"], 2);
     assert_eq!(get_item(&app, hh, t, gim_id).await["lot_count"], 3);
     assert_eq!(shopping_count(&app, hh, t).await, 0);
+}
+
+/// Phase 78: 끝난 품목은 다시 소비·폐기할 수 없고(통계가 뒤바뀜), 기한 없음 품목에는 기한을 둘 수 없으며,
+/// 수량은 반올림한 값으로 저장·비교한다.
+#[tokio::test]
+async fn finished_items_expiry_none_and_quantity_rounding() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let t = t.as_str();
+    let items = format!("/api/v1/households/{hh}/items");
+
+    // 폐기한 품목을 소비·폐기 → 409, 상태·finished_at 그대로
+    let item = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "두부", "quantity": 1, "unit": "모"}),
+    )
+    .await;
+    let id = item["id"].as_i64().unwrap();
+    let r = app
+        .post_empty(&format!("{items}/{id}/discard"), Some(t))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let finished_at = {
+        let mut tx = app.state.db.begin().await.unwrap();
+        let v: String = tx
+            .fetch_one(
+                "SELECT CAST(finished_at AS TEXT) AS f FROM items WHERE id = $1",
+                params![id],
+            )
+            .await
+            .unwrap()
+            .get("f")
+            .unwrap();
+        tx.commit().await.unwrap();
+        v
+    };
+    for path in ["consume", "discard"] {
+        let r = app
+            .post_empty(&format!("{items}/{id}/{path}"), Some(t))
+            .await;
+        assert_eq!(r.status, 409, "{path}: {}", r.text());
+        assert_eq!(r.error_code(), "ITEM_NOT_ACTIVE");
+    }
+    let r = app
+        .post(
+            &format!("{items}/{id}/consume"),
+            Some(t),
+            json!({"amount": 1}),
+        )
+        .await;
+    assert_eq!(r.status, 409);
+    assert_eq!(get_item(&app, hh, t, id).await["status"], "DISCARDED");
+    let mut tx = app.state.db.begin().await.unwrap();
+    let after: String = tx
+        .fetch_one(
+            "SELECT CAST(finished_at AS TEXT) AS f FROM items WHERE id = $1",
+            params![id],
+        )
+        .await
+        .unwrap()
+        .get("f")
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(after, finished_at);
+
+    // 끝난 품목에 남은 ACTIVE 묶음(이전 버전이 남긴 것)도 고칠 수 없음
+    let item = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "우유", "quantity": 2, "unit": "개"}),
+    )
+    .await;
+    let id2 = item["id"].as_i64().unwrap();
+    let lot = lot_ids(&item)[0];
+    let mut tx = app.state.db.begin().await.unwrap();
+    tx.execute(
+        "UPDATE items SET status = 'CONSUMED' WHERE id = $1",
+        params![id2],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for path in ["consume", "discard", "open"] {
+        let r = app
+            .post_empty(&format!("{items}/{id2}/lots/{lot}/{path}"), Some(t))
+            .await;
+        assert_eq!(r.status, 409, "{path}: {}", r.text());
+        assert_eq!(r.error_code(), "ITEM_NOT_ACTIVE");
+    }
+    let r = app
+        .post(
+            &format!("{items}/{id2}/consume"),
+            Some(t),
+            json!({"lot_id": lot}),
+        )
+        .await;
+    assert_eq!(r.error_code(), "ITEM_NOT_ACTIVE");
+    let r = app
+        .patch(
+            &format!("{items}/{id2}/lots/{lot}"),
+            Some(t),
+            json!({"memo": "x"}),
+        )
+        .await;
+    assert_eq!(r.status, 409);
+
+    // 기한 없음(NONE): 묶음 없이 등록·PATCH 로 기한을 넣으면 422
+    let r = app
+        .post(
+            &items,
+            Some(t),
+            json!({"location_id": loc, "name": "소금", "quantity": 1, "unit": "개",
+                   "expiry_type": "NONE", "expiry_date": day(3)}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    let salt = create_item(&app, hh, t, json!({"location_id": loc, "name": "소금", "quantity": 1, "unit": "개", "expiry_type": "NONE"})).await;
+    let sid = salt["id"].as_i64().unwrap();
+    let r = app
+        .patch(
+            &format!("{items}/{sid}"),
+            Some(t),
+            json!({"expiry_date": day(3)}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    assert!(get_item(&app, hh, t, sid).await["expiry_date"].is_null());
+    // 기한 종류를 바꾸면서 기한을 넣는 것은 허용
+    let et = item["expiry_type"].as_str().unwrap().to_string();
+    let r = app
+        .patch(
+            &format!("{items}/{sid}"),
+            Some(t),
+            json!({"expiry_type": et, "expiry_date": day(3)}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    // 수량 반올림: 남은 수량 1.004 는 1.00 으로 보고 허용, 끝난 품목 PATCH 수량은 반올림 저장
+    let item = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "김치", "quantity": 1, "unit": "kg"}),
+    )
+    .await;
+    let id3 = item["id"].as_i64().unwrap();
+    let r = app
+        .post(
+            &format!("{items}/{id3}/consume"),
+            Some(t),
+            json!({"remaining_quantity": "1.004"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = app
+        .patch(
+            &format!("{items}/{id}"),
+            Some(t),
+            json!({"quantity": "5.005"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let q = r.json()["quantity"].as_f64().unwrap();
+    assert!(q == 5.0 || q == 5.01, "rounded to 2 places: {q}");
+    let mut tx = app.state.db.begin().await.unwrap();
+    let raw: String = tx
+        .fetch_one(
+            "SELECT CAST(quantity AS TEXT) AS q FROM items WHERE id = $1",
+            params![id],
+        )
+        .await
+        .unwrap()
+        .get("q")
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(raw == "5.0" || raw == "5" || raw == "5.00", "stored {raw}");
 }
