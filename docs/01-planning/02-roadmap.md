@@ -1588,12 +1588,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `tests/test_ai_worker.py`에 9개 추가(다이소 크기·전체 시간·마감 상한·작은 응답, 호출 수 상한 2개, 기본 마감, 실패 로그, 연결 끊김) — 워커 CI 테스트 69개 통과(이전 60개), `ruff check` 통과, `tests/ai` 145개 통과(다이소 파싱 테스트를 `MockTransport`로 수정). 서버 `cargo fmt --check`·`clippy -D warnings` 통과, `cargo test` SQLite·PostgreSQL 각 356개 통과(단위 테스트 1개 추가).
 - 보류: 워커 전용 의존성 그룹(설치 목록 분리 — 배포 이미지 구성 변경), 기본 이미지 다이제스트 고정
 
+### Phase 125: 배포 워크플로 — APK 배포 브랜치 제한, 작업 시간 제한·ssh 유지, 서명 비밀번호 인자, 체크아웃 토큰, SSH 키 정리 시점 (배포)
+2026-12-15 GitHub 워크플로 검토 결과입니다. `pull_request_target` 없음, 입력값은 `env`로만 스크립트에 전달(주입 없음), 최상위 권한 `contents: read`, 서버 배포는 main만, 비밀 파일 권한·정리, 캐시 오염 경로 없음.
+- [ ] **APK 배포 브랜치 제한(높음)**: 수동 실행이나 `v*` 태그로 검토 안 된 브랜치도 릴리스 서명·VM 최신 버전·Play 내부 트랙 배포 가능 → main 또는 main에 포함된 `v*` 태그만
+- [ ] **작업 시간 제한·ssh 유지(중간)**: 네 작업에 시간 제한이 없어 VM 연결이 끊기면 최대 6시간 대기하며 동시 실행 그룹을 막음 → 작업별 `timeout-minutes`, ssh 연결 제한·유지 설정
+- [ ] **서명 비밀번호 인자(낮음)**: 키 저장소 비밀번호를 Gradle `-P` 인자로 넘겨 프로세스 목록에 보임 → 이미 넘기는 환경 변수만 사용
+- [ ] **체크아웃 토큰(낮음)**: 비밀값을 다루는 작업에서 체크아웃 토큰이 `.git/config`에 남음 → `persist-credentials: false`
+- [ ] **SSH 키 정리 시점(낮음)**: APK 작업에서 VM 배포 뒤에도 Play 업로드(외부 액션)까지 SSH 키가 디스크에 남음 → VM 배포 직후 지움
+- [ ] **테스트**: 워크플로 YAML 파싱, `run` 블록 `bash -n`
+- 보류: 외부 액션 커밋 SHA 고정·Dependabot(이 세션에서 외부 저장소 조회 불가), 서버 배포에서 SSH 키를 이미지 빌드 뒤로 옮기기(아키텍처 감지에 ssh 필요), 수동 백업 설정 실행이 같은 그룹 대기열에서 취소될 수 있음(문서화)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 125 등록(구현 전)** — GitHub 워크플로 검토: APK 배포 브랜치 제한, 작업 시간 제한·ssh 유지, 서명 비밀번호 인자, 체크아웃 토큰, SSH 키 정리 시점. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 124 구현** — 다이소 호출을 스트리밍으로 읽으며 256KB·전체 시간 상한, 워커 이미지의 `chown -R` 계층 제거, 실행당 LLM 호출 20회 상한(`AI_RECURSION_LIMIT`), 마감 없는 요청에 기본 마감(2 × `AI_MENU_TIMEOUT_SECONDS`), 실패 로그는 예외 종류·가린 요약만(추적은 DEBUG)·진단 모델 이름은 실제 버킷 모델, 운영 `AI_MENU_MODE=stub` 기동 경고, 본문 읽기 중 연결 끊김은 `499`로 조용히 처리. (`legacy/fastapi-server/app/services/daiso_mcp_client.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/Dockerfile.worker`, `legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`, `docs/04-guides/03-testing-strategy.md`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-15**: **Phase 124 등록(구현 전)** — Python AI 워커 검토: 다이소 호출 전체 시간·크기 상한, 이미지 계층 크기, 실행당 호출 수 상한, 기본 마감, 모델 출력 로그, 운영 stub 경고, 연결 끊김 로그. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 123 구현** — 수정 시트 새 사진 캐시 파일을 회전(Android 10+) 중에 지우지 않음, 처리 안 된 중복 키 충돌을 warn으로 기록, 사진 전용 디스패처(호스트당 6개), `http://…:80`을 https로 올릴 때 포트 제거. (`android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `server/src/error.rs`, `docs/04-guides/03-testing-strategy.md`)
