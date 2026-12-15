@@ -1458,12 +1458,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **묶음 행 접근성(낮음)**: 행이 역할·상태 없이 눌리고 메모가 따로 읽힘 → 버튼 역할·펼침 상태·메모 합치기
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 118: 수량 기록 정확도 — 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화 (서버)
+2026-12-15 품목·묶음 수량 검토 결과입니다. 수량 합계·대표 기한 불변식, 선입선출 소비, 동시 소비 행 잠금, 소수 비교, 활동 기록 숫자 형식, 묶음 없는 예전 품목 처리는 문제 없음.
+- [ ] **소비 0 기록(낮음)**: 남은 양이 지금과 같아 실제 소비가 0이어도 `CONSUMED` 활동을 남기고 메모를 덮어씀 → 소비량 0이면 아무것도 바꾸지 않고 현재 상태 반환
+- [ ] **수량 줄이기 묶음 기록(낮음)**: 묶음 여러 개 품목의 수량을 PATCH로 줄이면 묶음이 조용히 소비 처리되고 활동에 어떤 묶음인지 없음 → `UPDATED` 활동에 차감한 묶음 목록
+- [ ] **일부 개봉 처음 수량(낮음)**: 일부만 개봉해 묶음을 나누면 원래 묶음의 처음 수량이 그대로라 먹지 않았는데 줄어든 것처럼 보임 → 원래 묶음 처음 수량도 나눈 만큼 줄임
+- [ ] **합치기 오류 위치(낮음)**: 장보기에서 합치기로 수량 상한을 넘으면 오류 위치가 `body.quantity`로 나옴 → 실제 `body.items[i]` 위치
+- [ ] **월별 통계 기준(중간, 문서)**: 통계는 품목의 마지막 처리(소비·폐기) 기준이라 묶음 일부 폐기·일부 소비가 반영되지 않음 → 현재 기준을 문서에 명시(묶음 단위 통계는 사용자 결정으로 보류)
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- 보류: 묶음 단위 월별 통계(정의 변경 — 사용자 결정 필요), 끝난 품목 PATCH의 수량·기한 변경 허용(기존 의도)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 118 등록(구현 전)** — 품목·묶음 수량 검토: 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 117 등록(구현 전)** — 묶음 화면 검토: 동작 두 번 누름·진행 표시, 실패 시 창 유지, 회전 유지, 소비량 반올림, 오래된 묶음 수량, 묶음 추가 404, 날짜 범위, 접근성. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 116 구현** — Android: 장보기 빠른 추가·편집 시트, 카테고리·장소 추가·수정 창의 저장 진행 중 표시와 결과를 뷰모델(`SaveRequestTracker`, 이름별 진행 중 집합·번호 붙은 결과)에 둬 저장 중 회전 뒤에도 저장 버튼을 막고(같은 이름 두 번째 요청 무시) 결과로 복원된 창을 닫거나 문구 표시, 수정 시트 새 사진은 캐시 파일(`cache/edit_sheet_photos`)에 쓰고 저장 상태에는 키만(파일 없으면 새 사진만 빠짐, 바꾸거나 닫으면 지움, 하루 지난 파일은 앱 시작 때 정리). 서버: AI 부족 재료 장보기 추가의 이름은 제어 문자를 공백으로 바꿔 저장(`text::sanitize_generated_line`). 서버 SQLite·PostgreSQL 각 344개, `testDebugUnitTest` 632개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/SaveResultEffect.kt`, `android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `server/src/text.rs`, `server/src/ai/schema.rs`, `server/tests/phase116.rs`)
 - **2026-12-15**: **Phase 116 등록(구현 전)** — Phase 106~115 회귀 검토: 저장 중 회전 뒤 중복 생성, 수정 시트 사진 저장 상태 크기, AI 재료 이름 줄바꿈. (`docs/01-planning/02-roadmap.md`)
