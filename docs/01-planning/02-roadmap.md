@@ -1347,12 +1347,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase110PoliciesTest` 10개 추가(전체 572개 통과), `assembleDebug` 성공.
 
+### Phase 111: 로그아웃 뒤 남는 비밀번호·가입 코드, 입력 검증 오류 문구, 가입 입력 규칙, 계정 잠금 시간, 가구 생성 성공 후 실패 표시 (Android·서버)
+2026-12-15 Android 로그인·가입·첫 설정 검토 결과입니다. 서버 오류 코드 문구·두 번 제출 방지·동시 401 단일 갱신·오프라인 로그아웃·시작 연결 확인 제한 시간은 문제 없음.
+- [ ] **로그아웃 뒤 남는 비밀번호·가입 코드(높음)**: 가구 설정 단계에서 로그아웃하면 이전 사용자의 비밀번호·가입 코드가 입력란에 남고 보기 버튼으로 드러남 → 로그인 상태가 풀리면 비밀번호·가입 코드·보기 상태 비움
+- [ ] **입력 검증 오류 문구(중간)**: 서버 422(`detail[]`)를 읽지 못해 `인증에 실패했습니다`·`가구 생성 실패` 같은 일반 문구만 보임(Phase 109 제어 문자 포함) → `detail[0]`의 필드·종류를 한국어 문구로
+- [ ] **가입 입력 규칙(중간)**: 앱 검사가 서버보다 느슨함(아이디 문자·길이, 비밀번호 코드 포인트, 별명·가구 이름 길이·제어 문자) → 서버 규칙과 같게 미리 안내
+- [ ] **계정 잠금 시간(낮음, 서버)**: `ACCOUNT_LOCKED`가 잠금 시간을 알려 주지 않음 → 문구에 남은 분, `details.retry_after_seconds`
+- [ ] **가구 생성 성공 후 실패 표시(낮음)**: 생성·참여는 성공했는데 뒤이은 사용자 정보 조회가 실패하면 `가구 생성 실패`로 보임 → 생성·참여 실패일 때만 실패 문구
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 111 등록(구현 전)** — Android 로그인·가입·첫 설정 검토: 로그아웃 뒤 남는 비밀번호·가입 코드, 입력 검증 오류 문구, 가입 입력 규칙, 계정 잠금 시간, 가구 생성 성공 후 실패 표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 110 구현** — 재고 검색을 NFC로 비교(분리형 한글 이름도 찾음), 이름순은 NFC 이름의 한국어 `Collator` 비교·같으면 id(기한순의 같은 기한도 같은 규칙), 앱 시작·KST 자정에 월이 바뀌었으면 월별 리포트 다시 불러오기, 지워진 장소·카테고리 선택 해제·가구가 바뀌면 `임박` 해제(알림 열기 흐름 유지), 폐기 확인 창은 id로 지금 목록에서 다시 찾고 없으면 닫음, 상단 줄·장소 탭 목록 키·검색 닫기 `TextButton`·헤더 버튼 48dp·묶음 펼치기 버튼 역할, 목록 카드 이름 옆 `묶음 N`·`개봉` 칩. 테스트 10개 추가(전체 572개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase110Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase110PoliciesTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 110 등록(구현 전)** — 재고 목록·월별 리포트 검토: 검색 NFC·이름 정렬, 월 바뀜 리포트, 지워진 장소·카테고리 필터, 폐기 확인 최신 상태, 목록 키·접근성, 묶음 표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 109 구현** — 공용 텍스트 정규화(`src/text.rs`: 형식 문자 제거·NFC·공백 제거, `unicode-normalization`)를 모든 입력 검증 진입점에 적용하고 정규화한 값으로 길이·중복·검색 후 저장, 한 줄 필드 제어 문자 `422 string_pattern_mismatch`(메모·의견 본문은 줄바꿈·탭 허용, 진단은 지움), AI 부족 재료 장보기 추가에 공통 수량 규칙, 날짜 `1900-01-01~9999-12-31` 밖 `422`, 카테고리 이름 대소문자 무시 중복, 공백뿐인 선택 필드 `NULL`·묶음 메모 공백 제거 뒤 길이. 테스트 10개 추가(SQLite·PostgreSQL 각 318개). (`server/Cargo.toml`, `server/src/text.rs`, `server/src/lib.rs`, `server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/categories.rs`, `server/src/routes/locations.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/households.rs`, `server/src/routes/auth.rs`, `server/src/routes/auth/fields.rs`, `server/src/routes/feedback.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase109_text.rs`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
