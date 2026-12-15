@@ -75,6 +75,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +91,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.fridge.manager.domain.menu.TodayMenuLogic
+import com.fridge.manager.ui.main.Phase121PlayerNavigation
+import com.fridge.manager.ui.main.PlayerNavigationDecision
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.ui.components.FreshSheetDragHandle
@@ -912,8 +915,11 @@ internal fun YoutubePlayerDialog(
     title: String?,
     onOpenInYoutubeApp: () -> Unit,
     onDismiss: () -> Unit,
+    // Phase 121: 플레이어 안에서 누른 YouTube 밖 링크는 외부 브라우저로(안전한 열기 함수)
+    onOpenExternalUrl: (String) -> Unit = {},
 ) {
     if (!TodayMenuLogic.isValidYoutubeVideoId(videoId)) return
+    val currentOpenExternal by rememberUpdatedState(onOpenExternalUrl)
     val embedUrl = remember(videoId) { TodayMenuLogic.youtubeEmbedUrl(videoId) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -980,7 +986,7 @@ internal fun YoutubePlayerDialog(
                             settings.setSupportMultipleWindows(false)
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             setBackgroundColor(android.graphics.Color.BLACK)
-                            webViewClient = YoutubeAllowlistWebViewClient()
+                            webViewClient = YoutubeAllowlistWebViewClient { url -> currentOpenExternal(url) }
                             // YouTube 임베드 정책상 WebView에서는 앱 식별 Referer가 필요합니다.
                             loadUrl(embedUrl, mapOf("Referer" to "https://${ctx.packageName}"))
                             webViewRef = this
@@ -998,17 +1004,33 @@ internal fun YoutubePlayerDialog(
     }
 }
 
-/** 인앱 유튜브 플레이어 WebView: 허용 도메인 외 탐색·리소스 요청을 모두 차단합니다. */
-private class YoutubeAllowlistWebViewClient : WebViewClient() {
+/**
+ * 인앱 유튜브 플레이어 WebView.
+ * Phase 121: 페이지 이동은 YouTube 도메인만, 그 밖의 링크는 사용자가 누른 경우 외부 브라우저로(`Phase121PlayerNavigation`).
+ * 하위 리소스 요청은 기존 넓은 허용 목록만.
+ */
+private class YoutubeAllowlistWebViewClient(
+    private val onOpenExternal: (String) -> Unit,
+) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-        val url = request?.url?.toString()
-        return !TodayMenuLogic.isAllowedPlayerUrl(url)
+        val decision = Phase121PlayerNavigation.decideNavigation(
+            url = request?.url?.toString(),
+            isMainFrame = request?.isForMainFrame ?: true,
+            hasGesture = request?.hasGesture() ?: false,
+        )
+        return when (decision) {
+            PlayerNavigationDecision.Allow -> false
+            PlayerNavigationDecision.Block -> true
+            is PlayerNavigationDecision.OpenExternal -> {
+                onOpenExternal(decision.url)
+                true
+            }
+        }
     }
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         val url = request?.url ?: return null
-        val scheme = url.scheme?.lowercase()
-        if ((scheme == "http" || scheme == "https") && !TodayMenuLogic.isAllowedPlayerUrl(url.toString())) {
+        if (!Phase121PlayerNavigation.allowSubresource(url.toString())) {
             return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
         }
         return null

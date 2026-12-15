@@ -103,7 +103,8 @@ class Phase115PoliciesTest {
     @Test
     fun linkShownOnlyForSafeWebUrls() {
         assertEquals("https://www.10000recipe.com/recipe/1", Phase115LinkPolicy.linkOrNull(" https://www.10000recipe.com/recipe/1 "))
-        assertEquals("http://shop.test/p", Phase115LinkPolicy.linkOrNull("http://shop.test/p"))
+        // Phase 121: http는 https로 올린 주소
+        assertEquals("https://shop.test/p", Phase115LinkPolicy.linkOrNull("http://shop.test/p"))
         assertNull(Phase115LinkPolicy.linkOrNull("javascript:alert(1)"))
         assertNull(Phase115LinkPolicy.linkOrNull("intent://x#Intent;end"))
         assertNull(Phase115LinkPolicy.linkOrNull("https:///nohost"))

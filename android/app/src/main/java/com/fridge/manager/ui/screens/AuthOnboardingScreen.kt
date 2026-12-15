@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -58,6 +59,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.ui.main.AuthSecretsReset
+import com.fridge.manager.ui.main.Phase121SecureAuthWindow
+import com.fridge.manager.ui.components.findActivity
 import com.fridge.manager.ui.main.InviteCodeInput
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -112,6 +117,17 @@ fun AuthOnboardingScreen(
     isLoggingOut: Boolean = false,
 ) {
     val clipboardManager = LocalClipboardManager.current
+    // Phase 121: 로그아웃 상태의 로그인·가입 입력 화면(비밀번호·가족 등록코드 보기)이 스크린샷·최근 앱 미리보기에
+    // 남지 않게 `FLAG_SECURE`. 가구 설정 단계와 화면을 떠날 때는 해제한다.
+    val secureActivity = LocalContext.current.findActivity()
+    val secureWindow = Phase121SecureAuthWindow.shouldSecure(isLoggedIn)
+    DisposableEffect(secureActivity, secureWindow) {
+        val window = secureActivity?.window
+        if (secureWindow) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            if (secureWindow) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
     // Phase 93: 회전·다크 모드 전환·채팅 앱 다녀오기에도 입력을 보존한다(비밀번호는 저장하지 않음)
     var authTab by rememberSaveable { mutableIntStateOf(0) } // 0: 로그인, 1: 가족 등록
     var username by rememberSaveable { mutableStateOf("") }

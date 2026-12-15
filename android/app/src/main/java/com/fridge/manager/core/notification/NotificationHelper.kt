@@ -9,6 +9,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.fridge.manager.MainActivity
 import com.fridge.manager.R
+import com.fridge.manager.ui.main.Phase121ExpiryPublicNotification
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,7 +33,7 @@ class NotificationHelper @Inject constructor(
     /**
      * 요약 알림을 띄운다. Phase 52: 권한이 없거나 알림이 꺼져 있어 보내지 못하면 `false`.
      */
-    fun showExpirySummary(title: String, body: String): Boolean {
+    fun showExpirySummary(title: String, body: String, itemCount: Int): Boolean {
         if (!NotificationPermissions.canPostNotifications(context)) return false
 
         ensureChannel()
@@ -55,6 +56,19 @@ class NotificationHelper @Inject constructor(
             .setContentText(body)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            // Phase 121: 잠금 화면에는 품목 이름 없이 개수만 보이는 공개 버전
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification_fridge)
+                    .setColor(0xFF00685F.toInt())
+                    .setContentTitle(Phase121ExpiryPublicNotification.TITLE)
+                    .setContentText(Phase121ExpiryPublicNotification.text(itemCount))
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setContentIntent(pendingIntent)
+                    .build(),
+            )
             .build()
 
         return try {

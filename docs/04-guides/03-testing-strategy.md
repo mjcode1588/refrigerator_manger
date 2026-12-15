@@ -523,6 +523,14 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(664개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 사진 받기(`enqueue` 취소·HTTP 디스크 캐시·`BitmapFactory` 디코딩)·`collectAsStateWithLifecycle`·`Dispatchers.Default` 변환은 위 규칙을 부르기만 하며, 실기기 스크롤·백그라운드 전환 확인은 하지 않았습니다.
 
+### 3.44 초대 코드 민감 클립·외부 링크 https·영상 화면 이동 범위·인증 화면 캡처·잠금 화면 알림 테스트 (Phase 121, `src/test`)
+
+- **`Phase121PoliciesTest`(5개, 순수 JVM)**: `toSafeExternalHttpsUrl` — `http`(대소문자 무관)는 `https`로 올리고 앞뒤 공백 제거, `https`는 그대로, `javascript`·`intent`·`file`·`ftp`·호스트 없음·`null`은 `null`. `Phase121PlayerNavigation` — 페이지 이동은 `https`의 `youtube-nocookie.com`·`youtube.com`·하위 도메인만(`http`·`accounts.google.com`·`i.ytimg.com`·`youtube.com.evil.com`·`notyoutube.com` 거절), 메인 프레임의 그 밖의 링크는 누른 경우에만 외부 열기(`http`는 `https`로), 누르지 않은 이동·`intent:`는 막음, 하위 프레임·리소스는 기존 넓은 허용 목록(`googlevideo.com` 허용, `evil.com`·`http` 거절, `data:`는 기본 처리). `SensitiveClipPolicy` 키 값·API 33 경계, `Phase121SecureAuthWindow`(로그아웃 상태만), 공개 알림 문구 `유통기한 임박 품목 N개`(음수는 0).
+- **`Phase121AndroidTest`(2개, Robolectric SDK 34)**: `copySensitiveText`가 넣은 클립의 텍스트와 설명 extras의 `android.content.extra.IS_SENSITIVE = true`, 유통기한 요약 알림이 `VISIBILITY_PRIVATE`이고 공개 버전 본문이 `유통기한 임박 품목 2개`이며 품목 이름이 없음.
+- **기존 테스트 갱신**: `AuthNetworkTest`(`ftp` 거절 추가)·`Phase115PoliciesTest`(`http` 링크 기대값을 `https`로), `Phase100ExpiryWorkerTest`(`showExpirySummary`의 `itemCount` 인자).
+- **실행**: Android `gradle -p android testDebugUnitTest`(671개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. `FLAG_SECURE` 켜고 끄기·WebView 이동 콜백·R8 `Log` 제거 규칙은 위 규칙을 부르기만 하며 실기기·릴리스 빌드에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -602,6 +610,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 121 반영(Android)** — 3.44절 신설(7개: `Phase121PoliciesTest` 5, `Phase121AndroidTest` 2), `AuthNetworkTest`·`Phase115PoliciesTest`·`Phase100ExpiryWorkerTest` 갱신. 전체 `testDebugUnitTest` 671개 통과, `assembleDebug`·`assembleRelease` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase121PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase121AndroidTest.kt`, `android/app/src/test/java/com/fridge/manager/AuthNetworkTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase100ExpiryWorkerTest.kt`)
 - **2026-12-15**: **Phase 120 반영(Android)** — 3.43절 신설(20개: `Phase120ImageCacheTest` 5, `Phase120ResilientDnsTest` 8, `Phase120ReconnectSyncGateTest` 3, `Phase120DownloadProgressThrottleTest` 4). 전체 `testDebugUnitTest` 664개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/media/Phase120ImageCacheTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase120ResilientDnsTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase120ReconnectSyncGateTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/Phase120DownloadProgressThrottleTest.kt`)
 - **2026-12-15**: **Phase 119 반영(서버·워커)** — 3.42절 신설(서버 8개: `tests/phase119.rs` 4·`ai_py_worker.rs` 3·`ai_menu_api.rs` 1, 워커 2개: `test_ai_worker.py`). SQLite·PostgreSQL 각 355개, 워커 pytest 60개 통과. (`server/tests/phase119.rs`, `server/tests/ai_py_worker.rs`, `server/tests/ai_menu_api.rs`, `legacy/fastapi-server/tests/test_ai_worker.py`)
 - **2026-12-15**: **Phase 118 반영(서버)** — 3.41절 신설(3개: `tests/item_lots.rs`), `finished_items_expiry_none_and_quantity_rounding`에 소비 0 활동·메모·`updated_at` 검사 추가. SQLite·PostgreSQL 각 347개 통과. (`server/tests/item_lots.rs`)
