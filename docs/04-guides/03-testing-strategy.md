@@ -257,6 +257,14 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*TokenRefresherTest' --tests '*LogoutTokenRefreshTest' --tests '*AppUpdateDecisionTest' --tests '*InAppApkUpdaterTest'`
 - 실제 설치기·4초 제한으로 끊긴 로그아웃의 실행 간 동작은 실기기에서 확인합니다.
 
+### 3.13 등록 기본 기한·수정 시트 요청·수량 입력 테스트 (Phase 79, `src/test`)
+
+- **`QuantityRoundingTest`(7개, 순수 JVM)**: `round2`가 `Int` 범위를 넘는 수량(30,000,000·99,999,999.99)을 그대로 두고 HALF_EVEN(`0.125 → 0.12`, `0.135 → 0.14`)으로 반올림, `NaN`·무한대에서 멈추지 않음, `formatQuantity`가 지수 표기 없이 표시, `parseQuantity`가 `1,5`·`.5`는 받고 `NaN`·`Infinity`·`1e3`·`1,000`은 거부, 묶음 입력에 `NaN`이면 오류.
+- **`ItemEditRequestTest`(9개, 순수 JVM)**: 손대지 않은 시트는 빈 요청, 메모만 바꾸면 메모만 전송, 바꾼 필드 전송·이름 공백 정리·수량 반올림, 지운 기한·메모만 `clear_*`(원래 비어 있던 값은 보내지 않음), `NONE` 전환 시 기한 지우기, 묶음 2개 이상이면 수량·기한 미전송, 카테고리 대소문자 무시, 사진 지우기 전달, 수량 칸 오류 문구.
+- **`Phase79DraftAndAdjustTest`(10개, 순수 JVM)**: 손대지 않은 초안의 기본 기한이 날짜가 바뀌면 따라가고 `초기화`가 보이지 않음, 직접 고른 날짜는 유지, 기본값과 같은 날짜는 내용 아님, 기한 없는 AI 가져오기도 같은 기본값, `초기화` 전에 시작한 사진 압축 결과는 버리고 그렇지 않으면 유지, `adjustedQuantity` 계산, `KeyedSerialRunner`가 같은 품목 연타 3번을 최신 값 기준으로 모두 반영(2 → 5)·다른 품목은 기다리지 않음·실패해도 잠금 해제.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*QuantityRoundingTest' --tests '*ItemEditRequestTest' --tests '*Phase79DraftAndAdjustTest'`
+- 실제 버튼 연타·두 기기 동시 수정·사진 압축 중 `초기화`는 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -336,6 +344,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 79 반영** — 3.13절 신설(26개: `QuantityRoundingTest` 7, `ItemEditRequestTest` 9, `Phase79DraftAndAdjustTest` 10, 모두 순수 JVM). 전체 `testDebugUnitTest` 373개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/item/QuantityRoundingTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/components/ItemEditRequestTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase79DraftAndAdjustTest.kt`)
 - **2026-12-15**: **Phase 78 반영** — 통합 1개(`item_lots.rs` `finished_items_expiry_none_and_quantity_rounding`) 추가, 폐기된 품목의 묶음 폐기 재시도 기대 오류를 `ITEM_NOT_ACTIVE`로 갱신. Android `StaleRefreshAndFollowUpSyncTest`에 `consumeOfItemFinishedElsewhereRefreshesListAndRethrows` 1개(전체 347개). 단위 68개 + 통합 212개 = 280개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 77 반영** — 3.12절 신설(14개: `TokenRefresherTest` 4, `LogoutTokenRefreshTest` 1, `AppUpdateDecisionTest` 5, `InAppApkUpdaterTest` 4). 전체 `testDebugUnitTest` 346개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/network/TokenRefresherTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LogoutTokenRefreshTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/AppUpdateDecisionTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/InAppApkUpdaterTest.kt`)
 - **2026-12-15**: **Phase 76 반영** — 통합 2개(`auth_security.rs` `test_refresh_retry_after_lost_response_reissues_tokens`, `test_refresh_retry_is_not_allowed_after_logout_or_grace`) 추가, 유예 0초를 전제로 한 기존 테스트 2개는 유예 0초를 명시, `auth_households.rs` 회전 테스트는 후속 토큰을 쓴 뒤 재사용 거부로 갱신. 단위 68개 + 통합 211개 = 279개, SQLite·PostgreSQL 16 각각 통과.

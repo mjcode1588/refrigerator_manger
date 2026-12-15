@@ -391,6 +391,8 @@ private fun AddItemForm(
 
     val handlePickedUri: (Uri, String?) -> Unit = { uri, tempFilePath ->
         coroutineScope.launch {
+            // Phase 79: 압축 중 `초기화`되면 끝난 결과를 초안에 다시 넣지 않는다
+            val generation = draft.photoGeneration
             isCompressingPhoto = true
             photoError = null
             val result = withContext(Dispatchers.IO) {
@@ -405,8 +407,9 @@ private fun AddItemForm(
                 }
             }
             isCompressingPhoto = false
+            if (generation != draft.photoGeneration) return@launch
             result.onSuccess { photos ->
-                compressedPhotos = photos
+                draft.acceptCompressedPhotos(generation, photos)
                 photoError = null
             }.onFailure { err ->
                 photoError = err.message ?: "이미지를 처리할 수 없습니다."

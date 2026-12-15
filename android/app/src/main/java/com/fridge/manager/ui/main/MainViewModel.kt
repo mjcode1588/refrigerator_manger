@@ -1144,16 +1144,24 @@ class MainViewModel @Inject constructor(
         refreshActivitiesQuietly(hhId)
     }
 
+    /** Phase 79: 같은 품목의 수량 −/+ 를 차례로 처리한다. */
+    private val quantityAdjustRunner = KeyedSerialRunner<Long>()
+
     fun adjustQuantity(item: FoodItem, delta: Double) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
-            val next = item.quantity + delta
-            if (next <= 0.0) {
-                repository.consumeItem(hhId, item.id)
-                showReaddPrompt(hhId, item)
-                refreshMonthlyStatsQuietly(hhId)
-            } else {
-                repository.updateQuantity(hhId, item.id, next)
+            // Phase 79: 누를 때 잡은 품목 값이 아니라, 앞선 조정이 끝난 뒤의 최신 수량으로 계산한다
+            quantityAdjustRunner.run(item.id) {
+                val current = repository.currentItemQuantity(hhId, item.id)
+                    ?: return@run // 그사이 소비·폐기되어 목록에서 빠진 품목
+                val next = adjustedQuantity(current, delta)
+                if (next == null) {
+                    repository.consumeItem(hhId, item.id)
+                    showReaddPrompt(hhId, item)
+                    refreshMonthlyStatsQuietly(hhId)
+                } else {
+                    repository.updateQuantity(hhId, item.id, next)
+                }
             }
         }.onSuccess {
             // Phase 53: 변경 이력 새로고침 실패를 수량 변경 실패로 표시하지 않는다

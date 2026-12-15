@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.network.UpdateItemRequest
+import com.fridge.manager.domain.item.ConsumePresets
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
@@ -78,23 +79,22 @@ fun ItemEditBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableCategories = remember(categories) { effectiveCategories(categories) }
 
-    var name by remember(item) { mutableStateOf(item.name) }
-    var categoryCode by remember(item) { mutableStateOf(item.category) }
-    var locationId by remember(item) { mutableStateOf(item.locationId) }
-    var quantityText by remember(item) {
-        mutableStateOf(
-            if (item.quantity % 1.0 == 0.0) item.quantity.toLong().toString()
-            else item.quantity.toString(),
-        )
-    }
-    var unit by remember(item) { mutableStateOf(item.unit) }
-    var expiryType by remember(item) { mutableStateOf(item.expiryType) }
-    var expiryDateText by remember(item) { mutableStateOf(item.expiryDate.orEmpty()) }
-    var memo by remember(item) { mutableStateOf(item.memo.orEmpty()) }
+    // Phase 79: [item] 은 목록에서 id 로 다시 찾은 최신 품목이다. 입력값은 품목 id 기준으로만 기억해
+    // 다른 가족의 변경으로 목록이 갱신되어도 작성 중인 값이 초기화되지 않게 하고,
+    // 열 때의 값([initialFields])과 비교해 바뀐 필드만 보낸다.
+    val initialFields = remember(item.id) { ItemEditFields.fromItem(item) }
+    var name by remember(item.id) { mutableStateOf(item.name) }
+    var categoryCode by remember(item.id) { mutableStateOf(item.category) }
+    var locationId by remember(item.id) { mutableStateOf(item.locationId) }
+    var quantityText by remember(item.id) { mutableStateOf(ConsumePresets.formatQuantity(item.quantity)) }
+    var unit by remember(item.id) { mutableStateOf(item.unit) }
+    var expiryType by remember(item.id) { mutableStateOf(item.expiryType) }
+    var expiryDateText by remember(item.id) { mutableStateOf(item.expiryDate.orEmpty()) }
+    var memo by remember(item.id) { mutableStateOf(item.memo.orEmpty()) }
 
     // Phase 32: 사진 변경·삭제
-    var newPhotos by remember(item) { mutableStateOf<CompressedItemPhotos?>(null) }
-    var removePhoto by remember(item) { mutableStateOf(false) }
+    var newPhotos by remember(item.id) { mutableStateOf<CompressedItemPhotos?>(null) }
+    var removePhoto by remember(item.id) { mutableStateOf(false) }
     val photoPicker = rememberItemPhotoPicker { picked ->
         newPhotos = picked
         removePhoto = false
@@ -109,8 +109,10 @@ fun ItemEditBottomSheet(
     )
 
     // Phase 36: 묶음이 2개 이상이면 수량·기한은 상세 화면의 묶음별로 수정한다 (품목 PATCH 기한 변경은 409)
+    // Phase 79: 최신 품목의 묶음 수로 판단한다 (열어 둔 사이 묶음이 늘면 수량·기한 칸을 숨김)
     val lotLocked = !ItemLots.allowsItemLevelQuantityExpiryEdit(item.lots.size)
-    val parsedQty = quantityText.toDoubleOrNull()?.takeIf { it > 0.0 }
+    val quantityState = validateQuantityText(quantityText)
+    val parsedQty = quantityState.value
     val validDate = expiryDateText.isBlank() || runCatching { LocalDate.parse(expiryDateText.trim()) }.isSuccess
     val canSave = name.trim().isNotEmpty() && (lotLocked || (parsedQty != null && validDate))
 
@@ -169,6 +171,9 @@ fun ItemEditBottomSheet(
                         value = quantityText,
                         onValueChange = { quantityText = it },
                         label = { Text("수량") },
+                        // Phase 79: 저장 버튼이 꺼진 이유를 입력칸에 보여 준다
+                        isError = quantityState.error != null,
+                        supportingText = quantityState.error?.let { message -> { Text(message) } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         shape = FreshKitchenShapes.Control,
@@ -334,30 +339,28 @@ fun ItemEditBottomSheet(
 
             Button(
                 onClick = {
-                    val qty = if (lotLocked) null else parsedQty ?: return@Button
-                    val normalizedDate = if (expiryType == "NONE") {
-                        null
-                    } else {
-                        expiryDateText.trim().takeIf { it.isNotEmpty() }
-                    }
-                    val normalizedMemo = memo.trim().takeIf { it.isNotEmpty() }
-                    onSave(
-                        UpdateItemRequest(
-                            locationId = locationId,
-                            name = name.trim(),
+                    if (!lotLocked && parsedQty == null) return@Button
+                    val request = buildItemUpdateRequest(
+                        initial = initialFields,
+                        edited = ItemEditFields(
+                            name = name,
                             category = categoryCode,
-                            quantity = qty,
-                            unit = unit.trim().ifEmpty { "개" },
-                            expiryDate = if (lotLocked) null else normalizedDate,
-                            clearExpiryDate = !lotLocked && normalizedDate == null,
+                            locationId = locationId,
+                            quantity = parsedQty,
+                            unit = unit,
                             expiryType = expiryType,
-                            memo = normalizedMemo,
-                            clearMemo = normalizedMemo == null,
-                            // 새 사진은 ViewModel 이 업로드한 뒤 키를 채운다
-                            clearImages = removePhoto && newPhotos == null,
+                            expiryDate = expiryDateText,
+                            memo = memo,
                         ),
-                        newPhotos,
+                        lotLocked = lotLocked,
+                        // 새 사진은 ViewModel 이 업로드한 뒤 키를 채운다
+                        clearImages = removePhoto && newPhotos == null,
                     )
+                    if (request.hasNoChanges() && newPhotos == null) {
+                        onDismiss()
+                    } else {
+                        onSave(request, newPhotos)
+                    }
                 },
                 enabled = canSave && !photoPicker.isCompressing,
                 shape = FreshKitchenShapes.Control,

@@ -156,7 +156,7 @@ object ItemLots {
         memoText: String,
         expiryType: String,
     ): LotInputResult<LotInput> {
-        val qty = quantityText.trim().toDoubleOrNull()?.let { ConsumePresets.round2(it) }
+        val qty = ConsumePresets.parseQuantity(quantityText)?.let { ConsumePresets.round2(it) }
         if (qty == null || qty <= 0.0) return LotInputResult.Invalid("수량은 0보다 커야 해요.")
         val expiry = if (expiryType == EXPIRY_NONE || expiryText.isBlank()) {
             null
@@ -182,7 +182,7 @@ object ItemLots {
         expiryType: String,
         today: LocalDate,
     ): LotInputResult<LotUpdateInput> {
-        val qty = quantityText.trim().toDoubleOrNull()?.let { ConsumePresets.round2(it) }
+        val qty = ConsumePresets.parseQuantity(quantityText)?.let { ConsumePresets.round2(it) }
         if (qty == null || qty <= 0.0) return LotInputResult.Invalid("수량은 0보다 커야 해요.")
 
         val newExpiry = if (expiryType == EXPIRY_NONE || expiryText.isBlank()) {

@@ -238,7 +238,11 @@ fun InventoryScreen(
     var showEditHouseholdNameDialog by remember { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
     var moveTargetItem by remember { mutableStateOf<FoodItem?>(null) }
-    var editTargetItem by remember { mutableStateOf<FoodItem?>(null) }
+    // Phase 79: 수정 시트도 상세 시트처럼 id 만 기억하고 최신 목록에서 품목을 다시 찾는다
+    var editTargetItemId by remember { mutableStateOf<Long?>(null) }
+    val editTargetItem = remember(items, editTargetItemId) {
+        editTargetItemId?.let { id -> items.find { it.id == id } }
+    }
     var discardTargetItem by remember { mutableStateOf<FoodItem?>(null) }
     var detailTargetItemId by remember { mutableStateOf<Long?>(null) }
     val detailTargetItem = remember(items, detailTargetItemId) {
@@ -1118,7 +1122,7 @@ fun InventoryScreen(
                 categories = availableCategories,
                 onDismiss = { detailTargetItemId = null },
                 onEditClick = {
-                    editTargetItem = detailTargetItem
+                    editTargetItemId = detailTargetItem.id
                     detailTargetItemId = null
                 },
                 onAdjustQuantity = onAdjustQuantity,
@@ -1141,15 +1145,19 @@ fun InventoryScreen(
         }
     }
 
+    // Phase 79: 수정 중인 품목이 목록에서 사라지면(다른 가족이 소비·폐기) 시트를 닫는다
+    LaunchedEffect(editTargetItemId, editTargetItem) {
+        if (editTargetItemId != null && editTargetItem == null) editTargetItemId = null
+    }
     editTargetItem?.let { editing ->
         ItemEditBottomSheet(
             item = editing,
             categories = availableCategories,
             flatLocations = flatLocations,
-            onDismiss = { editTargetItem = null },
+            onDismiss = { editTargetItemId = null },
             onSave = { req, newPhotos ->
                 onUpdateItem(editing.id, req, newPhotos)
-                editTargetItem = null
+                editTargetItemId = null
             },
         )
     }
@@ -1328,13 +1336,8 @@ private fun resolveExpiryBadgeStyle(item: FoodItem): ExpiryBadgeStyle {
     }
 }
 
-private fun formatQuantity(quantity: Double): String {
-    return if (quantity % 1.0 == 0.0) {
-        quantity.toInt().toString()
-    } else {
-        quantity.toString()
-    }
-}
+// Phase 79: `Int` 범위를 넘는 수량·지수 표기 없이 공통 수량 표기 함수를 쓴다
+private fun formatQuantity(quantity: Double): String = ConsumePresets.formatQuantity(quantity)
 
 @Composable
 private fun FreshItemCard(
@@ -2345,14 +2348,7 @@ private fun ConsumePresetChip(
     }
 }
 
-private fun formatQuantityValue(value: Double): String {
-    val rounded = (value * 100.0).roundToInt() / 100.0
-    return if (rounded % 1.0 == 0.0) {
-        rounded.toLong().toString()
-    } else {
-        rounded.toString().trimEnd('0').trimEnd('.')
-    }
-}
+private fun formatQuantityValue(value: Double): String = ConsumePresets.formatQuantity(value)
 
 /**
  * 먹고 남긴 양 기록 카드. 품목 전체(기존) 또는 묶음 1개(Phase 36, [lotMode]) 기준으로 동작한다.
@@ -2371,15 +2367,15 @@ internal fun PartialConsumeInlineCard(
     val totalQty = totalQuantity.coerceAtLeast(0.0)
     // Phase 33: 기본값은 "아직 안 먹음" — 먹은 양 0 / 남은 양 100%, 프리셋 미선택
     val initialConsumed = 0.0
-    val initialRemaining = (totalQty * 100.0).roundToInt() / 100.0
+    val initialRemaining = ConsumePresets.round2(totalQty)
 
     var selectedPresetKey by remember(stateKey, totalQuantity) { mutableStateOf<String?>(null) }
     var consumedText by remember(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialConsumed)) }
     var remainingText by remember(stateKey, totalQuantity) { mutableStateOf(formatQuantityValue(initialRemaining)) }
     var noteText by remember(stateKey) { mutableStateOf("") }
 
-    val parsedRemaining = remainingText.toDoubleOrNull()?.coerceIn(0.0, totalQty)
-    val parsedConsumed = consumedText.toDoubleOrNull()?.coerceIn(0.0, totalQty)
+    val parsedRemaining = ConsumePresets.parseQuantity(remainingText)?.coerceIn(0.0, totalQty)
+    val parsedConsumed = ConsumePresets.parseQuantity(consumedText)?.coerceIn(0.0, totalQty)
     val effectiveRemaining = parsedRemaining ?: (totalQty - (parsedConsumed ?: 0.0)).coerceAtLeast(0.0)
     val effectiveConsumed = (totalQty - effectiveRemaining).coerceAtLeast(0.0)
     val remainingRatio = if (totalQty > 0.0) (effectiveRemaining / totalQty).toFloat().coerceIn(0f, 1f) else 0f
@@ -2491,7 +2487,7 @@ internal fun PartialConsumeInlineCard(
                             onValueChange = { raw ->
                                 selectedPresetKey = null
                                 consumedText = raw
-                                val num = raw.toDoubleOrNull()
+                                val num = ConsumePresets.parseQuantity(raw)
                                 if (num != null && num >= 0.0) {
                                     val rem = (totalQty - num).coerceIn(0.0, totalQty)
                                     remainingText = formatQuantityValue(rem)
@@ -2530,7 +2526,7 @@ internal fun PartialConsumeInlineCard(
                             onValueChange = { raw ->
                                 selectedPresetKey = null
                                 remainingText = raw
-                                val num = raw.toDoubleOrNull()
+                                val num = ConsumePresets.parseQuantity(raw)
                                 if (num != null && num >= 0.0) {
                                     val cons = (totalQty - num).coerceIn(0.0, totalQty)
                                     consumedText = formatQuantityValue(cons)

@@ -720,15 +720,12 @@ private fun ShoppingItemEditorBottomSheet(
         )
     }
     var quantityText by remember(initialItem) {
-        val raw = initialItem?.quantity ?: 1.0
-        mutableStateOf(
-            if (raw % 1.0 == 0.0) raw.toLong().toString() else raw.toString(),
-        )
+        mutableStateOf(ConsumePresets.formatQuantity(initialItem?.quantity ?: 1.0))
     }
     var unit by remember(initialItem) { mutableStateOf(initialItem?.unit ?: "개") }
     var memo by remember(initialItem) { mutableStateOf(initialItem?.memo.orEmpty()) }
 
-    val parsedQty = quantityText.toDoubleOrNull()
+    val parsedQty = ConsumePresets.parseQuantity(quantityText)
     val canSave = name.trim().isNotEmpty() && parsedQty != null && parsedQty > 0.0
 
     ModalBottomSheet(

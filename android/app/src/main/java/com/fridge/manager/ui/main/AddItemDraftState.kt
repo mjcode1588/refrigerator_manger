@@ -44,10 +44,41 @@ class AddItemDraftState(
      */
     var unitEdited by mutableStateOf(false)
     var expiryType by mutableStateOf(DEFAULT_EXPIRY_TYPE)
-    var expiryDate by mutableStateOf(defaultExpiryDate())
+
+    /**
+     * Phase 79: 사용자가 직접 고른 기한 날짜. `null` 이면 아직 고르지 않은 것이며,
+     * [expiryDate] 는 읽을 때마다 오늘(KST)+7일로 다시 계산한다. 초안을 며칠 열어 두어도
+     * 지난 기본 날짜로 저장되지 않는다.
+     */
+    private var editedExpiryDate by mutableStateOf<String?>(null)
+
+    /** 첫 행 기한 날짜. 직접 고르지 않았으면 표시·등록 시점의 오늘(KST)+7일. */
+    var expiryDate: String
+        get() = editedExpiryDate ?: defaultExpiryDate()
+        set(value) {
+            editedExpiryDate = value
+        }
+
+    /** Phase 79: 사용자가 기한 날짜를 직접 바꿨는지. */
+    val expiryDateEdited: Boolean
+        get() = editedExpiryDate != null
     var memo by mutableStateOf("")
     var scanModeName by mutableStateOf<String?>(null)
     var photos by mutableStateOf<CompressedItemPhotos?>(null)
+
+    /**
+     * Phase 79: 사진을 비울 때(`초기화`·등록 성공·AI 가져오기)마다 늘어나는 세대 번호.
+     * 압축을 시작할 때 값을 받아 두고, 끝났을 때 값이 달라졌으면 결과를 버린다([acceptCompressedPhotos]).
+     */
+    var photoGeneration: Int = 0
+        private set
+
+    /** Phase 79: [generation] 이후 초안이 비워지지 않았을 때만 압축된 사진을 넣는다. 넣었으면 `true`. */
+    fun acceptCompressedPhotos(generation: Int, compressed: CompressedItemPhotos): Boolean {
+        if (generation != photoGeneration) return false
+        photos = compressed
+        return true
+    }
 
     /**
      * Phase 36: `유통기한이 다른 묶음 추가`로 늘린 2번째 이후 수량·기한 행.
@@ -76,7 +107,7 @@ class AddItemDraftState(
             quantity != DEFAULT_QUANTITY ||
             unit != DEFAULT_UNIT ||
             expiryType != DEFAULT_EXPIRY_TYPE ||
-            expiryDate != defaultExpiryDate() ||
+            (editedExpiryDate != null && editedExpiryDate != defaultExpiryDate()) ||
             importText.isNotBlank() ||
             importQueue.isNotEmpty() ||
             extraLots.isNotEmpty()
@@ -183,9 +214,10 @@ class AddItemDraftState(
         // AI 답변에 단위가 있으면 지정된 단위로 본다
         unitEdited = item.unit != null
         expiryType = item.expiryType
-        expiryDate = item.expiryDate ?: defaultExpiryDate()
+        editedExpiryDate = item.expiryDate
         memo = item.memo.orEmpty()
         photos = null
+        photoGeneration++
         extraLots = emptyList()
         submitError = null
     }
@@ -203,10 +235,11 @@ class AddItemDraftState(
         unit = DEFAULT_UNIT
         unitEdited = false
         expiryType = DEFAULT_EXPIRY_TYPE
-        expiryDate = defaultExpiryDate()
+        editedExpiryDate = null
         memo = ""
         scanModeName = null
         photos = null
+        photoGeneration++
         extraLots = emptyList()
         isSubmitting = false
         submitError = null

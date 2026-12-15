@@ -40,6 +40,10 @@ interface ItemDao {
     )
     suspend fun getExpiringItems(householdId: Long, cutoffDateIso: String): List<ItemEntity>
 
+    /** Phase 79: 수량 −/+ 가 실행 시점의 최신 수량으로 계산하도록 품목 1개를 읽는다. */
+    @Query("SELECT * FROM items WHERE householdId = :householdId AND id = :itemId LIMIT 1")
+    suspend fun getItem(householdId: Long, itemId: Long): ItemEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<ItemEntity>)
 
