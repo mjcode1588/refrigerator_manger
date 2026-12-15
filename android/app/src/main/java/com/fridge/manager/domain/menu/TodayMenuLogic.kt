@@ -240,6 +240,17 @@ object TodayMenuLogic {
     fun lowestPrice(options: List<PriceOption>): Int? =
         if (options.count { it.priceKrw != null } < 2) null else options.mapNotNull { it.priceKrw }.minOrNull()
 
+    /** 서버가 네이버 쇼핑 검색 결과로 채운 가격 옵션의 `note` 값. */
+    const val NAVER_SHOPPING_NOTE = "네이버 쇼핑 검색 기준"
+
+    /** 가격 출처 안내: 모두 네이버 쇼핑 실제 검색 결과면 그 출처를, 아니면 AI 조사 가격임을 알린다. */
+    fun priceSourceLabel(options: List<PriceOption>): String =
+        if (options.isNotEmpty() && options.all { it.note == NAVER_SHOPPING_NOTE }) {
+            "네이버 쇼핑 검색 기준 · 배송비 별도"
+        } else {
+            "AI가 조사한 참고 가격이에요 · 실제 가격은 링크에서 확인하세요"
+        }
+
     private fun parseUri(url: String?): URI? {
         val trimmed = url?.trim()
         if (trimmed.isNullOrEmpty()) return null

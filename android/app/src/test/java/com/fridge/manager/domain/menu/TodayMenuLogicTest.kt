@@ -238,4 +238,11 @@ class TodayMenuLogicTest {
         assertNull(TodayMenuLogic.lowestPrice(listOf(mall("쿠팡", "두부", 1980), mall("컬리", "두부", null))))
         assertNull(TodayMenuLogic.lowestPrice(emptyList()))
     }
+
+    @Test
+    fun `쇼핑몰별 가격 비교 - 가격 출처 안내`() {
+        val naver = mall("쿠팡", "두부", 1980).copy(note = TodayMenuLogic.NAVER_SHOPPING_NOTE)
+        assertEquals("네이버 쇼핑 검색 기준 · 배송비 별도", TodayMenuLogic.priceSourceLabel(listOf(naver)))
+        assertTrue(TodayMenuLogic.priceSourceLabel(listOf(naver, mall("컬리", "두부", 2690))).startsWith("AI가 조사한"))
+    }
 }

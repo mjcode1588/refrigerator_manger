@@ -1327,6 +1327,11 @@ private fun MissingIngredientBlock(
                             onOpenUrl = onOpenUrl,
                         )
                     }
+                    Text(
+                        text = TodayMenuLogic.priceSourceLabel(options),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FreshKitchenColors.TextMuted,
+                    )
                 }
             }
         }
