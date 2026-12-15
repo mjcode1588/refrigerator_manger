@@ -171,6 +171,29 @@ class StaleRefreshAndFollowUpSyncTest {
         assertEquals("늦은 응답을 버리고 한 번 더 받는다", 2, gets.get())
     }
 
+    /** Phase 78: 다른 가족이 먼저 끝낸 품목에 소비하면 409 를 그대로 던지되, 목록을 다시 받아 화면에서 사라지게 한다 */
+    @Test
+    fun consumeOfItemFinishedElsewhereRefreshesListAndRethrows(): Unit = runBlocking {
+        routes["GET /households/1/items"] = { ok("[${itemJson(1, "두부", 3.0)},${itemJson(2, "우유", 1.0)}]") }
+        repository.syncItems(hh)
+        assertEquals(setOf("두부", "우유"), cachedQuantities().keys)
+
+        routes["POST /households/1/items/1/consume"] = {
+            MockResponse().setResponseCode(409).setHeader("Content-Type", "application/json")
+                .setBody("""{"error":{"code":"ITEM_NOT_ACTIVE","message":"이미 소비되었거나 폐기된 품목입니다."}}""")
+        }
+        routes["GET /households/1/items"] = { ok("[${itemJson(2, "우유", 1.0)}]") }
+
+        val err = runCatching { repository.consumeItem(hh, 1) }.exceptionOrNull()
+        assertTrue("409 is rethrown: $err", err is retrofit2.HttpException && err.code() == 409)
+        assertEquals(
+            "error body is still readable for the message",
+            "이미 소비되었거나 폐기된 품목입니다.",
+            repository.extractErrorMessage(err as retrofit2.HttpException),
+        )
+        assertEquals(setOf("우유"), cachedQuantities().keys)
+    }
+
     /** `냉장고에 넣기` 뒤 목록 동기화가 끊겨도 성공으로 끝나고, 입고한 장보기 항목은 기기에서도 지워진다 */
     @Test
     fun moveToInventorySucceedsWhenFollowUpSyncFails(): Unit = runBlocking {

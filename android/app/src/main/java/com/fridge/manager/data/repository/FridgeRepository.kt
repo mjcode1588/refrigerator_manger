@@ -735,21 +735,39 @@ class FridgeRepository @Inject constructor(
         remainingQuantity: Double? = null,
         note: String? = null,
     ) {
-        val updated = apiService.consumeItem(
-            householdId,
-            itemId,
-            ConsumeItemRequest(
-                amount = amount,
-                remainingQuantity = remainingQuantity,
-                note = note?.trim()?.takeIf { it.isNotEmpty() },
-            ),
-        )
+        val updated = refreshItemsIfStale(householdId) {
+            apiService.consumeItem(
+                householdId,
+                itemId,
+                ConsumeItemRequest(
+                    amount = amount,
+                    remainingQuantity = remainingQuantity,
+                    note = note?.trim()?.takeIf { it.isNotEmpty() },
+                ),
+            )
+        }
         upsertItem(householdId, updated)
     }
 
     suspend fun discardItem(householdId: Long, itemId: Long) {
-        val updated = apiService.discardItem(householdId, itemId)
+        val updated = refreshItemsIfStale(householdId) { apiService.discardItem(householdId, itemId) }
         upsertItem(householdId, updated)
+    }
+
+    /**
+     * Phase 78: 다른 가족이 먼저 소비·폐기·삭제한 품목에 동작하면 서버가 `409`(`ITEM_NOT_ACTIVE`·`LOT_NOT_ACTIVE`)나
+     * `404`로 거절한다. 오류는 그대로 던지되(문구는 화면이 오류 본문에서 읽음) 그 전에 품목 목록을 다시 받아
+     * 끝난 품목이 화면에 남아 같은 오류가 반복되지 않게 한다.
+     */
+    private suspend fun <T> refreshItemsIfStale(householdId: Long, block: suspend () -> T): T {
+        return try {
+            block()
+        } catch (err: HttpException) {
+            if (err.code() == 404 || err.code() == 409) {
+                syncQuietly("items") { syncItems(householdId) }
+            }
+            throw err
+        }
     }
 
     // ---- Phase 36: 품목 묶음(로트). 모두 갱신된 품목을 캐시에 반영하고 품목 상태를 돌려준다. ----
@@ -768,34 +786,36 @@ class FridgeRepository @Inject constructor(
         remainingQuantity: Double? = null,
         note: String? = null,
     ): String {
-        val updated = apiService.consumeItemLot(
-            householdId,
-            itemId,
-            lotId,
-            ConsumeItemRequest(
-                amount = amount,
-                remainingQuantity = remainingQuantity,
-                note = note?.trim()?.takeIf { it.isNotEmpty() },
-            ),
-        )
+        val updated = refreshItemsIfStale(householdId) {
+            apiService.consumeItemLot(
+                householdId,
+                itemId,
+                lotId,
+                ConsumeItemRequest(
+                    amount = amount,
+                    remainingQuantity = remainingQuantity,
+                    note = note?.trim()?.takeIf { it.isNotEmpty() },
+                ),
+            )
+        }
         upsertItem(householdId, updated)
         return updated.status
     }
 
     suspend fun openItemLot(householdId: Long, itemId: Long, lotId: Long, input: OpenLotInput): String {
-        val updated = apiService.openItemLot(householdId, itemId, lotId, input.toRequest())
+        val updated = refreshItemsIfStale(householdId) { apiService.openItemLot(householdId, itemId, lotId, input.toRequest()) }
         upsertItem(householdId, updated)
         return updated.status
     }
 
     suspend fun updateItemLot(householdId: Long, itemId: Long, lotId: Long, input: LotUpdateInput): String {
-        val updated = apiService.updateItemLot(householdId, itemId, lotId, input.toRequest())
+        val updated = refreshItemsIfStale(householdId) { apiService.updateItemLot(householdId, itemId, lotId, input.toRequest()) }
         upsertItem(householdId, updated)
         return updated.status
     }
 
     suspend fun discardItemLot(householdId: Long, itemId: Long, lotId: Long): String {
-        val updated = apiService.discardItemLot(householdId, itemId, lotId)
+        val updated = refreshItemsIfStale(householdId) { apiService.discardItemLot(householdId, itemId, lotId) }
         upsertItem(householdId, updated)
         return updated.status
     }
