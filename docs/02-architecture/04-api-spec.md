@@ -516,7 +516,7 @@
 - `quotas`: `/status`와 동일한 3개 버킷 (예시는 1개만 표기). 무료 한도는 서버 전체 기준입니다.
 - `recent_runs`: **현재 가구**의 추천 실행만 최신순으로 반환합니다(타 가구 사용 내역 미노출). `usage_summary`는 2)와 같은 스키마이며 목록에서도 `breakdown`을 포함합니다.
 - `quota_reset_timezone`: OpenAI 버킷 리셋 기준 시간대(`OPENAI_QUOTA_RESET_TIMEZONE`, 기본 `"UTC"`). `gemini_free`는 `GEMINI_QUOTA_RESET_TIMEZONE`(기본 `America/Los_Angeles`) 기준이며, **버킷별 정확한 리셋 시각은 각 `quotas[].resets_at`**을 따릅니다.
-- `resets_at`: 모든 버킷 중 가장 이른 다음 리셋 시각.
+- `resets_at`: **쓸 수 있는 버킷(`configured`이고 `token_limit` > 0)** 중 가장 이른 다음 리셋 시각(Phase 104). 쓸 수 있는 버킷이 없으면 전체 버킷 중 가장 이른 시각.
 
 **6) 에러 코드 `429 AI_FREE_QUOTA_EXHAUSTED`**:
 ```json
@@ -579,6 +579,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 104** — `/usage`의 `resets_at`은 설정되고 한도가 있는 버킷만 보고 계산(설정 안 된 OpenAI 버킷의 UTC 자정이 Gemini 초기화보다 앞서 보이던 문제) | `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | **Phase 103** — `GET /feedback`의 `status`는 한 값만 받음을 명시, CLI·받은 편지함 훅은 `OPEN`·`IN_PROGRESS`를 따로 조회해 합침(서버 변경 없음) | `scripts/fetch_feedback.py`, `scripts/check_inbox_hook.py` |
 | 2026-12-15 | **Phase 99** — 코드와 맞춤: 메뉴 추천 하루 횟수 1회 → `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`(기본 3회, `0` 무제한), 인증 공통 오류(`401 USER_NOT_FOUND` 등), 가입·로그인 `503 AUTH_BUSY`·`400 INVALID_NICKNAME`·`400 INVALID_PASSWORD`, 갱신 `401 INVALID_REFRESH_TOKEN`·`404 USER_NOT_FOUND`, 로그아웃 본문·`403`, 장소 `PARENT_LOCATION_NOT_FOUND`·`LOCATION_CYCLE_DETECTED`·`MOVE_TARGET_REQUIRED`·`INVALID_MOVE_TARGET`, 카테고리 `CATEGORY_NOT_FOUND`·`INVALID_MOVE_TARGET`, 품목·장보기 `400 INVALID_CATEGORY`, AI 호출 오류 코드 표(동기 HTTP·비동기 `error_code`), `404 RELEASE_NOT_FOUND`·최신 버전 응답 `min_android_version_code`, 진단 본문 32,768자 자름·`400 EMPTY_DIAGNOSTIC_REPORT`, 의견 `400 INVALID_FEEDBACK`·`404 FEEDBACK_NOT_FOUND`, 냉장고로 옮기기 `location_id` 필수, `GET /media/upload/{key}` 호환 경로(실제로는 항상 `400 INVALID_MEDIA_KEY`), 장소 목록 `format` 기본 `tree`(API 변경 없음) | `server/src/auth.rs`, `server/src/routes/auth.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/services/categories.rs`, `server/src/ai/agent.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/releases.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/feedback.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/media.rs` |
 | 2026-12-15 | **Phase 91** — 모든 문자열 NUL 문자 `422 string_pattern_mismatch`, 가구 생성·참여 사용자당 20개 상한 `409 HOUSEHOLD_LIMIT_REACHED`, 장보기 추가 가구당 500개 상한 `409 SHOPPING_LIMIT_REACHED`, 참여 시 잠금 뒤 초대 재확인(`404`·만료), 장보기 수정 최신 값 유지·삭제 `404`·기록 한 번 | `server/src/extract.rs`, `server/src/routes/households.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs` |

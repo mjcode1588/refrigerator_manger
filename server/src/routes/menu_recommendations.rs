@@ -24,9 +24,9 @@ use crate::ai::quota::{
     ensure_free_quota_available, get_quota_statuses, resolve_provider_preference, summarize_usage,
 };
 use crate::ai::schema::{
-    AddMissingToShoppingResponse, AgentOutput, AiMenuStatusResponse, AiUsageResponse, AiUsageRun,
-    MenuRecommendationRequest, MenuRecommendationResponse, UsageSummary, parse_add_to_shopping,
-    truncate_chars,
+    AddMissingToShoppingResponse, AgentOutput, AiMenuStatusResponse, AiQuotaBucketStatus,
+    AiUsageResponse, AiUsageRun, MenuRecommendationRequest, MenuRecommendationResponse,
+    UsageSummary, parse_add_to_shopping, truncate_chars,
 };
 use crate::auth::HouseholdMember;
 use crate::config::AI_MENU_STALE_RUNNING_JOB_MINUTES;
@@ -758,6 +758,18 @@ async fn get_ai_menu_status(
     .into_response())
 }
 
+/// Phase 104: 가장 빠른 초기화 시각은 쓸 수 있는 칸(설정됨·한도 > 0)만 봅니다.
+/// 설정 안 된 칸이나 한도 0으로 끈 칸의 초기화 시각(예: OpenAI UTC 자정 = 09:00 KST)을
+/// 보여 주면 실제 초기화(예: Gemini 17:00 KST)와 어긋납니다. 쓸 수 있는 칸이 없으면 전체 중 최솟값.
+fn earliest_usable_reset(quotas: &[AiQuotaBucketStatus]) -> Option<DateTime<Utc>> {
+    quotas
+        .iter()
+        .filter(|q| q.configured && q.token_limit > 0)
+        .map(|q| q.resets_at)
+        .min()
+        .or_else(|| quotas.iter().map(|q| q.resets_at).min())
+}
+
 async fn get_ai_usage(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -775,11 +787,7 @@ async fn get_ai_usage(
     let summaries = summarize_usage(&mut tx, &ids).await?;
     let nicknames = load_nicknames(&mut tx, &rows).await?;
     tx.commit().await?;
-    let resets_at = quotas
-        .iter()
-        .map(|q| q.resets_at)
-        .min()
-        .unwrap_or_else(utc_now);
+    let resets_at = earliest_usable_reset(&quotas).unwrap_or_else(utc_now);
     Ok(Json(AiUsageResponse {
         routing_strategy: resolve_provider_preference(&settings, None),
         strict_free_tier_guard: settings.ai_strict_free_tier_guard,
@@ -1111,4 +1119,59 @@ async fn add_missing_ingredients_to_shopping(
 /// 장보기 이름 비교 키: 앞뒤 공백 제거·소문자 (한글은 그대로).
 fn shopping_name_key(name: &str) -> String {
     name.trim().to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bucket(configured: bool, token_limit: i64, hour: u32) -> AiQuotaBucketStatus {
+        AiQuotaBucketStatus {
+            bucket: "b".into(),
+            label: "b".into(),
+            model_name: "m".into(),
+            configured,
+            token_limit,
+            tokens_used: 0,
+            tokens_remaining: token_limit,
+            token_usage_percent: 0.0,
+            request_limit: None,
+            requests_used: 0,
+            requests_remaining: None,
+            search_limit: 0,
+            searches_used: 0,
+            searches_remaining: 0,
+            status: if configured {
+                "AVAILABLE"
+            } else {
+                "UNCONFIGURED"
+            }
+            .into(),
+            resets_at: Utc.with_ymd_and_hms(2026, 12, 16, hour, 0, 0).unwrap(),
+        }
+    }
+
+    #[test]
+    fn earliest_reset_skips_unconfigured_and_disabled_buckets() {
+        // OpenAI 미설정(UTC 0시) · 한도 0(UTC 0시) · Gemini(UTC 8시 = 17:00 KST)
+        let quotas = vec![
+            bucket(false, 100, 0),
+            bucket(true, 0, 0),
+            bucket(true, 100, 8),
+        ];
+        assert_eq!(
+            earliest_usable_reset(&quotas),
+            Some(Utc.with_ymd_and_hms(2026, 12, 16, 8, 0, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn earliest_reset_falls_back_to_all_buckets() {
+        let quotas = vec![bucket(false, 100, 3), bucket(true, 0, 1)];
+        assert_eq!(
+            earliest_usable_reset(&quotas),
+            Some(Utc.with_ymd_and_hms(2026, 12, 16, 1, 0, 0).unwrap())
+        );
+        assert_eq!(earliest_usable_reset(&[]), None);
+    }
 }
