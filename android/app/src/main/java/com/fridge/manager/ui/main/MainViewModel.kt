@@ -157,14 +157,20 @@ class MainViewModel @Inject constructor(
         .flatMapLatest { repository.observeFlatLocations(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val activeItems: StateFlow<List<FoodItem>> = combine(
+    // Phase 98: 로컬 DB에서 실제로 읽은 목록과 그 가구 번호. `null` 이면 아직 읽기 전(복원 직후 자리표시).
+    val activeItemsSnapshot: StateFlow<HouseholdListSnapshot<FoodItem>?> = combine(
         currentHouseholdId.filterNotNull(),
         notificationSettings.map { it.alertDays }.distinctUntilChanged(),
         kstToday.today,
     ) { householdId, alertDays, today -> Triple(householdId, alertDays, today) }
         .flatMapLatest { (householdId, alertDays, today) ->
             repository.observeActiveItems(householdId, alertDays, today)
+                .map { HouseholdListSnapshot(householdId, it) }
         }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val activeItems: StateFlow<List<FoodItem>> = activeItemsSnapshot
+        .map { it?.items.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val categories: StateFlow<List<HouseholdCategory>> = currentHouseholdId
@@ -172,9 +178,16 @@ class MainViewModel @Inject constructor(
         .flatMapLatest { repository.observeCategories(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val shoppingItems: StateFlow<List<ShoppingItem>> = currentHouseholdId
+    // Phase 98: 장보기 목록도 실제로 읽은 가구 번호와 함께 둔다(복원된 편집 대상 정리용).
+    val shoppingItemsSnapshot: StateFlow<HouseholdListSnapshot<ShoppingItem>?> = currentHouseholdId
         .filterNotNull()
-        .flatMapLatest { repository.observeShoppingItems(it) }
+        .flatMapLatest { householdId ->
+            repository.observeShoppingItems(householdId).map { HouseholdListSnapshot(householdId, it) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val shoppingItems: StateFlow<List<ShoppingItem>> = shoppingItemsSnapshot
+        .map { it?.items.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _households = MutableStateFlow<List<HouseholdInfo>>(emptyList())

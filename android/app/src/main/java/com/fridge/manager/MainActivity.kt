@@ -82,6 +82,7 @@ import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.ui.components.ConnectionStatusBanner
 import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
+import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.core.notification.ExpiryNotificationLaunch
 import com.fridge.manager.core.notification.NotificationHelper
@@ -162,6 +163,9 @@ class MainActivity : ComponentActivity() {
                 val activeItems by vm.activeItems.collectAsState()
                 val activities by vm.activities.collectAsState()
                 val shoppingItems by vm.shoppingItems.collectAsState()
+                // Phase 98: 실제로 읽은 목록(가구 번호 포함) — 복원된 시트 대상이 끝내 없을 때 지우는 데 쓴다
+                val activeItemsSnapshot by vm.activeItemsSnapshot.collectAsState()
+                val shoppingItemsSnapshot by vm.shoppingItemsSnapshot.collectAsState()
                 val menuRecommendations by vm.menuRecommendations.collectAsState()
                 val isGeneratingMenu by vm.isGeneratingMenu.collectAsState()
                 val isAddingMissing by vm.isAddingMissing.collectAsState()
@@ -756,6 +760,20 @@ class MainActivity : ComponentActivity() {
                             },
                         ) { padding ->
                             val currentHousehold = households.find { it.id == householdId }
+                            val loadedItemIds = remember(householdId, activeItemsSnapshot) {
+                                RestoredSheetTarget.loadedIdsFor(
+                                    householdId,
+                                    activeItemsSnapshot?.householdId,
+                                    activeItemsSnapshot?.items.orEmpty(),
+                                ) { it.id }
+                            }
+                            val loadedShoppingIds = remember(householdId, shoppingItemsSnapshot) {
+                                RestoredSheetTarget.loadedIdsFor(
+                                    householdId,
+                                    shoppingItemsSnapshot?.householdId,
+                                    shoppingItemsSnapshot?.items.orEmpty(),
+                                ) { it.id }
+                            }
                             // Phase 30: 하단 바 여백을 소비 처리해 등록 페이지의 imePadding 이 중복 적용되지 않게 한다
                             Column(Modifier.padding(padding).consumeWindowInsets(padding)) {
                             // Phase 84: 저장된 목록 보기 중에는 연결 상태(점검 안내 포함)를 상단 배너로 알린다
@@ -808,6 +826,7 @@ class MainActivity : ComponentActivity() {
                                             locationsTree = locationsTree,
                                             flatLocations = flatLocations,
                                             items = activeItems,
+                                            loadedItemIds = loadedItemIds,
                                             expiringOnlyInitial = openExpiring,
                                             isRefreshing = isRefreshing,
                                             syncError = syncError,
@@ -850,6 +869,7 @@ class MainActivity : ComponentActivity() {
                                         TAB_SHOPPING -> ShoppingListScreen(
                                             householdName = currentHousehold?.name ?: "우리집",
                                             items = shoppingItems,
+                                            loadedItemIds = loadedShoppingIds,
                                             categories = categories,
                                             flatLocations = flatLocations,
                                             isRefreshing = isShoppingRefreshing,

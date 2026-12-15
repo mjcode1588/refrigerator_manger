@@ -327,6 +327,13 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase96PoliciesTest' --tests '*Phase96DownloadTest' --tests '*InAppApkUpdaterTest'`
 - 내려받기 중 화면 회전(진행 표시 유지), 준비 중 안내의 `다시 확인`, 실패 뒤 `다시 시도`가 정보를 다시 받는지는 사이드로드 빌드 실기기에서 확인합니다.
 
+### 3.22 프로세스 종료 뒤 메뉴 추천 입력 복원·복원된 시트 대상 정리 테스트 (Phase 98, `src/test`)
+
+- **`Phase98PoliciesTest`(9개, 순수 JVM)**: 가구를 아직 모르면 저장한 값 그대로·같은 가구면 고른 재료와 추천 유지·저장한 가구와 다르면 기본값(가구별 기억한 추천, 가구 지역)·가구를 모를 때 저장한 값은 정해진 가구의 값으로 이어 씀·지역은 직접 고치지 않았을 때만 가구 지역을 따라감·맞춘 결과를 다시 맞춰도 같음(`TodayMenuHouseholdInputs.reconcile`), 목록을 읽기 전에는 대상을 지우지 않고 읽은 뒤 없으면 한 번도 나타나지 않았어도 지움(`RestoredSheetTarget.shouldClear`), 다른 가구의 목록이거나 아직 읽기 전이면 읽은 목록으로 보지 않음(`RestoredSheetTarget.loadedIdsFor`).
+- **`Phase98SavedStateTest`(1개, Robolectric)**: 메뉴 추천 입력(저장한 가구 번호·고른 재료·고른 추천·지역·직접 고침 여부, 번호 없음 포함) 저장 변환 왕복(`TodayMenuHouseholdInputs.Saver`).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase98PoliciesTest' --tests '*Phase98SavedStateTest'`
+- `활동 유지 안 함`으로 메뉴 추천 재료·추천 칩·고친 지역이 복원 뒤에도 남는지, 다른 기기에서 지운 품목·장보기 항목의 수정 시트를 연 채 앱이 종료된 뒤 다시 열면 숨은 시트 상태가 정리되는지는 실기기에서 확인합니다(Compose 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -406,6 +413,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 98 반영** — 3.22절 신설(10개: `Phase98PoliciesTest` 9, `Phase98SavedStateTest` 1). 전체 `testDebugUnitTest` 504개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase98PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase98SavedStateTest.kt`)
 - **2026-12-15**: **Phase 97 반영** — 통합 1개(`phase97_runtime.rs`: APK 응답 gzip 제외·`Content-Length` 유지, JSON 목록은 gzip), 단위 1개(사진 보관 일수 최소 1일). 단위 72개 + 통합 234개 = 306개, SQLite·PostgreSQL 16 각각 통과. `Caddyfile`은 Caddy 2.8.4 `caddy validate`로 확인.
 - **2026-12-15**: **Phase 96 반영** — 3.21절 신설(9개: `Phase96PoliciesTest` 5, `Phase96DownloadTest` 4). 전체 `testDebugUnitTest` 494개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/update/Phase96PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/Phase96DownloadTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/InAppApkUpdaterTest.kt`)
 - **2026-12-15**: **Phase 95 반영** — `health.rs`에 `latest.json` versionCode `0`·`-3`·`3000000000`·`true`를 최신 정보 없음으로 보는지 확인 추가(테스트 수 변화 없음, SQLite·PostgreSQL 16 각각 304개 통과). 배포 워크플로 변경은 YAML 파싱과 셸 조각 로컬 확인.

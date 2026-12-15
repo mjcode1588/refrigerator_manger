@@ -315,6 +315,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **진행 중 추천 기억**: 확인 중인 추천(가구 id·추천 id·기억한 시각)을 기기 설정 저장소에 남깁니다. 앱을 다시 켰을 때 지금 고른 가구와 같으면 새로 요청하지 않고 바로 이어서 확인하고(이미 실패·삭제로 끝났으면 목록만 다시 받음), 다른 가구면 그 가구에서 `다시 시도`할 때 확인합니다. 성공·실패로 끝나거나 24시간이 지나거나 로그아웃하면 지웁니다.
 - **늦은 목록**: 목록 새로고침을 시작한 뒤 이 기기에서 성공한 추천이 늦게 온 응답에 없으면 지우지 않고 앞에 남깁니다.
 - **접근성·링크**: 부족 재료 체크박스 이름 `{재료} 장보기 선택`, `임박 재료 우선 활용` 행 전체가 스위치, 작은 버튼·레시피 링크 48dp. 레시피·영상 링크를 열 앱이 없으면 `링크를 열 수 있는 앱이 없어요`를 보여 주고 영상 창은 그대로 둡니다.
+- **프로세스 종료 뒤 가구별 입력 (Phase 98)**: 고른 재료·고른 추천 칩·지역 입력은 저장 키 없이 저장한 가구 번호와 함께 보존합니다. 복원 직후 가구 정보가 아직 없어도 값을 버리지 않고, 가구가 정해졌는데 저장한 가구와 다르면 기본값으로 되돌립니다. 지역 입력은 직접 고치지 않았을 때만 가구 지역(설정에서 바꾼 값 포함)을 따라갑니다(`TodayMenuHouseholdInputs`).
 
 ---
 
@@ -348,3 +349,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-15 | Phase 86 — 워커 호출이 요청을 보낸 뒤 끊기거나(워커 메모리 부족 종료 등) 사용량 없는 깨진 응답이면 예약 추정치 기록, 워커 토큰 앞뒤 공백 제거, 품목 2000개·제한 시간 3600초 상한, 워커 오류 원문(`hint`·`error_type`)을 사용자 오류에서 제거 | `server/src/ai/worker.rs`, `server/src/ai/agent.rs` |
 | 2026-12-15 | Phase 87 — Python 워커: 마감이 있으면 OpenAI SDK 재시도 0회·호출 제한 시간 `min(기본, 남은 시간 − 1.5초)`, Gemini·다이소 호출 제한 시간도 남은 시간으로 줄이고 시도마다 마감 확인, 동시 실행 상한 `PY_AI_WORKER_MAX_CONCURRENCY`(기본 1, 넘으면 `503 WORKER_BUSY` → `fast` 대체), 마감은 요청을 받은 시각부터, 토큰 없는 로컬은 루프백 요청만 허용, 본문 상한 `PY_AI_WORKER_MAX_BODY_BYTES`(기본 2MB, `413 PAYLOAD_TOO_LARGE`) | `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/core/config.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py`, `legacy/fastapi-server/app/services/gemini_client.py`, `legacy/fastapi-server/app/services/daiso_mcp_client.py` |
 | 2026-12-15 | Phase 94 — 탭별 저장 상태로 추천 조건·고른 재료·고른 추천 칩 보존(`rememberSaveable`), 무료 AI 없음 안내에 초기화 시각, 진행 중 추천을 설정 저장소에 기억해 다시 켜면 새 요청 없이 이어서 확인(24시간·로그아웃 때 삭제), 늦은 목록 새로고침이 방금 성공한 추천을 지우지 않음, 부족 재료 체크박스·임박 재료 스위치 이름·48dp, 링크 열 앱 없음 안내 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
+| 2026-12-15 | Phase 98 — 프로세스 종료 뒤 고른 재료·고른 추천·지역 입력이 가구가 정해지는 순간 초기화되던 문제: 가구 번호와 값을 함께 키 없이 저장하고 가구가 다를 때만 기본값, 지역은 직접 고치지 않았을 때만 가구 지역을 따름 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
