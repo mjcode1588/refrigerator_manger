@@ -1483,12 +1483,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `item_lots.rs`에 3개 추가(`patch_lowering_quantity_records_deducted_lots`·`partial_open_split_reduces_original_initial_quantity`·`merge_overflow_reports_request_item_location`), `finished_items_expiry_none_and_quantity_rounding`에 소비 0(품목·묶음) 활동 없음·메모·`updated_at` 그대로 검사 추가. SQLite·PostgreSQL 각 347개 통과.
 - 보류: 묶음 단위 월별 통계(정의 변경 — 사용자 결정 필요), 끝난 품목 PATCH의 수량·기한 변경 허용(기존 의도)
 
+### Phase 119: 로그·개인정보 — 동기 AI 오류의 공급자 원문, AI 작업 요청 id, 워커 로그 설정, 메뉴 이름 로그, 오류 원문 정리, 패닉 로그, 중복 키 오류 수준 (서버·워커)
+2026-12-15 로그·개인정보 점검 결과입니다. Rust 로그에 비밀번호·토큰·가입·초대 코드·IP 없음, 요청 로그는 경로·상태·시간·요청 id만, Caddy 접근 로그 꺼짐, 500 응답에 내부 정보 없음, 공급자 키는 헤더로만 전송.
+- [ ] **동기 AI 오류의 공급자 원문(중간)**: 동기 추천 실패 응답 `details.hint`에 공급자 오류 원문(가림 규칙이 Gemini `AIza…` 키·가려진 OpenAI 키 형식을 놓침)이 그대로 → 응답에서 `hint` 등 내부 값 제거(로그에만), 가림 규칙에 `AIza…` 추가
+- [ ] **AI 작업 요청 id(중간)**: 백그라운드 AI 작업 로그에 요청 id·추천 id가 없어 동시에 돈 작업을 구분 못 함, 워커 호출에 `X-Request-ID` 없음 → 작업을 요청 id 범위·추적 구간으로 실행, 워커에 요청 id 전달·로그에 포함
+- [ ] **워커 로그 설정(중간)**: 워커에 로그 설정이 없어 info 로그가 버려지고 나머지도 수준·이름 없이 출력 → `logging.basicConfig`
+- [ ] **메뉴 이름 로그(낮음)**: 냉장고만 모드에서 버린 메뉴 이름(가구 재고 기반)을 info로 기록 → 개수·순번만
+- [ ] **오류 원문 정리(낮음)**: 공급자 오류 원문을 가림·길이 제한 없이 로그에 남김(프록시 HTML 전체 등) → 가림·500자 제한
+- [ ] **패닉 로그(낮음)**: 처리기 패닉의 내용이 로그에 없음, AI 작업 패닉 이중 기록 → 패닉 내용 포함, 중복 제거
+- [ ] **중복 키 오류 수준(낮음)**: 처리되는 중복 키 충돌도 ERROR로 기록 → 중복 키는 debug
+- [ ] **워커 대체 사유(낮음)**: 워커 실패 후 대체할 때 단계·힌트가 빠져 원인을 알 수 없음 → 가린 단계·힌트를 로그 사유에
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), 워커 ruff·pytest
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 119 등록(구현 전)** — 로그·개인정보 점검: 동기 AI 오류의 공급자 원문, AI 작업 요청 id, 워커 로그 설정, 메뉴 이름 로그, 오류 원문 정리, 패닉 로그, 중복 키 오류 수준, 워커 대체 사유. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 118 구현** — 서버: 반올림한 소비량 0인 품목·묶음 소비는 아무것도 바꾸지 않고(활동·메모·`updated_at` 그대로) 현재 상태 `200`, 묶음 여러 개 품목의 PATCH 수량 감소 활동에 FIFO 차감 묶음 `lots`(`CONSUMED`와 같은 형식), 일부 개봉으로 나눈 원래 묶음 `initial_quantity = max(처음 - 개봉, 남은)`, 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`(묶음 추가는 `["body","quantity"]` 유지), 월별 통계가 품목의 마지막 처리 기준임을 문서에 명시. SQLite·PostgreSQL 각 347개 통과. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/item_lots.rs`, `docs/03-features/06-item-lots.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 118 등록(구현 전)** — 품목·묶음 수량 검토: 소비 0 기록, 수량 줄이기 묶음 기록, 일부 개봉 처음 수량, 합치기 오류 위치, 월별 통계 기준 문서화. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 117 구현** — 묶음 화면: 묶음별 진행 중 표시(`InFlightKeys`, `"$itemId:$lotId"`)로 같은 묶음 반복 요청 무시·`남은 양 기록`·개봉·수정·폐기 버튼 막기, 개봉·수정·폐기·추가 창은 Phase 116 저장 결과(`lot-open`·`lot-edit`·`lot-discard`·`lot-add`)로 성공했을 때만 닫고 실패 문구는 창 안에(회전 뒤에도 같음), 묶음 창·입력·카드 입력 `rememberSaveable`(묶음 id로 찾고 사라지면 닫기), 남은 양 소수 2자리 반올림 값으로 검사·전송·문구, `INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY` `422`와 묶음 추가 `404`에도 품목 다시 받기(오류 본문은 소비하지 않고 읽음), 묶음 날짜 1900-01-01~9999-12-31 범위 안내, 묶음 행 버튼 역할·동작 이름·펼침 상태·메모 합치기. `testDebugUnitTest` 644개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase117Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
