@@ -744,13 +744,22 @@ fn ensure_fridge_only_menus_raises_422() {
     assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
     assert_eq!(err.details["quota_consumed"], false);
     assert_eq!(err.details["selected_item_ids"], json!([3]));
+    // Phase 115: 일반 요청은 메뉴가 있으면 통과, 0개면 NO_MENU_FOUND(422, 한도 미차감).
     assert!(
         ensure_fridge_only_menus(
-            &output("서울", vec![]),
+            &output("서울", vec![RecommendedMenu::new("김치찌개", "요약")]),
             &MenuRecommendationRequest::default()
         )
         .is_ok()
     );
+    let err = ensure_fridge_only_menus(
+        &output("서울", vec![]),
+        &MenuRecommendationRequest::default(),
+    )
+    .unwrap_err();
+    assert_eq!(err.status.as_u16(), 422);
+    assert_eq!(err.code, "NO_MENU_FOUND");
+    assert_eq!(err.details["quota_consumed"], false);
 }
 
 #[test]
@@ -1939,4 +1948,41 @@ async fn synthesis_timeout_records_reservation_estimate() {
         "{:?}",
         roles(&ctx)
     );
+}
+
+/// Phase 115: 일반 요청의 최종 메뉴가 0개면 NO_MENU_FOUND(422)로 실패하고, 사용량은 그대로 기록한다.
+#[tokio::test]
+async fn fast_pipeline_empty_menus_raise_no_menu_found_and_record_usage() {
+    let s = fast_live_settings(|_| {});
+    let fakes = Fakes::new(AgentOutput::with_menus("대한민국", vec![]), None);
+    let svc = fakes.services(s.clone());
+    let store = Arc::new(MemoryUsageStore::default());
+    let mut ctx = ctx_for(&s, store.clone(), None);
+    let err = generate(
+        &svc,
+        &s,
+        &household("서울", None),
+        &pipeline_items(),
+        &MenuRecommendationRequest::default(),
+        None,
+        &mut ctx,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "NO_MENU_FOUND");
+    assert_eq!(err.status.as_u16(), 422);
+    assert_eq!(err.details["quota_consumed"], false);
+    assert_eq!(fakes.openai.calls().len(), 1);
+    assert!(!store.snapshot().is_empty(), "usage must still be recorded");
+}
+
+#[test]
+fn validate_for_storage_rejects_empty_menus() {
+    let err = validate_for_storage(&output("서울", vec![]), Some(1)).unwrap_err();
+    assert_eq!(err.code, "NO_MENU_FOUND");
+    assert_eq!(err.status.as_u16(), 422);
+    let mut fridge = output("서울", vec![]);
+    fridge.fridge_only = true;
+    let err = validate_for_storage(&fridge, Some(1)).unwrap_err();
+    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
 }

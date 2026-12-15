@@ -305,6 +305,7 @@
 | `400` | `INVALID_SELECTED_ITEMS` | `selected_item_ids` 중 현재 가구 소속이 아니거나 `ACTIVE` 상태가 아닌 `item_id` 포함 (타 가구 IDOR 차단) | 미차감 |
 | `400` | `EMPTY_FRIDGE_INVENTORY` | `fridge_only=true` 요청 시 가구에 `ACTIVE` 재고가 0건인 경우 | 미차감 |
 | `422` | `NO_FRIDGE_ONLY_MENU_FOUND` | `fridge_only=true`에서 냉장고 재료 + 기본 양념만으로 조리 가능한 메뉴가 0건인 경우 (비동기 모드에서는 `status="FAILED"` 반환) | 미차감 |
+| `422` | `NO_MENU_FOUND` | 일반 요청(`fridge_only=false`)에서 검증 뒤 최종 메뉴가 0건인 경우 (Phase 115, `details`: `fridge_only=false`, `quota_consumed=false`, 비동기 모드에서는 `status="FAILED"`, 그때까지의 AI 사용량은 기록) | 미차감 |
 | `429` | `AI_DAILY_LIMIT_REACHED` | 당일(KST) 가구당 허용 횟수(`RUNNING`/`SUCCEEDED`) 도달 | - |
 | `504` | `AI_TIMEOUT` | 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준 5분보다 항상 30초 이상 짧게 보정) 초과 (Phase 56, 비동기 모드에서는 `status="FAILED"`) | 미차감 |
 | `504` | `AI_JOB_STALE` | 작업이 끝나기 전에 오래된 작업 정리(`RUNNING` 5분 초과)로 이미 `FAILED` 처리된 경우. 늦게 끝난 결과는 저장하지 않음 (Phase 56) | 미차감 |
@@ -586,6 +587,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 115** — 일반 요청의 최종 메뉴 0건을 `422 NO_MENU_FOUND`로 실패 처리(냉장고 전용 `NO_FRIDGE_ONLY_MENU_FOUND`와 같은 규칙: `FAILED` 기록·일일 한도 미차감·사용량 기록, 비동기는 `FAILED`), 저장 직전 검사도 메뉴 0건 거절 | `server/src/ai/agent.rs` |
 | 2026-12-15 | **Phase 111** — `ACCOUNT_LOCKED`에 남은 잠금 시간(문구의 분, `details.retry_after_seconds`) | `server/src/routes/auth.rs` |
 | 2026-12-15 | **Phase 109·108(서버)** — 입력 검증 규칙(1절)에 텍스트 정규화(형식 문자 제거·NFC·공백 제거, 정규화한 값으로 길이·중복·검색), 한 줄 필드 제어 문자 `422 string_pattern_mismatch`(여러 줄 필드는 줄바꿈·탭 허용, 진단은 지움), 날짜 `1900-01-01~9999-12-31`(`greater_than_equal`/`less_than_equal`), 카테고리 이름 대소문자 무시 중복, AI 부족 재료 장보기 추가 수량 공통 규칙(`greater_than`/`less_than_equal`), 공백뿐인 선택 필드 `null`·묶음 메모 공백 제거 뒤 길이, 사진 업로드 주소 크기 한도를 설정 값으로 검사 추가 | `server/src/text.rs`, `server/src/routes/items/common.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/src/routes/auth/fields.rs`, `server/src/ai/schema.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/categories.rs`, `server/src/routes/feedback.rs`, `server/src/routes/diagnostics/mod.rs` |
 | 2026-12-15 | **Phase 104** — `/usage`의 `resets_at`은 설정되고 한도가 있는 버킷만 보고 계산(설정 안 된 OpenAI 버킷의 UTC 자정이 Gemini 초기화보다 앞서 보이던 문제) | `server/src/routes/menu_recommendations.rs` |

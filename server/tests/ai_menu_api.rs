@@ -784,6 +784,64 @@ async fn no_fridge_only_menu_found_sync_422_and_async_failed_without_quota() {
     assert_eq!(retry.status, 201);
 }
 
+fn empty_stub(
+    _inv: &[fridge_server::ai::agent::InventoryRow],
+    _req: &fridge_server::ai::schema::MenuRecommendationRequest,
+    region: &str,
+    _marts: Option<&str>,
+) -> AgentOutput {
+    AgentOutput::with_menus(region, vec![])
+}
+
+/// Phase 115: 일반 요청의 최종 메뉴가 0개면 냉장고 전용과 같은 규칙 — 동기 422, 비동기 FAILED,
+/// 둘 다 `NO_MENU_FOUND`이며 오늘 횟수를 쓰지 않는다.
+#[tokio::test]
+async fn no_menu_found_sync_422_and_async_failed_without_quota() {
+    let mut app = TestApp::with_settings(stub_settings).await;
+    reconfigure(
+        &mut app,
+        |_| {},
+        |s| {
+            Fakes::new(AgentOutput::default(), None)
+                .services(s)
+                .with_stub_generator(Arc::new(empty_stub))
+        },
+    );
+    let (uid, token, hh) = new_user_household(&app, "빈결과유저", "빈결과가구").await;
+    add_item(&app, hh, uid, "양파", 2, "VEGETABLE").await;
+
+    let r = app.post(&menu_url(hh), Some(&token), json!({})).await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    let err = &r.json()["error"];
+    assert_eq!(err["code"], "NO_MENU_FOUND");
+    assert_eq!(
+        err["details"],
+        json!({"fridge_only": false, "quota_consumed": false})
+    );
+    let history = app.get(&menu_url(hh), Some(&token)).await.json();
+    assert_eq!(history[0]["status"], "FAILED");
+    assert_eq!(history[0]["error_code"], "NO_MENU_FOUND");
+    assert_eq!(history[0]["error_message"], err["message"]);
+    assert_eq!(status(&app, &token, hh).await["used_today"], 0);
+
+    let r = app
+        .post(
+            &format!("{}?async_mode=true", menu_url(hh)),
+            Some(&token),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 201);
+    let detail = wait_job(&app, &token, hh, r.json()["id"].as_i64().unwrap()).await;
+    assert_eq!(detail["status"], "FAILED");
+    assert_eq!(detail["error_code"], "NO_MENU_FOUND");
+    assert_eq!(status(&app, &token, hh).await["used_today"], 0);
+
+    reconfigure_plain(&mut app, |_| {});
+    let retry = app.post(&menu_url(hh), Some(&token), json!({})).await;
+    assert_eq!(retry.status, 201, "{}", retry.text());
+}
+
 fn panicking_stub(
     _inv: &[fridge_server::ai::agent::InventoryRow],
     _req: &fridge_server::ai::schema::MenuRecommendationRequest,

@@ -96,6 +96,8 @@ import androidx.compose.ui.semantics.semantics
 import com.fridge.manager.ui.main.ExternalLinkOpen
 import com.fridge.manager.ui.main.GpsCoordsSaver
 import com.fridge.manager.ui.main.NoFreeAiNotice
+import com.fridge.manager.ui.main.Phase115LinkPolicy
+import com.fridge.manager.ui.main.Phase115MenuFailure
 import com.fridge.manager.ui.main.NoFreeAiReset
 import com.fridge.manager.ui.main.TodayMenuHouseholdInputs
 import androidx.core.content.ContextCompat
@@ -648,6 +650,7 @@ fun TodayMenuScreen(
                         },
                         onDismiss = onDismissError,
                         onCopied = { onCopiedMessage("AI 오류 진단 정보를 클립보드에 복사했습니다.") },
+                        showBadge = Phase115MenuFailure.showBadge(lastMenuError),
                     )
                 }
             }
@@ -1130,7 +1133,8 @@ private fun RecommendedMenuCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = FreshKitchenColors.TextPrimary,
-                        maxLines = 2,
+                        // Phase 115: 펼치면 전체 제목
+                        maxLines = if (expanded) Int.MAX_VALUE else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -1182,13 +1186,15 @@ private fun RecommendedMenuCard(
                         YoutubeExternalLinkButton(onClick = { onOpenUrl(youtubeLink) })
                     }
 
-                    if (!menu.recipeUrl.isNullOrBlank()) {
+                    // Phase 115: 열 수 있는(안전한) 주소일 때만 링크 행 표시
+                    val recipeLink = Phase115LinkPolicy.linkOrNull(menu.recipeUrl)
+                    if (recipeLink != null) {
                         Row(
                             modifier = Modifier
                                 // Phase 94: 링크 행 터치 영역 48dp
                                 .minimumInteractiveComponentSize()
                                 .clip(FreshKitchenShapes.Control)
-                                .clickable(role = Role.Button) { onOpenUrl(menu.recipeUrl) }
+                                .clickable(role = Role.Button) { onOpenUrl(recipeLink) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1384,6 +1390,10 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextPrimary,
+                // Phase 115: 긴 재료 이름이 수량·D-day 를 밀어내지 않게 말줄임
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             Text(
                 text = qtyText,
@@ -1539,14 +1549,16 @@ private fun PriceOptionRow(
     option: PriceOption,
     onOpenUrl: (String) -> Unit,
 ) {
+    // Phase 115: 열 수 있는(안전한) 주소일 때만 눌리고 링크 아이콘 표시
+    val link = Phase115LinkPolicy.linkOrNull(option.url)
     Surface(
         shape = FreshKitchenShapes.Control,
         color = FreshKitchenColors.SurfaceWhite,
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (!option.url.isNullOrBlank()) {
-                    Modifier.clickable { onOpenUrl(option.url) }
+                if (link != null) {
+                    Modifier.clickable { onOpenUrl(link) }
                 } else {
                     Modifier
                 },
@@ -1587,7 +1599,7 @@ private fun PriceOptionRow(
                     fontWeight = FontWeight.Bold,
                     color = FreshKitchenColors.Primary,
                 )
-                if (!option.url.isNullOrBlank()) {
+                if (link != null) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.OpenInNew,

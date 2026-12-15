@@ -52,6 +52,7 @@ fun DiagnosticErrorBannerCard(
     onRetry: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onCopied: () -> Unit = {},
+    showBadge: Boolean = true, // Phase 115: 정상적인 결과(메뉴 없음·한도 등)는 `HTTP 4xx` 배지 없이
 ) {
     val clipboard = LocalClipboardManager.current
 
@@ -81,16 +82,18 @@ fun DiagnosticErrorBannerCard(
                         tint = FreshKitchenColors.ExpiredText,
                         modifier = Modifier.size(18.dp),
                     )
-                    Surface(
-                        shape = FreshKitchenShapes.Pill,
-                        color = FreshKitchenColors.ExpiredText,
-                    ) {
-                        Text(
-                            text = event.badgeLabel(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                    if (showBadge) {
+                        Surface(
+                            shape = FreshKitchenShapes.Pill,
+                            color = FreshKitchenColors.ExpiredText,
+                        ) {
+                            Text(
+                                text = event.badgeLabel(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                     event.elapsedMs?.let { ms ->
                         Text(
