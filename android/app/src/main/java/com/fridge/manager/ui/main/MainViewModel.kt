@@ -884,12 +884,13 @@ class MainViewModel @Inject constructor(
         if (!householdSetupFlag.tryStart()) return
         viewModelScope.launch {
             try {
-                runCatchingCancellable {
-                    repository.createHousehold(name, createDefaultLocations)
-                    _households.value = repository.fetchAndSelectHousehold()
-                    ensureNotificationScheduleSynced()
-                    refreshAll(force = false, showIndicator = false)
-                }.onFailure { _message.value = readableError(it, "가구 생성 실패") }
+                // Phase 111: 실패 문구는 만들기 요청 자체가 실패했을 때만
+                val created = runCatchingCancellable { repository.createHousehold(name, createDefaultLocations) }
+                    .getOrElse {
+                        _message.value = readableError(it, "가구 생성 실패")
+                        return@launch
+                    }
+                finishHouseholdSetup(created, isJoin = false)
             } finally {
                 householdSetupFlag.finish()
             }
@@ -900,16 +901,31 @@ class MainViewModel @Inject constructor(
         if (!householdSetupFlag.tryStart()) return
         viewModelScope.launch {
             try {
-                runCatchingCancellable {
-                    repository.joinHousehold(code)
-                    _households.value = repository.fetchAndSelectHousehold()
-                    ensureNotificationScheduleSynced()
-                    refreshAll(force = false, showIndicator = false)
-                }.onFailure { _message.value = readableError(it, "초대 참여 실패") }
+                val joined = runCatchingCancellable { repository.joinHousehold(code) }
+                    .getOrElse {
+                        _message.value = readableError(it, "초대 참여 실패")
+                        return@launch
+                    }
+                finishHouseholdSetup(joined, isJoin = true)
             } finally {
                 householdSetupFlag.finish()
             }
         }
+    }
+
+    /**
+     * Phase 111: 가구 만들기·참여가 성공한 뒤의 후속 작업. 사용자 정보 조회가 실패해도 가구는 이미 선택돼 있으므로
+     * 실패 문구 대신 부드러운 안내만 보이고, 만든·참여한 가구를 목록에 넣은 채 새로고침을 이어 간다.
+     */
+    private suspend fun finishHouseholdSetup(household: HouseholdInfo, isJoin: Boolean) {
+        runCatchingCancellable { repository.fetchAndSelectHousehold() }
+            .onSuccess { _households.value = it }
+            .onFailure {
+                _households.value = HouseholdSetupFollowUp.withHousehold(_households.value, household)
+                _message.value = HouseholdSetupFollowUp.message(isJoin)
+            }
+        runCatchingCancellable { ensureNotificationScheduleSynced() }
+        refreshAll(force = false, showIndicator = false)
     }
 
     fun refreshAll(force: Boolean = true, showIndicator: Boolean = false) {

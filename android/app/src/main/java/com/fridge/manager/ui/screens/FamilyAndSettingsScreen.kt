@@ -94,6 +94,7 @@ import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.theme.FreshKitchenColors
+import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.ActivityLogDate
 import com.fridge.manager.ui.main.HouseholdRolePolicy
 import com.fridge.manager.ui.main.InviteCodeDisplay
@@ -522,6 +523,8 @@ fun FamilyAndSettingsScreen(
         var isSavingProfile by remember { mutableStateOf(false) }
         var profileError by rememberSaveable { mutableStateOf<String?>(null) }
         val canRename = HouseholdRolePolicy.canRenameHousehold(householdRole)
+        val nicknameHint = RegisterInputRules.lineTextHint(nicknameInput, "닉네임")
+        val householdHint = RegisterInputRules.lineTextHint(householdInput, "냉장고 이름")
 
         ModalBottomSheet(
             onDismissRequest = { showProfileSheet = false },
@@ -544,22 +547,32 @@ fun FamilyAndSettingsScreen(
                 )
                 OutlinedTextField(
                     value = nicknameInput,
-                    onValueChange = { nicknameInput = it },
+                    // Phase 111: 서버 한도(100자)까지만 받고, 제어 문자는 안내
+                    onValueChange = { nicknameInput = RegisterInputRules.limitCodePoints(it) },
                     label = { Text("내 닉네임") },
                     singleLine = true,
+                    isError = nicknameHint != null,
+                    supportingText = nicknameHint?.let { hint -> { Text(hint) } },
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 // Phase 93: 방장이 아니면 냉장고 이름은 읽기 전용(서버가 `403`으로 거절)
                 OutlinedTextField(
                     value = if (canRename) householdInput else householdName,
-                    onValueChange = { householdInput = it },
+                    onValueChange = { householdInput = RegisterInputRules.limitCodePoints(it) },
                     label = { Text("냉장고(가구) 이름") },
                     singleLine = true,
                     readOnly = !canRename,
                     enabled = canRename,
-                    supportingText = if (canRename) null else {
-                        { Text(HouseholdRolePolicy.OWNER_ONLY_HINT) }
+                    isError = canRename && householdHint != null,
+                    supportingText = when {
+                        !canRename -> {
+                            { Text(HouseholdRolePolicy.OWNER_ONLY_HINT) }
+                        }
+                        householdHint != null -> {
+                            { Text(householdHint) }
+                        }
+                        else -> null
                     },
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
@@ -593,8 +606,8 @@ fun FamilyAndSettingsScreen(
                         }
                     },
                     enabled = !isSavingProfile &&
-                        nicknameInput.trim().isNotEmpty() &&
-                        (!canRename || householdInput.trim().isNotEmpty()),
+                        RegisterInputRules.isValidLineText(nicknameInput) &&
+                        (!canRename || RegisterInputRules.isValidLineText(householdInput)),
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FreshKitchenColors.Primary,

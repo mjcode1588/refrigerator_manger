@@ -58,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +86,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fridge.manager.BuildConfig
+import com.fridge.manager.ui.main.AuthSecretsReset
 import com.fridge.manager.ui.main.InviteCodeInput
+import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -118,6 +121,19 @@ fun AuthOnboardingScreen(
     var registrationCode by rememberSaveable { mutableStateOf("") }
     var registrationCodeVisible by rememberSaveable { mutableStateOf(false) }
 
+    // Phase 111: 로그인 상태가 바뀌면(가구 설정 단계에서 로그아웃·로그인 성공) 비밀번호·가족 등록코드·보기 상태를 비운다.
+    // 처음 그린 로그아웃 상태(입력 중)에는 비우지 않도록 직전 상태를 기억해 바뀐 경우에만 비운다. 아이디·별명은 남긴다.
+    var lastLoggedIn by rememberSaveable { mutableStateOf(isLoggedIn) }
+    LaunchedEffect(isLoggedIn) {
+        if (AuthSecretsReset.shouldClear(lastLoggedIn, isLoggedIn)) {
+            password = ""
+            passwordVisible = false
+            registrationCode = ""
+            registrationCodeVisible = false
+        }
+        lastLoggedIn = isLoggedIn
+    }
+
     var householdName by rememberSaveable { mutableStateOf("행복한 우리집") }
     var createDefaultLocations by rememberSaveable { mutableStateOf(true) }
     var inviteCode by rememberSaveable { mutableStateOf("") }
@@ -126,11 +142,15 @@ fun AuthOnboardingScreen(
 
     val canLogin = !isLoggingIn && username.isNotBlank() && password.isNotBlank()
     val submitLogin = { if (canLogin) onLogin(username.trim(), password) }
+    // Phase 111: 서버와 같은 가입 규칙(아이디 문자·길이, 비밀번호 코드 포인트, 별명 길이·제어 문자)
     val canRegister = !isLoggingIn &&
-        nickname.isNotBlank() &&
-        username.trim().length >= 3 &&
-        password.length >= 8 &&
-        registrationCode.isNotBlank()
+        RegisterInputRules.canRegister(username, password, nickname, registrationCode)
+    val usernameHint = RegisterInputRules.usernameHint(username)
+    val passwordHint = RegisterInputRules.passwordHint(password)
+    val nicknameHint = RegisterInputRules.lineTextHint(nickname, "닉네임")
+    val registrationCodeHint = RegisterInputRules.registrationCodeHint(registrationCode)
+    val householdNameHint = RegisterInputRules.lineTextHint(householdName, "우리집 별칭")
+    val canCreateHousehold = RegisterInputRules.isValidLineText(householdName) && !isSettingUpHousehold
     val submitRegister = {
         if (canRegister) {
             onRegister(
@@ -337,13 +357,14 @@ fun AuthOnboardingScreen(
                             )
                             SoftInputField(
                                 value = nickname,
-                                onValueChange = { nickname = it },
+                                onValueChange = { nickname = RegisterInputRules.limitCodePoints(it) },
                                 placeholder = "예: 남편, 아내",
                                 leadingIcon = Icons.Outlined.Badge,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 fieldLabel = "닉네임",
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            InputHint(nicknameHint)
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -364,6 +385,7 @@ fun AuthOnboardingScreen(
                                 fieldLabel = "아이디",
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            InputHint(usernameHint)
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -375,7 +397,7 @@ fun AuthOnboardingScreen(
                             SoftInputField(
                                 value = password,
                                 onValueChange = { password = it },
-                                placeholder = "8자 이상 비밀번호",
+                                placeholder = "8~128자 비밀번호",
                                 leadingIcon = Icons.Outlined.Lock,
                                 isPassword = true,
                                 passwordVisible = passwordVisible,
@@ -387,6 +409,7 @@ fun AuthOnboardingScreen(
                                 fieldLabel = "비밀번호",
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            InputHint(passwordHint)
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -414,6 +437,7 @@ fun AuthOnboardingScreen(
                                 fieldLabel = "가족 등록코드",
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            InputHint(registrationCodeHint)
                         }
 
                         Button(
@@ -588,11 +612,13 @@ fun AuthOnboardingScreen(
 
                     SoftInputField(
                         value = householdName,
-                        onValueChange = { householdName = it },
+                        // Phase 111: 서버 한도(100자)까지만 받는다
+                        onValueChange = { householdName = RegisterInputRules.limitCodePoints(it) },
                         placeholder = "예: 행복한 우리집",
                         fieldLabel = "우리집 별칭",
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    InputHint(householdNameHint)
 
                     Row(
                         modifier = Modifier
@@ -640,12 +666,12 @@ fun AuthOnboardingScreen(
 
                     Button(
                         onClick = {
-                            if (householdName.isNotBlank() && !isSettingUpHousehold) {
+                            if (canCreateHousehold) {
                                 setupByJoin = false
                                 onCreateHousehold(householdName.trim(), createDefaultLocations)
                             }
                         },
-                        enabled = householdName.isNotBlank() && !isSettingUpHousehold,
+                        enabled = canCreateHousehold,
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = FreshKitchenColors.Primary,
@@ -949,6 +975,18 @@ private fun AuthSegmentTab(
             color = contentColor,
         )
     }
+}
+
+/** Phase 111: 입력칸 아래 규칙 안내(문제가 없으면 그리지 않음). */
+@Composable
+private fun InputHint(hint: String?) {
+    if (hint == null) return
+    Text(
+        text = hint,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(start = 4.dp),
+    )
 }
 
 @Composable
