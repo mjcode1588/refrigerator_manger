@@ -19,7 +19,7 @@ pub const MULTILINE_PATTERN_MSG: &str =
 /// 단일 필드 검증 오류 (Pydantic `type`, `msg`).
 pub type TextError = (&'static str, String);
 
-/// 지워도 보이는 글자가 달라지지 않는 형식 문자(`Cf` 일부): 폭 없는 공백·결합자(U+200B~U+200D),
+/// 지워도 보이는 글자가 달라지지 않는 형식 문자(`Cf` 일부): 폭 없는 공백(U+200B),
 /// 방향 표시(U+200E·U+200F), 방향 제어(U+202A~U+202E, U+2066~U+2069), 단어 결합자 등(U+2060~U+2064),
 /// 폐기된 형식 문자(U+206A~U+206F), BOM(U+FEFF), 소프트 하이픈(U+00AD), 몽골 모음 구분자(U+180E).
 pub fn is_invisible_format(c: char) -> bool {
@@ -27,7 +27,8 @@ pub fn is_invisible_format(c: char) -> bool {
         c,
         '\u{00AD}'
             | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
+            | '\u{200B}'
+            | '\u{200E}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{206F}'
@@ -53,10 +54,19 @@ pub fn normalize_untrimmed(s: &str) -> String {
     }
 }
 
-/// 사용자 텍스트 공통 정규화: 형식 문자 제거 → NFC → 앞뒤 공백 제거.
+/// 이모지 결합에 쓰이는 결합자(ZWNJ U+200C·ZWJ U+200D). 지우면 가족 이모지 같은 묶음이 갈라지므로
+/// 남기되, 이것만으로 된 값은 빈 값으로 본다 (Phase 109 보완).
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// 사용자 텍스트 공통 정규화: 형식 문자 제거 → NFC → 앞뒤 공백 제거. 결합자만 남으면 빈 값.
 pub fn normalize_text(s: &str) -> String {
     let n = normalize_untrimmed(s);
     let t = n.trim();
+    if t.chars().all(|c| is_joiner(c) || c.is_whitespace()) {
+        return String::new();
+    }
     if t.len() == n.len() { n } else { t.to_string() }
 }
 
@@ -119,6 +129,10 @@ mod tests {
         assert_eq!(normalize_text("e\u{200B}\u{0301}"), "\u{00E9}");
         assert_eq!(normalize_text("plain"), "plain");
         assert_eq!(fold_key(" Snack "), "snack");
+        // 이모지 결합자는 남기고(가족 이모지), 결합자만 있으면 빈 값
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(normalize_text(family), family);
+        assert_eq!(normalize_text("\u{200D}\u{200C} "), "");
     }
 
     #[test]

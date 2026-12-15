@@ -1307,8 +1307,9 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 수정 시트의 `newPhotos`를 `rememberSaveable(item.id)`과 저장기로 보존 — 두 장 합계 400KB 이하(`EditSheetPhotoSaving.MAX_SAVED_BYTES`)면 바이트를 `Bundle`로 저장하고, 크면 저장하지 않음(활동 저장 상태 약 1MB 제한·등록 초안 100KB와 나눠 쓰므로 600KB보다 낮게 잡음, 넘으면 회전 뒤 새 사진만 빠짐).
 - [x] **사진 크기 한도 설정(낮음, 서버)**: 업로드 주소 발급은 고정 값(500KB·100KB)으로, 업로드는 설정 값으로 검사해 운영자가 한도를 낮추면 업로드 단계에서야 413 → 발급도 설정 값으로 검사
   - 결과: `POST /items/photo-upload-url`이 `detail_size_bytes`·`thumb_size_bytes`를 업로드(`PUT /media/...`·`save_media_bytes`)와 같은 `MEDIA_MAX_DETAIL_BYTES`·`MEDIA_MAX_THUMB_BYTES`로 검사(넘으면 `422 less_than_equal`, `msg`에 설정 값). 기본값(512000·102400)은 예전 고정 값과 같아 기본 설정 동작은 그대로. 테스트 `phase109_text::photo_upload_url_respects_media_size_settings`.
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
   - 결과(Android): `Phase108PhotoPickRunTest` 4개·`Phase108PoliciesTest` 3개 추가(전체 562개 통과), `assembleDebug` 성공.
+  - 결과(서버): Phase 109와 함께 `tests/phase109_text.rs`에서 낮춘 한도(`MEDIA_MAX_DETAIL_BYTES`·`MEDIA_MAX_THUMB_BYTES`) 적용 확인, SQLite·PostgreSQL 각 318개 통과.
 - 보류: 응답 유실 후 다시 등록 시 중복 품목(요청 id 기반 중복 방지 — 서버 열 추가 필요)
 
 ### Phase 109: 텍스트 입력 정규화 — AI 장보기 수량 검사, 한글 NFC, 보이지 않는 문자·제어 문자, 날짜 범위, 카테고리 대소문자 (서버)
@@ -1316,7 +1317,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **AI 장보기 수량 검사(높음)**: 메뉴 추천의 부족 재료 장보기 추가가 공통 수량 규칙(소수 2자리 반올림·상한)을 건너뛰어 PG에서 큰 값은 500, `0.001`은 수량 0으로 저장 → 공통 `quantity_rule` 적용
   - 결과: `MissingIngredientShoppingEntry::from_value`가 `quantity_rule`(ROUND_HALF_EVEN 소수 2자리, `> 0`, `<= 99,999,999.99`)로 검사·반올림하고 생략 값 `1`도 같은 규칙으로 `1.00`. AI 요청 검증 오류의 `type`을 메시지로 골라(`greater_than`·`less_than_equal`·`string_*` 등) `POST /shopping-items`와 같은 `422` 형식(`loc: ["body", "items", i, "quantity"]`).
 - [x] **한글 NFC(중간)**: 정규화가 없어 macOS·iOS에서 붙여 넣은 NFD 한글이 중복 검사·검색·길이 제한을 피함 → 입력 문자열을 NFC로 통일
-  - 결과: `unicode-normalization` 추가, 공용 `src/text.rs`의 `normalize_text`(형식 문자 제거 → NFC → 앞뒤 공백 제거)를 검증 진입점(`items::common`의 `blank_to_none`·새 `line_text`·`opt_*_text`·검색 `QueryMap::text`, `auth::fields::line_text`, `pyval::string`·`blank_to_none`, `ai::schema`의 `strip_required`·`blank_to_none`·`exclude_ingredients`)에 적용해 길이·중복·검색이 정규화한 값을 보고 그 값을 저장. 이미 저장된 행은 바꾸지 않고(마이그레이션 없음) AI 장보기 중복·카테고리 이름 비교는 저장 값도 `fold_key`로 정규화해 비교.
+  - 결과: `unicode-normalization` 추가, 공용 `src/text.rs`의 `normalize_text`(형식 문자 제거 → NFC → 앞뒤 공백 제거)를 검증 진입점(`items::common`의 `blank_to_none`·새 `line_text`·`opt_*_text`·검색 `QueryMap::text`, `auth::fields::line_text`, `pyval::string`·`blank_to_none`, `ai::schema`의 `strip_required`·`blank_to_none`·`exclude_ingredients`)에 적용해 길이·중복·검색이 정규화한 값을 보고 그 값을 저장. 이미 저장된 행은 바꾸지 않고(마이그레이션 없음) AI 장보기 중복·카테고리 이름 비교는 저장 값도 `fold_key`로 정규화해 비교. 보완: 이모지 결합자(U+200C·U+200D)는 가족 이모지 같은 묶음을 지키려고 남기고, 결합자만으로 된 값은 빈 값으로 처리.
 - [x] **보이지 않는 문자·제어 문자(중간)**: 폭 없는 공백(U+200B 등)·BOM이 공백 제거를 통과해 빈 것처럼 보이는 이름·중복 생성, 한 줄 필드에 줄바꿈·제어 문자 허용 → 형식 문자 제거 후 공백 제거, 한 줄 필드의 제어 문자 422(메모·의견 본문은 줄바꿈·탭 허용)
   - 결과: U+200B~U+200F·U+202A~U+202E·U+2060~U+2064·U+2066~U+206F·U+FEFF·U+00AD·U+180E를 지운 뒤 공백 제거(형식 문자만 있는 이름은 `422 string_too_short`). 한 줄 필드(품목·장보기·장소·카테고리·가구 이름, 단위, 카테고리 코드, 아이콘, 별명, 지역·마트, 의견 제목, AI `region_override`·`exclude_ingredients`·부족 재료 이름·단위)는 `char::is_control()` 전부, 여러 줄 필드(품목·장보기·묶음 메모, 소비 `note`, 의견 본문, AI `style_preference`·부족 재료 메모)는 `\n`·`\t` 외 제어 문자를 `422 string_pattern_mismatch`(Phase 91 NUL과 같은 형식). 진단 기록·의견 `app_version`은 거절하지 않고 제어 문자를 지움.
 - [x] **날짜 범위(중간)**: 기원전 날짜는 PG에서 500, 0년·먼 미래 날짜는 저장 → 1900-01-01~9999-12-31 밖이면 422
