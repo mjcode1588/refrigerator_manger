@@ -569,6 +569,7 @@
   - 앞뒤 공백 제거·마스킹 뒤 제목이나 내용이 비면 `400 INVALID_FEEDBACK`
   - **앱 동작 (Phase 82)**: 올리기에 성공했을 때만 제목·내용 입력란을 비웁니다. `429`·네트워크 실패면 쓴 글을 남기고, 기다리는 사이 고친 글도 지우지 않습니다.
 - **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체. `X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 조회)
+  - `status`는 `OPEN`·`IN_PROGRESS`·`DONE` 중 한 값만 받습니다. 개발 PC의 `scripts/fetch_feedback.py`(기본)와 받은 편지함 훅 `scripts/check_inbox_hook.py`는 미완료 항목을 `OPEN`·`IN_PROGRESS`로 각각 조회해 최신순으로 합칩니다(Phase 103 — 예전에는 `OPEN`만 조회해 `IN_PROGRESS`로 바꾼 항목이 다시 보이지 않았음).
 - **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신 (`X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 허용하며 타인 항목 시 `403 FORBIDDEN`, 없는 항목 `404 FEEDBACK_NOT_FOUND`)
 - **`DELETE /api/v1/feedback/{id}`** (`204 No Content`): 작성자 본인 항목 삭제 (타인 요청 시 `403 FORBIDDEN`, 없는 항목 `404 FEEDBACK_NOT_FOUND`)
 
@@ -578,6 +579,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 103** — `GET /feedback`의 `status`는 한 값만 받음을 명시, CLI·받은 편지함 훅은 `OPEN`·`IN_PROGRESS`를 따로 조회해 합침(서버 변경 없음) | `scripts/fetch_feedback.py`, `scripts/check_inbox_hook.py` |
 | 2026-12-15 | **Phase 99** — 코드와 맞춤: 메뉴 추천 하루 횟수 1회 → `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`(기본 3회, `0` 무제한), 인증 공통 오류(`401 USER_NOT_FOUND` 등), 가입·로그인 `503 AUTH_BUSY`·`400 INVALID_NICKNAME`·`400 INVALID_PASSWORD`, 갱신 `401 INVALID_REFRESH_TOKEN`·`404 USER_NOT_FOUND`, 로그아웃 본문·`403`, 장소 `PARENT_LOCATION_NOT_FOUND`·`LOCATION_CYCLE_DETECTED`·`MOVE_TARGET_REQUIRED`·`INVALID_MOVE_TARGET`, 카테고리 `CATEGORY_NOT_FOUND`·`INVALID_MOVE_TARGET`, 품목·장보기 `400 INVALID_CATEGORY`, AI 호출 오류 코드 표(동기 HTTP·비동기 `error_code`), `404 RELEASE_NOT_FOUND`·최신 버전 응답 `min_android_version_code`, 진단 본문 32,768자 자름·`400 EMPTY_DIAGNOSTIC_REPORT`, 의견 `400 INVALID_FEEDBACK`·`404 FEEDBACK_NOT_FOUND`, 냉장고로 옮기기 `location_id` 필수, `GET /media/upload/{key}` 호환 경로(실제로는 항상 `400 INVALID_MEDIA_KEY`), 장소 목록 `format` 기본 `tree`(API 변경 없음) | `server/src/auth.rs`, `server/src/routes/auth.rs`, `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/services/categories.rs`, `server/src/ai/agent.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/releases.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/feedback.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/media.rs` |
 | 2026-12-15 | **Phase 91** — 모든 문자열 NUL 문자 `422 string_pattern_mismatch`, 가구 생성·참여 사용자당 20개 상한 `409 HOUSEHOLD_LIMIT_REACHED`, 장보기 추가 가구당 500개 상한 `409 SHOPPING_LIMIT_REACHED`, 참여 시 잠금 뒤 초대 재확인(`404`·만료), 장보기 수정 최신 값 유지·삭제 `404`·기록 한 번 | `server/src/extract.rs`, `server/src/routes/households.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | **Phase 86** — 보관 장소 생성 `sort_order` 기본값(마지막 + 1), `cascade` 삭제의 소비·폐기 기록 보존, 마지막 장소 삭제 `409 LAST_LOCATION` | `server/src/routes/locations.rs` |

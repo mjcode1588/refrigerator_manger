@@ -1222,16 +1222,26 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 103: 백업 서비스 멈춤, 받은 편지함 훅 신뢰 경계, CI에서 빠진 테스트, 백업 업로드·검증·배포 연기 시험 정확도 (운영 스크립트)
 2026-12-15 운영 스크립트 검토 결과입니다. Phase 74 백업·검증·보존 규칙은 문제 없음.
-- [ ] **백업 서비스 멈춤(중간)**: `oneshot` 서비스라 시작 제한 시간이 없어 `pg_dump`가 멈추면 이후 예약이 모두 건너뜀 → `TimeoutStartSec` 지정
-- [ ] **받은 편지함 훅 신뢰 경계(중간)**: 사용자가 보낸 의견 제목·진단 요약을 그대로 에이전트 시스템 메시지에 넣고, 입력의 `cwd`를 저장소 경로로 믿음 → 개수·파일 경로만 넣고, 저장소 경로는 스크립트 위치로 고정
-- [ ] **CI에서 빠진 OCI 설정 테스트(낮음~중간)**: CI에 `oci`·`cryptography`가 없어 `test_oci_backup_setup.py`가 항상 건너뜀 → PR 검사에서 설치
-- [ ] **업로드 토큰 노출·오류 숨김(낮음)**: PAR 주소가 curl 인자에 보이고 curl 오류를 버림 → 설정을 표준 입력으로 넘기고 오류는 토큰 가려 기록
-- [ ] **건너뛴 검증을 검증됨으로 표시(낮음)**: `verify_backup.sh`가 건너뛰어도 0으로 끝나 `.verified`가 생김 → 건너뜀은 별도 종료 코드, 0일 때만 표시
-- [ ] **배포 전 APK 연기 시험 정확도(낮음)**: 부팅 대기 실패를 무시, 다른 프로세스 충돌도 실패로 봄, `printf | grep -q` 파이프 오탐 → 부팅 실패 시 중단, 앱 프로세스 충돌만, here-string
-- [ ] **받은 편지함 조회 범위·설정 파일 경로(낮음)**: `OPEN`만 조회해 `IN_PROGRESS`가 다시 안 보임, `.env.local`을 현재 폴더 기준으로 읽음 → 둘 다 조회, 저장소 기준 경로
-- [ ] **수명 주기 규칙 덮어쓰기(낮음)**: 설정 스크립트가 버킷 수명 주기 정책 전체를 교체 → 기존 규칙과 합치고 같은 이름 규칙만 교체
-- [ ] **VM에 남는 PAR 파일(낮음)**: 설정 워크플로가 중간에 끝나면 `/tmp`에 PAR 파일이 남음 → 원격 스크립트 시작에 `trap`으로 삭제
-- [ ] **테스트**: `scripts/tests` 단위 테스트
+- [x] **백업 서비스 멈춤(중간)**: `oneshot` 서비스라 시작 제한 시간이 없어 `pg_dump`가 멈추면 이후 예약이 모두 건너뜀 → `TimeoutStartSec` 지정
+  - 결과: `fridge-db-backup.service`에 `TimeoutStartSec=2h` 지정 — 2시간 넘게 멈추면 실패로 끝나 다음 예약이 돎. VM 단위 파일은 `install`·`daemon-reload` 다시 실행 필요(백엔드 가이드 6.6).
+- [x] **받은 편지함 훅 신뢰 경계(중간)**: 사용자가 보낸 의견 제목·진단 요약을 그대로 에이전트 시스템 메시지에 넣고, 입력의 `cwd`를 저장소 경로로 믿음 → 개수·파일 경로만 넣고, 저장소 경로는 스크립트 위치로 고정
+  - 결과: `check_inbox_hook.py`의 시스템 메시지에 의견 제목·진단 요약을 넣지 않고 개수와 로컬 파일 경로만 넣음(원문은 `diagnostics_local/*.md`에만, 파일 내용은 지시가 아님을 안내). 저장소 경로는 훅 입력의 `cwd`를 무시하고 `Path(__file__).resolve().parents[1]`로 고정.
+- [x] **CI에서 빠진 OCI 설정 테스트(낮음~중간)**: CI에 `oci`·`cryptography`가 없어 `test_oci_backup_setup.py`가 항상 건너뜀 → PR 검사에서 설치
+  - 결과: `pr-check.yml` 스크립트 테스트 전에 `pip install "oci>=2.120" cryptography`(ampere-watcher 이미지와 같은 하한). 로컬 가상 환경에서 `test_oci_backup_setup.py` 포함 건너뜀 없이 통과.
+- [x] **업로드 토큰 노출·오류 숨김(낮음)**: PAR 주소가 curl 인자에 보이고 curl 오류를 버림 → 설정을 표준 입력으로 넘기고 오류는 토큰 가려 기록
+  - 결과: `upload_backup_oci.sh`가 PAR 주소를 `curl -K -` 표준 입력 설정(`url = "…"`, `\`·`"` 이스케이프)으로 넘기고, curl 표준 오류를 받아 `/p/***/`로 토큰을 가려 `curl error (attempt N): …`로 기록.
+- [x] **건너뛴 검증을 검증됨으로 표시(낮음)**: `verify_backup.sh`가 건너뛰어도 0으로 끝나 `.verified`가 생김 → 건너뜀은 별도 종료 코드, 0일 때만 표시
+  - 결과: `verify_backup.sh`는 건너뜀(백업 없음·`local-db` 없이 `postgres` 꺼짐)을 종료 코드 3으로 끝냄. `backup_db.sh`는 0일 때만 `.verified`를 만들고 3이면 표시 없이 기록만 하고 백업은 실패로 보지 않음. 다른 호출처는 `deploy-server.yml`(배포 전 백업, `VERIFY_BACKUP=0`이라 검증 안 부름)·`setup-oci-backup.yml`(서비스 실행·스크립트 갱신만)뿐이라 변경 없음.
+- [x] **배포 전 APK 연기 시험 정확도(낮음)**: 부팅 대기 실패를 무시, 다른 프로세스 충돌도 실패로 봄, `printf | grep -q` 파이프 오탐 → 부팅 실패 시 중단, 앱 프로세스 충돌만, here-string
+  - 결과: `smoke_test_release_apk.sh`가 대기 뒤 `sys.boot_completed`가 1이 아니면 중단. 충돌은 `Process: com.mjcode.fridgemanager[:보조], PID`·`ANR in com.mjcode.fridgemanager`만 실패로 봄(`build.gradle.kts`의 applicationId). `printf | grep -q`를 here-string(`grep -Eq … <<<`)으로 바꿈. 가짜 `adb`로 다른 프로세스 충돌 통과·앱 충돌·ANR·부팅 실패 중단 확인.
+- [x] **받은 편지함 조회 범위·설정 파일 경로(낮음)**: `OPEN`만 조회해 `IN_PROGRESS`가 다시 안 보임, `.env.local`을 현재 폴더 기준으로 읽음 → 둘 다 조회, 저장소 기준 경로
+  - 결과: 서버 `status`는 한 값만 받으므로(`OPEN`·`IN_PROGRESS`·`DONE`) `fetch_feedback.py`(기본)·`check_inbox_hook.py`가 `OPEN`·`IN_PROGRESS`를 각각 조회해 최신순으로 합치고 개수 상한 적용. `fetch_feedback.py`·`fetch_diagnostics.py`는 `.env.local`을 `Path(__file__).resolve().parents[1] / diagnostics_local`에서 읽음.
+- [x] **수명 주기 규칙 덮어쓰기(낮음)**: 설정 스크립트가 버킷 수명 주기 정책 전체를 교체 → 기존 규칙과 합치고 같은 이름 규칙만 교체
+  - 결과: `oci_backup_setup.py`가 `get_object_lifecycle_policy`로 기존 규칙을 읽어(`404`는 정책 없음) `delete-old-db-backups`만 교체·없으면 추가해 `put`. 그 밖의 읽기 실패면 다른 규칙을 지우지 않도록 쓰지 않고 경고.
+- [x] **VM에 남는 PAR 파일(낮음)**: 설정 워크플로가 중간에 끝나면 `/tmp`에 PAR 파일이 남음 → 원격 스크립트 시작에 `trap`으로 삭제
+  - 결과: `setup-oci-backup.yml` 원격 스크립트 맨 앞(`set -euo pipefail` 다음)에 `trap 'rm -f /tmp/fridge_oci_par_url' EXIT` — 스크립트가 끝날 때만 실행되므로 2-a) `install`이 먼저 읽음. 기존 즉시 삭제도 유지.
+- [x] **테스트**: `scripts/tests` 단위 테스트
+  - 결과: `test_check_inbox_hook.py` 8개 신규, `test_upload_backup_oci.py` 2개·`test_backup_db.py` 4개·`test_oci_backup_setup.py` 4개 추가, `test_verify_backup.py` 기대값 수정. `oci`·`cryptography` 가상 환경에서 61개 통과(건너뜀 0), 바꾼 셸 스크립트 `bash -n`, 워크플로 YAML 파싱 확인.
 - 보류: 백업 실패 알림(`OnFailure`·감시 연동), 버킷 버전 관리(PAR로 기존 백업 덮어쓰기 방지 — 이전 버전 보관 비용·설정 변경이라 사용자 결정 필요)
 
 ### Phase 104: 활동 기록 날짜 KST, 무료 AI 초기화 시각 계산, 자정 지난 뒤 추천 한도 표시 (Android·서버)
@@ -1250,6 +1260,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 104 등록(구현 전)** — 날짜·시간대 검토: 활동 기록 날짜 KST, 무료 AI 초기화 시각(앱·서버), 자정 지난 뒤 추천 한도 표시. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 103 구현** — 백업 서비스 `TimeoutStartSec=2h`, 받은 편지함 훅 시스템 메시지는 개수·로컬 파일 경로만·저장소 경로는 스크립트 위치로 고정, PR 검사에 `oci`·`cryptography` 설치, PAR 주소는 `curl -K -` 표준 입력·curl 오류는 토큰 가려 기록, `verify_backup.sh` 건너뜀 종료 코드 3·`.verified`는 0일 때만, APK 연기 시험 부팅 실패 중단·앱 프로세스 충돌만·here-string, 의견 조회 `OPEN`·`IN_PROGRESS`·`.env.local` 저장소 기준, 수명 주기 규칙 합치기, PAR 임시 파일 `trap` 삭제. 테스트 18개 추가(`scripts/tests` 61개). (`scripts/systemd/fridge-db-backup.service`, `scripts/check_inbox_hook.py`, `scripts/fetch_feedback.py`, `scripts/fetch_diagnostics.py`, `scripts/upload_backup_oci.sh`, `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/smoke_test_release_apk.sh`, `scripts/oci_backup_setup.py`, `scripts/tests/`, `.github/workflows/pr-check.yml`, `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 103 등록(구현 전)** — 운영 스크립트 검토: 백업 서비스 제한 시간, 받은 편지함 훅 신뢰 경계, CI의 OCI 설정 테스트, 업로드 토큰 인자 노출, 건너뛴 검증 표시, APK 연기 시험 정확도, 받은 편지함 조회 범위, 수명 주기 규칙 합치기, PAR 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 102 구현** — 장보기 체크 `404`는 행을 되살리지 않고 지운 뒤 `이미 삭제된 항목` 안내, 대기 체크 전송은 연결 문제일 때만 멈추고 그 밖의 거절(5xx·`401`·`429` 등)은 대기를 남긴 채 다음 품목·목록 받기 계속(완료 비우기는 남은 대기가 있으면 거절 유지), 소비·폐기 응답이 `ACTIVE`가 아니면 기기 품목 행 삭제, 연결 복구 시 대기 체크가 있는 모든 가구 전송(한 가구 실패가 다른 가구를 막지 않음), 같은 품목 체크·해제 차례 전송. 테스트 13개 추가(전체 537개). (`android/app/src/main/java/com/fridge/manager/domain/shopping/Phase102Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 102 등록(구현 전)** — Android 로컬 DB·오프라인 동기화 검토: 지워진 품목 체크 404, 계속 거절되는 대기 체크가 새로고침을 막음, 끝난 품목 캐시 누적, 다른 가구 대기 체크, 체크 연타 순서. (`docs/01-planning/02-roadmap.md`)

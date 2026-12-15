@@ -1,7 +1,8 @@
 """scripts/verify_backup.sh 통합 테스트 (Phase 45).
 
 임시 PostgreSQL 서버를 실제로 띄워 백업 복원 검증을 돌립니다. PostgreSQL 서버 실행 파일(initdb 등)이
-없거나 서버를 띄울 수 없으면 건너뜁니다. 실행: python -m unittest discover -s scripts/tests -v
+없거나 서버를 띄울 수 없으면 건너뜁니다. Phase 103: 검증을 건너뛰면 종료 코드 3(성공 0과 구분).
+실행: python -m unittest discover -s scripts/tests -v
 """
 
 import glob
@@ -152,8 +153,9 @@ class VerifyBackupTest(unittest.TestCase):
         self.assertIn("required table 'items' is empty in the backup but has 5 rows", result.stderr)
 
     def test_no_backup_is_skipped(self):
+        # Phase 103: 건너뜀은 성공(0)과 구분되는 종료 코드 3
         result = self._run(BACKUP_DIR=os.path.join(self.tmp, "nowhere"))
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 3, result.stderr)
         self.assertIn("skipping verification", result.stdout)
 
     def test_missing_file_argument_fails(self):
