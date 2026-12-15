@@ -15,7 +15,11 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.notificationDataStore by preferencesDataStore(name = "notification_prefs")
+// Phase 89: 파일이 깨지면 빈 설정(기본값)으로 바꿔 실행할 때마다 종료되지 않게 한다
+private val Context.notificationDataStore by preferencesDataStore(
+    name = "notification_prefs",
+    corruptionHandler = resetPreferencesOnCorruption(),
+)
 
 data class NotificationSettings(
     val enabled: Boolean = true,

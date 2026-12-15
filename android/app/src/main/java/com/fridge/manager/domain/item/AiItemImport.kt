@@ -1,5 +1,6 @@
 package com.fridge.manager.domain.item
 
+import com.fridge.manager.core.error.UserFacingException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -37,7 +38,7 @@ data class ImportCategory(val code: String, val name: String)
 
 data class ImportLocation(val id: Long, val name: String, val fullPath: String)
 
-class AiItemImportException(message: String) : Exception(message)
+class AiItemImportException(message: String) : Exception(message), UserFacingException
 
 /**
  * Phase 28: 외부 AI 챗봇(ChatGPT·Claude·Gemini 등) 사진 인식 결과를 품목 등록 폼으로 가져온다.

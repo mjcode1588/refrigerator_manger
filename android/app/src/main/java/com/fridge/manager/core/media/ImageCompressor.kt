@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
+import com.fridge.manager.core.error.UserFacingException
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import kotlin.math.max
@@ -18,7 +19,7 @@ data class CompressedItemPhotos(
 )
 
 /** 최저 품질·크기 축소로도 용량 제한을 맞추지 못했을 때(Phase 61). */
-class PhotoTooLargeException(message: String) : IllegalStateException(message)
+class PhotoTooLargeException(message: String) : IllegalStateException(message), UserFacingException
 
 object ImageCompressor {
     const val DETAIL_MAX_DIMENSION = 1280

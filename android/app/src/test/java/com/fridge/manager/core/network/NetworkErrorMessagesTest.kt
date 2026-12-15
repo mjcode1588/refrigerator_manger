@@ -74,4 +74,30 @@ class NetworkErrorMessagesTest {
     fun otherErrorWithoutMessage_usesFallback() {
         assertEquals("폐기 처리에 실패했습니다.", NetworkErrorMessages.userMessage(IllegalStateException(), null, "폐기 처리에 실패했습니다."))
     }
+
+    @Test
+    fun unknownExceptionMessage_isHidden_appDefinedMessageIsShown() {
+        // Phase 89: 라이브러리·시스템 예외의 영어 원문은 숨기고, 앱이 정한 예외 문구만 보여 준다
+        assertEquals(
+            "목록을 불러오지 못했습니다.",
+            NetworkErrorMessages.userMessage(
+                IllegalStateException("Expected BEGIN_OBJECT but was STRING"),
+                null,
+                "목록을 불러오지 못했습니다.",
+            ),
+        )
+        assertEquals(
+            "인증에 실패했습니다.",
+            NetworkErrorMessages.userMessage(
+                com.fridge.manager.data.repository.AuthApiException("인증에 실패했습니다."),
+                null,
+                "x",
+            ),
+        )
+        // 토큰 일시 오류는 IOException 이지만 네트워크 문구가 아니라 앱 문구를 보여 준다
+        assertEquals(
+            com.fridge.manager.core.datastore.TokenUnavailableException.MESSAGE,
+            NetworkErrorMessages.userMessage(com.fridge.manager.core.datastore.TokenUnavailableException(), null, "x"),
+        )
+    }
 }

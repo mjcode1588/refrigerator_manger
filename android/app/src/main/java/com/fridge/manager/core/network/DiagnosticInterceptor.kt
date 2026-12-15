@@ -60,7 +60,8 @@ class DiagnosticInterceptor @Inject constructor(
                 elapsedMs = elapsedMs,
                 summary = summary,
                 errorType = err.javaClass.simpleName,
-                hint = err.message?.take(200),
+                // Phase 89: 원문에는 호스트·IP 가 들어갈 수 있어 가린 뒤 싣는다(예외 형식은 errorType 에)
+                hint = DiagnosticSummaries.redactNetworkMessage(err.message),
             )
             throw err
         }
@@ -76,8 +77,13 @@ class DiagnosticInterceptor @Inject constructor(
             val stage = details?.get("stage")?.jsonPrimitive?.contentOrNull
             val model = details?.get("model")?.jsonPrimitive?.contentOrNull
             val errorType = details?.get("error_type")?.jsonPrimitive?.contentOrNull
+            // Phase 89: JSON 이 아닌 응답(프록시 HTML 오류 페이지 등)은 본문 대신 짧은 요약만 싣는다
             val hint = details?.get("hint")?.jsonPrimitive?.contentOrNull
-                ?: rawBody?.take(160)?.takeIf { parsed == null && it.isNotBlank() }
+                ?: if (parsed == null) {
+                    DiagnosticSummaries.nonJsonBodySummary(response.header("Content-Type"), rawBody)
+                } else {
+                    null
+                }
 
             val kind = if (response.code == 504 || parsed?.code == "AI_TIMEOUT") {
                 DiagnosticErrorKind.TIMEOUT
@@ -102,4 +108,45 @@ class DiagnosticInterceptor @Inject constructor(
 
         return response
     }
+}
+
+/**
+ * Phase 89: 진단 기록에 싣는 내용 요약. 응답 본문·예외 원문을 그대로 싣지 않는다.
+ */
+internal object DiagnosticSummaries {
+    private const val TITLE_MAX = 60
+    private const val HINT_MAX = 200
+    private val titleRegex = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val ipv4Regex = Regex("""\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b""")
+    private val ipv6Regex = Regex("""\[?\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){2,7}\b\]?(?::\d+)?""")
+    private val hostRegex = Regex("""\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}\b(?::\d+)?""")
+
+    /**
+     * JSON 이 아닌 오류 응답 요약: HTML 이면 `HTML 응답`(있으면 `<title>` 앞부분), 그 밖은 형식과 크기만.
+     * 본문이 비면 null.
+     */
+    fun nonJsonBodySummary(contentType: String?, rawBody: String?): String? {
+        if (rawBody.isNullOrBlank()) return null
+        val type = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val looksHtml = type.contains("html") || rawBody.trimStart().startsWith("<")
+        if (looksHtml) {
+            val title = titleRegex.find(rawBody)?.groupValues?.get(1)
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { redactHosts(it).take(TITLE_MAX) }
+            return if (title != null) "HTML 응답: $title" else "HTML 응답"
+        }
+        val label = type.ifBlank { "형식 알 수 없음" }
+        return "JSON 아닌 응답 ($label, ${rawBody.length}자)"
+    }
+
+    /** 네트워크 예외 원문에서 호스트·IP·포트를 `<host>` 로 가린다. 원문이 없으면 null. */
+    fun redactNetworkMessage(message: String?): String? =
+        message?.takeIf { it.isNotBlank() }?.let { redactHosts(it).take(HINT_MAX) }
+
+    private fun redactHosts(text: String): String =
+        text.replace(ipv4Regex, "<host>")
+            .replace(ipv6Regex, "<host>")
+            .replace(hostRegex, "<host>")
 }

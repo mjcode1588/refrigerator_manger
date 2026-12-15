@@ -443,7 +443,7 @@ class MainViewModel @Inject constructor(
     fun enterSavedListMode() = viewModelScope.launch {
         val allowed = OfflineEntryPolicy.canEnter(
             state = _serverConnectionState.value,
-            hasToken = !tokenStorage.getAccessToken().isNullOrBlank(),
+            hasToken = tokenStorage.hasAccessToken(),
             householdId = tokenStorage.getCurrentHouseholdId(),
         )
         if (allowed) _offlineEntry.value = true
@@ -464,7 +464,7 @@ class MainViewModel @Inject constructor(
     /** Phase 84: 앱 시작 때 토큰은 있는데 가구 id 가 없으면(로그인 반쯤 성공 등) 가구 목록을 다시 확인한다. */
     private fun recheckHouseholdIfMissing() {
         viewModelScope.launch {
-            if (tokenStorage.getAccessToken().isNullOrBlank()) return@launch
+            if (!tokenStorage.hasAccessToken()) return@launch
             if (tokenStorage.getCurrentHouseholdId() != null) return@launch
             recheckHouseholdNow()
         }
@@ -489,7 +489,7 @@ class MainViewModel @Inject constructor(
             }
             .onFailure { err ->
                 // 확인하는 사이 로그아웃했으면 안내하지 않는다
-                _householdRecheck.value = if (tokenStorage.getAccessToken().isNullOrBlank()) {
+                _householdRecheck.value = if (!tokenStorage.hasAccessToken()) {
                     HouseholdRecheckState.Idle
                 } else {
                     HouseholdRecheckState.Failed(readableError(err, HOUSEHOLD_RECHECK_FAILED_MESSAGE))

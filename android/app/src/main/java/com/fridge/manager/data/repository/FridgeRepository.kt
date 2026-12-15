@@ -69,6 +69,8 @@ import com.fridge.manager.core.network.UpdateUserMeRequest
 import com.fridge.manager.core.database.AppDatabase
 import com.fridge.manager.core.datastore.PendingPurchaseVault
 import com.fridge.manager.core.datastore.TokenStorage
+import com.fridge.manager.core.datastore.TokenUnavailableException
+import com.fridge.manager.core.error.UserFacingException
 import com.fridge.manager.domain.item.LotInput
 import com.fridge.manager.domain.item.LotUpdateInput
 import com.fridge.manager.domain.item.OpenLotInput
@@ -96,6 +98,7 @@ import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -112,15 +115,16 @@ class ServerUnavailableException(
     val userMessage: String,
     val isMaintenance: Boolean = false,
     val isForceUpdate: Boolean = false,
-) : Exception(userMessage)
-class AuthApiException(userMessage: String) : Exception(userMessage)
+) : Exception(userMessage), UserFacingException
+class AuthApiException(userMessage: String) : Exception(userMessage), UserFacingException
 
 /** Phase 46: 구매 체크 결과 — 서버 반영 완료 또는 기기에 저장 후 대기 */
 enum class ShoppingPurchaseResult { SYNCED, QUEUED }
 
 /** Phase 82: 대기 중인 구매 체크를 서버에 보내지 못해 `완료 비우기`를 하지 않았다. */
 class PendingShoppingPurchasesException(cause: Throwable? = null) :
-    IllegalStateException("보내지 못한 구매 체크가 있어 완료 비우기를 하지 않았습니다.", cause)
+    IllegalStateException("보내지 못한 구매 체크가 있어 완료 비우기를 하지 않았습니다.", cause),
+    UserFacingException
 
 @Singleton
 class FridgeRepository @Inject constructor(
@@ -192,7 +196,7 @@ class FridgeRepository @Inject constructor(
      * - Play 기본 모드 또는 비로그인 상태에서는 /health 메타데이터로 업데이트 안내만 제공한다.
      */
     suspend fun checkAppUpdate(): com.fridge.manager.domain.model.AppUpdateInfo? {
-        if (BuildConfig.ENABLE_IN_APP_APK_UPDATER && !tokenStorage.getAccessToken().isNullOrBlank()) {
+        if (BuildConfig.ENABLE_IN_APP_APK_UPDATER && tokenStorage.hasAccessToken()) {
             val release = runCatching {
                 withTimeout(5_000L) { apiService.getLatestAndroidRelease() }
             }.getOrNull()
@@ -240,11 +244,26 @@ class FridgeRepository @Inject constructor(
     private suspend fun revokeCurrentRefreshToken() {
         var sent: String? = null
         repeat(2) {
-            val current = tokenStorage.getRefreshToken()
+            val current = readRefreshTokenForRevoke()
             if (current.isNullOrBlank() || current == sent) return
             apiService.logout(RefreshRequest(current))
             sent = current
         }
+    }
+
+    /**
+     * Phase 89: 키 저장소 일시 오류로 리프레시 토큰을 못 읽어도 서버 폐기를 바로 건너뛰지 않고,
+     * 로그아웃 제한 시간(4초) 안에서 잠시 뒤 다시 읽는다. 토큰이 정말 없으면(null) 그대로 돌려준다.
+     */
+    private suspend fun readRefreshTokenForRevoke(): String? {
+        repeat(LOGOUT_TOKEN_READ_ATTEMPTS - 1) {
+            try {
+                return tokenStorage.getRefreshToken()
+            } catch (_: TokenUnavailableException) {
+                delay(LOGOUT_TOKEN_READ_RETRY_MS)
+            }
+        }
+        return tokenStorage.getRefreshToken()
     }
 
     /**
@@ -365,6 +384,10 @@ class FridgeRepository @Inject constructor(
 
         /** Phase 69: 목록 동기화 중 변경이 끼어들면 한 번 더 받아 본다 */
         private const val SYNC_ATTEMPTS = 2
+
+        /** Phase 89: 로그아웃 서버 폐기 전 리프레시 토큰 읽기 시도 횟수·간격(일시 오류일 때) */
+        private const val LOGOUT_TOKEN_READ_ATTEMPTS = 3
+        private const val LOGOUT_TOKEN_READ_RETRY_MS = 300L
         private val errorJson = Json { ignoreUnknownKeys = true }
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
 
