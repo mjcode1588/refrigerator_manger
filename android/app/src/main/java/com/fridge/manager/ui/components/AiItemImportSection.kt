@@ -239,6 +239,8 @@ fun AiItemImportSection(
                             draft.importError = null
                         },
                         modifier = Modifier.fillMaxWidth(),
+                        // Phase 94: 입력칸 이름(라벨)
+                        label = { Text("AI 답변") },
                         placeholder = { Text("AI가 준 JSON을 여기에 붙여 넣으세요") },
                         minLines = 3,
                         maxLines = 6,

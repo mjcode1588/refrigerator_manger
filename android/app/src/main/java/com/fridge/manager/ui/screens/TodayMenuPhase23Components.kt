@@ -59,6 +59,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -188,10 +189,11 @@ internal fun SelectedIngredientsPreview(
                                     color = menuDDayColors(item.dDay).second,
                                 )
                             }
+                            // Phase 94: 터치 영역 48dp(기본 크기)
                             IconButton(
                                 onClick = { onRemove(item.id) },
                                 enabled = enabled,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Close,

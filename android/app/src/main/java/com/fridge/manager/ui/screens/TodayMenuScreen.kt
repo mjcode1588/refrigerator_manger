@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,15 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.fridge.manager.ui.main.ExternalLinkOpen
+import com.fridge.manager.ui.main.GpsCoordsSaver
+import com.fridge.manager.ui.main.NoFreeAiNotice
+import com.fridge.manager.ui.main.SelectedIdsSaver
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.network.isSafeExternalWebUrl
@@ -161,9 +171,12 @@ fun TodayMenuScreen(
     val uriHandler = LocalUriHandler.current
 
     // Phase 23: 내 냉장고 식재료 직접 선택 & 냉장고 재료 전용 추천
-    var selectedItemIds by remember { mutableStateOf<List<Long>>(emptyList()) }
-    var fridgeOnly by remember { mutableStateOf(false) }
-    var showIngredientPicker by remember { mutableStateOf(false) }
+    // Phase 94: 조건 입력은 `rememberSaveable` 로 보존한다(탭 이동·회전·프로세스 종료). 고른 재료는 가구별.
+    var selectedItemIds by rememberSaveable(household?.id, stateSaver = SelectedIdsSaver) {
+        mutableStateOf<List<Long>>(emptyList())
+    }
+    var fridgeOnly by rememberSaveable { mutableStateOf(false) }
+    var showIngredientPicker by rememberSaveable { mutableStateOf(false) }
     var playingVideo by remember { mutableStateOf<Pair<String, String?>?>(null) }
     // Phase 24: 무료 AI 사용량 상세 바텀시트
     var showUsageSheet by remember { mutableStateOf(false) }
@@ -171,17 +184,17 @@ fun TodayMenuScreen(
         TodayMenuLogic.resolveSelectedItems(selectedItemIds, activeItems)
     }
 
-    var servings by remember { mutableIntStateOf(2) }
-    var maxCookMinutes by remember { mutableStateOf<Int?>(30) }
-    var stylePreference by remember { mutableStateOf("") }
-    var regionInput by remember(household?.regionName) {
+    var servings by rememberSaveable { mutableIntStateOf(2) }
+    var maxCookMinutes by rememberSaveable { mutableStateOf<Int?>(30) }
+    var stylePreference by rememberSaveable { mutableStateOf("") }
+    var regionInput by rememberSaveable(household?.regionName) {
         mutableStateOf(household?.regionName.orEmpty())
     }
-    var prioritizeExpiring by remember { mutableStateOf(true) }
-    var useGps by remember { mutableStateOf(false) }
-    var showConditionSheet by remember { mutableStateOf(false) }
-    var gpsCoords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var selectedRecommendationId by remember { mutableStateOf(initialSelectedRecommendationId) }
+    var prioritizeExpiring by rememberSaveable { mutableStateOf(true) }
+    var useGps by rememberSaveable { mutableStateOf(false) }
+    var showConditionSheet by rememberSaveable { mutableStateOf(false) }
+    var gpsCoords by rememberSaveable(stateSaver = GpsCoordsSaver) { mutableStateOf<Pair<Double, Double>?>(null) }
+    var selectedRecommendationId by rememberSaveable(household?.id) { mutableStateOf(initialSelectedRecommendationId) }
     LaunchedEffect(selectedRecommendationId) {
         onSelectedRecommendationChange(selectedRecommendationId)
     }
@@ -474,9 +487,10 @@ fun TodayMenuScreen(
                         )
                     } else if (!hasActiveProvider) {
                         Text(
-                            text = AiUsageLogic.formatResetKst(AiUsageLogic.earliestResetAt(quotas))
-                                ?.let { "사용 가능한 무료 AI가 없어요 · " }
-                                ?: "사용 가능한 무료 AI가 없어요.",
+                            // Phase 94: 초기화 시각을 함께 보여 준다
+                            text = NoFreeAiNotice.text(
+                                AiUsageLogic.formatResetKst(AiUsageLogic.earliestResetAt(quotas)),
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.ExpiredText,
                         )
@@ -714,7 +728,9 @@ fun TodayMenuScreen(
                                     },
                                     onOpenUrl = { url ->
                                         if (isSafeExternalWebUrl(url)) {
+                                            // Phase 94: 열 앱이 없으면 안내한다
                                             runCatching { uriHandler.openUri(url.trim()) }
+                                                .onFailure { onCopiedMessage(ExternalLinkOpen.NO_APP_MESSAGE) }
                                         }
                                     },
                                     onPlayVideo = { videoId, title -> playingVideo = videoId to title },
@@ -758,8 +774,10 @@ fun TodayMenuScreen(
             videoId = videoId,
             title = title,
             onOpenInYoutubeApp = {
+                // Phase 94: 열 앱이 없으면 안내하고 창은 그대로 둔다
                 runCatching { uriHandler.openUri(TodayMenuLogic.youtubeWatchUrl(videoId)) }
-                playingVideo = null
+                    .onSuccess { playingVideo = null }
+                    .onFailure { onCopiedMessage(ExternalLinkOpen.NO_APP_MESSAGE) }
             },
             onDismiss = { playingVideo = null },
         )
@@ -895,8 +913,15 @@ fun TodayMenuScreen(
                     onCheckedChange = { fridgeOnly = it },
                 )
 
+                // Phase 94: 행 전체를 스위치로 묶어 이름과 함께 읽히게 한다
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = prioritizeExpiring,
+                            role = Role.Switch,
+                            onValueChange = { prioritizeExpiring = it },
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -915,7 +940,7 @@ fun TodayMenuScreen(
                     }
                     Switch(
                         checked = prioritizeExpiring,
-                        onCheckedChange = { prioritizeExpiring = it },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = FreshKitchenColors.SurfaceWhite,
                             checkedTrackColor = FreshKitchenColors.Primary,
@@ -1124,8 +1149,10 @@ private fun RecommendedMenuCard(
                     if (!menu.recipeUrl.isNullOrBlank()) {
                         Row(
                             modifier = Modifier
+                                // Phase 94: 링크 행 터치 영역 48dp
+                                .minimumInteractiveComponentSize()
                                 .clip(FreshKitchenShapes.Control)
-                                .clickable { onOpenUrl(menu.recipeUrl) }
+                                .clickable(role = Role.Button) { onOpenUrl(menu.recipeUrl) }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1374,6 +1401,8 @@ private fun MissingIngredientRow(
                 colors = CheckboxDefaults.colors(
                     checkedColor = FreshKitchenColors.Primary,
                 ),
+                // Phase 94: 어떤 재료의 체크박스인지 읽히게 한다
+                modifier = Modifier.semantics { contentDescription = "${ingredient.name} 장보기 선택" },
             )
             Text(
                 text = listOf(ingredient.name, ingredient.requiredAmount)

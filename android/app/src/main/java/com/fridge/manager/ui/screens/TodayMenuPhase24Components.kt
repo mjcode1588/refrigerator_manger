@@ -35,6 +35,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -540,7 +541,8 @@ internal fun FreeQuotaExhaustedCard(
 @Composable
 internal fun AiUsageHeaderButton(onClick: () -> Unit) {
     Box {
-        IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
+        // Phase 94: 터치 영역 48dp
+        IconButton(onClick = onClick, modifier = Modifier.minimumInteractiveComponentSize()) {
             Icon(
                 imageVector = Icons.Outlined.DataUsage,
                 contentDescription = "무료 AI 사용량",
