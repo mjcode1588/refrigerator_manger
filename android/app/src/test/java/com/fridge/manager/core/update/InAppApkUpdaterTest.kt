@@ -1,7 +1,11 @@
 package com.fridge.manager.core.update
 
 import com.fridge.manager.core.datastore.AuthTokenStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -268,5 +272,94 @@ class InAppApkUpdaterTest {
         installAllowed = true
         updater.refreshInstallPermissionState()
         assertTrue(updater.state.value is ApkDownloadState.ReadyToInstall)
+    }
+
+    // ---- Phase 77 ----
+
+    private fun updaterWith(
+        tokenStore: AuthTokenStore,
+        refresh: (String?) -> String? = { null },
+    ) = InAppApkUpdater(
+        context = null,
+        okHttpClient = buildClient(),
+        tokenStore = tokenStore,
+        allowedOrigin = server.url("/"),
+        archiveVerifier = FakeArchiveVerifier(),
+        cacheDirProvider = { tempCacheDir },
+        canRequestInstallsProvider = { true },
+        allowHttpForTesting = true,
+        refreshAccessToken = refresh,
+    )
+
+    @Test
+    fun `refreshes expired access token once on 401 and retries download`() = runBlocking {
+        val payload = "apk-after-refresh".toByteArray()
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(String(payload)))
+        val refreshedWith = mutableListOf<String?>()
+        val updater = updaterWith(FakeTokenStore("expired-jwt")) { failed ->
+            refreshedWith += failed
+            "fresh-jwt"
+        }
+
+        updater.downloadApk(server.url("/api/v1/releases/android/latest.apk").toString(), sha256Hex(payload))
+
+        assertEquals(listOf<String?>("expired-jwt"), refreshedWith)
+        assertEquals("Bearer expired-jwt", server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer fresh-jwt", server.takeRequest().getHeader("Authorization"))
+        assertTrue(updater.state.value is ApkDownloadState.ReadyToInstall)
+    }
+
+    @Test
+    fun `fails with login guidance when refresh is not possible after 401`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        val updater = updaterWith(FakeTokenStore("expired-jwt")) { null }
+
+        updater.downloadApk(
+            server.url("/api/v1/releases/android/latest.apk").toString(),
+            sha256Hex("x".toByteArray()),
+        )
+
+        val state = updater.state.value
+        assertTrue(state is ApkDownloadState.Failed)
+        assertTrue((state as ApkDownloadState.Failed).reason.contains("다시 로그인"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `second download request while downloading is ignored`() = runBlocking {
+        val payload = "slow-apk".toByteArray()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(String(payload))
+                .setHeadersDelay(400, java.util.concurrent.TimeUnit.MILLISECONDS),
+        )
+        val updater = updaterWith(FakeTokenStore())
+        val url = server.url("/api/v1/releases/android/latest.apk").toString()
+
+        val first = launch(Dispatchers.IO) { updater.downloadApk(url, sha256Hex(payload)) }
+        withTimeout(2_000L) { updater.state.first { it is ApkDownloadState.Downloading } }
+        updater.downloadApk(url, sha256Hex(payload))
+        first.join()
+
+        assertEquals(1, server.requestCount)
+        assertTrue(updater.state.value is ApkDownloadState.ReadyToInstall)
+    }
+
+    @Test
+    fun `leftover apk is deleted at launch but kept while install is pending`() = runBlocking {
+        val updateDir = File(tempCacheDir, "apk_updates").apply { mkdirs() }
+        val leftover = File(updateDir, "fridge-manager-update.apk").apply { writeText("old") }
+        val idle = updaterWith(FakeTokenStore())
+        assertTrue(idle.cleanupLeftoverApk())
+        assertFalse(leftover.exists())
+
+        val payload = "ready-apk".toByteArray()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(String(payload)))
+        val ready = updaterWith(FakeTokenStore())
+        ready.downloadApk(server.url("/api/v1/releases/android/latest.apk").toString(), sha256Hex(payload))
+        assertTrue(ready.state.value is ApkDownloadState.ReadyToInstall)
+
+        assertFalse(ready.cleanupLeftoverApk())
+        assertTrue(File(updateDir, "fridge-manager-update.apk").exists())
     }
 }

@@ -86,6 +86,8 @@ import com.fridge.manager.core.update.ApkDownloadState
 import com.fridge.manager.core.update.InAppApkUpdater
 import com.fridge.manager.domain.model.ExpiryState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.lifecycleScope
 import com.fridge.manager.ui.main.MainViewModel
 import com.fridge.manager.ui.screens.AuthOnboardingScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
@@ -126,6 +128,10 @@ class MainActivity : ComponentActivity() {
             launchedFromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
         )
         intent?.removeExtra(NotificationHelper.EXTRA_OPEN_EXPIRING)
+        if (savedInstanceState == null) {
+            // Phase 77: 앞선 실행에서 설치하고 남은 업데이트 APK 정리(이번 실행의 다운로드·설치 대기 중이면 건너뜀)
+            lifecycleScope.launch(Dispatchers.IO) { inAppApkUpdater.cleanupLeftoverApk() }
+        }
 
         setContent {
             CompositionLocalProvider(LocalOkHttpClient provides okHttpClient) {

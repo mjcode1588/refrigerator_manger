@@ -1,7 +1,7 @@
 # 02. Android 앱 개발 가이드 (Kotlin + Compose + Room + WorkManager)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-09  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [유통기한 로컬 알림 명세](../03-features/03-expiry-notification.md)
 
 ---
@@ -144,6 +144,7 @@ keytool -genkeypair -v \
 5. **업데이트 안내 및 보안 검증 (`InAppApkUpdater`)**:
    - **Play 배포 기본 모드 (`BuildConfig.ENABLE_IN_APP_APK_UPDATER = false`)**: Google Play 정책 준수를 위해 앱 내 APK 자가 다운로드를 비활성화하고, 새 버전 감지 시 **`Google Play로 이동`** 버튼을 제공합니다.
    - **사이드로드 전용 빌드 (`-PENABLE_IN_APP_APK_UPDATER=true`)**: 로그인 후 인증된 `/api/v1/releases/android/latest`에서 메타데이터를 받아 리다이렉트가 비활성화된 전용 `OkHttpClient`로 다운로드하며, **API 호스트·`/api/v1/releases/` 경로 고정, 100MB 용량 상한, SHA-256 상수시간 무결성 검증, `PackageManager` 패키지명·서명 인증서 일치 검증**을 모두 통과한 경우에만 설치를 실행합니다(브라우저 폴백 제거).
+   - **Phase 77**: 다운로드가 `401`(마지막 API 호출 뒤 액세스 토큰 만료)이면 API 클라이언트와 같은 갱신 경로(`TokenRefresher`, 같은 잠금)로 한 번 갱신해 재시도하고, 갱신할 수 없으면 다시 로그인하라고 안내합니다. 다운로드 중 다시 누르면 무시하고, 앞선 실행에서 남은 APK는 앱 시작 때 지웁니다(이번 실행에서 다운로드 중·설치 대기면 건너뜀). 최소 버전보다 낮으면 최신 버전 코드가 비어 있어도 강제 업데이트로 안내합니다(표시 버전은 최소 버전 코드).
 6. **백업 및 선택적 MYBOX 미러**:
    - GitHub Actions Artifact에 14일간 백업하고, `NAVER_MY_BOX` 시크릿이 있는 경우 `scripts/upload_to_mybox.py`로 미러 업로드를 시도합니다(`continue-on-error: true`).
 7. **Google Play 내부 테스트(Internal Testing) `.aab` 배포 (Phase 21)**:
@@ -158,6 +159,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 77 — APK 다운로드 401이면 공용 갱신 경로로 한 번 갱신 후 재시도, 다운로드 중복 요청 무시·남은 APK 정리, 강제 업데이트 여부 먼저 판단 | `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-09 | Phase 25 백엔드 Rust 전환 반영 — 네트워크 갱신 설명의 서버 명칭 갱신(REST 계약 동일, 앱 변경 없음) | `docs/04-guides/02-android-setup.md` |
 | 2026-12-07 | Phase 22 보안 하드닝 — `ENABLE_IN_APP_APK_UPDATER=false` 기본 전환, `InAppApkUpdater` 호스트·경로·SHA-256·패키지/서명 검증, `TokenCipher` 평문 폴백 제거, `data_extraction_rules.xml`·`backup_rules.xml` D2D/백업 차단, 외부 URL 스킴 검증 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `res/xml/`, `TokenCipher.kt`, `InAppApkUpdater.kt`, `FridgeRepository.kt`, `MainActivity.kt`, `TodayMenuScreen.kt` |
 | 2026-12-06 | Phase 21.1 — Google Play API 36 필수 정책 대응(`compileSdk`/`targetSdk = 36`) 및 `debugSymbolLevel = "SYMBOL_TABLE"` 적용 | `android/app/build.gradle.kts`, `docs/01-planning/02-roadmap.md`, `docs/04-guides/02-android-setup.md` |
