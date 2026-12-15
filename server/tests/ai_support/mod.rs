@@ -319,6 +319,7 @@ pub fn reconfigure(
         rate_limiter: app.state.rate_limiter.clone(),
         http: app.state.http.clone(),
         ai: Arc::new(ai(settings)),
+        auth_hash_permits: app.state.auth_hash_permits.clone(),
     };
     app.router = fridge_server::build_app(state.clone());
     app.state = state;

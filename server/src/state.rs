@@ -16,6 +16,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// AI 메뉴 추천 서비스 (LLM 클라이언트·쿼터 예약 등, 테스트에서 교체 가능)
     pub ai: Arc<crate::ai::AiServices>,
+    /// Phase 90: 비밀번호 해시·검증 동시 실행 상한 (`AUTH_HASH_MAX_CONCURRENCY`)
+    pub auth_hash_permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -26,7 +28,11 @@ impl AppState {
             .build()
             .expect("reqwest client");
         let ai = Arc::new(crate::ai::AiServices::new(settings.clone(), http.clone()));
+        let auth_hash_permits = Arc::new(tokio::sync::Semaphore::new(
+            settings.auth_hash_max_concurrency.max(1),
+        ));
         AppState {
+            auth_hash_permits,
             settings,
             db,
             rate_limiter: Arc::new(RateLimiter::default()),

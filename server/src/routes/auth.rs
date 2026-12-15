@@ -224,6 +224,37 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
         .map_err(|e| AppError::internal(e, "RuntimeError"))
 }
 
+/// Phase 90: 해시 차례를 기다리는 최대 시간. 넘기면 503 `AUTH_BUSY`.
+const AUTH_HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Phase 90: scrypt 는 한 번에 약 16MiB 를 쓰므로 동시에 도는 해시·검증 수를 공용 세마포어로 묶는다.
+/// 상한이 없으면 짧은 시간에 몰린 로그인 요청만으로 작은 컨테이너가 메모리 부족으로 재시작될 수 있다.
+async fn hash_blocking<T: Send + 'static>(
+    state: &AppState,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> AppResult<T> {
+    let permit = tokio::time::timeout(
+        AUTH_HASH_WAIT,
+        state.auth_hash_permits.clone().acquire_owned(),
+    )
+    .await
+    .ok()
+    .and_then(|r| r.ok())
+    .ok_or_else(|| {
+        AppError::new(
+            "AUTH_BUSY",
+            "로그인 요청이 많아 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+            503,
+        )
+    })?;
+    blocking(move || {
+        let out = f();
+        drop(permit);
+        out
+    })
+    .await
+}
+
 /// `_issue_tokens`: 액세스 토큰 발급 + 리프레시 토큰 저장 (commit 은 호출자가 한다).
 async fn issue_tokens(tx: &mut Tx, state: &AppState, user: &User) -> AppResult<TokenResponse> {
     Ok(issue_tokens_with_id(tx, state, user).await?.0)
@@ -325,13 +356,6 @@ async fn register(
             403,
         ));
     }
-    if !constant_time_equals(body.registration_code.trim(), expected_code) {
-        return Err(AppError::new(
-            "INVALID_REGISTRATION_CODE",
-            "가족 등록코드가 올바르지 않습니다.",
-            403,
-        ));
-    }
 
     let mut tx = state.db.begin().await?;
     // Phase 51: 인원 수를 센 뒤 삽입하기까지 동시 가입이 끼어들지 않도록 PostgreSQL 에서는
@@ -357,6 +381,14 @@ async fn register(
             403,
         ));
     }
+    // Phase 90: 마감 뒤에는 등록코드가 맞는지 알려 주지 않도록 마감 여부를 먼저 확인한다.
+    if !constant_time_equals(body.registration_code.trim(), expected_code) {
+        return Err(AppError::new(
+            "INVALID_REGISTRATION_CODE",
+            "가족 등록코드가 올바르지 않습니다.",
+            403,
+        ));
+    }
 
     let username = body.username.trim().to_lowercase();
     let nickname = body.nickname.trim().to_string();
@@ -379,7 +411,7 @@ async fn register(
     }
 
     let password = body.password;
-    let password_hash = blocking(move || hash_password(&password)).await?;
+    let password_hash = hash_blocking(&state, move || hash_password(&password)).await?;
     let user = match insert_user(
         &mut tx,
         Some(&username),
@@ -422,57 +454,58 @@ async fn login(
         }
         _ => {
             // 존재하지 않는 계정도 동일한 해시 비용을 소모해 타이밍 차이를 줄인다
-            blocking(move || verify_password(&password, &DUMMY_PASSWORD_HASH)).await?;
+            hash_blocking(&state, move || {
+                verify_password(&password, &DUMMY_PASSWORD_HASH)
+            })
+            .await?;
             return Err(invalid_credentials());
         }
     };
 
+    // Phase 90: 해시 전에 이번 시도를 먼저 센다. 잠긴 행은 갱신되지 않으므로(0행) 동시에 몰린
+    // 시도도 상한까지만 검사되고, 잠긴 뒤 도착한 맞는 비밀번호에도 토큰을 주지 않는다.
+    // Phase 50: 잠금이 끝난 뒤의 첫 시도는 1회로 다시 센다. Phase 63: 판단은 한 문장 안의 현재 행 값으로.
     let now = utc_now();
-    if user.locked_until.is_some_and(|t| t > now) {
+    let mut tx = state.db.begin().await?;
+    let sql = "UPDATE users SET \
+         failed_login_attempts = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
+             THEN 1 ELSE failed_login_attempts + 1 END, \
+         locked_until = NULL, \
+         updated_at = $1 \
+         WHERE id = $2 AND (locked_until IS NULL OR locked_until <= $1) \
+         RETURNING failed_login_attempts";
+    let Some(row) = tx.fetch_optional(sql, params![now, user.id]).await? else {
+        tx.commit().await?;
         return Err(AppError::new(
             "ACCOUNT_LOCKED",
             "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
             429,
         ));
-    }
-
-    let ok = blocking(move || verify_password(&password, &stored_hash)).await?;
-    let mut tx = state.db.begin().await?;
-    if !ok {
-        // Phase 50: 잠금이 끝난 뒤의 첫 실패는 1회로 다시 센다(남은 횟수로 즉시 재잠금하지 않음).
-        // Phase 63: 판단을 앞에서 읽은 값이 아니라 한 문장 안의 현재 행 값으로 해, 동시에 틀린 여러
-        // 요청이 모두 "첫 실패"로 1회만 세지 않게 한다 (PostgreSQL 은 행 잠금 뒤 최신 행으로 다시 계산).
-        let sql = "UPDATE users SET \
-             failed_login_attempts = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
-                 THEN 1 ELSE failed_login_attempts + 1 END, \
-             locked_until = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
-                 THEN NULL ELSE locked_until END, \
-             updated_at = $1 \
-             WHERE id = $2 RETURNING failed_login_attempts";
-        let attempts = tx
-            .fetch_one(sql, params![now, user.id])
-            .await?
-            .get::<i64>("failed_login_attempts")?;
-        if attempts >= state.settings.auth_max_failed_attempts {
-            let until = now + Duration::minutes(state.settings.auth_lockout_minutes);
-            tx.execute(
-                "UPDATE users SET locked_until = $1, updated_at = $2 WHERE id = $3",
-                params![until, now, user.id],
-            )
-            .await?;
-        }
-        tx.commit().await?;
-        return Err(invalid_credentials());
-    }
-
-    // SQLAlchemy 는 값이 실제로 바뀔 때만 UPDATE(+updated_at) 를 낸다
-    if user.failed_login_attempts != 0 || user.locked_until.is_some() {
+    };
+    let attempts = row.get::<i64>("failed_login_attempts")?;
+    if attempts >= state.settings.auth_max_failed_attempts {
+        // 상한에 닿은 이 시도까지는 검사하고, 이후 시도는 잠근다 (맞으면 아래에서 풀린다).
+        let until = now + Duration::minutes(state.settings.auth_lockout_minutes);
         tx.execute(
-            "UPDATE users SET failed_login_attempts = 0, locked_until = $1, updated_at = $2 WHERE id = $3",
-            params![None::<DateTime<Utc>>, now, user.id],
+            "UPDATE users SET locked_until = $1, updated_at = $2 WHERE id = $3",
+            params![until, now, user.id],
         )
         .await?;
     }
+    tx.commit().await?;
+
+    let ok = hash_blocking(&state, move || verify_password(&password, &stored_hash)).await?;
+    if !ok {
+        return Err(invalid_credentials());
+    }
+
+    // 맞으면 이번 시도로 센 횟수와 잠금을 함께 지운다.
+    let mut tx = state.db.begin().await?;
+    tx.execute(
+        "UPDATE users SET failed_login_attempts = 0, locked_until = $1, updated_at = $2 WHERE id = $3",
+        params![None::<DateTime<Utc>>, utc_now(), user.id],
+    )
+    .await?;
     let tokens = issue_tokens(&mut tx, &state, &user).await?;
     tx.commit().await?;
     Ok(Json(tokens))

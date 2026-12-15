@@ -116,6 +116,7 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `HOST` | `0.0.0.0` | 바인딩 주소 (기존 uvicorn `--host` 대체) |
 | `PORT` | `8000` | 바인딩 포트 (기존 uvicorn `--port` 대체) |
 | `FORWARDED_ALLOW_IPS` | `172.16.0.0/12` | `X-Forwarded-For`를 신뢰할 프록시 CIDR(쉼표 구분). 기존 `entrypoint.sh`의 uvicorn `--forwarded-allow-ips` 대체 |
+| `AUTH_HASH_MAX_CONCURRENCY` | `2` | 가입·로그인 비밀번호 해시·검증 동시 실행 상한(scrypt 1회 약 16MiB). 5초 안에 차례가 오지 않으면 `503 AUTH_BUSY` (Phase 90) |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI Chat Completions 기본 URL |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini REST 기본 URL |
 | `RUST_LOG` | `info,sqlx=warn,tower_http=warn` | 로그 레벨 (`tracing` EnvFilter 문법) |
@@ -414,5 +415,6 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-14 | **Phase 57 배포·백업 운영 안정성** — 7절: VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞춤, 실패 시 직전 커밋·이미지(`:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `oci-vm-ops` 그룹으로 직렬화. 6.6: 백업 실패 판정(`local-db`인데 `postgres` 꺼짐 → 실패), 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리, `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김. 6.8: `verify_backup.sh` 같은 실패 규칙 | `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py` |
 | 2026-12-15 | **Phase 71** — 4절 `CORS_ALLOW_ORIGINS=*`일 때 자격 증명 허용을 보내지 않음 | `server/src/lib.rs` |
 | 2026-12-15 | **Phase 74** — 7절: 마이그레이션을 바꾸는 배포는 적용 전 즉시 백업(`_predeploy`), 외부 DB라 리비전을 모르면 마이그레이션 배포 실패 시 되돌리지 않음. 6.6: 검증된 최근 백업 1개 보관(`.verified` 표시), `BACKUP_TAG`·`UPLOAD_BACKUP` 환경 변수. `setup-oci-backup.yml`이 `verify_backup.sh`도 갱신 | `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/tests/test_backup_db.py` |
+| 2026-12-15 | **Phase 90** — `AUTH_HASH_MAX_CONCURRENCY`(기본 2) 추가. 운영(`APP_ENV`≠`local`)에서 `RATE_LIMIT_ENABLED=false`, `FORWARDED_ALLOW_IPS`에 `*`·`0.0.0.0/0`·`::/0`, `AUTH_MAX_FAILED_ATTEMPTS`(1~100)·`AUTH_LOCKOUT_MINUTES`(1~1440)·`JWT_ACCESS_EXPIRE_MINUTES`(1~1440)·`JWT_REFRESH_EXPIRE_DAYS`(1~365)·`AUTH_HASH_MAX_CONCURRENCY`(1~16) 범위 밖이면 기동 차단, 16자 미만 `PY_AI_WORKER_TOKEN`은 기동 로그 경고 | `server/src/config.rs`, `server/src/main.rs`, `server/.env.example` |
 | 2026-12-15 | **Phase 76** — `AUTH_REFRESH_REUSE_GRACE_SECONDS` 기본 0 → 120초(회전 응답 유실 후 재시도 재발급), `.env.example`에 추가. 운영 `server/.env`에 0으로 지정돼 있으면 재발급이 꺼진 채로 남음 | `server/src/config.rs`, `server/.env.example` |
 | 2026-12-15 | **Phase 87** — 4절 Python 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`(기본 1, 넘으면 `503 WORKER_BUSY` → `fast` 대체)·`PY_AI_WORKER_MAX_BODY_BYTES`(기본 2MB, `413`) 추가 | `legacy/fastapi-server/app/core/config.py`, `legacy/fastapi-server/app/worker.py`, `server/.env.example` |

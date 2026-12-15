@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 use crate::error::{AppError, AppResult};
 
+/// Phase 90: 키 상한(`max_keys`)은 버킷(키의 첫 `:` 앞부분)마다 따로 적용한다. 한 버킷에
+/// 다른 주소를 많이 보내도 다른 버킷(예: 로그인)의 기록을 밀어내지 못한다.
 pub struct RateLimiter {
     window: Duration,
     max_keys: usize,
-    hits: Mutex<HashMap<String, VecDeque<Instant>>>,
+    hits: Mutex<HashMap<String, HashMap<String, VecDeque<Instant>>>>,
 }
 
 impl Default for RateLimiter {
@@ -30,7 +32,9 @@ impl RateLimiter {
     /// 허용되면 true (그리고 기록), 한도 초과면 false.
     pub fn hit(&self, key: &str, limit: usize) -> bool {
         let now = Instant::now();
-        let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+        let bucket = key.split_once(':').map(|(b, _)| b).unwrap_or("");
+        let hits = all.entry(bucket.to_string()).or_default();
         if hits.len() >= self.max_keys && !hits.contains_key(key) {
             let window = self.window;
             hits.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) <= window));
@@ -62,7 +66,10 @@ impl RateLimiter {
     }
 
     pub fn len(&self) -> usize {
-        self.hits.lock().map(|h| h.len()).unwrap_or(0)
+        self.hits
+            .lock()
+            .map(|h| h.values().map(HashMap::len).sum())
+            .unwrap_or(0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -102,6 +109,22 @@ impl Bucket {
     }
 }
 
+/// Phase 90: 레이트리밋을 세는 단위. IPv6 는 한 가입자가 보통 /64 대역 전체를 받으므로
+/// /64 로 묶어 센다 (IPv4·IPv4 매핑 주소·해석할 수 없는 값은 그대로).
+pub fn rate_limit_subject(client_ip: &str) -> String {
+    match client_ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
+            let seg = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", seg[0], seg[1], seg[2], seg[3])
+        }
+        Ok(std::net::IpAddr::V6(v6)) => v6
+            .to_ipv4_mapped()
+            .map(|v4| v4.to_string())
+            .unwrap_or_else(|| client_ip.to_string()),
+        _ => client_ip.to_string(),
+    }
+}
+
 /// `state.check_rate_limit(Bucket::Auth, &client_ip)?` 형태로 사용.
 pub fn check(
     limiter: &RateLimiter,
@@ -121,7 +144,10 @@ pub fn check(
         Bucket::Inbox => settings.rate_limit_inbox_per_minute,
         Bucket::ReleaseDownload => settings.rate_limit_release_download_per_minute,
     };
-    if limiter.hit(&format!("{}:{}", bucket.name(), client_ip), limit) {
+    if limiter.hit(
+        &format!("{}:{}", bucket.name(), rate_limit_subject(client_ip)),
+        limit,
+    ) {
         Ok(())
     } else {
         Err(AppError::new(
@@ -146,5 +172,27 @@ mod tests {
         rl.hit("c", 5);
         rl.hit("d", 5);
         assert!(rl.len() <= 3);
+    }
+
+    #[test]
+    fn per_bucket_key_cap_and_ipv6_subject() {
+        let rl = RateLimiter::new(Duration::from_secs(60), 2);
+        assert!(rl.hit("auth:1.1.1.1", 1));
+        for i in 0..10 {
+            rl.hit(&format!("media:9.9.9.{i}"), 5);
+        }
+        // 다른 버킷이 넘쳐도 auth 기록은 남아 있다
+        assert!(!rl.hit("auth:1.1.1.1", 1));
+        assert_eq!(
+            rate_limit_subject("2001:db8:1:2:aaaa::1"),
+            rate_limit_subject("2001:db8:1:2:bbbb::9")
+        );
+        assert_ne!(
+            rate_limit_subject("2001:db8:1:2::1"),
+            rate_limit_subject("2001:db8:1:3::1")
+        );
+        assert_eq!(rate_limit_subject("::ffff:1.2.3.4"), "1.2.3.4");
+        assert_eq!(rate_limit_subject("1.2.3.4"), "1.2.3.4");
+        assert_eq!(rate_limit_subject("testclient"), "testclient");
     }
 }

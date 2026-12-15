@@ -1027,12 +1027,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 90: 로그인 해시 동시 실행 상한, 잠금 판정 경쟁, 운영 설정 범위 검사, IPv6 레이트리밋 (서버)
 2026-12-15 서버 인증·레이트리밋 검토에서 확인한 항목입니다.
-- [ ] **비밀번호 해시 동시 실행 상한(높음)**: scrypt 한 번에 약 16MiB를 쓰는데 동시 실행 상한이 없어, 한 IP가 로그인 20건을 한꺼번에 보내면 256MiB 컨테이너가 메모리 부족으로 재시작될 수 있음(재시작하면 레이트리밋 기록도 초기화) → 해시·검증 전체에 공용 세마포어(`AUTH_HASH_MAX_CONCURRENCY`, 기본 2)를 두고, 몇 초 안에 차례가 오지 않으면 503 `AUTH_BUSY`
-- [ ] **잠금 판정 경쟁(중간)**: 잠금 여부를 해시 전에 따로 읽어, 동시에 보낸 틀린 시도가 모두 "잠기지 않음"으로 통과해 상한(5회)보다 많이 검사되고, 잠긴 뒤에도 같은 묶음의 맞는 시도에 토큰이 발급됨 → 해시 전에 한 문장으로 시도를 먼저 세고(잠긴 행은 갱신되지 않아 `ACCOUNT_LOCKED`), 맞으면 그때 초기화
-- [ ] **운영 설정 범위 검사(중간)**: 운영에서 `RATE_LIMIT_ENABLED=false`, `FORWARDED_ALLOW_IPS`에 `*`·`0.0.0.0/0`·`::/0`, 잠금 횟수·시간과 토큰 유효기간이 0 이하이거나 지나치게 큰 값, 짧은 `PY_AI_WORKER_TOKEN`을 막지 않음 → 기동 시 거부
-- [ ] **레이트리밋 키(중간~낮음)**: IPv6 주소마다 따로 세어 한 /64 대역이면 사실상 무제한이고, 모든 버킷이 키 1024개를 함께 써서 다른 주소를 많이 쓰면 남의 기록을 밀어낼 수 있음 → IPv6는 /64 단위로 묶고, 버킷마다 키 상한을 따로 둠
-- [ ] **가입 마감 뒤 등록코드 확인(낮음)**: 가입이 마감되어도 등록코드가 맞는지 먼저 알려 줌 → 마감 여부를 먼저 확인
-- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트
+- [x] **비밀번호 해시 동시 실행 상한(높음)**: scrypt 한 번에 약 16MiB를 쓰는데 동시 실행 상한이 없어, 한 IP가 로그인 20건을 한꺼번에 보내면 256MiB 컨테이너가 메모리 부족으로 재시작될 수 있음(재시작하면 레이트리밋 기록도 초기화) → 해시·검증 전체에 공용 세마포어(`AUTH_HASH_MAX_CONCURRENCY`, 기본 2)를 두고, 몇 초 안에 차례가 오지 않으면 503 `AUTH_BUSY`
+  - 결과: `AppState.auth_hash_permits`(세마포어, `AUTH_HASH_MAX_CONCURRENCY` 기본 2) 안에서만 `hash_password`·`verify_password`(더미 포함) 실행, 5초 안에 차례가 없으면 `503 AUTH_BUSY`.
+- [x] **잠금 판정 경쟁(중간)**: 잠금 여부를 해시 전에 따로 읽어, 동시에 보낸 틀린 시도가 모두 "잠기지 않음"으로 통과해 상한(5회)보다 많이 검사되고, 잠긴 뒤에도 같은 묶음의 맞는 시도에 토큰이 발급됨 → 해시 전에 한 문장으로 시도를 먼저 세고(잠긴 행은 갱신되지 않아 `ACCOUNT_LOCKED`), 맞으면 그때 초기화
+  - 결과: 로그인에서 해시 전에 `UPDATE … WHERE id = $2 AND (locked_until IS NULL OR locked_until <= now) RETURNING failed_login_attempts`로 시도를 선점(0행이면 `ACCOUNT_LOCKED`), 상한에 닿은 시도에서 잠금 설정, 맞으면 횟수·잠금 초기화. 동시 12건 중 5건만 검사됨을 테스트로 확인. 잠긴 계정 응답 구분(`ACCOUNT_LOCKED`)은 사용자 안내 가치가 있어 유지.
+- [x] **운영 설정 범위 검사(중간)**: 운영에서 `RATE_LIMIT_ENABLED=false`, `FORWARDED_ALLOW_IPS`에 `*`·`0.0.0.0/0`·`::/0`, 잠금 횟수·시간과 토큰 유효기간이 0 이하이거나 지나치게 큰 값, 짧은 `PY_AI_WORKER_TOKEN`을 막지 않음 → 기동 시 거부
+  - 결과: `validate_production_security`에 레이트리밋 끄기, 모든 주소 신뢰(`forwarded_allow_ips_trusts_everyone`), 잠금 횟수(1~100)·시간(1~1440분)·액세스(1~1440분)·리프레시(1~365일) 유효기간·해시 상한(1~16) 범위 검사 추가. 짧은 워커 토큰은 운영 기동을 막지 않도록 `production_security_warnings` 기동 로그 경고로만 처리.
+- [x] **레이트리밋 키(중간~낮음)**: IPv6 주소마다 따로 세어 한 /64 대역이면 사실상 무제한이고, 모든 버킷이 키 1024개를 함께 써서 다른 주소를 많이 쓰면 남의 기록을 밀어낼 수 있음 → IPv6는 /64 단위로 묶고, 버킷마다 키 상한을 따로 둠
+  - 결과: `rate_limit_subject`로 IPv6를 /64로 묶고(IPv4 매핑 주소는 IPv4로), `RateLimiter`를 버킷별 맵으로 바꿔 키 상한 1024를 버킷마다 적용.
+- [x] **가입 마감 뒤 등록코드 확인(낮음)**: 가입이 마감되어도 등록코드가 맞는지 먼저 알려 줌 → 마감 여부를 먼저 확인
+  - 결과: 가입 잠금 안에서 인원 수로 마감을 먼저 확인한 뒤 등록코드를 비교.
+- [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트
+  - 결과: `tests/phase90_auth.rs` 4개, 단위 2개 추가. SQLite·PostgreSQL 16 각각 297개 통과, `fmt`·`clippy -D warnings` 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1040,6 +1046,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 90 구현** — 서버: 비밀번호 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, `503 AUTH_BUSY`), 로그인 시도 선점으로 잠금 상한 경쟁 해소, 운영 설정 범위·보호 장치 끄기 기동 차단, IPv6 /64 레이트리밋·버킷별 키 상한, 가입 마감 먼저 확인. (`server/src/routes/auth.rs`, `server/src/config.rs`, `server/src/rate_limit.rs`, `server/src/state.rs`, `server/tests/phase90_auth.rs`)
 - **2026-12-15**: **Phase 90 등록(구현 전)** — 서버 인증·레이트리밋 검토: 비밀번호 해시 동시 실행 상한, 잠금 판정 경쟁, 운영 설정 범위 검사, IPv6 레이트리밋 키, 가입 마감 뒤 등록코드 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 89 등록(구현 전)** — Android 저장소·DB·네트워크 검토: 토큰 저장 중 키 삭제, 복호화 일시 오류, 메인 스레드 복호화, 설정 파일 손상, 오류 문구·진단 내용·토큰 대상 호스트. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 88 구현** — 장소·카테고리 위·아래 이동(형제 목록 0부터 다시 매김·바뀐 것만 전송·연타 막음·끝나면 다시 받음), 새 장소 `sort_order` 미전송, 장소 삭제 문구(소비·폐기 기록 보존)·`409` 때 다시 선택·마지막 장소 삭제 막음, 장소 아이콘 `기본(유형 따라)`·바뀐 경우만 전송·`""`로 지움, 사진 선택 번호, 카메라·앨범 실행 실패 안내·하루 지난 촬영 임시 파일 정리, AI 가져오기 `이 품목 건너뛰기`·전체 경로 장소 매칭, 알림 권한 첫 거절 한 번 더 요청. JVM 테스트 26개 추가(전체 430개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase88Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/media/PhotoPickSequencer.kt`, `android/app/src/main/java/com/fridge/manager/core/media/CameraTempFiles.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/NotificationPermissions.kt`, `android/app/src/main/java/com/fridge/manager/domain/notification/NotificationPermissionState.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/AiItemImport.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/03-expiry-notification.md`, `docs/04-guides/03-testing-strategy.md`)

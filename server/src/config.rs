@@ -155,6 +155,8 @@ settings_struct! {
     auth_max_failed_attempts: i64 = 5i64,
     auth_lockout_minutes: i64 = 15i64,
     auth_refresh_reuse_grace_seconds: i64 = 120i64,
+    // Phase 90: scrypt 해시·검증 동시 실행 상한 (한 번에 약 16MiB)
+    auth_hash_max_concurrency: usize = 2usize,
 
     // 점검 모드 및 최소/최신 앱 버전
     maintenance_mode: bool = false,
@@ -352,6 +354,19 @@ impl Settings {
         split_csv(&self.cors_allow_origins)
     }
 
+    /// Phase 90: 기동은 막지 않지만 운영에서 고쳐야 할 설정 (기동 로그에 경고로 남긴다).
+    pub fn production_security_warnings(&self) -> Vec<&'static str> {
+        let mut warnings = Vec::new();
+        if self.is_production()
+            && self.py_ai_worker_enabled()
+            && !self.py_ai_worker_token.trim().is_empty()
+            && self.py_ai_worker_token.trim().chars().count() < 16
+        {
+            warnings.push("PY_AI_WORKER_TOKEN이 16자보다 짧습니다(openssl rand -hex 32 권장).");
+        }
+        warnings
+    }
+
     /// 운영 환경(APP_ENV != local)에서 취약한 설정이면 기동을 차단한다 (Fail-Fast).
     pub fn validate_production_security(&self) -> Result<(), String> {
         if !self.is_production() {
@@ -385,6 +400,30 @@ impl Settings {
         if self.py_ai_worker_enabled() && self.py_ai_worker_token.trim().is_empty() {
             problems.push("PY_AI_WORKER_URL을 설정한 경우 PY_AI_WORKER_TOKEN이 필요합니다.");
         }
+        // Phase 90: 보호 장치를 끄거나 무력화하는 값은 운영에서 기동을 막는다.
+        if !self.rate_limit_enabled {
+            problems.push("운영 환경에서는 RATE_LIMIT_ENABLED=true 여야 합니다.");
+        }
+        if forwarded_allow_ips_trusts_everyone(&self.forwarded_allow_ips) {
+            problems.push(
+                "FORWARDED_ALLOW_IPS에 모든 주소(*, 0.0.0.0/0, ::/0)를 넣으면 클라이언트가 IP를 속일 수 있습니다.",
+            );
+        }
+        if !(1..=100).contains(&self.auth_max_failed_attempts) {
+            problems.push("AUTH_MAX_FAILED_ATTEMPTS는 1~100 사이여야 합니다.");
+        }
+        if !(1..=1440).contains(&self.auth_lockout_minutes) {
+            problems.push("AUTH_LOCKOUT_MINUTES는 1~1440 사이여야 합니다.");
+        }
+        if !(1..=1440).contains(&self.jwt_access_expire_minutes) {
+            problems.push("JWT_ACCESS_EXPIRE_MINUTES는 1~1440 사이여야 합니다.");
+        }
+        if !(1..=365).contains(&self.jwt_refresh_expire_days) {
+            problems.push("JWT_REFRESH_EXPIRE_DAYS는 1~365 사이여야 합니다.");
+        }
+        if !(1..=16).contains(&self.auth_hash_max_concurrency) {
+            problems.push("AUTH_HASH_MAX_CONCURRENCY는 1~16 사이여야 합니다.");
+        }
         if problems.is_empty() {
             Ok(())
         } else {
@@ -406,6 +445,20 @@ impl Settings {
             ..Settings::default()
         }
     }
+}
+
+/// Phase 90: `FORWARDED_ALLOW_IPS` 가 모든 주소를 신뢰하는지 (`*`, 접두 길이 0 대역).
+pub fn forwarded_allow_ips_trusts_everyone(value: &str) -> bool {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .any(|entry| {
+            entry == "*"
+                || entry
+                    .parse::<ipnet::IpNet>()
+                    .is_ok_and(|net| net.prefix_len() == 0)
+        })
 }
 
 #[cfg(test)]
@@ -481,7 +534,7 @@ mod tests {
         let err = base.validate_production_security().unwrap_err();
         assert!(err.contains("PY_AI_WORKER_TOKEN"), "{err}");
         let ok = Settings {
-            py_ai_worker_token: "shared-secret".into(),
+            py_ai_worker_token: "shared-secret-0123456789".into(),
             ..base.clone()
         };
         assert!(ok.validate_production_security().is_ok());
@@ -491,6 +544,105 @@ mod tests {
             ..base
         };
         assert!(local.validate_production_security().is_ok());
+    }
+
+    #[test]
+    fn production_rejects_disabled_guards_and_out_of_range_values() {
+        let base = Settings {
+            app_env: "production".into(),
+            allow_dev_login: false,
+            jwt_secret_key: "x".repeat(40),
+            ..Settings::default()
+        };
+        assert!(base.validate_production_security().is_ok());
+        let cases: Vec<(&str, Settings)> = vec![
+            (
+                "RATE_LIMIT_ENABLED",
+                Settings {
+                    rate_limit_enabled: false,
+                    ..base.clone()
+                },
+            ),
+            (
+                "FORWARDED_ALLOW_IPS",
+                Settings {
+                    forwarded_allow_ips: "*".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "FORWARDED_ALLOW_IPS",
+                Settings {
+                    forwarded_allow_ips: "10.0.0.0/8, 0.0.0.0/0".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "FORWARDED_ALLOW_IPS",
+                Settings {
+                    forwarded_allow_ips: "::/0".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "AUTH_MAX_FAILED_ATTEMPTS",
+                Settings {
+                    auth_max_failed_attempts: 0,
+                    ..base.clone()
+                },
+            ),
+            (
+                "AUTH_MAX_FAILED_ATTEMPTS",
+                Settings {
+                    auth_max_failed_attempts: 1000,
+                    ..base.clone()
+                },
+            ),
+            (
+                "AUTH_LOCKOUT_MINUTES",
+                Settings {
+                    auth_lockout_minutes: 0,
+                    ..base.clone()
+                },
+            ),
+            (
+                "JWT_ACCESS_EXPIRE_MINUTES",
+                Settings {
+                    jwt_access_expire_minutes: -1,
+                    ..base.clone()
+                },
+            ),
+            (
+                "JWT_REFRESH_EXPIRE_DAYS",
+                Settings {
+                    jwt_refresh_expire_days: 3650,
+                    ..base.clone()
+                },
+            ),
+            (
+                "AUTH_HASH_MAX_CONCURRENCY",
+                Settings {
+                    auth_hash_max_concurrency: 0,
+                    ..base.clone()
+                },
+            ),
+        ];
+        for (name, s) in cases {
+            let err = s.validate_production_security().unwrap_err();
+            assert!(err.contains(name), "{name}: {err}");
+        }
+        assert!(!forwarded_allow_ips_trusts_everyone(
+            "172.16.0.0/12, 127.0.0.1"
+        ));
+        // 짧은 워커 토큰은 경고만 (기동은 허용)
+        let short = Settings {
+            py_ai_worker_url: "http://ai-worker:8100".into(),
+            py_ai_worker_token: "short".into(),
+            ..base.clone()
+        };
+        assert!(short.validate_production_security().is_ok());
+        assert_eq!(short.production_security_warnings().len(), 1);
+        assert!(base.production_security_warnings().is_empty());
     }
 
     #[test]

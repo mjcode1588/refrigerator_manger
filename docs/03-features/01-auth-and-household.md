@@ -18,7 +18,9 @@
 - **아이디·비밀번호 로그인 (`POST /api/v1/auth/login`)**:
   - `hashlib.scrypt`(N=16384, r=8, p=1, 16B 솔트, 32B 다이제스트)로 비밀번호를 해싱·검증하며, `hmac.compare_digest`로 상수시간 비교를 수행합니다.
   - 존재하지 않는 아이디로 로그인 시도 시에도 더미 scrypt 검증을 수행하여 계정 존재 유무를 응답 시간으로 유추하는 타이밍 공격을 방지합니다.
-  - **계정 잠금 (Brute-Force 방어)**: 연속 `AUTH_MAX_FAILED_ATTEMPTS`(기본 `5`회) 로그인 실패 시 해당 계정을 `AUTH_LOCKOUT_MINUTES`(기본 `15`분) 동안 잠그고 `429 ACCOUNT_LOCKED`를 반환합니다. 로그인 성공 시 실패 카운터(`failed_login_attempts`)와 잠금 시각(`locked_until`)을 즉시 초기화합니다. 잠금이 끝난 뒤의 첫 실패는 1회부터 다시 세며(Phase 50), 이 판단과 증가는 한 문장 `UPDATE … CASE`로 현재 행 값에 대해 처리해 동시에 틀린 여러 요청도 모두 셉니다(Phase 63).
+  - **계정 잠금 (Brute-Force 방어)**: 연속 `AUTH_MAX_FAILED_ATTEMPTS`(기본 `5`회) 로그인 실패 시 해당 계정을 `AUTH_LOCKOUT_MINUTES`(기본 `15`분) 동안 잠그고 `429 ACCOUNT_LOCKED`를 반환합니다. 로그인 성공 시 실패 카운터(`failed_login_attempts`)와 잠금 시각(`locked_until`)을 즉시 초기화합니다. 잠금이 끝난 뒤의 첫 실패는 1회부터 다시 세며(Phase 50), 이 판단과 증가는 한 문장 `UPDATE … CASE`로 현재 행 값에 대해 처리해 동시에 틀린 여러 요청도 모두 셉니다(Phase 63). Phase 90부터는 비밀번호를 검사하기 **전에** 이번 시도를 먼저 셉니다: 잠기지 않은 행만 한 문장으로 갱신하므로, 동시에 몰린 시도도 상한까지만 검사되고 나머지와 잠긴 뒤 도착한 맞는 비밀번호는 `429 ACCOUNT_LOCKED`입니다. 비밀번호가 맞으면 센 횟수와 잠금을 함께 지웁니다.
+  - **해시 동시 실행 상한 (Phase 90)**: scrypt 한 번에 약 16MiB를 쓰므로 가입·로그인의 해시·검증은 공용 세마포어(`AUTH_HASH_MAX_CONCURRENCY`, 기본 `2`)로 동시에 도는 수를 묶습니다. 5초 안에 차례가 오지 않으면 `503 AUTH_BUSY`("로그인 요청이 많아 잠시 처리할 수 없습니다…")입니다. 몰린 로그인 요청만으로 256MiB 컨테이너가 메모리 부족으로 재시작되던 위험을 막습니다.
+  - **가입 마감 확인 순서 (Phase 90)**: 가입이 마감되면 등록코드가 틀려도 `403 REGISTRATION_CLOSED`로 답해 마감 뒤에는 코드가 맞는지 드러내지 않습니다.
 - **최초 등록 후 가구 참여**: 첫 번째 가족 구성원이 로그인 후 **새 우리집 만들기**로 가구를 생성하고 초대 코드를 발급하면, 두 번째 구성원이 로그인 후 **초대 코드로 참여하기**로 합류합니다.
 
 ### 1.1.2 로그인 진행 시 백엔드 서버 연결 확인 (`/health`)
@@ -102,6 +104,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 90: 로그인 시도를 비밀번호 검사 전에 먼저 세어 동시 시도도 잠금 상한까지만 검사, 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, 초과 대기 시 `503 AUTH_BUSY`), 가입 마감 여부를 등록코드보다 먼저 확인 | `server/src/routes/auth.rs`, `server/src/state.rs`, `server/src/config.rs` |
 | 2026-12-15 | Phase 84: 연결 화면 `저장된 목록 보기`(오프라인·점검 중 진입, 강제 업데이트는 계속 막음)·연결 상태 배너, 연결 화면 실패 상태도 네트워크 복구 때 자동 재확인, 로그인 직후 가구 확인 실패면 세션 삭제·안내, 토큰만 있고 가구 ID가 없으면 가구 다시 확인·`다시 확인`·`로그아웃`, 내보내진 가구 감지(목록에 없음·동기화 `403`) 시 저장 데이터 삭제 후 다른 가구 또는 가구 선택 단계, 늦은 보조 새로고침 반영 안 함 | `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/LaunchConnectionGateScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase84Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
 | 2026-12-15 | Phase 81: 구성원 내보내면 초대 코드 삭제, 점검 모드 서버 `503 MAINTENANCE`, `/health` 최신 버전을 `/releases`와 같은 검사로, 이름 변경 잠금 안 권한 재확인 | `server/src/routes/households.rs`, `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/releases.rs` |
 | 2026-12-15 | Phase 77: 로그아웃 뒤 늦게 끝난 토큰 갱신이 토큰을 저장하지 않음(세션 번호), 로그아웃 중 갱신되면 새 리프레시 토큰도 폐기 요청 | `android/app/src/main/java/com/fridge/manager/core/network/TokenRefresher.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |

@@ -35,6 +35,9 @@ async fn main() -> anyhow::Result<()> {
     settings
         .validate_production_security()
         .map_err(anyhow::Error::msg)?;
+    for warning in settings.production_security_warnings() {
+        tracing::warn!("운영 보안 설정 경고: {warning}");
+    }
 
     // `fridge-server migrate` 는 마이그레이션만 수행하고 종료
     let migrate_only = std::env::args().nth(1).as_deref() == Some("migrate");
