@@ -1626,11 +1626,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 128: 남용 방지 1 — 장소 개수·깊이, 품목·묶음·카테고리·초대 코드 상한, 끝난 품목 목록 상한 (서버)
 2026-12-15 서버 남용 방지 점검 결과입니다. 본문 크기(axum 2MB·Caddy 1MB)·JSON 깊이·묶음 20개·장보기 500개·AI 목록 50개·가입 상한은 문제 없음.
-- [ ] **장소 개수·깊이(높음)**: 장소 개수·깊이 제한이 없고 경로 계산이 재귀·O(N²) 메모리라, 한 계정이 깊은 장소 사슬을 만들면 목록 조회마다 API가 메모리 초과·스택 넘침으로 죽어 모든 가족에게 영향 → 가구당 200개·깊이 5(생성·부모 변경), 경로 계산 반복문으로
-- [ ] **품목·묶음 상한(중간)**: 품목·묶음 수 제한이 없고 끝난 품목 목록은 페이지 없이 전부 → 활성 품목 가구당 2000개·활성 묶음 품목당 50개, 끝난 상태 목록은 최근 500개
-- [ ] **카테고리 상한(중간)**: 카테고리 수 제한 없음 → 가구당 100개
-- [ ] **초대 코드 상한(낮음)**: 활성 초대 코드 수 제한 없음 → 가구당 활성 10개
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- [x] **장소 개수·깊이(높음)**: 장소 개수·깊이 제한이 없고 경로 계산이 재귀·O(N²) 메모리라, 한 계정이 깊은 장소 사슬을 만들면 목록 조회마다 API가 메모리 초과·스택 넘침으로 죽어 모든 가족에게 영향 → 가구당 200개·깊이 5(생성·부모 변경), 경로 계산 반복문으로
+  - 결과: 장소 생성이 `Locations` 가구 잠금을 잡고(전에는 잡지 않음) 가구당 200개를 넘으면 `409 LOCATION_LIMIT_REACHED`, 최상위를 1단계로 5단계 장소 아래 생성은 `409 LOCATION_DEPTH_LIMIT`. 상위 변경은 옮기는 하위 트리의 높이까지 더해 5단계를 넘으면 같은 오류, 삭제 `move`로 하위 장소를 붙일 때도 같은 규칙(`move_exceeds_depth`). 상한 전에 만든 더 깊은 장소는 목록·이름 수정·얕아지는 이동이 되고 더 깊어지는 생성·이동만 거절. `build_location_paths`·`build_location_tree`를 반복문(상위 사슬 따라 올라가기·명시적 스택)으로 바꿈 — 순환·자기 참조 데이터 포함 이전 재귀 구현과 결과가 같음을 무작위 비교 테스트로 확인. 개수 200개 상한으로 경로 문자열 메모리도 제한됨.
+- [x] **품목·묶음 상한(중간)**: 품목·묶음 수 제한이 없고 끝난 품목 목록은 페이지 없이 전부 → 활성 품목 가구당 2000개·활성 묶음 품목당 50개, 끝난 상태 목록은 최근 500개
+  - 결과: 새 가구 잠금 범위 `Items`(카테고리 공유 잠금 다음, 장소·장보기·품목 행보다 먼저)를 품목 등록·`냉장고에 넣기`·묶음 추가가 잡고 ACTIVE 품목 2000개를 넘기면 `409 ITEM_LIMIT_REACHED` — 새 품목, 다 먹은 품목을 묶음 추가·합치기로 되살리는 경우 모두 셈. 품목당 ACTIVE 묶음 50개는 묶음 추가·장보기 합치기·일부 개봉(묶음 나누기)에서 `409 LOT_LIMIT_REACHED`(품목 행 잠금 안에서 셈, 품목 등록 `lots`는 최대 20개라 해당 없음). 목록 `status=CONSUMED`·`DISCARDED`는 `COALESCE(finished_at, updated_at)` 최근 500개(`FINISHED_ITEMS_LIST_LIMIT`), ACTIVE는 전부. Android는 `getItems(status = "ACTIVE")`만 써서(`FridgeRepository`) 끝난 목록 상한의 영향 없음.
+- [x] **카테고리 상한(중간)**: 카테고리 수 제한 없음 → 가구당 100개
+  - 결과: 카테고리 생성이 기본 카테고리를 포함해 100개면 `409 CATEGORY_LIMIT_REACHED`(기본도 이름 변경·삭제가 되는 보통 카테고리라 똑같이 셈, 기존 `Categories` 잠금 안).
+- [x] **초대 코드 상한(낮음)**: 활성 초대 코드 수 제한 없음 → 가구당 활성 10개
+  - 결과: 초대 코드 발급이 `Members` 잠금 안에서 활성 코드(만료 전·사용 횟수 남음)를 세어, 11번째부터는 거절 대신 가장 오래된 활성 코드를 지우고 발급(방장이 막히지 않음, 지워진 코드는 `404 INVALID_INVITE_CODE`). 만료·다 쓴 코드는 세지 않고 그대로.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+  - 결과: `tests/phase128_limits.rs` 통합 10개(상한 직전까지 DB에 직접 넣고 API로 확인, 동시 생성 1건만 성공 포함), `services::locations` 단위 4개. SQLite·PostgreSQL 각 370개 통과.
 
 ### Phase 129: 남용 방지 2 — 사진 업로드 할당량, 정리 작업 확대, 동시 요청 상한·상태 확인, 리프레시 토큰 상한 (서버)
 2026-12-15 서버 남용 방지 점검 결과의 나머지입니다.
@@ -1647,6 +1652,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 129 등록(구현 전)** — 남용 방지 2: 사진 업로드 할당량, 정리 작업 확대(활동·의견), 동시 요청 상한·상태 확인 캐시, 리프레시 토큰 상한. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 128 구현** — 장소 가구당 200개(`409 LOCATION_LIMIT_REACHED`)·깊이 5단계(`409 LOCATION_DEPTH_LIMIT`, 생성·상위 변경·삭제 `move`, 상한 전 데이터는 더 깊어질 때만 거절), 경로·트리 계산 반복문, `ACTIVE` 품목 가구당 2000개(`409 ITEM_LIMIT_REACHED`, 되살리기 포함, `Items` 가구 잠금), `ACTIVE` 묶음 품목당 50개(`409 LOT_LIMIT_REACHED`, 묶음 추가·합치기·일부 개봉), 카테고리 가구당 100개(기본 포함, `409 CATEGORY_LIMIT_REACHED`), 활성 초대 코드 가구당 10개(넘으면 가장 오래된 코드 폐기), 끝난 상태 품목 목록 최근 500개. SQLite·PostgreSQL 각 370개 통과. (`server/src/routes/locations.rs`, `server/src/services/locations.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/categories.rs`, `server/src/routes/households.rs`, `server/src/services/household_lock.rs`, `server/tests/phase128_limits.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/06-item-lots.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 128 등록(구현 전)** — 남용 방지 1: 장소 개수·깊이, 품목·묶음·카테고리·초대 코드 상한, 끝난 품목 목록 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 127 구현** — E2E 스크립트의 리프레시 재사용 검사를 Phase 76 유예 규칙(유예 안 재사용은 200 재발급)과 맞춤. 로컬 SQLite 서버에서 73/73 통과. (`scripts/e2e_api.py`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 127 등록(구현 전)** — 로컬 E2E(73개 중 72개 통과): 리프레시 재사용 기대값을 Phase 76 유예 규칙과 맞춤. (`docs/01-planning/02-roadmap.md`)

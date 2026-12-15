@@ -549,6 +549,24 @@ cd server && cargo test
 - **서버(1개 신규, `config.rs` 단위)**: `production_warns_when_ai_menu_mode_is_stub` — 운영에서 `AI_MENU_MODE= Stub `이면 경고 1개(기동은 허용), 로컬 stub은 경고 없음.
 - **실행**: 워커 `uv run ruff check .`·`AI_MENU_MODE=stub uv run pytest -q tests/test_*worker*.py`(69개), `cargo test`(SQLite 356개)·`TEST_PG_URL=… cargo test`(PostgreSQL 356개). 워커 이미지(`Dockerfile.worker`)는 이 환경에 docker가 없어 빌드하지 않음.
 
+### 3.47 장소 개수·깊이, 품목·묶음·카테고리·초대 코드 상한, 끝난 품목 목록 상한 테스트 (Phase 128, `server/tests`·`server/src`)
+
+상한 직전까지는 DB에 직접 넣고(API로 품목 2000개를 만들면 느림) 마지막 몇 건만 API로 확인합니다. 상한 값은 설정이 아니라 코드 상수(`MAX_LOCATIONS_PER_HOUSEHOLD` 등, Phase 91과 같은 방식)이며 테스트도 같은 상수를 씁니다.
+
+- **통합(10개, `tests/phase128_limits.rs`)**:
+  - `location_count_limit`: 200번째 장소 `201`, 201번째 `409 LOCATION_LIMIT_REACHED`(문구에 200), 개수 그대로·목록 `200`.
+  - `location_depth_limit_on_create`: 1~5단계 생성(`depth` 0~4), 5단계 아래 생성 `409 LOCATION_DEPTH_LIMIT`.
+  - `location_depth_limit_on_move`: 높이 2 하위 트리를 4단계 아래로 옮기면 `409`, 3단계 아래는 `200`, 이름만 수정은 `200`, 삭제 `move`로 하위 장소(높이 2)를 4단계 장소 아래로 붙이면 `409`, 최상위로 옮기기는 `200`.
+  - `legacy_deep_locations_still_work`: 직접 넣은 8단계 사슬 — 트리·평면 목록 `200`(`depth` 7·전체 경로), 깊은 장소 이름 수정 `200`, 그 아래 생성 `409`, 얕아지는 이동 `200`, 다시 깊어지는 이동 `409`.
+  - `active_item_limit`: ACTIVE 1999개 + 다 먹은 품목 1개에서 등록 1건 `201`, 다음 등록 `409 ITEM_LIMIT_REACHED`(문구에 2000), 다 먹은 품목 묶음 추가(되살리기) `409`, ACTIVE 품목 묶음 추가 `201`, `냉장고에 넣기` 새 품목·다 먹은 품목 합치기 `409`(장보기 항목 유지), ACTIVE 품목 합치기 `201`, 하나 소비 뒤 새 품목 입고 `201`.
+  - `active_lot_limit`: 묶음 50개 품목에 묶음 추가·장보기 합치기·일부 개봉 `409 LOT_LIMIT_REACHED`, 전부 개봉 `200`, 묶음 하나 폐기 뒤 합치기 `201`(ACTIVE 묶음 50개).
+  - `finished_item_list_is_capped`: `CONSUMED` 510개 중 끝난 시각 최근 500개만, `DISCARDED` 0개, ACTIVE 520개는 전부.
+  - `category_limit`: 기본 포함 99개에서 추가 `201`, 다음 `409 CATEGORY_LIMIT_REACHED`.
+  - `invite_codes_keep_latest_active`: 만료·다 쓴 코드 각 1개 + 새 코드 12개 → 가장 오래된 활성 2개만 지워지고 만료·다 쓴 코드는 그대로, 지워진 코드로 참여 `404 INVALID_INVITE_CODE`, 남은 코드로 참여 `200`.
+  - `concurrent_creates_respect_limits`(`multi_thread`): 상한 1개 전에서 품목 등록 3건·장소 생성 3건을 동시에 보내면 각각 1건만 성공(PostgreSQL에서 `Items`·`Locations` 가구 잠금 확인).
+- **단위(4개, `services::locations::tests`)**: `iterative_matches_recursive`(무작위 300회 — 순환·자기 참조·없는 상위 포함 — 반복문 경로·트리가 이전 재귀 구현과 같음), `deep_chain_does_not_overflow`(3000단계 사슬), `move_depth_rule`, `move_depth_legacy_not_deeper`.
+- **실행**: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`(SQLite 370개)·`TEST_PG_URL=… cargo test`(PostgreSQL 370개).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -628,6 +646,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 128 반영(서버)** — 3.47절 신설(통합 10개 `tests/phase128_limits.rs`, 단위 4개 `services::locations::tests`). SQLite·PostgreSQL 각 370개 통과. (`server/tests/phase128_limits.rs`, `server/src/services/locations.rs`)
 - **2026-12-15**: **Phase 124 반영(워커·서버)** — 3.46절 신설(워커 9개·서버 단위 1개 추가, 마감 없는 요청 테스트를 기본 마감 기준으로·다이소 해석 테스트를 `MockTransport`로 수정). 워커 CI 테스트 69개, 서버 SQLite·PostgreSQL 각 356개 통과. (`legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`)
 - **2026-12-15**: **Phase 127 반영** — `scripts/e2e_api.py` 리프레시 재사용 검사를 유예 규칙(Phase 76)과 맞춤. 로컬 SQLite 서버(`AI_MENU_MODE=stub`, 새 DB)에서 E2E 73/73 통과(같은 DB로 다시 돌리면 가입 상한 2명 때문에 실패하므로 매번 새 DB 사용). (`scripts/e2e_api.py`)
 - **2026-12-15**: **Phase 126 반영** — `Phase123UrlPortTest`에 퍼센트 인코딩 경우 추가(Android 672개 유지), 워커 `test_failure_log_omits_model_output_for_output_validation_errors` 추가(70개). (`android/app/src/test/java/com/fridge/manager/core/network/Phase123UrlPortTest.kt`, `legacy/fastapi-server/tests/test_ai_worker.py`)

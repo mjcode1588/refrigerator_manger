@@ -167,6 +167,9 @@ async fn list_categories(
     ))
 }
 
+/// 가구당 카테고리 수 상한 (Phase 128, 기본 카테고리 포함).
+pub const MAX_CATEGORIES_PER_HOUSEHOLD: i64 = 100;
+
 async fn create_category(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -178,6 +181,16 @@ async fn create_category(
     // Phase 60: 이름 중복 검사·코드 생성은 목록을 읽고 판단하므로 가구 단위 잠금으로 직렬화한다.
     lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
+    // Phase 128: 가구당 카테고리 수 상한 (기본 카테고리 포함 — 기본도 이름·순서를 바꾸거나 지울 수 있어 똑같이 센다)
+    if categories.len() as i64 >= MAX_CATEGORIES_PER_HOUSEHOLD {
+        return Err(AppError::new(
+            "CATEGORY_LIMIT_REACHED",
+            format!(
+                "카테고리는 가구당 최대 {MAX_CATEGORIES_PER_HOUSEHOLD}개까지 만들 수 있습니다. 쓰지 않는 카테고리를 정리한 뒤 다시 시도해 주세요."
+            ),
+            409,
+        ));
+    }
     let existing_codes: HashSet<String> = categories.iter().map(|c| c.code.clone()).collect();
     // Phase 109: 정규화·대소문자 무시 비교 (`Snack`·`snack`, 정규화 전 저장된 NFD 이름 포함)
     let name_key = fold_key(&body.name);

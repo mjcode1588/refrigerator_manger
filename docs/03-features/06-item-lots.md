@@ -38,6 +38,7 @@
    - **월별 통계(`GET /items/stats`) 기준(Phase 118 명시)**: 통계는 품목의 **마지막 처리** 기준입니다. 품목 `items.status`가 `CONSUMED`면 소비, `DISCARDED`면 폐기로 1건 세고, 월은 `COALESCE(finished_at, updated_at)`(KST)으로 정합니다. 그래서 묶음 일부 폐기·일부 소비(예: 묶음 하나를 버리고 나머지를 먹음)는 통계에 따로 반영되지 않고 마지막 묶음을 처리한 동작 1건으로만 셉니다. 묶음 단위 통계는 정의가 바뀌는 일이라 사용자 결정으로 보류했습니다.
 5. `expiry_type`(`USE_BY`/`BEST_BEFORE`/`NONE`)은 품목 단위로 유지합니다. `NONE`이면 묶음의 `expiry_date`는 NULL이어야 합니다.
 6. 수량은 소수 둘째 자리까지(기존 `quantity` 규칙과 같음), 묶음 수량은 0보다 커야 합니다(생성·수정 시).
+7. **개수 상한 (Phase 128)**: 품목당 `ACTIVE` 묶음은 50개까지입니다. 묶음 추가(4.7), 일부 개봉으로 묶음 나누기(4.9), 장보기 합치기(4.12)가 넘기면 `409 LOT_LIMIT_REACHED`. 품목 생성의 `lots`(4.3)는 최대 20개라 항상 이 안입니다. 다 먹은 품목을 묶음 추가·합치기로 되살리면 가구당 `ACTIVE` 품목 2000개 상한에 세고, 넘으면 `409 ITEM_LIMIT_REACHED`(묶음 추가는 품목 행보다 먼저 `Items` 가구 잠금을 잡음).
 
 ## 3. 사용자 시나리오
 
@@ -132,7 +133,7 @@
 
 ### 4.7 묶음 추가 `POST .../items/{item_id}/lots` → `201 ItemResponse`
 
-본문: 4.3의 묶음 원소 1개. 품목이 `ACTIVE`가 아니면 다시 `ACTIVE`로 되돌리고(다 먹은 품목을 다시 사 온 경우) 묶음을 추가합니다. 이력 `LOT_ADDED`. 추가 후 묶음 합계가 상한을 넘으면 `422`(loc `["body","quantity"]`).
+본문: 4.3의 묶음 원소 1개. 품목이 `ACTIVE`가 아니면 다시 `ACTIVE`로 되돌리고(다 먹은 품목을 다시 사 온 경우) 묶음을 추가합니다. 이력 `LOT_ADDED`. 추가 후 묶음 합계가 상한을 넘으면 `422`(loc `["body","quantity"]`). **Phase 128**: ACTIVE 묶음이 이미 50개면 `409 LOT_LIMIT_REACHED`, 되살리는 품목이 가구 `ACTIVE` 품목 2000개를 넘기면 `409 ITEM_LIMIT_REACHED`(2절 규칙 7).
 
 ### 4.8 묶음 소비 `POST .../items/{item_id}/lots/{lot_id}/consume` → `200 ItemResponse`
 
@@ -231,6 +232,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 128 — 품목당 `ACTIVE` 묶음 50개(`409 LOT_LIMIT_REACHED`: 묶음 추가·일부 개봉·장보기 합치기), 되살리는 묶음 추가·합치기도 가구 `ACTIVE` 품목 2000개 상한(`409 ITEM_LIMIT_REACHED`)(2절 규칙 7, 4.7) | `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/phase128_limits.rs` |
 | 2026-12-15 | Phase 118 — 반올림한 소비량 0인 소비(품목·묶음)는 아무것도 바꾸지 않고 현재 상태 반환(4.5), 묶음 여러 개 품목의 PATCH 수량 감소 이력에 차감한 묶음 `lots`(4.4), 일부 개봉 시 원래 묶음 `initial_quantity`도 줄임(4.9), 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`(4.12), 월별 통계가 품목의 마지막 처리 기준임을 명시(2절 규칙 4) | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/item_lots.rs` |
 | 2026-12-14 | Phase 50 — 묶음 수량 상한(`≤ 99,999,999.99`)과 묶음 합계 상한 명시(위반 시 `422`). 기준은 [API 명세 1절 입력 검증 규칙](../02-architecture/04-api-spec.md) | `server/src/routes/items/lots.rs`, `server/src/routes/items/common.rs` |
 | 2026-12-10 | **Phase 38** 다시 산 품목 합치기 — `move-to-inventory` `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH`(4.12), 같은 품목 찾기 규칙·`냉장고에 넣기` 합치기 스위치·등록 탭 안내 카드(5.3) | `docs/03-features/06-item-lots.md` |

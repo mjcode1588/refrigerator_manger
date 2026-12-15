@@ -22,8 +22,9 @@ use crate::services::household_lock::{
     HouseholdLockScope, for_update_suffix, key_share_suffix, lock_household,
 };
 use crate::services::locations::{
-    LOCATION_COLUMNS, LocationNodeInfo, StorageLocation, build_location_paths, build_location_tree,
-    collect_descendant_ids, would_create_cycle,
+    LOCATION_COLUMNS, LocationNodeInfo, MAX_LOCATION_DEPTH, MAX_LOCATIONS_PER_HOUSEHOLD,
+    StorageLocation, build_location_paths, build_location_tree, collect_descendant_ids,
+    move_exceeds_depth, would_create_cycle,
 };
 use crate::services::media::{delete_media_file, release_media_keys};
 use crate::state::AppState;
@@ -107,6 +108,17 @@ async fn node_response(
     Ok(LocationNodeResponse::flat(loc, depth, full_path))
 }
 
+/// 깊이 상한을 넘는 생성·이동 (Phase 128, `409 LOCATION_DEPTH_LIMIT`).
+fn depth_limit_error() -> AppError {
+    AppError::new(
+        "LOCATION_DEPTH_LIMIT",
+        format!(
+            "보관 장소는 최대 {MAX_LOCATION_DEPTH}단계까지 만들 수 있습니다. 더 위쪽 장소 아래에 만들거나 옮겨 주세요."
+        ),
+        409,
+    )
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateLocationRequest {
     #[serde(default)]
@@ -182,6 +194,23 @@ async fn create_location(
     let household_id = member.household_id;
 
     let mut tx = state.db.begin().await?;
+    // Phase 128: 개수·깊이 상한은 가구의 장소를 읽고 판단하므로 트리 변경(이동·삭제)과 같은 잠금으로 직렬화한다.
+    lock_household(&mut tx, household_id, HouseholdLockScope::Locations).await?;
+    let count = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM storage_locations WHERE household_id = $1",
+            params![household_id],
+        )
+        .await?;
+    if count >= MAX_LOCATIONS_PER_HOUSEHOLD {
+        return Err(AppError::new(
+            "LOCATION_LIMIT_REACHED",
+            format!(
+                "보관 장소는 가구당 최대 {MAX_LOCATIONS_PER_HOUSEHOLD}개까지 만들 수 있습니다. 쓰지 않는 장소를 정리한 뒤 다시 시도해 주세요."
+            ),
+            409,
+        ));
+    }
     if let Some(pid) = body.parent_id {
         // Phase 60: 상위 장소가 동시에 삭제되면 FK 위반(500) 대신 404 가 되도록 참조 잠금을 잡는다.
         let sql = format!(
@@ -198,6 +227,13 @@ async fn create_location(
                 "PARENT_LOCATION_NOT_FOUND",
                 "상위 보관 장소를 찾을 수 없습니다.",
             ));
+        }
+        // Phase 128: 새 장소의 단계(상위 단계 + 1)가 상한을 넘으면 거절 (최상위가 1단계)
+        let locations = household_locations(&mut tx, household_id).await?;
+        let paths = build_location_paths(&locations);
+        let parent_level = paths.get(&pid).map_or(1, |(d, _)| d + 1);
+        if parent_level + 1 > MAX_LOCATION_DEPTH {
+            return Err(depth_limit_error());
         }
     }
     // Phase 86: 정렬 순서를 보내지 않으면 같은 상위의 마지막 순서 + 1 (카테고리와 같은 규칙). 전에는 모두 0 이라
@@ -303,6 +339,11 @@ async fn update_location(
             ));
         }
         if loc.parent_id != new_parent {
+            // Phase 128: 옮기는 하위 트리의 가장 깊은 장소가 상한을 넘으면 거절(상한 전 데이터는 더 깊어질 때만)
+            let paths = build_location_paths(&locations);
+            if move_exceeds_depth(&locations, &paths, &[location_id], new_parent) {
+                return Err(depth_limit_error());
+            }
             loc.parent_id = new_parent;
             moved = true;
         }
@@ -488,6 +529,16 @@ async fn delete_location(
                     "삭제할 장소 또는 하위 장소로 이동할 수 없습니다.",
                     400,
                 ));
+            }
+            // Phase 128: 하위 장소를 옮겨 받을 장소 아래로 붙일 때도 깊이 상한을 지킨다
+            let children: Vec<i64> = locations
+                .iter()
+                .filter(|l| l.parent_id == Some(location_id))
+                .map(|l| l.id)
+                .collect();
+            let paths = build_location_paths(&locations);
+            if move_exceeds_depth(&locations, &paths, &children, Some(dest)) {
+                return Err(depth_limit_error());
             }
             let now = utc_now();
             tx.execute(

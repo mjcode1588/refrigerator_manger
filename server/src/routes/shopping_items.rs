@@ -759,6 +759,9 @@ async fn move_shopping_items_to_inventory(
         .first()
         .map(|c| c.code.clone())
         .unwrap_or_else(|| "ETC".to_string());
+    // Phase 128: 새 품목·다 쓴 품목 되살리기는 가구당 ACTIVE 품목 수 상한에 센다. 카테고리 공유 잠금 다음,
+    // 장소·장보기·품목 행보다 먼저 잡는다(`household_lock` 잠금 순서).
+    crate::routes::items::lots::lock_item_capacity(&mut tx, hh_id).await?;
 
     // 모든 대상 위치 소속 선검증 (Phase 80: 합치는 항목은 장소를 쓰지 않으므로 새 품목 항목만)
     let requested: Vec<i64> = entries
@@ -835,6 +838,7 @@ async fn move_shopping_items_to_inventory(
         } else {
             "NONE"
         };
+        crate::routes::items::lots::ensure_item_capacity(&mut tx, hh_id, 1).await?;
         let now = utc_now();
         let item_id = tx
             .insert_returning_id(

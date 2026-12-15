@@ -429,6 +429,9 @@ fn escape_like(q: &str) -> String {
     out
 }
 
+/// 끝난 상태(`CONSUMED`·`DISCARDED`) 품목 목록 최대 개수 (Phase 128).
+pub const FINISHED_ITEMS_LIST_LIMIT: i64 = 500;
+
 async fn list_items(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -479,7 +482,14 @@ async fn list_items(
              OR LOWER(memo) LIKE LOWER(${n}) ESCAPE '\\')"
         ));
     }
-    sql.push_str(" ORDER BY id");
+    if status == "ACTIVE" {
+        sql.push_str(" ORDER BY id");
+    } else {
+        // Phase 128: 끝난 품목(소비·폐기)은 끝난 시각(없으면 수정 시각) 최근 순으로 최대 500개만 (ACTIVE 는 전부)
+        sql.push_str(&format!(
+            " ORDER BY COALESCE(finished_at, updated_at) DESC, id DESC LIMIT {FINISHED_ITEMS_LIST_LIMIT}"
+        ));
+    }
     let mut items: Vec<ItemRow> = tx
         .fetch_all(&sql, p)
         .await?
@@ -858,6 +868,9 @@ async fn create_item(
     let mut tx = state.db.begin().await?;
     // Phase 83: 카테고리(공유 잠금) → 장소 순 (household_lock 잠금 순서)
     let category = validate_category_code_or_default(&mut tx, household_id, &body.category).await?;
+    // Phase 128: 가구당 ACTIVE 품목 수 상한 (카테고리 공유 잠금 다음, 장소 행보다 먼저)
+    lots::lock_item_capacity(&mut tx, household_id).await?;
+    lots::ensure_item_capacity(&mut tx, household_id, 1).await?;
     if !location_belongs(&mut tx, body.location_id, household_id).await? {
         return Err(AppError::not_found(
             "LOCATION_NOT_FOUND",

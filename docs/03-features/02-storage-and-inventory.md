@@ -34,7 +34,8 @@
   - **아이콘 기본값 (Android, Phase 88)**: 아이콘 선택에 `기본(유형 따라)`이 있어 아이콘 없이 저장할 수 있습니다(유형별 기본 아이콘으로 표시). 아이콘이 없는 장소를 수정해도 `kitchen`이 저장되지 않고, 수정 때는 아이콘이 바뀐 경우에만 보내며 `기본`으로 바꾸면 `"icon": ""`로 지웁니다(서버는 `null`·`""`를 지움으로 처리, `LocationIconChange`).
 - **이동(Reparenting)**: 특정 보관 장소를 다른 보관 장소의 하위로 이동하거나 최상위(Root)로 승격 가능.
   - **제약**: 자기 자신 또는 자신의 하위 노드를 부모로 지정할 수 없음 (`LOCATION_CYCLE_DETECTED`). UI 트리 피커에서도 자기 자신과 하위 노드는 선택 비활성화 처리.
-  - **권장 UX 깊이**: 기술적으로는 무제한이나, 모바일 화면 가독성을 위해 5단계 이상 중첩 시 UI에서 브레드크럼(Breadcrumb) 경로 축약 표시(`... > 냉동실 > 하단 서랍`).
+  - **권장 UX 깊이**: 모바일 화면 가독성을 위해 5단계 이상 중첩 시 UI에서 브레드크럼(Breadcrumb) 경로 축약 표시(`... > 냉동실 > 하단 서랍`).
+  - **개수·깊이 상한 (Phase 128, 서버)**: 가구당 보관 장소 200개, 트리 깊이 5단계(최상위가 1단계, 응답 `depth`는 0부터). 넘는 생성은 `409 LOCATION_LIMIT_REACHED`, 5단계 장소 아래 생성·상위 변경(옮기는 하위 트리의 가장 깊은 장소까지 계산)·삭제 `move`로 하위 장소를 붙여 5단계를 넘기면 `409 LOCATION_DEPTH_LIMIT`. 상한 전에 만든 더 깊은 장소는 그대로 목록에 나오고 이름 수정·얕아지는 이동은 되며, 더 깊어지는 생성·이동만 막습니다. 개수·깊이 확인은 장소 트리 가구 잠금(`Locations`) 안에서 합니다(생성도 이제 잠금을 잡음). 경로·트리 계산(`build_location_paths`·`build_location_tree`)은 재귀 대신 반복문이라 비정상적으로 깊은 데이터에서도 스택이 넘치지 않으며 결과는 이전과 같습니다. 오류 문구는 서버 메시지(`보관 장소는 최대 5단계까지 …`)를 그대로 보여 줍니다.
 - **삭제 정책**: 하위 보관 장소나 보관 중인 품목(`ACTIVE`)이 존재할 경우 실수 방지를 위해 3가지 중 선택:
   1. `restrict` (기본값): 하위 항목이 있으면 삭제 거부 (비어있는 장소는 즉시 확인 후 삭제)
   2. `move`: 하위 장소/품목을 지정한 다른 장소(또는 상위 장소)로 이동 후 삭제 (앱에서 이동 대상 피커 제공)
@@ -57,6 +58,7 @@
 - **내 닉네임 수정**: `가족·알림 설정` 상단 프로필 카드에서 본인 닉네임을 수정할 수 있음 (`PATCH /users/me`).
 
 ### 1.5.2 가구별 커스텀 카테고리 관리 (`household_categories`)
+- **개수 상한 (Phase 128, 서버)**: 가구당 카테고리 100개(기본 카테고리 포함 — 기본도 이름 변경·삭제가 되므로 똑같이 셈). 넘는 추가는 `409 CATEGORY_LIMIT_REACHED`.
 - 기본 제공되는 7종 카테고리(`신선식품`, `육류/수산`, `유제품`, `가공/완제품`, `음료`, `양념/소스`, `기타`)를 가구별로 자유롭게 **이름 변경·아이콘/색상 변경·신규 추가·정렬 순서 변경·삭제**할 수 있음.
   - 예시: `"신선식품"` → `"채소/과일"`로 이름 변경, `"반찬"`, `"밀키트"`, `"간식"` 등 신규 카테고리 추가.
 - **하위 호환성**: 기본 7종은 기존 코드(`FRESH`, `MEAT_FISH`, `DAIRY`, `PROCESSED`, `BEVERAGE`, `SAUCE`, `ETC`)를 그대로 유지하며, 신규 가구 생성 시 자동 시드(기존 가구는 최초 조회 시 자동 시드)됨.
@@ -175,6 +177,7 @@
 - **검색**: 품목명 및 메모 키워드 검색 (Room 로컬 캐시 기반 즉시 필터링 + 서버 검색).
 - **필터**: 보관 장소(하위 포함), 카테고리, 상태(`보관 중` / `소비 완료` / `폐기`), 기한 상태(`만료` / `임박` / `여유` / `기한 없음`).
 - **정렬**: 유통기한 임박순(기본값, 기한 없는 품목은 하단 배치), 최근 등록순, 이름순.
+- **품목 수·끝난 품목 목록 상한 (Phase 128, 서버)**: 가구당 `ACTIVE` 품목은 2000개까지입니다. 품목 등록, `냉장고에 넣기`의 새 품목, 다 먹은 품목을 묶음 추가·합치기로 되살리는 경우 모두 세고, 넘으면 `409 ITEM_LIMIT_REACHED`(같은 가구 동시 요청은 `Items` 가구 잠금으로 직렬화). 목록 조회 `status=CONSUMED`·`DISCARDED`는 끝난 시각 최근 500개만 돌려주고, `ACTIVE`(앱이 쓰는 기본 목록)는 상한 없이 전부입니다. Android 앱은 지금 `status=ACTIVE`로만 목록을 받으므로(`FridgeRepository`) 영향이 없습니다.
 - **가구 전환 시 초기화 (Phase 53)**: 다른 가구(냉장고)로 바꾸면 보관 장소·카테고리·검색어 필터와 검색창 열림 상태를 처음 상태로 되돌립니다. 이전 가구의 보관 장소 ID가 남아 목록이 비어 보이던 문제를 막습니다.
 - **검색 NFC·이름순·필터 정리 (Phase 110)**: 검색은 검색어·이름·메모를 NFC로 맞춘 뒤 대소문자 구분 없이 비교해 macOS·iOS에서 붙여 넣은 분리형 한글 이름도 찾습니다. 이름순은 NFC 이름을 한국어 정렬 규칙(`Collator`)으로 비교하고 같으면 id 순이며, 임박순에서 기한이 같으면 같은 이름 규칙을 씁니다. 선택한 보관 장소·카테고리가 지워지면 선택을 풀고, 가구를 바꾸면 `임박` 필터도 풉니다(알림으로 연 `임박`은 그 가구에서 유지). 목록 카드 이름 옆에 묶음이 2개 이상이면 `묶음 N`, 개봉한 묶음이 있으면 `개봉` 칩을 보여 줍니다. 폐기 확인 창은 품목 id로 지금 목록에서 다시 찾아, 그사이 다른 구성원이 처리했으면 닫습니다. 월별 리포트는 앱을 켜 둔 채 KST 월이 바뀌면 앱 시작·자정 확인 때 다시 불러옵니다.
 - **필터 초기화·자정 갱신 (Phase 84)**: 필터 시트의 `초기화`는 보관 장소·카테고리·기한 필터·정렬과 함께 검색어도 지우고 검색창을 닫습니다(빈 목록 안내의 `필터 초기화`와 같음). D-day 기준 날짜(KST)는 화면 복귀(`ON_START`) 때뿐 아니라 화면에 보이는 동안 다음 KST 자정에도 다시 계산하고, 화면이 보이지 않으면(`ON_STOP`) 멈춥니다.
@@ -199,6 +202,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 128 — 서버 상한: 보관 장소 가구당 200개·깊이 5단계(생성·상위 변경·삭제 `move`, 상한 전 데이터는 더 깊어질 때만 거절), 경로·트리 계산 반복문, 카테고리 가구당 100개(기본 포함), `ACTIVE` 품목 가구당 2000개, 끝난 상태 목록 최근 500개 | `server/src/routes/locations.rs`, `server/src/services/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/src/services/household_lock.rs` |
 | 2026-12-15 | Phase 117 — 품목 묶음: 묶음별 진행 중 표시로 같은 묶음의 남은 양 기록·개봉·수정·폐기 반복 요청을 막고, 개봉·수정·폐기·추가 창은 성공했을 때만 닫고 실패 문구는 창 안에(저장 중 회전 뒤에도 같음), 묶음 창·입력·소비 카드 입력 회전 유지(묶음 id로 찾고 사라지면 닫기), 남은 양 소수 2자리 반올림 값으로 검사·전송·문구, 묶음 수량 `422`(`INVALID_REMAINING_QUANTITY`·`INVALID_OPEN_QUANTITY`)와 묶음 추가 `404`에도 품목 다시 받기, 묶음 날짜 1900-01-01~9999-12-31 범위 안내, 묶음 행 버튼 역할·펼침 상태·메모 합치기 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase117Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt` |
 | 2026-12-15 | Phase 116 — 카테고리·보관 장소 추가·수정 창의 저장 진행 중 표시와 결과를 뷰모델에 둬 저장 중 회전 뒤에도 저장 버튼을 막고 결과로 복원된 창을 닫거나 문구 표시(중복 생성 방지). 품목 수정 시트의 새 사진은 저장 상태 대신 캐시 파일(`cache/edit_sheet_photos`, 저장 상태에는 키만)에 두어 약 1MB 한도를 넘지 않게 함(파일이 없으면 새 사진만 빠짐, 바꾸거나 닫으면 지움, 하루 지난 파일은 앱 시작 때 정리) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 114 — 카테고리·보관 장소 추가·수정 창은 서버가 받아들였을 때만 닫고 실패 문구는 창 안에(입력 유지·저장 중 버튼 막기), 이름 상한 카테고리 50·장소 100 코드 포인트(서버와 같음), 시트 안 창·장소 삭제 방식 재선택·편집 입력 회전 유지(id 저장·사라지면 닫기), 행별 버튼 설명에 항목 이름·카테고리 색상 견본 라디오 역할 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase114Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
