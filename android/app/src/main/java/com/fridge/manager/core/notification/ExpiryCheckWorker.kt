@@ -16,8 +16,10 @@ import com.fridge.manager.domain.item.ExpiryAlertEntry
 import com.fridge.manager.domain.item.ExpiryNotificationText
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.notification.ExpiryAlertFilter
-import com.fridge.manager.domain.notification.ExpiryAlertSchedule
+import com.fridge.manager.domain.notification.AlertScheduleSetting
+import com.fridge.manager.domain.notification.Phase100Policies
 import com.fridge.manager.domain.notification.ScheduleAction
+import com.fridge.manager.domain.notification.ScheduledAlertTime
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -35,21 +37,54 @@ class ExpiryCheckWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val settings = notificationPreferences.getSettings()
-        if (!settings.enabled) return Result.success()
+        // Phase 100: 로그아웃·세션 만료로 토큰이 없으면 동기화·알림 없이 예약을 취소하고 끝낸다
+        // (작업만 살아 매일 헛돌지 않게). 토큰 읽기 일시 오류는 로그인 상태로 본다(Phase 89).
+        val hasToken = runCatchingCancellable { tokenStorage.hasAccessToken() }.getOrDefault(true)
+        if (Phase100Policies.shouldStopForLoggedOut(hasToken)) {
+            runCatchingCancellable { scheduler().cancel() }
+                .onFailure { Log.w(TAG, "로그아웃 상태 예약 취소 실패", it) }
+            return Result.success()
+        }
+
+        // Phase 100: 설정을 읽지 못해도(DataStore 오류) 예외로 끝내지 않고 아래에서 다음 예약을 이어 간다
+        val settings = runCatchingCancellable { notificationPreferences.getSettings() }
+            .onFailure { Log.w(TAG, "알림 설정 읽기 실패", it) }
+            .getOrNull()
+        if (settings != null && !settings.enabled) return Result.success()
 
         // Phase 75: 검사 중 오류가 나도 다음 날 예약은 이어 가도록 실패를 삼키고(취소는 그대로 전파),
         // 끝날 때 다음 KST 알림 시각을 다시 계산해 예약한다(절전 지연이 다음 날로 쌓이지 않음).
-        runCatchingCancellable { checkAndNotify(settings) }
-            .onFailure { Log.w(TAG, "유통기한 검사 실패", it) }
-
-        val latest = notificationPreferences.getSettings()
-        if (ExpiryAlertSchedule.shouldScheduleNextRun(alertsEnabled = latest.enabled, workStopped = isStopped)) {
-            ExpiryCheckScheduler(WorkManager.getInstance(applicationContext), notificationPreferences)
-                .scheduleNextRun(latest.hour, latest.minute)
+        if (settings != null) {
+            runCatchingCancellable { checkAndNotify(settings) }
+                .onFailure { Log.w(TAG, "유통기한 검사 실패", it) }
         }
+
+        scheduleNextRunSafely(firstRead = settings)
         return Result.success()
     }
+
+    /**
+     * Phase 100: 끝부분(설정 다시 읽기·다음 예약)에서 오류가 나도 워커를 실패로 끝내지 않는다.
+     * 설정을 다시 읽지 못하면 처음 읽은 설정, 그마저 없으면 기본 시각으로 다음 예약을 넣어 매일 알림이 끊기지 않게 한다.
+     */
+    private suspend fun scheduleNextRunSafely(firstRead: NotificationSettings?) {
+        val latest = runCatchingCancellable { notificationPreferences.getSettings() }
+            .onFailure { Log.w(TAG, "알림 설정 다시 읽기 실패", it) }
+            .getOrNull()
+        val next = Phase100Policies.nextRunAfterWork(
+            latest = latest?.toScheduleSetting(),
+            firstRead = firstRead?.toScheduleSetting(),
+            workStopped = isStopped,
+            defaultTime = NotificationSettings().toScheduleSetting().time,
+        ) ?: return
+        runCatchingCancellable { scheduler().scheduleNextRun(next.hour, next.minute) }
+            .onFailure { Log.w(TAG, "다음 유통기한 검사 예약 실패", it) }
+    }
+
+    private fun scheduler() = ExpiryCheckScheduler(WorkManager.getInstance(applicationContext), notificationPreferences)
+
+    private fun NotificationSettings.toScheduleSetting() =
+        AlertScheduleSetting(enabled = enabled, time = ScheduledAlertTime(hour, minute))
 
     private suspend fun checkAndNotify(settings: NotificationSettings) {
         val householdId = tokenStorage.getCurrentHouseholdId() ?: return

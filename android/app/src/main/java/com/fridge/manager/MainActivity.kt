@@ -124,16 +124,35 @@ class MainActivity : ComponentActivity() {
         inAppApkUpdater.refreshInstallPermissionState()
     }
 
+    /**
+     * Phase 100: 알림을 눌러 `임박` 목록을 열라는 요청 번호. 0 이면 요청 없음.
+     * 앱이 열려 있을 때 알림을 누르면 화면을 다시 만들지 않고([NotificationHelper]의 `SINGLE_TOP`)
+     * [onNewIntent]에서 번호를 올려 냉장고 탭의 `임박` 필터를 다시 연다.
+     */
+    private var expiringOpenRequest by mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleExpiryNotificationIntent(intent, restoredFromSavedState = false)
+    }
+
+    /** 알림 Intent 를 처리하고 표시를 지운다(회전으로 다시 만들어져도 다시 처리하지 않게). */
+    private fun handleExpiryNotificationIntent(intent: Intent?, restoredFromSavedState: Boolean) {
+        val open = ExpiryNotificationLaunch.shouldOpenExpiring(
+            hasOpenExpiringExtra = intent?.getBooleanExtra(NotificationHelper.EXTRA_OPEN_EXPIRING, false) ?: false,
+            restoredFromSavedState = restoredFromSavedState,
+            launchedFromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
+        )
+        intent?.removeExtra(NotificationHelper.EXTRA_OPEN_EXPIRING)
+        expiringOpenRequest = ExpiryNotificationLaunch.nextOpenRequest(expiringOpenRequest, open)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Phase 75: 회전 등으로 다시 만들어질 때는 알림 Intent를 다시 처리하지 않는다
-        val openExpiring = ExpiryNotificationLaunch.shouldOpenExpiring(
-            hasOpenExpiringExtra = intent?.getBooleanExtra(NotificationHelper.EXTRA_OPEN_EXPIRING, false) ?: false,
-            restoredFromSavedState = savedInstanceState != null,
-            launchedFromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
-        )
-        intent?.removeExtra(NotificationHelper.EXTRA_OPEN_EXPIRING)
+        handleExpiryNotificationIntent(intent, restoredFromSavedState = savedInstanceState != null)
         if (savedInstanceState == null) {
             // Phase 77: 앞선 실행에서 설치하고 남은 업데이트 APK 정리(이번 실행의 다운로드·설치 대기 중이면 건너뜀)
             lifecycleScope.launch(Dispatchers.IO) { inAppApkUpdater.cleanupLeftoverApk() }
@@ -214,6 +233,11 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 // Phase 92: 회전·프로세스 종료 뒤에도 선택한 탭 유지
                 var selectedTab by rememberSaveable { mutableIntStateOf(TAB_FRIDGE) }
+                // Phase 100: 알림을 눌러 열면(앱이 열려 있던 경우 포함) 냉장고 탭으로 이동한다
+                val openExpiringRequest = expiringOpenRequest
+                LaunchedEffect(openExpiringRequest) {
+                    if (openExpiringRequest > 0) selectedTab = TAB_FRIDGE
+                }
                 val hasUrgentAlerts = activeItems.any {
                     it.expiryState == ExpiryState.EXPIRED ||
                         it.expiryState == ExpiryState.TODAY ||
@@ -827,7 +851,8 @@ class MainActivity : ComponentActivity() {
                                             flatLocations = flatLocations,
                                             items = activeItems,
                                             loadedItemIds = loadedItemIds,
-                                            expiringOnlyInitial = openExpiring,
+                                            expiringOnlyInitial = openExpiringRequest > 0,
+                                            expiringOpenRequest = openExpiringRequest,
                                             isRefreshing = isRefreshing,
                                             syncError = syncError,
                                             onRefresh = vm::refreshFromUser,

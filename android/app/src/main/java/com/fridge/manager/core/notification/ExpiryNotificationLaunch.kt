@@ -13,4 +13,10 @@ object ExpiryNotificationLaunch {
         restoredFromSavedState: Boolean,
         launchedFromHistory: Boolean,
     ): Boolean = hasOpenExpiringExtra && !restoredFromSavedState && !launchedFromHistory
+
+    /**
+     * Phase 100: 알림으로 `임박` 목록을 열 때마다 요청 번호를 올린다(이미 열려 있는 화면에서도 다시 열리게).
+     * 열 요청이 아니면 그대로 둔다.
+     */
+    fun nextOpenRequest(current: Int, open: Boolean): Int = if (open) current + 1 else current
 }

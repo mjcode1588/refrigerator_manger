@@ -53,6 +53,12 @@ sequenceDiagram
   - 이전에는 24시간 `PeriodicWorkRequest`를 썼는데, WorkManager가 다음 주기를 실제 실행 시각부터 세어 절전(Doze) 지연이 쌓이면 09:00 → 09:40 → 10:30처럼 점점 늦어졌고, 같은 설정이면 `KEEP`이라 바로잡히지 않았습니다.
   - 검사 중 오류가 나도 실패를 삼키고(취소는 전파) 다음 날 예약은 이어 갑니다. 알림이 꺼졌거나 작업이 취소(로그아웃·알림 끄기·시각 변경)된 경우에는 다시 넣지 않습니다(`ExpiryAlertSchedule.shouldScheduleNextRun`).
   - 이전 버전이 남긴 주기 작업(`daily_expiry_check`)은 예약·다음 예약·취소 때마다 지웁니다(기존 사용자 이전).
+- **예약 복구·로그아웃 정리 (Phase 100)**:
+  - 매일 알림은 워커가 다음 날 작업을 스스로 이어 예약하므로, 한 번 끊기면(작업 실패·작업 기록 삭제) 설정을 바꾸거나 다시 로그인할 때까지 멈췄습니다. 이제 **앱 시작 때 로그인·가구가 있으면 예약을 다시 맞춥니다**(`MainViewModel` 시작 시 한 번, 같은 시각으로 대기 중이면 `KEEP`이라 멱등, `Phase100Policies.shouldSyncScheduleOnLaunch`).
+  - 워커는 설정 읽기(`DataStore` 오류)나 끝부분 다음 예약에서 오류가 나도 실패로 끝내지 않고 로그만 남긴 뒤 `Result.success()`를 돌려줍니다. 끝부분에서 설정을 다시 읽지 못하면 처음 읽은 설정, 그마저 없으면 기본 시각(09:00)으로 다음 예약을 넣습니다(`Phase100Policies.nextRunAfterWork`).
+  - 워커는 저장된 토큰이 없으면(로그아웃·세션 만료) 동기화·알림 없이 예약을 취소하고 끝냅니다. 토큰 읽기 일시 오류는 로그인 상태로 봅니다(Phase 89 `TokenStorage.hasAccessToken`).
+  - 로그아웃·세션 만료 때 **알림 작업 취소를 저장소(Room) 비우기보다 먼저** 하고(그 사이 끝난 동기화가 이전 품목을 다시 쓰지 않게), 알림창에 남은 요약 알림을 지웁니다(`NotificationHelper.cancelExpirySummary`). 가구를 바꿀 때도 이전 가구 품목이 적힌 요약 알림을 지웁니다.
+  - **예약 시각 올림**: 초기 지연을 분 단위로 내리면 설정 시각보다 최대 1분 일찍 실행돼, 끝난 뒤 다음 예약이 같은 날 시각으로 잡혀 한 번 더 실행됐습니다. 이제 남은 시간을 분 단위로 **올림**합니다(`ExpiryAlertSchedule.initialDelayMinutes` → `Phase100Policies.ceilMinutes`).
 - **알림 시각 변경 반영 (Phase 52)**: WorkManager 주기 작업은 처음 넣은 시점을 기준으로 24시간 주기를 유지하므로, 예약 정책 `UPDATE`로는 알림 시각을 바꿔도 반영되지 않을 수 있었습니다. 예약할 때마다 예약한 시·분을 `DataStore`(`scheduled_hour`·`scheduled_minute`)에 저장하고, 다음 예약 요청에서 비교합니다.
   - 저장된 시각과 다르거나, 저장된 시각이 없거나, 대기 중인 작업이 없으면 → `REPLACE`(Phase 52–74는 `CANCEL_AND_REENQUEUE`)로 새 초기 지연(다음 `hour:minute` KST까지, 최소 1분)을 걸어 다시 예약
   - 같으면 → `KEEP`(로그인·`refreshAll`마다 호출되어도 기존 예약 유지)
@@ -77,7 +83,7 @@ sequenceDiagram
 - **알림 내용 예시**:
   - 단일 품목: *"⏰ 유통기한 임박: `서울우유 1L` (D-1 · 주방 냉장고 > 냉장실)"*
   - 다수 품목: *"⏰ 만료 1건, 임박 3건이 있어요 — 서울우유 1L 외 3개 품목을 확인하세요."*
-- **탭 동작**: 알림 클릭 시 앱의 **임박/만료 품목 필터 화면**으로 바로 이동(Deep Link). Phase 75: Activity가 처음 생성될 때(`savedInstanceState == null`)만 처리하고, 최근 앱 목록에서 다시 연 경우(`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`)는 무시하며, 처리 후 Intent extra를 지워 화면 회전 시 다시 이동하지 않습니다(`ExpiryNotificationLaunch`).
+- **탭 동작**: 알림 클릭 시 앱의 **임박/만료 품목 필터 화면**으로 바로 이동(Deep Link). Phase 75: Activity가 처음 생성될 때(`savedInstanceState == null`)만 처리하고, 최근 앱 목록에서 다시 연 경우(`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`)는 무시하며, 처리 후 Intent extra를 지워 화면 회전 시 다시 이동하지 않습니다(`ExpiryNotificationLaunch`). Phase 100: 알림 Intent에 `FLAG_ACTIVITY_SINGLE_TOP`을 더해 앱이 열려 있을 때 알림을 누르면 화면을 없애고 다시 만들지 않고(입력 중이던 시트 유지) 기존 화면의 `onNewIntent`에서 같은 판단으로 냉장고 탭의 `임박` 필터를 엽니다(열 때마다 요청 번호를 올려 이미 열려 있던 화면에서도 다시 적용, `ExpiryNotificationLaunch.nextOpenRequest`).
 
 ### 2.4 사용자 커스텀 설정 (기기 로컬 저장)
 - 알림 켜기/끄기 스위치
@@ -89,6 +95,7 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-15**: Phase 100 반영 — 앱 시작 때 로그인·가구가 있으면 알림 예약 다시 맞춤, 워커 끝부분 오류에도 다음 예약 유지·성공 반환, 토큰이 없으면 워커가 예약 취소 후 종료, 로그아웃 시 작업 취소를 저장소 비우기보다 먼저·요약 알림 지우기(가구 전환 포함), 알림을 누르면 열린 화면 재사용(`SINGLE_TOP`·`onNewIntent`), 예약 지연 분 단위 올림(2.2·2.3절). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/Phase100Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`)
 - **2026-12-15**: Phase 93 반영 — 알림 설정을 저장소 안에서 지금 값에 변환으로 적용(연속 변경 덮어쓰기 방지), 저장 오류(`IOException`) 시 안내만 하고 종료하지 않음, 변경마다 띄우던 저장 스낵바 제거, 기준일·시각 칩 줄바꿈 배치(2.4절). (`android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`)
 - **2026-12-15**: Phase 88 반영 — 알림 권한 창을 바깥을 눌러 닫은 첫 거절은 `설정 열기` 대신 한 번 더 `권한 허용`으로 요청, 요청 결과가 연달아 "거부 + 설명 불가"면 시스템 알림 설정을 열고 `설정 열기`로 안내. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/domain/notification/NotificationPermissionState.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/NotificationPermissions.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: Phase 75 반영 — 24시간 주기 작업 대신 한 번 실행 작업으로 예약하고 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산(절전 지연 누적 방지, 이전 주기 작업 정리), 유통기한 채널만 끈 경우도 꺼짐으로 판단, 로그아웃 시 `last_notified_date` 삭제, 알림으로 연 화면은 처음 생성될 때만 `임박` 목록으로 이동. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)

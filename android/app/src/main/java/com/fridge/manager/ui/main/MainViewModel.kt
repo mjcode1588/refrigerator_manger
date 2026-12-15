@@ -33,6 +33,8 @@ import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.notification.ExpiryCheckWorker
+import com.fridge.manager.core.notification.NotificationHelper
+import com.fridge.manager.domain.notification.Phase100Policies
 import com.fridge.manager.data.repository.AuthApiException
 import com.fridge.manager.data.repository.FridgeRepository
 import com.fridge.manager.data.repository.ServerUnavailableException
@@ -318,6 +320,24 @@ class MainViewModel @Inject constructor(
         observeReconnectForSync()
         observeSessionExpiry()
         restoreAndPersistPendingMenuRecommendation()
+        syncNotificationScheduleOnLaunch()
+    }
+
+    /**
+     * Phase 100: 매일 알림은 작업이 다음 날 작업을 스스로 예약하므로, 한 번 끊기면(작업 실패·작업 기록 삭제)
+     * 설정을 바꾸거나 다시 로그인할 때까지 멈춘다. 앱 시작 때 로그인·가구가 있으면 예약을 다시 맞춘다
+     * (같은 시각으로 대기 중이면 `KEEP` 이라 멱등).
+     */
+    private fun syncNotificationScheduleOnLaunch() {
+        viewModelScope.launch {
+            runCatchingCancellable {
+                val hasToken = tokenStorage.hasAccessToken()
+                val householdId = tokenStorage.getCurrentHouseholdId()
+                if (Phase100Policies.shouldSyncScheduleOnLaunch(hasToken, householdId)) {
+                    ensureNotificationScheduleSynced()
+                }
+            } // 실패하면 다음 앱 시작·로그인·설정 변경 때 다시 맞춘다
+        }
     }
 
     /**
@@ -1102,6 +1122,8 @@ class MainViewModel @Inject constructor(
         // 그 전에 도착한 결과는 아래에서 비운다(저장 뒤 비우기까지 중단 지점 없음).
         tokenStorage.saveCurrentHouseholdId(householdId)
         resetHouseholdScopedState()
+        // Phase 100: 이전 가구 품목이 적힌 요약 알림을 지운다
+        runCatching { NotificationHelper.cancelExpirySummary(appContext) }
         refreshAll(force = false, showIndicator = false)
     }
 
@@ -2310,9 +2332,13 @@ class MainViewModel @Inject constructor(
         activeRefreshHouseholdId = null
         menuPollingJob?.cancel()
         menuPollingJob = null
+        // Phase 100: 저장소(Room)를 비우기 전에 알림 작업부터 취소한다(그 사이 끝난 동기화가 이전 품목을 다시 쓰지 않게).
+        // 취소 실패로 로그아웃이 막히지 않게 하고, 작업은 토큰이 없으면 스스로도 예약을 취소한다.
+        runCatchingCancellable { ExpiryCheckWorker.cancel(appContext, notificationPreferences) }
+        // Phase 100: 알림창에 남은 이전 가구 품목 알림을 지운다
+        runCatching { NotificationHelper.cancelExpirySummary(appContext) }
         if (preservePendingPurchases) repository.clearAfterSessionExpired() else repository.logout()
         _logoutUnsentPurchaseCount.value = null
-        ExpiryCheckWorker.cancel(appContext, notificationPreferences)
         // Phase 75: 같은 기기에서 다른 사용자가 같은 날 로그인해도 알림을 받도록 마지막 알림 날짜를 지운다
         notificationPreferences.clearLastNotifiedDate()
         addItemDraft.reset()
