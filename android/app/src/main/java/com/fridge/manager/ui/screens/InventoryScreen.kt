@@ -168,6 +168,11 @@ import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.InventoryHouseholdRename
 import com.fridge.manager.ui.main.InventorySearch
+import com.fridge.manager.ui.main.DiscardConfirmTarget
+import com.fridge.manager.ui.main.ExpiringOpenTracker
+import com.fridge.manager.ui.main.InventoryFilterSelection
+import com.fridge.manager.ui.main.InventoryItemOrder
+import com.fridge.manager.ui.main.InventoryLotChips
 import com.fridge.manager.ui.main.ItemEditSaveOutcome
 import com.fridge.manager.ui.main.QuantityStepDecision
 import com.fridge.manager.ui.main.RestoredSheetTarget
@@ -250,10 +255,22 @@ fun InventoryScreen(
     var selectedLocationId by remember(currentHouseholdId) { mutableStateOf<Long?>(null) }
     var includeSubLocations by remember(currentHouseholdId) { mutableStateOf(true) }
     var searchQuery by remember(currentHouseholdId) { mutableStateOf("") }
-    var expiryFilter by remember(expiringOnlyInitial, expiringOpenRequest) {
-        mutableStateOf(if (expiringOnlyInitial) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL)
+    // Phase 110: 가구가 바뀌면 `임박`도 해제한다. 알림으로 연 요청은 그 가구에서만 켠다(Phase 100 흐름 유지)
+    val expiringOpenTracker = remember { ExpiringOpenTracker() }
+    var expiryFilter by remember(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId) {
+        val expiring = expiringOpenTracker.initialExpiring(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId)
+        mutableStateOf(if (expiring) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL)
     }
     var selectedCategory by remember(currentHouseholdId) { mutableStateOf<String?>(null) }
+    // Phase 110: 선택한 장소·카테고리가 지워졌으면 선택을 푼다(목록이 비고 아무 칩도 선택 안 된 상태 방지)
+    LaunchedEffect(selectedLocationId, flatLocations) {
+        val kept = InventoryFilterSelection.keepIfPresent(selectedLocationId, flatLocations.map { it.id })
+        if (kept != selectedLocationId) selectedLocationId = kept
+    }
+    LaunchedEffect(selectedCategory, availableCategories) {
+        val kept = InventoryFilterSelection.keepIfPresent(selectedCategory, availableCategories.map { it.code })
+        if (kept != selectedCategory) selectedCategory = kept
+    }
     var sortByName by remember { mutableStateOf(false) }
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -267,7 +284,11 @@ fun InventoryScreen(
     val editTargetItem = remember(items, editTargetItemId) {
         editTargetItemId?.let { id -> items.find { it.id == id } }
     }
-    var discardTargetItem by remember { mutableStateOf<FoodItem?>(null) }
+    // Phase 110: 폐기 확인 창은 id 만 기억하고 지금 목록에서 다시 찾는다(그사이 다른 구성원이 처리하면 닫음)
+    var discardTargetItemId by remember { mutableStateOf<Long?>(null) }
+    val discardTargetItem = remember(items, discardTargetItemId) {
+        DiscardConfirmTarget.resolve(discardTargetItemId, items)
+    }
     // Phase 92: 상세 시트 `−`로 수량이 0 이하가 될 때 먼저 묻는다
     var consumeAllConfirmItemId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Phase 92: 수정 시트 저장 중 표시·실패 문구(성공했을 때만 시트를 닫는다)
@@ -333,11 +354,8 @@ fun InventoryScreen(
             val matchesLoc = allowedLocationIds == null || item.locationId in allowedLocationIds
             matchesQuery && matchesExpiry && matchesCat && matchesLoc
         }.let { list ->
-            if (sortByName) {
-                list.sortedBy { it.name }
-            } else {
-                list.sortedWith(compareBy({ it.dDay ?: Int.MAX_VALUE }, { it.name }))
-            }
+            // Phase 110: 이름순은 NFC + 한국어 정렬 규칙, 같으면 id. 기한순의 같은 기한도 같은 규칙
+            InventoryItemOrder.sort(list, sortByName)
         }
     }
 
@@ -391,7 +409,8 @@ fun InventoryScreen(
                 contentPadding = PaddingValues(bottom = 88.dp),
             ) {
                 // 1. Ultra-Simple Single-Line Top Bar (Household Switcher + Search + Filter/Manage)
-                item {
+                // Phase 110: 동기화 배너가 끼어들어도 항목 위치가 섞이지 않게 키를 준다
+                item(key = "top-bar") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -442,18 +461,21 @@ fun InventoryScreen(
                                             .semantics { contentDescription = "식재료 이름 검색" },
                                     )
                                 }
-                                Text(
-                                    text = "닫기",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = FreshKitchenColors.TextSecondary,
-                                    modifier = Modifier
-                                        .clip(FreshKitchenShapes.Pill)
-                                        .clickable {
-                                            searchOpen = false
-                                            searchQuery = ""
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+                                // Phase 110: 버튼 역할·48dp 누름 영역
+                                TextButton(
+                                    onClick = {
+                                        searchOpen = false
+                                        searchQuery = ""
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Text(
+                                        text = "닫기",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = FreshKitchenColors.TextSecondary,
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -553,9 +575,10 @@ fun InventoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
+                            // Phase 110: 누름 영역 48dp(아이콘 크기는 그대로)
                             IconButton(
                                 onClick = { searchOpen = true },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Search,
@@ -566,17 +589,22 @@ fun InventoryScreen(
                             }
                             IconButton(
                                 onClick = { showFilterSheet = true },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (selectedCategory != null || sortByName) {
-                                            FreshKitchenColors.PrimarySoft
-                                        } else {
-                                            Color.Transparent
-                                        },
-                                    ),
+                                modifier = Modifier.size(48.dp),
                             ) {
+                                // Phase 110: 누름 영역은 48dp, 강조 배경은 기존 38dp 원 그대로
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selectedCategory != null || sortByName) {
+                                                FreshKitchenColors.PrimarySoft
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Tune,
                                     contentDescription = "필터 및 장소 관리",
@@ -587,6 +615,7 @@ fun InventoryScreen(
                                     },
                                     modifier = Modifier.size(21.dp),
                                 )
+                                }
                             }
                         }
                     }
@@ -639,7 +668,8 @@ fun InventoryScreen(
             }
 
             // 2. Single-Row Zone Tabs (전체 · 냉장 · 냉동 · 실온...) + Urgent Chip
-            item {
+            // Phase 110: 키가 없으면 배너가 뜰 때 가로 스크롤 위치가 초기화된다
+            item(key = "zone-tabs") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -852,14 +882,37 @@ fun InventoryScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    Text(
-                                        text = item.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FreshKitchenColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    // Phase 110: 이름 옆에 묶음 여러 개(`묶음 N`)·개봉 표시
+                                    val lotChips = remember(item.lots) { InventoryLotChips.labels(item) }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = FreshKitchenColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        lotChips.forEach { label ->
+                                            Surface(
+                                                shape = FreshKitchenShapes.Pill,
+                                                color = FreshKitchenColors.SurfaceMuted,
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = FreshKitchenColors.TextSecondary,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = "$locLabel · $qtyText",
                                         style = MaterialTheme.typography.bodySmall,
@@ -1073,10 +1126,13 @@ fun InventoryScreen(
         )
     }
 
-    if (discardTargetItem != null) {
-        val target = discardTargetItem!!
+    // Phase 110: 그사이 다른 구성원이 처리해 목록에서 빠졌으면 확인 창을 닫는다
+    LaunchedEffect(discardTargetItemId, discardTargetItem) {
+        if (discardTargetItemId != null && discardTargetItem == null) discardTargetItemId = null
+    }
+    discardTargetItem?.let { target ->
         AlertDialog(
-            onDismissRequest = { discardTargetItem = null },
+            onDismissRequest = { discardTargetItemId = null },
             title = { Text("식재료를 폐기할까요?", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
@@ -1089,7 +1145,7 @@ fun InventoryScreen(
                 Button(
                     onClick = {
                         val id = target.id
-                        discardTargetItem = null
+                        discardTargetItemId = null
                         if (detailTargetItemId == id) {
                             detailTargetItemId = null
                         }
@@ -1103,7 +1159,7 @@ fun InventoryScreen(
                 ) { Text("폐기") }
             },
             dismissButton = {
-                TextButton(onClick = { discardTargetItem = null }) {
+                TextButton(onClick = { discardTargetItemId = null }) {
                     Text("취소", color = FreshKitchenColors.TextSecondary)
                 }
             },
@@ -1206,7 +1262,7 @@ fun InventoryScreen(
                     onConsumeItem(id, null, null, null)
                 },
                 onDiscardItem = { _ ->
-                    discardTargetItem = detailTargetItem
+                    discardTargetItemId = detailTargetItem?.id
                 },
                 lotCallbacks = lotCallbacks,
             )
