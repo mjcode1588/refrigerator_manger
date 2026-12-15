@@ -30,6 +30,10 @@ class AiItemImportTest {
         assertTrue(prompt.contains("\"우리집 냉장고 > 냉장실\", \"우리집 냉장고 > 냉동실\""))
         assertTrue(prompt.contains("{\"items\": ["))
         assertTrue(prompt.contains("\"expiry_date\": \"YYYY-MM-DD\""))
+        // Phase 133: 제조일자 구분 규칙
+        assertTrue(prompt.contains("제조일자·제조일·생산일·포장일·LOT/로트 번호는 유통기한·소비기한이 아닙니다"))
+        assertTrue(prompt.contains("제조일로부터 N개월까지"))
+        assertTrue(prompt.contains("memo에 \"제조일 YYYY-MM-DD\""))
         // 여백 접두사가 남지 않았는지 (JSON 예시 줄의 들여쓰기 2칸은 의도된 것)
         assertTrue(prompt.startsWith("첨부한 사진"))
         assertFalse(prompt.lines().any { it.startsWith("|") || it.startsWith("   ") })

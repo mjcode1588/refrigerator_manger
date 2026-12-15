@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.PhotoPickSequencer
+import com.fridge.manager.domain.item.AiItemImport
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.item.LotDraftRow
 import com.fridge.manager.domain.item.ResolvedItemImport
@@ -205,6 +206,35 @@ class AddItemDraftState(
     /** 현재 폼에 채워진 품목 다음에 등록할 품목들. */
     var importQueue by mutableStateOf<List<ResolvedItemImport>>(emptyList())
 
+    /**
+     * Phase 133: AI가 읽었지만 오늘(KST)보다 이전이라 기한 칸에 채우지 않은 날짜(제조일자일 수 있음).
+     * [usePastImportDate] 로 그대로 쓸 수 있다. 다음 품목을 채우거나 비우면 지운다.
+     */
+    var importPastExpiryDate by mutableStateOf<String?>(null)
+        private set
+
+    /** Phase 133: 보류한 날짜와 함께 온 기한 유형. */
+    var importPastExpiryType by mutableStateOf<String?>(null)
+        private set
+
+    /** Phase 133: 지난 날짜 판단에 쓰는 오늘(KST). */
+    val todayKst: LocalDate
+        get() = today()
+
+    /** Phase 133: 지난 날짜 안내를 보일지. */
+    val showPastImportNotice: Boolean
+        get() = AiImportPastExpiry.showNotice(importPastExpiryDate, expiryType, expiryDateEdited)
+
+    /** Phase 133: `이 날짜 그대로 쓰기` — 보류한 날짜와 유형을 기한 칸에 넣는다. */
+    fun usePastImportDate() {
+        val date = importPastExpiryDate ?: return
+        expiryType = importPastExpiryType?.takeIf { it != AiItemImport.EXPIRY_NONE }
+            ?: AiItemImport.EXPIRY_BEST_BEFORE
+        editedExpiryDate = date
+        importPastExpiryDate = null
+        importPastExpiryType = null
+    }
+
     /** 사용자가 기본값에서 무엇이든 바꿨는지 (`초기화` 버튼 노출 기준). */
     val hasContent: Boolean
         get() = name.isNotBlank() ||
@@ -381,8 +411,12 @@ class AddItemDraftState(
         unit = item.unit ?: DEFAULT_UNIT
         // AI 답변에 단위가 있으면 지정된 단위로 본다
         unitEdited = item.unit != null
-        expiryType = item.expiryType
-        editedExpiryDate = item.expiryDate
+        // Phase 133: 지난 날짜(제조일자일 수 있음)는 채우지 않고 보류해 안내한다
+        val expiry = AiImportPastExpiry.apply(item, today())
+        expiryType = expiry.expiryType
+        editedExpiryDate = expiry.expiryDate
+        importPastExpiryDate = expiry.suspiciousDate
+        importPastExpiryType = expiry.suspiciousType
         memo = item.memo.orEmpty()
         when (photoAction) {
             AiQueuePhotoReuse.Action.KEEP -> Unit
@@ -410,6 +444,8 @@ class AddItemDraftState(
         importError = null
         importNotice = null
         importQueue = emptyList()
+        importPastExpiryDate = null
+        importPastExpiryType = null
         name = ""
         locationId = null
         category = null
@@ -455,6 +491,8 @@ class AddItemDraftState(
         extraLots = extraLots.map { SavedLotRow(it.quantity, it.expiryDate) },
         importText = importText,
         importNotice = importNotice,
+        importPastExpiryDate = importPastExpiryDate,
+        importPastExpiryType = importPastExpiryType,
         importQueue = importQueue.map {
             SavedImport(
                 name = it.name,
@@ -502,6 +540,8 @@ class AddItemDraftState(
         importText = snapshot.importText
         importError = null
         importNotice = snapshot.importNotice
+        importPastExpiryDate = snapshot.importPastExpiryDate
+        importPastExpiryType = snapshot.importPastExpiryType
         importQueue = snapshot.importQueue.map {
             ResolvedItemImport(
                 name = it.name,

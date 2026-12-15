@@ -600,6 +600,13 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(695개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 창 열기·닫기와 시트 갱신 화면 동작은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.52 지난 날짜 기한 방지 테스트 (Phase 133, `src/test`)
+
+- **`Phase133PoliciesTest`(5개, 순수 JVM)**: `PastExpiryDates` — 어제·2024년은 지난 날짜, 오늘·미래·빈 값·해석 불가는 아님, UTC 2026-12-14 15:30이 KST 2026-12-15(`kstDate`)로 판단, 가장 이른 지난 날짜. `AiImportPastExpiry.apply` — 지난 날짜만 `NONE`·날짜 비움·날짜와 유형 보류, 오늘·미래·`NONE`은 그대로, 안내 표시 조건·문구. 초안 흐름 — 첫 품목 보류(가져온 직후 `고친 내용 없음`), `이 날짜 그대로 쓰기`로 유형·날짜 적용, 대기열 다음 품목(미래)은 그대로·그다음 지난 날짜는 다시 보류, 유형을 직접 고르면 안내 숨김, `초기화`에 비움. Phase 94 저장 상태 JSON 왕복과 예전 형태 읽기. `SubmitPastDateConfirm.decide` — 미래·오늘은 바로 보냄, 추가 묶음 행 포함 가장 이른 지난 날짜로 확인, `NONE`·이미 확인함은 바로 보냄, 창 문구.
+- **`AiItemImportTest`**: 프롬프트에 제조일자 구분·`제조일로부터 N개월까지`·memo `제조일 YYYY-MM-DD` 규칙이 들어 있는지 추가 확인.
+- **실행**: Android `gradle -p android testDebugUnitTest`(692개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 확인 창·안내 줄 화면 동작은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -679,6 +686,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 133 반영(Android)** — 3.52절 신설(`Phase133PoliciesTest` 5개, `AiItemImportTest` 프롬프트 검사 보강). 전체 `testDebugUnitTest` 692개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)
 - **2026-12-15**: **Phase 132 반영(Android)** — 3.51절 신설(`Phase132PoliciesTest` 8개). 전체 `testDebugUnitTest` 695개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase132PoliciesTest.kt`)
 - **2026-12-15**: **Phase 131 반영(Android)** — 3.50절 신설(`Phase131PoliciesTest` 10개·`Phase131ShareIntentTest` 1개). 전체 `testDebugUnitTest` 687개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase131PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131ShareIntentTest.kt`)
 - **2026-12-15**: **Phase 129 반영** — 3.48절 신설(통합 9개, `phase129_abuse.rs`: 사진 업로드 주소 발급 속도 제한·가구당 미사용 키·사진 수 상한, 미사용 키 500개씩 정리, 활동 기록·처리 완료 의견 보존 기간 정리, 동시 요청 상한 `503 SERVER_BUSY`와 `/health` 제외, `/health` DB 확인 캐시, 리프레시 토큰 20개 상한). 서버 SQLite·PostgreSQL 각 365개 통과. (`server/tests/phase129_abuse.rs`)
