@@ -1078,12 +1078,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 16개 추가(`Phase92PoliciesTest` 13, `Phase92ShoppingGoneTest` 3(Robolectric + MockWebServer)). 전체 `testDebugUnitTest` 463개 통과, `assembleDebug` 성공. 실기기(회전·활동 유지 안 함, TalkBack) 확인은 미실시.
 - 보류: 수정 시트를 열 때 값(`ItemEditFields`)은 복원 시 최신 품목에서 다시 만듦(입력값은 보존), 저장 중 화면이 다시 만들어지면 저장 중 표시는 풀림(결과 문구는 스낵바로 표시)
 
+### Phase 93: 초대 코드 붙여넣기·입력, 구성원에게 방장 전용 동작 숨김, 프로필 시트 저장 결과, 로그인 화면 입력 보존·접근성 (Android)
+2026-12-15 Android 로그인·가구·설정 화면 검토에서 확인한 항목입니다.
+- [ ] **초대 메시지 붙여넣기(높음)**: 공유한 문장 "우리집 냉장고 초대 코드: ABCD1234"를 통째로 붙여넣으면 앞 12자가 들어가 잘못된 코드가 됨 → 붙여넣은 글에서 8자리 코드를 찾아 넣기
+- [ ] **초대 코드 입력(높음~중간)**: 안내 예시처럼 띄어 쓰거나 `-`를 넣으면 잘려 실패, 기본 한글 키보드·자동 수정 → 영문·숫자만 남겨 8자, 대문자·자동 수정 끔·`참여` 키
+- [ ] **구성원에게 방장 전용 동작(중간)**: 구성원이 초대 코드 발급·냉장고 이름 변경을 누르면 항상 `403` → 방장이 아니면 숨기거나 읽기 전용과 안내
+- [ ] **프로필·지역 시트 저장 결과(중간)**: 결과 전에 시트를 닫아 실패하면 입력이 사라지고, 닉네임·이름을 함께 바꾸면 한쪽 안내가 가려짐 → 성공했을 때만 닫고 안내를 합침
+- [ ] **로그인·가구 설정 화면 입력 보존(중간)**: 화면 회전·다크 모드 전환·채팅 앱 다녀오기에 아이디·닉네임·등록코드·초대 코드·설정 시트 입력이 사라짐 → `rememberSaveable`(비밀번호 제외)
+- [ ] **초대 코드 만료·재발급(중간~낮음)**: 앱이 하루 넘게 살아 있으면 만료된 코드를 보여 주고, 발급 버튼 연타로 코드가 여러 개 생김 → 만료 시각·남은 횟수 표시, 만료되면 지우기, 발급 중 막기
+- [ ] **작은 항목(낮음)**: 참여 중 표시가 만들기 버튼에 뜸, 비밀번호·등록코드 입력의 완료 키가 제출하지 않음·자동 완성 힌트 없음, 입력칸 이름·작은 버튼·탭 역할, 알림 설정 연속 변경 덮어쓰기·큰 글씨에서 칩 잘림·저장 오류 시 종료 → 버튼별 진행 표시, 완료 키로 제출·자동 완성 종류 지정, 이름·48dp·탭 역할, 설정 갱신을 저장소 안에서 변환·줄바꿈 배치·오류 처리
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 93 등록(구현 전)** — Android 로그인·가구·설정 화면 검토: 초대 메시지 붙여넣기·코드 입력, 구성원에게 방장 전용 동작, 프로필 시트 저장 결과, 입력 보존, 초대 코드 만료, 접근성·알림 설정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 92 구현** — 탭·품목 상세·수정 시트·장보기 편집 시트와 입력값 `rememberSaveable` 보존(사진 바이트 제외, 복원 직후 시트 유지), 품목 수정 저장 중 표시·성공했을 때만 닫기·실패 시 입력 유지, 상세 `−`로 0 이하면 `모두 먹음으로 처리할까요?` 확인, 장보기 편집 수량 검사·바뀐 필드만 전송·`404` 삭제는 성공·수정은 목록에서 지우고 안내, 상세 `−`/`+` 48dp·이름, 입력칸 이름, 장보기 버튼 48dp, 검색어 공백, 구매 시각 날짜, 수량 표기, 옮기기 장소 선택 유지, 기한 날짜 해석 실패는 기한 없음, 쓰지 않는 카드 삭제. JVM 테스트 16개 추가(전체 463개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/CalculateDDayUseCase.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 92 등록(구현 전)** — Android 재고·장보기 화면 검토: 회전·프로세스 종료 시 입력 유실, 수정 실패 시 시트 닫힘, 수량 1에서 `−`, 장보기 편집 수량·덮어쓰기·`404`, 접근성·표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 91 구현** — 서버: 요청 본문·쿼리 문자열 NUL 문자 `422 string_pattern_mismatch`(추출기·공통 길이 검사), 장보기 수정 카테고리 공유 잠금 → 행 잠금 뒤 계산, 장보기 삭제 먼저 지우고 1행일 때만 기록(아니면 `404`), 초대 참여 잠금 뒤 재확인(`404`·만료), 사용자당 가구 20개 `409 HOUSEHOLD_LIMIT_REACHED`·가구당 장보기 500개 `409 SHOPPING_LIMIT_REACHED`. `cargo test` SQLite·PostgreSQL 각 304개 통과. (`server/src/extract.rs`, `server/src/routes/auth/fields.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/src/routes/items/common.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/households.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/services/household_lock.rs`, `server/tests/phase91_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
