@@ -5,6 +5,8 @@ mode = "launch" : 인스턴스 생성을 직접 시도하고, 성공하면 알�
 
 설정은 /config/config.toml (호스트의 server/ampere-watcher/config/) 에서 읽는다.
 설정이 없거나 할 일이 끝나면 종료하지 않고 대기한다(restart 정책에 의한 재시작 루프 방지).
+OCI SDK(`oci`)는 감시를 실제로 시작할 때(notify/launch)만 불러온다 — 설정이 없거나 꺼져 있으면
+SDK 를 메모리에 올리지 않는다 (Phase 106).
 
     python watcher.py                # 계속 감시
     python watcher.py --once         # 한 번만 확인
@@ -24,8 +26,10 @@ import urllib.parse
 import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import oci
+if TYPE_CHECKING:  # 형식 표기 전용 — 실행 시에는 불러오지 않음
+    import oci
 
 log = logging.getLogger("watcher")
 
@@ -103,8 +107,16 @@ def notify(config: dict, subject: str, body: str) -> bool:
 # ---------------------------------------------------------------- OCI
 
 
+def _oci():
+    """OCI SDK 를 필요한 시점에 불러온다 (Phase 106: 모듈 import 시 불러오지 않음)."""
+    import oci
+
+    return oci
+
+
 def oci_clients(o: dict):
     """(tenancy, region, ComputeClient, IdentityClient)"""
+    oci = _oci()
     no_retry = oci.retry.NoneRetryStrategy()
     if o.get("auth", "api_key") == "instance_principal":
         signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
@@ -153,7 +165,7 @@ class Watcher:
 
     def available_ads(self) -> list[str]:
         """용량 리포트 기준으로 자리가 있는 AD 목록."""
-        m = oci.core.models
+        m = _oci().core.models
         found = []
         for ad in self.ads:
             report = self.compute.create_compute_capacity_report(
@@ -202,7 +214,7 @@ class Watcher:
 
     def try_launch(self) -> oci.core.models.Instance | None:
         """각 AD에 생성 시도. 성공하면 Instance, 자리가 없으면 None."""
-        m = oci.core.models
+        m = _oci().core.models
         lc = self.config["launch"]
         if not self.image_id:
             self.image_id = self.latest_image_id()
@@ -227,7 +239,7 @@ class Watcher:
                 inst = self.compute.launch_instance(details).data
                 log.info("[%s] 생성 성공! %s", ad, inst.id)
                 return inst
-            except oci.exceptions.ServiceError as e:
+            except _oci().exceptions.ServiceError as e:
                 if e.status == 500 and "capacity" in (e.message or "").lower():
                     log.info("[%s] 자리 없음 (Out of host capacity)", ad)
                 elif e.status == 429:
@@ -238,6 +250,7 @@ class Watcher:
 
 
 def is_transient(e: Exception) -> bool:
+    oci = _oci()
     if isinstance(e, oci.exceptions.ServiceError):
         return e.status == 429 or e.status >= 500
     return isinstance(e, oci.exceptions.RequestException | OSError)

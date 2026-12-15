@@ -1,7 +1,7 @@
 # 02. OCI Always Free 및 무료 DB 인프라 설계
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [백엔드 개발·배포 가이드](../04-guides/01-backend-setup.md)
 
 ---
@@ -95,8 +95,10 @@ flowchart LR
      | **`ai-worker`** (`py-ai` 프로필, Python + LangGraph/DeepAgents) | ~200MB, 추천 실행 시 피크 증가 | **`mem_limit: 384m`** |
 
    - **한도 설정 기준 (Phase 57)**: `api`·`caddy`는 상주 메모리의 4~5배로 잡아 정상 동작에는 걸리지 않고, 누수·폭주 시 해당 컨테이너만 OOM 종료 후 `restart: unless-stopped`로 재기동되도록 했습니다. `postgres`는 한도를 두지 않습니다 — 매일 백업 복원 검증(`scripts/verify_backup.sh`)이 같은 컨테이너에서 임시 DB에 전체 백업을 복원하므로 피크를 예측하기 어렵고, 한도에 걸리면 운영 DB가 강제 종료되기 때문입니다. 한도는 예약이 아니라 상한이므로 합계(최대 1,024MB)가 RAM을 넘어도 문제없습니다.
+   - **OOM 우선순위 (Phase 106)**: 한도와 별개로 VM 전체 메모리가 모자라면 커널 OOM killer 가 가장 큰 프로세스를 고르는데, 1GB VM 에서는 Postgres 가 먼저 죽을 수 있습니다. `postgres`에 `oom_score_adj: -900`(거의 마지막 대상), 다시 띄우면 되는 `ai-worker`·`ampere-watcher`에 `oom_score_adj: 500`(먼저 정리 대상)을 둡니다. `api`·`caddy`는 기본값(0)입니다. Postgres 메모리 설정 자체는 바꾸지 않았습니다.
    - **컨테이너 로그 (Phase 57)**: 모든 서비스에 Docker 로그 크기 제한을 둡니다 — `api`·`caddy`·`postgres`·`ai-worker` `10MB × 3개`, `ampere-watcher` `5MB × 2개`(최대 약 125MB).
    - 워커가 한도를 넘으면 워커 컨테이너만 OOM 종료되고 `restart: unless-stopped`로 재기동되며, 그동안 Rust API는 `fast` 파이프라인으로 폴백해 서비스가 유지됩니다(`api`는 워커에 `depends_on`하지 않음). 스왑(2GB) 사용이 잦으면 워커를 끄거나 `A1.Flex`(6GB 이상)로 이전한 뒤 켜는 것을 권장합니다.
+   - **워커 환경 변수 (Phase 106)**: 워커는 `server/.env` 전체(`env_file`)를 받지 않고, 워커 코드가 실제로 읽는 설정 40개만 `environment:`로 받습니다(`APP_ENV`, `PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_MAX_*`, OpenAI·Gemini 키·모델·한도, `AI_*` 추천·라우팅 설정, `YOUTUBE_*`, `DAISO_MCP_*`). 값은 Compose 보간 `${KEY-기본값}`으로 같은 `server/.env`에서 읽으므로 `.env` 작성법은 그대로입니다. `JWT_SECRET_KEY`·`DATABASE_URL`·`FAMILY_REGISTRATION_CODE`·`INBOX_READ_KEY` 등은 워커 컨테이너에 들어가지 않습니다.
    - 워커 포트(`8100`)는 호스트·외부에 공개하지 않고 Compose 내부 네트워크에서만 `api`가 호출하므로 Security List 변경은 필요 없습니다. 추가 OCI 리소스·과금도 없습니다.
 
 ---
@@ -110,6 +112,7 @@ flowchart LR
 - **자동 배포 (CI/CD)**: `.github/workflows/deploy-server.yml`
   - PR·`main` push: `cargo fmt` / `cargo clippy -D warnings` / `cargo test`(SQLite + PostgreSQL 서비스 컨테이너)
   - `main` push: SSH로 VM 아키텍처(`uname -m`) 확인 → Buildx로 이미지 빌드(1GB VM에서 Rust 컴파일 회피) → `docker save | gzip` → `scp` → VM에서 `docker load` → `git reset --hard <워크플로 커밋>`(Phase 57, 이미지와 같은 커밋) → `docker compose -f server/compose.prod.yml up -d --no-build` → `/api/v1/health` 헬스체크 루프. 실패하면 직전 커밋·이미지(`fridge-server:previous`)로 되돌려 다시 기동하고 워크플로는 실패로 끝납니다. VM을 건드리는 `deploy` Job과 `setup-oci-backup.yml`은 같은 `concurrency` 그룹 `oci-vm-ops`로 하나씩만 실행됩니다.
+  - (Phase 106) 이미지 업로드 전에 VM의 Docker 루트(`docker info`의 `DockerRootDir`, 없으면 `/var/lib/docker`·`/`)와 `/tmp` 여유 공간이 각각 2048MB 이상인지 확인하고, 모자라면 아무것도 바꾸지 않고(업로드·`git reset` 전) 실패로 끝납니다.
   - (Phase 26) PR·`main` push에서 `legacy/fastapi-server` `ruff check` + AI 워커 pytest를 Rust 테스트와 병렬로 실행합니다. 배포 시 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있을 때만 워커 이미지(`fridge-ai-worker`)도 CI에서 빌드해 같은 방식(`docker save/load`)으로 전달하며, 프로필이 꺼져 있으면 기존 배포 경로와 동일합니다(판별 SSH 1회만 추가).
   - 롤백 절차: [백엔드 개발·배포 가이드 8절](../04-guides/01-backend-setup.md#8-롤백-절차-fastapi-서버로-되돌리기)
 
@@ -120,9 +123,10 @@ flowchart LR
 현재 운영 VM(`VM.Standard.E2.1.Micro`)보다 사양이 큰 Always Free Ampere 인스턴스(`VM.Standard.A1.Flex`, 무료 한도 총 4 OCPU / 24GB)는 리전 용량이 부족해 생성이 자주 실패합니다(`Out of host capacity`). 자리가 났을 때 바로 알 수 있도록 감시 컨테이너를 API 서버와 함께 운영합니다.
 
 - **실행 방식**: `server/compose.prod.yml`의 `ampere-watcher` 서비스. 별도 실행 절차 없이 Docker Compose로 API 서버와 함께 뜹니다.
-  - 빌드: `server/ampere-watcher/Dockerfile` (`python:3.12-slim` + `oci` SDK, 열린 포트 없음)
-  - 리소스: `mem_limit: 256m`, `restart: unless-stopped`, 로그 `5MB × 2개` 로테이션
-  - 배포: `.github/workflows/deploy-server.yml`이 VM에서 `ampere-watcher` 이미지를 재빌드 (`api` 이미지는 CI에서 빌드해 전달)
+  - 빌드: `server/ampere-watcher/Dockerfile` (`python:3.12-slim` + `oci` SDK `2.194.0` 고정(Phase 106), 열린 포트 없음)
+  - 리소스: `mem_limit: 256m`, `oom_score_adj: 500`(Phase 106), `restart: unless-stopped`, 로그 `5MB × 2개` 로테이션
+  - 배포: `.github/workflows/deploy-server.yml`이 VM에서 `ampere-watcher` 이미지를 재빌드 (`api` 이미지는 CI에서 빌드해 전달). (Phase 106) 빌드가 실패해도 API 배포는 계속되며 `::warning::`만 남기고 이전 감시기 이미지로 띄웁니다. 이전 이미지도 없으면(첫 배포) 그 배포에서는 감시기를 띄우지 않습니다(`--scale ampere-watcher=0`).
+  - 메모리 (Phase 106): OCI SDK는 감시를 실제로 시작할 때(`notify`/`launch`)만 불러옵니다. 설정이 없거나 `mode = "off"`이면 SDK를 불러오지 않습니다.
 - **동작 모드** (`config.toml`의 `mode`):
   - `off`: 감시하지 않음
   - `notify`: 용량 리포트 API로 자리 여부만 확인하고 알림 (리전 전체 기준이라 무료 계정은 AVAILABLE이어도 실제 생성이 실패할 수 있음)
@@ -154,3 +158,4 @@ flowchart LR
 | 2026-12-09 | **Phase 26 Python AI 워커 반영** — 5절 6항 신설(`py-ai` 프로필 기본 비활성, 1GB VM 메모리 예산표, `ai-worker` `mem_limit: 384m`, OOM 시 `fast` 폴백), 컴퓨트 표·네트워크 구성도에 내부 전용 `ai-worker:8100` 추가, 6절 CI(워커 ruff·pytest, `py-ai` 시에만 워커 이미지 전달) 반영 | `server/compose.prod.yml`, `server/.env.example`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-12-14 | **Phase 40** — Object Storage 용도에 일일 DB 백업 원격 복사(버킷 `fridge-db-backups`, 쓰기 전용 PAR, 90일 수명 주기 권장) 추가. 절차: `01-backend-setup.md` 6.7 | `docs/02-architecture/02-oci-always-free-infra.md` |
 | 2026-12-14 | **Phase 57** — 5절 메모리 예산표에 `api` `256m`·`caddy` `128m` 한도 추가(`postgres`는 백업 복원 검증 때문에 한도 없음), 전 서비스 로그 크기 제한, 6절 배포 흐름에 워크플로 커밋 고정·실패 시 되돌리기·`oci-vm-ops` 동시 실행 방지 반영 | `server/compose.prod.yml`, `.github/workflows/deploy-server.yml`, `docs/02-architecture/02-oci-always-free-infra.md` |
+| 2026-12-15 | **Phase 106** — 5절 OOM 우선순위(`postgres` `oom_score_adj: -900`, `ai-worker`·`ampere-watcher` `500`)·워커 환경 변수 최소화(`env_file` 대신 워커가 읽는 40개만 `${KEY-기본값}`), 6절 배포 전 VM 디스크 확인(Docker 루트·`/tmp` 각 2048MB), 7절 감시기 OCI SDK 필요할 때 불러오기·`oci==2.194.0` 고정·빌드 실패는 경고만 | `server/compose.prod.yml`, `server/ampere-watcher/`, `.github/workflows/deploy-server.yml` |

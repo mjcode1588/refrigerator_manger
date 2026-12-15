@@ -12,6 +12,8 @@ on:
     paths:
       - "android/**"
       - "scripts/**"
+      # Phase 106: scripts/tests/test_ampere_watcher.py 가 감시기를 검사
+      - "server/ampere-watcher/**"
       - ".github/workflows/pr-check.yml"
 
 concurrency:
@@ -33,9 +35,10 @@ jobs:
           python-version: "3.12"
 
       # Phase 103: oci·cryptography 가 없으면 test_oci_backup_setup.py 가 항상 건너뛰어진다.
-      #            VM 의 ampere-watcher 이미지와 같은 하한(server/ampere-watcher/requirements.txt)으로 설치한다.
+      # Phase 106: VM 의 ampere-watcher 이미지와 같은 고정 버전(server/ampere-watcher/requirements.txt)으로 설치한다
+      #            (test_ampere_watcher.py 가 두 버전이 같은지 확인).
       - name: Install OCI SDK for scripts tests
-        run: python -m pip install --disable-pip-version-check "oci>=2.120" cryptography
+        run: python -m pip install --disable-pip-version-check "oci==2.194.0" cryptography
 
       - name: Run scripts unit tests
         run: python -m unittest discover -s scripts/tests -v

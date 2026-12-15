@@ -378,6 +378,15 @@ cd server && cargo test
 - **워크플로**: `deploy-android-apk.yml` YAML 파싱, R8 매핑 산출물(`mapping-v<버전>-b<코드>`, 90일, 파일 없으면 실패) 단계가 AAB 산출물 다음에 있음.
 - 축소된 클래스로 API 응답을 해석해 보는 자동 시험은 없음(보류).
 
+### 3.29 AI 워커 환경 변수·감시기 SDK 지연 불러오기·버전 고정·배포 전 디스크 확인 (Phase 106, 워커 `tests`·`scripts/tests`)
+
+- **`legacy/fastapi-server/tests/test_phase106_worker_env.py`(5개, 신규, CI `worker-test`의 `test_*worker*.py`에 포함)**: `server/compose.prod.yml`을 읽어 `ai-worker`에 `env_file`이 없음, `JWT_SECRET_KEY`·`DATABASE_URL`·`FAMILY_REGISTRATION_CODE`·`INBOX_READ_KEY`가 어디에도 없음, `environment:` 키 집합이 `app.worker`가 불러오는 `app.*` 모듈(새 인터프리터에서 확인)의 `settings.<이름>` 참조(속성은 필드로 바꿈: `*_fallback_models_list`→`*_fallback_models`, `is_production`→`APP_ENV`)와 정확히 같음(빠진 키·남는 키 모두 실패), 모든 값이 `${KEY-기본값}` 형태이고 기본값을 `Settings`로 해석하면 필드 기본값과 같음, 이 40개 값만 넣고 `APP_ENV=production`·토큰을 준 새 프로세스에서 워커가 기동해 `/healthz`가 `ok`(JWT·DB 설정 없이).
+- **`scripts/tests/test_ampere_watcher.py`(8개, 신규)**: 새 인터프리터에서 `watcher` 모듈 import, 설정 파일 없음(`main()` 0), `mode = "off"`(`--once`) 뒤에도 `oci`가 `sys.modules`에 없음, `run({"mode": "off"})`는 SDK 를 부르지 않음, `notify` 모드는 가짜 `oci` 모듈로 감시를 시작해 용량 리포트를 한 번 확인(`1회 확인 완료.`), 실제 SDK 가 있으면 `is_transient`(429·5xx 참, 400·그 밖의 예외 거짓), `requirements.txt`는 `oci==X.Y.Z` 한 줄이고 `pr-check.yml`이 같은 버전을 설치.
+- **PR 검사**: `pr-check.yml`이 `server/ampere-watcher/**` 변경에도 실행되고 `oci==2.194.0`을 설치합니다.
+- **실행**: `cd legacy/fastapi-server && uv run ruff check . && AI_MENU_MODE=stub uv run pytest -q tests/test_ai_worker.py tests/test_phase106_worker_env.py`(58개 통과), `python -m unittest discover -s scripts/tests -v`(`oci==2.194.0`·`cryptography` 가상 환경에서 69개 통과·건너뜀 0, 없는 환경은 OCI 11개 건너뜀).
+- **워크플로·Compose**: `compose.prod.yml`과 모든 워크플로 YAML 파싱, `deploy-server.yml`의 각 `run`과 원격 스크립트(heredoc) `bash -n`, `docker compose config`로 `.env`의 빈 값(`GEMINI_FALLBACK_MODELS=`)은 빈 값 그대로·없는 키는 기본값·`oom_score_adj`(-900·500·500) 반영 확인, 디스크 확인 스크립트를 로컬에서 기준 2048MB(통과)·아주 큰 값(실패, 종료 코드 1)으로 실행.
+- 감시기 빌드 실패 시 이전 이미지 유지·`--scale ampere-watcher=0` 경로와 실제 VM 디스크 확인은 단위 테스트 없음 — 다음 배포 로그에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -457,6 +466,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 106 반영** — 3.29절 신설(13개: `test_phase106_worker_env.py` 5, `test_ampere_watcher.py` 8). 워커 테스트 58개·`scripts/tests` 69개 통과, compose·워크플로 YAML 파싱·`bash -n`. PR 검사에 감시기 경로·`oci==2.194.0` 반영. (`legacy/fastapi-server/tests/test_phase106_worker_env.py`, `scripts/tests/test_ampere_watcher.py`, `.github/workflows/pr-check.yml`)
 - **2026-12-15**: **Phase 105 반영** — 3.28절 신설(릴리스 빌드 매핑에서 예외 이름 유지 확인, 매핑 산출물 단계). (`android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml`)
 - **2026-12-15**: **Phase 104 반영(Android)** — 3.27절 신설(7개: `Phase104PoliciesTest` 7). 전체 `testDebugUnitTest` 544개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase104PoliciesTest.kt`)
 - **2026-12-15**: **Phase 103 반영** — 3.26절 신설(18개 추가: `test_check_inbox_hook.py` 8, `test_upload_backup_oci.py` 2, `test_backup_db.py` 4, `test_oci_backup_setup.py` 4). `scripts/tests` 61개 통과(`oci`·`cryptography` 설치 환경, 건너뜀 0). PR 검사에 `oci`·`cryptography` 설치 추가. (`scripts/tests/test_check_inbox_hook.py`, `scripts/tests/test_upload_backup_oci.py`, `scripts/tests/test_backup_db.py`, `scripts/tests/test_verify_backup.py`, `scripts/tests/test_oci_backup_setup.py`, `.github/workflows/pr-check.yml`)

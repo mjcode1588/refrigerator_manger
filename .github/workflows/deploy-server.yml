@@ -215,6 +215,30 @@ jobs:
           OCI_USER: ${{ secrets.OCI_USER }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
         run: |
+          # Phase 106: 이미지 업로드(/tmp)·docker load(Docker 루트) 전에 여유 공간을 확인한다.
+          # 모자라면 아무것도 바꾸기 전에(업로드·git reset·SWITCHED=1 전에) 실패로 끝낸다.
+          ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+            bash -s -- 2048 <<'EOF'
+          set -euo pipefail
+          MIN_FREE_MB="$1"
+          DOCKER_ROOT=$(docker info --format '{{.DockerRootDir}}' </dev/null 2>/dev/null || true)
+          if [ -z "$DOCKER_ROOT" ] || [ ! -e "$DOCKER_ROOT" ]; then DOCKER_ROOT=/var/lib/docker; fi
+          if [ ! -e "$DOCKER_ROOT" ]; then DOCKER_ROOT=/; fi
+          LOW=0
+          for dir in "$DOCKER_ROOT" /tmp; do
+            AVAIL_MB=$(df -Pm "$dir" | awk 'NR == 2 { print $4 }')
+            if ! printf '%s' "$AVAIL_MB" | grep -Eqx '[0-9]+'; then
+              echo "::error::Could not read free disk space for $dir (df output: '${AVAIL_MB}')." >&2
+              exit 1
+            fi
+            echo "Free disk space on VM: $dir ${AVAIL_MB} MB (need ${MIN_FREE_MB} MB)"
+            if [ "$AVAIL_MB" -lt "$MIN_FREE_MB" ]; then
+              echo "::error::Not enough disk space on the VM: $dir has ${AVAIL_MB} MB free, need at least ${MIN_FREE_MB} MB. Nothing was changed. Free space (e.g. 'docker image prune -f', 'docker builder prune -f', old files in /tmp) and re-run the deploy." >&2
+              LOW=1
+            fi
+          done
+          exit "$LOW"
+          EOF
           scp -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" \
             fridge-server.tar.gz "${OCI_USER}@${OCI_HOST}:/tmp/fridge-server.tar.gz"
           if [ "${PY_AI}" = "true" ]; then
@@ -266,6 +290,8 @@ jobs:
 
           SWITCHED=0
           ROLLBACK_DONE=0
+          # Phase 106: 감시기 빌드가 실패했고 이전 감시기 이미지도 없으면 `up -d` 에서 감시기만 뺀다
+          WATCHER_UP_ARGS=()
           # Phase 74: 이번 배포가 server/migrations 를 바꾸는지 (새 커밋을 받은 뒤 계산, 그 전에 실패하면 마이그레이션은 돌지 않았음)
           MIGRATIONS_CHANGED=0
           rollback() {
@@ -294,7 +320,7 @@ jobs:
             if [ "$PY_AI" = "true" ] && [ -n "$PREV_WORKER_IMAGE" ]; then
               docker tag fridge-ai-worker:previous fridge-ai-worker:latest </dev/null
             fi
-            docker compose -f "$COMPOSE" up -d --no-build --remove-orphans </dev/null
+            docker compose -f "$COMPOSE" up -d --no-build --remove-orphans ${WATCHER_UP_ARGS[@]+"${WATCHER_UP_ARGS[@]}"} </dev/null
             for _ in $(seq 1 20); do
               if curl -fsS http://127.0.0.1:8000/api/v1/health >/dev/null 2>&1; then
                 echo "::warning::Rolled back to commit ${PREV_SHA:-unknown} / api image ${PREV_API_IMAGE} and it is healthy. This workflow still fails." >&2
@@ -341,7 +367,18 @@ jobs:
             docker compose -f server/compose.prod.yml --profile py-ai rm -sf ai-worker </dev/null >/dev/null 2>&1 || true
           fi
 
-          docker compose -f server/compose.prod.yml build ampere-watcher </dev/null
+          # Phase 106: 감시기 빌드 실패는 API 배포를 막지 않는다 (경고만). 빌드가 실패하면 이미지 태그는 그대로라
+          # 아래 `up -d --no-build` 가 이전 감시기 이미지를 계속 쓴다(설정이 같으면 컨테이너도 그대로).
+          # 이전 이미지조차 없으면(첫 배포) 감시기를 0개로 띄워 `up -d` 가 이미지 없음으로 실패하지 않게 한다.
+          if ! docker compose -f "$COMPOSE" build ampere-watcher </dev/null; then
+            WATCHER_IMAGE=$(docker compose -f "$COMPOSE" config --images ampere-watcher </dev/null 2>/dev/null | head -n 1 || true)
+            if [ -n "$WATCHER_IMAGE" ] && docker image inspect "$WATCHER_IMAGE" >/dev/null 2>&1; then
+              echo "::warning::ampere-watcher build failed; keeping the previous watcher image ($WATCHER_IMAGE). The API deploy continues." >&2
+            else
+              echo "::warning::ampere-watcher build failed and no previous watcher image was found; the watcher is not started in this deploy. The API deploy continues." >&2
+              WATCHER_UP_ARGS=(--scale ampere-watcher=0)
+            fi
+          fi
           # 이 스크립트는 ssh stdin(bash -s)으로 전달된다. `run` 이 stdin 을 물려받으면 이후 스크립트를
           # 삼켜 `up -d`·헬스체크가 실행되지 않고 exit 0 으로 끝난다 (Phase 34) → -T 와 </dev/null 필수.
           docker compose -f server/compose.prod.yml run -T --rm --no-deps --user root --entrypoint sh api -c "mkdir -p /app/data/media && chown -R appuser:appuser /app/data/media" </dev/null
@@ -350,7 +387,7 @@ jobs:
           if [ "$MIGRATIONS_CHANGED" = 1 ]; then
             BACKUP_TAG=_predeploy UPLOAD_BACKUP=0 VERIFY_BACKUP=0 bash scripts/backup_db.sh </dev/null
           fi
-          docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans </dev/null
+          docker compose -f server/compose.prod.yml up -d --no-build --remove-orphans ${WATCHER_UP_ARGS[@]+"${WATCHER_UP_ARGS[@]}"} </dev/null
 
           EXPECTED_IMAGE=$(docker image inspect -f '{{.Id}}' fridge-server:latest)
           for i in $(seq 1 20); do
