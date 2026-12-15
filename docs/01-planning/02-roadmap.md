@@ -1568,12 +1568,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
   - 결과: Android `testDebugUnitTest` 672개 통과·`assembleDebug` 성공, 서버 `cargo fmt --check`·`clippy -D warnings`·`cargo test` SQLite·PostgreSQL 각 355개 통과.
 
+### Phase 124: AI 워커 — 다이소 호출 전체 시간·크기 상한, 이미지 계층 크기, 실행당 호출 수 상한, 기본 마감, 모델 출력 로그, 운영 stub 경고, 연결 끊김 로그 (워커·서버)
+2026-12-15 Python AI 워커 검토 결과입니다. 본문 크기 제한 순서·토큰 상수 시간 비교·동시 실행 슬롯 해제·응답 스키마·호출별 마감 축소·오류 코드·전역 캐시 없음·SSRF·TLS·잠금 파일 고정·비루트 실행은 문제 없음.
+- [ ] **다이소 호출 전체 시간·크기 상한(중간)**: 단계별 시간 제한만 있어 서버가 조금씩 보내면 한 호출이 무한히 걸려 워커 슬롯을 계속 잡고, 큰 본문을 통째로 읽음 → 스트리밍으로 읽으며 전체 시간·256KB 상한, 넘으면 기존 대체 결과
+- [ ] **이미지 계층 크기(중간)**: 의존성 설치 뒤 `chown -R`로 가상 환경 전체가 새 계층에 복사되어 이미지가 약 두 배 → `/app`은 root 소유·읽기 전용, 필요한 곳만 `COPY --chown`
+- [ ] **실행당 호출 수 상한(낮음)**: 재귀 한도가 그래프마다 따로라 하위 작업이 많으면 전체 호출 수가 마감까지 늘어남 → 실행당 LLM 호출 수 상한(20)
+- [ ] **기본 마감(낮음)**: 마감 없이 호출되면 전체 시간 제한이 없음(운영은 항상 마감 전달) → 기본 마감
+- [ ] **모델 출력 로그(낮음)**: 실패 시 전체 추적을 남겨 모델 출력(메뉴·재료 이름)이 로그에 들어감, 진단 모델 이름이 실제 쓴 모델과 다름 → 예외 종류와 가린 요약만, 추적은 DEBUG에서만, 실제 모델 이름
+- [ ] **운영 stub 경고(낮음, 서버)**: 운영에서 `AI_MENU_MODE=stub`이 남아 있어도 경고 없이 고정 메뉴를 돌려줌 → 시작 시 경고
+- [ ] **연결 끊김 로그(낮음)**: 본문 읽는 중 연결이 끊기면 ERROR와 추적이 남음 → 조용히 처리
+- [ ] **테스트**: 워커 ruff·pytest, 서버 테스트(SQLite·PostgreSQL)
+- 보류: 워커 전용 의존성 그룹(설치 목록 분리 — 배포 이미지 구성 변경), 기본 이미지 다이제스트 고정
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 124 등록(구현 전)** — Python AI 워커 검토: 다이소 호출 전체 시간·크기 상한, 이미지 계층 크기, 실행당 호출 수 상한, 기본 마감, 모델 출력 로그, 운영 stub 경고, 연결 끊김 로그. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 123 구현** — 수정 시트 새 사진 캐시 파일을 회전(Android 10+) 중에 지우지 않음, 처리 안 된 중복 키 충돌을 warn으로 기록, 사진 전용 디스패처(호스트당 6개), `http://…:80`을 https로 올릴 때 포트 제거. (`android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `server/src/error.rs`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 123 등록(구현 전)** — Phase 116~121 회귀 검토: 회전 시 수정 시트 새 사진 삭제, 처리 안 된 중복 키 로그, 사진 요청 동시 한도, https 올림 포트. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 122 구현** — 문서를 코드와 맞춤(코드 변경 없음): API 명세 동기 AI 오류 상세(`stage`·`elapsed_ms`)·공통 오류 예시·부족 재료 이름 제어 문자(Phase 116 공백 치환)·`move-to-inventory` 1~50개·`AI_RATE_LIMITED` 판정·`NO_MENU_FOUND`·빠진 오류 코드(`MENU_RECOMMENDATION_NOT_FOUND`·`INVALID_INBOX_KEY`·`CATEGORY_CODE_GENERATION_FAILED`)·Phase 112·116·119 변경 이력·표에 붙은 목록 줄, 인증 문서 잠금 남은 시간(Phase 111), 장보기 문서 표 정리, `.env.example` 워커 `LOG_LEVEL`·`MEDIA_MAX_*` 주석, Android `targetSdk` 36, 테스트 전략 단위 77·통합 278·마이그레이션 `0016`·Phase 115 Android 병합 후 622·Phase 111 서버 기록. (`docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `server/.env.example`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`, `docs/01-planning/02-roadmap.md`)
