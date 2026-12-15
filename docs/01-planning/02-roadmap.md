@@ -1286,10 +1286,14 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 107: 오늘 변경분 회귀 검토 보완 — 꺼진 AI 칸 초기화 시각, 체크 화면 반영 지연, 다시 연결 시 보내기와 체크 경합 (Android)
 2026-12-15 Phase 99~105 회귀 검토 결과입니다. 심각한 회귀는 없음.
-- [ ] **꺼진 AI 칸 초기화 시각(낮음)**: 한도 0으로 끈 칸도 서버는 `EXHAUSTED`로 보내 앱 안내가 그 칸의 초기화 시각을 고를 수 있음(서버 Phase 104와 불일치) → 한도 > 0 조건 추가
-- [ ] **체크 화면 반영 지연(낮음)**: Phase 102 품목별 차례 보내기 안에서 화면 반영까지 기다려, 느린 네트워크에서 두 번째 탭이 화면에 바로 안 보임 → 화면 반영은 즉시, 보내기만 차례대로
-- [ ] **다시 연결 시 보내기와 체크 경합(낮음)**: 대기 체크 보내기가 품목별 차례 보내기를 거치지 않아 사용자의 체크 해제와 순서가 뒤바뀔 수 있음 → 대기 체크 보내기도 같은 품목별 차례를 거침
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **꺼진 AI 칸 초기화 시각(낮음)**: 한도 0으로 끈 칸도 서버는 `EXHAUSTED`로 보내 앱 안내가 그 칸의 초기화 시각을 고를 수 있음(서버 Phase 104와 불일치) → 한도 > 0 조건 추가
+  - 결과: `NoFreeAiReset.resetAt`이 설정됨·소진 칸 중 `tokenLimit` > 0인 칸만 봄(서버 `earliest_usable_reset`과 같은 기준). 그런 칸이 없으면 예전처럼 전체 칸 중 최솟값.
+- [x] **체크 화면 반영 지연(낮음)**: Phase 102 품목별 차례 보내기 안에서 화면 반영까지 기다려, 느린 네트워크에서 두 번째 탭이 화면에 바로 안 보임 → 화면 반영은 즉시, 보내기만 차례대로
+  - 결과: 저장소 `toggleShoppingItemPurchased`가 짧은 잠금 안에서 기기 행을 읽어 보낼 값(최신 상태의 반대, `PurchaseToggleDecision`)을 정하고 바로 기기에 반영한 뒤, 서버 보내기만 품목별 차례(`KeyedSerialRunner`, `core.coroutines`로 옮기고 저장소가 가짐)를 기다림. 결과 맞추기는 `PurchaseToggleTracker`(순수) — 받아 준 응답은 가장 나중 탭 요청일 때만 행에 쓰고, 거절은 가장 나중 탭 요청일 때만 마지막으로 서버가 받은 상태로 되돌림(첫 요청 실패가 두 번째 탭 값을 덮어쓰지 않음). 연결 문제는 대기 유지, `404`는 Phase 102대로 행 삭제. 뷰모델은 저장소 함수만 부름.
+- [x] **다시 연결 시 보내기와 체크 경합(낮음)**: 대기 체크 보내기가 품목별 차례 보내기를 거치지 않아 사용자의 체크 해제와 순서가 뒤바뀔 수 있음 → 대기 체크 보내기도 같은 품목별 차례를 거침
+  - 결과: `flushPendingShoppingPurchases`가 품목마다 같은 차례 안에서 대기 값을 다시 읽어(다른 가구 행·대기 없음이면 건너뜀) 최신 값을 보내고, 실패 처리는 Phase 102 `PendingPurchaseFlushPolicy` 그대로. 성공하면 보낸 값과 같을 때만 대기를 풀고 추적 중인 탭의 기준 값을 맞춤. 한 번에 한 품목의 차례만 잡고(중첩 없음), 네트워크를 기다리는 동안 기기 반영 잠금은 잡지 않음(잠금 순서: 품목 차례 → 기기 반영 잠금 → 가구 변경 번호). 연결 복구·새로고침·완료 비우기·로그아웃 전 전송 모두 같은 함수.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase107NoFreeAiResetTest` 1개·`Phase107PoliciesTest` 5개·`Phase107ShoppingPurchaseOrderTest` 5개(Robolectric·메모리 Room·MockWebServer) 추가, 전체 `testDebugUnitTest` 555개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1297,6 +1301,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 107 구현** — 무료 AI 없음 안내의 초기화 시각에서 한도 0으로 끈 칸 제외, 장보기 체크는 누르는 즉시 기기에 반영하고 서버 보내기만 품목별 차례(거절 시 되돌리기는 가장 나중 탭 요청일 때만), 대기 체크 보내기도 같은 품목별 차례를 거치고 차례 안에서 대기 값을 다시 읽음. 테스트 11개 추가(전체 555개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/Phase107Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/KeyedSerialRunner.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/04-shopping-list.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 107 등록(구현 전)** — Phase 99~105 회귀 검토: 꺼진 AI 칸 초기화 시각, 체크 화면 반영 지연, 다시 연결 시 보내기와 체크 경합. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 106 구현** — AI 워커는 `env_file` 대신 워커가 읽는 설정 40개만 `${KEY-기본값}`으로 받음(`JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키 제외), `postgres` `oom_score_adj: -900`·`ai-worker`·`ampere-watcher` `500`, 감시기 OCI SDK 필요할 때 불러오기·`oci==2.194.0` 고정·배포 시 감시기 빌드 실패는 경고만(이전 이미지 유지, 없으면 감시기만 제외), 이미지 업로드 전 VM Docker 루트·`/tmp` 여유 공간 각 2048MB 확인. 테스트 13개 추가(워커 58개·`scripts/tests` 69개). (`server/compose.prod.yml`, `server/ampere-watcher/watcher.py`, `server/ampere-watcher/requirements.txt`, `server/ampere-watcher/README.md`, `.github/workflows/deploy-server.yml`, `.github/workflows/pr-check.yml`, `legacy/fastapi-server/tests/test_phase106_worker_env.py`, `scripts/tests/test_ampere_watcher.py`, `docs/02-architecture/02-oci-always-free-infra.md`, `docs/04-guides/01-backend-setup.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 106 등록(구현 전)** — 운영 컨테이너·배포 검토: AI 워커 환경 변수 최소화, Postgres OOM 우선순위, 감시기 빌드·메모리, 배포 전 디스크 확인. (`docs/01-planning/02-roadmap.md`)

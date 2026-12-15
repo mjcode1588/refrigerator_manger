@@ -6,6 +6,8 @@ import com.fridge.manager.domain.shopping.ItemCachePolicy
 import com.fridge.manager.domain.shopping.PendingPurchaseFailureAction
 import com.fridge.manager.domain.shopping.PendingPurchaseFlushPolicy
 import com.fridge.manager.domain.shopping.PendingPurchaseHouseholds
+import com.fridge.manager.domain.shopping.PurchaseToggleDecision
+import com.fridge.manager.domain.shopping.PurchaseToggleTracker
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.update.AppUpdateOfferPolicy
 import com.fridge.manager.core.database.CategoryDao
@@ -109,8 +111,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import com.fridge.manager.core.coroutines.KeyedSerialRunner
 import com.fridge.manager.core.coroutines.runCatchingCancellable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -153,6 +158,13 @@ class FridgeRepository @Inject constructor(
     private val itemSyncGuard = HouseholdSyncGuard()
     private val locationSyncGuard = HouseholdSyncGuard()
     private val shoppingSyncGuard = HouseholdSyncGuard()
+
+    // Phase 107: 같은 장보기 품목의 서버 보내기(사용자 체크·대기 체크 보내기)를 품목별로 차례대로(Phase 102 에서 화면 쪽에 있던 것)
+    private val shoppingPurchaseRunner = KeyedSerialRunner<Long>()
+
+    // Phase 107: 체크의 기기 반영·결과 맞추기를 짧게 묶는 잠금(네트워크를 기다리는 동안 잡지 않음)
+    private val purchaseToggleLock = Mutex()
+    private val purchaseToggles = PurchaseToggleTracker<ShoppingItemEntity>()
 
     // Phase 84: 늦게 온 카테고리 목록이 방금 만든·고친·지운 카테고리를 되돌리지 않게 한다
     private val categorySyncGuard = HouseholdSyncGuard()
@@ -1070,46 +1082,115 @@ class FridgeRepository @Inject constructor(
      * 연결 문제(IOException)로 보내지 못하면 체크를 유지한 채 대기 상태로 두고 [ShoppingPurchaseResult.QUEUED] 를 돌려준다.
      * 서버가 거절(HTTP 오류)하면 체크를 되돌리고 예외를 던진다.
      * Phase 102: 다른 가족이 먼저 지운 품목(`404`)이면 되돌리지 않고 기기 목록에서 지운 뒤 [ShoppingItemGoneException].
+     * Phase 107: 기기 반영은 바로 하고 서버 보내기만 품목별 차례([shoppingPurchaseRunner])를 기다린다.
+     * 거절 시 되돌리기는 이 요청이 그 품목의 최신 탭일 때만([PurchaseToggleTracker]).
      */
     suspend fun setShoppingItemPurchased(
         householdId: Long,
         shoppingItemId: Long,
         purchased: Boolean,
     ): ShoppingPurchaseResult {
-        val before = shoppingItemDao.getById(shoppingItemId)
+        val token = purchaseToggleLock.withLock {
+            markPurchasedLocally(shoppingItemId, shoppingItemDao.getById(shoppingItemId), purchased)
+        }
+        return sendShoppingPurchase(householdId, shoppingItemId, purchased, token)
+    }
+
+    /**
+     * Phase 107: 체크·해제 탭. 보낼 값은 기기 행의 최신 상태(앞선 탭이 이미 바꿔 둔 값)의 반대로 누를 때 정하고
+     * 기기에 바로 반영한 뒤 [setShoppingItemPurchased] 와 같은 차례로 서버에 보낸다.
+     * [shownPurchased] 는 기기 행을 찾지 못할 때 쓰는 화면 값.
+     */
+    suspend fun toggleShoppingItemPurchased(
+        householdId: Long,
+        shoppingItemId: Long,
+        shownPurchased: Boolean,
+    ): ShoppingPurchaseResult {
+        var purchased = false
+        val token = purchaseToggleLock.withLock {
+            val current = shoppingItemDao.getById(shoppingItemId)
+            purchased = PurchaseToggleDecision.nextPurchased(current?.isPurchased, shownPurchased)
+            markPurchasedLocally(shoppingItemId, current, purchased)
+        }
+        return sendShoppingPurchase(householdId, shoppingItemId, purchased, token)
+    }
+
+    /** Phase 107: [purchaseToggleLock] 안에서 부른다. 기기에 체크를 반영하고 이 탭의 번호를 돌려준다. */
+    private suspend fun markPurchasedLocally(
+        shoppingItemId: Long,
+        current: ShoppingItemEntity?,
+        purchased: Boolean,
+    ): Long {
         shoppingItemDao.setPurchasedLocally(
             id = shoppingItemId,
             isPurchased = purchased,
             purchasedAt = if (purchased) Instant.now().toString() else null,
             pending = purchased,
         )
-        return try {
-            val dto = apiService.updateShoppingItem(
-                householdId,
-                shoppingItemId,
-                UpdateShoppingItemRequest(isPurchased = purchased),
-            )
-            // 보내는 사이 다시 바꾼 체크가 있으면 그 값을 남긴다
-            shoppingSyncGuard.write(householdId) {
-                if (shoppingItemDao.getById(shoppingItemId)?.pendingPurchased == purchased) {
-                    shoppingItemDao.insertAll(listOf(dto.toEntity()))
+        return purchaseToggles.begin(shoppingItemId, current)
+    }
+
+    /**
+     * Phase 107: 이미 기기에 반영한 체크([token] 번 탭)를 품목별 차례로 서버에 보내고 결과를 기기 행에 맞춘다.
+     * 잠금 순서는 품목 차례 → [purchaseToggleLock] → [shoppingSyncGuard] 하나뿐이다(탭은 차례를 잡지 않음).
+     */
+    private suspend fun sendShoppingPurchase(
+        householdId: Long,
+        shoppingItemId: Long,
+        purchased: Boolean,
+        token: Long,
+    ): ShoppingPurchaseResult = try {
+        shoppingPurchaseRunner.run(shoppingItemId) {
+            try {
+                val dto = apiService.updateShoppingItem(
+                    householdId,
+                    shoppingItemId,
+                    UpdateShoppingItemRequest(isPurchased = purchased),
+                )
+                val confirmed = dto.toEntity()
+                purchaseToggleLock.withLock {
+                    // 더 나중 탭이 있으면 그 값을 남긴다
+                    val apply = purchaseToggles.onSent(shoppingItemId, token, confirmed)
+                    shoppingSyncGuard.write(householdId) {
+                        if (apply && shoppingItemDao.getById(shoppingItemId) != null) {
+                            shoppingItemDao.insertAll(listOf(confirmed))
+                        }
+                    }
                 }
-            }
-            ShoppingPurchaseResult.SYNCED
-        } catch (err: CancellationException) {
-            throw err
-        } catch (err: IOException) {
-            ShoppingPurchaseResult.QUEUED
-        } catch (err: HttpException) {
-            if (!ShoppingItemGone.isGone(err.code())) {
-                if (before != null) shoppingItemDao.insertAll(listOf(before))
+                ShoppingPurchaseResult.SYNCED
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: IOException) {
+                purchaseToggleLock.withLock { purchaseToggles.onLeft(shoppingItemId) }
+                ShoppingPurchaseResult.QUEUED
+            } catch (err: HttpException) {
+                if (!ShoppingItemGone.isGone(err.code())) {
+                    restoreAfterRejectedPurchase(shoppingItemId, token)
+                    throw err
+                }
+                purchaseToggleLock.withLock {
+                    purchaseToggles.onLeft(shoppingItemId)
+                    shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteById(shoppingItemId) }
+                }
+                throw ShoppingItemGoneException()
+            } catch (err: Throwable) {
+                restoreAfterRejectedPurchase(shoppingItemId, token)
                 throw err
             }
-            shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteById(shoppingItemId) }
-            throw ShoppingItemGoneException()
-        } catch (err: Throwable) {
-            if (before != null) shoppingItemDao.insertAll(listOf(before))
-            throw err
+        }
+    } catch (err: CancellationException) {
+        // 차례를 기다리다·보내다 취소됨: 기기 체크는 대기로 남아 다음 대기 체크 보내기 때 간다
+        withContext(NonCancellable) {
+            purchaseToggleLock.withLock { purchaseToggles.onLeft(shoppingItemId) }
+        }
+        throw err
+    }
+
+    /** Phase 107: 거절된 체크는 이 요청이 최신 탭일 때만 마지막으로 서버가 받은 상태로 되돌린다. */
+    private suspend fun restoreAfterRejectedPurchase(shoppingItemId: Long, token: Long) {
+        purchaseToggleLock.withLock {
+            val restore = purchaseToggles.onRejected(shoppingItemId, token) ?: return@withLock
+            if (shoppingItemDao.getById(shoppingItemId) != null) shoppingItemDao.insertAll(listOf(restore))
         }
     }
 
@@ -1118,33 +1199,50 @@ class FridgeRepository @Inject constructor(
      * 연결 문제면 예외를 던지고 남은 체크는 그대로 둔다. 서버에서 이미 지워진 품목(404)은 캐시에서도 지운다.
      * Phase 102: 그 밖의 거절(5xx·401·429 등)은 던지지 않고 그 체크를 대기로 남긴 채 다음 품목을 보낸다
      * ([PendingPurchaseFlushPolicy]). 남은 체크는 [hasPendingShoppingPurchases] 로 확인한다.
+     * Phase 107: 품목마다 사용자 체크와 같은 품목별 차례([shoppingPurchaseRunner])를 거치고, 차례 안에서 대기 값을
+     * 다시 읽어 최신 값을 보내거나 대기가 없어졌으면 건너뛴다. 한 번에 한 품목의 차례만 잡는다.
      */
     suspend fun flushPendingShoppingPurchases(householdId: Long): Int {
         var sent = 0
-        for (pending in shoppingItemDao.getPendingPurchases(householdId)) {
-            val desired = pending.pendingPurchased ?: continue
-            try {
-                apiService.updateShoppingItem(
-                    householdId,
-                    pending.id,
-                    UpdateShoppingItemRequest(isPurchased = desired),
-                )
-                shoppingItemDao.clearPendingPurchase(pending.id, desired)
-                sent++
-            } catch (err: CancellationException) {
-                throw err
-            } catch (err: Throwable) {
-                when (PendingPurchaseFlushPolicy.onFailure(err, (err as? HttpException)?.code())) {
-                    PendingPurchaseFailureAction.STOP -> throw err
-                    PendingPurchaseFailureAction.DROP_ITEM -> shoppingItemDao.deleteById(pending.id)
-                    // 서버가 받아 주지 않는 요청은 다시 보내도 같으므로 대기를 풀고 서버 값을 따른다
-                    PendingPurchaseFailureAction.CLEAR_PENDING -> shoppingItemDao.clearPendingPurchase(pending.id, desired)
-                    // 일시적일 수 있는 거절: 대기를 남기고 다음 동기화에서 다시 보낸다
-                    PendingPurchaseFailureAction.KEEP_PENDING -> Unit
-                }
-            }
+        for (id in shoppingItemDao.getPendingPurchases(householdId).map { it.id }) {
+            if (shoppingPurchaseRunner.run(id) { flushPendingShoppingPurchase(householdId, id) }) sent++
         }
         return sent
+    }
+
+    /** Phase 107: [shoppingPurchaseRunner] 의 [shoppingItemId] 차례 안에서 부른다. 보냈으면 `true`. */
+    private suspend fun flushPendingShoppingPurchase(householdId: Long, shoppingItemId: Long): Boolean {
+        val desired = shoppingItemDao.getById(shoppingItemId)
+            ?.takeIf { it.householdId == householdId }
+            ?.pendingPurchased
+            ?: return false
+        try {
+            apiService.updateShoppingItem(
+                householdId,
+                shoppingItemId,
+                UpdateShoppingItemRequest(isPurchased = desired),
+            )
+            purchaseToggleLock.withLock {
+                // 보내는 사이 다시 누른 체크는 대기로 남는다(보낸 값과 같을 때만 지움)
+                shoppingItemDao.clearPendingPurchase(shoppingItemId, desired)
+                purchaseToggles.confirmedByFlush(shoppingItemId) {
+                    it.copy(isPurchased = desired, pendingPurchased = null)
+                }
+            }
+            return true
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Throwable) {
+            when (PendingPurchaseFlushPolicy.onFailure(err, (err as? HttpException)?.code())) {
+                PendingPurchaseFailureAction.STOP -> throw err
+                PendingPurchaseFailureAction.DROP_ITEM -> shoppingItemDao.deleteById(shoppingItemId)
+                // 서버가 받아 주지 않는 요청은 다시 보내도 같으므로 대기를 풀고 서버 값을 따른다
+                PendingPurchaseFailureAction.CLEAR_PENDING -> shoppingItemDao.clearPendingPurchase(shoppingItemId, desired)
+                // 일시적일 수 있는 거절: 대기를 남기고 다음 동기화에서 다시 보낸다
+                PendingPurchaseFailureAction.KEEP_PENDING -> Unit
+            }
+            return false
+        }
     }
 
     /**

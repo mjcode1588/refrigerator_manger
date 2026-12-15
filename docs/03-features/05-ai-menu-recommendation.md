@@ -312,7 +312,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 ### 4.2 입력 보존·진행 중 추천 기억·늦은 목록 (Phase 94)
 
 - **입력 보존**: 인원·조리 시간·원하는 스타일·지역·임박 재료 우선·냉장고 재료만·GPS·열린 조건 시트·재료 선택 시트·고른 재료(가구별)·고른 추천 칩(가구별)은 다른 탭에 다녀오거나 회전·프로세스 종료 뒤에도 유지합니다(탭별 저장 상태 + `rememberSaveable`).
-- **무료 AI 없음 안내**: `사용 가능한 무료 AI가 없어요 · 오늘 오후 3:00 초기화`처럼 가장 이른 초기화 시각을 붙입니다. Phase 104부터 설정됨(`configured`)·소진(`EXHAUSTED`) 칸 중 가장 이른 시각을 쓰고(설정 안 된 OpenAI의 UTC 0시 = 09:00 KST를 안내하지 않음), 그런 칸이 없으면 전체 칸 중 최솟값을 씁니다. 시각을 모르면 `사용 가능한 무료 AI가 없어요.`
+- **무료 AI 없음 안내**: `사용 가능한 무료 AI가 없어요 · 오늘 오후 3:00 초기화`처럼 가장 이른 초기화 시각을 붙입니다. Phase 104부터 설정됨(`configured`)·소진(`EXHAUSTED`) 칸 중 가장 이른 시각을 쓰고(설정 안 된 OpenAI의 UTC 0시 = 09:00 KST를 안내하지 않음), Phase 107부터 한도 0으로 끈 칸(`token_limit` ≤ 0, 서버가 `EXHAUSTED`로 보냄)도 빼서 서버 `earliest_usable_reset`과 같은 기준을 씁니다. 그런 칸이 없으면 전체 칸 중 최솟값을 씁니다. 시각을 모르면 `사용 가능한 무료 AI가 없어요.`
 - **진행 중 추천 기억**: 확인 중인 추천(가구 id·추천 id·기억한 시각)을 기기 설정 저장소에 남깁니다. 앱을 다시 켰을 때 지금 고른 가구와 같으면 새로 요청하지 않고 바로 이어서 확인하고(이미 실패·삭제로 끝났으면 목록만 다시 받음), 다른 가구면 그 가구에서 `다시 시도`할 때 확인합니다. 성공·실패로 끝나거나 24시간이 지나거나 로그아웃하면 지웁니다.
 - **늦은 목록**: 목록 새로고침을 시작한 뒤 이 기기에서 성공한 추천이 늦게 온 응답에 없으면 지우지 않고 앞에 남깁니다.
 - **접근성·링크**: 부족 재료 체크박스 이름 `{재료} 장보기 선택`, `임박 재료 우선 활용` 행 전체가 스위치, 작은 버튼·레시피 링크 48dp. 레시피·영상 링크를 열 앱이 없으면 `링크를 열 수 있는 앱이 없어요`를 보여 주고 영상 창은 그대로 둡니다.
@@ -353,3 +353,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-15 | Phase 98 — 프로세스 종료 뒤 고른 재료·고른 추천·지역 입력이 가구가 정해지는 순간 초기화되던 문제: 가구 번호와 값을 함께 키 없이 저장하고 가구가 다를 때만 기본값, 지역은 직접 고치지 않았을 때만 가구 지역을 따름 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
 | 2026-12-15 | Phase 104 (Android) — 무료 AI 없음 안내의 초기화 시각을 설정됨·소진 칸 기준으로 계산(없으면 전체 최솟값), 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러와 `오늘 추천 완료`·비활성 버튼 해제 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 106 — 운영 워커 컨테이너는 `.env` 전체(`env_file`) 대신 워커가 읽는 설정 40개만 받음(`JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키 제외), 메모리 부족 시 먼저 정리(`oom_score_adj: 500`) | `server/compose.prod.yml`, `legacy/fastapi-server/tests/test_phase106_worker_env.py` |
+| 2026-12-15 | Phase 107 — 무료 AI 없음 안내의 초기화 시각 후보에서 한도 0으로 끈 칸(`token_limit` ≤ 0, 서버가 `EXHAUSTED`로 보냄) 제외(서버 `earliest_usable_reset`과 같은 기준, 없으면 전체 최솟값 유지) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt` |

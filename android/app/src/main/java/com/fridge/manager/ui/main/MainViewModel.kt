@@ -1821,18 +1821,14 @@ class MainViewModel @Inject constructor(
         }.onFailure { _message.value = readableError(it, "장보기 품목 추가 실패") }
     }
 
-    /** Phase 102: 같은 장보기 품목의 체크·해제를 누른 순서대로 보낸다(Phase 79 수량 버튼과 같은 방식). */
-    private val shoppingPurchaseRunner = KeyedSerialRunner<Long>()
-
     fun toggleShoppingItemPurchased(item: ShoppingItem) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        val nextPurchased = !item.isPurchased
         runCatchingCancellable {
             // Phase 46: 체크는 기기에 먼저 반영된다. 오프라인이면 대기 상태로 남고 다음 동기화 때 서버에 보낸다.
             // Phase 102: 다른 가족이 먼저 지운 품목(`404`)은 저장소가 목록에서 지우고 `이미 삭제된 항목` 안내를 던진다.
-            val result = shoppingPurchaseRunner.run(item.id) {
-                repository.setShoppingItemPurchased(hhId, item.id, nextPurchased)
-            }
+            // Phase 107: 기기 반영은 누르는 즉시(보낼 값은 기기의 최신 상태의 반대), 서버 보내기만 저장소가 품목별로
+            // 차례대로 한다(대기 체크 보내기와 같은 차례).
+            val result = repository.toggleShoppingItemPurchased(hhId, item.id, shownPurchased = item.isPurchased)
             if (result == ShoppingPurchaseResult.SYNCED) {
                 refreshAfterChange(hhId, shopping = true)
             }
