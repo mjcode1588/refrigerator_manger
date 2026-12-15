@@ -749,7 +749,7 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 2026-12-15 AI 파이프라인 교차 검토에서 확인한 항목입니다.
 - [x] **유튜브 제목 패닉(높음)**: `html_unescape`가 엔티티 끝(`;`)을 바이트 12까지 잘라 찾아, 한글 제목(`엄마&#39;s 김치찌개`)에서 글자 중간을 잘라 패닉 → 작업이 `RUNNING`으로 남고 오늘 횟수에 잡히며, 사용량 예약이 프로세스 재시작까지 남아 버킷 사용량이 부풀어 오름 → 글자 단위로 찾기 — 수정 전 코드에서 테스트 패닉 확인
 - [x] **패닉 방어**: 비동기 추천 작업이 패닉하면 `FAILED`로 기록, 추천 실행 컨텍스트가 사라질 때 남은 사용량 예약 해제 — `execute_recommendation`에서 패닉을 잡아 `AI_RECOMMENDATION_FAILED`로 기록(동기·비동기 모두), `AiUsageContext` `Drop`에서 남은 예약 제거
-- [x] **테스트**: `cargo test` SQLite·PostgreSQL — `html_unescape` 단위 테스트 보강, `dropped_context_releases_held_reservations`(단위), `pipeline_panic_marks_job_failed_sync_and_async`(통합). 수정 전 코드에서 셋 모두 실패 확인
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL — `html_unescape` 단위 테스트 보강, `dropped_context_releases_held_reservations`(단위), `pipeline_panic_marks_job_failed_sync_and_async`(통합). 수정 전 코드에서 셋 모두 실패 확인, SQLite·PostgreSQL 각 276개 통과
 
 ### Phase 69: 새로고침이 방금 한 변경을 덮어쓰는 문제·성공 후 동기화 실패 (Android)
 2026-12-15 Android 데이터 계층 교차 검토에서 확인한 항목입니다.
@@ -773,6 +773,7 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 68·70 구현** — 한글 유튜브 제목 HTML 엔티티 해석 패닉 수정, 추천 파이프라인 패닉 시 작업 `FAILED` 기록·남은 사용량 예약 해제, `activity_logs (household_id, id)` 인덱스(마이그레이션 `0015_add_activity_household_ix`). 처음 붙인 리비전 이름이 `alembic_version` 32자 제한을 넘어 PostgreSQL에서만 실패하는 것을 테스트로 발견해 줄이고 길이 테스트 추가. `cargo test` SQLite·PostgreSQL 각 276개 통과. (`server/src/ai/tools.rs`, `server/src/ai/quota.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql`, `server/tests/ai_menu_api.rs`, `docs/02-architecture/03-database-erd.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 69 구현** — 가구별 변경 번호(`HouseholdSyncGuard`)로 늦은 품목·보관 장소·장보기 목록 응답이 방금 한 변경을 덮어쓰지 않게 함(겹치면 1회 다시 받음), 서버 성공 뒤 응답을 Room에 먼저 반영하고 후속 동기화·변경 이력 새로고침 실패는 성공으로 처리(장보기 중복 추가·`냉장고에 넣기` 재시도 `409` 방지), 알림 워커 `runCatchingCancellable`·저장소 동기화 사용. 테스트 8개 추가(전체 `testDebugUnitTest` 308개 통과)·`assembleDebug` 성공. (`android/app/src/main/java/com/fridge/manager/data/repository/HouseholdSyncGuard.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 67 구현, Phase 68·69·70 등록** — AI 워커 인증 오류를 예외 타입 기준으로 판별(출력 검증 오류는 문자열 추측 안 함), 배포 로그에 적용 후 DB 리비전 출력. 교차 검토 결과 등록: AI 추천 유튜브 제목 패닉·예약 누수(68), Android 오래된 새로고침 덮어쓰기·성공 후 동기화 실패(69), 활동 기록 인덱스(70). (`legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `.github/workflows/deploy-server.yml`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 67 등록(구현 전)** — AI 워커 인증 오류 판별을 예외 타입 기준으로, 배포 로그에 적용 후 DB 리비전 출력. (`docs/01-planning/02-roadmap.md`)

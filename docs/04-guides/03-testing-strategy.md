@@ -33,8 +33,8 @@ flowchart TB
 ### 2.1 테스트 계층 및 도구
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
-| **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 66개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (207개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 68개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (208개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
 | **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0014`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
@@ -319,6 +319,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 68·70 반영** — 단위 2개(`dropped_context_releases_held_reservations`, `revision_names_fit_alembic_version_column`) 추가·`html_unescape` 한글 제목 사례 보강, 통합 1개(`ai_menu_api.rs` `pipeline_panic_marks_job_failed_sync_and_async`). 단위 68개 + 통합 208개 = 276개, SQLite·PostgreSQL 16 각각 통과. 리비전 이름이 `VARCHAR(32)`를 넘으면 SQLite는 통과하고 PostgreSQL만 실패하므로 길이 단위 테스트로 막음.
 - **2026-12-15**: **Phase 69 반영** — 3.10절 신설(`HouseholdSyncGuardTest` 4개 순수 JVM, `StaleRefreshAndFollowUpSyncTest` 4개 Robolectric). 이번 작업 환경에서는 Robolectric 파일이 캐시에 있어 전체 `testDebugUnitTest` 308개가 통과했고 `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/data/repository/`)
 - **2026-12-14**: **Phase 66 반영** — 워커 `tests/test_ai_worker.py` 7개 추가(마감 초과 시 `504 AI_TIMEOUT`·사용량 포함·이후 호출 없음, `deadline_seconds` 검증 등, 28개 통과), Rust `config.rs` 워커 제한 시간 보정 단위 테스트 1개·요청 본문 `deadline_seconds` 확인. Phase 65와 합친 상태에서 단위 66개 + 통합 207개 = 273개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-14**: **Phase 65 반영** — `auth_security.rs`에 `test_refresh_reuse_waits_for_in_flight_rotation`(PostgreSQL 전용, 미커밋 회전 중 재사용 → 새 토큰도 폐기), `config.rs` 단위 테스트 `production_rejects_unsupported_jwt_algorithm` 추가. 단위 65개 + 통합 207개 = 272개, SQLite·PostgreSQL 16 각각 통과.
