@@ -353,6 +353,20 @@ async fn test_login_failure_after_lock_expiry_counts_from_one() {
     }
     let r = app.post("/api/v1/auth/login", None, wrong.clone()).await;
     assert_eq!(r.error_code(), "ACCOUNT_LOCKED");
+    // Phase 111: 남은 잠금 시간(기본 15분)을 문구와 details로 알려 준다
+    let body = r.json();
+    let secs = body["error"]["details"]["retry_after_seconds"]
+        .as_i64()
+        .unwrap();
+    assert!((14 * 60..=15 * 60).contains(&secs), "{secs}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("15분 후"),
+        "{}",
+        body
+    );
 
     // 잠금 만료
     let mut tx = app.state.db.begin().await.unwrap();

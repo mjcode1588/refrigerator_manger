@@ -1352,7 +1352,8 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **로그아웃 뒤 남는 비밀번호·가입 코드(높음)**: 가구 설정 단계에서 로그아웃하면 이전 사용자의 비밀번호·가입 코드가 입력란에 남고 보기 버튼으로 드러남 → 로그인 상태가 풀리면 비밀번호·가입 코드·보기 상태 비움
 - [ ] **입력 검증 오류 문구(중간)**: 서버 422(`detail[]`)를 읽지 못해 `인증에 실패했습니다`·`가구 생성 실패` 같은 일반 문구만 보임(Phase 109 제어 문자 포함) → `detail[0]`의 필드·종류를 한국어 문구로
 - [ ] **가입 입력 규칙(중간)**: 앱 검사가 서버보다 느슨함(아이디 문자·길이, 비밀번호 코드 포인트, 별명·가구 이름 길이·제어 문자) → 서버 규칙과 같게 미리 안내
-- [ ] **계정 잠금 시간(낮음, 서버)**: `ACCOUNT_LOCKED`가 잠금 시간을 알려 주지 않음 → 문구에 남은 분, `details.retry_after_seconds`
+- [x] **계정 잠금 시간(낮음, 서버)**: `ACCOUNT_LOCKED`가 잠금 시간을 알려 주지 않음 → 문구에 남은 분, `details.retry_after_seconds`
+  - 결과: 잠긴 동안의 로그인은 `로그인 시도가 너무 많습니다. N분 후 다시 시도해 주세요.`(분 올림, 최소 1)와 `details.retry_after_seconds`(남은 초)를 돌려줌. `tests/input_validation.rs`에서 기본 15분 잠금 확인.
 - [ ] **가구 생성 성공 후 실패 표시(낮음)**: 생성·참여는 성공했는데 뒤이은 사용자 정보 조회가 실패하면 `가구 생성 실패`로 보임 → 생성·참여 실패일 때만 실패 문구
 - [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
 
@@ -1362,6 +1363,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 111 구현(서버)** — `ACCOUNT_LOCKED`에 남은 잠금 시간(문구의 분·`details.retry_after_seconds`). (`server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 111 등록(구현 전)** — Android 로그인·가입·첫 설정 검토: 로그아웃 뒤 남는 비밀번호·가입 코드, 입력 검증 오류 문구, 가입 입력 규칙, 계정 잠금 시간, 가구 생성 성공 후 실패 표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 110 구현** — 재고 검색을 NFC로 비교(분리형 한글 이름도 찾음), 이름순은 NFC 이름의 한국어 `Collator` 비교·같으면 id(기한순의 같은 기한도 같은 규칙), 앱 시작·KST 자정에 월이 바뀌었으면 월별 리포트 다시 불러오기, 지워진 장소·카테고리 선택 해제·가구가 바뀌면 `임박` 해제(알림 열기 흐름 유지), 폐기 확인 창은 id로 지금 목록에서 다시 찾고 없으면 닫음, 상단 줄·장소 탭 목록 키·검색 닫기 `TextButton`·헤더 버튼 48dp·묶음 펼치기 버튼 역할, 목록 카드 이름 옆 `묶음 N`·`개봉` 칩. 테스트 10개 추가(전체 572개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase110Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase110PoliciesTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 110 등록(구현 전)** — 재고 목록·월별 리포트 검토: 검색 NFC·이름 정렬, 월 바뀜 리포트, 지워진 장소·카테고리 필터, 폐기 확인 최신 상태, 목록 키·접근성, 묶음 표시. (`docs/01-planning/02-roadmap.md`)

@@ -193,6 +193,20 @@ pub struct UserMeResponse {
 // 공통 헬퍼
 // ---------------------------------------------------------------------------
 
+/// Phase 111: 계정 잠금 응답 — 남은 시간(초)을 `details.retry_after_seconds`로, 문구에는 분(올림, 최소 1).
+fn account_locked_error(locked_until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> AppError {
+    let secs = locked_until
+        .map(|until| (until - now).num_seconds().max(1))
+        .unwrap_or(60);
+    let minutes = (secs + 59) / 60;
+    AppError::new(
+        "ACCOUNT_LOCKED",
+        format!("로그인 시도가 너무 많습니다. {minutes}분 후 다시 시도해 주세요."),
+        429,
+    )
+    .with_detail("retry_after_seconds", secs)
+}
+
 fn invalid_credentials() -> AppError {
     AppError::unauthorized(
         "INVALID_CREDENTIALS",
@@ -487,12 +501,18 @@ async fn login(
          WHERE id = $2 AND (locked_until IS NULL OR locked_until <= $1) \
          RETURNING failed_login_attempts";
     let Some(row) = tx.fetch_optional(sql, params![now, user.id]).await? else {
+        // Phase 111: 남은 잠금 시간을 알려 준다 (분 단위 올림, 최소 1분).
+        let locked_until = tx
+            .fetch_optional(
+                "SELECT locked_until FROM users WHERE id = $1",
+                params![user.id],
+            )
+            .await?
+            .map(|r| r.get::<Option<DateTime<Utc>>>("locked_until"))
+            .transpose()?
+            .flatten();
         tx.commit().await?;
-        return Err(AppError::new(
-            "ACCOUNT_LOCKED",
-            "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
-            429,
-        ));
+        return Err(account_locked_error(locked_until, now));
     };
     let attempts = row.get::<i64>("failed_login_attempts")?;
     if attempts >= state.settings.auth_max_failed_attempts {
