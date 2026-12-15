@@ -1145,7 +1145,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **APK 응답 압축(중간)**: APK 내려받기도 gzip 압축을 거쳐, 이미 압축된 수십 MB 파일에 작은 VM CPU를 쓰고 `Content-Length`가 빠짐 → APK 형식은 압축 제외
   - 결과: 압축 조건에 `NotForContentType(application/vnd.android.package-archive)` 추가. 4KB APK는 `Content-Encoding` 없이 `Content-Length` 유지, JSON 목록은 계속 gzip임을 테스트로 확인.
 - [x] **프록시 시간 제한(중간)**: Caddy에 요청 본문·헤더 읽기 시간 제한이 없어 느린 클라이언트가 연결과 버퍼를 오래 잡을 수 있음 → 헤더 10초·본문 30초·유휴 2분, 응답 헤더 대기 300초(동기 메뉴 추천 고려)
-  - 결과: `Caddyfile` 전역 `servers { timeouts { read_header 10s; read_body 30s; idle 2m } }`, `reverse_proxy` `transport http { response_header_timeout 300s }`. Caddy 2.8.4 `caddy validate` 통과.
+  - 결과: `Caddyfile` 전역 `servers { timeouts { read_header 10s; read_body 30s; idle 2m } }`, `reverse_proxy` `transport http { response_header_timeout 300s }`. Caddy 2.8.4 `caddy validate` 통과. Caddyfile은 파일 하나를 바인드 마운트해 git 갱신이 떠 있는 Caddy에 반영되지 않으므로, `deploy-server.yml`이 정상 기동 확인 뒤 이번 배포에서 Caddyfile이 바뀌었을 때만 `docker compose restart caddy`(실패는 경고).
 - [x] **정리 작업이 사진 정리 설정에 묶임(중간~낮음)**: `MEDIA_CLEANUP_ENABLED=false`면 만료 토큰·초대·진단·AI 사용 기록 정리와 멈춘 추천 작업 정리까지 멈춤, 보관 일수 0 이하면 소비한 품목 사진을 바로 지움, 한 번의 패닉으로 정리 반복이 영구히 멈춤 → 반복은 항상 돌리고 사진 단계만 설정 확인, 보관 일수 최소 1일, 회차마다 별도 작업으로 실행해 패닉 기록 후 계속
   - 결과: `spawn_periodic_cleanup`은 운영이면 항상 실행, `run_cleanup_once`에서 사진 두 단계만 `MEDIA_CLEANUP_ENABLED` 확인, `media_retention_days`(최소 1일), 회차를 `tokio::spawn`으로 돌려 `JoinError`(패닉) 기록 후 다음 회차 계속.
 - [x] **종료 유예(중간~낮음)**: Docker가 종료 신호 10초 뒤 강제 종료해 진행 중 요청이 끊기고 사진 파일이 남을 수 있음 → `stop_grace_period: 30s`, 서버는 신호 뒤 최대 25초까지만 기다림

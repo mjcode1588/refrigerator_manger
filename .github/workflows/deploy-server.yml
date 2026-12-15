@@ -368,6 +368,15 @@ jobs:
               echo "DB revision: ${PREV_DB_REV:-unknown} -> $(db_revision || true)"
               # 여기부터는 새 버전이 정상 기동한 상태 — 아래 워커 확인·이미지 정리가 실패해도 되돌리지 않는다.
               SWITCHED=0
+              # Phase 97: Caddyfile 은 파일 하나를 바인드 마운트하므로 git 이 파일을 바꿔도 떠 있는 Caddy 는
+              # 이전 파일을 계속 본다. 이번 배포에서 바뀌었을 때만 Caddy 를 다시 시작한다 (실패는 경고만).
+              if [ -z "$PREV_SHA" ] || ! git diff --quiet "$PREV_SHA" HEAD -- server/Caddyfile </dev/null; then
+                if docker compose -f server/compose.prod.yml restart caddy </dev/null; then
+                  echo "Caddyfile changed in this deploy; restarted caddy."
+                else
+                  echo "::warning::Caddyfile changed but restarting caddy failed; run 'docker compose -f server/compose.prod.yml restart caddy' on the VM." >&2
+                fi
+              fi
               if [ "$PY_AI" = "true" ]; then
                 # 워커 이상은 배포 실패로 보지 않음 (api 가 fast 로 폴백) — 경고만 출력
                 WORKER_STATUS=unknown
