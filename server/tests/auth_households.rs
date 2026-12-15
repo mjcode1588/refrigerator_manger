@@ -86,7 +86,16 @@ async fn test_register_login_and_refresh_rotation() {
         .to_string();
     assert_ne!(refresh2, refresh1);
 
-    // Reusing rotated refresh token must fail
+    // Phase 76: 후속 토큰(refresh2)을 쓴 뒤에는 회전된 토큰 재사용은 실패해야 한다
+    // (후속 토큰이 살아 있는 유예 시간 안 재시도는 응답 유실로 보고 다시 발급 — auth_security.rs)
+    let refresh3 = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": refresh2}),
+        )
+        .await;
+    assert_eq!(refresh3.status, 200);
     let reused = app
         .post(
             "/api/v1/auth/refresh",

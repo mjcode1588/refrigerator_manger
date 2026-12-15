@@ -65,7 +65,7 @@
 |---|---|---|---|
 | `POST` | `/auth/register` | 가족 등록코드(`FAMILY_REGISTRATION_CODE`) 검증 및 최대 인원(`MAX_REGISTERED_USERS`, 기본 2명, 동시 가입 시에도 보장 — Phase 51) 확인 후 아이디·비밀번호 계정 생성(`201 Created`) 및 JWT 발급. 에러: `REGISTRATION_DISABLED`(403), `INVALID_REGISTRATION_CODE`(403), `REGISTRATION_CLOSED`(403), `USERNAME_ALREADY_EXISTS`(409) | 불필요 |
 | `POST` | `/auth/login` | 아이디·비밀번호(`scrypt` 상수시간 검증) 로그인 및 JWT 발급(`200 OK`). 5회 실패 시 15분 계정 잠금(잠금이 끝난 뒤의 첫 실패는 1회로 다시 셈, Phase 50). 에러: `INVALID_CREDENTIALS`(401), `ACCOUNT_LOCKED`(429) | 불필요 |
-| `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token **DB 조건부 `UPDATE ... WHERE revoked_at IS NULL` 기반 원자적 재발급** (Rotation). **이미 폐기된 토큰 재사용 감지 시(유예 윈도우 외) 해당 사용자의 전체 Refresh Token 일괄 폐기** | 불필요 |
+| `POST` | `/auth/refresh` | Refresh Token으로 새 Access/Refresh Token **DB 조건부 `UPDATE ... WHERE revoked_at IS NULL` 기반 원자적 재발급** (Rotation). **이미 폐기된 토큰 재사용 감지 시(유예 윈도우 외) 해당 사용자의 전체 Refresh Token 일괄 폐기**. **Phase 76: 회전으로 폐기된 토큰을 유예 시간(`AUTH_REFRESH_REUSE_GRACE_SECONDS`, 기본 120초) 안에 다시 보내고 후속 토큰이 살아 있으면 응답 유실로 보고 새 토큰 쌍을 `200`으로 재발급** | 불필요 |
 | `POST` | `/auth/dev-login` | **개발·체험 전용** 닉네임 기반 로그인. 요청 `{"nickname": "1~100자", "email": "선택, 255자 이하"}` → 같은 닉네임(앞뒤 공백 제거, 소문자 비교)이면 기존 사용자, 없으면 새 사용자 생성 후 `/auth/login`과 같은 토큰 응답(`200 OK`, `access_token`·`refresh_token`·`token_type`·`expires_in`·`user`). `ALLOW_DEV_LOGIN=false`이면 `404 NOT_FOUND`. 운영 환경(`APP_ENV`가 `local`이 아님)에서 `ALLOW_DEV_LOGIN=true`이면 서버가 기동을 거부함(`server/src/config.rs` `validate_production_security`) | 불필요 |
 | `POST` | `/auth/logout` | 현재 사용자의 본인 소유(`user_id` 일치) Refresh Token 폐기 | 필요 |
 | `GET` | `/users/me` | 내 프로필 및 소속 가구 목록 조회 | 필요 |
@@ -595,3 +595,4 @@
 | 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |- **2026-12-14**: 인증 엔드포인트 요청 제한 초과 응답 코드를 실제 서버와 맞춤(`429 TOO_MANY_REQUESTS` → `429 RATE_LIMITED`). 코드 변경 없음.
 | 2026-12-15 | Phase 71 — 진단 리포트·기능 제안 사용자별 하루 작성 제한(`429 DAILY_SUBMISSION_LIMIT`) | `server/src/services/diagnostics.rs` |
 | 2026-12-15 | Phase 73 — `POST .../add-to-shopping`이 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고 응답에 `skipped_names` 추가 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |
+| 2026-12-15 | Phase 76 — `POST /auth/refresh` 회전 응답 유실 후 유예 시간 안 재시도는 새 토큰 재발급 | `server/src/routes/auth.rs` |

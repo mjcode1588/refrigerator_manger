@@ -65,6 +65,7 @@ erDiagram
         TIMESTAMPTZ expires_at
         TIMESTAMPTZ revoked_at
         TIMESTAMPTZ created_at
+        BIGINT replaced_by_id
     }
 
     households {
@@ -237,7 +238,7 @@ erDiagram
 ### 4.1 `users` / `social_accounts` / `refresh_tokens`
 - `users`: 자체 로그인용 `username`(64자, 유니크, Nullable), `password_hash`(255자, `scrypt` 솔트 해시, Nullable), `failed_login_attempts`(기본 0), `locked_until`(TIMESTAMPTZ, Nullable) 포함.
 - `social_accounts`: `(provider, provider_user_id)` 복합 유니크 제약(로컬 체험 로그인 `DEV` 및 레거시 호환용으로 테이블 유지).
-- `refresh_tokens`: SHA-256 해시(`token_hash`) 저장, 로그아웃/회전 시 `revoked_at` 기록.
+- `refresh_tokens`: SHA-256 해시(`token_hash`) 저장, 로그아웃/회전 시 `revoked_at` 기록. **Phase 76**: 회전 시 `replaced_by_id`(후속 토큰 id, Nullable, 마이그레이션 `0016_add_refresh_replaced_by`) 기록 — 회전 응답 유실 후 재시도(유예 시간 안·후속 토큰 살아 있음)만 재발급하고, 로그아웃·전체 폐기로 폐기된 토큰은 이 값이 없어 재발급하지 않음.
   - **보존 (Phase 48)**: 갱신할 때마다 새 행이 생기고 이전 행은 폐기 표시만 됩니다. 만료(`expires_at`) 후 7일이 지난 행은 주기 정리 작업(운영 환경, 기동 60초 후와 이후 `MEDIA_CLEANUP_INTERVAL_HOURS`마다)에서 삭제합니다. 폐기됐지만 아직 만료 전인 행은 재사용 탐지에 쓰이므로 남깁니다.
 
 ### 4.2 `households` / `household_members` / `invite_codes`
@@ -374,3 +375,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-14 | **Phase 59** — 활동 기록 `action_type`에 `LEFT`(기존 누락)·`OWNER_TRANSFERRED`(방장 넘기기) 명시. 마지막 구성원이 가구를 나가면 그 가구의 `invite_codes` 행 삭제(가구 데이터는 유지). 스키마 변경 없음 | `server/src/routes/households.rs`, `docs/02-architecture/03-database-erd.md` |
 | 2026-12-14 | **Phase 62** — `media_uploads` 테이블(사진 업로드 키 발급·업로드·품목 연결 기록), 인덱스 `(claimed_item_id)`·`(expires_at)`, 마이그레이션 `0014_add_media_uploads`(기존 품목 키를 연결된 키로 백필), 운영 반영 위험 메모 | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0014_add_media_uploads.sql` |
 | 2026-12-15 | **Phase 70** — `activity_logs (household_id, id)` 인덱스, 마이그레이션 `0015_add_activity_household_ix` | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql` |
+| 2026-12-15 | **Phase 76** — `refresh_tokens.replaced_by_id`(후속 토큰 id) 추가, 마이그레이션 `0016_add_refresh_replaced_by` | `server/migrations/{postgres,sqlite}/0016_add_refresh_replaced_by.sql`, `server/src/routes/auth.rs` |

@@ -226,30 +226,43 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 /// `_issue_tokens`: 액세스 토큰 발급 + 리프레시 토큰 저장 (commit 은 호출자가 한다).
 async fn issue_tokens(tx: &mut Tx, state: &AppState, user: &User) -> AppResult<TokenResponse> {
+    Ok(issue_tokens_with_id(tx, state, user).await?.0)
+}
+
+/// 토큰을 발급하고 새 리프레시 토큰 행 id 도 돌려준다 (회전 시 `replaced_by_id` 기록용, Phase 76).
+async fn issue_tokens_with_id(
+    tx: &mut Tx,
+    state: &AppState,
+    user: &User,
+) -> AppResult<(TokenResponse, i64)> {
     let settings = &state.settings;
     let access_token = create_access_token(settings, user.id);
     let raw_refresh = generate_refresh_token();
     let now = utc_now();
     let expires_at = now + Duration::days(settings.jwt_refresh_expire_days);
-    tx.execute(
-        "INSERT INTO refresh_tokens (user_id, token_hash, expires_at, revoked_at, created_at) \
-         VALUES ($1, $2, $3, $4, $5)",
-        params![
-            user.id,
-            hash_token(&raw_refresh),
-            expires_at,
-            None::<DateTime<Utc>>,
-            now
-        ],
-    )
-    .await?;
-    Ok(TokenResponse {
-        access_token,
-        refresh_token: raw_refresh,
-        token_type: "bearer",
-        expires_in: settings.jwt_access_expire_minutes * 60,
-        user: UserSummary::of(user),
-    })
+    let id = tx
+        .insert_returning_id(
+            "INSERT INTO refresh_tokens (user_id, token_hash, expires_at, revoked_at, created_at) \
+             VALUES ($1, $2, $3, $4, $5) RETURNING id",
+            params![
+                user.id,
+                hash_token(&raw_refresh),
+                expires_at,
+                None::<DateTime<Utc>>,
+                now
+            ],
+        )
+        .await?;
+    Ok((
+        TokenResponse {
+            access_token,
+            refresh_token: raw_refresh,
+            token_type: "bearer",
+            expires_in: settings.jwt_access_expire_minutes * 60,
+            user: UserSummary::of(user),
+        },
+        id,
+    ))
 }
 
 async fn find_user_by_username(tx: &mut Tx, username: &str) -> AppResult<Option<User>> {
@@ -512,20 +525,30 @@ async fn dev_login(
     Ok(Json(tokens))
 }
 
-/// `_handle_revoked_refresh_reuse`: 폐기된 토큰 재사용 처리. 항상 401 에러를 돌려준다.
+/// `_handle_revoked_refresh_reuse`: 폐기된 토큰 재사용 처리.
+///
+/// Phase 76: 회전으로 폐기된 토큰을 유예 시간 안에 다시 보냈고 그 후속 토큰이 아직 살아 있으면, 앱이 회전 응답을
+/// 받지 못한 것(읽기 제한 시간 초과·앱 종료)으로 보고 새 토큰을 한 번 더 발급한다. 후속 토큰은 그대로 둔다
+/// (동시에 보낸 두 요청 중 먼저 받은 응답을 쓰는 경우도 깨지지 않게). 그 밖에는 401 이다.
 async fn handle_revoked_refresh_reuse(
     mut tx: Tx,
     state: &AppState,
+    token_id: i64,
     user_id: i64,
     revoked_at: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> AppError {
+) -> AppResult<Json<TokenResponse>> {
     let grace = state.settings.auth_refresh_reuse_grace_seconds.max(0);
     let elapsed = (now - revoked_at).num_microseconds().unwrap_or(i64::MAX) as f64 / 1_000_000.0;
     if grace > 0 && elapsed <= grace as f64 {
+        if let Some(user) = live_successor_owner(&mut tx, token_id, user_id, now).await? {
+            let tokens = issue_tokens(&mut tx, state, &user).await?;
+            tx.commit().await?;
+            return Ok(Json(tokens));
+        }
         // 짧은 회전 유예 윈도우 내 동시 중복 요청은 타 세션을 폐기하지 않고 401만 반환
         let _ = tx.rollback().await;
-        return invalid_refresh_token();
+        return Err(invalid_refresh_token());
     }
     // 폐기된 토큰 재사용 = 탈취 의심: 해당 사용자의 모든 활성 토큰 폐기
     let res = async {
@@ -538,9 +561,30 @@ async fn handle_revoked_refresh_reuse(
     }
     .await;
     match res {
-        Ok(()) => invalid_refresh_token(),
-        Err(e) => e,
+        Ok(()) => Err(invalid_refresh_token()),
+        Err(e) => Err(e),
     }
+}
+
+/// 회전으로 폐기된 토큰의 후속 토큰이 아직 살아 있으면(폐기·만료 전) 그 사용자를 돌려준다 (Phase 76).
+/// 로그아웃·전체 폐기로 폐기된 토큰은 `replaced_by_id` 가 없고, 전체 폐기 뒤에는 후속 토큰도 폐기돼 있다.
+async fn live_successor_owner(
+    tx: &mut Tx,
+    token_id: i64,
+    user_id: i64,
+    now: DateTime<Utc>,
+) -> AppResult<Option<User>> {
+    let successor = tx
+        .fetch_optional(
+            "SELECT s.id FROM refresh_tokens t JOIN refresh_tokens s ON s.id = t.replaced_by_id \
+             WHERE t.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > $3",
+            params![token_id, user_id, now],
+        )
+        .await?;
+    if successor.is_none() {
+        return Ok(None);
+    }
+    User::find(tx, user_id).await
 }
 
 /// `POST /auth/refresh` — 리프레시 토큰 회전.
@@ -570,7 +614,7 @@ async fn refresh_tokens(
     // 원자적 폐기(`revoked_at IS NULL` 조건)와 재조회가 처리하므로, 잠근 뒤 다시 읽지 않아도 된다.
     lock_user_refresh_tokens(&mut tx, user_id).await?;
     if let Some(revoked_at) = stored.get::<Option<DateTime<Utc>>>("revoked_at")? {
-        return Err(handle_revoked_refresh_reuse(tx, &state, user_id, revoked_at, now).await);
+        return handle_revoked_refresh_reuse(tx, &state, token_id, user_id, revoked_at, now).await;
     }
     let expires_at: DateTime<Utc> = stored.get("expires_at")?;
     if expires_at < now {
@@ -601,12 +645,17 @@ async fn refresh_tokens(
             && let Some(revoked_at) = fresh.get::<Option<DateTime<Utc>>>("revoked_at")?
         {
             let uid: i64 = fresh.get("user_id")?;
-            return Err(handle_revoked_refresh_reuse(tx, &state, uid, revoked_at, now).await);
+            return handle_revoked_refresh_reuse(tx, &state, token_id, uid, revoked_at, now).await;
         }
         tx.rollback().await?;
         return Err(invalid_refresh_token());
     }
-    let tokens = issue_tokens(&mut tx, &state, &user).await?;
+    let (tokens, new_id) = issue_tokens_with_id(&mut tx, &state, &user).await?;
+    tx.execute(
+        "UPDATE refresh_tokens SET replaced_by_id = $1 WHERE id = $2",
+        params![new_id, token_id],
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(tokens))
 }

@@ -154,7 +154,7 @@ settings_struct! {
     max_registered_users: i64 = 2i64,
     auth_max_failed_attempts: i64 = 5i64,
     auth_lockout_minutes: i64 = 15i64,
-    auth_refresh_reuse_grace_seconds: i64 = 0i64,
+    auth_refresh_reuse_grace_seconds: i64 = 120i64,
 
     // 점검 모드 및 최소/최신 앱 버전
     maintenance_mode: bool = false,

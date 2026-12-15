@@ -34,7 +34,7 @@ flowchart TB
 | 계층 | 도구 | 대상 | 실행 속도 |
 |---|---|---|---|
 | **단위 테스트 (Unit)** | `#[test]` / `#[tokio::test]` (`server/src/**` 내부 `mod tests`, 68개) | 설정 파싱·운영 Fail-Fast, URL 정규화, 마이그레이션 실행기, JWT·scrypt, 레이트리밋 등 | 매우 빠름 (ms) |
-| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (209개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
+| **API / 통합 테스트 (Integration)** | `server/tests/*.rs` (211개) — `tower::ServiceExt::oneshot`으로 실제 Axum 라우터 호출 | 라우터 → 서비스 → DB 트랜잭션, 401/403 권한, 에러 코드·422 `detail` 형식 | 빠름 (초 단위) |
 | **DB 호환성 (SQLite ↔ PostgreSQL)** | 동일 테스트를 `TEST_PG_URL` 지정 시 PostgreSQL로 재실행 (테스트마다 새 DB 생성) | 양쪽 마이그레이션(`0001`~`0014`), SQL 방언 차이, `NUMERIC`·시각 타입 매핑 | CI 필수 |
 | **차등 비교 (Differential Parity)** | `scripts/parity_check.py` | FastAPI(legacy) ↔ Rust 응답 상태 코드·정규화된 JSON 본문 비교 (554단계) | 수동 / 마이그레이션 검증 시 |
 
@@ -327,6 +327,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 76 반영** — 통합 2개(`auth_security.rs` `test_refresh_retry_after_lost_response_reissues_tokens`, `test_refresh_retry_is_not_allowed_after_logout_or_grace`) 추가, 유예 0초를 전제로 한 기존 테스트 2개는 유예 0초를 명시, `auth_households.rs` 회전 테스트는 후속 토큰을 쓴 뒤 재사용 거부로 갱신. 단위 68개 + 통합 211개 = 279개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 75 반영** — 3.6절에 15개 추가(순수 JVM 10개, Robolectric 5개). 전체 `testDebugUnitTest` 332개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/`, `android/app/src/test/java/com/fridge/manager/core/notification/`, `android/app/src/test/java/com/fridge/manager/core/datastore/NotificationPreferencesTest.kt`)
 - **2026-12-15**: **Phase 74 반영** — `test_backup_db.py` 5개 추가(`scripts/tests` 43개 통과·6개 건너뜀). 배포 원격 스크립트는 워크플로에서 추출해 `bash -n`·shellcheck로 확인.
 - **2026-12-15**: **Phase 73 반영** — Android `MissingShoppingMessageTest` 3개(3.11절), 서버 `ai_menu_api.rs` 종단 테스트에 부족 재료 중복 건너뛰기 확인 추가(통합 테스트 수 변화 없음).

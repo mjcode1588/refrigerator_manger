@@ -84,7 +84,8 @@ fn test_production_rejects_weak_settings() {
 
 #[tokio::test]
 async fn test_refresh_reuse_revokes_all_tokens() {
-    let app = TestApp::new().await;
+    // 유예 시간 0: 회전된 토큰 재사용은 바로 탈취 의심 (유예 안 재시도는 Phase 76 테스트)
+    let app = TestApp::with_settings(|s| s.auth_refresh_reuse_grace_seconds = 0).await;
     let tokens = login(&app, "reuse").await;
     let old = tokens["refresh_token"].as_str().unwrap();
     let rotated = app
@@ -120,16 +121,151 @@ async fn test_refresh_grace_window_avoids_false_positive_revocation() {
         .as_str()
         .unwrap()
         .to_string();
-
-    // 유예 시간 내 중복 요청: 401 이지만 새 토큰은 유지
-    let dup = app
-        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
-        .await;
-    assert_eq!(dup.status, 401);
     let still_ok = app
         .post("/api/v1/auth/refresh", None, json!({"refresh_token": new}))
         .await;
     assert_eq!(still_ok.status, 200);
+    let newest = still_ok.json()["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 후속 토큰을 이미 쓴 뒤 유예 시간 내 옛 토큰 재사용: 401 이지만 최신 토큰은 유지
+    let dup = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": old}))
+        .await;
+    assert_eq!(dup.status, 401);
+    let alive = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": newest}),
+        )
+        .await;
+    assert_eq!(alive.status, 200);
+}
+
+/// Phase 76: 회전 응답을 받지 못한 앱이 같은 토큰을 유예 시간 안에 다시 보내면 새 토큰을 받고,
+/// 후속 토큰도 그대로 살아 있다(모든 기기 로그아웃 없음).
+#[tokio::test]
+async fn test_refresh_retry_after_lost_response_reissues_tokens() {
+    let app = TestApp::with_settings(|s| {
+        s.rate_limit_enabled = false;
+        s.auth_refresh_reuse_grace_seconds = 120;
+    })
+    .await;
+    let tokens = login(&app, "lost_response").await;
+    let other_device = login(&app, "lost_response").await;
+    let r1 = tokens["refresh_token"].as_str().unwrap().to_string();
+    let lost = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r1}))
+        .await;
+    assert_eq!(lost.status, 200);
+    let r2 = lost.json()["refresh_token"].as_str().unwrap().to_string();
+
+    // 응답 유실 → 같은 R1 재전송: 새 토큰 발급
+    let retry = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r1}))
+        .await;
+    assert_eq!(retry.status, 200, "{}", retry.text());
+    let r3 = retry.json()["refresh_token"].as_str().unwrap().to_string();
+    assert_ne!(r3, r2);
+    let access = retry.json()["access_token"].as_str().unwrap().to_string();
+    assert_eq!(app.get("/api/v1/users/me", Some(&access)).await.status, 200);
+
+    // 재발급 토큰·다른 기기 토큰 모두 정상 회전
+    let next = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r3}))
+        .await;
+    assert_eq!(next.status, 200);
+    let other = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": other_device["refresh_token"]}),
+        )
+        .await;
+    assert_eq!(other.status, 200);
+}
+
+/// Phase 76: 재발급은 회전으로 폐기된 토큰에만. 로그아웃한 토큰, 유예 시간이 지난 토큰은 재발급하지 않는다.
+#[tokio::test]
+async fn test_refresh_retry_is_not_allowed_after_logout_or_grace() {
+    let app = TestApp::with_settings(|s| {
+        s.rate_limit_enabled = false;
+        s.auth_refresh_reuse_grace_seconds = 120;
+    })
+    .await;
+
+    // 로그아웃한 토큰은 유예 시간 안이어도 재발급 없음
+    let tokens = login(&app, "logged_out").await;
+    let r = tokens["refresh_token"].as_str().unwrap().to_string();
+    let access = tokens["access_token"].as_str().unwrap().to_string();
+    let out = app
+        .post(
+            "/api/v1/auth/logout",
+            Some(&access),
+            json!({"refresh_token": r}),
+        )
+        .await;
+    assert_eq!(out.status, 200, "{}", out.text());
+    let again = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r}))
+        .await;
+    assert_eq!(again.status, 401);
+
+    // 후속 토큰을 로그아웃으로 폐기했으면 옛 토큰 재시도도 거부
+    let tokens = login(&app, "successor_out").await;
+    let r1 = tokens["refresh_token"].as_str().unwrap().to_string();
+    let rotated = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r1}))
+        .await;
+    let r2 = rotated.json()["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let a2 = rotated.json()["access_token"].as_str().unwrap().to_string();
+    let out = app
+        .post(
+            "/api/v1/auth/logout",
+            Some(&a2),
+            json!({"refresh_token": r2}),
+        )
+        .await;
+    assert_eq!(out.status, 200);
+    let retry = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r1}))
+        .await;
+    assert_eq!(retry.status, 401);
+
+    // 유예 시간이 지난 재사용은 탈취 의심으로 모든 토큰 폐기
+    let tokens = login(&app, "too_late").await;
+    let keep = login(&app, "too_late").await;
+    let r1 = tokens["refresh_token"].as_str().unwrap().to_string();
+    let rotated = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r1}))
+        .await;
+    assert_eq!(rotated.status, 200);
+    let mut tx = app.state.db.begin().await.unwrap();
+    tx.execute(
+        "UPDATE refresh_tokens SET revoked_at = $1 WHERE revoked_at IS NOT NULL",
+        params![chrono::Utc::now() - chrono::Duration::seconds(600)],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let late = app
+        .post("/api/v1/auth/refresh", None, json!({"refresh_token": r1}))
+        .await;
+    assert_eq!(late.status, 401);
+    let other = app
+        .post(
+            "/api/v1/auth/refresh",
+            None,
+            json!({"refresh_token": keep["refresh_token"]}),
+        )
+        .await;
+    assert_eq!(other.status, 401, "all of the user's tokens are revoked");
 }
 
 #[tokio::test]
@@ -609,7 +745,8 @@ async fn test_cleanup_removes_only_long_expired_invite_codes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_refresh_reuse_waits_for_in_flight_rotation() {
     use fridge_server::services::household_lock::lock_user_refresh_tokens;
-    let app = TestApp::new().await;
+    // 유예 시간 0: 재사용 처리가 진행 중인 회전을 기다린 뒤 새 토큰까지 폐기하는지 본다
+    let app = TestApp::with_settings(|s| s.auth_refresh_reuse_grace_seconds = 0).await;
     if app.state.db.kind() != fridge_server::db::DbKind::Postgres {
         return;
     }

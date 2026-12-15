@@ -825,9 +825,11 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 76: 리프레시 응답 유실 시 전체 로그아웃 방지 (서버)
 2026-12-15 Android 인증·업데이트 교차 검토에서 확인한 항목입니다.
-- [ ] **응답 유실 재시도(높음)**: 서버가 R1 → R2로 회전했는데 앱이 응답을 못 받으면(읽기 제한 시간 15초 초과·앱 종료) 앱은 R1을 그대로 들고 다음에 다시 보냄 → 기본 유예 0초라 "폐기된 토큰 재사용"으로 보고 그 사용자의 모든 기기를 로그아웃시킴. 회전으로 폐기된 토큰(`replaced_by_id` 기록)을 유예 시간(기본 120초) 안에 다시 보내고 그 후속 토큰이 아직 살아 있으면 새 토큰을 한 번 더 발급(후속 토큰은 그대로 둠). 로그아웃·전체 폐기로 폐기된 토큰이나 후속 토큰이 폐기된 경우, 유예 시간이 지난 경우는 지금처럼 처리
-- [ ] **마이그레이션**: `refresh_tokens.replaced_by_id` 추가(`0016_add_refresh_replaced_by`)
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL — 유예 안 재시도 성공, 로그아웃한 토큰·후속이 폐기된 토큰·유예 지난 토큰 재사용은 거부·전체 폐기
+- [x] **응답 유실 재시도(높음)**: 서버가 R1 → R2로 회전했는데 앱이 응답을 못 받으면(읽기 제한 시간 15초 초과·앱 종료) 앱은 R1을 그대로 들고 다음에 다시 보냄 → 기본 유예 0초라 "폐기된 토큰 재사용"으로 보고 그 사용자의 모든 기기를 로그아웃시킴. 회전으로 폐기된 토큰(`replaced_by_id` 기록)을 유예 시간(기본 120초) 안에 다시 보내고 그 후속 토큰이 아직 살아 있으면 새 토큰을 한 번 더 발급(후속 토큰은 그대로 둠). 로그아웃·전체 폐기로 폐기된 토큰이나 후속 토큰이 폐기된 경우, 유예 시간이 지난 경우는 지금처럼 처리
+  - 결과: 기본 `AUTH_REFRESH_REUSE_GRACE_SECONDS` 0 → 120초. 후속 토큰을 그대로 두어 동시에 보낸 두 요청 중 어느 응답을 써도 이어짐. 유예 0초면 기존과 같이 즉시 전체 폐기
+- [x] **마이그레이션**: `refresh_tokens.replaced_by_id` 추가(`0016_add_refresh_replaced_by`)
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL — 유예 안 재시도 성공, 로그아웃한 토큰·후속이 폐기된 토큰·유예 지난 토큰 재사용은 거부·전체 폐기
+  - 결과: `auth_security.rs` 2개 추가, SQLite·PostgreSQL 각 279개 통과
 
 ### Phase 77: 로그아웃 경합, APK 다운로드 토큰 만료, 강제 업데이트 누락 (Android)
 - [ ] **로그아웃 경합(중간)**: 액세스 토큰이 만료된 상태로 로그아웃하면 `logout` 요청이 401 → 토큰 갱신을 타고, 4초 제한으로 취소돼도 갱신 스레드가 지운 뒤에 새 토큰을 저장해 다음 실행 때 다시 로그인됨. 재시도한 로그아웃은 옛 리프레시 토큰을 보내 새 토큰은 서버에서 폐기되지 않음 → 토큰 지우기와 갱신 저장을 같은 잠금으로 묶고 지운 뒤에는 저장하지 않음, 로그아웃은 갱신 뒤의 리프레시 토큰을 보냄
@@ -842,6 +844,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 76 구현** — 리프레시 회전 응답을 못 받은 앱의 유예 시간(기본 120초) 안 재시도는 후속 토큰이 살아 있으면 새 토큰 재발급(모든 기기 로그아웃 방지), `refresh_tokens.replaced_by_id`(마이그레이션 `0016_add_refresh_replaced_by`). `cargo test` SQLite·PostgreSQL 각 279개 통과. (`server/src/routes/auth.rs`, `server/src/config.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0016_add_refresh_replaced_by.sql`, `server/tests/auth_security.rs`, `server/tests/auth_households.rs`, `server/.env.example`, `docs/02-architecture/03-database-erd.md`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 76·77 등록(구현 전)** — Android 인증·업데이트 교차 검토 결과: 리프레시 응답 유실 시 모든 기기 로그아웃(76, 서버), 로그아웃 경합·APK 다운로드 토큰 만료·강제 업데이트 누락·다운로드 중복(77). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 75 구현** — 유통기한 알림을 한 번 실행 작업으로 바꿔 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산(절전 지연 누적 방지, 이전 주기 작업 정리), 유통기한 채널만 끈 경우도 꺼짐으로 판단, 로그아웃 시 마지막 알림 날짜 삭제, 알림으로 연 화면은 처음 생성될 때만 `임박` 목록으로 이동. 테스트 15개 추가(전체 `testDebugUnitTest` 332개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/03-expiry-notification.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 74 구현** — 마이그레이션을 바꾸는 배포는 적용 전 즉시 DB 백업, 외부 DB라 리비전을 모를 때 마이그레이션 배포 실패 시 되돌리지 않음, 가장 최근 검증된 백업 보관, `setup-oci-backup.yml`이 `verify_backup.sh` 갱신. (`.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/tests/test_backup_db.py`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
