@@ -3,14 +3,89 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
+use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Deserializer};
 
 use crate::error::{AppError, AppResult};
+use crate::text::{line_rule, multiline_rule, normalize_text};
 
-/// `_blank_to_none`: 앞뒤 공백 제거 후 빈 문자열이면 None.
+/// `_blank_to_none`: 정규화(Phase 109: 형식 문자 제거·NFC·앞뒤 공백 제거) 후 빈 문자열이면 None.
 pub fn blank_to_none(v: Option<String>) -> Option<String> {
-    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    v.map(|s| normalize_text(&s)).filter(|s| !s.is_empty())
+}
+
+/// Phase 109: 한 줄 필드 — 제어 문자(줄바꿈 포함) `422 string_pattern_mismatch` + 길이 검사.
+pub fn check_line(loc: &[&str], value: &str, min: usize, max: usize) -> AppResult<()> {
+    line_rule(value).map_err(|(t, m)| AppError::validation_typed(loc, t, m))?;
+    check_len(loc, value, min, max)
+}
+
+/// Phase 109: 여러 줄 필드(메모) — `\n`·`\t` 외 제어 문자 `422` + 길이 검사.
+pub fn check_multiline(loc: &[&str], value: &str, min: usize, max: usize) -> AppResult<()> {
+    multiline_rule(value).map_err(|(t, m)| AppError::validation_typed(loc, t, m))?;
+    check_len(loc, value, min, max)
+}
+
+/// Phase 109: 한 줄 텍스트 입력 — 정규화 후 [`check_line`]. 정규화한 값을 돌려준다.
+pub fn line_text(loc: &[&str], raw: &str, min: usize, max: usize) -> AppResult<String> {
+    let s = normalize_text(raw);
+    check_line(loc, &s, min, max)?;
+    Ok(s)
+}
+
+/// Phase 109: 선택 한 줄 텍스트(아이콘 등) — 정규화·빈 값 None 후 [`check_line`].
+pub fn opt_line_text(loc: &[&str], raw: Option<String>, max: usize) -> AppResult<Option<String>> {
+    let v = blank_to_none(raw);
+    if let Some(s) = &v {
+        check_line(loc, s, 0, max)?;
+    }
+    Ok(v)
+}
+
+/// Phase 109: 선택 여러 줄 텍스트(메모) — 정규화·빈 값 None 후 [`check_multiline`] (공백 제거 뒤 길이).
+pub fn opt_multiline_text(
+    loc: &[&str],
+    raw: Option<String>,
+    max: usize,
+) -> AppResult<Option<String>> {
+    let v = blank_to_none(raw);
+    if let Some(s) = &v {
+        check_multiline(loc, s, 0, max)?;
+    }
+    Ok(v)
+}
+
+/// Phase 109: 입력 날짜 허용 범위 (`DATE` 열·앱 표시 기준).
+pub const DATE_MIN: NaiveDate = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
+pub const DATE_MAX: NaiveDate = NaiveDate::from_ymd_opt(9999, 12, 31).unwrap();
+
+/// Phase 109: 날짜 범위 규칙 — `1900-01-01 <= d <= 9999-12-31` (Pydantic `ge`/`le` 형식 오류).
+/// 기원전 날짜는 PostgreSQL 에서 `500`, 0년·먼 미래는 그대로 저장되던 문제를 막는다.
+pub fn date_range_rule(d: NaiveDate) -> Result<NaiveDate, (&'static str, String)> {
+    if d < DATE_MIN {
+        return Err((
+            "greater_than_equal",
+            format!("Input should be greater than or equal to {DATE_MIN}"),
+        ));
+    }
+    if d > DATE_MAX {
+        return Err((
+            "less_than_equal",
+            format!("Input should be less than or equal to {DATE_MAX}"),
+        ));
+    }
+    Ok(d)
+}
+
+/// [`date_range_rule`] 을 `422 VALIDATION_ERROR` 로 반환 (`None` 은 통과).
+pub fn check_date_range(loc: &[&str], d: Option<NaiveDate>) -> AppResult<()> {
+    match d {
+        Some(d) => date_range_rule(d)
+            .map(|_| ())
+            .map_err(|(t, m)| AppError::validation_typed(loc, t, m)),
+        None => Ok(()),
+    }
 }
 
 /// 문자열 길이(문자 수) 검증 — Pydantic `min_length`/`max_length`.
@@ -229,6 +304,18 @@ impl QueryMap {
             Some(raw) => {
                 check_len(&["query", key], raw, 0, max_len.unwrap_or(usize::MAX))?;
                 Ok(Some(raw.to_string()))
+            }
+        }
+    }
+
+    /// Phase 109: 텍스트 검색어 — 정규화(형식 문자 제거·NFC·앞뒤 공백 제거)한 값으로 길이 검사.
+    pub fn text(&self, key: &str, max_len: usize) -> AppResult<Option<String>> {
+        match self.get(key) {
+            None => Ok(None),
+            Some(raw) => {
+                let s = normalize_text(raw);
+                check_len(&["query", key], &s, 0, max_len)?;
+                Ok(Some(s))
             }
         }
     }

@@ -403,6 +403,21 @@ cd server && cargo test
 - 테스트 메서드 이름에 한글을 쓰면 `runTest` 람다 클래스 파일 이름 때문에 ASCII 로캘 빌드에서 컴파일러가 실패해, `Phase108PhotoPickRunTest`는 영문 이름에 한글 설명 주석을 붙였습니다.
 - 실기기에서 압축 중 회전·탭 전환, 수정 시트 회전 뒤 새 사진 유지는 확인하지 않았습니다(뷰모델·화면은 위 규칙을 부르기만 함).
 
+### 3.32 텍스트 입력 정규화·AI 장보기 수량·날짜 범위·카테고리 대소문자·사진 한도 설정 테스트 (Phase 109·108 서버, `server/tests`)
+
+- **`tests/phase109_text.rs`(8개, 신규)**:
+  - AI 부족 재료 장보기 추가 `quantity` `0.001` → `422 greater_than`(`POST /shopping-items`와 같은 `type`·`msg`), `1e9`·`"100000000"` → `422 less_than_equal`(`loc: ["body", "items", i, "quantity"]`), `1.005` → `1.00`·생략 → `1.00`·`99999999.99` 허용, 실패 요청은 아무것도 넣지 않음.
+  - NFD `우유`로 만든 장보기·단위·품목 이름은 NFC로 저장, AI 추가의 NFC `우유`·앞뒤 공백 NFD는 건너뜀, DB에 직접 넣은 NFD 행도 같은 키, 카테고리 NFC 뒤 NFD 같은 이름 `409`, NFD 검색어로 NFC 품목 검색, NFD 낱자 150개(정규화 후 75자)는 150자 제한 안.
+  - 폭 없는 공백·결합자·BOM·방향 제어만 있는 품목·장보기·카테고리·보관 장소·가구 이름·별명·AI 부족 재료 이름 → `422 string_too_short`, 사이에 낀 형식 문자는 지우고 저장(중복 판정 포함), 메모 `\u200B` → `null`.
+  - 한 줄 필드 줄바꿈·탭·제어 문자(품목 이름·카테고리 코드·메모의 BEL, 장보기 이름·단위, 카테고리·장소·가구 이름, 의견 제목·본문의 BS, 별명, 지역) → `422 string_pattern_mismatch`, 메모·의견 본문의 줄바꿈·탭은 저장, 앞뒤 줄바꿈은 공백 제거, 진단 기록은 제어 문자를 지우고 `201`.
+  - 날짜 `-5000-01-01`·`0000-01-01`·`1899-12-31` → `422 greater_than_equal`, `+10000-01-01` → `less_than_equal`, `1900-01-01`·`9999-12-31` 허용, 생성 `lots[].opened_at`·묶음 추가·수정·개봉·장보기 → 재고 이동 날짜도 검사.
+  - 카테고리 `Snack` 뒤 `snack` 생성·다른 카테고리를 ` SNACK `으로 수정 `409`, 자기 이름의 대소문자만 바꾸기는 `200`.
+  - 공백뿐인 의견 `app_version`·진단 `device_model`·`android_version`·`summary` → `NULL`, 묶음 메모 200자 + 앞뒤 공백 허용·201자 `422 string_too_long`·줄바꿈 허용.
+  - `MEDIA_MAX_DETAIL_BYTES=204800`·`MEDIA_MAX_THUMB_BYTES=51200`이면 사진 업로드 주소 발급에서 한도 + 1 → `422 less_than_equal`(`msg`에 설정 값), 한도 값은 `200`, 기본 설정은 예전 고정 값(512000·102400)과 같음.
+- **단위 테스트(2개 추가)**: `text::tests` — NFC·형식 문자 제거·결합 문자 합치기·`fold_key`, 한 줄·여러 줄 제어 문자 규칙·`strip_controls`. `auth::fields` 길이 테스트에 `line_text` 확인 추가.
+- **실행**: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`(SQLite 318개), `TEST_PG_URL=postgres://postgres:postgres@localhost:5432 cargo test`(PostgreSQL 318개). 기존 테스트 수정 없음.
+- 이미 저장된 NFD·형식 문자 행은 바꾸지 않습니다(마이그레이션 없음). 비교가 필요한 곳(카테고리 이름·AI 장보기 중복)만 저장 값도 정규화해 비교합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -482,6 +497,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 109·108(서버) 반영** — 3.32절 신설(10개: `tests/phase109_text.rs` 8, `text::tests` 2). SQLite·PostgreSQL 각 318개 통과, 기존 테스트 수정 없음. (`server/tests/phase109_text.rs`, `server/src/text.rs`)
 - **2026-12-15**: **Phase 108 반영(Android)** — 3.31절 신설(7개: `Phase108PhotoPickRunTest` 4, `Phase108PoliciesTest` 3). 전체 `testDebugUnitTest` 562개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase108PhotoPickRunTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)
 - **2026-12-15**: **Phase 107 반영** — 3.30절 신설(11개: `Phase107NoFreeAiResetTest` 1, `Phase107PoliciesTest` 5, `Phase107ShoppingPurchaseOrderTest` 5). 전체 `testDebugUnitTest` 555개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase107NoFreeAiResetTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/Phase107PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase107ShoppingPurchaseOrderTest.kt`)
 - **2026-12-15**: **Phase 106 반영** — 3.29절 신설(13개: `test_phase106_worker_env.py` 5, `test_ampere_watcher.py` 8). 워커 테스트 58개·`scripts/tests` 69개 통과, compose·워크플로 YAML 파싱·`bash -n`. PR 검사에 감시기 경로·`oci==2.194.0` 반영. (`legacy/fastapi-server/tests/test_phase106_worker_env.py`, `scripts/tests/test_ampere_watcher.py`, `.github/workflows/pr-check.yml`)

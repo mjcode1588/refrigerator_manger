@@ -1305,20 +1305,28 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `PhotoErrorText.of` — `UserFacingException`이고 문구가 있을 때만 원문, 그 밖은 `이미지를 처리할 수 없습니다.`(카메라 준비 실패는 `카메라를 실행할 수 없습니다.`). 압축기의 읽기 실패·형식·메모리 부족 오류를 `PhotoProcessingException`(`UserFacingException`)으로 바꿔 알려진 문구는 그대로 보임(용량 초과 `PhotoTooLargeException`은 이미 앱 예외). 등록 탭·수정 시트 모두 적용.
 - [x] **수정 시트 새 사진 회전(낮음)**: 수정 시트에서 고른 새 사진이 회전하면 사라짐 → 회전에도 유지
   - 결과: 수정 시트의 `newPhotos`를 `rememberSaveable(item.id)`과 저장기로 보존 — 두 장 합계 400KB 이하(`EditSheetPhotoSaving.MAX_SAVED_BYTES`)면 바이트를 `Bundle`로 저장하고, 크면 저장하지 않음(활동 저장 상태 약 1MB 제한·등록 초안 100KB와 나눠 쓰므로 600KB보다 낮게 잡음, 넘으면 회전 뒤 새 사진만 빠짐).
-- [ ] **사진 크기 한도 설정(낮음, 서버)**: 업로드 주소 발급은 고정 값(500KB·100KB)으로, 업로드는 설정 값으로 검사해 운영자가 한도를 낮추면 업로드 단계에서야 413 → 발급도 설정 값으로 검사
+- [x] **사진 크기 한도 설정(낮음, 서버)**: 업로드 주소 발급은 고정 값(500KB·100KB)으로, 업로드는 설정 값으로 검사해 운영자가 한도를 낮추면 업로드 단계에서야 413 → 발급도 설정 값으로 검사
+  - 결과: `POST /items/photo-upload-url`이 `detail_size_bytes`·`thumb_size_bytes`를 업로드(`PUT /media/...`·`save_media_bytes`)와 같은 `MEDIA_MAX_DETAIL_BYTES`·`MEDIA_MAX_THUMB_BYTES`로 검사(넘으면 `422 less_than_equal`, `msg`에 설정 값). 기본값(512000·102400)은 예전 고정 값과 같아 기본 설정 동작은 그대로. 테스트 `phase109_text::photo_upload_url_respects_media_size_settings`.
 - [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
   - 결과(Android): `Phase108PhotoPickRunTest` 4개·`Phase108PoliciesTest` 3개 추가(전체 562개 통과), `assembleDebug` 성공.
 - 보류: 응답 유실 후 다시 등록 시 중복 품목(요청 id 기반 중복 방지 — 서버 열 추가 필요)
 
 ### Phase 109: 텍스트 입력 정규화 — AI 장보기 수량 검사, 한글 NFC, 보이지 않는 문자·제어 문자, 날짜 범위, 카테고리 대소문자 (서버)
 2026-12-15 서버 텍스트 입력 검토 결과입니다. 앞뒤 공백 제거·길이(코드 포인트, 열 크기와 일치)·검색 와일드카드 이스케이프·정렬 값 제한·숫자 NaN 거부는 문제 없음.
-- [ ] **AI 장보기 수량 검사(높음)**: 메뉴 추천의 부족 재료 장보기 추가가 공통 수량 규칙(소수 2자리 반올림·상한)을 건너뛰어 PG에서 큰 값은 500, `0.001`은 수량 0으로 저장 → 공통 `quantity_rule` 적용
-- [ ] **한글 NFC(중간)**: 정규화가 없어 macOS·iOS에서 붙여 넣은 NFD 한글이 중복 검사·검색·길이 제한을 피함 → 입력 문자열을 NFC로 통일
-- [ ] **보이지 않는 문자·제어 문자(중간)**: 폭 없는 공백(U+200B 등)·BOM이 공백 제거를 통과해 빈 것처럼 보이는 이름·중복 생성, 한 줄 필드에 줄바꿈·제어 문자 허용 → 형식 문자 제거 후 공백 제거, 한 줄 필드의 제어 문자 422(메모·의견 본문은 줄바꿈·탭 허용)
-- [ ] **날짜 범위(중간)**: 기원전 날짜는 PG에서 500, 0년·먼 미래 날짜는 저장 → 1900-01-01~9999-12-31 밖이면 422
-- [ ] **카테고리 이름 대소문자(낮음)**: `Snack`과 `snack`이 함께 생김 → 대소문자 무시 비교
-- [ ] **빈 앱 버전·메모 길이 순서(낮음)**: 공백뿐인 `app_version`이 빈 문자열로 저장, 묶음 메모는 공백 제거 전에 길이 검사 → 공백 제거 먼저
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- [x] **AI 장보기 수량 검사(높음)**: 메뉴 추천의 부족 재료 장보기 추가가 공통 수량 규칙(소수 2자리 반올림·상한)을 건너뛰어 PG에서 큰 값은 500, `0.001`은 수량 0으로 저장 → 공통 `quantity_rule` 적용
+  - 결과: `MissingIngredientShoppingEntry::from_value`가 `quantity_rule`(ROUND_HALF_EVEN 소수 2자리, `> 0`, `<= 99,999,999.99`)로 검사·반올림하고 생략 값 `1`도 같은 규칙으로 `1.00`. AI 요청 검증 오류의 `type`을 메시지로 골라(`greater_than`·`less_than_equal`·`string_*` 등) `POST /shopping-items`와 같은 `422` 형식(`loc: ["body", "items", i, "quantity"]`).
+- [x] **한글 NFC(중간)**: 정규화가 없어 macOS·iOS에서 붙여 넣은 NFD 한글이 중복 검사·검색·길이 제한을 피함 → 입력 문자열을 NFC로 통일
+  - 결과: `unicode-normalization` 추가, 공용 `src/text.rs`의 `normalize_text`(형식 문자 제거 → NFC → 앞뒤 공백 제거)를 검증 진입점(`items::common`의 `blank_to_none`·새 `line_text`·`opt_*_text`·검색 `QueryMap::text`, `auth::fields::line_text`, `pyval::string`·`blank_to_none`, `ai::schema`의 `strip_required`·`blank_to_none`·`exclude_ingredients`)에 적용해 길이·중복·검색이 정규화한 값을 보고 그 값을 저장. 이미 저장된 행은 바꾸지 않고(마이그레이션 없음) AI 장보기 중복·카테고리 이름 비교는 저장 값도 `fold_key`로 정규화해 비교.
+- [x] **보이지 않는 문자·제어 문자(중간)**: 폭 없는 공백(U+200B 등)·BOM이 공백 제거를 통과해 빈 것처럼 보이는 이름·중복 생성, 한 줄 필드에 줄바꿈·제어 문자 허용 → 형식 문자 제거 후 공백 제거, 한 줄 필드의 제어 문자 422(메모·의견 본문은 줄바꿈·탭 허용)
+  - 결과: U+200B~U+200F·U+202A~U+202E·U+2060~U+2064·U+2066~U+206F·U+FEFF·U+00AD·U+180E를 지운 뒤 공백 제거(형식 문자만 있는 이름은 `422 string_too_short`). 한 줄 필드(품목·장보기·장소·카테고리·가구 이름, 단위, 카테고리 코드, 아이콘, 별명, 지역·마트, 의견 제목, AI `region_override`·`exclude_ingredients`·부족 재료 이름·단위)는 `char::is_control()` 전부, 여러 줄 필드(품목·장보기·묶음 메모, 소비 `note`, 의견 본문, AI `style_preference`·부족 재료 메모)는 `\n`·`\t` 외 제어 문자를 `422 string_pattern_mismatch`(Phase 91 NUL과 같은 형식). 진단 기록·의견 `app_version`은 거절하지 않고 제어 문자를 지움.
+- [x] **날짜 범위(중간)**: 기원전 날짜는 PG에서 500, 0년·먼 미래 날짜는 저장 → 1900-01-01~9999-12-31 밖이면 422
+  - 결과: 공용 `date_range_rule`·`check_date_range`(`items::common`)를 품목 `expiry_date`(생성·수정), 묶음 `expiry_date`·`opened_at`(생성 `lots[]`·추가·수정·개봉), 장보기 → 재고 이동(`pyval::date`)에 적용. 범위 밖이면 `422 greater_than_equal`/`less_than_equal`(`Input should be greater than or equal to 1900-01-01`).
+- [x] **카테고리 이름 대소문자(낮음)**: `Snack`과 `snack`이 함께 생김 → 대소문자 무시 비교
+  - 결과: 카테고리 생성·수정의 이름 중복 검사를 `fold_key`(정규화 + 소문자)로 비교해 `409 CATEGORY_NAME_DUPLICATE`. 같은 카테고리의 대소문자만 바꾸는 수정은 허용.
+- [x] **빈 앱 버전·메모 길이 순서(낮음)**: 공백뿐인 `app_version`이 빈 문자열로 저장, 묶음 메모는 공백 제거 전에 길이 검사 → 공백 제거 먼저
+  - 결과: 의견 `app_version`과 진단 `device_model`·`android_version`·`summary`는 공백 제거(마스킹) 뒤 비면 `NULL`. 묶음 메모(생성 `lots[]`·추가·수정)와 소비 `note`는 정규화(공백 제거) 뒤 길이 검사.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+  - 결과: `tests/phase109_text.rs` 8개·`text::tests` 단위 2개 추가, `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings` 통과, SQLite·PostgreSQL 각 318개 통과(기존 테스트 수정 없음).
 - 보류: 개발 로그인 동시 같은 별명 500(개발 전용), 합치기 단위 대소문자, SQLite `LOWER()` 영문 외 차이
 
 ### Phase 110: 재고 검색 NFC·이름 정렬, 월 바뀜 리포트, 지워진 장소·카테고리 필터, 폐기 확인 최신 상태, 목록 키·접근성, 묶음 표시 (Android)
@@ -1338,7 +1346,9 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 110 등록(구현 전)** — 재고 목록·월별 리포트 검토: 검색 NFC·이름 정렬, 월 바뀜 리포트, 지워진 장소·카테고리 필터, 폐기 확인 최신 상태, 목록 키·접근성, 묶음 표시. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 109 구현** — 공용 텍스트 정규화(`src/text.rs`: 형식 문자 제거·NFC·공백 제거, `unicode-normalization`)를 모든 입력 검증 진입점에 적용하고 정규화한 값으로 길이·중복·검색 후 저장, 한 줄 필드 제어 문자 `422 string_pattern_mismatch`(메모·의견 본문은 줄바꿈·탭 허용, 진단은 지움), AI 부족 재료 장보기 추가에 공통 수량 규칙, 날짜 `1900-01-01~9999-12-31` 밖 `422`, 카테고리 이름 대소문자 무시 중복, 공백뿐인 선택 필드 `NULL`·묶음 메모 공백 제거 뒤 길이. 테스트 10개 추가(SQLite·PostgreSQL 각 318개). (`server/Cargo.toml`, `server/src/text.rs`, `server/src/lib.rs`, `server/src/routes/items/common.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/categories.rs`, `server/src/routes/locations.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/households.rs`, `server/src/routes/auth.rs`, `server/src/routes/auth/fields.rs`, `server/src/routes/feedback.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase109_text.rs`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 109 등록(구현 전)** — 서버 텍스트 입력 검토: AI 장보기 수량 검사, 한글 NFC, 보이지 않는 문자·제어 문자, 날짜 범위, 카테고리 대소문자, 공백 제거 순서. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 108 구현(서버)** — 사진 업로드 주소 발급(`POST /items/photo-upload-url`)의 크기 한도를 고정 값 대신 업로드와 같은 설정 `MEDIA_MAX_DETAIL_BYTES`·`MEDIA_MAX_THUMB_BYTES`로 검사(기본값은 예전과 같음). 테스트 1개(`phase109_text.rs`). (`server/src/routes/items.rs`, `server/tests/phase109_text.rs`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 108 구현(Android)** — 등록 탭 사진 압축을 뷰모델 범위에서 실행하고 성공·실패·취소 모든 길에서 압축 중 표시 해제·촬영 임시 파일 삭제(수정 시트 선택기도 같은 규칙), `등록 중`을 첫 일시 중단 전에 켜 빠른 두 번 누름 방지(묶음 추가 포함, 가구 없음이면 해제), 사진 오류는 앱 예외·알려진 압축 오류만 원문·그 밖은 `이미지를 처리할 수 없습니다.`, 수정 시트 새 사진을 회전에도 유지(합계 400KB 이하). 테스트 7개 추가(전체 562개). 서버 사진 크기 한도 항목은 별도. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase108Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 108 등록(구현 전)** — 품목 등록·사진 흐름 검토: 압축 중 화면 이탈 시 등록 버튼 멈춤, 등록 두 번 누름, 사진 오류 원문, 수정 시트 새 사진 회전, 사진 크기 한도 설정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 107 구현** — 무료 AI 없음 안내의 초기화 시각에서 한도 0으로 끈 칸 제외, 장보기 체크는 누르는 즉시 기기에 반영하고 서버 보내기만 품목별 차례(거절 시 되돌리기는 가장 나중 탭 요청일 때만), 대기 체크 보내기도 같은 품목별 차례를 거치고 차례 안에서 대기 값을 다시 읽음. 테스트 11개 추가(전체 555개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/Phase107Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/coroutines/KeyedSerialRunner.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/04-shopping-list.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)

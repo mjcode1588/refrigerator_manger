@@ -1116,9 +1116,10 @@ async fn add_missing_ingredients_to_shopping(
     }))
 }
 
-/// 장보기 이름 비교 키: 앞뒤 공백 제거·소문자 (한글은 그대로).
+/// 장보기 이름 비교 키: 정규화(Phase 109: 형식 문자 제거·NFC·앞뒤 공백 제거)·소문자.
+/// 정규화 전에 저장된 NFD 이름도 같은 키가 된다.
 fn shopping_name_key(name: &str) -> String {
-    name.trim().to_lowercase()
+    crate::text::fold_key(name)
 }
 
 #[cfg(test)]

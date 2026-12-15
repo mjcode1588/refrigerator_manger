@@ -194,14 +194,42 @@ pub fn check_len(s: &str, min: usize, max: usize) -> Result<(), FieldError> {
     Ok(())
 }
 
-/// str 필드 (before-validator `transform` 적용 후 길이 검사)
+/// str 필드 (before-validator `transform` 적용 후 길이 검사).
+/// Phase 109: `transform` 전에 형식 문자(폭 없는 공백·BOM 등)를 지우고 NFC 로 맞춘다
+/// (앞뒤 공백 제거는 `transform` 이 정한다).
 pub fn string(
     v: &Value,
     transform: impl FnOnce(&str) -> String,
     min: usize,
     max: usize,
 ) -> Result<String, FieldError> {
-    let s = transform(as_str(v)?);
+    let s = transform(&crate::text::normalize_untrimmed(as_str(v)?));
+    check_len(&s, min, max)?;
+    Ok(s)
+}
+
+/// Phase 109: 한 줄 str 필드 — [`string`] + 제어 문자(줄바꿈 포함) `string_pattern_mismatch`.
+pub fn line_string(
+    v: &Value,
+    transform: impl FnOnce(&str) -> String,
+    min: usize,
+    max: usize,
+) -> Result<String, FieldError> {
+    let s = transform(&crate::text::normalize_untrimmed(as_str(v)?));
+    crate::text::line_rule(&s)?;
+    check_len(&s, min, max)?;
+    Ok(s)
+}
+
+/// Phase 109: 여러 줄 str 필드 — [`string`] + `\n`·`\t` 외 제어 문자 `string_pattern_mismatch`.
+pub fn multiline_string(
+    v: &Value,
+    transform: impl FnOnce(&str) -> String,
+    min: usize,
+    max: usize,
+) -> Result<String, FieldError> {
+    let s = transform(&crate::text::normalize_untrimmed(as_str(v)?));
+    crate::text::multiline_rule(&s)?;
     check_len(&s, min, max)?;
     Ok(s)
 }
@@ -341,17 +369,19 @@ pub fn expected_list(allowed: &[&str]) -> String {
     }
 }
 
+/// 날짜 필드. Phase 109: `1900-01-01..=9999-12-31` 밖이면 `greater_than_equal`/`less_than_equal`.
 pub fn date(v: &Value) -> Result<NaiveDate, FieldError> {
     let s = match v {
         Value::String(s) => s.trim(),
         _ => return Err(("date_type", "Input should be a valid date".into())),
     };
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| {
+    let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| {
         (
             "date_from_datetime_parsing",
             "Input should be a valid date or datetime, invalid character in year".into(),
         )
-    })
+    })?;
+    crate::routes::items::common::date_range_rule(d)
 }
 
 /// 쿼리 문자열 → (key, value) 목록 (같은 키가 여러 번이면 마지막 값을 사용: Starlette 와 동일).
@@ -379,14 +409,10 @@ pub fn query_int(
     }
 }
 
-/// Python `_blank_to_none`: 공백 제거 후 빈 문자열이면 None.
+/// Python `_blank_to_none`: 정규화(Phase 109: 형식 문자 제거·NFC·앞뒤 공백 제거) 후 빈 문자열이면 None.
 pub fn blank_to_none(s: &str) -> Option<String> {
-    let t = s.trim();
-    if t.is_empty() {
-        None
-    } else {
-        Some(t.to_string())
-    }
+    let t = crate::text::normalize_text(s);
+    if t.is_empty() { None } else { Some(t) }
 }
 
 /// Python `s[:n]` (코드포인트 기준 자르기)

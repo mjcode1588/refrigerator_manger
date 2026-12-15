@@ -256,12 +256,13 @@ async fn get_shopping_item_for_update(
 // 요청 스키마 (Pydantic 검증 재현)
 // ---------------------------------------------------------------------------
 
+/// Phase 109: 공통 정규화(형식 문자 제거·NFC·앞뒤 공백 제거).
 fn strip(s: &str) -> String {
-    s.trim().to_string()
+    crate::text::normalize_text(s)
 }
 
 fn strip_upper(s: &str) -> String {
-    s.trim().to_uppercase()
+    crate::text::normalize_text(s).to_uppercase()
 }
 
 /// `memo: str | None = Field(None, max_length=500)` + `_blank_to_none` before-validator
@@ -271,7 +272,9 @@ fn parse_memo(b: &mut Body<'_>) -> Option<Option<String>> {
         pyval::Field::Val(v) => {
             let r = pyval::as_str(v).and_then(|s| match pyval::blank_to_none(s) {
                 None => Ok(None),
-                Some(t) => pyval::check_len(&t, 0, 500).map(|_| Some(t)),
+                Some(t) => crate::text::multiline_rule(&t)
+                    .and_then(|_| pyval::check_len(&t, 0, 500))
+                    .map(|_| Some(t)),
             });
             b.record("memo", r)
         }
@@ -289,15 +292,15 @@ struct CreateShoppingItemRequest {
 impl CreateShoppingItemRequest {
     fn parse(body: &Value) -> AppResult<Self> {
         let mut b = Body::new(body)?;
-        let name = b.required("name", |v| pyval::string(v, strip, 1, 150));
+        let name = b.required("name", |v| pyval::line_string(v, strip, 1, 150));
         let category = b.with_default("category", "ETC".to_string(), |v| {
-            pyval::string(v, strip_upper, 1, 30)
+            pyval::line_string(v, strip_upper, 1, 30)
         });
         let quantity = b.with_default("quantity", Decimal::ONE, |v| {
             pyval::decimal(v).and_then(quantity_rule)
         });
         let unit = b.with_default("unit", "개".to_string(), |v| {
-            pyval::string(v, strip, 1, 30)
+            pyval::line_string(v, strip, 1, 30)
         });
         let memo = parse_memo(&mut b);
         if let (Some(name), Some(category), Some(quantity), Some(unit), Some(memo)) =
@@ -329,10 +332,10 @@ struct UpdateShoppingItemRequest {
 impl UpdateShoppingItemRequest {
     fn parse(body: &Value) -> AppResult<Self> {
         let mut b = Body::new(body)?;
-        let name = b.optional("name", |v| pyval::string(v, strip, 1, 150));
-        let category = b.optional("category", |v| pyval::string(v, strip_upper, 1, 30));
+        let name = b.optional("name", |v| pyval::line_string(v, strip, 1, 150));
+        let category = b.optional("category", |v| pyval::line_string(v, strip_upper, 1, 30));
         let quantity = b.optional("quantity", |v| pyval::decimal(v).and_then(quantity_rule));
-        let unit = b.optional("unit", |v| pyval::string(v, strip, 1, 30));
+        let unit = b.optional("unit", |v| pyval::line_string(v, strip, 1, 30));
         let memo = parse_memo(&mut b);
         let clear_memo = b.with_default("clear_memo", false, pyval::boolean);
         let is_purchased = b.optional("is_purchased", pyval::boolean);

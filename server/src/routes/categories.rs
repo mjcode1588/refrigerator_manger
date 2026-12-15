@@ -17,7 +17,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::items::common::{
-    QueryMap, blank_to_none, check_len, check_opt_len, check_sort_order, present,
+    QueryMap, blank_to_none, check_opt_len, check_sort_order, line_text, opt_line_text, present,
 };
 use crate::services::activity::record_activity;
 use crate::services::categories::{
@@ -25,6 +25,7 @@ use crate::services::categories::{
 };
 use crate::services::household_lock::{HouseholdLockScope, lock_household};
 use crate::state::AppState;
+use crate::text::fold_key;
 use crate::time::utc_now;
 
 pub fn router() -> Router<AppState> {
@@ -97,10 +98,8 @@ pub struct CreateCategoryRequest {
 
 impl CreateCategoryRequest {
     fn validate(mut self) -> AppResult<Self> {
-        self.name = self.name.trim().to_string();
-        check_len(&["body", "name"], &self.name, 1, 50)?;
-        self.icon = blank_to_none(self.icon);
-        check_opt_len(&["body", "icon"], self.icon.as_deref(), 0, 50)?;
+        self.name = line_text(&["body", "name"], &self.name, 1, 50)?;
+        self.icon = opt_line_text(&["body", "icon"], self.icon, 50)?;
         self.color_hex = normalize_color_hex(self.color_hex)?;
         check_opt_len(&["body", "color_hex"], self.color_hex.as_deref(), 0, 16)?;
         if let Some(s) = self.sort_order {
@@ -125,14 +124,10 @@ pub struct UpdateCategoryRequest {
 impl UpdateCategoryRequest {
     fn validate(mut self) -> AppResult<Self> {
         if let Some(n) = &self.name {
-            let n = n.trim().to_string();
-            check_len(&["body", "name"], &n, 1, 50)?;
-            self.name = Some(n);
+            self.name = Some(line_text(&["body", "name"], n, 1, 50)?);
         }
         if let Some(icon) = self.icon.take() {
-            let icon = blank_to_none(icon);
-            check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
-            self.icon = Some(icon);
+            self.icon = Some(opt_line_text(&["body", "icon"], icon, 50)?);
         }
         if let Some(color) = self.color_hex.take() {
             let color = normalize_color_hex(color)?;
@@ -184,7 +179,9 @@ async fn create_category(
     lock_household(&mut tx, household_id, HouseholdLockScope::Categories).await?;
     let (categories, _) = ensure_default_categories(&mut tx, household_id).await?;
     let existing_codes: HashSet<String> = categories.iter().map(|c| c.code.clone()).collect();
-    if categories.iter().any(|c| c.name == body.name) {
+    // Phase 109: 정규화·대소문자 무시 비교 (`Snack`·`snack`, 정규화 전 저장된 NFD 이름 포함)
+    let name_key = fold_key(&body.name);
+    if categories.iter().any(|c| fold_key(&c.name) == name_key) {
         return Err(AppError::new(
             "CATEGORY_NAME_DUPLICATE",
             "이미 같은 이름의 카테고리가 존재합니다.",
@@ -259,9 +256,10 @@ async fn update_category(
     if let Some(name) = &body.name
         && *name != target.name
     {
+        let name_key = fold_key(name);
         if categories
             .iter()
-            .any(|c| c.id != category_id && c.name == *name)
+            .any(|c| c.id != category_id && fold_key(&c.name) == name_key)
         {
             return Err(AppError::new(
                 "CATEGORY_NAME_DUPLICATE",

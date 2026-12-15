@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::common::{QUANTITY_MAX, check_quantity, check_quantity_total, err_gt, present};
-use super::common::{blank_to_none, check_len, check_opt_len, de_decimal_opt, decimal_to_f64};
+use super::common::{check_date_range, de_decimal_opt, decimal_to_f64, opt_multiline_text};
 use super::{
     ConsumeItemRequest, ItemResponse, ItemRow, compute_expiry_meta, get_item_for_update,
     parse_optional_body, q2, reload_response, save_item_touch,
@@ -539,15 +539,18 @@ impl LotInput {
             ));
         };
         let quantity = check_quantity(&loc("quantity"), quantity)?;
+        check_date_range(&loc("expiry_date"), self.expiry_date)?;
+        check_date_range(&loc("opened_at"), self.opened_at)?;
         check_not_future(&loc("opened_at"), self.opened_at)?;
-        check_opt_len(&loc("memo"), self.memo.as_deref(), 0, LOT_MEMO_MAX)?;
+        // Phase 109: 정규화(공백 제거) 뒤 길이·여러 줄 규칙 검사
+        let memo = opt_multiline_text(&loc("memo"), self.memo, LOT_MEMO_MAX)?;
         check_expiry_allowed(&loc("expiry_date"), expiry_type, self.expiry_date)?;
         Ok(NewLot {
             quantity: q2(quantity),
             initial_quantity: q2(quantity),
             expiry_date: self.expiry_date,
             opened_at: self.opened_at,
-            memo: blank_to_none(self.memo),
+            memo,
         })
     }
 }
@@ -704,11 +707,13 @@ async fn update_lot(
     if let Some(q) = body.quantity {
         check_quantity(&["body", "quantity"], q)?;
     }
+    check_date_range(&["body", "expiry_date"], body.expiry_date)?;
+    check_date_range(&["body", "opened_at"], body.opened_at)?;
     check_not_future(&["body", "opened_at"], body.opened_at)?;
-    let memo = body.memo.map(blank_to_none);
-    if let Some(Some(m)) = &memo {
-        check_len(&["body", "memo"], m, 0, LOT_MEMO_MAX)?;
-    }
+    let memo = body
+        .memo
+        .map(|m| opt_multiline_text(&["body", "memo"], m, LOT_MEMO_MAX))
+        .transpose()?;
 
     let household_id = member.household_id;
     let user_id = member.user.id;
@@ -917,6 +922,8 @@ async fn open_lot(
         .quantity
         .map(|q| check_quantity(&["body", "quantity"], q))
         .transpose()?;
+    check_date_range(&["body", "expiry_date"], body.expiry_date)?;
+    check_date_range(&["body", "opened_at"], body.opened_at)?;
     check_not_future(&["body", "opened_at"], body.opened_at)?;
 
     let household_id = member.household_id;

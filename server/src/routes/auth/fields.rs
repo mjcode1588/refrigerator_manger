@@ -38,6 +38,16 @@ pub fn check_len(field: &str, value: &str, min: usize, max: usize) -> AppResult<
     Ok(())
 }
 
+/// Phase 109: 한 줄 텍스트(별명·가구 이름·지역 등) — 정규화(형식 문자 제거·NFC·앞뒤 공백 제거) 후
+/// 제어 문자(줄바꿈 포함) `422 string_pattern_mismatch` + 길이 검사. 정규화한 값을 돌려준다.
+pub fn line_text(field: &str, raw: &str, min: usize, max: usize) -> AppResult<String> {
+    let s = crate::text::normalize_text(raw);
+    crate::text::line_rule(&s)
+        .map_err(|(t, m)| AppError::validation_typed(&["body", field], t, m))?;
+    check_len(field, &s, min, max)?;
+    Ok(s)
+}
+
 /// `ge` / `le` 검사 (위반 시 422).
 pub fn check_range(field: &str, value: i64, ge: i64, le: i64) -> AppResult<()> {
     if value < ge {
@@ -157,5 +167,8 @@ mod tests {
         assert!(check_username_pattern("u", "Husband_01-x").is_ok());
         assert!(check_username_pattern("u", "bad name").is_err());
         assert!(check_len("x", "가\0나", 1, 3).is_err());
+        assert_eq!(line_text("x", " \u{200B}가나 ", 1, 3).unwrap(), "가나");
+        assert!(line_text("x", "\u{200B}", 1, 3).is_err());
+        assert!(line_text("x", "가\n나", 1, 3).is_err());
     }
 }

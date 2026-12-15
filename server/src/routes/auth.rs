@@ -25,7 +25,7 @@ use crate::services::household_lock::lock_user_refresh_tokens;
 use crate::state::AppState;
 use crate::time::utc_now;
 
-use self::fields::{check_len, check_username_pattern};
+use self::fields::{check_len, check_username_pattern, line_text};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -87,8 +87,7 @@ impl RegisterRequest {
         check_len("username", &self.username, 3, 32)?;
         check_username_pattern("username", &self.username)?;
         check_len("password", &self.password, 8, 128)?;
-        self.nickname = self.nickname.trim().to_string();
-        check_len("nickname", &self.nickname, 1, 100)?;
+        self.nickname = line_text("nickname", &self.nickname, 1, 100)?;
         self.registration_code = self.registration_code.trim().to_string();
         check_len("registration_code", &self.registration_code, 1, 128)?;
         Ok(())
@@ -117,8 +116,7 @@ pub struct DevLoginRequest {
 
 impl DevLoginRequest {
     fn validate(&mut self) -> AppResult<()> {
-        self.nickname = self.nickname.trim().to_string();
-        check_len("nickname", &self.nickname, 1, 100)?;
+        self.nickname = line_text("nickname", &self.nickname, 1, 100)?;
         if let Some(email) = &self.email {
             check_len("email", email, 0, 255)?;
         }
@@ -145,8 +143,8 @@ pub struct UpdateUserMeRequest {
 
 impl UpdateUserMeRequest {
     fn validate(&mut self) -> AppResult<()> {
-        self.nickname = self.nickname.trim().to_string();
-        check_len("nickname", &self.nickname, 1, 100)
+        self.nickname = line_text("nickname", &self.nickname, 1, 100)?;
+        Ok(())
     }
 }
 

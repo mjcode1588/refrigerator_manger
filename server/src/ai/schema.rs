@@ -573,16 +573,38 @@ impl Default for MenuRecommendationRequest {
     }
 }
 
-fn blank_to_none(v: Option<&Value>, field: &str, max: usize) -> VResult<Option<String>> {
+/// 줄바꿈 허용 여부 (Phase 109 제어 문자 규칙).
+#[derive(Clone, Copy)]
+enum Lines {
+    Single,
+    Multi,
+}
+
+fn text_rule(s: &str, lines: Lines) -> VResult<()> {
+    let r = match lines {
+        Lines::Single => crate::text::line_rule(s),
+        Lines::Multi => crate::text::multiline_rule(s),
+    };
+    r.map_err(|(_, m)| m)
+}
+
+/// 정규화(Phase 109: 형식 문자 제거·NFC·앞뒤 공백 제거) 후 빈 값은 None, 아니면 제어 문자·길이 검사.
+fn blank_to_none(
+    v: Option<&Value>,
+    field: &str,
+    max: usize,
+    lines: Lines,
+) -> VResult<Option<String>> {
     match v {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => {
-            let t = s.trim();
+            let t = crate::text::normalize_text(s);
             if t.is_empty() {
                 Ok(None)
             } else {
-                prefixed(field, check_len(t, 0, max))?;
-                Ok(Some(t.to_string()))
+                prefixed(field, text_rule(&t, lines))?;
+                prefixed(field, check_len(&t, 0, max))?;
+                Ok(Some(t))
             }
         }
         Some(other) => Err(format!(
@@ -623,7 +645,12 @@ impl MenuRecommendationRequest {
             }
         };
         let max_cook_minutes = o.opt_int("max_cook_minutes", Some(5), Some(240))?;
-        let style_preference = blank_to_none(o.get("style_preference"), "style_preference", 120)?;
+        let style_preference = blank_to_none(
+            o.get("style_preference"),
+            "style_preference",
+            120,
+            Lines::Multi,
+        )?;
         // normalize_exclude_list (mode="before")
         let exclude_raw: Vec<Value> = match o.get("exclude_ingredients") {
             None | Some(Value::Null) => vec![],
@@ -642,14 +669,16 @@ impl MenuRecommendationRequest {
         let exclude_ingredients: Vec<String> = exclude_raw
             .iter()
             .filter_map(|v| v.as_str())
-            .map(|s| s.trim().to_string())
+            .map(crate::text::normalize_text)
             .filter(|s| !s.is_empty())
             .collect();
         if exclude_ingredients.len() > 20 {
             return Err("exclude_ingredients: List should have at most 20 items".into());
         }
         for (i, s) in exclude_ingredients.iter().enumerate() {
-            prefixed(&format!("exclude_ingredients.{i}"), check_len(s, 1, 50))?;
+            let field = format!("exclude_ingredients.{i}");
+            prefixed(&field, text_rule(s, Lines::Single))?;
+            prefixed(&field, check_len(s, 1, 50))?;
         }
         let prioritize_expiring = o.bool_default("prioritize_expiring", true)?;
         let selected_item_ids = match o.get("selected_item_ids") {
@@ -705,7 +734,12 @@ impl MenuRecommendationRequest {
         };
         let latitude = range_f("latitude", o.opt_float("latitude")?, -90.0, 90.0)?;
         let longitude = range_f("longitude", o.opt_float("longitude")?, -180.0, 180.0)?;
-        let region_override = blank_to_none(o.get("region_override"), "region_override", 100)?;
+        let region_override = blank_to_none(
+            o.get("region_override"),
+            "region_override",
+            100,
+            Lines::Single,
+        )?;
         Ok(MenuRecommendationRequest {
             servings,
             max_cook_minutes,
@@ -892,8 +926,10 @@ fn strip_required(o: &Obj, k: &str, default: Option<&str>, max: usize) -> VResul
             Some(d) => return Ok(d.to_string()),
             None => return Err(format!("{k}: Field required")),
         },
-        Some(v) => prefixed(k, strict_str(v))?.trim().to_string(),
+        Some(v) => crate::text::normalize_text(&prefixed(k, strict_str(v))?),
     };
+    // Phase 109: 한 줄 필드 — 정규화 후 제어 문자(줄바꿈 포함) 거절
+    prefixed(k, text_rule(&s, Lines::Single))?;
     prefixed(k, check_len(&s, 1, max))?;
     Ok(s)
 }
@@ -901,16 +937,16 @@ fn strip_required(o: &Obj, k: &str, default: Option<&str>, max: usize) -> VResul
 impl MissingIngredientShoppingEntry {
     pub fn from_value(v: &Value) -> VResult<Self> {
         let o = Obj::new(v, "MissingIngredientShoppingEntry")?;
-        let quantity = match o.get("quantity") {
-            None => Decimal::new(100, 2),
-            Some(v) => {
-                let d = prefixed("quantity", lax_decimal(v))?;
-                if d <= Decimal::ZERO {
-                    return Err("quantity: Input should be greater than 0".into());
-                }
-                d
-            }
+        // Phase 109: `POST /shopping-items` 와 같은 공통 수량 규칙(소수 2자리 반올림, `> 0`, 상한).
+        // 예전에는 `> 0` 만 봐서 `0.001` 이 0 으로 저장되고 PG 에서 큰 값이 `500` 이었다.
+        let raw_quantity = match o.get("quantity") {
+            None => Decimal::ONE,
+            Some(v) => prefixed("quantity", lax_decimal(v))?,
         };
+        let quantity = prefixed(
+            "quantity",
+            crate::routes::items::common::quantity_rule(raw_quantity).map_err(|(_, m)| m),
+        )?;
         Ok(MissingIngredientShoppingEntry {
             name: strip_required(&o, "name", None, 150)?,
             category: match o.get("category") {
@@ -919,7 +955,7 @@ impl MissingIngredientShoppingEntry {
             },
             quantity,
             unit: strip_required(&o, "unit", Some("개"), 30)?,
-            memo: blank_to_none(o.get("memo"), "memo", 500)?,
+            memo: blank_to_none(o.get("memo"), "memo", 500, Lines::Multi)?,
         })
     }
 }
@@ -932,9 +968,28 @@ pub fn body_validation_error(msg: &str) -> AppError {
     {
         let mut loc: Vec<&str> = vec!["body"];
         loc.extend(path.split('.').filter(|s| !s.is_empty() && *s != "body"));
-        return AppError::validation(&loc, m);
+        return AppError::validation_typed(&loc, error_type_for(m), m);
     }
     AppError::validation(&["body"], msg)
+}
+
+/// Phase 109: 다른 라우터(`POST /shopping-items` 등)와 같은 Pydantic `type` 을 메시지로 고른다.
+fn error_type_for(msg: &str) -> &'static str {
+    if msg == "Input should be greater than 0" {
+        "greater_than"
+    } else if msg.starts_with("Input should be less than or equal to") {
+        "less_than_equal"
+    } else if msg.starts_with("Input should be greater than or equal to") {
+        "greater_than_equal"
+    } else if msg.starts_with("String should match pattern") {
+        crate::extract::NUL_ERROR_TYPE
+    } else if msg.starts_with("String should have at least") {
+        "string_too_short"
+    } else if msg.starts_with("String should have at most") {
+        "string_too_long"
+    } else {
+        "value_error"
+    }
 }
 
 pub fn parse_add_to_shopping(v: &Value) -> Result<Vec<MissingIngredientShoppingEntry>, AppError> {
