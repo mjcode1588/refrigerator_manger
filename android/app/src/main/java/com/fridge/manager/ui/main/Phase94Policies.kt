@@ -1,0 +1,189 @@
+package com.fridge.manager.ui.main
+
+import android.os.Bundle
+import androidx.compose.runtime.saveable.Saver
+import androidx.core.os.bundleOf
+import androidx.lifecycle.SavedStateHandle
+import com.fridge.manager.domain.model.MenuRecommendation
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/**
+ * Phase 94: `오늘 메뉴` 화면에서 고른 재료 id 목록을 `rememberSaveable` 로 보존할 때 쓰는 변환.
+ * (`List<Long>` 은 Bundle 에 바로 넣을 수 없어 `LongArray` 로 바꾼다.)
+ */
+val SelectedIdsSaver: Saver<List<Long>, LongArray> = Saver(
+    save = { it.toLongArray() },
+    restore = { it.toList() },
+)
+
+/** Phase 94: GPS 좌표(위도·경도)를 `rememberSaveable` 로 보존할 때 쓰는 변환. 없으면 저장하지 않는다. */
+val GpsCoordsSaver: Saver<Pair<Double, Double>?, DoubleArray> = Saver(
+    save = { coords -> coords?.let { doubleArrayOf(it.first, it.second) } },
+    restore = { arr -> if (arr.size == 2) arr[0] to arr[1] else null },
+)
+
+/** Phase 94: 사용 가능한 무료 AI가 없을 때 추천 버튼 아래 안내. 초기화 시각을 알면 함께 보여 준다. */
+object NoFreeAiNotice {
+    const val BASE = "사용 가능한 무료 AI가 없어요"
+
+    /** @param resetLabel `AiUsageLogic.formatResetKst` 결과(예: `오늘 오후 3:00 초기화`). 모르면 `null`. */
+    fun text(resetLabel: String?): String =
+        resetLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { "$BASE · $it" } ?: "$BASE."
+}
+
+/** Phase 94: 레시피·영상 링크를 열 앱이 없을 때 안내. */
+object ExternalLinkOpen {
+    const val NO_APP_MESSAGE = "링크를 열 수 있는 앱이 없어요"
+}
+
+/**
+ * Phase 94: `등록` 탭 초안을 프로세스 종료 뒤에도 되살리기 위한 저장 형태(사진 바이트·제출 중 표시·오류 문구 제외).
+ * `MainViewModel` 이 `SavedStateHandle` 에 JSON 문자열로 넣는다([AddItemDraftSaved]).
+ */
+@Serializable
+data class AddItemDraftSnapshot(
+    val defaultLocationId: Long? = null,
+    val name: String = "",
+    val locationId: Long? = null,
+    val category: String? = null,
+    val quantity: Double = AddItemDraftState.DEFAULT_QUANTITY,
+    val unit: String = AddItemDraftState.DEFAULT_UNIT,
+    val unitEdited: Boolean = false,
+    val expiryType: String = AddItemDraftState.DEFAULT_EXPIRY_TYPE,
+    val editedExpiryDate: String? = null,
+    val memo: String = "",
+    val scanModeName: String? = null,
+    val extraLots: List<SavedLotRow> = emptyList(),
+    val importText: String = "",
+    val importNotice: String? = null,
+    val importQueue: List<SavedImport> = emptyList(),
+    val importedBaseline: SavedImportBaseline? = null,
+)
+
+@Serializable
+data class SavedLotRow(val quantity: Double, val expiryDate: String)
+
+@Serializable
+data class SavedImport(
+    val name: String,
+    val categoryCode: String? = null,
+    val locationId: Long? = null,
+    val quantity: Double? = null,
+    val unit: String? = null,
+    val expiryType: String,
+    val expiryDate: String? = null,
+    val memo: String? = null,
+)
+
+/** AI 가져오기로 채운 직후의 폼 값(`이 품목 건너뛰기` 확인 기준). */
+@Serializable
+data class SavedImportBaseline(
+    val name: String,
+    val category: String? = null,
+    val locationId: Long? = null,
+    val quantity: Double,
+    val unit: String,
+    val expiryType: String,
+    val expiryDate: String? = null,
+    val memo: String,
+    val hasPhotos: Boolean,
+    val extraLots: List<SavedLotRow> = emptyList(),
+)
+
+/**
+ * Phase 94: 초안 저장 형태 ↔ JSON 문자열. Bundle 크기 제한(약 1MB, 프로세스 전체 공유) 때문에
+ * [MAX_BYTES] 를 넘으면 붙여 넣은 답변·대기열을 빼고 다시 만들고, 그래도 넘으면 저장하지 않는다.
+ */
+object AddItemDraftSaved {
+    const val KEY = "phase94_add_item_draft"
+    const val BUNDLE_FIELD = "json"
+    const val MAX_BYTES = 100 * 1024
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun encode(snapshot: AddItemDraftSnapshot, maxBytes: Int = MAX_BYTES): String? {
+        val full = json.encodeToString(snapshot)
+        if (full.toByteArray(Charsets.UTF_8).size <= maxBytes) return full
+        val trimmed = json.encodeToString(
+            snapshot.copy(importText = "", importQueue = emptyList(), importNotice = null),
+        )
+        return trimmed.takeIf { it.toByteArray(Charsets.UTF_8).size <= maxBytes }
+    }
+
+    /**
+     * [handle] 에 되살린 초안이 있으면 [draft] 에 채우고, 상태를 저장할 때마다 지금 초안을 넘기도록 등록한다.
+     * (저장 시점에만 JSON 을 만들므로 입력할 때마다 비용이 들지 않는다.)
+     */
+    fun attach(handle: SavedStateHandle, draft: AddItemDraftState) {
+        handle.get<Bundle>(KEY)?.getString(BUNDLE_FIELD)?.let(::decode)?.let(draft::restoreFrom)
+        handle.setSavedStateProvider(KEY) {
+            val encoded = encode(draft.toSnapshot())
+            if (encoded == null) bundleOf() else bundleOf(BUNDLE_FIELD to encoded)
+        }
+    }
+
+    /** 깨졌거나 비어 있으면 `null`(초안을 되살리지 않음). */
+    fun decode(raw: String?): AddItemDraftSnapshot? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { json.decodeFromString<AddItemDraftSnapshot>(raw) }.getOrNull()
+    }
+}
+
+/**
+ * Phase 94: 설정 저장소에 기억해 둔 진행 중 AI 추천을 앱을 다시 켰을 때 이어서 확인할지.
+ * 너무 오래된 기억([MAX_AGE_MS] 초과)은 버리고, 지금 고른 가구와 같을 때만 자동으로 이어서 확인한다.
+ */
+object PendingMenuRestorePolicy {
+    const val MAX_AGE_MS = 24L * 60 * 60 * 1000
+
+    fun isFresh(savedAtMs: Long, nowMs: Long): Boolean {
+        val age = nowMs - savedAtMs
+        return age in 0..MAX_AGE_MS
+    }
+
+    fun shouldAutoResume(savedHouseholdId: Long, currentHouseholdId: Long?, isGenerating: Boolean): Boolean =
+        !isGenerating && currentHouseholdId != null && currentHouseholdId == savedHouseholdId
+}
+
+/**
+ * Phase 94: 추천 목록 새로고침이 늦게 도착해 방금 끝난(성공한) 추천을 지우지 않게 한다.
+ *
+ * 새로고침을 시작할 때 [requestToken] 을 받아 두고, 응답이 오면 [merge] 로 합친다. 그 요청 뒤에 이 기기에서
+ * 성공으로 끝난([markCompleted]) 추천이 응답에 없으면 지금 들고 있는 목록에서 앞에 남긴다.
+ */
+class MenuListFreshness {
+    private var seq = 0L
+    private val completedAt = HashMap<Long, Long>()
+
+    @Synchronized
+    fun requestToken(): Long = seq
+
+    @Synchronized
+    fun markCompleted(recommendationId: Long) {
+        seq += 1
+        completedAt[recommendationId] = seq
+    }
+
+    @Synchronized
+    fun merge(
+        fetched: List<MenuRecommendation>,
+        held: List<MenuRecommendation>,
+        token: Long,
+    ): List<MenuRecommendation> {
+        val fetchedIds = fetched.mapTo(HashSet()) { it.id }
+        val keep = held.filter { rec ->
+            rec.id !in fetchedIds &&
+                rec.status == "SUCCEEDED" &&
+                (completedAt[rec.id] ?: Long.MIN_VALUE) > token
+        }
+        return if (keep.isEmpty()) fetched else keep + fetched
+    }
+
+    /** 가구 전환·로그아웃 때 비운다. */
+    @Synchronized
+    fun reset() {
+        completedAt.clear()
+    }
+}

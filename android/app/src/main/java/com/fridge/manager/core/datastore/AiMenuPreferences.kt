@@ -1,12 +1,15 @@
 package com.fridge.manager.core.datastore
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fridge.manager.domain.menu.AiProviderPreference
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,7 +20,10 @@ private val Context.aiMenuDataStore by preferencesDataStore(
     corruptionHandler = resetPreferencesOnCorruption(),
 )
 
-/** Phase 24: 마지막으로 선택한 AI 엔진 선호(`provider_preference`)를 기기에 저장합니다. */
+/**
+ * Phase 24: 마지막으로 선택한 AI 엔진 선호(`provider_preference`)를 기기에 저장합니다.
+ * Phase 94: 확인 중인 진행 중 AI 추천(가구 id·추천 id·기억한 시각)도 저장해, 앱이 종료돼도 다시 켰을 때 이어서 확인합니다.
+ */
 @Singleton
 class AiMenuPreferences @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -32,5 +38,38 @@ class AiMenuPreferences @Inject constructor(
         context.aiMenuDataStore.edit { prefs ->
             prefs[keyProviderPreference] = preference.wire
         }
+    }
+
+    /** Phase 94: 진행 중 AI 추천 기억. 없거나 일부만 있으면 `null`. */
+    data class PendingRecommendation(val householdId: Long, val recommendationId: Long, val savedAtMs: Long)
+
+    private val keyPendingHouseholdId = longPreferencesKey("pending_menu_household_id")
+    private val keyPendingRecommendationId = longPreferencesKey("pending_menu_recommendation_id")
+    private val keyPendingSavedAt = longPreferencesKey("pending_menu_saved_at_ms")
+
+    suspend fun readPendingRecommendation(): PendingRecommendation? =
+        pendingFrom(context.aiMenuDataStore.data.first())
+
+    suspend fun setPendingRecommendation(householdId: Long, recommendationId: Long, savedAtMs: Long) {
+        context.aiMenuDataStore.edit { prefs ->
+            prefs[keyPendingHouseholdId] = householdId
+            prefs[keyPendingRecommendationId] = recommendationId
+            prefs[keyPendingSavedAt] = savedAtMs
+        }
+    }
+
+    /** 끝났거나(성공·실패) 로그아웃하면 지운다. 엔진 선호는 그대로 둔다. */
+    suspend fun clearPendingRecommendation() {
+        context.aiMenuDataStore.edit { prefs ->
+            prefs.remove(keyPendingHouseholdId)
+            prefs.remove(keyPendingRecommendationId)
+            prefs.remove(keyPendingSavedAt)
+        }
+    }
+
+    private fun pendingFrom(prefs: Preferences): PendingRecommendation? {
+        val hh = prefs[keyPendingHouseholdId] ?: return null
+        val rec = prefs[keyPendingRecommendationId] ?: return null
+        return PendingRecommendation(hh, rec, prefs[keyPendingSavedAt] ?: 0L)
     }
 }

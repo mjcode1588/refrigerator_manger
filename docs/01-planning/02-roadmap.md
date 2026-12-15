@@ -1091,13 +1091,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 94: 메뉴 추천 입력 보존, 무료 AI 초기화 시각, AI 가져오기 대기열 보존, 진행 중 추천 기억, 늦은 목록 덮어쓰기 (Android)
 2026-12-15 Android AI 메뉴 추천·AI 품목 가져오기 화면 검토에서 확인한 항목입니다.
-- [ ] **메뉴 추천 입력 유실(중간~높음)**: 인원·조리 시간·원하는 스타일·고른 재료가 `remember`이고 탭을 바꾸면 화면 상태가 버려져, 냉장고 탭에 다녀오거나 회전하면 기본값으로 돌아감 → 탭별 저장 상태 보존과 `rememberSaveable`
-- [ ] **무료 AI 초기화 시각 누락(중간~낮음)**: "사용 가능한 무료 AI가 없어요 · " 뒤에 시각이 빠짐 → 초기화 시각 표시
-- [ ] **AI 가져오기 대기열·입력 유실(중간)**: 사진을 찍으러 나간 사이 앱이 종료되면 붙여넣은 답변과 남은 품목이 사라짐 → 답변 글·대기열·입력값을 저장 상태에 보존(사진 바이트 제외)
-- [ ] **진행 중 추천 기억(낮음~중간)**: 추천 확인 중 앱이 종료되면 다시 켰을 때 새 요청을 보내 하루 횟수를 하나 더 쓰거나 한도 오류 → 진행 중인 추천 번호를 설정 저장소에 기억했다가 이어서 확인, 로그아웃 때 삭제
-- [ ] **늦은 목록 덮어쓰기(낮음)**: 완료 전에 시작한 목록 새로고침이 늦게 오면 방금 끝난 추천이 사라짐 → 더 새 완료 결과를 유지
-- [ ] **접근성·링크(낮음)**: 부족 재료 체크박스·스위치 이름, 작은 버튼, 이름 없는 가져오기 입력칸, 열 앱이 없을 때 아무 반응 없음 → 이름·48dp·라벨, 안내 문구
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **메뉴 추천 입력 유실(중간~높음)**: 인원·조리 시간·원하는 스타일·고른 재료가 `remember`이고 탭을 바꾸면 화면 상태가 버려져, 냉장고 탭에 다녀오거나 회전하면 기본값으로 돌아감 → 탭별 저장 상태 보존과 `rememberSaveable`
+  - 결과: `MainActivity`가 탭 내용을 `rememberSaveableStateHolder().SaveableStateProvider(tab)`으로 감싸 탭마다 저장 상태를 따로 보관(다른 탭에 다녀와도 각 탭의 `rememberSaveable` 값 유지, Phase 92의 재고·장보기 시트·입력도 탭 이동 뒤 그대로 열려 있음). `TodayMenuScreen`의 인원·조리 시간·원하는 스타일·지역·임박 재료 우선·냉장고 재료만·GPS 사용·좌표·조건 시트·재료 선택 시트 열림을 `rememberSaveable`로, 고른 재료 id는 `rememberSaveable(household?.id)`+`SelectedIdsSaver`(`LongArray`), 고른 추천 칩도 가구별(`rememberSaveable(household?.id)`), 지역은 기존처럼 가구 지역이 바뀌면 다시 채움.
+- [x] **무료 AI 초기화 시각 누락(중간~낮음)**: "사용 가능한 무료 AI가 없어요 · " 뒤에 시각이 빠짐 → 초기화 시각 표시
+  - 결과: `NoFreeAiNotice.text(...)`가 `사용 가능한 무료 AI가 없어요 · 오늘 오후 3:00 초기화`처럼 시각을 붙이고, 시각을 모르면 `사용 가능한 무료 AI가 없어요.`.
+- [x] **AI 가져오기 대기열·입력 유실(중간)**: 사진을 찍으러 나간 사이 앱이 종료되면 붙여넣은 답변과 남은 품목이 사라짐 → 답변 글·대기열·입력값을 저장 상태에 보존(사진 바이트 제외)
+  - 결과: `MainViewModel`이 `SavedStateHandle`을 받아 `AddItemDraftSaved.attach`로 등록 초안을 저장 시점에만 JSON(kotlinx serialization)으로 넘기고 생성 때 되살림. 기본 장소·이름·장소·카테고리·수량·단위(바꿨는지 포함)·기한 유형·고른 기한 날짜·메모·추가 묶음·붙여 넣은 답변·안내 문구·대기열·가져온 직후 값(`이 품목 건너뛰기` 확인 기준)을 저장하고 사진 바이트·제출 중·오류 문구는 제외. 100KB를 넘으면 답변 글·대기열을 빼고, 그래도 넘으면 저장하지 않음.
+- [x] **진행 중 추천 기억(낮음~중간)**: 추천 확인 중 앱이 종료되면 다시 켰을 때 새 요청을 보내 하루 횟수를 하나 더 쓰거나 한도 오류 → 진행 중인 추천 번호를 설정 저장소에 기억했다가 이어서 확인, 로그아웃 때 삭제
+  - 결과: `AiMenuPreferences`(손상 처리기 있는 DataStore)에 가구 id·추천 id·기억한 시각을 저장하고, 기억이 바뀔 때마다 반영(성공·실패로 끝나면 지움). 앱을 다시 켜면 되살려 `다시 시도`가 이어서 확인하게 하고, 지금 고른 가구와 같으면 바로 이어서 확인(`resumeOnly` — 기억한 추천이 실패·삭제로 끝났으면 새로 요청하지 않고 목록만 다시 받음). 24시간 지난 기억은 버리고(`PendingMenuRestorePolicy`), 로그아웃·세션 만료 정리에서 지움.
+- [x] **늦은 목록 덮어쓰기(낮음)**: 완료 전에 시작한 목록 새로고침이 늦게 오면 방금 끝난 추천이 사라짐 → 더 새 완료 결과를 유지
+  - 결과: `MenuListFreshness`가 성공 완료마다 번호를 올리고, 목록 새로고침(`refreshMenuRecommendations`·전체 새로고침)은 시작 때 번호를 받아 두었다가 그 뒤에 성공한 추천이 응답에 없으면 지금 목록에서 앞에 남김. 가구 전환·로그아웃 때 기록을 비움.
+- [x] **접근성·링크(낮음)**: 부족 재료 체크박스·스위치 이름, 작은 버튼, 이름 없는 가져오기 입력칸, 열 앱이 없을 때 아무 반응 없음 → 이름·48dp·라벨, 안내 문구
+  - 결과: 부족 재료 체크박스 이름 `{재료} 장보기 선택`, `임박 재료 우선 활용` 행 전체를 `toggleable(Role.Switch)`로 묶고 스위치는 `onCheckedChange = null`, 고른 재료 칩 해제 버튼(24dp)·사용량 버튼(36dp)·레시피 링크 행을 `minimumInteractiveComponentSize`(48dp), 가져오기 입력칸 라벨 `AI 답변`. 레시피·영상 링크를 열 앱이 없으면 `링크를 열 수 있는 앱이 없어요`(영상 창은 닫지 않음).
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: 10개 추가(`Phase94PoliciesTest` 8, `Phase94SavedStateTest` 2(Robolectric: `SavedStateHandle` 저장·복원, DataStore 기억 저장·삭제)). 전체 `testDebugUnitTest` 473개 통과, `assembleDebug` 성공. 실기기(탭 이동·회전·활동 유지 안 함, TalkBack) 확인은 미실시.
+- 보류: 진행 중 추천을 다시 켰을 때 이어서 확인하다 연결이 끊기면 기존 `다시 시도`와 같은 오류 안내가 뜸(새 요청은 보내지 않음), 사진 바이트는 저장하지 않아 프로세스 종료 뒤 다시 찍어야 함
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1105,6 +1113,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 94 구현** — 탭별 저장 상태(`rememberSaveableStateHolder`)와 메뉴 추천 조건·고른 재료 `rememberSaveable`, 무료 AI 없음 안내에 초기화 시각, 등록 초안(AI 가져오기 답변·대기열·입력값, 사진 제외)을 `SavedStateHandle`에 JSON으로 보존(100KB 상한), 진행 중 추천을 `AiMenuPreferences`에 기억해 다시 켜면 이어서 확인(새 요청 없음, 24시간·로그아웃 때 삭제), 늦은 추천 목록 새로고침이 방금 성공한 추천을 지우지 않음, 체크박스·스위치 이름·48dp·가져오기 라벨·링크 열 앱 없음 안내. JVM 테스트 10개 추가(전체 473개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase24Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 94 등록(구현 전)** — Android AI 메뉴·가져오기 화면 검토: 추천 입력 유실, 무료 AI 초기화 시각 누락, 가져오기 대기열 유실, 진행 중 추천 기억, 늦은 목록 덮어쓰기, 접근성·링크. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 93 등록(구현 전)** — Android 로그인·가구·설정 화면 검토: 초대 메시지 붙여넣기·코드 입력, 구성원에게 방장 전용 동작, 프로필 시트 저장 결과, 입력 보존, 초대 코드 만료, 접근성·알림 설정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 92 구현** — 탭·품목 상세·수정 시트·장보기 편집 시트와 입력값 `rememberSaveable` 보존(사진 바이트 제외, 복원 직후 시트 유지), 품목 수정 저장 중 표시·성공했을 때만 닫기·실패 시 입력 유지, 상세 `−`로 0 이하면 `모두 먹음으로 처리할까요?` 확인, 장보기 편집 수량 검사·바뀐 필드만 전송·`404` 삭제는 성공·수정은 목록에서 지우고 안내, 상세 `−`/`+` 48dp·이름, 입력칸 이름, 장보기 버튼 48dp, 검색어 공백, 구매 시각 날짜, 수량 표기, 옮기기 장소 선택 유지, 기한 날짜 해석 실패는 기한 없음, 쓰지 않는 카드 삭제. JVM 테스트 16개 추가(전체 463개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/CalculateDDayUseCase.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)

@@ -69,6 +69,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -747,6 +748,9 @@ class MainActivity : ComponentActivity() {
                                     onRetry = vm::checkServerConnectionOnLaunch,
                                 )
                             }
+                            // Phase 94: 탭별 저장 상태를 따로 보관해 다른 탭에 다녀와도(회전·프로세스 종료 포함)
+                            // 각 탭의 `rememberSaveable` 입력(메뉴 추천 조건 등)이 유지되게 한다
+                            val tabStateHolder = rememberSaveableStateHolder()
                             Box(Modifier.weight(1f)) {
                                 AnimatedContent(
                                     targetState = selectedTab,
@@ -772,6 +776,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     label = "bottom_tab_transition",
                                 ) { tab ->
+                                    tabStateHolder.SaveableStateProvider(tab) {
                                     when (tab) {
                                         TAB_FRIDGE -> InventoryScreen(
                                             households = households,
@@ -925,6 +930,7 @@ class MainActivity : ComponentActivity() {
                                             onConfirmLogoutDiscardingPending = vm::confirmLogoutDiscardingPending,
                                             onCancelLogoutWithPending = vm::cancelLogoutWithPending,
                                         )
+                                    }
                                     }
                                 }
                             }

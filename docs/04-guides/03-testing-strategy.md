@@ -305,6 +305,13 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase92PoliciesTest' --tests '*Phase92ShoppingGoneTest'`
 - 회전·`개발자 옵션 > 활동 유지 안 함`으로 탭·상세·수정·장보기 편집 시트와 입력값 복원, 수정 저장 중 표시·실패 시 시트 유지, `−` 확인 창, 상세 시트 `−`/`+`·입력칸의 TalkBack 이름, 48dp 터치 영역은 실기기에서 확인합니다(Compose 흐름은 단위 테스트 없음).
 
+### 3.20 메뉴 추천 입력 보존·무료 AI 초기화 시각·등록 초안 저장·진행 중 추천 기억·늦은 목록 합치기 테스트 (Phase 94, `src/test`)
+
+- **`Phase94PoliciesTest`(8개, 순수 JVM)**: 무료 AI 없음 안내에 초기화 시각 붙임·시각을 모르거나 공백이면 마침표 문구(`NoFreeAiNotice`), 고른 재료 id·GPS 좌표 저장 변환 왕복·좌표 없음은 저장 안 함(`SelectedIdsSaver`·`GpsCoordsSaver`), 등록 초안이 답변 글·대기열·입력값·추가 묶음·기본 장소를 저장하고 사진 바이트는 빼고 되살림·가져온 뒤 고친 것도 유지(`AddItemDraftState.toSnapshot`·`restoreFrom`, `AddItemDraftSaved`), 크기 상한을 넘으면 답변 글·대기열을 빼고 그래도 넘으면 저장 안 함, 깨진 JSON 무시, 24시간 지난 진행 중 추천 기억 버림·같은 가구이고 생성 중이 아닐 때만 자동으로 이어서 확인(`PendingMenuRestorePolicy`), 새로고침 시작 뒤 성공한 추천이 늦은 응답에 없으면 남김·요청 전에 끝났거나 응답에 있으면 서버 목록·초기화 뒤에는 서버 목록(`MenuListFreshness`).
+- **`Phase94SavedStateTest`(2개, Robolectric)**: `SavedStateHandle` 저장(`savedStateProvider().saveState()`) → 새 handle(`createHandle`)로 등록 초안 복원(사진 없음), `AiMenuPreferences` 진행 중 추천 기억 저장·읽기·삭제(엔진 선호는 유지).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase94PoliciesTest' --tests '*Phase94SavedStateTest'`
+- 다른 탭에 다녀오기·회전·`활동 유지 안 함`으로 메뉴 추천 조건·재료 선택 유지, 앱 종료 뒤 진행 중 추천 이어서 확인, 체크박스·스위치·버튼의 TalkBack 이름과 48dp, 링크 열 앱 없음 안내는 실기기에서 확인합니다(Compose 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -384,6 +391,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 94 반영** — 3.20절 신설(10개: `Phase94PoliciesTest` 8, `Phase94SavedStateTest` 2). 전체 `testDebugUnitTest` 473개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase94PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase94SavedStateTest.kt`)
 - **2026-12-15**: **Phase 92 반영** — 3.18절 신설(16개: `Phase92PoliciesTest` 13, `Phase92ShoppingGoneTest` 3). 전체 `testDebugUnitTest` 463개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase92PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase92ShoppingGoneTest.kt`)
 - **2026-12-15**: **Phase 91 반영** — 통합 7개(`phase91_hardening.rs`: 본문·배열·쿼리 `%00` NUL 문자 `422 string_pattern_mismatch`(장보기·품목·장소·카테고리·가구·참여·의견·진단·가입·닉네임), 장보기 두 번 삭제 시 두 번째 `404`·`DELETED` 1개, 장보기 수정 시 다른 필드 유지, 행 잠금·카테고리 삭제 중 수정은 기다린 뒤 최신 값으로 계산(구매 체크 유지·삭제된 카테고리 되살리지 않음), 가구 잠금 대기 중 초대 삭제 `404 INVALID_INVITE_CODE`·만료 `INVITE_CODE_EXPIRED`, 사용자당 가구 20개·참여 `409 HOUSEHOLD_LIMIT_REACHED`, 가구당 장보기 500개 `409 SHOPPING_LIMIT_REACHED`), 단위 테스트에 NUL 길이 검사 확인 추가. 동시성 2개는 수정 전 코드로 PostgreSQL에서 실패함을 확인. 단위 71개 + 통합 233개 = 304개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 90 반영** — 통합 4개(`phase90_auth.rs`: 동시에 몰린 틀린 시도 12건 중 5건만 검사·7건 `ACCOUNT_LOCKED`·잠긴 뒤 맞는 비밀번호도 `429`, 상한 직전 성공 시 횟수·잠금 초기화, 해시 차례 대기 초과 `503 AUTH_BUSY`, 가입 마감 시 틀린 코드도 `REGISTRATION_CLOSED`), 단위 2개(운영 설정 범위·보호 장치 끄기 거부와 짧은 워커 토큰 경고, 레이트리밋 버킷별 키 상한·IPv6 /64 묶음). 단위 71개 + 통합 226개 = 297개, SQLite·PostgreSQL 16 각각 통과.

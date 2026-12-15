@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fridge.manager.BuildConfig
@@ -105,6 +106,8 @@ class MainViewModel @Inject constructor(
     private val aiMenuPreferences: AiMenuPreferences,
     private val networkAvailabilityMonitor: NetworkAvailabilityMonitor,
     private val sessionEvents: SessionEvents,
+    // Phase 94: 등록 탭 초안(AI 가져오기 대기열 포함)을 프로세스 종료 뒤에도 되살린다
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     /** Phase 53: D-day 기준 날짜(KST). 화면 복귀 시 [onAppStart] 로 갱신한다. */
@@ -286,6 +289,9 @@ class MainViewModel @Inject constructor(
     ) { pending, hhId -> pending != null && pending.householdId == hhId }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** Phase 94: 늦게 도착한 추천 목록 새로고침이 방금 끝난 추천을 지우지 않게 한다. */
+    private val menuListFreshness = MenuListFreshness()
+
     /** Phase 84: 화면에 보이는 동안 다음 KST 자정에 D-day 기준 날짜를 다시 계산하는 작업 */
     private var midnightTickJob: Job? = null
 
@@ -293,6 +299,52 @@ class MainViewModel @Inject constructor(
         checkServerConnectionOnLaunch()
         observeReconnectForSync()
         observeSessionExpiry()
+        restoreAndPersistPendingMenuRecommendation()
+    }
+
+    /**
+     * Phase 94: 진행 중 AI 추천 기억을 설정 저장소에 남겨, 확인 중 앱이 종료돼도 다시 켰을 때 새로 요청하지 않고
+     * 이어서 확인한다. 지금 고른 가구와 같으면 바로 이어서 확인하고, 아니면 그 가구로 돌아가 `다시 시도`할 때 확인한다.
+     */
+    private fun restoreAndPersistPendingMenuRecommendation() {
+        viewModelScope.launch {
+            val saved = runCatchingCancellable { aiMenuPreferences.readPendingRecommendation() }.getOrNull()
+            var resumeHouseholdId: Long? = null
+            if (saved != null) {
+                if (!PendingMenuRestorePolicy.isFresh(saved.savedAtMs, System.currentTimeMillis())) {
+                    runCatchingCancellable { aiMenuPreferences.clearPendingRecommendation() }
+                } else if (pendingMenuRecommendation.pending.value == null) {
+                    pendingMenuRecommendation.track(saved.householdId, saved.recommendationId)
+                    resumeHouseholdId = saved.householdId
+                }
+            }
+            launch {
+                // 기억이 바뀔 때마다 저장소에 반영(끝나거나 로그아웃하면 지움)
+                pendingMenuRecommendation.pending.collect { entry ->
+                    runCatchingCancellable {
+                        if (entry == null) {
+                            aiMenuPreferences.clearPendingRecommendation()
+                        } else {
+                            // 되살린 기억은 처음 저장한 시각을 유지한다(다시 켤 때마다 오래된 기억이 새로워지지 않게)
+                            val savedAt = saved?.takeIf {
+                                it.householdId == entry.householdId && it.recommendationId == entry.recommendationId
+                            }?.savedAtMs ?: System.currentTimeMillis()
+                            aiMenuPreferences.setPendingRecommendation(
+                                entry.householdId,
+                                entry.recommendationId,
+                                savedAt,
+                            )
+                        }
+                    }
+                }
+            }
+            if (resumeHouseholdId != null) {
+                val currentHh = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
+                if (PendingMenuRestorePolicy.shouldAutoResume(resumeHouseholdId, currentHh, _isGeneratingMenu.value)) {
+                    resumePendingMenuRecommendationOnStart()
+                }
+            }
+        }
     }
 
     /**
@@ -880,8 +932,11 @@ class MainViewModel @Inject constructor(
                 }
                 async {
                     runStepWithTimeout {
+                        val token = menuListFreshness.requestToken()
                         val list = repository.getMenuRecommendations(hhId)
-                        householdCheck.ifCurrent(hhId) { _menuRecommendations.value = list }
+                        householdCheck.ifCurrent(hhId) {
+                            _menuRecommendations.value = menuListFreshness.merge(list, _menuRecommendations.value, token)
+                        }
                     }
                 }
                 async {
@@ -1044,6 +1099,7 @@ class MainViewModel @Inject constructor(
         _latestCompletedMenuRecommendationId.value = null
         _aiUsage.value = null
         _freeQuotaNotice.value = null
+        menuListFreshness.reset()
         addItemDraft.reset()
     }
 
@@ -1253,6 +1309,12 @@ class MainViewModel @Inject constructor(
      * 등록 성공·초기화·로그아웃·가구 전환 시에만 비운다.
      */
     val addItemDraft = AddItemDraftState()
+
+    init {
+        // Phase 94: 프로세스 종료 뒤 되살린 초안(붙여 넣은 답변·대기열·입력값, 사진 제외)을 채우고,
+        // 저장할 때마다 지금 초안을 JSON 으로 넘긴다(100KB 를 넘으면 답변·대기열을 빼고, 그래도 넘으면 저장 안 함)
+        AddItemDraftSaved.attach(savedStateHandle, addItemDraft)
+    }
 
     fun createItem(
         request: CreateItemRequest,
@@ -1737,8 +1799,12 @@ class MainViewModel @Inject constructor(
     fun refreshMenuRecommendations() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
+            // Phase 94: 요청 뒤 성공으로 끝난 추천이 늦게 온 응답에 없으면 지우지 않는다
+            val token = menuListFreshness.requestToken()
             val list = repository.getMenuRecommendations(hhId)
-            if (isCurrentHousehold(hhId)) _menuRecommendations.value = list
+            if (isCurrentHousehold(hhId)) {
+                _menuRecommendations.value = menuListFreshness.merge(list, _menuRecommendations.value, token)
+            }
         }
         loadAiMenuStatus(hhId)
         loadAiUsage(hhId)
@@ -1800,6 +1866,7 @@ class MainViewModel @Inject constructor(
         selectedItemIds: List<Long> = emptyList(),
         fridgeOnly: Boolean = false,
         providerPreference: AiProviderPreference? = null,
+        resumeOnly: Boolean = false,
     ) {
         if (_isGeneratingMenu.value) return
         menuPollingJob?.cancel()
@@ -1808,6 +1875,8 @@ class MainViewModel @Inject constructor(
         // Phase 84: 확인이 끊긴 진행 중 추천이 있으면 새로 요청하지 않고 먼저 그 추천을 이어서 확인한다
         // (진행 중 추천이 이미 오늘 횟수를 썼을 수 있어 한도·엔진 확인보다 먼저)
         val resumeId = pendingMenuRecommendation.resumeIdFor(hhId)
+        // Phase 94: 앱을 다시 켰을 때 이어서 확인하는 경우 기억이 없으면 새로 요청하지 않는다
+        if (resumeOnly && resumeId == null) return@launch
         if (resumeId == null && _aiMenuStatus.value?.isDailyLimitReached == true) {
             val limit = _aiMenuStatus.value?.dailyLimit ?: 0
             _message.value = "오늘의 AI 메뉴 추천은 하루 ${limit}회까지 이용할 수 있습니다. 내일 0시(KST)에 초기화됩니다."
@@ -1831,6 +1900,11 @@ class MainViewModel @Inject constructor(
         try {
             runCatchingCancellable {
                 val resumed = resumeId?.let { id -> resumePendingMenuRecommendation(hhId, id) }
+                if (resumeOnly && resumed == null) {
+                    // Phase 94: 기억한 추천이 실패·삭제로 끝났으면 새로 요청하지 않고 목록만 다시 받는다
+                    refreshMenuRecommendations()
+                    return@launch
+                }
                 val initial = resumed ?: repository.generateMenuRecommendation(
                     householdId = hhId,
                     request = MenuRecommendationRequestDto(
@@ -1882,6 +1956,7 @@ class MainViewModel @Inject constructor(
                 }
                 when (finalResult.status) {
                     "SUCCEEDED" -> {
+                        menuListFreshness.markCompleted(finalResult.id)
                         _menuRecommendations.value = listOf(finalResult) +
                             _menuRecommendations.value.filterNot { it.id == finalResult.id }
                         // Phase 23: 화면이 방금 완료된 신규 추천을 즉시 자동 선택하도록 알림
@@ -2010,6 +2085,23 @@ class MainViewModel @Inject constructor(
             return null
         }
         return existing
+    }
+
+    /**
+     * Phase 94: 앱을 다시 켰을 때 설정 저장소에 기억된 진행 중 추천을 이어서 확인한다.
+     * 실패·삭제로 끝났으면 새로 요청하지 않는다(폼 값은 쓰이지 않음).
+     */
+    private fun resumePendingMenuRecommendationOnStart() {
+        generateMenuRecommendation(
+            servings = 2,
+            maxCookMinutes = null,
+            stylePreference = null,
+            prioritizeExpiring = true,
+            latitude = null,
+            longitude = null,
+            regionOverride = null,
+            resumeOnly = true,
+        )
     }
 
     /** Phase 84: 화면이 방금 완료된 추천으로 한 번 전환한 뒤 부른다(탭에 다시 들어와도 고른 추천을 바꾸지 않게). */
@@ -2152,5 +2244,8 @@ class MainViewModel @Inject constructor(
         _offlineEntry.value = false
         _householdRecheck.value = HouseholdRecheckState.Idle
         pendingMenuRecommendation.clearAll()
+        // Phase 94: 설정 저장소의 진행 중 추천 기억·늦은 목록 비교 기록도 지운다
+        runCatchingCancellable { aiMenuPreferences.clearPendingRecommendation() }
+        menuListFreshness.reset()
     }
 }

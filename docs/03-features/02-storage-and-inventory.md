@@ -168,6 +168,7 @@
 - **기한 유형**: `USE_BY`(소비기한)/`BEST_BEFORE`(유통기한)/`NONE`. 유형이 없거나 잘못된 경우 날짜가 있으면 `BEST_BEFORE`, 없으면 `NONE`으로 둡니다.
 - **여러 품목**: 첫 품목을 폼에 채우고 나머지는 대기열에 둡니다. 등록에 성공하면 다음 품목이 자동으로 채워지고(시트 유지), `이 품목 건너뛰기`로 지금 입력 중인 품목을 등록하지 않고 넘길 수 있습니다(Phase 88: 예전 `다음 품목: X [건너뛰기]`는 X가 아니라 지금 품목을 버려 헷갈렸음 → `지금 입력 중: 이름` 줄 옆에 두고, 다음 품목은 아래 줄에 표시. 가져온 뒤 고친 내용이 있으면 건너뛰기 전에 확인). 대기열은 Phase 27 초안 상태에 함께 보관되어 시트를 닫아도 유지됩니다.
 - **오류**: JSON을 찾을 수 없거나 이름이 있는 품목이 하나도 없으면 폼을 바꾸지 않고 시트 안에 오류 문구를 표시합니다.
+- **프로세스 종료 뒤 보존 (Phase 94)**: 사진을 찍으러 나간 사이 앱이 종료돼도 붙여 넣은 답변·남은 대기열·폼 입력값(추가 묶음·기본 장소 포함)을 되살립니다(`SavedStateHandle`, JSON). 사진 바이트·제출 중 표시·오류 문구는 저장하지 않으며, 100KB를 넘으면 답변·대기열을 빼고 저장합니다. 입력칸 라벨은 `AI 답변`.
 
 ### 2.3 검색 및 필터링
 - **검색**: 품목명 및 메모 키워드 검색 (Room 로컬 캐시 기반 즉시 필터링 + 서버 검색).
@@ -194,6 +195,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 94 — 등록 초안(AI 가져오기 답변·대기열·입력값, 사진 제외)을 `SavedStateHandle`에 JSON으로 보존(100KB 상한), 가져오기 입력칸 라벨 `AI 답변` | `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt` |
 | 2026-12-15 | Phase 92 — 탭·상세·수정 시트와 수정 입력값 `rememberSaveable` 보존, 수정 저장 중 표시·성공했을 때만 닫기·실패 시 입력 유지, 상세 `−`로 0 이하면 `모두 먹음으로 처리할까요?` 확인, 상세 `−`/`+` 48dp·이름, 이름 없는 입력칸 이름 부여, 검색어 공백 제거, 기한 날짜 해석 실패는 기한 없음, 쓰지 않는 `FreshItemCard` 삭제 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/CalculateDDayUseCase.kt` |
 | 2026-12-15 | Phase 88 — 장소·카테고리 위·아래 이동(형제 목록 0부터 다시 매김·바뀐 것만 전송·연타 막음·끝나면 다시 받음), 새 장소 `sort_order` 미전송, 장소 아이콘 `기본(유형 따라)`·바뀐 경우만 전송·`""`로 지움, 삭제 안내 문구(소비·폐기 기록 보존)·`409` 때 다시 선택·마지막 장소 삭제 막음, 사진 선택 번호(늦은 결과·지운 뒤 결과 버림), 카메라·앨범 실행 실패 안내·하루 지난 촬영 임시 파일 정리, AI 가져오기 `이 품목 건너뛰기`·전체 경로 장소 매칭 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase88Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/media/PhotoPickSequencer.kt`, `android/app/src/main/java/com/fridge/manager/core/media/CameraTempFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/AiItemImport.kt` |
 | 2026-12-15 | Phase 86: 새 장소 정렬 순서 기본값, `cascade` 삭제 소비·폐기 기록 보존, 마지막 장소 `409 LAST_LOCATION` | `server/src/routes/locations.rs` |

@@ -18,6 +18,7 @@ import java.time.LocalDate
  *
  * `MainViewModel` 이 소유하므로 다른 탭에 다녀오거나 동기화로 목록이 갱신되어도
  * 입력이 유지된다(앱 프로세스가 살아 있는 동안). 등록 성공·`초기화`·로그아웃·가구 전환 시에만 비운다.
+ * Phase 94: 프로세스가 종료돼도 [toSnapshot]·[restoreFrom] 으로 `SavedStateHandle` 에 보존한다(사진 바이트 제외).
  *
  * `locationId` / `category` 가 `null` 이면 "사용자가 아직 고르지 않음"을 뜻하며, 화면이
  * [resolveLocationId] / [resolveCategory] 로 기본값을 정한다.
@@ -313,6 +314,102 @@ class AddItemDraftState(
     fun reset() {
         clearFields()
         defaultLocationId = null
+    }
+
+    /**
+     * Phase 94: 프로세스 종료 뒤 되살리기 위한 저장 형태. 사진 바이트·제출 중 표시·오류 문구는 넣지 않는다.
+     */
+    fun toSnapshot(): AddItemDraftSnapshot = AddItemDraftSnapshot(
+        defaultLocationId = defaultLocationId,
+        name = name,
+        locationId = locationId,
+        category = category,
+        quantity = quantity,
+        unit = unit,
+        unitEdited = unitEdited,
+        expiryType = expiryType,
+        editedExpiryDate = editedExpiryDate,
+        memo = memo,
+        scanModeName = scanModeName,
+        extraLots = extraLots.map { SavedLotRow(it.quantity, it.expiryDate) },
+        importText = importText,
+        importNotice = importNotice,
+        importQueue = importQueue.map {
+            SavedImport(
+                name = it.name,
+                categoryCode = it.categoryCode,
+                locationId = it.locationId,
+                quantity = it.quantity,
+                unit = it.unit,
+                expiryType = it.expiryType,
+                expiryDate = it.expiryDate,
+                memo = it.memo,
+            )
+        },
+        importedBaseline = importedSnapshot?.let { b ->
+            SavedImportBaseline(
+                name = b.name,
+                category = b.category,
+                locationId = b.locationId,
+                quantity = b.quantity,
+                unit = b.unit,
+                expiryType = b.expiryType,
+                expiryDate = b.expiryDate,
+                memo = b.memo,
+                hasPhotos = b.hasPhotos,
+                extraLots = b.extraLots.map { SavedLotRow(it.quantity, it.expiryDate) },
+            )
+        },
+    )
+
+    /** Phase 94: [toSnapshot] 으로 저장한 값을 되살린다(사진은 없음). */
+    fun restoreFrom(snapshot: AddItemDraftSnapshot) {
+        defaultLocationId = snapshot.defaultLocationId
+        name = snapshot.name
+        locationId = snapshot.locationId
+        category = snapshot.category
+        quantity = snapshot.quantity
+        unit = snapshot.unit
+        unitEdited = snapshot.unitEdited
+        expiryType = snapshot.expiryType
+        editedExpiryDate = snapshot.editedExpiryDate
+        memo = snapshot.memo
+        scanModeName = snapshot.scanModeName
+        photos = null
+        photoPicks.invalidate()
+        extraLots = snapshot.extraLots.map { LotDraftRow(it.quantity, it.expiryDate) }
+        importText = snapshot.importText
+        importError = null
+        importNotice = snapshot.importNotice
+        importQueue = snapshot.importQueue.map {
+            ResolvedItemImport(
+                name = it.name,
+                categoryCode = it.categoryCode,
+                locationId = it.locationId,
+                quantity = it.quantity,
+                unit = it.unit,
+                expiryType = it.expiryType,
+                expiryDate = it.expiryDate,
+                memo = it.memo,
+            )
+        }
+        isSubmitting = false
+        submitError = null
+        importedSnapshot = snapshot.importedBaseline?.let { b ->
+            ImportedFormSnapshot(
+                name = b.name,
+                category = b.category,
+                locationId = b.locationId,
+                quantity = b.quantity,
+                unit = b.unit,
+                expiryType = b.expiryType,
+                expiryDate = b.expiryDate,
+                memo = b.memo,
+                // 사진은 되살리지 않으므로 기준도 사진 없음으로 맞춘다(사진만 빠졌다고 고친 것으로 보지 않게)
+                hasPhotos = false,
+                extraLots = b.extraLots.map { LotDraftRow(it.quantity, it.expiryDate) },
+            )
+        }
     }
 
     private fun defaultExpiryDate(): String = today().plusDays(DEFAULT_EXPIRY_DAYS).toString()
