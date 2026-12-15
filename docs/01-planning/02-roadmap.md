@@ -1560,7 +1560,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **회전 시 수정 시트 새 사진 삭제(중간~높음)**: Android 10 이상에서는 화면 정리 시점에 `isDestroyed`가 아직 거짓이라 회전 중에도 캐시 파일을 지워 복원 시 새 사진이 사라짐 → 구성 변경 중이면 먼저 보존, 시스템이 끝내지 않고 정리할 때도 보존
   - 결과: `EditSheetPhotoFiles.shouldDeleteOnDispose`를 `!changingConfigurations && (finishing || !activityDestroyed)`로 바꾸고, `activityDestroyed`에 `isDestroyed` 또는 수명 주기 `DESTROYED`를 넘김. 테스트에 Android 10+ 회전(`isDestroyed` 거짓·구성 변경) 경우 추가.
 - [x] **처리 안 된 중복 키 로그(낮음~중간, 서버)**: Phase 119 이후 처리하지 않는 중복 키 충돌도 debug로만 남아 500의 원인을 알 수 없음 → 공통 변환은 경고 수준, 직접 처리하는 두 곳만 조용히
-  - 결과: `From<sqlx::Error>`의 중복 키 기록을 `warn`으로(제약 이름만, 값 없음). 응답은 그대로 500 `DatabaseError`.
+  - 결과: `From<sqlx::Error>`의 중복 키 기록을 `warn`으로(제약 이름만, 값 없음). 응답은 그대로 500 `DatabaseError`. 직접 처리하는 두 곳(가입·카테고리)도 변환 시점에 warn이 남음(Phase 126에서 그대로 두기로 함).
 - [x] **사진 요청 동시 한도(낮음)**: 사진 클라이언트가 API와 같은 디스패처를 써 호스트당 16개 한도를 함께 씀 → 사진 전용 디스패처
   - 결과: `@Named("media")` 클라이언트에 전용 `Dispatcher`(호스트당 6개).
 - [x] **https 올림 포트(낮음)**: `http://host:80`을 `https://host:80`으로 바꿔 연결 실패 → 80 포트는 지움
@@ -1606,11 +1606,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 126: Phase 123~125 회귀 검토 보완 — 80 포트 제거 시 이중 인코딩, 워커 실패 로그의 모델 출력, ssh 유지 시간 (Android·워커·배포)
 2026-12-15 Phase 123~125 회귀 검토 결과입니다. 회전 시 사진 보존 판정·사진 전용 디스패처·운영 stub 경고·워커 이미지 권한(가상 환경 읽기 가능, `/app` 쓰기 없음)·다이소 상한·호출 수 상한·워크플로 게이트·서명 env·SSH 키 정리는 문제 없음.
-- [ ] **80 포트 제거 시 이중 인코딩(낮음~중간)**: `URI` 7인자 생성자가 이미 인코딩된 `%`를 다시 인코딩해 `%20`이 `%2520`이 됨 → 원문 문자열에서 `:80`만 지움, 퍼센트 인코딩 테스트
-- [ ] **워커 실패 로그의 모델 출력(낮음)**: 출력 검증 오류의 요약에 `input_value='…메뉴…'`가 남음 → 출력 검증 계열 예외는 종류만 기록
-- [ ] **ssh 유지 시간(낮음)**: `ServerAliveCountMax 4`(약 2분)는 1GB VM이 `docker load` 중 응답이 늦을 때 원격 배포를 끊을 수 있음 → 10(약 5분)
-- [ ] **중복 키 기록 문구(낮음, 문서)**: 직접 처리하는 두 곳도 변환 시점에 warn이 남음 — 드물고 값이 없어 그대로 두고 Phase 123 결과 문구를 실제 동작으로 고침
-- [ ] **테스트**: Android JVM 단위 테스트, 워커 pytest, 워크플로 YAML 파싱
+- [x] **80 포트 제거 시 이중 인코딩(낮음~중간)**: `URI` 7인자 생성자가 이미 인코딩된 `%`를 다시 인코딩해 `%20`이 `%2520`이 됨 → 원문 문자열에서 `:80`만 지움, 퍼센트 인코딩 테스트
+  - 결과: `toSafeExternalHttpsUrl`이 원문 권한부에서 `:80`만 지우고 나머지(경로·쿼리·조각·사용자 정보)는 원문 그대로. `Phase123UrlPortTest`에 `%20`·`%EA%B9%80%26`·`u%40x@` 경우 추가.
+- [x] **워커 실패 로그의 모델 출력(낮음)**: 출력 검증 오류의 요약에 `input_value='…메뉴…'`가 남음 → 출력 검증 계열 예외는 종류만 기록
+  - 결과: `_failure_log_hint` — 예외 사슬에 `StructuredOutputError`·pydantic `ValidationError`·`ValueError`가 있으면 요약 대신 `-`, 그 밖은 가린 요약. 테스트 1개 추가.
+- [x] **ssh 유지 시간(낮음)**: `ServerAliveCountMax 4`(약 2분)는 1GB VM이 `docker load` 중 응답이 늦을 때 원격 배포를 끊을 수 있음 → 10(약 5분)
+  - 결과: 세 워크플로 SSH 설정의 `ServerAliveCountMax`를 10(약 5분)으로.
+- [x] **중복 키 기록 문구(낮음, 문서)**: 직접 처리하는 두 곳도 변환 시점에 warn이 남음 — 드물고 값이 없어 그대로 두고 Phase 123 결과 문구를 실제 동작으로 고침
+  - 결과: Phase 123 결과 문구에 실제 동작(직접 처리하는 곳도 warn 기록)을 적음.
+- [x] **테스트**: Android JVM 단위 테스트, 워커 pytest, 워크플로 YAML 파싱
+  - 결과: Android `testDebugUnitTest` 672개 통과·`assembleDebug` 성공, 워커 ruff·pytest 70개 통과, 워크플로 YAML 파싱.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1618,6 +1623,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 126 구현** — `http://…:80` https 올림에서 이중 인코딩 제거, 워커 실패 로그에서 출력 검증 오류 요약 생략, ssh `ServerAliveCountMax` 10, Phase 123 중복 키 문구 정정. (`android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `legacy/fastapi-server/app/worker.py`, `.github/workflows/deploy-android-apk.yml`, `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 126 등록(구현 전)** — Phase 123~125 회귀 검토: 80 포트 제거 시 이중 인코딩, 워커 실패 로그의 모델 출력, ssh 유지 시간, 중복 키 기록 문구. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 125 구현** — APK 배포를 main·main에 포함된 `v*` 태그로 제한, 작업 시간 제한·ssh 연결 유지 설정, 서명 비밀번호 `-P` 인자 제거, 체크아웃 토큰 미보관, APK 작업 SSH 키를 VM 배포 직후 삭제. (`.github/workflows/deploy-android-apk.yml`, `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/02-android-setup.md`)
 - **2026-12-15**: **Phase 125 등록(구현 전)** — GitHub 워크플로 검토: APK 배포 브랜치 제한, 작업 시간 제한·ssh 유지, 서명 비밀번호 인자, 체크아웃 토큰, SSH 키 정리 시점. (`docs/01-planning/02-roadmap.md`)

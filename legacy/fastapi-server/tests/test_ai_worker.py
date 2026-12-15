@@ -1127,6 +1127,26 @@ def test_failure_log_has_type_and_scrubbed_hint_without_traceback(
     assert failure.exc_info is not None
 
 
+
+def test_failure_log_omits_model_output_for_output_validation_errors(
+    worker_client: TestClient,
+    worker_env: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Phase 126: 출력 검증 계열 예외는 요약(모델 출력 포함 가능) 없이 종류만 남긴다."""
+
+    def fail(_captured: dict[str, Any]) -> None:
+        raise ValueError("input_value='김치찌개 비밀메뉴'")
+
+    worker_env["action"] = fail
+    with caplog.at_level(logging.INFO, logger="app.worker"):
+        worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+    failure = next(
+        r for r in caplog.records if r.name == "app.worker" and "pipeline failed" in r.getMessage()
+    )
+    assert "ValueError" in failure.getMessage()
+    assert "김치찌개" not in failure.getMessage()
+
 def test_client_disconnect_while_reading_body_is_quiet_and_releases_slot(
     worker_env: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,

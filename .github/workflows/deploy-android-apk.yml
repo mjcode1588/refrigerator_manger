@@ -267,7 +267,7 @@ jobs:
           printf '%s\n' "${OCI_SSH_KEY}" > ~/.ssh/oci_key
           chmod 600 ~/.ssh/oci_key
           # Phase 125: VM 연결이 끊겨도 작업이 오래 멈추지 않게
-          printf 'Host *\n  ConnectTimeout 20\n  ServerAliveInterval 30\n  ServerAliveCountMax 4\n' >> ~/.ssh/config
+          printf 'Host *\n  ConnectTimeout 20\n  ServerAliveInterval 30\n  ServerAliveCountMax 10\n' >> ~/.ssh/config
           chmod 600 ~/.ssh/config
           if [ -n "${OCI_SSH_KNOWN_HOSTS:-}" ]; then
             printf '%s\n' "${OCI_SSH_KNOWN_HOSTS}" > ~/.ssh/known_hosts

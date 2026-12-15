@@ -10,6 +10,12 @@ class Phase123UrlPortTest {
         assertEquals("https://shop.test/p?q=1#a", toSafeExternalHttpsUrl("http://shop.test:80/p?q=1#a"))
         // 다른 포트는 원문 그대로
         assertEquals("https://shop.test:8443/p", toSafeExternalHttpsUrl("http://shop.test:8443/p"))
+        // Phase 126: 이미 인코딩된 문자는 다시 인코딩하지 않음
+        assertEquals(
+            "https://shop.test/a%20b?q=%EA%B9%80%26x#f%20g",
+            toSafeExternalHttpsUrl("http://shop.test:80/a%20b?q=%EA%B9%80%26x#f%20g"),
+        )
+        assertEquals("https://u%40x@shop.test/p", toSafeExternalHttpsUrl("http://u%40x@shop.test:80/p"))
         // https 443은 손대지 않음
         assertEquals("https://shop.test:443/p", toSafeExternalHttpsUrl("https://shop.test:443/p"))
     }

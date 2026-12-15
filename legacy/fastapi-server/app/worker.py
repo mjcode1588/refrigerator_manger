@@ -141,6 +141,16 @@ def default_deadline_seconds() -> float:
     return 2.0 * max(1, int(settings.ai_menu_timeout_seconds))
 
 
+
+def _failure_log_hint(exc: BaseException) -> str:
+    """Phase 126: 실패 로그 요약. LLM 출력 검증 계열(`StructuredOutputError`, pydantic
+    `ValidationError`, JSON·값 오류 = `ValueError`)은 메시지에 모델 출력(메뉴·재료 이름)이 섞이므로
+    요약 없이 `-`만 남기고, 그 밖은 비밀값을 가린 요약을 남긴다."""
+    for err in menu_agent._exception_chain(exc):
+        if isinstance(err, (menu_agent.StructuredOutputError, ValidationError, ValueError)):
+            return "-"
+    return menu_agent._scrub_error_hint(exc)
+
 def _usage_entry_json(entry: UsageEntry) -> dict[str, Any]:
     return {
         "provider": entry.provider,
@@ -305,7 +315,7 @@ def run_deepagents(
             elapsed_ms,
             request_id,
             type(exc).__name__,
-            menu_agent._scrub_error_hint(exc),
+            _failure_log_hint(exc),
             exc_info=exc if logger.isEnabledFor(logging.DEBUG) else None,
         )
         classified = menu_agent._classify_ai_exception(

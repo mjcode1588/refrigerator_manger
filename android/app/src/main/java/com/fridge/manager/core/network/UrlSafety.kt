@@ -19,12 +19,15 @@ fun toSafeExternalHttpsUrl(url: String?): String? {
     val scheme = rawScheme.lowercase()
     if (scheme != "http" && scheme != "https") return null
     if (uri.host.isNullOrBlank()) return null
+    val rest = trimmed.substring(rawScheme.length) // "://…" 원문
     if (scheme == "http" && uri.port == 80) {
-        // Phase 123: http 기본 포트(80)를 그대로 두면 https 연결이 실패하므로 지운다
-        return runCatching {
-            URI("https", uri.rawUserInfo, uri.host, -1, uri.rawPath, uri.rawQuery, uri.rawFragment).toString()
-        }.getOrNull()
+        // Phase 123: http 기본 포트(80)를 그대로 두면 https 연결이 실패하므로 지운다.
+        // Phase 126: URI로 다시 조립하면 이미 인코딩된 %가 또 인코딩되므로 원문 권한부에서 ":80"만 지운다.
+        val authority = uri.rawAuthority ?: return null
+        val start = rest.indexOf(authority).takeIf { it >= 0 } ?: return null
+        val strippedAuthority = authority.removeSuffix(":80")
+        return "https" + rest.substring(0, start) + strippedAuthority + rest.substring(start + authority.length)
     }
     // 스킴 뒤(":" 부터)는 원문 그대로 둔다
-    return "https" + trimmed.substring(rawScheme.length)
+    return "https" + rest
 }
