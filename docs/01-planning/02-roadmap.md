@@ -1321,12 +1321,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
 - 보류: 개발 로그인 동시 같은 별명 500(개발 전용), 합치기 단위 대소문자, SQLite `LOWER()` 영문 외 차이
 
+### Phase 110: 재고 검색 NFC·이름 정렬, 월 바뀜 리포트, 지워진 장소·카테고리 필터, 폐기 확인 최신 상태, 목록 키·접근성, 묶음 표시 (Android)
+2026-12-15 재고 목록·월별 리포트 화면 검토 결과입니다. D-day·임박순 정렬·묶음 합계와 대표 기한·수량 소수 표시·목록 키 충돌·빈 화면 안내는 문제 없음.
+- [ ] **검색 NFC·이름 정렬(중간)**: macOS·iOS에서 붙여 넣은 분리형 한글 이름이 검색에 안 걸리고 이름순에서 맨 앞으로 감, 대소문자 구분 정렬 → 검색 비교를 NFC로, 이름순은 한국어 정렬 규칙(`Collator`)
+- [ ] **월 바뀜 리포트(중간)**: 앱을 켜 둔 채 KST 월이 바뀌어도 지난달 리포트가 남음 → 자정·앱 시작 때 월이 바뀌었으면 리포트 다시 불러오기
+- [ ] **지워진 장소·카테고리 필터(낮음)**: 선택한 장소·카테고리를 지우면 목록이 비고 아무 칩도 선택 안 된 상태, `임박` 필터는 가구를 바꿔도 남음 → 없어진 값은 선택 해제, 가구가 바뀌면 `임박` 해제
+- [ ] **폐기 확인 최신 상태(낮음)**: 폐기 확인 창이 열린 사이 다른 구성원이 처리하면 409 실패 → 확인 창은 현재 목록에서 품목을 다시 찾고 없으면 닫음
+- [ ] **목록 키·접근성(낮음)**: 상단 줄·장소 탭에 키가 없어 동기화 배너가 뜨면 가로 스크롤 초기화, 검색 닫기·헤더 버튼·묶음 펼치기의 역할·크기 → 키 지정, 버튼 역할·48dp
+- [ ] **묶음 표시(낮음)**: 목록 카드에 묶음 여러 개·개봉 표시가 없음(만들어 둔 표시 함수가 쓰이지 않음) → 이름 옆 표시
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 110 등록(구현 전)** — 재고 목록·월별 리포트 검토: 검색 NFC·이름 정렬, 월 바뀜 리포트, 지워진 장소·카테고리 필터, 폐기 확인 최신 상태, 목록 키·접근성, 묶음 표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 109 등록(구현 전)** — 서버 텍스트 입력 검토: AI 장보기 수량 검사, 한글 NFC, 보이지 않는 문자·제어 문자, 날짜 범위, 카테고리 대소문자, 공백 제거 순서. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 108 구현(Android)** — 등록 탭 사진 압축을 뷰모델 범위에서 실행하고 성공·실패·취소 모든 길에서 압축 중 표시 해제·촬영 임시 파일 삭제(수정 시트 선택기도 같은 규칙), `등록 중`을 첫 일시 중단 전에 켜 빠른 두 번 누름 방지(묶음 추가 포함, 가구 없음이면 해제), 사진 오류는 앱 예외·알려진 압축 오류만 원문·그 밖은 `이미지를 처리할 수 없습니다.`, 수정 시트 새 사진을 회전에도 유지(합계 400KB 이하). 테스트 7개 추가(전체 562개). 서버 사진 크기 한도 항목은 별도. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase108Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 108 등록(구현 전)** — 품목 등록·사진 흐름 검토: 압축 중 화면 이탈 시 등록 버튼 멈춤, 등록 두 번 누름, 사진 오류 원문, 수정 시트 새 사진 회전, 사진 크기 한도 설정. (`docs/01-planning/02-roadmap.md`)
