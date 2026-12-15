@@ -723,6 +723,52 @@ async fn no_fridge_only_menu_found_sync_422_and_async_failed_without_quota() {
     assert_eq!(retry.status, 201);
 }
 
+fn panicking_stub(
+    _inv: &[fridge_server::ai::agent::InventoryRow],
+    _req: &fridge_server::ai::schema::MenuRecommendationRequest,
+    _region: &str,
+    _marts: Option<&str>,
+) -> AgentOutput {
+    panic!("stub pipeline exploded");
+}
+
+/// Phase 68: 파이프라인이 패닉해도 작업이 `RUNNING`으로 남지 않고 `FAILED`로 기록되며 오늘 횟수에 잡히지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pipeline_panic_marks_job_failed_sync_and_async() {
+    let mut app = TestApp::with_settings(stub_settings).await;
+    reconfigure(
+        &mut app,
+        |_| {},
+        |s| {
+            Fakes::new(AgentOutput::default(), None)
+                .services(s)
+                .with_stub_generator(Arc::new(panicking_stub))
+        },
+    );
+    let (_, token, hh) = new_user_household(&app, "패닉유저", "패닉가구").await;
+
+    let r = app
+        .post(&menu_url(hh), Some(&token), json!({"servings": 2}))
+        .await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    let history = app.get(&menu_url(hh), Some(&token)).await.json();
+    assert_eq!(history[0]["status"], "FAILED");
+    assert_eq!(history[0]["error_code"], "AI_RECOMMENDATION_FAILED");
+
+    let r = app
+        .post(
+            &format!("{}?async_mode=true", menu_url(hh)),
+            Some(&token),
+            json!({"servings": 2}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let detail = wait_job(&app, &token, hh, r.json()["id"].as_i64().unwrap()).await;
+    assert_eq!(detail["status"], "FAILED");
+    assert_eq!(detail["error_code"], "AI_RECOMMENDATION_FAILED");
+    assert_eq!(status(&app, &token, hh).await["used_today"], 0);
+}
+
 #[tokio::test]
 async fn async_mode_running_record_exposes_selected_context() {
     let app = TestApp::with_settings(stub_settings).await;

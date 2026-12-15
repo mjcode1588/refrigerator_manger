@@ -1,6 +1,7 @@
 //! `app/api/routers/menu_recommendations.py` 포팅.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use axum::extract::{FromRequestParts, RawQuery, State};
@@ -10,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use futures::FutureExt;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Value, json};
@@ -589,13 +591,15 @@ async fn execute_recommendation(
     payload: &MenuRecommendationRequest,
     progress: Option<&dyn ProgressSink>,
 ) -> AppResult<()> {
-    let result: AppResult<()> = async {
+    let job = async {
         let mut tx = state.db.begin().await?;
         let household = load_household(&mut tx, household_id, false).await?;
         let items = load_active_items(&mut tx, household_id).await?;
         tx.commit().await?;
 
-        let store: Arc<dyn UsageStore> = Arc::new(DbUsageStore { db: state.db.clone() });
+        let store: Arc<dyn UsageStore> = Arc::new(DbUsageStore {
+            db: state.db.clone(),
+        });
         let mut ctx = AiUsageContext::new(
             state.settings.clone(),
             store,
@@ -608,7 +612,9 @@ async fn execute_recommendation(
         let deadline = state.settings.ai_menu_job_deadline();
         let generated = tokio::time::timeout(
             deadline,
-            generate_menu_recommendation(&state.ai, &household, &items, payload, progress, &mut ctx),
+            generate_menu_recommendation(
+                &state.ai, &household, &items, payload, progress, &mut ctx,
+            ),
         )
         .await;
         let (output, model_name) = match generated {
@@ -658,8 +664,24 @@ async fn execute_recommendation(
         )
         .await?;
         tx.commit().await
-    }
-    .await;
+    };
+    // Phase 68: 파이프라인이 패닉해도 작업을 `RUNNING`으로 남기지 않고 `FAILED`로 기록한다
+    // (비동기 작업은 패닉하면 그대로 사라지고, 동기 요청은 `500`만 돌려주던 문제). 사용량 예약은
+    // `AiUsageContext`가 사라질 때 해제된다.
+    let result: AppResult<()> = match AssertUnwindSafe(job).catch_unwind().await {
+        Ok(r) => r,
+        Err(panic) => {
+            let what = panic
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_string());
+            Err(AppError::internal(
+                format!("AI menu job {recommendation_id} panicked: {what}"),
+                "Panic",
+            ))
+        }
+    };
     if let Err(e) = &result {
         if matches!(e.kind, ErrorKind::Internal { .. }) {
             tracing::error!(

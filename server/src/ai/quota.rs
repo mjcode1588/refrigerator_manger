@@ -578,6 +578,42 @@ pub struct AiUsageContext {
     held: std::sync::Mutex<Vec<Reservation>>,
 }
 
+/// Phase 68: 실행 컨텍스트가 해제되지 않은 예약을 남긴 채 사라지면(패닉 등) 레지스트리에서 지운다.
+/// 메모리 예약은 만료가 없어, 남겨 두면 프로세스 재시작 전까지 버킷 사용량이 부풀어 한도를 막는다.
+/// 정상 경로는 `release`·`settle_abandoned_reservations`로 이미 비워 두므로 여기서 할 일이 없다.
+impl Drop for AiUsageContext {
+    fn drop(&mut self) {
+        let held = std::mem::take(
+            self.held
+                .get_mut()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        if held.is_empty() {
+            return;
+        }
+        let ids: Vec<u64> = held.iter().map(|r| r.id).collect();
+        tracing::warn!(
+            "AI usage context dropped with {} unreleased reservation(s); releasing",
+            ids.len()
+        );
+        if let Ok(mut state) = self.reservations.state.try_lock() {
+            for id in &ids {
+                state.entries.remove(id);
+            }
+            return;
+        }
+        let registry = self.reservations.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut state = registry.state.lock().await;
+                for id in ids {
+                    state.entries.remove(&id);
+                }
+            });
+        }
+    }
+}
+
 impl AiUsageContext {
     pub fn new(
         settings: Arc<Settings>,
@@ -1283,6 +1319,18 @@ mod tests {
         assert_eq!(rows[0].search_calls, 0);
         assert_eq!(c.settle_abandoned_reservations().await, 0);
         drop(kept);
+    }
+
+    #[tokio::test]
+    async fn dropped_context_releases_held_reservations() {
+        // Phase 68: 패닉 등으로 해제 없이 사라진 실행 컨텍스트의 예약이 레지스트리에 남지 않는다
+        let c = ctx(all_keys(), store(&[]), None);
+        let registry = c.reservations.clone();
+        let held = c.reserve(BUCKET_OPENAI_BULK, false).await.unwrap();
+        assert!(held.is_some());
+        assert_eq!(registry.len().await, 1);
+        drop(c);
+        assert!(registry.is_empty().await);
     }
 
     #[tokio::test]

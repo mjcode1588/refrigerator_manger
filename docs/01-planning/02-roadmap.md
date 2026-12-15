@@ -747,9 +747,9 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ### Phase 68: AI 메뉴 추천 패닉·예약 누수 (서버)
 2026-12-15 AI 파이프라인 교차 검토에서 확인한 항목입니다.
-- [ ] **유튜브 제목 패닉(높음)**: `html_unescape`가 엔티티 끝(`;`)을 바이트 12까지 잘라 찾아, 한글 제목(`엄마&#39;s 김치찌개`)에서 글자 중간을 잘라 패닉 → 작업이 `RUNNING`으로 남고 오늘 횟수에 잡히며, 사용량 예약이 프로세스 재시작까지 남아 버킷 사용량이 부풀어 오름 → 글자 단위로 찾기
-- [ ] **패닉 방어**: 비동기 추천 작업이 패닉하면 `FAILED`로 기록, 추천 실행 컨텍스트가 사라질 때 남은 사용량 예약 해제
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- [x] **유튜브 제목 패닉(높음)**: `html_unescape`가 엔티티 끝(`;`)을 바이트 12까지 잘라 찾아, 한글 제목(`엄마&#39;s 김치찌개`)에서 글자 중간을 잘라 패닉 → 작업이 `RUNNING`으로 남고 오늘 횟수에 잡히며, 사용량 예약이 프로세스 재시작까지 남아 버킷 사용량이 부풀어 오름 → 글자 단위로 찾기 — 수정 전 코드에서 테스트 패닉 확인
+- [x] **패닉 방어**: 비동기 추천 작업이 패닉하면 `FAILED`로 기록, 추천 실행 컨텍스트가 사라질 때 남은 사용량 예약 해제 — `execute_recommendation`에서 패닉을 잡아 `AI_RECOMMENDATION_FAILED`로 기록(동기·비동기 모두), `AiUsageContext` `Drop`에서 남은 예약 제거
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL — `html_unescape` 단위 테스트 보강, `dropped_context_releases_held_reservations`(단위), `pipeline_panic_marks_job_failed_sync_and_async`(통합). 수정 전 코드에서 셋 모두 실패 확인
 
 ### Phase 69: 새로고침이 방금 한 변경을 덮어쓰는 문제·성공 후 동기화 실패 (Android)
 2026-12-15 Android 데이터 계층 교차 검토에서 확인한 항목입니다.
@@ -759,8 +759,9 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`(CI)·`assembleDebug`
 
 ### Phase 70: 활동 기록 조회 인덱스 (서버)
-- [ ] **인덱스**: 활동 기록 목록은 `household_id` + `id` 역순 키셋 조회인데 인덱스는 `(household_id, created_at)`뿐 → 마이그레이션 `0015`로 `(household_id, id)` 인덱스 추가(PostgreSQL·SQLite)
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- [x] **인덱스**: 활동 기록 목록은 `household_id` + `id` 역순 키셋 조회인데 인덱스는 `(household_id, created_at)`뿐 → 마이그레이션 `0015_add_activity_household_ix`로 `(household_id, id)` 인덱스 추가(PostgreSQL·SQLite). PostgreSQL `EXPLAIN`에서 가구 전체 정렬 대신 인덱스 역순 읽기로 바뀜 확인
+- [x] **리비전 이름 길이**: 처음 붙인 이름(42자)이 `alembic_version.version_num VARCHAR(32)`를 넘어 PostgreSQL에서만 마이그레이션 실패(SQLite는 길이 미검사) → 30자로 바꾸고 모든 리비전 이름 32자 이하 단위 테스트 추가
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 

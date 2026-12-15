@@ -74,7 +74,9 @@ pub fn html_unescape(s: &str) -> String {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         let tail = &rest[pos..];
-        let Some(end) = tail[..tail.len().min(12)].find(';') else {
+        // Phase 68: 엔티티 끝(`;`)은 글자 12개 안에서 찾는다. 바이트로 자르면 한글 제목에서 글자 중간을 잘라 패닉.
+        let limit = tail.char_indices().nth(12).map_or(tail.len(), |(i, _)| i);
+        let Some(end) = tail[..limit].find(';') else {
             out.push('&');
             rest = &tail[1..];
             continue;
@@ -388,6 +390,14 @@ mod tests {
     fn unescape() {
         assert_eq!(html_unescape("김치찌개 &amp; 꿀팁"), "김치찌개 & 꿀팁");
         assert_eq!(html_unescape("a &#39;b&#x27; &bogus; &"), "a 'b' &bogus; &");
+        // Phase 68: 엔티티 뒤 12바이트 안에 한글이 걸려도 패닉하지 않는다
+        assert_eq!(html_unescape("엄마&#39;s 김치찌개"), "엄마's 김치찌개");
+        assert_eq!(html_unescape("&가나다라마바"), "&가나다라마바");
+        assert_eq!(html_unescape("&amp김치찌개;"), "&amp김치찌개;");
+        assert_eq!(
+            html_unescape("백종원 &quot;김치찌개&quot;"),
+            "백종원 \"김치찌개\""
+        );
     }
 
     #[test]

@@ -43,6 +43,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!("0012_add_item_lots"),
     migration!("0013_add_item_finished_at"),
     migration!("0014_add_media_uploads"),
+    migration!("0015_add_activity_household_ix"),
 ];
 
 pub fn head_revision() -> &'static str {
@@ -134,6 +135,20 @@ pub async fn run(db: &Db) -> anyhow::Result<Vec<&'static str>> {
 mod tests {
     use super::*;
     use crate::config::Settings;
+
+    #[test]
+    fn revision_names_fit_alembic_version_column() {
+        // Phase 70: `alembic_version.version_num` 은 VARCHAR(32). SQLite 는 길이를 검사하지 않아
+        // 긴 이름은 PostgreSQL(운영)에서만 마이그레이션 실패로 드러난다.
+        for m in MIGRATIONS {
+            assert!(
+                m.revision.len() <= 32,
+                "{} is {} chars (max 32)",
+                m.revision,
+                m.revision.len()
+            );
+        }
+    }
 
     #[tokio::test]
     async fn migrates_fresh_sqlite_to_head_and_is_idempotent() {

@@ -1,7 +1,7 @@
 # 05. AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [장보기 리스트 명세](./04-shopping-list.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md)
 
 ---
@@ -328,3 +328,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-14 | Phase 56 — 추천 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초, 정리 기준보다 30초 이상 짧게 보정)·`504 AI_TIMEOUT`, 성공·실패 기록은 `RUNNING`일 때만(늦은 결과 `AI_JOB_STALE`), 주기 정리 작업에서 멈춘 작업 정리, 시간 초과 호출의 예약 추정치 기록(`TIMEOUT_ESTIMATE`) | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/quota.rs`, `server/src/ai/agent.rs`, `server/src/jobs.rs`, `server/src/config.rs` |
 | 2026-12-14 | Phase 58 — 앱 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)보다 길게 맞춤(시간 초과로 보였지만 서버에서는 성공·차감되던 문제). (`android/.../ui/main/MainViewModel.kt`) |
 | 2026-12-14 | Phase 66 — 워커 요청 `deadline_seconds`(워커가 마감 뒤 LLM·검색을 멈추고 `504 AI_TIMEOUT`+사용량 반환, LLM 재시도 1회·호출 제한 시간을 남은 시간으로 축소), 워커 HTTP 제한 시간을 `fast` 폴백 90초를 남기도록 보정 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py` |
+| 2026-12-15 | Phase 68 — 유튜브 제목 HTML 엔티티 해석이 한글 제목에서 패닉하던 문제 수정, 추천 파이프라인이 패닉해도 작업을 `FAILED`(`AI_RECOMMENDATION_FAILED`)로 기록하고 남은 사용량 예약을 해제. Phase 67 — 워커 인증 오류(`AI_AUTH_ERROR`)를 예외 타입 기준으로 판별 | `server/src/ai/tools.rs`, `server/src/ai/quota.rs`, `server/src/routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py` |
