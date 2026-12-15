@@ -285,7 +285,36 @@ async fn issue_tokens(tx: &mut Tx, state: &AppState, user: &User) -> AppResult<T
     Ok(issue_tokens_with_id(tx, state, user).await?.0)
 }
 
+/// Phase 129: 사용자당 살아 있는(폐기·만료 전) 리프레시 토큰 상한. 넘으면 가장 오래된 것부터 폐기한다.
+pub const MAX_LIVE_REFRESH_TOKENS_PER_USER: i64 = 20;
+
+/// Phase 129: 상한 초과로 폐기한 토큰의 `replaced_by_id` 표시 값. 실제 토큰 id 는 1부터라 겹치지 않고,
+/// Phase 76 유예 재발급(후속 토큰 조회)에 걸리지 않으며, 재사용 시 전체 폐기 대신 401만 준다
+/// (오래 안 쓴 기기가 나중에 보낸 정상 토큰을 탈취로 보지 않게).
+pub const REFRESH_REVOKED_BY_CAP: i64 = 0;
+
+/// 새 토큰을 넣은 뒤, 살아 있는 토큰이 상한을 넘으면 id 가 작은(오래된) 것부터 폐기한다.
+async fn enforce_refresh_token_cap(tx: &mut Tx, user_id: i64, now: DateTime<Utc>) -> AppResult<()> {
+    // Phase 65 와 같은 사용자 단위 잠금 (회전 경로는 이미 잡고 있음, 같은 트랜잭션에서 다시 잡아도 된다).
+    lock_user_refresh_tokens(tx, user_id).await?;
+    tx.execute(
+        "UPDATE refresh_tokens SET revoked_at = $1, replaced_by_id = $2 \
+         WHERE user_id = $3 AND revoked_at IS NULL AND expires_at > $1 AND id NOT IN \
+         (SELECT id FROM refresh_tokens WHERE user_id = $3 AND revoked_at IS NULL AND expires_at > $1 \
+          ORDER BY id DESC LIMIT $4)",
+        params![
+            now,
+            REFRESH_REVOKED_BY_CAP,
+            user_id,
+            MAX_LIVE_REFRESH_TOKENS_PER_USER
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
 /// 토큰을 발급하고 새 리프레시 토큰 행 id 도 돌려준다 (회전 시 `replaced_by_id` 기록용, Phase 76).
+/// Phase 129: 발급 뒤 사용자당 살아 있는 토큰 상한(`MAX_LIVE_REFRESH_TOKENS_PER_USER`)을 적용한다.
 async fn issue_tokens_with_id(
     tx: &mut Tx,
     state: &AppState,
@@ -309,6 +338,7 @@ async fn issue_tokens_with_id(
             ],
         )
         .await?;
+    enforce_refresh_token_cap(tx, user.id, now).await?;
     Ok((
         TokenResponse {
             access_token,
@@ -603,6 +633,18 @@ async fn handle_revoked_refresh_reuse(
     revoked_at: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> AppResult<Json<TokenResponse>> {
+    // Phase 129: 상한 초과로 폐기된 토큰은 탈취 신호가 아니다 — 다른 토큰은 건드리지 않고 401만.
+    let revoked_by_cap = tx
+        .fetch_optional(
+            "SELECT id FROM refresh_tokens WHERE id = $1 AND replaced_by_id = $2",
+            params![token_id, REFRESH_REVOKED_BY_CAP],
+        )
+        .await?
+        .is_some();
+    if revoked_by_cap {
+        let _ = tx.rollback().await;
+        return Err(invalid_refresh_token());
+    }
     let grace = state.settings.auth_refresh_reuse_grace_seconds.max(0);
     let elapsed = (now - revoked_at).num_microseconds().unwrap_or(i64::MAX) as f64 / 1_000_000.0;
     if grace > 0 && elapsed <= grace as f64 {

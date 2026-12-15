@@ -117,6 +117,12 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `PORT` | `8000` | 바인딩 포트 (기존 uvicorn `--port` 대체) |
 | `FORWARDED_ALLOW_IPS` | `172.16.0.0/12` | `X-Forwarded-For`를 신뢰할 프록시 CIDR(쉼표 구분). 기존 `entrypoint.sh`의 uvicorn `--forwarded-allow-ips` 대체 |
 | `AUTH_HASH_MAX_CONCURRENCY` | `2` | 가입·로그인 비밀번호 해시·검증 동시 실행 상한(scrypt 1회 약 16MiB). 5초 안에 차례가 오지 않으면 `503 AUTH_BUSY` (Phase 90) |
+| `RATE_LIMIT_MEDIA_UPLOAD_URL_PER_MINUTE` | `20` | 사진 업로드 주소 발급(`POST /items/photo-upload-url`) IP당 분당 횟수 (Phase 129) |
+| `MEDIA_MAX_PENDING_KEYS_PER_HOUSEHOLD` | `20` | 가구당 아직 품목에 쓰이지 않은 만료 전 업로드 키 상한(사진 1장에 키 2개). 넘으면 `409 MEDIA_UPLOAD_LIMIT_REACHED`, `0`이면 끔 (Phase 129) |
+| `MEDIA_MAX_PHOTOS_PER_HOUSEHOLD` | `2000` | 가구당 사진(상세·미리보기 중 하나라도) 있는 품목 수 상한. 넘으면 `409 MEDIA_QUOTA_EXCEEDED`, `0`이면 끔 (Phase 129) |
+| `ACTIVITY_LOG_RETENTION_DAYS` | `365` | 이보다 오래된 활동 기록을 주기 정리에서 500행씩 삭제, `0`이면 끔 (Phase 129) |
+| `FEATURE_REQUEST_RETENTION_DAYS` | `365` | 처리 완료(`DONE`)로 바뀐 뒤(`updated_at`) 이 기간이 지난 의견을 주기 정리에서 500행씩 삭제(`OPEN`·`IN_PROGRESS`는 남김), `0`이면 끔 (Phase 129) |
+| `SERVER_MAX_CONCURRENT_REQUESTS` | `64` | 앱 전체 동시 처리 API 요청 상한. 넘으면 기다리지 않고 `503 SERVER_BUSY`, `/health`는 제외, `0`이면 끔 (Phase 129). PostgreSQL 연결 대기(`acquire_timeout`)는 10초 |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI Chat Completions 기본 URL |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini REST 기본 URL |
 | `RUST_LOG` | `info,sqlx=warn,tower_http=warn` | 로그 레벨 (`tracing` EnvFilter 문법) |
@@ -408,6 +414,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 129** — 새 설정 `RATE_LIMIT_MEDIA_UPLOAD_URL_PER_MINUTE`(20)·`MEDIA_MAX_PENDING_KEYS_PER_HOUSEHOLD`(20)·`MEDIA_MAX_PHOTOS_PER_HOUSEHOLD`(2000)·`ACTIVITY_LOG_RETENTION_DAYS`(365)·`FEATURE_REQUEST_RETENTION_DAYS`(365)·`SERVER_MAX_CONCURRENT_REQUESTS`(64). PostgreSQL 연결 대기 30초 → 10초, `/health` DB 확인 5초 캐시 | `server/src/config.rs`, `server/.env.example`, `server/src/db/mod.rs` |
 | 2026-12-14 | 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않고 새 버전을 둠(7절). | `.github/workflows/deploy-server.yml` |
 | 2026-11-21 | OCI VM 배포 구성(`local-db` 테스트 ↔ OCI ADB 운영 전환), 운영 전환 전 보안 체크리스트 및 GitHub Actions 자동 배포 절차 추가 | `server/Dockerfile`, `server/entrypoint.sh`, `server/compose.prod.yml`, `server/Caddyfile`, `.github/workflows/deploy-server.yml`, `server/.env.example` |
 | 2026-11-21 | 운영 전환 전 보안 체크리스트 강화 — 운영 환경 `JWT_SECRET_KEY`·`ALLOW_DEV_LOGIN` Fail-Fast 검증, `/health` 내부 예외 미노출, Uvicorn 신뢰 프록시 IP 제한 및 Caddy 보안 헤더/요청 크기 상한 추가 | `docs/04-guides/01-backend-setup.md` |

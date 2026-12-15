@@ -9,6 +9,35 @@ use serde_json::{Value, json};
 
 use crate::state::AppState;
 
+/// Phase 129: DB 확인 결과를 이 시간 동안 다시 쓴다 (인증 없는 `/health` 폭주가 매번 DB 를 치지 않게).
+pub const HEALTH_DB_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Phase 129: 마지막 DB 확인 시각과 결과. 확인 중에는 잠금을 쥐고 있어, 캐시가 만료된 순간 몰린
+/// 요청도 DB 확인은 한 번만 한다.
+#[derive(Default)]
+pub struct HealthDbCache {
+    last: tokio::sync::Mutex<Option<(std::time::Instant, bool)>>,
+}
+
+impl HealthDbCache {
+    /// 캐시가 유효하면 그 결과, 아니면 `check` 를 실행해 저장한 결과.
+    pub async fn get_or_check<F, Fut>(&self, check: F) -> bool
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        let mut last = self.last.lock().await;
+        if let Some((at, ok)) = *last
+            && at.elapsed() < HEALTH_DB_CACHE_TTL
+        {
+            return ok;
+        }
+        let ok = check().await;
+        *last = Some((std::time::Instant::now(), ok));
+        ok
+    }
+}
+
 pub fn router() -> Router<AppState> {
     Router::new().route("/health", get(health_check))
 }
@@ -28,8 +57,19 @@ pub fn read_latest_android_release(releases_dir: &str) -> (Value, Value) {
 
 async fn health_check(State(state): State<AppState>) -> Response {
     let provider = state.settings.db_provider.as_str();
-    if let Err(e) = state.db.health_check().await {
-        tracing::error!("DB health check failed: {e}");
+    let db_ok = state
+        .health_cache
+        .get_or_check(|| async {
+            match state.db.health_check().await {
+                Ok(_) => true,
+                Err(e) => {
+                    tracing::error!("DB health check failed: {e}");
+                    false
+                }
+            }
+        })
+        .await;
+    if !db_ok {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(json!({"status": "unhealthy", "db_provider": provider})),

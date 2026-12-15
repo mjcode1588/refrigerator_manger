@@ -173,6 +173,16 @@ settings_struct! {
     media_cleanup_enabled: bool = true,
     media_cleanup_retention_days: i64 = 30i64,
     media_cleanup_interval_hours: u64 = 24u64,
+    // Phase 129: 가구당 아직 품목에 쓰이지 않은 유효한 업로드 키 수 상한(사진 1장에 키 2개), 사진 있는 품목 수 상한
+    media_max_pending_keys_per_household: i64 = 20i64,
+    media_max_photos_per_household: i64 = 2000i64,
+
+    // Phase 129: 보존 기간(일, 0 이하면 지우지 않음) — 활동 기록, 처리 완료(DONE) 의견
+    activity_log_retention_days: i64 = 365i64,
+    feature_request_retention_days: i64 = 365i64,
+
+    // Phase 129: 앱 전체 동시 처리 요청 상한(넘으면 503 SERVER_BUSY, 0이면 끔). `/health` 는 제외
+    server_max_concurrent_requests: usize = 64usize,
 
     // Rate Limiting
     rate_limit_enabled: bool = true,
@@ -183,6 +193,8 @@ settings_struct! {
     rate_limit_diagnostic_report_per_minute: usize = 5usize,
     rate_limit_inbox_per_minute: usize = 30usize,
     rate_limit_release_download_per_minute: usize = 10usize,
+    // Phase 129: 사진 업로드 주소 발급 (IP당 분당)
+    rate_limit_media_upload_url_per_minute: usize = 20usize,
     // 프록시 신뢰 대역 (uvicorn --forwarded-allow-ips 대체)
     forwarded_allow_ips: String = "172.16.0.0/12",
 

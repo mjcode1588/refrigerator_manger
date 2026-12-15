@@ -115,13 +115,38 @@ fn is_blocked_during_maintenance(prefix: &str, path: &str) -> bool {
     !(rest == "/health" || rest == "/releases" || rest.starts_with("/releases/"))
 }
 
+/// Phase 129: 동시 요청 상한을 넘은 요청의 응답 (`503 SERVER_BUSY`, 표준 오류 본문).
+async fn server_busy(_err: tower::BoxError) -> Response {
+    AppError::new(
+        "SERVER_BUSY",
+        "지금 요청이 많아 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+        503,
+    )
+    .into_response()
+}
+
 /// 설정/DB 가 준비된 상태로 전체 라우터를 조립한다 (테스트에서도 사용).
 pub fn build_app(state: AppState) -> Router {
     let settings = state.settings.clone();
+    let mut api = routes::api_router();
+    if settings.server_max_concurrent_requests > 0 {
+        // Phase 129: 처리 중인 요청이 허가를 모두 쓰고 있으면 기다리지 않고 바로 `503 SERVER_BUSY`.
+        // `Router::layer` 는 경로마다 계층을 복제하므로 모든 경로가 함께 쓰는 세마포어를 넘긴다.
+        api = api.layer(
+            tower::ServiceBuilder::new()
+                .layer(axum::error_handling::HandleErrorLayer::new(server_busy))
+                .layer(tower::load_shed::LoadShedLayer::new())
+                .layer(tower::limit::GlobalConcurrencyLimitLayer::with_semaphore(
+                    state.request_permits.clone(),
+                )),
+        );
+    }
+    // Phase 129: `/health` 는 동시 요청 상한 밖에 둔다 (과부하 중에도 상태 확인은 응답, DB 확인은 캐시).
+    let api = api.merge(routes::health::router());
     let mut app = Router::new()
         .nest(
             &settings.api_v1_prefix,
-            routes::api_router().method_not_allowed_fallback(method_not_allowed),
+            api.method_not_allowed_fallback(method_not_allowed),
         )
         .fallback(not_found);
 

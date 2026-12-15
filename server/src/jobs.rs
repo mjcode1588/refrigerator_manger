@@ -47,6 +47,27 @@ pub async fn run_cleanup_once(state: &AppState) {
         Ok(_) => {}
         Err(e) => tracing::error!("Stale AI menu job cleanup failed: {e}"),
     }
+    // Phase 129: 활동 기록·처리 완료 의견 보존 기간 정리 (0 이하면 끔, 500행씩 나눠 삭제)
+    match crate::services::retention::cleanup_old_activity_logs(
+        &state.db,
+        s.activity_log_retention_days,
+    )
+    .await
+    {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} old activity log row(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Activity log retention cleanup failed: {e}"),
+    }
+    match crate::services::retention::cleanup_old_done_feature_requests(
+        &state.db,
+        s.feature_request_retention_days,
+    )
+    .await
+    {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} old DONE feature request(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Feature request retention cleanup failed: {e}"),
+    }
     match crate::services::auth_cleanup::cleanup_expired_auth_rows(&state.db).await {
         Ok((tokens, invites)) if tokens + invites > 0 => tracing::info!(
             "Cleaned {tokens} expired refresh token(s) and {invites} expired invite code(s)."

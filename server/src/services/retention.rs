@@ -1,0 +1,67 @@
+//! 오래된 기록 보존 기간 정리 (Phase 129).
+//!
+//! 활동 기록(`activity_logs`)과 처리 완료(`DONE`) 의견(`feature_requests`)은 지우지 않으면 영원히 쌓인다.
+//! 보존 기간이 지난 행을 `RETENTION_DELETE_BATCH` 개씩 나눠, 묶음마다 따로 커밋하며 지운다
+//! (행이 많아도 한 트랜잭션·잠금이 커지지 않게). 두 표를 가리키는 외래 키는 없다.
+
+use chrono::{DateTime, Duration, Utc};
+
+use crate::db::Db;
+use crate::error::AppResult;
+use crate::params;
+use crate::time::utc_now;
+
+/// 한 번에 지우는 행 수.
+pub const RETENTION_DELETE_BATCH: i64 = 500;
+
+/// `sql` 은 `$1`(기준 시각)·`$2`(묶음 크기)를 받는 `DELETE ... WHERE id IN (SELECT id ... LIMIT $2)` 문.
+async fn delete_in_batches(db: &Db, sql: &str, cutoff: DateTime<Utc>) -> AppResult<u64> {
+    let mut total: u64 = 0;
+    loop {
+        let mut tx = db.begin().await?;
+        let n = tx
+            .execute(sql, params![cutoff, RETENTION_DELETE_BATCH])
+            .await?;
+        tx.commit().await?;
+        total += n;
+        if n < RETENTION_DELETE_BATCH as u64 {
+            return Ok(total);
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// 보존 일수가 0 이하이면 `None`(정리하지 않음).
+fn cutoff_for(retention_days: i64) -> Option<DateTime<Utc>> {
+    (retention_days > 0).then(|| utc_now() - Duration::days(retention_days))
+}
+
+/// `retention_days` 보다 오래된 활동 기록을 지운다 (0 이하면 아무것도 하지 않음).
+pub async fn cleanup_old_activity_logs(db: &Db, retention_days: i64) -> AppResult<u64> {
+    let Some(cutoff) = cutoff_for(retention_days) else {
+        return Ok(0);
+    };
+    delete_in_batches(
+        db,
+        "DELETE FROM activity_logs WHERE id IN \
+         (SELECT id FROM activity_logs WHERE created_at < $1 ORDER BY id LIMIT $2)",
+        cutoff,
+    )
+    .await
+}
+
+/// 처리 완료(`DONE`)로 바뀐 뒤(`updated_at`) `retention_days` 가 지난 의견을 지운다
+/// (0 이하면 아무것도 하지 않음). `OPEN`·`IN_PROGRESS` 는 기간과 상관없이 남긴다.
+pub async fn cleanup_old_done_feature_requests(db: &Db, retention_days: i64) -> AppResult<u64> {
+    let Some(cutoff) = cutoff_for(retention_days) else {
+        return Ok(0);
+    };
+    delete_in_batches(
+        db,
+        "DELETE FROM feature_requests WHERE id IN \
+         (SELECT id FROM feature_requests WHERE status = 'DONE' AND updated_at < $1 \
+         ORDER BY id LIMIT $2)",
+        cutoff,
+    )
+    .await
+}

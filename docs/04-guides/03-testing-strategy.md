@@ -567,6 +567,20 @@ cd server && cargo test
 - **단위(4개, `services::locations::tests`)**: `iterative_matches_recursive`(무작위 300회 — 순환·자기 참조·없는 상위 포함 — 반복문 경로·트리가 이전 재귀 구현과 같음), `deep_chain_does_not_overflow`(3000단계 사슬), `move_depth_rule`, `move_depth_legacy_not_deeper`.
 - **실행**: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`(SQLite 370개)·`TEST_PG_URL=… cargo test`(PostgreSQL 370개).
 
+### 3.48 사진 업로드 할당량·미사용 키 나눠 정리·보존 기간 정리·동시 요청 상한·상태 확인 캐시·리프레시 토큰 상한 테스트 (Phase 129, `server/tests`)
+
+- **통합 9개(`phase129_abuse.rs`)**:
+  - `photo_upload_url_is_rate_limited_per_ip`: 발급 IP당 분당 상한 2로 두면 세 번째가 `429 RATE_LIMITED`.
+  - `pending_upload_keys_are_capped_per_household`: 기본 상한(키 20개)에서 10번 발급 뒤 11번째 `409 MEDIA_UPLOAD_LIMIT_REACHED`(행 20개 그대로), 다른 가구는 영향 없음, 만료된 키는 세지 않아 다시 발급.
+  - `claimed_keys_do_not_count_as_pending_and_stored_photos_are_capped`: 미사용 상한 4·사진 상한 2에서 사진 품목 2개를 만들면(품목에 쓰인 키는 미사용으로 세지 않음) 다음 발급 `409 MEDIA_QUOTA_EXCEEDED`(문구에 `2장`), 사진을 지우면 다시 발급.
+  - `unclaimed_upload_cleanup_runs_in_batches`: 만료·유예 지난 미사용 키 1007개(500개 묶음 3번)를 모두 지우고 유예 안의 키 1개는 남김.
+  - `old_activity_logs_and_done_feedback_are_deleted_in_batches`: 400일 지난 활동 기록 1003개만 지우고 최근 5개 유지, 의견은 오래된 `DONE` 2개만 지우고 최근 `DONE`·오래된 `OPEN`·`IN_PROGRESS`는 유지, 보존 일수 0 이하면 아무것도 지우지 않음, 활동 목록 `200`, 주기 작업(`run_cleanup_once`)도 설정 값으로 돎.
+  - `concurrency_limit_sheds_with_server_busy_but_health_stays_open`: 상한 2의 허가를 모두 잡아 두면 API는 `503 SERVER_BUSY`(표준 오류 본문·`X-Request-ID`), `/health`는 `200 healthy`, 허가를 놓으면 정상.
+  - `concurrency_limit_zero_disables_it`: 상한 0이면 계층을 붙이지 않음.
+  - `health_db_check_is_cached`: 캐시 안 5번 요청에 확인 1번, 앱에서 한 번 확인한 뒤 DB 연결을 닫아도 캐시 시간 동안 같은 `healthy` 응답.
+  - `live_refresh_tokens_are_capped_without_mass_revocation_on_old_device`: 유예 0초에서 체험 로그인 22번 → 살아 있는 토큰 20개, 상한으로 폐기된 가장 오래된 토큰 갱신은 `401`이고 다른 토큰은 20개 그대로, 최신 토큰 회전은 `200`(개수 유지), 회전으로 폐기된 토큰 재사용은 지금처럼 전체 폐기.
+- **실행**: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`(SQLite 365개)·`TEST_PG_URL=… cargo test`(PostgreSQL 16, 365개).
+
 ### 3.49 큰 글꼴 목록 배치 기준·하단 탭 알림 점 상태 설명·입력란 이름 테스트 (Phase 130, `src/test`)
 
 - **`Phase130PoliciesTest`(4개, 순수 JVM)**: `LargeFontRowLayout.useStackedRow` — 글꼴 배율 1.0·1.15·1.29는 한 줄, 1.3·1.5·2.0은 배지·칩 다음 줄, `NaN`은 한 줄, 칩 최대 1줄. `BottomNavDotState` — 장보기 점이 있으면 `새 항목 있음`, 전체 탭 점이 있으면 `임박 품목 있음`, 점이 없으면 `null`. `InputFieldLabels` 이름이 비지 않고 서로 다름, 최소 누름 영역 48dp·탭 글자 1줄·누름 안내 문구.
@@ -652,6 +666,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 129 반영** — 3.48절 신설(통합 9개, `phase129_abuse.rs`: 사진 업로드 주소 발급 속도 제한·가구당 미사용 키·사진 수 상한, 미사용 키 500개씩 정리, 활동 기록·처리 완료 의견 보존 기간 정리, 동시 요청 상한 `503 SERVER_BUSY`와 `/health` 제외, `/health` DB 확인 캐시, 리프레시 토큰 20개 상한). 서버 SQLite·PostgreSQL 각 365개 통과. (`server/tests/phase129_abuse.rs`)
 - **2026-12-15**: **Phase 128 반영(서버)** — 3.47절 신설(통합 10개 `tests/phase128_limits.rs`, 단위 4개 `services::locations::tests`). SQLite·PostgreSQL 각 370개 통과. (`server/tests/phase128_limits.rs`, `server/src/services/locations.rs`)
 - **2026-12-15**: **Phase 130 반영(Android)** — 3.49절 신설(`Phase130PoliciesTest` 4개). 전체 `testDebugUnitTest` 676개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase130PoliciesTest.kt`)
 - **2026-12-15**: **Phase 124 반영(워커·서버)** — 3.46절 신설(워커 9개·서버 단위 1개 추가, 마감 없는 요청 테스트를 기본 마감 기준으로·다이소 해석 테스트를 `MockTransport`로 수정). 워커 CI 테스트 69개, 서버 SQLite·PostgreSQL 각 356개 통과. (`legacy/fastapi-server/tests/test_ai_worker.py`, `legacy/fastapi-server/tests/ai/test_menu_agent_unit.py`, `server/src/config.rs`)

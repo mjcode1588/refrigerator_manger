@@ -7,3 +7,4 @@ pub mod diagnostics;
 pub mod household_lock;
 pub mod locations;
 pub mod media;
+pub mod retention;

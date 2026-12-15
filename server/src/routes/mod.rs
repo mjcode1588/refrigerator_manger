@@ -20,9 +20,10 @@ use axum::Router;
 
 use crate::state::AppState;
 
+/// `/health` 를 뺀 API 라우터. Phase 129: 동시 요청 상한은 이 라우터에만 걸고 `/health` 는 따로 붙인다
+/// (`crate::build_app`).
 pub fn api_router() -> Router<AppState> {
     Router::new()
-        .merge(health::router())
         .merge(auth::router())
         .merge(households::router())
         .merge(categories::router())

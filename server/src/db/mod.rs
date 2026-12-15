@@ -454,7 +454,8 @@ impl Db {
                 }
                 let pool = PgPoolOptions::new()
                     .max_connections((settings.db_pool_size + settings.db_max_overflow).max(1))
-                    .acquire_timeout(Duration::from_secs(30))
+                    // Phase 129: 연결을 30초씩 기다리며 요청이 쌓이지 않게 10초로 줄인다.
+                    .acquire_timeout(Duration::from_secs(10))
                     .test_before_acquire(true)
                     .connect_with(opts)
                     .await?;
