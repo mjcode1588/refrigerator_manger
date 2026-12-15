@@ -75,6 +75,16 @@ import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import com.fridge.manager.ui.main.EditSheetPhotoSaving
+import com.fridge.manager.ui.main.AddLotEntryPolicy
+import com.fridge.manager.ui.main.EditSheetLotHint
+import com.fridge.manager.ui.main.LotActionKeys
+import com.fridge.manager.ui.main.LotAddRebase
+import com.fridge.manager.ui.screens.AddLotDialog
+import com.fridge.manager.ui.screens.ItemLotCallbacks
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import java.time.LocalDate
 
 /**
@@ -106,6 +116,8 @@ fun ItemEditBottomSheet(
     // Phase 92: 저장 중이면 버튼을 끄고 진행 표시, 실패하면 입력을 그대로 두고 문구를 보여 준다
     isSaving: Boolean = false,
     saveError: String? = null,
+    // Phase 132: 수정 시트에서도 유통기한이 다른 병(묶음)을 추가한다(상세 시트와 같은 창·콜백·저장 추적)
+    lotCallbacks: ItemLotCallbacks? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -113,7 +125,8 @@ fun ItemEditBottomSheet(
     // Phase 79: [item] 은 목록에서 id 로 다시 찾은 최신 품목이다. 입력값은 품목 id 기준으로만 기억해
     // 다른 가족의 변경으로 목록이 갱신되어도 작성 중인 값이 초기화되지 않게 하고,
     // 열 때의 값([initialFields])과 비교해 바뀐 필드만 보낸다.
-    val initialFields = remember(item.id) { ItemEditFields.fromItem(item) }
+    // Phase 132: 이 시트에서 묶음을 추가하면 수량·기한 기준만 새 값으로 바꾼다([LotAddRebase])
+    var initialFields by remember(item.id) { mutableStateOf(ItemEditFields.fromItem(item)) }
     // Phase 92: 회전·프로세스 종료 뒤에도 작성 중인 값을 유지한다(Phase 108: 새 사진은 작을 때만 바이트 저장)
     var name by rememberSaveable(item.id) { mutableStateOf(item.name) }
     var categoryCode by rememberSaveable(item.id) { mutableStateOf(item.category) }
@@ -167,7 +180,36 @@ fun ItemEditBottomSheet(
 
     // Phase 36: 묶음이 2개 이상이면 수량·기한은 상세 화면의 묶음별로 수정한다 (품목 PATCH 기한 변경은 409)
     // Phase 79: 최신 품목의 묶음 수로 판단한다 (열어 둔 사이 묶음이 늘면 수량·기한 칸을 숨김)
-    val lotLocked = !ItemLots.allowsItemLevelQuantityExpiryEdit(item.lots.size)
+    val itemLotLocked = !ItemLots.allowsItemLevelQuantityExpiryEdit(item.lots.size)
+
+    // Phase 132: `유통기한 다른 병 추가` — 상세 시트와 같은 묶음 추가 창(`lot-add:<itemId>`, 성공 때만 닫힘)
+    val addLotKey = LotActionKeys.add(item.id)
+    val addLotSaving = lotCallbacks?.saveState?.isSaving(addLotKey) == true
+    val addLotEntry = AddLotEntryPolicy.state(
+        status = item.status,
+        lotCount = item.lots.size,
+        hasCallbacks = lotCallbacks != null,
+        saving = addLotSaving,
+    )
+    var showAddLot by rememberSaveable(item.id) { mutableStateOf(false) }
+    // 추가에 성공한 뒤 새 품목 값이 올 때까지 기다리는 중인지와, 창을 열 때의 품목 모습
+    var lotRebasePending by rememberSaveable(item.id) { mutableStateOf(false) }
+    var snapLotCount by rememberSaveable(item.id) { mutableStateOf(item.lots.size) }
+    var snapQuantity by rememberSaveable(item.id) { mutableStateOf(item.quantity) }
+    var snapExpiry by rememberSaveable(item.id) { mutableStateOf(item.expiryDate) }
+    var snapUpdatedAt by rememberSaveable(item.id) { mutableStateOf(item.updatedAt) }
+    LaunchedEffect(lotRebasePending, item) {
+        if (!lotRebasePending) return@LaunchedEffect
+        val snapshot = LotAddRebase.Snapshot(snapLotCount, snapQuantity, snapExpiry, snapUpdatedAt)
+        if (LotAddRebase.itemRefreshed(snapshot, item)) {
+            quantityText = LotAddRebase.quantityText(item)
+            expiryDateText = LotAddRebase.expiryText(item)
+            initialFields = LotAddRebase.rebaseInitial(initialFields, item)
+            lotRebasePending = false
+        }
+    }
+    // 묶음이 2개 이상이거나 방금 추가한 결과를 기다리는 중이면 수량·기한을 보내지 않는다
+    val lotLocked = LotAddRebase.lockQuantityExpiry(itemLotLocked, lotRebasePending)
     val quantityState = validateQuantityText(quantityText)
     val parsedQty = quantityState.value
     val validDate = expiryDateText.isBlank() || runCatching { LocalDate.parse(expiryDateText.trim()) }.isSuccess
@@ -343,8 +385,14 @@ fun ItemEditBottomSheet(
             }
 
             if (lotLocked) {
+                // Phase 132: 병마다 수량·기한은 묶음별로 관리한다는 안내와 지금 합계·대표 기한(새로 받은 값)
                 Text(
-                    text = "묶음이 ${item.lots.size}개인 품목이에요. 수량과 기한은 상세 화면의 묶음에서 수정해 주세요.",
+                    text = EditSheetLotHint.summary(item),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+                Text(
+                    text = EditSheetLotHint.locked(item.lots.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = FreshKitchenColors.TextMuted,
                 )
@@ -382,6 +430,44 @@ fun ItemEditBottomSheet(
                             shape = FreshKitchenShapes.Pill,
                         )
                     }
+                }
+            }
+
+            if (addLotEntry.visible) {
+                OutlinedButton(
+                    onClick = {
+                        snapLotCount = item.lots.size
+                        snapQuantity = item.quantity
+                        snapExpiry = item.expiryDate
+                        snapUpdatedAt = item.updatedAt
+                        showAddLot = true
+                    },
+                    enabled = addLotEntry.enabled,
+                    shape = FreshKitchenShapes.Control,
+                    border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = AddLotEntryPolicy.CONTENT_DESCRIPTION },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = if (addLotEntry.enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (addLotSaving) "추가하는 중…" else AddLotEntryPolicy.LABEL,
+                        color = if (addLotEntry.enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
+                    )
+                }
+                addLotEntry.hint?.let { hint ->
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextMuted,
+                    )
                 }
             }
 
@@ -454,6 +540,22 @@ fun ItemEditBottomSheet(
                 }
             }
         }
+    }
+
+    // Phase 132: 보관 중이 아니게 되면(다른 구성원이 처리) 창을 닫는다
+    if (showAddLot && lotCallbacks != null && addLotEntry.visible) {
+        AddLotDialog(
+            unit = item.unit,
+            expiryType = item.expiryType,
+            saveKey = addLotKey,
+            saveState = lotCallbacks.saveState,
+            onDismiss = { showAddLot = false },
+            onAdd = { input -> lotCallbacks.onAddLot(item.id, input) },
+            onAdded = {
+                showAddLot = false
+                lotRebasePending = true
+            },
+        )
     }
 }
 

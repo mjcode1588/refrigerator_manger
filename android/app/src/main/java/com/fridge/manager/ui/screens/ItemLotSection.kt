@@ -77,6 +77,7 @@ import com.fridge.manager.domain.model.ItemLot
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import com.fridge.manager.ui.components.SaveResultEffect
 import com.fridge.manager.ui.main.LotActionKeys
+import com.fridge.manager.ui.main.AddLotEntryPolicy
 import com.fridge.manager.ui.main.LotRowA11y
 import com.fridge.manager.ui.main.LotTargetLookup
 import com.fridge.manager.ui.main.SaveRequestUiState
@@ -172,6 +173,8 @@ internal fun ItemLotSection(
 
     // 묶음이 2개 이상이면(묶음 추가·개봉 분할 후 포함) 항상 펼쳐 보여준다
     val showLots = expanded || lots.size >= 2
+    // Phase 132: 보관 중 품목만, 서버 상한(50개)이면 끄고 안내. 진행 중에는 창의 `추가 중…`이 막는다
+    val addEntry = AddLotEntryPolicy.state(status = item.status, lotCount = lots.size)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -247,24 +250,61 @@ internal fun ItemLotSection(
                 }
             }
 
-            OutlinedButton(
+            if (addEntry.visible) {
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    enabled = addEntry.enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = AddLotEntryPolicy.CONTENT_DESCRIPTION },
+                    shape = FreshKitchenShapes.Control,
+                    border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = if (addEntry.enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        AddLotEntryPolicy.LABEL,
+                        fontWeight = FontWeight.Bold,
+                        color = if (addEntry.enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
+                    )
+                }
+            }
+        } else if (addEntry.visible) {
+            // Phase 132: 묶음이 1개여서 접혀 있어도 펼치지 않고 바로 `유통기한 다른 병 추가`를 누를 수 있게 한다
+            TextButton(
                 onClick = { showAddDialog = true },
-                enabled = lots.size < ItemLots.MAX_LOTS,
+                enabled = addEntry.enabled,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                shape = FreshKitchenShapes.Control,
-                border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = AddLotEntryPolicy.CONTENT_DESCRIPTION },
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
                     contentDescription = null,
-                    tint = FreshKitchenColors.Primary,
+                    tint = if (addEntry.enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text("묶음 추가", fontWeight = FontWeight.Bold, color = FreshKitchenColors.Primary)
+                Text(
+                    AddLotEntryPolicy.LABEL,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (addEntry.enabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
+                )
             }
+        }
+        addEntry.hint?.let { hint ->
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = FreshKitchenColors.TextMuted,
+            )
         }
     }
 
@@ -861,7 +901,11 @@ internal fun LotEditDialog(
     )
 }
 
-/** 묶음 추가 (명세 4.7): 같은 품목을 더 사 왔을 때. */
+/**
+ * 묶음 추가 (명세 4.7): 같은 품목을 더 사 왔을 때.
+ * Phase 132: 제목·버튼은 `유통기한 다른 병 추가`. 상세 시트의 묶음 영역과 품목 수정 시트가 함께 쓴다.
+ * 성공하면 [onAdded](기본은 [onDismiss])를 부른다.
+ */
 @Composable
 internal fun AddLotDialog(
     unit: String,
@@ -870,6 +914,7 @@ internal fun AddLotDialog(
     saveState: SaveRequestUiState,
     onDismiss: () -> Unit,
     onAdd: (LotInput) -> Unit,
+    onAdded: () -> Unit = onDismiss,
 ) {
     val today = remember { todayKst() }
     // Phase 117: 입력·실패 문구·결과 기다림을 회전에도 남긴다
@@ -880,7 +925,7 @@ internal fun AddLotDialog(
     var awaiting by rememberSaveable { mutableStateOf(false) }
     SaveResultEffect(saveKey, awaiting, saveState) { err ->
         awaiting = false
-        if (err == null) onDismiss() else error = err
+        if (err == null) onAdded() else error = err
     }
     val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
@@ -889,7 +934,7 @@ internal fun AddLotDialog(
         onDismissRequest = onDismiss,
         containerColor = FreshKitchenColors.SurfaceWhite,
         shape = FreshKitchenShapes.Card,
-        title = { Text("묶음 추가", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(AddLotEntryPolicy.LABEL, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

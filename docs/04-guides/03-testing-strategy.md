@@ -594,6 +594,12 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(687개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 카메라·앨범·공유 시트 실행과 탭 이동 화면 동작은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.51 수정 시트·상세 시트 `유통기한 다른 병 추가` 테스트 (Phase 132, `src/test`)
+
+- **`Phase132PoliciesTest`(8개, 순수 JVM)**: `AddLotEntryPolicy` — `ACTIVE` 품목이면 보이고 눌림, 소비·폐기 품목·콜백 없음은 숨김, 서버 상한 50개에서 끄고 `묶음은 최대 50개까지예요`(등록 상한 20개에서는 켜짐), 같은 품목 추가 진행 중이면 끔. `LotAddRebase` — 품목이 새로 받은 값으로 바뀌기 전에는 맞추지 않음, 비교 기준의 수량·기한만 새 값으로 바꾸고(이름 등 유지) 바뀐 입력이 없으면 수량·기한을 보내지 않음, 기다리는 중·묶음 2개 이상이면 옛 입력 수량·기한을 보내지 않음(`buildItemUpdateRequest`). `EditSheetLotHint` — 합계·대표 기한 문구(기한 없으면 합계만), 묶음별 관리 안내.
+- **실행**: Android `gradle -p android testDebugUnitTest`(695개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 창 열기·닫기와 시트 갱신 화면 동작은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -673,6 +679,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 132 반영(Android)** — 3.51절 신설(`Phase132PoliciesTest` 8개). 전체 `testDebugUnitTest` 695개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase132PoliciesTest.kt`)
 - **2026-12-15**: **Phase 131 반영(Android)** — 3.50절 신설(`Phase131PoliciesTest` 10개·`Phase131ShareIntentTest` 1개). 전체 `testDebugUnitTest` 687개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase131PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase131ShareIntentTest.kt`)
 - **2026-12-15**: **Phase 129 반영** — 3.48절 신설(통합 9개, `phase129_abuse.rs`: 사진 업로드 주소 발급 속도 제한·가구당 미사용 키·사진 수 상한, 미사용 키 500개씩 정리, 활동 기록·처리 완료 의견 보존 기간 정리, 동시 요청 상한 `503 SERVER_BUSY`와 `/health` 제외, `/health` DB 확인 캐시, 리프레시 토큰 20개 상한). 서버 SQLite·PostgreSQL 각 365개 통과. (`server/tests/phase129_abuse.rs`)
 - **2026-12-15**: **Phase 128 반영(서버)** — 3.47절 신설(통합 10개 `tests/phase128_limits.rs`, 단위 4개 `services::locations::tests`). SQLite·PostgreSQL 각 370개 통과. (`server/tests/phase128_limits.rs`, `server/src/services/locations.rs`)

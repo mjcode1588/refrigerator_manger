@@ -2027,8 +2027,9 @@ class MainViewModel @Inject constructor(
         itemId = itemId,
         lotId = null,
         saveKey = LotActionKeys.add(itemId),
-        successMessage = "묶음을 추가했어요.",
-        failureMessage = "묶음 추가에 실패했습니다.",
+        successMessage = "유통기한 다른 병을 추가했어요.",
+        // Phase 132: 버튼·창 이름(`유통기한 다른 병 추가`)과 맞춤
+        failureMessage = "유통기한 다른 병 추가에 실패했습니다.",
     ) { hhId -> repository.addItemLot(hhId, itemId, lot) }
 
     fun consumeItemLot(
