@@ -1246,11 +1246,15 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 104: 활동 기록 날짜 KST, 무료 AI 초기화 시각 계산, 자정 지난 뒤 추천 한도 표시 (Android·서버)
 2026-12-15 날짜·시간대 검토 결과입니다. 유통기한 D-day·임박 기준·월별 통계 경계·하루 추천 한도(KST 0시)·등록 기본 기한·장보기 입고 기한은 모두 KST로 맞음.
-- [ ] **활동 기록 날짜(중간)**: 활동 기록이 UTC 시각 문자열 앞 10자리를 그대로 보여 00:00~08:59 KST 기록이 전날로 보임 → KST로 바꿔 표시
-- [ ] **무료 AI 초기화 시각 — 앱(중간)**: `사용 가능한 무료 AI가 없어요` 안내가 설정 안 된 칸·한도 0 칸까지 포함한 가장 빠른 초기화 시각(OpenAI = 09:00 KST)을 보여 줌 → 설정됨·소진된 칸만 보고 계산
+- [x] **활동 기록 날짜(중간)**: 활동 기록이 UTC 시각 문자열 앞 10자리를 그대로 보여 00:00~08:59 KST 기록이 전날로 보임 → KST로 바꿔 표시
+  - 결과: 설정 화면 변경 이력 줄의 날짜를 `ActivityLogDate.label`로 바꿈 — 서버 시각을 `AiUsageLogic.parseInstant`로 읽어 `AiUsageLogic.KST` 날짜(`yyyy-MM-dd`, 표시 형식은 그대로)로 보여 주고, 해석하지 못하면 예전처럼 앞 10자리.
+- [x] **무료 AI 초기화 시각 — 앱(중간)**: `사용 가능한 무료 AI가 없어요` 안내가 설정 안 된 칸·한도 0 칸까지 포함한 가장 빠른 초기화 시각(OpenAI = 09:00 KST)을 보여 줌 → 설정됨·소진된 칸만 보고 계산
+  - 결과: `NoFreeAiReset.resetAt` 추가 — 설정됨(`configured`)·소진(`EXHAUSTED`, 대소문자 무시) 칸 중 가장 이른 `resets_at`을 고르고, 그런 칸이 없거나 시각이 없으면 예전처럼 전체 칸 중 최솟값. 오늘 메뉴 화면의 무료 AI 없음 안내가 이 값을 씀(예: OpenAI 미설정 00:00Z·Gemini 소진 08:00Z → `오늘 오후 5:00 초기화`).
 - [ ] **무료 AI 초기화 시각 — 서버(중간)**: `/ai-usage`의 `resets_at`도 같은 문제 → 설정됨·한도 > 0 칸만 보고, 없으면 전체 중 최솟값
-- [ ] **자정 지난 뒤 추천 한도 표시(중간)**: 밤에 하루 한도를 다 쓰고 화면을 켜 둔 채 아침에 돌아오면 `오늘 추천 완료`와 비활성 버튼이 그대로 → 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러오기
-- [ ] **테스트**: 서버 단위 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- [x] **자정 지난 뒤 추천 한도 표시(중간)**: 밤에 하루 한도를 다 쓰고 화면을 켜 둔 채 아침에 돌아오면 `오늘 추천 완료`와 비활성 버튼이 그대로 → 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러오기
+  - 결과: `MainViewModel.onAppStart`(`ON_START`)와 Phase 84 KST 자정 확인에서 날짜를 다시 계산한 뒤 현재 가구가 있으면 AI 메뉴 상태(`GET /menu-recommendations/status`)를 다시 불러옴(`AiMenuStatusDayReload`, Phase 72 `InFlightFlag`로 이미 불러오는 중이면 겹쳐 부르지 않음). 새 날짜의 `used_today`가 0이면 `오늘 추천 완료 · 내일 0시 초기화`와 비활성 버튼이 풀림.
+- [x] **테스트**: 서버 단위 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+  - 결과: Android — `Phase104PoliciesTest` 7개 추가(전체 `testDebugUnitTest` 544개 통과), `assembleDebug` 성공. 실기기 확인은 미실시.
 - 보류: `/items/expiring`의 `expiry_state` 기준이 목록(3일)과 다름(앱에서 안 씀), 날짜 경계 계산에 현재 시각 주입(회귀 테스트용)
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
@@ -1259,6 +1263,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 104 구현(Android)** — 활동 기록 날짜를 KST로(해석 실패 시 앞 10자리), 무료 AI 없음 안내의 초기화 시각은 설정됨·소진 칸만 보고 계산(없으면 전체 최솟값), 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러오기(겹쳐 부르지 않음). 테스트 7개 추가(전체 544개). 서버 `resets_at` 항목은 별도. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase104PoliciesTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 104 등록(구현 전)** — 날짜·시간대 검토: 활동 기록 날짜 KST, 무료 AI 초기화 시각(앱·서버), 자정 지난 뒤 추천 한도 표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 103 구현** — 백업 서비스 `TimeoutStartSec=2h`, 받은 편지함 훅 시스템 메시지는 개수·로컬 파일 경로만·저장소 경로는 스크립트 위치로 고정, PR 검사에 `oci`·`cryptography` 설치, PAR 주소는 `curl -K -` 표준 입력·curl 오류는 토큰 가려 기록, `verify_backup.sh` 건너뜀 종료 코드 3·`.verified`는 0일 때만, APK 연기 시험 부팅 실패 중단·앱 프로세스 충돌만·here-string, 의견 조회 `OPEN`·`IN_PROGRESS`·`.env.local` 저장소 기준, 수명 주기 규칙 합치기, PAR 임시 파일 `trap` 삭제. 테스트 18개 추가(`scripts/tests` 61개). (`scripts/systemd/fridge-db-backup.service`, `scripts/check_inbox_hook.py`, `scripts/fetch_feedback.py`, `scripts/fetch_diagnostics.py`, `scripts/upload_backup_oci.sh`, `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/smoke_test_release_apk.sh`, `scripts/oci_backup_setup.py`, `scripts/tests/`, `.github/workflows/pr-check.yml`, `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 103 등록(구현 전)** — 운영 스크립트 검토: 백업 서비스 제한 시간, 받은 편지함 훅 신뢰 경계, CI의 OCI 설정 테스트, 업로드 토큰 인자 노출, 건너뛴 검증 표시, APK 연기 시험 정확도, 받은 편지함 조회 범위, 수명 주기 규칙 합치기, PAR 파일 정리. (`docs/01-planning/02-roadmap.md`)

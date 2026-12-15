@@ -316,6 +316,9 @@ class MainViewModel @Inject constructor(
     /** Phase 84: 화면에 보이는 동안 다음 KST 자정에 D-day 기준 날짜를 다시 계산하는 작업 */
     private var midnightTickJob: Job? = null
 
+    /** Phase 104: 앱 시작·KST 자정에 AI 메뉴 상태를 다시 불러오는 중인지(겹쳐 부르지 않음) */
+    private val aiMenuStatusDayReload = AiMenuStatusDayReload()
+
     init {
         checkServerConnectionOnLaunch()
         observeReconnectForSync()
@@ -392,14 +395,26 @@ class MainViewModel @Inject constructor(
      */
     fun onAppStart() {
         kstToday.refresh()
+        // Phase 104: 밤에 하루 추천 한도를 다 쓰고 아침에 돌아와도 `오늘 추천 완료`가 남지 않게 다시 불러온다
+        reloadAiMenuStatusForNewDay()
         // Phase 84: 켜 둔 채 자정을 넘겨도(화면에 보이는 동안) D-day 를 새 날짜로 다시 계산한다
         midnightTickJob?.cancel()
         midnightTickJob = viewModelScope.launch {
             while (true) {
                 delay(kstToday.millisUntilNextMidnight() + MIDNIGHT_TICK_SLACK_MS)
                 kstToday.refresh()
+                reloadAiMenuStatusForNewDay()
             }
         }
+    }
+
+    /** Phase 104: 가구가 골라져 있으면 AI 메뉴 상태(하루 추천 한도)를 다시 불러온다. 이미 불러오는 중이면 건너뛴다. */
+    private fun reloadAiMenuStatusForNewDay() {
+        aiMenuStatusDayReload.launchIn(
+            scope = viewModelScope,
+            currentHouseholdId = { runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull() },
+            load = { loadAiMenuStatus(it) },
+        )
     }
 
     /** Phase 84: 화면이 보이지 않게 되면(`ON_STOP`) 자정 확인을 멈춘다. 다시 보이면 [onAppStart] 에서 확인한다. */
