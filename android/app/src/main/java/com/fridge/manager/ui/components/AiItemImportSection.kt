@@ -1,5 +1,9 @@
 package com.fridge.manager.ui.components
 
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -8,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,6 +21,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.content.FileProvider
+import com.fridge.manager.core.media.CameraTempFiles
+import com.fridge.manager.ui.main.AiQueuePhotoReuse
+import com.fridge.manager.ui.main.AiShareFlow
+import com.fridge.manager.ui.main.PhotoErrorText
+import java.io.File
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,8 +76,11 @@ fun AiItemImportSection(
     categories: List<HouseholdCategory>,
     locations: List<StorageLocationNode>,
     modifier: Modifier = Modifier,
+    /** Phase 131: 찍거나 고른 사진(촬영본이면 임시 파일 경로) — 품목 사진 압축과 챗봇 공유 사본을 뷰모델이 만든다. */
+    onSharePhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var expandedByUser by rememberSaveable { mutableStateOf(false) }
     var confirmSkip by remember { mutableStateOf(false) }
     // 붙여 넣은 내용·대기 중인 품목·안내 문구가 있으면 접혀 있지 않게 한다
@@ -69,6 +90,78 @@ fun AiItemImportSection(
         draft.importError != null
     val importCategories = categories.map { ImportCategory(it.code, it.name) }
     val importLocations = locations.map { ImportLocation(it.id, it.name, it.fullPath) }
+
+    // Phase 131: 사진 한 번으로 품목 사진 + 챗봇 공유. 카메라는 TakePicture 라 CAMERA 권한이 필요 없다.
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onSharePhotoPicked(uri, null)
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val uri = pendingCameraUri
+        val tempPath = pendingCameraFilePath
+        pendingCameraUri = null
+        pendingCameraFilePath = null
+        if (success && uri != null) {
+            onSharePhotoPicked(uri, tempPath)
+        } else if (!tempPath.isNullOrBlank()) {
+            // 촬영을 취소하면 아무것도 바꾸지 않는다(임시 파일만 지움)
+            runCatching { File(tempPath).delete() }
+        }
+    }
+    fun showLaunchError(message: String) {
+        draft.importNotice = null
+        draft.importError = message
+    }
+    fun launchShareCamera() {
+        runCatching { createCameraTarget(context) }
+            .onSuccess { (uri, path) ->
+                pendingCameraUri = uri
+                pendingCameraFilePath = path
+                CameraTempFiles.launchSafely(
+                    CameraTempFiles.CAMERA_UNAVAILABLE,
+                    onFailure = { message ->
+                        pendingCameraUri = null
+                        pendingCameraFilePath = null
+                        runCatching { File(path).delete() }
+                        showLaunchError(message)
+                    },
+                ) { cameraLauncher.launch(uri) }
+            }
+            .onFailure { showLaunchError(PhotoErrorText.of(it, PhotoErrorText.CAMERA_DEFAULT)) }
+    }
+    fun launchShareGallery() {
+        CameraTempFiles.launchSafely(
+            CameraTempFiles.GALLERY_UNAVAILABLE,
+            onFailure = { showLaunchError(it) },
+        ) { galleryLauncher.launch("image/*") }
+    }
+
+    // Phase 131: 원본 사본이 준비되면 프롬프트를 클립보드에 복사하고 공유 시트(챗봇 앱 선택)를 띄운다.
+    // 요청은 띄우기 전에 비우므로 회전·탭 이동 뒤에 다시 띄우지 않는다.
+    val pendingShare = draft.pendingAiShare
+    LaunchedEffect(pendingShare) {
+        val request = pendingShare ?: return@LaunchedEffect
+        if (!draft.consumeAiShareRequest(request)) return@LaunchedEffect
+        val prompt = AiItemImport.buildPrompt(importCategories, importLocations)
+        clipboard.setText(AnnotatedString(prompt))
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                File(request.filePath),
+            )
+            context.startActivity(AiShareFlow.buildShareIntent(uri, prompt))
+            draft.importError = null
+            draft.importNotice = AiShareFlow.HINT
+        } catch (err: ActivityNotFoundException) {
+            showLaunchError(AiShareFlow.NO_APP)
+        } catch (err: IllegalArgumentException) {
+            showLaunchError(AiShareFlow.PREPARE_FAILED)
+        } catch (err: SecurityException) {
+            showLaunchError(AiShareFlow.NO_APP)
+        }
+    }
 
     fun fillFrom(text: String) {
         try {
@@ -112,7 +205,7 @@ fun AiItemImportSection(
                         color = FreshKitchenColors.TextPrimary,
                     )
                     Text(
-                        text = "ChatGPT·Claude·Gemini에 사진을 보여 주고 받은 답을 붙여 넣으세요.",
+                        text = "사진을 한 번 찍어 ChatGPT·Claude·Gemini에 보내고 받은 답을 붙여 넣으세요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextSecondary,
                     )
@@ -135,6 +228,37 @@ fun AiItemImportSection(
                     fontWeight = FontWeight.Medium,
                     color = FreshKitchenColors.Primary,
                 )
+            }
+
+            // Phase 131: 사진 한 번 찍기 — 앱에서 찍은 사진을 품목 사진으로 넣고 같은 사진을 챗봇 앱에 보낸다
+            val shareBusy = draft.isSubmitting || draft.isCompressingPhoto
+            Button(
+                onClick = { launchShareCamera() },
+                enabled = !shareBusy,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = FreshKitchenColors.Primary,
+                    contentColor = Color.White,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("사진 찍고 AI에 보내기", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = { launchShareGallery() },
+                enabled = !shareBusy,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("앨범 사진으로 AI에 보내기")
             }
 
             if (draft.importQueue.isNotEmpty()) {
@@ -172,6 +296,29 @@ fun AiItemImportSection(
                 }
             }
 
+            // Phase 131: 여러 품목이면 같은 AI 공유 사진을 대기열 품목에도 붙일지(기본 켬)
+            if (AiQueuePhotoReuse.showReuseToggle(draft.importQueue.size, draft.aiSharePhotos != null)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = draft.reuseAiPhotoForQueue,
+                            role = Role.Checkbox,
+                            onValueChange = { draft.reuseAiPhotoForQueue = it },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = draft.reuseAiPhotoForQueue, onCheckedChange = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "대기열 품목에도 같은 사진 쓰기",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextPrimary,
+                    )
+                }
+            }
+
             if (confirmSkip) {
                 AlertDialog(
                     onDismissRequest = { confirmSkip = false },
@@ -196,7 +343,8 @@ fun AiItemImportSection(
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "① 프롬프트를 복사해 AI 앱에 붙여 넣고, 재료 사진과 유통기한 사진을 함께 보내세요.\n" +
+                        text = "위 버튼으로 찍으면 그 사진이 품목 사진이 되고 챗봇 앱에도 보내져요.\n" +
+                            "직접 보낼 때는 ① 프롬프트를 복사해 AI 앱에 붙여 넣고, 재료 사진과 유통기한 사진을 함께 보내세요.\n" +
                             "② AI의 답을 복사해 아래에 붙여 넣고 '내용 채우기'를 누르세요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextSecondary,
