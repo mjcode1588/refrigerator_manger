@@ -488,7 +488,8 @@ fn resolved_region_is_truncated_to_120_chars() {
     };
     let region = resolve_region_label(&hh, &req);
     assert_eq!(region.chars().count(), RESOLVED_REGION_MAX_CHARS);
-    let out = AgentOutput::with_menus(&region, vec![]);
+    // Phase 115: 메뉴 0개는 저장 전 검사에서 실패하므로 메뉴 하나로 지역 길이만 확인한다.
+    let out = AgentOutput::with_menus(&region, vec![RecommendedMenu::new("김치찌개", "요약")]);
     assert!(validate_for_storage(&out, None).is_ok());
     // 짧은 이름은 그대로
     let hh = HouseholdInfo {

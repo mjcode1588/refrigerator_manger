@@ -1420,13 +1420,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 115: 오늘 메뉴 — 빈 추천 결과, 사라진 선택 품목 재시도, 실패 문구·상태 코드, 가구 전환 뒤 진행 표시, 열 수 없는 링크, 긴 제목 (Android·서버)
 2026-12-15 오늘 메뉴 화면 검토 결과입니다. 진행 확인 주기·시간 초과·404·두 번 누름·부족 재료 장보기 추가·링크 안전성·기본 접근성은 문제 없음.
-- [ ] **빈 추천 결과(중간)**: 일반 요청에서 메뉴가 0개여도 성공으로 저장돼 하루 횟수를 쓰고 `0가지를 추천했습니다` 뒤 빈 화면 → 서버는 메뉴 0개를 실패(횟수 미차감)로, 앱은 0개 성공을 실패 안내로
-- [ ] **사라진 선택 품목 재시도(중간)**: 다른 구성원이 쓴 품목이 선택에 남아 `INVALID_SELECTED_ITEMS`가 반복 → 이 오류·`EMPTY_FRIDGE_INVENTORY`면 품목 목록을 새로 받아 선택 정리
-- [ ] **실패 문구·상태 코드(중간)**: 실패를 항상 `HTTP 502`로 표시, 서버 설정 안내(환경 변수 이름)를 사용자에게 그대로 보여 줌 → 오류 코드별 사용자 문구와 실제 상태, 서버 원문은 진단 기록에만
-- [ ] **가구 전환 뒤 진행 표시(낮음)**: 추천 중 다른 가구로 갔다 돌아오면 진행 카드가 사라짐 → 돌아온 가구에 남은 작업이 있으면 이어서 확인
-- [ ] **열 수 없는 링크(낮음)**: 안전하지 않은 주소도 링크처럼 보이지만 눌러도 반응 없음 → 안전한 주소일 때만 링크 표시
-- [ ] **긴 제목·재료 이름(낮음)**: 메뉴 제목이 펼쳐도 2줄에서 잘림, 긴 재료 이름이 수량·D-day를 밀어냄 → 펼치면 전체 제목, 재료 이름 말줄임
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- [x] **빈 추천 결과(중간)**: 일반 요청에서 메뉴가 0개여도 성공으로 저장돼 하루 횟수를 쓰고 `0가지를 추천했습니다` 뒤 빈 화면 → 서버는 메뉴 0개를 실패(횟수 미차감)로, 앱은 0개 성공을 실패 안내로
+  - 결과: 서버 `ensure_fridge_only_menus`가 일반 요청의 최종 메뉴 0개를 `422 NO_MENU_FOUND`(`details`: `fridge_only=false`·`quota_consumed=false`)로 실패시켜 냉장고 전용과 같이 `FAILED` 기록·일일 한도 미차감·사용량 기록(stub·워커·고속 파이프라인 모두, 동기 `422`·비동기 `FAILED`). 저장 직전 `validate_for_storage`도 메뉴 0개를 거절(일반 `NO_MENU_FOUND`·냉장고 전용 `NO_FRIDGE_ONLY_MENU_FOUND`). 앱은 `SUCCEEDED`인데 메뉴가 0개면 `추천할 메뉴를 찾지 못했어요. 조건을 바꿔 다시 시도해 주세요.`를 보여 주고 방금 완료 추천으로 고르지 않음.
+- [x] **사라진 선택 품목 재시도(중간)**: 다른 구성원이 쓴 품목이 선택에 남아 `INVALID_SELECTED_ITEMS`가 반복 → 이 오류·`EMPTY_FRIDGE_INVENTORY`면 품목 목록을 새로 받아 선택 정리
+  - 결과: 두 오류 코드면(`Phase115MenuFailure.shouldRefreshItems`) 품목을 새로 받아(`syncItems`) 기기 목록을 맞추고, 다음 요청 때 기존 정리 단계(`sanitizeSelectedItemIds`)가 사라진 id를 뺌.
+- [x] **실패 문구·상태 코드(중간)**: 실패를 항상 `HTTP 502`로 표시, 서버 설정 안내(환경 변수 이름)를 사용자에게 그대로 보여 줌 → 오류 코드별 사용자 문구와 실제 상태, 서버 원문은 진단 기록에만
+  - 결과: `Phase115MenuFailure`에 코드별 사용자 문구(`AI_NOT_CONFIGURED`·`AI_AUTH_ERROR`·`AI_RATE_LIMITED`·`AI_TIMEOUT`·`AI_RECOMMENDATION_FAILED`·`AI_JOB_STALE`·`NO_FRIDGE_ONLY_MENU_FOUND`·`NO_MENU_FOUND`·`AI_FREE_QUOTA_EXHAUSTED`·`AI_DAILY_LIMIT_REACHED`, 환경 변수·제공자 이름 없음)와 서버와 같은 코드별 상태(`503`·`502`·`429`·`504`·`422`·`400`). 비동기 `FAILED`·HTTP 오류 모두 화면 요약을 사용자 문구로 바꾸고 서버 문구는 진단 `hint`(`서버 메시지: …`)에만. 정상 결과(메뉴 없음·한도·선택 품목 오류)는 알림 문구와 오류 카드에 `HTTP` 배지 없이 표시(`DiagnosticErrorBannerCard(showBadge)`).
+- [x] **가구 전환 뒤 진행 표시(낮음)**: 추천 중 다른 가구로 갔다 돌아오면 진행 카드가 사라짐 → 돌아온 가구에 남은 작업이 있으면 이어서 확인
+  - 결과: `switchHousehold` 끝에서 그 가구에 기억된 진행 중 추천(`pendingMenuRecommendation.resumeIdFor`)이 있으면 이어서 확인(`resumePendingMenuRecommendationOnStart`). 취소된 이전 작업의 `finally`가 새 작업의 진행 표시를 지우지 않도록 작업 번호(`menuGenerationSeq`)가 같을 때만 표시를 끔.
+- [x] **열 수 없는 링크(낮음)**: 안전하지 않은 주소도 링크처럼 보이지만 눌러도 반응 없음 → 안전한 주소일 때만 링크 표시
+  - 결과: 레시피 링크 행과 가격 행의 누르기·링크 아이콘을 `isSafeExternalWebUrl`(http/https·호스트 있음)일 때만 표시(`Phase115LinkPolicy.linkOrNull`).
+- [x] **긴 제목·재료 이름(낮음)**: 메뉴 제목이 펼쳐도 2줄에서 잘림, 긴 재료 이름이 수량·D-day를 밀어냄 → 펼치면 전체 제목, 재료 이름 말줄임
+  - 결과: 메뉴 제목은 접혔을 때만 2줄, 펼치면 제한 없음. `AvailableIngredientChip` 재료 이름에 `weight(1f, fill = false)`·2줄·말줄임.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+  - 결과: 서버 3개 추가(`ai_menu_agent.rs` 2·`ai_menu_api.rs` 1), 빈 성공을 기대하던 2개를 메뉴 1개로 수정(의도 유지) — SQLite·PostgreSQL 각 342개 통과, `fmt`·`clippy` 통과. Android `Phase115PoliciesTest` 8개 추가(전체 609개 통과), `assembleDebug` 성공.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1434,6 +1441,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 115 구현** — 서버: 일반 요청의 최종 메뉴 0개를 `422 NO_MENU_FOUND`(`FAILED`·일일 한도 미차감·사용량 기록, 동기·비동기 같음), 저장 직전 검사도 0개 거절. Android: 0개 성공을 실패 안내로(방금 완료 추천으로 고르지 않음), `INVALID_SELECTED_ITEMS`·`EMPTY_FRIDGE_INVENTORY`면 품목 새로 받기, 코드별 사용자 문구·실제 상태·서버 문구는 진단 힌트에만·정상 결과는 `HTTP` 배지 없음, 가구 전환 뒤 진행 중 추천 이어서 확인, 안전한 주소만 링크, 펼친 제목 전체·재료 이름 말줄임. 서버 SQLite·PostgreSQL 각 342개, `testDebugUnitTest` 609개 통과. (`server/src/ai/agent.rs`, `server/tests/ai_menu_agent.rs`, `server/tests/ai_menu_api.rs`, `server/tests/phase112_ai.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase115Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 115 등록(구현 전)** — 오늘 메뉴 검토: 빈 추천 결과, 사라진 선택 품목 재시도, 실패 문구·상태 코드, 가구 전환 뒤 진행 표시, 열 수 없는 링크, 긴 제목. 가족·설정 화면 검토에서 구성원 관리 화면이 앱에 없음을 확인(새 기능 — 사용자 결정 필요). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 114 구현** — 설정 화면: 카테고리·장소 추가·수정 결과 콜백·성공 때만 창 닫기·창 안 실패 문구·이름 상한(카테고리 50·장소 100 코드 포인트), 시트 안 창·장소 삭제 방식 재선택·의견 초안 `rememberSaveable`(id 저장·사라지면 닫기), 진단 기록 `비우기`·의견 메모 삭제 확인 창·메모 삭제 id별 진행 중 막기, 구성원 수 모르면 `가족 –명`·활동 `최근 N건`·쓰이지 않던 `take(30)` 제거, 알림 스위치 행 `toggleable`(스위치 역할)·행별 버튼 설명에 항목 이름·색상 견본 라디오 역할. `testDebugUnitTest` 614개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase114Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 114 등록(구현 전)** — 가족·설정 화면 검토: 카테고리·장소 편집 실패 시 입력 유지·길이 상한, 시트 안 상태 회전 유지, 되돌릴 수 없는 동작 확인, 구성원 수 표시, 접근성. (`docs/01-planning/02-roadmap.md`)

@@ -131,6 +131,8 @@ const PANTRY_ALIASES: [(&str, &str); 27] = [
 static PAREN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^)]*\)").unwrap());
 
 pub const FRIDGE_ONLY_NO_MENU_CODE: &str = "NO_FRIDGE_ONLY_MENU_FOUND";
+/// Phase 115: 일반 요청의 최종 메뉴가 0개일 때의 코드 (냉장고 전용과 같은 규칙: `FAILED`, 한도 미차감).
+pub const NO_MENU_FOUND_CODE: &str = "NO_MENU_FOUND";
 pub const DEFAULT_FALLBACK_NOTICE: &str =
     "선택한 재료만으로 메뉴 구성이 제한되어 냉장고 내 다른 보유 재료를 함께 활용했어요.";
 const MAX_PANTRY_SEASONINGS: usize = 12;
@@ -770,10 +772,14 @@ pub async fn enrich_menus_with_youtube_search(
 }
 
 /// 2nd-stage fallback: no cookable fridge-only menu -> 422 (recorded as FAILED, no quota).
+/// Phase 115: 일반 요청도 최종 메뉴가 0개면 `NO_MENU_FOUND`(422)로 같은 규칙(FAILED, 한도 미차감).
 pub fn ensure_fridge_only_menus(
     output: &AgentOutput,
     request: &MenuRecommendationRequest,
 ) -> AppResult<()> {
+    if !request.fridge_only && output.menus.is_empty() {
+        return Err(no_menu_found_error());
+    }
     if request.fridge_only && output.menus.is_empty() {
         return Err(AppError::new(
             FRIDGE_ONLY_NO_MENU_CODE,
@@ -787,6 +793,19 @@ pub fn ensure_fridge_only_menus(
         })));
     }
     Ok(())
+}
+
+/// Phase 115: 일반 요청에서 추천할 메뉴를 찾지 못함 → 422 (`FAILED`로 기록, 일일 한도 미차감).
+pub fn no_menu_found_error() -> AppError {
+    AppError::new(
+        NO_MENU_FOUND_CODE,
+        "추천할 메뉴를 찾지 못했어요. 조건을 바꿔 다시 시도해 주세요. (오늘 추천 횟수는 차감되지 않았습니다)",
+        422,
+    )
+    .with_details(json!({
+        "fridge_only": false,
+        "quota_consumed": false,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1985,6 +2004,19 @@ pub async fn run_deepagents_via_worker(
 /// 검증을 통과하는지 확인한다. 실패한 결과를 그대로 저장하면 조회 때 빈 메뉴로 보이고 일일 추천
 /// 1회가 차감되므로, 오류를 기록하고 `AI_RECOMMENDATION_FAILED`(502)로 실패 처리한다(한도 미차감).
 pub fn validate_for_storage(output: &AgentOutput, recommendation_id: Option<i64>) -> AppResult<()> {
+    // Phase 115: 메뉴 0개는 성공으로 저장하지 않는다(파이프라인 검사를 거치지 않은 길의 안전망).
+    if output.menus.is_empty() {
+        return Err(if output.fridge_only {
+            AppError::new(
+                FRIDGE_ONLY_NO_MENU_CODE,
+                "선택한 냉장고 재료만으로는 만들 수 있는 요리를 찾지 못했어요. 식재료를 다시 선택하거나 장보기 포함 추천으로 전환해 주세요. (오늘 추천 횟수는 차감되지 않았습니다)",
+                422,
+            )
+            .with_details(json!({"fridge_only": true, "quota_consumed": false}))
+        } else {
+            no_menu_found_error()
+        });
+    }
     match AgentOutput::from_json_str(&output.to_json_string()) {
         Ok(_) => Ok(()),
         Err(reason) => {

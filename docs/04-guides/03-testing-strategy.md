@@ -463,6 +463,17 @@ cd server && cargo test
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다.
 - 화면(결과 콜백으로 창 닫기·창 안 문구·회전 유지·확인 창·스위치 행 `toggleable`·견본 라디오 역할)은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
 
+### 3.38 오늘 메뉴 빈 결과·선택 품목 재시도·실패 문구·가구 전환 진행·링크 테스트 (Phase 115, `server/tests`·`src/test`)
+
+- **서버(3개 신규)**:
+  - `ai_menu_agent.rs` `fast_pipeline_empty_menus_raise_no_menu_found_and_record_usage`: 고속 파이프라인이 메뉴 0개를 내면 `NO_MENU_FOUND`(`422`, `quota_consumed=false`), LLM 호출 1회의 사용량은 그대로 기록.
+  - `ai_menu_agent.rs` `validate_for_storage_rejects_empty_menus`: 저장 전 검사에서 메뉴 0개 → 일반 `NO_MENU_FOUND`, 냉장고 전용 `NO_FRIDGE_ONLY_MENU_FOUND`.
+  - `ai_menu_api.rs` `no_menu_found_sync_422_and_async_failed_without_quota`: 빈 결과 stub으로 동기 `422`·이력 `FAILED`·같은 문구, 비동기 `201` 뒤 `FAILED`·`NO_MENU_FOUND`, 둘 다 `used_today` 0, 정상 stub으로 바꾸면 바로 `201`.
+- **기존 테스트 수정(의도 유지)**: `ensure_fridge_only_menus_raises_422`의 일반 요청 통과 경우를 메뉴 1개로 바꾸고 0개면 `NO_MENU_FOUND`를 확인, `phase112_ai.rs` `resolved_region_is_truncated_to_120_chars`의 저장 전 재검증을 메뉴 1개로.
+- **`Phase115PoliciesTest`(8개, 순수 JVM)**: 코드별 사용자 문구(9개 코드 모두 있음·환경 변수·제공자 이름 없음), 코드별 상태(`503`·`502`·`429`·`504`·`422`, 코드 없음 `502`, 모르는 코드 `null`)와 시간 초과 종류, 서버 문구는 `hint`(`서버 메시지: …`)에만, 정상 결과(`NO_MENU_FOUND`·일일 한도)는 `HTTP` 표시 없음·장애는 `HTTP 502: …`, `INVALID_SELECTED_ITEMS`·`EMPTY_FRIDGE_INVENTORY`만 품목 새로 받기, 0개 성공 판정·문구, 가구 전환 뒤 이어서 확인 조건, 안전한 http/https 주소만 링크(`javascript:`·`intent:`·호스트 없음·빈 값 제외).
+- **실행**: 서버 `cargo test`(SQLite 342개)·`TEST_PG_URL=… cargo test`(PostgreSQL 342개), Android `gradle -p android testDebugUnitTest`(609개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 화면(펼친 제목·재료 이름 말줄임·링크 행)과 뷰모델 연결은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -542,6 +553,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 115 반영(서버·Android)** — 3.38절 신설(서버 3개: `ai_menu_agent.rs` 2·`ai_menu_api.rs` 1, Android 8개: `Phase115PoliciesTest`). `ensure_fridge_only_menus_raises_422`·`resolved_region_is_truncated_to_120_chars`를 메뉴 1개로 수정(의도 유지). SQLite·PostgreSQL 각 342개, `testDebugUnitTest` 609개 통과, `assembleDebug` 성공. (`server/tests/ai_menu_agent.rs`, `server/tests/ai_menu_api.rs`, `server/tests/phase112_ai.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`)
 - **2026-12-15**: **Phase 114 반영(Android)** — 3.37절 신설(13개: `Phase114PoliciesTest` 10, `Phase114InFlightIdsTest` 3). 전체 `testDebugUnitTest` 614개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase114PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase114InFlightIdsTest.kt`)
 - **2026-12-15**: **Phase 113 반영(Android)** — 3.36절 신설(15개: `Phase113PoliciesTest` 13, `Phase113ChunkedMoveTest` 2), `Phase92PoliciesTest` 수량 표기 기대값 수정(`2 개`→`2개`). 전체 `testDebugUnitTest` 601개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase113PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase113ChunkedMoveTest.kt`)
 - **2026-12-15**: **Phase 112 반영(서버)** — 3.35절 신설(21개: `tests/phase112_ai.rs`). `ai_llm_clients.rs` 스키마 불일치 검사·`ai_menu_agent.rs` 연결 실패 추정치 검사 수정. SQLite·PostgreSQL 각 339개 통과. (`server/tests/phase112_ai.rs`, `server/tests/ai_support/mod.rs`)

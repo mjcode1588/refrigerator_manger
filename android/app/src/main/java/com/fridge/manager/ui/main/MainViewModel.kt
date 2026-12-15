@@ -1210,6 +1210,10 @@ class MainViewModel @Inject constructor(
         // Phase 100: 이전 가구 품목이 적힌 요약 알림을 지운다
         runCatching { NotificationHelper.cancelExpirySummary(appContext) }
         refreshAll(force = false, showIndicator = false)
+        // Phase 115: 돌아온 가구에 진행 중이던 추천이 남아 있으면 이어서 확인한다(진행 카드 복원)
+        if (Phase115HouseholdSwitchResume.shouldResume(pendingMenuRecommendation.resumeIdFor(householdId), _isGeneratingMenu.value)) {
+            resumePendingMenuRecommendationOnStart()
+        }
     }
 
     /**
@@ -2224,6 +2228,8 @@ class MainViewModel @Inject constructor(
     ) {
         if (_isGeneratingMenu.value) return
         menuPollingJob?.cancel()
+        // Phase 115: 가구 전환으로 취소된 이전 작업의 마무리가 새로 이어서 확인하는 작업의 진행 표시를 지우지 않게
+        val generationSeq = ++menuGenerationSeq
         menuPollingJob = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         // Phase 84: 확인이 끊긴 진행 중 추천이 있으면 새로 요청하지 않고 먼저 그 추천을 이어서 확인한다
@@ -2308,7 +2314,19 @@ class MainViewModel @Inject constructor(
                 if (!PendingMenuRecommendation.isInProgress(finalResult.status)) {
                     pendingMenuRecommendation.clear(finalResult.id)
                 }
-                when (finalResult.status) {
+                val outcome = if (Phase115MenuFailure.isEmptySuccess(finalResult.status, finalResult.menus.size)) {
+                    EMPTY_SUCCESS_OUTCOME
+                } else {
+                    finalResult.status
+                }
+                when (outcome) {
+                    EMPTY_SUCCESS_OUTCOME -> {
+                        // Phase 115: 메뉴 0개 성공(구버전 서버)은 빈 화면 대신 실패 안내, 방금 완료 추천으로 고르지 않음
+                        menuListFreshness.markCompleted(finalResult.id)
+                        runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
+                        loadAiUsage(hhId)
+                        _message.value = Phase115MenuFailure.EMPTY_RESULT_MESSAGE
+                    }
                     "SUCCEEDED" -> {
                         menuListFreshness.markCompleted(finalResult.id)
                         _menuRecommendations.value = listOf(finalResult) +
@@ -2322,15 +2340,12 @@ class MainViewModel @Inject constructor(
                         _message.value = "오늘의 메뉴 ${finalResult.menus.size}가지를 추천했습니다."
                     }
                     "FAILED" -> {
-                        val event = diagnosticLogStore.record(
+                        // Phase 115: 코드별 실제 상태(항상 502 아님)
+                        val recorded = diagnosticLogStore.record(
                             method = "POST",
                             path = "/api/v1/households/$hhId/menu-recommendations/${finalResult.id}",
-                            statusCode = 502,
-                            errorKind = if (finalResult.errorCode == "AI_TIMEOUT") {
-                                DiagnosticErrorKind.TIMEOUT
-                            } else {
-                                DiagnosticErrorKind.HTTP_ERROR
-                            },
+                            statusCode = Phase115MenuFailure.statusFor(finalResult.errorCode),
+                            errorKind = Phase115MenuFailure.errorKindFor(finalResult.errorCode),
                             serverErrorCode = finalResult.errorCode ?: "AI_RECOMMENDATION_FAILED",
                             elapsedMs = elapsedMs,
                             summary = finalResult.errorMessage ?: if (
@@ -2342,14 +2357,19 @@ class MainViewModel @Inject constructor(
                             },
                             model = finalResult.modelName,
                         )
+                        // Phase 115: 화면에는 코드별 사용자 문구, 서버 문구는 진단 힌트에만
+                        val event = Phase115MenuFailure.present(recorded)
                         _lastMenuError.value = event
                         if (AiUsageLogic.classifyFailure(finalResult.errorCode, null) == MenuFailureKind.FREE_QUOTA_EXHAUSTED) {
-                            applyFreeQuotaExhausted(hhId, null, finalResult.errorMessage)
+                            applyFreeQuotaExhausted(hhId, null, event.summary)
                         } else {
                             runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                             loadAiUsage(hhId)
                         }
-                        _message.value = "${event.badgeLabel()}: ${event.summary}"
+                        if (Phase115MenuFailure.shouldRefreshItems(finalResult.errorCode)) {
+                            runCatchingCancellable { repository.syncItems(hhId) }
+                        }
+                        _message.value = Phase115MenuFailure.toastMessage(event)
                     }
                     else -> {
                         val event = diagnosticLogStore.record(
@@ -2371,7 +2391,7 @@ class MainViewModel @Inject constructor(
                 val elapsedMs = System.currentTimeMillis() - startedMs
                 val recorded = diagnosticLogStore.events.value
                     .firstOrNull { it.id > beforeEventId && it.path.contains("menu-recommendations") }
-                val event = recorded ?: run {
+                val rawEvent = recorded ?: run {
                     val kind = when {
                         err is SocketTimeoutException -> DiagnosticErrorKind.TIMEOUT
                         err is SerializationException -> DiagnosticErrorKind.PARSE_ERROR
@@ -2389,6 +2409,12 @@ class MainViewModel @Inject constructor(
                         errorType = err.javaClass.simpleName,
                         hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
                     )
+                }
+                // Phase 115: 코드별 사용자 문구(서버 문구는 진단 힌트에만)
+                val event = Phase115MenuFailure.present(rawEvent)
+                // Phase 115: 다른 구성원이 쓴 품목이 선택에 남은 경우 — 품목을 새로 받아 다음 요청 때 선택을 정리한다
+                if (Phase115MenuFailure.shouldRefreshItems(event.serverErrorCode)) {
+                    runCatchingCancellable { repository.syncItems(hhId) }
                 }
                 // Phase 24: 같은 429라도 error.code로 일일 한도 / 무료 AI 한도 소진을 구분
                 when (AiUsageLogic.classifyFailure(event.serverErrorCode, event.statusCode)) {
@@ -2409,15 +2435,21 @@ class MainViewModel @Inject constructor(
                     }
                 }
                 _lastMenuError.value = event
-                _message.value = "${event.badgeLabel()}: ${event.summary}"
+                _message.value = Phase115MenuFailure.toastMessage(event)
             }
         } finally {
-            _isGeneratingMenu.value = false
-            _menuGenerationStage.value = null
-            _menuGenerationStartedAtMs.value = null
+            if (generationSeq == menuGenerationSeq) {
+                _isGeneratingMenu.value = false
+                _menuGenerationStage.value = null
+                _menuGenerationStartedAtMs.value = null
+            }
         }
         }
     }
+
+    /** Phase 115: 가장 최근에 시작한 메뉴 추천 작업 번호(취소된 이전 작업의 마무리 구분용). */
+    private var menuGenerationSeq = 0L
+    private val EMPTY_SUCCESS_OUTCOME = "SUCCEEDED_EMPTY"
 
     /**
      * Phase 84: 기억해 둔 진행 중 추천을 먼저 확인한다. 아직 진행 중이거나 이미 성공했으면 그 추천을 돌려주고
