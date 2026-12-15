@@ -11,6 +11,7 @@ import com.fridge.manager.core.database.ShoppingItemDao
 import com.fridge.manager.core.database.ShoppingItemEntity
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.network.AddMissingToShoppingRequestDto
+import com.fridge.manager.core.network.AddMissingToShoppingResponseDto
 import com.fridge.manager.core.network.AiMenuStatusDto
 import com.fridge.manager.core.network.AiMenuUsageDto
 import com.fridge.manager.core.network.AiQuotaBucketStatusDto
@@ -1134,12 +1135,12 @@ class FridgeRepository @Inject constructor(
         householdId: Long,
         recommendationId: Long,
         items: List<MissingIngredientShoppingEntryDto>,
-    ): Int {
+    ): AddMissingToShoppingResponseDto {
         return apiService.addMissingToShopping(
             householdId = householdId,
             recommendationId = recommendationId,
             body = AddMissingToShoppingRequestDto(items = items),
-        ).addedCount
+        )
     }
 
     private fun MenuRecommendationDto.toDomain() = toMenuRecommendationDomain()

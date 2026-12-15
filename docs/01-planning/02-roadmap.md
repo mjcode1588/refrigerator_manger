@@ -792,6 +792,8 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버전에서 같은 요청이 와도 중복이 쌓이지 않게 서버에서도 막습니다.
 - [x] **이미 담긴 재료 건너뛰기**: `POST .../add-to-shopping`이 아직 사지 않은 장보기 항목과 이름이 같은 재료(앞뒤 공백·대소문자 무시)와 한 요청 안의 같은 이름을 건너뜀. 응답에 `skipped_names` 추가(`added_count`는 실제 추가 수)
   - 결과: 이미 산 항목은 막지 않음. 모두 건너뛰면 `added_count: 0`이고 활동 기록을 남기지 않음
+- [x] **앱 안내 문구**: 응답 `skipped_names`로 `이미 있는 N개는 건너뜀`·`선택한 재료는 이미 장보기 리스트에 있어요` 안내(이전 서버는 필드가 없어 기존 문구)
+  - 결과: `MissingShoppingMessage` + JVM 테스트 3개
 - [x] **동시 요청 직렬화**: PostgreSQL에서 같은 가구의 이 요청을 가구 단위 잠금(`Shopping` 범위)으로 직렬화해 두 번 동시에 눌러도 한 번만 들어감
 - [x] **테스트**: `cargo test` SQLite·PostgreSQL
   - 결과: `ai_menu_api.rs` 종단 테스트에 다시 담기·요청 안 중복·이미 산 항목·동시 2회 확인 추가. 테스트 환경에서는 잠금 없이도 동시 요청이 겹치지 않아 동시 확인은 회귀를 잡지 못함(잠금은 코드 검토로 확인)
@@ -802,7 +804,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
-- **2026-12-15**: **Phase 73 구현** — 부족 재료 장보기 추가가 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고(`skipped_names`), PostgreSQL에서 가구 단위 `Shopping` 잠금으로 직렬화. (`server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs`, `server/src/services/household_lock.rs`, `server/tests/ai_menu_api.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`)
+- **2026-12-15**: **Phase 73 구현** — 부족 재료 장보기 추가가 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고(`skipped_names`), PostgreSQL에서 가구 단위 `Shopping` 잠금으로 직렬화. 앱은 건너뛴 재료를 안내. (`server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs`, `server/src/services/household_lock.rs`, `server/tests/ai_menu_api.rs`, `android/app/src/main/java/com/fridge/manager/domain/menu/MissingShoppingMessage.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-15**: **Phase 73 등록(구현 전)** — 부족 재료 장보기 추가 시 이미 담긴(아직 사지 않은) 재료·같은 요청 안 중복 이름 건너뛰기, 동시 요청 직렬화. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 72 구현** — `부족 재료 N개 장보기에 추가`·우리집 만들기·참여 진행 중 중복 실행 방지와 버튼 비활성(부족 재료는 성공 뒤 선택 해제), 가구 전환 시 새 가구 id를 먼저 저장하고 이전 가구에서 시작한 동작 결과는 현재 가구일 때만 반영(등록 중 전환 시 새 가구 입력 유지), 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거. 테스트 6개 추가(전체 `testDebugUnitTest` 314개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/ActionGuardsTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 71 구현, Phase 72 등록** — 진단 리포트·기능 제안 사용자별 하루 20건 제한(`429 DAILY_SUBMISSION_LIMIT`), `CORS_ALLOW_ORIGINS=*`일 때 자격 증명 허용 제거. Android 화면 상태 교차 검토 결과 등록: 부족 재료 장보기·우리집 만들기 중복, 가구 전환 뒤 늦은 결과 반영(72). `cargo test` SQLite·PostgreSQL 각 277개 통과. (`server/src/services/diagnostics.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/feedback.rs`, `server/src/lib.rs`, `server/tests/diagnostics_api.rs`, `server/tests/health.rs`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`)

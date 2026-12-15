@@ -604,6 +604,8 @@ data class AddMissingToShoppingRequestDto(
 data class AddMissingToShoppingResponseDto(
     @SerialName("added_count") val addedCount: Int,
     @SerialName("shopping_item_ids") val shoppingItemIds: List<Long> = emptyList(),
+    /** Phase 73: 이미 장보기에 (아직 사지 않은 상태로) 있어 서버가 건너뛴 이름 (이전 서버는 보내지 않음) */
+    @SerialName("skipped_names") val skippedNames: List<String> = emptyList(),
 )
 
 @Serializable

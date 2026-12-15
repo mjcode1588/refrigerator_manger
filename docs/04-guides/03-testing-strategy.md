@@ -245,6 +245,7 @@ cd server && cargo test
 - **`ActionGuardsTest`(6개, 순수 JVM)**: `InFlightFlag`는 끝나기 전 두 번째 시작을 거부하고 끝나면 다시 허용, 응답을 붙잡아 둔 사이 두 번 누르면 동작은 한 번만 실행, `CurrentHouseholdCheck`는 현재 가구일 때만 통과(다른 가구·로그아웃 `null`은 거부), 응답 대기 중 가구를 바꾸면 늦은 결과(초대 코드)를 반영하지 않음, 가구가 그대로면 반영, 기본 유통기한 날짜가 UTC 전날이어도 KST 날짜 기준(`kstDate`).
 - **실행**: `gradle -p android testDebugUnitTest --tests '*ActionGuardsTest'`
 - `MainViewModel`에 이 확인을 연결한 부분(버튼 비활성, 각 결과 반영 전 확인)과 동기화 실패 문구는 ViewModel 테스트 기반이 없어 코드 검토와 실기기에서 확인합니다.
+- **`MissingShoppingMessageTest`(3개, 순수 JVM, Phase 73)**: 부족 재료 장보기 추가 결과 문구 — 모두 추가, 일부 건너뜀(`이미 있는 N개는 건너뜀`), 모두 이미 있음. 서버 쪽 건너뛰기는 `server/tests/ai_menu_api.rs` 종단 테스트에서 확인
 
 ---
 
@@ -325,6 +326,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 73 반영** — Android `MissingShoppingMessageTest` 3개(3.11절), 서버 `ai_menu_api.rs` 종단 테스트에 부족 재료 중복 건너뛰기 확인 추가(통합 테스트 수 변화 없음).
 - **2026-12-15**: **Phase 72 반영** — 3.11절 신설(`ActionGuardsTest` 6개, 순수 JVM). 전체 `testDebugUnitTest` 314개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/ActionGuardsTest.kt`)
 - **2026-12-15**: **Phase 71 반영** — 통합 1개(`diagnostics_api.rs` `daily_submission_limit_per_user_and_kind`) 추가, `health.rs` CORS 테스트 2개는 자격 증명 헤더 확인으로 갱신. 단위 68개 + 통합 209개 = 277개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 68·70 반영** — 단위 2개(`dropped_context_releases_held_reservations`, `revision_names_fit_alembic_version_column`) 추가·`html_unescape` 한글 제목 사례 보강, 통합 1개(`ai_menu_api.rs` `pipeline_panic_marks_job_failed_sync_and_async`). 단위 68개 + 통합 208개 = 276개, SQLite·PostgreSQL 16 각각 통과. 리비전 이름이 `VARCHAR(32)`를 넘으면 SQLite는 통과하고 PostgreSQL만 실패하므로 길이 단위 테스트로 막음.

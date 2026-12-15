@@ -49,6 +49,7 @@ import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.menu.AiProviderPreference
 import com.fridge.manager.domain.menu.AiUsageLogic
 import com.fridge.manager.domain.menu.MenuFailureKind
+import com.fridge.manager.domain.menu.MissingShoppingMessage
 import com.fridge.manager.domain.menu.TodayMenuLogic
 import com.fridge.manager.domain.model.AiUsageOverview
 import com.fridge.manager.domain.model.FreeQuotaExhaustedNotice
@@ -1728,13 +1729,13 @@ class MainViewModel @Inject constructor(
                     memo = memoParts.joinToString(" / ").takeIf { it.isNotBlank() },
                 )
             }
-            val addedCount = repository.addMissingIngredientsToShopping(
+            val result = repository.addMissingIngredientsToShopping(
                 householdId = hhId,
                 recommendationId = recommendationId,
                 items = entries,
             )
             refreshAfterChange(hhId, shopping = true)
-            _message.value = "부족한 재료 ${addedCount}개를 장보기 리스트에 추가했습니다."
+            _message.value = MissingShoppingMessage.format(result.addedCount, result.skippedNames)
             if (isCurrentHousehold(hhId)) onAdded()
         }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
