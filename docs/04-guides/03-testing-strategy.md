@@ -265,6 +265,15 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*QuantityRoundingTest' --tests '*ItemEditRequestTest' --tests '*Phase79DraftAndAdjustTest'`
 - 실제 버튼 연타·두 기기 동시 수정·사진 압축 중 `초기화`는 실기기에서 확인합니다.
 
+### 3.14 완료 비우기·냉장고에 넣기·의견·진단 보내기 테스트 (Phase 82, `src/test`)
+
+- **`ShoppingOfflinePurchaseTest` 3개 추가(Robolectric + MockWebServer)**: `완료 비우기`가 오프라인에서 푼 체크를 먼저 `PATCH`로 보낸 뒤 `POST clear-purchased`, 오프라인이면 요청 없이 `PendingShoppingPurchasesException`(대기 체크 유지), 대기 체크 전송이 `503`이면 비우기 요청을 보내지 않음.
+- **`MoveToInventorySnapshotTest`(5개, 순수 JVM)**: 열 때 구매 완료 id만 순서대로 기억, 시트를 연 뒤 들어온 항목은 보내지 않음, 지워졌거나 체크를 푼 항목은 뺌, 열 때 순서·최신 행 사용, 모두 사라지면 빈 목록.
+- **`FeedbackDraftTest`(3개, 순수 JVM)**: 보낸 값과 입력란이 같으면(앞뒤 공백 제외) 비움, 기다리는 사이 제목·내용을 고쳤으면 남김.
+- **`DiagnosticLogStoreTest`(3개, 순수 JVM)**: 보낸 기록만 지우고 보내는 사이 생긴 기록은 남김, 모두 보냈으면 빈 목록, 빈 id 집합은 변화 없음.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*ShoppingOfflinePurchaseTest' --tests '*MoveToInventorySnapshotTest' --tests '*FeedbackDraftTest' --tests '*DiagnosticLogStoreTest'`
+- `냉장고에 넣기` 버튼 비활성(`InFlightFlag`, `ActionGuardsTest`로 검증된 기존 클래스)과 실제 시트 동작은 실기기에서 확인합니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -344,6 +353,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 82 반영** — 3.14절 신설(14개: `ShoppingOfflinePurchaseTest` 3, `MoveToInventorySnapshotTest` 5, `FeedbackDraftTest` 3, `DiagnosticLogStoreTest` 3). 전체 `testDebugUnitTest` 387개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshotTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/feedback/FeedbackDraftTest.kt`, `android/app/src/test/java/com/fridge/manager/core/diagnostics/DiagnosticLogStoreTest.kt`)
 - **2026-12-15**: **Phase 81 반영** — 단위 1개(`maintenance_tests::maintenance_path_rules`), 통합 1개(`health.rs` `maintenance_mode_blocks_api_except_health_and_releases`) 추가, `health_reports_db_and_release_info`·`health_parses_version_code_like_python_int`에 APK 파일·파일 이름 조건 반영, `members_list_remove_and_leave`에 내보낸 구성원 재참여 `404` 확인. 단위 69개 + 통합 214개 = 283개, SQLite·PostgreSQL 16 각각 통과. 이름 변경 잠금 안 재확인은 순서대로 보내는 테스트로는 재현되지 않아(추출기에서 먼저 막힘) 코드 검토로 확인.
 - **2026-12-15**: **Phase 80 반영** — 통합 1개(`inventory_locations_items.rs` `phase80_location_delete_icon_default_category_and_move_rules`). 단위 68개 + 통합 213개 = 281개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 79 반영** — 3.13절 신설(26개: `QuantityRoundingTest` 7, `ItemEditRequestTest` 9, `Phase79DraftAndAdjustTest` 10, 모두 순수 JVM). 전체 `testDebugUnitTest` 373개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/item/QuantityRoundingTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/components/ItemEditRequestTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase79DraftAndAdjustTest.kt`)

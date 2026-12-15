@@ -134,7 +134,8 @@ fun FamilyAndSettingsScreen(
     onClearDiagnosticLogs: () -> Unit,
     onSendDiagnosticReport: () -> Unit = {},
     onRefreshFeatureRequests: () -> Unit = {},
-    onSubmitFeatureRequest: (category: String, title: String, content: String) -> Unit = { _, _, _ -> },
+    onSubmitFeatureRequest: (category: String, title: String, content: String, onSuccess: () -> Unit) -> Unit =
+        { _, _, _, _ -> },
     onDeleteFeatureRequest: (Long) -> Unit = {},
     onCopiedMessage: (String) -> Unit,
     onLogout: () -> Unit,

@@ -92,6 +92,8 @@
     - 직접 로그아웃(위 확인 절차)은 보관함도 함께 지웁니다.
 - **성공 후 동기화 실패 (Phase 69)**: 장보기 추가·수정·삭제는 서버 응답을 Room에 바로 반영하고, `냉장고에 넣기`는 입고한 장보기 행을 기기에서 먼저 지웁니다. 그 뒤 목록·재고·변경 이력 새로고침이 실패해도 동작은 성공으로 안내하므로, 다시 눌러 같은 항목이 두 번 추가되거나 `409 SHOPPING_ITEM_ALREADY_MOVED`가 나지 않습니다. 장보기 목록도 품목과 같은 가구별 변경 번호를 써서, 요청 뒤 끝난 변경을 늦게 도착한 목록으로 덮어쓰지 않습니다.
 - **AI 추천 부족 재료 추가 중복 (Phase 72)**: `오늘 메뉴`의 `부족 재료 N개 장보기에 추가`는 서버가 받은 재료를 그대로 추가하므로, 요청이 끝날 때까지 버튼을 비활성화하고 진행 중 다시 누른 요청은 보내지 않습니다. 성공하면 추가한 재료의 체크를 풀어 다시 눌러도 같은 재료가 두 번 들어가지 않습니다.
+- **완료 비우기 전 대기 체크 전송 (Phase 82)**: `완료 비우기`는 서버에 비우기 요청을 보내기 전에 대기 중인 구매 체크를 먼저 보냅니다. 오프라인에서 체크를 푼 항목이 서버에는 아직 구매 완료로 남아 함께 지워지는 일을 막기 위해서입니다. 연결 문제·서버 오류로 보내지 못했거나 대기 체크가 남아 있으면 비우지 않고 `아직 보내지 못한 구매 체크가 있어 비우지 않았어요. 연결을 확인한 뒤 다시 시도해 주세요.`를 안내합니다. 확인 대화상자의 개수는 대기 체크가 반영된 기기 목록 기준입니다.
+- **냉장고에 넣기 대상 고정·중복 전송 방지 (Phase 82)**: 시트를 열 때 본 구매 완료 항목만 옮깁니다. 시트를 연 뒤 새로고침으로 들어온 다른 가족의 구매 완료 항목은 넣지 않고, 그사이 지워졌거나 체크를 푼 항목은 뺍니다(대상이 모두 사라지면 시트를 닫음). 요청이 끝날 때까지 `냉장고에 넣기` 버튼과 시트의 입고 버튼을 비활성화하고, 진행 중 다시 누른 요청은 보내지 않습니다.
 - **앱 업데이트 (Phase 55)**: Room 스키마를 저장소에 보관하고 v6 이후 버전은 `Migration`을 작성하도록 바꿔, 앱 업데이트로 DB 구조가 바뀌어도 대기 체크가 경고 없이 지워지지 않습니다.
 
 ---
@@ -100,6 +102,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 82 — `완료 비우기` 전 대기 구매 체크 먼저 전송(못 보내면 비우지 않음), `냉장고에 넣기` 대상을 시트를 열 때 본 항목으로 고정, 진행 중 버튼 비활성·중복 요청 방지 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshot.kt` |
 | 2026-12-15 | Phase 72 — `부족 재료 N개 장보기에 추가` 진행 중 버튼 비활성·중복 요청 방지, 성공 뒤 선택 해제 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
 | 2026-12-15 | Phase 69 — 장보기 추가·수정·삭제 응답 즉시 Room 반영, `냉장고에 넣기` 후 장보기 행 먼저 삭제, 뒤따르는 동기화 실패를 성공으로 처리, 늦은 목록 응답 무시 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-14 | Phase 63 — 여러 항목 `냉장고에 넣기` 시 장보기 행·합칠 품목 행을 id 순으로 먼저 잠가 교착 방지 | `docs/03-features/04-shopping-list.md`, `server/src/routes/shopping_items.rs` |

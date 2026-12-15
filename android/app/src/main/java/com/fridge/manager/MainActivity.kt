@@ -158,6 +158,7 @@ class MainActivity : ComponentActivity() {
                 val menuRecommendations by vm.menuRecommendations.collectAsState()
                 val isGeneratingMenu by vm.isGeneratingMenu.collectAsState()
                 val isAddingMissing by vm.isAddingMissing.collectAsState()
+                val isMovingToInventory by vm.isMovingToInventory.collectAsState()
                 val isSettingUpHousehold by vm.isSettingUpHousehold.collectAsState()
                 val aiMenuStatus by vm.aiMenuStatus.collectAsState()
                 val menuGenerationStage by vm.menuGenerationStage.collectAsState()
@@ -758,6 +759,7 @@ class MainActivity : ComponentActivity() {
                                             onClearPurchased = vm::clearPurchasedShoppingItems,
                                             onMoveToInventory = vm::moveShoppingItemsToInventory,
                                             activeItems = activeItems,
+                                            isMovingToInventory = isMovingToInventory,
                                         )
                                         TAB_ADD -> AddItemScreen(
                                             householdName = currentHousehold?.name ?: "우리집 냉장고",
