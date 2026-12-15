@@ -940,12 +940,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 - 보류: 로그아웃 중 진행 중인 변경 작업이 Room에 다시 쓰는 문제(세션 범위 작업 관리 필요), 이동·폐기 대화상자가 품목 사본을 쓰는 문제(실패 시 이미 목록을 다시 받음)
 
+### Phase 85: 배포 뒤 멈춘 AI 추천 작업, 동기 요청 취소, 시간 초과 사용량, 오류 원문 (서버)
+2026-12-15 서버 AI 메뉴 추천 작업 흐름 검토에서 확인한 항목입니다.
+- [ ] **배포·재시작 뒤 멈춘 작업(중간~높음)**: 배포로 끊긴 추천 작업이 `RUNNING`으로 남고, 앱이 확인하는 단건·목록 조회는 정리하지 않아 앱은 260초 동안 기다린 뒤 일반 시간 초과만 보여 줌(그동안 일일 한도에도 셈) → 서버 시작 때 남은 `RUNNING`을 `FAILED`로 정리, 단건·목록 조회에서도 오래된 작업 정리
+- [ ] **동기 요청 취소(중간)**: `async_mode` 없이 보낸 요청이 연결 끊김으로 취소되면 작업이 `RUNNING`으로 남음 → 작업을 따로 실행하고 응답은 그 결과를 기다림
+- [ ] **시간 초과 사용량(중간~낮음)**: OpenAI·Gemini 호출이 시간 초과·응답 본문 읽기 실패로 끝나면 사용량을 0으로 기록해 무료 한도를 적게 셈 → 워커 시간 초과와 같이 예약 추정치로 기록
+- [ ] **늦은 진행 단계 덮어쓰기(낮음)**: 끝난 작업의 진행 단계를 늦은 진행 알림이 덮어씀 → `RUNNING`일 때만 바꾸고, 작업 제한 시간을 가구·품목 읽기부터 셈
+- [ ] **오류 원문 노출(낮음)**: 실패 작업 메시지에 AI 제공자 오류 원문(가린 키 일부 등)이 붙어 가구 구성원 모두에게 보임 → 저장 메시지는 고정 문구, 원문은 서버 로그에만
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- 보류: 종료 때 진행 중 작업을 기다렸다 정리(시작 때 정리로 대신), 여러 서버 인스턴스에서의 사용량 예약(현재 단일 인스턴스), AI 응답 본문 크기 상한
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 85 등록(구현 전)** — 서버 AI 메뉴 추천 작업 흐름 검토: 배포·재시작 뒤 멈춘 작업, 동기 요청 취소, 시간 초과 사용량, 늦은 진행 단계, 오류 원문 노출. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 83 구현** — 카테고리 확인 공유 잠금(삭제 경합), 월별 통계 오래된 달 `500`, 사진 임시 파일 저장, 업로드 본문 오류 `400`. `cargo test` SQLite·PostgreSQL 각 286개 통과. (`server/src/services/categories.rs`, `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `server/Cargo.toml`, `server/tests/phase83_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 84 등록(구현 전)** — Android 재고·메뉴·동기화·접속 화면 검토: 오프라인·점검 중 저장된 목록 보기, 연결 화면 자동 재시도, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복, 늦은 보조 새로고침, 카테고리 동기화, 재고 화면 작은 문제. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 83 등록(구현 전)** — 서버 통계·사진·활동·카테고리 검토: 카테고리 삭제 경합, 월별 통계 오래된 달 `500`, 사진 저장 원자성, 업로드 오류 `413` 구분. (`docs/01-planning/02-roadmap.md`)
