@@ -33,8 +33,9 @@ use crate::services::media::{
 use crate::state::AppState;
 use crate::time::{KST, serde_dt, today_kst, utc_now};
 use common::{
-    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, check_quantity, de_decimal_opt,
-    decimal_to_f64, err_ge, err_gt, err_le, placeholders, present, q2,
+    QueryMap, check_date_range, check_enum, check_len, check_opt_len, check_quantity,
+    de_decimal_opt, decimal_to_f64, err_ge, err_gt, err_le, line_text, opt_multiline_text,
+    placeholders, present, q2,
 };
 use lots::{
     LotInput, LotRow, LotUsage, NewLot, apply_cache, apply_item_patch_to_lots,
@@ -437,8 +438,8 @@ async fn list_items(
     let location_id = query.int("location_id")?;
     let include_sub = query.boolean("include_sublocations", true)?;
     let status = query.literal("status", "ACTIVE", ITEM_STATUSES)?;
-    let category = query.string("category", Some(30))?;
-    let q = query.string("q", Some(SEARCH_Q_MAX))?;
+    let category = query.text("category", 30)?;
+    let q = query.text("q", SEARCH_Q_MAX)?;
     let sort = query.literal("sort", "expiry", &["expiry", "recent", "name"])?;
     let household_id = member.household_id;
 
@@ -709,17 +710,26 @@ async fn create_photo_upload_url(
     member: HouseholdMember,
     ApiJson(body): ApiJson<PhotoUploadUrlRequest>,
 ) -> AppResult<Json<PhotoUploadUrlResponse>> {
+    // Phase 108: 업로드(`PUT /media/...`)와 같은 설정 값으로 검사한다 (운영자가 한도를 낮추면 발급 단계에서 거절).
+    let max_detail = i64::try_from(state.settings.media_max_detail_bytes).unwrap_or(i64::MAX);
+    let max_thumb = i64::try_from(state.settings.media_max_thumb_bytes).unwrap_or(i64::MAX);
     if body.detail_size_bytes <= 0 {
         return Err(err_gt(&["body", "detail_size_bytes"], "0"));
     }
-    if body.detail_size_bytes > 512000 {
-        return Err(err_le(&["body", "detail_size_bytes"], "512000"));
+    if body.detail_size_bytes > max_detail {
+        return Err(err_le(
+            &["body", "detail_size_bytes"],
+            &max_detail.to_string(),
+        ));
     }
     if body.thumb_size_bytes <= 0 {
         return Err(err_gt(&["body", "thumb_size_bytes"], "0"));
     }
-    if body.thumb_size_bytes > 102400 {
-        return Err(err_le(&["body", "thumb_size_bytes"], "102400"));
+    if body.thumb_size_bytes > max_thumb {
+        return Err(err_le(
+            &["body", "thumb_size_bytes"],
+            &max_thumb.to_string(),
+        ));
     }
     if body.content_type.trim().to_lowercase() != "image/webp" {
         return Err(AppError::validation(
@@ -788,20 +798,18 @@ fn default_expiry_type() -> String {
 impl CreateItemRequest {
     /// → (본문, 등록할 묶음들). `lots` 가 없으면 `quantity`(기본 1)·`expiry_date` 로 묶음 1개.
     fn validate(mut self) -> AppResult<(Self, Vec<NewLot>)> {
-        self.name = self.name.trim().to_string();
-        check_len(&["body", "name"], &self.name, 1, 150)?;
-        self.category = self.category.trim().to_uppercase();
+        self.name = line_text(&["body", "name"], &self.name, 1, 150)?;
+        self.category = line_text(&["body", "category"], &self.category, 1, 30)?.to_uppercase();
         check_len(&["body", "category"], &self.category, 1, 30)?;
         let lots_input = self.lots.take();
         let quantity = self.quantity.unwrap_or(Decimal::ONE);
         if lots_input.is_none() {
             check_quantity(&["body", "quantity"], quantity)?;
         }
-        self.unit = self.unit.trim().to_string();
-        check_len(&["body", "unit"], &self.unit, 1, 30)?;
+        self.unit = line_text(&["body", "unit"], &self.unit, 1, 30)?;
         check_enum(&["body", "expiry_type"], &self.expiry_type, EXPIRY_TYPES)?;
-        self.memo = blank_to_none(self.memo);
-        check_opt_len(&["body", "memo"], self.memo.as_deref(), 0, 500)?;
+        self.memo = opt_multiline_text(&["body", "memo"], self.memo, 500)?;
+        check_date_range(&["body", "expiry_date"], self.expiry_date)?;
         check_opt_len(
             &["body", "detail_image_key"],
             self.detail_image_key.as_deref(),
@@ -966,12 +974,10 @@ pub struct UpdateItemRequest {
 impl UpdateItemRequest {
     fn validate(mut self) -> AppResult<Self> {
         if let Some(n) = self.name.take() {
-            let n = n.trim().to_string();
-            check_len(&["body", "name"], &n, 1, 150)?;
-            self.name = Some(n);
+            self.name = Some(line_text(&["body", "name"], &n, 1, 150)?);
         }
         if let Some(c) = self.category.take() {
-            let c = c.trim().to_uppercase();
+            let c = line_text(&["body", "category"], &c, 1, 30)?.to_uppercase();
             check_len(&["body", "category"], &c, 1, 30)?;
             self.category = Some(c);
         }
@@ -979,17 +985,14 @@ impl UpdateItemRequest {
             check_quantity(&["body", "quantity"], q)?;
         }
         if let Some(u) = self.unit.take() {
-            let u = u.trim().to_string();
-            check_len(&["body", "unit"], &u, 1, 30)?;
-            self.unit = Some(u);
+            self.unit = Some(line_text(&["body", "unit"], &u, 1, 30)?);
         }
+        check_date_range(&["body", "expiry_date"], self.expiry_date)?;
         if let Some(et) = &self.expiry_type {
             check_enum(&["body", "expiry_type"], et, EXPIRY_TYPES)?;
         }
         if let Some(m) = self.memo.take() {
-            let m = blank_to_none(m);
-            check_opt_len(&["body", "memo"], m.as_deref(), 0, 500)?;
-            self.memo = Some(m);
+            self.memo = Some(opt_multiline_text(&["body", "memo"], m, 500)?);
         }
         check_opt_len(
             &["body", "detail_image_key"],
@@ -1173,9 +1176,8 @@ impl ConsumeItemRequest {
         if self.remaining_quantity.is_some_and(|r| r < Decimal::ZERO) {
             return Err(err_ge(&["body", "remaining_quantity"], "0"));
         }
-        // max_length 검증 후 after-validator 에서 공백 정규화
-        check_opt_len(&["body", "note"], self.note.as_deref(), 0, 200)?;
-        self.note = blank_to_none(self.note);
+        // Phase 109: 정규화(공백 제거 포함) 후 여러 줄 규칙·길이 검사
+        self.note = opt_multiline_text(&["body", "note"], self.note, 200)?;
         if self.amount.is_some() && self.remaining_quantity.is_some() {
             return Err(AppError::validation(
                 &["body"],

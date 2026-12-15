@@ -48,18 +48,17 @@ struct DiagnosticReportCreate {
 impl DiagnosticReportCreate {
     fn parse(body: &Value) -> AppResult<Self> {
         let mut b = Body::new(body)?;
-        let app_version = b.required("app_version", |v| pyval::string(v, str::to_string, 1, 64));
-        let device_model = b.optional("device_model", |v| pyval::string(v, str::to_string, 0, 100));
-        let android_version = b.optional("android_version", |v| {
-            pyval::string(v, str::to_string, 0, 32)
-        });
+        // Phase 109: 진단 기록은 거절하지 않고 제어 문자를 지운다 (한 줄 필드는 전부, 요약·본문은 줄바꿈·탭 유지).
+        let line = |s: &str| crate::text::strip_controls(s, false);
+        let multi = |s: &str| crate::text::strip_controls(s, true);
+        let app_version = b.required("app_version", |v| pyval::string(v, line, 1, 64));
+        let device_model = b.optional("device_model", |v| pyval::string(v, line, 0, 100));
+        let android_version = b.optional("android_version", |v| pyval::string(v, line, 0, 32));
         let event_count = b.with_default("event_count", 0, |v| {
             pyval::integer(v).and_then(|i| pyval::int_range(i, 0, 500))
         });
-        let summary = b.optional("summary", |v| pyval::string(v, str::to_string, 0, 300));
-        let payload_text = b.required("payload_text", |v| {
-            pyval::string(v, str::to_string, 1, 65_536)
-        });
+        let summary = b.optional("summary", |v| pyval::string(v, multi, 0, 300));
+        let payload_text = b.required("payload_text", |v| pyval::string(v, multi, 1, 65_536));
         match (
             app_version,
             device_model,
@@ -138,10 +137,10 @@ impl DiagnosticReportItem {
     }
 }
 
-/// Python `x.strip()[:n] if x else None`
+/// `x.strip()[:n]`, 공백 제거 후 비면 None (Phase 109: 공백뿐인 값도 NULL).
 fn strip_truncate_opt(v: Option<String>, n: usize) -> Option<String> {
-    v.filter(|s| !s.is_empty())
-        .map(|s| pyval::truncate_chars(s.trim(), n))
+    v.map(|s| pyval::truncate_chars(s.trim(), n))
+        .filter(|s| !s.is_empty())
 }
 
 async fn create_diagnostic_report(
@@ -165,8 +164,8 @@ async fn create_diagnostic_report(
     let sanitized_summary = payload
         .summary
         .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(|s| sanitize_diagnostic_text(s, 300));
+        .map(|s| sanitize_diagnostic_text(s, 300))
+        .filter(|s| !s.is_empty());
 
     let now = utc_now();
     let expires_at = now + chrono::Duration::days(settings.diagnostic_report_retention_days.max(1));

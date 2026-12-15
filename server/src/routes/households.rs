@@ -14,7 +14,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath};
 use crate::params;
 use crate::routes::auth::JoinRateLimit;
-use crate::routes::auth::fields::{check_len, check_range, lax_bool, lax_i64};
+use crate::routes::auth::fields::{check_len, check_range, lax_bool, lax_i64, line_text};
 use crate::security::generate_invite_code;
 use crate::services::activity::record_activity;
 use crate::services::categories::ensure_default_categories;
@@ -65,8 +65,8 @@ pub struct UpdateHouseholdRequest {
 }
 
 fn validate_name(name: &mut String) -> AppResult<()> {
-    *name = name.trim().to_string();
-    check_len("name", name, 1, 100)
+    *name = line_text("name", name, 1, 100)?;
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,12 +78,13 @@ pub struct UpdateHouseholdLocationRequest {
 }
 
 impl UpdateHouseholdLocationRequest {
-    fn validate(&self) -> AppResult<()> {
-        if let Some(r) = &self.region_name {
-            check_len("region_name", r, 0, 100)?;
+    /// Phase 109: 정규화(형식 문자 제거·NFC·앞뒤 공백 제거)한 값으로 한 줄 규칙·길이 검사.
+    fn validate(&mut self) -> AppResult<()> {
+        if let Some(r) = self.region_name.take() {
+            self.region_name = Some(line_text("region_name", &r, 0, 100)?);
         }
-        if let Some(m) = &self.preferred_marts {
-            check_len("preferred_marts", m, 0, 255)?;
+        if let Some(m) = self.preferred_marts.take() {
+            self.preferred_marts = Some(line_text("preferred_marts", &m, 0, 255)?);
         }
         Ok(())
     }
@@ -395,7 +396,7 @@ async fn update_household(
 async fn update_household_location_settings(
     State(state): State<AppState>,
     member: HouseholdMember,
-    ApiJson(body): ApiJson<UpdateHouseholdLocationRequest>,
+    ApiJson(mut body): ApiJson<UpdateHouseholdLocationRequest>,
 ) -> AppResult<Json<HouseholdResponse>> {
     body.validate()?;
     let normalize = |v: &Option<String>| -> Option<String> {

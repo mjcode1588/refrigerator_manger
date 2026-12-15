@@ -16,6 +16,7 @@ pub mod routes;
 pub mod security;
 pub mod services;
 pub mod state;
+pub mod text;
 pub mod time;
 
 use std::path::PathBuf;

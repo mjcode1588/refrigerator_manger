@@ -15,8 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::items::common::{
-    QueryMap, blank_to_none, check_enum, check_len, check_opt_len, check_sort_order, placeholders,
-    present,
+    QueryMap, check_enum, check_sort_order, line_text, opt_line_text, placeholders, present,
 };
 use crate::services::activity::record_activity;
 use crate::services::household_lock::{
@@ -173,12 +172,10 @@ async fn create_location(
     member: HouseholdMember,
     ApiJson(body): ApiJson<CreateLocationRequest>,
 ) -> AppResult<(StatusCode, Json<LocationNodeResponse>)> {
-    let name = body.name.trim().to_string();
-    check_len(&["body", "name"], &name, 1, 100)?;
+    let name = line_text(&["body", "name"], &body.name, 1, 100)?;
     let storage_type = body.storage_type.unwrap_or_else(|| "CUSTOM".to_string());
     check_enum(&["body", "storage_type"], &storage_type, STORAGE_TYPES)?;
-    let icon = blank_to_none(body.icon);
-    check_opt_len(&["body", "icon"], icon.as_deref(), 0, 50)?;
+    let icon = opt_line_text(&["body", "icon"], body.icon, 50)?;
     if let Some(v) = body.sort_order {
         check_sort_order(&["body", "sort_order"], v)?;
     }
@@ -257,23 +254,17 @@ async fn update_location(
     ApiJson(body): ApiJson<UpdateLocationRequest>,
 ) -> AppResult<Json<LocationNodeResponse>> {
     let name = match &body.name {
-        Some(n) => {
-            let n = n.trim().to_string();
-            check_len(&["body", "name"], &n, 1, 100)?;
-            Some(n)
-        }
+        Some(n) => Some(line_text(&["body", "name"], n, 1, 100)?),
         None => None,
     };
     if let Some(st) = &body.storage_type {
         check_enum(&["body", "storage_type"], st, STORAGE_TYPES)?;
     }
-    let icon: Option<Option<String>> = body.icon.clone().map(blank_to_none);
-    check_opt_len(
-        &["body", "icon"],
-        icon.as_ref().and_then(|i| i.as_deref()),
-        0,
-        50,
-    )?;
+    let icon: Option<Option<String>> = body
+        .icon
+        .clone()
+        .map(|i| opt_line_text(&["body", "icon"], i, 50))
+        .transpose()?;
     if let Some(s) = body.sort_order {
         check_sort_order(&["body", "sort_order"], s)?;
     }

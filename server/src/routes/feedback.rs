@@ -91,9 +91,22 @@ impl FeatureRequestCreate {
         let category = b.with_default("category", "FEATURE".to_string(), |v| {
             pyval::literal(v, FEEDBACK_CATEGORIES)
         });
-        let title = b.required("title", |v| pyval::string(v, str::to_string, 1, 120));
-        let content = b.required("content", |v| pyval::string(v, str::to_string, 1, 4000));
-        let app_version = b.optional("app_version", |v| pyval::string(v, str::to_string, 0, 64));
+        // Phase 109: NFC·형식 문자 제거(pyval::string). 제목은 한 줄(제어 문자 거절), 본문은 줄바꿈·탭만 허용.
+        // 앞뒤 공백은 뒤에서 마스킹이 지우므로 제어 문자 검사도 앞뒤 공백을 뺀 값으로 한다.
+        let title = b.required("title", |v| {
+            let s = pyval::string(v, str::to_string, 1, 120)?;
+            crate::text::line_rule(s.trim())?;
+            Ok(s)
+        });
+        let content = b.required("content", |v| {
+            let s = pyval::string(v, str::to_string, 1, 4000)?;
+            crate::text::multiline_rule(s.trim())?;
+            Ok(s)
+        });
+        // 앱 버전은 앱이 채우는 값이라 거절하지 않고 제어 문자를 지운다
+        let app_version = b.optional("app_version", |v| {
+            pyval::string(v, |s| crate::text::strip_controls(s, false), 0, 64)
+        });
         match (category, title, content, app_version) {
             (Some(category), Some(title), Some(content), Some(app_version)) => {
                 b.finish()?;
@@ -143,10 +156,11 @@ async fn create_feature_request(
             400,
         ));
     }
+    // Phase 109: 공백 제거 먼저 — 공백뿐인 값은 NULL
     let app_version = payload
         .app_version
-        .filter(|s| !s.is_empty())
-        .map(|s| pyval::truncate_chars(s.trim(), 64));
+        .map(|s| pyval::truncate_chars(s.trim(), 64))
+        .filter(|s| !s.is_empty());
     let now = utc_now();
 
     let mut tx = state.db.begin().await?;
