@@ -884,12 +884,31 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `inventory_locations_items.rs` 1개 추가, SQLite·PostgreSQL 각 281개 통과. 앱은 `null` 필드를 보내지 않아(`encodeDefaults=false`) 장소 수정 때 아이콘이 지워지지 않음
 - 보류: 장소 깊이·개수, 카테고리 개수 상한(앱이 쓰는 범위 확인 필요)
 
+### Phase 81: 내보낸 구성원 초대 코드 재사용, 점검 모드 서버 적용, /health 최신 버전 일치, 이름 변경 권한 재확인 (서버)
+2026-12-15 서버 가구·초대·배포 파일 교차 검토에서 확인한 항목입니다.
+- [ ] **내보낸 구성원 재가입(중간)**: 내보낸 구성원이 아직 살아 있는 같은 초대 코드로 다시 들어올 수 있음 → 구성원을 내보내면 그 가구의 초대 코드를 모두 지움
+- [ ] **점검 모드 서버 적용(낮음~중간)**: `MAINTENANCE_MODE=true`여도 서버는 알려 주기만 하고 요청을 받음 → `/api/v1/health`·`/api/v1/releases/*` 외에는 `503 MAINTENANCE`
+- [ ] **/health 최신 버전 일치(낮음)**: `/health`가 APK 파일이 없거나 파일 이름이 안전하지 않아도 `latest.json` 버전을 알려 줘 앱이 받을 수 없는 업데이트를 띄움 → `/releases`와 같은 읽기·파일 확인 사용
+- [ ] **이름 변경 권한 재확인(낮음)**: 가구 이름 변경만 잠금 안에서 소유자 권한을 다시 확인하지 않음 → 다른 변경 경로처럼 재확인
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+
+### Phase 82: 장보기 완료 비우기·냉장고에 넣기·의견 보내기 안정화 (Android)
+2026-12-15 Android 장보기·설정 화면 검토에서 확인한 항목입니다.
+- [ ] **완료 비우기 전 대기 체크 전송(중간~높음)**: 오프라인에서 체크를 푼 항목이 아직 서버에 안 갔으면 `완료 비우기`가 서버에서 그 항목을 지움 → 비우기 전에 대기 중인 체크를 먼저 보냄(실패하면 비우지 않음)
+- [ ] **냉장고에 넣기 대상 고정(중간)**: 시트를 연 뒤 새로고침으로 들어온 다른 사람의 완료 항목까지 함께 옮김 → 시트를 열 때 본 항목만 보냄
+- [ ] **냉장고에 넣기 중복 전송(중간)**: 확인 뒤 응답 전에 다시 누르면 두 번째 요청의 `409` 오류가 성공 안내를 덮음 → 진행 중이면 버튼을 막음
+- [ ] **의견 보내기 내용 유실(중간)**: 보내기를 누르면 바로 제목·내용을 지워 `429`·네트워크 실패 때 쓴 글이 사라짐 → 성공했을 때만 지움
+- [ ] **진단 보고 중복 전송(낮음)**: 보낸 뒤에도 같은 기록을 다시 보내 하루 20회 한도를 씀 → 성공하면 보낸 기록을 비움
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- 보류: 냉장고에 넣기 항목별 장소·기한 선택(화면 시안 필요)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 81·82 등록(구현 전)** — 서버 가구·초대 검토(내보낸 구성원 초대 코드 재사용, 점검 모드 서버 적용, `/health` 최신 버전, 이름 변경 권한)와 Android 장보기·설정 검토(완료 비우기 전 대기 체크, 냉장고에 넣기 대상 고정·중복 전송, 의견·진단 보내기). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 80 구현** — `냉장고에 넣기` 기한 규칙·합치기 항목 장소 미검사, `ETC` 삭제 뒤 기본 카테고리 대체, 끝난 품목만 있는 장소 기본 삭제(기록은 옮김), 장소 아이콘 지우기. `cargo test` SQLite·PostgreSQL 각 281개 통과. (`server/src/routes/shopping_items.rs`, `server/src/services/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/locations.rs`, `server/tests/inventory_locations_items.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 80 등록(구현 전)** — 서버 장보기·카테고리·보관 장소 교차 검토 결과: 입고 기한 규칙, `ETC` 삭제 뒤 기본 카테고리, 끝난 품목만 있는 장소 삭제, 장소 아이콘 지우기, 합치기 항목 장소 검사. 개수·깊이 상한은 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 79 구현** — Android 등록 기본 기한을 표시·등록 시점 KST 오늘+7일로 계산, 수정 시트가 최신 품목을 id로 찾고 바뀐 필드만 전송, 수량 −/+ 품목별 차례 처리·최신 수량 기준 계산, `BigDecimal` 반올림·유한한 수만 허용, 수정 시트 수량 오류 표시·쉼표 소수, `초기화` 뒤 압축 사진 버림. JVM 테스트 26개 추가(전체 373개). (`android/app/src/main/java/com/fridge/manager/ui/`, `android/app/src/main/java/com/fridge/manager/domain/item/ConsumePresets.kt`)
