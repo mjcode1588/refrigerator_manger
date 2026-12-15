@@ -1234,12 +1234,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: `scripts/tests` 단위 테스트
 - 보류: 백업 실패 알림(`OnFailure`·감시 연동), 버킷 버전 관리(PAR로 기존 백업 덮어쓰기 방지 — 이전 버전 보관 비용·설정 변경이라 사용자 결정 필요)
 
+### Phase 104: 활동 기록 날짜 KST, 무료 AI 초기화 시각 계산, 자정 지난 뒤 추천 한도 표시 (Android·서버)
+2026-12-15 날짜·시간대 검토 결과입니다. 유통기한 D-day·임박 기준·월별 통계 경계·하루 추천 한도(KST 0시)·등록 기본 기한·장보기 입고 기한은 모두 KST로 맞음.
+- [ ] **활동 기록 날짜(중간)**: 활동 기록이 UTC 시각 문자열 앞 10자리를 그대로 보여 00:00~08:59 KST 기록이 전날로 보임 → KST로 바꿔 표시
+- [ ] **무료 AI 초기화 시각 — 앱(중간)**: `사용 가능한 무료 AI가 없어요` 안내가 설정 안 된 칸·한도 0 칸까지 포함한 가장 빠른 초기화 시각(OpenAI = 09:00 KST)을 보여 줌 → 설정됨·소진된 칸만 보고 계산
+- [ ] **무료 AI 초기화 시각 — 서버(중간)**: `/ai-usage`의 `resets_at`도 같은 문제 → 설정됨·한도 > 0 칸만 보고, 없으면 전체 중 최솟값
+- [ ] **자정 지난 뒤 추천 한도 표시(중간)**: 밤에 하루 한도를 다 쓰고 화면을 켜 둔 채 아침에 돌아오면 `오늘 추천 완료`와 비활성 버튼이 그대로 → 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러오기
+- [ ] **테스트**: 서버 단위 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- 보류: `/items/expiring`의 `expiry_state` 기준이 목록(3일)과 다름(앱에서 안 씀), 날짜 경계 계산에 현재 시각 주입(회귀 테스트용)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 104 등록(구현 전)** — 날짜·시간대 검토: 활동 기록 날짜 KST, 무료 AI 초기화 시각(앱·서버), 자정 지난 뒤 추천 한도 표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 103 등록(구현 전)** — 운영 스크립트 검토: 백업 서비스 제한 시간, 받은 편지함 훅 신뢰 경계, CI의 OCI 설정 테스트, 업로드 토큰 인자 노출, 건너뛴 검증 표시, APK 연기 시험 정확도, 받은 편지함 조회 범위, 수명 주기 규칙 합치기, PAR 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 102 구현** — 장보기 체크 `404`는 행을 되살리지 않고 지운 뒤 `이미 삭제된 항목` 안내, 대기 체크 전송은 연결 문제일 때만 멈추고 그 밖의 거절(5xx·`401`·`429` 등)은 대기를 남긴 채 다음 품목·목록 받기 계속(완료 비우기는 남은 대기가 있으면 거절 유지), 소비·폐기 응답이 `ACTIVE`가 아니면 기기 품목 행 삭제, 연결 복구 시 대기 체크가 있는 모든 가구 전송(한 가구 실패가 다른 가구를 막지 않음), 같은 품목 체크·해제 차례 전송. 테스트 13개 추가(전체 537개). (`android/app/src/main/java/com/fridge/manager/domain/shopping/Phase102Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 102 등록(구현 전)** — Android 로컬 DB·오프라인 동기화 검토: 지워진 품목 체크 404, 계속 거절되는 대기 체크가 새로고침을 막음, 끝난 품목 캐시 누적, 다른 가구 대기 체크, 체크 연타 순서. (`docs/01-planning/02-roadmap.md`)
