@@ -214,7 +214,7 @@ pub struct HttpOpenAi {
     pub http: reqwest::Client,
 }
 
-fn openai_status_error(status: u16, body: &str) -> LlmError {
+pub fn openai_status_error(status: u16, body: &str) -> LlmError {
     let type_name = match status {
         400 => "OpenAIInvalidRequestError",
         401 => "OpenAIAuthenticationError",
@@ -235,6 +235,16 @@ fn openai_status_error(status: u16, body: &str) -> LlmError {
         .map(String::from)
         .or_else(|| parsed.as_ref().map(|v| v.to_string()))
         .unwrap_or_else(|| body.to_string());
+    // Phase 119: JSON이 아닌 본문(프록시 HTML 등)이나 통째 직렬화한 본문이 그대로 오류 메시지·로그에 실리지
+    // 않도록 500자로 자른다.
+    let msg = if msg.chars().count() > OPENAI_ERROR_MESSAGE_MAX_CHARS {
+        format!(
+            "{}...",
+            truncate_chars(&msg, OPENAI_ERROR_MESSAGE_MAX_CHARS - 3)
+        )
+    } else {
+        msg
+    };
     LlmError {
         status_code: Some(status),
         // Phase 112: 크레딧 소진은 재시도·같은 공급자 대체로 풀리지 않는다.
@@ -242,6 +252,9 @@ fn openai_status_error(status: u16, body: &str) -> LlmError {
         ..LlmError::new(type_name, format!("Error code: {status} - {msg}"))
     }
 }
+
+/// Phase 119: `openai_status_error` 메시지 상한(문자).
+pub const OPENAI_ERROR_MESSAGE_MAX_CHARS: usize = 500;
 
 fn is_retryable_status(s: u16) -> bool {
     s == 408 || s == 409 || s == 429 || s >= 500

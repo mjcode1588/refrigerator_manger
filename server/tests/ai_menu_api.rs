@@ -1794,3 +1794,38 @@ async fn failed_job_message_omits_provider_error_text() {
     let msg = detail["error_message"].as_str().unwrap_or_default();
     assert!(!msg.contains("secret-detail-xyz"), "{msg}");
 }
+
+/// Phase 119: 동기 요청의 AI 실패 응답에도 공급자 오류 원문(`hint`)·예외 타입·모델 이름을 싣지 않는다.
+#[tokio::test]
+async fn sync_failure_response_omits_provider_error_text() {
+    let mut app = TestApp::with_settings(live_keys).await;
+    install_fake_llms(
+        &mut app,
+        Some(LlmError::new(
+            "OpenAIAuthenticationError",
+            "Error code: 401 - Incorrect API key provided: sk-proj-****abcd secret-detail-xyz",
+        )),
+    );
+    let (_, token, hh) = new_user_household(&app, "동기원문", "동기원문집").await;
+    let r = app
+        .post(
+            &menu_url(hh),
+            Some(&token),
+            json!({"provider_preference": "openai_bulk"}),
+        )
+        .await;
+    assert_eq!(r.status, 502, "{}", r.text());
+    let err = &r.json()["error"];
+    assert_eq!(err["code"], "AI_AUTH_ERROR");
+    let details = err["details"].as_object().unwrap();
+    for key in ["hint", "error_type", "model"] {
+        assert!(!details.contains_key(key), "{key}: {details:?}");
+    }
+    assert!(details.contains_key("stage"), "{details:?}");
+    let text = r.text();
+    assert!(!text.contains("secret-detail-xyz"), "{text}");
+    assert!(!text.contains("abcd"), "{text}");
+    let history = app.get(&menu_url(hh), Some(&token)).await.json();
+    assert_eq!(history[0]["status"], "FAILED");
+    assert_eq!(history[0]["error_code"], "AI_AUTH_ERROR");
+}

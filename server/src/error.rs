@@ -105,6 +105,11 @@ impl AppError {
 
     pub fn internal(err: impl std::fmt::Display, error_type: &str) -> Self {
         tracing::error!(request_id = ?current_request_id(), "Unhandled error: {err}");
+        Self::internal_unlogged(err, error_type)
+    }
+
+    /// `internal`과 같은 500 오류를 만들되 로그는 남기지 않는다(호출한 쪽이 수준을 정함).
+    fn internal_unlogged(err: impl std::fmt::Display, error_type: &str) -> Self {
         AppError {
             code: "INTERNAL_SERVER_ERROR".into(),
             message: "서버 내부 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.".into(),
@@ -145,6 +150,14 @@ impl std::error::Error for AppError {}
 
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
+        // Phase 119: 중복 키 충돌은 호출한 쪽이 `is_unique_violation`으로 처리하는 경우가 많아 ERROR가
+        // 아니라 debug로 남긴다. 처리하지 않으면 응답은 지금처럼 500(`DatabaseError`).
+        if let sqlx::Error::Database(db) = &e
+            && db.is_unique_violation()
+        {
+            tracing::debug!(request_id = ?current_request_id(), "Unique violation: {e}");
+            return AppError::internal_unlogged(e, "DatabaseError");
+        }
         AppError::internal(e, "DatabaseError")
     }
 }

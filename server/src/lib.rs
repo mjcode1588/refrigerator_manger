@@ -90,8 +90,17 @@ async fn method_not_allowed() -> Response {
         .into_response()
 }
 
-fn panic_response(_err: Box<dyn std::any::Any + Send + 'static>) -> Response {
-    AppError::internal("handler panicked", "Exception").into_response()
+/// Phase 119: 패닉 내용(`&str`·`String`)을 로그에 남긴다. 응답은 지금처럼 일반 500(`Exception`).
+pub fn panic_message(err: &(dyn std::any::Any + Send + 'static)) -> String {
+    err.downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| err.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_string())
+}
+
+fn panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    let msg = panic_message(err.as_ref());
+    AppError::internal(format!("handler panicked: {msg}"), "Exception").into_response()
 }
 
 /// 점검 모드에서 막을 경로인지: API 경로 중 `/health`·`/releases/*` 는 열어 둔다.
