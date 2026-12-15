@@ -64,6 +64,14 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let addr: SocketAddr = format!("{}:{}", settings.host, settings.port).parse()?;
+    // Phase 85: 이전 프로세스가 끝내지 못한 AI 추천 작업(`RUNNING`)을 정리한다(단일 인스턴스).
+    match fridge_server::routes::menu_recommendations::fail_interrupted_jobs_on_startup(&database)
+        .await
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!("Marked {n} interrupted AI menu job(s) as FAILED on startup."),
+        Err(e) => tracing::error!("Interrupted AI menu job cleanup failed: {e}"),
+    }
     let state = AppState::new(settings, database);
     let cleanup = jobs::spawn_periodic_cleanup(state.clone());
     let app = build_app(state.clone());

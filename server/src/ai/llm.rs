@@ -67,6 +67,18 @@ impl LlmError {
         format!("{} {}", self.type_name, self.message).to_lowercase()
     }
 
+    /// Phase 85: 요청을 보낸 뒤 시간 초과·응답 본문 읽기 실패로 끝나 사용량을 받지 못한 경우.
+    /// 제공자는 이미 토큰을 썼을 수 있으므로 호출한 쪽이 예약 추정치로 기록한다.
+    pub fn may_have_consumed(&self) -> bool {
+        match self.type_name.as_str() {
+            "OpenAITimeoutError" => true,
+            "GeminiError" => {
+                self.message.contains("(ReadTimeout)") || self.message.contains("(BodyReadError)")
+            }
+            _ => false,
+        }
+    }
+
     /// `_is_auth_error`
     pub fn is_auth_error(&self) -> bool {
         let l = self.lower();
@@ -679,7 +691,24 @@ impl GeminiClient {
                 };
                 let status = resp.status().as_u16();
                 if status == 200 {
-                    let text = resp.text().await.unwrap_or_default();
+                    // Phase 85: 본문 읽기 실패를 "JSON 아님"(사용량 0)으로 보지 않고 네트워크 오류로 돌려,
+                    // 호출한 쪽이 예약 추정치를 기록하게 한다.
+                    let text = match resp.text().await {
+                        Ok(t) => t,
+                        Err(e) => {
+                            let kind = if e.is_timeout() {
+                                "ReadTimeout"
+                            } else {
+                                "BodyReadError"
+                            };
+                            last_error = Some(LlmError::gemini(
+                                format!("Gemini network error ({kind})"),
+                                None,
+                                false,
+                            ));
+                            break;
+                        }
+                    };
                     return self.handle_success(&text, &model_name, req.use_search);
                 }
                 if status == 400 && include_thinking {

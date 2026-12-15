@@ -1646,3 +1646,93 @@ async fn shopping_activity_count(app: &TestApp, hh: i64) -> i64 {
     tx.commit().await.unwrap();
     n
 }
+
+/// Phase 85: 서버 시작 때 남은 `RUNNING` 은 나이와 상관없이 모두 `FAILED`(`AI_JOB_STALE`),
+/// 앱이 확인하는 단건 조회도 오래된 작업을 정리한다.
+#[tokio::test]
+async fn interrupted_jobs_failed_on_startup_and_detail_reaps_stale() {
+    let app = TestApp::with_settings(stub_settings).await;
+    let (uid, token, hh) = new_user_household(&app, "재시작", "재시작집").await;
+    let insert = "INSERT INTO menu_recommendations (household_id, requested_by, request_context_json, result_json, model_name, \
+         created_at, status, progress_stage) VALUES ($1, $2, '{}', '{}', 'gpt-5.6-luna', $3, $4, '분석 중')";
+    for minutes in [1, 30] {
+        exec(
+            &app,
+            insert,
+            params![hh, uid, utc_now() - Duration::minutes(minutes), "RUNNING"],
+        )
+        .await;
+    }
+    exec(
+        &app,
+        insert,
+        params![hh, uid, utc_now() - Duration::minutes(2), "SUCCEEDED"],
+    )
+    .await;
+    let n = fridge_server::routes::menu_recommendations::fail_interrupted_jobs_on_startup(
+        &app.state.db,
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM menu_recommendations WHERE status = 'FAILED' AND error_code = 'AI_JOB_STALE' AND progress_stage = '중단'"
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM menu_recommendations WHERE status = 'SUCCEEDED'"
+        )
+        .await,
+        1
+    );
+
+    exec(
+        &app,
+        insert,
+        params![hh, uid, utc_now() - Duration::minutes(6), "RUNNING"],
+    )
+    .await;
+    let id = count(
+        &app,
+        "SELECT MAX(id) FROM menu_recommendations WHERE status = 'RUNNING'",
+    )
+    .await;
+    let detail = app
+        .get(&format!("{}/{id}", menu_url(hh)), Some(&token))
+        .await
+        .json();
+    assert_eq!(detail["status"], "FAILED");
+    assert_eq!(detail["error_code"], "AI_JOB_STALE");
+}
+
+/// Phase 85: 실패 작업에 저장되는 메시지에는 AI 제공자 오류 원문(hint)을 붙이지 않는다.
+#[tokio::test]
+async fn failed_job_message_omits_provider_error_text() {
+    let mut app = TestApp::with_settings(live_keys).await;
+    install_fake_llms(
+        &mut app,
+        Some(LlmError::new(
+            "BadRequestError",
+            "Error code: 400 - Invalid schema for response_format secret-detail-xyz",
+        )),
+    );
+    let (_, token, hh) = new_user_household(&app, "원문", "원문집").await;
+    let r = app
+        .post(
+            &format!("{}?async_mode=true", menu_url(hh)),
+            Some(&token),
+            json!({"provider_preference": "openai_bulk"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let detail = wait_job(&app, &token, hh, r.json()["id"].as_i64().unwrap()).await;
+    assert_eq!(detail["status"], "FAILED", "{detail}");
+    let msg = detail["error_message"].as_str().unwrap_or_default();
+    assert!(!msg.contains("secret-detail-xyz"), "{msg}");
+}

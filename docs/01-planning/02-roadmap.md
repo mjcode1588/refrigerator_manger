@@ -942,12 +942,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 85: 배포 뒤 멈춘 AI 추천 작업, 동기 요청 취소, 시간 초과 사용량, 오류 원문 (서버)
 2026-12-15 서버 AI 메뉴 추천 작업 흐름 검토에서 확인한 항목입니다.
-- [ ] **배포·재시작 뒤 멈춘 작업(중간~높음)**: 배포로 끊긴 추천 작업이 `RUNNING`으로 남고, 앱이 확인하는 단건·목록 조회는 정리하지 않아 앱은 260초 동안 기다린 뒤 일반 시간 초과만 보여 줌(그동안 일일 한도에도 셈) → 서버 시작 때 남은 `RUNNING`을 `FAILED`로 정리, 단건·목록 조회에서도 오래된 작업 정리
-- [ ] **동기 요청 취소(중간)**: `async_mode` 없이 보낸 요청이 연결 끊김으로 취소되면 작업이 `RUNNING`으로 남음 → 작업을 따로 실행하고 응답은 그 결과를 기다림
-- [ ] **시간 초과 사용량(중간~낮음)**: OpenAI·Gemini 호출이 시간 초과·응답 본문 읽기 실패로 끝나면 사용량을 0으로 기록해 무료 한도를 적게 셈 → 워커 시간 초과와 같이 예약 추정치로 기록
-- [ ] **늦은 진행 단계 덮어쓰기(낮음)**: 끝난 작업의 진행 단계를 늦은 진행 알림이 덮어씀 → `RUNNING`일 때만 바꾸고, 작업 제한 시간을 가구·품목 읽기부터 셈
-- [ ] **오류 원문 노출(낮음)**: 실패 작업 메시지에 AI 제공자 오류 원문(가린 키 일부 등)이 붙어 가구 구성원 모두에게 보임 → 저장 메시지는 고정 문구, 원문은 서버 로그에만
-- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+- [x] **배포·재시작 뒤 멈춘 작업(중간~높음)**: 배포로 끊긴 추천 작업이 `RUNNING`으로 남고, 앱이 확인하는 단건·목록 조회는 정리하지 않아 앱은 260초 동안 기다린 뒤 일반 시간 초과만 보여 줌(그동안 일일 한도에도 셈) → 서버 시작 때 남은 `RUNNING`을 `FAILED`로 정리, 단건·목록 조회에서도 오래된 작업 정리
+  - 결과: `fail_interrupted_jobs_on_startup`을 마이그레이션 뒤·요청 받기 전에 실행(단계 `중단`, `AI_JOB_STALE`). `GET /menu-recommendations`·`/{id}`도 가구의 5분 넘은 작업을 정리.
+- [x] **동기 요청 취소(중간)**: `async_mode` 없이 보낸 요청이 연결 끊김으로 취소되면 작업이 `RUNNING`으로 남음 → 작업을 따로 실행하고 응답은 그 결과를 기다림
+  - 결과: 동기 모드도 `tokio::spawn` 후 `JoinHandle`을 기다림(핸들러가 취소돼도 작업은 계속).
+- [x] **시간 초과 사용량(중간~낮음)**: OpenAI·Gemini 호출이 시간 초과·응답 본문 읽기 실패로 끝나면 사용량을 0으로 기록해 무료 한도를 적게 셈 → 워커 시간 초과와 같이 예약 추정치로 기록
+  - 결과: `LlmError::may_have_consumed`(OpenAI 시간 초과, Gemini `ReadTimeout`·`BodyReadError`)이고 사용량이 없으면 합성·수리·검색 호출 쪽에서 `TIMEOUT_ESTIMATE`로 기록. Gemini `200` 본문 읽기 실패를 "JSON 아님" 대신 네트워크 오류로 처리. 연결 실패는 그대로(요청이 가지 않았을 수 있음).
+- [x] **늦은 진행 단계 덮어쓰기(낮음)**: 끝난 작업의 진행 단계를 늦은 진행 알림이 덮어씀 → `RUNNING`일 때만 바꾸고, 작업 제한 시간을 가구·품목 읽기부터 셈
+  - 결과: 진행 단계 `UPDATE`에 `AND status = 'RUNNING'`, 생성 제한 시간에서 읽기에 쓴 시간을 뺌.
+- [x] **오류 원문 노출(낮음)**: 실패 작업 메시지에 AI 제공자 오류 원문(가린 키 일부 등)이 붙어 가구 구성원 모두에게 보임 → 저장 메시지는 고정 문구, 원문은 서버 로그에만
+  - 결과: `mark_failed`가 `details.hint`를 메시지에 붙이지 않고 `warn` 로그로만 남김. 동기 요청의 오류 응답 `details`는 그대로.
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL
+  - 결과: 통합 3개 추가, SQLite·PostgreSQL 각 289개 통과.
 - 보류: 종료 때 진행 중 작업을 기다렸다 정리(시작 때 정리로 대신), 여러 서버 인스턴스에서의 사용량 예약(현재 단일 인스턴스), AI 응답 본문 크기 상한
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
@@ -956,6 +962,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 85 구현** — 서버 시작 때 멈춘 AI 추천 작업 정리, 단건·목록 조회 정리, 동기 요청 분리 실행, 시간 초과 예약 추정치, 진행 단계 덮어쓰기 방지, 실패 메시지 원문 제거. `cargo test` SQLite·PostgreSQL 각 289개 통과. (`server/src/routes/menu_recommendations.rs`, `server/src/main.rs`, `server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/tests/ai_menu_api.rs`, `server/tests/ai_menu_agent.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 85 등록(구현 전)** — 서버 AI 메뉴 추천 작업 흐름 검토: 배포·재시작 뒤 멈춘 작업, 동기 요청 취소, 시간 초과 사용량, 늦은 진행 단계, 오류 원문 노출. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 83 구현** — 카테고리 확인 공유 잠금(삭제 경합), 월별 통계 오래된 달 `500`, 사진 임시 파일 저장, 업로드 본문 오류 `400`. `cargo test` SQLite·PostgreSQL 각 286개 통과. (`server/src/services/categories.rs`, `server/src/services/household_lock.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/media.rs`, `server/src/services/media.rs`, `server/Cargo.toml`, `server/tests/phase83_hardening.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 84 등록(구현 전)** — Android 재고·메뉴·동기화·접속 화면 검토: 오프라인·점검 중 저장된 목록 보기, 연결 화면 자동 재시도, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복, 늦은 보조 새로고침, 카테고리 동기화, 재고 화면 작은 문제. (`docs/01-planning/02-roadmap.md`)

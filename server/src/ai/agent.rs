@@ -1232,6 +1232,9 @@ pub async fn grounded_research(
         .await;
     if let Some(u) = &outcome.usage {
         record_gemini(ctx, task_role, u).await;
+    } else if matches!(&outcome.result, Err(e) if e.may_have_consumed()) {
+        // Phase 85: 시간 초과로 사용량을 못 받았으면 예약 추정치로 보수적으로 기록한다.
+        ctx.record_reservation_estimate(&reservation).await;
     }
     ctx.release(Some(reservation)).await;
     let result = match outcome.result {
@@ -1256,6 +1259,8 @@ pub async fn grounded_research(
     Ok(Some(text))
 }
 
+/// `unknown_usage`: 요청을 보냈지만 시간 초과 등으로 사용량을 받지 못한 호출이 있었으면 `true`
+/// (Phase 85, 호출한 쪽이 예약 추정치를 기록).
 async fn call_bucket(
     svc: &AiServices,
     ctx: &mut AiUsageContext,
@@ -1263,6 +1268,7 @@ async fn call_bucket(
     task_role: &str,
     system: &str,
     user: &str,
+    unknown_usage: &mut bool,
 ) -> PResult<(AgentOutput, String)> {
     let settings = ctx.settings.clone();
     if bucket == BUCKET_GEMINI_FREE {
@@ -1280,6 +1286,8 @@ async fn call_bucket(
             .await;
         if let Some(u) = &outcome.usage {
             record_gemini(ctx, task_role, u).await;
+        } else if matches!(&outcome.result, Err(e) if e.may_have_consumed()) {
+            *unknown_usage = true;
         }
         let result = outcome.result.map_err(PipelineError::Llm)?;
         let parsed = result
@@ -1311,6 +1319,8 @@ async fn call_bucket(
                 u.search_calls,
             )
             .await;
+        } else if matches!(&outcome.result, Err(e) if e.may_have_consumed()) {
+            *unknown_usage = true;
         }
         match outcome.result {
             Ok(o) => return Ok((o, model)),
@@ -1345,7 +1355,20 @@ async fn repair_output(
         let Some(res) = ctx.reserve(&bucket, false).await? else {
             continue;
         };
-        let r = call_bucket(svc, ctx, &bucket, TASK_REPAIR, system, &repair_prompt).await;
+        let mut unknown_usage = false;
+        let r = call_bucket(
+            svc,
+            ctx,
+            &bucket,
+            TASK_REPAIR,
+            system,
+            &repair_prompt,
+            &mut unknown_usage,
+        )
+        .await;
+        if unknown_usage {
+            ctx.record_reservation_estimate(&res).await;
+        }
         ctx.release(Some(res)).await;
         match r {
             Ok(v) => return Ok(Some(v)),
@@ -1385,7 +1408,20 @@ pub async fn synthesize_with_routing(
             p.update(&format!("{progress_label} ({model_label})..."))
                 .await;
         }
-        let r = call_bucket(svc, ctx, &bucket, TASK_SYNTHESIS, system, user).await;
+        let mut unknown_usage = false;
+        let r = call_bucket(
+            svc,
+            ctx,
+            &bucket,
+            TASK_SYNTHESIS,
+            system,
+            user,
+            &mut unknown_usage,
+        )
+        .await;
+        if unknown_usage {
+            ctx.record_reservation_estimate(&reservation).await;
+        }
         ctx.release(Some(reservation)).await;
         match r {
             Ok((output, model_name)) => {

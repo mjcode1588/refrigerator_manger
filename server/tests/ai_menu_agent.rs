@@ -1882,3 +1882,59 @@ fn privacy_safe_region_and_no_search_links() {
         Some("https://search.shopping.naver.com/search/all?query=%EB%91%90%EB%B6%80")
     );
 }
+
+/// Phase 85: OpenAI 호출이 시간 초과로 끝나 사용량을 못 받으면 예약 추정치(`TIMEOUT_ESTIMATE`)로
+/// 기록한다(전에는 0으로 남아 무료 한도를 적게 셌다). 다른 오류는 추정치를 남기지 않는다.
+#[tokio::test]
+async fn synthesis_timeout_records_reservation_estimate() {
+    let s = routing_settings(|_| {});
+    // 실제 시간 초과처럼 사용량 없이 실패하는 호출
+    let fakes = Fakes::new(
+        routing_output(Some("https://www.10000recipe.com/recipe/1")),
+        None,
+    );
+    fakes.openai.push(Err(LlmError::new(
+        "OpenAITimeoutError",
+        "Request timed out.",
+    )));
+    let (_r, ctx) = run_routing(
+        &fakes,
+        &s,
+        store(vec![]),
+        None,
+        MenuRecommendationRequest::default(),
+    )
+    .await;
+    assert!(
+        ctx.records
+            .iter()
+            .any(|r| r.provider == BUCKET_OPENAI_BULK && r.task_role == "TIMEOUT_ESTIMATE"),
+        "{:?}",
+        roles(&ctx)
+    );
+
+    // 실제 시간 초과처럼 사용량 없이 실패하는 호출
+    let fakes = Fakes::new(
+        routing_output(Some("https://www.10000recipe.com/recipe/1")),
+        None,
+    );
+    fakes.openai.push(Err(LlmError::new(
+        "OpenAIConnectionError",
+        "Connection error.",
+    )));
+    let (_r, ctx) = run_routing(
+        &fakes,
+        &s,
+        store(vec![]),
+        None,
+        MenuRecommendationRequest::default(),
+    )
+    .await;
+    assert!(
+        !ctx.records
+            .iter()
+            .any(|r| r.task_role == "TIMEOUT_ESTIMATE"),
+        "{:?}",
+        roles(&ctx)
+    );
+}

@@ -289,6 +289,27 @@ async fn reap_stale_running_jobs(tx: &mut Tx, household_id: i64) -> AppResult<()
     Ok(())
 }
 
+/// Phase 85: 서버가 시작될 때 `RUNNING` 으로 남은 작업을 모두 `FAILED`(`AI_JOB_STALE`)로 바꾼다.
+///
+/// 작업은 서버 프로세스 메모리에서만 돌므로(단일 인스턴스) 시작 시점의 `RUNNING` 은 모두 이전 프로세스가
+/// 끝내지 못한 작업이다. 배포로 끊긴 작업을 앱이 260초 동안 기다리거나 일일 한도에 세던 문제를 막는다.
+pub async fn fail_interrupted_jobs_on_startup(db: &Db) -> AppResult<u64> {
+    let mut tx = db.begin().await?;
+    let n = tx
+        .execute(
+            "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3 \
+             WHERE status = 'RUNNING'",
+            params![
+                "중단",
+                "AI_JOB_STALE",
+                "서버가 다시 시작되어 추천 작업이 중단되었습니다. 다시 시도해 주세요."
+            ],
+        )
+        .await?;
+    tx.commit().await?;
+    Ok(n)
+}
+
 /// Phase 56: 서버 재시작 등으로 `RUNNING` 으로 남은 작업을 모든 가구에서 정리한다 (주기 정리 작업용).
 pub async fn reap_all_stale_running_jobs(db: &Db) -> AppResult<u64> {
     let mut tx = db.begin().await?;
@@ -499,7 +520,8 @@ impl ProgressSink for DbProgress {
         let r: AppResult<()> = async {
             let mut tx = self.state.db.begin().await?;
             tx.execute(
-                "UPDATE menu_recommendations SET progress_stage = $1 WHERE id = $2",
+                // Phase 85: 끝난(정리·성공·실패) 작업의 단계는 늦은 진행 알림이 덮어쓰지 않는다.
+                "UPDATE menu_recommendations SET progress_stage = $1 WHERE id = $2 AND status = 'RUNNING'",
                 params![truncate_chars(stage, 100), self.recommendation_id],
             )
             .await?;
@@ -523,17 +545,19 @@ async fn mark_failed(state: &AppState, recommendation_id: i64, err: &AppError) {
             format!("오늘의 메뉴 추천 중 오류가 발생했습니다 ({error_type})."),
         ),
         _ => {
-            let hint = err.details.get("hint").and_then(|h| match h {
-                Value::Null => None,
-                Value::String(s) if s.is_empty() => None,
-                Value::String(s) => Some(s.clone()),
-                other => Some(other.to_string()),
-            });
-            let msg = match hint {
-                Some(h) => format!("{} ({h})", err.message),
-                None => err.message.clone(),
-            };
-            (truncate_chars(&err.code, 64), msg)
+            // Phase 85: AI 제공자 오류 원문(가린 키 일부·요청 내용 등)은 가구 구성원 모두가 보는 저장
+            // 메시지에 붙이지 않고 서버 로그에만 남긴다.
+            if let Some(hint) = err.details.get("hint").filter(|h| match h {
+                Value::Null => false,
+                Value::String(s) => !s.is_empty(),
+                _ => true,
+            }) {
+                tracing::warn!(
+                    "AI menu job {recommendation_id} failed ({}): {hint}",
+                    err.code
+                );
+            }
+            (truncate_chars(&err.code, 64), err.message.clone())
         }
     };
     let r: AppResult<u64> = async {
@@ -592,6 +616,9 @@ async fn execute_recommendation(
     payload: &MenuRecommendationRequest,
     progress: Option<&dyn ProgressSink>,
 ) -> AppResult<()> {
+    // Phase 85: 제한 시간은 가구·품목을 읽기 전(DB 연결 대기 포함)부터 센다. 오래된 작업 정리 기준(5분)을
+    // 넘겨 끝난 뒤 결과를 쓰려는 일이 없게 한다.
+    let job_started = std::time::Instant::now();
     let job = async {
         let mut tx = state.db.begin().await?;
         let household = load_household(&mut tx, household_id, false).await?;
@@ -612,7 +639,7 @@ async fn execute_recommendation(
         // Phase 56: 생성 전체를 오래된 작업 정리 기준보다 짧은 제한 시간으로 감싼다.
         let deadline = state.settings.ai_menu_job_deadline();
         let generated = tokio::time::timeout(
-            deadline,
+            deadline.saturating_sub(job_started.elapsed()),
             generate_menu_recommendation(
                 &state.ai, &household, &items, payload, progress, &mut ctx,
             ),
@@ -901,7 +928,30 @@ async fn create_menu_recommendation(
         return Ok(created(to_response(&record_row, nickname, None)));
     }
 
-    execute_recommendation(&state, record_id, household_id, user_id, &payload, None).await?;
+    // Phase 85: 동기 요청도 작업을 따로 실행하고 결과를 기다린다. 연결이 끊겨 핸들러가 취소돼도 작업은
+    // 끝까지 돌아 `SUCCEEDED`/`FAILED` 를 기록한다(전에는 `RUNNING` 으로 남았다).
+    let job_state = state.clone();
+    let job_payload = payload.clone();
+    let job = tokio::spawn(async move {
+        execute_recommendation(
+            &job_state,
+            record_id,
+            household_id,
+            user_id,
+            &job_payload,
+            None,
+        )
+        .await
+    });
+    match job.await {
+        Ok(r) => r?,
+        Err(e) => {
+            return Err(AppError::internal(
+                format!("AI menu job {record_id} task failed: {e}"),
+                "JoinError",
+            ));
+        }
+    }
     let mut tx = state.db.begin().await?;
     let rec = get_recommendation_or_404(&mut tx, household_id, record_id).await?;
     let summary = summarize_usage(&mut tx, &[record_id])
@@ -918,6 +968,8 @@ async fn list_menu_recommendations(
 ) -> AppResult<Response> {
     let limit = query_limit(&query_map(&raw), 20, 50)?;
     let mut tx = state.db.begin().await?;
+    // Phase 85: 앱이 확인하는 목록·단건 조회에서도 오래 멈춘 작업을 정리한다.
+    reap_stale_running_jobs(&mut tx, member.household_id).await?;
     let rows = list_rows(&mut tx, member.household_id, limit).await?;
     let nicknames = load_nicknames(&mut tx, &rows).await?;
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
@@ -942,6 +994,7 @@ async fn get_menu_recommendation(
     ApiPath((_hh, recommendation_id)): ApiPath<(i64, i64)>,
 ) -> AppResult<Response> {
     let mut tx = state.db.begin().await?;
+    reap_stale_running_jobs(&mut tx, member.household_id).await?;
     let row = get_recommendation_or_404(&mut tx, member.household_id, recommendation_id).await?;
     let nickname = load_nicknames(&mut tx, std::slice::from_ref(&row))
         .await?

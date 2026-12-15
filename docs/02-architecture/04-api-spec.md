@@ -559,6 +559,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 85** — 메뉴 추천 단건·목록 조회도 5분 넘은 `RUNNING`을 `FAILED`(`AI_JOB_STALE`)로 정리, 서버 시작 때 남은 작업 정리, 실패 작업 `error_message`에 제공자 오류 원문 미포함 | `server/src/routes/menu_recommendations.rs`, `server/src/main.rs` |
 | 2026-12-15 | **Phase 83** — 사진 업로드 본문 읽기 오류 `400 MEDIA_UPLOAD_INCOMPLETE`(크기 초과만 `413`), 사진 저장 임시 파일→이름 바꾸기, 월별 통계 오래된 달 `500` 수정 | `server/src/routes/media.rs`, `server/src/services/media.rs`, `server/src/routes/items.rs` |
 | 2026-12-15 | Phase 82 — 앱 동작 메모: 진단 리포트 전송 성공 시 보낸 기록 삭제, 의견 보내기는 성공했을 때만 입력란 비움(API 변경 없음) | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/DiagnosticLogStore.kt` |
 | 2026-12-15 | **Phase 81** — 점검 모드 `503 MAINTENANCE`(`/health`·`/releases/*` 제외), `/health` 최신 버전 검사 일치, 구성원 내보내기 때 가구 초대 코드 삭제(이후 그 코드로 참여하면 `404 INVALID_INVITE_CODE`) | `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/households.rs` |
