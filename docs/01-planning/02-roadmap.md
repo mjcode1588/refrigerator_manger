@@ -798,12 +798,29 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: `cargo test` SQLite·PostgreSQL
   - 결과: `ai_menu_api.rs` 종단 테스트에 다시 담기·요청 안 중복·이미 산 항목·동시 2회 확인 추가. 테스트 환경에서는 잠금 없이도 동시 요청이 겹치지 않아 동시 확인은 회귀를 잡지 못함(잠금은 코드 검토로 확인)
 
+### Phase 74: 배포 전 DB 백업, 외부 DB 되돌리기 보호, 백업 스크립트 보완 (운영)
+2026-12-15 운영 스크립트 교차 검토에서 확인한 항목입니다.
+- [ ] **배포 전 백업(중간)**: 배포가 `server/migrations`를 바꾸면 마이그레이션 적용(`up -d`) 전에 `scripts/backup_db.sh`로 즉시 백업(원격 복사·복원 검증 생략). 마지막 정기 백업은 최대 하루 전이라, 데이터를 바꾸는 마이그레이션이 성공한 뒤 문제가 보이면 되돌릴 방법이 없음. 백업이 실패하면 배포 중단(이전 상태로 되돌림)
+- [ ] **외부 DB 되돌리기 보호(높음)**: 리비전 확인은 로컬 `postgres` 컨테이너만 보므로 Supabase 등 외부 DB면 리비전을 몰라 "마이그레이션이 움직였으면 되돌리지 않음" 보호가 빠짐 → 리비전을 모르고 이번 배포가 마이그레이션을 바꿨으면 이전 이미지로 되돌리지 않음(이전 바이너리는 모르는 리비전에서 기동 실패)
+- [ ] **백업 보관 정리(낮음)**: 복원 검증이 14일 넘게 계속 실패하면 검증된 로컬 백업이 모두 지워질 수 있음 → 가장 최근에 검증된 백업 1개는 보관 기간이 지나도 남김
+- [ ] **백업 설정 워크플로(낮음)**: `setup-oci-backup.yml`이 백업 스크립트를 갱신할 때 `verify_backup.sh`를 빠뜨림 → 함께 갱신
+- [ ] **테스트**: `bash -n`·shellcheck, 임시 디렉터리에서 보관 정리 동작 확인
+
+### Phase 75: 유통기한 알림 시각 밀림·채널 끔·로그아웃 (Android)
+2026-12-15 Android 백그라운드 작업 교차 검토에서 확인한 항목입니다.
+- [ ] **알림 시각 밀림(중간)**: 24시간 주기 작업은 실제 실행 시각 기준으로 다음 주기를 세어 절전 지연이 쌓이면 09:00 알림이 점점 늦어지고, 같은 설정이면 `KEEP`이라 바로잡히지 않음 → 매번 다음 KST 알림 시각을 다시 계산해 예약
+- [ ] **알림 채널만 끈 경우(낮음)**: 앱 알림은 켜고 유통기한 채널만 끄면 알림이 안 보이는데 보낸 날로 기록되고 설정 화면도 켜짐으로 표시 → 채널 중요도도 확인
+- [ ] **로그아웃 시 마지막 알림 날짜(낮음)**: 같은 기기에서 다른 사용자로 로그인하면 그날 알림이 오지 않음 → 로그아웃 때 지움
+- [ ] **알림 눌러 연 화면 회전(낮음)**: 알림으로 연 뒤 화면을 돌리면 다시 `임박` 목록으로 이동 → 처음 생성될 때만 처리
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 74·75 등록(구현 전)** — 운영·Android 백그라운드 작업 교차 검토 결과: 마이그레이션 배포 전 DB 백업, 외부 DB일 때 되돌리기 보호, 검증된 백업 보관, 백업 설정 워크플로 누락(74). 알림 시각 밀림, 채널만 끈 경우, 로그아웃 시 마지막 알림 날짜, 회전 시 다시 이동(75). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 73 구현** — 부족 재료 장보기 추가가 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고(`skipped_names`), PostgreSQL에서 가구 단위 `Shopping` 잠금으로 직렬화. 앱은 건너뛴 재료를 안내. (`server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs`, `server/src/services/household_lock.rs`, `server/tests/ai_menu_api.rs`, `android/app/src/main/java/com/fridge/manager/domain/menu/MissingShoppingMessage.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-15**: **Phase 73 등록(구현 전)** — 부족 재료 장보기 추가 시 이미 담긴(아직 사지 않은) 재료·같은 요청 안 중복 이름 건너뛰기, 동시 요청 직렬화. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 72 구현** — `부족 재료 N개 장보기에 추가`·우리집 만들기·참여 진행 중 중복 실행 방지와 버튼 비활성(부족 재료는 성공 뒤 선택 해제), 가구 전환 시 새 가구 id를 먼저 저장하고 이전 가구에서 시작한 동작 결과는 현재 가구일 때만 반영(등록 중 전환 시 새 가구 입력 유지), 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거. 테스트 6개 추가(전체 `testDebugUnitTest` 314개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/ActionGuardsTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
