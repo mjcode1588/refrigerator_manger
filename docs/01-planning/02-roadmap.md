@@ -1155,12 +1155,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, Compose·Caddy 설정 검사
   - 결과: `tests/phase97_runtime.rs` 1개, `jobs.rs` 단위 1개 추가. 서버 SQLite·PostgreSQL 16 각각 306개 통과, `fmt`·`clippy -D warnings` 통과.
 
+### Phase 98: 오늘 변경분 회귀 검토 보완 (서버·배포·Android)
+2026-12-15 Phase 89–97 변경분 회귀 검토에서 확인한 항목입니다.
+- [ ] **해시 차례를 못 얻은 로그인도 실패로 셈(중간)**: Phase 90에서 시도를 해시 차례보다 먼저 세어, `503 AUTH_BUSY`로 끝난 맞는 비밀번호 로그인도 실패 횟수에 들어가 몰린 요청만으로 계정이 잠길 수 있음 → 해시 차례를 먼저 얻고 시도를 센 뒤 그 차례로 검증
+- [ ] **versionName의 `+`(중간)**: Phase 95에서 `latestFileName`이 버전별 파일 이름이 되었는데, 워크플로는 `+`를 허용하고 태그 이름은 검사하지 않아 서버 파일 이름 검사에 걸려 최신 버전 정보가 사라질 수 있음 → 워크플로 `+` 제외, 태그에서 만든 이름도 같은 검사
+- [ ] **프로세스 종료 뒤 메뉴 추천 선택 유실(낮음~중간)**: 고른 재료·추천·지역 입력의 저장 키가 처음에 비어 있는 가구 번호라, 복원 직후 가구가 정해지면 초기화됨 → 가구 번호와 값을 함께 저장하고 가구가 다르면 무시
+- [ ] **복원된 시트 대상이 끝내 없을 때(낮음)**: 프로세스 종료 중 지워진 품목·장보기 항목이면 숨은 시트 상태가 계속 남음 → 첫 목록 불러오기가 끝났는데 없으면 지움
+- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, JVM 단위 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 98 등록(구현 전)** — Phase 89–97 회귀 검토: `AUTH_BUSY` 로그인도 실패로 셈, versionName `+`로 최신 정보 사라짐, 프로세스 종료 뒤 메뉴 추천 선택 유실, 복원된 시트 대상 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 97 구현** — 서버·배포 설정: APK 응답 압축 제외, Caddy 읽기 시간 제한·응답 헤더 대기, 주기 정리를 사진 정리 설정과 분리·보관 일수 최소 1일·패닉 격리, `stop_grace_period`·서버 종료 대기 25초, 마이그레이션 advisory lock·`lock_timeout`. (`server/Caddyfile`, `server/compose.prod.yml`, `server/src/main.rs`, `server/src/lib.rs`, `server/src/jobs.rs`, `server/src/db/migrate.rs`, `server/tests/phase97_runtime.rs`)
 - **2026-12-15**: **Phase 97 등록(구현 전)** — 서버 기동·백그라운드 작업 검토: APK 응답 압축, Caddy 시간 제한, 정리 작업 분리·보관 일수·패닉 격리, 종료 유예, 마이그레이션 잠금. 비정상 컨테이너 자동 재시작은 메모리·운영 방식 결정이 필요해 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 96 구현** — 앱 내 업데이트: 강제 업데이트인데 최신 버전이 최소 버전보다 낮거나 없으면 내려받기 주소 없이 `준비 중` 안내·`다시 확인`, 받은 APK versionCode가 안내 값과 같고 현재보다 높은지 확인, 내려받기를 업데이트 관리자 범위에서 실행·취소 시 요청 취소와 받던 파일 삭제, `다시 시도` 때 정보 다시 받기. (`android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/core/update/Phase96Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
