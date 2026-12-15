@@ -1089,12 +1089,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **작은 항목(낮음)**: 참여 중 표시가 만들기 버튼에 뜸, 비밀번호·등록코드 입력의 완료 키가 제출하지 않음·자동 완성 힌트 없음, 입력칸 이름·작은 버튼·탭 역할, 알림 설정 연속 변경 덮어쓰기·큰 글씨에서 칩 잘림·저장 오류 시 종료 → 버튼별 진행 표시, 완료 키로 제출·자동 완성 종류 지정, 이름·48dp·탭 역할, 설정 갱신을 저장소 안에서 변환·줄바꿈 배치·오류 처리
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 94: 메뉴 추천 입력 보존, 무료 AI 초기화 시각, AI 가져오기 대기열 보존, 진행 중 추천 기억, 늦은 목록 덮어쓰기 (Android)
+2026-12-15 Android AI 메뉴 추천·AI 품목 가져오기 화면 검토에서 확인한 항목입니다.
+- [ ] **메뉴 추천 입력 유실(중간~높음)**: 인원·조리 시간·원하는 스타일·고른 재료가 `remember`이고 탭을 바꾸면 화면 상태가 버려져, 냉장고 탭에 다녀오거나 회전하면 기본값으로 돌아감 → 탭별 저장 상태 보존과 `rememberSaveable`
+- [ ] **무료 AI 초기화 시각 누락(중간~낮음)**: "사용 가능한 무료 AI가 없어요 · " 뒤에 시각이 빠짐 → 초기화 시각 표시
+- [ ] **AI 가져오기 대기열·입력 유실(중간)**: 사진을 찍으러 나간 사이 앱이 종료되면 붙여넣은 답변과 남은 품목이 사라짐 → 답변 글·대기열·입력값을 저장 상태에 보존(사진 바이트 제외)
+- [ ] **진행 중 추천 기억(낮음~중간)**: 추천 확인 중 앱이 종료되면 다시 켰을 때 새 요청을 보내 하루 횟수를 하나 더 쓰거나 한도 오류 → 진행 중인 추천 번호를 설정 저장소에 기억했다가 이어서 확인, 로그아웃 때 삭제
+- [ ] **늦은 목록 덮어쓰기(낮음)**: 완료 전에 시작한 목록 새로고침이 늦게 오면 방금 끝난 추천이 사라짐 → 더 새 완료 결과를 유지
+- [ ] **접근성·링크(낮음)**: 부족 재료 체크박스·스위치 이름, 작은 버튼, 이름 없는 가져오기 입력칸, 열 앱이 없을 때 아무 반응 없음 → 이름·48dp·라벨, 안내 문구
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 94 등록(구현 전)** — Android AI 메뉴·가져오기 화면 검토: 추천 입력 유실, 무료 AI 초기화 시각 누락, 가져오기 대기열 유실, 진행 중 추천 기억, 늦은 목록 덮어쓰기, 접근성·링크. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 93 등록(구현 전)** — Android 로그인·가구·설정 화면 검토: 초대 메시지 붙여넣기·코드 입력, 구성원에게 방장 전용 동작, 프로필 시트 저장 결과, 입력 보존, 초대 코드 만료, 접근성·알림 설정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 92 구현** — 탭·품목 상세·수정 시트·장보기 편집 시트와 입력값 `rememberSaveable` 보존(사진 바이트 제외, 복원 직후 시트 유지), 품목 수정 저장 중 표시·성공했을 때만 닫기·실패 시 입력 유지, 상세 `−`로 0 이하면 `모두 먹음으로 처리할까요?` 확인, 장보기 편집 수량 검사·바뀐 필드만 전송·`404` 삭제는 성공·수정은 목록에서 지우고 안내, 상세 `−`/`+` 48dp·이름, 입력칸 이름, 장보기 버튼 48dp, 검색어 공백, 구매 시각 날짜, 수량 표기, 옮기기 장소 선택 유지, 기한 날짜 해석 실패는 기한 없음, 쓰지 않는 카드 삭제. JVM 테스트 16개 추가(전체 463개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/ShoppingItemGone.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/CalculateDDayUseCase.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 92 등록(구현 전)** — Android 재고·장보기 화면 검토: 회전·프로세스 종료 시 입력 유실, 수정 실패 시 시트 닫힘, 수량 1에서 `−`, 장보기 편집 수량·덮어쓰기·`404`, 접근성·표시. (`docs/01-planning/02-roadmap.md`)
