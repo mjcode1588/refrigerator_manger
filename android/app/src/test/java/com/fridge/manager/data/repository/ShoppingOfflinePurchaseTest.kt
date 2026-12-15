@@ -262,4 +262,54 @@ class ShoppingOfflinePurchaseTest {
 
         assertTrue(cached().getValue(5).isPendingSync)
     }
+
+    /** Phase 82: 완료 비우기 전에 오프라인에서 푼 체크를 먼저 보낸 뒤 비운다 */
+    @Test
+    fun clearPurchasedSendsPendingUncheckFirst(): Unit = runBlocking {
+        server.enqueue(ok(shoppingJson(5, "우유", true)))
+        repository.setShoppingItemPurchased(hh, 5, true)
+        server.takeRequest()
+        purchaseOffline(5, false)
+
+        server.enqueue(ok(shoppingJson(5, "우유", false)))
+        server.enqueue(ok("""{"deleted_count":0}"""))
+        val count = repository.clearPurchasedShoppingItems(hh)
+
+        assertEquals(0, count)
+        assertTrue(takePatch().body.readUtf8().contains("\"is_purchased\":false"))
+        val clear = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("POST", clear.method)
+        assertTrue(clear.path!!.endsWith("/shopping-items/clear-purchased"))
+        assertFalse(cached().getValue(5).isPendingSync)
+    }
+
+    /** Phase 82: 대기 체크를 보내지 못하면(오프라인) 비우지 않는다 */
+    @Test
+    fun clearPurchasedIsSkippedWhenPendingCannotBeSent(): Unit = runBlocking {
+        purchaseOffline(5, false)
+        val before = server.requestCount
+        offline = true
+
+        val error = runCatching { repository.clearPurchasedShoppingItems(hh) }.exceptionOrNull()
+        offline = false
+
+        assertTrue(error is PendingShoppingPurchasesException)
+        assertTrue(error!!.cause is IOException)
+        assertEquals(before, server.requestCount)
+        assertTrue(cached().getValue(5).isPendingSync)
+    }
+
+    /** Phase 82: 대기 체크 전송이 서버 오류로 실패해도 비우지 않는다 */
+    @Test
+    fun clearPurchasedIsSkippedWhenPendingFailsWithServerError(): Unit = runBlocking {
+        purchaseOffline(5, false)
+        server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
+
+        val error = runCatching { repository.clearPurchasedShoppingItems(hh) }.exceptionOrNull()
+
+        assertTrue(error is PendingShoppingPurchasesException)
+        assertEquals("PATCH", server.takeRequest(1, TimeUnit.SECONDS)!!.method)
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+        assertTrue(cached().getValue(5).isPendingSync)
+    }
 }

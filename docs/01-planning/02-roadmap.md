@@ -894,12 +894,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 82: 장보기 완료 비우기·냉장고에 넣기·의견 보내기 안정화 (Android)
 2026-12-15 Android 장보기·설정 화면 검토에서 확인한 항목입니다.
-- [ ] **완료 비우기 전 대기 체크 전송(중간~높음)**: 오프라인에서 체크를 푼 항목이 아직 서버에 안 갔으면 `완료 비우기`가 서버에서 그 항목을 지움 → 비우기 전에 대기 중인 체크를 먼저 보냄(실패하면 비우지 않음)
-- [ ] **냉장고에 넣기 대상 고정(중간)**: 시트를 연 뒤 새로고침으로 들어온 다른 사람의 완료 항목까지 함께 옮김 → 시트를 열 때 본 항목만 보냄
-- [ ] **냉장고에 넣기 중복 전송(중간)**: 확인 뒤 응답 전에 다시 누르면 두 번째 요청의 `409` 오류가 성공 안내를 덮음 → 진행 중이면 버튼을 막음
-- [ ] **의견 보내기 내용 유실(중간)**: 보내기를 누르면 바로 제목·내용을 지워 `429`·네트워크 실패 때 쓴 글이 사라짐 → 성공했을 때만 지움
-- [ ] **진단 보고 중복 전송(낮음)**: 보낸 뒤에도 같은 기록을 다시 보내 하루 20회 한도를 씀 → 성공하면 보낸 기록을 비움
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **완료 비우기 전 대기 체크 전송(중간~높음)**: 오프라인에서 체크를 푼 항목이 아직 서버에 안 갔으면 `완료 비우기`가 서버에서 그 항목을 지움 → 비우기 전에 대기 중인 체크를 먼저 보냄(실패하면 비우지 않음)
+  - 결과: `FridgeRepository.clearPurchasedShoppingItems`가 먼저 `flushPendingShoppingPurchases`를 부르고, 전송이 실패(연결 문제·서버 오류)하거나 대기 체크가 남아 있으면 서버에 비우기 요청을 보내지 않고 `PendingShoppingPurchasesException`을 던짐. 화면에는 `아직 보내지 못한 구매 체크가 있어 비우지 않았어요. 연결을 확인한 뒤 다시 시도해 주세요.`를 안내. 확인 대화상자의 개수는 기기 목록(대기 체크 반영) 기준이라 전송 뒤 서버 상태와 같음.
+- [x] **냉장고에 넣기 대상 고정(중간)**: 시트를 연 뒤 새로고침으로 들어온 다른 사람의 완료 항목까지 함께 옮김 → 시트를 열 때 본 항목만 보냄
+  - 결과: 시트를 열 때 구매 완료 항목 id를 기억하고(`MoveToInventorySnapshot.take`), 시트·전송 대상은 그 id 중 지금도 구매 완료인 항목만(`itemsToMove`, 열 때 순서 유지). 그사이 지워졌거나 체크를 푼 항목은 빼고, 대상이 모두 사라지면 시트를 닫음.
+- [x] **냉장고에 넣기 중복 전송(중간)**: 확인 뒤 응답 전에 다시 누르면 두 번째 요청의 `409` 오류가 성공 안내를 덮음 → 진행 중이면 버튼을 막음
+  - 결과: `MainViewModel`에 `InFlightFlag`(Phase 72) 기반 `isMovingToInventory`를 두고 진행 중 요청은 보내지 않음. 진행 중에는 `냉장고에 넣기` 버튼과 시트의 입고 버튼을 비활성화.
+- [x] **의견 보내기 내용 유실(중간)**: 보내기를 누르면 바로 제목·내용을 지워 `429`·네트워크 실패 때 쓴 글이 사라짐 → 성공했을 때만 지움
+  - 결과: `submitFeatureRequest`가 올리기에 성공했을 때만 `onSuccess`를 부르고, 시트는 그때 입력란을 비움. 기다리는 사이 제목·내용을 고쳤으면 지우지 않음(`FeedbackDraft.shouldClearAfterSuccess`).
+- [x] **진단 보고 중복 전송(낮음)**: 보낸 뒤에도 같은 기록을 다시 보내 하루 20회 한도를 씀 → 성공하면 보낸 기록을 비움
+  - 결과: 전송에 성공하면 보낸 기록만 지움(`DiagnosticLogStore.removeAll`). 보내는 사이 새로 생긴 기록은 남아 다음 보고에 담기고, 보낸 기록이 `오늘 메뉴` 오류 카드였으면 함께 닫음. 새 기록이 없으면 `전송할 진단 로그가 없습니다.`로 다시 보내지 않음.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: 14개 추가(`ShoppingOfflinePurchaseTest` 3, `MoveToInventorySnapshotTest` 5, `FeedbackDraftTest` 3, `DiagnosticLogStoreTest` 3). 전체 `testDebugUnitTest` 387개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 - 보류: 냉장고에 넣기 항목별 장소·기한 선택(화면 시안 필요)
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
@@ -908,6 +914,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 82 구현** — `완료 비우기` 전에 대기 구매 체크를 먼저 보내고 못 보내면 비우지 않음, `냉장고에 넣기` 대상을 시트를 열 때 본 항목으로 고정·진행 중 버튼 비활성, 의견 보내기는 성공했을 때만 입력란 비움, 진단 보고는 성공하면 보낸 기록을 지움. JVM 테스트 14개 추가(전체 387개). (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/DiagnosticLogStore.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshot.kt`, `android/app/src/main/java/com/fridge/manager/domain/feedback/FeedbackDraft.kt`, `docs/03-features/04-shopping-list.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 81·82 등록(구현 전)** — 서버 가구·초대 검토(내보낸 구성원 초대 코드 재사용, 점검 모드 서버 적용, `/health` 최신 버전, 이름 변경 권한)와 Android 장보기·설정 검토(완료 비우기 전 대기 체크, 냉장고에 넣기 대상 고정·중복 전송, 의견·진단 보내기). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 80 구현** — `냉장고에 넣기` 기한 규칙·합치기 항목 장소 미검사, `ETC` 삭제 뒤 기본 카테고리 대체, 끝난 품목만 있는 장소 기본 삭제(기록은 옮김), 장소 아이콘 지우기. `cargo test` SQLite·PostgreSQL 각 281개 통과. (`server/src/routes/shopping_items.rs`, `server/src/services/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/locations.rs`, `server/tests/inventory_locations_items.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 80 등록(구현 전)** — 서버 장보기·카테고리·보관 장소 교차 검토 결과: 입고 기한 규칙, `ETC` 삭제 뒤 기본 카테고리, 끝난 품목만 있는 장소 삭제, 장소 아이콘 지우기, 합치기 항목 장소 검사. 개수·깊이 상한은 보류. (`docs/01-planning/02-roadmap.md`)

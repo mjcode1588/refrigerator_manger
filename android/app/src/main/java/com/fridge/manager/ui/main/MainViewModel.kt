@@ -35,6 +35,7 @@ import com.fridge.manager.core.notification.ExpiryCheckWorker
 import com.fridge.manager.data.repository.AuthApiException
 import com.fridge.manager.data.repository.FridgeRepository
 import com.fridge.manager.data.repository.ServerUnavailableException
+import com.fridge.manager.data.repository.PendingShoppingPurchasesException
 import com.fridge.manager.domain.model.ActivityLogItem
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.FeatureRequestItem
@@ -122,6 +123,10 @@ class MainViewModel @Inject constructor(
     /** Phase 72: `부족 재료 N개 장보기에 추가` 진행 중(중복 실행 방지·버튼 비활성). */
     private val addMissingFlag = InFlightFlag()
     val isAddingMissing: StateFlow<Boolean> = addMissingFlag.active
+
+    /** Phase 82: `냉장고에 넣기` 응답 전 다시 눌러 두 번 보내지 않게 한다. */
+    private val moveToInventoryFlag = InFlightFlag()
+    val isMovingToInventory: StateFlow<Boolean> = moveToInventoryFlag.active
 
     val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
 
@@ -444,6 +449,10 @@ class MainViewModel @Inject constructor(
                     ),
                 )
             }.onSuccess { created ->
+                // Phase 82: 보낸 기록은 지워 같은 보고를 다시 보내지 않게 한다 (보내는 사이 새로 생긴 기록은 남김)
+                val sentIds = events.map { it.id }.toSet()
+                diagnosticLogStore.removeAll(sentIds)
+                if (_lastMenuError.value?.id in sentIds) _lastMenuError.value = null
                 _message.value = "진단 리포트 #${created.id}을(를) 서버로 전송했습니다. (14일 후 자동 삭제)"
             }.onFailure { err ->
                 _message.value = readableError(err, "진단 리포트 전송에 실패했습니다.")
@@ -466,7 +475,13 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun submitFeatureRequest(category: String, title: String, content: String) = viewModelScope.launch {
+    /** Phase 82: 올리기에 성공했을 때만 [onSuccess] 를 불러 화면이 입력란을 비우게 한다. */
+    fun submitFeatureRequest(
+        category: String,
+        title: String,
+        content: String,
+        onSuccess: () -> Unit = {},
+    ) = viewModelScope.launch {
         if (_isSubmittingFeatureRequest.value) return@launch
         _isSubmittingFeatureRequest.value = true
         try {
@@ -479,6 +494,7 @@ class MainViewModel @Inject constructor(
                 )
                 _featureRequests.value = listOf(created) + _featureRequests.value.filterNot { it.id == created.id }
                 _message.value = "기능 제안 #${created.id}을(를) 서버에 올렸습니다."
+                onSuccess()
             }.onFailure { err ->
                 _message.value = readableError(err, "기능 제안 전송에 실패했습니다.")
             }
@@ -1419,12 +1435,31 @@ class MainViewModel @Inject constructor(
             if (count > 0) {
                 _message.value = "구매 완료 항목 ${count}개를 정리했습니다."
             }
-        }.onFailure { _message.value = readableError(it, "구매 완료 정리 실패") }
+        }.onFailure { err ->
+            _message.value = if (err is PendingShoppingPurchasesException) {
+                // Phase 82: 대기 체크를 못 보냈으면 비우지 않는다 (체크를 푼 항목이 서버에서 지워지지 않게)
+                "아직 보내지 못한 구매 체크가 있어 비우지 않았어요. 연결을 확인한 뒤 다시 시도해 주세요."
+            } else {
+                readableError(err, "구매 완료 정리 실패")
+            }
+        }
     }
 
-    fun moveShoppingItemsToInventory(entries: List<MoveShoppingItemEntryDto>) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        if (entries.isEmpty()) return@launch
+    fun moveShoppingItemsToInventory(entries: List<MoveShoppingItemEntryDto>) {
+        if (entries.isEmpty()) return
+        // Phase 82: 진행 중이면 다시 보내지 않는다 (두 번째 요청의 409 가 성공 안내를 덮지 않게)
+        if (!moveToInventoryFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                moveShoppingItemsToInventoryNow(entries)
+            } finally {
+                moveToInventoryFlag.finish()
+            }
+        }
+    }
+
+    private suspend fun moveShoppingItemsToInventoryNow(entries: List<MoveShoppingItemEntryDto>) {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         runCatchingCancellable {
             val res = repository.moveShoppingItemsToInventory(hhId, entries)
             refreshActivitiesQuietly(hhId)

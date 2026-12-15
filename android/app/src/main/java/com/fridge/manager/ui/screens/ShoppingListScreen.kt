@@ -94,6 +94,7 @@ import com.fridge.manager.domain.item.SameItemMatcher
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import com.fridge.manager.domain.shopping.MoveToInventorySnapshot
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.round
@@ -115,6 +116,8 @@ fun ShoppingListScreen(
     onMoveToInventory: (List<MoveShoppingItemEntryDto>) -> Unit = {},
     /** Phase 38: 같은 품목 찾기 대상(로컬 캐시의 ACTIVE 품목). */
     activeItems: List<FoodItem> = emptyList(),
+    /** Phase 82: `냉장고에 넣기` 요청 진행 중이면 버튼을 막는다. */
+    isMovingToInventory: Boolean = false,
 ) {
     val unpurchasedItems = remember(items) { items.filter { !it.isPurchased } }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
@@ -127,7 +130,15 @@ fun ShoppingListScreen(
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<ShoppingItem?>(null) }
     var confirmClearPurchased by remember { mutableStateOf(false) }
-    var showMoveToInventorySheet by remember { mutableStateOf(false) }
+    // Phase 82: 시트를 열 때 본 구매 완료 항목 id. null 이면 시트가 닫힌 상태.
+    var moveSnapshotIds by remember { mutableStateOf<List<Long>?>(null) }
+    val itemsToMove = remember(moveSnapshotIds, items) {
+        moveSnapshotIds?.let { MoveToInventorySnapshot.itemsToMove(it, items) }.orEmpty()
+    }
+    LaunchedEffect(moveSnapshotIds, itemsToMove.isEmpty()) {
+        // 시트를 연 뒤 대상이 모두 사라지면(다른 기기에서 입고·삭제) 닫는다
+        if (moveSnapshotIds != null && itemsToMove.isEmpty()) moveSnapshotIds = null
+    }
     var pendingDeleteItem by remember { mutableStateOf<ShoppingItem?>(null) }
 
     fun submitQuickAdd() {
@@ -428,7 +439,8 @@ fun ShoppingListScreen(
                         )
                         if (flatLocations.isNotEmpty()) {
                             TextButton(
-                                onClick = { showMoveToInventorySheet = true },
+                                onClick = { moveSnapshotIds = MoveToInventorySnapshot.take(purchasedItems) },
+                                enabled = !isMovingToInventory,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             ) {
                                 Icon(
@@ -480,14 +492,15 @@ fun ShoppingListScreen(
     }
     }
 
-    if (showMoveToInventorySheet && purchasedItems.isNotEmpty() && flatLocations.isNotEmpty()) {
+    if (moveSnapshotIds != null && itemsToMove.isNotEmpty() && flatLocations.isNotEmpty()) {
         MovePurchasedToInventoryBottomSheet(
-            purchasedItems = purchasedItems,
+            purchasedItems = itemsToMove,
             flatLocations = flatLocations,
             activeItems = activeItems,
-            onDismiss = { showMoveToInventorySheet = false },
+            isMoving = isMovingToInventory,
+            onDismiss = { moveSnapshotIds = null },
             onConfirm = { entries ->
-                showMoveToInventorySheet = false
+                moveSnapshotIds = null
                 onMoveToInventory(entries)
             },
         )
@@ -872,6 +885,7 @@ private fun MovePurchasedToInventoryBottomSheet(
     purchasedItems: List<ShoppingItem>,
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
+    isMoving: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (List<MoveShoppingItemEntryDto>) -> Unit,
 ) {
@@ -1029,6 +1043,7 @@ private fun MovePurchasedToInventoryBottomSheet(
                     }
                     onConfirm(entries)
                 },
+                enabled = !isMoving,
                 shape = FreshKitchenShapes.Control,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.Primary,

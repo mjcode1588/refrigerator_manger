@@ -538,6 +538,7 @@
   - 사용자별 최근 24시간 20건 초과 시 `429 DAILY_SUBMISSION_LIMIT`(Phase 71, IP당 분당 제한 `429 RATE_LIMITED`와 별개)
   - Request: `{ "app_version": "0.1.42 (42)", "device_model": "SM-S911N", "android_version": "15", "event_count": 3, "summary": "...", "payload_text": "..." }`
   - Response: `{ "id": 12, "created_at": "...", "expires_at": "..." }`
+  - **앱 동작 (Phase 82)**: 전송에 성공하면 보낸 기록만 기기에서 지워 같은 보고를 다시 보내지 않습니다(보내는 사이 새로 생긴 기록은 남김).
 - **`GET /api/v1/diagnostics/reports?limit=20`** (`200 OK`):
   - 최근 저장된(만료되지 않은) 진단 리포트 목록을 최신순으로 반환하며 `limit_inbox` Rate Limit(분당 30회)을 적용합니다.
   - **권한 분리**: 로컬 훅/CLI 전용 `X-Inbox-Key: <INBOX_READ_KEY>` 또는 `INBOX_ADMIN_USERNAMES` 운영자 계정은 전체 리포트를 조회하고, 일반 앱 JWT 사용자는 본인(`user_id`)이 제출한 리포트만 조회할 수 있습니다(일반 가구/재고 API는 `X-Inbox-Key`로 접근 불가).
@@ -547,6 +548,7 @@
 - **보안 규격**: 인증된 가족 계정(`Authorization: Bearer <access_token>`) 전용, 등록 시 민감정보 마스킹 및 Rate Limit(등록 분당 5회, 인박스 조회/상태 변경 `limit_inbox` 분당 30회) 적용.
 - **`POST /api/v1/feedback`** (`201 Created`): `{ "category": "FEATURE|BUG|UI", "title": "...", "content": "...", "app_version": "..." }`
   - 사용자별 최근 24시간 20건 초과 시 `429 DAILY_SUBMISSION_LIMIT`(Phase 71)
+  - **앱 동작 (Phase 82)**: 올리기에 성공했을 때만 제목·내용 입력란을 비웁니다. `429`·네트워크 실패면 쓴 글을 남기고, 기다리는 사이 고친 글도 지우지 않습니다.
 - **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체. `X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 조회)
 - **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신 (`X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 허용하며 타인 항목 시 `403 FORBIDDEN`)
 - **`DELETE /api/v1/feedback/{id}`** (`204 No Content`): 작성자 본인 항목 삭제 (타인 요청 시 `403 FORBIDDEN`)
@@ -557,6 +559,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 82 — 앱 동작 메모: 진단 리포트 전송 성공 시 보낸 기록 삭제, 의견 보내기는 성공했을 때만 입력란 비움(API 변경 없음) | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/DiagnosticLogStore.kt` |
 | 2026-12-14 | **Phase 62** — 사진 키 발급 기록(`media_uploads`), `PUT /media/upload/{key}` 새 오류(`404 MEDIA_KEY_NOT_ISSUED`·`403 FORBIDDEN`(발급자 아님)·`409 MEDIA_ALREADY_UPLOADED`·`410 MEDIA_UPLOAD_EXPIRED`), 품목 등록·수정 사진 키 오류(`400 MEDIA_KEY_NOT_ISSUED`·`400 MEDIA_NOT_UPLOADED`·`409 MEDIA_KEY_ALREADY_USED`, 종류 불일치 `400 INVALID_MEDIA_KEY`), 연결 전 같은 사용자 재업로드 허용, 미사용 키 24시간 뒤 정리, 사진 정리 경합 보호 | `server/src/routes/media.rs`, `server/src/routes/items.rs`, `server/src/services/media.rs` |
 | 2026-12-14 | Phase 59 잠금 방식을 가구 단위 advisory lock(`Members` 범위)으로 변경(`households` 행 `FOR UPDATE`는 가구를 참조하는 다른 쓰기까지 막음). | `server/src/routes/households.rs` |
 | 2026-12-14 | Phase 60 — 보관 장소 `restrict` 삭제와 품목 등록 동시 요청 결과(`409 LOCATION_NOT_EMPTY` 또는 품목 쪽 `404 LOCATION_NOT_FOUND`), 카테고리 동시 생성 `409 CATEGORY_NAME_DUPLICATE`·유니크 위반 `409 CATEGORY_CONFLICT`, 변경 없는 `PATCH`(보관 장소·카테고리·장보기)는 활동 기록 없음 명시 | `server/src/routes/locations.rs`, `server/src/routes/categories.rs`, `server/src/routes/items.rs`, `server/src/routes/shopping_items.rs`, `docs/02-architecture/04-api-spec.md` |

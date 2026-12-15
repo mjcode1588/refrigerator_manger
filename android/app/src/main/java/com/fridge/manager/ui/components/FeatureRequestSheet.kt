@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.fridge.manager.domain.feedback.FeedbackDraft
 import com.fridge.manager.domain.model.FeatureRequestItem
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -56,7 +57,8 @@ fun FeatureRequestBottomSheet(
     items: List<FeatureRequestItem>,
     isSubmitting: Boolean,
     onRefresh: () -> Unit,
-    onSubmit: (category: String, title: String, content: String) -> Unit,
+    /** Phase 82: 성공했을 때만 마지막 인자(onSuccess)를 불러 입력란을 비운다. */
+    onSubmit: (category: String, title: String, content: String, onSuccess: () -> Unit) -> Unit,
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -146,9 +148,13 @@ fun FeatureRequestBottomSheet(
                     val trimmedTitle = title.trim()
                     val trimmedContent = content.trim()
                     if (trimmedTitle.isNotEmpty() && trimmedContent.isNotEmpty()) {
-                        onSubmit(category, trimmedTitle, trimmedContent)
-                        title = ""
-                        content = ""
+                        onSubmit(category, trimmedTitle, trimmedContent) {
+                            // Phase 82: 실패(429·네트워크)하면 쓴 글을 남긴다. 기다리는 사이 고친 글도 지우지 않는다.
+                            if (FeedbackDraft.shouldClearAfterSuccess(title, content, trimmedTitle, trimmedContent)) {
+                                title = ""
+                                content = ""
+                            }
+                        }
                     }
                 },
                 enabled = !isSubmitting && title.isNotBlank() && content.isNotBlank(),

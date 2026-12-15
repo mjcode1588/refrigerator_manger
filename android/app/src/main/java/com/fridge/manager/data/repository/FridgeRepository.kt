@@ -115,6 +115,10 @@ class AuthApiException(userMessage: String) : Exception(userMessage)
 /** Phase 46: 구매 체크 결과 — 서버 반영 완료 또는 기기에 저장 후 대기 */
 enum class ShoppingPurchaseResult { SYNCED, QUEUED }
 
+/** Phase 82: 대기 중인 구매 체크를 서버에 보내지 못해 `완료 비우기`를 하지 않았다. */
+class PendingShoppingPurchasesException(cause: Throwable? = null) :
+    IllegalStateException("보내지 못한 구매 체크가 있어 완료 비우기를 하지 않았습니다.", cause)
+
 @Singleton
 class FridgeRepository @Inject constructor(
     private val apiService: ApiService,
@@ -1112,7 +1116,20 @@ class FridgeRepository @Inject constructor(
         shoppingSyncGuard.write(householdId) { shoppingItemDao.deleteById(shoppingItemId) }
     }
 
+    /**
+     * Phase 82: 서버의 구매 완료 항목을 지우기 전에 대기 중인 구매 체크를 먼저 보낸다.
+     * 오프라인에서 체크를 푼 항목이 서버에는 아직 구매 완료로 남아 있으면 함께 지워지기 때문이다.
+     * 보내지 못하고 남은 체크가 있으면 지우지 않고 [PendingShoppingPurchasesException] 을 던진다.
+     */
     suspend fun clearPurchasedShoppingItems(householdId: Long): Int {
+        try {
+            flushPendingShoppingPurchases(householdId)
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Throwable) {
+            throw PendingShoppingPurchasesException(err)
+        }
+        if (hasPendingShoppingPurchases(householdId)) throw PendingShoppingPurchasesException()
         val count = apiService.clearPurchasedShoppingItems(householdId).deletedCount
         shoppingSyncGuard.bump(householdId)
         return count

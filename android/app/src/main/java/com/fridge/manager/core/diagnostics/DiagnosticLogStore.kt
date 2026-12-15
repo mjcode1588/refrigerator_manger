@@ -103,6 +103,12 @@ class DiagnosticLogStore @Inject constructor() {
         _events.value = emptyList()
     }
 
+    /** Phase 82: 서버로 보낸 기록만 지운다. 보내는 사이 새로 쌓인 기록은 남겨 다음 보고에 담는다. */
+    fun removeAll(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        _events.update { current -> current.filterNot { it.id in ids } }
+    }
+
     fun formatAllForClipboard(): String {
         val list = _events.value
         if (list.isEmpty()) return "기록된 오류 로그가 없습니다."
