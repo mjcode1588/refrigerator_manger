@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
@@ -26,8 +28,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Phase 52 — 일일 알림 예약 정책.
+ * Phase 52·75 — 일일 알림 예약 정책.
  * 알림 시각이 같으면 기존 작업(같은 id)을 유지하고, 바뀌었을 때만 새 초기 지연으로 다시 넣는다.
+ * Phase 75: 한 번 실행 작업으로 넣고, 이전 버전의 주기 작업은 지운다.
  * (코루틴 람다가 클래스 파일 이름에 메서드 이름을 쓰므로 테스트 이름은 ASCII로 둔다.)
  */
 @RunWith(RobolectricTestRunner::class)
@@ -135,4 +138,68 @@ class ExpiryCheckSchedulerTest {
         assertEquals(ScheduleAction.REENQUEUE, scheduler().schedule(9, 0))
         assertEquals(1, activeWork().size)
     }
+
+    /** Phase 75: 주기 작업이 아니라 한 번 실행 작업으로 예약 (워커가 끝날 때 다음 날 작업을 다시 넣음) */
+    @Test
+    fun schedule_usesOneTimeWork() = runBlocking {
+        scheduler().schedule(9, 0)
+
+        assertEquals(false, activeWork().single().periodicityInfo != null)
+    }
+
+    /** Phase 75: 이전 버전의 24시간 주기 작업은 예약할 때 지운다 */
+    @Test
+    fun schedule_cancelsLegacyPeriodicWork() = runBlocking {
+        enqueueLegacyPeriodicWork()
+        store.time = ScheduledAlertTime(9, 0)
+
+        val action = scheduler().schedule(9, 0)
+
+        assertEquals(ScheduleAction.REENQUEUE, action)
+        assertTrue(activeLegacyWork().isEmpty())
+        assertEquals(1, activeWork().size)
+    }
+
+    /** Phase 75: 알림을 끄면 이전 주기 작업도 함께 지운다 */
+    @Test
+    fun cancel_alsoCancelsLegacyPeriodicWork() = runBlocking {
+        enqueueLegacyPeriodicWork()
+        scheduler().schedule(9, 0)
+
+        scheduler().cancel()
+
+        assertTrue(activeLegacyWork().isEmpty())
+        assertTrue(activeWork().isEmpty())
+    }
+
+    /** Phase 75: 늦게(09:40) 실행된 워커가 다음 예약을 넣으면 다음 날 09:00까지 지연 (밀림 누적 없음) */
+    @Test
+    fun scheduleNextRun_afterLateRun_targetsNextDayAlertTime() = runBlocking {
+        val lateClock = Clock.fixed(
+            ZonedDateTime.of(2026, 12, 14, 9, 40, 0, 0, ZoneId.of("Asia/Seoul")).toInstant(),
+            ZoneId.of("UTC"),
+        )
+
+        ExpiryCheckScheduler(workManager, store, lateClock).scheduleNextRun(9, 0)
+
+        assertEquals(ScheduledAlertTime(9, 0), store.time)
+        assertEquals(TimeUnit.MINUTES.toMillis(23 * 60L + 20), activeWork().single().initialDelayMillis)
+        // 이어서 앱을 열어도 같은 시각이면 유지
+        assertEquals(ScheduleAction.KEEP, scheduler().schedule(9, 0))
+    }
+
+    private fun enqueueLegacyPeriodicWork() {
+        workManager.enqueueUniquePeriodicWork(
+            ExpiryCheckWorker.LEGACY_PERIODIC_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<ExpiryCheckWorker>(24, TimeUnit.HOURS)
+                .setInitialDelay(1, TimeUnit.HOURS)
+                .build(),
+        ).result.get()
+        assertEquals(1, activeLegacyWork().size)
+    }
+
+    private fun activeLegacyWork(): List<WorkInfo> =
+        workManager.getWorkInfosForUniqueWork(ExpiryCheckWorker.LEGACY_PERIODIC_WORK_NAME).get()
+            .filter { !it.state.isFinished }
 }

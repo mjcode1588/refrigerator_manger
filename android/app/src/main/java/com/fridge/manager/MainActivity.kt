@@ -79,6 +79,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.fridge.manager.core.diagnostics.ServerConnectionState
+import com.fridge.manager.core.notification.ExpiryNotificationLaunch
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.core.notification.NotificationPermissions
 import com.fridge.manager.core.update.ApkDownloadState
@@ -118,7 +119,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val openExpiring = intent?.getBooleanExtra(NotificationHelper.EXTRA_OPEN_EXPIRING, false) ?: false
+        // Phase 75: 회전 등으로 다시 만들어질 때는 알림 Intent를 다시 처리하지 않는다
+        val openExpiring = ExpiryNotificationLaunch.shouldOpenExpiring(
+            hasOpenExpiringExtra = intent?.getBooleanExtra(NotificationHelper.EXTRA_OPEN_EXPIRING, false) ?: false,
+            restoredFromSavedState = savedInstanceState != null,
+            launchedFromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
+        )
+        intent?.removeExtra(NotificationHelper.EXTRA_OPEN_EXPIRING)
 
         setContent {
             CompositionLocalProvider(LocalOkHttpClient provides okHttpClient) {

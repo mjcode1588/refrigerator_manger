@@ -1,12 +1,14 @@
 package com.fridge.manager.core.notification
 
 import android.content.Context
+import android.util.Log
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.fridge.manager.core.database.ItemDao
 import com.fridge.manager.core.datastore.NotificationPreferences
+import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.coroutines.runCatchingCancellable
 import com.fridge.manager.data.repository.FridgeRepository
@@ -14,6 +16,7 @@ import com.fridge.manager.domain.item.ExpiryAlertEntry
 import com.fridge.manager.domain.item.ExpiryNotificationText
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.notification.ExpiryAlertFilter
+import com.fridge.manager.domain.notification.ExpiryAlertSchedule
 import com.fridge.manager.domain.notification.ScheduleAction
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import dagger.assisted.Assisted
@@ -35,12 +38,26 @@ class ExpiryCheckWorker @AssistedInject constructor(
         val settings = notificationPreferences.getSettings()
         if (!settings.enabled) return Result.success()
 
-        val householdId = tokenStorage.getCurrentHouseholdId() ?: return Result.success()
+        // Phase 75: 검사 중 오류가 나도 다음 날 예약은 이어 가도록 실패를 삼키고(취소는 그대로 전파),
+        // 끝날 때 다음 KST 알림 시각을 다시 계산해 예약한다(절전 지연이 다음 날로 쌓이지 않음).
+        runCatchingCancellable { checkAndNotify(settings) }
+            .onFailure { Log.w(TAG, "유통기한 검사 실패", it) }
+
+        val latest = notificationPreferences.getSettings()
+        if (ExpiryAlertSchedule.shouldScheduleNextRun(alertsEnabled = latest.enabled, workStopped = isStopped)) {
+            ExpiryCheckScheduler(WorkManager.getInstance(applicationContext), notificationPreferences)
+                .scheduleNextRun(latest.hour, latest.minute)
+        }
+        return Result.success()
+    }
+
+    private suspend fun checkAndNotify(settings: NotificationSettings) {
+        val householdId = tokenStorage.getCurrentHouseholdId() ?: return
         val today = LocalDate.now(CalculateDDayUseCase.KST_ZONE)
         val todayIso = today.toString()
 
         if (notificationPreferences.getLastNotifiedDate() == todayIso) {
-            return Result.success()
+            return
         }
 
         // 네트워크 동기화 시도: 전체 ACTIVE 재고로 Room 교체(타 기기 소비·폐기 유령 알림 방지), 실패 시 로컬 캐시 폴백
@@ -82,15 +99,19 @@ class ExpiryCheckWorker @AssistedInject constructor(
                 notificationPreferences.setLastNotifiedDate(todayIso)
             }
         }
-
-        return Result.success()
     }
 
     companion object {
-        const val WORK_NAME = "daily_expiry_check"
+        private const val TAG = "ExpiryCheckWorker"
+
+        /** Phase 75: 한 번 실행 작업 이름 (워커가 실행을 마칠 때마다 다음 날 작업을 다시 넣는다). */
+        const val WORK_NAME = "daily_expiry_check_once"
+
+        /** Phase 52–74에서 쓰던 24시간 주기 작업 이름. 예약·취소 때 지운다. */
+        const val LEGACY_PERIODIC_WORK_NAME = "daily_expiry_check"
 
         /**
-         * Phase 52: 알림 시각이 바뀌었거나 예약이 없을 때만 다시 예약(`CANCEL_AND_REENQUEUE`), 같으면 유지(`KEEP`).
+         * Phase 52·75: 알림 시각이 바뀌었거나 대기 중인 작업이 없을 때만 다시 예약(`REPLACE`), 같으면 유지(`KEEP`).
          */
         suspend fun scheduleDaily(
             context: Context,

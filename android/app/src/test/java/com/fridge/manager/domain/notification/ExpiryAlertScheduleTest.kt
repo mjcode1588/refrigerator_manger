@@ -108,4 +108,20 @@ class ExpiryAlertScheduleTest {
         val result = ExpiryAlertFilter.select(items, { it.expiry }, alertDays = 1, includeExpired = false, today = today)
         assertEquals(listOf("오늘", "내일"), result.map { it.item.name })
     }
+
+    // Phase 75: 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산하므로 늦게 실행돼도 다음 날은 제시각
+    @Test
+    fun `알림이 늦게 실행돼도 다음 예약은 다음 날 제시각까지`() {
+        // 09:40에 실행(40분 지연) → 다음 날 09:00 = 23시간 20분 (24시간 주기면 다음 날 09:40 이후)
+        assertEquals(23 * 60L + 20, ExpiryAlertSchedule.initialDelayMinutes(kstAt(9, 40), 9, 0))
+        // 새벽에 미뤄졌다 실행돼도 같은 날 09:00 → 다음 날 09:00로 이어짐
+        assertEquals(24 * 60L - 30, ExpiryAlertSchedule.initialDelayMinutes(kstAt(9, 30), 9, 0))
+    }
+
+    @Test
+    fun `실행을 마치면 알림이 켜져 있고 작업이 취소되지 않았을 때만 다음 날 예약`() {
+        assertEquals(true, ExpiryAlertSchedule.shouldScheduleNextRun(alertsEnabled = true, workStopped = false))
+        assertEquals(false, ExpiryAlertSchedule.shouldScheduleNextRun(alertsEnabled = false, workStopped = false))
+        assertEquals(false, ExpiryAlertSchedule.shouldScheduleNextRun(alertsEnabled = true, workStopped = true))
+    }
 }

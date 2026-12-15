@@ -808,11 +808,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 75: 유통기한 알림 시각 밀림·채널 끔·로그아웃 (Android)
 2026-12-15 Android 백그라운드 작업 교차 검토에서 확인한 항목입니다.
-- [ ] **알림 시각 밀림(중간)**: 24시간 주기 작업은 실제 실행 시각 기준으로 다음 주기를 세어 절전 지연이 쌓이면 09:00 알림이 점점 늦어지고, 같은 설정이면 `KEEP`이라 바로잡히지 않음 → 매번 다음 KST 알림 시각을 다시 계산해 예약
-- [ ] **알림 채널만 끈 경우(낮음)**: 앱 알림은 켜고 유통기한 채널만 끄면 알림이 안 보이는데 보낸 날로 기록되고 설정 화면도 켜짐으로 표시 → 채널 중요도도 확인
-- [ ] **로그아웃 시 마지막 알림 날짜(낮음)**: 같은 기기에서 다른 사용자로 로그인하면 그날 알림이 오지 않음 → 로그아웃 때 지움
-- [ ] **알림 눌러 연 화면 회전(낮음)**: 알림으로 연 뒤 화면을 돌리면 다시 `임박` 목록으로 이동 → 처음 생성될 때만 처리
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **알림 시각 밀림(중간)**: 24시간 주기 작업은 실제 실행 시각 기준으로 다음 주기를 세어 절전 지연이 쌓이면 09:00 알림이 점점 늦어지고, 같은 설정이면 `KEEP`이라 바로잡히지 않음 → 매번 다음 KST 알림 시각을 다시 계산해 예약
+  - 결과: 한 번 실행 작업(`daily_expiry_check_once`)으로 바꾸고 워커가 끝날 때마다 다음 KST 알림 시각까지 지연을 다시 계산해 `APPEND_OR_REPLACE`로 이어 예약(알림 끔·작업 취소 시 제외, 검사 오류는 삼켜 예약 유지). 앱 시작 예약은 기존처럼 `KEEP`/`REPLACE`로 멱등, 이전 주기 작업(`daily_expiry_check`)은 예약·취소 때 지움
+- [x] **알림 채널만 끈 경우(낮음)**: 앱 알림은 켜고 유통기한 채널만 끄면 알림이 안 보이는데 보낸 날로 기록되고 설정 화면도 켜짐으로 표시 → 채널 중요도도 확인
+  - 결과: `canPostNotifications`·설정 화면 권한 상태가 `expiry_alert_channel` 중요도 `IMPORTANCE_NONE`이면 꺼짐으로 판단(보낸 날 미기록, `설정 열기` 안내)
+- [x] **로그아웃 시 마지막 알림 날짜(낮음)**: 같은 기기에서 다른 사용자로 로그인하면 그날 알림이 오지 않음 → 로그아웃 때 지움
+  - 결과: 로그아웃·세션 만료 공통 정리(`clearSession`)에서 `last_notified_date` 삭제
+- [x] **알림 눌러 연 화면 회전(낮음)**: 알림으로 연 뒤 화면을 돌리면 다시 `임박` 목록으로 이동 → 처음 생성될 때만 처리
+  - 결과: `savedInstanceState == null`이고 최근 앱 목록 재실행이 아닐 때만 처리하고 extra 삭제(`onNewIntent`는 쓰지 않음 — 알림 Intent가 `CLEAR_TOP`으로 Activity를 새로 만듦)
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: 15개 추가(순수 JVM 10개, Robolectric 5개), 전체 `testDebugUnitTest` 332개 통과·`assembleDebug` 성공. 실기기(절전 지연·회전) 확인은 미실시
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -820,6 +825,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 75 구현** — 유통기한 알림을 한 번 실행 작업으로 바꿔 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산(절전 지연 누적 방지, 이전 주기 작업 정리), 유통기한 채널만 끈 경우도 꺼짐으로 판단, 로그아웃 시 마지막 알림 날짜 삭제, 알림으로 연 화면은 처음 생성될 때만 `임박` 목록으로 이동. 테스트 15개 추가(전체 `testDebugUnitTest` 332개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/03-expiry-notification.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 74·75 등록(구현 전)** — 운영·Android 백그라운드 작업 교차 검토 결과: 마이그레이션 배포 전 DB 백업, 외부 DB일 때 되돌리기 보호, 검증된 백업 보관, 백업 설정 워크플로 누락(74). 알림 시각 밀림, 채널만 끈 경우, 로그아웃 시 마지막 알림 날짜, 회전 시 다시 이동(75). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 73 구현** — 부족 재료 장보기 추가가 아직 사지 않은 같은 이름·요청 안 중복을 건너뛰고(`skipped_names`), PostgreSQL에서 가구 단위 `Shopping` 잠금으로 직렬화. 앱은 건너뛴 재료를 안내. (`server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs`, `server/src/services/household_lock.rs`, `server/tests/ai_menu_api.rs`, `android/app/src/main/java/com/fridge/manager/domain/menu/MissingShoppingMessage.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`)
 - **2026-12-15**: **Phase 73 등록(구현 전)** — 부족 재료 장보기 추가 시 이미 담긴(아직 사지 않은) 재료·같은 요청 안 중복 이름 건너뛰기, 동시 요청 직렬화. (`docs/01-planning/02-roadmap.md`)

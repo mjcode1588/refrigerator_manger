@@ -30,9 +30,18 @@ object NotificationPermissions {
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
 
-    /** 실제로 알림을 띄울 수 있는지 (권한 + 앱 알림 켜짐). */
+    /** 실제로 알림을 띄울 수 있는지 (권한 + 앱 알림 켜짐 + Phase 75 유통기한 채널 켜짐). */
     fun canPostNotifications(context: Context): Boolean =
-        isPermissionGranted(context) && NotificationManagerCompat.from(context).areNotificationsEnabled()
+        isPermissionGranted(context) && expiryNotificationsEnabled(context)
+
+    /** Phase 75: 앱 알림과 유통기한 채널([NotificationHelper.CHANNEL_ID])이 모두 켜졌는지 (minSdk 26이라 채널 API 사용 가능). */
+    fun expiryNotificationsEnabled(context: Context): Boolean {
+        val manager = NotificationManagerCompat.from(context)
+        return NotificationPermissionState.expiryNotificationsEnabled(
+            appNotificationsEnabled = manager.areNotificationsEnabled(),
+            channelImportance = manager.getNotificationChannel(NotificationHelper.CHANNEL_ID)?.importance,
+        )
+    }
 
     fun wasRequested(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_REQUESTED, false)
@@ -53,7 +62,7 @@ object NotificationPermissions {
         return NotificationPermissionState.resolve(
             sdkInt = Build.VERSION.SDK_INT,
             permissionGranted = isPermissionGranted(context),
-            notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled(),
+            notificationsEnabled = expiryNotificationsEnabled(context),
             shouldShowRationale = rationale,
             requestedBefore = wasRequested(context),
         )

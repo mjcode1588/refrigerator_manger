@@ -15,10 +15,23 @@ enum class NotificationPermissionState {
     companion object {
         private const val TIRAMISU = 33
 
+        /** `NotificationManager.IMPORTANCE_NONE` (채널을 끈 상태). */
+        const val CHANNEL_IMPORTANCE_NONE = 0
+
+        /**
+         * Phase 75 — 유통기한 알림이 실제로 보이는지 (앱 알림 + 유통기한 채널).
+         * 앱 알림은 켜고 유통기한 채널만 끄면 `notify()`가 조용히 버려지므로 채널 중요도도 확인한다.
+         *
+         * @param appNotificationsEnabled `NotificationManagerCompat.areNotificationsEnabled()`
+         * @param channelImportance 유통기한 채널 중요도 (아직 만들지 않았으면 null — 보낼 때 기본 중요도로 만든다)
+         */
+        fun expiryNotificationsEnabled(appNotificationsEnabled: Boolean, channelImportance: Int?): Boolean =
+            appNotificationsEnabled && channelImportance != CHANNEL_IMPORTANCE_NONE
+
         /**
          * @param sdkInt `Build.VERSION.SDK_INT`
          * @param permissionGranted `POST_NOTIFICATIONS` 허용 여부 (13 미만은 무시)
-         * @param notificationsEnabled `NotificationManagerCompat.areNotificationsEnabled()`
+         * @param notificationsEnabled 앱 알림과 유통기한 채널이 모두 켜졌는지 ([expiryNotificationsEnabled])
          * @param shouldShowRationale `shouldShowRequestPermissionRationale(POST_NOTIFICATIONS)`
          * @param requestedBefore 이 앱에서 권한을 한 번이라도 요청했는지
          */

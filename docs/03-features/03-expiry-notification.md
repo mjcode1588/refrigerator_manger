@@ -1,7 +1,7 @@
 # 03. 유통기한·소비기한 정책 및 로컬 알림 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [Android 개발 가이드](../04-guides/02-android-setup.md)
 
 ---
@@ -49,20 +49,23 @@ sequenceDiagram
 
 ### 2.2 스케줄링 및 배터리 최적화 대응
 - **자동 스케줄 등록 (Phase 15)**: 로그인/가구 진입 시 기기의 알림 설정이 켜져(`enabled = true`) 있으면 별도 설정 변경 없이도 `ExpiryCheckWorker.scheduleDaily(...)`를 자동 동기화하여 일일 검사가 누락되지 않도록 합니다.
-- **실행 주기**: `PeriodicWorkRequest`를 사용하여 하루 1회 사용자가 설정한 알림 시간(기본값: **오전 09:00**)에 근접하도록 초기 지연(`initialDelay`)을 계산해 예약합니다.
+- **실행 주기 (Phase 75)**: 하루 1회 사용자가 설정한 알림 시간(기본값: **오전 09:00**, KST)까지 초기 지연(`initialDelay`)을 계산해 **한 번 실행 작업**(`OneTimeWorkRequest`, 고유 작업 `daily_expiry_check_once`)으로 예약하고, 워커가 실행을 마칠 때마다 그 시점 기준으로 다음 날 알림 시각까지 지연을 다시 계산해 이어 예약합니다(`APPEND_OR_REPLACE` — 실행 중인 자신을 취소하지 않음).
+  - 이전에는 24시간 `PeriodicWorkRequest`를 썼는데, WorkManager가 다음 주기를 실제 실행 시각부터 세어 절전(Doze) 지연이 쌓이면 09:00 → 09:40 → 10:30처럼 점점 늦어졌고, 같은 설정이면 `KEEP`이라 바로잡히지 않았습니다.
+  - 검사 중 오류가 나도 실패를 삼키고(취소는 전파) 다음 날 예약은 이어 갑니다. 알림이 꺼졌거나 작업이 취소(로그아웃·알림 끄기·시각 변경)된 경우에는 다시 넣지 않습니다(`ExpiryAlertSchedule.shouldScheduleNextRun`).
+  - 이전 버전이 남긴 주기 작업(`daily_expiry_check`)은 예약·다음 예약·취소 때마다 지웁니다(기존 사용자 이전).
 - **알림 시각 변경 반영 (Phase 52)**: WorkManager 주기 작업은 처음 넣은 시점을 기준으로 24시간 주기를 유지하므로, 예약 정책 `UPDATE`로는 알림 시각을 바꿔도 반영되지 않을 수 있었습니다. 예약할 때마다 예약한 시·분을 `DataStore`(`scheduled_hour`·`scheduled_minute`)에 저장하고, 다음 예약 요청에서 비교합니다.
-  - 저장된 시각과 다르거나, 저장된 시각이 없거나, 대기 중인 작업이 없으면 → `CANCEL_AND_REENQUEUE`로 새 초기 지연(다음 `hour:minute` KST까지, 최소 1분)을 걸어 다시 예약
-  - 같으면 → `KEEP`(로그인·`refreshAll`마다 호출되어도 기존 주기 유지)
+  - 저장된 시각과 다르거나, 저장된 시각이 없거나, 대기 중인 작업이 없으면 → `REPLACE`(Phase 52–74는 `CANCEL_AND_REENQUEUE`)로 새 초기 지연(다음 `hour:minute` KST까지, 최소 1분)을 걸어 다시 예약
+  - 같으면 → `KEEP`(로그인·`refreshAll`마다 호출되어도 기존 예약 유지)
   - 알림을 끄거나 로그아웃하면 작업을 취소하고 저장된 예약 시각도 지웁니다.
   - 구현: `ExpiryAlertSchedule`(지연 계산·정책 결정, 순수 함수), `ExpiryCheckScheduler`(WorkManager 호출), `ExpiryAlertFilter`(알림 대상 필터, 순수 함수)
 - **최신 재고 동기화 (유령 알림 방지)**: `ExpiryCheckWorker`는 네트워크가 연결된 경우 서버의 전체 `ACTIVE` 재고를 조회해 Room 캐시를 교체(`replaceHouseholdItems`)한 뒤 알림 대상을 산출하므로, 다른 가족 구성원이 이미 소비·폐기한 품목에 대한 오알림을 방지합니다.
-- **중복 알림 방지**: `DataStore`에 마지막 알림 발송 날짜(`last_notified_date`)를 저장하여, 동일 날짜에 WorkManager가 재실행되더라도 같은 요약 알림이 중복 발송되지 않도록 제어합니다. 권한이 없거나 알림이 꺼져 있어 **실제로 알림을 띄우지 못한 날은 기록하지 않습니다**(Phase 52, `NotificationHelper.showExpirySummary`가 `false` 반환).
+- **중복 알림 방지**: `DataStore`에 마지막 알림 발송 날짜(`last_notified_date`)를 저장하여, 동일 날짜에 WorkManager가 재실행되더라도 같은 요약 알림이 중복 발송되지 않도록 제어합니다. 권한이 없거나 알림이 꺼져 있어 **실제로 알림을 띄우지 못한 날은 기록하지 않습니다**(Phase 52, `NotificationHelper.showExpirySummary`가 `false` 반환). Phase 75: 앱 알림은 켜져 있어도 유통기한 채널(`expiry_alert_channel`) 중요도가 `IMPORTANCE_NONE`이면 꺼진 것으로 보고 기록하지 않으며, 로그아웃·세션 만료 때 `last_notified_date`를 지워 같은 기기에서 같은 날 다른 사용자가 로그인해도 그날 알림을 받습니다.
 - **Android 13+ 권한 처리**: 로그인 완료 후 `POST_NOTIFICATIONS` 런타임 권한을 한 번 요청하고, 거부 시에도 앱 내 '임박 품목' 대시보드에서 확인할 수 있습니다.
 - **알림 권한 안내 (Phase 52)**: `전체` 탭 `유통기한 알림` 설정 시트에서 알림이 켜져 있는데 알림을 보낼 수 없으면 한 줄 안내(기존 안내 배너와 같은 `ExpiringBg` 바탕·`Control` 모서리)를 보여 줍니다. 목록 행의 요약 문구는 `권한 필요`로 바뀝니다.
   | 상태 | 조건 | 안내 문구 | 버튼 |
   |---|---|---|---|
   | 요청 가능 | Android 13+ 권한 없음, 아직 요청 전이거나 다시 물을 수 있음 | `알림 권한이 없어 알림이 오지 않아요.` | `권한 허용` (권한 요청) |
-  | 설정에서 차단 | 13+ 다시 묻지 않음 거부(요청 기록이 있고 `shouldShowRequestPermissionRationale == false`), 또는 모든 버전에서 `areNotificationsEnabled() == false` | `알림이 꺼져 있어요. 시스템 설정에서 켜 주세요.` | `설정 열기` (`Settings.ACTION_APP_NOTIFICATION_SETTINGS`) |
+  | 설정에서 차단 | 13+ 다시 묻지 않음 거부(요청 기록이 있고 `shouldShowRequestPermissionRationale == false`), 또는 모든 버전에서 `areNotificationsEnabled() == false`, 또는 유통기한 채널만 끔(Phase 75) | `알림이 꺼져 있어요. 시스템 설정에서 켜 주세요.` | `설정 열기` (`Settings.ACTION_APP_NOTIFICATION_SETTINGS`) |
   - 알림 스위치를 켤 때 `요청 가능` 상태면 바로 권한을 요청합니다(설정 화면으로 강제 이동하지 않음).
   - 시스템 설정에서 돌아오면(`ON_RESUME`) 상태를 다시 확인해 안내를 없앱니다.
   - "다시 묻지 않음"은 첫 요청 전과 구분되지 않으므로 앱에서 권한을 요청한 적이 있는지 `SharedPreferences`(`notification_permission`)에 기록합니다.
@@ -73,7 +76,7 @@ sequenceDiagram
 - **알림 내용 예시**:
   - 단일 품목: *"⏰ 유통기한 임박: `서울우유 1L` (D-1 · 주방 냉장고 > 냉장실)"*
   - 다수 품목: *"⏰ 만료 1건, 임박 3건이 있어요 — 서울우유 1L 외 3개 품목을 확인하세요."*
-- **탭 동작**: 알림 클릭 시 앱의 **임박/만료 품목 필터 화면**으로 바로 이동(Deep Link).
+- **탭 동작**: 알림 클릭 시 앱의 **임박/만료 품목 필터 화면**으로 바로 이동(Deep Link). Phase 75: Activity가 처음 생성될 때(`savedInstanceState == null`)만 처리하고, 최근 앱 목록에서 다시 연 경우(`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`)는 무시하며, 처리 후 Intent extra를 지워 화면 회전 시 다시 이동하지 않습니다(`ExpiryNotificationLaunch`).
 
 ### 2.4 사용자 커스텀 설정 (기기 로컬 저장)
 - 알림 켜기/끄기 스위치
@@ -84,6 +87,7 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-15**: Phase 75 반영 — 24시간 주기 작업 대신 한 번 실행 작업으로 예약하고 워커가 끝날 때마다 다음 KST 알림 시각을 다시 계산(절전 지연 누적 방지, 이전 주기 작업 정리), 유통기한 채널만 끈 경우도 꺼짐으로 판단, 로그아웃 시 `last_notified_date` 삭제, 알림으로 연 화면은 처음 생성될 때만 `임박` 목록으로 이동. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-14**: Phase 52 반영 — 알림 시각을 바꾸면 예약한 시·분을 비교해 바뀐 경우에만 `CANCEL_AND_REENQUEUE`로 다시 예약(같으면 `KEEP`), 알림 설정 시트에 권한 상태 안내·`권한 허용`/`설정 열기` 버튼, 알림을 보내지 못한 날은 `last_notified_date` 미기록. 실기기 확인은 미실시(KVM 없음). (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`)
 - **2026-12-09**: Phase 25 백엔드 Rust 전환에 따라 시퀀스 다이어그램의 서버 참여자 명칭을 `Backend API Server`로 변경(동작·API 변경 없음).
 - **2026-12-05**: Phase 15 반영 — 앱 진입 시 `ExpiryCheckWorker` 자동 스케줄링, Android 13+ `POST_NOTIFICATIONS` 런타임 권한 요청, `ExpiryCheckWorker` 전체 `ACTIVE` 재고 동기화(유령 알림 방지), `includeExpired` 설정 토글 명세 보완.

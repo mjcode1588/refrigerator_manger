@@ -44,4 +44,29 @@ class NotificationPermissionStateTest {
         assertEquals(NotificationPermissionState.GRANTED, resolve(sdkInt = 32, granted = false, enabled = true))
         assertEquals(NotificationPermissionState.BLOCKED_IN_SETTINGS, resolve(sdkInt = 32, granted = false, enabled = false))
     }
+
+    // Phase 75: 유통기한 채널만 끈 경우
+    @Test
+    fun `앱 알림과 채널이 켜져 있으면 유통기한 알림 켜짐`() {
+        assertEquals(true, NotificationPermissionState.expiryNotificationsEnabled(true, 3))
+    }
+
+    @Test
+    fun `유통기한 채널만 끄면 꺼짐으로 본다`() {
+        assertEquals(
+            false,
+            NotificationPermissionState.expiryNotificationsEnabled(true, NotificationPermissionState.CHANNEL_IMPORTANCE_NONE),
+        )
+    }
+
+    @Test
+    fun `채널을 아직 만들지 않았으면 앱 알림 설정만 따른다`() {
+        assertEquals(true, NotificationPermissionState.expiryNotificationsEnabled(true, null))
+        assertEquals(false, NotificationPermissionState.expiryNotificationsEnabled(false, null))
+    }
+
+    @Test
+    fun `앱 알림을 끄면 채널이 켜져 있어도 꺼짐`() {
+        assertEquals(false, NotificationPermissionState.expiryNotificationsEnabled(false, 3))
+    }
 }
