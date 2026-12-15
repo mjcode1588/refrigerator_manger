@@ -881,6 +881,9 @@ fun InventoryScreen(
                                 selectedCategory = null
                                 expiryFilter = ExpiryQuickFilter.ALL
                                 sortByName = false
+                                // Phase 84: `초기화`가 검색어도 지운다(검색어만 남아 목록이 비어 보이지 않게)
+                                searchQuery = ""
+                                searchOpen = false
                             },
                         ) {
                             Text("초기화", color = FreshKitchenColors.Primary)

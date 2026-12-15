@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Kitchen
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
@@ -35,6 +36,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,6 +74,9 @@ fun LaunchConnectionGateScreen(
     onRetry: () -> Unit,
     onClearLogs: () -> Unit,
     onCopiedLogMessage: (String) -> Unit,
+    // Phase 84: 로그인·가구 정보가 있고 강제 업데이트가 아니면 저장된 목록으로 들어갈 수 있다
+    canOpenSavedList: Boolean = false,
+    onOpenSavedList: () -> Unit = {},
 ) {
     var showDiagnosticSheet by remember { mutableStateOf(false) }
 
@@ -89,6 +94,8 @@ fun LaunchConnectionGateScreen(
                 logCount = diagnosticLogs.size,
                 onRetry = onRetry,
                 onOpenLogs = { showDiagnosticSheet = true },
+                canOpenSavedList = canOpenSavedList,
+                onOpenSavedList = onOpenSavedList,
             )
         } else {
             val checkingState = state as? ServerConnectionState.Checking
@@ -239,6 +246,8 @@ private fun LaunchConnectionFailedContent(
     logCount: Int,
     onRetry: () -> Unit,
     onOpenLogs: () -> Unit,
+    canOpenSavedList: Boolean,
+    onOpenSavedList: () -> Unit,
 ) {
     val badgeBg = if (state.isMaintenance) FreshKitchenColors.TodayBg else FreshKitchenColors.ExpiredBg
     val badgeText = if (state.isMaintenance) FreshKitchenColors.TodayText else FreshKitchenColors.ExpiredText
@@ -294,7 +303,11 @@ private fun LaunchConnectionFailedContent(
                 Spacer(Modifier.height(6.dp))
 
                 Text(
-                    text = "우리집 냉장고 서버 연결을 확인한 뒤 시작할 수 있어요.",
+                    text = if (canOpenSavedList) {
+                        "연결되면 자동으로 다시 확인해요. 그동안 기기에 저장된 목록을 볼 수 있어요."
+                    } else {
+                        "우리집 냉장고 서버 연결을 확인한 뒤 시작할 수 있어요."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = FreshKitchenColors.TextSecondary,
                     textAlign = TextAlign.Center,
@@ -394,6 +407,31 @@ private fun LaunchConnectionFailedContent(
                         text = "다시 연결하기",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     )
+                }
+
+                if (canOpenSavedList) {
+                    // Phase 84: 오프라인·점검 중에도 저장된 목록으로 들어간다(연결 상태는 상단 배너로 안내)
+                    OutlinedButton(
+                        onClick = onOpenSavedList,
+                        shape = FreshKitchenShapes.Control,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = FreshKitchenColors.Primary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Inventory2,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "저장된 목록 보기",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
                 }
 
                 TextButton(

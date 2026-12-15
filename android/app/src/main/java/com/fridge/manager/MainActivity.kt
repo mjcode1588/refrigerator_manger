@@ -79,6 +79,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.fridge.manager.core.diagnostics.ServerConnectionState
+import com.fridge.manager.ui.components.ConnectionStatusBanner
+import com.fridge.manager.ui.main.HouseholdRecheckState
+import com.fridge.manager.ui.main.OfflineEntryPolicy
 import com.fridge.manager.core.notification.ExpiryNotificationLaunch
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.core.notification.NotificationPermissions
@@ -179,13 +182,21 @@ class MainActivity : ComponentActivity() {
                 val isLoginLoading by vm.isLoginLoading.collectAsState()
                 val appUpdateInfo by vm.appUpdateInfo.collectAsState()
                 val serverConnectionState by vm.serverConnectionState.collectAsState()
+                val offlineEntry by vm.offlineEntry.collectAsState()
+                val householdRecheck by vm.householdRecheck.collectAsState()
+                val hasPendingMenuRecommendation by vm.hasPendingMenuRecommendation.collectAsState()
                 val apkDownloadState by inAppApkUpdater.state.collectAsState()
                 val updateScope = rememberCoroutineScope()
 
                 // Phase 53: 화면 복귀 시 D-day 기준 날짜(KST)를 다시 계산한다
+                // Phase 84: 화면에 보이는 동안에는 다음 KST 자정에도 다시 계산하고, 안 보이면 멈춘다
                 DisposableEffect(vm) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_START) vm.onAppStart()
+                        when (event) {
+                            Lifecycle.Event.ON_START -> vm.onAppStart()
+                            Lifecycle.Event.ON_STOP -> vm.onAppStop()
+                            else -> Unit
+                        }
                     }
                     lifecycle.addObserver(observer)
                     onDispose { lifecycle.removeObserver(observer) }
@@ -446,11 +457,16 @@ class MainActivity : ComponentActivity() {
 
                 val isServerConnected = serverConnectionState is ServerConnectionState.Connected
                 val isOnboarding = token.isNullOrBlank() || householdId == null
+                // Phase 84: `저장된 목록 보기`로 들어오면 연결되지 않아도 메인 화면(저장된 목록, 상단 배너로 안내)
+                val isSavedListMode = offlineEntry && !isServerConnected && !isOnboarding
                 val rootStage = when {
+                    isSavedListMode -> 2
                     !isServerConnected -> 0
                     isOnboarding -> 1
                     else -> 2
                 }
+                // 이 화면에서 고른 오늘 메뉴 추천 칩(가구별, 탭을 옮겨도 유지)
+                var selectedMenuRecommendationId by remember(householdId) { mutableStateOf<Long?>(null) }
                 var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
@@ -495,6 +511,12 @@ class MainActivity : ComponentActivity() {
                                 onRetry = vm::checkServerConnectionOnLaunch,
                                 onClearLogs = vm::clearDiagnosticLogs,
                                 onCopiedLogMessage = vm::showMessage,
+                                canOpenSavedList = OfflineEntryPolicy.canEnter(
+                                    state = serverConnectionState,
+                                    hasToken = !token.isNullOrBlank(),
+                                    householdId = householdId,
+                                ),
+                                onOpenSavedList = vm::enterSavedListMode,
                             )
                         }
                     } else if (stage == 1) {
@@ -512,6 +534,35 @@ class MainActivity : ComponentActivity() {
                                     onCreateHousehold = vm::createHousehold,
                                     onJoinHousehold = vm::joinHousehold,
                                     isSettingUpHousehold = isSettingUpHousehold,
+                                    isCheckingHousehold = householdRecheck is HouseholdRecheckState.Checking,
+                                    householdCheckError = (householdRecheck as? HouseholdRecheckState.Failed)?.message,
+                                    onRetryHouseholdCheck = vm::retryHouseholdCheck,
+                                    onLogout = vm::logout,
+                                    isLoggingOut = isLoggingOut,
+                                )
+                            }
+                            // Phase 84: 가구 선택 단계에서 로그아웃할 때도 보내지 못한 장보기 체크가 있으면 확인한다
+                            logoutUnsentPurchaseCount?.let { count ->
+                                AlertDialog(
+                                    onDismissRequest = vm::cancelLogoutWithPending,
+                                    containerColor = FreshKitchenColors.SurfaceWhite,
+                                    title = { Text("보내지 못한 구매 체크가 있어요", fontWeight = FontWeight.Bold) },
+                                    text = {
+                                        Text(
+                                            "장보기 구매 체크 ${count}개를 아직 서버에 보내지 못했어요. 로그아웃하면 사라져요.",
+                                            color = FreshKitchenColors.TextSecondary,
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { vm.confirmLogoutDiscardingPending() }) {
+                                            Text("로그아웃", color = FreshKitchenColors.ExpiredText)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = vm::cancelLogoutWithPending) {
+                                            Text("취소", color = FreshKitchenColors.TextMuted)
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -674,7 +725,21 @@ class MainActivity : ComponentActivity() {
                         ) { padding ->
                             val currentHousehold = households.find { it.id == householdId }
                             // Phase 30: 하단 바 여백을 소비 처리해 등록 페이지의 imePadding 이 중복 적용되지 않게 한다
-                            Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
+                            Column(Modifier.padding(padding).consumeWindowInsets(padding)) {
+                            // Phase 84: 저장된 목록 보기 중에는 연결 상태(점검 안내 포함)를 상단 배너로 알린다
+                            val connectionBanner = if (isSavedListMode) {
+                                OfflineEntryPolicy.bannerText(serverConnectionState)
+                            } else {
+                                null
+                            }
+                            if (connectionBanner != null) {
+                                ConnectionStatusBanner(
+                                    text = connectionBanner,
+                                    retryEnabled = serverConnectionState is ServerConnectionState.Failed,
+                                    onRetry = vm::checkServerConnectionOnLaunch,
+                                )
+                            }
+                            Box(Modifier.weight(1f)) {
                                 AnimatedContent(
                                     targetState = selectedTab,
                                     transitionSpec = {
@@ -710,7 +775,7 @@ class MainActivity : ComponentActivity() {
                                             expiringOnlyInitial = openExpiring,
                                             isRefreshing = isRefreshing,
                                             syncError = syncError,
-                                            onRefresh = { vm.refreshAll(force = true, showIndicator = true) },
+                                            onRefresh = vm::refreshFromUser,
                                             onSwitchHousehold = vm::switchHousehold,
                                             onUpdateHouseholdName = vm::updateHouseholdName,
                                             onCreateLocation = { parentId, name, storageType, icon ->
@@ -796,6 +861,10 @@ class MainActivity : ComponentActivity() {
                                             onGenerate = vm::generateMenuRecommendation,
                                             onAddMissingToShopping = vm::addMissingIngredientsToShopping,
                                             isAddingMissing = isAddingMissing,
+                                            onLatestCompletedConsumed = vm::consumeLatestCompletedMenuRecommendation,
+                                            initialSelectedRecommendationId = selectedMenuRecommendationId,
+                                            onSelectedRecommendationChange = { selectedMenuRecommendationId = it },
+                                            hasPendingRecommendation = hasPendingMenuRecommendation,
                                         )
                                         else -> FamilyAndSettingsScreen(
                                             nickname = nickname,
@@ -848,6 +917,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     }

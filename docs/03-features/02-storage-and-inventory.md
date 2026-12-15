@@ -167,12 +167,14 @@
 - **필터**: 보관 장소(하위 포함), 카테고리, 상태(`보관 중` / `소비 완료` / `폐기`), 기한 상태(`만료` / `임박` / `여유` / `기한 없음`).
 - **정렬**: 유통기한 임박순(기본값, 기한 없는 품목은 하단 배치), 최근 등록순, 이름순.
 - **가구 전환 시 초기화 (Phase 53)**: 다른 가구(냉장고)로 바꾸면 보관 장소·카테고리·검색어 필터와 검색창 열림 상태를 처음 상태로 되돌립니다. 이전 가구의 보관 장소 ID가 남아 목록이 비어 보이던 문제를 막습니다.
+- **필터 초기화·자정 갱신 (Phase 84)**: 필터 시트의 `초기화`는 보관 장소·카테고리·기한 필터·정렬과 함께 검색어도 지우고 검색창을 닫습니다(빈 목록 안내의 `필터 초기화`와 같음). D-day 기준 날짜(KST)는 화면 복귀(`ON_START`) 때뿐 아니라 화면에 보이는 동안 다음 KST 자정에도 다시 계산하고, 화면이 보이지 않으면(`ON_STOP`) 멈춥니다.
 
 ### 2.4 화면 상태·오류 안내 (Phase 53)
 - **D-Day 날짜 갱신**: D-Day·임박 개수는 KST 오늘 날짜 기준으로 계산하며, 앱을 켜 둔 채 자정(KST)을 넘긴 뒤 화면에 돌아오면(`ON_START`) 새 날짜로 다시 계산합니다(`KstToday` → `FridgeRepository.observeActiveItems(today)`). 품목 등록·수정·장보기 `냉장고에 넣기`의 `+N일` 빠른 입력도 기기 시간대가 아니라 KST 오늘을 기준으로 합니다.
 - **품목 동작 오류 문구**: 수량 변경·소비·폐기·장소 이동·초대 코드 생성이 실패하면 서버 오류 메시지 → 연결 문제 안내 → 기본 문구(`수량 변경에 실패했습니다.` 등) 순으로 보여 줍니다. OkHttp 영문 문구나 `HTTP 409` 같은 Retrofit 문구는 보여 주지 않습니다(`NetworkErrorMessages.userMessage`).
 - **동작 성공 후 이력 새로고침**: 소비·폐기·수량 변경·이동이 성공한 뒤 변경 이력 새로고침이 실패해도 동작 실패로 안내하지 않습니다.
 - **늦은 새로고침 응답 (Phase 69)**: 품목·보관 장소 목록은 가구별 변경 번호를 둡니다. 서버가 성공한 변경(등록·수정·수량 변경·이동·소비·폐기·묶음 변경, 보관 장소 추가·수정·삭제, 카테고리 삭제)은 Room 반영과 함께 번호를 올리고, 목록 새로고침은 요청을 보내기 전 번호를 읽어 두었다가 응답이 왔을 때 번호가 그대로일 때만 Room을 통째로 바꿉니다. 그 사이 변경이 있었으면 늦은 응답은 버리고 한 번 더 받으며, 그래도 겹치면 캐시를 그대로 두고 다음 새로고침에 맡깁니다. 유통기한 알림 워커도 같은 동기화를 씁니다.
+- **카테고리 목록도 같은 방식 (Phase 84)**: 카테고리 목록도 가구별 변경 번호를 둡니다. 카테고리 추가·수정은 서버 응답을 Room에 바로 넣고 번호를 올리며, 삭제도 번호를 올립니다. 그래서 새로고침 중에 늦게 도착한 예전 카테고리 목록이 방금 만든 카테고리를 지우지 않고, 한 번 더 받아 봅니다. 내보내진 가구의 저장된 카테고리·품목·보관 장소·장보기는 지웁니다([인증·가구 명세 2.1](./01-auth-and-household.md)).
 - **기본 유통기한 날짜·동기화 실패 문구 (Phase 72)**: `등록` 탭의 기본 유통기한 날짜(오늘 + 7일)도 기기 시간대가 아니라 KST 오늘 기준입니다. 동기화 안내 띠는 시간 초과·연결 문제·서버 오류가 아닌 예외에도 예외 원문 대신 `동기화에 실패해 오프라인 캐시를 표시 중입니다.`를 보여 줍니다.
 - **가구 전환 뒤 늦은 결과 (Phase 72)**: 가구 A에서 시작한 소비·폐기·수량 변경·묶음 작업의 `다시 담기` 안내, 월별 통계, 변경 이력은 결과가 도착했을 때 A가 아직 현재 가구일 때만 반영합니다. 품목 등록·묶음 추가 중 B로 전환하면 B의 등록 입력은 지우지 않습니다.
 - **등록 기본 기한·수정 시트·수량 버튼 (Phase 79)**: `등록` 탭 초안은 사용자가 고른 기한 날짜만 기억하고, 고르지 않았으면 화면에 보이거나 등록할 때마다 KST 오늘 + 7일로 다시 계산합니다(초안을 며칠 열어 두어도 지난 날짜로 저장되지 않음). `초기화` 중에 압축이 끝난 사진은 초안에 넣지 않습니다. 품목 수정 시트는 최신 목록에서 품목을 id로 다시 찾고, 열 때의 값과 비교해 **바꾼 필드만** `PATCH`로 보냅니다(다른 가족이 그사이 바꾼 수량을 메모 수정으로 되돌리지 않음, 기한·메모·사진 지우기는 사용자가 지웠을 때만). 열어 둔 사이 묶음이 2개 이상이 되면 수량·기한 칸을 숨깁니다. 수량 칸은 잘못된 값이면 이유를 칸 아래에 보여 주고 `1,5`처럼 쉼표 소수를 받습니다. 수량 −/+ 는 같은 품목끼리 차례로 처리하며 실행 시점의 최신 수량에 더해 빠르게 연달아 눌러도 누른 만큼 반영됩니다. 앱의 수량 반올림은 서버와 같은 소수 둘째 자리 HALF_EVEN이며, `NaN`·`Infinity`·지수 표기 입력은 받지 않습니다.
@@ -184,6 +186,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 84 — 카테고리 목록 가구별 변경 번호(추가·수정은 Room에 바로 반영, 늦은 목록 응답이 새 카테고리를 지우지 않음), 내보내진 가구 저장 데이터 삭제, 필터 `초기화`가 검색어도 지움, 화면에 보이는 동안 KST 자정에 D-day 재계산 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/usecase/KstToday.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 72 — 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거, 가구 전환 뒤 이전 가구 결과(다시 담기 안내·통계·이력·등록 초안 초기화) 반영 안 함 | `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 69 — 가구별 변경 번호로 늦은 품목·보관 장소 목록 응답이 방금 한 변경을 덮어쓰지 않게 함, 보관 장소·카테고리 변경 후 동기화 실패를 성공으로 처리 | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/HouseholdSyncGuard.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt` |
 | 2026-11-21 | Android 전량 소비(`consumeItem`) 호출 시 Retrofit `@Body` null 전달 오류 수정 및 소비·폐기 완료 스낵바 피드백 추가 | `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

@@ -274,6 +274,13 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*ShoppingOfflinePurchaseTest' --tests '*MoveToInventorySnapshotTest' --tests '*FeedbackDraftTest' --tests '*DiagnosticLogStoreTest'`
 - `냉장고에 넣기` 버튼 비활성(`InFlightFlag`, `ActionGuardsTest`로 검증된 기존 클래스)과 실제 시트 동작은 실기기에서 확인합니다.
 
+### 3.15 저장된 목록 보기·로그인 반쯤 성공·내보내짐·메뉴 재시도·카테고리 동기화 테스트 (Phase 84, `src/test`)
+
+- **`Phase84PoliciesTest`(12개, 순수 JVM)**: `저장된 목록 보기`는 토큰·가구 id가 있고 연결 실패(점검 포함)일 때만, 강제 업데이트·확인 중·연결됨·세션 없음이면 불가, 배너는 점검이면 점검 문구·연결되면 숨김, `LaunchConnectionClassifier`가 강제 업데이트만 `isForceUpdate`, 연결 화면 실패·저장된 목록 보기 중도 `밀린 일`(앱을 오프라인으로 켠 뒤 연결되면 재확인), 가구 목록 판단(유지·첫 가구로 전환·가구 없음), 진행 중 추천 기억(같은 가구에서만 이어서 확인, 다른 추천이 끝나면 유지, 끝나면 지움), 진행 중 상태 판별, `(n/3)` 표시와 멈춤 기준 일치, 다음 KST 자정까지 남은 시간.
+- **`LoginHouseholdCheckAndCategoryGuardTest`(5개, Robolectric + MockWebServer)**: 로그인 뒤 `/users/me`가 `500`이면 `AuthApiException`(안내 문구)·토큰 삭제·리프레시 토큰 폐기 요청 1번, 성공하면 첫 가구 선택, 가구가 없으면 이전 가구 선택 삭제, `forgetHousehold`는 그 가구의 품목·카테고리만 지움, 카테고리 목록 GET을 붙잡아 둔 사이 카테고리를 만들면 늦은 예전 목록을 버리고 한 번 더 받아 새 카테고리 유지.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase84PoliciesTest' --tests '*LoginHouseholdCheckAndCategoryGuardTest'`
+- 연결 화면 `저장된 목록 보기`·배너·네트워크 복구 자동 재확인, 가구 선택 단계 `다시 확인`·`로그아웃`, 내보내진 뒤 가구 전환, 메뉴 `다시 시도`가 진행 중 추천을 이어서 확인하는지, 자정 갱신은 실기기에서 확인합니다(`MainViewModel` 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -353,6 +360,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 84 반영** — 3.15절 신설(17개: `Phase84PoliciesTest` 12, `LoginHouseholdCheckAndCategoryGuardTest` 5). 전체 `testDebugUnitTest` 404개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase84PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/LoginHouseholdCheckAndCategoryGuardTest.kt`)
 - **2026-12-15**: **Phase 82 반영** — 3.14절 신설(14개: `ShoppingOfflinePurchaseTest` 3, `MoveToInventorySnapshotTest` 5, `FeedbackDraftTest` 3, `DiagnosticLogStoreTest` 3). 전체 `testDebugUnitTest` 387개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/data/repository/ShoppingOfflinePurchaseTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshotTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/feedback/FeedbackDraftTest.kt`, `android/app/src/test/java/com/fridge/manager/core/diagnostics/DiagnosticLogStoreTest.kt`)
 - **2026-12-15**: **Phase 81 반영** — 단위 1개(`maintenance_tests::maintenance_path_rules`), 통합 1개(`health.rs` `maintenance_mode_blocks_api_except_health_and_releases`) 추가, `health_reports_db_and_release_info`·`health_parses_version_code_like_python_int`에 APK 파일·파일 이름 조건 반영, `members_list_remove_and_leave`에 내보낸 구성원 재참여 `404` 확인. 단위 69개 + 통합 214개 = 283개, SQLite·PostgreSQL 16 각각 통과. 이름 변경 잠금 안 재확인은 순서대로 보내는 테스트로는 재현되지 않아(추출기에서 먼저 막힘) 코드 검토로 확인.
 - **2026-12-15**: **Phase 80 반영** — 통합 1개(`inventory_locations_items.rs` `phase80_location_delete_icon_default_category_and_move_rules`). 단위 68개 + 통합 213개 = 281개, SQLite·PostgreSQL 16 각각 통과.
