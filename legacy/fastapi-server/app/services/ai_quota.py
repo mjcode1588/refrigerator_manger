@@ -458,6 +458,20 @@ class WorkerDeadlineExceeded(TimeoutError):
     """Phase 66: the per-request worker deadline passed (classified as `504 AI_TIMEOUT`)."""
 
 
+# Phase 87: 마감이 있을 때 호출 하나의 HTTP 제한 시간 = min(설정값, 남은 시간 - 여유).
+# 여유는 응답 직렬화·네트워크 왕복 몫으로, 서버가 먼저 끊어 사용량을 잃지 않게 한다.
+DEADLINE_CALL_BUFFER_SECONDS = 1.5
+MIN_CALL_TIMEOUT_SECONDS = 0.5
+
+
+def deadline_call_timeout(configured: float, remaining: float | None) -> float:
+    """Per-call timeout bounded by the remaining deadline budget (minus a small buffer)."""
+    if remaining is None:
+        return configured
+    budget = remaining - DEADLINE_CALL_BUFFER_SECONDS
+    return max(MIN_CALL_TIMEOUT_SECONDS, min(configured, budget))
+
+
 class AiUsageContext:
     """Routing/recording facade passed through one recommendation run."""
 
@@ -494,6 +508,12 @@ class AiUsageContext:
         remaining = self.remaining_seconds()
         if remaining is not None and remaining <= 0:
             raise WorkerDeadlineExceeded(f"worker deadline exceeded before {where}")
+
+    def call_timeout(self, configured: float, where: str) -> float:
+        """Phase 87: check the deadline before one outbound call and return its HTTP timeout
+        (`configured` when no deadline is set)."""
+        self.check_deadline(where)
+        return deadline_call_timeout(configured, self.remaining_seconds())
 
     # --- status -----------------------------------------------------------
     def statuses(self, *, include_reservations: bool = True) -> dict[str, AiQuotaBucketStatus]:

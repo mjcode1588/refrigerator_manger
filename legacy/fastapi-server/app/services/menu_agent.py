@@ -56,6 +56,7 @@ from app.services.ai_quota import (
     AiUsageContext,
     Reservation,
     bucket_configs,
+    deadline_call_timeout,
     effective_openai_fallback_models,
 )
 from app.services.daiso_mcp_client import DaisoMcpClient
@@ -1455,7 +1456,8 @@ def build_usage_callback(
             remaining = ctx.remaining_seconds()
             if remaining is None or self.llm is None or self.base_timeout is None:
                 return
-            timeout = max(1.0, min(self.base_timeout, remaining))
+            # Phase 87: 재시도 0회 + 1.5초 여유 → 호출 하나가 남은 시간을 넘지 않는다
+            timeout = deadline_call_timeout(self.base_timeout, remaining)
             root_client = getattr(self.llm, "root_client", None)
             if root_client is None or not hasattr(root_client, "with_options"):
                 return
@@ -1582,6 +1584,7 @@ def grounded_research(ctx: AiUsageContext, task_role: str, prompt: str) -> str |
             ),
             use_search=True,
             on_usage=_gemini_usage_recorder(ctx, task_role),
+            deadline=ctx,
         )
     except GeminiError as exc:
         logger.warning("Gemini grounded %s skipped (%s)", task_role, exc)
@@ -1684,9 +1687,12 @@ def _run_live_langgraph_deepagent(
         llm_limits: dict[str, Any] = {"timeout": base_timeout}
         remaining = ctx.remaining_seconds()
         if remaining is not None:
-            # Phase 66: 남은 시간 안에서만 호출 — 재시도 1회, 호출당 제한 = min(기본, 남은 시간)
-            ctx.check_deadline("build_agent")
-            llm_limits = {"timeout": max(1.0, min(base_timeout, remaining)), "max_retries": 1}
+            # Phase 66·87: 남은 시간 안에서만 호출 — SDK 재시도 0회(재시도하면 남은 시간의
+            # 두 배까지 걸림), 호출당 제한 = min(기본, 남은 시간 - 여유)
+            llm_limits = {
+                "timeout": ctx.call_timeout(base_timeout, "build_agent"),
+                "max_retries": 0,
+            }
         llm = ChatOpenAI(
             model=model_name,
             api_key=settings.openai_api_key,
@@ -1704,7 +1710,7 @@ def _run_live_langgraph_deepagent(
             recipe_tool, price_tool = build_grounded_search_tools(ctx)
         supervisor = build_menu_supervisor(
             llm=llm,
-            daiso_client=None if request.fridge_only else DaisoMcpClient(),
+            daiso_client=None if request.fridge_only else DaisoMcpClient(deadline=ctx),
             # strict 가드: OpenAI 내장 web_search(호출당 과금 가능) 미사용
             include_web_search=not ctx.strict,
             enable_price_research=not request.fridge_only,
@@ -1810,6 +1816,7 @@ def _invoke_gemini_structured(
         system_instruction=system_prompt,
         response_schema=to_gemini_schema(MenuRecommendationAgentOutput),
         on_usage=_gemini_usage_recorder(ctx, task_role),
+        deadline=ctx,
     )
     try:
         payload = result.parse_json()

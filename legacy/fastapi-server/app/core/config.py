@@ -1,5 +1,6 @@
 from enum import StrEnum
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 WEAK_JWT_SECRETS = {
@@ -135,6 +136,9 @@ class Settings(BaseSettings):
 
     # Phase 26: Rust 서버 → Python AI 워커(app.worker) 공유 비밀 (X-Worker-Token)
     py_ai_worker_token: str = ""
+    # Phase 87: 워커 동시 실행 상한(넘으면 503 WORKER_BUSY → 서버가 fast 폴백)과 요청 본문 상한
+    py_ai_worker_max_concurrency: int = Field(default=1, ge=1, le=16)
+    py_ai_worker_max_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
 
     # daiso-mcp 경량 보조 툴 (주변 마트 위치 + 편의점 실시간 재고/가격)
     daiso_mcp_enabled: bool = True

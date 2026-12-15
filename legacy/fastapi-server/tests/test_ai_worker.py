@@ -25,16 +25,26 @@ from app.services.ai_quota import (
     BUCKET_GEMINI_FREE,
     BUCKET_OPENAI_BULK,
     BUCKET_OPENAI_PREMIUM,
+    DEADLINE_CALL_BUFFER_SECONDS,
+    MIN_CALL_TIMEOUT_SECONDS,
     SEARCH_EXHAUSTED_NOTICE,
+    AiUsageContext,
+    MemoryUsageStore,
+    WorkerDeadlineExceeded,
+    deadline_call_timeout,
     period_bounds,
 )
-from app.services.gemini_client import GeminiResult
+from app.services.daiso_mcp_client import DaisoMcpClient
+from app.services.gemini_client import GeminiClient, GeminiError, GeminiResult
 from app.worker import (
     SNAPSHOT_MODEL_NAME,
     TOKEN_HEADER,
     WORKER_PATH,
     BucketUsageTotals,
+    WorkerRequest,
     create_app,
+    is_loopback_host,
+    run_deepagents,
     seed_usage_store,
 )
 
@@ -182,13 +192,43 @@ def test_production_without_token_fails_startup_and_rejects(
     assert res.json()["error"]["code"] == "WORKER_TOKEN_NOT_CONFIGURED"
 
 
-def test_local_without_token_skips_auth(
-    worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "::1", "localhost"])
+def test_local_without_token_accepts_loopback_clients(
+    worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
     monkeypatch.setattr(settings, "py_ai_worker_token", "")
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), client=(host, 50000)) as client:
         res = client.post(WORKER_PATH, json=_payload())
-    assert res.status_code == 200
+    assert res.status_code == 200, res.text
+
+
+@pytest.mark.parametrize("host", ["testclient", "192.168.0.5", "172.18.0.3", "10.0.0.1"])
+def test_local_without_token_rejects_non_loopback_clients(
+    worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    """Phase 87: 토큰이 없으면 로컬에서도 루프백 요청만 허용(같은 네트워크의 다른 기기 차단)."""
+    monkeypatch.setattr(settings, "py_ai_worker_token", "")
+    with TestClient(create_app(), client=(host, 50000)) as client:
+        res = client.post(WORKER_PATH, json=_payload())
+    assert res.status_code == 401
+    error = res.json()["error"]
+    assert error["code"] == "WORKER_UNAUTHORIZED"
+    assert error["details"]["usage"] == []
+    assert "llm" not in worker_env
+
+
+def test_is_loopback_host() -> None:
+    for host in ("127.0.0.1", "127.1.2.3", "::1", "[::1]", "::ffff:127.0.0.1", "LOCALHOST"):
+        assert is_loopback_host(host), host
+    for host in (None, "", "testclient", "0.0.0.0", "192.168.1.1", "::ffff:10.0.0.1",
+                 "localhost.example.com"):
+        assert not is_loopback_host(host), host
+
+
+def test_token_still_required_from_loopback_when_configured(worker_env: dict[str, Any]) -> None:
+    with TestClient(create_app(), client=("127.0.0.1", 50000)) as client:
+        res = client.post(WORKER_PATH, json=_payload())
+    assert res.status_code == 401
 
 
 def test_validation_error_uses_error_format(worker_client: TestClient) -> None:
@@ -490,18 +530,54 @@ def test_deadline_stops_next_llm_call_before_network(
     assert error["code"] == "AI_TIMEOUT"
     assert error["details"]["usage"] == [_supervisor_usage_entry()]
     assert "after_llm" not in worker_env
-    assert worker_env["max_retries"] == 1
+    assert worker_env["max_retries"] == 0
     assert worker_env["timeout"] <= 1
 
 
-def test_deadline_shrinks_llm_timeout_and_retries(
+def test_deadline_shrinks_llm_timeout_and_disables_retries(
     worker_client: TestClient, worker_env: dict[str, Any]
 ) -> None:
     res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=30), headers=HEADERS)
     assert res.status_code == 200, res.text
     llm = worker_env["llm"]
-    assert llm.max_retries == 1
-    assert 0 < llm.request_timeout <= 30
+    # Phase 87: SDK 재시도 0회 + 여유 → 호출 하나가 남은 시간을 넘지 않는다
+    assert llm.max_retries == 0
+    assert 0 < llm.request_timeout <= 30 - DEADLINE_CALL_BUFFER_SECONDS
+
+
+def test_deadline_call_timeout_leaves_buffer() -> None:
+    assert deadline_call_timeout(75.0, None) == 75.0
+    assert deadline_call_timeout(75.0, 200.0) == 75.0
+    assert deadline_call_timeout(75.0, 30.0) == pytest.approx(30.0 - DEADLINE_CALL_BUFFER_SECONDS)
+    assert deadline_call_timeout(75.0, 1.0) == MIN_CALL_TIMEOUT_SECONDS
+
+
+def test_callback_shrinks_timeout_with_buffer_before_each_call() -> None:
+    ctx = AiUsageContext(store=MemoryUsageStore())
+    ctx.deadline = time.monotonic() + 10
+    callback = menu_agent.build_usage_callback(
+        ctx, bucket=BUCKET_OPENAI_BULK, model_name="m", task_role="SUPERVISOR"
+    )
+
+    class _Root:
+        def __init__(self) -> None:
+            self.timeouts: list[float] = []
+
+        def with_options(self, *, timeout: float) -> _Root:
+            self.timeouts.append(timeout)
+            return self
+
+    class _Llm:
+        root_client = _Root()
+
+    callback.llm = _Llm()
+    callback.base_timeout = 75.0
+    callback.on_llm_start({}, ["p"])
+    (timeout,) = _Llm.root_client.timeouts
+    assert timeout <= 10 - DEADLINE_CALL_BUFFER_SECONDS
+    ctx.deadline = time.monotonic() - 0.01
+    with pytest.raises(WorkerDeadlineExceeded):
+        callback.on_llm_start({}, ["p"])
 
 
 def test_without_deadline_keeps_previous_llm_limits(
@@ -590,3 +666,240 @@ def test_is_auth_error_prefers_known_exception_types() -> None:
     # 알 수 없는 예외는 예전처럼 문자열로 판별
     assert menu_agent._is_auth_error(RuntimeError("AuthenticationError: invalid api key"))
     assert not menu_agent._is_auth_error(RuntimeError("boom"))
+
+
+# ---------------------------------------------------------------------------
+# Phase 87: Gemini·다이소 제한 시간, 동시 실행 제한, 본문 크기, 요청 시각 기준 마감
+# ---------------------------------------------------------------------------
+
+
+class _Resp:
+    def __init__(self, status_code: int, payload: dict[str, Any] | None = None) -> None:
+        self.status_code = status_code
+        self._payload = payload or {}
+
+    def json(self) -> dict[str, Any]:
+        return self._payload
+
+
+class _GeminiHttp:
+    """Fake httpx.Client recording the timeout of every attempt."""
+
+    def __init__(self, statuses: list[int], on_post: Any = None) -> None:
+        self.statuses = statuses
+        self.timeouts: list[float] = []
+        self.on_post = on_post
+
+    def post(self, url: str, *, json: Any, headers: Any, timeout: float) -> _Resp:
+        self.timeouts.append(timeout)
+        if self.on_post is not None:
+            self.on_post()
+        code = self.statuses.pop(0)
+        if code == 200:
+            return _Resp(200, {
+                "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
+                "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1},
+            })
+        return _Resp(code)
+
+
+def _gemini(http: _GeminiHttp) -> GeminiClient:
+    return GeminiClient(
+        api_key="gm-test", model="m1", fallback_models=["m2"], timeout_seconds=20.0,
+        http_client=http,  # type: ignore[arg-type]
+    )
+
+
+def test_gemini_timeout_is_bounded_by_deadline() -> None:
+    ctx = AiUsageContext(store=MemoryUsageStore())
+    ctx.deadline = time.monotonic() + 5
+    http = _GeminiHttp([200])
+    _gemini(http).generate("q", deadline=ctx)
+    (timeout,) = http.timeouts
+    assert 0 < timeout <= 5 - DEADLINE_CALL_BUFFER_SECONDS
+
+
+def test_gemini_without_deadline_keeps_configured_timeout() -> None:
+    http = _GeminiHttp([400, 200])
+    _gemini(http).generate("q", deadline=AiUsageContext(store=MemoryUsageStore()))
+    assert http.timeouts == [20.0, 20.0]
+
+
+def test_gemini_rechecks_deadline_between_attempts() -> None:
+    ctx = AiUsageContext(store=MemoryUsageStore())
+    ctx.deadline = time.monotonic() + 60
+
+    def expire() -> None:
+        ctx.deadline = time.monotonic() - 0.01  # 첫 시도 중 마감이 지남
+
+    # 400(사고 설정 거부) 재시도와 429 대체 모델 모두 새 시도 전에 마감을 다시 확인한다
+    for statuses in ([400, 200], [429, 200]):
+        ctx.deadline = time.monotonic() + 60
+        http = _GeminiHttp(list(statuses), on_post=expire)
+        with pytest.raises(WorkerDeadlineExceeded):
+            _gemini(http).generate("q", deadline=ctx)
+        assert len(http.timeouts) == 1
+
+
+def test_gemini_deadline_already_passed_makes_no_request() -> None:
+    ctx = AiUsageContext(store=MemoryUsageStore())
+    ctx.deadline = time.monotonic() - 1
+    http = _GeminiHttp([200])
+    with pytest.raises(WorkerDeadlineExceeded):
+        _gemini(http).generate("q", deadline=ctx)
+    assert http.timeouts == []
+    # 마감 예외는 GeminiError로 바뀌지 않는다(검색 생략이 아니라 파이프라인 중단)
+    assert not issubclass(WorkerDeadlineExceeded, GeminiError)
+
+
+def test_daiso_timeout_is_bounded_by_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.services.daiso_mcp_client as daiso_module
+
+    seen: list[float] = []
+
+    class _Client:
+        def __init__(self, *, timeout: float) -> None:
+            seen.append(timeout)
+
+        def __enter__(self) -> _Client:
+            raise RuntimeError("offline")
+
+        def __exit__(self, *_a: Any) -> None:
+            return None
+
+    monkeypatch.setattr(daiso_module.httpx, "Client", _Client)
+    ctx = AiUsageContext(store=MemoryUsageStore())
+    ctx.deadline = time.monotonic() + 3
+    client = DaisoMcpClient(timeout_seconds=5.0, enabled=True, deadline=ctx)
+    result = client.search_nearby_marts("서울")
+    assert result["fallback"] is True
+    assert 0 < seen[0] <= 3 - DEADLINE_CALL_BUFFER_SECONDS
+
+    ctx.deadline = time.monotonic() - 0.01
+    with pytest.raises(WorkerDeadlineExceeded):
+        client.search_nearby_marts("서울")
+    assert len(seen) == 1  # 마감 뒤에는 요청을 보내지 않는다
+
+    # 마감이 없으면 설정값 그대로
+    DaisoMcpClient(timeout_seconds=5.0, enabled=True).search_nearby_marts("서울")
+    assert seen[-1] == 5.0
+
+
+def test_worker_passes_deadline_to_daiso_client(
+    worker_client: TestClient, worker_env: dict[str, Any]
+) -> None:
+    res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=30), headers=HEADERS)
+    assert res.status_code == 200, res.text
+    daiso = worker_env["daiso_client"]
+    assert isinstance(daiso, DaisoMcpClient)
+    assert daiso.deadline is not None
+
+
+def test_busy_worker_returns_503_worker_busy(
+    worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    monkeypatch.setattr(settings, "py_ai_worker_max_concurrency", 1)
+    started = threading.Event()
+    release = threading.Event()
+
+    def block(_captured: dict[str, Any]) -> None:
+        started.set()
+        assert release.wait(10)
+
+    worker_env["action"] = block
+    results: dict[str, Any] = {}
+    with TestClient(create_app()) as client:
+
+        def first() -> None:
+            results["first"] = client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+
+        thread = threading.Thread(target=first)
+        thread.start()
+        try:
+            assert started.wait(10)
+            busy = client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+        finally:
+            release.set()
+            thread.join(10)
+        assert busy.status_code == 503
+        assert busy.json() == {
+            "error": {
+                "code": "WORKER_BUSY",
+                "message": busy.json()["error"]["message"],
+                "details": {"max_concurrency": 1, "usage": []},
+            }
+        }
+        assert results["first"].status_code == 200
+        # 슬롯이 풀리면 다음 요청은 다시 실행된다
+        worker_env["action"] = None
+        again = client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+        assert again.status_code == 200
+
+
+def test_unauthenticated_request_is_401_even_when_busy(
+    worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "py_ai_worker_max_concurrency", 1)
+    app = create_app()
+    assert app.state.max_concurrency == 1
+    with TestClient(app) as client:
+        res = client.post(WORKER_PATH, json=_payload())
+    assert res.status_code == 401
+
+
+def test_content_length_over_limit_is_413_before_reading_body(
+    worker_client: TestClient, worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "py_ai_worker_max_body_bytes", 2048)
+    res = worker_client.post(
+        WORKER_PATH, content=b"x" * 4096,
+        headers={**HEADERS, "Content-Type": "application/json"},
+    )
+    assert res.status_code == 413
+    error = res.json()["error"]
+    assert error["code"] == "PAYLOAD_TOO_LARGE"
+    assert error["details"] == {"max_bytes": 2048, "usage": []}
+    assert "llm" not in worker_env
+
+
+def test_streamed_body_over_limit_is_413(
+    worker_client: TestClient, worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "py_ai_worker_max_body_bytes", 2048)
+
+    def chunks() -> Any:
+        for _ in range(4):
+            yield b"x" * 1024
+
+    # 제너레이터 본문은 Content-Length 없이 chunked로 전송된다
+    res = worker_client.post(WORKER_PATH, content=chunks(), headers=HEADERS)
+    assert res.status_code == 413
+    assert res.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+    assert "llm" not in worker_env
+
+
+def test_default_body_limit_is_2mb_and_normal_payload_passes(
+    worker_client: TestClient,
+) -> None:
+    assert settings.py_ai_worker_max_body_bytes == 2 * 1024 * 1024
+    assert settings.py_ai_worker_max_concurrency == 1
+    res = worker_client.post(WORKER_PATH, json=_payload(), headers=HEADERS)
+    assert res.status_code == 200
+
+
+def test_invalid_content_length_is_400(worker_client: TestClient) -> None:
+    res = worker_client.post(
+        WORKER_PATH, content=b"{}", headers={**HEADERS, "Content-Length": "abc"}
+    )
+    assert res.status_code == 400
+    assert res.json()["error"]["details"]["usage"] == []
+
+
+def test_deadline_counts_from_request_receipt(worker_env: dict[str, Any]) -> None:
+    """Phase 87: 스레드 대기·본문 읽기에 쓴 시간도 마감에 포함된다."""
+    payload = WorkerRequest.model_validate(_payload(deadline_seconds=1))
+    res = run_deepagents(payload, received_at=time.monotonic() - 1.5)
+    assert res.status_code == 504
+    assert b"AI_TIMEOUT" in res.body

@@ -125,6 +125,7 @@ class Fakes:
                 use_search: bool = False,
                 response_schema: dict[str, Any] | None = None,
                 on_usage: Any = None,
+                deadline: Any = None,
             ) -> GeminiResult:
                 fakes.gemini_calls.append(
                     {"prompt": prompt, "search": use_search, "schema": response_schema}

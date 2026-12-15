@@ -124,6 +124,8 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `PY_AI_WORKER_URL` | (빈 값) | Python AI 워커 기본 URL (Compose: `http://ai-worker:8100`, 로컬: `http://127.0.0.1:8100`). 비어 있으면 워커 위임 비활성 |
 | `PY_AI_WORKER_TOKEN` | (빈 값) | Rust ↔ 워커 공유 비밀(`X-Worker-Token` 헤더). 운영에서 URL 설정 시 필수 |
 | `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 사용량을 예약 추정치로 기록하고 `fast` 폴백 (Phase 56) |
+| `PY_AI_WORKER_MAX_CONCURRENCY` | `1` | (Python 워커가 읽음) 워커 프로세스 동시 실행 추천 수(1~16). 넘으면 기다리지 않고 `503 WORKER_BUSY` → Rust가 `fast`로 대체 (Phase 87) |
+| `PY_AI_WORKER_MAX_BODY_BYTES` | `2097152` | (Python 워커가 읽음) 워커 요청 본문 상한(바이트, 기본 2MB). 넘으면 본문을 읽기 전에 `413 PAYLOAD_TOO_LARGE` (Phase 87) |
 | `AI_MENU_JOB_DEADLINE_SECONDS` | `240` | AI 메뉴 추천 작업 1건 전체 제한 시간(초, 워커·`fast` 폴백 포함). 오래된 작업 정리 기준(5분)보다 30초 이상 짧게 자동 보정(최대 270). 초과 시 `FAILED`·`504 AI_TIMEOUT` (Phase 56) |
 | `DB_PROVIDER` | `sqlite` | `sqlite` / `postgres` / `supabase` (`oracle` 불가) |
 | `CORS_ALLOW_ORIGINS` | `http://localhost:3000,http://localhost:5173` | 쉼표 구분 허용 Origin. 값에 `*`가 있으면 **요청 Origin을 반사**합니다(Phase 34 — 이전에는 `*`로 기동 시 panic). 이때 `Access-Control-Allow-Credentials`는 보내지 않습니다(Phase 71, 인증은 Bearer 토큰). 목록으로 지정한 Origin에는 계속 허용합니다. Android 앱은 CORS와 무관 |
@@ -413,3 +415,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-15 | **Phase 71** — 4절 `CORS_ALLOW_ORIGINS=*`일 때 자격 증명 허용을 보내지 않음 | `server/src/lib.rs` |
 | 2026-12-15 | **Phase 74** — 7절: 마이그레이션을 바꾸는 배포는 적용 전 즉시 백업(`_predeploy`), 외부 DB라 리비전을 모르면 마이그레이션 배포 실패 시 되돌리지 않음. 6.6: 검증된 최근 백업 1개 보관(`.verified` 표시), `BACKUP_TAG`·`UPLOAD_BACKUP` 환경 변수. `setup-oci-backup.yml`이 `verify_backup.sh`도 갱신 | `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/tests/test_backup_db.py` |
 | 2026-12-15 | **Phase 76** — `AUTH_REFRESH_REUSE_GRACE_SECONDS` 기본 0 → 120초(회전 응답 유실 후 재시도 재발급), `.env.example`에 추가. 운영 `server/.env`에 0으로 지정돼 있으면 재발급이 꺼진 채로 남음 | `server/src/config.rs`, `server/.env.example` |
+| 2026-12-15 | **Phase 87** — 4절 Python 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`(기본 1, 넘으면 `503 WORKER_BUSY` → `fast` 대체)·`PY_AI_WORKER_MAX_BODY_BYTES`(기본 2MB, `413`) 추가 | `legacy/fastapi-server/app/core/config.py`, `legacy/fastapi-server/app/worker.py`, `server/.env.example` |

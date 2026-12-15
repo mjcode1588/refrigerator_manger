@@ -146,7 +146,7 @@ def _install_fake_llms(monkeypatch: pytest.MonkeyPatch, *, openai_error: Excepti
 
         def generate(self, prompt: str, *, system_instruction: str | None = None,
                      use_search: bool = False, response_schema: Any = None,
-                     on_usage: Any = None) -> GeminiResult:
+                     on_usage: Any = None, deadline: Any = None) -> GeminiResult:
             calls["gemini"] += 1
             if response_schema is not None:
                 from app.services.gemini_client import GeminiError
