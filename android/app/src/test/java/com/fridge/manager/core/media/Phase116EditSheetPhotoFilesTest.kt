@@ -76,5 +76,7 @@ class Phase116EditSheetPhotoFilesTest {
         assertFalse(EditSheetPhotoFiles.shouldDeleteOnDispose(activityDestroyed = true, finishing = false, changingConfigurations = false))
         // 사용자가 앱을 끝냄: 지운다
         assertTrue(EditSheetPhotoFiles.shouldDeleteOnDispose(activityDestroyed = true, finishing = true, changingConfigurations = false))
+        // Phase 123: Android 10+ 회전 — 정리 시점에 isDestroyed가 아직 거짓이어도 구성 변경이면 남긴다
+        assertFalse(EditSheetPhotoFiles.shouldDeleteOnDispose(activityDestroyed = false, finishing = false, changingConfigurations = true))
     }
 }

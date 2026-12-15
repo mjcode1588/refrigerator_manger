@@ -98,9 +98,11 @@ object EditSheetPhotoFiles {
      * 시트가 화면에서 빠질 때 파일을 지울지. 활동이 살아 있으면(저장·취소로 닫힘, 사진 바꿈) 지운다.
      * 활동이 없어지는 중이면 회전·시스템 종료 뒤 복원에 쓰이므로 남기고, 사용자가 끝낸 경우(`finishing`,
      * 구성 변경 아님)만 지운다.
+     * Phase 123: Android 10+는 컴포지션이 정리되는 `ON_DESTROY` 시점에 `isDestroyed`가 아직 거짓이므로
+     * 구성 변경(회전)을 가장 먼저 보고, `activityDestroyed`에는 수명 주기 상태(DESTROYED)도 함께 넘긴다.
      */
     fun shouldDeleteOnDispose(activityDestroyed: Boolean, finishing: Boolean, changingConfigurations: Boolean): Boolean =
-        !activityDestroyed || (finishing && !changingConfigurations)
+        !changingConfigurations && (finishing || !activityDestroyed)
 
     private fun writeIfMissing(file: File, bytes: ByteArray) {
         if (file.isFile && file.length() == bytes.size.toLong()) {

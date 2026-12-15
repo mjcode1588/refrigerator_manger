@@ -150,12 +150,13 @@ impl std::error::Error for AppError {}
 
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
-        // Phase 119: 중복 키 충돌은 호출한 쪽이 `is_unique_violation`으로 처리하는 경우가 많아 ERROR가
-        // 아니라 debug로 남긴다. 처리하지 않으면 응답은 지금처럼 500(`DatabaseError`).
+        // Phase 119: 중복 키 충돌은 호출한 쪽이 `is_unique_violation`으로 처리하는 경우가 있어 ERROR가
+        // 아니라 한 단계 낮춘다. Phase 123: 처리하지 않고 500이 되는 경우도 원인을 알 수 있게 warn으로
+        // 남긴다(제약 이름만, 값 없음). 응답은 지금처럼 500(`DatabaseError`).
         if let sqlx::Error::Database(db) = &e
             && db.is_unique_violation()
         {
-            tracing::debug!(request_id = ?current_request_id(), "Unique violation: {e}");
+            tracing::warn!(request_id = ?current_request_id(), "Unique violation: {e}");
             return AppError::internal_unlogged(e, "DatabaseError");
         }
         AppError::internal(e, "DatabaseError")

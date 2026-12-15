@@ -19,6 +19,12 @@ fun toSafeExternalHttpsUrl(url: String?): String? {
     val scheme = rawScheme.lowercase()
     if (scheme != "http" && scheme != "https") return null
     if (uri.host.isNullOrBlank()) return null
+    if (scheme == "http" && uri.port == 80) {
+        // Phase 123: http 기본 포트(80)를 그대로 두면 https 연결이 실패하므로 지운다
+        return runCatching {
+            URI("https", uri.rawUserInfo, uri.host, -1, uri.rawPath, uri.rawQuery, uri.rawFragment).toString()
+        }.getOrNull()
+    }
     // 스킴 뒤(":" 부터)는 원문 그대로 둔다
     return "https" + trimmed.substring(rawScheme.length)
 }

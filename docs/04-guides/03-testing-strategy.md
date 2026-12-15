@@ -531,6 +531,12 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(671개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. `FLAG_SECURE` 켜고 끄기·WebView 이동 콜백·R8 `Log` 제거 규칙은 위 규칙을 부르기만 하며 실기기·릴리스 빌드에서 확인합니다.
 
+### 3.45 회전 시 수정 시트 새 사진 보존·https 올림 포트 (Phase 123, `src/test`)
+
+- **`Phase116EditSheetPhotoFilesTest`(보강)**: Android 10+ 회전(정리 시점 `isDestroyed` 거짓·구성 변경 참)이면 지우지 않음.
+- **`Phase123UrlPortTest`(1개, 순수 JVM)**: `http://host:80` → `https://host`, 다른 포트·https 443은 그대로.
+- 서버 중복 키 기록 수준 변경(warn)은 응답 동작이 같아 기존 테스트로 확인.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -610,6 +616,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 123 반영** — 3.45절 신설(`Phase123UrlPortTest` 1개, `Phase116EditSheetPhotoFilesTest` 보강). Android `testDebugUnitTest` 672개, 서버 SQLite·PostgreSQL 각 355개 통과. (`android/app/src/test/java/com/fridge/manager/core/network/Phase123UrlPortTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase116EditSheetPhotoFilesTest.kt`)
 - **2026-12-15**: **Phase 122 반영(문서)** — 2.1절 표 단위 77개·통합 278개(합 355개, `#[test]`·`#[tokio::test]` 수 확인)·마이그레이션 `0001`~`0016`으로 갱신, Phase 115 Android 테스트 수 609개는 브랜치 기준(병합 후 622)으로 표시, Phase 111 서버 테스트 기록 보완. 코드·테스트 변경 없음. (`docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 121 반영(Android)** — 3.44절 신설(7개: `Phase121PoliciesTest` 5, `Phase121AndroidTest` 2), `AuthNetworkTest`·`Phase115PoliciesTest`·`Phase100ExpiryWorkerTest` 갱신. 전체 `testDebugUnitTest` 671개 통과, `assembleDebug`·`assembleRelease` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase121PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase121AndroidTest.kt`, `android/app/src/test/java/com/fridge/manager/AuthNetworkTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase115PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase100ExpiryWorkerTest.kt`)
 - **2026-12-15**: **Phase 120 반영(Android)** — 3.43절 신설(20개: `Phase120ImageCacheTest` 5, `Phase120ResilientDnsTest` 8, `Phase120ReconnectSyncGateTest` 3, `Phase120DownloadProgressThrottleTest` 4). 전체 `testDebugUnitTest` 664개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/media/Phase120ImageCacheTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase120ResilientDnsTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase120ReconnectSyncGateTest.kt`, `android/app/src/test/java/com/fridge/manager/core/update/Phase120DownloadProgressThrottleTest.kt`)

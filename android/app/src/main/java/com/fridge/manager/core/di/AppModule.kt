@@ -39,6 +39,7 @@ import javax.inject.Singleton
 object AppModule {
 
     private const val MEDIA_HTTP_CACHE_BYTES = 50L shl 20 // 50MB
+    private const val MEDIA_MAX_REQUESTS_PER_HOST = 6 // Phase 123: 사진 전용 디스패처
 
     /** Phase 64: 세션 만료 시 보내지 못한 장보기 체크 보관함의 저장소 */
     @Provides
@@ -101,6 +102,8 @@ object AppModule {
     fun provideMediaOkHttpClient(okHttpClient: OkHttpClient, cache: Cache): OkHttpClient =
         okHttpClient.newBuilder()
             .cache(cache)
+            // Phase 123: 사진 내려받기가 API 요청의 호스트당 동시 슬롯을 차지하지 않도록 전용 디스패처
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = MEDIA_MAX_REQUESTS_PER_HOST })
             .build()
 
     /**

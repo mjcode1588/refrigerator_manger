@@ -1557,11 +1557,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 123: Phase 116~121 회귀 검토 보완 — 회전 시 수정 시트 새 사진 삭제, 처리 안 된 중복 키 로그, 사진 요청 동시 한도, https 올림 포트 (Android·서버)
 2026-12-15 Phase 116~121 회귀 검토 결과입니다. 디스크 캐시 비우기 스레드·DoH 갱신 상한·다시 연결 동기화 문·수명 주기 수집·`flowOn` 순서·오류 본문 복사·AI 작업 요청 id·소비 0 응답·`FLAG_SECURE` 해제·R8 로그 제거는 문제 없음.
-- [ ] **회전 시 수정 시트 새 사진 삭제(중간~높음)**: Android 10 이상에서는 화면 정리 시점에 `isDestroyed`가 아직 거짓이라 회전 중에도 캐시 파일을 지워 복원 시 새 사진이 사라짐 → 구성 변경 중이면 먼저 보존, 시스템이 끝내지 않고 정리할 때도 보존
-- [ ] **처리 안 된 중복 키 로그(낮음~중간, 서버)**: Phase 119 이후 처리하지 않는 중복 키 충돌도 debug로만 남아 500의 원인을 알 수 없음 → 공통 변환은 경고 수준, 직접 처리하는 두 곳만 조용히
-- [ ] **사진 요청 동시 한도(낮음)**: 사진 클라이언트가 API와 같은 디스패처를 써 호스트당 16개 한도를 함께 씀 → 사진 전용 디스패처
-- [ ] **https 올림 포트(낮음)**: `http://host:80`을 `https://host:80`으로 바꿔 연결 실패 → 80 포트는 지움
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- [x] **회전 시 수정 시트 새 사진 삭제(중간~높음)**: Android 10 이상에서는 화면 정리 시점에 `isDestroyed`가 아직 거짓이라 회전 중에도 캐시 파일을 지워 복원 시 새 사진이 사라짐 → 구성 변경 중이면 먼저 보존, 시스템이 끝내지 않고 정리할 때도 보존
+  - 결과: `EditSheetPhotoFiles.shouldDeleteOnDispose`를 `!changingConfigurations && (finishing || !activityDestroyed)`로 바꾸고, `activityDestroyed`에 `isDestroyed` 또는 수명 주기 `DESTROYED`를 넘김. 테스트에 Android 10+ 회전(`isDestroyed` 거짓·구성 변경) 경우 추가.
+- [x] **처리 안 된 중복 키 로그(낮음~중간, 서버)**: Phase 119 이후 처리하지 않는 중복 키 충돌도 debug로만 남아 500의 원인을 알 수 없음 → 공통 변환은 경고 수준, 직접 처리하는 두 곳만 조용히
+  - 결과: `From<sqlx::Error>`의 중복 키 기록을 `warn`으로(제약 이름만, 값 없음). 응답은 그대로 500 `DatabaseError`.
+- [x] **사진 요청 동시 한도(낮음)**: 사진 클라이언트가 API와 같은 디스패처를 써 호스트당 16개 한도를 함께 씀 → 사진 전용 디스패처
+  - 결과: `@Named("media")` 클라이언트에 전용 `Dispatcher`(호스트당 6개).
+- [x] **https 올림 포트(낮음)**: `http://host:80`을 `https://host:80`으로 바꿔 연결 실패 → 80 포트는 지움
+  - 결과: `toSafeExternalHttpsUrl`이 `http`의 80 포트는 지우고 다른 포트는 그대로. `Phase123UrlPortTest` 추가.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+  - 결과: Android `testDebugUnitTest` 672개 통과·`assembleDebug` 성공, 서버 `cargo fmt --check`·`clippy -D warnings`·`cargo test` SQLite·PostgreSQL 각 355개 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1569,6 +1574,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 123 구현** — 수정 시트 새 사진 캐시 파일을 회전(Android 10+) 중에 지우지 않음, 처리 안 된 중복 키 충돌을 warn으로 기록, 사진 전용 디스패처(호스트당 6개), `http://…:80`을 https로 올릴 때 포트 제거. (`android/app/src/main/java/com/fridge/manager/core/media/EditSheetPhotoFiles.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `server/src/error.rs`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 123 등록(구현 전)** — Phase 116~121 회귀 검토: 회전 시 수정 시트 새 사진 삭제, 처리 안 된 중복 키 로그, 사진 요청 동시 한도, https 올림 포트. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 122 구현** — 문서를 코드와 맞춤(코드 변경 없음): API 명세 동기 AI 오류 상세(`stage`·`elapsed_ms`)·공통 오류 예시·부족 재료 이름 제어 문자(Phase 116 공백 치환)·`move-to-inventory` 1~50개·`AI_RATE_LIMITED` 판정·`NO_MENU_FOUND`·빠진 오류 코드(`MENU_RECOMMENDATION_NOT_FOUND`·`INVALID_INBOX_KEY`·`CATEGORY_CODE_GENERATION_FAILED`)·Phase 112·116·119 변경 이력·표에 붙은 목록 줄, 인증 문서 잠금 남은 시간(Phase 111), 장보기 문서 표 정리, `.env.example` 워커 `LOG_LEVEL`·`MEDIA_MAX_*` 주석, Android `targetSdk` 36, 테스트 전략 단위 77·통합 278·마이그레이션 `0016`·Phase 115 Android 병합 후 622·Phase 111 서버 기록. (`docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `server/.env.example`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 122 등록(구현 전)** — Phase 100~120 문서·코드 대조: API 명세 AI 오류 상세·재료 이름 규칙·이동 개수 한도·빠진 오류 코드, 잠금 남은 시간, 환경 변수 예시, Android `targetSdk`, 테스트 수 표. (`docs/01-planning/02-roadmap.md`)

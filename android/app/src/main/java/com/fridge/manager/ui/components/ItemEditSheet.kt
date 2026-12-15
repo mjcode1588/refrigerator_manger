@@ -139,7 +139,9 @@ fun ItemEditBottomSheet(
         onDispose {
             if (shown != null &&
                 EditSheetPhotoFiles.shouldDeleteOnDispose(
-                    activityDestroyed = activity?.isDestroyed ?: false,
+                    activityDestroyed = (activity?.isDestroyed ?: false) ||
+                        (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState ==
+                        androidx.lifecycle.Lifecycle.State.DESTROYED,
                     finishing = activity?.isFinishing ?: false,
                     changingConfigurations = activity?.isChangingConfigurations ?: false,
                 )
