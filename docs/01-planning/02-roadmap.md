@@ -1214,12 +1214,27 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **체크 연타 순서(낮음)**: 같은 품목 체크·해제를 빠르게 누르면 요청 순서가 뒤바뀔 수 있음 → 품목별로 차례대로 보냄(Phase 79 수량 버튼과 같은 방식)
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 103: 백업 서비스 멈춤, 받은 편지함 훅 신뢰 경계, CI에서 빠진 테스트, 백업 업로드·검증·배포 연기 시험 정확도 (운영 스크립트)
+2026-12-15 운영 스크립트 검토 결과입니다. Phase 74 백업·검증·보존 규칙은 문제 없음.
+- [ ] **백업 서비스 멈춤(중간)**: `oneshot` 서비스라 시작 제한 시간이 없어 `pg_dump`가 멈추면 이후 예약이 모두 건너뜀 → `TimeoutStartSec` 지정
+- [ ] **받은 편지함 훅 신뢰 경계(중간)**: 사용자가 보낸 의견 제목·진단 요약을 그대로 에이전트 시스템 메시지에 넣고, 입력의 `cwd`를 저장소 경로로 믿음 → 개수·파일 경로만 넣고, 저장소 경로는 스크립트 위치로 고정
+- [ ] **CI에서 빠진 OCI 설정 테스트(낮음~중간)**: CI에 `oci`·`cryptography`가 없어 `test_oci_backup_setup.py`가 항상 건너뜀 → PR 검사에서 설치
+- [ ] **업로드 토큰 노출·오류 숨김(낮음)**: PAR 주소가 curl 인자에 보이고 curl 오류를 버림 → 설정을 표준 입력으로 넘기고 오류는 토큰 가려 기록
+- [ ] **건너뛴 검증을 검증됨으로 표시(낮음)**: `verify_backup.sh`가 건너뛰어도 0으로 끝나 `.verified`가 생김 → 건너뜀은 별도 종료 코드, 0일 때만 표시
+- [ ] **배포 전 APK 연기 시험 정확도(낮음)**: 부팅 대기 실패를 무시, 다른 프로세스 충돌도 실패로 봄, `printf | grep -q` 파이프 오탐 → 부팅 실패 시 중단, 앱 프로세스 충돌만, here-string
+- [ ] **받은 편지함 조회 범위·설정 파일 경로(낮음)**: `OPEN`만 조회해 `IN_PROGRESS`가 다시 안 보임, `.env.local`을 현재 폴더 기준으로 읽음 → 둘 다 조회, 저장소 기준 경로
+- [ ] **수명 주기 규칙 덮어쓰기(낮음)**: 설정 스크립트가 버킷 수명 주기 정책 전체를 교체 → 기존 규칙과 합치고 같은 이름 규칙만 교체
+- [ ] **VM에 남는 PAR 파일(낮음)**: 설정 워크플로가 중간에 끝나면 `/tmp`에 PAR 파일이 남음 → 원격 스크립트 시작에 `trap`으로 삭제
+- [ ] **테스트**: `scripts/tests` 단위 테스트
+- 보류: 백업 실패 알림(`OnFailure`·감시 연동), 버킷 버전 관리(PAR로 기존 백업 덮어쓰기 방지 — 이전 버전 보관 비용·설정 변경이라 사용자 결정 필요)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 103 등록(구현 전)** — 운영 스크립트 검토: 백업 서비스 제한 시간, 받은 편지함 훅 신뢰 경계, CI의 OCI 설정 테스트, 업로드 토큰 인자 노출, 건너뛴 검증 표시, APK 연기 시험 정확도, 받은 편지함 조회 범위, 수명 주기 규칙 합치기, PAR 파일 정리. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 102 등록(구현 전)** — Android 로컬 DB·오프라인 동기화 검토: 지워진 품목 체크 404, 계속 거절되는 대기 체크가 새로고침을 막음, 끝난 품목 캐시 누적, 다른 가구 대기 체크, 체크 연타 순서. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 101 구현** — 재고 화면 `냉장고 이름 수정`을 방장만(구성원은 비활성·`방장만 변경할 수 있어요`, 역할 모르면 구성원), 카테고리 관리 시트 위·아래 버튼을 순서 바꾸기 진행 중 비활성, 진단 `hint`는 앱 예외만 원문·그 밖은 예외 종류와 호스트·IP 가린 원문(AI 메뉴·동기화 실패·시작 연결 확인). 테스트 7개 추가(전체 524개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase101Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/DiagnosticInterceptor.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/LaunchConnectionDiagnostics.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 101 등록(구현 전)** — 보류 소품목: 재고 화면 이름 변경 권한, 카테고리 순서 변경 중 버튼, 진단 힌트 원문. 서버 쿼리 성능 검토 결과 2인 가족 3년 규모에서 문제 없음(끝난 품목 목록 페이지 나눔·장소 쿼리 가구 조건·사용량 조회 열 축소는 낮음으로 보류). (`docs/01-planning/02-roadmap.md`)
