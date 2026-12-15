@@ -965,12 +965,43 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 통합 3개 추가, SQLite·PostgreSQL 각 289개 통과.
 - 보류: 종료 때 진행 중 작업을 기다렸다 정리(시작 때 정리로 대신), 여러 서버 인스턴스에서의 사용량 예약(현재 단일 인스턴스), AI 응답 본문 크기 상한
 
+### Phase 86: 새 장소 정렬 순서, 연쇄 삭제 기록 보존, 마지막 장소 삭제 안내, AI 워커 연동 보완 (서버)
+2026-12-15 Android 관리 화면·Python AI 워커 검토에서 확인한 서버 쪽 항목입니다.
+- [ ] **새 장소 정렬 순서(중간)**: 정렬 순서를 보내지 않은 새 장소가 모두 `0`이라 같은 순서끼리 겹쳐 앱의 위·아래 이동이 반대로 움직임 → 보내지 않으면 같은 상위의 마지막 순서 + 1(카테고리와 같은 규칙)
+- [ ] **연쇄 삭제 기록 보존(중간~높음)**: `cascade` 삭제가 소비·폐기된 품목까지 지워 월별 통계가 바뀜(앱 확인 문구는 보관 중 품목만 셈) → 끝난 품목은 지우는 트리 밖 상위 장소(없으면 다른 장소)로 옮기고, 옮길 곳이 없을 때만 함께 지움
+- [ ] **마지막 장소 삭제 안내(낮음)**: 장소가 하나뿐이고 끝난 기록만 있으면 앱은 "안전하게 삭제"라고 하는데 서버는 "하위 장소나 품목이 있어" `409` → `409 LAST_LOCATION`(마지막 보관 장소는 지울 수 없음)으로 구분
+- [ ] **AI 워커 비정상 종료 사용량(중간~높음)**: 워커가 메모리 부족 등으로 죽어 연결이 끊기거나 응답이 깨지면 사용량을 0으로 기록 → 요청을 보낸 뒤의 전송 오류·깨진 응답(사용량 없음)은 예약 추정치로 기록(연결 자체 실패는 제외)
+- [ ] **AI 워커 연동 값(낮음)**: 워커 토큰 앞뒤 공백을 서버만 그대로 보내 항상 `401`, 품목 2000개 초과·제한 시간 3600초 초과면 워커가 항상 `422`, 워커 오류 `details`의 원문(`hint`·`error_type`)이 사용자 오류에 그대로 실림 → 토큰 다듬기, 품목·제한 시간 상한 맞춤, 원문은 로그에만
+- [ ] **테스트**: `cargo test` SQLite·PostgreSQL
+
+### Phase 87: AI 워커 제한 시간·동시 실행·인증 보완 (Python 워커)
+2026-12-15 Python AI 워커(`legacy/fastapi-server`, `app.worker`) 검토에서 확인한 항목입니다.
+- [ ] **OpenAI 재시도로 제한 시간 초과(중간)**: 호출마다 남은 시간으로 제한하지만 SDK 재시도(`max_retries: 1`)로 남은 시간의 두 배까지 걸려 서버가 먼저 끊고 정확한 사용량을 잃음 → 제한 시간이 있으면 재시도 0회, 1~2초 여유
+- [ ] **Gemini·다이소 호출 제한 시간(중간~낮음)**: 고정 20초·5초라 마감 직전에 시작한 검색이 마감을 넘김 → 남은 시간과 설정값 중 작은 값, 재시도 사이 마감 확인
+- [ ] **동시 실행 제한(중간~낮음)**: 동시 실행 상한이 없어(스레드 40개) 384MB 컨테이너가 메모리 부족으로 죽으면 진행 중 작업이 모두 끊김 → 동시 실행 1~2개, 넘으면 `503 WORKER_BUSY`(서버는 빠른 경로로 대체), 마감은 요청을 받은 시각부터
+- [ ] **토큰 없는 로컬 기본값(낮음~중간)**: `APP_ENV=local`이고 토큰이 비면 인증 없이 `0.0.0.0`에서 열림 → 토큰이 없으면 로컬에서도 루프백 요청만 허용
+- [ ] **요청 본문 크기(낮음)**: 본문 전체를 읽은 뒤 검증 → `Content-Length` 상한(2MB)
+- [ ] **테스트**: `uv run pytest`(워커 테스트), `ruff check`
+- 보류: 동시 요청의 무료 Gemini 한도 합산(서버가 연구 호출을 예약하도록 바꾸는 큰 변경, 동시 실행 제한으로 완화)
+
+### Phase 88: 장소 순서 이동, 장소 아이콘 기본값, 사진 선택 순서, AI 가져오기 건너뛰기, 알림 권한 (Android)
+2026-12-15 Android 관리 화면·사진·AI 가져오기·알림 검토에서 확인한 항목입니다.
+- [ ] **장소 위·아래 이동(높음)**: 같은 순서 장소끼리 바꾸면 반대로 움직이거나 그대로, 두 번의 수정 요청 중 하나만 성공하면 어긋남, 연타 시 오래된 순서로 계산 → 형제 목록 전체를 0부터 다시 매겨 바뀐 것만 보내고 진행 중 연타 막음, 새 장소는 정렬 순서를 보내지 않음(서버가 마지막 + 1)
+- [ ] **장소 삭제 안내(중간)**: 함께 삭제 확인 문구가 보관 중 품목만 말함, 서버 `409`(비어 있지 않음·마지막 장소) 때 모순된 안내 → 문구 보완, `409`면 목록을 다시 받고 옮기기·함께 삭제 선택을 다시 보여 줌(마지막 장소는 지울 수 없다고 안내)
+- [ ] **장소 아이콘 기본값(중간)**: 아이콘이 없는 장소를 수정하면 `kitchen` 아이콘이 저장되고 아이콘을 지울 수 없음 → `기본(유형 따라)` 선택, 바뀐 경우에만 보내고 지울 때는 `null`을 명시
+- [ ] **사진 선택 순서(중간)**: 압축 중 삭제하면 사진이 되살아나고, 두 장을 연달아 고르면 늦게 끝난 사진이 남음 → 선택마다 번호를 두고 오래된 결과 버림
+- [ ] **카메라·갤러리 실행 실패(중간~낮음)**: 카메라 앱이 없거나 정책으로 막히면 앱이 종료됨 → 실행 예외를 잡아 안내하고 임시 파일 삭제, 시작 때 하루 지난 카메라 임시 파일 정리
+- [ ] **AI 가져오기 건너뛰기(중간~낮음)**: `다음 품목: X [건너뛰기]`가 X가 아니라 지금 입력 중인 품목을 버림, 이름이 같은 장소가 여럿이면 첫 장소에만 넣음 → 문구를 `이 품목 건너뛰기`로, 장소는 전체 경로로 먼저 맞춤
+- [ ] **알림 권한 첫 거절(낮음~중간)**: 권한 창을 바깥 눌러 닫으면 `설정 열기`만 보임 → 한 번 더 요청하고, 그래도 거절이면 설정 안내
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 86·87·88 등록(구현 전)** — Android 관리 화면·사진·AI 가져오기·알림 검토와 Python AI 워커 검토: 새 장소 정렬 순서·연쇄 삭제 기록 보존·마지막 장소·워커 사용량·연동 값(서버), 워커 제한 시간·동시 실행·인증(Python), 장소 이동·아이콘·사진 선택·건너뛰기·알림 권한(Android). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 85 구현** — 서버 시작 때 멈춘 AI 추천 작업 정리, 단건·목록 조회 정리, 동기 요청 분리 실행, 시간 초과 예약 추정치, 진행 단계 덮어쓰기 방지, 실패 메시지 원문 제거. `cargo test` SQLite·PostgreSQL 각 289개 통과. (`server/src/routes/menu_recommendations.rs`, `server/src/main.rs`, `server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/tests/ai_menu_api.rs`, `server/tests/ai_menu_agent.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 84 구현** — 연결 화면 `저장된 목록 보기`(강제 업데이트 제외)·연결 상태 배너, 연결 화면 실패 상태도 네트워크 복구 때 자동 재확인, 로그인 직후 가구 확인 실패면 세션 삭제·안내와 가구 다시 확인·`다시 확인`·`로그아웃`, 내보내진 가구 감지(목록에 없음·`403`) 시 저장 데이터 삭제 후 다른 가구 또는 가구 선택 단계, 진행 중 AI 추천 이어서 확인(사용량 중복 방지)·`(n/3)` 기준 통일, 보조 새로고침 현재 가구 확인·전환 시 즉시 취소, 카테고리 목록 변경 번호, 필터 초기화 검색어·KST 자정 갱신·고른 추천 유지. JVM 테스트 17개 추가(전체 404개). (`android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase84Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/LaunchConnectionGateScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/MenuRecommendationResume.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 85 등록(구현 전)** — 서버 AI 메뉴 추천 작업 흐름 검토: 배포·재시작 뒤 멈춘 작업, 동기 요청 취소, 시간 초과 사용량, 늦은 진행 단계, 오류 원문 노출. (`docs/01-planning/02-roadmap.md`)
