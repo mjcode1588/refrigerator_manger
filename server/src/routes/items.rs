@@ -707,9 +707,12 @@ pub struct PhotoUploadUrlResponse {
 
 async fn create_photo_upload_url(
     State(state): State<AppState>,
+    crate::extract::ClientIp(ip): crate::extract::ClientIp,
     member: HouseholdMember,
     ApiJson(body): ApiJson<PhotoUploadUrlRequest>,
 ) -> AppResult<Json<PhotoUploadUrlResponse>> {
+    // Phase 129: 발급도 IP당 분당 상한 (업로드 `PUT` 과 별도 버킷).
+    state.check_rate_limit(crate::rate_limit::Bucket::MediaUploadUrl, &ip)?;
     // Phase 108: 업로드(`PUT /media/...`)와 같은 설정 값으로 검사한다 (운영자가 한도를 낮추면 발급 단계에서 거절).
     let max_detail = i64::try_from(state.settings.media_max_detail_bytes).unwrap_or(i64::MAX);
     let max_thumb = i64::try_from(state.settings.media_max_thumb_bytes).unwrap_or(i64::MAX);
@@ -740,6 +743,20 @@ async fn create_photo_upload_url(
     let (detail, thumb) = generate_item_image_keys(member.household_id);
     // Phase 62: 발급 기록 — 발급된 키만 업로드·품목 연결을 허용한다.
     let mut tx = state.db.begin().await?;
+    // Phase 129: 가구당 미사용 키·사진 수 상한. 같은 가구의 동시 발급은 잠금으로 직렬화해 상한을 넘지 않게 한다.
+    crate::services::household_lock::lock_household(
+        &mut tx,
+        member.household_id,
+        crate::services::household_lock::HouseholdLockScope::MediaUploads,
+    )
+    .await?;
+    crate::services::media::check_media_issue_quota(
+        &mut tx,
+        &state.settings,
+        member.household_id,
+        2,
+    )
+    .await?;
     record_issued_media_keys(
         &mut tx,
         member.household_id,

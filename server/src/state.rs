@@ -18,6 +18,10 @@ pub struct AppState {
     pub ai: Arc<crate::ai::AiServices>,
     /// Phase 90: 비밀번호 해시·검증 동시 실행 상한 (`AUTH_HASH_MAX_CONCURRENCY`)
     pub auth_hash_permits: Arc<tokio::sync::Semaphore>,
+    /// Phase 129: 앱 전체 동시 처리 요청 상한 (`SERVER_MAX_CONCURRENT_REQUESTS`, `/health` 제외)
+    pub request_permits: Arc<tokio::sync::Semaphore>,
+    /// Phase 129: `/health` 의 DB 확인 결과 캐시
+    pub health_cache: Arc<crate::routes::health::HealthDbCache>,
 }
 
 impl AppState {
@@ -31,8 +35,15 @@ impl AppState {
         let auth_hash_permits = Arc::new(tokio::sync::Semaphore::new(
             settings.auth_hash_max_concurrency.max(1),
         ));
+        let request_permits = Arc::new(tokio::sync::Semaphore::new(
+            settings
+                .server_max_concurrent_requests
+                .min(tokio::sync::Semaphore::MAX_PERMITS),
+        ));
         AppState {
             auth_hash_permits,
+            request_permits,
+            health_cache: Arc::default(),
             settings,
             db,
             rate_limiter: Arc::new(RateLimiter::default()),

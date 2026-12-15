@@ -421,38 +421,109 @@ pub async fn release_media_keys(
     Ok(deletable)
 }
 
+/// Phase 129: 미사용 업로드 키 정리 한 번에 다루는 행 수 (행이 많아도 메모리·트랜잭션 크기 고정).
+pub const MEDIA_UPLOAD_CLEANUP_BATCH: i64 = 500;
+
 /// 만료 후 `MEDIA_UPLOAD_UNCLAIMED_GRACE_HOURS` 가 지나도록 품목에 쓰이지 않은 업로드 키와 파일을 지운다.
 /// Phase 56 과 같이 DB 커밋 뒤 파일을 지운다. 품목이 키를 가리키고 있으면(기록 불일치) 지우지 않는다.
+/// Phase 129: 키 순으로 `MEDIA_UPLOAD_CLEANUP_BATCH` 개씩 나눠 묶음마다 따로 커밋한다.
 pub async fn cleanup_unclaimed_media_uploads(db: &Db, settings: &Settings) -> AppResult<u64> {
     let cutoff = utc_now() - Duration::hours(MEDIA_UPLOAD_UNCLAIMED_GRACE_HOURS);
-    let mut tx = db.begin().await?;
-    let rows = tx
-        .fetch_all(
-            "SELECT key FROM media_uploads WHERE claimed_item_id IS NULL AND expires_at < $1 \
-             AND key NOT IN (SELECT detail_image_key FROM items WHERE detail_image_key IS NOT NULL \
-             UNION SELECT thumb_image_key FROM items WHERE thumb_image_key IS NOT NULL) ORDER BY key",
-            params![cutoff],
-        )
-        .await?;
-    let mut keys = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let key: String = r.get("key")?;
-        // 그사이 품목에 연결된 키는 지우지 않는다 (PostgreSQL 은 연결 중인 행 잠금이 풀릴 때까지 기다림).
-        let deleted = tx
-            .execute(
-                "DELETE FROM media_uploads WHERE key = $1 AND claimed_item_id IS NULL",
-                params![&key],
+    let mut after = String::new();
+    let mut total: u64 = 0;
+    loop {
+        let mut tx = db.begin().await?;
+        let rows = tx
+            .fetch_all(
+                "SELECT key FROM media_uploads WHERE claimed_item_id IS NULL AND expires_at < $1 \
+                 AND key > $2 \
+                 AND key NOT IN (SELECT detail_image_key FROM items WHERE detail_image_key IS NOT NULL \
+                 UNION SELECT thumb_image_key FROM items WHERE thumb_image_key IS NOT NULL) \
+                 ORDER BY key LIMIT $3",
+                params![cutoff, &after, MEDIA_UPLOAD_CLEANUP_BATCH],
             )
             .await?;
-        if deleted > 0 {
-            keys.push(key);
+        let fetched = rows.len();
+        let mut keys = Vec::with_capacity(fetched);
+        for r in &rows {
+            let key: String = r.get("key")?;
+            after.clone_from(&key);
+            // 그사이 품목에 연결된 키는 지우지 않는다 (PostgreSQL 은 연결 중인 행 잠금이 풀릴 때까지 기다림).
+            let deleted = tx
+                .execute(
+                    "DELETE FROM media_uploads WHERE key = $1 AND claimed_item_id IS NULL",
+                    params![&key],
+                )
+                .await?;
+            if deleted > 0 {
+                keys.push(key);
+            }
+        }
+        tx.commit().await?;
+        for key in &keys {
+            remove_media_file_logged(settings, key).await;
+        }
+        total += keys.len() as u64;
+        if (fetched as i64) < MEDIA_UPLOAD_CLEANUP_BATCH {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    Ok(total)
+}
+
+/// Phase 129: 사진 업로드 주소 발급 전 가구 할당량 확인 (같은 트랜잭션에서 키를 기록한다).
+///
+/// - 아직 품목에 쓰이지 않은 유효한(만료 전) 키가 이번 발급분(2개)을 더해 상한을 넘으면
+///   `409 MEDIA_UPLOAD_LIMIT_REACHED`.
+/// - 사진(상세·미리보기 중 하나라도)이 있는 품목 수가 상한 이상이면 `409 MEDIA_QUOTA_EXCEEDED`.
+///
+/// 상한이 0 이하이면 그 검사를 하지 않는다.
+pub async fn check_media_issue_quota(
+    tx: &mut Tx,
+    settings: &Settings,
+    household_id: i64,
+    new_keys: i64,
+) -> AppResult<()> {
+    let pending_cap = settings.media_max_pending_keys_per_household;
+    if pending_cap > 0 {
+        let pending: i64 = tx
+            .fetch_one(
+                "SELECT COUNT(*) AS n FROM media_uploads WHERE household_id = $1 \
+                 AND claimed_item_id IS NULL AND expires_at > $2",
+                params![household_id, utc_now()],
+            )
+            .await?
+            .get("n")?;
+        if pending + new_keys > pending_cap {
+            return Err(AppError::new(
+                "MEDIA_UPLOAD_LIMIT_REACHED",
+                "아직 끝나지 않은 사진 올리기가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+                409,
+            ));
         }
     }
-    tx.commit().await?;
-    for key in &keys {
-        remove_media_file_logged(settings, key).await;
+    let photo_cap = settings.media_max_photos_per_household;
+    if photo_cap > 0 {
+        let photos: i64 = tx
+            .fetch_one(
+                "SELECT COUNT(*) AS n FROM items WHERE household_id = $1 \
+                 AND (detail_image_key IS NOT NULL OR thumb_image_key IS NOT NULL)",
+                params![household_id],
+            )
+            .await?
+            .get("n")?;
+        if photos >= photo_cap {
+            return Err(AppError::new(
+                "MEDIA_QUOTA_EXCEEDED",
+                format!(
+                    "냉장고에 저장할 수 있는 사진 수({photo_cap}장)를 넘었습니다. 다 쓴 품목을 정리하거나 사진을 지운 뒤 다시 시도해 주세요."
+                ),
+                409,
+            ));
+        }
     }
-    Ok(keys.len() as u64)
+    Ok(())
 }
 
 #[cfg(test)]

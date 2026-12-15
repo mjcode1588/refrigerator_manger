@@ -1634,11 +1634,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 129: 남용 방지 2 — 사진 업로드 할당량, 정리 작업 확대, 동시 요청 상한·상태 확인, 리프레시 토큰 상한 (서버)
 2026-12-15 서버 남용 방지 점검 결과의 나머지입니다.
-- [ ] **사진 업로드 할당량(높음)**: 업로드 주소 발급에 속도 제한·할당량이 없고 저장 용량 제한도 없어 탈취된 계정이 디스크(46GB, Postgres와 공유)를 채울 수 있음, 미사용 키 정리가 한 번에 전부 읽음 → 발급에 속도 제한, 가구당 미사용 키 20개, 가구당 사진 2000장 상한, 미사용 정리 500개씩 반복
-- [ ] **정리 작업 확대(중간)**: 활동 기록·닫힌 의견이 영원히 쌓임 → 활동 기록 365일, 처리 완료 의견 365일 보존 뒤 나눠서 삭제
-- [ ] **동시 요청 상한·상태 확인(중간)**: 앱 수준 동시 요청 상한·과부하 차단이 없고 DB 연결 대기가 30초, 인증 없는 `/health`가 매번 DB 조회 → 동시 요청 상한(초과 시 503), 연결 대기 10초, `/health` DB 확인 결과 몇 초 캐시
-- [ ] **리프레시 토큰 상한(낮음)**: 로그인마다 리프레시 토큰 행이 생겨 사용자당 제한 없음 → 사용자당 살아 있는 토큰 20개, 넘으면 가장 오래된 것 폐기
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- [x] **사진 업로드 할당량(높음)**: 업로드 주소 발급에 속도 제한·할당량이 없고 저장 용량 제한도 없어 탈취된 계정이 디스크(46GB, Postgres와 공유)를 채울 수 있음, 미사용 키 정리가 한 번에 전부 읽음 → 발급에 속도 제한, 가구당 미사용 키 20개, 가구당 사진 2000장 상한, 미사용 정리 500개씩 반복
+  - 결과: `photo-upload-url`에 새 버킷 `media_upload_url`(IP당 분당 `RATE_LIMIT_MEDIA_UPLOAD_URL_PER_MINUTE`, 기본 20, 업로드 `PUT`과 별도). 발급 트랜잭션에서 가구 잠금(`HouseholdLockScope::MediaUploads`, PostgreSQL) 뒤 품목에 쓰이지 않은 만료 전 키가 이번 2개를 더해 `MEDIA_MAX_PENDING_KEYS_PER_HOUSEHOLD`(기본 20 = 사진 10장)를 넘으면 `409 MEDIA_UPLOAD_LIMIT_REACHED`, 사진(상세·미리보기 중 하나라도) 있는 품목이 `MEDIA_MAX_PHOTOS_PER_HOUSEHOLD`(기본 2000) 이상이면 `409 MEDIA_QUOTA_EXCEEDED`(한국어 문구에 상한, `0`이면 끔, `check_media_issue_quota`). 미사용 키 정리는 키 순으로 500개씩 읽고 묶음마다 커밋(`MEDIA_UPLOAD_CLEANUP_BATCH`).
+- [x] **정리 작업 확대(중간)**: 활동 기록·닫힌 의견이 영원히 쌓임 → 활동 기록 365일, 처리 완료 의견 365일 보존 뒤 나눠서 삭제
+  - 결과: `services/retention.rs` — 주기 정리(`run_cleanup_once`)가 `ACTIVITY_LOG_RETENTION_DAYS`(기본 365)보다 오래된 활동 기록과, `DONE`으로 바뀐 뒤(`updated_at`) `FEATURE_REQUEST_RETENTION_DAYS`(기본 365)가 지난 의견을 500행씩(묶음마다 커밋) 지우고 건수를 로그로 남김(`0` 이하면 끔). 의견 상태는 `OPEN`·`IN_PROGRESS`·`DONE`뿐이라 `DONE`만 지움. 두 표를 가리키는 외래 키는 없고 활동 기록은 목록 조회에만 쓰임.
+- [x] **동시 요청 상한·상태 확인(중간)**: 앱 수준 동시 요청 상한·과부하 차단이 없고 DB 연결 대기가 30초, 인증 없는 `/health`가 매번 DB 조회 → 동시 요청 상한(초과 시 503), 연결 대기 10초, `/health` DB 확인 결과 몇 초 캐시
+  - 결과: `/health`를 뺀 API 라우터에 `tower` 과부하 차단(`LoadShedLayer`) + 전역 동시 처리 상한(`GlobalConcurrencyLimitLayer`, 경로마다 복제되지 않게 `AppState.request_permits` 세마포어 공유)을 걸어, `SERVER_MAX_CONCURRENT_REQUESTS`(기본 64, `0`이면 끔)개가 처리 중이면 기다리지 않고 `503 SERVER_BUSY`(표준 오류 본문, 한국어 문구). `tower`에 `limit`·`load-shed`·`util` 기능 추가. PostgreSQL 연결 대기(`acquire_timeout`) 30초 → 10초. `/health` DB 확인 결과를 5초 캐시(`HealthDbCache`, 만료 순간 몰린 요청도 확인은 한 번, 응답 모양 그대로).
+- [x] **리프레시 토큰 상한(낮음)**: 로그인마다 리프레시 토큰 행이 생겨 사용자당 제한 없음 → 사용자당 살아 있는 토큰 20개, 넘으면 가장 오래된 것 폐기
+  - 결과: 토큰 발급(가입·로그인·체험 로그인·갱신·유예 재발급 공통 `issue_tokens_with_id`) 뒤 사용자 잠금(Phase 65) 안에서 살아 있는 토큰을 id 순 최신 20개만 남기고 폐기하며 `replaced_by_id = 0`(상한 폐기 표시, 스키마 변경 없음)으로 기록. 그 토큰을 나중에 보내면 Phase 76 유예 재발급(후속 토큰 없음)·Phase 65 재사용 전체 폐기 대신 `401 INVALID_REFRESH_TOKEN`만 줌. 회전·로그아웃으로 폐기된 토큰의 재사용 처리는 그대로.
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+  - 결과: `phase129_abuse.rs` 통합 9개 추가. `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings` 통과, SQLite·PostgreSQL 16 각 365개 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1646,6 +1651,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 129 구현** — 사진 업로드 주소 발급 IP당 분당 20회·가구당 미사용 키 20개(`409 MEDIA_UPLOAD_LIMIT_REACHED`)·사진 있는 품목 2000개(`409 MEDIA_QUOTA_EXCEEDED`), 미사용 키 정리 500개씩, 활동 기록·처리 완료 의견 365일 보존 정리(500행씩), 동시 요청 상한 64(`503 SERVER_BUSY`, `/health` 제외)·PostgreSQL 연결 대기 10초·`/health` DB 확인 5초 캐시, 사용자당 리프레시 토큰 20개(상한 폐기 토큰 재사용은 `401`만). 서버 SQLite·PostgreSQL 각 365개 통과. (`server/src/routes/items.rs`, `server/src/services/media.rs`, `server/src/services/retention.rs`, `server/src/jobs.rs`, `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/auth.rs`, `server/src/config.rs`, `server/tests/phase129_abuse.rs`)
 - **2026-12-15**: **Phase 129 등록(구현 전)** — 남용 방지 2: 사진 업로드 할당량, 정리 작업 확대(활동·의견), 동시 요청 상한·상태 확인 캐시, 리프레시 토큰 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 128 등록(구현 전)** — 남용 방지 1: 장소 개수·깊이, 품목·묶음·카테고리·초대 코드 상한, 끝난 품목 목록 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 127 구현** — E2E 스크립트의 리프레시 재사용 검사를 Phase 76 유예 규칙(유예 안 재사용은 200 재발급)과 맞춤. 로컬 SQLite 서버에서 73/73 통과. (`scripts/e2e_api.py`, `docs/04-guides/03-testing-strategy.md`)
