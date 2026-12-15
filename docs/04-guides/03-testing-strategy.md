@@ -455,6 +455,14 @@ cd server && cargo test
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다.
 - 화면(입력 유지·시트 안 오류 문구·체크 행 접근성·회전 유지)은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
 
+### 3.37 설정 화면 이름 상한·시트 대상 id 찾기·편집 창 닫기·구성원 수 표기·행 버튼 설명·삭제 진행 중 막기 테스트 (Phase 114, `src/test`)
+
+- **`Phase114PoliciesTest`(10개, 순수 JVM)**: `SettingsNameLimits` — 카테고리 50·장소 100 코드 포인트 자르기(서로게이트 쌍 유지), 서버 상한(`routes/categories.rs`·`routes/locations.rs`)과 같은 값. `SheetTargetLookup` — id로 지금 목록에서 찾기(이름이 바뀌면 새 값), 저장한 id가 목록에 없을 때만 `isGone`. `EditorDialogResult` — 성공(`null`)일 때만 닫기, 수정 창은 같은 대상이 열려 있을 때만 닫기. `SettingsCountLabels` — 구성원 수 모르면 `가족 –명`, `최근 N건`. `RowActionLabels` — 위로·아래로·수정·삭제·하위 추가·메모 삭제·색상 설명에 이름, 마지막 장소 삭제 불가 이유.
+- **`Phase114InFlightIdsTest`(3개, 순수 JVM)**: `InFlightIds` — 같은 id 다시 시작 무시, 다른 id는 따로 진행, 끝내면 다시 시작 가능(진행 중이 아닌 id 끝내기도 안전).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase114*'`
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다.
+- 화면(결과 콜백으로 창 닫기·창 안 문구·회전 유지·확인 창·스위치 행 `toggleable`·견본 라디오 역할)은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -534,6 +542,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 114 반영(Android)** — 3.37절 신설(13개: `Phase114PoliciesTest` 10, `Phase114InFlightIdsTest` 3). 전체 `testDebugUnitTest` 614개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase114PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase114InFlightIdsTest.kt`)
 - **2026-12-15**: **Phase 113 반영(Android)** — 3.36절 신설(15개: `Phase113PoliciesTest` 13, `Phase113ChunkedMoveTest` 2), `Phase92PoliciesTest` 수량 표기 기대값 수정(`2 개`→`2개`). 전체 `testDebugUnitTest` 601개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase113PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase113ChunkedMoveTest.kt`)
 - **2026-12-15**: **Phase 112 반영(서버)** — 3.35절 신설(21개: `tests/phase112_ai.rs`). `ai_llm_clients.rs` 스키마 불일치 검사·`ai_menu_agent.rs` 연결 실패 추정치 검사 수정. SQLite·PostgreSQL 각 339개 통과. (`server/tests/phase112_ai.rs`, `server/tests/ai_support/mod.rs`)
 - **2026-12-15**: **Phase 111 반영(Android)** — 3.34절 신설(14개: `Phase111PoliciesTest`·`Phase111ValidationErrorMessagesTest`·`Phase111ValidationErrorRepositoryTest`). 전체 `testDebugUnitTest` 586개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase111PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase111ValidationErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase111ValidationErrorRepositoryTest.kt`)

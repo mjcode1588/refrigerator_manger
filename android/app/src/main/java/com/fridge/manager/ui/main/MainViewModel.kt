@@ -776,13 +776,22 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /** Phase 114: 삭제 요청 중인 의견 메모 id. 같은 id 로 다시 누르면 무시한다(두 번 보내지 않음). */
+    private val deletingFeatureRequests = InFlightIds()
+    val deletingFeatureRequestIds: StateFlow<Set<Long>> = deletingFeatureRequests.ids
+
     fun deleteFeatureRequest(feedbackId: Long) = viewModelScope.launch {
-        runCatchingCancellable {
-            repository.deleteFeatureRequest(feedbackId)
-            _featureRequests.value = _featureRequests.value.filterNot { it.id == feedbackId }
-            _message.value = "메모를 삭제했습니다."
-        }.onFailure { err ->
-            _message.value = readableError(err, "메모 삭제에 실패했습니다.")
+        if (!deletingFeatureRequests.tryStart(feedbackId)) return@launch
+        try {
+            runCatchingCancellable {
+                repository.deleteFeatureRequest(feedbackId)
+                _featureRequests.value = _featureRequests.value.filterNot { it.id == feedbackId }
+                _message.value = "메모를 삭제했습니다."
+            }.onFailure { err ->
+                _message.value = readableError(err, "메모 삭제에 실패했습니다.")
+            }
+        } finally {
+            deletingFeatureRequests.finish(feedbackId)
         }
     }
 
@@ -1282,17 +1291,28 @@ class MainViewModel @Inject constructor(
         onResult(outcome.error)
     }
 
+    /** Phase 114: [onResult] 로 결과를 알린다(성공 `null`, 실패 문구). 화면은 성공했을 때만 창을 닫는다. */
     fun createCategory(
         name: String,
         icon: String?,
         colorHex: String?,
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         runCatchingCancellable {
             repository.createCategory(hhId, name = name, icon = icon, colorHex = colorHex)
+            onResult(null)
             refreshAfterChange(hhId, categories = true)
             _message.value = "카테고리를 추가했습니다."
-        }.onFailure { _message.value = readableError(it, "카테고리 추가에 실패했습니다.") }
+        }.onFailure {
+            val text = readableError(it, "카테고리 추가에 실패했습니다.")
+            _message.value = text
+            onResult(text)
+        }
     }
 
     fun updateCategory(
@@ -1301,8 +1321,14 @@ class MainViewModel @Inject constructor(
         icon: String?,
         colorHex: String?,
         sortOrder: Int? = null,
+        // Phase 114: 결과 콜백(성공 `null`, 실패 문구)
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         runCatchingCancellable {
             repository.updateCategory(
                 householdId = hhId,
@@ -1312,9 +1338,14 @@ class MainViewModel @Inject constructor(
                 colorHex = colorHex,
                 sortOrder = sortOrder,
             )
+            onResult(null)
             refreshAfterChange(hhId, categories = true)
             _message.value = "카테고리를 수정했습니다."
-        }.onFailure { _message.value = readableError(it, "카테고리 수정에 실패했습니다.") }
+        }.onFailure {
+            val text = readableError(it, "카테고리 수정에 실패했습니다.")
+            _message.value = text
+            onResult(text)
+        }
     }
 
     /** Phase 88: 순서 바꾸기 진행 중 연타 방지(카테고리·장소 공용 — 하나씩 처리). */
@@ -1362,13 +1393,24 @@ class MainViewModel @Inject constructor(
         icon: String? = null,
         // Phase 88: 보내지 않으면 서버가 같은 상위의 마지막 순서 + 1 로 정한다(Phase 86)
         sortOrder: Int? = null,
+        // Phase 114: 결과 콜백(성공 `null`, 실패 문구) — 화면은 성공했을 때만 창을 닫는다
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         runCatchingCancellable {
             repository.createLocation(hhId, parentId, name, storageType, icon, sortOrder)
+            onResult(null)
             refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 추가했습니다."
-        }.onFailure { _message.value = readableError(it, "보관 장소 추가에 실패했습니다.") }
+        }.onFailure {
+            val text = readableError(it, "보관 장소 추가에 실패했습니다.")
+            _message.value = text
+            onResult(text)
+        }
     }
 
     fun updateLocation(
@@ -1379,8 +1421,14 @@ class MainViewModel @Inject constructor(
         storageType: String?,
         icon: String?,
         sortOrder: Int? = null,
+        // Phase 114: 결과 콜백(성공 `null`, 실패 문구)
+        onResult: (error: String?) -> Unit = {},
     ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        val hhId = tokenStorage.getCurrentHouseholdId()
+        if (hhId == null) {
+            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launch
+        }
         runCatchingCancellable {
             repository.updateLocation(
                 householdId = hhId,
@@ -1395,9 +1443,14 @@ class MainViewModel @Inject constructor(
                     sortOrder = sortOrder,
                 ),
             )
+            onResult(null)
             refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 수정했습니다."
-        }.onFailure { _message.value = readableError(it, "보관 장소 수정에 실패했습니다.") }
+        }.onFailure {
+            val text = readableError(it, "보관 장소 수정에 실패했습니다.")
+            _message.value = text
+            onResult(text)
+        }
     }
 
     /** Phase 88: [swapCategoryOrder] 와 같은 규칙으로 같은 상위 장소 안에서 순서를 바꾼다. */

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,12 +29,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.feedback.FeedbackDraft
 import com.fridge.manager.domain.model.FeatureRequestItem
+import com.fridge.manager.ui.main.RowActionLabels
+import com.fridge.manager.ui.main.SheetTargetLookup
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 
@@ -61,11 +65,20 @@ fun FeatureRequestBottomSheet(
     onSubmit: (category: String, title: String, content: String, onSuccess: () -> Unit) -> Unit,
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit,
+    // Phase 114: 삭제 요청 중인 메모 id(뷰모델이 같은 id 반복 요청을 무시) — 그동안 삭제 버튼을 막는다
+    deletingIds: Set<Long> = emptySet(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var category by remember { mutableStateOf("FEATURE") }
-    var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
+    // Phase 114: 회전에도 쓰던 글을 지킨다
+    var category by rememberSaveable { mutableStateOf("FEATURE") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var content by rememberSaveable { mutableStateOf("") }
+    // Phase 114: 메모 삭제 확인 창(id 저장, 목록에서 사라지면 닫음)
+    var confirmDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val confirmDeleteItem = SheetTargetLookup.find(items, confirmDeleteId) { it.id }
+    LaunchedEffect(items, confirmDeleteId) {
+        if (SheetTargetLookup.isGone(items, confirmDeleteId) { it.id }) confirmDeleteId = null
+    }
 
     LaunchedEffect(Unit) {
         onRefresh()
@@ -229,12 +242,13 @@ fun FeatureRequestBottomSheet(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { onDelete(item.id) },
+                                        onClick = { confirmDeleteId = item.id },
+                                        enabled = item.id !in deletingIds,
                                         modifier = Modifier.size(28.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "삭제",
+                                            contentDescription = RowActionLabels.deleteMemo(item.title),
                                             tint = FreshKitchenColors.TextMuted,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -257,5 +271,33 @@ fun FeatureRequestBottomSheet(
                 }
             }
         }
+    }
+
+    confirmDeleteItem?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteId = null },
+            containerColor = FreshKitchenColors.SurfaceWhite,
+            title = { Text("메모를 삭제할까요?") },
+            text = { Text("'${target.title}' 메모를 서버에서 지웁니다. 되돌릴 수 없어요.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(target.id)
+                        confirmDeleteId = null
+                    },
+                    enabled = target.id !in deletingIds,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FreshKitchenColors.ExpiredText,
+                    ),
+                ) {
+                    Text("삭제")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteId = null }) {
+                    Text("취소")
+                }
+            },
+        )
     }
 }

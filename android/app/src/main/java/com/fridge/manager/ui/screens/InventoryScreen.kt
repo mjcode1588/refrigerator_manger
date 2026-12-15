@@ -221,7 +221,14 @@ fun InventoryScreen(
     onRefresh: () -> Unit = {},
     onSwitchHousehold: (Long) -> Unit,
     onUpdateHouseholdName: (String) -> Unit,
-    onCreateLocation: (parentId: Long?, name: String, storageType: String, icon: String?) -> Unit,
+    // Phase 114: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 창을 닫는다
+    onCreateLocation: (
+        parentId: Long?,
+        name: String,
+        storageType: String,
+        icon: String?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
     onUpdateLocation: (
         locationId: Long,
         parentId: Long?,
@@ -229,6 +236,7 @@ fun InventoryScreen(
         name: String?,
         storageType: String?,
         icon: String?,
+        onResult: (String?) -> Unit,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     // Phase 88: 마지막 인자는 `409 LOCATION_NOT_EMPTY` 때 삭제 방식을 다시 고르게 하는 콜백

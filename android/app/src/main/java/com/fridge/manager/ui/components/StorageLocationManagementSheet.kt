@@ -41,20 +41,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.ui.main.EditorDialogResult
 import com.fridge.manager.ui.main.LocationDeleteCopy
 import com.fridge.manager.ui.main.LocationDeleteFailure
 import com.fridge.manager.ui.main.LocationIconChange
+import com.fridge.manager.ui.main.RowActionLabels
+import com.fridge.manager.ui.main.SettingsNameLimits
+import com.fridge.manager.ui.main.SheetTargetLookup
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 
@@ -102,7 +111,14 @@ fun StorageLocationManagementBottomSheet(
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
     onDismiss: () -> Unit,
-    onCreateLocation: (parentId: Long?, name: String, storageType: String, icon: String?) -> Unit,
+    // Phase 114: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 창을 닫는다
+    onCreateLocation: (
+        parentId: Long?,
+        name: String,
+        storageType: String,
+        icon: String?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
     onUpdateLocation: (
         locationId: Long,
         parentId: Long?,
@@ -110,6 +126,7 @@ fun StorageLocationManagementBottomSheet(
         name: String?,
         storageType: String?,
         icon: String?,
+        onResult: (String?) -> Unit,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     onDeleteLocation: (locationId: Long, strategy: String, moveToLocationId: Long?, onNotEmpty: () -> Unit) -> Unit,
@@ -124,12 +141,27 @@ fun StorageLocationManagementBottomSheet(
         }
     }
 
-    var addParentId by remember { mutableStateOf<Long?>(null) }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingLocation by remember { mutableStateOf<StorageLocationNode?>(null) }
-    var deletingLocation by remember { mutableStateOf<StorageLocationNode?>(null) }
+    // Phase 114: 회전에도 열린 창을 유지한다. 객체 대신 id 를 저장하고 지금 목록에서 찾는다(없으면 닫음)
+    var addParentId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var editingLocationId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingLocationId by rememberSaveable { mutableStateOf<Long?>(null) }
     // Phase 88: 서버가 `409 LOCATION_NOT_EMPTY` 로 거절해 다시 연 삭제 대화상자(옮기기·함께 삭제를 보여 줌)
-    var deleteNeedsStrategy by remember { mutableStateOf(false) }
+    var deleteNeedsStrategy by rememberSaveable { mutableStateOf(false) }
+    val editingLocation = SheetTargetLookup.find(flatLocations, editingLocationId) { it.id }
+    val deletingLocation = SheetTargetLookup.find(flatLocations, deletingLocationId) { it.id }
+    LaunchedEffect(flatLocations, editingLocationId, deletingLocationId, addParentId, showAddDialog) {
+        if (SheetTargetLookup.isGone(flatLocations, editingLocationId) { it.id }) editingLocationId = null
+        if (SheetTargetLookup.isGone(flatLocations, deletingLocationId) { it.id }) {
+            deletingLocationId = null
+            deleteNeedsStrategy = false
+        }
+        // 하위 추가 대상 상위 장소가 사라졌으면 추가 창도 닫는다
+        if (showAddDialog && SheetTargetLookup.isGone(flatLocations, addParentId) { it.id }) {
+            showAddDialog = false
+            addParentId = null
+        }
+    }
     // Phase 88: 장소가 하나뿐이면 삭제를 막는다(서버도 `409 LAST_LOCATION`)
     val canDeleteAny = LocationDeleteFailure.canDelete(flatLocations.size)
 
@@ -254,7 +286,7 @@ fun StorageLocationManagementBottomSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.ArrowUpward,
-                                        contentDescription = "위로",
+                                        contentDescription = RowActionLabels.moveUp(loc.name),
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -269,7 +301,7 @@ fun StorageLocationManagementBottomSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.ArrowDownward,
-                                        contentDescription = "아래로",
+                                        contentDescription = RowActionLabels.moveDown(loc.name),
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -282,18 +314,18 @@ fun StorageLocationManagementBottomSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.SubdirectoryArrowRight,
-                                        contentDescription = "하위 추가",
+                                        contentDescription = RowActionLabels.addChild(loc.name),
                                         tint = FreshKitchenColors.Primary,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
                                 IconButton(
-                                    onClick = { editingLocation = loc },
+                                    onClick = { editingLocationId = loc.id },
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Edit,
-                                        contentDescription = "수정",
+                                        contentDescription = RowActionLabels.edit(loc.name),
                                         tint = FreshKitchenColors.TextSecondary,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -301,14 +333,14 @@ fun StorageLocationManagementBottomSheet(
                                 IconButton(
                                     onClick = {
                                         deleteNeedsStrategy = false
-                                        deletingLocation = loc
+                                        deletingLocationId = loc.id
                                     },
                                     enabled = canDeleteAny,
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = if (canDeleteAny) "삭제" else "마지막 보관 장소는 삭제할 수 없어요",
+                                        contentDescription = RowActionLabels.deleteLocation(loc.name, canDeleteAny),
                                         tint = if (canDeleteAny) FreshKitchenColors.ExpiredText else FreshKitchenColors.TextMuted,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -327,9 +359,12 @@ fun StorageLocationManagementBottomSheet(
             initialParentId = addParentId,
             flatLocations = orderedLocations,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, storageType, icon, parentId ->
-                onCreateLocation(parentId, name, storageType, icon)
-                showAddDialog = false
+            onConfirm = { name, storageType, icon, parentId, onResult ->
+                // Phase 114: 서버가 받아들였을 때만 닫는다(중복 이름·길이 초과면 입력을 지키고 창 안에 문구)
+                onCreateLocation(parentId, name, storageType, icon) { error ->
+                    onResult(error)
+                    if (EditorDialogResult.shouldClose(error)) showAddDialog = false
+                }
             },
         )
     }
@@ -339,8 +374,8 @@ fun StorageLocationManagementBottomSheet(
             initial = target,
             initialParentId = target.parentId,
             flatLocations = orderedLocations,
-            onDismiss = { editingLocation = null },
-            onConfirm = { name, storageType, icon, parentId ->
+            onDismiss = { editingLocationId = null },
+            onConfirm = { name, storageType, icon, parentId, onResult ->
                 val parentChanged = parentId != target.parentId
                 onUpdateLocation(
                     target.id,
@@ -350,8 +385,12 @@ fun StorageLocationManagementBottomSheet(
                     storageType,
                     // Phase 88: 바뀐 경우에만 보내고, 기본(유형 따라)으로 바꾸면 "" 로 지운다
                     LocationIconChange.requestValue(target.icon, icon),
-                )
-                editingLocation = null
+                ) { error ->
+                    onResult(error)
+                    if (EditorDialogResult.shouldCloseEdit(error, editingLocationId, target.id)) {
+                        editingLocationId = null
+                    }
+                }
             },
         )
     }
@@ -363,16 +402,16 @@ fun StorageLocationManagementBottomSheet(
             activeItems = activeItems,
             serverSaysNotEmpty = deleteNeedsStrategy,
             onDismiss = {
-                deletingLocation = null
+                deletingLocationId = null
                 deleteNeedsStrategy = false
             },
             onConfirmDelete = { strategy, moveToId ->
                 onDeleteLocation(target.id, strategy, moveToId) {
                     // Phase 88: 목록을 다시 받은 뒤 옮기기·함께 삭제를 다시 고르게 한다
                     deleteNeedsStrategy = true
-                    deletingLocation = target
+                    deletingLocationId = target.id
                 }
-                deletingLocation = null
+                deletingLocationId = null
             },
         )
     }
@@ -385,15 +424,26 @@ private fun LocationEditorDialog(
     initialParentId: Long?,
     flatLocations: List<StorageLocationNode>,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, storageType: String, icon: String?, parentId: Long?) -> Unit,
+    // Phase 114: 마지막 인자는 결과 콜백 — 창이 문구를 보여 주고 저장 중 표시를 푼다
+    onConfirm: (
+        name: String,
+        storageType: String,
+        icon: String?,
+        parentId: Long?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
 ) {
-    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
-    var storageType by remember(initial) { mutableStateOf(initial?.storageType ?: "FRIDGE") }
+    // Phase 114: 회전에도 입력을 지킨다(대상 id·상위가 바뀌면 새로 시작)
+    val key = initial?.id
+    var name by rememberSaveable(key) { mutableStateOf(initial?.name.orEmpty()) }
+    var storageType by rememberSaveable(key) { mutableStateOf(initial?.storageType ?: "FRIDGE") }
     // Phase 88: null = 기본(유형 따라) — 아이콘이 없는 장소를 수정해도 `kitchen` 이 저장되지 않게 한다
-    var iconKey by remember(initial) {
+    var iconKey by rememberSaveable(key) {
         mutableStateOf(initial?.icon?.takeIf { it.isNotBlank() })
     }
-    var selectedParentId by remember(initial, initialParentId) { mutableStateOf(initialParentId) }
+    var selectedParentId by rememberSaveable(key, initialParentId) { mutableStateOf(initialParentId) }
+    var saveError by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    var saving by remember(key) { mutableStateOf(false) }
 
     val forbiddenParentIds = remember(initial, flatLocations) {
         if (initial == null) emptySet()
@@ -411,12 +461,24 @@ private fun LocationEditorDialog(
             ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = SettingsNameLimits.limitLocationName(it)
+                        saveError = null
+                    },
                     label = { Text("보관 장소 이름") },
                     placeholder = { Text("예: 주방 냉장고, 냉동실 하단 서랍") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                saveError?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
 
                 Text(
                     text = "보관 유형",
@@ -567,8 +629,15 @@ private fun LocationEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name.trim(), storageType, iconKey, selectedParentId) },
-                enabled = name.trim().isNotEmpty(),
+                onClick = {
+                    saving = true
+                    saveError = null
+                    onConfirm(name.trim(), storageType, iconKey, selectedParentId) { error ->
+                        saving = false
+                        saveError = error
+                    }
+                },
+                enabled = !saving && name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.Primary,
                 ),

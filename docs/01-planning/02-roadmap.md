@@ -1404,12 +1404,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 114: 설정 화면 — 카테고리·장소 편집 실패 시 입력 유지·길이 상한, 시트 안 상태 회전 유지, 되돌릴 수 없는 동작 확인, 구성원 수 표시, 접근성 (Android)
 2026-12-15 가족·설정 화면 검토 결과입니다. 진단 하루 한도 문구·초대 공유·알림 기준일·카테고리 삭제 이동 대상·가구 전환 중 결과 무시·로그아웃 확인은 문제 없음. 구성원 목록·내보내기·방장 넘기기·가구 나가기 화면은 앱에 없음(서버 API만 있음 — 새 기능이라 별도 결정·화면 시안 필요).
-- [ ] **카테고리·장소 편집 실패 시 입력 유지(중간)**: 추가·수정 창이 서버 응답 전에 닫혀 중복 이름·길이 초과 오류에 입력이 사라짐, 이름 길이 상한 없음 → 성공했을 때만 닫고 오류는 창 안에, 카테고리 50자·장소 100자 상한
-- [ ] **시트 안 상태 회전 유지(중간)**: 카테고리·장소 시트 안 창, 장소 삭제 방식 재선택, 의견 작성 중 제목·본문이 회전에 사라짐 → `rememberSaveable`, 객체 대신 id 저장
-- [ ] **되돌릴 수 없는 동작 확인(낮음)**: 진단 기록 `비우기`가 확인 없이 바로 지움, 의견 메모 삭제가 확인·진행 중 막기 없이 두 번 보내짐 → 확인 창, 진행 중 막기
-- [ ] **구성원 수 표시(낮음)**: 구성원 수를 모를 때 최근 활동 작성자 수로 대신 보여 나간 구성원까지 셈, 활동 `20건`이 전체처럼 보임 → 모르면 `–명`, `최근 20건`
-- [ ] **접근성(낮음)**: 알림 스위치 이름 없음, 행별 수정·삭제·위로·아래로 버튼에 항목 이름 없음, 색상 견본 역할·선택 상태 없음 → 스위치 행 토글 역할, 버튼 설명에 이름, 견본에 라디오 역할
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **카테고리·장소 편집 실패 시 입력 유지(중간)**: 추가·수정 창이 서버 응답 전에 닫혀 중복 이름·길이 초과 오류에 입력이 사라짐, 이름 길이 상한 없음 → 성공했을 때만 닫고 오류는 창 안에, 카테고리 50자·장소 100자 상한
+  - 결과: 카테고리·장소 추가·수정 콜백에 결과 콜백(`onResult: (String?) -> Unit`, Phase 93 프로필 시트·Phase 113 장보기 편집과 같은 방식)을 붙임. 뷰모델 `createCategory`·`updateCategory`·`createLocation`·`updateLocation`이 성공하면 `null`, 실패하면 `readableError` 문구(가구 정보가 없으면 `ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE`)를 알리고, 창은 성공했을 때만 닫으며 실패 문구는 이름 칸 아래(`liveRegion`)에 보여 줌. 저장 중에는 저장 버튼을 막고, 저장 중 다른 대상 창을 열었으면 그 창은 닫지 않음(`EditorDialogResult`). 이름 칸은 `RegisterInputRules.limitCodePoints`로 카테고리 50·장소 100 코드 포인트까지만 받음(`SettingsNameLimits`, 서버 `routes/categories.rs` 1~50자·`routes/locations.rs` 1~100자와 같음). `냉장고` 탭 장소 시트도 같은 콜백을 씀.
+- [x] **시트 안 상태 회전 유지(중간)**: 카테고리·장소 시트 안 창, 장소 삭제 방식 재선택, 의견 작성 중 제목·본문이 회전에 사라짐 → `rememberSaveable`, 객체 대신 id 저장
+  - 결과: 카테고리 시트의 추가 창·수정 대상·삭제 대상, 장소 시트의 하위 추가 상위·추가 창·수정 대상·삭제 대상·`deleteNeedsStrategy`, 의견 시트의 분류·제목·본문을 `rememberSaveable`로 바꿈. 수정·삭제 대상은 id로 저장하고 지금 목록에서 다시 찾아(`SheetTargetLookup`), 그사이 지워졌으면 창을 닫음(하위 추가의 상위 장소가 사라져도 닫음). 카테고리·장소 편집 창의 이름·아이콘·색·유형·상위·실패 문구도 대상 id를 키로 `rememberSaveable`.
+- [x] **되돌릴 수 없는 동작 확인(낮음)**: 진단 기록 `비우기`가 확인 없이 바로 지움, 의견 메모 삭제가 확인·진행 중 막기 없이 두 번 보내짐 → 확인 창, 진행 중 막기
+  - 결과: 진단 기록 `비우기`는 `진단 기록을 비울까요?` 확인 창(건수 안내)을 거침. 의견 메모 삭제는 `메모를 삭제할까요?` 확인 창(id 저장·회전 유지)을 거치고, 뷰모델은 삭제 중인 id 집합(`InFlightIds`, `deletingFeatureRequestIds`)으로 같은 id 반복 요청을 무시하며 화면은 그동안 그 메모의 삭제 버튼을 막음.
+- [x] **구성원 수 표시(낮음)**: 구성원 수를 모를 때 최근 활동 작성자 수로 대신 보여 나간 구성원까지 셈, 활동 `20건`이 전체처럼 보임 → 모르면 `–명`, `최근 20건`
+  - 결과: 프로필 카드는 구성원 수를 모르면 `가족 –명`(활동 작성자 추정 제거), 메뉴 행은 `최근 N건`(`SettingsCountLabels`). 활동은 서버에서 최근 20건(`limit` 기본 20, 상한 100)만 받고 다른 곳에서 덧붙이지 않아 활동 시트의 `take(30)`은 쓰이지 않는 코드라 지움.
+- [x] **접근성(낮음)**: 알림 스위치 이름 없음, 행별 수정·삭제·위로·아래로 버튼에 항목 이름 없음, 색상 견본 역할·선택 상태 없음 → 스위치 행 토글 역할, 버튼 설명에 이름, 견본에 라디오 역할
+  - 결과: 알림 시트의 `유통기한 임박 알림`·`만료된 품목도 알림에 포함` 행을 `toggleable(role = Role.Switch)`로 묶고 스위치는 `onCheckedChange = null`(행 제목이 스위치 이름, 행 어디를 눌러도 토글). 카테고리·장소 행의 위로·아래로·하위 추가·수정·삭제 버튼과 의견 메모 삭제 버튼 설명에 항목 이름을 넣음(`RowActionLabels`, 예: `채소 수정`·`메모 '…' 삭제`, 마지막 장소는 삭제 불가 이유 포함). 카테고리 색상 견본은 `selectable(role = Role.RadioButton)`·`selected`·색 이름 설명, 묶음은 `selectableGroup`.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase114PoliciesTest` 10개·`Phase114InFlightIdsTest` 3개 추가(전체 614개 통과), `assembleDebug` 성공.
 - 보류: 구성원 관리 화면(구성원 목록·내보내기·방장 넘기기·가구 나가기 — 사용자 결정·Stitch 시안 필요), 가구 전환 뒤 늦게 뜨는 성공 알림
 
 ### Phase 115: 오늘 메뉴 — 빈 추천 결과, 사라진 선택 품목 재시도, 실패 문구·상태 코드, 가구 전환 뒤 진행 표시, 열 수 없는 링크, 긴 제목 (Android·서버)
@@ -1429,6 +1435,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 115 등록(구현 전)** — 오늘 메뉴 검토: 빈 추천 결과, 사라진 선택 품목 재시도, 실패 문구·상태 코드, 가구 전환 뒤 진행 표시, 열 수 없는 링크, 긴 제목. 가족·설정 화면 검토에서 구성원 관리 화면이 앱에 없음을 확인(새 기능 — 사용자 결정 필요). (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 114 구현** — 설정 화면: 카테고리·장소 추가·수정 결과 콜백·성공 때만 창 닫기·창 안 실패 문구·이름 상한(카테고리 50·장소 100 코드 포인트), 시트 안 창·장소 삭제 방식 재선택·의견 초안 `rememberSaveable`(id 저장·사라지면 닫기), 진단 기록 `비우기`·의견 메모 삭제 확인 창·메모 삭제 id별 진행 중 막기, 구성원 수 모르면 `가족 –명`·활동 `최근 N건`·쓰이지 않던 `take(30)` 제거, 알림 스위치 행 `toggleable`(스위치 역할)·행별 버튼 설명에 항목 이름·색상 견본 라디오 역할. `testDebugUnitTest` 614개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase114Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 114 등록(구현 전)** — 가족·설정 화면 검토: 카테고리·장소 편집 실패 시 입력 유지·길이 상한, 시트 안 상태 회전 유지, 되돌릴 수 없는 동작 확인, 구성원 수 표시, 접근성. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 113 구현** — 장보기 화면: `냉장고에 넣기` 50개씩 나눠 보내기·일부 실패 개수 안내·목록 길이 검증 문구, 추가·수정 실패 시 입력 유지·결과 콜백·길이 상한(이름 150·단위 30·메모 500), 단위 불일치 품목 이름 안내·그 품목 합치기 끄기·성공 때만 시트 닫기, 체크 행 `toggleable`(체크 상자 역할), 합치기 후보 NFC, 수량 표시 폭 제한·`1개` 표기 통일, 장소 없음 안내, 시트·확인 창 회전 유지. `testDebugUnitTest` 601개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase113Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ValidationErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`)
 - **2026-12-15**: **Phase 113 등록(구현 전)** — 장보기 화면 검토: 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지. (`docs/01-planning/02-roadmap.md`)

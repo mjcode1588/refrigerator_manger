@@ -3,7 +3,8 @@ package com.fridge.manager.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,36 +43,61 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
+import com.fridge.manager.ui.main.EditorDialogResult
 import com.fridge.manager.ui.main.ReorderButtons
+import com.fridge.manager.ui.main.RowActionLabels
+import com.fridge.manager.ui.main.SettingsNameLimits
+import com.fridge.manager.ui.main.SheetTargetLookup
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryManagementBottomSheet(
     categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
-    onCreateCategory: (name: String, icon: String?, colorHex: String?) -> Unit,
-    onUpdateCategory: (categoryId: Long, name: String?, icon: String?, colorHex: String?) -> Unit,
+    // Phase 114: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 창을 닫는다
+    onCreateCategory: (name: String, icon: String?, colorHex: String?, onResult: (String?) -> Unit) -> Unit,
+    onUpdateCategory: (
+        categoryId: Long,
+        name: String?,
+        icon: String?,
+        colorHex: String?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
     onSwapOrder: (HouseholdCategory, HouseholdCategory) -> Unit,
     onDeleteCategory: (categoryId: Long, moveToCode: String?) -> Unit,
     // Phase 101: 순서 바꾸기 진행 중이면 위·아래 버튼 비활성(뷰모델 `isReordering`, 장소와 공용)
     isReordering: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingCategory by remember { mutableStateOf<HouseholdCategory?>(null) }
-    var deletingCategory by remember { mutableStateOf<HouseholdCategory?>(null) }
+    // Phase 114: 회전에도 열린 창을 유지한다. 객체 대신 id 를 저장하고 지금 목록에서 찾는다(없으면 닫음)
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var editingCategoryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingCategoryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val editingCategory = SheetTargetLookup.find(categories, editingCategoryId) { it.id }
+    val deletingCategory = SheetTargetLookup.find(categories, deletingCategoryId) { it.id }
+    LaunchedEffect(categories, editingCategoryId, deletingCategoryId) {
+        if (SheetTargetLookup.isGone(categories, editingCategoryId) { it.id }) editingCategoryId = null
+        if (SheetTargetLookup.isGone(categories, deletingCategoryId) { it.id }) deletingCategoryId = null
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -176,7 +202,7 @@ fun CategoryManagementBottomSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ArrowUpward,
-                                    contentDescription = "위로 이동",
+                                    contentDescription = RowActionLabels.moveUp(category.name),
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -191,29 +217,29 @@ fun CategoryManagementBottomSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ArrowDownward,
-                                    contentDescription = "아래로 이동",
+                                    contentDescription = RowActionLabels.moveDown(category.name),
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
                             IconButton(
-                                onClick = { editingCategory = category },
+                                onClick = { editingCategoryId = category.id },
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
-                                    contentDescription = "수정",
+                                    contentDescription = RowActionLabels.edit(category.name),
                                     tint = FreshKitchenColors.Primary,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
                             IconButton(
-                                onClick = { deletingCategory = category },
+                                onClick = { deletingCategoryId = category.id },
                                 enabled = categories.size > 1,
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "삭제",
+                                    contentDescription = RowActionLabels.delete(category.name),
                                     tint = if (categories.size > 1) {
                                         FreshKitchenColors.ExpiredText
                                     } else {
@@ -233,9 +259,12 @@ fun CategoryManagementBottomSheet(
         CategoryEditorDialog(
             initial = null,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, icon, colorHex ->
-                onCreateCategory(name, icon, colorHex)
-                showAddDialog = false
+            onConfirm = { name, icon, colorHex, onResult ->
+                // Phase 114: 서버가 받아들였을 때만 닫는다(중복 이름·길이 초과면 입력을 지키고 창 안에 문구)
+                onCreateCategory(name, icon, colorHex) { error ->
+                    onResult(error)
+                    if (EditorDialogResult.shouldClose(error)) showAddDialog = false
+                }
             },
         )
     }
@@ -243,10 +272,14 @@ fun CategoryManagementBottomSheet(
     editingCategory?.let { target ->
         CategoryEditorDialog(
             initial = target,
-            onDismiss = { editingCategory = null },
-            onConfirm = { name, icon, colorHex ->
-                onUpdateCategory(target.id, name, icon, colorHex)
-                editingCategory = null
+            onDismiss = { editingCategoryId = null },
+            onConfirm = { name, icon, colorHex, onResult ->
+                onUpdateCategory(target.id, name, icon, colorHex) { error ->
+                    onResult(error)
+                    if (EditorDialogResult.shouldCloseEdit(error, editingCategoryId, target.id)) {
+                        editingCategoryId = null
+                    }
+                }
             },
         )
     }
@@ -262,7 +295,7 @@ fun CategoryManagementBottomSheet(
         }
 
         AlertDialog(
-            onDismissRequest = { deletingCategory = null },
+            onDismissRequest = { deletingCategoryId = null },
             containerColor = FreshKitchenColors.SurfaceWhite,
             title = { Text("'${target.name}' 카테고리를 삭제할까요?") },
             text = {
@@ -288,7 +321,7 @@ fun CategoryManagementBottomSheet(
                 Button(
                     onClick = {
                         onDeleteCategory(target.id, selectedMoveCode)
-                        deletingCategory = null
+                        deletingCategoryId = null
                     },
                     enabled = selectedMoveCode != null,
                     colors = ButtonDefaults.buttonColors(
@@ -299,7 +332,7 @@ fun CategoryManagementBottomSheet(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingCategory = null }) {
+                TextButton(onClick = { deletingCategoryId = null }) {
                     Text("취소")
                 }
             },
@@ -338,11 +371,16 @@ private fun CategoryMigrationChips(
 private fun CategoryEditorDialog(
     initial: HouseholdCategory?,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, icon: String?, colorHex: String?) -> Unit,
+    // Phase 114: 마지막 인자는 결과 콜백 — 창이 문구를 보여 주고 저장 중 표시를 푼다
+    onConfirm: (name: String, icon: String?, colorHex: String?, onResult: (String?) -> Unit) -> Unit,
 ) {
-    var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
-    var selectedIcon by remember(initial) { mutableStateOf(initial?.icon ?: "label") }
-    var selectedColor by remember(initial) { mutableStateOf(initial?.colorHex ?: "#00685F") }
+    // Phase 114: 회전에도 입력을 지킨다(대상 id 가 바뀌면 새로 시작)
+    val key = initial?.id
+    var name by rememberSaveable(key) { mutableStateOf(initial?.name.orEmpty()) }
+    var selectedIcon by rememberSaveable(key) { mutableStateOf(initial?.icon ?: "label") }
+    var selectedColor by rememberSaveable(key) { mutableStateOf(initial?.colorHex ?: "#00685F") }
+    var saveError by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    var saving by remember(key) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -352,12 +390,24 @@ private fun CategoryEditorDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = SettingsNameLimits.limitCategoryName(it)
+                        saveError = null
+                    },
                     label = { Text("카테고리 이름") },
                     placeholder = { Text("예: 채소/과일, 반찬, 밀키트") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                saveError?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
 
                 Text(
                     text = "색상 선택",
@@ -365,6 +415,7 @@ private fun CategoryEditorDialog(
                     color = FreshKitchenColors.TextSecondary,
                 )
                 FlowRow(
+                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -382,13 +433,19 @@ private fun CategoryEditorDialog(
                                         Modifier
                                     },
                                 )
-                                .clickable { selectedColor = choice.hex },
+                                // Phase 114: 견본을 라디오 버튼처럼 읽는다(색 이름·선택 상태)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { selectedColor = choice.hex },
+                                )
+                                .semantics { contentDescription = RowActionLabels.colorSwatch(choice.label) },
                             contentAlignment = Alignment.Center,
                         ) {
                             if (isSelected) {
                                 Icon(
                                     imageVector = Icons.Outlined.Check,
-                                    contentDescription = choice.label,
+                                    contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -433,8 +490,15 @@ private fun CategoryEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name.trim(), selectedIcon, selectedColor) },
-                enabled = name.trim().isNotEmpty(),
+                onClick = {
+                    saving = true
+                    saveError = null
+                    onConfirm(name.trim(), selectedIcon, selectedColor) { error ->
+                        saving = false
+                        saveError = error
+                    }
+                },
+                enabled = !saving && name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = FreshKitchenColors.Primary,
                 ),

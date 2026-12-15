@@ -204,6 +204,7 @@ class MainActivity : ComponentActivity() {
                 val isSendingDiagnosticReport by vm.isSendingDiagnosticReport.collectAsState()
                 val featureRequests by vm.featureRequests.collectAsState()
                 val isSubmittingFeatureRequest by vm.isSubmittingFeatureRequest.collectAsState()
+                val deletingFeatureRequestIds by vm.deletingFeatureRequestIds.collectAsState()
                 val inviteCode by vm.inviteCode.collectAsState()
                 val isGeneratingInvite by vm.isGeneratingInvite.collectAsState()
                 val notificationSettings by vm.notificationSettings.collectAsState()
@@ -858,11 +859,19 @@ class MainActivity : ComponentActivity() {
                                             onRefresh = vm::refreshFromUser,
                                             onSwitchHousehold = vm::switchHousehold,
                                             onUpdateHouseholdName = vm::updateHouseholdName,
-                                            onCreateLocation = { parentId, name, storageType, icon ->
-                                                vm.createLocation(parentId, name, storageType, icon)
+                                            onCreateLocation = { parentId, name, storageType, icon, onResult ->
+                                                vm.createLocation(parentId, name, storageType, icon, onResult = onResult)
                                             },
-                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon ->
-                                                vm.updateLocation(locId, parentId, changeParent, name, storageType, icon)
+                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon, onResult ->
+                                                vm.updateLocation(
+                                                    locId,
+                                                    parentId,
+                                                    changeParent,
+                                                    name,
+                                                    storageType,
+                                                    icon,
+                                                    onResult = onResult,
+                                                )
                                             },
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,
@@ -966,23 +975,34 @@ class MainActivity : ComponentActivity() {
                                             isSendingDiagnosticReport = isSendingDiagnosticReport,
                                             featureRequests = featureRequests,
                                             isSubmittingFeatureRequest = isSubmittingFeatureRequest,
+                                            deletingFeatureRequestIds = deletingFeatureRequestIds,
                                             notificationSettings = notificationSettings,
                                             onGenerateInvite = vm::generateInviteCode,
                                             isGeneratingInvite = isGeneratingInvite,
                                             onUpdateNotificationSettings = vm::updateNotificationSettings,
                                             onUpdateLocationSettings = vm::updateHouseholdLocationSettings,
                                             onUpdateProfile = vm::updateProfile,
-                                            onCreateCategory = vm::createCategory,
-                                            onUpdateCategory = { id, name, icon, colorHex ->
-                                                vm.updateCategory(id, name, icon, colorHex)
+                                            onCreateCategory = { name, icon, colorHex, onResult ->
+                                                vm.createCategory(name, icon, colorHex, onResult)
+                                            },
+                                            onUpdateCategory = { id, name, icon, colorHex, onResult ->
+                                                vm.updateCategory(id, name, icon, colorHex, onResult = onResult)
                                             },
                                             onSwapCategoryOrder = vm::swapCategoryOrder,
                                             onDeleteCategory = vm::deleteCategory,
-                                            onCreateLocation = { parentId, name, storageType, icon ->
-                                                vm.createLocation(parentId, name, storageType, icon)
+                                            onCreateLocation = { parentId, name, storageType, icon, onResult ->
+                                                vm.createLocation(parentId, name, storageType, icon, onResult = onResult)
                                             },
-                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon ->
-                                                vm.updateLocation(locId, parentId, changeParent, name, storageType, icon)
+                                            onUpdateLocation = { locId, parentId, changeParent, name, storageType, icon, onResult ->
+                                                vm.updateLocation(
+                                                    locId,
+                                                    parentId,
+                                                    changeParent,
+                                                    name,
+                                                    storageType,
+                                                    icon,
+                                                    onResult = onResult,
+                                                )
                                             },
                                             onSwapLocationOrder = vm::swapLocationOrder,
                                             onDeleteLocation = vm::deleteLocation,

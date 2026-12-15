@@ -72,6 +72,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -100,6 +102,7 @@ import com.fridge.manager.ui.main.HouseholdRolePolicy
 import com.fridge.manager.ui.main.InviteCodeDisplay
 import com.fridge.manager.ui.main.InviteCodeInfo
 import com.fridge.manager.ui.main.ProfileSaveRequest
+import com.fridge.manager.ui.main.SettingsCountLabels
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -124,6 +127,8 @@ fun FamilyAndSettingsScreen(
     isSendingDiagnosticReport: Boolean = false,
     featureRequests: List<FeatureRequestItem> = emptyList(),
     isSubmittingFeatureRequest: Boolean = false,
+    // Phase 114: 삭제 요청 중인 의견 메모 id
+    deletingFeatureRequestIds: Set<Long> = emptySet(),
     notificationSettings: NotificationSettings,
     onGenerateInvite: () -> Unit,
     // Phase 93: 발급 중(버튼 비활성·연타 방지)
@@ -134,11 +139,24 @@ fun FamilyAndSettingsScreen(
     onUpdateLocationSettings: (String?, String?, (String?) -> Unit) -> Unit,
     // Phase 93: 바꾸지 않는 값은 `null`. 결과 콜백(성공 `null`, 실패 문구)으로 성공했을 때만 시트를 닫는다
     onUpdateProfile: (nickname: String?, householdName: String?, onResult: (String?) -> Unit) -> Unit,
-    onCreateCategory: (name: String, icon: String?, colorHex: String?) -> Unit,
-    onUpdateCategory: (categoryId: Long, name: String?, icon: String?, colorHex: String?) -> Unit,
+    // Phase 114: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 창을 닫는다
+    onCreateCategory: (name: String, icon: String?, colorHex: String?, onResult: (String?) -> Unit) -> Unit,
+    onUpdateCategory: (
+        categoryId: Long,
+        name: String?,
+        icon: String?,
+        colorHex: String?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
     onSwapCategoryOrder: (HouseholdCategory, HouseholdCategory) -> Unit,
     onDeleteCategory: (categoryId: Long, moveToCode: String?) -> Unit,
-    onCreateLocation: (parentId: Long?, name: String, storageType: String, icon: String?) -> Unit,
+    onCreateLocation: (
+        parentId: Long?,
+        name: String,
+        storageType: String,
+        icon: String?,
+        onResult: (String?) -> Unit,
+    ) -> Unit,
     onUpdateLocation: (
         locationId: Long,
         parentId: Long?,
@@ -146,6 +164,7 @@ fun FamilyAndSettingsScreen(
         name: String?,
         storageType: String?,
         icon: String?,
+        onResult: (String?) -> Unit,
     ) -> Unit,
     onSwapLocationOrder: (StorageLocationNode, StorageLocationNode) -> Unit,
     // Phase 88: 마지막 인자는 `409 LOCATION_NOT_EMPTY` 때 삭제 방식을 다시 고르게 하는 콜백
@@ -196,13 +215,8 @@ fun FamilyAndSettingsScreen(
     val notificationPermission = rememberNotificationPermissionController()
     val notificationPermissionState = notificationPermission.state
 
-    val otherMembers = remember(activities, displayName) {
-        activities.map { it.actorNickname }
-            .filter { it.isNotBlank() && it != displayName }
-            .distinct()
-            .take(4)
-    }
-    val resolvedMemberCount = memberCount ?: (1 + otherMembers.size)
+    // Phase 114: 구성원 수를 모르면 최근 활동 작성자 수로 짐작하지 않는다(나간 구성원까지 셈) — `가족 –명`
+    val memberCountLabel = SettingsCountLabels.memberCount(memberCount)
     val effectiveCatCount = remember(categories) { effectiveCategories(categories).size }
     val notificationMeta = remember(notificationSettings, notificationPermissionState) {
         if (!notificationSettings.enabled) {
@@ -321,7 +335,7 @@ fun FamilyAndSettingsScreen(
                                 }
                             }
                             Text(
-                                text = "$householdName · 가족 ${resolvedMemberCount}명",
+                                text = "$householdName · $memberCountLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FreshKitchenColors.TextMuted,
                                 maxLines = 1,
@@ -481,7 +495,8 @@ fun FamilyAndSettingsScreen(
                     SettingsMenuRowData(
                         icon = Icons.Outlined.History,
                         title = "최근 활동 이력",
-                        meta = "${activities.size}건",
+                        // Phase 114: 활동은 최근 20건만 받는다 — 전체처럼 보이지 않게
+                        meta = SettingsCountLabels.recentActivities(activities.size),
                         onClick = { showActivitySheet = true },
                     ),
                 ),
@@ -870,8 +885,20 @@ fun FamilyAndSettingsScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // Phase 114: 행 전체를 스위치로 읽고 누르게 한다(스위치 이름 = 행 제목)
+                val onToggleEnabled: (Boolean) -> Unit = {
+                    onUpdateNotificationSettings { current -> current.copy(enabled = it) }
+                    // Phase 52: 켤 때 권한이 없으면 바로 요청
+                    if (it) notificationPermission.requestIfRequestable()
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = notificationSettings.enabled,
+                            role = Role.Switch,
+                            onValueChange = onToggleEnabled,
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -889,11 +916,7 @@ fun FamilyAndSettingsScreen(
                     }
                     Switch(
                         checked = notificationSettings.enabled,
-                        onCheckedChange = {
-                            onUpdateNotificationSettings { current -> current.copy(enabled = it) }
-                            // Phase 52: 켤 때 권한이 없으면 바로 요청
-                            if (it) notificationPermission.requestIfRequestable()
-                        },
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = FreshKitchenColors.Primary,
@@ -967,7 +990,15 @@ fun FamilyAndSettingsScreen(
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .toggleable(
+                                value = notificationSettings.includeExpired,
+                                role = Role.Switch,
+                                onValueChange = { checked ->
+                                    onUpdateNotificationSettings { current -> current.copy(includeExpired = checked) }
+                                },
+                            ),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -986,9 +1017,7 @@ fun FamilyAndSettingsScreen(
                         }
                         Switch(
                             checked = notificationSettings.includeExpired,
-                            onCheckedChange = {
-                                onUpdateNotificationSettings { current -> current.copy(includeExpired = it) }
-                            },
+                            onCheckedChange = null,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = FreshKitchenColors.Primary,
@@ -1045,7 +1074,8 @@ fun FamilyAndSettingsScreen(
                             .heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(activities.take(30)) { _, log ->
+                        // Phase 114: 서버에서 최근 20건만 받으므로(`limit` 기본 20) 자르지 않는다
+                        itemsIndexed(activities) { _, log ->
                             ActivityCompactRow(log = log)
                         }
                     }
@@ -1084,6 +1114,7 @@ fun FamilyAndSettingsScreen(
         FeatureRequestBottomSheet(
             items = featureRequests,
             isSubmitting = isSubmittingFeatureRequest,
+            deletingIds = deletingFeatureRequestIds,
             onRefresh = onRefreshFeatureRequests,
             onSubmit = onSubmitFeatureRequest,
             onDelete = onDeleteFeatureRequest,
