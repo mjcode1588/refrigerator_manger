@@ -395,6 +395,14 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase107*'`
 - 실기기의 느린 네트워크에서 연타했을 때 화면 반영은 확인하지 않았습니다(뷰모델은 저장소 함수를 부르기만 함).
 
+### 3.31 사진 압축 마무리·등록 두 번 누름·사진 오류 문구·수정 시트 새 사진 저장 테스트 (Phase 108, `src/test`)
+
+- **`Phase108PhotoPickRunTest`(4개, 순수 JVM·`runTest`)**: `PhotoPickRun` — 성공이면 결과를 초안에 넣고 압축 중 표시를 내리며 임시 파일을 한 번 지움, 실패면 표시를 내리고 앱 예외 문구만 원문(시스템 예외는 `이미지를 처리할 수 없습니다.`), 압축 중 작업 취소(화면 이탈)에도 표시를 내리고 임시 파일을 지우며 문구는 남기지 않음, 그사이 다시 골랐거나 `초기화`했으면 늦은 결과·문구를 버리고 최신 선택의 표시는 건드리지 않음.
+- **`Phase108PoliciesTest`(3개, 순수 JVM)**: `PhotoErrorText` — `PhotoTooLargeException`·`PhotoProcessingException`(읽기 실패·형식·메모리 부족)만 원문, `FileNotFoundException`(URI)·일반 예외·빈 문구는 기본 문구, 카메라 실패는 `카메라를 실행할 수 없습니다.`. `DraftSubmitGate` — 첫 누름에 바로 `등록 중`을 켜고 이전 오류를 지움, 두 번째 누름은 무시, 중단하면 다시 누를 수 있음. `EditSheetPhotoSaving` — 합계 400KB 이하만 저장, 복원은 두 장 모두 있을 때만.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase108*'`
+- 테스트 메서드 이름에 한글을 쓰면 `runTest` 람다 클래스 파일 이름 때문에 ASCII 로캘 빌드에서 컴파일러가 실패해, `Phase108PhotoPickRunTest`는 영문 이름에 한글 설명 주석을 붙였습니다.
+- 실기기에서 압축 중 회전·탭 전환, 수정 시트 회전 뒤 새 사진 유지는 확인하지 않았습니다(뷰모델·화면은 위 규칙을 부르기만 함).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -474,6 +482,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 108 반영(Android)** — 3.31절 신설(7개: `Phase108PhotoPickRunTest` 4, `Phase108PoliciesTest` 3). 전체 `testDebugUnitTest` 562개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase108PhotoPickRunTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)
 - **2026-12-15**: **Phase 107 반영** — 3.30절 신설(11개: `Phase107NoFreeAiResetTest` 1, `Phase107PoliciesTest` 5, `Phase107ShoppingPurchaseOrderTest` 5). 전체 `testDebugUnitTest` 555개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase107NoFreeAiResetTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/shopping/Phase107PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase107ShoppingPurchaseOrderTest.kt`)
 - **2026-12-15**: **Phase 106 반영** — 3.29절 신설(13개: `test_phase106_worker_env.py` 5, `test_ampere_watcher.py` 8). 워커 테스트 58개·`scripts/tests` 69개 통과, compose·워크플로 YAML 파싱·`bash -n`. PR 검사에 감시기 경로·`oci==2.194.0` 반영. (`legacy/fastapi-server/tests/test_phase106_worker_env.py`, `scripts/tests/test_ampere_watcher.py`, `.github/workflows/pr-check.yml`)
 - **2026-12-15**: **Phase 105 반영** — 3.28절 신설(릴리스 빌드 매핑에서 예외 이름 유지 확인, 매핑 산출물 단계). (`android/app/proguard-rules.pro`, `.github/workflows/deploy-android-apk.yml`)

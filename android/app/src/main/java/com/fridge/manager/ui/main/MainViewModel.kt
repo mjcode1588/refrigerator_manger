@@ -2,6 +2,7 @@ package com.fridge.manager.ui.main
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.net.NetworkCapabilities
 import android.os.Build
 import androidx.lifecycle.SavedStateHandle
@@ -20,6 +21,7 @@ import com.fridge.manager.core.diagnostics.DiagnosticLogStore
 import com.fridge.manager.core.diagnostics.LaunchConnectionClassifier
 import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.media.ImageCompressor
 import com.fridge.manager.core.network.NetworkAvailabilityMonitor
 import com.fridge.manager.core.network.NetworkErrorMessages
 import com.fridge.manager.core.network.DiagnosticSummaries
@@ -70,6 +72,8 @@ import com.fridge.manager.domain.usecase.KstToday
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -77,6 +81,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.SharingStarted
@@ -94,6 +99,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import javax.inject.Inject
@@ -1419,15 +1425,51 @@ class MainViewModel @Inject constructor(
         AddItemDraftSaved.attach(savedStateHandle, addItemDraft)
     }
 
+    /**
+     * Phase 108: 등록 탭에서 고른 사진([uri], 카메라 촬영본이면 [tempFilePath])을 뷰모델 범위에서 압축해 초안에 넣는다.
+     * 화면 범위에서 돌리면 압축 중 회전·탭 전환으로 작업이 취소돼 `압축 중` 표시가 남고 `등록하기`가 영영 꺼졌다.
+     * 성공·실패·취소 어느 길이든 표시를 내리고 임시 파일을 지운다([PhotoPickRun]).
+     */
+    fun compressDraftPhoto(uri: Uri, tempFilePath: String?) {
+        // Phase 79·88: 압축 중 `초기화`·지우기·다시 고르기가 있으면 늦게 끝난 결과는 버린다
+        val generation = addItemDraft.beginPhotoPick()
+        addItemDraft.photoError = null
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            PhotoPickRun.run(
+                compress = { withContext(Dispatchers.IO) { ImageCompressor.compressFromUri(appContext, uri) } },
+                deleteTemp = { if (!tempFilePath.isNullOrBlank()) File(tempFilePath).delete() },
+                accept = { photos ->
+                    if (addItemDraft.acceptCompressedPhotos(generation, photos)) addItemDraft.photoError = null
+                },
+                release = { addItemDraft.finishPhotoPick(generation) },
+                onError = { message -> addItemDraft.photoError = message },
+            )
+        }
+    }
+
     fun createItem(
         request: CreateItemRequest,
         photos: CompressedItemPhotos? = null,
-    ) = viewModelScope.launch {
+    ) {
         // 요청 중 중복 등록 방지
-        if (addItemDraft.isSubmitting) return@launch
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        addItemDraft.isSubmitting = true
-        addItemDraft.submitError = null
+        // Phase 108: 첫 일시 중단(저장소 읽기) 전에 `등록 중`을 켜야 빠른 두 번 누름이 두 품목을 만들지 않는다
+        if (!DraftSubmitGate.tryBegin(addItemDraft)) return
+        viewModelScope.launch { submitCreateItem(request, photos) }
+    }
+
+    private suspend fun submitCreateItem(request: CreateItemRequest, photos: CompressedItemPhotos?) {
+        val hhIdRead = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }
+        val hhId = hhIdRead.getOrNull()
+        if (hhId == null) {
+            // Phase 108: 보내기 전에 끝나는 길에서도 `등록 중`을 내린다
+            DraftSubmitGate.abort(addItemDraft)
+            hhIdRead.exceptionOrNull()?.let { err ->
+                val text = readableError(err, "품목 등록에 실패했습니다.")
+                addItemDraft.submitError = text
+                _message.value = text
+            }
+            return
+        }
         runCatchingCancellable {
             val finalRequest = if (photos != null) {
                 val (detailKey, thumbKey) = repository.uploadItemPhotos(hhId, photos)
@@ -1464,11 +1506,26 @@ class MainViewModel @Inject constructor(
      * 모두 성공하면 등록 성공처럼 입력을 비우고, 중간에 실패하면 멈추고 입력은 그대로 둔다
      * (이미 추가된 묶음은 유지). 명세: `06-item-lots.md` 5.3절.
      */
-    fun mergeDraftIntoItem(target: FoodItem, lots: List<LotInput>) = viewModelScope.launch {
-        if (addItemDraft.isSubmitting || lots.isEmpty()) return@launch
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        addItemDraft.isSubmitting = true
-        addItemDraft.submitError = null
+    fun mergeDraftIntoItem(target: FoodItem, lots: List<LotInput>) {
+        if (lots.isEmpty()) return
+        // Phase 108: 등록과 같이 첫 일시 중단 전에 `등록 중`을 켠다
+        if (!DraftSubmitGate.tryBegin(addItemDraft)) return
+        viewModelScope.launch { submitMergeIntoItem(target, lots) }
+    }
+
+    private suspend fun submitMergeIntoItem(target: FoodItem, lots: List<LotInput>) {
+        val hhIdRead = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }
+        val hhId = hhIdRead.getOrNull()
+        if (hhId == null) {
+            // Phase 108: 보내기 전에 끝나는 길에서도 `등록 중`을 내린다
+            DraftSubmitGate.abort(addItemDraft)
+            hhIdRead.exceptionOrNull()?.let { err ->
+                val text = readableError(err, "묶음 추가에 실패했습니다.")
+                addItemDraft.submitError = text
+                _message.value = text
+            }
+            return
+        }
         var added = 0
         var failure: Throwable? = null
         for (lot in lots) {
@@ -1491,7 +1548,7 @@ class MainViewModel @Inject constructor(
             } else {
                 readableError(error, "묶음 추가에 실패했습니다.")
             }
-            return@launch
+            return
         }
         if (error == null) {
             addItemDraft.onSubmitSucceeded()

@@ -82,6 +82,11 @@ class AddItemDraftState(
     val isCompressingPhoto: Boolean
         get() = photoPicks.isBusy
 
+    /**
+     * Phase 108: 사진 처리 실패 문구. 압축이 뷰모델 범위에서 끝나므로 화면이 다시 만들어져도 보이도록 초안에 둔다.
+     */
+    var photoError by mutableStateOf<String?>(null)
+
     /** Phase 88: 카메라·앨범에서 새로 고를 때마다 번호를 올려, 앞서 고른 사진이 늦게 끝나도 덮어쓰지 않게 한다. */
     fun beginPhotoPick(): Int = photoPicks.begin()
 
@@ -304,6 +309,7 @@ class AddItemDraftState(
         scanModeName = null
         photos = null
         photoPicks.invalidate()
+        photoError = null
         extraLots = emptyList()
         isSubmitting = false
         submitError = null

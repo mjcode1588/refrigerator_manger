@@ -91,7 +91,8 @@
 5. **용량 초과 시 크기 축소**: 최저 품질로도 제한을 넘으면 가로·세로를 `0.8`배로 줄여 4단계를 다시 시도합니다(최대 6회). 그래도 넘으면 제한을 넘는 결과를 올리지 않고 `사진 용량이 너무 커서 첨부할 수 없어요. 다른 사진을 선택해 주세요.`를 사진 영역에 보여 줍니다.
 6. **선택 순서 (Phase 88)**: 카메라·앨범에서 고를 때마다 번호를 매기고(`PhotoPickSequencer`), 압축이 끝났을 때 번호가 최신일 때만 결과를 씁니다. 두 장을 연달아 고르면 마지막에 고른 사진이 남고, 압축 중에 사진을 지우면(`사진 제거`) 끝나도 되살아나지 않습니다. 품목 수정 시트와 등록 화면 모두 같습니다(등록 화면은 Phase 79 `초기화`·가져오기 때의 번호와 합침).
 7. **실행 실패 (Phase 88)**: 카메라·앨범 앱이 없거나 정책으로 막혀 실행 예외(`ActivityNotFoundException` 등)가 나면 앱을 종료하지 않고 `카메라 앱을 열 수 없어요. 앨범에서 사진을 골라 주세요.`/`사진을 고를 수 있는 앱을 열 수 없어요.`를 보여 주며 촬영 임시 파일을 지웁니다. 앱을 처음 시작할 때 `cache/camera_photos`에 하루 넘게 남은 촬영 임시 파일을 지웁니다(`CameraTempFiles.cleanupStale`).
-8. **오류 문구**: 사진을 열 수 없으면 `이미지를 읽을 수 없습니다.`, 디코딩할 수 없는 형식이면 `지원하지 않는 이미지 형식입니다.`, 메모리 부족이면 `사진이 너무 커서 처리할 수 없어요. 다른 사진을 선택해 주세요.`를 보여 줍니다.
+8. **오류 문구**: 사진을 열 수 없으면 `이미지를 읽을 수 없습니다.`, 디코딩할 수 없는 형식이면 `지원하지 않는 이미지 형식입니다.`, 메모리 부족이면 `사진이 너무 커서 처리할 수 없어요. 다른 사진을 선택해 주세요.`를 보여 줍니다. **Phase 108**: 이 문구들과 앱 예외(`UserFacingException`)만 그대로 보여 주고, 그 밖의 시스템 예외(영문 원문·사진 주소가 들어갈 수 있음)는 `이미지를 처리할 수 없습니다.`로 바꿉니다(카메라 준비 실패는 `카메라를 실행할 수 없습니다.`, `PhotoErrorText`). 압축기의 읽기 실패·형식·메모리 부족 오류는 `PhotoProcessingException`(앱 예외)으로 던집니다.
+9. **화면 이탈·회전 (Phase 108)**: `등록` 탭의 압축은 화면이 아닌 뷰모델 범위(`MainViewModel.compressDraftPhoto`)에서 돌려, 압축 중 회전·탭 전환으로 화면이 사라져도 결과가 초안에 들어가고 오류 문구도 초안(`photoError`)에 남습니다. 등록 탭·수정 시트 모두 성공·실패·취소 어느 길이든 `압축 중` 표시를 내리고 촬영 임시 파일을 지웁니다(`PhotoPickRun`). 그래서 `등록하기`가 영영 꺼진 채 남지 않습니다. 수정 시트에서 압축 중 회전하면 그 선택은 취소되고(다시 골라야 함), 이미 고른 새 사진은 두 장 합계 400KB 이하일 때 회전 뒤에도 유지합니다(`EditSheetPhotoSaving`, 크면 저장 상태 크기 제한 때문에 새 사진만 빠짐).
 
 ### 2.1.2 사진 키 발급·재사용 방지·미사용 정리 (서버, Phase 62)
 - **업로드 순서**: 앱은 `photo-upload-url`로 detail·thumb 키를 받고 두 파일을 `PUT /media/upload/{key}`로 올린 뒤 품목 등록·수정에 두 키를 담습니다(`FridgeRepository.uploadItemPhotos`). 서버는 발급한 키를 가구·발급자·만료 시각(300초)과 함께 `media_uploads`에 기록합니다.
@@ -131,7 +132,7 @@
 
 - **유지 범위**: 앱 프로세스가 살아 있는 동안 유지합니다. 시트를 쓸어내리거나 바깥을 눌러 닫아도, 다른 탭에 다녀와도, 백그라운드 동기화로 보관 장소·카테고리 목록이 갱신되어도 입력이 남습니다. 시트가 열린 채 다른 탭으로 이동했다면 돌아왔을 때 시트가 다시 열립니다. 앱을 완전히 종료하면 초안은 사라집니다(디스크 저장 없음).
 - **초기화 시점**: 등록 성공, 시트의 `초기화` 버튼, 로그아웃, 가구 전환 시에만 비웁니다.
-- **등록 실패**: 시트를 닫지 않고 입력을 그대로 둔 채 시트 안에 오류 문구를 표시합니다. 요청 중에는 `등록하기` 버튼을 비활성화해 중복 등록을 막습니다.
+- **등록 실패**: 시트를 닫지 않고 입력을 그대로 둔 채 시트 안에 오류 문구를 표시합니다. 요청 중에는 `등록하기` 버튼을 비활성화해 중복 등록을 막습니다. **Phase 108**: `등록 중` 표시는 누른 즉시(저장소 읽기 같은 첫 일시 중단 전에) 켜서 빠른 두 번 누름이 두 품목을 만들지 않게 합니다(`기존 품목에 묶음 추가`도 같음, `DraftSubmitGate`). 가구 정보가 없어 보내지 못하면 표시를 다시 내립니다.
 - **목록 갱신 내성**: 동기화 중 보관 장소 목록이 순간적으로 비어도 마지막으로 받은 목록으로 시트를 유지합니다. 초안의 보관 장소·카테고리가 갱신 후 더 이상 존재하지 않을 때만 기본값(현재 선택된 장소 / 첫 카테고리)으로 대체합니다.
 
 ### 2.2.3 품목 등록 탭 페이지 (Phase 30)
@@ -197,6 +198,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 108 — 등록 탭 사진 압축을 뷰모델 범위에서 실행(압축 중 회전·탭 전환에도 `등록하기`가 꺼진 채 남지 않음, 모든 길에서 압축 중 표시 해제·임시 파일 삭제), `등록 중`을 첫 일시 중단 전에 켜 두 번 누름 방지(묶음 추가 포함), 사진 오류는 앱 문구만 원문·그 밖은 `이미지를 처리할 수 없습니다.`, 수정 시트 새 사진을 회전에도 유지(합계 400KB 이하) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase108Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemPhotoPicker.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/media/ImageCompressor.kt` |
 | 2026-12-15 | Phase 102 — 소비·폐기 등 응답 상태가 `ACTIVE`가 아니면 기기 품목 행 삭제(끝난 품목 캐시 누적 방지) | `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/database/Daos.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/Phase102Policies.kt` |
 | 2026-12-15 | Phase 101 — 카테고리 관리 시트 위·아래 버튼을 순서 바꾸기 진행 중 비활성, 동기화·AI 메뉴 추천 실패 진단 `hint`는 앱 예외만 원문·그 밖은 예외 종류와 호스트·IP 가린 원문 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase101Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/DiagnosticInterceptor.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/LaunchConnectionDiagnostics.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-15 | Phase 98 — 복원된 품목 상세·수정 시트와 장보기 편집 대상이 끝내 목록에 없으면 첫 목록 읽기 뒤 지움(읽은 가구 번호와 함께 두는 목록 스냅숏) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt` |
