@@ -567,6 +567,19 @@ class MainViewModel @Inject constructor(
         _appUpdateInfo.value = repository.checkAppUpdate()
     }
 
+    /**
+     * Phase 96: `다시 확인`·`다시 시도`에서 업데이트 정보를 다시 받는다. 서버에 닿지 못하면 지금 안내(강제 업데이트 창)를
+     * 그대로 두고 안내 문구만 보이며 [onFetched]는 부르지 않는다.
+     */
+    fun recheckAppUpdate(onFetched: (com.fridge.manager.domain.model.AppUpdateInfo?) -> Unit = {}) = viewModelScope.launch {
+        repository.checkAppUpdateResult()
+            .onSuccess { info ->
+                _appUpdateInfo.value = info
+                onFetched(info)
+            }
+            .onFailure { _message.value = APP_UPDATE_RECHECK_FAILED_MESSAGE }
+    }
+
     fun dismissAppUpdate() {
         if (_appUpdateInfo.value?.isForceUpdate != true) {
             _appUpdateInfo.value = null
@@ -1056,6 +1069,9 @@ class MainViewModel @Inject constructor(
         private const val RECONNECT_SYNC_DELAY_MS = 1_500L
         internal const val SYNC_FAILURE_FALLBACK = "동기화에 실패해 오프라인 캐시를 표시 중입니다."
         internal const val SESSION_EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
+
+        /** Phase 96: 업데이트 정보를 다시 받지 못했을 때 */
+        internal const val APP_UPDATE_RECHECK_FAILED_MESSAGE = "업데이트 정보를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요."
 
         /** Phase 84: 자정 직후 확인이 KST 날짜 경계보다 조금 늦게 실행되도록 더하는 여유 */
         private const val MIDNIGHT_TICK_SLACK_MS = 1_000L

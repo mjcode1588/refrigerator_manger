@@ -147,6 +147,7 @@ keytool -genkeypair -v \
    - **Play 배포 기본 모드 (`BuildConfig.ENABLE_IN_APP_APK_UPDATER = false`)**: Google Play 정책 준수를 위해 앱 내 APK 자가 다운로드를 비활성화하고, 새 버전 감지 시 **`Google Play로 이동`** 버튼을 제공합니다.
    - **사이드로드 전용 빌드 (`-PENABLE_IN_APP_APK_UPDATER=true`)**: 로그인 후 인증된 `/api/v1/releases/android/latest`에서 메타데이터를 받아 리다이렉트가 비활성화된 전용 `OkHttpClient`로 다운로드하며, **API 호스트·`/api/v1/releases/` 경로 고정, 100MB 용량 상한, SHA-256 상수시간 무결성 검증, `PackageManager` 패키지명·서명 인증서 일치 검증**을 모두 통과한 경우에만 설치를 실행합니다(브라우저 폴백 제거).
    - **Phase 77**: 다운로드가 `401`(마지막 API 호출 뒤 액세스 토큰 만료)이면 API 클라이언트와 같은 갱신 경로(`TokenRefresher`, 같은 잠금)로 한 번 갱신해 재시도하고, 갱신할 수 없으면 다시 로그인하라고 안내합니다. 다운로드 중 다시 누르면 무시하고, 앞선 실행에서 남은 APK는 앱 시작 때 지웁니다(이번 실행에서 다운로드 중·설치 대기면 건너뜀). 최소 버전보다 낮으면 최신 버전 코드가 비어 있어도 강제 업데이트로 안내합니다(표시 버전은 최소 버전 코드).
+   - **Phase 96**: 강제 업데이트인데 최신 버전이 없거나 최소 버전보다 낮으면(받아도 다시 강제 업데이트가 뜸) 내려받기 주소를 주지 않고, 사이드로드 빌드의 강제 업데이트 창은 `필요한 새 버전을 준비하고 있어요…` 안내와 `다시 확인` 버튼만 보여 줍니다(사용은 계속 막음, Play 빌드는 `Google Play로 이동` 유지). 받은 APK는 서명 검증과 함께 `longVersionCode`가 안내된 versionCode와 같고 현재 버전보다 높아야 설치로 넘어가며, 아니면 파일을 지우고 사유를 보여 줍니다. 내려받기는 화면이 아니라 업데이트 관리자(싱글턴)가 가진 `SupervisorJob + Dispatchers.IO` 범위에서 실행돼 회전에도 이어지고 화면은 `state`만 구독합니다. 취소되면(`cancelDownload()`) 진행 중인 요청을 끊고 받던 파일을 지웁니다. 실패 뒤 `다시 시도`는 업데이트 정보를 다시 받아 새 주소·해시로 내려받습니다. 매니페스트에 `REQUEST_INSTALL_PACKAGES`는 Play 정책상 넣지 않습니다.
 6. **백업 및 선택적 MYBOX 미러**:
    - GitHub Actions Artifact에 14일간 백업하고, `NAVER_MY_BOX` 시크릿이 있는 경우 `scripts/upload_to_mybox.py`로 미러 업로드를 시도합니다(`continue-on-error: true`).
 7. **Google Play 내부 테스트(Internal Testing) `.aab` 배포 (Phase 21)**:
@@ -161,6 +162,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 96 — 최신 버전이 최소 버전보다 낮으면 내려받기 없이 준비 중 안내·`다시 확인`, 받은 APK versionCode 확인, 내려받기를 업데이트 관리자 범위에서 실행·취소 시 요청 취소·받던 파일 삭제, `다시 시도` 때 정보 다시 받기 | `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/core/update/Phase96Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 95 — APK 배포 동시 실행 그룹·낮은 versionCode면 최신 정보 유지, VM 배포를 Play 업로드보다 먼저, `latestFileName`을 버전별 파일로·가리키는 파일 정리 제외, `version_name` 형식 검사, 서버 versionCode 범위 검사 | `.github/workflows/deploy-android-apk.yml`, `server/src/routes/releases.rs` |
 | 2026-12-15 | Phase 89 — 토큰 함께 암호화·일시 오류에 키 삭제 안 함, 복호화 결과 3분류·일시 오류 재시도·암호문 캐시, DataStore 손상 시 빈 설정 | `android/app/src/main/java/com/fridge/manager/core/datastore/TokenCipher.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenStorage.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenReadPolicy.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/DataStoreCorruption.kt` |
 | 2026-12-15 | Phase 77 — APK 다운로드 401이면 공용 갱신 경로로 한 번 갱신 후 재시도, 다운로드 중복 요청 무시·남은 APK 정리, 강제 업데이트 여부 먼저 판단 | `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |

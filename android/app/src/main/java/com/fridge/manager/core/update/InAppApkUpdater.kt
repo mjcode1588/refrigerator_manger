@@ -15,11 +15,20 @@ import com.fridge.manager.core.datastore.TokenStorage
 import com.fridge.manager.core.network.TokenRefresher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -29,6 +38,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -47,14 +57,15 @@ sealed interface ApkDownloadState {
 }
 
 internal interface ApkArchiveVerifier {
-    fun verify(apkFile: File): Result<Unit>
+    /** 패키지 이름·서명을 확인하고, 통과하면 APK 의 versionCode(longVersionCode)를 돌려준다(Phase 96). */
+    fun verify(apkFile: File): Result<Long>
 }
 
 internal class AndroidApkArchiveVerifier(
     private val context: Context,
 ) : ApkArchiveVerifier {
 
-    override fun verify(apkFile: File): Result<Unit> {
+    override fun verify(apkFile: File): Result<Long> {
         return runCatching {
             val pm = context.packageManager
             val archiveInfo = readPackageArchiveInfo(pm, apkFile)
@@ -71,8 +82,17 @@ internal class AndroidApkArchiveVerifier(
             if (archiveSigners.isEmpty() || installedSigners.isEmpty() || archiveSigners != installedSigners) {
                 throw SecurityException("업데이트 APK의 서명 인증서가 현재 앱과 일치하지 않습니다.")
             }
+            archiveVersionCode(archiveInfo)
         }
     }
+
+    private fun archiveVersionCode(info: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
 
     private fun readPackageArchiveInfo(pm: PackageManager, apkFile: File): PackageInfo? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -141,6 +161,10 @@ class InAppApkUpdater internal constructor(
     private val maxApkBytes: Long = MAX_APK_BYTES,
     // Phase 77: 401 이면 API 클라이언트와 같은 갱신 경로(TokenRefresher, 같은 잠금)로 한 번 갱신해 새 토큰을 받는다
     private val refreshAccessToken: (failedAccessToken: String?) -> String? = { null },
+    // Phase 96: 받은 APK 가 이 버전보다 높아야 설치로 넘어간다
+    private val currentVersionCode: Int = BuildConfig.VERSION_CODE,
+    // Phase 96: 내려받기는 화면(컴포지션)이 아니라 업데이트 관리자 범위에서 실행해 회전에도 이어진다
+    private val downloadScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     @Inject
     constructor(
@@ -177,6 +201,30 @@ class InAppApkUpdater internal constructor(
     // Phase 77: 다운로드 중 다시 눌러도 같은 파일을 동시에 지우고 쓰지 않도록 하나만 진행한다
     private val downloadInProgress = AtomicBoolean(false)
 
+    @Volatile
+    private var downloadJob: Job? = null
+
+    /**
+     * Phase 96: 업데이트 관리자 범위에서 내려받기를 시작한다(화면 회전·재구성에도 끊기지 않음). 진행 상황은 [state].
+     * 이미 진행 중이면 무시하고 false.
+     */
+    fun startDownload(downloadUrl: String, expectedSha256: String?, expectedVersionCode: Int? = null): Boolean {
+        if (!downloadInProgress.compareAndSet(false, true)) return false
+        downloadJob = downloadScope.launch {
+            try {
+                downloadApkExclusive(downloadUrl, expectedSha256, expectedVersionCode)
+            } finally {
+                downloadInProgress.set(false)
+            }
+        }
+        return true
+    }
+
+    /** Phase 96: 진행 중인 내려받기를 멈춘다(요청 취소·받던 파일 삭제, 상태는 Idle). */
+    fun cancelDownload() {
+        downloadJob?.cancel()
+    }
+
     /**
      * Phase 77: 앞선 실행에서 받아 두고 남은 APK 를 지운다(앱 시작 때 호출). 이번 실행에서 다운로드 중이거나
      * 설치 대기(설치기가 읽고 있을 수 있음)이면 지우지 않는다. 지웠으면 true.
@@ -194,16 +242,16 @@ class InAppApkUpdater internal constructor(
         }
     }
 
-    suspend fun downloadApk(downloadUrl: String, expectedSha256: String?) {
+    suspend fun downloadApk(downloadUrl: String, expectedSha256: String?, expectedVersionCode: Int? = null) {
         if (!downloadInProgress.compareAndSet(false, true)) return
         try {
-            downloadApkExclusive(downloadUrl, expectedSha256)
+            downloadApkExclusive(downloadUrl, expectedSha256, expectedVersionCode)
         } finally {
             downloadInProgress.set(false)
         }
     }
 
-    private suspend fun downloadApkExclusive(downloadUrl: String, expectedSha256: String?) {
+    private suspend fun downloadApkExclusive(downloadUrl: String, expectedSha256: String?, expectedVersionCode: Int?) {
         val normalizedSha = expectedSha256?.trim()?.lowercase(Locale.US)
         if (normalizedSha == null || !SHA256_REGEX.matches(normalizedSha)) {
             _state.value = ApkDownloadState.Failed(
@@ -244,89 +292,112 @@ class InAppApkUpdater internal constructor(
                 val target = File(dir, "fridge-manager-update.apk")
                 outFile = target
 
+                // Phase 96: 막혀 있는 읽기도 풀리도록, 작업이 취소되면 진행 중인 요청을 취소한다
+                val currentCall = AtomicReference<Call?>(null)
+                val cancelWatcher = launch {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        currentCall.get()?.cancel()
+                    }
+                }
+
                 fun execute(token: String?): okhttp3.Response {
+                    ensureActive()
                     val reqBuilder = Request.Builder()
                         .url(parsedUrl)
                         .header("Cache-Control", "no-cache")
                     if (!token.isNullOrBlank()) {
                         reqBuilder.header("Authorization", "Bearer $token")
                     }
-                    return okHttpClient.newCall(reqBuilder.build()).execute()
+                    val call = okHttpClient.newCall(reqBuilder.build())
+                    currentCall.set(call)
+                    if (!isActive) call.cancel()
+                    return call.execute()
                 }
-
-                var firstResponse = execute(accessToken)
-                if (firstResponse.code == 401) {
-                    // 마지막 API 호출 뒤 액세스 토큰이 만료됐을 수 있다: 공용 갱신 경로로 한 번 갱신 후 재시도
-                    firstResponse.close()
-                    val refreshed = refreshAccessToken(accessToken)
-                        ?: throw IllegalStateException(
-                            "로그인 정보가 만료되어 다운로드할 수 없습니다. 다시 로그인한 뒤 시도해 주세요. (HTTP 401)",
-                        )
-                    firstResponse = execute(refreshed)
-                }
-
-                val digest = MessageDigest.getInstance("SHA-256")
-                firstResponse.use { response ->
-                    if (response.isRedirect) {
-                        throw SecurityException("업데이트 다운로드 리다이렉트는 허용되지 않습니다.")
+                try {
+                    var firstResponse = execute(accessToken)
+                    if (firstResponse.code == 401) {
+                        // 마지막 API 호출 뒤 액세스 토큰이 만료됐을 수 있다: 공용 갱신 경로로 한 번 갱신 후 재시도
+                        firstResponse.close()
+                        val refreshed = refreshAccessToken(accessToken)
+                            ?: throw IllegalStateException(
+                                "로그인 정보가 만료되어 다운로드할 수 없습니다. 다시 로그인한 뒤 시도해 주세요. (HTTP 401)",
+                            )
+                        firstResponse = execute(refreshed)
                     }
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("APK 다운로드 실패 (HTTP ${response.code})")
-                    }
-                    val body = response.body ?: throw IllegalStateException("다운로드 응답이 비어 있습니다.")
-                    val contentLength = body.contentLength()
-                    if (contentLength > maxApkBytes) {
-                        throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했습니다.")
-                    }
-                    val totalBytes = contentLength.takeIf { it > 0L }
-                    val totalMbStr = totalBytes?.let { formatMb(it) }
 
-                    body.byteStream().use { input ->
-                        FileOutputStream(target).use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            var downloaded = 0L
-                            var lastPercent = -1
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                downloaded += read
-                                if (downloaded > maxApkBytes) {
-                                    throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했습니다.")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    firstResponse.use { response ->
+                        if (response.isRedirect) {
+                            throw SecurityException("업데이트 다운로드 리다이렉트는 허용되지 않습니다.")
+                        }
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("APK 다운로드 실패 (HTTP ${response.code})")
+                        }
+                        val body = response.body ?: throw IllegalStateException("다운로드 응답이 비어 있습니다.")
+                        val contentLength = body.contentLength()
+                        if (contentLength > maxApkBytes) {
+                            throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했습니다.")
+                        }
+                        val totalBytes = contentLength.takeIf { it > 0L }
+                        val totalMbStr = totalBytes?.let { formatMb(it) }
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(target).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                var downloaded = 0L
+                                var lastPercent = -1
+                                while (true) {
+                                    ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    downloaded += read
+                                    if (downloaded > maxApkBytes) {
+                                        throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했습니다.")
+                                    }
+                                    digest.update(buffer, 0, read)
+                                    output.write(buffer, 0, read)
+                                    val percent = totalBytes?.let {
+                                        ((downloaded * 100L) / it).toInt().coerceIn(0, 100)
+                                    }
+                                    val shouldEmit = percent == null || percent != lastPercent
+                                    if (shouldEmit) {
+                                        lastPercent = percent ?: -1
+                                        _state.value = ApkDownloadState.Downloading(
+                                            progressPercent = percent,
+                                            downloadedMb = formatMb(downloaded),
+                                            totalMb = totalMbStr,
+                                        )
+                                    }
                                 }
-                                digest.update(buffer, 0, read)
-                                output.write(buffer, 0, read)
-                                val percent = totalBytes?.let {
-                                    ((downloaded * 100L) / it).toInt().coerceIn(0, 100)
-                                }
-                                val shouldEmit = percent == null || percent != lastPercent
-                                if (shouldEmit) {
-                                    lastPercent = percent ?: -1
-                                    _state.value = ApkDownloadState.Downloading(
-                                        progressPercent = percent,
-                                        downloadedMb = formatMb(downloaded),
-                                        totalMb = totalMbStr,
-                                    )
-                                }
+                                output.flush()
                             }
-                            output.flush()
                         }
                     }
-                }
-                if (!target.exists() || target.length() <= 0L) {
-                    throw IllegalStateException("다운로드된 APK 파일이 비어 있습니다.")
-                }
+                    if (!target.exists() || target.length() <= 0L) {
+                        throw IllegalStateException("다운로드된 APK 파일이 비어 있습니다.")
+                    }
 
-                val actualHashBytes = digest.digest()
-                if (!MessageDigest.isEqual(actualHashBytes, expectedHashBytes)) {
-                    target.delete()
-                    throw SecurityException("다운로드된 APK 무결성(SHA-256) 검증에 실패했습니다.")
-                }
+                    val actualHashBytes = digest.digest()
+                    if (!MessageDigest.isEqual(actualHashBytes, expectedHashBytes)) {
+                        target.delete()
+                        throw SecurityException("다운로드된 APK 무결성(SHA-256) 검증에 실패했습니다.")
+                    }
 
-                archiveVerifier.verify(target).getOrElse { err ->
-                    target.delete()
-                    throw SecurityException(err.message ?: "APK 서명 또는 패키지 검증에 실패했습니다.", err)
+                    val archiveVersionCode = archiveVerifier.verify(target).getOrElse { err ->
+                        target.delete()
+                        throw SecurityException(err.message ?: "APK 서명 또는 패키지 검증에 실패했습니다.", err)
+                    }
+                    // Phase 96: 안내된 버전과 같고 지금보다 높은 APK 만 설치로 넘긴다
+                    ApkVersionCheck.rejectReason(archiveVersionCode, expectedVersionCode, currentVersionCode)?.let { reason ->
+                        target.delete()
+                        throw SecurityException(reason)
+                    }
+                    target
+                } finally {
+                    cancelWatcher.cancel()
                 }
-                target
             }
 
             _state.value = if (canRequestPackageInstalls()) {
@@ -340,6 +411,11 @@ class InAppApkUpdater internal constructor(
             throw err
         } catch (err: Throwable) {
             outFile?.delete()
+            if (!currentCoroutineContext().isActive) {
+                // Phase 96: 취소로 요청을 끊어 생긴 입출력 오류는 실패가 아니라 취소로 처리한다
+                _state.value = ApkDownloadState.Idle
+                throw CancellationException("APK 다운로드가 취소되었습니다.").apply { initCause(err) }
+            }
             _state.value = ApkDownloadState.Failed(
                 err.message?.takeIf { it.isNotBlank() } ?: "APK 다운로드 중 오류가 발생했습니다.",
             )
