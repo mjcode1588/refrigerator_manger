@@ -114,7 +114,7 @@
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
 | `GET` | `/households/{household_id}/items` | 품목 목록 조회 (필터: `location_id`, `include_sublocations`, `status`, `category`, `q`, `sort`) | `MEMBER`+ |
-| `GET` | `/households/{household_id}/items/stats` | 월별 소비·폐기 통계. 쿼리 `month=YYYY-MM`(선택, 기본 KST 이번 달). 그 달(KST 1일 0시 ~ 다음 달 1일 0시)에 소비·폐기된 품목을 소비·폐기 시각(`finished_at`, Phase 54 — 이전에는 `updated_at`이라 사진 정리·카테고리 삭제 등으로 달이 바뀌었음) 기준으로 셈. 응답 `{"month": "2026-12", "consumed_count": 2, "discarded_count": 1, "consumption_rate_percent": 67, "top_discarded_category": "FRESH"}` — 비율은 소비/(소비+폐기)×100 반올림(짝수 쪽), 대상이 없으면 `null`. `top_discarded_category`는 가장 많이 폐기된 카테고리 코드(동률이면 먼저 나온 것, 없으면 `null`). 에러: 형식 불일치(`2026-1` 등) `422`, 월이 1~12가 아니면 `400 INVALID_MONTH` | `MEMBER`+ |
+| `GET` | `/households/{household_id}/items/stats` | 월별 소비·폐기 통계. 쿼리 `month=YYYY-MM`(선택, 기본 KST 이번 달). 그 달(KST 1일 0시 ~ 다음 달 1일 0시)에 소비·폐기된 품목을 소비·폐기 시각(`finished_at`, Phase 54 — 이전에는 `updated_at`이라 사진 정리·카테고리 삭제 등으로 달이 바뀌었음) 기준으로 셈. 응답 `{"month": "2026-12", "consumed_count": 2, "discarded_count": 1, "consumption_rate_percent": 67, "top_discarded_category": "FRESH"}` — 비율은 소비/(소비+폐기)×100 반올림(짝수 쪽), 대상이 없으면 `null`. `top_discarded_category`는 가장 많이 폐기된 카테고리 코드(동률이면 먼저 나온 것, 없으면 `null`). **집계 기준(Phase 118 명시)**: 품목을 마지막 처리 1건으로 셈 — `items.status`가 `CONSUMED`면 소비, `DISCARDED`면 폐기, 월은 `COALESCE(finished_at, updated_at)`(KST). 묶음 일부 폐기·일부 소비는 반영되지 않음(마지막 묶음을 처리한 동작만), 묶음 단위 통계는 보류([06-item-lots.md](../03-features/06-item-lots.md) 2절 규칙 4). 에러: 형식 불일치(`2026-1` 등) `422`, 월이 1~12가 아니면 `400 INVALID_MONTH` | `MEMBER`+ |
 | `GET` | `/households/{household_id}/items/expiring` | 유통기한 임박/만료 품목 조회 (`within_days=7`, WorkManager 동기화용) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items/photo-upload-url` | 품목 사진(`detail` 1280px WebP ≤500KB, `thumb` 400px WebP ≤100KB — **Phase 108** 한도는 업로드와 같은 설정 `MEDIA_MAX_DETAIL_BYTES`·`MEDIA_MAX_THUMB_BYTES`로 검사) 직접 업로드용 Pre-signed URL 발급. 응답 `detail_image_key`·`thumb_image_key`·`detail_upload_url`·`thumb_upload_url`·`expires_in_seconds`(300). **Phase 62**: 두 키를 가구·발급자·만료 시각(발급 후 300초)과 함께 `media_uploads`에 기록하며, 발급된 키만 업로드·품목 연결에 쓸 수 있음(2.5.1절 규칙) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/items` | 품목 등록 (`detail_image_key`, `thumb_image_key` 선택 포함). **Phase 62** 사진 키 오류: `400 INVALID_MEDIA_KEY`(형식·가구 불일치, detail 칸에 thumb 키 등 종류 불일치), `400 MEDIA_KEY_NOT_ISSUED`(이 가구에 발급되지 않았거나 정리된 키), `400 MEDIA_NOT_UPLOADED`(발급만 받고 업로드 전), `409 MEDIA_KEY_ALREADY_USED`(다른 품목이 쓰는 키). 가구에 없는 카테고리 코드면 `400 INVALID_CATEGORY`(보내지 않아 기본값 `ETC`인데 `ETC`를 지운 가구는 첫 카테고리로 대체, Phase 80) | `MEMBER`+ |
@@ -231,6 +231,7 @@
 **Response (`200 OK`)**:
 - `remaining_quantity > 0`인 경우 `status`는 `"ACTIVE"`로 유지되며 `quantity`가 `0.5`로 갱신되고 `initial_quantity`는 유지되어 잔여 비율(ProgressBar) 계산에 사용됩니다.
 - `activity_logs`에는 `consumed`, `remaining`, `unit`, `note`(선택)가 함께 기록됩니다.
+- **Phase 118**: 반올림(소수 둘째 자리)한 소비량이 0이면(`remaining_quantity`가 지금 수량과 같음) 아무것도 바꾸지 않습니다 — 활동 기록 없음, `note`로 메모를 덮어쓰지 않음, `updated_at` 그대로. 현재 상태를 `200`으로 돌려줍니다(묶음 소비 `.../lots/{lot_id}/consume`도 같음).
 
 ### AI 오늘의 메뉴 추천 생성 (`POST /households/{household_id}/menu-recommendations`, Phase 23 확장)
 **Request** (`selected_item_ids` 미지정/빈 배열 시 기존처럼 전체 임박순 재고 사용, `fridge_only=true` 시 냉장고 보유 재료 + 기본 양념류만 사용):
@@ -587,6 +588,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 118** — 반올림한 소비량 0인 소비(품목·묶음)는 활동·메모·`updated_at`을 바꾸지 않고 현재 상태 `200` 반환, 묶음 여러 개 품목의 `PATCH` 수량 감소 이력(`UPDATED`/`MOVED`)에 차감한 묶음 `lots`, 일부 개봉 시 원래 묶음 `initial_quantity`도 줄임, 장보기 합치기 합계 상한 오류 위치 `["body","items",i,"quantity"]`, `/items/stats` 집계 기준(품목의 마지막 처리·`COALESCE(finished_at, updated_at)`, 묶음 일부 처리 미반영) 명시 | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `docs/03-features/06-item-lots.md` |
 | 2026-12-15 | **Phase 115** — 일반 요청의 최종 메뉴 0건을 `422 NO_MENU_FOUND`로 실패 처리(냉장고 전용 `NO_FRIDGE_ONLY_MENU_FOUND`와 같은 규칙: `FAILED` 기록·일일 한도 미차감·사용량 기록, 비동기는 `FAILED`), 저장 직전 검사도 메뉴 0건 거절 | `server/src/ai/agent.rs` |
 | 2026-12-15 | **Phase 111** — `ACCOUNT_LOCKED`에 남은 잠금 시간(문구의 분, `details.retry_after_seconds`) | `server/src/routes/auth.rs` |
 | 2026-12-15 | **Phase 109·108(서버)** — 입력 검증 규칙(1절)에 텍스트 정규화(형식 문자 제거·NFC·공백 제거, 정규화한 값으로 길이·중복·검색), 한 줄 필드 제어 문자 `422 string_pattern_mismatch`(여러 줄 필드는 줄바꿈·탭 허용, 진단은 지움), 날짜 `1900-01-01~9999-12-31`(`greater_than_equal`/`less_than_equal`), 카테고리 이름 대소문자 무시 중복, AI 부족 재료 장보기 추가 수량 공통 규칙(`greater_than`/`less_than_equal`), 공백뿐인 선택 필드 `null`·묶음 메모 공백 제거 뒤 길이, 사진 업로드 주소 크기 한도를 설정 값으로 검사 추가 | `server/src/text.rs`, `server/src/routes/items/common.rs`, `server/src/routes/diagnostics/pyval.rs`, `server/src/routes/auth/fields.rs`, `server/src/ai/schema.rs`, `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/categories.rs`, `server/src/routes/feedback.rs`, `server/src/routes/diagnostics/mod.rs` |

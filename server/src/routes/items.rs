@@ -1072,8 +1072,11 @@ async fn update_item(
     } else {
         body.expiry_date.map(Some)
     };
+    // Phase 118: 묶음 여러 개 품목의 수량을 줄이면 FIFO 로 차감한 묶음 내역을 활동에 남긴다.
+    let mut patch_lot_usages: Vec<LotUsage> = Vec::new();
     if lots_applied {
-        apply_item_patch_to_lots(&mut tx, &mut item, body.quantity, new_expiry).await?;
+        patch_lot_usages =
+            apply_item_patch_to_lots(&mut tx, &mut item, body.quantity, new_expiry).await?;
     }
     if to_none {
         clear_active_lot_expiry(&mut tx, &mut item).await?;
@@ -1132,6 +1135,10 @@ async fn update_item(
     item.updated_by = member.user.id;
 
     save_item(&mut tx, &original, &item).await?;
+    let mut detail = qty_detail(&item);
+    if !patch_lot_usages.is_empty() {
+        detail["lots"] = usages_json(&patch_lot_usages);
+    }
     record_activity(
         &mut tx,
         household_id,
@@ -1139,7 +1146,7 @@ async fn update_item(
         "ITEM",
         item.id,
         if moved { "MOVED" } else { "UPDATED" },
-        Some(qty_detail(&item)),
+        Some(detail),
     )
     .await?;
     let resp = reload_response(&state, &mut tx, household_id, item.id).await?;
@@ -1275,6 +1282,10 @@ async fn consume_item_fifo(
     } else {
         q2(body.amount.unwrap_or_default())
     };
+    // Phase 118: 반올림한 소비량이 0 이면(남은 양 = 지금 양) 활동·메모·`updated_at` 을 바꾸지 않고 현재 상태를 돌려준다.
+    if consume <= Decimal::ZERO && before > Decimal::ZERO {
+        return reload_response(state, tx, household_id, original.id).await;
+    }
     let mut item_lots = originals.clone();
     let usages: Vec<LotUsage> = fifo_deduct(&mut item_lots, consume);
     save_lots(tx, &originals, &item_lots).await?;

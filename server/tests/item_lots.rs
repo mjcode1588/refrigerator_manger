@@ -1489,18 +1489,37 @@ async fn finished_items_expiry_none_and_quantity_rounding() {
         &app,
         hh,
         t,
-        json!({"location_id": loc, "name": "김치", "quantity": 1, "unit": "kg"}),
+        json!({"location_id": loc, "name": "김치", "quantity": 1, "unit": "kg", "memo": "원래 메모"}),
     )
     .await;
     let id3 = item["id"].as_i64().unwrap();
-    let r = app
-        .post(
-            &format!("{items}/{id3}/consume"),
-            Some(t),
-            json!({"remaining_quantity": "1.004"}),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
+    let lot3 = item["lots"][0]["id"].as_i64().unwrap();
+    // Phase 118: 반올림한 소비량이 0 이면 활동·메모·updated_at 을 바꾸지 않는다(품목·묶음 소비 둘 다).
+    for url in [
+        format!("{items}/{id3}/consume"),
+        format!("{items}/{id3}/lots/{lot3}/consume"),
+    ] {
+        let r = app
+            .post(
+                &url,
+                Some(t),
+                json!({"remaining_quantity": "1.004", "note": "덮어쓰면 안 됨"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        let v = r.json();
+        assert_eq!(v["status"], "ACTIVE");
+        assert_eq!(v["quantity"], json!(1.0));
+        assert_eq!(v["memo"], "원래 메모");
+        assert_eq!(v["updated_at"], item["updated_at"]);
+    }
+    let consumed = activities(&app, hh)
+        .await
+        .into_iter()
+        .filter(|a| a.0 == "CONSUMED" && a.1 == id3)
+        .count();
+    assert_eq!(consumed, 0, "zero consume must not record CONSUMED");
+    assert_eq!(get_item(&app, hh, t, id3).await["memo"], "원래 메모");
     let r = app
         .patch(
             &format!("{items}/{id}"),
@@ -1523,4 +1542,240 @@ async fn finished_items_expiry_none_and_quantity_rounding() {
         .unwrap();
     tx.commit().await.unwrap();
     assert!(raw == "5.0" || raw == "5" || raw == "5.00", "stored {raw}");
+}
+
+/// Phase 118: 묶음 여러 개 품목의 수량을 PATCH 로 줄이면 `UPDATED` 활동에 FIFO 로 차감한 묶음 목록(`lots`)을 남긴다.
+#[tokio::test]
+async fn patch_lowering_quantity_records_deducted_lots() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let t = t.as_str();
+    let items = format!("/api/v1/households/{hh}/items");
+    let item = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "요거트", "unit": "개", "expiry_type": "USE_BY",
+               "lots": [{"quantity": 2, "expiry_date": day(3)}, {"quantity": 3, "expiry_date": day(9)}]}),
+    )
+    .await;
+    let id = item["id"].as_i64().unwrap();
+    let ids = lot_ids(&item); // FIFO: 3일(2개), 9일(3개)
+
+    let r = app
+        .patch(
+            &format!("{items}/{id}"),
+            Some(t),
+            json!({"quantity": "1.5"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["quantity"], json!(1.5));
+    let acts = activities(&app, hh).await;
+    let (action, entity, detail) = acts.last().unwrap();
+    assert_eq!(action, "UPDATED");
+    assert_eq!(*entity, id);
+    assert_eq!(detail["quantity"], json!(1.5));
+    assert_eq!(
+        detail["lots"],
+        json!([
+            {"lot_id": ids[0], "consumed": 2.0, "remaining": 0.0},
+            {"lot_id": ids[1], "consumed": 1.5, "remaining": 1.5}
+        ])
+    );
+
+    // 수량을 늘리면 차감한 묶음이 없으므로 `lots` 를 넣지 않는다.
+    let r = app
+        .patch(&format!("{items}/{id}"), Some(t), json!({"quantity": 4}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let acts = activities(&app, hh).await;
+    let (action, _, detail) = acts.last().unwrap();
+    assert_eq!(action, "UPDATED");
+    assert!(detail.get("lots").is_none(), "{detail}");
+
+    // 묶음 1개 품목은 묶음 수량을 바로 고치므로 `lots` 없음(기존 형식 그대로).
+    let single = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "두유", "quantity": 3, "unit": "팩"}),
+    )
+    .await;
+    let sid = single["id"].as_i64().unwrap();
+    let r = app
+        .patch(&format!("{items}/{sid}"), Some(t), json!({"quantity": 1}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let acts = activities(&app, hh).await;
+    let (_, entity, detail) = acts.last().unwrap();
+    assert_eq!(*entity, sid);
+    assert!(detail.get("lots").is_none(), "{detail}");
+}
+
+/// Phase 118: 일부만 개봉해 묶음을 나누면 원래 묶음의 처음 수량도 나눠 간 만큼 줄인다(남은 양 아래로는 안 내려감).
+#[tokio::test]
+async fn partial_open_split_reduces_original_initial_quantity() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let t = t.as_str();
+    let items = format!("/api/v1/households/{hh}/items");
+    let item = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "치즈", "quantity": 5, "unit": "장"}),
+    )
+    .await;
+    let id = item["id"].as_i64().unwrap();
+    let lot = item["lots"][0]["id"].as_i64().unwrap();
+
+    // 손대지 않은 묶음 5장 중 2장 개봉 → 원래 3/3, 새 묶음 2/2
+    let r = app
+        .post(
+            &format!("{items}/{id}/lots/{lot}/open"),
+            Some(t),
+            json!({"quantity": 2}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v = r.json();
+    let orig = v["lots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == lot)
+        .unwrap()
+        .clone();
+    assert_eq!(orig["quantity"], json!(3.0));
+    assert_eq!(orig["initial_quantity"], json!(3.0));
+    let opened = v["lots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] != lot)
+        .unwrap()
+        .clone();
+    assert_eq!(opened["quantity"], json!(2.0));
+    assert_eq!(opened["initial_quantity"], json!(2.0));
+
+    // 일부 먹은 묶음(처음 5, 남은 4)에서 1.5 개봉 → 원래 남은 2.5, 처음 3.5 (먹은 1 은 그대로 보임)
+    let item = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "햄", "quantity": 5, "unit": "장"}),
+    )
+    .await;
+    let id = item["id"].as_i64().unwrap();
+    let lot = item["lots"][0]["id"].as_i64().unwrap();
+    let r = app
+        .post(
+            &format!("{items}/{id}/lots/{lot}/consume"),
+            Some(t),
+            json!({"amount": 1}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = app
+        .post(
+            &format!("{items}/{id}/lots/{lot}/open"),
+            Some(t),
+            json!({"quantity": "1.5"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v = r.json();
+    let orig = v["lots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == lot)
+        .unwrap()
+        .clone();
+    assert_eq!(orig["quantity"], json!(2.5));
+    assert_eq!(orig["initial_quantity"], json!(3.5));
+
+    // 처음 수량이 남은 양보다 작아지지 않는다: 처음 수량을 직접 낮춰 둔 묶음(처음 2, 남은 2)에서 1 개봉 → 1/1
+    let mut tx = app.state.db.begin().await.unwrap();
+    tx.execute(
+        "UPDATE item_lots SET quantity = 2, initial_quantity = 2 WHERE id = $1",
+        params![lot],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "UPDATE item_lots SET opened_at = NULL WHERE id = $1",
+        params![lot],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let r = app
+        .post(
+            &format!("{items}/{id}/lots/{lot}/open"),
+            Some(t),
+            json!({"quantity": 1}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v = r.json();
+    let orig = v["lots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == lot)
+        .unwrap()
+        .clone();
+    assert_eq!(orig["quantity"], json!(1.0));
+    assert_eq!(orig["initial_quantity"], json!(1.0));
+}
+
+/// Phase 118: 합치기로 수량 상한을 넘으면 장보기 입고는 `["body","items",i,"quantity"]`,
+/// 묶음 추가는 그대로 `["body","quantity"]` 위치로 알린다.
+#[tokio::test]
+async fn merge_overflow_reports_request_item_location() {
+    let app = TestApp::new().await;
+    let (t, hh, loc) = setup(&app).await;
+    let t = t.as_str();
+    let items = format!("/api/v1/households/{hh}/items");
+    let big = create_item(
+        &app,
+        hh,
+        t,
+        json!({"location_id": loc, "name": "쌀", "quantity": "99999999", "unit": "g"}),
+    )
+    .await;
+    let big_id = big["id"].as_i64().unwrap();
+    let small = buy(&app, hh, t, "물", 1, "병").await;
+    let rice = buy(&app, hh, t, "쌀", 5, "g").await;
+
+    let r = app
+        .post(
+            &move_url(hh),
+            Some(t),
+            json!({"items": [
+                {"shopping_item_id": small, "location_id": loc},
+                {"shopping_item_id": rice, "location_id": loc, "merge_into_item_id": big_id}
+            ]}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    let body = r.json();
+    assert_eq!(
+        body["detail"][0]["loc"],
+        json!(["body", "items", 1, "quantity"])
+    );
+    assert_eq!(shopping_count(&app, hh, t).await, 2);
+    assert_eq!(get_item(&app, hh, t, big_id).await["lot_count"], 1);
+
+    let r = app
+        .post(
+            &format!("{items}/{big_id}/lots"),
+            Some(t),
+            json!({"quantity": 5}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text());
+    assert_eq!(r.json()["detail"][0]["loc"], json!(["body", "quantity"]));
 }
