@@ -58,12 +58,13 @@ class TokenCipherTest {
     }
 
     @Test
-    fun `encrypt retries once after deleting key on initial keystore failure`() {
+    fun `encrypt retries once without deleting key on transient keystore failure`() {
+        // Phase 89: 일시 오류(키 깨짐 아님)에서는 키를 지우지 않고 같은 키로 한 번 더 시도한다
         val provider = FakeKeyProvider(failFirstCalls = 1)
-        val cipher = TokenCipher(provider)
+        val cipher = TokenCipher(provider, sleeper = {})
 
         val encrypted = cipher.encrypt("recovered-token")
-        assertEquals(1, provider.deleteCount)
+        assertEquals(0, provider.deleteCount)
         assertTrue(encrypted.startsWith("enc:v1:"))
         assertNotNull(cipher.decrypt(encrypted))
         assertEquals("recovered-token", cipher.decrypt(encrypted))
@@ -71,7 +72,7 @@ class TokenCipherTest {
 
     @Test(expected = TokenEncryptionException::class)
     fun `encrypt throws TokenEncryptionException instead of returning plaintext when keystore fails permanently`() {
-        val cipher = TokenCipher(FakeKeyProvider(permanentFailure = true))
+        val cipher = TokenCipher(FakeKeyProvider(permanentFailure = true), sleeper = {})
         cipher.encrypt("must-not-be-stored-as-plaintext")
     }
 

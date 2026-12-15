@@ -1,5 +1,6 @@
 package com.fridge.manager.core.network
 
+import com.fridge.manager.core.error.UserFacingException
 import com.fridge.manager.domain.item.SameItemMatcher
 import retrofit2.HttpException
 import java.io.IOException
@@ -26,8 +27,10 @@ object NetworkErrorMessages {
     /**
      * Phase 53 — 화면에 보여 줄 오류 문구를 한 곳에서 정합니다 (`MainViewModel.readableError`).
      *
-     * 순서: 앱 문구로 바꿔야 하는 서버 오류 코드 → 서버 오류 메시지 → 연결 문제 문구 → 기본 문구.
+     * 순서: 앱 문구로 바꿔야 하는 서버 오류 코드 → 서버 오류 메시지 → 앱이 정한 예외 문구 → 연결 문제 문구 → 기본 문구.
      * 서버가 메시지를 주지 않은 HTTP 오류는 `HTTP 409` 같은 Retrofit 문구 대신 [fallback] 을 씁니다.
+     * Phase 89: 그 밖의 예외는 [UserFacingException] 표시가 있을 때만 원문을 보여 주고, 라이브러리·시스템 예외의
+     * 영어 원문(`Expected BEGIN_OBJECT…`, `Keystore operation failed` 등)은 [fallback] 으로 바꿉니다.
      *
      * @param errorBody [err] 가 [HttpException] 일 때 읽어 둔 공통 오류 본문(없으면 null)
      */
@@ -37,7 +40,10 @@ object NetworkErrorMessages {
             SameItemMatcher.userMessageForErrorCode(errorBody?.code)?.let { return it }
             return errorBody?.message?.takeIf { it.isNotBlank() } ?: fallback
         }
+        if (err is UserFacingException) {
+            err.message?.takeIf { it.isNotBlank() }?.let { return it }
+        }
         forConnectivity(err)?.let { return it }
-        return err.message?.takeIf { it.isNotBlank() } ?: fallback
+        return fallback
     }
 }

@@ -27,8 +27,9 @@ class AuthInterceptor internal constructor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val host = original.url.host
-        if (!allowedHost.isNullOrBlank() && !host.equals(allowedHost, ignoreCase = true)) {
+        if (!TokenAttachPolicy.isAllowedHost(host, allowedHost)) {
             // 외부 호스트(Pre-signed S3/R2 URL 등)에는 자체 JWT를 절대 첨부하지 않음
+            // Phase 89: 기본 주소를 해석하지 못해 허용 호스트를 모르면 어느 호스트에도 붙이지 않는다(fail closed)
             return chain.proceed(original)
         }
         val path = original.url.encodedPath
@@ -40,6 +41,8 @@ class AuthInterceptor internal constructor(
         ) {
             return chain.proceed(original)
         }
+        // Phase 89: TokenStorage 는 같은 암호문의 복호화 결과를 캐시하므로 요청마다 키 저장소를 거치지 않는다.
+        // 키 저장소 일시 오류가 계속되면 TokenUnavailableException(IOException)으로 요청이 실패한다(토큰 없이 보내지 않음).
         val token = runBlocking { tokenStorage.getAccessToken() }
         val request = if (!token.isNullOrBlank()) {
             original.newBuilder()
@@ -50,6 +53,12 @@ class AuthInterceptor internal constructor(
         }
         return chain.proceed(request)
     }
+}
+
+/** Phase 89: 자체 JWT 를 붙일 호스트 판단. 허용 호스트를 모르면(null·빈 값) 붙이지 않는다. */
+internal object TokenAttachPolicy {
+    fun isAllowedHost(requestHost: String, allowedHost: String?): Boolean =
+        !allowedHost.isNullOrBlank() && requestHost.equals(allowedHost, ignoreCase = true)
 }
 
 class TokenAuthenticator @Inject constructor(

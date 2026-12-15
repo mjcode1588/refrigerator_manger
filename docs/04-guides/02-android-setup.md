@@ -72,7 +72,8 @@ app/src/main/java/com/fridge/manager/
 - **클라우드/ADB 백업 및 Android 12+ D2D 전송 차단 (`data_extraction_rules.xml`, `backup_rules.xml`)**:
   - `AndroidManifest.xml`에서 `android:allowBackup="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"`, `android:fullBackupContent="@xml/backup_rules"`를 함께 지정하여 인증 토큰 저장소(`auth_prefs.preferences_pb`), Keystore 연계 데이터 및 로컬 Room DB(`fridge_manager.db`)가 클라우드 자동 백업·`adb backup`·기기 간 직접 전송(D2D)으로 추출되지 않도록 차단합니다.
 - **Keystore AES-256-GCM 토큰 암호화 (`TokenCipher`)**:
-  - `TokenCipher.encrypt()` 실패 시 평문 저장으로 폴백하지 않고 Keystore 키를 삭제 후 1회 재생성 재시도하며, 재시도까지 실패하면 `TokenEncryptionException`을 발생시킵니다. `TokenAuthenticator`는 저장 실패 시 로컬 토큰을 정리하고 재인증을 유도합니다.
+  - 암호화 실패 시 평문 저장으로 폴백하지 않고, 재시도까지 실패하면 `TokenEncryptionException`을 발생시킵니다. `TokenAuthenticator`는 저장 실패 시 로컬 토큰을 정리하고 재인증을 유도합니다.
+  - **Phase 89**: 액세스·리프레시 토큰은 `TokenCipher.encryptAll()`로 키 하나에 함께 암호화합니다. 실패하면 키를 지우지 않고 한 번 다시 시도하고, 키가 정말 깨졌을 때(`UnrecoverableKeyException`·`InvalidKeyException`)만 키를 새로 만들어 둘 다 다시 암호화합니다. 복호화(`decryptResult()`)는 값·영구 무효·일시 오류로 나누고, 일시 오류는 `TokenStorage`가 짧게 다시 시도한 뒤에도 실패하면 `TokenUnavailableException`(토큰 없음과 구분)을 던집니다. 복호화는 입출력 스레드에서 하고 같은 암호문은 메모리에 캐시합니다. DataStore(`auth_prefs`·`notification_prefs`·`ai_menu_prefs`)는 손상 시 빈 설정으로 바꿉니다(`ReplaceFileCorruptionHandler`).
 - **로그아웃 시 완전한 세션·로컬 데이터 정리**:
   - 로그아웃 시 ① 서버 `POST /api/v1/auth/logout` 호출로 Refresh Token 폐기 → ② 로컬 `TokenStorage.clear()` → ③ Room DB(`items`, `storage_locations`) 전체 초기화(`clearAllTables`) → ④ `ExpiryCheckWorker.cancel()`을 순차 수행하여 다중 계정 전환 시 이전 사용자 데이터 잔류 및 알림 오발송을 방지합니다.
 - **네트워크 디버그 로그 마스킹 및 R8/ProGuard 규칙 (`proguard-rules.pro`)**:
@@ -159,6 +160,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 89 — 토큰 함께 암호화·일시 오류에 키 삭제 안 함, 복호화 결과 3분류·일시 오류 재시도·암호문 캐시, DataStore 손상 시 빈 설정 | `android/app/src/main/java/com/fridge/manager/core/datastore/TokenCipher.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenStorage.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenReadPolicy.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/DataStoreCorruption.kt` |
 | 2026-12-15 | Phase 77 — APK 다운로드 401이면 공용 갱신 경로로 한 번 갱신 후 재시도, 다운로드 중복 요청 무시·남은 APK 정리, 강제 업데이트 여부 먼저 판단 | `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-09 | Phase 25 백엔드 Rust 전환 반영 — 네트워크 갱신 설명의 서버 명칭 갱신(REST 계약 동일, 앱 변경 없음) | `docs/04-guides/02-android-setup.md` |
 | 2026-12-07 | Phase 22 보안 하드닝 — `ENABLE_IN_APP_APK_UPDATER=false` 기본 전환, `InAppApkUpdater` 호스트·경로·SHA-256·패키지/서명 검증, `TokenCipher` 평문 폴백 제거, `data_extraction_rules.xml`·`backup_rules.xml` D2D/백업 차단, 외부 URL 스킴 검증 | `android/app/build.gradle.kts`, `AndroidManifest.xml`, `res/xml/`, `TokenCipher.kt`, `InAppApkUpdater.kt`, `FridgeRepository.kt`, `MainActivity.kt`, `TodayMenuScreen.kt` |

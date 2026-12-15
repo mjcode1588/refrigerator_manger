@@ -289,6 +289,15 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase88PoliciesTest' --tests '*Phase88PhotoTest' --tests '*NotificationPermissionStateTest' --tests '*AiItemImportTest'`
 - 장소 `▲`/`▼`(진행 중 비활성·실패 뒤 다시 받음), `409` 뒤 삭제 대화상자 다시 열림, 아이콘 `기본(유형 따라)` 저장, 카메라 없는 기기·연달아 사진 고르기, 건너뛰기 확인 대화상자, 알림 권한 창 바깥 눌러 닫기 뒤 동작은 실기기에서 확인합니다(`MainViewModel`·Compose 흐름은 단위 테스트 없음).
 
+### 3.17 토큰 암호화 키 일시 오류·복호화 결과 구분·설정 파일 손상·오류 문구·진단 요약 테스트 (Phase 89, `src/test`)
+
+- **`Phase89TokenTest`(8개, 순수 JVM)**: `encryptAll`이 키를 한 번만 받아 두 토큰을 암호화하고 일시 오류(`KeyStoreException`)면 키를 지우지 않고 다시 시도, 키가 깨지면(`UnrecoverableKeyException`) 키를 한 번 새로 만들어 둘 다 새 키로, 일시 오류가 두 번이면 키를 지우지 않고 `TokenEncryptionException`, `decryptResult`의 값·영구 무효(다른 키 암호문·형식 오류·`InvalidKeyException`)·일시 오류 구분, 같은 암호문 메모리 캐시(저장 때 넣고 지우면 다시 키 저장소), 원인 사슬 분류, 짧은 재시도(50·150ms 뒤 포기, 영구 무효면 바로), 토큰 흐름이 일시 오류 동안 null을 내보내지 않음.
+- **`Phase89TokenStorageTest`(4개, Robolectric + MockWebServer)**: 저장 중 일시 오류에도 키를 지우지 않고 두 토큰을 다시 읽음, 복호화 일시 오류면 `hasAccessToken()`은 참·`getAccessToken()`은 `TokenUnavailableException`·회복 뒤 값, 로그아웃이 리프레시 토큰 읽기 일시 오류 뒤 다시 읽어 서버 폐기 요청 1번(`Bearer A1`, 본문 `R1`), 손상 처리기가 빈 설정을 돌려줌.
+- **`Phase89NetworkTest`(4개, 순수 JVM)**: JSON 아닌 오류 본문은 `HTML 응답: 제목`(제목 속 호스트 가림)·`JSON 아닌 응답 (형식, N자)`만, 네트워크 예외 원문의 호스트·IP·포트를 `<host>`로, 토큰은 알고 있는 API 호스트에만(허용 호스트를 모르면 붙이지 않음).
+- **`NetworkErrorMessagesTest`(+1개)**: 알 수 없는 예외의 영어 원문은 기본 문구로, `AuthApiException`·`TokenUnavailableException`은 앱 문구(토큰 일시 오류는 연결 문구가 아님). `TokenCipherTest`는 일시 오류 재시도에서 키를 지우지 않는 것으로 기대값을 바꿈.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase89TokenTest' --tests '*Phase89TokenStorageTest' --tests '*Phase89NetworkTest' --tests '*NetworkErrorMessagesTest' --tests '*TokenCipherTest'`
+- 실제 Android Keystore 일시 오류·키 무효화(잠금 화면 변경 등)와 로그인 화면 유지 여부는 실기기에서 확인합니다(Robolectric에는 Keystore가 없어 메모리 키로 대신함).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -368,6 +377,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 89 반영** — 3.17절 신설(17개: `Phase89TokenTest` 8, `Phase89TokenStorageTest` 4, `Phase89NetworkTest` 4, `NetworkErrorMessagesTest` +1), `TokenCipherTest` 일시 오류 재시도 기대값 갱신. 전체 `testDebugUnitTest` 447개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/core/datastore/Phase89TokenTest.kt`, `android/app/src/test/java/com/fridge/manager/core/datastore/Phase89TokenStorageTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase89NetworkTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/NetworkErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/datastore/TokenCipherTest.kt`)
 - **2026-12-15**: **Phase 88 반영** — 3.16절 신설(26개: `Phase88PoliciesTest` 17, `Phase88PhotoTest` 5, `NotificationPermissionStateTest` +4). 전체 `testDebugUnitTest` 430개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase88PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/media/Phase88PhotoTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/notification/NotificationPermissionStateTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)
 - **2026-12-15**: **Phase 87 반영** — 워커 `tests/test_ai_worker.py` 25개 추가·3개 갱신(토큰 없는 로컬 루프백 허용·비루프백 `401`, `is_loopback_host`, OpenAI 재시도 `0`·제한 시간 여유, 콜백 축소, Gemini 시도마다 마감 확인·제한 시간 축소, 다이소 제한 시간·마감 예외, `503 WORKER_BUSY`, `Content-Length`·분할 전송 `413`, 잘못된 `Content-Length` `400`, 요청 시각 기준 마감). CI와 같은 선택(`tests/**/test_*worker*.py`) 53개 통과, `ruff check .` 통과. 전체 `pytest` 276개 통과·1개 건너뜀(`test_web_prototype_served`는 `legacy/web-proto` 경로가 없어 이번 변경 전부터 실패).
 - **2026-12-15**: **Phase 86 반영** — 통합 2개(`inventory_locations_items.rs` `phase86_location_sort_order_cascade_keeps_history_last_location`, `ai_py_worker.rs` `worker_crash_records_estimate_and_hint_is_not_exposed`), 워커 전송 오류 테스트에 `sent` 필드 반영. 단위 69개 + 통합 222개 = 291개, SQLite·PostgreSQL 16 각각 통과.
