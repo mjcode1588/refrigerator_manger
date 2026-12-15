@@ -1383,15 +1383,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 113: 장보기 화면 — 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지 (Android)
 2026-12-15 장보기 화면 검토 결과입니다. 빈 입력 추가 방지·추가 폼 회전 유지·정렬 안정성·이동 원자성·장소 목록 변경 처리는 문제 없음.
-- [ ] **50개 넘는 냉장고에 넣기(높음)**: 구매 완료 51개 이상을 한 번에 보내 서버가 422(`too_long`)로 거절, `품목 값이 올바르지 않아요`만 보임 → 50개씩 나눠 차례로 보내고 일부만 성공하면 개수 안내, `too_long`·`too_short` 문구 추가
-- [ ] **추가·수정 실패 시 입력 유지(높음)**: 빠른 추가·수정 시트가 결과를 기다리지 않고 입력을 비우거나 닫아 오프라인·한도·길이 오류에 입력이 사라짐 → 성공했을 때만 비우거나 닫고, 길이 상한(이름 150·단위 30·메모 500)
-- [ ] **단위 불일치 안내(중간)**: `MERGE_UNIT_MISMATCH`에서 어떤 품목인지 모르고 이동 시트가 이미 닫혀 선택이 사라짐 → 성공 때만 닫고, 오류의 품목 이름을 안내하며 그 품목의 합치기를 끔
-- [ ] **체크 접근성(중간)**: 행이 체크 역할·상태 없이 눌리고 안쪽 버튼이 따로 읽힘 → 행 전체를 체크 상자 역할로
-- [ ] **합치기 후보 NFC(중간)**: 같은 품목 찾기가 NFC를 쓰지 않아 예전에 분리형으로 저장된 이름이 후보에서 빠짐 → 이름 비교에 NFC
-- [ ] **긴 단위·수량 표기(낮음)**: 긴 단위가 이름을 밀어냄, 목록 `1 개`와 합치기 행 `1개` 표기가 다름 → 수량 표시 폭 제한·말줄임, 표기 통일
-- [ ] **장소 없음 안내(낮음)**: 보관 장소가 없으면 `냉장고에 넣기` 버튼이 그냥 사라짐 → 버튼을 두고 장소를 먼저 추가하라고 안내
-- [ ] **회전 유지(낮음)**: 이동 시트·확인 창과 시트 안 선택이 회전에 사라짐 → `rememberSaveable`
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **50개 넘는 냉장고에 넣기(높음)**: 구매 완료 51개 이상을 한 번에 보내 서버가 422(`too_long`)로 거절, `품목 값이 올바르지 않아요`만 보임 → 50개씩 나눠 차례로 보내고 일부만 성공하면 개수 안내, `too_long`·`too_short` 문구 추가
+  - 결과: `ShoppingMoveChunks`(`ui/main/Phase113Policies.kt`)로 50개씩 차례로 보냄. 저장소 `moveShoppingItemsToInventory(…, syncAfter = false)`가 묶음마다 성공한 장보기 행을 기기에서 지우고, 목록·재고 동기화는 끝에 한 번(`syncAfterInventoryMove`). 한 묶음이 실패하면 멈추고 `N개 넣었고, 나머지 M개는 넣지 못했어요. {이유}`. `ValidationErrorMessages`에 목록 `too_long`(`품목은 한 번에 최대 50개까지 보낼 수 있어요.`)·`too_short`(`품목을 1개 이상 골라 주세요.`) 추가.
+- [x] **추가·수정 실패 시 입력 유지(높음)**: 빠른 추가·수정 시트가 결과를 기다리지 않고 입력을 비우거나 닫아 오프라인·한도·길이 오류에 입력이 사라짐 → 성공했을 때만 비우거나 닫고, 길이 상한(이름 150·단위 30·메모 500)
+  - 결과: 뷰모델 `createShoppingItem`·`updateShoppingItem`에 결과 콜백(성공 `null`, 실패 문구, Phase 92 `ItemEditSaveOutcome`과 같은 방식). 빠른 추가는 성공했을 때만 입력을 비우고(보내는 사이 바뀐 입력은 유지) 실패 문구를 입력칸 아래에 보여 줌, 보내는 중에는 다시 보내지 않음. 편집 시트는 성공했을 때만 닫고 실패하면 입력을 둔 채 버튼 위에 문구, 저장 중 버튼 비활성. 길이 상한은 서버(`routes/shopping_items.rs`: 이름 150·단위 30·메모 500 코드 포인트)와 같게 입력칸에서 코드 포인트 단위로 자름(`ShoppingInputLimits`).
+- [x] **단위 불일치 안내(중간)**: `MERGE_UNIT_MISMATCH`에서 어떤 품목인지 모르고 이동 시트가 이미 닫혀 선택이 사라짐 → 성공 때만 닫고, 오류의 품목 이름을 안내하며 그 품목의 합치기를 끔
+  - 결과: 이동 시트는 모두 성공했을 때만 닫음(`ShoppingMoveOutcome`). `409 MERGE_UNIT_MISMATCH`면 `ApiErrorBody.details.shopping_item_id`(이미 있는 `details` 사용, DTO 변경 없음)로 보내기 전 기억한 이름을 찾아 `'우유'는 단위가 달라 기존 품목에 합칠 수 없어요. …` 안내(`MergeUnitMismatch`), 열린 시트에서 그 품목의 합치기를 끔. 오류 문구는 시트 안 버튼 위에도 보임. 일부 묶음이 먼저 성공했으면 남은 품목만 시트에 남음.
+- [x] **체크 접근성(중간)**: 행이 체크 역할·상태 없이 눌리고 안쪽 버튼이 따로 읽힘 → 행 전체를 체크 상자 역할로
+  - 결과: 행을 `Modifier.toggleable(value = purchased, role = Role.Checkbox)`로 바꿔 체크 상자 역할·상태가 읽히고, 앞 동그라미는 설명 없는 아이콘(따로 초점 받지 않음). 행 전체 폭·최소 높이 48dp가 누르는 영역. 수정·삭제 버튼은 그대로 따로 읽힘.
+- [x] **합치기 후보 NFC(중간)**: 같은 품목 찾기가 NFC를 쓰지 않아 예전에 분리형으로 저장된 이름이 후보에서 빠짐 → 이름 비교에 NFC
+  - 결과: `SameItemMatcher.normalizeName`이 Phase 110 `KoreanText.nfc`를 먼저 적용 — 자모가 나뉜 형태로 저장된 이름도 같은 품목 후보에 나옴(등록 탭 합치기에도 같이 적용).
+- [x] **긴 단위·수량 표기(낮음)**: 긴 단위가 이름을 밀어냄, 목록 `1 개`와 합치기 행 `1개` 표기가 다름 → 수량 표시 폭 제한·말줄임, 표기 통일
+  - 결과: 목록 수량 표시를 `widthIn(max = 96.dp)`·한 줄 말줄임. 수량 표기는 붙여 쓰기(`1개`)로 통일 — `ItemLots.quantityLabel`을 목록(`ShoppingQuantityText`)·합치기 행·후보 문구(`candidateLabel`)가 같이 씀(단위가 비면 `개`).
+- [x] **장소 없음 안내(낮음)**: 보관 장소가 없으면 `냉장고에 넣기` 버튼이 그냥 사라짐 → 버튼을 두고 장소를 먼저 추가하라고 안내
+  - 결과: `냉장고에 넣기` 버튼을 항상 보이고, 보관 장소가 없으면 시트 대신 `보관 장소를 먼저 추가해 주세요…` 창(`MoveToInventoryEntry`). 합치기만 하는 경우도 막음 — 합칠 후보는 장소에 든 ACTIVE 품목뿐이라 장소가 없으면 후보도 없고, 시트는 장소 id 를 반드시 채워 보내므로 이쪽이 안전.
+- [x] **회전 유지(낮음)**: 이동 시트·확인 창과 시트 안 선택이 회전에 사라짐 → `rememberSaveable`
+  - 결과: 이동 시트 대상(`moveSnapshotIds`)·완료 비우기 확인 창·삭제 확인 대상(id 로 저장해 최신 목록에서 찾음)·장소 없음 창과 시트 안 기한·합치기 끔·고른 후보·오류 문구를 `rememberSaveable`로 저장(id 묶음은 `LongArray`, `MoveSheetStateCodec`).
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase113PoliciesTest` 13개·`Phase113ChunkedMoveTest` 2개(Robolectric·메모리 Room·MockWebServer, 120개를 50·50·20으로 보내고 두 번째 묶음 `409`에서 멈춤·남은 행 유지·`shopping_item_id` 읽기) 추가, `Phase92PoliciesTest` 수량 표기 기대값을 붙여 쓰기로 수정. 전체 `testDebugUnitTest` 601개 통과, `assembleDebug` 성공. 실기기 확인은 미실시.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1399,6 +1408,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 113 구현** — 장보기 화면: `냉장고에 넣기` 50개씩 나눠 보내기·일부 실패 개수 안내·목록 길이 검증 문구, 추가·수정 실패 시 입력 유지·결과 콜백·길이 상한(이름 150·단위 30·메모 500), 단위 불일치 품목 이름 안내·그 품목 합치기 끄기·성공 때만 시트 닫기, 체크 행 `toggleable`(체크 상자 역할), 합치기 후보 NFC, 수량 표시 폭 제한·`1개` 표기 통일, 장소 없음 안내, 시트·확인 창 회전 유지. `testDebugUnitTest` 601개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase113Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ValidationErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`)
 - **2026-12-15**: **Phase 113 등록(구현 전)** — 장보기 화면 검토: 50개 넘는 냉장고에 넣기, 추가·수정 실패 시 입력 유지, 단위 불일치 안내, 체크 접근성, 합치기 후보 NFC, 긴 단위, 장소 없음 안내, 회전 유지. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 112 구현** — OpenAI 형식 오류를 수리(REPAIR) 대상으로, 속도 제한은 상태 코드로 판정, 작업 마감 안에서 호출 제한 시간·재시도 대기 조정, `insufficient_quota`는 재시도 없이 Gemini로, 검색 링크·지역·가격 한도와 저장 전 재검증(실패 시 `FAILED`), 사용량 없는 응답은 예약 추정치로 기록, 모델 이름 64자, 워커 응답 본문 1MB·메뉴 5개·목록 20개. (`server/src/ai/llm.rs`, `server/src/ai/agent.rs`, `server/src/ai/quota.rs`, `server/src/ai/worker.rs`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase112_ai.rs`)
 - **2026-12-15**: **Phase 112 등록(구현 전)** — AI 추천 파이프라인 검토: OpenAI 형식 오류 수리, 전체 마감 안의 재시도·대체, 저장 결과 재검증, 사용량 없는 응답 집계, 모델 이름 길이, 워커 응답 상한. (`docs/01-planning/02-roadmap.md`)

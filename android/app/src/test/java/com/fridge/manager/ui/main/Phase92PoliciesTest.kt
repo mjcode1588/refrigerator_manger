@@ -105,9 +105,9 @@ class Phase92PoliciesTest {
 
     @Test
     fun `큰 수량도 지수 표기 없이 보여 준다`() {
-        assertEquals("99999999.99 개", ShoppingQuantityText.format(99_999_999.99, "개"))
-        assertEquals("1.5 팩", ShoppingQuantityText.format(1.5, "팩"))
-        assertEquals("2 개", ShoppingQuantityText.format(2.0, "개"))
+        assertEquals("99999999.99개", ShoppingQuantityText.format(99_999_999.99, "개"))
+        assertEquals("1.5팩", ShoppingQuantityText.format(1.5, "팩"))
+        assertEquals("2개", ShoppingQuantityText.format(2.0, "개"))
     }
 
     @Test

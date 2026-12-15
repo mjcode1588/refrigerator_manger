@@ -1,6 +1,7 @@
 package com.fridge.manager.domain.item
 
 import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.ui.main.KoreanText
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -15,9 +16,12 @@ import java.util.Locale
 object SameItemMatcher {
     private val WHITESPACE = Regex("\\s+")
 
-    /** 앞뒤 공백 제거, 연속 공백은 1칸, 영문 대소문자 무시. */
+    /**
+     * 앞뒤 공백 제거, 연속 공백은 1칸, 영문 대소문자 무시.
+     * Phase 113: 자모가 나뉜 형태(NFD)로 저장된 이름도 같은 품목으로 찾도록 NFC 로 맞춘다(Phase 110 [KoreanText.nfc]).
+     */
     fun normalizeName(raw: String): String =
-        raw.trim().replace(WHITESPACE, " ").lowercase(Locale.ROOT)
+        KoreanText.nfc(raw).trim().replace(WHITESPACE, " ").lowercase(Locale.ROOT)
 
     /** 앞뒤 공백 제거 후 같아야 한다. 새로 넣는 쪽 단위가 비어 있으면 통과. */
     fun unitsMatch(newUnit: String?, existingUnit: String): Boolean {
@@ -63,7 +67,7 @@ object SameItemMatcher {
     /** 후보 보조 문구 `{장소} · {합계 수량}{단위}` (예: `냉장고 > 위칸 · 2봉`). */
     fun candidateLabel(item: FoodItem): String {
         val place = item.locationPath.trim().ifEmpty { "보관 장소" }
-        return "$place · ${ConsumePresets.formatQuantity(item.quantity)}${ItemLots.unitLabel(item.unit)}"
+        return "$place · ${ItemLots.quantityLabel(item.quantity, item.unit)}"
     }
 
     fun isNoExpiry(item: FoodItem): Boolean = item.expiryType == ItemLots.EXPIRY_NONE
