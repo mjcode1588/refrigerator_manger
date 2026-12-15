@@ -1357,12 +1357,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **가구 생성 성공 후 실패 표시(낮음)**: 생성·참여는 성공했는데 뒤이은 사용자 정보 조회가 실패하면 `가구 생성 실패`로 보임 → 생성·참여 실패일 때만 실패 문구
 - [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
 
+### Phase 112: AI 추천 견고성 — OpenAI 형식 오류 수리, 전체 마감 안의 재시도·대체, 저장 결과 재검증, 사용량 없는 응답 집계, 모델 이름 길이, 워커 응답 상한 (서버)
+2026-12-15 AI 추천 파이프라인 검토 결과입니다. 모델 출력의 NUL·제어 문자·NaN·빠진 필드 처리, YouTube·다이소 호출 실패 격리, 워커 응답 재검증, 두 공급자 미설정 시 503은 문제 없음.
+- [ ] **OpenAI 형식 오류 수리(높음)**: 스키마 검증 실패가 수리(REPAIR) 없이 대체 모델 전체를 다시 돌다 502 → 응답 본문이 있으면 수리 대상 오류로 넘김, `429` 문자열 포함만으로 속도 제한으로 분류하던 것을 상태 코드로
+- [ ] **전체 마감 안의 재시도·대체(중간)**: 모델별 45초×2회·최대 60초 대기가 전체 240초를 넘겨 Gemini 대체가 돌기 전에 시간 초과, `insufficient_quota` 429도 재시도 → 남은 시간으로 호출 제한·재시도 대기 상한, `insufficient_quota`는 재시도 없이 다음 칸
+- [ ] **저장 결과 재검증(중간)**: 검색 링크 URL·지역 이름·가격 합계가 자체 검증 한도를 넘어 저장된 결과가 빈 메뉴로 보임 → 생성 링크 길이 제한, 지역 120자 자르기, 가격 상한·포화 덧셈, 저장 전 재검증 실패는 오류 기록
+- [ ] **사용량 없는 응답 집계(중간)**: 응답에 사용량이 없으면 사용 기록이 남지 않아 하루 요청·검색 한도와 무료 보호를 우회 → 응답을 받았는데 사용량이 없으면 예약 추정치로 기록
+- [ ] **모델 이름 길이(낮음)**: 워커가 준 64자 넘는 모델 이름을 그대로 저장해 PG에서 오류 → 64자 자르기
+- [ ] **워커 응답 상한(낮음)**: 워커 응답의 메뉴·목록·본문 크기 제한 없음 → 메뉴 5개·목록 20개·본문 크기 상한
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- 보류: 외부 연구 글·지역·마트 이름을 데이터로 구분하는 프롬프트 구분자(형식은 스키마가 강제해 영향 작음)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 112 등록(구현 전)** — AI 추천 파이프라인 검토: OpenAI 형식 오류 수리, 전체 마감 안의 재시도·대체, 저장 결과 재검증, 사용량 없는 응답 집계, 모델 이름 길이, 워커 응답 상한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 111 구현(서버)** — `ACCOUNT_LOCKED`에 남은 잠금 시간(문구의 분·`details.retry_after_seconds`). (`server/src/routes/auth.rs`, `server/tests/input_validation.rs`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 111 등록(구현 전)** — Android 로그인·가입·첫 설정 검토: 로그아웃 뒤 남는 비밀번호·가입 코드, 입력 검증 오류 문구, 가입 입력 규칙, 계정 잠금 시간, 가구 생성 성공 후 실패 표시. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 110 구현** — 재고 검색을 NFC로 비교(분리형 한글 이름도 찾음), 이름순은 NFC 이름의 한국어 `Collator` 비교·같으면 id(기한순의 같은 기한도 같은 규칙), 앱 시작·KST 자정에 월이 바뀌었으면 월별 리포트 다시 불러오기, 지워진 장소·카테고리 선택 해제·가구가 바뀌면 `임박` 해제(알림 열기 흐름 유지), 폐기 확인 창은 id로 지금 목록에서 다시 찾고 없으면 닫음, 상단 줄·장소 탭 목록 키·검색 닫기 `TextButton`·헤더 버튼 48dp·묶음 펼치기 버튼 역할, 목록 카드 이름 옆 `묶음 N`·`개봉` 칩. 테스트 10개 추가(전체 572개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase110Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase110PoliciesTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
