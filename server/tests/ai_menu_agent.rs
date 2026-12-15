@@ -1913,11 +1913,13 @@ async fn synthesis_timeout_records_reservation_estimate() {
         roles(&ctx)
     );
 
-    // 실제 시간 초과처럼 사용량 없이 실패하는 호출
+    // 연결 실패(사용량 없음)는 추정치를 남기지 않는다. Phase 112: 뒤이은 성공 호출은 사용량을
+    // 보고하게 해 "응답은 왔는데 사용량 없음" 추정치와 섞이지 않게 한다.
     let fakes = Fakes::new(
         routing_output(Some("https://www.10000recipe.com/recipe/1")),
-        None,
+        Some((1000, 200, 1200)),
     );
+    *fakes.openai.usage_on_error.lock().unwrap() = false;
     fakes.openai.push(Err(LlmError::new(
         "OpenAIConnectionError",
         "Connection error.",

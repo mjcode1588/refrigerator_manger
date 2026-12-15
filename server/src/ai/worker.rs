@@ -10,10 +10,51 @@
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
+use crate::ai::schema::AgentOutput;
 use crate::config::Settings;
 
 pub const WORKER_DEEPAGENTS_PATH: &str = "/internal/v1/menu-agent/deepagents";
 pub const WORKER_TOKEN_HEADER: &str = "X-Worker-Token";
+/// Phase 112: 워커 응답 본문 최대 크기(1 MB). 넘으면 끝까지 읽지 않고 잘못된 응답으로 본다.
+pub const WORKER_MAX_BODY_BYTES: usize = 1024 * 1024;
+/// Phase 112: 워커 결과에서 받아들이는 메뉴 수 상한.
+pub const WORKER_MAX_MENUS: usize = 5;
+/// Phase 112: 메뉴 안 재료·양념·가격 선택지 목록 하나의 상한.
+pub const WORKER_MAX_LIST_ITEMS: usize = 20;
+
+/// Phase 112: 워커 결과(`AgentOutput::from_value` 뒤)의 메뉴 5개·목록마다 20개로 자른다.
+pub fn cap_worker_output(output: &mut AgentOutput) {
+    output.menus.truncate(WORKER_MAX_MENUS);
+    for menu in &mut output.menus {
+        menu.available_ingredients.truncate(WORKER_MAX_LIST_ITEMS);
+        menu.missing_ingredients.truncate(WORKER_MAX_LIST_ITEMS);
+        menu.used_expiring_items.truncate(WORKER_MAX_LIST_ITEMS);
+        menu.used_selected_items.truncate(WORKER_MAX_LIST_ITEMS);
+        menu.pantry_seasonings.truncate(WORKER_MAX_LIST_ITEMS);
+        for miss in &mut menu.missing_ingredients {
+            miss.nearby_mart_options.truncate(WORKER_MAX_LIST_ITEMS);
+            miss.online_shopping_options.truncate(WORKER_MAX_LIST_ITEMS);
+        }
+    }
+}
+
+/// Phase 112: 본문을 `limit` 바이트까지만 읽는다. 넘으면 `Ok(None)`.
+pub async fn read_body_limited(
+    mut resp: reqwest::Response,
+    limit: usize,
+) -> Result<Option<String>, reqwest::Error> {
+    if resp.content_length().is_some_and(|n| n > limit as u64) {
+        return Ok(None);
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if buf.len() + chunk.len() > limit {
+            return Ok(None);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
 
 /// 워커가 보고한 LLM 호출 1건의 사용량 (`usage[]` / `error.details.usage[]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,7 +314,18 @@ impl PyWorkerApi for HttpPyWorker {
             .await
             .map_err(transport)?;
         let status = resp.status().as_u16();
-        let text = resp.text().await.map_err(transport)?;
+        let Some(text) = read_body_limited(resp, WORKER_MAX_BODY_BYTES)
+            .await
+            .map_err(transport)?
+        else {
+            // 사용량을 읽지 못했으므로 호출한 쪽이 예약 추정치로 기록한다(`may_have_consumed`).
+            return Err(WorkerError::InvalidResponse {
+                message: format!(
+                    "response body exceeds {WORKER_MAX_BODY_BYTES} bytes (HTTP {status})"
+                ),
+                usage: vec![],
+            });
+        };
         if (200..300).contains(&status) {
             parse_success_body(&text)
         } else {

@@ -46,6 +46,10 @@ pub struct FakeOpenAi {
     pub delay: Mutex<Option<std::time::Duration>>,
     /// Phase 56: 설정되면 매 호출이 허가(permit)를 하나 얻을 때까지 대기
     pub gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// Phase 112: 호출마다 받은 전체 마감
+    pub deadlines: Mutex<Vec<Option<tokio::time::Instant>>>,
+    /// Phase 112: `false` 면 실패한 호출은 사용량을 보고하지 않음 (기본 `true`)
+    pub usage_on_error: Mutex<bool>,
 }
 
 impl FakeOpenAi {
@@ -63,6 +67,8 @@ impl FakeOpenAi {
             error: None,
             delay: Mutex::new(None),
             gate: Mutex::new(None),
+            deadlines: Mutex::new(vec![]),
+            usage_on_error: Mutex::new(true),
         }
     }
 
@@ -111,10 +117,24 @@ impl OpenAiChat for FakeOpenAi {
             (None, Some(e)) => Err(e.clone()),
             (None, None) => Ok(self.output.lock().unwrap().clone()),
         };
-        OpenAiOutcome {
-            usage: self.usage,
-            result,
-        }
+        let usage = if result.is_err() && !*self.usage_on_error.lock().unwrap() {
+            None
+        } else {
+            self.usage
+        };
+        OpenAiOutcome { usage, result }
+    }
+
+    async fn invoke_structured_by(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+        deadline: Option<tokio::time::Instant>,
+    ) -> OpenAiOutcome {
+        self.deadlines.lock().unwrap().push(deadline);
+        self.invoke_structured(settings, model, system, user).await
     }
 }
 
@@ -127,6 +147,8 @@ pub struct GeminiCall {
     pub prompt: String,
     pub search: bool,
     pub schema: bool,
+    /// Phase 112: 받은 전체 마감
+    pub deadline: Option<tokio::time::Instant>,
 }
 
 pub struct FakeGemini {
@@ -137,6 +159,8 @@ pub struct FakeGemini {
     pub synthesis_error: Mutex<Option<LlmError>>,
     pub usage: (i64, i64, i64),
     pub grounding_urls: Vec<String>,
+    /// Phase 112: `true` 면 응답에 사용량(usageMetadata)이 없음
+    pub usage_missing: Mutex<bool>,
 }
 
 impl FakeGemini {
@@ -149,6 +173,7 @@ impl FakeGemini {
             synthesis_error: Mutex::new(None),
             usage: (500, 100, 600),
             grounding_urls: vec!["https://www.10000recipe.com/recipe/6873683".into()],
+            usage_missing: Mutex::new(false),
         }
     }
 
@@ -164,6 +189,7 @@ impl GeminiApi for FakeGemini {
             prompt: req.prompt.into(),
             search: req.use_search,
             schema: req.response_schema.is_some(),
+            deadline: req.deadline,
         });
         let text = if req.response_schema.is_some() {
             if let Some(e) = self.synthesis_error.lock().unwrap().clone() {
@@ -187,8 +213,13 @@ impl GeminiApi for FakeGemini {
             grounding_urls: self.grounding_urls.clone(),
             has_usage: true,
         };
+        let usage = if *self.usage_missing.lock().unwrap() {
+            None
+        } else {
+            Some(r.clone())
+        };
         GeminiOutcome {
-            usage: Some(r.clone()),
+            usage,
             result: Ok(r),
         }
     }
