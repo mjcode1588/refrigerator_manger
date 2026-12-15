@@ -922,12 +922,26 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **테스트**: `cargo test` SQLite·PostgreSQL
 - 보류: 끝난 품목에 묶음을 추가해 다시 진행 중이 되면 이전 달 통계에서 빠짐(Phase 78 보류와 같음, 통계를 활동 기록 기준으로 바꿀지 결정 필요)
 
+### Phase 84: 오프라인·점검 중 저장된 목록 보기, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복 (Android)
+2026-12-15 Android 재고·메뉴·동기화·접속 화면 검토에서 확인한 항목입니다.
+- [ ] **오프라인·점검 중 진입(높음)**: 로그인·가구 정보와 저장된 목록이 있어도 `/health`가 실패하면 연결 화면에서 넘어가지 못함(문서의 "재방문 사용자 오프라인 우선 진입"과 다름) → 강제 업데이트가 아니면 연결 화면에 `저장된 목록 보기`를 두고, 들어가면 연결 상태를 배너로 안내
+- [ ] **연결 화면 자동 재시도(높음)**: 네트워크가 돌아와도 `다시 연결하기`를 눌러야 함 → 연결 화면 실패 상태도 네트워크 복구 때 다시 확인
+- [ ] **로그인 반쯤 성공(중간~높음)**: 토큰 저장 뒤 `/users/me`가 실패하면 가구가 있는 사용자도 `우리집 만들기` 단계에 머물러 가구를 하나 더 만들 수 있음 → 로그인 직후 가구 확인 실패면 세션을 지우고 오류 안내, 토큰은 있는데 가구 id가 없으면 가구 목록을 다시 확인하고 재시도·로그아웃 제공
+- [ ] **가구에서 내보내짐(중간)**: 내보내진 뒤에도 이전 가구의 저장된 목록이 계속 보이고 동기화가 `403`으로 계속 실패 → 가구 목록에 현재 가구가 없거나 동기화가 `403`이면 다른 가구로 바꾸거나(없으면 가구 선택 단계) 그 가구의 저장 데이터를 지움
+- [ ] **메뉴 추천 재시도 중복(중간)**: 확인이 끊긴 뒤 `다시 시도`가 새 추천을 요청해 사용량을 두 번 씀 → 진행 중인 추천 id를 기억해 먼저 상태를 확인하고, 실패·시간 초과 때 추천 목록을 다시 받음
+- [ ] **가구 전환 뒤 늦은 보조 새로고침(중간~낮음)**: 이전 가구의 구성원 수·활동·메뉴가 새 가구 화면에 보일 수 있음 → 반영 전 현재 가구 확인, 전환 때 진행 중 새로고침 취소
+- [ ] **카테고리 동기화 덮어쓰기(낮음)**: 늦게 온 카테고리 응답이 방금 만든 카테고리를 지움 → 품목·장소와 같은 가구별 변경 번호 적용
+- [ ] **재고 화면 작은 문제(낮음)**: 필터 `초기화`가 검색어를 지우지 않음, 앱을 켜 둔 채 자정이 지나면 D-day가 어제 기준, 메뉴 탭에 다시 들어오면 고른 추천이 최근 완료 추천으로 바뀜
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- 보류: 로그아웃 중 진행 중인 변경 작업이 Room에 다시 쓰는 문제(세션 범위 작업 관리 필요), 이동·폐기 대화상자가 품목 사본을 쓰는 문제(실패 시 이미 목록을 다시 받음)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 84 등록(구현 전)** — Android 재고·메뉴·동기화·접속 화면 검토: 오프라인·점검 중 저장된 목록 보기, 연결 화면 자동 재시도, 로그인 반쯤 성공, 가구에서 내보내짐, 메뉴 재시도 중복, 늦은 보조 새로고침, 카테고리 동기화, 재고 화면 작은 문제. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 83 등록(구현 전)** — 서버 통계·사진·활동·카테고리 검토: 카테고리 삭제 경합, 월별 통계 오래된 달 `500`, 사진 저장 원자성, 업로드 오류 `413` 구분. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 82 구현** — `완료 비우기` 전에 대기 구매 체크를 먼저 보내고 못 보내면 비우지 않음, `냉장고에 넣기` 대상을 시트를 열 때 본 항목으로 고정·진행 중 버튼 비활성, 의견 보내기는 성공했을 때만 입력란 비움, 진단 보고는 성공하면 보낸 기록을 지움. JVM 테스트 14개 추가(전체 387개). (`android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/core/diagnostics/DiagnosticLogStore.kt`, `android/app/src/main/java/com/fridge/manager/domain/shopping/MoveToInventorySnapshot.kt`, `android/app/src/main/java/com/fridge/manager/domain/feedback/FeedbackDraft.kt`, `docs/03-features/04-shopping-list.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 81 구현** — 구성원 내보내면 초대 코드 삭제, 점검 모드 서버 `503 MAINTENANCE`, `/health` 최신 버전을 `/releases`와 같은 검사로, 이름 변경 잠금 안 권한 재확인. `cargo test` SQLite·PostgreSQL 각 283개 통과. (`server/src/routes/households.rs`, `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/releases.rs`, `server/tests/health.rs`, `server/tests/parity_regressions.rs`, `server/tests/auth_households.rs`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
