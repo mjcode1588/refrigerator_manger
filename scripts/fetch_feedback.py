@@ -4,7 +4,7 @@
 개발 완료 상태로 갱신하는 CLI.
 
 사용 예시:
-  python scripts/fetch_feedback.py                 # 미완료(OPEN) 항목 조회 -> diagnostics_local/feature_requests.md
+  python scripts/fetch_feedback.py                 # 미완료(OPEN·IN_PROGRESS) 항목 조회 -> diagnostics_local/feature_requests.md
   python scripts/fetch_feedback.py --all           # 전체 항목 조회
   python scripts/fetch_feedback.py --done 3        # ID 3 항목을 DONE 상태로 변경
   python scripts/fetch_feedback.py --in-progress 3 # ID 3 항목을 IN_PROGRESS 상태로 변경
@@ -20,6 +20,12 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+# Phase 103: 실행 위치와 관계없이 저장소 기준으로 .env.local 을 찾는다.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+LOCAL_ENV_PATH = REPO_ROOT / "diagnostics_local" / ".env.local"
+# Phase 103: 서버는 status 값을 하나만 받으므로(OPEN·IN_PROGRESS·DONE) 미완료 상태를 하나씩 조회해 합친다.
+UNFINISHED_STATUSES = ("OPEN", "IN_PROGRESS")
 
 
 def _http_json(
@@ -64,7 +70,7 @@ def _load_local_env(env_path: Path) -> dict[str, str]:
 
 
 def _build_auth_headers(base_url: str, username: str | None) -> dict[str, str]:
-    local_env = _load_local_env(Path("diagnostics_local/.env.local"))
+    local_env = _load_local_env(LOCAL_ENV_PATH)
     inbox_key = (os.getenv("FRIDGE_INBOX_KEY") or local_env.get("FRIDGE_INBOX_KEY") or "").strip()
     if inbox_key:
         return {"X-Inbox-Key": inbox_key}
@@ -91,6 +97,24 @@ def _build_auth_headers(base_url: str, username: str | None) -> dict[str, str]:
     if not isinstance(resp, dict) or not resp.get("access_token"):
         raise RuntimeError("로그인 응답에서 access_token을 찾지 못했습니다.")
     return {"Authorization": f"Bearer {resp['access_token']}"}
+
+
+def _fetch_unfinished(base: str, headers: dict[str, str], limit: int) -> list[dict]:
+    """OPEN·IN_PROGRESS 항목을 각각 조회해 최신순(created_at, id 내림차순)으로 합치고 limit 개로 자른다."""
+    merged: dict[object, dict] = {}
+    for status in UNFINISHED_STATUSES:
+        items = _http_json(f"{base}/feedback?status={status}&limit={limit}", headers=headers)
+        if not isinstance(items, list):
+            raise RuntimeError("예상치 못한 응답 형식입니다.")
+        for item in items:
+            if isinstance(item, dict):
+                merged.setdefault(item.get("id"), item)
+    ordered = sorted(
+        merged.values(),
+        key=lambda x: (str(x.get("created_at") or ""), x.get("id") if isinstance(x.get("id"), int) else -1),
+        reverse=True,
+    )
+    return ordered[:limit]
 
 
 def _render_markdown(items: list[dict]) -> str:
@@ -154,8 +178,10 @@ def main() -> int:
             return 0
 
         limit = max(1, min(100, args.limit))
-        query = f"limit={limit}" if args.all else f"status=OPEN&limit={limit}"
-        items = _http_json(f"{base}/feedback?{query}", headers=headers)
+        if args.all:
+            items = _http_json(f"{base}/feedback?limit={limit}", headers=headers)
+        else:
+            items = _fetch_unfinished(base, headers, limit)
         if not isinstance(items, list):
             raise RuntimeError("예상치 못한 응답 형식입니다.")
 

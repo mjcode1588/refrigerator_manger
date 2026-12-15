@@ -48,17 +48,35 @@ OBJECT="${PREFIX}$(basename "${FILE}")"
 MD5_B64="$(openssl dgst -md5 -binary "${FILE}" | base64)"
 SIZE="$(stat -c %s "${FILE}")"
 
+# Phase 103: PAR 주소(토큰 포함)를 curl 인자로 넘기면 같은 VM 의 다른 사용자가 `ps` 로 볼 수 있어
+#            curl 설정(`-K -`)으로 표준 입력에 넘긴다. curl 오류는 버리지 않고 토큰을 가려 기록한다.
+curl_config_escape() { # curl 설정 파일의 큰따옴표 문자열 안에서 \ 와 " 를 이스케이프
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  printf '%s' "${v}"
+}
+redact_par() { # /p/<token>/ → /p/***/ , 여러 줄은 한 줄로
+  sed -E 's#/p/[^/[:space:]]+/#/p/***/#g' | tr '\n' ' ' | sed -E 's/[[:space:]]+$//'
+}
+CURL_ERR="$(mktemp)"
+trap 'rm -f "${CURL_ERR}"' EXIT
+CURL_CONFIG="url = \"$(curl_config_escape "${PAR_URL}${OBJECT}")\""
+
 attempt=1
 while :; do
-  code="$("${CURL_BIN}" -sS -o /dev/null -w '%{http_code}' --max-time 300 \
+  code="$(printf '%s\n' "${CURL_CONFIG}" | "${CURL_BIN}" -K - -sS -o /dev/null -w '%{http_code}' --max-time 300 \
     -X PUT -T "${FILE}" \
     -H "Content-Type: application/gzip" \
     -H "Content-MD5: ${MD5_B64}" \
-    "${PAR_URL}${OBJECT}" 2>/dev/null || true)"
+    2>"${CURL_ERR}" || true)"
   if [ "${code}" = "200" ]; then
     # 로그에 PAR 토큰을 남기지 않도록 객체 이름만 기록
     log "Uploaded to OCI Object Storage: ${OBJECT} (${SIZE} bytes)"
     exit 0
+  fi
+  if [ -s "${CURL_ERR}" ]; then
+    log "curl error (attempt ${attempt}): $(redact_par < "${CURL_ERR}")"
   fi
   if [ "${attempt}" -ge "${MAX_ATTEMPTS}" ]; then
     log "ERROR: OCI Object Storage upload failed after ${attempt} attempts (last HTTP ${code:-none}): ${OBJECT}"

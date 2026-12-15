@@ -1,7 +1,7 @@
 """scripts/oci_backup_setup.py 단위 테스트 (Phase 40).
 
 OCI 호출은 가짜 ObjectStorageClient 로 대체합니다. `oci`·`cryptography` 패키지가 없으면 건너뜁니다
-(CI 의 `python -m unittest discover -s scripts/tests` 에서는 설치되어 있지 않으면 skip).
+(Phase 103: PR 검사(`pr-check.yml`)는 두 패키지를 설치한 뒤 실행하므로 CI 에서는 건너뛰지 않음).
 실행: python -m unittest discover -s scripts/tests -v
 """
 
@@ -32,7 +32,8 @@ def _resp(data):
 
 
 class FakeClient:
-    def __init__(self, bucket_exists=True, public=False, lifecycle_error=False, old_pars=()):
+    def __init__(self, bucket_exists=True, public=False, lifecycle_error=False, old_pars=(),
+                 existing_rules=None, lifecycle_get_status=None):
         import oci
 
         self.oci = oci
@@ -41,6 +42,9 @@ class FakeClient:
         self.lifecycle_error = lifecycle_error
         self.created_bucket = None
         self.lifecycle = None
+        # Phase 103: None 이면 정책 없음(404), 목록이면 기존 규칙
+        self.existing_rules = existing_rules
+        self.lifecycle_get_status = lifecycle_get_status
         self.par_details = None
         self.pars = [types.SimpleNamespace(id=p, name=setup.PAR_NAME, time_expires=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)) for p in old_pars]
         self.pars.append(types.SimpleNamespace(id="other", name="someone-else", time_expires=dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)))
@@ -56,6 +60,13 @@ class FakeClient:
 
     def create_bucket(self, ns, details):
         self.created_bucket = details
+
+    def get_object_lifecycle_policy(self, ns, bucket):
+        if self.lifecycle_get_status:
+            raise self.oci.exceptions.ServiceError(self.lifecycle_get_status, "Err", {}, "get failed")
+        if self.existing_rules is None:
+            raise self.oci.exceptions.ServiceError(404, "LifecyclePolicyNotFound", {}, "no policy")
+        return _resp(types.SimpleNamespace(items=list(self.existing_rules)))
 
     def put_object_lifecycle_policy(self, ns, bucket, details):
         if self.lifecycle_error:
@@ -152,6 +163,47 @@ class SetupFlowTest(unittest.TestCase):
     def test_lifecycle_failure_is_warning_only(self):
         c = FakeClient(lifecycle_error=True)
         self.assertEqual(self.run_main(c), 0)
+        self.assertTrue(self.out.exists())
+
+    # Phase 103: 수명 주기 정책 전체를 덮어쓰지 않고 같은 이름 규칙만 교체
+    def _rule(self, name, days=30, prefix="logs/"):
+        m = self.oci.object_storage.models
+        return m.ObjectLifecycleRule(
+            name=name, action="DELETE", time_amount=days, time_unit="DAYS", is_enabled=True,
+            object_name_filter=m.ObjectNameFilter(inclusion_prefixes=[prefix]),
+        )
+
+    @property
+    def oci(self):
+        import oci
+
+        return oci
+
+    def test_lifecycle_keeps_other_rules_and_replaces_ours(self):
+        other = self._rule("archive-logs", 30, "logs/")
+        old_ours = self._rule("delete-old-db-backups", 7, "db/")
+        c = FakeClient(existing_rules=[other, old_ours])
+        self.assertEqual(self.run_main(c, "--retention-days", "120"), 0)
+        names = [r.name for r in c.lifecycle.items]
+        self.assertEqual(names, ["archive-logs", "delete-old-db-backups"])
+        self.assertIs(c.lifecycle.items[0], other)
+        self.assertEqual(c.lifecycle.items[1].time_amount, 120)
+
+    def test_lifecycle_appends_when_our_rule_missing(self):
+        other = self._rule("archive-logs")
+        c = FakeClient(existing_rules=[other])
+        self.assertEqual(self.run_main(c), 0)
+        self.assertEqual([r.name for r in c.lifecycle.items], ["archive-logs", "delete-old-db-backups"])
+
+    def test_lifecycle_404_means_no_policy(self):
+        c = FakeClient(existing_rules=None)
+        self.assertEqual(self.run_main(c), 0)
+        self.assertEqual([r.name for r in c.lifecycle.items], ["delete-old-db-backups"])
+
+    def test_lifecycle_read_failure_does_not_overwrite(self):
+        c = FakeClient(lifecycle_get_status=403)
+        self.assertEqual(self.run_main(c), 0)
+        self.assertIsNone(c.lifecycle, "unknown existing rules must not be replaced")
         self.assertTrue(self.out.exists())
 
     def test_no_par_keeps_existing_file(self):

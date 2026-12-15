@@ -146,11 +146,16 @@ fi
 
 # Phase 45: 방금 만든 PostgreSQL 백업을 임시 DB에 복원해 보고 지운다 (VERIFY_BACKUP=0 이면 건너뜀).
 # 원격 복사가 실패해도 검증은 하고, 둘 중 하나라도 실패하면 종료 코드 1.
+# Phase 103: verify_backup.sh 종료 코드 0 = 검증됨(.verified 표시), 3 = 건너뜀(표시 없음, 백업은 실패로 보지 않음),
+#            그 밖 = 검증 실패.
 VERIFY_STATUS=0
 if [ "${VERIFY_BACKUP:-1}" != "0" ] && [[ "${OUT_FILE}" == *.sql.gz ]]; then
   "${APP_DIR}/scripts/verify_backup.sh" "${OUT_FILE}" || VERIFY_STATUS=$?
   if [ "${VERIFY_STATUS}" -eq 0 ]; then
     touch "${OUT_FILE}.verified"
+  elif [ "${VERIFY_STATUS}" -eq 3 ]; then
+    echo "[$(date -u '+%F %T UTC')] Restore verification skipped; ${OUT_FILE##*/} is not marked as verified."
+    VERIFY_STATUS=0
   fi
 fi
 

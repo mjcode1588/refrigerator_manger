@@ -104,30 +104,64 @@ def ensure_bucket(client, namespace: str, compartment_id: str) -> None:
         log(f"버킷 {BUCKET} 생성 (Private, Standard)")
 
 
+LIFECYCLE_RULE_NAME = "delete-old-db-backups"
+
+
+def merge_lifecycle_rules(existing: list, rule) -> list:
+    """Phase 103: 기존 규칙은 그대로 두고 같은 이름(LIFECYCLE_RULE_NAME) 규칙만 교체(없으면 끝에 추가)."""
+    merged, replaced = [], False
+    for item in existing or []:
+        if getattr(item, "name", None) == rule.name:
+            if not replaced:
+                merged.append(rule)
+                replaced = True
+            continue
+        merged.append(item)
+    if not replaced:
+        merged.append(rule)
+    return merged
+
+
+def _lifecycle_permission_warning(e) -> None:
+    log(
+        f"경고: 수명 주기 규칙 설정 실패 (HTTP {e.status} {e.code}). 테넌시 루트 구획에 정책 "
+        "'Allow service objectstorage-<리전 식별자> to manage object-family in tenancy' 가 필요합니다. "
+        "백업 업로드는 영향 없음 — 정책 추가 후 워크플로를 다시 실행하세요."
+    )
+
+
 def ensure_lifecycle(client, namespace: str, days: int) -> bool:
     import oci
 
     m = oci.object_storage.models
     rule = m.ObjectLifecycleRule(
-        name="delete-old-db-backups",
+        name=LIFECYCLE_RULE_NAME,
         action="DELETE",
         time_amount=days,
         time_unit="DAYS",
         is_enabled=True,
         object_name_filter=m.ObjectNameFilter(inclusion_prefixes=[PREFIX]),
     )
+    # Phase 103: put_object_lifecycle_policy 는 버킷의 규칙 전체를 바꾸므로 기존 정책을 먼저 읽어 합친다.
+    #            정책이 없으면 404. 그 밖의 읽기 실패에서는 다른 규칙을 지우지 않도록 쓰지 않는다.
+    try:
+        current = client.get_object_lifecycle_policy(namespace, BUCKET).data
+        existing = list(getattr(current, "items", None) or [])
+    except oci.exceptions.ServiceError as e:
+        if e.status != 404:
+            _lifecycle_permission_warning(e)
+            return False
+        existing = []
+    items = merge_lifecycle_rules(existing, rule)
     try:
         client.put_object_lifecycle_policy(
-            namespace, BUCKET, m.PutObjectLifecyclePolicyDetails(items=[rule])
+            namespace, BUCKET, m.PutObjectLifecyclePolicyDetails(items=items)
         )
-        log(f"수명 주기 규칙: {PREFIX} {days}일 지나면 삭제")
+        kept = len(items) - 1
+        log(f"수명 주기 규칙: {PREFIX} {days}일 지나면 삭제" + (f" (다른 규칙 {kept}개 유지)" if kept else ""))
         return True
     except oci.exceptions.ServiceError as e:
-        log(
-            f"경고: 수명 주기 규칙 설정 실패 (HTTP {e.status} {e.code}). 테넌시 루트 구획에 정책 "
-            "'Allow service objectstorage-<리전 식별자> to manage object-family in tenancy' 가 필요합니다. "
-            "백업 업로드는 영향 없음 — 정책 추가 후 워크플로를 다시 실행하세요."
-        )
+        _lifecycle_permission_warning(e)
         return False
 
 

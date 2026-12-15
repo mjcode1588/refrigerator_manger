@@ -348,6 +348,15 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase101PoliciesTest' --tests '*Phase101DiagnosticHintTest'`
 - 구성원 계정으로 재고 화면 가구 메뉴의 `냉장고 이름 수정`이 비활성·안내로 보이는지, 카테고리 위·아래를 누른 직후 버튼이 잠깐 비활성되는지는 실기기에서 확인합니다(Compose 흐름과 `MainViewModel` 진단 기록은 단위 테스트 없음).
 
+### 3.26 백업 서비스 제한 시간·받은 편지함 훅 신뢰 경계·업로드 토큰·검증 건너뜀·수명 주기 합치기 테스트 (Phase 103, `scripts/tests`)
+
+- **`test_check_inbox_hook.py`(8개, 신규)**: `_http_json`을 가짜 함수로 바꿔 네트워크 없이 실행. 시스템 메시지(`injectSteps[].systemMessage`)에 의견 제목·진단 요약·항목 번호가 없고 개수와 로컬 파일 경로만 있음(원문은 `diagnostics_local/*.md`에만), 훅 입력의 `cwd`가 저장소 경로를 바꾸지 않음(다른 폴더의 `.env.local`을 읽지도, 그곳에 쓰지도 않음), 미완료 의견을 `status=OPEN`·`status=IN_PROGRESS`로 각각 조회해 최신순으로 합침, 항목 없음·네트워크 오류·잘못된 입력에도 `{}`/정상 종료.
+- **`test_upload_backup_oci.py`(+2, 9개)**: 가짜 `CURL_BIN`이 인자에 PAR 토큰이 있으면 실패(97)하고 `-K -`가 없으면 실패(98) — 기존 업로드·재시도 경우가 모두 이 조건에서 통과. curl 표준 오류는 `curl error (attempt N): …`로 기록되고 토큰은 `/p/***/`로 가려짐.
+- **`test_backup_db.py`(+4)**: `verify_backup.sh`가 3(건너뜀)으로 끝나면 `.verified` 없이 백업 성공, 그때도 업로드 실패면 1. `verify_backup.sh`는 `local-db` 없이 `postgres`가 꺼졌을 때·백업이 없을 때 3. `fridge-db-backup.service`의 `[Service]`에 `TimeoutStartSec=2h`(텍스트 확인). `test_verify_backup.py`의 백업 없음 기대값도 3으로 변경.
+- **`test_oci_backup_setup.py`(+4)**: 수명 주기 정책을 읽어 다른 규칙은 그대로(같은 객체) 두고 `delete-old-db-backups`만 교체, 없으면 끝에 추가, `404`는 정책 없음, 읽기 실패(`403`)면 쓰지 않음. PR 검사(`pr-check.yml`)가 `oci>=2.120`·`cryptography`를 설치한 뒤 실행해 CI에서도 건너뛰지 않습니다.
+- **실행**: `python -m unittest discover -s scripts/tests -v` — `oci`·`cryptography`가 있는 가상 환경에서 61개 모두 실행·통과(건너뜀 0), 없는 환경에서는 OCI 10개 건너뜀.
+- `smoke_test_release_apk.sh`(부팅 미완료 시 중단, 앱 프로세스 충돌·ANR만 실패, here-string)와 `setup-oci-backup.yml`의 `trap`은 단위 테스트 없음 — 가짜 `adb`로 수동 확인, 워크플로는 YAML 파싱과 원격 스크립트 `bash -n`으로 확인했습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -427,6 +436,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 103 반영** — 3.26절 신설(18개 추가: `test_check_inbox_hook.py` 8, `test_upload_backup_oci.py` 2, `test_backup_db.py` 4, `test_oci_backup_setup.py` 4). `scripts/tests` 61개 통과(`oci`·`cryptography` 설치 환경, 건너뜀 0). PR 검사에 `oci`·`cryptography` 설치 추가. (`scripts/tests/test_check_inbox_hook.py`, `scripts/tests/test_upload_backup_oci.py`, `scripts/tests/test_backup_db.py`, `scripts/tests/test_verify_backup.py`, `scripts/tests/test_oci_backup_setup.py`, `.github/workflows/pr-check.yml`)
 - **2026-12-15**: **Phase 101 반영** — 3.24절 신설(7개: `Phase101PoliciesTest` 3, `Phase101DiagnosticHintTest` 4). 전체 `testDebugUnitTest` 524개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase101PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase101DiagnosticHintTest.kt`)
 - **2026-12-15**: **Phase 100 반영** — 3.23절 신설(13개: `Phase100PoliciesTest` 9, `Phase100ExpiryWorkerTest` 4). 전체 `testDebugUnitTest` 517개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/domain/notification/Phase100PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/notification/Phase100ExpiryWorkerTest.kt`)
 - **2026-12-15**: **Phase 98 반영** — 3.22절 신설(10개: `Phase98PoliciesTest` 9, `Phase98SavedStateTest` 1). 전체 `testDebugUnitTest` 504개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase98PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase98SavedStateTest.kt`)

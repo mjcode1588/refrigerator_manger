@@ -207,6 +207,7 @@ SITE_ADDRESS=myfridges.duckdns.org
 - **실패 판정 (Phase 57)**: 아래 경우 종료 코드 1 → `systemctl status fridge-db-backup.service`가 `failed`로 보이고 `backup.log`에 `ERROR`가 남습니다.
   - `server/.env`의 `COMPOSE_PROFILES`에 `local-db`가 있는데 `postgres` 컨테이너가 꺼져 있음(예전에는 "skipping backup"으로 성공 처리됐음). `local-db`가 없고 SQLite 파일도 없는 VM(외부 DB만 사용)은 지금처럼 건너뛰고 0으로 끝납니다.
   - 덤프 실패(`pg_dump` 오류·디스크 부족 등), 원격 복사 실패(6.7), 복원 검증 실패(6.8).
+- **시작 제한 시간 (Phase 103)**: 서비스는 `Type=oneshot`이라 기본으로 제한 시간이 없어, `pg_dump`·업로드가 멈추면 서비스가 끝나지 않고 이후 타이머 예약이 모두 건너뛰어졌습니다. `TimeoutStartSec=2h`로 2시간이 지나면 중단(실패)시켜 다음 날 예약이 다시 돕니다. VM의 단위 파일을 갱신하려면 아래 `install`·`daemon-reload`를 다시 실행합니다.
 - **임시 파일**: 덤프는 `fridge_*.gz.tmp`에 쓴 뒤 이름을 바꿉니다. 도중에 실패하면 `trap`으로 임시 파일을 지우고, 강제 종료 등으로 남은 하루 넘은 `fridge_*.gz.tmp`는 다음 실행 시작 때 지웁니다.
 - **로그 폴더·크기 (Phase 57)**: 서비스의 `ExecStartPre`가 로그 리다이렉트 전에 `~/fridge_backups`를 만들고(첫 실행에서 로그 경로가 없어 실패하던 문제), `backup.log`가 5MB를 넘으면 실행 전에 `backup.log.1`로 넘깁니다(이전 `.1`은 덮어씀, 최대 약 10MB). 지난 기록을 찾을 때는 `backup.log.1`도 함께 봅니다.
 - **단위 파일을 바꾼 뒤**: `/etc/systemd/system/`의 복사본은 저장소 갱신으로 바뀌지 않으므로 아래 설치 명령의 `install`·`daemon-reload`를 다시 실행합니다(Phase 57 단위 변경 포함).
@@ -225,6 +226,7 @@ SITE_ADDRESS=myfridges.duckdns.org
 6.6의 로컬 백업은 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라집니다. `scripts/backup_db.sh`는 로컬 백업을 만든 뒤 `scripts/upload_backup_oci.sh`로 같은 파일을 OCI Object Storage 버킷에 복사합니다.
 
 - **인증 방식**: 버킷 단위 **쓰기 전용 사전 인증 요청(PAR)** URL 하나만 씁니다. VM에 OCI CLI·SDK·API 키가 필요 없고 `curl`만 씁니다. PAR이 유출돼도 객체를 읽거나 목록을 보거나 지울 수 없습니다. 업로드 시 `Content-MD5`를 보내 Object Storage가 내용을 검증하고, 실패하면 최대 4회 재시도합니다. 로그에는 PAR 토큰을 남기지 않습니다.
+  - **Phase 103**: PAR URL은 curl 인자가 아니라 표준 입력의 curl 설정(`curl -K -`, `url = "…"`)으로 넘겨 같은 VM의 `ps`에 보이지 않습니다. curl 오류 메시지는 버리지 않고 `curl error (attempt N): …`로 기록하되 토큰은 `/p/***/`로 가립니다.
 - **동작**: PAR이 설정되지 않았으면 원격 복사만 건너뛰고 종료 코드 0. 업로드가 끝내 실패하면 로컬 백업은 그대로 두고 종료 코드 1 → `systemctl status fridge-db-backup.service`가 `failed`로 보입니다.
 - **비용**: Always Free Object Storage 20GB 안에서 동작합니다. 백업 1개는 수 MB(gzip) 수준이라 90일 보관해도 1GB 미만입니다.
 
@@ -237,6 +239,8 @@ VM에 ampere-watcher의 OCI API 키·설정(`server/ampere-watcher/config/config
    - `fridge-db-backup.service` 1회 실행 후 이번 실행 로그에 `Uploaded to OCI Object Storage`가 없으면 실패
 3. ampere-watcher `config.toml`은 **읽기만** 합니다. `fingerprint` 값이 틀려 있어도 개인 키에서 지문을 다시 계산해 씁니다(파일은 고치지 않음). 해당 API 키가 OCI 콘솔 `내 프로필 → API 키`에 등록돼 있어야 하며, 등록돼 있지 않으면 `NotAuthenticated`(401)로 실패합니다 → 아래 수동 설정으로 진행합니다.
 4. 수명 주기 규칙이 권한 오류로 실패하면 경고만 남기고 계속합니다(업로드에는 영향 없음). 정책 추가 후 다시 실행하면 됩니다.
+   - **Phase 103**: 수명 주기 정책은 버킷 규칙 전체를 바꾸는 API라, 기존 정책을 먼저 읽어(`404`면 정책 없음) 다른 규칙은 그대로 두고 이름이 `delete-old-db-backups`인 규칙만 교체(없으면 추가)합니다. 기존 정책을 읽지 못하면(권한 등) 다른 규칙을 지우지 않도록 쓰지 않고 경고만 남깁니다.
+   - **Phase 103**: Secret으로 올린 PAR 임시 파일(`/tmp/fridge_oci_par_url`)은 원격 스크립트 시작에 건 `trap … EXIT`로 중간에 끝나도 지웁니다.
 5. **PAR 만료 전 교체**: 워크플로를 `force_new_par = true`로 다시 실행합니다(새 PAR 저장 후 이전 PAR 삭제). 로그에 만료일(`만료 YYYY-MM-DD`)이 찍힙니다.
 6. 버킷 리전은 ampere-watcher 설정의 `region`입니다(VM 리전과 달라도 동작하며, 다른 리전이면 재해 대비에 오히려 유리).
 
@@ -286,7 +290,8 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 - 성공 로그: `Backup verified by restore: fridge_pg_….sql.gz (N tables, M rows; users=… households=… items=…)`. 실패 로그: `VERIFY FAILED: …` — 둘 다 `~/fridge_backups/backup.log`.
 - 검증이 실패하면 `fridge-db-backup.service`가 실패 상태가 됩니다(`systemctl status fridge-db-backup.service`). 백업 파일과 원격 복사본은 지우지 않습니다.
 - 별도 설치는 없습니다. VM의 저장소가 갱신되면 다음 03:30 KST 실행부터 적용됩니다. 끄려면 서비스 환경에 `VERIFY_BACKUP=0`.
-- 수동 실행: `scripts/verify_backup.sh`(최신 백업) 또는 `scripts/verify_backup.sh ~/fridge_backups/fridge_pg_….sql.gz`. 백업이 없으면 건너뜁니다(종료 코드 0). PostgreSQL 컨테이너가 꺼져 있으면 `COMPOSE_PROFILES`에 `local-db`가 있을 때는 실패(`VERIFY FAILED`, 종료 코드 1), 없을 때만 건너뜁니다(Phase 57).
+- 수동 실행: `scripts/verify_backup.sh`(최신 백업) 또는 `scripts/verify_backup.sh ~/fridge_backups/fridge_pg_….sql.gz`. 백업이 없으면 건너뜁니다(종료 코드 3). PostgreSQL 컨테이너가 꺼져 있으면 `COMPOSE_PROFILES`에 `local-db`가 있을 때는 실패(`VERIFY FAILED`, 종료 코드 1), 없을 때만 건너뜁니다(종료 코드 3, Phase 57).
+- **종료 코드 (Phase 103)**: `0` 검증 성공, `1` 검증 실패, `3` 검증하지 않고 건너뜀. 예전에는 건너뛰어도 0이라 `backup_db.sh`가 검증하지 않은 백업에 `.verified`를 남겼습니다. 이제 `backup_db.sh`는 0일 때만 `.verified`를 만들고, 3이면 `Restore verification skipped; … is not marked as verified.`를 기록한 뒤 백업은 실패로 보지 않습니다(그 밖의 코드는 지금처럼 실패). 배포 전 백업(`deploy-server.yml`)은 `VERIFY_BACKUP=0`이라 검증을 부르지 않아 영향이 없습니다.
 - 디스크: 임시 DB가 운영 DB와 비슷한 크기를 잠시 차지합니다.
 - 테스트: `scripts/tests/test_verify_backup.py` — 임시 PostgreSQL 서버에서 정상·손상 파일·SQL 오류·테이블 누락·빈 테이블·백업 없음 8개 경우 확인. `scripts/tests/test_backup_db.py`(Phase 57) — 가짜 `docker`로 `backup_db.sh` 실패 경로(덤프 도중 실패, `postgres` 꺼짐, 임시 파일 정리)와 `verify_backup.sh`의 `postgres` 꺼짐 처리 10개 경우 확인.
 
@@ -421,3 +426,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-15 | **Phase 76** — `AUTH_REFRESH_REUSE_GRACE_SECONDS` 기본 0 → 120초(회전 응답 유실 후 재시도 재발급), `.env.example`에 추가. 운영 `server/.env`에 0으로 지정돼 있으면 재발급이 꺼진 채로 남음 | `server/src/config.rs`, `server/.env.example` |
 | 2026-12-15 | **Phase 87** — 4절 Python 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`(기본 1, 넘으면 `503 WORKER_BUSY` → `fast` 대체)·`PY_AI_WORKER_MAX_BODY_BYTES`(기본 2MB, `413`) 추가 | `legacy/fastapi-server/app/core/config.py`, `legacy/fastapi-server/app/worker.py`, `server/.env.example` |
 | 2026-12-15 | **Phase 99** — `server/.env.example`에 빠져 있던 설정 키 20개(`MEDIA_*` 7개, `RATE_LIMIT_MEDIA_UPLOAD_PER_MINUTE`·`RATE_LIMIT_DIAGNOSTIC_REPORT_PER_MINUTE`, `MAINTENANCE_MODE`·`MAINTENANCE_MESSAGE`, `MIN_ANDROID_VERSION_CODE`, `RELEASES_DIR`, `APK_DOWNLOAD_PATH`, `DIAGNOSTIC_REPORT_RETENTION_DAYS`·`DIAGNOSTIC_REPORT_MAX_CHARS`, `JWT_ALGORITHM`, `DB_ECHO`, `ORACLE_WALLET_DIR`·`ORACLE_WALLET_PASSWORD`)를 `config.rs` 기본값과 함께 주석으로 추가해 4절의 "전체 목록"과 맞춤(동작 변경 없음). 4절 표는 Rust에서 새로 쓰거나 의미가 바뀐 항목만 다루므로 그대로 둠 | `server/.env.example` |
+| 2026-12-15 | **Phase 103** — 6.6 백업 서비스 `TimeoutStartSec=2h`. 6.7 PAR URL을 curl 표준 입력 설정(`-K -`)으로 넘기고 curl 오류는 토큰 가려 기록, 자동 설정의 수명 주기 정책은 기존 규칙과 합치고 `delete-old-db-backups`만 교체, Secret PAR 임시 파일 `trap` 삭제. 6.8 `verify_backup.sh` 건너뜀 종료 코드 3, `.verified`는 0일 때만 | `scripts/systemd/fridge-db-backup.service`, `scripts/upload_backup_oci.sh`, `scripts/oci_backup_setup.py`, `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `.github/workflows/setup-oci-backup.yml` |

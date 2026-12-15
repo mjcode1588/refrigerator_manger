@@ -4,6 +4,10 @@
 # 운영 DB는 읽기(행 수 조회)만 한다. backup_db.sh 가 백업·원격 복사 뒤에 호출한다.
 # 수동 실행: scripts/verify_backup.sh [백업 파일]. 절차: docs/04-guides/01-backend-setup.md 6.8
 #
+# 종료 코드 (Phase 103): 0 = 복원 검증 성공, 1 = 검증 실패, 3 = 검증하지 않고 건너뜀
+#   (검증할 PostgreSQL 백업이 없음 / local-db 프로필 없이 postgres 컨테이너가 꺼져 있음).
+#   호출하는 쪽은 0일 때만 "검증됨"으로 표시해야 한다.
+#
 # 환경 변수
 #   BACKUP_DIR         백업 폴더 (기본 ~/fridge_backups)
 #   REQUIRED_TABLES    반드시 복원돼야 하는 테이블 (기본 "users households items")
@@ -18,6 +22,9 @@ COMPOSE_FILE="${APP_DIR}/server/compose.prod.yml"
 ENV_FILE="${APP_DIR}/server/.env"
 REQUIRED_TABLES="${REQUIRED_TABLES:-users households items}"
 VERIFY_PG_MODE="${VERIFY_PG_MODE:-docker}"
+
+# Phase 103: 건너뜀은 성공(0)과 구분한다
+SKIP_EXIT=3
 
 log() { echo "[$(date -u '+%F %T UTC')] $*"; }
 fail() { log "VERIFY FAILED: $*" >&2; exit 1; }
@@ -72,7 +79,7 @@ if [ -z "${BACKUP_FILE}" ]; then
 fi
 if [ -z "${BACKUP_FILE}" ]; then
   log "No PostgreSQL backup (fridge_pg_*.sql.gz) in ${BACKUP_DIR}; skipping verification."
-  exit 0
+  exit "${SKIP_EXIT}"
 fi
 [ -f "${BACKUP_FILE}" ] || fail "backup file not found: ${BACKUP_FILE}"
 [ -s "${BACKUP_FILE}" ] || fail "backup file is empty: ${BACKUP_FILE}"
@@ -86,7 +93,7 @@ if [ "${VERIFY_PG_MODE}" != "direct" ]; then
       fail "COMPOSE_PROFILES includes local-db but the postgres container is not running"
     fi
     log "PostgreSQL container is not running (COMPOSE_PROFILES without local-db); skipping verification."
-    exit 0
+    exit "${SKIP_EXIT}"
   fi
 fi
 

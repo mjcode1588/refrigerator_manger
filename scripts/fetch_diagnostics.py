@@ -19,6 +19,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+# Phase 103: 실행 위치와 관계없이 저장소 기준으로 .env.local 을 찾는다.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+LOCAL_ENV_PATH = REPO_ROOT / "diagnostics_local" / ".env.local"
+
 
 def _http_json(
     url: str,
@@ -62,7 +66,7 @@ def _load_local_env(env_path: Path) -> dict[str, str]:
 
 
 def _build_auth_headers(base_url: str, username: str | None) -> dict[str, str]:
-    local_env = _load_local_env(Path("diagnostics_local/.env.local"))
+    local_env = _load_local_env(LOCAL_ENV_PATH)
     inbox_key = (os.getenv("FRIDGE_INBOX_KEY") or local_env.get("FRIDGE_INBOX_KEY") or "").strip()
     if inbox_key:
         return {"X-Inbox-Key": inbox_key}

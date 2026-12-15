@@ -2,6 +2,8 @@
 
 로컬 HTTP 서버를 OCI Object Storage PAR 엔드포인트처럼 띄우고, curl 래퍼로
 https://objectstorage... URL 을 로컬 서버로 돌려 업로드 동작을 검증합니다.
+Phase 103: PAR 주소는 curl 인자가 아니라 표준 입력 설정(`-K -`)으로 넘어가야 하므로 래퍼가 인자에
+토큰이 있으면 실패(종료 코드 97)하고, curl 오류는 토큰을 가려 기록하는지 확인합니다.
 실행: python -m unittest discover -s scripts/tests -v
 """
 
@@ -50,14 +52,14 @@ class UploadBackupOciTest(unittest.TestCase):
         port = self.server.server_address[1]
         # https PAR URL 을 로컬 http 서버로 바꿔 실제 curl 을 호출하는 래퍼
         wrapper = self.tmp / "curl"
+        self.argv_log = self.tmp / "argv.log"
         wrapper.write_text(
             "#!/usr/bin/env bash\n"
-            "args=()\n"
-            'for a in "$@"; do\n'
-            '  case "$a" in https://objectstorage.*) a="http://127.0.0.1:' + str(port) + '/${a#https://*/}";; esac\n'
-            '  args+=("$a")\n'
-            "done\n"
-            'exec curl "${args[@]}"\n'
+            'printf \'%s\\n\' "$*" >> "' + str(self.argv_log) + '"\n'
+            'case " $* " in *TOKEN123*) echo "PAR token in curl argv" >&2; exit 97;; esac\n'
+            'case " $* " in *" -K - "*) ;; *) echo "expected -K -" >&2; exit 98;; esac\n'
+            # 표준 입력의 curl 설정에서 https PAR 주소를 로컬 서버로 바꿔 실제 curl 에 넘긴다
+            'sed -E "s#https://objectstorage[^/]*/#http://127.0.0.1:' + str(port) + '/#" | exec curl "$@"\n'
         )
         wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
         self.backup = self.tmp / "fridge_pg_20261214_183000.sql.gz"
@@ -102,6 +104,33 @@ class UploadBackupOciTest(unittest.TestCase):
         self.assertEqual(headers["Content-Type"], "application/gzip")
         self.assertIn("Uploaded to OCI Object Storage: db/" + self.backup.name, r.stdout)
         self.assertNotIn("TOKEN123", r.stdout + r.stderr, "PAR token must not be logged")
+
+    def test_par_token_is_not_in_curl_argv(self):
+        r = self.run_script(str(self.backup), OCI_BACKUP_PAR_URL=PAR)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        argv = self.argv_log.read_text()
+        self.assertIn("-K -", argv)
+        self.assertNotIn("TOKEN123", argv)
+        self.assertNotIn("objectstorage", argv)
+
+    def test_curl_stderr_is_logged_with_token_redacted(self):
+        fake = self.tmp / "fake_curl"
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            'case " $* " in *TOKEN123*) exit 97;; esac\n'
+            'cfg="$(cat)"\n'
+            'url="${cfg#*\\"}"; url="${url%\\"*}"\n'
+            'echo "curl: (35) TLS connect error for ${url}" >&2\n'
+            "printf 000\n"
+            "exit 35\n"
+        )
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        r = self.run_script(str(self.backup), OCI_BACKUP_PAR_URL=PAR, OCI_BACKUP_MAX_ATTEMPTS="2",
+                            CURL_BIN=str(fake))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("curl error (attempt 1): curl: (35) TLS connect error for", r.stdout)
+        self.assertIn("/p/***/n/ns/b/fridge-db-backups/o/db/" + self.backup.name, r.stdout)
+        self.assertNotIn("TOKEN123", r.stdout + r.stderr)
 
     def test_skips_when_par_not_configured(self):
         r = self.run_script(str(self.backup))

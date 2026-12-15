@@ -79,6 +79,9 @@ jobs:
           ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
             bash -s -- "${OCI_APP_DIR:-}" "${FORCE_NEW_PAR}" "${RETENTION_DAYS}" "$([ -n "${OCI_BACKUP_PAR_URL:-}" ] && echo secret || echo none)" <<'EOF'
           set -euo pipefail
+          # Phase 103: 앞 단계에서 올린 PAR 파일은 중간에 끝나도(오류·exit) 지운다.
+          # EXIT 트랩이라 스크립트가 끝날 때만 실행되고, 아래 2-a) 의 install 이 먼저 읽는다.
+          trap 'rm -f /tmp/fridge_oci_par_url' EXIT
           APP_DIR="${1:-$HOME/refrigerator_manger}"
           APP_DIR="${APP_DIR/#\$HOME/$HOME}"
           APP_DIR="${APP_DIR/#\~/$HOME}"

@@ -3,6 +3,7 @@
 PATH 앞에 가짜 `docker` 를 두어 postgres 컨테이너 기동 여부와 pg_dump 성공·도중 실패를 흉내 냅니다.
 원격 복사·복원 검증 스크립트는 임시 APP_DIR 의 스텁으로 바꿔 호출 여부만 기록합니다.
 verify_backup.sh 의 "postgres 가 꺼져 있을 때" 동작도 같은 가짜 docker 로 확인합니다.
+Phase 103: 검증 건너뜀(종료 코드 3)은 .verified 없이 성공, 백업 서비스 TimeoutStartSec 확인.
 실행: python -m unittest discover -s scripts/tests -v
 """
 
@@ -184,6 +185,24 @@ class BackupDbTest(unittest.TestCase):
         dumps = self.files("fridge_pg_*.sql.gz")
         self.assertEqual(self.files("*.verified"), [dumps[0] + ".verified"])
 
+    # Phase 103: verify_backup.sh 가 건너뛰면(종료 코드 3) 표시하지 않고, 백업은 실패로 보지 않는다
+    def test_skipped_verification_leaves_no_marker_but_succeeds(self):
+        self.set_profiles("local-db")
+        _write_exec(self.app / "scripts" / "verify_backup.sh", "#!/usr/bin/env bash\nexit 3\n")
+        res = self.run_backup(FAKE_PG_RUNNING="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(self.files("fridge_pg_*.sql.gz")), 1)
+        self.assertEqual(self.files("*.verified"), [])
+        self.assertIn("verification skipped", res.stdout)
+
+    def test_skipped_verification_still_fails_when_upload_fails(self):
+        self.set_profiles("local-db")
+        _write_exec(self.app / "scripts" / "verify_backup.sh", "#!/usr/bin/env bash\nexit 3\n")
+        _write_exec(self.app / "scripts" / "upload_backup_oci.sh", "#!/usr/bin/env bash\nexit 1\n")
+        res = self.run_backup(FAKE_PG_RUNNING="1")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(self.files("*.verified"), [])
+
     def test_failed_verification_leaves_no_marker(self):
         self.set_profiles("local-db")
         _write_exec(self.app / "scripts" / "verify_backup.sh", "#!/usr/bin/env bash\nexit 1\n")
@@ -259,9 +278,29 @@ class VerifyBackupPostgresDownTest(unittest.TestCase):
         self.assertIn("VERIFY FAILED", res.stderr)
 
     def test_skips_without_local_db(self):
+        # Phase 103: 건너뜀은 종료 코드 3 (backup_db.sh 가 .verified 를 만들지 않도록)
         res = self.run_verify("py-ai")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
         self.assertIn("skipping verification", res.stdout)
+
+    def test_no_backup_file_is_skipped_with_code_3(self):
+        (self.app / "server" / ".env").write_text("COMPOSE_PROFILES=local-db\n")
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        res = subprocess.run(["bash", str(VERIFY_SCRIPT)], env={**self.env, "BACKUP_DIR": str(empty)},
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
+        self.assertIn("skipping verification", res.stdout)
+
+
+# Phase 103: fridge-db-backup.service 가 멈춘 pg_dump 때문에 영원히 끝나지 않으면 이후 예약이 모두 건너뛰어진다
+class BackupServiceUnitTest(unittest.TestCase):
+    def test_service_has_start_timeout(self):
+        unit = (SCRIPTS / "systemd" / "fridge-db-backup.service").read_text(encoding="utf-8")
+        lines = [ln.strip() for ln in unit.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        service = lines[lines.index("[Service]") + 1:]
+        self.assertIn("Type=oneshot", service)
+        self.assertIn("TimeoutStartSec=2h", service)
 
 
 if __name__ == "__main__":
