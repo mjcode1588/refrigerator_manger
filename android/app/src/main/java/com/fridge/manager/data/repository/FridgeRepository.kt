@@ -61,6 +61,7 @@ import com.fridge.manager.core.network.RegisterRequest
 import com.fridge.manager.core.network.ShoppingItemDto
 import com.fridge.manager.core.network.TokenResponseDto
 import com.fridge.manager.core.network.UserMeDto
+import com.fridge.manager.core.network.ValidationErrorMessages
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -393,19 +394,29 @@ class FridgeRepository @Inject constructor(
         return try {
             block()
         } catch (err: HttpException) {
-            throw AuthApiException(extractErrorMessage(err) ?: "인증에 실패했습니다. 입력 내용을 확인해 주세요.")
+            // Phase 111: 입력 검증 오류(`422`)는 `인증에 실패했습니다` 대신 입력 확인 안내
+            val fallback = if (err.code() == 422) {
+                ValidationErrorMessages.GENERIC
+            } else {
+                "인증에 실패했습니다. 입력 내용을 확인해 주세요."
+            }
+            throw AuthApiException(extractErrorMessage(err) ?: fallback)
         }
     }
 
     internal fun extractErrorMessage(err: HttpException): String? =
         extractErrorBody(err)?.message?.takeIf { it.isNotBlank() }
 
-    /** 공통 오류 본문 `{"error": {"code", "message", ...}}`. 오류 본문은 한 번만 읽을 수 있다. */
+    /**
+     * 공통 오류 본문 `{"error": {"code", "message", ...}}`. 오류 본문은 한 번만 읽을 수 있다.
+     * Phase 111: 봉투가 없는 입력 검증 오류(`422`, `{"detail":[{"type","loc","msg"}]}`)는 첫 항목을 한국어 문구로 바꿔
+     * `ApiErrorBody(message = …)` 로 돌려준다([ValidationErrorMessages]).
+     */
     internal fun extractErrorBody(err: HttpException): ApiErrorBody? {
         val raw = runCatching { err.response()?.errorBody()?.string() }.getOrNull() ?: return null
         return runCatching {
             errorJson.decodeFromString<ApiErrorEnvelope>(raw).error
-        }.getOrNull()
+        }.getOrNull() ?: ValidationErrorMessages.fromRawBody(raw)
     }
 
     companion object {

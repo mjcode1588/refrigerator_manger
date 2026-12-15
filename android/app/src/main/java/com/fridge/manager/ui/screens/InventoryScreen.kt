@@ -166,6 +166,7 @@ import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
+import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.InventoryHouseholdRename
 import com.fridge.manager.ui.main.InventorySearch
 import com.fridge.manager.ui.main.DiscardConfirmTarget
@@ -1095,6 +1096,7 @@ fun InventoryScreen(
 
     if (showEditHouseholdNameDialog) {
         var hhNameInput by remember(currentHouseholdName) { mutableStateOf(currentHouseholdName) }
+        val hhNameHint = RegisterInputRules.lineTextHint(hhNameInput, "냉장고 이름")
         AlertDialog(
             onDismissRequest = { showEditHouseholdNameDialog = false },
             containerColor = FreshKitchenColors.SurfaceWhite,
@@ -1102,9 +1104,12 @@ fun InventoryScreen(
             text = {
                 OutlinedTextField(
                     value = hhNameInput,
-                    onValueChange = { hhNameInput = it },
+                    // Phase 111: 서버 한도(100자)까지만 받고, 제어 문자는 안내
+                    onValueChange = { hhNameInput = RegisterInputRules.limitCodePoints(it) },
                     label = { Text("냉장고 이름") },
                     singleLine = true,
+                    isError = hhNameHint != null,
+                    supportingText = hhNameHint?.let { hint -> { Text(hint) } },
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1115,7 +1120,7 @@ fun InventoryScreen(
                         onUpdateHouseholdName(hhNameInput.trim())
                         showEditHouseholdNameDialog = false
                     },
-                    enabled = hhNameInput.trim().isNotEmpty(),
+                    enabled = RegisterInputRules.isValidLineText(hhNameInput),
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.Primary),
                 ) { Text("저장") }

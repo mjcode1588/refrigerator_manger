@@ -425,6 +425,15 @@ cd server && cargo test
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름에 한글 설명 주석을 붙였습니다.
 - 실기기에서 TalkBack 읽기·48dp 누름 영역, 동기화 배너가 뜰 때 장소 탭 가로 스크롤 유지, 켜 둔 채 월이 바뀔 때 리포트 갱신은 확인하지 않았습니다(화면·뷰모델은 위 규칙을 부르기만 함).
 
+### 3.34 로그아웃 뒤 입력 비움·입력 검증 오류 문구·가입 입력 규칙·가구 만들기 후속 실패 테스트 (Phase 111, `src/test`)
+
+- **`Phase111PoliciesTest`(7개, 순수 JVM)**: `AuthSecretsReset` — 로그인 상태가 바뀔 때(로그아웃·로그인 성공)만 비우고 처음 그린 로그아웃 상태·같은 상태 유지에는 비우지 않음. `RegisterInputRules` — 아이디 허용 문자·3~32자(앞뒤 공백 제거), 비밀번호 8~128 코드 포인트(이모지는 1자로 셈, 공백 유지), 닉네임·가구 이름 앞뒤 공백 제거 뒤 1~100자·가운데 제어 문자(탭 포함) 거절·끝 줄바꿈은 서버처럼 허용, 등록 버튼 조건, 100 코드 포인트 자르기에서 서로게이트 쌍 유지. `HouseholdSetupFollowUp` — 만든·참여한 가구를 목록에 넣고(같은 id 교체) 안내 문구에 `실패`가 없음.
+- **`Phase111ValidationErrorMessagesTest`(4개, 순수 JVM)**: `ValidationErrorMessages.fromRawBody` — 가입 필드(`username`·`password`·`nickname`·`name`)의 `string_too_short`·`string_too_long`·`string_pattern_mismatch`, 중첩 `loc`(`["body","items",0,"quantity"]`)의 `greater_than`, `less_than_equal`·날짜 `greater_than_equal`·`missing`·`json_invalid`·모르는 필드·빈 `detail`, `error` 봉투·문자열 `detail`·JSON 아님은 `null`, 받침에 따른 조사.
+- **`Phase111ValidationErrorRepositoryTest`(3개, Robolectric·MockWebServer·실제 `FridgeRepository`)**: 가입 `422`가 `AuthApiException`의 한국어 필드 문구가 되고, 읽을 수 없는 `422`도 `인증에 실패했습니다`가 아님. 가구 만들기 `422`는 `extractErrorBody`→`NetworkErrorMessages.userMessage`로 `가구 생성 실패` 대신 필드 문구.
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase111*'`
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다.
+- 화면(로그아웃 뒤 입력칸 비움·입력칸 아래 안내)과 뷰모델 후속 실패 흐름은 위 규칙을 부르기만 하며, 실기기 확인은 하지 않았습니다.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -504,6 +513,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 111 반영(Android)** — 3.34절 신설(14개: `Phase111PoliciesTest`·`Phase111ValidationErrorMessagesTest`·`Phase111ValidationErrorRepositoryTest`). 전체 `testDebugUnitTest` 586개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase111PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/network/Phase111ValidationErrorMessagesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase111ValidationErrorRepositoryTest.kt`)
 - **2026-12-15**: **Phase 110 반영(Android)** — 3.33절 신설(10개: `Phase110PoliciesTest`). 전체 `testDebugUnitTest` 572개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase110PoliciesTest.kt`)
 - **2026-12-15**: **Phase 109·108(서버) 반영** — 3.32절 신설(10개: `tests/phase109_text.rs` 8, `text::tests` 2). SQLite·PostgreSQL 각 318개 통과, 기존 테스트 수정 없음. (`server/tests/phase109_text.rs`, `server/src/text.rs`)
 - **2026-12-15**: **Phase 108 반영(Android)** — 3.31절 신설(7개: `Phase108PhotoPickRunTest` 4, `Phase108PoliciesTest` 3). 전체 `testDebugUnitTest` 562개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase108PhotoPickRunTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase108PoliciesTest.kt`)
