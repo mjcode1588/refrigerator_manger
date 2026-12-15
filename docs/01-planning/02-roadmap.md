@@ -1176,12 +1176,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **환경 변수 예시 누락**: `.env.example`이 "전체 목록"이라면서 설정 키 20개가 빠짐 → 기본값과 함께 주석으로 추가
 - [ ] **검증**: 문서 대조, 서버 설정 기본값 테스트
 
+### Phase 100: 유통기한 알림 예약 복구, 로그아웃 시 알림·작업 정리, 알림 눌러 열기 (Android)
+2026-12-15 Android 백그라운드 작업·알림·오프라인 대기열 검토에서 확인한 항목입니다.
+- [ ] **알림 예약이 한 번 끊기면 복구되지 않음(중간)**: 매일 알림은 작업이 다음 날 작업을 스스로 예약하는데, 앱 시작 때 다시 맞추지 않아 한 번 실패하거나 작업 기록이 지워지면 설정을 바꾸거나 다시 로그인할 때까지 알림이 멈춤 → 로그인·가구가 있으면 앱 시작 때 예약 확인(이미 멱등), 작업 끝부분 오류도 잡아 다음 예약 유지
+- [ ] **로그아웃 뒤 이전 계정 알림·작업(낮음~중간)**: 로그아웃해도 알림창에 이전 가구 품목 알림이 남고, 저장소를 비운 뒤에 작업을 취소해 그 사이 끝난 동기화가 이전 품목을 다시 쓸 수 있으며, 작업만 살아 있는 상태에서 세션이 만료되면 작업이 매일 헛돌기만 함 → 로그아웃 때 알림 지우기, 작업 취소를 저장소 비우기보다 먼저, 작업은 토큰이 없으면 예약 취소 후 종료
+- [ ] **알림 눌러 열기(낮음~중간)**: 앱이 열려 있을 때 알림을 누르면 화면을 없애고 다시 만들어 입력 중이던 시트 등이 사라짐 → 기존 화면을 재사용하고 새 인텐트로 임박 목록 열기
+- [ ] **예약 시각 내림(낮음)**: 분 단위로 내려 설정 시각보다 최대 1분 일찍 돌아 같은 날 한 번 더 실행됨 → 올림
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 100 등록(구현 전)** — Android 백그라운드·알림 검토: 알림 예약 복구, 로그아웃 시 알림·작업 정리, 알림 눌러 열기 시 화면 재사용, 예약 시각 올림. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 99 등록(구현 전)** — API 명세·환경 변수 예시 대조: 메뉴 추천 하루 횟수, 빠진 오류 코드, 덜 적힌 요청·응답, `.env.example` 누락 키. 활동 기록 더 보기(커서)는 화면 추가가 필요해 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 98 구현** — 회귀 보완: 로그인은 해시 차례를 먼저 얻고 시도를 셈(`AUTH_BUSY`가 실패로 세지지 않음), versionName을 서버 APK 파일 이름 규칙으로 검사, 프로세스 종료 뒤 메뉴 추천 선택을 가구 번호와 함께 복원, 복원된 시트 대상이 첫 목록에 없으면 정리. (`server/src/routes/auth.rs`, `server/tests/phase90_auth.rs`, `.github/workflows/deploy-android-apk.yml`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase98Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-15**: **Phase 98 등록(구현 전)** — Phase 89–97 회귀 검토: `AUTH_BUSY` 로그인도 실패로 셈, versionName `+`로 최신 정보 사라짐, 프로세스 종료 뒤 메뉴 추천 선택 유실, 복원된 시트 대상 정리. (`docs/01-planning/02-roadmap.md`)
