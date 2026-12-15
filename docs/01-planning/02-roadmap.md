@@ -1258,12 +1258,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: Android — `Phase104PoliciesTest` 7개 추가(전체 `testDebugUnitTest` 544개 통과), `assembleDebug` 성공. 실기기 확인은 미실시. 서버 — 단위 테스트 2개 추가, `cargo fmt --check`·`clippy -D warnings`·`cargo test` SQLite·PostgreSQL 각 308개 통과.
 - 보류: `/items/expiring`의 `expiry_state` 기준이 목록(3일)과 다름(앱에서 안 씀), 날짜 경계 계산에 현재 시각 주입(회귀 테스트용)
 
+### Phase 105: 릴리스 빌드 예외 이름 난독화, R8 매핑 보관, 네트워크 보안 설정 주석 (Android·배포)
+2026-12-15 릴리스 빌드 검토 결과입니다. 로컬 `assembleRelease` 성공, 직렬화·Retrofit·Room·WorkManager·Hilt 유지 규칙과 백업 제외·토큰 키 손실 처리·평문 차단·내보낸 구성 요소는 문제 없음.
+- [ ] **예외 이름 난독화(중간)**: 릴리스에서 앱·라이브러리 예외 클래스 이름이 R8로 바뀌어 연결 확인 문구(`네트워크가 불안정합니다 (A)`)와 진단 보고(`errorType="j0"`)가 읽을 수 없음 → `Throwable` 하위 클래스 이름 유지 규칙
+- [ ] **R8 매핑 보관(중간)**: 직접 배포 APK의 `mapping.txt`를 보관하지 않아 진단·충돌 기록을 되돌릴 수 없음 → 워크플로 산출물로 90일 보관
+- [ ] **네트워크 보안 설정 주석(낮음)**: 없는 `src/debug` 대체 파일을 가리키는 주석 → 디버그도 평문 차단임을 바로 적음
+- [ ] **테스트**: `assembleRelease` 후 매핑에서 예외 이름 유지 확인, 워크플로 YAML 파싱
+- 보류: 축소된 클래스로 응답을 해석해 보는 릴리스 연기 시험(현재 규칙으로 문제 없음), versionCode가 실행 번호라 워크플로를 다시 만들면 낮아짐
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 105 등록(구현 전)** — 릴리스 빌드 검토: 예외 이름 난독화, R8 매핑 보관, 네트워크 보안 설정 주석. 서버 권한(다른 가구 id) 전수 검토 결과 문제 없음(받은 편지함 관리자를 사용자 이름으로 지정하는 점은 운영 설정 결정으로 남김). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 104 구현(서버)** — `/menu-recommendations/usage`의 `resets_at`은 설정되고 한도가 있는 버킷만 보고 계산(설정 안 된 OpenAI 버킷의 UTC 자정이 Gemini 초기화보다 앞서 보이던 문제). 단위 테스트 2개(SQLite·PostgreSQL 각 308개). (`server/src/routes/menu_recommendations.rs`, `docs/02-architecture/04-api-spec.md`)
 - **2026-12-15**: **Phase 104 구현(Android)** — 활동 기록 날짜를 KST로(해석 실패 시 앞 10자리), 무료 AI 없음 안내의 초기화 시각은 설정됨·소진 칸만 보고 계산(없으면 전체 최솟값), 앱 시작(포그라운드 복귀)·KST 자정에 AI 메뉴 상태 다시 불러오기(겹쳐 부르지 않음). 테스트 7개 추가(전체 544개). 서버 `resets_at` 항목은 별도. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase104Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase104PoliciesTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 104 등록(구현 전)** — 날짜·시간대 검토: 활동 기록 날짜 KST, 무료 AI 초기화 시각(앱·서버), 자정 지난 뒤 추천 한도 표시. (`docs/01-planning/02-roadmap.md`)
