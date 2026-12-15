@@ -272,3 +272,68 @@ async fn get_with(app: &common::TestApp, key: &str) -> common::TestResponse {
     )
     .await
 }
+
+/// Phase 71: 진단 리포트·기능 제안은 사용자별 최근 24시간 각 20건까지 (IP 분당 제한과 별개).
+#[tokio::test]
+async fn daily_submission_limit_per_user_and_kind() {
+    use fridge_server::services::diagnostics::DAILY_SUBMISSION_LIMIT;
+    // IP 분당 제한과 섞이지 않도록 끈다
+    let app = common::TestApp::with_settings(|s| s.rate_limit_enabled = false).await;
+    let (uid, token) = app.seed_user("하루한도", None).await;
+    let (_other, other_token) = app.seed_user("다른사람", None).await;
+
+    // 한도 직전까지 채운다 (25시간 전 기록은 세지 않음)
+    let mut tx = app.state.db.begin().await.unwrap();
+    for i in 0..DAILY_SUBMISSION_LIMIT {
+        let created = if i == 0 {
+            utc_now() - chrono::Duration::hours(25)
+        } else {
+            utc_now()
+        };
+        for sql in [
+            "INSERT INTO diagnostic_reports (user_id, app_version, event_count, payload_text, created_at, expires_at) \
+             VALUES ($1, '1', 0, 'x', $2, $3)",
+            "INSERT INTO feature_requests (user_id, category, title, content, status, created_at, updated_at) \
+             VALUES ($1, 'FEATURE', 't', 'c', 'OPEN', $2, $3)",
+        ] {
+            tx.execute(
+                sql,
+                params![uid, created, utc_now() + chrono::Duration::days(14)],
+            )
+            .await
+            .unwrap();
+        }
+    }
+    tx.commit().await.unwrap();
+
+    let report = json!({"app_version": "1", "payload_text": "x"});
+    let idea = json!({"title": "제목", "content": "내용"});
+    // 24시간 안 19건 → 20번째는 통과, 21번째는 429
+    let r = app
+        .post("/api/v1/diagnostics/reports", Some(&token), report.clone())
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let r = app
+        .post("/api/v1/diagnostics/reports", Some(&token), report.clone())
+        .await;
+    assert_eq!(r.status, 429, "{}", r.text());
+    assert_eq!(r.error_code(), "DAILY_SUBMISSION_LIMIT");
+
+    let r = app
+        .post("/api/v1/feedback", Some(&token), idea.clone())
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let r = app
+        .post("/api/v1/feedback", Some(&token), idea.clone())
+        .await;
+    assert_eq!(r.status, 429, "{}", r.text());
+    assert_eq!(r.error_code(), "DAILY_SUBMISSION_LIMIT");
+
+    // 다른 사용자는 영향 없음
+    let r = app
+        .post("/api/v1/diagnostics/reports", Some(&other_token), report)
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let r = app.post("/api/v1/feedback", Some(&other_token), idea).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+}

@@ -767,12 +767,29 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 - [x] **리비전 이름 길이**: 처음 붙인 이름(42자)이 `alembic_version.version_num VARCHAR(32)`를 넘어 PostgreSQL에서만 마이그레이션 실패(SQLite는 길이 미검사) → 30자로 바꾸고 모든 리비전 이름 32자 이하 단위 테스트 추가
 - [x] **테스트**: `cargo test` SQLite·PostgreSQL
 
+### Phase 71: 진단·제안 저장량 제한, CORS 와일드카드 자격 증명 (서버)
+2026-12-15 서버 보안 교차 검토에서 확인한 낮은 위험 항목입니다(높음·중간 없음).
+- [x] **사용자별 하루 작성 제한**: 진단 리포트·기능 제안은 IP당 분당 5회만 막아, 로그인한 한 사용자가 계속 보내면 진단(14일 보관)·제안(보관 기한 없음)이 끝없이 쌓일 수 있음 → 사용자별 최근 24시간 각 20건 초과 시 `429 DAILY_SUBMISSION_LIMIT` (앱은 사용자가 직접 누를 때만 보냄)
+- [x] **CORS `*`와 자격 증명**: `CORS_ALLOW_ORIGINS`에 `*`가 있으면 요청 Origin을 그대로 돌려주면서 `Access-Control-Allow-Credentials: true`도 보냄 → `*`일 때는 자격 증명 허용을 보내지 않음(인증은 Bearer 토큰이라 쿠키 불필요). 운영 `.env`가 `*`를 쓰므로 기동 거부는 하지 않음
+- [x] **테스트**: `cargo test` SQLite·PostgreSQL — `diagnostics_api.rs` `daily_submission_limit_per_user_and_kind` 추가, `health.rs` CORS 테스트 2개 갱신
+
+### Phase 72: 두 번 눌러 생기는 중복·가구 전환 뒤 늦은 결과 (Android)
+2026-12-15 Android 화면 상태 교차 검토에서 확인한 항목입니다.
+- [ ] **부족 재료 장보기 추가 중복(중간)**: `오늘 메뉴`의 `부족 재료 N개 장보기에 추가`를 두 번 누르면(또는 안내를 못 보고 다시 누르면) 같은 재료가 장보기에 두 번씩 들어감 → 진행 중 중복 실행 막기·버튼 비활성, 성공 뒤 선택 해제
+- [ ] **우리집 만들기 중복(중간)**: 느린 네트워크에서 `새 우리집 만들기`를 두 번 누르면 가구가 2개 생김 → 진행 중 막기·버튼 비활성(참여도 같은 방식)
+- [ ] **가구 전환 뒤 늦은 결과(중간)**: 가구 A에서 시작한 소비·폐기·초대 코드·활동·메뉴 조회 결과가 전환 뒤 B 화면에 표시됨(A의 우유 다시 담기 안내를 B에서 눌러 B 장보기에 추가, A의 초대 코드를 B에서 공유) → 결과를 반영하기 전에 시작한 가구가 아직 현재 가구인지 확인. 등록 중 전환 시 B 입력 내용이 지워지는 문제도 함께
+- [ ] **기본 유통기한 날짜(낮음)**: 등록 화면 기본 날짜가 기기 시간대 기준 → 한국 시간 기준
+- [ ] **동기화 실패 문구(낮음)**: 동기화 안내 띠에 예외 원문이 보일 수 있음 → 일반 문구
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 71 구현, Phase 72 등록** — 진단 리포트·기능 제안 사용자별 하루 20건 제한(`429 DAILY_SUBMISSION_LIMIT`), `CORS_ALLOW_ORIGINS=*`일 때 자격 증명 허용 제거. Android 화면 상태 교차 검토 결과 등록: 부족 재료 장보기·우리집 만들기 중복, 가구 전환 뒤 늦은 결과 반영(72). (`server/src/services/diagnostics.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/feedback.rs`, `server/src/lib.rs`, `server/tests/diagnostics_api.rs`, `server/tests/health.rs`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`)
+- **2026-12-15**: **Phase 71 등록(구현 전)** — 서버 보안 교차 검토(높음·중간 없음) 낮은 위험 항목: 진단·제안 사용자별 하루 작성 제한, CORS `*`일 때 자격 증명 허용 제거. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 68·70 구현** — 한글 유튜브 제목 HTML 엔티티 해석 패닉 수정, 추천 파이프라인 패닉 시 작업 `FAILED` 기록·남은 사용량 예약 해제, `activity_logs (household_id, id)` 인덱스(마이그레이션 `0015_add_activity_household_ix`). 처음 붙인 리비전 이름이 `alembic_version` 32자 제한을 넘어 PostgreSQL에서만 실패하는 것을 테스트로 발견해 줄이고 길이 테스트 추가. `cargo test` SQLite·PostgreSQL 각 276개 통과. (`server/src/ai/tools.rs`, `server/src/ai/quota.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql`, `server/tests/ai_menu_api.rs`, `docs/02-architecture/03-database-erd.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 69 구현** — 가구별 변경 번호(`HouseholdSyncGuard`)로 늦은 품목·보관 장소·장보기 목록 응답이 방금 한 변경을 덮어쓰지 않게 함(겹치면 1회 다시 받음), 서버 성공 뒤 응답을 Room에 먼저 반영하고 후속 동기화·변경 이력 새로고침 실패는 성공으로 처리(장보기 중복 추가·`냉장고에 넣기` 재시도 `409` 방지), 알림 워커 `runCatchingCancellable`·저장소 동기화 사용. 테스트 8개 추가(전체 `testDebugUnitTest` 308개 통과)·`assembleDebug` 성공. (`android/app/src/main/java/com/fridge/manager/data/repository/HouseholdSyncGuard.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 67 구현, Phase 68·69·70 등록** — AI 워커 인증 오류를 예외 타입 기준으로 판별(출력 검증 오류는 문자열 추측 안 함), 배포 로그에 적용 후 DB 리비전 출력. 교차 검토 결과 등록: AI 추천 유튜브 제목 패닉·예약 누수(68), Android 오래된 새로고침 덮어쓰기·성공 후 동기화 실패(69), 활동 기록 인덱스(70). (`legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/tests/test_ai_worker.py`, `.github/workflows/deploy-server.yml`, `docs/01-planning/02-roadmap.md`)

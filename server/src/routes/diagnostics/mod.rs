@@ -19,7 +19,10 @@ use crate::db::Row;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiQuery};
 use crate::params;
-use crate::services::diagnostics::{cleanup_expired_diagnostic_reports, sanitize_diagnostic_text};
+use crate::services::diagnostics::{
+    SubmissionKind, cleanup_expired_diagnostic_reports, ensure_daily_submission_quota,
+    sanitize_diagnostic_text,
+};
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -172,6 +175,7 @@ async fn create_diagnostic_report(
     let android_version = strip_truncate_opt(payload.android_version, 32);
 
     let mut tx = state.db.begin().await?;
+    ensure_daily_submission_quota(&mut tx, SubmissionKind::DiagnosticReport, user.id).await?;
     let id = tx
         .insert_returning_id(
             "INSERT INTO diagnostic_reports (user_id, app_version, device_model, android_version, \

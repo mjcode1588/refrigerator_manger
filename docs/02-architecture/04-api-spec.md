@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -535,6 +535,7 @@
   - IP 기준 Rate Limit(`rate_limit_diagnostic_report_per_minute`, 기본 분당 5회) 및 페이로드 최대 32KB 제한
   - 앱 전송 전 + 서버 저장 전 이중 정규식 마스킹(`Bearer ...`, `token`, `password`, `Cookie`, `api_key`, 이메일 등 → `[REDACTED]`)
 - **`POST /api/v1/diagnostics/reports`** (`201 Created`):
+  - 사용자별 최근 24시간 20건 초과 시 `429 DAILY_SUBMISSION_LIMIT`(Phase 71, IP당 분당 제한 `429 RATE_LIMITED`와 별개)
   - Request: `{ "app_version": "0.1.42 (42)", "device_model": "SM-S911N", "android_version": "15", "event_count": 3, "summary": "...", "payload_text": "..." }`
   - Response: `{ "id": 12, "created_at": "...", "expires_at": "..." }`
 - **`GET /api/v1/diagnostics/reports?limit=20`** (`200 OK`):
@@ -545,6 +546,7 @@
 - **목적**: 앱 사용 중 필요한 기능이나 개선 사항을 바로 메모해 서버 DB에 저장하고, 개발 PC에서 CLI(`scripts/fetch_feedback.py`)로 조회해 개발에 반영합니다.
 - **보안 규격**: 인증된 가족 계정(`Authorization: Bearer <access_token>`) 전용, 등록 시 민감정보 마스킹 및 Rate Limit(등록 분당 5회, 인박스 조회/상태 변경 `limit_inbox` 분당 30회) 적용.
 - **`POST /api/v1/feedback`** (`201 Created`): `{ "category": "FEATURE|BUG|UI", "title": "...", "content": "...", "app_version": "..." }`
+  - 사용자별 최근 24시간 20건 초과 시 `429 DAILY_SUBMISSION_LIMIT`(Phase 71)
 - **`GET /api/v1/feedback?status=OPEN&limit=50`** (`200 OK`): 최신순 목록 반환 (`status` 생략 시 전체. `X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 조회)
 - **`PATCH /api/v1/feedback/{id}`** (`200 OK`): `{ "status": "OPEN|IN_PROGRESS|DONE" }` 상태 갱신 (`X-Inbox-Key`·`INBOX_ADMIN_USERNAMES` 운영자는 전체, 일반 JWT 사용자는 본인 작성분만 허용하며 타인 항목 시 `403 FORBIDDEN`)
 - **`DELETE /api/v1/feedback/{id}`** (`204 No Content`): 작성자 본인 항목 삭제 (타인 요청 시 `403 FORBIDDEN`)
@@ -591,4 +593,4 @@
 | 2026-12-10 | **Phase 38** `move-to-inventory` 행 추가(Phase 16 이후 표에서 빠져 있던 것) 및 `merge_into_item_id`·`merged_item_ids`·`409 MERGE_UNIT_MISMATCH` | `docs/02-architecture/04-api-spec.md` |
 | 2026-12-10 | **Phase 36 품목 묶음(로트) API** — `/items/{id}/lots` 추가·수정·소비·개봉(분할)·폐기, `ItemResponse.lots`/`lot_count`, 품목 생성 `lots[]`, 품목 소비 `lot_id`·FIFO 분배, `409 ITEM_HAS_MULTIPLE_LOTS`/`LOT_NOT_ACTIVE`/`LOT_ALREADY_OPENED` | `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md` |
 | 2026-12-14 | **Phase 51** `move-to-inventory` 동시 중복 입고 시 `409 SHOPPING_ITEM_ALREADY_MOVED`, `/auth/register` 최대 인원 동시 가입 보장 명시 | `docs/02-architecture/04-api-spec.md`, `server/src/routes/shopping_items.rs`, `server/src/routes/auth.rs` |- **2026-12-14**: 인증 엔드포인트 요청 제한 초과 응답 코드를 실제 서버와 맞춤(`429 TOO_MANY_REQUESTS` → `429 RATE_LIMITED`). 코드 변경 없음.
-
+| 2026-12-15 | Phase 71 — 진단 리포트·기능 제안 사용자별 하루 작성 제한(`429 DAILY_SUBMISSION_LIMIT`) | `server/src/services/diagnostics.rs` |

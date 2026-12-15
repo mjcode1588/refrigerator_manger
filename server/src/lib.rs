@@ -136,7 +136,10 @@ pub fn build_app(state: AppState) -> Router {
     // FastAPI(Starlette) 는 `allow_origins=["*"]` + `allow_credentials=True` 일 때 요청 Origin 을
     // 그대로 반사한다. tower-http 의 `AllowOrigin::list` 는 `*` 를 받으면 기동 시 panic 하므로
     // `*` 가 하나라도 있으면 같은 동작인 `mirror_request()` 를 사용한다 (Phase 34).
-    let allow_origin = if origin_list.iter().any(|o| o.trim() == "*") {
+    // Phase 71: `*`(모든 Origin 반사)일 때는 자격 증명 허용을 보내지 않는다. 인증은 Bearer 토큰이라
+    // 쿠키가 필요 없고, 아무 사이트에나 자격 증명 포함 요청을 허락할 이유가 없다.
+    let wildcard = origin_list.iter().any(|o| o.trim() == "*");
+    let allow_origin = if wildcard {
         Some(AllowOrigin::mirror_request())
     } else {
         let origins: Vec<HeaderValue> = origin_list
@@ -149,7 +152,7 @@ pub fn build_app(state: AppState) -> Router {
         app = app.layer(
             CorsLayer::new()
                 .allow_origin(allow_origin)
-                .allow_credentials(true)
+                .allow_credentials(!wildcard)
                 .allow_methods(AllowMethods::mirror_request())
                 .allow_headers(AllowHeaders::mirror_request())
                 .expose_headers([axum::http::header::HeaderName::from_static("x-request-id")]),

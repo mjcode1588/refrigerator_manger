@@ -20,7 +20,9 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::params;
 use crate::routes::diagnostics::limits::{LimitDiagnosticReport, LimitInbox};
 use crate::routes::diagnostics::pyval::{self, Body};
-use crate::services::diagnostics::sanitize_diagnostic_text;
+use crate::services::diagnostics::{
+    SubmissionKind, ensure_daily_submission_quota, sanitize_diagnostic_text,
+};
 use crate::state::AppState;
 use crate::time::utc_now;
 
@@ -148,6 +150,7 @@ async fn create_feature_request(
     let now = utc_now();
 
     let mut tx = state.db.begin().await?;
+    ensure_daily_submission_quota(&mut tx, SubmissionKind::FeatureRequest, user.id).await?;
     let id = tx
         .insert_returning_id(
             "INSERT INTO feature_requests (user_id, category, title, content, status, app_version, created_at, updated_at) \

@@ -1,7 +1,7 @@
 # 01. 백엔드 개발 및 배포 가이드 (Rust Axum + SQLx / PostgreSQL · SQLite)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-14  
+> **최종 수정일**: 2026-12-15  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
 
 > [!NOTE]
@@ -126,7 +126,7 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `PY_AI_WORKER_TIMEOUT_SECONDS` | `120` | 워커 호출 타임아웃(초). 초과 시 사용량을 예약 추정치로 기록하고 `fast` 폴백 (Phase 56) |
 | `AI_MENU_JOB_DEADLINE_SECONDS` | `240` | AI 메뉴 추천 작업 1건 전체 제한 시간(초, 워커·`fast` 폴백 포함). 오래된 작업 정리 기준(5분)보다 30초 이상 짧게 자동 보정(최대 270). 초과 시 `FAILED`·`504 AI_TIMEOUT` (Phase 56) |
 | `DB_PROVIDER` | `sqlite` | `sqlite` / `postgres` / `supabase` (`oracle` 불가) |
-| `CORS_ALLOW_ORIGINS` | `http://localhost:3000,http://localhost:5173` | 쉼표 구분 허용 Origin. 값에 `*`가 있으면 FastAPI(`allow_origins=["*"]` + credentials)와 동일하게 **요청 Origin을 반사**합니다(Phase 34 — 이전에는 `*`로 기동 시 panic). Android 앱은 CORS와 무관 |
+| `CORS_ALLOW_ORIGINS` | `http://localhost:3000,http://localhost:5173` | 쉼표 구분 허용 Origin. 값에 `*`가 있으면 **요청 Origin을 반사**합니다(Phase 34 — 이전에는 `*`로 기동 시 panic). 이때 `Access-Control-Allow-Credentials`는 보내지 않습니다(Phase 71, 인증은 Bearer 토큰). 목록으로 지정한 Origin에는 계속 허용합니다. Android 앱은 CORS와 무관 |
 
 ```env
 # 운영 예시 (server/.env)
@@ -410,3 +410,4 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 | 2026-12-14 | **Phase 45 백업 복원 자동 검증** — 6.8 신설: 매일 백업 직후 임시 DB에 복원해 필수 테이블을 확인하고 삭제(`scripts/verify_backup.sh`), 원격 복사가 실패해도 검증 수행, 6.6 리허설·6.7 점검 항목 갱신 | `scripts/verify_backup.sh`, `scripts/backup_db.sh`, `scripts/tests/test_verify_backup.py`, `docs/04-guides/01-backend-setup.md` |
 | 2026-12-14 | **Phase 56** — `AI_MENU_JOB_DEADLINE_SECONDS`(기본 240초, AI 메뉴 작업 전체 제한 시간) 추가, `PY_AI_WORKER_TIMEOUT_SECONDS` 초과 시 사용량 추정치 기록 명시 | `docs/04-guides/01-backend-setup.md`, `server/.env.example`, `server/src/config.rs` |
 | 2026-12-14 | **Phase 57 배포·백업 운영 안정성** — 7절: VM을 워크플로 커밋(`GITHUB_SHA`)으로 맞춤, 실패 시 직전 커밋·이미지(`:previous`)로 되돌려 다시 기동(워크플로는 실패 유지), `deploy` Job을 `oci-vm-ops` 그룹으로 직렬화. 6.6: 백업 실패 판정(`local-db`인데 `postgres` 꺼짐 → 실패), 임시 파일 `trap` 삭제·하루 넘은 임시 파일 정리, `ExecStartPre`로 로그 폴더 보장·`backup.log` 5MB 넘김. 6.8: `verify_backup.sh` 같은 실패 규칙 | `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `scripts/backup_db.sh`, `scripts/verify_backup.sh`, `scripts/systemd/fridge-db-backup.service`, `scripts/tests/test_backup_db.py` |
+| 2026-12-15 | **Phase 71** — 4절 `CORS_ALLOW_ORIGINS=*`일 때 자격 증명 허용을 보내지 않음 | `server/src/lib.rs` |

@@ -50,7 +50,7 @@ async fn seed_helpers_work() {
 }
 
 /// Phase 34: 운영 `.env` 의 `CORS_ALLOW_ORIGINS=*` 로 기동 시 panic 하던 회귀 방지.
-/// FastAPI 와 동일하게 요청 Origin 을 반사하고 credentials 를 허용해야 한다.
+/// 요청 Origin 을 반사하되, Phase 71 부터 `*` 일 때는 credentials 를 허용하지 않는다.
 #[tokio::test]
 async fn cors_wildcard_origin_mirrors_request_origin_without_panic() {
     let app = common::TestApp::with_settings(|s| {
@@ -71,7 +71,11 @@ async fn cors_wildcard_origin_mirrors_request_origin_without_panic() {
         r.headers["access-control-allow-origin"],
         "https://example.app"
     );
-    assert_eq!(r.headers["access-control-allow-credentials"], "true");
+    assert!(
+        !r.headers.contains_key("access-control-allow-credentials"),
+        "{:?}",
+        r.headers
+    );
 }
 
 #[tokio::test]
@@ -93,6 +97,7 @@ async fn cors_explicit_list_only_allows_listed_origins() {
         ok.headers["access-control-allow-origin"],
         "https://b.example"
     );
+    assert_eq!(ok.headers["access-control-allow-credentials"], "true");
     let denied = app
         .request(
             axum::http::Method::GET,

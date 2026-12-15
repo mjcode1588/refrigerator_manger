@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::db::Db;
-use crate::error::AppResult;
+use crate::db::{Db, Tx};
+use crate::error::{AppError, AppResult};
 use crate::params;
 use crate::time::utc_now;
 
@@ -73,4 +73,44 @@ mod tests {
         assert_eq!(long.chars().count(), 50);
         assert!(long.ends_with("[TRUNCATED]"));
     }
+}
+
+/// Phase 71: 사용자별 최근 24시간 작성 한도 (진단 리포트·기능 제안 각각).
+/// 앱은 사용자가 직접 누를 때만 보내므로 정상 사용에서는 닿지 않는다.
+pub const DAILY_SUBMISSION_LIMIT: i64 = 20;
+
+/// 작성 테이블별 사용자 하루 한도. IP 분당 제한만으로는 로그인한 한 사용자가 계속 보내면 저장량이
+/// 끝없이 늘 수 있어(기능 제안은 보관 기한 없음) 사용자 단위로도 막는다.
+#[derive(Debug, Clone, Copy)]
+pub enum SubmissionKind {
+    DiagnosticReport,
+    FeatureRequest,
+}
+
+pub async fn ensure_daily_submission_quota(
+    tx: &mut Tx,
+    kind: SubmissionKind,
+    user_id: i64,
+) -> AppResult<()> {
+    let table = match kind {
+        SubmissionKind::DiagnosticReport => "diagnostic_reports",
+        SubmissionKind::FeatureRequest => "feature_requests",
+    };
+    let since = utc_now() - chrono::Duration::hours(24);
+    let n = tx
+        .scalar_i64(
+            &format!("SELECT COUNT(*) AS n FROM {table} WHERE user_id = $1 AND created_at > $2"),
+            params![user_id, since],
+        )
+        .await?;
+    if n >= DAILY_SUBMISSION_LIMIT {
+        return Err(AppError::new(
+            "DAILY_SUBMISSION_LIMIT",
+            format!(
+                "하루에 보낼 수 있는 횟수({DAILY_SUBMISSION_LIMIT}회)를 넘었습니다. 내일 다시 보내 주세요."
+            ),
+            429,
+        ));
+    }
+    Ok(())
 }
