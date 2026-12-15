@@ -305,6 +305,13 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase92PoliciesTest' --tests '*Phase92ShoppingGoneTest'`
 - 회전·`개발자 옵션 > 활동 유지 안 함`으로 탭·상세·수정·장보기 편집 시트와 입력값 복원, 수정 저장 중 표시·실패 시 시트 유지, `−` 확인 창, 상세 시트 `−`/`+`·입력칸의 TalkBack 이름, 48dp 터치 영역은 실기기에서 확인합니다(Compose 흐름은 단위 테스트 없음).
 
+### 3.19 초대 코드 붙여넣기·입력 정리·만료 표시·방장 전용 동작·프로필 저장 결과·알림 설정 변환 테스트 (Phase 93, `src/test`)
+
+- **`Phase93PoliciesTest`(11개, 순수 JVM)**: 공유 문장 통째 붙여넣기·한글에 붙은 코드·소문자에서 8자리 코드만 추출, 여러 개면 마지막·9자 이상 이어진 영문·숫자 안의 8자는 코드로 보지 않음, 서버 글자에 없는 코드(`ABCD1234`)는 영문·숫자만 남겨 앞 8자(`InviteCodeInput.extractFromPasted`), 직접 입력은 띄어쓰기·`-`·한글을 버리고 대문자 8자(`normalizeTyped`), 입력칸에 문장이 한 번에 들어오면 코드를 찾고 8자 뒤 한 글자는 무시(`onFieldChange`), 8자일 때만 참여·0·1·I·L·O 안내·예시에 공백 없음, 만료 시각 KST `M/d HH:mm까지 · N회 사용 가능`(시간대 없는 값은 UTC, 해석 실패면 횟수만)·만료 시각이 되면 지움·해석 실패면 그대로 둠(`InviteCodeDisplay`), 방장만 발급·이름 변경·역할 모르면 구성원(`HouseholdRolePolicy`), 바뀐 값만 보내고 구성원은 냉장고 이름 제외(`ProfileSaveRequest.plan`), 둘 다 성공하면 합친 안내·한쪽 실패면 성공 안내 + 실패 이유이고 시트 유지·하나만 요청했으면 이유에 접두어 없음(`ProfileSaveOutcome.combine`).
+- **`NotificationPreferencesTest` +1(Robolectric)**: 변환으로 기준일·시각을 연달아 바꿔도 두 변경이 모두 남음(`updateSettings { it.copy(...) }`).
+- **실행**: `gradle -p android testDebugUnitTest --tests '*Phase93PoliciesTest' --tests '*NotificationPreferencesTest'`
+- 회전·다크 모드 전환·`활동 유지 안 함`으로 로그인·가구 설정·설정 시트 입력 복원, 실제 키보드(영문·대문자·자동 수정 끔·`이동`/완료 키), 클립보드 붙여넣기, 구성원 계정 화면, TalkBack 이름·탭 역할, 큰 글씨 칩 줄바꿈은 실기기에서 확인합니다(Compose 흐름은 단위 테스트 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -384,6 +391,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 93 반영** — 3.19절 신설(12개: `Phase93PoliciesTest` 11, `NotificationPreferencesTest` +1). 전체 `testDebugUnitTest` 475개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase93PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/core/datastore/NotificationPreferencesTest.kt`)
 - **2026-12-15**: **Phase 92 반영** — 3.18절 신설(16개: `Phase92PoliciesTest` 13, `Phase92ShoppingGoneTest` 3). 전체 `testDebugUnitTest` 463개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase92PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase92ShoppingGoneTest.kt`)
 - **2026-12-15**: **Phase 91 반영** — 통합 7개(`phase91_hardening.rs`: 본문·배열·쿼리 `%00` NUL 문자 `422 string_pattern_mismatch`(장보기·품목·장소·카테고리·가구·참여·의견·진단·가입·닉네임), 장보기 두 번 삭제 시 두 번째 `404`·`DELETED` 1개, 장보기 수정 시 다른 필드 유지, 행 잠금·카테고리 삭제 중 수정은 기다린 뒤 최신 값으로 계산(구매 체크 유지·삭제된 카테고리 되살리지 않음), 가구 잠금 대기 중 초대 삭제 `404 INVALID_INVITE_CODE`·만료 `INVITE_CODE_EXPIRED`, 사용자당 가구 20개·참여 `409 HOUSEHOLD_LIMIT_REACHED`, 가구당 장보기 500개 `409 SHOPPING_LIMIT_REACHED`), 단위 테스트에 NUL 길이 검사 확인 추가. 동시성 2개는 수정 전 코드로 PostgreSQL에서 실패함을 확인. 단위 71개 + 통합 233개 = 304개, SQLite·PostgreSQL 16 각각 통과.
 - **2026-12-15**: **Phase 90 반영** — 통합 4개(`phase90_auth.rs`: 동시에 몰린 틀린 시도 12건 중 5건만 검사·7건 `ACCOUNT_LOCKED`·잠긴 뒤 맞는 비밀번호도 `429`, 상한 직전 성공 시 횟수·잠금 초기화, 해시 차례 대기 초과 `503 AUTH_BUSY`, 가입 마감 시 틀린 코드도 `REGISTRATION_CLOSED`), 단위 2개(운영 설정 범위·보호 장치 끄기 거부와 짧은 워커 토큰 경고, 레이트리밋 버킷별 키 상한·IPv6 /64 묶음). 단위 71개 + 통합 226개 = 297개, SQLite·PostgreSQL 16 각각 통과.

@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
                 val featureRequests by vm.featureRequests.collectAsState()
                 val isSubmittingFeatureRequest by vm.isSubmittingFeatureRequest.collectAsState()
                 val inviteCode by vm.inviteCode.collectAsState()
+                val isGeneratingInvite by vm.isGeneratingInvite.collectAsState()
                 val notificationSettings by vm.notificationSettings.collectAsState()
                 val message by vm.message.collectAsState()
                 val isLoginLoading by vm.isLoginLoading.collectAsState()
@@ -894,10 +895,10 @@ class MainActivity : ComponentActivity() {
                                             isSubmittingFeatureRequest = isSubmittingFeatureRequest,
                                             notificationSettings = notificationSettings,
                                             onGenerateInvite = vm::generateInviteCode,
+                                            isGeneratingInvite = isGeneratingInvite,
                                             onUpdateNotificationSettings = vm::updateNotificationSettings,
                                             onUpdateLocationSettings = vm::updateHouseholdLocationSettings,
-                                            onUpdateNickname = vm::updateNickname,
-                                            onUpdateHouseholdName = vm::updateHouseholdName,
+                                            onUpdateProfile = vm::updateProfile,
                                             onCreateCategory = vm::createCategory,
                                             onUpdateCategory = { id, name, icon, colorHex ->
                                                 vm.updateCategory(id, name, icon, colorHex)

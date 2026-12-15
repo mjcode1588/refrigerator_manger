@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,9 +55,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,9 +94,15 @@ import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.theme.FreshKitchenColors
+import com.fridge.manager.ui.main.HouseholdRolePolicy
+import com.fridge.manager.ui.main.InviteCodeDisplay
+import com.fridge.manager.ui.main.InviteCodeInfo
+import com.fridge.manager.ui.main.ProfileSaveRequest
 import com.fridge.manager.ui.theme.FreshKitchenShapes
+import kotlinx.coroutines.delay
+import java.time.Instant
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FamilyAndSettingsScreen(
     nickname: String?,
@@ -101,7 +112,8 @@ fun FamilyAndSettingsScreen(
     monthlyStats: MonthlyItemStats? = null,
     regionName: String?,
     preferredMarts: String?,
-    inviteCode: String?,
+    // Phase 93: 만료 시각·사용 횟수 포함. 만료되었으면 화면에서 지운다
+    inviteCode: InviteCodeInfo?,
     activities: List<ActivityLogItem>,
     categories: List<HouseholdCategory>,
     flatLocations: List<StorageLocationNode>,
@@ -112,10 +124,14 @@ fun FamilyAndSettingsScreen(
     isSubmittingFeatureRequest: Boolean = false,
     notificationSettings: NotificationSettings,
     onGenerateInvite: () -> Unit,
-    onUpdateNotificationSettings: (NotificationSettings) -> Unit,
-    onUpdateLocationSettings: (String?, String?) -> Unit,
-    onUpdateNickname: (String) -> Unit,
-    onUpdateHouseholdName: (String) -> Unit,
+    // Phase 93: 발급 중(버튼 비활성·연타 방지)
+    isGeneratingInvite: Boolean = false,
+    // Phase 93: 지금 저장된 값을 바꾸는 변환(연속 변경이 서로 덮어쓰지 않게)
+    onUpdateNotificationSettings: ((NotificationSettings) -> NotificationSettings) -> Unit,
+    // Phase 93: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 시트를 닫는다
+    onUpdateLocationSettings: (String?, String?, (String?) -> Unit) -> Unit,
+    // Phase 93: 바꾸지 않는 값은 `null`. 결과 콜백(성공 `null`, 실패 문구)으로 성공했을 때만 시트를 닫는다
+    onUpdateProfile: (nickname: String?, householdName: String?, onResult: (String?) -> Unit) -> Unit,
     onCreateCategory: (name: String, icon: String?, colorHex: String?) -> Unit,
     onUpdateCategory: (categoryId: Long, name: String?, icon: String?, colorHex: String?) -> Unit,
     onSwapCategoryOrder: (HouseholdCategory, HouseholdCategory) -> Unit,
@@ -150,18 +166,30 @@ fun FamilyAndSettingsScreen(
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val displayName = nickname?.takeIf { it.isNotBlank() } ?: "사용자"
-    val roleLabel = if (householdRole.equals("OWNER", ignoreCase = true)) "방장" else "구성원"
+    val isOwner = HouseholdRolePolicy.isOwner(householdRole)
+    val roleLabel = if (isOwner) "방장" else "구성원"
 
-    var showLogoutConfirm by remember { mutableStateOf(false) }
-    var showProfileSheet by remember { mutableStateOf(false) }
-    var showLocationSheet by remember { mutableStateOf(false) }
-    var showCategorySheet by remember { mutableStateOf(false) }
-    var showRegionSheet by remember { mutableStateOf(false) }
-    var showInviteSheet by remember { mutableStateOf(false) }
-    var showNotificationSheet by remember { mutableStateOf(false) }
-    var showActivitySheet by remember { mutableStateOf(false) }
-    var showDiagnosticSheet by remember { mutableStateOf(false) }
-    var showFeatureRequestSheet by remember { mutableStateOf(false) }
+    // Phase 93: 회전·다크 모드 전환·다른 앱 다녀오기에도 열린 시트를 유지한다
+    var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
+    var showProfileSheet by rememberSaveable { mutableStateOf(false) }
+    var showLocationSheet by rememberSaveable { mutableStateOf(false) }
+    var showCategorySheet by rememberSaveable { mutableStateOf(false) }
+    var showRegionSheet by rememberSaveable { mutableStateOf(false) }
+    var showInviteSheet by rememberSaveable { mutableStateOf(false) }
+    var showNotificationSheet by rememberSaveable { mutableStateOf(false) }
+    var showActivitySheet by rememberSaveable { mutableStateOf(false) }
+    var showDiagnosticSheet by rememberSaveable { mutableStateOf(false) }
+    var showFeatureRequestSheet by rememberSaveable { mutableStateOf(false) }
+
+    // Phase 93: 초대 코드 만료 확인용 현재 시각(30초마다 갱신). 만료된 코드는 보여 주지 않는다
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(inviteCode) {
+        while (inviteCode != null) {
+            nowMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
+    val visibleInvite = InviteCodeDisplay.visible(inviteCode, Instant.ofEpochMilli(nowMs))
     // Phase 52: 알림 권한 상태 (화면 복귀 시 다시 확인)
     val notificationPermission = rememberNotificationPermissionController()
     val notificationPermissionState = notificationPermission.state
@@ -434,7 +462,12 @@ fun FamilyAndSettingsScreen(
                     SettingsMenuRowData(
                         icon = Icons.Outlined.Key,
                         title = "가족 초대 코드",
-                        meta = inviteCode ?: "발급 · 복사",
+                        meta = visibleInvite?.code
+                            ?: if (HouseholdRolePolicy.canIssueInvite(householdRole)) {
+                                "발급 · 복사"
+                            } else {
+                                HouseholdRolePolicy.INVITE_OWNER_ONLY_META
+                            },
                         onClick = { showInviteSheet = true },
                     ),
                     SettingsMenuRowData(
@@ -482,8 +515,12 @@ fun FamilyAndSettingsScreen(
 
     if (showProfileSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var nicknameInput by remember(displayName) { mutableStateOf(displayName) }
-        var householdInput by remember(householdName) { mutableStateOf(householdName) }
+        // Phase 93: 입력은 시트를 연 동안 보존한다(저장 실패·회전에도 유지). 시트를 닫으면 다음에 다시 지금 값으로 시작
+        var nicknameInput by rememberSaveable { mutableStateOf(displayName) }
+        var householdInput by rememberSaveable { mutableStateOf(householdName) }
+        var isSavingProfile by remember { mutableStateOf(false) }
+        var profileError by rememberSaveable { mutableStateOf<String?>(null) }
+        val canRename = HouseholdRolePolicy.canRenameHousehold(householdRole)
 
         ModalBottomSheet(
             onDismissRequest = { showProfileSheet = false },
@@ -512,27 +549,51 @@ fun FamilyAndSettingsScreen(
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // Phase 93: 방장이 아니면 냉장고 이름은 읽기 전용(서버가 `403`으로 거절)
                 OutlinedTextField(
-                    value = householdInput,
+                    value = if (canRename) householdInput else householdName,
                     onValueChange = { householdInput = it },
                     label = { Text("냉장고(가구) 이름") },
                     singleLine = true,
+                    readOnly = !canRename,
+                    enabled = canRename,
+                    supportingText = if (canRename) null else {
+                        { Text(HouseholdRolePolicy.OWNER_ONLY_HINT) }
+                    },
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                profileError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Button(
                     onClick = {
-                        val trimmedNick = nicknameInput.trim()
-                        val trimmedHh = householdInput.trim()
-                        if (trimmedNick.isNotEmpty() && trimmedNick != displayName) {
-                            onUpdateNickname(trimmedNick)
+                        if (isSavingProfile) return@Button
+                        val request = ProfileSaveRequest.plan(
+                            nicknameInput = nicknameInput,
+                            householdInput = householdInput,
+                            currentNickname = displayName,
+                            currentHouseholdName = householdName,
+                            canRenameHousehold = canRename,
+                        )
+                        if (request.isEmpty) {
+                            showProfileSheet = false
+                            return@Button
                         }
-                        if (trimmedHh.isNotEmpty() && trimmedHh != householdName) {
-                            onUpdateHouseholdName(trimmedHh)
+                        isSavingProfile = true
+                        profileError = null
+                        onUpdateProfile(request.nickname, request.householdName) { error ->
+                            isSavingProfile = false
+                            if (error == null) showProfileSheet = false else profileError = error
                         }
-                        showProfileSheet = false
                     },
-                    enabled = nicknameInput.trim().isNotEmpty() && householdInput.trim().isNotEmpty(),
+                    enabled = !isSavingProfile &&
+                        nicknameInput.trim().isNotEmpty() &&
+                        (!canRename || householdInput.trim().isNotEmpty()),
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FreshKitchenColors.Primary,
@@ -542,7 +603,17 @@ fun FamilyAndSettingsScreen(
                         .fillMaxWidth()
                         .height(50.dp),
                 ) {
-                    Text("저장하기", fontWeight = FontWeight.Bold)
+                    if (isSavingProfile) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("저장하는 중...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("저장하기", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -550,8 +621,11 @@ fun FamilyAndSettingsScreen(
 
     if (showRegionSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var regionInput by remember(regionName) { mutableStateOf(regionName.orEmpty()) }
-        var martsInput by remember(preferredMarts) { mutableStateOf(preferredMarts.orEmpty()) }
+        // Phase 93: 시트를 연 동안 입력 보존, 성공했을 때만 닫기
+        var regionInput by rememberSaveable { mutableStateOf(regionName.orEmpty()) }
+        var martsInput by rememberSaveable { mutableStateOf(preferredMarts.orEmpty()) }
+        var isSavingRegion by remember { mutableStateOf(false) }
+        var regionError by rememberSaveable { mutableStateOf<String?>(null) }
 
         ModalBottomSheet(
             onDismissRequest = { showRegionSheet = false },
@@ -595,14 +669,27 @@ fun FamilyAndSettingsScreen(
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                regionError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Button(
                     onClick = {
+                        if (isSavingRegion) return@Button
+                        isSavingRegion = true
+                        regionError = null
                         onUpdateLocationSettings(
                             regionInput.trim().takeIf { it.isNotEmpty() },
                             martsInput.trim().takeIf { it.isNotEmpty() },
-                        )
-                        showRegionSheet = false
+                        ) { error ->
+                            isSavingRegion = false
+                            if (error == null) showRegionSheet = false else regionError = error
+                        }
                     },
+                    enabled = !isSavingRegion,
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FreshKitchenColors.Primary,
@@ -612,7 +699,17 @@ fun FamilyAndSettingsScreen(
                         .fillMaxWidth()
                         .height(50.dp),
                 ) {
-                    Text("저장하기", fontWeight = FontWeight.Bold)
+                    if (isSavingRegion) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("저장하는 중...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Text("저장하기", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -656,16 +753,27 @@ fun FamilyAndSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = inviteCode ?: "발급된 코드 없음",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (inviteCode != null) FreshKitchenColors.TextPrimary else FreshKitchenColors.TextMuted,
-                        )
-                        if (inviteCode != null) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = visibleInvite?.code ?: "발급된 코드 없음",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (visibleInvite != null) FreshKitchenColors.TextPrimary else FreshKitchenColors.TextMuted,
+                            )
+                            // Phase 93: 만료 시각(KST)·남은 횟수
+                            if (visibleInvite != null) {
+                                Text(
+                                    text = InviteCodeDisplay.summary(visibleInvite),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FreshKitchenColors.TextMuted,
+                                )
+                            }
+                        }
+                        if (visibleInvite != null) {
+                            val code = visibleInvite.code
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 TextButton(
                                     onClick = {
-                                        clipboardManager.setText(AnnotatedString(inviteCode))
+                                        clipboardManager.setText(AnnotatedString(code))
                                         onCopiedMessage("초대 코드를 복사했습니다.")
                                     },
                                 ) {
@@ -677,7 +785,7 @@ fun FamilyAndSettingsScreen(
                                     onClick = {
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, "우리집 냉장고 초대 코드: $inviteCode")
+                                            putExtra(Intent.EXTRA_TEXT, "우리집 냉장고 초대 코드: $code")
                                         }
                                         context.startActivity(Intent.createChooser(shareIntent, "초대 코드 공유"))
                                     },
@@ -690,20 +798,43 @@ fun FamilyAndSettingsScreen(
                         }
                     }
                 }
-                Button(
-                    onClick = onGenerateInvite,
-                    shape = FreshKitchenShapes.Control,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = FreshKitchenColors.Primary,
-                        contentColor = Color.White,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (inviteCode == null) "초대 코드 발급하기" else "새 코드 재발급", fontWeight = FontWeight.Bold)
+                // Phase 93: 방장만 발급(구성원은 서버가 `403`). 발급 중에는 비활성
+                if (HouseholdRolePolicy.canIssueInvite(householdRole)) {
+                    Button(
+                        onClick = onGenerateInvite,
+                        enabled = !isGeneratingInvite,
+                        shape = FreshKitchenShapes.Control,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FreshKitchenColors.Primary,
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                    ) {
+                        if (isGeneratingInvite) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("발급하는 중...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (visibleInvite == null) "초대 코드 발급하기" else "새 코드 재발급",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = HouseholdRolePolicy.INVITE_OWNER_ONLY_HINT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextMuted,
+                    )
                 }
             }
         }
@@ -745,7 +876,7 @@ fun FamilyAndSettingsScreen(
                     Switch(
                         checked = notificationSettings.enabled,
                         onCheckedChange = {
-                            onUpdateNotificationSettings(notificationSettings.copy(enabled = it))
+                            onUpdateNotificationSettings { current -> current.copy(enabled = it) }
                             // Phase 52: 켤 때 권한이 없으면 바로 요청
                             if (it) notificationPermission.requestIfRequestable()
                         },
@@ -768,12 +899,16 @@ fun FamilyAndSettingsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = FreshKitchenColors.TextMuted,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Phase 93: 큰 글씨에서도 잘리지 않게 줄바꿈 배치
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             listOf(1, 3, 5, 7).forEach { days ->
                                 FilterChip(
                                     selected = notificationSettings.alertDays == days,
                                     onClick = {
-                                        onUpdateNotificationSettings(notificationSettings.copy(alertDays = days))
+                                        onUpdateNotificationSettings { it.copy(alertDays = days) }
                                     },
                                     label = { Text("D-$days") },
                                     colors = FilterChipDefaults.filterChipColors(
@@ -794,14 +929,15 @@ fun FamilyAndSettingsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = FreshKitchenColors.TextMuted,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             listOf(8 to "오전 8시", 9 to "오전 9시", 12 to "정오", 18 to "오후 6시").forEach { (hour, label) ->
                                 FilterChip(
                                     selected = notificationSettings.hour == hour,
                                     onClick = {
-                                        onUpdateNotificationSettings(
-                                            notificationSettings.copy(hour = hour, minute = 0),
-                                        )
+                                        onUpdateNotificationSettings { it.copy(hour = hour, minute = 0) }
                                     },
                                     label = { Text(label) },
                                     colors = FilterChipDefaults.filterChipColors(
@@ -837,7 +973,7 @@ fun FamilyAndSettingsScreen(
                         Switch(
                             checked = notificationSettings.includeExpired,
                             onCheckedChange = {
-                                onUpdateNotificationSettings(notificationSettings.copy(includeExpired = it))
+                                onUpdateNotificationSettings { current -> current.copy(includeExpired = it) }
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,

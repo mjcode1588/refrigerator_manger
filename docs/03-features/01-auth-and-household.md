@@ -51,8 +51,11 @@
 ### 2.1 가구 온보딩
 - 로그인 직후 소속된 가구가 없는 사용자는 다음 두 가지 중 하나를 선택합니다:
   1. **새 우리집 만들기**: 가구 이름(예: "우리집") 입력 → 기본 보관 장소 템플릿(냉장고 > 냉장실/냉동실, 팬트리 등) 자동 생성 옵션 제공.
-  2. **초대 코드로 참여하기**: 가족이 공유한 6~8자리 초대 코드 입력 → 즉시 가구 구성원(`MEMBER`)으로 합류.
+  2. **초대 코드로 참여하기**: 가족이 공유한 8자리 초대 코드 입력 → 즉시 가구 구성원(`MEMBER`)으로 합류.
 - **중복 요청 방지 (Phase 72)**: `냉장고 공간 생성하기`·`참여하기` 요청이 끝날 때까지 두 버튼을 비활성화하고 생성 버튼에 진행 표시를 띄웁니다. 앱도 진행 중 요청을 다시 보내지 않아 느린 네트워크에서 두 번 눌러도 가구가 2개 생기지 않습니다.
+- **초대 코드 입력·붙여넣기 (Phase 93, Android)**: `붙여넣기`는 클립보드 글에서 서버 글자(`23456789ABCDEFGHJKMNPQRSTUVWXYZ`, 앞뒤가 영문·숫자가 아닌 8자)로 된 코드를 찾아 넣습니다(여러 개면 마지막). 공유 문장 "우리집 냉장고 초대 코드: XXXXXXXX"를 통째로 붙여넣어도 코드만 들어가며, 못 찾으면 영문·숫자만 남겨 앞 8자를 넣습니다. 직접 입력은 영문·숫자만 남겨 대문자 8자로 정리하고(띄어쓰기·`-`·한글은 버림, 키보드 붙여넣기로 8자를 넘는 글이 들어오면 붙여넣기와 같이 코드를 찾음), 안내 예시는 띄어 쓰지 않은 `A7K9M2PQ`입니다. 입력칸은 영문 키보드(`KeyboardType.Ascii`)·대문자·자동 수정 끔·`이동(Go)` 키로 참여하며, 8자를 채웠을 때만 참여할 수 있고 서버 코드에 없는 글자(0·1·I·L·O)가 있으면 안내합니다(`InviteCodeInput`).
+- **진행 표시 (Phase 93, Android)**: 진행 표시는 마지막으로 누른 버튼(`냉장고 공간 생성하기` 또는 `가족 공간 참여하기`)에만 띄웁니다(두 버튼 비활성은 Phase 72와 같음).
+- **로그인·가입 화면 (Phase 93, Android)**: 탭·아이디·닉네임·등록코드·가구 별칭·기본 장소 선택·초대 코드 입력을 `rememberSaveable`로 보존해 회전·다크 모드 전환·채팅 앱 다녀오기에도 남습니다(비밀번호는 보존하지 않음). 로그인 비밀번호·가입 등록코드 칸의 완료 키로 제출하고, 입력칸에 화면 읽기용 이름(`contentDescription`), 표시·지우기 아이콘 버튼은 48dp 터치 영역·`비밀번호 표시` 같은 이름, `로그인`/`가족 등록` 세그먼트는 `Role.Tab`·선택 상태를 가집니다. 자동 완성 종류(`semantics { contentType }`)는 현재 쓰는 Compose UI 1.7.5에서 internal이라 보류합니다.
 - **내보낸 구성원 재가입 차단 (Phase 81)**: 방장이 다른 구성원을 내보내면 그 가구의 초대 코드를 모두 지웁니다. 내보낸 사람이 아직 살아 있는 같은 코드로 바로 다시 들어오지 못하게 하기 위해서이며, 남은 가족을 부르려면 코드를 새로 발급합니다(본인이 나가는 경우는 마지막 구성원일 때만 지움). 가구 이름 변경도 다른 변경처럼 잠금 안에서 방장 권한을 다시 확인합니다.
 - **로그인 반쯤 성공 (Phase 84)**: 로그인·가입·체험 로그인은 토큰을 저장한 뒤 `/users/me`로 가구를 확인합니다. 이 확인이 실패하면(연결 끊김·서버 오류) 예전에는 토큰만 남아 가구가 있는 사용자도 `우리집 만들기` 단계에 머물러 가구를 하나 더 만들 수 있었습니다. 이제 리프레시 토큰을 서버에서 폐기(최대 4초, 실패해도 무시)하고 기기 토큰을 지운 뒤 `로그인 후 우리집 정보를 확인하지 못했어요. 연결을 확인한 뒤 다시 로그인해 주세요.`를 안내합니다. 세션 만료로 보관한 장보기 체크(Phase 64)는 가구 확인이 끝난 뒤에 되살려, 세션을 지워도 사라지지 않습니다. 이전 버전에서 이미 토큰만 남은 경우(가구 ID 없음)는 앱이 서버에 연결될 때 가구 목록을 다시 확인하고, 확인하는 동안·실패하면 가구 만들기·참여 대신 진행 표시 또는 오류와 `다시 확인`·`로그아웃`을 보여 줍니다(로그아웃 때 보내지 못한 장보기 체크가 있으면 확인 대화상자). 가구 목록에 가구가 하나도 없으면 이전 가구 선택을 지웁니다.
 - **가구에서 내보내짐 (Phase 84)**: 새로고침 때 받은 가구 목록에 현재 가구가 없거나, 품목·보관 장소 동기화가 `403`이면 가구 목록을 다시 받아 확인합니다. 현재 가구가 없으면 그 가구의 저장된 품목·보관 장소·장보기·카테고리를 기기에서 지우고, 다른 가구가 있으면 첫 가구로 바꾸며(`이전 우리집에 더 이상 참여하고 있지 않아 다른 우리집으로 바꿨어요.`), 없으면 가구 선택을 지워 가구 만들기·참여 단계로 보냅니다(`우리집에 더 이상 참여하고 있지 않아요. …`). 이전 가구의 동기화 오류 배너는 남기지 않습니다.
@@ -68,6 +71,9 @@
 | 방장 넘기기 (Phase 59) | O | X |
 | 가구 탈퇴 | (다른 구성원이 있으면 방장을 넘긴 뒤 가능) | O |
 
+- **앱의 방장 전용 동작 (Phase 93, Android)**: 서버가 방장에게만 허용(`403`)하는 동작은 화면에서도 구성원에게 막습니다(`HouseholdRolePolicy`, 역할을 모르면 구성원으로 봄). `전체` 탭 초대 코드 시트는 구성원에게 발급 버튼 대신 `초대 코드는 방장만 발급할 수 있어요`를 보여 주고 메뉴 행에는 `방장만 발급`을 표시합니다. `내 정보 · 냉장고 이름` 시트의 냉장고 이름은 구성원에게 읽기 전용(비활성)이며 `방장만 변경할 수 있어요` 안내를 붙이고, 저장할 때 냉장고 이름은 보내지 않습니다.
+- **프로필·지역 시트 저장 결과 (Phase 93, Android)**: `내 정보 · 냉장고 이름` 시트는 바뀐 값만(`ProfileSaveRequest`) 한 번의 `MainViewModel.updateProfile`로 닉네임 → 냉장고 이름 순서로 보내고, 결과를 한 안내로 합칩니다(`닉네임과 냉장고 이름을 변경했습니다.`, 한쪽 실패면 `닉네임을 변경했습니다.` + `냉장고 이름: …`, `ProfileSaveOutcome`). 저장 중에는 `저장하는 중...`·버튼 비활성, 모두 성공했을 때만 시트를 닫고, 실패하면 입력을 둔 채 시트 안에 이유를 보여 줍니다(성공한 쪽은 다시 보내지 않음). `동네 · 단골 마트` 시트도 결과 콜백으로 성공했을 때만 닫습니다. 두 시트와 다른 설정 시트의 열림 상태·입력은 `rememberSaveable`로 보존합니다.
+
 ### 2.2.1 방장 넘기기와 소유자 없는 가구 방지 (Phase 59)
 - **방장은 한 명**: 가구를 만든 사람이 `OWNER`이고 나머지는 `MEMBER`입니다. 방장 넘기기(`PATCH /households/{id}/members/{user_id}`, 본문 `{"role": "OWNER"}`)는 대상 구성원을 `OWNER`로, 요청한 방장을 `MEMBER`로 한 번에 바꿔 방장이 늘 한 명이 되게 합니다. 방장만 호출할 수 있고(`403`), 대상은 같은 가구 구성원이어야 하며(`404 MEMBER_NOT_FOUND`), 자기 자신에게는 넘길 수 없습니다(`400 CANNOT_TRANSFER_TO_SELF`). 변경 이력에 `MEMBER`/`OWNER_TRANSFERRED`로 남깁니다.
 - **방장의 탈퇴**: 다른 구성원이 있으면 유일한 방장은 나갈 수 없고(`400 LAST_OWNER_CANNOT_LEAVE`), 먼저 방장을 넘긴 뒤 `MEMBER`로서 나갑니다. 혼자 남은 방장은 바로 나갈 수 있습니다.
@@ -79,6 +85,7 @@
 ### 2.3 초대 코드 및 남용 방지 정책
 - 혼동되기 쉬운 문자(`0`, `O`, `1`, `I`, `L`)를 제외한 영문 대문자+숫자 8자리 생성.
 - 기본 만료 시간 24시간, 기본 최대 사용 횟수 5회 (생성 시 변경 가능).
+- **앱의 초대 코드 표시 (Phase 93, Android)**: 발급 응답의 `expires_at`·`max_uses`·`used_count`를 함께 보관하고 코드 아래에 `12/16 14:30까지 · 5회 사용 가능`(KST)을 보여 줍니다. 화면은 30초마다 현재 시각과 비교해 만료된 코드를 지우고(메뉴 행·시트 모두 `발급된 코드 없음`으로), 발급 요청 중에는 버튼을 비활성화하고 `발급하는 중...`을 보여 줘 연타로 코드가 여러 개 생기지 않게 합니다(`InviteCodeDisplay`, `MainViewModel.generateInviteCode`의 진행 중 확인). 남은 횟수는 발급 시점 값이라 다른 사람이 참여해도 바로 줄지 않습니다.
 - 이미 해당 가구에 소속된 사용자가 코드를 입력하면 중복 가입 없이 안내 메시지 반환.
 - **동시 참여 경합(Race Condition) 방지**: `/households/join` 처리 시 `used_count < max_uses` 조건을 포함한 원자적 업데이트(또는 행 잠금)로 동시 요청 시 최대 사용 횟수 초과 가입을 방지합니다.
 - **잠금 뒤 초대 재확인 (Phase 91)**: 참여는 가구 잠금(`Members`)을 잡은 뒤 초대 코드를 다시 읽습니다. 잠금을 기다리는 사이 탈퇴·내보내기로 초대가 지워졌으면 `404 INVALID_INVITE_CODE`(예전에는 `400 INVITE_CODE_EXHAUSTED`), 그사이 만료됐으면 `400 INVITE_CODE_EXPIRED`입니다.
@@ -107,6 +114,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 93: 초대 코드 붙여넣기는 공유 문장에서 서버 글자 8자리 코드를 찾아 넣고(없으면 영문·숫자 앞 8자), 직접 입력은 영문·숫자만 대문자 8자·영문 키보드·자동 수정 끔·`이동` 키로 참여, 구성원에게 초대 코드 발급 숨김·냉장고 이름 읽기 전용(`방장만 변경할 수 있어요`), 프로필 시트는 한 번의 요청으로 저장하고 안내를 합쳐 성공했을 때만 닫음(지역 시트도), 로그인·가구 설정 입력과 설정 시트 `rememberSaveable`, 초대 코드 만료 시각·남은 횟수 표시·만료 시 지우기·발급 중 막기, 만들기/참여 진행 표시 분리, 완료 키로 제출·입력칸 이름·48dp·`Role.Tab`(2.1, 2.2, 2.3) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase93Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 91: 초대 참여는 가구 잠금 뒤 초대를 다시 읽어 지워졌으면 `404 INVALID_INVITE_CODE`·만료 재확인, 사용자당 가구(소속) 20개 상한 `409 HOUSEHOLD_LIMIT_REACHED`(생성·참여, 사용자 단위 잠금), 요청 문자열 NUL 문자 `422` | `server/src/routes/households.rs`, `server/src/services/household_lock.rs`, `server/src/extract.rs`, `server/src/routes/auth/fields.rs`, `server/tests/phase91_hardening.rs` |
 | 2026-12-15 | Phase 90: 로그인 시도를 비밀번호 검사 전에 먼저 세어 동시 시도도 잠금 상한까지만 검사, 해시·검증 동시 실행 상한(`AUTH_HASH_MAX_CONCURRENCY`, 초과 대기 시 `503 AUTH_BUSY`), 가입 마감 여부를 등록코드보다 먼저 확인 | `server/src/routes/auth.rs`, `server/src/state.rs`, `server/src/config.rs` |
 | 2026-12-15 | Phase 89: 토큰 함께 암호화·일시 오류에 키 지우지 않음(키가 깨졌을 때만 새 키로 둘 다 다시 저장), 복호화 일시 오류와 영구 오류 구분(일시 오류는 다시 시도·로그인 상태 유지·로그아웃 서버 폐기 유지), 입출력 스레드 복호화·암호문 캐시, 설정 파일 손상 시 빈 설정, 기본 주소 해석 실패면 토큰 미첨부(1.2) | `android/app/src/main/java/com/fridge/manager/core/datastore/TokenCipher.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenStorage.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/TokenReadPolicy.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/DataStoreCorruption.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
