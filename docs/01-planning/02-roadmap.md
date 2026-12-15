@@ -1555,12 +1555,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 문서만 변경(코드 테스트 영향 없음)
   - 결과: 문서·`.env.example` 주석만 변경, 코드 변경 없음(테스트 실행 불필요).
 
+### Phase 123: Phase 116~121 회귀 검토 보완 — 회전 시 수정 시트 새 사진 삭제, 처리 안 된 중복 키 로그, 사진 요청 동시 한도, https 올림 포트 (Android·서버)
+2026-12-15 Phase 116~121 회귀 검토 결과입니다. 디스크 캐시 비우기 스레드·DoH 갱신 상한·다시 연결 동기화 문·수명 주기 수집·`flowOn` 순서·오류 본문 복사·AI 작업 요청 id·소비 0 응답·`FLAG_SECURE` 해제·R8 로그 제거는 문제 없음.
+- [ ] **회전 시 수정 시트 새 사진 삭제(중간~높음)**: Android 10 이상에서는 화면 정리 시점에 `isDestroyed`가 아직 거짓이라 회전 중에도 캐시 파일을 지워 복원 시 새 사진이 사라짐 → 구성 변경 중이면 먼저 보존, 시스템이 끝내지 않고 정리할 때도 보존
+- [ ] **처리 안 된 중복 키 로그(낮음~중간, 서버)**: Phase 119 이후 처리하지 않는 중복 키 충돌도 debug로만 남아 500의 원인을 알 수 없음 → 공통 변환은 경고 수준, 직접 처리하는 두 곳만 조용히
+- [ ] **사진 요청 동시 한도(낮음)**: 사진 클라이언트가 API와 같은 디스패처를 써 호스트당 16개 한도를 함께 씀 → 사진 전용 디스패처
+- [ ] **https 올림 포트(낮음)**: `http://host:80`을 `https://host:80`으로 바꿔 연결 실패 → 80 포트는 지움
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 123 등록(구현 전)** — Phase 116~121 회귀 검토: 회전 시 수정 시트 새 사진 삭제, 처리 안 된 중복 키 로그, 사진 요청 동시 한도, https 올림 포트. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 122 구현** — 문서를 코드와 맞춤(코드 변경 없음): API 명세 동기 AI 오류 상세(`stage`·`elapsed_ms`)·공통 오류 예시·부족 재료 이름 제어 문자(Phase 116 공백 치환)·`move-to-inventory` 1~50개·`AI_RATE_LIMITED` 판정·`NO_MENU_FOUND`·빠진 오류 코드(`MENU_RECOMMENDATION_NOT_FOUND`·`INVALID_INBOX_KEY`·`CATEGORY_CODE_GENERATION_FAILED`)·Phase 112·116·119 변경 이력·표에 붙은 목록 줄, 인증 문서 잠금 남은 시간(Phase 111), 장보기 문서 표 정리, `.env.example` 워커 `LOG_LEVEL`·`MEDIA_MAX_*` 주석, Android `targetSdk` 36, 테스트 전략 단위 77·통합 278·마이그레이션 `0016`·Phase 115 Android 병합 후 622·Phase 111 서버 기록. (`docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/04-shopping-list.md`, `server/.env.example`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 122 등록(구현 전)** — Phase 100~120 문서·코드 대조: API 명세 AI 오류 상세·재료 이름 규칙·이동 개수 한도·빠진 오류 코드, 잠금 남은 시간, 환경 변수 예시, Android `targetSdk`, 테스트 수 표. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 121 구현** — Android 보안 소품목: 초대 코드 민감 클립(`ClipDescription.EXTRA_IS_SENSITIVE`, 이전 버전은 문자열 키), 외부 링크 `http`→`https`로 올려서 열기(그 밖의 스킴 거절), 영상 플레이어 페이지 이동은 YouTube 도메인만·그 밖은 누른 경우 외부 브라우저(하위 리소스는 기존 허용 목록), 로그아웃 상태 인증 화면 `FLAG_SECURE`, 유통기한 알림 `VISIBILITY_PRIVATE`·품목 이름 없는 공개 버전, 릴리스 R8 `android.util.Log` v·d·i·w 제거. JVM 테스트 7개 추가(전체 671개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase121Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/clipboard/SensitiveClipboard.kt`, `android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase115Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/NotificationHelper.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt`, `android/app/proguard-rules.pro`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
