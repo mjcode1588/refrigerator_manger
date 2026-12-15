@@ -144,6 +144,8 @@ class MainActivity : ComponentActivity() {
                 val shoppingItems by vm.shoppingItems.collectAsState()
                 val menuRecommendations by vm.menuRecommendations.collectAsState()
                 val isGeneratingMenu by vm.isGeneratingMenu.collectAsState()
+                val isAddingMissing by vm.isAddingMissing.collectAsState()
+                val isSettingUpHousehold by vm.isSettingUpHousehold.collectAsState()
                 val aiMenuStatus by vm.aiMenuStatus.collectAsState()
                 val menuGenerationStage by vm.menuGenerationStage.collectAsState()
                 val lastMenuError by vm.lastMenuError.collectAsState()
@@ -495,6 +497,7 @@ class MainActivity : ComponentActivity() {
                                     onDevLogin = vm::devLogin,
                                     onCreateHousehold = vm::createHousehold,
                                     onJoinHousehold = vm::joinHousehold,
+                                    isSettingUpHousehold = isSettingUpHousehold,
                                 )
                             }
                         }
@@ -777,6 +780,7 @@ class MainActivity : ComponentActivity() {
                                             onCopiedMessage = vm::showMessage,
                                             onGenerate = vm::generateMenuRecommendation,
                                             onAddMissingToShopping = vm::addMissingIngredientsToShopping,
+                                            isAddingMissing = isAddingMissing,
                                         )
                                         else -> FamilyAndSettingsScreen(
                                             nickname = nickname,

@@ -295,6 +295,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   - 새 추천이 도착하거나 다른 추천 칩을 고르면 첫 번째 메뉴만 펼치고 나머지는 접습니다. 한 번에 하나만 펼치고, 펼친 카드를 다시 누르면 접습니다. 접어도 부족 재료 체크 상태는 유지됩니다.
 - **메뉴 카드 — 펼친 상태**
   - 순서: 메뉴 설명 한 줄 → 영상 미리보기(있을 때) → 레시피 링크 → `냉장고에 있는 재료` 칩(수량·D-Day, 선택 주재료 강조) → `기본 양념` 한 줄 → `부족한 재료` → 예상 금액 한 줄 → 장보기 버튼.
+  - 장보기 버튼(Phase 72): 추가 요청 중에는 비활성화하고, 성공하면 추가한 재료의 체크를 풀어 같은 재료가 두 번 추가되지 않게 합니다. 가구를 바꾼 뒤 도착한 이전 가구의 추천 목록·AI 사용량·상태 조회 결과는 화면에 반영하지 않습니다.
   - `부족한 재료`는 재료마다 한 행: 체크박스, `이름 · 필요량`, 오른쪽에 최저가 한 건(`이마트 3,980원`). 가격 정보가 없으면 오른쪽을 비웁니다.
   - 행을 누르면 그 재료의 주변 마트·인터넷 쇼핑 가격 목록이 펼쳐집니다(지금의 `MissingIngredientBlock` 내용).
   - 예상 금액은 한 줄: `부족 재료 예상 약 5,480원`(주변 마트와 인터넷 쇼핑 예상 중 낮은 쪽).
@@ -329,3 +330,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-14 | Phase 58 — 앱 폴링 시간을 120초 → 260초로 늘려 서버 작업 제한 시간(240초)보다 길게 맞춤(시간 초과로 보였지만 서버에서는 성공·차감되던 문제). (`android/.../ui/main/MainViewModel.kt`) |
 | 2026-12-14 | Phase 66 — 워커 요청 `deadline_seconds`(워커가 마감 뒤 LLM·검색을 멈추고 `504 AI_TIMEOUT`+사용량 반환, LLM 재시도 1회·호출 제한 시간을 남은 시간으로 축소), 워커 HTTP 제한 시간을 `fast` 폴백 90초를 남기도록 보정 | `docs/03-features/05-ai-menu-recommendation.md`, `server/src/config.rs`, `server/src/ai/agent.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py` |
 | 2026-12-15 | Phase 68 — 유튜브 제목 HTML 엔티티 해석이 한글 제목에서 패닉하던 문제 수정, 추천 파이프라인이 패닉해도 작업을 `FAILED`(`AI_RECOMMENDATION_FAILED`)로 기록하고 남은 사용량 예약을 해제. Phase 67 — 워커 인증 오류(`AI_AUTH_ERROR`)를 예외 타입 기준으로 판별 | `server/src/ai/tools.rs`, `server/src/ai/quota.rs`, `server/src/routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py` |
+| 2026-12-15 | Phase 72 — `부족 재료 N개 장보기에 추가` 진행 중 비활성·성공 뒤 선택 해제, 가구 전환 뒤 이전 가구 추천·사용량·상태 조회 결과 반영 안 함 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |

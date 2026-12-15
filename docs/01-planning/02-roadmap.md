@@ -775,12 +775,18 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ### Phase 72: 두 번 눌러 생기는 중복·가구 전환 뒤 늦은 결과 (Android)
 2026-12-15 Android 화면 상태 교차 검토에서 확인한 항목입니다.
-- [ ] **부족 재료 장보기 추가 중복(중간)**: `오늘 메뉴`의 `부족 재료 N개 장보기에 추가`를 두 번 누르면(또는 안내를 못 보고 다시 누르면) 같은 재료가 장보기에 두 번씩 들어감 → 진행 중 중복 실행 막기·버튼 비활성, 성공 뒤 선택 해제
-- [ ] **우리집 만들기 중복(중간)**: 느린 네트워크에서 `새 우리집 만들기`를 두 번 누르면 가구가 2개 생김 → 진행 중 막기·버튼 비활성(참여도 같은 방식)
-- [ ] **가구 전환 뒤 늦은 결과(중간)**: 가구 A에서 시작한 소비·폐기·초대 코드·활동·메뉴 조회 결과가 전환 뒤 B 화면에 표시됨(A의 우유 다시 담기 안내를 B에서 눌러 B 장보기에 추가, A의 초대 코드를 B에서 공유) → 결과를 반영하기 전에 시작한 가구가 아직 현재 가구인지 확인. 등록 중 전환 시 B 입력 내용이 지워지는 문제도 함께
-- [ ] **기본 유통기한 날짜(낮음)**: 등록 화면 기본 날짜가 기기 시간대 기준 → 한국 시간 기준
-- [ ] **동기화 실패 문구(낮음)**: 동기화 안내 띠에 예외 원문이 보일 수 있음 → 일반 문구
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **부족 재료 장보기 추가 중복(중간)**: `오늘 메뉴`의 `부족 재료 N개 장보기에 추가`를 두 번 누르면(또는 안내를 못 보고 다시 누르면) 같은 재료가 장보기에 두 번씩 들어감 → 진행 중 중복 실행 막기·버튼 비활성, 성공 뒤 선택 해제
+  - 결과: `InFlightFlag`(`isAddingMissing`)로 진행 중 요청 무시·버튼 비활성, 성공하면 추가한 재료 체크 해제
+- [x] **우리집 만들기 중복(중간)**: 느린 네트워크에서 `새 우리집 만들기`를 두 번 누르면 가구가 2개 생김 → 진행 중 막기·버튼 비활성(참여도 같은 방식)
+  - 결과: `isSettingUpHousehold`로 생성·참여 공통 중복 방지, 두 버튼 비활성·생성 버튼 진행 표시
+- [x] **가구 전환 뒤 늦은 결과(중간)**: 가구 A에서 시작한 소비·폐기·초대 코드·활동·메뉴 조회 결과가 전환 뒤 B 화면에 표시됨(A의 우유 다시 담기 안내를 B에서 눌러 B 장보기에 추가, A의 초대 코드를 B에서 공유) → 결과를 반영하기 전에 시작한 가구가 아직 현재 가구인지 확인. 등록 중 전환 시 B 입력 내용이 지워지는 문제도 함께
+  - 결과: 전환 시 새 가구 id를 먼저 저장한 뒤 화면 상태를 비우고, 결과 반영 직전 `CurrentHouseholdCheck`로 저장된 현재 가구와 비교(다시 담기 안내·월별 통계·변경 이력·초대 코드·AI 추천·상태·사용량·무료 한도 안내). 등록·묶음 추가 중 전환하면 초안은 건드리지 않고 안내만 표시
+- [x] **기본 유통기한 날짜(낮음)**: 등록 화면 기본 날짜가 기기 시간대 기준 → 한국 시간 기준
+  - 결과: `AddItemDraftState` 기본값을 `CalculateDDayUseCase.KST_ZONE` 기준 `kstDate`로 변경
+- [x] **동기화 실패 문구(낮음)**: 동기화 안내 띠에 예외 원문이 보일 수 있음 → 일반 문구
+  - 결과: 그 밖의 예외는 `동기화에 실패해 오프라인 캐시를 표시 중입니다.`
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `ActionGuardsTest` 6개 추가, 전체 `testDebugUnitTest` 314개 통과·`assembleDebug` 성공. 실기기 확인은 미실시
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -788,6 +794,7 @@ AI 워커 교차 검토(2026-12-14)에서 확인: 서버가 워커 호출을 120
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 72 구현** — `부족 재료 N개 장보기에 추가`·우리집 만들기·참여 진행 중 중복 실행 방지와 버튼 비활성(부족 재료는 성공 뒤 선택 해제), 가구 전환 시 새 가구 id를 먼저 저장하고 이전 가구에서 시작한 동작 결과는 현재 가구일 때만 반영(등록 중 전환 시 새 가구 입력 유지), 기본 유통기한 날짜 KST 기준, 동기화 실패 문구에서 예외 원문 제거. 테스트 6개 추가(전체 `testDebugUnitTest` 314개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/ui/main/ActionGuards.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/ActionGuardsTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 71 구현, Phase 72 등록** — 진단 리포트·기능 제안 사용자별 하루 20건 제한(`429 DAILY_SUBMISSION_LIMIT`), `CORS_ALLOW_ORIGINS=*`일 때 자격 증명 허용 제거. Android 화면 상태 교차 검토 결과 등록: 부족 재료 장보기·우리집 만들기 중복, 가구 전환 뒤 늦은 결과 반영(72). (`server/src/services/diagnostics.rs`, `server/src/routes/diagnostics/mod.rs`, `server/src/routes/feedback.rs`, `server/src/lib.rs`, `server/tests/diagnostics_api.rs`, `server/tests/health.rs`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/01-backend-setup.md`)
 - **2026-12-15**: **Phase 71 등록(구현 전)** — 서버 보안 교차 검토(높음·중간 없음) 낮은 위험 항목: 진단·제안 사용자별 하루 작성 제한, CORS `*`일 때 자격 증명 허용 제거. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 68·70 구현** — 한글 유튜브 제목 HTML 엔티티 해석 패닉 수정, 추천 파이프라인 패닉 시 작업 `FAILED` 기록·남은 사용량 예약 해제, `activity_logs (household_id, id)` 인덱스(마이그레이션 `0015_add_activity_household_ix`). 처음 붙인 리비전 이름이 `alembic_version` 32자 제한을 넘어 PostgreSQL에서만 실패하는 것을 테스트로 발견해 줄이고 길이 테스트 추가. `cargo test` SQLite·PostgreSQL 각 276개 통과. (`server/src/ai/tools.rs`, `server/src/ai/quota.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql`, `server/tests/ai_menu_api.rs`, `docs/02-architecture/03-database-erd.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
