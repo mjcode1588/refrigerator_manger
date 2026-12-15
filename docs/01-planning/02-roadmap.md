@@ -1617,12 +1617,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: Android JVM 단위 테스트, 워커 pytest, 워크플로 YAML 파싱
   - 결과: Android `testDebugUnitTest` 672개 통과·`assembleDebug` 성공, 워커 ruff·pytest 70개 통과, 워크플로 YAML 파싱.
 
+### Phase 127: 배포 전 E2E 스크립트를 리프레시 유예 규칙과 맞춤 (스크립트)
+2026-12-15 로컬 SQLite 서버에 `scripts/e2e_api.py`를 돌린 결과 73개 중 72개 통과. 실패 1개는 Phase 76 리프레시 재사용 유예(기본 120초 안의 재사용은 응답 유실로 보고 `200` 재발급)를 반영하지 못한 스크립트 기대값.
+- [x] **리프레시 재사용 기대값(낮음)**: 회전 직후 옛 토큰 재사용을 `401`로 기대 → 유예 안에서는 `200` 재발급이고 새 토큰이 이전 후속과 다름을 확인, 로그아웃 뒤 재사용 `401`은 그대로
+  - 결과: `scripts/e2e_api.py`의 해당 검사를 `유예 안 재사용 → 200 재발급(새 토큰이 이전·후속과 다름)`으로 바꿈. 로그아웃 뒤 재사용 `401` 검사는 그대로.
+- [x] **테스트**: 로컬 서버(SQLite)에서 E2E 전체 통과
+  - 결과: 새 DB로 띄운 로컬 서버(SQLite, stub)에서 `E2E RESULT: 73/73 passed`. `scripts/tests` 통과.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 127 구현** — E2E 스크립트의 리프레시 재사용 검사를 Phase 76 유예 규칙(유예 안 재사용은 200 재발급)과 맞춤. 로컬 SQLite 서버에서 73/73 통과. (`scripts/e2e_api.py`, `docs/04-guides/03-testing-strategy.md`)
+- **2026-12-15**: **Phase 127 등록(구현 전)** — 로컬 E2E(73개 중 72개 통과): 리프레시 재사용 기대값을 Phase 76 유예 규칙과 맞춤. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 126 구현** — `http://…:80` https 올림에서 이중 인코딩 제거, 워커 실패 로그에서 출력 검증 오류 요약 생략, ssh `ServerAliveCountMax` 10, Phase 123 중복 키 문구 정정. (`android/app/src/main/java/com/fridge/manager/core/network/UrlSafety.kt`, `legacy/fastapi-server/app/worker.py`, `.github/workflows/deploy-android-apk.yml`, `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 126 등록(구현 전)** — Phase 123~125 회귀 검토: 80 포트 제거 시 이중 인코딩, 워커 실패 로그의 모델 출력, ssh 유지 시간, 중복 키 기록 문구. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 125 구현** — APK 배포를 main·main에 포함된 `v*` 태그로 제한, 작업 시간 제한·ssh 연결 유지 설정, 서명 비밀번호 `-P` 인자 제거, 체크아웃 토큰 미보관, APK 작업 SSH 키를 VM 배포 직후 삭제. (`.github/workflows/deploy-android-apk.yml`, `.github/workflows/deploy-server.yml`, `.github/workflows/setup-oci-backup.yml`, `docs/04-guides/02-android-setup.md`)

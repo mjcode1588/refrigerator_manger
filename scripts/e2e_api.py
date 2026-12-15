@@ -82,7 +82,13 @@ TB = bb["access_token"]
 s, rf = req("POST", "/auth/refresh", {"refresh_token": la["refresh_token"]})
 check("refresh rotation 200", s == 200 and rf.get("refresh_token") != la["refresh_token"], (s, rf))
 s, b = req("POST", "/auth/refresh", {"refresh_token": la["refresh_token"]})
-check("reuse old refresh token rejected", s == 401, (s, b))
+# Phase 76·127: 유예 시간(AUTH_REFRESH_REUSE_GRACE_SECONDS, 기본 120초) 안의 옛 토큰 재사용은 응답 유실로 보고
+# 후속 토큰이 살아 있으면 새 쌍을 200으로 재발급한다(유예 밖 재사용·로그아웃 뒤 재사용은 401).
+check(
+    "reuse old refresh token within grace -> 200 reissue (Phase 76)",
+    s == 200 and isinstance(b, dict) and b.get("refresh_token") not in (None, la["refresh_token"], rf.get("refresh_token")),
+    (s, b),
+)
 s, lb = req("POST", "/auth/login", {"username": UA, "password": PW})
 TA = lb["access_token"]
 s, b = req("GET", "/users/me")
