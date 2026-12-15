@@ -1108,12 +1108,27 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **접근성·링크(낮음)**: 부족 재료 체크박스·스위치 이름, 작은 버튼, 이름 없는 가져오기 입력칸, 열 앱이 없을 때 아무 반응 없음 → 이름·48dp·라벨, 안내 문구
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 95: APK 배포 동시 실행, 재실행 순서, 최신 파일 이름, 버전 값 검사 (배포 워크플로·서버)
+2026-12-15 APK 배포·앱 내 업데이트 경로 검토에서 확인한 항목 중 배포 워크플로와 서버 쪽입니다.
+- [ ] **배포 동시 실행(중간)**: 연달아 push하거나 같은 커밋에 태그를 붙이면 두 배포가 동시에 돌아, 늦게 끝난 이전 빌드가 `latest.json`을 덮어써 새 버전 알림이 사라질 수 있음 → 워크플로 동시 실행 그룹(취소 없이 차례로), VM에서 기존보다 낮은 versionCode면 최신 정보를 바꾸지 않음
+- [ ] **실패한 배포 재실행(중간~낮음)**: Google Play 업로드가 VM 배포보다 먼저라, VM 단계에서 실패한 뒤 재실행하면 같은 versionCode로 Play가 거절해 VM 배포에 닿지 못함 → VM 배포를 먼저
+- [ ] **최신 정보가 덮어써지는 파일을 가리킴(낮음~중간)**: `latest.json`이 매번 덮어쓰는 `fridge-manager-latest.apk`를 가리켜, 정보를 받은 뒤 새 배포가 끝나면 해시가 맞지 않아 재시도도 계속 실패 → 버전별 파일 이름을 가리킴(최근 5개 보관), 고정 이름 파일은 웹 내려받기용으로 유지
+- [ ] **버전 값 검사(낮음)**: `latest.json`의 versionCode가 0·음수·지나치게 큰 값이어도 그대로 내보내 앱이 `/health`를 해석하지 못할 수 있음, 직접 실행 때 넣는 versionName에 줄바꿈·따옴표가 들어가면 환경 변수·JSON·HTML이 깨짐 → versionCode 1~2,100,000,000만 인정, versionName 형식 검사
+- [ ] **테스트**: 서버 SQLite·PostgreSQL 통합 테스트, 워크플로 YAML 검사
+
+### Phase 96: 앱 내 업데이트 내려받기 취소, 최소 버전보다 낮은 최신 버전, 받은 APK 버전 확인 (Android)
+2026-12-15 APK 배포·앱 내 업데이트 경로 검토에서 확인한 항목 중 앱 쪽입니다.
+- [ ] **최소 버전보다 낮은 최신 버전(낮음~중간)**: 운영자가 최소 버전을 배포된 최신 버전보다 높게 잡으면 강제 업데이트가 같은 APK를 계속 내려받게 함 → 그 경우 내려받기 주소를 주지 않고 안내만, 받은 APK의 versionCode가 기대값과 같고 현재보다 높은지 확인
+- [ ] **내려받기 취소(낮음~중간)**: 화면 회전 등으로 작업이 취소돼도 내려받기가 계속되고 그동안 누른 버튼이 무시됨 → 업데이트 관리자 범위에서 실행, 반복 중 취소 확인·요청 취소
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 95·96 등록(구현 전)** — APK 배포·앱 내 업데이트 검토: 배포 동시 실행, 재실행 순서, 최신 파일 이름, 버전 값 검사(워크플로·서버), 최소 버전보다 낮은 최신 버전·받은 APK 버전 확인, 내려받기 취소(Android). 앱 내 업데이터가 설치 권한 없이 동작하지 않는 점은 Play 정책·서명 결정이 필요해 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 94 등록(구현 전)** — Android AI 메뉴·가져오기 화면 검토: 추천 입력 유실, 무료 AI 초기화 시각 누락, 가져오기 대기열 유실, 진행 중 추천 기억, 늦은 목록 덮어쓰기, 접근성·링크. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 93 구현** — 초대 코드 붙여넣기는 공유 문장에서 서버 글자 8자리 코드를 찾아 넣고(없으면 영문·숫자 앞 8자), 직접 입력은 영문·숫자만 대문자 8자·영문 키보드·자동 수정 끔·`이동` 키로 참여, 구성원에게 초대 코드 발급 숨김·냉장고 이름 읽기 전용(`방장만 변경할 수 있어요`), 프로필 시트를 한 번의 요청·합친 안내로 저장하고 성공했을 때만 닫기(지역 시트도), 로그인·가구 설정 입력과 설정 시트 `rememberSaveable`(비밀번호 제외), 초대 코드 만료 시각·남은 횟수 표시·만료 시 지우기·발급 중 막기, 만들기/참여 진행 표시 분리, 완료 키로 제출·입력칸 이름·48dp·`Role.Tab`, 알림 설정 저장소 안 변환·오류 안내·칩 줄바꿈. 테스트 12개 추가, 전체 475개 통과. 자동 완성 종류는 Compose UI 1.7.5에서 internal이라 보류. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase93Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AuthOnboardingScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 93 등록(구현 전)** — Android 로그인·가구·설정 화면 검토: 초대 메시지 붙여넣기·코드 입력, 구성원에게 방장 전용 동작, 프로필 시트 저장 결과, 입력 보존, 초대 코드 만료, 접근성·알림 설정. (`docs/01-planning/02-roadmap.md`)
