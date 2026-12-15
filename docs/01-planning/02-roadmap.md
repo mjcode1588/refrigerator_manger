@@ -855,12 +855,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `item_lots.rs` 1개 추가·1개 기대 오류 갱신, SQLite·PostgreSQL 각 280개 통과. 앱 수정 화면은 기한 없음일 때 날짜를 보내지 않아 호환
 - 보류: 끝난 품목에 묶음을 더하거나 장보기 `냉장고에 넣기`로 합치면 다시 `ACTIVE`가 되며 `finished_at`이 지워져 지난달 통계에서 빠짐. 새 품목으로 만들지, 통계를 활동 기록 기준으로 바꿀지 결정이 필요해 이번에는 하지 않음
 
+### Phase 79: 등록 기본 기한이 오래됨, 수정 시트가 다른 변경을 되돌림, 수량 버튼 누락 (Android)
+2026-12-15 Android 등록·재고 화면 교차 검토에서 확인한 항목입니다.
+- [ ] **기본 유통기한이 오래됨(중간)**: 등록 초안의 기본 날짜(오늘+7)는 초안을 만들 때만 계산돼 앱을 며칠 열어 두면 짧거나 이미 지난 기한으로 저장되고, 손대지 않은 초안에도 `초기화`가 보임 → 날짜를 직접 바꾸지 않았으면 오늘(KST) 기준으로 다시 계산
+- [ ] **수정 시트가 다른 변경을 되돌림(중간)**: 수정 시트는 열 때의 품목 사본으로 모든 필드를 보내, 그사이 다른 가족이 바꾼 수량을 메모만 고쳐도 되돌리고 묶음이 늘어난 뒤에도 수량·기한을 고칠 수 있게 보여 `409` → 품목을 id로 다시 찾고 바뀐 필드만 보냄
+- [ ] **수량 −/+ 빠른 연타 누락(중간)**: 버튼이 잡은 품목 값에 더해 보내 빠르게 두 번 누르면 한 번만 반영 → 같은 품목 조정을 차례로 처리하고 최신 수량 기준으로 계산
+- [ ] **큰 수량·NaN(낮음)**: 묶음 입력 반올림이 `Int` 범위를 넘으면 조용히 21,474,836.47로 바뀌고 `NaN` 붙여 넣기로 앱이 멈춤 → `Long`/`BigDecimal` 반올림, 유한한 수만 허용
+- [ ] **수정 시트 수량 오류 표시(낮음)**: `0`·`1,5`·`-1`이면 저장 버튼만 꺼지고 이유가 안 보이며 `9.99E7` 같은 표기가 나옴 → 오류 표시, 쉼표 소수 허용, 수량 표기 함수 사용
+- [ ] **초기화 뒤 사진 복귀(낮음)**: 압축 중인 사진이 `초기화` 뒤에 다시 초안에 들어감 → 초기화 후 결과 버림
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- 보류: 같은 이름 합치기에서 단위가 다르면(1000 ml 품목에 1개) 경고 없이 합쳐짐(현재 설계 결정), 등록 수량이 1 단위 스테퍼뿐(입력 방식 변경은 화면 시안이 필요)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 79 등록(구현 전)** — Android 등록·재고 화면 교차 검토 결과: 등록 기본 기한이 오래됨, 수정 시트가 다른 가족 변경을 되돌림, 수량 버튼 연타 누락, 큰 수량·NaN, 수정 시트 오류 표시, 초기화 뒤 사진 복귀. 단위 다른 합치기·소수 등록 수량은 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 78 구현** — 끝난 품목 소비·폐기·묶음 변경 `409 ITEM_NOT_ACTIVE`(앱은 이 오류에 품목 목록을 다시 받음), 기한 없음 품목 기한 입력 `422`, 수량 반올림 후 저장·비교. `cargo test` SQLite·PostgreSQL 각 280개 통과. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/tests/item_lots.rs`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/StaleRefreshAndFollowUpSyncTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 78 등록(구현 전)** — 서버 품목·묶음 수량 교차 검토 결과: 끝난 품목 다시 소비·폐기, 기한 없음 품목의 기한, 수량 반올림. 끝난 품목 재활성화 시 지난달 통계 변화는 결정 필요로 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 77 구현** — 토큰 갱신·로그인 저장·지우기를 `TokenRefresher`로 모아 세션 번호로 묶음(로그아웃 뒤 늦게 끝난 갱신은 저장하지 않고 새 리프레시 토큰 폐기), 로그아웃 중 갱신되면 새 리프레시 토큰으로 한 번 더 폐기 요청, APK 다운로드 401이면 같은 갱신 경로로 한 번 갱신 후 재시도, 강제 업데이트 여부를 먼저 판단(최신 버전 코드 없을 때도 안내), 다운로드 중복 요청 무시·앱 시작 때 남은 APK 정리. 테스트 14개 추가(전체 `testDebugUnitTest` 346개 통과)·`assembleDebug` 성공. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/network/TokenRefresher.kt`, `android/app/src/main/java/com/fridge/manager/core/network/AuthNetwork.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/update/InAppApkUpdater.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/02-android-setup.md`, `docs/04-guides/03-testing-strategy.md`)
