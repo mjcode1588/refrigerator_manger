@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.components
 
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.domain.item.ConsumePresets
 import com.fridge.manager.domain.model.FoodItem
@@ -36,6 +38,29 @@ data class ItemEditFields(
         )
     }
 }
+
+/**
+ * Phase 140: 수정 시트의 비교 기준값([ItemEditFields])을 `rememberSaveable` 로 보존할 때 쓰는 변환.
+ * 회전·복원 때 최신 품목으로 다시 만들면 다른 가족이 바꾼 칸을 예전 값으로 되돌리므로 열 때 값을 그대로 둔다.
+ * (`null` 칸은 그대로 저장한다. Bundle 은 `null` 을 담을 수 있다.)
+ */
+val ItemEditFieldsSaver: Saver<ItemEditFields, Any> = listSaver(
+    save = {
+        listOf(it.name, it.category, it.locationId, it.quantity, it.unit, it.expiryType, it.expiryDate, it.memo)
+    },
+    restore = {
+        ItemEditFields(
+            name = it[0] as String,
+            category = it[1] as String,
+            locationId = it[2] as Long,
+            quantity = it[3] as Double?,
+            unit = it[4] as String,
+            expiryType = it[5] as String,
+            expiryDate = it[6] as String?,
+            memo = it[7] as String?,
+        )
+    },
+)
 
 private const val QUANTITY_EPSILON = 0.000_001
 private const val EXPIRY_NONE = "NONE"

@@ -1961,19 +1961,20 @@ class MainViewModel @Inject constructor(
 
     /**
      * Phase 92: [onResult] 로 결과를 알린다(성공 `null`, 실패면 사용자 문구). 화면은 성공했을 때만 수정 시트를 닫는다.
+     * Phase 140: 저장 추적(`item-update:<id>`)으로 진행 중 표시·결과를 뷰모델에 둔다(회전 뒤 시트도 같은 결과를 받음).
      */
     fun updateItem(
         itemId: Long,
         request: UpdateItemRequest,
         newPhotos: CompressedItemPhotos? = null,
         onResult: (error: String?) -> Unit = {},
-    ) = viewModelScope.launch {
+    ) = launchSave(SaveKeys.itemUpdate(itemId), onResult) { report ->
         val hhId = tokenStorage.getCurrentHouseholdId()
         if (hhId == null) {
-            onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
-            return@launch
+            report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
+            return@launchSave
         }
-        if (offlineBlocked(onResult)) return@launch
+        if (offlineBlocked(report)) return@launchSave
         runCatchingCancellable {
             // Phase 32: 새 사진이 있으면 먼저 업로드하고 키를 담아 교체한다 (서버가 이전 파일 삭제)
             val finalRequest = if (newPhotos != null) {
@@ -1984,12 +1985,12 @@ class MainViewModel @Inject constructor(
             }
             repository.updateItem(hhId, itemId, finalRequest)
             _message.value = "품목 정보를 수정했습니다."
-            onResult(null)
+            report(null)
             refreshActivitiesQuietly(hhId)
         }.onFailure {
             val text = readableError(it, "품목 수정에 실패했습니다.")
             _message.value = text
-            onResult(text)
+            report(text)
         }
     }
 

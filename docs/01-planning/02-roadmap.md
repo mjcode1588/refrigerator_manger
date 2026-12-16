@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-16  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -1784,12 +1784,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 140: 앱 종료 뒤 복원 — 등록 중 종료 시 중복 등록 안내, 수정 시트 기준값 보존, 수정 시트 저장 추적, AI 공유 사본 정리, 사진 빠짐 안내 (Android)
 2026-12-16 앱이 백그라운드에서 종료된 뒤 복원 점검 결과입니다. AI 공유 창 재실행 없음, 저장 추적 버튼이 멈추지 않음, 중복 방지 키 비어 있어도 안전, 냉장고 이동 재실행 없음, 카메라 결과 복원은 문제 없음.
-- [ ] **등록 중 종료 시 중복 등록 안내(중간)**: 등록을 누르고 바로 다른 앱으로 가면 저장된 초안이 채워진 상태로 남아, 등록이 끝난 뒤 앱이 종료되면 복원된 폼에서 다시 등록해 중복 → 초안에 `제출 중` 표시를 저장하고 복원 때 `직전 등록이 끝났는지 냉장고에서 확인한 뒤 다시 등록하세요` 안내(같은 내용·사진 없음이면 중복 방지 키도 복원)
-- [ ] **수정 시트 기준값 보존(중간)**: 수정 시트의 비교 기준값이 회전·복원 때 최신 품목으로 다시 만들어져, 다른 가족이 바꾼 칸을 예전 값으로 되돌림 → 기준값도 `rememberSaveable`
-- [ ] **수정 시트 저장 추적(중간)**: 수정 시트 저장 중 표시·결과가 화면 상태에만 있어 회전 뒤 저장 버튼이 다시 켜지고 성공해도 닫히지 않음 → Phase 116 저장 추적(`item-update:<id>`)으로
-- [ ] **AI 공유 사본·사진 빠짐(낮음)**: 복원 뒤 AI 공유 사본 파일이 남고, 사진이 빠졌다는 안내가 없음 → 사본 경로를 초안에 저장해 정리, 복원 때 `앱이 다시 시작돼 사진이 빠졌어요` 안내
-- [ ] **작은 화면 상태(낮음)**: 냉장고 이름 수정 창 입력 등이 회전에 사라짐 → `rememberSaveable`
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **등록 중 종료 시 중복 등록 안내(중간)**: 등록을 누르고 바로 다른 앱으로 가면 저장된 초안이 채워진 상태로 남아, 등록이 끝난 뒤 앱이 종료되면 복원된 폼에서 다시 등록해 중복 → 초안에 `제출 중` 표시를 저장하고 복원 때 `직전 등록이 끝났는지 냉장고에서 확인한 뒤 다시 등록하세요` 안내(같은 내용·사진 없음이면 중복 방지 키도 복원)
+  - 결과: 초안 저장 형태(`AddItemDraftSnapshot`)에 `submitInFlight`(저장 때 `등록 중`)·`submitIdempotencyKey`(키·지문·만든 시각)를 추가(기본값이 있어 예전 저장도 읽힘). 복원 때 `등록 중`이었으면 등록 버튼 위에 `직전 등록이 끝났는지 냉장고에서 확인한 뒤 다시 등록하세요.`, 등록 중복 방지 키는 `IdempotencyKeyHolder.snapshot`·`restore`로 되살려 같은 내용이면 같은 키(만든 지 10분이 지났거나 형식이 틀리면 버림, Phase 139 규칙). 사진이 있던 초안은 사진이 빠져 내용이 달라지므로 새 키. Phase 116 추가 창(카테고리·보관 장소 추가, 장보기 추가 시트·빠른 추가)은 결과를 기다리던 채(`awaiting`) 되살아났는데 진행 중 표시도 결과도 없으면 `직전 저장이 끝났는지 확인한 뒤 다시 저장하세요.`(`SaveResultEffect` `onLost`, `RestoredSaveAwait`).
+- [x] **수정 시트 기준값 보존(중간)**: 수정 시트의 비교 기준값이 회전·복원 때 최신 품목으로 다시 만들어져, 다른 가족이 바꾼 칸을 예전 값으로 되돌림 → 기준값도 `rememberSaveable`
+  - 결과: 품목 수정 시트의 비교 기준값을 `rememberSaveable(item.id, stateSaver = ItemEditFieldsSaver)`로 저장(`listSaver`, 빈 칸은 `null` 그대로). Phase 132 묶음 추가 뒤 기준값 맞춤(`LotAddRebase.rebaseInitial`)이 쓰도록 `MutableState` 유지.
+- [x] **수정 시트 저장 추적(중간)**: 수정 시트 저장 중 표시·결과가 화면 상태에만 있어 회전 뒤 저장 버튼이 다시 켜지고 성공해도 닫히지 않음 → Phase 116 저장 추적(`item-update:<id>`)으로
+  - 결과: `MainViewModel.updateItem`을 Phase 116 저장 추적(`SaveKeys.itemUpdate` = `item-update:<id>`, `launchSave`)으로 바꾸고, 재고 화면의 `editSavingItemId`·`editSaveError`(화면 상태)를 없앰. 수정 시트가 `rememberSaveable(item.id)` `awaiting`·실패 문구를 두고 `saveState.isSaving(key)`로 저장 버튼을 막으며 `SaveResultEffect`로 성공 때 닫고 실패 때 문구를 보여 줌(앱 종료로 추적이 사라졌으면 직전 저장 확인 안내). Phase 134 지난 날짜 확인·Phase 132 묶음 추가 기준값 맞춤은 그대로.
+- [x] **AI 공유 사본·사진 빠짐(낮음)**: 복원 뒤 AI 공유 사본 파일이 남고, 사진이 빠졌다는 안내가 없음 → 사본 경로를 초안에 저장해 정리, 복원 때 `앱이 다시 시작돼 사진이 빠졌어요` 안내
+  - 결과: 초안에 `aiShareFilePath`·`hadPhoto` 저장. 복원 때 사본 파일이 아직 있으면 경로를 다시 맡아 대기열 끝·초기화 때 지우고(`AiShareFileRestore`), 없으면 버림. 사진이 있었는데 복원 뒤 비어 있으면 사진 칸에 `앱이 다시 시작돼 사진이 빠졌어요. 다시 넣어 주세요.`(사진을 다시 넣으면 사라짐).
+- [x] **작은 화면 상태(낮음)**: 냉장고 이름 수정 창 입력 등이 회전에 사라짐 → `rememberSaveable`
+  - 결과: 재고 화면 냉장고 이름 수정 창 열림·입력(`hhNameInput`), 폐기 확인 창(품목 id, 목록을 읽기 전에는 닫지 않음), 보관 장소 삭제 두 번째 확인(`showCascadeSecondConfirm`), AI 가져오기 `이 품목 건너뛰기` 확인(`confirmSkip`)을 `rememberSaveable`로.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase140PoliciesTest` 10개 추가(전체 770개 통과), `assembleDebug` 성공.
 
 ### Phase 141: DB 쿼리·인덱스 — 미사용 업로드 정리 `NOT EXISTS`, 끝난 품목 목록·월별 통계 인덱스, AI 진행 중 작업 인덱스, 장소 삭제 가구 조건 (서버)
 2026-12-16 DB 인덱스·쿼리 점검 결과입니다(PG 16에 6만 품목·45만 활동 기록 규모로 넣고 EXPLAIN ANALYZE). 상한 계산·중복 방지 키·보존 정리·활동 목록·리프레시 토큰 상한 쿼리는 기존 인덱스로 1ms 안팎.
@@ -1806,6 +1812,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-16**: **Phase 141 등록(구현 전)** — DB 인덱스·쿼리 점검: 미사용 업로드 정리 `NOT EXISTS`, 끝난 품목 목록·월별 통계 인덱스(마이그레이션 `0018`), AI 진행 중 작업 부분 인덱스, 장소 삭제 가구 조건. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-16**: **Phase 140 구현** — 등록 중 앱이 종료돼 되살린 초안은 `직전 등록이 끝났는지 냉장고에서 확인한 뒤 다시 등록하세요.` 안내·등록 중복 방지 키(10분 안) 복원, Phase 116 추가 창은 결과를 기다리다 종료됐으면 `직전 저장이 끝났는지 확인한 뒤 다시 저장하세요.`, 품목 수정 시트 기준값 `rememberSaveable`(`ItemEditFieldsSaver`)·저장 추적(`item-update:<id>`), AI 공유 사본 경로 복원·정리, 사진 빠짐 안내, 이름 수정 창·폐기 확인·장소 삭제 두 번째 확인·건너뛰기 확인 `rememberSaveable`. Android 770개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase140Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditRequest.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/SaveResultEffect.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase140PoliciesTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-16**: **Phase 140 등록(구현 전)** — 앱 종료 뒤 복원 점검: 등록 중 종료 시 중복 등록 안내, 수정 시트 기준값 보존·저장 추적, AI 공유 사본 정리·사진 빠짐 안내, 작은 화면 상태. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 139 구현** — 수량 차이·`amount` 소비 연결 오류는 `다시 시도` 대신 목록 다시 받기·수량 확인 안내(`ActionRetryPolicy`), 중복 방지 키 10분 유효(등록 탭 키 포함)·창을 성공 없이 닫거나 목록을 다시 받으면 버림·`Idempotent-Replayed: true` 응답은 넣지 않고 목록 다시 받기, `냉장고에 넣기` `409 SHOPPING_ITEM_ALREADY_MOVED`는 실제로 사라진 항목만 옮긴 것으로 세고 나머지는 실패 안내, 사진 올리기만 호출 전체 시간 제한 120초. Android 760개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase139Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/network/IdempotentReplay.kt`, `android/app/src/main/java/com/fridge/manager/core/network/CallTimeoutTag.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase139PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase139RepositoryTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 139 등록(구현 전)** — Phase 136~138 회귀 검토: 수량 차이 다시 시도 이중 적용, 오래 남은 중복 방지 키, 이미 옮김 409 부분 실패, 사진 업로드 시간 제한. (`docs/01-planning/02-roadmap.md`)

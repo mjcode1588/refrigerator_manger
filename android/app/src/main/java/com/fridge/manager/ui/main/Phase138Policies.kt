@@ -80,6 +80,33 @@ class IdempotencyKeyHolder(
     @Synchronized
     fun currentKey(): String? = key
 
+    /** Phase 140: 앱 종료 뒤 되살리기 위한 키·지문·만든 시각(키가 없으면 `null`). */
+    @Synchronized
+    fun snapshot(): SavedIdempotencyKey? {
+        val k = key ?: return null
+        val f = fingerprint ?: return null
+        return SavedIdempotencyKey(k, f, createdAtMs)
+    }
+
+    /**
+     * Phase 140: [snapshot] 으로 저장한 키를 되살린다. 만든 지 [ttlMs] 가 지났거나 형식이 맞지 않으면 버린다
+     * (Phase 139 10분 규칙). 실패 시각은 되살리지 않는다.
+     */
+    @Synchronized
+    fun restore(saved: SavedIdempotencyKey?) {
+        failedAtMs = null
+        if (saved == null || !IdempotencyKeys.isValid(saved.key) ||
+            !SubmissionKeyTtl.isReusable(saved.createdAtMs, now(), ttlMs)
+        ) {
+            key = null
+            fingerprint = null
+            return
+        }
+        key = saved.key
+        fingerprint = saved.fingerprint
+        createdAtMs = saved.createdAtMs
+    }
+
     /** Phase 139: 마지막 시도가 실패로 끝난 시각(진행 중이거나 실패가 없으면 `null`). */
     @Synchronized
     fun failedAt(): Long? = failedAtMs

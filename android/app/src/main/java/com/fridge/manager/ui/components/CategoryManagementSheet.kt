@@ -67,6 +67,7 @@ import com.fridge.manager.ui.main.CategoryEditChanges
 import com.fridge.manager.ui.main.CategoryEditFields
 import com.fridge.manager.ui.main.EditorDialogResult
 import com.fridge.manager.ui.main.SaveKeys
+import com.fridge.manager.ui.main.RestoreNotices
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.ReorderButtons
 import com.fridge.manager.ui.main.RowActionLabels
@@ -400,7 +401,16 @@ private fun CategoryEditorDialog(
     // Phase 116: 저장을 눌러 결과를 기다리는 중(회전에 저장). 버튼은 뷰모델의 진행 중 표시로 막는다
     var awaitingResult by rememberSaveable(key) { mutableStateOf(false) }
     val saving = saveState.isSaving(saveKey)
-    SaveResultEffect(saveKey, awaitingResult, saveState) { error ->
+    // Phase 140: 추가 창이 결과를 기다리던 중 앱이 종료됐으면 직전 저장 확인 안내
+    SaveResultEffect(
+        saveKey,
+        awaitingResult,
+        saveState,
+        onLost = {
+            awaitingResult = false
+            if (initial == null) saveError = RestoreNotices.SAVE_IN_FLIGHT
+        },
+    ) { error ->
         awaitingResult = false
         if (EditorDialogResult.shouldClose(error)) onSaved() else saveError = error
     }

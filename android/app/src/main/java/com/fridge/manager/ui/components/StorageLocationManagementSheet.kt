@@ -60,6 +60,7 @@ import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.main.ItemActionKeys
 import com.fridge.manager.ui.main.EditorDialogResult
 import com.fridge.manager.ui.main.SaveKeys
+import com.fridge.manager.ui.main.RestoreNotices
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.LocationDeleteCopy
 import com.fridge.manager.ui.main.LocationDeleteFailure
@@ -460,7 +461,16 @@ private fun LocationEditorDialog(
         saveState.dropSubmission(saveKey)
         onDismiss()
     }
-    SaveResultEffect(saveKey, awaitingResult, saveState) { error ->
+    // Phase 140: 추가 창이 결과를 기다리던 중 앱이 종료됐으면 직전 저장 확인 안내
+    SaveResultEffect(
+        saveKey,
+        awaitingResult,
+        saveState,
+        onLost = {
+            awaitingResult = false
+            if (initial == null) saveError = RestoreNotices.SAVE_IN_FLIGHT
+        },
+    ) { error ->
         awaitingResult = false
         if (EditorDialogResult.shouldClose(error)) onSaved() else saveError = error
     }
@@ -707,7 +717,8 @@ private fun LocationDeleteDialog(
     var moveTargetId by remember(target.id, moveCandidates) {
         mutableStateOf(moveCandidates.firstOrNull()?.id)
     }
-    var showCascadeSecondConfirm by remember(target.id) { mutableStateOf(false) }
+    // Phase 140: 회전·복원에도 두 번째 확인 창을 유지한다
+    var showCascadeSecondConfirm by rememberSaveable(target.id) { mutableStateOf(false) }
 
     if (showCascadeSecondConfirm) {
         AlertDialog(
