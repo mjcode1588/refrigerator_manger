@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-16  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -642,6 +642,12 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(760개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 수량·`amount` 소비 실패 안내, 창 닫기 키 버리기, `냉장고에 넣기` 부분 실패 흐름(뷰모델)은 실기기 확인(Compose UI·뷰모델 테스트 의존성 없음).
 
+### 3.58 앱 종료 뒤 복원 테스트 (Phase 140, `src/test`)
+
+- **`Phase140PoliciesTest`(10개, 순수 JVM)**: 초안 저장 형태 왕복(`submitInFlight`·`submitIdempotencyKey`·`aiShareFilePath`·`hadPhoto`), 새 칸이 없는 예전 저장도 기본값으로 읽힘, 복원 때 등록 중이었으면 직전 등록 확인 안내(등록 중으로는 되살리지 않음), 사진이 있었으면 사진 빠짐 안내, AI 공유 사본은 파일이 있을 때만 다시 맡고 초기화 때 지움. `IdempotencyKeyHolder.snapshot`·`restore` — 10분 안 같은 내용은 같은 키·다른 내용은 새 키, 10분이 지났거나 형식이 틀리면 버림, 초안 왕복 뒤 같은 지문이면 같은 키. `ItemEditFieldsSaver` 왕복(빈 칸 `null` 포함). `RestoredSaveAwait`(기다리던 중인데 진행 중·결과가 모두 없을 때만 유실)·`SaveKeys.itemUpdate`.
+- **실행**: Android `gradle -p android testDebugUnitTest`(770개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 수정 시트 저장 추적·회전 뒤 닫힘, 추가 창 직전 저장 안내, 작은 화면 상태 회전 유지는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -721,6 +727,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-16**: **Phase 140 반영(Android)** — 3.58절 신설(`Phase140PoliciesTest` 10개: 초안 저장 형태 새 칸 왕복·예전 저장 읽기, 복원 안내(직전 등록 확인·사진 빠짐), AI 공유 사본 다시 맡기, 중복 방지 키 저장·복원과 10분 유효, `ItemEditFieldsSaver` 왕복, 저장 추적 유실 판정). 전체 `testDebugUnitTest` 770개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase140PoliciesTest.kt`)
 - **2026-12-15**: **Phase 139 보완(CI)** — `Phase138RepositoryTest.createItemRetryAfterTimeoutReusesSameKey`가 CI에서 간헐적으로 `ConnectException`으로 실패 — 시간 초과 흉내를 `SocketPolicy.NO_RESPONSE`에서 읽기 제한보다 긴 헤더 지연으로 바꾸고, 실제 원인(시간 초과 뒤 OkHttp가 `localhost`의 다른 주소 `::1`로 재시도해 CI에서 연결 거절)을 막도록 `Phase138·139RepositoryTest`의 모의 서버를 `127.0.0.1`에만 묶음. (`android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`)
 - **2026-12-15**: **Phase 139 반영(Android)** — 3.57절 신설(`Phase139PoliciesTest` 14개·`Phase139RepositoryTest` 5개: 다시 시도 안전 판정, 중복 방지 키 유효 시간·버리기, 이미 옮김 409 나누기, 재생 응답 목록 다시 받기, 사진 올리기 시간 제한). 전체 `testDebugUnitTest` 760개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase139PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase139RepositoryTest.kt`)
 - **2026-12-15**: **Phase 138 반영(Android)** — 3.56절 신설(`Phase138PoliciesTest` 11개·`Phase138RepositoryTest` 7개: 중복 방지 키 전송·다시 시도 같은 키, 오프라인 막기, 서버 장애 문구, 품목 동작 진행 표시, 냉장고에 넣기 복구, 삭제 404, AI 추천 이어 보기). 전체 `testDebugUnitTest` 741개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase138PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`)

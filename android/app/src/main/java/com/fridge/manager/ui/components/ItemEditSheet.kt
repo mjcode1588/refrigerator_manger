@@ -81,6 +81,10 @@ import com.fridge.manager.ui.main.LotActionKeys
 import com.fridge.manager.ui.main.LotAddRebase
 import com.fridge.manager.ui.screens.PastDateSaveConfirmDialog
 import com.fridge.manager.ui.main.PastDateChange
+import com.fridge.manager.ui.main.ItemEditSaveOutcome
+import com.fridge.manager.ui.main.RestoreNotices
+import com.fridge.manager.ui.main.SaveKeys
+import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.screens.AddLotDialog
 import com.fridge.manager.ui.screens.ItemLotCallbacks
 import androidx.compose.material.icons.outlined.Add
@@ -116,8 +120,10 @@ fun ItemEditBottomSheet(
     onDismiss: () -> Unit,
     onSave: (UpdateItemRequest, CompressedItemPhotos?) -> Unit,
     // Phase 92: 저장 중이면 버튼을 끄고 진행 표시, 실패하면 입력을 그대로 두고 문구를 보여 준다
-    isSaving: Boolean = false,
-    saveError: String? = null,
+    // Phase 140: 진행 중 표시·결과는 뷰모델 저장 추적(`item-update:<id>`)에서 읽는다(회전 뒤에도 유지)
+    saveState: SaveRequestUiState = SaveRequestUiState.Empty,
+    /** Phase 140: 저장 성공 — 시트를 닫는다. 실패 문구는 시트 안에 보여 준다. */
+    onSaved: () -> Unit = onDismiss,
     // Phase 132: 수정 시트에서도 유통기한이 다른 병(묶음)을 추가한다(상세 시트와 같은 창·콜백·저장 추적)
     lotCallbacks: ItemLotCallbacks? = null,
 ) {
@@ -128,7 +134,29 @@ fun ItemEditBottomSheet(
     // 다른 가족의 변경으로 목록이 갱신되어도 작성 중인 값이 초기화되지 않게 하고,
     // 열 때의 값([initialFields])과 비교해 바뀐 필드만 보낸다.
     // Phase 132: 이 시트에서 묶음을 추가하면 수량·기한 기준만 새 값으로 바꾼다([LotAddRebase])
-    var initialFields by remember(item.id) { mutableStateOf(ItemEditFields.fromItem(item)) }
+    // Phase 140: 기준값도 회전·복원에 저장한다(다시 만들면 다른 가족이 바꾼 칸을 예전 값으로 되돌림).
+    // [LotAddRebase.rebaseInitial] 이 바꾸므로 MutableState 로 둔다
+    var initialFields by rememberSaveable(item.id, stateSaver = ItemEditFieldsSaver) {
+        mutableStateOf(ItemEditFields.fromItem(item))
+    }
+    // Phase 140: 저장 추적 — 저장을 눌러 결과를 기다리는 중(회전에 저장), 실패 문구, 진행 중 표시
+    val saveKey = SaveKeys.itemUpdate(item.id)
+    var awaiting by rememberSaveable(item.id) { mutableStateOf(false) }
+    var saveError by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
+    val isSaving = saveState.isSaving(saveKey)
+    SaveResultEffect(
+        saveKey,
+        awaiting,
+        saveState,
+        onLost = {
+            awaiting = false
+            saveError = RestoreNotices.SAVE_IN_FLIGHT
+        },
+    ) { error ->
+        awaiting = false
+        val outcome = ItemEditSaveOutcome.of(error)
+        if (outcome.closeSheet) onSaved() else saveError = outcome.errorText
+    }
     // Phase 92: 회전·프로세스 종료 뒤에도 작성 중인 값을 유지한다(Phase 108: 새 사진은 작을 때만 바이트 저장)
     var name by rememberSaveable(item.id) { mutableStateOf(item.name) }
     var categoryCode by rememberSaveable(item.id) { mutableStateOf(item.category) }
@@ -252,6 +280,8 @@ fun ItemEditBottomSheet(
         if (request.hasNoChanges() && newPhotos == null) {
             onDismiss()
         } else {
+            saveError = null
+            awaiting = true
             onSave(request, newPhotos)
         }
     }
@@ -525,9 +555,10 @@ fun ItemEditBottomSheet(
 
             Spacer(Modifier.height(4.dp))
 
-            if (saveError != null && !isSaving) {
+            val shownError = saveError
+            if (shownError != null && !isSaving) {
                 Text(
-                    text = saveError,
+                    text = shownError,
                     style = MaterialTheme.typography.bodySmall,
                     color = FreshKitchenColors.ExpiredText,
                 )

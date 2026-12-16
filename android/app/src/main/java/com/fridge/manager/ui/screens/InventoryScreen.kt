@@ -191,7 +191,6 @@ import com.fridge.manager.ui.main.Phase130A11y
 import com.fridge.manager.ui.main.ZoneTabScroll
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
-import com.fridge.manager.ui.main.ItemEditSaveOutcome
 import com.fridge.manager.ui.main.QuantityStepDecision
 import com.fridge.manager.ui.main.MinusConsumeAmount
 import com.fridge.manager.ui.main.RestoredSheetTarget
@@ -298,7 +297,8 @@ fun InventoryScreen(
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var searchOpen by remember(currentHouseholdId) { mutableStateOf(false) }
-    var showEditHouseholdNameDialog by remember { mutableStateOf(false) }
+    // Phase 140: 회전·복원에도 이름 변경 창과 입력을 유지한다
+    var showEditHouseholdNameDialog by rememberSaveable { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
     var moveTargetItem by remember { mutableStateOf<FoodItem?>(null) }
     // Phase 79: 수정 시트도 상세 시트처럼 id 만 기억하고 최신 목록에서 품목을 다시 찾는다
@@ -308,7 +308,8 @@ fun InventoryScreen(
         editTargetItemId?.let { id -> items.find { it.id == id } }
     }
     // Phase 110: 폐기 확인 창은 id 만 기억하고 지금 목록에서 다시 찾는다(그사이 다른 구성원이 처리하면 닫음)
-    var discardTargetItemId by remember { mutableStateOf<Long?>(null) }
+    // Phase 140: id 라 회전·복원에도 저장한다
+    var discardTargetItemId by rememberSaveable { mutableStateOf<Long?>(null) }
     val discardTargetItem = remember(items, discardTargetItemId) {
         DiscardConfirmTarget.resolve(discardTargetItemId, items)
     }
@@ -317,8 +318,7 @@ fun InventoryScreen(
     // Phase 136: `−`를 눌렀을 때 화면에 보이던 수량 — 확인하면 이만큼만 소비한다(그사이 더해진 묶음은 남김)
     var consumeAllConfirmAmount by rememberSaveable { mutableStateOf<Double?>(null) }
     // Phase 92: 수정 시트 저장 중 표시·실패 문구(성공했을 때만 시트를 닫는다)
-    var editSavingItemId by remember { mutableStateOf<Long?>(null) }
-    var editSaveError by remember(editTargetItemId) { mutableStateOf<String?>(null) }
+    // Phase 140: 화면 상태 대신 뷰모델 저장 추적(`item-update:<id>`)을 시트가 직접 읽는다([saveState])
     var detailTargetItemId by rememberSaveable { mutableStateOf<Long?>(null) }
     val detailTargetItem = remember(items, detailTargetItemId) {
         detailTargetItemId?.let { id -> items.find { it.id == id } }
@@ -1141,7 +1141,7 @@ fun InventoryScreen(
     }
 
     if (showEditHouseholdNameDialog) {
-        var hhNameInput by remember(currentHouseholdName) { mutableStateOf(currentHouseholdName) }
+        var hhNameInput by rememberSaveable(currentHouseholdName) { mutableStateOf(currentHouseholdName) }
         val hhNameHint = RegisterInputRules.lineTextHint(hhNameInput, "냉장고 이름")
         AlertDialog(
             onDismissRequest = { showEditHouseholdNameDialog = false },
@@ -1178,8 +1178,13 @@ fun InventoryScreen(
     }
 
     // Phase 110: 그사이 다른 구성원이 처리해 목록에서 빠졌으면 확인 창을 닫는다
-    LaunchedEffect(discardTargetItemId, discardTargetItem) {
-        if (discardTargetItemId != null && discardTargetItem == null) discardTargetItemId = null
+    // Phase 140: 복원 직후 목록을 아직 읽지 않았으면(Phase 98 `loadedItemIds == null`) 기다린다
+    LaunchedEffect(discardTargetItemId, discardTargetItem, loadedItemIds) {
+        if (discardTargetItemId != null && discardTargetItem == null &&
+            (loadedItemIds != null || items.isNotEmpty())
+        ) {
+            discardTargetItemId = null
+        }
     }
     discardTargetItem?.let { target ->
         AlertDialog(
@@ -1350,25 +1355,15 @@ fun InventoryScreen(
             item = editing,
             categories = availableCategories,
             flatLocations = flatLocations,
-            isSaving = editSavingItemId == editing.id,
-            saveError = editSaveError,
+            saveState = saveState,
             // Phase 132: 수정 시트에서도 `유통기한 다른 병 추가`(상세 시트와 같은 콜백·저장 추적)
             lotCallbacks = lotCallbacks,
             onDismiss = { editTargetItemId = null },
+            // Phase 140: 성공 결과를 시트가 저장 추적에서 받아 닫는다(회전 뒤 다시 만든 시트도 같음)
+            onSaved = { if (editTargetItemId == editing.id) editTargetItemId = null },
             onSave = { req, newPhotos ->
-                // Phase 92: 저장 중 연타는 무시하고, 결과를 기다려 성공했을 때만 시트를 닫는다
-                if (editSavingItemId == null) {
-                    val savingId = editing.id
-                    editSavingItemId = savingId
-                    editSaveError = null
-                    onUpdateItem(savingId, req, newPhotos) { error ->
-                        editSavingItemId = null
-                        val outcome = ItemEditSaveOutcome.of(error)
-                        if (editTargetItemId == savingId) {
-                            if (outcome.closeSheet) editTargetItemId = null else editSaveError = outcome.errorText
-                        }
-                    }
-                }
+                // Phase 92: 저장 중 연타는 뷰모델이 무시한다(같은 저장 이름이 진행 중이면 두 번째 요청 무시)
+                onUpdateItem(editing.id, req, newPhotos) { }
             },
         )
     }

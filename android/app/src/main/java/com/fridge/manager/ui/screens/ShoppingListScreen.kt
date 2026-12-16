@@ -84,6 +84,7 @@ import com.fridge.manager.ui.main.MoveSheetStateCodec
 import com.fridge.manager.ui.main.MoveToInventoryEntry
 import com.fridge.manager.ui.main.ShoppingInputLimits
 import com.fridge.manager.ui.main.ShoppingMoveOutcome
+import com.fridge.manager.ui.main.RestoreNotices
 import com.fridge.manager.ui.main.SaveKeys
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.components.SaveResultEffect
@@ -219,7 +220,16 @@ fun ShoppingListScreen(
     // 결과가 오면(회전 뒤라도) 그 입력과 같을 때만 비운다
     val quickAddBusy = saveState.isSaving(SaveKeys.SHOPPING_QUICK_ADD)
     var quickAddSentText by rememberSaveable { mutableStateOf<String?>(null) }
-    SaveResultEffect(SaveKeys.SHOPPING_QUICK_ADD, quickAddSentText != null, saveState) { error ->
+    SaveResultEffect(
+        SaveKeys.SHOPPING_QUICK_ADD,
+        quickAddSentText != null,
+        saveState,
+        // Phase 140: 빠른 추가 결과를 기다리던 중 앱이 종료됐으면 직전 저장 확인 안내
+        onLost = {
+            quickAddSentText = null
+            quickAddError = RestoreNotices.SAVE_IN_FLIGHT
+        },
+    ) { error ->
         val sent = quickAddSentText
         quickAddSentText = null
         if (error == null) {
@@ -953,7 +963,16 @@ private fun ShoppingItemEditorBottomSheet(
         saveState.dropSubmission(saveKey)
         onDismiss()
     }
-    SaveResultEffect(saveKey, awaitingResult, saveState) { error ->
+    // Phase 140: 추가 시트가 결과를 기다리던 중 앱이 종료됐으면 직전 저장 확인 안내
+    SaveResultEffect(
+        saveKey,
+        awaitingResult,
+        saveState,
+        onLost = {
+            awaitingResult = false
+            if (initialItem == null) saveError = RestoreNotices.SAVE_IN_FLIGHT
+        },
+    ) { error ->
         awaitingResult = false
         val outcome = ItemEditSaveOutcome.of(error)
         if (outcome.closeSheet) onSaved() else saveError = outcome.errorText

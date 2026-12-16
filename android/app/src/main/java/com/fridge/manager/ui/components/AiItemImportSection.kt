@@ -82,7 +82,8 @@ fun AiItemImportSection(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var expandedByUser by rememberSaveable { mutableStateOf(false) }
-    var confirmSkip by remember { mutableStateOf(false) }
+    // Phase 140: 회전·복원에도 건너뛰기 확인 창을 유지한다
+    var confirmSkip by rememberSaveable { mutableStateOf(false) }
     // 붙여 넣은 내용·대기 중인 품목·안내 문구가 있으면 접혀 있지 않게 한다
     val expanded = expandedByUser ||
         draft.importText.isNotBlank() ||

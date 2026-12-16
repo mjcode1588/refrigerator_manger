@@ -503,7 +503,8 @@ class AddItemDraftState(
     }
 
     /**
-     * Phase 94: 프로세스 종료 뒤 되살리기 위한 저장 형태. 사진 바이트·제출 중 표시·오류 문구는 넣지 않는다.
+     * Phase 94: 프로세스 종료 뒤 되살리기 위한 저장 형태. 사진 바이트·오류 문구는 넣지 않는다.
+     * Phase 140: 제출 중 표시·중복 방지 키·AI 공유 사본 경로·사진 유무는 넣는다.
      */
     fun toSnapshot(): AddItemDraftSnapshot = AddItemDraftSnapshot(
         defaultLocationId = defaultLocationId,
@@ -522,6 +523,11 @@ class AddItemDraftState(
         importNotice = importNotice,
         importPastExpiryDate = importPastExpiryDate,
         importPastExpiryType = importPastExpiryType,
+        // Phase 140: 등록 중이었는지·중복 방지 키·AI 공유 사본·사진이 있었는지
+        submitInFlight = isSubmitting,
+        submitIdempotencyKey = submitIdempotencyKey.snapshot(),
+        aiShareFilePath = aiShareFilePath,
+        hadPhoto = photos != null,
         importQueue = importQueue.map {
             SavedImport(
                 name = it.name,
@@ -550,8 +556,12 @@ class AddItemDraftState(
         },
     )
 
-    /** Phase 94: [toSnapshot] 으로 저장한 값을 되살린다(사진은 없음). */
-    fun restoreFrom(snapshot: AddItemDraftSnapshot) {
+    /**
+     * Phase 94: [toSnapshot] 으로 저장한 값을 되살린다(사진은 없음).
+     * Phase 140: 등록 중에 저장됐으면 직전 등록 확인 안내, 중복 방지 키(10분 안)는 되살려 같은 내용이면 같은 키,
+     * AI 공유 사본은 파일이 남아 있을 때만 다시 맡아 나중에 지우고, 사진이 있었으면 빠졌다고 안내한다.
+     */
+    fun restoreFrom(snapshot: AddItemDraftSnapshot, fileExists: (String) -> Boolean = { false }) {
         defaultLocationId = snapshot.defaultLocationId
         name = snapshot.name
         locationId = snapshot.locationId
@@ -584,7 +594,11 @@ class AddItemDraftState(
             )
         }
         isSubmitting = false
-        submitError = null
+        submitError = if (snapshot.submitInFlight) RestoreNotices.SUBMIT_IN_FLIGHT else null
+        submitIdempotencyKey.restore(snapshot.submitIdempotencyKey)
+        uploadedPhotoKeys = null
+        aiShareFilePath = AiShareFileRestore.adopt(snapshot.aiShareFilePath, fileExists)
+        photoError = if (snapshot.hadPhoto && photos == null) RestoreNotices.PHOTO_DROPPED else null
         importedSnapshot = snapshot.importedBaseline?.let { b ->
             ImportedFormSnapshot(
                 name = b.name,

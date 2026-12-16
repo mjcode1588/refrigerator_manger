@@ -39,7 +39,8 @@ object ExternalLinkOpen {
 }
 
 /**
- * Phase 94: `등록` 탭 초안을 프로세스 종료 뒤에도 되살리기 위한 저장 형태(사진 바이트·제출 중 표시·오류 문구 제외).
+ * Phase 94: `등록` 탭 초안을 프로세스 종료 뒤에도 되살리기 위한 저장 형태(사진 바이트·오류 문구 제외).
+ * Phase 140: 제출 중 표시는 [submitInFlight] 로만 남겨 복원 때 안내한다(제출 중 상태로 되살리지는 않음).
  * `MainViewModel` 이 `SavedStateHandle` 에 JSON 문자열로 넣는다([AddItemDraftSaved]).
  */
 @Serializable
@@ -63,6 +64,11 @@ data class AddItemDraftSnapshot(
     // Phase 133: AI가 읽었지만 지난 날짜라 채우지 않은 기한(작은 문자열)
     val importPastExpiryDate: String? = null,
     val importPastExpiryType: String? = null,
+    // Phase 140: 저장 때 등록 중이었는지(복원 때 중복 등록 안내), 등록 중복 방지 키, AI 공유 사본 경로, 사진이 있었는지
+    val submitInFlight: Boolean = false,
+    val submitIdempotencyKey: SavedIdempotencyKey? = null,
+    val aiShareFilePath: String? = null,
+    val hadPhoto: Boolean = false,
 )
 
 @Serializable
@@ -119,8 +125,13 @@ object AddItemDraftSaved {
      * [handle] 에 되살린 초안이 있으면 [draft] 에 채우고, 상태를 저장할 때마다 지금 초안을 넘기도록 등록한다.
      * (저장 시점에만 JSON 을 만들므로 입력할 때마다 비용이 들지 않는다.)
      */
-    fun attach(handle: SavedStateHandle, draft: AddItemDraftState) {
-        handle.get<Bundle>(KEY)?.getString(BUNDLE_FIELD)?.let(::decode)?.let(draft::restoreFrom)
+    fun attach(
+        handle: SavedStateHandle,
+        draft: AddItemDraftState,
+        // Phase 140: AI 공유 사본 파일이 아직 있는지(없으면 경로를 버림)
+        fileExists: (String) -> Boolean = { java.io.File(it).isFile },
+    ) {
+        handle.get<Bundle>(KEY)?.getString(BUNDLE_FIELD)?.let(::decode)?.let { draft.restoreFrom(it, fileExists) }
         handle.setSavedStateProvider(KEY) {
             val encoded = encode(draft.toSnapshot())
             if (encoded == null) bundleOf() else bundleOf(BUNDLE_FIELD to encoded)

@@ -19,6 +19,9 @@ object SaveKeys {
     fun shoppingUpdate(itemId: Long): String = "shopping-update:$itemId"
     fun categoryUpdate(categoryId: Long): String = "category-update:$categoryId"
     fun locationUpdate(locationId: Long): String = "location-update:$locationId"
+
+    /** Phase 140: 품목 수정 시트 저장(회전·복원 뒤에도 저장 버튼을 막고 결과로 시트를 닫음). */
+    fun itemUpdate(itemId: Long): String = "item-update:$itemId"
 }
 
 /** Phase 116: 끝난 저장 결과. [token] 은 요청마다 커지는 번호, [error] 는 성공이면 `null`, 실패면 사용자 문구. */
