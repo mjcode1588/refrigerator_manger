@@ -648,6 +648,13 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(770개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 수정 시트 저장 추적·회전 뒤 닫힘, 추가 창 직전 저장 안내, 작은 화면 상태 회전 유지는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.59 DB 쿼리·인덱스 테스트 (Phase 141, `server/tests`)
+
+- **`phase141_indexes.rs`(통합 2개)**: 마이그레이션 `0018` 뒤 `ix_items_household_status_finished`·`ix_menu_recommendations_running`이 있음(SQLite `sqlite_master`, PostgreSQL `pg_indexes`)·부분 인덱스 정의에 `RUNNING` 조건이 들어 있음. 끝난 품목 목록(`ORDER BY COALESCE(finished_at, updated_at) DESC, id DESC LIMIT 500`)·월별 통계(같은 식 범위) 쿼리의 실행 계획이 새 인덱스를 쓰고 목록은 따로 정렬하지 않음(SQLite `EXPLAIN QUERY PLAN`, PostgreSQL `EXPLAIN` — 작은 테스트 표라 트랜잭션 안에서만 순차·비트맵 읽기를 꺼 인덱스 사용 가능 여부만 봄).
+- **`media_uploads.rs` 정리 테스트 보강**: 기록은 미연결인데 품목이 `detail_image_key` 또는 `thumb_image_key`로만 가리키는 키는 남기고, 같은 발급 묶음의 가리키지 않는 키·만료된 미연결 키는 지움(`NOT EXISTS` 두 개로 바꾼 뒤에도 같은 결과).
+- 기존 마이그레이션 테스트(리비전 이름 32자 이하, 빈 SQLite를 최신까지 적용·두 번째 실행은 아무것도 안 함)는 `0018`까지 포함해 통과.
+- **실행**: `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 398개.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -727,6 +734,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-16**: **Phase 141 반영** — 3.59절 신설(통합 2개 `phase141_indexes.rs`: 새 인덱스 존재·끝난 품목 목록·월별 통계 실행 계획, `media_uploads.rs` 정리 테스트에 detail·thumb로만 가리키는 키 유지 추가). 서버 SQLite·PostgreSQL 각 398개 통과. (`server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`)
 - **2026-12-16**: **Phase 140 반영(Android)** — 3.58절 신설(`Phase140PoliciesTest` 10개: 초안 저장 형태 새 칸 왕복·예전 저장 읽기, 복원 안내(직전 등록 확인·사진 빠짐), AI 공유 사본 다시 맡기, 중복 방지 키 저장·복원과 10분 유효, `ItemEditFieldsSaver` 왕복, 저장 추적 유실 판정). 전체 `testDebugUnitTest` 770개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase140PoliciesTest.kt`)
 - **2026-12-15**: **Phase 139 보완(CI)** — `Phase138RepositoryTest.createItemRetryAfterTimeoutReusesSameKey`가 CI에서 간헐적으로 `ConnectException`으로 실패 — 시간 초과 흉내를 `SocketPolicy.NO_RESPONSE`에서 읽기 제한보다 긴 헤더 지연으로 바꾸고, 실제 원인(시간 초과 뒤 OkHttp가 `localhost`의 다른 주소 `::1`로 재시도해 CI에서 연결 거절)을 막도록 `Phase138·139RepositoryTest`의 모의 서버를 `127.0.0.1`에만 묶음. (`android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`)
 - **2026-12-15**: **Phase 139 반영(Android)** — 3.57절 신설(`Phase139PoliciesTest` 14개·`Phase139RepositoryTest` 5개: 다시 시도 안전 판정, 중복 방지 키 유효 시간·버리기, 이미 옮김 409 나누기, 재생 응답 목록 다시 받기, 사진 올리기 시간 제한). 전체 `testDebugUnitTest` 760개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase139PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase139RepositoryTest.kt`)

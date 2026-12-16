@@ -579,12 +579,16 @@ async fn delete_location(
             } else {
                 ""
             };
+            // Phase 141: 가구 조건을 함께 걸어 가구 인덱스로 좁힌다 (장소 id 는 이미 이 가구 것).
+            let hh_n = ids.len() + 1;
+            let mut hh_id_params = id_params.clone();
+            hh_id_params.push(Value::from(household_id));
             let rows = tx
                 .fetch_all(
                     &format!(
-                        "SELECT id, status, detail_image_key, thumb_image_key FROM items WHERE location_id IN ({in_list}) ORDER BY id{lock_items}"
+                        "SELECT id, status, detail_image_key, thumb_image_key FROM items WHERE household_id = ${hh_n} AND location_id IN ({in_list}) ORDER BY id{lock_items}"
                     ),
-                    id_params.clone(),
+                    hh_id_params.clone(),
                 )
                 .await?;
             // Phase 86: 소비·폐기로 끝난 품목(통계 기록)은 지우지 않고 지우는 트리 밖의 상위 장소(없으면 트리 밖
@@ -624,8 +628,10 @@ async fn delete_location(
                     .extend(release_media_keys(&mut tx, r.get::<i64>("id")?, &keys).await?);
             }
             tx.execute(
-                &format!("DELETE FROM items WHERE location_id IN ({in_list})"),
-                id_params,
+                &format!(
+                    "DELETE FROM items WHERE household_id = ${hh_n} AND location_id IN ({in_list})"
+                ),
+                hh_id_params,
             )
             .await?;
             // 자식부터 순차 삭제 (FK 호환성)

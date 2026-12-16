@@ -350,6 +350,20 @@ async fn cleanup_removes_unclaimed_expired_uploads_and_keeps_claimed() {
     assert_eq!(r.status, 201);
     // 아직 정리 기준(만료 후 24시간)이 지나지 않은 미연결 업로드
     let (fresh_d, fresh_t) = issue_and_upload(&app, hh, &t).await;
+    // Phase 141: 기록은 미연결이지만 품목이 detail 또는 thumb 로만 가리키는 키(기록 불일치)는 남긴다
+    let (ref_d, stray_t) = issue_and_upload(&app, hh, &t).await;
+    let (stray_d, ref_t) = issue_and_upload(&app, hh, &t).await;
+    for (col, key) in [("detail_image_key", &ref_d), ("thumb_image_key", &ref_t)] {
+        let r = create_item(&app, hh, loc, &t, json!({"name": format!("불일치 {col}")})).await;
+        assert_eq!(r.status, 201);
+        let id = r.json()["id"].as_i64().unwrap();
+        exec(
+            &app,
+            &format!("UPDATE items SET {col} = $1 WHERE id = $2"),
+            params![key, id],
+        )
+        .await;
+    }
 
     let old = chrono::Utc::now() - chrono::Duration::hours(25);
     exec(
@@ -361,12 +375,12 @@ async fn cleanup_removes_unclaimed_expired_uploads_and_keeps_claimed() {
     let n = cleanup_unclaimed_media_uploads(&app.state.db, &app.state.settings)
         .await
         .unwrap();
-    assert_eq!(n, 4);
-    for k in [&orphan_d, &orphan_t, &never_d, &never_t] {
+    assert_eq!(n, 6);
+    for k in [&orphan_d, &orphan_t, &never_d, &never_t, &stray_t, &stray_d] {
         assert_eq!(upload_row(&app, k).await, None);
         assert!(!file_exists(&app, k));
     }
-    for k in [&used_d, &used_t, &fresh_d, &fresh_t] {
+    for k in [&used_d, &used_t, &fresh_d, &fresh_t, &ref_d, &ref_t] {
         assert!(upload_row(&app, k).await.is_some());
         assert!(file_exists(&app, k));
     }
