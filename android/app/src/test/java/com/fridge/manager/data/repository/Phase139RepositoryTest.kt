@@ -64,7 +64,8 @@ class Phase139RepositoryTest {
                 return routes[key]?.invoke(request) ?: MockResponse().setResponseCode(404).setBody("{}")
             }
         }
-        server.start()
+        // 시간 초과 뒤 OkHttp가 localhost의 다른 주소(::1)로 재시도하면 CI에서 연결이 거절되므로 127.0.0.1에만 묶는다
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         val context = ApplicationProvider.getApplicationContext<Application>()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         val client = OkHttpClient.Builder()
@@ -75,7 +76,7 @@ class Phase139RepositoryTest {
             .retryOnConnectionFailure(false)
             .build()
         api = Retrofit.Builder()
-            .baseUrl(server.url("/api/v1/"))
+            .baseUrl("http://127.0.0.1:${server.port}/api/v1/")
             .callFactory(PerCallTimeout.callFactory(client))
             .addConverterFactory(AppModule.provideJson().asConverterFactory("application/json".toMediaType()))
             .build()
@@ -169,7 +170,7 @@ class Phase139RepositoryTest {
         }
         val body = ByteArray(16).toRequestBody("image/webp".toMediaType())
         // 업로드는 늘린 시간 제한(여기서는 5초) 안에 끝난다
-        api.uploadMediaBytes(server.url("/api/v1/upload").toString(), body, CallTimeoutTag(5))
+        api.uploadMediaBytes("http://127.0.0.1:${server.port}/api/v1/upload", body, CallTimeoutTag(5))
         // 태그 없는 요청은 클라이언트 전체 시간 제한(1초)에 걸린다
         val err = runCatching { api.getHealth() }.exceptionOrNull()
         assertTrue("untagged call times out: $err", err is IOException)

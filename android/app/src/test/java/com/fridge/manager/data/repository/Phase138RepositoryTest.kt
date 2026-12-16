@@ -72,7 +72,8 @@ class Phase138RepositoryTest {
                 return routes[key]?.invoke(request) ?: MockResponse().setResponseCode(404).setBody("{}")
             }
         }
-        server.start()
+        // 시간 초과 뒤 OkHttp가 localhost의 다른 주소(::1)로 재시도하면 CI에서 연결이 거절되므로 127.0.0.1에만 묶는다
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         val context = ApplicationProvider.getApplicationContext<Application>()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
@@ -83,7 +84,7 @@ class Phase138RepositoryTest {
             .retryOnConnectionFailure(false)
             .build()
         val api = Retrofit.Builder()
-            .baseUrl(server.url("/api/v1/"))
+            .baseUrl("http://127.0.0.1:${server.port}/api/v1/")
             .client(client)
             .addConverterFactory(AppModule.provideJson().asConverterFactory("application/json".toMediaType()))
             .build()
