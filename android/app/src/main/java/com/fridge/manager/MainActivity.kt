@@ -86,6 +86,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.ui.components.ConnectionStatusBanner
+import com.fridge.manager.ui.main.OfflineWriteGuard
+import com.fridge.manager.ui.main.RetryPrompt
 import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
 import com.fridge.manager.ui.main.RestoredSheetTarget
@@ -229,9 +231,14 @@ class MainActivity : ComponentActivity() {
                 // Phase 116: 저장 진행 중 표시·결과(회전 뒤 다시 만든 창이 쓰도록 뷰모델에 둠)
                 val inFlightSaves by vm.inFlightSaves.collectAsStateWithLifecycle()
                 val saveResults by vm.saveResults.collectAsStateWithLifecycle()
-                val saveState = remember(inFlightSaves, saveResults, vm) {
-                    SaveRequestUiState(inFlightSaves, saveResults, vm::consumeSaveResult)
+                // Phase 138: 품목 동작(소비·폐기·이동·삭제) 진행 중 이름도 함께 넘겨 화면이 버튼을 막는다([ItemActionKeys])
+                val inFlightItemActions by vm.inFlightItemActions.collectAsStateWithLifecycle()
+                val saveState = remember(inFlightSaves, inFlightItemActions, saveResults, vm) {
+                    SaveRequestUiState(inFlightSaves + inFlightItemActions, saveResults, vm::consumeSaveResult)
                 }
+                // Phase 138: 사용 중 오프라인 표시
+                val isOnline by vm.isOnline.collectAsStateWithLifecycle()
+                val retryPrompt by vm.retryPrompt.collectAsStateWithLifecycle()
                 // Phase 117: 묶음별 진행 중 표시(남은 양 기록·개봉·수정·폐기 버튼을 막음)
                 val inFlightLotActions by vm.inFlightLotActions.collectAsStateWithLifecycle()
                 val inviteCode by vm.inviteCode.collectAsStateWithLifecycle()
@@ -290,6 +297,19 @@ class MainActivity : ComponentActivity() {
                     message?.let {
                         snackbarHostState.showSnackbar(it)
                         vm.clearMessage()
+                    }
+                }
+
+                // Phase 138: 연결 오류로 실패한 품목 동작은 `다시 시도`로 같은 동작을 다시 실행한다
+                LaunchedEffect(retryPrompt) {
+                    retryPrompt?.let { prompt ->
+                        val result = snackbarHostState.showSnackbar(
+                            message = prompt.message,
+                            actionLabel = RetryPrompt.ACTION_LABEL,
+                            duration = SnackbarDuration.Long,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) prompt.retry()
+                        vm.clearRetryPrompt(prompt.id)
                     }
                 }
 
@@ -880,6 +900,14 @@ class MainActivity : ComponentActivity() {
                                     text = connectionBanner,
                                     retryEnabled = serverConnectionState is ServerConnectionState.Failed,
                                     onRetry = vm::checkServerConnectionOnLaunch,
+                                )
+                            } else if (OfflineWriteGuard.showBanner(isOnline, isSavedListMode, !token.isNullOrBlank())) {
+                                // Phase 138: 평소 사용 중 신호가 끊기면 얇은 띠로 알린다(쓰기는 바로 오프라인 안내)
+                                ConnectionStatusBanner(
+                                    text = OfflineWriteGuard.BANNER_TEXT,
+                                    retryEnabled = false,
+                                    onRetry = {},
+                                    showRetry = false,
                                 )
                             }
                             // Phase 94: 탭별 저장 상태를 따로 보관해 다른 탭에 다녀와도(회전·프로세스 종료 포함)

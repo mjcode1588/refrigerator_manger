@@ -31,6 +31,8 @@ fun ConnectionStatusBanner(
     retryEnabled: Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    // Phase 138: 사용 중 오프라인 띠는 `다시 시도` 없이 얇게
+    showRetry: Boolean = true,
 ) {
     Surface(
         modifier = modifier
@@ -42,7 +44,7 @@ fun ConnectionStatusBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = if (showRetry) 10.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -58,17 +60,19 @@ fun ConnectionStatusBanner(
                 color = FreshKitchenColors.TextPrimary,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(
-                onClick = onRetry,
-                enabled = retryEnabled,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = "다시 시도",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (retryEnabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
-                )
+            if (showRetry) {
+                TextButton(
+                    onClick = onRetry,
+                    enabled = retryEnabled,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "다시 시도",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (retryEnabled) FreshKitchenColors.Primary else FreshKitchenColors.TextMuted,
+                    )
+                }
             }
         }
     }

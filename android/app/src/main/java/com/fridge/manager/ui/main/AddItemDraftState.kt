@@ -214,6 +214,15 @@ class AddItemDraftState(
     var isSubmitting by mutableStateOf(false)
     var submitError by mutableStateOf<String?>(null)
 
+    /**
+     * Phase 138: 등록 요청의 중복 방지 키(Phase 137). 같은 내용으로 다시 시도하면 같은 키를 쓰고,
+     * 등록 성공(다음 대기열 품목 포함)·초기화 때 비운다.
+     */
+    val submitIdempotencyKey = IdempotencyKeyHolder()
+
+    /** Phase 138: 첫 시도에 이미 올린 사진 키(같은 사진으로 다시 시도하면 다시 올리지 않음). 사진 바꾸면 쓰이지 않음. */
+    var uploadedPhotoKeys: UploadedPhotoKeys? = null
+
     // Phase 28: AI 챗봇 JSON 붙여넣기
     /** 붙여 넣은 AI 답변 원문. */
     var importText by mutableStateOf("")
@@ -414,6 +423,8 @@ class AddItemDraftState(
     fun onSubmitSucceeded(): Boolean {
         isSubmitting = false
         submitError = null
+        submitIdempotencyKey.clear()
+        uploadedPhotoKeys = null
         val continued = advanceImportQueue()
         if (!continued) reset()
         return continued
@@ -478,6 +489,8 @@ class AddItemDraftState(
         extraLots = emptyList()
         isSubmitting = false
         submitError = null
+        submitIdempotencyKey.clear()
+        uploadedPhotoKeys = null
         importedSnapshot = null
         // Phase 131: 챗봇에 보낸 원본 사본과 기억한 사진도 비운다
         releaseAiShare()

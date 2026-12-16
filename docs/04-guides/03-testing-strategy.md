@@ -622,6 +622,13 @@ cd server && cargo test
 - **실행**: 서버 `cargo test`(SQLite·`TEST_PG_URL` 각 384개), Android `gradle -p android testDebugUnitTest`(723개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 편집 창의 처음 값 유지(회전·목록 갱신 중)는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.56 약한 네트워크 쓰기 테스트 (Phase 138, `src/test`)
+
+- **`Phase138PoliciesTest`(11개, 순수 JVM)**: `IdempotencyKeyHolder` — 같은 내용은 같은 키·내용이 바뀌거나 비우면 새 키, `IDEMPOTENCY_KEY_REUSED`일 때만 키 버림. `SubmissionKeyStore` — 저장 이름별 키, 실패(처리 중)는 유지·성공하면 지움, 다른 가구의 같은 내용은 다른 키. 새 키가 서버 형식(`[A-Za-z0-9_-]` 1~128자)인지. `UploadedPhotoKeys`는 같은 사진 객체일 때만 재사용. `OfflineWriteGuard` 막기 문구·띠 표시 조건(저장된 목록 보기·로그아웃 상태 제외). `serverFailureMessage`(5xx·생성 504). `InFlightCounts`·`ItemActionKeys`(저장 이름과 겹치지 않음). `ConnectivityRetry`. `InventoryMoveRecovery`·`DeleteGonePolicy`. `MenuPostTimeoutRecovery.pickRunning`(2분 안·지금 가구·진행 중 중 가장 최근, 시간대 표기·시간대 없는 날짜). 메인 클라이언트 `callTimeout` 45초 상수.
+- **`Phase138RepositoryTest`(7개, Robolectric·MockWebServer)**: 품목 등록 첫 요청이 응답 없이 시간 초과된 뒤 다시 시도하면 같은 `Idempotency-Key`를 보내고 품목은 하나만 저장, 내용이 바뀌면 새 키, 장보기·장소·묶음 추가·일부 개봉이 키를 보내고 키가 없으면 머리글을 빼는지, `409 IDEMPOTENCY_IN_PROGRESS` 문구, 프록시 `504`(HTML 본문)·`502`(빈 본문) 문구, 카테고리·장소 삭제 `404` 성공·목록 다시 받기, 그 밖의 삭제 오류는 그대로 던짐.
+- **실행**: Android `gradle -p android testDebugUnitTest`(741개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 오프라인 띠·진행 중 버튼·`다시 시도` 스낵바와 `냉장고에 넣기`·AI 추천 이어 보기(뷰모델 흐름)는 실기기 확인(Compose UI·뷰모델 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -701,6 +708,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 138 반영(Android)** — 3.56절 신설(`Phase138PoliciesTest` 11개·`Phase138RepositoryTest` 7개: 중복 방지 키 전송·다시 시도 같은 키, 오프라인 막기, 서버 장애 문구, 품목 동작 진행 표시, 냉장고에 넣기 복구, 삭제 404, AI 추천 이어 보기). 전체 `testDebugUnitTest` 741개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase138PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`)
 - **2026-12-15**: **Phase 136 반영** — 3.54절 추가: 서버 `phase136_concurrency.rs`(5개, 수량 차이·끝난 품목 수정 거절·위치 설정 부분 수정), `item_lots.rs` 끝난 품목 PATCH 수량 검사를 `409`로 갱신, Android `Phase136PoliciesTest`(12개)·`Phase136RepositoryTest`(5개). 서버 SQLite·PostgreSQL 각 384개, Android 723개 통과. (`server/tests/phase136_concurrency.rs`, `server/tests/item_lots.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase136PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase136RepositoryTest.kt`)
 - **2026-12-15**: **Phase 135 반영** — `phase129_abuse.rs` 사진 상한 테스트에 끝난 품목 사진 제외 경우 추가, `Phase135AiShareGenerationTest`(2개) 추가. Android 706개 통과. (`server/tests/phase129_abuse.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase135AiShareGenerationTest.kt`)
 - **2026-12-15**: **Phase 134 반영(Android)** — 3.53절 신설(`Phase134PoliciesTest` 4개). 전체 `testDebugUnitTest` 704개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`)

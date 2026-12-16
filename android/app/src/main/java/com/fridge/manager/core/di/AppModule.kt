@@ -75,6 +75,8 @@ object AppModule {
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            // Phase 138: 호출 전체 시간 제한(연결·쓰기·읽기 시간 초과가 단계마다 다시 시작돼 사진 등록이 몇 분 걸리지 않게)
+            .callTimeout(MAIN_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .addInterceptor(authInterceptor)
             .addInterceptor(diagnosticInterceptor)
             .authenticator(tokenAuthenticator)
@@ -102,6 +104,8 @@ object AppModule {
     fun provideMediaOkHttpClient(okHttpClient: OkHttpClient, cache: Cache): OkHttpClient =
         okHttpClient.newBuilder()
             .cache(cache)
+            // Phase 138: 사진 내려받기는 메인 클라이언트의 호출 전체 시간 제한을 물려받지 않는다(큰 사진·느린 망)
+            .callTimeout(0, TimeUnit.SECONDS)
             // Phase 123: 사진 내려받기가 API 요청의 호스트당 동시 슬롯을 차지하지 않도록 전용 디스패처
             .dispatcher(Dispatcher().apply { maxRequestsPerHost = MEDIA_MAX_REQUESTS_PER_HOST })
             .build()
@@ -189,6 +193,9 @@ object AppModule {
     }
 
     const val DATABASE_NAME = "fridge_manager.db"
+
+    /** Phase 138: 메인 API 클라이언트의 호출 전체 시간 제한(초). */
+    const val MAIN_CALL_TIMEOUT_SECONDS = 45L
 
     /**
      * Phase 55: 스키마 기록이 없는 v1–v5 에서 올라올 때만 캐시를 지우고 다시 만든다.

@@ -19,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -176,6 +177,7 @@ import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
+import com.fridge.manager.ui.main.ItemActionKeys
 import com.fridge.manager.ui.main.ConsumeAmountPlan
 import com.fridge.manager.ui.main.InventoryHouseholdRename
 import com.fridge.manager.ui.main.InventorySearch
@@ -1317,6 +1319,9 @@ fun InventoryScreen(
                     discardTargetItemId = detailTargetItem?.id
                 },
                 lotCallbacks = lotCallbacks,
+                // Phase 138: 소비·폐기·이동·수량 변경이 진행 중이면 버튼을 막고 수량 옆에 진행 표시
+                actionBusy = ItemActionKeys.isItemBusy(saveState.inFlight, detailTargetItem.id),
+                quantityBusy = ItemActionKeys.quantity(detailTargetItem.id) in saveState.inFlight,
             )
         }
     }
@@ -1641,6 +1646,8 @@ private fun FoodItemDetailSheetContent(
     onConsumeItem: (Long) -> Unit,
     onDiscardItem: (Long) -> Unit,
     lotCallbacks: ItemLotCallbacks? = null,
+    actionBusy: Boolean = false,
+    quantityBusy: Boolean = false,
 ) {
     val catMeta = remember(item.category, categories) {
         resolveCategoryVisual(item.category, categories)
@@ -1910,12 +1917,23 @@ private fun FoodItemDetailSheetContent(
                                 )
                             }
                         }
-                        Text(
-                            text = qtyDisplay,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = FreshKitchenColors.TextPrimary,
-                        )
+                        if (quantityBusy) {
+                            // Phase 138: 수량 변경을 보내는 중
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .semantics { contentDescription = "수량 변경 중" },
+                                strokeWidth = 2.dp,
+                                color = FreshKitchenColors.Primary,
+                            )
+                        } else {
+                            Text(
+                                text = qtyDisplay,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = FreshKitchenColors.TextPrimary,
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -2003,7 +2021,7 @@ private fun FoodItemDetailSheetContent(
                         border = BorderStroke(1.dp, FreshKitchenColors.Primary.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onMoveClick),
+                            .clickable(enabled = !actionBusy, onClick = onMoveClick),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -2235,6 +2253,7 @@ private fun FoodItemDetailSheetContent(
         ) {
             Button(
                 onClick = { onDiscardItem(item.id) },
+                enabled = !actionBusy,
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 50.dp),
@@ -2256,6 +2275,7 @@ private fun FoodItemDetailSheetContent(
 
             Button(
                 onClick = { onConsumeItem(item.id) },
+                enabled = !actionBusy,
                 modifier = Modifier
                     .weight(1.3f)
                     .heightIn(min = 50.dp),

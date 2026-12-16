@@ -1747,15 +1747,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 138: 약한 네트워크 쓰기 — 중복 방지 키 전송, 냉장고에 넣기 시간 초과 동기화, 오프라인 표시, 서버 장애 문구, 품목 동작 진행·다시 시도, 전체 시간 제한, 삭제 404, AI 추천 이어 보기 (Android)
 2026-12-15 약한 네트워크 쓰기 검토 결과의 앱 쪽입니다. 모든 쓰기는 서버 확인 뒤 로컬 반영, 오류 문구는 한 경로로 통일돼 있음.
-- [ ] **중복 방지 키 전송(높음)**: 생성 요청마다 제출 단위로 UUID를 만들어 다시 시도에도 같은 키 사용(Phase 137)
-- [ ] **냉장고에 넣기 시간 초과(높음)**: 첫 묶음 요청이 시간 초과되면 실제로는 옮겨졌어도 동기화하지 않아 목록이 남고 다시 시도는 409 → 네트워크 오류·`SHOPPING_ITEM_ALREADY_MOVED`면 동기화하고 409는 성공으로 처리
-- [ ] **오프라인 표시(중간)**: 사용 중 신호가 끊겨도 알림이 없고 매번 오래 기다린 뒤 실패 → 오프라인이면 상단 띠 `오프라인 — 변경 사항이 저장되지 않아요`, 쓰기는 바로 오프라인 안내
-- [ ] **서버 장애 문구(중간)**: 프록시 502·503·504(본문 없음)를 `품목 등록에 실패했습니다` 같은 일반 문구로 → `서버에 일시적인 문제가 있어요`, 504는 저장됐을 수 있음 안내
-- [ ] **품목 동작 진행·다시 시도(중간)**: 수량·소비·폐기·이동·삭제에 진행 표시가 없어 다시 누르게 되고 실패 알림에 다시 시도가 없음 → 품목별 진행 중 막기, 연결 오류면 `다시 시도` 동작
-- [ ] **전체 시간 제한(낮음)**: 호출 전체 시간 제한이 없어 사진 등록이 몇 분 걸릴 수 있음 → `callTimeout` 45초
-- [ ] **삭제 404(낮음)**: 시간 초과 뒤 실제로 지워진 카테고리·장소를 다시 지우면 404 실패 → 404는 성공으로 보고 동기화
-- [ ] **AI 추천 이어 보기(낮음)**: 추천 요청이 시간 초과되면 만들어진 작업을 추적하지 못함 → 목록을 다시 받아 방금 만든 진행 중 작업을 이어서 확인
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **중복 방지 키 전송(높음)**: 생성 요청마다 제출 단위로 UUID를 만들어 다시 시도에도 같은 키 사용(Phase 137)
+  - 결과: `ApiService`의 품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가에 선택 머리글 `Idempotency-Key`(없으면 빠짐) 추가. 키는 제출 단위 UUID — 등록 탭은 초안(`AddItemDraftState.submitIdempotencyKey`, 등록 성공(다음 대기열 품목 포함)·초기화·가구 전환 때 비움), 창 동작은 뷰모델 `SubmissionKeyStore`(저장 이름별, 성공하면 지움)에 두고 요청 내용 지문(SHA-256)이 같으면 같은 키·바뀌면 새 키(지문에 가구 번호 포함). `422 IDEMPOTENCY_KEY_REUSED`면 키를 버리고, `409 IDEMPOTENCY_IN_PROGRESS`는 `앞선 요청을 처리하고 있어요. 잠시 후 다시 시도해 주세요.` 등록 다시 시도는 같은 사진이면 첫 시도에 올린 사진 키를 재사용(`UploadedPhotoKeys`, 본문이 같아 같은 키). `기존 품목에 묶음 추가`는 묶음마다 키(실패한 묶음부터 남으므로 다시 시도도 같은 키). Phase 94 저장 상태에는 키를 넣지 않음(프로세스 종료 뒤에는 새 키).
+- [x] **냉장고에 넣기 시간 초과(높음)**: 첫 묶음 요청이 시간 초과되면 실제로는 옮겨졌어도 동기화하지 않아 목록이 남고 다시 시도는 409 → 네트워크 오류·`SHOPPING_ITEM_ALREADY_MOVED`면 동기화하고 409는 성공으로 처리
+  - 결과: 묶음 요청이 `409 SHOPPING_ITEM_ALREADY_MOVED`면 이미 넣은 것으로 보고(넣은 수에 포함) 다음 묶음을 이어 보냄 — 모두 끝나면 성공·시트 닫힘(Phase 113 나눠 보내기 그대로). 실패가 네트워크 오류(`IOException`, 시간 초과 포함)면 보낸 묶음이 없어도 `syncAfterInventoryMove`로 품목·장보기 목록을 다시 받음(`InventoryMoveRecovery`).
+- [x] **오프라인 표시(중간)**: 사용 중 신호가 끊겨도 알림이 없고 매번 오래 기다린 뒤 실패 → 오프라인이면 상단 띠 `오프라인 — 변경 사항이 저장되지 않아요`, 쓰기는 바로 오프라인 안내
+  - 결과: 뷰모델이 `NetworkAvailabilityMonitor.isOnline`을 `StateFlow`(처음 값 온라인)로 두고, 평소 사용 중 오프라인이면 `ConnectionStatusBanner`(새 `showRetry = false`로 얇게)에 `오프라인 — 변경 사항이 저장되지 않아요`(저장된 목록 보기 배너가 있으면 그것만). 등록·묶음 합치기·수정·수량·소비·폐기·이동·묶음 동작·장보기 추가·수정·삭제·비우기·냉장고에 넣기·카테고리·장소 추가·수정·삭제는 오프라인이면 보내지 않고 바로 `NetworkErrorMessages.OFFLINE`(창은 창 안에도 문구, `OfflineWriteGuard`). 장보기 구매 체크(오프라인 대기열)는 막지 않음.
+- [x] **서버 장애 문구(중간)**: 프록시 502·503·504(본문 없음)를 `품목 등록에 실패했습니다` 같은 일반 문구로 → `서버에 일시적인 문제가 있어요`, 504는 저장됐을 수 있음 안내
+  - 결과: `NetworkErrorMessages.userMessage`가 서버 문구 없는 `5xx`를 `SERVER_UNAVAILABLE`(`서버에 일시적인 문제가 있어요. 잠시 후 다시 시도해 주세요.`)로, 생성 요청(`isCreate`)의 `504`를 `MAYBE_SAVED`(`저장됐을 수 있어요. 목록을 확인한 뒤 다시 시도해 주세요.`)로 바꿈. 서버 JSON 문구가 있으면 그대로.
+- [x] **품목 동작 진행·다시 시도(중간)**: 수량·소비·폐기·이동·삭제에 진행 표시가 없어 다시 누르게 되고 실패 알림에 다시 시도가 없음 → 품목별 진행 중 막기, 연결 오류면 `다시 시도` 동작
+  - 결과: 소비·폐기·이동(품목별 `ItemActionKeys.item`)과 장보기·카테고리·장소 삭제를 Phase 117 `InFlightKeys`로 진행 중 다시 시작하지 않음. 수량 −/+는 Phase 79 순서 실행기로 연타를 차례로 보내야 해 막지 않고 진행 표시만(`InFlightCounts`). 진행 중 이름을 저장 상태(`SaveRequestUiState.inFlight`)에 합쳐 넘겨 상세 시트 소비·폐기·이동 버튼 비활성·수량 자리 진행 표시, 장보기 삭제는 다시 묻지 않음, 카테고리·장소 삭제 아이콘 비활성. 연결 오류(`IOException`)로 실패하면 `RetryPrompt` 스낵바(`다시 시도`, 길게)로 같은 동작을 다시 실행(수량·소비·폐기·이동·장보기·카테고리·장소 삭제).
+- [x] **전체 시간 제한(낮음)**: 호출 전체 시간 제한이 없어 사진 등록이 몇 분 걸릴 수 있음 → `callTimeout` 45초
+  - 결과: 메인 `OkHttpClient`에 `callTimeout(45초)`(`AppModule.MAIN_CALL_TIMEOUT_SECONDS`). 메인에서 파생한 사진 전용 클라이언트는 `callTimeout(0)`으로 풀고, APK 내려받기·토큰 갱신 클라이언트는 따로 만들어 영향 없음.
+- [x] **삭제 404(낮음)**: 시간 초과 뒤 실제로 지워진 카테고리·장소를 다시 지우면 404 실패 → 404는 성공으로 보고 동기화
+  - 결과: 저장소 `deleteCategory`·`deleteLocation`이 `404`면 성공으로 보고 지금처럼 변경 번호를 올리고 목록을 다시 받음(`DeleteGonePolicy`, 장보기 삭제 Phase 92와 같은 방식).
+- [x] **AI 추천 이어 보기(낮음)**: 추천 요청이 시간 초과되면 만들어진 작업을 추적하지 못함 → 목록을 다시 받아 방금 만든 진행 중 작업을 이어서 확인
+  - 결과: 새 추천 `POST`가 `IOException`(시간 초과 포함)으로 실패하면 추천 목록을 다시 받아 지금 가구의 진행 중 작업 중 2분 안에 만들어진 가장 최근 것을 찾아(`MenuPostTimeoutRecovery`) 진행 중 기억(Phase 84)에 넣고 `보낸 추천 요청이 진행 중이에요. 이어서 확인할게요.` 안내 뒤 기존 이어서 확인(Phase 94 `resumeOnly`) 경로로 확인. 찾지 못하면 지금처럼 실패 안내.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase138PoliciesTest` 11개·`Phase138RepositoryTest` 7개 추가(전체 741개 통과), `assembleDebug` 성공.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1763,6 +1772,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 138 구현** — 생성 요청 `Idempotency-Key`(제출 단위 키, 다시 시도는 같은 키·등록은 올린 사진 키 재사용, `409 IDEMPOTENCY_IN_PROGRESS` 안내), `냉장고에 넣기` 시간 초과 동기화·`409 SHOPPING_ITEM_ALREADY_MOVED` 성공 처리, 오프라인 상단 띠·쓰기 바로 안내, `5xx`·생성 `504` 문구, 품목 동작 진행 중 막기·수량 진행 표시·연결 오류 `다시 시도`, 메인 클라이언트 `callTimeout` 45초, 카테고리·장소 삭제 `404` 성공, AI 추천 요청 시간 초과 뒤 진행 중 작업 이어 보기. Android 741개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ConnectionStatusBanner.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase138PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`, `docs/04-guides/02-android-setup.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 138 등록(구현 전)** — 약한 네트워크 쓰기(앱): 중복 방지 키 전송, 냉장고에 넣기 시간 초과 동기화, 오프라인 표시, 서버 장애 문구, 품목 동작 진행·다시 시도, 전체 시간 제한, 삭제 404, AI 추천 이어 보기. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 137 등록(구현 전)** — 약한 네트워크 쓰기(서버): 생성 요청 중복 방지 키, AI 추천 진행 중 작업 재사용. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 136 구현** — 품목 `PATCH` `quantity_delta`(앱 수량 −/+는 차이만 전송), 끝난 품목 수량·기한 수정 `409 ITEM_NOT_ACTIVE`·앱 수정·수량·이동 다시 받기, 장소·카테고리·위치 설정 바뀐 칸만 전송(위치 설정 `partial`), `−`로 마지막 하나는 보이던 수량만 소비. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/households.rs`, `server/tests/phase136_concurrency.rs`, `server/tests/item_lots.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase136Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)

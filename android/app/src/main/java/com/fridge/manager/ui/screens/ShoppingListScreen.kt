@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.ui.components.validateQuantityText
+import com.fridge.manager.ui.main.ItemActionKeys
 import com.fridge.manager.ui.main.MoveLocationSelection
 import com.fridge.manager.ui.main.LargeFontRowLayout
 import com.fridge.manager.ui.main.Phase130A11y
@@ -513,7 +514,10 @@ fun ShoppingListScreen(
                                     editingItemId = item.id
                                     showEditorSheet = true
                                 },
-                                onDelete = { pendingDeleteItemId = item.id },
+                                // Phase 138: 삭제를 보내는 중이면 다시 묻지 않는다
+                                onDelete = {
+                                    if (!saveState.isSaving(ItemActionKeys.shoppingDelete(item.id))) pendingDeleteItemId = item.id
+                                },
                             )
                             if (index < unpurchasedItems.lastIndex) {
                                 HorizontalDivider(
@@ -593,7 +597,10 @@ fun ShoppingListScreen(
                                         editingItemId = item.id
                                         showEditorSheet = true
                                     },
-                                    onDelete = { pendingDeleteItemId = item.id },
+                                    // Phase 138: 삭제를 보내는 중이면 다시 묻지 않는다
+                                    onDelete = {
+                                        if (!saveState.isSaving(ItemActionKeys.shoppingDelete(item.id))) pendingDeleteItemId = item.id
+                                    },
                                 )
                                 if (index < purchasedItems.lastIndex) {
                                     HorizontalDivider(

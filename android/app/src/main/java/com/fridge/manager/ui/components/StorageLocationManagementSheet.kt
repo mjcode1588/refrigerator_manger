@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import com.fridge.manager.ui.main.ItemActionKeys
 import com.fridge.manager.ui.main.EditorDialogResult
 import com.fridge.manager.ui.main.SaveKeys
 import com.fridge.manager.ui.main.SaveRequestUiState
@@ -338,7 +339,9 @@ fun StorageLocationManagementBottomSheet(
                                         deleteNeedsStrategy = false
                                         deletingLocationId = loc.id
                                     },
-                                    enabled = canDeleteAny,
+                                    // Phase 138: 삭제를 보내는 중이면 막는다
+                                    enabled = canDeleteAny &&
+                                        !saveState.isSaving(ItemActionKeys.locationDelete(loc.id)),
                                     modifier = Modifier.size(28.dp),
                                 ) {
                                     Icon(

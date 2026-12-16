@@ -150,6 +150,38 @@ class MainViewModel @Inject constructor(
     private val moveToInventoryFlag = InFlightFlag()
     val isMovingToInventory: StateFlow<Boolean> = moveToInventoryFlag.active
 
+    /**
+     * Phase 138: 기기 연결 상태(오프라인이면 상단 띠·쓰기 바로 안내). 처음 값은 온라인으로 보고(막지 않음)
+     * 연결 감시가 첫 값을 내보내면 바뀐다.
+     */
+    val isOnline: StateFlow<Boolean> = networkAvailabilityMonitor.isOnline
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** Phase 138: 품목 동작(소비·폐기·이동, 장보기·카테고리·장소 삭제) 진행 중 이름. 같은 이름은 다시 시작하지 않는다. */
+    private val itemActionsInFlight = InFlightKeys()
+
+    /** Phase 138: 수량 −/+ 진행 표시(연타는 Phase 79 순서 실행기가 차례로 보냄). */
+    private val quantityInFlight = InFlightCounts()
+
+    /** Phase 138: 화면이 버튼을 막거나 진행 표시를 보이는 데 쓰는 이름들([ItemActionKeys]). */
+    val inFlightItemActions: StateFlow<Set<String>> = combine(
+        itemActionsInFlight.keys,
+        quantityInFlight.keys,
+    ) { exclusive, counted -> exclusive + counted }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** Phase 138: 연결 오류로 실패한 품목 동작의 `다시 시도` 스낵바. */
+    private val _retryPrompt = MutableStateFlow<RetryPrompt?>(null)
+    val retryPrompt: StateFlow<RetryPrompt?> = _retryPrompt.asStateFlow()
+    private var retryPromptSeq = 0L
+
+    fun clearRetryPrompt(id: Long) {
+        _retryPrompt.update { if (it?.id == id) null else it }
+    }
+
+    /** Phase 138: 창에서 여는 생성 요청의 중복 방지 키(저장 이름별, 성공하면 지움). */
+    private val submissionKeys = SubmissionKeyStore()
+
     val diagnosticLogs: StateFlow<List<DiagnosticEvent>> = diagnosticLogStore.events
 
     val isLoggedIn: StateFlow<String?> = tokenStorage.accessTokenFlow
@@ -700,10 +732,51 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    private fun readableError(err: Throwable, fallback: String): String {
+    private fun readableError(err: Throwable, fallback: String, isCreate: Boolean = false): String {
         val body = (err as? HttpException)?.let { repository.extractErrorBody(it) }
         // Phase 38·43·53: 서버 오류 코드·메시지, 오프라인·지연 안내, 기본 문구 순으로 정한다
-        return NetworkErrorMessages.userMessage(err, body, fallback)
+        // Phase 138: 생성 요청의 `504`는 저장됐을 수 있다고 안내한다
+        return NetworkErrorMessages.userMessage(err, body, fallback, isCreate)
+    }
+
+    /** Phase 138: 오류 본문의 서버 코드(없으면 `null`). 본문은 소비하지 않고 읽는다. */
+    private fun errorCodeOf(err: Throwable): String? =
+        (err as? HttpException)?.let { repository.extractErrorBody(it) }?.code
+
+    /**
+     * Phase 138: 오프라인이면 서버에 보내지 않고 바로 [NetworkErrorMessages.OFFLINE] 을 알린다([report] 가 있으면 창에도).
+     * 장보기 구매 체크(오프라인 대기열)에는 쓰지 않는다.
+     */
+    private fun offlineBlocked(report: ((String?) -> Unit)? = null): Boolean {
+        val text = OfflineWriteGuard.blockMessage(isOnline.value) ?: return false
+        _message.value = text
+        report?.invoke(text)
+        return true
+    }
+
+    /**
+     * Phase 138: 품목 동작 실패 안내. 연결 오류(끊김·시간 초과)면 `다시 시도` 스낵바로 같은 동작을 다시 실행할 수 있게 한다
+     * (소비는 남은 양·양, 삭제는 `404` 성공, 수량은 차이라 다시 보내도 안전).
+     */
+    private fun reportActionFailure(err: Throwable, fallback: String, retry: () -> Unit) {
+        val text = readableError(err, fallback)
+        if (ConnectivityRetry.isRetryable(err)) {
+            _retryPrompt.value = RetryPrompt(++retryPromptSeq, text, retry)
+        } else {
+            _message.value = text
+        }
+    }
+
+    /** Phase 138: [key] 가 진행 중이면 무시하고, 아니면 진행 중으로 표시한 채 [block] 을 실행한다. */
+    private fun launchKeyedAction(key: String, block: suspend () -> Unit) {
+        if (!itemActionsInFlight.tryStart(key)) return
+        viewModelScope.launch {
+            try {
+                block()
+            } finally {
+                itemActionsInFlight.finish(key)
+            }
+        }
     }
 
     fun showMessage(text: String) {
@@ -1370,6 +1443,7 @@ class MainViewModel @Inject constructor(
             report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
             return@launchSave
         }
+        if (offlineBlocked(report)) return@launchSave
         runCatchingCancellable {
             repository.createCategory(hhId, name = name, icon = icon, colorHex = colorHex)
             report(null)
@@ -1396,6 +1470,7 @@ class MainViewModel @Inject constructor(
             report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
             return@launchSave
         }
+        if (offlineBlocked(report)) return@launchSave
         runCatchingCancellable {
             repository.updateCategory(
                 householdId = hhId,
@@ -1444,13 +1519,19 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun deleteCategory(categoryId: Long, moveToCode: String?) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatchingCancellable {
-            repository.deleteCategory(hhId, categoryId, moveToCode)
-            refreshAfterChange(hhId, categories = true, shopping = true)
-            _message.value = "카테고리를 삭제했습니다."
-        }.onFailure { _message.value = readableError(it, "카테고리 삭제에 실패했습니다.") }
+    fun deleteCategory(categoryId: Long, moveToCode: String?) {
+        if (offlineBlocked()) return
+        // Phase 138: 진행 중이면 다시 보내지 않고, 연결 오류면 `다시 시도`(이미 지워졌으면 `404` 성공)
+        launchKeyedAction(ItemActionKeys.categoryDelete(categoryId)) {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launchKeyedAction
+            runCatchingCancellable {
+                repository.deleteCategory(hhId, categoryId, moveToCode)
+                refreshAfterChange(hhId, categories = true, shopping = true)
+                _message.value = "카테고리를 삭제했습니다."
+            }.onFailure {
+                reportActionFailure(it, "카테고리 삭제에 실패했습니다.") { deleteCategory(categoryId, moveToCode) }
+            }
+        }
     }
 
     fun createLocation(
@@ -1468,13 +1549,19 @@ class MainViewModel @Inject constructor(
             report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
             return@launchSave
         }
+        if (offlineBlocked(report)) return@launchSave
+        // Phase 138: 같은 내용으로 다시 시도하면 같은 중복 방지 키(시간 초과 뒤 다시 눌러도 장소가 두 번 생기지 않음)
+        val scope = SubmissionScopes.LOCATION_CREATE
+        val idempotencyKey = submissionKeys.keyFor(scope, listOf(hhId, parentId, name.trim(), storageType, icon, sortOrder))
         runCatchingCancellable {
-            repository.createLocation(hhId, parentId, name, storageType, icon, sortOrder)
+            repository.createLocation(hhId, parentId, name, storageType, icon, sortOrder, idempotencyKey)
+            submissionKeys.succeeded(scope)
             report(null)
             refreshActivitiesQuietly(hhId)
             _message.value = "보관 장소를 추가했습니다."
         }.onFailure {
-            val text = readableError(it, "보관 장소 추가에 실패했습니다.")
+            submissionKeys.failed(scope, errorCodeOf(it))
+            val text = readableError(it, "보관 장소 추가에 실패했습니다.", isCreate = true)
             _message.value = text
             report(text)
         }
@@ -1496,6 +1583,7 @@ class MainViewModel @Inject constructor(
             report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
             return@launchSave
         }
+        if (offlineBlocked(report)) return@launchSave
         runCatchingCancellable {
             repository.updateLocation(
                 householdId = hhId,
@@ -1557,8 +1645,21 @@ class MainViewModel @Inject constructor(
         strategy: String = "restrict",
         moveToLocationId: Long? = null,
         onNotEmpty: () -> Unit = {},
-    ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+    ) {
+        if (offlineBlocked()) return
+        // Phase 138: 진행 중이면 다시 보내지 않고, 연결 오류면 `다시 시도`(이미 지워졌으면 `404` 성공)
+        launchKeyedAction(ItemActionKeys.locationDelete(locationId)) {
+            deleteLocationNow(locationId, strategy, moveToLocationId, onNotEmpty)
+        }
+    }
+
+    private suspend fun deleteLocationNow(
+        locationId: Long,
+        strategy: String,
+        moveToLocationId: Long?,
+        onNotEmpty: () -> Unit,
+    ) {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         runCatchingCancellable {
             repository.deleteLocation(hhId, locationId, strategy, moveToLocationId)
             refreshActivitiesQuietly(hhId)
@@ -1579,7 +1680,9 @@ class MainViewModel @Inject constructor(
                     _message.value = LocationDeleteFailure.LAST_LOCATION_MESSAGE
                 }
                 LocationDeleteFailure.OTHER ->
-                    _message.value = NetworkErrorMessages.userMessage(err, body, "보관 장소 삭제에 실패했습니다.")
+                    reportActionFailure(err, "보관 장소 삭제에 실패했습니다.") {
+                        deleteLocation(locationId, strategy, moveToLocationId, onNotEmpty)
+                    }
             }
         }
     }
@@ -1682,6 +1785,13 @@ class MainViewModel @Inject constructor(
     ) {
         // 요청 중 중복 등록 방지
         // Phase 108: 첫 일시 중단(저장소 읽기) 전에 `등록 중`을 켜야 빠른 두 번 누름이 두 품목을 만들지 않는다
+        if (addItemDraft.isSubmitting) return
+        // Phase 138: 오프라인이면 보내지 않고 등록 버튼 위에 바로 안내한다
+        OfflineWriteGuard.blockMessage(isOnline.value)?.let { text ->
+            addItemDraft.submitError = text
+            _message.value = text
+            return
+        }
         if (!DraftSubmitGate.tryBegin(addItemDraft)) return
         viewModelScope.launch { submitCreateItem(request, photos) }
     }
@@ -1701,12 +1811,23 @@ class MainViewModel @Inject constructor(
         }
         runCatchingCancellable {
             val finalRequest = if (photos != null) {
-                val (detailKey, thumbKey) = repository.uploadItemPhotos(hhId, photos)
+                // Phase 138: 같은 사진으로 다시 시도하면 첫 시도에 올린 사진 키를 그대로 쓴다(본문이 같아 같은 중복 방지 키)
+                val (detailKey, thumbKey) = addItemDraft.uploadedPhotoKeys?.keysFor(photos)
+                    ?: repository.uploadItemPhotos(hhId, photos).also { (detail, thumb) ->
+                        if (isCurrentHousehold(hhId)) addItemDraft.uploadedPhotoKeys = UploadedPhotoKeys(photos, detail, thumb)
+                    }
                 request.copy(detailImageKey = detailKey, thumbImageKey = thumbKey)
             } else {
                 request
             }
-            repository.createItem(hhId, finalRequest)
+            // Phase 138: 제출 단위 중복 방지 키 — 같은 내용으로 다시 시도하면 같은 키(시간 초과 뒤 두 번 생기지 않음)
+            val idempotencyKey = addItemDraft.submitIdempotencyKey.keyFor(IdempotencyKeys.fingerprint(finalRequest))
+            try {
+                repository.createItem(hhId, finalRequest, idempotencyKey)
+            } catch (err: HttpException) {
+                addItemDraft.submitIdempotencyKey.onFailure(errorCodeOf(err))
+                throw err
+            }
         }.onSuccess {
             // Phase 72: 등록 중 다른 가구로 전환했으면 새 가구의 입력 내용을 지우지 않는다
             // (전환 때 초안은 이미 비웠고 등록 중 표시도 풀렸다)
@@ -1724,7 +1845,7 @@ class MainViewModel @Inject constructor(
             refreshActivitiesQuietly(hhId)
         }.onFailure {
             // 실패 시 입력은 그대로 두고 등록 버튼 위에 오류를 표시한다
-            val text = readableError(it, "품목 등록에 실패했습니다.")
+            val text = readableError(it, "품목 등록에 실패했습니다.", isCreate = true)
             if (isCurrentHousehold(hhId)) {
                 addItemDraft.isSubmitting = false
                 addItemDraft.submitError = text
@@ -1741,6 +1862,12 @@ class MainViewModel @Inject constructor(
     fun mergeDraftIntoItem(target: FoodItem, lots: List<LotInput>) {
         if (lots.isEmpty()) return
         // Phase 108: 등록과 같이 첫 일시 중단 전에 `등록 중`을 켠다
+        if (addItemDraft.isSubmitting) return
+        OfflineWriteGuard.blockMessage(isOnline.value)?.let { text ->
+            addItemDraft.submitError = text
+            _message.value = text
+            return
+        }
         if (!DraftSubmitGate.tryBegin(addItemDraft)) return
         viewModelScope.launch { submitMergeIntoItem(target, lots) }
     }
@@ -1762,11 +1889,16 @@ class MainViewModel @Inject constructor(
         var failure: Throwable? = null
         for (lot in lots) {
             // Phase 117: 다른 구성원이 지운 품목이면(`404`) 저장소가 목록을 다시 받아 오래된 합치기 카드가 사라진다
-            val result = runCatchingCancellable { repository.addItemLot(hhId, target.id, lot) }
+            // Phase 138: 묶음마다 중복 방지 키. 실패한 묶음은 앞쪽 행만 지우고 남으므로 다시 시도하면 같은 키를 쓴다
+            val scope = SubmissionScopes.lotAdd(target.id)
+            val idempotencyKey = submissionKeys.keyFor(scope, hhId to lot)
+            val result = runCatchingCancellable { repository.addItemLot(hhId, target.id, lot, idempotencyKey) }
             if (result.isFailure) {
                 failure = result.exceptionOrNull()
+                failure?.let { submissionKeys.failed(scope, errorCodeOf(it)) }
                 break
             }
+            submissionKeys.succeeded(scope)
             added++
         }
         if (added > 0) {
@@ -1790,7 +1922,7 @@ class MainViewModel @Inject constructor(
             _message.value = SameItemMatcher.mergeSuccessMessage(target.name, added)
         } else {
             val text = SameItemMatcher.mergePartialFailureMessage(
-                readableError(error, "묶음 추가에 실패했습니다."),
+                readableError(error, "묶음 추가에 실패했습니다.", isCreate = true),
                 added,
             )
             // 다시 눌렀을 때 이미 추가된 묶음이 중복되지 않도록 추가된 앞쪽 행은 지우고 남은 행만 둔다.
@@ -1816,6 +1948,7 @@ class MainViewModel @Inject constructor(
             onResult(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
             return@launch
         }
+        if (offlineBlocked(onResult)) return@launch
         runCatchingCancellable {
             // Phase 32: 새 사진이 있으면 먼저 업로드하고 키를 담아 교체한다 (서버가 이전 파일 삭제)
             val finalRequest = if (newPhotos != null) {
@@ -1874,8 +2007,22 @@ class MainViewModel @Inject constructor(
     /** Phase 79: 같은 품목의 수량 −/+ 를 차례로 처리한다. */
     private val quantityAdjustRunner = KeyedSerialRunner<Long>()
 
-    fun adjustQuantity(item: FoodItem, delta: Double) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+    fun adjustQuantity(item: FoodItem, delta: Double) {
+        if (offlineBlocked()) return
+        // Phase 138: 진행 표시만(연타는 막지 않고 차례로 보냄)
+        val busyKey = ItemActionKeys.quantity(item.id)
+        quantityInFlight.start(busyKey)
+        viewModelScope.launch {
+            try {
+                adjustQuantityNow(item, delta)
+            } finally {
+                quantityInFlight.finish(busyKey)
+            }
+        }
+    }
+
+    private suspend fun adjustQuantityNow(item: FoodItem, delta: Double) {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         runCatchingCancellable {
             // Phase 79: 누를 때 잡은 품목 값이 아니라, 앞선 조정이 끝난 뒤의 최신 수량으로 계산한다
             quantityAdjustRunner.run(item.id) {
@@ -1894,7 +2041,7 @@ class MainViewModel @Inject constructor(
         }.onSuccess {
             // Phase 53: 변경 이력 새로고침 실패를 수량 변경 실패로 표시하지 않는다
             refreshActivitiesQuietly(hhId)
-        }.onFailure { _message.value = readableError(it, "수량 변경에 실패했습니다.") }
+        }.onFailure { reportActionFailure(it, "수량 변경에 실패했습니다.") { adjustQuantity(item, delta) } }
     }
 
     fun consumeItem(
@@ -1902,8 +2049,19 @@ class MainViewModel @Inject constructor(
         amount: Double? = null,
         remainingQuantity: Double? = null,
         note: String? = null,
-    ) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+    ) {
+        if (offlineBlocked()) return
+        // Phase 138: 같은 품목의 소비·폐기·이동은 하나만 진행, 연결 오류면 `다시 시도`
+        launchKeyedAction(ItemActionKeys.item(itemId)) { consumeItemNow(itemId, amount, remainingQuantity, note) }
+    }
+
+    private suspend fun consumeItemNow(
+        itemId: Long,
+        amount: Double?,
+        remainingQuantity: Double?,
+        note: String?,
+    ) {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         val targetItem = activeItems.value.find { it.id == itemId }
         runCatchingCancellable {
             repository.consumeItem(
@@ -1926,11 +2084,18 @@ class MainViewModel @Inject constructor(
                     _message.value = "소비 완료 처리했습니다."
                 }
             }
-        }.onFailure { _message.value = readableError(it, "소비 처리에 실패했습니다.") }
+        }.onFailure {
+            reportActionFailure(it, "소비 처리에 실패했습니다.") { consumeItem(itemId, amount, remainingQuantity, note) }
+        }
     }
 
-    fun discardItem(itemId: Long) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+    fun discardItem(itemId: Long) {
+        if (offlineBlocked()) return
+        launchKeyedAction(ItemActionKeys.item(itemId)) { discardItemNow(itemId) }
+    }
+
+    private suspend fun discardItemNow(itemId: Long) {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         val targetItem = activeItems.value.find { it.id == itemId }
         runCatchingCancellable {
             repository.discardItem(hhId, itemId)
@@ -1940,7 +2105,7 @@ class MainViewModel @Inject constructor(
             if (targetItem == null || !showReaddPrompt(hhId, targetItem)) {
                 _message.value = "폐기 처리했습니다."
             }
-        }.onFailure { _message.value = readableError(it, "폐기 처리에 실패했습니다.") }
+        }.onFailure { reportActionFailure(it, "폐기 처리에 실패했습니다.") { discardItem(itemId) } }
     }
 
     // ---- Phase 36: 품목 묶음(로트) ----
@@ -1965,8 +2130,15 @@ class MainViewModel @Inject constructor(
         saveKey: String?,
         successMessage: String,
         failureMessage: String,
+        isCreate: Boolean = false,
         action: suspend (hhId: Long) -> String,
     ) {
+        // Phase 138: 오프라인이면 보내지 않고 바로 안내(창에서 연 동작이면 창 안에도 문구)
+        OfflineWriteGuard.blockMessage(isOnline.value)?.let { text ->
+            _message.value = text
+            if (saveKey != null) saveRequests.tryStart(saveKey)?.let { saveRequests.finish(saveKey, it, text) }
+            return
+        }
         val busyKey = lotId?.let { LotActionKeys.lot(itemId, it) }
         if (busyKey != null && !lotActionsInFlight.tryStart(busyKey)) return
         val token = if (saveKey != null) {
@@ -2016,7 +2188,7 @@ class MainViewModel @Inject constructor(
                     }
                     _message.value = successMessage
                 }.onFailure {
-                    val text = readableError(it, failureMessage)
+                    val text = readableError(it, failureMessage, isCreate)
                     _message.value = text
                     report(text)
                 }
@@ -2034,7 +2206,35 @@ class MainViewModel @Inject constructor(
         successMessage = "유통기한 다른 병을 추가했어요.",
         // Phase 132: 버튼·창 이름(`유통기한 다른 병 추가`)과 맞춤
         failureMessage = "유통기한 다른 병 추가에 실패했습니다.",
-    ) { hhId -> repository.addItemLot(hhId, itemId, lot) }
+        isCreate = true,
+    ) { hhId ->
+        // Phase 138: 창에서 같은 내용으로 다시 시도하면 같은 중복 방지 키(성공하면 지움)
+        withSubmissionKey(hhId, SubmissionScopes.lotAdd(itemId), lot) { key -> repository.addItemLot(hhId, itemId, lot, key) }
+    }
+
+    /**
+     * Phase 138: [scope] 의 중복 방지 키로 [block] 을 실행한다. 같은 내용([request])이면 다시 시도해도 같은 키,
+     * 성공하면 키를 지우고 실패하면 남긴다(`422 IDEMPOTENCY_KEY_REUSED` 면 지움).
+     */
+    private suspend fun <T> withSubmissionKey(
+        householdId: Long,
+        scope: String,
+        request: Any?,
+        block: suspend (key: String) -> T,
+    ): T {
+        // 가구를 바꾸면 같은 내용이어도 다른 요청이다(지문에 가구 번호를 넣음)
+        val key = submissionKeys.keyFor(scope, householdId to request)
+        val result = try {
+            block(key)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            submissionKeys.failed(scope, errorCodeOf(e))
+            throw e
+        }
+        submissionKeys.succeeded(scope)
+        return result
+    }
 
     fun consumeItemLot(
         itemId: Long,
@@ -2061,7 +2261,12 @@ class MainViewModel @Inject constructor(
         saveKey = LotActionKeys.open(lotId),
         successMessage = "개봉 처리했어요.",
         failureMessage = "개봉 처리에 실패했습니다.",
-    ) { hhId -> repository.openItemLot(hhId, itemId, lotId, input) }
+        isCreate = true,
+    ) { hhId ->
+        withSubmissionKey(hhId, SubmissionScopes.lotOpen(lotId), input) { key ->
+            repository.openItemLot(hhId, itemId, lotId, input, key)
+        }
+    }
 
     fun updateItemLot(itemId: Long, lotId: Long, input: LotUpdateInput) = runLotAction(
         itemId = itemId,
@@ -2089,29 +2294,33 @@ class MainViewModel @Inject constructor(
             _message.value = "'$normalizedName'은(는) 이미 장보기 리스트에 있어요."
             return@launch
         }
+        if (offlineBlocked()) return@launch
         runCatchingCancellable {
-            repository.createShoppingItem(
-                hhId,
-                CreateShoppingItemRequest(
-                    name = normalizedName,
-                    category = item.category,
-                    quantity = 1.0,
-                    unit = item.unit.ifBlank { "개" },
-                ),
+            val request = CreateShoppingItemRequest(
+                name = normalizedName,
+                category = item.category,
+                quantity = 1.0,
+                unit = item.unit.ifBlank { "개" },
             )
+            withSubmissionKey(hhId, SubmissionScopes.SHOPPING_FROM_ITEM, request) { key ->
+                repository.createShoppingItem(hhId, request, key)
+            }
             refreshAfterChange(hhId, shopping = true)
             _message.value = "'$normalizedName'을(를) 장보기 리스트에 추가했습니다."
         }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }
 
-    fun moveItem(itemId: Long, newLocationId: Long) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatchingCancellable {
-            repository.moveItem(hhId, itemId, newLocationId)
-        }.onSuccess {
-            refreshActivitiesQuietly(hhId)
-            _message.value = "보관 장소를 이동했습니다."
-        }.onFailure { _message.value = readableError(it, "보관 장소 이동에 실패했습니다.") }
+    fun moveItem(itemId: Long, newLocationId: Long) {
+        if (offlineBlocked()) return
+        launchKeyedAction(ItemActionKeys.item(itemId)) {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launchKeyedAction
+            runCatchingCancellable {
+                repository.moveItem(hhId, itemId, newLocationId)
+            }.onSuccess {
+                refreshActivitiesQuietly(hhId)
+                _message.value = "보관 장소를 이동했습니다."
+            }.onFailure { reportActionFailure(it, "보관 장소 이동에 실패했습니다.") { moveItem(itemId, newLocationId) } }
+        }
     }
 
     fun generateInviteCode() {
@@ -2183,21 +2392,23 @@ class MainViewModel @Inject constructor(
             report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
             return@launchSave
         }
+        if (offlineBlocked(report)) return@launchSave
         runCatchingCancellable {
-            repository.createShoppingItem(
-                hhId,
-                CreateShoppingItemRequest(
-                    name = name.trim(),
-                    category = category,
-                    quantity = quantity,
-                    unit = unit.trim().ifEmpty { "개" },
-                    memo = memo?.trim()?.takeIf { it.isNotEmpty() },
-                ),
+            val request = CreateShoppingItemRequest(
+                name = name.trim(),
+                category = category,
+                quantity = quantity,
+                unit = unit.trim().ifEmpty { "개" },
+                memo = memo?.trim()?.takeIf { it.isNotEmpty() },
             )
+            // Phase 138: 같은 내용으로 다시 시도하면 같은 중복 방지 키(시간 초과 뒤 두 번 담기지 않음)
+            withSubmissionKey(hhId, SubmissionScopes.shoppingCreate(saveKey), request) { key ->
+                repository.createShoppingItem(hhId, request, key)
+            }
             report(null)
             refreshAfterChange(hhId, shopping = true)
         }.onFailure {
-            val text = readableError(it, "장보기 품목 추가 실패")
+            val text = readableError(it, "장보기 품목 추가 실패", isCreate = true)
             _message.value = text
             report(text)
         }
@@ -2232,6 +2443,7 @@ class MainViewModel @Inject constructor(
             report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
             return@launchSave
         }
+        if (offlineBlocked(report)) return@launchSave
         val latest = shoppingItems.value.find { it.id == itemId }?.let(ShoppingEditFields::fromItem)
         val request = ShoppingItemUpdate.build(initial = initial, edited = edited, latest = latest)
         if (ShoppingItemUpdate.hasNoChanges(request)) {
@@ -2250,16 +2462,21 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun deleteShoppingItem(itemId: Long) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
-        runCatchingCancellable {
-            repository.deleteShoppingItem(hhId, itemId)
-            refreshAfterChange(hhId, shopping = true)
-        }.onFailure { _message.value = readableError(it, "장보기 품목 삭제 실패") }
+    fun deleteShoppingItem(itemId: Long) {
+        if (offlineBlocked()) return
+        // Phase 138: 진행 중이면 다시 보내지 않고, 연결 오류면 `다시 시도`(이미 지워졌으면 `404` 성공, Phase 92)
+        launchKeyedAction(ItemActionKeys.shoppingDelete(itemId)) {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launchKeyedAction
+            runCatchingCancellable {
+                repository.deleteShoppingItem(hhId, itemId)
+                refreshAfterChange(hhId, shopping = true)
+            }.onFailure { reportActionFailure(it, "장보기 품목 삭제 실패") { deleteShoppingItem(itemId) } }
+        }
     }
 
     fun clearPurchasedShoppingItems() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        if (offlineBlocked()) return@launch
         runCatchingCancellable {
             val count = repository.clearPurchasedShoppingItems(hhId)
             refreshAfterChange(hhId, shopping = true)
@@ -2286,6 +2503,11 @@ class MainViewModel @Inject constructor(
         onResult: (ShoppingMoveOutcome) -> Unit = {},
     ) {
         if (entries.isEmpty()) return
+        OfflineWriteGuard.blockMessage(isOnline.value)?.let { text ->
+            _message.value = text
+            onResult(ShoppingMoveOutcome.failure(text))
+            return
+        }
         // Phase 82: 진행 중이면 다시 보내지 않는다 (두 번째 요청의 409 가 성공 안내를 덮지 않게)
         if (!moveToInventoryFlag.tryStart()) return
         viewModelScope.launch {
@@ -2302,15 +2524,25 @@ class MainViewModel @Inject constructor(
             ?: return ShoppingMoveOutcome.failure(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
         // 오류의 품목 이름을 찾도록 보내기 전 이름을 기억한다(앞 묶음이 성공하면 목록에서 빠짐)
         val namesById = shoppingItems.value.associate { it.id to it.name }
+        // Phase 138: 시간 초과 뒤 다시 보낸 묶음이 이미 옮겨졌으면(`409 SHOPPING_ITEM_ALREADY_MOVED`) 넣은 것으로 보고 다음 묶음을 보낸다
+        var alreadyMovedCount = 0
         val result = ShoppingMoveChunks.run(entries) { chunk ->
-            repository.moveShoppingItemsToInventory(hhId, chunk, syncAfter = false)
+            try {
+                repository.moveShoppingItemsToInventory(hhId, chunk, syncAfter = false)
+            } catch (err: HttpException) {
+                if (!InventoryMoveRecovery.isAlreadyMoved(err.code(), errorCodeOf(err))) throw err
+                alreadyMovedCount += chunk.size
+                null
+            }
         }
-        if (result.sent.isNotEmpty()) {
-            repository.syncAfterInventoryMove(hhId)
-            refreshActivitiesQuietly(hhId)
-        }
-        val movedCount = result.responses.sumOf { it.movedCount }
         val error = result.error
+        val errorBody = (error as? HttpException)?.let { repository.extractErrorBody(it) }
+        // Phase 138: 응답만 못 받았을 수 있으니(시간 초과·끊김) 보낸 묶음이 없어도 목록을 다시 받는다
+        if (result.sent.isNotEmpty() || InventoryMoveRecovery.shouldSync(error, errorBody?.code)) {
+            repository.syncAfterInventoryMove(hhId)
+            if (result.sent.isNotEmpty()) refreshActivitiesQuietly(hhId)
+        }
+        val movedCount = result.responses.sumOf { it?.movedCount ?: 0 } + alreadyMovedCount
         if (error == null) {
             // Phase 38: 기존 품목에 합친 항목 수는 요청 기준 (응답 merged_item_ids 는 품목 중복 제거)
             val mergedCount = entries.count { it.mergeIntoItemId != null }
@@ -2318,7 +2550,7 @@ class MainViewModel @Inject constructor(
             return ShoppingMoveOutcome.SUCCESS
         }
         // 오류 본문은 한 번만 읽을 수 있으므로 문구와 단위 불일치 품목을 같은 본문에서 정한다
-        val body = (error as? HttpException)?.let { repository.extractErrorBody(it) }
+        val body = errorBody
         val mismatchId = MergeUnitMismatch.shoppingItemId(body)
         val reason = if (body?.code == MergeUnitMismatch.CODE) {
             MergeUnitMismatch.message(mismatchId?.let { namesById[it] })
@@ -2460,6 +2692,9 @@ class MainViewModel @Inject constructor(
         _menuGenerationStartedAtMs.value = startedMs
         // 요청 직전 현재 보유(ACTIVE) 품목 기준으로 선택 ID 정규화 (중복·소진 품목·30개 초과 제거)
         val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems.value)
+        // Phase 138: 새 추천 요청(`POST`)을 보내는 중인지 — 끊기거나 시간 초과되면 서버에 만들어진 작업을 찾아 이어서 확인한다
+        var postInFlight = false
+        var recoveredRecommendationId: Long? = null
         try {
             runCatchingCancellable {
                 val resumed = resumeId?.let { id -> resumePendingMenuRecommendation(hhId, id) }
@@ -2468,6 +2703,7 @@ class MainViewModel @Inject constructor(
                     refreshMenuRecommendations()
                     return@launch
                 }
+                postInFlight = resumed == null
                 val initial = resumed ?: repository.generateMenuRecommendation(
                     householdId = hhId,
                     request = MenuRecommendationRequestDto(
@@ -2484,6 +2720,7 @@ class MainViewModel @Inject constructor(
                     ),
                     asyncMode = true,
                 )
+                postInFlight = false
 
                 var finalResult = initial
                 if (PendingMenuRecommendation.isInProgress(initial.status)) {
@@ -2591,6 +2828,17 @@ class MainViewModel @Inject constructor(
                     }
                 }
             }.onFailure { err ->
+                // Phase 138: 추천 요청이 끊기거나 시간 초과됐으면 목록을 다시 받아 방금 만든 진행 중 작업을 이어서 확인한다
+                if (MenuPostTimeoutRecovery.shouldRecover(err, postInFlight)) {
+                    val recovered = runCatchingCancellable { repository.getMenuRecommendations(hhId) }.getOrNull()
+                        ?.let { MenuPostTimeoutRecovery.pickRunning(it, hhId, System.currentTimeMillis()) }
+                    if (recovered != null && isCurrentHousehold(hhId)) {
+                        pendingMenuRecommendation.track(hhId, recovered)
+                        recoveredRecommendationId = recovered
+                        _message.value = MenuPostTimeoutRecovery.RESUME_MESSAGE
+                        return@onFailure
+                    }
+                }
                 val elapsedMs = System.currentTimeMillis() - startedMs
                 val recorded = diagnosticLogStore.events.value
                     .firstOrNull { it.id > beforeEventId && it.path.contains("menu-recommendations") }
@@ -2646,6 +2894,10 @@ class MainViewModel @Inject constructor(
                 _menuGenerationStage.value = null
                 _menuGenerationStartedAtMs.value = null
             }
+        }
+        // Phase 138: 찾은 진행 중 작업을 기존 이어서 확인(Phase 84·94) 경로로 확인한다(새 요청은 보내지 않음)
+        if (recoveredRecommendationId != null && generationSeq == menuGenerationSeq) {
+            resumePendingMenuRecommendationOnStart()
         }
         }
     }
