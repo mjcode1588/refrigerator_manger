@@ -73,6 +73,7 @@
 
 - **앱의 방장 전용 동작 (Phase 93, Android)**: 서버가 방장에게만 허용(`403`)하는 동작은 화면에서도 구성원에게 막습니다(`HouseholdRolePolicy`, 역할을 모르면 구성원으로 봄). `전체` 탭 초대 코드 시트는 구성원에게 발급 버튼 대신 `초대 코드는 방장만 발급할 수 있어요`를 보여 주고 메뉴 행에는 `방장만 발급`을 표시합니다. `내 정보 · 냉장고 이름` 시트의 냉장고 이름은 구성원에게 읽기 전용(비활성)이며 `방장만 변경할 수 있어요` 안내를 붙이고, 저장할 때 냉장고 이름은 보내지 않습니다. **Phase 101**: `냉장고` 탭 상단 가구 메뉴의 `냉장고 이름 수정`도 같은 규칙으로 구성원에게 비활성·`방장만 변경할 수 있어요` 안내를 붙이고 이름 변경 창을 열지 않습니다(창이 열린 채 방장 위임·가구 전환으로 역할이 바뀌면 닫음, `InventoryHouseholdRename`).
 - **프로필·지역 시트 저장 결과 (Phase 93, Android)**: `내 정보 · 냉장고 이름` 시트는 바뀐 값만(`ProfileSaveRequest`) 한 번의 `MainViewModel.updateProfile`로 닉네임 → 냉장고 이름 순서로 보내고, 결과를 한 안내로 합칩니다(`닉네임과 냉장고 이름을 변경했습니다.`, 한쪽 실패면 `닉네임을 변경했습니다.` + `냉장고 이름: …`, `ProfileSaveOutcome`). 저장 중에는 `저장하는 중...`·버튼 비활성, 모두 성공했을 때만 시트를 닫고, 실패하면 입력을 둔 채 시트 안에 이유를 보여 줍니다(성공한 쪽은 다시 보내지 않음). `동네 · 단골 마트` 시트도 결과 콜백으로 성공했을 때만 닫습니다. 두 시트와 다른 설정 시트의 열림 상태·입력은 `rememberSaveable`로 보존합니다.
+- **동네·단골 마트 바뀐 칸만 (Phase 136)**: 위치 설정(`PATCH /households/{id}/location-settings`)은 `partial: true`면 보낸 칸만 갱신합니다 — 빠지거나 `null`인 칸은 그대로, `""`(공백만 포함)는 지움. 서버는 칸마다 따로 `UPDATE`해 동시에 다른 칸을 바꾼 가족의 값을 덮지 않습니다. `partial`이 없으면 이전 동작(두 칸을 함께 덮어씀, 빠진 칸은 지움)이라 구버전 앱도 그대로 동작합니다. 앱은 시트를 처음 열었을 때의 값과 다른 칸만 `partial: true`로 보냅니다(`LocationSettingsChanges`, 바뀐 칸이 없으면 빈 부분 수정).
 
 ### 2.2.1 방장 넘기기와 소유자 없는 가구 방지 (Phase 59)
 - **방장은 한 명**: 가구를 만든 사람이 `OWNER`이고 나머지는 `MEMBER`입니다. 방장 넘기기(`PATCH /households/{id}/members/{user_id}`, 본문 `{"role": "OWNER"}`)는 대상 구성원을 `OWNER`로, 요청한 방장을 `MEMBER`로 한 번에 바꿔 방장이 늘 한 명이 되게 합니다. 방장만 호출할 수 있고(`403`), 대상은 같은 가구 구성원이어야 하며(`404 MEMBER_NOT_FOUND`), 자기 자신에게는 넘길 수 없습니다(`400 CANNOT_TRANSFER_TO_SELF`). 변경 이력에 `MEMBER`/`OWNER_TRANSFERRED`로 남깁니다.
@@ -116,6 +117,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | Phase 136: 위치 설정 `partial: true` 부분 수정(보낸 칸만, `null` 그대로·`""` 지움, `partial` 없으면 이전 동작), 앱 동네·단골 마트 시트는 바뀐 칸만 전송 | `server/src/routes/households.rs`, `server/tests/phase136_concurrency.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase136Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
 | 2026-12-15 | Phase 128: 가구당 활성 초대 코드 10개 — 넘으면 가장 오래된 활성 코드를 폐기하고 새로 만듦(2.3) | `server/src/routes/households.rs`, `server/tests/phase128_limits.rs` |
 | 2026-12-15 | Phase 122: 계정 잠금 항목(1.1)에 Phase 111 서버 남은 잠금 시간(문구의 분 — 올림·최소 1, `details.retry_after_seconds` 남은 초) 반영(문서만) | `server/src/routes/auth.rs` |
 | 2026-12-15 | Phase 114(Android): 가족·설정 화면 — 구성원 수를 모르면 활동 작성자 수로 짐작하지 않고 `가족 –명`, 최근 활동 메뉴 `최근 N건`, 진단 기록 `비우기`·의견 메모 삭제 확인 창·메모 삭제 진행 중 막기, 의견 초안 회전 유지, 알림 스위치 행 토글 역할 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase114Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/FeatureRequestSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/DiagnosticLogSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

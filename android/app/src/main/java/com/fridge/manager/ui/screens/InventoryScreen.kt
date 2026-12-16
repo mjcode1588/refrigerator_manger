@@ -191,6 +191,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import com.fridge.manager.ui.main.ItemEditSaveOutcome
 import com.fridge.manager.ui.main.QuantityStepDecision
+import com.fridge.manager.ui.main.MinusConsumeAmount
 import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.ui.main.SheetTargetPresence
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -311,6 +312,8 @@ fun InventoryScreen(
     }
     // Phase 92: 상세 시트 `−`로 수량이 0 이하가 될 때 먼저 묻는다
     var consumeAllConfirmItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Phase 136: `−`를 눌렀을 때 화면에 보이던 수량 — 확인하면 이만큼만 소비한다(그사이 더해진 묶음은 남김)
+    var consumeAllConfirmAmount by rememberSaveable { mutableStateOf<Double?>(null) }
     // Phase 92: 수정 시트 저장 중 표시·실패 문구(성공했을 때만 시트를 닫는다)
     var editSavingItemId by remember { mutableStateOf<Long?>(null) }
     var editSaveError by remember(editTargetItemId) { mutableStateOf<String?>(null) }
@@ -1292,7 +1295,10 @@ fun InventoryScreen(
                 onAdjustQuantity = { target, delta ->
                     // Phase 92: 결과가 0 이하이면 바로 다 먹음 처리하지 않고 확인 창을 띄운다
                     when (QuantityStepDecision.decide(target.quantity, delta)) {
-                        QuantityStepDecision.CONFIRM_CONSUME_ALL -> consumeAllConfirmItemId = target.id
+                        QuantityStepDecision.CONFIRM_CONSUME_ALL -> {
+                            consumeAllConfirmAmount = MinusConsumeAmount.of(target.quantity)
+                            consumeAllConfirmItemId = target.id
+                        }
                         QuantityStepDecision.ADJUST -> onAdjustQuantity(target, delta)
                     }
                 },
@@ -1367,7 +1373,10 @@ fun InventoryScreen(
         val target = items.find { it.id == confirmId }
         if (target != null) {
             AlertDialog(
-                onDismissRequest = { consumeAllConfirmItemId = null },
+                onDismissRequest = {
+                    consumeAllConfirmItemId = null
+                    consumeAllConfirmAmount = null
+                },
                 title = { Text(QuantityStepDecision.CONFIRM_TITLE, style = MaterialTheme.typography.titleMedium) },
                 text = {
                     Text(
@@ -1381,14 +1390,21 @@ fun InventoryScreen(
                         onClick = {
                             consumeAllConfirmItemId = null
                             if (detailTargetItemId == confirmId) detailTargetItemId = null
-                            onConsumeItem(confirmId, null, null, null)
+                            val amount = consumeAllConfirmAmount
+                            consumeAllConfirmAmount = null
+                            onConsumeItem(confirmId, amount, null, null)
                         },
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.Primary),
                     ) { Text("모두 먹음") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { consumeAllConfirmItemId = null }) {
+                    TextButton(
+                        onClick = {
+                            consumeAllConfirmItemId = null
+                            consumeAllConfirmAmount = null
+                        },
+                    ) {
                         Text("취소", color = FreshKitchenColors.TextSecondary)
                     }
                 },

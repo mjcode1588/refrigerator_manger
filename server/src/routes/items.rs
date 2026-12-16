@@ -981,6 +981,10 @@ pub struct UpdateItemRequest {
     category: Option<String>,
     #[serde(default, deserialize_with = "de_decimal_opt")]
     quantity: Option<Decimal>,
+    /// Phase 136: 지금(잠근) 수량에 더하거나 뺄 차이. `quantity` 와 함께 보낼 수 없다.
+    /// 다른 가족의 소비·묶음 추가와 겹쳐도 기기의 오래된 수량으로 덮어쓰지 않는다.
+    #[serde(default, deserialize_with = "de_decimal_opt")]
+    quantity_delta: Option<Decimal>,
     #[serde(default)]
     unit: Option<String>,
     #[serde(default)]
@@ -1014,6 +1018,25 @@ impl UpdateItemRequest {
         if let Some(q) = self.quantity {
             check_quantity(&["body", "quantity"], q)?;
         }
+        if let Some(d) = self.quantity_delta {
+            // Phase 136: 반올림 후 0 이 아니고, 크기는 수량 상한 이내
+            let d = q2(d);
+            if d.is_zero() {
+                return Err(AppError::validation_typed(
+                    &["body", "quantity_delta"],
+                    "value_error",
+                    "Value error, quantity_delta must not be 0",
+                ));
+            }
+            check_quantity(&["body", "quantity_delta"], d.abs())?;
+            self.quantity_delta = Some(d);
+        }
+        if self.quantity.is_some() && self.quantity_delta.is_some() {
+            return Err(AppError::validation(
+                &["body"],
+                "Value error, Provide either quantity or quantity_delta, not both",
+            ));
+        }
         if let Some(u) = self.unit.take() {
             self.unit = Some(line_text(&["body", "unit"], &u, 1, 30)?);
         }
@@ -1040,6 +1063,17 @@ impl UpdateItemRequest {
     }
 }
 
+/// Phase 136: 끝난 품목에 온 PATCH 가 수량·기한을 바꾸려 하는지. 지금 값과 같은 값(구버전 앱이 모든 칸을
+/// 보내는 경우)은 바꾸지 않는 것으로 보고, 차이(`quantity_delta`)는 늘 바꾸는 것으로 본다.
+fn finished_item_patch_changes_stock(item: &ItemRow, body: &UpdateItemRequest) -> bool {
+    body.quantity_delta.is_some()
+        || body.quantity.is_some_and(|q| q2(q) != item.quantity)
+        || body
+            .expiry_date
+            .is_some_and(|e| Some(e) != item.expiry_date)
+        || (body.clear_expiry_date && item.expiry_date.is_some())
+}
+
 async fn update_item(
     State(state): State<AppState>,
     member: HouseholdMember,
@@ -1064,6 +1098,15 @@ async fn update_item(
         None => None,
     };
     let original = get_item_for_update(&mut tx, household_id, item_id).await?;
+    // Phase 136: 다 쓰거나 버린 품목의 수량·기한은 바꾸지 않는다(늦게 온 수정이 `남은 2`처럼 되살리는 것 방지).
+    // 이름·메모·카테고리·장소·사진은 그대로 고칠 수 있다(Phase 118). 지금 값과 같은 값은 변경으로 보지 않는다.
+    if original.status != "ACTIVE" && finished_item_patch_changes_stock(&original, &body) {
+        return Err(AppError::new(
+            "ITEM_NOT_ACTIVE",
+            "이미 다 쓰거나 버린 품목이라 수량·기한을 바꿀 수 없어요.",
+            409,
+        ));
+    }
     let mut item = original.clone();
     let mut moved = false;
 
@@ -1105,19 +1148,23 @@ async fn update_item(
     // Phase 118: 묶음 여러 개 품목의 수량을 줄이면 FIFO 로 차감한 묶음 내역을 활동에 남긴다.
     let mut patch_lot_usages: Vec<LotUsage> = Vec::new();
     if lots_applied {
-        patch_lot_usages =
-            apply_item_patch_to_lots(&mut tx, &mut item, body.quantity, new_expiry).await?;
+        patch_lot_usages = apply_item_patch_to_lots(
+            &mut tx,
+            &mut item,
+            body.quantity,
+            body.quantity_delta,
+            new_expiry,
+        )
+        .await?;
     }
     if to_none {
         clear_active_lot_expiry(&mut tx, &mut item).await?;
     }
-    if let Some(q) = body.quantity.map(q2) {
-        if !lots_applied {
-            item.quantity = q;
-        }
-        if q > item.initial_quantity {
-            item.initial_quantity = q;
-        }
+    if lots_applied
+        && (body.quantity.is_some() || body.quantity_delta.is_some())
+        && item.quantity > item.initial_quantity
+    {
+        item.initial_quantity = item.quantity;
     }
     if let Some(u) = &body.unit {
         item.unit = u.clone();
