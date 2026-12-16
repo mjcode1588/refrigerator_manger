@@ -22,6 +22,7 @@
 erDiagram
     users ||--o{ social_accounts : "links"
     users ||--o{ refresh_tokens : "owns"
+    users ||--o{ idempotency_keys : "dedupes creates"
     users ||--o{ household_members : "joins"
     households ||--o{ household_members : "has"
     households ||--o{ invite_codes : "issues"
@@ -156,6 +157,19 @@ erDiagram
         TIMESTAMPTZ updated_at
     }
 
+    idempotency_keys {
+        BIGINT id PK
+        BIGINT user_id FK
+        VARCHAR scope
+        VARCHAR idempotency_key
+        VARCHAR request_hash
+        INTEGER status_code
+        VARCHAR content_type
+        TEXT response_body
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ completed_at
+    }
+
     media_uploads {
         VARCHAR key PK
         BIGINT household_id FK
@@ -275,6 +289,13 @@ erDiagram
 - 마이그레이션 `0014_add_media_uploads`(PostgreSQL·SQLite): 테이블·인덱스 생성 후 기존 품목의 `detail_image_key`·`thumb_image_key`(빈 문자열 제외)를 연결된 키로 백필(`issued_by` = 품목 `created_by`, `issued_at`·`expires_at`·`uploaded_at` = 품목 `created_at`). 같은 키를 여러 품목이 쓰고 있으면 id가 가장 작은 품목에 연결합니다.
 - **운영 반영 위험**: 운영은 PostgreSQL이며 백필은 `items` 전체를 한 번 훑는 `INSERT … SELECT`(품목당 최대 2행)라 현재 규모(품목 수십 개)에서는 즉시 끝납니다. 배포 전 `SELECT detail_image_key, COUNT(*) FROM items GROUP BY 1 HAVING COUNT(*) > 1`(thumb도 같음)로 공유 키가 있는지 확인하고, 있으면 연결받지 못한 품목은 자기 키를 유지·조회할 수는 있지만 그 사진을 교체·삭제해도 파일이 남는다는 점을 기록합니다. 되돌릴 때는 서버를 이전 버전으로 돌려도 테이블이 남아 있을 뿐 동작에 영향이 없습니다(이전 서버는 테이블을 읽지 않음).
 
+### 4.4.3 `idempotency_keys` (생성 요청 중복 방지 키, Phase 137)
+- `Idempotency-Key` 헤더가 붙은 생성 요청(품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가) 1건당 1행. 규칙: [API 명세 `생성 요청 중복 방지 키`](./04-api-spec.md).
+- 컬럼: `id`(PK), `user_id`(FK → `users.id`, `ON DELETE CASCADE`), `scope`(`VARCHAR(160)`, `POST` + 경로 틀, 예: `POST /households/{household_id}/items`), `idempotency_key`(`VARCHAR(128)`), `request_hash`(`VARCHAR(64)`, 실제 경로·쿼리 + 본문 SHA-256 16진수), `status_code`·`content_type`·`response_body`(`TEXT`, 256KB까지; 처리 중이면 NULL), `created_at`, `completed_at`(NULL = 처음 요청 처리 중).
+- 인덱스: `UQ(user_id, scope, idempotency_key)`(같은 키 동시 요청은 한쪽만 들어감), `(created_at)`(정리). 실패(2xx 아님) 응답은 행을 지워 저장하지 않습니다.
+- `IDEMPOTENCY_KEY_RETENTION_HOURS`(기본 24시간)가 지난 행은 주기 정리 작업이 500행씩 지웁니다. 처리 중으로 5분 넘게 남은 행은 같은 키가 다시 오면 지우고 다시 실행합니다.
+- 마이그레이션 `0017_add_idempotency_keys`(PostgreSQL·SQLite): 빈 테이블·인덱스만 만들어 백필이 없습니다. 이전 서버로 되돌려도 테이블이 남을 뿐 영향이 없습니다.
+
 ### 4.5 `shopping_items` (가구 공유 장보기 리스트)
 - 가구당 단일 공유 장보기 리스트 항목을 저장합니다.
 - `is_purchased`: 구매 완료 여부(기본 `false`).
@@ -345,6 +366,7 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | `item_lots` | `(item_id, status)` | 품목별 ACTIVE 묶음 조회·캐시 재계산 |
 | `item_lots` | `(household_id, status, expiry_date)` | 가구 단위 묶음 기한 조회 |
 | `media_uploads` | `(claimed_item_id)` / `(expires_at)` | 품목별 연결 키 조회, 미사용 키 정리 (Phase 62) |
+| `idempotency_keys` | `UQ(user_id, scope, idempotency_key)` / `(created_at)` | 같은 키 재요청 조회·동시 요청 한 번만, 보존 시간 정리 (Phase 137) |
 | `shopping_items` | `(household_id, is_purchased, created_at)` | 장보기 리스트 미구매/구매완료 분리 정렬 조회 |
 | `menu_recommendations` | `(household_id, created_at)` | 가구별 AI 메뉴 추천 히스토리 최신순 조회 |
 | `activity_logs` | `(household_id, created_at)` | 가구별 최신 변경 이력 조회 |
@@ -377,3 +399,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-15 | **Phase 70** — `activity_logs (household_id, id)` 인덱스, 마이그레이션 `0015_add_activity_household_ix` | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql` |
 | 2026-12-15 | **Phase 76** — `refresh_tokens.replaced_by_id`(후속 토큰 id) 추가, 마이그레이션 `0016_add_refresh_replaced_by` | `server/migrations/{postgres,sqlite}/0016_add_refresh_replaced_by.sql`, `server/src/routes/auth.rs` |
 | 2026-12-15 | **Phase 99** — `diagnostic_reports.payload_text` 크기 설명을 코드와 맞춤(요청 1~65,536자, 마스킹 후 32,768자로 자름) | `server/src/routes/diagnostics/mod.rs`, `server/src/config.rs` |
+| 2026-12-15 | **Phase 137** — `idempotency_keys` 테이블(생성 요청 중복 방지 키, 처음 성공 응답 저장), 인덱스 `UQ(user_id, scope, idempotency_key)`·`(created_at)`, 마이그레이션 `0017_add_idempotency_keys` | `server/migrations/{postgres,sqlite}/0017_add_idempotency_keys.sql`, `server/src/idempotency.rs` |

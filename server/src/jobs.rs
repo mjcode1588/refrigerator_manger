@@ -68,6 +68,17 @@ pub async fn run_cleanup_once(state: &AppState) {
         Ok(_) => {}
         Err(e) => tracing::error!("Feature request retention cleanup failed: {e}"),
     }
+    // Phase 137: 보존 시간이 지난 생성 요청 중복 방지 키 (0 이하면 끔, 500행씩 나눠 삭제)
+    match crate::idempotency::cleanup_expired_idempotency_keys(
+        &state.db,
+        s.idempotency_key_retention_hours,
+    )
+    .await
+    {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} expired idempotency key(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Idempotency key cleanup failed: {e}"),
+    }
     match crate::services::auth_cleanup::cleanup_expired_auth_rows(&state.db).await {
         Ok((tokens, invites)) if tokens + invites > 0 => tracing::info!(
             "Cleaned {tokens} expired refresh token(s) and {invites} expired invite code(s)."

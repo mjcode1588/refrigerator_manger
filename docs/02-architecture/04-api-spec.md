@@ -12,6 +12,7 @@
 - **인증 헤더**: `Authorization: Bearer <access_token>` (로그인/토큰 갱신/헬스체크 제외 필수)
 - **인증 공통 오류** (인증이 필요한 모든 경로, `server/src/auth.rs`): 토큰 없음 `401 UNAUTHORIZED`, 만료 `401 TOKEN_EXPIRED`, 서명·형식 오류 `401 INVALID_TOKEN`, 토큰은 유효하지만 사용자가 없음 `401 USER_NOT_FOUND`
 - **동시 요청 상한 (Phase 129)**: 서버가 동시에 처리 중인 API 요청이 `SERVER_MAX_CONCURRENT_REQUESTS`(기본 64, `0`이면 끔)개면 새 요청은 기다리지 않고 `503 SERVER_BUSY`(표준 오류 본문, "지금 요청이 많아 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.")로 거절합니다. `/health`는 상한에서 제외합니다.
+- **생성 요청 중복 방지 키 (Phase 137)**: 아래 생성 경로는 `Idempotency-Key` 요청 헤더를 받습니다(없으면 지금과 똑같이 동작). 자세한 규칙은 아래 `생성 요청 중복 방지 키` 절.
 - **요청 추적 헤더**: 모든 응답에 `X-Request-ID` 헤더를 포함하여 클라이언트 오류 진단과 서버 로그를 1:1 매칭합니다.
 - **Content-Type**: `application/json; charset=utf-8`
 - **날짜/시간 포맷**:
@@ -33,6 +34,20 @@
 }
 ```
 > 위 예시는 제공자 호출이 시간 초과된 동기 AI 오류입니다. Phase 119부터 동기 AI 오류 `details`에는 `stage`·`elapsed_ms`만 남습니다(`hint`·`error_type`·`model`은 서버 로그에만, `server/src/routes/menu_recommendations.rs` `client_facing_ai_error`). 작업 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`)을 넘긴 `504 AI_TIMEOUT`은 `details`가 빈 객체(`{}`)입니다.
+
+### 생성 요청 중복 방지 키 (`Idempotency-Key`, Phase 137)
+서버는 저장했는데 응답만 늦게 와 앱이 시간 초과 뒤 다시 보내면 같은 것이 두 번 만들어졌습니다. 아래 `POST` 경로에 `Idempotency-Key` 헤더를 보내면 같은 요청을 한 번만 처리합니다(`server/src/idempotency.rs`).
+
+- **대상 경로**: `POST /households/{household_id}/items`(품목 등록), `POST .../items/{item_id}/lots`(묶음 추가), `POST .../items/{item_id}/lots/{lot_id}/open`(묶음 일부 개봉), `POST /households/{household_id}/shopping-items`(장보기 추가), `POST /households/{household_id}/locations`(장소 추가). 다른 경로·메서드는 헤더를 무시합니다.
+- **키 형식**: `[A-Za-z0-9_-]` 1~128자(앱은 제출 단위 UUID). 그 밖이면 `422` 검증 오류(`loc` = `["header", "Idempotency-Key"]`, `type` = `string_pattern_mismatch`). 인증 토큰이 없거나 잘못되면 키를 보지 않고 지금처럼 `401`.
+- **범위**: (사용자, `POST` + 경로 틀, 키). 같은 키라도 다른 사용자·다른 대상 경로면 따로 셉니다. 요청 지문은 실제 경로·쿼리와 원본 본문의 SHA-256입니다.
+- **처음 요청**: 처리 중 표시를 먼저 저장하고 실행합니다. 성공(2xx)이면 상태 코드·`Content-Type`·본문(256KB까지)을 저장하고, 실패(2xx 아님, 예: `422` 검증 오류·`404`)면 저장하지 않아 고친 요청을 같은 키로 다시 보낼 수 있습니다.
+- **다시 온 같은 요청**: 저장한 상태 코드·본문·`Content-Type`을 그대로 돌려주고 응답 헤더 `Idempotent-Replayed: true`를 붙입니다(새로 만들지 않음).
+- **처음 요청이 아직 처리 중**: `409 IDEMPOTENCY_IN_PROGRESS`("같은 요청을 아직 처리하고 있어요. 잠시 후 다시 확인해 주세요."). 처리 중 표시가 5분 넘게 남으면(서버 비정상 종료) 다시 실행합니다.
+- **같은 키에 다른 요청**(경로·본문이 다름): `422 IDEMPOTENCY_KEY_REUSED`("같은 중복 방지 키로 다른 요청을 보냈어요. 새 요청에는 새 키를 써 주세요.").
+- **보존**: `IDEMPOTENCY_KEY_RETENTION_HOURS`(기본 24시간)가 지난 키는 새 요청으로 보고, 주기 정리 작업이 500행씩 지웁니다.
+- **알려진 틈**: 핸들러가 커밋한 뒤 응답을 저장하기 전에 서버가 죽으면, 5분 뒤 같은 키 재시도는 다시 실행됩니다. 연결이 끊겨도 처리·응답 저장은 서버에서 끝까지 돕니다.
+- 동시 요청 상한(`503 SERVER_BUSY`)은 이 처리보다 먼저 적용됩니다.
 
 ### 입력 검증 규칙 (`422`, Phase 50)
 요청 본문·쿼리 값이 규칙에 맞지 않으면 위 형식 대신 아래 검증 오류 형식으로 `422 Unprocessable Entity`를 반환합니다(`detail[].loc`이 문제 위치).
@@ -170,7 +185,7 @@
 | `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장. **Phase 136: `partial: true`면 보낸 칸만 갱신(빠지거나 `null`인 칸은 그대로, `""`·공백만은 지움). `partial`이 없거나 `false`면 이전 동작(두 칸을 함께 덮어씀, 빠진 칸은 지움 — 구버전 앱 호환)** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출). **Phase 24 확장: `quotas`(`AiQuotaBucketStatus[]`), `routing_strategy`, `strict_free_tier_guard`, `active_providers`** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/usage` | **Phase 24** 무료 AI 버킷별 잔여 사용량(`quotas`) 및 현재 가구 최근 실행 사용 내역(`recent_runs`, `limit` 1~50, 기본 10), `routing_strategy`, `strict_free_tier_guard`, `quota_reset_timezone`, `resets_at` 조회 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`회(기본 3회, `0`이면 무제한, KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)**. **Phase 115**: 일반 요청에서 최종 메뉴가 0건이면 `422 NO_MENU_FOUND`(일일 한도 미차감, 비동기 모드는 `status="FAILED"`) | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`회(기본 3회, `0`이면 무제한, KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)**. **Phase 115**: 일반 요청에서 최종 메뉴가 0건이면 `422 NO_MENU_FOUND`(일일 한도 미차감, 비동기 모드는 `status="FAILED"`). **Phase 137**: `async_mode=true`인데 같은 가구에 `AI_MENU_STALE_RUNNING_JOB_MINUTES`(5분) 안에 만든 `RUNNING` 작업이 있으면 새로 만들지 않고 그 작업을 같은 모양으로 돌려줌(`201`, 응답 헤더 `AI-Job-Reused: true`, 일일 한도 다시 차감 안 함, 일일 한도 확인보다 먼저). 동기 요청은 지금과 같음 | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회. 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND`(`add-to-shopping`도 같음) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`). **Phase 73: 아직 사지 않은 같은 이름(앞뒤 공백·대소문자 무시)·요청 안 중복은 건너뛰고 응답 `skipped_names`에 담음, `added_count`는 실제 추가 수**. 추천 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND` | `MEMBER`+ |
@@ -589,6 +604,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 137** — 생성 요청 중복 방지 키 `Idempotency-Key`(품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가, 같은 키 재요청은 처음 응답 + `Idempotent-Replayed: true`), 새 오류 코드 `409 IDEMPOTENCY_IN_PROGRESS`·`422 IDEMPOTENCY_KEY_REUSED`, 잘못된 키 `422`. AI 추천 비동기 요청은 5분 안의 진행 중 작업을 재사용(`AI-Job-Reused: true`, 한도 다시 차감 안 함) | `server/src/idempotency.rs`, `server/src/lib.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | **Phase 136** — 품목 `PATCH`에 `quantity_delta`(지금 수량에 차이 적용, `quantity`와 함께면 `422`, 결과 0 이하 `422 INVALID_QUANTITY_DELTA`), 끝난 품목의 수량·기한 변경 `409 ITEM_NOT_ACTIVE`(이름·메모·카테고리·장소·사진은 허용), 위치 설정 `partial: true` 부분 수정(없으면 이전 동작) | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/households.rs` |
 | 2026-12-15 | **Phase 135** — `MEDIA_QUOTA_EXCEEDED` 사진 수는 사용 중(`ACTIVE`) 품목만 셈(끝난 품목 사진 제외) | `server/src/services/media.rs` |
 | 2026-12-15 | **Phase 129** — 새 오류 코드 `409 MEDIA_UPLOAD_LIMIT_REACHED`(가구당 미사용 업로드 키 상한)·`409 MEDIA_QUOTA_EXCEEDED`(가구당 사진 있는 품목 상한)·`503 SERVER_BUSY`(앱 전체 동시 요청 상한, `/health` 제외). `photo-upload-url` IP당 분당 20회. `/health` DB 확인 5초 캐시(응답 동일). 사용자당 살아 있는 리프레시 토큰 20개(넘으면 오래된 것 폐기, 그 토큰 재사용은 `401`만) | `server/src/routes/items.rs`, `server/src/services/media.rs`, `server/src/lib.rs`, `server/src/routes/health.rs`, `server/src/routes/auth.rs` |

@@ -10,6 +10,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod idempotency;
 pub mod jobs;
 pub mod rate_limit;
 pub mod routes;
@@ -128,7 +129,11 @@ async fn server_busy(_err: tower::BoxError) -> Response {
 /// 설정/DB 가 준비된 상태로 전체 라우터를 조립한다 (테스트에서도 사용).
 pub fn build_app(state: AppState) -> Router {
     let settings = state.settings.clone();
-    let mut api = routes::api_router();
+    // Phase 137: 생성 경로의 `Idempotency-Key` 처리. 동시 요청 상한 안쪽에 둔다(상한이 먼저 적용).
+    let mut api = routes::api_router().layer(middleware::from_fn_with_state(
+        state.clone(),
+        idempotency::idempotency_middleware,
+    ));
     if settings.server_max_concurrent_requests > 0 {
         // Phase 129: 처리 중인 요청이 허가를 모두 쓰고 있으면 기다리지 않고 바로 `503 SERVER_BUSY`.
         // `Router::layer` 는 경로마다 계층을 복제하므로 모든 경로가 함께 쓰는 세마포어를 넘긴다.
@@ -229,7 +234,12 @@ pub fn build_app(state: AppState) -> Router {
                 .allow_credentials(!wildcard)
                 .allow_methods(AllowMethods::mirror_request())
                 .allow_headers(AllowHeaders::mirror_request())
-                .expose_headers([axum::http::header::HeaderName::from_static("x-request-id")]),
+                .expose_headers([
+                    axum::http::header::HeaderName::from_static("x-request-id"),
+                    axum::http::header::HeaderName::from_static(
+                        idempotency::IDEMPOTENT_REPLAYED_HEADER,
+                    ),
+                ]),
         );
     }
     let _ = Method::GET;

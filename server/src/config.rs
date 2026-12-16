@@ -180,6 +180,8 @@ settings_struct! {
     // Phase 129: 보존 기간(일, 0 이하면 지우지 않음) — 활동 기록, 처리 완료(DONE) 의견
     activity_log_retention_days: i64 = 365i64,
     feature_request_retention_days: i64 = 365i64,
+    // Phase 137: 생성 요청 중복 방지 키(`Idempotency-Key`) 보존 시간(시간, 0 이하면 지우지 않음)
+    idempotency_key_retention_hours: i64 = 24i64,
 
     // Phase 129: 앱 전체 동시 처리 요청 상한(넘으면 503 SERVER_BUSY, 0이면 끔). `/health` 는 제외
     server_max_concurrent_requests: usize = 64usize,
