@@ -1735,9 +1735,12 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 137: 시간 초과 뒤 다시 시도해도 한 번만 — 중복 방지 키, AI 추천 진행 중 작업 재사용 (서버)
 2026-12-15 약한 네트워크 쓰기 검토 결과입니다. 서버가 저장했는데 응답만 늦게 와 시간 초과가 나면, 앱 창이 열린 채 다시 시도할 수 있어 품목·묶음·장보기·장소가 두 번 만들어짐(Phase 108 보류 항목).
-- [ ] **중복 방지 키(높음)**: `Idempotency-Key` 머리글을 받는 생성 요청(품목 등록, 묶음 추가, 묶음 일부 개봉, 장보기 추가, 장소 추가)은 같은 사용자·같은 키로 24시간 안에 다시 오면 처음 응답을 그대로 돌려줌(새 마이그레이션 `0017`, 처음 요청이 진행 중이면 `409 IDEMPOTENCY_IN_PROGRESS`, 본문이 다르면 `422 IDEMPOTENCY_KEY_REUSED`), 오래된 키는 정리 작업에서 삭제
-- [ ] **AI 추천 진행 중 작업 재사용(낮음)**: 추천 요청이 시간 초과된 뒤 다시 누르면 진행 중 작업이 하나 더 생겨 하루 횟수를 두 번 씀 → 같은 가구에 진행 중(`RUNNING`) 작업이 있으면 새로 만들지 않고 그 작업을 돌려줌
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+- [x] **중복 방지 키(높음)**: `Idempotency-Key` 머리글을 받는 생성 요청(품목 등록, 묶음 추가, 묶음 일부 개봉, 장보기 추가, 장소 추가)은 같은 사용자·같은 키로 24시간 안에 다시 오면 처음 응답을 그대로 돌려줌(새 마이그레이션 `0017`, 처음 요청이 진행 중이면 `409 IDEMPOTENCY_IN_PROGRESS`, 본문이 다르면 `422 IDEMPOTENCY_KEY_REUSED`), 오래된 키는 정리 작업에서 삭제
+  - 결과: API 라우터에 미들웨어(`server/src/idempotency.rs`, 동시 요청 상한 안쪽) 하나를 걸고 경로 틀(`MatchedPath`)로 다섯 `POST` 경로만 처리 — 경로 파일은 고치지 않음. 키는 `[A-Za-z0-9_-]` 1~128자(그 밖 `422`, `loc` `["header", "Idempotency-Key"]`), 범위는 (사용자, `POST` + 경로 틀, 키), 지문은 실제 경로·쿼리 + 본문 SHA-256. 처음 요청은 처리 중 행을 넣고 실행, 2xx면 상태·`Content-Type`·본문(256KB까지) 저장, 그 밖이면 행 삭제(고친 요청 재시도 가능). 완료된 같은 요청은 저장 응답 + `Idempotent-Replayed: true`. 처리 중 5분 넘은 행·24시간 지난 행은 새 요청으로 봄. 핸들러와 응답 저장은 별도 작업에서 돌아 연결이 끊겨도 끝까지 저장(커밋 뒤 저장 전 프로세스가 죽는 작은 틈은 다시 실행, 문서화). 새 표 `idempotency_keys`(마이그레이션 `0017_add_idempotency_keys`, 유니크 `(user_id, scope, idempotency_key)`), 새 설정 `IDEMPOTENCY_KEY_RETENTION_HOURS`(24), 주기 정리 500행씩.
+- [x] **AI 추천 진행 중 작업 재사용(낮음)**: 추천 요청이 시간 초과된 뒤 다시 누르면 진행 중 작업이 하나 더 생겨 하루 횟수를 두 번 씀 → 같은 가구에 진행 중(`RUNNING`) 작업이 있으면 새로 만들지 않고 그 작업을 돌려줌
+  - 결과: `async_mode=true` 요청은 가구 잠금 안에서 오래된 작업을 먼저 정리한 뒤 `AI_MENU_STALE_RUNNING_JOB_MINUTES`(5분) 안에 만든 가장 최근 `RUNNING` 작업이 있으면 같은 모양(`201`) + `AI-Job-Reused: true`로 돌려줌 — 일일 한도 확인 전이라 한도를 다시 쓰지 않고 `429`도 나지 않음. 동기 요청은 이어 볼 방법이 없어 지금과 같음(앱은 비동기만 씀).
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL)
+  - 결과: `phase137_idempotency.rs` 통합 10개·`idempotency.rs` 단위 2개 추가, SQLite·PostgreSQL 각 391개 통과.
 
 ### Phase 138: 약한 네트워크 쓰기 — 중복 방지 키 전송, 냉장고에 넣기 시간 초과 동기화, 오프라인 표시, 서버 장애 문구, 품목 동작 진행·다시 시도, 전체 시간 제한, 삭제 404, AI 추천 이어 보기 (Android)
 2026-12-15 약한 네트워크 쓰기 검토 결과의 앱 쪽입니다. 모든 쓰기는 서버 확인 뒤 로컬 반영, 오류 문구는 한 경로로 통일돼 있음.
@@ -1758,6 +1761,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-15**: **Phase 138 등록(구현 전)** — 약한 네트워크 쓰기(앱): 중복 방지 키 전송, 냉장고에 넣기 시간 초과 동기화, 오프라인 표시, 서버 장애 문구, 품목 동작 진행·다시 시도, 전체 시간 제한, 삭제 404, AI 추천 이어 보기. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-15**: **Phase 137 구현** — 생성 요청 중복 방지 키(`Idempotency-Key`, 품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가; 같은 키 재요청은 처음 응답 + `Idempotent-Replayed: true`, 처리 중 `409 IDEMPOTENCY_IN_PROGRESS`, 다른 요청 `422 IDEMPOTENCY_KEY_REUSED`, 실패 응답은 저장 안 함), 새 표 `idempotency_keys`(마이그레이션 `0017_add_idempotency_keys`)·설정 `IDEMPOTENCY_KEY_RETENTION_HOURS`(24)·주기 정리, AI 추천 비동기 요청은 5분 안의 진행 중 작업 재사용(한도 다시 차감 안 함). 서버 SQLite·PostgreSQL 각 391개 통과. (`server/src/idempotency.rs`, `server/src/lib.rs`, `server/src/config.rs`, `server/src/jobs.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0017_add_idempotency_keys.sql`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase137_idempotency.rs`, `server/.env.example`, `docs/02-architecture/04-api-spec.md`, `docs/02-architecture/03-database-erd.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 137 등록(구현 전)** — 약한 네트워크 쓰기(서버): 생성 요청 중복 방지 키, AI 추천 진행 중 작업 재사용. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 136 등록(구현 전)** — 두 기기 동시 수정 검토: 수량 −/+ 차이 전송, 끝난 품목 수량·기한 수정 거절, 장소·카테고리·위치 설정 바뀐 칸만 전송, 마지막 하나 다 먹음 수량. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 135 구현** — 사진 할당량은 사용 중(`ACTIVE`) 품목만 셈, 늦게 끝난 AI 공유 사본은 초기화·다시 고르기 뒤 붙이지 않고 삭제. (`server/src/services/media.rs`, `server/tests/phase129_abuse.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)

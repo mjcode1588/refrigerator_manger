@@ -613,6 +613,12 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(704개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 확인 창 화면 동작(묶음 창·수정 시트 위에 뜨기, 회전 유지)은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.55 생성 요청 중복 방지 키·AI 추천 진행 중 작업 재사용 테스트 (Phase 137, `server/tests`)
+
+- **`phase137_idempotency.rs`(통합 10개)**: 같은 키로 품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가를 두 번 보내면 한 번만 만들어지고 두 번째는 같은 상태·본문·`Content-Type` + `Idempotent-Replayed: true`(같은 키도 경로가 다르면 따로). 같은 키에 다른 본문·다른 가구 경로는 `422 IDEMPOTENCY_KEY_REUSED`, 다른 사용자는 같은 키를 따로 씀. 헤더 없음·토큰 없음(`401`)·대상 아닌 경로/메서드(잘못된 키도 무시)는 지금과 같음. 잘못된 키(공백·`.`·`/`·129자)는 `422`(`loc` `["header", "Idempotency-Key"]`), 128자는 통과. 첫 요청이 `422`·`404`면 저장하지 않고 고친 요청을 같은 키로 보내면 성공. 처리 중 행을 직접 넣으면 `409 IDEMPOTENCY_IN_PROGRESS`(본문이 다르면 `422`), 5분 넘은 처리 중 행은 다시 실행. 24시간 지난 키는 새 요청, 정리 함수는 보존 0이면 아무것도 안 하고 오래된 행만 500행씩 삭제, 주기 정리 작업(`run_cleanup_once`)에도 포함. 같은 키 동시 요청 4개는 품목 1개(나머지는 `201` 재생 또는 `409`). AI 추천 비동기 요청은 1분 전 `RUNNING` 작업을 그대로 돌려줌(`AI-Job-Reused: true`, 작업 수·`used_today` 1, 하루 한도 1이어도 `429` 아님), 다른 가구 작업은 재사용 안 함, 6분 지난 작업은 정리하고 새로 만듦, 동기 요청은 재사용하지 않음.
+- **단위 2개(`server/src/idempotency.rs`)**: 키 형식 규칙, 요청 지문이 경로·본문을 모두 반영.
+- **실행**: `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 391개.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -692,6 +698,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 137 반영** — 3.55절 신설(통합 10개 `phase137_idempotency.rs`, 단위 2개 `idempotency.rs`: 생성 요청 중복 방지 키 재생·다른 요청 거절·실패 뒤 재시도·처리 중 충돌·동시 요청·정리, AI 추천 진행 중 작업 재사용). 서버 SQLite·PostgreSQL 각 391개 통과. (`server/tests/phase137_idempotency.rs`, `server/src/idempotency.rs`)
 - **2026-12-15**: **Phase 135 반영** — `phase129_abuse.rs` 사진 상한 테스트에 끝난 품목 사진 제외 경우 추가, `Phase135AiShareGenerationTest`(2개) 추가. Android 706개 통과. (`server/tests/phase129_abuse.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase135AiShareGenerationTest.kt`)
 - **2026-12-15**: **Phase 134 반영(Android)** — 3.53절 신설(`Phase134PoliciesTest` 4개). 전체 `testDebugUnitTest` 704개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`)
 - **2026-12-15**: **Phase 133 반영(Android)** — 3.52절 신설(`Phase133PoliciesTest` 5개, `AiItemImportTest` 프롬프트 검사 보강). 전체 `testDebugUnitTest` 692개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)

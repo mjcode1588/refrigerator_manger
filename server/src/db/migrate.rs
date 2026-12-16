@@ -45,6 +45,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!("0014_add_media_uploads"),
     migration!("0015_add_activity_household_ix"),
     migration!("0016_add_refresh_replaced_by"),
+    migration!("0017_add_idempotency_keys"),
 ];
 
 /// Phase 97: 마이그레이션 직렬화용 PostgreSQL advisory lock 키 (임의의 고정값).

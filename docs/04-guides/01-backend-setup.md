@@ -122,6 +122,7 @@ Rust 서버는 **PostgreSQL**(VM 내 Docker `local-db` 프로필 또는 Supabase
 | `MEDIA_MAX_PHOTOS_PER_HOUSEHOLD` | `2000` | 가구당 사진(상세·미리보기 중 하나라도) 있는 품목 수 상한. 넘으면 `409 MEDIA_QUOTA_EXCEEDED`, `0`이면 끔 (Phase 129) |
 | `ACTIVITY_LOG_RETENTION_DAYS` | `365` | 이보다 오래된 활동 기록을 주기 정리에서 500행씩 삭제, `0`이면 끔 (Phase 129) |
 | `FEATURE_REQUEST_RETENTION_DAYS` | `365` | 처리 완료(`DONE`)로 바뀐 뒤(`updated_at`) 이 기간이 지난 의견을 주기 정리에서 500행씩 삭제(`OPEN`·`IN_PROGRESS`는 남김), `0`이면 끔 (Phase 129) |
+| `IDEMPOTENCY_KEY_RETENTION_HOURS` | `24` | 생성 요청 중복 방지 키(`Idempotency-Key`) 보존 시간. 이 시간 안에 같은 키로 다시 온 생성 요청은 처음 응답을 돌려주고, 지난 키는 주기 정리에서 500행씩 삭제, `0` 이하면 지우지 않음 (Phase 137) |
 | `SERVER_MAX_CONCURRENT_REQUESTS` | `64` | 앱 전체 동시 처리 API 요청 상한. 넘으면 기다리지 않고 `503 SERVER_BUSY`, `/health`는 제외, `0`이면 끔 (Phase 129). PostgreSQL 연결 대기(`acquire_timeout`)는 10초 |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI Chat Completions 기본 URL |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini REST 기본 URL |
@@ -414,6 +415,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-15 | **Phase 137** — 새 설정 `IDEMPOTENCY_KEY_RETENTION_HOURS`(24), 새 마이그레이션 `0017_add_idempotency_keys`(빈 테이블, 서버 시작 때 자동 적용) | `server/src/config.rs`, `server/.env.example`, `server/migrations/{postgres,sqlite}/0017_add_idempotency_keys.sql` |
 | 2026-12-15 | **Phase 129** — 새 설정 `RATE_LIMIT_MEDIA_UPLOAD_URL_PER_MINUTE`(20)·`MEDIA_MAX_PENDING_KEYS_PER_HOUSEHOLD`(20)·`MEDIA_MAX_PHOTOS_PER_HOUSEHOLD`(2000)·`ACTIVITY_LOG_RETENTION_DAYS`(365)·`FEATURE_REQUEST_RETENTION_DAYS`(365)·`SERVER_MAX_CONCURRENT_REQUESTS`(64). PostgreSQL 연결 대기 30초 → 10초, `/health` DB 확인 5초 캐시 | `server/src/config.rs`, `server/.env.example`, `server/src/db/mod.rs` |
 | 2026-12-14 | 배포 실패 시 DB 마이그레이션 리비전이 바뀌었으면 자동 되돌리기를 하지 않고 새 버전을 둠(7절). | `.github/workflows/deploy-server.yml` |
 | 2026-11-21 | OCI VM 배포 구성(`local-db` 테스트 ↔ OCI ADB 운영 전환), 운영 전환 전 보안 체크리스트 및 GitHub Actions 자동 배포 절차 추가 | `server/Dockerfile`, `server/entrypoint.sh`, `server/compose.prod.yml`, `server/Caddyfile`, `.github/workflows/deploy-server.yml`, `server/.env.example` |

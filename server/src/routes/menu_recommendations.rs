@@ -320,6 +320,28 @@ pub async fn reap_all_stale_running_jobs(db: &Db) -> AppResult<u64> {
     Ok(n)
 }
 
+/// Phase 137: 진행 중 작업을 다시 돌려줄 때 붙이는 응답 머리글.
+pub const REUSED_JOB_HEADER: &str = "ai-job-reused";
+
+/// Phase 137: 오래된 `RUNNING` 을 먼저 정리한 뒤, 가구의 `AI_MENU_STALE_RUNNING_JOB_MINUTES` 안에 만든
+/// 가장 최근 `RUNNING` 작업을 찾는다.
+async fn find_reusable_running_job(tx: &mut Tx, household_id: i64) -> AppResult<Option<RecRow>> {
+    reap_stale_running_jobs(tx, household_id).await?;
+    let cutoff = utc_now() - Duration::minutes(AI_MENU_STALE_RUNNING_JOB_MINUTES);
+    tx.fetch_optional(
+        &format!(
+            "SELECT {REC_COLUMNS} FROM menu_recommendations \
+             WHERE household_id = $1 AND status = 'RUNNING' AND created_at >= $2 \
+             ORDER BY created_at DESC, id DESC LIMIT 1"
+        ),
+        params![household_id, cutoff],
+    )
+    .await?
+    .as_ref()
+    .map(RecRow::from_row)
+    .transpose()
+}
+
 struct DailyUsage {
     daily_limit: i64,
     used_today: i64,
@@ -889,6 +911,22 @@ async fn create_menu_recommendation(
         let _guard = lock.lock().await;
         let mut tx = state.db.begin().await?;
         load_household(&mut tx, household_id, false).await?;
+        // Phase 137: 비동기 요청이 시간 초과된 뒤 다시 누르면 진행 중 작업이 하나 더 생겨 하루 횟수를 두 번
+        // 썼다 → 같은 가구에 오래되지 않은 `RUNNING` 작업이 있으면 새로 만들지 않고 그 작업을 돌려준다.
+        if async_mode
+            && let Some(running) = find_reusable_running_job(&mut tx, household_id).await?
+        {
+            let nickname = load_nicknames(&mut tx, std::slice::from_ref(&running))
+                .await?
+                .remove(&running.requested_by);
+            tx.commit().await?;
+            let mut resp = created(to_response(&running, nickname, None));
+            resp.headers_mut().insert(
+                REUSED_JOB_HEADER,
+                axum::http::HeaderValue::from_static("true"),
+            );
+            return Ok(resp);
+        }
         let usage = get_daily_usage(&mut tx, &settings, household_id).await?;
         tx.commit().await?;
         if usage.daily_limit > 0 && usage.used_today >= usage.daily_limit {
