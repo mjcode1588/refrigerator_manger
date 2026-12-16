@@ -13,6 +13,9 @@ import retrofit2.http.Query
 import retrofit2.http.Url
 import okhttp3.RequestBody
 
+/** Phase 137·138: 생성 요청 중복 방지 키 머리글 이름. */
+const val IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+
 interface ApiService {
 
     @GET("health")
@@ -117,6 +120,7 @@ interface ApiService {
     suspend fun createLocation(
         @Path("householdId") householdId: Long,
         @Body body: CreateLocationRequest,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): LocationNodeDto
 
     @PATCH("households/{householdId}/locations/{locationId}")
@@ -172,6 +176,7 @@ interface ApiService {
     suspend fun createItem(
         @Path("householdId") householdId: Long,
         @Body body: CreateItemRequest,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): ItemDto
 
     @PATCH("households/{householdId}/items/{itemId}")
@@ -200,6 +205,7 @@ interface ApiService {
         @Path("householdId") householdId: Long,
         @Path("itemId") itemId: Long,
         @Body body: CreateItemLotRequest,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): ItemDto
 
     @POST("households/{householdId}/items/{itemId}/lots/{lotId}/consume")
@@ -216,6 +222,7 @@ interface ApiService {
         @Path("itemId") itemId: Long,
         @Path("lotId") lotId: Long,
         @Body body: OpenItemLotRequest = OpenItemLotRequest(),
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): ItemDto
 
     @PATCH("households/{householdId}/items/{itemId}/lots/{lotId}")
@@ -248,6 +255,7 @@ interface ApiService {
     suspend fun createShoppingItem(
         @Path("householdId") householdId: Long,
         @Body body: CreateShoppingItemRequest,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): ShoppingItemDto
 
     @PATCH("households/{householdId}/shopping-items/{shoppingItemId}")

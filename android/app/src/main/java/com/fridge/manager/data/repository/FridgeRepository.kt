@@ -1,6 +1,7 @@
 package com.fridge.manager.data.repository
 
 import com.fridge.manager.ui.main.LotStaleErrors
+import com.fridge.manager.ui.main.DeleteGonePolicy
 import com.fridge.manager.ui.main.LocationSettingsChanges
 import com.fridge.manager.ui.main.QuantityDeltaRequest
 import com.fridge.manager.domain.shopping.ShoppingItemGone
@@ -718,7 +719,8 @@ class FridgeRepository @Inject constructor(
         moveToCode: String? = null,
     ) {
         val res = apiService.deleteCategory(householdId, categoryId, moveToCode)
-        if (!res.isSuccessful) {
+        // Phase 138: 시간 초과 뒤 다시 지울 때 이미 지워졌으면(`404`) 성공으로 보고 목록을 다시 받는다
+        if (!res.isSuccessful && !DeleteGonePolicy.treatAsDeleted(res.code())) {
             throw HttpException(res)
         }
         categorySyncGuard.bump(householdId)
@@ -744,6 +746,7 @@ class FridgeRepository @Inject constructor(
         storageType: String = "CUSTOM",
         icon: String? = null,
         sortOrder: Int? = null,
+        idempotencyKey: String? = null,
     ) {
         val created = apiService.createLocation(
             householdId,
@@ -754,6 +757,7 @@ class FridgeRepository @Inject constructor(
                 icon = icon?.trim()?.takeIf { it.isNotEmpty() },
                 sortOrder = sortOrder,
             ),
+            idempotencyKey,
         )
         locationSyncGuard.write(householdId) { locationDao.insertAll(listOf(created.toEntity())) }
         syncQuietly("locations") { syncLocations(householdId) }
@@ -793,7 +797,8 @@ class FridgeRepository @Inject constructor(
             strategy = strategy,
             moveToLocationId = moveToLocationId,
         )
-        if (!res.isSuccessful) {
+        // Phase 138: 시간 초과 뒤 다시 지울 때 이미 지워졌으면(`404`) 성공으로 보고 목록을 다시 받는다
+        if (!res.isSuccessful && !DeleteGonePolicy.treatAsDeleted(res.code())) {
             throw HttpException(res)
         }
         locationSyncGuard.bump(householdId)
@@ -884,8 +889,9 @@ class FridgeRepository @Inject constructor(
         return uploadUrls.detailImageKey to uploadUrls.thumbImageKey
     }
 
-    suspend fun createItem(householdId: Long, request: CreateItemRequest) {
-        val created = apiService.createItem(householdId, request)
+    /** Phase 138: [idempotencyKey]는 한 번의 제출에서 다시 시도해도 같은 값(Phase 137 중복 방지). */
+    suspend fun createItem(householdId: Long, request: CreateItemRequest, idempotencyKey: String? = null) {
+        val created = apiService.createItem(householdId, request, idempotencyKey)
         upsertItem(householdId, created)
     }
 
@@ -968,9 +974,11 @@ class FridgeRepository @Inject constructor(
 
     // ---- Phase 36: 품목 묶음(로트). 모두 갱신된 품목을 캐시에 반영하고 품목 상태를 돌려준다. ----
 
-    suspend fun addItemLot(householdId: Long, itemId: Long, lot: LotInput): String {
+    suspend fun addItemLot(householdId: Long, itemId: Long, lot: LotInput, idempotencyKey: String? = null): String {
         // Phase 117: 다른 구성원이 지운 품목이면(`404`) 목록을 다시 받아 묶음 추가·합치기 후보에서 빠지게 한다
-        val updated = refreshItemsIfStale(householdId) { apiService.addItemLot(householdId, itemId, lot.toRequest()) }
+        val updated = refreshItemsIfStale(householdId) {
+            apiService.addItemLot(householdId, itemId, lot.toRequest(), idempotencyKey)
+        }
         upsertItem(householdId, updated)
         return updated.status
     }
@@ -999,8 +1007,16 @@ class FridgeRepository @Inject constructor(
         return updated.status
     }
 
-    suspend fun openItemLot(householdId: Long, itemId: Long, lotId: Long, input: OpenLotInput): String {
-        val updated = refreshItemsIfStale(householdId) { apiService.openItemLot(householdId, itemId, lotId, input.toRequest()) }
+    suspend fun openItemLot(
+        householdId: Long,
+        itemId: Long,
+        lotId: Long,
+        input: OpenLotInput,
+        idempotencyKey: String? = null,
+    ): String {
+        val updated = refreshItemsIfStale(householdId) {
+            apiService.openItemLot(householdId, itemId, lotId, input.toRequest(), idempotencyKey)
+        }
         upsertItem(householdId, updated)
         return updated.status
     }
@@ -1398,8 +1414,9 @@ class FridgeRepository @Inject constructor(
     suspend fun createShoppingItem(
         householdId: Long,
         request: CreateShoppingItemRequest,
+        idempotencyKey: String? = null,
     ): ShoppingItem {
-        val dto = apiService.createShoppingItem(householdId, request)
+        val dto = apiService.createShoppingItem(householdId, request, idempotencyKey)
         // Phase 69: 뒤따르는 목록 새로고침이 실패해도 추가한 항목이 보이도록 바로 반영 (다시 눌러 중복 추가 방지)
         shoppingSyncGuard.write(householdId) { shoppingItemDao.insertAll(listOf(dto.toEntity())) }
         return dto.toDomain()

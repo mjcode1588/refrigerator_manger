@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
+import com.fridge.manager.ui.main.ItemActionKeys
 import com.fridge.manager.ui.main.CategoryEditChanges
 import com.fridge.manager.ui.main.CategoryEditFields
 import com.fridge.manager.ui.main.EditorDialogResult
@@ -239,7 +240,9 @@ fun CategoryManagementBottomSheet(
                             }
                             IconButton(
                                 onClick = { deletingCategoryId = category.id },
-                                enabled = categories.size > 1,
+                                // Phase 138: 삭제를 보내는 중이면 막는다
+                                enabled = categories.size > 1 &&
+                                    !saveState.isSaving(ItemActionKeys.categoryDelete(category.id)),
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
