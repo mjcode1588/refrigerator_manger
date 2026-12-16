@@ -1769,12 +1769,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase138PoliciesTest` 11개·`Phase138RepositoryTest` 7개 추가(전체 741개 통과), `assembleDebug` 성공.
 
+### Phase 139: Phase 136~138 회귀 검토 보완 — 수량 차이 다시 시도 이중 적용, 오래 남은 중복 방지 키, 이미 옮김 409 부분 실패, 사진 업로드 시간 제한 (Android)
+2026-12-15 Phase 136~138 회귀 검토 결과입니다. 서버 중복 방지 키 처리(동시 요청·오래된 대기 인계·응답 재생·정리)와 `quantity_delta`·부분 위치 설정·AI 작업 재사용은 문제 없음, 오프라인 판정이 잘못 거짓이 되는 경우 없음.
+- [ ] **수량 차이 다시 시도 이중 적용(중간)**: Phase 136 이후 수량 −/+는 차이(`quantity_delta`)라 시간 초과 뒤 `다시 시도`가 같은 차이를 또 적용, `amount` 소비도 같음 → 수량 차이·`amount` 소비에는 다시 시도를 주지 않고 목록을 다시 받아 안내
+- [ ] **오래 남은 중복 방지 키(중간)**: 실패 뒤 잡아 둔 키가 뷰모델이 살아 있는 동안 남아, 나중에 같은 내용을 일부러 다시 만들면 서버가 예전 응답을 돌려줘 만들어지지 않고 지워진 항목이 잠깐 보임 → 키는 만든 뒤 10분 안 같은 내용 다시 시도에만 쓰고, 창을 닫거나 목록을 다시 받으면 버림
+- [ ] **이미 옮김 409 부분 실패(낮음)**: `SHOPPING_ITEM_ALREADY_MOVED`면 서버가 그 묶음 전체를 되돌리는데 앱은 묶음 전부 옮긴 것으로 셈 → 동기화 뒤 실제로 사라진 항목만 옮긴 것으로 세고 나머지는 실패로 안내
+- [ ] **사진 업로드 시간 제한(낮음)**: 사진 업로드도 전체 시간 제한 45초를 받아 아주 약한 망에서 실패 → 업로드 요청만 더 긴 시간 제한
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 139 등록(구현 전)** — Phase 136~138 회귀 검토: 수량 차이 다시 시도 이중 적용, 오래 남은 중복 방지 키, 이미 옮김 409 부분 실패, 사진 업로드 시간 제한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 138 구현** — 생성 요청 `Idempotency-Key`(제출 단위 키, 다시 시도는 같은 키·등록은 올린 사진 키 재사용, `409 IDEMPOTENCY_IN_PROGRESS` 안내), `냉장고에 넣기` 시간 초과 동기화·`409 SHOPPING_ITEM_ALREADY_MOVED` 성공 처리, 오프라인 상단 띠·쓰기 바로 안내, `5xx`·생성 `504` 문구, 품목 동작 진행 중 막기·수량 진행 표시·연결 오류 `다시 시도`, 메인 클라이언트 `callTimeout` 45초, 카테고리·장소 삭제 `404` 성공, AI 추천 요청 시간 초과 뒤 진행 중 작업 이어 보기. Android 741개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ConnectionStatusBanner.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase138PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`, `docs/04-guides/02-android-setup.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 138 등록(구현 전)** — 약한 네트워크 쓰기(앱): 중복 방지 키 전송, 냉장고에 넣기 시간 초과 동기화, 오프라인 표시, 서버 장애 문구, 품목 동작 진행·다시 시도, 전체 시간 제한, 삭제 404, AI 추천 이어 보기. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 137 구현** — 생성 요청 중복 방지 키(`Idempotency-Key`, 품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가; 같은 키 재요청은 처음 응답 + `Idempotent-Replayed: true`, 처리 중 `409 IDEMPOTENCY_IN_PROGRESS`, 다른 요청 `422 IDEMPOTENCY_KEY_REUSED`, 실패 응답은 저장 안 함), 새 표 `idempotency_keys`(마이그레이션 `0017_add_idempotency_keys`)·설정 `IDEMPOTENCY_KEY_RETENTION_HOURS`(24)·주기 정리, AI 추천 비동기 요청은 5분 안의 진행 중 작업 재사용(한도 다시 차감 안 함). 서버 SQLite·PostgreSQL 각 391개 통과. (`server/src/idempotency.rs`, `server/src/lib.rs`, `server/src/config.rs`, `server/src/jobs.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0017_add_idempotency_keys.sql`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase137_idempotency.rs`, `server/.env.example`, `docs/02-architecture/04-api-spec.md`, `docs/02-architecture/03-database-erd.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
