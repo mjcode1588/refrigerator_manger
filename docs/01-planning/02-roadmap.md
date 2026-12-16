@@ -1724,12 +1724,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
   - 결과: Android `testDebugUnitTest` 706개·`assembleDebug` 통과, 서버 `cargo fmt --check`·`clippy -D warnings`·`cargo test` SQLite·PostgreSQL 각 379개 통과.
 
+### Phase 136: 두 기기 동시 수정 — 수량 −/+ 차이 전송, 끝난 품목 수량·기한 수정 거절, 장소·카테고리·위치 설정 바뀐 칸만 전송, 마지막 하나 다 먹음 수량 (서버·Android)
+2026-12-15 동시 수정(분실 갱신) 검토 결과입니다. 품목 수정 시트·묶음 수정·장보기 수정은 바뀐 칸만 보내고, 남은 양 기록은 결과값이라 반복해도 안전, 끝난 품목 소비·폐기는 막힘.
+- [ ] **수량 −/+ 차이 전송(높음)**: −/+가 기기의 오래된 수량으로 계산한 절대값을 보내 다른 가족의 소비·묶음 추가와 겹치면 탭이 사라지거나 `+`가 오히려 2병을 소비로 기록 → 서버에 `quantity_delta`(음수는 선입선출 차감, 양수는 최신 묶음), 앱은 차이만 전송
+- [ ] **끝난 품목 수량·기한 수정 거절(높음)**: 다 먹은 품목에 늦게 온 PATCH가 수량을 써서 `남은 2`처럼 보이고 활동 기록이 남음 → `ACTIVE`가 아니면 수량·기한 변경 `409 ITEM_NOT_ACTIVE`(이름·메모·카테고리·사진은 그대로 허용), 앱 수정·수량·이동 요청도 오래된 상태면 다시 받기
+- [ ] **장소·카테고리 바뀐 칸만 전송(중간)**: 장소 편집이 이름·유형·부모를, 카테고리 편집이 이름·아이콘·색을 항상 보내 다른 가족의 이름 변경·이동을 되돌림 → 처음 값과 다른 칸만 전송
+- [ ] **마지막 하나 다 먹음 수량(중간)**: −로 0이 될 때 확인 후 수량 없이 소비해 그사이 다른 가족이 추가한 묶음까지 모두 소비 → 화면에 보이던 수량만큼 소비
+- [ ] **위치 설정 바뀐 칸만(낮음)**: 지역·자주 가는 마트를 항상 함께 덮어씀 → 서버는 보낸 칸만 갱신, 앱은 바뀐 칸만 전송
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 136 등록(구현 전)** — 두 기기 동시 수정 검토: 수량 −/+ 차이 전송, 끝난 품목 수량·기한 수정 거절, 장소·카테고리·위치 설정 바뀐 칸만 전송, 마지막 하나 다 먹음 수량. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 135 구현** — 사진 할당량은 사용 중(`ACTIVE`) 품목만 셈, 늦게 끝난 AI 공유 사본은 초기화·다시 고르기 뒤 붙이지 않고 삭제. (`server/src/services/media.rs`, `server/tests/phase129_abuse.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 135 등록(구현 전)** — Phase 128~134 회귀 검토: 사진 할당량이 끝난 품목까지 셈, 늦게 뜨는 AI 공유 창. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 134 구현** — Android: `유통기한 다른 병 추가`·묶음 `수정` 창과 품목 `수정` 시트(묶음 1개 이하)에서 기한을 오늘(KST)보다 이전 날짜로 정하면 저장 전 `이미 지난 날짜예요` 확인(`날짜 고치기`·`그대로 저장`, Phase 133 판정 재사용, 바꾸지 않은 지난 날짜는 묻지 않음, 저장 추적·진행 중 막기 유지). JVM 테스트 4개 추가(전체 704개). (`android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`, `docs/03-features/06-item-lots.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
