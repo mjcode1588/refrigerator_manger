@@ -1791,12 +1791,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **작은 화면 상태(낮음)**: 냉장고 이름 수정 창 입력 등이 회전에 사라짐 → `rememberSaveable`
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 141: DB 쿼리·인덱스 — 미사용 업로드 정리 `NOT EXISTS`, 끝난 품목 목록·월별 통계 인덱스, AI 진행 중 작업 인덱스, 장소 삭제 가구 조건 (서버)
+2026-12-16 DB 인덱스·쿼리 점검 결과입니다(PG 16에 6만 품목·45만 활동 기록 규모로 넣고 EXPLAIN ANALYZE). 상한 계산·중복 방지 키·보존 정리·활동 목록·리프레시 토큰 상한 쿼리는 기존 인덱스로 1ms 안팎.
+- [ ] **미사용 업로드 정리(높음)**: `NOT IN (모든 사진 키)`가 반 조인으로 바뀌지 않아 후보 500개 한 묶음에 2.3초·임시 파일, 끝난 품목 썸네일이 계속 늘어 더 느려짐 → `NOT EXISTS` 두 개로(같은 결과, 28ms)
+- [ ] **끝난 품목 목록·월별 통계 인덱스(중간)**: 끝난 품목 목록·월별 통계가 가구의 끝난 품목 전체를 읽음(6만 개에서 15~17ms, 캐시 없으면 표 전체 디스크 읽기) → 마이그레이션 `0018`에 `items(household_id, status, COALESCE(finished_at, updated_at), id)` 인덱스(0.3ms·1.1ms)
+- [ ] **AI 진행 중 작업 인덱스(낮음)**: 진행 중 작업 정리·재사용 조회가 가구 추천 기록 전체를 훑음 → `menu_recommendations(household_id, created_at) WHERE status='RUNNING'` 부분 인덱스
+- [ ] **장소 삭제 가구 조건(낮음)**: 장소 삭제 시 품목 잠금·삭제 쿼리에 가구 조건이 없어 전체 품목을 훑음 → `household_id` 조건 추가
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), 마이그레이션 이름 길이·순서
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-16**: **Phase 141 등록(구현 전)** — DB 인덱스·쿼리 점검: 미사용 업로드 정리 `NOT EXISTS`, 끝난 품목 목록·월별 통계 인덱스(마이그레이션 `0018`), AI 진행 중 작업 부분 인덱스, 장소 삭제 가구 조건. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-16**: **Phase 140 등록(구현 전)** — 앱 종료 뒤 복원 점검: 등록 중 종료 시 중복 등록 안내, 수정 시트 기준값 보존·저장 추적, AI 공유 사본 정리·사진 빠짐 안내, 작은 화면 상태. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 139 구현** — 수량 차이·`amount` 소비 연결 오류는 `다시 시도` 대신 목록 다시 받기·수량 확인 안내(`ActionRetryPolicy`), 중복 방지 키 10분 유효(등록 탭 키 포함)·창을 성공 없이 닫거나 목록을 다시 받으면 버림·`Idempotent-Replayed: true` 응답은 넣지 않고 목록 다시 받기, `냉장고에 넣기` `409 SHOPPING_ITEM_ALREADY_MOVED`는 실제로 사라진 항목만 옮긴 것으로 세고 나머지는 실패 안내, 사진 올리기만 호출 전체 시간 제한 120초. Android 760개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase139Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/network/IdempotentReplay.kt`, `android/app/src/main/java/com/fridge/manager/core/network/CallTimeoutTag.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase139PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase139RepositoryTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 139 등록(구현 전)** — Phase 136~138 회귀 검토: 수량 차이 다시 시도 이중 적용, 오래 남은 중복 방지 키, 이미 옮김 409 부분 실패, 사진 업로드 시간 제한. (`docs/01-planning/02-roadmap.md`)
