@@ -32,7 +32,6 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
-import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -135,8 +134,9 @@ class Phase138RepositoryTest {
         val calls = AtomicInteger()
         routes["POST /households/1/items"] = {
             if (calls.incrementAndGet() == 1) {
-                // 서버는 저장했지만 응답이 오지 않음(시간 초과)
-                MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                // 서버는 저장했지만 응답이 늦어 시간 초과(읽기 제한 1초보다 긴 헤더 지연).
+                // NO_RESPONSE는 모의 서버의 연결 스레드를 붙잡아 느린 CI에서 다음 연결이 거절될 수 있어 쓰지 않는다.
+                ok(itemJson(7, "우유", 1.0)).setHeadersDelay(3, TimeUnit.SECONDS)
             } else {
                 ok(itemJson(7, "우유", 1.0)).setHeader("Idempotent-Replayed", "true")
             }
