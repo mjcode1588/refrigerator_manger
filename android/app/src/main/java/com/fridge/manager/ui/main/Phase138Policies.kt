@@ -39,18 +39,34 @@ object IdempotencyKeys {
     fun keepAfterFailure(errorCode: String?): Boolean = errorCode != KEY_REUSED
 }
 
-/** Phase 138: 제출 하나의 중복 방지 키. 지문이 같으면 같은 키, 다르면 새 키. 성공·초기화하면 [clear]. */
-class IdempotencyKeyHolder(private val newKey: () -> String = IdempotencyKeys::newKey) {
+/**
+ * Phase 138: 제출 하나의 중복 방지 키. 지문이 같으면 같은 키, 다르면 새 키. 성공·초기화하면 [clear].
+ *
+ * Phase 139: 키는 만든 뒤 [ttlMs](10분) 안의 같은 내용 다시 시도에만 쓴다. 오래 남은 키로 나중에 일부러 같은 내용을
+ * 다시 만들면 서버가 예전 응답을 돌려줘 만들어지지 않기 때문이다. [keyFor] 는 시도 시작으로 보고 실패 시각을 지운다.
+ */
+class IdempotencyKeyHolder(
+    private val newKey: () -> String = IdempotencyKeys::newKey,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val ttlMs: Long = SubmissionKeyTtl.TTL_MS,
+) {
     private var key: String? = null
     private var fingerprint: String? = null
+    private var createdAtMs: Long = 0L
+    private var failedAtMs: Long? = null
 
     @Synchronized
     fun keyFor(fingerprint: String): String {
         val current = key
-        if (current != null && this.fingerprint == fingerprint) return current
+        val nowMs = now()
+        failedAtMs = null
+        if (current != null && this.fingerprint == fingerprint && SubmissionKeyTtl.isReusable(createdAtMs, nowMs, ttlMs)) {
+            return current
+        }
         val created = newKey()
         key = created
         this.fingerprint = fingerprint
+        createdAtMs = nowMs
         return created
     }
 
@@ -58,26 +74,41 @@ class IdempotencyKeyHolder(private val newKey: () -> String = IdempotencyKeys::n
     fun clear() {
         key = null
         fingerprint = null
+        failedAtMs = null
     }
 
     @Synchronized
     fun currentKey(): String? = key
 
-    /** 실패 뒤: [IdempotencyKeys.keepAfterFailure] 가 아니면 버린다. */
+    /** Phase 139: 마지막 시도가 실패로 끝난 시각(진행 중이거나 실패가 없으면 `null`). */
+    @Synchronized
+    fun failedAt(): Long? = failedAtMs
+
+    @Synchronized
+    private fun markFailed() {
+        if (key != null) failedAtMs = now()
+    }
+
+    /** 실패 뒤: [IdempotencyKeys.keepAfterFailure] 가 아니면 버리고, 남기면 실패 시각을 적는다. */
     fun onFailure(errorCode: String?) {
-        if (!IdempotencyKeys.keepAfterFailure(errorCode)) clear()
+        if (IdempotencyKeys.keepAfterFailure(errorCode)) markFailed() else clear()
     }
 }
 
 /**
  * Phase 138: 창에서 여는 생성 요청(묶음 추가·일부 개봉·장보기 추가·장소 추가)의 키를 저장 이름별로 둔다.
- * 창을 닫았다 다시 열어도 같은 내용이면 같은 키(앞선 요청이 실제로 저장됐으면 서버가 처음 응답을 돌려줌).
+ *
+ * Phase 139: 같은 내용이어도 키를 만든 지 10분이 넘으면 새 키. 창이 성공 없이 닫히면 [drop], 목록을 다시 받으면
+ * 그 전에 실패로 끝난 키를 [dropSettled] 로 버린다(이후 같은 내용은 사용자가 목록을 보고 일부러 다시 만드는 것).
  */
-class SubmissionKeyStore(private val newKey: () -> String = IdempotencyKeys::newKey) {
+class SubmissionKeyStore(
+    private val newKey: () -> String = IdempotencyKeys::newKey,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
     private val holders = mutableMapOf<String, IdempotencyKeyHolder>()
 
     private fun holder(scope: String): IdempotencyKeyHolder = synchronized(holders) {
-        holders.getOrPut(scope) { IdempotencyKeyHolder(newKey) }
+        holders.getOrPut(scope) { IdempotencyKeyHolder(newKey, now) }
     }
 
     fun keyFor(scope: String, request: Any?): String = holder(scope).keyFor(IdempotencyKeys.fingerprint(request))
@@ -87,7 +118,24 @@ class SubmissionKeyStore(private val newKey: () -> String = IdempotencyKeys::new
     }
 
     fun failed(scope: String, errorCode: String?) {
-        if (!IdempotencyKeys.keepAfterFailure(errorCode)) succeeded(scope)
+        val existing = synchronized(holders) { holders[scope] } ?: return
+        existing.onFailure(errorCode)
+        if (existing.currentKey() == null) succeeded(scope)
+    }
+
+    /** Phase 139: 창이 성공 없이 닫힘 — 그 저장 이름의 키를 버린다. */
+    fun drop(scope: String) = succeeded(scope)
+
+    /**
+     * Phase 139: 목록 동기화가 성공한 뒤. [prefixes] 로 시작하는 저장 이름 중 동기화 시작([syncStartedAtMs]) 전에
+     * 실패로 끝난 키만 버린다(진행 중이거나 동기화 뒤에 실패한 키는 남김).
+     */
+    fun dropSettled(prefixes: Collection<String>, syncStartedAtMs: Long) {
+        synchronized(holders) {
+            holders.entries.removeAll { (scope, h) ->
+                prefixes.any { scope.startsWith(it) } && h.failedAt()?.let { it <= syncStartedAtMs } == true
+            }
+        }
     }
 
     fun currentKey(scope: String): String? = synchronized(holders) { holders[scope]?.currentKey() }
@@ -104,6 +152,19 @@ object SubmissionScopes {
     const val LOCATION_CREATE = "location-create"
     fun lotAdd(itemId: Long): String = "lot-add:$itemId"
     fun lotOpen(lotId: Long): String = "lot-open:$lotId"
+
+    /** Phase 139: 목록 동기화 뒤 버릴 저장 이름 앞부분(품목 목록·장보기 목록·장소 목록). */
+    val ITEM_PREFIXES = listOf("lot-add:", "lot-open:")
+    val SHOPPING_PREFIXES = listOf("shopping:")
+    val LOCATION_PREFIXES = listOf(LOCATION_CREATE)
+
+    /** Phase 139: 창 저장 이름([SaveKeys]·[LotActionKeys]) → 중복 방지 키 저장 이름. 생성 창이 아니면 `null`. */
+    fun forSaveKey(saveKey: String): String? = when {
+        saveKey == SaveKeys.SHOPPING_CREATE || saveKey == SaveKeys.SHOPPING_QUICK_ADD -> shoppingCreate(saveKey)
+        saveKey == LOCATION_CREATE -> LOCATION_CREATE
+        saveKey.startsWith("lot-add:") || saveKey.startsWith("lot-open:") -> saveKey
+        else -> null
+    }
 }
 
 /**
@@ -170,7 +231,7 @@ data class RetryPrompt(val id: Long, val message: String, val retry: () -> Unit)
     }
 }
 
-/** Phase 138: 다시 시도해도 안전한 연결 오류(끊김·시간 초과)인지. */
+/** Phase 138: 다시 시도할 만한 연결 오류(끊김·시간 초과)인지. 동작이 다시 보내도 안전한지는 Phase 139 [ActionRetryPolicy]. */
 object ConnectivityRetry {
     fun isRetryable(err: Throwable): Boolean = err is IOException
 }

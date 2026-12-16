@@ -234,7 +234,7 @@ class MainActivity : ComponentActivity() {
                 // Phase 138: 품목 동작(소비·폐기·이동·삭제) 진행 중 이름도 함께 넘겨 화면이 버튼을 막는다([ItemActionKeys])
                 val inFlightItemActions by vm.inFlightItemActions.collectAsStateWithLifecycle()
                 val saveState = remember(inFlightSaves, inFlightItemActions, saveResults, vm) {
-                    SaveRequestUiState(inFlightSaves + inFlightItemActions, saveResults, vm::consumeSaveResult)
+                    SaveRequestUiState(inFlightSaves + inFlightItemActions, saveResults, vm::consumeSaveResult, vm::dropSubmissionKeyForSave)
                 }
                 // Phase 138: 사용 중 오프라인 표시
                 val isOnline by vm.isOnline.collectAsStateWithLifecycle()

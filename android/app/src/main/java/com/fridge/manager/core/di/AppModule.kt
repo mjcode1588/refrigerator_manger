@@ -12,6 +12,7 @@ import com.fridge.manager.core.database.ShoppingItemDao
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.AuthInterceptor
 import com.fridge.manager.core.network.DiagnosticInterceptor
+import com.fridge.manager.core.network.PerCallTimeout
 import com.fridge.manager.core.network.ResilientDns
 import com.fridge.manager.core.network.TokenAuthenticator
 import dagger.Module
@@ -178,7 +179,8 @@ object AppModule {
     fun provideApiService(okHttpClient: OkHttpClient, json: Json): ApiService {
         return Retrofit.Builder()
             .baseUrl(BuildConfig.API_BASE_URL)
-            .client(okHttpClient)
+            // Phase 139: `@Tag CallTimeoutTag` 가 붙은 요청(사진 올리기)만 호출 전체 시간 제한을 늘린다
+            .callFactory(PerCallTimeout.callFactory(okHttpClient))
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(ApiService::class.java)

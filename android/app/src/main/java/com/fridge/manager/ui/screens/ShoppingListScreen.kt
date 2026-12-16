@@ -948,6 +948,11 @@ private fun ShoppingItemEditorBottomSheet(
     // Phase 116: 저장을 눌러 결과를 기다리는 중(회전에 저장). 버튼은 뷰모델의 진행 중 표시로 막는다
     var awaitingResult by rememberSaveable(itemKey) { mutableStateOf(false) }
     val saving = saveState.isSaving(saveKey)
+    // Phase 139: 성공 없이 닫으면 이 창의 중복 방지 키를 버린다(다시 열어 같은 내용을 만들면 새 요청)
+    val closeWithoutSave: () -> Unit = {
+        saveState.dropSubmission(saveKey)
+        onDismiss()
+    }
     SaveResultEffect(saveKey, awaitingResult, saveState) { error ->
         awaitingResult = false
         val outcome = ItemEditSaveOutcome.of(error)
@@ -960,7 +965,7 @@ private fun ShoppingItemEditorBottomSheet(
     val canSave = name.trim().isNotEmpty() && parsedQty != null && !saving
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = closeWithoutSave,
         sheetState = sheetState,
         containerColor = FreshKitchenColors.SurfaceWhite,
         shape = FreshKitchenShapes.Sheet,

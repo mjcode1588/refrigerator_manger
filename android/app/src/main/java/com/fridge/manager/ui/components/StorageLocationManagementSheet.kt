@@ -455,6 +455,11 @@ private fun LocationEditorDialog(
     // Phase 116: 저장을 눌러 결과를 기다리는 중(회전에 저장). 버튼은 뷰모델의 진행 중 표시로 막는다
     var awaitingResult by rememberSaveable(key) { mutableStateOf(false) }
     val saving = saveState.isSaving(saveKey)
+    // Phase 139: 성공 없이 닫으면 이 창의 중복 방지 키를 버린다(다시 열어 같은 내용을 만들면 새 요청)
+    val closeWithoutSave: () -> Unit = {
+        saveState.dropSubmission(saveKey)
+        onDismiss()
+    }
     SaveResultEffect(saveKey, awaitingResult, saveState) { error ->
         awaitingResult = false
         if (EditorDialogResult.shouldClose(error)) onSaved() else saveError = error
@@ -466,7 +471,7 @@ private fun LocationEditorDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = closeWithoutSave,
         containerColor = FreshKitchenColors.SurfaceWhite,
         title = { Text(if (initial == null) "보관 장소 추가" else "보관 장소 수정") },
         text = {
@@ -661,7 +666,7 @@ private fun LocationEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = closeWithoutSave) {
                 Text("취소")
             }
         },

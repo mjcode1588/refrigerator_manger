@@ -635,6 +635,13 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(741개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 오프라인 띠·진행 중 버튼·`다시 시도` 스낵바와 `냉장고에 넣기`·AI 추천 이어 보기(뷰모델 흐름)는 실기기 확인(Compose UI·뷰모델 테스트 의존성 없음).
 
+### 3.57 Phase 136~138 회귀 보완 테스트 (Phase 139, `src/test`)
+
+- **`Phase139PoliciesTest`(14개, 순수 JVM)**: `ActionRetryPolicy` — 수량 차이·`amount` 소비(남은 양이 함께 와도)는 다시 시도 안전하지 않음, 남은 양·다 먹음 소비·폐기·삭제·이동은 안전, 소비 종류 판정, 목록 다시 받기 안내 문구. `SubmissionKeyTtl` 경계(10분·시계 뒤로 감). `IdempotencyKeyHolder` — 10분 안 같은 내용만 같은 키, 실패 시각 기록·다시 시도 시작 때 지움. `SubmissionKeyStore` — 창 닫기 `drop`, 저장 이름별 유효 시간, `dropSettled`(동기화 시작 전에 실패한 키만 버리고 진행 중·동기화 뒤 실패·다른 목록 키는 유지). `SubmissionScopes.forSaveKey`. `AlreadyMovedChunk.split`(사라진 항목만 옮김, 목록 못 받으면 0개)·부분 실패 문구. `IdempotentReplay` 머리글 판정. `PerCallTimeout.callFactory`가 `CallTimeoutTag`가 있는 요청만 120초.
+- **`Phase139RepositoryTest`(5개, Robolectric·MockWebServer)**: 장보기 추가 응답이 `Idempotent-Replayed: true`면 응답 항목을 넣지 않고 목록을 다시 받음, 처음 응답은 목록 없이 바로 넣음, 품목 등록 재생 응답도 목록 다시 받기·목록을 못 받으면 응답을 넣음, 클라이언트 전체 시간 제한 1초에서 태그(5초) 업로드는 1.5초 지연에도 성공하고 태그 없는 요청은 시간 초과.
+- **실행**: Android `gradle -p android testDebugUnitTest`(760개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 수량·`amount` 소비 실패 안내, 창 닫기 키 버리기, `냉장고에 넣기` 부분 실패 흐름(뷰모델)은 실기기 확인(Compose UI·뷰모델 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -714,6 +721,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 139 반영(Android)** — 3.57절 신설(`Phase139PoliciesTest` 14개·`Phase139RepositoryTest` 5개: 다시 시도 안전 판정, 중복 방지 키 유효 시간·버리기, 이미 옮김 409 나누기, 재생 응답 목록 다시 받기, 사진 올리기 시간 제한). 전체 `testDebugUnitTest` 760개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase139PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase139RepositoryTest.kt`)
 - **2026-12-15**: **Phase 138 반영(Android)** — 3.56절 신설(`Phase138PoliciesTest` 11개·`Phase138RepositoryTest` 7개: 중복 방지 키 전송·다시 시도 같은 키, 오프라인 막기, 서버 장애 문구, 품목 동작 진행 표시, 냉장고에 넣기 복구, 삭제 404, AI 추천 이어 보기). 전체 `testDebugUnitTest` 741개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase138PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`)
 - **2026-12-15**: **Phase 137 반영** — 3.55절 신설(통합 10개 `phase137_idempotency.rs`, 단위 2개 `idempotency.rs`: 생성 요청 중복 방지 키 재생·다른 요청 거절·실패 뒤 재시도·처리 중 충돌·동시 요청·정리, AI 추천 진행 중 작업 재사용). 서버 SQLite·PostgreSQL 각 391개 통과. (`server/tests/phase137_idempotency.rs`, `server/src/idempotency.rs`)
 - **2026-12-15**: **Phase 136 반영** — 3.54절 추가: 서버 `phase136_concurrency.rs`(5개, 수량 차이·끝난 품목 수정 거절·위치 설정 부분 수정), `item_lots.rs` 끝난 품목 PATCH 수량 검사를 `409`로 갱신, Android `Phase136PoliciesTest`(12개)·`Phase136RepositoryTest`(5개). 서버 SQLite·PostgreSQL 각 384개, Android 723개 통과. (`server/tests/phase136_concurrency.rs`, `server/tests/item_lots.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase136PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase136RepositoryTest.kt`)

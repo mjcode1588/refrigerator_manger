@@ -10,6 +10,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Tag
 import retrofit2.http.Url
 import okhttp3.RequestBody
 
@@ -121,7 +122,7 @@ interface ApiService {
         @Path("householdId") householdId: Long,
         @Body body: CreateLocationRequest,
         @Header("Idempotency-Key") idempotencyKey: String? = null,
-    ): LocationNodeDto
+    ): Response<LocationNodeDto>
 
     @PATCH("households/{householdId}/locations/{locationId}")
     suspend fun updateLocation(
@@ -166,10 +167,12 @@ interface ApiService {
         @Body body: PhotoUploadUrlRequest,
     ): PhotoUploadUrlResponse
 
+    /** Phase 139: 사진 올리기는 메인 클라이언트의 전체 시간 제한(45초) 대신 [CallTimeoutTag.UPLOAD](120초). */
     @PUT
     suspend fun uploadMediaBytes(
         @Url uploadUrl: String,
         @Body body: RequestBody,
+        @Tag timeout: CallTimeoutTag = CallTimeoutTag.UPLOAD,
     )
 
     @POST("households/{householdId}/items")
@@ -177,7 +180,7 @@ interface ApiService {
         @Path("householdId") householdId: Long,
         @Body body: CreateItemRequest,
         @Header("Idempotency-Key") idempotencyKey: String? = null,
-    ): ItemDto
+    ): Response<ItemDto>
 
     @PATCH("households/{householdId}/items/{itemId}")
     suspend fun updateItem(
@@ -206,7 +209,7 @@ interface ApiService {
         @Path("itemId") itemId: Long,
         @Body body: CreateItemLotRequest,
         @Header("Idempotency-Key") idempotencyKey: String? = null,
-    ): ItemDto
+    ): Response<ItemDto>
 
     @POST("households/{householdId}/items/{itemId}/lots/{lotId}/consume")
     suspend fun consumeItemLot(
@@ -223,7 +226,7 @@ interface ApiService {
         @Path("lotId") lotId: Long,
         @Body body: OpenItemLotRequest = OpenItemLotRequest(),
         @Header("Idempotency-Key") idempotencyKey: String? = null,
-    ): ItemDto
+    ): Response<ItemDto>
 
     @PATCH("households/{householdId}/items/{itemId}/lots/{lotId}")
     suspend fun updateItemLot(
@@ -256,7 +259,7 @@ interface ApiService {
         @Path("householdId") householdId: Long,
         @Body body: CreateShoppingItemRequest,
         @Header("Idempotency-Key") idempotencyKey: String? = null,
-    ): ShoppingItemDto
+    ): Response<ShoppingItemDto>
 
     @PATCH("households/{householdId}/shopping-items/{shoppingItemId}")
     suspend fun updateShoppingItem(

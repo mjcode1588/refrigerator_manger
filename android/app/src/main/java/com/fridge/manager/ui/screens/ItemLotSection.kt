@@ -575,6 +575,11 @@ internal fun OpenLotDialog(
     }
     val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
+    // Phase 139: 성공 없이 닫으면 이 창의 중복 방지 키를 버린다(다시 열어 같은 내용을 만들면 새 요청)
+    val closeWithoutSave: () -> Unit = {
+        saveState.dropSubmission(saveKey)
+        onDismiss()
+    }
 
     val choice: OpenExpiryChoice = when (mode) {
         OpenExpiryMode.KEEP -> OpenExpiryChoice.KeepOriginal
@@ -586,7 +591,7 @@ internal fun OpenLotDialog(
         ?.let { ItemLots.shortDate(today.plusDays(it.toLong()).toString()) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = closeWithoutSave,
         containerColor = FreshKitchenColors.SurfaceWhite,
         shape = FreshKitchenShapes.Card,
         title = {
@@ -687,7 +692,7 @@ internal fun OpenLotDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    onClick = onDismiss,
+                    onClick = closeWithoutSave,
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FreshKitchenColors.SurfaceMuted,
@@ -986,6 +991,11 @@ internal fun AddLotDialog(
     }
     val saving = saveState.isSaving(saveKey)
     val hasExpiry = expiryType != ItemLots.EXPIRY_NONE
+    // Phase 139: 성공 없이 닫으면 이 창의 중복 방지 키를 버린다(다시 열어 같은 내용을 만들면 새 요청)
+    val closeWithoutSave: () -> Unit = {
+        saveState.dropSubmission(saveKey)
+        onDismiss()
+    }
 
     fun submit(confirmed: Boolean) {
         when (val result = ItemLots.buildAddLotInput(quantityText, expiryText, memoText, expiryType)) {
@@ -1006,7 +1016,7 @@ internal fun AddLotDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = closeWithoutSave,
         containerColor = FreshKitchenColors.SurfaceWhite,
         shape = FreshKitchenShapes.Card,
         title = { Text(AddLotEntryPolicy.LABEL, style = MaterialTheme.typography.titleLarge) },
@@ -1046,7 +1056,7 @@ internal fun AddLotDialog(
                 Text(if (saving) "추가 중…" else "추가", fontWeight = FontWeight.Bold)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+        dismissButton = { TextButton(onClick = closeWithoutSave) { Text("취소") } },
     )
 
     pastConfirmDate?.let { date ->

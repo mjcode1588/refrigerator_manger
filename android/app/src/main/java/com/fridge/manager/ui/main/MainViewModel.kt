@@ -755,8 +755,10 @@ class MainViewModel @Inject constructor(
     }
 
     /**
-     * Phase 138: 품목 동작 실패 안내. 연결 오류(끊김·시간 초과)면 `다시 시도` 스낵바로 같은 동작을 다시 실행할 수 있게 한다
-     * (소비는 남은 양·양, 삭제는 `404` 성공, 수량은 차이라 다시 보내도 안전).
+     * Phase 138: 품목 동작 실패 안내. 연결 오류(끊김·시간 초과)면 `다시 시도` 스낵바로 같은 동작을 다시 실행할 수 있게 한다.
+     * 다시 보내도 결과가 같은 동작(남은 양·다 먹음 소비, 폐기, `404` 를 성공으로 보는 삭제, 이동)에만 쓴다.
+     * Phase 139: 수량 차이(`quantity_delta`)·`amount` 소비는 시간 초과 뒤 실제로 저장됐으면 다시 보낼 때 두 번 적용되므로
+     * 여기 대신 [reportNonRetryableFailure] 를 쓴다([ActionRetryPolicy]).
      */
     private fun reportActionFailure(err: Throwable, fallback: String, retry: () -> Unit) {
         val text = readableError(err, fallback)
@@ -765,6 +767,20 @@ class MainViewModel @Inject constructor(
         } else {
             _message.value = text
         }
+    }
+
+    /**
+     * Phase 139: 다시 보내면 두 번 적용되는 동작([ActionRetryPolicy.isRetrySafe] 가 아님)의 실패 안내. 연결 오류면
+     * `다시 시도` 없이 품목 목록을 다시 받고 `목록을 새로 받았어요. 수량을 확인해 주세요.` 를 덧붙인다.
+     */
+    private suspend fun reportNonRetryableFailure(err: Throwable, fallback: String, householdId: Long) {
+        val text = readableError(err, fallback)
+        if (!ConnectivityRetry.isRetryable(err)) {
+            _message.value = text
+            return
+        }
+        val refreshed = runCatchingCancellable { repository.syncItems(householdId) }.isSuccess
+        _message.value = ActionRetryPolicy.nonRetryableMessage(text, refreshed)
     }
 
     /** Phase 138: [key] 가 진행 중이면 무시하고, 아니면 진행 중으로 표시한 채 [block] 을 실행한다. */
@@ -1049,6 +1065,8 @@ class MainViewModel @Inject constructor(
                     var coreFailureReason: String? = null
                     var membershipChanged = false
                     try {
+                        // Phase 139: 이 시각 전에 실패로 끝난 중복 방지 키는 목록을 받은 뒤 버린다
+                        val syncStartedAtMs = System.currentTimeMillis()
                         // 1단계: 냉장고·장보기 핵심 데이터만 병렬 동기화 (개별 10초 / 전체 12초 하드 타임아웃)
                         withTimeout(CORE_REFRESH_TIMEOUT_MS) {
                             supervisorScope {
@@ -1079,6 +1097,13 @@ class MainViewModel @Inject constructor(
                                 recordStepTimeoutIfNeeded("items", itemsResult)
                                 recordStepTimeoutIfNeeded("categories", categoriesResult)
                                 recordStepTimeoutIfNeeded("shopping", shoppingResult)
+
+                                // Phase 139: 목록을 받았으면 사용자가 결과를 보고 다시 만들 수 있으니 그 전에 실패한 키를 버린다
+                                if (locResult.isSuccess) dropSettledSubmissionKeys(SubmissionScopes.LOCATION_PREFIXES, syncStartedAtMs)
+                                if (itemsResult.isSuccess) dropSettledSubmissionKeys(SubmissionScopes.ITEM_PREFIXES, syncStartedAtMs)
+                                if (shoppingResult.isSuccess) {
+                                    dropSettledSubmissionKeys(SubmissionScopes.SHOPPING_PREFIXES, syncStartedAtMs)
+                                }
 
                                 // Phase 84: 가구 목록에 현재 가구가 없거나 동기화가 403 이면(내보내짐) 가구를 다시 확인한다
                                 val forbidden = isForbidden(locResult.exceptionOrNull()) ||
@@ -2041,7 +2066,10 @@ class MainViewModel @Inject constructor(
         }.onSuccess {
             // Phase 53: 변경 이력 새로고침 실패를 수량 변경 실패로 표시하지 않는다
             refreshActivitiesQuietly(hhId)
-        }.onFailure { reportActionFailure(it, "수량 변경에 실패했습니다.") { adjustQuantity(item, delta) } }
+        }.onFailure {
+            // Phase 139: 차이는 다시 보내면 또 더해지므로 `다시 시도` 대신 목록을 다시 받아 안내한다
+            reportNonRetryableFailure(it, "수량 변경에 실패했습니다.", hhId)
+        }
     }
 
     fun consumeItem(
@@ -2085,7 +2113,12 @@ class MainViewModel @Inject constructor(
                 }
             }
         }.onFailure {
-            reportActionFailure(it, "소비 처리에 실패했습니다.") { consumeItem(itemId, amount, remainingQuantity, note) }
+            // Phase 139: `amount` 소비는 다시 보내면 또 빼므로 `다시 시도` 를 주지 않는다(남은 양·다 먹음은 그대로)
+            if (ActionRetryPolicy.isRetrySafe(ActionRetryPolicy.consumeKind(amount, remainingQuantity))) {
+                reportActionFailure(it, "소비 처리에 실패했습니다.") { consumeItem(itemId, amount, remainingQuantity, note) }
+            } else {
+                reportNonRetryableFailure(it, "소비 처리에 실패했습니다.", hhId)
+            }
         }
     }
 
@@ -2212,9 +2245,20 @@ class MainViewModel @Inject constructor(
         withSubmissionKey(hhId, SubmissionScopes.lotAdd(itemId), lot) { key -> repository.addItemLot(hhId, itemId, lot, key) }
     }
 
+    /** Phase 139: 생성 창이 성공 없이 닫힘 — 그 창의 중복 방지 키를 버린다(다시 열어 만들면 새 요청). */
+    fun dropSubmissionKeyForSave(saveKey: String) {
+        SubmissionScopes.forSaveKey(saveKey)?.let { submissionKeys.drop(it) }
+    }
+
+    /** Phase 139: 목록 동기화 성공 뒤 그 전에 실패로 끝난 키를 버린다. */
+    private fun dropSettledSubmissionKeys(prefixes: List<String>, syncStartedAtMs: Long) {
+        submissionKeys.dropSettled(prefixes, syncStartedAtMs)
+    }
+
     /**
      * Phase 138: [scope] 의 중복 방지 키로 [block] 을 실행한다. 같은 내용([request])이면 다시 시도해도 같은 키,
      * 성공하면 키를 지우고 실패하면 남긴다(`422 IDEMPOTENCY_KEY_REUSED` 면 지움).
+     * Phase 139: 남긴 키는 만든 지 10분 안의 같은 내용에만 다시 쓰고, 창을 닫거나 목록을 다시 받으면 버린다.
      */
     private suspend fun <T> withSubmissionKey(
         householdId: Long,
@@ -2365,8 +2409,12 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         _isShoppingRefreshing.value = true
         try {
+            val syncStartedAtMs = System.currentTimeMillis()
             runStepWithTimeout {
                 repository.getShoppingItems(hhId)
+            }.onSuccess {
+                // Phase 139: 목록을 다시 받았으면 그 전에 실패한 장보기 추가 키를 버린다
+                dropSettledSubmissionKeys(SubmissionScopes.SHOPPING_PREFIXES, syncStartedAtMs)
             }.onFailure { _message.value = formatSyncFailureReason(it) }
         } finally {
             _isShoppingRefreshing.value = false
@@ -2525,20 +2573,31 @@ class MainViewModel @Inject constructor(
         // 오류의 품목 이름을 찾도록 보내기 전 이름을 기억한다(앞 묶음이 성공하면 목록에서 빠짐)
         val namesById = shoppingItems.value.associate { it.id to it.name }
         // Phase 138: 시간 초과 뒤 다시 보낸 묶음이 이미 옮겨졌으면(`409 SHOPPING_ITEM_ALREADY_MOVED`) 넣은 것으로 보고 다음 묶음을 보낸다
+        // Phase 139: 서버는 그 묶음 전체를 되돌리므로 장보기 목록을 다시 받아 실제로 사라진 항목만 옮긴 것으로 센다.
+        // 남은 항목이 있으면 거기서 멈추고 실패로 안내한다(시트는 열어 둠).
         var alreadyMovedCount = 0
         val result = ShoppingMoveChunks.run(entries) { chunk ->
             try {
                 repository.moveShoppingItemsToInventory(hhId, chunk, syncAfter = false)
             } catch (err: HttpException) {
                 if (!InventoryMoveRecovery.isAlreadyMoved(err.code(), errorCodeOf(err))) throw err
-                alreadyMovedCount += chunk.size
+                val refreshedIds = runCatchingCancellable { repository.getShoppingItems(hhId) }
+                    .getOrNull()?.mapTo(mutableSetOf()) { it.id }
+                val split = AlreadyMovedChunk.split(chunk.map { it.shoppingItemId }, refreshedIds)
+                if (split.remainingIds.isNotEmpty()) {
+                    throw AlreadyMovedPartialException(split.movedIds.size, split.remainingIds.size)
+                }
+                alreadyMovedCount += split.movedIds.size
                 null
             }
         }
         val error = result.error
+        val partialMoved = (error as? AlreadyMovedPartialException)?.movedCount ?: 0
         val errorBody = (error as? HttpException)?.let { repository.extractErrorBody(it) }
         // Phase 138: 응답만 못 받았을 수 있으니(시간 초과·끊김) 보낸 묶음이 없어도 목록을 다시 받는다
-        if (result.sent.isNotEmpty() || InventoryMoveRecovery.shouldSync(error, errorBody?.code)) {
+        if (result.sent.isNotEmpty() || error is AlreadyMovedPartialException ||
+            InventoryMoveRecovery.shouldSync(error, errorBody?.code)
+        ) {
             repository.syncAfterInventoryMove(hhId)
             if (result.sent.isNotEmpty()) refreshActivitiesQuietly(hhId)
         }
@@ -2552,12 +2611,17 @@ class MainViewModel @Inject constructor(
         // 오류 본문은 한 번만 읽을 수 있으므로 문구와 단위 불일치 품목을 같은 본문에서 정한다
         val body = errorBody
         val mismatchId = MergeUnitMismatch.shoppingItemId(body)
-        val reason = if (body?.code == MergeUnitMismatch.CODE) {
-            MergeUnitMismatch.message(mismatchId?.let { namesById[it] })
-        } else {
-            NetworkErrorMessages.userMessage(error, body, "냉장고 입고에 실패했습니다.")
+        val reason = when {
+            error is AlreadyMovedPartialException -> AlreadyMovedChunk.REASON
+            body?.code == MergeUnitMismatch.CODE -> MergeUnitMismatch.message(mismatchId?.let { namesById[it] })
+            else -> NetworkErrorMessages.userMessage(error, body, "냉장고 입고에 실패했습니다.")
         }
-        val text = ShoppingMoveChunks.partialFailureMessage(result.sent.size, result.failed.size, reason)
+        // Phase 139: 멈춘 묶음에서 실제로 옮겨진 항목은 넣은 수에 더하고 실패 수에서 뺀다
+        val text = ShoppingMoveChunks.partialFailureMessage(
+            result.sent.size + partialMoved,
+            result.failed.size - partialMoved,
+            reason,
+        )
         _message.value = text
         return ShoppingMoveOutcome.failure(text, mismatchId)
     }

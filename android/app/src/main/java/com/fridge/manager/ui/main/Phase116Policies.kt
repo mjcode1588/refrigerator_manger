@@ -80,6 +80,8 @@ data class SaveRequestUiState(
     val inFlight: Set<String> = emptySet(),
     val results: Map<String, SaveResult> = emptyMap(),
     val consume: (key: String, token: Long) -> Unit = { _, _ -> },
+    /** Phase 139: 생성 창이 닫힐 때 그 창의 중복 방지 키를 버린다(성공 뒤에는 이미 지워져 있어 아무 일 없음). */
+    val dropSubmission: (saveKey: String) -> Unit = {},
 ) {
     fun isSaving(key: String): Boolean = key in inFlight
 

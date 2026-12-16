@@ -23,6 +23,8 @@ import com.fridge.manager.core.database.LocationEntity
 import com.fridge.manager.core.database.ShoppingItemDao
 import com.fridge.manager.core.database.ShoppingItemEntity
 import com.fridge.manager.core.media.CompressedItemPhotos
+import com.fridge.manager.core.network.CreatedResponse
+import com.fridge.manager.core.network.toCreatedOrThrow
 import com.fridge.manager.core.network.AddMissingToShoppingRequestDto
 import com.fridge.manager.core.network.AddMissingToShoppingResponseDto
 import com.fridge.manager.core.network.AiMenuStatusDto
@@ -605,6 +607,21 @@ class FridgeRepository @Inject constructor(
         }
     }
 
+    /** Phase 139: 재생된 생성 응답 뒤 목록 받기. 성공했으면 `true`(실패는 던지지 않음). */
+    private suspend fun syncSucceeded(block: suspend () -> Unit): Boolean =
+        runCatchingCancellable { block() }.onFailure {
+            android.util.Log.w(TAG, "sync after replayed create failed", it)
+        }.isSuccess
+
+    /**
+     * Phase 139: 품목을 돌려주는 생성 요청(등록·묶음 추가·일부 개봉). 재생된 응답이면 품목 목록을 다시 받고
+     * (못 받으면 응답을 넣음), 아니면 응답을 바로 넣는다.
+     */
+    private suspend fun applyCreatedItem(householdId: Long, created: CreatedResponse<ItemDto>) {
+        if (created.replayed && syncSucceeded { syncItems(householdId) }) return
+        upsertItem(householdId, created.body)
+    }
+
     suspend fun updateNickname(nickname: String): String {
         val updated = apiService.updateMe(UpdateUserMeRequest(nickname = nickname.trim()))
         tokenStorage.saveNickname(updated.nickname)
@@ -758,8 +775,10 @@ class FridgeRepository @Inject constructor(
                 sortOrder = sortOrder,
             ),
             idempotencyKey,
-        )
-        locationSyncGuard.write(householdId) { locationDao.insertAll(listOf(created.toEntity())) }
+        ).toCreatedOrThrow()
+        // Phase 139: 재생된 응답(`Idempotent-Replayed: true`)은 그사이 지워졌을 수 있어 목록을 받고, 받지 못했을 때만 넣는다
+        if (created.replayed && syncSucceeded { syncLocations(householdId) }) return
+        locationSyncGuard.write(householdId) { locationDao.insertAll(listOf(created.body.toEntity())) }
         syncQuietly("locations") { syncLocations(householdId) }
     }
 
@@ -891,8 +910,8 @@ class FridgeRepository @Inject constructor(
 
     /** Phase 138: [idempotencyKey]는 한 번의 제출에서 다시 시도해도 같은 값(Phase 137 중복 방지). */
     suspend fun createItem(householdId: Long, request: CreateItemRequest, idempotencyKey: String? = null) {
-        val created = apiService.createItem(householdId, request, idempotencyKey)
-        upsertItem(householdId, created)
+        val created = apiService.createItem(householdId, request, idempotencyKey).toCreatedOrThrow()
+        applyCreatedItem(householdId, created)
     }
 
     suspend fun updateItem(householdId: Long, itemId: Long, request: UpdateItemRequest) {
@@ -976,11 +995,11 @@ class FridgeRepository @Inject constructor(
 
     suspend fun addItemLot(householdId: Long, itemId: Long, lot: LotInput, idempotencyKey: String? = null): String {
         // Phase 117: 다른 구성원이 지운 품목이면(`404`) 목록을 다시 받아 묶음 추가·합치기 후보에서 빠지게 한다
-        val updated = refreshItemsIfStale(householdId) {
-            apiService.addItemLot(householdId, itemId, lot.toRequest(), idempotencyKey)
+        val created = refreshItemsIfStale(householdId) {
+            apiService.addItemLot(householdId, itemId, lot.toRequest(), idempotencyKey).toCreatedOrThrow()
         }
-        upsertItem(householdId, updated)
-        return updated.status
+        applyCreatedItem(householdId, created)
+        return created.body.status
     }
 
     suspend fun consumeItemLot(
@@ -1014,11 +1033,11 @@ class FridgeRepository @Inject constructor(
         input: OpenLotInput,
         idempotencyKey: String? = null,
     ): String {
-        val updated = refreshItemsIfStale(householdId) {
-            apiService.openItemLot(householdId, itemId, lotId, input.toRequest(), idempotencyKey)
+        val created = refreshItemsIfStale(householdId) {
+            apiService.openItemLot(householdId, itemId, lotId, input.toRequest(), idempotencyKey).toCreatedOrThrow()
         }
-        upsertItem(householdId, updated)
-        return updated.status
+        applyCreatedItem(householdId, created)
+        return created.body.status
     }
 
     suspend fun updateItemLot(householdId: Long, itemId: Long, lotId: Long, input: LotUpdateInput): String {
@@ -1416,7 +1435,10 @@ class FridgeRepository @Inject constructor(
         request: CreateShoppingItemRequest,
         idempotencyKey: String? = null,
     ): ShoppingItem {
-        val dto = apiService.createShoppingItem(householdId, request, idempotencyKey)
+        val created = apiService.createShoppingItem(householdId, request, idempotencyKey).toCreatedOrThrow()
+        val dto = created.body
+        // Phase 139: 재생된 응답은 그사이 지워졌을 수 있어 목록을 다시 받는다(못 받으면 아래처럼 넣음)
+        if (created.replayed && syncSucceeded { getShoppingItems(householdId) }) return dto.toDomain()
         // Phase 69: 뒤따르는 목록 새로고침이 실패해도 추가한 항목이 보이도록 바로 반영 (다시 눌러 중복 추가 방지)
         shoppingSyncGuard.write(householdId) { shoppingItemDao.insertAll(listOf(dto.toEntity())) }
         return dto.toDomain()
