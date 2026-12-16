@@ -62,7 +62,8 @@ import com.fridge.manager.ui.main.SaveKeys
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.LocationDeleteCopy
 import com.fridge.manager.ui.main.LocationDeleteFailure
-import com.fridge.manager.ui.main.LocationIconChange
+import com.fridge.manager.ui.main.LocationEditChanges
+import com.fridge.manager.ui.main.LocationEditFields
 import com.fridge.manager.ui.main.RowActionLabels
 import com.fridge.manager.ui.main.SettingsNameLimits
 import com.fridge.manager.ui.main.SheetTargetLookup
@@ -363,7 +364,7 @@ fun StorageLocationManagementBottomSheet(
             onDismiss = { showAddDialog = false },
             saveKey = SaveKeys.LOCATION_CREATE,
             saveState = saveState,
-            onConfirm = { name, storageType, icon, parentId -> onCreateLocation(parentId, name, storageType, icon) },
+            onConfirm = { edited, _ -> onCreateLocation(edited.parentId, edited.name, edited.storageType, edited.icon) },
             // Phase 114: 서버가 받아들였을 때만 닫는다(중복 이름·길이 초과면 입력을 지키고 창 안에 문구)
             onSaved = { showAddDialog = false },
         )
@@ -377,16 +378,17 @@ fun StorageLocationManagementBottomSheet(
             onDismiss = { editingLocationId = null },
             saveKey = SaveKeys.locationUpdate(target.id),
             saveState = saveState,
-            onConfirm = { name, storageType, icon, parentId ->
-                val parentChanged = parentId != target.parentId
+            onConfirm = { edited, initial ->
+                // Phase 136: 창을 처음 열었을 때의 값과 다른 칸만 보낸다(다른 가족의 이름 변경·이동을 되돌리지 않음).
+                // Phase 88: 아이콘도 바뀐 경우에만 보내고, 기본(유형 따라)으로 바꾸면 "" 로 지운다
+                val changes = LocationEditChanges.of(initial, edited)
                 onUpdateLocation(
                     target.id,
-                    parentId,
-                    parentChanged,
-                    name,
-                    storageType,
-                    // Phase 88: 바뀐 경우에만 보내고, 기본(유형 따라)으로 바꾸면 "" 로 지운다
-                    LocationIconChange.requestValue(target.icon, icon),
+                    changes.parentId,
+                    changes.changeParent,
+                    changes.name,
+                    changes.storageType,
+                    changes.icon,
                 )
             },
             onSaved = {
@@ -427,12 +429,8 @@ private fun LocationEditorDialog(
     // Phase 116: 저장 진행 중 표시·결과는 뷰모델 저장 상태에서 읽는다(회전 뒤 다시 만든 창도 같은 결과를 받음)
     saveKey: String,
     saveState: SaveRequestUiState,
-    onConfirm: (
-        name: String,
-        storageType: String,
-        icon: String?,
-        parentId: Long?,
-    ) -> Unit,
+    /** Phase 136: [edited] 지금 입력, [initial] 창을 처음 열었을 때의 값(회전에도 유지) */
+    onConfirm: (edited: LocationEditFields, initial: LocationEditFields) -> Unit,
     /** 저장 성공 — 창을 닫는다. 실패 문구는 창 안에 보여 준다. */
     onSaved: () -> Unit,
 ) {
@@ -445,6 +443,11 @@ private fun LocationEditorDialog(
         mutableStateOf(initial?.icon?.takeIf { it.isNotBlank() })
     }
     var selectedParentId by rememberSaveable(key, initialParentId) { mutableStateOf(initialParentId) }
+    // Phase 136: 처음 값(비교 기준). 열린 동안 다른 가족이 바꿔 [initial] 이 새로 와도 이 값은 그대로 둔다
+    val initialName by rememberSaveable(key) { mutableStateOf(initial?.name.orEmpty()) }
+    val initialType by rememberSaveable(key) { mutableStateOf(initial?.storageType ?: "FRIDGE") }
+    val initialIcon by rememberSaveable(key) { mutableStateOf(initial?.icon?.takeIf { it.isNotBlank() }) }
+    val initialParent by rememberSaveable(key) { mutableStateOf(initialParentId) }
     var saveError by rememberSaveable(key) { mutableStateOf<String?>(null) }
     // Phase 116: 저장을 눌러 결과를 기다리는 중(회전에 저장). 버튼은 뷰모델의 진행 중 표시로 막는다
     var awaitingResult by rememberSaveable(key) { mutableStateOf(false) }
@@ -641,7 +644,10 @@ private fun LocationEditorDialog(
                 onClick = {
                     awaitingResult = true
                     saveError = null
-                    onConfirm(name.trim(), storageType, iconKey, selectedParentId)
+                    onConfirm(
+                        LocationEditFields(name.trim(), storageType, iconKey, selectedParentId),
+                        LocationEditFields(initialName, initialType, initialIcon, initialParent),
+                    )
                 },
                 enabled = !saving && name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(

@@ -75,6 +75,10 @@ pub struct UpdateHouseholdLocationRequest {
     pub region_name: Option<String>,
     #[serde(default)]
     pub preferred_marts: Option<String>,
+    /// Phase 136: `true` 면 보낸 칸만 바꾼다 — 빠지거나 `null` 인 칸은 그대로, `""`(공백만 포함)는 지움.
+    /// 없거나 `false` 면 이전 동작(구버전 앱: 두 칸을 함께 덮어씀, 빠진 칸은 지움)을 그대로 따른다.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 impl UpdateHouseholdLocationRequest {
@@ -409,11 +413,30 @@ async fn update_household_location_settings(
     let marts = normalize(&body.preferred_marts);
     let mut tx = state.db.begin().await?;
     load_household(&mut tx, member.household_id, &member.role).await?;
-    tx.execute(
-        "UPDATE households SET region_name = $1, preferred_marts = $2 WHERE id = $3",
-        params![region, marts, member.household_id],
-    )
-    .await?;
+    if body.partial {
+        // Phase 136: 부분 수정 — 보낸 칸만 그 칸 하나씩 갱신한다(읽고 다시 쓰지 않아 동시에 다른 칸을 바꾼
+        // 가족의 값을 덮지 않음). 빠지거나 `null` 인 칸은 그대로, 빈 값은 지움.
+        if body.region_name.is_some() {
+            tx.execute(
+                "UPDATE households SET region_name = $1 WHERE id = $2",
+                params![region, member.household_id],
+            )
+            .await?;
+        }
+        if body.preferred_marts.is_some() {
+            tx.execute(
+                "UPDATE households SET preferred_marts = $1 WHERE id = $2",
+                params![marts, member.household_id],
+            )
+            .await?;
+        }
+    } else {
+        tx.execute(
+            "UPDATE households SET region_name = $1, preferred_marts = $2 WHERE id = $3",
+            params![region, marts, member.household_id],
+        )
+        .await?;
+    }
     let resp = load_household(&mut tx, member.household_id, &member.role).await?;
     tx.commit().await?;
     Ok(Json(resp))

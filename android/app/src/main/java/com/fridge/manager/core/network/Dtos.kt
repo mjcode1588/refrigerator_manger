@@ -98,6 +98,8 @@ data class JoinHouseholdRequest(
 data class UpdateHouseholdLocationRequest(
     @SerialName("region_name") val regionName: String? = null,
     @SerialName("preferred_marts") val preferredMarts: String? = null,
+    /** Phase 136: `true` 면 보낸 칸만 바꾼다(빠진 칸 그대로, `""` 는 지움). 기본값이라 `false` 는 보내지 않는다. */
+    val partial: Boolean = false,
 )
 
 @Serializable
@@ -264,6 +266,8 @@ data class UpdateItemRequest(
     val name: String? = null,
     val category: String? = null,
     val quantity: Double? = null,
+    /** Phase 136: 수량 `−`/`+` 차이. [quantity] 와 함께 보내지 않는다(서버 `422`). */
+    @SerialName("quantity_delta") val quantityDelta: Double? = null,
     val unit: String? = null,
     @SerialName("expiry_date") val expiryDate: String? = null,
     @SerialName("clear_expiry_date") val clearExpiryDate: Boolean = false,

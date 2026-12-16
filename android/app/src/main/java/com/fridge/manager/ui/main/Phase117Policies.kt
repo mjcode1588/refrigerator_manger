@@ -89,7 +89,13 @@ object LotStaleErrors {
     const val INVALID_REMAINING_QUANTITY = "INVALID_REMAINING_QUANTITY"
     const val INVALID_OPEN_QUANTITY = "INVALID_OPEN_QUANTITY"
 
-    private val STALE_422_CODES = setOf(INVALID_REMAINING_QUANTITY, INVALID_OPEN_QUANTITY)
+    /** Phase 136: 수량 `−` 차이가 그사이 줄어든 수량보다 커서 0 이하가 됨 */
+    const val INVALID_QUANTITY_DELTA = "INVALID_QUANTITY_DELTA"
+
+    /** Phase 136: 끝난 품목 수정(`409`) — 409 는 코드와 관계없이 늘 다시 받는다 */
+    const val ITEM_NOT_ACTIVE = "ITEM_NOT_ACTIVE"
+
+    private val STALE_422_CODES = setOf(INVALID_REMAINING_QUANTITY, INVALID_OPEN_QUANTITY, INVALID_QUANTITY_DELTA)
 
     fun shouldSync(httpCode: Int, errorCode: String?): Boolean = when (httpCode) {
         404, 409 -> true

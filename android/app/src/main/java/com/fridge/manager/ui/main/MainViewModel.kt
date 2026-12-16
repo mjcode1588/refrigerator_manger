@@ -1501,7 +1501,8 @@ class MainViewModel @Inject constructor(
                 householdId = hhId,
                 locationId = locationId,
                 request = UpdateLocationRequest(
-                    parentId = parentId,
+                    // Phase 136: 부모는 바꿀 때만 보낸다(서버는 `parent_id` 가 있으면 부모를 바꿈 — 다른 가족의 이동을 되돌리지 않게)
+                    parentId = parentId.takeIf { changeParent },
                     changeParent = changeParent,
                     name = name?.trim()?.takeIf { it.isNotEmpty() },
                     storageType = storageType,
@@ -1886,7 +1887,8 @@ class MainViewModel @Inject constructor(
                     // 연타로 화면 값보다 최신 수량이 먼저 줄어 여기서 0 이하가 되면 확인 없이 다 먹음 처리하지 않는다.
                     _message.value = QuantityStepDecision.STALE_MESSAGE
                 } else {
-                    repository.updateQuantity(hhId, item.id, next)
+                    // Phase 136: 계산한 절대값이 아니라 차이만 보낸다(다른 가족의 변경과 겹쳐도 서버 수량 기준)
+                    repository.updateQuantity(hhId, item.id, delta)
                 }
             }
         }.onSuccess {
@@ -1911,10 +1913,11 @@ class MainViewModel @Inject constructor(
                 remainingQuantity = remainingQuantity,
                 note = note,
             )
-        }.onSuccess {
+        }.onSuccess { status ->
             // Phase 53: 소비는 이미 성공했으므로 이력 새로고침 실패는 소비 실패로 표시하지 않는다
             refreshActivitiesQuietly(hhId)
-            val isPartial = (remainingQuantity != null && remainingQuantity > 0.0) || amount != null
+            // Phase 136: `−`로 0이 될 때 보이던 수량만 소비하면 그사이 더해진 묶음이 남을 수 있어 응답 상태로 정한다
+            val isPartial = ConsumeResultKind.isPartial(status)
             if (isPartial) {
                 _message.value = "먹고 남은 양을 기록했습니다."
             } else {

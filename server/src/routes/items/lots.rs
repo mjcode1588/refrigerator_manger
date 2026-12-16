@@ -426,14 +426,34 @@ pub fn add_to_newest(lots: &mut [LotRow], amount: Decimal) {
 
 /// `PATCH /items/{id}` 의 `quantity`·`expiry_date` 를 묶음에 반영 (4.4 호환 규칙).
 /// `new_expiry`: `Some(v)` 이면 기한을 `v` 로 바꾸려는 요청.
+/// `quantity_delta`(Phase 136, 반올림·0 아님 검증됨): 잠근 묶음 합계에 더한 값을 새 수량으로 쓴다. 음수는
+/// 수량을 줄이는 것과 같이 FIFO 차감, 양수는 최신 묶음에 더함. 결과가 0 이하면 `422 INVALID_QUANTITY_DELTA`
+/// (다 먹음은 소비 API로).
 /// 반환: 묶음이 여러 개인 품목의 수량을 줄여 FIFO 로 차감한 묶음 내역(Phase 118, 그 밖에는 빈 목록).
 pub async fn apply_item_patch_to_lots(
     tx: &mut Tx,
     item: &mut ItemRow,
     new_quantity: Option<Decimal>,
+    quantity_delta: Option<Decimal>,
     new_expiry: Option<Option<NaiveDate>>,
 ) -> AppResult<Vec<LotUsage>> {
     let originals = ensure_active_lots(tx, item).await?;
+    let new_quantity = match quantity_delta {
+        Some(delta) if !originals.is_empty() => {
+            let total: Decimal = originals.iter().map(|l| l.quantity).sum();
+            let target = q2(total + delta);
+            if target <= Decimal::ZERO {
+                return Err(AppError::new(
+                    "INVALID_QUANTITY_DELTA",
+                    "남은 수량보다 많이 뺄 수 없어요. 다 먹었으면 '다 먹음'으로 처리해 주세요.",
+                    422,
+                ));
+            }
+            check_quantity_total(&["body", "quantity_delta"], target)?;
+            Some(target)
+        }
+        _ => new_quantity,
+    };
     let expiry_changed = new_expiry.is_some_and(|e| e != item.expiry_date);
     let qty_changed = new_quantity.is_some_and(|q| q2(q) != item.quantity);
     if !expiry_changed && !qty_changed {

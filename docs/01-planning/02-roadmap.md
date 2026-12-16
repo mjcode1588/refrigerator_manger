@@ -1726,12 +1726,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 136: 두 기기 동시 수정 — 수량 −/+ 차이 전송, 끝난 품목 수량·기한 수정 거절, 장소·카테고리·위치 설정 바뀐 칸만 전송, 마지막 하나 다 먹음 수량 (서버·Android)
 2026-12-15 동시 수정(분실 갱신) 검토 결과입니다. 품목 수정 시트·묶음 수정·장보기 수정은 바뀐 칸만 보내고, 남은 양 기록은 결과값이라 반복해도 안전, 끝난 품목 소비·폐기는 막힘.
-- [ ] **수량 −/+ 차이 전송(높음)**: −/+가 기기의 오래된 수량으로 계산한 절대값을 보내 다른 가족의 소비·묶음 추가와 겹치면 탭이 사라지거나 `+`가 오히려 2병을 소비로 기록 → 서버에 `quantity_delta`(음수는 선입선출 차감, 양수는 최신 묶음), 앱은 차이만 전송
-- [ ] **끝난 품목 수량·기한 수정 거절(높음)**: 다 먹은 품목에 늦게 온 PATCH가 수량을 써서 `남은 2`처럼 보이고 활동 기록이 남음 → `ACTIVE`가 아니면 수량·기한 변경 `409 ITEM_NOT_ACTIVE`(이름·메모·카테고리·사진은 그대로 허용), 앱 수정·수량·이동 요청도 오래된 상태면 다시 받기
-- [ ] **장소·카테고리 바뀐 칸만 전송(중간)**: 장소 편집이 이름·유형·부모를, 카테고리 편집이 이름·아이콘·색을 항상 보내 다른 가족의 이름 변경·이동을 되돌림 → 처음 값과 다른 칸만 전송
-- [ ] **마지막 하나 다 먹음 수량(중간)**: −로 0이 될 때 확인 후 수량 없이 소비해 그사이 다른 가족이 추가한 묶음까지 모두 소비 → 화면에 보이던 수량만큼 소비
-- [ ] **위치 설정 바뀐 칸만(낮음)**: 지역·자주 가는 마트를 항상 함께 덮어씀 → 서버는 보낸 칸만 갱신, 앱은 바뀐 칸만 전송
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+- [x] **수량 −/+ 차이 전송(높음)**: −/+가 기기의 오래된 수량으로 계산한 절대값을 보내 다른 가족의 소비·묶음 추가와 겹치면 탭이 사라지거나 `+`가 오히려 2병을 소비로 기록 → 서버에 `quantity_delta`(음수는 선입선출 차감, 양수는 최신 묶음), 앱은 차이만 전송
+  - 결과: 품목 `PATCH`에 `quantity_delta` 추가(반올림 후 0 아님, 크기 ≤ 수량 상한). 잠근 묶음 합계에 더한 값을 새 수량으로 보고 4.4 규칙 그대로 적용 — 음수는 FIFO 차감(묶음 여러 개면 `UPDATED`에 Phase 118 `lots`), 양수는 가장 최근 묶음. `quantity`와 함께면 `422`, 결과 0 이하면 `422 INVALID_QUANTITY_DELTA`(다 먹음은 소비로), 끝난 품목은 `409 ITEM_NOT_ACTIVE`. 앱 `adjustQuantity`는 Phase 79 순서 실행기·로컬 확인(1에서 `−`면 다 먹음 확인 창)을 그대로 두고 `updateQuantity`가 `quantity_delta = ±1`만 보냄(`QuantityDeltaRequest`), `INVALID_QUANTITY_DELTA`도 목록 다시 받기 코드에 추가.
+- [x] **끝난 품목 수량·기한 수정 거절(높음)**: 다 먹은 품목에 늦게 온 PATCH가 수량을 써서 `남은 2`처럼 보이고 활동 기록이 남음 → `ACTIVE`가 아니면 수량·기한 변경 `409 ITEM_NOT_ACTIVE`(이름·메모·카테고리·사진은 그대로 허용), 앱 수정·수량·이동 요청도 오래된 상태면 다시 받기
+  - 결과: 품목이 `ACTIVE`가 아니면 `quantity`·`quantity_delta`·`expiry_date`·`clear_expiry_date`로 수량·기한을 바꾸려는 `PATCH`를 `409 ITEM_NOT_ACTIVE`("이미 다 쓰거나 버린 품목이라 수량·기한을 바꿀 수 없어요.")로 거절하고 아무것도 바꾸지 않음(지금 값과 같은 값은 변경 아님 — 구버전 앱 호환). 이름·메모·카테고리·장소·사진은 그대로 허용. 끝난 품목 PATCH 수량을 반올림 저장하던 `item_lots.rs` 검사는 `409`로 바꾸고 반올림 저장은 사용 중 품목으로 확인. 앱 `updateItem`·`updateQuantity`·`moveItem`을 `refreshItemsIfStale`로 감싸 `409`(코드 무관, `ITEM_NOT_ACTIVE` 포함)·`404`면 목록을 다시 받음.
+- [x] **장소·카테고리 바뀐 칸만 전송(중간)**: 장소 편집이 이름·유형·부모를, 카테고리 편집이 이름·아이콘·색을 항상 보내 다른 가족의 이름 변경·이동을 되돌림 → 처음 값과 다른 칸만 전송
+  - 결과: 장소·카테고리 편집 창이 처음 열었을 때의 값을 `rememberSaveable`로 따로 기억하고(열린 동안 목록이 새로 와도 그대로) 다른 칸만 보냄(`LocationEditChanges`·`CategoryEditChanges`). 장소 부모는 바뀌었을 때만 `parent_id`·`change_parent`를 보냄(서버는 `parent_id`가 있으면 부모를 바꾸므로 뷰모델도 `changeParent`가 아니면 `parent_id`를 비움), 아이콘은 Phase 88 규칙 그대로. 요청 DTO는 이미 모든 칸이 선택(`null` 기본·`encodeDefaults=false`)이라 바꾸지 않음.
+- [x] **마지막 하나 다 먹음 수량(중간)**: −로 0이 될 때 확인 후 수량 없이 소비해 그사이 다른 가족이 추가한 묶음까지 모두 소비 → 화면에 보이던 수량만큼 소비
+  - 결과: 상세 시트 `−`로 확인 창을 띄울 때 보이던 수량을 함께 기억하고(`rememberSaveable`) 확인하면 `amount = 그 수량`으로 소비(`MinusConsumeAmount`, 서버는 `amount ≥ 지금 수량`이면 전부·아니면 FIFO 일부). 명시적인 `다 먹음` 버튼은 지금처럼 양 없이 보냄. 저장소 `consumeItem`이 응답 상태를 돌려주고 뷰모델은 `ACTIVE`면 남은 양 기록, 끝났으면 소비 완료·다시 담기 안내로 정함(`ConsumeResultKind`).
+- [x] **위치 설정 바뀐 칸만(낮음)**: 지역·자주 가는 마트를 항상 함께 덮어씀 → 서버는 보낸 칸만 갱신, 앱은 바뀐 칸만 전송
+  - 결과: 위치 설정에 `partial` 추가 — `true`면 보낸 칸만 칸마다 따로 갱신(빠지거나 `null`은 그대로, `""`는 지움). 구버전 앱은 빈 칸을 아예 빼고 보내므로(빠진 칸 = 지움) `partial`이 없으면 이전 동작 그대로. 앱 `동네 · 단골 마트` 시트는 처음 값과 다른 칸만 `partial: true`로 보냄(`LocationSettingsChanges`).
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), Android JVM 단위 테스트
+  - 결과: 서버 `phase136_concurrency.rs` 5개 추가(다른 소비 뒤 `−1`, 묶음 여러 개 `+1` 최신 묶음·`−1` FIFO `lots`, `quantity`와 함께·0·결과 0 이하 `422`, 끝난 품목 수량·차이·기한 `409`·이름·메모 수정은 됨, 위치 설정 부분 수정·구버전 동작), `item_lots.rs` 끝난 품목 PATCH 수량 검사 갱신 — SQLite·PostgreSQL 각 384개 통과, `fmt`·`clippy` 통과. Android `Phase136PoliciesTest` 12개·`Phase136RepositoryTest` 5개 추가(전체 723개 통과), `assembleDebug` 성공.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1739,6 +1745,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-15**: **Phase 136 구현** — 품목 `PATCH` `quantity_delta`(앱 수량 −/+는 차이만 전송), 끝난 품목 수량·기한 수정 `409 ITEM_NOT_ACTIVE`·앱 수정·수량·이동 다시 받기, 장소·카테고리·위치 설정 바뀐 칸만 전송(위치 설정 `partial`), `−`로 마지막 하나는 보이던 수량만 소비. (`server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/households.rs`, `server/tests/phase136_concurrency.rs`, `server/tests/item_lots.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase136Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/06-item-lots.md`, `docs/03-features/01-auth-and-household.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 136 등록(구현 전)** — 두 기기 동시 수정 검토: 수량 −/+ 차이 전송, 끝난 품목 수량·기한 수정 거절, 장소·카테고리·위치 설정 바뀐 칸만 전송, 마지막 하나 다 먹음 수량. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 135 구현** — 사진 할당량은 사용 중(`ACTIVE`) 품목만 셈, 늦게 끝난 AI 공유 사본은 초기화·다시 고르기 뒤 붙이지 않고 삭제. (`server/src/services/media.rs`, `server/tests/phase129_abuse.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-15**: **Phase 135 등록(구현 전)** — Phase 128~134 회귀 검토: 사진 할당량이 끝난 품목까지 셈, 늦게 뜨는 AI 공유 창. (`docs/01-planning/02-roadmap.md`)

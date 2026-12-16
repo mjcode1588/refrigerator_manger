@@ -1484,7 +1484,7 @@ async fn finished_items_expiry_none_and_quantity_rounding() {
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
 
-    // 수량 반올림: 남은 수량 1.004 는 1.00 으로 보고 허용, 끝난 품목 PATCH 수량은 반올림 저장
+    // 수량 반올림: 남은 수량 1.004 는 1.00 으로 보고 허용, PATCH 수량은 반올림 저장
     let item = create_item(
         &app,
         hh,
@@ -1520,9 +1520,20 @@ async fn finished_items_expiry_none_and_quantity_rounding() {
         .count();
     assert_eq!(consumed, 0, "zero consume must not record CONSUMED");
     assert_eq!(get_item(&app, hh, t, id3).await["memo"], "원래 메모");
+    // Phase 136: 예전에는 끝난(폐기) 품목에도 PATCH 수량을 반올림해 저장했지만, 늦게 온 수정이 끝난 품목을
+    // `남은 5`처럼 보이게 하므로 이제 `409 ITEM_NOT_ACTIVE` 로 거절한다. 반올림 저장은 사용 중 품목으로 확인한다.
     let r = app
         .patch(
             &format!("{items}/{id}"),
+            Some(t),
+            json!({"quantity": "5.005"}),
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert_eq!(r.error_code(), "ITEM_NOT_ACTIVE");
+    let r = app
+        .patch(
+            &format!("{items}/{id3}"),
             Some(t),
             json!({"quantity": "5.005"}),
         )
@@ -1534,7 +1545,7 @@ async fn finished_items_expiry_none_and_quantity_rounding() {
     let raw: String = tx
         .fetch_one(
             "SELECT CAST(quantity AS TEXT) AS q FROM items WHERE id = $1",
-            params![id],
+            params![id3],
         )
         .await
         .unwrap()

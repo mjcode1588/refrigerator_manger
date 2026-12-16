@@ -1,6 +1,8 @@
 package com.fridge.manager.data.repository
 
 import com.fridge.manager.ui.main.LotStaleErrors
+import com.fridge.manager.ui.main.LocationSettingsChanges
+import com.fridge.manager.ui.main.QuantityDeltaRequest
 import com.fridge.manager.domain.shopping.ShoppingItemGone
 import com.fridge.manager.domain.shopping.ShoppingItemGoneException
 import com.fridge.manager.domain.shopping.ItemCachePolicy
@@ -72,7 +74,6 @@ import java.net.URI
 import java.time.Instant
 import java.time.LocalDate
 import com.fridge.manager.core.network.UpdateCategoryRequest
-import com.fridge.manager.core.network.UpdateHouseholdLocationRequest
 import com.fridge.manager.core.network.UpdateHouseholdRequest
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
@@ -889,7 +890,8 @@ class FridgeRepository @Inject constructor(
     }
 
     suspend fun updateItem(householdId: Long, itemId: Long, request: UpdateItemRequest) {
-        val updated = apiService.updateItem(householdId, itemId, request)
+        // Phase 136: 끝난 품목(`409 ITEM_NOT_ACTIVE`)·지워진 품목(`404`)이면 목록을 다시 받는다
+        val updated = refreshItemsIfStale(householdId) { apiService.updateItem(householdId, itemId, request) }
         upsertItem(householdId, updated)
     }
 
@@ -900,13 +902,21 @@ class FridgeRepository @Inject constructor(
     suspend fun currentItemQuantity(householdId: Long, itemId: Long): Double? =
         itemDao.getItem(householdId, itemId)?.takeIf { it.status == "ACTIVE" }?.quantity
 
-    suspend fun updateQuantity(householdId: Long, itemId: Long, newQuantity: Double) {
-        val updated = apiService.updateItem(householdId, itemId, UpdateItemRequest(quantity = newQuantity))
+    /**
+     * Phase 136: 수량 `−`/`+` 는 차이([delta])만 보낸다. 서버가 잠근 지금 수량에 더하므로 다른 가족의 소비·묶음 추가와
+     * 겹쳐도 사라지거나 반대로 기록되지 않는다. 결과가 0 이하면 `422 INVALID_QUANTITY_DELTA`(목록 다시 받기).
+     */
+    suspend fun updateQuantity(householdId: Long, itemId: Long, delta: Double) {
+        val updated = refreshItemsIfStale(householdId) {
+            apiService.updateItem(householdId, itemId, QuantityDeltaRequest.of(delta))
+        }
         upsertItem(householdId, updated)
     }
 
     suspend fun moveItem(householdId: Long, itemId: Long, newLocationId: Long) {
-        val updated = apiService.updateItem(householdId, itemId, UpdateItemRequest(locationId = newLocationId))
+        val updated = refreshItemsIfStale(householdId) {
+            apiService.updateItem(householdId, itemId, UpdateItemRequest(locationId = newLocationId))
+        }
         upsertItem(householdId, updated)
     }
 
@@ -916,7 +926,7 @@ class FridgeRepository @Inject constructor(
         amount: Double? = null,
         remainingQuantity: Double? = null,
         note: String? = null,
-    ) {
+    ): String {
         val updated = refreshItemsIfStale(householdId) {
             apiService.consumeItem(
                 householdId,
@@ -929,6 +939,8 @@ class FridgeRepository @Inject constructor(
             )
         }
         upsertItem(householdId, updated)
+        // Phase 136: 화면은 남은 양 기록(`ACTIVE`)인지 다 먹음인지 응답 상태로 정한다
+        return updated.status
     }
 
     suspend fun discardItem(householdId: Long, itemId: Long) {
@@ -1473,6 +1485,9 @@ class FridgeRepository @Inject constructor(
         }
     }
 
+    /**
+     * Phase 136: 바뀐 칸만 보낸다. 각 값은 `null` = 그대로, `""` = 지움, 그 밖 = 새 값([LocationSettingsChanges]).
+     */
     suspend fun updateHouseholdLocationSettings(
         householdId: Long,
         regionName: String?,
@@ -1480,10 +1495,7 @@ class FridgeRepository @Inject constructor(
     ): HouseholdInfo {
         val dto = apiService.updateHouseholdLocationSettings(
             householdId = householdId,
-            body = UpdateHouseholdLocationRequest(
-                regionName = regionName?.trim()?.takeIf { it.isNotEmpty() },
-                preferredMarts = preferredMarts?.trim()?.takeIf { it.isNotEmpty() },
-            ),
+            body = LocationSettingsChanges(regionName, preferredMarts).toRequest(),
         )
         return HouseholdInfo(
             id = dto.id,

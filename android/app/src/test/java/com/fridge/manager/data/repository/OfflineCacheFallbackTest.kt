@@ -252,7 +252,7 @@ class OfflineCacheFallbackTest {
         seedItems()
         server.shutdown()
 
-        assertFailsWith<IOException> { runBlocking { repository.updateQuantity(hh, itemId = 2, newQuantity = 0.5) } }
+        assertFailsWith<IOException> { runBlocking { repository.updateQuantity(hh, itemId = 2, delta = -1.0) } }
 
         val kimchi = repository.observeActiveItems(hh).first().single { it.id == 2L }
         assertEquals(2.0, kimchi.quantity, 0.0)

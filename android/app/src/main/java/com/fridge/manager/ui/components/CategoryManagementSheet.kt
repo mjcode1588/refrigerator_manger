@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
+import com.fridge.manager.ui.main.CategoryEditChanges
+import com.fridge.manager.ui.main.CategoryEditFields
 import com.fridge.manager.ui.main.EditorDialogResult
 import com.fridge.manager.ui.main.SaveKeys
 import com.fridge.manager.ui.main.SaveRequestUiState
@@ -264,7 +266,7 @@ fun CategoryManagementBottomSheet(
             onDismiss = { showAddDialog = false },
             saveKey = SaveKeys.CATEGORY_CREATE,
             saveState = saveState,
-            onConfirm = { name, icon, colorHex -> onCreateCategory(name, icon, colorHex) },
+            onConfirm = { edited, _ -> onCreateCategory(edited.name, edited.icon, edited.colorHex) },
             // Phase 114: 서버가 받아들였을 때만 닫는다(중복 이름·길이 초과면 입력을 지키고 창 안에 문구)
             onSaved = { showAddDialog = false },
         )
@@ -276,7 +278,11 @@ fun CategoryManagementBottomSheet(
             onDismiss = { editingCategoryId = null },
             saveKey = SaveKeys.categoryUpdate(target.id),
             saveState = saveState,
-            onConfirm = { name, icon, colorHex -> onUpdateCategory(target.id, name, icon, colorHex) },
+            onConfirm = { edited, initial ->
+                // Phase 136: 창을 처음 열었을 때의 값과 다른 칸만 보낸다(다른 가족의 이름·아이콘·색 변경을 되돌리지 않음)
+                val changes = CategoryEditChanges.of(initial, edited)
+                onUpdateCategory(target.id, changes.name, changes.icon, changes.colorHex)
+            },
             onSaved = {
                 if (EditorDialogResult.shouldCloseEdit(null, editingCategoryId, target.id)) editingCategoryId = null
             },
@@ -373,7 +379,8 @@ private fun CategoryEditorDialog(
     // Phase 116: 저장 진행 중 표시·결과는 뷰모델 저장 상태에서 읽는다(회전 뒤 다시 만든 창도 같은 결과를 받음)
     saveKey: String,
     saveState: SaveRequestUiState,
-    onConfirm: (name: String, icon: String?, colorHex: String?) -> Unit,
+    /** Phase 136: [edited] 지금 입력, [initial] 창을 처음 열었을 때의 값(회전에도 유지) */
+    onConfirm: (edited: CategoryEditFields, initial: CategoryEditFields) -> Unit,
     /** 저장 성공 — 창을 닫는다. 실패 문구는 창 안에 보여 준다. */
     onSaved: () -> Unit,
 ) {
@@ -382,6 +389,10 @@ private fun CategoryEditorDialog(
     var name by rememberSaveable(key) { mutableStateOf(initial?.name.orEmpty()) }
     var selectedIcon by rememberSaveable(key) { mutableStateOf(initial?.icon ?: "label") }
     var selectedColor by rememberSaveable(key) { mutableStateOf(initial?.colorHex ?: "#00685F") }
+    // Phase 136: 처음 값(비교 기준). 열린 동안 다른 가족이 바꿔 [initial] 이 새로 와도 이 값은 그대로 둔다
+    val initialName by rememberSaveable(key) { mutableStateOf(initial?.name.orEmpty()) }
+    val initialIcon by rememberSaveable(key) { mutableStateOf(initial?.icon ?: "label") }
+    val initialColor by rememberSaveable(key) { mutableStateOf(initial?.colorHex ?: "#00685F") }
     var saveError by rememberSaveable(key) { mutableStateOf<String?>(null) }
     // Phase 116: 저장을 눌러 결과를 기다리는 중(회전에 저장). 버튼은 뷰모델의 진행 중 표시로 막는다
     var awaitingResult by rememberSaveable(key) { mutableStateOf(false) }
@@ -502,7 +513,10 @@ private fun CategoryEditorDialog(
                 onClick = {
                     awaitingResult = true
                     saveError = null
-                    onConfirm(name.trim(), selectedIcon, selectedColor)
+                    onConfirm(
+                        CategoryEditFields(name.trim(), selectedIcon, selectedColor),
+                        CategoryEditFields(initialName, initialIcon, initialColor),
+                    )
                 },
                 enabled = !saving && name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(

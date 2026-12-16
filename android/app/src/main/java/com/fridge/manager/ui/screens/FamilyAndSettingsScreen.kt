@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.clipboard.copySensitiveText
+import com.fridge.manager.ui.main.LocationSettingsChanges
 import com.fridge.manager.ui.main.SensitiveClipPolicy
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
@@ -137,6 +138,7 @@ fun FamilyAndSettingsScreen(
     // Phase 93: 지금 저장된 값을 바꾸는 변환(연속 변경이 서로 덮어쓰지 않게)
     onUpdateNotificationSettings: ((NotificationSettings) -> NotificationSettings) -> Unit,
     // Phase 93: 마지막 인자는 결과 콜백(성공 `null`, 실패 문구) — 성공했을 때만 시트를 닫는다
+    // Phase 136: 지역·마트는 `null` = 그대로, `""` = 지움(바뀐 칸만 보냄)
     onUpdateLocationSettings: (String?, String?, (String?) -> Unit) -> Unit,
     // Phase 93: 바꾸지 않는 값은 `null`. 결과 콜백(성공 `null`, 실패 문구)으로 성공했을 때만 시트를 닫는다
     onUpdateProfile: (nickname: String?, householdName: String?, onResult: (String?) -> Unit) -> Unit,
@@ -652,6 +654,9 @@ fun FamilyAndSettingsScreen(
         // Phase 93: 시트를 연 동안 입력 보존, 성공했을 때만 닫기
         var regionInput by rememberSaveable { mutableStateOf(regionName.orEmpty()) }
         var martsInput by rememberSaveable { mutableStateOf(preferredMarts.orEmpty()) }
+        // Phase 136: 시트를 처음 열었을 때의 값 — 바뀐 칸만 보낸다(다른 가족이 바꾼 칸을 덮지 않음)
+        val initialRegion by rememberSaveable { mutableStateOf(regionName.orEmpty()) }
+        val initialMarts by rememberSaveable { mutableStateOf(preferredMarts.orEmpty()) }
         var isSavingRegion by remember { mutableStateOf(false) }
         var regionError by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -709,10 +714,8 @@ fun FamilyAndSettingsScreen(
                         if (isSavingRegion) return@Button
                         isSavingRegion = true
                         regionError = null
-                        onUpdateLocationSettings(
-                            regionInput.trim().takeIf { it.isNotEmpty() },
-                            martsInput.trim().takeIf { it.isNotEmpty() },
-                        ) { error ->
+                        val changes = LocationSettingsChanges.of(initialRegion, initialMarts, regionInput, martsInput)
+                        onUpdateLocationSettings(changes.regionName, changes.preferredMarts) { error ->
                             isSavingRegion = false
                             if (error == null) showRegionSheet = false else regionError = error
                         }

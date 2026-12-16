@@ -613,6 +613,15 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(704개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 확인 창 화면 동작(묶음 창·수정 시트 위에 뜨기, 회전 유지)은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.54 두 기기 동시 수정 테스트 (Phase 136, 서버 `tests/`·Android `src/test`)
+
+- **서버 `phase136_concurrency.rs`(5개, SQLite·PostgreSQL)**: 다른 가족이 1개 소비한 뒤 `quantity_delta: -1`이 서버의 지금 수량에서 빼고 `UPDATED` 기록·소수 차이 반올림. 묶음 여러 개 — 다른 가족이 묶음을 추가한 뒤 `+1`은 그 최신 묶음에, `−1`은 FIFO 묶음에서 빼고 `UPDATED` 상세 `lots`(Phase 118 형식). `quantity`와 함께(`loc: ["body"]`)·0·`"0.004"`(`loc: ["body","quantity_delta"]`)는 `422`, 결과 0 이하는 `422 INVALID_QUANTITY_DELTA`이고 함께 온 이름도 안 바뀜. 다 먹은 품목에 수량·차이·기한·기한 지우기는 `409 ITEM_NOT_ACTIVE`(활동 늘지 않음), 이름·메모 수정은 `200`. 위치 설정 `partial: true` — 마트만·지역만(`null`은 그대로)·빈 값 지움·빈 부분 수정, `partial` 없는 구버전 요청은 빠진 칸을 지움.
+- **서버 `item_lots.rs`**: 끝난(폐기) 품목 PATCH 수량을 반올림 저장하던 검사를 `409 ITEM_NOT_ACTIVE`로 바꾸고 반올림 저장은 사용 중 품목으로 확인.
+- **`Phase136PoliciesTest`(12개, 순수 JVM)**: `LocationEditChanges` — 안 바뀌면 빈 본문, 이름만 바뀌면 부모·유형 안 보냄, 부모를 최상위·다른 장소로 바꾸면 `change_parent`와 `parent_id`, 유형·아이콘(기본으로 되돌리면 `""`, 대소문자만 다르면 안 보냄). `CategoryEditChanges` — 바뀐 이름·아이콘·색만, 빈 이름 안 보냄. `LocationSettingsChanges` — 바뀐 칸만 `partial: true`, 지운 칸은 `""`. `QuantityDeltaRequest` — `quantity_delta`만. `LotStaleErrors` — `422 INVALID_QUANTITY_DELTA`·`409 ITEM_NOT_ACTIVE`·`404` 다시 받기. `MinusConsumeAmount` — 보이던 수량(둘째 자리), 0이면 없음. `ConsumeResultKind` — `ACTIVE`만 남은 양 기록.
+- **`Phase136RepositoryTest`(5개, Robolectric·MockWebServer)**: `updateQuantity`가 `{"quantity_delta":-1}`만 보내고 응답 수량 저장, `updateQuantity`·`moveItem`·`updateItem`이 `409 ITEM_NOT_ACTIVE`면 목록을 다시 받아 끝난 품목을 지우고 오류를 다시 던짐, `422 INVALID_QUANTITY_DELTA`도 다시 받기, `consumeItem(amount = 보이던 수량)` 본문·응답 상태 반환, 위치 설정은 바뀐 칸과 `partial`만.
+- **실행**: 서버 `cargo test`(SQLite·`TEST_PG_URL` 각 384개), Android `gradle -p android testDebugUnitTest`(723개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 편집 창의 처음 값 유지(회전·목록 갱신 중)는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -692,6 +701,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-15**: **Phase 136 반영** — 3.54절 추가: 서버 `phase136_concurrency.rs`(5개, 수량 차이·끝난 품목 수정 거절·위치 설정 부분 수정), `item_lots.rs` 끝난 품목 PATCH 수량 검사를 `409`로 갱신, Android `Phase136PoliciesTest`(12개)·`Phase136RepositoryTest`(5개). 서버 SQLite·PostgreSQL 각 384개, Android 723개 통과. (`server/tests/phase136_concurrency.rs`, `server/tests/item_lots.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase136PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase136RepositoryTest.kt`)
 - **2026-12-15**: **Phase 135 반영** — `phase129_abuse.rs` 사진 상한 테스트에 끝난 품목 사진 제외 경우 추가, `Phase135AiShareGenerationTest`(2개) 추가. Android 706개 통과. (`server/tests/phase129_abuse.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase135AiShareGenerationTest.kt`)
 - **2026-12-15**: **Phase 134 반영(Android)** — 3.53절 신설(`Phase134PoliciesTest` 4개). 전체 `testDebugUnitTest` 704개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase134PoliciesTest.kt`)
 - **2026-12-15**: **Phase 133 반영(Android)** — 3.52절 신설(`Phase133PoliciesTest` 5개, `AiItemImportTest` 프롬프트 검사 보강). 전체 `testDebugUnitTest` 692개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase133PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/domain/item/AiItemImportTest.kt`)
