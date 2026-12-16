@@ -435,11 +435,12 @@ pub async fn cleanup_unclaimed_media_uploads(db: &Db, settings: &Settings) -> Ap
         let mut tx = db.begin().await?;
         let rows = tx
             .fetch_all(
-                "SELECT key FROM media_uploads WHERE claimed_item_id IS NULL AND expires_at < $1 \
-                 AND key > $2 \
-                 AND key NOT IN (SELECT detail_image_key FROM items WHERE detail_image_key IS NOT NULL \
-                 UNION SELECT thumb_image_key FROM items WHERE thumb_image_key IS NOT NULL) \
-                 ORDER BY key LIMIT $3",
+                // Phase 141: `NOT IN (UNION ...)` 은 반 조인으로 바뀌지 않아 사진 키 전체를 모았다 → `NOT EXISTS` 두 개
+                "SELECT m.key FROM media_uploads m \
+                 WHERE m.claimed_item_id IS NULL AND m.expires_at < $1 AND m.key > $2 \
+                 AND NOT EXISTS (SELECT 1 FROM items i WHERE i.detail_image_key = m.key) \
+                 AND NOT EXISTS (SELECT 1 FROM items i WHERE i.thumb_image_key = m.key) \
+                 ORDER BY m.key LIMIT $3",
                 params![cutoff, &after, MEDIA_UPLOAD_CLEANUP_BATCH],
             )
             .await?;

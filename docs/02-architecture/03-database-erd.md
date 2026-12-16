@@ -1,7 +1,7 @@
 # 03. 데이터베이스 설계 (DB 벤더 중립 ERD 및 호환성 가이드)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-16  
 > **관련 문서**: [전체 시스템 아키텍처](./01-system-architecture.md), [보관 장소 및 재고 명세](../03-features/02-storage-and-inventory.md), [장보기 리스트 명세](../03-features/04-shopping-list.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -363,12 +363,14 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | `household_categories` | `(household_id, sort_order)` / `UQ(household_id, code)` | 가구별 커스텀 카테고리 정렬 조회 및 코드 중복 방지 |
 | `items` | `(household_id, status, expiry_date)` | 임박/만료 품목 조회 및 WorkManager 동기화 |
 | `items` | `(household_id, location_id, status)` | 특정 보관 장소 내 재고 목록 조회 |
+| `items` | `(household_id, status, COALESCE(finished_at, updated_at), id)` (`ix_items_household_status_finished`) | 끝난 품목 목록 최근 순 500개·월별 통계 범위 조회 (Phase 141, 쿼리 식과 글자 그대로 같아야 SQLite도 사용) |
 | `item_lots` | `(item_id, status)` | 품목별 ACTIVE 묶음 조회·캐시 재계산 |
 | `item_lots` | `(household_id, status, expiry_date)` | 가구 단위 묶음 기한 조회 |
 | `media_uploads` | `(claimed_item_id)` / `(expires_at)` | 품목별 연결 키 조회, 미사용 키 정리 (Phase 62) |
 | `idempotency_keys` | `UQ(user_id, scope, idempotency_key)` / `(created_at)` | 같은 키 재요청 조회·동시 요청 한 번만, 보존 시간 정리 (Phase 137) |
 | `shopping_items` | `(household_id, is_purchased, created_at)` | 장보기 리스트 미구매/구매완료 분리 정렬 조회 |
 | `menu_recommendations` | `(household_id, created_at)` | 가구별 AI 메뉴 추천 히스토리 최신순 조회 |
+| `menu_recommendations` | `(household_id, created_at) WHERE status = 'RUNNING'` (`ix_menu_recommendations_running`, 부분 인덱스) | 진행 중 작업 정리·재사용 조회 (Phase 141) |
 | `activity_logs` | `(household_id, created_at)` | 가구별 최신 변경 이력 조회 |
 | `ai_usage_logs` | `(provider, created_at)` | 버킷별 당일(리셋 주기) 서버 전체 무료 한도 사용량 집계 |
 | `ai_usage_logs` | `(household_id, created_at)` | 가구별 최근 AI 사용 내역 조회 (`/usage`의 `recent_runs`) |
@@ -399,4 +401,5 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-15 | **Phase 70** — `activity_logs (household_id, id)` 인덱스, 마이그레이션 `0015_add_activity_household_ix` | `docs/02-architecture/03-database-erd.md`, `server/migrations/{postgres,sqlite}/0015_add_activity_household_ix.sql` |
 | 2026-12-15 | **Phase 76** — `refresh_tokens.replaced_by_id`(후속 토큰 id) 추가, 마이그레이션 `0016_add_refresh_replaced_by` | `server/migrations/{postgres,sqlite}/0016_add_refresh_replaced_by.sql`, `server/src/routes/auth.rs` |
 | 2026-12-15 | **Phase 99** — `diagnostic_reports.payload_text` 크기 설명을 코드와 맞춤(요청 1~65,536자, 마스킹 후 32,768자로 자름) | `server/src/routes/diagnostics/mod.rs`, `server/src/config.rs` |
+| 2026-12-16 | **Phase 141** — 인덱스 `items (household_id, status, COALESCE(finished_at, updated_at), id)`(`ix_items_household_status_finished`)·부분 인덱스 `menu_recommendations (household_id, created_at) WHERE status = 'RUNNING'`(`ix_menu_recommendations_running`), 마이그레이션 `0018_add_items_finished_ix`(인덱스만, 백필 없음) | `server/migrations/{postgres,sqlite}/0018_add_items_finished_ix.sql`, `server/src/db/migrate.rs` |
 | 2026-12-15 | **Phase 137** — `idempotency_keys` 테이블(생성 요청 중복 방지 키, 처음 성공 응답 저장), 인덱스 `UQ(user_id, scope, idempotency_key)`·`(created_at)`, 마이그레이션 `0017_add_idempotency_keys` | `server/migrations/{postgres,sqlite}/0017_add_idempotency_keys.sql`, `server/src/idempotency.rs` |

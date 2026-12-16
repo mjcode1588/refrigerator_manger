@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-16  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -1793,11 +1793,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 141: DB 쿼리·인덱스 — 미사용 업로드 정리 `NOT EXISTS`, 끝난 품목 목록·월별 통계 인덱스, AI 진행 중 작업 인덱스, 장소 삭제 가구 조건 (서버)
 2026-12-16 DB 인덱스·쿼리 점검 결과입니다(PG 16에 6만 품목·45만 활동 기록 규모로 넣고 EXPLAIN ANALYZE). 상한 계산·중복 방지 키·보존 정리·활동 목록·리프레시 토큰 상한 쿼리는 기존 인덱스로 1ms 안팎.
-- [ ] **미사용 업로드 정리(높음)**: `NOT IN (모든 사진 키)`가 반 조인으로 바뀌지 않아 후보 500개 한 묶음에 2.3초·임시 파일, 끝난 품목 썸네일이 계속 늘어 더 느려짐 → `NOT EXISTS` 두 개로(같은 결과, 28ms)
-- [ ] **끝난 품목 목록·월별 통계 인덱스(중간)**: 끝난 품목 목록·월별 통계가 가구의 끝난 품목 전체를 읽음(6만 개에서 15~17ms, 캐시 없으면 표 전체 디스크 읽기) → 마이그레이션 `0018`에 `items(household_id, status, COALESCE(finished_at, updated_at), id)` 인덱스(0.3ms·1.1ms)
-- [ ] **AI 진행 중 작업 인덱스(낮음)**: 진행 중 작업 정리·재사용 조회가 가구 추천 기록 전체를 훑음 → `menu_recommendations(household_id, created_at) WHERE status='RUNNING'` 부분 인덱스
-- [ ] **장소 삭제 가구 조건(낮음)**: 장소 삭제 시 품목 잠금·삭제 쿼리에 가구 조건이 없어 전체 품목을 훑음 → `household_id` 조건 추가
-- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), 마이그레이션 이름 길이·순서
+- [x] **미사용 업로드 정리(높음)**: `NOT IN (모든 사진 키)`가 반 조인으로 바뀌지 않아 후보 500개 한 묶음에 2.3초·임시 파일, 끝난 품목 썸네일이 계속 늘어 더 느려짐 → `NOT EXISTS` 두 개로(같은 결과, 28ms)
+  - 결과: `cleanup_unclaimed_media_uploads`의 후보 조회를 `NOT EXISTS (items.detail_image_key = key)`·`NOT EXISTS (items.thumb_image_key = key)` 두 개로 바꿈. 조건·키 순 500개 묶음·묶음별 커밋은 그대로.
+- [x] **끝난 품목 목록·월별 통계 인덱스(중간)**: 끝난 품목 목록·월별 통계가 가구의 끝난 품목 전체를 읽음(6만 개에서 15~17ms, 캐시 없으면 표 전체 디스크 읽기) → 마이그레이션 `0018`에 `items(household_id, status, COALESCE(finished_at, updated_at), id)` 인덱스(0.3ms·1.1ms)
+  - 결과: 마이그레이션 `0018_add_items_finished_ix`(PostgreSQL·SQLite 같은 문장)에 `ix_items_household_status_finished` 식 인덱스. 끝난 품목 목록 정렬·월별 통계 범위 쿼리가 이미 같은 식 `COALESCE(finished_at, updated_at)`을 써서 쿼리는 바꾸지 않음. 두 DB 실행 계획에서 이 인덱스를 쓰고 목록은 따로 정렬하지 않음을 테스트로 확인.
+- [x] **AI 진행 중 작업 인덱스(낮음)**: 진행 중 작업 정리·재사용 조회가 가구 추천 기록 전체를 훑음 → `menu_recommendations(household_id, created_at) WHERE status='RUNNING'` 부분 인덱스
+  - 결과: 같은 마이그레이션 `0018`에 부분 인덱스 `ix_menu_recommendations_running`(SQLite도 부분 인덱스 지원).
+- [x] **장소 삭제 가구 조건(낮음)**: 장소 삭제 시 품목 잠금·삭제 쿼리에 가구 조건이 없어 전체 품목을 훑음 → `household_id` 조건 추가
+  - 결과: 하위 장소까지 지우는 삭제(`cascade`)의 품목 조회(`FOR UPDATE`)·삭제에 `household_id = $n AND` 조건 추가(가구 인덱스 `(household_id, location_id, status)` 사용).
+- [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), 마이그레이션 이름 길이·순서
+  - 결과: `phase141_indexes.rs` 2개(새 인덱스 존재·부분 인덱스 조건, 끝난 품목 목록·월별 통계 실행 계획), `media_uploads.rs` 정리 테스트에 detail·thumb로만 가리키는 키 유지 추가. 기존 마이그레이션 테스트(이름 32자 이하·처음부터 최신까지·두 번 실행) 통과. 서버 SQLite·PostgreSQL 각 398개 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1805,6 +1810,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-16**: **Phase 141 구현** — 미사용 업로드 정리 후보 조회 `NOT EXISTS` 두 개, 마이그레이션 `0018_add_items_finished_ix`(끝난 품목 목록·월별 통계 식 인덱스 `ix_items_household_status_finished`, AI 진행 중 작업 부분 인덱스 `ix_menu_recommendations_running`), 장소 하위까지 삭제 시 품목 잠금·삭제에 가구 조건. 서버 SQLite·PostgreSQL 각 398개 통과. (`server/src/services/media.rs`, `server/src/routes/locations.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0018_add_items_finished_ix.sql`, `server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`, `docs/02-architecture/03-database-erd.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-16**: **Phase 141 등록(구현 전)** — DB 인덱스·쿼리 점검: 미사용 업로드 정리 `NOT EXISTS`, 끝난 품목 목록·월별 통계 인덱스(마이그레이션 `0018`), AI 진행 중 작업 부분 인덱스, 장소 삭제 가구 조건. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-16**: **Phase 140 등록(구현 전)** — 앱 종료 뒤 복원 점검: 등록 중 종료 시 중복 등록 안내, 수정 시트 기준값 보존·저장 추적, AI 공유 사본 정리·사진 빠짐 안내, 작은 화면 상태. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-15**: **Phase 139 구현** — 수량 차이·`amount` 소비 연결 오류는 `다시 시도` 대신 목록 다시 받기·수량 확인 안내(`ActionRetryPolicy`), 중복 방지 키 10분 유효(등록 탭 키 포함)·창을 성공 없이 닫거나 목록을 다시 받으면 버림·`Idempotent-Replayed: true` 응답은 넣지 않고 목록 다시 받기, `냉장고에 넣기` `409 SHOPPING_ITEM_ALREADY_MOVED`는 실제로 사라진 항목만 옮긴 것으로 세고 나머지는 실패 안내, 사진 올리기만 호출 전체 시간 제한 120초. Android 760개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase139Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/network/IdempotentReplay.kt`, `android/app/src/main/java/com/fridge/manager/core/network/CallTimeoutTag.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase139PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase139RepositoryTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
