@@ -669,8 +669,8 @@ async fn live_pipeline_excludes_expired_recomputes_reorders_and_remaps_missing()
         .map(|m| m["name"].as_str().unwrap())
         .collect();
     assert_eq!(missing_names, vec!["양파"]);
-    // Phase 146: LLM 합계 9999 − 옮긴 대파 최저가 2000
-    assert_eq!(menus[0]["estimated_missing_cost_online_krw"], 7999);
+    // Phase 152: 남은 양파에 가격이 있으면 남은 재료 최저가 합 (예전: LLM 합계 9999 − 대파 2000)
+    assert_eq!(menus[0]["estimated_missing_cost_online_krw"], 1500);
 
     // 저장된 상세도 같다
     let id = body["id"].as_i64().unwrap();

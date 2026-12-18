@@ -48,6 +48,8 @@ from app.services.ai_quota import (
     BUCKET_GEMINI_FREE,
     BUCKET_OPENAI_BULK,
     BUCKET_OPENAI_PREMIUM,
+    DEADLINE_CALL_BUFFER_SECONDS,
+    MIN_CALL_TIMEOUT_SECONDS,
     SEARCH_EXHAUSTED_NOTICE,
     TASK_DECISION,
     TASK_PRICE_RESEARCH,
@@ -1964,6 +1966,39 @@ def lookup_missing_prices(
     return results, status
 
 
+# Phase 152: 모델 시도 하나 직전에 부르는 관문 → (제한 시간, SDK 재시도 횟수)
+AttemptGate = Callable[[], tuple[float, int]]
+
+
+def deadline_attempt_gate(
+    ctx: AiUsageContext,
+    count_call: Callable[[], None],
+    where: str,
+    base_timeout: float | None = None,
+) -> AttemptGate:
+    """Phase 152: per-model-attempt gate for the worker graph's direct structured calls.
+
+    Before EACH attempt (every model of the bucket's fallback chain, every REPAIR bucket) it
+    stops when the remaining time minus the per-call buffer is below `MIN_CALL_TIMEOUT_SECONDS`
+    (`WorkerDeadlineExceeded`), counts the call against the run's `MAX_LLM_CALLS_PER_RUN` cap
+    (`count_call` raises `LlmCallLimitExceeded`), and returns the HTTP timeout recomputed from
+    the remaining time with no SDK retries."""
+
+    def gate() -> tuple[float, int]:
+        remaining = ctx.remaining_seconds()
+        if remaining is not None and (
+            remaining - DEADLINE_CALL_BUFFER_SECONDS < MIN_CALL_TIMEOUT_SECONDS
+        ):
+            raise WorkerDeadlineExceeded(f"worker deadline too close before {where}")
+        count_call()
+        configured = (
+            float(settings.ai_menu_timeout_seconds) if base_timeout is None else base_timeout
+        )
+        return ctx.call_timeout(configured, where), 0
+
+    return gate
+
+
 def _synthesize_on_bucket(
     ctx: AiUsageContext,
     bucket: str,
@@ -1971,18 +2006,26 @@ def _synthesize_on_bucket(
     user_prompt: str,
     count_call: Callable[[], None],
 ) -> tuple[MenuRecommendationAgentOutput, str]:
-    """Phase 148 `lite`/`standard`: one SYNTHESIS call on the Rust-reserved bucket (deadline-
-    bounded timeout, no SDK retries) and at most one REPAIR, both inside the run's call cap."""
-    count_call()
-    timeout = ctx.call_timeout(float(settings.ai_menu_timeout_seconds), "synthesis")
+    """Phase 148 `lite`/`standard`: SYNTHESIS on the Rust-reserved bucket and at most one
+    REPAIR. Phase 152: every model attempt (fallback chain included) re-checks the deadline,
+    gets a timeout from the remaining time, runs without SDK retries and counts toward the
+    run's call cap; REPAIR is bounded the same way."""
     try:
         return _call_bucket(
-            ctx, bucket, TASK_SYNTHESIS, system_prompt, user_prompt,
-            timeout=timeout, max_retries=0,
+            ctx,
+            bucket,
+            TASK_SYNTHESIS,
+            system_prompt,
+            user_prompt,
+            attempt_gate=deadline_attempt_gate(ctx, count_call, "synthesis"),
         )
     except StructuredOutputError as exc:
-        count_call()
-        repaired = _repair_output(ctx, system_prompt, exc.raw_text)
+        repaired = _repair_output(
+            ctx,
+            system_prompt,
+            exc.raw_text,
+            attempt_gate=deadline_attempt_gate(ctx, count_call, "repair"),
+        )
         if repaired is None:
             raise
         return repaired
@@ -2126,9 +2169,13 @@ def _run_live_langgraph_deepagent(
             return usage_callback.call_count < MAX_LLM_CALLS_PER_RUN
 
         def can_escalate(target: str) -> bool:
+            # Phase 152: 허용 등급·한도·마감 사유는 그래프(escalation_target_for)가 route 상태로
+            # 보고, 여기서는 마감까지 남은 시간과 호출 상한만 본다
             remaining_now = ctx.remaining_seconds()
             need = menu_graph.ESCALATE_MIN_SECONDS.get(target, MIN_REGENERATE_SECONDS)
-            return remaining_now is None or remaining_now >= need
+            if remaining_now is not None and remaining_now < need:
+                return False
+            return usage_callback.call_count < MAX_LLM_CALLS_PER_RUN
 
         decision_settings = menu_graph.RouteSettings(
             decision_mode=(
@@ -2341,18 +2388,29 @@ def _call_bucket(
     *,
     timeout: float | None = None,
     max_retries: int | None = None,
+    attempt_gate: AttemptGate | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
-    """One routed structured call on a bucket (OpenAI model chain or Gemini fallbacks)."""
+    """One routed structured call on a bucket (OpenAI model chain or Gemini fallbacks).
+
+    Phase 152: `attempt_gate` (worker graph) runs before EACH attempt — deadline check, call
+    count and a fresh `(timeout, max_retries)`; its stop errors propagate. Without it the
+    legacy behaviour (fixed `timeout`/`max_retries` or the SDK defaults) is unchanged."""
     if bucket == BUCKET_GEMINI_FREE:
+        if attempt_gate is not None:
+            attempt_gate()  # Gemini 클라이언트는 자체로 마감(deadline=ctx)을 본다
         return _invoke_gemini_structured(ctx, task_role, system_prompt, user_prompt)
     last_exc: Exception | None = None
-    # 기존 호출(빠른 경로)은 인자를 넘기지 않는다 — 테스트 대역 시그니처도 그대로
-    limits: dict[str, Any] = {}
-    if timeout is not None:
-        limits["timeout"] = timeout
-    if max_retries is not None:
-        limits["max_retries"] = max_retries
     for owner, model_name in _openai_model_chain(bucket):
+        # 기존 호출(빠른 경로)은 인자를 넘기지 않는다 — 테스트 대역 시그니처도 그대로
+        limits: dict[str, Any] = {}
+        if attempt_gate is not None:
+            limits["timeout"], limits["max_retries"] = attempt_gate()
+        else:
+            if timeout is not None:
+                limits["timeout"] = timeout
+            if max_retries is not None:
+                limits["max_retries"] = max_retries
+
         def _on_message(msg: Any, owner: str = owner, model_name: str = model_name) -> None:
             record_openai_message_usage(
                 ctx, bucket=owner, model_name=model_name, task_role=task_role, message=msg
@@ -2384,8 +2442,13 @@ def _repair_output(
     ctx: AiUsageContext,
     system_prompt: str,
     raw_text: str,
+    *,
+    attempt_gate: AttemptGate | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str] | None:
-    """REPAIR: one schema-fix call (openai_premium if not demoted -> openai_bulk)."""
+    """REPAIR: one schema-fix call (openai_premium if not demoted -> openai_bulk).
+
+    Phase 152: with `attempt_gate` (worker graph) every bucket × model attempt is deadline-
+    bounded and counted, and a deadline / call-cap stop ends the repair (propagated)."""
     repair_prompt = (
         "다음 출력은 지정된 JSON 스키마(MenuRecommendationAgentOutput) 검증에 실패했습니다. "
         "내용은 유지하고 스키마에 맞는 올바른 구조로만 고쳐 주세요.\n\n"
@@ -2396,7 +2459,14 @@ def _repair_output(
         if reservation is None:
             continue
         try:
-            return _call_bucket(ctx, bucket, TASK_REPAIR, system_prompt, repair_prompt)
+            return _call_bucket(
+                ctx, bucket, TASK_REPAIR, system_prompt, repair_prompt, attempt_gate=attempt_gate
+            )
+        except (WorkerDeadlineExceeded, LlmCallLimitExceeded):
+            if attempt_gate is not None:
+                raise
+            logger.warning("REPAIR on %s stopped by deadline/call cap", bucket)
+            continue
         except Exception as exc:
             if _is_auth_error(exc):
                 raise

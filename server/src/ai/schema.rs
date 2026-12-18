@@ -952,6 +952,44 @@ pub struct MenuRecommendationResponse {
     pub usage_summary: UsageSummary,
     #[serde(with = "crate::time::serde_dt")]
     pub created_at: DateTime<Utc>,
+    /// Phase 152: 이 추천을 요청한 조건(저장된 `request_context_json`에서 읽음, 읽지 못하면 생략).
+    /// 기존 키 순서를 바꾸지 않도록 맨 뒤에 둔다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_conditions: Option<RequestConditions>,
+}
+
+/// Phase 152: 추천 응답의 요청 조건 — 앱이 `조건보다 김` 등을 그 추천의 조건으로 표시.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RequestConditions {
+    pub servings: i64,
+    pub max_cook_minutes: Option<i64>,
+    pub fridge_only: bool,
+    pub prioritize_expiring: bool,
+}
+
+impl RequestConditions {
+    /// 저장된 요청 JSON(`MenuRecommendationRequest::to_json`)에서 읽는다. JSON 객체가 아니거나
+    /// `servings`가 정수가 아니면 `None`. 예전 기록에 없는 키는 요청 기본값(`max_cook_minutes` 없음,
+    /// `fridge_only` false, `prioritize_expiring` true)으로 본다.
+    pub fn from_context_json(raw: &str) -> Option<Self> {
+        let v: Value = serde_json::from_str(raw).ok()?;
+        let o = v.as_object()?;
+        let servings = o.get("servings")?.as_i64()?;
+        let max_cook_minutes = match o.get("max_cook_minutes") {
+            None | Some(Value::Null) => None,
+            Some(m) => Some(m.as_i64()?),
+        };
+        let flag = |key: &str, default: bool| match o.get(key) {
+            None | Some(Value::Null) => Some(default),
+            Some(b) => b.as_bool(),
+        };
+        Some(RequestConditions {
+            servings,
+            max_cook_minutes,
+            fridge_only: flag("fridge_only", false)?,
+            prioritize_expiring: flag("prioritize_expiring", true)?,
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -376,10 +376,25 @@
 }
 ```
 - `recommendation_id`·`cooked_by`·`cooked_by_nickname`은 원래 추천·사용자가 지워지면 `null`일 수 있습니다. `200`이면 처음 기록(누른 사람·시각)을 그대로 돌려줍니다.
+- (Phase 152) 같은 첫 기록이 동시에 와 고유 인덱스에 걸려도 `500`이 아니라 먼저 들어간 기록을 `200`(`already_recorded: true`)으로 돌려줍니다(SQLite·PostgreSQL 공통).
 
 **추천 결과 메뉴 `reason_line` (Phase 145)**: 메뉴마다 선택 문자열 필드(최대 40자). 서버가 `임박 재료 활용 · 두부 D-1, 우유 D-2`(D≤3 냉장고 재료, 오늘은 `D-Day`, 3개 이상이면 ` +N`) → `고른 재료 사용 · 감자` → `냉장고 재료만` → `N분 요리`(15분 이하) 중 앞선 1~2개를 ` · `로 이어 만듭니다. 해당하는 것이 없거나 Phase 145 이전 결과면 키가 없습니다. 앱은 있으면 이 값을 우선 씁니다.
 **메뉴 종류 `dish_type`·양 부족 `insufficient`·조리 시간 (Phase 150)**: 메뉴마다 선택 문자열 필드 **`dish_type`**(서버가 메뉴 이름으로 붙인 종류, `국물`·`볶음`·`구이`·`조림`·`무침/나물`·`면`·`밥`·`전`·`샐러드`·`기타` 중 하나, 최대 20자)가 붙습니다. `available_ingredients[]`에는 선택 불리언 필드 **`insufficient`**가 필요량(`required_amount`)과 냉장고 보유량(`fridge_quantity`·`fridge_unit`)이 같은 단위(`g`/`kg`, `ml`/`l`, `개`/`ea`)로 읽히고 보유가 모자랄 때만 `true`로 붙고, 그 밖에는 키가 없습니다(`false`는 보내지 않음). 양 부족 재료가 있으면 `reason_line` 끝에 ` · 양 부족 가능`이 40자 안일 때만 붙습니다(다른 이유가 없으면 `양 부족 가능`만). 요청 `max_cook_minutes`(M)가 있으면 `cook_minutes`(C)가 C > M × 1.2 그리고 C > M + 10인 메뉴는 빼고 `fallback_notice`에 `조리 시간이 긴 메뉴 N개를 뺐어요`를 붙입니다(조리 시간이 없는 메뉴는 유지, 모두 빠지면 아래와 같은 `422`). 위 두 메뉴가 같은 종류면 같은 반복 등급·같은 고른 재료 수의 다른 종류 메뉴 하나가 둘째로 올라오고, 같은 점수 안에서는 최근 60일 요리했어요 기록에 많은 종류가 조금 앞섭니다. Phase 150 이전 결과에는 두 키가 없습니다(앱은 모르는 키를 무시).
 **추천 반복 회피·못 먹는 재료 (Phase 145)**: 최근 7일 성공 추천의 메뉴(15개)와 같거나 거의 같은 이름(정규화 후 같거나 한쪽이 다른 쪽을 품음)은 결과 뒤로, 3일 안에 요리했어요 기록한 메뉴는 그보다 더 뒤로 보냅니다(같은 등급 안에서는 Phase 142 순서, 모두 같은 등급이면 그대로). 가구 못 먹는 재료와 요청 `exclude_ingredients`를 합쳐(가구 저장분 먼저) 재료 매칭(동의어·상위→하위 포함, 금지 쌍 제외)으로 해당 재료를 쓰는 메뉴를 빼고 `fallback_notice`에 `못 먹는 재료(새우, 땅콩)가 들어간 메뉴 N개를 뺐어요`를 붙입니다. 모두 빠지면 `422 NO_MENU_FOUND`(냉장고 전용은 `NO_FRIDGE_ONLY_MENU_FOUND`, 한도 미차감). 저장되는 요청 조건(`request_context_json`)은 앱이 보낸 값 그대로입니다.
+
+**요청 조건 `request_conditions` (Phase 152)**: 추천 응답(`MenuRecommendationResponse` — 생성·단건 조회·목록 조회, 비동기 `RUNNING` 응답 포함)의 맨 뒤에 선택 객체 필드가 붙습니다. 저장된 요청(`request_context_json`)에서 읽으며, 앱이 카드 조리 시간이 그 추천의 조건보다 긴지(`조건보다 김`) 보이는 데 씁니다.
+
+```json
+"request_conditions": {
+  "servings": 2,
+  "max_cook_minutes": 30,
+  "fridge_only": false,
+  "prioritize_expiring": true
+}
+```
+
+- `servings`: 정수, `max_cook_minutes`: 정수 또는 `null`(조건 없음), `fridge_only`·`prioritize_expiring`: 불리언.
+- 저장된 요청이 JSON 객체가 아니거나 `servings`가 정수가 아니거나 값의 형식이 틀리면 키 자체가 없습니다. 예전 기록에 없는 키는 요청 기본값(`max_cook_minutes` `null`, `fridge_only` `false`, `prioritize_expiring` `true`)으로 채웁니다. 앱은 키가 없으면 조건 비교를 하지 않습니다.
 
 ### AI 메뉴 추천 무료 한도 · 티어드 라우팅 (`Phase 24`)
 
@@ -640,6 +655,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 152** — 추천 응답(생성·단건·목록) 맨 뒤 선택 필드 `request_conditions` `{servings, max_cook_minutes(int\|null), fridge_only, prioritize_expiring}`(저장된 `request_context_json`에서 읽음, 읽지 못하면 생략), `요리했어요` 동시 첫 기록 고유 위반 → 기존 기록 `200 already_recorded` | `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/routes/menu_preferences.rs` |
 | 2026-12-18 | **Phase 150** — 추천 결과 메뉴 선택 필드 `dish_type`(서버 계산 메뉴 종류), `available_ingredients[].insufficient`(선택, 양 부족일 때만 `true`), `reason_line` 끝 `양 부족 가능`, 요청 `max_cook_minutes`보다 분명히 긴 메뉴 제외 안내 `조리 시간이 긴 메뉴 N개를 뺐어요`, 위 두 메뉴 종류 다양성·자주 해 먹는 종류 동점 처리 | `server/src/ai/schema.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/agent.rs`, `server/src/ai/ingredient_match.rs`, `server/src/ai/ingredient_rules.json` |
 | 2026-12-18 | **Phase 148** — `usage_summary.route`(선택, 워커 결과의 실행 등급 `tier`·`reason`·`decided_by`·`escalated_from`·`price_lookup`, 생성·단건·목록·`/usage` `recent_runs`), `breakdown[].task_role`에 `DECISION` | `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-18 | **Phase 145** — `GET/PUT /households/{household_id}/menu-preferences`(가구 못 먹는 재료, 20개·50자), `POST .../menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked`(요리했어요 기록, 같은 날 같은 메뉴는 `200 already_recorded`, `Idempotency-Key` 대상), 추천 결과 메뉴 선택 필드 `reason_line`(서버 계산, 40자), 최근 메뉴 반복 회피 정렬·못 먹는 재료 메뉴 제외 안내 | `server/src/routes/menu_preferences.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/schema.rs`, `server/src/idempotency.rs` |

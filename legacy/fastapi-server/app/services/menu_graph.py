@@ -135,6 +135,7 @@ class MenuGraphState(TypedDict, total=False):
     avoid: list[str]
     # Phase 148: route_decision 결과 {"tier", "reason", "decided_by", "price_research",
     # "price_lookup", "escalated_from"?} (결정 노드가 없으면 None — Phase 146 동작)
+    # Phase 152: + "allowed"(허용 등급), "limit"(lite 를 고른 한도·마감 사유 또는 None)
     route: dict[str, Any] | None
     # generate / verify / policy_filter (재생성 루프)
     generations: int
@@ -424,6 +425,10 @@ PRICE_LOOKUP_MIN_SECONDS = 20.0
 # 한 등급 올려 재생성할 때 마감까지 필요한 최소 시간
 ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 30.0, TIER_DEEP: 60.0}
 
+# Phase 152: lite 를 고른 제한 사유 (이 사유로 고른 lite 는 재생성 때 올리지 않는다)
+LIMIT_DEADLINE_SHORT = "deadline_short"
+LIMIT_QUOTA_SHORT = "quota_short"
+
 # ai_quota 버킷 이름 (DB 모듈을 끌어오지 않도록 문자열로 둔다)
 _BUCKET_OPENAI_BULK = "openai_bulk"
 _BUCKET_GEMINI_FREE = "gemini_free"  # ai_quota.BUCKET_GEMINI_FREE
@@ -458,14 +463,20 @@ class Route:
     price_research: bool = False
     borderline: bool = False
     allowed: tuple[str, ...] = field(default=(TIER_LITE,))
+    # Phase 152: 한도·마감 때문에 lite 를 고른 사유 (LIMIT_*), 그 밖에는 None
+    limit: str | None = None
 
     def as_state(self) -> dict[str, Any]:
+        """Graph-state route. Phase 152: keeps the allowed tiers and the limit flag so the
+        regenerate escalation stays inside the decision table (internal, not in `public_route`)."""
         return {
             "tier": self.tier,
             "reason": self.reason,
             "decided_by": self.decided_by,
             "price_research": self.price_research,
             "price_lookup": PRICE_LOOKUP_NONE,
+            "allowed": list(self.allowed),
+            "limit": self.limit,
         }
 
 
@@ -525,13 +536,22 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
     | 6 | 그 밖 | standard |
 
     `price_research` = 가격 비교 필요(냉장고 재료만이 아님) · 1번 행이 아님. `borderline`(결정
-    모델을 물을 수 있음) = 1·2번 행이 아니고 재고 수가 5 ± 2 안."""
+    모델을 물을 수 있음) = 1·2번 행이 아니고 재고 수가 5 ± 2 안.
+
+    `allowed` = 이 요청에서 쓸 수 있는 등급(결정 모델의 선택지이자 Phase 152 재생성 등급 올리기의
+    상한): 1·2번 행은 lite 만(`limit` = deadline_short / quota_short), 그 밖에는 lite·standard 와
+    5번 행 조건(가격 비교·검색 ≥ 2·시간 ≥ 120초)을 채울 때만 deep."""
     del settings  # 기준값은 모듈 상수, 결정 방식은 decide_route_with_model 이 본다
     f = features
     if f.seconds_left is not None and f.seconds_left < ROUTE_LITE_MAX_SECONDS:
-        return Route(TIER_LITE, "마감이 가까워 간단히 생성")
+        return Route(TIER_LITE, "마감이 가까워 간단히 생성", limit=LIMIT_DEADLINE_SHORT)
     if f.exec_bucket_state in QUOTA_SHORT_STATES or f.openai_bulk_state in QUOTA_SHORT_STATES:
-        return Route(TIER_LITE, "OpenAI 무료 한도가 적어 간단히 생성", price_research=f.needs_price)
+        return Route(
+            TIER_LITE,
+            "OpenAI 무료 한도가 적어 간단히 생성",
+            price_research=f.needs_price,
+            limit=LIMIT_QUOTA_SHORT,
+        )
     deep_ok = (
         f.needs_price
         and f.gemini_searches_remaining >= ROUTE_DEEP_MIN_SEARCHES
@@ -629,6 +649,32 @@ def next_tier(tier: str) -> str:
     if tier not in TIER_ORDER:
         return TIER_DEEP
     return TIER_ORDER[min(TIER_ORDER.index(tier) + 1, len(TIER_ORDER) - 1)]
+
+
+def escalation_target_for(
+    route: Mapping[str, Any] | None,
+    *,
+    can_escalate: Callable[[str], bool] | None = None,
+) -> str | None:
+    """Phase 148·152: the tier a regenerate may run at, or None to keep the tier.
+
+    One step up (lite → standard → deep), once per run, only to a tier in the route's `allowed`
+    list (decide_route's limits: fridge-only / search-short / time-short requests never reach
+    `deep`), never for a lite chosen for quota or deadline reasons (`limit`), and only when
+    `can_escalate(target)` (deadline) agrees. A route without `allowed` (built outside
+    `decide_route`) keeps the Phase 148 behaviour."""
+    if not route or not route.get("tier"):
+        return None
+    tier = str(route["tier"])
+    if tier == TIER_DEEP or route.get("escalated_from") or route.get("limit"):
+        return None
+    target = next_tier(tier)
+    allowed = route.get("allowed")
+    if allowed is not None and target not in allowed:
+        return None
+    if can_escalate is not None and not can_escalate(target):
+        return None
+    return target
 
 
 def public_route(route: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -883,7 +929,9 @@ def remapped_totals(
     remaining_nearby: int | None,
     remaining_online: int | None,
 ) -> tuple[int | None, int | None]:
-    """Rust `remapped_totals` (Phase 146): LLM totals minus moved items' min prices (floor 0)."""
+    """Rust `remapped_totals` (Phase 146·152): per channel, the remaining items' min-price sum
+    when they have prices, else the LLM total minus moved items' min prices (floor 0); no
+    remaining missing items → None."""
     llm_nearby = menu.estimated_missing_cost_nearby_krw
     llm_online = menu.estimated_missing_cost_online_krw
     if not moved:
@@ -895,14 +943,16 @@ def remapped_totals(
         return None, None
     _, moved_nearby, moved_online = verify_price_options(moved)
 
-    def minus(llm: int | None, moved_sum: int | None, fallback: int | None) -> int | None:
+    def pick(rest: int | None, llm: int | None, moved_sum: int | None) -> int | None:
+        if rest is not None:
+            return rest
         if llm is None:
-            return fallback
+            return None
         return max(llm - (moved_sum or 0), 0)
 
     return (
-        minus(llm_nearby, moved_nearby, remaining_nearby),
-        minus(llm_online, moved_online, remaining_online),
+        pick(remaining_nearby, llm_nearby, moved_nearby),
+        pick(remaining_online, llm_online, moved_online),
     )
 
 
@@ -1454,13 +1504,9 @@ def compile_menu_graph(
 
     def escalation_target(state: MenuGraphState) -> str | None:
         route = state.get("route") or {}
-        tier = route.get("tier")
-        if not tiered(state) or tier == TIER_DEEP or route.get("escalated_from"):
-            return None
-        target = next_tier(str(tier))
-        if can_escalate is not None and not can_escalate(target):
-            return None
-        return target
+        return escalation_target_for(
+            route if tiered(state) else None, can_escalate=can_escalate
+        )
 
     def node_prioritize(state: MenuGraphState) -> dict[str, Any]:
         out = prioritize_inventory(state.get("inventory") or [], state["request_context"])

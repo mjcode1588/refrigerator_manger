@@ -314,7 +314,8 @@ def test_verify_remaps_only_confident_matches_and_recomputes_totals() -> None:
     assert [m.name for m in menu.missing_ingredients] == ["우유", "계란"]
     assert [a.matched_item_id for a in menu.available_ingredients] == [3, 4]
     assert menu.estimated_missing_cost_nearby_krw == 6_500
-    assert menu.estimated_missing_cost_online_krw == 7_200
+    # Phase 152: 남은 재료에 가격이 있으면 남은 재료 최저가 합(온라인 2400 + 3500)
+    assert menu.estimated_missing_cost_online_krw == 5_900
 
 
 def test_verify_totals_floor_and_clear() -> None:
