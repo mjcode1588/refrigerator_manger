@@ -804,6 +804,19 @@ cd server && cargo test
 - **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(938개).
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 실제 스크롤 부드러움·체크 때 행만 다시 그려지는지·톡백 행 단위 이동은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.78 화면 테스트 — Robolectric + Compose, 큰 글씨 (Phase 160, `src/test/.../ui/screens`)
+
+에뮬레이터 없이 JVM에서 Compose 화면을 실제로 그려 글자·버튼·콜백을 확인합니다(3.1절 순수 정책 테스트를 보완, 3.2절 `androidTest` 화면 테스트와 같은 API).
+
+- **의존성**: `testImplementation(platform(libs.androidx.compose.bom))` + `testImplementation(libs.androidx.compose.ui.test.junit4)`(버전은 BOM). `createComposeRule()`이 띄우는 `ComponentActivity`는 기존 `debugImplementation(libs.androidx.compose.ui.test.manifest)`가 등록합니다. 새 저장소·init 스크립트 없이 기존 저장소에서 받습니다.
+- **오프라인 Robolectric**: 3.3절처럼 `build.gradle.kts`가 SDK 34·35 `android-all-instrumented` jar를 의존성으로 받아 `robolectric.offline=true`·`robolectric.dependency.dir`로 넘기므로 테스트 중 내려받기가 없습니다. NATIVE 그래픽 라이브러리도 Robolectric 의존성(`nativeruntime`)에 들어 있습니다.
+- **클래스 설정**: `@RunWith(ParameterizedRobolectricTestRunner::class)`(글꼴 배율 파라미터, 한 배율만이면 `RobolectricTestRunner`), `@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h740dp")`(Hilt 앱 대신 빈 `Application`, 작은 휴대폰 화면), **`@GraphicsMode(GraphicsMode.Mode.NATIVE)` 필수** — 기본 LEGACY는 글자 폭을 재지 않아(글자 칸 폭 1px 등) 배치·클릭 위치가 틀어지고 `performClick`이 콜백을 부르지 않습니다.
+- **도우미(`ScreenTestSupport.kt`)**: `rule.setScaledContent(fontScale) { ... }` — `FridgeTheme`로 감싸고 `LocalDensity`를 `Density(density, fontScale)`로 바꿔 기기 글꼴 크기 설정과 같게 그립니다. `FontScales.ALL`(1.0·2.0)을 `@Parameters`로 씁니다. `assertTextFits()` — 병합하지 않은 글자 노드(`useUnmergedTree = true`)의 `TextLayoutResult`에서 줄마다 실제 글자 폭 ≤ 글자 칸 폭, 높이 넘침 없음, 말줄임 없음(줄바꿈은 허용). `didOverflowWidth`는 문단 최대 폭 기준이라 쓰지 않습니다. `ScreenTestSupportTest`가 2.0에서 글자 높이가 커지고 말줄임을 잡는지 확인합니다.
+- **화면 테스트 쓰는 법**: 화면·시트 함수를 뷰모델·Hilt 없이 가짜 상태와 콜백(횟수·인자를 지역 변수에 기록)으로 바로 부릅니다(`internal` 화면도 같은 모듈이라 호출 가능). 스크롤 안 요소는 `performScrollTo()`, 지연 목록은 `onNode(hasScrollToNodeAction()).performScrollToNode(...)` 뒤 `assertIsDisplayed()`. 버튼은 병합 트리에서 `hasText(...) and hasClickAction()`으로 찾고 `assertIsEnabled()`·`performClick()` 뒤 콜백을 확인합니다. 아이콘 버튼은 `onNodeWithContentDescription`. 같은 글자가 여러 노드면 `onAllNodesWithText`. 바텀시트(`ModalBottomSheet`)·확인 창·드롭다운 메뉴도 같은 규칙으로 찾습니다(창이 여러 개면 `onRoot()`는 쓰지 않음). 끝나지 않는 진행 표시(`CircularProgressIndicator` 무한)는 테스트가 기다리게 하므로 불러오는 중 상태는 피하고 불러온 상태를 넘깁니다.
+- **`Phase160RecentScreensTest`(10개 × 글꼴 1.0·2.0 = 20개)**: 두 버튼 알림(두 버튼 보임·화면 폭 안·`장보기에 추가`는 닫기까지·`되돌리기` 동작), 요리했어요 시트(줄·기본 양념 제외·`다 씀|일부 씀` 줄마다·남은 양 스테퍼·주 버튼이 `Remain`/`Finish` 동작 목록·`재료 처리 없이 기록만`), 못 먹는 재료(입력 → `추가` → 칩·`2 / 20개`·예시 칩 추가·저장 꺼짐 → 켜짐 → 저장 목록), 가족 구성원(방장: 다른 줄만 `⋮`·`방장 넘기기`/`내보내기` → 확인 → `onRemove(2)`, 마지막 방장 나가기 안내; 구성원: `⋮`·초대 없음, 나가기 확인 → `onLeave`), 비밀번호 시트(세 입력 칸·안내·보기 버튼·입력 콜백·제출·취소), 빠른 선택 칩(1개 기준·전체 기준 칩, `반` → `남은 양 기록` 2.5), 월간 리포트(이번 달 `다음 달 ▶` 꺼짐, `◀ 지난 달` → `2026-11`·지난 달 숫자, `다음 달` → `null`·다시 꺼짐), 장보기(5행이 각각 체크 행·수정·삭제로 보이고 화면 폭 안, 행 누르면 체크 콜백, `구매 완료 2`·`냉장고에 넣기`). 각 화면의 주요 버튼 글자는 `assertTextFits()`로 글꼴 2.0에서도 잘림 없음을 확인합니다.
+- **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(971개). 화면 테스트 21개는 약 10초(첫 화면이 NATIVE 그래픽 준비 포함 약 3초, 이후 하나에 0.1~0.5초). 빌드 폴더를 지운 전체 실행 1분 16초 → 1분 27초.
+- 실기기에서만 확인할 것: 톡백 읽기 순서·실제 기기 글꼴(제조사 글꼴)·키보드가 올라온 배치·애니메이션 부드러움.
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -881,6 +894,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 160 반영(Android)** — 3.78절 신설(화면 테스트 쓰는 법: `ui-test-junit4` 테스트 전용·오프라인 Robolectric·`@GraphicsMode(NATIVE)` 필수, 글꼴 배율 도우미 `setScaledContent`·`assertTextFits`; `Phase160RecentScreensTest` 20개: 최근 화면 8곳 글꼴 1.0·2.0, `ScreenTestSupportTest` 1개). Android 971개 통과. (`android/app/build.gradle.kts`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupportTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase160RecentScreensTest.kt`)
 - **2026-12-18**: **Phase 159 반영(Android)** — 3.77절 신설(`Phase159PoliciesTest` 8개: 장보기 행 위치별 모서리·구분선, 500행, 범위 밖 위치, 구역별 지연 목록 키). Android 938개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`)
 - **2026-12-18**: **Phase 158 반영(Android)** — 3.76절 신설(`Phase158PoliciesTest` 12개: 되돌리기 알림 시간·대체값, 활동 기록 배지 이름·모르는 종류 `변경`, 활동 기록 되돌리기 조건·24시간 경계·지금 가구·품목마다 최신 기록·`409` 숨김, D-day 화면 읽기 문구, 빠른 선택 칩 배치). Android 942개 통과. (`docs/04-guides/03-testing-strategy.md`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase158PoliciesTest.kt`)
 - **2026-12-18**: **Phase 157 반영(서버·Android)** — 3.75절 신설(서버 `phase157_auth_retry.rs` 7개: 재설정 뒤 옛 토큰 재사용 401만, 회전 유실 후속 토큰이 비밀번호 변경·상한으로 폐기 401만, 살아 있는·정상 회전 후속 토큰은 여전히 전체 폐기, 비밀번호 변경 재시도 200·실패 안 셈, 잠긴 뒤 재시도 429; Android `Phase157PoliciesTest` 9개, `Phase155PoliciesTest` 두 자리 연도 사례 조정). 서버 SQLite·PostgreSQL 각 492개, Android 930개. (`server/tests/phase157_auth_retry.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`)

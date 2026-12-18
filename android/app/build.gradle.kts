@@ -180,6 +180,10 @@ dependencies {
     testImplementation(libs.work.testing)
     // Phase 55: Room 스키마(v6) 생성·열기 검증 (MigrationTestHelper)
     testImplementation(libs.room.testing)
+    // Phase 160: Robolectric 위에서 Compose 화면을 그려 보는 화면 테스트(createComposeRule).
+    // ComponentActivity 를 등록하는 ui-test-manifest 는 아래 debugImplementation 으로 이미 들어간다.
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.test.ext.junit)
