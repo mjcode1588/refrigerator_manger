@@ -287,6 +287,7 @@ fn resolve_region_label_priority() {
     let with_region = HouseholdInfo {
         region_name: Some("서울 강남구 역삼동".into()),
         preferred_marts: None,
+        ..Default::default()
     };
     let empty = HouseholdInfo::default();
     let req = |o: Option<&str>, lat: Option<f64>, lng: Option<f64>| MenuRecommendationRequest {
@@ -1125,6 +1126,7 @@ async fn stub_mode_fridge_only_with_selected_items() {
     let hh = HouseholdInfo {
         region_name: Some("서울 강남구".into()),
         preferred_marts: Some("이마트".into()),
+        ..Default::default()
     };
     let req = MenuRecommendationRequest {
         fridge_only: true,
@@ -1244,6 +1246,7 @@ fn household(region: &str, marts: Option<&str>) -> HouseholdInfo {
     HouseholdInfo {
         region_name: Some(region.into()),
         preferred_marts: marts.map(String::from),
+        ..Default::default()
     }
 }
 

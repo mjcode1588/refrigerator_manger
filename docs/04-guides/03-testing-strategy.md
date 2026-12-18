@@ -674,6 +674,14 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(810개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 바텀시트 배치·날짜 고르기 창·칩 가로 스크롤·사용 처리 스낵바 `다시 시도`는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.63 AI 추천 알고리즘 2 테스트 (Phase 145, `server/src/ai/menu_history.rs`·`server/tests`)
+
+- **`menu_history.rs` 단위(9개)**: 메뉴 이름 정규화·겹침(같음·한쪽 포함 2글자 이상, 한 글자 제외), 반복 회피 정렬(최근 추천 뒤로·3일 안 요리 더 뒤로·같은 등급 안 순서 유지·모두 겹치면 그대로·기록 없으면 그대로), 못 먹는 재료 합치기(가구 저장 먼저·대소문자 무시 중복·빈 값), 제외 매칭(상위→하위 품목 이름·끝 일치·양념, 금지 쌍 `파/양파`·`간장/된장`은 제외 안 함), 제외 안내 문구, 이유 줄 우선순위·형식(`D-1`·`D-Day`·`D+2`·` +N`·두 조각·40자 넘지 않음·해당 없음 `None`), 프롬프트 규칙 문구.
+- **`menu_preferences.rs` 단위(1개)**: `avoid_ingredients` 정리·검증(공백·빈 값·중복, 필드 없음·문자열·숫자·51자·중복 뺀 뒤 21개 거절, 중복 뺀 뒤 20개 통과).
+- **`phase145_ai_algorithm2.rs`(통합 9개)**: 못 먹는 재료 `GET`/`PUT`(빈 기본값·정리·다른 구성원 읽기/쓰기·`updated_by`·`422` `loc` 6가지·실패 시 값 유지·비우기·비구성원 `403`·토큰 없음 `401`), 가구 저장 `새우` + 요청 `파`로 메뉴 2개 제외·안내·저장 요청 조건은 원래 값·금지 쌍 `양파`는 제외 안 함·모두 빠지면 `422 NO_MENU_FOUND`(한도 미차감), 최근 추천 반복 회피(7일 안 성공만, 8일 전·실패 무시, 모두 겹치면 그대로, 요리했어요 뒤 더 뒤로), 서버 `reason_line`(임박 `D-1`·`D-Day`, 고른 재료, 냉장고 재료만, 다시 읽어도 같음), `fast` 프롬프트의 `최근 추천한 메뉴(피하기)`·`못 먹는 재료` 규칙·요청 조건 JSON 합친 `exclude_ingredients`, 요리했어요 기록(`201`→같은 날 다른 구성원 `200 already_recorded`·다른 메뉴 새 기록·없는 번호 `404 MENU_NOT_FOUND`·음수 `404`·문자 `422`·없는/다른 가구 추천 `404`·비구성원 `403`·`401`·실패 추천 `400 MENU_RECOMMENDATION_NOT_SUCCEEDED`), `Idempotency-Key` 같은 응답 재생, 180일 보존 정리(0이면 끔), 마이그레이션 `0019` 테이블·인덱스와 최신 리비전.
+- **바뀐 기존 테스트**: `HouseholdInfo`에 `history` 필드가 생겨 `ai_menu_agent.rs`·`ai_py_worker.rs`·`phase112_ai.rs`의 구조체 값에 `..Default::default()` 추가(동작 변화 없음).
+- **실행**: `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 434개.
+
 ### 3.64 Phase 143·144 검토 수정 테스트 (Phase 147, `src/test`)
 
 - **`Phase147PoliciesTest`(14개, 순수 JVM)**: `CookedUsageRetryPolicy`(다시 시도는 항상 동기화 먼저, 첫 시도는 앞선 시도가 연결 오류 뒤 동기화하지 못했을 때만, 연결 오류 + 동기화 실패일 때만 `동기화 안 됨` 표시, 동기화 뒤 최신 수량이면 보낼 차이 없음, 문구), `ExpiringNameResolver`·`MenuReasonLine`(냉장고 품목 이름 → 맞춰진 AI 재료 짧은 이름·D-day, 공백·대소문자 무시·가장 이른 D-day, 품목 D-day 없으면 맞춰진 재료 D-day, 맞춰진 재료 없으면 품목 이름, 냉장고에 없으면 AI 재료 이름으로), `ReasonInventoryItem.from`, `SessionGeneration`(세대가 바뀌면 쓰지 않음·현재 세대면 씀·쓰는 중에는 지우기가 기다림).
@@ -761,6 +769,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ## 변경 이력
 - **2026-12-18**: **Phase 147 반영(Android)** — 3.64절 신설(`Phase147PoliciesTest` 14개: 요리했어요 다시 시도 전 동기화 판정, 추천 이유 냉장고 품목 이름·`matched_item_id` D-day 찾기, 등록 기록 세션 세대 확인·잠금). Android 824개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 144 반영(Android)** — 3.62절 신설(`Phase144PoliciesTest` 17개: 이 메뉴로 요리했어요 줄 만들기·정렬·양념 제외, 기본 다 씀/일부 씀·남은 양 스테퍼 범위, 남은 양 차이 계산, 결과 문구, 자주 등록한 품목 순위·이름 묶기·최대 8개·기록 보관, 칩 채우기, 냉장고에 넣기 기본 장소·품목별 요청·지난 날짜). 전체 `testDebugUnitTest` 810개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase144PoliciesTest.kt`)
+- **2026-12-18**: **Phase 145 반영** — 3.63절 신설(`menu_history.rs` 단위 9개: 이름 겹침·반복 회피 정렬·못 먹는 재료 합치기·제외 매칭·이유 줄·프롬프트 규칙, `menu_preferences.rs` 단위 1개, `phase145_ai_algorithm2.rs` 통합 9개: 못 먹는 재료 API 검증·권한, 제외·안내·모두 빠지면 `NO_MENU_FOUND`, 반복 회피, `reason_line`, 프롬프트, 요리했어요 기록 하루 한 번·권한·중복 방지 키, 180일 정리, 마이그레이션 `0019`). 서버 SQLite·PostgreSQL 각 434개 통과.
 - **2026-12-18**: **Phase 143 반영(Android)** — 3.61절 신설(`Phase143PoliciesTest` 23개: 왜 이 메뉴인지 줄, 보유 재료 순서, 부족 재료 메모, 다 먹음 알림 조사, 임박 재료 띠, 추천 조건 저장 형식, 추천 버튼 조건·문구, AI 답 클립보드 판정, 초안 기다림 표시, 확인 창 문구). 전체 `testDebugUnitTest` 793개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase143PoliciesTest.kt`)
 - **2026-12-18**: **Phase 142 반영** — 3.60절 신설(`ingredient_match.rs` 단위 5개: 정규화·일치 점수 표·금지 쌍·LLM id 확인, `phase142_ai_algorithm.rs` 12개: 긴급도 점수·정렬·기한 지난 품목 제외 안내·종류 고르게, 임박 재료 재계산·재정렬, 부족 재료 보유로 옮김·비용 재계산, 냉장고 전용 `고추`/`고추장` 거절, 가짜 LLM·stub 통합). 기존 테스트 기본 양념 16종·예시 `버터`·`urgent` 키 반영. 서버 SQLite·PostgreSQL 각 415개 통과.
 - **2026-12-16**: **Phase 141 반영** — 3.59절 신설(통합 2개 `phase141_indexes.rs`: 새 인덱스 존재·끝난 품목 목록·월별 통계 실행 계획, `media_uploads.rs` 정리 테스트에 detail·thumb로만 가리키는 키 유지 추가). 서버 SQLite·PostgreSQL 각 398개 통과. (`server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`)

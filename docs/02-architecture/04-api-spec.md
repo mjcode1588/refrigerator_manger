@@ -38,7 +38,7 @@
 ### 생성 요청 중복 방지 키 (`Idempotency-Key`, Phase 137)
 서버는 저장했는데 응답만 늦게 와 앱이 시간 초과 뒤 다시 보내면 같은 것이 두 번 만들어졌습니다. 아래 `POST` 경로에 `Idempotency-Key` 헤더를 보내면 같은 요청을 한 번만 처리합니다(`server/src/idempotency.rs`).
 
-- **대상 경로**: `POST /households/{household_id}/items`(품목 등록), `POST .../items/{item_id}/lots`(묶음 추가), `POST .../items/{item_id}/lots/{lot_id}/open`(묶음 일부 개봉), `POST /households/{household_id}/shopping-items`(장보기 추가), `POST /households/{household_id}/locations`(장소 추가). 다른 경로·메서드는 헤더를 무시합니다.
+- **대상 경로**: `POST /households/{household_id}/items`(품목 등록), `POST .../items/{item_id}/lots`(묶음 추가), `POST .../items/{item_id}/lots/{lot_id}/open`(묶음 일부 개봉), `POST /households/{household_id}/shopping-items`(장보기 추가), `POST /households/{household_id}/locations`(장소 추가), `POST /households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked`(요리했어요 기록, Phase 145). 다른 경로·메서드는 헤더를 무시합니다.
 - **키 형식**: `[A-Za-z0-9_-]` 1~128자(앱은 제출 단위 UUID). 그 밖이면 `422` 검증 오류(`loc` = `["header", "Idempotency-Key"]`, `type` = `string_pattern_mismatch`). 인증 토큰이 없거나 잘못되면 키를 보지 않고 지금처럼 `401`.
 - **범위**: (사용자, `POST` + 경로 틀, 키). 같은 키라도 다른 사용자·다른 대상 경로면 따로 셉니다. 요청 지문은 실제 경로·쿼리와 원본 본문의 SHA-256입니다.
 - **처음 요청**: 처리 중 표시를 먼저 저장하고 실행합니다. 성공(2xx)이면 상태 코드·`Content-Type`·본문(256KB까지)을 저장하고, 실패(2xx 아님, 예: `422` 검증 오류·`404`)면 저장하지 않아 고친 요청을 같은 키로 다시 보낼 수 있습니다.
@@ -189,6 +189,9 @@
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회. 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND`(`add-to-shopping`도 같음) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`). **Phase 73: 아직 사지 않은 같은 이름(앞뒤 공백·대소문자 무시)·요청 안 중복은 건너뛰고 응답 `skipped_names`에 담음, `added_count`는 실제 추가 수**. 추천 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND` | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-preferences` | **Phase 145** 가구 못 먹는 재료 조회 `{"avoid_ingredients": [...], "updated_at": "…" \| null}`(저장한 적 없으면 `[]`·`null`). 구성원이 아니면 `403` | `MEMBER`+ |
+| `PUT` | `/households/{household_id}/menu-preferences` | **Phase 145** 가구 못 먹는 재료 저장(전체 덮어쓰기) `{"avoid_ingredients": [...]}` → 조회와 같은 응답(`200`). 앞뒤 공백 제거·빈 값 버림·대소문자 무시 중복 제거 뒤 최대 20개, 각 50자·한 줄, 원래 배열 100개 이하 — 어기면 `422` 검증 오류(`loc`: `["body","avoid_ingredients"]` 또는 `["body","avoid_ingredients", i]`). AI 추천 때 요청 `exclude_ingredients`와 합쳐 프롬프트에 넣고 결과에서 해당 재료를 쓰는 메뉴를 뺌 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked` | **Phase 145** `요리했어요` 기록(본문 없음, `menu_index`는 0부터). 새 기록 `201`, 같은 가구·같은 메뉴(정규화 이름)·같은 KST 날짜 기록이 이미 있으면 그 기록을 `200`(`already_recorded: true`). 추천이 없거나 다른 가구 것이면 `404 MENU_RECOMMENDATION_NOT_FOUND`, 성공(`SUCCEEDED`) 추천이 아니면 `400 MENU_RECOMMENDATION_NOT_SUCCEEDED`, 메뉴 번호가 없으면 `404 MENU_NOT_FOUND`, 번호가 정수가 아니면 `422`. `Idempotency-Key` 지원. 기록은 180일 보존, 최근 3일 기록은 추천 반복 회피에 사용 | `MEMBER`+ |
 
 ---
 
@@ -348,6 +351,33 @@
 - **길이 상한**: `youtube_video_id` 11자(`^[A-Za-z0-9_-]{11}$`), `youtube_url` 500자, `youtube_title` 200자, `fallback_notice` 300자.
 - **임박 재료 사용·정렬 (Phase 142)**: 메뉴의 `used_expiring_items`는 서버가 실제로 맞춘 냉장고 품목 중 유통기한 D-3 이내(지난 품목 포함, 사용자가 고른 경우) 품목 이름으로 다시 계산합니다(LLM 값 무시). 선택 필드 **`expiring_used_count`**(정수, 그 개수)는 Phase 142 이후 성공 결과의 메뉴마다 있고, 이전 결과에는 없습니다(키 자체가 없음). `prioritize_expiring=true`(기본)면 메뉴는 고른 재료를 많이 쓴 순, 그다음 임박 재료 활용 점수 순으로 정렬됩니다. `missing_ingredients` 중 냉장고에 있는 재료는 `available_ingredients`(`matched_item_id` 포함)로 옮겨지고, 그 경우 `estimated_missing_cost_*_krw`는 남은 부족 재료의 가격 선택지 최저가 합으로 다시 계산됩니다(없으면 `null`).
 - **기한 지난 재료 안내 (Phase 142)**: 유통기한이 지난(D<0) `ACTIVE` 품목은 직접 고르지 않았다면 추천 재료에서 빠지고, `fallback_notice`에 `유통기한이 지난 재료 N개는 추천에서 뺐어요(확인 필요): 이름1, 이름2, 이름3, 외 K개`가 붙습니다(다른 안내와 공백으로 이어 300자까지). 기본 양념(냉장고 전용 판정)은 16종으로 늘었습니다(굴소스·맛술·올리고당·깨 추가, [AI 메뉴 추천 명세 2.8절](../03-features/05-ai-menu-recommendation.md)).
+
+### 가구 못 먹는 재료·요리했어요 기록 (Phase 145)
+
+`GET /households/{household_id}/menu-preferences` → `200`
+```json
+{"avoid_ingredients": ["새우", "땅콩"], "updated_at": "2026-12-18T03:00:00Z"}
+```
+저장한 적이 없으면 `{"avoid_ingredients": [], "updated_at": null}`. `PUT` 요청 본문은 `{"avoid_ingredients": ["새우", " 땅콩 ", "새우"]}`처럼 보내고, 응답은 정리한 값(`["새우", "땅콩"]`)과 `updated_at`입니다.
+
+`POST /households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked` (본문 없음) → `201`(새 기록) 또는 `200`(같은 날 같은 메뉴가 이미 있음)
+```json
+{
+  "id": 12,
+  "household_id": 3,
+  "recommendation_id": 45,
+  "menu_index": 0,
+  "menu_title": "두부 김치찌개",
+  "cooked_by": 7,
+  "cooked_by_nickname": "민수",
+  "cooked_at": "2026-12-18T10:20:00.123456Z",
+  "already_recorded": false
+}
+```
+- `recommendation_id`·`cooked_by`·`cooked_by_nickname`은 원래 추천·사용자가 지워지면 `null`일 수 있습니다. `200`이면 처음 기록(누른 사람·시각)을 그대로 돌려줍니다.
+
+**추천 결과 메뉴 `reason_line` (Phase 145)**: 메뉴마다 선택 문자열 필드(최대 40자). 서버가 `임박 재료 활용 · 두부 D-1, 우유 D-2`(D≤3 냉장고 재료, 오늘은 `D-Day`, 3개 이상이면 ` +N`) → `고른 재료 사용 · 감자` → `냉장고 재료만` → `N분 요리`(15분 이하) 중 앞선 1~2개를 ` · `로 이어 만듭니다. 해당하는 것이 없거나 Phase 145 이전 결과면 키가 없습니다. 앱은 있으면 이 값을 우선 씁니다.
+**추천 반복 회피·못 먹는 재료 (Phase 145)**: 최근 7일 성공 추천의 메뉴(15개)와 같거나 거의 같은 이름(정규화 후 같거나 한쪽이 다른 쪽을 품음)은 결과 뒤로, 3일 안에 요리했어요 기록한 메뉴는 그보다 더 뒤로 보냅니다(같은 등급 안에서는 Phase 142 순서, 모두 같은 등급이면 그대로). 가구 못 먹는 재료와 요청 `exclude_ingredients`를 합쳐(가구 저장분 먼저) 재료 매칭(동의어·상위→하위 포함, 금지 쌍 제외)으로 해당 재료를 쓰는 메뉴를 빼고 `fallback_notice`에 `못 먹는 재료(새우, 땅콩)가 들어간 메뉴 N개를 뺐어요`를 붙입니다. 모두 빠지면 `422 NO_MENU_FOUND`(냉장고 전용은 `NO_FRIDGE_ONLY_MENU_FOUND`, 한도 미차감). 저장되는 요청 조건(`request_context_json`)은 앱이 보낸 값 그대로입니다.
 
 ### AI 메뉴 추천 무료 한도 · 티어드 라우팅 (`Phase 24`)
 
@@ -607,6 +637,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 145** — `GET/PUT /households/{household_id}/menu-preferences`(가구 못 먹는 재료, 20개·50자), `POST .../menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked`(요리했어요 기록, 같은 날 같은 메뉴는 `200 already_recorded`, `Idempotency-Key` 대상), 추천 결과 메뉴 선택 필드 `reason_line`(서버 계산, 40자), 최근 메뉴 반복 회피 정렬·못 먹는 재료 메뉴 제외 안내 | `server/src/routes/menu_preferences.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/schema.rs`, `server/src/idempotency.rs` |
 | 2026-12-18 | **Phase 142** — AI 메뉴 추천 결과 메뉴에 선택 필드 `expiring_used_count`(서버 계산, 이전 결과에는 없음), `used_expiring_items` 서버 재계산(D-3 이내 실제 매칭 품목), 임박 재료 활용 점수 정렬, 냉장고에 있는 부족 재료는 보유로 옮기고 비용 합계 재계산, 기한 지난 재료 제외 안내(`fallback_notice`), 기본 양념 16종 | `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/ai/ingredient_match.rs` |
 | 2026-12-15 | **Phase 137** — 생성 요청 중복 방지 키 `Idempotency-Key`(품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가, 같은 키 재요청은 처음 응답 + `Idempotent-Replayed: true`), 새 오류 코드 `409 IDEMPOTENCY_IN_PROGRESS`·`422 IDEMPOTENCY_KEY_REUSED`, 잘못된 키 `422`. AI 추천 비동기 요청은 5분 안의 진행 중 작업을 재사용(`AI-Job-Reused: true`, 한도 다시 차감 안 함) | `server/src/idempotency.rs`, `server/src/lib.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | **Phase 136** — 품목 `PATCH`에 `quantity_delta`(지금 수량에 차이 적용, `quantity`와 함께면 `422`, 결과 0 이하 `422 INVALID_QUANTITY_DELTA`), 끝난 품목의 수량·기한 변경 `409 ITEM_NOT_ACTIVE`(이름·메모·카테고리·장소·사진은 허용), 위치 설정 `partial: true` 부분 수정(없으면 이전 동작) | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/households.rs` |

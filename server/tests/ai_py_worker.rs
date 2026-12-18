@@ -111,6 +111,7 @@ fn household(marts: Option<&str>) -> HouseholdInfo {
     HouseholdInfo {
         region_name: Some("서울 마포구".into()),
         preferred_marts: marts.map(String::from),
+        ..Default::default()
     }
 }
 

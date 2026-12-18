@@ -65,3 +65,20 @@ pub async fn cleanup_old_done_feature_requests(db: &Db, retention_days: i64) -> 
     )
     .await
 }
+
+/// Phase 145: `요리했어요` 기록 보존 일수.
+pub const MENU_COOKED_RETENTION_DAYS: i64 = 180;
+
+/// Phase 145: `retention_days` 보다 오래된 `요리했어요` 기록을 지운다 (0 이하면 아무것도 하지 않음).
+pub async fn cleanup_old_menu_cooked_events(db: &Db, retention_days: i64) -> AppResult<u64> {
+    let Some(cutoff) = cutoff_for(retention_days) else {
+        return Ok(0);
+    };
+    delete_in_batches(
+        db,
+        "DELETE FROM menu_cooked_events WHERE id IN \
+         (SELECT id FROM menu_cooked_events WHERE cooked_at < $1 ORDER BY id LIMIT $2)",
+        cutoff,
+    )
+    .await
+}

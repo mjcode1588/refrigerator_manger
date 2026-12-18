@@ -264,6 +264,29 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **부족 재료 재매칭(일반 모드)**: `missing_ingredients` 중 냉장고에 맞는 품목이 있으면 보유 재료(`matched_item_id` 포함)로 옮기고(이미 같은 품목을 쓰면 중복 추가하지 않음), 하나라도 옮기면 `estimated_missing_cost_nearby_krw`·`estimated_missing_cost_online_krw`를 LLM 합계 대신 남은 재료의 가격 선택지 최저가 합으로 다시 계산합니다(가격이 없으면 `null`). 옮긴 것이 없으면 기존 규칙(LLM 합계, 없으면 계산값). 보유 수량이 레시피에 모자란지는 보지 않습니다.
 - **냉장고 전용 모드**: 같은 규칙으로 맞추므로 `고추`가 `고추장`에, `파`가 `양파`에 맞춰져 통과하던 메뉴는 빠집니다.
 
+### 2.9 AI 추천 알고리즘 2: 반복 회피·추천 이유·못 먹는 재료·요리했어요 기록 (Phase 145)
+
+Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래를 차례로 적용합니다(`server/src/ai/menu_history.rs`의 작은 순수 함수 — `merge_avoid_ingredients`·`filter_excluded_menus`·`reorder_for_repeats`·`build_reason_line`, 묶음 `apply_menu_history`). `fast`·`stub`·워커(`deepagents`) 결과 모두 같은 단계를 거치며, Rust 가 최종 검증자입니다. Python 워커 요청 본문은 이번 단계에서 바꾸지 않았습니다(Phase 146에서 LangGraph 워커 그래프로 옮기며 워커 요청에 최근 메뉴·못 먹는 재료를 넣을 예정).
+
+#### 1) 최근 메뉴 반복 회피
+- **읽기**(`load_recent_menu_titles`): 가구의 최근 7일 성공(`SUCCEEDED`, 이전 `NULL` 포함) 추천 30건(지금 만드는 추천 제외)의 메뉴 이름을 최근 추천부터·추천 안 메뉴 순서대로 모아, 정규화 이름 기준 중복을 빼고 **최대 15개**. `요리했어요` 기록 중 최근 3일 것(`load_recent_cooked_titles`)도 함께 읽습니다.
+- **프롬프트**(`fast`): 추가 규칙에 `- 최근 추천한 메뉴(피하기): ["…", …] — 같은 메뉴나 이름만 조금 다른 비슷한 메뉴는 추천하지 말고 다른 메뉴를 고르세요.`(요리 기록 먼저 + 최근 추천, 15개·각 40자, JSON 배열로 따옴표 안에).
+- **결과 정렬**: 메뉴 이름을 정규화(소문자, 괄호 안 제거, 글자·숫자만)해 최근 이름과 같거나 한쪽(2글자 이상)이 다른 쪽에 들어 있으면(`김치찌개` ↔ `돼지고기 김치찌개`) 반복으로 봅니다. 등급 0 = 새 메뉴, 1 = 최근 추천과 겹침, 2 = 3일 안에 요리함. 등급 오름차순 **안정 정렬**이라 같은 등급 안에서는 Phase 142 순서(고른 재료 → 임박 재료 활용)를 그대로 지키고, 모두 같은 등급(예: 모두 최근 추천과 겹침)이면 순서가 바뀌지 않습니다. 모두 반복이어도 3일 안에 요리한 메뉴는 다른 반복 메뉴 뒤로 갑니다.
+
+#### 2) 서버가 만든 추천 이유 `reason_line`
+- 메뉴마다 선택 필드 `reason_line`(문자열, 최대 40자)을 검증을 거친 결과에만 채웁니다(LLM 응답 스키마에는 없음, 없으면 직렬화하지 않음, 이전 결과에는 없음). 앱은 값이 있으면 직접 조합한 이유 대신 이 값을 씁니다.
+- **조각(앞선 순서)**: ① `임박 재료 활용 · 두부 D-1, 우유 D-2` — 실제로 맞춘 D≤3 냉장고 품목, 남은 일수 적은 순, 이름 2개(각 10자)까지·나머지는 ` +N`, 오늘은 `D-Day`, 고른 기한 지난 품목은 `D+N` ② `고른 재료 사용 · 감자` — `used_selected_items` 2개까지 ③ `냉장고 재료만` — 부족 재료 없음 + 냉장고 품목 하나 이상 ④ `N분 요리` — `cook_minutes` ≤ 15.
+- **잇기**: 앞선 조각 1~2개를 ` · `로 잇습니다. 40자를 넘으면 (자세한 첫 조각 + 둘째) → 자세한 첫 조각만 → 이름을 줄인 첫 조각 + 둘째 → 줄인 첫 조각만 순으로 맞추고, 그래도 넘으면 40자로 자릅니다. 조각이 없으면 `null`(필드 없음).
+
+#### 3) 가구 못 먹는 재료 저장·강제 제외
+- **저장**: `household_menu_preferences.avoid_ingredients`(마이그레이션 `0019_add_menu_prefs_cooked`). `GET/PUT /households/{id}/menu-preferences`, 가구 구성원 누구나 읽고 쓰기(구성원이 아니면 `403`). PUT 은 앞뒤 공백 제거(Phase 109 정규화)·빈 값 버림·대소문자 무시 중복 제거 뒤 **최대 20개, 각 50자, 한 줄** — 어기면 `422 VALIDATION_ERROR`(`loc: ["body","avoid_ingredients", i]`).
+- **합치기**(`merge_avoid_ingredients`): 가구 저장분을 앞에, 요청 `exclude_ingredients`를 뒤에 두고 같은 규칙으로 중복 제거. 전체는 프롬프트 규칙 `- 못 먹는 재료(알레르기·기피, 절대 사용 금지): [...]`와 결과 검증에 쓰고, 프롬프트의 요청 조건 JSON(`exclude_ingredients`)에는 요청 스키마 상한(20개)까지만(가구 저장분 먼저) 싣습니다. 저장하는 `request_context_json`은 앱이 보낸 요청 그대로입니다. 워커 요청은 원래 요청 그대로(Phase 146 예정).
+- **결과 검증**(`filter_excluded_menus`): 메뉴의 보유 재료 이름(맞춘 냉장고 품목 이름 포함)·부족 재료·양념 중 하나라도 못 먹는 재료와 Phase 142 매칭 점수가 있으면(같음·동의어·상위→하위·끝/앞 일치, **금지 쌍은 다른 재료** — `파` 제외는 `양파` 메뉴를 빼지 않음) 그 메뉴를 뺍니다. 뺀 메뉴가 있으면 `fallback_notice`에 `못 먹는 재료(새우, 땅콩)가 들어간 메뉴 N개를 뺐어요`(재료 3개·각 20자, 넘으면 `외 K개`). 모두 빠지면 기존 `메뉴 없음` 처리(`422 NO_MENU_FOUND`/`NO_FRIDGE_ONLY_MENU_FOUND`, `FAILED` 기록, 한도 미차감).
+
+#### 4) 요리했어요 기록
+- `POST /households/{id}/menu-recommendations/{rid}/menus/{index}/cooked`(본문 없음): 가구 구성원, 추천이 그 가구의 성공 추천이고 `index`(0부터) 메뉴가 있어야 합니다. `menu_cooked_events`에 (가구·추천·메뉴 번호·메뉴 이름·정규화 이름·KST 날짜·누른 사람·시각)을 넣고 `201`. 같은 가구·같은 정규화 메뉴 이름·같은 KST 날짜 기록이 이미 있으면 새로 넣지 않고 그 기록을 `200`(`already_recorded: true`)으로 돌려줍니다(가구 잠금 `MenuCooked` + 유니크 인덱스). `Idempotency-Key` 머리글도 받습니다(Phase 137 생성 요청 중복 방지 경로에 추가).
+- 보존: 180일 지난 기록은 주기 정리 작업이 500행씩 지웁니다. 반복 회피(위 1)에서 3일 안 기록을 씁니다.
+
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
 - **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
@@ -432,4 +455,5 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-18 | Phase 142 — AI 추천 알고리즘 1: 긴급도 점수 재고 정렬(D-0~3 높음·D-4~7 중간·기한 없음 최저, 개봉 +15·냉동 −30), 기한 지난 품목은 추천 재료에서 빼고 `fallback_notice`로 `확인 필요` 안내(고른 품목은 유지), 프롬프트 행에 참일 때만 `urgent`·`opened`, `prioritize_expiring=false`면 종류 고르게. 임박 기준 D-3 통일(stub D-5 → D-3), 메뉴별 `used_expiring_items` 서버 재계산·선택 필드 `expiring_used_count`·임박 재료 활용 점수 재정렬(고른 재료 정렬 우선). 재료 이름 정규화·동의어·상위⊃하위·금지 쌍·경계 있는 부분 일치(새 모듈), LLM `matched_item_id` 이름 확인, 일반 모드 부족 재료를 냉장고와 다시 맞춰 보유로 옮기고 비용 합계 재계산, 기본 양념에 굴소스·맛술·올리고당·깨 추가(12 → 16종) (2.8절) | `server/src/ai/ingredient_match.rs`, `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase142_ai_algorithm.rs` |
 | 2026-12-18 | Phase 143 — 접힌 카드 `임박 재료 활용 · 두부 D-1, 우유 D-2`(`expiring_used_count` 선택 반영), 부족 재료 메모 `된장찌개용 · 200g · 이마트 1,980원`·알림 `장보기 보기`, 인원수·조리 시간·임박 우선·냉장고 재료만 가구별 저장, 조건 창 순서·`고급 설정` 접기·`이 조건으로 추천받기 (오늘 N회 남음)` 바로 추천, 펼친 카드 순서(재료 → 장보기 → 레시피·영상 한 줄), 임박 재료 띠, 빈 냉장고 안내(4.3절) | `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt` |
 | 2026-12-18 | Phase 144 — 펼친 카드 `이 메뉴로 요리했어요` 바텀시트(맞춰진 냉장고 재료, 임박 먼저, 기본 양념·`SAUCE` 제외, `다 씀`·`일부 씀`(남은 양 스테퍼), `재료 N개 사용 처리`), 다 씀은 소비·일부 씀은 최신 수량 기준 `quantity_delta`, 차례 처리·실패한 재료만 `다시 시도`(4.4절) | `android/app/src/main/java/com/fridge/manager/ui/screens/CookedMenuUsageSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
+| 2026-12-18 | Phase 145 — AI 추천 알고리즘 2(서버): 최근 7일 추천 메뉴(최대 15개)를 프롬프트 `최근 추천한 메뉴(피하기)`로 넣고 결과에서 같거나 거의 같은 이름은 뒤로(3일 안 `요리했어요` 메뉴는 더 뒤로, 같은 등급이면 Phase 142 순서), 메뉴별 서버 추천 이유 `reason_line`(임박 재료 활용·고른 재료 사용·냉장고 재료만·N분 요리 중 1~2개, 40자), 가구 못 먹는 재료 저장(`GET/PUT /households/{id}/menu-preferences`, 20개·50자)·요청 제외 재료와 합쳐 프롬프트에 넣고 Phase 142 매칭으로 해당 메뉴 제외·안내, `요리했어요` 기록 `POST .../menus/{index}/cooked`(같은 날 같은 메뉴 한 번, 180일 보존), 마이그레이션 `0019_add_menu_prefs_cooked`. Python 워커 요청은 그대로(Phase 146). (2.9절) |
 | 2026-12-18 | Phase 147 — 요리했어요 `다시 시도`(및 앞선 시도가 연결 오류 뒤 동기화 못 한 경우)는 목록 동기화 먼저·실패하면 보내지 않음, 시트는 시작했을 때만 닫고 처리 중이면 `이미 처리 중이에요.`(4.4절), 추천 이유 줄 D-day를 냉장고 품목 이름·`matched_item_id`로 찾고 짧은 AI 재료 이름 표시(4.3절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase147Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
