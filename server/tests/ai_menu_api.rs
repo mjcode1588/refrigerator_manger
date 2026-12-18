@@ -712,7 +712,8 @@ fn unmakeable_stub(
     region: &str,
     _marts: Option<&str>,
 ) -> AgentOutput {
-    let mut missing = MissingIngredient::named("굴소스");
+    // Phase 142: 굴소스가 기본 양념이 되어 기본 양념 밖 재료를 버터로 바꿈
+    let mut missing = MissingIngredient::named("버터");
     missing.category = "ETC".into();
     AgentOutput::with_menus(
         region,
@@ -722,7 +723,7 @@ fn unmakeable_stub(
                 ..AvailableIngredient::named("생수")
             }],
             missing_ingredients: vec![missing],
-            ..RecommendedMenu::new("굴소스 볶음", "굴소스가 꼭 필요한 메뉴")
+            ..RecommendedMenu::new("버터 볶음", "버터가 꼭 필요한 메뉴")
         }],
     )
 }

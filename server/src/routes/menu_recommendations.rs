@@ -509,8 +509,13 @@ async fn load_household(
 async fn load_active_items(tx: &mut Tx, household_id: i64) -> AppResult<Vec<InventoryItem>> {
     let rows = tx
         .fetch_all(
-            "SELECT id, name, category, quantity, unit, expiry_date, memo FROM items \
-             WHERE household_id = $1 AND status = 'ACTIVE' ORDER BY id",
+            // Phase 142: 긴급도 점수용 개봉일(ACTIVE 묶음 중 가장 이른 값)·보관 장소 유형
+            "SELECT i.id, i.name, i.category, i.quantity, i.unit, i.expiry_date, i.memo, \
+             sl.storage_type AS storage_type, \
+             (SELECT MIN(l.opened_at) FROM item_lots l \
+              WHERE l.item_id = i.id AND l.status = 'ACTIVE') AS opened_at \
+             FROM items i LEFT JOIN storage_locations sl ON sl.id = i.location_id \
+             WHERE i.household_id = $1 AND i.status = 'ACTIVE' ORDER BY i.id",
             params![household_id],
         )
         .await?;
@@ -524,6 +529,8 @@ async fn load_active_items(tx: &mut Tx, household_id: i64) -> AppResult<Vec<Inve
                 unit: r.get("unit")?,
                 expiry_date: r.get("expiry_date")?,
                 memo: r.get("memo")?,
+                opened_at: r.get("opened_at")?,
+                storage_type: r.get("storage_type")?,
             })
         })
         .collect()

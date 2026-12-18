@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-16  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -655,6 +655,13 @@ cd server && cargo test
 - 기존 마이그레이션 테스트(리비전 이름 32자 이하, 빈 SQLite를 최신까지 적용·두 번째 실행은 아무것도 안 함)는 `0018`까지 포함해 통과.
 - **실행**: `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 398개.
 
+### 3.60 AI 추천 알고리즘 테스트 (Phase 142, `server/src/ai/ingredient_match.rs`·`server/tests`)
+
+- **`ingredient_match.rs` 단위(5개, 표 기반)**: 정규화(괄호·수량·수식어, `생강`은 그대로), 일치 점수 표 34행(같은 이름 100·동의어 95·낱말 85·상위⊃하위 80·끝 일치 70, 금지 쌍 `파/양파`·`파/파프리카`·`고추/고추장`·`고추/고춧가루`·`간장/된장`·`마늘/마늘종`·`배추/배추김치`, 한 글자 부분 일치 없음, 가공품 꼬리 `레몬즙`·`감자전분`, 하위→상위 불일치), 가장 좋은 품목 고르기(같은 점수면 앞 품목), LLM id 느슨한 확인(`소고기`↔`한우 불고기용` 받음, `고추`↔`고추장` 거절), 금지 쌍 대칭.
+- **`phase142_ai_algorithm.rs`(10개 단위·2개 통합)**: 긴급도 점수 표(D-0~3·D-4~7·D-8~14·D-15+·기한 없음·개봉·냉동), 스냅숏 정렬(개봉 가산·냉동 감산·같은 점수 id 순)과 `urgent`·`opened` 참일 때만 실음, 기한 지난 품목 제외(고른 품목·D-0 유지)·안내 문구(3개 + `외 N개`), `prioritize_expiring=false` 종류 고르게, `used_expiring_items` 재계산(LLM 값 무시·중복 없음)·`expiring_used_count`·임박 점수 정렬(`false`면 LLM 순서), 고른 재료 정렬이 우선, `expiring_used_count` 저장 왕복·LLM 스키마에 없음, 부족 재료를 냉장고와 다시 맞춰 보유로 옮김(동의어 `파`→`대파`, `달걀`→`유정란 계란`, 이미 보유면 중복 안 함)·비용 합계 재계산(옮긴 것이 없으면 LLM 합계 유지), LLM `matched_item_id` 이름 확인(`고추`→고추장 id는 청양고추로), 냉장고 전용에서 `고추`↔`고추장`·냉장고에 없는 `파` 메뉴 제외·굴소스·통깨 기본 양념. 통합: 가짜 OpenAI `fast` 파이프라인으로 기한 지난 재료가 프롬프트에 없고 안내됨, 냉동·개봉 묶음 반영 긴급도순 프롬프트, LLM이 쓴 엉뚱한 `used_expiring_items` 덮어쓰기, 임박 재료 메뉴가 앞으로, 부족 재료 `대파`가 보유로 옮겨지고 합계 재계산·저장 상세 같음. stub 모드 기한 지난 안내·D-3 기준 `used_expiring_items`.
+- **바뀐 기존 테스트**: `ai_menu_agent.rs` — 기본 양념 12 → 16종(굴소스·맛술·올리고당·깨), 기본 양념 예시 `굴소스` → `버터`(굴소스가 기본 양념이 되어 냉장고 전용 제외·일반 모드 부족 재료 예시로 쓸 수 없음), 프롬프트 행 키에 D-1 품목의 `urgent` 추가. `ai_menu_api.rs` — 만들 수 없는 stub 메뉴의 부족 재료 `굴소스` → `버터`(같은 이유). 품목 도우미에 새 필드(`opened_at`·`storage_type`·`opened`)는 `..Default::default()`.
+- **실행**: `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 415개.
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -734,6 +741,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 142 반영** — 3.60절 신설(`ingredient_match.rs` 단위 5개: 정규화·일치 점수 표·금지 쌍·LLM id 확인, `phase142_ai_algorithm.rs` 12개: 긴급도 점수·정렬·기한 지난 품목 제외 안내·종류 고르게, 임박 재료 재계산·재정렬, 부족 재료 보유로 옮김·비용 재계산, 냉장고 전용 `고추`/`고추장` 거절, 가짜 LLM·stub 통합). 기존 테스트 기본 양념 16종·예시 `버터`·`urgent` 키 반영. 서버 SQLite·PostgreSQL 각 415개 통과.
 - **2026-12-16**: **Phase 141 반영** — 3.59절 신설(통합 2개 `phase141_indexes.rs`: 새 인덱스 존재·끝난 품목 목록·월별 통계 실행 계획, `media_uploads.rs` 정리 테스트에 detail·thumb로만 가리키는 키 유지 추가). 서버 SQLite·PostgreSQL 각 398개 통과. (`server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`)
 - **2026-12-16**: **Phase 140 반영(Android)** — 3.58절 신설(`Phase140PoliciesTest` 10개: 초안 저장 형태 새 칸 왕복·예전 저장 읽기, 복원 안내(직전 등록 확인·사진 빠짐), AI 공유 사본 다시 맡기, 중복 방지 키 저장·복원과 10분 유효, `ItemEditFieldsSaver` 왕복, 저장 추적 유실 판정). 전체 `testDebugUnitTest` 770개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase140PoliciesTest.kt`)
 - **2026-12-15**: **Phase 139 보완(CI)** — `Phase138RepositoryTest.createItemRetryAfterTimeoutReusesSameKey`가 CI에서 간헐적으로 `ConnectException`으로 실패 — 시간 초과 흉내를 `SocketPolicy.NO_RESPONSE`에서 읽기 제한보다 긴 헤더 지연으로 바꾸고, 실제 원인(시간 초과 뒤 OkHttp가 `localhost`의 다른 주소 `::1`로 재시도해 CI에서 연결 거절)을 막도록 `Phase138·139RepositoryTest`의 모의 서버를 `127.0.0.1`에만 묶음. (`android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`)

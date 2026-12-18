@@ -96,6 +96,7 @@ fn item(id: i64, name: &str, category: &str, unit: &str, days: Option<i64>) -> I
         unit: unit.into(),
         expiry_date: days.map(|d| today_kst() + chrono::Duration::days(d)),
         memo: None,
+        ..Default::default()
     }
 }
 

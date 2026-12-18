@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -292,7 +292,7 @@
       "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
       "youtube_video_id": "dQw4w9WgXcQ",
       "youtube_title": "초간단 삼겹살 김치볶음 황금레시피",
-      "used_expiring_items": ["삼겹살", "양파"],
+      "used_expiring_items": ["삼겹살"],
       "used_selected_items": ["삼겹살", "배추김치", "양파"],
       "pantry_seasonings": ["식용유", "설탕", "간장", "후추"],
       "available_ingredients": [
@@ -307,7 +307,8 @@
       ],
       "missing_ingredients": [],
       "estimated_missing_cost_nearby_krw": null,
-      "estimated_missing_cost_online_krw": null
+      "estimated_missing_cost_online_krw": null,
+      "expiring_used_count": 1
     }
   ],
   "created_at": "2026-12-08T11:00:00Z"
@@ -345,6 +346,8 @@
 - **요청 스키마 검증 오류**: `selected_item_ids` 31개 이상(중복 제거 후)·0/음수·비정수는 서버 기본 요청 검증 `422` (`{"detail": [...]}`) 형식으로 반환되므로(Phase 25 Rust 서버도 동일 형식 유지), 클라이언트는 HTTP 상태가 아닌 `error.code`로 Phase 23 오류를 구분합니다(일일 한도 미차감).
 - **응답 공통 필드**: `fridge_only`, `selected_item_ids`, `selected_item_names`는 `RUNNING`/`FAILED` 레코드에도 포함되며, 생성·단건 조회·목록 조회 응답 모두 동일 스키마를 사용합니다. Phase 23 이전 레코드는 기본값(`false`, `[]`, `null`)으로 역직렬화됩니다.
 - **길이 상한**: `youtube_video_id` 11자(`^[A-Za-z0-9_-]{11}$`), `youtube_url` 500자, `youtube_title` 200자, `fallback_notice` 300자.
+- **임박 재료 사용·정렬 (Phase 142)**: 메뉴의 `used_expiring_items`는 서버가 실제로 맞춘 냉장고 품목 중 유통기한 D-3 이내(지난 품목 포함, 사용자가 고른 경우) 품목 이름으로 다시 계산합니다(LLM 값 무시). 선택 필드 **`expiring_used_count`**(정수, 그 개수)는 Phase 142 이후 성공 결과의 메뉴마다 있고, 이전 결과에는 없습니다(키 자체가 없음). `prioritize_expiring=true`(기본)면 메뉴는 고른 재료를 많이 쓴 순, 그다음 임박 재료 활용 점수 순으로 정렬됩니다. `missing_ingredients` 중 냉장고에 있는 재료는 `available_ingredients`(`matched_item_id` 포함)로 옮겨지고, 그 경우 `estimated_missing_cost_*_krw`는 남은 부족 재료의 가격 선택지 최저가 합으로 다시 계산됩니다(없으면 `null`).
+- **기한 지난 재료 안내 (Phase 142)**: 유통기한이 지난(D<0) `ACTIVE` 품목은 직접 고르지 않았다면 추천 재료에서 빠지고, `fallback_notice`에 `유통기한이 지난 재료 N개는 추천에서 뺐어요(확인 필요): 이름1, 이름2, 이름3, 외 K개`가 붙습니다(다른 안내와 공백으로 이어 300자까지). 기본 양념(냉장고 전용 판정)은 16종으로 늘었습니다(굴소스·맛술·올리고당·깨 추가, [AI 메뉴 추천 명세 2.8절](../03-features/05-ai-menu-recommendation.md)).
 
 ### AI 메뉴 추천 무료 한도 · 티어드 라우팅 (`Phase 24`)
 
@@ -604,6 +607,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 142** — AI 메뉴 추천 결과 메뉴에 선택 필드 `expiring_used_count`(서버 계산, 이전 결과에는 없음), `used_expiring_items` 서버 재계산(D-3 이내 실제 매칭 품목), 임박 재료 활용 점수 정렬, 냉장고에 있는 부족 재료는 보유로 옮기고 비용 합계 재계산, 기한 지난 재료 제외 안내(`fallback_notice`), 기본 양념 16종 | `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/ai/ingredient_match.rs` |
 | 2026-12-15 | **Phase 137** — 생성 요청 중복 방지 키 `Idempotency-Key`(품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가, 같은 키 재요청은 처음 응답 + `Idempotent-Replayed: true`), 새 오류 코드 `409 IDEMPOTENCY_IN_PROGRESS`·`422 IDEMPOTENCY_KEY_REUSED`, 잘못된 키 `422`. AI 추천 비동기 요청은 5분 안의 진행 중 작업을 재사용(`AI-Job-Reused: true`, 한도 다시 차감 안 함) | `server/src/idempotency.rs`, `server/src/lib.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-15 | **Phase 136** — 품목 `PATCH`에 `quantity_delta`(지금 수량에 차이 적용, `quantity`와 함께면 `422`, 결과 0 이하 `422 INVALID_QUANTITY_DELTA`), 끝난 품목의 수량·기한 변경 `409 ITEM_NOT_ACTIVE`(이름·메모·카테고리·장소·사진은 허용), 위치 설정 `partial: true` 부분 수정(없으면 이전 동작) | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/src/routes/households.rs` |
 | 2026-12-15 | **Phase 135** — `MEDIA_QUOTA_EXCEEDED` 사진 수는 사용 중(`ACTIVE`) 품목만 셈(끝난 품목 사진 제외) | `server/src/services/media.rs` |

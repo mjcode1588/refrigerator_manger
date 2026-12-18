@@ -14,6 +14,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::ai::AiServices;
+use crate::ai::ingredient_match;
 use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
 use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
@@ -83,7 +84,8 @@ fn url_path_query(url: &str) -> (String, String) {
 // Phase 23: 기본 양념 화이트리스트
 // ---------------------------------------------------------------------------
 
-pub const BASIC_PANTRY_STAPLES: [&str; 12] = [
+/// Phase 142: 굴소스·맛술·올리고당·깨(통깨) 추가 (12 → 16).
+pub const BASIC_PANTRY_STAPLES: [&str; 16] = [
     "물",
     "소금",
     "설탕",
@@ -96,9 +98,13 @@ pub const BASIC_PANTRY_STAPLES: [&str; 12] = [
     "된장",
     "식초",
     "마늘(다진마늘)",
+    "굴소스",
+    "맛술",
+    "올리고당",
+    "깨(통깨)",
 ];
 
-const PANTRY_ALIASES: [(&str, &str); 27] = [
+const PANTRY_ALIASES: [(&str, &str); 35] = [
     ("물", "물"),
     ("소금", "소금"),
     ("꽃소금", "소금"),
@@ -126,6 +132,14 @@ const PANTRY_ALIASES: [(&str, &str); 27] = [
     ("마늘", "마늘(다진마늘)"),
     ("다진마늘", "마늘(다진마늘)"),
     ("간마늘", "마늘(다진마늘)"),
+    ("굴소스", "굴소스"),
+    ("맛술", "맛술"),
+    ("미림", "맛술"),
+    ("올리고당", "올리고당"),
+    ("깨", "깨(통깨)"),
+    ("통깨", "깨(통깨)"),
+    ("참깨", "깨(통깨)"),
+    ("볶은깨", "깨(통깨)"),
 ];
 
 static PAREN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^)]*\)").unwrap());
@@ -214,7 +228,7 @@ pub fn extract_youtube_video_id(url: Option<&str>) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// DB `items` 행에서 필요한 필드.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct InventoryItem {
     pub id: i64,
     pub name: String,
@@ -223,10 +237,14 @@ pub struct InventoryItem {
     pub unit: String,
     pub expiry_date: Option<NaiveDate>,
     pub memo: Option<String>,
+    /// Phase 142: ACTIVE 묶음 중 가장 이른 개봉일 (개봉한 묶음이 없으면 `None`).
+    pub opened_at: Option<NaiveDate>,
+    /// Phase 142: 품목이 놓인 장소의 `storage_locations.storage_type` (`FRIDGE`·`FREEZER`·`PANTRY`·`ROOM_TEMP`·`CUSTOM`).
+    pub storage_type: Option<String>,
 }
 
 /// `build_inventory_snapshot` 의 행 (dict).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct InventoryRow {
     pub id: i64,
     pub name: String,
@@ -235,6 +253,157 @@ pub struct InventoryRow {
     pub unit: String,
     pub days_until_expiry: Option<i64>,
     pub memo: Option<String>,
+    /// Phase 142: 개봉한 묶음이 있음
+    pub opened: bool,
+    /// Phase 142: 보관 장소 유형 (`FREEZER` 면 긴급도 감산)
+    pub storage_type: Option<String>,
+}
+
+impl InventoryRow {
+    /// Phase 142: 이 행의 긴급도 점수 ([`urgency_score`]).
+    pub fn urgency(&self) -> i32 {
+        urgency_score(
+            self.days_until_expiry,
+            self.opened,
+            self.storage_type.as_deref(),
+        )
+    }
+
+    /// Phase 142: 임박(D≤[`EXPIRING_SOON_DAYS`]) 품목인지 (기한 지난 품목 포함).
+    pub fn is_expiring(&self) -> bool {
+        self.days_until_expiry
+            .is_some_and(|d| d <= EXPIRING_SOON_DAYS)
+    }
+}
+
+/// Phase 142: 임박 재료 기준(D-3 이내). 프롬프트의 `urgent` 표시, 메뉴의 `used_expiring_items`·
+/// `expiring_used_count` 재계산, stub 출력이 모두 이 값을 쓴다(이전 stub 은 D-5).
+pub const EXPIRING_SOON_DAYS: i64 = 3;
+/// Phase 142: 개봉한 묶음이 있으면 더하는 점수.
+pub const URGENCY_OPENED_BONUS: i32 = 15;
+/// Phase 142: 냉동 보관이면 빼는 점수.
+pub const URGENCY_FREEZER_PENALTY: i32 = 30;
+
+/// Phase 142: 재고 긴급도 점수 (높을수록 먼저 써야 함).
+///
+/// - 기한 D-0~3(지난 품목 포함): 100·90·80·70 (높음)
+/// - D-4~7: 50·45·40·35 (중간)
+/// - D-8~14: 20~14
+/// - D-15 이상: 10에서 10일마다 1씩 줄어 최소 1
+/// - 기한 없음: 0 (가장 낮음)
+/// - 개봉한 묶음이 있으면 +15, 냉동(`FREEZER`) 보관이면 −30
+pub fn urgency_score(
+    days_until_expiry: Option<i64>,
+    opened: bool,
+    storage_type: Option<&str>,
+) -> i32 {
+    let base: i64 = match days_until_expiry {
+        None => 0,
+        Some(d) if d <= EXPIRING_SOON_DAYS => 100 - d.max(0) * 10,
+        Some(d) if d <= 7 => 50 - (d - 4) * 5,
+        Some(d) if d <= 14 => 20 - (d - 8),
+        Some(d) => (10 - (d - 15) / 10).max(1),
+    };
+    let mut score = base as i32;
+    if opened {
+        score += URGENCY_OPENED_BONUS;
+    }
+    if storage_type.is_some_and(|t| t.eq_ignore_ascii_case("FREEZER")) {
+        score -= URGENCY_FREEZER_PENALTY;
+    }
+    score
+}
+
+/// Phase 142: 긴급도 점수 내림차순, 같으면 남은 일수(없음은 뒤)·id 순 (안정 정렬).
+pub fn sort_by_urgency(rows: &mut [InventoryRow]) {
+    rows.sort_by_key(|r| {
+        (
+            std::cmp::Reverse(r.urgency()),
+            r.days_until_expiry.is_none(),
+            r.days_until_expiry.unwrap_or(i64::MAX),
+            r.id,
+        )
+    });
+}
+
+/// Phase 142: 기한이 지난(D<0) 품목을 추천 재료에서 뺀다. 사용자가 직접 고른 품목은 그대로 둔다.
+/// (남길 행, 뺀 행)
+pub fn partition_expired(
+    rows: Vec<InventoryRow>,
+    selected_item_ids: &[i64],
+) -> (Vec<InventoryRow>, Vec<InventoryRow>) {
+    rows.into_iter().partition(|r| {
+        selected_item_ids.contains(&r.id) || r.days_until_expiry.is_none_or(|d| d >= 0)
+    })
+}
+
+/// Phase 142: 뺀 기한 지난 재료 안내 (이름은 3개까지, 각 20자).
+pub fn expired_items_notice(expired: &[InventoryRow]) -> Option<String> {
+    if expired.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = expired
+        .iter()
+        .take(3)
+        .map(|r| truncate_chars(r.name.trim(), 20))
+        .collect();
+    if expired.len() > 3 {
+        names.push(format!("외 {}개", expired.len() - 3));
+    }
+    Some(format!(
+        "유통기한이 지난 재료 {}개는 추천에서 뺐어요(확인 필요): {}",
+        expired.len(),
+        names.join(", ")
+    ))
+}
+
+/// Phase 142: `prioritize_expiring=false` 일 때 종류(category)를 고르게 섞는다. 종류는 처음 나온
+/// 순서대로, 각 종류 안에서는 원래(긴급도) 순서를 지키며 한 개씩 돌아가며 뽑는다.
+pub fn balance_by_category(rows: Vec<InventoryRow>) -> Vec<InventoryRow> {
+    let mut groups: Vec<(String, std::collections::VecDeque<InventoryRow>)> = Vec::new();
+    for row in rows {
+        match groups.iter_mut().find(|(c, _)| *c == row.category) {
+            Some((_, q)) => q.push_back(row),
+            None => groups.push((
+                row.category.clone(),
+                std::collections::VecDeque::from([row]),
+            )),
+        }
+    }
+    let mut out = Vec::new();
+    loop {
+        let mut any = false;
+        for (_, q) in groups.iter_mut() {
+            if let Some(r) = q.pop_front() {
+                out.push(r);
+                any = true;
+            }
+        }
+        if !any {
+            return out;
+        }
+    }
+}
+
+/// Phase 142: 프롬프트·검증에 쓸 재고와 뺀 기한 지난 품목.
+pub struct PreparedInventory {
+    pub rows: Vec<InventoryRow>,
+    pub expired: Vec<InventoryRow>,
+}
+
+/// Phase 142: 긴급도순 스냅숏 → 기한 지난 품목 분리 → (`prioritize_expiring=false` 면) 종류 고르게.
+pub fn prepare_inventory(
+    items: &[InventoryItem],
+    request: &MenuRecommendationRequest,
+) -> PreparedInventory {
+    let (rows, expired) =
+        partition_expired(build_inventory_snapshot(items), &request.selected_item_ids);
+    let rows = if request.prioritize_expiring {
+        rows
+    } else {
+        balance_by_category(rows)
+    };
+    PreparedInventory { rows, expired }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -243,7 +412,7 @@ pub struct HouseholdInfo {
     pub preferred_marts: Option<String>,
 }
 
-/// Serialize ACTIVE fridge items sorted by expiry urgency (soonest first, None last).
+/// Serialize ACTIVE fridge items sorted by urgency score (Phase 142, [`sort_by_urgency`]).
 pub fn build_inventory_snapshot(items: &[InventoryItem]) -> Vec<InventoryRow> {
     let today = today_kst();
     let mut rows: Vec<InventoryRow> = items
@@ -256,15 +425,11 @@ pub fn build_inventory_snapshot(items: &[InventoryItem]) -> Vec<InventoryRow> {
             unit: i.unit.clone(),
             days_until_expiry: i.expiry_date.map(|d| (d - today).num_days()),
             memo: i.memo.clone(),
+            opened: i.opened_at.is_some(),
+            storage_type: i.storage_type.clone(),
         })
         .collect();
-    rows.sort_by_key(|r| {
-        (
-            r.days_until_expiry.is_none(),
-            r.days_until_expiry.unwrap_or(9999),
-            r.id,
-        )
-    });
+    sort_by_urgency(&mut rows);
     rows
 }
 
@@ -279,6 +444,13 @@ fn compact_row(row: &InventoryRow) -> Value {
     });
     if let Some(m) = row.memo.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
         v["memo"] = json!(truncate_chars(m, 80));
+    }
+    // Phase 142: 참일 때만 싣는다(토큰 절약).
+    if row.is_expiring() {
+        v["urgent"] = json!(true);
+    }
+    if row.opened {
+        v["opened"] = json!(true);
     }
     v
 }
@@ -410,19 +582,12 @@ pub fn verify_price_options(
 
 struct Matcher<'a> {
     by_id: Vec<(i64, &'a InventoryRow)>,
-    by_norm: Vec<(String, &'a InventoryRow)>,
+    /// 재고 순서(긴급도순) 그대로
+    rows: &'a [InventoryRow],
 }
 
 impl<'a> Matcher<'a> {
     fn new(inventory: &'a [InventoryRow]) -> Self {
-        let mut by_norm: Vec<(String, &InventoryRow)> = Vec::new();
-        for row in inventory {
-            let n = normalize_name(&row.name);
-            match by_norm.iter_mut().find(|(k, _)| *k == n) {
-                Some(e) => e.1 = row,
-                None => by_norm.push((n, row)),
-            }
-        }
         let mut by_id: Vec<(i64, &InventoryRow)> = Vec::new();
         for row in inventory {
             match by_id.iter_mut().find(|(k, _)| *k == row.id) {
@@ -430,29 +595,51 @@ impl<'a> Matcher<'a> {
                 None => by_id.push((row.id, row)),
             }
         }
-        Matcher { by_id, by_norm }
+        Matcher {
+            by_id,
+            rows: inventory,
+        }
     }
     fn id(&self, id: i64) -> Option<&'a InventoryRow> {
         self.by_id.iter().find(|(k, _)| *k == id).map(|(_, r)| *r)
     }
+    /// Phase 142: 정규화·동의어·경계 있는 부분 일치·금지 쌍 ([`ingredient_match`]).
     fn by_name(&self, name: &str) -> Option<&'a InventoryRow> {
-        let norm = normalize_name(name);
-        if let Some((_, r)) = self.by_norm.iter().find(|(k, _)| *k == norm) {
-            return Some(r);
-        }
-        self.by_norm
-            .iter()
-            .find(|(inv, _)| {
-                !norm.is_empty() && (inv.contains(&norm) || norm.contains(inv.as_str()))
-            })
-            .map(|(_, r)| *r)
+        let id =
+            ingredient_match::best_match(name, self.rows.iter().map(|r| (r.id, r.name.as_str())))?;
+        self.id(id)
     }
+    /// Phase 142: LLM 이 준 `matched_item_id` 는 이름이 어울릴 때만 받고, 아니면 이름으로 다시 맞춘다.
     fn find(&self, ing: &AvailableIngredient) -> Option<&'a InventoryRow> {
-        if let Some(r) = ing.matched_item_id.and_then(|i| self.id(i)) {
+        if let Some(r) = ing.matched_item_id.and_then(|i| self.id(i))
+            && ingredient_match::compatible_for_llm_id(&ing.name, &r.name)
+        {
             return Some(r);
         }
         self.by_name(&ing.name)
     }
+}
+
+/// Phase 142: 메뉴가 실제로 쓴 임박(D≤3) 냉장고 품목 (중복 없이 재료 순서대로).
+fn expiring_rows<'a>(m: &Matcher<'a>, avail: &[AvailableIngredient]) -> Vec<&'a InventoryRow> {
+    let mut out: Vec<&InventoryRow> = Vec::new();
+    for id in avail.iter().filter_map(|a| a.matched_item_id) {
+        if let Some(r) = m.id(id)
+            && r.is_expiring()
+            && out.iter().all(|o| o.id != r.id)
+        {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// Phase 142: 메뉴의 임박 재료 활용 점수 = 쓴 임박 품목들의 긴급도 점수 합 (최소 1씩).
+fn expiring_coverage(m: &Matcher<'_>, menu: &RecommendedMenu) -> i64 {
+    expiring_rows(m, &menu.available_ingredients)
+        .iter()
+        .map(|r| i64::from(r.urgency().max(1)))
+        .sum()
 }
 
 fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> AvailableIngredient {
@@ -469,6 +656,8 @@ fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> Available
 pub struct VerifyOptions<'a> {
     pub selected_item_ids: &'a [i64],
     pub fridge_only: bool,
+    /// Phase 142: `true` 면 고른 재료 정렬 다음 기준으로 임박 재료 활용 점수가 높은 메뉴를 앞으로.
+    pub prioritize_expiring: bool,
     pub verify_youtube: bool,
     pub youtube: &'a dyn YoutubeApi,
 }
@@ -572,11 +761,36 @@ pub async fn verify_and_match_output(
             nearby_total = None;
             online_total = None;
         } else {
-            let (vm, cn, co) = verify_price_options(&menu.missing_ingredients);
+            // Phase 142: LLM 이 부족하다고 한 재료가 냉장고에 있으면 보유 재료로 옮긴다.
+            let mut remaining: Vec<MissingIngredient> = Vec::new();
+            let mut moved = false;
+            for miss in &menu.missing_ingredients {
+                match m.by_name(&miss.name) {
+                    Some(row) => {
+                        moved = true;
+                        if avail.iter().all(|a| a.matched_item_id != Some(row.id)) {
+                            avail.push(matched_ingredient(&miss.name, &miss.required_amount, row));
+                        }
+                    }
+                    None => remaining.push(miss.clone()),
+                }
+            }
+            let (vm, cn, co) = verify_price_options(&remaining);
             missing = vm;
-            nearby_total = menu.estimated_missing_cost_nearby_krw.or(cn);
-            online_total = menu.estimated_missing_cost_online_krw.or(co);
+            if moved {
+                // LLM 합계는 옮긴 재료값을 포함하므로 남은 재료의 가격 선택지 최저가로 다시 계산한다.
+                nearby_total = cn;
+                online_total = co;
+            } else {
+                nearby_total = menu.estimated_missing_cost_nearby_krw.or(cn);
+                online_total = menu.estimated_missing_cost_online_krw.or(co);
+            }
         }
+
+        // Phase 142: 임박 재료 사용은 LLM 값 대신 실제로 맞춘 냉장고 품목으로 다시 계산한다.
+        let expiring = expiring_rows(&m, &avail);
+        let used_expiring: Vec<String> = expiring.iter().map(|r| r.name.clone()).collect();
+        let expiring_count = used_expiring.len() as i64;
 
         let used_ids: Vec<i64> = avail.iter().filter_map(|a| a.matched_item_id).collect();
         let used_selected: Vec<String> = effective_selected
@@ -591,6 +805,8 @@ pub async fn verify_and_match_output(
             missing_ingredients: missing,
             pantry_seasonings: pantry,
             used_selected_items: used_selected,
+            used_expiring_items: used_expiring,
+            expiring_used_count: Some(expiring_count),
             estimated_missing_cost_nearby_krw: nearby_total,
             estimated_missing_cost_online_krw: online_total,
             ..menu.clone()
@@ -606,16 +822,25 @@ pub async fn verify_and_match_output(
     .await;
 
     let mut fallback_notice = output.fallback_notice.clone();
-    if !effective_selected.is_empty() {
+    if opts.prioritize_expiring {
+        // Phase 142: 선택 재료를 더 많이 활용한 메뉴 우선(기존), 그다음 임박 재료 활용 점수 (stable sort)
+        verified_menus.sort_by_cached_key(|menu| {
+            (
+                std::cmp::Reverse(menu.used_selected_items.len()),
+                std::cmp::Reverse(expiring_coverage(&m, menu)),
+            )
+        });
+    } else if !effective_selected.is_empty() {
         // 선택 재료를 더 많이 활용한 메뉴를 우선 배치 (stable sort)
         verified_menus.sort_by_key(|m| std::cmp::Reverse(m.used_selected_items.len()));
-        if fallback_notice.is_none()
-            && verified_menus
-                .iter()
-                .any(|m| m.used_selected_items.is_empty())
-        {
-            fallback_notice = Some(DEFAULT_FALLBACK_NOTICE.into());
-        }
+    }
+    if !effective_selected.is_empty()
+        && fallback_notice.is_none()
+        && verified_menus
+            .iter()
+            .any(|m| m.used_selected_items.is_empty())
+    {
+        fallback_notice = Some(DEFAULT_FALLBACK_NOTICE.into());
     }
     let names = effective_selected
         .iter()
@@ -879,7 +1104,8 @@ pub fn generate_stub_output(
         .collect();
     let expiring: Vec<String> = used
         .iter()
-        .filter(|i| i.days_until_expiry.is_some_and(|d| d <= 5))
+        // Phase 142: 임박 기준을 D-5 → D-3 으로 통일 (검증 단계가 어차피 다시 계산한다).
+        .filter(|i| i.is_expiring())
         .map(|i| i.name.clone())
         .collect();
     let style_suffix = request
@@ -1017,13 +1243,13 @@ fn dumps(v: &Value) -> String {
 pub fn inventory_prompt_block(selected: &[Value], other: &[Value]) -> String {
     if !selected.is_empty() {
         return format!(
-            "★ 사용자가 직접 선택한 최우선 주재료(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): {}\n그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 유통기한 임박순): {}",
+            "★ 사용자가 직접 선택한 최우선 주재료(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): {}\n그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 긴급도순, urgent=유통기한 3일 이내, opened=개봉함): {}",
             dumps(&Value::Array(selected.to_vec())),
             dumps(&Value::Array(other.to_vec()))
         );
     }
     format!(
-        "현재 냉장고 보유 식재료(유통기한 임박순): {}",
+        "현재 냉장고 보유 식재료(긴급도순, urgent=유통기한 3일 이내, opened=개봉함): {}",
         dumps(&Value::Array(other.to_vec()))
     )
 }
@@ -1037,10 +1263,12 @@ pub fn phase23_prompt_rules(fridge_only: bool, has_selected: bool, web_search: b
     }
     if fridge_only {
         rules.push(format!(
-            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념({})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료(굴소스·치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. 주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요.",
+            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념({})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료(치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. 주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요.",
             pantry_staples_text()
         ));
     }
+    // Phase 142: 긴급도 표시. used_expiring_items·expiring_used_count 는 서버가 다시 계산한다.
+    rules.push("- urgent=true(유통기한 3일 이내)·opened=true(개봉함) 재료를 우선 활용하는 메뉴를 앞에 두세요. 유통기한이 지난 재료는 목록에 없으니 쓰지 마세요.".into());
     if web_search {
         rules.push("- web_search로 실제 존재를 확인한 한국어 유튜브 레시피 영상이 있으면 youtube_url(https://www.youtube.com/watch?v=...)과 youtube_title을 채우고, 없으면 null로 두세요.".into());
     } else {
@@ -1613,7 +1841,7 @@ pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
 
 const FAST_SYSTEM_FRIDGE_ONLY_HEAD: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념";
 const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = "만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
-const FAST_SYSTEM_DEFAULT: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
+const FAST_SYSTEM_DEFAULT: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료(urgent·opened 표시 재료 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
 
 pub struct PipelineInput<'a> {
     pub inventory: &'a [InventoryRow],
@@ -1752,6 +1980,7 @@ pub async fn run_fast_structured_pipeline(
         VerifyOptions {
             selected_item_ids: &request.selected_item_ids,
             fridge_only,
+            prioritize_expiring: request.prioritize_expiring,
             verify_youtube: true,
             youtube: &*svc.youtube,
         },
@@ -2011,6 +2240,7 @@ pub async fn run_deepagents_via_worker(
         VerifyOptions {
             selected_item_ids: &input.request.selected_item_ids,
             fridge_only: input.request.fridge_only,
+            prioritize_expiring: input.request.prioritize_expiring,
             verify_youtube: true,
             youtube: &*svc.youtube,
         },
@@ -2064,7 +2294,14 @@ pub async fn generate_menu_recommendation(
     ctx: &mut AiUsageContext,
 ) -> AppResult<(AgentOutput, String)> {
     let settings: Arc<Settings> = ctx.settings.clone();
-    let inventory = build_inventory_snapshot(items);
+    // Phase 142: 긴급도순 정렬, 기한 지난 품목은 빼고 안내 (사용자가 고른 품목은 유지)
+    let PreparedInventory {
+        rows: inventory,
+        expired,
+    } = prepare_inventory(items, request);
+    if let Some(n) = expired_items_notice(&expired) {
+        ctx.add_notice(&n);
+    }
     let resolved_region = resolve_region_label(household, request);
 
     if settings.ai_menu_mode.trim().to_lowercase() == "stub" {
@@ -2090,13 +2327,17 @@ pub async fn generate_menu_recommendation(
             VerifyOptions {
                 selected_item_ids: &request.selected_item_ids,
                 fridge_only: request.fridge_only,
+                prioritize_expiring: request.prioritize_expiring,
                 verify_youtube: false, // 샘플 영상은 사전 검증됨
                 youtube: &*svc.youtube,
             },
         )
         .await;
         ensure_fridge_only_menus(&verified, request)?;
-        return Ok((verified, format!("{}-stub", settings.openai_model)));
+        return Ok((
+            merge_notices(verified, &ctx.notices),
+            format!("{}-stub", settings.openai_model),
+        ));
     }
 
     let started = Instant::now();
