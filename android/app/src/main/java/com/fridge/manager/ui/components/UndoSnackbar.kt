@@ -15,7 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 /**
  * Phase 154: 버튼 두 개 알림(`장보기에 추가` · `되돌리기`). 기본 [Snackbar] 는 버튼이 하나라 [secondaryLabel] 을
  * 누르면 [onSecondary] 를 부르고 알림을 닫는다. 본 버튼([actionLabel])은 `ActionPerformed` 로 돌아간다.
- * 보이는 시간은 호출하는 쪽이 정한다(`Indefinite` + 시간 제한).
+ * 보이는 시간은 호출하는 쪽이 정한다(`Indefinite` + 시간 제한). Phase 158: 알림이 실제로 보일 때부터 접근성 권장 시간만큼.
  */
 class TwoActionSnackbarVisuals(
     override val message: String,

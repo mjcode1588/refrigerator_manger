@@ -792,6 +792,12 @@ cd server && cargo test
 - **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 492개. Android `gradle -p android assembleDebug testDebugUnitTest`(930개).
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 등록 화면 칸에서 나가지 않고 `등록`·두 자리 연도 안내 표시·나가기 재시도는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.76 접근성 2차 테스트 (Phase 158, `src/test`)
+
+- **`Phase158PoliciesTest`(12개, 순수 JVM, 지금 2026-12-18T12:00Z 고정)**: 되돌리기 알림 시간(권장 없음·0·음수 → 15초, 60초 그대로, 8초 권장도 15초), 활동 기록 배지(`RESTORED` `되돌림`·`DISCARDED` `폐기`·`DELETED` `삭제`·소문자·색 묶음, 모르는 종류·`null`·빈 값 `변경`), 이름 없는 기록 본문(`품목`·`보관 장소`·`기록`), 되돌리기 조건(소비·폐기·품목까지 버린 묶음 폐기만, `RESTORED`·`DELETED`·장보기 항목 아님, 다른 가구·가구 모름·품목 id 없음·보관 중·`409`로 숨김 아님), 24시간 경계(23:59:59 보임·정확히 24시간·이틀 전 숨김, `+09:00` 표기, 미래 시각은 방금, 읽지 못한 시각 숨김), 목록에서 품목마다 가장 최근 끝냄 기록만, `409`만 숨김, D-day 화면 읽기(`3일 남음`·`유통기한 3일 남음`·`오늘까지`·`2일 지남`·`기한 없음`), 빠른 선택 칩 한 줄 개수(3 → 큰 글씨 2), `⋮` 화면 읽기 `냉장실 관리`.
+- **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(942개).
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 알림이 앞 알림 뒤에 보일 때부터 재는지·톡백 권장 시간, 큰 글씨 1.3배·2배 배치, `⋮` 메뉴, 톡백 읽기는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ### 3.77 장보기 항목별 지연 목록 테스트 (Phase 159, `src/test`)
 
 - **`Phase159PoliciesTest`(8개, 순수 JVM)**: 행 위치 `ShoppingRowPosition.of(index, count)` — 하나(네 모서리·구분선 없음), 첫 행(위 모서리·구분선), 가운데(모서리 없음·구분선), 끝 행(아래 모서리·구분선 없음), 두 행은 첫·끝, 500행에서 첫·끝 하나씩·가운데 498개·구분선 499개, 범위 밖 위치는 가까운 끝, 구역별 키 `u-7`·`p-7`이 겹치지 않음.
@@ -876,6 +882,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 
 ## 변경 이력
 - **2026-12-18**: **Phase 159 반영(Android)** — 3.77절 신설(`Phase159PoliciesTest` 8개: 장보기 행 위치별 모서리·구분선, 500행, 범위 밖 위치, 구역별 지연 목록 키). Android 938개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`)
+- **2026-12-18**: **Phase 158 반영(Android)** — 3.76절 신설(`Phase158PoliciesTest` 12개: 되돌리기 알림 시간·대체값, 활동 기록 배지 이름·모르는 종류 `변경`, 활동 기록 되돌리기 조건·24시간 경계·지금 가구·품목마다 최신 기록·`409` 숨김, D-day 화면 읽기 문구, 빠른 선택 칩 배치). Android 942개 통과. (`docs/04-guides/03-testing-strategy.md`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase158PoliciesTest.kt`)
 - **2026-12-18**: **Phase 157 반영(서버·Android)** — 3.75절 신설(서버 `phase157_auth_retry.rs` 7개: 재설정 뒤 옛 토큰 재사용 401만, 회전 유실 후속 토큰이 비밀번호 변경·상한으로 폐기 401만, 살아 있는·정상 회전 후속 토큰은 여전히 전체 폐기, 비밀번호 변경 재시도 200·실패 안 셈, 잠긴 뒤 재시도 429; Android `Phase157PoliciesTest` 9개, `Phase155PoliciesTest` 두 자리 연도 사례 조정). 서버 SQLite·PostgreSQL 각 492개, Android 930개. (`server/tests/phase157_auth_retry.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`)
 - **2026-12-18**: **Phase 156 반영(서버·Android)** — 3.74절 신설(서버 `phase156_members_password.rs` 4개: 비밀번호 바꾸기 성공·다른 기기 토큰 폐기·새 토큰 동작, 틀린 지금 비밀번호·로그인과 같은 잠금, 규칙 위반·같은 비밀번호·체험 계정, 방장 전용 내보내기·넘기기·스스로 나가기·마지막 방장; Android `Phase156PoliciesTest` 10개, `Phase156RepositoryTest` 5개). 서버 SQLite·PostgreSQL 각 485개, Android 921개. (`server/tests/phase156_members_password.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase156PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase156RepositoryTest.kt`)
 - **2026-12-18**: **Phase 155 반영(Android)** — 3.73절 신설(`Phase155PoliciesTest` 12개: 날짜 표기 해석 표·ISO 정리·지난 날짜 확인 적용·달력 처음 날짜, 수량 직접 입력 검증·단위별 칩, 월간 리포트 달 이동 범위·형식·되살림; `Phase155RepositoryTest` 2개: `?month=` 전송), `Phase117PoliciesTest` 형식 오류 예시 조정. Android 906개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase155RepositoryTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`)

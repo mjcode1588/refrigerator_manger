@@ -154,6 +154,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -187,6 +188,8 @@ import com.fridge.manager.ui.main.InventoryFilterSelection
 import com.fridge.manager.ui.main.InventoryItemOrder
 import com.fridge.manager.ui.main.InventoryLotChips
 import com.fridge.manager.ui.main.LargeFontRowLayout
+import com.fridge.manager.ui.main.ConsumePresetChipLayout
+import com.fridge.manager.ui.main.ExpiryBadgeSpeech
 import com.fridge.manager.ui.main.Phase130A11y
 import com.fridge.manager.ui.main.ZoneTabScroll
 import androidx.compose.ui.semantics.heading
@@ -894,7 +897,11 @@ fun InventoryScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { detailTargetItemId = item.id }
+                                    // Phase 158: 화면 읽기가 누르면 무엇을 하는지(`상세 보기`) 알 수 있게
+                                    .clickable(
+                                        onClickLabel = ExpiryBadgeSpeech.ROW_CLICK_LABEL,
+                                        role = Role.Button,
+                                    ) { detailTargetItemId = item.id }
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -910,7 +917,8 @@ fun InventoryScreen(
                                             val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }
                                             RemoteWebpImage(
                                                 imageUrl = item.thumbImageUrl,
-                                                contentDescription = item.name,
+                                                // Phase 158: 옆 이름과 겹쳐 두 번 읽지 않게 썸네일은 설명하지 않는다
+                                                contentDescription = null,
                                                 targetWidthPx = thumbPx,
                                                 targetHeightPx = thumbPx,
                                                 modifier = Modifier.fillMaxSize(),
@@ -1570,6 +1578,8 @@ private fun InventoryDDayBadge(badgeStyle: ExpiryBadgeStyle) {
     Surface(
         shape = FreshKitchenShapes.Pill,
         color = badgeStyle.bgColor,
+        // Phase 158: `D-3` 대신 `유통기한 3일 남음`·`오늘까지`·`2일 지남`으로 읽는다
+        modifier = Modifier.clearAndSetSemantics { contentDescription = badgeStyle.spoken },
     ) {
         Text(
             text = badgeStyle.text,
@@ -1587,6 +1597,8 @@ private data class ExpiryBadgeStyle(
     val bgColor: Color,
     val textColor: Color,
     val typeLabel: String,
+    // Phase 158: 화면 읽기 문구
+    val spoken: String = "",
 )
 
 private fun resolveExpiryBadgeStyle(item: FoodItem): ExpiryBadgeStyle {
@@ -1595,36 +1607,42 @@ private fun resolveExpiryBadgeStyle(item: FoodItem): ExpiryBadgeStyle {
         "USE_BY" -> "소비기한"
         else -> ""
     }
+    val spoken = ExpiryBadgeSpeech.of(item.expiryState, item.dDay, expiryTypeLabel)
     return when (item.expiryState) {
         ExpiryState.EXPIRED -> ExpiryBadgeStyle(
             text = "D+${abs(item.dDay ?: 0)} 만료",
             bgColor = FreshKitchenColors.ExpiredBg,
             textColor = FreshKitchenColors.ExpiredText,
             typeLabel = expiryTypeLabel,
+            spoken = spoken,
         )
         ExpiryState.TODAY -> ExpiryBadgeStyle(
             text = "D-Day",
             bgColor = FreshKitchenColors.TodayBg,
             textColor = FreshKitchenColors.TodayText,
             typeLabel = expiryTypeLabel,
+            spoken = spoken,
         )
         ExpiryState.EXPIRING_SOON -> ExpiryBadgeStyle(
             text = "D-${item.dDay} $expiryTypeLabel".trim(),
             bgColor = FreshKitchenColors.ExpiringBg,
             textColor = FreshKitchenColors.ExpiringText,
             typeLabel = expiryTypeLabel,
+            spoken = spoken,
         )
         ExpiryState.SAFE -> ExpiryBadgeStyle(
             text = "D-${item.dDay} $expiryTypeLabel".trim(),
             bgColor = FreshKitchenColors.SafeBg,
             textColor = FreshKitchenColors.SafeText,
             typeLabel = expiryTypeLabel,
+            spoken = spoken,
         )
         ExpiryState.NONE -> ExpiryBadgeStyle(
             text = "기한 없음",
             bgColor = FreshKitchenColors.NoneBg,
             textColor = FreshKitchenColors.NoneText,
             typeLabel = expiryTypeLabel,
+            spoken = spoken,
         )
     }
 }
@@ -2335,13 +2353,18 @@ private fun ConsumePresetChip(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = if (isSelected) Color.White else FreshKitchenColors.TextPrimary,
-                maxLines = 1,
+                // Phase 158: 큰 글씨에서 잘리지 않게 두 줄까지, 넘치면 말줄임
+                maxLines = ConsumePresetChipLayout.MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
             Text(
                 text = preset.subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isSelected) Color.White.copy(alpha = 0.85f) else FreshKitchenColors.TextMuted,
-                maxLines = 1,
+                maxLines = ConsumePresetChipLayout.MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -2431,17 +2454,25 @@ internal fun PartialConsumeInlineCard(
 
             if (presetGroups.perUnit.isNotEmpty()) {
                 ConsumePresetSectionLabel("1${presetGroups.unitLabel} 기준 (여러 개 중 하나만 먹었을 때)")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    presetGroups.perUnit.forEach { preset ->
-                        ConsumePresetChip(
-                            preset = preset,
-                            isSelected = selectedPresetKey == preset.key,
-                            onClick = { applyPreset(preset) },
-                            modifier = Modifier.weight(1f),
-                        )
+                // Phase 158: 큰 글씨(1.3배~)에서는 한 줄 3개 대신 2개씩
+                val perUnitColumns = ConsumePresetChipLayout.columns(
+                    count = presetGroups.perUnit.size,
+                    stacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale),
+                )
+                presetGroups.perUnit.chunked(perUnitColumns).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowItems.forEach { preset ->
+                            ConsumePresetChip(
+                                preset = preset,
+                                isSelected = selectedPresetKey == preset.key,
+                                onClick = { applyPreset(preset) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(perUnitColumns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
                 ConsumePresetSectionLabel("전체 기준")

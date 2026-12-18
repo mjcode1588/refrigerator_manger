@@ -95,6 +95,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.fridge.manager.domain.menu.TodayMenuLogic
 import com.fridge.manager.ui.main.Phase121PlayerNavigation
+import com.fridge.manager.ui.main.LargeFontRowLayout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import com.fridge.manager.ui.main.PlayerNavigationDecision
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
@@ -707,18 +710,22 @@ internal fun FridgeOnlyFallbackGuideCard(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Phase 158: 큰 글씨(1.3배~)에서는 두 버튼을 위아래로 놓고, 글자는 한 줄로 자르지 않는다
+            val stackedButtons = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+            val reselectButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 OutlinedButton(
                     onClick = onReselectIngredients,
                     enabled = actionsEnabled,
                     shape = FreshKitchenShapes.Control,
                     border = BorderStroke(1.dp, FreshKitchenColors.Primary),
-                    modifier = Modifier.weight(1f),
+                    modifier = buttonModifier.heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("식재료 다시 선택", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("식재료 다시 선택", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                 }
+            }
+            val shoppingButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 Button(
                     onClick = onSwitchToShoppingMode,
                     enabled = actionsEnabled,
@@ -727,11 +734,22 @@ internal fun FridgeOnlyFallbackGuideCard(
                         containerColor = FreshKitchenColors.Primary,
                         contentColor = FreshKitchenColors.SurfaceWhite,
                     ),
-                    modifier = Modifier.weight(1f),
+                    modifier = buttonModifier.heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Outlined.ShoppingCart, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("장보기 포함 추천", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("장보기 포함 추천", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                }
+            }
+            if (stackedButtons) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    reselectButton(Modifier.fillMaxWidth())
+                    shoppingButton(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    reselectButton(Modifier.weight(1f))
+                    shoppingButton(Modifier.weight(1f))
                 }
             }
         }

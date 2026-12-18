@@ -2,6 +2,8 @@ package com.fridge.manager.ui.screens
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,6 +61,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.selection.toggleable
@@ -102,7 +105,11 @@ import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
+import com.fridge.manager.ui.main.ActivityActionLabel
+import com.fridge.manager.ui.main.ActivityBadgeTone
 import com.fridge.manager.ui.main.ActivityLogDate
+import com.fridge.manager.ui.main.ActivityUndoEligibility
+import com.fridge.manager.ui.main.LargeFontRowLayout
 import com.fridge.manager.ui.main.HouseholdRolePolicy
 import com.fridge.manager.ui.main.HouseholdMemberRules
 import com.fridge.manager.ui.main.PasswordChangeRules
@@ -211,6 +218,9 @@ fun FamilyAndSettingsScreen(
     onPasswordDraftChange: (current: String?, newPassword: String?, confirm: String?) -> Unit = { _, _, _ -> },
     onSubmitPasswordChange: () -> Unit = {},
     onClosePasswordChange: () -> Unit = {},
+    // Phase 158: 활동 기록 줄 `되돌리기`(409 로 숨긴 기록 id)
+    hiddenUndoActivityIds: Set<Long> = emptySet(),
+    onUndoActivity: (ActivityLogItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     val displayName = nickname?.takeIf { it.isNotBlank() } ?: "사용자"
@@ -1067,9 +1077,22 @@ fun FamilyAndSettingsScreen(
             shape = FreshKitchenShapes.Sheet,
             dragHandle = { FreshSheetDragHandle() },
         ) {
+            // Phase 158: 안쪽 높이 제한 스크롤(겹친 스크롤) 대신 시트 하나의 세로 스크롤에 기록 줄을 그대로 놓는다(최대 20건)
+            val undoNow = remember(activities) { Instant.now() }
+            val activeItemIds = remember(activeItems) { activeItems.map { it.id }.toSet() }
+            val undoEligibleIds = remember(activities, undoNow, householdId, activeItemIds, hiddenUndoActivityIds) {
+                ActivityUndoEligibility.eligibleIds(
+                    logs = activities,
+                    now = undoNow,
+                    currentHouseholdId = householdId,
+                    activeItemIds = activeItemIds,
+                    hiddenActivityIds = hiddenUndoActivityIds,
+                )
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1087,15 +1110,19 @@ fun FamilyAndSettingsScreen(
                         modifier = Modifier.padding(vertical = 24.dp),
                     )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         // Phase 114: 서버에서 최근 20건만 받으므로(`limit` 기본 20) 자르지 않는다
-                        itemsIndexed(activities) { _, log ->
-                            ActivityCompactRow(log = log)
+                        activities.take(ACTIVITY_SHEET_MAX_ROWS).forEach { log ->
+                            key(log.id) {
+                                ActivityCompactRow(
+                                    log = log,
+                                    showUndo = log.id in undoEligibleIds,
+                                    onUndo = { onUndoActivity(log) },
+                                )
+                            }
                         }
                     }
                 }
@@ -1324,65 +1351,101 @@ private fun SettingsMenuGroupCard(
 }
 
 @Composable
-private fun ActivityCompactRow(log: ActivityLogItem) {
-    val (badgeLabel, badgeBg, badgeText) = when (log.actionType.uppercase()) {
-        "CREATED" -> Triple("등록", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
-        "UPDATED" -> Triple("수정", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
-        "CONSUMED" -> Triple("소비", FreshKitchenColors.SafeBg, FreshKitchenColors.SafeText)
-        "PURCHASED" -> Triple("구매", FreshKitchenColors.SafeBg, FreshKitchenColors.SafeText)
-        "UNPURCHASED" -> Triple("구매취소", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
-        "CLEARED" -> Triple("정리", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
-        "DISCARDED", "DELETED" -> Triple("삭제", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
-        "MOVED" -> Triple("이동", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
-        "JOINED" -> Triple("참여", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
-        // Phase 59: 서버가 기록하는 탈퇴·소유자 넘기기 이력 (원문 코드가 그대로 보이지 않게)
-        "LEFT" -> Triple("나감", FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
-        "OWNER_TRANSFERRED" -> Triple("소유자 변경", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
-        // Phase 36: 품목 묶음 이력
-        "LOT_ADDED" -> Triple("묶음 추가", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
-        "LOT_UPDATED" -> Triple("묶음 수정", FreshKitchenColors.PrimarySoft, FreshKitchenColors.Primary)
-        "LOT_OPENED" -> Triple("개봉", FreshKitchenColors.ExpiringBg, FreshKitchenColors.ExpiringText)
-        "LOT_DISCARDED" -> Triple("묶음 폐기", FreshKitchenColors.ExpiredBg, FreshKitchenColors.ExpiredText)
-        else -> Triple(log.actionType, FreshKitchenColors.NoneBg, FreshKitchenColors.NoneText)
+private fun ActivityCompactRow(
+    log: ActivityLogItem,
+    showUndo: Boolean = false,
+    onUndo: () -> Unit = {},
+) {
+    // Phase 158: `RESTORED`→`되돌림`, 폐기·삭제 구분, 모르는 값은 `변경`(서버 코드를 그대로 보이지 않음)
+    val label = ActivityActionLabel.of(log.actionType)
+    val (badgeBg, badgeText) = when (label.tone) {
+        ActivityBadgeTone.PRIMARY -> FreshKitchenColors.PrimarySoft to FreshKitchenColors.Primary
+        ActivityBadgeTone.SAFE -> FreshKitchenColors.SafeBg to FreshKitchenColors.SafeText
+        ActivityBadgeTone.NEUTRAL -> FreshKitchenColors.NoneBg to FreshKitchenColors.NoneText
+        ActivityBadgeTone.DANGER -> FreshKitchenColors.ExpiredBg to FreshKitchenColors.ExpiredText
+        ActivityBadgeTone.WARNING -> FreshKitchenColors.ExpiringBg to FreshKitchenColors.ExpiringText
     }
+    // Phase 158: 큰 글씨(1.3배~)에서는 날짜를 다음 줄로 내려 품목 이름 자리를 남긴다
+    val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+    val dateLabel = ActivityLogDate.label(log.createdAt) // Phase 104: KST 날짜
 
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = FreshKitchenColors.SurfaceSubtle,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Surface(
-                shape = FreshKitchenShapes.Pill,
-                color = badgeBg,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Surface(
+                    shape = FreshKitchenShapes.Pill,
+                    color = badgeBg,
+                ) {
+                    Text(
+                        text = label.text,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeText,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
                 Text(
-                    text = badgeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = badgeText,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    text = ActivityActionLabel.rowText(log),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextPrimary,
+                    maxLines = if (stackedRow) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                if (!stackedRow) {
+                    Text(
+                        text = dateLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FreshKitchenColors.TextMuted,
+                    )
+                }
             }
-            Text(
-                text = "${log.actorNickname} · ${log.summaryName ?: "${log.entityType} ${log.actionType}"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = FreshKitchenColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = ActivityLogDate.label(log.createdAt), // Phase 104: KST 날짜
-                style = MaterialTheme.typography.labelSmall,
-                color = FreshKitchenColors.TextMuted,
-            )
+            if (stackedRow || showUndo) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (stackedRow) {
+                        Text(
+                            text = dateLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FreshKitchenColors.TextMuted,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    if (showUndo) {
+                        // Phase 158: 24시간 안 소비·폐기 기록은 여기서도 되돌릴 수 있다(알림을 놓친 경우)
+                        TextButton(
+                            onClick = onUndo,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = ActivityUndoEligibility.ACTION_LABEL,
+                                color = FreshKitchenColors.Primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
+
+/** Phase 158: 활동 기록 시트에 그리는 최대 줄 수(서버 기본 20건). */
+private const val ACTIVITY_SHEET_MAX_ROWS = 20
