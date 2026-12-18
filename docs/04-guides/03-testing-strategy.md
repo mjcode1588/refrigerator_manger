@@ -829,6 +829,17 @@ cd server && cargo test
 - **발견·수정(1건)**: 펼친 카드 `냉장고에 있는 재료` 칩이 글꼴 2.0에서 재료 이름 칸이 16dp로 눌려 `두부`가 두 줄·높이 넘침 → 큰 글씨(1.3배~)면 보유량·D-day·`양 부족 가능`을 이름 아래 줄로(`TodayMenuScreen.kt`).
 - **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(997개). Phase 161 화면 테스트 26개는 약 4초, 빌드 폴더가 있을 때 `assembleDebug testDebugUnitTest` 전체 약 45초~1분.
 
+### 3.80 나머지 화면 큰 글씨·동작 화면 테스트 (Phase 162, `src/test/.../ui/screens`)
+
+3.78·3.79절 방식(Robolectric NATIVE 그래픽, 360×740dp, 글꼴 1.0·2.0)으로 남은 화면을 확인합니다.
+
+- **테스트용 노출(동작 변경 없음)**: 장보기 `냉장고에 넣기` 시트 `MovePurchasedToInventoryBottomSheet` `private` → `internal`. 추천 조건 창은 `TodayMenuScreen` 안에 있어 화면 전체를 그리고 `조건 변경`으로 엽니다.
+- **`Phase162RemainingScreensTest`(7개 × 2 = 14개)**: 로그인(제목·라벨 잘림 없음, 안내 문구 한 줄 말줄임, 칸·탭 화면 폭 안, 입력 전 제출 꺼짐, 보기 버튼 48dp·`비밀번호 숨기기`로 바뀜, `onLogin("minsu", "password1")`), 가입(`a!`·`short` → 아이디·비밀번호 오류 문구 보임·잘림 없음, 버튼 꺼져 눌러도 콜백 없음, 고치면 문구 사라지고 `onRegister`), 초대 코드(`0`이 섞이면 `초대 코드에는 0·1·I·L·O가…`, `a7k9-m2pq` → `A7K9M2PQ` 참여, 붙여넣기 버튼), 설정 첫 화면(`못 먹는 재료 2개`·`가족 구성원 3명`·`유통기한 알림 오전 9시 · D-3`(알림 권한 허용)·`가족 초대 코드`·`비밀번호 바꾸기` — 지연 목록 `performScrollToNode`, 값 한 줄 말줄임·화면 폭 안, 누르면 콜백; 0개면 `미설정`), 품목 수정 창(`15.01.27` → `연도는 네 자리로 적어 주세요 (예: 2027.01.15)` 잘림 없음, 달력 버튼 48dp → 달력 창 확인·취소, `지우기`, `유통기한 다른 병 추가` 켜짐; `잘못 등록했어요 · 삭제` → 확인 창 취소면 콜백 없음·`삭제`면 한 번).
+- **`Phase162SheetsTest`(4개 × 2 = 8개)**: 장보기→냉장고 시트(제목·안내, 품목별 장소 버튼 `우유 보관 장소 냉장실` → 드롭다운 `냉장고 > 냉동실`, `유통기한 선택` → 달력 `확인` → 오늘 날짜·지우기 48dp → 지운 뒤 다시 선택, `2개 냉장고에 넣기` → 우유 냉동실·오늘, 계란 냉장실·기한 없음), 추천 조건 창(임박 재료 띠는 D-3 이내만·누를 수 있음, 저장 조건 3인·15분 선택·냉장고 재료만 켬·임박 우선 끔, `못 먹는 재료 2개 적용 중`, `고급 설정` 접힘 → 동네 칸 → 접힘, `이 조건으로 추천받기 (오늘 2회 남음)` → 저장 조건 그대로 `onGenerate`·창 닫힘, 다시 열어 못 먹는 재료 줄 → 창 닫고 바로가기), AI로 등록(클립보드에 AI 답 JSON·`awaitingAiAnswer`면 화면에 돌아온 것으로 보고 `AI 답을 찾았어요 · 우유 외 2개` → `채우기` → 이름 `우유`·대기 `계란`·`두부`; AI 답이 아니면 붙여넣기 영역 펼침·`AI 답을 복사한 뒤 여기를 누르세요`·`프롬프트 복사`·`붙여넣기`).
+- **쓰는 법 메모**: 클립보드는 `RuntimeEnvironment.getApplication()`의 `ClipboardManager`에 미리 넣습니다(`ON_RESUME`은 관찰자를 붙일 때 따라 잡아 한 번 옵니다). 같은 글자가 탭·버튼 둘이면(`로그인`) `onAllNodes(...)[i]`로 고릅니다. 글꼴 2.0에서 화면보다 긴 부분 화면(AI로 등록)은 테스트에서 세로 스크롤 `Column`에 넣고 `performScrollTo()`. 묶음 추가 창(글자 칸 자동 포커스)은 3.79절 이유로 열지 않습니다.
+- **발견·수정**: 없음(글꼴 2.0에서 잘림·말줄임 없는 잘림·화면 밖 버튼·오류 없음).
+- **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(1019개). Phase 162 화면 테스트 22개는 약 11초.
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -906,6 +917,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 162 반영(Android)** — 3.80절 신설(나머지 화면 화면 테스트: `Phase162RemainingScreensTest` 14개·`Phase162SheetsTest` 8개 — 로그인·가입·초대 코드, 설정 첫 화면, 품목 수정 창, 장보기→냉장고 시트, 추천 조건 창, AI로 등록; 고친 버그 없음). Android 1019개 통과. (`android/app/src/test/java/com/fridge/manager/ui/screens/Phase162RemainingScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162SheetsTest.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`)
 - **2026-12-18**: **Phase 161 반영(Android)** — 3.79절 신설(주요 화면 화면 테스트: `Phase161MainScreensTest` 14개·`Phase161MenuAndSettingsTest` 12개 — 재고 줄·상세 묶음 줄, 새 품목 등록, 오늘 메뉴 카드·냉장고만 안내 카드, 활동 기록 줄, 보관 장소·분류 관리 시트; 도우미 `assertTextsFit`·`assertSingleLineFitsOrEllipsized`; 메뉴 재료 칩 큰 글씨 잘림 1건 수정). Android 997개 통과. (`android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MainScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MenuAndSettingsTest.kt`)
 - **2026-12-18**: **Phase 160 반영(Android)** — 3.78절 신설(화면 테스트 쓰는 법: `ui-test-junit4` 테스트 전용·오프라인 Robolectric·`@GraphicsMode(NATIVE)` 필수, 글꼴 배율 도우미 `setScaledContent`·`assertTextFits`; `Phase160RecentScreensTest` 20개: 최근 화면 8곳 글꼴 1.0·2.0, `ScreenTestSupportTest` 1개). Android 971개 통과. (`android/app/build.gradle.kts`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupportTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase160RecentScreensTest.kt`)
 - **2026-12-18**: **Phase 159 반영(Android)** — 3.77절 신설(`Phase159PoliciesTest` 8개: 장보기 행 위치별 모서리·구분선, 500행, 범위 밖 위치, 구역별 지연 목록 키). Android 938개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`)

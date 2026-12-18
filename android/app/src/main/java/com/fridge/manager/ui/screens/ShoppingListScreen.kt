@@ -1208,7 +1208,7 @@ private fun ShoppingItemEditorBottomSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MovePurchasedToInventoryBottomSheet(
+internal fun MovePurchasedToInventoryBottomSheet(
     purchasedItems: List<ShoppingItem>,
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
