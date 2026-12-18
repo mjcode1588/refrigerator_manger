@@ -2112,12 +2112,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`pytest`, Android JVM·화면 테스트
   - 결과: 서버 `cargo fmt --check`·`clippy -D warnings`·SQLite·PostgreSQL 각 503개(새 `phase164_menu_feedback.rs` 5개, 단위 3개), 워커 `ruff`·지정 테스트 312개(새 `test_phase164_worker_feedback.py` 8개), Android 1033개(새 `Phase164PoliciesTest` 7개·`Phase164RepositoryTest` 3개·`Phase164MenuFeedbackScreenTest` 4개) 통과.
 
+### Phase 165: 메뉴 평가 검토 수정 — 빠른 연속 탭 순서, 빈 메뉴 이름 키 (서버·Android)
+2026-12-18 Phase 163·164 검토 결과(막는 문제 없음) 중 작은 두 건입니다.
+- [ ] **빠른 연속 탭 순서(낮음)**: 좋아요를 눌렀다가 바로 취소하면 두 요청이 동시에 가서 서버에 좋아요가 남을 수 있음 → 메뉴별로 요청을 하나씩 보내고, 진행 중에 바뀌면 끝난 뒤 마지막 값만 보냄
+- [ ] **빈 메뉴 이름 키(낮음)**: 공백뿐인 메뉴 이름은 키가 비어 같은 줄을 공유할 수 있음 → 키가 비면 평가·요리 기록을 422로 거절
+- [ ] **테스트**: 서버 SQLite·PostgreSQL, Android JVM
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 165 등록(구현 전)** — Phase 163·164 검토 수정: 평가 빠른 연속 탭 순서, 빈 메뉴 이름 키 거절. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 164 구현** — 메뉴 평가(좋아요·별로예요): 마이그레이션 `0020_add_menu_feedback`, `PUT .../menus/{index}/feedback`(`LIKE`·`DISLIKE`·`null` 취소, 가구+메뉴 이름 키당 마지막 평가, 365일 보존), 응답 메뉴별 `feedback`. 다음 추천: 별로예요 60일 반복 등급 3·프롬프트 `싫어한 메뉴(피하기)`, 좋아요 종류 동점 처리 +2(Rust·LangGraph 같은 규칙, 워커 요청 `disliked_menus`·`liked_dish_types`). 앱 펼친 카드 토글(낙관적·되돌리기·중복 방지 키·오프라인 막기). 서버 SQLite·PostgreSQL 각 503개, 워커 312개, Android 1033개 통과. (`server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/routes/menu_preferences.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/schema.rs`, `server/src/ai/agent.rs`, `server/tests/phase164_menu_feedback.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/tests/test_phase164_worker_feedback.py`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase164Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`)
 - **2026-12-18**: **Phase 164 등록(구현 전)** — 메뉴 평가(좋아요·별로예요) 저장(마이그레이션 `0020`)과 다음 추천 반영(Rust·LangGraph 같은 규칙), 펼친 카드 평가 버튼. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 163 구현** — 재료 매칭·메뉴 종류·기본 양념 정답 세트(서버 `server/tests/data/`·워커 `tests/data/` 바이트까지 같은 JSON, Rust·Python 같은 판정): 재료 297쌍 77.2% → 100%, 메뉴 종류 203개 80.8% → 100%, 기본 양념 55개 87.3% → 100%. 공유 표 `ingredient_rules.json`만 수정(브랜드 꾸밈말·동의어·상위⊃하위·금지 쌍·가공품 낱말·허용 꼬리·`dish_types` 낱말·기본 양념 별칭 11개), `김치`↔`배추김치` 점수 70 → 95. 서버 SQLite·PostgreSQL 각 495개, 워커 지정 테스트 304개 통과. (`server/src/ai/ingredient_rules.json`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/tests/phase163_golden.rs`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py`, `legacy/fastapi-server/tests/data/ingredient_match_golden.json`, `legacy/fastapi-server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase146_worker_graph.py`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
