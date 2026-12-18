@@ -3,6 +3,7 @@
 //! 추천 때 쓰는 가구 기록 읽기([`load_menu_history`]).
 //! Phase 164: 메뉴 평가(`PUT /households/{id}/menu-recommendations/{rid}/menus/{index}/feedback`,
 //! `{"rating":"LIKE"|"DISLIKE"|null}`, 가구·메뉴 이름 키당 마지막 평가 한 행, null 은 지움).
+//! Phase 165: 이름 키가 비는 메뉴(공백뿐)는 평가·요리 기록을 422 `MENU_TITLE_INVALID` 로 거절.
 
 use std::collections::BTreeMap;
 
@@ -63,6 +64,19 @@ pub fn menu_title_key(raw_title: &str) -> (String, String) {
         key = truncate_chars(&crate::text::fold_key(&title), 150);
     }
     (title, key)
+}
+
+/// Phase 165: [`menu_title_key`] 에 키가 비면(공백뿐인 이름) 422 `MENU_TITLE_INVALID` — 평가·요리 기록이 한 줄을 나눠 쓰지 않게.
+pub fn checked_menu_title_key(raw_title: &str) -> AppResult<(String, String)> {
+    let (title, key) = menu_title_key(raw_title);
+    if key.is_empty() {
+        return Err(AppError::new(
+            "MENU_TITLE_INVALID",
+            "메뉴 이름이 비어 있어 기록할 수 없습니다.",
+            422,
+        ));
+    }
+    Ok((title, key))
 }
 
 // ---------------------------------------------------------------------------
@@ -481,7 +495,7 @@ async fn record_menu_cooked(
         "완료된 추천의 메뉴만 요리했어요로 기록할 수 있습니다.",
     )
     .await?;
-    let (title, title_key) = menu_title_key(&menu.title);
+    let (title, title_key) = checked_menu_title_key(&menu.title)?;
     let cooked_date: NaiveDate = today_kst();
 
     // 같은 가구의 동시 기록이 둘 다 "없음"을 보고 넣지 않게 직렬화 (유니크 인덱스가 마지막 안전망)
@@ -637,7 +651,7 @@ async fn put_menu_feedback(
         "완료된 추천의 메뉴만 평가할 수 있습니다.",
     )
     .await?;
-    let (title, title_key) = menu_title_key(&menu.title);
+    let (title, title_key) = checked_menu_title_key(&menu.title)?;
     let now = utc_now();
     let Some(rating) = rating else {
         tx.execute(

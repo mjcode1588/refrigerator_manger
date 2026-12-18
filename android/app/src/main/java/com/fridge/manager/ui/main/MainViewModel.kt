@@ -3592,43 +3592,55 @@ class MainViewModel @Inject constructor(
     }
 
     // Phase 164: 메뉴 평가(좋아요·별로예요) — 화면에서 바꾼 값(낙관적), 저장 실패면 되돌림
-    private val menuFeedbackState = MenuFeedbackState()
+    // Phase 165: 메뉴마다 요청을 하나씩 보내고, 보내는 중 바뀐 값은 끝난 뒤 마지막 값만 보낸다
+    private val menuFeedbackQueue = FeedbackSendQueue()
     private val _menuFeedback = MutableStateFlow<Map<CookedMenuRef, MenuRatingOverride>>(emptyMap())
     val menuFeedback: StateFlow<Map<CookedMenuRef, MenuRatingOverride>> = _menuFeedback.asStateFlow()
 
     /**
      * Phase 164: 펼친 카드의 `👍 좋아요`·`👎 별로예요`. [current] 는 화면에 보이는 평가, 같은 버튼이면 취소한다.
-     * 화면을 바로 바꾸고 누른 순간의 가구 경로로 `PUT .../feedback`(탭마다 새 중복 방지 키)을 보낸다.
-     * 실패하면 이전 값으로 되돌리고 `평가를 저장하지 못했어요`, 별로예요 저장 뒤 `다음 추천부터 덜 보여 드릴게요`.
-     * 오프라인·위치를 모르는 메뉴면 보내지 않고 `false`.
+     * 화면을 바로 바꾸고 처음 보낼 때의 가구 경로로 `PUT .../feedback`(요청마다 새 중복 방지 키)을 보낸다.
+     * Phase 165: 같은 메뉴는 한 번에 하나만 보내고([FeedbackSendQueue]), 보내는 중 누른 값은 끝난 뒤 마지막 값만 보낸다
+     * (가구가 바뀌었으면 버림). 끝내 실패하면 서버가 확인한 값으로 되돌리고 `평가를 저장하지 못했어요`,
+     * 별로예요를 최종 저장하면 `다음 추천부터 덜 보여 드릴게요`. 오프라인·위치를 모르는 메뉴면 보내지 않고 `false`.
      */
     fun rateMenu(ref: CookedMenuRef, current: MenuRating?, tapped: MenuRating): Boolean {
         if (!MenuFeedbackPolicy.isEnabled(ref)) return false
         if (offlineBlocked()) return false
         val rating = MenuFeedbackPolicy.next(current, tapped)
-        val key = IdempotencyKeys.newKey()
-        val (seq, previous) = menuFeedbackState.begin(ref, rating)
-        _menuFeedback.value = menuFeedbackState.snapshot()
+        val first = menuFeedbackQueue.tap(ref, rating)
+        _menuFeedback.value = menuFeedbackQueue.snapshot()
+        if (first == null) return true
         viewModelScope.launch {
             val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
-            val result = if (hhId == null) {
-                Result.failure(IllegalStateException("no household"))
-            } else {
-                runCatchingCancellable {
-                    repository.setMenuFeedback(hhId, ref.recommendationId, ref.menuIndex, rating, key)
+            var sending: MenuRating? = first.rating
+            while (true) {
+                val key = IdempotencyKeys.newKey()
+                val result = if (hhId == null) {
+                    Result.failure(IllegalStateException("no household"))
+                } else {
+                    runCatchingCancellable {
+                        repository.setMenuFeedback(hhId, ref.recommendationId, ref.menuIndex, sending, key)
+                    }
+                }
+                val sameHousehold = hhId != null &&
+                    runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull() == hhId
+                val step = result.fold(
+                    onSuccess = { saved -> menuFeedbackQueue.succeeded(ref, saved, sameHousehold) },
+                    onFailure = { err ->
+                        runCatching { Log.w(TAG_PHASE149, "menu feedback failed: ${err.javaClass.simpleName} ${(err as? HttpException)?.code()}") }
+                        menuFeedbackQueue.failed(ref, sameHousehold)
+                    },
+                )
+                _menuFeedback.value = menuFeedbackQueue.snapshot()
+                when (step) {
+                    is FeedbackSendQueue.Step.Send -> sending = step.rating
+                    is FeedbackSendQueue.Step.Settled -> {
+                        step.message?.let { _message.value = it }
+                        break
+                    }
                 }
             }
-            result.onSuccess { saved ->
-                if (menuFeedbackState.succeed(ref, seq, saved)) {
-                    MenuFeedbackPolicy.successMessage(saved)?.let { _message.value = it }
-                }
-            }.onFailure { err ->
-                runCatching { Log.w(TAG_PHASE149, "menu feedback failed: ${err.javaClass.simpleName} ${(err as? HttpException)?.code()}") }
-                if (menuFeedbackState.fail(ref, seq, previous)) {
-                    _message.value = MenuFeedbackPolicy.FAILED_MESSAGE
-                }
-            }
-            _menuFeedback.value = menuFeedbackState.snapshot()
         }
         return true
     }

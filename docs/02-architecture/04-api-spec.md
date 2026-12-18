@@ -391,6 +391,7 @@
 ```
 - `{"rating": null}`이면 그 메뉴(이름 키)의 평가를 지우고 `{"menu_title": ..., "rating": null, "updated_at": 지금}`을 돌려줍니다(평가가 없어도 `200`).
 - 같은 가구의 같은 메뉴 이름(정규화 키)은 다른 추천·다른 구성원이 평가해도 한 행이며 마지막 평가로 바뀝니다.
+- (Phase 165) 메뉴 이름이 공백뿐이라 이름 키가 비면 평가(`PUT .../feedback`)와 `요리했어요`(`POST .../cooked`) 모두 `422 MENU_TITLE_INVALID`(`메뉴 이름이 비어 있어 기록할 수 없습니다.`)로 거절하고 아무것도 저장하지 않습니다. 앱은 같은 메뉴의 평가를 한 번에 하나씩 보내고, 보내는 중 바뀐 값은 끝난 뒤 마지막 값만 새 `Idempotency-Key`로 보냅니다.
 - 추천 생성(동기 완료)·상세·목록 응답의 각 메뉴에 이 가구의 평가가 있으면 선택 필드 **`feedback`**(`"LIKE"`/`"DISLIKE"`)이 붙습니다(이름 키가 같은 평가만, 없으면 키 없음).
 
 **추천 결과 메뉴 `reason_line` (Phase 145)**: 메뉴마다 선택 문자열 필드(최대 40자). 서버가 `임박 재료 활용 · 두부 D-1, 우유 D-2`(D≤3 냉장고 재료, 오늘은 `D-Day`, 3개 이상이면 ` +N`) → `고른 재료 사용 · 감자` → `냉장고 재료만` → `N분 요리`(15분 이하) 중 앞선 1~2개를 ` · `로 이어 만듭니다. 해당하는 것이 없거나 Phase 145 이전 결과면 키가 없습니다. 앱은 있으면 이 값을 우선 씁니다.
@@ -670,6 +671,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 165** — 이름 키가 비는(공백뿐) 메뉴의 `PUT .../menus/{menu_index}/feedback`·`POST .../menus/{menu_index}/cooked`는 `422 MENU_TITLE_INVALID`(저장 안 함) | `server/src/routes/menu_preferences.rs`, `server/tests/phase165_menu_title_key.rs` |
 | 2026-12-18 | **Phase 164** — `PUT /households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/feedback`(메뉴 평가 `LIKE`·`DISLIKE`·`null` 취소, 가구+메뉴 이름 키당 마지막 평가, 365일 보존), 추천 응답 메뉴 선택 필드 `feedback`, 별로예요·좋아요가 다음 추천 순서·프롬프트에 반영 | `server/src/routes/menu_preferences.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |
 | 2026-12-18 | **Phase 157** — `POST /users/me/password` 재시도(지금 비밀번호가 틀려도 새 비밀번호와 같으면 `200`·실패로 안 셈, 둘 다 틀릴 때만 셈, 잠김은 먼저 `429`), 해시 경합 `409 PASSWORD_CHANGE_CONFLICT` 추가(전에는 `400 INVALID_CURRENT_PASSWORD`). `/auth/refresh`: 유예 밖 재사용 토큰의 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 전체 폐기 없이 `401 INVALID_REFRESH_TOKEN`. 서버 `reset-password` 명령도 `replaced_by_id = -1`로 폐기 | `server/src/routes/auth.rs`, `server/src/admin.rs`, `server/tests/phase157_auth_retry.rs` |
 | 2026-12-18 | **Phase 156** — `POST /users/me/password`(지금 비밀번호 확인·로그인과 같은 실패 횟수 잠금, 가입 규칙 검사, `PASSWORD_UNCHANGED`·`INVALID_CURRENT_PASSWORD`(400)·`PASSWORD_NOT_SET`, 모든 리프레시 토큰 폐기 뒤 이 기기 토큰 새로 발급) 추가, 비밀번호 변경으로 폐기된 리프레시 토큰 재사용은 전체 폐기 없이 401. 앱이 구성원 `DELETE`·`PATCH .../members/{user_id}` 사용(권한 규칙 변경 없음) | `server/src/routes/auth.rs`, `server/tests/phase156_members_password.rs` |
