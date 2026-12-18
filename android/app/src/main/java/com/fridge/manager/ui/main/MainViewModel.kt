@@ -96,6 +96,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -256,6 +257,15 @@ class MainViewModel @Inject constructor(
 
     private val _syncError = MutableStateFlow<String?>(null)
     val syncError: StateFlow<String?> = _syncError.asStateFlow()
+
+    /** Phase 143: 부족 재료를 장보기에 담은 뒤 `장보기 보기` 알림 */
+    private val _shoppingShortcutPrompt = MutableStateFlow<ShoppingShortcutPrompt?>(null)
+    val shoppingShortcutPrompt: StateFlow<ShoppingShortcutPrompt?> = _shoppingShortcutPrompt.asStateFlow()
+    private var shoppingShortcutSeq = 0L
+
+    fun clearShoppingShortcutPrompt(id: Long) {
+        _shoppingShortcutPrompt.update { if (it?.id == id) null else it }
+    }
 
     private val _readdPromptItem = MutableStateFlow<FoodItem?>(null)
     val readdPromptItem: StateFlow<FoodItem?> = _readdPromptItem.asStateFlow()
@@ -2110,7 +2120,7 @@ class MainViewModel @Inject constructor(
             } else {
                 refreshMonthlyStatsQuietly(hhId)
                 if (targetItem == null || !showReaddPrompt(hhId, targetItem)) {
-                    _message.value = "소비 완료 처리했습니다."
+                    _message.value = "다 먹음으로 정리했어요."
                 }
             }
         }.onFailure {
@@ -2695,6 +2705,27 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Phase 143: 지금 가구의 저장된 추천 조건. 아직 읽지 못했으면 `null`, 읽었는데 저장한 적 없으면 `defaults = null`.
+     */
+    val savedMenuConditions: StateFlow<SavedMenuConditions?> = currentHouseholdId
+        .flatMapLatest { hhId ->
+            if (hhId == null) {
+                flowOf(null)
+            } else {
+                aiMenuPreferences.menuConditionsFlow(hhId)
+                    .map { raw -> SavedMenuConditions(hhId, MenuConditionDefaults.decode(raw)) }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Phase 143: 추천 조건을 가구별로 기기에 저장한다(다음에 앱을 열어도 유지). */
+    fun saveMenuConditions(householdId: Long, defaults: MenuConditionDefaults) {
+        viewModelScope.launch {
+            runCatchingCancellable { aiMenuPreferences.setMenuConditions(householdId, defaults.encode()) }
+        }
+    }
+
     /** Phase 24: 선택한 AI 엔진 선호를 기기에 저장 (다음 진입 시 복원). */
     fun setProviderPreference(preference: AiProviderPreference) = viewModelScope.launch {
         runCatchingCancellable { aiMenuPreferences.setProviderPreference(preference) }
@@ -3021,6 +3052,7 @@ class MainViewModel @Inject constructor(
      */
     fun addMissingIngredientsToShopping(
         recommendationId: Long,
+        menuTitle: String,
         selectedIngredients: List<MissingIngredient>,
         onAdded: () -> Unit = {},
     ) {
@@ -3028,7 +3060,7 @@ class MainViewModel @Inject constructor(
         if (!addMissingFlag.tryStart()) return
         viewModelScope.launch {
             try {
-                addMissingIngredients(recommendationId, selectedIngredients, onAdded)
+                addMissingIngredients(recommendationId, menuTitle, selectedIngredients, onAdded)
             } finally {
                 addMissingFlag.finish()
             }
@@ -3037,24 +3069,20 @@ class MainViewModel @Inject constructor(
 
     private suspend fun addMissingIngredients(
         recommendationId: Long,
+        menuTitle: String,
         selectedIngredients: List<MissingIngredient>,
         onAdded: () -> Unit,
     ) {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         runCatchingCancellable {
             val entries = selectedIngredients.map { ing ->
-                val nearbyBest = ing.nearbyMartOptions.firstOrNull()
-                val onlineBest = ing.onlineShoppingOptions.firstOrNull()
-                val memoParts = buildList {
-                    if (nearbyBest != null) add("${nearbyBest.storeName} ${nearbyBest.priceDisplay}")
-                    if (onlineBest != null) add("${onlineBest.storeName} ${onlineBest.priceDisplay}")
-                }
                 MissingIngredientShoppingEntryDto(
                     name = ing.name,
                     category = ing.category,
                     quantity = 1.0,
                     unit = "개",
-                    memo = memoParts.joinToString(" / ").takeIf { it.isNotBlank() },
+                    // Phase 143: 어느 메뉴용인지·필요량·가장 싼 구매처 `된장찌개용 · 200g · 이마트 1,980원`
+                    memo = MissingShoppingMemo.build(menuTitle, ing),
                 )
             }
             val result = repository.addMissingIngredientsToShopping(
@@ -3063,7 +3091,11 @@ class MainViewModel @Inject constructor(
                 items = entries,
             )
             refreshAfterChange(hhId, shopping = true)
-            _message.value = MissingShoppingMessage.format(result.addedCount, result.skippedNames)
+            // Phase 143: 알림에 `장보기 보기`(장보기 탭으로 이동)를 붙인다
+            _shoppingShortcutPrompt.value = ShoppingShortcutPrompt(
+                ++shoppingShortcutSeq,
+                MissingShoppingMessage.format(result.addedCount, result.skippedNames),
+            )
             if (isCurrentHousehold(hhId)) onAdded()
         }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
     }

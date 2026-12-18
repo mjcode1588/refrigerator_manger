@@ -1656,6 +1656,7 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
             recipeUrl = menu.recipeUrl,
             recipeSource = menu.recipeSource,
             usedExpiringItems = menu.usedExpiringItems,
+            expiringUsedCount = menu.expiringUsedCount,
             availableIngredients = menu.availableIngredients.map { ing ->
                 AvailableIngredient(
                     name = ing.name,

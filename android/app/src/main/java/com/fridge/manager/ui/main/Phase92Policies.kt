@@ -31,18 +31,18 @@ enum class QuantityStepDecision {
     /** 수량만 바꾼다 */
     ADJUST,
 
-    /** 0 이하가 된다 — `모두 먹음으로 처리할까요?` 확인 뒤 소비 완료 */
+    /** 0 이하가 된다 — `다 먹음으로 처리할까요?` 확인 뒤 다 먹음 */
     CONFIRM_CONSUME_ALL,
     ;
 
     companion object {
-        const val CONFIRM_TITLE = "모두 먹음으로 처리할까요?"
+        const val CONFIRM_TITLE = "다 먹음으로 처리할까요?"
 
         /** 연타로 화면 값보다 먼저 0 이하가 된 경우(확인 없이 다 먹음 처리하지 않음) */
         const val STALE_MESSAGE = "남은 수량이 바뀌었어요. 다시 확인한 뒤 눌러 주세요."
 
         fun confirmMessage(name: String): String =
-            "'$name' 수량이 0이 되어 소비 완료로 기록되고 보관 목록에서 빠져요."
+            "'$name' 수량이 0이 되어 다 먹음으로 기록되고 보관 목록에서 빠져요."
 
         fun decide(currentQuantity: Double, delta: Double): QuantityStepDecision =
             if (adjustedQuantity(currentQuantity, delta) == null) CONFIRM_CONSUME_ALL else ADJUST

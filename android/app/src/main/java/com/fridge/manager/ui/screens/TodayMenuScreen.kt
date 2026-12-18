@@ -102,6 +102,12 @@ import com.fridge.manager.ui.main.Phase115LinkPolicy
 import com.fridge.manager.ui.main.Phase115MenuFailure
 import com.fridge.manager.ui.main.NoFreeAiReset
 import com.fridge.manager.ui.main.TodayMenuHouseholdInputs
+import com.fridge.manager.ui.main.AvailableIngredientOrder
+import com.fridge.manager.ui.main.ExpiringStrip
+import com.fridge.manager.ui.main.MenuConditionDefaults
+import com.fridge.manager.ui.main.MenuGenerateGate
+import com.fridge.manager.ui.main.MenuReasonLine
+import com.fridge.manager.ui.main.SavedMenuConditions
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.core.network.toSafeExternalHttpsUrl
@@ -164,7 +170,8 @@ fun TodayMenuScreen(
         providerPreference: AiProviderPreference?,
     ) -> Unit,
     // Phase 72: 성공하면 세 번째 인자(onAdded)를 불러 선택을 비운다
-    onAddMissingToShopping: (Long, List<MissingIngredient>, () -> Unit) -> Unit,
+    // Phase 143: 두 번째 인자는 메뉴 이름(장보기 메모 `된장찌개용 · 200g · …`)
+    onAddMissingToShopping: (Long, String, List<MissingIngredient>, () -> Unit) -> Unit,
     isAddingMissing: Boolean = false,
     // Phase 84: 방금 완료된 추천으로 한 번 전환한 뒤 알린다(탭에 다시 들어와도 고른 추천을 바꾸지 않게)
     onLatestCompletedConsumed: () -> Unit = {},
@@ -173,6 +180,11 @@ fun TodayMenuScreen(
     onSelectedRecommendationChange: (Long?) -> Unit = {},
     // Phase 84: 확인이 끊긴 진행 중 추천이 있으면 한도에 닿아도 `다시 시도`로 이어서 확인할 수 있다
     hasPendingRecommendation: Boolean = false,
+    // Phase 143: 가구별로 저장한 추천 조건(인원수·조리 시간·임박 우선·냉장고 재료만)과 저장 콜백
+    savedConditions: SavedMenuConditions? = null,
+    onSaveConditions: (Long, MenuConditionDefaults) -> Unit = { _, _ -> },
+    // Phase 143: 냉장고가 비었을 때 `식재료 등록하러 가기`
+    onGoToAddItem: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -235,6 +247,31 @@ fun TodayMenuScreen(
     var useGps by rememberSaveable { mutableStateOf(false) }
     var showConditionSheet by rememberSaveable { mutableStateOf(false) }
     var gpsCoords by rememberSaveable(stateSaver = GpsCoordsSaver) { mutableStateOf<Pair<Double, Double>?>(null) }
+    // Phase 143: `고급 설정`(GPS·동네·AI 엔진) 접기, 임박 재료 띠로 연 재료 고르기 창의 처음 선택
+    var showAdvancedSettings by rememberSaveable { mutableStateOf(false) }
+    var pickerPreselectIds by remember { mutableStateOf<List<Long>?>(null) }
+
+    // Phase 143: 저장한 추천 조건을 가구마다 한 번만 적용한다(이후 화면 안 변경은 rememberSaveable 로 유지)
+    var conditionsAppliedHouseholdId by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(savedConditions, currentHouseholdId) {
+        val saved = savedConditions ?: return@LaunchedEffect
+        if (saved.householdId != currentHouseholdId || conditionsAppliedHouseholdId == saved.householdId) {
+            return@LaunchedEffect
+        }
+        val defaults = saved.defaults ?: MenuConditionDefaults()
+        servings = defaults.servings
+        maxCookMinutes = defaults.maxCookMinutes
+        prioritizeExpiring = defaults.prioritizeExpiring
+        fridgeOnly = defaults.fridgeOnly
+        conditionsAppliedHouseholdId = saved.householdId
+    }
+    LaunchedEffect(servings, maxCookMinutes, prioritizeExpiring, fridgeOnly, conditionsAppliedHouseholdId) {
+        val hhId = conditionsAppliedHouseholdId ?: return@LaunchedEffect
+        if (hhId != currentHouseholdId) return@LaunchedEffect
+        val current = MenuConditionDefaults(servings, maxCookMinutes, prioritizeExpiring, fridgeOnly)
+        if (savedConditions?.householdId == hhId && savedConditions?.defaults == current) return@LaunchedEffect
+        onSaveConditions(hhId, current)
+    }
     LaunchedEffect(selectedRecommendationId) {
         onSelectedRecommendationChange(selectedRecommendationId)
     }
@@ -294,7 +331,17 @@ fun TodayMenuScreen(
     val hasActiveProvider = AiUsageLogic.hasActiveProvider(aiMenuStatus)
     val isFreeQuotaFailure = freeQuotaNotice != null ||
         lastMenuError?.serverErrorCode == AiUsageLogic.ERROR_FREE_QUOTA_EXHAUSTED
-    val canTriggerGenerate = !AI_MENU_TEMPORARILY_DISABLED && !isGenerating && !isDailyLimitReached && hasActiveProvider
+    // Phase 143: 냉장고가 비었으면(보관 품목 0개) 추천 버튼을 끈다
+    val canTriggerGenerate = MenuGenerateGate.canGenerate(
+        temporarilyDisabled = AI_MENU_TEMPORARILY_DISABLED,
+        isGenerating = isGenerating,
+        dailyLimitReached = isDailyLimitReached,
+        hasActiveProvider = hasActiveProvider,
+        activeItemCount = activeItemCount,
+    )
+    val isFridgeEmpty = activeItemCount == 0
+    // Phase 143: 곧 먹어야 할 재료(D-3 이내, 지나지 않음) 띠
+    val expiringStripItems = remember(activeItems) { ExpiringStrip.select(activeItems) }
     val isNoFridgeOnlyFailure = TodayMenuLogic.isNoFridgeOnlyMenuFound(lastMenuError?.serverErrorCode)
 
     fun triggerGenerate(
@@ -465,6 +512,37 @@ fun TodayMenuScreen(
                         }
                     }
 
+                    // Phase 143: 곧 먹어야 할 재료 띠 — 누르면 그 재료를 고른 채로 재료 고르기 창을 연다
+                    ExpiringStrip.text(expiringStripItems)?.let { stripText ->
+                        Surface(
+                            shape = FreshKitchenShapes.Control,
+                            color = FreshKitchenColors.ExpiringBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(FreshKitchenShapes.Control)
+                                .clickable(
+                                    enabled = conditionEditable,
+                                    role = Role.Button,
+                                    onClickLabel = "이 재료로 고르기",
+                                ) {
+                                    pickerPreselectIds = ExpiringStrip.preselect(selectedItemIds, expiringStripItems)
+                                    showIngredientPicker = true
+                                },
+                        ) {
+                            Text(
+                                text = stripText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FreshKitchenColors.ExpiringText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+
                     Button(
                         onClick = { triggerGenerate() },
                         enabled = canTriggerGenerate,
@@ -525,6 +603,30 @@ fun TodayMenuScreen(
                                 text = "메뉴 추천받기",
                                 fontWeight = FontWeight.Bold,
                             )
+                        }
+                    }
+
+                    if (!AI_MENU_TEMPORARILY_DISABLED && isFridgeEmpty && !isGenerating) {
+                        // Phase 143: 냉장고가 비면 추천 대신 등록으로 안내한다
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = MenuGenerateGate.EMPTY_FRIDGE_TITLE,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FreshKitchenColors.TextSecondary,
+                            )
+                            OutlinedButton(
+                                onClick = onGoToAddItem,
+                                shape = FreshKitchenShapes.Control,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 46.dp),
+                            ) {
+                                Text(MenuGenerateGate.EMPTY_FRIDGE_ACTION, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
@@ -804,11 +906,16 @@ fun TodayMenuScreen(
         IngredientPickerBottomSheet(
             activeItems = activeItems,
             categories = categories,
-            initialSelectedIds = selectedItemIds,
-            onDismiss = { showIngredientPicker = false },
+            // Phase 143: 임박 재료 띠로 열면 그 재료를 더해 고른 채로 연다
+            initialSelectedIds = pickerPreselectIds ?: selectedItemIds,
+            onDismiss = {
+                showIngredientPicker = false
+                pickerPreselectIds = null
+            },
             onApply = { ids ->
                 updateHouseholdInputs { it.copy(selectedItemIds = ids) }
                 showIngredientPicker = false
+                pickerPreselectIds = null
             },
         )
     }
@@ -845,58 +952,15 @@ fun TodayMenuScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "추천 조건 설정",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = FreshKitchenColors.TextPrimary,
-                        // Phase 130: 화면 구역 제목
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    FilterChip(
-                        selected = useGps,
-                        onClick = {
-                            if (useGps) {
-                                useGps = false
-                                gpsCoords = null
-                            } else {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    useGps = true
-                                    gpsCoords = readLastKnownCoarseLocation(context)
-                                } else {
-                                    permissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                }
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = if (useGps) "GPS 사용 중" else "현재 GPS",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.LocationOn,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = FreshKitchenColors.PrimarySoft,
-                            selectedLabelColor = FreshKitchenColors.Primary,
-                            selectedLeadingIconColor = FreshKitchenColors.Primary,
-                        ),
-                    )
-                }
+                Text(
+                    text = "추천 조건 설정",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FreshKitchenColors.TextPrimary,
+                    // Phase 130: 화면 구역 제목
+                    modifier = Modifier.semantics { heading() },
+                )
 
+                // Phase 143: 인원수 → 조리 시간 → 주재료 → 냉장고 재료만 → 임박 우선 → 스타일 → 고급 설정(접힘)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "인원수",
@@ -1005,38 +1069,114 @@ fun TodayMenuScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                OutlinedTextField(
-                    value = regionInput,
-                    onValueChange = { text -> updateHouseholdInputs { it.copy(regionInput = text, regionEdited = true) } },
-                    label = { Text("주변 마트 기준 동네") },
-                    placeholder = { Text("예: 서울 강남구 역삼동") },
-                    singleLine = true,
-                    shape = FreshKitchenShapes.Control,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // Phase 143: 고급 설정(GPS·동네·AI 엔진)은 접어 둔다
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(FreshKitchenShapes.Control)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (showAdvancedSettings) "접기" else "펼치기",
+                        ) { showAdvancedSettings = !showAdvancedSettings }
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "고급 설정",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = FreshKitchenColors.TextSecondary,
+                    )
+                    Icon(
+                        imageVector = if (showAdvancedSettings) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = FreshKitchenColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                AnimatedVisibility(visible = showAdvancedSettings) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            FilterChip(
+                                selected = useGps,
+                                onClick = {
+                                    if (useGps) {
+                                        useGps = false
+                                        gpsCoords = null
+                                    } else {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            useGps = true
+                                            gpsCoords = readLastKnownCoarseLocation(context)
+                                        } else {
+                                            permissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                        }
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = if (useGps) "GPS 사용 중" else "현재 GPS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.LocationOn,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = FreshKitchenColors.PrimarySoft,
+                                    selectedLabelColor = FreshKitchenColors.Primary,
+                                    selectedLeadingIconColor = FreshKitchenColors.Primary,
+                                ),
+                            )
 
-                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+                        OutlinedTextField(
+                            value = regionInput,
+                            onValueChange = { text -> updateHouseholdInputs { it.copy(regionInput = text, regionEdited = true) } },
+                            label = { Text("주변 마트 기준 동네") },
+                            placeholder = { Text("예: 서울 강남구 역삼동") },
+                            singleLine = true,
+                            shape = FreshKitchenShapes.Control,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
 
-                // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
-                AiProviderPreferenceSelector(
-                    selected = providerPreference,
-                    quotas = quotas,
-                    enabled = true,
-                    onSelect = onProviderPreferenceChange,
-                )
+                        // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
+                        AiProviderPreferenceSelector(
+                            selected = providerPreference,
+                            quotas = quotas,
+                            enabled = true,
+                            onSelect = onProviderPreferenceChange,
+                        )
+                    }
+                }
 
                 Button(
-                    onClick = { showConditionSheet = false },
+                    onClick = {
+                        // Phase 143: 창을 닫고 바로 추천을 시작한다(메인 버튼과 같은 조건: 일일 한도·무료 AI·빈 냉장고)
+                        showConditionSheet = false
+                        if (canTriggerGenerate) triggerGenerate()
+                    },
+                    enabled = canTriggerGenerate,
                     shape = FreshKitchenShapes.Control,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = FreshKitchenColors.Primary,
                         contentColor = FreshKitchenColors.SurfaceWhite,
+                        disabledContainerColor = FreshKitchenColors.SurfaceSubtle,
+                        disabledContentColor = FreshKitchenColors.TextSecondary,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 50.dp),
                 ) {
-                    Text("조건 적용하기", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = MenuGenerateGate.applyButtonLabel(aiMenuStatus?.dailyLimit, aiMenuStatus?.remainingToday),
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
@@ -1078,7 +1218,7 @@ private fun RecommendedMenuCard(
     onToggleExpanded: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onPlayVideo: (videoId: String, title: String?) -> Unit,
-    onAddMissingToShopping: (Long, List<MissingIngredient>, () -> Unit) -> Unit,
+    onAddMissingToShopping: (Long, String, List<MissingIngredient>, () -> Unit) -> Unit,
     isAddingMissing: Boolean,
 ) {
     val videoId = remember(menu.youtubeVideoId, menu.youtubeUrl) {
@@ -1087,6 +1227,9 @@ private fun RecommendedMenuCard(
     val youtubeLink = menu.youtubeUrl?.takeIf { TodayMenuLogic.isAllowedYoutubeUrl(it) }
     val showMissing = !fridgeOnly && menu.missingIngredients.isNotEmpty()
     val summary = remember(menu, fridgeOnly) { TodayMenuLogic.menuCardSummary(menu, fridgeOnly) }
+    // Phase 143: 왜 이 메뉴인지 — `임박 재료 활용 · 두부 D-1, 우유 D-2`
+    val reasonLine = remember(menu) { MenuReasonLine.build(menu) }
+    val sortedAvailable = remember(menu.availableIngredients) { AvailableIngredientOrder.sort(menu.availableIngredients) }
     // 접어도 체크 상태가 유지되도록 카드 수준에서 보관
     val selectedMap = remember(recommendationId, menu.title, menu.missingIngredients) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -1150,6 +1293,16 @@ private fun RecommendedMenuCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextMuted,
                     )
+                    if (reasonLine != null) {
+                        Text(
+                            text = reasonLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.ExpiringText,
+                            maxLines = if (expanded) Int.MAX_VALUE else 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (summary.noShoppingNeeded) {
                         Surface(shape = FreshKitchenShapes.Pill, color = FreshKitchenColors.SafeBg) {
                             Text(
@@ -1183,45 +1336,6 @@ private fun RecommendedMenuCard(
                         )
                     }
 
-                    // 유튜브 레시피 영상 (16:9 썸네일 프리뷰 → 인앱 플레이어, ID 없으면 외부 링크)
-                    if (videoId != null) {
-                        YoutubePreviewCard(
-                            videoId = videoId,
-                            title = menu.youtubeTitle,
-                            onPlay = { onPlayVideo(videoId, menu.youtubeTitle) },
-                        )
-                    } else if (youtubeLink != null) {
-                        YoutubeExternalLinkButton(onClick = { onOpenUrl(youtubeLink) })
-                    }
-
-                    // Phase 115: 열 수 있는(안전한) 주소일 때만 링크 행 표시
-                    val recipeLink = Phase115LinkPolicy.linkOrNull(menu.recipeUrl)
-                    if (recipeLink != null) {
-                        Row(
-                            modifier = Modifier
-                                // Phase 94: 링크 행 터치 영역 48dp
-                                .minimumInteractiveComponentSize()
-                                .clip(FreshKitchenShapes.Control)
-                                .clickable(role = Role.Button) { onOpenUrl(recipeLink) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${menu.recipeSource} 보기",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = FreshKitchenColors.Primary,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = null,
-                                tint = FreshKitchenColors.Primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-
                     // 냉장고에 있는 재료 (선택 주재료 강조 칩 포함)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -1252,7 +1366,8 @@ private fun RecommendedMenuCard(
                                         )
                                     }
                                 }
-                                menu.availableIngredients.forEach { ing ->
+                                // Phase 143: 임박 재료 먼저
+                                sortedAvailable.forEach { ing ->
                                     AvailableIngredientChip(ing)
                                 }
                             }
@@ -1325,7 +1440,7 @@ private fun RecommendedMenuCard(
                         OutlinedButton(
                             onClick = {
                                 val names = selectedMissing.map { it.name }
-                                onAddMissingToShopping(recommendationId, selectedMissing) {
+                                onAddMissingToShopping(recommendationId, menu.title, selectedMissing) {
                                     // Phase 72: 추가한 재료는 선택을 풀어 다시 눌러도 중복 추가되지 않게 한다
                                     names.forEach { selectedMap[it] = false }
                                 }
@@ -1356,6 +1471,46 @@ private fun RecommendedMenuCard(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+                    }
+
+                    // Phase 143: 레시피·영상은 맨 아래
+                    // Phase 115: 열 수 있는(안전한) 주소일 때만 링크 행 표시
+                    val recipeLink = Phase115LinkPolicy.linkOrNull(menu.recipeUrl)
+                    if (recipeLink != null) {
+                        Row(
+                            modifier = Modifier
+                                // Phase 94: 링크 행 터치 영역 48dp
+                                .minimumInteractiveComponentSize()
+                                .clip(FreshKitchenShapes.Control)
+                                .clickable(role = Role.Button) { onOpenUrl(recipeLink) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${menu.recipeSource} 보기",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FreshKitchenColors.Primary,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.Primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+
+                    // Phase 143: 유튜브는 한 줄(64dp 썸네일 + `유튜브 영상 보기`) → 인앱 플레이어, ID 없으면 외부 링크
+                    if (videoId != null) {
+                        YoutubeCompactRow(
+                            videoId = videoId,
+                            title = menu.youtubeTitle,
+                            onPlay = { onPlayVideo(videoId, menu.youtubeTitle) },
+                        )
+                    } else if (youtubeLink != null) {
+                        YoutubeExternalLinkButton(onClick = { onOpenUrl(youtubeLink) })
                     }
                 }
             }

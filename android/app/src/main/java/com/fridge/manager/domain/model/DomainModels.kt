@@ -153,6 +153,8 @@ data class RecommendedMenu(
     val youtubeUrl: String? = null,
     val youtubeVideoId: String? = null,
     val youtubeTitle: String? = null,
+    /** Phase 143: 서버가 다시 센 임박 재료 사용 수(Phase 142). 없으면 `null`. */
+    val expiringUsedCount: Int? = null,
 )
 
 data class AiMenuStatus(

@@ -88,6 +88,8 @@ import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.ui.components.ConnectionStatusBanner
 import com.fridge.manager.ui.main.OfflineWriteGuard
 import com.fridge.manager.ui.main.RetryPrompt
+import com.fridge.manager.ui.main.ShoppingShortcutPrompt
+import com.fridge.manager.ui.main.ConsumedSnackbarText
 import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
 import com.fridge.manager.ui.main.RestoredSheetTarget
@@ -239,6 +241,9 @@ class MainActivity : ComponentActivity() {
                 // Phase 138: 사용 중 오프라인 표시
                 val isOnline by vm.isOnline.collectAsStateWithLifecycle()
                 val retryPrompt by vm.retryPrompt.collectAsStateWithLifecycle()
+                // Phase 143: 부족 재료를 담은 뒤 `장보기 보기`, 가구별로 저장한 추천 조건
+                val shoppingShortcutPrompt by vm.shoppingShortcutPrompt.collectAsStateWithLifecycle()
+                val savedMenuConditions by vm.savedMenuConditions.collectAsStateWithLifecycle()
                 // Phase 117: 묶음별 진행 중 표시(남은 양 기록·개봉·수정·폐기 버튼을 막음)
                 val inFlightLotActions by vm.inFlightLotActions.collectAsStateWithLifecycle()
                 val inviteCode by vm.inviteCode.collectAsStateWithLifecycle()
@@ -313,10 +318,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Phase 143: 부족 재료를 장보기에 담은 뒤 `장보기 보기`로 장보기 탭으로 이동
+                LaunchedEffect(shoppingShortcutPrompt) {
+                    shoppingShortcutPrompt?.let { prompt ->
+                        val result = snackbarHostState.showSnackbar(
+                            message = prompt.message,
+                            actionLabel = ShoppingShortcutPrompt.ACTION_LABEL,
+                            duration = SnackbarDuration.Short,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) selectedTab = TAB_SHOPPING
+                        vm.clearShoppingShortcutPrompt(prompt.id)
+                    }
+                }
+
                 LaunchedEffect(readdPromptItem) {
                     readdPromptItem?.let { item ->
                         val result = snackbarHostState.showSnackbar(
-                            message = "'${item.name}'을(를) 정리했어요.",
+                            // Phase 143: 용어 통일 `'우유'를 다 먹음으로 정리했어요`
+                            message = ConsumedSnackbarText.of(item.name),
                             actionLabel = "장보기에 추가",
                             duration = SnackbarDuration.Short,
                         )
@@ -1054,6 +1073,9 @@ class MainActivity : ComponentActivity() {
                                             initialSelectedRecommendationId = selectedMenuRecommendationId,
                                             onSelectedRecommendationChange = { selectedMenuRecommendationId = it },
                                             hasPendingRecommendation = hasPendingMenuRecommendation,
+                                            savedConditions = savedMenuConditions,
+                                            onSaveConditions = vm::saveMenuConditions,
+                                            onGoToAddItem = { selectedTab = TAB_ADD },
                                         )
                                         else -> FamilyAndSettingsScreen(
                                             nickname = nickname,

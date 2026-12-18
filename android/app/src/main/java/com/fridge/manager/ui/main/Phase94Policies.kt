@@ -69,6 +69,8 @@ data class AddItemDraftSnapshot(
     val submitIdempotencyKey: SavedIdempotencyKey? = null,
     val aiShareFilePath: String? = null,
     val hadPhoto: Boolean = false,
+    // Phase 143: 챗봇 공유 뒤 AI 답을 기다리는 중(챗봇 앱에 있는 동안 앱이 종료돼도 돌아오면 클립보드 확인)
+    val awaitingAiAnswer: Boolean = false,
 )
 
 @Serializable

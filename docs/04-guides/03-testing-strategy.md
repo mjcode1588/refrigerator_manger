@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-16  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -655,6 +655,12 @@ cd server && cargo test
 - 기존 마이그레이션 테스트(리비전 이름 32자 이하, 빈 SQLite를 최신까지 적용·두 번째 실행은 아무것도 안 함)는 `0018`까지 포함해 통과.
 - **실행**: `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 398개.
 
+### 3.61 화면 다듬기 테스트 (Phase 143, `src/test`)
+
+- **`Phase143PoliciesTest`(23개, 순수 JVM)**: `MenuReasonLine`(보유 재료 D-day 붙이기·이름만·`D-Day`·`만료`, 최대 3개 뒤 `+N`, 서버 `expiring_used_count`가 더 크면 그 수, 빈 목록·공백·중복 이름), `AvailableIngredientOrder`(임박·만료 먼저, 나머지 서버 순서), `MissingShoppingMemo`(메뉴 이름·필요량·가장 싼 구매처, 가격·필요량 없음, 500자 자르기), `ConsumedSnackbarText`(을/를), `ExpiringStrip`(0~3일·보관 중만, D-day·이름 순, `(+N)`, 고르기 창 처음 선택 중복 없음·최대 30개), `MenuConditionDefaults` 왕복·깨진 값 기본값, `MenuGenerateGate`(빈 냉장고 끔, 버튼 문구), `AiAnswerClipboard`(답 찾음 문구, 답 아님·빈 클립보드·공유 프롬프트 그대로면 펼치기, 기다리지 않으면 아무것도 안 함), 초안 `awaitingAiAnswer` 저장 왕복·채우기·초기화에서 해제, 수량 0 확인 창 문구.
+- **실행**: Android `gradle -p android testDebugUnitTest`(793개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 조건 창 순서·고급 설정 접기, 카드 순서·영상 한 줄, 화면 복귀 때 클립보드 읽기(Android 10+ 포커스), `장보기 보기` 탭 이동은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -734,6 +740,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 143 반영(Android)** — 3.61절 신설(`Phase143PoliciesTest` 23개: 왜 이 메뉴인지 줄, 보유 재료 순서, 부족 재료 메모, 다 먹음 알림 조사, 임박 재료 띠, 추천 조건 저장 형식, 추천 버튼 조건·문구, AI 답 클립보드 판정, 초안 기다림 표시, 확인 창 문구). 전체 `testDebugUnitTest` 793개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase143PoliciesTest.kt`)
 - **2026-12-16**: **Phase 141 반영** — 3.59절 신설(통합 2개 `phase141_indexes.rs`: 새 인덱스 존재·끝난 품목 목록·월별 통계 실행 계획, `media_uploads.rs` 정리 테스트에 detail·thumb로만 가리키는 키 유지 추가). 서버 SQLite·PostgreSQL 각 398개 통과. (`server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`)
 - **2026-12-16**: **Phase 140 반영(Android)** — 3.58절 신설(`Phase140PoliciesTest` 10개: 초안 저장 형태 새 칸 왕복·예전 저장 읽기, 복원 안내(직전 등록 확인·사진 빠짐), AI 공유 사본 다시 맡기, 중복 방지 키 저장·복원과 10분 유효, `ItemEditFieldsSaver` 왕복, 저장 추적 유실 판정). 전체 `testDebugUnitTest` 770개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase140PoliciesTest.kt`)
 - **2026-12-15**: **Phase 139 보완(CI)** — `Phase138RepositoryTest.createItemRetryAfterTimeoutReusesSameKey`가 CI에서 간헐적으로 `ConnectException`으로 실패 — 시간 초과 흉내를 `SocketPolicy.NO_RESPONSE`에서 읽기 제한보다 긴 헤더 지연으로 바꾸고, 실제 원인(시간 초과 뒤 OkHttp가 `localhost`의 다른 주소 `::1`로 재시도해 CI에서 연결 거절)을 막도록 `Phase138·139RepositoryTest`의 모의 서버를 `127.0.0.1`에만 묶음. (`android/app/src/test/java/com/fridge/manager/data/repository/Phase138RepositoryTest.kt`)

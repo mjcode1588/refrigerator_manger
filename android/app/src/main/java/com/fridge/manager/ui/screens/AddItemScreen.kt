@@ -1414,7 +1414,7 @@ private fun LotRowsSection(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "유통기한이 다른 묶음 추가",
+                        text = "유통기한 다른 병 추가",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = FreshKitchenColors.Primary,

@@ -228,6 +228,12 @@ class AddItemDraftState(
     var importText by mutableStateOf("")
     var importError by mutableStateOf<String?>(null)
     var importNotice by mutableStateOf<String?>(null)
+
+    /**
+     * Phase 143: 챗봇 공유 시트를 띄웠고 아직 답을 채우지 않았다. 화면에 돌아오면(ON_RESUME) 클립보드를 확인한다.
+     * 채우기([loadImports])·초기화([clearFields])에서 내린다.
+     */
+    var awaitingAiAnswer by mutableStateOf(false)
     /** 현재 폼에 채워진 품목 다음에 등록할 품목들. */
     var importQueue by mutableStateOf<List<ResolvedItemImport>>(emptyList())
 
@@ -346,6 +352,7 @@ class AddItemDraftState(
         importQueue = items.drop(1)
         importText = ""
         importError = null
+        awaitingAiAnswer = false
         importNotice = if (items.size > 1) {
             "${items.size}개 품목을 불러왔습니다. 등록하면 다음 품목이 이어서 채워집니다."
         } else {
@@ -470,6 +477,7 @@ class AddItemDraftState(
         importText = ""
         importError = null
         importNotice = null
+        awaitingAiAnswer = false
         importQueue = emptyList()
         importPastExpiryDate = null
         importPastExpiryType = null
@@ -521,6 +529,7 @@ class AddItemDraftState(
         extraLots = extraLots.map { SavedLotRow(it.quantity, it.expiryDate) },
         importText = importText,
         importNotice = importNotice,
+        awaitingAiAnswer = awaitingAiAnswer,
         importPastExpiryDate = importPastExpiryDate,
         importPastExpiryType = importPastExpiryType,
         // Phase 140: 등록 중이었는지·중복 방지 키·AI 공유 사본·사진이 있었는지
@@ -579,6 +588,7 @@ class AddItemDraftState(
         importText = snapshot.importText
         importError = null
         importNotice = snapshot.importNotice
+        awaitingAiAnswer = snapshot.awaitingAiAnswer
         importPastExpiryDate = snapshot.importPastExpiryDate
         importPastExpiryType = snapshot.importPastExpiryType
         importQueue = snapshot.importQueue.map {
