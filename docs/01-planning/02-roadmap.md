@@ -2025,12 +2025,28 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite·PostgreSQL, Android JVM·MockWebServer
   - 결과: 서버 `phase157_auth_retry.rs` 7개(SQLite·PostgreSQL 각 492개), Android `Phase157PoliciesTest` 9개(930개). 해시 경합(`409`)은 동시 요청을 맞추기 어려워 자동 테스트 없음(앱 문구만 확인).
 
+### Phase 158: 부모님 세대 접근성 2차 — 되돌리기 시간·활동 기록 되돌리기, 큰 글씨 잘림, 활동 기록 한국어, 작은 아이콘 버튼, 톡백 읽기, 겹친 스크롤 (Android)
+2026-12-18 접근성·성능 점검 결과입니다(Phase 130 1차 이후 새로 생긴 화면 위주).
+- [ ] **되돌리기 시간(높음)**: `되돌리기`가 앞 알림을 기다리는 시간까지 8초에 포함되고 톡백 권장 시간을 무시 → 알림이 보일 때부터 재고, 접근성 권장 시간(기본 15초), 활동 기록의 24시간 안 소비·폐기 줄에 `되돌리기` 버튼
+- [ ] **큰 글씨 잘림(중간)**: 먹은 양 빠른 선택 칩·묶음 줄 유통기한·냉장고만 안내 카드 버튼 글자가 1.3배부터 잘림 → 두 줄·말줄임·큰 글씨에서 세로 배치
+- [ ] **활동 기록 한국어(중간)**: `RESTORED`·`ITEM UPDATED` 영문 표시, 폐기와 삭제가 둘 다 `삭제`, 큰 글씨에서 품목 이름이 사라짐 → `되돌림`·`폐기`·한국어 기본값, 큰 글씨에서 날짜를 다음 줄로
+- [ ] **작은 아이콘 버튼(중간)**: 보관 장소·분류 관리 줄의 28~32dp 아이콘 버튼이 붙어 있어 `수정` 대신 `삭제`를 누르기 쉬움 → 48dp 또는 `⋮` 메뉴
+- [ ] **톡백 읽기(낮음)**: 재고 줄이 이름을 두 번 읽고 `D-3`을 그대로 읽으며 누르면 무엇을 하는지 안 알려 줌 → 썸네일 설명 제거, `상세 보기` 동작 이름, `3일 남음`·`2일 지남`
+- [ ] **겹친 스크롤(낮음)**: 설정 화면 안 활동 기록이 높이 제한 스크롤이라 손가락이 걸림 → 바깥 목록 항목으로
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
+### Phase 159: 장보기 목록 성능 — 항목별 지연 목록 (Android)
+2026-12-18 접근성·성능 점검 결과입니다.
+- [ ] **장보기 지연 목록(중간)**: 안 산 목록·산 목록을 한 카드 안 반복문으로 그려 최대 500개에서 하나 체크할 때 전부 다시 배치되고 스크롤이 버벅임, 톡백이 카드 전체를 한 덩어리로 넘김 → 항목마다 `items(key = id)`, 첫·끝 모서리 모양 유지
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 158·159 등록(구현 전)** — 접근성·성능 점검: 되돌리기 시간·활동 기록 되돌리기, 큰 글씨 잘림, 활동 기록 한국어, 작은 아이콘 버튼, 톡백 읽기, 겹친 스크롤(158) / 장보기 지연 목록(159). 서버 쪽(인덱스·상한·속도 제한)은 문제 없음. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 157 구현** — Phase 154~156 검토 수정: 등록 한 줄도 `YYYY-MM-DD`로 보냄(점 날짜 422 방지, 장보기 넣기도 ISO), `reset-password` 토큰 폐기에 비밀번호 변경 표시(-1), 유예 밖 옛 토큰 재사용에서 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 전체 폐기 없이 401, 비밀번호 변경 재시도(지금 비밀번호가 틀려도 새 비밀번호와 같으면 실패로 세지 않고 새 토큰·둘 다 틀릴 때만 셈·잠긴 계정은 먼저 429·해시 경합 `409 PASSWORD_CHANGE_CONFLICT`), 가구 나가기 `404`·`403`은 이미 나간 것으로, 두 자리 연도가 1년 넘게 지난 날짜면 거절·`연도는 네 자리로 적어 주세요 (예: 2027.01.15)`. 서버 SQLite·PostgreSQL 각 492개, Android 930개 통과. (`server/src/admin.rs`, `server/src/routes/auth.rs`, `server/tests/phase157_auth_retry.rs`, `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase133Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 157 등록(구현 전)** — Phase 154~156 코드 검토 수정: 점 날짜 한 줄 등록 422, 재설정 명령·회전 응답 유실 뒤 전체 로그아웃, 비밀번호 변경 재시도, 가구 나가기 응답 유실, 두 자리 연도. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 156 구현** — 가족 구성원 관리 화면(방장 넘기기·내보내기·나가기, 확인 창, 마지막 방장 안내, 나간 뒤 가구 전환·가구 없음)과 앱에서 비밀번호 바꾸기(서버 `POST /users/me/password` — 로그인과 같은 잠금, 리프레시 토큰 모두 폐기·이 기기 새 토큰, 비밀번호 변경 폐기 토큰 재사용은 전체 폐기 없이 401; 앱 바텀시트). 서버 SQLite·PostgreSQL 각 485개, Android 921개 통과. Phase 114 보류 항목에 결과 덧붙임. (`server/src/routes/auth.rs`, `server/tests/phase156_members_password.rs`, `android/app/src/main/java/com/fridge/manager/ui/screens/HouseholdMembersScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/PasswordChangeSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
