@@ -198,9 +198,9 @@ async fn remap_only_for_confident_matches_with_enough_stock() {
     let m = &v.menus[0];
     assert_eq!(names(&m.missing_ingredients), vec!["우유", "계란"]);
     assert_eq!(owned_ids(&m.available_ingredients), vec![Some(3), Some(4)]);
-    // LLM 합계 − 옮긴 재료 최저가: 가까운 10000 − (2000 + 1500), 온라인 9000 − 1800
+    // Phase 152: 남은 재료에 가격이 있으면 남은 재료 최저가 합: 가까운 2500 + 4000, 온라인 2400 + 3500
     assert_eq!(m.estimated_missing_cost_nearby_krw, Some(6_500));
-    assert_eq!(m.estimated_missing_cost_online_krw, Some(7_200));
+    assert_eq!(m.estimated_missing_cost_online_krw, Some(5_900));
 }
 
 #[tokio::test]
@@ -238,6 +238,31 @@ async fn remap_totals_floor_at_zero_and_clear_when_nothing_left() {
     assert!(v.menus[1].missing_ingredients.is_empty());
     assert_eq!(v.menus[1].estimated_missing_cost_nearby_krw, None);
     assert_eq!(v.menus[1].estimated_missing_cost_online_krw, None);
+}
+
+/// Phase 152: 옮긴 재료가 LLM 합계보다 비싸도 남은 재료에 가격이 있으면 남은 재료 최저가 합.
+#[tokio::test]
+async fn remap_totals_use_remaining_prices_when_present() {
+    let inv = vec![row(1, "두부", 300.0, "g", Some(3))];
+    let raw = AgentOutput::with_menus(
+        "서울",
+        vec![RecommendedMenu {
+            missing_ingredients: vec![
+                missing("두부", "200g", Some(3500), None),
+                missing("대파", "1단", Some(1500), None),
+            ],
+            estimated_missing_cost_nearby_krw: Some(3_000),
+            estimated_missing_cost_online_krw: Some(2_000),
+            ..RecommendedMenu::new("두부조림", "요약")
+        }],
+    );
+    let v = verify(&raw, &inv).await;
+    let m = &v.menus[0];
+    assert_eq!(names(&m.missing_ingredients), vec!["대파"]);
+    // 예전 규칙이면 max(3000 − 3500, 0) = 0 → 이제 남은 대파 1500
+    assert_eq!(m.estimated_missing_cost_nearby_krw, Some(1_500));
+    // 온라인은 남은 재료에 가격이 없어 LLM 합계 − 옮긴 재료(온라인 가격 없음 → 0) = 2000
+    assert_eq!(m.estimated_missing_cost_online_krw, Some(2_000));
 }
 
 #[tokio::test]

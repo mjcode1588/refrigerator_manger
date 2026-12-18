@@ -21,7 +21,7 @@ use crate::ai::menu_history::{
 };
 use crate::ai::schema::{AgentOutput, truncate_chars};
 use crate::auth::HouseholdMember;
-use crate::db::Tx;
+use crate::db::{Db, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath};
 use crate::params;
@@ -398,25 +398,83 @@ async fn record_menu_cooked(
         tx.commit().await?;
         return Ok((StatusCode::OK, Json(resp)).into_response());
     }
-    let id = tx
+    let event = NewCookedEvent {
+        household_id,
+        recommendation_id,
+        menu_index,
+        menu_title: title,
+        title_key,
+        cooked_date,
+        cooked_by: member.user.id,
+    };
+    let (created, resp) = insert_cooked_event(&state.db, tx, &event).await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(resp)).into_response())
+}
+
+/// Phase 152: 새 `요리했어요` 기록 한 줄 (`insert_cooked_event` 입력).
+#[derive(Debug, Clone)]
+pub struct NewCookedEvent {
+    pub household_id: i64,
+    pub recommendation_id: i64,
+    pub menu_index: i64,
+    pub menu_title: String,
+    pub title_key: String,
+    pub cooked_date: NaiveDate,
+    pub cooked_by: i64,
+}
+
+/// Phase 152: 기록을 넣고 커밋한다. 같은 가구·메뉴 키·날짜의 기록이 먼저 들어가 고유 인덱스를 어기면
+/// (SQLite 동시 첫 기록 등) 이 트랜잭션을 되돌리고 새 트랜잭션에서 그 기록을 다시 읽어
+/// `already_recorded: true`로 돌려준다. 반환값의 `bool`은 새로 넣었는지(201) 여부.
+pub async fn insert_cooked_event(
+    db: &Db,
+    mut tx: Tx,
+    event: &NewCookedEvent,
+) -> AppResult<(bool, MenuCookedResponse)> {
+    let inserted = tx
         .insert_returning_id(
             "INSERT INTO menu_cooked_events (household_id, recommendation_id, menu_index, menu_title, title_key, \
              cooked_date, cooked_by, cooked_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
             params![
-                household_id,
-                recommendation_id,
-                menu_index,
-                title,
-                title_key,
-                cooked_date,
-                member.user.id,
+                event.household_id,
+                event.recommendation_id,
+                event.menu_index,
+                event.menu_title.clone(),
+                event.title_key.clone(),
+                event.cooked_date,
+                event.cooked_by,
                 utc_now()
             ],
         )
-        .await?;
-    let resp = cooked_response(&mut tx, id, false).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(resp)).into_response())
+        .await;
+    match inserted {
+        Ok(id) => {
+            let resp = cooked_response(&mut tx, id, false).await?;
+            tx.commit().await?;
+            Ok((true, resp))
+        }
+        Err(e) if e.is_unique_violation() => {
+            // PostgreSQL 은 오류 뒤 같은 트랜잭션을 쓸 수 없으므로 되돌리고 새로 읽는다
+            tx.rollback().await?;
+            let mut tx = db.begin().await?;
+            let row = tx
+                .fetch_optional(
+                    "SELECT id FROM menu_cooked_events WHERE household_id = $1 AND title_key = $2 AND cooked_date = $3",
+                    params![event.household_id, event.title_key.clone(), event.cooked_date],
+                )
+                .await?
+                .ok_or(e)?;
+            let resp = cooked_response(&mut tx, row.get("id")?, true).await?;
+            tx.commit().await?;
+            Ok((false, resp))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]

@@ -297,7 +297,7 @@ Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래�
 - **결과 검증**(`filter_excluded_menus`): 메뉴의 보유 재료 이름(맞춘 냉장고 품목 이름 포함)·부족 재료·양념 중 하나라도 못 먹는 재료와 Phase 142 매칭 점수가 있거나 (Phase 146 `avoid_hit`) 2글자 이상 못 먹는 재료(동의어 포함)를 이름이 품으면(`땅콩` ↔ `땅콩버터`, 금지 쌍 제외)(같음·동의어·상위→하위·끝/앞 일치, **금지 쌍은 다른 재료** — `파` 제외는 `양파` 메뉴를 빼지 않음) 그 메뉴를 뺍니다. 뺀 메뉴가 있으면 `fallback_notice`에 `못 먹는 재료(새우, 땅콩)가 들어간 메뉴 N개를 뺐어요`(재료 3개·각 20자, 넘으면 `외 K개`). 모두 빠지면 기존 `메뉴 없음` 처리(`422 NO_MENU_FOUND`/`NO_FRIDGE_ONLY_MENU_FOUND`, `FAILED` 기록, 한도 미차감).
 
 #### 4) 요리했어요 기록
-- `POST /households/{id}/menu-recommendations/{rid}/menus/{index}/cooked`(본문 없음): 가구 구성원, 추천이 그 가구의 성공 추천이고 `index`(0부터) 메뉴가 있어야 합니다. `menu_cooked_events`에 (가구·추천·메뉴 번호·메뉴 이름·정규화 이름·KST 날짜·누른 사람·시각)을 넣고 `201`. 같은 가구·같은 정규화 메뉴 이름·같은 KST 날짜 기록이 이미 있으면 새로 넣지 않고 그 기록을 `200`(`already_recorded: true`)으로 돌려줍니다(가구 잠금 `MenuCooked` + 유니크 인덱스). `Idempotency-Key` 머리글도 받습니다(Phase 137 생성 요청 중복 방지 경로에 추가).
+- `POST /households/{id}/menu-recommendations/{rid}/menus/{index}/cooked`(본문 없음): 가구 구성원, 추천이 그 가구의 성공 추천이고 `index`(0부터) 메뉴가 있어야 합니다. `menu_cooked_events`에 (가구·추천·메뉴 번호·메뉴 이름·정규화 이름·KST 날짜·누른 사람·시각)을 넣고 `201`. 같은 가구·같은 정규화 메뉴 이름·같은 KST 날짜 기록이 이미 있으면 새로 넣지 않고 그 기록을 `200`(`already_recorded: true`)으로 돌려줍니다(가구 잠금 `MenuCooked` + 유니크 인덱스). (Phase 152) 잠금이 없는 SQLite 등에서 같은 첫 기록이 동시에 와 넣기가 유니크 인덱스를 어기면(`is_unique_violation`) 그 트랜잭션을 되돌리고 새 트랜잭션에서 먼저 들어간 기록을 다시 읽어 같은 `200`(`already_recorded: true`)으로 돌려줍니다(500 아님, `insert_cooked_event`). `Idempotency-Key` 머리글도 받습니다(Phase 137 생성 요청 중복 방지 경로에 추가).
 - 보존: 180일 지난 기록은 주기 정리 작업이 500행씩 지웁니다. 반복 회피(위 1)에서 3일 안 기록을 씁니다.
 
 ### 2.10 추천 알고리즘을 LangGraph 그래프로 (Python 워커, Phase 146)
@@ -349,7 +349,7 @@ flowchart LR
 #### 4) 부족 → 보유 재매칭 보수화 (Rust·Python 같음)
 - 점수 85 이상(낱말 일치·동의어·같음)일 때만 옮깁니다(끝·앞 일치·상위⊃하위는 부족 재료로 둠).
 - 필요량(`300g`·`1/2개`·`2 개`, `kg`→`g`·`l`→`ml` 환산)과 냉장고 수량·단위가 같은 단위로 읽히고 필요량이 더 많으면 부족 재료로 둡니다.
-- 합계: 옮긴 것이 없으면 기존 규칙, 남은 부족 재료가 없으면 `null`, 그 밖에는 **LLM 합계 − 옮긴 재료의 가격 선택지 최저가**(0 미만은 0, LLM 합계가 없으면 남은 재료 최저가 합). 남은 재료에 가격이 없다고 합계가 비지 않습니다.
+- 합계: 옮긴 것이 없으면 기존 규칙, 남은 부족 재료가 없으면 `null`. (Phase 152) 그 밖에는 채널(가까운 마트·온라인)마다 **남은 부족 재료에 가격이 있으면 남은 재료 최저가 합**, 없을 때만 **LLM 합계 − 옮긴 재료의 가격 선택지 최저가**(0 미만은 0, LLM 합계도 없으면 `null`). 예: 두부 3,500원(보유로 옮김)·대파 1,500원(남음)·LLM 합계 3,000원 → 1,500원(Phase 146 규칙이면 0원). 남은 재료에 가격이 없다고 합계가 비지 않습니다. Rust `remapped_totals`·Python `menu_graph.remapped_totals` 같음.
 
 ### 2.11 LangGraph 결정 노드로 비용 최적화 (Python 워커, Phase 148)
 
@@ -369,13 +369,14 @@ flowchart LR
 
 | 등급 | 실행 | LLM·검색 호출(대략) |
 |---|---|---|
-| `lite` | 실행 버킷으로 `SYNTHESIS` 1회(호출 제한 = `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간 − 1.5초)`, SDK 재시도 0회, 형식 오류면 `REPAIR` 1회). 웹 검색 없이 결정론적 검색 링크(만개의레시피·네이버쇼핑 검색) | LLM 1 |
+| `lite` | 실행 버킷으로 `SYNTHESIS` 1회(호출 제한 = `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간 − 1.5초)`, SDK 재시도 0회, 형식 오류면 `REPAIR` 1회 — Phase 152: 대체 모델·수리 버킷의 **시도마다** 다시 계산, 아래). 웹 검색 없이 결정론적 검색 링크(만개의레시피·네이버쇼핑 검색) | LLM 1 |
 | `standard` | Gemini Grounding 레시피 검색 1회(`RECIPE_RESEARCH`, 쓸 수 있을 때만 — 없으면 `lite`와 같음) + `SYNTHESIS` 1회 | LLM 1 + 검색 1 |
 | `deep` | 기존 DeepAgents 감독 에이전트 + `recipe_researcher`(Gemini 검색 도구). **가격 조사(`price_researcher`·다이소 도구)는 하지 않음** — 아래 3) | LLM 여러 번(상한 20) |
 
 - 세 등급 모두 프롬프트에 "부족한 재료의 가격 선택지와 예상 비용은 비워 두세요(가격은 메뉴를 고른 뒤 따로 조사합니다)"를 넣습니다. 감독 에이전트는 `deep`일 때만 만듭니다(지연 생성).
-- 결정 결과는 상태 `route` `{tier, reason(짧은 한국어), decided_by: rules|model, price_research, price_lookup}`에 남고, 로그에는 등급·결정 방식·재고 수만 남깁니다(재료 이름 없음, Phase 119).
+- 결정 결과는 상태 `route` `{tier, reason(짧은 한국어), decided_by: rules|model, price_research, price_lookup}`(Phase 152: + 내부용 `allowed` 허용 등급 목록·`limit` = `deadline_short`(1행)/`quota_short`(2행)/없음, 워커 응답에는 내보내지 않음)에 남고, 로그에는 등급·결정 방식·재고 수만 남깁니다(재료 이름 없음, Phase 119).
 - 실행당 LLM·검색 호출(결정 모델·합성·`REPAIR`·Gemini 검색·감독 에이전트)은 모두 Phase 124 상한 20회와 워커 마감을 함께 셉니다.
+- (Phase 152) **시도마다 마감·상한**: `lite`·`standard`의 `SYNTHESIS`가 실행 버킷의 모델 체인(`openai_bulk`이면 대체 모델 포함 기본 3개)을 돌 때와 형식 오류 `REPAIR`(수리 버킷 × 모델)가 돌 때, 모델 시도 하나하나 직전에 관문(`deadline_attempt_gate`)이 ① 남은 시간 − 1.5초 여유가 최소 제한 시간 0.5초보다 적으면 그 시도를 하지 않고 마감 초과(`WorkerDeadlineExceeded`)로 끝내고, ② 호출 상한 20회에 1회 세며(넘으면 `LlmCallLimitExceeded`), ③ 제한 시간을 그때 남은 시간으로 다시 계산해 SDK 재시도 0회로 부릅니다. 앞 모델이 시간을 다 써도 다음 모델이 마감을 넘기지 않습니다. 워커 밖(옛 FastAPI 빠른 경로)의 `_call_bucket`·`_repair_output`은 관문 없이 예전 그대로입니다.
 
 #### 2) 결정 모델 (선택, `AI_DECISION_MODE=model`, 기본 `rules`)
 - **애매할 때만**: 1·2행(마감·한도)으로 정해지지 않았고 재고 수가 5 ± 2개(3~7개, `ROUTE_BORDERLINE_ITEMS_MARGIN`)일 때만 묻습니다. 그 밖에는 규칙 결과를 그대로 씁니다.
@@ -392,6 +393,17 @@ flowchart LR
 
 #### 4) 실패 시 한 단계 올리기
 - Phase 146 재생성(최대 1회, 마감 30초 이상·호출 상한 아래)을 한 등급 위(`lite → standard → deep`, `deep`은 그대로)로 실행하고 `route.escalated_from`에 이전 등급, `route.tier`에 올린 등급을 남깁니다.
+- (Phase 152) **결정 규칙 안에서만**: 다음 등급이 결정 때 남긴 `allowed`에 있을 때만 올립니다 — 1·2행(마감·한도 부족, `limit` 있음)으로 고른 `lite`는 올리지 않고, 5행 조건(가격 비교·Gemini 검색 2회 이상·마감 120초 이상)을 못 채운 요청(냉장고 재료만·검색 부족·시간 부족)은 `standard`까지만 올립니다. 결정 모델이 낮은 등급을 골랐으면 허용 안에서 올릴 수 있습니다. 워커의 `can_escalate`는 마감(아래 시간)과 호출 상한 20회 아래인지도 봅니다(`escalation_target_for`).
+
+| 결정 행 | 등급 | `allowed` | 재생성 때 올릴 등급 |
+|---|---|---|---|
+| 1 마감 60초 미만 | `lite` | `lite` | 없음 |
+| 2 한도 부족 | `lite` | `lite` | 없음 |
+| 3 냉장고만·재고 적음 | `lite` | `lite`·`standard` | `standard` |
+| 4 검색 0회·재고 적음 | `lite` | `lite`·`standard` | `standard` |
+| 5 deep 조건 | `deep` | 세 등급 | 없음(결정 모델이 낮게 골랐으면 한 단계) |
+| 6 그 밖 | `standard` | `lite`·`standard`(5행 조건이면 `deep` 포함) | `deep`이 허용일 때만 |
+
 - 올릴 수 있을 때(다음 등급에 필요한 시간 — `standard` 30초·`deep` 60초 — 가 남음)는 뺀 메뉴가 없어도 쓸 메뉴가 2개 미만이면 재생성합니다(값싼 등급이 메뉴 1개만 낸 경우). 올릴 수 없거나 이미 `deep`이면 Phase 146 조건(뺀 메뉴 있음 또는 0개)일 때만 같은 등급으로 재생성합니다.
 
 #### 5) 기록 (`route`)
@@ -441,6 +453,8 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 - 냉장고 품목에 맞춘 보유 재료마다 필요량(`required_amount`)과 보유량(품목 수량·단위 = `fridge_quantity`·`fridge_unit`)을 Phase 146 양 읽기(`parse_amount`)로 읽어 **같은 단위 묶음**(`g`/`kg`, `ml`/`l`, 이번에 더한 `개`/`ea`)이고 보유가 모자라면 `insufficient: true`를 붙입니다. 읽을 수 없거나(`적당량`, `팩`↔`개`) 충분하면 키가 없습니다(`false`는 보내지 않음).
 - 이유 줄: 양 부족 재료가 있으면 기존 이유 줄(임박 재료 → 고른 재료 → 냉장고 재료만 → N분 요리 중 1~2개) 끝에 ` · 양 부족 가능`을 **40자 안일 때만** 덧붙입니다(가장 낮은 순위, 다른 이유가 없으면 `양 부족 가능`만). 임박 재료 활용 점수·`expiring_used_count`·`used_expiring_items`는 바꾸지 않습니다.
 - `개`/`ea`를 한 묶음으로 읽게 되어 Phase 146 부족→보유 필요량 확인(`3ea` 필요, `2개` 보유 → 부족 재료로 둠)도 같은 규칙을 씁니다.
+
+- (Phase 152) 앱이 카드의 `조건보다 김`을 그 추천의 조건으로 보이도록 추천 응답(생성·상세·목록)에 선택 필드 `request_conditions` `{servings, max_cook_minutes(없으면 null), fridge_only, prioritize_expiring}`을 저장된 `request_context_json`에서 읽어 붙입니다(읽지 못하면 키 없음, API 명세 6절).
 
 #### 5) 호환
 - 새 필드(`dish_type`, `insufficient`, 워커 요청 `cooked_dish_types`)는 모두 선택이고 없으면 직렬화하지 않습니다. 옛 저장 결과는 그대로 읽히고(없음), 옛 워커는 `cooked_dish_types`를 무시하며, 앱(Android)은 모르는 키를 무시합니다. 마이그레이션은 없습니다(`menu_cooked_events` 기존 인덱스 `(household_id, cooked_at)` 사용).
@@ -647,4 +661,5 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-18 | Phase 148 — 워커 LangGraph 결정 노드 `route_decision`(2.11절: 규칙 표 6행, 등급 `lite`·`standard`·`deep`), 선택 결정 모델 `AI_DECISION_MODE=model`(재고 3~7개일 때만, `gemini_free` flash-lite → `openai_bulk`, 60토큰·8초, 실패하면 규칙, `task_role=DECISION`), 가격 조사를 `rerank` 뒤 `price_lookup` 분기로(최종 메뉴 부족 재료 최대 8개, 다이소 → Gemini 1회, 합계 재계산), 재생성을 한 등급 위로 1회, 응답 `route` → Rust 로그·`result_json` 메타데이터·`usage_summary.route`, 2.5절 `DECISION` 행, 2.6절 계약·2.10절 그림 갱신. Rust `fast` 변경 없음·일별 등급 분포 생략 | `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py`, `legacy/fastapi-server/app/worker.py`, `server/src/ai/worker.rs`, `server/src/ai/agent.rs`, `server/src/ai/quota.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs`, `server/compose.prod.yml` |
 | 2026-12-18 | Phase 150 — AI 추천 알고리즘 3(2.12절, 워커 LangGraph `policy_filter`·`rerank`·`explain` + Rust `apply_menu_algorithm` 같은 규칙): `max_cook_minutes`보다 분명히 긴 메뉴 제외(C > M × 1.2 그리고 C > M + 10, 안내 `조리 시간이 긴 메뉴 N개를 뺐어요`, 재생성 사유), 공유 표 `dish_types`로 메뉴 종류 `dish_type`·위 두 메뉴 다양성·모두 같은 종류면 재생성 피드백 `다른 종류도 섞어 주세요`, 보유 재료 양 부족 `insufficient: true`·이유 줄 `양 부족 가능`(`개`/`ea` 단위 묶음), 최근 60일 요리 기록 종류 빈도 `cooked_dish_types`(워커 요청 필드, 마지막 동점 처리) | `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/services/ingredient_match.py`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `legacy/fastapi-server/app/schemas/menu_recommendation.py`, `legacy/fastapi-server/app/worker.py`, `server/src/ai/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_preferences.rs` |
 | 2026-12-18 | Phase 151 — Phase 150 앱 표시(4.6절): 접힌 카드 메뉴 종류 라벨(`dish_type`, 9종만·`기타`·없음·모르는 값 숨김, 화면 읽기 `메뉴 종류 국물`), 냉장고 재료 `양 부족 가능`(`insufficient`, 경고 톤)·요리했어요 해당 재료 기본 `다 씀`, `fallback_notice` 그대로 표시 확인, `조건보다 김`은 응답에 요청 조건이 없어 화면 연결 건너뜀. | `android/app/src/main/java/com/fridge/manager/ui/main/Phase151Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
+| 2026-12-18 | Phase 152 — Phase 145~150 검토 수정(서버·워커): 워커 `lite`·`standard` 합성·`REPAIR`의 모델 시도마다 마감 재확인·남은 시간 제한 시간·호출 상한 1회·SDK 재시도 0회(2.11절 1)), 재생성 등급 올리기를 결정 때 남긴 `allowed` 안으로 제한·한도/마감 `lite`는 올리지 않음(2.11절 4) 표), 부족→보유 뒤 합계는 남은 재료에 가격이 있으면 남은 재료 최저가 합(2.10절 4), Rust·Python 같음), `요리했어요` 동시 첫 기록 고유 위반 → 기존 기록 200(2.9절 4)), 추천 응답 `request_conditions`(2.12절) | `menu_agent.py`, `menu_graph.py`, `server/src/ai/agent.rs`·`schema.rs`, `routes/menu_preferences.rs`·`menu_recommendations.rs` |
 | 2026-12-18 | Phase 153 — 요리했어요 가구 고정·재료 처리 없이 기록·조건보다 김(4.7절): 처리 시작 때 가구를 고정해 재료 처리·기록·`다시 시도`에 사용(가구가 바뀌면 `가구가 바뀌어 다시 시도하지 않았어요`), 시트 `재료 처리 없이 기록만`(같은 중복 방지 키·가구 고정, `요리 기록을 남겼어요`/`기록하지 못했어요` + `다시 시도` 한 번), 응답 `request_conditions` 선택 필드·카드 조리 시간 `40분(조건보다 김)` | `android/app/src/main/java/com/fridge/manager/ui/main/Phase153Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/CookedMenuUsageSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase153PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase153RepositoryTest.kt` |

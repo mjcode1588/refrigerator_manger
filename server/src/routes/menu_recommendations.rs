@@ -28,7 +28,7 @@ use crate::ai::quota::{
 use crate::ai::schema::{
     AddMissingToShoppingResponse, AgentOutput, AiMenuStatusResponse, AiQuotaBucketStatus,
     AiUsageResponse, AiUsageRun, MenuRecommendationRequest, MenuRecommendationResponse,
-    UsageSummary, parse_add_to_shopping, truncate_chars,
+    RequestConditions, UsageSummary, parse_add_to_shopping, truncate_chars,
 };
 use crate::auth::HouseholdMember;
 use crate::config::AI_MENU_STALE_RUNNING_JOB_MINUTES;
@@ -244,6 +244,7 @@ fn to_response(
         menus: parsed.menus,
         usage_summary: usage_with_route(usage, row),
         created_at: row.created_at,
+        request_conditions: RequestConditions::from_context_json(&row.request_context_json),
     }
 }
 

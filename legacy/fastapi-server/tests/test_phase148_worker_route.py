@@ -411,8 +411,9 @@ def test_price_lookup_branch_skipped(route: mg.Route, ctx: dict[str, Any]) -> No
 
 def test_escalation_runs_once_one_tier_higher() -> None:
     # lite 가 메뉴 1개(뺀 메뉴 없음)만 → standard 로 한 번 더, 그 뒤에는 끝
+    # Phase 152: 등급 올리기는 허용 등급(allowed) 안에서만 → 세 등급 모두 허용한 경로로 확인
     rec = _Rec([_out(_tofu()), _out(_onion())])
-    final = _compile(rec, mg.Route("lite", "간단")).invoke(_state())
+    final = _compile(rec, mg.Route("lite", "간단", allowed=mg.TIER_ORDER)).invoke(_state())
     assert rec.tiers == ["lite", "standard"]
     assert final["route"]["tier"] == "standard"
     assert final["route"]["escalated_from"] == "lite"
@@ -421,16 +422,18 @@ def test_escalation_runs_once_one_tier_higher() -> None:
 
     # 두 번째도 1개 → 더 올리지 않는다(1회 상한)
     rec2 = _Rec([_out(_tofu())])
-    final2 = _compile(rec2, mg.Route("standard", "검색")).invoke(_state())
+    final2 = _compile(rec2, mg.Route("standard", "검색", allowed=mg.TIER_ORDER)).invoke(
+        _state()
+    )
     assert rec2.tiers == ["standard", "deep"]
     assert final2["generations"] == 2
 
 
 def test_escalation_respects_deadline_and_deep_stays_deep() -> None:
     rec = _Rec([_out(_tofu())])
-    final = _compile(rec, mg.Route("lite", "간단"), can_escalate=lambda _t: False).invoke(
-        _state()
-    )
+    final = _compile(
+        rec, mg.Route("lite", "간단", allowed=mg.TIER_ORDER), can_escalate=lambda _t: False
+    ).invoke(_state())
     # 올릴 수 없고 뺀 메뉴도 없으면 Phase 146 규칙대로 재생성하지 않는다
     assert rec.tiers == ["lite"]
     assert "escalated_from" not in final["route"]

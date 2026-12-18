@@ -124,7 +124,9 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
             "fallback_notice",
             "menus",
             "usage_summary",
-            "created_at"
+            "created_at",
+            // Phase 152: 요청 조건(맨 뒤)
+            "request_conditions"
         ]
     );
     let menus = rec["menus"].as_array().unwrap();

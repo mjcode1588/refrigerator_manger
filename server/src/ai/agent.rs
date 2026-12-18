@@ -673,8 +673,9 @@ fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> Available
 }
 
 /// Phase 146: 부족 재료를 옮긴 뒤 합계. 옮긴 것이 없으면 LLM 합계(없으면 가격 선택지 최저가 합),
-/// 남은 부족 재료가 없으면 없음, 그 밖에는 LLM 합계에서 옮긴 재료의 최저가를 뺀 값(0 미만은 0; LLM 합계가
-/// 없으면 남은 재료의 최저가 합).
+/// 남은 부족 재료가 없으면 없음. Phase 152: 그 밖에는 채널(가까운 마트·온라인)마다 남은 재료에 가격이
+/// 있으면 남은 재료의 최저가 합, 없을 때만 LLM 합계에서 옮긴 재료의 최저가를 뺀 값(0 미만은 0; LLM 합계도
+/// 없으면 없음).
 pub fn remapped_totals(
     menu: &RecommendedMenu,
     moved: &[MissingIngredient],
@@ -694,13 +695,12 @@ pub fn remapped_totals(
         return (None, None);
     }
     let (_, moved_nearby, moved_online) = verify_price_options(moved);
-    let minus = |llm: Option<i64>, moved: Option<i64>, fallback: Option<i64>| match llm {
-        Some(t) => Some(t.saturating_sub(moved.unwrap_or(0)).max(0)),
-        None => fallback,
+    let pick = |remaining: Option<i64>, llm: Option<i64>, moved: Option<i64>| {
+        remaining.or_else(|| llm.map(|t| t.saturating_sub(moved.unwrap_or(0)).max(0)))
     };
     (
-        minus(llm_nearby, moved_nearby, remaining_nearby),
-        minus(llm_online, moved_online, remaining_online),
+        pick(remaining_nearby, llm_nearby, moved_nearby),
+        pick(remaining_online, llm_online, moved_online),
     )
 }
 

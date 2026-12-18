@@ -738,6 +738,19 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(861개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 라벨 배치·말줄임은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.70 Phase 145~150 검토 수정 테스트 (Phase 152, 워커 `tests/test_phase152_worker_fixes.py`·`server/tests/phase152_review_fixes.rs`)
+
+- **워커 `test_phase152_worker_fixes.py`(20개, `AI_MENU_MODE=stub`, LLM 없음 — `_invoke_structured_model`·모델 체인·남은 시간을 대역으로)**:
+  - 시도마다 마감·상한: 첫 모델이 시간 초과로 실패하면 둘째 모델은 남은 시간으로 다시 계산한 제한 시간(`남은 − 1.5초`)·재시도 0회, 호출 수는 시도마다 1회; 남은 시간 − 여유가 0.5초 미만이면 다음 모델을 부르지 않고 `WorkerDeadlineExceeded`; 상한 19회에서 시작하면 둘째 시도 전에 `LlmCallLimitExceeded`; 마감이 없어도 워커 그래프에서는 시도마다 세고 재시도 0회.
+  - 수리(`REPAIR`): 형식 오류 뒤 수리 버킷 × 모델 시도마다 남은 시간 제한 시간·재시도 0회·호출 1회, 남은 시간이 다하면 마감 오류로 끝남(예전: 기본 15~45초·재시도 1회·1회만 셈); 수리 성공 경로.
+  - 관문 없는 기존 `_call_bucket`(빠른 경로)은 제한 시간·재시도 인자를 넘기지 않음(그대로).
+  - 등급 올리기 표 8행(마감·한도 `lite` 안 올림, 냉장고만·검색 0회 `lite → standard`까지, 냉장고만·검색 1회·시간 100초 `standard` 안 올림, 내부 `allowed`·`limit`은 `public_route`에 없음), deep 허용 요청의 단계 올리기·`can_escalate` 거절·1회 상한, 실제 LangGraph 컴파일 2개(한도 부족 `lite`는 메뉴 1개여도 재생성 안 함, 냉장고만 `standard`는 `deep`으로 안 감).
+  - 합계: 두부 3,500원(옮김)·대파 1,500원(남음)·LLM 3,000원 → 1,500원, 남은 재료에 가격 없으면 빼기, 남은 재료 없으면 `None`.
+- **바뀐 기존 워커 테스트**: `test_phase146_worker_graph.py` 합계 기대값(온라인 9,000 − 1,800 = 7,200 → 남은 재료 합 5,900), `test_phase148_worker_route.py` 등급 올리기 테스트 3곳이 `Route(..., allowed=TIER_ORDER)`로 허용 등급을 명시.
+- **`phase152_review_fixes.rs`(3개)**: 요리했어요 고유 위반(먼저 넣은 기록과 같은 키로 `insert_cooked_event`) → 오류 없이 기존 기록·`already_recorded: true`·처음 누른 사람 그대로·행 1개, 새 키는 새로 넣음; `request_conditions` 생성·단건·목록(값 있음·기본값 `max_cook_minutes: null`), 저장 요청이 JSON이 아니면 키 없음; `RequestConditions::from_context_json` 파싱(예전 기록 기본값, 형식 틀림 7가지 → 없음).
+- **바뀐 기존 서버 테스트**: `phase146_langgraph_matching.rs` 합계 기대값(온라인 7,200 → 5,900) + 새 합계 테스트 1개, `phase142_ai_algorithm.rs` 합계(9,999 − 2,000 = 7,999 → 남은 양파 1,500), `ai_menu_api.rs` 응답 키 순서 끝에 `request_conditions`.
+- **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 472개. 워커 `ruff check .`, `AI_MENU_MODE=stub pytest tests/test_ai_worker.py tests/test_phase106_worker_env.py tests/ai/test_langgraph_pipeline.py tests/test_phase146_worker_graph.py tests/test_phase148_worker_route.py tests/test_phase150_worker_algo.py tests/test_phase152_worker_fixes.py` 290개.
+
 ### 3.71 요리했어요 가구 고정·재료 없이 기록·조건보다 김 테스트 (Phase 153, `src/test`)
 
 - **`Phase153PoliciesTest`(14개, 순수 JVM)**: `CookedHouseholdPin`(첫 시도는 지금 가구로 고정·가구 없음이면 아무것도 안 함, 다시 시도는 같은 가구일 때만·다른 가구나 가구 없음이면 `가구가 바뀌어 다시 시도하지 않았어요`), `CookedRecordOnly`(처리 중·메뉴 위치 -1·추천 id 0·없음이면 사용 불가, `다시 시도`는 연결 오류·`5xx`·`409`에 한 번만·`404`·`400`은 없음, 문구, 넘긴 가구·같은 키로 보냄·`already_recorded` 성공), `request_conditions`(있음·키 없음·`null`, `max_cook_minutes` `null`이면 제한 없음), `MenuCookTimeLabel`(길 때만 `40분(조건보다 김)`, 같거나 짧음·조건 없음·0·조리 시간 없음), 카드 요약 줄.
@@ -823,6 +836,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 
 ## 변경 이력
 - **2026-12-18**: **Phase 153 반영(Android)** — 3.71절 신설(`Phase153PoliciesTest` 14개: 요리했어요 가구 고정 판정, 재료 처리 없이 기록만 사용 가능·다시 시도 판정·같은 가구·같은 키, `request_conditions` 있음·없음·`null`, `조건보다 김` 조리 시간 문구; `Phase153RepositoryTest` 3개: MockWebServer 기록만이 고정한 가구 경로로 감). Android 878개.
+- **2026-12-18**: **Phase 152 반영(워커·서버)** — 3.70절 신설(워커 `tests/test_phase152_worker_fixes.py` 20개: 모델 시도마다 제한 시간·호출 수·마감 임박 건너뜀·호출 상한·수리 마감·기존 경로 그대로, 등급 올리기 허용 표·실제 그래프, 부족 재료 합계; 서버 `phase152_review_fixes.rs` 3개: 요리했어요 고유 위반 → 기존 기록, `request_conditions` 있음/없음·파싱; 합계 기대값 갱신 Phase 142·146). 서버 SQLite·PostgreSQL 각 472개, 워커 지정 290개.
 - **2026-12-18**: **Phase 151 반영(Android)** — 3.69절 신설(`Phase151PoliciesTest` 7개: DTO `dish_type`·`insufficient` 선택 필드, 메뉴 종류 라벨 표시, 요리했어요 양 부족 재료 기본 `다 씀`, 조건보다 김 규칙). Android 861개.
 - **2026-12-18**: **Phase 150 반영(워커·서버)** — 3.68절 신설(워커 `tests/test_phase150_worker_algo.py` 68개: 조리 시간 표·종류 분류 표·다양성·동점 처리·양 부족 표·재생성 피드백·실제 그래프; 서버 `menu_history.rs` 단위 +6·`ingredient_match.rs` +1·`phase150_ai_algorithm3.rs` 8개, 기존 요청 키·순서 기대값 갱신). 서버 SQLite·PostgreSQL 각 468개, 워커 270개(6개 파일) 통과.
 - **2026-12-18**: **Phase 148 반영(워커·서버)** — 3.66절 신설(워커 `tests/test_phase148_worker_route.py` 39개: 결정 규칙 표·결정 모델 대체·가격 조사 분기·등급 올리기 1회·호출 상한·`DECISION` 사용량·응답 `route`; 기존 워커 테스트는 `deep` 고정; 서버 `worker.rs`·`quota.rs` 단위 각 +1·`ai_py_worker.rs` +4). 서버 SQLite·PostgreSQL 각 453개, 워커 202개(5개 파일) 통과.
