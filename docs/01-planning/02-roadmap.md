@@ -1872,11 +1872,16 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 147: Phase 143·144 검토 수정 — 요리했어요 재시도 중복 차감, 시트 닫힘, 추천 이유 D-day, 로그아웃 뒤 등록 기록 (Android)
 2026-12-18 Phase 142~144 코드 검토 결과 중 Android 항목입니다(서버 매칭 항목은 Phase 146에 포함).
-- [ ] **요리했어요 재시도 중복 차감(중간)**: 수량 변경 응답만 끊기고 목록 동기화도 실패하면, 나중에 `다시 시도`가 로컬 옛 수량으로 같은 차이를 다시 보내 두 번 빠짐 → 재시도 전에 목록 동기화를 먼저 하고 실패하면 보내지 않음
-- [ ] **요리했어요 시트 닫힘(중간)**: 오프라인이거나 이미 처리 중이면 아무 일도 하지 않는데 시트가 닫혀 고른 내용이 사라짐 → 시작했을 때만 닫고, 못 했으면 이유 안내
-- [ ] **추천 이유 D-day(낮음)**: 서버 `used_expiring_items`는 냉장고 품목 이름(`국산 두부 1모`)이고 앱은 AI 재료 이름(`두부`)으로 찾아 D-day가 거의 안 붙음 → 냉장고 품목 이름·`matched_item_id`로 찾기
-- [ ] **로그아웃 뒤 등록 기록(낮음)**: 등록 직후 로그아웃하면 늦게 쓴 자주 등록 기록이 지운 뒤에 남을 수 있음 → 세션 세대 확인 또는 쓰기 완료 뒤 지우기
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **요리했어요 재시도 중복 차감(중간)**: 수량 변경 응답만 끊기고 목록 동기화도 실패하면, 나중에 `다시 시도`가 로컬 옛 수량으로 같은 차이를 다시 보내 두 번 빠짐 → 재시도 전에 목록 동기화를 먼저 하고 실패하면 보내지 않음
+  - 결과: `다시 시도`(실패한 재료만)는 항상, 첫 시도도 앞선 시도가 연결 오류 뒤 목록 동기화에 실패했으면 차이를 계산하기 전에 `syncItems`를 먼저 하고, 실패하면 보내지 않고 `연결을 확인한 뒤 다시 시도해 주세요.` + `다시 시도`(`CookedUsageRetryPolicy`, `MainViewModel.applyCookedUsage`).
+- [x] **요리했어요 시트 닫힘(중간)**: 오프라인이거나 이미 처리 중이면 아무 일도 하지 않는데 시트가 닫혀 고른 내용이 사라짐 → 시작했을 때만 닫고, 못 했으면 이유 안내
+  - 결과: `applyCookedUsage`가 시작 여부(`Boolean`)를 돌려주고 시트는 `true`일 때만 닫음. 오프라인은 기존 안내 띠·문구, 처리 중이면 `이미 처리 중이에요.`, 시트·고른 값은 그대로.
+- [x] **추천 이유 D-day(낮음)**: 서버 `used_expiring_items`는 냉장고 품목 이름(`국산 두부 1모`)이고 앱은 AI 재료 이름(`두부`)으로 찾아 D-day가 거의 안 붙음 → 냉장고 품목 이름·`matched_item_id`로 찾기
+  - 결과: `ExpiringNameResolver` — 같은 이름(공백·대소문자 무시) 사용 중 품목의 가장 이른 D-day(없으면 그 품목에 `matched_item_id`로 맞춰진 AI 재료의 D-day), 표시는 맞춰진 AI 재료 짧은 이름(없으면 품목 이름), 냉장고에 없으면 예전처럼 AI 재료 이름으로 찾기. 화면은 사용 중 품목을 순수 데이터(`ReasonInventoryItem`)로 넘김.
+- [x] **로그아웃 뒤 등록 기록(낮음)**: 등록 직후 로그아웃하면 늦게 쓴 자주 등록 기록이 지운 뒤에 남을 수 있음 → 세션 세대 확인 또는 쓰기 완료 뒤 지우기
+  - 결과: `ItemRegistrationHistory`에 세션 세대(`SessionGeneration`) — `clearAll`이 같은 잠금 안에서 세대를 올리고 지우며, `recordRegistrations`는 시작 때 세대를 받아 두고 쓰는 순간 바뀌었으면 쓰지 않음.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase147PoliciesTest` 14개(다시 시도 전 동기화 판정, 추천 이유 이름·D-day 찾기, 세대 확인·잠금). Android 824개 통과·`assembleDebug` 성공.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1884,6 +1889,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 147 구현** — 요리했어요 `다시 시도`(및 앞선 시도가 연결 오류 뒤 동기화 못 한 경우)는 목록 동기화 먼저·실패하면 보내지 않고 `연결을 확인한 뒤 다시 시도해 주세요.`, 시트는 시작했을 때만 닫고 처리 중이면 `이미 처리 중이에요.`, 추천 이유 줄 D-day를 냉장고 품목 이름·`matched_item_id`로 찾고 짧은 AI 재료 이름 표시, 등록 기록 세션 세대로 로그아웃 뒤 늦은 쓰기 버림. Android 824개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase147Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/ItemRegistrationHistory.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 147 등록(구현 전)** — Phase 142~144 코드 검토 결과: Android 4건(요리했어요 재시도 중복 차감·시트 닫힘, 추천 이유 D-day, 로그아웃 뒤 등록 기록)은 Phase 147, 서버 매칭 오판·부족→보유 재매칭 보수화는 Phase 146 항목으로 추가. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 146 등록(구현 전)** — 사용자 요청으로 추천 알고리즘을 LangGraph 그래프 중심으로: 단계별 노드(긴급도·문맥·생성·매칭·정책 필터·재정렬·이유), 쓸 메뉴 부족 시 조건 분기 재생성 1회, Rust→워커 요청 확장, Rust·Python 같은 매칭 표(JSON). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 145 등록(구현 전)** — AI 추천 알고리즘 2: 최근 메뉴 반복 회피, 서버가 만든 추천 이유(`reason_line`), 가구 못 먹는 재료 저장·강제 제외(마이그레이션 `0019`), 요리했어요 기록. (`docs/01-planning/02-roadmap.md`)

@@ -107,6 +107,7 @@ import com.fridge.manager.ui.main.ExpiringStrip
 import com.fridge.manager.ui.main.MenuConditionDefaults
 import com.fridge.manager.ui.main.MenuGenerateGate
 import com.fridge.manager.ui.main.MenuReasonLine
+import com.fridge.manager.ui.main.ReasonInventoryItem
 import com.fridge.manager.ui.main.SavedMenuConditions
 import androidx.core.content.ContextCompat
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
@@ -188,7 +189,8 @@ fun TodayMenuScreen(
     // Phase 143: 냉장고가 비었을 때 `식재료 등록하러 가기`
     onGoToAddItem: () -> Unit = {},
     // Phase 144: `이 메뉴로 요리했어요` — 체크한 재료를 한 번에 사용 처리(진행 중이면 버튼을 막음)
-    onApplyCookedUsage: (List<CookedUsageAction>) -> Unit = {},
+    // Phase 147: 시작했으면 `true`(그때만 시트를 닫음). 오프라인·처리 중이면 `false`(안내만, 시트 유지)
+    onApplyCookedUsage: (List<CookedUsageAction>) -> Boolean = { false },
     isApplyingCookedUsage: Boolean = false,
 ) {
     val context = LocalContext.current
@@ -1229,7 +1231,7 @@ private fun RecommendedMenuCard(
     onAddMissingToShopping: (Long, String, List<MissingIngredient>, () -> Unit) -> Unit,
     isAddingMissing: Boolean,
     activeItems: List<FoodItem>,
-    onApplyCookedUsage: (List<CookedUsageAction>) -> Unit,
+    onApplyCookedUsage: (List<CookedUsageAction>) -> Boolean,
     isApplyingCookedUsage: Boolean,
 ) {
     // Phase 144: 사용 처리 시트 열림(회전 뒤에도 유지)
@@ -1241,8 +1243,8 @@ private fun RecommendedMenuCard(
             isApplying = isApplyingCookedUsage,
             onDismiss = { showCookedSheet = false },
             onApply = { actions ->
-                onApplyCookedUsage(actions)
-                showCookedSheet = false
+                // Phase 147: 시작하지 못했으면(오프라인·이미 처리 중) 고른 내용이 사라지지 않게 시트를 그대로 둔다
+                if (onApplyCookedUsage(actions)) showCookedSheet = false
             },
         )
     }
@@ -1253,7 +1255,8 @@ private fun RecommendedMenuCard(
     val showMissing = !fridgeOnly && menu.missingIngredients.isNotEmpty()
     val summary = remember(menu, fridgeOnly) { TodayMenuLogic.menuCardSummary(menu, fridgeOnly) }
     // Phase 143: 왜 이 메뉴인지 — `임박 재료 활용 · 두부 D-1, 우유 D-2`
-    val reasonLine = remember(menu) { MenuReasonLine.build(menu) }
+    // Phase 147: 서버 이름은 냉장고 품목 이름이라 냉장고 품목 이름·D-day 로 찾는다
+    val reasonLine = remember(menu, activeItems) { MenuReasonLine.build(menu, ReasonInventoryItem.from(activeItems)) }
     val sortedAvailable = remember(menu.availableIngredients) { AvailableIngredientOrder.sort(menu.availableIngredients) }
     // 접어도 체크 상태가 유지되도록 카드 수준에서 보관
     val selectedMap = remember(recommendationId, menu.title, menu.missingIngredients) {

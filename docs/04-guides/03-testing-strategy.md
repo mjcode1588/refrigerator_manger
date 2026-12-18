@@ -674,6 +674,12 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(810개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 바텀시트 배치·날짜 고르기 창·칩 가로 스크롤·사용 처리 스낵바 `다시 시도`는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.64 Phase 143·144 검토 수정 테스트 (Phase 147, `src/test`)
+
+- **`Phase147PoliciesTest`(14개, 순수 JVM)**: `CookedUsageRetryPolicy`(다시 시도는 항상 동기화 먼저, 첫 시도는 앞선 시도가 연결 오류 뒤 동기화하지 못했을 때만, 연결 오류 + 동기화 실패일 때만 `동기화 안 됨` 표시, 동기화 뒤 최신 수량이면 보낼 차이 없음, 문구), `ExpiringNameResolver`·`MenuReasonLine`(냉장고 품목 이름 → 맞춰진 AI 재료 짧은 이름·D-day, 공백·대소문자 무시·가장 이른 D-day, 품목 D-day 없으면 맞춰진 재료 D-day, 맞춰진 재료 없으면 품목 이름, 냉장고에 없으면 AI 재료 이름으로), `ReasonInventoryItem.from`, `SessionGeneration`(세대가 바뀌면 쓰지 않음·현재 세대면 씀·쓰는 중에는 지우기가 기다림).
+- **실행**: Android `gradle -p android testDebugUnitTest`(824개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 시트가 오프라인·처리 중에 닫히지 않는지, 동기화 실패 스낵바 `다시 시도`는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -753,6 +759,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 147 반영(Android)** — 3.64절 신설(`Phase147PoliciesTest` 14개: 요리했어요 다시 시도 전 동기화 판정, 추천 이유 냉장고 품목 이름·`matched_item_id` D-day 찾기, 등록 기록 세션 세대 확인·잠금). Android 824개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 144 반영(Android)** — 3.62절 신설(`Phase144PoliciesTest` 17개: 이 메뉴로 요리했어요 줄 만들기·정렬·양념 제외, 기본 다 씀/일부 씀·남은 양 스테퍼 범위, 남은 양 차이 계산, 결과 문구, 자주 등록한 품목 순위·이름 묶기·최대 8개·기록 보관, 칩 채우기, 냉장고에 넣기 기본 장소·품목별 요청·지난 날짜). 전체 `testDebugUnitTest` 810개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase144PoliciesTest.kt`)
 - **2026-12-18**: **Phase 143 반영(Android)** — 3.61절 신설(`Phase143PoliciesTest` 23개: 왜 이 메뉴인지 줄, 보유 재료 순서, 부족 재료 메모, 다 먹음 알림 조사, 임박 재료 띠, 추천 조건 저장 형식, 추천 버튼 조건·문구, AI 답 클립보드 판정, 초안 기다림 표시, 확인 창 문구). 전체 `testDebugUnitTest` 793개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase143PoliciesTest.kt`)
 - **2026-12-18**: **Phase 142 반영** — 3.60절 신설(`ingredient_match.rs` 단위 5개: 정규화·일치 점수 표·금지 쌍·LLM id 확인, `phase142_ai_algorithm.rs` 12개: 긴급도 점수·정렬·기한 지난 품목 제외 안내·종류 고르게, 임박 재료 재계산·재정렬, 부족 재료 보유로 옮김·비용 재계산, 냉장고 전용 `고추`/`고추장` 거절, 가짜 LLM·stub 통합). 기존 테스트 기본 양념 16종·예시 `버터`·`urgent` 키 반영. 서버 SQLite·PostgreSQL 각 415개 통과.

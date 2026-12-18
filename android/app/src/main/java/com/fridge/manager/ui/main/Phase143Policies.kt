@@ -27,25 +27,27 @@ object MenuReasonLine {
     const val PREFIX = "임박 재료 활용"
     const val MAX_NAMES = 3
 
-    fun build(menu: RecommendedMenu): String? =
-        build(menu.usedExpiringItems, menu.availableIngredients, menu.expiringUsedCount)
+    fun build(menu: RecommendedMenu, inventory: List<ReasonInventoryItem> = emptyList()): String? =
+        build(menu.usedExpiringItems, menu.availableIngredients, menu.expiringUsedCount, inventory)
 
+    /**
+     * Phase 147: 서버 이름은 냉장고 품목 이름이므로 [inventory](냉장고 품목 이름·D-day)와 `matched_item_id` 로 D-day 를 찾고,
+     * 맞춰진 AI 재료가 있으면 짧은 이름으로 보인다([ExpiringNameResolver]).
+     */
     fun build(
         usedExpiringItems: List<String>,
         availableIngredients: List<AvailableIngredient>,
         expiringUsedCount: Int? = null,
+        inventory: List<ReasonInventoryItem> = emptyList(),
     ): String? {
         val names = usedExpiringItems
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinctBy { normalize(it) }
         if (names.isEmpty()) return null
-        val daysByName = availableIngredients
-            .filter { it.daysUntilExpiry != null }
-            .groupBy { normalize(it.name) }
-            .mapValues { (_, list) -> list.minOf { it.daysUntilExpiry!! } }
         val labels = names.take(MAX_NAMES).map { name ->
-            daysByName[normalize(name)]?.let { "$name ${DDayLabel.of(it)}" } ?: name
+            val resolved = ExpiringNameResolver.resolve(name, availableIngredients, inventory)
+            resolved.dDay?.let { "${resolved.label} ${DDayLabel.of(it)}" } ?: resolved.label
         }
         val total = maxOf(names.size, expiringUsedCount ?: 0)
         val rest = total - labels.size

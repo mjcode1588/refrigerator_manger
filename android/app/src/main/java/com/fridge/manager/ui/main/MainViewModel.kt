@@ -261,10 +261,20 @@ class MainViewModel @Inject constructor(
     private val cookedUsageFlag = InFlightFlag()
     val isApplyingCookedUsage: StateFlow<Boolean> = cookedUsageFlag.active
 
+    /**
+     * Phase 147: 앞선 사용 처리에서 연결 오류가 났고 뒤이은 목록 동기화도 실패했으면 `true` — 다음 처리 전에 반드시 목록을 받는다.
+     */
+    @Volatile
+    private var cookedUsageUnsynced = false
+
+    /**
+     * Phase 147: 쓰기 시작 시점의 세션 세대를 받아 두고, 그사이 로그아웃으로 기록을 지웠으면(세대가 바뀜) 쓰지 않는다.
+     */
     private fun recordRegistrations(householdId: Long, records: List<RegistrationRecord>) {
         if (records.isEmpty()) return
+        val generation = registrationHistory.currentGeneration()
         viewModelScope.launch(Dispatchers.IO) {
-            runCatchingCancellable { registrationHistory.append(householdId, records) }
+            runCatchingCancellable { registrationHistory.append(householdId, records, generation) }
         }
     }
 
@@ -3103,29 +3113,55 @@ class MainViewModel @Inject constructor(
      * `일부 씀`은 보낼 때의 최신 수량 기준 차이(`quantity_delta`, Phase 136)로 남은 양에 맞춘다(이미 그 이하면 보내지 않음 —
      * 다시 시도해도 두 번 빼지 않음). 실패한 재료만 모아 `N개 중 M개를 정리하지 못했어요` + `다시 시도`(실패한 것만).
      * 진행 중에는 다시 보내지 않는다.
+     *
+     * Phase 147: 시작했으면 `true`(화면은 그때만 시트를 닫음). 오프라인이면 안내 띠·문구, 이미 처리 중이면 `이미 처리 중이에요.`
+     * 를 보이고 `false`. 다시 시도([isRetry])이거나 앞선 시도가 연결 오류 뒤 동기화하지 못했으면 목록을 먼저 받고, 받지 못하면
+     * 보내지 않는다([CookedUsageRetryPolicy] — 옛 수량으로 차이를 다시 계산해 두 번 빼지 않게).
      */
-    fun applyCookedUsage(actions: List<CookedUsageAction>, onResult: (CookedUsageOutcome) -> Unit = {}) {
-        if (actions.isEmpty()) return
-        if (offlineBlocked()) return
-        if (!cookedUsageFlag.tryStart()) return
+    fun applyCookedUsage(
+        actions: List<CookedUsageAction>,
+        onResult: (CookedUsageOutcome) -> Unit = {},
+        isRetry: Boolean = false,
+    ): Boolean {
+        if (actions.isEmpty()) return false
+        if (offlineBlocked()) return false
+        if (!cookedUsageFlag.tryStart()) {
+            _message.value = CookedUsageRetryPolicy.BUSY_MESSAGE
+            return false
+        }
         viewModelScope.launch {
             try {
-                val outcome = applyCookedUsageNow(actions) ?: return@launch
+                val outcome = applyCookedUsageNow(actions, isRetry) ?: return@launch
                 onResult(outcome)
                 if (outcome.failed.isEmpty()) {
                     _message.value = outcome.message
                 } else {
                     val failed = outcome.failed
-                    _retryPrompt.value = RetryPrompt(++retryPromptSeq, outcome.message) { applyCookedUsage(failed) }
+                    _retryPrompt.value = RetryPrompt(++retryPromptSeq, outcome.message) {
+                        applyCookedUsage(failed, isRetry = true)
+                    }
                 }
             } finally {
                 cookedUsageFlag.finish()
             }
         }
+        return true
     }
 
-    private suspend fun applyCookedUsageNow(actions: List<CookedUsageAction>): CookedUsageOutcome? {
+    private suspend fun applyCookedUsageNow(actions: List<CookedUsageAction>, isRetry: Boolean): CookedUsageOutcome? {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return null
+        if (CookedUsageRetryPolicy.mustSyncFirst(isRetry, cookedUsageUnsynced)) {
+            // Phase 147: 기기 수량이 서버와 같다고 확인되기 전에는 차이를 계산하지 않는다
+            val synced = runCatchingCancellable { repository.syncItems(hhId) }.isSuccess
+            if (!synced) {
+                cookedUsageUnsynced = true
+                _retryPrompt.value = RetryPrompt(++retryPromptSeq, CookedUsageRetryPolicy.SYNC_FAILED_MESSAGE) {
+                    applyCookedUsage(actions, isRetry = true)
+                }
+                return null
+            }
+            cookedUsageUnsynced = false
+        }
         val failed = mutableListOf<CookedUsageAction>()
         var connectionLost = false
         for (action in actions) {
@@ -3153,7 +3189,8 @@ class MainViewModel @Inject constructor(
             if (!ok) failed += action
         }
         // 응답만 못 받았을 수 있으니(시간 초과·끊김) 목록을 다시 받아 다시 시도 때 최신 수량으로 계산한다
-        if (connectionLost) runCatchingCancellable { repository.syncItems(hhId) }
+        val syncSucceeded = connectionLost && runCatchingCancellable { repository.syncItems(hhId) }.isSuccess
+        cookedUsageUnsynced = CookedUsageRetryPolicy.unsyncedAfter(connectionLost, syncSucceeded)
         if (failed.size < actions.size) {
             refreshActivitiesQuietly(hhId)
             refreshMonthlyStatsQuietly(hhId)
@@ -3301,6 +3338,7 @@ class MainViewModel @Inject constructor(
         _offlineEntry.value = false
         _householdRecheck.value = HouseholdRecheckState.Idle
         pendingMenuRecommendation.clearAll()
+        cookedUsageUnsynced = false
         // Phase 144: 등록 기록도 지운다(다른 계정에 칩·지난번 장소가 이어지지 않게)
         runCatchingCancellable { withContext(Dispatchers.IO) { registrationHistory.clearAll() } }
         // Phase 94: 설정 저장소의 진행 중 추천 기억·늦은 목록 비교 기록도 지운다
