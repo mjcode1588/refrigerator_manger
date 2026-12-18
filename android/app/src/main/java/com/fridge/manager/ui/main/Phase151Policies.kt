@@ -39,8 +39,8 @@ object InsufficientIngredientLabel {
 }
 
 /**
- * Phase 151: 조리 시간 조건보다 긴 메뉴 표시 규칙. 화면 연결은 응답에 이번 추천의 요청 조건(`max_cook_minutes`)이
- * 없어 하지 않는다(로드맵 Phase 151 결과 참고). 저장된 추천 조건은 추천 뒤에 바뀔 수 있어 쓰지 않는다.
+ * Phase 151: 조리 시간 조건보다 긴 메뉴 표시 규칙. 저장된 추천 조건은 추천 뒤에 바뀔 수 있어 쓰지 않는다.
+ * Phase 153: 응답의 이번 추천 요청 조건(Phase 152 `request_conditions.max_cook_minutes`)으로 카드에 연결했다([MenuCookTimeLabel]).
  */
 object CookTimeOverCondition {
     const val LABEL = "조건보다 김"

@@ -51,6 +51,7 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.main.CookedMenuUsage
+import com.fridge.manager.ui.main.CookedRecordOnly
 import com.fridge.manager.ui.main.CookedUsageAction
 import com.fridge.manager.ui.main.CookedUsageChoice
 import com.fridge.manager.ui.main.CookedUsageMode
@@ -64,6 +65,7 @@ import com.fridge.manager.ui.theme.FreshKitchenShapes
  * Phase 144: `이 메뉴로 요리했어요` 바텀시트 — `<메뉴명> 재료 사용 처리`.
  * 맞춰진 냉장고 재료(임박 먼저, 기본 양념 제외)를 체크·`다 씀 | 일부 씀`(남은 양 스테퍼)으로 고르고 한 번에 처리한다.
  * 고른 값은 `rememberSaveable` 로 회전·프로세스 종료 뒤에도 남는다.
+ * Phase 153: `재료 처리 없이 기록만`([canRecordOnly] 일 때) — 재료는 건드리지 않고 요리 기록만 남긴다.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +75,8 @@ internal fun CookedMenuUsageSheet(
     isApplying: Boolean,
     onDismiss: () -> Unit,
     onApply: (List<CookedUsageAction>) -> Unit,
+    canRecordOnly: Boolean = false,
+    onRecordOnly: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val rows = remember(menu, activeItems) { CookedMenuUsage.buildRows(menu, activeItems) }
@@ -154,6 +158,16 @@ internal fun CookedMenuUsageSheet(
                     .heightIn(min = 50.dp),
             ) {
                 Text(text = CookedMenuUsage.applyLabel(count), fontWeight = FontWeight.Bold)
+            }
+            // Phase 153: 재료가 없거나 모두 체크를 풀어도 요리 기록만 남길 수 있게 한다
+            TextButton(
+                onClick = onRecordOnly,
+                enabled = canRecordOnly,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text(text = CookedRecordOnly.BUTTON_LABEL, color = FreshKitchenColors.Primary, fontWeight = FontWeight.SemiBold)
             }
             TextButton(
                 onClick = onDismiss,

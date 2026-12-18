@@ -625,6 +625,17 @@ data class MenuRecommendationDto(
     @SerialName("usage_summary") val usageSummary: AiUsageSummaryDto? = null,
     val menus: List<RecommendedMenuDto> = emptyList(),
     @SerialName("created_at") val createdAt: String,
+    /** Phase 153: 이번 추천을 요청할 때의 조건(Phase 152). 옛 결과는 없음. */
+    @SerialName("request_conditions") val requestConditions: MenuRequestConditionsDto? = null,
+)
+
+/** Phase 153: 추천 요청 조건 응답(Phase 152 `request_conditions`). */
+@Serializable
+data class MenuRequestConditionsDto(
+    val servings: Int? = null,
+    @SerialName("max_cook_minutes") val maxCookMinutes: Int? = null,
+    @SerialName("fridge_only") val fridgeOnly: Boolean? = null,
+    @SerialName("prioritize_expiring") val prioritizeExpiring: Boolean? = null,
 )
 
 @Serializable

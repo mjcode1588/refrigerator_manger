@@ -107,6 +107,7 @@ import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuCookedRecord
 import com.fridge.manager.domain.model.MenuPreferences
 import com.fridge.manager.domain.model.MenuRecommendation
+import com.fridge.manager.domain.model.MenuRequestConditions
 import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.MonthlyItemStats
 import com.fridge.manager.domain.model.PriceOption
@@ -1729,6 +1730,14 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
     selectedItemNames = selectedItemNames.orEmpty(),
     fallbackNotice = fallbackNotice?.trim()?.takeIf { it.isNotEmpty() },
     usageSummary = usageSummary?.toAiUsageSummaryDomain(),
+    requestConditions = requestConditions?.let { c ->
+        MenuRequestConditions(
+            servings = c.servings,
+            maxCookMinutes = c.maxCookMinutes,
+            fridgeOnly = c.fridgeOnly ?: false,
+            prioritizeExpiring = c.prioritizeExpiring ?: false,
+        )
+    },
 )
 
 /** Phase 149: 못 먹는 재료 응답 → 도메인. */

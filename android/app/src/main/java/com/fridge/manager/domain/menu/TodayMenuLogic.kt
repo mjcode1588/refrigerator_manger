@@ -275,11 +275,18 @@ object TodayMenuLogic {
     /** 접힌 메뉴 카드 요약. [noShoppingNeeded]이면 `부족 N개` 대신 `장보기 불필요` 배지를 붙입니다. */
     data class MenuCardSummary(val text: String, val noShoppingNeeded: Boolean)
 
-    /** 접힌 메뉴 카드 요약 줄: `25분 · 보유 재료 6개 · 부족 2개`. */
-    fun menuCardSummary(menu: RecommendedMenu, fridgeOnly: Boolean): MenuCardSummary {
+    /**
+     * 접힌 메뉴 카드 요약 줄: `25분 · 보유 재료 6개 · 부족 2개`.
+     * Phase 153: [cookTimeText] 로 조리 시간 문구를 바꿀 수 있다(요청 조건보다 길면 `40분(조건보다 김)`).
+     */
+    fun menuCardSummary(
+        menu: RecommendedMenu,
+        fridgeOnly: Boolean,
+        cookTimeText: String? = menu.cookMinutes?.let { "${it}분" },
+    ): MenuCardSummary {
         val noShopping = fridgeOnly || menu.missingIngredients.isEmpty()
         val text = listOfNotNull(
-            menu.cookMinutes?.let { "${it}분" },
+            cookTimeText,
             "보유 재료 ${menu.availableIngredients.size}개",
             "부족 ${menu.missingIngredients.size}개".takeIf { !noShopping },
         ).joinToString(" · ")

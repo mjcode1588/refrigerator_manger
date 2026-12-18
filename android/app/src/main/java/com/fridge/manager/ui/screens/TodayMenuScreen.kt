@@ -110,6 +110,8 @@ import com.fridge.manager.ui.main.MenuGenerateGate
 import com.fridge.manager.ui.main.AvoidIngredientsConditionLine
 import com.fridge.manager.ui.main.CookedMenuIndex
 import com.fridge.manager.ui.main.CookedMenuRef
+import com.fridge.manager.ui.main.CookedRecordOnly
+import com.fridge.manager.ui.main.MenuCookTimeLabel
 import com.fridge.manager.ui.main.MenuReasonText
 import com.fridge.manager.ui.main.ReasonInventoryItem
 import com.fridge.manager.ui.main.SavedMenuConditions
@@ -199,6 +201,7 @@ fun TodayMenuScreen(
     // Phase 149: 첫 인자는 서버에 `요리했어요`로 기록할 추천·메뉴(서버 `menus` 위치)
     onApplyCookedUsage: (CookedMenuRef, List<CookedUsageAction>) -> Boolean = { _, _ -> false },
     isApplyingCookedUsage: Boolean = false,
+    onRecordCookedOnly: (CookedMenuRef) -> Boolean = { false },
     // Phase 149: 조건 창 `못 먹는 재료 N개 적용 중`(모르면 null)과 설정 하위 화면 바로가기
     avoidIngredientCount: Int? = null,
     onOpenAvoidIngredients: () -> Unit = {},
@@ -893,6 +896,8 @@ fun TodayMenuScreen(
                                     serverMenuIndex = CookedMenuIndex.serverIndexOf(rec.menus, menu),
                                     menu = menu,
                                     fridgeOnly = rec.fridgeOnly,
+                                    // Phase 153: 이번 추천을 요청할 때의 조리 시간 조건(옛 결과는 없음)
+                                    requestMaxCookMinutes = rec.requestConditions?.maxCookMinutes,
                                     expanded = expandedMenuIndex == index,
                                     onToggleExpanded = {
                                         expandedMenuIndex = TodayMenuLogic.toggleExpandedMenu(expandedMenuIndex, index)
@@ -904,6 +909,7 @@ fun TodayMenuScreen(
                                     activeItems = activeItems,
                                     onApplyCookedUsage = onApplyCookedUsage,
                                     isApplyingCookedUsage = isApplyingCookedUsage,
+                                    onRecordCookedOnly = onRecordCookedOnly,
                                 )
                             }
                         }
@@ -1266,6 +1272,7 @@ private fun RecommendedMenuCard(
     serverMenuIndex: Int?,
     menu: RecommendedMenu,
     fridgeOnly: Boolean,
+    requestMaxCookMinutes: Int?,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -1275,6 +1282,7 @@ private fun RecommendedMenuCard(
     activeItems: List<FoodItem>,
     onApplyCookedUsage: (CookedMenuRef, List<CookedUsageAction>) -> Boolean,
     isApplyingCookedUsage: Boolean,
+    onRecordCookedOnly: (CookedMenuRef) -> Boolean,
 ) {
     // Phase 144: 사용 처리 시트 열림(회전 뒤에도 유지)
     var showCookedSheet by rememberSaveable(recommendationId, menu.title) { mutableStateOf(false) }
@@ -1290,6 +1298,14 @@ private fun RecommendedMenuCard(
                 val ref = CookedMenuRef(recommendationId, serverMenuIndex ?: -1)
                 if (onApplyCookedUsage(ref, actions)) showCookedSheet = false
             },
+            // Phase 153: 재료 처리 없이 기록만 — 추천·서버 위치를 알 때만, 시작했으면 시트를 닫는다
+            canRecordOnly = CookedRecordOnly.isEnabled(
+                CookedMenuRef(recommendationId, serverMenuIndex ?: -1),
+                isApplying = isApplyingCookedUsage,
+            ),
+            onRecordOnly = {
+                if (onRecordCookedOnly(CookedMenuRef(recommendationId, serverMenuIndex ?: -1))) showCookedSheet = false
+            },
         )
     }
     val videoId = remember(menu.youtubeVideoId, menu.youtubeUrl) {
@@ -1297,7 +1313,14 @@ private fun RecommendedMenuCard(
     }
     val youtubeLink = menu.youtubeUrl?.takeIf { TodayMenuLogic.isAllowedYoutubeUrl(it) }
     val showMissing = !fridgeOnly && menu.missingIngredients.isNotEmpty()
-    val summary = remember(menu, fridgeOnly) { TodayMenuLogic.menuCardSummary(menu, fridgeOnly) }
+    // Phase 153: 요청 조건보다 긴 조리 시간이면 `40분(조건보다 김)`
+    val summary = remember(menu, fridgeOnly, requestMaxCookMinutes) {
+        TodayMenuLogic.menuCardSummary(
+            menu = menu,
+            fridgeOnly = fridgeOnly,
+            cookTimeText = MenuCookTimeLabel.text(menu.cookMinutes, requestMaxCookMinutes),
+        )
+    }
     // Phase 143: 왜 이 메뉴인지 — `임박 재료 활용 · 두부 D-1, 우유 D-2`
     // Phase 147: 서버 이름은 냉장고 품목 이름이라 냉장고 품목 이름·D-day 로 찾는다
     // Phase 149: 서버 `reason_line`이 있으면 그 값(옛 결과는 위 규칙)

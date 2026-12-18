@@ -3116,13 +3116,9 @@ class MainViewModel @Inject constructor(
     private fun recordMenuCookedQuietly(householdId: Long, request: CookedMenuRecordRequest) {
         viewModelScope.launch {
             for (attempt in 0 until CookedMenuRecordPolicy.MAX_ATTEMPTS) {
+                // Phase 153: 처리를 시작할 때 고정한 가구 경로로 보낸다(그사이 가구를 바꿔도 새 가구로 가지 않음)
                 val result = runCatchingCancellable {
-                    repository.recordMenuCooked(
-                        householdId = householdId,
-                        recommendationId = request.ref.recommendationId,
-                        menuIndex = request.ref.menuIndex,
-                        idempotencyKey = request.idempotencyKey,
-                    )
+                    CookedRecordOnly.send(householdId, request, repository::recordMenuCooked)
                 }
                 if (result.isSuccess) return@launch
                 val err = result.exceptionOrNull()
@@ -3236,13 +3232,19 @@ class MainViewModel @Inject constructor(
         isRetry = isRetry,
         // Phase 149: 중복 방지 키는 처리 하나에 한 번 만든다(동기화 실패 뒤 `다시 시도`에도 같은 키)
         record = cookedMenu?.let { CookedMenuRecordRequest.create(it) },
+        pinnedHouseholdId = null,
     )
 
+    /**
+     * Phase 153: [pinnedHouseholdId] 는 앞선 시도에서 고정한 가구(첫 시도면 `null` — 지금 가구로 고정).
+     * 재료 처리·서버 기록·`다시 시도`는 모두 고정한 가구를 쓰고, 다시 시도할 때 가구가 바뀌었으면 보내지 않는다.
+     */
     private fun applyCookedUsageWithRecord(
         actions: List<CookedUsageAction>,
         onResult: (CookedUsageOutcome) -> Unit,
         isRetry: Boolean,
         record: CookedMenuRecordRequest?,
+        pinnedHouseholdId: Long?,
     ): Boolean {
         if (actions.isEmpty()) return false
         if (offlineBlocked()) return false
@@ -3252,16 +3254,18 @@ class MainViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
-                val outcome = applyCookedUsageNow(actions, isRetry, record) ?: return@launch
+                val hhId = pinCookedHousehold(pinnedHouseholdId) ?: return@launch
+                val outcome = applyCookedUsageNow(hhId, actions, isRetry, record) ?: return@launch
                 // Phase 149: 재료 처리 결과와 상관없이 서버에 `요리했어요`를 조용히 기록한다(처리 하나에 한 번)
-                record?.let { req -> tokenStorage.getCurrentHouseholdId()?.let { recordMenuCookedQuietly(it, req) } }
+                // Phase 153: 지금 가구가 아니라 처리를 시작할 때 고정한 가구로 기록한다
+                record?.let { req -> recordMenuCookedQuietly(hhId, req) }
                 onResult(outcome)
                 if (outcome.failed.isEmpty()) {
                     _message.value = outcome.message
                 } else {
                     val failed = outcome.failed
                     _retryPrompt.value = RetryPrompt(++retryPromptSeq, outcome.message) {
-                        applyCookedUsage(failed, isRetry = true)
+                        applyCookedUsageWithRecord(failed, onResult = {}, isRetry = true, record = null, pinnedHouseholdId = hhId)
                     }
                 }
             } finally {
@@ -3271,12 +3275,71 @@ class MainViewModel @Inject constructor(
         return true
     }
 
+    /**
+     * Phase 153: 처리에 쓸 가구. 첫 시도는 지금 가구로 고정하고, 다시 시도는 고정한 가구가 아직 지금 가구일 때만 그 가구.
+     * 가구가 바뀌었으면 `가구가 바뀌어 다시 시도하지 않았어요` 를 보이고 `null`.
+     */
+    private suspend fun pinCookedHousehold(pinned: Long?): Long? {
+        val current = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
+        return when (val decision = CookedHouseholdPin.decide(pinned, current)) {
+            is CookedHouseholdPin.Decision.Proceed -> decision.householdId
+            CookedHouseholdPin.Decision.HouseholdChanged -> {
+                _message.value = CookedHouseholdPin.CHANGED_MESSAGE
+                null
+            }
+            CookedHouseholdPin.Decision.NoHousehold -> null
+        }
+    }
+
+    /**
+     * Phase 153: `재료 처리 없이 기록만` — 재료는 건드리지 않고 `요리했어요` 기록만 서버에 남긴다(Phase 149 와 같은 중복 방지 키·
+     * 가구 고정). 시작했으면 `true`(화면은 그때만 시트를 닫음). 성공(`already_recorded` 포함)하면 `요리 기록을 남겼어요`,
+     * 실패하면 `기록하지 못했어요` + `다시 시도`(한 번, 같은 키·같은 가구).
+     */
+    fun recordCookedOnly(ref: CookedMenuRef): Boolean {
+        if (!CookedRecordOnly.isEnabled(ref, isApplying = false)) return false
+        return recordCookedOnlyWith(CookedMenuRecordRequest.create(ref), pinnedHouseholdId = null, isRetry = false)
+    }
+
+    private fun recordCookedOnlyWith(request: CookedMenuRecordRequest, pinnedHouseholdId: Long?, isRetry: Boolean): Boolean {
+        if (offlineBlocked()) return false
+        if (!cookedUsageFlag.tryStart()) {
+            _message.value = CookedUsageRetryPolicy.BUSY_MESSAGE
+            return false
+        }
+        viewModelScope.launch {
+            try {
+                val hhId = pinCookedHousehold(pinnedHouseholdId) ?: return@launch
+                val result = runCatchingCancellable {
+                    CookedRecordOnly.send(hhId, request, repository::recordMenuCooked)
+                }
+                if (result.isSuccess) {
+                    _message.value = CookedRecordOnly.SUCCESS_MESSAGE
+                    return@launch
+                }
+                val err = result.exceptionOrNull()
+                val code = (err as? HttpException)?.code()
+                runCatching { Log.w(TAG_PHASE149, "menu cooked record-only failed: ${err?.javaClass?.simpleName} $code") }
+                if (CookedRecordOnly.offerRetry(isRetry, code)) {
+                    _retryPrompt.value = RetryPrompt(++retryPromptSeq, CookedRecordOnly.FAILED_MESSAGE) {
+                        recordCookedOnlyWith(request, pinnedHouseholdId = hhId, isRetry = true)
+                    }
+                } else {
+                    _message.value = CookedRecordOnly.FAILED_MESSAGE
+                }
+            } finally {
+                cookedUsageFlag.finish()
+            }
+        }
+        return true
+    }
+
     private suspend fun applyCookedUsageNow(
+        hhId: Long,
         actions: List<CookedUsageAction>,
         isRetry: Boolean,
         record: CookedMenuRecordRequest? = null,
     ): CookedUsageOutcome? {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return null
         if (CookedUsageRetryPolicy.mustSyncFirst(isRetry, cookedUsageUnsynced)) {
             // Phase 147: 기기 수량이 서버와 같다고 확인되기 전에는 차이를 계산하지 않는다
             val synced = runCatchingCancellable { repository.syncItems(hhId) }.isSuccess
@@ -3284,7 +3347,8 @@ class MainViewModel @Inject constructor(
                 cookedUsageUnsynced = true
                 _retryPrompt.value = RetryPrompt(++retryPromptSeq, CookedUsageRetryPolicy.SYNC_FAILED_MESSAGE) {
                     // Phase 149: 아직 보내지 못한 `요리했어요` 기록은 같은 키로 이어서 보낸다
-                    applyCookedUsageWithRecord(actions, onResult = {}, isRetry = true, record = record)
+                    // Phase 153: 같은 가구로만 다시 시도한다(가구가 바뀌었으면 보내지 않음)
+                    applyCookedUsageWithRecord(actions, onResult = {}, isRetry = true, record = record, pinnedHouseholdId = hhId)
                 }
                 return null
             }

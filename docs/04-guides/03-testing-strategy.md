@@ -738,6 +738,13 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(861개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 라벨 배치·말줄임은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.71 요리했어요 가구 고정·재료 없이 기록·조건보다 김 테스트 (Phase 153, `src/test`)
+
+- **`Phase153PoliciesTest`(14개, 순수 JVM)**: `CookedHouseholdPin`(첫 시도는 지금 가구로 고정·가구 없음이면 아무것도 안 함, 다시 시도는 같은 가구일 때만·다른 가구나 가구 없음이면 `가구가 바뀌어 다시 시도하지 않았어요`), `CookedRecordOnly`(처리 중·메뉴 위치 -1·추천 id 0·없음이면 사용 불가, `다시 시도`는 연결 오류·`5xx`·`409`에 한 번만·`404`·`400`은 없음, 문구, 넘긴 가구·같은 키로 보냄·`already_recorded` 성공), `request_conditions`(있음·키 없음·`null`, `max_cook_minutes` `null`이면 제한 없음), `MenuCookTimeLabel`(길 때만 `40분(조건보다 김)`, 같거나 짧음·조건 없음·0·조리 시간 없음), 카드 요약 줄.
+- **`Phase153RepositoryTest`(3개, Robolectric + MockWebServer, `127.0.0.1`에 묶음)**: 기록만이 넘긴(고정한) 가구 경로 `POST /households/7/menu-recommendations/9/menus/2/cooked`로 가고 본문 없음·`Idempotency-Key` 그대로, `already_recorded` `200` 두 번 같은 키·다른 가구 경로로 가지 않음, 다른 가구 `404`는 예외.
+- **실행**: Android `gradle -p android testDebugUnitTest`(878개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. ViewModel 연결(가구 전환 중 처리·시트 닫힘·스낵바)과 글자 버튼 배치는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -815,6 +822,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 153 반영(Android)** — 3.71절 신설(`Phase153PoliciesTest` 14개: 요리했어요 가구 고정 판정, 재료 처리 없이 기록만 사용 가능·다시 시도 판정·같은 가구·같은 키, `request_conditions` 있음·없음·`null`, `조건보다 김` 조리 시간 문구; `Phase153RepositoryTest` 3개: MockWebServer 기록만이 고정한 가구 경로로 감). Android 878개.
 - **2026-12-18**: **Phase 151 반영(Android)** — 3.69절 신설(`Phase151PoliciesTest` 7개: DTO `dish_type`·`insufficient` 선택 필드, 메뉴 종류 라벨 표시, 요리했어요 양 부족 재료 기본 `다 씀`, 조건보다 김 규칙). Android 861개.
 - **2026-12-18**: **Phase 150 반영(워커·서버)** — 3.68절 신설(워커 `tests/test_phase150_worker_algo.py` 68개: 조리 시간 표·종류 분류 표·다양성·동점 처리·양 부족 표·재생성 피드백·실제 그래프; 서버 `menu_history.rs` 단위 +6·`ingredient_match.rs` +1·`phase150_ai_algorithm3.rs` 8개, 기존 요청 키·순서 기대값 갱신). 서버 SQLite·PostgreSQL 각 468개, 워커 270개(6개 파일) 통과.
 - **2026-12-18**: **Phase 148 반영(워커·서버)** — 3.66절 신설(워커 `tests/test_phase148_worker_route.py` 39개: 결정 규칙 표·결정 모델 대체·가격 조사 분기·등급 올리기 1회·호출 상한·`DECISION` 사용량·응답 `route`; 기존 워커 테스트는 `deep` 고정; 서버 `worker.rs`·`quota.rs` 단위 각 +1·`ai_py_worker.rs` +4). 서버 SQLite·PostgreSQL 각 453개, 워커 202개(5개 파일) 통과.

@@ -1104,6 +1104,7 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             },
                                             isApplyingCookedUsage = isApplyingCookedUsage,
+                                            onRecordCookedOnly = vm::recordCookedOnly,
                                             avoidIngredientCount = avoidIngredientCount,
                                             onOpenAvoidIngredients = { showAvoidIngredients = true },
                                         )

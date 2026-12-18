@@ -292,6 +292,16 @@ data class MenuRecommendation(
     val fallbackNotice: String? = null,
     // Phase 24: 이번 추천 LLM 사용량 (사용 기록 없으면 null 또는 빈 요약)
     val usageSummary: AiUsageSummary? = null,
+    /** Phase 153: 이번 추천을 요청할 때의 조건(Phase 152 `request_conditions`). 옛 결과는 `null`. */
+    val requestConditions: MenuRequestConditions? = null,
+)
+
+/** Phase 153: 추천 요청 조건. [maxCookMinutes] 가 `null` 이면 조리 시간 제한 없음. */
+data class MenuRequestConditions(
+    val servings: Int?,
+    val maxCookMinutes: Int?,
+    val fridgeOnly: Boolean,
+    val prioritizeExpiring: Boolean,
 )
 
 data class AppUpdateInfo(

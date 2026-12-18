@@ -1957,10 +1957,14 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 153: Phase 145~150 검토 수정 (Android) — 요리했어요 가구 고정·재료 없이 기록, 조건보다 김 표시
 2026-12-18 Phase 145~150 코드 검토 결과 중 Android 항목과 Phase 151에서 미룬 항목입니다.
-- [ ] **요리했어요 가구 고정(중간)**: 처리 중 가구를 바꾸면 기록이 새 가구 경로로 가서 404로 조용히 사라지고, 동기화 실패 뒤 `다시 시도`도 현재 가구로 옛 품목을 보냄 → 시작할 때 가구를 고정해 기록·재시도에 쓰고, 가구가 바뀌었으면 재시도하지 않음
-- [ ] **재료 없이 기록(낮음)**: 냉장고 재료가 없거나 모두 체크를 풀면 기록 자체를 못 함 → 시트에 `재료 처리 없이 기록만` 버튼, 반복 회피·자주 해 먹는 종류에 반영
-- [ ] **조건보다 김 표시(낮음)**: Phase 152 `request_conditions.max_cook_minutes`가 있으면 카드 조리 시간 옆 회색 `조건보다 김`(Phase 151 규칙)
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **요리했어요 가구 고정(중간)**: 처리 중 가구를 바꾸면 기록이 새 가구 경로로 가서 404로 조용히 사라지고, 동기화 실패 뒤 `다시 시도`도 현재 가구로 옛 품목을 보냄 → 시작할 때 가구를 고정해 기록·재시도에 쓰고, 가구가 바뀌었으면 재시도하지 않음
+  - 결과: 처리 시작 때 지금 가구를 고정(`CookedHouseholdPin`)해 재료 처리·`요리했어요` 기록(`POST .../households/{고정 가구}/...`)·동기화 실패 뒤 `다시 시도`·일부 실패 `다시 시도`에 같은 가구를 씁니다. 다시 시도할 때 지금 가구가 다르면 보내지 않고 `가구가 바뀌어 다시 시도하지 않았어요`(남은 기록도 함께 보내지 않음).
+- [x] **재료 없이 기록(낮음)**: 냉장고 재료가 없거나 모두 체크를 풀면 기록 자체를 못 함 → 시트에 `재료 처리 없이 기록만` 버튼, 반복 회피·자주 해 먹는 종류에 반영
+  - 결과: 시트 주 버튼 아래 글자 버튼 `재료 처리 없이 기록만`(처리 중이 아니고 추천·서버 메뉴 위치를 알 때 사용 가능, 주 버튼 동작은 그대로). 재료는 건드리지 않고 Phase 149 기록만 보냅니다(한 번 누를 때 중복 방지 키 하나·가구 고정, 시작하면 시트 닫음). 성공(`already_recorded` 포함) `요리 기록을 남겼어요`, 실패 `기록하지 못했어요` + `다시 시도` 한 번(같은 키·같은 가구, `404`·`400`은 다시 시도 없음). 서버 기록이라 반복 회피·자주 해 먹는 종류에 그대로 반영됩니다.
+- [x] **조건보다 김 표시(낮음)**: Phase 152 `request_conditions.max_cook_minutes`가 있으면 카드 조리 시간 옆 회색 `조건보다 김`(Phase 151 규칙)
+  - 결과: 추천 응답 `request_conditions`(`servings`·`max_cook_minutes`·`fridge_only`·`prioritize_expiring`, 옛 결과는 없음)를 선택 필드로 받아, 접힌 카드 회색 요약 줄 조리 시간을 `40분(조건보다 김)`으로 보입니다(`CookTimeOverCondition.isOver`, 조건 없음·`null`·0이면 `40분`).
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase153PoliciesTest` 14개(가구 고정 판정, 기록만 사용 가능·다시 시도 판정·같은 가구·같은 키, `request_conditions` 있음·없음·`max_cook_minutes` `null`, 조리 시간 문구·요약 줄), `Phase153RepositoryTest` 3개(MockWebServer, 기록만이 넘긴 가구 경로로 감). Android 878개 통과·`assembleDebug` 성공.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1968,6 +1972,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 153 구현** — 요리했어요 가구 고정(처리 시작 때 가구를 고정해 재료 처리·서버 기록·`다시 시도`에 사용, 다시 시도 때 가구가 바뀌었으면 `가구가 바뀌어 다시 시도하지 않았어요`), 시트 `재료 처리 없이 기록만`(기록만, 같은 중복 방지 키·가구 고정, `요리 기록을 남겼어요`/`기록하지 못했어요` + `다시 시도` 한 번), 추천 응답 `request_conditions` 선택 필드·카드 조리 시간 `40분(조건보다 김)`. Android 878개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase153Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/CookedMenuUsageSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase153PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase153RepositoryTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 152·153 등록(구현 전)** — Phase 145~150 코드 검토 결과: 서버·워커(대체 모델 마감·호출 상한, 등급 올리기 제한, 부족 재료 합계, 요리했어요 동시 요청, `request_conditions` 응답)와 Android(요리했어요 가구 고정·재료 없이 기록, `조건보다 김` 표시). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 151 구현** — Phase 150 앱 표시: 접힌 카드 제목 옆 메뉴 종류 라벨(`dish_type`, 서버 9종만·`기타`·없음·모르는 값 숨김, 화면 읽기 `메뉴 종류 국물`), 펼친 카드 냉장고 재료 `양 부족 가능`(`insufficient`, 경고 톤)·`이 메뉴로 요리했어요` 해당 재료 기본값 `다 씀`, `fallback_notice`는 기존 안내 띠에 그대로 표시됨 확인. `조건보다 김`은 응답에 이번 추천 요청 조건이 없어 화면 연결 건너뜀(규칙만). Android 861개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase151Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase151PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 151 등록(구현 전)** — Phase 150 앱 표시: 메뉴 종류 라벨, 양 부족 재료 표시, 조리 시간 안내. (`docs/01-planning/02-roadmap.md`)
