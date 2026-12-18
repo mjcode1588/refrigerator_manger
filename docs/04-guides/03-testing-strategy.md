@@ -661,6 +661,12 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(793개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 조건 창 순서·고급 설정 접기, 카드 순서·영상 한 줄, 화면 복귀 때 클립보드 읽기(Android 10+ 포커스), `장보기 보기` 탭 이동은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.62 새 흐름 3가지 테스트 (Phase 144, `src/test`)
+
+- **`Phase144PoliciesTest`(17개, 순수 JVM)**: `CookedMenuUsage`(맞춘 품목 id → 이름 순으로 찾기·사라진 id는 이름으로, 임박 먼저 D-day·이름 순, 기본 양념·`pantry_seasonings`·`SAUCE`·끝난 품목·못 찾은 재료 제외, 같은 품목 한 줄, 장소·수량 표시), 기본 `다 씀`/`일부 씀`(수량 − 1), `CookedUsageStepper`(1·0.5 단위, 0보다 크고 지금 수량보다 작게, 1개는 일부 씀 불가), 체크한 줄만 동작·`Remain.deltaFrom`(이미 남은 양 이하이면 보내지 않음), 고른 값 저장 문자열 왕복, 결과 문구(`재료 N개를 정리했어요`·`N개 중 M개를 정리하지 못했어요`), `FrequentItemRanking`(90일·횟수 → 최근 순·정규화 이름 묶기·최대 8개, 사용 중 품목 보충·중복 안 셈·시각 해석, 기록 90일·300개, 사라진 장소는 채우지 않음), 초안 `applyFrequentItem`(유통기한·메모 유지), `PurchasedMoveSheet`(같은 이름 지난번 장소·사라진 장소 건너뜀·없으면 기본, 품목별 장소·기한·합치기 요청, 기한 없는 품목 합치기는 기한 안 보냄, 지난 날짜 확인, 날짜 저장 왕복, 문구).
+- **실행**: Android `gradle -p android testDebugUnitTest`(810개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 바텀시트 배치·날짜 고르기 창·칩 가로 스크롤·사용 처리 스낵바 `다시 시도`는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -740,6 +746,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 144 반영(Android)** — 3.62절 신설(`Phase144PoliciesTest` 17개: 이 메뉴로 요리했어요 줄 만들기·정렬·양념 제외, 기본 다 씀/일부 씀·남은 양 스테퍼 범위, 남은 양 차이 계산, 결과 문구, 자주 등록한 품목 순위·이름 묶기·최대 8개·기록 보관, 칩 채우기, 냉장고에 넣기 기본 장소·품목별 요청·지난 날짜). 전체 `testDebugUnitTest` 810개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase144PoliciesTest.kt`)
 - **2026-12-18**: **Phase 143 반영(Android)** — 3.61절 신설(`Phase143PoliciesTest` 23개: 왜 이 메뉴인지 줄, 보유 재료 순서, 부족 재료 메모, 다 먹음 알림 조사, 임박 재료 띠, 추천 조건 저장 형식, 추천 버튼 조건·문구, AI 답 클립보드 판정, 초안 기다림 표시, 확인 창 문구). 전체 `testDebugUnitTest` 793개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase143PoliciesTest.kt`)
 - **2026-12-16**: **Phase 141 반영** — 3.59절 신설(통합 2개 `phase141_indexes.rs`: 새 인덱스 존재·끝난 품목 목록·월별 통계 실행 계획, `media_uploads.rs` 정리 테스트에 detail·thumb로만 가리키는 키 유지 추가). 서버 SQLite·PostgreSQL 각 398개 통과. (`server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`)
 - **2026-12-16**: **Phase 140 반영(Android)** — 3.58절 신설(`Phase140PoliciesTest` 10개: 초안 저장 형태 새 칸 왕복·예전 저장 읽기, 복원 안내(직전 등록 확인·사진 빠짐), AI 공유 사본 다시 맡기, 중복 방지 키 저장·복원과 10분 유효, `ItemEditFieldsSaver` 왕복, 저장 추적 유실 판정). 전체 `testDebugUnitTest` 770개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase140PoliciesTest.kt`)

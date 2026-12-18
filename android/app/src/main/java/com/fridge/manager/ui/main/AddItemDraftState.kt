@@ -472,6 +472,20 @@ class AddItemDraftState(
         importedSnapshot = currentFormSnapshot()
     }
 
+    /**
+     * Phase 144: `자주 등록한 품목` 칩 — 이름·카테고리·장소(아직 있으면)·단위·수량을 지난번 값으로 채운다.
+     * 유통기한·사진·메모는 건드리지 않는다.
+     */
+    fun applyFrequentItem(item: FrequentItem, validLocationIds: Collection<Long>) {
+        name = item.name
+        category = item.category
+        FrequentItemRanking.locationToApply(item, validLocationIds)?.let { locationId = it }
+        unit = item.unit
+        unitEdited = true
+        quantity = item.quantity.takeIf { it > 0.0 } ?: DEFAULT_QUANTITY
+        submitError = null
+    }
+
     /** 입력만 비운다 (`초기화` 버튼). 넘겨받은 기본 보관 장소는 유지한다. */
     fun clearFields() {
         importText = ""

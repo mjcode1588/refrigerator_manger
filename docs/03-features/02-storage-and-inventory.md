@@ -190,6 +190,12 @@
 - **오류**: JSON을 찾을 수 없거나 이름이 있는 품목이 하나도 없으면 폼을 바꾸지 않고 시트 안에 오류 문구를 표시합니다.
 - **프로세스 종료 뒤 보존 (Phase 94)**: 사진을 찍으러 나간 사이 앱이 종료돼도 붙여 넣은 답변·남은 대기열·폼 입력값(추가 묶음·기본 장소 포함)을 되살립니다(`SavedStateHandle`, JSON). 사진 바이트·제출 중 표시·오류 문구는 저장하지 않으며, 100KB를 넘으면 답변·대기열을 빼고 저장합니다. 입력칸 라벨은 `AI 답변`.
 
+### 2.2.4 자주 등록한 품목 칩 (Phase 144)
+
+- **위치**: 등록 탭 `품목명` 칸 위 가로 칩 줄 `자주 등록한 품목`(최대 8개). 칩이 없으면 줄을 숨깁니다.
+- **고르는 기준**: 이 가구에서 최근 90일 등록 기록을 이름(공백·대소문자 무시, NFC)별로 묶어 횟수 많은 순 → 최근 순 → 이름 순. 서버는 끝난 품목을 기기에 남기지 않으므로 기기에 가구별 등록 기록(이름·카테고리·장소·단위·수량·시각, 90일·가구당 300개, `item_registration_history`)을 남깁니다 — 등록 탭 등록 성공, 장보기 `냉장고에 넣기`로 새 품목이 된 항목. 기록에 없는 이름의 사용 중 품목은 마지막 수정 시각에 한 번 등록한 것으로 봅니다(이 기능 전 품목, 같은 이름은 두 번 세지 않음). 로그아웃하면 기록을 지웁니다.
+- **누르면**: 이름·카테고리·장소(아직 있는 장소일 때만)·단위·수량을 가장 최근 등록 값으로 채웁니다. 유통기한·사진·메모는 그대로 둡니다. 등록 중에는 칩을 누를 수 없습니다.
+
 ### 2.3 검색 및 필터링
 - **검색**: 품목명 및 메모 키워드 검색 (Room 로컬 캐시 기반 즉시 필터링 + 서버 검색).
 - **필터**: 보관 장소(하위 포함), 카테고리, 상태(`보관 중` / `소비 완료` / `폐기`), 기한 상태(`만료` / `임박` / `여유` / `기한 없음`).
@@ -223,6 +229,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | Phase 144 — 등록 탭 `자주 등록한 품목` 칩(최근 90일 횟수 → 최근 순, 최대 8개, 이름·카테고리·장소·단위·수량 채움, 유통기한·사진 유지), 가구별 기기 등록 기록(로그아웃 때 지움), 오늘 메뉴 `이 메뉴로 요리했어요`의 다 씀·일부 씀은 기존 소비·수량 차이 경로 사용(2.2.4절, AI 메뉴 4.4절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/ItemRegistrationHistory.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |
 | 2026-12-16 | Phase 140 — 등록 중 종료 시 직전 등록 확인 안내·중복 방지 키 복원, 추가 창 직전 저장 확인 안내, 수정 시트 기준값 보존·저장 추적(`item-update:<id>`), AI 공유 사본 정리·사진 빠짐 안내, 작은 화면 상태 `rememberSaveable` | `android/app/src/main/java/com/fridge/manager/ui/main/Phase140Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/SaveResultEffect.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt` |
 | 2026-12-15 | Phase 139 — 수량 차이·`amount` 소비 연결 오류는 `다시 시도` 대신 목록 다시 받기·수량 확인 안내, 중복 방지 키 10분 유효·창 닫기·목록 받기 때 버림, 재생 응답(`Idempotent-Replayed`)은 목록 다시 받기, 사진 올리기 시간 제한 120초 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase139Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/core/network/CallTimeoutTag.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt` |
 | 2026-12-15 | Phase 138 — 생성 요청 중복 방지 키(같은 제출은 같은 키, 등록 다시 시도는 올린 사진 키 재사용, `409 IDEMPOTENCY_IN_PROGRESS` 안내), 오프라인 상단 띠·쓰기 바로 안내, `5xx`·생성 `504` 문구, 소비·폐기·이동 진행 중 막기·수량 진행 표시, 연결 오류 `다시 시도`, 카테고리·장소 삭제 `404` 성공 | `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt` |

@@ -341,6 +341,15 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **임박 재료 띠**: 조건 카드 요약 아래 `곧 먹어야 할 재료 · 두부 D-1 · 우유 D-2 · 시금치 D-3 (+2)`(보관 중, 기한 0~3일, 지나지 않음, D-day·이름 순). 누르면 지금 고른 재료에 그 품목을 더한 채로 재료 고르기 창을 엽니다.
 - **빈 냉장고**: 보관 품목이 0개면 추천 버튼을 끄고 `냉장고에 재료를 먼저 등록해 주세요`와 `식재료 등록하러 가기`(등록 탭)를 보여 줍니다.
 
+### 4.4 이 메뉴로 요리했어요 (Phase 144, 구현 완료)
+
+- **버튼**: 펼친 카드의 부족 재료·장보기 버튼 아래, 레시피 링크 위에 외곽선 버튼 `이 메뉴로 요리했어요`. 사용 처리 중이면 꺼집니다.
+- **바텀시트**: 제목 `<메뉴명> 재료 사용 처리`, 안내 `요리에 쓴 냉장고 재료를 정리해요. 체크를 풀면 그대로 둬요.` 줄은 메뉴의 `available_ingredients` 중 사용 중(`ACTIVE`) 품목과 맞는 것(`matched_item_id`가 있으면 그 품목, 없거나 사라졌으면 이름(공백·대소문자 무시)이 같은 품목 중 임박한 것)입니다. `pantry_seasonings`, 기본 양념(소금·설탕·간장·식초·후추·참기름·식용유·고춧가루·깨·맛술·액젓 등), `양념/소스`(`SAUCE`) 카테고리 품목은 빼고, 같은 품목은 한 줄, D-day(없으면 맨 뒤) → 이름 순.
+- **줄**: 체크(기본 켬), 이름, D-day 배지, `<장소> · <수량><단위>`, `다 씀 | 일부 씀`(기본 `다 씀`, 수량이 1보다 많으면 `일부 씀`·남은 양 = 수량 − 1). `일부 씀`은 `남은 양` 스테퍼 — kg·L·근·컵이거나 수량이 소수면 0.5씩, 아니면 1씩, 0보다 크고 지금 수량보다 작게(1개처럼 남길 양이 없으면 `일부 씀`을 끔).
+- **아래**: `양념은 처리하지 않아요`, 기본 버튼 `재료 N개 사용 처리`(체크 0개면 꺼짐), 텍스트 버튼 `취소`. 고른 값과 시트 열림은 `rememberSaveable`로 회전·프로세스 종료 뒤에도 남습니다.
+- **처리**: 누르면 시트를 닫고 재료를 차례로 처리합니다(같은 품목의 수량 −/+와 겹치지 않게 차례 실행). `다 씀`은 `다 먹었어요`와 같은 소비(`POST .../consume`, 남은 양 없음), `일부 씀`은 보낼 때의 최신 수량 기준 차이(`PATCH quantity_delta = 남은 양 − 지금 수량`, Phase 136)입니다. 지금 수량이 이미 남은 양 이하이거나 품목이 이미 끝났으면 보내지 않으므로 다시 시도해도 두 번 빠지지 않습니다. 새 서버 API는 없습니다(소비·수정은 생성 요청이 아니라 Phase 137 중복 방지 키 대상이 아님).
+- **결과**: 모두 성공 `재료 N개를 정리했어요`, 일부 실패 `N개 중 M개를 정리하지 못했어요` + `다시 시도`(실패한 재료만). 연결 오류가 있었으면 품목 목록을 다시 받아 다음 시도는 최신 수량으로 계산합니다. 진행 중에는 다시 보내지 않습니다(오프라인이면 바로 안내).
+
 ---
 
 ## 5. 변경 이력
@@ -383,3 +392,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-15 | Phase 119 — 동기 추천 실패 응답의 `details`에서 공급자 오류 원문(`hint`)·`error_type`·`model` 제거(비동기·워커 경로와 같은 규칙, 원문은 가려서 로그에만), 가림 규칙에 Gemini `AIza…`·가려진 OpenAI `sk-…` 키 추가. AI 작업은 요청 id 범위·`ai_job` 추적 구간(추천 id·요청 id)에서 실행하고 워커 호출에 `X-Request-ID`(워커는 실패 로그에 `[request_id=…]`), 워커 `logging.basicConfig`(`LOG_LEVEL`, 기본 INFO). 냉장고만 모드에서 버린 메뉴는 순번만, 오류 원문 로그는 가림·500자, 워커 대체 사유에 가린 단계·힌트 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py` |
 | 2026-12-15 | Phase 124 — Python 워커: 다이소 호출을 스트리밍으로 읽으며 256KB·전체 시간(호출 제한, 워커 마감 반영) 상한(넘으면 기존 대체 결과), 실행당 LLM 호출 20회 상한(넘으면 `AI_RECURSION_LIMIT`), 마감 없는 요청은 기본 마감 2 × `AI_MENU_TIMEOUT_SECONDS`, 실패 로그는 예외 종류·가린 요약만(추적은 DEBUG), `details.model`은 Rust가 정한 버킷의 모델, 본문 읽기 중 연결 끊김은 `499 CLIENT_DISCONNECTED`로 조용히 처리, 이미지에서 `chown -R` 계층 제거. 서버: 운영에서 `AI_MENU_MODE=stub`이면 기동 경고 | `legacy/fastapi-server/app/services/daiso_mcp_client.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/Dockerfile.worker`, `server/src/config.rs` |
 | 2026-12-18 | Phase 143 — 접힌 카드 `임박 재료 활용 · 두부 D-1, 우유 D-2`(`expiring_used_count` 선택 반영), 부족 재료 메모 `된장찌개용 · 200g · 이마트 1,980원`·알림 `장보기 보기`, 인원수·조리 시간·임박 우선·냉장고 재료만 가구별 저장, 조건 창 순서·`고급 설정` 접기·`이 조건으로 추천받기 (오늘 N회 남음)` 바로 추천, 펼친 카드 순서(재료 → 장보기 → 레시피·영상 한 줄), 임박 재료 띠, 빈 냉장고 안내(4.3절) | `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt` |
+| 2026-12-18 | Phase 144 — 펼친 카드 `이 메뉴로 요리했어요` 바텀시트(맞춰진 냉장고 재료, 임박 먼저, 기본 양념·`SAUCE` 제외, `다 씀`·`일부 씀`(남은 양 스테퍼), `재료 N개 사용 처리`), 다 씀은 소비·일부 씀은 최신 수량 기준 `quantity_delta`, 차례 처리·실패한 재료만 `다시 시도`(4.4절) | `android/app/src/main/java/com/fridge/manager/ui/screens/CookedMenuUsageSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt` |

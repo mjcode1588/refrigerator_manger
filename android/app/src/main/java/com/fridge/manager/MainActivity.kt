@@ -214,6 +214,10 @@ class MainActivity : ComponentActivity() {
                 val isGeneratingMenu by vm.isGeneratingMenu.collectAsStateWithLifecycle()
                 val isAddingMissing by vm.isAddingMissing.collectAsStateWithLifecycle()
                 val isMovingToInventory by vm.isMovingToInventory.collectAsStateWithLifecycle()
+                // Phase 144: 이 메뉴로 요리했어요 진행 중, 자주 등록한 품목 칩, 등록 기록(냉장고에 넣기 지난번 장소)
+                val isApplyingCookedUsage by vm.isApplyingCookedUsage.collectAsStateWithLifecycle()
+                val frequentItems by vm.frequentItems.collectAsStateWithLifecycle()
+                val registrationRecords by vm.registrationRecords.collectAsStateWithLifecycle()
                 val isReordering by vm.isReordering.collectAsStateWithLifecycle()
                 val isSettingUpHousehold by vm.isSettingUpHousehold.collectAsStateWithLifecycle()
                 val aiMenuStatus by vm.aiMenuStatus.collectAsStateWithLifecycle()
@@ -1031,6 +1035,7 @@ class MainActivity : ComponentActivity() {
                                             onMoveToInventory = vm::moveShoppingItemsToInventory,
                                             activeItems = activeItems,
                                             isMovingToInventory = isMovingToInventory,
+                                            registrationRecords = registrationRecords,
                                         )
                                         TAB_ADD -> AddItemScreen(
                                             householdName = currentHousehold?.name ?: "우리집 냉장고",
@@ -1043,6 +1048,7 @@ class MainActivity : ComponentActivity() {
                                             onMergeIntoItem = { target, lots -> vm.mergeDraftIntoItem(target, lots) },
                                             onPhotoPicked = vm::compressDraftPhoto,
                                             onAiSharePhotoPicked = vm::shareDraftPhotoToAi,
+                                            frequentItems = frequentItems,
                                         )
                                         TAB_MENU -> TodayMenuScreen(
                                             household = currentHousehold,
@@ -1076,6 +1082,8 @@ class MainActivity : ComponentActivity() {
                                             savedConditions = savedMenuConditions,
                                             onSaveConditions = vm::saveMenuConditions,
                                             onGoToAddItem = { selectedTab = TAB_ADD },
+                                            onApplyCookedUsage = vm::applyCookedUsage,
+                                            isApplyingCookedUsage = isApplyingCookedUsage,
                                         )
                                         else -> FamilyAndSettingsScreen(
                                             nickname = nickname,

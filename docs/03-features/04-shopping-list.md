@@ -115,12 +115,15 @@
 - **약한 네트워크 쓰기 (Phase 138)**: 장보기 추가(빠른 추가·편집 시트·`장보기에 추가`)는 저장 이름별 중복 방지 키(`Idempotency-Key`)를 보내고, 같은 내용으로 다시 시도하면 같은 키를 씁니다(성공하면 지움, 시간 초과 뒤 두 번 담기지 않음). 항목 삭제는 진행 중이면 다시 묻지 않고, 연결 오류면 스낵바 `다시 시도`(이미 지워졌으면 `404` 성공, Phase 92). 오프라인이면 추가·수정·삭제·`구매 완료 비우기`·`냉장고에 넣기`는 바로 오프라인 안내(구매 체크는 3.1절 대기열 그대로). `냉장고에 넣기` 묶음이 시간 초과·연결 끊김으로 실패하면 실제로는 옮겨졌을 수 있어 품목·장보기 목록을 다시 받고, 다시 보낸 묶음이 `409 SHOPPING_ITEM_ALREADY_MOVED`면 이미 넣은 것으로 보고 다음 묶음을 이어 보냅니다(모두 끝나면 시트 닫힘, Phase 113 나눠 보내기 유지).
 - **이미 옮김 부분 실패·중복 방지 키 보완 (Phase 139)**: 서버는 `409 SHOPPING_ITEM_ALREADY_MOVED`면 그 묶음 전체를 되돌리므로, 앱은 장보기 목록을 다시 받아 그 묶음에서 실제로 사라진 항목만 옮긴 것으로 셉니다(목록을 못 받으면 0개). 모두 사라졌으면 다음 묶음을 이어 보내고, 남은 항목이 있으면 멈춰 품목·장보기 목록을 다시 받은 뒤 `N개 넣었고, 나머지 M개는 넣지 못했어요. 일부 품목은 이미 냉장고에 넣어져 있었어요. 목록을 새로 받았으니 남은 품목을 다시 넣어 주세요.`로 안내하고 시트는 열어 둡니다. 장보기 추가의 중복 방지 키는 만든 뒤 10분 안의 같은 내용 다시 시도에만 쓰고, 편집 시트를 성공 없이 닫거나 장보기 목록을 다시 받으면(그 전에 실패로 끝난 키만) 버립니다. 추가 응답에 `Idempotent-Replayed: true`가 있으면 예전 응답(그사이 지워졌을 수 있음)을 넣지 않고 목록을 다시 받습니다.
 
+- **구매한 N개 냉장고에 넣기 — 품목별 장소·유통기한 (Phase 144)**: `냉장고에 넣기` 시트 제목은 `구매한 N개 냉장고에 넣기`, 품목마다 한 줄(`이름 · 수량`)에 보관 장소 드롭다운과 선택 유통기한 버튼(`유통기한 선택` / 고른 날짜, 지우기 버튼)을 둡니다. 장소 기본값은 이 가구에서 같은 이름(정규화)을 마지막으로 넣은 장소(기기 등록 기록·사용 중 품목, 그 장소가 아직 있을 때), 없으면 첫 장소입니다. 유통기한은 기본 비움(기한 없음, 이전의 일괄 `+7일` 프리셋은 없앰). 기존 품목에 묶음으로 합치는 줄은 장소 대신 `기존 품목에 묶음으로 추가 · 대상`을 보여 주고, 기한 없는 품목에 합치면 기한 버튼을 숨깁니다(Phase 38). 고른 날짜가 오늘(KST)보다 이전이면 넣기 전에 `이미 지난 날짜예요` 확인(`날짜 고치기`·`그대로 넣기`, Phase 133 판정). 아래 버튼 `N개 냉장고에 넣기`는 기존 `move-to-inventory` 요청에 품목별 `location_id`·`expiry_date`를 담아 보내고, 나눠 보내기·부분 실패 안내·이미 옮김 처리(Phase 113·138·139)는 그대로입니다. 고른 장소·날짜는 회전 뒤에도 남습니다.
+
 ---
 
 ## 4. 변경 이력
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | Phase 144 — `구매한 N개 냉장고에 넣기` 시트: 품목마다 장소 드롭다운(같은 이름 지난번 장소 기본)·선택 유통기한(날짜 고르기·지우기, 지난 날짜 확인), `N개 냉장고에 넣기`, 기존 넣기 요청·부분 실패 안내 유지, 새 품목으로 넣은 항목은 기기 등록 기록에 남김 | `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 139 — `냉장고에 넣기` `409 SHOPPING_ITEM_ALREADY_MOVED`는 실제로 사라진 항목만 옮긴 것으로 세고 나머지는 실패 안내(시트 유지), 장보기 추가 키 10분 유효·시트 닫기·목록 받기 때 버림, 재생 응답은 목록 다시 받기 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase139Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt` |
 | 2026-12-15 | Phase 138 — 장보기 추가 중복 방지 키, 삭제 진행 중 막기·연결 오류 `다시 시도`, 오프라인 쓰기 바로 안내(구매 체크 대기열 제외), `냉장고에 넣기` 시간 초과 동기화·`409 SHOPPING_ITEM_ALREADY_MOVED` 성공 처리 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt` |
 | 2026-12-15 | Phase 122 — 변경 이력 표의 Phase 16 행 끝에 붙어 있던 `2026-12-14` 목록 줄(로그아웃 `정리 중` 표시)을 별도 행으로 정리(내용 변경 없음) | `docs/03-features/04-shopping-list.md` |

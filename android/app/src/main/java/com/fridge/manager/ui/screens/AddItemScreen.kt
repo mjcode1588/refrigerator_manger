@@ -164,6 +164,10 @@ import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.AddItemDraftState
+import com.fridge.manager.ui.main.FrequentItem
+import com.fridge.manager.ui.main.FrequentItemRanking
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import com.fridge.manager.ui.main.InputFieldLabels
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.semantics.contentDescription
@@ -207,6 +211,8 @@ fun AddItemScreen(
     onPhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
     /** Phase 131: `사진 찍고 AI에 보내기` — 한 장으로 품목 사진과 챗봇 공유를 함께 한다. */
     onAiSharePhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
+    /** Phase 144: 이 가구가 최근·자주 등록한 품목(최대 8개). 비어 있으면 칩 줄을 숨긴다. */
+    frequentItems: List<FrequentItem> = emptyList(),
 ) {
     // 동기화 중 보관 장소 목록이 순간적으로 비어도 폼이 사라지지 않도록 마지막 목록을 유지
     var lastNonEmptyLocations by remember { mutableStateOf(flatLocations) }
@@ -244,6 +250,7 @@ fun AddItemScreen(
                 onMergeIntoItem = onMergeIntoItem,
                 onPhotoPicked = onPhotoPicked,
                 onAiSharePhotoPicked = onAiSharePhotoPicked,
+                frequentItems = frequentItems,
             )
         }
     }
@@ -369,6 +376,7 @@ private fun AddItemForm(
     onMergeIntoItem: (FoodItem, List<LotInput>) -> Unit,
     onPhotoPicked: (Uri, String?) -> Unit,
     onAiSharePhotoPicked: (Uri, String?) -> Unit,
+    frequentItems: List<FrequentItem>,
 ) {
     val context = LocalContext.current
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -781,6 +789,15 @@ private fun AddItemForm(
                         )
                     }
                 }
+            }
+
+            // Phase 144: 자주 등록한 품목 칩(누르면 이름·분류·장소·단위·수량을 지난번 값으로, 유통기한·사진은 그대로)
+            if (frequentItems.isNotEmpty()) {
+                FrequentItemChipRow(
+                    items = frequentItems,
+                    enabled = !draft.isSubmitting,
+                    onPick = { item -> draft.applyFrequentItem(item, flatLocations.map { it.id }) },
+                )
             }
 
             // Item Name
@@ -1556,6 +1573,44 @@ private fun SameItemMergeCard(
                     .heightIn(min = 44.dp),
             ) {
                 Text(text = "기존 품목에 묶음 추가", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Phase 144: 이름 칸 위 `자주 등록한 품목` 가로 칩 줄. */
+@Composable
+private fun FrequentItemChipRow(
+    items: List<FrequentItem>,
+    enabled: Boolean,
+    onPick: (FrequentItem) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = FrequentItemRanking.TITLE,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = FreshKitchenColors.TextPrimary,
+            modifier = Modifier.semantics { heading() },
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items.forEach { item ->
+                AssistChip(
+                    onClick = { onPick(item) },
+                    enabled = enabled,
+                    label = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = FreshKitchenShapes.Pill,
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = FreshKitchenColors.SurfaceMuted,
+                        labelColor = FreshKitchenColors.TextPrimary,
+                    ),
+                    border = null,
+                )
             }
         }
     }
