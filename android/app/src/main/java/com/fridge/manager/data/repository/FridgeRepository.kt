@@ -34,6 +34,7 @@ import com.fridge.manager.core.network.AiUsageSummaryDto
 import com.fridge.manager.core.network.ApiErrorBody
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
+import com.fridge.manager.core.network.MenuFeedbackRequestDto
 import com.fridge.manager.core.network.ChangePasswordRequest
 import com.fridge.manager.core.network.UpdateMemberRoleRequest
 import com.fridge.manager.core.network.HouseholdMemberDto
@@ -99,6 +100,7 @@ import com.fridge.manager.domain.item.LotInput
 import com.fridge.manager.domain.item.LotUpdateInput
 import com.fridge.manager.domain.item.OpenLotInput
 import com.fridge.manager.domain.model.ActivityLogItem
+import com.fridge.manager.domain.model.MenuRating
 import com.fridge.manager.domain.model.AiMenuStatus
 import com.fridge.manager.domain.model.AiQuotaBucket
 import com.fridge.manager.domain.model.AiUsageBreakdown
@@ -1687,6 +1689,26 @@ class FridgeRepository @Inject constructor(
         )
     }
 
+    /**
+     * Phase 164: 메뉴 평가 저장. [rating] 이 `null` 이면 취소. 서버가 저장한 평가를 돌려준다(모르는 값이면 `null`).
+     */
+    suspend fun setMenuFeedback(
+        householdId: Long,
+        recommendationId: Long,
+        menuIndex: Int,
+        rating: MenuRating?,
+        idempotencyKey: String?,
+    ): MenuRating? {
+        val dto = apiService.setMenuFeedback(
+            householdId = householdId,
+            recommendationId = recommendationId,
+            menuIndex = menuIndex,
+            body = MenuFeedbackRequestDto(rating = rating?.wire),
+            idempotencyKey = idempotencyKey,
+        )
+        return MenuRating.fromWire(dto.rating)
+    }
+
     suspend fun submitDiagnosticReport(
         request: CreateDiagnosticReportRequest,
     ): CreateDiagnosticReportResponse = withTimeout(10_000L) {
@@ -1786,6 +1808,7 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
             youtubeTitle = menu.youtubeTitle?.trim()?.takeIf { it.isNotEmpty() },
             reasonLine = menu.reasonLine?.trim()?.takeIf { it.isNotEmpty() },
             dishType = menu.dishType?.trim()?.takeIf { it.isNotEmpty() },
+            feedback = MenuRating.fromWire(menu.feedback),
         )
     },
     createdAt = createdAt,

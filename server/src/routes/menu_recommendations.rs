@@ -28,7 +28,7 @@ use crate::ai::quota::{
 use crate::ai::schema::{
     AddMissingToShoppingResponse, AgentOutput, AiMenuStatusResponse, AiQuotaBucketStatus,
     AiUsageResponse, AiUsageRun, MenuRecommendationRequest, MenuRecommendationResponse,
-    RequestConditions, UsageSummary, parse_add_to_shopping, truncate_chars,
+    RequestConditions, ResponseMenu, UsageSummary, parse_add_to_shopping, truncate_chars,
 };
 use crate::auth::HouseholdMember;
 use crate::config::AI_MENU_STALE_RUNNING_JOB_MINUTES;
@@ -37,7 +37,7 @@ use crate::error::{AppError, AppResult, ErrorKind, REQUEST_ID, current_request_i
 use crate::extract::{ApiJson, ApiPath, ClientIp};
 use crate::params;
 use crate::rate_limit::Bucket;
-use crate::routes::menu_preferences::load_menu_history;
+use crate::routes::menu_preferences::{load_feedback_ratings, load_menu_history, menu_title_key};
 use crate::services::activity::{python_json_dumps, record_activity};
 use crate::services::categories::{lock_categories_shared, validate_category_code};
 use crate::services::household_lock::{HouseholdLockScope, lock_household};
@@ -220,13 +220,37 @@ fn usage_with_route(usage: Option<UsageSummary>, row: &RecRow) -> UsageSummary {
     usage
 }
 
+/// Phase 164: 응답할 추천들의 메뉴 이름 키에 대한 가구 평가 {title_key: rating}.
+async fn load_feedback_for_rows(
+    tx: &mut Tx,
+    household_id: i64,
+    rows: &[&RecRow],
+) -> AppResult<HashMap<String, String>> {
+    let mut keys: Vec<String> = Vec::new();
+    for row in rows {
+        if let Ok(out) = AgentOutput::from_json_str(&row.result_json) {
+            keys.extend(out.menus.iter().map(|m| menu_title_key(&m.title).1));
+        }
+    }
+    load_feedback_ratings(tx, household_id, keys).await
+}
+
 fn to_response(
     row: &RecRow,
     nickname: Option<String>,
     usage: Option<UsageSummary>,
+    feedback: &HashMap<String, String>,
 ) -> MenuRecommendationResponse {
     let parsed = AgentOutput::from_json_str(&row.result_json)
         .unwrap_or_else(|_| AgentOutput::with_menus("대한민국", vec![]));
+    let menus = parsed
+        .menus
+        .into_iter()
+        .map(|menu| ResponseMenu {
+            feedback: feedback.get(&menu_title_key(&menu.title).1).cloned(),
+            menu,
+        })
+        .collect();
     MenuRecommendationResponse {
         id: row.id,
         household_id: row.household_id,
@@ -241,7 +265,7 @@ fn to_response(
         selected_item_ids: parsed.selected_item_ids,
         selected_item_names: parsed.selected_item_names,
         fallback_notice: parsed.fallback_notice,
-        menus: parsed.menus,
+        menus,
         usage_summary: usage_with_route(usage, row),
         created_at: row.created_at,
         request_conditions: RequestConditions::from_context_json(&row.request_context_json),
@@ -963,7 +987,7 @@ async fn create_menu_recommendation(
                 .await?
                 .remove(&running.requested_by);
             tx.commit().await?;
-            let mut resp = created(to_response(&running, nickname, None));
+            let mut resp = created(to_response(&running, nickname, None, &HashMap::new()));
             resp.headers_mut().insert(
                 REUSED_JOB_HEADER,
                 axum::http::HeaderValue::from_static("true"),
@@ -1051,7 +1075,12 @@ async fn create_menu_recommendation(
             .await;
         };
         spawn_ai_job(record_id, job);
-        return Ok(created(to_response(&record_row, nickname, None)));
+        return Ok(created(to_response(
+            &record_row,
+            nickname,
+            None,
+            &HashMap::new(),
+        )));
     }
 
     // Phase 85: 동기 요청도 작업을 따로 실행하고 결과를 기다린다. 연결이 끊겨 핸들러가 취소돼도 작업은
@@ -1084,8 +1113,9 @@ async fn create_menu_recommendation(
     let summary = summarize_usage(&mut tx, &[record_id])
         .await?
         .remove(&record_id);
+    let feedback = load_feedback_for_rows(&mut tx, household_id, &[&rec]).await?;
     tx.commit().await?;
-    Ok(created(to_response(&rec, nickname, summary)))
+    Ok(created(to_response(&rec, nickname, summary, &feedback)))
 }
 
 async fn list_menu_recommendations(
@@ -1101,6 +1131,8 @@ async fn list_menu_recommendations(
     let nicknames = load_nicknames(&mut tx, &rows).await?;
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
     let mut summaries = summarize_usage(&mut tx, &ids).await?;
+    let refs: Vec<&RecRow> = rows.iter().collect();
+    let feedback = load_feedback_for_rows(&mut tx, member.household_id, &refs).await?;
     tx.commit().await?;
     let out: Vec<MenuRecommendationResponse> = rows
         .iter()
@@ -1109,6 +1141,7 @@ async fn list_menu_recommendations(
                 r,
                 nicknames.get(&r.requested_by).cloned(),
                 summaries.remove(&r.id),
+                &feedback,
             )
         })
         .collect();
@@ -1127,8 +1160,9 @@ async fn get_menu_recommendation(
         .await?
         .remove(&row.requested_by);
     let summary = summarize_usage(&mut tx, &[row.id]).await?.remove(&row.id);
+    let feedback = load_feedback_for_rows(&mut tx, member.household_id, &[&row]).await?;
     tx.commit().await?;
-    Ok(Json(to_response(&row, nickname, summary)).into_response())
+    Ok(Json(to_response(&row, nickname, summary, &feedback)).into_response())
 }
 
 async fn add_missing_ingredients_to_shopping(

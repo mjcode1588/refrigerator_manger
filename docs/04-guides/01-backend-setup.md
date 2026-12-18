@@ -429,6 +429,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 164** — 새 마이그레이션 `0020_add_menu_feedback`(빈 테이블 `menu_feedback`와 인덱스 3개, 백필 없음, 서버 시작 때 자동 적용). 주기 정리에 365일 지난 메뉴 평가 삭제 추가(새 설정 없음) | `server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/db/migrate.rs`, `server/src/jobs.rs`, `server/src/services/retention.rs` |
 | 2026-12-18 | **Phase 157** — 6.9 재설정 명령의 리프레시 토큰 폐기에 비밀번호 변경 표시(`replaced_by_id = -1`) | `server/src/admin.rs` |
 | 2026-12-18 | **Phase 154** — 6.9 비밀번호 재설정 명령 `fridge-server reset-password <아이디>`(표준 입력 한 줄, 가입과 같은 규칙·해시, 잠금 해제, 리프레시 토큰 모두 폐기, 실패 시 0이 아닌 종료 코드, `docker compose exec -T api` 예) | `server/src/admin.rs`, `server/src/main.rs` |
 | 2026-12-18 | **Phase 148** — 9.1 워커 환경 변수에 `AI_DECISION_MODE`(기본 `rules`, `model`이면 애매할 때만 결정 모델) 추가, 워커가 받는 키 41개 | `server/compose.prod.yml`, `server/.env.example`, `legacy/fastapi-server/app/core/config.py` |

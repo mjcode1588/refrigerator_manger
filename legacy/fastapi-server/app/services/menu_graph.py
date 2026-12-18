@@ -41,6 +41,13 @@ Phase 150 (algorithm 3, same rules as the Rust final verification and fast path)
 - `rerank`: `dish_type` from the shared table, `cooked_dish_types` (household cooking history of
   the last 60 days) as the last tie-breaker, then the top-two diversity swap;
 - `explain`: `양 부족 가능` appended to the reason line when it still fits 40 chars.
+
+Phase 164 (menu feedback, same rules as Rust `menu_history`):
+- worker request `disliked_menus` (menus rated `별로예요` in the last 60 days) → `build_context`
+  prompt rule `- 싫어한 메뉴(피하기): [...]` and `rerank` repeat rank 3 (behind menus cooked
+  within 3 days);
+- worker request `liked_dish_types` ({dish type: likes in the last 180 days}) → each like adds
+  `LIKED_DISH_TYPE_WEIGHT` to the `cooked_dish_types` tie-break count.
 """
 
 from __future__ import annotations
@@ -91,6 +98,9 @@ EXPIRING_SOON_DAYS = 3
 URGENCY_OPENED_BONUS = 15
 URGENCY_FREEZER_PENALTY = 30
 RECENT_MENU_MAX_TITLES = 15
+# Phase 164: Rust `LIKED_DISH_TYPE_WEIGHT`, `DISLIKED_MENU_MAX_TITLES`
+LIKED_DISH_TYPE_WEIGHT = 2
+DISLIKED_MENU_MAX_TITLES = 50
 PROMPT_TITLE_MAX_CHARS = 40
 SHORT_COOK_MINUTES = 15
 MAX_PANTRY_SEASONINGS = 12
@@ -152,6 +162,9 @@ class MenuGraphState(TypedDict, total=False):
     cook_dropped: int
     same_dish_type: str | None
     cooked_dish_types: dict[str, int]
+    # Phase 164: 최근 60일 `별로예요` 메뉴, 최근 180일 `좋아요` 메뉴 종류 수 (워커 요청)
+    disliked_menus: list[str]
+    liked_dish_types: dict[str, int]
     # rerank / explain → 최종 결과
     agent_output: MenuRecommendationAgentOutput | None
 
@@ -311,7 +324,17 @@ def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def menu_history_prompt_rules(recent: list[str], cooked: list[str], excluded: list[str]) -> str:
+def prompt_disliked_titles(disliked: list[str]) -> list[str]:
+    """Phase 164 (Rust `prompt_disliked_titles`): deduped, 15 names, 40 chars each."""
+    return [t[:PROMPT_TITLE_MAX_CHARS] for t in dedupe_titles(disliked, RECENT_MENU_MAX_TITLES)]
+
+
+def menu_history_prompt_rules(
+    recent: list[str],
+    cooked: list[str],
+    excluded: list[str],
+    disliked: list[str] | None = None,
+) -> str:
     """Same wording as Rust `menu_history_prompt_rules`."""
     rules: list[str] = []
     titles = prompt_avoid_titles(recent, cooked)
@@ -319,6 +342,12 @@ def menu_history_prompt_rules(recent: list[str], cooked: list[str], excluded: li
         rules.append(
             f"- 최근 추천한 메뉴(피하기): {_dumps(titles)} — 같은 메뉴나 이름만 조금 다른 비슷한 "
             "메뉴는 추천하지 말고 다른 메뉴를 고르세요."
+        )
+    disliked_titles = prompt_disliked_titles(list(disliked or []))
+    if disliked_titles:
+        rules.append(
+            f"- 싫어한 메뉴(피하기): {_dumps(disliked_titles)} — 가족이 별로라고 한 메뉴예요. "
+            "같은 메뉴나 이름만 조금 다른 비슷한 메뉴는 추천하지 마세요."
         )
     if excluded:
         rules.append(
@@ -371,6 +400,7 @@ def build_context(
     recently_cooked: list[str],
     avoid_ingredients: list[str],
     max_items: int,
+    disliked_menus: list[str] | None = None,
 ) -> dict[str, Any]:
     selected_ids = context_selected_ids(request_context)
     selected = [r for r in inventory if r["id"] in selected_ids]
@@ -385,7 +415,9 @@ def build_context(
         "selected_inventory": [compact_row(r) for r in selected],
         "other_inventory": [compact_row(r) for r in other],
         "avoid": avoid,
-        "context_rules": menu_history_prompt_rules(recent_menus, recently_cooked, avoid),
+        "context_rules": menu_history_prompt_rules(
+            recent_menus, recently_cooked, avoid, list(disliked_menus or [])
+        ),
     }
 
 
@@ -1254,9 +1286,17 @@ def _expiring_rows(menu: RecommendedMenu, by_id: dict[Any, dict[str, Any]]) -> l
     return out
 
 
-def repeat_rank(title: str, recent: list[str], cooked: list[str]) -> int:
-    """0 = new, 1 = overlaps a recent recommendation, 2 = cooked within 3 days."""
+def repeat_rank(
+    title: str,
+    recent: list[str],
+    cooked: list[str],
+    disliked: list[str] | None = None,
+) -> int:
+    """0 = new, 1 = overlaps a recent recommendation, 2 = cooked within 3 days,
+    3 = rated `별로예요` in the last 60 days (Phase 164)."""
     key = normalize_title(title)
+    if disliked and any(titles_overlap(key, normalize_title(t)) for t in disliked):
+        return 3
     if any(titles_overlap(key, normalize_title(t)) for t in cooked):
         return 2
     if any(titles_overlap(key, normalize_title(t)) for t in recent):
@@ -1268,6 +1308,17 @@ def _expiring_coverage(menu: RecommendedMenu, by_id: dict[Any, dict[str, Any]]) 
     return sum(max(row_urgency(r), 1) for r in _expiring_rows(menu, by_id))
 
 
+def dish_type_score(
+    dish_type: str,
+    cooked_dish_types: Mapping[str, int] | None,
+    liked_dish_types: Mapping[str, int] | None,
+) -> int:
+    """Phase 164 (Rust `MenuHistory::dish_type_score`): cooked count + likes × weight."""
+    cooked = max(int((cooked_dish_types or {}).get(dish_type, 0)), 0)
+    liked = max(int((liked_dish_types or {}).get(dish_type, 0)), 0)
+    return cooked + liked * LIKED_DISH_TYPE_WEIGHT
+
+
 def cooked_type_tiebreak(
     menus: list[RecommendedMenu],
     by_id: dict[Any, dict[str, Any]],
@@ -1276,27 +1327,35 @@ def cooked_type_tiebreak(
     recent: list[str],
     cooked: list[str],
     cooked_dish_types: Mapping[str, int] | None,
+    disliked: list[str] | None = None,
+    liked_dish_types: Mapping[str, int] | None = None,
 ) -> list[RecommendedMenu]:
     """Phase 150 (Rust `cooked_type_tiebreak`): within equal (repeat rank, selected count,
     expiring coverage when prioritizing) keys, dish types cooked more often in the last 60 days
-    come slightly earlier (stable; no history → unchanged)."""
-    if not cooked_dish_types:
+    come slightly earlier (stable; no history → unchanged).
+    Phase 164: each like of the dish type adds `LIKED_DISH_TYPE_WEIGHT` to the count."""
+    if not cooked_dish_types and not liked_dish_types:
         return list(menus)
 
     def key(mm: RecommendedMenu) -> tuple[int, int, int, int]:
-        count = cooked_dish_types.get(mm.dish_type or im.classify_dish_type(mm.title), 0)
+        count = dish_type_score(
+            mm.dish_type or im.classify_dish_type(mm.title), cooked_dish_types, liked_dish_types
+        )
         return (
-            repeat_rank(mm.title, recent, cooked),
+            repeat_rank(mm.title, recent, cooked, disliked),
             -len(mm.used_selected_items),
             -_expiring_coverage(mm, by_id) if prioritize_expiring else 0,
-            -max(int(count), 0),
+            -count,
         )
 
     return sorted(menus, key=key)
 
 
 def diversify_top_two(
-    menus: list[RecommendedMenu], recent: list[str], cooked: list[str]
+    menus: list[RecommendedMenu],
+    recent: list[str],
+    cooked: list[str],
+    disliked: list[str] | None = None,
 ) -> list[RecommendedMenu]:
     """Phase 150 (Rust `diversify_top_two`): when the first two menus share a known dish type,
     the first later menu of another type with the same repeat rank and the same number of
@@ -1308,13 +1367,13 @@ def diversify_top_two(
     first, second = menus[0].dish_type, menus[1].dish_type
     if first is None or first == other or first != second:
         return list(menus)
-    rank = repeat_rank(menus[1].title, recent, cooked)
+    rank = repeat_rank(menus[1].title, recent, cooked, disliked)
     selected = len(menus[1].used_selected_items)
     for j in range(2, len(menus)):
         cand = menus[j]
         if (
             cand.dish_type != first
-            and repeat_rank(cand.title, recent, cooked) == rank
+            and repeat_rank(cand.title, recent, cooked, disliked) == rank
             and len(cand.used_selected_items) == selected
         ):
             out = list(menus)
@@ -1333,6 +1392,8 @@ def rerank(
     cooked: list[str],
     fallback_notice: str | None,
     cooked_dish_types: Mapping[str, int] | None = None,
+    disliked: list[str] | None = None,
+    liked_dish_types: Mapping[str, int] | None = None,
 ) -> tuple[list[RecommendedMenu], str | None]:
     """Selected-first (and expiring coverage when prioritizing), then repeats to the back.
     Phase 150: `dish_type` on every menu, cooked-type tie-breaker, top-two diversity."""
@@ -1354,8 +1415,8 @@ def rerank(
         and any(not mm.used_selected_items for mm in ordered)
     ):
         fallback_notice = DEFAULT_FALLBACK_NOTICE
-    if recent or cooked:
-        ordered.sort(key=lambda mm: repeat_rank(mm.title, recent, cooked))
+    if recent or cooked or disliked:
+        ordered.sort(key=lambda mm: repeat_rank(mm.title, recent, cooked, disliked))
     ordered = cooked_type_tiebreak(
         ordered,
         by_id,
@@ -1363,8 +1424,10 @@ def rerank(
         recent=recent,
         cooked=cooked,
         cooked_dish_types=cooked_dish_types,
+        disliked=disliked,
+        liked_dish_types=liked_dish_types,
     )
-    return diversify_top_two(ordered, recent, cooked), fallback_notice
+    return diversify_top_two(ordered, recent, cooked, disliked), fallback_notice
 
 
 def _d_label(days: int) -> str:
@@ -1532,6 +1595,7 @@ def compile_menu_graph(
             recently_cooked=list(state.get("recently_cooked") or []),
             avoid_ingredients=list(state.get("avoid_ingredients") or []),
             max_items=max_inventory_items,
+            disliked_menus=list(state.get("disliked_menus") or []),
         )
 
     def node_generate(state: MenuGraphState) -> dict[str, Any]:
@@ -1547,6 +1611,7 @@ def compile_menu_graph(
                     m.title,
                     list(state.get("recent_menus") or []),
                     list(state.get("recently_cooked") or []),
+                    list(state.get("disliked_menus") or []),
                 )
             ]
             feedback = regenerate_feedback(
@@ -1676,6 +1741,8 @@ def compile_menu_graph(
             cooked=list(state.get("recently_cooked") or []),
             fallback_notice=state.get("fallback_notice"),
             cooked_dish_types=dict(state.get("cooked_dish_types") or {}),
+            disliked=list(state.get("disliked_menus") or []),
+            liked_dish_types=dict(state.get("liked_dish_types") or {}),
         )
         return {"kept_menus": menus, "fallback_notice": notice}
 

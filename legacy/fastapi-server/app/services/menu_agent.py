@@ -2065,6 +2065,8 @@ def _run_live_langgraph_deepagent(
     Phase 146: `history` carries `recent_menus`, `recently_cooked` and `avoid_ingredients`
     (Rust worker request) for the graph's build_context / policy_filter / rerank nodes.
     Phase 150: it also carries `cooked_dish_types` ({dish type: count}, rerank tie-breaker).
+    Phase 164: and `disliked_menus` (prompt rule, repeat rank 3) and `liked_dish_types`
+    ({dish type: likes}, added to the tie-breaker × `LIKED_DISH_TYPE_WEIGHT`).
 
     Phase 148: the graph's `route_decision` node picks `lite` / `standard` / `deep`
     (`AI_DECISION_MODE`), price research runs after `rerank` only for missing ingredients of the
@@ -2269,6 +2271,8 @@ def _run_live_langgraph_deepagent(
                 "recently_cooked": list(hist.get("recently_cooked") or []),
                 "avoid_ingredients": list(hist.get("avoid_ingredients") or []),
                 "cooked_dish_types": dict(hist.get("cooked_dish_types") or {}),
+                "disliked_menus": list(hist.get("disliked_menus") or []),
+                "liked_dish_types": dict(hist.get("liked_dish_types") or {}),
                 "notices": [],
                 "route": None,
                 "agent_output": None,

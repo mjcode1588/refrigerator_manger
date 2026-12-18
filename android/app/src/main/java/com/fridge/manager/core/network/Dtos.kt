@@ -507,6 +507,8 @@ data class RecommendedMenuDto(
     @SerialName("reason_line") val reasonLine: String? = null,
     // Phase 151: Phase 150 서버 메뉴 종류(국물·볶음·구이·조림·무침/나물·면·밥·전·샐러드·기타, 없으면 키 없음)
     @SerialName("dish_type") val dishType: String? = null,
+    // Phase 164: 이 가구의 메뉴 평가(`LIKE`/`DISLIKE`, 평가가 없거나 옛 서버는 키 없음)
+    val feedback: String? = null,
 )
 
 /** Phase 149: `GET/PUT /households/{id}/menu-preferences` 응답(Phase 145). */
@@ -520,6 +522,23 @@ data class MenuPreferencesDto(
 @Serializable
 data class UpdateMenuPreferencesRequestDto(
     @SerialName("avoid_ingredients") val avoidIngredients: List<String>,
+)
+
+/**
+ * Phase 164: `PUT .../menu-recommendations/{rid}/menus/{index}/feedback` 본문. `rating` 은 `LIKE`·`DISLIKE`·`null`(취소).
+ * 기본값을 두지 않아 `null` 도 항상 `{"rating":null}` 로 보낸다.
+ */
+@Serializable
+data class MenuFeedbackRequestDto(
+    val rating: String?,
+)
+
+/** Phase 164: 메뉴 평가 저장 응답. */
+@Serializable
+data class MenuFeedbackDto(
+    @SerialName("menu_title") val menuTitle: String = "",
+    val rating: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
 )
 
 /** Phase 149: `POST .../menu-recommendations/{rid}/menus/{index}/cooked` 응답(새 기록 `201`, 같은 날 이미 기록 `200`). */

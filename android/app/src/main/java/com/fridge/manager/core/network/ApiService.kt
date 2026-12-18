@@ -378,6 +378,16 @@ interface ApiService {
         @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): MenuCookedEventDto
 
+    /** Phase 164: 메뉴 평가 저장(`LIKE`·`DISLIKE`, `null` 이면 취소). [menuIndex]는 서버 `menus` 배열 위치. */
+    @PUT("households/{householdId}/menu-recommendations/{recommendationId}/menus/{menuIndex}/feedback")
+    suspend fun setMenuFeedback(
+        @Path("householdId") householdId: Long,
+        @Path("recommendationId") recommendationId: Long,
+        @Path("menuIndex") menuIndex: Int,
+        @Body body: MenuFeedbackRequestDto,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
+    ): MenuFeedbackDto
+
     @POST("diagnostics/reports")
     suspend fun submitDiagnosticReport(
         @Body body: CreateDiagnosticReportRequest,

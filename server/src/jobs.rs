@@ -79,6 +79,17 @@ pub async fn run_cleanup_once(state: &AppState) {
         Ok(_) => {}
         Err(e) => tracing::error!("Menu cooked event retention cleanup failed: {e}"),
     }
+    // Phase 164: 365일 지난 메뉴 평가
+    match crate::services::retention::cleanup_old_menu_feedback(
+        &state.db,
+        crate::routes::menu_preferences::MENU_FEEDBACK_RETENTION_DAYS,
+    )
+    .await
+    {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} old menu feedback row(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Menu feedback retention cleanup failed: {e}"),
+    }
     // Phase 137: 보존 시간이 지난 생성 요청 중복 방지 키 (0 이하면 끔, 500행씩 나눠 삭제)
     match crate::idempotency::cleanup_expired_idempotency_keys(
         &state.db,

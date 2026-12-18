@@ -660,6 +660,6 @@ async fn migration_0019_creates_tables_and_indexes() {
     tx.commit().await.unwrap();
     assert_eq!(
         fridge_server::db::migrate::head_revision(),
-        "0019_add_menu_prefs_cooked"
+        "0020_add_menu_feedback"
     );
 }

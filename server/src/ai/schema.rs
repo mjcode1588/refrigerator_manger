@@ -933,6 +933,15 @@ pub struct AiUsageResponse {
     pub recent_runs: Vec<AiUsageRun>,
 }
 
+/// Phase 164: 응답 메뉴 = 저장한 메뉴 + 이 가구의 평가(`LIKE`/`DISLIKE`, 응답 때 계산, 없으면 생략).
+#[derive(Debug, Clone, Serialize)]
+pub struct ResponseMenu {
+    #[serde(flatten)]
+    pub menu: RecommendedMenu,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MenuRecommendationResponse {
     pub id: i64,
@@ -948,7 +957,7 @@ pub struct MenuRecommendationResponse {
     pub selected_item_ids: Vec<i64>,
     pub selected_item_names: Vec<String>,
     pub fallback_notice: Option<String>,
-    pub menus: Vec<RecommendedMenu>,
+    pub menus: Vec<ResponseMenu>,
     pub usage_summary: UsageSummary,
     #[serde(with = "crate::time::serde_dt")]
     pub created_at: DateTime<Utc>,

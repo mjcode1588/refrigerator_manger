@@ -20,6 +20,12 @@
 //!   최근 60일 자주 해 먹는 종류(`cooked_dish_types`)를 마지막 동점 처리로, 위 두 메뉴가 같은 종류면 같은
 //!   반복 등급·같은 고른 재료 수의 다른 종류 메뉴 하나를 둘째로 올린다.
 //! - 양 부족(`insufficient`) 보유 재료가 있으면 이유 줄 끝에 `양 부족 가능`(40자 안일 때만).
+//!
+//! Phase 164 (메뉴 평가 반영, 워커 LangGraph `build_context`·`rerank` 와 같은 규칙):
+//! - 최근 60일 `별로예요` 메뉴(최대 50개)와 이름이 겹치면 반복 등급 3(3일 안에 요리한 메뉴보다 뒤),
+//!   프롬프트에 `싫어한 메뉴(피하기)` 규칙.
+//! - 최근 180일 `좋아요` 메뉴 종류는 자주 해 먹는 종류 동점 처리 횟수에 평가 하나당
+//!   [`LIKED_DISH_TYPE_WEIGHT`]만큼 더한다.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -48,6 +54,16 @@ pub const SHORT_COOK_MINUTES: i64 = 15;
 pub const COOKED_DISH_TYPE_DAYS: i64 = 60;
 /// Phase 150: 자주 해 먹는 종류를 셀 때 읽는 기록 수 상한.
 pub const COOKED_DISH_TYPE_MAX_ROWS: i64 = 200;
+/// Phase 164: `별로예요` 메뉴를 피하는 기간(일).
+pub const DISLIKED_MENU_DAYS: i64 = 60;
+/// Phase 164: 읽는 `별로예요` 메뉴 이름 수 상한.
+pub const DISLIKED_MENU_MAX_TITLES: usize = 50;
+/// Phase 164: `좋아요` 메뉴 종류를 셀 때 보는 기간(일).
+pub const LIKED_DISH_TYPE_DAYS: i64 = 180;
+/// Phase 164: `좋아요` 메뉴 종류를 셀 때 읽는 평가 수 상한.
+pub const LIKED_DISH_TYPE_MAX_ROWS: i64 = 200;
+/// Phase 164: `좋아요` 하나가 자주 해 먹는 종류 동점 처리 횟수에 더하는 값.
+pub const LIKED_DISH_TYPE_WEIGHT: i64 = 2;
 /// Phase 150: 조리 시간 초과 기준 C > M × 12/10 (그리고 C > M + 10).
 const COOK_TIME_RATIO_TENTHS: i64 = 12;
 const COOK_TIME_MARGIN_MINUTES: i64 = 10;
@@ -67,6 +83,29 @@ pub struct MenuHistory {
     pub avoid_ingredients: Vec<String>,
     /// Phase 150: 최근 60일 `요리했어요` 기록(최대 200개)의 메뉴 종류별 횟수 (`기타` 제외)
     pub cooked_dish_types: BTreeMap<String, i64>,
+    /// Phase 164: 최근 60일 `별로예요` 메뉴 이름 (최근 것부터, 최대 50개)
+    pub disliked_titles: Vec<String>,
+    /// Phase 164: 최근 180일 `좋아요` 메뉴의 종류별 평가 수 (`기타` 제외)
+    pub liked_dish_types: BTreeMap<String, i64>,
+}
+
+impl MenuHistory {
+    /// Phase 164: 동점 처리에 쓰는 종류 점수 = 요리 횟수 + 좋아요 수 × [`LIKED_DISH_TYPE_WEIGHT`].
+    pub fn dish_type_score(&self, dish_type: &str) -> i64 {
+        let cooked = self
+            .cooked_dish_types
+            .get(dish_type)
+            .copied()
+            .unwrap_or(0)
+            .max(0);
+        let liked = self
+            .liked_dish_types
+            .get(dish_type)
+            .copied()
+            .unwrap_or(0)
+            .max(0);
+        cooked.saturating_add(liked.saturating_mul(LIKED_DISH_TYPE_WEIGHT))
+    }
 }
 
 /// Phase 150: 메뉴 이름들을 종류별로 센다 (`기타` 는 세지 않음).
@@ -136,14 +175,16 @@ where
     out
 }
 
-/// 반복 등급: 0 = 새 메뉴, 1 = 최근 추천과 겹침, 2 = 3일 안에 요리함.
+/// 반복 등급: 0 = 새 메뉴, 1 = 최근 추천과 겹침, 2 = 3일 안에 요리함, 3 = 최근 60일 `별로예요`(Phase 164).
 pub fn repeat_rank(title: &str, history: &MenuHistory) -> u8 {
     let key = normalize_title(title);
     let hit = |list: &[String]| {
         list.iter()
             .any(|t| titles_overlap(&key, &normalize_title(t)))
     };
-    if hit(&history.cooked_titles) {
+    if hit(&history.disliked_titles) {
+        3
+    } else if hit(&history.cooked_titles) {
         2
     } else if hit(&history.recent_titles) {
         1
@@ -157,7 +198,10 @@ pub fn reorder_for_repeats(
     menus: Vec<RecommendedMenu>,
     history: &MenuHistory,
 ) -> Vec<RecommendedMenu> {
-    if history.recent_titles.is_empty() && history.cooked_titles.is_empty() {
+    if history.recent_titles.is_empty()
+        && history.cooked_titles.is_empty()
+        && history.disliked_titles.is_empty()
+    {
         return menus;
     }
     let mut ranked: Vec<(u8, RecommendedMenu)> = menus
@@ -502,18 +546,13 @@ pub fn cooked_type_tiebreak(
     history: &MenuHistory,
     prioritize_expiring: bool,
 ) -> Vec<RecommendedMenu> {
-    if history.cooked_dish_types.is_empty() {
+    if history.cooked_dish_types.is_empty() && history.liked_dish_types.is_empty() {
         return menus;
     }
     let mut keyed: Vec<((u8, i64, i64, i64), RecommendedMenu)> = menus
         .into_iter()
         .map(|m| {
-            let count = history
-                .cooked_dish_types
-                .get(menu_dish_type(&m))
-                .copied()
-                .unwrap_or(0)
-                .max(0);
+            let count = history.dish_type_score(menu_dish_type(&m));
             let coverage = if prioritize_expiring {
                 expiring_coverage(&m, inventory)
             } else {
@@ -603,6 +642,17 @@ pub fn prompt_avoid_titles(history: &MenuHistory) -> Vec<String> {
     .collect()
 }
 
+/// Phase 164: 프롬프트에 넣는 `별로예요` 메뉴 이름 (중복 없이 15개, 각 40자).
+pub fn prompt_disliked_titles(history: &MenuHistory) -> Vec<String> {
+    dedupe_titles(
+        history.disliked_titles.iter().map(String::as_str),
+        RECENT_MENU_MAX_TITLES,
+    )
+    .into_iter()
+    .map(|t| truncate_chars(&t, PROMPT_TITLE_MAX_CHARS))
+    .collect()
+}
+
 /// 프롬프트 추가 규칙 (없으면 빈 문자열). 이름은 JSON 배열로 넣어 따옴표 안에 둔다.
 pub fn menu_history_prompt_rules(history: &MenuHistory, excluded: &[String]) -> String {
     let mut rules: Vec<String> = Vec::new();
@@ -611,6 +661,13 @@ pub fn menu_history_prompt_rules(history: &MenuHistory, excluded: &[String]) -> 
         rules.push(format!(
             "- 최근 추천한 메뉴(피하기): {} — 같은 메뉴나 이름만 조금 다른 비슷한 메뉴는 추천하지 말고 다른 메뉴를 고르세요.",
             python_json_dumps(&Value::from(titles))
+        ));
+    }
+    let disliked = prompt_disliked_titles(history);
+    if !disliked.is_empty() {
+        rules.push(format!(
+            "- 싫어한 메뉴(피하기): {} — 가족이 별로라고 한 메뉴예요. 같은 메뉴나 이름만 조금 다른 비슷한 메뉴는 추천하지 마세요.",
+            python_json_dumps(&Value::from(disliked))
         ));
     }
     if !excluded.is_empty() {
@@ -1050,6 +1107,83 @@ mod tests {
         // 기록이 없으면 그대로
         let (out, _) = algo(menus(), &[], &MenuHistory::default(), None);
         assert_eq!(titles(&out.menus), ["김치찌개", "제육볶음", "감자조림"]);
+    }
+
+    #[test]
+    fn phase164_disliked_menus_go_behind_cooked_menus() {
+        let menus = vec![
+            named("김치찌개"),
+            named("계란말이"),
+            named("두부조림"),
+            named("감자볶음"),
+        ];
+        let history = MenuHistory {
+            recent_titles: vec!["감자볶음".into()],
+            cooked_titles: vec!["두부 조림".into()],
+            disliked_titles: vec!["돼지고기 김치찌개".into()],
+            ..Default::default()
+        };
+        assert_eq!(repeat_rank("김치찌개", &history), 3);
+        assert_eq!(repeat_rank("두부조림", &history), 2);
+        let (out, _) = algo(menus, &[], &history, None);
+        assert_eq!(
+            titles(&out.menus),
+            ["계란말이", "감자볶음", "두부조림", "김치찌개"]
+        );
+
+        // 별로예요만 있어도 뒤로 (다른 기록이 없어도 정렬)
+        let only = MenuHistory {
+            disliked_titles: vec!["계란말이".into()],
+            ..Default::default()
+        };
+        let out = reorder_for_repeats(vec![named("계란말이"), named("감자볶음")], &only);
+        assert_eq!(titles(&out), ["감자볶음", "계란말이"]);
+    }
+
+    #[test]
+    fn phase164_liked_dish_types_add_to_tiebreak() {
+        let menus = || vec![named("김치찌개"), named("제육볶음"), named("감자조림")];
+        // 좋아요만: 볶음 좋아요 1개 → 점수 2
+        let history = MenuHistory {
+            liked_dish_types: [("볶음".to_string(), 1)].into_iter().collect(),
+            ..Default::default()
+        };
+        let (out, _) = algo(menus(), &[], &history, None);
+        assert_eq!(titles(&out.menus), ["제육볶음", "김치찌개", "감자조림"]);
+
+        // 요리 3번(조림) < 요리 1번 + 좋아요 2개(볶음, 1 + 4 = 5)
+        let history = MenuHistory {
+            cooked_dish_types: [("조림".to_string(), 3), ("볶음".to_string(), 1)]
+                .into_iter()
+                .collect(),
+            liked_dish_types: [("볶음".to_string(), 2)].into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(history.dish_type_score("볶음"), 5);
+        let (out, _) = algo(menus(), &[], &history, None);
+        assert_eq!(titles(&out.menus)[0], "제육볶음");
+
+        // 반복 등급(별로예요)이 먼저
+        let history = MenuHistory {
+            liked_dish_types: [("볶음".to_string(), 5)].into_iter().collect(),
+            disliked_titles: vec!["제육볶음".into()],
+            ..Default::default()
+        };
+        let (out, _) = algo(menus(), &[], &history, None);
+        assert_eq!(titles(&out.menus)[2], "제육볶음");
+    }
+
+    #[test]
+    fn phase164_prompt_rule_lists_disliked_menus() {
+        let history = MenuHistory {
+            disliked_titles: vec!["오이무침".into(), "오이 무침".into()],
+            ..Default::default()
+        };
+        let rules = menu_history_prompt_rules(&history, &[]);
+        assert!(
+            rules.starts_with("- 싫어한 메뉴(피하기): [\"오이무침\"]"),
+            "{rules}"
+        );
     }
 
     #[test]

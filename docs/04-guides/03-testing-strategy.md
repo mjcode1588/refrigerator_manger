@@ -852,6 +852,12 @@ cd server && cargo test
 - **정답 추가 방법**: 두 파일에 같은 줄을 넣고(한 줄에 한 항목) 서버 `cargo test --test phase163_golden`·워커 `pytest tests/test_phase163_worker_golden.py`로 확인. 틀리면 공유 표를 고치고 두 JSON을 같은 내용으로 둡니다.
 - **실행**: 서버 SQLite·PostgreSQL 각 495개, 워커 지정 테스트 304개(8개 파일).
 
+### 3.82 메뉴 평가 저장·추천 반영·평가 버튼 (Phase 164, 서버·워커·Android)
+- **서버 통합** `server/tests/phase164_menu_feedback.rs`(SQLite·PostgreSQL 모두): `PUT .../feedback` 좋아요 → 다른 구성원 별로예요(같은 행 덮어쓰기) → `null` 취소 두 번(행 삭제, 다시 `200`), 본문 검증 `422`; 다른 가구 `404`·구성원 아님 `403`·로그인 없음 `401`·없는 순번 `404 MENU_NOT_FOUND`·완료되지 않은 추천 `400`; 상세·목록·생성 응답 메뉴별 `feedback`; 다음 추천 순서(별로예요 등급 3이 요리했어요 등급 2보다 뒤, 좋아요 종류 동점 앞)와 `load_menu_history`의 `disliked_titles`·`liked_dish_types`; 365일 보존 정리; 마이그레이션 `0020` 테이블·인덱스. 워커 요청 키 목록(`ai_py_worker.rs`)에 `disliked_menus`·`liked_dish_types`.
+- **서버 단위** `menu_history.rs`: 등급 3 정렬, 좋아요 +2 동점 처리(`dish_type_score`), 프롬프트 `싫어한 메뉴(피하기)` 문구.
+- **워커** `tests/test_phase164_worker_feedback.py`: Rust 상수·문구 일치, `repeat_rank` 3, `rerank` 결과가 Rust 단위 테스트와 같음, `build_context`·그래프 프롬프트, 요청 필드 선택·상한.
+- **Android** `Phase164PoliciesTest`(토글·취소, 문구, 위치 모를 때 막기, 화면 값 우선순위, 되돌리기·마지막 탭만 반영), `Phase164RepositoryTest`(MockWebServer: `PUT` 경로·본문 `{"rating":"DISLIKE"}`·`{"rating":null}`·`Idempotency-Key`, 응답 메뉴 `feedback` 읽기), `Phase164MenuFeedbackScreenTest`(글꼴 1.0·2.0: 버튼 48dp 이상·화면 안·큰 글씨 세로 쌓기·`selected` 상태·다시 누르면 취소, 펼친 카드의 서버 평가 표시와 콜백 위치).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -929,6 +935,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 164 반영(서버·워커·Android)** — 3.82절 신설(서버 `phase164_menu_feedback.rs` 5개·단위 3개, 워커 `test_phase164_worker_feedback.py` 8개, Android `Phase164PoliciesTest` 7개·`Phase164RepositoryTest` 3개·`Phase164MenuFeedbackScreenTest` 4개). 서버 SQLite·PostgreSQL 각 503개, 워커 312개, Android 1033개 통과. (`server/tests/phase164_menu_feedback.rs`, `legacy/fastapi-server/tests/test_phase164_worker_feedback.py`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase164PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase164RepositoryTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase164MenuFeedbackScreenTest.kt`)
 - **2026-12-18**: **Phase 163 반영(서버·워커)** — 3.81절 신설(재료 매칭 297쌍·기본 양념 55개·메뉴 종류 203개 정답 세트, 서버 `phase163_golden.rs` 3개·워커 `test_phase163_worker_golden.py` 14개, 정확도 77.2%·87.3%·80.8% → 100%). 서버 SQLite·PostgreSQL 각 495개, 워커 304개 통과. (`server/tests/phase163_golden.rs`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py`)
 - **2026-12-18**: **Phase 162 반영(Android)** — 3.80절 신설(나머지 화면 화면 테스트: `Phase162RemainingScreensTest` 14개·`Phase162SheetsTest` 8개 — 로그인·가입·초대 코드, 설정 첫 화면, 품목 수정 창, 장보기→냉장고 시트, 추천 조건 창, AI로 등록; 고친 버그 없음). Android 1019개 통과. (`android/app/src/test/java/com/fridge/manager/ui/screens/Phase162RemainingScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162SheetsTest.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`)
 - **2026-12-18**: **Phase 161 반영(Android)** — 3.79절 신설(주요 화면 화면 테스트: `Phase161MainScreensTest` 14개·`Phase161MenuAndSettingsTest` 12개 — 재고 줄·상세 묶음 줄, 새 품목 등록, 오늘 메뉴 카드·냉장고만 안내 카드, 활동 기록 줄, 보관 장소·분류 관리 시트; 도우미 `assertTextsFit`·`assertSingleLineFitsOrEllipsized`; 메뉴 재료 칩 큰 글씨 잘림 1건 수정). Android 997개 통과. (`android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MainScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MenuAndSettingsTest.kt`)

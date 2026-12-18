@@ -2150,6 +2150,10 @@ pub async fn build_worker_request(
         "avoid_ingredients": worker_name_list(input.excluded),
         // Phase 150: 최근 60일 요리 기록의 메뉴 종류 빈도 (워커 `rerank` 마지막 동점 처리, 옛 워커는 무시)
         "cooked_dish_types": input.history.cooked_dish_types,
+        // Phase 164: 최근 60일 `별로예요` 메뉴(최대 50개)와 최근 180일 `좋아요` 메뉴 종류 수
+        // (워커 `build_context` 프롬프트·`rerank` 등급 3·동점 처리, 옛 워커는 무시)
+        "disliked_menus": worker_name_list(&input.history.disliked_titles),
+        "liked_dish_types": input.history.liked_dish_types,
     }))
 }
 

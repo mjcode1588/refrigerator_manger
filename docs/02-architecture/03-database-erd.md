@@ -228,6 +228,8 @@ erDiagram
     households ||--o| household_menu_preferences : "avoids"
     households ||--o{ menu_cooked_events : "cooked"
     menu_recommendations ||--o{ menu_cooked_events : "from"
+    households ||--o{ menu_feedback : "rates"
+    menu_recommendations ||--o{ menu_feedback : "from"
 
     household_menu_preferences {
         BIGINT household_id PK, FK
@@ -246,6 +248,20 @@ erDiagram
         DATE cooked_date
         BIGINT cooked_by FK
         TIMESTAMPTZ cooked_at
+    }
+
+    menu_feedback {
+        BIGINT id PK
+        BIGINT household_id FK
+        BIGINT recommendation_id FK
+        INTEGER menu_index
+        VARCHAR menu_title
+        VARCHAR title_key
+        VARCHAR dish_type
+        VARCHAR rating
+        BIGINT rated_by FK
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
     }
 ```
 
@@ -334,6 +350,11 @@ erDiagram
 - `household_menu_preferences`: 가구당 한 행(`household_id` PK, FK → `households.id` `ON DELETE CASCADE`). `avoid_ingredients`(`TEXT`, JSON 문자열 배열 — 정리 뒤 최대 20개·각 50자), `updated_at`, `updated_by`(FK → `users.id`, `ON DELETE SET NULL`). `PUT`은 `INSERT … ON CONFLICT (household_id) DO UPDATE`로 덮어씁니다. 행이 없으면 빈 목록으로 봅니다.
 - `menu_cooked_events`: `id`, `household_id`(FK `CASCADE`), `recommendation_id`(FK → `menu_recommendations.id`, `SET NULL`), `menu_index`(`INTEGER`), `menu_title`(`VARCHAR(150)`), `title_key`(`VARCHAR(150)`, 정규화 메뉴 이름 — 소문자·괄호 안 제거·글자와 숫자만), `cooked_date`(`DATE`, KST), `cooked_by`(FK → `users.id`, `SET NULL`), `cooked_at`(`TIMESTAMPTZ`). `UQ(household_id, title_key, cooked_date)`로 같은 날 같은 메뉴는 한 번(기록 API는 가구 잠금 `MenuCooked` 뒤 먼저 찾아 있으면 그 행을 돌려줌). 180일 지난 행은 주기 정리 작업이 500행씩 지웁니다.
 
+### 4.6.2 `menu_feedback` (메뉴 평가 좋아요·별로예요, Phase 164)
+- 마이그레이션 `0020_add_menu_feedback` (테이블·인덱스 추가만).
+- `id`, `household_id`(FK `CASCADE`), `recommendation_id`(FK → `menu_recommendations.id`, `SET NULL`), `menu_index`(`INTEGER`), `menu_title`(`VARCHAR(150)`), `title_key`(`VARCHAR(150)`, `menu_cooked_events`와 같은 정규화), `dish_type`(`VARCHAR(20)`, 선택), `rating`(`VARCHAR(10)`, `LIKE`·`DISLIKE`), `rated_by`(FK → `users.id`, `SET NULL`), `created_at`, `updated_at`(`TIMESTAMPTZ`).
+- `UQ(household_id, title_key)`: 가구+메뉴 이름 키당 마지막 평가 하나(`INSERT ... ON CONFLICT DO UPDATE`, 취소는 행 삭제). `updated_at`이 365일 지난 행은 주기 정리 작업이 500행씩 지웁니다.
+
 ### 4.7 `diagnostic_reports` (원격 진단 리포트 — 14일 자동 만료, Phase 18)
 - `id` (PK), `user_id` (FK → `users.id`, `ON DELETE CASCADE`), `app_version` (`String(64)`), `device_model` (`String(100)`), `android_version` (`String(32)`), `event_count` (`Integer`), `summary` (`String(300)`), `payload_text` (`Text`, 요청은 1~65,536자, 민감정보 마스킹 후 `DIAGNOSTIC_REPORT_MAX_CHARS`(기본 32,768자)로 잘라 저장), `created_at` (`TIMESTAMPTZ`), `expires_at` (`TIMESTAMPTZ`, 기본 `created_at + 14일`).
 - 인덱스: `(created_at)`, `(expires_at)` — 최신 리포트 조회 및 주기적 만료 정리 최적화.
@@ -402,6 +423,9 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | `menu_cooked_events` | `UQ(household_id, title_key, cooked_date)` (`ux_menu_cooked_events_daily`) | 같은 날 같은 메뉴 한 번 (Phase 145) |
 | `menu_cooked_events` | `(household_id, cooked_at)` (`ix_menu_cooked_events_household_cooked`) | 가구 최근 3일 요리 기록 조회(반복 회피) (Phase 145) |
 | `menu_cooked_events` | `(cooked_at)` (`ix_menu_cooked_events_cooked_at`) | 180일 보존 정리 (Phase 145) |
+| `menu_feedback` | `UQ(household_id, title_key)` (`ux_menu_feedback_title`) | 가구+메뉴당 마지막 평가 한 행 (Phase 164) |
+| `menu_feedback` | `(household_id, updated_at)` (`ix_menu_feedback_household_updated`) | 최근 60일 별로예요·180일 좋아요 조회 (Phase 164) |
+| `menu_feedback` | `(updated_at)` (`ix_menu_feedback_updated_at`) | 365일 보존 정리 (Phase 164) |
 | `activity_logs` | `(household_id, created_at)` | 가구별 최신 변경 이력 조회 |
 | `ai_usage_logs` | `(provider, created_at)` | 버킷별 당일(리셋 주기) 서버 전체 무료 한도 사용량 집계 |
 | `ai_usage_logs` | `(household_id, created_at)` | 가구별 최근 AI 사용 내역 조회 (`/usage`의 `recent_runs`) |
@@ -435,3 +459,4 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 | 2026-12-16 | **Phase 141** — 인덱스 `items (household_id, status, COALESCE(finished_at, updated_at), id)`(`ix_items_household_status_finished`)·부분 인덱스 `menu_recommendations (household_id, created_at) WHERE status = 'RUNNING'`(`ix_menu_recommendations_running`), 마이그레이션 `0018_add_items_finished_ix`(인덱스만, 백필 없음) | `server/migrations/{postgres,sqlite}/0018_add_items_finished_ix.sql`, `server/src/db/migrate.rs` |
 | 2026-12-15 | **Phase 137** — `idempotency_keys` 테이블(생성 요청 중복 방지 키, 처음 성공 응답 저장), 인덱스 `UQ(user_id, scope, idempotency_key)`·`(created_at)`, 마이그레이션 `0017_add_idempotency_keys` | `server/migrations/{postgres,sqlite}/0017_add_idempotency_keys.sql`, `server/src/idempotency.rs` |
 | 2026-12-18 | **Phase 145** — `household_menu_preferences`(가구 못 먹는 재료 JSON 배열)·`menu_cooked_events`(요리했어요 기록, `UQ(household_id, title_key, cooked_date)`·`(household_id, cooked_at)`·`(cooked_at)`, 180일 보존) 테이블, 마이그레이션 `0019_add_menu_prefs_cooked` | `server/migrations/{postgres,sqlite}/0019_add_menu_prefs_cooked.sql`, `server/src/db/migrate.rs` |
+| 2026-12-18 | **Phase 164** — `menu_feedback`(메뉴 평가 `LIKE`·`DISLIKE`, `UQ(household_id, title_key)`·`(household_id, updated_at)`·`(updated_at)`, 365일 보존) 테이블, 마이그레이션 `0020_add_menu_feedback` | `server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/db/migrate.rs` |

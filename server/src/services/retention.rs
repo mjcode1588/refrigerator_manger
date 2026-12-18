@@ -82,3 +82,17 @@ pub async fn cleanup_old_menu_cooked_events(db: &Db, retention_days: i64) -> App
     )
     .await
 }
+
+/// Phase 164: `updated_at` 이 `retention_days` 보다 오래된 메뉴 평가를 지운다 (0 이하면 아무것도 하지 않음).
+pub async fn cleanup_old_menu_feedback(db: &Db, retention_days: i64) -> AppResult<u64> {
+    let Some(cutoff) = cutoff_for(retention_days) else {
+        return Ok(0);
+    };
+    delete_in_batches(
+        db,
+        "DELETE FROM menu_feedback WHERE id IN \
+         (SELECT id FROM menu_feedback WHERE updated_at < $1 ORDER BY id LIMIT $2)",
+        cutoff,
+    )
+    .await
+}

@@ -2103,10 +2103,14 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 164: 메뉴 평가 반영 — 좋아요·별로예요를 다음 추천에 (서버·워커·Android)
 2026-12-18 AI 추천 개인화 다음 단계입니다. 지금은 요리했어요 기록만 쓰고, 마음에 들지 않은 메뉴를 알릴 방법이 없음.
-- [ ] **평가 저장(중간)**: 마이그레이션 `0020`에 `menu_feedback`(가구·추천·메뉴 순번·메뉴 이름 키·종류·평가 `LIKE`/`DISLIKE`·누가·언제, 가구+메뉴 이름 키당 마지막 평가 하나), `PUT /households/{id}/menu-recommendations/{rid}/menus/{index}/feedback`(`{"rating":"LIKE"|"DISLIKE"|null}`, null은 취소), 보존 정리 365일
-- [ ] **추천 반영(중간)**: 별로예요 메뉴는 60일 동안 반복 회피보다 강하게 뒤로(프롬프트 `싫어한 메뉴(피하기)`에도), 좋아요 메뉴 종류는 자주 해 먹는 종류처럼 같은 점수대에서 살짝 앞으로 — Rust 최종 단계와 LangGraph 노드(요청 `disliked_menus`·`liked_dish_types`) 같은 규칙
-- [ ] **앱(중간)**: 펼친 카드 아래 `👍 좋아요`·`👎 별로예요` 토글(다시 누르면 취소, 중복 방지 키, 오프라인 막기), 별로예요 뒤 `다음 추천부터 덜 보여 드릴게요`
-- [ ] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`pytest`, Android JVM·화면 테스트
+- [x] **평가 저장(중간)**: 마이그레이션 `0020`에 `menu_feedback`(가구·추천·메뉴 순번·메뉴 이름 키·종류·평가 `LIKE`/`DISLIKE`·누가·언제, 가구+메뉴 이름 키당 마지막 평가 하나), `PUT /households/{id}/menu-recommendations/{rid}/menus/{index}/feedback`(`{"rating":"LIKE"|"DISLIKE"|null}`, null은 취소), 보존 정리 365일
+  - 결과: `0020_add_menu_feedback`(`UQ(household_id, title_key)`·`(household_id, updated_at)`·`(updated_at)`, 추가만). `PUT`은 `INSERT ... ON CONFLICT DO UPDATE`로 동시 요청도 한 행, `null`은 행 삭제, 응답 `200 {"menu_title","rating","updated_at"}`, 오류는 `cooked`와 같은 확인 함수(`load_succeeded_menu`)로 공유. `Idempotency-Key` 저장은 `POST`만이라 넣지 않음(`PUT`은 다시 보내도 같은 결과). 추천 생성(동기)·상세·목록 응답 메뉴마다 선택 필드 `feedback`(이름 키가 같은 평가, 응답 때 한 번의 `IN` 조회). 주기 정리 365일.
+- [x] **추천 반영(중간)**: 별로예요 메뉴는 60일 동안 반복 회피보다 강하게 뒤로(프롬프트 `싫어한 메뉴(피하기)`에도), 좋아요 메뉴 종류는 자주 해 먹는 종류처럼 같은 점수대에서 살짝 앞으로 — Rust 최종 단계와 LangGraph 노드(요청 `disliked_menus`·`liked_dish_types`) 같은 규칙
+  - 결과: 최근 60일 별로예요(최대 50개)와 이름이 겹치면 반복 등급 3(3일 안 요리한 메뉴 등급 2보다 뒤), 프롬프트 `- 싫어한 메뉴(피하기): [...]`(최근 추천 규칙 다음). 최근 180일 좋아요 메뉴 종류는 동점 처리 점수에 좋아요 하나당 +2(`LIKED_DISH_TYPE_WEIGHT`). 워커 `build_context`·`rerank`·`diversify_top_two`·재생성 피드백이 같은 규칙(상수 일치 테스트), 요청 선택 필드 `disliked_menus`·`liked_dish_types`, Rust가 최종 재적용.
+- [x] **앱(중간)**: 펼친 카드 아래 `👍 좋아요`·`👎 별로예요` 토글(다시 누르면 취소, 중복 방지 키, 오프라인 막기), 별로예요 뒤 `다음 추천부터 덜 보여 드릴게요`
+  - 결과: `이 메뉴로 요리했어요` 아래 48dp 토글 두 개(고른 버튼 채운 색·`selected` 의미 정보, 큰 글씨 세로 쌓기). 낙관적 갱신 후 실패면 되돌리고 `평가를 저장하지 못했어요`(마지막 탭만 반영), 누른 순간 가구 경로·탭마다 새 키, 오프라인이면 보내지 않음. 처음 값은 응답 `feedback`.
+- [x] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`pytest`, Android JVM·화면 테스트
+  - 결과: 서버 `cargo fmt --check`·`clippy -D warnings`·SQLite·PostgreSQL 각 503개(새 `phase164_menu_feedback.rs` 5개, 단위 3개), 워커 `ruff`·지정 테스트 312개(새 `test_phase164_worker_feedback.py` 8개), Android 1033개(새 `Phase164PoliciesTest` 7개·`Phase164RepositoryTest` 3개·`Phase164MenuFeedbackScreenTest` 4개) 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -2114,6 +2118,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 164 구현** — 메뉴 평가(좋아요·별로예요): 마이그레이션 `0020_add_menu_feedback`, `PUT .../menus/{index}/feedback`(`LIKE`·`DISLIKE`·`null` 취소, 가구+메뉴 이름 키당 마지막 평가, 365일 보존), 응답 메뉴별 `feedback`. 다음 추천: 별로예요 60일 반복 등급 3·프롬프트 `싫어한 메뉴(피하기)`, 좋아요 종류 동점 처리 +2(Rust·LangGraph 같은 규칙, 워커 요청 `disliked_menus`·`liked_dish_types`). 앱 펼친 카드 토글(낙관적·되돌리기·중복 방지 키·오프라인 막기). 서버 SQLite·PostgreSQL 각 503개, 워커 312개, Android 1033개 통과. (`server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/routes/menu_preferences.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/schema.rs`, `server/src/ai/agent.rs`, `server/tests/phase164_menu_feedback.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/tests/test_phase164_worker_feedback.py`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase164Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`)
 - **2026-12-18**: **Phase 164 등록(구현 전)** — 메뉴 평가(좋아요·별로예요) 저장(마이그레이션 `0020`)과 다음 추천 반영(Rust·LangGraph 같은 규칙), 펼친 카드 평가 버튼. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 163 구현** — 재료 매칭·메뉴 종류·기본 양념 정답 세트(서버 `server/tests/data/`·워커 `tests/data/` 바이트까지 같은 JSON, Rust·Python 같은 판정): 재료 297쌍 77.2% → 100%, 메뉴 종류 203개 80.8% → 100%, 기본 양념 55개 87.3% → 100%. 공유 표 `ingredient_rules.json`만 수정(브랜드 꾸밈말·동의어·상위⊃하위·금지 쌍·가공품 낱말·허용 꼬리·`dish_types` 낱말·기본 양념 별칭 11개), `김치`↔`배추김치` 점수 70 → 95. 서버 SQLite·PostgreSQL 각 495개, 워커 지정 테스트 304개 통과. (`server/src/ai/ingredient_rules.json`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/tests/phase163_golden.rs`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py`, `legacy/fastapi-server/tests/data/ingredient_match_golden.json`, `legacy/fastapi-server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase146_worker_graph.py`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 163 등록(구현 전)** — 재료 매칭(200쌍 이상)·메뉴 종류(120개 이상)·기본 양념 정답 세트로 Rust·Python 규칙 평가와 오판 수정. (`docs/01-planning/02-roadmap.md`)

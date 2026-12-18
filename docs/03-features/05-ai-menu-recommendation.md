@@ -462,6 +462,24 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 #### 5) 호환
 - 새 필드(`dish_type`, `insufficient`, 워커 요청 `cooked_dish_types`)는 모두 선택이고 없으면 직렬화하지 않습니다. 옛 저장 결과는 그대로 읽히고(없음), 옛 워커는 `cooked_dish_types`를 무시하며, 앱(Android)은 모르는 키를 무시합니다. 마이그레이션은 없습니다(`menu_cooked_events` 기존 인덱스 `(household_id, cooked_at)` 사용).
 
+### 2.13 메뉴 평가 반영: 좋아요·별로예요 (Phase 164)
+
+`요리했어요`(2.9절) 기록만으로는 마음에 들지 않은 메뉴를 알릴 방법이 없어, 펼친 카드에서 메뉴를 평가하고 다음 추천에 반영합니다.
+
+#### 1) 저장 (`menu_feedback`, 마이그레이션 `0020_add_menu_feedback`)
+- `PUT /api/v1/households/{household_id}/menu-recommendations/{rid}/menus/{index}/feedback`, 본문 `{"rating":"LIKE"|"DISLIKE"|null}`(키가 없거나 다른 값이면 422). 가구 구성원이면 누구나, 확인 규칙은 `요리했어요`와 같습니다(다른 가구·없는 추천 404 `MENU_RECOMMENDATION_NOT_FOUND`, 완료되지 않은 추천 400 `MENU_RECOMMENDATION_NOT_SUCCEEDED`, 없는 순번 404 `MENU_NOT_FOUND`).
+- 가구 + 메뉴 이름 키(`title_key`, `요리했어요`와 같은 정규화)당 **마지막 평가 한 행**: `INSERT ... ON CONFLICT (household_id, title_key) DO UPDATE`로 덮어써 동시 요청도 한 행(SQLite·PostgreSQL 공통). `null`은 행을 지웁니다(없어도 200). 응답 `200 {"menu_title","rating"|null,"updated_at"}`.
+- `PUT`은 같은 값을 다시 보내도 결과가 같아 `Idempotency-Key` 저장 대상(`POST`만)에 넣지 않았습니다. 앱이 보내는 키는 무시됩니다.
+- 보존: 주기 정리 작업이 `updated_at`이 365일 지난 평가를 500행씩 지웁니다(`cleanup_old_menu_feedback`).
+
+#### 2) 다음 추천 반영 (Rust `apply_menu_algorithm` 최종 단계 = 워커 LangGraph `build_context`·`rerank`)
+- **별로예요**: 최근 60일 `DISLIKE` 메뉴 이름(최근 것부터 최대 50개, `DISLIKED_MENU_DAYS`·`DISLIKED_MENU_MAX_TITLES`)과 이름이 겹치면(2.9절 같은 겹침 규칙) **반복 등급 3** — 3일 안에 요리한 메뉴(등급 2)보다도 뒤로 갑니다. 프롬프트에 `- 싫어한 메뉴(피하기): [...] — 가족이 별로라고 한 메뉴예요. 같은 메뉴나 이름만 조금 다른 비슷한 메뉴는 추천하지 마세요.`(최근 추천 규칙 다음, 못 먹는 재료 규칙 앞, 중복 없이 15개·각 40자).
+- **좋아요**: 최근 180일 `LIKE` 메뉴(최대 200개)를 종류별로 세어(`기타` 제외), 자주 해 먹는 종류 동점 처리(2.12절 3)) 점수에 **좋아요 하나당 +2**(`LIKED_DISH_TYPE_WEIGHT`)를 더합니다. 같은 (반복 등급, 고른 재료 수, 임박 재료 점수) 안에서만 순서가 바뀝니다.
+- 워커 요청 선택 필드 `disliked_menus: [str]`(최대 100개·각 300자), `liked_dish_types: {종류: 수}`(최대 50개, 0~10000). 옛 워커는 무시하고, Rust 최종 단계가 같은 규칙을 다시 적용하므로 결과는 Rust가 정합니다. 워커 그래프 상태 `disliked_menus`·`liked_dish_types`, 재생성 피드백의 반복 메뉴에도 별로예요 메뉴가 들어갑니다.
+
+#### 3) 추천 응답의 메뉴별 `feedback`
+- 생성(동기 완료)·상세·목록 응답의 각 메뉴에 이 가구의 평가가 있으면 선택 필드 `feedback`(`LIKE`/`DISLIKE`)을 붙입니다(이름 키가 **같은** 평가만, 저장 결과 JSON에는 넣지 않고 응답 때 한 번의 `IN` 조회로 계산). 비동기 생성의 첫 응답(`RUNNING`)에는 메뉴가 없어 붙지 않습니다.
+
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
 - **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
@@ -613,6 +631,13 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 - **재료 처리 없이 기록만**: 시트 주 버튼(`N개 처리`, 동작 그대로) 아래 글자 버튼 `재료 처리 없이 기록만`. 냉장고 재료가 없거나 모두 체크를 풀어도 누를 수 있고(처리 중이거나 추천·서버 메뉴 위치를 모르면 사용 불가), 재료는 건드리지 않고 요리 기록만 보냅니다. 중복 방지 키는 한 번 누를 때 하나(다시 시도에도 같은 키), 가구는 위와 같이 고정합니다. 시작하면 시트를 닫고, 성공(같은 날 이미 기록 `already_recorded` 포함)하면 `요리 기록을 남겼어요`, 실패하면 `기록하지 못했어요` + `다시 시도`(한 번만, 추천·메뉴 없음 `404`·`400`이면 다시 시도 없이 문구만). 오프라인이면 안내 띠·문구만 보이고 시트는 그대로입니다. 남긴 기록은 반복 회피·자주 해 먹는 종류(2.10·2.12절)에 그대로 반영됩니다.
 - **조건보다 김**: 추천 응답의 `request_conditions`(Phase 152, `servings`·`max_cook_minutes`·`fridge_only`·`prioritize_expiring`, 옛 결과는 없음)를 선택 필드로 받습니다. `max_cook_minutes`가 있고 메뉴 조리 시간이 그보다 길면(4.6절 `CookTimeOverCondition` 규칙) 접힌 카드 회색 요약 줄의 조리 시간을 `40분(조건보다 김)`으로 보입니다. 조건이 없거나 `null`(제한 없음)·0이면 예전처럼 `40분`입니다. 저장된 추천 조건은 쓰지 않습니다.
 
+### 4.8 메뉴 평가 버튼 (Phase 164, 구현 완료)
+
+- 펼친 카드의 `이 메뉴로 요리했어요` 버튼 아래(레시피·영상 위)에 `👍 좋아요`·`👎 별로예요` 토글 두 개(높이 48dp 이상, 고른 버튼은 채운 색·굵은 글씨, 의미 정보 `selected`·`선택됨`/`선택 안 됨`). 큰 글씨(1.3배~)면 세로로 쌓습니다. 추천·서버 메뉴 위치를 모르면 보이지 않습니다.
+- 누르면 그 평가로, 고른 버튼을 다시 누르면 취소(`null`)합니다(`MenuFeedbackPolicy.next`). 화면을 바로 바꾸고(낙관적) `PUT .../feedback`을 누른 순간의 가구 경로로 보내며, 탭마다 새 `Idempotency-Key`를 붙입니다. 오프라인이면 보내지 않고 오프라인 안내만 띄웁니다.
+- 실패하면 이전 값으로 되돌리고 `평가를 저장하지 못했어요`. 같은 메뉴를 빠르게 여러 번 누르면 마지막 탭의 결과만 반영합니다(`MenuFeedbackState`). 별로예요 저장 뒤 `다음 추천부터 덜 보여 드릴게요`.
+- 처음 값은 추천 응답의 메뉴별 `feedback`(2.13절 3)), 이번 실행에서 바꾼 값이 있으면 그것을 보입니다.
+
 ---
 
 ## 5. 변경 이력
@@ -669,3 +694,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-18 | Phase 158 — 냉장고만 추천 안내 카드(`식재료 다시 선택`·`장보기 포함 추천`)가 큰 글씨(1.3배~)에서 위아래로 놓이고 글자 한 줄 제한을 없앰(잘림 방지), 버튼 높이 48dp 이상 | `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt` |
 | 2026-12-18 | Phase 161 — 펼친 카드 `냉장고에 있는 재료` 칩: 큰 글씨(1.3배~)에서 보유량·D-day·`양 부족 가능`을 이름 아래 줄로(글꼴 2.0에서 이름이 16dp 폭으로 눌려 `두부`가 두 줄·말줄임되던 문제, 화면 테스트로 발견) | `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
 | 2026-12-18 | Phase 163 — 재료 매칭·메뉴 종류·기본 양념 정답 세트(2.10절 3), 2.12절 2)): 재료 297쌍 77.2% → 100%, 메뉴 종류 203개 80.8% → 100%, 기본 양념 55개 87.3% → 100%. 공유 표만 고침(브랜드 꾸밈말·동의어·상위⊃하위·금지 쌍·가공품 낱말·허용 꼬리·`dish_types` 낱말·기본 양념 별칭 11개), 매칭 코드 변경 없음 | `server/src/ai/ingredient_rules.json`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `server/tests/phase163_golden.rs`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py` |
+| 2026-12-18 | Phase 164 — 메뉴 평가(좋아요·별로예요) 저장과 다음 추천 반영(2.13절, 4.8절): 마이그레이션 `0020` `menu_feedback`(가구+메뉴 이름 키당 마지막 평가, 365일 보존), `PUT .../menus/{index}/feedback`, 별로예요 60일 반복 등급 3·프롬프트 `싫어한 메뉴(피하기)`, 좋아요 종류 동점 처리 +2(Rust·LangGraph 같은 규칙, 워커 요청 `disliked_menus`·`liked_dish_types`), 응답 메뉴별 `feedback`, 펼친 카드 토글 | `server/src/routes/menu_preferences.rs`, `server/src/ai/menu_history.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase164Policies.kt` |

@@ -162,6 +162,12 @@ class WorkerRequest(BaseModel):
     cooked_dish_types: dict[DishTypeName, DishTypeCount] = Field(
         default_factory=dict, max_length=MAX_COOKED_DISH_TYPES
     )
+    # Phase 164: 최근 60일 `별로예요` 메뉴 이름(프롬프트 `싫어한 메뉴(피하기)`·rerank 등급 3),
+    # 최근 180일 `좋아요` 메뉴 종류 수(동점 처리에 좋아요 × 2), 없으면 빈 값
+    disliked_menus: list[HistoryName] = Field(default_factory=list, max_length=MAX_HISTORY_ITEMS)
+    liked_dish_types: dict[DishTypeName, DishTypeCount] = Field(
+        default_factory=dict, max_length=MAX_COOKED_DISH_TYPES
+    )
 
 
 def default_deadline_seconds() -> float:
@@ -330,6 +336,8 @@ def run_deepagents(
                 "recently_cooked": list(payload.recently_cooked),
                 "avoid_ingredients": list(payload.avoid_ingredients),
                 "cooked_dish_types": dict(payload.cooked_dish_types),
+                "disliked_menus": list(payload.disliked_menus),
+                "liked_dish_types": dict(payload.liked_dish_types),
             },
         )
     except AppError as app_err:

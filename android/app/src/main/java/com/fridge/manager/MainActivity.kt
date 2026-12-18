@@ -231,6 +231,8 @@ class MainActivity : ComponentActivity() {
                 val isMovingToInventory by vm.isMovingToInventory.collectAsStateWithLifecycle()
                 // Phase 144: 이 메뉴로 요리했어요 진행 중, 자주 등록한 품목 칩, 등록 기록(냉장고에 넣기 지난번 장소)
                 val isApplyingCookedUsage by vm.isApplyingCookedUsage.collectAsStateWithLifecycle()
+                // Phase 164: 메뉴 평가(화면에서 바꾼 값)
+                val menuFeedback by vm.menuFeedback.collectAsStateWithLifecycle()
                 val frequentItems by vm.frequentItems.collectAsStateWithLifecycle()
                 val registrationRecords by vm.registrationRecords.collectAsStateWithLifecycle()
                 val isReordering by vm.isReordering.collectAsStateWithLifecycle()
@@ -1157,6 +1159,8 @@ class MainActivity : ComponentActivity() {
                                             },
                                             isApplyingCookedUsage = isApplyingCookedUsage,
                                             onRecordCookedOnly = vm::recordCookedOnly,
+                                            menuFeedback = menuFeedback,
+                                            onRateMenu = { ref, current, tapped -> vm.rateMenu(ref, current, tapped) },
                                             avoidIngredientCount = avoidIngredientCount,
                                             onOpenAvoidIngredients = { showAvoidIngredients = true },
                                         )

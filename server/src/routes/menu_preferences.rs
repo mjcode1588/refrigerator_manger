@@ -1,13 +1,15 @@
 //! Phase 145: 가구 못 먹는 재료 설정(`GET/PUT /households/{id}/menu-preferences`)과
 //! `요리했어요` 기록(`POST /households/{id}/menu-recommendations/{rid}/menus/{index}/cooked`),
 //! 추천 때 쓰는 가구 기록 읽기([`load_menu_history`]).
+//! Phase 164: 메뉴 평가(`PUT /households/{id}/menu-recommendations/{rid}/menus/{index}/feedback`,
+//! `{"rating":"LIKE"|"DISLIKE"|null}`, 가구·메뉴 이름 키당 마지막 평가 한 행, null 은 지움).
 
 use std::collections::BTreeMap;
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
@@ -15,11 +17,12 @@ use serde_json::Value;
 
 use crate::ai::menu_history::{
     AVOID_INGREDIENT_MAX_CHARS, COOKED_DISH_TYPE_DAYS, COOKED_DISH_TYPE_MAX_ROWS,
-    COOKED_STRONG_DAYS, MAX_AVOID_INGREDIENTS, MenuHistory, RECENT_MENU_DAYS,
+    COOKED_STRONG_DAYS, DISLIKED_MENU_DAYS, DISLIKED_MENU_MAX_TITLES, LIKED_DISH_TYPE_DAYS,
+    LIKED_DISH_TYPE_MAX_ROWS, MAX_AVOID_INGREDIENTS, MenuHistory, RECENT_MENU_DAYS,
     RECENT_MENU_MAX_TITLES, count_dish_types, dedupe_titles, merge_avoid_ingredients,
     normalize_title,
 };
-use crate::ai::schema::{AgentOutput, truncate_chars};
+use crate::ai::schema::{AgentOutput, RecommendedMenu, truncate_chars};
 use crate::auth::HouseholdMember;
 use crate::db::{Db, Tx};
 use crate::error::{AppError, AppResult};
@@ -46,6 +49,20 @@ pub fn router() -> Router<AppState> {
             "/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked",
             post(record_menu_cooked),
         )
+        .route(
+            "/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/feedback",
+            put(put_menu_feedback),
+        )
+}
+
+/// 메뉴 이름(앞뒤 공백 제거, 150자)과 그 비교 키 (`요리했어요`·평가가 같은 키를 쓴다).
+pub fn menu_title_key(raw_title: &str) -> (String, String) {
+    let title = truncate_chars(raw_title.trim(), 150);
+    let mut key = truncate_chars(&normalize_title(&title), 150);
+    if key.is_empty() {
+        key = truncate_chars(&crate::text::fold_key(&title), 150);
+    }
+    (title, key)
 }
 
 // ---------------------------------------------------------------------------
@@ -158,7 +175,74 @@ pub async fn load_menu_history(
         cooked_titles: load_recent_cooked_titles(tx, household_id).await?,
         avoid_ingredients: load_avoid_ingredients(tx, household_id).await?,
         cooked_dish_types: load_cooked_dish_types(tx, household_id).await?,
+        disliked_titles: load_disliked_titles(tx, household_id).await?,
+        liked_dish_types: load_liked_dish_types(tx, household_id).await?,
     })
+}
+
+/// Phase 164: 최근 60일 `별로예요` 메뉴 이름 (최근 것부터, 최대 50개).
+pub async fn load_disliked_titles(tx: &mut Tx, household_id: i64) -> AppResult<Vec<String>> {
+    let since = utc_now() - Duration::days(DISLIKED_MENU_DAYS);
+    let rows = tx
+        .fetch_all(
+            "SELECT menu_title FROM menu_feedback WHERE household_id = $1 AND rating = 'DISLIKE' \
+             AND updated_at >= $2 ORDER BY updated_at DESC, id DESC LIMIT $3",
+            params![household_id, since, DISLIKED_MENU_MAX_TITLES as i64],
+        )
+        .await?;
+    let titles: Vec<String> = rows
+        .iter()
+        .map(|r| r.get::<String>("menu_title"))
+        .collect::<AppResult<_>>()?;
+    Ok(dedupe_titles(
+        titles.iter().map(String::as_str),
+        DISLIKED_MENU_MAX_TITLES,
+    ))
+}
+
+/// Phase 164: 최근 180일 `좋아요` 메뉴(최대 200개)의 종류별 평가 수 (`기타` 제외).
+pub async fn load_liked_dish_types(
+    tx: &mut Tx,
+    household_id: i64,
+) -> AppResult<BTreeMap<String, i64>> {
+    let since = utc_now() - Duration::days(LIKED_DISH_TYPE_DAYS);
+    let rows = tx
+        .fetch_all(
+            "SELECT menu_title FROM menu_feedback WHERE household_id = $1 AND rating = 'LIKE' \
+             AND updated_at >= $2 ORDER BY updated_at DESC, id DESC LIMIT $3",
+            params![household_id, since, LIKED_DISH_TYPE_MAX_ROWS],
+        )
+        .await?;
+    let titles: Vec<String> = rows
+        .iter()
+        .map(|r| r.get::<String>("menu_title"))
+        .collect::<AppResult<_>>()?;
+    Ok(count_dish_types(titles.iter().map(String::as_str)))
+}
+
+/// Phase 164: 주어진 메뉴 이름 키들의 가구 평가 {title_key: rating} (추천 응답의 메뉴별 `feedback`).
+pub async fn load_feedback_ratings(
+    tx: &mut Tx,
+    household_id: i64,
+    mut keys: Vec<String>,
+) -> AppResult<std::collections::HashMap<String, String>> {
+    keys.sort();
+    keys.dedup();
+    keys.retain(|k| !k.is_empty());
+    let mut out = std::collections::HashMap::new();
+    for chunk in keys.chunks(200) {
+        let ph: Vec<String> = (2..chunk.len() + 2).map(|i| format!("${i}")).collect();
+        let sql = format!(
+            "SELECT title_key, rating FROM menu_feedback WHERE household_id = $1 AND title_key IN ({})",
+            ph.join(", ")
+        );
+        let mut params = vec![crate::db::Value::from(household_id)];
+        params.extend(chunk.iter().map(|k| crate::db::Value::from(k.clone())));
+        for r in tx.fetch_all(&sql, params).await? {
+            out.insert(r.get::<String>("title_key")?, r.get::<String>("rating")?);
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -338,13 +422,15 @@ async fn cooked_response(
     })
 }
 
-async fn record_menu_cooked(
-    State(state): State<AppState>,
-    member: HouseholdMember,
-    ApiPath((_hh, recommendation_id, menu_index)): ApiPath<(i64, i64, i64)>,
-) -> AppResult<Response> {
-    let household_id = member.household_id;
-    let mut tx = state.db.begin().await?;
+/// Phase 164: 이 가구의 `SUCCEEDED` 추천에서 `menu_index` 번째 메뉴 (요리했어요·평가 공통 확인).
+/// 다른 가구·없는 추천은 404, 끝나지 않은 추천은 400(`not_succeeded_message`), 없는 순번은 404.
+async fn load_succeeded_menu(
+    tx: &mut Tx,
+    household_id: i64,
+    recommendation_id: i64,
+    menu_index: i64,
+    not_succeeded_message: &str,
+) -> AppResult<RecommendedMenu> {
     let row = tx
         .fetch_optional(
             "SELECT household_id, status, result_json FROM menu_recommendations WHERE id = $1",
@@ -362,27 +448,40 @@ async fn record_menu_cooked(
     {
         return Err(AppError::new(
             "MENU_RECOMMENDATION_NOT_SUCCEEDED",
-            "완료된 추천의 메뉴만 요리했어요로 기록할 수 있습니다.",
+            not_succeeded_message,
             400,
         ));
     }
     let output = AgentOutput::from_json_str(&row.get::<String>("result_json")?)
         .unwrap_or_else(|_| AgentOutput::with_menus("대한민국", vec![]));
-    let menu = usize::try_from(menu_index)
+    usize::try_from(menu_index)
         .ok()
-        .and_then(|i| output.menus.get(i))
+        .and_then(|i| output.menus.into_iter().nth(i))
         .ok_or_else(|| {
             AppError::new(
                 "MENU_NOT_FOUND",
                 "추천 결과에서 해당 메뉴를 찾을 수 없습니다.",
                 404,
             )
-        })?;
-    let title = truncate_chars(menu.title.trim(), 150);
-    let mut title_key = truncate_chars(&normalize_title(&title), 150);
-    if title_key.is_empty() {
-        title_key = truncate_chars(&crate::text::fold_key(&title), 150);
-    }
+        })
+}
+
+async fn record_menu_cooked(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_hh, recommendation_id, menu_index)): ApiPath<(i64, i64, i64)>,
+) -> AppResult<Response> {
+    let household_id = member.household_id;
+    let mut tx = state.db.begin().await?;
+    let menu = load_succeeded_menu(
+        &mut tx,
+        household_id,
+        recommendation_id,
+        menu_index,
+        "완료된 추천의 메뉴만 요리했어요로 기록할 수 있습니다.",
+    )
+    .await?;
+    let (title, title_key) = menu_title_key(&menu.title);
     let cooked_date: NaiveDate = today_kst();
 
     // 같은 가구의 동시 기록이 둘 다 "없음"을 보고 넣지 않게 직렬화 (유니크 인덱스가 마지막 안전망)
@@ -475,6 +574,115 @@ pub async fn insert_cooked_event(
         }
         Err(e) => Err(e),
     }
+}
+
+// ---------------------------------------------------------------------------
+// PUT /households/{household_id}/menu-recommendations/{rid}/menus/{index}/feedback (Phase 164)
+// ---------------------------------------------------------------------------
+
+/// Phase 164: 평가 값.
+pub const RATING_LIKE: &str = "LIKE";
+pub const RATING_DISLIKE: &str = "DISLIKE";
+/// Phase 164: 메뉴 평가 보존 일수 (`updated_at` 기준).
+pub const MENU_FEEDBACK_RETENTION_DAYS: i64 = 365;
+
+#[derive(Debug, Serialize)]
+pub struct MenuFeedbackResponse {
+    pub menu_title: String,
+    pub rating: Option<String>,
+    #[serde(with = "crate::time::serde_dt")]
+    pub updated_at: DateTime<Utc>,
+}
+
+/// 본문 `rating`: `"LIKE"`·`"DISLIKE"`·`null` (키가 없거나 다른 값이면 422).
+pub fn parse_rating(body: &Value) -> AppResult<Option<&'static str>> {
+    let Some(obj) = body.as_object() else {
+        return Err(AppError::validation_typed(
+            &["body"],
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from",
+        ));
+    };
+    match obj.get("rating") {
+        None => Err(AppError::validation_typed(
+            &["body", "rating"],
+            "missing",
+            "Field required",
+        )),
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s == RATING_LIKE => Ok(Some(RATING_LIKE)),
+        Some(Value::String(s)) if s == RATING_DISLIKE => Ok(Some(RATING_DISLIKE)),
+        Some(_) => Err(AppError::validation_typed(
+            &["body", "rating"],
+            "literal_error",
+            "Input should be 'LIKE', 'DISLIKE' or null",
+        )),
+    }
+}
+
+async fn put_menu_feedback(
+    State(state): State<AppState>,
+    member: HouseholdMember,
+    ApiPath((_hh, recommendation_id, menu_index)): ApiPath<(i64, i64, i64)>,
+    ApiJson(body): ApiJson<Value>,
+) -> AppResult<Json<MenuFeedbackResponse>> {
+    let rating = parse_rating(&body)?;
+    let household_id = member.household_id;
+    let mut tx = state.db.begin().await?;
+    let menu = load_succeeded_menu(
+        &mut tx,
+        household_id,
+        recommendation_id,
+        menu_index,
+        "완료된 추천의 메뉴만 평가할 수 있습니다.",
+    )
+    .await?;
+    let (title, title_key) = menu_title_key(&menu.title);
+    let now = utc_now();
+    let Some(rating) = rating else {
+        tx.execute(
+            "DELETE FROM menu_feedback WHERE household_id = $1 AND title_key = $2",
+            params![household_id, title_key],
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(Json(MenuFeedbackResponse {
+            menu_title: title,
+            rating: None,
+            updated_at: now,
+        }));
+    };
+    let dish_type = menu
+        .dish_type
+        .clone()
+        .unwrap_or_else(|| crate::ai::ingredient_match::classify_dish_type(&title).to_string());
+    // 고유 인덱스 (household_id, title_key) 에 걸리면 마지막 평가로 덮어쓴다 (동시 요청도 한 행)
+    tx.execute(
+        "INSERT INTO menu_feedback (household_id, recommendation_id, menu_index, menu_title, title_key, \
+         dish_type, rating, rated_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+         ON CONFLICT (household_id, title_key) DO UPDATE SET recommendation_id = excluded.recommendation_id, \
+         menu_index = excluded.menu_index, menu_title = excluded.menu_title, dish_type = excluded.dish_type, \
+         rating = excluded.rating, rated_by = excluded.rated_by, updated_at = excluded.updated_at",
+        params![
+            household_id,
+            recommendation_id,
+            menu_index,
+            title.clone(),
+            title_key,
+            truncate_chars(&dish_type, 20),
+            rating,
+            member.user.id,
+            now,
+            now
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(MenuFeedbackResponse {
+        menu_title: title,
+        rating: Some(rating.to_string()),
+        updated_at: now,
+    }))
 }
 
 #[cfg(test)]

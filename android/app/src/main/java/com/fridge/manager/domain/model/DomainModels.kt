@@ -165,7 +165,20 @@ data class RecommendedMenu(
     val reasonLine: String? = null,
     /** Phase 151: 서버 메뉴 종류(Phase 150 `dish_type`, 앞뒤 공백 제거). 없으면 `null`. */
     val dishType: String? = null,
+    /** Phase 164: 이 가구의 메뉴 평가(서버 `feedback`). 없으면 `null`. */
+    val feedback: MenuRating? = null,
 )
+
+/** Phase 164: 메뉴 평가(`좋아요`·`별로예요`). [wire] 는 서버 값. */
+enum class MenuRating(val wire: String) {
+    LIKE("LIKE"),
+    DISLIKE("DISLIKE"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): MenuRating? = entries.firstOrNull { it.wire == raw?.trim() }
+    }
+}
 
 /** Phase 149: 가구 못 먹는 재료(Phase 145 `menu-preferences`). [updatedAt] 은 서버 UTC 시각(저장 전이면 `null`). */
 data class MenuPreferences(

@@ -194,6 +194,7 @@
 | `GET` | `/households/{household_id}/menu-preferences` | **Phase 145** 가구 못 먹는 재료 조회 `{"avoid_ingredients": [...], "updated_at": "…" \| null}`(저장한 적 없으면 `[]`·`null`). 구성원이 아니면 `403` | `MEMBER`+ |
 | `PUT` | `/households/{household_id}/menu-preferences` | **Phase 145** 가구 못 먹는 재료 저장(전체 덮어쓰기) `{"avoid_ingredients": [...]}` → 조회와 같은 응답(`200`). 앞뒤 공백 제거·빈 값 버림·대소문자 무시 중복 제거 뒤 최대 20개, 각 50자·한 줄, 원래 배열 100개 이하 — 어기면 `422` 검증 오류(`loc`: `["body","avoid_ingredients"]` 또는 `["body","avoid_ingredients", i]`). AI 추천 때 요청 `exclude_ingredients`와 합쳐 프롬프트에 넣고 결과에서 해당 재료를 쓰는 메뉴를 뺌 | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked` | **Phase 145** `요리했어요` 기록(본문 없음, `menu_index`는 0부터). 새 기록 `201`, 같은 가구·같은 메뉴(정규화 이름)·같은 KST 날짜 기록이 이미 있으면 그 기록을 `200`(`already_recorded: true`). 추천이 없거나 다른 가구 것이면 `404 MENU_RECOMMENDATION_NOT_FOUND`, 성공(`SUCCEEDED`) 추천이 아니면 `400 MENU_RECOMMENDATION_NOT_SUCCEEDED`, 메뉴 번호가 없으면 `404 MENU_NOT_FOUND`, 번호가 정수가 아니면 `422`. `Idempotency-Key` 지원. 기록은 180일 보존, 최근 3일 기록은 추천 반복 회피에 사용 | `MEMBER`+ |
+| `PUT` | `/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/feedback` | **Phase 164** 메뉴 평가. 본문 `{"rating":"LIKE"\|"DISLIKE"\|null}`(`null`은 취소, 키가 없거나 다른 값이면 `422`). 가구+메뉴 이름 키당 마지막 평가 하나로 덮어씀, `200 {"menu_title","rating","updated_at"}`. 오류는 `cooked`와 같음(`404 MENU_RECOMMENDATION_NOT_FOUND`·`400 MENU_RECOMMENDATION_NOT_SUCCEEDED`·`404 MENU_NOT_FOUND`). `Idempotency-Key` 저장 대상 아님(`PUT`은 다시 보내도 같은 결과). 365일 보존, 별로예요 60일·좋아요 180일이 다음 추천에 반영 | `MEMBER`+ |
 
 ---
 
@@ -379,6 +380,18 @@
 ```
 - `recommendation_id`·`cooked_by`·`cooked_by_nickname`은 원래 추천·사용자가 지워지면 `null`일 수 있습니다. `200`이면 처음 기록(누른 사람·시각)을 그대로 돌려줍니다.
 - (Phase 152) 같은 첫 기록이 동시에 와 고유 인덱스에 걸려도 `500`이 아니라 먼저 들어간 기록을 `200`(`already_recorded: true`)으로 돌려줍니다(SQLite·PostgreSQL 공통).
+
+**메뉴 평가 (Phase 164)**: `PUT /households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/feedback`
+
+```json
+// 요청
+{ "rating": "DISLIKE" }
+// 응답 200
+{ "menu_title": "돼지고기 김치찌개", "rating": "DISLIKE", "updated_at": "2026-12-18T10:20:00.123456Z" }
+```
+- `{"rating": null}`이면 그 메뉴(이름 키)의 평가를 지우고 `{"menu_title": ..., "rating": null, "updated_at": 지금}`을 돌려줍니다(평가가 없어도 `200`).
+- 같은 가구의 같은 메뉴 이름(정규화 키)은 다른 추천·다른 구성원이 평가해도 한 행이며 마지막 평가로 바뀝니다.
+- 추천 생성(동기 완료)·상세·목록 응답의 각 메뉴에 이 가구의 평가가 있으면 선택 필드 **`feedback`**(`"LIKE"`/`"DISLIKE"`)이 붙습니다(이름 키가 같은 평가만, 없으면 키 없음).
 
 **추천 결과 메뉴 `reason_line` (Phase 145)**: 메뉴마다 선택 문자열 필드(최대 40자). 서버가 `임박 재료 활용 · 두부 D-1, 우유 D-2`(D≤3 냉장고 재료, 오늘은 `D-Day`, 3개 이상이면 ` +N`) → `고른 재료 사용 · 감자` → `냉장고 재료만` → `N분 요리`(15분 이하) 중 앞선 1~2개를 ` · `로 이어 만듭니다. 해당하는 것이 없거나 Phase 145 이전 결과면 키가 없습니다. 앱은 있으면 이 값을 우선 씁니다.
 **메뉴 종류 `dish_type`·양 부족 `insufficient`·조리 시간 (Phase 150)**: 메뉴마다 선택 문자열 필드 **`dish_type`**(서버가 메뉴 이름으로 붙인 종류, `국물`·`볶음`·`구이`·`조림`·`무침/나물`·`면`·`밥`·`전`·`샐러드`·`기타` 중 하나, 최대 20자)가 붙습니다. `available_ingredients[]`에는 선택 불리언 필드 **`insufficient`**가 필요량(`required_amount`)과 냉장고 보유량(`fridge_quantity`·`fridge_unit`)이 같은 단위(`g`/`kg`, `ml`/`l`, `개`/`ea`)로 읽히고 보유가 모자랄 때만 `true`로 붙고, 그 밖에는 키가 없습니다(`false`는 보내지 않음). 양 부족 재료가 있으면 `reason_line` 끝에 ` · 양 부족 가능`이 40자 안일 때만 붙습니다(다른 이유가 없으면 `양 부족 가능`만). 요청 `max_cook_minutes`(M)가 있으면 `cook_minutes`(C)가 C > M × 1.2 그리고 C > M + 10인 메뉴는 빼고 `fallback_notice`에 `조리 시간이 긴 메뉴 N개를 뺐어요`를 붙입니다(조리 시간이 없는 메뉴는 유지, 모두 빠지면 아래와 같은 `422`). 위 두 메뉴가 같은 종류면 같은 반복 등급·같은 고른 재료 수의 다른 종류 메뉴 하나가 둘째로 올라오고, 같은 점수 안에서는 최근 60일 요리했어요 기록에 많은 종류가 조금 앞섭니다. Phase 150 이전 결과에는 두 키가 없습니다(앱은 모르는 키를 무시).
@@ -657,6 +670,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 164** — `PUT /households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/feedback`(메뉴 평가 `LIKE`·`DISLIKE`·`null` 취소, 가구+메뉴 이름 키당 마지막 평가, 365일 보존), 추천 응답 메뉴 선택 필드 `feedback`, 별로예요·좋아요가 다음 추천 순서·프롬프트에 반영 | `server/src/routes/menu_preferences.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |
 | 2026-12-18 | **Phase 157** — `POST /users/me/password` 재시도(지금 비밀번호가 틀려도 새 비밀번호와 같으면 `200`·실패로 안 셈, 둘 다 틀릴 때만 셈, 잠김은 먼저 `429`), 해시 경합 `409 PASSWORD_CHANGE_CONFLICT` 추가(전에는 `400 INVALID_CURRENT_PASSWORD`). `/auth/refresh`: 유예 밖 재사용 토큰의 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 전체 폐기 없이 `401 INVALID_REFRESH_TOKEN`. 서버 `reset-password` 명령도 `replaced_by_id = -1`로 폐기 | `server/src/routes/auth.rs`, `server/src/admin.rs`, `server/tests/phase157_auth_retry.rs` |
 | 2026-12-18 | **Phase 156** — `POST /users/me/password`(지금 비밀번호 확인·로그인과 같은 실패 횟수 잠금, 가입 규칙 검사, `PASSWORD_UNCHANGED`·`INVALID_CURRENT_PASSWORD`(400)·`PASSWORD_NOT_SET`, 모든 리프레시 토큰 폐기 뒤 이 기기 토큰 새로 발급) 추가, 비밀번호 변경으로 폐기된 리프레시 토큰 재사용은 전체 폐기 없이 401. 앱이 구성원 `DELETE`·`PATCH .../members/{user_id}` 사용(권한 규칙 변경 없음) | `server/src/routes/auth.rs`, `server/tests/phase156_members_password.rs` |
 | 2026-12-18 | **Phase 154** — `POST /households/{household_id}/items/{item_id}/restore`(다 먹었어요·폐기 되돌리기, 24시간 안·같은 가구, 마지막 끝냄 활동의 묶음 사용량으로 되살림, `409 ITEM_NOT_RESTORABLE`, 활동 `RESTORED`, `Idempotency-Key` 대상 추가), 품목 폐기 활동 상세에 버린 묶음 `lots[]`(`lot_id`·`quantity`) 추가, 앱이 `DELETE .../items/{item_id}` 사용 | `server/src/routes/items/restore.rs`, `server/src/routes/items.rs`, `server/src/idempotency.rs` |

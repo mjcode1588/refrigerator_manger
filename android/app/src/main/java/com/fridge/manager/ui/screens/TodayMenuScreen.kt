@@ -97,6 +97,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import com.fridge.manager.ui.main.ExternalLinkOpen
 import com.fridge.manager.ui.main.GpsCoordsSaver
 import com.fridge.manager.ui.main.NoFreeAiNotice
@@ -111,6 +113,9 @@ import com.fridge.manager.ui.main.MenuGenerateGate
 import com.fridge.manager.ui.main.AvoidIngredientsConditionLine
 import com.fridge.manager.ui.main.CookedMenuIndex
 import com.fridge.manager.ui.main.CookedMenuRef
+import com.fridge.manager.ui.main.MenuFeedbackPolicy
+import com.fridge.manager.ui.main.MenuRatingOverride
+import com.fridge.manager.domain.model.MenuRating
 import com.fridge.manager.ui.main.CookedRecordOnly
 import com.fridge.manager.ui.main.MenuCookTimeLabel
 import com.fridge.manager.ui.main.MenuReasonText
@@ -204,6 +209,9 @@ fun TodayMenuScreen(
     onApplyCookedUsage: (CookedMenuRef, List<CookedUsageAction>) -> Boolean = { _, _ -> false },
     isApplyingCookedUsage: Boolean = false,
     onRecordCookedOnly: (CookedMenuRef) -> Boolean = { false },
+    // Phase 164: 메뉴 평가 — 화면에서 바꾼 값(없으면 서버 `feedback`)과 탭 콜백(현재 값, 누른 버튼)
+    menuFeedback: Map<CookedMenuRef, MenuRatingOverride> = emptyMap(),
+    onRateMenu: (CookedMenuRef, MenuRating?, MenuRating) -> Boolean = { _, _, _ -> false },
     // Phase 149: 조건 창 `못 먹는 재료 N개 적용 중`(모르면 null)과 설정 하위 화면 바로가기
     avoidIngredientCount: Int? = null,
     onOpenAvoidIngredients: () -> Unit = {},
@@ -912,6 +920,8 @@ fun TodayMenuScreen(
                                     onApplyCookedUsage = onApplyCookedUsage,
                                     isApplyingCookedUsage = isApplyingCookedUsage,
                                     onRecordCookedOnly = onRecordCookedOnly,
+                                    menuFeedback = menuFeedback,
+                                    onRateMenu = onRateMenu,
                                 )
                             }
                         }
@@ -1285,6 +1295,8 @@ internal fun RecommendedMenuCard(
     onApplyCookedUsage: (CookedMenuRef, List<CookedUsageAction>) -> Boolean,
     isApplyingCookedUsage: Boolean,
     onRecordCookedOnly: (CookedMenuRef) -> Boolean,
+    menuFeedback: Map<CookedMenuRef, MenuRatingOverride> = emptyMap(),
+    onRateMenu: (CookedMenuRef, MenuRating?, MenuRating) -> Boolean = { _, _, _ -> false },
 ) {
     // Phase 144: 사용 처리 시트 열림(회전 뒤에도 유지)
     var showCookedSheet by rememberSaveable(recommendationId, menu.title) { mutableStateOf(false) }
@@ -1611,6 +1623,15 @@ internal fun RecommendedMenuCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(text = CookedMenuUsage.BUTTON_LABEL, fontWeight = FontWeight.Bold)
+                    }
+
+                    // Phase 164: 메뉴 평가 (서버 위치를 알 때만)
+                    val feedbackRef = CookedMenuRef(recommendationId, serverMenuIndex ?: -1)
+                    if (MenuFeedbackPolicy.isEnabled(feedbackRef)) {
+                        MenuFeedbackRow(
+                            selected = MenuFeedbackPolicy.effective(menu.feedback, menuFeedback[feedbackRef]),
+                            onTap = { current, tapped -> onRateMenu(feedbackRef, current, tapped) },
+                        )
                     }
 
                     // Phase 143: 레시피·영상은 맨 아래
@@ -1959,4 +1980,51 @@ private fun readLastKnownCoarseLocation(context: Context): Pair<Double, Double>?
         }
         null
     }.getOrNull()
+}
+
+/**
+ * Phase 164: 펼친 카드의 `👍 좋아요`·`👎 별로예요` 토글(48dp, 선택 상태 색·`selected` 의미 정보).
+ * 고른 버튼을 다시 누르면 취소한다. 큰 글씨(1.3배 이상)면 세로로 쌓는다.
+ */
+@Composable
+internal fun MenuFeedbackRow(
+    selected: MenuRating?,
+    onTap: (current: MenuRating?, tapped: MenuRating) -> Unit,
+) {
+    val stacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+    val buttons: @Composable (Modifier) -> Unit = { mod ->
+        for (rating in MenuRating.entries) {
+            val isSelected = selected == rating
+            val label = MenuFeedbackPolicy.label(rating)
+            OutlinedButton(
+                onClick = { onTap(selected, rating) },
+                modifier = mod
+                    .heightIn(min = MenuFeedbackPolicy.MIN_TOUCH_DP.dp)
+                    .semantics {
+                        this.selected = isSelected
+                        stateDescription = MenuFeedbackPolicy.stateDescription(isSelected)
+                    },
+                colors = if (isSelected) {
+                    ButtonDefaults.outlinedButtonColors(
+                        containerColor = FreshKitchenColors.Primary,
+                        contentColor = Color.White,
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonColors(contentColor = FreshKitchenColors.Primary)
+                },
+            ) {
+                Text(
+                    text = label,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+    if (stacked) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            buttons(Modifier.weight(1f))
+        }
+    }
 }
