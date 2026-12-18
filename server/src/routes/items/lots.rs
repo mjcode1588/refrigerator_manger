@@ -293,7 +293,7 @@ pub async fn insert_lot(
     .await
 }
 
-async fn save_lot(tx: &mut Tx, original: &LotRow, lot: &LotRow) -> AppResult<()> {
+pub async fn save_lot(tx: &mut Tx, original: &LotRow, lot: &LotRow) -> AppResult<()> {
     if !lot.differs(original) {
         return Ok(());
     }

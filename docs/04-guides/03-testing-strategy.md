@@ -758,6 +758,16 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(878개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. ViewModel 연결(가구 전환 중 처리·시트 닫힘·스낵바)과 글자 버튼 배치는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.72 실수 되돌리기·계정 잠김 방지 테스트 (Phase 154, `server/tests/phase154_restore_reset.rs`·`src/test`)
+
+- **서버 `phase154_restore_reset.rs`(6개, SQLite·PostgreSQL)**: 묶음 2개 품목 일부 소비(`amount`, 그대로 동작·`ACTIVE` 품목 되돌리기 `409 ITEM_NOT_RESTORABLE`) → `다 먹었어요` → `restore` `200`·`ACTIVE`·마지막 소비분만 묶음별로 되살림(수량·기한·`finished_at` 비움)·활동 `RESTORED`·다시 `restore` `409`·월간 통계 소비 0; 품목 폐기 → 버린 묶음 수량 그대로 되살림·통계 폐기 0; 묶음 소비 뒤 마지막 묶음 폐기(`LOT_DISCARDED`) → 그 묶음만; 다른 가구 사람이 자기 가구 경로 `404 ITEM_NOT_FOUND`·남의 가구 경로 `403`·없는 품목 `404`, 끝낸 지 25시간 `409`, 묶음 기록 없는 옛 폐기 기록 `409`; `Idempotency-Key` 같은 키 두 번 → 두 번째 `Idempotent-Replayed: true`·같은 본문·`RESTORED` 1개; `reset_password`(명령이 부르는 함수) — 잠긴 계정·짧은 비밀번호 거절·모르는 아이디 거절·아이디 공백·대문자 정리·리프레시 토큰 폐기(옛 토큰 `401`)·옛 비밀번호 `401`·새 비밀번호 잠금 없이 `200`.
+- **서버 단위**: `restore.rs` `plan_restore` 표(소비 묶음 사용량, 상태·활동 불일치, 옛 폐기 기록, 폐기 묶음 목록, `LOT_DISCARDED` `item_discarded`, 빈 목록), `admin.rs` 비밀번호 규칙(가입과 같음)·표준 입력 한 줄 읽기(`\r\n` 떼기·빈 입력).
+- **`Phase154PoliciesTest`(7개, 순수 JVM)**: 응답 상태 → 끝낸 방식, 알림 문구(`'우유'를 다 먹음으로 정리했어요`는 Phase 143과 같음·`'우유'를 버렸어요`·받침 `을`·영문), 되돌리기 상수(약 8초), 알림마다 다른 중복 방지 키·가구 고정, 삭제 문구, 알림 작업 `403`만 건너뜀, 토큰 갱신 다시 시도 간격·횟수.
+- **`Phase154RepositoryTest`(4개, Robolectric + MockWebServer, `127.0.0.1`에 묶음)**: 되돌리기가 넘긴 가구 경로 `POST /households/1/items/5/restore`·`Idempotency-Key` 그대로·뒤이어 목록 다시 받기·Room에 다시 보임, `409` 예외·목록 다시 받기, 삭제 `DELETE` 뒤 Room에서 빠짐, `404`는 성공·`403`은 예외(목록 그대로).
+- **`Phase154TokenRefreshRetryTest`(3개, MockWebServer `127.0.0.1`)**: 응답이 사라짐(`DISCONNECT_AFTER_REQUEST`) 1번 뒤 성공 → 같은 리프레시 토큰으로 2번째에 새 토큰, 계속 끊기면 3번(처음 + 2번)에서 멈추고 토큰 유지, `401`은 다시 보내지 않고 세션 정리 1번.
+- **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 481개. Android `gradle -p android testDebugUnitTest`(892개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 두 버튼 알림·8초 표시·삭제 확인 창·알림 작업 전체 흐름은 실기기 확인(Compose UI·WorkManager 테스트 의존성 없음, 403 판정은 순수 함수로 확인).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -835,6 +845,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 154 반영(서버·Android)** — 3.72절 신설(서버 `phase154_restore_reset.rs` 6개: 되돌리기 소비·폐기·마지막 묶음 폐기·24시간·다른 가구·옛 기록·중복 방지 키, `reset_password`; 단위 `plan_restore`·비밀번호 규칙·입력 읽기 3개; Android `Phase154PoliciesTest` 7개, `Phase154RepositoryTest` 4개, `Phase154TokenRefreshRetryTest` 3개). 서버 SQLite·PostgreSQL 각 481개, Android 892개.
 - **2026-12-18**: **Phase 153 반영(Android)** — 3.71절 신설(`Phase153PoliciesTest` 14개: 요리했어요 가구 고정 판정, 재료 처리 없이 기록만 사용 가능·다시 시도 판정·같은 가구·같은 키, `request_conditions` 있음·없음·`null`, `조건보다 김` 조리 시간 문구; `Phase153RepositoryTest` 3개: MockWebServer 기록만이 고정한 가구 경로로 감). Android 878개.
 - **2026-12-18**: **Phase 152 반영(워커·서버)** — 3.70절 신설(워커 `tests/test_phase152_worker_fixes.py` 20개: 모델 시도마다 제한 시간·호출 수·마감 임박 건너뜀·호출 상한·수리 마감·기존 경로 그대로, 등급 올리기 허용 표·실제 그래프, 부족 재료 합계; 서버 `phase152_review_fixes.rs` 3개: 요리했어요 고유 위반 → 기존 기록, `request_conditions` 있음/없음·파싱; 합계 기대값 갱신 Phase 142·146). 서버 SQLite·PostgreSQL 각 472개, 워커 지정 290개.
 - **2026-12-18**: **Phase 151 반영(Android)** — 3.69절 신설(`Phase151PoliciesTest` 7개: DTO `dish_type`·`insufficient` 선택 필드, 메뉴 종류 라벨 표시, 요리했어요 양 부족 재료 기본 `다 씀`, 조건보다 김 규칙). Android 861개.

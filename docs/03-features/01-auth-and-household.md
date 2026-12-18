@@ -1,7 +1,7 @@
 # 01. 인증 및 가족/동거인 공동 관리 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md)
 
 ---
@@ -20,6 +20,8 @@
   - 존재하지 않는 아이디로 로그인 시도 시에도 더미 scrypt 검증을 수행하여 계정 존재 유무를 응답 시간으로 유추하는 타이밍 공격을 방지합니다.
   - **계정 잠금 (Brute-Force 방어)**: 연속 `AUTH_MAX_FAILED_ATTEMPTS`(기본 `5`회) 로그인 실패 시 해당 계정을 `AUTH_LOCKOUT_MINUTES`(기본 `15`분) 동안 잠그고 `429 ACCOUNT_LOCKED`를 반환합니다. 로그인 성공 시 실패 카운터(`failed_login_attempts`)와 잠금 시각(`locked_until`)을 즉시 초기화합니다. 잠금이 끝난 뒤의 첫 실패는 1회부터 다시 세며(Phase 50), 이 판단과 증가는 한 문장 `UPDATE … CASE`로 현재 행 값에 대해 처리해 동시에 틀린 여러 요청도 모두 셉니다(Phase 63). Phase 90부터는 비밀번호를 검사하기 **전에** 이번 시도를 먼저 셉니다: 잠기지 않은 행만 한 문장으로 갱신하므로, 동시에 몰린 시도도 상한까지만 검사되고 나머지와 잠긴 뒤 도착한 맞는 비밀번호는 `429 ACCOUNT_LOCKED`입니다. 비밀번호가 맞으면 센 횟수와 잠금을 함께 지웁니다. **남은 잠금 시간 (Phase 111)**: `ACCOUNT_LOCKED` 문구는 남은 시간을 분으로 보여 주고(올림, 최소 1분 — 예: `로그인 시도가 너무 많습니다. 3분 후 다시 시도해 주세요.`), `details.retry_after_seconds`에 남은 초(최소 1)를 담습니다(`server/src/routes/auth.rs` `account_locked_error`).
   - **해시 동시 실행 상한 (Phase 90)**: scrypt 한 번에 약 16MiB를 쓰므로 가입·로그인의 해시·검증은 공용 세마포어(`AUTH_HASH_MAX_CONCURRENCY`, 기본 `2`)로 동시에 도는 수를 묶습니다. 로그인은 차례를 먼저 얻은 뒤 시도를 세므로 차례를 못 얻은 요청은 실패 횟수에 들어가지 않습니다(Phase 98). 5초 안에 차례가 오지 않으면 `503 AUTH_BUSY`("로그인 요청이 많아 잠시 처리할 수 없습니다…")입니다. 몰린 로그인 요청만으로 256MiB 컨테이너가 메모리 부족으로 재시작되던 위험을 막습니다.
+  - **비밀번호 재설정 명령 (Phase 154)**: 앱에는 비밀번호 찾기가 없고 가입은 상한이 있으므로, 서버 관리자가 `fridge-server reset-password <아이디>`(새 비밀번호는 표준 입력 한 줄)로 바꿉니다. 가입과 같은 규칙·해시, 실패 횟수·잠금 해제, 그 사용자의 리프레시 토큰 모두 폐기. 사용법은 [백엔드 설정 6.9절](../04-guides/01-backend-setup.md).
+  - **토큰 갱신 다시 시도 (Phase 154, Android)**: 갱신 요청이 네트워크 오류(`IOException`)로 끝나면(서버는 처리했는데 응답만 사라졌을 수 있음) 같은 리프레시 토큰으로 0.3초·1초 뒤 최대 2번 바로 다시 보냅니다. 서버의 회전 유예 120초 안에 들어가 새 토큰을 받으므로, 다음 갱신 때 옛 토큰 재사용으로 모든 기기 세션이 끊기는 일을 막습니다. 서버 응답(`401`·`403`·`5xx`)은 다시 보내지 않습니다(`TokenRefresher`).
   - **가입 마감 확인 순서 (Phase 90)**: 가입이 마감되면 등록코드가 틀려도 `403 REGISTRATION_CLOSED`로 답해 마감 뒤에는 코드가 맞는지 드러내지 않습니다.
 - **최초 등록 후 가구 참여**: 첫 번째 가족 구성원이 로그인 후 **새 우리집 만들기**로 가구를 생성하고 초대 코드를 발급하면, 두 번째 구성원이 로그인 후 **초대 코드로 참여하기**로 합류합니다.
 
@@ -117,6 +119,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | Phase 154: 서버 `reset-password <아이디>` 명령(표준 입력, 가입 규칙·해시, 잠금 해제, 리프레시 토큰 폐기), Android 토큰 갱신 네트워크 오류 때 같은 토큰으로 최대 2번 바로 다시 시도(0.3초·1초, 4xx 없음) | `server/src/admin.rs`, `server/src/main.rs`, `android/app/src/main/java/com/fridge/manager/core/network/TokenRefresher.kt` |
 | 2026-12-15 | Phase 136: 위치 설정 `partial: true` 부분 수정(보낸 칸만, `null` 그대로·`""` 지움, `partial` 없으면 이전 동작), 앱 동네·단골 마트 시트는 바뀐 칸만 전송 | `server/src/routes/households.rs`, `server/tests/phase136_concurrency.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase136Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
 | 2026-12-15 | Phase 128: 가구당 활성 초대 코드 10개 — 넘으면 가장 오래된 활성 코드를 폐기하고 새로 만듦(2.3) | `server/src/routes/households.rs`, `server/tests/phase128_limits.rs` |
 | 2026-12-15 | Phase 122: 계정 잠금 항목(1.1)에 Phase 111 서버 남은 잠금 시간(문구의 분 — 올림·최소 1, `details.retry_after_seconds` 남은 초) 반영(문서만) | `server/src/routes/auth.rs` |

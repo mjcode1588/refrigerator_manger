@@ -70,7 +70,7 @@ class TokenAuthenticator @Inject constructor(
         tokenStorage: AuthTokenStore,
         apiServiceProvider: Provider<ApiService>,
         onSessionExpired: () -> Unit = {},
-    ) : this(TokenRefresher(tokenStorage, apiServiceProvider, onSessionExpired))
+    ) : this(TokenRefresher(tokenStorage, apiServiceProvider, onSessionExpired = onSessionExpired))
 
     override fun authenticate(route: Route?, response: Response): Request? {
         if (responseCount(response) >= 2) return null

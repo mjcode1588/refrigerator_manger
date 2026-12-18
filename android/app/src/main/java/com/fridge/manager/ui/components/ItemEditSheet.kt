@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -84,6 +85,8 @@ import com.fridge.manager.ui.main.PastDateChange
 import com.fridge.manager.ui.main.ItemEditSaveOutcome
 import com.fridge.manager.ui.main.RestoreNotices
 import com.fridge.manager.ui.main.SaveKeys
+import com.fridge.manager.ui.main.ItemActionKeys
+import com.fridge.manager.ui.main.ItemDeleteText
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.screens.AddLotDialog
 import com.fridge.manager.ui.screens.ItemLotCallbacks
@@ -126,8 +129,12 @@ fun ItemEditBottomSheet(
     onSaved: () -> Unit = onDismiss,
     // Phase 132: 수정 시트에서도 유통기한이 다른 병(묶음)을 추가한다(상세 시트와 같은 창·콜백·저장 추적)
     lotCallbacks: ItemLotCallbacks? = null,
+    // Phase 154: `잘못 등록했어요 · 삭제` (확인 창 뒤 호출, null 이면 버튼 숨김). 성공하면 목록에서 빠져 창이 닫힌다
+    onDelete: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showDeleteConfirm by rememberSaveable(item.id) { mutableStateOf(false) }
+    val isDeleting = saveState.isSaving(ItemActionKeys.item(item.id))
     val availableCategories = remember(categories) { effectiveCategories(categories) }
 
     // Phase 79: [item] 은 목록에서 id 로 다시 찾은 최신 품목이다. 입력값은 품목 id 기준으로만 기억해
@@ -587,7 +594,40 @@ fun ItemEditBottomSheet(
                     Text("수정 내용 저장")
                 }
             }
+
+            if (onDelete != null) {
+                TextButton(
+                    onClick = { showDeleteConfirm = true },
+                    enabled = !isSaving && !isDeleting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = if (isDeleting) "지우는 중…" else ItemDeleteText.BUTTON,
+                        color = if (isSaving || isDeleting) FreshKitchenColors.TextMuted else FreshKitchenColors.ExpiredText,
+                    )
+                }
+            }
         }
+    }
+
+    if (showDeleteConfirm && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = FreshKitchenColors.SurfaceWhite,
+            title = { Text(ItemDeleteText.CONFIRM_TITLE, style = MaterialTheme.typography.titleMedium) },
+            text = { Text(ItemDeleteText.CONFIRM_BODY, color = FreshKitchenColors.TextSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) { Text(ItemDeleteText.CONFIRM_ACTION, color = FreshKitchenColors.ExpiredText) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(ItemDeleteText.CANCEL) }
+            },
+        )
     }
 
     pastConfirmDate?.let { date ->

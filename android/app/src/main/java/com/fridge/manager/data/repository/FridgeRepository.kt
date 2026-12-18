@@ -979,6 +979,29 @@ class FridgeRepository @Inject constructor(
     }
 
     /**
+     * Phase 154: `다 먹었어요`·`폐기` 되돌리기. [householdId] 는 처리할 때 잡은 가구. 되살린 품목을 기기 목록에 넣고
+     * 목록을 다시 받는다(실패해도 되돌리기는 성공). `409 ITEM_NOT_RESTORABLE`·`404` 면 목록을 다시 받고 오류를 던진다.
+     */
+    suspend fun restoreItem(householdId: Long, itemId: Long, idempotencyKey: String? = null) {
+        val restored = refreshItemsIfStale(householdId) {
+            apiService.restoreItem(householdId, itemId, idempotencyKey)
+        }
+        upsertItem(householdId, restored)
+        syncQuietly("items") { syncItems(householdId) }
+    }
+
+    /**
+     * Phase 154: 잘못 등록한 품목 삭제. 이미 지워진 품목(`404`)은 성공으로 보고 기기 목록에서도 지운다.
+     */
+    suspend fun deleteItem(householdId: Long, itemId: Long) {
+        val res = apiService.deleteItem(householdId, itemId)
+        if (!res.isSuccessful && !DeleteGonePolicy.treatAsDeleted(res.code())) {
+            throw HttpException(res)
+        }
+        itemSyncGuard.write(householdId) { itemDao.deleteItem(householdId, itemId) }
+    }
+
+    /**
      * Phase 78: 다른 가족이 먼저 소비·폐기·삭제한 품목에 동작하면 서버가 `409`(`ITEM_NOT_ACTIVE`·`LOT_NOT_ACTIVE`)나
      * `404`로 거절한다. 오류는 그대로 던지되(문구는 화면이 오류 본문에서 읽음) 그 전에 품목 목록을 다시 받아
      * 끝난 품목이 화면에 남아 같은 오류가 반복되지 않게 한다.

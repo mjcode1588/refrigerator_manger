@@ -311,8 +311,10 @@ class MainViewModel @Inject constructor(
         _shoppingShortcutPrompt.update { if (it?.id == id) null else it }
     }
 
-    private val _readdPromptItem = MutableStateFlow<FoodItem?>(null)
-    val readdPromptItem: StateFlow<FoodItem?> = _readdPromptItem.asStateFlow()
+    // Phase 154: 다 먹었어요·폐기 뒤 알림 — `되돌리기`(처리한 가구 고정)와 Phase 72 `장보기에 추가`
+    private val _readdPromptItem = MutableStateFlow<FinishedItemPrompt?>(null)
+    val readdPromptItem: StateFlow<FinishedItemPrompt?> = _readdPromptItem.asStateFlow()
+    private var finishedPromptSeq = 0L
 
     private var refreshJob: Job? = null
     private var secondaryRefreshJob: Job? = null
@@ -968,8 +970,42 @@ class MainViewModel @Inject constructor(
         _message.value = null
     }
 
-    fun clearReaddPrompt() {
-        _readdPromptItem.value = null
+    fun clearReaddPrompt(id: Long) {
+        _readdPromptItem.update { if (it?.id == id) null else it }
+    }
+
+    /**
+     * Phase 154: 알림의 `되돌리기` — 처리할 때 잡은 가구([FinishedItemPrompt.householdId])로 되돌리기를 보내고 목록을 다시 받는다.
+     * 실패하면 `되돌리지 못했어요`(오프라인이면 다른 쓰기와 같이 막음).
+     */
+    fun undoFinishedItem(prompt: FinishedItemPrompt) {
+        if (offlineBlocked()) return
+        launchKeyedAction(ItemActionKeys.item(prompt.item.id)) {
+            val hhId = prompt.householdId
+            runCatchingCancellable {
+                repository.restoreItem(hhId, prompt.item.id, prompt.restoreKey)
+            }.onSuccess {
+                refreshActivitiesQuietly(hhId)
+                refreshMonthlyStatsQuietly(hhId)
+                _message.value = UndoFinishPolicy.SUCCESS_MESSAGE
+            }.onFailure {
+                _message.value = UndoFinishPolicy.FAILED_MESSAGE
+            }
+        }
+    }
+
+    /** Phase 154: 수정 창 `잘못 등록했어요 · 삭제` — 서버에서 지우고 기기 목록에서도 뺀다(통계에 남지 않음). */
+    fun deleteItem(itemId: Long) {
+        if (offlineBlocked()) return
+        launchKeyedAction(ItemActionKeys.item(itemId)) {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launchKeyedAction
+            runCatchingCancellable { repository.deleteItem(hhId, itemId) }
+                .onSuccess {
+                    refreshActivitiesQuietly(hhId)
+                    _message.value = ItemDeleteText.SUCCESS_MESSAGE
+                }
+                .onFailure { _message.value = readableError(it, ItemDeleteText.FAILED_MESSAGE) }
+        }
     }
 
     fun login(username: String, password: String) = launchAuthFlow {
@@ -2081,8 +2117,10 @@ class MainViewModel @Inject constructor(
     }
 
     /** Phase 72: 다 쓴 품목 다시 담기 안내. 시작한 가구가 아직 현재 가구일 때만 띄운다. */
-    private suspend fun showReaddPrompt(hhId: Long, item: FoodItem): Boolean =
-        householdCheck.ifCurrent(hhId) { _readdPromptItem.value = item }
+    private suspend fun showReaddPrompt(hhId: Long, item: FoodItem, kind: FinishedKind): Boolean =
+        householdCheck.ifCurrent(hhId) {
+            _readdPromptItem.value = FinishedItemPrompt(++finishedPromptSeq, item, hhId, kind)
+        }
 
     /**
      * Phase 69: 서버 변경이 성공한 뒤의 목록·활동 새로고침. 실패해도 동작을 실패로 알리지 않는다
@@ -2177,7 +2215,7 @@ class MainViewModel @Inject constructor(
                 _message.value = "먹고 남은 양을 기록했습니다."
             } else {
                 refreshMonthlyStatsQuietly(hhId)
-                if (targetItem == null || !showReaddPrompt(hhId, targetItem)) {
+                if (targetItem == null || !showReaddPrompt(hhId, targetItem, FinishedKind.CONSUMED)) {
                     _message.value = "다 먹음으로 정리했어요."
                 }
             }
@@ -2204,7 +2242,7 @@ class MainViewModel @Inject constructor(
         }.onSuccess {
             refreshActivitiesQuietly(hhId)
             refreshMonthlyStatsQuietly(hhId)
-            if (targetItem == null || !showReaddPrompt(hhId, targetItem)) {
+            if (targetItem == null || !showReaddPrompt(hhId, targetItem, FinishedKind.DISCARDED)) {
                 _message.value = "폐기 처리했습니다."
             }
         }.onFailure { reportActionFailure(it, "폐기 처리에 실패했습니다.") { discardItem(itemId) } }
@@ -2286,7 +2324,8 @@ class MainViewModel @Inject constructor(
                     refreshActivitiesQuietly(hhId)
                     if (status != "ACTIVE") {
                         refreshMonthlyStatsQuietly(hhId)
-                        if (targetItem != null && showReaddPrompt(hhId, targetItem)) return@onSuccess
+                        val kind = FinishedKind.fromStatus(status) ?: FinishedKind.CONSUMED
+                        if (targetItem != null && showReaddPrompt(hhId, targetItem, kind)) return@onSuccess
                     }
                     _message.value = successMessage
                 }.onFailure {

@@ -90,7 +90,11 @@ import com.fridge.manager.ui.components.ConnectionStatusBanner
 import com.fridge.manager.ui.main.OfflineWriteGuard
 import com.fridge.manager.ui.main.RetryPrompt
 import com.fridge.manager.ui.main.ShoppingShortcutPrompt
-import com.fridge.manager.ui.main.ConsumedSnackbarText
+import com.fridge.manager.ui.main.FinishedSnackbarText
+import com.fridge.manager.ui.main.UndoFinishPolicy
+import com.fridge.manager.ui.components.AppSnackbar
+import com.fridge.manager.ui.components.TwoActionSnackbarVisuals
+import kotlinx.coroutines.withTimeoutOrNull
 import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
 import com.fridge.manager.ui.main.RestoredSheetTarget
@@ -337,18 +341,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Phase 154: 다 먹었어요·폐기 뒤 `되돌리기`(약 8초, 처리한 가구로) + Phase 72 `장보기에 추가`
                 LaunchedEffect(readdPromptItem) {
-                    readdPromptItem?.let { item ->
-                        val result = snackbarHostState.showSnackbar(
-                            // Phase 143: 용어 통일 `'우유'를 다 먹음으로 정리했어요`
-                            message = ConsumedSnackbarText.of(item.name),
-                            actionLabel = "장보기에 추가",
-                            duration = SnackbarDuration.Short,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) {
-                            vm.addFoodItemToShopping(item)
+                    readdPromptItem?.let { prompt ->
+                        var addToShopping = false
+                        val result = withTimeoutOrNull(UndoFinishPolicy.UNDO_WINDOW_MS) {
+                            snackbarHostState.showSnackbar(
+                                TwoActionSnackbarVisuals(
+                                    // Phase 143: 용어 통일 `'우유'를 다 먹음으로 정리했어요` / Phase 154 `'우유'를 버렸어요`
+                                    message = FinishedSnackbarText.of(prompt.item.name, prompt.kind),
+                                    actionLabel = UndoFinishPolicy.ACTION_LABEL,
+                                    secondaryLabel = UndoFinishPolicy.SHOPPING_LABEL,
+                                    onSecondary = { addToShopping = true },
+                                ),
+                            )
                         }
-                        vm.clearReaddPrompt()
+                        if (result == SnackbarResult.ActionPerformed) vm.undoFinishedItem(prompt)
+                        if (addToShopping) vm.addFoodItemToShopping(prompt.item)
+                        vm.clearReaddPrompt(prompt.id)
                     }
                 }
 
@@ -661,7 +671,7 @@ class MainActivity : ComponentActivity() {
                     if (stage == 0) {
                         Scaffold(
                             containerColor = FreshKitchenColors.SurfaceWhite,
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
                         ) { _ ->
                             LaunchConnectionGateScreen(
                                 state = serverConnectionState,
@@ -680,7 +690,7 @@ class MainActivity : ComponentActivity() {
                     } else if (stage == 1) {
                         Scaffold(
                             containerColor = FreshKitchenColors.CanvasBackground,
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
                         ) { padding ->
                             Box(Modifier.padding(padding)) {
                                 AuthOnboardingScreen(
@@ -728,7 +738,7 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.fillMaxSize()) {
                         Scaffold(
                             containerColor = FreshKitchenColors.CanvasBackground,
-                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
                             bottomBar = {
                                 Column {
                                     HorizontalDivider(thickness = 0.5.dp, color = FreshKitchenColors.BorderSubtle)
@@ -1014,6 +1024,7 @@ class MainActivity : ComponentActivity() {
                                                 vm.consumeItem(id, amount, remainingQuantity, note)
                                             },
                                             onDiscardItem = vm::discardItem,
+                                            onDeleteItem = vm::deleteItem,
                                             lotCallbacks = remember(vm, inFlightLotActions, saveState) {
                                                 ItemLotCallbacks(
                                                     onConsumeLot = { itemId, lotId, remaining, note ->

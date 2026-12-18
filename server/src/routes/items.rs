@@ -2,6 +2,7 @@
 
 pub mod common;
 pub mod lots;
+pub mod restore;
 
 use std::collections::HashMap;
 
@@ -72,6 +73,11 @@ pub fn router() -> Router<AppState> {
         .route(
             "/households/{household_id}/items/{item_id}/discard",
             post(discard_item),
+        )
+        // Phase 154: 다 먹었어요·폐기 되돌리기 (24시간 안)
+        .route(
+            "/households/{household_id}/items/{item_id}/restore",
+            post(restore::restore_item),
         )
         .merge(lots::router())
 }
@@ -1409,6 +1415,8 @@ async fn discard_item(
     let mut tx = state.db.begin().await?;
     let original = get_item_for_update(&mut tx, household_id, item_id).await?;
     lots::require_item_active(&original)?;
+    // Phase 154: 버린 묶음을 활동 기록에 남겨 `되돌리기`(restore)가 그 묶음만 되살리게 한다.
+    let discarded_lots = ensure_active_lots(&mut tx, &original).await?;
     let mut item = original.clone();
     item.status = "DISCARDED".into();
     item.updated_by = member.user.id;
@@ -1426,7 +1434,16 @@ async fn discard_item(
         "ITEM",
         item.id,
         "DISCARDED",
-        Some(qty_detail(&item)),
+        Some({
+            let mut d = qty_detail(&item);
+            d["lots"] = json!(
+                discarded_lots
+                    .iter()
+                    .map(|l| json!({"lot_id": l.id, "quantity": decimal_to_f64(&l.quantity)}))
+                    .collect::<Vec<_>>()
+            );
+            d
+        }),
     )
     .await?;
     let resp = reload_response(&state, &mut tx, household_id, item.id).await?;

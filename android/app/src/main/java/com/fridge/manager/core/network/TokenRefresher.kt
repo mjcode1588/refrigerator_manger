@@ -3,6 +3,8 @@ package com.fridge.manager.core.network
 import com.fridge.manager.core.datastore.AuthTokenStore
 import com.fridge.manager.core.datastore.SessionEvents
 import com.fridge.manager.core.datastore.TokenStorage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,6 +12,8 @@ import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Provider
 import javax.inject.Singleton
+import retrofit2.Response
+import java.io.IOException
 
 /**
  * Phase 77: 토큰 갱신·세션 시작·세션 지우기를 한곳에서 맡는다.
@@ -25,6 +29,8 @@ import javax.inject.Singleton
 class TokenRefresher internal constructor(
     private val tokenStorage: AuthTokenStore,
     private val apiServiceProvider: Provider<ApiService>,
+    // Phase 154: 갱신 요청이 네트워크 오류(IOException)로 끝나면 같은 리프레시 토큰으로 바로 다시 시도하는 간격
+    private val retryDelaysMs: List<Long> = REFRESH_RETRY_DELAYS_MS,
     // Phase 53: 갱신이 거절되어 토큰을 지운 뒤 화면 쪽 정리(로그아웃과 같은 절차)를 요청한다
     private val onSessionExpired: () -> Unit = {},
 ) {
@@ -61,9 +67,7 @@ class TokenRefresher internal constructor(
         }
         if (refreshToken.isNullOrBlank()) return null
 
-        val refreshResponse = runBlocking {
-            runCatching { apiServiceProvider.get().refreshTokens(RefreshRequest(refreshToken)) }
-        }.getOrNull() ?: return null
+        val refreshResponse = runBlocking { refreshWithRetry(refreshToken) } ?: return null
 
         if (!refreshResponse.isSuccessful) {
             // 401/403 등 실제 인증 만료·폐기일 때만 세션을 정리하고, 일시 5xx/네트워크 오류에서는 토큰 유지
@@ -123,6 +127,28 @@ class TokenRefresher internal constructor(
         }
     }
 
+    /**
+     * Phase 154: 서버가 갱신을 처리했는데 응답만 사라지면 다음 갱신(약 30분 뒤)에 옛 토큰을 다시 써서 서버가
+     * 모든 기기 세션을 끊는다(유예 120초 뒤 재사용). 네트워크 오류면 짧은 간격([retryDelaysMs])으로 같은 토큰을
+     * 바로 다시 보내 유예 시간 안에 새 토큰을 받는다. 서버 응답(4xx·5xx)은 다시 보내지 않는다.
+     */
+    private suspend fun refreshWithRetry(refreshToken: String): Response<TokenResponseDto>? {
+        var attempt = 0
+        while (true) {
+            try {
+                return apiServiceProvider.get().refreshTokens(RefreshRequest(refreshToken))
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: IOException) {
+                if (!RefreshRetryPolicy.shouldRetry(attempt, retryDelaysMs.size)) return null
+                delay(retryDelaysMs[attempt])
+                attempt++
+            } catch (err: Exception) {
+                return null
+            }
+        }
+    }
+
     /** 로그아웃·세션 만료 정리: 진행 중인 갱신이 이 뒤에 토큰을 저장하지 못하게 하고 토큰을 지운다. */
     suspend fun clearSession() {
         sessionMutex.withLock {
@@ -140,4 +166,14 @@ class TokenRefresher internal constructor(
     }
 
     private enum class SaveOutcome { SAVED, FAILED, STALE }
+
+    companion object {
+        /** Phase 154: 네트워크 오류 뒤 다시 시도 간격(2번, 합쳐 약 1.3초 — 서버 유예 120초 안). */
+        val REFRESH_RETRY_DELAYS_MS: List<Long> = listOf(300L, 1_000L)
+    }
+}
+
+/** Phase 154: 토큰 갱신 다시 시도 규칙(네트워크 오류만, [attempt] 는 0부터 센 실패한 시도 번호). */
+object RefreshRetryPolicy {
+    fun shouldRetry(attempt: Int, maxRetries: Int): Boolean = attempt < maxRetries
 }

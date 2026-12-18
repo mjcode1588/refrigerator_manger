@@ -65,6 +65,12 @@ async fn main() -> anyhow::Result<()> {
     if migrate_only {
         return Ok(());
     }
+    // Phase 154: `fridge-server reset-password <아이디>` — 새 비밀번호는 표준 입력 한 줄
+    if std::env::args().nth(1).as_deref() == Some("reset-password") {
+        let result = run_reset_password(&database).await;
+        database.close().await;
+        return result;
+    }
 
     let addr: SocketAddr = format!("{}:{}", settings.host, settings.port).parse()?;
     // Phase 85: 이전 프로세스가 끝내지 못한 AI 추천 작업(`RUNNING`)을 정리한다(단일 인스턴스).
@@ -105,6 +111,24 @@ async fn main() -> anyhow::Result<()> {
         h.abort();
     }
     state.db.close().await;
+    Ok(())
+}
+
+/// Phase 154: 비밀번호 재설정 명령. 아이디가 없거나 비밀번호가 규칙에 맞지 않으면 0 이 아닌 종료 코드.
+async fn run_reset_password(database: &Db) -> anyhow::Result<()> {
+    let Some(username) = std::env::args().nth(2) else {
+        anyhow::bail!(
+            "사용법: fridge-server reset-password <아이디>  (새 비밀번호는 표준 입력 한 줄)"
+        );
+    };
+    eprintln!("'{username}' 계정의 새 비밀번호를 한 줄로 입력하세요:");
+    let password = fridge_server::admin::read_password_line(&mut std::io::stdin().lock())?
+        .ok_or_else(|| anyhow::anyhow!("표준 입력에서 새 비밀번호를 읽지 못했습니다."))?;
+    let outcome = fridge_server::admin::reset_password(database, &username, &password).await?;
+    println!(
+        "비밀번호를 바꿨습니다: {} (사용자 id {}), 잠금 해제, 로그인 세션 {}개 종료",
+        outcome.username, outcome.user_id, outcome.revoked_refresh_tokens
+    );
     Ok(())
 }
 

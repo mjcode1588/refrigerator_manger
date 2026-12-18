@@ -1,7 +1,7 @@
 # 03. 유통기한·소비기한 정책 및 로컬 알림 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [전체 시스템 아키텍처](../02-architecture/01-system-architecture.md), [Android 개발 가이드](../04-guides/02-android-setup.md)
 
 ---
@@ -56,6 +56,7 @@ sequenceDiagram
 - **예약 복구·로그아웃 정리 (Phase 100)**:
   - 매일 알림은 워커가 다음 날 작업을 스스로 이어 예약하므로, 한 번 끊기면(작업 실패·작업 기록 삭제) 설정을 바꾸거나 다시 로그인할 때까지 멈췄습니다. 이제 **앱 시작 때 로그인·가구가 있으면 예약을 다시 맞춥니다**(`MainViewModel` 시작 시 한 번, 같은 시각으로 대기 중이면 `KEEP`이라 멱등, `Phase100Policies.shouldSyncScheduleOnLaunch`).
   - 워커는 설정 읽기(`DataStore` 오류)나 끝부분 다음 예약에서 오류가 나도 실패로 끝내지 않고 로그만 남긴 뒤 `Result.success()`를 돌려줍니다. 끝부분에서 설정을 다시 읽지 못하면 처음 읽은 설정, 그마저 없으면 기본 시각(09:00)으로 다음 예약을 넣습니다(`Phase100Policies.nextRunAfterWork`).
+  - **가구에서 빠진 뒤 (Phase 154)**: 알림 전 품목 동기화가 `403`(가구에서 나갔거나 내보내짐·권한 없음)이면 옛 캐시로 알리지 않고 그 가구 알림을 이번에 건너뜁니다(다음 예약은 그대로). 연결 끊김·`5xx` 등 다른 오류는 지금처럼 기기 목록으로 알립니다(`ExpirySyncSkip`).
   - 워커는 저장된 토큰이 없으면(로그아웃·세션 만료) 동기화·알림 없이 예약을 취소하고 끝냅니다. 토큰 읽기 일시 오류는 로그인 상태로 봅니다(Phase 89 `TokenStorage.hasAccessToken`).
   - 로그아웃·세션 만료 때 **알림 작업 취소를 저장소(Room) 비우기보다 먼저** 하고(그 사이 끝난 동기화가 이전 품목을 다시 쓰지 않게), 알림창에 남은 요약 알림을 지웁니다(`NotificationHelper.cancelExpirySummary`). 가구를 바꿀 때도 이전 가구 품목이 적힌 요약 알림을 지웁니다.
   - **예약 시각 올림**: 초기 지연을 분 단위로 내리면 설정 시각보다 최대 1분 일찍 실행돼, 끝난 뒤 다음 예약이 같은 날 시각으로 잡혀 한 번 더 실행됐습니다. 이제 남은 시간을 분 단위로 **올림**합니다(`ExpiryAlertSchedule.initialDelayMinutes` → `Phase100Policies.ceilMinutes`).
@@ -95,6 +96,7 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-18**: Phase 154 반영 — 알림 작업의 품목 동기화가 `403`이면 그 가구 알림을 이번에 건너뜀(옛 캐시로 알리지 않음, 2.2절). (`android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase154Policies.kt`)
 - **2026-12-15**: Phase 100 반영 — 앱 시작 때 로그인·가구가 있으면 알림 예약 다시 맞춤, 워커 끝부분 오류에도 다음 예약 유지·성공 반환, 토큰이 없으면 워커가 예약 취소 후 종료, 로그아웃 시 작업 취소를 저장소 비우기보다 먼저·요약 알림 지우기(가구 전환 포함), 알림을 누르면 열린 화면 재사용(`SINGLE_TOP`·`onNewIntent`), 예약 지연 분 단위 올림(2.2·2.3절). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/Phase100Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`)
 - **2026-12-15**: Phase 93 반영 — 알림 설정을 저장소 안에서 지금 값에 변환으로 적용(연속 변경 덮어쓰기 방지), 저장 오류(`IOException`) 시 안내만 하고 종료하지 않음, 변경마다 띄우던 저장 스낵바 제거, 기준일·시각 칩 줄바꿈 배치(2.4절). (`android/app/src/main/java/com/fridge/manager/core/datastore/NotificationPreferences.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`)
 - **2026-12-15**: Phase 88 반영 — 알림 권한 창을 바깥을 눌러 닫은 첫 거절은 `설정 열기` 대신 한 번 더 `권한 허용`으로 요청, 요청 결과가 연달아 "거부 + 설명 불가"면 시스템 알림 설정을 열고 `설정 열기`로 안내. 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/domain/notification/NotificationPermissionState.kt`, `android/app/src/main/java/com/fridge/manager/core/notification/NotificationPermissions.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/NotificationPermissionNotice.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)

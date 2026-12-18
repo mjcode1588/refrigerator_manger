@@ -202,6 +202,21 @@ interface ApiService {
         @Path("itemId") itemId: Long,
     ): ItemDto
 
+    /** Phase 154: 다 먹었어요·폐기 되돌리기 (끝낸 지 24시간 안, 같은 가구). 응답이 사라져 다시 보내도 같은 결과(중복 방지 키). */
+    @POST("households/{householdId}/items/{itemId}/restore")
+    suspend fun restoreItem(
+        @Path("householdId") householdId: Long,
+        @Path("itemId") itemId: Long,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
+    ): ItemDto
+
+    /** Phase 154: 잘못 등록한 품목 삭제(통계에 남지 않음). */
+    @DELETE("households/{householdId}/items/{itemId}")
+    suspend fun deleteItem(
+        @Path("householdId") householdId: Long,
+        @Path("itemId") itemId: Long,
+    ): Response<Unit>
+
     // Phase 36: 품목 묶음(로트). 모두 갱신된 ItemResponse 를 돌려준다.
     @POST("households/{householdId}/items/{itemId}/lots")
     suspend fun addItemLot(

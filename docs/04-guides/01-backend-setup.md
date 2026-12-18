@@ -305,6 +305,20 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 - 디스크: 임시 DB가 운영 DB와 비슷한 크기를 잠시 차지합니다.
 - 테스트: `scripts/tests/test_verify_backup.py` — 임시 PostgreSQL 서버에서 정상·손상 파일·SQL 오류·테이블 누락·빈 테이블·백업 없음 8개 경우 확인. `scripts/tests/test_backup_db.py`(Phase 57) — 가짜 `docker`로 `backup_db.sh` 실패 경로(덤프 도중 실패, `postgres` 꺼짐, 임시 파일 정리)와 `verify_backup.sh`의 `postgres` 꺼짐 처리 10개 경우 확인.
 
+### 6.9 비밀번호 재설정 명령 (Phase 154)
+가족이 비밀번호를 잊었거나 잘못 입력해 계정이 잠겼을 때, 앱에는 되찾는 방법이 없고 가입은 상한(`MAX_REGISTERED_USERS`, 기본 2명)이 있어 새로 만들 수도 없습니다. 서버 관리자가 VM에서 실행 중인 `api` 컨테이너 안의 같은 실행 파일로 비밀번호를 바꿉니다.
+
+```bash
+# 새 비밀번호를 표준 입력 한 줄로 넣는다(-T: 터미널 없이 표준 입력 전달). 셸 기록에 남기지 않으려면 read -s 사용
+read -rs NEW_PW && printf '%s\n' "$NEW_PW" | \
+  docker compose -f server/compose.prod.yml exec -T api fridge-server reset-password mom; unset NEW_PW
+```
+
+- **아이디**: 로그인과 같이 앞뒤 공백을 떼고 소문자로 찾습니다. 아이디·비밀번호 계정이 아니거나 없으면 `해당 아이디의 계정이 없습니다.`와 함께 0이 아닌 종료 코드.
+- **새 비밀번호**: 표준 입력 첫 줄(끝의 줄바꿈만 뗌). 가입과 같은 규칙 — 8~128자, 공백만은 안 됨, NUL 문자 안 됨. 어기면 이유를 출력하고 0이 아닌 종료 코드(아무것도 바꾸지 않음).
+- **하는 일**: 가입·로그인과 같은 scrypt 해시로 저장, 로그인 실패 횟수·잠금(`failed_login_attempts`·`locked_until`) 해제, 그 사용자의 살아 있는 리프레시 토큰 모두 폐기(다른 기기는 다시 로그인). 성공하면 `비밀번호를 바꿨습니다: mom (사용자 id 1), 잠금 해제, 로그인 세션 N개 종료`.
+- 명령도 서버 시작과 같이 DB 연결·마이그레이션을 먼저 합니다(같은 `.env`). 운영 보안 설정 검사(`validate_production_security`)도 같습니다.
+
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
 `.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
@@ -415,6 +429,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 154** — 6.9 비밀번호 재설정 명령 `fridge-server reset-password <아이디>`(표준 입력 한 줄, 가입과 같은 규칙·해시, 잠금 해제, 리프레시 토큰 모두 폐기, 실패 시 0이 아닌 종료 코드, `docker compose exec -T api` 예) | `server/src/admin.rs`, `server/src/main.rs` |
 | 2026-12-18 | **Phase 148** — 9.1 워커 환경 변수에 `AI_DECISION_MODE`(기본 `rules`, `model`이면 애매할 때만 결정 모델) 추가, 워커가 받는 키 41개 | `server/compose.prod.yml`, `server/.env.example`, `legacy/fastapi-server/app/core/config.py` |
 | 2026-12-18 | **Phase 145** — 새 마이그레이션 `0019_add_menu_prefs_cooked`(빈 테이블 `household_menu_preferences`·`menu_cooked_events`와 인덱스 3개, 백필 없음, 서버 시작 때 자동 적용). 주기 정리에 180일 지난 `요리했어요` 기록 삭제 추가(새 설정 없음) | `server/migrations/{postgres,sqlite}/0019_add_menu_prefs_cooked.sql`, `server/src/db/migrate.rs`, `server/src/jobs.rs`, `server/src/services/retention.rs` |
 | 2026-12-16 | **Phase 141** — 새 마이그레이션 `0018_add_items_finished_ix`(인덱스 2개만, 백필 없음, 서버 시작 때 자동 적용). PostgreSQL에서 일반 `CREATE INDEX`라 만드는 동안 `items`·`menu_recommendations` 쓰기가 잠시 기다림(가정용 규모에서 1초 안팎) | `server/migrations/{postgres,sqlite}/0018_add_items_finished_ix.sql`, `server/src/db/migrate.rs` |
