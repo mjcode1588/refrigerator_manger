@@ -4,6 +4,7 @@
 //! 주입할 수 있다 (`with_*` 빌더). Phase 26 의 Python AI 워커도 `with_py_worker` 로 교체할 수 있다.
 
 pub mod agent;
+pub mod ingredient_match;
 pub mod llm;
 pub mod quota;
 pub mod schema;

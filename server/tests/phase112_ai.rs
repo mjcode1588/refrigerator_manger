@@ -103,6 +103,7 @@ fn items() -> Vec<InventoryItem> {
         unit: "포기".into(),
         expiry_date: None,
         memo: None,
+        ..Default::default()
     }]
 }
 

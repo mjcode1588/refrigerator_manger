@@ -58,6 +58,7 @@ fn row(
         unit: unit.into(),
         days_until_expiry: days,
         memo: memo.map(String::from),
+        ..Default::default()
     }
 }
 
@@ -70,6 +71,7 @@ fn item(id: i64, name: &str, category: &str, unit: &str, days: Option<i64>) -> I
         unit: unit.into(),
         expiry_date: days.map(|d| today_kst() + Duration::days(d)),
         memo: None,
+        ..Default::default()
     }
 }
 
@@ -118,6 +120,7 @@ async fn verify(
         VerifyOptions {
             selected_item_ids: selected,
             fridge_only,
+            prioritize_expiring: true,
             verify_youtube: true,
             youtube,
         },
@@ -250,9 +253,12 @@ fn compact_inventory_for_prompt_trims_and_strips_empty_memo() {
             "quantity",
             "unit",
             "days_until_expiry",
-            "memo"
+            "memo",
+            // Phase 142: D-1 이라 urgent 표시 (참일 때만 실음)
+            "urgent"
         ]
     );
+    assert!(c[0].get("opened").is_none());
 }
 
 #[test]
@@ -520,8 +526,9 @@ fn inventory23() -> Vec<InventoryRow> {
 }
 
 #[test]
-fn basic_pantry_staples_whitelist_has_exactly_12_entries() {
-    assert_eq!(BASIC_PANTRY_STAPLES.len(), 12);
+fn basic_pantry_staples_whitelist_has_exactly_16_entries() {
+    // Phase 142: 굴소스·맛술·올리고당·깨(통깨) 추가 (12 → 16)
+    assert_eq!(BASIC_PANTRY_STAPLES.len(), 16);
     for s in BASIC_PANTRY_STAPLES {
         assert_eq!(match_pantry_staple(Some(s)), Some(s));
     }
@@ -529,20 +536,24 @@ fn basic_pantry_staples_whitelist_has_exactly_12_entries() {
 
 #[test]
 fn match_pantry_staple_cases() {
-    let cases: [(Option<&str>, Option<&str>); 15] = [
+    let cases: [(Option<&str>, Option<&str>); 18] = [
         (Some("진간장"), Some("간장")),
         (Some("다진 마늘"), Some("마늘(다진마늘)")),
         (Some("마늘"), Some("마늘(다진마늘)")),
         (Some("후춧가루"), Some("후추")),
         (Some("소금(약간)"), Some("소금")),
         (Some(" 식용유 "), Some("식용유")),
-        (Some("굴소스"), None),
+        // Phase 142: 굴소스·맛술(미림)·올리고당·깨(통깨·참깨)는 기본 양념
+        (Some("굴소스"), Some("굴소스")),
+        (Some("미림"), Some("맛술")),
+        (Some("통깨"), Some("깨(통깨)")),
+        (Some("참깨"), Some("깨(통깨)")),
         (Some("버터"), None),
         (Some("치즈"), None),
         (Some("생크림"), None),
         (Some("물엿"), None),
         (Some("마늘종"), None),
-        (Some("올리고당"), None),
+        (Some("올리고당"), Some("올리고당")),
         (Some(""), None),
         (None, None),
     ];
@@ -627,9 +638,10 @@ async fn verify_used_selected_items_ordering_and_fallback_notice() {
 #[tokio::test]
 async fn verify_fridge_only_strict_whitelist() {
     let s = settings_with(|_| {});
-    let mut oyster = MissingIngredient::named("굴소스");
+    // Phase 142: 굴소스가 기본 양념이 되어 기본 양념 밖 재료 예시를 버터로 바꿈
+    let mut oyster = MissingIngredient::named("버터");
     oyster.category = "ETC".into();
-    oyster.online_shopping_options = vec![price("ONLINE_SHOPPING", "쿠팡", "굴소스", 3000, None)];
+    oyster.online_shopping_options = vec![price("ONLINE_SHOPPING", "쿠팡", "버터", 3000, None)];
     let raw = output(
         "서울",
         vec![
@@ -646,7 +658,7 @@ async fn verify_fridge_only_strict_whitelist() {
             RecommendedMenu {
                 available_ingredients: vec![avail("삼겹살", None)],
                 missing_ingredients: vec![oyster],
-                ..menu("굴소스 볶음")
+                ..menu("버터 볶음")
             },
             RecommendedMenu {
                 available_ingredients: vec![avail("소고기", None), avail("양파", None)],
@@ -703,8 +715,9 @@ async fn verify_non_fridge_only_keeps_legacy_missing_and_costs() {
         "서울",
         vec![RecommendedMenu {
             available_ingredients: vec![avail("소고기", None)],
-            missing_ingredients: vec![MissingIngredient::named("굴소스")],
-            pantry_seasonings: vec!["진간장".into(), "굴소스".into()],
+            // Phase 142: 굴소스가 기본 양념이 되어 기본 양념 밖 예시를 버터로 바꿈
+            missing_ingredients: vec![MissingIngredient::named("버터")],
+            pantry_seasonings: vec!["진간장".into(), "버터".into()],
             estimated_missing_cost_online_krw: Some(4500),
             ..menu("메뉴")
         }],
@@ -726,7 +739,7 @@ async fn verify_non_fridge_only_keeps_legacy_missing_and_costs() {
             .iter()
             .map(|x| x.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["굴소스"]
+        vec!["버터"]
     );
     assert_eq!(m.estimated_missing_cost_online_krw, Some(4500));
     assert_eq!(m.pantry_seasonings, vec!["간장"]);
@@ -980,6 +993,7 @@ async fn verify_youtube_can_be_disabled() {
         VerifyOptions {
             selected_item_ids: &[],
             fridge_only: false,
+            prioritize_expiring: true,
             verify_youtube: false,
             youtube: &yt,
         },

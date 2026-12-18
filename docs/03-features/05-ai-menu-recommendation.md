@@ -23,12 +23,12 @@
 > **Phase 25(2026-12-09) Rust 서버 전환으로 `LangGraph` + `DeepAgents` 멀티 에이전트 파이프라인(`AI_MENU_PIPELINE=deepagents`)은 제공하지 않습니다.** Rust 서버(`server/src/ai/`)는 `fast` 구조화 파이프라인과 `stub` 모드만 포팅했으며, `AI_MENU_PIPELINE=deepagents`로 설정해도 경고 로그를 남기고 `fast`로 실행합니다. langchain/LangGraph/DeepAgents 의존성은 없으며, OpenAI는 Chat Completions API 구조화 출력(`response_format=json_schema`, `strict`)을, Gemini는 REST(`generateContent`)를 일반 HTTP(`reqwest`)로 직접 호출합니다. 기존 Python 구현은 `legacy/fastapi-server/app/services/menu_agent.py`에 참조용으로 남아 있습니다.
 
 ### 2.1 단계 구성 (`run_fast_structured_pipeline`)
-1. **재고 로드**: DB에서 가구 `ACTIVE` 재고를 조회해 유통기한 임박순으로 정리하고(`AI_MENU_MAX_INVENTORY_ITEMS` 상한), `selected_item_ids` 지정 시 선택 주재료(`selected_inventory`)와 보조 재고(`other_inventory`)를 분리 구성.
+1. **재고 로드**: DB에서 가구 `ACTIVE` 재고(개봉일·보관 장소 유형 포함)를 조회해 긴급도 점수순으로 정리하고 기한 지난 품목은 빼서 따로 안내하며([2.8절](#28-ai-추천-알고리즘-긴급도임박-재료-재계산재료-매칭-phase-142), `AI_MENU_MAX_INVENTORY_ITEMS` 상한), `selected_item_ids` 지정 시 선택 주재료(`selected_inventory`)와 보조 재고(`other_inventory`)를 분리 구성.
 2. **주변 마트 프리패치** (`fridge_only=false`일 때만): **`daiso-mcp`**(`https://mcp.aka.page`, 5초 타임아웃)로 **네이버 지역 검색(주변 마트 위치)** 및 **편의점(GS25·CU·세븐일레븐·이마트24) 실시간 가격·재고** 조회. 장애/지연 시 예외 없이 자동 폴백.
 3. **웹 리서치 (`RECIPE_RESEARCH` / `PRICE_RESEARCH`)**: `gemini_free` Google Search Grounding으로 실제 한국어 레시피·유튜브 영상 및 (가격 비교 시) 마트·인터넷 쇼핑 시세를 텍스트로 수집. 사용할 수 없으면 검색 없이 진행하고 결정론적 검색 링크로 대체합니다. 버킷·순서는 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정합니다.
 4. **구조화 합성 (`SYNTHESIS`, 실패 시 `REPAIR` 1회)**: 재고·조건·리서치 결과를 넣어 `MenuRecommendationAgentOutput` 스키마의 JSON을 생성(`openai_bulk` → `gemini_free` JSON 모드 순서 등).
 5. **유튜브 보강 (선택)**: `YOUTUBE_API_KEY` 설정 시 YouTube Data API v3로 실존 영상 보강.
-6. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함), 외부 URL(`http://`, `https://`만 허용) 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
+6. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함, Phase 142 재료 이름 정규화·동의어·금지 쌍, 부족 재료를 냉장고와 다시 맞춤), 임박 재료 사용(`used_expiring_items`·`expiring_used_count`) 재계산과 메뉴 재정렬, 외부 URL(`http://`, `https://`만 허용) 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
 7. **결과 저장**: 최종 결과를 `menu_recommendations` 테이블에 저장.
 
 ### 2.2 OCI 1GB RAM 경량화 & 보안 원칙
@@ -53,7 +53,7 @@
 
 #### 1) 내 냉장고 식재료 직접 선택 (`selected_item_ids`)
 - **선택 동작**: 요청 본문의 `selected_item_ids`(중복 제거, 양의 정수, 최대 30개)에 현재 가구의 `ACTIVE` 식재료 ID를 원하는 만큼 지정합니다.
-  - **빈 목록(`[]`, 기본값)**: 기존과 동일하게 가구 내 전체 `ACTIVE` 재고를 유통기한 임박순으로 정렬해 추천합니다.
+  - **빈 목록(`[]`, 기본값)**: 가구 내 전체 `ACTIVE` 재고를 긴급도 점수순(Phase 142, 기한 지난 품목 제외)으로 정렬해 추천합니다.
   - **1개 이상 선택 시**: 선택된 식재료를 프롬프트의 **최우선 주재료(`selected_inventory`)**로 지정해 메뉴 구성의 핵심 재료로 활용하고, 나머지 보유 `ACTIVE` 식재료(`other_inventory`)는 곁들임·부재료 후보로 함께 전달합니다.
   - **슬라이싱 우선 포함 보장**: `AI_MENU_MAX_INVENTORY_ITEMS`(기본 30개) 토큰 슬라이싱 시 선택된 식재료는 잘리지 않고 100% 우선 포함되며, 남은 슬롯에만 비선택 재고(임박순)를 채웁니다.
 - **보안 및 일일 한도 보호(Pre-Reservation Validation)**:
@@ -63,8 +63,8 @@
 
 #### 2) 냉장고에 있는 재료로만 추천 (`fridge_only`, 기본값 `false`)
 - **기본 양념 예외 화이트리스트 (`BASIC_PANTRY_STAPLES`)**:
-  - 추가 장보기 없이 조리 가능 여부를 판정할 때, 가정 내 상비 기본 양념류 **12종**(`물`, `소금`, `설탕`, `간장`, `식용유`, `후추`, `참기름`, `고춧가루`, `고추장`, `된장`, `식초`, `마늘(다진마늘)`)만 냉장고 DB 재고가 없어도 예외로 허용합니다.
-  - 주재료(고기·생선·채소·계란·두부·면·밥·유제품 등)나 특수 소스·재료(굴소스·치즈·버터·생크림 등)는 **DB `ACTIVE` 재고에 없는 한 절대 사용할 수 없습니다.**
+  - 추가 장보기 없이 조리 가능 여부를 판정할 때, 가정 내 상비 기본 양념류 **16종**(`물`, `소금`, `설탕`, `간장`, `식용유`, `후추`, `참기름`, `고춧가루`, `고추장`, `된장`, `식초`, `마늘(다진마늘)`, Phase 142에 추가한 `굴소스`, `맛술`(`미림`), `올리고당`, `깨(통깨)`(`통깨`·`참깨`·`볶은깨`))만 냉장고 DB 재고가 없어도 예외로 허용합니다.
+  - 주재료(고기·생선·채소·계란·두부·면·밥·유제품 등)나 특수 소스·재료(치즈·버터·생크림 등)는 **DB `ACTIVE` 재고에 없는 한 절대 사용할 수 없습니다.**
 - **프롬프트 & 검증 제약**:
   - `fridge_only=true` 시 AI 출력의 `missing_ingredients`는 반드시 빈 배열(`[]`)이어야 하며, `estimated_missing_cost_nearby_krw = None`, `estimated_missing_cost_online_krw = None`으로 강제합니다.
   - 조리에 필요한 기본 양념류는 메뉴별 `pantry_seasonings` 필드에 표시합니다.
@@ -226,6 +226,44 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **사용량 없는 응답**: 응답(성공 또는 2xx 뒤 형식 오류)을 받았는데 사용량이 없으면 시간 초과와 같이 예약 추정치(`TIMEOUT_ESTIMATE`)로 기록합니다. 워커가 성공했는데 `usage`가 비어 있어도 같습니다.
 - **모델 이름·워커 응답 상한**: 저장하는 `model_name`은 64자로 자릅니다. 워커 응답 본문은 1MB까지만 읽고(넘으면 사용량 없는 잘못된 응답 → 예약 추정치 기록 후 `fast` 폴백), 결과는 메뉴 5개·메뉴 안 목록(재료·양념·사용 품목·가격 선택지)마다 20개로 자릅니다.
 
+### 2.8 AI 추천 알고리즘: 긴급도·임박 재료 재계산·재료 매칭 (Phase 142)
+
+서버가 재고를 유통기한순으로 잘라 넣고 결과 재료 이름만 다시 맞추던 것을, 재고 정렬·결과 검증 단계에서 결정적으로 보강합니다. `fast`·`stub`·워커(`deepagents`) 경로 모두 같은 재고와 같은 검증을 씁니다.
+
+#### 1) 긴급도 점수 재고 정렬 (`urgency_score`)
+- **입력**: `load_active_items`가 품목마다 ACTIVE 묶음 중 가장 이른 `opened_at`(개봉 여부)과 품목 장소의 `storage_locations.storage_type`(`FRIDGE`·`FREEZER`·`PANTRY`·`ROOM_TEMP`·`CUSTOM`)을 함께 읽습니다.
+- **점수**(높을수록 먼저):
+
+| 남은 일수 | 점수 |
+|---|---|
+| D-0~3 (오늘 포함, 사용자가 고른 기한 지난 품목도 여기) | 100·90·80·70 (높음) |
+| D-4~7 | 50·45·40·35 (중간) |
+| D-8~14 | 20~14 |
+| D-15 이상 | 10에서 10일마다 1씩 줄어 최소 1 |
+| 기한 없음 | 0 (가장 낮음) |
+| 개봉한 묶음 있음 | +15 |
+| 냉동(`FREEZER`) 보관 | −30 |
+
+- **정렬**: 점수 내림차순, 같으면 남은 일수(없음은 뒤)·id 순(안정 정렬). `selected_item_ids`는 지금처럼 상한과 관계없이 항상 포함합니다.
+- **기한 지난 품목(D<0)**: 사용자가 직접 고르지 않았다면 프롬프트 재고와 결과 매칭에서 빼고, 결과 `fallback_notice`(기존 안내 합치기)에 `유통기한이 지난 재료 N개는 추천에서 뺐어요(확인 필요): 이름1, 이름2, 이름3, 외 K개`를 붙입니다(이름 3개·각 20자까지).
+- **프롬프트 표시**: 재고 행에 `urgent: true`(D≤3), `opened: true`(개봉함)를 **참일 때만** 싣습니다(토큰 절약). 시스템·추가 규칙에 `urgent`·`opened` 재료를 우선 쓰라는 문구를 넣었습니다.
+- **`prioritize_expiring=false`**: 긴급도순 대신 종류(`category`)를 고르게 섞습니다(종류는 처음 나온 순서, 종류 안은 긴급도순으로 한 개씩 돌아가며).
+
+#### 2) 임박 재료 사용 서버 재계산·메뉴 재정렬
+- **임박 기준 `EXPIRING_SOON_DAYS = 3`**: 프롬프트 `urgent`, 결과 재계산, stub 출력이 같은 값을 씁니다(이전 stub은 D-5였음).
+- **재계산**: 각 메뉴의 `used_expiring_items`는 LLM 값을 버리고 실제로 맞춘 냉장고 품목 중 D≤3 품목 이름(중복 없이 재료 순서)으로 덮어씁니다. 선택 필드 **`expiring_used_count`**(그 개수)를 검증을 거친 결과에만 채웁니다. LLM 응답 스키마(OpenAI `strict`·Gemini)에는 넣지 않으며, 이전에 저장된 결과에는 없습니다.
+- **재정렬**(`prioritize_expiring=true`): 1순위 고른 재료를 많이 쓴 메뉴(기존), 2순위 임박 재료 활용 점수(쓴 임박 품목들의 긴급도 점수 합) 내림차순. 같으면 LLM 순서(안정 정렬). `false`면 기존처럼 고른 재료 정렬만 합니다.
+
+#### 3) 재료 이름 정규화·동의어·부족 재료 재매칭 (`server/src/ai/ingredient_match.rs`)
+- **정규화**: 소문자, 괄호 안 제거, 수량(`15구`·`300g`·`1모`) 제거, 수식어 낱말(`국산`·`국내산`·`수입`·`다진`·`냉동`·`냉장`·`생`·`손질`·`깐`·`슬라이스`·`채썬`·`데친`·`삶은`·`볶은`·`유기농` 등) 제거, 2글자 이상 남을 때만 앞에 붙은 수식어(`다진마늘`→`마늘`, `냉동만두`→`만두`) 제거(`생강`의 `생`처럼 한 글자는 떼지 않음), 공백 제거.
+- **동의어(같은 재료)**: `계란=달걀`, `소고기=쇠고기`, `파=대파=쪽파=실파`, `돼지고기=돈육`, `닭고기=닭`, `고춧가루=고추가루`, `후추=후춧가루`.
+- **상위 ⊃ 하위(필요한 쪽이 상위일 때만)**: `돼지고기` ⊃ `삼겹살`·`목살`·`앞다리살`·`뒷다리살`·`항정살`·`한돈`, `소고기` ⊃ `한우`·`차돌박이`, `닭고기` ⊃ `닭가슴살`·`닭다리(살)`·`닭봉`·`닭날개`·`닭안심`, `두부` ⊃ `부침두부`·`찌개두부`(연두부·순두부는 넣지 않음).
+- **금지 쌍**(한쪽이 앞 말만, 다른 쪽이 뒷 말을 품으면 다른 재료): `파/양파`, `파/파프리카`, `고추/고추장`, `고추/고춧가루`, `고추/고추가루`, `고추/고추기름`, `고추/고추냉이`, `간장/된장`, `간장/고추장`, `마늘/마늘종`, `배추/배추김치`, `감자/감자전분`, `오이/오이지`, `멸치/멸치액젓`, `새우/새우젓`, `참치/참치액`.
+- **점수**: 같은 이름 100, 동의어 95, (금지 쌍이면 불일치), 한쪽의 낱말이 다른 쪽 전체와 같음 85(`계란`↔`유정란 계란 15구`), 상위⊃하위 80, 짧은 쪽(2글자 이상)이 긴 쪽 끝과 같음 70(`두부`↔`부침두부`, `고추`↔`청양고추`), 짧은 쪽(2글자 이상)이 긴 쪽 앞과 같고 나머지가 가공품 꼬리(`장`·`가루`·`소스`·`즙`·`액`·`젓`·`분말`·`김치`·`기름`·`청`·`잼`·`전분`·`종`·`식초`·`식빵`·`맛`·`칩`·`과자`·`지`·`엿`)로 시작하지 않음 60. 한 글자 재료(`파`·`무`)는 부분 일치하지 않습니다. 가장 높은 점수, 같으면 재고 앞(긴급도순) 품목을 고릅니다.
+- **LLM `matched_item_id`**: 이름이 어울릴 때만 받습니다(점수가 있거나, 금지 쌍이 아니고 흔한 말 `고기`·`가루`·`소스`·`기름`·`김치`·`양념`이 아닌 2글자를 함께 품음). 아니면 이름으로 다시 맞춥니다.
+- **부족 재료 재매칭(일반 모드)**: `missing_ingredients` 중 냉장고에 맞는 품목이 있으면 보유 재료(`matched_item_id` 포함)로 옮기고(이미 같은 품목을 쓰면 중복 추가하지 않음), 하나라도 옮기면 `estimated_missing_cost_nearby_krw`·`estimated_missing_cost_online_krw`를 LLM 합계 대신 남은 재료의 가격 선택지 최저가 합으로 다시 계산합니다(가격이 없으면 `null`). 옮긴 것이 없으면 기존 규칙(LLM 합계, 없으면 계산값). 보유 수량이 레시피에 모자란지는 보지 않습니다.
+- **냉장고 전용 모드**: 같은 규칙으로 맞추므로 `고추`가 `고추장`에, `파`가 `양파`에 맞춰져 통과하던 메뉴는 빠집니다.
+
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
 - **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
@@ -382,4 +420,5 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-15 | Phase 116 — 부족 재료 장보기 추가(`POST .../add-to-shopping`)의 이름은 앱이 AI 추천 결과를 그대로 돌려보내는 값이라 줄바꿈·탭 등 제어 문자를 거절하지 않고 공백 하나로 바꿔 저장(`text::sanitize_generated_line`, Phase 109 이후 요청 전체 `422`이던 회귀). 단위·직접 입력 `POST /shopping-items`는 그대로 거절 | `server/src/text.rs`, `server/src/ai/schema.rs`, `server/tests/phase116.rs` |
 | 2026-12-15 | Phase 119 — 동기 추천 실패 응답의 `details`에서 공급자 오류 원문(`hint`)·`error_type`·`model` 제거(비동기·워커 경로와 같은 규칙, 원문은 가려서 로그에만), 가림 규칙에 Gemini `AIza…`·가려진 OpenAI `sk-…` 키 추가. AI 작업은 요청 id 범위·`ai_job` 추적 구간(추천 id·요청 id)에서 실행하고 워커 호출에 `X-Request-ID`(워커는 실패 로그에 `[request_id=…]`), 워커 `logging.basicConfig`(`LOG_LEVEL`, 기본 INFO). 냉장고만 모드에서 버린 메뉴는 순번만, 오류 원문 로그는 가림·500자, 워커 대체 사유에 가린 단계·힌트 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py` |
 | 2026-12-15 | Phase 124 — Python 워커: 다이소 호출을 스트리밍으로 읽으며 256KB·전체 시간(호출 제한, 워커 마감 반영) 상한(넘으면 기존 대체 결과), 실행당 LLM 호출 20회 상한(넘으면 `AI_RECURSION_LIMIT`), 마감 없는 요청은 기본 마감 2 × `AI_MENU_TIMEOUT_SECONDS`, 실패 로그는 예외 종류·가린 요약만(추적은 DEBUG), `details.model`은 Rust가 정한 버킷의 모델, 본문 읽기 중 연결 끊김은 `499 CLIENT_DISCONNECTED`로 조용히 처리, 이미지에서 `chown -R` 계층 제거. 서버: 운영에서 `AI_MENU_MODE=stub`이면 기동 경고 | `legacy/fastapi-server/app/services/daiso_mcp_client.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/Dockerfile.worker`, `server/src/config.rs` |
+| 2026-12-18 | Phase 142 — AI 추천 알고리즘 1: 긴급도 점수 재고 정렬(D-0~3 높음·D-4~7 중간·기한 없음 최저, 개봉 +15·냉동 −30), 기한 지난 품목은 추천 재료에서 빼고 `fallback_notice`로 `확인 필요` 안내(고른 품목은 유지), 프롬프트 행에 참일 때만 `urgent`·`opened`, `prioritize_expiring=false`면 종류 고르게. 임박 기준 D-3 통일(stub D-5 → D-3), 메뉴별 `used_expiring_items` 서버 재계산·선택 필드 `expiring_used_count`·임박 재료 활용 점수 재정렬(고른 재료 정렬 우선). 재료 이름 정규화·동의어·상위⊃하위·금지 쌍·경계 있는 부분 일치(새 모듈), LLM `matched_item_id` 이름 확인, 일반 모드 부족 재료를 냉장고와 다시 맞춰 보유로 옮기고 비용 합계 재계산, 기본 양념에 굴소스·맛술·올리고당·깨 추가(12 → 16종) (2.8절) | `server/src/ai/ingredient_match.rs`, `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs`, `server/tests/phase142_ai_algorithm.rs` |
 | 2026-12-18 | Phase 143 — 접힌 카드 `임박 재료 활용 · 두부 D-1, 우유 D-2`(`expiring_used_count` 선택 반영), 부족 재료 메모 `된장찌개용 · 200g · 이마트 1,980원`·알림 `장보기 보기`, 인원수·조리 시간·임박 우선·냉장고 재료만 가구별 저장, 조건 창 순서·`고급 설정` 접기·`이 조건으로 추천받기 (오늘 N회 남음)` 바로 추천, 펼친 카드 순서(재료 → 장보기 → 레시피·영상 한 줄), 임박 재료 띠, 빈 냉장고 안내(4.3절) | `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt` |

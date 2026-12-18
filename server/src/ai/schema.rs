@@ -377,6 +377,10 @@ pub struct RecommendedMenu {
     pub missing_ingredients: Vec<MissingIngredient>,
     pub estimated_missing_cost_nearby_krw: Option<i64>,
     pub estimated_missing_cost_online_krw: Option<i64>,
+    /// Phase 142: 서버가 계산한 임박(D≤3) 냉장고 재료 사용 수. LLM 스키마에는 없고(요구하지 않음),
+    /// 검증을 거친 결과에만 채운다. 없으면 직렬화하지 않는다(이전 결과·LLM 원본).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiring_used_count: Option<i64>,
 }
 
 /// `drop_invalid_video_id` validator
@@ -432,6 +436,7 @@ impl RecommendedMenu {
             missing_ingredients: vec![],
             estimated_missing_cost_nearby_krw: None,
             estimated_missing_cost_online_krw: None,
+            expiring_used_count: None,
         }
     }
 
@@ -464,6 +469,7 @@ impl RecommendedMenu {
                 Some(0),
                 None,
             )?,
+            expiring_used_count: o.opt_int("expiring_used_count", Some(0), None)?,
         })
     }
 }
