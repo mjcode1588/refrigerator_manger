@@ -1,7 +1,7 @@
 # 05. AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [장보기 리스트 명세](./04-shopping-list.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md)
 
 ---
@@ -329,6 +329,18 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **접근성·링크**: 부족 재료 체크박스 이름 `{재료} 장보기 선택`, `임박 재료 우선 활용` 행 전체가 스위치, 작은 버튼·레시피 링크 48dp. 레시피·영상 링크를 열 앱이 없으면 `링크를 열 수 있는 앱이 없어요`를 보여 주고 영상 창은 그대로 둡니다.
 - **프로세스 종료 뒤 가구별 입력 (Phase 98)**: 고른 재료·고른 추천 칩·지역 입력은 저장 키 없이 저장한 가구 번호와 함께 보존합니다. 복원 직후 가구 정보가 아직 없어도 값을 버리지 않고, 가구가 정해졌는데 저장한 가구와 다르면 기본값으로 되돌립니다. 지역 입력은 직접 고치지 않았을 때만 가구 지역(설정에서 바꾼 값 포함)을 따라갑니다(`TodayMenuHouseholdInputs`).
 
+### 4.3 왜 이 메뉴인지·조건 저장·카드 순서·임박 재료 띠 (Phase 143, 구현 완료)
+
+4.1절·4.2절보다 이 절이 우선합니다.
+
+- **왜 이 메뉴인지**: 접힌 카드 요약 줄 아래 임박 색 둘째 줄 `임박 재료 활용 · 두부 D-1, 우유 D-2`. `used_expiring_items` 이름에 `available_ingredients`의 D-day를 붙이고(없으면 이름만, 0일 `D-Day`, 지남 `만료`), 최대 3개 뒤 `+N`, 목록이 비면 숨깁니다. 서버가 `expiring_used_count`(Phase 142, 선택)를 보내고 그 수가 더 크면 `+N`을 그 수로 셉니다.
+- **부족 재료 장보기**: 담는 재료의 메모는 `된장찌개용 · 200g · 이마트 1,980원`(메뉴 이름 + 필요량 + 가장 싼 구매처, 500자 안). 담은 뒤 알림에 `장보기 보기`(장보기 탭으로 이동).
+- **조건 저장**: 인원수·조리 시간·임박 우선·냉장고 재료만은 가구별로 기기에 저장해 앱을 다시 열어도 유지합니다(스타일·지역·GPS·고른 재료는 4.2절 그대로).
+- **조건 창 순서**: 인원수 → 조리 시간 → 주재료 선택 → 냉장고 재료만 → 임박 재료 우선 → 원하는 스타일 → `고급 설정 ▾`(접힘: 현재 GPS 칩·주변 마트 기준 동네·AI 엔진 선택). 아래 버튼 `이 조건으로 추천받기 (오늘 N회 남음)`은 창을 닫고 바로 추천을 시작하며, 메인 버튼과 같은 조건(오늘 한도·무료 AI 없음·빈 냉장고)에서 꺼집니다.
+- **펼친 카드 순서**: 메뉴 설명 → `냉장고에 있는 재료`(D-3 이내 임박·만료 먼저) → `기본 양념` → (냉장고 재료 전용 안내) → `부족한 재료`·예상 금액·장보기 버튼 → 레시피 링크 → 유튜브 한 줄(64dp 썸네일 + `유튜브 영상 보기`, 누르면 기존 영상 창). 16:9 미리보기 카드는 쓰지 않습니다.
+- **임박 재료 띠**: 조건 카드 요약 아래 `곧 먹어야 할 재료 · 두부 D-1 · 우유 D-2 · 시금치 D-3 (+2)`(보관 중, 기한 0~3일, 지나지 않음, D-day·이름 순). 누르면 지금 고른 재료에 그 품목을 더한 채로 재료 고르기 창을 엽니다.
+- **빈 냉장고**: 보관 품목이 0개면 추천 버튼을 끄고 `냉장고에 재료를 먼저 등록해 주세요`와 `식재료 등록하러 가기`(등록 탭)를 보여 줍니다.
+
 ---
 
 ## 5. 변경 이력
@@ -370,3 +382,4 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 | 2026-12-15 | Phase 116 — 부족 재료 장보기 추가(`POST .../add-to-shopping`)의 이름은 앱이 AI 추천 결과를 그대로 돌려보내는 값이라 줄바꿈·탭 등 제어 문자를 거절하지 않고 공백 하나로 바꿔 저장(`text::sanitize_generated_line`, Phase 109 이후 요청 전체 `422`이던 회귀). 단위·직접 입력 `POST /shopping-items`는 그대로 거절 | `server/src/text.rs`, `server/src/ai/schema.rs`, `server/tests/phase116.rs` |
 | 2026-12-15 | Phase 119 — 동기 추천 실패 응답의 `details`에서 공급자 오류 원문(`hint`)·`error_type`·`model` 제거(비동기·워커 경로와 같은 규칙, 원문은 가려서 로그에만), 가림 규칙에 Gemini `AIza…`·가려진 OpenAI `sk-…` 키 추가. AI 작업은 요청 id 범위·`ai_job` 추적 구간(추천 id·요청 id)에서 실행하고 워커 호출에 `X-Request-ID`(워커는 실패 로그에 `[request_id=…]`), 워커 `logging.basicConfig`(`LOG_LEVEL`, 기본 INFO). 냉장고만 모드에서 버린 메뉴는 순번만, 오류 원문 로그는 가림·500자, 워커 대체 사유에 가린 단계·힌트 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/agent.rs`, `server/src/ai/llm.rs`, `server/src/ai/worker.rs`, `legacy/fastapi-server/app/worker.py` |
 | 2026-12-15 | Phase 124 — Python 워커: 다이소 호출을 스트리밍으로 읽으며 256KB·전체 시간(호출 제한, 워커 마감 반영) 상한(넘으면 기존 대체 결과), 실행당 LLM 호출 20회 상한(넘으면 `AI_RECURSION_LIMIT`), 마감 없는 요청은 기본 마감 2 × `AI_MENU_TIMEOUT_SECONDS`, 실패 로그는 예외 종류·가린 요약만(추적은 DEBUG), `details.model`은 Rust가 정한 버킷의 모델, 본문 읽기 중 연결 끊김은 `499 CLIENT_DISCONNECTED`로 조용히 처리, 이미지에서 `chown -R` 계층 제거. 서버: 운영에서 `AI_MENU_MODE=stub`이면 기동 경고 | `legacy/fastapi-server/app/services/daiso_mcp_client.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/Dockerfile.worker`, `server/src/config.rs` |
+| 2026-12-18 | Phase 143 — 접힌 카드 `임박 재료 활용 · 두부 D-1, 우유 D-2`(`expiring_used_count` 선택 반영), 부족 재료 메모 `된장찌개용 · 200g · 이마트 1,980원`·알림 `장보기 보기`, 인원수·조리 시간·임박 우선·냉장고 재료만 가구별 저장, 조건 창 순서·`고급 설정` 접기·`이 조건으로 추천받기 (오늘 N회 남음)` 바로 추천, 펼친 카드 순서(재료 → 장보기 → 레시피·영상 한 줄), 임박 재료 띠, 빈 냉장고 안내(4.3절) | `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt` |

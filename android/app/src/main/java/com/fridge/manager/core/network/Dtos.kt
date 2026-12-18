@@ -477,6 +477,8 @@ data class RecommendedMenuDto(
     @SerialName("youtube_video_id") val youtubeVideoId: String? = null,
     @SerialName("youtube_title") val youtubeTitle: String? = null,
     @SerialName("used_expiring_items") val usedExpiringItems: List<String> = emptyList(),
+    // Phase 143: Phase 142 서버가 다시 센 임박 재료 사용 수(구버전 서버는 없음)
+    @SerialName("expiring_used_count") val expiringUsedCount: Int? = null,
     @SerialName("used_selected_items") val usedSelectedItems: List<String>? = null,
     @SerialName("pantry_seasonings") val pantrySeasonings: List<String>? = null,
     @SerialName("available_ingredients") val availableIngredients: List<AvailableIngredientDto> = emptyList(),

@@ -1,7 +1,7 @@
 # 04. 가구 공유 장보기 리스트 (Shopping List)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [보관 장소 및 재고 명세](./02-storage-and-inventory.md)
 
 ---
@@ -144,3 +144,4 @@
 | 2026-12-05 | Phase 16 반영 — 구매 완료 → 냉장고 일괄 입고(`move-to-inventory`), 전량 소비/폐기 → 장보기 1탭 추가, Room 오프라인 캐시 명세 추가 | `docs/03-features/04-shopping-list.md` |
 | 2026-12-14 | 로그아웃 전 대기 체크를 보내는 동안 `전체` 탭 `로그아웃` 버튼에 `정리 중` 진행 표시, 다시 눌러도 한 번만 진행 (Phase 55 보완. Phase 122에서 표 행 끝에 붙어 있던 목록 줄을 별도 행으로 정리) | `docs/03-features/04-shopping-list.md` |
 | 2026-12-15 | Phase 80: `냉장고에 넣기` 새 품목 항목의 기한 없음(`NONE`) + 기한 `422`, 합치는 항목은 장소 id 미검사, `ETC`를 지운 가구에서 카테고리 없는 장보기 등록은 첫 카테고리 | `server/src/routes/shopping_items.rs` |
+| 2026-12-18 | Phase 143: AI 추천 부족 재료를 담을 때 메모 `된장찌개용 · 200g · 이마트 1,980원`(메뉴 이름 + 필요량 + 가장 싼 구매처, 500자 안, 수량·단위 칸은 그대로), 담은 뒤 알림 `장보기 보기`로 장보기 탭 이동 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |

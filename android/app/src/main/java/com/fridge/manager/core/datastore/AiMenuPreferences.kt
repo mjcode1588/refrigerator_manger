@@ -40,6 +40,22 @@ class AiMenuPreferences @Inject constructor(
         }
     }
 
+    /**
+     * Phase 143: 가구별 추천 조건(인원수·조리 시간·임박 우선·냉장고 재료만) 원문.
+     * 형식은 `MenuConditionDefaults.encode()` — 해석은 화면 정책이 한다. 없으면 `null`.
+     */
+    fun menuConditionsFlow(householdId: Long): Flow<String?> = context.aiMenuDataStore.data.map { prefs ->
+        prefs[menuConditionsKey(householdId)]
+    }
+
+    suspend fun setMenuConditions(householdId: Long, encoded: String) {
+        context.aiMenuDataStore.edit { prefs ->
+            prefs[menuConditionsKey(householdId)] = encoded
+        }
+    }
+
+    private fun menuConditionsKey(householdId: Long) = stringPreferencesKey("menu_conditions_$householdId")
+
     /** Phase 94: 진행 중 AI 추천 기억. 없거나 일부만 있으면 `null`. */
     data class PendingRecommendation(val householdId: Long, val recommendationId: Long, val savedAtMs: Long)
 

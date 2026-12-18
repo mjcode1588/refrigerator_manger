@@ -28,6 +28,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.fridge.manager.ui.main.AiAnswerClipboard
+import kotlinx.coroutines.delay
 import androidx.core.content.FileProvider
 import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.ui.main.AiQueuePhotoReuse
@@ -84,6 +92,10 @@ fun AiItemImportSection(
     var expandedByUser by rememberSaveable { mutableStateOf(false) }
     // Phase 140: 회전·복원에도 건너뛰기 확인 창을 유지한다
     var confirmSkip by rememberSaveable { mutableStateOf(false) }
+    // Phase 143: 챗봇에서 돌아왔을 때 클립보드에서 찾은 AI 답(누르면 채움)·붙여넣기 안내
+    var foundAnswerText by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPasteHint by rememberSaveable { mutableStateOf(false) }
+    val foundAnswer = remember(foundAnswerText) { AiAnswerClipboard.detect(foundAnswerText) }
     // 붙여 넣은 내용·대기 중인 품목·안내 문구가 있으면 접혀 있지 않게 한다
     val expanded = expandedByUser ||
         draft.importText.isNotBlank() ||
@@ -155,12 +167,55 @@ fun AiItemImportSection(
             context.startActivity(AiShareFlow.buildShareIntent(uri, prompt))
             draft.importError = null
             draft.importNotice = AiShareFlow.HINT
+            // Phase 143: 돌아오면 클립보드에서 AI 답을 찾는다
+            draft.awaitingAiAnswer = true
         } catch (err: ActivityNotFoundException) {
             showLaunchError(AiShareFlow.NO_APP)
         } catch (err: IllegalArgumentException) {
             showLaunchError(AiShareFlow.PREPARE_FAILED)
         } catch (err: SecurityException) {
             showLaunchError(AiShareFlow.NO_APP)
+        }
+    }
+
+    // Phase 143: 화면에 돌아오면(ON_RESUME) 공유를 띄운 뒤라면 클립보드를 확인한다. 앞에 있을 때만 읽을 수 있어
+    // (Android 10+ 입력 포커스) 창 포커스를 잠깐 기다린 뒤 읽는다. 자동으로 채우지는 않는다.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick += 1
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(resumeTick) {
+        if (resumeTick == 0 || !draft.awaitingAiAnswer) return@LaunchedEffect
+        repeat(10) {
+            if (view.hasWindowFocus()) return@repeat
+            delay(100)
+        }
+        if (!draft.awaitingAiAnswer) return@LaunchedEffect
+        val clip = runCatching { clipboard.getText()?.text }.getOrNull()
+        when (val action = AiAnswerClipboard.onResume(draft.awaitingAiAnswer, clip)) {
+            is AiAnswerClipboard.ResumeAction.Found -> {
+                foundAnswerText = action.text
+                showPasteHint = false
+            }
+            AiAnswerClipboard.ResumeAction.ExpandPaste -> {
+                foundAnswerText = null
+                expandedByUser = true
+                showPasteHint = true
+            }
+            AiAnswerClipboard.ResumeAction.None -> Unit
+        }
+    }
+    // 채우거나 초기화해서 기다림이 끝나면 카드·안내를 내린다
+    LaunchedEffect(draft.awaitingAiAnswer) {
+        if (!draft.awaitingAiAnswer) {
+            foundAnswerText = null
+            showPasteHint = false
         }
     }
 
@@ -220,6 +275,43 @@ fun AiItemImportSection(
                     contentDescription = if (expanded) "접기" else "펼치기",
                     tint = FreshKitchenColors.TextMuted,
                 )
+            }
+
+            // Phase 143: 클립보드에서 찾은 AI 답 — 누를 때만 채운다
+            foundAnswer?.let { found ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = FreshKitchenColors.SurfaceWhite,
+                    border = BorderStroke(1.dp, FreshKitchenColors.Primary),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = found.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                foundAnswerText = null
+                                fillFrom(found.text)
+                            },
+                            enabled = !draft.isSubmitting,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = FreshKitchenColors.Primary,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(AiAnswerClipboard.FILL_LABEL, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
 
             draft.importNotice?.let { notice ->
@@ -350,6 +442,14 @@ fun AiItemImportSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextSecondary,
                     )
+                    if (showPasteHint) {
+                        Text(
+                            text = AiAnswerClipboard.PASTE_HINT,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.Primary,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -374,6 +474,7 @@ fun AiItemImportSection(
                                 } else {
                                     draft.importText = pasted
                                     draft.importError = null
+                                    showPasteHint = false
                                 }
                             },
                             modifier = Modifier.weight(1f),

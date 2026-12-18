@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -844,6 +845,68 @@ internal fun YoutubePreviewCard(
                     fontWeight = FontWeight.SemiBold,
                     color = FreshKitchenColors.TextPrimary,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Phase 143: 펼친 메뉴 카드 맨 아래 한 줄 영상 행(64dp 썸네일 + `유튜브 영상 보기`).
+ * 누르면 기존 인앱 플레이어 창을 연다(Phase 121 플레이어 이동 규칙 그대로).
+ */
+@Composable
+internal fun YoutubeCompactRow(
+    videoId: String,
+    title: String?,
+    onPlay: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(FreshKitchenShapes.Control)
+            .clickable(role = Role.Button, onClickLabel = "영상 재생", onClick = onPlay)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(FreshKitchenShapes.Control)
+                .background(Color(0xFF111111)),
+            contentAlignment = Alignment.Center,
+        ) {
+            YoutubeThumbnailImage(videoId = videoId, modifier = Modifier.fillMaxSize())
+            Box(
+                modifier = Modifier
+                    .size(width = 28.dp, height = 20.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(YoutubeRed),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "유튜브 영상 보기",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = YoutubeRed,
+            )
+            title?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextSecondary,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

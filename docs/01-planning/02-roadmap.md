@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-16  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -1819,14 +1819,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 143: 오늘 메뉴·등록·장보기 화면 다듬기 — 왜 이 메뉴인지, 부족 재료 장보기 메모·바로가기, 추천 조건 저장·정리, 카드 순서, 용어 통일, 임박 재료 띠·빈 냉장고, AI 답 붙여넣기 (Android)
 2026-12-18 화면 UX 검토 결과 중 기존 화면을 조금 바꾸는 항목입니다(새 흐름은 Phase 144에서 Stitch 시안 뒤 진행).
-- [ ] **왜 이 메뉴인지(높음)**: 서버가 보내는 임박 재료 사용(`used_expiring_items`)이 어디에도 안 보임 → 접힌 카드 둘째 줄 `임박 재료 활용 · 두부 D-1, 우유 D-2`
-- [ ] **부족 재료 장보기 메모·바로가기(높음)**: 부족 재료가 모두 `1개`로 담기고 어느 메뉴용인지 모름, 담은 뒤 장보기로 가는 길이 없음 → 메모 `된장찌개용 · 200g · 마트 가격`, 알림에 `장보기 보기`
-- [ ] **추천 조건 저장·정리(중간)**: 인원수·조리 시간 등이 앱을 열 때마다 초기화, 고급 설정(GPS·동네·AI 엔진)이 일상 설정과 같은 높이, `조건 적용하기`가 창만 닫음 → 가구별 저장, 순서 정리·`고급 설정` 접기, `이 조건으로 추천받기 (오늘 N회 남음)`이 바로 추천 시작
-- [ ] **카드 순서(중간)**: 펼친 카드에서 큰 영상이 먼저 나와 재료·장보기 버튼이 화면 아래로 → 요약 → 냉장고 재료(임박 먼저) → 부족 재료·장보기 → 레시피·영상(한 줄)
-- [ ] **용어 통일(중간)**: 같은 동작이 `소비 완료`·`모두 먹음`·`부분 소비`, `묶음 추가`·`병 추가`, `임박` 칩에 만료 포함 → 동작은 `다 먹었어요`, 추가는 `유통기한 다른 병 추가`, 칩은 `임박·만료 N`
-- [ ] **임박 재료 띠·빈 냉장고(중간)**: 오늘 메뉴 첫 화면에 곧 먹어야 할 재료가 안 보이고, 냉장고가 비어도 추천 버튼이 켜짐 → 조건 카드에 `곧 먹어야 할 재료 · 두부 D-1 …`(누르면 그 재료 선택), 품목 0개면 버튼 끄고 `식재료 등록하러 가기`
-- [ ] **AI 답 붙여넣기(높음)**: 챗봇에 사진을 보낸 뒤 돌아오면 접힌 영역을 펼치고 붙여넣기·내용 채우기를 눌러야 함 → 돌아왔을 때 클립보드에 AI 답이 있으면 `AI 답을 찾았어요 · 우유 외 2개 [채우기]` 카드, 없으면 붙여넣기 영역 자동 펼침
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **왜 이 메뉴인지(높음)**: 서버가 보내는 임박 재료 사용(`used_expiring_items`)이 어디에도 안 보임 → 접힌 카드 둘째 줄 `임박 재료 활용 · 두부 D-1, 우유 D-2`
+  - 결과: 접힌 메뉴 카드 요약 아래 임박 색 둘째 줄 `임박 재료 활용 · 두부 D-1, 우유 D-2`(`MenuReasonLine`). `used_expiring_items` 이름에 `available_ingredients`의 D-day를 이름으로 맞춰 붙이고(공백·대소문자 무시, 없으면 이름만, 0일 `D-Day`·지남 `만료`), 최대 3개 뒤 `+N`, 목록이 비면 숨김. Phase 142 서버의 선택 필드 `expiring_used_count`를 DTO·도메인(`expiringUsedCount`)에 받아 더 크면 `+N` 계산에 씀(구버전 서버는 `null`).
+- [x] **부족 재료 장보기 메모·바로가기(높음)**: 부족 재료가 모두 `1개`로 담기고 어느 메뉴용인지 모름, 담은 뒤 장보기로 가는 길이 없음 → 메모 `된장찌개용 · 200g · 마트 가격`, 알림에 `장보기 보기`
+  - 결과: 장보기 메모를 `된장찌개용 · 200g · 이마트 1,980원`(메뉴 이름 + `required_amount` + 가장 싼 구매처, `MissingShoppingMemo`, 서버 메모 500자 안으로 자름)으로. 수량·단위 칸은 그대로(`1개`). 담은 뒤 알림을 `ShoppingShortcutPrompt`로 바꿔 `장보기 보기`를 누르면 장보기 탭으로 이동(`다시 시도`·`장보기에 추가` 알림과 같은 방식).
+- [x] **추천 조건 저장·정리(중간)**: 인원수·조리 시간 등이 앱을 열 때마다 초기화, 고급 설정(GPS·동네·AI 엔진)이 일상 설정과 같은 높이, `조건 적용하기`가 창만 닫음 → 가구별 저장, 순서 정리·`고급 설정` 접기, `이 조건으로 추천받기 (오늘 N회 남음)`이 바로 추천 시작
+  - 결과: 인원수·조리 시간·임박 우선·냉장고 재료만을 가구별로 기기에 저장(`AiMenuPreferences` `menu_conditions_<가구 id>`, 형식 `v1|servings=2|cook=30|expiring=1|fridge=0`, `MenuConditionDefaults`). 가구마다 처음 한 번만 적용하고 이후 화면 안 변경은 `rememberSaveable`로 유지, 바꾸면 바로 저장. 조건 창 순서 인원수 → 조리 시간 → 주재료 선택 → 냉장고 재료만 → 임박 우선 → 원하는 스타일 → `고급 설정 ▾`(접힘: GPS 칩·동네 입력·AI 엔진 선택). 아래 버튼 `이 조건으로 추천받기 (오늘 N회 남음)`(한도 없으면 괄호 없음)은 창을 닫고 바로 추천 시작, 메인 버튼과 같은 조건(오늘 한도·무료 AI 없음·빈 냉장고)에서 꺼짐.
+- [x] **카드 순서(중간)**: 펼친 카드에서 큰 영상이 먼저 나와 재료·장보기 버튼이 화면 아래로 → 요약 → 냉장고 재료(임박 먼저) → 부족 재료·장보기 → 레시피·영상(한 줄)
+  - 결과: 펼친 카드 순서 요약 → 냉장고에 있는 재료(D-3 이내 임박·만료 먼저 D-day 순, 나머지는 서버 순서, `AvailableIngredientOrder`) → 기본 양념 → (냉장고 재료 전용 안내) → 부족한 재료·장보기 버튼 → 레시피 링크 → 유튜브 한 줄(64dp 썸네일 + `유튜브 영상 보기`, `YoutubeCompactRow`). 누르면 기존 인앱 플레이어 창(Phase 121 이동 규칙 그대로), 영상 id가 없으면 기존 외부 링크 버튼.
+- [x] **용어 통일(중간)**: 같은 동작이 `소비 완료`·`모두 먹음`·`부분 소비`, `묶음 추가`·`병 추가`, `임박` 칩에 만료 포함 → 동작은 `다 먹었어요`, 추가는 `유통기한 다른 병 추가`, 칩은 `임박·만료 N`
+  - 결과: 다 먹는 동작은 `다 먹었어요`(상세 시트 버튼·수량 0 확인 창 버튼), 확인 창 제목 `다 먹음으로 처리할까요?`·본문 `다 먹음으로 기록되고`, 완료 알림 `다 먹음으로 정리했어요.`, 재추가 알림 `'우유'를 다 먹음으로 정리했어요`(받침에 따라 을/를, `ConsumedSnackbarText`), 부분 기록 카드 `먹고 남긴 양 기록 (일부 먹음)`·`다 먹음으로 처리됩니다`, 프리셋 보조 문구·끝난 품목 상태 `다 먹음`. 등록 탭 `유통기한이 다른 묶음 추가` → `유통기한 다른 병 추가`. 재고 칩 `임박 N` → `임박·만료 N`. `소비기한`(기한 종류)·통계 `소비 완료`·`소비 리포트`·활동 기록 라벨은 그대로. 이 문구를 확인하는 기존 테스트는 없음.
+- [x] **임박 재료 띠·빈 냉장고(중간)**: 오늘 메뉴 첫 화면에 곧 먹어야 할 재료가 안 보이고, 냉장고가 비어도 추천 버튼이 켜짐 → 조건 카드에 `곧 먹어야 할 재료 · 두부 D-1 …`(누르면 그 재료 선택), 품목 0개면 버튼 끄고 `식재료 등록하러 가기`
+  - 결과: 조건 카드에 `곧 먹어야 할 재료 · 두부 D-1 · 우유 D-2 · 시금치 D-3 (+2)`(보관 중·기한 0~3일·지나지 않음, D-day·이름 순 최대 3개, `ExpiringStrip`). 누르면 지금 고른 재료에 그 품목을 더한 채로 재료 고르기 창을 엶. 보관 품목이 0개면 추천 버튼을 끄고(`MenuGenerateGate.canGenerate`) `냉장고에 재료를 먼저 등록해 주세요`·`식재료 등록하러 가기`(등록 탭으로 이동).
+- [x] **AI 답 붙여넣기(높음)**: 챗봇에 사진을 보낸 뒤 돌아오면 접힌 영역을 펼치고 붙여넣기·내용 채우기를 눌러야 함 → 돌아왔을 때 클립보드에 AI 답이 있으면 `AI 답을 찾았어요 · 우유 외 2개 [채우기]` 카드, 없으면 붙여넣기 영역 자동 펼침
+  - 결과: 공유 시트를 띄우면 초안에 `awaitingAiAnswer`(저장 형태에도 저장)를 켜고, 화면에 돌아오면(`LifecycleEventObserver` `ON_RESUME`, 창 포커스를 최대 1초 기다린 뒤) 클립보드를 읽음. `AiItemImport.parse`로 읽히면 영역 맨 위에 `AI 답을 찾았어요 · 우유 외 2개` 카드와 `채우기` 버튼(기존 채우기 흐름, 누를 때만 채움), 아니면(공유 때 넣은 프롬프트 그대로 포함) 붙여넣기 영역을 펼치고 `AI 답을 복사한 뒤 여기를 누르세요` 안내(`AiAnswerClipboard`). 채우기·초기화 때 기다림 해제.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase143PoliciesTest` 23개 추가(전체 793개 통과), `assembleDebug` 성공.
 
 ### Phase 144: 새 흐름 3가지 — 이 메뉴로 요리했어요(재료 한 번에 사용 처리), 등록 화면 자주 등록한 품목 칩, 장보기→냉장고 품목별 장소·유통기한 (Android)
 2026-12-18 화면 UX 검토 결과 중 새 흐름이 필요한 항목입니다. Stitch 시안(프로젝트 `14231993319818513329`)을 먼저 만들고 진행합니다.
@@ -1842,6 +1850,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ## 변경 이력
 
 - **2026-12-18**: **Phase 144 등록(구현 전)** — 새 흐름 3가지(Stitch 시안 먼저): 이 메뉴로 요리했어요(재료 한 번에 사용 처리), 등록 화면 자주 등록한 품목 칩, 장보기→냉장고 품목별 장소·유통기한. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-18**: **Phase 143 구현** — 접힌 메뉴 카드 `임박 재료 활용 · 두부 D-1, 우유 D-2`(서버 `expiring_used_count` 선택 반영), 부족 재료 장보기 메모 `된장찌개용 · 200g · 이마트 1,980원`·알림 `장보기 보기`, 추천 조건 가구별 저장·조건 창 순서 정리·`고급 설정` 접기·`이 조건으로 추천받기 (오늘 N회 남음)` 바로 추천, 펼친 카드 순서(재료 → 장보기 → 레시피·영상 한 줄), 용어 통일(`다 먹었어요`·`일부 먹음`·`유통기한 다른 병 추가`·`임박·만료 N`), 임박 재료 띠·빈 냉장고 안내, AI 답 클립보드 확인 카드. Android 793개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ConsumePresets.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase143PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 143 등록(구현 전)** — 화면 UX 검토(기존 화면 수정분): 왜 이 메뉴인지, 부족 재료 장보기 메모·바로가기, 추천 조건 저장·정리, 카드 순서, 용어 통일, 임박 재료 띠·빈 냉장고, AI 답 붙여넣기. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 142 등록(구현 전)** — AI 추천 알고리즘 1: 긴급도 점수 재고 정렬(기한 지난 품목 분리), 임박 재료 사용 서버 재계산·메뉴 재정렬, 재료 이름 정규화·동의어·부족 재료 재매칭. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-16**: **Phase 141 구현** — 미사용 업로드 정리 후보 조회 `NOT EXISTS` 두 개, 마이그레이션 `0018_add_items_finished_ix`(끝난 품목 목록·월별 통계 식 인덱스 `ix_items_household_status_finished`, AI 진행 중 작업 부분 인덱스 `ix_menu_recommendations_running`), 장소 하위까지 삭제 시 품목 잠금·삭제에 가구 조건. 서버 SQLite·PostgreSQL 각 398개 통과. (`server/src/services/media.rs`, `server/src/routes/locations.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0018_add_items_finished_ix.sql`, `server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`, `docs/02-architecture/03-database-erd.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)

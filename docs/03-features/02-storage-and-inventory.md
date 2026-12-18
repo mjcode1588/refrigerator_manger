@@ -1,7 +1,7 @@
 # 02. 보관 장소(자유 트리) 및 재고 관리 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-16  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md)
 
 ---
@@ -269,3 +269,4 @@
 | 2026-12-15 | Phase 78: 소비·폐기된 품목은 다시 소비·폐기·묶음 변경 불가(`409 ITEM_NOT_ACTIVE`), 기한 없음(`NONE`) 품목은 묶음 없는 등록·`PATCH`로도 기한 입력 불가(`422`), 수량은 소수 둘째 자리로 반올림한 값으로 저장·비교. 앱은 이 `409`·`404`를 받으면 오류 문구를 보여 주고 품목 목록을 다시 받음. 끝난 품목에 묶음 추가·`냉장고에 넣기` 합치기로 다시 `ACTIVE`가 되면 지난달 통계에서 빠지는 문제는 보류(로드맵 Phase 78) | `server/src/routes/items.rs`, `server/src/routes/items/lots.rs`, `server/tests/item_lots.rs` |
 | 2026-12-15 | Phase 79: 등록 기본 기한을 표시·등록 시점 KST 기준으로 계산, 수정 시트는 최신 품목 기준·바꾼 필드만 전송, 수량 −/+ 품목별 차례 처리, 수량 반올림 `BigDecimal`(HALF_EVEN)·유한한 수만 허용, 수정 시트 수량 오류 표시·쉼표 소수, `초기화` 뒤 압축 사진 버림 | `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditRequest.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ConsumePresets.kt` |
 | 2026-12-15 | Phase 80: 보관 장소 기본 삭제(`restrict`)는 진행 중 품목만 막고 소비·폐기 기록은 상위(없으면 다른) 장소로 옮긴 뒤 삭제, 장소 아이콘 지우기(`null`·`""`), `ETC`를 지운 가구에서 카테고리 없는 등록은 첫 카테고리 | `server/src/routes/locations.rs`, `server/src/services/categories.rs`, `server/tests/inventory_locations_items.rs` |
+| 2026-12-18 | Phase 143: 용어 통일 — 다 먹는 동작은 `다 먹었어요`(상세 시트·수량 0 확인 창), 확인 창 `다 먹음으로 처리할까요?`, 알림 `다 먹음으로 정리했어요.`·`'우유'를 다 먹음으로 정리했어요`, 부분 기록 `일부 먹음`, 끝난 품목 상태 `다 먹음`, 등록 탭 `유통기한 다른 병 추가`, 재고 칩 `임박·만료 N`(`소비기한`·통계 라벨은 그대로). 등록 탭 AI 가져오기는 챗봇 공유 뒤 돌아오면 클립보드를 확인해 `AI 답을 찾았어요 · 우유 외 2개 [채우기]` 카드, 아니면 붙여넣기 영역을 펼치고 `AI 답을 복사한 뒤 여기를 누르세요` | `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt` |

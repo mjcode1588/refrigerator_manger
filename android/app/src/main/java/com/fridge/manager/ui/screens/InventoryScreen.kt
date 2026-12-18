@@ -756,7 +756,7 @@ fun InventoryScreen(
                                 color = if (urgentSelected) FreshKitchenColors.ExpiredText else FreshKitchenColors.ExpiredBg,
                             ) {
                                 Text(
-                                    text = "임박 $urgentCount",
+                                    text = "임박·만료 $urgentCount",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (urgentSelected) Color.White else FreshKitchenColors.ExpiredText,
@@ -1396,7 +1396,7 @@ fun InventoryScreen(
                         },
                         shape = FreshKitchenShapes.Control,
                         colors = ButtonDefaults.buttonColors(containerColor = FreshKitchenColors.Primary),
-                    ) { Text("모두 먹음") }
+                    ) { Text("다 먹었어요") }
                 },
                 dismissButton = {
                     TextButton(
@@ -1654,7 +1654,7 @@ private fun FoodItemDetailSheetContent(
     val multiLot = showLotSection && item.lots.size >= 2
 
     val statusLabel = when (item.status) {
-        "CONSUMED" -> "소비 완료"
+        "CONSUMED" -> "다 먹음"
         "DISCARDED" -> "폐기됨"
         else -> "보관 중"
     }
@@ -2287,7 +2287,7 @@ private fun FoodItemDetailSheetContent(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("소비 완료", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("다 먹었어요", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
         }
     }
@@ -2418,7 +2418,7 @@ internal fun PartialConsumeInlineCard(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = "먹고 남긴 양 기록 (부분 소비)",
+                    text = "먹고 남긴 양 기록 (일부 먹음)",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = FreshKitchenColors.TextPrimary,
@@ -2582,7 +2582,7 @@ internal fun PartialConsumeInlineCard(
                 ) {
                     Text(
                         text = if (effectiveRemaining <= 0.0) {
-                            "전량 소비 완료 처리됩니다"
+                            "다 먹음으로 처리됩니다"
                         } else if (effectiveConsumed <= 0.0) {
                             "먹은 양을 고르거나 입력해 주세요 (현재 ${formatQuantityValue(effectiveRemaining)} $unit, 100%)"
                         } else {

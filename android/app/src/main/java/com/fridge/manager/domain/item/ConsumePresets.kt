@@ -61,14 +61,14 @@ object ConsumePresets {
                 Triple("whole_quarter", "전체 1/4", "75% 남음") to 0.25,
                 Triple("whole_half", "전체 절반", "50% 남음") to 0.5,
                 Triple("whole_three_quarters", "전체 3/4", "25% 남음") to 0.75,
-                Triple("whole_all", "전부 먹음", "소비 완료") to 1.0,
+                Triple("whole_all", "전부 먹음", "다 먹음") to 1.0,
             )
         } else {
             listOf(
                 Triple("whole_quarter", "1/4 먹음", "75% 남음") to 0.25,
                 Triple("whole_half", "절반 먹음", "50% 남음") to 0.5,
                 Triple("whole_three_quarters", "3/4 먹음", "25% 남음") to 0.75,
-                Triple("whole_all", "전부 먹음", "소비 완료") to 1.0,
+                Triple("whole_all", "전부 먹음", "다 먹음") to 1.0,
             )
         }
         val whole = wholeSpecs.map { (labels, ratio) ->
