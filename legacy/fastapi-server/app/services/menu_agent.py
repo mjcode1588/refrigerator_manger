@@ -1,16 +1,12 @@
 """AI Today's Menu Recommendation Pipeline (LangGraph + DeepAgents Hybrid).
 
 Architecture (Option A - 1GB RAM optimized):
-- Outer LangGraph StateGraph handles deterministic steps:
-  1. load_inventory -> sort ACTIVE fridge items by expiry D-Day and split user-selected
-                       main ingredients (selected_inventory) from the rest (other_inventory)
-  2. deep_research  -> DeepAgents Supervisor + recipe_researcher + price_researcher
-                       (gpt-6-luna via OpenAI Responses API + web_search + daiso-mcp helper;
-                       price_researcher/daiso tools are skipped when fridge_only=True)
-  3. verify_and_match -> re-verify matched_item_id against real DB items,
-                         sanitize all URLs (http/https only), compute missing cost totals,
-                         enforce fridge_only (BASIC_PANTRY_STAPLES whitelist) and verify
-                         YouTube recipe videos (host allow-list + oEmbed existence check)
+- Outer LangGraph StateGraph (Phase 146, `app/services/menu_graph.py`) runs the algorithm as
+  nodes: prioritize_inventory -> build_context -> generate (DeepAgents Supervisor +
+  recipe_researcher + price_researcher; price research skipped when fridge_only=True) ->
+  verify_and_match (shared matcher, `ingredient_rules.json`) -> policy_filter (avoid
+  ingredients, fridge-only) -> [fewer than 2 usable menus: one regenerate with feedback] ->
+  rerank -> explain. Each node is a pure function testable without LangGraph or an LLM.
 - Heavy AI libraries (langgraph, deepagents, langchain_openai) are LAZILY imported
   only when live execution is requested, keeping idle RAM low on OCI E2.1.Micro.
 """
@@ -25,7 +21,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
@@ -899,26 +895,7 @@ def _generate_stub_output(
     )
 
 
-class _MenuGraphStateRequired(TypedDict):
-    inventory: list[dict[str, Any]]
-    request_context: dict[str, Any]
-    resolved_region: str
-    preferred_marts: str
-    agent_output: MenuRecommendationAgentOutput | None
-
-
-class _MenuGraphState(_MenuGraphStateRequired, total=False):
-    # Phase 23: load_inventory 노드가 채우는 선택 주재료 / 보조 재고 (프롬프트용 compact)
-    selected_inventory: list[dict[str, Any]]
-    other_inventory: list[dict[str, Any]]
-
-
 _PANTRY_STAPLES_TEXT = ", ".join(BASIC_PANTRY_STAPLES)
-
-
-def _context_selected_ids(request_context: dict[str, Any]) -> list[int]:
-    raw = request_context.get("selected_item_ids") or []
-    return [i for i in raw if isinstance(i, int) and not isinstance(i, bool)]
 
 
 def _inventory_prompt_block(
@@ -939,8 +916,15 @@ def _inventory_prompt_block(
     )
 
 
-def _phase23_prompt_rules(*, fridge_only: bool, has_selected: bool, web_search: bool) -> str:
+def _phase23_prompt_rules(
+    *,
+    fridge_only: bool,
+    has_selected: bool,
+    web_search: bool,
+    staples_text: str | None = None,
+) -> str:
     rules: list[str] = []
+    staples = staples_text if staples_text is not None else _PANTRY_STAPLES_TEXT
     if has_selected:
         rules.append(
             "- selected_inventory 재료를 모든 메뉴의 핵심 주재료로 최우선 사용하세요. "
@@ -951,7 +935,7 @@ def _phase23_prompt_rules(*, fridge_only: bool, has_selected: bool, web_search: 
     if fridge_only:
         rules.append(
             "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념"
-            f"({_PANTRY_STAPLES_TEXT})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), "
+            f"({staples})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), "
             "estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. "
             "기본 양념 외 재료(굴소스·치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 "
             "없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. "
@@ -1142,96 +1126,53 @@ def build_menu_graph(
     *,
     recursion_limit: int | None = None,
     verify_youtube: bool = True,
+    can_regenerate: Callable[[], bool] | None = None,
 ) -> Any:
-    """Compile the outer deterministic LangGraph StateGraph around a supervisor runnable.
+    """Compile the Phase 146 LangGraph StateGraph around a supervisor runnable.
 
-    `verify_youtube=False` skips the YouTube oEmbed network check in verify_and_match (the
-    Phase 26 AI worker leaves it to the Rust server, which re-verifies the output).
+    Nodes: prioritize_inventory -> build_context -> generate -> verify_and_match ->
+    policy_filter -> (regenerate once | rerank) -> explain (`app/services/menu_graph.py`).
+    `verify_youtube=False` skips the YouTube oEmbed network check (the Phase 26 AI worker leaves
+    it to the Rust server, which re-verifies the output). `can_regenerate()` reports whether the
+    deadline and the LLM-call cap leave room for the single regenerate pass.
     """
-    from langgraph.graph import END, START, StateGraph
+    from app.services import menu_graph
+    from app.services.ingredient_match import rules as ingredient_rules
 
     effective_recursion_limit = (
         recursion_limit if recursion_limit is not None else settings.ai_menu_recursion_limit
     )
+    staples_text = ", ".join(ingredient_rules().pantry_staples)
 
-    def node_load_inventory(state: _MenuGraphState) -> dict[str, Any]:
-        selected_inventory, other_inventory = split_inventory_for_prompt(
-            state["inventory"],
-            _context_selected_ids(state["request_context"]),
-        )
-        return {
-            "inventory": state["inventory"],
-            "selected_inventory": selected_inventory,
-            "other_inventory": other_inventory,
-        }
-
-    def node_deep_research(state: _MenuGraphState) -> dict[str, Any]:
-        ctx = state["request_context"]
-        fridge_only = bool(ctx.get("fridge_only"))
-        selected_inventory = state.get("selected_inventory") or []
-        other_inventory = state.get("other_inventory")
-        if other_inventory is None:
-            selected_inventory, other_inventory = split_inventory_for_prompt(
-                state["inventory"], _context_selected_ids(ctx)
-            )
-        if fridge_only:
-            task_text = (
-                "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 "
-                "2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, "
-                "사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요."
-            )
-            market_line = ""
-        else:
-            task_text = (
-                "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
-                "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
-                "부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
-            )
-            market_line = f"선호 마트/쇼핑몰: {state['preferred_marts'] or '지정 없음'}\n"
-        rules_text = _phase23_prompt_rules(
-            fridge_only=fridge_only,
-            has_selected=bool(selected_inventory),
-            web_search=True,
-        )
-        user_prompt = (
-            f"기준 지역: {state['resolved_region']}\n"
-            f"{market_line}"
-            f"요청 조건: {json.dumps(ctx, ensure_ascii=False)}\n"
-            f"{_inventory_prompt_block(selected_inventory, other_inventory)}\n\n"
-            f"{task_text}\n"
-            f"{rules_text}"
-        )
+    def invoke_supervisor(prompt: str) -> MenuRecommendationAgentOutput:
         result = supervisor.invoke(
-            {"messages": [{"role": "user", "content": user_prompt}]},
+            {"messages": [{"role": "user", "content": prompt}]},
             config={"recursion_limit": effective_recursion_limit},
         )
-        parsed = parse_supervisor_result(result)
-        return {"agent_output": parsed}
+        return parse_supervisor_result(result)
 
-    def node_verify_and_match(state: _MenuGraphState) -> dict[str, Any]:
-        raw_output = state["agent_output"]
-        if raw_output is None:
-            raise AppError("AI_EMPTY_RESULT", "메뉴 추천 결과를 생성하지 못했습니다.", 502)
-        ctx = state["request_context"]
-        verified = verify_and_match_output(
-            raw_output,
-            state["inventory"],
-            state["resolved_region"],
-            selected_item_ids=_context_selected_ids(ctx),
-            fridge_only=bool(ctx.get("fridge_only")),
-            verify_youtube=verify_youtube,
+    def rules_text_for(fridge_only: bool, has_selected: bool) -> str:
+        return _phase23_prompt_rules(
+            fridge_only=fridge_only,
+            has_selected=has_selected,
+            web_search=True,
+            staples_text=staples_text,
         )
-        return {"agent_output": verified}
 
-    graph_builder = StateGraph(_MenuGraphState)
-    graph_builder.add_node("load_inventory", node_load_inventory)
-    graph_builder.add_node("deep_research", node_deep_research)
-    graph_builder.add_node("verify_and_match", node_verify_and_match)
-    graph_builder.add_edge(START, "load_inventory")
-    graph_builder.add_edge("load_inventory", "deep_research")
-    graph_builder.add_edge("deep_research", "verify_and_match")
-    graph_builder.add_edge("verify_and_match", END)
-    return graph_builder.compile()
+    def youtube(menus: list[RecommendedMenu]) -> list[RecommendedMenu]:
+        return _apply_youtube_verification(
+            menus,
+            verify=verify_youtube and settings.ai_menu_youtube_verify_enabled,
+            verifier=fetch_youtube_oembed,
+        )
+
+    return menu_graph.compile_menu_graph(
+        invoke_supervisor=invoke_supervisor,
+        rules_text_for=rules_text_for,
+        max_inventory_items=settings.ai_menu_max_inventory_items,
+        can_regenerate=can_regenerate,
+        verify_youtube=youtube,
+    )
 
 
 _SECRET_TOKEN_RE = re.compile(
@@ -1243,6 +1184,8 @@ _SECRET_TOKEN_RE = re.compile(
 # Phase 124: 한 실행(요청)에서 허용하는 DeepAgents LLM 호출 수 상한. 재귀 한도는 그래프마다
 # 따로 세므로 하위 작업이 많으면 전체 호출 수가 마감까지 늘어날 수 있다.
 MAX_LLM_CALLS_PER_RUN = 20
+# Phase 146: 재생성(generate 한 번 더)은 마감까지 이만큼(초) 남았을 때만
+MIN_REGENERATE_SECONDS = 30.0
 
 
 class LlmCallLimitExceeded(RuntimeError):
@@ -1658,8 +1601,12 @@ def _run_live_langgraph_deepagent(
     *,
     forced_bucket: str | None = None,
     verify_youtube: bool = True,
+    history: dict[str, list[str]] | None = None,
 ) -> MenuRecommendationAgentOutput:
     """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports.
+
+    Phase 146: `history` carries `recent_menus`, `recently_cooked` and `avoid_ingredients`
+    (Rust worker request) for the graph's build_context / policy_filter / rerank nodes.
 
     Phase 26: `forced_bucket` runs the SUPERVISOR on a bucket already routed and reserved by
     the caller (the Rust server) — no re-routing and no second reservation here. Only the
@@ -1740,26 +1687,43 @@ def _run_live_langgraph_deepagent(
             recipe_search_tool=recipe_tool,
             price_search_tool=price_tool,
         )
+
+        def can_regenerate() -> bool:
+            # Phase 146: 마감·LLM 호출 상한(Phase 124) 안에서만 한 번 더 생성
+            remaining_now = ctx.remaining_seconds()
+            if remaining_now is not None and remaining_now < MIN_REGENERATE_SECONDS:
+                return False
+            return usage_callback.call_count < MAX_LLM_CALLS_PER_RUN
+
         compiled = build_menu_graph(
             supervisor,
             recursion_limit=settings.ai_menu_recursion_limit,
             verify_youtube=verify_youtube,
+            can_regenerate=can_regenerate,
         )
 
         if stage_holder is not None:
             stage_holder["stage"] = "deep_research"
 
+        hist = history or {}
         final_state = compiled.invoke(
             {
                 "inventory": inventory,
                 "request_context": prompt_request_context(request),
                 "resolved_region": privacy_safe_region(resolved_region),
                 "preferred_marts": preferred_marts or "",
+                "recent_menus": list(hist.get("recent_menus") or []),
+                "recently_cooked": list(hist.get("recently_cooked") or []),
+                "avoid_ingredients": list(hist.get("avoid_ingredients") or []),
+                "notices": [],
+                "route": None,
                 "agent_output": None,
             }
         )
     finally:
         ctx.release(reservation)
+    for notice in final_state.get("notices") or []:
+        ctx.add_notice(notice)
     if stage_holder is not None:
         stage_holder["stage"] = "verify_and_match"
 

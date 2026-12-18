@@ -688,6 +688,16 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(824개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 시트가 오프라인·처리 중에 닫히지 않는지, 동기화 실패 스낵바 `다시 시도`는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.65 LangGraph 워커 그래프·매칭 오판 수정 테스트 (Phase 146, 워커 `tests/test_phase146_worker_graph.py`·`server/src/ai/ingredient_match.rs`·`server/tests`)
+
+- **워커 `test_phase146_worker_graph.py`(88개, `AI_MENU_MODE=stub`, CI 워커 테스트 묶음 `test_*worker*.py`에 포함)**: 공유 매칭 표가 Rust 사본과 같음·기본 양념 16종, 매칭 오판 표(띄어쓴 가공품·끝 일치 양방향·맛 접두어·앞부분 허용 꼬리, Phase 142 금지 쌍) 35쌍 불일치·유지할 일치 19쌍 점수, 정규화·LLM 아이디 확인·금지 쌍 대칭, `avoid_hit`(`땅콩`↔`땅콩버터` 제외 유지, `파`↔`양파` 아님), 필요량 읽기·보유량 비교, 긴급도 점수 표 15개(Rust와 같은 값), `prioritize_inventory`(정렬·기한 지난 품목 분리·고른 품목 유지·안내·종류 고르게), `build_context`(`urgent`·`opened`, 못 먹는 재료 합치기, Rust와 같은 규칙 문구), `verify_candidates`(85점 이상만 보유로·필요량 초과 유지·합계 차감·0 하한·모두 옮기면 `null`, 잘못된 LLM 아이디, 가공품 미매칭), `policy_filter`(못 먹는 재료·냉장고 밖 재료·뺀 이유), 재생성 판정, `rerank`·`explain`(임박 재료 활용 점수·반복 뒤로·이유 줄·40자), 실제 LangGraph 컴파일 + 가짜 감독 에이전트(노드 7개, 재생성 1회와 피드백 문구, 최대 1회, 예산 없음·뺀 메뉴 없음이면 재생성 안 함, `route` 예약), 워커 요청 스키마(새 선택 필드·옛 요청·101개 거절), 워커 엔드포인트(기록 포함 요청 → 재생성·`reason_line`·`expiring_used_count`·안내, 기록 없는 옛 요청).
+- **바뀐 워커 테스트**: `tests/ai/test_langgraph_pipeline.py`의 그래프 노드 이름 확인을 새 노드 7개로.
+- **Rust 단위(`ingredient_match.rs` +5개)**: 코드 검토 오판 30쌍 불일치·유지 14쌍 점수, `avoid_hit`, `best_match_scored`, 표 크기, `ingredient_rules_files_are_identical`(`CARGO_MANIFEST_DIR` 기준 두 JSON 파일을 읽어 같은 값인지).
+- **`phase146_langgraph_matching.rs`(통합 7개)**: 두 표 동일·기본 양념, 오판 표, 못 먹는 재료 포함 확인, 필요량 읽기, 부족→보유(70점 유지·필요량 초과 유지·95/100점 이동·합계 = LLM 합계 − 옮긴 재료 최저가), 합계 0 하한·모두 옮기면 `null`, 띄어쓴 가공품이 보유로 끌려오지 않음.
+- **`ai_py_worker.rs`**: 요청 본문 키에 `recent_menus`·`recently_cooked`·`avoid_ingredients`, 재고 행에 `urgency_score`·`opened`·`storage_type`; 새 테스트 1개 — 가구 기록·저장 못 먹는 재료 + 요청 제외 재료를 합쳐 보내고(`request`는 원래 그대로), 워커가 보낸 `reason_line`·`expiring_used_count`는 Rust 가 다시 계산·못 먹는 재료 메뉴는 Rust 가 다시 뺌.
+- **바뀐 기존 테스트**: `phase142_ai_algorithm.rs` 합계 기대값(옮긴 재료 최저가 차감: 가까운 마트 `9900`, 온라인 `7999`), `ai_menu_agent.rs` 기본 양념 반복을 `BASIC_PANTRY_STAPLES.iter()`로(표가 `LazyLock`).
+- **실행**: 서버 `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 447개. 워커 `ruff check .`, `AI_MENU_MODE=stub pytest tests/test_ai_worker.py tests/test_phase106_worker_env.py tests/ai/test_langgraph_pipeline.py tests/test_phase146_worker_graph.py`(70 + 5 + 88 = 163개).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -767,6 +777,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 146 반영(워커·서버)** — 3.65절 신설(워커 `tests/test_phase146_worker_graph.py` 88개: 노드 순수 함수·공유 매칭 표·오판 표·실제 LangGraph 컴파일과 재생성 1회 분기·확장 요청; 서버 `ingredient_match.rs` 단위 +5개·`phase146_langgraph_matching.rs` 7개·`ai_py_worker.rs` +1개, 합계 기대값 갱신). 서버 SQLite·PostgreSQL 각 447개, 워커 163개 통과.
 - **2026-12-18**: **Phase 147 반영(Android)** — 3.64절 신설(`Phase147PoliciesTest` 14개: 요리했어요 다시 시도 전 동기화 판정, 추천 이유 냉장고 품목 이름·`matched_item_id` D-day 찾기, 등록 기록 세션 세대 확인·잠금). Android 824개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 144 반영(Android)** — 3.62절 신설(`Phase144PoliciesTest` 17개: 이 메뉴로 요리했어요 줄 만들기·정렬·양념 제외, 기본 다 씀/일부 씀·남은 양 스테퍼 범위, 남은 양 차이 계산, 결과 문구, 자주 등록한 품목 순위·이름 묶기·최대 8개·기록 보관, 칩 채우기, 냉장고에 넣기 기본 장소·품목별 요청·지난 날짜). 전체 `testDebugUnitTest` 810개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase144PoliciesTest.kt`)
 - **2026-12-18**: **Phase 145 반영** — 3.63절 신설(`menu_history.rs` 단위 9개: 이름 겹침·반복 회피 정렬·못 먹는 재료 합치기·제외 매칭·이유 줄·프롬프트 규칙, `menu_preferences.rs` 단위 1개, `phase145_ai_algorithm2.rs` 통합 9개: 못 먹는 재료 API 검증·권한, 제외·안내·모두 빠지면 `NO_MENU_FOUND`, 반복 회피, `reason_line`, 프롬프트, 요리했어요 기록 하루 한 번·권한·중복 방지 키, 180일 정리, 마이그레이션 `0019`). 서버 SQLite·PostgreSQL 각 434개 통과.

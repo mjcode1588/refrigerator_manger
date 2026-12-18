@@ -88,62 +88,14 @@ fn url_path_query(url: &str) -> (String, String) {
 // ---------------------------------------------------------------------------
 
 /// Phase 142: 굴소스·맛술·올리고당·깨(통깨) 추가 (12 → 16).
-pub const BASIC_PANTRY_STAPLES: [&str; 16] = [
-    "물",
-    "소금",
-    "설탕",
-    "간장",
-    "식용유",
-    "후추",
-    "참기름",
-    "고춧가루",
-    "고추장",
-    "된장",
-    "식초",
-    "마늘(다진마늘)",
-    "굴소스",
-    "맛술",
-    "올리고당",
-    "깨(통깨)",
-];
-
-const PANTRY_ALIASES: [(&str, &str); 35] = [
-    ("물", "물"),
-    ("소금", "소금"),
-    ("꽃소금", "소금"),
-    ("굵은소금", "소금"),
-    ("천일염", "소금"),
-    ("맛소금", "소금"),
-    ("설탕", "설탕"),
-    ("백설탕", "설탕"),
-    ("흑설탕", "설탕"),
-    ("황설탕", "설탕"),
-    ("간장", "간장"),
-    ("진간장", "간장"),
-    ("국간장", "간장"),
-    ("양조간장", "간장"),
-    ("식용유", "식용유"),
-    ("후추", "후추"),
-    ("후춧가루", "후추"),
-    ("통후추", "후추"),
-    ("참기름", "참기름"),
-    ("고춧가루", "고춧가루"),
-    ("고추가루", "고춧가루"),
-    ("고추장", "고추장"),
-    ("된장", "된장"),
-    ("식초", "식초"),
-    ("마늘", "마늘(다진마늘)"),
-    ("다진마늘", "마늘(다진마늘)"),
-    ("간마늘", "마늘(다진마늘)"),
-    ("굴소스", "굴소스"),
-    ("맛술", "맛술"),
-    ("미림", "맛술"),
-    ("올리고당", "올리고당"),
-    ("깨", "깨(통깨)"),
-    ("통깨", "깨(통깨)"),
-    ("참깨", "깨(통깨)"),
-    ("볶은깨", "깨(통깨)"),
-];
+/// Phase 146: 공유 매칭 표(`ingredient_rules.json` 의 `pantry_staples`)에서 읽는다.
+pub static BASIC_PANTRY_STAPLES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    ingredient_match::rules()
+        .pantry_staples
+        .iter()
+        .map(String::as_str)
+        .collect()
+});
 
 static PAREN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^)]*\)").unwrap());
 
@@ -155,10 +107,11 @@ pub const DEFAULT_FALLBACK_NOTICE: &str =
 const MAX_PANTRY_SEASONINGS: usize = 12;
 
 fn alias(norm: &str) -> Option<&'static str> {
-    PANTRY_ALIASES
+    ingredient_match::rules()
+        .pantry_aliases
         .iter()
-        .find(|(k, _)| *k == norm)
-        .map(|(_, v)| *v)
+        .find(|(k, _)| k == norm)
+        .map(|(_, v)| v.as_str())
 }
 
 /// Return the canonical BASIC_PANTRY_STAPLES name for an ingredient, or None.
@@ -614,6 +567,14 @@ impl<'a> Matcher<'a> {
             ingredient_match::best_match(name, self.rows.iter().map(|r| (r.id, r.name.as_str())))?;
         self.id(id)
     }
+    /// Phase 146: 이름으로 맞춘 품목과 일치 점수.
+    fn by_name_scored(&self, name: &str) -> Option<(u8, &'a InventoryRow)> {
+        let (score, id) = ingredient_match::best_match_scored(
+            name,
+            self.rows.iter().map(|r| (r.id, r.name.as_str())),
+        )?;
+        self.id(id).map(|r| (score, r))
+    }
     /// Phase 142: LLM 이 준 `matched_item_id` 는 이름이 어울릴 때만 받고, 아니면 이름으로 다시 맞춘다.
     fn find(&self, ing: &AvailableIngredient) -> Option<&'a InventoryRow> {
         if let Some(r) = ing.matched_item_id.and_then(|i| self.id(i))
@@ -647,6 +608,49 @@ fn expiring_coverage(m: &Matcher<'_>, menu: &RecommendedMenu) -> i64 {
         .sum()
 }
 
+/// Phase 146: 부족 재료를 보유 재료로 옮기는 최소 일치 점수 (낱말 일치 이상).
+pub const REMAP_MIN_SCORE: u8 = 85;
+
+static AMOUNT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(\d+(?:\.\d+)?)(?:\s*/\s*(\d+))?\s*([a-zA-Z가-힣]+)\s*$").unwrap()
+});
+
+/// 단위를 비교 가능한 이름과 배수로 (`kg` → (`g`, 1000), `l` → (`ml`, 1000)).
+fn unit_base(unit: &str) -> (String, f64) {
+    let u = unit.trim().to_lowercase();
+    match u.as_str() {
+        "kg" | "킬로그램" | "킬로" => ("g".into(), 1000.0),
+        "g" | "그램" => ("g".into(), 1.0),
+        "l" | "리터" => ("ml".into(), 1000.0),
+        "ml" | "밀리리터" => ("ml".into(), 1.0),
+        _ => (u, 1.0),
+    }
+}
+
+/// Phase 146: `300g`·`1/2개`·`2 개` 같은 양을 (기준 단위 값, 기준 단위)로. 숫자+단위가 아니면 `None`.
+pub fn parse_amount(text: &str) -> Option<(f64, String)> {
+    let c = AMOUNT_RE.captures(text)?;
+    let mut value: f64 = c.get(1)?.as_str().parse().ok()?;
+    if let Some(den) = c.get(2) {
+        let den: f64 = den.as_str().parse().ok()?;
+        if den == 0.0 {
+            return None;
+        }
+        value /= den;
+    }
+    let (unit, factor) = unit_base(c.get(3)?.as_str());
+    Some((value * factor, unit))
+}
+
+/// Phase 146: 필요량과 냉장고 수량이 같은 단위로 읽히고 필요량이 더 많으면 `true` (부족 재료로 둔다).
+pub fn amount_exceeds_stock(required_amount: &str, quantity: f64, unit: &str) -> bool {
+    let Some((need, need_unit)) = parse_amount(required_amount) else {
+        return false;
+    };
+    let (have_unit, factor) = unit_base(unit);
+    need_unit == have_unit && need > quantity * factor + 1e-9
+}
+
 fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> AvailableIngredient {
     AvailableIngredient {
         name: name.to_string(),
@@ -656,6 +660,38 @@ fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> Available
         fridge_unit: Some(row.unit.clone()),
         days_until_expiry: row.days_until_expiry,
     }
+}
+
+/// Phase 146: 부족 재료를 옮긴 뒤 합계. 옮긴 것이 없으면 LLM 합계(없으면 가격 선택지 최저가 합),
+/// 남은 부족 재료가 없으면 없음, 그 밖에는 LLM 합계에서 옮긴 재료의 최저가를 뺀 값(0 미만은 0; LLM 합계가
+/// 없으면 남은 재료의 최저가 합).
+pub fn remapped_totals(
+    menu: &RecommendedMenu,
+    moved: &[MissingIngredient],
+    remaining: &[MissingIngredient],
+    remaining_nearby: Option<i64>,
+    remaining_online: Option<i64>,
+) -> (Option<i64>, Option<i64>) {
+    let llm_nearby = menu.estimated_missing_cost_nearby_krw;
+    let llm_online = menu.estimated_missing_cost_online_krw;
+    if moved.is_empty() {
+        return (
+            llm_nearby.or(remaining_nearby),
+            llm_online.or(remaining_online),
+        );
+    }
+    if remaining.is_empty() {
+        return (None, None);
+    }
+    let (_, moved_nearby, moved_online) = verify_price_options(moved);
+    let minus = |llm: Option<i64>, moved: Option<i64>, fallback: Option<i64>| match llm {
+        Some(t) => Some(t.saturating_sub(moved.unwrap_or(0)).max(0)),
+        None => fallback,
+    };
+    (
+        minus(llm_nearby, moved_nearby, remaining_nearby),
+        minus(llm_online, moved_online, remaining_online),
+    )
 }
 
 pub struct VerifyOptions<'a> {
@@ -767,29 +803,30 @@ pub async fn verify_and_match_output(
             online_total = None;
         } else {
             // Phase 142: LLM 이 부족하다고 한 재료가 냉장고에 있으면 보유 재료로 옮긴다.
+            // Phase 146: 확실한 일치(85 이상)만 옮기고, 필요량이 보유량보다 분명히 많으면(같은 단위) 부족으로 둔다.
             let mut remaining: Vec<MissingIngredient> = Vec::new();
-            let mut moved = false;
+            let mut moved: Vec<MissingIngredient> = Vec::new();
             for miss in &menu.missing_ingredients {
-                match m.by_name(&miss.name) {
-                    Some(row) => {
-                        moved = true;
+                match m.by_name_scored(&miss.name) {
+                    Some((score, row))
+                        if score >= REMAP_MIN_SCORE
+                            && !amount_exceeds_stock(
+                                &miss.required_amount,
+                                row.quantity,
+                                &row.unit,
+                            ) =>
+                    {
+                        moved.push(miss.clone());
                         if avail.iter().all(|a| a.matched_item_id != Some(row.id)) {
                             avail.push(matched_ingredient(&miss.name, &miss.required_amount, row));
                         }
                     }
-                    None => remaining.push(miss.clone()),
+                    _ => remaining.push(miss.clone()),
                 }
             }
             let (vm, cn, co) = verify_price_options(&remaining);
             missing = vm;
-            if moved {
-                // LLM 합계는 옮긴 재료값을 포함하므로 남은 재료의 가격 선택지 최저가로 다시 계산한다.
-                nearby_total = cn;
-                online_total = co;
-            } else {
-                nearby_total = menu.estimated_missing_cost_nearby_krw.or(cn);
-                online_total = menu.estimated_missing_cost_online_krw.or(co);
-            }
+            (nearby_total, online_total) = remapped_totals(menu, &moved, &missing, cn, co);
         }
 
         // Phase 142: 임박 재료 사용은 LLM 값 대신 실제로 맞춘 냉장고 품목으로 다시 계산한다.
@@ -2034,7 +2071,24 @@ fn inventory_row_json(row: &InventoryRow) -> Value {
         "unit": row.unit,
         "days_until_expiry": row.days_until_expiry,
         "memo": row.memo,
+        // Phase 146: 워커 그래프 `prioritize_inventory` 가 쓰는 긴급도 입력 (옛 워커는 무시)
+        "urgency_score": row.urgency(),
+        "opened": row.opened,
+        "storage_type": row.storage_type,
     })
+}
+
+/// Phase 146: 워커 요청의 최근 메뉴·요리 기록·못 먹는 재료 목록 상한 (워커 스키마 100개).
+pub const WORKER_MAX_HISTORY_ITEMS: usize = 100;
+/// Phase 146: 워커 요청의 메뉴·재료 이름 길이 상한 (워커 스키마 300자).
+pub const WORKER_MAX_HISTORY_CHARS: usize = 300;
+
+fn worker_name_list(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .take(WORKER_MAX_HISTORY_ITEMS)
+        .map(|n| truncate_chars(n, WORKER_MAX_HISTORY_CHARS))
+        .collect()
 }
 
 /// 현재 쿼터 주기(버킷별 리셋 타임존 자정 이후) `ai_usage_logs` 누적. 예약분은 포함하지 않는다.
@@ -2078,6 +2132,10 @@ pub async fn build_worker_request(
         // Phase 66: 워커가 이 시간 안에 스스로 멈추고 504 AI_TIMEOUT(사용량 포함)으로 응답
         // Phase 86: 워커 스키마 상한(3600초)
         "deadline_seconds": ctx.settings.py_ai_worker_deadline_seconds().min(3600),
+        // Phase 146: 워커 그래프 `build_context`·`policy_filter`·`rerank` 입력 (옛 워커는 무시)
+        "recent_menus": worker_name_list(&input.history.recent_titles),
+        "recently_cooked": worker_name_list(&input.history.cooked_titles),
+        "avoid_ingredients": worker_name_list(input.excluded),
     }))
 }
 
@@ -2333,8 +2391,10 @@ pub async fn generate_menu_recommendation(
             .collect(),
         ..request.clone()
     };
-    // Phase 145: Python 워커 요청은 바꾸지 않는다(원래 요청 그대로). 워커 결과도 아래 `finish`에서 Rust 가
-    // 제외·반복 회피·이유 줄을 적용한다 (Phase 146에서 워커 그래프로 옮길 예정).
+    // Phase 145: Python 워커 요청의 `request` 는 원래 요청 그대로 둔다.
+    // Phase 146: 최근 메뉴·요리 기록·못 먹는 재료(가구 저장 + 요청 전체)는 워커 요청의 별도 필드로 보내
+    // 워커 LangGraph 그래프가 문맥·정책 필터·재정렬·이유 줄에 쓴다. 워커 결과도 아래 `finish`에서 Rust 가
+    // 다시 검증·제외·반복 회피·이유 줄을 적용한다(Rust 가 최종 권한자).
     let worker_request = request;
     let request = &effective_request;
     let finish = |verified: AgentOutput, ctx: &mut AiUsageContext| -> AppResult<AgentOutput> {

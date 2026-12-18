@@ -33,7 +33,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -109,6 +109,16 @@ class InventoryRow(BaseModel):
     unit: str | None = None
     days_until_expiry: int | None = None
     memo: str | None = None
+    # Phase 146: Rust 긴급도 점수·개봉 여부·보관 장소 유형 (없으면 그래프가 계산/기본값)
+    urgency_score: int | None = None
+    opened: bool = False
+    storage_type: str | None = Field(default=None, max_length=30)
+
+
+# Phase 146: 최근 메뉴·요리 기록·못 먹는 재료 목록 상한 (Rust `WORKER_MAX_HISTORY_*`)
+MAX_HISTORY_ITEMS = 100
+MAX_HISTORY_CHARS = 300
+HistoryName = Annotated[str, Field(max_length=MAX_HISTORY_CHARS)]
 
 
 class BucketUsageTotals(BaseModel):
@@ -133,6 +143,14 @@ class WorkerRequest(BaseModel):
     # Phase 66: 서버가 이 요청을 기다리는 남은 시간(초).
     # Phase 124: 없으면 기본 마감(`default_deadline_seconds`)을 쓴다.
     deadline_seconds: float | None = Field(default=None, gt=0, le=3600)
+    # Phase 146: 그래프 build_context·policy_filter·rerank 입력 (없으면 빈 목록)
+    recent_menus: list[HistoryName] = Field(default_factory=list, max_length=MAX_HISTORY_ITEMS)
+    recently_cooked: list[HistoryName] = Field(
+        default_factory=list, max_length=MAX_HISTORY_ITEMS
+    )
+    avoid_ingredients: list[HistoryName] = Field(
+        default_factory=list, max_length=MAX_HISTORY_ITEMS
+    )
 
 
 def default_deadline_seconds() -> float:
@@ -296,6 +314,11 @@ def run_deepagents(
             forced_bucket=payload.bucket,
             # Rust가 verify_and_match_output을 다시 수행하므로 oEmbed 네트워크 검증은 생략
             verify_youtube=False,
+            history={
+                "recent_menus": list(payload.recent_menus),
+                "recently_cooked": list(payload.recently_cooked),
+                "avoid_ingredients": list(payload.avoid_ingredients),
+            },
         )
     except AppError as app_err:
         logger.warning(

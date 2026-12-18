@@ -197,6 +197,16 @@ async fn run_with(
     seed: Vec<UsageEntry>,
     marts: Option<&str>,
 ) -> Run {
+    run_with_household(settings, reply, request, seed, household(marts)).await
+}
+
+async fn run_with_household(
+    settings: Arc<Settings>,
+    reply: WorkerResult,
+    request: MenuRecommendationRequest,
+    seed: Vec<UsageEntry>,
+    household: HouseholdInfo,
+) -> Run {
     let fakes = Fakes::new(fast_output(), Some((900, 100, 1000)));
     let worker = FakeWorker::new(reply);
     let svc = fakes
@@ -214,7 +224,7 @@ async fn run_with(
     let stages = Stages::default();
     let result = generate_menu_recommendation(
         &svc,
-        &household(marts),
+        &household,
         &items(),
         &request,
         Some(&stages),
@@ -379,16 +389,21 @@ async fn worker_request_body_matches_contract() {
             "usage_totals",
             "household_id",
             "recommendation_id",
-            "deadline_seconds"
+            "deadline_seconds",
+            "recent_menus",
+            "recently_cooked",
+            "avoid_ingredients"
         ]
     );
     assert_eq!(
         body["inventory"],
         json!([
             {"id": 101, "name": "돼지고기 앞다리살", "category": "MEAT_FISH", "quantity": 1.0,
-             "unit": "팩", "days_until_expiry": 1, "memo": null},
+             "unit": "팩", "days_until_expiry": 1, "memo": null,
+             "urgency_score": 90, "opened": false, "storage_type": null},
             {"id": 102, "name": "배추김치", "category": "FRESH", "quantity": 1.0,
-             "unit": "포기", "days_until_expiry": 7, "memo": null}
+             "unit": "포기", "days_until_expiry": 7, "memo": null,
+             "urgency_score": 35, "opened": false, "storage_type": null}
         ])
     );
     assert_eq!(body["request"], request.to_json());
@@ -412,6 +427,10 @@ async fn worker_request_body_matches_contract() {
     assert_eq!(body["recommendation_id"], 42);
     // Phase 66: 워커 HTTP 제한 시간(기본 120초)보다 5초 짧은 마감
     assert_eq!(body["deadline_seconds"], 115);
+    // Phase 146: 기록이 없으면 빈 목록
+    assert_eq!(body["recent_menus"], json!([]));
+    assert_eq!(body["recently_cooked"], json!([]));
+    assert_eq!(body["avoid_ingredients"], json!([]));
 
     // null 허용 필드
     let r = run(s, success(to_value(&worker_output()), vec![], vec![])).await;
@@ -1106,4 +1125,49 @@ fn fallback_reason_includes_scrubbed_stage_and_hint() {
         }
         other => panic!("expected fallback, got {other:?}"),
     }
+}
+
+/// Phase 146: 워커 요청에 최근 메뉴·요리 기록·못 먹는 재료(가구 저장 + 요청, 합친 전체)를 싣고, 워커가 보낸
+/// `reason_line`·`expiring_used_count` 는 받아 두되 Rust 가 다시 계산한다.
+#[tokio::test]
+async fn worker_request_carries_history_and_rust_recomputes_reason_line() {
+    let s = deep_settings(|_| {});
+    let mut out = worker_output();
+    out.menus[0].reason_line = Some("워커가 만든 이유".into());
+    out.menus[0].expiring_used_count = Some(9);
+    let mut shrimp = RecommendedMenu::new("새우볶음밥", "s");
+    shrimp.missing_ingredients = vec![MissingIngredient::named("새우")];
+    out.menus.push(shrimp);
+    let mut hh = household(None);
+    hh.history.recent_titles = vec!["김치찌개".into(), "계란말이".into()];
+    hh.history.cooked_titles = vec!["된장국".into()];
+    hh.history.avoid_ingredients = vec!["새우".into()];
+    let request = MenuRecommendationRequest {
+        exclude_ingredients: vec!["땅콩".into(), "새우".into()],
+        ..Default::default()
+    };
+    let r = run_with_household(
+        s,
+        success(to_value(&out), vec![], vec![]),
+        request.clone(),
+        vec![],
+        hh,
+    )
+    .await;
+    let result = r.result.unwrap();
+    let body = &r.worker.calls()[0];
+    assert_eq!(body["recent_menus"], json!(["김치찌개", "계란말이"]));
+    assert_eq!(body["recently_cooked"], json!(["된장국"]));
+    assert_eq!(body["avoid_ingredients"], json!(["새우", "땅콩"]));
+    // `request` 는 원래 요청 그대로
+    assert_eq!(body["request"], request.to_json());
+    let menus = &result.0.menus;
+    assert_eq!(menus.len(), 1, "새우 메뉴는 Rust 가 다시 뺀다");
+    let menu = &menus[0];
+    // 앞다리살(D-1)을 썼으므로 서버 규칙으로 다시 계산
+    assert_eq!(menu.expiring_used_count, Some(1));
+    assert_eq!(
+        menu.reason_line.as_deref(),
+        Some("임박 재료 활용 · 돼지고기 앞다리살 D-1")
+    );
 }

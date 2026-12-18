@@ -1,0 +1,309 @@
+"""Phase 146: ingredient name matching shared with the Rust server.
+
+Python port of `server/src/ai/ingredient_match.rs` (Phase 142 + Phase 146 fixes). The tables
+(modifiers, synonyms, generic⊃specific, deny pairs, processed words, flavour prefixes, allowed
+prefix tails, pantry staples) live in `ingredient_rules.json`, an identical copy of
+`server/src/ai/ingredient_rules.json` (a Rust test compares the two files).
+
+Scores (higher = more certain, `None` = different ingredient):
+- 100 same normalized name, 95 same synonym group (deny pairs → `None` from here on)
+- 85 one word of a multi-word name equals the other name, unless a processed word follows it,
+  a flavour prefix precedes it, or another word is a deny pair (`딸기` ≠ `딸기 우유`)
+- 80 generic required name covers a specific fridge item (`돼지고기` ⊃ `삼겹살`)
+- 70 the required (shorter) name ends the fridge item name and the extra front is not a
+  flavour/compound prefix (`고추` ↔ `청양고추`, not `우유` ↔ `바나나우유`)
+- 60 the shorter name starts the longer one and the rest is an allowed tail (`치즈` ↔ `치즈큐브`)
+
+Pure functions only (no LangChain/LangGraph imports).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+RULES_PATH = Path(__file__).with_name("ingredient_rules.json")
+
+
+@dataclass(frozen=True)
+class IngredientRules:
+    modifier_tokens: tuple[str, ...]
+    modifier_prefixes: tuple[str, ...]
+    synonym_groups: tuple[tuple[str, ...], ...]
+    generic_groups: tuple[tuple[str, tuple[str, ...]], ...]
+    deny_pairs: tuple[tuple[str, str], ...]
+    processed_words: frozenset[str]
+    flavour_prefixes: tuple[str, ...]
+    prefix_allowed_tails: frozenset[str]
+    generic_bigrams: frozenset[str]
+    pantry_staples: tuple[str, ...]
+    pantry_aliases: dict[str, str]
+
+
+def load_rules_json() -> dict[str, Any]:
+    """Raw parsed `ingredient_rules.json`."""
+    return json.loads(RULES_PATH.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def rules() -> IngredientRules:
+    """Shared matching tables (read once)."""
+    raw = load_rules_json()
+    return IngredientRules(
+        modifier_tokens=tuple(raw["modifier_tokens"]),
+        modifier_prefixes=tuple(raw["modifier_prefixes"]),
+        synonym_groups=tuple(tuple(g) for g in raw["synonym_groups"]),
+        generic_groups=tuple((g, tuple(specs)) for g, specs in raw["generic_groups"]),
+        deny_pairs=tuple((x, y) for x, y in raw["deny_pairs"]),
+        processed_words=frozenset(raw["processed_words"]),
+        flavour_prefixes=tuple(raw["flavour_prefixes"]),
+        prefix_allowed_tails=frozenset(raw["prefix_allowed_tails"]),
+        generic_bigrams=frozenset(raw["generic_bigrams"]),
+        pantry_staples=tuple(raw["pantry_staples"]),
+        pantry_aliases={k: v for k, v in raw["pantry_aliases"]},
+    )
+
+
+_BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
+_SEPARATOR_RE = re.compile(r"[,/·+&_\-~:;]")
+_TRAILING_QTY_RE = re.compile(
+    r"\d[\d.,/]*(kg|g|ml|l|개입|개|구|모|팩|봉지|봉|단|근|마리|인분|입|캔|병|알|쪽|컵|큰술|작은술)?$"
+)
+_PAREN_RE = re.compile(r"\([^)]*\)")
+
+
+@dataclass(frozen=True)
+class NormalizedName:
+    tokens: tuple[str, ...]
+    full: str
+
+
+def _strip_token(token: str) -> str | None:
+    t = _TRAILING_QTY_RE.sub("", token, count=1)
+    if not t or (t[0].isascii() and t[0].isdigit()):
+        return None
+    r = rules()
+    if t in r.modifier_tokens:
+        return None
+    for p in r.modifier_prefixes:
+        if t.startswith(p) and len(t) - len(p) >= 2:
+            return t[len(p) :]
+    return t
+
+
+def normalize(name: str) -> NormalizedName:
+    """Lowercase, drop bracket contents, quantities (`15구`, `300g`) and modifiers, join words."""
+    spaced = _SEPARATOR_RE.sub(" ", _BRACKET_RE.sub(" ", name.lower()))
+    tokens = tuple(t for t in (_strip_token(w) for w in spaced.split()) if t is not None)
+    full = "".join(tokens) if tokens else "".join(spaced.split())
+    return NormalizedName(tokens=tokens, full=full)
+
+
+def canonical(word: str) -> str:
+    for group in rules().synonym_groups:
+        if word in group:
+            return group[0]
+    return word
+
+
+def _synonyms_of(word: str) -> tuple[str, ...]:
+    for group in rules().synonym_groups:
+        if word in group:
+            return group
+    return (word,)
+
+
+def is_denied(a: str, b: str) -> bool:
+    """True when a deny pair says these are different ingredients (symmetric)."""
+    for x, y in rules().deny_pairs:
+
+        def only_x(s: str, x: str = x, y: str = y) -> bool:
+            return x in s and y not in s
+
+        if (only_x(a) and y in b) or (only_x(b) and y in a):
+            return True
+    return False
+
+
+def _is_flavour_word(word: str) -> bool:
+    return any(word == w or (len(w) >= 2 and word.startswith(w)) for w in rules().flavour_prefixes)
+
+
+def _is_blocked_extra(extra: str) -> bool:
+    return any(
+        extra == w or (len(w) >= 2 and (extra.startswith(w) or extra.endswith(w)))
+        for w in rules().flavour_prefixes
+    )
+
+
+def _word_match(multi: NormalizedName, single: str) -> bool:
+    if len(multi.tokens) < 2:
+        return False
+    target = canonical(single)
+    processed = rules().processed_words
+    for k, token in enumerate(multi.tokens):
+        if canonical(token) != target:
+            continue
+        if any(o in processed for o in multi.tokens[k + 1 :]):
+            continue
+        if any(_is_flavour_word(o) for o in multi.tokens[:k]):
+            continue
+        if any(is_denied(single, o) for j, o in enumerate(multi.tokens) if j != k):
+            continue
+        return True
+    return False
+
+
+def _generic_covers(required: str, inventory: NormalizedName) -> bool:
+    req = canonical(required)
+    for generic, specifics in rules().generic_groups:
+        if generic != req:
+            continue
+        for s in specifics:
+            if inventory.full.endswith(s) or any(t.endswith(s) for t in inventory.tokens):
+                return True
+    return False
+
+
+def _suffix_match(required: str, inventory: str) -> bool:
+    if len(required) >= len(inventory):
+        return False
+    for s in _synonyms_of(required):
+        if len(s) >= 2 and inventory.endswith(s):
+            if not _is_blocked_extra(inventory[: len(inventory) - len(s)]):
+                return True
+    return False
+
+
+def _prefix_match(a: str, b: str) -> bool:
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    if len(short) < 2 or not long.startswith(short):
+        return False
+    rest = long[len(short) :]
+    return bool(rest) and rest in rules().prefix_allowed_tails
+
+
+def match_score(required: str, inventory: str) -> int | None:
+    """Match score between a required ingredient and a fridge item name (`None` = different)."""
+    r = normalize(required)
+    i = normalize(inventory)
+    if not r.full or not i.full:
+        return None
+    if r.full == i.full:
+        return 100
+    if canonical(r.full) == canonical(i.full):
+        return 95
+    if is_denied(r.full, i.full):
+        return None
+    if _word_match(i, r.full) or _word_match(r, i.full):
+        return 85
+    if _generic_covers(r.full, i):
+        return 80
+    if _suffix_match(r.full, i.full):
+        return 70
+    if _prefix_match(r.full, i.full):
+        return 60
+    return None
+
+
+def avoid_hit(avoid: str, name: str) -> bool:
+    """Avoid-ingredient check: a score, or the name contains the avoided name (2+ chars,
+    synonyms included) without a deny pair (`땅콩` ↔ `땅콩버터`)."""
+    if match_score(avoid, name) is not None:
+        return True
+    a = normalize(avoid).full
+    n = normalize(name).full
+    if not a or not n or is_denied(a, n):
+        return False
+    return any(len(s) >= 2 and s in n for s in _synonyms_of(a))
+
+
+def compatible_for_llm_id(required: str, inventory: str) -> bool:
+    """Looser check for an LLM-provided `matched_item_id` (a score, or a shared non-generic
+    2-char piece without a deny pair)."""
+    if match_score(required, inventory) is not None:
+        return True
+    r = normalize(required).full
+    i = normalize(inventory).full
+    if not r or not i or is_denied(r, i):
+        return False
+    bigrams = rules().generic_bigrams
+    return any(r[k : k + 2] not in bigrams and r[k : k + 2] in i for k in range(len(r) - 1))
+
+
+def best_match_scored(
+    required: str, candidates: Iterable[tuple[int, str]]
+) -> tuple[int, int] | None:
+    """(score, id) of the best fridge item; ties keep the earlier (more urgent) item."""
+    best: tuple[int, int] | None = None
+    for item_id, name in candidates:
+        score = match_score(required, name)
+        if score is not None and (best is None or score > best[0]):
+            best = (score, item_id)
+    return best
+
+
+def best_match(required: str, candidates: Iterable[tuple[int, str]]) -> int | None:
+    found = best_match_scored(required, candidates)
+    return found[1] if found else None
+
+
+def match_pantry_staple(name: str | None) -> str | None:
+    """Canonical pantry staple (16 kinds, Rust `match_pantry_staple`) or None."""
+    if not name:
+        return None
+    norm = "".join(name.lower().split())
+    aliases = rules().pantry_aliases
+    return aliases.get(norm) or aliases.get(_PAREN_RE.sub("", norm))
+
+
+# ---------------------------------------------------------------------------
+# Amounts (missing → owned remap)
+# ---------------------------------------------------------------------------
+
+_AMOUNT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)(?:\s*/\s*(\d+))?\s*([a-zA-Z가-힣]+)\s*$")
+_UNIT_BASE = {
+    "kg": ("g", 1000.0),
+    "킬로그램": ("g", 1000.0),
+    "킬로": ("g", 1000.0),
+    "g": ("g", 1.0),
+    "그램": ("g", 1.0),
+    "l": ("ml", 1000.0),
+    "리터": ("ml", 1000.0),
+    "ml": ("ml", 1.0),
+    "밀리리터": ("ml", 1.0),
+}
+
+
+def _unit_base(unit: str | None) -> tuple[str, float]:
+    u = (unit or "").strip().lower()
+    return _UNIT_BASE.get(u, (u, 1.0))
+
+
+def parse_amount(text: str | None) -> tuple[float, str] | None:
+    """`300g`·`1/2개`·`2 개` → (value in base unit, base unit); otherwise None."""
+    m = _AMOUNT_RE.match(text or "")
+    if m is None:
+        return None
+    value = float(m.group(1))
+    if m.group(2) is not None:
+        den = float(m.group(2))
+        if den == 0:
+            return None
+        value /= den
+    unit, factor = _unit_base(m.group(3))
+    return value * factor, unit
+
+
+def amount_exceeds_stock(required_amount: str | None, quantity: float, unit: str | None) -> bool:
+    """True when both amounts parse to the same unit and more is needed than the fridge holds."""
+    need = parse_amount(required_amount)
+    if need is None:
+        return False
+    have_unit, factor = _unit_base(unit)
+    return need[1] == have_unit and need[0] > float(quantity) * factor + 1e-9

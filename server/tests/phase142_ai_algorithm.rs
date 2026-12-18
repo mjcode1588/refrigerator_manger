@@ -437,9 +437,10 @@ async fn missing_ingredient_in_fridge_moves_to_owned_and_costs_recompute() {
             .collect::<Vec<_>>(),
         vec!["두부"]
     );
-    // 옮긴 재료가 있으면 LLM 합계 대신 남은 재료 가격으로 다시 계산 (가까운 마트 가격 없음 → null)
+    // Phase 146: 옮긴 재료가 있으면 LLM 합계에서 옮긴 재료(파·달걀·양파)의 최저가를 뺀다
+    // (8700 − 7500 = 1200). 옮긴 재료에 가까운 마트 가격이 없으면 LLM 합계 그대로.
     assert_eq!(moved.estimated_missing_cost_online_krw, Some(1200));
-    assert_eq!(moved.estimated_missing_cost_nearby_krw, None);
+    assert_eq!(moved.estimated_missing_cost_nearby_krw, Some(9900));
     assert_eq!(moved.used_expiring_items, vec!["유정란 계란 15구"]);
     // 옮긴 재료가 없으면 LLM 합계 유지(기존 규칙)
     assert_eq!(v.menus[1].estimated_missing_cost_online_krw, Some(1500));
@@ -668,7 +669,8 @@ async fn live_pipeline_excludes_expired_recomputes_reorders_and_remaps_missing()
         .map(|m| m["name"].as_str().unwrap())
         .collect();
     assert_eq!(missing_names, vec!["양파"]);
-    assert_eq!(menus[0]["estimated_missing_cost_online_krw"], 1500);
+    // Phase 146: LLM 합계 9999 − 옮긴 대파 최저가 2000
+    assert_eq!(menus[0]["estimated_missing_cost_online_krw"], 7999);
 
     // 저장된 상세도 같다
     let id = body["id"].as_i64().unwrap();
