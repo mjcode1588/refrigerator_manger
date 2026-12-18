@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fridge.manager.BuildConfig
 import com.fridge.manager.core.datastore.AiMenuPreferences
+import com.fridge.manager.core.datastore.ItemRegistrationHistory
 import com.fridge.manager.core.datastore.NotificationPreferences
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.datastore.SessionEvents
@@ -126,6 +127,8 @@ class MainViewModel @Inject constructor(
     private val mediaHttpCache: Cache,
     // Phase 94: 등록 탭 초안(AI 가져오기 대기열 포함)을 프로세스 종료 뒤에도 되살린다
     private val savedStateHandle: SavedStateHandle,
+    // Phase 144: 가구별 품목 등록 기록(자주 등록한 품목 칩·냉장고에 넣기 지난번 장소)
+    private val registrationHistory: ItemRegistrationHistory,
 ) : ViewModel() {
 
     /** Phase 53: D-day 기준 날짜(KST). 화면 복귀 시 [onAppStart] 로 갱신한다. */
@@ -239,6 +242,31 @@ class MainViewModel @Inject constructor(
     val shoppingItems: StateFlow<List<ShoppingItem>> = shoppingItemsSnapshot
         .map { it?.items.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Phase 144: 이 가구의 등록 기록 + 기록에 없는 이름의 사용 중 품목(마지막 수정 시각으로 한 번 등록한 것으로 봄).
+     */
+    val registrationRecords: StateFlow<List<RegistrationRecord>> = combine(
+        currentHouseholdId.filterNotNull().flatMapLatest { registrationHistory.observe(it) },
+        activeItems,
+    ) { history, active -> FrequentItemRanking.withActiveItems(history, active) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Phase 144: 등록 탭 `자주 등록한 품목` 칩(최근 90일 횟수 → 최근 순, 최대 8개). */
+    val frequentItems: StateFlow<List<FrequentItem>> = registrationRecords
+        .map { FrequentItemRanking.rank(it, System.currentTimeMillis()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Phase 144: `이 메뉴로 요리했어요` 사용 처리 진행 중(두 번 보내지 않게, 버튼 비활성). */
+    private val cookedUsageFlag = InFlightFlag()
+    val isApplyingCookedUsage: StateFlow<Boolean> = cookedUsageFlag.active
+
+    private fun recordRegistrations(householdId: Long, records: List<RegistrationRecord>) {
+        if (records.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatchingCancellable { registrationHistory.append(householdId, records) }
+        }
+    }
 
     private val _households = MutableStateFlow<List<HouseholdInfo>>(emptyList())
     val households: StateFlow<List<HouseholdInfo>> = _households.asStateFlow()
@@ -1864,6 +1892,20 @@ class MainViewModel @Inject constructor(
                 throw err
             }
         }.onSuccess {
+            // Phase 144: 자주 등록한 품목·지난번 장소 기록(묶음이 여러 개면 수량은 합계)
+            recordRegistrations(
+                hhId,
+                listOf(
+                    RegistrationRecord(
+                        name = request.name.trim(),
+                        category = request.category,
+                        locationId = request.locationId,
+                        unit = request.unit,
+                        quantity = request.lots?.takeIf { it.isNotEmpty() }?.sumOf { it.quantity } ?: request.quantity,
+                        atMs = System.currentTimeMillis(),
+                    ),
+                ),
+            )
             // Phase 72: 등록 중 다른 가구로 전환했으면 새 가구의 입력 내용을 지우지 않는다
             // (전환 때 초안은 이미 비웠고 등록 중 표시도 풀렸다)
             if (!isCurrentHousehold(hhId)) {
@@ -2583,6 +2625,7 @@ class MainViewModel @Inject constructor(
             ?: return ShoppingMoveOutcome.failure(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
         // 오류의 품목 이름을 찾도록 보내기 전 이름을 기억한다(앞 묶음이 성공하면 목록에서 빠짐)
         val namesById = shoppingItems.value.associate { it.id to it.name }
+        val shoppingById = shoppingItems.value.associateBy { it.id }
         // Phase 138: 시간 초과 뒤 다시 보낸 묶음이 이미 옮겨졌으면(`409 SHOPPING_ITEM_ALREADY_MOVED`) 넣은 것으로 보고 다음 묶음을 보낸다
         // Phase 139: 서버는 그 묶음 전체를 되돌리므로 장보기 목록을 다시 받아 실제로 사라진 항목만 옮긴 것으로 센다.
         // 남은 항목이 있으면 거기서 멈추고 실패로 안내한다(시트는 열어 둠).
@@ -2613,6 +2656,15 @@ class MainViewModel @Inject constructor(
             if (result.sent.isNotEmpty()) refreshActivitiesQuietly(hhId)
         }
         val movedCount = result.responses.sumOf { it?.movedCount ?: 0 } + alreadyMovedCount
+        // Phase 144: 새 품목으로 넣은 항목은 등록 기록에 남긴다(다음에 같은 이름의 기본 장소·자주 등록한 품목)
+        val nowMs = System.currentTimeMillis()
+        recordRegistrations(
+            hhId,
+            result.sent.filter { it.mergeIntoItemId == null }.mapNotNull { entry ->
+                val shopping = shoppingById[entry.shoppingItemId] ?: return@mapNotNull null
+                RegistrationRecord(shopping.name, shopping.category, entry.locationId, shopping.unit, shopping.quantity, nowMs)
+            },
+        )
         if (error == null) {
             // Phase 38: 기존 품목에 합친 항목 수는 요청 기준 (응답 merged_item_ids 는 품목 중복 제거)
             val mergedCount = entries.count { it.mergeIntoItemId != null }
@@ -3047,6 +3099,69 @@ class MainViewModel @Inject constructor(
     }
 
     /**
+     * Phase 144: `이 메뉴로 요리했어요` — 체크한 재료를 차례로 처리한다. `다 씀`은 `다 먹었어요`와 같은 소비(남은 양 없음),
+     * `일부 씀`은 보낼 때의 최신 수량 기준 차이(`quantity_delta`, Phase 136)로 남은 양에 맞춘다(이미 그 이하면 보내지 않음 —
+     * 다시 시도해도 두 번 빼지 않음). 실패한 재료만 모아 `N개 중 M개를 정리하지 못했어요` + `다시 시도`(실패한 것만).
+     * 진행 중에는 다시 보내지 않는다.
+     */
+    fun applyCookedUsage(actions: List<CookedUsageAction>, onResult: (CookedUsageOutcome) -> Unit = {}) {
+        if (actions.isEmpty()) return
+        if (offlineBlocked()) return
+        if (!cookedUsageFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                val outcome = applyCookedUsageNow(actions) ?: return@launch
+                onResult(outcome)
+                if (outcome.failed.isEmpty()) {
+                    _message.value = outcome.message
+                } else {
+                    val failed = outcome.failed
+                    _retryPrompt.value = RetryPrompt(++retryPromptSeq, outcome.message) { applyCookedUsage(failed) }
+                }
+            } finally {
+                cookedUsageFlag.finish()
+            }
+        }
+    }
+
+    private suspend fun applyCookedUsageNow(actions: List<CookedUsageAction>): CookedUsageOutcome? {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return null
+        val failed = mutableListOf<CookedUsageAction>()
+        var connectionLost = false
+        for (action in actions) {
+            val ok = runCatchingCancellable {
+                // 같은 품목의 수량 −/+ 와 겹치지 않게 차례로 처리한다(Phase 79)
+                quantityAdjustRunner.run(action.itemId) {
+                    // 그사이 끝난 품목(다른 가족이 정리했거나 앞선 시도가 저장됨)은 할 일이 없다
+                    val current = repository.currentItemQuantity(hhId, action.itemId)
+                    if (current != null) {
+                        when (action) {
+                            is CookedUsageAction.Finish -> {
+                                repository.consumeItem(householdId = hhId, itemId = action.itemId)
+                            }
+                            is CookedUsageAction.Remain -> {
+                                val delta = action.deltaFrom(current)
+                                if (delta != null) repository.updateQuantity(hhId, action.itemId, delta)
+                            }
+                        }
+                    }
+                    Unit
+                }
+            }.onFailure { err ->
+                if (ConnectivityRetry.isRetryable(err)) connectionLost = true
+            }.isSuccess
+            if (!ok) failed += action
+        }
+        // 응답만 못 받았을 수 있으니(시간 초과·끊김) 목록을 다시 받아 다시 시도 때 최신 수량으로 계산한다
+        if (connectionLost) runCatchingCancellable { repository.syncItems(hhId) }
+        if (failed.size < actions.size) {
+            refreshActivitiesQuietly(hhId)
+            refreshMonthlyStatsQuietly(hhId)
+        }
+        return CookedUsageOutcome(total = actions.size, failed = failed)
+    }
+
+    /**
      * Phase 72: 서버는 받은 재료를 그대로 추가하므로 진행 중에 다시 누르면 같은 재료가 두 번 들어간다.
      * 진행 중에는 무시하고([isAddingMissing] 로 버튼 비활성), 성공하면 [onAdded] 로 화면의 선택을 비운다.
      */
@@ -3186,6 +3301,8 @@ class MainViewModel @Inject constructor(
         _offlineEntry.value = false
         _householdRecheck.value = HouseholdRecheckState.Idle
         pendingMenuRecommendation.clearAll()
+        // Phase 144: 등록 기록도 지운다(다른 계정에 칩·지난번 장소가 이어지지 않게)
+        runCatchingCancellable { withContext(Dispatchers.IO) { registrationHistory.clearAll() } }
         // Phase 94: 설정 저장소의 진행 중 추천 기억·늦은 목록 비교 기록도 지운다
         runCatchingCancellable { aiMenuPreferences.clearPendingRecommendation() }
         menuListFreshness.reset()

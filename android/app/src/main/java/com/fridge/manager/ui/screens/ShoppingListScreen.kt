@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -33,6 +31,15 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberDatePickerState
+import com.fridge.manager.ui.main.PurchasedMoveSheet
+import com.fridge.manager.ui.main.RegistrationRecord
+import com.fridge.manager.ui.main.SubmitPastDateConfirm
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,7 +77,6 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.ui.components.validateQuantityText
 import com.fridge.manager.ui.main.ItemActionKeys
-import com.fridge.manager.ui.main.MoveLocationSelection
 import com.fridge.manager.ui.main.LargeFontRowLayout
 import com.fridge.manager.ui.main.Phase130A11y
 import androidx.compose.ui.platform.LocalDensity
@@ -166,6 +172,8 @@ fun ShoppingListScreen(
     isMovingToInventory: Boolean = false,
     /** Phase 116: 저장 진행 중 표시·결과(뷰모델에 있어 회전 뒤에도 저장 버튼을 막고 결과로 입력을 비우거나 시트를 닫음). */
     saveState: SaveRequestUiState = SaveRequestUiState.Empty,
+    /** Phase 144: 이 가구 등록 기록(냉장고에 넣기 품목별 지난번 장소). */
+    registrationRecords: List<RegistrationRecord> = emptyList(),
 ) {
     val unpurchasedItems = remember(items) { items.filter { !it.isPurchased } }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
@@ -634,6 +642,7 @@ fun ShoppingListScreen(
             flatLocations = flatLocations,
             activeItems = activeItems,
             isMoving = isMovingToInventory,
+            registrationRecords = registrationRecords,
             onDismiss = { moveSnapshotRaw = null },
             onConfirm = { entries, report ->
                 // Phase 113: 모두 성공했을 때만 닫는다(실패하면 선택을 두고 시트 안에 이유를 보여 줌)
@@ -1158,19 +1167,29 @@ private fun MovePurchasedToInventoryBottomSheet(
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
     isMoving: Boolean,
+    /** Phase 144: 이 가구 등록 기록(같은 이름을 지난번에 넣은 장소를 기본으로). */
+    registrationRecords: List<RegistrationRecord>,
     onDismiss: () -> Unit,
     /** Phase 113: [report] 로 결과를 받아 실패 문구를 보여 주고, 단위 불일치 품목의 합치기를 끈다. */
     onConfirm: (entries: List<MoveShoppingItemEntryDto>, report: (ShoppingMoveOutcome) -> Unit) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // Phase 92: 목록이 갱신되어도 고른 장소가 남아 있으면 유지하고, 사라졌을 때만 첫 장소로 바꾼다
-    var chosenLocationId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val selectedLocationId = remember(chosenLocationId, flatLocations) {
-        MoveLocationSelection.resolve(chosenLocationId, flatLocations.map { it.id }) ?: flatLocations.first().id
-    }
-    // Phase 113: 시트 안 선택(기한·합치기 끔·고른 후보)도 회전 뒤에 남긴다
-    var expiryOffsetDays by rememberSaveable { mutableStateOf<Int?>(7) }
+    val locationIds = remember(flatLocations) { flatLocations.map { it.id } }
+    val fallbackLocationId = flatLocations.first().id
+    // Phase 144: 품목마다 고른 장소·유통기한(고르지 않은 품목은 지난번 장소·기한 없음). 회전 뒤에도 남긴다.
+    var chosenLocationRaw by rememberSaveable { mutableStateOf(LongArray(0)) }
+    val chosenLocations: Map<Long, Long> = MoveSheetStateCodec.decodeMap(chosenLocationRaw)
+    var chosenExpiryRaw by rememberSaveable { mutableStateOf(LongArray(0)) }
+    val chosenExpiry: Map<Long, String> = PurchasedMoveSheet.decodeExpiry(chosenExpiryRaw)
+    var datePickerForId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pastConfirmDate by rememberSaveable { mutableStateOf<String?>(null) }
     var moveError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun defaultLocationOf(item: ShoppingItem): Long =
+        PurchasedMoveSheet.defaultLocation(item.name, registrationRecords, locationIds, fallbackLocationId)
+
+    fun locationOf(item: ShoppingItem): Long =
+        chosenLocations[item.id]?.takeIf { it in locationIds } ?: defaultLocationOf(item)
 
     // Phase 38: 구매 완료 항목별 같은 품목 후보 (명세 5.3 찾기 규칙)
     val candidatesByShoppingId = remember(purchasedItems, activeItems) {
@@ -1191,10 +1210,26 @@ private fun MovePurchasedToInventoryBottomSheet(
     }
 
     val targets = purchasedItems.associate { it.id to mergeTargetOf(it.id) }
-    // 새 품목으로 넣는 항목이 하나도 없으면 장소 선택을 숨긴다
-    val needsLocation = targets.values.any { it == null }
-    // 기한을 쓰는 항목(새 품목, 또는 기한 있는 품목에 합치기)이 없으면 기한 선택을 숨긴다
-    val needsExpiry = targets.values.any { it == null || !SameItemMatcher.isNoExpiry(it) }
+
+    fun buildEntries(): List<MoveShoppingItemEntryDto> = PurchasedMoveSheet.buildEntries(
+        items = purchasedItems,
+        chosenLocations = chosenLocations,
+        chosenExpiry = chosenExpiry,
+        mergeTargets = targets,
+        validLocationIds = locationIds,
+        defaultLocationOf = ::defaultLocationOf,
+    ).map { it.toDto() }
+
+    fun send() {
+        moveError = null
+        onConfirm(buildEntries()) { outcome ->
+            moveError = outcome.errorText
+            // 단위 불일치 품목은 합치기를 꺼서 다시 누르면 새 품목으로 넣는다
+            outcome.mergeOffShoppingItemId?.let { id ->
+                mergeOffRaw = MoveSheetStateCodec.encodeIds(MoveSheetStateCodec.decodeIds(mergeOffRaw) + id)
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1213,7 +1248,7 @@ private fun MovePurchasedToInventoryBottomSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "구매 완료 품목 냉장고 입고",
+                    text = PurchasedMoveSheet.title(purchasedItems.size),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = FreshKitchenColors.TextPrimary,
@@ -1221,7 +1256,7 @@ private fun MovePurchasedToInventoryBottomSheet(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "${purchasedItems.size}개 품목을 냉장고에 한 번에 등록하고 장보기 리스트에서 정리합니다.",
+                    text = PurchasedMoveSheet.CAPTION,
                     style = MaterialTheme.typography.bodySmall,
                     color = FreshKitchenColors.TextMuted,
                 )
@@ -1257,63 +1292,29 @@ private fun MovePurchasedToInventoryBottomSheet(
                 }
             }
 
-            if (needsLocation) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "입고할 보관 장소",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreshKitchenColors.TextMuted,
+            // Phase 144: 품목마다 장소·유통기한
+            Column {
+                purchasedItems.forEach { item ->
+                    HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
+                    val target = targets[item.id]
+                    PurchasedMoveRow(
+                        item = item,
+                        mergeTarget = target,
+                        flatLocations = flatLocations,
+                        locationId = locationOf(item),
+                        expiryDate = chosenExpiry[item.id],
+                        showExpiry = target == null || !SameItemMatcher.isNoExpiry(target),
+                        enabled = !isMoving,
+                        onChooseLocation = { locId ->
+                            chosenLocationRaw = MoveSheetStateCodec.encodeMap(chosenLocations + (item.id to locId))
+                        },
+                        onPickExpiry = { datePickerForId = item.id },
+                        onClearExpiry = {
+                            chosenExpiryRaw = PurchasedMoveSheet.encodeExpiry(chosenExpiry - item.id)
+                        },
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(flatLocations, key = { it.id }) { loc ->
-                            FilterChip(
-                                selected = selectedLocationId == loc.id,
-                                onClick = { chosenLocationId = loc.id },
-                                label = { Text(loc.name) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = FreshKitchenColors.TextPrimary,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = FreshKitchenColors.SurfaceMuted,
-                                    labelColor = FreshKitchenColors.TextSecondary,
-                                ),
-                                border = null,
-                            )
-                        }
-                    }
                 }
-            }
-
-            if (needsExpiry) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "기본 유통기한",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreshKitchenColors.TextMuted,
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val presets = listOf(
-                            null to "기한 없음",
-                            3 to "+3일",
-                            7 to "+7일",
-                            14 to "+14일",
-                            30 to "+30일",
-                        )
-                        items(presets, key = { it.second }) { (days, label) ->
-                            FilterChip(
-                                selected = expiryOffsetDays == days,
-                                onClick = { expiryOffsetDays = days },
-                                label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = FreshKitchenColors.TextPrimary,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = FreshKitchenColors.SurfaceMuted,
-                                    labelColor = FreshKitchenColors.TextSecondary,
-                                ),
-                                border = null,
-                            )
-                        }
-                    }
-                }
+                HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
             }
 
             moveError?.let { message ->
@@ -1327,23 +1328,15 @@ private fun MovePurchasedToInventoryBottomSheet(
 
             Button(
                 onClick = {
-                    val expiryIso = expiryOffsetDays?.let { LocalDate.now(CalculateDDayUseCase.KST_ZONE).plusDays(it.toLong()).toString() }
-                    val entries = purchasedItems.map { item ->
-                        SameItemMatcher.buildMoveEntry(
-                            shoppingItemId = item.id,
-                            locationId = selectedLocationId,
-                            expiryDate = expiryIso,
-                            mergeTarget = targets[item.id],
-                        ).toDto()
-                    }
-                    moveError = null
-                    onConfirm(entries) { outcome ->
-                        moveError = outcome.errorText
-                        // 단위 불일치 품목은 합치기를 꺼서 다시 누르면 새 품목으로 넣는다
-                        outcome.mergeOffShoppingItemId?.let { id ->
-                            mergeOffRaw = MoveSheetStateCodec.encodeIds(MoveSheetStateCodec.decodeIds(mergeOffRaw) + id)
-                        }
-                    }
+                    // Phase 133: 지난 날짜가 있으면 먼저 확인
+                    val today = LocalDate.now(CalculateDDayUseCase.KST_ZONE)
+                    val past = PurchasedMoveSheet.earliestPastExpiry(
+                        PurchasedMoveSheet.buildEntries(
+                            purchasedItems, chosenLocations, chosenExpiry, targets, locationIds, ::defaultLocationOf,
+                        ),
+                        today,
+                    )
+                    if (past != null) pastConfirmDate = past else send()
                 },
                 enabled = !isMoving,
                 shape = FreshKitchenShapes.Control,
@@ -1356,9 +1349,171 @@ private fun MovePurchasedToInventoryBottomSheet(
                     .heightIn(min = 50.dp),
             ) {
                 Text(
-                    text = "${purchasedItems.size}개 냉장고에 입고하기",
+                    text = PurchasedMoveSheet.buttonLabel(purchasedItems.size),
                     fontWeight = FontWeight.Bold,
                 )
+            }
+        }
+    }
+
+    datePickerForId?.let { forId ->
+        val initialDate = chosenExpiry[forId]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: LocalDate.now(CalculateDDayUseCase.KST_ZONE)
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialDate.toEpochDay() * PurchasedMoveSheet.DAY_MS,
+        )
+        DatePickerDialog(
+            onDismissRequest = { datePickerForId = null },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { millis ->
+                            val date = LocalDate.ofEpochDay(Math.floorDiv(millis, PurchasedMoveSheet.DAY_MS)).toString()
+                            chosenExpiryRaw = PurchasedMoveSheet.encodeExpiry(chosenExpiry + (forId to date))
+                        }
+                        datePickerForId = null
+                    },
+                ) { Text("확인") }
+            },
+            dismissButton = {
+                TextButton(onClick = { datePickerForId = null }) { Text("취소") }
+            },
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    pastConfirmDate?.let { date ->
+        AlertDialog(
+            onDismissRequest = { pastConfirmDate = null },
+            title = { Text(SubmitPastDateConfirm.TITLE) },
+            text = { Text(PurchasedMoveSheet.pastDateMessage(date)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pastConfirmDate = null
+                        send()
+                    },
+                ) { Text(PurchasedMoveSheet.PAST_PROCEED_LABEL) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pastConfirmDate = null }) { Text(SubmitPastDateConfirm.FIX_LABEL) }
+            },
+        )
+    }
+}
+
+/** Phase 144: `냉장고에 넣기` 시트의 품목 한 줄 — 이름·수량, 장소(합치면 대상 품목), 유통기한(선택). */
+@Composable
+private fun PurchasedMoveRow(
+    item: ShoppingItem,
+    mergeTarget: FoodItem?,
+    flatLocations: List<StorageLocationNode>,
+    locationId: Long,
+    expiryDate: String?,
+    showExpiry: Boolean,
+    enabled: Boolean,
+    onChooseLocation: (Long) -> Unit,
+    onPickExpiry: () -> Unit,
+    onClearExpiry: () -> Unit,
+) {
+    var showLocations by remember { mutableStateOf(false) }
+    val location = flatLocations.firstOrNull { it.id == locationId }
+    Column(
+        modifier = Modifier.padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "${item.name} · ${ShoppingQuantityText.format(item.quantity, item.unit)}",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = FreshKitchenColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (mergeTarget != null) {
+                Text(
+                    text = "${PurchasedMoveSheet.MERGE_NOTE} · ${SameItemMatcher.candidateLabel(mergeTarget)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FreshKitchenColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { showLocations = true },
+                        enabled = enabled,
+                        shape = FreshKitchenShapes.Control,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Phase130A11y.MIN_TOUCH_TARGET_DP.dp)
+                            .semantics { contentDescription = "${item.name} 보관 장소 ${location?.name.orEmpty()}" },
+                    ) {
+                        Text(
+                            text = location?.name ?: "장소 선택",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = FreshKitchenColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.TextMuted,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showLocations,
+                        onDismissRequest = { showLocations = false },
+                        containerColor = FreshKitchenColors.SurfaceWhite,
+                    ) {
+                        flatLocations.forEach { loc ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = loc.fullPath.ifBlank { loc.name },
+                                        fontWeight = if (loc.id == locationId) FontWeight.Bold else FontWeight.Normal,
+                                        color = FreshKitchenColors.TextPrimary,
+                                    )
+                                },
+                                onClick = {
+                                    onChooseLocation(loc.id)
+                                    showLocations = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (showExpiry) {
+                OutlinedButton(
+                    onClick = onPickExpiry,
+                    enabled = enabled,
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier.heightIn(min = Phase130A11y.MIN_TOUCH_TARGET_DP.dp),
+                ) {
+                    Text(
+                        text = expiryDate ?: PurchasedMoveSheet.EXPIRY_PLACEHOLDER,
+                        color = if (expiryDate != null) FreshKitchenColors.TextPrimary else FreshKitchenColors.TextMuted,
+                        maxLines = 1,
+                    )
+                }
+                if (expiryDate != null) {
+                    IconButton(onClick = onClearExpiry, enabled = enabled) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "${item.name} 유통기한 지우기",
+                            tint = FreshKitchenColors.TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }

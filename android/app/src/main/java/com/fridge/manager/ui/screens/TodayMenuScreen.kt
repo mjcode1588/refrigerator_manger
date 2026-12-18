@@ -127,6 +127,8 @@ import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.ui.components.DiagnosticErrorBannerCard
 import com.fridge.manager.ui.components.FreshSheetDragHandle
+import com.fridge.manager.ui.main.CookedMenuUsage
+import com.fridge.manager.ui.main.CookedUsageAction
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 
@@ -185,6 +187,9 @@ fun TodayMenuScreen(
     onSaveConditions: (Long, MenuConditionDefaults) -> Unit = { _, _ -> },
     // Phase 143: 냉장고가 비었을 때 `식재료 등록하러 가기`
     onGoToAddItem: () -> Unit = {},
+    // Phase 144: `이 메뉴로 요리했어요` — 체크한 재료를 한 번에 사용 처리(진행 중이면 버튼을 막음)
+    onApplyCookedUsage: (List<CookedUsageAction>) -> Unit = {},
+    isApplyingCookedUsage: Boolean = false,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -882,6 +887,9 @@ fun TodayMenuScreen(
                                     onPlayVideo = { videoId, title -> playingVideo = videoId to title },
                                     onAddMissingToShopping = onAddMissingToShopping,
                                     isAddingMissing = isAddingMissing,
+                                    activeItems = activeItems,
+                                    onApplyCookedUsage = onApplyCookedUsage,
+                                    isApplyingCookedUsage = isApplyingCookedUsage,
                                 )
                             }
                         }
@@ -1220,7 +1228,24 @@ private fun RecommendedMenuCard(
     onPlayVideo: (videoId: String, title: String?) -> Unit,
     onAddMissingToShopping: (Long, String, List<MissingIngredient>, () -> Unit) -> Unit,
     isAddingMissing: Boolean,
+    activeItems: List<FoodItem>,
+    onApplyCookedUsage: (List<CookedUsageAction>) -> Unit,
+    isApplyingCookedUsage: Boolean,
 ) {
+    // Phase 144: 사용 처리 시트 열림(회전 뒤에도 유지)
+    var showCookedSheet by rememberSaveable(recommendationId, menu.title) { mutableStateOf(false) }
+    if (showCookedSheet) {
+        CookedMenuUsageSheet(
+            menu = menu,
+            activeItems = activeItems,
+            isApplying = isApplyingCookedUsage,
+            onDismiss = { showCookedSheet = false },
+            onApply = { actions ->
+                onApplyCookedUsage(actions)
+                showCookedSheet = false
+            },
+        )
+    }
     val videoId = remember(menu.youtubeVideoId, menu.youtubeUrl) {
         TodayMenuLogic.resolveYoutubeVideoId(menu.youtubeVideoId, menu.youtubeUrl)
     }
@@ -1471,6 +1496,25 @@ private fun RecommendedMenuCard(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+                    }
+
+                    // Phase 144: 요리한 뒤 쓴 재료를 한 번에 정리
+                    OutlinedButton(
+                        onClick = { showCookedSheet = true },
+                        enabled = !isApplyingCookedUsage,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp),
+                        shape = FreshKitchenShapes.Control,
+                        border = BorderStroke(1.dp, FreshKitchenColors.Primary),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = CookedMenuUsage.BUTTON_LABEL, fontWeight = FontWeight.Bold)
                     }
 
                     // Phase 143: 레시피·영상은 맨 아래
