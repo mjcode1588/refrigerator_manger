@@ -593,6 +593,12 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return _Sup()
 
     monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build)
+    # Phase 148: 감독 에이전트(deep) 등급으로 고정 — 등급 규칙은 test_phase148_worker_route.py
+    monkeypatch.setattr(
+        mg,
+        "decide_route",
+        lambda *_a, **_k: mg.Route(mg.TIER_DEEP, "테스트 고정", allowed=(mg.TIER_DEEP,)),
+    )
     return captured
 
 

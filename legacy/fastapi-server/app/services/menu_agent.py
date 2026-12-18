@@ -7,6 +7,11 @@ Architecture (Option A - 1GB RAM optimized):
   verify_and_match (shared matcher, `ingredient_rules.json`) -> policy_filter (avoid
   ingredients, fridge-only) -> [fewer than 2 usable menus: one regenerate with feedback] ->
   rerank -> explain. Each node is a pure function testable without LangGraph or an LLM.
+- Phase 148: a `route_decision` node picks the execution tier (`lite` = one SYNTHESIS call,
+  `standard` = Gemini recipe research + SYNTHESIS, `deep` = DeepAgents supervisor without
+  up-front price research), price research runs after `rerank` only for the final menus'
+  missing ingredients (daiso-mcp first, then Gemini grounding), and the single regenerate runs
+  one tier higher.
 - Heavy AI libraries (langgraph, deepagents, langchain_openai) are LAZILY imported
   only when live execution is requested, keeping idle RAM low on OCI E2.1.Micro.
 """
@@ -44,6 +49,7 @@ from app.services.ai_quota import (
     BUCKET_OPENAI_BULK,
     BUCKET_OPENAI_PREMIUM,
     SEARCH_EXHAUSTED_NOTICE,
+    TASK_DECISION,
     TASK_PRICE_RESEARCH,
     TASK_RECIPE_RESEARCH,
     TASK_REPAIR,
@@ -51,6 +57,7 @@ from app.services.ai_quota import (
     TASK_SYNTHESIS,
     AiUsageContext,
     Reservation,
+    WorkerDeadlineExceeded,
     bucket_configs,
     deadline_call_timeout,
     effective_openai_fallback_models,
@@ -984,8 +991,14 @@ def build_menu_supervisor(
     enable_price_research: bool = True,
     recipe_search_tool: Any | None = None,
     price_search_tool: Any | None = None,
+    fridge_only: bool | None = None,
 ) -> Any:
     """Assemble the DeepAgents Supervisor + subagents graph with StateBackend isolation.
+
+    Phase 148: `fridge_only=False` with `enable_price_research=False` is the `deep` tier with
+    deferred price research (recipe_researcher only; missing ingredients are listed without
+    prices and priced later by the graph's `price_lookup` node). `fridge_only=None` keeps the
+    old meaning (`not enable_price_research`).
 
     `enable_price_research=False` (Phase 23 `fridge_only=true`) removes the
     `price_researcher` subagent and daiso-mcp tools entirely, leaving only
@@ -1046,6 +1059,28 @@ def build_menu_supervisor(
         ),
         "tools": [*daiso_tools, *price_search_tools],
     }
+
+    if not enable_price_research and fridge_only is False:
+        return create_deep_agent(
+            model=llm,
+            backend=StateBackend(),
+            tools=list(recipe_tools),
+            subagents=[recipe_subagent],
+            response_format=MenuRecommendationAgentOutput,
+            system_prompt=(
+                "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
+                "반드시 아래 절차를 따르세요:\n"
+                "1. 제공된 냉장고 재고(특히 days_until_expiry가 작거나 임박한 재료)를 최대한 "
+                "활용하는 메뉴 2~3개를 recipe_researcher 서브에이전트로 조사해 실제 참고 레시피 "
+                "링크를 확보하세요.\n"
+                "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id "
+                "포함)'와 '부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
+                "3. 가격 조사는 하지 마세요. 부족한 재료의 가격 선택지와 예상 비용은 비워 두면 "
+                "메뉴를 고른 뒤 따로 조사합니다.\n"
+                "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
+                "(MenuRecommendationAgentOutput)로 반환하세요."
+            ),
+        )
 
     if not enable_price_research:
         return create_deep_agent(
@@ -1127,8 +1162,15 @@ def build_menu_graph(
     recursion_limit: int | None = None,
     verify_youtube: bool = True,
     can_regenerate: Callable[[], bool] | None = None,
+    decide: Callable[[Any], dict[str, Any]] | None = None,
+    generate_for_tier: Callable[..., MenuRecommendationAgentOutput] | None = None,
+    price_lookup: Callable[[list[str]], tuple[dict[str, list[PriceOption]], str]] | None = None,
+    can_escalate: Callable[[str], bool] | None = None,
 ) -> Any:
-    """Compile the Phase 146 LangGraph StateGraph around a supervisor runnable.
+    """Compile the Phase 146/148 LangGraph StateGraph around a supervisor runnable.
+
+    Phase 148 callables (`decide`, `generate_for_tier`, `price_lookup`, `can_escalate`) are
+    passed through to `menu_graph.compile_menu_graph`; without them the graph is Phase 146.
 
     Nodes: prioritize_inventory -> build_context -> generate -> verify_and_match ->
     policy_filter -> (regenerate once | rerank) -> explain (`app/services/menu_graph.py`).
@@ -1151,11 +1193,11 @@ def build_menu_graph(
         )
         return parse_supervisor_result(result)
 
-    def rules_text_for(fridge_only: bool, has_selected: bool) -> str:
+    def rules_text_for(fridge_only: bool, has_selected: bool, web_search: bool = True) -> str:
         return _phase23_prompt_rules(
             fridge_only=fridge_only,
             has_selected=has_selected,
-            web_search=True,
+            web_search=web_search,
             staples_text=staples_text,
         )
 
@@ -1172,6 +1214,10 @@ def build_menu_graph(
         max_inventory_items=settings.ai_menu_max_inventory_items,
         can_regenerate=can_regenerate,
         verify_youtube=youtube,
+        decide=decide,
+        generate_for_tier=generate_for_tier,
+        price_lookup=price_lookup,
+        can_escalate=can_escalate,
     )
 
 
@@ -1408,6 +1454,11 @@ def build_usage_callback(
         def on_chat_model_start(self, serialized: Any, messages: Any, **kwargs: Any) -> None:
             self._before_call()
 
+        def count_call(self) -> None:
+            """Phase 148: gate a direct (non-LangChain-callback) LLM/search call of the same run
+            — deadline check + the shared `MAX_LLM_CALLS_PER_RUN` cap."""
+            self._before_call()
+
         def on_llm_start(self, serialized: Any, prompts: Any, **kwargs: Any) -> None:
             self._before_call()
 
@@ -1591,6 +1642,369 @@ def build_grounded_search_tools(ctx: AiUsageContext) -> tuple[Any, Any]:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Phase 148: execution tiers, optional decision model, deferred price lookup
+# ---------------------------------------------------------------------------
+
+# 결정 모델(AI_DECISION_MODE=model): 출력 상한·호출 제한 시간
+DECISION_MAX_OUTPUT_TOKENS = 60
+DECISION_TIMEOUT_SECONDS = 8.0
+# 결정 모델 호출 뒤에도 생성에 남겨 둘 시간(초) — 호출 제한 = min(8초, 남은 시간 − 이 값)
+DECISION_TIME_RESERVE_SECONDS = 60.0
+# Gemini 무료 요청이 이보다 적게 남았으면 결정 모델에 Gemini 를 쓰지 않는다(조사 몫 보호)
+DECISION_GEMINI_MIN_REQUESTS = 5
+_DECISION_SYSTEM_PROMPT = "요청을 비용 등급으로 분류합니다. JSON 한 줄만 답하세요."
+# 가격 조사: 다이소 편의점 상품을 재료마다 최대 이만큼
+_DAISO_OPTIONS_PER_ITEM = 2
+_GROUNDED_OPTIONS_PER_ITEM = 3
+_ONLINE_STORE_HINTS = (
+    "쿠팡", "네이버", "컬리", "몰", "ssg", "11번가", "g마켓", "지마켓", "옥션", "온라인",
+    "coupang", "kurly", "naver",
+)
+_DIGITS_RE = re.compile(r"\d[\d,]*")
+
+# Phase 148 lite·standard 합성 (가격은 price_lookup 이 나중에 채운다)
+TIER_SYSTEM_PROMPT_DEFERRED = (
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
+    "제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n"
+    "규칙:\n"
+    "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 "
+    "매핑하세요.\n"
+    "2. 부족한 재료(missing_ingredients)는 이름·필요량·분류만 적고 nearby_mart_options·"
+    "online_shopping_options는 빈 배열, 예상 비용은 null로 두세요(가격은 따로 조사합니다).\n"
+    "3. recipe_url에는 실제 접속 가능한 https URL만 넣고, 확실하지 않으면 null로 두세요.\n"
+    "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+)
+
+
+def recipe_research_prompt(names: str, fridge_only: bool) -> str:
+    """Same RECIPE_RESEARCH query as the fast pipeline."""
+    return (
+        f"냉장고 재료({names})를 활용할 수 있는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 "
+        "한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요."
+        + (" 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요." if fridge_only else "")
+    )
+
+
+def tier_system_prompt(fridge_only: bool) -> str:
+    return fast_fridge_only_system_prompt() if fridge_only else TIER_SYSTEM_PROMPT_DEFERRED
+
+
+def _decision_gemini_model() -> str:
+    """Cheapest Gemini model in the chain (`*flash-lite*` if configured)."""
+    for name in [settings.gemini_model, *settings.gemini_fallback_models_list]:
+        if "flash-lite" in name.lower():
+            return name
+    return settings.gemini_model
+
+
+def _openai_decision(ctx: AiUsageContext, prompt: str, timeout: float) -> str:
+    """One tiny openai_bulk call (`DECISION`), usage recorded even when the answer is bad."""
+    from langchain_openai import ChatOpenAI
+
+    model_name = bucket_configs()[BUCKET_OPENAI_BULK].model_name
+    llm = ChatOpenAI(
+        model=model_name,
+        api_key=settings.openai_api_key,
+        timeout=timeout,
+        max_retries=0,
+        max_tokens=DECISION_MAX_OUTPUT_TOKENS,
+    )
+    message = llm.invoke(
+        [
+            {"role": "system", "content": _DECISION_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ]
+    )
+    record_openai_message_usage(
+        ctx,
+        bucket=BUCKET_OPENAI_BULK,
+        model_name=model_name,
+        task_role=TASK_DECISION,
+        message=message,
+    )
+    return _message_text(message)
+
+
+def ask_decision_model(
+    ctx: AiUsageContext,
+    features: Any,
+    allowed: tuple[str, ...],
+    count_call: Callable[[], None],
+) -> str | None:
+    """Phase 148 decision model: cheapest routed bucket (`gemini_free` flash-lite, else
+    `openai_bulk`), summary features only, output ≤ 60 tokens, timeout ≤ min(8s, remaining −
+    60s). Counts against the run's LLM-call cap; the strict guard applies through routing and
+    reservation. Returns the tier or None (caller falls back to the rule route)."""
+    from app.services import menu_graph
+
+    remaining = ctx.remaining_seconds()
+    timeout = (
+        DECISION_TIMEOUT_SECONDS
+        if remaining is None
+        else min(DECISION_TIMEOUT_SECONDS, remaining - DECISION_TIME_RESERVE_SECONDS)
+    )
+    if timeout < 1.0:
+        return None
+    prompt = menu_graph.decision_prompt(features, allowed)
+    for bucket in ctx.route(TASK_DECISION):
+        if bucket == BUCKET_GEMINI_FREE and (
+            features.gemini_requests_remaining < DECISION_GEMINI_MIN_REQUESTS
+        ):
+            continue
+        if bucket not in (BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK):
+            continue
+        reservation = ctx.reserve(bucket)
+        if reservation is None:
+            continue
+        try:
+            count_call()
+            if bucket == BUCKET_GEMINI_FREE:
+                result = GeminiClient(
+                    model=_decision_gemini_model(),
+                    fallback_models=[],
+                    timeout_seconds=timeout,
+                    max_output_tokens=DECISION_MAX_OUTPUT_TOKENS,
+                ).generate(
+                    prompt,
+                    system_instruction=_DECISION_SYSTEM_PROMPT,
+                    response_schema={
+                        "type": "OBJECT",
+                        "properties": {"tier": {"type": "STRING", "enum": list(allowed)}},
+                        "required": ["tier"],
+                    },
+                    on_usage=_gemini_usage_recorder(ctx, TASK_DECISION),
+                    deadline=ctx,
+                )
+                text = result.text
+            else:
+                text = _openai_decision(ctx, prompt, timeout)
+        finally:
+            ctx.release(reservation)
+        return menu_graph.parse_decision_answer(text, allowed)
+    return None
+
+
+def _price_value(value: Any) -> int | None:
+    from app.services.menu_graph import MAX_PRICE_KRW
+
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int | float):
+        price = int(value)
+    elif isinstance(value, str):
+        match = _DIGITS_RE.search(value)
+        if match is None:
+            return None
+        price = int(match.group(0).replace(",", ""))
+    else:
+        return None
+    return price if 0 < price <= MAX_PRICE_KRW else None
+
+
+def _iter_dicts(obj: Any, depth: int = 0) -> Any:
+    """Every dict in a daiso-mcp result (MCP `content[].text` JSON strings decoded)."""
+    if depth > 6:
+        return
+    if isinstance(obj, str):
+        text = obj.strip()
+        if text[:1] in "[{":
+            try:
+                yield from _iter_dicts(json.loads(text), depth + 1)
+            except ValueError:
+                return
+        return
+    if isinstance(obj, list):
+        for item in obj[:50]:
+            yield from _iter_dicts(item, depth + 1)
+        return
+    if isinstance(obj, dict):
+        yield obj
+        for value in obj.values():
+            if isinstance(value, dict | list | str):
+                yield from _iter_dicts(value, depth + 1)
+
+
+def daiso_price_options(name: str, result: Any) -> list[PriceOption]:
+    """Convenience-store price options from a daiso-mcp `search_products` result whose product
+    name contains the ingredient name (cheapest first)."""
+    from app.services.menu_graph import price_key
+
+    if not isinstance(result, dict) or result.get("fallback"):
+        return []
+    key = price_key(name)
+    found: list[tuple[int, str]] = []
+    for d in _iter_dicts(result.get("data")):
+        product = next(
+            (
+                d[k]
+                for k in ("name", "productName", "product_name", "goodsName", "title")
+                if isinstance(d.get(k), str) and d[k].strip()
+            ),
+            None,
+        )
+        price = next(
+            (
+                p
+                for p in (
+                    _price_value(d.get(k))
+                    for k in ("price", "salePrice", "sale_price", "price_krw", "priceValue")
+                )
+                if p is not None
+            ),
+            None,
+        )
+        if product is None or price is None or not key or key not in price_key(product):
+            continue
+        if all(product != f[1] for f in found):
+            found.append((price, product.strip()))
+    found.sort(key=lambda f: f[0])
+    return [
+        PriceOption(
+            channel="CONVENIENCE_STORE",
+            store_name="GS25",
+            product_name=product[:200],
+            price_krw=price,
+            price_display=f"{price:,}원",
+            note="편의점 가격 조회(daiso-mcp)",
+        )
+        for price, product in found[:_DAISO_OPTIONS_PER_ITEM]
+    ]
+
+
+def parse_grounded_prices(text: str, names: list[str]) -> dict[str, list[PriceOption]]:
+    """Lines `재료 | 판매처 | 가격 | URL` from the Gemini grounded answer → options keyed by
+    `price_key` (unknown names, missing prices and unsafe URLs are dropped)."""
+    from app.services.menu_graph import price_key
+
+    wanted = {price_key(n): n for n in names if price_key(n)}
+    out: dict[str, list[PriceOption]] = {}
+    for line in text.splitlines():
+        parts = [p.strip().strip("-*•`").strip() for p in line.split("|")]
+        if len(parts) < 3:
+            continue
+        key = price_key(parts[0])
+        if key not in wanted:
+            key = next((k for k in wanted if len(k) >= 2 and k in key), "")
+        price = _price_value(parts[2])
+        store = parts[1][:120]
+        if not key or price is None or not store:
+            continue
+        options = out.setdefault(key, [])
+        if len(options) >= _GROUNDED_OPTIONS_PER_ITEM:
+            continue
+        online = any(h in store.lower() for h in _ONLINE_STORE_HINTS)
+        url = sanitize_url(parts[3]) if len(parts) > 3 else None
+        options.append(
+            PriceOption(
+                channel="ONLINE_SHOPPING" if online else "NEARBY_MART",
+                store_name=store,
+                product_name=wanted[key][:200],
+                price_krw=price,
+                price_display=f"{price:,}원",
+                url=(url or (_shopping_search_link(wanted[key]) if online else None)),
+                note="Google 검색 참고 가격",
+            )
+        )
+    return out
+
+
+def lookup_missing_prices(
+    ctx: AiUsageContext,
+    names: list[str],
+    region: str,
+    count_call: Callable[[], None],
+) -> tuple[dict[str, list[PriceOption]], str]:
+    """Phase 148 `price_lookup`: daiso-mcp (free) per name first, then one Gemini grounded
+    search for the rest if the search quota and the deadline allow. Returns
+    (`{price_key: [PriceOption]}`, `"done"` when a source was queried else `"skipped"`).
+    A deadline or call-cap stop ends the lookup early (deterministic search links remain)."""
+    from app.services import menu_graph
+
+    results: dict[str, list[PriceOption]] = {}
+    ran = False
+
+    def time_ok() -> bool:
+        remaining = ctx.remaining_seconds()
+        return remaining is None or remaining >= menu_graph.PRICE_LOOKUP_MIN_SECONDS
+
+    try:
+        if settings.daiso_mcp_enabled:
+            client = DaisoMcpClient(deadline=ctx)
+            for name in names:
+                if not time_ok():
+                    break
+                ran = True
+                options = daiso_price_options(
+                    name, client.search_convenience_store_products(name, service="gs25")
+                )
+                if options:
+                    results[menu_graph.price_key(name)] = options
+        rest = [n for n in names if menu_graph.price_key(n) not in results]
+        if (
+            rest
+            and time_ok()
+            and bucket_configs()[BUCKET_GEMINI_FREE].configured
+            and ctx.search_available()
+        ):
+            count_call()
+            prompt = (
+                f"지역 '{region}' 기준으로 아래 식재료의 현재 가격을 찾아 주세요. 대형마트(이마트·"
+                "홈플러스·하나로마트)와 인터넷 쇼핑(쿠팡·네이버쇼핑·컬리)을 우선합니다. 한 줄에 "
+                "하나씩 '재료 | 판매처 | 가격(원) | URL' 형식으로만 답하고, 가격을 모르면 그 줄은 "
+                f"쓰지 마세요.\n식재료: {json.dumps(rest, ensure_ascii=False)}"
+            )
+            text = grounded_research(ctx, TASK_PRICE_RESEARCH, prompt)
+            if text is not None:
+                ran = True
+                results.update(parse_grounded_prices(text, rest))
+    except (WorkerDeadlineExceeded, LlmCallLimitExceeded) as exc:
+        logger.info("price lookup stopped early (%s)", type(exc).__name__)
+    status = menu_graph.PRICE_LOOKUP_DONE if ran else menu_graph.PRICE_LOOKUP_SKIPPED
+    return results, status
+
+
+def _synthesize_on_bucket(
+    ctx: AiUsageContext,
+    bucket: str,
+    system_prompt: str,
+    user_prompt: str,
+    count_call: Callable[[], None],
+) -> tuple[MenuRecommendationAgentOutput, str]:
+    """Phase 148 `lite`/`standard`: one SYNTHESIS call on the Rust-reserved bucket (deadline-
+    bounded timeout, no SDK retries) and at most one REPAIR, both inside the run's call cap."""
+    count_call()
+    timeout = ctx.call_timeout(float(settings.ai_menu_timeout_seconds), "synthesis")
+    try:
+        return _call_bucket(
+            ctx, bucket, TASK_SYNTHESIS, system_prompt, user_prompt,
+            timeout=timeout, max_retries=0,
+        )
+    except StructuredOutputError as exc:
+        count_call()
+        repaired = _repair_output(ctx, system_prompt, exc.raw_text)
+        if repaired is None:
+            raise
+        return repaired
+
+
+class _LazySupervisor:
+    """Builds the DeepAgents supervisor (ChatOpenAI + subagents) only when the `deep` tier (or
+    the Phase 146 path) first needs it."""
+
+    def __init__(self, build: Callable[[], Any], stage_holder: dict[str, str] | None) -> None:
+        self._build = build
+        self._supervisor: Any | None = None
+        self._stage_holder = stage_holder
+
+    def invoke(self, payload: dict[str, Any], config: Any = None) -> Any:
+        if self._stage_holder is not None:
+            self._stage_holder["stage"] = "deep_research"
+        if self._supervisor is None:
+            self._supervisor = self._build()
+        return self._supervisor.invoke(payload, config=config)
+
+
 def _run_live_langgraph_deepagent(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
@@ -1608,10 +2022,18 @@ def _run_live_langgraph_deepagent(
     Phase 146: `history` carries `recent_menus`, `recently_cooked` and `avoid_ingredients`
     (Rust worker request) for the graph's build_context / policy_filter / rerank nodes.
 
+    Phase 148: the graph's `route_decision` node picks `lite` / `standard` / `deep`
+    (`AI_DECISION_MODE`), price research runs after `rerank` only for missing ingredients of the
+    final menus, and the regenerate runs one tier higher. Every LLM/search call of the run
+    (decision, synthesis, research, supervisor) shares the `MAX_LLM_CALLS_PER_RUN` cap and the
+    deadline. The decided route is left in `ctx.route_info` (worker response `route`).
+
     Phase 26: `forced_bucket` runs the SUPERVISOR on a bucket already routed and reserved by
     the caller (the Rust server) — no re-routing and no second reservation here. Only the
     OpenAI buckets can run the SUPERVISOR (LangChain ChatOpenAI).
     """
+    from app.services import menu_graph
+
     ctx = usage_context or AiUsageContext(provider_preference=request.provider_preference)
     if not settings.openai_api_key.strip():
         raise AppError(
@@ -1645,48 +2067,55 @@ def _run_live_langgraph_deepagent(
     if stage_holder is not None:
         stage_holder["stage"] = "build_agent"
 
+    model_name = bucket_configs()[bucket].model_name
+    region = privacy_safe_region(resolved_region)
     try:
-        # Lazy imports to keep OCI 1GB RAM idle footprint minimal
-        from langchain_openai import ChatOpenAI
-
-        model_name = bucket_configs()[bucket].model_name
         usage_callback = build_usage_callback(
             ctx, bucket=bucket, model_name=model_name, task_role=TASK_SUPERVISOR
         )
         base_timeout = float(settings.ai_menu_timeout_seconds)
-        llm_limits: dict[str, Any] = {"timeout": base_timeout}
-        remaining = ctx.remaining_seconds()
-        if remaining is not None:
-            # Phase 66·87: 남은 시간 안에서만 호출 — SDK 재시도 0회(재시도하면 남은 시간의
-            # 두 배까지 걸림), 호출당 제한 = min(기본, 남은 시간 - 여유)
-            llm_limits = {
-                "timeout": ctx.call_timeout(base_timeout, "build_agent"),
-                "max_retries": 0,
-            }
-        llm = ChatOpenAI(
-            model=model_name,
-            api_key=settings.openai_api_key,
-            use_responses_api=True,
-            max_tokens=settings.ai_max_output_tokens_per_call,
-            callbacks=[usage_callback],
-            **llm_limits,
-        )
-        if remaining is not None:
-            usage_callback.llm = llm
-            usage_callback.base_timeout = base_timeout
-        recipe_tool: Any | None = None
-        price_tool: Any | None = None
-        if bucket_configs()[BUCKET_GEMINI_FREE].configured:
-            recipe_tool, price_tool = build_grounded_search_tools(ctx)
-        supervisor = build_menu_supervisor(
-            llm=llm,
-            daiso_client=None if request.fridge_only else DaisoMcpClient(deadline=ctx),
-            # strict 가드: OpenAI 내장 web_search(호출당 과금 가능) 미사용
-            include_web_search=not ctx.strict,
-            enable_price_research=not request.fridge_only,
-            recipe_search_tool=recipe_tool,
-            price_search_tool=price_tool,
-        )
+
+        def count_call() -> None:
+            usage_callback.count_call()
+
+        def build_supervisor() -> Any:
+            # Lazy imports to keep OCI 1GB RAM idle footprint minimal
+            from langchain_openai import ChatOpenAI
+
+            llm_limits: dict[str, Any] = {"timeout": base_timeout}
+            if ctx.remaining_seconds() is not None:
+                # Phase 66·87: 남은 시간 안에서만 호출 — SDK 재시도 0회(재시도하면 남은 시간의
+                # 두 배까지 걸림), 호출당 제한 = min(기본, 남은 시간 - 여유)
+                llm_limits = {
+                    "timeout": ctx.call_timeout(base_timeout, "build_agent"),
+                    "max_retries": 0,
+                }
+            llm = ChatOpenAI(
+                model=model_name,
+                api_key=settings.openai_api_key,
+                use_responses_api=True,
+                max_tokens=settings.ai_max_output_tokens_per_call,
+                callbacks=[usage_callback],
+                **llm_limits,
+            )
+            if ctx.remaining_seconds() is not None:
+                usage_callback.llm = llm
+                usage_callback.base_timeout = base_timeout
+            recipe_tool: Any | None = None
+            if bucket_configs()[BUCKET_GEMINI_FREE].configured:
+                recipe_tool, _price_tool = build_grounded_search_tools(ctx)
+            # Phase 148: deep 등급도 가격 조사는 미리 하지 않는다(price_lookup 노드가 최종 메뉴의
+            # 부족 재료만 나중에 조사) → price_researcher·다이소 도구 없음
+            return build_menu_supervisor(
+                llm=llm,
+                daiso_client=None,
+                # strict 가드: OpenAI 내장 web_search(호출당 과금 가능) 미사용
+                include_web_search=not ctx.strict,
+                enable_price_research=False,
+                recipe_search_tool=recipe_tool,
+                price_search_tool=None,
+                fridge_only=request.fridge_only,
+            )
 
         def can_regenerate() -> bool:
             # Phase 146: 마감·LLM 호출 상한(Phase 124) 안에서만 한 번 더 생성
@@ -1695,11 +2124,87 @@ def _run_live_langgraph_deepagent(
                 return False
             return usage_callback.call_count < MAX_LLM_CALLS_PER_RUN
 
+        def can_escalate(target: str) -> bool:
+            remaining_now = ctx.remaining_seconds()
+            need = menu_graph.ESCALATE_MIN_SECONDS.get(target, MIN_REGENERATE_SECONDS)
+            return remaining_now is None or remaining_now >= need
+
+        decision_settings = menu_graph.RouteSettings(
+            decision_mode=(
+                settings.ai_decision_mode.strip().lower()
+                if settings.ai_decision_mode.strip().lower() in menu_graph.DECISION_MODES
+                else menu_graph.DECIDED_BY_RULES
+            )
+        )
+
+        def decide(state: Any) -> dict[str, Any]:
+            features = menu_graph.route_features(
+                state,
+                statuses=ctx.statuses(),
+                exec_bucket=bucket,
+                seconds_left=ctx.remaining_seconds(),
+            )
+            route = menu_graph.decide_route_with_model(
+                features,
+                decision_settings,
+                lambda f, allowed: ask_decision_model(ctx, f, allowed, count_call),
+            )
+            # 이름 없이 등급·결정 방식만 남긴다(Phase 119 로그 원칙)
+            logger.info(
+                "route_decision: tier=%s decided_by=%s items=%d price=%s",
+                route.tier,
+                route.decided_by,
+                features.inventory_count,
+                route.price_research,
+            )
+            return route.as_state()
+
+        selected_rows, other_rows = split_inventory_for_prompt(inventory, request.selected_item_ids)
+        names = ", ".join(str(r["name"]) for r in (selected_rows + other_rows)[:15])
+
+        def generate_for_tier(
+            tier: str, build_prompt: Callable[[bool], str]
+        ) -> MenuRecommendationAgentOutput:
+            research: str | None = None
+            if tier == menu_graph.TIER_STANDARD:
+                if stage_holder is not None:
+                    stage_holder["stage"] = "recipe_research"
+                if bucket_configs()[BUCKET_GEMINI_FREE].configured:
+                    if ctx.search_available():
+                        count_call()
+                    research = grounded_research(
+                        ctx,
+                        TASK_RECIPE_RESEARCH,
+                        recipe_research_prompt(names, request.fridge_only),
+                    )
+            prompt = build_prompt(research is not None)
+            if research:
+                prompt = f"{prompt}\n\n웹검색 참고(레시피·영상):\n{research}"
+            if stage_holder is not None:
+                stage_holder["stage"] = f"synthesis:{tier}"
+            output, used_model = _synthesize_on_bucket(
+                ctx, bucket, tier_system_prompt(request.fridge_only), prompt, count_call
+            )
+            ctx.synthesis_model = used_model
+            return output
+
+        def price_lookup(missing_names: list[str]) -> tuple[dict[str, list[PriceOption]], str]:
+            remaining_now = ctx.remaining_seconds()
+            if remaining_now is not None and remaining_now < menu_graph.PRICE_LOOKUP_MIN_SECONDS:
+                return {}, menu_graph.PRICE_LOOKUP_SKIPPED
+            if stage_holder is not None:
+                stage_holder["stage"] = "price_lookup"
+            return lookup_missing_prices(ctx, missing_names, region, count_call)
+
         compiled = build_menu_graph(
-            supervisor,
+            _LazySupervisor(build_supervisor, stage_holder),
             recursion_limit=settings.ai_menu_recursion_limit,
             verify_youtube=verify_youtube,
             can_regenerate=can_regenerate,
+            decide=decide,
+            generate_for_tier=generate_for_tier,
+            price_lookup=price_lookup,
+            can_escalate=can_escalate,
         )
 
         if stage_holder is not None:
@@ -1710,7 +2215,7 @@ def _run_live_langgraph_deepagent(
             {
                 "inventory": inventory,
                 "request_context": prompt_request_context(request),
-                "resolved_region": privacy_safe_region(resolved_region),
+                "resolved_region": region,
                 "preferred_marts": preferred_marts or "",
                 "recent_menus": list(hist.get("recent_menus") or []),
                 "recently_cooked": list(hist.get("recently_cooked") or []),
@@ -1735,7 +2240,13 @@ def _run_live_langgraph_deepagent(
             502,
             details={"stage": "verify_and_match", "model": model_name},
         )
-    ctx.synthesis_model = model_name
+    route = final_state.get("route")
+    if route:
+        # Phase 148: 검색하지 않았거나 가격 조사를 건너뛴 칸은 결정론적 검색 링크로 채운다
+        output = apply_no_search_links(output, fill_prices=not request.fridge_only)
+        ctx.route_info = menu_graph.public_route(route)
+    if ctx.synthesis_model is None:
+        ctx.synthesis_model = model_name
     return output.model_copy(update={"resolved_region": resolved_region})
 
 
@@ -1750,19 +2261,24 @@ def _invoke_structured_model(
     user_prompt: str,
     *,
     on_message: Callable[[Any], None] | None = None,
+    timeout: float | None = None,
+    max_retries: int | None = None,
 ) -> MenuRecommendationAgentOutput:
     """Invoke a single OpenAI model with Pydantic structured output (fast path).
 
     `on_message` receives the raw AIMessage (usage_metadata) even when parsing fails.
+    `timeout`/`max_retries` (Phase 148 worker tiers) bound the call by the worker deadline.
     """
     from langchain_openai import ChatOpenAI
 
-    timeout_sec = min(45, max(15, settings.ai_menu_timeout_seconds))
+    timeout_sec = (
+        timeout if timeout is not None else min(45, max(15, settings.ai_menu_timeout_seconds))
+    )
     llm = ChatOpenAI(
         model=model_name,
         api_key=settings.openai_api_key,
         timeout=timeout_sec,
-        max_retries=1,
+        max_retries=1 if max_retries is None else max_retries,
         max_tokens=settings.ai_max_output_tokens_per_call,
     )
     structured_llm = llm.with_structured_output(MenuRecommendationAgentOutput, include_raw=True)
@@ -1820,11 +2336,20 @@ def _call_bucket(
     task_role: str,
     system_prompt: str,
     user_prompt: str,
+    *,
+    timeout: float | None = None,
+    max_retries: int | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
     """One routed structured call on a bucket (OpenAI model chain or Gemini fallbacks)."""
     if bucket == BUCKET_GEMINI_FREE:
         return _invoke_gemini_structured(ctx, task_role, system_prompt, user_prompt)
     last_exc: Exception | None = None
+    # 기존 호출(빠른 경로)은 인자를 넘기지 않는다 — 테스트 대역 시그니처도 그대로
+    limits: dict[str, Any] = {}
+    if timeout is not None:
+        limits["timeout"] = timeout
+    if max_retries is not None:
+        limits["max_retries"] = max_retries
     for owner, model_name in _openai_model_chain(bucket):
         def _on_message(msg: Any, owner: str = owner, model_name: str = model_name) -> None:
             record_openai_message_usage(
@@ -1834,7 +2359,7 @@ def _call_bucket(
         try:
             return (
                 _invoke_structured_model(
-                    model_name, system_prompt, user_prompt, on_message=_on_message
+                    model_name, system_prompt, user_prompt, on_message=_on_message, **limits
                 ),
                 model_name,
             )
@@ -1995,6 +2520,24 @@ def _merge_notices(
     return output.model_copy(update={"fallback_notice": " ".join(merged)[:300]})
 
 
+def fast_fridge_only_system_prompt() -> str:
+    """Fast pipeline (and Phase 148 lite/standard) system prompt for `fridge_only=true`."""
+    return (
+        "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
+        "[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
+        f"({_PANTRY_STAPLES_TEXT})만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n"
+        "규칙:\n"
+        "1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 "
+        "정확한 matched_item_id를 매핑하세요.\n"
+        "2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 "
+        "estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 "
+        "그 재료가 필요한 메뉴는 추천하지 마세요.\n"
+        "3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n"
+        "4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
+        "5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+    )
+
+
 def _run_fast_structured_pipeline(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
@@ -2024,20 +2567,7 @@ def _run_fast_structured_pipeline(
             logger.debug("Fast pipeline mart prefetch skipped", exc_info=True)
 
     if fridge_only:
-        system_prompt = (
-            "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
-            "[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
-            f"({_PANTRY_STAPLES_TEXT})만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n"
-            "규칙:\n"
-            "1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 "
-            "정확한 matched_item_id를 매핑하세요.\n"
-            "2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 "
-            "estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 "
-            "그 재료가 필요한 메뉴는 추천하지 마세요.\n"
-            "3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n"
-            "4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
-            "5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
-        )
+        system_prompt = fast_fridge_only_system_prompt()
     else:
         system_prompt = (
             "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n"

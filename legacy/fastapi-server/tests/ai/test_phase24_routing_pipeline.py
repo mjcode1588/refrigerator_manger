@@ -419,7 +419,9 @@ def test_deepagents_supervisor_on_bulk_with_gemini_tools_and_usage_callback(
     assert llm.model_name == "gpt-5.6-luna"
     assert captured["include_web_search"] is False  # strict guard
     assert captured["recipe_search_tool"] is not None
-    assert captured["price_search_tool"] is not None
+    # Phase 148: deep 등급도 가격 조사는 미리 하지 않는다(그래프 price_lookup 노드가 나중에)
+    assert captured["price_search_tool"] is None
+    assert captured["enable_price_research"] is False
     assert "37.4979" not in captured["prompt"]
 
     # The attached callback records SUPERVISOR usage incl. OpenAI web_search calls

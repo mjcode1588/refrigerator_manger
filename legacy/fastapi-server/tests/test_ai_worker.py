@@ -21,9 +21,10 @@ from app.core.config import settings
 from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
+    MissingIngredient,
     RecommendedMenu,
 )
-from app.services import menu_agent
+from app.services import menu_agent, menu_graph
 from app.services.ai_quota import (
     BUCKET_GEMINI_FREE,
     BUCKET_OPENAI_BULK,
@@ -126,6 +127,12 @@ class _Supervisor:
         return {"structured_response": _agent_output()}
 
 
+def _pinned_deep_route(*_a: Any, **_k: Any) -> menu_graph.Route:
+    return menu_graph.Route(
+        menu_graph.TIER_DEEP, "테스트 고정", price_research=True, allowed=(menu_graph.TIER_DEEP,)
+    )
+
+
 @pytest.fixture()
 def worker_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(settings, "app_env", "local")
@@ -142,6 +149,9 @@ def worker_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return _Supervisor(captured, captured["action"])
 
     monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build)
+    # Phase 148: 이 파일은 deep(DeepAgents 감독 에이전트) 등급 경로를 검사한다 — 결정 규칙은
+    # tests/test_phase148_worker_route.py
+    monkeypatch.setattr(menu_graph, "decide_route", _pinned_deep_route)
 
     def no_oembed(*_a: Any, **_k: Any) -> Any:
         raise AssertionError("worker must not call YouTube oEmbed")
@@ -258,7 +268,10 @@ def test_success_returns_output_usage_and_synthesis_model(
     )
     assert res.status_code == 200, res.text
     body = res.json()
-    assert set(body) == {"output", "synthesis_model", "usage", "notices"}
+    assert set(body) == {"output", "synthesis_model", "usage", "notices", "route"}
+    assert body["route"] == {
+        "tier": "deep", "reason": "테스트 고정", "decided_by": "rules", "price_lookup": "none"
+    }
     assert body["synthesis_model"] == settings.openai_bulk_model
     assert body["notices"] == []
     output = MenuRecommendationAgentOutput.model_validate(body["output"])
@@ -278,7 +291,10 @@ def test_success_returns_output_usage_and_synthesis_model(
         }
     ]
     assert worker_env["include_web_search"] is False  # strict
-    assert worker_env["daiso_client"] is not None
+    # Phase 148: deep 도 가격 조사는 미리 하지 않는다(price_lookup 노드가 나중에)
+    assert worker_env["daiso_client"] is None
+    assert worker_env["enable_price_research"] is False
+    assert worker_env["fridge_only"] is False
     assert "37.55" not in worker_env["prompt"]  # privacy-safe prompt
 
 
@@ -792,13 +808,41 @@ def test_daiso_timeout_is_bounded_by_deadline(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_worker_passes_deadline_to_daiso_client(
-    worker_client: TestClient, worker_env: dict[str, Any]
+    worker_client: TestClient, worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Phase 148: 다이소는 가격 조사 노드(price_lookup)에서만 쓰고, 그 클라이언트도 워커 마감을
+    받는다."""
+    monkeypatch.setattr(settings, "daiso_mcp_enabled", True)
+    made: list[DaisoMcpClient] = []
+
+    class _Daiso(DaisoMcpClient):
+        def __init__(self, *a: Any, **k: Any) -> None:
+            super().__init__(*a, **k)
+            made.append(self)
+
+        def search_convenience_store_products(self, ingredient: str, service: str = "gs25"):
+            return {"ok": True, "fallback": False, "data": {"products": []}}
+
+    monkeypatch.setattr(menu_agent, "DaisoMcpClient", _Daiso)
+
+    output = _agent_output()
+    output.menus[0].missing_ingredients = [MissingIngredient(name="두부")]
+
+    class _Sup(_Supervisor):
+        def invoke(self, payload: dict[str, Any], config: Any = None) -> Any:
+            super().invoke(payload, config)
+            return {"structured_response": output}
+
+    def build(**kw: Any) -> Any:
+        worker_env.update(kw)
+        return _Sup(worker_env)
+
+    monkeypatch.setattr(menu_agent, "build_menu_supervisor", build)
     res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=30), headers=HEADERS)
     assert res.status_code == 200, res.text
-    daiso = worker_env["daiso_client"]
-    assert isinstance(daiso, DaisoMcpClient)
-    assert daiso.deadline is not None
+    assert worker_env["daiso_client"] is None  # 감독 에이전트에는 다이소 도구 없음
+    assert len(made) == 1 and made[0].deadline is not None
+    assert res.json()["route"]["price_lookup"] == "done"
 
 
 def test_busy_worker_returns_503_worker_busy(

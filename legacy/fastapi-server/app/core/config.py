@@ -133,6 +133,9 @@ class Settings(BaseSettings):
     ai_menu_estimated_tokens_per_run: int = 40_000
     ai_max_output_tokens_per_call: int = 4000
     ai_usage_log_retention_days: int = 90
+    # Phase 148: 워커 LangGraph 결정 노드 — rules(기본, 비용 0) |
+    # model(규칙 결과가 애매할 때만 가장 싼 버킷 모델에 짧게 물음)
+    ai_decision_mode: str = "rules"
 
     # Phase 26: Rust 서버 → Python AI 워커(app.worker) 공유 비밀 (X-Worker-Token)
     py_ai_worker_token: str = ""

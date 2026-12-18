@@ -7,6 +7,8 @@ there. This worker only runs the LangGraph + DeepAgents pipeline that was not po
 
 - `GET  /healthz` -> `{"status": "ok"}` (no token)
 - `POST /internal/v1/menu-agent/deepagents` (header `X-Worker-Token: <PY_AI_WORKER_TOKEN>`)
+  → `{"output", "synthesis_model", "usage", "notices", "route"}` (Phase 148 `route`: the tier the
+  graph's decision node picked)
 
 No DB engine, JWT or Alembic is touched: usage is held in a per-request `MemoryUsageStore`
 seeded from the Rust usage snapshot (`usage_totals`) and only the entries created during this
@@ -358,6 +360,9 @@ def run_deepagents(
             "synthesis_model": synthesis_model,
             "usage": [_usage_entry_json(e) for e in ctx.records],
             "notices": list(ctx.notices),
+            # Phase 148: 결정 노드가 고른 실행 등급 {tier, reason, decided_by, escalated_from?,
+            # price_lookup} (Rust 가 결과 메타데이터·로그에 남김, 옛 Rust 는 무시)
+            "route": ctx.route_info,
         },
     )
 

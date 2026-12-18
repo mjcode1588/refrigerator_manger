@@ -429,6 +429,7 @@
   }
 }
 ```
+- (Phase 148) Python 워커(`deepagents`) 결과이면 `usage_summary.route`(선택) `{"tier": "lite"|"standard"|"deep", "reason", "decided_by": "rules"|"model", "escalated_from"?, "price_lookup": "done"|"skipped"|"none"}`가 붙습니다(워커 결정 노드가 고른 실행 등급, 저장 결과 메타데이터에서 읽음). `fast`·`stub` 결과에는 키가 없습니다. `breakdown[].task_role`에는 워커의 결정 모델 호출 `DECISION`이 올 수 있습니다.
 - `usage_summary`는 해당 `recommendation_id`의 `ai_usage_logs`를 `(provider, model_name, task_role)` 단위로 합산한 값입니다. `RUNNING` 중에는 그때까지의 부분 합계이며, 사용 기록이 없으면(`stub` 모드, Phase 24 이전 레코드) 모든 수치 `0`, `models_used=[]`, `breakdown=[]`입니다.
 - `models_used`는 중복 제거 후 이름순 정렬, `breakdown`은 호출 순서(첫 호출 시각)순입니다.
 - `model_name`(기존 필드)은 `SYNTHESIS` 단계를 실제로 처리한 모델입니다. `RUNNING`(및 완료 전 `FAILED`) 레코드에는 자리표시로 `openai_bulk` 모델(`OPENAI_BULK_MODEL`)이 들어갑니다. `stub` 모드는 `"{OPENAI_MODEL}-stub"`입니다.
@@ -637,6 +638,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 148** — `usage_summary.route`(선택, 워커 결과의 실행 등급 `tier`·`reason`·`decided_by`·`escalated_from`·`price_lookup`, 생성·단건·목록·`/usage` `recent_runs`), `breakdown[].task_role`에 `DECISION` | `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-18 | **Phase 145** — `GET/PUT /households/{household_id}/menu-preferences`(가구 못 먹는 재료, 20개·50자), `POST .../menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked`(요리했어요 기록, 같은 날 같은 메뉴는 `200 already_recorded`, `Idempotency-Key` 대상), 추천 결과 메뉴 선택 필드 `reason_line`(서버 계산, 40자), 최근 메뉴 반복 회피 정렬·못 먹는 재료 메뉴 제외 안내 | `server/src/routes/menu_preferences.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/schema.rs`, `server/src/idempotency.rs` |
 | 2026-12-18 | **Phase 142** — AI 메뉴 추천 결과 메뉴에 선택 필드 `expiring_used_count`(서버 계산, 이전 결과에는 없음), `used_expiring_items` 서버 재계산(D-3 이내 실제 매칭 품목), 임박 재료 활용 점수 정렬, 냉장고에 있는 부족 재료는 보유로 옮기고 비용 합계 재계산, 기한 지난 재료 제외 안내(`fallback_notice`), 기본 양념 16종 | `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/ai/ingredient_match.rs` |
 | 2026-12-15 | **Phase 137** — 생성 요청 중복 방지 키 `Idempotency-Key`(품목 등록·묶음 추가·묶음 일부 개봉·장보기 추가·장소 추가, 같은 키 재요청은 처음 응답 + `Idempotent-Replayed: true`), 새 오류 코드 `409 IDEMPOTENCY_IN_PROGRESS`·`422 IDEMPOTENCY_KEY_REUSED`, 잘못된 키 `422`. AI 추천 비동기 요청은 5분 안의 진행 중 작업을 재사용(`AI-Job-Reused: true`, 한도 다시 차감 안 함) | `server/src/idempotency.rs`, `server/src/lib.rs`, `server/src/routes/menu_recommendations.rs` |

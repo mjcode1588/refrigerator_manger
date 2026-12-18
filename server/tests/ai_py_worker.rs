@@ -20,7 +20,7 @@ use fridge_server::ai::agent::{
 };
 use fridge_server::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, MemoryUsageStore, ReservationRegistry,
-    TASK_TIMEOUT_ESTIMATE, UsageEntry,
+    TASK_DECISION, TASK_TIMEOUT_ESTIMATE, UsageEntry,
 };
 use fridge_server::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, RecommendedMenu,
@@ -163,6 +163,7 @@ fn success(output: Value, usage: Vec<WorkerUsage>, notices: Vec<&str>) -> Worker
         synthesis_model: SYNTH_MODEL.into(),
         usage,
         notices: notices.into_iter().map(String::from).collect(),
+        route: None,
     })
 }
 
@@ -1170,4 +1171,195 @@ async fn worker_request_carries_history_and_rust_recomputes_reason_line() {
         menu.reason_line.as_deref(),
         Some("임박 재료 활용 · 돼지고기 앞다리살 D-1")
     );
+}
+
+// ---------------------------------------------------------------------------
+// Phase 148: 워커 결정 노드 `route`·`DECISION` 사용량
+// ---------------------------------------------------------------------------
+
+fn success_with_route(output: Value, usage: Vec<WorkerUsage>, route: Value) -> WorkerResult {
+    Ok(WorkerSuccess {
+        route: fridge_server::ai::worker::parse_route(Some(&route)),
+        ..success(output, usage, vec![]).unwrap()
+    })
+}
+
+#[tokio::test]
+async fn worker_route_and_decision_usage_are_recorded() {
+    let s = deep_settings(|_| {});
+    let r = run(
+        s,
+        success_with_route(
+            to_value(&worker_output()),
+            vec![
+                usage(
+                    BUCKET_GEMINI_FREE,
+                    "gemini-3.5-flash-lite",
+                    "decision",
+                    45,
+                    0,
+                ),
+                usage(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "SYNTHESIS", 1000, 0),
+                usage(
+                    BUCKET_GEMINI_FREE,
+                    "gemini-3.8-flash",
+                    "PRICE_RESEARCH",
+                    300,
+                    1,
+                ),
+            ],
+            json!({"tier": "standard", "reason": "레시피 검색 후 생성", "decided_by": "model",
+                   "escalated_from": "lite", "price_lookup": "done"}),
+        ),
+    )
+    .await;
+    r.result.unwrap();
+    let roles: Vec<(String, String)> = r
+        .store
+        .snapshot()
+        .iter()
+        .map(|e| (e.provider.clone(), e.task_role.clone()))
+        .collect();
+    assert_eq!(
+        roles,
+        vec![
+            (BUCKET_GEMINI_FREE.to_string(), TASK_DECISION.to_string()),
+            (BUCKET_OPENAI_BULK.to_string(), "SYNTHESIS".to_string()),
+            (BUCKET_GEMINI_FREE.to_string(), "PRICE_RESEARCH".to_string()),
+        ]
+    );
+    assert_eq!(
+        r.ctx.worker_route,
+        Some(
+            json!({"tier": "standard", "reason": "레시피 검색 후 생성", "decided_by": "model",
+                    "escalated_from": "lite", "price_lookup": "done"})
+        )
+    );
+}
+
+#[tokio::test]
+async fn worker_without_route_or_fast_fallback_leaves_route_empty() {
+    let s = deep_settings(|_| {});
+    // 옛 워커(route 없음)
+    let r = run(
+        s.clone(),
+        success(to_value(&worker_output()), vec![], vec![]),
+    )
+    .await;
+    r.result.unwrap();
+    assert_eq!(r.ctx.worker_route, None);
+    // 워커 결과 검증 실패 → fast 폴백: 워커 route 는 남기지 않는다
+    let r = run(
+        s,
+        success_with_route(
+            json!({"menus": "not-a-list"}),
+            vec![usage(
+                BUCKET_OPENAI_BULK,
+                "gpt-5.6-luna",
+                "SYNTHESIS",
+                10,
+                0,
+            )],
+            json!({"tier": "lite", "reason": "간단히"}),
+        ),
+    )
+    .await;
+    r.result.unwrap();
+    assert_eq!(r.ctx.worker_route, None);
+    assert!(!r.fakes.openai.calls().is_empty());
+}
+
+#[tokio::test]
+async fn api_stores_worker_route_and_reports_it_in_usage_summary() {
+    let mut app = TestApp::with_settings(|s| {
+        api_settings(s);
+        s.py_ai_worker_url = "http://ai-worker.invalid:8100".into();
+        s.py_ai_worker_token = "worker-secret".into();
+    })
+    .await;
+    let worker = FakeWorker::new(success_with_route(
+        to_value(&worker_output()),
+        vec![
+            usage(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "DECISION", 58, 0),
+            usage(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "SYNTHESIS", 1200, 0),
+        ],
+        json!({"tier": "lite", "reason": "결정 모델이 고른 등급", "decided_by": "model",
+               "price_lookup": "skipped"}),
+    ));
+    let w2 = worker.clone();
+    reconfigure(
+        &mut app,
+        |_| {},
+        move |s| {
+            Fakes::new(fast_output(), Some((900, 100, 1000)))
+                .services(s)
+                .with_py_worker(w2)
+        },
+    );
+    let (uid, token) = app.seed_user("등급", None).await;
+    let hh = app.seed_household(uid, "등급집").await;
+    add_item(&app, hh, uid, "배추김치", 7, "FRESH").await;
+
+    let r = app
+        .post(&menu_url(hh), Some(&token), json!({"servings": 2}))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let body = r.json();
+    let expected = json!({"tier": "lite", "reason": "결정 모델이 고른 등급", "decided_by": "model",
+                          "price_lookup": "skipped"});
+    assert_eq!(body["usage_summary"]["route"], expected);
+    assert_eq!(body["usage_summary"]["total_tokens"], 1258);
+    let roles: Vec<&str> = body["usage_summary"]["breakdown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["task_role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, vec!["DECISION", "SYNTHESIS"]);
+    let id = body["id"].as_i64().unwrap();
+    assert_eq!(
+        count(
+            &app,
+            &format!(
+                "SELECT COUNT(*) FROM ai_usage_logs WHERE recommendation_id = {id} \
+                 AND task_role = 'DECISION' AND total_tokens = 58"
+            )
+        )
+        .await,
+        1
+    );
+
+    // 다시 읽어도(저장 결과 메타데이터) 같고, 사용량 화면 최근 실행에도 실린다
+    let got = app
+        .get(&format!("{}/{id}", menu_url(hh)), Some(&token))
+        .await;
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert_eq!(got.json()["usage_summary"]["route"], expected);
+    assert_eq!(got.json()["menus"][0]["title"], "워커 김치찌개");
+    let usage_page = app
+        .get(&format!("{}/usage", menu_url(hh)), Some(&token))
+        .await;
+    assert_eq!(usage_page.status, 200, "{}", usage_page.text());
+    assert_eq!(
+        usage_page.json()["recent_runs"][0]["usage_summary"]["route"],
+        expected
+    );
+}
+
+#[tokio::test]
+async fn fast_result_has_no_route_in_usage_summary() {
+    let mut app = TestApp::with_settings(api_settings).await;
+    reconfigure(
+        &mut app,
+        |_| {},
+        |s| Fakes::new(fast_output(), Some((900, 100, 1000))).services(s),
+    );
+    let (uid, token) = app.seed_user("빠른", None).await;
+    let hh = app.seed_household(uid, "빠른집").await;
+    add_item(&app, hh, uid, "배추김치", 7, "FRESH").await;
+    let r = app
+        .post(&menu_url(hh), Some(&token), json!({"servings": 2}))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert!(r.json()["usage_summary"].get("route").is_none());
 }

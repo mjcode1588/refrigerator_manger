@@ -2,15 +2,16 @@
 //!
 //! 계약 (단일 기준: `docs/03-features/05-ai-menu-recommendation.md` 2.6절):
 //! `POST {PY_AI_WORKER_URL}/internal/v1/menu-agent/deepagents`, 헤더 `X-Worker-Token`.
-//! - 200: `{"output", "synthesis_model", "usage": [...], "notices": [...]}`
+//! - 200: `{"output", "synthesis_model", "usage": [...], "notices": [...], "route"?}`
+//!   (Phase 148 `route`: 워커 결정 노드가 고른 실행 등급, 선택 — 없거나 형식이 틀리면 무시)
 //! - 오류: `{"error": {"code", "message", "details"}}` + HTTP 상태, 소비된 사용량은 `error.details.usage`.
 //!
 //! 워커는 무상태이며 Rust 서버가 쿼터 예약·사용량 기록·결과 검증을 담당한다.
 
 use async_trait::async_trait;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
-use crate::ai::schema::AgentOutput;
+use crate::ai::schema::{AgentOutput, truncate_chars};
 use crate::config::Settings;
 
 pub const WORKER_DEEPAGENTS_PATH: &str = "/internal/v1/menu-agent/deepagents";
@@ -58,6 +59,42 @@ pub async fn read_body_limited(
     Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
 
+/// Phase 148: 워커 응답 `route` 의 허용 값 (`legacy/fastapi-server/app/services/menu_graph.py`).
+pub const ROUTE_TIERS: [&str; 3] = ["lite", "standard", "deep"];
+pub const ROUTE_DECIDED_BY: [&str; 2] = ["rules", "model"];
+pub const ROUTE_PRICE_LOOKUP: [&str; 3] = ["done", "skipped", "none"];
+/// Phase 148: `route.reason` 최대 글자 수.
+pub const ROUTE_REASON_MAX_CHARS: usize = 80;
+
+/// Phase 148: 워커 응답 `route` 를 정리한다. `tier` 가 허용 값이 아니면 버리고(`None`, 결과는 그대로 받음),
+/// 나머지 필드는 허용 값만 남긴다(`decided_by` 기본 `rules`, `price_lookup` 기본 `none`, `reason` 80자).
+pub fn parse_route(v: Option<&Value>) -> Option<Value> {
+    let o = v?.as_object()?;
+    let pick = |key: &str, allowed: &[&str]| -> Option<String> {
+        o.get(key)
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| allowed.contains(&s.as_str()))
+    };
+    let tier = pick("tier", &ROUTE_TIERS)?;
+    let reason: String = o
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|s| truncate_chars(s.trim(), ROUTE_REASON_MAX_CHARS))
+        .unwrap_or_default();
+    let mut out = json!({
+        "tier": tier,
+        "reason": reason,
+        "decided_by": pick("decided_by", &ROUTE_DECIDED_BY).unwrap_or_else(|| "rules".into()),
+        "price_lookup": pick("price_lookup", &ROUTE_PRICE_LOOKUP).unwrap_or_else(|| "none".into()),
+    });
+    if let Some(from) = pick("escalated_from", &ROUTE_TIERS) {
+        out["escalated_from"] = Value::String(from);
+    }
+    Some(out)
+}
+
 /// 워커가 보고한 LLM 호출 1건의 사용량 (`usage[]` / `error.details.usage[]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerUsage {
@@ -77,6 +114,8 @@ pub struct WorkerSuccess {
     pub synthesis_model: String,
     pub usage: Vec<WorkerUsage>,
     pub notices: Vec<String>,
+    /// Phase 148: 정리한 `route` (`parse_route`). 옛 워커·형식 오류면 `None`.
+    pub route: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -242,6 +281,7 @@ pub fn parse_success_body(body: &str) -> WorkerResult {
         synthesis_model: str_field(obj, "synthesis_model"),
         usage,
         notices,
+        route: parse_route(obj.get("route")),
     })
 }
 
@@ -389,5 +429,42 @@ mod tests {
         .unwrap();
         assert_eq!(ok.synthesis_model, "x");
         assert_eq!(ok.notices, vec!["n".to_string()]);
+        assert_eq!(ok.route, None);
+    }
+
+    #[test]
+    fn success_body_route_is_sanitized_and_optional() {
+        let ok = parse_success_body(
+            &json!({"output": {"menus": []}, "usage": [], "route": {
+                "tier": " Standard ", "reason": "레시피 검색 후 생성\n", "decided_by": "model",
+                "escalated_from": "lite", "price_lookup": "done", "extra": 1
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            ok.route,
+            Some(
+                json!({"tier": "standard", "reason": "레시피 검색 후 생성", "decided_by": "model",
+                        "price_lookup": "done", "escalated_from": "lite"})
+            )
+        );
+        // 모르는 등급·객체 아님 → 버리고 결과는 그대로
+        for bad in [json!({"tier": "ultra"}), json!("deep"), Value::Null] {
+            let ok =
+                parse_success_body(&json!({"output": {"menus": []}, "route": bad}).to_string())
+                    .unwrap();
+            assert_eq!(ok.route, None);
+        }
+        let r = parse_route(Some(&json!({"tier": "deep", "decided_by": "x",
+            "price_lookup": "maybe", "escalated_from": "x", "reason": "가".repeat(200)})))
+        .unwrap();
+        assert_eq!(r["decided_by"], "rules");
+        assert_eq!(r["price_lookup"], "none");
+        assert!(r.get("escalated_from").is_none());
+        assert_eq!(
+            r["reason"].as_str().unwrap().chars().count(),
+            ROUTE_REASON_MAX_CHARS
+        );
     }
 }

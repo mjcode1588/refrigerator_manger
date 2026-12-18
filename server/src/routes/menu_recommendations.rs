@@ -195,6 +195,31 @@ impl RecRow {
     }
 }
 
+/// Phase 148: 저장 결과 JSON 에 워커 실행 등급(`route`)을 메타데이터 키로 덧붙인다. 마이그레이션 없이
+/// `result_json` 에 두며, `AgentOutput` 파서는 모르는 키를 무시한다.
+fn result_json_with_route(output: &AgentOutput, route: Option<&Value>) -> String {
+    let Some(route) = route else {
+        return output.to_json_string();
+    };
+    let mut v: Value = serde_json::to_value(output).expect("serialize agent output");
+    if let Some(o) = v.as_object_mut() {
+        o.insert("route".into(), route.clone());
+    }
+    v.to_string()
+}
+
+/// Phase 148: 저장 결과의 `route`(다시 정리). 없거나 형식이 틀리면 `None`.
+fn stored_route(result_json: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(result_json).ok()?;
+    crate::ai::worker::parse_route(v.get("route"))
+}
+
+fn usage_with_route(usage: Option<UsageSummary>, row: &RecRow) -> UsageSummary {
+    let mut usage = usage.unwrap_or_default();
+    usage.route = stored_route(&row.result_json);
+    usage
+}
+
 fn to_response(
     row: &RecRow,
     nickname: Option<String>,
@@ -217,7 +242,7 @@ fn to_response(
         selected_item_names: parsed.selected_item_names,
         fallback_notice: parsed.fallback_notice,
         menus: parsed.menus,
-        usage_summary: usage.unwrap_or_default(),
+        usage_summary: usage_with_route(usage, row),
         created_at: row.created_at,
     }
 }
@@ -741,7 +766,12 @@ async fn execute_recommendation(
             .execute(
                 "UPDATE menu_recommendations SET result_json = $1, model_name = $2, status = 'SUCCEEDED', \
                  progress_stage = $3, error_code = NULL, error_message = NULL WHERE id = $4 AND status = 'RUNNING'",
-                params![output.to_json_string(), model_name.clone(), "완료", recommendation_id],
+                params![
+                    result_json_with_route(&output, ctx.worker_route.as_ref()),
+                    model_name.clone(),
+                    "완료",
+                    recommendation_id
+                ],
             )
             .await?;
         if updated == 0 {
@@ -872,7 +902,7 @@ async fn get_ai_usage(
                 provider_preference: stored_provider_preference(row),
                 requested_by_nickname: nicknames.get(&row.requested_by).cloned(),
                 created_at: row.created_at,
-                usage_summary: summaries.get(&row.id).cloned().unwrap_or_default(),
+                usage_summary: usage_with_route(summaries.get(&row.id).cloned(), row),
             })
             .collect(),
     })

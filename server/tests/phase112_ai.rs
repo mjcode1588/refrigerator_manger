@@ -695,6 +695,7 @@ async fn worker_success_without_usage_records_estimate_and_caps_lists() {
         synthesis_model: "m".repeat(80),
         usage: vec![],
         notices: vec![],
+        route: None,
     }))));
     let fakes = Fakes::new(good_output(), Some((100, 10, 110)));
     let svc = fakes.services(s.clone()).with_py_worker(worker);

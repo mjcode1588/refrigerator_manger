@@ -264,6 +264,14 @@ def test_live_deepagent_builds_supervisor_without_price_research(
         return _StubSupervisor({"structured_response": _fridge_only_output()})
 
     monkeypatch.setattr(menu_agent, "build_menu_supervisor", fake_build_supervisor)
+    # Phase 148: 재료 2개·냉장고 재료만이면 규칙은 lite — 감독 에이전트(deep) 경로로 고정
+    from app.services import menu_graph
+
+    monkeypatch.setattr(
+        menu_graph,
+        "decide_route",
+        lambda *_a, **_k: menu_graph.Route(menu_graph.TIER_DEEP, "테스트 고정"),
+    )
     output = menu_agent._run_live_langgraph_deepagent(
         inventory=[
             {"id": 101, "name": "돼지고기 앞다리살", "category": "MEAT_FISH",

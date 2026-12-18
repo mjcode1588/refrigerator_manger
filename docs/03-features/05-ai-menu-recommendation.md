@@ -128,6 +128,7 @@
 | `SUPERVISOR` | (deepagents 전용 — Rust 서버 미사용) | `openai_bulk` |
 | `SYNTHESIS` | 최종 구조화 JSON 생성 | `openai_bulk` → `gemini_free`(JSON 모드) |
 | `REPAIR` | 스키마 검증 실패 시 1회 보정 | `openai_premium`(강등 조건 미해당 시) → `openai_bulk` |
+| `DECISION` | (Phase 148, Python 워커 전용·선택) 결정 노드가 애매할 때만 실행 등급을 묻는 짧은 호출(`AI_DECISION_MODE=model`, 출력 60토큰). 실패하면 규칙 결과 — [2.11절](#211-langgraph-결정-노드로-비용-최적화-python-워커-phase-148) | `gemini_free`(flash-lite, 남은 요청 5회 이상) → `openai_bulk`. 한도를 넘으면(non-strict여도) 호출하지 않음 |
 
 **`provider_preference` (요청 필드, 기본 `auto`)**:
 - `auto`: 위 표 순서. 상위 모델은 `REPAIR` 단계에만 사용합니다.
@@ -210,7 +211,9 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   "synthesis_model": "gpt-5.6-luna",
   "usage": [ {"provider": "openai_bulk", "model_name": "gpt-5.6-luna", "task_role": "SUPERVISOR",
               "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "search_calls": 0} ],
-  "notices": []                              // Phase 146: 그래프가 만든 안내(못 먹는 재료로 뺀 메뉴 등) 포함
+  "notices": [],                             // Phase 146: 그래프가 만든 안내(못 먹는 재료로 뺀 메뉴 등) 포함
+  "route": {"tier": "standard", "reason": "레시피 검색 후 생성", "decided_by": "rules",
+            "escalated_from": "lite", "price_lookup": "done"}   // Phase 148, 선택 — 2.11절
 }
 // Phase 146: output.menus[] 에 선택 필드 "reason_line"(40자)·"expiring_used_count" 가 올 수 있다. Rust 는 받아 두기만 하고
 // Phase 142·145 규칙으로 다시 검증·계산해 덮어쓴다(Rust 가 최종 권한자).
@@ -218,9 +221,9 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 // 실패하더라도 이미 소비된 사용량은 error.details.usage (위 usage 와 동일 형식)로 반환한다.
 ```
 
-- **세부 규칙**: `task_role`은 대문자(`SUPERVISOR`, `RECIPE_RESEARCH` 등)입니다. `bucket`은 OpenAI 버킷(`openai_bulk`/`openai_premium`)만 허용합니다(`gemini_free` → `400 AI_INVALID_BUCKET`). `usage_totals`는 `ai_usage_logs` 누적값이며 진행 중 예약분은 포함하지 않고, 워커는 이를 요청별 메모리 저장소에 시드한 뒤 **이번 실행에서 새로 생긴 사용량만** 반환합니다. 워커는 YouTube oEmbed 검증과 `ensure_fridge_only_menus`를 수행하지 않습니다(Rust가 수행). 워커 자체 오류 코드: `WORKER_UNAUTHORIZED`(401), `WORKER_TOKEN_NOT_CONFIGURED`(503, 운영에서 토큰 미설정), `VALIDATION_ERROR`(422, `Content-Length` 값이 잘못되면 400), `PAYLOAD_TOO_LARGE`(413, Phase 87), `WORKER_BUSY`(503, Phase 87). 워커 오류는 모두 `details.usage`(이 경우 `[]`)를 포함합니다. 로컬(`APP_ENV=local`)에서는 토큰이 비어 있으면 **루프백 주소(`127.0.0.0/8`, `::1`, `localhost`)에서 온 요청만** 받고 나머지는 `401`(Phase 87, 이전에는 인증 생략), 운영에서는 토큰 없이 워커가 기동하지 않습니다.
+- **세부 규칙**: `task_role`은 대문자(`SUPERVISOR`, `RECIPE_RESEARCH`, Phase 148 `SYNTHESIS`·`DECISION`·`PRICE_RESEARCH` 등)입니다. `bucket`은 OpenAI 버킷(`openai_bulk`/`openai_premium`)만 허용합니다(`gemini_free` → `400 AI_INVALID_BUCKET`). `usage_totals`는 `ai_usage_logs` 누적값이며 진행 중 예약분은 포함하지 않고, 워커는 이를 요청별 메모리 저장소에 시드한 뒤 **이번 실행에서 새로 생긴 사용량만** 반환합니다. 워커는 YouTube oEmbed 검증과 `ensure_fridge_only_menus`를 수행하지 않습니다(Rust가 수행). 워커 자체 오류 코드: `WORKER_UNAUTHORIZED`(401), `WORKER_TOKEN_NOT_CONFIGURED`(503, 운영에서 토큰 미설정), `VALIDATION_ERROR`(422, `Content-Length` 값이 잘못되면 400), `PAYLOAD_TOO_LARGE`(413, Phase 87), `WORKER_BUSY`(503, Phase 87). 워커 오류는 모두 `details.usage`(이 경우 `[]`)를 포함합니다. 로컬(`APP_ENV=local`)에서는 토큰이 비어 있으면 **루프백 주소(`127.0.0.0/8`, `::1`, `localhost`)에서 온 요청만** 받고 나머지는 `401`(Phase 87, 이전에는 인증 생략), 운영에서는 토큰 없이 워커가 기동하지 않습니다.
 - **동시 실행·본문 상한 (Phase 87)**: 워커 프로세스 전체에서 동시에 실행하는 추천은 `PY_AI_WORKER_MAX_CONCURRENCY`(기본 `1`, 384MB `mem_limit`에 추천 1건 피크 기준)개까지이며, 자리가 없으면 기다리지 않고 `503 WORKER_BUSY`로 바로 응답합니다. Rust는 이 응답을 다른 워커 `5xx`와 같이 예약을 풀고 `fast`로 대체합니다(Rust 변경 없음). 메모리 부족으로 워커가 죽어 진행 중 작업이 모두 끊기는 것을 막습니다. 요청 본문은 `PY_AI_WORKER_MAX_BODY_BYTES`(기본 2MB)를 넘으면 `Content-Length`만 보고 읽기 전에 `413`, `Content-Length` 없는 분할 전송도 읽는 도중 상한을 넘으면 `413`입니다. 확인 순서: 토큰 → 본문 크기 → 동시 실행 → 본문 읽기·검증.
-- **워커 환경 변수**: Rust 서버와 같은 `server/.env`에 적습니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT`, 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`·`PY_AI_WORKER_MAX_BODY_BYTES`(Phase 87) 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다. (Phase 106) 운영 컨테이너에는 `.env` 전체가 아니라 워커 코드가 읽는 설정 40개만 들어갑니다(`compose.prod.yml` `environment:`의 `${KEY-기본값}`, 목록은 [백엔드 가이드 9.1](../04-guides/01-backend-setup.md#91-활성-조건과-환경-변수)). `JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키는 워커에 없습니다.
+- **워커 환경 변수**: Rust 서버와 같은 `server/.env`에 적습니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT`, 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`·`PY_AI_WORKER_MAX_BODY_BYTES`(Phase 87) 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다. (Phase 106) 운영 컨테이너에는 `.env` 전체가 아니라 워커 코드가 읽는 설정 41개(Phase 148 `AI_DECISION_MODE` 추가)만 들어갑니다(`compose.prod.yml` `environment:`의 `${KEY-기본값}`, 목록은 [백엔드 가이드 9.1](../04-guides/01-backend-setup.md#91-활성-조건과-환경-변수)). `JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키는 워커에 없습니다.
 - **배포**: `compose.prod.yml`의 `ai-worker` 서비스(프로필 `py-ai`, 포트 미공개·Compose 내부 네트워크 전용, `mem_limit`). 1GB VM 메모리 보호를 위해 기본 비활성이며 `COMPOSE_PROFILES`에 `py-ai`를 추가한 경우에만 기동합니다. `mem_limit`은 `384m`(추정치, 운영 실측 후 조정)이며, CI는 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있을 때만 워커 이미지(`fridge-ai-worker:latest`/`<sha>`)를 빌드해 `docker save/load`로 전달합니다. 워커 헬스 실패는 배포 실패가 아닌 경고로 처리합니다(`fast` 폴백).
 
 ### 2.7 견고성: 형식 오류 수리·전체 마감·저장 전 재검증·사용량 집계 (Phase 112)
@@ -305,12 +308,15 @@ Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래�
 flowchart LR
   S((START)) --> P[prioritize_inventory]
   P --> C[build_context]
-  C --> G[generate]
+  C --> D[route_decision]
+  D --> G[generate]
   G --> V[verify_and_match]
   V --> F[policy_filter]
-  F -- "쓸 메뉴 < 2 · 뺀 메뉴 있음(또는 0개) · 재생성 0회 · 마감/호출 여유" --> G
+  F -- "쓸 메뉴 < 2 · (뺀 메뉴 있음·0개 또는 한 등급 올릴 수 있음) · 재생성 0회 · 마감/호출 여유" --> G
   F -- 그 밖 --> R[rerank]
-  R --> E[explain]
+  R -- "가격 조사 원함 · 냉장고 재료만 아님 · 가격 없는 부족 재료 있음" --> L[price_lookup]
+  R -- 그 밖 --> E[explain]
+  L --> E
   E --> X((END))
 ```
 
@@ -324,7 +330,7 @@ flowchart LR
 | `rerank` | 고른 재료 많이 쓴 메뉴 → 임박 재료 활용 점수(`prioritize_expiring`) → 반복 등급(최근 추천 1·3일 안 요리 2) 안정 정렬, 고른 재료 대체 안내 | 검증 정렬·`reorder_for_repeats` |
 | `explain` | `used_expiring_items`·`expiring_used_count`(D≤3 맞춘 품목), `reason_line`(40자), 못 먹는 재료 안내를 `notices`로 | `build_reason_line`·`excluded_menus_notice` |
 
-- **상태**: `TypedDict`(`MenuGraphState`). Phase 148 용 `route`(결정 노드 결과)를 예약해 두었고, `route_decision` 노드는 `build_context`와 `generate` 사이에, 가격 조사는 `verify_and_match` 뒤 조건 분기로 넣을 수 있게 노드 이름을 상수로 두었습니다.
+- **상태**: `TypedDict`(`MenuGraphState`). (Phase 148) `route`(결정 노드 결과)에 `route_decision`·`price_lookup` 노드가 들어갔습니다(2.11절, 위 그림은 Phase 148 반영). 결정 노드 함수를 넘기지 않으면(`build_menu_graph` 기본) `route`는 `None` 그대로이고 모든 생성이 감독 에이전트로 가는 Phase 146 동작입니다.
 - **무거운 라이브러리**: `langgraph`는 그래프를 컴파일할 때(`compile_menu_graph`)만 가져옵니다. 노드 함수는 LangGraph·LLM 없이 테스트합니다.
 
 #### 2) 조건 분기 재생성 (최대 1회)
@@ -342,6 +348,56 @@ flowchart LR
 - 점수 85 이상(낱말 일치·동의어·같음)일 때만 옮깁니다(끝·앞 일치·상위⊃하위는 부족 재료로 둠).
 - 필요량(`300g`·`1/2개`·`2 개`, `kg`→`g`·`l`→`ml` 환산)과 냉장고 수량·단위가 같은 단위로 읽히고 필요량이 더 많으면 부족 재료로 둡니다.
 - 합계: 옮긴 것이 없으면 기존 규칙, 남은 부족 재료가 없으면 `null`, 그 밖에는 **LLM 합계 − 옮긴 재료의 가격 선택지 최저가**(0 미만은 0, LLM 합계가 없으면 남은 재료 최저가 합). 남은 재료에 가격이 없다고 합계가 비지 않습니다.
+
+### 2.11 LangGraph 결정 노드로 비용 최적화 (Python 워커, Phase 148)
+
+요청마다 같은 경로(레시피 검색·가격 조사·합성 또는 DeepAgents 전체)를 돌던 것을, 그래프 안의 **결정 노드**가 요청·한도·시간을 보고 필요한 만큼만 돌도록 바꿨습니다(`legacy/fastapi-server/app/services/menu_graph.py`의 순수 함수 + `menu_agent.py`의 실행 함수). Rust 는 그대로 인증·한도·예약·`ai_usage_logs`·최종 검증 권한자이며, 워커가 꺼져 있으면(운영 기본) 아무것도 바뀌지 않습니다.
+
+#### 1) 결정 노드 `route_decision` (`build_context` 다음, 기본 규칙 = 비용 0)
+판단 재료(`RouteFeatures`, 이름 없이 개수·상태만): 재고 수(기한 지난 품목 뺀 뒤), 고른 재료 수, 임박(D≤3) 재료 수, 냉장고 재료만 여부, 가격 비교 필요(= 냉장고 재료만 아님), 실행 버킷(Rust가 예약한 버킷)·`openai_bulk` 상태(`usage_totals` 시드 + 예약으로 계산한 `AVAILABLE`/`LOW`/`EXHAUSTED`, 2.5절 2)), Gemini 남은 요청·검색 수(`gemini_free`가 `AVAILABLE`/`LOW`일 때만, 아니면 0), 마감까지 남은 초.
+
+| # | 조건 (위에서부터 먼저 맞는 행) | 등급 | 가격 조사 |
+|---|---|---|---|
+| 1 | 마감까지 60초 미만 (`ROUTE_LITE_MAX_SECONDS`) | `lite` | 안 함 |
+| 2 | 실행 버킷 또는 `openai_bulk`가 `LOW`/`EXHAUSTED` | `lite` | 가격 비교 필요하면 함 |
+| 3 | 냉장고 재료만 · 재고 5개 이하 (`ROUTE_FEW_ITEMS`) | `lite` | 안 함 |
+| 4 | Gemini 검색 남은 횟수 0 · 재고 5개 이하 | `lite` | 함 |
+| 5 | 가격 비교 필요 · Gemini 검색 2회 이상 남음(`ROUTE_DEEP_MIN_SEARCHES`) · 마감까지 120초 이상(`ROUTE_DEEP_MIN_SECONDS`) | `deep` | 함 |
+| 6 | 그 밖 | `standard` | 가격 비교 필요하면 함 |
+
+| 등급 | 실행 | LLM·검색 호출(대략) |
+|---|---|---|
+| `lite` | 실행 버킷으로 `SYNTHESIS` 1회(호출 제한 = `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간 − 1.5초)`, SDK 재시도 0회, 형식 오류면 `REPAIR` 1회). 웹 검색 없이 결정론적 검색 링크(만개의레시피·네이버쇼핑 검색) | LLM 1 |
+| `standard` | Gemini Grounding 레시피 검색 1회(`RECIPE_RESEARCH`, 쓸 수 있을 때만 — 없으면 `lite`와 같음) + `SYNTHESIS` 1회 | LLM 1 + 검색 1 |
+| `deep` | 기존 DeepAgents 감독 에이전트 + `recipe_researcher`(Gemini 검색 도구). **가격 조사(`price_researcher`·다이소 도구)는 하지 않음** — 아래 3) | LLM 여러 번(상한 20) |
+
+- 세 등급 모두 프롬프트에 "부족한 재료의 가격 선택지와 예상 비용은 비워 두세요(가격은 메뉴를 고른 뒤 따로 조사합니다)"를 넣습니다. 감독 에이전트는 `deep`일 때만 만듭니다(지연 생성).
+- 결정 결과는 상태 `route` `{tier, reason(짧은 한국어), decided_by: rules|model, price_research, price_lookup}`에 남고, 로그에는 등급·결정 방식·재고 수만 남깁니다(재료 이름 없음, Phase 119).
+- 실행당 LLM·검색 호출(결정 모델·합성·`REPAIR`·Gemini 검색·감독 에이전트)은 모두 Phase 124 상한 20회와 워커 마감을 함께 셉니다.
+
+#### 2) 결정 모델 (선택, `AI_DECISION_MODE=model`, 기본 `rules`)
+- **애매할 때만**: 1·2행(마감·한도)으로 정해지지 않았고 재고 수가 5 ± 2개(3~7개, `ROUTE_BORDERLINE_ITEMS_MARGIN`)일 때만 묻습니다. 그 밖에는 규칙 결과를 그대로 씁니다.
+- **가장 싼 버킷**: `DECISION` 라우팅 `gemini_free` → `openai_bulk`(strict 가드·예약 그대로, 한도를 넘으면 non-strict여도 호출하지 않음). Gemini는 체인에서 `flash-lite` 모델(없으면 `GEMINI_MODEL`), 남은 요청이 5회 이상일 때만(레시피·가격 검색 몫 보호), `responseSchema` `{"tier": enum}`. `openai_bulk`는 `ChatOpenAI`(`max_tokens=60`, 재시도 0회).
+- **짧게**: 입력은 요약 특징 JSON(재고·고른·임박 수, 냉장고만, 가격 비교, 남은 검색·초, 허용 등급)과 한 줄 지시 — 1200자(약 400토큰) 상한, 출력 60토큰, 제한 시간 `min(8초, 남은 시간 − 60초)`(1초 미만이면 묻지 않음).
+- **허용 등급 안에서만**: 규칙 5행 조건을 못 채우면 `deep`은 허용하지 않습니다. 답이 `{"tier": "lite"|"standard"|"deep"}` 중 허용 값이면 `decided_by=model`, 실패·시간 초과·이상한 답이면 규칙 결과(`decided_by=rules`, 이유 끝에 `(결정 모델 실패·규칙 사용)`). 사용량은 응답이 왔으면 이상한 답이어도 `task_role=DECISION`으로 기록됩니다.
+
+#### 3) 가격 조사 뒤로 미루기 (`price_lookup` 조건 분기)
+- 위치: 최종 메뉴가 정해진 `rerank` 뒤. `route.price_research` · 냉장고 재료만 아님 · 최종 메뉴에 가격 없는 부족 재료가 있을 때만 들어가고, 아니면 바로 `explain`(`price_lookup="none"`).
+- 대상: 최종 메뉴의 부족 재료 이름을 공백·대소문자 무시로 중복 제거해 최대 8개(`PRICE_LOOKUP_MAX_ITEMS`), 이미 가격이 있는 것은 뺌.
+- 순서: ① 다이소(daiso-mcp, 무료) 편의점 상품 조회(GS25, 상품 이름에 재료 이름이 들어간 것 중 최저가 2개, 워커 마감 적용) → ② 못 찾은 재료만 Gemini Grounding 1회(`PRICE_RESEARCH`, 검색 한도가 남았을 때만, `재료 | 판매처 | 가격(원) | URL` 줄을 읽고 쇼핑몰 이름이면 `ONLINE_SHOPPING`·아니면 `NEARBY_MART`, 안전하지 않은 URL은 버리고 온라인은 검색 링크로 대체).
+- 채우기: 빈 가격 칸만 채우고 기존 `verify_price_options`로 메뉴 합계를 다시 계산합니다. 찾지 못한 칸은 결정론적 장보기 검색 링크(`apply_no_search_links`)로 채웁니다. Rust 가 결과를 다시 검증합니다.
+- 건너뜀: 마감까지 20초 미만이면 조사하지 않고(`skipped`), 조사 중 마감·호출 상한에 걸리면 찾은 만큼만 씁니다(요청은 실패하지 않음). 다이소·Gemini 모두 쓸 수 없으면 `skipped`.
+
+#### 4) 실패 시 한 단계 올리기
+- Phase 146 재생성(최대 1회, 마감 30초 이상·호출 상한 아래)을 한 등급 위(`lite → standard → deep`, `deep`은 그대로)로 실행하고 `route.escalated_from`에 이전 등급, `route.tier`에 올린 등급을 남깁니다.
+- 올릴 수 있을 때(다음 등급에 필요한 시간 — `standard` 30초·`deep` 60초 — 가 남음)는 뺀 메뉴가 없어도 쓸 메뉴가 2개 미만이면 재생성합니다(값싼 등급이 메뉴 1개만 낸 경우). 올릴 수 없거나 이미 `deep`이면 Phase 146 조건(뺀 메뉴 있음 또는 0개)일 때만 같은 등급으로 재생성합니다.
+
+#### 5) 기록 (`route`)
+- 워커 200 응답 `route`: `{tier, reason, decided_by, escalated_from?, price_lookup: "done"|"skipped"|"none"}`(2.6절 계약). 결정 노드를 쓰지 않은 실행·옛 워커는 `null`/없음.
+- Rust: `worker::parse_route`가 허용 값만 남깁니다(`tier`가 틀리면 버리고 결과는 받음, `reason` 80자). 로그 `AI worker route: tier=… decided_by=… escalated_from=… price_lookup=…`. 저장 결과 `menu_recommendations.result_json`에 메타데이터 키 `route`로 남기고(마이그레이션 없음 — 결과 파서는 모르는 키를 무시), API 응답 `usage_summary.route`(생성·단건·목록·`GET .../usage`의 `recent_runs`)로 보여 줍니다. `fast`·`stub` 결과와 워커 결과를 쓰지 못하고 `fast`로 넘어간 경우에는 없습니다.
+- `DECISION` 사용량은 Rust 가 다른 역할처럼 그대로 기록합니다(역할 허용 목록 없음, 상수 `TASK_DECISION`·라우팅 표만 추가).
+- 일별 등급 분포(진단 화면)는 등급이 집계 가능한 열이 아니어서 이번에는 넣지 않았습니다. 실행별 등급은 `/usage` 최근 실행에서 확인합니다.
+- **Rust `fast` 경로**: 바꾸지 않았습니다. `fast`는 가격 조사(`PRICE_RESEARCH`)를 합성 1회 **전에** 해야 그 결과가 합성된 가격에 반영되고, 합성 뒤에는 가격 후속 단계가 원래 없으며, 냉장고 재료만이면 이미 가격 조사를 건너뜁니다. 합성 뒤 부족 재료를 보고 다시 조사하려면 LLM 호출이 하나 더 필요해 비용이 늘어납니다.
 
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
@@ -526,3 +582,4 @@ flowchart LR
 | 2026-12-18 | Phase 147 — 요리했어요 `다시 시도`(및 앞선 시도가 연결 오류 뒤 동기화 못 한 경우)는 목록 동기화 먼저·실패하면 보내지 않음, 시트는 시작했을 때만 닫고 처리 중이면 `이미 처리 중이에요.`(4.4절), 추천 이유 줄 D-day를 냉장고 품목 이름·`matched_item_id`로 찾고 짧은 AI 재료 이름 표시(4.3절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase147Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
 | 2026-12-18 | Phase 149 — Phase 145 앱 연결: 설정 `못 먹는 재료` 하위 화면(안내 카드·입력/추가·지우기 칩·`N / 20개`·예시 칩·`마지막 수정`·`저장`, 서버와 같은 정리·20개/50자, 불러오기 실패 `다시 시도`·저장 실패 편집 유지·`422` 문구·나가기 확인, 회전·프로세스 종료 유지), 추천 조건 창 `못 먹는 재료 N개 적용 중` 바로가기, `이 메뉴로 요리했어요` 뒤 서버 기록(처리당 `Idempotency-Key`, 조용히 한 번 다시 시도 후 포기, `already_recorded` 성공, 서버 `menus` 위치), 서버 `reason_line` 우선(4.5절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase149Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AvoidIngredientsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
 | 2026-12-18 | Phase 146 — 추천 알고리즘을 LangGraph 워커 그래프 노드로(`prioritize_inventory → build_context → generate → verify_and_match → policy_filter → (재생성 1회) → rerank → explain`, 2.10절), 쓸 메뉴 2개 미만이면 뺀 이유를 알려 한 번만 재생성(마감 30초·LLM 호출 20회 상한 안), 워커 요청 `recent_menus`·`recently_cooked`·`avoid_ingredients`·재고 행 `urgency_score`·`opened`·`storage_type`, 응답 `reason_line`·`expiring_used_count`(Rust 가 다시 계산), 공유 매칭 표 `ingredient_rules.json`, 낱말·끝·앞 일치 오판 수정·부족→보유 85점 이상·필요량 확인·합계 차감, 운영 기본(워커 꺼짐) 유지 | `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/services/ingredient_match.py`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/schemas/menu_recommendation.py`, `server/src/ai/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/src/ai/agent.rs`, `server/src/ai/menu_history.rs` |
+| 2026-12-18 | Phase 148 — 워커 LangGraph 결정 노드 `route_decision`(2.11절: 규칙 표 6행, 등급 `lite`·`standard`·`deep`), 선택 결정 모델 `AI_DECISION_MODE=model`(재고 3~7개일 때만, `gemini_free` flash-lite → `openai_bulk`, 60토큰·8초, 실패하면 규칙, `task_role=DECISION`), 가격 조사를 `rerank` 뒤 `price_lookup` 분기로(최종 메뉴 부족 재료 최대 8개, 다이소 → Gemini 1회, 합계 재계산), 재생성을 한 등급 위로 1회, 응답 `route` → Rust 로그·`result_json` 메타데이터·`usage_summary.route`, 2.5절 `DECISION` 행, 2.6절 계약·2.10절 그림 갱신. Rust `fast` 변경 없음·일별 등급 분포 생략 | `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/services/ai_quota.py`, `legacy/fastapi-server/app/worker.py`, `server/src/ai/worker.rs`, `server/src/ai/agent.rs`, `server/src/ai/quota.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs`, `server/compose.prod.yml` |

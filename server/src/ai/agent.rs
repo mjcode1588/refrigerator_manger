@@ -2298,6 +2298,24 @@ pub async fn run_deepagents_via_worker(
     for n in &success.notices {
         ctx.add_notice(n);
     }
+    // Phase 148: 워커 결정 노드가 고른 실행 등급을 로그·저장 결과 메타데이터(`route`)에 남긴다.
+    if let Some(route) = &success.route {
+        let field = |k: &str| {
+            route
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("-")
+                .to_string()
+        };
+        tracing::info!(
+            "AI worker route: tier={} decided_by={} escalated_from={} price_lookup={}",
+            field("tier"),
+            field("decided_by"),
+            field("escalated_from"),
+            field("price_lookup")
+        );
+    }
+    ctx.worker_route = success.route.clone();
     let model_name = if success.synthesis_model.is_empty() {
         bucket_config(&settings, &bucket).model_name
     } else {

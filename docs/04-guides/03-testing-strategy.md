@@ -698,6 +698,18 @@ cd server && cargo test
 - **바뀐 기존 테스트**: `phase142_ai_algorithm.rs` 합계 기대값(옮긴 재료 최저가 차감: 가까운 마트 `9900`, 온라인 `7999`), `ai_menu_agent.rs` 기본 양념 반복을 `BASIC_PANTRY_STAPLES.iter()`로(표가 `LazyLock`).
 - **실행**: 서버 `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 447개. 워커 `ruff check .`, `AI_MENU_MODE=stub pytest tests/test_ai_worker.py tests/test_phase106_worker_env.py tests/ai/test_langgraph_pipeline.py tests/test_phase146_worker_graph.py`(70 + 5 + 88 = 163개).
 
+### 3.66 LangGraph 결정 노드 비용 최적화 테스트 (Phase 148, 워커 `tests/test_phase148_worker_route.py`·`server/src/ai/worker.rs`·`server/tests/ai_py_worker.rs`)
+
+- **워커 `test_phase148_worker_route.py`(39개, `AI_MENU_MODE=stub`, CI 워커 테스트 묶음 `test_*worker*.py`에 포함, LLM·Gemini·다이소는 모두 가짜)**:
+  - 결정 규칙: `decide_route` 규칙 표 12행(마감 60초 미만·버킷 `LOW`/`EXHAUSTED`·냉장고만+적음·검색 0+적음 → `lite`, 검색 2회+120초 → `deep`, 그 밖 `standard`, `price_research`), 애매함(재고 3~7개)·허용 등급, `route_features`(상태 사전에서 남은 요청·검색, `EXHAUSTED`면 0).
+  - 결정 모델(순수): 애매할 때만·`rules` 모드면 묻지 않음, 허용 밖 답·`None`·예외(시간 초과) → 규칙 + `(결정 모델 실패·규칙 사용)`, `deep` 불가면 모델이 `deep`을 골라도 규칙, 프롬프트 1200자 상한·답 읽기·`next_tier`·`TASK_DECISION`.
+  - 가격 조사: 부족 재료 중복 제거·가격 있는 것 제외·8개 상한, `apply_price_results` 빈 칸만 채우고 합계 재계산, 다이소 결과(MCP `content[].text` JSON)·Gemini 답(`재료 | 판매처 | 가격 | URL`) 읽기, 출처 없으면 `skipped`.
+  - 실제 LangGraph 컴파일(가짜 감독 에이전트·가짜 등급 생성): 노드에 `route_decision`·`price_lookup`, `lite` 프롬프트(검색 규칙 없음·가격 비워 두기), 가격 분기 탐(최종 메뉴 부족 재료만·중복 제거·합계)/건너뜀(`price_research` 없음·냉장고 재료만), 등급 올리기(`lite → standard` 1회, 두 번째도 부족하면 끝, 마감 부족이면 안 올림, `deep`은 그대로·뺀 메뉴가 있으면 `deep`으로 재생성).
+  - 워커 엔드포인트: `lite`(합성 1회·제한 시간·재시도 0·결정론적 링크·감독 에이전트 안 만듦), 짧은 마감 → `lite`·`price_lookup=none`, `deep`(감독 에이전트에 다이소·가격 도구 없음, 다이소로 찾은 재료는 Gemini에 묻지 않고 나머지만 `PRICE_RESEARCH` 1회, 가격·합계 채움), `standard`(`RECIPE_RESEARCH` → `SYNTHESIS`), 올리기(`SYNTHESIS` 2회·`escalated_from`), 호출 상한 1이면 올리지 않음·0이면 `AI_RECURSION_LIMIT`, 결정 모델 Gemini(`flash-lite`·60토큰·8초·`responseSchema`·재료 이름 없음, `DECISION` 사용량)·`openai_bulk`(가짜 `ChatOpenAI`, `DECISION` 사용량·`max_tokens=60`·재시도 0), 실패 4종(이상한 답·말뿐인 답·`GeminiError`·시간 초과) → 규칙, strict 한도·남은 요청 5회 미만·짧은 마감이면 묻지 않음.
+- **바뀐 워커 테스트**: `test_ai_worker.py`·`test_phase146_worker_graph.py`·`tests/ai/test_phase23_pipeline.py`는 감독 에이전트 경로를 보도록 `menu_graph.decide_route`를 `deep`으로 고정; 응답 키에 `route`, `deep` 감독 에이전트는 다이소·가격 도구 없음(`test_phase24_routing_pipeline.py`도), 다이소 마감 확인은 `price_lookup`의 다이소 클라이언트로.
+- **Rust**: `worker.rs` 단위 +1(`route` 정리 — 대소문자·공백, 모르는 키·틀린 등급 버림, `decided_by`/`price_lookup` 기본값, `reason` 80자), `quota.rs` 단위 +1(`DECISION` 라우팅 `gemini_free → openai_bulk`), `ai_py_worker.rs` +4(`DECISION`·`PRICE_RESEARCH` 사용량 기록·`ctx.worker_route`, 옛 워커·검증 실패 폴백이면 `route` 없음, API 생성·단건·`/usage` 최근 실행 `usage_summary.route`와 `DECISION` 행, `fast` 결과에는 `route` 없음). `phase112_ai.rs`·`ai_py_worker.rs` 가짜 `WorkerSuccess`에 `route: None`.
+- **실행**: 서버 `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 453개. 워커 `ruff check .`, `AI_MENU_MODE=stub pytest tests/test_ai_worker.py tests/test_phase106_worker_env.py tests/ai/test_langgraph_pipeline.py tests/test_phase146_worker_graph.py tests/test_phase148_worker_route.py`(65 + 5 + 5 + 88 + 39 = 202개, CI 워커 묶음 197개).
+
 ### 3.67 Phase 145 앱 연결 테스트 (Phase 149, `src/test`)
 
 - **`Phase149PoliciesTest`(23개, 순수 JVM)**: `AvoidIngredients`(앞뒤 공백·빈 값·대소문자 무시 중복 정리와 순서, 정리 뒤 20개 한도·`최대 20개까지 적을 수 있어요`, 50자·줄바꿈 검사, 추가 — 빈 입력·중복·너무 김·가득 참, 대소문자 무시 지우기, 예시 칩 숨김, `N / 20개`, 바뀜 확인·`저장` 켜짐 조건, 저장 문자열 왕복, `마지막 수정: 12월 18일` KST 날짜(자정 넘김·연말)·없거나 읽지 못하면 숨김), `AvoidIngredientsConditionLine`, `AvoidIngredientsState.savedFor`(다른 가구 값 숨김), `422` `avoid_ingredients` 검증 문구, `MenuReasonText`(서버 `reason_line` 우선·없거나 빈 값이면 Phase 143·147 줄), DTO `reason_line` 매핑, `CookedMenuIndex`(정렬된 목록을 넘겨도 서버 위치·같은 값 메뉴는 객체로 구분), `CookedMenuRecordRequest`(키 한 번), `CookedMenuRecordPolicy`(한 번만 다시, 404·400은 포기).
@@ -784,6 +796,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 148 반영(워커·서버)** — 3.66절 신설(워커 `tests/test_phase148_worker_route.py` 39개: 결정 규칙 표·결정 모델 대체·가격 조사 분기·등급 올리기 1회·호출 상한·`DECISION` 사용량·응답 `route`; 기존 워커 테스트는 `deep` 고정; 서버 `worker.rs`·`quota.rs` 단위 각 +1·`ai_py_worker.rs` +4). 서버 SQLite·PostgreSQL 각 453개, 워커 202개(5개 파일) 통과.
 - **2026-12-18**: **Phase 149 반영(Android)** — 3.67절 신설(`Phase149PoliciesTest` 23개: 못 먹는 재료 정리·한도·바뀜 확인·KST 날짜·422 문구, 서버 추천 이유 우선·DTO, 요리했어요 서버 메뉴 위치·키·다시 시도 판정, `Phase149RepositoryTest` 7개: MockWebServer `GET/PUT /menu-preferences`·요리했어요 `201`/`200`·`Idempotency-Key`). Android 854개.
 - **2026-12-18**: **Phase 146 반영(워커·서버)** — 3.65절 신설(워커 `tests/test_phase146_worker_graph.py` 88개: 노드 순수 함수·공유 매칭 표·오판 표·실제 LangGraph 컴파일과 재생성 1회 분기·확장 요청; 서버 `ingredient_match.rs` 단위 +5개·`phase146_langgraph_matching.rs` 7개·`ai_py_worker.rs` +1개, 합계 기대값 갱신). 서버 SQLite·PostgreSQL 각 447개, 워커 163개 통과.
 - **2026-12-18**: **Phase 147 반영(Android)** — 3.64절 신설(`Phase147PoliciesTest` 14개: 요리했어요 다시 시도 전 동기화 판정, 추천 이유 냉장고 품목 이름·`matched_item_id` D-day 찾기, 등록 기록 세션 세대 확인·잠금). Android 824개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/04-guides/03-testing-strategy.md`)

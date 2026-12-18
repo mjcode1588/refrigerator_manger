@@ -854,6 +854,10 @@ pub struct UsageSummary {
     pub search_calls: i64,
     pub models_used: Vec<String>,
     pub breakdown: Vec<UsageBreakdownEntry>,
+    /// Phase 148: Python 워커 결정 노드가 고른 실행 등급 `{tier, reason, decided_by, escalated_from?,
+    /// price_lookup}` (워커 결과일 때만, 저장 결과 메타데이터에서 읽음)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]

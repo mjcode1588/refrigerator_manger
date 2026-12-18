@@ -53,14 +53,19 @@ TASK_RECIPE_RESEARCH = "RECIPE_RESEARCH"
 TASK_PRICE_RESEARCH = "PRICE_RESEARCH"
 TASK_SYNTHESIS = "SYNTHESIS"
 TASK_REPAIR = "REPAIR"
+# Phase 148: 워커 결정 노드의 선택적 결정 모델 호출(AI_DECISION_MODE=model, 애매할 때만)
+TASK_DECISION = "DECISION"
 TASK_ROLES: tuple[str, ...] = (
     TASK_SUPERVISOR,
     TASK_RECIPE_RESEARCH,
     TASK_PRICE_RESEARCH,
     TASK_SYNTHESIS,
     TASK_REPAIR,
+    TASK_DECISION,
 )
 RESEARCH_ROLES = frozenset({TASK_RECIPE_RESEARCH, TASK_PRICE_RESEARCH})
+# 한도를 넘어도(non-strict) openai_bulk 로 계속하지 않는 선택 단계 (실패하면 건너뜀)
+OPTIONAL_ROLES = frozenset({TASK_DECISION})
 
 FREE_QUOTA_EXHAUSTED_CODE = "AI_FREE_QUOTA_EXHAUSTED"
 FREE_QUOTA_EXHAUSTED_MESSAGE = (
@@ -81,6 +86,8 @@ _AUTO_ROUTES: dict[str, list[str]] = {
     TASK_SUPERVISOR: [BUCKET_OPENAI_BULK],
     TASK_SYNTHESIS: [BUCKET_OPENAI_BULK, BUCKET_GEMINI_FREE],
     TASK_REPAIR: [BUCKET_OPENAI_PREMIUM, BUCKET_OPENAI_BULK],
+    # 가장 싼 버킷 먼저 (Gemini 무료 → openai_bulk)
+    TASK_DECISION: [BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK],
 }
 ROUTING_TABLE: dict[str, dict[str, list[str]]] = {
     "auto": _AUTO_ROUTES,
@@ -493,6 +500,8 @@ class AiUsageContext:
         self.notices: list[str] = []
         self.synthesis_model: str | None = None
         self.search_skipped = False
+        # Phase 148: 워커 결정 노드 결과(응답 `route`) — 그래프가 결정하지 않았으면 None
+        self.route_info: dict[str, Any] | None = None
         # Phase 66: 절대 마감 시각(time.monotonic 기준). None이면 전체 제한 없음(이전 동작).
         self.deadline: float | None = None
 
@@ -545,6 +554,7 @@ class AiUsageContext:
             and not self.strict
             and statuses[BUCKET_OPENAI_BULK].configured
             and task_role not in RESEARCH_ROLES
+            and task_role not in OPTIONAL_ROLES
         ):
             usable = [BUCKET_OPENAI_BULK]  # 운영자 명시 non-strict: 한도 초과 후에도 계속
         return usable

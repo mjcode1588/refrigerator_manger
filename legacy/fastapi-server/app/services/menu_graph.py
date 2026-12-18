@@ -19,9 +19,17 @@ final authority and re-verifies everything the worker returns:
 - `rerank`: selected-first, expiring coverage, Rust `reorder_for_repeats`
 - `explain`: `used_expiring_items`, `expiring_used_count`, Rust `build_reason_line`
 
-Phase 148 hooks: the state reserves `route` (a `route_decision` node can be inserted between
-`build_context` and `generate`) and price research can later move after `verify_and_match` as a
-conditional branch; node names are constants below.
+Phase 148 (cost optimization): a `route_decision` node between `build_context` and `generate`
+picks an execution tier (`lite` / `standard` / `deep`, `decide_route`, rules by default and an
+optional tiny decision model only for borderline cases), price research moved after `rerank` as the
+conditional `price_lookup` node (only for missing ingredients of the final menus), and the single
+regenerate runs one tier higher (`lite → standard → deep`). Without the Phase 148 callables the
+graph behaves exactly like Phase 146 (route stays `None`, every generation uses the supervisor).
+
+    START → prioritize_inventory → build_context → route_decision → generate → verify_and_match
+          → policy_filter → (regenerate once, one tier higher) | rerank
+          → (price research wanted · not fridge-only · missing ingredients) ? price_lookup
+          → explain → END
 """
 
 from __future__ import annotations
@@ -29,7 +37,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any, TypedDict
 
 from app.schemas.menu_recommendation import (
@@ -37,27 +46,33 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
+    PriceOption,
     RecommendedMenu,
 )
 from app.services import ingredient_match as im
 
 logger = logging.getLogger(__name__)
 
-# Node names (Phase 148 inserts `route_decision` between BUILD_CONTEXT and GENERATE).
+# Node names (Phase 148: `route_decision` between BUILD_CONTEXT and GENERATE, `price_lookup`
+# between RERANK and EXPLAIN).
 NODE_PRIORITIZE = "prioritize_inventory"
 NODE_BUILD_CONTEXT = "build_context"
+NODE_ROUTE = "route_decision"
 NODE_GENERATE = "generate"
 NODE_VERIFY = "verify_and_match"
 NODE_POLICY = "policy_filter"
 NODE_RERANK = "rerank"
+NODE_PRICE_LOOKUP = "price_lookup"
 NODE_EXPLAIN = "explain"
 GRAPH_NODES: tuple[str, ...] = (
     NODE_PRIORITIZE,
     NODE_BUILD_CONTEXT,
+    NODE_ROUTE,
     NODE_GENERATE,
     NODE_VERIFY,
     NODE_POLICY,
     NODE_RERANK,
+    NODE_PRICE_LOOKUP,
     NODE_EXPLAIN,
 )
 
@@ -99,7 +114,8 @@ class MenuGraphState(TypedDict, total=False):
     other_inventory: list[dict[str, Any]]
     context_rules: str
     avoid: list[str]
-    # Phase 148 예약: route_decision 결과 {"tier", "reason", "mode"}
+    # Phase 148: route_decision 결과 {"tier", "reason", "decided_by", "price_research",
+    # "price_lookup", "escalated_from"?} (결정 노드가 없으면 None — Phase 146 동작)
     route: dict[str, Any] | None
     # generate / verify / policy_filter (재생성 루프)
     generations: int
@@ -349,6 +365,341 @@ def build_context(
 
 
 # ---------------------------------------------------------------------------
+# route_decision (Phase 148)
+# ---------------------------------------------------------------------------
+
+TIER_LITE = "lite"
+TIER_STANDARD = "standard"
+TIER_DEEP = "deep"
+TIER_ORDER: tuple[str, ...] = (TIER_LITE, TIER_STANDARD, TIER_DEEP)
+DECIDED_BY_RULES = "rules"
+DECIDED_BY_MODEL = "model"
+DECISION_MODES = (DECIDED_BY_RULES, DECIDED_BY_MODEL)
+PRICE_LOOKUP_DONE = "done"
+PRICE_LOOKUP_SKIPPED = "skipped"
+PRICE_LOOKUP_NONE = "none"
+
+# 결정 규칙 기준값 (docs/03-features/05-ai-menu-recommendation.md 2.11절 표)
+# 마감까지 이보다 적게 남으면 lite (가격 조사도 하지 않음)
+ROUTE_LITE_MAX_SECONDS = 60.0
+# deep 은 마감까지 이만큼 남았을 때만
+ROUTE_DEEP_MIN_SECONDS = 120.0
+# 재고가 이 개수 이하면 "재료가 적음"
+ROUTE_FEW_ITEMS = 5
+# deep 에 필요한 Gemini 검색 남은 횟수 (레시피 + 가격)
+ROUTE_DEEP_MIN_SEARCHES = 2
+# 결정 모델(AI_DECISION_MODE=model)은 재고 수가 "적음" 기준 ±이 값 안일 때만(애매함) 묻는다
+ROUTE_BORDERLINE_ITEMS_MARGIN = 2
+# 이 상태인 버킷은 "한도 부족" (ai_quota.build_bucket_status 와 같은 의미)
+QUOTA_SHORT_STATES = frozenset({"LOW", "EXHAUSTED", "UNCONFIGURED"})
+# 결정 모델 프롬프트 상한(문자, 한국어·JSON 기준 약 400 토큰)
+DECISION_PROMPT_MAX_CHARS = 1200
+# 가격 조사: 최종 메뉴의 부족 재료 최대 개수, 마감까지 최소 남은 시간
+PRICE_LOOKUP_MAX_ITEMS = 8
+PRICE_LOOKUP_MIN_SECONDS = 20.0
+# 한 등급 올려 재생성할 때 마감까지 필요한 최소 시간
+ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 30.0, TIER_DEEP: 60.0}
+
+# ai_quota 버킷 이름 (DB 모듈을 끌어오지 않도록 문자열로 둔다)
+_BUCKET_OPENAI_BULK = "openai_bulk"
+_BUCKET_GEMINI_FREE = "gemini_free"  # ai_quota.BUCKET_GEMINI_FREE
+
+
+@dataclass(frozen=True)
+class RouteFeatures:
+    """Summary features for `decide_route` (no names, only counts and quota states)."""
+
+    inventory_count: int
+    selected_count: int
+    urgent_count: int
+    fridge_only: bool
+    needs_price: bool
+    exec_bucket_state: str = "AVAILABLE"
+    openai_bulk_state: str = "AVAILABLE"
+    gemini_requests_remaining: int = 0
+    gemini_searches_remaining: int = 0
+    seconds_left: float | None = None
+
+
+@dataclass(frozen=True)
+class RouteSettings:
+    decision_mode: str = DECIDED_BY_RULES
+
+
+@dataclass(frozen=True)
+class Route:
+    tier: str
+    reason: str
+    decided_by: str = DECIDED_BY_RULES
+    price_research: bool = False
+    borderline: bool = False
+    allowed: tuple[str, ...] = field(default=(TIER_LITE,))
+
+    def as_state(self) -> dict[str, Any]:
+        return {
+            "tier": self.tier,
+            "reason": self.reason,
+            "decided_by": self.decided_by,
+            "price_research": self.price_research,
+            "price_lookup": PRICE_LOOKUP_NONE,
+        }
+
+
+def _status_field(status: Any, name: str, default: Any) -> Any:
+    if status is None:
+        return default
+    if isinstance(status, Mapping):
+        return status.get(name, default)
+    return getattr(status, name, default)
+
+
+def route_features(
+    state: MenuGraphState,
+    *,
+    statuses: Mapping[str, Any],
+    exec_bucket: str,
+    seconds_left: float | None,
+) -> RouteFeatures:
+    """Features from the graph state and the per-bucket quota statuses (`AiQuotaBucketStatus`
+    or dicts with `status`/`requests_remaining`/`searches_remaining`)."""
+    ctx = state.get("request_context") or {}
+    inventory = list(state.get("inventory") or [])
+    fridge_only = bool(ctx.get("fridge_only"))
+    gemini = statuses.get(_BUCKET_GEMINI_FREE)
+    gemini_state = str(_status_field(gemini, "status", "UNCONFIGURED"))
+    gemini_usable = gemini_state in ("AVAILABLE", "LOW")
+    requests_left = _status_field(gemini, "requests_remaining", 0)
+    searches_left = _status_field(gemini, "searches_remaining", 0)
+    return RouteFeatures(
+        inventory_count=len(inventory),
+        selected_count=len(state.get("selected_inventory") or []),
+        urgent_count=sum(1 for r in inventory if is_expiring(r)),
+        fridge_only=fridge_only,
+        needs_price=not fridge_only,
+        exec_bucket_state=str(
+            _status_field(statuses.get(exec_bucket), "status", "AVAILABLE")
+        ),
+        openai_bulk_state=str(
+            _status_field(statuses.get(_BUCKET_OPENAI_BULK), "status", "AVAILABLE")
+        ),
+        gemini_requests_remaining=int(requests_left or 0) if gemini_usable else 0,
+        gemini_searches_remaining=int(searches_left or 0) if gemini_usable else 0,
+        seconds_left=seconds_left,
+    )
+
+
+def decide_route(features: RouteFeatures, settings: RouteSettings | None = None) -> Route:
+    """Rule table (cost 0). First matching row wins:
+
+    | # | 조건 | 등급 |
+    |---|---|---|
+    | 1 | 마감까지 < ROUTE_LITE_MAX_SECONDS(60초) | lite (가격 조사 없음) |
+    | 2 | 실행 버킷 또는 openai_bulk 가 LOW/EXHAUSTED | lite |
+    | 3 | 냉장고 재료만 · 재고 ≤ ROUTE_FEW_ITEMS(5) | lite |
+    | 4 | Gemini 검색 남은 횟수 0 · 재고 ≤ 5 | lite |
+    | 5 | 가격 비교 필요 · Gemini 검색 ≥ 2 · 마감까지 ≥ 120초 | deep |
+    | 6 | 그 밖 | standard |
+
+    `price_research` = 가격 비교 필요(냉장고 재료만이 아님) · 1번 행이 아님. `borderline`(결정
+    모델을 물을 수 있음) = 1·2번 행이 아니고 재고 수가 5 ± 2 안."""
+    del settings  # 기준값은 모듈 상수, 결정 방식은 decide_route_with_model 이 본다
+    f = features
+    if f.seconds_left is not None and f.seconds_left < ROUTE_LITE_MAX_SECONDS:
+        return Route(TIER_LITE, "마감이 가까워 간단히 생성")
+    if f.exec_bucket_state in QUOTA_SHORT_STATES or f.openai_bulk_state in QUOTA_SHORT_STATES:
+        return Route(TIER_LITE, "OpenAI 무료 한도가 적어 간단히 생성", price_research=f.needs_price)
+    deep_ok = (
+        f.needs_price
+        and f.gemini_searches_remaining >= ROUTE_DEEP_MIN_SEARCHES
+        and (f.seconds_left is None or f.seconds_left >= ROUTE_DEEP_MIN_SECONDS)
+    )
+    allowed = (TIER_LITE, TIER_STANDARD, TIER_DEEP) if deep_ok else (TIER_LITE, TIER_STANDARD)
+    borderline = abs(f.inventory_count - ROUTE_FEW_ITEMS) <= ROUTE_BORDERLINE_ITEMS_MARGIN
+    few = f.inventory_count <= ROUTE_FEW_ITEMS
+    if f.fridge_only and few:
+        tier, reason = TIER_LITE, "냉장고 재료만·재료가 적어 간단히 생성"
+    elif f.gemini_searches_remaining <= 0 and few:
+        tier, reason = TIER_LITE, "검색 한도가 없고 재료가 적어 간단히 생성"
+    elif deep_ok:
+        tier, reason = TIER_DEEP, "가격 비교가 필요하고 한도·시간이 넉넉해 깊게 조사"
+    else:
+        tier, reason = TIER_STANDARD, "레시피 검색 후 생성"
+    return Route(
+        tier,
+        reason,
+        price_research=f.needs_price,
+        borderline=borderline,
+        allowed=allowed,
+    )
+
+
+def decide_route_with_model(
+    features: RouteFeatures,
+    settings: RouteSettings,
+    ask_model: Callable[[RouteFeatures, tuple[str, ...]], str | None] | None = None,
+) -> Route:
+    """`AI_DECISION_MODE=model`: ask the decision model only for borderline rule results; any
+    failure, timeout or an answer outside the allowed tiers keeps the rule result."""
+    base = decide_route(features, settings)
+    if (
+        settings.decision_mode != DECIDED_BY_MODEL
+        or ask_model is None
+        or not base.borderline
+        or len(base.allowed) < 2
+    ):
+        return base
+    try:
+        answer = ask_model(features, base.allowed)
+    except Exception as exc:  # 결정 모델은 선택 사항 — 어떤 실패든 규칙 결과
+        logger.info("decision model failed (%s); using rule route", type(exc).__name__)
+        answer = None
+    if answer in base.allowed:
+        return replace(
+            base, tier=answer, reason="결정 모델이 고른 등급", decided_by=DECIDED_BY_MODEL
+        )
+    return replace(base, reason=f"{base.reason}(결정 모델 실패·규칙 사용)")
+
+
+def decision_prompt(features: RouteFeatures, allowed: tuple[str, ...]) -> str:
+    """Tiny decision-model prompt: summary features only (no names), capped."""
+    data = {
+        "items": features.inventory_count,
+        "selected": features.selected_count,
+        "urgent": features.urgent_count,
+        "fridge_only": features.fridge_only,
+        "price_compare": features.needs_price,
+        "searches_left": features.gemini_searches_remaining,
+        "seconds_left": None if features.seconds_left is None else int(features.seconds_left),
+        "allowed": list(allowed),
+    }
+    text = (
+        "냉장고 메뉴 추천 실행 등급을 고르세요. lite=LLM 1회(검색 없음, 가장 쌈), "
+        "standard=레시피 검색 1회+LLM 1회, deep=여러 단계 조사(느리고 비쌈). "
+        "재료가 적거나 단순하면 낮은 등급을 고르세요. "
+        f'allowed 중 하나만 JSON으로 답하세요: {{"tier": "..."}}\n{_dumps(data)}'
+    )
+    return text[:DECISION_PROMPT_MAX_CHARS]
+
+
+_JSON_OBJECT_RE = re.compile(r"\{[^{}]*\}")
+
+
+def parse_decision_answer(text: str | None, allowed: tuple[str, ...]) -> str | None:
+    """`{"tier": "..."}` (first JSON object in the text) → tier if allowed, else None."""
+    if not text:
+        return None
+    for match in _JSON_OBJECT_RE.finditer(text):
+        try:
+            data = json.loads(match.group(0))
+        except ValueError:
+            continue
+        tier = data.get("tier") if isinstance(data, dict) else None
+        if isinstance(tier, str) and tier.strip().lower() in allowed:
+            return tier.strip().lower()
+        return None
+    return None
+
+
+def next_tier(tier: str) -> str:
+    """lite → standard → deep (deep stays deep)."""
+    if tier not in TIER_ORDER:
+        return TIER_DEEP
+    return TIER_ORDER[min(TIER_ORDER.index(tier) + 1, len(TIER_ORDER) - 1)]
+
+
+def public_route(route: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Worker response `route` object (internal `price_research` flag left out)."""
+    if not route:
+        return None
+    out: dict[str, Any] = {
+        "tier": route.get("tier"),
+        "reason": route.get("reason"),
+        "decided_by": route.get("decided_by"),
+        "price_lookup": route.get("price_lookup") or PRICE_LOOKUP_NONE,
+    }
+    if route.get("escalated_from"):
+        out["escalated_from"] = route["escalated_from"]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# price_lookup (Phase 148, pure helpers; the lookup itself is a callable)
+# ---------------------------------------------------------------------------
+
+
+def price_key(name: str) -> str:
+    return "".join(str(name).split()).casefold()
+
+
+def _has_price(miss: MissingIngredient) -> bool:
+    return any(
+        o.price_krw is not None for o in [*miss.nearby_mart_options, *miss.online_shopping_options]
+    )
+
+
+def missing_price_names(
+    menus: list[RecommendedMenu], max_items: int = PRICE_LOOKUP_MAX_ITEMS
+) -> list[str]:
+    """Missing ingredients of the final menus that have no price yet (deduped, capped)."""
+    keys: set[str] = set()
+    out: list[str] = []
+    for menu in menus:
+        for miss in menu.missing_ingredients:
+            key = price_key(miss.name)
+            if not key or key in keys or _has_price(miss):
+                continue
+            keys.add(key)
+            out.append(miss.name.strip())
+            if len(out) >= max_items:
+                return out
+    return out
+
+
+def apply_price_results(
+    menus: list[RecommendedMenu], results: Mapping[str, list[PriceOption]]
+) -> list[RecommendedMenu]:
+    """Fill empty price option lists from the lookup (`results` keyed by `price_key`) and
+    recompute the per-menu totals with `verify_price_options`."""
+    if not results:
+        return list(menus)
+    out: list[RecommendedMenu] = []
+    for menu in menus:
+        changed = False
+        missing: list[MissingIngredient] = []
+        for miss in menu.missing_ingredients:
+            options = results.get(price_key(miss.name)) or []
+            nearby = [o for o in options if o.channel != "ONLINE_SHOPPING"]
+            online = [o for o in options if o.channel == "ONLINE_SHOPPING"]
+            update: dict[str, Any] = {}
+            if nearby and not any(o.price_krw is not None for o in miss.nearby_mart_options):
+                update["nearby_mart_options"] = [*nearby, *miss.nearby_mart_options]
+            if online and not any(o.price_krw is not None for o in miss.online_shopping_options):
+                update["online_shopping_options"] = [*online, *miss.online_shopping_options]
+            if update:
+                changed = True
+                miss = miss.model_copy(update=update)
+            missing.append(miss)
+        if not changed:
+            out.append(menu)
+            continue
+        checked, nearby_total, online_total = verify_price_options(missing)
+        out.append(
+            menu.model_copy(
+                update={
+                    "missing_ingredients": checked,
+                    "estimated_missing_cost_nearby_krw": nearby_total
+                    if nearby_total is not None
+                    else menu.estimated_missing_cost_nearby_krw,
+                    "estimated_missing_cost_online_krw": online_total
+                    if online_total is not None
+                    else menu.estimated_missing_cost_online_krw,
+                }
+            )
+        )
+    return out
+
+
+# ---------------------------------------------------------------------------
 # generate (prompt only; the supervisor call lives in the node)
 # ---------------------------------------------------------------------------
 
@@ -376,8 +727,14 @@ def regenerate_feedback(
 
 
 def build_generate_prompt(
-    state: MenuGraphState, *, rules_text: str, feedback: str | None = None
+    state: MenuGraphState,
+    *,
+    rules_text: str,
+    feedback: str | None = None,
+    defer_prices: bool = False,
 ) -> str:
+    """`defer_prices` (Phase 148): price research runs later only for the final menus' missing
+    ingredients (`price_lookup`), so the model leaves price options empty."""
     ctx = state["request_context"]
     fridge_only = bool(ctx.get("fridge_only"))
     if fridge_only:
@@ -385,6 +742,15 @@ def build_generate_prompt(
             "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 "
             "2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, "
             "사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요."
+        )
+        market_line = ""
+    elif defer_prices:
+        task_text = (
+            "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
+            "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료(이름·필요량·분류)를 "
+            "정리해 주세요. 부족한 재료의 가격 선택지(nearby_mart_options·"
+            "online_shopping_options)와 예상 비용은 비워 두세요(가격은 메뉴를 고른 뒤 따로 "
+            "조사합니다)."
         )
         market_line = ""
     else:
@@ -722,14 +1088,18 @@ def should_regenerate(
     round_rejections: list[dict[str, Any]],
     raw_menu_count: int,
     budget_ok: bool,
+    escalatable: bool = False,
 ) -> bool:
     """Conditional edge after `policy_filter`: one more `generate` only when fewer than
     `MIN_USABLE_MENUS` menus are usable, this round rejected something (or produced nothing),
-    no regenerate has run yet and the deadline / LLM-call budget allows it."""
+    no regenerate has run yet and the deadline / LLM-call budget allows it.
+
+    Phase 148: when the retry can run one tier higher (`escalatable`), too few menus is enough
+    on its own (a cheap tier that produced one menu gets one upgraded retry)."""
     return (
         kept_count < MIN_USABLE_MENUS
         and generations <= MAX_REGENERATIONS
-        and (bool(round_rejections) or raw_menu_count == 0)
+        and (bool(round_rejections) or raw_menu_count == 0 or escalatable)
         and budget_ok
     )
 
@@ -869,22 +1239,55 @@ def explain(menus: list[RecommendedMenu], inventory: list[dict[str, Any]]) -> li
 # ---------------------------------------------------------------------------
 
 
+PromptBuilder = Callable[[bool], str]
+TierGenerator = Callable[[str, PromptBuilder], MenuRecommendationAgentOutput]
+PriceLookup = Callable[[list[str]], tuple[dict[str, list[PriceOption]], str]]
+
+
 def compile_menu_graph(
     *,
     invoke_supervisor: Callable[[str], MenuRecommendationAgentOutput],
-    rules_text_for: Callable[[bool, bool], str],
+    rules_text_for: Callable[..., str],
     max_inventory_items: int,
     can_regenerate: Callable[[], bool] | None = None,
     verify_youtube: Callable[[list[RecommendedMenu]], list[RecommendedMenu]] | None = None,
+    decide: Callable[[MenuGraphState], dict[str, Any]] | None = None,
+    generate_for_tier: TierGenerator | None = None,
+    price_lookup: PriceLookup | None = None,
+    can_escalate: Callable[[str], bool] | None = None,
 ) -> Any:
-    """Compile the Phase 146 StateGraph (lazy langgraph import).
+    """Compile the Phase 146/148 StateGraph (lazy langgraph import).
 
     - `invoke_supervisor(prompt)` runs the DeepAgents supervisor and parses its output.
-    - `rules_text_for(fridge_only, has_selected)` returns the Phase 23 prompt rules.
+    - `rules_text_for(fridge_only, has_selected[, web_search])` returns the Phase 23 prompt rules.
     - `can_regenerate()` reports whether the deadline / LLM-call budget allows one more pass.
     - `verify_youtube(menus)` applies the YouTube check (the worker leaves it to Rust).
+    - Phase 148: `decide(state)` returns the route dict (None → route stays as given, Phase 146
+      behaviour); `generate_for_tier(tier, build_prompt)` runs `lite`/`standard` (`deep` and the
+      no-route case use `invoke_supervisor`); `price_lookup(names)` returns
+      `({price_key: [PriceOption]}, "done"|"skipped")`; `can_escalate(next_tier)` reports whether
+      the deadline allows a retry one tier higher.
     """
     from langgraph.graph import END, START, StateGraph
+
+    def node_route(state: MenuGraphState) -> dict[str, Any]:
+        if decide is None:
+            return {"route": state.get("route")}
+        return {"route": decide(state)}
+
+    def tiered(state: MenuGraphState) -> bool:
+        route = state.get("route")
+        return generate_for_tier is not None and bool(route) and bool(route.get("tier"))
+
+    def escalation_target(state: MenuGraphState) -> str | None:
+        route = state.get("route") or {}
+        tier = route.get("tier")
+        if not tiered(state) or tier == TIER_DEEP or route.get("escalated_from"):
+            return None
+        target = next_tier(str(tier))
+        if can_escalate is not None and not can_escalate(target):
+            return None
+        return target
 
     def node_prioritize(state: MenuGraphState) -> dict[str, Any]:
         out = prioritize_inventory(state.get("inventory") or [], state["request_context"])
@@ -928,14 +1331,37 @@ def compile_menu_graph(
             feedback = regenerate_feedback(
                 list(state.get("rejections") or []), [m.title for m in kept], repeats
             )
-        prompt = build_generate_prompt(
-            state,
-            rules_text=rules_text_for(
-                bool(ctx.get("fridge_only")), bool(state.get("selected_inventory"))
-            ),
-            feedback=feedback,
-        )
-        return {"raw_output": invoke_supervisor(prompt), "generations": generations + 1}
+        fridge_only = bool(ctx.get("fridge_only"))
+        has_selected = bool(state.get("selected_inventory"))
+        if not tiered(state):
+            prompt = build_generate_prompt(
+                state,
+                rules_text=rules_text_for(fridge_only, has_selected),
+                feedback=feedback,
+            )
+            return {"raw_output": invoke_supervisor(prompt), "generations": generations + 1}
+
+        route = dict(state.get("route") or {})
+        if generations > 0:
+            target = escalation_target(state)
+            if target is not None:
+                logger.info("route: regenerate escalates %s -> %s", route.get("tier"), target)
+                route = {**route, "tier": target, "escalated_from": route.get("tier")}
+        tier = str(route["tier"])
+
+        def build_prompt(web_search: bool) -> str:
+            return build_generate_prompt(
+                state,
+                rules_text=rules_text_for(fridge_only, has_selected, web_search),
+                feedback=feedback,
+                defer_prices=True,
+            )
+
+        if tier == TIER_DEEP or generate_for_tier is None:
+            raw = invoke_supervisor(build_prompt(True))
+        else:
+            raw = generate_for_tier(tier, build_prompt)
+        return {"raw_output": raw, "generations": generations + 1, "route": route}
 
     def node_verify(state: MenuGraphState) -> dict[str, Any]:
         raw = state.get("raw_output")
@@ -988,8 +1414,29 @@ def compile_menu_graph(
             round_rejections=list(state.get("round_rejections") or []),
             raw_menu_count=len(raw.menus) if raw is not None else 0,
             budget_ok=can_regenerate() if can_regenerate is not None else True,
+            escalatable=escalation_target(state) is not None,
         )
         return NODE_GENERATE if regenerate else NODE_RERANK
+
+    def wants_price_lookup(state: MenuGraphState) -> bool:
+        route = state.get("route") or {}
+        return (
+            price_lookup is not None
+            and bool(route.get("price_research"))
+            and not bool(state["request_context"].get("fridge_only"))
+            and bool(missing_price_names(list(state.get("kept_menus") or [])))
+        )
+
+    def route_after_rerank(state: MenuGraphState) -> str:
+        return NODE_PRICE_LOOKUP if wants_price_lookup(state) else NODE_EXPLAIN
+
+    def node_price_lookup(state: MenuGraphState) -> dict[str, Any]:
+        assert price_lookup is not None
+        menus = list(state.get("kept_menus") or [])
+        names = missing_price_names(menus)
+        results, status = price_lookup(names)
+        route = {**(state.get("route") or {}), "price_lookup": status}
+        return {"kept_menus": apply_price_results(menus, results), "route": route}
 
     def node_rerank(state: MenuGraphState) -> dict[str, Any]:
         ctx = state["request_context"]
@@ -1030,19 +1477,27 @@ def compile_menu_graph(
     builder = StateGraph(MenuGraphState)
     builder.add_node(NODE_PRIORITIZE, node_prioritize)
     builder.add_node(NODE_BUILD_CONTEXT, node_build_context)
+    builder.add_node(NODE_ROUTE, node_route)
     builder.add_node(NODE_GENERATE, node_generate)
     builder.add_node(NODE_VERIFY, node_verify)
     builder.add_node(NODE_POLICY, node_policy)
     builder.add_node(NODE_RERANK, node_rerank)
+    builder.add_node(NODE_PRICE_LOOKUP, node_price_lookup)
     builder.add_node(NODE_EXPLAIN, node_explain)
     builder.add_edge(START, NODE_PRIORITIZE)
     builder.add_edge(NODE_PRIORITIZE, NODE_BUILD_CONTEXT)
-    builder.add_edge(NODE_BUILD_CONTEXT, NODE_GENERATE)
+    builder.add_edge(NODE_BUILD_CONTEXT, NODE_ROUTE)
+    builder.add_edge(NODE_ROUTE, NODE_GENERATE)
     builder.add_edge(NODE_GENERATE, NODE_VERIFY)
     builder.add_edge(NODE_VERIFY, NODE_POLICY)
     builder.add_conditional_edges(
         NODE_POLICY, route_after_policy, {NODE_GENERATE: NODE_GENERATE, NODE_RERANK: NODE_RERANK}
     )
-    builder.add_edge(NODE_RERANK, NODE_EXPLAIN)
+    builder.add_conditional_edges(
+        NODE_RERANK,
+        route_after_rerank,
+        {NODE_PRICE_LOOKUP: NODE_PRICE_LOOKUP, NODE_EXPLAIN: NODE_EXPLAIN},
+    )
+    builder.add_edge(NODE_PRICE_LOOKUP, NODE_EXPLAIN)
     builder.add_edge(NODE_EXPLAIN, END)
     return builder.compile()

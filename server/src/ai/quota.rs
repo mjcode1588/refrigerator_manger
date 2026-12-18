@@ -40,6 +40,9 @@ pub const TASK_RECIPE_RESEARCH: &str = "RECIPE_RESEARCH";
 pub const TASK_PRICE_RESEARCH: &str = "PRICE_RESEARCH";
 pub const TASK_SYNTHESIS: &str = "SYNTHESIS";
 pub const TASK_REPAIR: &str = "REPAIR";
+/// Phase 148: Python 워커 결정 노드의 선택적 결정 모델 호출(`AI_DECISION_MODE=model`). Rust 는 직접 쓰지 않고
+/// 워커가 보고한 사용량을 이 역할로 기록한다.
+pub const TASK_DECISION: &str = "DECISION";
 /// Phase 56: 시간 초과로 실제 사용량을 받지 못한 호출을 예약 추정치로 기록할 때 쓰는 역할.
 pub const TASK_TIMEOUT_ESTIMATE: &str = "TIMEOUT_ESTIMATE";
 
@@ -67,6 +70,8 @@ pub fn routing_table(preference: &str, task_role: &str) -> &'static [&'static st
     match (preference, task_role) {
         (_, TASK_RECIPE_RESEARCH) | (_, TASK_PRICE_RESEARCH) => &[G, B],
         (_, TASK_SUPERVISOR) => &[B],
+        // Phase 148: 가장 싼 버킷 먼저 (워커 결정 모델과 같은 순서)
+        (_, TASK_DECISION) => &[G, B],
         ("gemini_free", TASK_SYNTHESIS) => &[G, B],
         ("balanced_premium", TASK_SYNTHESIS) => &[P, B, G],
         (_, TASK_SYNTHESIS) => &[B, G],
@@ -578,6 +583,8 @@ pub struct AiUsageContext {
     pub deadline: Option<tokio::time::Instant>,
     /// Phase 112: OpenAI `429 insufficient_quota` 를 받음 → 이번 실행의 나머지 OpenAI 호출을 건너뜀.
     pub openai_insufficient_quota: bool,
+    /// Phase 148: 워커 결정 노드가 고른 실행 등급(`route`, 정리한 값). 워커 결과를 쓴 경우에만 채운다.
+    pub worker_route: Option<serde_json::Value>,
     /// Phase 56: 아직 해제되지 않은 예약. 작업이 제한 시간으로 중단되면 이 목록을 정산한다.
     held: std::sync::Mutex<Vec<Reservation>>,
 }
@@ -641,6 +648,7 @@ impl AiUsageContext {
             search_skipped: false,
             deadline: None,
             openai_insufficient_quota: false,
+            worker_route: None,
             held: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -933,6 +941,7 @@ pub fn summarize_entries(entries: &[UsageEntry]) -> UsageSummary {
         search_calls: groups.iter().map(|g| g.search_calls).sum(),
         models_used: models,
         breakdown: groups,
+        route: None,
     }
 }
 
@@ -999,6 +1008,17 @@ pub async fn cleanup_expired_ai_usage_logs_with(db: &Db, retention_days: i64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decision_role_routes_cheapest_bucket_first() {
+        for pref in PROVIDER_PREFERENCES {
+            assert_eq!(
+                routing_table(pref, TASK_DECISION),
+                &[BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK]
+            );
+        }
+        assert!(!is_research_role(TASK_DECISION));
+    }
 
     fn all_keys() -> Settings {
         Settings {
