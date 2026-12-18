@@ -197,16 +197,23 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
   },
   "household_id": 1,
   "recommendation_id": 10,                   // null 가능
-  "deadline_seconds": 115                    // Phase 66, 선택 — 워커 마감(초, 0 초과). 없으면 기본 마감 2 × AI_MENU_TIMEOUT_SECONDS(Phase 124)
+  "deadline_seconds": 115,                   // Phase 66, 선택 — 워커 마감(초, 0 초과). 없으면 기본 마감 2 × AI_MENU_TIMEOUT_SECONDS(Phase 124)
+  "recent_menus": ["김치찌개"],               // Phase 146, 선택(기본 []) — 최근 7일 추천 메뉴 이름(최근 것부터, 최대 15개)
+  "recently_cooked": ["된장국"],              // Phase 146, 선택(기본 []) — 3일 안 `요리했어요` 메뉴 이름
+  "avoid_ingredients": ["새우", "땅콩"]       // Phase 146, 선택(기본 []) — 가구 저장 + 요청 제외 재료를 합친 전체(가구 저장분 먼저)
 }
+// Phase 146: inventory 행에는 선택 필드 "urgency_score"(Rust 긴급도 점수), "opened"(개봉 묶음 있음, 기본 false),
+// "storage_type"(보관 장소 유형, null 가능)이 더 붙는다. 목록은 각 100개·이름 300자까지(넘으면 422). 옛 워커는 모르는 필드를 무시한다.
 // 200 응답
 {
   "output": { /* MenuRecommendationAgentOutput (Rust AgentOutput 과 동일 스키마) */ },
   "synthesis_model": "gpt-5.6-luna",
   "usage": [ {"provider": "openai_bulk", "model_name": "gpt-5.6-luna", "task_role": "SUPERVISOR",
               "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "search_calls": 0} ],
-  "notices": []
+  "notices": []                              // Phase 146: 그래프가 만든 안내(못 먹는 재료로 뺀 메뉴 등) 포함
 }
+// Phase 146: output.menus[] 에 선택 필드 "reason_line"(40자)·"expiring_used_count" 가 올 수 있다. Rust 는 받아 두기만 하고
+// Phase 142·145 규칙으로 다시 검증·계산해 덮어쓴다(Rust 가 최종 권한자).
 // 오류 응답: 기존 에러 포맷 {"error": {"code", "message", "details"}} + 해당 HTTP 상태 코드.
 // 실패하더라도 이미 소비된 사용량은 error.details.usage (위 usage 와 동일 형식)로 반환한다.
 ```
@@ -261,12 +268,13 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **금지 쌍**(한쪽이 앞 말만, 다른 쪽이 뒷 말을 품으면 다른 재료): `파/양파`, `파/파프리카`, `고추/고추장`, `고추/고춧가루`, `고추/고추가루`, `고추/고추기름`, `고추/고추냉이`, `간장/된장`, `간장/고추장`, `마늘/마늘종`, `배추/배추김치`, `감자/감자전분`, `오이/오이지`, `멸치/멸치액젓`, `새우/새우젓`, `참치/참치액`.
 - **점수**: 같은 이름 100, 동의어 95, (금지 쌍이면 불일치), 한쪽의 낱말이 다른 쪽 전체와 같음 85(`계란`↔`유정란 계란 15구`), 상위⊃하위 80, 짧은 쪽(2글자 이상)이 긴 쪽 끝과 같음 70(`두부`↔`부침두부`, `고추`↔`청양고추`), 짧은 쪽(2글자 이상)이 긴 쪽 앞과 같고 나머지가 가공품 꼬리(`장`·`가루`·`소스`·`즙`·`액`·`젓`·`분말`·`김치`·`기름`·`청`·`잼`·`전분`·`종`·`식초`·`식빵`·`맛`·`칩`·`과자`·`지`·`엿`)로 시작하지 않음 60. 한 글자 재료(`파`·`무`)는 부분 일치하지 않습니다. 가장 높은 점수, 같으면 재고 앞(긴급도순) 품목을 고릅니다.
 - **LLM `matched_item_id`**: 이름이 어울릴 때만 받습니다(점수가 있거나, 금지 쌍이 아니고 흔한 말 `고기`·`가루`·`소스`·`기름`·`김치`·`양념`이 아닌 2글자를 함께 품음). 아니면 이름으로 다시 맞춥니다.
+- **Phase 146 수정**: 표는 `server/src/ai/ingredient_rules.json`(Python 워커 사본과 같음)으로 옮겼고, 낱말 일치·끝 일치·앞부분 일치 오판과 부족 재료 재매칭을 보수화했습니다(2.10절 3)·4)). 아래 60점 가공품 꼬리 목록과 재매칭 규칙은 Phase 142 당시 내용입니다.
 - **부족 재료 재매칭(일반 모드)**: `missing_ingredients` 중 냉장고에 맞는 품목이 있으면 보유 재료(`matched_item_id` 포함)로 옮기고(이미 같은 품목을 쓰면 중복 추가하지 않음), 하나라도 옮기면 `estimated_missing_cost_nearby_krw`·`estimated_missing_cost_online_krw`를 LLM 합계 대신 남은 재료의 가격 선택지 최저가 합으로 다시 계산합니다(가격이 없으면 `null`). 옮긴 것이 없으면 기존 규칙(LLM 합계, 없으면 계산값). 보유 수량이 레시피에 모자란지는 보지 않습니다.
 - **냉장고 전용 모드**: 같은 규칙으로 맞추므로 `고추`가 `고추장`에, `파`가 `양파`에 맞춰져 통과하던 메뉴는 빠집니다.
 
 ### 2.9 AI 추천 알고리즘 2: 반복 회피·추천 이유·못 먹는 재료·요리했어요 기록 (Phase 145)
 
-Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래를 차례로 적용합니다(`server/src/ai/menu_history.rs`의 작은 순수 함수 — `merge_avoid_ingredients`·`filter_excluded_menus`·`reorder_for_repeats`·`build_reason_line`, 묶음 `apply_menu_history`). `fast`·`stub`·워커(`deepagents`) 결과 모두 같은 단계를 거치며, Rust 가 최종 검증자입니다. Python 워커 요청 본문은 이번 단계에서 바꾸지 않았습니다(Phase 146에서 LangGraph 워커 그래프로 옮기며 워커 요청에 최근 메뉴·못 먹는 재료를 넣을 예정).
+Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래를 차례로 적용합니다(`server/src/ai/menu_history.rs`의 작은 순수 함수 — `merge_avoid_ingredients`·`filter_excluded_menus`·`reorder_for_repeats`·`build_reason_line`, 묶음 `apply_menu_history`). `fast`·`stub`·워커(`deepagents`) 결과 모두 같은 단계를 거치며, Rust 가 최종 검증자입니다. (Phase 146) 워커 요청에도 최근 메뉴·요리 기록·못 먹는 재료를 실어 워커 LangGraph 그래프가 같은 규칙을 먼저 적용합니다(2.10절).
 
 #### 1) 최근 메뉴 반복 회피
 - **읽기**(`load_recent_menu_titles`): 가구의 최근 7일 성공(`SUCCEEDED`, 이전 `NULL` 포함) 추천 30건(지금 만드는 추천 제외)의 메뉴 이름을 최근 추천부터·추천 안 메뉴 순서대로 모아, 정규화 이름 기준 중복을 빼고 **최대 15개**. `요리했어요` 기록 중 최근 3일 것(`load_recent_cooked_titles`)도 함께 읽습니다.
@@ -281,11 +289,59 @@ Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래�
 #### 3) 가구 못 먹는 재료 저장·강제 제외
 - **저장**: `household_menu_preferences.avoid_ingredients`(마이그레이션 `0019_add_menu_prefs_cooked`). `GET/PUT /households/{id}/menu-preferences`, 가구 구성원 누구나 읽고 쓰기(구성원이 아니면 `403`). PUT 은 앞뒤 공백 제거(Phase 109 정규화)·빈 값 버림·대소문자 무시 중복 제거 뒤 **최대 20개, 각 50자, 한 줄** — 어기면 `422 VALIDATION_ERROR`(`loc: ["body","avoid_ingredients", i]`).
 - **합치기**(`merge_avoid_ingredients`): 가구 저장분을 앞에, 요청 `exclude_ingredients`를 뒤에 두고 같은 규칙으로 중복 제거. 전체는 프롬프트 규칙 `- 못 먹는 재료(알레르기·기피, 절대 사용 금지): [...]`와 결과 검증에 쓰고, 프롬프트의 요청 조건 JSON(`exclude_ingredients`)에는 요청 스키마 상한(20개)까지만(가구 저장분 먼저) 싣습니다. 저장하는 `request_context_json`은 앱이 보낸 요청 그대로입니다. 워커 요청은 원래 요청 그대로(Phase 146 예정).
-- **결과 검증**(`filter_excluded_menus`): 메뉴의 보유 재료 이름(맞춘 냉장고 품목 이름 포함)·부족 재료·양념 중 하나라도 못 먹는 재료와 Phase 142 매칭 점수가 있으면(같음·동의어·상위→하위·끝/앞 일치, **금지 쌍은 다른 재료** — `파` 제외는 `양파` 메뉴를 빼지 않음) 그 메뉴를 뺍니다. 뺀 메뉴가 있으면 `fallback_notice`에 `못 먹는 재료(새우, 땅콩)가 들어간 메뉴 N개를 뺐어요`(재료 3개·각 20자, 넘으면 `외 K개`). 모두 빠지면 기존 `메뉴 없음` 처리(`422 NO_MENU_FOUND`/`NO_FRIDGE_ONLY_MENU_FOUND`, `FAILED` 기록, 한도 미차감).
+- **결과 검증**(`filter_excluded_menus`): 메뉴의 보유 재료 이름(맞춘 냉장고 품목 이름 포함)·부족 재료·양념 중 하나라도 못 먹는 재료와 Phase 142 매칭 점수가 있거나 (Phase 146 `avoid_hit`) 2글자 이상 못 먹는 재료(동의어 포함)를 이름이 품으면(`땅콩` ↔ `땅콩버터`, 금지 쌍 제외)(같음·동의어·상위→하위·끝/앞 일치, **금지 쌍은 다른 재료** — `파` 제외는 `양파` 메뉴를 빼지 않음) 그 메뉴를 뺍니다. 뺀 메뉴가 있으면 `fallback_notice`에 `못 먹는 재료(새우, 땅콩)가 들어간 메뉴 N개를 뺐어요`(재료 3개·각 20자, 넘으면 `외 K개`). 모두 빠지면 기존 `메뉴 없음` 처리(`422 NO_MENU_FOUND`/`NO_FRIDGE_ONLY_MENU_FOUND`, `FAILED` 기록, 한도 미차감).
 
 #### 4) 요리했어요 기록
 - `POST /households/{id}/menu-recommendations/{rid}/menus/{index}/cooked`(본문 없음): 가구 구성원, 추천이 그 가구의 성공 추천이고 `index`(0부터) 메뉴가 있어야 합니다. `menu_cooked_events`에 (가구·추천·메뉴 번호·메뉴 이름·정규화 이름·KST 날짜·누른 사람·시각)을 넣고 `201`. 같은 가구·같은 정규화 메뉴 이름·같은 KST 날짜 기록이 이미 있으면 새로 넣지 않고 그 기록을 `200`(`already_recorded: true`)으로 돌려줍니다(가구 잠금 `MenuCooked` + 유니크 인덱스). `Idempotency-Key` 머리글도 받습니다(Phase 137 생성 요청 중복 방지 경로에 추가).
 - 보존: 180일 지난 기록은 주기 정리 작업이 500행씩 지웁니다. 반복 회피(위 1)에서 3일 안 기록을 씁니다.
+
+### 2.10 추천 알고리즘을 LangGraph 그래프로 (Python 워커, Phase 146)
+
+추천 알고리즘 단계를 Python AI 워커의 LangGraph 그래프 노드로 옮겼습니다(`legacy/fastapi-server/app/services/menu_graph.py`, 매칭 `app/services/ingredient_match.py`). Rust 는 계속 인증·한도·DB·최종 검증 권한자이자 `fast` 대체 경로이며, 워커가 꺼져 있어도(기본) Rust `fast`가 같은 규칙(Phase 142·145 + 아래 매칭 수정)을 적용합니다. 워커(`py-ai` 프로필) 운영 기본값은 꺼짐 그대로이고, 켜는 것은 사용자 결정입니다.
+
+#### 1) 그래프 모양
+
+```mermaid
+flowchart LR
+  S((START)) --> P[prioritize_inventory]
+  P --> C[build_context]
+  C --> G[generate]
+  G --> V[verify_and_match]
+  V --> F[policy_filter]
+  F -- "쓸 메뉴 < 2 · 뺀 메뉴 있음(또는 0개) · 재생성 0회 · 마감/호출 여유" --> G
+  F -- 그 밖 --> R[rerank]
+  R --> E[explain]
+  E --> X((END))
+```
+
+| 노드 | 하는 일 (순수 함수) | Rust 대응 |
+|---|---|---|
+| `prioritize_inventory` | 긴급도 점수(행의 `urgency_score`, 없으면 계산)·정렬, 기한 지난 품목 분리(고른 품목 유지)·안내, `prioritize_expiring=false`면 종류 고르게 | `urgency_score`·`sort_by_urgency`·`partition_expired`·`expired_items_notice`·`balance_by_category` |
+| `build_context` | 고른 재료/그 외 재고(행에 `urgent`·`opened`), 못 먹는 재료(요청 필드 + 요청 `exclude_ingredients` 합침), 프롬프트 규칙 `최근 추천한 메뉴(피하기)`·`못 먹는 재료(알레르기·기피, 절대 사용 금지)` 같은 문구 | `compact_row`·`menu_history_prompt_rules` |
+| `generate` | 기존 DeepAgents 감독 에이전트 호출(프롬프트에 위 문맥), 재생성이면 뺀 이유를 덧붙임 | — |
+| `verify_and_match` | 공유 매칭 표로 재매칭, LLM `matched_item_id` 이름 확인, 기본 양념 16종, 부족→보유(85점 이상·필요량 확인)·합계 재계산, URL 정리, 냉장고 밖 재료 기록 | `verify_and_match_output` |
+| `policy_filter` | 냉장고 전용 위반(냉장고 밖 재료·냉장고 품목 없음)·못 먹는 재료(`avoid_hit`) 메뉴 제외, 뺀 이유 기록, 재생성 차례에서는 앞 차례에서 고른 메뉴와 같은 이름 건너뜀 | 검증의 냉장고 전용 제외·`excluded_hit` |
+| `rerank` | 고른 재료 많이 쓴 메뉴 → 임박 재료 활용 점수(`prioritize_expiring`) → 반복 등급(최근 추천 1·3일 안 요리 2) 안정 정렬, 고른 재료 대체 안내 | 검증 정렬·`reorder_for_repeats` |
+| `explain` | `used_expiring_items`·`expiring_used_count`(D≤3 맞춘 품목), `reason_line`(40자), 못 먹는 재료 안내를 `notices`로 | `build_reason_line`·`excluded_menus_notice` |
+
+- **상태**: `TypedDict`(`MenuGraphState`). Phase 148 용 `route`(결정 노드 결과)를 예약해 두었고, `route_decision` 노드는 `build_context`와 `generate` 사이에, 가격 조사는 `verify_and_match` 뒤 조건 분기로 넣을 수 있게 노드 이름을 상수로 두었습니다.
+- **무거운 라이브러리**: `langgraph`는 그래프를 컴파일할 때(`compile_menu_graph`)만 가져옵니다. 노드 함수는 LangGraph·LLM 없이 테스트합니다.
+
+#### 2) 조건 분기 재생성 (최대 1회)
+- `policy_filter` 뒤 쓸 수 있는 메뉴가 2개 미만이고, 이번 차례에 뺀 메뉴가 있거나(또는 생성 결과가 0개) 아직 재생성하지 않았고, 마감까지 30초 이상 남고 이 실행의 LLM 호출이 상한(Phase 124, 20회) 아래이면 `generate`로 한 번만 되돌아갑니다. 프롬프트 끝에 `[다시 생성]` 절: 뺀 메뉴마다 `못 먹는 재료 사용(새우)`·`냉장고 밖 재료 사용(치즈)`, 최근 추천·요리와 겹친 메뉴, 이미 고른 메뉴(다시 추천 금지).
+- 두 번째 결과도 검증·필터를 거쳐 앞 차례에서 고른 메뉴 뒤에 붙습니다. 그래도 부족하면 남은 메뉴로 끝냅니다(0개면 Rust 가 `NO_MENU_FOUND`/`NO_FRIDGE_ONLY_MENU_FOUND`). LLM 호출 상한은 감독 에이전트 콜백이 실행 전체(두 차례 합)로 셉니다.
+
+#### 3) 매칭 오판 수정 (Rust·Python 같음)
+- **공유 표**: 수식어·동의어·상위⊃하위·금지 쌍·가공품 낱말·맛 접두어·앞부분 허용 꼬리·흔한 2글자·기본 양념(16종, 별칭 35개)을 `server/src/ai/ingredient_rules.json`(Rust `include_str!` + `serde`, 처음 쓸 때 한 번 읽음)과 `legacy/fastapi-server/app/services/ingredient_rules.json`(같은 내용)에 둡니다. 서버 테스트가 두 파일을 읽어 같은지 확인합니다.
+- **낱말 일치(85)**: 맞은 낱말 뒤에 가공품 낱말(`우유`·`주스`·`식빵`·`다시다`·`스톡`·`소스`·`즙`·`맛`·`잼`·`가루`·`조림`·`말이` 등)이 있거나, 앞에 맛 접두어(`바나나`·`딸기`·`초코`·`땅콩`·`아이스`·`구운` 등)가 있거나, 다른 낱말이 금지 쌍이면 일치가 아닙니다 — `딸기`↔`딸기 우유`, `사과`↔`사과 주스`, `우유`↔`우유 식빵`, `레몬`↔`레몬 즙`, `토마토`↔`토마토 소스`, `소고기`↔`소고기 다시다`, `우유`↔`딸기 우유`는 다른 재료.
+- **끝 일치(70)**: 필요한 재료가 짧은 쪽일 때만, 앞에 붙은 말이 맛·복합 접두어(`바나나`·`딸기`·`초코`·`땅콩`·`아이스`·`양`·`구운`·`맛` 등, 한 글자는 같을 때만)가 아닐 때만. 금지 쌍 `배추/양배추`·`버터/땅콩버터`·`크림/아이스크림` 추가. `두부`↔`부침두부`, `고추`↔`청양고추`, `간장`↔`양조간장`은 유지.
+- **앞부분 일치(60)**: 나머지가 허용 꼬리(`슬라이스`·`슬라이스드`·`채`·`큐브`·`다짐`·`다짐육`·`블록`·`덩어리`·`조각`·`토막`·`구이용`·`찌개용`·`국거리`·`불고기용` 등)와 같을 때만 — `간장`↔`간장게장`, `계란`↔`계란말이`, `김치`↔`김치찌개`, `두부`↔`두부조림`, `치즈`↔`치즈케이크`, `버터`↔`버터쿠키`, `새우`↔`새우깡`은 다른 재료.
+- **못 먹는 재료**: 매칭이 좁아져도 "이 재료로 만든 재료"는 계속 빼도록 `avoid_hit` = 점수 있음 또는 2글자 이상 포함(금지 쌍 제외).
+
+#### 4) 부족 → 보유 재매칭 보수화 (Rust·Python 같음)
+- 점수 85 이상(낱말 일치·동의어·같음)일 때만 옮깁니다(끝·앞 일치·상위⊃하위는 부족 재료로 둠).
+- 필요량(`300g`·`1/2개`·`2 개`, `kg`→`g`·`l`→`ml` 환산)과 냉장고 수량·단위가 같은 단위로 읽히고 필요량이 더 많으면 부족 재료로 둡니다.
+- 합계: 옮긴 것이 없으면 기존 규칙, 남은 부족 재료가 없으면 `null`, 그 밖에는 **LLM 합계 − 옮긴 재료의 가격 선택지 최저가**(0 미만은 0, LLM 합계가 없으면 남은 재료 최저가 합). 남은 재료에 가격이 없다고 합계가 비지 않습니다.
 
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
@@ -469,3 +525,4 @@ Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래�
 | 2026-12-18 | Phase 145 — AI 추천 알고리즘 2(서버): 최근 7일 추천 메뉴(최대 15개)를 프롬프트 `최근 추천한 메뉴(피하기)`로 넣고 결과에서 같거나 거의 같은 이름은 뒤로(3일 안 `요리했어요` 메뉴는 더 뒤로, 같은 등급이면 Phase 142 순서), 메뉴별 서버 추천 이유 `reason_line`(임박 재료 활용·고른 재료 사용·냉장고 재료만·N분 요리 중 1~2개, 40자), 가구 못 먹는 재료 저장(`GET/PUT /households/{id}/menu-preferences`, 20개·50자)·요청 제외 재료와 합쳐 프롬프트에 넣고 Phase 142 매칭으로 해당 메뉴 제외·안내, `요리했어요` 기록 `POST .../menus/{index}/cooked`(같은 날 같은 메뉴 한 번, 180일 보존), 마이그레이션 `0019_add_menu_prefs_cooked`. Python 워커 요청은 그대로(Phase 146). (2.9절) |
 | 2026-12-18 | Phase 147 — 요리했어요 `다시 시도`(및 앞선 시도가 연결 오류 뒤 동기화 못 한 경우)는 목록 동기화 먼저·실패하면 보내지 않음, 시트는 시작했을 때만 닫고 처리 중이면 `이미 처리 중이에요.`(4.4절), 추천 이유 줄 D-day를 냉장고 품목 이름·`matched_item_id`로 찾고 짧은 AI 재료 이름 표시(4.3절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase147Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt` |
 | 2026-12-18 | Phase 149 — Phase 145 앱 연결: 설정 `못 먹는 재료` 하위 화면(안내 카드·입력/추가·지우기 칩·`N / 20개`·예시 칩·`마지막 수정`·`저장`, 서버와 같은 정리·20개/50자, 불러오기 실패 `다시 시도`·저장 실패 편집 유지·`422` 문구·나가기 확인, 회전·프로세스 종료 유지), 추천 조건 창 `못 먹는 재료 N개 적용 중` 바로가기, `이 메뉴로 요리했어요` 뒤 서버 기록(처리당 `Idempotency-Key`, 조용히 한 번 다시 시도 후 포기, `already_recorded` 성공, 서버 `menus` 위치), 서버 `reason_line` 우선(4.5절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase149Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AvoidIngredientsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |
+| 2026-12-18 | Phase 146 — 추천 알고리즘을 LangGraph 워커 그래프 노드로(`prioritize_inventory → build_context → generate → verify_and_match → policy_filter → (재생성 1회) → rerank → explain`, 2.10절), 쓸 메뉴 2개 미만이면 뺀 이유를 알려 한 번만 재생성(마감 30초·LLM 호출 20회 상한 안), 워커 요청 `recent_menus`·`recently_cooked`·`avoid_ingredients`·재고 행 `urgency_score`·`opened`·`storage_type`, 응답 `reason_line`·`expiring_used_count`(Rust 가 다시 계산), 공유 매칭 표 `ingredient_rules.json`, 낱말·끝·앞 일치 오판 수정·부족→보유 85점 이상·필요량 확인·합계 차감, 운영 기본(워커 꺼짐) 유지 | `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/services/ingredient_match.py`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/app/schemas/menu_recommendation.py`, `server/src/ai/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/src/ai/agent.rs`, `server/src/ai/menu_history.rs` |

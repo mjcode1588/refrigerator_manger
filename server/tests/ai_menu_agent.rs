@@ -530,7 +530,7 @@ fn inventory23() -> Vec<InventoryRow> {
 fn basic_pantry_staples_whitelist_has_exactly_16_entries() {
     // Phase 142: 굴소스·맛술·올리고당·깨(통깨) 추가 (12 → 16)
     assert_eq!(BASIC_PANTRY_STAPLES.len(), 16);
-    for s in BASIC_PANTRY_STAPLES {
+    for s in BASIC_PANTRY_STAPLES.iter().copied() {
         assert_eq!(match_pantry_staple(Some(s)), Some(s));
     }
 }

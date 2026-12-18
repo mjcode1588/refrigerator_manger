@@ -50,9 +50,17 @@ def test_langgraph_stategraph_executes_all_nodes_and_verifies_output(
     stub_supervisor = _StubSupervisor({"structured_response": raw_output})
     compiled = build_menu_graph(stub_supervisor, recursion_limit=11)
 
-    # Verify expected nodes exist in the compiled LangGraph topology
+    # Verify expected nodes exist in the compiled LangGraph topology (Phase 146 node split)
     graph_nodes = set(compiled.get_graph().nodes.keys())
-    assert {"load_inventory", "deep_research", "verify_and_match"}.issubset(graph_nodes)
+    assert {
+        "prioritize_inventory",
+        "build_context",
+        "generate",
+        "verify_and_match",
+        "policy_filter",
+        "rerank",
+        "explain",
+    }.issubset(graph_nodes)
 
     final_state = compiled.invoke(
         {

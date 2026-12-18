@@ -5,7 +5,8 @@
 //!
 //! 1. 못 먹는 재료(가구 저장 + 요청 `exclude_ingredients`)가 보유·부족 재료·양념 중 하나라도 맞는 메뉴를 뺀다.
 //!    맞추기는 Phase 142 재료 매칭([`ingredient_match::match_score`]: 같음·동의어·상위→하위·끝/앞 일치,
-//!    금지 쌍은 다른 재료)을 그대로 쓴다. 냉장고 품목에 맞춘 재료는 품목 이름도 함께 본다.
+//!    금지 쌍은 다른 재료)에 Phase 146 포함 확인([`ingredient_match::avoid_hit`]: 2글자 이상 못 먹는 재료를
+//!    이름이 품으면 — `땅콩` ↔ `땅콩버터`)을 더한다. 냉장고 품목에 맞춘 재료는 품목 이름도 함께 본다.
 //! 2. 최근 7일 추천 메뉴와 이름이 같거나 한쪽이 다른 쪽을 품는(짧은 쪽 2글자 이상) 메뉴는 뒤로,
 //!    3일 안에 `요리했어요` 기록한 메뉴는 그보다 더 뒤로 보낸다(안정 정렬 — 같은 등급 안에서는 Phase 142
 //!    순서 유지, 모두 같은 등급이면 그대로).
@@ -169,11 +170,7 @@ pub fn excluded_hit<'a>(
     names.extend(menu.pantry_seasonings.iter().map(String::as_str));
     excluded
         .iter()
-        .find(|ex| {
-            names
-                .iter()
-                .any(|n| ingredient_match::match_score(ex, n).is_some())
-        })
+        .find(|ex| names.iter().any(|n| ingredient_match::avoid_hit(ex, n)))
         .map(String::as_str)
 }
 

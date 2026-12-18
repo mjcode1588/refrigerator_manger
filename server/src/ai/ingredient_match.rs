@@ -3,122 +3,69 @@
 //! 이전에는 공백만 뺀 이름을 양방향 부분 문자열로 맞춰 `파↔양파`·`고추↔고추장`이 잘못 연결되고,
 //! `계란/달걀` 같은 동의어를 몰랐다. 여기서는 보수적으로 맞춘다.
 //!
+//! Phase 146: 표(수식어·동의어·포괄 관계·금지 쌍·가공품 낱말·맛 접두어·허용 꼬리·기본 양념)는
+//! `ingredient_rules.json` 하나로 옮겨 Python 워커(`legacy/fastapi-server/app/services/ingredient_rules.json`,
+//! 같은 내용)와 함께 쓴다. 띄어쓴 가공품·맛 접두어·가공 꼬리 오판을 고쳤다.
+//!
 //! 점수(높을수록 확실, `None` = 다른 재료):
 //! - 100: 정규화한 이름이 같음
 //! - 95: 동의어 대표 이름이 같음 (`계란=달걀`, `소고기=쇠고기`, `파=대파=쪽파=실파` …)
-//! - (금지 쌍이면 여기서 `None`: `파/양파`, `고추/고추장`, `간장/된장`, `마늘/마늘종` …)
-//! - 85: 한쪽 이름의 낱말(띄어쓰기 단위) 하나가 다른 쪽 전체와 같음 (`계란` ↔ `유정란 계란 15구`)
+//! - (금지 쌍이면 여기서 `None`: `파/양파`, `고추/고추장`, `배추/양배추`, `버터/땅콩버터` …)
+//! - 85: 한쪽 이름의 낱말(띄어쓰기 단위) 하나가 다른 쪽 전체와 같음 (`계란` ↔ `유정란 계란 15구`).
+//!   단, 그 낱말 뒤에 가공품 낱말(`우유`·`주스`·`소스`·`즙`·`식빵`·`다시다` …)이 있거나 앞에 맛 접두어
+//!   (`딸기`·`바나나`·`구운` …)가 있거나 다른 낱말이 금지 쌍이면 아님 (`딸기` ↔ `딸기 우유`)
 //! - 80: 상위 재료가 하위 재료를 포함 (`돼지고기` ⊃ `삼겹살`·`목살` …, 필요한 쪽이 상위일 때만)
-//! - 70: 짧은 쪽(2글자 이상)이 긴 쪽의 끝과 같음 (`두부` ↔ `부침두부`, `고추` ↔ `청양고추`)
-//! - 60: 짧은 쪽(2글자 이상)이 긴 쪽의 앞과 같고 나머지가 가공품 꼬리(`장`·`가루`·`즙`…)가 아님
+//! - 70: 필요한 재료(짧은 쪽, 2글자 이상)가 냉장고 품목 이름의 끝과 같고 앞에 붙은 말이 맛·복합 접두어가
+//!   아님 (`두부` ↔ `부침두부`, `고추` ↔ `청양고추`; `우유` ↔ `바나나우유`·`계란` ↔ `구운계란`은 아님)
+//! - 60: 짧은 쪽(2글자 이상)이 긴 쪽의 앞과 같고 나머지가 허용 꼬리(`슬라이스`·`채`·`큐브`·`다짐` …)
 
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::Deserialize;
 
-/// 낱말 전체가 이 값이면 버리는 수식어.
-const MODIFIER_TOKENS: [&str; 30] = [
-    "국산",
-    "국내산",
-    "수입",
-    "수입산",
-    "미국산",
-    "호주산",
-    "다진",
-    "다진것",
-    "냉동",
-    "냉장",
-    "생",
-    "손질",
-    "손질된",
-    "깐",
-    "슬라이스",
-    "채썬",
-    "썬",
-    "데친",
-    "삶은",
-    "볶은",
-    "신선",
-    "신선한",
-    "유기농",
-    "무농약",
-    "친환경",
-    "햇",
-    "통",
-    "간",
-    "다짐",
-    "약간",
-];
+/// 공유 매칭 표 원문 (`legacy/fastapi-server/app/services/ingredient_rules.json` 과 같아야 함).
+pub const INGREDIENT_RULES_JSON: &str = include_str!("ingredient_rules.json");
 
-/// 낱말 앞에 붙어 있으면 떼는 수식어 (나머지가 2글자 이상일 때만; `생강`의 `생`처럼 한 글자는 떼지 않음).
-const MODIFIER_PREFIXES: [&str; 12] = [
-    "국산",
-    "국내산",
-    "수입산",
-    "다진",
-    "냉동",
-    "냉장",
-    "손질",
-    "슬라이스",
-    "유기농",
-    "무농약",
-    "친환경",
-    "채썬",
-];
+/// Phase 146: 공유 매칭 표.
+#[derive(Debug, Deserialize)]
+pub struct IngredientRules {
+    /// 낱말 전체가 이 값이면 버리는 수식어.
+    pub modifier_tokens: Vec<String>,
+    /// 낱말 앞에 붙어 있으면 떼는 수식어 (나머지가 2글자 이상일 때만; `생강`의 `생`처럼 한 글자는 떼지 않음).
+    pub modifier_prefixes: Vec<String>,
+    /// 같은 재료로 보는 묶음 (첫 값이 대표 이름).
+    pub synonym_groups: Vec<Vec<String>>,
+    /// (상위 재료, 하위 재료들): 필요한 재료가 상위면 냉장고의 하위 재료로 맞춘다 (반대 방향은 맞추지 않음).
+    pub generic_groups: Vec<(String, Vec<String>)>,
+    /// 금지 쌍 (x, y): 한쪽이 x를 품고 y는 품지 않으며 다른 쪽이 y를 품으면 다른 재료다.
+    pub deny_pairs: Vec<(String, String)>,
+    /// 낱말 일치에서 맞은 낱말 뒤에 오면 가공품으로 보는 낱말 (같을 때만).
+    pub processed_words: Vec<String>,
+    /// 맛·복합 접두어: 낱말 일치에서 맞은 낱말 앞 낱말, 끝 일치에서 앞에 붙은 말.
+    pub flavour_prefixes: Vec<String>,
+    /// 앞부분 일치에서 허용하는 나머지 (같을 때만).
+    pub prefix_allowed_tails: Vec<String>,
+    /// 아이디 확인용 느슨한 일치에서 공통 부분으로 치지 않는 흔한 2글자.
+    pub generic_bigrams: Vec<String>,
+    /// 기본 양념 정식 이름 (Phase 142: 16종).
+    pub pantry_staples: Vec<String>,
+    /// (정규화한 표기, 정식 이름).
+    pub pantry_aliases: Vec<(String, String)>,
+}
 
-/// 같은 재료로 보는 묶음 (첫 값이 대표 이름).
-const SYNONYM_GROUPS: [&[&str]; 7] = [
-    &["계란", "달걀"],
-    &["소고기", "쇠고기"],
-    &["파", "대파", "쪽파", "실파"],
-    &["돼지고기", "돈육"],
-    &["닭고기", "닭"],
-    &["고춧가루", "고추가루"],
-    &["후추", "후춧가루"],
-];
+static RULES: LazyLock<IngredientRules> = LazyLock::new(|| {
+    serde_json::from_str(INGREDIENT_RULES_JSON).expect("ingredient_rules.json must be valid")
+});
 
-/// (상위 재료, 하위 재료들): 필요한 재료가 상위면 냉장고의 하위 재료로 맞춘다 (반대 방향은 맞추지 않음).
-const GENERIC_GROUPS: [(&str, &[&str]); 4] = [
-    (
-        "돼지고기",
-        &["삼겹살", "목살", "앞다리살", "뒷다리살", "항정살", "한돈"],
-    ),
-    ("소고기", &["한우", "차돌박이"]),
-    (
-        "닭고기",
-        &["닭가슴살", "닭다리", "닭다리살", "닭봉", "닭날개", "닭안심"],
-    ),
-    ("두부", &["부침두부", "찌개두부"]),
-];
+/// 공유 매칭 표 (처음 쓸 때 한 번 읽는다).
+pub fn rules() -> &'static IngredientRules {
+    &RULES
+}
 
-/// 금지 쌍 (x, y): 한쪽이 x를 품고 y는 품지 않으며 다른 쪽이 y를 품으면 다른 재료다.
-pub const DENY_PAIRS: [(&str, &str); 16] = [
-    ("파", "양파"),
-    ("파", "파프리카"),
-    ("고추", "고추장"),
-    ("고추", "고춧가루"),
-    ("고추", "고추가루"),
-    ("고추", "고추기름"),
-    ("고추", "고추냉이"),
-    ("간장", "된장"),
-    ("간장", "고추장"),
-    ("마늘", "마늘종"),
-    ("배추", "배추김치"),
-    ("감자", "감자전분"),
-    ("오이", "오이지"),
-    ("멸치", "멸치액젓"),
-    ("새우", "새우젓"),
-    ("참치", "참치액"),
-];
-
-/// 앞부분 일치에서 나머지가 이것으로 시작하면 가공품(다른 재료)으로 본다 (`고추`+`장`, `레몬`+`즙`).
-const PROCESSED_TAILS: [&str; 20] = [
-    "장", "가루", "소스", "즙", "액", "젓", "분말", "김치", "기름", "청", "잼", "전분", "종",
-    "식초", "식빵", "맛", "칩", "과자", "지", "엿",
-];
-
-/// 아이디 확인용 느슨한 일치에서 공통 부분으로 치지 않는 흔한 2글자.
-const GENERIC_BIGRAMS: [&str; 6] = ["고기", "가루", "소스", "기름", "김치", "양념"];
+fn has(list: &[String], s: &str) -> bool {
+    list.iter().any(|x| x == s)
+}
 
 static BRACKET_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}").unwrap());
@@ -142,11 +89,12 @@ fn strip_token(token: &str) -> Option<String> {
     if t.is_empty() || t.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         return None;
     }
-    if MODIFIER_TOKENS.contains(&t.as_str()) {
+    let r = rules();
+    if has(&r.modifier_tokens, &t) {
         return None;
     }
-    for p in MODIFIER_PREFIXES {
-        if let Some(rest) = t.strip_prefix(p)
+    for p in &r.modifier_prefixes {
+        if let Some(rest) = t.strip_prefix(p.as_str())
             && rest.chars().count() >= 2
         {
             return Some(rest.to_string());
@@ -172,25 +120,26 @@ pub fn normalize(name: &str) -> NormalizedName {
 
 /// 동의어 묶음의 대표 이름 (없으면 그대로).
 pub fn canonical(word: &str) -> &str {
-    SYNONYM_GROUPS
+    rules()
+        .synonym_groups
         .iter()
-        .find(|g| g.contains(&word))
-        .map(|g| g[0])
+        .find(|g| has(g, word))
+        .map(|g| g[0].as_str())
         .unwrap_or(word)
 }
 
 fn synonyms_of(word: &str) -> Vec<&str> {
-    match SYNONYM_GROUPS.iter().find(|g| g.contains(&word)) {
-        Some(g) => g.to_vec(),
+    match rules().synonym_groups.iter().find(|g| has(g, word)) {
+        Some(g) => g.iter().map(String::as_str).collect(),
         None => vec![word],
     }
 }
 
 /// 금지 쌍에 걸리면 `true` (서로 다른 재료).
 pub fn is_denied(a: &str, b: &str) -> bool {
-    DENY_PAIRS.iter().any(|(x, y)| {
-        let only_x = |s: &str| s.contains(x) && !s.contains(y);
-        (only_x(a) && b.contains(y)) || (only_x(b) && a.contains(y))
+    rules().deny_pairs.iter().any(|(x, y)| {
+        let only_x = |s: &str| s.contains(x.as_str()) && !s.contains(y.as_str());
+        (only_x(a) && b.contains(y.as_str())) || (only_x(b) && a.contains(y.as_str()))
     })
 }
 
@@ -198,27 +147,70 @@ fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
+/// 맛·복합 접두어 낱말인지 (같거나, 2글자 이상 접두어로 시작: `딸기맛`).
+fn is_flavour_word(word: &str) -> bool {
+    rules()
+        .flavour_prefixes
+        .iter()
+        .any(|w| word == w || (char_len(w) >= 2 && word.starts_with(w.as_str())))
+}
+
+/// 끝 일치에서 앞에 붙은 말이 맛·복합 접두어인지 (같거나, 2글자 이상 접두어로 시작·끝남).
+fn is_blocked_extra(extra: &str) -> bool {
+    rules().flavour_prefixes.iter().any(|w| {
+        extra == w
+            || (char_len(w) >= 2 && (extra.starts_with(w.as_str()) || extra.ends_with(w.as_str())))
+    })
+}
+
+/// 85점 낱말 일치: 여러 낱말 이름 `multi` 의 낱말 하나가 `single` 전체와 같고, 그 낱말 뒤에 가공품 낱말·앞에
+/// 맛 접두어·다른 낱말에 금지 쌍이 없을 때.
+fn word_match(multi: &NormalizedName, single: &str) -> bool {
+    if multi.tokens.len() < 2 {
+        return false;
+    }
+    let target = canonical(single);
+    let r = rules();
+    multi.tokens.iter().enumerate().any(|(k, t)| {
+        canonical(t) == target
+            && !multi.tokens[k + 1..]
+                .iter()
+                .any(|o| has(&r.processed_words, o))
+            && !multi.tokens[..k].iter().any(|o| is_flavour_word(o))
+            && !multi
+                .tokens
+                .iter()
+                .enumerate()
+                .any(|(j, o)| j != k && is_denied(single, o))
+    })
+}
+
 fn generic_covers(required: &str, inventory: &NormalizedName) -> bool {
     let req = canonical(required);
-    GENERIC_GROUPS.iter().any(|(generic, specifics)| {
-        *generic == req
+    rules().generic_groups.iter().any(|(generic, specifics)| {
+        generic == req
             && specifics.iter().any(|s| {
-                inventory.full.ends_with(s) || inventory.tokens.iter().any(|t| t.ends_with(s))
+                inventory.full.ends_with(s.as_str())
+                    || inventory.tokens.iter().any(|t| t.ends_with(s.as_str()))
             })
     })
 }
 
-fn suffix_match(a: &str, b: &str) -> bool {
-    let (short, long) = if char_len(a) <= char_len(b) {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    synonyms_of(short)
-        .into_iter()
-        .any(|s| char_len(s) >= 2 && long.ends_with(s))
+/// 70점 끝 일치: 필요한 재료가 짧은 쪽이고, 냉장고 품목 이름이 그 이름(또는 동의어, 2글자 이상)으로 끝나며
+/// 앞에 붙은 말이 맛·복합 접두어가 아님.
+fn suffix_match(required: &str, inventory: &str) -> bool {
+    if char_len(required) >= char_len(inventory) {
+        return false;
+    }
+    synonyms_of(required).into_iter().any(|s| {
+        char_len(s) >= 2
+            && inventory
+                .strip_suffix(s)
+                .is_some_and(|extra| !is_blocked_extra(extra))
+    })
 }
 
+/// 60점 앞부분 일치: 짧은 쪽(2글자 이상)이 긴 쪽의 앞과 같고 나머지가 허용 꼬리.
 fn prefix_match(a: &str, b: &str) -> bool {
     let (short, long) = if char_len(a) <= char_len(b) {
         (a, b)
@@ -229,7 +221,7 @@ fn prefix_match(a: &str, b: &str) -> bool {
         return false;
     }
     match long.strip_prefix(short) {
-        Some(rest) if !rest.is_empty() => !PROCESSED_TAILS.iter().any(|t| rest.starts_with(t)),
+        Some(rest) if !rest.is_empty() => has(&rules().prefix_allowed_tails, rest),
         _ => false,
     }
 }
@@ -250,11 +242,7 @@ pub fn match_score(required: &str, inventory: &str) -> Option<u8> {
     if is_denied(&r.full, &i.full) {
         return None;
     }
-    let r_canon = canonical(&r.full);
-    let i_canon = canonical(&i.full);
-    if (i.tokens.len() > 1 && i.tokens.iter().any(|t| canonical(t) == r_canon))
-        || (r.tokens.len() > 1 && r.tokens.iter().any(|t| canonical(t) == i_canon))
-    {
+    if word_match(&i, &r.full) || word_match(&r, &i.full) {
         return Some(85);
     }
     if generic_covers(&r.full, &i) {
@@ -267,6 +255,23 @@ pub fn match_score(required: &str, inventory: &str) -> Option<u8> {
         return Some(60);
     }
     None
+}
+
+/// Phase 146: 못 먹는 재료 확인 — 점수가 있거나, 못 먹는 재료(2글자 이상, 동의어 포함)를 이름이 품고 금지 쌍이
+/// 아니면 `true` (`땅콩` ↔ `땅콩버터`, `새우` ↔ `새우깡`). 매칭 오판 수정으로 앞·끝 일치가 좁아져도 "이 재료로
+/// 만든 재료"는 계속 뺀다.
+pub fn avoid_hit(avoid: &str, name: &str) -> bool {
+    if match_score(avoid, name).is_some() {
+        return true;
+    }
+    let a = normalize(avoid).full;
+    let n = normalize(name).full;
+    if a.is_empty() || n.is_empty() || is_denied(&a, &n) {
+        return false;
+    }
+    synonyms_of(&a)
+        .into_iter()
+        .any(|s| char_len(s) >= 2 && n.contains(s))
 }
 
 /// LLM 이 준 `matched_item_id` 확인용 느슨한 일치: 점수가 있거나, 금지 쌍이 아니면서 흔한 말(`고기` 등)이
@@ -283,12 +288,12 @@ pub fn compatible_for_llm_id(required: &str, inventory: &str) -> bool {
     let chars: Vec<char> = r.chars().collect();
     chars.windows(2).any(|w| {
         let bigram: String = w.iter().collect();
-        !GENERIC_BIGRAMS.contains(&bigram.as_str()) && i.contains(&bigram)
+        !has(&rules().generic_bigrams, &bigram) && i.contains(&bigram)
     })
 }
 
-/// 필요한 재료 이름에 가장 잘 맞는 냉장고 품목 id. 점수가 같으면 앞(긴급도순) 품목.
-pub fn best_match<'a, I>(required: &str, candidates: I) -> Option<i64>
+/// 필요한 재료 이름에 가장 잘 맞는 냉장고 품목 (점수, id). 점수가 같으면 앞(긴급도순) 품목.
+pub fn best_match_scored<'a, I>(required: &str, candidates: I) -> Option<(u8, i64)>
 where
     I: IntoIterator<Item = (i64, &'a str)>,
 {
@@ -300,7 +305,15 @@ where
             best = Some((score, id));
         }
     }
-    best.map(|(_, id)| id)
+    best
+}
+
+/// 필요한 재료 이름에 가장 잘 맞는 냉장고 품목 id. 점수가 같으면 앞(긴급도순) 품목.
+pub fn best_match<'a, I>(required: &str, candidates: I) -> Option<i64>
+where
+    I: IntoIterator<Item = (i64, &'a str)>,
+{
+    best_match_scored(required, candidates).map(|(_, id)| id)
 }
 
 #[cfg(test)]
@@ -398,10 +411,129 @@ mod tests {
 
     #[test]
     fn deny_rule_is_symmetric() {
-        for (x, y) in DENY_PAIRS {
+        for (x, y) in &rules().deny_pairs {
             assert!(is_denied(x, y), "{x}/{y}");
             assert!(is_denied(y, x), "{y}/{x}");
             assert!(!is_denied(y, y), "{y}/{y}");
         }
+    }
+
+    /// Phase 146: 코드 검토에서 나온 오판 (필요한 재료, 냉장고 품목) — 모두 다른 재료.
+    pub(crate) const PHASE146_NON_MATCHES: [(&str, &str); 30] = [
+        // 1. 띄어쓴 가공품 (낱말 일치 85)
+        ("딸기", "딸기 우유"),
+        ("사과", "사과 주스"),
+        ("우유", "우유 식빵"),
+        ("레몬", "레몬 즙"),
+        ("토마토", "토마토 소스"),
+        ("소고기", "소고기 다시다"),
+        ("우유", "딸기 우유"),
+        ("딸기 우유", "딸기"),
+        // 2. 끝 일치 70 (양방향·맛 접두어)
+        ("배추", "양배추"),
+        ("양배추", "배추"),
+        ("버터", "땅콩버터"),
+        ("땅콩버터", "버터"),
+        ("우유", "바나나우유"),
+        ("우유", "초코우유"),
+        ("크림", "아이스크림"),
+        ("계란", "구운계란"),
+        ("계란", "구운 계란"),
+        ("청양고추", "고추"),
+        // 3. 앞부분 일치 60 (허용 꼬리만)
+        ("간장", "간장게장"),
+        ("계란", "계란말이"),
+        ("김치", "김치찌개"),
+        ("두부", "두부조림"),
+        ("치즈", "치즈케이크"),
+        ("버터", "버터쿠키"),
+        ("새우", "새우깡"),
+        ("사과", "사과주스"),
+        ("토마토", "토마토소스"),
+        ("레몬", "레몬즙"),
+        ("우유", "우유식빵"),
+        ("소고기", "소고기다시다"),
+    ];
+
+    /// Phase 146: 계속 맞아야 하는 쌍 (필요한 재료, 냉장고 품목, 점수).
+    pub(crate) const PHASE146_MATCHES: [(&str, &str, u8); 14] = [
+        ("두부", "부침두부", 80),
+        ("두부", "찌개두부", 80),
+        ("고추", "청양고추", 70),
+        ("마늘", "깐마늘", 70),
+        ("간장", "진간장", 70),
+        ("간장", "양조간장", 70),
+        ("우유", "서울우유", 70),
+        ("우유", "서울 우유 1l", 85),
+        ("계란", "유정란 계란 15구", 85),
+        ("돼지고기", "돼지고기 앞다리살", 85),
+        ("치즈", "치즈 슬라이스", 100),
+        ("치즈", "치즈큐브", 60),
+        ("당근", "당근채", 60),
+        ("소고기", "소고기 국거리", 85),
+    ];
+
+    #[test]
+    fn phase146_false_positives_are_fixed() {
+        for (req, inv) in PHASE146_NON_MATCHES {
+            assert_eq!(match_score(req, inv), None, "{req} vs {inv}");
+        }
+        for (req, inv, score) in PHASE146_MATCHES {
+            assert_eq!(match_score(req, inv), Some(score), "{req} vs {inv}");
+        }
+    }
+
+    #[test]
+    fn avoid_hit_still_covers_products_made_from_the_ingredient() {
+        assert!(avoid_hit("땅콩", "땅콩버터"));
+        assert!(avoid_hit("새우", "새우깡"));
+        assert!(avoid_hit("우유", "딸기 우유"));
+        assert!(avoid_hit("계란", "계란말이"));
+        assert!(avoid_hit("돼지고기", "삼겹살"));
+        assert!(!avoid_hit("파", "양파"));
+        assert!(!avoid_hit("간장", "된장"));
+        assert!(!avoid_hit("버터", "땅콩버터"));
+        assert!(!avoid_hit("무", "나무젓가락"));
+    }
+
+    #[test]
+    fn best_match_scored_reports_score() {
+        let inv = [(1, "서울우유"), (2, "우유")];
+        assert_eq!(best_match_scored("우유", inv), Some((100, 2)));
+        assert_eq!(best_match_scored("우유", [(1, "서울우유")]), Some((70, 1)));
+        assert_eq!(best_match_scored("우유", [(1, "바나나우유")]), None);
+    }
+
+    #[test]
+    fn rules_table_loads_with_expected_sizes() {
+        let r = rules();
+        assert_eq!(r.pantry_staples.len(), 16);
+        assert_eq!(r.pantry_aliases.len(), 35);
+        assert!(r.deny_pairs.len() >= 19);
+        for (_, canon) in &r.pantry_aliases {
+            assert!(r.pantry_staples.contains(canon), "{canon}");
+        }
+    }
+
+    /// Phase 146: Rust 표와 Python 워커 표가 같은 내용인지 (파싱한 JSON 비교).
+    #[test]
+    fn ingredient_rules_files_are_identical() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let rust: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("src/ai/ingredient_rules.json")).unwrap(),
+        )
+        .unwrap();
+        let python: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                root.join("../legacy/fastapi-server/app/services/ingredient_rules.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rust, python);
+        assert_eq!(
+            rust,
+            serde_json::from_str::<serde_json::Value>(INGREDIENT_RULES_JSON).unwrap()
+        );
     }
 }

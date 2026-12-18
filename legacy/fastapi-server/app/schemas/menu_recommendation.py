@@ -4,10 +4,13 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StrictInt, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.schemas.item import ItemCategory, _blank_to_none
 
 MAX_SELECTED_ITEM_IDS = 30
+# Phase 145/146: 서버가 만드는 추천 이유 한 줄 최대 길이 (Rust `REASON_LINE_MAX_CHARS`)
+REASON_LINE_MAX_CHARS = 40
 _MAX_DB_BIGINT = 9_223_372_036_854_775_807
 YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -112,6 +115,25 @@ class RecommendedMenu(BaseModel):
     missing_ingredients: list[MissingIngredient] = Field(default_factory=list)
     estimated_missing_cost_nearby_krw: int | None = Field(default=None, ge=0)
     estimated_missing_cost_online_krw: int | None = Field(default=None, ge=0)
+    # Phase 146: 워커 그래프 `explain` 노드가 채운다(LLM 스키마에는 넣지 않음).
+    # Rust가 다시 계산한다.
+    expiring_used_count: SkipJsonSchema[int | None] = None
+    reason_line: SkipJsonSchema[str | None] = None
+
+    @field_validator("expiring_used_count", mode="before")
+    @classmethod
+    def drop_invalid_expiring_count(cls, v: Any) -> int | None:
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            return None
+        return v
+
+    @field_validator("reason_line", mode="before")
+    @classmethod
+    def trim_reason_line(cls, v: Any) -> str | None:
+        if not isinstance(v, str):
+            return None
+        cleaned = " ".join(v.split())
+        return cleaned[:REASON_LINE_MAX_CHARS] if cleaned else None
 
     @field_validator("youtube_video_id", mode="before")
     @classmethod
