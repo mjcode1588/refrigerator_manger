@@ -56,6 +56,10 @@ interface ApiService {
     @PATCH("users/me")
     suspend fun updateMe(@Body body: UpdateUserMeRequest): UserSummaryDto
 
+    /** Phase 156: 비밀번호 바꾸기. 성공하면 다른 기기 리프레시 토큰은 폐기되고 이 기기용 새 토큰 쌍이 온다. */
+    @POST("users/me/password")
+    suspend fun changePassword(@Body body: ChangePasswordRequest): TokenResponseDto
+
     @GET("households")
     suspend fun getHouseholds(): List<HouseholdDto>
 
@@ -79,6 +83,21 @@ interface ApiService {
 
     @GET("households/{householdId}/members")
     suspend fun getMembers(@Path("householdId") householdId: Long): List<HouseholdMemberDto>
+
+    /** Phase 156: 내보내기(방장) 또는 나가기(자기 자신). 마지막 방장이면 `400 LAST_OWNER_CANNOT_LEAVE`. */
+    @DELETE("households/{householdId}/members/{userId}")
+    suspend fun removeMember(
+        @Path("householdId") householdId: Long,
+        @Path("userId") userId: Long,
+    ): Response<Unit>
+
+    /** Phase 156: 방장 넘기기 — 대상은 `OWNER`, 요청한 방장은 `MEMBER` 가 되고 바뀐 구성원 목록이 온다. */
+    @PATCH("households/{householdId}/members/{userId}")
+    suspend fun transferOwner(
+        @Path("householdId") householdId: Long,
+        @Path("userId") userId: Long,
+        @Body body: UpdateMemberRoleRequest,
+    ): List<HouseholdMemberDto>
 
     @POST("households/{householdId}/invites")
     suspend fun createInvite(

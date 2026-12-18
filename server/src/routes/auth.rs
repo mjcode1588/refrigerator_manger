@@ -35,6 +35,7 @@ pub fn router() -> Router<AppState> {
         .route("/auth/refresh", post(refresh_tokens))
         .route("/auth/logout", post(logout))
         .route("/users/me", get(get_me).patch(update_me))
+        .route("/users/me/password", post(change_password))
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +145,33 @@ pub struct UpdateUserMeRequest {
 impl UpdateUserMeRequest {
     fn validate(&mut self) -> AppResult<()> {
         self.nickname = line_text("nickname", &self.nickname, 1, 100)?;
+        Ok(())
+    }
+}
+
+/// Phase 156: `POST /users/me/password`
+#[derive(Debug, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+impl ChangePasswordRequest {
+    /// 길이는 가입·로그인과 같은 422 검증 오류, 공백만·NUL 은 가입과 같은 `400 INVALID_PASSWORD`,
+    /// 지금과 같은 새 비밀번호는 `400 PASSWORD_UNCHANGED`. 모두 시도 횟수를 세기 전에 거절한다.
+    fn validate(&self) -> AppResult<()> {
+        check_len("current_password", &self.current_password, 1, 128)?;
+        check_len("new_password", &self.new_password, 8, 128)?;
+        if let Err(why) = crate::admin::validate_new_password(&self.new_password) {
+            return Err(AppError::new("INVALID_PASSWORD", why, 400));
+        }
+        if self.new_password == self.current_password {
+            return Err(AppError::new(
+                "PASSWORD_UNCHANGED",
+                "새 비밀번호가 지금 비밀번호와 같습니다.",
+                400,
+            ));
+        }
         Ok(())
     }
 }
@@ -292,6 +320,10 @@ pub const MAX_LIVE_REFRESH_TOKENS_PER_USER: i64 = 20;
 /// Phase 76 유예 재발급(후속 토큰 조회)에 걸리지 않으며, 재사용 시 전체 폐기 대신 401만 준다
 /// (오래 안 쓴 기기가 나중에 보낸 정상 토큰을 탈취로 보지 않게).
 pub const REFRESH_REVOKED_BY_CAP: i64 = 0;
+
+/// Phase 156: 비밀번호 변경으로 폐기한 토큰의 `replaced_by_id` 표시 값. 다른 기기가 나중에 이 토큰으로 갱신해도
+/// 탈취로 보지 않고(전체 폐기하면 방금 비밀번호를 바꾼 이 기기의 새 토큰까지 사라진다) 401만 준다.
+pub const REFRESH_REVOKED_BY_PASSWORD_CHANGE: i64 = -1;
 
 /// 새 토큰을 넣은 뒤, 살아 있는 토큰이 상한을 넘으면 id 가 작은(오래된) 것부터 폐기한다.
 async fn enforce_refresh_token_cap(tx: &mut Tx, user_id: i64, now: DateTime<Utc>) -> AppResult<()> {
@@ -488,6 +520,48 @@ async fn register(
     Ok((StatusCode::CREATED, Json(tokens)))
 }
 
+/// Phase 90·98·111(Phase 156에서 함수로 뺌): 비밀번호 검사 전에 이번 시도를 먼저 센다. 잠긴 행은 갱신되지
+/// 않으므로(0행) 동시에 몰린 시도도 상한까지만 검사되고, 잠겨 있으면 `429 ACCOUNT_LOCKED` 를 돌려준다.
+/// 상한에 닿은 이 시도까지는 검사하고 이후 시도는 잠근다(맞으면 호출자가 횟수·잠금을 지운다).
+/// Phase 50: 잠금이 끝난 뒤의 첫 시도는 1회로 다시 센다. Phase 63: 판단은 한 문장 안의 현재 행 값으로.
+/// 로그인과 `POST /users/me/password`(Phase 156)가 같은 횟수·잠금을 쓴다.
+async fn count_password_attempt(state: &AppState, user_id: i64) -> AppResult<()> {
+    let now = utc_now();
+    let mut tx = state.db.begin().await?;
+    let sql = "UPDATE users SET \
+         failed_login_attempts = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
+             THEN 1 ELSE failed_login_attempts + 1 END, \
+         locked_until = NULL, \
+         updated_at = $1 \
+         WHERE id = $2 AND (locked_until IS NULL OR locked_until <= $1) \
+         RETURNING failed_login_attempts";
+    let Some(row) = tx.fetch_optional(sql, params![now, user_id]).await? else {
+        // Phase 111: 남은 잠금 시간을 알려 준다 (분 단위 올림, 최소 1분).
+        let locked_until = tx
+            .fetch_optional(
+                "SELECT locked_until FROM users WHERE id = $1",
+                params![user_id],
+            )
+            .await?
+            .map(|r| r.get::<Option<DateTime<Utc>>>("locked_until"))
+            .transpose()?
+            .flatten();
+        tx.commit().await?;
+        return Err(account_locked_error(locked_until, now));
+    };
+    let attempts = row.get::<i64>("failed_login_attempts")?;
+    if attempts >= state.settings.auth_max_failed_attempts {
+        let until = now + Duration::minutes(state.settings.auth_lockout_minutes);
+        tx.execute(
+            "UPDATE users SET locked_until = $1, updated_at = $2 WHERE id = $3",
+            params![until, now, user_id],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// `POST /auth/login` — 아이디/비밀번호 로그인 (연속 실패 시 계정 잠금).
 async fn login(
     State(state): State<AppState>,
@@ -518,43 +592,7 @@ async fn login(
     };
 
     let permit = acquire_hash_permit(&state).await?;
-    // Phase 90: 해시 전에 이번 시도를 먼저 센다. 잠긴 행은 갱신되지 않으므로(0행) 동시에 몰린
-    // 시도도 상한까지만 검사되고, 잠긴 뒤 도착한 맞는 비밀번호에도 토큰을 주지 않는다.
-    // Phase 50: 잠금이 끝난 뒤의 첫 시도는 1회로 다시 센다. Phase 63: 판단은 한 문장 안의 현재 행 값으로.
-    let now = utc_now();
-    let mut tx = state.db.begin().await?;
-    let sql = "UPDATE users SET \
-         failed_login_attempts = CASE WHEN locked_until IS NOT NULL AND locked_until <= $1 \
-             THEN 1 ELSE failed_login_attempts + 1 END, \
-         locked_until = NULL, \
-         updated_at = $1 \
-         WHERE id = $2 AND (locked_until IS NULL OR locked_until <= $1) \
-         RETURNING failed_login_attempts";
-    let Some(row) = tx.fetch_optional(sql, params![now, user.id]).await? else {
-        // Phase 111: 남은 잠금 시간을 알려 준다 (분 단위 올림, 최소 1분).
-        let locked_until = tx
-            .fetch_optional(
-                "SELECT locked_until FROM users WHERE id = $1",
-                params![user.id],
-            )
-            .await?
-            .map(|r| r.get::<Option<DateTime<Utc>>>("locked_until"))
-            .transpose()?
-            .flatten();
-        tx.commit().await?;
-        return Err(account_locked_error(locked_until, now));
-    };
-    let attempts = row.get::<i64>("failed_login_attempts")?;
-    if attempts >= state.settings.auth_max_failed_attempts {
-        // 상한에 닿은 이 시도까지는 검사하고, 이후 시도는 잠근다 (맞으면 아래에서 풀린다).
-        let until = now + Duration::minutes(state.settings.auth_lockout_minutes);
-        tx.execute(
-            "UPDATE users SET locked_until = $1, updated_at = $2 WHERE id = $3",
-            params![until, now, user.id],
-        )
-        .await?;
-    }
-    tx.commit().await?;
+    count_password_attempt(&state, user.id).await?;
 
     let ok = hash_with_permit(permit, move || verify_password(&password, &stored_hash)).await?;
     if !ok {
@@ -634,10 +672,15 @@ async fn handle_revoked_refresh_reuse(
     now: DateTime<Utc>,
 ) -> AppResult<Json<TokenResponse>> {
     // Phase 129: 상한 초과로 폐기된 토큰은 탈취 신호가 아니다 — 다른 토큰은 건드리지 않고 401만.
+    // Phase 156: 비밀번호 변경으로 폐기된 토큰도 같다.
     let revoked_by_cap = tx
         .fetch_optional(
-            "SELECT id FROM refresh_tokens WHERE id = $1 AND replaced_by_id = $2",
-            params![token_id, REFRESH_REVOKED_BY_CAP],
+            "SELECT id FROM refresh_tokens WHERE id = $1 AND replaced_by_id IN ($2, $3)",
+            params![
+                token_id,
+                REFRESH_REVOKED_BY_CAP,
+                REFRESH_REVOKED_BY_PASSWORD_CHANGE
+            ],
         )
         .await?
         .is_some();
@@ -850,4 +893,83 @@ async fn update_me(
         user.nickname = body.nickname;
     }
     Ok(Json(UserSummary::of(&user)))
+}
+
+/// `POST /users/me/password` — 앱에서 비밀번호 바꾸기 (Phase 156).
+///
+/// - 지금 비밀번호 확인은 로그인과 **같은 실패 횟수·잠금**(`count_password_attempt`)을 쓴다. 액세스 토큰만 가진
+///   사람이 이 경로로 비밀번호를 무제한 추측하지 못하게 하려는 것이다. 이 경로로 잠글 수 있는 정도는 아이디만
+///   알면 로그인 경로로도 이미 가능하므로 새 위험이 아니다. IP 단위 `limit_auth` 도 같이 건다.
+/// - 틀린 지금 비밀번호는 `400 INVALID_CURRENT_PASSWORD` — 401 이면 앱이 토큰 만료로 보고 갱신·로그아웃을 탄다.
+/// - 성공하면 실패 횟수·잠금을 지우고, 이 사용자의 살아 있는 리프레시 토큰을 **모두** 폐기한 뒤 이 기기용 새 토큰
+///   쌍을 로그인과 같은 모양(`TokenResponse`)으로 돌려준다. 다른 기기의 액세스 토큰은 만료(기본 30분)까지 남는다.
+/// - 응답에 토큰이 들어 있어 `Idempotency-Key` 재생 대상에 넣지 않는다(토큰을 저장하지 않게).
+async fn change_password(
+    State(state): State<AppState>,
+    _rl: AuthRateLimit,
+    CurrentUser(user): CurrentUser,
+    ApiJson(body): ApiJson<ChangePasswordRequest>,
+) -> AppResult<Json<TokenResponse>> {
+    body.validate()?;
+    let mut tx = state.db.begin().await?;
+    let fresh = User::find(&mut tx, user.id).await?;
+    tx.commit().await?;
+    let Some(user) = fresh else {
+        return Err(AppError::not_found(
+            "USER_NOT_FOUND",
+            "사용자를 찾을 수 없습니다.",
+        ));
+    };
+    let Some(stored_hash) = user.password_hash.clone() else {
+        return Err(AppError::new(
+            "PASSWORD_NOT_SET",
+            "비밀번호로 로그인하는 계정이 아닙니다.",
+            400,
+        ));
+    };
+
+    let permit = acquire_hash_permit(&state).await?;
+    count_password_attempt(&state, user.id).await?;
+    let current = body.current_password;
+    let checked_hash = stored_hash.clone();
+    let ok = hash_with_permit(permit, move || verify_password(&current, &checked_hash)).await?;
+    if !ok {
+        return Err(AppError::new(
+            "INVALID_CURRENT_PASSWORD",
+            "지금 비밀번호가 맞지 않습니다.",
+            400,
+        ));
+    }
+
+    let new_password = body.new_password;
+    let new_hash = hash_blocking(&state, move || hash_password(&new_password)).await?;
+
+    let now = utc_now();
+    let mut tx = state.db.begin().await?;
+    lock_user_refresh_tokens(&mut tx, user.id).await?;
+    // 확인한 뒤 다른 요청(다른 기기의 변경·관리자 재설정)이 먼저 바꿨다면 덮어쓰지 않는다.
+    let updated = tx
+        .execute(
+            "UPDATE users SET password_hash = $1, failed_login_attempts = 0, locked_until = $2, \
+             updated_at = $3 WHERE id = $4 AND password_hash = $5",
+            params![&new_hash, None::<DateTime<Utc>>, now, user.id, &stored_hash],
+        )
+        .await?;
+    if updated != 1 {
+        let _ = tx.rollback().await;
+        return Err(AppError::new(
+            "INVALID_CURRENT_PASSWORD",
+            "지금 비밀번호가 맞지 않습니다.",
+            400,
+        ));
+    }
+    tx.execute(
+        "UPDATE refresh_tokens SET revoked_at = $1, replaced_by_id = $2 \
+         WHERE user_id = $3 AND revoked_at IS NULL",
+        params![now, REFRESH_REVOKED_BY_PASSWORD_CHANGE, user.id],
+    )
+    .await?;
+    let tokens = issue_tokens(&mut tx, &state, &user).await?;
+    tx.commit().await?;
+    Ok(Json(tokens))
 }

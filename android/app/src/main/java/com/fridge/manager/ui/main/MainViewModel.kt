@@ -290,6 +290,13 @@ class MainViewModel @Inject constructor(
     private val _memberCount = MutableStateFlow<Int?>(null)
     val memberCount: StateFlow<Int?> = _memberCount.asStateFlow()
 
+    // Phase 156: 가족 구성원 화면(목록·진행 중 동작)과 비밀번호 바꾸기 시트(입력은 메모리에만)
+    private val _householdMembers = MutableStateFlow(HouseholdMembersState())
+    val householdMembers: StateFlow<HouseholdMembersState> = _householdMembers.asStateFlow()
+    private var membersLoadJob: Job? = null
+    private val _passwordChange = MutableStateFlow(PasswordChangeState())
+    val passwordChange: StateFlow<PasswordChangeState> = _passwordChange.asStateFlow()
+
     private val _monthlyStats = MutableStateFlow<MonthlyItemStats?>(null)
     val monthlyStats: StateFlow<MonthlyItemStats?> = _monthlyStats.asStateFlow()
 
@@ -3270,6 +3277,188 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Phase 156: 가족 구성원 관리(나가기·내보내기·방장 넘기기)
+    // ---------------------------------------------------------------------------------------------
+
+    /** Phase 156: 지금 가구의 구성원 목록과 내 id 를 받는다(화면을 열 때·다시 시도·동작 뒤). */
+    fun loadHouseholdMembers() {
+        viewModelScope.launch {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+            membersLoadJob?.cancel()
+            _householdMembers.update { st ->
+                if (st.householdId == hhId) st.copy(isLoading = true, loadError = null)
+                else HouseholdMembersState(householdId = hhId, isLoading = true)
+            }
+            membersLoadJob = viewModelScope.launch {
+                val result = runCatchingCancellable { repository.getMembersWithMe(hhId) }
+                _householdMembers.update { st ->
+                    if (st.householdId != hhId) return@update st
+                    result.fold(
+                        onSuccess = { (list, me) ->
+                            st.copy(members = list, myUserId = me, isLoading = false, loadError = null)
+                        },
+                        onFailure = {
+                            st.copy(isLoading = false, loadError = readableError(it, HouseholdMemberRules.LOAD_FAILED_MESSAGE))
+                        },
+                    )
+                }
+                result.onSuccess { (list, _) -> householdCheck.ifCurrent(hhId) { _memberCount.value = list.size } }
+            }
+        }
+    }
+
+    fun clearMemberActionError() {
+        _householdMembers.update { it.copy(actionError = null) }
+    }
+
+    /**
+     * Phase 156: 구성원 동작 공통 — 오프라인이면 보내지 않고, 다른 동작이 진행 중이면 무시한다.
+     * 실패하면 화면 안 문구로 알리고, 권한·구성원이 바뀐 오류(`403`·`404`)면 목록을 새로 받는다.
+     */
+    private fun runMemberAction(
+        action: MemberAction,
+        targetUserId: Long,
+        block: suspend (hhId: Long) -> Unit,
+    ) {
+        val st = _householdMembers.value
+        if (st.isBusy) return
+        OfflineWriteGuard.blockMessage(isOnline.value)?.let { text ->
+            _householdMembers.update { it.copy(actionError = text) }
+            return
+        }
+        _householdMembers.update { it.copy(busyAction = action, busyTargetUserId = targetUserId, actionError = null) }
+        viewModelScope.launch {
+            val hhId = tokenStorage.getCurrentHouseholdId()
+            try {
+                if (hhId == null || _householdMembers.value.householdId != hhId) return@launch
+                runCatchingCancellable { block(hhId) }.onFailure { err ->
+                    val body = (err as? HttpException)?.let { repository.extractErrorBody(it) }
+                    val status = (err as? HttpException)?.code()
+                    val text = MemberActionMessages.forError(body?.code, status)
+                        ?: readableError(err, MemberActionMessages.failedFallback(action))
+                    _householdMembers.update { if (it.householdId == hhId) it.copy(actionError = text) else it }
+                    if (MemberActionMessages.shouldReload(body?.code, status)) {
+                        loadHouseholdMembers()
+                        // 방장이 바뀌었을 수 있다 — 설정 화면 역할 표시도 맞춘다
+                        runCatchingCancellable { repository.getFullHouseholds() }.onSuccess { _households.value = it }
+                    }
+                }
+            } finally {
+                _householdMembers.update { it.copy(busyAction = null, busyTargetUserId = null) }
+            }
+        }
+    }
+
+    /** Phase 156: 방장 넘기기(방장만). 성공하면 바뀐 목록을 쓰고 설정 화면 역할도 다시 받는다. */
+    fun transferHouseholdOwner(targetUserId: Long) = runMemberAction(MemberAction.TRANSFER_OWNER, targetUserId) { hhId ->
+        val list = repository.transferOwner(hhId, targetUserId)
+        _householdMembers.update { if (it.householdId == hhId) it.copy(members = list) else it }
+        _households.value = _households.value.map { if (it.id == hhId) it.copy(role = "MEMBER") else it }
+        _message.value = MemberActionMessages.TRANSFERRED
+        runCatchingCancellable { repository.getFullHouseholds() }.onSuccess { _households.value = it }
+    }
+
+    /** Phase 156: 내보내기(방장만). */
+    fun removeHouseholdMember(targetUserId: Long) = runMemberAction(MemberAction.REMOVE, targetUserId) { hhId ->
+        val name = _householdMembers.value.members?.firstOrNull { it.userId == targetUserId }?.nickname.orEmpty()
+        repository.removeMember(hhId, targetUserId)
+        _householdMembers.update { st ->
+            if (st.householdId != hhId) return@update st
+            st.copy(members = st.members?.filterNot { it.userId == targetUserId })
+        }
+        householdCheck.ifCurrent(hhId) {
+            _householdMembers.value.members?.let { _memberCount.value = it.size }
+        }
+        _message.value = MemberActionMessages.removed(name.ifBlank { "구성원" })
+        refreshActivitiesQuietly(hhId)
+    }
+
+    /**
+     * Phase 156: 이 가구에서 나가기. 성공하면 Phase 84 내보내짐 처리와 같이 그 가구의 기기 목록을 지우고
+     * 남은 가구가 있으면 그 가구로, 없으면 가구 선택(만들기·참여) 단계로 보낸다. 마지막 방장이면 서버가 거절한다.
+     */
+    fun leaveHousehold() {
+        val me = _householdMembers.value.myUserId ?: return
+        runMemberAction(MemberAction.LEAVE, me) { hhId ->
+            repository.removeMember(hhId, me)
+            val remaining = runCatchingCancellable { repository.getFullHouseholds() }
+                .getOrElse { _households.value }
+                .filterNot { it.id == hhId }
+            _households.value = remaining
+            runCatchingCancellable { repository.forgetHousehold(hhId) }
+            _householdMembers.value = HouseholdMembersState()
+            when (val decision = HouseholdMembershipDecision.decide(hhId, remaining)) {
+                is HouseholdMembershipDecision.SwitchTo -> {
+                    switchHousehold(decision.householdId)
+                    _message.value = MemberActionMessages.LEFT_SWITCHED
+                }
+                else -> {
+                    tokenStorage.clearCurrentHouseholdId()
+                    resetHouseholdScopedState()
+                    runCatching { NotificationHelper.cancelExpirySummary(appContext) }
+                    _message.value = MemberActionMessages.LEFT_NO_HOUSEHOLD
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Phase 156: 비밀번호 바꾸기
+    // ---------------------------------------------------------------------------------------------
+
+    fun openPasswordChange() {
+        _passwordChange.value = PasswordChangeState(isOpen = true)
+    }
+
+    /** 닫으면 입력을 지운다. 보내는 중이면 결과는 그대로 반영된다(토큰 저장). */
+    fun closePasswordChange() {
+        _passwordChange.update { PasswordChangeState(isSubmitting = it.isSubmitting) }
+    }
+
+    fun updatePasswordDraft(current: String? = null, newPassword: String? = null, confirm: String? = null) {
+        _passwordChange.update {
+            it.copy(
+                current = current ?: it.current,
+                newPassword = newPassword ?: it.newPassword,
+                confirm = confirm ?: it.confirm,
+                error = null,
+            )
+        }
+    }
+
+    fun submitPasswordChange() {
+        val st = _passwordChange.value
+        if (st.isSubmitting) return
+        PasswordChangeRules.validate(st.current, st.newPassword, st.confirm)?.let { msg ->
+            _passwordChange.update { it.copy(error = msg) }
+            return
+        }
+        OfflineWriteGuard.blockMessage(isOnline.value)?.let { text ->
+            _passwordChange.update { it.copy(error = text) }
+            return
+        }
+        _passwordChange.update { it.copy(isSubmitting = true, error = null) }
+        viewModelScope.launch {
+            val result = runCatchingCancellable { repository.changePassword(st.current, st.newPassword) }
+            result.fold(
+                onSuccess = {
+                    _passwordChange.value = PasswordChangeState()
+                    _message.value = PasswordChangeRules.SUCCESS
+                },
+                onFailure = { err ->
+                    val body = (err as? HttpException)?.let { repository.extractErrorBody(it) }
+                    val text = PasswordChangeRules.forError(body?.code, body?.message)
+                        ?: readableError(err, PasswordChangeRules.FAILED)
+                    val stillOpen = _passwordChange.value.isOpen
+                    _passwordChange.update { it.copy(isSubmitting = false, error = if (it.isOpen) text else it.error) }
+                    // 시트를 닫은 뒤 실패하면 스낵바로 알린다
+                    if (!stillOpen) _message.value = text
+                },
+            )
+        }
+    }
+
     /** Phase 149: 저장 실패 문구를 지운다(입력을 다시 고치기 시작할 때). */
     fun clearAvoidIngredientsError() {
         _avoidIngredients.update { it.copy(saveError = null) }
@@ -3603,6 +3792,10 @@ class MainViewModel @Inject constructor(
         // Phase 149: 못 먹는 재료도 지운다(다른 계정에 이어지지 않게)
         avoidLoadJob?.cancel()
         _avoidIngredients.value = AvoidIngredientsState()
+        // Phase 156: 구성원 목록·비밀번호 입력도 지운다
+        membersLoadJob?.cancel()
+        _householdMembers.value = HouseholdMembersState()
+        _passwordChange.value = PasswordChangeState()
         // Phase 144: 등록 기록도 지운다(다른 계정에 칩·지난번 장소가 이어지지 않게)
         runCatchingCancellable { withContext(Dispatchers.IO) { registrationHistory.clearAll() } }
         // Phase 94: 설정 저장소의 진행 중 추천 기억·늦은 목록 비교 기록도 지운다

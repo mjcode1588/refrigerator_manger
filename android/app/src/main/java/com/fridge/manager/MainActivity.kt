@@ -116,6 +116,7 @@ import com.fridge.manager.ui.main.MainViewModel
 import com.fridge.manager.ui.main.AfterRegisterNavigation
 import com.fridge.manager.ui.screens.AuthOnboardingScreen
 import com.fridge.manager.ui.screens.AvoidIngredientsScreen
+import com.fridge.manager.ui.screens.HouseholdMembersScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
 import com.fridge.manager.ui.screens.AddItemScreen
 import com.fridge.manager.ui.screens.InventoryScreen
@@ -630,6 +631,16 @@ class MainActivity : ComponentActivity() {
                 }
                 LaunchedEffect(rootStage) {
                     if (rootStage != 2) showAvoidIngredients = false
+                }
+                // Phase 156: `가족 구성원` 하위 화면 — 연 가구 id 를 저장해 가구가 바뀌면(나가기·전환) 닫는다
+                var membersScreenFor by rememberSaveable { mutableStateOf<Long?>(null) }
+                var inviteSheetRequested by rememberSaveable { mutableStateOf(false) }
+                val householdMembersState by vm.householdMembers.collectAsStateWithLifecycle()
+                val passwordChangeState by vm.passwordChange.collectAsStateWithLifecycle()
+                LaunchedEffect(rootStage, householdId, membersScreenFor) {
+                    if (membersScreenFor != null && (rootStage != 2 || membersScreenFor != householdId)) {
+                        membersScreenFor = null
+                    }
                 }
                 // 이 화면에서 고른 오늘 메뉴 추천 칩(가구별, 탭을 옮겨도 유지)
                 var selectedMenuRecommendationId by remember(householdId) { mutableStateOf<Long?>(null) }
@@ -1178,12 +1189,43 @@ class MainActivity : ComponentActivity() {
                                             onCancelLogoutWithPending = vm::cancelLogoutWithPending,
                                             avoidIngredientCount = avoidIngredientCount,
                                             onOpenAvoidIngredients = { showAvoidIngredients = true },
+                                            onOpenMembers = { membersScreenFor = householdId },
+                                            inviteSheetRequested = inviteSheetRequested,
+                                            onInviteSheetRequestConsumed = { inviteSheetRequested = false },
+                                            passwordChange = passwordChangeState,
+                                            onOpenPasswordChange = vm::openPasswordChange,
+                                            onPasswordDraftChange = { current, newPassword, confirm ->
+                                                vm.updatePasswordDraft(current, newPassword, confirm)
+                                            },
+                                            onSubmitPasswordChange = vm::submitPasswordChange,
+                                            onClosePasswordChange = vm::closePasswordChange,
                                         )
                                     }
                                     }
                                 }
                             }
                             }
+                        }
+                        // Phase 156: 설정 하위 화면 `가족 구성원`
+                        if (membersScreenFor != null && membersScreenFor == householdId) {
+                            HouseholdMembersScreen(
+                                householdId = householdId,
+                                householdName = households.find { it.id == householdId }?.name ?: "우리집",
+                                state = householdMembersState,
+                                onLoad = vm::loadHouseholdMembers,
+                                onTransferOwner = vm::transferHouseholdOwner,
+                                onRemove = vm::removeHouseholdMember,
+                                onLeave = vm::leaveHousehold,
+                                onClearError = vm::clearMemberActionError,
+                                onOpenInvite = {
+                                    membersScreenFor = null
+                                    inviteSheetRequested = true
+                                },
+                                onClose = {
+                                    membersScreenFor = null
+                                    vm.clearMemberActionError()
+                                },
+                            )
                         }
                         // Phase 149: 설정 하위 화면 `못 먹는 재료` — 탭 화면 위에 덮어 열어 탭의 입력 상태를 그대로 둔다
                         if (showAvoidIngredients) {

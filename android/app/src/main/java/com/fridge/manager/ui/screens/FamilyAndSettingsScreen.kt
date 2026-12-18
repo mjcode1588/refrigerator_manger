@@ -29,7 +29,9 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NoMeals
@@ -102,6 +104,10 @@ import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.ActivityLogDate
 import com.fridge.manager.ui.main.HouseholdRolePolicy
+import com.fridge.manager.ui.main.HouseholdMemberRules
+import com.fridge.manager.ui.main.PasswordChangeRules
+import com.fridge.manager.ui.main.PasswordChangeState
+import com.fridge.manager.ui.components.PasswordChangeBottomSheet
 import com.fridge.manager.ui.main.InviteCodeDisplay
 import com.fridge.manager.ui.main.InviteCodeInfo
 import com.fridge.manager.ui.main.ProfileSaveRequest
@@ -195,6 +201,16 @@ fun FamilyAndSettingsScreen(
     // Phase 149: `못 먹는 재료` 하위 화면 열기와 지금 저장된 개수(모르면 null)
     avoidIngredientCount: Int? = null,
     onOpenAvoidIngredients: () -> Unit = {},
+    // Phase 156: `가족 구성원` 하위 화면 열기, 그 화면의 `초대 코드 만들기`가 요청한 초대 시트 열기
+    onOpenMembers: () -> Unit = {},
+    inviteSheetRequested: Boolean = false,
+    onInviteSheetRequestConsumed: () -> Unit = {},
+    // Phase 156: 비밀번호 바꾸기 시트(입력은 뷰모델 메모리 — 저장 상태에 넣지 않음)
+    passwordChange: PasswordChangeState = PasswordChangeState(),
+    onOpenPasswordChange: () -> Unit = {},
+    onPasswordDraftChange: (current: String?, newPassword: String?, confirm: String?) -> Unit = { _, _, _ -> },
+    onSubmitPasswordChange: () -> Unit = {},
+    onClosePasswordChange: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val displayName = nickname?.takeIf { it.isNotBlank() } ?: "사용자"
@@ -214,6 +230,13 @@ fun FamilyAndSettingsScreen(
     var showActivitySheet by rememberSaveable { mutableStateOf(false) }
     var showDiagnosticSheet by rememberSaveable { mutableStateOf(false) }
     var showFeatureRequestSheet by rememberSaveable { mutableStateOf(false) }
+    // Phase 156: 구성원 화면의 `초대 코드 만들기` → 기존 초대 시트
+    LaunchedEffect(inviteSheetRequested) {
+        if (inviteSheetRequested) {
+            showInviteSheet = true
+            onInviteSheetRequestConsumed()
+        }
+    }
 
     // Phase 93: 초대 코드 만료 확인용 현재 시각(30초마다 갱신). 만료된 코드는 보여 주지 않는다
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -436,6 +459,13 @@ fun FamilyAndSettingsScreen(
                 title = "가족 및 알림",
                 modifier = Modifier.padding(horizontal = 16.dp),
                 rows = listOf(
+                    // Phase 156: 구성원 목록·나가기·내보내기·방장 넘기기
+                    SettingsMenuRowData(
+                        icon = Icons.Outlined.Groups,
+                        title = HouseholdMemberRules.TITLE,
+                        meta = memberCount?.let { "${it}명" },
+                        onClick = onOpenMembers,
+                    ),
                     SettingsMenuRowData(
                         icon = Icons.Outlined.Key,
                         title = "가족 초대 코드",
@@ -459,6 +489,22 @@ fun FamilyAndSettingsScreen(
                         // Phase 114: 활동은 최근 20건만 받는다 — 전체처럼 보이지 않게
                         meta = SettingsCountLabels.recentActivities(activities.size),
                         onClick = { showActivitySheet = true },
+                    ),
+                ),
+            )
+        }
+
+        // Phase 156: 계정 — 비밀번호 바꾸기
+        item {
+            SettingsMenuGroupCard(
+                title = "계정",
+                modifier = Modifier.padding(horizontal = 16.dp),
+                rows = listOf(
+                    SettingsMenuRowData(
+                        icon = Icons.Outlined.Lock,
+                        title = PasswordChangeRules.TITLE,
+                        meta = null,
+                        onClick = onOpenPasswordChange,
                     ),
                 ),
             )
@@ -490,6 +536,15 @@ fun FamilyAndSettingsScreen(
     }
 
     // --- Sub-Sheets ---
+
+    if (passwordChange.isOpen) {
+        PasswordChangeBottomSheet(
+            state = passwordChange,
+            onChange = onPasswordDraftChange,
+            onSubmit = onSubmitPasswordChange,
+            onDismiss = onClosePasswordChange,
+        )
+    }
 
     if (showProfileSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

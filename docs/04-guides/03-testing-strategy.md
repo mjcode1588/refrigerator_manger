@@ -776,6 +776,14 @@ cd server && cargo test
 - **실행**: `gradle -p android testDebugUnitTest`(906개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 달력 창 열기·수량 칸 포커스·리포트 카드 버튼은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.74 가족 구성원 관리·앱에서 비밀번호 바꾸기 테스트 (Phase 156, `server/tests/phase156_members_password.rs`·`src/test`)
+
+- **서버 `phase156_members_password.rs`(4개, SQLite·PostgreSQL)**: 두 기기 로그인 → `POST /users/me/password` `200`·로그인과 같은 모양(`token_type`·`expires_in`·`user`) → 두 기기의 옛 리프레시 토큰 모두 `401 INVALID_REFRESH_TOKEN`(유예 시간이 지난 뒤 다시 보내도 탈취 의심 전체 폐기 없음 — 새 토큰은 그대로 `/users/me`·갱신 `200`)·옛 비밀번호 로그인 `401`·새 비밀번호 `200`; 틀린 지금 비밀번호 `400 INVALID_CURRENT_PASSWORD`·실패 횟수 1 → 맞으면 0으로 → 상한(3)까지 틀리면 다음 시도 `429 ACCOUNT_LOCKED`·로그인도 잠김; 새 비밀번호 짧음·129자 `422`·공백만 `400 INVALID_PASSWORD`·지금과 같음 `400 PASSWORD_UNCHANGED`·빈 지금 비밀번호 `422`(모두 실패 횟수 0)·로그인 없이 `401`·체험 계정 `400 PASSWORD_NOT_SET`; 구성원은 다른 구성원 내보내기·방장 넘기기·방장 내보내기 `403`, 다른 구성원이 있는 유일한 방장 나가기 `400 LAST_OWNER_CANNOT_LEAVE`, 구성원 스스로 나가기 `200`(뒤로 목록 `403`), 방장 넘기기 → 대상 `OWNER`·나 `MEMBER`, 예전 방장은 내보내기 `403`·새 방장은 `200`, 예전 방장 나가기 `200`.
+- **`Phase156PoliciesTest`(10개, 순수 JVM)**: 방장만 다른 구성원 줄에 메뉴(내 줄·구성원·내 id 모름 → 없음), ` (나)`·`방장`/`구성원`·이니셜(앞 공백·이모지·빈 값)·머리 문구, 마지막 방장 나가기 막음(혼자·방장 둘이면 아님), 확인 창 문구 3개, 구성원 오류 문구(`LAST_OWNER_CANNOT_LEAVE`·`403`·`404`)·목록 다시 받기 판단, 상태가 가구에 묶임, 비밀번호 검사(빈 지금·짧음·129자·128자 한글 받음·공백만·불일치·같음·이모지 8개 받음), 보내기 버튼 켜짐, 서버 오류 문구(`INVALID_CURRENT_PASSWORD` → `지금 비밀번호가 맞지 않아요`·`PASSWORD_UNCHANGED`·`PASSWORD_NOT_SET`·잠금 문구 그대로).
+- **`Phase156RepositoryTest`(5개, Robolectric + MockWebServer, `127.0.0.1`에 묶음)**: 구성원 목록 + `/users/me` id, 방장 넘기기 `PATCH /households/7/members/2` 본문에 `"role":"OWNER"`(기본값이 직렬화되지 않는 문제를 이 테스트로 찾아 고침)·바뀐 목록, 내보내기 `DELETE`·`400 LAST_OWNER_CANNOT_LEAVE` 문구, 비밀번호 바꾸기 성공 → 응답 토큰(`NEW_A`·`NEW_R`)이 저장소에 저장·요청 본문 `current_password`·`new_password`, 틀린 지금 비밀번호 → 토큰 그대로·문구.
+- **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 485개. Android `gradle -p android testDebugUnitTest`(921개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 구성원 화면·`⋮` 메뉴·확인 창·비밀번호 시트(회전 뒤 입력 유지 포함)와 나간 뒤 가구 전환은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -853,6 +861,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 156 반영(서버·Android)** — 3.74절 신설(서버 `phase156_members_password.rs` 4개: 비밀번호 바꾸기 성공·다른 기기 토큰 폐기·새 토큰 동작, 틀린 지금 비밀번호·로그인과 같은 잠금, 규칙 위반·같은 비밀번호·체험 계정, 방장 전용 내보내기·넘기기·스스로 나가기·마지막 방장; Android `Phase156PoliciesTest` 10개, `Phase156RepositoryTest` 5개). 서버 SQLite·PostgreSQL 각 485개, Android 921개. (`server/tests/phase156_members_password.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase156PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase156RepositoryTest.kt`)
 - **2026-12-18**: **Phase 155 반영(Android)** — 3.73절 신설(`Phase155PoliciesTest` 12개: 날짜 표기 해석 표·ISO 정리·지난 날짜 확인 적용·달력 처음 날짜, 수량 직접 입력 검증·단위별 칩, 월간 리포트 달 이동 범위·형식·되살림; `Phase155RepositoryTest` 2개: `?month=` 전송), `Phase117PoliciesTest` 형식 오류 예시 조정. Android 906개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase155RepositoryTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`)
 - **2026-12-18**: **Phase 154 반영(서버·Android)** — 3.72절 신설(서버 `phase154_restore_reset.rs` 6개: 되돌리기 소비·폐기·마지막 묶음 폐기·24시간·다른 가구·옛 기록·중복 방지 키, `reset_password`; 단위 `plan_restore`·비밀번호 규칙·입력 읽기 3개; Android `Phase154PoliciesTest` 7개, `Phase154RepositoryTest` 4개, `Phase154TokenRefreshRetryTest` 3개). 서버 SQLite·PostgreSQL 각 481개, Android 892개.
 - **2026-12-18**: **Phase 153 반영(Android)** — 3.71절 신설(`Phase153PoliciesTest` 14개: 요리했어요 가구 고정 판정, 재료 처리 없이 기록만 사용 가능·다시 시도 판정·같은 가구·같은 키, `request_conditions` 있음·없음·`null`, `조건보다 김` 조리 시간 문구; `Phase153RepositoryTest` 3개: MockWebServer 기록만이 고정한 가구 경로로 감). Android 878개.

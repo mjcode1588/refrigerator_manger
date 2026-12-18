@@ -78,6 +78,22 @@ data class UpdateUserMeRequest(
     val nickname: String,
 )
 
+/** Phase 156: `POST /users/me/password` — 응답은 로그인과 같은 [TokenResponseDto]. */
+@Serializable
+data class ChangePasswordRequest(
+    @SerialName("current_password") val currentPassword: String,
+    @SerialName("new_password") val newPassword: String,
+)
+
+/**
+ * Phase 156: `PATCH /households/{id}/members/{userId}` — 서버는 `{"role": "OWNER"}`(방장 넘기기)만 받는다.
+ * 기본값은 직렬화되지 않으므로(`encodeDefaults = false`) 기본값을 두지 않는다.
+ */
+@Serializable
+data class UpdateMemberRoleRequest(
+    val role: String,
+)
+
 @Serializable
 data class CreateHouseholdRequest(
     val name: String,

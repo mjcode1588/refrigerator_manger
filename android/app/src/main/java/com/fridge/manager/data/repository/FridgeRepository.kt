@@ -34,6 +34,12 @@ import com.fridge.manager.core.network.AiUsageSummaryDto
 import com.fridge.manager.core.network.ApiErrorBody
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
+import com.fridge.manager.core.network.ChangePasswordRequest
+import com.fridge.manager.core.network.UpdateMemberRoleRequest
+import com.fridge.manager.core.network.HouseholdMemberDto
+import com.fridge.manager.ui.main.HouseholdMember
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import com.fridge.manager.core.network.CategoryDto
 import com.fridge.manager.core.network.ConsumeItemRequest
 import com.fridge.manager.core.network.CreateCategoryRequest
@@ -545,6 +551,36 @@ class FridgeRepository @Inject constructor(
 
     suspend fun getMembersCount(householdId: Long): Int {
         return apiService.getMembers(householdId).size
+    }
+
+    /** Phase 156: 구성원 목록과 내 사용자 id(방장·`(나)` 판단). 둘 다 받아야 성공. */
+    suspend fun getMembersWithMe(householdId: Long): Pair<List<HouseholdMember>, Long> = coroutineScope {
+        val me = async { apiService.getMe() }
+        val members = async { apiService.getMembers(householdId) }
+        members.await().map { it.toMember() } to me.await().id
+    }
+
+    /** Phase 156: 내보내기·나가기. 서버 오류는 [HttpException] 으로 던진다(`404` 도 — 화면이 목록을 새로 받음). */
+    suspend fun removeMember(householdId: Long, userId: Long) {
+        val res = apiService.removeMember(householdId, userId)
+        if (!res.isSuccessful) throw HttpException(res)
+    }
+
+    /** Phase 156: 방장 넘기기 → 바뀐 구성원 목록. */
+    suspend fun transferOwner(householdId: Long, userId: Long): List<HouseholdMember> =
+        apiService.transferOwner(householdId, userId, UpdateMemberRoleRequest(role = "OWNER")).map { it.toMember() }
+
+    private fun HouseholdMemberDto.toMember() = HouseholdMember(userId = userId, nickname = nickname, role = role)
+
+    /**
+     * Phase 156: 비밀번호 바꾸기. 성공 응답의 새 토큰 쌍을 로그인과 같은 경로([TokenRefresher.startSession])로 저장한다
+     * — 세션 번호가 올라가 바꾸기 전에 시작한 토큰 갱신이 폐기된 옛 토큰 결과로 덮어쓰거나 세션을 지우지 못한다.
+     */
+    suspend fun changePassword(currentPassword: String, newPassword: String) {
+        val tokens = apiService.changePassword(
+            ChangePasswordRequest(currentPassword = currentPassword, newPassword = newPassword),
+        )
+        tokenRefresher.startSession(tokens.accessToken, tokens.refreshToken, tokens.user.nickname)
     }
 
     suspend fun joinHousehold(code: String): HouseholdInfo {
