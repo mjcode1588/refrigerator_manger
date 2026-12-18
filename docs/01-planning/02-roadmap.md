@@ -2037,8 +2037,10 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 159: 장보기 목록 성능 — 항목별 지연 목록 (Android)
 2026-12-18 접근성·성능 점검 결과입니다.
-- [ ] **장보기 지연 목록(중간)**: 안 산 목록·산 목록을 한 카드 안 반복문으로 그려 최대 500개에서 하나 체크할 때 전부 다시 배치되고 스크롤이 버벅임, 톡백이 카드 전체를 한 덩어리로 넘김 → 항목마다 `items(key = id)`, 첫·끝 모서리 모양 유지
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **장보기 지연 목록(중간)**: 안 산 목록·산 목록을 한 카드 안 반복문으로 그려 최대 500개에서 하나 체크할 때 전부 다시 배치되고 스크롤이 버벅임, 톡백이 카드 전체를 한 덩어리로 넘김 → 항목마다 `items(key = id)`, 첫·끝 모서리 모양 유지
+  - 결과: 안 산 목록·산 목록을 항목마다 지연 목록 한 칸(`itemsIndexed`, 키 `u-<id>`·`p-<id>`, `contentType` 행 공용)으로 그림. 첫 행은 위 모서리, 끝 행은 아래 모서리, 하나면 네 모서리를 둥글게(20dp), 끝 행이 아니면 아래 구분선(`ShoppingRowPosition`)이라 예전처럼 한 장의 카드로 보임. 칸 사이 간격 대신 구역 첫 칸 위에 12dp(구매 완료 머리글과 카드 사이 8dp)를 둬 간격도 같음. `구매 완료 N`·`냉장고에 넣기` 머리글은 따로 한 칸, 빈 목록 안내·체크·수정·삭제·Phase 113·138 넣기 흐름·Phase 144·155 넣기 시트는 그대로. 행 콜백(체크·수정·삭제)은 화면에서 한 번 만든 람다를 id·항목으로 받아 행마다 새 람다를 만들지 않음. 각 행이 따로 체크 상자로 읽혀 톡백이 행마다 넘어감.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase159PoliciesTest` 8개(하나·첫·가운데·끝 행 모서리·구분선, 두 행, 500행에서 첫·끝 하나씩·구분선 499개, 범위 밖 위치, 구역별 키). Android 938개 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -2046,6 +2048,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 159 구현** — 장보기 안 산 목록·산 목록을 항목마다 지연 목록 한 칸(`itemsIndexed`, 키 `u-<id>`·`p-<id>`)으로 바꿔 최대 500개에서도 체크 하나에 목록 전체를 다시 배치하지 않고 톡백이 행마다 넘어감. 첫·끝 행 모서리·행 사이 구분선·구역 간격으로 예전 카드 모양 유지, 머리글·빈 목록·체크·수정·삭제·냉장고에 넣기 흐름 그대로, 행 콜백은 화면에서 한 번 만든 람다. Android 938개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase159Policies.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 158·159 등록(구현 전)** — 접근성·성능 점검: 되돌리기 시간·활동 기록 되돌리기, 큰 글씨 잘림, 활동 기록 한국어, 작은 아이콘 버튼, 톡백 읽기, 겹친 스크롤(158) / 장보기 지연 목록(159). 서버 쪽(인덱스·상한·속도 제한)은 문제 없음. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 157 구현** — Phase 154~156 검토 수정: 등록 한 줄도 `YYYY-MM-DD`로 보냄(점 날짜 422 방지, 장보기 넣기도 ISO), `reset-password` 토큰 폐기에 비밀번호 변경 표시(-1), 유예 밖 옛 토큰 재사용에서 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 전체 폐기 없이 401, 비밀번호 변경 재시도(지금 비밀번호가 틀려도 새 비밀번호와 같으면 실패로 세지 않고 새 토큰·둘 다 틀릴 때만 셈·잠긴 계정은 먼저 429·해시 경합 `409 PASSWORD_CHANGE_CONFLICT`), 가구 나가기 `404`·`403`은 이미 나간 것으로, 두 자리 연도가 1년 넘게 지난 날짜면 거절·`연도는 네 자리로 적어 주세요 (예: 2027.01.15)`. 서버 SQLite·PostgreSQL 각 492개, Android 930개 통과. (`server/src/admin.rs`, `server/src/routes/auth.rs`, `server/tests/phase157_auth_retry.rs`, `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase133Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 157 등록(구현 전)** — Phase 154~156 코드 검토 수정: 점 날짜 한 줄 등록 422, 재설정 명령·회전 응답 유실 뒤 전체 로그아웃, 비밀번호 변경 재시도, 가구 나가기 응답 유실, 두 자리 연도. (`docs/01-planning/02-roadmap.md`)

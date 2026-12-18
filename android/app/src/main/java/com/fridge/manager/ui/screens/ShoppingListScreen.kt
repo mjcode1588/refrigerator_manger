@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -69,7 +70,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.fridge.manager.ui.main.ShoppingListKeys
+import com.fridge.manager.ui.main.ShoppingRowPosition
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.ui.components.ExpiryDatePickerDialog
@@ -254,6 +258,19 @@ fun ShoppingListScreen(
         onCreateItem(trimmed, defaultCategoryCode, 1.0, "개", null, SaveKeys.SHOPPING_QUICK_ADD)
     }
 
+    // Phase 159: 행 콜백을 한 번만 만들어 모든 행이 같은 인스턴스를 받는다(행마다 id 를 잡은 새 람다를 만들지 않음).
+    val toggleRow: (ShoppingItem) -> Unit = remember(onTogglePurchased) { { item -> onTogglePurchased(item) } }
+    val editRow: (Long) -> Unit = remember {
+        { id ->
+            editingItemId = id
+            showEditorSheet = true
+        }
+    }
+    // Phase 138: 삭제를 보내는 중이면 다시 묻지 않는다
+    val deleteRow: (Long) -> Unit = remember(saveState) {
+        { id -> if (!saveState.isSaving(ItemActionKeys.shoppingDelete(id))) pendingDeleteItemId = id }
+    }
+
     val pullToRefreshState = rememberPullToRefreshState()
     LaunchedEffect(isRefreshing) {
         if (!isRefreshing) {
@@ -281,10 +298,10 @@ fun ShoppingListScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            // Phase 159: 행마다 한 칸이라 칸 사이 간격 대신 구역 첫 칸 위에 [SectionGap] 을 둔다
         ) {
         // 1. Minimal Header (Title + Count + Actions)
-        item {
+        item(key = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -337,6 +354,7 @@ fun ShoppingListScreen(
             item(key = "pending-sync-banner") {
                 Surface(
                     modifier = Modifier
+                        .padding(top = SectionGap)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(14.dp),
@@ -375,9 +393,10 @@ fun ShoppingListScreen(
         }
 
         // 2. Inline 1-Second Quick-Add Bar
-        item {
+        item(key = "quick-add") {
             Surface(
                 modifier = Modifier
+                    .padding(top = SectionGap)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
                 shape = RoundedCornerShape(16.dp),
@@ -461,6 +480,7 @@ fun ShoppingListScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
+                        .padding(top = SectionGap)
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp)
                         .semantics { liveRegion = LiveRegionMode.Polite },
@@ -468,11 +488,14 @@ fun ShoppingListScreen(
             }
         }
 
-        // 3. Pending Grouped Checklist Card
-        item {
-            if (items.isEmpty()) {
+        // 3. Pending Grouped Checklist
+        // Phase 159: 최대 500개라 항목마다 지연 목록 한 칸(키 = 구역 접두어 + id). 첫·끝 행 모서리와 행 사이 구분선으로
+        // 한 장의 카드처럼 보이게 하고, 체크 하나에 목록 전체를 다시 배치하지 않으며 톡백이 행마다 넘어간다.
+        if (items.isEmpty()) {
+            item(key = "shopping-empty", contentType = ShoppingListKeys.CONTENT_TYPE_EMPTY) {
                 Surface(
                     modifier = Modifier
+                        .padding(top = SectionGap)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                     shape = FreshKitchenShapes.Card,
@@ -512,123 +535,87 @@ fun ShoppingListScreen(
                         )
                     }
                 }
-            } else if (unpurchasedItems.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = FreshKitchenShapes.Card,
-                    color = FreshKitchenColors.SurfaceWhite,
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        unpurchasedItems.forEachIndexed { index, item ->
-                            ShoppingChecklistRow(
-                                item = item,
-                                categories = categories,
-                                onTogglePurchased = { onTogglePurchased(item) },
-                                onEdit = {
-                                    editingItemId = item.id
-                                    showEditorSheet = true
-                                },
-                                // Phase 138: 삭제를 보내는 중이면 다시 묻지 않는다
-                                onDelete = {
-                                    if (!saveState.isSaving(ItemActionKeys.shoppingDelete(item.id))) pendingDeleteItemId = item.id
-                                },
-                            )
-                            if (index < unpurchasedItems.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = FreshKitchenColors.CanvasBackground,
-                                )
-                            }
-                        }
-                    }
-                }
+            }
+        } else {
+            itemsIndexed(
+                items = unpurchasedItems,
+                key = { _, item -> ShoppingListKeys.unpurchased(item.id) },
+                contentType = { _, _ -> ShoppingListKeys.CONTENT_TYPE_ROW },
+            ) { index, item ->
+                ShoppingCardRow(
+                    item = item,
+                    position = ShoppingRowPosition.of(index, unpurchasedItems.size),
+                    topGap = SectionGap,
+                    containerColor = FreshKitchenColors.SurfaceWhite,
+                    categories = categories,
+                    onTogglePurchased = toggleRow,
+                    onEdit = editRow,
+                    onDelete = deleteRow,
+                )
             }
         }
 
         // 4. Purchased Section (Clean Muted Card)
         if (purchasedItems.isNotEmpty()) {
-            item {
-                Column(
+            item(key = "purchased-header", contentType = ShoppingListKeys.CONTENT_TYPE_PURCHASED_HEADER) {
+                Row(
                     modifier = Modifier
+                        .padding(top = SectionGap)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(start = 20.dp, end = 16.dp, top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 4.dp, top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "구매 완료 ${purchasedItems.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = FreshKitchenColors.TextMuted,
-                        )
-                        // Phase 113: 장소가 없어도 버튼은 보이고, 누르면 장소를 먼저 추가하라고 안내한다
-                        Box {
-                            TextButton(
-                                onClick = {
-                                    if (MoveToInventoryEntry.canOpenSheet(flatLocations.size)) {
-                                        moveSnapshotRaw = MoveSheetStateCodec.encodeIds(MoveToInventorySnapshot.take(purchasedItems))
-                                    } else {
-                                        showNoLocationNotice = true
-                                    }
-                                },
-                                enabled = !isMovingToInventory,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Kitchen,
-                                    contentDescription = null,
-                                    tint = FreshKitchenColors.Primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "냉장고에 넣기",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FreshKitchenColors.Primary,
-                                )
-                            }
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = FreshKitchenShapes.Card,
-                        color = FreshKitchenColors.SurfaceWhite.copy(alpha = 0.78f),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            purchasedItems.forEachIndexed { index, item ->
-                                ShoppingChecklistRow(
-                                    item = item,
-                                    categories = categories,
-                                    onTogglePurchased = { onTogglePurchased(item) },
-                                    onEdit = {
-                                        editingItemId = item.id
-                                        showEditorSheet = true
-                                    },
-                                    // Phase 138: 삭제를 보내는 중이면 다시 묻지 않는다
-                                    onDelete = {
-                                        if (!saveState.isSaving(ItemActionKeys.shoppingDelete(item.id))) pendingDeleteItemId = item.id
-                                    },
-                                )
-                                if (index < purchasedItems.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 52.dp, end = 16.dp),
-                                        thickness = 0.5.dp,
-                                        color = FreshKitchenColors.CanvasBackground,
-                                    )
+                    Text(
+                        text = "구매 완료 ${purchasedItems.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextMuted,
+                    )
+                    // Phase 113: 장소가 없어도 버튼은 보이고, 누르면 장소를 먼저 추가하라고 안내한다
+                    Box {
+                        TextButton(
+                            onClick = {
+                                if (MoveToInventoryEntry.canOpenSheet(flatLocations.size)) {
+                                    moveSnapshotRaw = MoveSheetStateCodec.encodeIds(MoveToInventorySnapshot.take(purchasedItems))
+                                } else {
+                                    showNoLocationNotice = true
                                 }
-                            }
+                            },
+                            enabled = !isMovingToInventory,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Kitchen,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.Primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "냉장고에 넣기",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = FreshKitchenColors.Primary,
+                            )
                         }
                     }
                 }
+            }
+            itemsIndexed(
+                items = purchasedItems,
+                key = { _, item -> ShoppingListKeys.purchased(item.id) },
+                contentType = { _, _ -> ShoppingListKeys.CONTENT_TYPE_ROW },
+            ) { index, item ->
+                ShoppingCardRow(
+                    item = item,
+                    position = ShoppingRowPosition.of(index, purchasedItems.size),
+                    topGap = 8.dp,
+                    containerColor = PurchasedCardColor,
+                    categories = categories,
+                    onTogglePurchased = toggleRow,
+                    onEdit = editRow,
+                    onDelete = deleteRow,
+                )
             }
         }
     }
@@ -782,13 +769,74 @@ fun ShoppingListScreen(
     }
 }
 
+/** Phase 159: 구역 사이 간격(예전 목록 칸 사이 12dp). */
+private val SectionGap = 12.dp
+
+/** Phase 159: 구매 완료 카드 바탕(예전 한 장 카드와 같은 반투명 흰색). */
+private val PurchasedCardColor = FreshKitchenColors.SurfaceWhite.copy(alpha = 0.78f)
+
+private val RowCornerRadius = 20.dp
+private val RowShapeSingle = RoundedCornerShape(RowCornerRadius)
+private val RowShapeFirst = RoundedCornerShape(topStart = RowCornerRadius, topEnd = RowCornerRadius)
+private val RowShapeLast = RoundedCornerShape(bottomStart = RowCornerRadius, bottomEnd = RowCornerRadius)
+private val RowShapeMiddle = RoundedCornerShape(0.dp)
+
+private fun ShoppingRowPosition.shape(): RoundedCornerShape = when (this) {
+    ShoppingRowPosition.SINGLE -> RowShapeSingle
+    ShoppingRowPosition.FIRST -> RowShapeFirst
+    ShoppingRowPosition.MIDDLE -> RowShapeMiddle
+    ShoppingRowPosition.LAST -> RowShapeLast
+}
+
+/**
+ * Phase 159: 지연 목록 한 칸 = 장보기 한 행. 첫 행 위에만 [topGap], 위치에 맞는 모서리, 끝 행이 아니면 아래 구분선.
+ * 콜백은 화면에서 한 번 만든 것을 받아 행이 다시 그려질 때 새 람다가 생기지 않는다.
+ */
+@Composable
+private fun ShoppingCardRow(
+    item: ShoppingItem,
+    position: ShoppingRowPosition,
+    topGap: Dp,
+    containerColor: Color,
+    categories: List<HouseholdCategory>,
+    onTogglePurchased: (ShoppingItem) -> Unit,
+    onEdit: (Long) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .padding(top = if (position.roundTop) topGap else 0.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = position.shape(),
+        color = containerColor,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            ShoppingChecklistRow(
+                item = item,
+                categories = categories,
+                onTogglePurchased = onTogglePurchased,
+                onEdit = onEdit,
+                onDelete = onDelete,
+            )
+            if (position.showDividerBelow) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                    thickness = 0.5.dp,
+                    color = FreshKitchenColors.CanvasBackground,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShoppingChecklistRow(
     item: ShoppingItem,
     categories: List<HouseholdCategory>,
-    onTogglePurchased: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onTogglePurchased: (ShoppingItem) -> Unit,
+    onEdit: (Long) -> Unit,
+    onDelete: (Long) -> Unit,
 ) {
     val purchased = item.isPurchased
     val categoryVisual = remember(item.category, categories) {
@@ -816,7 +864,7 @@ private fun ShoppingChecklistRow(
             .toggleable(
                 value = purchased,
                 role = Role.Checkbox,
-                onValueChange = { onTogglePurchased() },
+                onValueChange = { onTogglePurchased(item) },
             )
             .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -882,7 +930,7 @@ private fun ShoppingChecklistRow(
 
         // Phase 92: 터치 영역 48dp
         IconButton(
-            onClick = onEdit,
+            onClick = { onEdit(item.id) },
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
@@ -893,7 +941,7 @@ private fun ShoppingChecklistRow(
             )
         }
         IconButton(
-            onClick = onDelete,
+            onClick = { onDelete(item.id) },
             modifier = Modifier.size(48.dp),
         ) {
             Icon(

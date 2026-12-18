@@ -792,6 +792,12 @@ cd server && cargo test
 - **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 492개. Android `gradle -p android assembleDebug testDebugUnitTest`(930개).
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 등록 화면 칸에서 나가지 않고 `등록`·두 자리 연도 안내 표시·나가기 재시도는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.77 장보기 항목별 지연 목록 테스트 (Phase 159, `src/test`)
+
+- **`Phase159PoliciesTest`(8개, 순수 JVM)**: 행 위치 `ShoppingRowPosition.of(index, count)` — 하나(네 모서리·구분선 없음), 첫 행(위 모서리·구분선), 가운데(모서리 없음·구분선), 끝 행(아래 모서리·구분선 없음), 두 행은 첫·끝, 500행에서 첫·끝 하나씩·가운데 498개·구분선 499개, 범위 밖 위치는 가까운 끝, 구역별 키 `u-7`·`p-7`이 겹치지 않음.
+- **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(938개).
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 실제 스크롤 부드러움·체크 때 행만 다시 그려지는지·톡백 행 단위 이동은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -869,6 +875,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 159 반영(Android)** — 3.77절 신설(`Phase159PoliciesTest` 8개: 장보기 행 위치별 모서리·구분선, 500행, 범위 밖 위치, 구역별 지연 목록 키). Android 938개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`)
 - **2026-12-18**: **Phase 157 반영(서버·Android)** — 3.75절 신설(서버 `phase157_auth_retry.rs` 7개: 재설정 뒤 옛 토큰 재사용 401만, 회전 유실 후속 토큰이 비밀번호 변경·상한으로 폐기 401만, 살아 있는·정상 회전 후속 토큰은 여전히 전체 폐기, 비밀번호 변경 재시도 200·실패 안 셈, 잠긴 뒤 재시도 429; Android `Phase157PoliciesTest` 9개, `Phase155PoliciesTest` 두 자리 연도 사례 조정). 서버 SQLite·PostgreSQL 각 492개, Android 930개. (`server/tests/phase157_auth_retry.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`)
 - **2026-12-18**: **Phase 156 반영(서버·Android)** — 3.74절 신설(서버 `phase156_members_password.rs` 4개: 비밀번호 바꾸기 성공·다른 기기 토큰 폐기·새 토큰 동작, 틀린 지금 비밀번호·로그인과 같은 잠금, 규칙 위반·같은 비밀번호·체험 계정, 방장 전용 내보내기·넘기기·스스로 나가기·마지막 방장; Android `Phase156PoliciesTest` 10개, `Phase156RepositoryTest` 5개). 서버 SQLite·PostgreSQL 각 485개, Android 921개. (`server/tests/phase156_members_password.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase156PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase156RepositoryTest.kt`)
 - **2026-12-18**: **Phase 155 반영(Android)** — 3.73절 신설(`Phase155PoliciesTest` 12개: 날짜 표기 해석 표·ISO 정리·지난 날짜 확인 적용·달력 처음 날짜, 수량 직접 입력 검증·단위별 칩, 월간 리포트 달 이동 범위·형식·되살림; `Phase155RepositoryTest` 2개: `?month=` 전송), `Phase117PoliciesTest` 형식 오류 예시 조정. Android 906개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase155RepositoryTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`)
