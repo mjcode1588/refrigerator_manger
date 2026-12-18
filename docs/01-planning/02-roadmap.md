@@ -2101,12 +2101,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`AI_MENU_MODE=stub pytest`
   - 결과: 서버 `cargo fmt --check`·`clippy -D warnings`·SQLite·PostgreSQL 각 495개(새 `phase163_golden.rs` 3개), 워커 `ruff`·지정 테스트 304개(새 `test_phase163_worker_golden.py` 14개) 통과.
 
+### Phase 164: 메뉴 평가 반영 — 좋아요·별로예요를 다음 추천에 (서버·워커·Android)
+2026-12-18 AI 추천 개인화 다음 단계입니다. 지금은 요리했어요 기록만 쓰고, 마음에 들지 않은 메뉴를 알릴 방법이 없음.
+- [ ] **평가 저장(중간)**: 마이그레이션 `0020`에 `menu_feedback`(가구·추천·메뉴 순번·메뉴 이름 키·종류·평가 `LIKE`/`DISLIKE`·누가·언제, 가구+메뉴 이름 키당 마지막 평가 하나), `PUT /households/{id}/menu-recommendations/{rid}/menus/{index}/feedback`(`{"rating":"LIKE"|"DISLIKE"|null}`, null은 취소), 보존 정리 365일
+- [ ] **추천 반영(중간)**: 별로예요 메뉴는 60일 동안 반복 회피보다 강하게 뒤로(프롬프트 `싫어한 메뉴(피하기)`에도), 좋아요 메뉴 종류는 자주 해 먹는 종류처럼 같은 점수대에서 살짝 앞으로 — Rust 최종 단계와 LangGraph 노드(요청 `disliked_menus`·`liked_dish_types`) 같은 규칙
+- [ ] **앱(중간)**: 펼친 카드 아래 `👍 좋아요`·`👎 별로예요` 토글(다시 누르면 취소, 중복 방지 키, 오프라인 막기), 별로예요 뒤 `다음 추천부터 덜 보여 드릴게요`
+- [ ] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`pytest`, Android JVM·화면 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 164 등록(구현 전)** — 메뉴 평가(좋아요·별로예요) 저장(마이그레이션 `0020`)과 다음 추천 반영(Rust·LangGraph 같은 규칙), 펼친 카드 평가 버튼. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 163 구현** — 재료 매칭·메뉴 종류·기본 양념 정답 세트(서버 `server/tests/data/`·워커 `tests/data/` 바이트까지 같은 JSON, Rust·Python 같은 판정): 재료 297쌍 77.2% → 100%, 메뉴 종류 203개 80.8% → 100%, 기본 양념 55개 87.3% → 100%. 공유 표 `ingredient_rules.json`만 수정(브랜드 꾸밈말·동의어·상위⊃하위·금지 쌍·가공품 낱말·허용 꼬리·`dish_types` 낱말·기본 양념 별칭 11개), `김치`↔`배추김치` 점수 70 → 95. 서버 SQLite·PostgreSQL 각 495개, 워커 지정 테스트 304개 통과. (`server/src/ai/ingredient_rules.json`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/tests/phase163_golden.rs`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py`, `legacy/fastapi-server/tests/data/ingredient_match_golden.json`, `legacy/fastapi-server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase146_worker_graph.py`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 163 등록(구현 전)** — 재료 매칭(200쌍 이상)·메뉴 종류(120개 이상)·기본 양념 정답 세트로 Rust·Python 규칙 평가와 오판 수정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 162 구현** — 나머지 화면 큰 글씨·동작 화면 테스트 22개(글꼴 1.0·2.0): 로그인(칸·보기 버튼 48dp·입력 전 꺼짐)·가입(오류 문구·버튼 꺼짐 → 켜짐)·초대 코드(헷갈리는 글자 안내·`A7K9M2PQ` 정리), 설정 첫 화면(가족 구성원·못 먹는 재료 `N개`/`미설정`·알림·비밀번호 바꾸기 줄과 콜백), 품목 수정 창(두 자리 연도 안내·달력 버튼·`유통기한 다른 병 추가`·삭제 확인 창), 장보기→냉장고 시트(품목별 장소 드롭다운·유통기한 선택·지우기·다시 선택·`2개 냉장고에 넣기` 요청), 추천 조건 창(저장 조건·`고급 설정` 접기·못 먹는 재료 줄·임박 재료 띠·`이 조건으로 추천받기 (오늘 2회 남음)`), AI로 등록(`AI 답을 찾았어요 · 우유 외 2개` → `채우기`, 붙여넣기 안내). 고친 버그 없음. 테스트용 노출: `MovePurchasedToInventoryBottomSheet` `private` → `internal`(동작 변경 없음). Android 1019개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162RemainingScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162SheetsTest.kt`, `docs/04-guides/03-testing-strategy.md`)
