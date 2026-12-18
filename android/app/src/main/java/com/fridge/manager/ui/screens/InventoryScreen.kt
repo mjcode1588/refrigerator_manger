@@ -873,13 +873,7 @@ fun InventoryScreen(
                         bottomStart = if (isLast) 20.dp else 0.dp,
                         bottomEnd = if (isLast) 20.dp else 0.dp,
                     )
-                    val catMeta = remember(item.category, availableCategories) {
-                        resolveCategoryVisual(item.category, availableCategories)
-                    }
-                    val badgeStyle = resolveExpiryBadgeStyle(item)
-                    val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
                     val locLabel = locationNameMap[item.locationId] ?: "보관 중"
-                    val qtyText = "${formatQuantity(item.quantity)}${item.unit}"
 
                     Surface(
                         modifier = Modifier
@@ -894,102 +888,12 @@ fun InventoryScreen(
                         color = FreshKitchenColors.SurfaceWhite,
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    // Phase 158: 화면 읽기가 누르면 무엇을 하는지(`상세 보기`) 알 수 있게
-                                    .clickable(
-                                        onClickLabel = ExpiryBadgeSpeech.ROW_CLICK_LABEL,
-                                        role = Role.Button,
-                                    ) { detailTargetItemId = item.id }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                // Real Photo Thumbnail (fallback to clean monoline vector icon)
-                                Surface(
-                                    modifier = Modifier.size(48.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = catMeta.softBg,
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (!item.thumbImageUrl.isNullOrBlank()) {
-                                            val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }
-                                            RemoteWebpImage(
-                                                imageUrl = item.thumbImageUrl,
-                                                // Phase 158: 옆 이름과 겹쳐 두 번 읽지 않게 썸네일은 설명하지 않는다
-                                                contentDescription = null,
-                                                targetWidthPx = thumbPx,
-                                                targetHeightPx = thumbPx,
-                                                modifier = Modifier.fillMaxSize(),
-                                                fallback = {
-                                                    Icon(
-                                                        imageVector = catMeta.icon,
-                                                        contentDescription = null,
-                                                        tint = catMeta.accent,
-                                                        modifier = Modifier.size(22.dp),
-                                                    )
-                                                },
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = catMeta.icon,
-                                                contentDescription = null,
-                                                tint = catMeta.accent,
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Center 2-line hierarchy
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    // Phase 110: 이름 옆에 묶음 여러 개(`묶음 N`)·개봉 표시
-                                    val lotChips = remember(item.lots) { InventoryLotChips.labels(item) }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = FreshKitchenColors.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (!stackedRow) {
-                                            lotChips.forEach { label -> InventoryLotChip(label) }
-                                        }
-                                    }
-                                    // Phase 130: 큰 글꼴(1.3배 이상)에서는 배지·묶음 칩을 이름 아래 줄로
-                                    if (stackedRow) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            InventoryDDayBadge(badgeStyle)
-                                            lotChips.forEach { label -> InventoryLotChip(label) }
-                                        }
-                                    }
-                                    Text(
-                                        text = "$locLabel · $qtyText",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = FreshKitchenColors.TextMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-
-                                // Right D-Day Badge
-                                if (!stackedRow) {
-                                    InventoryDDayBadge(badgeStyle)
-                                }
-                            }
+                            InventoryItemRow(
+                                item = item,
+                                locationLabel = locLabel,
+                                availableCategories = availableCategories,
+                                onClick = { detailTargetItemId = item.id },
+                            )
 
                             if (!isLast) {
                                 HorizontalDivider(
@@ -1549,6 +1453,122 @@ internal fun LocationPillChip(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 재고 목록 한 줄(썸네일·이름·묶음 칩·장소·수량·D-day 배지). 누르면 [onClick](상세 열기).
+ * Phase 161: 화면 테스트에서 바로 부를 수 있게 목록에서 꺼냈다(동작 그대로).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun InventoryItemRow(
+    item: FoodItem,
+    locationLabel: String,
+    availableCategories: List<HouseholdCategory>,
+    onClick: () -> Unit,
+) {
+    val catMeta = remember(item.category, availableCategories) {
+        resolveCategoryVisual(item.category, availableCategories)
+    }
+    val badgeStyle = resolveExpiryBadgeStyle(item)
+    val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+    val qtyText = "${formatQuantity(item.quantity)}${item.unit}"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // Phase 158: 화면 읽기가 누르면 무엇을 하는지(`상세 보기`) 알 수 있게
+            .clickable(
+                onClickLabel = ExpiryBadgeSpeech.ROW_CLICK_LABEL,
+                role = Role.Button,
+            ) { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Real Photo Thumbnail (fallback to clean monoline vector icon)
+        Surface(
+            modifier = Modifier.size(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = catMeta.softBg,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (!item.thumbImageUrl.isNullOrBlank()) {
+                    val thumbPx = with(LocalDensity.current) { 48.dp.roundToPx() }
+                    RemoteWebpImage(
+                        imageUrl = item.thumbImageUrl,
+                        // Phase 158: 옆 이름과 겹쳐 두 번 읽지 않게 썸네일은 설명하지 않는다
+                        contentDescription = null,
+                        targetWidthPx = thumbPx,
+                        targetHeightPx = thumbPx,
+                        modifier = Modifier.fillMaxSize(),
+                        fallback = {
+                            Icon(
+                                imageVector = catMeta.icon,
+                                contentDescription = null,
+                                tint = catMeta.accent,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        },
+                    )
+                } else {
+                    Icon(
+                        imageVector = catMeta.icon,
+                        contentDescription = null,
+                        tint = catMeta.accent,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+
+        // Center 2-line hierarchy
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            // Phase 110: 이름 옆에 묶음 여러 개(`묶음 N`)·개봉 표시
+            val lotChips = remember(item.lots) { InventoryLotChips.labels(item) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (!stackedRow) {
+                    lotChips.forEach { label -> InventoryLotChip(label) }
+                }
+            }
+            // Phase 130: 큰 글꼴(1.3배 이상)에서는 배지·묶음 칩을 이름 아래 줄로
+            if (stackedRow) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    InventoryDDayBadge(badgeStyle)
+                    lotChips.forEach { label -> InventoryLotChip(label) }
+                }
+            }
+            Text(
+                text = "$locationLabel · $qtyText",
+                style = MaterialTheme.typography.bodySmall,
+                color = FreshKitchenColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Right D-Day Badge
+        if (!stackedRow) {
+            InventoryDDayBadge(badgeStyle)
         }
     }
 }

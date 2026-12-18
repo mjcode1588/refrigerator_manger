@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -136,6 +137,7 @@ import com.fridge.manager.ui.components.DiagnosticErrorBannerCard
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.main.CookedMenuUsage
 import com.fridge.manager.ui.main.InsufficientIngredientLabel
+import com.fridge.manager.ui.main.LargeFontRowLayout
 import com.fridge.manager.ui.main.MenuDishTypeLabel
 import com.fridge.manager.ui.main.CookedUsageAction
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -1267,7 +1269,7 @@ private fun RecommendationMetaHeader(rec: MenuRecommendation) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RecommendedMenuCard(
+internal fun RecommendedMenuCard(
     recommendationId: Long,
     serverMenuIndex: Int?,
     menu: RecommendedMenu,
@@ -1656,6 +1658,7 @@ private fun RecommendedMenuCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AvailableIngredientChip(ing: AvailableIngredient) {
     val qtyText = if (ing.fridgeQuantity != null && !ing.fridgeUnit.isNullOrBlank()) {
@@ -1676,47 +1679,66 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
         }
     }
     val isUrgent = ing.daysUntilExpiry != null && ing.daysUntilExpiry <= 3
+    // Phase 161: 큰 글씨(1.3배~)에서는 보유량·D-day·`양 부족 가능`을 이름 아래 줄로 내린다.
+    // 한 줄에 두면 이 글자들이 먼저 자리를 차지해 이름이 한 글자 폭으로 눌려 `두…`처럼 잘렸다.
+    val stacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+    val nameText: @Composable (Modifier) -> Unit = { nameModifier ->
+        Text(
+            text = ing.name,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextPrimary,
+            // Phase 115: 긴 재료 이름이 수량·D-day 를 밀어내지 않게 말줄임
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = nameModifier,
+        )
+    }
+    val detailTexts: @Composable () -> Unit = {
+        Text(
+            text = qtyText,
+            style = MaterialTheme.typography.labelSmall,
+            color = FreshKitchenColors.TextSecondary,
+        )
+        if (dDayText != null) {
+            Text(
+                text = dDayText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextSecondary,
+            )
+        }
+        // Phase 151: 서버가 양이 모자랄 수 있다고 본 재료(경고 톤, 오류 빨강 아님)
+        if (InsufficientIngredientLabel.isShown(ing)) {
+            Text(
+                text = InsufficientIngredientLabel.LABEL,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = FreshKitchenColors.ExpiringText,
+            )
+        }
+    }
 
     Surface(
         shape = FreshKitchenShapes.Control,
         color = if (isUrgent) FreshKitchenColors.ExpiringBg else FreshKitchenColors.SurfaceMuted,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = ing.name,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextPrimary,
-                // Phase 115: 긴 재료 이름이 수량·D-day 를 밀어내지 않게 말줄임
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Text(
-                text = qtyText,
-                style = MaterialTheme.typography.labelSmall,
-                color = FreshKitchenColors.TextSecondary,
-            )
-            if (dDayText != null) {
-                Text(
-                    text = dDayText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextSecondary,
-                )
+        if (stacked) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                nameText(Modifier)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { detailTexts() }
             }
-            // Phase 151: 서버가 양이 모자랄 수 있다고 본 재료(경고 톤, 오류 빨강 아님)
-            if (InsufficientIngredientLabel.isShown(ing)) {
-                Text(
-                    text = InsufficientIngredientLabel.LABEL,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = FreshKitchenColors.ExpiringText,
-                )
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                nameText(Modifier.weight(1f, fill = false))
+                detailTexts()
             }
         }
     }

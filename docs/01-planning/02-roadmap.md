@@ -2060,12 +2060,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 161: 주요 화면 큰 글씨·동작 화면 테스트 — 재고 줄·상세, 새 품목 등록 묶음 줄, 오늘 메뉴 카드, 활동 기록, 관리 시트 (Android)
 2026-12-18 Phase 160 화면 테스트 기반으로 매일 쓰는 화면을 확인합니다.
-- [ ] **재고 줄·상세(중간)**: 재고 목록 줄(이름·D-day 배지·톡백 문구 `상세 보기`·`유통기한 3일 남음`), 상세 묶음 줄(유통기한 다음 줄) — 글꼴 1.0·2.0
-- [ ] **새 품목 등록(중간)**: 자주 등록한 품목 칩, 묶음 줄 날짜 칸·달력 버튼, 수량 직접 입력·빠른 칩(g·kg), 점 날짜 입력 후 등록 요청이 ISO
-- [ ] **오늘 메뉴 카드(중간)**: 접힌 카드(이유 줄·메뉴 종류·`조건보다 김`), 펼친 카드(재료 순서·`양 부족 가능`·장보기·요리했어요 버튼), 냉장고만 안내 카드
-- [ ] **활동 기록·관리 시트(낮음)**: 활동 기록 한국어 라벨·`되돌리기` 버튼, 보관 장소·분류 관리 `⋮` 메뉴
-- [ ] **발견한 문제 수정**: 잘림·화면 밖 버튼·누를 수 없는 버튼이 있으면 최소 수정
-- [ ] **테스트**: `testDebugUnitTest`·`assembleDebug`
+- [x] **재고 줄·상세(중간)**: 재고 목록 줄(이름·D-day 배지·톡백 문구 `상세 보기`·`유통기한 3일 남음`), 상세 묶음 줄(유통기한 다음 줄) — 글꼴 1.0·2.0
+  - 결과: 목록 줄을 `InventoryItemRow`(`internal`, 동작 그대로)로 꺼내 직접 그림. 이름 보임·잘림 없음, 긴 이름은 한 줄 말줄임(의도한 `maxLines = 1` + `Ellipsis`, 말줄임 없는 잘림 아님), 배지 화면 읽기 `유통기한 3일 남음`·`유통기한 2일 지남`(배지 글자 `D-3 유통기한`은 병합 줄에 안 읽힘), 줄 `onClickLabel` `상세 보기`·누르면 콜백, 글꼴 2.0에서 배지가 이름 아래 줄. `ItemLotSection` 묶음 줄은 2.0에서 유통기한이 수량 아래 줄(왼쪽 정렬), 1.0은 같은 줄 오른쪽.
+- [x] **새 품목 등록(중간)**: 자주 등록한 품목 칩, 묶음 줄 날짜 칸·달력 버튼, 수량 직접 입력·빠른 칩(g·kg), 점 날짜 입력 후 등록 요청이 ISO
+  - 결과: `AddItemScreen`을 가짜 초안·장소로 그림. 칩 누르면 이름·단위·장소 채움, 날짜 칸·달력 버튼(누름 48dp) → 달력 창 `확인`·`취소`(Robolectric에서 열림), 숫자 눌러 `1.5` 입력 → 완료 반영, `g` 100·500·1000·`kg` 0.5·1·2 칩, 날짜 칸에 `2099.1.15` 입력 뒤 칸을 나가지 않고 `등록하기` → 요청 `expiry_date` `2099-01-15`.
+- [x] **오늘 메뉴 카드(중간)**: 접힌 카드(이유 줄·메뉴 종류·`조건보다 김`), 펼친 카드(재료 순서·`양 부족 가능`·장보기·요리했어요 버튼), 냉장고만 안내 카드
+  - 결과: `RecommendedMenuCard`를 `internal`로. 접힌 카드 제목·`국물`(화면 읽기 `메뉴 종류 국물`)·`40분(조건보다 김) · 보유 재료 3개 · 부족 1개`·이유 줄(한 줄 말줄임), 펼친 카드 재료 임박 순(두부 D-1 → 애호박 D-2 → 양파)·`양 부족 가능`·장보기 버튼(누르면 선택 풀림)·`이 메뉴로 요리했어요` → 시트, 냉장고만 안내 카드 2.0에서 버튼 위아래.
+- [x] **활동 기록·관리 시트(낮음)**: 활동 기록 한국어 라벨·`되돌리기` 버튼, 보관 장소·분류 관리 `⋮` 메뉴
+  - 결과: `ActivityCompactRow`를 `internal`로. `되돌림`·`폐기`·`삭제`·`변경`(모르는 종류)·`소비`, 2.0에서 날짜 다음 줄, `되돌리기`는 해당 줄에만·높이 48dp·콜백. 보관 장소·분류 시트 위/아래 48dp(첫 줄 위·끝 줄 아래 꺼짐, 누르면 순서 바꿈 콜백), `⋮` → `하위 장소 추가`·`수정`·`삭제` 메뉴가 화면 안.
+- [x] **발견한 문제 수정**: 잘림·화면 밖 버튼·누를 수 없는 버튼이 있으면 최소 수정
+  - 결과: 1건 — 펼친 메뉴 카드 `냉장고에 있는 재료` 칩이 글꼴 2.0에서 보유량·D-day·`양 부족 가능`이 먼저 자리를 차지해 재료 이름이 16dp 폭으로 눌려 `두부`가 두 줄·말줄임(칸 높이 넘침)됨 → 큰 글씨(1.3배~)면 이 글자들을 이름 아래 줄(`FlowRow`)로(`TodayMenuScreen.kt` `AvailableIngredientChip`). 그 밖에 잘림·화면 밖·누를 수 없는 버튼 없음.
+- [x] **테스트**: `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase161MainScreensTest` 14개·`Phase161MenuAndSettingsTest` 12개(7·6개 × 글꼴 1.0·2.0), Android 997개 통과. 화면 테스트 26개 약 4초.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -2073,6 +2079,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 161 구현** — 주요 화면 큰 글씨·동작 화면 테스트 26개(글꼴 1.0·2.0): 재고 목록 줄(이름·말줄임·배지 화면 읽기 `유통기한 3일 남음`·`상세 보기`·2.0 배지 아래 줄)·상세 묶음 줄(2.0 유통기한 다음 줄), 새 품목 등록(자주 등록한 품목 칩·날짜 칸·달력 창·수량 직접 입력·`g`/`kg` 빠른 칩·점 날짜 → ISO 등록 요청), 오늘 메뉴 카드(접힌 이유 줄·`국물`·`조건보다 김`, 펼친 재료 임박 순·`양 부족 가능`·장보기·요리했어요 시트, 냉장고만 안내 카드 버튼 위아래), 활동 기록 줄(한국어 라벨·`되돌리기`·2.0 날짜 다음 줄), 보관 장소·분류 관리 시트(위/아래 48dp·`⋮` 메뉴). 고친 버그 1건: 펼친 카드 재료 칩이 글꼴 2.0에서 이름이 눌려 잘림 → 큰 글씨면 보유량·D-day·`양 부족 가능`을 이름 아래 줄로. 테스트용 노출: 재고 줄을 `InventoryItemRow`(`internal`)로 꺼냄, `RecommendedMenuCard`·`ActivityCompactRow` `private` → `internal`(동작 변경 없음). Android 997개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MainScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MenuAndSettingsTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 161 등록(구현 전)** — 주요 화면(재고 줄·상세, 새 품목 등록 묶음 줄, 오늘 메뉴 카드, 활동 기록, 관리 시트) 글꼴 1.0·2.0 화면 테스트와 발견 문제 수정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 160 구현** — Robolectric(오프라인) + Compose UI 테스트 기반(`ui-test-junit4` 테스트 전용, 글꼴 배율 1.0·2.0 도우미·글자 잘림 확인, `@GraphicsMode(NATIVE)`)과 최근 화면 8곳(되돌리기 알림, 요리했어요 시트, 못 먹는 재료, 가족 구성원 방장·구성원, 비밀번호 시트, 빠른 선택 칩, 월간 리포트 달 이동, 장보기 행) 화면 테스트 20개 + 도우미 확인 1개. 글꼴 2.0에서 잘림·화면 밖 버튼 없음(고친 버그 없음). Android 971개 통과, 전체 실행 약 +11초. (`android/app/build.gradle.kts`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupportTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase160RecentScreensTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 160 등록(구현 전)** — 화면 테스트 기반(Robolectric + Compose UI 테스트, 글꼴 배율 1.0·2.0)과 최근 화면 확인. (`docs/01-planning/02-roadmap.md`)

@@ -817,6 +817,18 @@ cd server && cargo test
 - **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(971개). 화면 테스트 21개는 약 10초(첫 화면이 NATIVE 그래픽 준비 포함 약 3초, 이후 하나에 0.1~0.5초). 빌드 폴더를 지운 전체 실행 1분 16초 → 1분 27초.
 - 실기기에서만 확인할 것: 톡백 읽기 순서·실제 기기 글꼴(제조사 글꼴)·키보드가 올라온 배치·애니메이션 부드러움.
 
+### 3.79 주요 화면 큰 글씨·동작 화면 테스트 (Phase 161, `src/test/.../ui/screens`)
+
+3.78절 방식(Robolectric NATIVE 그래픽, 360×740dp, 글꼴 1.0·2.0)으로 매일 쓰는 화면을 확인합니다.
+
+- **도우미 추가(`ScreenTestSupport.kt`)**: `rule.assertTextsFit("…")` — 같은 글자 노드를 모두 `assertTextFits()`로 확인(줄바꿈 허용). `assertSingleLineFitsOrEllipsized()` — 한 줄 말줄임(`maxLines = 1` + `TextOverflow.Ellipsis`)으로 정한 글자는 한 줄에 다 들어가거나 넘치면 반드시 말줄임(…)이어야 하고 말줄임 없이 잘리면 실패, 말줄임했으면 `true`.
+- **테스트용 노출(동작 변경 없음)**: 재고 목록 줄을 `InventoryItemRow`(`internal`)로 꺼냄(목록은 이것을 부름), `RecommendedMenuCard`·`ActivityCompactRow`는 `private` → `internal`.
+- **`Phase161MainScreensTest`(7개 × 2 = 14개)**: 재고 줄(이름 잘림 없음, 배지 화면 읽기 `유통기한 3일 남음`·`유통기한 2일 지남`, 배지 글자는 병합 줄에 없음, 줄 `onClickLabel` `상세 보기`·콜백, 2.0이면 배지가 이름 아래 줄·1.0은 오른쪽), 긴 이름 한 줄 말줄임, 상세 묶음 줄(2.0 유통기한이 수량 아래 줄·왼쪽 정렬), 등록 자주 등록한 품목 칩(이름·단위·장소 채움), 날짜 칸·달력 버튼(누름 48dp, `assertTouchWidthIsEqualTo`) → 달력 창 `확인`·`취소`, 수량 숫자 눌러 `1.5` 입력·완료 → 초안 반영·`g`/`kg` 빠른 칩, 점 날짜 `2099.1.15`를 칸에서 나가지 않고 `등록하기` → 요청 `2099-01-15`(Phase 157).
+- **`Phase161MenuAndSettingsTest`(6개 × 2 = 12개)**: 접힌 메뉴 카드(제목·`국물`·`메뉴 종류 국물`·`40분(조건보다 김) · …`·이유 줄 한 줄 말줄임·`펼치기`), 펼친 카드(이유 줄 전체·재료 임박 순·`양 부족 가능`·2.0이면 보유량 등이 이름 아래 줄·장보기 버튼 → 콜백·선택 풀림·`이 메뉴로 요리했어요` → 시트), 냉장고만 안내 카드(2.0 버튼 위아래·1.0 나란히·세 콜백), 활동 기록 줄(`되돌림`·`폐기`·`삭제`·`변경`·`소비`, 서버 코드 안 보임, 2.0 날짜 다음 줄, `되돌리기` 한 줄만·48dp·콜백), 보관 장소·분류 관리 시트(위/아래 48dp·끝에서 꺼짐·순서 바꿈 콜백, `⋮` → 메뉴 항목이 화면 안).
+- **쓰는 법 메모**: 시트·메뉴가 열리면 창이 여럿이라 `onRoot()`를 못 쓰므로 화면 폭(360dp)을 고정값으로 비교합니다. 세로 스크롤 안 가로 스크롤 줄(자주 등록한 품목 칩)은 `performScrollTo()`가 가로만 움직이므로 세로 스크롤 노드(`VerticalScrollAxisRange`)에 `ScrollBy`를 먼저 보냅니다. 아래 고정 줄(`등록하기`)은 스크롤 밖이라 `performScrollTo()` 없이 확인합니다. Material3 `IconButton`은 보이는 칸 40dp·누름 영역 48dp라 `assertTouchWidthIsEqualTo(48.dp)`로 봅니다. 글자 칸이 자동 포커스되는 창(장소 수정 창)은 커서 깜박임으로 화면이 쉬지 않아(`AppNotIdleException`) 열지 않습니다.
+- **발견·수정(1건)**: 펼친 카드 `냉장고에 있는 재료` 칩이 글꼴 2.0에서 재료 이름 칸이 16dp로 눌려 `두부`가 두 줄·높이 넘침 → 큰 글씨(1.3배~)면 보유량·D-day·`양 부족 가능`을 이름 아래 줄로(`TodayMenuScreen.kt`).
+- **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(997개). Phase 161 화면 테스트 26개는 약 4초, 빌드 폴더가 있을 때 `assembleDebug testDebugUnitTest` 전체 약 45초~1분.
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -894,6 +906,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 161 반영(Android)** — 3.79절 신설(주요 화면 화면 테스트: `Phase161MainScreensTest` 14개·`Phase161MenuAndSettingsTest` 12개 — 재고 줄·상세 묶음 줄, 새 품목 등록, 오늘 메뉴 카드·냉장고만 안내 카드, 활동 기록 줄, 보관 장소·분류 관리 시트; 도우미 `assertTextsFit`·`assertSingleLineFitsOrEllipsized`; 메뉴 재료 칩 큰 글씨 잘림 1건 수정). Android 997개 통과. (`android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MainScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MenuAndSettingsTest.kt`)
 - **2026-12-18**: **Phase 160 반영(Android)** — 3.78절 신설(화면 테스트 쓰는 법: `ui-test-junit4` 테스트 전용·오프라인 Robolectric·`@GraphicsMode(NATIVE)` 필수, 글꼴 배율 도우미 `setScaledContent`·`assertTextFits`; `Phase160RecentScreensTest` 20개: 최근 화면 8곳 글꼴 1.0·2.0, `ScreenTestSupportTest` 1개). Android 971개 통과. (`android/app/build.gradle.kts`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupportTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase160RecentScreensTest.kt`)
 - **2026-12-18**: **Phase 159 반영(Android)** — 3.77절 신설(`Phase159PoliciesTest` 8개: 장보기 행 위치별 모서리·구분선, 500행, 범위 밖 위치, 구역별 지연 목록 키). Android 938개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`)
 - **2026-12-18**: **Phase 158 반영(Android)** — 3.76절 신설(`Phase158PoliciesTest` 12개: 되돌리기 알림 시간·대체값, 활동 기록 배지 이름·모르는 종류 `변경`, 활동 기록 되돌리기 조건·24시간 경계·지금 가구·품목마다 최신 기록·`409` 숨김, D-day 화면 읽기 문구, 빠른 선택 칩 배치). Android 942개 통과. (`docs/04-guides/03-testing-strategy.md`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase158PoliciesTest.kt`)

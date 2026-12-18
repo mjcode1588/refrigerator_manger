@@ -1351,7 +1351,7 @@ private fun SettingsMenuGroupCard(
 }
 
 @Composable
-private fun ActivityCompactRow(
+internal fun ActivityCompactRow(
     log: ActivityLogItem,
     showUndo: Boolean = false,
     onUndo: () -> Unit = {},
