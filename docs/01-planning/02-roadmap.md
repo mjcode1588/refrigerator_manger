@@ -1847,12 +1847,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **장보기→냉장고 품목별 장소·유통기한(중간)**: 구매한 품목을 냉장고로 옮길 때 장소·유통기한을 한꺼번에만 정하거나 나중에 하나씩 고쳐야 함 → `구매한 N개 냉장고에 넣기` 바텀시트에서 품목마다 장소(지난번 장소 기본)·유통기한(선택)을 정하고 한 번에 넣기. 시안: `구매한 4개 냉장고에 넣기 (바텀시트)` 화면 `dad55e08308543a99baee7aa0f9ab840`
 - [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
+### Phase 145: AI 추천 알고리즘 2 — 최근 메뉴 반복 회피, 서버가 만든 추천 이유, 가구 못 먹는 재료 저장·강제 제외, 요리했어요 기록 (서버)
+2026-12-18 AI 추천 품질 분석 결과 중 Phase 142 다음 순서입니다.
+- [ ] **최근 메뉴 반복 회피(높음)**: 어제·그제 추천받은 메뉴가 다시 맨 위에 옴 → 가구의 최근 7일 추천 결과(성공) 메뉴 이름을 프롬프트에 `최근 추천한 메뉴(피하기)`로 넣고(최대 15개), 결과에서 같은·거의 같은 이름(정규화 후 일치)은 뒤로 보냄(모두 겹치면 그대로 둠). 최근 `요리했어요` 기록 메뉴는 3일 안이면 더 강하게 뒤로
+- [ ] **서버가 만든 추천 이유(중간)**: 앱이 이유 줄을 직접 조합해 기종·버전마다 달라질 수 있음 → 메뉴마다 `reason_line`(선택 필드) — 임박 재료 활용(`두부 D-1, 우유 D-2`), 고른 재료 사용, 냉장고 재료만, 조리 시간 짧음 중 앞선 것 1~2개를 짧은 한 줄로. 앱은 있으면 이 값을 우선 씀
+- [ ] **가구 못 먹는 재료 저장·강제 제외(높음)**: 알레르기·싫어하는 재료를 매번 입력해야 하고, 요청 `exclude_ingredients`도 프롬프트 문구에만 맡김 → 마이그레이션 `0019`에 가구 설정(못 먹는 재료 최대 20개), `GET/PUT /households/{id}/menu-preferences`(구성원 누구나 읽기, 쓰기도 구성원), 추천 때 요청 제외 재료와 합쳐 프롬프트에 넣고 결과 검증에서 Phase 142 매칭으로 걸러 해당 재료를 쓰는 메뉴는 빼고 안내
+- [ ] **요리했어요 기록(중간)**: 앱의 `이 메뉴로 요리했어요`(Phase 144)를 서버가 모름 → `POST /menu-recommendations/{id}/menus/{index}/cooked`(중복 방지 키, 같은 메뉴 하루 한 번), 마이그레이션 `0019`에 `menu_cooked_events`(가구·추천·메뉴 이름·시각, 보존 정리 대상 180일), 반복 회피에 사용
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), 반복 회피·이유 줄·제외 재료·기록 API 권한·중복 방지
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 145 등록(구현 전)** — AI 추천 알고리즘 2: 최근 메뉴 반복 회피, 서버가 만든 추천 이유(`reason_line`), 가구 못 먹는 재료 저장·강제 제외(마이그레이션 `0019`), 요리했어요 기록. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 144 등록(구현 전)** — 새 흐름 3가지(Stitch 시안 먼저): 이 메뉴로 요리했어요(재료 한 번에 사용 처리), 등록 화면 자주 등록한 품목 칩, 장보기→냉장고 품목별 장소·유통기한. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 143 구현** — 접힌 메뉴 카드 `임박 재료 활용 · 두부 D-1, 우유 D-2`(서버 `expiring_used_count` 선택 반영), 부족 재료 장보기 메모 `된장찌개용 · 200g · 이마트 1,980원`·알림 `장보기 보기`, 추천 조건 가구별 저장·조건 창 순서 정리·`고급 설정` 접기·`이 조건으로 추천받기 (오늘 N회 남음)` 바로 추천, 펼친 카드 순서(재료 → 장보기 → 레시피·영상 한 줄), 용어 통일(`다 먹었어요`·`일부 먹음`·`유통기한 다른 병 추가`·`임박·만료 N`), 임박 재료 띠·빈 냉장고 안내, AI 답 클립보드 확인 카드. Android 793개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase92Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/AiMenuPreferences.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ConsumePresets.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase143PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 143 등록(구현 전)** — 화면 UX 검토(기존 화면 수정분): 왜 이 메뉴인지, 부족 재료 장보기 메모·바로가기, 추천 조건 저장·정리, 카드 순서, 용어 통일, 임박 재료 띠·빈 냉장고, AI 답 붙여넣기. (`docs/01-planning/02-roadmap.md`)
