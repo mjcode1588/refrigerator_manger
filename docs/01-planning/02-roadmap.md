@@ -2090,12 +2090,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **발견한 문제 수정**, **테스트**: `testDebugUnitTest`·`assembleDebug`
   - 결과: 글꼴 2.0에서 잘림·말줄임 없는 잘림·화면 밖 버튼·오류 없음(고친 버그 없음). 화면 테스트 22개(`Phase162RemainingScreensTest` 14개·`Phase162SheetsTest` 8개) 추가, Android 1019개 통과. 건너뛴 화면 없음(묶음 추가 창 안 입력은 열지 않음).
 
+### Phase 163: 재료 매칭·메뉴 종류 정답 세트 평가와 오판 수정 (서버·워커)
+2026-12-18 Phase 142·146·150 규칙을 실제 한국 가정 냉장고 이름으로 크게 검증합니다.
+- [ ] **재료 매칭 정답 세트(높음)**: 필요한 재료 × 냉장고 품목 이름 200쌍 이상(마트 상품명·브랜드·수량·가공품·동의어·헷갈리는 쌍)을 JSON 정답 표로 두고 Rust·Python이 같은 결과를 내는지와 정확도·오판 목록을 확인, 오판은 공유 표(`ingredient_rules.json`) 수정으로 고침
+- [ ] **메뉴 종류 정답 세트(중간)**: 한식·양식·분식 메뉴 이름 120개 이상의 `dish_type` 정답 표로 분류 확인·수정
+- [ ] **기본 양념 정답 세트(낮음)**: 기본 양념 판정(간장·국간장·진간장·참기름·들기름·다진마늘 등) 확인
+- [ ] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`AI_MENU_MODE=stub pytest`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 163 등록(구현 전)** — 재료 매칭(200쌍 이상)·메뉴 종류(120개 이상)·기본 양념 정답 세트로 Rust·Python 규칙 평가와 오판 수정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 162 구현** — 나머지 화면 큰 글씨·동작 화면 테스트 22개(글꼴 1.0·2.0): 로그인(칸·보기 버튼 48dp·입력 전 꺼짐)·가입(오류 문구·버튼 꺼짐 → 켜짐)·초대 코드(헷갈리는 글자 안내·`A7K9M2PQ` 정리), 설정 첫 화면(가족 구성원·못 먹는 재료 `N개`/`미설정`·알림·비밀번호 바꾸기 줄과 콜백), 품목 수정 창(두 자리 연도 안내·달력 버튼·`유통기한 다른 병 추가`·삭제 확인 창), 장보기→냉장고 시트(품목별 장소 드롭다운·유통기한 선택·지우기·다시 선택·`2개 냉장고에 넣기` 요청), 추천 조건 창(저장 조건·`고급 설정` 접기·못 먹는 재료 줄·임박 재료 띠·`이 조건으로 추천받기 (오늘 2회 남음)`), AI로 등록(`AI 답을 찾았어요 · 우유 외 2개` → `채우기`, 붙여넣기 안내). 고친 버그 없음. 테스트용 노출: `MovePurchasedToInventoryBottomSheet` `private` → `internal`(동작 변경 없음). Android 1019개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162RemainingScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162SheetsTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 162 등록(구현 전)** — 나머지 화면(로그인·가입, 설정 첫 화면, 품목 수정 창, 장보기→냉장고 시트, 추천 조건 창, AI로 등록) 글꼴 1.0·2.0 화면 테스트와 발견 문제 수정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 161 구현** — 주요 화면 큰 글씨·동작 화면 테스트 26개(글꼴 1.0·2.0): 재고 목록 줄(이름·말줄임·배지 화면 읽기 `유통기한 3일 남음`·`상세 보기`·2.0 배지 아래 줄)·상세 묶음 줄(2.0 유통기한 다음 줄), 새 품목 등록(자주 등록한 품목 칩·날짜 칸·달력 창·수량 직접 입력·`g`/`kg` 빠른 칩·점 날짜 → ISO 등록 요청), 오늘 메뉴 카드(접힌 이유 줄·`국물`·`조건보다 김`, 펼친 재료 임박 순·`양 부족 가능`·장보기·요리했어요 시트, 냉장고만 안내 카드 버튼 위아래), 활동 기록 줄(한국어 라벨·`되돌리기`·2.0 날짜 다음 줄), 보관 장소·분류 관리 시트(위/아래 48dp·`⋮` 메뉴). 고친 버그 1건: 펼친 카드 재료 칩이 글꼴 2.0에서 이름이 눌려 잘림 → 큰 글씨면 보유량·D-day·`양 부족 가능`을 이름 아래 줄로. 테스트용 노출: 재고 줄을 `InventoryItemRow`(`internal`)로 꺼냄, `RecommendedMenuCard`·`ActivityCompactRow` `private` → `internal`(동작 변경 없음). Android 997개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MainScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MenuAndSettingsTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
