@@ -1888,12 +1888,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase147PoliciesTest` 14개(다시 시도 전 동기화 판정, 추천 이유 이름·D-day 찾기, 세대 확인·잠금). Android 824개 통과·`assembleDebug` 성공.
 
+### Phase 148: LangGraph 결정(decision) 노드로 비용 최적화 — 실행 등급 고르기, 가격 조사 뒤로 미루기, 실패 시 한 단계 올리기 (Python 워커·서버)
+2026-12-18 사용자 제안: LangGraph 노드 중에 결정 모델을 두어 비용을 최적화합니다. 지금은 요청마다 같은 경로(레시피 검색·가격 조사·합성)를 다 돌아 무료 한도(OpenAI 토큰, Gemini 요청·검색)를 고르게 쓰지 못함. Phase 146 그래프 위에 얹습니다.
+- [ ] **결정 노드 `route_decision`(높음)**: `build_context` 다음에 실행 등급을 고름 — `lite`(합성 1회, 웹 검색 없이 결정론적 검색 링크), `standard`(레시피 검색 + 합성), `deep`(기존 DeepAgents 조사). 판단 재료는 재고 수·고른 재료·임박 재료 수·냉장고만 여부·가격 비교 필요 여부·버킷별 남은 한도(`usage_totals`)·남은 마감 시간. 기본은 규칙 기반(비용 0), 결과와 이유를 상태에 남김
+- [ ] **결정 모델(선택, 중간)**: `AI_DECISION_MODE=rules|model`(기본 `rules`). `model`이면 규칙 점수가 애매할 때만 가장 싼 버킷 모델에 짧은 입력(요약 특징만, 입력·출력 토큰 상한)으로 등급을 묻고, 실패·시간 초과·이상한 답이면 규칙 결과. 사용량은 새 단계 `DECISION`으로 기록
+- [ ] **가격 조사 뒤로 미루기(높음)**: 가격 조사를 생성 전에 하지 않고 `verify_and_match` 뒤 조건 분기로 — 냉장고만이 아니고 최종 메뉴에 부족 재료가 있을 때만, 최종 메뉴의 부족 재료(중복 제거·최대 N개)만 다이소(무료) → Gemini 검색 순으로 조사
+- [ ] **실패 시 한 단계 올리기(중간)**: 쓸 메뉴가 2개 미만이면 Phase 146 재생성 분기를 한 등급 위로(`lite→standard→deep`) 한 번만, 마감·LLM 호출 상한 안에서
+- [ ] **기록·확인(중간)**: 응답에 `route`(등급·이유·`rules`/`model`)를 남겨 Rust가 `usage_summary.breakdown`·로그에 기록, 진단 화면용 일별 등급 분포. Rust `fast` 경로도 부족 재료가 없으면 가격 조사를 건너뜀
+- [ ] **테스트**: 워커 `ruff`·`AI_MENU_MODE=stub pytest`(등급 규칙 표, 결정 모델 실패 시 규칙 대체, 가격 조사 분기, 등급 올리기 1회 상한), 서버 SQLite·PostgreSQL(`DECISION` 사용량·`route` 기록)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 148 등록(구현 전)** — 사용자 제안: LangGraph 결정 노드(`route_decision`, 기본 규칙·선택 결정 모델)로 실행 등급(`lite`/`standard`/`deep`) 선택, 가격 조사를 검증 뒤 부족 재료가 있을 때만, 실패 시 한 등급 올리기 1회, `route` 기록. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 147 구현** — 요리했어요 `다시 시도`(및 앞선 시도가 연결 오류 뒤 동기화 못 한 경우)는 목록 동기화 먼저·실패하면 보내지 않고 `연결을 확인한 뒤 다시 시도해 주세요.`, 시트는 시작했을 때만 닫고 처리 중이면 `이미 처리 중이에요.`, 추천 이유 줄 D-day를 냉장고 품목 이름·`matched_item_id`로 찾고 짧은 AI 재료 이름 표시, 등록 기록 세션 세대로 로그아웃 뒤 늦은 쓰기 버림. Android 824개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase147Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/ItemRegistrationHistory.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 147 등록(구현 전)** — Phase 142~144 코드 검토 결과: Android 4건(요리했어요 재시도 중복 차감·시트 닫힘, 추천 이유 D-day, 로그아웃 뒤 등록 기록)은 Phase 147, 서버 매칭 오판·부족→보유 재매칭 보수화는 Phase 146 항목으로 추가. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 146 등록(구현 전)** — 사용자 요청으로 추천 알고리즘을 LangGraph 그래프 중심으로: 단계별 노드(긴급도·문맥·생성·매칭·정책 필터·재정렬·이유), 쓸 메뉴 부족 시 조건 분기 재생성 1회, Rust→워커 요청 확장, Rust·Python 같은 매칭 표(JSON). (`docs/01-planning/02-roadmap.md`)
