@@ -1946,12 +1946,29 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트(DTO 선택 필드·표시 규칙), `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase151PoliciesTest` 7개(DTO `dish_type`·`insufficient` 있음/없음/`false`/모르는 값·`fallback_notice`·`reason_line`, 라벨 표시, 요리했어요 기본값, 조건보다 김 규칙). Android 861개 통과.
 
+### Phase 152: Phase 145~150 검토 수정 (서버·워커) — 대체 모델 마감·호출 상한, 등급 올리기 제한, 부족 재료 합계, 요리했어요 동시 요청, 요청 조건 응답
+2026-12-18 Phase 145~150 코드 검토 결과 중 서버·워커 항목입니다.
+- [ ] **대체 모델 마감·호출 상한(높음)**: 워커 `lite`·`standard`의 합성 호출이 대체 모델(기본 3개)을 돌 때 마감을 다시 보지 않고 같은 제한 시간을 다시 써 마감을 넘기고, 여러 번 호출해도 호출 상한(20회)에 1번만 셈, 형식 오류 수리(`REPAIR`)는 마감 없는 기본 제한 시간·재시도 1회 → 모델 시도마다 남은 시간으로 제한 시간 계산·호출 수 세기, 수리도 마감 안에서 재시도 0회
+- [ ] **등급 올리기 제한(중간)**: 재생성 때 등급 올리기가 결정 규칙의 허용 범위를 무시해 냉장고만·검색 부족·시간 부족 요청도 `deep`(DeepAgents)으로, 한도 부족으로 고른 `lite`도 `standard`로 올라감 → 결정 때 허용 등급·한도·마감 사유를 상태에 남기고 그 안에서만 올림, 한도·마감 때문에 고른 `lite`는 올리지 않음
+- [ ] **부족 재료 합계(중간)**: 부족→보유로 옮긴 뒤 합계를 `LLM 합계 − 옮긴 재료 최저가`로 계산해 남은 재료가 있는데 0원이 될 수 있음 → 남은 재료에 가격이 있으면 남은 재료 최저가 합, 없을 때만 빼기(Rust·Python 같이)
+- [ ] **요리했어요 동시 요청(낮음)**: SQLite에서 같은 메뉴 첫 기록이 동시에 오면 고유 인덱스 위반으로 500 → 고유 위반이면 다시 읽어 `already_recorded: true`로 200(두 DB 공통)
+- [ ] **요청 조건 응답(낮음)**: 앱이 `조건보다 김`을 보이려면 그 추천의 조건이 필요 → 추천 응답에 `request_conditions`(선택: `servings`·`max_cook_minutes`·`fridge_only`·`prioritize_expiring`) 추가, 저장된 `request_context_json`에서 읽음
+- [ ] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`AI_MENU_MODE=stub pytest`
+
+### Phase 153: Phase 145~150 검토 수정 (Android) — 요리했어요 가구 고정·재료 없이 기록, 조건보다 김 표시
+2026-12-18 Phase 145~150 코드 검토 결과 중 Android 항목과 Phase 151에서 미룬 항목입니다.
+- [ ] **요리했어요 가구 고정(중간)**: 처리 중 가구를 바꾸면 기록이 새 가구 경로로 가서 404로 조용히 사라지고, 동기화 실패 뒤 `다시 시도`도 현재 가구로 옛 품목을 보냄 → 시작할 때 가구를 고정해 기록·재시도에 쓰고, 가구가 바뀌었으면 재시도하지 않음
+- [ ] **재료 없이 기록(낮음)**: 냉장고 재료가 없거나 모두 체크를 풀면 기록 자체를 못 함 → 시트에 `재료 처리 없이 기록만` 버튼, 반복 회피·자주 해 먹는 종류에 반영
+- [ ] **조건보다 김 표시(낮음)**: Phase 152 `request_conditions.max_cook_minutes`가 있으면 카드 조리 시간 옆 회색 `조건보다 김`(Phase 151 규칙)
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 152·153 등록(구현 전)** — Phase 145~150 코드 검토 결과: 서버·워커(대체 모델 마감·호출 상한, 등급 올리기 제한, 부족 재료 합계, 요리했어요 동시 요청, `request_conditions` 응답)와 Android(요리했어요 가구 고정·재료 없이 기록, `조건보다 김` 표시). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 151 구현** — Phase 150 앱 표시: 접힌 카드 제목 옆 메뉴 종류 라벨(`dish_type`, 서버 9종만·`기타`·없음·모르는 값 숨김, 화면 읽기 `메뉴 종류 국물`), 펼친 카드 냉장고 재료 `양 부족 가능`(`insufficient`, 경고 톤)·`이 메뉴로 요리했어요` 해당 재료 기본값 `다 씀`, `fallback_notice`는 기존 안내 띠에 그대로 표시됨 확인. `조건보다 김`은 응답에 이번 추천 요청 조건이 없어 화면 연결 건너뜀(규칙만). Android 861개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase151Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase151PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 151 등록(구현 전)** — Phase 150 앱 표시: 메뉴 종류 라벨, 양 부족 재료 표시, 조리 시간 안내. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 150 구현** — AI 추천 알고리즘 3(워커 LangGraph `policy_filter`·`rerank`·`explain` + Rust `apply_menu_algorithm` 같은 규칙·공유 표): `max_cook_minutes`보다 분명히 긴 메뉴 제외(C > M × 1.2 그리고 C > M + 10, 재생성 사유·안내 `조리 시간이 긴 메뉴 N개를 뺐어요`), 공유 표 `dish_types`로 메뉴 종류 `dish_type`·위 두 메뉴 다양성·모두 같은 종류면 재생성 피드백 `다른 종류도 섞어 주세요`, 보유 재료 양 부족 `insufficient: true`·이유 줄 `양 부족 가능`(`개`/`ea` 묶음), 최근 60일 요리 기록 종류 빈도 `cooked_dish_types`(워커 요청 필드·마지막 동점 처리). 워커 270개(6개 파일)·서버 SQLite·PostgreSQL 각 468개 통과. (`legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/services/ingredient_match.py`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/schemas/menu_recommendation.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/tests/test_phase150_worker_algo.py`, `server/src/ai/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_preferences.rs`, `server/tests/phase150_ai_algorithm3.rs`, `server/tests/ai_py_worker.rs`, `server/tests/phase145_ai_algorithm2.rs`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
