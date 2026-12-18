@@ -2049,12 +2049,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase159PoliciesTest` 8개(하나·첫·가운데·끝 행 모서리·구분선, 두 행, 500행에서 첫·끝 하나씩·구분선 499개, 범위 밖 위치, 구역별 키). Android 938개 통과.
 
+### Phase 160: 화면 테스트 기반 — Robolectric + Compose UI 테스트, 큰 글씨 화면 확인 (Android)
+2026-12-18 Phase 143~159 화면 변경은 순수 로직 테스트만 있고 기기 확인이 없음(이 환경은 에뮬레이터 불가). JVM에서 화면을 그려 보는 테스트 기반을 만들고 최근 화면을 확인합니다.
+- [ ] **테스트 기반(중간)**: `androidx.compose.ui:ui-test-junit4`·`ui-test-manifest`(테스트 전용) + 기존 Robolectric 오프라인 설정으로 화면 테스트, 글꼴 배율 1.0·2.0을 바꿔 그리는 도우미
+- [ ] **최근 화면 확인(중간)**: 되돌리기 알림(두 버튼), 요리했어요 시트, 못 먹는 재료 화면, 가족 구성원 화면(방장·구성원 보기), 비밀번호 바꾸기 시트, 먹은 양 빠른 선택 칩, 월간 리포트 달 이동, 장보기 목록 — 글꼴 2.0에서 주요 글자·버튼이 보이고 누를 수 있는지(잘림은 `assertIsDisplayed`·글자 존재로 확인), 버튼 동작 콜백
+- [ ] **테스트**: `testDebugUnitTest`·`assembleDebug`, 실행 시간 증가 기록
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 160 등록(구현 전)** — 화면 테스트 기반(Robolectric + Compose UI 테스트, 글꼴 배율 1.0·2.0)과 최근 화면 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 159 구현** — 장보기 안 산 목록·산 목록을 항목마다 지연 목록 한 칸(`itemsIndexed`, 키 `u-<id>`·`p-<id>`)으로 바꿔 최대 500개에서도 체크 하나에 목록 전체를 다시 배치하지 않고 톡백이 행마다 넘어감. 첫·끝 행 모서리·행 사이 구분선·구역 간격으로 예전 카드 모양 유지, 머리글·빈 목록·체크·수정·삭제·냉장고에 넣기 흐름 그대로, 행 콜백은 화면에서 한 번 만든 람다. Android 938개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase159Policies.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 158 구현** — 접근성 2차: `되돌리기` 알림은 보일 때부터 접근성 권장 시간(기본 15초), 활동 기록 24시간 안 소비·폐기 줄 `되돌리기`(지금 가구·보관 중 아님·`409`면 `되돌릴 수 없어요` 뒤 숨김), 큰 글씨(1.3배~) 먹은 양 칩 두 줄·2개씩·묶음 줄 유통기한 다음 줄·냉장고만 안내 카드 버튼 위아래, 활동 기록 `되돌림`·`폐기`·모르는 종류 `변경`·큰 글씨 날짜 다음 줄, 보관 장소·분류 줄 위/아래 48dp + `⋮` 메뉴(수정·삭제·하위 추가), 재고 줄 톡백 `상세 보기`·썸네일 설명 없앰·`3일 남음`/`오늘까지`/`2일 지남`, 활동 기록 겹친 스크롤 없앰. Android 942개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase158Policies.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/UndoSnackbar.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase154Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase158PoliciesTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 158·159 등록(구현 전)** — 접근성·성능 점검: 되돌리기 시간·활동 기록 되돌리기, 큰 글씨 잘림, 활동 기록 한국어, 작은 아이콘 버튼, 톡백 읽기, 겹친 스크롤(158) / 장보기 지연 목록(159). 서버 쪽(인덱스·상한·속도 제한)은 문제 없음. (`docs/01-planning/02-roadmap.md`)
