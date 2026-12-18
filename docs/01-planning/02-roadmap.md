@@ -1972,12 +1972,29 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
   - 결과: `Phase153PoliciesTest` 14개(가구 고정 판정, 기록만 사용 가능·다시 시도 판정·같은 가구·같은 키, `request_conditions` 있음·없음·`max_cook_minutes` `null`, 조리 시간 문구·요약 줄), `Phase153RepositoryTest` 3개(MockWebServer, 기록만이 넘긴 가구 경로로 감). Android 878개 통과·`assembleDebug` 성공.
 
+### Phase 154: 실수 되돌리기·계정 잠김 방지 — 다 먹었어요·폐기 되돌리기, 잘못 등록한 품목 삭제, 비밀번호 재설정 명령, 탈퇴 가구 알림 중지, 토큰 갱신 재시도 (서버·Android)
+2026-12-18 AI 추천 외 영역 점검 결과(부모님 세대 실수·잠김 방지)입니다.
+- [ ] **다 먹었어요·폐기 되돌리기(높음)**: `다 먹었어요`가 한 번 누르면 바로 처리되고 되돌릴 방법이 없어 묶음·유통기한·사진을 잃고 다시 등록해야 함, 끝난 품목은 앱에서 다시 볼 수 없음 → 서버 `POST /households/{id}/items/{item_id}/restore`(마지막 소비·폐기 활동 기록의 묶음 사용량으로 되살림, `finished_at` 비움, 활동 기록, 끝난 지 24시간 안·같은 가구만), 앱은 처리 뒤 알림에 `되돌리기`(약 8초)
+- [ ] **잘못 등록한 품목 삭제(중간)**: 서버 삭제 API는 있는데 앱에 없어 `폐기`로만 지울 수 있고 월간 통계에 버린 것으로 잡힘 → 수정 창에 `잘못 등록했어요 · 삭제`(확인 창), 로컬 목록에서도 제거
+- [ ] **비밀번호 재설정 명령(높음)**: 비밀번호를 잊으면 방법이 없고 가입은 2명 상한 → 서버 실행 파일 하위 명령 `reset-password <아이디>`(새 비밀번호는 표준 입력, 잠금 해제·리프레시 토큰 모두 폐기), 운영 안내 문서
+- [ ] **탈퇴 가구 알림 중지(낮음)**: 가구에서 빠진 뒤에도 유통기한 알림 작업이 동기화 403을 무시하고 옛 캐시로 알림 → 403이면 그 가구 알림을 건너뜀
+- [ ] **토큰 갱신 재시도(낮음)**: 갱신 응답이 네트워크에서 사라지면 다음 갱신(약 30분 뒤)에 옛 토큰을 다시 써서 서버가 모든 기기 세션을 끊음 → 네트워크 오류면 짧은 간격으로 1~2번 바로 다시 시도해 서버 유예 시간(120초) 안에 들어가게
+- [ ] **테스트**: 서버 SQLite·PostgreSQL, Android JVM·MockWebServer, `testDebugUnitTest`·`assembleDebug`
+
+### Phase 155: 입력 쉽게 — 유통기한 달력·점 날짜 입력, 수량 직접 입력, 월간 통계 지난 달 보기 (Android)
+2026-12-18 AI 추천 외 영역 점검 결과(입력 불편)입니다.
+- [ ] **유통기한 달력·점 날짜(높음)**: 유통기한을 `YYYY-MM-DD`로만 쳐야 하고 달력 아이콘은 장식 → 등록 묶음 줄·수정 창·묶음 추가/수정 창의 날짜 칸·아이콘이 달력 창을 열고, 포장지 표기(`2027.01.15`·`27.1.15`·`20270115`·`/`)도 받아 들임
+- [ ] **수량 직접 입력(중간)**: 등록 수량이 ±1 버튼뿐이라 500g·1000ml·1.5kg 입력이 어려움 → 숫자를 누르면 소수 키보드 입력, 단위가 g·ml면 `100`·`500`·`1000` 빠른 칩
+- [ ] **월간 통계 지난 달 보기(낮음)**: 이번 달만 보여 월초에는 비어 보임 → `◀ 지난 달 · 다음 달 ▶`(서버 `?month=` 사용, 미래 달 막기)
+- [ ] **테스트**: JVM 단위 테스트(날짜 파싱 표·수량 검증·달 이동), `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 154·155 등록(구현 전)** — AI 추천 외 영역 점검: 다 먹었어요·폐기 되돌리기, 잘못 등록한 품목 삭제, 비밀번호 재설정 명령, 탈퇴 가구 알림 중지, 토큰 갱신 재시도(154) / 유통기한 달력·점 날짜, 수량 직접 입력, 월간 통계 지난 달(155). 구성원 관리 화면·앱 비밀번호 변경은 Stitch 시안·사용자 결정 뒤로 보류. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 153 구현** — 요리했어요 가구 고정(처리 시작 때 가구를 고정해 재료 처리·서버 기록·`다시 시도`에 사용, 다시 시도 때 가구가 바뀌었으면 `가구가 바뀌어 다시 시도하지 않았어요`), 시트 `재료 처리 없이 기록만`(기록만, 같은 중복 방지 키·가구 고정, `요리 기록을 남겼어요`/`기록하지 못했어요` + `다시 시도` 한 번), 추천 응답 `request_conditions` 선택 필드·카드 조리 시간 `40분(조건보다 김)`. Android 878개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase153Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/CookedMenuUsageSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/domain/menu/TodayMenuLogic.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase153PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase153RepositoryTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 152 구현** — Phase 145~150 검토 수정(서버·워커): 워커 `lite`·`standard` 합성·수리의 모델 시도마다 남은 시간으로 제한 시간 계산·호출 상한 20회에 1회씩 세기·SDK 재시도 0회(마감 임박 시 다음 모델 건너뜀), 재생성 등급 올리기를 결정 규칙의 허용 등급(`allowed`) 안으로 제한하고 한도·마감 때문에 고른 `lite`는 올리지 않음, 부족→보유로 옮긴 뒤 합계는 남은 재료에 가격이 있으면 남은 재료 최저가 합(Rust·Python 같이), `요리했어요` 고유 위반 시 기존 기록을 200 `already_recorded: true`로, 추천 응답에 `request_conditions`. 서버 SQLite·PostgreSQL 각 472개, 워커 지정 테스트 290개 통과. (`legacy/fastapi-server/app/services/menu_agent.py`·`menu_graph.py`, `server/src/ai/agent.rs`·`schema.rs`, `server/src/routes/menu_preferences.rs`·`menu_recommendations.rs`, 테스트 `server/tests/phase152_review_fixes.rs`·`legacy/fastapi-server/tests/test_phase152_worker_fixes.py`)
 - **2026-12-18**: **Phase 152·153 등록(구현 전)** — Phase 145~150 코드 검토 결과: 서버·워커(대체 모델 마감·호출 상한, 등급 올리기 제한, 부족 재료 합계, 요리했어요 동시 요청, `request_conditions` 응답)와 Android(요리했어요 가구 고정·재료 없이 기록, `조건보다 김` 표시). (`docs/01-planning/02-roadmap.md`)
