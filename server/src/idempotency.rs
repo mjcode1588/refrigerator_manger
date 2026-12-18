@@ -47,6 +47,8 @@ pub const IDEMPOTENT_ROUTES: &[&str] = &[
     "/households/{household_id}/items/{item_id}/lots/{lot_id}/open",
     "/households/{household_id}/shopping-items",
     "/households/{household_id}/locations",
+    // Phase 145: `요리했어요` 기록 (같은 날 같은 메뉴는 서버도 한 번만 넣는다)
+    "/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked",
 ];
 
 /// 저장하는 응답 본문 상한 (넘으면 저장하지 않고 행을 지움).

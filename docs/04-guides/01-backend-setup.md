@@ -1,7 +1,7 @@
 # 01. 백엔드 개발 및 배포 가이드 (Rust Axum + SQLx / PostgreSQL · SQLite)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-16  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
 
 > [!NOTE]
@@ -415,6 +415,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | **Phase 145** — 새 마이그레이션 `0019_add_menu_prefs_cooked`(빈 테이블 `household_menu_preferences`·`menu_cooked_events`와 인덱스 3개, 백필 없음, 서버 시작 때 자동 적용). 주기 정리에 180일 지난 `요리했어요` 기록 삭제 추가(새 설정 없음) | `server/migrations/{postgres,sqlite}/0019_add_menu_prefs_cooked.sql`, `server/src/db/migrate.rs`, `server/src/jobs.rs`, `server/src/services/retention.rs` |
 | 2026-12-16 | **Phase 141** — 새 마이그레이션 `0018_add_items_finished_ix`(인덱스 2개만, 백필 없음, 서버 시작 때 자동 적용). PostgreSQL에서 일반 `CREATE INDEX`라 만드는 동안 `items`·`menu_recommendations` 쓰기가 잠시 기다림(가정용 규모에서 1초 안팎) | `server/migrations/{postgres,sqlite}/0018_add_items_finished_ix.sql`, `server/src/db/migrate.rs` |
 | 2026-12-15 | **Phase 137** — 새 설정 `IDEMPOTENCY_KEY_RETENTION_HOURS`(24), 새 마이그레이션 `0017_add_idempotency_keys`(빈 테이블, 서버 시작 때 자동 적용) | `server/src/config.rs`, `server/.env.example`, `server/migrations/{postgres,sqlite}/0017_add_idempotency_keys.sql` |
 | 2026-12-15 | **Phase 129** — 새 설정 `RATE_LIMIT_MEDIA_UPLOAD_URL_PER_MINUTE`(20)·`MEDIA_MAX_PENDING_KEYS_PER_HOUSEHOLD`(20)·`MEDIA_MAX_PHOTOS_PER_HOUSEHOLD`(2000)·`ACTIVITY_LOG_RETENTION_DAYS`(365)·`FEATURE_REQUEST_RETENTION_DAYS`(365)·`SERVER_MAX_CONCURRENT_REQUESTS`(64). PostgreSQL 연결 대기 30초 → 10초, `/health` DB 확인 5초 캐시 | `server/src/config.rs`, `server/.env.example`, `server/src/db/mod.rs` |

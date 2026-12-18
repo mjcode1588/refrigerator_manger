@@ -248,6 +248,12 @@ pub fn collapse_whitespace(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// 요청 `exclude_ingredients` 개수 상한.
+pub const MAX_EXCLUDE_INGREDIENTS: usize = 20;
+
+/// Phase 145: `reason_line` 최대 길이.
+pub const REASON_LINE_MAX_CHARS: usize = 40;
+
 pub fn truncate_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
@@ -381,6 +387,10 @@ pub struct RecommendedMenu {
     /// 검증을 거친 결과에만 채운다. 없으면 직렬화하지 않는다(이전 결과·LLM 원본).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expiring_used_count: Option<i64>,
+    /// Phase 145: 서버가 만든 추천 이유 한 줄(최대 40자, 예: `임박 재료 활용 · 두부 D-1, 우유 D-2`).
+    /// LLM 스키마에는 없고 검증을 거친 결과에만 채운다. 없으면 직렬화하지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason_line: Option<String>,
 }
 
 /// `drop_invalid_video_id` validator
@@ -416,6 +426,17 @@ pub fn clean_youtube_title(v: Option<&Value>) -> Option<String> {
     }
 }
 
+/// Phase 145: 저장된 `reason_line` 읽기 — 문자열이 아니거나 비면 없음, 40자로 자름.
+pub fn clean_reason_line(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => {
+            let c = collapse_whitespace(s);
+            (!c.is_empty()).then(|| truncate_chars(&c, REASON_LINE_MAX_CHARS))
+        }
+        _ => None,
+    }
+}
+
 impl RecommendedMenu {
     /// 기본값으로 채운 메뉴 (Python `RecommendedMenu(title=..., summary=...)`).
     pub fn new(title: &str, summary: &str) -> Self {
@@ -437,6 +458,7 @@ impl RecommendedMenu {
             estimated_missing_cost_nearby_krw: None,
             estimated_missing_cost_online_krw: None,
             expiring_used_count: None,
+            reason_line: None,
         }
     }
 
@@ -470,6 +492,7 @@ impl RecommendedMenu {
                 None,
             )?,
             expiring_used_count: o.opt_int("expiring_used_count", Some(0), None)?,
+            reason_line: clean_reason_line(o.get("reason_line")),
         })
     }
 }
@@ -678,8 +701,10 @@ impl MenuRecommendationRequest {
             .map(crate::text::normalize_text)
             .filter(|s| !s.is_empty())
             .collect();
-        if exclude_ingredients.len() > 20 {
-            return Err("exclude_ingredients: List should have at most 20 items".into());
+        if exclude_ingredients.len() > MAX_EXCLUDE_INGREDIENTS {
+            return Err(format!(
+                "exclude_ingredients: List should have at most {MAX_EXCLUDE_INGREDIENTS} items"
+            ));
         }
         for (i, s) in exclude_ingredients.iter().enumerate() {
             let field = format!("exclude_ingredients.{i}");

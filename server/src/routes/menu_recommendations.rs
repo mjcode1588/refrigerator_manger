@@ -37,6 +37,7 @@ use crate::error::{AppError, AppResult, ErrorKind, REQUEST_ID, current_request_i
 use crate::extract::{ApiJson, ApiPath, ClientIp};
 use crate::params;
 use crate::rate_limit::Bucket;
+use crate::routes::menu_preferences::load_menu_history;
 use crate::services::activity::{python_json_dumps, record_activity};
 use crate::services::categories::{lock_categories_shared, validate_category_code};
 use crate::services::household_lock::{HouseholdLockScope, lock_household};
@@ -503,6 +504,7 @@ async fn load_household(
     Ok(HouseholdInfo {
         region_name: row.get("region_name")?,
         preferred_marts: row.get("preferred_marts")?,
+        history: Default::default(),
     })
 }
 
@@ -687,8 +689,11 @@ async fn execute_recommendation(
     let job_started = std::time::Instant::now();
     let job = async {
         let mut tx = state.db.begin().await?;
-        let household = load_household(&mut tx, household_id, false).await?;
+        let mut household = load_household(&mut tx, household_id, false).await?;
         let items = load_active_items(&mut tx, household_id).await?;
+        // Phase 145: 최근 추천·요리 기록과 가구 못 먹는 재료
+        household.history =
+            load_menu_history(&mut tx, household_id, Some(recommendation_id)).await?;
         tx.commit().await?;
 
         let store: Arc<dyn UsageStore> = Arc::new(DbUsageStore {

@@ -12,6 +12,7 @@ pub mod households;
 pub mod items;
 pub mod locations;
 pub mod media;
+pub mod menu_preferences;
 pub mod menu_recommendations;
 pub mod releases;
 pub mod shopping_items;
@@ -33,6 +34,7 @@ pub fn api_router() -> Router<AppState> {
         .merge(media::router())
         .merge(shopping_items::router())
         .merge(menu_recommendations::router())
+        .merge(menu_preferences::router())
         .merge(diagnostics::router())
         .merge(feedback::router())
         .merge(releases::router())

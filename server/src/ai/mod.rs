@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod ingredient_match;
 pub mod llm;
+pub mod menu_history;
 pub mod quota;
 pub mod schema;
 pub mod tools;

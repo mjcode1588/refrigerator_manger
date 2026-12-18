@@ -27,6 +27,7 @@
 //!    Phase 128: 품목 등록·`냉장고에 넣기`·묶음 추가는 카테고리 공유 잠금 다음(묶음 추가는 카테고리를 잡지 않음),
 //!    장소·장보기·품목 행보다 먼저 `Items` 배타 잠금을 잡는다(가구당 ACTIVE 품목 수 상한, 다 쓴 품목 되살리기 포함).
 //!    Phase 129: 사진 업로드 주소 발급은 `MediaUploads` 하나만 잡고 키 행을 넣는다(가구당 미사용 키 상한).
+//!    Phase 145: `요리했어요` 기록은 `MenuCooked` 하나만 잡고 같은 날 같은 메뉴를 확인한 뒤 넣는다.
 //! 2. 보관 장소 행 (`storage_locations`: 삭제는 `FOR UPDATE`, 품목 등록·이동·`냉장고에 넣기`는 `FOR KEY SHARE`)
 //! 3. 장보기 행 (`shopping_items`: `냉장고에 넣기`·카테고리 삭제)
 //! 4. 품목 행 (`items`: `get_item_for_update`, `냉장고에 넣기` 합치기 대상, 카테고리 삭제, 장소 연쇄 삭제)
@@ -57,6 +58,8 @@ pub enum HouseholdLockScope {
     Items,
     /// 사진 업로드 주소 발급 (가구당 미사용 키 상한, Phase 129)
     MediaUploads,
+    /// `요리했어요` 기록 (같은 메뉴 하루 한 번 확인 후 넣기, Phase 145)
+    MenuCooked,
 }
 
 impl HouseholdLockScope {
@@ -69,6 +72,7 @@ impl HouseholdLockScope {
             HouseholdLockScope::Shopping => 0x4653_3031,
             HouseholdLockScope::Items => 0x4649_3031,
             HouseholdLockScope::MediaUploads => 0x464D_5531,
+            HouseholdLockScope::MenuCooked => 0x464D_4331,
         }
     }
 }

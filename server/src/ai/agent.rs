@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use crate::ai::AiServices;
 use crate::ai::ingredient_match;
 use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
+use crate::ai::menu_history::{
+    MenuHistory, apply_menu_history, menu_history_prompt_rules, merge_avoid_ingredients,
+};
 use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
     FREE_QUOTA_EXHAUSTED_CODE, SEARCH_EXHAUSTED_NOTICE, TASK_PRICE_RESEARCH, TASK_RECIPE_RESEARCH,
@@ -23,8 +26,8 @@ use crate::ai::quota::{
     period_bounds,
 };
 use crate::ai::schema::{
-    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
-    RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
+    AgentOutput, AvailableIngredient, MAX_EXCLUDE_INGREDIENTS, MenuRecommendationRequest,
+    MissingIngredient, PriceOption, RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
 };
 use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
 use crate::ai::worker::{WorkerError, WorkerUsage};
@@ -410,6 +413,8 @@ pub fn prepare_inventory(
 pub struct HouseholdInfo {
     pub region_name: Option<String>,
     pub preferred_marts: Option<String>,
+    /// Phase 145: 최근 추천·요리 기록과 저장한 못 먹는 재료.
+    pub history: MenuHistory,
 }
 
 /// Serialize ACTIVE fridge items sorted by urgency score (Phase 142, [`sort_by_urgency`]).
@@ -1843,11 +1848,16 @@ const FAST_SYSTEM_FRIDGE_ONLY_HEAD: &str = "당신은 한국 가정식 '오늘�
 const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = "만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
 const FAST_SYSTEM_DEFAULT: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료(urgent·opened 표시 재료 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.";
 
+#[derive(Clone, Copy)]
 pub struct PipelineInput<'a> {
     pub inventory: &'a [InventoryRow],
     pub request: &'a MenuRecommendationRequest,
     pub resolved_region: &'a str,
     pub preferred_marts: Option<&'a str>,
+    /// Phase 145: 최근 추천·요리 기록 (프롬프트 `최근 추천한 메뉴(피하기)`)
+    pub history: &'a MenuHistory,
+    /// Phase 145: 가구 저장 + 요청 못 먹는 재료 전체 (프롬프트·결과 검증)
+    pub excluded: &'a [String],
 }
 
 /// Fast pipeline: (Gemini grounded research) -> routed SYNTHESIS -> verify.
@@ -1922,8 +1932,14 @@ pub async fn run_fast_structured_pipeline(
         price_research = grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
     }
 
-    let rules_text =
+    let mut rules_text =
         phase23_prompt_rules(fridge_only, !selected.is_empty(), recipe_research.is_some());
+    // Phase 145: 최근 추천한 메뉴(피하기)·못 먹는 재료
+    let history_rules = menu_history_prompt_rules(input.history, input.excluded);
+    if !history_rules.is_empty() {
+        rules_text.push('\n');
+        rules_text.push_str(&history_rules);
+    }
     let market_lines = if fridge_only {
         String::new()
     } else {
@@ -2303,6 +2319,33 @@ pub async fn generate_menu_recommendation(
         ctx.add_notice(&n);
     }
     let resolved_region = resolve_region_label(household, request);
+    // Phase 145: 가구 저장 못 먹는 재료 + 요청 제외 재료. 전체는 프롬프트 규칙·결과 검증에 쓰고, 요청 JSON
+    // (프롬프트 요청 조건·워커 요청)에는 요청 스키마 상한(20개)까지만 싣는다(가구 저장분 먼저).
+    let excluded = merge_avoid_ingredients(
+        &household.history.avoid_ingredients,
+        &request.exclude_ingredients,
+    );
+    let effective_request = MenuRecommendationRequest {
+        exclude_ingredients: excluded
+            .iter()
+            .take(MAX_EXCLUDE_INGREDIENTS)
+            .cloned()
+            .collect(),
+        ..request.clone()
+    };
+    // Phase 145: Python 워커 요청은 바꾸지 않는다(원래 요청 그대로). 워커 결과도 아래 `finish`에서 Rust 가
+    // 제외·반복 회피·이유 줄을 적용한다 (Phase 146에서 워커 그래프로 옮길 예정).
+    let worker_request = request;
+    let request = &effective_request;
+    let finish = |verified: AgentOutput, ctx: &mut AiUsageContext| -> AppResult<AgentOutput> {
+        let (verified, notice) =
+            apply_menu_history(verified, &inventory, &household.history, &excluded);
+        if let Some(n) = notice {
+            ctx.add_notice(&n);
+        }
+        ensure_fridge_only_menus(&verified, request)?;
+        Ok(merge_notices(verified, &ctx.notices))
+    };
 
     if settings.ai_menu_mode.trim().to_lowercase() == "stub" {
         let raw = match &svc.stub_generator {
@@ -2333,9 +2376,8 @@ pub async fn generate_menu_recommendation(
             },
         )
         .await;
-        ensure_fridge_only_menus(&verified, request)?;
         return Ok((
-            merge_notices(verified, &ctx.notices),
+            finish(verified, ctx)?,
             format!("{}-stub", settings.openai_model),
         ));
     }
@@ -2347,16 +2389,21 @@ pub async fn generate_menu_recommendation(
         request,
         resolved_region: &resolved_region,
         preferred_marts: household.preferred_marts.as_deref(),
+        history: &household.history,
+        excluded: &excluded,
     };
     if settings.ai_menu_pipeline.trim().to_lowercase() == "deepagents" {
         if settings.py_ai_worker_enabled() {
             if let Some(p) = progress {
                 p.update(DEEPAGENTS_PROGRESS).await;
             }
-            match run_deepagents_via_worker(svc, &input, &mut stage, ctx).await {
+            let worker_input = PipelineInput {
+                request: worker_request,
+                ..input
+            };
+            match run_deepagents_via_worker(svc, &worker_input, &mut stage, ctx).await {
                 Ok((verified, model_name)) => {
-                    ensure_fridge_only_menus(&verified, request)?;
-                    return Ok((merge_notices(verified, &ctx.notices), model_name));
+                    return Ok((finish(verified, ctx)?, model_name));
                 }
                 Err(DeepAgentsFailure::Fatal(e)) => return Err(e),
                 Err(DeepAgentsFailure::Fallback(reason)) => {
@@ -2379,10 +2426,7 @@ pub async fn generate_menu_recommendation(
         p.update("냉장고 재료 전용 모드: 가격 비교 단계 생략").await;
     }
     match run_fast_structured_pipeline(svc, &input, &mut stage, progress, ctx).await {
-        Ok((verified, model_name)) => {
-            ensure_fridge_only_menus(&verified, request)?;
-            Ok((merge_notices(verified, &ctx.notices), model_name))
-        }
+        Ok((verified, model_name)) => Ok((finish(verified, ctx)?, model_name)),
         Err(PipelineError::App(e)) => Err(e),
         Err(PipelineError::Llm(e)) => {
             let elapsed_ms = started.elapsed().as_millis() as i64;

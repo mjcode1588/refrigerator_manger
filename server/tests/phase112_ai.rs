@@ -111,6 +111,7 @@ fn household() -> HouseholdInfo {
     HouseholdInfo {
         region_name: Some("서울 마포구".into()),
         preferred_marts: None,
+        ..Default::default()
     }
 }
 
@@ -481,6 +482,7 @@ fn resolved_region_is_truncated_to_120_chars() {
     let hh = HouseholdInfo {
         region_name: Some("가".repeat(100)),
         preferred_marts: None,
+        ..Default::default()
     };
     let req = MenuRecommendationRequest {
         latitude: Some(37.4979),
@@ -496,6 +498,7 @@ fn resolved_region_is_truncated_to_120_chars() {
     let hh = HouseholdInfo {
         region_name: Some("서울".into()),
         preferred_marts: None,
+        ..Default::default()
     };
     assert_eq!(
         resolve_region_label(&hh, &req),
