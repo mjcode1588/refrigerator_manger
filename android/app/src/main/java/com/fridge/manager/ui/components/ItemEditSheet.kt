@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.domain.item.ConsumePresets
+import com.fridge.manager.domain.item.ExpiryDateText
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
@@ -249,7 +250,9 @@ fun ItemEditBottomSheet(
     val lotLocked = LotAddRebase.lockQuantityExpiry(itemLotLocked, lotRebasePending)
     val quantityState = validateQuantityText(quantityText)
     val parsedQty = quantityState.value
-    val validDate = expiryDateText.isBlank() || runCatching { LocalDate.parse(expiryDateText.trim()) }.isSuccess
+    // Phase 155: `2027.1.15`·`27.1.15`·`20270115` 같은 포장지 표기도 받는다(보낼 때 `YYYY-MM-DD`)
+    val validDate = expiryDateText.isBlank() || ExpiryDateText.parse(expiryDateText) != null
+    var showExpiryPicker by rememberSaveable(item.id) { mutableStateOf(false) }
     val canSave = name.trim().isNotEmpty() && (lotLocked || (parsedQty != null && validDate))
     // Phase 134: 묶음이 1개 이하라 기한을 바꿀 수 있을 때, 기한을 오늘(KST) 이전으로 바꿨으면 저장 전에 확인
     var pastConfirmDate by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
@@ -484,18 +487,33 @@ fun ItemEditBottomSheet(
                         value = expiryDateText,
                         onValueChange = { expiryDateText = it },
                         label = { Text("기한 날짜 (YYYY-MM-DD)") },
-                        placeholder = { Text("예: 2026-12-31") },
+                        placeholder = { Text("예: 2026-12-31 · 2026.12.31") },
                         isError = !validDate,
+                        trailingIcon = {
+                            CalendarPickerButton(
+                                onClick = { showExpiryPicker = true },
+                                tint = FreshKitchenColors.TextMuted,
+                            )
+                        },
                         singleLine = true,
                         shape = FreshKitchenShapes.Control,
                         colors = fieldColors,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .normalizeDateOnBlur(expiryDateText) { expiryDateText = it },
                     )
                     if (expiryDateText.isNotBlank()) {
                         TextButton(onClick = { expiryDateText = "" }) {
                             Text("지우기")
                         }
                     }
+                }
+                if (showExpiryPicker) {
+                    ExpiryDatePickerDialog(
+                        initialValue = expiryDateText,
+                        onConfirm = { expiryDateText = it },
+                        onDismiss = { showExpiryPicker = false },
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(3 to "+3일", 7 to "+7일", 14 to "+14일", 30 to "+30일").forEach { (days, label) ->

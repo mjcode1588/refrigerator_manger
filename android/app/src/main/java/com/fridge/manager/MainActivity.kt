@@ -202,6 +202,7 @@ class MainActivity : ComponentActivity() {
                 val logoutUnsentPurchaseCount by vm.logoutUnsentPurchaseCount.collectAsStateWithLifecycle()
                 val isLoggingOut by vm.isLoggingOut.collectAsStateWithLifecycle()
                 val monthlyStats by vm.monthlyStats.collectAsStateWithLifecycle()
+                val pastMonthStats by vm.pastMonthStats.collectAsStateWithLifecycle()
                 val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
                 val isShoppingRefreshing by vm.isShoppingRefreshing.collectAsStateWithLifecycle()
                 val syncError by vm.syncError.collectAsStateWithLifecycle()
@@ -1125,6 +1126,9 @@ class MainActivity : ComponentActivity() {
                                             householdRole = currentHousehold?.role,
                                             memberCount = memberCount,
                                             monthlyStats = monthlyStats,
+                                            householdId = householdId,
+                                            pastMonthStats = pastMonthStats,
+                                            onLoadPastMonthStats = vm::loadPastMonthStats,
                                             regionName = currentHousehold?.regionName,
                                             preferredMarts = currentHousehold?.preferredMarts,
                                             inviteCode = inviteCode,

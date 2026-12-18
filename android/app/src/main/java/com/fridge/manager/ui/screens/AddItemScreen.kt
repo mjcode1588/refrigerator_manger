@@ -76,7 +76,6 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
@@ -157,6 +156,10 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.StorageLocationNode
 import com.fridge.manager.ui.components.AiItemImportSection
+import com.fridge.manager.ui.components.CalendarPickerButton
+import com.fridge.manager.ui.components.ExpiryDatePickerDialog
+import com.fridge.manager.ui.components.normalizeDateOnBlur
+import com.fridge.manager.ui.main.ExpiryDatePicker
 import com.fridge.manager.ui.components.ItemEditBottomSheet
 import com.fridge.manager.ui.components.StorageLocationManagementBottomSheet
 import com.fridge.manager.ui.components.effectiveCategories
@@ -1376,6 +1379,7 @@ private fun LotRowsSection(
             expiryDate = expiryDate,
             onExpiryDateChange = onExpiryDateChange,
             hasExpiry = hasExpiry,
+            unit = unit,
             onRemove = null,
         )
         if (hasExpiry) {
@@ -1406,6 +1410,7 @@ private fun LotRowsSection(
                 expiryDate = row.expiryDate,
                 onExpiryDateChange = { draft.updateExtraLot(index, row.copy(expiryDate = it)) },
                 hasExpiry = true,
+                unit = unit,
                 onRemove = { draft.removeExtraLot(index) },
             )
         }
@@ -1449,70 +1454,90 @@ private fun LotDraftRowCard(
     expiryDate: String,
     onExpiryDateChange: (String) -> Unit,
     hasExpiry: Boolean,
+    unit: String,
     onRemove: (() -> Unit)?,
 ) {
     val validDate = expiryDate.isBlank() || ItemLots.parseDate(expiryDate) != null
+    // Phase 155: 날짜 칸 빈 곳·달력 버튼을 누르면 달력 창(글자 입력도 그대로 가능)
+    var showPicker by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         color = FreshKitchenColors.SurfaceWhite,
         border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            LotQuantityStepper(
-                value = quantity,
-                onDecrease = { if (quantity > 1.0) onQuantityChange(quantity - 1.0) },
-                onIncrease = { onQuantityChange(quantity + 1.0) },
-            )
-            if (hasExpiry) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(FreshKitchenColors.SurfaceMuted)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicTextField(
-                        value = expiryDate,
-                        onValueChange = onExpiryDateChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = if (validDate) FreshKitchenColors.TextPrimary else MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        cursorBrush = SolidColor(FreshKitchenColors.Primary),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LotQuantityStepper(
+                    value = quantity,
+                    onDecrease = { if (quantity > 1.0) onQuantityChange(quantity - 1.0) },
+                    onIncrease = { onQuantityChange(quantity + 1.0) },
+                    unit = unit,
+                    // Phase 155: 숫자를 눌러 500·1.5 같은 값을 직접 입력
+                    onValueSet = onQuantityChange,
+                )
+                if (hasExpiry) {
+                    Row(
                         modifier = Modifier
                             .weight(1f)
-                            .semantics { contentDescription = InputFieldLabels.EXPIRY_DATE },
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.CalendarToday,
-                        contentDescription = null,
-                        tint = FreshKitchenColors.TextMuted,
-                        modifier = Modifier.size(16.dp),
-                    )
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FreshKitchenColors.SurfaceMuted)
+                            .clickable(onClickLabel = ExpiryDatePicker.OPEN_DESCRIPTION) { showPicker = true }
+                            .padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = expiryDate,
+                            onValueChange = onExpiryDateChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = if (validDate) FreshKitchenColors.TextPrimary else MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            cursorBrush = SolidColor(FreshKitchenColors.Primary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .normalizeDateOnBlur(expiryDate, onExpiryDateChange)
+                                .semantics { contentDescription = InputFieldLabels.EXPIRY_DATE },
+                        )
+                        CalendarPickerButton(
+                            onClick = { showPicker = true },
+                            tint = FreshKitchenColors.TextMuted,
+                            iconSize = 16,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
                 }
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (onRemove != null) {
-                // Phase 130: 버튼은 기본 48dp 누름 영역, 아이콘만 작게
-                IconButton(onClick = onRemove) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "묶음 삭제",
-                        tint = FreshKitchenColors.TextMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
+                if (onRemove != null) {
+                    // Phase 130: 버튼은 기본 48dp 누름 영역, 아이콘만 작게
+                    IconButton(onClick = onRemove) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "묶음 삭제",
+                            tint = FreshKitchenColors.TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
+            // Phase 155: g·ml 는 100·500·1000, kg·L 는 0.5·1·2 빠른 칩
+            QuantityQuickChips(unit = unit, selected = quantity, onPick = onQuantityChange)
         }
+    }
+    if (showPicker) {
+        ExpiryDatePickerDialog(
+            initialValue = expiryDate,
+            onConfirm = onExpiryDateChange,
+            onDismiss = { showPicker = false },
+        )
     }
 }
 

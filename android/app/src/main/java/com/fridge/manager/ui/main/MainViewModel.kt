@@ -293,6 +293,11 @@ class MainViewModel @Inject constructor(
     private val _monthlyStats = MutableStateFlow<MonthlyItemStats?>(null)
     val monthlyStats: StateFlow<MonthlyItemStats?> = _monthlyStats.asStateFlow()
 
+    /** Phase 155: `◀ 지난 달`로 고른 달의 리포트(이번 달은 [monthlyStats]). */
+    private val _pastMonthStats = MutableStateFlow<PastMonthStatsState>(PastMonthStatsState.Idle)
+    val pastMonthStats: StateFlow<PastMonthStatsState> = _pastMonthStats.asStateFlow()
+    private var pastMonthStatsJob: Job? = null
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
@@ -552,10 +557,35 @@ class MainViewModel @Inject constructor(
         monthlyStatsLoadedMonth = requestedMonth
     }
 
-    /** Phase 110: 월별 리포트를 비울 때 불러온 월도 잊는다. */
+    /** Phase 110: 월별 리포트를 비울 때 불러온 월도 잊는다. Phase 155: 지난 달 리포트도 비운다. */
     private fun clearMonthlyStats() {
         _monthlyStats.value = null
         monthlyStatsLoadedMonth = null
+        pastMonthStatsJob?.cancel()
+        pastMonthStatsJob = null
+        _pastMonthStats.value = PastMonthStatsState.Idle
+    }
+
+    /**
+     * Phase 155: 지난 달 리포트를 `?month=YYYY-MM` 으로 받는다. 이미 같은 가구·같은 달을 받았거나 받는 중이면
+     * 다시 묻지 않는다([force] 는 `다시 시도`). 그사이 가구를 바꿨으면 반영하지 않는다.
+     */
+    fun loadPastMonthStats(month: YearMonth, force: Boolean = false) {
+        val target = StatsMonthNavigation.queryParam(month)
+        pastMonthStatsJob?.cancel()
+        pastMonthStatsJob = viewModelScope.launch {
+            val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull() ?: return@launch
+            val existing = _pastMonthStats.value.forMonth(hhId, target)
+            if (!force && (existing is PastMonthStatsState.Loaded)) return@launch
+            _pastMonthStats.value = PastMonthStatsState.Loading(hhId, target)
+            runCatchingCancellable { repository.getMonthlyItemStats(hhId, target) }
+                .onSuccess { stats ->
+                    householdCheck.ifCurrent(hhId) { _pastMonthStats.value = PastMonthStatsState.Loaded(hhId, target, stats) }
+                }
+                .onFailure {
+                    householdCheck.ifCurrent(hhId) { _pastMonthStats.value = PastMonthStatsState.Failed(hhId, target) }
+                }
+        }
     }
 
     /** Phase 84: 화면이 보이지 않게 되면(`ON_STOP`) 자정 확인을 멈춘다. 다시 보이면 [onAppStart] 에서 확인한다. */

@@ -101,7 +101,8 @@ class Phase117PoliciesTest {
     fun lotInputsShowRangeMessage() {
         val add = ItemLots.buildAddLotInput("1", "1800-01-01", "", "EXPIRY")
         assertEquals(LotInputResult.Invalid("1900-01-01~9999-12-31 사이 날짜를 입력해 주세요."), add)
-        val bad = ItemLots.buildAddLotInput("1", "2026/01/01", "", "EXPIRY")
+        // Phase 155: `2026/01/01` 은 이제 받으므로 달력에 없는 날짜로 형식 오류를 본다
+        val bad = ItemLots.buildAddLotInput("1", "2026-13-01", "", "EXPIRY")
         assertEquals(LotInputResult.Invalid("날짜를 YYYY-MM-DD 형식으로 입력해 주세요."), bad)
     }
 }

@@ -1,7 +1,7 @@
 # 06. 품목 묶음(로트) — 유통기한·개봉 상태별 수량 관리 명세
 
 > **상태**: 검토 중 (Review)  
-> **최종 수정일**: 2026-12-15  
+> **최종 수정일**: 2026-12-18  
 > **관련 문서**: [재고 관리 명세](./02-storage-and-inventory.md), [유통기한 알림](./03-expiry-notification.md), [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [개발 로드맵 Phase 36](../01-planning/02-roadmap.md)
 
 ---
@@ -195,6 +195,7 @@
   - 묶음이 1개뿐이면 섹션을 접어 기존 화면과 거의 같게 보입니다(기존 소비 카드가 그 묶음을 대상으로 동작). Phase 132: 접혀 있어도 그 줄 아래에 작은 `+ 유통기한 다른 병 추가` 글자 버튼을 보여 펼치지 않고 바로 추가합니다.
 - **묶음 추가 창 들어가는 곳 (Phase 132)**: ① 품목 상세 시트 묶음 영역(접힌 1개 줄 아래·펼친 목록 아래), ② 품목 `수정` 시트의 기한 입력(또는 묶음 잠금 안내) 아래 `유통기한 다른 병 추가`. 두 곳 모두 같은 창(`AddLotDialog`, 제목 `유통기한 다른 병 추가`, 수량·기한·메모)과 `POST .../lots`, Phase 117 저장 이름 `lot-add:<itemId>`(성공 때만 닫힘·실패 문구는 창 안·진행 중 막기)를 씁니다. 보관 중(`ACTIVE`) 품목에만 보이고, 묶음이 50개(2절 규칙 7)면 버튼을 끄고 `묶음은 최대 50개까지예요`를 보여 줍니다(`AddLotEntryPolicy`). 수정 시트에서 추가하면 시트는 열린 채 새 품목 값으로 합계·대표 기한이 바뀌고, 수정 시트는 그 뒤 수량·기한을 옛 입력값으로 덮어쓰지 않습니다(재고 명세 2.2절).
 - **지난 날짜 확인 (Phase 134)**: `유통기한 다른 병 추가` 창과 묶음 `수정` 창에서 기한 유형이 `기한 없음`이 아니고 기한이 오늘(KST)보다 이전이면, 보내기 전에 확인 창 `이미 지난 날짜예요` / `유통기한 YYYY-MM-DD은(는) 오늘보다 이전이에요. 이대로 저장할까요?` / `날짜 고치기`·`그대로 저장`을 띄웁니다(Phase 133 등록 확인과 같은 판정 `PastExpiryDates`, `PastDateChange.needsConfirm`). 묶음 수정 창은 기한을 지난 날짜로 **바꿨을 때만** 묻고, 원래부터 지난 날짜였던 묶음을 그대로 두고 수량·메모만 고치면 묻지 않습니다. 오늘 날짜는 지난 날짜가 아닙니다. `날짜 고치기`는 확인 창만 닫고 입력으로 돌아가며, `그대로 저장`은 원래 저장 경로(Phase 116/117 저장 이름·성공 때만 닫힘·실패 문구는 창 안·진행 중 막기)를 그대로 부릅니다(저장 중이면 `그대로 저장`도 꺼짐). 확인 창 상태는 회전해도 유지됩니다.
+- **날짜 칸 달력·포장지 표기 (Phase 155)**: `유통기한 다른 병 추가`·묶음 `수정`·`개봉` 창의 날짜 칸에 달력 버튼(`달력에서 날짜 고르기`, `확인`·`취소`)이 붙고, `2027.1.15`·`27.1.15`·`20270115`·`2027/1/15`·`2027. 1. 15.` 표기도 받아 `YYYY-MM-DD`로 저장합니다(칸을 벗어나면 표시도 바뀜, 달력에 없는 날짜는 형식 오류, 1900~9999 범위 안내는 Phase 117 그대로). 등록 탭 묶음 줄 수량 숫자를 누르면 소수 직접 입력·단위별 빠른 칩(재고 관리 명세 2.2.3절).
 - **개봉 다이얼로그**: 개봉 수량(기본 1), 개봉 후 기한(`원래 기한 유지`(기본, 서버 기본값과 같음) / `오늘부터 N일`(기본 3일) / 날짜 선택). 기한 없는 품목이면 기한 선택을 숨깁니다.
 - **`개봉` 칩 색**: D-day 상태 색(주황·빨강 등)과 헷갈리지 않도록 기한 상태 토큰이 아닌 중립·강조 토큰을 씁니다.
 - **등록 탭**: 수량·유통기한 입력 아래 `유통기한이 다른 묶음 추가`. 누르면 수량+기한 행이 추가되고, 행이 2개 이상이면 `lots`로 전송.
@@ -237,6 +238,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | Phase 155 — 묶음 추가·수정·개봉 창 날짜 칸 달력 버튼·포장지 표기 날짜 입력(`YYYY-MM-DD`로 저장), 등록 묶음 줄 수량 직접 입력·빠른 칩 | `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase155Policies.kt` |
 | 2026-12-15 | Phase 134 — `유통기한 다른 병 추가`·묶음 `수정` 창 저장 전 지난 날짜 확인(`이미 지난 날짜예요`·`날짜 고치기`·`그대로 저장`, 묶음 수정은 바꾼 날짜만, 저장 추적·진행 중 막기 유지)(5절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt` |
 | 2026-12-15 | Phase 132 — 묶음 추가 창 들어가는 곳: 품목 `수정` 시트에 `유통기한 다른 병 추가` 추가(같은 창·콜백·저장 추적), 상세 시트는 묶음 1개로 접혀 있어도 바로 보임, 버튼·창 제목 이름 `유통기한 다른 병 추가`, 버튼은 `ACTIVE` 품목만·서버 상한 50개면 끄고 안내(5절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase132Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt` |
 | 2026-12-15 | Phase 128 — 품목당 `ACTIVE` 묶음 50개(`409 LOT_LIMIT_REACHED`: 묶음 추가·일부 개봉·장보기 합치기), 되살리는 묶음 추가·합치기도 가구 `ACTIVE` 품목 2000개 상한(`409 ITEM_LIMIT_REACHED`)(2절 규칙 7, 4.7) | `server/src/routes/items/lots.rs`, `server/src/routes/shopping_items.rs`, `server/tests/phase128_limits.rs` |

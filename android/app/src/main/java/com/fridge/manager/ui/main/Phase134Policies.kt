@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.domain.item.ExpiryDateText
 import com.fridge.manager.domain.item.ItemLots
 import java.time.LocalDate
 
@@ -23,7 +24,7 @@ object PastDateChange {
     }
 
     private fun parse(date: String?): LocalDate? =
-        date?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        date?.trim()?.takeIf { it.isNotEmpty() }?.let { ExpiryDateText.parse(it) }
 
     /** 확인 창에 보일 날짜(`YYYY-MM-DD`)로 맞춘 값. 해석할 수 없으면 앞뒤 공백만 뗀 원문. */
     fun display(edited: String): String = parse(edited)?.toString() ?: edited.trim()

@@ -76,6 +76,16 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.ItemLot
 import com.fridge.manager.domain.usecase.CalculateDDayUseCase
 import com.fridge.manager.ui.components.SaveResultEffect
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
+import com.fridge.manager.ui.components.CalendarPickerButton
+import com.fridge.manager.ui.components.ExpiryDatePickerDialog
+import com.fridge.manager.ui.components.normalizeDateOnBlur
+import com.fridge.manager.ui.main.QuantityDirectInput
 import com.fridge.manager.ui.main.LotActionKeys
 import com.fridge.manager.ui.main.AddLotEntryPolicy
 import com.fridge.manager.ui.main.LotRowA11y
@@ -516,7 +526,11 @@ private fun LotTextAction(label: String, color: Color, enabled: Boolean = true, 
     }
 }
 
-/** 수량 스테퍼 (개봉 다이얼로그·등록 탭 묶음 행 공용). */
+/**
+ * 수량 스테퍼 (개봉 다이얼로그·등록 탭 묶음 행 공용).
+ * Phase 155: [onValueSet] 을 주면 숫자를 눌러 소수 키보드로 직접 입력한다(검증은 수정 시트와 같음).
+ * 올바른 값이면 완료·포커스가 빠질 때 반영하고, 틀린 값이면 오류를 보이다가 포커스가 빠지면 원래 값으로 둔다.
+ */
 @Composable
 internal fun LotQuantityStepper(
     value: Double,
@@ -524,22 +538,120 @@ internal fun LotQuantityStepper(
     onIncrease: () -> Unit,
     modifier: Modifier = Modifier,
     background: Color = FreshKitchenColors.SurfaceMuted,
+    unit: String? = null,
+    onValueSet: ((Double) -> Unit)? = null,
 ) {
-    Surface(modifier = modifier, shape = FreshKitchenShapes.Control, color = background) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onDecrease, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Outlined.Remove, contentDescription = "수량 줄이기", modifier = Modifier.size(18.dp))
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var editText by rememberSaveable { mutableStateOf("") }
+    val editState = QuantityDirectInput.validate(editText)
+    val focusRequester = remember { FocusRequester() }
+    var fieldHadFocus by remember { mutableStateOf(false) }
+    fun commit() {
+        editState.value?.let { onValueSet?.invoke(it) }
+        editing = false
+    }
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(shape = FreshKitchenShapes.Control, color = background) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDecrease, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Outlined.Remove, contentDescription = "수량 줄이기", modifier = Modifier.size(18.dp))
+                }
+                if (editing && onValueSet != null) {
+                    BasicTextField(
+                        value = editText,
+                        onValueChange = { editText = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            color = if (editState.error == null) {
+                                FreshKitchenColors.TextPrimary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            textAlign = TextAlign.Center,
+                        ),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { commit() }),
+                        cursorBrush = SolidColor(FreshKitchenColors.Primary),
+                        modifier = Modifier
+                            .widthIn(min = 56.dp, max = 88.dp)
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { state ->
+                                // 처음 그려질 때(아직 포커스 전)의 알림은 무시한다
+                                if (state.isFocused) {
+                                    fieldHadFocus = true
+                                } else if (fieldHadFocus && editing) {
+                                    fieldHadFocus = false
+                                    commit()
+                                }
+                            }
+                            .semantics { contentDescription = QuantityDirectInput.FIELD_DESCRIPTION },
+                    )
+                    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+                } else {
+                    Text(
+                        text = ConsumePresets.formatQuantity(value),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = FreshKitchenColors.TextPrimary,
+                        modifier = Modifier
+                            .widthIn(min = 28.dp)
+                            .then(
+                                if (onValueSet != null) {
+                                    Modifier
+                                        .clickable(
+                                            onClickLabel = QuantityDirectInput.EDIT_DESCRIPTION_PREFIX,
+                                            role = Role.Button,
+                                        ) {
+                                            editText = QuantityDirectInput.initialText(value)
+                                            editing = true
+                                        }
+                                        .semantics {
+                                            contentDescription = QuantityDirectInput.editDescription(value, unit)
+                                        }
+                                        .padding(vertical = 8.dp)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                IconButton(onClick = onIncrease, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Outlined.Add, contentDescription = "수량 늘리기", modifier = Modifier.size(18.dp))
+                }
             }
+        }
+        if (editing && editState.error != null) {
             Text(
-                text = ConsumePresets.formatQuantity(value),
-                style = MaterialTheme.typography.titleMedium,
-                color = FreshKitchenColors.TextPrimary,
-                modifier = Modifier.widthIn(min = 28.dp),
-                textAlign = TextAlign.Center,
+                text = editState.error,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .widthIn(max = 160.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
-            IconButton(onClick = onIncrease, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Outlined.Add, contentDescription = "수량 늘리기", modifier = Modifier.size(18.dp))
-            }
+        }
+    }
+}
+
+/** Phase 155: 단위가 `g`·`ml`(100·500·1000)·`kg`·`L`(0.5·1·2)일 때 수량 빠른 칩. 다른 단위면 아무것도 그리지 않는다. */
+@Composable
+internal fun QuantityQuickChips(unit: String, selected: Double, onPick: (Double) -> Unit) {
+    val chips = QuantityDirectInput.chips(unit)
+    if (chips.isEmpty()) return
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        chips.forEach { amount ->
+            FilterChip(
+                selected = kotlin.math.abs(selected - amount) < 0.000_001,
+                onClick = { onPick(amount) },
+                label = { Text(QuantityDirectInput.chipLabel(amount, unit)) },
+                shape = FreshKitchenShapes.Pill,
+                modifier = Modifier.semantics {
+                    contentDescription = QuantityDirectInput.chipDescription(amount, unit)
+                },
+            )
         }
     }
 }
@@ -781,11 +893,13 @@ private fun LotDateField(
     modifier: Modifier = Modifier,
 ) {
     val valid = value.isBlank() || ItemLots.parseDate(value) != null
+    // Phase 155: 달력 버튼으로 고르거나, `2027.1.15` 같은 포장지 표기를 그대로 쳐도 된다
+    var showPicker by rememberSaveable { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        placeholder = { Text("예: 2026-12-31") },
+        placeholder = { Text("예: 2026-12-31 · 2026.12.31") },
         isError = !valid,
         // Phase 117: 형식은 맞지만 1900~9999 밖이면 범위를 안내한다
         supportingText = if (!valid) {
@@ -793,11 +907,23 @@ private fun LotDateField(
         } else {
             null
         },
+        trailingIcon = {
+            CalendarPickerButton(onClick = { showPicker = true }, tint = FreshKitchenColors.TextMuted)
+        },
         singleLine = true,
         shape = FreshKitchenShapes.Control,
         colors = lotFieldColors(),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .normalizeDateOnBlur(value, onValueChange),
     )
+    if (showPicker) {
+        ExpiryDatePickerDialog(
+            initialValue = value,
+            onConfirm = onValueChange,
+            onDismiss = { showPicker = false },
+        )
+    }
 }
 
 /** `+3일` 같은 빠른 날짜 칩. */

@@ -3,7 +3,6 @@ package com.fridge.manager.domain.item
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.ItemLot
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -279,7 +278,7 @@ object ItemLots {
     val MAX_DATE: LocalDate = LocalDate.of(9999, 12, 31)
     const val DATE_RANGE_MESSAGE = "1900-01-01~9999-12-31 사이 날짜를 입력해 주세요."
 
-    /** `YYYY-MM-DD` 이고 [MIN_DATE]~[MAX_DATE] 안일 때만 날짜. */
+    /** `YYYY-MM-DD`(Phase 155: 점·빗금·8자리 표기 포함)이고 [MIN_DATE]~[MAX_DATE] 안일 때만 날짜. */
     fun parseDate(raw: String): LocalDate? =
         parseDateFormat(raw)?.takeIf { !it.isBefore(MIN_DATE) && !it.isAfter(MAX_DATE) }
 
@@ -289,11 +288,8 @@ object ItemLots {
     fun dateErrorMessage(raw: String, formatMessage: String): String =
         if (parseDateFormat(raw) != null) DATE_RANGE_MESSAGE else formatMessage
 
-    private fun parseDateFormat(raw: String): LocalDate? = try {
-        LocalDate.parse(raw.trim())
-    } catch (e: DateTimeParseException) {
-        null
-    }
+    /** Phase 155: `2027.01.15`·`27.1.15`·`20270115` 같은 포장지 표기도 받는다([ExpiryDateText]). */
+    private fun parseDateFormat(raw: String): LocalDate? = ExpiryDateText.parse(raw)
 
     const val EXPIRY_NONE = "NONE"
     const val MAX_OPEN_DAYS = 365

@@ -109,6 +109,8 @@ import com.fridge.manager.ui.main.SettingsCountLabels
 import com.fridge.manager.ui.theme.FreshKitchenShapes
 import kotlinx.coroutines.delay
 import java.time.Instant
+import java.time.YearMonth
+import com.fridge.manager.ui.main.PastMonthStatsState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -118,6 +120,10 @@ fun FamilyAndSettingsScreen(
     householdRole: String? = null,
     memberCount: Int? = null,
     monthlyStats: MonthlyItemStats? = null,
+    // Phase 155: 지난 달 리포트(고른 달 바꾸면 [onLoadPastMonthStats] 로 받음). 가구가 바뀌면 이번 달로 돌아간다
+    householdId: Long? = null,
+    pastMonthStats: PastMonthStatsState = PastMonthStatsState.Idle,
+    onLoadPastMonthStats: (month: YearMonth, force: Boolean) -> Unit = { _, _ -> },
     regionName: String?,
     preferredMarts: String?,
     // Phase 93: 만료 시각·사용 횟수 포함. 만료되었으면 화면에서 지운다
@@ -197,6 +203,8 @@ fun FamilyAndSettingsScreen(
 
     // Phase 93: 회전·다크 모드 전환·다른 앱 다녀오기에도 열린 시트를 유지한다
     var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
+    // Phase 155: 월간 리포트에서 고른 달(`YYYY-MM`, null = 이번 달). 회전에도 남고 가구가 바뀌면 이번 달로
+    var selectedStatsMonth by rememberSaveable(householdId) { mutableStateOf<String?>(null) }
     var showProfileSheet by rememberSaveable { mutableStateOf(false) }
     var showLocationSheet by rememberSaveable { mutableStateOf(false) }
     var showCategorySheet by rememberSaveable { mutableStateOf(false) }
@@ -357,92 +365,20 @@ fun FamilyAndSettingsScreen(
             }
         }
 
-        // 2.5 Monthly Consumption Insight Card (Phase 16)
+        // 2.5 Monthly Consumption Insight Card (Phase 16). Phase 155: `◀ 지난 달 · 다음 달 ▶`
         monthlyStats?.let { stats ->
             item {
-                Surface(
+                MonthlyReportCard(
+                    currentStats = stats,
+                    selectedMonthText = selectedStatsMonth,
+                    onSelectMonth = { selectedStatsMonth = it },
+                    householdId = householdId,
+                    pastMonthStats = pastMonthStats,
+                    onLoadPastMonthStats = onLoadPastMonthStats,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    shape = FreshKitchenShapes.Card,
-                    color = FreshKitchenColors.SurfaceWhite,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${stats.month} 소비 리포트",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.TextPrimary,
-                            )
-                            Surface(
-                                shape = FreshKitchenShapes.Pill,
-                                color = if (stats.consumptionRatePercent != null && stats.consumptionRatePercent >= 80) {
-                                    FreshKitchenColors.SafeBg
-                                } else {
-                                    FreshKitchenColors.PrimarySoft
-                                },
-                            ) {
-                                Text(
-                                    text = stats.consumptionRatePercent?.let { "소비율 ${it}%" } ?: "집계 전",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (stats.consumptionRatePercent != null && stats.consumptionRatePercent >= 80) {
-                                        FreshKitchenColors.SafeText
-                                    } else {
-                                        FreshKitchenColors.Primary
-                                    },
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "소비 완료",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = FreshKitchenColors.TextMuted,
-                                )
-                                Text(
-                                    text = "${stats.consumedCount}건",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FreshKitchenColors.TextPrimary,
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "폐기",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = FreshKitchenColors.TextMuted,
-                                )
-                                Text(
-                                    text = "${stats.discardedCount}건",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (stats.discardedCount > 0) {
-                                        FreshKitchenColors.ExpiredText
-                                    } else {
-                                        FreshKitchenColors.TextPrimary
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
+                )
             }
         }
 

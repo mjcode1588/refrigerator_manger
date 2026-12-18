@@ -33,10 +33,7 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.rememberDatePickerState
 import com.fridge.manager.ui.main.PurchasedMoveSheet
 import com.fridge.manager.ui.main.RegistrationRecord
 import com.fridge.manager.ui.main.SubmitPastDateConfirm
@@ -75,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.ShoppingItem
+import com.fridge.manager.ui.components.ExpiryDatePickerDialog
 import com.fridge.manager.ui.components.validateQuantityText
 import com.fridge.manager.ui.main.ItemActionKeys
 import com.fridge.manager.ui.main.LargeFontRowLayout
@@ -1357,30 +1355,14 @@ private fun MovePurchasedToInventoryBottomSheet(
     }
 
     datePickerForId?.let { forId ->
-        val initialDate = chosenExpiry[forId]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?: LocalDate.now(CalculateDDayUseCase.KST_ZONE)
-        val pickerState = rememberDatePickerState(
-            initialSelectedDateMillis = initialDate.toEpochDay() * PurchasedMoveSheet.DAY_MS,
+        // Phase 155: 유통기한 입력 칸과 같은 공용 달력 창
+        ExpiryDatePickerDialog(
+            initialValue = chosenExpiry[forId],
+            onConfirm = { date ->
+                chosenExpiryRaw = PurchasedMoveSheet.encodeExpiry(chosenExpiry + (forId to date))
+            },
+            onDismiss = { datePickerForId = null },
         )
-        DatePickerDialog(
-            onDismissRequest = { datePickerForId = null },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pickerState.selectedDateMillis?.let { millis ->
-                            val date = LocalDate.ofEpochDay(Math.floorDiv(millis, PurchasedMoveSheet.DAY_MS)).toString()
-                            chosenExpiryRaw = PurchasedMoveSheet.encodeExpiry(chosenExpiry + (forId to date))
-                        }
-                        datePickerForId = null
-                    },
-                ) { Text("확인") }
-            },
-            dismissButton = {
-                TextButton(onClick = { datePickerForId = null }) { Text("취소") }
-            },
-        ) {
-            DatePicker(state = pickerState)
-        }
     }
 
     pastConfirmDate?.let { date ->

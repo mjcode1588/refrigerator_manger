@@ -4,6 +4,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.domain.item.ConsumePresets
+import com.fridge.manager.domain.item.ExpiryDateText
 import com.fridge.manager.domain.model.FoodItem
 import kotlin.math.abs
 
@@ -89,7 +90,8 @@ fun buildItemUpdateRequest(
     val newDate = if (edited.expiryType == EXPIRY_NONE) {
         null
     } else {
-        edited.expiryDate?.trim()?.takeIf { it.isNotEmpty() }
+        // Phase 155: `2027.1.15` 같은 표기는 `YYYY-MM-DD` 로 맞춰 보낸다
+        edited.expiryDate?.trim()?.takeIf { it.isNotEmpty() }?.let { ExpiryDateText.normalize(it) }
     }
     val dateChanged = !lotLocked && newDate != initial.expiryDate
     val memo = edited.memo?.trim()?.takeIf { it.isNotEmpty() }

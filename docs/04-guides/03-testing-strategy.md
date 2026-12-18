@@ -768,6 +768,14 @@ cd server && cargo test
 - **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 481개. Android `gradle -p android testDebugUnitTest`(892개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 두 버튼 알림·8초 표시·삭제 확인 창·알림 작업 전체 흐름은 실기기 확인(Compose UI·WorkManager 테스트 의존성 없음, 403 판정은 순수 함수로 확인).
 
+### 3.73 입력 쉽게 — 날짜 표기·수량 직접 입력·지난 달 리포트 테스트 (Phase 155, `src/test`)
+
+- **`Phase155PoliciesTest`(12개, 순수 JVM)**: 날짜 해석 표(받음 17건: `2027-01-15`·`2027.01.15`·`2027.1.15`·`2027/1/15`·`27.1.15`→2027·`99.12.31`→2099·`20270115`·`2027. 1. 15.`·앞뒤·구분자 공백·윤년 `2028.2.29`; 거절 19건: `2027.02.30`·`2027-02-29`·13월·0월·32일·`27.2.30`·`20270230`·7·9자리·`2027.01`·`2027년 1월 15일`·빈 값·점 두 개·`+10000-01-01`·세 자리 해), `YYYY-MM-DD` 정리, `ItemLots.parseDate`·범위 안내·묶음 추가 저장값 ISO, 수정 시트 요청이 `2027.1.15`를 원래 날짜와 같다고 보고 `27.2.1`은 `2027-02-01`로 보냄, 지난 날짜 확인(Phase 133·134)이 점·8자리 표기에도 적용, 달력 처음 날짜(해석 실패·빈 값·2100년 넘음 → 오늘)·밀리초 왕복·`확인`/`취소`, 수량 검증(수정 시트와 같은 문구·반올림·쉼표 소수·최댓값)·설명 문구, 단위별 칩(`g`·`ml`·` mL `→100·500·1000, `kg`·`L`→0.5·1·2, `개`·`봉`·없음 → 없음), 달 이동(이번 달 다음 막음·24달 전 이전 막음·범위로 맞춤)·`YYYY-MM` 형식·회전 뒤 되살림(깨진 값·미래 → 이번 달, 너무 옛날 → 24달 전), 지난 달 상태가 가구·달이 같을 때만 쓰임.
+- **`Phase155RepositoryTest`(2개, Robolectric + MockWebServer, `127.0.0.1`에 묶음)**: 지난 달 요청이 `GET /households/7/items/stats?month=2026-11`, 이번 달 요청은 `month` 없음.
+- **기존 테스트 조정**: `Phase117PoliciesTest.lotInputsShowRangeMessage`의 형식 오류 예시를 `2026/01/01`(이제 받음)에서 `2026-13-01`로 바꿈.
+- **실행**: `gradle -p android testDebugUnitTest`(906개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 달력 창 열기·수량 칸 포커스·리포트 카드 버튼은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -845,6 +853,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 155 반영(Android)** — 3.73절 신설(`Phase155PoliciesTest` 12개: 날짜 표기 해석 표·ISO 정리·지난 날짜 확인 적용·달력 처음 날짜, 수량 직접 입력 검증·단위별 칩, 월간 리포트 달 이동 범위·형식·되살림; `Phase155RepositoryTest` 2개: `?month=` 전송), `Phase117PoliciesTest` 형식 오류 예시 조정. Android 906개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase155RepositoryTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`)
 - **2026-12-18**: **Phase 154 반영(서버·Android)** — 3.72절 신설(서버 `phase154_restore_reset.rs` 6개: 되돌리기 소비·폐기·마지막 묶음 폐기·24시간·다른 가구·옛 기록·중복 방지 키, `reset_password`; 단위 `plan_restore`·비밀번호 규칙·입력 읽기 3개; Android `Phase154PoliciesTest` 7개, `Phase154RepositoryTest` 4개, `Phase154TokenRefreshRetryTest` 3개). 서버 SQLite·PostgreSQL 각 481개, Android 892개.
 - **2026-12-18**: **Phase 153 반영(Android)** — 3.71절 신설(`Phase153PoliciesTest` 14개: 요리했어요 가구 고정 판정, 재료 처리 없이 기록만 사용 가능·다시 시도 판정·같은 가구·같은 키, `request_conditions` 있음·없음·`null`, `조건보다 김` 조리 시간 문구; `Phase153RepositoryTest` 3개: MockWebServer 기록만이 고정한 가구 경로로 감). Android 878개.
 - **2026-12-18**: **Phase 152 반영(워커·서버)** — 3.70절 신설(워커 `tests/test_phase152_worker_fixes.py` 20개: 모델 시도마다 제한 시간·호출 수·마감 임박 건너뜀·호출 상한·수리 마감·기존 경로 그대로, 등급 올리기 허용 표·실제 그래프, 부족 재료 합계; 서버 `phase152_review_fixes.rs` 3개: 요리했어요 고유 위반 → 기존 기록, `request_conditions` 있음/없음·파싱; 합계 기대값 갱신 Phase 142·146). 서버 SQLite·PostgreSQL 각 472개, 워커 지정 290개.

@@ -1447,8 +1447,9 @@ class FridgeRepository @Inject constructor(
         syncQuietly("shopping") { getShoppingItems(householdId) }
     }
 
-    suspend fun getMonthlyItemStats(householdId: Long): MonthlyItemStats {
-        val dto = apiService.getMonthlyItemStats(householdId)
+    /** Phase 155: [month](`YYYY-MM`)를 주면 그 달, `null` 이면 서버 기본(이번 달, KST). */
+    suspend fun getMonthlyItemStats(householdId: Long, month: String? = null): MonthlyItemStats {
+        val dto = apiService.getMonthlyItemStats(householdId, month)
         return MonthlyItemStats(
             month = dto.month,
             consumedCount = dto.consumedCount,
