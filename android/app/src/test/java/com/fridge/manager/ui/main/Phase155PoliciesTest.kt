@@ -75,7 +75,7 @@ class Phase155PoliciesTest {
         assertEquals("2027-01-15", ExpiryDateText.normalize("2027. 1. 15."))
         assertEquals("2027-01-15", ExpiryDateText.normalize("20270115"))
         assertEquals("2027.2.30", ExpiryDateText.normalize(" 2027.2.30 "))
-        assertEquals("2027-01-15", ExpiryDatePicker.normalizeOnBlur("27.1.15"))
+        assertEquals("2099-01-15", ExpiryDatePicker.normalizeOnBlur("99.1.15"))
         assertEquals("27.2.30", ExpiryDatePicker.normalizeOnBlur("27.2.30"))
     }
 
@@ -98,8 +98,8 @@ class Phase155PoliciesTest {
         )
         val same = buildItemUpdateRequest(initial, initial.copy(expiryDate = "2027.1.15"), lotLocked = false)
         assertNull(same.expiryDate)
-        val changed = buildItemUpdateRequest(initial, initial.copy(expiryDate = "27.2.1"), lotLocked = false)
-        assertEquals("2027-02-01", changed.expiryDate)
+        val changed = buildItemUpdateRequest(initial, initial.copy(expiryDate = "99.2.1"), lotLocked = false)
+        assertEquals("2099-02-01", changed.expiryDate)
     }
 
     @Test
