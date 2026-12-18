@@ -1859,12 +1859,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **요리했어요 기록(중간)**: 앱의 `이 메뉴로 요리했어요`(Phase 144)를 서버가 모름 → `POST /menu-recommendations/{id}/menus/{index}/cooked`(중복 방지 키, 같은 메뉴 하루 한 번), 마이그레이션 `0019`에 `menu_cooked_events`(가구·추천·메뉴 이름·시각, 보존 정리 대상 180일), 반복 회피에 사용
 - [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), 반복 회피·이유 줄·제외 재료·기록 API 권한·중복 방지
 
+### Phase 146: AI 추천 알고리즘을 LangGraph 그래프 중심으로 — 단계별 노드, 조건 분기 재생성, Rust 규칙과 같은 매칭 표 (Python 워커·서버)
+2026-12-18 사용자 요청: 추천 알고리즘 개선은 LangGraph 중심으로 진행합니다. 지금 워커 그래프는 `load_inventory → deep_research → verify_and_match` 일직선이고, Phase 142·145 알고리즘은 Rust `fast` 경로에만 있음. Rust는 계속 인증·한도·DB·최종 검증 권한자이자 `fast` 대체 경로로 남기고, 알고리즘 단계는 LangGraph 노드로 옮깁니다.
+- [ ] **그래프 노드 분리(높음)**: `prioritize_inventory`(긴급도 점수·기한 지난 품목 분리·`urgent`/`opened`) → `build_context`(최근 메뉴·요리했어요·못 먹는 재료·고른 재료) → `generate`(기존 DeepAgents 조사) → `verify_and_match`(정규화·동의어·금지 쌍·부족→보유 재매칭·비용 재계산) → `policy_filter`(못 먹는 재료·냉장고만) → `rerank`(고른 재료·임박 재료 활용·반복 회피) → `explain`(`reason_line`·`used_expiring_items`·`expiring_used_count`), 각 노드는 순수 함수로 그래프 없이도 테스트
+- [ ] **조건 분기 재생성(높음)**: 걸러진 뒤 쓸 수 있는 메뉴가 2개 미만이면 마감·LLM 호출 상한(Phase 124 20회) 안에서 한 번만 `generate`로 되돌아가 뺀 이유(못 먹는 재료·냉장고 밖 재료·반복 메뉴)를 알려 주고 다시 생성, 그래도 부족하면 남은 메뉴로 끝냄
+- [ ] **요청 확장(중간)**: Rust→워커 요청에 선택 필드 `recent_menus`·`recently_cooked`·`avoid_ingredients`, 재고 행 `urgency_score`·`opened`·`storage_type` 추가(옛 워커는 무시), 워커 응답의 `reason_line`·`expiring_used_count` 보존. Rust는 받은 결과를 Phase 142·145 규칙으로 다시 검증
+- [ ] **같은 매칭 표(중간)**: 동의어·포괄 관계·금지 쌍·수식어·기본 양념 표를 JSON 파일로 두고 Rust(`include_str!`)·Python이 각각 복사본을 읽으며, 두 파일이 같은지 서버 테스트로 확인
+- [ ] **운영 기본 경로(결정 필요)**: 워커(`py-ai` 프로필)는 1GB VM 메모리 때문에 기본 꺼져 있음 — 켜는 것은 사용자 결정으로 남기고, 꺼져 있어도 Rust `fast`가 같은 규칙을 적용
+- [ ] **테스트**: 워커 `ruff`·`AI_MENU_MODE=stub pytest`(노드 단위·그래프 분기·재생성 1회 상한), 서버 SQLite·PostgreSQL(요청 필드·매칭 표 동일성)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 146 등록(구현 전)** — 사용자 요청으로 추천 알고리즘을 LangGraph 그래프 중심으로: 단계별 노드(긴급도·문맥·생성·매칭·정책 필터·재정렬·이유), 쓸 메뉴 부족 시 조건 분기 재생성 1회, Rust→워커 요청 확장, Rust·Python 같은 매칭 표(JSON). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 145 등록(구현 전)** — AI 추천 알고리즘 2: 최근 메뉴 반복 회피, 서버가 만든 추천 이유(`reason_line`), 가구 못 먹는 재료 저장·강제 제외(마이그레이션 `0019`), 요리했어요 기록. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 144 구현** — 펼친 메뉴 카드 `이 메뉴로 요리했어요` 바텀시트(맞춰진 냉장고 재료 임박 먼저·기본 양념 제외, `다 씀`·`일부 씀` 남은 양 스테퍼, `재료 N개 사용 처리` — 다 씀은 소비, 일부 씀은 최신 수량 기준 `quantity_delta`, 차례 처리·실패한 재료만 `다시 시도`), 등록 탭 `자주 등록한 품목` 칩(가구별 기기 등록 기록 90일 횟수 → 최근 순, 최대 8개), `구매한 N개 냉장고에 넣기` 품목별 장소(같은 이름 지난번 장소)·선택 유통기한(지난 날짜 확인). Android 810개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/CookedMenuUsageSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/ItemRegistrationHistory.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase144PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 144 등록(구현 전)** — 새 흐름 3가지(Stitch 시안 먼저): 이 메뉴로 요리했어요(재료 한 번에 사용 처리), 등록 화면 자주 등록한 품목 칩, 장보기→냉장고 품목별 장소·유통기한. (`docs/01-planning/02-roadmap.md`)
