@@ -142,10 +142,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.fridge.manager.core.media.CameraTempFiles
 import com.fridge.manager.core.media.CompressedItemPhotos
-import com.fridge.manager.core.network.CreateItemLotRequest
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.domain.item.CreateLotsPlan
+import com.fridge.manager.domain.item.ExpiryDateText
 import com.fridge.manager.domain.item.ItemLots
+import com.fridge.manager.ui.main.CreateItemRequestBuilder
 import com.fridge.manager.domain.item.LotInput
 import com.fridge.manager.domain.item.LotInputResult
 import com.fridge.manager.domain.item.SameItemMatcher
@@ -479,19 +480,11 @@ private fun AddItemForm(
                 memo = memo.trim().ifBlank { null },
             )
             // Phase 36: 행이 2개 이상이면 `lots` 로 보내고, 1개면 기존 요청 그대로
-            when (val plan = ItemLots.buildCreateLots(draft.lotRows, expiryType)) {
-                is CreateLotsPlan.Invalid -> draft.submitError = plan.message
-                is CreateLotsPlan.Single -> onSubmit(base, compressedPhotos)
-                is CreateLotsPlan.Multiple -> onSubmit(
-                    base.copy(
-                        quantity = plan.totalQuantity,
-                        expiryDate = plan.lots.mapNotNull { it.expiryDate }.minOrNull(),
-                        lots = plan.lots.map {
-                            CreateItemLotRequest(quantity = it.quantity, expiryDate = it.expiryDate)
-                        },
-                    ),
-                    compressedPhotos,
-                )
+            // Phase 157: 한 줄이어도 계획이 `YYYY-MM-DD` 로 바꾼 날짜를 보낸다(칸에서 나가기 전 `2027.1.15` → 422 방지)
+            val plan = ItemLots.buildCreateLots(draft.lotRows, expiryType)
+            when (val request = CreateItemRequestBuilder.build(base, plan)) {
+                null -> draft.submitError = (plan as? CreateLotsPlan.Invalid)?.message
+                else -> onSubmit(request, compressedPhotos)
             }
         }
     }
@@ -1527,6 +1520,14 @@ private fun LotDraftRowCard(
                         )
                     }
                 }
+            }
+            // Phase 157: 두 자리 연도가 1년 넘게 지난 날짜가 되면 네 자리 연도를 안내
+            if (hasExpiry && ExpiryDateText.isTwoDigitYearTooOld(expiryDate)) {
+                Text(
+                    text = ExpiryDateText.TWO_DIGIT_YEAR_MESSAGE,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             // Phase 155: g·ml 는 100·500·1000, kg·L 는 0.5·1·2 빠른 칩
             QuantityQuickChips(unit = unit, selected = quantity, onPick = onQuantityChange)

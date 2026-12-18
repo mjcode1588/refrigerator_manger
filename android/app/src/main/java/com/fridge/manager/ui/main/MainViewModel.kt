@@ -3381,7 +3381,12 @@ class MainViewModel @Inject constructor(
     fun leaveHousehold() {
         val me = _householdMembers.value.myUserId ?: return
         runMemberAction(MemberAction.LEAVE, me) { hhId ->
-            repository.removeMember(hhId, me)
+            try {
+                repository.removeMember(hhId, me)
+            } catch (e: HttpException) {
+                // Phase 157: 앞선 나가기 응답이 사라졌으면 서버는 이미 내보냈다 — 404·403 은 나간 것으로 본다
+                if (!LeaveHouseholdPolicy.treatAsAlreadyLeft(e.code())) throw e
+            }
             val remaining = runCatchingCancellable { repository.getFullHouseholds() }
                 .getOrElse { _households.value }
                 .filterNot { it.id == hhId }

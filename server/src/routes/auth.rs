@@ -562,6 +562,36 @@ async fn count_password_attempt(state: &AppState, user_id: i64) -> AppResult<()>
     Ok(())
 }
 
+/// Phase 157: 비밀번호 바꾸기 확인 결과.
+enum PasswordCheck {
+    /// 지금 비밀번호가 맞음.
+    Current,
+    /// 지금 비밀번호는 틀리지만 새 비밀번호가 저장된 비밀번호와 같음(앞선 요청이 이미 바꿈).
+    AlreadyChanged,
+    /// 둘 다 틀림.
+    Wrong,
+}
+
+/// Phase 157: 잠긴 계정이면 시도를 세지 않고 바로 `429 ACCOUNT_LOCKED`.
+async fn ensure_not_locked(state: &AppState, user_id: i64) -> AppResult<()> {
+    let now = utc_now();
+    let mut tx = state.db.begin().await?;
+    let locked_until = tx
+        .fetch_optional(
+            "SELECT locked_until FROM users WHERE id = $1",
+            params![user_id],
+        )
+        .await?
+        .map(|r| r.get::<Option<DateTime<Utc>>>("locked_until"))
+        .transpose()?
+        .flatten();
+    tx.commit().await?;
+    match locked_until {
+        Some(until) if until > now => Err(account_locked_error(Some(until), now)),
+        _ => Ok(()),
+    }
+}
+
 /// `POST /auth/login` — 아이디/비밀번호 로그인 (연속 실패 시 계정 잠금).
 async fn login(
     State(state): State<AppState>,
@@ -700,6 +730,13 @@ async fn handle_revoked_refresh_reuse(
         let _ = tx.rollback().await;
         return Err(invalid_refresh_token());
     }
+    // Phase 157: 회전 응답을 못 받은 옛 토큰을 유예 뒤 다시 보냈는데, 그 후속 토큰이 상한·비밀번호 변경(재설정 포함)
+    // 으로 폐기됐다면 탈취 신호가 아니다(후속 토큰도 정상 사유로 이미 끊김) — 다른 토큰은 건드리지 않고 401만.
+    // 후속 토큰이 살아 있거나 정상 회전·로그아웃으로 폐기됐으면 아래처럼 탈취로 본다.
+    if successor_revoked_benignly(&mut tx, token_id, user_id).await? {
+        let _ = tx.rollback().await;
+        return Err(invalid_refresh_token());
+    }
     // 폐기된 토큰 재사용 = 탈취 의심: 해당 사용자의 모든 활성 토큰 폐기
     let res = async {
         tx.execute(
@@ -714,6 +751,25 @@ async fn handle_revoked_refresh_reuse(
         Ok(()) => Err(invalid_refresh_token()),
         Err(e) => Err(e),
     }
+}
+
+/// Phase 157: 회전으로 폐기된 토큰(`replaced_by_id > 0`)의 후속 토큰이 상한 초과(`0`)·비밀번호 변경(`-1`)으로
+/// 폐기됐는지.
+async fn successor_revoked_benignly(tx: &mut Tx, token_id: i64, user_id: i64) -> AppResult<bool> {
+    Ok(tx
+        .fetch_optional(
+            "SELECT s.id FROM refresh_tokens t JOIN refresh_tokens s ON s.id = t.replaced_by_id \
+             WHERE t.id = $1 AND t.replaced_by_id > 0 AND s.user_id = $2 \
+             AND s.revoked_at IS NOT NULL AND s.replaced_by_id IN ($3, $4)",
+            params![
+                token_id,
+                user_id,
+                REFRESH_REVOKED_BY_CAP,
+                REFRESH_REVOKED_BY_PASSWORD_CHANGE
+            ],
+        )
+        .await?
+        .is_some())
 }
 
 /// 회전으로 폐기된 토큰의 후속 토큰이 아직 살아 있으면(폐기·만료 전) 그 사용자를 돌려준다 (Phase 76).
@@ -901,6 +957,9 @@ async fn update_me(
 ///   사람이 이 경로로 비밀번호를 무제한 추측하지 못하게 하려는 것이다. 이 경로로 잠글 수 있는 정도는 아이디만
 ///   알면 로그인 경로로도 이미 가능하므로 새 위험이 아니다. IP 단위 `limit_auth` 도 같이 건다.
 /// - 틀린 지금 비밀번호는 `400 INVALID_CURRENT_PASSWORD` — 401 이면 앱이 토큰 만료로 보고 갱신·로그아웃을 탄다.
+/// - Phase 157: 지금 비밀번호가 틀려도 새 비밀번호가 저장된 비밀번호와 같으면(응답 유실 뒤 재시도) 이미 바뀐 것으로
+///   보고 실패로 세지 않은 채 이 기기용 새 토큰을 준다. 시도 횟수는 두 비교가 모두 틀렸을 때만 센다(잠긴 계정은
+///   해시 전에 바로 429). 확인한 사이 다른 요청이 먼저 바꿨으면 `409 PASSWORD_CHANGE_CONFLICT`.
 /// - 성공하면 실패 횟수·잠금을 지우고, 이 사용자의 살아 있는 리프레시 토큰을 **모두** 폐기한 뒤 이 기기용 새 토큰
 ///   쌍을 로그인과 같은 모양(`TokenResponse`)으로 돌려준다. 다른 기기의 액세스 토큰은 만료(기본 30분)까지 남는다.
 /// - 응답에 토큰이 들어 있어 `Idempotency-Key` 재생 대상에 넣지 않는다(토큰을 저장하지 않게).
@@ -928,17 +987,48 @@ async fn change_password(
         ));
     };
 
+    // Phase 157: 잠긴 계정은 해시 확인 전에 바로 429(로그인과 같은 문구).
+    ensure_not_locked(&state, user.id).await?;
     let permit = acquire_hash_permit(&state).await?;
-    count_password_attempt(&state, user.id).await?;
     let current = body.current_password;
+    let retried_new = body.new_password.clone();
     let checked_hash = stored_hash.clone();
-    let ok = hash_with_permit(permit, move || verify_password(&current, &checked_hash)).await?;
-    if !ok {
-        return Err(AppError::new(
-            "INVALID_CURRENT_PASSWORD",
-            "지금 비밀번호가 맞지 않습니다.",
-            400,
-        ));
+    // Phase 157: 지금 비밀번호가 틀리면 새 비밀번호와도 비교한다 — 앞선 요청이 이미 바꿨는데 응답이 사라져 다시
+    // 보낸 경우다. 해시 두 번은 같은 차례(permit) 안에서 한다.
+    let check = hash_with_permit(permit, move || {
+        if verify_password(&current, &checked_hash) {
+            PasswordCheck::Current
+        } else if verify_password(&retried_new, &checked_hash) {
+            PasswordCheck::AlreadyChanged
+        } else {
+            PasswordCheck::Wrong
+        }
+    })
+    .await?;
+    match check {
+        PasswordCheck::Current => {}
+        PasswordCheck::AlreadyChanged => {
+            // 이미 바뀐 것으로 본다: 실패로 세지 않고, 로그인 성공처럼 횟수·잠금을 지운 뒤 이 기기용 새 토큰만 준다.
+            // 다른 토큰은 앞선 요청이 이미 폐기했고, 그 뒤 새 비밀번호로 로그인한 기기는 건드리지 않는다.
+            let mut tx = state.db.begin().await?;
+            tx.execute(
+                "UPDATE users SET failed_login_attempts = 0, locked_until = $1, updated_at = $2 WHERE id = $3",
+                params![None::<DateTime<Utc>>, utc_now(), user.id],
+            )
+            .await?;
+            let tokens = issue_tokens(&mut tx, &state, &user).await?;
+            tx.commit().await?;
+            return Ok(Json(tokens));
+        }
+        PasswordCheck::Wrong => {
+            // 두 비교가 모두 틀렸을 때만 센다(잠금·남은 분 문구는 로그인과 같음).
+            count_password_attempt(&state, user.id).await?;
+            return Err(AppError::new(
+                "INVALID_CURRENT_PASSWORD",
+                "지금 비밀번호가 맞지 않습니다.",
+                400,
+            ));
+        }
     }
 
     let new_password = body.new_password;
@@ -956,11 +1046,12 @@ async fn change_password(
         )
         .await?;
     if updated != 1 {
+        // Phase 157: 확인한 사이 다른 요청이 먼저 바꿨다 — 지금 비밀번호가 틀린 것이 아니므로 별도 코드.
         let _ = tx.rollback().await;
         return Err(AppError::new(
-            "INVALID_CURRENT_PASSWORD",
-            "지금 비밀번호가 맞지 않습니다.",
-            400,
+            "PASSWORD_CHANGE_CONFLICT",
+            "다른 요청이 먼저 비밀번호를 바꿨습니다. 잠시 뒤 다시 시도해 주세요.",
+            409,
         ));
     }
     tx.execute(

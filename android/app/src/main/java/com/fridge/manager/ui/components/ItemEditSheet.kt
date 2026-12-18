@@ -489,6 +489,12 @@ fun ItemEditBottomSheet(
                         label = { Text("기한 날짜 (YYYY-MM-DD)") },
                         placeholder = { Text("예: 2026-12-31 · 2026.12.31") },
                         isError = !validDate,
+                        // Phase 157: `15.01.27` 처럼 두 자리 연도가 1년 넘게 지난 날짜가 되면 네 자리 연도를 안내
+                        supportingText = if (ExpiryDateText.isTwoDigitYearTooOld(expiryDateText)) {
+                            { Text(ExpiryDateText.TWO_DIGIT_YEAR_MESSAGE) }
+                        } else {
+                            null
+                        },
                         trailingIcon = {
                             CalendarPickerButton(
                                 onClick = { showExpiryPicker = true },

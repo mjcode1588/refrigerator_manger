@@ -114,7 +114,12 @@ object SameItemMatcher {
         expiryDate: String?,
         mergeTarget: FoodItem?,
     ): MoveEntryPlan {
-        val expiry = if (mergeTarget != null && isNoExpiry(mergeTarget)) null else expiryDate
+        // Phase 157: 보낼 때는 언제나 `YYYY-MM-DD`(달력이 주는 값이지만 표기가 섞여 들어와도 422 가 나지 않게)
+        val expiry = if (mergeTarget != null && isNoExpiry(mergeTarget)) {
+            null
+        } else {
+            expiryDate?.let { ItemLots.isoDateOrNull(it) ?: it.trim().ifEmpty { null } }
+        }
         return MoveEntryPlan(
             shoppingItemId = shoppingItemId,
             locationId = locationId,

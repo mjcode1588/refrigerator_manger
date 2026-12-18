@@ -185,6 +185,8 @@ object PasswordChangeRules {
         "PASSWORD_UNCHANGED" -> SAME_AS_CURRENT
         "PASSWORD_NOT_SET" -> NOT_PASSWORD_ACCOUNT
         "INVALID_PASSWORD" -> BLANK
+        // Phase 157: 동시에 바뀌어 반영되지 않음 — 다시 시도하면 된다
+        PasswordChangeErrors.CONFLICT_CODE -> PasswordChangeErrors.CONFLICT_MESSAGE
         // 잠금 문구에는 남은 분이 들어 있다(`로그인 시도가 너무 많습니다. N분 후…`)
         "ACCOUNT_LOCKED" -> serverMessage?.takeIf { it.isNotBlank() }
         else -> null

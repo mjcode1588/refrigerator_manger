@@ -784,6 +784,14 @@ cd server && cargo test
 - **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 485개. Android `gradle -p android testDebugUnitTest`(921개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 구성원 화면·`⋮` 메뉴·확인 창·비밀번호 시트(회전 뒤 입력 유지 포함)와 나간 뒤 가구 전환은 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.75 Phase 154~156 검토 수정 테스트 (Phase 157, `server/tests/phase157_auth_retry.rs`·`src/test`)
+
+- **서버 `phase157_auth_retry.rs`(7개, SQLite·PostgreSQL)**: `reset-password` 뒤 폐기 토큰이 모두 `replaced_by_id = -1` → 재설정 뒤 새 비밀번호로 로그인 → 폐기 시각을 1시간 전으로 바꿔(유예 120초 밖) 옛 토큰 갱신 `401 INVALID_REFRESH_TOKEN`·새 기기 갱신 `200`; 회전 응답 유실(A → A2) 뒤 다른 기기 비밀번호 변경으로 A2 폐기 → 유예 밖 A 재사용 `401`·비밀번호 바꾼 기기 토큰 `200`; 후속 토큰을 상한(`0`)으로 폐기한 경우도 `401`·다른 기기 `200`; 후속 토큰이 살아 있으면 여전히 탈취로 보고 후속·다른 기기 모두 폐기, 정상 회전(A → A2 → A3) 뒤 A 재사용도 전체 폐기; 비밀번호 바꾸기 같은 내용 재시도 `200`·실패 횟수 0·새 토큰과 첫 응답 토큰 모두 갱신 `200`·새 비밀번호 로그인, 둘 다 틀리면 `400 INVALID_CURRENT_PASSWORD`·횟수 1; 잠긴 뒤 재시도(새 비밀번호 일치)도 `429 ACCOUNT_LOCKED`·횟수 그대로 3. 해시 경합 `409 PASSWORD_CHANGE_CONFLICT`는 두 요청의 확인·저장 사이를 맞추기 어려워 자동 테스트 없음.
+- **`Phase157PoliciesTest`(9개, 순수 JVM, 오늘 2026-12-18 고정)**: 한 줄 등록 `2027.1.15` → 요청 `expiry_date` `2027-01-15`(직렬화 본문에 원문 없음)·`20270115`·`27.1.15`·`2027. 1. 15.`·`2027/1/15`, 여러 줄 ISO·최상위는 가장 이른 날짜·합계 수량, 기한 없음·빈 칸·달력에 없는 날짜(보내지 않음), 묶음 추가·`isoDateOrNull`·장보기 넣기 ISO, 두 자리 연도 `15.01.27` 거절·365일 전 받음·366일 전 거절·미래·최근은 받음·네 자리 `2015.01.27` 받음, 문구(`dateErrorMessage`·등록 `2번째 묶음: …`·묶음 추가)·달력 처음 날짜는 오늘·칸 정리 안 함·지난 날짜 확인 안 뜸, 나가기 `404`·`403`만 이미 나간 것(`400`·`409`·`500`·네트워크 아님), `PASSWORD_CHANGE_CONFLICT` → `잠시 뒤 다시 시도해 주세요`.
+- **바꾼 기존 테스트**: `Phase155PoliciesTest` — 두 자리 연도 규칙에 맞춰 해석 테스트에 오늘을 넘기고 `00.1.1`(2000년) 받음 사례를 뺌, 지난 날짜 확인 사례 `24.8.28` → `26.8.28`.
+- **실행**: 서버 `cargo fmt --check`·`cargo clippy --all-targets -- -D warnings`·`cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 492개. Android `gradle -p android assembleDebug testDebugUnitTest`(930개).
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 등록 화면 칸에서 나가지 않고 `등록`·두 자리 연도 안내 표시·나가기 재시도는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -861,6 +869,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 157 반영(서버·Android)** — 3.75절 신설(서버 `phase157_auth_retry.rs` 7개: 재설정 뒤 옛 토큰 재사용 401만, 회전 유실 후속 토큰이 비밀번호 변경·상한으로 폐기 401만, 살아 있는·정상 회전 후속 토큰은 여전히 전체 폐기, 비밀번호 변경 재시도 200·실패 안 셈, 잠긴 뒤 재시도 429; Android `Phase157PoliciesTest` 9개, `Phase155PoliciesTest` 두 자리 연도 사례 조정). 서버 SQLite·PostgreSQL 각 492개, Android 930개. (`server/tests/phase157_auth_retry.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`)
 - **2026-12-18**: **Phase 156 반영(서버·Android)** — 3.74절 신설(서버 `phase156_members_password.rs` 4개: 비밀번호 바꾸기 성공·다른 기기 토큰 폐기·새 토큰 동작, 틀린 지금 비밀번호·로그인과 같은 잠금, 규칙 위반·같은 비밀번호·체험 계정, 방장 전용 내보내기·넘기기·스스로 나가기·마지막 방장; Android `Phase156PoliciesTest` 10개, `Phase156RepositoryTest` 5개). 서버 SQLite·PostgreSQL 각 485개, Android 921개. (`server/tests/phase156_members_password.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase156PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase156RepositoryTest.kt`)
 - **2026-12-18**: **Phase 155 반영(Android)** — 3.73절 신설(`Phase155PoliciesTest` 12개: 날짜 표기 해석 표·ISO 정리·지난 날짜 확인 적용·달력 처음 날짜, 수량 직접 입력 검증·단위별 칩, 월간 리포트 달 이동 범위·형식·되살림; `Phase155RepositoryTest` 2개: `?month=` 전송), `Phase117PoliciesTest` 형식 오류 예시 조정. Android 906개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase155RepositoryTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase117PoliciesTest.kt`)
 - **2026-12-18**: **Phase 154 반영(서버·Android)** — 3.72절 신설(서버 `phase154_restore_reset.rs` 6개: 되돌리기 소비·폐기·마지막 묶음 폐기·24시간·다른 가구·옛 기록·중복 방지 키, `reset_password`; 단위 `plan_restore`·비밀번호 규칙·입력 읽기 3개; Android `Phase154PoliciesTest` 7개, `Phase154RepositoryTest` 4개, `Phase154TokenRefreshRetryTest` 3개). 서버 SQLite·PostgreSQL 각 481개, Android 892개.

@@ -38,10 +38,9 @@ class Phase155PoliciesTest {
             "2027 . 01 . 15" to LocalDate.of(2027, 1, 15),
             "2028.2.29" to LocalDate.of(2028, 2, 29),
             "99.12.31" to LocalDate.of(2099, 12, 31),
-            "00.1.1" to LocalDate.of(2000, 1, 1),
             "2027-1-5" to LocalDate.of(2027, 1, 5),
         )
-        cases.forEach { (raw, expected) -> assertEquals(raw, expected, ExpiryDateText.parse(raw)) }
+        cases.forEach { (raw, expected) -> assertEquals(raw, expected, ExpiryDateText.parse(raw, today)) }
     }
 
     @Test
@@ -67,7 +66,7 @@ class Phase155PoliciesTest {
             "+10000-01-01",
             "127.1.15",
         )
-        bad.forEach { raw -> assertNull(raw, ExpiryDateText.parse(raw)) }
+        bad.forEach { raw -> assertNull(raw, ExpiryDateText.parse(raw, today)) }
         assertNull(ExpiryDateText.parse(null))
     }
 
@@ -107,7 +106,8 @@ class Phase155PoliciesTest {
     fun pastDateRulesApplyToDottedInput() {
         assertTrue(PastExpiryDates.isPast("2026.12.17", today))
         assertFalse(PastExpiryDates.isPast("2026.12.18", today))
-        assertEquals("2024-08-28", PastExpiryDates.earliestPast(listOf("2027.1.1", "24.8.28"), today))
+        // Phase 157: 두 자리 연도는 1년 안쪽 지난 날짜만 받는다(`24.8.28` 은 거절)
+        assertEquals("2026-08-28", PastExpiryDates.earliestPast(listOf("2027.1.1", "26.8.28"), today))
         val decision = SubmitPastDateConfirm.decide(
             listOf(LotDraftRow(1.0, "20240828")),
             "USE_BY",
@@ -115,7 +115,7 @@ class Phase155PoliciesTest {
         )
         assertEquals(SubmitPastDateConfirm.Decision.Confirm("2024-08-28"), decision)
         assertTrue(PastDateChange.needsConfirm("2027-01-01", "2024.8.28", "USE_BY", today))
-        assertFalse(PastDateChange.needsConfirm("2024-08-28", "24.8.28", "USE_BY", today))
+        assertFalse(PastDateChange.needsConfirm("2026-08-28", "26.8.28", "USE_BY", today))
         assertEquals("2024-08-28", PastDateChange.display("2024. 8. 28."))
     }
 

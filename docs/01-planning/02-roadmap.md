@@ -2010,13 +2010,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 157: Phase 154~156 검토 수정 — 점 날짜 등록 실패, 재설정·비밀번호 변경 뒤 전체 로그아웃, 비밀번호 변경 재시도, 가구 나가기 응답 유실, 두 자리 연도 (서버·Android)
 2026-12-18 Phase 154~156 코드 검토 결과입니다.
-- [ ] **점 날짜 등록 실패(높음)**: 등록 화면 한 줄 등록이 칸에서 나가기 전 입력(`2027.1.15`)을 그대로 보내 서버가 422 → 보내기 전에 ISO로 바꿈(한 줄·여러 줄·AI 가져오기 모두)
-- [ ] **재설정 명령 뒤 전체 로그아웃(중간)**: `reset-password`가 토큰을 도용 표시 없이 폐기해, 옛 기기가 나중에 갱신하면 새로 로그인한 기기까지 모두 끊김 → 비밀번호 변경과 같은 표시(-1)로 폐기
-- [ ] **회전 응답 유실 뒤 전체 로그아웃(중간)**: 회전 응답을 못 받은 옛 토큰을 유예 시간 뒤 다시 쓰면, 그 후속 토큰이 상한·비밀번호 변경으로 폐기된 경우에도 도용으로 보고 모든 기기를 끊음 → 후속 토큰이 그런 사유로 폐기됐으면 401만
-- [ ] **비밀번호 변경 재시도(중간)**: 응답이 사라져 다시 보내면 이미 바뀐 비밀번호 때문에 `지금 비밀번호가 맞지 않아요`가 나오고 실패 횟수까지 셈 → 지금 비밀번호가 틀려도 새 비밀번호와 같으면 이미 바뀐 것으로 보고 토큰 발급(실패로 세지 않음), 해시 경합 실패는 별도 코드
-- [ ] **가구 나가기 응답 유실(낮음)**: 서버는 내보냈는데 앱이 실패로 보고, 다시 누르면 404·403으로 가구 전환이 안 됨 → 나가기에서 404·403은 이미 나간 것으로 처리
-- [ ] **두 자리 연도(낮음)**: `15.01.27`(유럽식)이 2015-01-27로 조용히 바뀜 → 두 자리 연도 입력이 1년 넘게 지난 날짜가 되면 받지 않고 네 자리 연도 안내
-- [ ] **테스트**: 서버 SQLite·PostgreSQL, Android JVM·MockWebServer
+- [x] **점 날짜 등록 실패(높음)**: 등록 화면 한 줄 등록이 칸에서 나가기 전 입력(`2027.1.15`)을 그대로 보내 서버가 422 → 보내기 전에 ISO로 바꿈(한 줄·여러 줄·AI 가져오기 모두)
+  - 결과: 등록 화면 한 줄 등록도 묶음 계획(`ItemLots.buildCreateLots`)이 `YYYY-MM-DD`로 바꾼 날짜를 보냄(`CreateItemRequestBuilder`, 원문 `expiryDate.trim()` 대신). 여러 줄·AI 가져오기(초안 → 같은 경로)·묶음 추가/수정·개봉 창·수정 시트는 이미 ISO로 보냄을 확인, 장보기 `냉장고에 넣기`(`SameItemMatcher.buildMoveEntry`)도 보낼 때 ISO로 맞춤.
+- [x] **재설정 명령 뒤 전체 로그아웃(중간)**: `reset-password`가 토큰을 도용 표시 없이 폐기해, 옛 기기가 나중에 갱신하면 새로 로그인한 기기까지 모두 끊김 → 비밀번호 변경과 같은 표시(-1)로 폐기
+  - 결과: `reset-password`가 리프레시 토큰을 `replaced_by_id = -1`(비밀번호 변경과 같은 표시)로 폐기 — 옛 기기가 유예 뒤 갱신해도 `401`만, 재설정 뒤 로그인한 기기는 유지.
+- [x] **회전 응답 유실 뒤 전체 로그아웃(중간)**: 회전 응답을 못 받은 옛 토큰을 유예 시간 뒤 다시 쓰면, 그 후속 토큰이 상한·비밀번호 변경으로 폐기된 경우에도 도용으로 보고 모든 기기를 끊음 → 후속 토큰이 그런 사유로 폐기됐으면 401만
+  - 결과: 유예 밖 재사용 때 그 토큰의 후속 토큰(`replaced_by_id > 0`)이 상한(`0`)·비밀번호 변경(`-1`)으로 폐기됐으면 전체 폐기 없이 `401`만. 후속 토큰이 살아 있거나 정상 회전·로그아웃으로 폐기됐으면 그대로 탈취로 보고 전체 폐기.
+- [x] **비밀번호 변경 재시도(중간)**: 응답이 사라져 다시 보내면 이미 바뀐 비밀번호 때문에 `지금 비밀번호가 맞지 않아요`가 나오고 실패 횟수까지 셈 → 지금 비밀번호가 틀려도 새 비밀번호와 같으면 이미 바뀐 것으로 보고 토큰 발급(실패로 세지 않음), 해시 경합 실패는 별도 코드
+  - 결과: 지금 비밀번호가 틀리면 같은 해시 차례 안에서 새 비밀번호와도 비교해 같으면 이미 바뀐 것으로 보고 실패로 세지 않은 채(횟수·잠금 지움) 이 기기용 새 토큰만 발급(다른 토큰은 건드리지 않음). 시도 횟수는 둘 다 틀렸을 때만 세고, 잠긴 계정은 해시 전에 바로 `429`. 해시 경합 실패는 `409 PASSWORD_CHANGE_CONFLICT` → 앱 `잠시 뒤 다시 시도해 주세요`.
+- [x] **가구 나가기 응답 유실(낮음)**: 서버는 내보냈는데 앱이 실패로 보고, 다시 누르면 404·403으로 가구 전환이 안 됨 → 나가기에서 404·403은 이미 나간 것으로 처리
+  - 결과: 나가기(나 자신)에서 `404`·`403`은 이미 나간 것으로 보고 성공 처리(가구 목록에서 지우고 남은 가구로 전환·없으면 가구 없음). 마지막 방장 `400` 등은 그대로 실패.
+- [x] **두 자리 연도(낮음)**: `15.01.27`(유럽식)이 2015-01-27로 조용히 바뀜 → 두 자리 연도 입력이 1년 넘게 지난 날짜가 되면 받지 않고 네 자리 연도 안내
+  - 결과: 두 자리 연도(`yy.M.d`)를 `20yy`로 읽은 날짜가 오늘(KST)보다 365일 넘게 지났으면 받지 않음 — 등록 묶음 줄·수정 시트·묶음 창에 `연도는 네 자리로 적어 주세요 (예: 2027.01.15)`(등록 `등록` 오류는 `N번째 묶음: …`). 네 자리 연도는 그대로.
+- [x] **테스트**: 서버 SQLite·PostgreSQL, Android JVM·MockWebServer
+  - 결과: 서버 `phase157_auth_retry.rs` 7개(SQLite·PostgreSQL 각 492개), Android `Phase157PoliciesTest` 9개(930개). 해시 경합(`409`)은 동시 요청을 맞추기 어려워 자동 테스트 없음(앱 문구만 확인).
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -2024,6 +2031,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 157 구현** — Phase 154~156 검토 수정: 등록 한 줄도 `YYYY-MM-DD`로 보냄(점 날짜 422 방지, 장보기 넣기도 ISO), `reset-password` 토큰 폐기에 비밀번호 변경 표시(-1), 유예 밖 옛 토큰 재사용에서 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 전체 폐기 없이 401, 비밀번호 변경 재시도(지금 비밀번호가 틀려도 새 비밀번호와 같으면 실패로 세지 않고 새 토큰·둘 다 틀릴 때만 셈·잠긴 계정은 먼저 429·해시 경합 `409 PASSWORD_CHANGE_CONFLICT`), 가구 나가기 `404`·`403`은 이미 나간 것으로, 두 자리 연도가 1년 넘게 지난 날짜면 거절·`연도는 네 자리로 적어 주세요 (예: 2027.01.15)`. 서버 SQLite·PostgreSQL 각 492개, Android 930개 통과. (`server/src/admin.rs`, `server/src/routes/auth.rs`, `server/tests/phase157_auth_retry.rs`, `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase133Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 157 등록(구현 전)** — Phase 154~156 코드 검토 수정: 점 날짜 한 줄 등록 422, 재설정 명령·회전 응답 유실 뒤 전체 로그아웃, 비밀번호 변경 재시도, 가구 나가기 응답 유실, 두 자리 연도. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 156 구현** — 가족 구성원 관리 화면(방장 넘기기·내보내기·나가기, 확인 창, 마지막 방장 안내, 나간 뒤 가구 전환·가구 없음)과 앱에서 비밀번호 바꾸기(서버 `POST /users/me/password` — 로그인과 같은 잠금, 리프레시 토큰 모두 폐기·이 기기 새 토큰, 비밀번호 변경 폐기 토큰 재사용은 전체 폐기 없이 401; 앱 바텀시트). 서버 SQLite·PostgreSQL 각 485개, Android 921개 통과. Phase 114 보류 항목에 결과 덧붙임. (`server/src/routes/auth.rs`, `server/tests/phase156_members_password.rs`, `android/app/src/main/java/com/fridge/manager/ui/screens/HouseholdMembersScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/PasswordChangeSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`)
 - **2026-12-18**: **Phase 156 등록(구현 전)** — 가족 구성원 관리 화면(나가기·내보내기·방장 넘기기)과 앱에서 비밀번호 바꾸기(서버 `POST /users/me/password`), Stitch 시안 2개. (`docs/01-planning/02-roadmap.md`)

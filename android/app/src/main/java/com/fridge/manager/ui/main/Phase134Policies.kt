@@ -19,12 +19,12 @@ object PastDateChange {
     fun needsConfirm(original: String?, edited: String?, expiryType: String, today: LocalDate): Boolean {
         if (expiryType == ItemLots.EXPIRY_NONE) return false
         if (!PastExpiryDates.isPast(edited, today)) return false
-        val editedDate = parse(edited) ?: return false
-        return editedDate != parse(original)
+        val editedDate = parse(edited, today) ?: return false
+        return editedDate != parse(original, today)
     }
 
-    private fun parse(date: String?): LocalDate? =
-        date?.trim()?.takeIf { it.isNotEmpty() }?.let { ExpiryDateText.parse(it) }
+    private fun parse(date: String?, today: LocalDate = ExpiryDateText.todayKst()): LocalDate? =
+        date?.trim()?.takeIf { it.isNotEmpty() }?.let { ExpiryDateText.parse(it, today) }
 
     /** 확인 창에 보일 날짜(`YYYY-MM-DD`)로 맞춘 값. 해석할 수 없으면 앞뒤 공백만 뗀 원문. */
     fun display(edited: String): String = parse(edited)?.toString() ?: edited.trim()

@@ -134,7 +134,11 @@ object ItemLots {
      * 2개 이상이면 [CreateLotsPlan.Multiple] (`lots` 로 전송).
      * 기한 없음(`NONE`)이면 묶음 행을 쓰지 않으므로 첫 행만 사용한다.
      */
-    fun buildCreateLots(rows: List<LotDraftRow>, expiryType: String): CreateLotsPlan {
+    fun buildCreateLots(
+        rows: List<LotDraftRow>,
+        expiryType: String,
+        today: LocalDate = ExpiryDateText.todayKst(),
+    ): CreateLotsPlan {
         val effective = if (expiryType == EXPIRY_NONE) rows.take(1) else rows
         if (effective.isEmpty()) return CreateLotsPlan.Invalid("수량을 입력해 주세요.")
         if (effective.size > MAX_LOTS) return CreateLotsPlan.Invalid("묶음은 최대 ${MAX_LOTS}개까지 등록할 수 있어요.")
@@ -144,10 +148,13 @@ object ItemLots {
             val expiry = if (expiryType == EXPIRY_NONE || row.expiryDate.isBlank()) {
                 null
             } else {
-                parseDate(row.expiryDate)?.toString()
+                parseDate(row.expiryDate, today)?.toString()
                     ?: return CreateLotsPlan.Invalid(
-                        dateErrorMessage(row.expiryDate, "${index + 1}번째 묶음의 날짜를 YYYY-MM-DD 형식으로 입력해 주세요.")
-                            .let { if (it == DATE_RANGE_MESSAGE) "${index + 1}번째 묶음: $it" else it },
+                        dateErrorMessage(row.expiryDate, "${index + 1}번째 묶음의 날짜를 YYYY-MM-DD 형식으로 입력해 주세요.", today)
+                            .let {
+                                val prefixed = it == DATE_RANGE_MESSAGE || it == ExpiryDateText.TWO_DIGIT_YEAR_MESSAGE
+                                if (prefixed) "${index + 1}번째 묶음: $it" else it
+                            },
                     )
             }
             LotInput(quantity = qty, expiryDate = expiry)
@@ -196,14 +203,14 @@ object ItemLots {
         val newExpiry = if (expiryType == EXPIRY_NONE || expiryText.isBlank()) {
             null
         } else {
-            parseDate(expiryText)?.toString()
-                ?: return LotInputResult.Invalid(dateErrorMessage(expiryText, "기한 날짜를 YYYY-MM-DD 형식으로 입력해 주세요."))
+            parseDate(expiryText, today)?.toString()
+                ?: return LotInputResult.Invalid(dateErrorMessage(expiryText, "기한 날짜를 YYYY-MM-DD 형식으로 입력해 주세요.", today))
         }
         val newOpened = if (openedText.isBlank()) {
             null
         } else {
-            val d = parseDate(openedText)
-                ?: return LotInputResult.Invalid(dateErrorMessage(openedText, "개봉일을 YYYY-MM-DD 형식으로 입력해 주세요."))
+            val d = parseDate(openedText, today)
+                ?: return LotInputResult.Invalid(dateErrorMessage(openedText, "개봉일을 YYYY-MM-DD 형식으로 입력해 주세요.", today))
             if (d.isAfter(today)) return LotInputResult.Invalid("개봉일은 오늘 이후로 정할 수 없어요.")
             d.toString()
         }
@@ -279,17 +286,26 @@ object ItemLots {
     const val DATE_RANGE_MESSAGE = "1900-01-01~9999-12-31 사이 날짜를 입력해 주세요."
 
     /** `YYYY-MM-DD`(Phase 155: 점·빗금·8자리 표기 포함)이고 [MIN_DATE]~[MAX_DATE] 안일 때만 날짜. */
-    fun parseDate(raw: String): LocalDate? =
-        parseDateFormat(raw)?.takeIf { !it.isBefore(MIN_DATE) && !it.isAfter(MAX_DATE) }
+    fun parseDate(raw: String, today: LocalDate = ExpiryDateText.todayKst()): LocalDate? =
+        parseDateFormat(raw, today)?.takeIf { !it.isBefore(MIN_DATE) && !it.isAfter(MAX_DATE) }
+
+    /** Phase 157: 보낼 값. 해석되면 `YYYY-MM-DD`, 아니면 `null`(포장지 표기를 그대로 보내 422 가 나지 않게). */
+    fun isoDateOrNull(raw: String?, today: LocalDate = ExpiryDateText.todayKst()): String? =
+        raw?.takeIf { it.isNotBlank() }?.let { parseDate(it, today)?.toString() }
 
     /**
      * Phase 117: [parseDate] 가 `null` 인 이유 문구. 형식은 맞지만 범위 밖이면 [DATE_RANGE_MESSAGE], 아니면 [formatMessage].
+     * Phase 157: 두 자리 연도가 1년 넘게 지난 날짜면 [ExpiryDateText.TWO_DIGIT_YEAR_MESSAGE].
      */
-    fun dateErrorMessage(raw: String, formatMessage: String): String =
-        if (parseDateFormat(raw) != null) DATE_RANGE_MESSAGE else formatMessage
+    fun dateErrorMessage(raw: String, formatMessage: String, today: LocalDate = ExpiryDateText.todayKst()): String =
+        when {
+            ExpiryDateText.isTwoDigitYearTooOld(raw, today) -> ExpiryDateText.TWO_DIGIT_YEAR_MESSAGE
+            parseDateFormat(raw, today) != null -> DATE_RANGE_MESSAGE
+            else -> formatMessage
+        }
 
     /** Phase 155: `2027.01.15`·`27.1.15`·`20270115` 같은 포장지 표기도 받는다([ExpiryDateText]). */
-    private fun parseDateFormat(raw: String): LocalDate? = ExpiryDateText.parse(raw)
+    private fun parseDateFormat(raw: String, today: LocalDate): LocalDate? = ExpiryDateText.parse(raw, today)
 
     const val EXPIRY_NONE = "NONE"
     const val MAX_OPEN_DAYS = 365

@@ -11,6 +11,7 @@ use std::io::BufRead;
 use crate::db::Db;
 use crate::error::AppError;
 use crate::params;
+use crate::routes::auth::REFRESH_REVOKED_BY_PASSWORD_CHANGE;
 use crate::security::hash_password;
 use crate::services::household_lock::lock_user_refresh_tokens;
 use crate::time::utc_now;
@@ -130,10 +131,13 @@ pub async fn reset_password(
         params![&hash, None::<chrono::DateTime<chrono::Utc>>, now, user_id],
     )
     .await?;
+    // Phase 157: 비밀번호 변경과 같은 표시(-1)로 폐기한다. 표시가 없으면 옛 기기가 나중에 이 토큰으로 갱신할 때
+    // 탈취로 보고 재설정 뒤 새로 로그인한 기기까지 모두 끊는다.
     let revoked = tx
         .execute(
-            "UPDATE refresh_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
-            params![now, user_id],
+            "UPDATE refresh_tokens SET revoked_at = $1, replaced_by_id = $2 \
+             WHERE user_id = $3 AND revoked_at IS NULL",
+            params![now, REFRESH_REVOKED_BY_PASSWORD_CHANGE, user_id],
         )
         .await?;
     tx.commit().await?;

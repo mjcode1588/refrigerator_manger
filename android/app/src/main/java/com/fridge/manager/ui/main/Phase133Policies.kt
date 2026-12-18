@@ -15,7 +15,7 @@ object PastExpiryDates {
     /** `YYYY-MM-DD`(Phase 155: `2027.1.15` 같은 표기 포함) 날짜가 [today] 보다 이전이면 `true`. 오늘은 지난 날짜가 아니다. 해석할 수 없으면 `false`. */
     fun isPast(date: String?, today: LocalDate): Boolean {
         val parsed = date?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { ExpiryDateText.parse(it) }
+            ?.let { ExpiryDateText.parse(it, today) }
             ?: return false
         return parsed.isBefore(today)
     }
@@ -23,7 +23,7 @@ object PastExpiryDates {
     /** [dates] 중 [today] 보다 이전인 가장 이른 날짜(`YYYY-MM-DD`). 없으면 `null`. */
     fun earliestPast(dates: List<String?>, today: LocalDate): String? =
         dates.mapNotNull { raw ->
-            raw?.trim()?.takeIf { isPast(it, today) }?.let { ExpiryDateText.parse(it) }
+            raw?.trim()?.takeIf { isPast(it, today) }?.let { ExpiryDateText.parse(it, today) }
         }.minOrNull()?.toString()
 }
 
