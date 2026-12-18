@@ -133,6 +133,8 @@ import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.ui.components.DiagnosticErrorBannerCard
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.main.CookedMenuUsage
+import com.fridge.manager.ui.main.InsufficientIngredientLabel
+import com.fridge.manager.ui.main.MenuDishTypeLabel
 import com.fridge.manager.ui.main.CookedUsageAction
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
@@ -1301,6 +1303,7 @@ private fun RecommendedMenuCard(
     // Phase 149: 서버 `reason_line`이 있으면 그 값(옛 결과는 위 규칙)
     val reasonLine = remember(menu, activeItems) { MenuReasonText.of(menu, ReasonInventoryItem.from(activeItems)) }
     val sortedAvailable = remember(menu.availableIngredients) { AvailableIngredientOrder.sort(menu.availableIngredients) }
+    val dishTypeLabel = MenuDishTypeLabel.of(menu.dishType)
     // 접어도 체크 상태가 유지되도록 카드 수준에서 보관
     val selectedMap = remember(recommendationId, menu.title, menu.missingIngredients) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -1350,15 +1353,37 @@ private fun RecommendedMenuCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = menu.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = FreshKitchenColors.TextPrimary,
-                        // Phase 115: 펼치면 전체 제목
-                        maxLines = if (expanded) Int.MAX_VALUE else 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    // Phase 151: 제목 옆 메뉴 종류 라벨(`기타`·없음·모르는 값은 숨김)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = menu.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = FreshKitchenColors.TextPrimary,
+                            // Phase 115: 펼치면 전체 제목
+                            maxLines = if (expanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        dishTypeLabel?.let { label ->
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = FreshKitchenShapes.Pill,
+                                color = FreshKitchenColors.SurfaceMuted,
+                                modifier = Modifier.semantics {
+                                    contentDescription = MenuDishTypeLabel.contentDescription(label)
+                                },
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FreshKitchenColors.TextSecondary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = summary.text,
                         style = MaterialTheme.typography.bodySmall,
@@ -1659,6 +1684,15 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (isUrgent) FreshKitchenColors.ExpiringText else FreshKitchenColors.TextSecondary,
+                )
+            }
+            // Phase 151: 서버가 양이 모자랄 수 있다고 본 재료(경고 톤, 오류 빨강 아님)
+            if (InsufficientIngredientLabel.isShown(ing)) {
+                Text(
+                    text = InsufficientIngredientLabel.LABEL,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = FreshKitchenColors.ExpiringText,
                 )
             }
         }

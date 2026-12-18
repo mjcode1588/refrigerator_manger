@@ -31,6 +31,8 @@ data class CookedUsageRow(
     val locationName: String,
     val quantity: Double,
     val unit: String,
+    /** Phase 151: 서버가 양 부족 가능으로 본 재료(기본값 `다 씀`). */
+    val insufficient: Boolean = false,
 ) {
     /** `냉장실 · 2개` */
     val stockLabel: String
@@ -126,6 +128,7 @@ object CookedMenuUsage {
                     locationName = locationName(item.locationPath),
                     quantity = item.quantity,
                     unit = item.unit,
+                    insufficient = InsufficientIngredientLabel.matchesItem(menu.availableIngredients, item),
                 )
             }
     }
@@ -134,9 +137,12 @@ object CookedMenuUsage {
     fun locationName(path: String): String =
         path.split(">").map { it.trim() }.lastOrNull { it.isNotEmpty() } ?: path.trim()
 
-    /** 기본값: 체크, 수량이 1보다 많으면 `일부 씀`(남은 양 = 수량 − 1), 아니면 `다 씀`. */
+    /**
+     * 기본값: 체크, 수량이 1보다 많으면 `일부 씀`(남은 양 = 수량 − 1), 아니면 `다 씀`.
+     * Phase 151: 양 부족 가능 재료는 다 쓸 가능성이 커서 항상 `다 씀`.
+     */
     fun defaultChoice(row: CookedUsageRow): CookedUsageChoice {
-        val partial = row.quantity > 1.0 && CookedUsageStepper.canPartial(row.quantity, row.unit)
+        val partial = !row.insufficient && row.quantity > 1.0 && CookedUsageStepper.canPartial(row.quantity, row.unit)
         return CookedUsageChoice(
             checked = true,
             mode = if (partial) CookedUsageMode.PARTIAL else CookedUsageMode.ALL,

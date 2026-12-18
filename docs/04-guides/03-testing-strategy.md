@@ -731,6 +731,13 @@ cd server && cargo test
 - **바뀐 기존 테스트**: `ai_py_worker.rs` 워커 요청 키 목록에 `cooked_dish_types`, `phase145_ai_algorithm2.rs` 순서 기대값 2곳(위 두 메뉴가 모두 국물이면 감자볶음이 둘째로).
 - **실행**: 서버 `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 468개. 워커 `ruff check .`, `AI_MENU_MODE=stub pytest tests/test_ai_worker.py tests/test_phase106_worker_env.py tests/ai/test_langgraph_pipeline.py tests/test_phase146_worker_graph.py tests/test_phase148_worker_route.py tests/test_phase150_worker_algo.py`(202 + 68 = 270개).
 
+---
+### 3.69 Phase 150 앱 표시 테스트 (Phase 151, `src/test`)
+
+- **`Phase151PoliciesTest`(7개, 순수 JVM)**: DTO 선택 필드(`dish_type` 앞뒤 공백 제거·키 없음·빈 값·모르는 값, 재료 `insufficient` `true`/없음/`false`, `fallback_notice` `조리 시간이 긴 메뉴 2개를 뺐어요`·`reason_line` ` · 양 부족 가능` 그대로), `MenuDishTypeLabel`(9종 표시·`기타`·없음·빈 값·모르는 값·`무침` 숨김, 화면 읽기 `메뉴 종류 국물`), `InsufficientIngredientLabel`(표시 여부, 맞춘 id 재료가 같은 이름 다른 품목으로 번지지 않음), `CookedMenuUsage` 기본값(양 부족 줄은 수량 3·10이어도 `다 씀`·체크, 아닌 줄은 Phase 144 `일부 씀`, 동작 `Finish`), `CookTimeOverCondition`(길 때만, 같거나 짧음·어느 한쪽 없음·조건 0은 아님).
+- **실행**: Android `gradle -p android testDebugUnitTest`(861개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 라벨 배치·말줄임은 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -808,6 +815,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 151 반영(Android)** — 3.69절 신설(`Phase151PoliciesTest` 7개: DTO `dish_type`·`insufficient` 선택 필드, 메뉴 종류 라벨 표시, 요리했어요 양 부족 재료 기본 `다 씀`, 조건보다 김 규칙). Android 861개.
 - **2026-12-18**: **Phase 150 반영(워커·서버)** — 3.68절 신설(워커 `tests/test_phase150_worker_algo.py` 68개: 조리 시간 표·종류 분류 표·다양성·동점 처리·양 부족 표·재생성 피드백·실제 그래프; 서버 `menu_history.rs` 단위 +6·`ingredient_match.rs` +1·`phase150_ai_algorithm3.rs` 8개, 기존 요청 키·순서 기대값 갱신). 서버 SQLite·PostgreSQL 각 468개, 워커 270개(6개 파일) 통과.
 - **2026-12-18**: **Phase 148 반영(워커·서버)** — 3.66절 신설(워커 `tests/test_phase148_worker_route.py` 39개: 결정 규칙 표·결정 모델 대체·가격 조사 분기·등급 올리기 1회·호출 상한·`DECISION` 사용량·응답 `route`; 기존 워커 테스트는 `deep` 고정; 서버 `worker.rs`·`quota.rs` 단위 각 +1·`ai_py_worker.rs` +4). 서버 SQLite·PostgreSQL 각 453개, 워커 202개(5개 파일) 통과.
 - **2026-12-18**: **Phase 149 반영(Android)** — 3.67절 신설(`Phase149PoliciesTest` 23개: 못 먹는 재료 정리·한도·바뀜 확인·KST 날짜·422 문구, 서버 추천 이유 우선·DTO, 요리했어요 서버 메뉴 위치·키·다시 시도 판정, `Phase149RepositoryTest` 7개: MockWebServer `GET/PUT /menu-preferences`·요리했어요 `201`/`200`·`Idempotency-Key`). Android 854개.

@@ -1700,6 +1700,7 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
                     fridgeQuantity = ing.fridgeQuantity,
                     fridgeUnit = ing.fridgeUnit,
                     daysUntilExpiry = ing.daysUntilExpiry,
+                    insufficient = ing.insufficient == true,
                 )
             },
             missingIngredients = menu.missingIngredients.map { miss ->
@@ -1719,6 +1720,7 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
             youtubeVideoId = menu.youtubeVideoId?.trim()?.takeIf { it.isNotEmpty() },
             youtubeTitle = menu.youtubeTitle?.trim()?.takeIf { it.isNotEmpty() },
             reasonLine = menu.reasonLine?.trim()?.takeIf { it.isNotEmpty() },
+            dishType = menu.dishType?.trim()?.takeIf { it.isNotEmpty() },
         )
     },
     createdAt = createdAt,

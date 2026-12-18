@@ -125,6 +125,8 @@ data class AvailableIngredient(
     val fridgeQuantity: Double?,
     val fridgeUnit: String?,
     val daysUntilExpiry: Int?,
+    /** Phase 151: 서버가 보유 양이 모자랄 수 있다고 본 재료(Phase 150 `insufficient: true`). */
+    val insufficient: Boolean = false,
 )
 
 data class MissingIngredient(
@@ -157,6 +159,8 @@ data class RecommendedMenu(
     val expiringUsedCount: Int? = null,
     /** Phase 149: 서버가 만든 추천 이유(Phase 145 `reason_line`). 없으면 `null`(앱이 직접 조합). */
     val reasonLine: String? = null,
+    /** Phase 151: 서버 메뉴 종류(Phase 150 `dish_type`, 앞뒤 공백 제거). 없으면 `null`. */
+    val dishType: String? = null,
 )
 
 /** Phase 149: 가구 못 먹는 재료(Phase 145 `menu-preferences`). [updatedAt] 은 서버 UTC 시각(저장 전이면 `null`). */

@@ -454,6 +454,8 @@ data class AvailableIngredientDto(
     @SerialName("fridge_quantity") val fridgeQuantity: Double? = null,
     @SerialName("fridge_unit") val fridgeUnit: String? = null,
     @SerialName("days_until_expiry") val daysUntilExpiry: Int? = null,
+    // Phase 151: Phase 150 서버 양 부족 표시(`true`일 때만 옴, 없으면 충분하거나 모름)
+    val insufficient: Boolean? = null,
 )
 
 @Serializable
@@ -487,6 +489,8 @@ data class RecommendedMenuDto(
     @SerialName("estimated_missing_cost_online_krw") val estimatedMissingCostOnlineKrw: Int? = null,
     // Phase 149: Phase 145 서버가 만든 추천 이유(최대 40자, 옛 결과·구버전 서버는 없음)
     @SerialName("reason_line") val reasonLine: String? = null,
+    // Phase 151: Phase 150 서버 메뉴 종류(국물·볶음·구이·조림·무침/나물·면·밥·전·샐러드·기타, 없으면 키 없음)
+    @SerialName("dish_type") val dishType: String? = null,
 )
 
 /** Phase 149: `GET/PUT /households/{id}/menu-preferences` 응답(Phase 145). */

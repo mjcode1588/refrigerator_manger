@@ -1937,10 +1937,14 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 151: Phase 150 앱 표시 — 메뉴 종류 표시, 양 부족 재료 표시, 조리 시간 안내 (Android)
 2026-12-18 Phase 150 서버 필드를 앱에 보여 줍니다.
-- [ ] **메뉴 종류(낮음)**: 접힌 카드 제목 옆 작은 라벨 `국물`·`볶음` 등(`dish_type`, `기타`·없음은 숨김)
-- [ ] **양 부족 재료(중간)**: 펼친 카드 냉장고 재료 줄에 `양 부족 가능` 표시(`insufficient`), `이 메뉴로 요리했어요` 시트에서 해당 재료 기본값 `다 씀`
-- [ ] **조리 시간 안내(낮음)**: 조리 시간 조건을 걸었으면 결과 위 안내(`fallback_notice`)를 그대로 보여 주는지 확인하고, 카드 조리 시간이 조건보다 길면 회색 `조건보다 김` 표시
-- [ ] **테스트**: JVM 단위 테스트(DTO 선택 필드·표시 규칙), `testDebugUnitTest`·`assembleDebug`
+- [x] **메뉴 종류(낮음)**: 접힌 카드 제목 옆 작은 라벨 `국물`·`볶음` 등(`dish_type`, `기타`·없음은 숨김)
+  - 결과: DTO·도메인 `dish_type`(선택, 앞뒤 공백 제거) 추가. 접힌 카드 제목 옆 회색 알약 라벨(`MenuDishTypeLabel`), 서버 9종(`국물`·`볶음`·`구이`·`조림`·`무침/나물`·`면`·`밥`·`전`·`샐러드`)만 보이고 `기타`·없음·빈 값·모르는 값은 숨김, 화면 읽기 `메뉴 종류 국물`.
+- [x] **양 부족 재료(중간)**: 펼친 카드 냉장고 재료 줄에 `양 부족 가능` 표시(`insufficient`), `이 메뉴로 요리했어요` 시트에서 해당 재료 기본값 `다 씀`
+  - 결과: 재료 `insufficient`(`true`만 표시, 없거나 `false`면 아님). 냉장고 재료 칩 끝에 `양 부족 가능`(임박 재료와 같은 주황 경고 톤, 오류 빨강 아님). 요리했어요 줄 `CookedUsageRow.insufficient`(맞춘 품목 id, id 없으면 이름으로 연결) → 기본값 수량과 상관없이 `다 씀`(체크), 나머지는 Phase 144 그대로. 서버 `reason_line`의 ` · 양 부족 가능`은 Phase 149 규칙대로 그대로 표시.
+- [x] **조리 시간 안내(낮음)**: 조리 시간 조건을 걸었으면 결과 위 안내(`fallback_notice`)를 그대로 보여 주는지 확인하고, 카드 조리 시간이 조건보다 길면 회색 `조건보다 김` 표시
+  - 결과: `fallback_notice`는 Phase 23부터 결과 위 안내 띠(`FallbackNoticeBanner`)에 앞뒤 공백만 지워 그대로 보여 줌을 확인(`조리 시간이 긴 메뉴 N개를 뺐어요` 포함, 코드 변경 없음). `조건보다 김`은 건너뜀 — 추천 응답에 이번 추천의 요청 조건(`max_cook_minutes`)이 없고(서버는 `request_context_json`을 저장만 함), 저장된 추천 조건은 추천 뒤 바뀌거나 다른 가족 추천일 수 있어 쓰지 않음. 판정 규칙(`CookTimeOverCondition`, 조리 시간 > 조건)만 두고 화면 연결은 응답에 요청 조건이 생기면.
+- [x] **테스트**: JVM 단위 테스트(DTO 선택 필드·표시 규칙), `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase151PoliciesTest` 7개(DTO `dish_type`·`insufficient` 있음/없음/`false`/모르는 값·`fallback_notice`·`reason_line`, 라벨 표시, 요리했어요 기본값, 조건보다 김 규칙). Android 861개 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1948,6 +1952,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 151 구현** — Phase 150 앱 표시: 접힌 카드 제목 옆 메뉴 종류 라벨(`dish_type`, 서버 9종만·`기타`·없음·모르는 값 숨김, 화면 읽기 `메뉴 종류 국물`), 펼친 카드 냉장고 재료 `양 부족 가능`(`insufficient`, 경고 톤)·`이 메뉴로 요리했어요` 해당 재료 기본값 `다 씀`, `fallback_notice`는 기존 안내 띠에 그대로 표시됨 확인. `조건보다 김`은 응답에 이번 추천 요청 조건이 없어 화면 연결 건너뜀(규칙만). Android 861개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase151Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/network/Dtos.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase151PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 151 등록(구현 전)** — Phase 150 앱 표시: 메뉴 종류 라벨, 양 부족 재료 표시, 조리 시간 안내. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 150 구현** — AI 추천 알고리즘 3(워커 LangGraph `policy_filter`·`rerank`·`explain` + Rust `apply_menu_algorithm` 같은 규칙·공유 표): `max_cook_minutes`보다 분명히 긴 메뉴 제외(C > M × 1.2 그리고 C > M + 10, 재생성 사유·안내 `조리 시간이 긴 메뉴 N개를 뺐어요`), 공유 표 `dish_types`로 메뉴 종류 `dish_type`·위 두 메뉴 다양성·모두 같은 종류면 재생성 피드백 `다른 종류도 섞어 주세요`, 보유 재료 양 부족 `insufficient: true`·이유 줄 `양 부족 가능`(`개`/`ea` 묶음), 최근 60일 요리 기록 종류 빈도 `cooked_dish_types`(워커 요청 필드·마지막 동점 처리). 워커 270개(6개 파일)·서버 SQLite·PostgreSQL 각 468개 통과. (`legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/services/ingredient_match.py`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `legacy/fastapi-server/app/services/menu_agent.py`, `legacy/fastapi-server/app/schemas/menu_recommendation.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/tests/test_phase150_worker_algo.py`, `server/src/ai/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/agent.rs`, `server/src/ai/schema.rs`, `server/src/routes/menu_preferences.rs`, `server/tests/phase150_ai_algorithm3.rs`, `server/tests/ai_py_worker.rs`, `server/tests/phase145_ai_algorithm2.rs`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/02-architecture/04-api-spec.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 150 등록(구현 전)** — AI 추천 알고리즘 3(LangGraph 노드 + Rust 같은 규칙): 조리 시간 지키기, 메뉴 종류 다양성(`dish_type`), 양 부족 표시(`insufficient`), 자주 해 먹는 종류 반영. (`docs/01-planning/02-roadmap.md`)
