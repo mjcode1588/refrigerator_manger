@@ -49,7 +49,7 @@ object UndoFinishPolicy {
     const val ACTION_LABEL = "되돌리기"
     const val SHOPPING_LABEL = "장보기에 추가"
 
-    /** 알림을 보여 주는 시간(약 8초). 지나면 알림을 닫는다(서버는 24시간까지 받음). */
+    /** 알림을 보여 주는 시간(약 8초). 지나면 알림을 닫는다(서버는 24시간까지 받음). Phase 158부터 화면은 [UndoSnackbarTimeout] 을 쓴다. */
     const val UNDO_WINDOW_MS = 8_000L
     const val SUCCESS_MESSAGE = "되돌렸어요"
     const val FAILED_MESSAGE = "되돌리지 못했어요"

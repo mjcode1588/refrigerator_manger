@@ -127,6 +127,7 @@
 - *"민수님이 `주방 냉장고 > 냉장실`에 **서울우유 1L (2팩)**을 등록했습니다. · 10분 전"*
 - *"지영님이 **계란 30구** 수량을 `12개 → 8개`로 소비했습니다. · 1시간 전"*
 - **날짜는 KST (Phase 104)**: 서버는 `created_at`을 UTC(`...Z`)로 보내므로 앱 설정 화면의 변경 이력 줄은 KST 날짜(`yyyy-MM-dd`)로 바꿔 보여 줍니다(00:00~08:59 KST 기록이 전날로 보이지 않음). 시각을 해석하지 못하면 문자열 앞 10자리를 그대로 씁니다.
+- **배지 이름·되돌리기 (Phase 158)**: 배지는 한국어로만 보입니다 — `RESTORED` `되돌림`, `DISCARDED` `폐기`(`DELETED`는 `삭제`), 모르는 종류는 `변경`, 이름 없는 기록은 `품목`·`보관 장소` 같은 대상 이름. 큰 글씨(1.3배~)에서는 날짜를 다음 줄로 내려 품목 이름 자리를 남깁니다. 품목의 `CONSUMED`·`DISCARDED`·품목까지 버린 `LOT_DISCARDED`(`item_discarded: true`) 기록이 24시간 안이고 지금 가구의 기록이며 기기 목록에서 품목이 보관 중이 아니면(같은 품목은 가장 최근 끝냄 기록만) 줄에 `되돌리기`가 보이고, 기록의 가구로 `POST .../items/{item_id}/restore`를 보냅니다. `409`면 `되돌릴 수 없어요`를 알리고 그 줄 버튼을 숨깁니다. 기록 목록은 시트 하나의 세로 스크롤에 그대로 놓습니다(안쪽 높이 제한 스크롤 없음).
 
 ---
 
@@ -134,6 +135,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-18 | Phase 158: 3절 활동 기록 배지 한국어(`되돌림`·`폐기`·모르는 종류 `변경`, 대상 이름), 큰 글씨 날짜 다음 줄, 24시간 안 소비·폐기 기록 `되돌리기`(지금 가구·보관 중 아님·`409` 뒤 숨김), 겹친 스크롤 없앰 | `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase158Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt` |
 | 2026-12-18 | Phase 157: 재설정 명령 토큰 폐기 표시(-1), 유예 밖 재사용에서 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 401만, 비밀번호 바꾸기 재시도(새 비밀번호 일치 → 200·실패로 안 셈)·`409 PASSWORD_CHANGE_CONFLICT`, 가구 나가기 `404`·`403`은 이미 나간 것으로 | `server/src/admin.rs`, `server/src/routes/auth.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt` |
 | 2026-12-18 | Phase 156: 1.3절 앱에서 비밀번호 바꾸기(`POST /users/me/password`, 로그인과 같은 잠금, 모든 리프레시 토큰 폐기·이 기기 새 토큰, 바텀시트), 2.2.2절 가족 구성원 화면(방장 넘기기·내보내기·나가기, 확인 창, 나간 뒤 가구 전환·가구 없음) | `server/src/routes/auth.rs`, `android/app/src/main/java/com/fridge/manager/ui/screens/HouseholdMembersScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/PasswordChangeSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt` |
 | 2026-12-18 | Phase 154: 서버 `reset-password <아이디>` 명령(표준 입력, 가입 규칙·해시, 잠금 해제, 리프레시 토큰 폐기), Android 토큰 갱신 네트워크 오류 때 같은 토큰으로 최대 2번 바로 다시 시도(0.3초·1초, 4xx 없음) | `server/src/admin.rs`, `server/src/main.rs`, `android/app/src/main/java/com/fridge/manager/core/network/TokenRefresher.kt` |

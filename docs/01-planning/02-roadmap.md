@@ -2027,13 +2027,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 158: 부모님 세대 접근성 2차 — 되돌리기 시간·활동 기록 되돌리기, 큰 글씨 잘림, 활동 기록 한국어, 작은 아이콘 버튼, 톡백 읽기, 겹친 스크롤 (Android)
 2026-12-18 접근성·성능 점검 결과입니다(Phase 130 1차 이후 새로 생긴 화면 위주).
-- [ ] **되돌리기 시간(높음)**: `되돌리기`가 앞 알림을 기다리는 시간까지 8초에 포함되고 톡백 권장 시간을 무시 → 알림이 보일 때부터 재고, 접근성 권장 시간(기본 15초), 활동 기록의 24시간 안 소비·폐기 줄에 `되돌리기` 버튼
-- [ ] **큰 글씨 잘림(중간)**: 먹은 양 빠른 선택 칩·묶음 줄 유통기한·냉장고만 안내 카드 버튼 글자가 1.3배부터 잘림 → 두 줄·말줄임·큰 글씨에서 세로 배치
-- [ ] **활동 기록 한국어(중간)**: `RESTORED`·`ITEM UPDATED` 영문 표시, 폐기와 삭제가 둘 다 `삭제`, 큰 글씨에서 품목 이름이 사라짐 → `되돌림`·`폐기`·한국어 기본값, 큰 글씨에서 날짜를 다음 줄로
-- [ ] **작은 아이콘 버튼(중간)**: 보관 장소·분류 관리 줄의 28~32dp 아이콘 버튼이 붙어 있어 `수정` 대신 `삭제`를 누르기 쉬움 → 48dp 또는 `⋮` 메뉴
-- [ ] **톡백 읽기(낮음)**: 재고 줄이 이름을 두 번 읽고 `D-3`을 그대로 읽으며 누르면 무엇을 하는지 안 알려 줌 → 썸네일 설명 제거, `상세 보기` 동작 이름, `3일 남음`·`2일 지남`
-- [ ] **겹친 스크롤(낮음)**: 설정 화면 안 활동 기록이 높이 제한 스크롤이라 손가락이 걸림 → 바깥 목록 항목으로
-- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+- [x] **되돌리기 시간(높음)**: `되돌리기`가 앞 알림을 기다리는 시간까지 8초에 포함되고 톡백 권장 시간을 무시 → 알림이 보일 때부터 재고, 접근성 권장 시간(기본 15초), 활동 기록의 24시간 안 소비·폐기 줄에 `되돌리기` 버튼
+  - 결과: 알림이 실제로 보일 때(`currentSnackbarData`가 이 알림이 된 때)부터 재고, `LocalAccessibilityManager.calculateRecommendedTimeoutMillis(15초, 글자·버튼 포함)`(없으면 15초, 15초보다 짧아지지 않음) 뒤 닫음. 설정 `최근 활동 이력`의 품목 `CONSUMED`·`DISCARDED`·품목까지 버린 `LOT_DISCARDED` 기록 중 24시간 안·지금 가구·기기 목록에 보관 중이 아님·품목마다 가장 최근 끝냄 기록에만 `되돌리기`(기록의 가구로 고정, 기록마다 한 번 만든 중복 방지 키), `409`면 `되돌릴 수 없어요`·그 줄 버튼 숨김. 활동 기록에 `household_id`·`entity_id`·`item_discarded`를 담음(서버 변경 없음).
+- [x] **큰 글씨 잘림(중간)**: 먹은 양 빠른 선택 칩·묶음 줄 유통기한·냉장고만 안내 카드 버튼 글자가 1.3배부터 잘림 → 두 줄·말줄임·큰 글씨에서 세로 배치
+  - 결과: 먹은 양 빠른 선택 칩 두 줄·말줄임·가운데 정렬, `1개 기준` 칩은 1.3배부터 한 줄 2개씩; 묶음 줄 유통기한은 1.3배부터 수량 아래 줄(두 줄·말줄임), 수량 글자는 말줄임; 냉장고만 안내 카드 두 버튼은 1.3배부터 위아래·글자 한 줄 제한 없앰·높이 48dp 이상.
+- [x] **활동 기록 한국어(중간)**: `RESTORED`·`ITEM UPDATED` 영문 표시, 폐기와 삭제가 둘 다 `삭제`, 큰 글씨에서 품목 이름이 사라짐 → `되돌림`·`폐기`·한국어 기본값, 큰 글씨에서 날짜를 다음 줄로
+  - 결과: `RESTORED`→`되돌림`, `DISCARDED`→`폐기`(`DELETED`는 `삭제`), 모르는 종류는 `변경`, 이름 없는 기록은 `품목`·`보관 장소` 등 대상 이름(원문 코드 안 보임). 1.3배부터 날짜를 다음 줄로 내리고 본문 두 줄까지.
+- [x] **작은 아이콘 버튼(중간)**: 보관 장소·분류 관리 줄의 28~32dp 아이콘 버튼이 붙어 있어 `수정` 대신 `삭제`를 누르기 쉬움 → 48dp 또는 `⋮` 메뉴
+  - 결과: 보관 장소 줄은 `위로`·`아래로` 48dp + `⋮`(48dp) 메뉴에 `하위 장소 추가`·`수정`·`삭제`, 분류 줄은 `위로`·`아래로` 48dp + `⋮` 메뉴에 `수정`·`삭제`. 메뉴 항목도 기존 화면 읽기 문구(`냉장실 수정` 등)·삭제 막힘 이유 유지, `⋮`는 `이름 관리`.
+- [x] **톡백 읽기(낮음)**: 재고 줄이 이름을 두 번 읽고 `D-3`을 그대로 읽으며 누르면 무엇을 하는지 안 알려 줌 → 썸네일 설명 제거, `상세 보기` 동작 이름, `3일 남음`·`2일 지남`
+  - 결과: 재고 줄 동작 이름 `상세 보기`·역할 버튼, 썸네일 설명 없앰(이름 한 번만), D-day 배지는 `유통기한 3일 남음`·`오늘까지`·`2일 지남`·`기한 없음`으로 읽음.
+- [x] **겹친 스크롤(낮음)**: 설정 화면 안 활동 기록이 높이 제한 스크롤이라 손가락이 걸림 → 바깥 목록 항목으로
+  - 결과: 활동 기록 시트 안 높이 420dp 제한 `LazyColumn`을 없애고 시트 하나의 세로 스크롤에 기록 줄(최대 20건, `key(id)`)을 그대로 놓음.
+- [x] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
+  - 결과: `Phase158PoliciesTest` 12개, Android 942개 통과(`assembleDebug`·`testDebugUnitTest`).
 
 ### Phase 159: 장보기 목록 성능 — 항목별 지연 목록 (Android)
 2026-12-18 접근성·성능 점검 결과입니다.
@@ -2046,6 +2053,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 158 구현** — 접근성 2차: `되돌리기` 알림은 보일 때부터 접근성 권장 시간(기본 15초), 활동 기록 24시간 안 소비·폐기 줄 `되돌리기`(지금 가구·보관 중 아님·`409`면 `되돌릴 수 없어요` 뒤 숨김), 큰 글씨(1.3배~) 먹은 양 칩 두 줄·2개씩·묶음 줄 유통기한 다음 줄·냉장고만 안내 카드 버튼 위아래, 활동 기록 `되돌림`·`폐기`·모르는 종류 `변경`·큰 글씨 날짜 다음 줄, 보관 장소·분류 줄 위/아래 48dp + `⋮` 메뉴(수정·삭제·하위 추가), 재고 줄 톡백 `상세 보기`·썸네일 설명 없앰·`3일 남음`/`오늘까지`/`2일 지남`, 활동 기록 겹친 스크롤 없앰. Android 942개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase158Policies.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/UndoSnackbar.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase154Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuPhase23Components.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase158PoliciesTest.kt`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 158·159 등록(구현 전)** — 접근성·성능 점검: 되돌리기 시간·활동 기록 되돌리기, 큰 글씨 잘림, 활동 기록 한국어, 작은 아이콘 버튼, 톡백 읽기, 겹친 스크롤(158) / 장보기 지연 목록(159). 서버 쪽(인덱스·상한·속도 제한)은 문제 없음. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 157 구현** — Phase 154~156 검토 수정: 등록 한 줄도 `YYYY-MM-DD`로 보냄(점 날짜 422 방지, 장보기 넣기도 ISO), `reset-password` 토큰 폐기에 비밀번호 변경 표시(-1), 유예 밖 옛 토큰 재사용에서 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 전체 폐기 없이 401, 비밀번호 변경 재시도(지금 비밀번호가 틀려도 새 비밀번호와 같으면 실패로 세지 않고 새 토큰·둘 다 틀릴 때만 셈·잠긴 계정은 먼저 429·해시 경합 `409 PASSWORD_CHANGE_CONFLICT`), 가구 나가기 `404`·`403`은 이미 나간 것으로, 두 자리 연도가 1년 넘게 지난 날짜면 거절·`연도는 네 자리로 적어 주세요 (예: 2027.01.15)`. 서버 SQLite·PostgreSQL 각 492개, Android 930개 통과. (`server/src/admin.rs`, `server/src/routes/auth.rs`, `server/tests/phase157_auth_retry.rs`, `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/SameItemMatcher.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase133Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase157PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase155PoliciesTest.kt`, `docs/02-architecture/04-api-spec.md`, `docs/03-features/01-auth-and-household.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 157 등록(구현 전)** — Phase 154~156 코드 검토 수정: 점 날짜 한 줄 등록 422, 재설정 명령·회전 응답 유실 뒤 전체 로그아웃, 비밀번호 변경 재시도, 가구 나가기 응답 유실, 두 자리 연도. (`docs/01-planning/02-roadmap.md`)

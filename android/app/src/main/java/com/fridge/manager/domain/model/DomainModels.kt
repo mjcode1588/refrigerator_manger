@@ -86,6 +86,10 @@ data class ActivityLogItem(
     val actionType: String,
     val summaryName: String?,
     val createdAt: String,
+    // Phase 158: 활동 기록 `되돌리기`(지금 가구·품목 id·묶음 폐기가 품목까지 버렸는지)
+    val householdId: Long? = null,
+    val entityId: Long? = null,
+    val itemDiscarded: Boolean? = null,
 )
 
 data class ShoppingItem(

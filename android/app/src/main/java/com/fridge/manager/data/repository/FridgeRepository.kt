@@ -136,6 +136,7 @@ import kotlinx.coroutines.withTimeout
 import com.fridge.manager.core.coroutines.KeyedSerialRunner
 import com.fridge.manager.core.coroutines.runCatchingCancellable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -1149,6 +1150,9 @@ class FridgeRepository @Inject constructor(
                 actionType = it.actionType,
                 summaryName = summary,
                 createdAt = it.createdAt,
+                householdId = it.householdId,
+                entityId = it.entityId,
+                itemDiscarded = detailMap?.get("item_discarded")?.jsonPrimitive?.booleanOrNull,
             )
         }
     }

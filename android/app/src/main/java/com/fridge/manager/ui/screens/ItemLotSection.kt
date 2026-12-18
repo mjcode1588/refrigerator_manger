@@ -89,6 +89,8 @@ import com.fridge.manager.ui.main.QuantityDirectInput
 import com.fridge.manager.ui.main.LotActionKeys
 import com.fridge.manager.ui.main.AddLotEntryPolicy
 import com.fridge.manager.ui.main.LotRowA11y
+import com.fridge.manager.ui.main.LargeFontRowLayout
+import androidx.compose.ui.platform.LocalDensity
 import com.fridge.manager.ui.main.LotTargetLookup
 import com.fridge.manager.ui.main.PastDateChange
 import com.fridge.manager.ui.main.SavePastDateConfirm
@@ -467,28 +469,44 @@ private fun LotRow(
                         onClick = onClick,
                     ),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "${ConsumePresets.formatQuantity(lot.quantity)}$unit",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = FreshKitchenColors.TextPrimary,
-                        maxLines = 1,
-                    )
-                    ItemLots.openedLabel(lot.openedAt)?.let { LotOpenedChip(it) }
-                    Spacer(Modifier.weight(1f))
+                // Phase 158: 큰 글씨(1.3배~)에서는 유통기한을 수량 아래 줄로 내려 잘리지 않게 한다
+                val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+                val expiryText: @Composable () -> Unit = {
                     Text(
                         text = ItemLots.expiryLabel(lot.expiryDate, lot.dDay),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = lotExpiryColor(lot.expiryState),
-                        maxLines = 1,
+                        maxLines = if (stackedRow) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "${ConsumePresets.formatQuantity(lot.quantity)}$unit",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = FreshKitchenColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        ItemLots.openedLabel(lot.openedAt)?.let { LotOpenedChip(it) }
+                        if (!stackedRow) {
+                            Spacer(Modifier.weight(1f))
+                            expiryText()
+                        }
+                    }
+                    if (stackedRow) expiryText()
                 }
                 if (!lot.memo.isNullOrBlank()) {
                     Text(

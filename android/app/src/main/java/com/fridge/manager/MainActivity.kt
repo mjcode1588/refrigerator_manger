@@ -72,6 +72,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,9 +94,12 @@ import com.fridge.manager.ui.main.RetryPrompt
 import com.fridge.manager.ui.main.ShoppingShortcutPrompt
 import com.fridge.manager.ui.main.FinishedSnackbarText
 import com.fridge.manager.ui.main.UndoFinishPolicy
+import com.fridge.manager.ui.main.UndoSnackbarTimeout
 import com.fridge.manager.ui.components.AppSnackbar
 import com.fridge.manager.ui.components.TwoActionSnackbarVisuals
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import com.fridge.manager.ui.main.HouseholdRecheckState
 import com.fridge.manager.ui.main.OfflineEntryPolicy
 import com.fridge.manager.ui.main.RestoredSheetTarget
@@ -213,6 +218,8 @@ class MainActivity : ComponentActivity() {
                 val locationsTree by vm.locationTree.collectAsStateWithLifecycle()
                 val flatLocations by vm.flatLocations.collectAsStateWithLifecycle()
                 val activeItems by vm.activeItems.collectAsStateWithLifecycle()
+                // Phase 158: 활동 기록 `되돌리기`가 `409` 로 거절돼 숨긴 기록
+                val hiddenUndoActivityIds by vm.hiddenUndoActivityIds.collectAsStateWithLifecycle()
                 val activities by vm.activities.collectAsStateWithLifecycle()
                 val shoppingItems by vm.shoppingItems.collectAsStateWithLifecycle()
                 // Phase 98: 실제로 읽은 목록(가구 번호 포함) — 복원된 시트 대상이 끝내 없을 때 지우는 데 쓴다
@@ -343,20 +350,42 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Phase 154: 다 먹었어요·폐기 뒤 `되돌리기`(약 8초, 처리한 가구로) + Phase 72 `장보기에 추가`
+                // Phase 154: 다 먹었어요·폐기 뒤 `되돌리기`(처리한 가구로) + Phase 72 `장보기에 추가`
+                // Phase 158: 앞 알림을 기다리는 동안은 세지 않고 이 알림이 실제로 보일 때부터 재며,
+                // 접근성 권장 시간(톡백 등 사용자 설정, 기본 15초)만큼 보인다
+                val accessibilityManager = LocalAccessibilityManager.current
                 LaunchedEffect(readdPromptItem) {
                     readdPromptItem?.let { prompt ->
                         var addToShopping = false
-                        val result = withTimeoutOrNull(UndoFinishPolicy.UNDO_WINDOW_MS) {
-                            snackbarHostState.showSnackbar(
-                                TwoActionSnackbarVisuals(
-                                    // Phase 143: 용어 통일 `'우유'를 다 먹음으로 정리했어요` / Phase 154 `'우유'를 버렸어요`
-                                    message = FinishedSnackbarText.of(prompt.item.name, prompt.kind),
-                                    actionLabel = UndoFinishPolicy.ACTION_LABEL,
-                                    secondaryLabel = UndoFinishPolicy.SHOPPING_LABEL,
-                                    onSecondary = { addToShopping = true },
-                                ),
-                            )
+                        val visuals = TwoActionSnackbarVisuals(
+                            // Phase 143: 용어 통일 `'우유'를 다 먹음으로 정리했어요` / Phase 154 `'우유'를 버렸어요`
+                            message = FinishedSnackbarText.of(prompt.item.name, prompt.kind),
+                            actionLabel = UndoFinishPolicy.ACTION_LABEL,
+                            secondaryLabel = UndoFinishPolicy.SHOPPING_LABEL,
+                            onSecondary = { addToShopping = true },
+                        )
+                        val visibleMs = UndoSnackbarTimeout.resolve(
+                            accessibilityManager?.calculateRecommendedTimeoutMillis(
+                                UndoSnackbarTimeout.BASE_MS,
+                                containsIcons = false,
+                                containsText = true,
+                                containsControls = true,
+                            ),
+                        )
+                        val result = coroutineScope {
+                            val timer = launch {
+                                snapshotFlow { snackbarHostState.currentSnackbarData }
+                                    .first { it?.visuals === visuals }
+                                delay(visibleMs)
+                                snackbarHostState.currentSnackbarData
+                                    ?.takeIf { it.visuals === visuals }
+                                    ?.dismiss()
+                            }
+                            try {
+                                snackbarHostState.showSnackbar(visuals)
+                            } finally {
+                                timer.cancel()
+                            }
                         }
                         if (result == SnackbarResult.ActionPerformed) vm.undoFinishedItem(prompt)
                         if (addToShopping) vm.addFoodItemToShopping(prompt.item)
@@ -1199,6 +1228,8 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onSubmitPasswordChange = vm::submitPasswordChange,
                                             onClosePasswordChange = vm::closePasswordChange,
+                                            hiddenUndoActivityIds = hiddenUndoActivityIds,
+                                            onUndoActivity = vm::undoFromActivity,
                                         )
                                     }
                                     }

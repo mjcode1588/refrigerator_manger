@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.FoodItem
@@ -67,6 +71,7 @@ import com.fridge.manager.ui.main.LocationDeleteFailure
 import com.fridge.manager.ui.main.LocationEditChanges
 import com.fridge.manager.ui.main.LocationEditFields
 import com.fridge.manager.ui.main.RowActionLabels
+import com.fridge.manager.ui.main.RowIconButtonSize
 import com.fridge.manager.ui.main.SettingsNameLimits
 import com.fridge.manager.ui.main.SheetTargetLookup
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -287,12 +292,12 @@ fun StorageLocationManagementBottomSheet(
                                         }
                                     },
                                     enabled = siblingIdx > 0 && !isReordering,
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(RowIconButtonSize.TOUCH_DP.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.ArrowUpward,
                                         contentDescription = RowActionLabels.moveUp(loc.name),
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                                 IconButton(
@@ -302,55 +307,100 @@ fun StorageLocationManagementBottomSheet(
                                         }
                                     },
                                     enabled = siblingIdx in 0 until siblings.lastIndex && !isReordering,
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(RowIconButtonSize.TOUCH_DP.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.ArrowDownward,
                                         contentDescription = RowActionLabels.moveDown(loc.name),
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        addParentId = loc.id
-                                        showAddDialog = true
-                                    },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.SubdirectoryArrowRight,
-                                        contentDescription = RowActionLabels.addChild(loc.name),
-                                        tint = FreshKitchenColors.Primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { editingLocationId = loc.id },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = RowActionLabels.edit(loc.name),
-                                        tint = FreshKitchenColors.TextSecondary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        deleteNeedsStrategy = false
-                                        deletingLocationId = loc.id
-                                    },
-                                    // Phase 138: 삭제를 보내는 중이면 막는다
-                                    enabled = canDeleteAny &&
-                                        !saveState.isSaving(ItemActionKeys.locationDelete(loc.id)),
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = RowActionLabels.deleteLocation(loc.name, canDeleteAny),
-                                        tint = if (canDeleteAny) FreshKitchenColors.ExpiredText else FreshKitchenColors.TextMuted,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                // Phase 158: 하위 추가·수정·삭제는 붙어 있어 잘못 누르기 쉬워 `⋮` 메뉴로 모은다
+                                var menuOpen by remember(loc.id) { mutableStateOf(false) }
+                                val deleteEnabled = canDeleteAny &&
+                                    !saveState.isSaving(ItemActionKeys.locationDelete(loc.id))
+                                Box {
+                                    IconButton(
+                                        onClick = { menuOpen = true },
+                                        modifier = Modifier.size(RowIconButtonSize.TOUCH_DP.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MoreVert,
+                                            contentDescription = RowIconButtonSize.moreLabel(loc.name),
+                                            tint = FreshKitchenColors.TextSecondary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(RowIconButtonSize.MENU_ADD_CHILD) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Outlined.SubdirectoryArrowRight,
+                                                    contentDescription = null,
+                                                    tint = FreshKitchenColors.Primary,
+                                                )
+                                            },
+                                            modifier = Modifier.semantics {
+                                                contentDescription = RowActionLabels.addChild(loc.name)
+                                            },
+                                            onClick = {
+                                                menuOpen = false
+                                                addParentId = loc.id
+                                                showAddDialog = true
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(RowIconButtonSize.MENU_EDIT) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Outlined.Edit,
+                                                    contentDescription = null,
+                                                    tint = FreshKitchenColors.TextSecondary,
+                                                )
+                                            },
+                                            modifier = Modifier.semantics {
+                                                contentDescription = RowActionLabels.edit(loc.name)
+                                            },
+                                            onClick = {
+                                                menuOpen = false
+                                                editingLocationId = loc.id
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    RowIconButtonSize.MENU_DELETE,
+                                                    color = if (deleteEnabled) {
+                                                        FreshKitchenColors.ExpiredText
+                                                    } else {
+                                                        FreshKitchenColors.TextMuted
+                                                    },
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Outlined.DeleteOutline,
+                                                    contentDescription = null,
+                                                    tint = if (deleteEnabled) {
+                                                        FreshKitchenColors.ExpiredText
+                                                    } else {
+                                                        FreshKitchenColors.TextMuted
+                                                    },
+                                                )
+                                            },
+                                            // Phase 138: 삭제를 보내는 중이면 막는다
+                                            enabled = deleteEnabled,
+                                            modifier = Modifier.semantics {
+                                                contentDescription = RowActionLabels.deleteLocation(loc.name, canDeleteAny)
+                                            },
+                                            onClick = {
+                                                menuOpen = false
+                                                deleteNeedsStrategy = false
+                                                deletingLocationId = loc.id
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

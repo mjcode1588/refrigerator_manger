@@ -1031,6 +1031,42 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Phase 158: 활동 기록 `되돌리기` — `409` 로 거절돼 버튼을 숨긴 기록 id, 기록마다 한 번 만든 중복 방지 키
+    private val _hiddenUndoActivityIds = MutableStateFlow<Set<Long>>(emptySet())
+    val hiddenUndoActivityIds: StateFlow<Set<Long>> = _hiddenUndoActivityIds.asStateFlow()
+    private val activityUndoKeys = mutableMapOf<Long, String>()
+
+    /**
+     * Phase 158: 활동 기록 줄의 `되돌리기`. 기록의 가구가 지금 가구일 때만 보내고(누른 순간의 가구로 고정),
+     * 성공하면 `되돌렸어요`, `409` 면 `되돌릴 수 없어요` 와 함께 그 줄 버튼을 숨긴다.
+     */
+    fun undoFromActivity(log: ActivityLogItem) {
+        val itemId = log.entityId ?: return
+        val hhId = log.householdId ?: return
+        if (offlineBlocked()) return
+        launchKeyedAction(ItemActionKeys.item(itemId)) {
+            if (!isCurrentHousehold(hhId)) return@launchKeyedAction
+            val key = activityUndoKeys.getOrPut(log.id) { IdempotencyKeys.newKey() }
+            runCatchingCancellable {
+                repository.restoreItem(hhId, itemId, key)
+            }.onSuccess {
+                activityUndoKeys.remove(log.id)
+                refreshActivitiesQuietly(hhId)
+                refreshMonthlyStatsQuietly(hhId)
+                _message.value = UndoFinishPolicy.SUCCESS_MESSAGE
+            }.onFailure { err ->
+                val code = (err as? HttpException)?.code()
+                if (ActivityUndoEligibility.hideAfterFailure(code)) {
+                    activityUndoKeys.remove(log.id)
+                    _hiddenUndoActivityIds.update { it + log.id }
+                    _message.value = ActivityUndoEligibility.NOT_RESTORABLE_MESSAGE
+                } else {
+                    _message.value = readableError(err, UndoFinishPolicy.FAILED_MESSAGE)
+                }
+            }
+        }
+    }
+
     /** Phase 154: 수정 창 `잘못 등록했어요 · 삭제` — 서버에서 지우고 기기 목록에서도 뺀다(통계에 남지 않음). */
     fun deleteItem(itemId: Long) {
         if (offlineBlocked()) return

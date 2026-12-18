@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +59,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -71,6 +74,7 @@ import com.fridge.manager.ui.main.RestoreNotices
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.ReorderButtons
 import com.fridge.manager.ui.main.RowActionLabels
+import com.fridge.manager.ui.main.RowIconButtonSize
 import com.fridge.manager.ui.main.SettingsNameLimits
 import com.fridge.manager.ui.main.SheetTargetLookup
 
@@ -205,12 +209,12 @@ fun CategoryManagementBottomSheet(
                                     if (index > 0) onSwapOrder(category, categories[index - 1])
                                 },
                                 enabled = ReorderButtons.canMoveUp(index, isReordering),
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(RowIconButtonSize.TOUCH_DP.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ArrowUpward,
                                     contentDescription = RowActionLabels.moveUp(category.name),
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                             IconButton(
@@ -220,42 +224,81 @@ fun CategoryManagementBottomSheet(
                                     }
                                 },
                                 enabled = ReorderButtons.canMoveDown(index, categories.lastIndex, isReordering),
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(RowIconButtonSize.TOUCH_DP.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ArrowDownward,
                                     contentDescription = RowActionLabels.moveDown(category.name),
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                            IconButton(
-                                onClick = { editingCategoryId = category.id },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = RowActionLabels.edit(category.name),
-                                    tint = FreshKitchenColors.Primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = { deletingCategoryId = category.id },
-                                // Phase 138: 삭제를 보내는 중이면 막는다
-                                enabled = categories.size > 1 &&
-                                    !saveState.isSaving(ItemActionKeys.categoryDelete(category.id)),
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = RowActionLabels.delete(category.name),
-                                    tint = if (categories.size > 1) {
-                                        FreshKitchenColors.ExpiredText
-                                    } else {
-                                        FreshKitchenColors.BorderSubtle
-                                    },
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            // Phase 158: 수정·삭제는 붙어 있어 잘못 누르기 쉬워 `⋮` 메뉴로 모은다
+                            var menuOpen by remember(category.id) { mutableStateOf(false) }
+                            val deleteEnabled = categories.size > 1 &&
+                                !saveState.isSaving(ItemActionKeys.categoryDelete(category.id))
+                            Box {
+                                IconButton(
+                                    onClick = { menuOpen = true },
+                                    modifier = Modifier.size(RowIconButtonSize.TOUCH_DP.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MoreVert,
+                                        contentDescription = RowIconButtonSize.moreLabel(category.name),
+                                        tint = FreshKitchenColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(RowIconButtonSize.MENU_EDIT) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Outlined.Edit,
+                                                contentDescription = null,
+                                                tint = FreshKitchenColors.Primary,
+                                            )
+                                        },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = RowActionLabels.edit(category.name)
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            editingCategoryId = category.id
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                RowIconButtonSize.MENU_DELETE,
+                                                color = if (deleteEnabled) {
+                                                    FreshKitchenColors.ExpiredText
+                                                } else {
+                                                    FreshKitchenColors.TextMuted
+                                                },
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Outlined.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = if (deleteEnabled) {
+                                                    FreshKitchenColors.ExpiredText
+                                                } else {
+                                                    FreshKitchenColors.TextMuted
+                                                },
+                                            )
+                                        },
+                                        // Phase 138: 삭제를 보내는 중이면 막는다
+                                        enabled = deleteEnabled,
+                                        modifier = Modifier.semantics {
+                                            contentDescription = RowActionLabels.delete(category.name)
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            deletingCategoryId = category.id
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
