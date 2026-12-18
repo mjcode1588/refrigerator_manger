@@ -2058,12 +2058,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: `testDebugUnitTest`·`assembleDebug`, 실행 시간 증가 기록
   - 결과: Android 971개 통과(950 → +21). 빌드 폴더를 지운 `assembleDebug testDebugUnitTest` 전체 1분 16초 → 1분 27초(약 +11초), 테스트 합계 25.7초 → 36.8초(화면 테스트 약 10초, 첫 화면이 NATIVE 그래픽 준비 포함 약 3초).
 
+### Phase 161: 주요 화면 큰 글씨·동작 화면 테스트 — 재고 줄·상세, 새 품목 등록 묶음 줄, 오늘 메뉴 카드, 활동 기록, 관리 시트 (Android)
+2026-12-18 Phase 160 화면 테스트 기반으로 매일 쓰는 화면을 확인합니다.
+- [ ] **재고 줄·상세(중간)**: 재고 목록 줄(이름·D-day 배지·톡백 문구 `상세 보기`·`유통기한 3일 남음`), 상세 묶음 줄(유통기한 다음 줄) — 글꼴 1.0·2.0
+- [ ] **새 품목 등록(중간)**: 자주 등록한 품목 칩, 묶음 줄 날짜 칸·달력 버튼, 수량 직접 입력·빠른 칩(g·kg), 점 날짜 입력 후 등록 요청이 ISO
+- [ ] **오늘 메뉴 카드(중간)**: 접힌 카드(이유 줄·메뉴 종류·`조건보다 김`), 펼친 카드(재료 순서·`양 부족 가능`·장보기·요리했어요 버튼), 냉장고만 안내 카드
+- [ ] **활동 기록·관리 시트(낮음)**: 활동 기록 한국어 라벨·`되돌리기` 버튼, 보관 장소·분류 관리 `⋮` 메뉴
+- [ ] **발견한 문제 수정**: 잘림·화면 밖 버튼·누를 수 없는 버튼이 있으면 최소 수정
+- [ ] **테스트**: `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 161 등록(구현 전)** — 주요 화면(재고 줄·상세, 새 품목 등록 묶음 줄, 오늘 메뉴 카드, 활동 기록, 관리 시트) 글꼴 1.0·2.0 화면 테스트와 발견 문제 수정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 160 구현** — Robolectric(오프라인) + Compose UI 테스트 기반(`ui-test-junit4` 테스트 전용, 글꼴 배율 1.0·2.0 도우미·글자 잘림 확인, `@GraphicsMode(NATIVE)`)과 최근 화면 8곳(되돌리기 알림, 요리했어요 시트, 못 먹는 재료, 가족 구성원 방장·구성원, 비밀번호 시트, 빠른 선택 칩, 월간 리포트 달 이동, 장보기 행) 화면 테스트 20개 + 도우미 확인 1개. 글꼴 2.0에서 잘림·화면 밖 버튼 없음(고친 버그 없음). Android 971개 통과, 전체 실행 약 +11초. (`android/app/build.gradle.kts`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupportTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase160RecentScreensTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 160 등록(구현 전)** — 화면 테스트 기반(Robolectric + Compose UI 테스트, 글꼴 배율 1.0·2.0)과 최근 화면 확인. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 159 구현** — 장보기 안 산 목록·산 목록을 항목마다 지연 목록 한 칸(`itemsIndexed`, 키 `u-<id>`·`p-<id>`)으로 바꿔 최대 500개에서도 체크 하나에 목록 전체를 다시 배치하지 않고 톡백이 행마다 넘어감. 첫·끝 행 모서리·행 사이 구분선·구역 간격으로 예전 카드 모양 유지, 머리글·빈 목록·체크·수정·삭제·냉장고에 넣기 흐름 그대로, 행 콜백은 화면에서 한 번 만든 람다. Android 938개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase159Policies.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase159PoliciesTest.kt`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
