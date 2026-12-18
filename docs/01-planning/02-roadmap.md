@@ -1897,12 +1897,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **기록·확인(중간)**: 응답에 `route`(등급·이유·`rules`/`model`)를 남겨 Rust가 `usage_summary.breakdown`·로그에 기록, 진단 화면용 일별 등급 분포. Rust `fast` 경로도 부족 재료가 없으면 가격 조사를 건너뜀
 - [ ] **테스트**: 워커 `ruff`·`AI_MENU_MODE=stub pytest`(등급 규칙 표, 결정 모델 실패 시 규칙 대체, 가격 조사 분기, 등급 올리기 1회 상한), 서버 SQLite·PostgreSQL(`DECISION` 사용량·`route` 기록)
 
+### Phase 149: Phase 145 앱 연결 — 못 먹는 재료 설정 화면, 요리했어요 서버 기록, 서버 추천 이유 우선 (Android)
+2026-12-18 Phase 145 서버 기능을 앱에 연결합니다. 새 화면 Stitch 시안: `못 먹는 재료 (설정 하위 화면)` `30b344e24d65417dbb82d3d1a102c579`.
+- [ ] **못 먹는 재료 설정 화면(높음)**: 설정 → `못 먹는 재료`, 안내 카드·입력·추가·지우기 칩·`N / 20개`·예시 칩(실제 재료 이름: 새우·게·땅콩·호두·우유·밀가루·돼지고기)·저장, `GET/PUT /households/{id}/menu-preferences`, 오프라인·저장 실패 안내, 회전에도 편집 내용 유지. 추천 조건 창에 `못 먹는 재료 N개 적용 중` 한 줄과 바로가기
+- [ ] **요리했어요 서버 기록(중간)**: `이 메뉴로 요리했어요` 처리 뒤 `POST /households/{id}/menu-recommendations/{rid}/menus/{index}/cooked`(중복 방지 키) — 재료 처리와 별개로 실패해도 안내 없이 한 번 재시도 후 포기, 같은 날 이미 기록이면 조용히 성공
+- [ ] **서버 추천 이유 우선(낮음)**: 메뉴 `reason_line`이 있으면 그 값, 없으면(옛 결과) Phase 143·147 규칙
+- [ ] **테스트**: JVM 단위 테스트(목록 정리·검증·DTO), MockWebServer(GET/PUT·요리했어요 201/200), `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 149 등록(구현 전)** — Phase 145 앱 연결: 못 먹는 재료 설정 화면(Stitch 시안), 요리했어요 서버 기록, 서버 `reason_line` 우선. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 148 등록(구현 전)** — 사용자 제안: LangGraph 결정 노드(`route_decision`, 기본 규칙·선택 결정 모델)로 실행 등급(`lite`/`standard`/`deep`) 선택, 가격 조사를 검증 뒤 부족 재료가 있을 때만, 실패 시 한 등급 올리기 1회, `route` 기록. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 147 구현** — 요리했어요 `다시 시도`(및 앞선 시도가 연결 오류 뒤 동기화 못 한 경우)는 목록 동기화 먼저·실패하면 보내지 않고 `연결을 확인한 뒤 다시 시도해 주세요.`, 시트는 시작했을 때만 닫고 처리 중이면 `이미 처리 중이에요.`, 추천 이유 줄 D-day를 냉장고 품목 이름·`matched_item_id`로 찾고 짧은 AI 재료 이름 표시, 등록 기록 세션 세대로 로그아웃 뒤 늦은 쓰기 버림. Android 824개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase147Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase143Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/ItemRegistrationHistory.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 147 등록(구현 전)** — Phase 142~144 코드 검토 결과: Android 4건(요리했어요 재시도 중복 차감·시트 닫힘, 추천 이유 D-day, 로그아웃 뒤 등록 기록)은 Phase 147, 서버 매칭 오판·부족→보유 재매칭 보수화는 Phase 146 항목으로 추가. (`docs/01-planning/02-roadmap.md`)
