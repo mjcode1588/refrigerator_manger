@@ -1810,12 +1810,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 테스트(SQLite·PostgreSQL), 마이그레이션 이름 길이·순서
   - 결과: `phase141_indexes.rs` 2개(새 인덱스 존재·부분 인덱스 조건, 끝난 품목 목록·월별 통계 실행 계획), `media_uploads.rs` 정리 테스트에 detail·thumb로만 가리키는 키 유지 추가. 기존 마이그레이션 테스트(이름 32자 이하·처음부터 최신까지·두 번 실행) 통과. 서버 SQLite·PostgreSQL 각 398개 통과.
 
+### Phase 142: AI 추천 알고리즘 1 — 긴급도 점수 재고 정렬, 임박 재료 사용 서버 재계산·메뉴 재정렬, 재료 이름 정규화·동의어·부족 재료 재매칭 (서버)
+2026-12-18 AI 추천 품질 분석 결과입니다. 지금은 서버가 재고를 유통기한순으로 30개 잘라 넣고 결과 재료 이름을 다시 맞추는 일만 하고, 임박 재료 사용·반복 회피·제외 재료·개인화는 프롬프트 문구에 맡기거나 없음.
+- [ ] **긴급도 점수 재고 정렬(높음)**: 기한 지난 품목이 맨 앞 `최우선 재료`로 들어가고, 개봉 여부·냉동 보관을 보지 않음 → 묶음의 개봉일·보관 장소 유형을 함께 읽어 긴급도 점수(D-0~3 높음, 개봉 가산, 냉동 감산)로 정렬, 기한 지난 품목은 추천 재료에서 빼고 `확인 필요`로 따로 안내, 각 행에 `urgent`·`opened` 표시
+- [ ] **임박 재료 사용 서버 재계산·메뉴 재정렬(높음)**: `used_expiring_items`를 LLM이 쓴 값 그대로 저장하고 임박 재료를 많이 쓰는 메뉴를 앞으로 보내지 않음 → 실제로 맞춰진 냉장고 품목 중 임박(D≤3) 품목으로 다시 계산, 메뉴별 임박 사용 점수로 정렬(고른 재료 우선 정렬은 유지), 응답에 `expiring_used_count`(선택 필드)
+- [ ] **재료 이름 정규화·동의어·부족 재료 재매칭(높음)**: 양방향 부분 문자열 매칭이라 `파↔양파`·`고추↔고추장`이 잘못 연결되고, 동의어(계란/달걀 등)를 모르며, LLM이 부족이라고 한 재료가 냉장고에 있어도 장보기로 권함 → 새 모듈로 수식어 제거·동의어 표·경계 있는 부분 일치·금지 쌍, `matched_item_id`도 이름 유사성 확인, 일반 모드에서도 부족 재료를 냉장고와 다시 맞춰 보유로 옮기고 비용 합계 재계산, 기본 양념에 굴소스·맛술·올리고당·깨 추가
+- [ ] **테스트**: 서버 테스트(SQLite·PostgreSQL), 정렬·재계산·매칭 표 기반 단위 테스트
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 142 등록(구현 전)** — AI 추천 알고리즘 1: 긴급도 점수 재고 정렬(기한 지난 품목 분리), 임박 재료 사용 서버 재계산·메뉴 재정렬, 재료 이름 정규화·동의어·부족 재료 재매칭. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-16**: **Phase 141 구현** — 미사용 업로드 정리 후보 조회 `NOT EXISTS` 두 개, 마이그레이션 `0018_add_items_finished_ix`(끝난 품목 목록·월별 통계 식 인덱스 `ix_items_household_status_finished`, AI 진행 중 작업 부분 인덱스 `ix_menu_recommendations_running`), 장소 하위까지 삭제 시 품목 잠금·삭제에 가구 조건. 서버 SQLite·PostgreSQL 각 398개 통과. (`server/src/services/media.rs`, `server/src/routes/locations.rs`, `server/src/db/migrate.rs`, `server/migrations/{postgres,sqlite}/0018_add_items_finished_ix.sql`, `server/tests/phase141_indexes.rs`, `server/tests/media_uploads.rs`, `docs/02-architecture/03-database-erd.md`, `docs/04-guides/01-backend-setup.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-16**: **Phase 141 등록(구현 전)** — DB 인덱스·쿼리 점검: 미사용 업로드 정리 `NOT EXISTS`, 끝난 품목 목록·월별 통계 인덱스(마이그레이션 `0018`), AI 진행 중 작업 부분 인덱스, 장소 삭제 가구 조건. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-16**: **Phase 140 구현** — 등록 중 앱이 종료돼 되살린 초안은 `직전 등록이 끝났는지 냉장고에서 확인한 뒤 다시 등록하세요.` 안내·등록 중복 방지 키(10분 안) 복원, Phase 116 추가 창은 결과를 기다리다 종료됐으면 `직전 저장이 끝났는지 확인한 뒤 다시 저장하세요.`, 품목 수정 시트 기준값 `rememberSaveable`(`ItemEditFieldsSaver`)·저장 추적(`item-update:<id>`), AI 공유 사본 경로 복원·정리, 사진 빠짐 안내, 이름 수정 창·폐기 확인·장소 삭제 두 번째 확인·건너뛰기 확인 `rememberSaveable`. Android 770개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase140Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase116Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase94Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditRequest.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/SaveResultEffect.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/AiItemImportSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase140PoliciesTest.kt`, `docs/03-features/02-storage-and-inventory.md`, `docs/04-guides/03-testing-strategy.md`)
