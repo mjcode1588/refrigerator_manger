@@ -485,6 +485,35 @@ data class RecommendedMenuDto(
     @SerialName("missing_ingredients") val missingIngredients: List<MissingIngredientDto> = emptyList(),
     @SerialName("estimated_missing_cost_nearby_krw") val estimatedMissingCostNearbyKrw: Int? = null,
     @SerialName("estimated_missing_cost_online_krw") val estimatedMissingCostOnlineKrw: Int? = null,
+    // Phase 149: Phase 145 서버가 만든 추천 이유(최대 40자, 옛 결과·구버전 서버는 없음)
+    @SerialName("reason_line") val reasonLine: String? = null,
+)
+
+/** Phase 149: `GET/PUT /households/{id}/menu-preferences` 응답(Phase 145). */
+@Serializable
+data class MenuPreferencesDto(
+    @SerialName("avoid_ingredients") val avoidIngredients: List<String> = emptyList(),
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+/** Phase 149: `PUT /households/{id}/menu-preferences` 본문. */
+@Serializable
+data class UpdateMenuPreferencesRequestDto(
+    @SerialName("avoid_ingredients") val avoidIngredients: List<String>,
+)
+
+/** Phase 149: `POST .../menu-recommendations/{rid}/menus/{index}/cooked` 응답(새 기록 `201`, 같은 날 이미 기록 `200`). */
+@Serializable
+data class MenuCookedEventDto(
+    val id: Long,
+    @SerialName("household_id") val householdId: Long,
+    @SerialName("recommendation_id") val recommendationId: Long,
+    @SerialName("menu_index") val menuIndex: Int,
+    @SerialName("menu_title") val menuTitle: String = "",
+    @SerialName("cooked_by") val cookedBy: Long? = null,
+    @SerialName("cooked_by_nickname") val cookedByNickname: String? = null,
+    @SerialName("cooked_at") val cookedAt: String? = null,
+    @SerialName("already_recorded") val alreadyRecorded: Boolean = false,
 )
 
 @Serializable

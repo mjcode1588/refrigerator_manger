@@ -155,6 +155,23 @@ data class RecommendedMenu(
     val youtubeTitle: String? = null,
     /** Phase 143: 서버가 다시 센 임박 재료 사용 수(Phase 142). 없으면 `null`. */
     val expiringUsedCount: Int? = null,
+    /** Phase 149: 서버가 만든 추천 이유(Phase 145 `reason_line`). 없으면 `null`(앱이 직접 조합). */
+    val reasonLine: String? = null,
+)
+
+/** Phase 149: 가구 못 먹는 재료(Phase 145 `menu-preferences`). [updatedAt] 은 서버 UTC 시각(저장 전이면 `null`). */
+data class MenuPreferences(
+    val avoidIngredients: List<String>,
+    val updatedAt: String?,
+)
+
+/** Phase 149: `요리했어요` 서버 기록 결과. [alreadyRecorded] 면 같은 KST 날짜에 이미 기록됨(성공으로 본다). */
+data class MenuCookedRecord(
+    val id: Long,
+    val recommendationId: Long,
+    val menuIndex: Int,
+    val menuTitle: String,
+    val alreadyRecorded: Boolean,
 )
 
 data class AiMenuStatus(

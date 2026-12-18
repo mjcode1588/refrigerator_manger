@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.NoMeals
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
@@ -185,6 +186,9 @@ fun FamilyAndSettingsScreen(
     isLoggingOut: Boolean = false,
     onConfirmLogoutDiscardingPending: () -> Unit = {},
     onCancelLogoutWithPending: () -> Unit = {},
+    // Phase 149: `못 먹는 재료` 하위 화면 열기와 지금 저장된 개수(모르면 null)
+    avoidIngredientCount: Int? = null,
+    onOpenAvoidIngredients: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val displayName = nickname?.takeIf { it.isNotBlank() } ?: "사용자"
@@ -465,6 +469,26 @@ fun FamilyAndSettingsScreen(
                         title = "동네 · 단골 마트",
                         meta = regionName?.takeIf { it.isNotBlank() } ?: "미설정",
                         onClick = { showRegionSheet = true },
+                    ),
+                ),
+            )
+        }
+
+        // Phase 149: AI 메뉴 추천 — 못 먹는 재료(하위 화면)
+        item {
+            SettingsMenuGroupCard(
+                title = "AI 메뉴 추천",
+                modifier = Modifier.padding(horizontal = 16.dp),
+                rows = listOf(
+                    SettingsMenuRowData(
+                        icon = Icons.Outlined.NoMeals,
+                        title = "못 먹는 재료",
+                        meta = when {
+                            avoidIngredientCount == null -> null
+                            avoidIngredientCount > 0 -> "${avoidIngredientCount}개"
+                            else -> "미설정"
+                        },
+                        onClick = onOpenAvoidIngredients,
                     ),
                 ),
             )

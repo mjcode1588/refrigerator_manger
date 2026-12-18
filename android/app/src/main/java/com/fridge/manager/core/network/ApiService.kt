@@ -323,6 +323,27 @@ interface ApiService {
         @Body body: AddMissingToShoppingRequestDto,
     ): AddMissingToShoppingResponseDto
 
+    /** Phase 149: 가구 못 먹는 재료(Phase 145). */
+    @GET("households/{householdId}/menu-preferences")
+    suspend fun getMenuPreferences(
+        @Path("householdId") householdId: Long,
+    ): MenuPreferencesDto
+
+    @PUT("households/{householdId}/menu-preferences")
+    suspend fun updateMenuPreferences(
+        @Path("householdId") householdId: Long,
+        @Body body: UpdateMenuPreferencesRequestDto,
+    ): MenuPreferencesDto
+
+    /** Phase 149: `이 메뉴로 요리했어요` 서버 기록(본문 없음, [menuIndex]는 서버 `menus` 배열 위치, 0부터). */
+    @POST("households/{householdId}/menu-recommendations/{recommendationId}/menus/{menuIndex}/cooked")
+    suspend fun recordMenuCooked(
+        @Path("householdId") householdId: Long,
+        @Path("recommendationId") recommendationId: Long,
+        @Path("menuIndex") menuIndex: Int,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
+    ): MenuCookedEventDto
+
     @POST("diagnostics/reports")
     suspend fun submitDiagnosticReport(
         @Body body: CreateDiagnosticReportRequest,

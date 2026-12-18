@@ -688,6 +688,13 @@ cd server && cargo test
 - **실행**: Android `gradle -p android testDebugUnitTest`(824개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 시트가 오프라인·처리 중에 닫히지 않는지, 동기화 실패 스낵바 `다시 시도`는 실기기 확인(Compose UI 테스트 의존성 없음).
 
+### 3.67 Phase 145 앱 연결 테스트 (Phase 149, `src/test`)
+
+- **`Phase149PoliciesTest`(23개, 순수 JVM)**: `AvoidIngredients`(앞뒤 공백·빈 값·대소문자 무시 중복 정리와 순서, 정리 뒤 20개 한도·`최대 20개까지 적을 수 있어요`, 50자·줄바꿈 검사, 추가 — 빈 입력·중복·너무 김·가득 참, 대소문자 무시 지우기, 예시 칩 숨김, `N / 20개`, 바뀜 확인·`저장` 켜짐 조건, 저장 문자열 왕복, `마지막 수정: 12월 18일` KST 날짜(자정 넘김·연말)·없거나 읽지 못하면 숨김), `AvoidIngredientsConditionLine`, `AvoidIngredientsState.savedFor`(다른 가구 값 숨김), `422` `avoid_ingredients` 검증 문구, `MenuReasonText`(서버 `reason_line` 우선·없거나 빈 값이면 Phase 143·147 줄), DTO `reason_line` 매핑, `CookedMenuIndex`(정렬된 목록을 넘겨도 서버 위치·같은 값 메뉴는 객체로 구분), `CookedMenuRecordRequest`(키 한 번), `CookedMenuRecordPolicy`(한 번만 다시, 404·400은 포기).
+- **`Phase149RepositoryTest`(7개, Robolectric + MockWebServer, 3.56절과 같은 `127.0.0.1` 바인딩)**: 실제 `FridgeRepository`로 `GET /menu-preferences`(목록·`updated_at`, 저장 전 `null`), `PUT` 본문 `{"avoid_ingredients":[...]}`·서버 정리 목록 반환, `422` 검증 문구, `POST .../menus/{index}/cooked` `201`(본문 없음·`Idempotency-Key` 전송)·`200 already_recorded`(성공, 같은 키)·`404` 예외.
+- **실행**: Android `gradle -p android testDebugUnitTest`(854개)·`assembleDebug`.
+- 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 하위 화면 회전·프로세스 종료 뒤 편집 유지, 나가기 확인, 조건 창 바로가기는 실기기 확인(Compose UI 테스트 의존성 없음).
+
 ---
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
@@ -767,6 +774,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 149 반영(Android)** — 3.67절 신설(`Phase149PoliciesTest` 23개: 못 먹는 재료 정리·한도·바뀜 확인·KST 날짜·422 문구, 서버 추천 이유 우선·DTO, 요리했어요 서버 메뉴 위치·키·다시 시도 판정, `Phase149RepositoryTest` 7개: MockWebServer `GET/PUT /menu-preferences`·요리했어요 `201`/`200`·`Idempotency-Key`). Android 854개.
 - **2026-12-18**: **Phase 147 반영(Android)** — 3.64절 신설(`Phase147PoliciesTest` 14개: 요리했어요 다시 시도 전 동기화 판정, 추천 이유 냉장고 품목 이름·`matched_item_id` D-day 찾기, 등록 기록 세션 세대 확인·잠금). Android 824개 통과. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase147PoliciesTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 144 반영(Android)** — 3.62절 신설(`Phase144PoliciesTest` 17개: 이 메뉴로 요리했어요 줄 만들기·정렬·양념 제외, 기본 다 씀/일부 씀·남은 양 스테퍼 범위, 남은 양 차이 계산, 결과 문구, 자주 등록한 품목 순위·이름 묶기·최대 8개·기록 보관, 칩 채우기, 냉장고에 넣기 기본 장소·품목별 요청·지난 날짜). 전체 `testDebugUnitTest` 810개 통과, `assembleDebug` 성공. (`android/app/src/test/java/com/fridge/manager/ui/main/Phase144PoliciesTest.kt`)
 - **2026-12-18**: **Phase 145 반영** — 3.63절 신설(`menu_history.rs` 단위 9개: 이름 겹침·반복 회피 정렬·못 먹는 재료 합치기·제외 매칭·이유 줄·프롬프트 규칙, `menu_preferences.rs` 단위 1개, `phase145_ai_algorithm2.rs` 통합 9개: 못 먹는 재료 API 검증·권한, 제외·안내·모두 빠지면 `NO_MENU_FOUND`, 반복 회피, `reason_line`, 프롬프트, 요리했어요 기록 하루 한 번·권한·중복 방지 키, 180일 정리, 마이그레이션 `0019`). 서버 SQLite·PostgreSQL 각 434개 통과.

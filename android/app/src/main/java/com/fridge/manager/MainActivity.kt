@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Spacer
@@ -110,6 +111,7 @@ import androidx.lifecycle.lifecycleScope
 import com.fridge.manager.ui.main.MainViewModel
 import com.fridge.manager.ui.main.AfterRegisterNavigation
 import com.fridge.manager.ui.screens.AuthOnboardingScreen
+import com.fridge.manager.ui.screens.AvoidIngredientsScreen
 import com.fridge.manager.ui.screens.FamilyAndSettingsScreen
 import com.fridge.manager.ui.screens.AddItemScreen
 import com.fridge.manager.ui.screens.InventoryScreen
@@ -606,6 +608,18 @@ class MainActivity : ComponentActivity() {
                     isOnboarding -> 1
                     else -> 2
                 }
+                // Phase 149: `못 먹는 재료` 하위 화면 열림(회전·프로세스 종료 뒤에도 유지)과 가구 못 먹는 재료
+                var showAvoidIngredients by rememberSaveable { mutableStateOf(false) }
+                val avoidIngredientsState by vm.avoidIngredients.collectAsStateWithLifecycle()
+                val avoidIngredientCount = avoidIngredientsState.savedFor(householdId)?.avoidIngredients?.size
+                LaunchedEffect(householdId, selectedTab, rootStage) {
+                    if (rootStage == 2 && householdId != null && (selectedTab == TAB_MENU || selectedTab == TAB_ALL)) {
+                        vm.loadAvoidIngredients()
+                    }
+                }
+                LaunchedEffect(rootStage) {
+                    if (rootStage != 2) showAvoidIngredients = false
+                }
                 // 이 화면에서 고른 오늘 메뉴 추천 칩(가구별, 탭을 옮겨도 유지)
                 var selectedMenuRecommendationId by remember(householdId) { mutableStateOf<Long?>(null) }
                 var hasRequestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
@@ -711,6 +725,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     } else {
+                        Box(Modifier.fillMaxSize()) {
                         Scaffold(
                             containerColor = FreshKitchenColors.CanvasBackground,
                             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -1082,8 +1097,15 @@ class MainActivity : ComponentActivity() {
                                             savedConditions = savedMenuConditions,
                                             onSaveConditions = vm::saveMenuConditions,
                                             onGoToAddItem = { selectedTab = TAB_ADD },
-                                            onApplyCookedUsage = vm::applyCookedUsage,
+                                            onApplyCookedUsage = { ref, actions ->
+                                                vm.applyCookedUsage(
+                                                    actions = actions,
+                                                    cookedMenu = ref.takeIf { it.menuIndex >= 0 },
+                                                )
+                                            },
                                             isApplyingCookedUsage = isApplyingCookedUsage,
+                                            avoidIngredientCount = avoidIngredientCount,
+                                            onOpenAvoidIngredients = { showAvoidIngredients = true },
                                         )
                                         else -> FamilyAndSettingsScreen(
                                             nickname = nickname,
@@ -1138,12 +1160,30 @@ class MainActivity : ComponentActivity() {
                                             isLoggingOut = isLoggingOut,
                                             onConfirmLogoutDiscardingPending = vm::confirmLogoutDiscardingPending,
                                             onCancelLogoutWithPending = vm::cancelLogoutWithPending,
+                                            avoidIngredientCount = avoidIngredientCount,
+                                            onOpenAvoidIngredients = { showAvoidIngredients = true },
                                         )
                                     }
                                     }
                                 }
                             }
                             }
+                        }
+                        // Phase 149: 설정 하위 화면 `못 먹는 재료` — 탭 화면 위에 덮어 열어 탭의 입력 상태를 그대로 둔다
+                        if (showAvoidIngredients) {
+                            AvoidIngredientsScreen(
+                                householdId = householdId,
+                                state = avoidIngredientsState,
+                                onLoad = { force -> vm.loadAvoidIngredients(force) },
+                                onSave = vm::saveAvoidIngredients,
+                                onClearError = vm::clearAvoidIngredientsError,
+                                onClose = {
+                                    showAvoidIngredients = false
+                                    // 돌아오면 조건 창 한 줄이 최신 값이 되게 다시 받는다
+                                    vm.loadAvoidIngredients(force = true)
+                                },
+                            )
+                        }
                         }
                     }
                 }

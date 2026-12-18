@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AddShoppingCart
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -106,7 +107,10 @@ import com.fridge.manager.ui.main.AvailableIngredientOrder
 import com.fridge.manager.ui.main.ExpiringStrip
 import com.fridge.manager.ui.main.MenuConditionDefaults
 import com.fridge.manager.ui.main.MenuGenerateGate
-import com.fridge.manager.ui.main.MenuReasonLine
+import com.fridge.manager.ui.main.AvoidIngredientsConditionLine
+import com.fridge.manager.ui.main.CookedMenuIndex
+import com.fridge.manager.ui.main.CookedMenuRef
+import com.fridge.manager.ui.main.MenuReasonText
 import com.fridge.manager.ui.main.ReasonInventoryItem
 import com.fridge.manager.ui.main.SavedMenuConditions
 import androidx.core.content.ContextCompat
@@ -190,8 +194,12 @@ fun TodayMenuScreen(
     onGoToAddItem: () -> Unit = {},
     // Phase 144: `이 메뉴로 요리했어요` — 체크한 재료를 한 번에 사용 처리(진행 중이면 버튼을 막음)
     // Phase 147: 시작했으면 `true`(그때만 시트를 닫음). 오프라인·처리 중이면 `false`(안내만, 시트 유지)
-    onApplyCookedUsage: (List<CookedUsageAction>) -> Boolean = { false },
+    // Phase 149: 첫 인자는 서버에 `요리했어요`로 기록할 추천·메뉴(서버 `menus` 위치)
+    onApplyCookedUsage: (CookedMenuRef, List<CookedUsageAction>) -> Boolean = { _, _ -> false },
     isApplyingCookedUsage: Boolean = false,
+    // Phase 149: 조건 창 `못 먹는 재료 N개 적용 중`(모르면 null)과 설정 하위 화면 바로가기
+    avoidIngredientCount: Int? = null,
+    onOpenAvoidIngredients: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -879,6 +887,8 @@ fun TodayMenuScreen(
                             key("${rec.id}_${index}_${menu.title}") {
                                 RecommendedMenuCard(
                                     recommendationId = rec.id,
+                                    // Phase 149: 화면 순서가 아니라 서버 `menus` 위치로 기록한다
+                                    serverMenuIndex = CookedMenuIndex.serverIndexOf(rec.menus, menu),
                                     menu = menu,
                                     fridgeOnly = rec.fridgeOnly,
                                     expanded = expandedMenuIndex == index,
@@ -1079,6 +1089,35 @@ fun TodayMenuScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                // Phase 149: 가구 못 먹는 재료 한 줄 — 누르면 창을 닫고 설정 하위 화면으로
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(FreshKitchenShapes.Control)
+                        .clickable(role = Role.Button, onClickLabel = "못 먹는 재료 설정 열기") {
+                            showConditionSheet = false
+                            onOpenAvoidIngredients()
+                        }
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val hasAvoid = (avoidIngredientCount ?: 0) > 0
+                    Text(
+                        text = AvoidIngredientsConditionLine.text(avoidIngredientCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (hasAvoid) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (hasAvoid) FreshKitchenColors.TextPrimary else FreshKitchenColors.Primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
                 // Phase 143: 고급 설정(GPS·동네·AI 엔진)은 접어 둔다
                 Row(
                     modifier = Modifier
@@ -1222,6 +1261,7 @@ private fun RecommendationMetaHeader(rec: MenuRecommendation) {
 @Composable
 private fun RecommendedMenuCard(
     recommendationId: Long,
+    serverMenuIndex: Int?,
     menu: RecommendedMenu,
     fridgeOnly: Boolean,
     expanded: Boolean,
@@ -1231,7 +1271,7 @@ private fun RecommendedMenuCard(
     onAddMissingToShopping: (Long, String, List<MissingIngredient>, () -> Unit) -> Unit,
     isAddingMissing: Boolean,
     activeItems: List<FoodItem>,
-    onApplyCookedUsage: (List<CookedUsageAction>) -> Boolean,
+    onApplyCookedUsage: (CookedMenuRef, List<CookedUsageAction>) -> Boolean,
     isApplyingCookedUsage: Boolean,
 ) {
     // Phase 144: 사용 처리 시트 열림(회전 뒤에도 유지)
@@ -1244,7 +1284,9 @@ private fun RecommendedMenuCard(
             onDismiss = { showCookedSheet = false },
             onApply = { actions ->
                 // Phase 147: 시작하지 못했으면(오프라인·이미 처리 중) 고른 내용이 사라지지 않게 시트를 그대로 둔다
-                if (onApplyCookedUsage(actions)) showCookedSheet = false
+                // Phase 149: 서버 위치를 모르면(-1) 기록은 건너뛰고 재료 처리만 한다
+                val ref = CookedMenuRef(recommendationId, serverMenuIndex ?: -1)
+                if (onApplyCookedUsage(ref, actions)) showCookedSheet = false
             },
         )
     }
@@ -1256,7 +1298,8 @@ private fun RecommendedMenuCard(
     val summary = remember(menu, fridgeOnly) { TodayMenuLogic.menuCardSummary(menu, fridgeOnly) }
     // Phase 143: 왜 이 메뉴인지 — `임박 재료 활용 · 두부 D-1, 우유 D-2`
     // Phase 147: 서버 이름은 냉장고 품목 이름이라 냉장고 품목 이름·D-day 로 찾는다
-    val reasonLine = remember(menu, activeItems) { MenuReasonLine.build(menu, ReasonInventoryItem.from(activeItems)) }
+    // Phase 149: 서버 `reason_line`이 있으면 그 값(옛 결과는 위 규칙)
+    val reasonLine = remember(menu, activeItems) { MenuReasonText.of(menu, ReasonInventoryItem.from(activeItems)) }
     val sortedAvailable = remember(menu.availableIngredients) { AvailableIngredientOrder.sort(menu.availableIngredients) }
     // 접어도 체크 상태가 유지되도록 카드 수준에서 보관
     val selectedMap = remember(recommendationId, menu.title, menu.missingIngredients) {

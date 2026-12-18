@@ -55,6 +55,8 @@ import com.fridge.manager.core.network.ItemDto
 import com.fridge.manager.core.network.JoinHouseholdRequest
 import com.fridge.manager.core.network.LocationNodeDto
 import com.fridge.manager.core.network.LoginRequest
+import com.fridge.manager.core.network.MenuPreferencesDto
+import com.fridge.manager.core.network.UpdateMenuPreferencesRequestDto
 import com.fridge.manager.core.network.MenuRecommendationDto
 import com.fridge.manager.core.network.MenuRecommendationRequestDto
 import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
@@ -102,6 +104,8 @@ import com.fridge.manager.domain.model.FeatureRequestItem
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
+import com.fridge.manager.domain.model.MenuCookedRecord
+import com.fridge.manager.domain.model.MenuPreferences
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.MonthlyItemStats
@@ -1587,6 +1591,37 @@ class FridgeRepository @Inject constructor(
 
     private fun MenuRecommendationDto.toDomain() = toMenuRecommendationDomain()
 
+    /** Phase 149: 가구 못 먹는 재료 읽기. */
+    suspend fun getMenuPreferences(householdId: Long): MenuPreferences =
+        apiService.getMenuPreferences(householdId).toMenuPreferencesDomain()
+
+    /** Phase 149: 가구 못 먹는 재료 저장(목록 전체를 바꿈). 서버가 정리한 목록을 돌려준다. */
+    suspend fun updateMenuPreferences(householdId: Long, avoidIngredients: List<String>): MenuPreferences =
+        apiService.updateMenuPreferences(
+            householdId = householdId,
+            body = UpdateMenuPreferencesRequestDto(avoidIngredients = avoidIngredients),
+        ).toMenuPreferencesDomain()
+
+    /**
+     * Phase 149: `이 메뉴로 요리했어요` 서버 기록. [menuIndex] 는 서버 `menus` 배열 위치(0부터).
+     * 새 기록 `201`, 같은 KST 날짜에 이미 기록이면 `200`(`already_recorded`) — 둘 다 성공.
+     */
+    suspend fun recordMenuCooked(
+        householdId: Long,
+        recommendationId: Long,
+        menuIndex: Int,
+        idempotencyKey: String?,
+    ): MenuCookedRecord {
+        val dto = apiService.recordMenuCooked(householdId, recommendationId, menuIndex, idempotencyKey)
+        return MenuCookedRecord(
+            id = dto.id,
+            recommendationId = dto.recommendationId,
+            menuIndex = dto.menuIndex,
+            menuTitle = dto.menuTitle,
+            alreadyRecorded = dto.alreadyRecorded,
+        )
+    }
+
     suspend fun submitDiagnosticReport(
         request: CreateDiagnosticReportRequest,
     ): CreateDiagnosticReportResponse = withTimeout(10_000L) {
@@ -1683,6 +1718,7 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
             youtubeUrl = menu.youtubeUrl?.trim()?.takeIf { it.isNotEmpty() },
             youtubeVideoId = menu.youtubeVideoId?.trim()?.takeIf { it.isNotEmpty() },
             youtubeTitle = menu.youtubeTitle?.trim()?.takeIf { it.isNotEmpty() },
+            reasonLine = menu.reasonLine?.trim()?.takeIf { it.isNotEmpty() },
         )
     },
     createdAt = createdAt,
@@ -1691,6 +1727,12 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
     selectedItemNames = selectedItemNames.orEmpty(),
     fallbackNotice = fallbackNotice?.trim()?.takeIf { it.isNotEmpty() },
     usageSummary = usageSummary?.toAiUsageSummaryDomain(),
+)
+
+/** Phase 149: 못 먹는 재료 응답 → 도메인. */
+internal fun MenuPreferencesDto.toMenuPreferencesDomain() = MenuPreferences(
+    avoidIngredients = avoidIngredients,
+    updatedAt = updatedAt?.trim()?.takeIf { it.isNotEmpty() },
 )
 
 internal fun PriceOptionDto.toPriceOptionDomain() = PriceOption(

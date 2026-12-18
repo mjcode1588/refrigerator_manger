@@ -58,6 +58,8 @@ object ValidationErrorMessages {
         "month" to "월",
         "within_days" to "기간",
         "household_id" to "가구",
+        // Phase 149
+        "avoid_ingredients" to "못 먹는 재료",
     )
 
     private val LENGTH_BOUND = Regex("""at (?:least|most) (\d+)""")

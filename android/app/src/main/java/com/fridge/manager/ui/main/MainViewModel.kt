@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -266,6 +267,11 @@ class MainViewModel @Inject constructor(
      */
     @Volatile
     private var cookedUsageUnsynced = false
+
+    /** Phase 149: 가구 못 먹는 재료(설정 화면·추천 조건 창 한 줄). 지금 가구 값만 들고 있다. */
+    private val _avoidIngredients = MutableStateFlow(AvoidIngredientsState())
+    val avoidIngredients: StateFlow<AvoidIngredientsState> = _avoidIngredients.asStateFlow()
+    private var avoidLoadJob: Job? = null
 
     /**
      * Phase 147: 쓰기 시작 시점의 세션 세대를 받아 두고, 그사이 로그아웃으로 기록을 지웠으면(세대가 바뀜) 쓰지 않는다.
@@ -3103,6 +3109,107 @@ class MainViewModel @Inject constructor(
         )
     }
 
+    /**
+     * Phase 149: `요리했어요` 서버 기록 — 안내 없이 보내고, 실패하면 한 번만 다시 보낸 뒤 포기한다(기록만 남김).
+     * 같은 날 이미 기록(`already_recorded`)도 성공이다. 같은 키라 다시 보내도 두 번 기록되지 않는다.
+     */
+    private fun recordMenuCookedQuietly(householdId: Long, request: CookedMenuRecordRequest) {
+        viewModelScope.launch {
+            for (attempt in 0 until CookedMenuRecordPolicy.MAX_ATTEMPTS) {
+                val result = runCatchingCancellable {
+                    repository.recordMenuCooked(
+                        householdId = householdId,
+                        recommendationId = request.ref.recommendationId,
+                        menuIndex = request.ref.menuIndex,
+                        idempotencyKey = request.idempotencyKey,
+                    )
+                }
+                if (result.isSuccess) return@launch
+                val err = result.exceptionOrNull()
+                val code = (err as? HttpException)?.code()
+                if (!CookedMenuRecordPolicy.shouldRetry(attempt, code)) {
+                    runCatching { Log.w(TAG_PHASE149, "menu cooked record gave up: ${err?.javaClass?.simpleName} $code") }
+                    return@launch
+                }
+                delay(CookedMenuRecordPolicy.RETRY_DELAY_MS)
+            }
+        }
+    }
+
+    /**
+     * Phase 149: 지금 가구의 못 먹는 재료를 받는다. [force] 가 아니면 이미 받은 값이 있을 때 다시 받지 않는다
+     * (추천 조건 창). 설정 화면을 열거나 다시 시도할 때는 [force].
+     */
+    fun loadAvoidIngredients(force: Boolean = false) {
+        viewModelScope.launch {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+            val current = _avoidIngredients.value
+            if (!force && current.savedFor(hhId) != null) return@launch
+            if (current.householdId == hhId && current.isLoading) return@launch
+            avoidLoadJob?.cancel()
+            _avoidIngredients.value = if (current.householdId == hhId) {
+                current.copy(isLoading = true, loadError = null)
+            } else {
+                AvoidIngredientsState(householdId = hhId, isLoading = true)
+            }
+            avoidLoadJob = viewModelScope.launch {
+                val result = runCatchingCancellable { repository.getMenuPreferences(hhId) }
+                _avoidIngredients.update { st ->
+                    if (st.householdId != hhId) return@update st
+                    result.fold(
+                        onSuccess = { st.copy(saved = it, isLoading = false, loadError = null) },
+                        onFailure = { st.copy(isLoading = false, loadError = readableError(it, AvoidIngredients.LOAD_FAILED_MESSAGE)) },
+                    )
+                }
+            }
+        }
+    }
+
+    /** Phase 149: 못 먹는 재료 저장. 실패하면 편집 내용은 화면에 그대로 두고 문구만 보인다. */
+    fun saveAvoidIngredients(list: List<String>) {
+        val cleaned = AvoidIngredients.normalize(list)
+        AvoidIngredients.validate(cleaned)?.let { msg ->
+            _avoidIngredients.update { it.copy(saveError = msg) }
+            return
+        }
+        if (_avoidIngredients.value.isSaving) return
+        if (OfflineWriteGuard.blockMessage(isOnline.value) != null) {
+            _avoidIngredients.update { it.copy(saveError = NetworkErrorMessages.OFFLINE) }
+            return
+        }
+        viewModelScope.launch {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+            if (_avoidIngredients.value.householdId != hhId) {
+                _avoidIngredients.value = AvoidIngredientsState(householdId = hhId)
+            }
+            _avoidIngredients.update { it.copy(isSaving = true, saveError = null) }
+            val result = runCatchingCancellable { repository.updateMenuPreferences(hhId, cleaned) }
+            _avoidIngredients.update { st ->
+                if (st.householdId != hhId) return@update st
+                result.fold(
+                    onSuccess = {
+                        st.copy(saved = it, isSaving = false, saveError = null, loadError = null, saveSeq = st.saveSeq + 1)
+                    },
+                    onFailure = { err ->
+                        val text = if (err is HttpException && err.code() == 422) {
+                            readableError(err, AvoidIngredients.SAVE_FAILED_MESSAGE)
+                        } else {
+                            NetworkErrorMessages.forConnectivity(err)?.let { "$it ${AvoidIngredients.SAVE_FAILED_MESSAGE}" }
+                                ?: AvoidIngredients.SAVE_FAILED_MESSAGE
+                        }
+                        st.copy(isSaving = false, saveError = text)
+                    },
+                )
+            }
+            if (result.isSuccess) _message.value = AvoidIngredients.SAVED_MESSAGE
+        }
+    }
+
+    /** Phase 149: 저장 실패 문구를 지운다(입력을 다시 고치기 시작할 때). */
+    fun clearAvoidIngredientsError() {
+        _avoidIngredients.update { it.copy(saveError = null) }
+    }
+
     /** Phase 84: 화면이 방금 완료된 추천으로 한 번 전환한 뒤 부른다(탭에 다시 들어와도 고른 추천을 바꾸지 않게). */
     fun consumeLatestCompletedMenuRecommendation() {
         _latestCompletedMenuRecommendationId.value = null
@@ -3122,6 +3229,20 @@ class MainViewModel @Inject constructor(
         actions: List<CookedUsageAction>,
         onResult: (CookedUsageOutcome) -> Unit = {},
         isRetry: Boolean = false,
+        cookedMenu: CookedMenuRef? = null,
+    ): Boolean = applyCookedUsageWithRecord(
+        actions = actions,
+        onResult = onResult,
+        isRetry = isRetry,
+        // Phase 149: 중복 방지 키는 처리 하나에 한 번 만든다(동기화 실패 뒤 `다시 시도`에도 같은 키)
+        record = cookedMenu?.let { CookedMenuRecordRequest.create(it) },
+    )
+
+    private fun applyCookedUsageWithRecord(
+        actions: List<CookedUsageAction>,
+        onResult: (CookedUsageOutcome) -> Unit,
+        isRetry: Boolean,
+        record: CookedMenuRecordRequest?,
     ): Boolean {
         if (actions.isEmpty()) return false
         if (offlineBlocked()) return false
@@ -3131,7 +3252,9 @@ class MainViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
-                val outcome = applyCookedUsageNow(actions, isRetry) ?: return@launch
+                val outcome = applyCookedUsageNow(actions, isRetry, record) ?: return@launch
+                // Phase 149: 재료 처리 결과와 상관없이 서버에 `요리했어요`를 조용히 기록한다(처리 하나에 한 번)
+                record?.let { req -> tokenStorage.getCurrentHouseholdId()?.let { recordMenuCookedQuietly(it, req) } }
                 onResult(outcome)
                 if (outcome.failed.isEmpty()) {
                     _message.value = outcome.message
@@ -3148,7 +3271,11 @@ class MainViewModel @Inject constructor(
         return true
     }
 
-    private suspend fun applyCookedUsageNow(actions: List<CookedUsageAction>, isRetry: Boolean): CookedUsageOutcome? {
+    private suspend fun applyCookedUsageNow(
+        actions: List<CookedUsageAction>,
+        isRetry: Boolean,
+        record: CookedMenuRecordRequest? = null,
+    ): CookedUsageOutcome? {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return null
         if (CookedUsageRetryPolicy.mustSyncFirst(isRetry, cookedUsageUnsynced)) {
             // Phase 147: 기기 수량이 서버와 같다고 확인되기 전에는 차이를 계산하지 않는다
@@ -3156,7 +3283,8 @@ class MainViewModel @Inject constructor(
             if (!synced) {
                 cookedUsageUnsynced = true
                 _retryPrompt.value = RetryPrompt(++retryPromptSeq, CookedUsageRetryPolicy.SYNC_FAILED_MESSAGE) {
-                    applyCookedUsage(actions, isRetry = true)
+                    // Phase 149: 아직 보내지 못한 `요리했어요` 기록은 같은 키로 이어서 보낸다
+                    applyCookedUsageWithRecord(actions, onResult = {}, isRetry = true, record = record)
                 }
                 return null
             }
@@ -3339,6 +3467,9 @@ class MainViewModel @Inject constructor(
         _householdRecheck.value = HouseholdRecheckState.Idle
         pendingMenuRecommendation.clearAll()
         cookedUsageUnsynced = false
+        // Phase 149: 못 먹는 재료도 지운다(다른 계정에 이어지지 않게)
+        avoidLoadJob?.cancel()
+        _avoidIngredients.value = AvoidIngredientsState()
         // Phase 144: 등록 기록도 지운다(다른 계정에 칩·지난번 장소가 이어지지 않게)
         runCatchingCancellable { withContext(Dispatchers.IO) { registrationHistory.clearAll() } }
         // Phase 94: 설정 저장소의 진행 중 추천 기억·늦은 목록 비교 기록도 지운다
@@ -3349,3 +3480,5 @@ class MainViewModel @Inject constructor(
         runCatchingCancellable { withContext(Dispatchers.IO) { mediaHttpCache.evictAll() } }
     }
 }
+
+private const val TAG_PHASE149 = "Phase149"
