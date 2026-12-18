@@ -2,6 +2,8 @@
 //! `요리했어요` 기록(`POST /households/{id}/menu-recommendations/{rid}/menus/{index}/cooked`),
 //! 추천 때 쓰는 가구 기록 읽기([`load_menu_history`]).
 
+use std::collections::BTreeMap;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -12,8 +14,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::ai::menu_history::{
-    AVOID_INGREDIENT_MAX_CHARS, COOKED_STRONG_DAYS, MAX_AVOID_INGREDIENTS, MenuHistory,
-    RECENT_MENU_DAYS, RECENT_MENU_MAX_TITLES, dedupe_titles, merge_avoid_ingredients,
+    AVOID_INGREDIENT_MAX_CHARS, COOKED_DISH_TYPE_DAYS, COOKED_DISH_TYPE_MAX_ROWS,
+    COOKED_STRONG_DAYS, MAX_AVOID_INGREDIENTS, MenuHistory, RECENT_MENU_DAYS,
+    RECENT_MENU_MAX_TITLES, count_dish_types, dedupe_titles, merge_avoid_ingredients,
     normalize_title,
 };
 use crate::ai::schema::{AgentOutput, truncate_chars};
@@ -124,7 +127,27 @@ pub async fn load_recent_cooked_titles(tx: &mut Tx, household_id: i64) -> AppRes
     ))
 }
 
-/// 추천 작업이 쓰는 가구 기록 (최근 추천·최근 요리·못 먹는 재료).
+/// Phase 150: 최근 60일 `요리했어요` 기록(최근 것부터 최대 200개)의 메뉴 종류별 횟수 (`기타` 제외).
+pub async fn load_cooked_dish_types(
+    tx: &mut Tx,
+    household_id: i64,
+) -> AppResult<BTreeMap<String, i64>> {
+    let since = utc_now() - Duration::days(COOKED_DISH_TYPE_DAYS);
+    let rows = tx
+        .fetch_all(
+            "SELECT menu_title FROM menu_cooked_events WHERE household_id = $1 AND cooked_at >= $2 \
+             ORDER BY cooked_at DESC, id DESC LIMIT $3",
+            params![household_id, since, COOKED_DISH_TYPE_MAX_ROWS],
+        )
+        .await?;
+    let titles: Vec<String> = rows
+        .iter()
+        .map(|r| r.get::<String>("menu_title"))
+        .collect::<AppResult<_>>()?;
+    Ok(count_dish_types(titles.iter().map(String::as_str)))
+}
+
+/// 추천 작업이 쓰는 가구 기록 (최근 추천·최근 요리·못 먹는 재료, Phase 150: 자주 해 먹는 종류).
 pub async fn load_menu_history(
     tx: &mut Tx,
     household_id: i64,
@@ -134,6 +157,7 @@ pub async fn load_menu_history(
         recent_titles: load_recent_menu_titles(tx, household_id, exclude_recommendation_id).await?,
         cooked_titles: load_recent_cooked_titles(tx, household_id).await?,
         avoid_ingredients: load_avoid_ingredients(tx, household_id).await?,
+        cooked_dish_types: load_cooked_dish_types(tx, household_id).await?,
     })
 }
 

@@ -718,6 +718,18 @@ cd server && cargo test
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 하위 화면 회전·프로세스 종료 뒤 편집 유지, 나가기 확인, 조건 창 바로가기는 실기기 확인(Compose UI 테스트 의존성 없음).
 
 ---
+### 3.68 AI 추천 알고리즘 3 테스트 (Phase 150, 워커 `tests/test_phase150_worker_algo.py`·`server/src/ai/menu_history.rs`·`server/tests/phase150_ai_algorithm3.rs`)
+
+- **워커 `test_phase150_worker_algo.py`(68개, `AI_MENU_MODE=stub`, CI 워커 묶음 `test_*worker*.py`에 포함, LLM 없음)**:
+  - 조리 시간 표 12행(`60/30`·`41/30` 뺌, `40/30`·`20/10`·`72/60` 유지, 시간·조건 없음 유지), `policy_filter` 사유 `cook_time_over`·`cook_dropped`, 안내 문구.
+  - 메뉴 종류 표 32행(`김치볶음밥→밥`, `제육볶음→볶음`, `제육볶음 덮밥→밥`, `닭볶음탕→국물`, `콩나물국밥→국물`, `전복죽→밥`, `탕수육→기타` 등)과 공유 JSON(Rust 복사본과 같음, 규칙 순서).
+  - `rerank`: `dish_type` 붙이기·위 두 메뉴 다양성(`기타`끼리 아님, 반복 등급·고른 재료 수 다르면 안 올림), 자주 해 먹는 종류 동점 처리(반복 등급·임박 재료가 먼저, 기록 없으면 그대로).
+  - 양 부족 표 12행(`300g`/`0.2kg`, `2개`/`3ea`, `1/2개`, 다른 단위·`적당량`·보유량 모름), `verify_candidates`의 `insufficient`, 이유 줄 `양 부족 가능`(덧붙임·단독·40자 넘으면 생략), 필드 선택성(LLM 스키마에 없음, `true`만).
+  - 재생성 피드백 문구(조리 시간·`다른 종류도 섞어 주세요`), `same_dish_type`(3개 이상·`기타` 제외), 실제 LangGraph 컴파일 2개(조리 시간 + 같은 종류 → 재생성 피드백 두 줄·안내·순서, 같은 종류만으로는 재생성 안 함), 워커 요청 `cooked_dish_types`(기본 `{}`, 음수·51종 거절).
+- **Rust 단위**: `menu_history.rs` +6(조리 시간 표·안내 순서·모두 빠짐, 종류·다양성, 동점 처리, 종류 세기, 이유 줄 양 부족), `ingredient_match.rs` +1(종류 표 32행·규칙 순서).
+- **`phase150_ai_algorithm3.rs`(8개)**: stub(조리 시간 제외·안내·다양성·`dish_type`·`insufficient` 키 있음/없음·이유 줄·저장 후 다시 읽기, 모두 빠지면 `422 NO_MENU_FOUND` 한도 그대로), `load_menu_history` 60일·다른 가구·`기타` 제외와 stub 동점 처리, 200행 상한, 양 부족 표, 옛 결과·워커 `null`/`false`/이상한 값 읽기, 워커 경로(요청 `cooked_dish_types`·`max_cook_minutes`, 워커가 남긴 긴 메뉴·틀린 `dish_type`을 Rust 가 다시 판단), fast 경로(같은 규칙).
+- **바뀐 기존 테스트**: `ai_py_worker.rs` 워커 요청 키 목록에 `cooked_dish_types`, `phase145_ai_algorithm2.rs` 순서 기대값 2곳(위 두 메뉴가 모두 국물이면 감자볶음이 둘째로).
+- **실행**: 서버 `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 468개. 워커 `ruff check .`, `AI_MENU_MODE=stub pytest tests/test_ai_worker.py tests/test_phase106_worker_env.py tests/ai/test_langgraph_pipeline.py tests/test_phase146_worker_graph.py tests/test_phase148_worker_route.py tests/test_phase150_worker_algo.py`(202 + 68 = 270개).
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
@@ -796,6 +808,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 150 반영(워커·서버)** — 3.68절 신설(워커 `tests/test_phase150_worker_algo.py` 68개: 조리 시간 표·종류 분류 표·다양성·동점 처리·양 부족 표·재생성 피드백·실제 그래프; 서버 `menu_history.rs` 단위 +6·`ingredient_match.rs` +1·`phase150_ai_algorithm3.rs` 8개, 기존 요청 키·순서 기대값 갱신). 서버 SQLite·PostgreSQL 각 468개, 워커 270개(6개 파일) 통과.
 - **2026-12-18**: **Phase 148 반영(워커·서버)** — 3.66절 신설(워커 `tests/test_phase148_worker_route.py` 39개: 결정 규칙 표·결정 모델 대체·가격 조사 분기·등급 올리기 1회·호출 상한·`DECISION` 사용량·응답 `route`; 기존 워커 테스트는 `deep` 고정; 서버 `worker.rs`·`quota.rs` 단위 각 +1·`ai_py_worker.rs` +4). 서버 SQLite·PostgreSQL 각 453개, 워커 202개(5개 파일) 통과.
 - **2026-12-18**: **Phase 149 반영(Android)** — 3.67절 신설(`Phase149PoliciesTest` 23개: 못 먹는 재료 정리·한도·바뀜 확인·KST 날짜·422 문구, 서버 추천 이유 우선·DTO, 요리했어요 서버 메뉴 위치·키·다시 시도 판정, `Phase149RepositoryTest` 7개: MockWebServer `GET/PUT /menu-preferences`·요리했어요 `201`/`200`·`Idempotency-Key`). Android 854개.
 - **2026-12-18**: **Phase 146 반영(워커·서버)** — 3.65절 신설(워커 `tests/test_phase146_worker_graph.py` 88개: 노드 순수 함수·공유 매칭 표·오판 표·실제 LangGraph 컴파일과 재생성 1회 분기·확장 요청; 서버 `ingredient_match.rs` 단위 +5개·`phase146_langgraph_matching.rs` 7개·`ai_py_worker.rs` +1개, 합계 기대값 갱신). 서버 SQLite·PostgreSQL 각 447개, 워커 163개 통과.

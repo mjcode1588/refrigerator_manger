@@ -30,6 +30,17 @@ graph behaves exactly like Phase 146 (route stays `None`, every generation uses 
           → policy_filter → (regenerate once, one tier higher) | rerank
           → (price research wanted · not fridge-only · missing ingredients) ? price_lookup
           → explain → END
+
+Phase 150 (algorithm 3, same rules as the Rust final verification and fast path):
+- `verify_and_match`: owned ingredients whose fridge amount is known to be short (same unit
+  family) get `insufficient: true` (Rust `matched_ingredient`);
+- `policy_filter`: menus clearly longer than `max_cook_minutes` (C > M × 1.2 and C > M + 10;
+  no cook time → kept) are dropped with a regenerate reason and the notice
+  `조리 시간이 긴 메뉴 N개를 뺐어요`; a round whose ≥3 menus share one dish type adds
+  `다른 종류도 섞어 주세요` to the regenerate feedback (only when a regenerate runs anyway);
+- `rerank`: `dish_type` from the shared table, `cooked_dish_types` (household cooking history of
+  the last 60 days) as the last tie-breaker, then the top-two diversity swap;
+- `explain`: `양 부족 가능` appended to the reason line when it still fits 40 chars.
 """
 
 from __future__ import annotations
@@ -94,6 +105,14 @@ DEFAULT_FALLBACK_NOTICE = (
 
 REJECT_AVOID = "avoid_ingredient"
 REJECT_NON_FRIDGE = "non_fridge_ingredient"
+# Phase 150: 조리 시간 조건 초과 (C > M × 1.2 그리고 C > M + 10)
+REJECT_COOK_TIME = "cook_time_over"
+COOK_TIME_RATIO_TENTHS = 12
+COOK_TIME_MARGIN_MINUTES = 10
+# Phase 150: 이유 줄에 붙이는 양 부족 조각, 같은 종류 재생성 피드백
+INSUFFICIENT_REASON = "양 부족 가능"
+MIX_DISH_TYPES_FEEDBACK = "다른 종류도 섞어 주세요"
+SAME_DISH_TYPE_MIN_MENUS = 3
 
 
 class MenuGraphState(TypedDict, total=False):
@@ -127,6 +146,11 @@ class MenuGraphState(TypedDict, total=False):
     avoid_hits: list[str]
     avoid_dropped: int
     fallback_notice: str | None
+    # Phase 150: 조리 시간 초과로 뺀 메뉴 수, 이번 차례 메뉴가 모두 같은 종류면 그 종류,
+    # 최근 60일 요리 기록의 종류 빈도 (워커 요청 `cooked_dish_types`)
+    cook_dropped: int
+    same_dish_type: str | None
+    cooked_dish_types: dict[str, int]
     # rerank / explain → 최종 결과
     agent_output: MenuRecommendationAgentOutput | None
 
@@ -705,9 +729,14 @@ def apply_price_results(
 
 
 def regenerate_feedback(
-    rejections: list[dict[str, Any]], kept_titles: list[str], repeat_titles: list[str]
+    rejections: list[dict[str, Any]],
+    kept_titles: list[str],
+    repeat_titles: list[str],
+    *,
+    same_dish_type: str | None = None,
 ) -> str:
-    """Prompt section for the single regenerate pass."""
+    """Prompt section for the single regenerate pass (Phase 150: cook-time reasons and the
+    `다른 종류도 섞어 주세요` line when the previous round was all one dish type)."""
     lines = [
         "[다시 생성] 이전 답에서 아래 메뉴를 뺐어요. "
         "같은 이유에 걸리지 않는 다른 메뉴를 추천하세요."
@@ -716,6 +745,11 @@ def regenerate_feedback(
         names = ", ".join(r.get("names") or [])
         if r["reason"] == REJECT_AVOID:
             why = f"못 먹는 재료 사용({names})"
+        elif r["reason"] == REJECT_COOK_TIME:
+            why = (
+                f"조리 시간이 조건보다 김({r.get('cook_minutes')}분, "
+                f"조건 {r.get('max_cook_minutes')}분 이내)"
+            )
         else:
             why = f"냉장고 밖 재료 사용({names})" if names else "냉장고 재료를 쓰지 않음"
         lines.append(f"- {r['title']}: {why}")
@@ -723,6 +757,8 @@ def regenerate_feedback(
         lines.append(f"- 최근 추천·요리한 메뉴와 겹침(피하기): {_dumps(repeat_titles)}")
     if kept_titles:
         lines.append(f"- 이미 고른 메뉴(다시 추천하지 마세요): {_dumps(kept_titles)}")
+    if same_dish_type:
+        lines.append(f"- 메뉴 종류가 모두 {same_dish_type}이에요: {MIX_DISH_TYPES_FEEDBACK}")
     return "\n".join(lines)
 
 
@@ -893,6 +929,8 @@ class _Matcher:
 
 
 def _matched_ingredient(name: str, amount: str, row: dict[str, Any]) -> AvailableIngredient:
+    """Rust `matched_ingredient` (Phase 150: `insufficient` when the fridge amount is short)."""
+    short = im.amount_insufficient(amount, row.get("quantity"), row.get("unit"))
     return AvailableIngredient(
         name=name,
         required_amount=amount,
@@ -900,6 +938,7 @@ def _matched_ingredient(name: str, amount: str, row: dict[str, Any]) -> Availabl
         fridge_quantity=row.get("quantity"),
         fridge_unit=row.get("unit"),
         days_until_expiry=row.get("days_until_expiry"),
+        insufficient=True if short else None,
     )
 
 
@@ -1040,6 +1079,32 @@ def excluded_menus_notice(hit_names: list[str], dropped: int) -> str | None:
     return f"못 먹는 재료({', '.join(names)})가 들어간 메뉴 {dropped}개를 뺐어요"
 
 
+def cook_time_exceeds(cook_minutes: int | None, max_cook_minutes: int | None) -> bool:
+    """Phase 150 (Rust `cook_time_exceeds`): clearly longer than the request limit —
+    C > M × 1.2 and C > M + 10. No cook time or no limit → False (kept)."""
+    if cook_minutes is None or max_cook_minutes is None:
+        return False
+    c, m = int(cook_minutes), int(max_cook_minutes)
+    return c * 10 > m * COOK_TIME_RATIO_TENTHS and c > m + COOK_TIME_MARGIN_MINUTES
+
+
+def long_cook_notice(dropped: int) -> str | None:
+    """Rust `long_cook_notice`."""
+    return f"조리 시간이 긴 메뉴 {dropped}개를 뺐어요" if dropped > 0 else None
+
+
+def same_dish_type(menus: list[RecommendedMenu]) -> str | None:
+    """Phase 150: the shared dish type when ≥3 menus all have the same known type (`기타` never
+    counts), else None."""
+    if len(menus) < SAME_DISH_TYPE_MIN_MENUS:
+        return None
+    types = {im.classify_dish_type(m.title) for m in menus}
+    if len(types) != 1:
+        return None
+    only = next(iter(types))
+    return None if only == im.rules().dish_type_other else only
+
+
 def policy_filter(
     candidates: list[dict[str, Any]],
     inventory: list[dict[str, Any]],
@@ -1047,11 +1112,14 @@ def policy_filter(
     avoid: list[str],
     fridge_only: bool,
     previous_kept: list[RecommendedMenu] | None = None,
+    max_cook_minutes: int | None = None,
 ) -> dict[str, Any]:
-    """Drop fridge-only violators and menus with avoid ingredients; menus repeating an already
-    kept title (from the previous round) are skipped. Returns kept menus (previous first) and
-    this round's rejections."""
+    """Drop fridge-only violators, menus with avoid ingredients and (Phase 150) menus clearly
+    longer than `max_cook_minutes`; menus repeating an already kept title (from the previous
+    round) are skipped. Returns kept menus (previous first), this round's rejections, the number
+    of cook-time drops and the round's single dish type (≥3 menus, see `same_dish_type`)."""
     kept = list(previous_kept or [])
+    cook_dropped = 0
     # 앞 차례에서 고른 메뉴와 같은 이름만 건너뛴다(한 차례 안의 중복은 Rust처럼 그대로 둔다).
     previous_keys = {normalize_title(k.title) for k in kept}
     rejections: list[dict[str, Any]] = []
@@ -1075,10 +1143,28 @@ def policy_filter(
             rejections.append({"title": menu.title, "reason": REJECT_AVOID, "names": [hit]})
             hits.append(hit)
             continue
+        if cook_time_exceeds(menu.cook_minutes, max_cook_minutes):
+            rejections.append(
+                {
+                    "title": menu.title,
+                    "reason": REJECT_COOK_TIME,
+                    "names": [],
+                    "cook_minutes": menu.cook_minutes,
+                    "max_cook_minutes": max_cook_minutes,
+                }
+            )
+            cook_dropped += 1
+            continue
         if previous_keys and normalize_title(menu.title) in previous_keys:
             continue
         kept.append(menu)
-    return {"kept_menus": kept, "round_rejections": rejections, "avoid_hits": hits}
+    return {
+        "kept_menus": kept,
+        "round_rejections": rejections,
+        "avoid_hits": hits,
+        "cook_dropped": cook_dropped,
+        "same_dish_type": same_dish_type([c["menu"] for c in candidates]),
+    }
 
 
 def should_regenerate(
@@ -1128,6 +1214,65 @@ def repeat_rank(title: str, recent: list[str], cooked: list[str]) -> int:
     return 0
 
 
+def _expiring_coverage(menu: RecommendedMenu, by_id: dict[Any, dict[str, Any]]) -> int:
+    return sum(max(row_urgency(r), 1) for r in _expiring_rows(menu, by_id))
+
+
+def cooked_type_tiebreak(
+    menus: list[RecommendedMenu],
+    by_id: dict[Any, dict[str, Any]],
+    *,
+    prioritize_expiring: bool,
+    recent: list[str],
+    cooked: list[str],
+    cooked_dish_types: Mapping[str, int] | None,
+) -> list[RecommendedMenu]:
+    """Phase 150 (Rust `cooked_type_tiebreak`): within equal (repeat rank, selected count,
+    expiring coverage when prioritizing) keys, dish types cooked more often in the last 60 days
+    come slightly earlier (stable; no history → unchanged)."""
+    if not cooked_dish_types:
+        return list(menus)
+
+    def key(mm: RecommendedMenu) -> tuple[int, int, int, int]:
+        count = cooked_dish_types.get(mm.dish_type or im.classify_dish_type(mm.title), 0)
+        return (
+            repeat_rank(mm.title, recent, cooked),
+            -len(mm.used_selected_items),
+            -_expiring_coverage(mm, by_id) if prioritize_expiring else 0,
+            -max(int(count), 0),
+        )
+
+    return sorted(menus, key=key)
+
+
+def diversify_top_two(
+    menus: list[RecommendedMenu], recent: list[str], cooked: list[str]
+) -> list[RecommendedMenu]:
+    """Phase 150 (Rust `diversify_top_two`): when the first two menus share a known dish type,
+    the first later menu of another type with the same repeat rank and the same number of
+    selected ingredients as the second menu moves to the second place (earlier rules win;
+    otherwise unchanged)."""
+    if len(menus) < 3:
+        return list(menus)
+    other = im.rules().dish_type_other
+    first, second = menus[0].dish_type, menus[1].dish_type
+    if first is None or first == other or first != second:
+        return list(menus)
+    rank = repeat_rank(menus[1].title, recent, cooked)
+    selected = len(menus[1].used_selected_items)
+    for j in range(2, len(menus)):
+        cand = menus[j]
+        if (
+            cand.dish_type != first
+            and repeat_rank(cand.title, recent, cooked) == rank
+            and len(cand.used_selected_items) == selected
+        ):
+            out = list(menus)
+            out.insert(1, out.pop(j))
+            return out
+    return list(menus)
+
+
 def rerank(
     menus: list[RecommendedMenu],
     inventory: list[dict[str, Any]],
@@ -1137,16 +1282,18 @@ def rerank(
     recent: list[str],
     cooked: list[str],
     fallback_notice: str | None,
+    cooked_dish_types: Mapping[str, int] | None = None,
 ) -> tuple[list[RecommendedMenu], str | None]:
-    """Selected-first (and expiring coverage when prioritizing), then repeats to the back."""
+    """Selected-first (and expiring coverage when prioritizing), then repeats to the back.
+    Phase 150: `dish_type` on every menu, cooked-type tie-breaker, top-two diversity."""
     by_id = {r["id"]: r for r in inventory}
     effective_selected = [i for i in dict.fromkeys(selected_ids) if i in by_id]
-    ordered = list(menus)
+    ordered = [m.model_copy(update={"dish_type": im.classify_dish_type(m.title)}) for m in menus]
     if prioritize_expiring:
         ordered.sort(
             key=lambda mm: (
                 -len(mm.used_selected_items),
-                -sum(max(row_urgency(r), 1) for r in _expiring_rows(mm, by_id)),
+                -_expiring_coverage(mm, by_id),
             )
         )
     elif effective_selected:
@@ -1159,7 +1306,15 @@ def rerank(
         fallback_notice = DEFAULT_FALLBACK_NOTICE
     if recent or cooked:
         ordered.sort(key=lambda mm: repeat_rank(mm.title, recent, cooked))
-    return ordered, fallback_notice
+    ordered = cooked_type_tiebreak(
+        ordered,
+        by_id,
+        prioritize_expiring=prioritize_expiring,
+        recent=recent,
+        cooked=cooked,
+        cooked_dish_types=cooked_dish_types,
+    )
+    return diversify_top_two(ordered, recent, cooked), fallback_notice
 
 
 def _d_label(days: int) -> str:
@@ -1204,12 +1359,23 @@ def build_reason_line(menu: RecommendedMenu, inventory: list[dict[str, Any]]) ->
     """Rust `build_reason_line`: first one or two reasons joined by ` · `, at most 40 chars."""
     by_id = {r["id"]: r for r in inventory}
     parts = _reason_parts(menu, by_id)
-    if not parts:
-        return None
 
     def fits(s: str) -> bool:
         return len(s) <= REASON_LINE_MAX_CHARS
 
+    line = _base_reason_line(parts, fits)
+    if any(a.insufficient for a in menu.available_ingredients):
+        # Phase 150: 양 부족은 가장 낮은 순위 — 40자 안에 들어갈 때만 덧붙인다.
+        if line is None:
+            return INSUFFICIENT_REASON
+        if fits(f"{line} · {INSUFFICIENT_REASON}"):
+            return f"{line} · {INSUFFICIENT_REASON}"
+    return line
+
+
+def _base_reason_line(parts: list[list[str]], fits: Callable[[str], bool]) -> str | None:
+    if not parts:
+        return None
     for a in parts[0]:
         if len(parts) > 1:
             for b in parts[1]:
@@ -1232,6 +1398,13 @@ def explain(menus: list[RecommendedMenu], inventory: list[dict[str, Any]]) -> li
             updated.model_copy(update={"reason_line": build_reason_line(updated, inventory)})
         )
     return out
+
+
+def _request_max_cook(request_context: Mapping[str, Any]) -> int | None:
+    raw = request_context.get("max_cook_minutes")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    return raw
 
 
 # ---------------------------------------------------------------------------
@@ -1300,6 +1473,8 @@ def compile_menu_graph(
             "rejections": [],
             "avoid_hits": [],
             "avoid_dropped": 0,
+            "cook_dropped": 0,
+            "same_dish_type": None,
             "route": state.get("route"),
         }
 
@@ -1329,7 +1504,10 @@ def compile_menu_graph(
                 )
             ]
             feedback = regenerate_feedback(
-                list(state.get("rejections") or []), [m.title for m in kept], repeats
+                list(state.get("rejections") or []),
+                [m.title for m in kept],
+                repeats,
+                same_dish_type=state.get("same_dish_type"),
             )
         fridge_only = bool(ctx.get("fridge_only"))
         has_selected = bool(state.get("selected_inventory"))
@@ -1393,6 +1571,7 @@ def compile_menu_graph(
             avoid=list(state.get("avoid") or []),
             fridge_only=bool(state["request_context"].get("fridge_only")),
             previous_kept=list(state.get("kept_menus") or []),
+            max_cook_minutes=_request_max_cook(state["request_context"]),
         )
         hits = list(state.get("avoid_hits") or [])
         for h in out["avoid_hits"]:
@@ -1404,6 +1583,8 @@ def compile_menu_graph(
             "rejections": [*(state.get("rejections") or []), *out["round_rejections"]],
             "avoid_hits": hits,
             "avoid_dropped": int(state.get("avoid_dropped") or 0) + len(out["avoid_hits"]),
+            "cook_dropped": int(state.get("cook_dropped") or 0) + out["cook_dropped"],
+            "same_dish_type": out["same_dish_type"],
         }
 
     def route_after_policy(state: MenuGraphState) -> str:
@@ -1448,6 +1629,7 @@ def compile_menu_graph(
             recent=list(state.get("recent_menus") or []),
             cooked=list(state.get("recently_cooked") or []),
             fallback_notice=state.get("fallback_notice"),
+            cooked_dish_types=dict(state.get("cooked_dish_types") or {}),
         )
         return {"kept_menus": menus, "fallback_notice": notice}
 
@@ -1462,6 +1644,9 @@ def compile_menu_graph(
         )
         if avoid_notice and avoid_notice not in notices:
             notices.append(avoid_notice)
+        cook_notice = long_cook_notice(int(state.get("cook_dropped") or 0))
+        if cook_notice and cook_notice not in notices:
+            notices.append(cook_notice)
         raw = state.get("raw_output")
         output = MenuRecommendationAgentOutput(
             resolved_region=(raw.resolved_region if raw is not None else None)

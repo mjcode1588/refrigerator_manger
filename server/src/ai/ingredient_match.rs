@@ -18,6 +18,8 @@
 //! - 70: 필요한 재료(짧은 쪽, 2글자 이상)가 냉장고 품목 이름의 끝과 같고 앞에 붙은 말이 맛·복합 접두어가
 //!   아님 (`두부` ↔ `부침두부`, `고추` ↔ `청양고추`; `우유` ↔ `바나나우유`·`계란` ↔ `구운계란`은 아님)
 //! - 60: 짧은 쪽(2글자 이상)이 긴 쪽의 앞과 같고 나머지가 허용 꼬리(`슬라이스`·`채`·`큐브`·`다짐` …)
+//!
+//! Phase 150: 같은 표에 메뉴 종류 규칙(`dish_types`)을 더했다 ([`classify_dish_type`]).
 
 use std::sync::LazyLock;
 
@@ -52,6 +54,22 @@ pub struct IngredientRules {
     pub pantry_staples: Vec<String>,
     /// (정규화한 표기, 정식 이름).
     pub pantry_aliases: Vec<(String, String)>,
+    /// Phase 150: 메뉴 종류 규칙 (표 순서 = 동점일 때 우선순위).
+    pub dish_types: Vec<DishTypeRule>,
+    /// Phase 150: 어느 규칙에도 맞지 않는 메뉴 종류 (`기타`).
+    pub dish_type_other: String,
+}
+
+/// Phase 150: 메뉴 종류 규칙 하나.
+#[derive(Debug, Deserialize)]
+pub struct DishTypeRule {
+    /// 종류 이름 (`국물`·`볶음`·`밥` …).
+    #[serde(rename = "type")]
+    pub dish_type: String,
+    /// 정규화한 메뉴 이름이 이 낱말로 끝나야 맞음 (`국`·`탕`·`면`·`밥`·`전`처럼 한 글자는 끝에서만).
+    pub suffixes: Vec<String>,
+    /// 이름 어디에 있어도 맞음 (`볶음`·`찌개`·`덮밥` …).
+    pub contains: Vec<String>,
 }
 
 static RULES: LazyLock<IngredientRules> = LazyLock::new(|| {
@@ -316,6 +334,39 @@ where
     best_match_scored(required, candidates).map(|(_, id)| id)
 }
 
+/// Phase 150: 메뉴 이름 → 메뉴 종류. 정규화한 이름([`crate::ai::menu_history::normalize_title`])에서 표의 낱말
+/// (`suffixes` 는 이름 끝에서만, `contains` 는 어디서나) 중 가장 뒤에서 끝나는 것을 고르고, 같으면 긴 낱말,
+/// 그다음 앞선 규칙. 없으면 `기타`. (`김치볶음밥` → 밥, `제육볶음` → 볶음, `된장찌개` → 국물, `탕수육` → 기타)
+pub fn classify_dish_type(title: &str) -> &'static str {
+    let r = rules();
+    let key = crate::ai::menu_history::normalize_title(title);
+    let key_len = char_len(&key);
+    let mut best: Option<((usize, usize, i64), &'static str)> = None;
+    if key.is_empty() {
+        return r.dish_type_other.as_str();
+    }
+    for (index, rule) in r.dish_types.iter().enumerate() {
+        let rank = -(index as i64);
+        let mut cands: Vec<(usize, usize, i64)> = Vec::new();
+        for kw in rule.suffixes.iter().filter(|k| !k.is_empty()) {
+            if key.ends_with(kw.as_str()) {
+                cands.push((key_len, char_len(kw), rank));
+            }
+        }
+        for kw in rule.contains.iter().filter(|k| !k.is_empty()) {
+            if let Some(pos) = key.rfind(kw.as_str()) {
+                cands.push((char_len(&key[..pos]) + char_len(kw), char_len(kw), rank));
+            }
+        }
+        for cand in cands {
+            if best.is_none_or(|(b, _)| cand > b) {
+                best = Some((cand, rule.dish_type.as_str()));
+            }
+        }
+    }
+    best.map_or(r.dish_type_other.as_str(), |(_, t)| t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,5 +586,67 @@ mod tests {
             rust,
             serde_json::from_str::<serde_json::Value>(INGREDIENT_RULES_JSON).unwrap()
         );
+    }
+
+    /// Phase 150: 메뉴 종류 표 (Python `DISH_TYPE_TABLE` 와 같은 표).
+    #[test]
+    fn dish_type_table() {
+        let table = [
+            ("김치볶음밥", "밥"),
+            ("제육볶음", "볶음"),
+            ("된장찌개", "국물"),
+            ("돼지고기 김치찌개(2인분)", "국물"),
+            ("콩나물국", "국물"),
+            ("콩나물국밥", "국물"),
+            ("닭볶음탕", "국물"),
+            ("버섯전골", "국물"),
+            ("양송이 수프", "국물"),
+            ("감자조림", "조림"),
+            ("고등어구이", "구이"),
+            ("소고기 스테이크", "구이"),
+            ("시금치나물", "무침/나물"),
+            ("오이무침", "무침/나물"),
+            ("배추겉절이", "무침/나물"),
+            ("잔치국수", "면"),
+            ("토마토 파스타", "면"),
+            ("볶음우동", "면"),
+            ("물냉면", "면"),
+            ("볶음면", "면"),
+            ("제육볶음 덮밥", "밥"),
+            ("참치김밥", "밥"),
+            ("전복죽", "밥"),
+            ("버섯리조또", "밥"),
+            ("오므라이스", "밥"),
+            ("콩나물밥", "밥"),
+            ("김치전", "전"),
+            ("부추부침개", "전"),
+            ("닭가슴살 샐러드", "샐러드"),
+            ("계란말이", "기타"),
+            ("탕수육", "기타"),
+            ("", "기타"),
+        ];
+        for (title, kind) in table {
+            assert_eq!(classify_dish_type(title), kind, "{title}");
+        }
+        let kinds: Vec<&str> = rules()
+            .dish_types
+            .iter()
+            .map(|d| d.dish_type.as_str())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "국물",
+                "볶음",
+                "구이",
+                "조림",
+                "무침/나물",
+                "면",
+                "밥",
+                "전",
+                "샐러드"
+            ]
+        );
+        assert_eq!(rules().dish_type_other, "기타");
     }
 }

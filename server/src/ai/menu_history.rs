@@ -11,7 +11,17 @@
 //!    3일 안에 `요리했어요` 기록한 메뉴는 그보다 더 뒤로 보낸다(안정 정렬 — 같은 등급 안에서는 Phase 142
 //!    순서 유지, 모두 같은 등급이면 그대로).
 //! 3. 메뉴마다 이유 한 줄: 임박 재료 활용 → 고른 재료 사용 → 냉장고 재료만 → 짧은 조리 시간 중 앞선 것 1~2개.
+//!
+//! Phase 150 (AI 추천 알고리즘 3, Python 워커 LangGraph `policy_filter`·`rerank`·`explain` 과 같은 규칙,
+//! [`apply_menu_algorithm`]):
+//! - 조리 시간 지키기: 요청 `max_cook_minutes` = M, 메뉴 `cook_minutes` = C 가 C > M × 1.2 그리고 C > M + 10
+//!   이면 뺀다(조리 시간 없으면 유지, 안내 `조리 시간이 긴 메뉴 N개를 뺐어요`). 모두 빠지면 기존 메뉴 0개 처리.
+//! - 메뉴 종류(`dish_type`, 공유 표 [`ingredient_match::classify_dish_type`])를 붙이고, 반복 회피 정렬 뒤
+//!   최근 60일 자주 해 먹는 종류(`cooked_dish_types`)를 마지막 동점 처리로, 위 두 메뉴가 같은 종류면 같은
+//!   반복 등급·같은 고른 재료 수의 다른 종류 메뉴 하나를 둘째로 올린다.
+//! - 양 부족(`insufficient`) 보유 재료가 있으면 이유 줄 끝에 `양 부족 가능`(40자 안일 때만).
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -34,6 +44,15 @@ pub const MAX_AVOID_INGREDIENTS: usize = 20;
 pub const AVOID_INGREDIENT_MAX_CHARS: usize = 50;
 /// 이 시간(분) 이하면 이유 줄에 `N분 요리`.
 pub const SHORT_COOK_MINUTES: i64 = 15;
+/// Phase 150: 자주 해 먹는 종류를 셀 때 보는 `요리했어요` 기록 기간(일).
+pub const COOKED_DISH_TYPE_DAYS: i64 = 60;
+/// Phase 150: 자주 해 먹는 종류를 셀 때 읽는 기록 수 상한.
+pub const COOKED_DISH_TYPE_MAX_ROWS: i64 = 200;
+/// Phase 150: 조리 시간 초과 기준 C > M × 12/10 (그리고 C > M + 10).
+const COOK_TIME_RATIO_TENTHS: i64 = 12;
+const COOK_TIME_MARGIN_MINUTES: i64 = 10;
+/// Phase 150: 양 부족 이유 조각 (가장 낮은 순위).
+pub const INSUFFICIENT_REASON: &str = "양 부족 가능";
 /// 프롬프트에 넣는 메뉴 이름 길이 상한.
 const PROMPT_TITLE_MAX_CHARS: usize = 40;
 
@@ -46,6 +65,24 @@ pub struct MenuHistory {
     pub cooked_titles: Vec<String>,
     /// 가구에 저장한 못 먹는 재료
     pub avoid_ingredients: Vec<String>,
+    /// Phase 150: 최근 60일 `요리했어요` 기록(최대 200개)의 메뉴 종류별 횟수 (`기타` 제외)
+    pub cooked_dish_types: BTreeMap<String, i64>,
+}
+
+/// Phase 150: 메뉴 이름들을 종류별로 센다 (`기타` 는 세지 않음).
+pub fn count_dish_types<'a, I>(titles: I) -> BTreeMap<String, i64>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let other = ingredient_match::rules().dish_type_other.as_str();
+    let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+    for t in titles {
+        let kind = ingredient_match::classify_dish_type(t);
+        if kind != other {
+            *counts.entry(kind.to_string()).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 static BRACKET_RE: LazyLock<Regex> =
@@ -286,7 +323,29 @@ fn reason_parts(menu: &RecommendedMenu, inventory: &[InventoryRow]) -> Vec<Vec<S
 }
 
 /// 메뉴의 추천 이유 한 줄 (없으면 `None`). 앞선 조각 1~2개를 ` · ` 로 잇고 40자를 넘지 않게 한다.
+/// Phase 150: 양 부족 보유 재료가 있으면 끝에 `양 부족 가능`을 붙인다(40자 안일 때만, 이유가 없으면 그것만).
 pub fn build_reason_line(menu: &RecommendedMenu, inventory: &[InventoryRow]) -> Option<String> {
+    let fits = |s: &str| s.chars().count() <= REASON_LINE_MAX_CHARS;
+    let line = base_reason_line(menu, inventory);
+    if menu
+        .available_ingredients
+        .iter()
+        .any(|a| a.insufficient == Some(true))
+    {
+        match &line {
+            None => return Some(INSUFFICIENT_REASON.to_string()),
+            Some(l) => {
+                let with = format!("{l} · {INSUFFICIENT_REASON}");
+                if fits(&with) {
+                    return Some(with);
+                }
+            }
+        }
+    }
+    line
+}
+
+fn base_reason_line(menu: &RecommendedMenu, inventory: &[InventoryRow]) -> Option<String> {
     let fits = |s: &str| s.chars().count() <= REASON_LINE_MAX_CHARS;
     let parts = reason_parts(menu, inventory);
     let first = parts.first()?;
@@ -312,15 +371,194 @@ pub fn apply_menu_history(
     history: &MenuHistory,
     excluded: &[String],
 ) -> (AgentOutput, Option<String>) {
+    let (out, notices) = apply_menu_algorithm(
+        output,
+        inventory,
+        history,
+        excluded,
+        &MenuAlgorithmOptions::default(),
+    );
+    (out, notices.into_iter().next())
+}
+
+/// Phase 150: 요청에서 오는 알고리즘 조건.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuAlgorithmOptions {
+    /// 요청 `max_cook_minutes` (없으면 조리 시간으로 빼지 않음)
+    pub max_cook_minutes: Option<i64>,
+    /// 요청 `prioritize_expiring` (자주 해 먹는 종류 동점 처리에서 임박 재료 점수를 키로 쓸지)
+    pub prioritize_expiring: bool,
+}
+
+impl Default for MenuAlgorithmOptions {
+    fn default() -> Self {
+        MenuAlgorithmOptions {
+            max_cook_minutes: None,
+            prioritize_expiring: true,
+        }
+    }
+}
+
+/// Phase 145 + 150: 못 먹는 재료 제외 → 조리 시간 초과 제외 → 메뉴 종류 → 반복 회피 정렬 → 자주 해 먹는
+/// 종류 동점 처리 → 위 두 메뉴 종류 다양성 → 이유 줄. 안내 문구는 제외 순서대로(못 먹는 재료, 조리 시간).
+/// 모두 빠지면 메뉴 0개가 되어 기존 `NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND` 처리로 이어진다.
+pub fn apply_menu_algorithm(
+    output: AgentOutput,
+    inventory: &[InventoryRow],
+    history: &MenuHistory,
+    excluded: &[String],
+    opts: &MenuAlgorithmOptions,
+) -> (AgentOutput, Vec<String>) {
+    let mut notices: Vec<String> = Vec::new();
     let (kept, notice) = filter_excluded_menus(output.menus.clone(), inventory, excluded);
-    let menus = reorder_for_repeats(kept, history)
+    notices.extend(notice);
+    let (kept, notice) = filter_long_cook_menus(kept, opts.max_cook_minutes);
+    notices.extend(notice);
+    let typed: Vec<RecommendedMenu> = kept
+        .into_iter()
+        .map(|mut m| {
+            m.dish_type = Some(ingredient_match::classify_dish_type(&m.title).to_string());
+            m
+        })
+        .collect();
+    let ordered = reorder_for_repeats(typed, history);
+    let ordered = cooked_type_tiebreak(ordered, inventory, history, opts.prioritize_expiring);
+    let menus = diversify_top_two(ordered, history)
         .into_iter()
         .map(|mut m| {
             m.reason_line = build_reason_line(&m, inventory);
             m
         })
         .collect();
-    (AgentOutput { menus, ..output }, notice)
+    (AgentOutput { menus, ..output }, notices)
+}
+
+/// Phase 150: 조리 시간이 조건보다 분명히 긴지 — C > M × 1.2 그리고 C > M + 10. 둘 중 하나라도 없으면 `false`.
+pub fn cook_time_exceeds(cook_minutes: Option<i64>, max_cook_minutes: Option<i64>) -> bool {
+    match (cook_minutes, max_cook_minutes) {
+        (Some(c), Some(m)) => {
+            c.saturating_mul(10) > m.saturating_mul(COOK_TIME_RATIO_TENTHS)
+                && c > m.saturating_add(COOK_TIME_MARGIN_MINUTES)
+        }
+        _ => false,
+    }
+}
+
+/// Phase 150: `조리 시간이 긴 메뉴 N개를 뺐어요`.
+pub fn long_cook_notice(dropped: usize) -> Option<String> {
+    (dropped > 0).then(|| format!("조리 시간이 긴 메뉴 {dropped}개를 뺐어요"))
+}
+
+/// Phase 150: 조리 시간이 조건보다 분명히 긴 메뉴를 빼고, 뺀 메뉴가 있으면 안내 문구를 돌려준다.
+pub fn filter_long_cook_menus(
+    menus: Vec<RecommendedMenu>,
+    max_cook_minutes: Option<i64>,
+) -> (Vec<RecommendedMenu>, Option<String>) {
+    let before = menus.len();
+    let kept: Vec<RecommendedMenu> = menus
+        .into_iter()
+        .filter(|m| !cook_time_exceeds(m.cook_minutes, max_cook_minutes))
+        .collect();
+    let dropped = before - kept.len();
+    if dropped > 0 {
+        tracing::info!("cook time: dropped {dropped} menu(s)");
+    }
+    (kept, long_cook_notice(dropped))
+}
+
+/// Phase 150: 메뉴가 쓴 임박 냉장고 품목의 긴급도 합 (Phase 142 `expiring_coverage` 와 같은 값).
+fn expiring_coverage(menu: &RecommendedMenu, inventory: &[InventoryRow]) -> i64 {
+    let mut seen: Vec<i64> = Vec::new();
+    let mut total = 0i64;
+    for id in menu
+        .available_ingredients
+        .iter()
+        .filter_map(|a| a.matched_item_id)
+    {
+        if seen.contains(&id) {
+            continue;
+        }
+        if let Some(row) = inventory.iter().rev().find(|r| r.id == id)
+            && row.is_expiring()
+        {
+            seen.push(id);
+            total += i64::from(row.urgency().max(1));
+        }
+    }
+    total
+}
+
+fn menu_dish_type(menu: &RecommendedMenu) -> &str {
+    menu.dish_type
+        .as_deref()
+        .unwrap_or_else(|| ingredient_match::classify_dish_type(&menu.title))
+}
+
+/// Phase 150: 같은 (반복 등급, 고른 재료 수, 임박 재료 점수 — `prioritize_expiring` 일 때만) 안에서 최근 60일
+/// 자주 해 먹는 종류를 조금 앞으로 (안정 정렬, 기록이 없으면 그대로).
+pub fn cooked_type_tiebreak(
+    menus: Vec<RecommendedMenu>,
+    inventory: &[InventoryRow],
+    history: &MenuHistory,
+    prioritize_expiring: bool,
+) -> Vec<RecommendedMenu> {
+    if history.cooked_dish_types.is_empty() {
+        return menus;
+    }
+    let mut keyed: Vec<((u8, i64, i64, i64), RecommendedMenu)> = menus
+        .into_iter()
+        .map(|m| {
+            let count = history
+                .cooked_dish_types
+                .get(menu_dish_type(&m))
+                .copied()
+                .unwrap_or(0)
+                .max(0);
+            let coverage = if prioritize_expiring {
+                expiring_coverage(&m, inventory)
+            } else {
+                0
+            };
+            (
+                (
+                    repeat_rank(&m.title, history),
+                    -(m.used_selected_items.len() as i64),
+                    -coverage,
+                    -count,
+                ),
+                m,
+            )
+        })
+        .collect();
+    keyed.sort_by_key(|(k, _)| *k);
+    keyed.into_iter().map(|(_, m)| m).collect()
+}
+
+/// Phase 150: 위 두 메뉴가 같은 종류(`기타` 제외)면, 둘째 메뉴와 반복 등급·고른 재료 수가 같은 뒤쪽의 다른 종류
+/// 메뉴 첫 번째를 둘째 자리로 올린다(앞선 규칙 우선, 없으면 그대로).
+pub fn diversify_top_two(
+    mut menus: Vec<RecommendedMenu>,
+    history: &MenuHistory,
+) -> Vec<RecommendedMenu> {
+    if menus.len() < 3 {
+        return menus;
+    }
+    let other = ingredient_match::rules().dish_type_other.as_str();
+    let first = menu_dish_type(&menus[0]).to_string();
+    if first == other || menu_dish_type(&menus[1]) != first {
+        return menus;
+    }
+    let rank = repeat_rank(&menus[1].title, history);
+    let selected = menus[1].used_selected_items.len();
+    if let Some(j) = (2..menus.len()).find(|&j| {
+        menu_dish_type(&menus[j]) != first
+            && repeat_rank(&menus[j].title, history) == rank
+            && menus[j].used_selected_items.len() == selected
+    }) {
+        let m = menus.remove(j);
+        menus.insert(1, m);
+    }
+    menus
 }
 
 /// 못 먹는 재료가 들어간 메뉴를 빼고, 뺀 메뉴가 있으면 안내 문구를 돌려준다.
@@ -613,5 +851,266 @@ mod tests {
             "{rules}"
         );
         assert_eq!(menu_history_prompt_rules(&MenuHistory::default(), &[]), "");
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 150
+    // -----------------------------------------------------------------------
+
+    fn named(title: &str) -> RecommendedMenu {
+        RecommendedMenu::new(title, "요약")
+    }
+
+    fn cooking(title: &str, minutes: Option<i64>) -> RecommendedMenu {
+        RecommendedMenu {
+            cook_minutes: minutes,
+            ..named(title)
+        }
+    }
+
+    fn algo(
+        menus: Vec<RecommendedMenu>,
+        inv: &[InventoryRow],
+        history: &MenuHistory,
+        max_cook: Option<i64>,
+    ) -> (AgentOutput, Vec<String>) {
+        apply_menu_algorithm(
+            AgentOutput::with_menus("서울", menus),
+            inv,
+            history,
+            &[],
+            &MenuAlgorithmOptions {
+                max_cook_minutes: max_cook,
+                prioritize_expiring: true,
+            },
+        )
+    }
+
+    #[test]
+    fn cook_time_rule_table() {
+        let table = [
+            (Some(60), Some(30), true),
+            (Some(41), Some(30), true),
+            (Some(40), Some(30), false),
+            (Some(36), Some(30), false),
+            (Some(30), Some(30), false),
+            (Some(20), Some(10), false),
+            (Some(21), Some(10), true),
+            (Some(72), Some(60), false),
+            (Some(73), Some(60), true),
+            (Some(300), Some(240), true),
+            (None, Some(30), false),
+            (Some(90), None, false),
+        ];
+        for (c, m, dropped) in table {
+            assert_eq!(cook_time_exceeds(c, m), dropped, "{c:?} {m:?}");
+        }
+        assert_eq!(
+            long_cook_notice(2).as_deref(),
+            Some("조리 시간이 긴 메뉴 2개를 뺐어요")
+        );
+        assert_eq!(long_cook_notice(0), None);
+    }
+
+    #[test]
+    fn long_menus_are_dropped_after_exclusions_with_notices_in_order() {
+        let menus = vec![
+            cooking("갈비찜", Some(90)),
+            cooking("새우볶음", Some(10)),
+            cooking("두부조림", Some(25)),
+            cooking("계란말이", None),
+        ];
+        let excluded = vec!["새우".to_string()];
+        let mut menus = menus;
+        menus[1].available_ingredients = vec![avail("새우", None)];
+        let (out, notices) = apply_menu_algorithm(
+            AgentOutput::with_menus("서울", menus),
+            &[],
+            &MenuHistory::default(),
+            &excluded,
+            &MenuAlgorithmOptions {
+                max_cook_minutes: Some(30),
+                prioritize_expiring: true,
+            },
+        );
+        assert_eq!(titles(&out.menus), ["두부조림", "계란말이"]);
+        assert_eq!(
+            notices,
+            [
+                "못 먹는 재료(새우)가 들어간 메뉴 1개를 뺐어요",
+                "조리 시간이 긴 메뉴 1개를 뺐어요"
+            ]
+        );
+        // 모두 빠지면 메뉴 0개 (기존 NO_MENU_FOUND 처리로 이어짐)
+        let (out, notices) = algo(
+            vec![cooking("갈비찜", Some(90))],
+            &[],
+            &MenuHistory::default(),
+            Some(30),
+        );
+        assert!(out.menus.is_empty());
+        assert_eq!(notices, ["조리 시간이 긴 메뉴 1개를 뺐어요"]);
+    }
+
+    #[test]
+    fn dish_type_is_set_and_top_two_get_diversified() {
+        let (out, _) = algo(
+            vec![
+                named("김치찌개"),
+                named("된장찌개"),
+                named("제육볶음"),
+                named("감자조림"),
+            ],
+            &[],
+            &MenuHistory::default(),
+            None,
+        );
+        assert_eq!(
+            titles(&out.menus),
+            ["김치찌개", "제육볶음", "된장찌개", "감자조림"]
+        );
+        let kinds: Vec<_> = out
+            .menus
+            .iter()
+            .map(|m| m.dish_type.as_deref().unwrap())
+            .collect();
+        assert_eq!(kinds, ["국물", "볶음", "국물", "조림"]);
+
+        // 기타끼리는 같은 종류로 보지 않음
+        let (out, _) = algo(
+            vec![named("계란말이"), named("계란찜"), named("김치찌개")],
+            &[],
+            &MenuHistory::default(),
+            None,
+        );
+        assert_eq!(titles(&out.menus), ["계란말이", "계란찜", "김치찌개"]);
+
+        // 다른 종류가 반복 등급이 다르면 올리지 않음, 같으면 올림
+        let menus = || vec![named("김치찌개"), named("된장찌개"), named("제육볶음")];
+        let history = MenuHistory {
+            recent_titles: vec!["제육볶음".into()],
+            ..Default::default()
+        };
+        let (out, _) = algo(menus(), &[], &history, None);
+        assert_eq!(titles(&out.menus), ["김치찌개", "된장찌개", "제육볶음"]);
+        let history = MenuHistory {
+            recent_titles: vec!["김치찌개".into(), "된장찌개".into(), "제육볶음".into()],
+            ..Default::default()
+        };
+        let (out, _) = algo(menus(), &[], &history, None);
+        assert_eq!(titles(&out.menus), ["김치찌개", "제육볶음", "된장찌개"]);
+
+        // 고른 재료 수가 다르면 올리지 않음 (앞선 규칙 우선)
+        let mut picked = menus();
+        picked[0].used_selected_items = vec!["김치".into()];
+        picked[1].used_selected_items = vec!["두부".into()];
+        let (out, _) = algo(picked, &[], &MenuHistory::default(), None);
+        assert_eq!(titles(&out.menus), ["김치찌개", "된장찌개", "제육볶음"]);
+    }
+
+    #[test]
+    fn cooked_dish_types_only_break_ties() {
+        let menus = || vec![named("김치찌개"), named("제육볶음"), named("감자조림")];
+        let cooked: BTreeMap<String, i64> = [("조림".to_string(), 5), ("볶음".to_string(), 2)]
+            .into_iter()
+            .collect();
+        let history = MenuHistory {
+            cooked_dish_types: cooked.clone(),
+            ..Default::default()
+        };
+        let (out, _) = algo(menus(), &[], &history, None);
+        assert_eq!(titles(&out.menus), ["감자조림", "제육볶음", "김치찌개"]);
+
+        // 반복 등급이 먼저
+        let history = MenuHistory {
+            recent_titles: vec!["감자조림".into()],
+            cooked_dish_types: cooked.clone(),
+            ..Default::default()
+        };
+        let (out, _) = algo(menus(), &[], &history, None);
+        assert_eq!(titles(&out.menus), ["제육볶음", "김치찌개", "감자조림"]);
+
+        // 임박 재료 점수가 먼저 (prioritize_expiring)
+        let inv = [row(1, "두부", Some(1))];
+        let mut with_tofu = menus();
+        with_tofu.push(RecommendedMenu {
+            available_ingredients: vec![avail("두부", Some(1))],
+            ..named("두부찌개")
+        });
+        // 검증 단계가 이미 임박 재료 순으로 정렬했다고 보고 두부찌개를 맨 앞에 둔다
+        with_tofu.rotate_right(1);
+        let history = MenuHistory {
+            cooked_dish_types: cooked,
+            ..Default::default()
+        };
+        let (out, _) = algo(with_tofu, &inv, &history, None);
+        assert_eq!(out.menus[0].title, "두부찌개");
+        assert_eq!(out.menus[1].title, "감자조림");
+
+        // 기록이 없으면 그대로
+        let (out, _) = algo(menus(), &[], &MenuHistory::default(), None);
+        assert_eq!(titles(&out.menus), ["김치찌개", "제육볶음", "감자조림"]);
+    }
+
+    #[test]
+    fn count_dish_types_skips_other() {
+        let counts = count_dish_types(["김치찌개", "된장찌개", "제육볶음", "계란말이"]);
+        assert_eq!(counts.get("국물"), Some(&2));
+        assert_eq!(counts.get("볶음"), Some(&1));
+        assert_eq!(counts.get("기타"), None);
+    }
+
+    #[test]
+    fn insufficient_reason_part_is_lowest_priority() {
+        let inv = [row(1, "돼지고기", Some(9)), row(2, "양파", Some(9))];
+        let mut menu = RecommendedMenu {
+            cook_minutes: Some(15),
+            available_ingredients: vec![
+                AvailableIngredient {
+                    insufficient: Some(true),
+                    ..avail("돼지고기", Some(1))
+                },
+                avail("양파", Some(2)),
+            ],
+            ..named("제육볶음")
+        };
+        assert_eq!(
+            build_reason_line(&menu, &inv).as_deref(),
+            Some("냉장고 재료만 · 15분 요리 · 양 부족 가능")
+        );
+        menu.available_ingredients[0].insufficient = None;
+        assert_eq!(
+            build_reason_line(&menu, &inv).as_deref(),
+            Some("냉장고 재료만 · 15분 요리")
+        );
+        // 다른 이유가 없으면 양 부족 가능만
+        let bare = RecommendedMenu {
+            available_ingredients: vec![AvailableIngredient {
+                insufficient: Some(true),
+                ..AvailableIngredient::named("x")
+            }],
+            ..named("무언가")
+        };
+        assert_eq!(
+            build_reason_line(&bare, &inv).as_deref(),
+            Some(INSUFFICIENT_REASON)
+        );
+        // 40자를 넘으면 붙이지 않음
+        let long_inv: Vec<InventoryRow> = (1..=3)
+            .map(|i| row(i, &format!("아주긴재료이름{i}"), Some(1)))
+            .collect();
+        let long_menu = RecommendedMenu {
+            used_selected_items: vec!["선택재료하나".into(), "선택재료둘".into()],
+            available_ingredients: (1..=3)
+                .map(|i| AvailableIngredient {
+                    insufficient: Some(true),
+                    ..avail(&format!("아주긴재료이름{i}"), Some(i))
+                })
+                .collect(),
+            ..named("긴 메뉴")
+        };
+        let line = build_reason_line(&long_menu, &long_inv).unwrap();
+        assert!(!line.contains(INSUFFICIENT_REASON), "{line}");
+        assert!(line.chars().count() <= REASON_LINE_MAX_CHARS, "{line}");
     }
 }

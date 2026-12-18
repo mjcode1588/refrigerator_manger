@@ -2015,12 +2015,13 @@ def _run_live_langgraph_deepagent(
     *,
     forced_bucket: str | None = None,
     verify_youtube: bool = True,
-    history: dict[str, list[str]] | None = None,
+    history: dict[str, Any] | None = None,
 ) -> MenuRecommendationAgentOutput:
     """Execute the LangGraph + DeepAgents hybrid pipeline with lazy imports.
 
     Phase 146: `history` carries `recent_menus`, `recently_cooked` and `avoid_ingredients`
     (Rust worker request) for the graph's build_context / policy_filter / rerank nodes.
+    Phase 150: it also carries `cooked_dish_types` ({dish type: count}, rerank tie-breaker).
 
     Phase 148: the graph's `route_decision` node picks `lite` / `standard` / `deep`
     (`AI_DECISION_MODE`), price research runs after `rerank` only for missing ingredients of the
@@ -2220,6 +2221,7 @@ def _run_live_langgraph_deepagent(
                 "recent_menus": list(hist.get("recent_menus") or []),
                 "recently_cooked": list(hist.get("recently_cooked") or []),
                 "avoid_ingredients": list(hist.get("avoid_ingredients") or []),
+                "cooked_dish_types": dict(hist.get("cooked_dish_types") or {}),
                 "notices": [],
                 "route": None,
                 "agent_output": None,

@@ -11,6 +11,8 @@ from app.schemas.item import ItemCategory, _blank_to_none
 MAX_SELECTED_ITEM_IDS = 30
 # Phase 145/146: 서버가 만드는 추천 이유 한 줄 최대 길이 (Rust `REASON_LINE_MAX_CHARS`)
 REASON_LINE_MAX_CHARS = 40
+# Phase 150: 메뉴 종류 이름 최대 길이 (Rust `DISH_TYPE_MAX_CHARS`)
+DISH_TYPE_MAX_CHARS = 20
 _MAX_DB_BIGINT = 9_223_372_036_854_775_807
 YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -86,6 +88,14 @@ class AvailableIngredient(BaseModel):
     fridge_quantity: float | None = None
     fridge_unit: str | None = None
     days_until_expiry: int | None = None
+    # Phase 150: 필요량이 냉장고 보유량보다 많으면(같은 단위로 읽힐 때만) True, 아니면 없음.
+    # 검증 단계가 채운다(LLM 스키마에는 넣지 않음).
+    insufficient: SkipJsonSchema[bool | None] = None
+
+    @field_validator("insufficient", mode="before")
+    @classmethod
+    def only_true_insufficient(cls, v: Any) -> bool | None:
+        return True if v is True else None
 
 
 class MissingIngredient(BaseModel):
@@ -119,6 +129,17 @@ class RecommendedMenu(BaseModel):
     # Rust가 다시 계산한다.
     expiring_used_count: SkipJsonSchema[int | None] = None
     reason_line: SkipJsonSchema[str | None] = None
+    # Phase 150: 메뉴 종류(공유 표 `dish_types`, 예: 국물·볶음·밥·기타). 그래프 `rerank`가 채우고
+    # Rust가 다시 계산한다(LLM 스키마에는 넣지 않음).
+    dish_type: SkipJsonSchema[str | None] = None
+
+    @field_validator("dish_type", mode="before")
+    @classmethod
+    def trim_dish_type(cls, v: Any) -> str | None:
+        if not isinstance(v, str):
+            return None
+        cleaned = " ".join(v.split())
+        return cleaned[:DISH_TYPE_MAX_CHARS] if cleaned else None
 
     @field_validator("expiring_used_count", mode="before")
     @classmethod

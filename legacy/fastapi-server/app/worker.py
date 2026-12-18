@@ -121,6 +121,10 @@ class InventoryRow(BaseModel):
 MAX_HISTORY_ITEMS = 100
 MAX_HISTORY_CHARS = 300
 HistoryName = Annotated[str, Field(max_length=MAX_HISTORY_CHARS)]
+# Phase 150: `cooked_dish_types` 상한 (종류 이름 20자, 종류 50개, 횟수 0~10000)
+MAX_COOKED_DISH_TYPES = 50
+DishTypeName = Annotated[str, Field(min_length=1, max_length=20)]
+DishTypeCount = Annotated[int, Field(ge=0, le=10_000)]
 
 
 class BucketUsageTotals(BaseModel):
@@ -152,6 +156,11 @@ class WorkerRequest(BaseModel):
     )
     avoid_ingredients: list[HistoryName] = Field(
         default_factory=list, max_length=MAX_HISTORY_ITEMS
+    )
+    # Phase 150: 최근 60일 `요리했어요` 기록의 메뉴 종류 빈도 {종류: 횟수} (없으면 빈 값,
+    # 그래프 `rerank`의 마지막 동점 처리)
+    cooked_dish_types: dict[DishTypeName, DishTypeCount] = Field(
+        default_factory=dict, max_length=MAX_COOKED_DISH_TYPES
     )
 
 
@@ -320,6 +329,7 @@ def run_deepagents(
                 "recent_menus": list(payload.recent_menus),
                 "recently_cooked": list(payload.recently_cooked),
                 "avoid_ingredients": list(payload.avoid_ingredients),
+                "cooked_dish_types": dict(payload.cooked_dish_types),
             },
         )
     except AppError as app_err:

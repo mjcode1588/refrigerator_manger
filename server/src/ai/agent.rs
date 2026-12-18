@@ -17,7 +17,8 @@ use crate::ai::AiServices;
 use crate::ai::ingredient_match;
 use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
 use crate::ai::menu_history::{
-    MenuHistory, apply_menu_history, menu_history_prompt_rules, merge_avoid_ingredients,
+    MenuAlgorithmOptions, MenuHistory, apply_menu_algorithm, menu_history_prompt_rules,
+    merge_avoid_ingredients,
 };
 use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
@@ -623,6 +624,8 @@ fn unit_base(unit: &str) -> (String, f64) {
         "g" | "그램" => ("g".into(), 1.0),
         "l" | "리터" => ("ml".into(), 1000.0),
         "ml" | "밀리리터" => ("ml".into(), 1.0),
+        // Phase 150: 개수 단위 묶음
+        "개" | "ea" => ("개".into(), 1.0),
         _ => (u, 1.0),
     }
 }
@@ -651,6 +654,11 @@ pub fn amount_exceeds_stock(required_amount: &str, quantity: f64, unit: &str) ->
     need_unit == have_unit && need > quantity * factor + 1e-9
 }
 
+/// Phase 150: 보유 재료의 냉장고 양이 모자라는지 (필요량·보유량이 같은 단위로 읽히고 보유가 적을 때만).
+pub fn amount_insufficient(required_amount: &str, quantity: Option<f64>, unit: &str) -> bool {
+    quantity.is_some_and(|q| amount_exceeds_stock(required_amount, q, unit))
+}
+
 fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> AvailableIngredient {
     AvailableIngredient {
         name: name.to_string(),
@@ -659,6 +667,8 @@ fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> Available
         fridge_quantity: Some(row.quantity),
         fridge_unit: Some(row.unit.clone()),
         days_until_expiry: row.days_until_expiry,
+        // Phase 150: 양 부족 표시 (아니면 직렬화하지 않음)
+        insufficient: amount_insufficient(amount, Some(row.quantity), &row.unit).then_some(true),
     }
 }
 
@@ -747,6 +757,7 @@ pub async fn verify_and_match_output(
                 fridge_quantity: None,
                 fridge_unit: None,
                 days_until_expiry: None,
+                insufficient: None,
             });
         }
 
@@ -1142,6 +1153,7 @@ pub fn generate_stub_output(
             fridge_quantity: Some(i.quantity),
             fridge_unit: Some(i.unit.clone()),
             days_until_expiry: i.days_until_expiry,
+            insufficient: None,
         })
         .collect();
     let expiring: Vec<String> = used
@@ -2136,6 +2148,8 @@ pub async fn build_worker_request(
         "recent_menus": worker_name_list(&input.history.recent_titles),
         "recently_cooked": worker_name_list(&input.history.cooked_titles),
         "avoid_ingredients": worker_name_list(input.excluded),
+        // Phase 150: 최근 60일 요리 기록의 메뉴 종류 빈도 (워커 `rerank` 마지막 동점 처리, 옛 워커는 무시)
+        "cooked_dish_types": input.history.cooked_dish_types,
     }))
 }
 
@@ -2415,11 +2429,16 @@ pub async fn generate_menu_recommendation(
     // 다시 검증·제외·반복 회피·이유 줄을 적용한다(Rust 가 최종 권한자).
     let worker_request = request;
     let request = &effective_request;
+    // Phase 150: 조리 시간 초과 제외·메뉴 종류·자주 해 먹는 종류·다양성도 여기서 모든 경로(stub·워커·fast)에 적용
+    let algo = MenuAlgorithmOptions {
+        max_cook_minutes: request.max_cook_minutes,
+        prioritize_expiring: request.prioritize_expiring,
+    };
     let finish = |verified: AgentOutput, ctx: &mut AiUsageContext| -> AppResult<AgentOutput> {
-        let (verified, notice) =
-            apply_menu_history(verified, &inventory, &household.history, &excluded);
-        if let Some(n) = notice {
-            ctx.add_notice(&n);
+        let (verified, notices) =
+            apply_menu_algorithm(verified, &inventory, &household.history, &excluded, &algo);
+        for n in &notices {
+            ctx.add_notice(n);
         }
         ensure_fridge_only_menus(&verified, request)?;
         Ok(merge_notices(verified, &ctx.notices))

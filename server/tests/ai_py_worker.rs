@@ -393,7 +393,8 @@ async fn worker_request_body_matches_contract() {
             "deadline_seconds",
             "recent_menus",
             "recently_cooked",
-            "avoid_ingredients"
+            "avoid_ingredients",
+            "cooked_dish_types"
         ]
     );
     assert_eq!(

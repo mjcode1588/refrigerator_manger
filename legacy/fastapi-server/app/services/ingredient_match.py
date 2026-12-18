@@ -14,6 +14,9 @@ Scores (higher = more certain, `None` = different ingredient):
   flavour/compound prefix (`고추` ↔ `청양고추`, not `우유` ↔ `바나나우유`)
 - 60 the shorter name starts the longer one and the rest is an allowed tail (`치즈` ↔ `치즈큐브`)
 
+Phase 150: the same JSON carries `dish_types` (menu title → dish type, Rust
+`ingredient_match::classify_dish_type`) and `개`/`ea` became one unit family for amount parsing.
+
 Pure functions only (no LangChain/LangGraph imports).
 """
 
@@ -43,6 +46,9 @@ class IngredientRules:
     generic_bigrams: frozenset[str]
     pantry_staples: tuple[str, ...]
     pantry_aliases: dict[str, str]
+    # Phase 150: (type, suffixes, contains) in table order, and the fallback type
+    dish_types: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = ()
+    dish_type_other: str = "기타"
 
 
 def load_rules_json() -> dict[str, Any]:
@@ -66,6 +72,10 @@ def rules() -> IngredientRules:
         generic_bigrams=frozenset(raw["generic_bigrams"]),
         pantry_staples=tuple(raw["pantry_staples"]),
         pantry_aliases={k: v for k, v in raw["pantry_aliases"]},
+        dish_types=tuple(
+            (d["type"], tuple(d["suffixes"]), tuple(d["contains"])) for d in raw["dish_types"]
+        ),
+        dish_type_other=raw["dish_type_other"],
     )
 
 
@@ -277,6 +287,9 @@ _UNIT_BASE = {
     "리터": ("ml", 1000.0),
     "ml": ("ml", 1.0),
     "밀리리터": ("ml", 1.0),
+    # Phase 150: 개수 단위 묶음
+    "개": ("개", 1.0),
+    "ea": ("개", 1.0),
 }
 
 
@@ -307,3 +320,51 @@ def amount_exceeds_stock(required_amount: str | None, quantity: float, unit: str
         return False
     have_unit, factor = _unit_base(unit)
     return need[1] == have_unit and need[0] > float(quantity) * factor + 1e-9
+
+
+def amount_insufficient(
+    required_amount: str | None, quantity: float | None, unit: str | None
+) -> bool:
+    """Phase 150: owned ingredient whose fridge amount is known to be short (same unit family,
+    `amount_exceeds_stock`). Unknown quantity → False."""
+    if quantity is None:
+        return False
+    return amount_exceeds_stock(required_amount, float(quantity), unit)
+
+
+# ---------------------------------------------------------------------------
+# Dish types (Phase 150)
+# ---------------------------------------------------------------------------
+
+_TITLE_BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
+
+
+def _title_key(title: str) -> str:
+    """Same as Rust `menu_history::normalize_title` (lowercase, brackets out, letters/digits)."""
+    return "".join(c for c in _TITLE_BRACKET_RE.sub(" ", title.lower()) if c.isalnum())
+
+
+def classify_dish_type(title: str | None) -> str:
+    """Rust `classify_dish_type`: the table keyword that ends latest in the normalized title
+    (`suffixes` only at the very end, `contains` anywhere); ties → longer keyword, then earlier
+    rule. Nothing → `dish_type_other` (`기타`). `김치볶음밥` → 밥, `제육볶음` → 볶음."""
+    r = rules()
+    key = _title_key(title or "")
+    best: tuple[int, int, int] | None = None
+    best_type = r.dish_type_other
+    if not key:
+        return best_type
+    for index, (dish, suffixes, contains) in enumerate(r.dish_types):
+        cands: list[tuple[int, int, int]] = []
+        for kw in suffixes:
+            if kw and key.endswith(kw):
+                cands.append((len(key), len(kw), -index))
+        for kw in contains:
+            pos = key.rfind(kw) if kw else -1
+            if pos >= 0:
+                cands.append((pos + len(kw), len(kw), -index))
+        for cand in cands:
+            if best is None or cand > best:
+                best = cand
+                best_type = dish
+    return best_type

@@ -340,9 +340,10 @@ async fn recent_menus_move_back_and_cooked_menus_further() {
     assert_eq!(titles(&body), ["계란국", "감자볶음", "김치찌개"]);
     let first_id = body["id"].as_i64().unwrap();
 
-    // 방금 추천한 메뉴가 모두 최근 추천 → 모두 겹치면 그대로 (Phase 142 순서)
+    // 방금 추천한 메뉴가 모두 최근 추천 → 모두 겹치면 반복 등급으로는 그대로 (Phase 142 순서).
+    // Phase 150: 위 두 메뉴가 모두 국물이라 같은 등급의 다른 종류(감자볶음)가 둘째로 올라온다.
     let body = recommend(&app, &token, hh, json!({})).await;
-    assert_eq!(titles(&body), ["김치찌개", "계란국", "감자볶음"]);
+    assert_eq!(titles(&body), ["김치찌개", "감자볶음", "계란국"]);
 
     // 계란국(인덱스 0)을 요리했어요 → 3일 안 요리한 메뉴는 다른 반복 메뉴보다 뒤로
     let r = app
@@ -489,7 +490,8 @@ async fn cooked_endpoint_is_daily_idempotent_and_checks_access() {
     assert_eq!(first["household_id"], hh);
     assert_eq!(first["recommendation_id"], rid);
     assert_eq!(first["menu_index"], 1);
-    assert_eq!(first["menu_title"], "계란국");
+    // Phase 150: 김치찌개·계란국(국물) 다음 감자볶음(볶음)이 둘째로 올라온다.
+    assert_eq!(first["menu_title"], "감자볶음");
     assert_eq!(first["cooked_by"], uid);
     assert_eq!(first["cooked_by_nickname"], "민수");
     assert_eq!(first["already_recorded"], false);

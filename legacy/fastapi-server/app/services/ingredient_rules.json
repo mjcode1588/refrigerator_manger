@@ -1,5 +1,5 @@
 {
-  "description": "Phase 146: 재료 매칭 공유 표. server/src/ai/ingredient_rules.json(Rust include_str!)과 legacy/fastapi-server/app/services/ingredient_rules.json(Python 워커)은 같아야 한다(서버 테스트 ingredient_rules_files_are_identical).",
+  "description": "Phase 146: 재료 매칭 공유 표. server/src/ai/ingredient_rules.json(Rust include_str!)과 legacy/fastapi-server/app/services/ingredient_rules.json(Python 워커)은 같아야 한다(서버 테스트 ingredient_rules_files_are_identical). Phase 150: dish_types(메뉴 이름 → 메뉴 종류, 이름 끝 suffixes·포함 contains 중 가장 뒤에서 끝나는 낱말, 같으면 긴 낱말, 그다음 앞선 규칙; 없으면 dish_type_other).",
   "version": 1,
   "modifier_tokens": [
     "국산", "국내산", "수입", "수입산", "미국산", "호주산", "다진", "다진것", "냉동", "냉장",
@@ -102,5 +102,17 @@
     ["통깨", "깨(통깨)"],
     ["참깨", "깨(통깨)"],
     ["볶은깨", "깨(통깨)"]
-  ]
+  ],
+  "dish_types": [
+    {"type": "국물", "suffixes": ["국", "탕", "국밥", "찌개", "전골", "수프", "스프", "스튜", "개장"], "contains": ["찌개", "전골", "수프"]},
+    {"type": "볶음", "suffixes": ["볶음"], "contains": ["볶음"]},
+    {"type": "구이", "suffixes": ["구이", "스테이크"], "contains": ["구이", "스테이크"]},
+    {"type": "조림", "suffixes": ["조림"], "contains": ["조림"]},
+    {"type": "무침/나물", "suffixes": ["무침", "나물", "겉절이"], "contains": ["무침", "나물", "겉절이"]},
+    {"type": "면", "suffixes": ["면", "국수", "파스타", "스파게티", "우동", "라멘"], "contains": ["국수", "파스타", "스파게티", "우동", "라면", "냉면"]},
+    {"type": "밥", "suffixes": ["밥", "죽", "리조또", "라이스"], "contains": ["덮밥", "볶음밥", "비빔밥", "김밥", "리조또"]},
+    {"type": "전", "suffixes": ["전", "부침개", "지짐이"], "contains": ["부침개", "지짐"]},
+    {"type": "샐러드", "suffixes": ["샐러드"], "contains": ["샐러드"]}
+  ],
+  "dish_type_other": "기타"
 }

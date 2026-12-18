@@ -254,6 +254,9 @@ pub const MAX_EXCLUDE_INGREDIENTS: usize = 20;
 /// Phase 145: `reason_line` 최대 길이.
 pub const REASON_LINE_MAX_CHARS: usize = 40;
 
+/// Phase 150: `dish_type` 최대 길이.
+pub const DISH_TYPE_MAX_CHARS: usize = 20;
+
 pub fn truncate_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
@@ -303,6 +306,10 @@ pub struct AvailableIngredient {
     pub fridge_quantity: Option<f64>,
     pub fridge_unit: Option<String>,
     pub days_until_expiry: Option<i64>,
+    /// Phase 150: 필요량과 냉장고 보유량이 같은 단위로 읽히고 보유가 모자라면 `Some(true)`.
+    /// LLM 스키마에는 없고 검증 단계가 채운다. 아니면 직렬화하지 않는다(옛 결과·LLM 원본 호환).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insufficient: Option<bool>,
 }
 
 impl AvailableIngredient {
@@ -314,6 +321,7 @@ impl AvailableIngredient {
             fridge_quantity: None,
             fridge_unit: None,
             days_until_expiry: None,
+            insufficient: None,
         }
     }
 
@@ -326,6 +334,7 @@ impl AvailableIngredient {
             fridge_quantity: o.opt_float("fridge_quantity")?,
             fridge_unit: o.opt_str("fridge_unit", usize::MAX)?,
             days_until_expiry: o.opt_int("days_until_expiry", None, None)?,
+            insufficient: clean_insufficient(o.get("insufficient")),
         })
     }
 }
@@ -391,6 +400,26 @@ pub struct RecommendedMenu {
     /// LLM 스키마에는 없고 검증을 거친 결과에만 채운다. 없으면 직렬화하지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason_line: Option<String>,
+    /// Phase 150: 서버가 공유 표(`dish_types`)로 붙인 메뉴 종류(`국물`·`볶음`·`구이`·`조림`·`무침/나물`·
+    /// `면`·`밥`·`전`·`샐러드`·`기타`). LLM 스키마에는 없고 검증을 거친 결과에만 채운다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dish_type: Option<String>,
+}
+
+/// Phase 150: 저장된 `insufficient` 읽기 — `true` 만 남기고 나머지(거짓·다른 타입)는 없음.
+pub fn clean_insufficient(v: Option<&Value>) -> Option<bool> {
+    matches!(v, Some(Value::Bool(true))).then_some(true)
+}
+
+/// Phase 150: 저장된 `dish_type` 읽기 — 문자열이 아니거나 비면 없음, 20자로 자름.
+pub fn clean_dish_type(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => {
+            let c = collapse_whitespace(s);
+            (!c.is_empty()).then(|| truncate_chars(&c, DISH_TYPE_MAX_CHARS))
+        }
+        _ => None,
+    }
 }
 
 /// `drop_invalid_video_id` validator
@@ -459,6 +488,7 @@ impl RecommendedMenu {
             estimated_missing_cost_online_krw: None,
             expiring_used_count: None,
             reason_line: None,
+            dish_type: None,
         }
     }
 
@@ -493,6 +523,7 @@ impl RecommendedMenu {
             )?,
             expiring_used_count: o.opt_int("expiring_used_count", Some(0), None)?,
             reason_line: clean_reason_line(o.get("reason_line")),
+            dish_type: clean_dish_type(o.get("dish_type")),
         })
     }
 }
