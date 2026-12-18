@@ -2092,10 +2092,14 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ### Phase 163: 재료 매칭·메뉴 종류 정답 세트 평가와 오판 수정 (서버·워커)
 2026-12-18 Phase 142·146·150 규칙을 실제 한국 가정 냉장고 이름으로 크게 검증합니다.
-- [ ] **재료 매칭 정답 세트(높음)**: 필요한 재료 × 냉장고 품목 이름 200쌍 이상(마트 상품명·브랜드·수량·가공품·동의어·헷갈리는 쌍)을 JSON 정답 표로 두고 Rust·Python이 같은 결과를 내는지와 정확도·오판 목록을 확인, 오판은 공유 표(`ingredient_rules.json`) 수정으로 고침
-- [ ] **메뉴 종류 정답 세트(중간)**: 한식·양식·분식 메뉴 이름 120개 이상의 `dish_type` 정답 표로 분류 확인·수정
-- [ ] **기본 양념 정답 세트(낮음)**: 기본 양념 판정(간장·국간장·진간장·참기름·들기름·다진마늘 등) 확인
-- [ ] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`AI_MENU_MODE=stub pytest`
+- [x] **재료 매칭 정답 세트(높음)**: 필요한 재료 × 냉장고 품목 이름 200쌍 이상(마트 상품명·브랜드·수량·가공품·동의어·헷갈리는 쌍)을 JSON 정답 표로 두고 Rust·Python이 같은 결과를 내는지와 정확도·오판 목록을 확인, 오판은 공유 표(`ingredient_rules.json`) 수정으로 고침
+  - 결과: `server/tests/data/ingredient_match_golden.json`(워커 같은 파일) 297쌍(판정 보류 8쌍) 정확도 77.2%(223/289, 잘못 맞춤 15·놓침 51) → 100%. 공유 표만 수정(매칭 코드 변경 없음): 브랜드·꾸밈말(`풀무원`·`CJ`·`비비고`·`오뚜기`·`동원`·`매일`·`태양초` 등), 동의어(`어묵`=`오뎅`, `애호박`=`주키니`, `김치`=`배추김치`·`묵은지` 등), 상위⊃하위(`밥`⊃`햇반`, `햄`⊃`스팸`, `버섯`⊃`느타리`, `떡`⊃`떡볶이떡`, `면`⊃`소면`, `계란`⊃`유정란`, `식용유`⊃`카놀라유` 등), 금지 쌍(`두부`≠`순두부`, `김치`≠`총각김치`, `치즈`≠`크림치즈`, `오징어`≠`오징어채`, `고추장`≠`초고추장` 등), 가공품 낱말(`소시지`·`장아찌`·`육수팩`), 허용 꼬리(`살`·`사리`·`캔`). 정한 판정: `우유`↔`우유식빵` 아님, `밥`↔`햇반`·`햄`↔`스팸` 같음, `면`↔`진라면` 아님·`라면`↔`진라면` 같음. 기존 기대값 변경: `김치`↔`배추김치` 70 → 95.
+- [x] **메뉴 종류 정답 세트(중간)**: 한식·양식·분식 메뉴 이름 120개 이상의 `dish_type` 정답 표로 분류 확인·수정
+  - 결과: `server/tests/data/dish_type_golden.json` 203개 정확도 80.8%(164/203) → 100%. 새 종류 없음(앱이 9종 밖 값을 숨김): 찜 → 조림, `불고기`·`갈비`·`꼬치`·`그라탕` → 구이, `닭갈비`·`잡채`·`마파두부` → 볶음, `수제비`·`짜장`·`짬뽕`·`소바`·`팟타이` → 면, `카레`·`규동` 등 → 밥, `동그랑땡`·`빈대떡` → 전, `청국장`·`샤브샤브`·`나베` → 국물, `떡볶이`·`라볶이` 기타.
+- [x] **기본 양념 정답 세트(낮음)**: 기본 양념 판정(간장·국간장·진간장·참기름·들기름·다진마늘 등) 확인
+  - 결과: 55개 정확도 87.3%(48/55) → 100%. 16종 정책 그대로(`고추장`·`된장` 기본 양념 유지, `들기름`·`물엿`·`버터`·`올리브유` 아님), 별칭 11개 추가(`깐마늘`·`사과식초`·`양조식초`·`현미식초`·`후추가루`·`흰설탕`·`카놀라유`·`포도씨유`·`콩기름`·`고운고춧가루`·`굵은고춧가루`). 옛 `menu_agent.py` 12종 표(Phase 23 경로, 그래프는 공유 표 사용)는 그대로.
+- [x] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`AI_MENU_MODE=stub pytest`
+  - 결과: 서버 `cargo fmt --check`·`clippy -D warnings`·SQLite·PostgreSQL 각 495개(새 `phase163_golden.rs` 3개), 워커 `ruff`·지정 테스트 304개(새 `test_phase163_worker_golden.py` 14개) 통과.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -2103,6 +2107,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 163 구현** — 재료 매칭·메뉴 종류·기본 양념 정답 세트(서버 `server/tests/data/`·워커 `tests/data/` 바이트까지 같은 JSON, Rust·Python 같은 판정): 재료 297쌍 77.2% → 100%, 메뉴 종류 203개 80.8% → 100%, 기본 양념 55개 87.3% → 100%. 공유 표 `ingredient_rules.json`만 수정(브랜드 꾸밈말·동의어·상위⊃하위·금지 쌍·가공품 낱말·허용 꼬리·`dish_types` 낱말·기본 양념 별칭 11개), `김치`↔`배추김치` 점수 70 → 95. 서버 SQLite·PostgreSQL 각 495개, 워커 지정 테스트 304개 통과. (`server/src/ai/ingredient_rules.json`, `legacy/fastapi-server/app/services/ingredient_rules.json`, `server/src/ai/ingredient_match.rs`, `server/tests/phase163_golden.rs`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py`, `legacy/fastapi-server/tests/data/ingredient_match_golden.json`, `legacy/fastapi-server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase146_worker_graph.py`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 163 등록(구현 전)** — 재료 매칭(200쌍 이상)·메뉴 종류(120개 이상)·기본 양념 정답 세트로 Rust·Python 규칙 평가와 오판 수정. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 162 구현** — 나머지 화면 큰 글씨·동작 화면 테스트 22개(글꼴 1.0·2.0): 로그인(칸·보기 버튼 48dp·입력 전 꺼짐)·가입(오류 문구·버튼 꺼짐 → 켜짐)·초대 코드(헷갈리는 글자 안내·`A7K9M2PQ` 정리), 설정 첫 화면(가족 구성원·못 먹는 재료 `N개`/`미설정`·알림·비밀번호 바꾸기 줄과 콜백), 품목 수정 창(두 자리 연도 안내·달력 버튼·`유통기한 다른 병 추가`·삭제 확인 창), 장보기→냉장고 시트(품목별 장소 드롭다운·유통기한 선택·지우기·다시 선택·`2개 냉장고에 넣기` 요청), 추천 조건 창(저장 조건·`고급 설정` 접기·못 먹는 재료 줄·임박 재료 띠·`이 조건으로 추천받기 (오늘 2회 남음)`), AI로 등록(`AI 답을 찾았어요 · 우유 외 2개` → `채우기`, 붙여넣기 안내). 고친 버그 없음. 테스트용 노출: `MovePurchasedToInventoryBottomSheet` `private` → `internal`(동작 변경 없음). Android 1019개 통과. (`android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162RemainingScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162SheetsTest.kt`, `docs/04-guides/03-testing-strategy.md`)
 - **2026-12-18**: **Phase 162 등록(구현 전)** — 나머지 화면(로그인·가입, 설정 첫 화면, 품목 수정 창, 장보기→냉장고 시트, 추천 조건 창, AI로 등록) 글꼴 1.0·2.0 화면 테스트와 발견 문제 수정. (`docs/01-planning/02-roadmap.md`)

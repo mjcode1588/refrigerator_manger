@@ -409,7 +409,7 @@ mod tests {
             ("마늘", "깐마늘", Some(70)),
             ("간장", "진간장", Some(70)),
             ("돼지고기", "돼지고기 앞다리살", Some(85)),
-            ("김치", "배추김치", Some(70)),
+            ("김치", "배추김치", Some(95)), // Phase 163: 동의어 묶음
             ("우유", "서울우유", Some(70)),
             ("양파", "양파", Some(100)),
             // 금지 쌍
@@ -559,7 +559,7 @@ mod tests {
     fn rules_table_loads_with_expected_sizes() {
         let r = rules();
         assert_eq!(r.pantry_staples.len(), 16);
-        assert_eq!(r.pantry_aliases.len(), 35);
+        assert_eq!(r.pantry_aliases.len(), 46); // Phase 163: 별칭 11개 추가
         assert!(r.deny_pairs.len() >= 19);
         for (_, canon) in &r.pantry_aliases {
             assert!(r.pantry_staples.contains(canon), "{canon}");

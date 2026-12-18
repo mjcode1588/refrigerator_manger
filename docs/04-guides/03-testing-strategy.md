@@ -840,6 +840,18 @@ cd server && cargo test
 - **발견·수정**: 없음(글꼴 2.0에서 잘림·말줄임 없는 잘림·화면 밖 버튼·오류 없음).
 - **실행**: Android `gradle -p android assembleDebug testDebugUnitTest`(1019개). Phase 162 화면 테스트 22개는 약 11초.
 
+### 3.81 재료 매칭·메뉴 종류·기본 양념 정답 세트 (Phase 163, 서버·워커)
+
+공유 표(`ingredient_rules.json`) 규칙을 실제 한국 가정 냉장고 이름으로 크게 확인합니다.
+
+- **정답 파일**: `server/tests/data/ingredient_match_golden.json`(`pairs` 297쌍: `required`·`inventory`·`expect`·`note`, 판정 보류는 `skip`·`skip_reason`·`current`; `pantry_staples` 55개: `name`·`expect`(정식 이름 또는 `null`))과 `server/tests/data/dish_type_golden.json`(`titles` 203개: `title`·`expect`). 워커 `legacy/fastapi-server/tests/data/`에 바이트까지 같은 복사본(서버 테스트가 비교).
+- **서버 `server/tests/phase163_golden.rs`(3개)**: 두 복사본 같음, 재료 쌍 중복 없음·보류 5% 이하·보류 쌍은 `current`와 같음·나머지 잘못 맞춤/놓침 0(정확도 출력), 기본 양념 `match_pantry_staple` 전부 일치, 메뉴 종류 `classify_dish_type` 전부 일치.
+- **워커 `tests/test_phase163_worker_golden.py`(14개)**: 같은 판정(Python `ingredient_match`), 서버 복사본 바이트 비교(서버 폴더 없으면 건너뜀), 브랜드 이름·헷갈리는 쌍 몇 개를 따로 확인. 두 쪽이 같은 파일로 모두 통과하므로 Rust·Python 결과가 모든 쌍에서 같습니다.
+- **정확도(수정 전 → 후)**: 재료 매칭 223/289(77.2%, 잘못 맞춤 15·놓침 51) → 289/289, 메뉴 종류 164/203(80.8%) → 203/203, 기본 양념 48/55(87.3%) → 55/55.
+- **바꾼 기존 기대값**: `김치`↔`배추김치` 점수 70 → 95(동의어 묶음, `ingredient_match.rs` 표 테스트·`test_phase146_worker_graph.py`), 기본 양념 별칭 수 35 → 46(`rules_table_loads_with_expected_sizes` 테스트).
+- **정답 추가 방법**: 두 파일에 같은 줄을 넣고(한 줄에 한 항목) 서버 `cargo test --test phase163_golden`·워커 `pytest tests/test_phase163_worker_golden.py`로 확인. 틀리면 공유 표를 고치고 두 JSON을 같은 내용으로 둡니다.
+- **실행**: 서버 SQLite·PostgreSQL 각 495개, 워커 지정 테스트 304개(8개 파일).
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
@@ -917,6 +929,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2026-12-18**: **Phase 163 반영(서버·워커)** — 3.81절 신설(재료 매칭 297쌍·기본 양념 55개·메뉴 종류 203개 정답 세트, 서버 `phase163_golden.rs` 3개·워커 `test_phase163_worker_golden.py` 14개, 정확도 77.2%·87.3%·80.8% → 100%). 서버 SQLite·PostgreSQL 각 495개, 워커 304개 통과. (`server/tests/phase163_golden.rs`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py`)
 - **2026-12-18**: **Phase 162 반영(Android)** — 3.80절 신설(나머지 화면 화면 테스트: `Phase162RemainingScreensTest` 14개·`Phase162SheetsTest` 8개 — 로그인·가입·초대 코드, 설정 첫 화면, 품목 수정 창, 장보기→냉장고 시트, 추천 조건 창, AI로 등록; 고친 버그 없음). Android 1019개 통과. (`android/app/src/test/java/com/fridge/manager/ui/screens/Phase162RemainingScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase162SheetsTest.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`)
 - **2026-12-18**: **Phase 161 반영(Android)** — 3.79절 신설(주요 화면 화면 테스트: `Phase161MainScreensTest` 14개·`Phase161MenuAndSettingsTest` 12개 — 재고 줄·상세 묶음 줄, 새 품목 등록, 오늘 메뉴 카드·냉장고만 안내 카드, 활동 기록 줄, 보관 장소·분류 관리 시트; 도우미 `assertTextsFit`·`assertSingleLineFitsOrEllipsized`; 메뉴 재료 칩 큰 글씨 잘림 1건 수정). Android 997개 통과. (`android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MainScreensTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase161MenuAndSettingsTest.kt`)
 - **2026-12-18**: **Phase 160 반영(Android)** — 3.78절 신설(화면 테스트 쓰는 법: `ui-test-junit4` 테스트 전용·오프라인 Robolectric·`@GraphicsMode(NATIVE)` 필수, 글꼴 배율 도우미 `setScaledContent`·`assertTextFits`; `Phase160RecentScreensTest` 20개: 최근 화면 8곳 글꼴 1.0·2.0, `ScreenTestSupportTest` 1개). Android 971개 통과. (`android/app/build.gradle.kts`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupport.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/ScreenTestSupportTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase160RecentScreensTest.kt`)
