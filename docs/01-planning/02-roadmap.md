@@ -1865,8 +1865,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [ ] **조건 분기 재생성(높음)**: 걸러진 뒤 쓸 수 있는 메뉴가 2개 미만이면 마감·LLM 호출 상한(Phase 124 20회) 안에서 한 번만 `generate`로 되돌아가 뺀 이유(못 먹는 재료·냉장고 밖 재료·반복 메뉴)를 알려 주고 다시 생성, 그래도 부족하면 남은 메뉴로 끝냄
 - [ ] **요청 확장(중간)**: Rust→워커 요청에 선택 필드 `recent_menus`·`recently_cooked`·`avoid_ingredients`, 재고 행 `urgency_score`·`opened`·`storage_type` 추가(옛 워커는 무시), 워커 응답의 `reason_line`·`expiring_used_count` 보존. Rust는 받은 결과를 Phase 142·145 규칙으로 다시 검증
 - [ ] **같은 매칭 표(중간)**: 동의어·포괄 관계·금지 쌍·수식어·기본 양념 표를 JSON 파일로 두고 Rust(`include_str!`)·Python이 각각 복사본을 읽으며, 두 파일이 같은지 서버 테스트로 확인
+- [ ] **매칭 오판 수정(높음, Phase 142 검토)**: 띄어쓴 가공품(`딸기 우유`·`토마토 소스`·`우유 식빵`)이 낱말 일치(85)로, `배추↔양배추`·`버터↔땅콩버터`·`우유↔바나나우유`·`크림↔아이스크림`이 뒷부분 일치(70)로, `간장↔간장게장`·`버터↔버터쿠키`·`새우↔새우깡`이 앞부분 일치(60)로 잘못 연결됨 → 낱말 일치에도 가공품 꼬리·금지 쌍 확인, 뒷부분 일치는 필요한 재료가 짧은 쪽일 때만·맛 접두어(바나나·딸기·초코·땅콩·아이스) 제외, 앞부분 일치는 허용 꼬리 목록(슬라이스·채·큐브 등)으로, 금지 쌍 추가
+- [ ] **부족→보유 재매칭 보수화(중간, Phase 142 검토)**: 점수 60 이상이면 가격 있는 부족 재료를 보유로 옮겨 장보기·비용에서 빠지고, 양이 모자라 부족이라 한 경우도 옮기며, 옮긴 뒤 남은 재료에 가격이 없으면 합계가 비어 버림 → 85 이상만 옮기고 보유량이 필요량보다 분명히 적으면 유지, 합계는 LLM 합계에서 옮긴 재료 최저가를 빼는 식으로
 - [ ] **운영 기본 경로(결정 필요)**: 워커(`py-ai` 프로필)는 1GB VM 메모리 때문에 기본 꺼져 있음 — 켜는 것은 사용자 결정으로 남기고, 꺼져 있어도 Rust `fast`가 같은 규칙을 적용
 - [ ] **테스트**: 워커 `ruff`·`AI_MENU_MODE=stub pytest`(노드 단위·그래프 분기·재생성 1회 상한), 서버 SQLite·PostgreSQL(요청 필드·매칭 표 동일성)
+
+### Phase 147: Phase 143·144 검토 수정 — 요리했어요 재시도 중복 차감, 시트 닫힘, 추천 이유 D-day, 로그아웃 뒤 등록 기록 (Android)
+2026-12-18 Phase 142~144 코드 검토 결과 중 Android 항목입니다(서버 매칭 항목은 Phase 146에 포함).
+- [ ] **요리했어요 재시도 중복 차감(중간)**: 수량 변경 응답만 끊기고 목록 동기화도 실패하면, 나중에 `다시 시도`가 로컬 옛 수량으로 같은 차이를 다시 보내 두 번 빠짐 → 재시도 전에 목록 동기화를 먼저 하고 실패하면 보내지 않음
+- [ ] **요리했어요 시트 닫힘(중간)**: 오프라인이거나 이미 처리 중이면 아무 일도 하지 않는데 시트가 닫혀 고른 내용이 사라짐 → 시작했을 때만 닫고, 못 했으면 이유 안내
+- [ ] **추천 이유 D-day(낮음)**: 서버 `used_expiring_items`는 냉장고 품목 이름(`국산 두부 1모`)이고 앱은 AI 재료 이름(`두부`)으로 찾아 D-day가 거의 안 붙음 → 냉장고 품목 이름·`matched_item_id`로 찾기
+- [ ] **로그아웃 뒤 등록 기록(낮음)**: 등록 직후 로그아웃하면 늦게 쓴 자주 등록 기록이 지운 뒤에 남을 수 있음 → 세션 세대 확인 또는 쓰기 완료 뒤 지우기
+- [ ] **테스트**: JVM 단위 테스트, `testDebugUnitTest`·`assembleDebug`
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -1874,6 +1884,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-18**: **Phase 147 등록(구현 전)** — Phase 142~144 코드 검토 결과: Android 4건(요리했어요 재시도 중복 차감·시트 닫힘, 추천 이유 D-day, 로그아웃 뒤 등록 기록)은 Phase 147, 서버 매칭 오판·부족→보유 재매칭 보수화는 Phase 146 항목으로 추가. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 146 등록(구현 전)** — 사용자 요청으로 추천 알고리즘을 LangGraph 그래프 중심으로: 단계별 노드(긴급도·문맥·생성·매칭·정책 필터·재정렬·이유), 쓸 메뉴 부족 시 조건 분기 재생성 1회, Rust→워커 요청 확장, Rust·Python 같은 매칭 표(JSON). (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 145 등록(구현 전)** — AI 추천 알고리즘 2: 최근 메뉴 반복 회피, 서버가 만든 추천 이유(`reason_line`), 가구 못 먹는 재료 저장·강제 제외(마이그레이션 `0019`), 요리했어요 기록. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 144 구현** — 펼친 메뉴 카드 `이 메뉴로 요리했어요` 바텀시트(맞춰진 냉장고 재료 임박 먼저·기본 양념 제외, `다 씀`·`일부 씀` 남은 양 스테퍼, `재료 N개 사용 처리` — 다 씀은 소비, 일부 씀은 최신 수량 기준 `quantity_delta`, 차례 처리·실패한 재료만 `다시 시도`), 등록 탭 `자주 등록한 품목` 칩(가구별 기기 등록 기록 90일 횟수 → 최근 순, 최대 8개), `구매한 N개 냉장고에 넣기` 품목별 장소(같은 이름 지난번 장소)·선택 유통기한(지난 날짜 확인). Android 810개 통과. (`android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/CookedMenuUsageSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/AddItemDraftState.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/core/datastore/ItemRegistrationHistory.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase144PoliciesTest.kt`, `docs/03-features/05-ai-menu-recommendation.md`, `docs/03-features/02-storage-and-inventory.md`, `docs/03-features/04-shopping-list.md`, `docs/04-guides/03-testing-strategy.md`)
