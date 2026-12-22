@@ -20,7 +20,7 @@ use crate::db::{DbKind, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ClientIp};
 use crate::params;
-use crate::rate_limit::Bucket;
+use crate::rate_limit::{Bucket, rate_limit_subject};
 use crate::security::{
     DUMMY_PASSWORD_HASH, constant_time_equals, create_access_token, generate_refresh_token,
     hash_password, hash_token, verify_password,
@@ -616,6 +616,7 @@ async fn ensure_not_locked(state: &AppState, user_id: i64) -> AppResult<()> {
 async fn login(
     State(state): State<AppState>,
     _rl: AuthRateLimit,
+    ClientIp(ip): ClientIp,
     ApiJson(body): ApiJson<LoginRequest>,
 ) -> AppResult<Json<TokenResponse>> {
     body.validate()?;
@@ -654,7 +655,25 @@ async fn login(
     };
 
     let permit = acquire_hash_permit(&state).await?;
-    count_password_attempt(&state, user.id).await?;
+    let address = rate_limit_subject(&ip);
+    let now = utc_now();
+    // Phase 177: 이 계정으로 최근 로그인한 주소면 남이 건 계정 잠금 대신 그 주소의 횟수로 센다.
+    let known_key = state
+        .known_addresses
+        .contains(user.id, &address, now)
+        .then(|| format!("{}:{address}", user.id));
+    match &known_key {
+        Some(key) => state
+            .known_address_logins
+            .count(
+                key,
+                state.settings.auth_max_failed_attempts,
+                Duration::minutes(state.settings.auth_lockout_minutes),
+                now,
+            )
+            .map_err(|until| account_locked_error(Some(until), now))?,
+        None => count_password_attempt(&state, user.id).await?,
+    }
 
     let ok = hash_with_permit(permit, move || verify_password(&password, &stored_hash)).await?;
     if !ok {
@@ -670,6 +689,10 @@ async fn login(
     .await?;
     let tokens = issue_tokens(&mut tx, &state, &user).await?;
     tx.commit().await?;
+    if let Some(key) = &known_key {
+        state.known_address_logins.clear(key);
+    }
+    state.known_addresses.remember(user.id, &address, utc_now());
     Ok(Json(tokens))
 }
 
@@ -829,6 +852,7 @@ async fn live_successor_owner(
 async fn refresh_tokens(
     State(state): State<AppState>,
     _rl: AuthRateLimit,
+    ClientIp(ip): ClientIp,
     ApiJson(body): ApiJson<RefreshTokenRequest>,
 ) -> AppResult<Json<TokenResponse>> {
     body.validate()?;
@@ -895,6 +919,9 @@ async fn refresh_tokens(
     )
     .await?;
     tx.commit().await?;
+    state
+        .known_addresses
+        .remember(user.id, &rate_limit_subject(&ip), utc_now());
     Ok(Json(tokens))
 }
 

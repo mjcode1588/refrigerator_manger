@@ -2197,7 +2197,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 ### Phase 174: 로그인 응답으로 아이디 존재 여부를 알 수 없게 (서버)
 2026-12-22 보안 감사 3번 중 일부: 있는 아이디만 5번 틀리면 `ACCOUNT_LOCKED`가 나와 아이디 존재가 드러남.
 - [x] **없는 아이디도 같은 규칙으로 잠금(중간)**: 실패 횟수·잠금 시간·문구가 같게
-  - 결과: `UnknownLogins`(메모리, 2048개 상한). 서버를 다시 시작하면 없는 아이디의 횟수만 지워짐.
+  - 결과: `LoginAttempts`(메모리, 2048개 상한). 서버를 다시 시작하면 없는 아이디의 횟수만 지워짐.
 - 남김: 아이디를 아는 사람이 일부러 틀려 로그인을 잠그는 문제는 그대로(이미 로그인한 기기는 영향 없음). IP별로 나누면 여러 IP에서 추측하기 쉬워지므로 사용자 결정 사항.
 - [x] **테스트**: 서버 SQLite·PostgreSQL
   - 결과: 단위 2개, 통합 1개.
@@ -2233,15 +2233,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 이미지에 `/usr/local/bin/fridge-server` 링크, 문서는 `/app/fridge-server`로 수정.
 - [x] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`pytest`, 로그 저장 함수 실행 확인
 
+### Phase 177: 남이 건 로그인 잠금에 가족이 막히지 않게 (서버)
+2026-12-22 보안 감사 3번의 남은 부분(Phase 174에서 사용자 결정으로 남김 → 사용자 위임으로 진행): 아이디만 알면 누구나 비밀번호를 일부러 틀려 그 계정의 로그인을 계속 잠글 수 있음.
+- [x] **쓰던 주소는 따로 세기(중간)**: 추측을 막는 힘은 그대로 두고, 그 계정으로 최근 로그인·토큰 갱신에 성공한 주소의 시도만 계정 잠금과 따로 셈
+  - 결과: `login_guard.rs`의 `KnownAddresses`(계정마다 8개, 30일, IPv6는 /64, 메모리). 아는 주소도 같은 횟수(기본 5회)·시간(15분)으로 잠기고, 모르는 주소의 규칙은 그대로. 서버를 다시 시작하면 잊지만 앱이 토큰을 갱신하며 다시 채움.
+- 한계: 처음 쓰는 주소(여행지 등)에서 로그인할 때는 남이 건 잠금에 여전히 막힐 수 있음(이미 로그인한 앱은 영향 없음).
+- [x] **테스트**: 서버 SQLite·PostgreSQL
+  - 결과: `phase177_login_guard.rs` 3개, 단위 1개.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 177 구현** — 최근 그 계정으로 로그인한 주소의 로그인 시도는 계정 잠금과 따로 세어, 남이 일부러 건 잠금에 막히지 않게. (`server/src/login_guard.rs`, `server/src/routes/auth.rs`)
 - **2026-12-22**: **Phase 176 구현** — 보안 보강 2: `orjson` 취약점 제거, 주간 취약점 검사, AI 워커·감시기와 DB 네트워크 분리, 배포 실패 로그를 VM에만 저장, 관리 명령 경로 수정. (`legacy/fastapi-server/uv.lock`, `.github/workflows/`, `server/compose.prod.yml`, `server/Dockerfile`)
 - **2026-12-22**: **Phase 175 구현** — Phase 166~174 검토 수정: 한 번에 등록 재시도 중복 방지(키·방식 고정), 앱 종료 뒤 되살리기, 첫 품목 사진 유지, 프롬프트 예외, 계정 삭제 때 초대 코드 삭제. (`android/.../ui/main/Phase170Policies.kt`, `AddItemDraftState.kt`, `MainViewModel.kt`, `server/src/admin_users.rs`)
-- **2026-12-22**: **Phase 174 구현** — 없는 아이디도 로그인 실패 횟수·잠금 응답을 같게. (`server/src/unknown_logins.rs`, `server/src/routes/auth.rs`)
+- **2026-12-22**: **Phase 174 구현** — 없는 아이디도 로그인 실패 횟수·잠금 응답을 같게. (`server/src/login_guard.rs`, `server/src/routes/auth.rs`)
 - **2026-12-22**: **Phase 173 구현** — 운영 명령 `list-users`·`delete-user`(미리보기·기록 넘기기), 가입 마감 안내 문구. (`server/src/admin_users.rs`, `server/src/main.rs`)
 - **2026-12-22**: **Phase 172 구현** — 재고 `전체`의 장소 머리글을 눌러 접고 펼치기, 임박 개수 표시. (`android/.../ui/main/Phase167Policies.kt`, `InventoryScreen.kt`)
 - **2026-12-22**: **Phase 171 구현** — 여러 품목 한 번에 등록의 보내기 순서 규칙을 `BulkImportRunner`로 분리해 실패·끊김·시간 초과·가구 전환·취소를 테스트. (`android/.../ui/main/Phase170Policies.kt`)

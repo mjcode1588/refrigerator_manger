@@ -873,6 +873,7 @@ cd server && cargo test
 
 ### 3.87 계정 관리 명령·로그인 응답 (Phase 173·174, 서버)
 - `phase173_admin_users.rs`: `users`를 가리키는 칸 목록을 실제 스키마(PostgreSQL `pg_constraint`, SQLite `pragma_foreign_key_list`)와 비교 — 새 표가 `users`를 자동 정리 없이 가리키면 실패하므로 `USER_REFERENCES`에 추가합니다. 미리보기 무변경, 방장 승계, 있는·없는 아이디의 로그인 응답 비교.
+- `phase177_login_guard.rs`: 요청에 `ConnectInfo`를 넣어 서로 다른 주소를 흉내 냅니다(남이 잠가도 쓰던 주소는 로그인, 쓰던 주소도 자기 횟수로 잠김, 토큰 갱신으로도 기억).
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 

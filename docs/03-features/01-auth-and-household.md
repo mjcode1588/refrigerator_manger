@@ -135,7 +135,8 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
-| 2026-12-22 | Phase 173·174: 계정 목록·삭제 명령, 가입 마감 안내 문구, 없는 아이디도 같은 로그인 실패·잠금 응답 | `server/src/admin_users.rs`, `server/src/unknown_logins.rs` |
+| 2026-12-22 | Phase 177: 최근 그 계정으로 로그인·갱신한 주소의 로그인 실패는 계정 잠금과 따로 셈 | `server/src/login_guard.rs` |
+| 2026-12-22 | Phase 173·174: 계정 목록·삭제 명령, 가입 마감 안내 문구, 없는 아이디도 같은 로그인 실패·잠금 응답 | `server/src/admin_users.rs`, `server/src/login_guard.rs` |
 | 2026-12-22 | Phase 166·168: 운영에서 공개된 예시 가입 코드는 가입 비활성, 로그인 전 인증 경로 전용 동시 처리 자리 16개·본문 16KB | `server/src/config.rs`, `server/src/routes/auth.rs` |
 | 2026-12-18 | Phase 158: 3절 활동 기록 배지 한국어(`되돌림`·`폐기`·모르는 종류 `변경`, 대상 이름), 큰 글씨 날짜 다음 줄, 24시간 안 소비·폐기 기록 `되돌리기`(지금 가구·보관 중 아님·`409` 뒤 숨김), 겹친 스크롤 없앰 | `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase158Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt` |
 | 2026-12-18 | Phase 157: 재설정 명령 토큰 폐기 표시(-1), 유예 밖 재사용에서 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 401만, 비밀번호 바꾸기 재시도(새 비밀번호 일치 → 200·실패로 안 셈)·`409 PASSWORD_CHANGE_CONFLICT`, 가구 나가기 `404`·`403`은 이미 나간 것으로 | `server/src/admin.rs`, `server/src/routes/auth.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt` |

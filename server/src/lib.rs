@@ -14,6 +14,7 @@ pub mod error;
 pub mod extract;
 pub mod idempotency;
 pub mod jobs;
+pub mod login_guard;
 pub mod rate_limit;
 pub mod routes;
 pub mod security;
@@ -21,7 +22,6 @@ pub mod services;
 pub mod state;
 pub mod text;
 pub mod time;
-pub mod unknown_logins;
 
 use std::path::PathBuf;
 use std::sync::LazyLock;

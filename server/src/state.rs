@@ -23,7 +23,10 @@ pub struct AppState {
     /// Phase 168: 로그인 전 인증 경로만의 동시 처리 상한 (`PUBLIC_AUTH_MAX_CONCURRENCY`)
     pub public_auth_permits: Arc<tokio::sync::Semaphore>,
     /// Phase 174: 없는 아이디의 로그인 실패 횟수·잠금 (메모리)
-    pub unknown_logins: Arc<crate::unknown_logins::UnknownLogins>,
+    pub unknown_logins: Arc<crate::login_guard::LoginAttempts>,
+    /// Phase 177: 계정별로 최근 로그인한 주소와, 그 주소에서 온 로그인 실패 횟수 (메모리)
+    pub known_addresses: Arc<crate::login_guard::KnownAddresses>,
+    pub known_address_logins: Arc<crate::login_guard::LoginAttempts>,
     /// Phase 129: `/health` 의 DB 확인 결과 캐시
     pub health_cache: Arc<crate::routes::health::HealthDbCache>,
 }
@@ -48,6 +51,8 @@ impl AppState {
             auth_hash_permits,
             request_permits,
             unknown_logins: Arc::default(),
+            known_addresses: Arc::default(),
+            known_address_logins: Arc::default(),
             public_auth_permits: Arc::new(tokio::sync::Semaphore::new(
                 crate::routes::auth::PUBLIC_AUTH_MAX_CONCURRENCY,
             )),

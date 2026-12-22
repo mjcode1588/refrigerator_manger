@@ -354,6 +354,8 @@ pub fn reconfigure(
         request_permits: app.state.request_permits.clone(),
         public_auth_permits: app.state.public_auth_permits.clone(),
         unknown_logins: app.state.unknown_logins.clone(),
+        known_addresses: app.state.known_addresses.clone(),
+        known_address_logins: app.state.known_address_logins.clone(),
         health_cache: app.state.health_cache.clone(),
     };
     app.router = fridge_server::build_app(state.clone());
