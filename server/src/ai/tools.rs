@@ -306,7 +306,11 @@ impl DaisoMcpClient {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_string();
-            let text = resp.text().await.map_err(|e| e.to_string())?;
+            // Phase 168: 외부 서버가 끝없이 보내도 메모리를 다 쓰지 않게 상한까지만 읽는다
+            let text = super::worker::read_body_limited(resp, DAISO_MAX_BODY_BYTES)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("response body exceeds {DAISO_MAX_BODY_BYTES} bytes"))?;
             parse_mcp_response(&ct, &text)
         }
         .await;
@@ -358,8 +362,29 @@ pub fn normalize_store_brand(brand: &str) -> String {
     }
 }
 
+/// Phase 168: 다이소 응답 상한 (Python 워커 Phase 124 와 같은 256KB).
+pub const DAISO_MAX_BODY_BYTES: usize = 256 * 1024;
+
 pub struct HttpDaiso {
     pub http: reqwest::Client,
+}
+
+impl HttpDaiso {
+    /// Phase 168: 리다이렉트를 따라가지 않는 전용 클라이언트 (외부 서버가 내부 주소로 돌리지 못하게).
+    pub fn new() -> Self {
+        HttpDaiso {
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("daiso http client"),
+        }
+    }
+}
+
+impl Default for HttpDaiso {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[async_trait]

@@ -795,3 +795,32 @@ async fn test_refresh_reuse_waits_for_in_flight_rotation() {
         .await;
     assert_eq!(r.status, 401, "{}", r.text());
 }
+
+/// Phase 166: 공개 저장소에 적힌 예시 가입 코드는 운영에서 가입에 쓸 수 없다(기동은 막지 않음).
+#[tokio::test]
+async fn test_public_example_registration_code_is_refused_in_production() {
+    let body = json!({
+        "username": "stranger", "password": "password1234",
+        "nickname": "모르는사람", "registration_code": CODE
+    });
+    let configure = |code: &'static str| {
+        move |s: &mut Settings| {
+            s.app_env = "production".into();
+            s.jwt_secret_key = "x".repeat(64);
+            s.allow_dev_login = false;
+            s.rate_limit_enabled = true;
+            s.family_registration_code = code.into();
+        }
+    };
+    let app = TestApp::with_settings(configure(CODE)).await;
+    let res = app.post("/api/v1/auth/register", None, body.clone()).await;
+    assert_eq!(res.status, 403);
+    assert_eq!(res.error_code(), "REGISTRATION_DISABLED");
+
+    // 직접 만든 코드는 그대로 가입된다
+    let app = TestApp::with_settings(configure("f3a91c27d5b8e604aa17")).await;
+    let mut own = body;
+    own["registration_code"] = json!("f3a91c27d5b8e604aa17");
+    let res = app.post("/api/v1/auth/register", None, own).await;
+    assert_eq!(res.status, 201);
+}

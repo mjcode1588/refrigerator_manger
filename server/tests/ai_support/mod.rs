@@ -352,6 +352,7 @@ pub fn reconfigure(
         ai: Arc::new(ai(settings)),
         auth_hash_permits: app.state.auth_hash_permits.clone(),
         request_permits: app.state.request_permits.clone(),
+        public_auth_permits: app.state.public_auth_permits.clone(),
         health_cache: app.state.health_cache.clone(),
     };
     app.router = fridge_server::build_app(state.clone());

@@ -48,7 +48,7 @@ impl AiServices {
             openai: Arc::new(HttpOpenAi { http: http.clone() }),
             gemini: Arc::new(HttpGemini { http: http.clone() }),
             youtube: Arc::new(HttpYoutube::new()),
-            daiso: Arc::new(HttpDaiso { http: http.clone() }),
+            daiso: Arc::new(HttpDaiso::new()),
             py_worker: Arc::new(HttpPyWorker { http: http.clone() }),
             reservations: Arc::new(ReservationRegistry::default()),
             household_locks: std::sync::Mutex::new(HashMap::new()),

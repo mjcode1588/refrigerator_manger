@@ -118,7 +118,7 @@ fn is_blocked_during_maintenance(prefix: &str, path: &str) -> bool {
 }
 
 /// Phase 129: 동시 요청 상한을 넘은 요청의 응답 (`503 SERVER_BUSY`, 표준 오류 본문).
-async fn server_busy(_err: tower::BoxError) -> Response {
+pub(crate) async fn server_busy(_err: tower::BoxError) -> Response {
     AppError::new(
         "SERVER_BUSY",
         "지금 요청이 많아 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
@@ -131,7 +131,7 @@ async fn server_busy(_err: tower::BoxError) -> Response {
 pub fn build_app(state: AppState) -> Router {
     let settings = state.settings.clone();
     // Phase 137: 생성 경로의 `Idempotency-Key` 처리. 동시 요청 상한 안쪽에 둔다(상한이 먼저 적용).
-    let mut api = routes::api_router().layer(middleware::from_fn_with_state(
+    let mut api = routes::api_router(&state).layer(middleware::from_fn_with_state(
         state.clone(),
         idempotency::idempotency_middleware,
     ));

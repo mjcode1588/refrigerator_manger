@@ -2,7 +2,10 @@
 
 pub(crate) mod fields;
 
-use axum::extract::{FromRequestParts, State};
+use std::sync::Arc;
+
+use axum::error_handling::HandleErrorLayer;
+use axum::extract::{DefaultBodyLimit, FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
@@ -10,6 +13,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use crate::auth::{CurrentUser, USER_COLUMNS, User};
 use crate::db::{DbKind, Tx};
@@ -27,12 +31,29 @@ use crate::time::utc_now;
 
 use self::fields::{check_len, check_username_pattern, line_text};
 
-pub fn router() -> Router<AppState> {
-    Router::new()
+/// Phase 168: 로그인 전 인증 경로의 본문 상한 (아이디·비밀번호·토큰뿐이라 작다).
+const PUBLIC_AUTH_BODY_LIMIT_BYTES: usize = 16 * 1024;
+/// Phase 168: 로그인 전 인증 경로만 함께 쓰는 동시 처리 자리. 계정 없는 사람이 느린 요청으로
+/// 전체 자리(`SERVER_MAX_CONCURRENT_REQUESTS`, 기본 64)를 모두 차지하지 못하게 따로 둔다.
+pub const PUBLIC_AUTH_MAX_CONCURRENCY: usize = 16;
+
+pub fn router(public_permits: Arc<Semaphore>) -> Router<AppState> {
+    let public = Router::new()
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/dev-login", post(dev_login))
         .route("/auth/refresh", post(refresh_tokens))
+        .layer(DefaultBodyLimit::max(PUBLIC_AUTH_BODY_LIMIT_BYTES))
+        .layer(
+            tower::ServiceBuilder::new()
+                .layer(HandleErrorLayer::new(crate::server_busy))
+                .layer(tower::load_shed::LoadShedLayer::new())
+                .layer(tower::limit::GlobalConcurrencyLimitLayer::with_semaphore(
+                    public_permits,
+                )),
+        );
+    Router::new()
+        .merge(public)
         .route("/auth/logout", post(logout))
         .route("/users/me", get(get_me).patch(update_me))
         .route("/users/me/password", post(change_password))
@@ -435,14 +456,13 @@ async fn register(
     ApiJson(mut body): ApiJson<RegisterRequest>,
 ) -> AppResult<(StatusCode, Json<TokenResponse>)> {
     body.validate()?;
-    let expected_code = state.settings.family_registration_code.trim();
-    if expected_code.is_empty() {
+    let Some(expected_code) = state.settings.usable_registration_code() else {
         return Err(AppError::new(
             "REGISTRATION_DISABLED",
             "현재 신규 가족 등록이 비활성화되어 있습니다.",
             403,
         ));
-    }
+    };
 
     let mut tx = state.db.begin().await?;
     // Phase 51: 인원 수를 센 뒤 삽입하기까지 동시 가입이 끼어들지 않도록 PostgreSQL 에서는

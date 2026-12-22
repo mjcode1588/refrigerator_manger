@@ -39,6 +39,8 @@ uuid = { version = "1.29.3", features = ["v4"] }
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
+# Phase 168: 제한 시간 테스트에서 시계를 멈춘다
+tokio = { version = "1", features = ["test-util"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
 tempfile = "3.27.0"
 uuid = { version = "1.29.3", features = ["v4"] }

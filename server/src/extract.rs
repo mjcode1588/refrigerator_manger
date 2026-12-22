@@ -126,6 +126,9 @@ fn reject_nul_in_query(query: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Phase 168: JSON 본문 전체를 받는 제한 시간 (Caddy `read_body` 30초보다 짧게).
+pub const JSON_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// JSON 본문 추출기. 파싱/역직렬화 실패 시 422 `{"detail": [...]}`.
 pub struct ApiJson<T>(pub T);
 
@@ -137,9 +140,20 @@ where
     type Rejection = AppError;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
-        let bytes = axum::body::Bytes::from_request(req, state)
-            .await
-            .map_err(|e| AppError::validation_typed(&["body"], "json_invalid", e.body_text()))?;
+        // Phase 168: 본문을 아주 천천히 보내 동시 처리 자리를 오래 잡지 못하게 전체 시간을 제한한다
+        let bytes = tokio::time::timeout(
+            JSON_BODY_TIMEOUT,
+            axum::body::Bytes::from_request(req, state),
+        )
+        .await
+        .map_err(|_| {
+            AppError::new(
+                "REQUEST_TIMEOUT",
+                "요청을 받는 데 너무 오래 걸렸습니다. 연결을 확인하고 다시 시도해 주세요.",
+                408,
+            )
+        })?
+        .map_err(|e| AppError::validation_typed(&["body"], "json_invalid", e.body_text()))?;
         if bytes.is_empty() {
             return Err(AppError::validation_typed(
                 &["body"],

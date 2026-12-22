@@ -47,6 +47,11 @@ pub const PY_AI_WORKER_MIN_TIMEOUT_SECONDS: u64 = 10;
 /// Phase 66: 워커 마감(`deadline_seconds`)을 HTTP 제한 시간보다 이만큼 짧게 보낸다.
 pub const PY_AI_WORKER_DEADLINE_MARGIN_SECONDS: u64 = 5;
 
+/// Phase 166: 공개 저장소(`.env.example`·테스트)에 적혀 있어 누구나 아는 가입 코드.
+const PUBLIC_REGISTRATION_CODES: &[&str] = &["our-home-secret-2026"];
+/// Phase 168: `compose.prod.yml` 기본 DB 비밀번호 (Postgres 는 외부에 열려 있지 않아 경고만).
+const PUBLIC_DB_PASSWORD: &str = "fridge_password";
+
 pub const WEAK_JWT_SECRETS: &[&str] = &[
     "dev-insecure-secret-change-in-production",
     "change-this-to-a-random-64-byte-hex-secret",
@@ -378,6 +383,21 @@ impl Settings {
         {
             warnings.push("PY_AI_WORKER_TOKEN이 16자보다 짧습니다(openssl rand -hex 32 권장).");
         }
+        if self.is_production() && self.registration_code_is_public() {
+            warnings.push(
+                "FAMILY_REGISTRATION_CODE가 공개 저장소의 예시 값이라 신규 가입을 껐습니다. 새 값으로 바꾸세요(openssl rand -hex 12).",
+            );
+        }
+        if self.is_production() && self.database_url.contains(PUBLIC_DB_PASSWORD) {
+            warnings.push(
+                "DATABASE_URL이 공개 저장소의 기본 DB 비밀번호를 씁니다. DB 비밀번호를 바꾸세요(ALTER USER 후 .env 수정).",
+            );
+        }
+        if !self.is_production() && self.database_url.starts_with("postgres") {
+            warnings.push(
+                "APP_ENV=local인데 PostgreSQL을 씁니다. 운영 서버라면 APP_ENV=production으로 바꾸세요(지금은 운영 보안 검사를 하지 않습니다).",
+            );
+        }
         // Phase 124: 운영에서 stub이 남아 있으면 실제 추천 대신 고정 메뉴를 돌려준다.
         if self.is_production() && self.ai_menu_mode.trim().eq_ignore_ascii_case("stub") {
             warnings.push(
@@ -385,6 +405,22 @@ impl Settings {
             );
         }
         warnings
+    }
+
+    /// Phase 166: 가입에 쓸 수 있는 등록코드. 비어 있거나, 운영에서 공개 저장소에 적힌 예시 값이면
+    /// `None`(신규 가입 비활성). 기동을 막으면 배포만으로 서비스가 멈추므로 가입만 끄고 경고한다.
+    pub fn usable_registration_code(&self) -> Option<&str> {
+        let code = self.family_registration_code.trim();
+        if code.is_empty() || (self.is_production() && self.registration_code_is_public()) {
+            return None;
+        }
+        Some(code)
+    }
+
+    fn registration_code_is_public(&self) -> bool {
+        PUBLIC_REGISTRATION_CODES
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(self.family_registration_code.trim()))
     }
 
     /// 운영 환경(APP_ENV != local)에서 취약한 설정이면 기동을 차단한다 (Fail-Fast).
@@ -663,6 +699,46 @@ mod tests {
         assert!(short.validate_production_security().is_ok());
         assert_eq!(short.production_security_warnings().len(), 1);
         assert!(base.production_security_warnings().is_empty());
+    }
+
+    #[test]
+    fn warns_about_public_db_password_and_local_mode_on_postgres() {
+        let with = |env: &str, url: &str| Settings {
+            app_env: env.into(),
+            database_url: url.into(),
+            ..Settings::default()
+        };
+        let default_pw = "postgresql://fridge_user:fridge_password@postgres:5432/fridge";
+        let own_pw = "postgresql://fridge_user:9f2c1a@postgres:5432/fridge";
+        let count = |s: Settings| s.production_security_warnings().len();
+        assert_eq!(count(with("production", default_pw)), 1);
+        assert_eq!(count(with("production", own_pw)), 0);
+        assert_eq!(count(with("local", own_pw)), 1);
+        assert_eq!(count(with("local", "sqlite::memory:")), 0);
+    }
+
+    #[test]
+    fn public_registration_code_only_disables_signup_in_production() {
+        let with = |env: &str, code: &str| Settings {
+            app_env: env.into(),
+            family_registration_code: code.into(),
+            jwt_secret_key: "x".repeat(64),
+            allow_dev_login: false,
+            ..Settings::default()
+        };
+        let public = with("production", " Our-Home-Secret-2026 ");
+        assert_eq!(public.usable_registration_code(), None);
+        assert!(public.validate_production_security().is_ok());
+        assert_eq!(public.production_security_warnings().len(), 1);
+        let own = with("production", "f3a91c27d5b8e604aa17");
+        assert_eq!(own.usable_registration_code(), Some("f3a91c27d5b8e604aa17"));
+        assert!(own.production_security_warnings().is_empty());
+        assert!(
+            with("local", "our-home-secret-2026")
+                .usable_registration_code()
+                .is_some()
+        );
+        assert_eq!(with("local", "  ").usable_registration_code(), None);
     }
 
     #[test]
