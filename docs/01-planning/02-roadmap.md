@@ -2167,7 +2167,12 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **실패·중복 처리(높음)**: 일부만 성공해도 입력을 잃지 않고 두 번 등록되지 않게
   - 결과: `MainViewModel.registerImportsTogether`가 차례로 보내고 실패·선택 안 한 품목은 폼과 대기열에 남김. 연결이 끊기면 멈춤, 품목 내용별 중복 방지 키와 올린 사진 키 재사용. 사진은 10개까지만 함께 붙임(업로드 분당 상한).
 - [x] **테스트**: JVM 단위 테스트, 화면 테스트(글꼴 1.0·2.0)
-  - 결과: `Phase170PoliciesTest` 7개, `Phase170BulkImportScreenTest` 2개. 실제 서버로 보내는 뷰모델 흐름은 자동 테스트가 없음(기기 확인 필요).
+  - 결과: `Phase170PoliciesTest` 7개, `Phase170BulkImportScreenTest` 2개. 보내기 흐름은 Phase 171에서 테스트.
+
+### Phase 171: 한 번에 등록 흐름 자동 테스트 (Android)
+2026-12-22 보완: Phase 170의 여러 품목 보내기 흐름이 뷰모델 안에 있어 자동 테스트가 없었음.
+- [x] **보내기 순서 규칙 분리·검증(중간)**: 일부 거절·연결 끊김·가구 전환·취소에서 품목을 잃거나 더 보내지 않는지
+  - 결과: `BulkImportRunner`로 분리하고 `Phase170PoliciesTest`에 5개 추가. 시간 초과를 취소로 처리하면 `등록 중`에서 멈출 수 있어 실패로 다룸.
 
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
@@ -2175,6 +2180,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 171 구현** — 여러 품목 한 번에 등록의 보내기 순서 규칙을 `BulkImportRunner`로 분리해 실패·끊김·시간 초과·가구 전환·취소를 테스트. (`android/.../ui/main/Phase170Policies.kt`)
 - **2026-12-22**: **Phase 170 구현** — AI가 찾은 여러 품목을 목록에서 골라 한 번에 등록, 실패한 품목만 남김. (`android/.../ui/main/Phase170Policies.kt`, `MainViewModel.kt`, `android/.../ui/components/BulkImportSheet.kt`)
 - **2026-12-22**: **Phase 169 구현** — 사용자 요청: AI로 자동 채우기에서 기한 표시가 없는 식재료를 `AI가 찾기`(웹 검색)·`며칠로 정하기`·`비워 두기` 중 골라 채움. (`android/.../domain/item/NoLabelExpiry.kt`, `AiItemImport.kt`, `android/.../ui/components/NoLabelExpiryOptions.kt`)
 - **2026-12-22**: **Phase 168 구현** — CI 액션 14종 커밋 고정·Dependabot, JSON 본문 10초 제한, 로그인 전 인증 경로 전용 자리 16개·본문 16KB, 다이소 응답 256KB·리다이렉트 금지, 위험한 기본값 경고. (`.github/`, `server/src/{extract,config,state,lib}.rs`, `server/src/routes/auth.rs`, `server/src/ai/tools.rs`)

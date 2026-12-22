@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.core.coroutines.runCatchingCancellable
 import com.fridge.manager.core.network.CreateItemRequest
 import com.fridge.manager.domain.item.AiItemImport
 import com.fridge.manager.domain.item.ConsumePresets
@@ -10,6 +11,8 @@ import com.fridge.manager.domain.item.ResolvedItemImport
 import com.fridge.manager.domain.item.SameItemMatcher
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import kotlinx.coroutines.TimeoutCancellationException
+import java.io.IOException
 import java.time.LocalDate
 
 /** Phase 170: 한 번에 등록할 때 품목 하나를 서버에 보내는 방법. */
@@ -111,5 +114,52 @@ object BulkImport {
         reason == null -> "${added}개를 등록했어요. 남은 ${left}개는 하나씩 확인해 주세요."
         added == 0 -> "등록하지 못했어요. $reason"
         else -> "${added}개를 등록하고 ${left}개는 남겨 두었어요. $reason"
+    }
+}
+
+/** Phase 171: 한 번에 등록 결과. [remaining]은 고르지 않았거나 등록하지 못한 품목(원래 순서). */
+data class BulkImportOutcome(
+    val registered: List<BulkImportAction>,
+    val remaining: List<ResolvedItemImport>,
+    val firstError: Throwable?,
+)
+
+/** Phase 171: 고른 품목을 하나씩 차례로 보낸다. 네트워크와 화면을 모르는 순서 규칙만 둔다. */
+object BulkImportRunner {
+    /**
+     * 한 품목이 거절되면 다음 품목으로 넘어가고, 연결이 끊기거나 시간이 초과되면 나머지는 보내지 않는다.
+     * [canContinue]가 `false`(가구 전환)여도 멈춘다. 어느 경우든 모든 품목이 등록됨 또는 남음 중 한쪽에 있다.
+     */
+    suspend fun run(
+        rows: List<BulkImportRow>,
+        selected: Set<Int>,
+        canContinue: suspend () -> Boolean,
+        onProgress: (Int) -> Unit,
+        send: suspend (index: Int, action: BulkImportAction) -> Unit,
+    ): BulkImportOutcome {
+        val registered = mutableListOf<BulkImportAction>()
+        val remaining = mutableListOf<ResolvedItemImport>()
+        var firstError: Throwable? = null
+        var stopped = false
+        rows.forEachIndexed { index, row ->
+            val action = row.action.takeIf { index in selected }
+            if (action != null && !stopped && !canContinue()) stopped = true
+            if (action == null || stopped) {
+                remaining += row.item
+                return@forEachIndexed
+            }
+            // 시간 초과(`TimeoutCancellationException`)는 취소가 아니라 실패로 다룬다(등록 중 화면이 멈추지 않게)
+            runCatchingCancellable { send(index, action) }
+                .onSuccess {
+                    registered += action
+                    onProgress(registered.size)
+                }
+                .onFailure { err ->
+                    remaining += row.item
+                    if (firstError == null) firstError = err
+                    if (err is IOException || err is TimeoutCancellationException) stopped = true
+                }
+        }
+        return BulkImportOutcome(registered, remaining, firstError)
     }
 }

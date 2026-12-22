@@ -53,5 +53,5 @@ h1{font-size:22px;margin:0 0 4px}
 </div>
 <div class="loop"><b style="color:#c2410c">↺ 재생성 분기</b> — policy_filter 뒤 쓸 메뉴가 2개 미만이면 <b>generate</b>로 한 번만 되돌아감(뺀 이유를 알려 줌). 허용된 범위 안에서 한 등급 올림(lite→standard→deep), 한도·마감 때문에 고른 lite는 올리지 않음. 30초 이상 남고 호출 상한 안일 때만.<br>
 <b style="color:#c2410c">⇢ 가격 조사 건너뛰기</b> — 냉장고만 모드이거나 부족 재료가 없으면 rerank → explain으로 바로.</div>
-<div class="foot">운영 기본값: 워커(py-ai 프로필)는 꺼져 있고, 그때는 Rust fast 경로가 같은 매칭·필터·정렬 규칙을 적용합니다.</div>
+<div class="foot">운영 서버에는 워커(py-ai 프로필)가 켜져 있습니다. AI_MENU_PIPELINE=deepagents일 때 이 그래프를 쓰고, fast이거나 워커에 문제가 있으면 Rust fast 경로가 같은 매칭·필터·정렬 규칙을 적용합니다.</div>
 </div></body></html>

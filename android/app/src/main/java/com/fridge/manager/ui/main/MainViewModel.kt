@@ -42,7 +42,6 @@ import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.notification.ExpiryCheckWorker
 import com.fridge.manager.core.notification.NotificationHelper
-import com.fridge.manager.domain.item.ResolvedItemImport
 import com.fridge.manager.domain.notification.Phase100Policies
 import com.fridge.manager.data.repository.AuthApiException
 import com.fridge.manager.data.repository.FridgeRepository
@@ -2089,43 +2088,25 @@ class MainViewModel @Inject constructor(
         val formPhotos = addItemDraft.photos
         val queuePhotos = addItemDraft.aiSharePhotos.takeIf { addItemDraft.reuseAiPhotoForQueue }
         val withPhoto = BulkImport.attachesPhoto(selected.size)
-        val remaining = mutableListOf<ResolvedItemImport>()
-        val registered = mutableListOf<RegistrationRecord>()
-        var added = 0
-        var reason: String? = null
-        var stopped = false
-        rows.forEachIndexed { index, row ->
-            val action = row.action
-            if (stopped || index !in selected || action == null) {
-                remaining += row.item
-                return@forEachIndexed
-            }
-            if (!isCurrentHousehold(hhId)) {
-                stopped = true
-                return@forEachIndexed
-            }
-            val photos = (if (index == 0) formPhotos else queuePhotos).takeIf { withPhoto }
-            val result = runCatchingCancellable { sendBulkImport(hhId, action, photos) }
-            result.onSuccess {
-                added++
-                addItemDraft.bulkProgress = added to selected.size
-                if (action is BulkImportAction.Create) {
-                    val r = action.request
-                    registered += RegistrationRecord(
-                        name = r.name,
-                        category = r.category,
-                        locationId = r.locationId,
-                        unit = r.unit,
-                        quantity = r.quantity,
-                        atMs = System.currentTimeMillis(),
-                    )
-                }
-            }.onFailure { err ->
-                remaining += row.item
-                if (reason == null) reason = readableError(err, "품목 등록에 실패했습니다.", isCreate = true)
-                if (err is IOException) stopped = true
-            }
+        val outcome = BulkImportRunner.run(
+            rows = rows,
+            selected = selected,
+            canContinue = { isCurrentHousehold(hhId) },
+            onProgress = { done -> addItemDraft.bulkProgress = done to selected.size },
+        ) { index, action ->
+            sendBulkImport(hhId, action, (if (index == 0) formPhotos else queuePhotos).takeIf { withPhoto })
         }
+        val registered = outcome.registered.filterIsInstance<BulkImportAction.Create>().map { (request) ->
+            RegistrationRecord(
+                name = request.name,
+                category = request.category,
+                locationId = request.locationId,
+                unit = request.unit,
+                quantity = request.quantity,
+                atMs = System.currentTimeMillis(),
+            )
+        }
+        val added = outcome.registered.size
         if (registered.isNotEmpty()) recordRegistrations(hhId, registered)
         if (added > 0) refreshActivitiesQuietly(hhId)
         // Phase 72: 등록 중 가구를 바꿨으면 새 가구의 입력을 건드리지 않는다
@@ -2133,12 +2114,12 @@ class MainViewModel @Inject constructor(
             if (added > 0) _message.value = "${added}개를 이전 우리집에 등록했어요."
             return
         }
-        val done = addItemDraft.finishBulkImport(remaining)
-        if (done) {
+        if (addItemDraft.finishBulkImport(outcome.remaining)) {
             bulkUploadedPhotos.clear()
             requestGoToFridgeAfterRegister(0)
         }
-        _message.value = BulkImport.resultMessage(added, remaining.size, reason)
+        val reason = outcome.firstError?.let { readableError(it, "품목 등록에 실패했습니다.", isCreate = true) }
+        _message.value = BulkImport.resultMessage(added, outcome.remaining.size, reason)
     }
 
     private suspend fun sendBulkImport(hhId: Long, action: BulkImportAction, photos: CompressedItemPhotos?) {

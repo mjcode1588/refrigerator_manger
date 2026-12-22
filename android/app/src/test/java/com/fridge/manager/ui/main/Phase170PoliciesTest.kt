@@ -4,12 +4,18 @@ import com.fridge.manager.domain.item.ResolvedItemImport
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.time.LocalDate
+import java.util.concurrent.CancellationException
 
 /** Phase 170: AI가 찾은 여러 품목을 한 번에 등록하는 규칙과 대기열 처리. */
 class Phase170PoliciesTest {
@@ -106,6 +112,69 @@ class Phase170PoliciesTest {
         assertEquals("등록하지 못했어요. 연결 끊김", BulkImport.resultMessage(0, 4, "연결 끊김"))
         assertTrue(BulkImport.attachesPhoto(10))
         assertFalse(BulkImport.attachesPhoto(11))
+    }
+
+    private fun runBulk(
+        selected: Set<Int>,
+        canContinue: suspend () -> Boolean = { true },
+        fail: Map<Int, Exception> = emptyMap(),
+    ): Triple<BulkImportOutcome, List<Int>, List<Int>> {
+        val sent = mutableListOf<Int>()
+        val progress = mutableListOf<Int>()
+        val rows = rows(import("가"), import("나"), import("다"), import("라"))
+        val outcome = runBlocking {
+            BulkImportRunner.run(rows, selected, canContinue, { progress += it }) { index, _ ->
+                sent += index
+                fail[index]?.let { throw it }
+            }
+        }
+        return Triple(outcome, sent, progress)
+    }
+
+    private fun BulkImportOutcome.left() = remaining.map { it.name }
+
+    @Test
+    fun rejectedItemIsLeftAndTheRestContinue() {
+        val (outcome, sent, progress) = runBulk(setOf(0, 1, 3), fail = mapOf(1 to IllegalStateException("422")))
+        assertEquals(listOf(0, 1, 3), sent)
+        assertEquals(listOf("나", "다"), outcome.left())
+        assertEquals(2, outcome.registered.size)
+        assertEquals(listOf(1, 2), progress)
+        assertEquals("422", outcome.firstError?.message)
+    }
+
+    @Test
+    fun lostConnectionStopsAndLeavesTheRest() {
+        val (outcome, sent, _) = runBulk(setOf(0, 1, 2, 3), fail = mapOf(1 to IOException("끊김")))
+        assertEquals(listOf(0, 1), sent)
+        assertEquals(listOf("나", "다", "라"), outcome.left())
+    }
+
+    @Test
+    fun switchingHouseholdStopsSending() {
+        var checks = 0
+        val (outcome, sent, _) = runBulk(setOf(0, 1, 2), canContinue = { ++checks <= 1 })
+        assertEquals(listOf(0), sent)
+        assertEquals(listOf("나", "다", "라"), outcome.left())
+        assertNull(outcome.firstError)
+    }
+
+    @Test
+    fun timeoutIsAFailureNotACancellation() {
+        val outcome = runBlocking {
+            BulkImportRunner.run(rows(import("가"), import("나")), setOf(0, 1), { true }, {}) { _, _ ->
+                withTimeout(1) { delay(1_000) }
+            }
+        }
+        assertEquals(listOf("가", "나"), outcome.left())
+        assertTrue(outcome.registered.isEmpty())
+    }
+
+    @Test
+    fun cancellationIsNotSwallowed() {
+        assertThrows(CancellationException::class.java) {
+            runBulk(setOf(0), fail = mapOf(0 to CancellationException("닫힘")))
+        }
     }
 
     private fun import(
