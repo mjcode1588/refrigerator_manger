@@ -2219,12 +2219,27 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: Android JVM, 서버 SQLite·PostgreSQL
   - 결과: `Phase170PoliciesTest` 10개 추가, `phase173_admin_users.rs`에 초대 코드 확인 추가.
 
+### Phase 176: 보안 보강 2 — 라이브러리 취약점 제거·주간 검사, AI 워커와 DB 네트워크 분리, 배포 로그 비공개 (서버·워커·CI)
+2026-12-22 보안 점검 계속입니다.
+- [x] **취약한 라이브러리(높음)**: AI 워커의 `orjson` 3.13.0에 알려진 취약점 4건(메모리 손상·키 충돌), 고친 버전 없음
+  - 결과: `langsmith` 0.18.2·`langgraph-sdk` 0.4.17로 올려 `orjson`을 없애고 Trail of Bits의 대체판 `meteorjson`으로(PyPI 출처 서명 확인). `pip-audit` 0건. 서버 `cargo-audit`은 취약점 0건, 경고 2건(`chrono`·`chrono-tz` 유지보수 종료), 철회된 `ecdsa` 0.17.0 → 0.17.1.
+- [x] **주간 검사(중간)**: 새 취약점이 알려져도 모름
+  - 결과: `.github/workflows/security-audit.yml` — 매주 월요일과 잠금 파일이 바뀐 PR에서 `cargo audit`·`pip-audit`. Secret 없음. Android 라이브러리는 포함하지 않음(GitHub `Dependabot alerts`를 켜면 확인 가능).
+- [x] **네트워크 분리(중간)**: 외부 응답을 다루는 AI 워커와 감시기가 DB와 같은 네트워크에 있음(보안 감사 9번)
+  - 결과: 워커는 `ai`, 감시기는 `watcher` 네트워크만. 로컬 Docker로 api → DB·워커 연결, 워커 → DB 차단(이름·IP)을 확인.
+- [x] **배포 로그(중간)**: 배포가 실패하면 운영 API 로그가 공개 실행 기록에 찍힘(보안 감사 8번)
+  - 결과: VM `~/fridge_deploy_logs/`(700, 파일 600, 최근 10개)에만 저장하고 파일 이름만 알림.
+- [x] **관리 명령 경로(높음)**: 문서의 `exec -T api fridge-server …`는 실행 파일이 `PATH`에 없어 실패함(Phase 154·173)
+  - 결과: 이미지에 `/usr/local/bin/fridge-server` 링크, 문서는 `/app/fridge-server`로 수정.
+- [x] **테스트**: 서버 SQLite·PostgreSQL, 워커 `ruff`·`pytest`, 로그 저장 함수 실행 확인
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 176 구현** — 보안 보강 2: `orjson` 취약점 제거, 주간 취약점 검사, AI 워커·감시기와 DB 네트워크 분리, 배포 실패 로그를 VM에만 저장, 관리 명령 경로 수정. (`legacy/fastapi-server/uv.lock`, `.github/workflows/`, `server/compose.prod.yml`, `server/Dockerfile`)
 - **2026-12-22**: **Phase 175 구현** — Phase 166~174 검토 수정: 한 번에 등록 재시도 중복 방지(키·방식 고정), 앱 종료 뒤 되살리기, 첫 품목 사진 유지, 프롬프트 예외, 계정 삭제 때 초대 코드 삭제. (`android/.../ui/main/Phase170Policies.kt`, `AddItemDraftState.kt`, `MainViewModel.kt`, `server/src/admin_users.rs`)
 - **2026-12-22**: **Phase 174 구현** — 없는 아이디도 로그인 실패 횟수·잠금 응답을 같게. (`server/src/unknown_logins.rs`, `server/src/routes/auth.rs`)
 - **2026-12-22**: **Phase 173 구현** — 운영 명령 `list-users`·`delete-user`(미리보기·기록 넘기기), 가입 마감 안내 문구. (`server/src/admin_users.rs`, `server/src/main.rs`)

@@ -26,6 +26,8 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --from=builder /build/target/release/fridge-server /app/fridge-server
+# Phase 176: `docker compose exec api fridge-server list-users` 처럼 짧은 이름으로도 실행되게
+RUN ln -s /app/fridge-server /usr/local/bin/fridge-server
 
 ENV RUST_LOG=info,sqlx=warn,tower_http=warn \
     HOST=0.0.0.0 \

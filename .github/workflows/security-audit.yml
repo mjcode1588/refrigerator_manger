@@ -1,0 +1,61 @@
+name: Security Audit (dependencies)
+
+# Phase 176: 서버(Cargo.lock)와 AI 워커(uv.lock)가 쓰는 라이브러리에 알려진 취약점이 있는지 매주 확인한다.
+# 고친 버전이 있는 취약점이 새로 알려지면 실패하고, GitHub 가 저장소 소유자에게 메일로 알린다.
+# 배포·서명·Secret 을 쓰지 않는다.
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    # 월요일 07:23 KST
+    - cron: "23 22 * * 0"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "server/Cargo.lock"
+      - "legacy/fastapi-server/uv.lock"
+      - ".github/workflows/security-audit.yml"
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust server (cargo-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Cache cargo-audit
+        id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+      - name: Install cargo-audit
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit
+        working-directory: server
+        run: cargo audit
+
+  python:
+    name: AI worker (pip-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Audit
+        working-directory: legacy/fastapi-server
+        run: |
+          uv export -q --frozen --no-dev --no-emit-project -o /tmp/requirements.txt
+          uvx pip-audit@2.10.1 -r /tmp/requirements.txt --require-hashes --disable-pip

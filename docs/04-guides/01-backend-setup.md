@@ -311,7 +311,7 @@ tail -n 5 ~/fridge_backups/backup.log              # "Uploaded to OCI Object Sto
 ```bash
 # 새 비밀번호를 표준 입력 한 줄로 넣는다(-T: 터미널 없이 표준 입력 전달). 셸 기록에 남기지 않으려면 read -s 사용
 read -rs NEW_PW && printf '%s\n' "$NEW_PW" | \
-  docker compose -f server/compose.prod.yml exec -T api fridge-server reset-password mom; unset NEW_PW
+  docker compose -f server/compose.prod.yml exec -T api /app/fridge-server reset-password mom; unset NEW_PW
 ```
 
 - **아이디**: 로그인과 같이 앞뒤 공백을 떼고 소문자로 찾습니다. 아이디·비밀번호 계정이 아니거나 없으면 `해당 아이디의 계정이 없습니다.`와 함께 0이 아닌 종료 코드.
@@ -323,17 +323,17 @@ read -rs NEW_PW && printf '%s\n' "$NEW_PW" | \
 가입 상한(`MAX_REGISTERED_USERS`)이 찼거나 안 쓰는 계정을 정리할 때 씁니다. SQL을 직접 실행하지 않습니다.
 
 ```bash
-docker compose -f server/compose.prod.yml exec -T api fridge-server list-users
+docker compose -f server/compose.prod.yml exec -T api /app/fridge-server list-users
 ```
 
 ```bash
 # 미리보기: 무엇이 바뀌는지만 보여 주고 아무것도 바꾸지 않음
-docker compose -f server/compose.prod.yml exec -T api fridge-server delete-user old_id --give-to keep_id
+docker compose -f server/compose.prod.yml exec -T api /app/fridge-server delete-user old_id --give-to keep_id
 ```
 
 ```bash
 # 실제 삭제 (먼저 6.6절 DB 백업)
-docker compose -f server/compose.prod.yml exec -T api fridge-server delete-user old_id --give-to keep_id --yes
+docker compose -f server/compose.prod.yml exec -T api /app/fridge-server delete-user old_id --give-to keep_id --yes
 ```
 
 - **기록**: 지울 계정이 등록·수정한 품목·장보기·활동·추천 기록은 넘겨받을 계정이 한 것으로 바뀝니다(되돌릴 수 없음).
@@ -450,6 +450,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | **Phase 176** — 관리 명령은 `/app/fridge-server`로 실행, 배포 실패 로그는 VM `~/fridge_deploy_logs/`, AI 워커·감시기 네트워크 분리, 주간 취약점 검사 | `server/compose.prod.yml`, `.github/workflows/` |
 | 2026-12-22 | **Phase 173** — 6.10 계정 목록·삭제 명령 | `server/src/admin_users.rs` |
 | 2026-12-22 | **Phase 166·168** — 공개된 예시 가입 코드는 운영에서 쓸 수 없음(새 값: `openssl rand -hex 12`), 기동 로그 경고(기본 DB 비밀번호, `APP_ENV=local`로 PostgreSQL 사용), 워크플로 액션 커밋 고정·Dependabot | `server/.env.example`, `server/src/config.rs`, `.github/` |
 | 2026-12-18 | **Phase 164** — 새 마이그레이션 `0020_add_menu_feedback`(빈 테이블 `menu_feedback`와 인덱스 3개, 백필 없음, 서버 시작 때 자동 적용). 주기 정리에 365일 지난 메뉴 평가 삭제 추가(새 설정 없음) | `server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/db/migrate.rs`, `server/src/jobs.rs`, `server/src/services/retention.rs` |
