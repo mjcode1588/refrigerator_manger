@@ -62,6 +62,24 @@ class Phase167PoliciesTest {
     }
 
     @Test
+    fun urgentItemsAreCountedInHeader() {
+        val soon = item(1, 2).copy(expiryState = ExpiryState.EXPIRING_SOON)
+        val expired = item(2, 2).copy(expiryState = ExpiryState.EXPIRED)
+        val section = InventorySections.group(listOf(soon, expired, item(3, 2)), locations).single()
+        assertEquals(2, section.urgentCount)
+        assertEquals("냉장실, 품목 3개, 임박·만료 2개", section.speech)
+    }
+
+    @Test
+    fun foldingIsIgnoredWhileFiltering() {
+        val section = InventorySections.group(listOf(item(1, 2)), locations).single()
+        val folded = InventorySectionFolding.toggle(emptyList(), section.key)
+        assertTrue(InventorySectionFolding.isCollapsed(section, folded, filtering = false))
+        assertEquals(false, InventorySectionFolding.isCollapsed(section, folded, filtering = true))
+        assertTrue(InventorySectionFolding.toggle(folded, section.key).isEmpty())
+    }
+
+    @Test
     fun noItemsMeansNoSections() {
         assertTrue(InventorySections.group(emptyList(), locations).isEmpty())
     }

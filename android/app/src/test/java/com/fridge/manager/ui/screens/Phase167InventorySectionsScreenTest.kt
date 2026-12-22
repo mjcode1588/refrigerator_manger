@@ -1,7 +1,11 @@
 package com.fridge.manager.ui.screens
 
 import android.app.Application
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasContentDescription
@@ -72,6 +76,13 @@ class Phase167InventorySectionsScreenTest(private val fontScale: Float) {
 
         val coldHeader = rule.onNode(isHeading().and(hasContentDescription("냉장실, 품목 2개"))).assertIsDisplayed()
         assertTrue(coldHeader.getUnclippedBoundsInRoot().bottom <= top("우유"))
+        // Phase 172: 머리글을 누르면 그 장소만 접히고, 다시 누르면 펼쳐진다
+        coldHeader.assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithText("우유", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("만두", useUnmergedTree = true).assertExists()
+        coldHeader.assert(hasStateDescription("접힘")).performClick()
+        rule.onNodeWithText("우유", useUnmergedTree = true).assertExists()
+
         val list = rule.onAllNodes(hasScrollToNodeAction()).onFirst()
         list.performScrollToNode(hasText("만두"))
         assertTrue(headerTop("냉동실, 품목 1개") < top("만두"))

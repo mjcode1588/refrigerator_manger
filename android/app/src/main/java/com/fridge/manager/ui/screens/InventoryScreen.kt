@@ -23,6 +23,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -199,6 +203,7 @@ import com.fridge.manager.ui.main.QuantityStepDecision
 import com.fridge.manager.ui.main.MinusConsumeAmount
 import com.fridge.manager.ui.main.RestoredSheetTarget
 import com.fridge.manager.ui.main.InventorySection
+import com.fridge.manager.ui.main.InventorySectionFolding
 import com.fridge.manager.ui.main.InventorySections
 import com.fridge.manager.ui.main.SheetTargetPresence
 import com.fridge.manager.ui.theme.FreshKitchenColors
@@ -391,6 +396,8 @@ fun InventoryScreen(
             InventoryItemOrder.sort(list, sortByName)
         }
     }
+    // Phase 172: 접은 장소(가구를 바꾸면 모두 펼침). 회전·복원에도 유지한다
+    var collapsedSections by rememberSaveable(currentHouseholdId) { mutableStateOf(emptyList<String>()) }
     // Phase 167: `전체`에서는 품목이 든 장소별로 머리글과 카드를 나눈다. 장소를 고르면 한 묶음(머리글 없음)
     val showSectionHeaders = selectedLocationId == null
     val sections = remember(filteredItems, showSectionHeaders, flatLocations) {
@@ -876,7 +883,19 @@ fun InventoryScreen(
                 sections.forEach { section ->
                     if (showSectionHeaders) {
                         stickyHeader(key = section.key, contentType = "section-header") {
-                            InventorySectionHeader(section)
+                            InventorySectionHeader(
+                                section = section,
+                                collapsed = InventorySectionFolding.isCollapsed(section, collapsedSections, hasActiveFilters),
+                                // 검색·필터 중에는 접을 수 없다
+                                onToggle = if (hasActiveFilters) {
+                                    null
+                                } else {
+                                    { collapsedSections = InventorySectionFolding.toggle(collapsedSections, section.key) }
+                                },
+                            )
+                        }
+                        if (InventorySectionFolding.isCollapsed(section, collapsedSections, hasActiveFilters)) {
+                            return@forEach
                         }
                     }
                     itemsIndexed(
@@ -1477,17 +1496,31 @@ internal fun LocationPillChip(
     }
 }
 
-/** Phase 167: `전체` 목록의 장소 머리글(스크롤하면 위에 붙어 지금 어느 장소인지 보인다). */
+/** Phase 167: `전체` 목록의 장소 머리글(스크롤하면 위에 붙어 지금 어느 장소인지 보인다). Phase 172: 누르면 접고 펼친다. */
 @Composable
-internal fun InventorySectionHeader(section: InventorySection) {
+internal fun InventorySectionHeader(
+    section: InventorySection,
+    collapsed: Boolean = false,
+    onToggle: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(FreshKitchenColors.CanvasBackground)
+            .then(if (onToggle == null) Modifier else Modifier.clickable(onClick = onToggle))
+            .heightIn(min = 48.dp)
             .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 8.dp)
             .clearAndSetSemantics {
                 heading()
                 contentDescription = section.speech
+                if (onToggle != null) {
+                    role = Role.Button
+                    stateDescription = if (collapsed) "접힘" else "펼침"
+                    onClick(label = if (collapsed) "펼치기" else "접기") {
+                        onToggle()
+                        true
+                    }
+                }
             },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1512,6 +1545,23 @@ internal fun InventorySectionHeader(section: InventorySection) {
             style = MaterialTheme.typography.labelLarge,
             color = FreshKitchenColors.TextSecondary,
         )
+        if (section.urgentCount > 0) {
+            Text(
+                text = "임박 ${section.urgentCount}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = FreshKitchenColors.ExpiredText,
+            )
+        }
+        if (onToggle != null) {
+            Spacer(Modifier.weight(1f))
+            Icon(
+                imageVector = if (collapsed) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp,
+                contentDescription = null,
+                tint = FreshKitchenColors.TextMuted,
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 

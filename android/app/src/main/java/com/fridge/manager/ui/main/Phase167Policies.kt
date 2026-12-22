@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.StorageLocationNode
 
@@ -13,11 +14,20 @@ data class InventorySection(
     val key: String get() = "section-${location?.id ?: "none"}"
     val title: String get() = location?.name ?: UNKNOWN_TITLE
 
-    /** 화면 읽기: `냉장실, 품목 3개`. */
-    val speech: String get() = "${listOfNotNull(parentPath, title).joinToString(" ")}, 품목 ${items.size}개"
+    /** Phase 172: 오늘까지·임박·만료 품목 수(접혀 있어도 놓치지 않게 머리글에 보인다). */
+    val urgentCount: Int get() = items.count { it.expiryState in URGENT_STATES }
+
+    /** 화면 읽기: `냉장실, 품목 3개, 임박·만료 1개`. */
+    val speech: String
+        get() = listOfNotNull(
+            listOfNotNull(parentPath, title).joinToString(" "),
+            "품목 ${items.size}개",
+            urgentCount.takeIf { it > 0 }?.let { "임박·만료 ${it}개" },
+        ).joinToString(", ")
 
     companion object {
         const val UNKNOWN_TITLE = "장소 없음"
+        private val URGENT_STATES = setOf(ExpiryState.EXPIRED, ExpiryState.TODAY, ExpiryState.EXPIRING_SOON)
     }
 }
 
@@ -71,4 +81,14 @@ object InventorySections {
         }
         return names.joinToString(" > ").ifEmpty { null }
     }
+}
+
+/** Phase 172: 장소 머리글을 눌러 접고 펼치기. */
+object InventorySectionFolding {
+    /** 검색·필터 중에는 찾은 품목이 숨지 않게 접힘을 무시한다. */
+    fun isCollapsed(section: InventorySection, collapsedKeys: Collection<String>, filtering: Boolean): Boolean =
+        !filtering && section.key in collapsedKeys
+
+    fun toggle(collapsedKeys: List<String>, key: String): List<String> =
+        if (key in collapsedKeys) collapsedKeys - key else collapsedKeys + key
 }

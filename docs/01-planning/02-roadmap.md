@@ -2174,12 +2174,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **보내기 순서 규칙 분리·검증(중간)**: 일부 거절·연결 끊김·가구 전환·취소에서 품목을 잃거나 더 보내지 않는지
   - 결과: `BulkImportRunner`로 분리하고 `Phase170PoliciesTest`에 5개 추가. 시간 초과를 취소로 처리하면 `등록 중`에서 멈출 수 있어 실패로 다룸.
 
+### Phase 172: 장소별 보기 접고 펼치기·임박 개수 (Android)
+2026-12-22 보완: 품목이 많으면 `전체`에서 아래쪽 장소까지 한참 내려야 함(Phase 167 후속).
+- [x] **접고 펼치기(중간)**: 머리글을 누르면 그 장소만 접힘, 회전에도 유지. 검색·필터 중에는 찾은 품목이 숨지 않게 모두 펼침
+  - 결과: `InventorySectionFolding`, 머리글 높이 48dp 이상, 화면 읽기에 `접힘`·`펼침`과 동작 이름.
+- [x] **임박 개수(중간)**: 접어 두어도 급한 품목을 놓치지 않게 머리글에 `임박 N`(오늘까지·임박·만료)
+  - 결과: `InventorySection.urgentCount`.
+- [x] **테스트**: JVM 단위 테스트, 화면 테스트(글꼴 1.0·2.0)
+  - 결과: `Phase167PoliciesTest` 2개 추가, `Phase167InventorySectionsScreenTest`에 접기·펼치기 추가.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 172 구현** — 재고 `전체`의 장소 머리글을 눌러 접고 펼치기, 임박 개수 표시. (`android/.../ui/main/Phase167Policies.kt`, `InventoryScreen.kt`)
 - **2026-12-22**: **Phase 171 구현** — 여러 품목 한 번에 등록의 보내기 순서 규칙을 `BulkImportRunner`로 분리해 실패·끊김·시간 초과·가구 전환·취소를 테스트. (`android/.../ui/main/Phase170Policies.kt`)
 - **2026-12-22**: **Phase 170 구현** — AI가 찾은 여러 품목을 목록에서 골라 한 번에 등록, 실패한 품목만 남김. (`android/.../ui/main/Phase170Policies.kt`, `MainViewModel.kt`, `android/.../ui/components/BulkImportSheet.kt`)
 - **2026-12-22**: **Phase 169 구현** — 사용자 요청: AI로 자동 채우기에서 기한 표시가 없는 식재료를 `AI가 찾기`(웹 검색)·`며칠로 정하기`·`비워 두기` 중 골라 채움. (`android/.../domain/item/NoLabelExpiry.kt`, `AiItemImport.kt`, `android/.../ui/components/NoLabelExpiryOptions.kt`)
