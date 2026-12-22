@@ -42,6 +42,7 @@ import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
 import com.fridge.manager.core.notification.ExpiryCheckWorker
 import com.fridge.manager.core.notification.NotificationHelper
+import com.fridge.manager.domain.item.ResolvedItemImport
 import com.fridge.manager.domain.notification.Phase100Policies
 import com.fridge.manager.data.repository.AuthApiException
 import com.fridge.manager.data.repository.FridgeRepository
@@ -2055,6 +2056,117 @@ class MainViewModel @Inject constructor(
             }
             _message.value = text
         }
+    }
+
+    /** Phase 170: 한 번에 등록하다 실패한 품목의 올린 사진 키(다시 시도 때 본문이 같아 같은 중복 방지 키를 쓴다). */
+    private val bulkUploadedPhotos = mutableMapOf<String, UploadedPhotoKeys>()
+
+    /**
+     * Phase 170: AI가 찾은 여러 품목을 한 번에 등록한다. 하나씩 차례로 보내고, 고르지 않았거나 실패한 품목은
+     * 폼과 대기열에 남긴다. 연결이 끊기면 나머지는 보내지 않고 남긴다.
+     */
+    fun registerImportsTogether(rows: List<BulkImportRow>, selected: Set<Int>) {
+        if (addItemDraft.isSubmitting || selected.isEmpty()) return
+        OfflineWriteGuard.blockMessage(isOnline.value)?.let { text ->
+            // 창이 스낵바를 가리므로 창 안에도 보여 준다
+            addItemDraft.submitError = text
+            _message.value = text
+            return
+        }
+        if (!DraftSubmitGate.tryBegin(addItemDraft)) return
+        addItemDraft.bulkProgress = 0 to selected.size
+        viewModelScope.launch { submitBulkImport(rows, selected) }
+    }
+
+    private suspend fun submitBulkImport(rows: List<BulkImportRow>, selected: Set<Int>) {
+        val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
+        if (hhId == null) {
+            DraftSubmitGate.abort(addItemDraft)
+            addItemDraft.bulkProgress = null
+            _message.value = "품목 등록에 실패했습니다."
+            return
+        }
+        val formPhotos = addItemDraft.photos
+        val queuePhotos = addItemDraft.aiSharePhotos.takeIf { addItemDraft.reuseAiPhotoForQueue }
+        val withPhoto = BulkImport.attachesPhoto(selected.size)
+        val remaining = mutableListOf<ResolvedItemImport>()
+        val registered = mutableListOf<RegistrationRecord>()
+        var added = 0
+        var reason: String? = null
+        var stopped = false
+        rows.forEachIndexed { index, row ->
+            val action = row.action
+            if (stopped || index !in selected || action == null) {
+                remaining += row.item
+                return@forEachIndexed
+            }
+            if (!isCurrentHousehold(hhId)) {
+                stopped = true
+                return@forEachIndexed
+            }
+            val photos = (if (index == 0) formPhotos else queuePhotos).takeIf { withPhoto }
+            val result = runCatchingCancellable { sendBulkImport(hhId, action, photos) }
+            result.onSuccess {
+                added++
+                addItemDraft.bulkProgress = added to selected.size
+                if (action is BulkImportAction.Create) {
+                    val r = action.request
+                    registered += RegistrationRecord(
+                        name = r.name,
+                        category = r.category,
+                        locationId = r.locationId,
+                        unit = r.unit,
+                        quantity = r.quantity,
+                        atMs = System.currentTimeMillis(),
+                    )
+                }
+            }.onFailure { err ->
+                remaining += row.item
+                if (reason == null) reason = readableError(err, "품목 등록에 실패했습니다.", isCreate = true)
+                if (err is IOException) stopped = true
+            }
+        }
+        if (registered.isNotEmpty()) recordRegistrations(hhId, registered)
+        if (added > 0) refreshActivitiesQuietly(hhId)
+        // Phase 72: 등록 중 가구를 바꿨으면 새 가구의 입력을 건드리지 않는다
+        if (!isCurrentHousehold(hhId)) {
+            if (added > 0) _message.value = "${added}개를 이전 우리집에 등록했어요."
+            return
+        }
+        val done = addItemDraft.finishBulkImport(remaining)
+        if (done) {
+            bulkUploadedPhotos.clear()
+            requestGoToFridgeAfterRegister(0)
+        }
+        _message.value = BulkImport.resultMessage(added, remaining.size, reason)
+    }
+
+    private suspend fun sendBulkImport(hhId: Long, action: BulkImportAction, photos: CompressedItemPhotos?) {
+        // 남은 품목의 순서가 바뀌어도 같은 품목이면 같은 키를 쓰도록 내용으로 저장 이름을 만든다
+        val scope = "bulk-import:" + IdempotencyKeys.fingerprint(hhId to action)
+        try {
+            when (action) {
+                is BulkImportAction.AddLot ->
+                    repository.addItemLot(hhId, action.target.id, action.lot, submissionKeys.keyFor(scope, action.lot))
+                is BulkImportAction.Create -> {
+                    val request = if (photos == null) {
+                        action.request
+                    } else {
+                        val (detail, thumb) = bulkUploadedPhotos[scope]?.keysFor(photos)
+                            ?: repository.uploadItemPhotos(hhId, photos).also { (detail, thumb) ->
+                                bulkUploadedPhotos[scope] = UploadedPhotoKeys(photos, detail, thumb)
+                            }
+                        action.request.copy(detailImageKey = detail, thumbImageKey = thumb)
+                    }
+                    repository.createItem(hhId, request, submissionKeys.keyFor(scope, request))
+                }
+            }
+        } catch (err: HttpException) {
+            submissionKeys.failed(scope, errorCodeOf(err))
+            throw err
+        }
+        submissionKeys.succeeded(scope)
+        bulkUploadedPhotos.remove(scope)
     }
 
     /**

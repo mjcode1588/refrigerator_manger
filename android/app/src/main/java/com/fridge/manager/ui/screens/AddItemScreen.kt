@@ -168,6 +168,7 @@ import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.AddItemDraftState
+import com.fridge.manager.ui.main.BulkImportRow
 import com.fridge.manager.ui.main.FrequentItem
 import com.fridge.manager.ui.main.FrequentItemRanking
 import androidx.compose.material3.AssistChip
@@ -217,6 +218,8 @@ fun AddItemScreen(
     onAiSharePhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
     /** Phase 144: 이 가구가 최근·자주 등록한 품목(최대 8개). 비어 있으면 칩 줄을 숨긴다. */
     frequentItems: List<FrequentItem> = emptyList(),
+    /** Phase 170: AI가 찾은 여러 품목 한 번에 등록. `null`이면 버튼을 숨긴다. */
+    onRegisterTogether: ((List<BulkImportRow>, Set<Int>) -> Unit)? = null,
 ) {
     // 동기화 중 보관 장소 목록이 순간적으로 비어도 폼이 사라지지 않도록 마지막 목록을 유지
     var lastNonEmptyLocations by remember { mutableStateOf(flatLocations) }
@@ -255,6 +258,7 @@ fun AddItemScreen(
                 onPhotoPicked = onPhotoPicked,
                 onAiSharePhotoPicked = onAiSharePhotoPicked,
                 frequentItems = frequentItems,
+                onRegisterTogether = onRegisterTogether,
             )
         }
     }
@@ -381,6 +385,7 @@ private fun AddItemForm(
     onPhotoPicked: (Uri, String?) -> Unit,
     onAiSharePhotoPicked: (Uri, String?) -> Unit,
     frequentItems: List<FrequentItem>,
+    onRegisterTogether: ((List<BulkImportRow>, Set<Int>) -> Unit)?,
 ) {
     val context = LocalContext.current
     val availableCategories = remember(categories) { effectiveCategories(categories) }
@@ -538,6 +543,9 @@ private fun AddItemForm(
                 categories = availableCategories,
                 locations = flatLocations,
                 onSharePhotoPicked = onAiSharePhotoPicked,
+                defaultLocationId = initialLocationId,
+                activeItems = activeItems,
+                onRegisterTogether = onRegisterTogether,
             )
 
             // Photo Registration Section (Optional)

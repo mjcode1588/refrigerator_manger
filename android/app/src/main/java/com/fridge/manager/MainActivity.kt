@@ -1117,6 +1117,7 @@ class MainActivity : ComponentActivity() {
                                             onMergeIntoItem = { target, lots -> vm.mergeDraftIntoItem(target, lots) },
                                             onPhotoPicked = vm::compressDraftPhoto,
                                             onAiSharePhotoPicked = vm::shareDraftPhotoToAi,
+                                            onRegisterTogether = vm::registerImportsTogether,
                                             frequentItems = frequentItems,
                                         )
                                         TAB_MENU -> TodayMenuScreen(

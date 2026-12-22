@@ -167,6 +167,10 @@
 2. **챗봇에 전달**: 사용자가 ChatGPT·Claude·Gemini 등에 프롬프트와 재료 사진·유통기한 사진을 함께 보냅니다.
 3. **붙여넣기 → 내용 채우기**: 챗봇의 답을 복사해 앱에 붙여 넣고 `내용 채우기`를 누르면 등록 폼이 채워집니다. 사용자가 확인·수정한 뒤 `등록하기`로 등록합니다(자동 등록하지 않음).
 
+**기한 표시가 없는 식재료 (Phase 169)**: 섹션에서 `AI가 찾기`(기본)·`며칠로 정하기`·`비워 두기`와 산 날짜를 고릅니다. AI는 보관 일수(`shelf_life_days`)와 산 날짜(`purchase_date`)만 답하고 앱이 날짜를 계산해 소비기한으로 채웁니다. 포장에 기한이 있으면 그 날짜가 우선입니다.
+
+**여러 품목 한 번에 등록 (Phase 170)**: 품목이 2개 이상이면 `내용 채우기` 뒤 목록 창이 열립니다. 체크한 품목만 차례로 등록하고(3번의 `자동 등록하지 않음`은 그대로 — 사용자가 버튼을 눌러야 함), 고르지 않았거나 실패한 품목은 폼과 대기열에 남습니다. 기한이 지난 날짜처럼 확인이 필요한 품목은 이 창에서 고를 수 없습니다. 같은 장소에 이름·단위가 같은 품목이 있으면 묶음으로 더합니다.
+
 **사진 한 번 찍기 (Phase 131)**: 챗봇 앱에서 사진을 찍고 앱에서 제품 사진을 다시 찍던 이중 작업을 없앴습니다. 섹션 맨 위의 `사진 찍고 AI에 보내기`(카메라, `TakePicture`라 카메라 권한 불필요) 또는 `앨범 사진으로 AI에 보내기`로 한 장을 고르면:
 
 1. 그 사진을 `사진` 칸에서 고른 것과 똑같이 압축(Phase 108, 뷰모델 범위)해 품목 사진으로 넣습니다.
@@ -236,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | Phase 170 — AI가 찾은 품목이 2개 이상이면 목록에서 골라 한 번에 등록 | `android/.../ui/main/Phase170Policies.kt`, `android/.../ui/components/BulkImportSheet.kt` |
 | 2026-12-22 | Phase 169 — AI로 자동 채우기: 기한 표시가 없는 식재료는 `AI가 찾기`(웹 검색)·`며칠로 정하기`·`비워 두기`, JSON `shelf_life_days`·`purchase_date`를 앱이 날짜로 계산 | `android/.../domain/item/NoLabelExpiry.kt`, `android/.../domain/item/AiItemImport.kt` |
 | 2026-12-22 | Phase 167 — 재고 `전체`를 품목이 든 보관 장소별 머리글·카드로 나눔 | `android/.../ui/main/Phase167Policies.kt`, `android/.../ui/screens/InventoryScreen.kt` |
 | 2026-12-18 | Phase 158 — `되돌리기` 알림 보일 때부터 접근성 권장 시간(기본 15초)·활동 기록 `되돌리기`, 큰 글씨 먹은 양 칩·묶음 줄 유통기한, 보관 장소·분류 줄 48dp + `⋮` 메뉴, 재고 줄 톡백(`상세 보기`·썸네일 설명 없음·`3일 남음`) | `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase158Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt` |

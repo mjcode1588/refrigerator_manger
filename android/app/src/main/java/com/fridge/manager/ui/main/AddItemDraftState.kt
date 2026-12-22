@@ -402,6 +402,51 @@ class AddItemDraftState(
      */
     fun skipCurrentImport(): Boolean = advanceImportQueue()
 
+    /** Phase 170: 한 번에 등록 진행(`등록 중 3/7`). 등록 중이 아니면 `null`. */
+    var bulkProgress by mutableStateOf<Pair<Int, Int>?>(null)
+
+    /**
+     * Phase 170: 지금 폼의 품목 + 대기열. 폼에서 고친 내용도 그대로 담는다. 한 번에 등록할 수 없으면 빈 목록
+     * (대기열이 없거나, 폼에 묶음을 여러 줄 적어 한 품목으로 옮길 수 없을 때).
+     */
+    fun bulkImportItems(): List<ResolvedItemImport> {
+        if (importQueue.isEmpty() || extraLots.isNotEmpty()) return emptyList()
+        // Phase 133에서 보류한 지난 날짜는 되살려 담아, 이 품목이 `하나씩 확인`으로 남게 한다
+        val suspicious = importPastExpiryDate.takeIf {
+            AiImportPastExpiry.showNotice(it, expiryType, expiryDateEdited = editedExpiryDate != null)
+        }
+        val type = if (suspicious != null) importPastExpiryType ?: AiItemImport.EXPIRY_BEST_BEFORE else expiryType
+        val current = ResolvedItemImport(
+            name = name,
+            categoryCode = category,
+            locationId = locationId,
+            quantity = quantity,
+            unit = unit,
+            expiryType = type,
+            expiryDate = suspicious
+                ?: if (type == AiItemImport.EXPIRY_NONE) null else ItemLots.isoDateOrNull(expiryDate),
+            memo = memo.trim().ifBlank { null },
+        )
+        return listOf(current) + importQueue
+    }
+
+    /**
+     * Phase 170: 한 번에 등록이 끝난 뒤. [remaining]이 비면 전부 비우고(`true`), 아니면 남은 품목을 폼과 대기열에 다시 채운다.
+     */
+    fun finishBulkImport(remaining: List<ResolvedItemImport>): Boolean {
+        isSubmitting = false
+        bulkProgress = null
+        submitIdempotencyKey.clear()
+        uploadedPhotoKeys = null
+        if (remaining.isEmpty()) {
+            reset()
+            return true
+        }
+        importQueue = remaining
+        advanceImportQueue()
+        return false
+    }
+
     /** 대기열의 다음 품목을 폼에 채운다. 대기열이 비어 있으면 `false`. */
     fun advanceImportQueue(): Boolean {
         val next = importQueue.firstOrNull() ?: return false
@@ -488,6 +533,7 @@ class AddItemDraftState(
 
     /** 입력만 비운다 (`초기화` 버튼). 넘겨받은 기본 보관 장소는 유지한다. */
     fun clearFields() {
+        bulkProgress = null
         importText = ""
         importError = null
         importNotice = null

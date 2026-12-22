@@ -1,0 +1,115 @@
+package com.fridge.manager.ui.main
+
+import com.fridge.manager.core.network.CreateItemRequest
+import com.fridge.manager.domain.item.AiItemImport
+import com.fridge.manager.domain.item.ConsumePresets
+import com.fridge.manager.domain.item.LotDraftRow
+import com.fridge.manager.domain.item.LotInput
+import com.fridge.manager.domain.item.LotInputResult
+import com.fridge.manager.domain.item.ResolvedItemImport
+import com.fridge.manager.domain.item.SameItemMatcher
+import com.fridge.manager.domain.model.FoodItem
+import com.fridge.manager.domain.model.StorageLocationNode
+import java.time.LocalDate
+
+/** Phase 170: 한 번에 등록할 때 품목 하나를 서버에 보내는 방법. */
+sealed interface BulkImportAction {
+    data class Create(val request: CreateItemRequest) : BulkImportAction
+
+    /** 같은 장소에 같은 품목이 이미 있어 묶음으로 더한다. */
+    data class AddLot(val target: FoodItem, val lot: LotInput) : BulkImportAction
+}
+
+/** Phase 170: `AI가 찾은 N개 한 번에 등록` 창의 한 줄. */
+data class BulkImportRow(
+    val item: ResolvedItemImport,
+    val detail: String,
+    val expiryText: String,
+    /** `null`이면 이 창에서 등록할 수 없다([problem] 안내, 하나씩 확인). */
+    val action: BulkImportAction?,
+    val problem: String? = null,
+)
+
+object BulkImport {
+    const val MIN_ITEMS = 2
+
+    /** 사진 업로드 분당 상한(서버)에 걸리지 않게, 이보다 많으면 같은 사진을 붙이지 않는다. */
+    const val MAX_WITH_PHOTO = 10
+
+    fun attachesPhoto(selectedCount: Int): Boolean = selectedCount <= MAX_WITH_PHOTO
+
+    fun rows(
+        items: List<ResolvedItemImport>,
+        locations: List<StorageLocationNode>,
+        defaultLocationId: Long,
+        categoryCodes: List<String>,
+        activeItems: List<FoodItem>,
+        today: LocalDate,
+    ): List<BulkImportRow> = items.map { item ->
+        val location = locations.firstOrNull { it.id == item.locationId }
+            ?: locations.firstOrNull { it.id == defaultLocationId }
+        val quantity = item.quantity ?: AddItemDraftState.DEFAULT_QUANTITY
+        val unit = item.unit?.trim()?.ifBlank { null } ?: AddItemDraftState.DEFAULT_UNIT
+        val hasExpiry = item.expiryType != AiItemImport.EXPIRY_NONE && item.expiryDate != null
+        val problem = when {
+            item.name.isBlank() -> "이름이 없어요. 하나씩 확인해 주세요."
+            location == null -> "보관 장소를 정해 주세요."
+            item.expiryType != AiItemImport.EXPIRY_NONE && item.expiryDate == null ->
+                "기한 날짜를 확인해 주세요."
+            hasExpiry && PastExpiryDates.isPast(item.expiryDate, today) ->
+                "기한(${item.expiryDate})이 이미 지났어요. 하나씩 확인해 주세요."
+            else -> null
+        }
+        val target = if (problem == null) mergeTarget(item, hasExpiry, location!!.id, activeItems) else null
+        val lot = target?.let { lotFor(item, quantity, it) }
+        BulkImportRow(
+            item = item,
+            detail = listOfNotNull(
+                location?.name,
+                "${ConsumePresets.formatQuantity(quantity)}$unit",
+                if (lot != null) "있던 품목에 더하기" else null,
+            ).joinToString(" · "),
+            expiryText = if (hasExpiry) "${item.expiryDate}까지" else "기한 없음",
+            problem = problem,
+            action = when {
+                problem != null -> null
+                target != null && lot != null -> BulkImportAction.AddLot(target, lot)
+                else -> BulkImportAction.Create(
+                    CreateItemRequest(
+                        locationId = location!!.id,
+                        name = item.name.trim(),
+                        category = item.categoryCode?.takeIf { it in categoryCodes }
+                            ?: categoryCodes.firstOrNull() ?: "ETC",
+                        quantity = quantity,
+                        unit = unit,
+                        expiryDate = if (hasExpiry) item.expiryDate else null,
+                        expiryType = if (hasExpiry) item.expiryType else AiItemImport.EXPIRY_NONE,
+                        memo = item.memo?.trim()?.ifBlank { null },
+                    ),
+                )
+            },
+        )
+    }
+
+    /** 이름·단위·장소가 같은 품목. 기한 없는 품목에 기한 있는 것을 더하면 날짜가 사라지므로 그때는 새로 만든다. */
+    private fun mergeTarget(
+        item: ResolvedItemImport,
+        hasExpiry: Boolean,
+        locationId: Long,
+        activeItems: List<FoodItem>,
+    ): FoodItem? = SameItemMatcher.findCandidates(item.name, item.unit, activeItems)
+        .firstOrNull { it.locationId == locationId && !(hasExpiry && SameItemMatcher.isNoExpiry(it)) }
+
+    private fun lotFor(item: ResolvedItemImport, quantity: Double, target: FoodItem): LotInput? {
+        val rows = listOf(LotDraftRow(quantity, item.expiryDate.orEmpty()))
+        val lots = SameItemMatcher.buildMergeLots(rows, item.expiryType, target)
+        return (lots as? LotInputResult.Ok)?.value?.singleOrNull()?.copy(memo = item.memo?.trim()?.ifBlank { null })
+    }
+
+    fun resultMessage(added: Int, left: Int, reason: String?): String = when {
+        left == 0 -> "${added}개를 등록했어요."
+        reason == null -> "${added}개를 등록했어요. 남은 ${left}개는 하나씩 확인해 주세요."
+        added == 0 -> "등록하지 못했어요. $reason"
+        else -> "${added}개를 등록하고 ${left}개는 남겨 두었어요. $reason"
+    }
+}

@@ -2160,12 +2160,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: JVM 단위 테스트, 화면 테스트(글꼴 1.0·2.0)
   - 결과: `NoLabelExpiryTest` 7개, `Phase169NoLabelExpiryScreenTest` 2개.
 
+### Phase 170: AI가 찾은 여러 품목 한 번에 등록 (Android)
+2026-12-22 보완 점검: 장 본 사진 한 장에서 품목이 여러 개 나와도 폼을 하나씩 채우고 등록을 반복해야 함. Stitch 시안: `AI가 찾은 4개 한 번에 등록 (바텀시트)` 화면 `f91c41297ea74808ae4c5d9d5e897619`(프로젝트 `14231993319818513329`).
+- [x] **한 번에 등록 창(높음)**: 답을 채우면 찾은 품목 목록(이름·장소·수량·기한)을 보여 주고 체크한 것만 한 번에 등록, 고칠 것은 체크를 풀어 하나씩
+  - 결과: `BulkImportSheetContent`, `BulkImport.rows`. 지난 날짜·이름 없음·날짜 확인이 필요한 품목은 고를 수 없고 이유를 보여 줌. 같은 장소에 이름·단위가 같은 품목이 있으면 묶음으로 더함(기한 없는 품목에 기한 있는 것은 새로 등록).
+- [x] **실패·중복 처리(높음)**: 일부만 성공해도 입력을 잃지 않고 두 번 등록되지 않게
+  - 결과: `MainViewModel.registerImportsTogether`가 차례로 보내고 실패·선택 안 한 품목은 폼과 대기열에 남김. 연결이 끊기면 멈춤, 품목 내용별 중복 방지 키와 올린 사진 키 재사용. 사진은 10개까지만 함께 붙임(업로드 분당 상한).
+- [x] **테스트**: JVM 단위 테스트, 화면 테스트(글꼴 1.0·2.0)
+  - 결과: `Phase170PoliciesTest` 7개, `Phase170BulkImportScreenTest` 2개. 실제 서버로 보내는 뷰모델 흐름은 자동 테스트가 없음(기기 확인 필요).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 170 구현** — AI가 찾은 여러 품목을 목록에서 골라 한 번에 등록, 실패한 품목만 남김. (`android/.../ui/main/Phase170Policies.kt`, `MainViewModel.kt`, `android/.../ui/components/BulkImportSheet.kt`)
 - **2026-12-22**: **Phase 169 구현** — 사용자 요청: AI로 자동 채우기에서 기한 표시가 없는 식재료를 `AI가 찾기`(웹 검색)·`며칠로 정하기`·`비워 두기` 중 골라 채움. (`android/.../domain/item/NoLabelExpiry.kt`, `AiItemImport.kt`, `android/.../ui/components/NoLabelExpiryOptions.kt`)
 - **2026-12-22**: **Phase 168 구현** — CI 액션 14종 커밋 고정·Dependabot, JSON 본문 10초 제한, 로그인 전 인증 경로 전용 자리 16개·본문 16KB, 다이소 응답 256KB·리다이렉트 금지, 위험한 기본값 경고. (`.github/`, `server/src/{extract,config,state,lib}.rs`, `server/src/routes/auth.rs`, `server/src/ai/tools.rs`)
 - **2026-12-22**: **Phase 167 구현** — 재고 `전체`를 품목이 든 장소별 머리글·카드로 나눔(스크롤 시 머리글 고정). (`android/.../ui/main/Phase167Policies.kt`, `android/.../ui/screens/InventoryScreen.kt`)

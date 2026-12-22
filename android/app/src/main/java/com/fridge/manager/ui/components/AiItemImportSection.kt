@@ -35,6 +35,14 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.fridge.manager.ui.main.AiAnswerClipboard
+import com.fridge.manager.ui.main.BulkImport
+import com.fridge.manager.ui.main.BulkImportRow
+import com.fridge.manager.domain.model.FoodItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.rememberUpdatedState
+import com.fridge.manager.ui.theme.FreshKitchenShapes
 import kotlinx.coroutines.delay
 import androidx.core.content.FileProvider
 import com.fridge.manager.core.media.CameraTempFiles
@@ -88,6 +96,10 @@ fun AiItemImportSection(
     modifier: Modifier = Modifier,
     /** Phase 131: 찍거나 고른 사진(촬영본이면 임시 파일 경로) — 품목 사진 압축과 챗봇 공유 사본을 뷰모델이 만든다. */
     onSharePhotoPicked: (Uri, String?) -> Unit = { _, _ -> },
+    /** Phase 170: 장소를 못 찾은 품목이 들어갈 장소(폼과 같음)·묶음으로 더할 기존 품목·한 번에 등록. */
+    defaultLocationId: Long? = null,
+    activeItems: List<FoodItem> = emptyList(),
+    onRegisterTogether: ((List<BulkImportRow>, Set<Int>) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -226,15 +238,37 @@ fun AiItemImportSection(
         }
     }
 
+    var showBulkSheet by rememberSaveable { mutableStateOf(false) }
+    val bulkItems = draft.bulkImportItems()
+    val bulkAvailable = onRegisterTogether != null && bulkItems.size >= BulkImport.MIN_ITEMS
+
     fun fillFrom(text: String) {
         try {
             val items = AiItemImport.parse(text)
                 .map { AiItemImport.resolve(it, importCategories, importLocations) }
             draft.loadImports(items)
+            // Phase 170: 여러 품목이면 한 번에 등록할 목록을 바로 보여 준다
+            showBulkSheet = items.size >= BulkImport.MIN_ITEMS && onRegisterTogether != null
         } catch (err: AiItemImportException) {
             draft.importNotice = null
             draft.importError = err.message
         }
+    }
+
+    if (showBulkSheet && bulkAvailable) {
+        BulkImportSheet(
+            draft = draft,
+            rows = BulkImport.rows(
+                items = bulkItems,
+                locations = locations,
+                defaultLocationId = defaultLocationId ?: -1L,
+                categoryCodes = categories.map { it.code },
+                activeItems = activeItems,
+                today = today,
+            ),
+            onRegister = { rows, selected -> onRegisterTogether?.invoke(rows, selected) },
+            onDismiss = { showBulkSheet = false },
+        )
     }
 
     Surface(
@@ -406,6 +440,23 @@ fun AiItemImportSection(
                 }
             }
 
+            if (bulkAvailable) {
+                Button(
+                    onClick = { showBulkSheet = true },
+                    enabled = !shareBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FreshKitchenColors.Primary,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("${bulkItems.size}개 한 번에 등록하기", fontWeight = FontWeight.Bold)
+                }
+            }
+
             // Phase 131: 여러 품목이면 같은 AI 공유 사진을 대기열 품목에도 붙일지(기본 켬)
             if (AiQueuePhotoReuse.showReuseToggle(draft.importQueue.size, draft.aiSharePhotos != null)) {
                 Row(
@@ -536,5 +587,43 @@ fun AiItemImportSection(
                 }
             }
         }
+    }
+}
+
+/** Phase 170: 처음에는 등록할 수 있는 품목을 모두 고른다. 등록이 끝나면(남은 품목이 있어도) 닫는다. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BulkImportSheet(
+    draft: AddItemDraftState,
+    rows: List<BulkImportRow>,
+    onRegister: (List<BulkImportRow>, Set<Int>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var unchecked by rememberSaveable { mutableStateOf(emptyList<Int>()) }
+    val selected = rows.indices.filter { rows[it].action != null && it !in unchecked }.toSet()
+    val busy = draft.bulkProgress != null
+    val busyNow by rememberUpdatedState(busy)
+    var started by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        if (busy) started = true else if (started) onDismiss()
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        // 등록 중에는 쓸어내려 닫지 못하게 한다
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busyNow }),
+        containerColor = FreshKitchenColors.SurfaceWhite,
+        shape = FreshKitchenShapes.Sheet,
+        dragHandle = { FreshSheetDragHandle() },
+    ) {
+        BulkImportSheetContent(
+            rows = rows,
+            selected = selected,
+            progress = draft.bulkProgress,
+            hasPhoto = draft.photos != null,
+            error = draft.submitError,
+            onToggle = { index -> unchecked = if (index in unchecked) unchecked - index else unchecked + index },
+            onRegister = { onRegister(rows, selected) },
+            onReviewOneByOne = onDismiss,
+        )
     }
 }
