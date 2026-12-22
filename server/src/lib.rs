@@ -5,6 +5,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod admin;
+pub mod admin_users;
 pub mod ai;
 pub mod auth;
 pub mod config;
@@ -20,6 +21,7 @@ pub mod services;
 pub mod state;
 pub mod text;
 pub mod time;
+pub mod unknown_logins;
 
 use std::path::PathBuf;
 use std::sync::LazyLock;

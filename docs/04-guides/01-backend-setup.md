@@ -319,6 +319,27 @@ read -rs NEW_PW && printf '%s\n' "$NEW_PW" | \
 - **하는 일**: 가입·로그인과 같은 scrypt 해시로 저장, 로그인 실패 횟수·잠금(`failed_login_attempts`·`locked_until`) 해제, 그 사용자의 살아 있는 리프레시 토큰 모두 폐기(다른 기기는 다시 로그인; Phase 157: 비밀번호 변경과 같은 `replaced_by_id = -1` 표시라 옛 기기가 나중에 갱신해도 재설정 뒤 로그인한 기기는 끊기지 않음). 성공하면 `비밀번호를 바꿨습니다: mom (사용자 id 1), 잠금 해제, 로그인 세션 N개 종료`.
 - 명령도 서버 시작과 같이 DB 연결·마이그레이션을 먼저 합니다(같은 `.env`). 운영 보안 설정 검사(`validate_production_security`)도 같습니다.
 
+### 6.10 계정 목록·삭제 명령 (Phase 173)
+가입 상한(`MAX_REGISTERED_USERS`)이 찼거나 안 쓰는 계정을 정리할 때 씁니다. SQL을 직접 실행하지 않습니다.
+
+```bash
+docker compose -f server/compose.prod.yml exec -T api fridge-server list-users
+```
+
+```bash
+# 미리보기: 무엇이 바뀌는지만 보여 주고 아무것도 바꾸지 않음
+docker compose -f server/compose.prod.yml exec -T api fridge-server delete-user old_id --give-to keep_id
+```
+
+```bash
+# 실제 삭제 (먼저 6.6절 DB 백업)
+docker compose -f server/compose.prod.yml exec -T api fridge-server delete-user old_id --give-to keep_id --yes
+```
+
+- **기록**: 지울 계정이 등록·수정한 품목·장보기·활동·추천 기록은 넘겨받을 계정이 한 것으로 바뀝니다(되돌릴 수 없음).
+- **가구**: 혼자 쓰던 가구는 넘겨받을 계정이 방장이 되어 데이터가 남습니다. 함께 쓰던 가구에 방장이 없어지면 넘겨받을 계정(구성원일 때)이나 가장 오래된 구성원이 방장이 됩니다.
+- **세션**: 지운 계정으로 로그인한 기기는 바로 로그아웃됩니다. 중간에 실패하면 아무것도 바뀌지 않습니다.
+
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
 `.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
@@ -429,6 +450,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | **Phase 173** — 6.10 계정 목록·삭제 명령 | `server/src/admin_users.rs` |
 | 2026-12-22 | **Phase 166·168** — 공개된 예시 가입 코드는 운영에서 쓸 수 없음(새 값: `openssl rand -hex 12`), 기동 로그 경고(기본 DB 비밀번호, `APP_ENV=local`로 PostgreSQL 사용), 워크플로 액션 커밋 고정·Dependabot | `server/.env.example`, `server/src/config.rs`, `.github/` |
 | 2026-12-18 | **Phase 164** — 새 마이그레이션 `0020_add_menu_feedback`(빈 테이블 `menu_feedback`와 인덱스 3개, 백필 없음, 서버 시작 때 자동 적용). 주기 정리에 365일 지난 메뉴 평가 삭제 추가(새 설정 없음) | `server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/db/migrate.rs`, `server/src/jobs.rs`, `server/src/services/retention.rs` |
 | 2026-12-18 | **Phase 157** — 6.9 재설정 명령의 리프레시 토큰 폐기에 비밀번호 변경 표시(`replaced_by_id = -1`) | `server/src/admin.rs` |

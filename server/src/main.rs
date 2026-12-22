@@ -71,6 +71,13 @@ async fn main() -> anyhow::Result<()> {
         database.close().await;
         return result;
     }
+    // Phase 173: 계정 목록·삭제
+    let command = std::env::args().nth(1);
+    if matches!(command.as_deref(), Some("list-users" | "delete-user")) {
+        let result = run_user_command(&database, command.as_deref() == Some("delete-user")).await;
+        database.close().await;
+        return result;
+    }
 
     let addr: SocketAddr = format!("{}:{}", settings.host, settings.port).parse()?;
     // Phase 85: 이전 프로세스가 끝내지 못한 AI 추천 작업(`RUNNING`)을 정리한다(단일 인스턴스).
@@ -149,4 +156,46 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     let term = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}
+
+/// Phase 173: `list-users`, `delete-user <아이디> --give-to <아이디> [--yes]`.
+async fn run_user_command(database: &Db, delete: bool) -> anyhow::Result<()> {
+    use fridge_server::admin_users::{delete_user, list_users};
+    if delete {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let (username, successor, execute) = match args.as_slice() {
+            [user, flag, to] if flag == "--give-to" => (user, to, false),
+            [user, flag, to, yes] if flag == "--give-to" && yes == "--yes" => (user, to, true),
+            _ => anyhow::bail!(
+                "사용법: fridge-server delete-user <지울 아이디> --give-to <기록을 넘겨받을 아이디> [--yes]"
+            ),
+        };
+        let plan = delete_user(database, username, successor, execute).await?;
+        println!(
+            "{}: {username} (id {}) → 기록 {}건을 {successor} (id {})에게 넘김",
+            if plan.executed {
+                "지웠습니다"
+            } else {
+                "미리보기(아직 지우지 않음)"
+            },
+            plan.user_id,
+            plan.moved_records,
+            plan.successor_id,
+        );
+        for name in &plan.taken_over {
+            println!("- 가구 '{name}': {successor} 계정이 방장이 됨");
+        }
+        for name in &plan.promoted {
+            println!("- 가구 '{name}': 가장 오래된 다른 구성원이 방장이 됨");
+        }
+        if !plan.executed {
+            println!("실제로 지우려면 같은 명령 끝에 --yes 를 붙이세요. 먼저 DB 백업을 권합니다.");
+            return Ok(());
+        }
+    }
+    println!("id | 아이디 | 별명 | 가구");
+    for user in list_users(database).await? {
+        println!("{user}");
+    }
+    Ok(())
 }

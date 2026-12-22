@@ -484,7 +484,7 @@ async fn register(
     if registered_count >= state.settings.max_registered_users {
         return Err(AppError::new(
             "REGISTRATION_CLOSED",
-            "가족 구성원 등록이 마감되었습니다.",
+            "가입할 수 있는 인원이 모두 찼습니다. 서버 관리자에게 인원을 늘려 달라고 요청해 주세요.",
             403,
         ));
     }
@@ -632,8 +632,20 @@ async fn login(
             (u, h)
         }
         _ => {
-            // 존재하지 않는 계정도 동일한 해시 비용을 소모해 타이밍 차이를 줄인다
-            hash_blocking(&state, move || {
+            // 존재하지 않는 계정도 동일한 해시 비용을 소모해 타이밍 차이를 줄인다.
+            // Phase 174: 실패 횟수·잠금도 있는 계정과 같은 순서로 처리한다(잠겨 있으면 해시 없이 바로 429).
+            let permit = acquire_hash_permit(&state).await?;
+            let now = utc_now();
+            state
+                .unknown_logins
+                .count(
+                    &username,
+                    state.settings.auth_max_failed_attempts,
+                    Duration::minutes(state.settings.auth_lockout_minutes),
+                    now,
+                )
+                .map_err(|until| account_locked_error(Some(until), now))?;
+            hash_with_permit(permit, move || {
                 verify_password(&password, &DUMMY_PASSWORD_HASH)
             })
             .await?;

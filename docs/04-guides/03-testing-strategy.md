@@ -871,6 +871,9 @@ cd server && cargo test
 ### 3.86 여러 품목 한 번에 등록 (Phase 170, Android)
 - `Phase170PoliciesTest`(빈 값 기본값, 의심 품목 제외, 묶음 더하기 조건, 폼 수정 반영, 남은 품목 처리, 결과 문구), `Phase170BulkImportScreenTest`(고르기·진행·닫힘, 글꼴 1.0·2.0).
 
+### 3.87 계정 관리 명령·로그인 응답 (Phase 173·174, 서버)
+- `phase173_admin_users.rs`: `users`를 가리키는 칸 목록을 실제 스키마(PostgreSQL `pg_constraint`, SQLite `pragma_foreign_key_list`)와 비교 — 새 표가 `users`를 자동 정리 없이 가리키면 실패하므로 `USER_REFERENCES`에 추가합니다. 미리보기 무변경, 방장 승계, 있는·없는 아이디의 로그인 응답 비교.
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.
