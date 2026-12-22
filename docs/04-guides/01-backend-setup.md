@@ -450,6 +450,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | **Phase 178** — API·AI 워커·감시기 컨테이너에 `no-new-privileges`·권한 축소 | `server/compose.prod.yml` |
 | 2026-12-22 | **Phase 176** — 관리 명령은 `/app/fridge-server`로 실행, 배포 실패 로그는 VM `~/fridge_deploy_logs/`, AI 워커·감시기 네트워크 분리, 주간 취약점 검사 | `server/compose.prod.yml`, `.github/workflows/` |
 | 2026-12-22 | **Phase 173** — 6.10 계정 목록·삭제 명령 | `server/src/admin_users.rs` |
 | 2026-12-22 | **Phase 166·168** — 공개된 예시 가입 코드는 운영에서 쓸 수 없음(새 값: `openssl rand -hex 12`), 기동 로그 경고(기본 DB 비밀번호, `APP_ENV=local`로 PostgreSQL 사용), 워크플로 액션 커밋 고정·Dependabot | `server/.env.example`, `server/src/config.rs`, `.github/` |

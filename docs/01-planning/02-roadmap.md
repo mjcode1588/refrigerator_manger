@@ -2242,12 +2242,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: `phase177_login_guard.rs` 3개, 단위 1개. `phase156_members_password.rs`의 잠금 검사는 모르는 주소(막힘)와 쓰던 주소(자기 횟수로 잠김)로 나눔.
 - 참고: 쓰던 주소에서는 계정 횟수와 주소 횟수를 따로 쓰므로, 15분에 틀릴 수 있는 횟수가 최대 두 배(기본 10회)가 됨.
 
+### Phase 178: 컨테이너 권한 줄이기, 빌드 도구 버전 고정 (서버·워커·배포)
+2026-12-22 보안 점검 계속: 컨테이너가 뚫렸을 때 할 수 있는 일을 줄입니다.
+- [x] **권한 줄이기(중간)**
+  - 결과: `api`·`ai-worker`·`ampere-watcher`에 `no-new-privileges`. 워커는 권한 전부 제거, root로 도는 감시기는 설정 파일을 읽는 `DAC_READ_SEARCH`만 남김. `api`는 배포가 root로 사진 볼륨 소유자를 바꾸므로 `cap_drop`을 쓰지 않음. `postgres`·`caddy`는 시작할 때 권한이 필요하고 멈추면 전체가 멈추므로 그대로 둠.
+  - 확인: 로컬 Docker에서 같은 compose 설정으로 소유자 변경, 사진 볼륨 쓰기, 600 설정 읽기, `/proc/1/status`의 권한 값을 확인(대역 이미지 사용).
+- [x] **빌드 도구 고정(중간)**: 워커 이미지가 빌드할 때마다 `uv:latest`를 받음
+  - 결과: `uv` 0.11.32를 다이제스트로 고정(`Dockerfile`, `Dockerfile.worker`).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 178 구현** — API·AI 워커·감시기 컨테이너 권한 축소, 이미지 빌드의 `uv` 버전 고정. (`server/compose.prod.yml`, `legacy/fastapi-server/Dockerfile*`)
 - **2026-12-22**: **Phase 177 구현** — 최근 그 계정으로 로그인한 주소의 로그인 시도는 계정 잠금과 따로 세어, 남이 일부러 건 잠금에 막히지 않게. (`server/src/login_guard.rs`, `server/src/routes/auth.rs`)
 - **2026-12-22**: **Phase 176 구현** — 보안 보강 2: `orjson` 취약점 제거, 주간 취약점 검사, AI 워커·감시기와 DB 네트워크 분리, 배포 실패 로그를 VM에만 저장, 관리 명령 경로 수정. (`legacy/fastapi-server/uv.lock`, `.github/workflows/`, `server/compose.prod.yml`, `server/Dockerfile`)
 - **2026-12-22**: **Phase 175 구현** — Phase 166~174 검토 수정: 한 번에 등록 재시도 중복 방지(키·방식 고정), 앱 종료 뒤 되살리기, 첫 품목 사진 유지, 프롬프트 예외, 계정 삭제 때 초대 코드 삭제. (`android/.../ui/main/Phase170Policies.kt`, `AddItemDraftState.kt`, `MainViewModel.kt`, `server/src/admin_users.rs`)
