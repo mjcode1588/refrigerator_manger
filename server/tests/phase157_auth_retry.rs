@@ -45,13 +45,20 @@ async fn login(app: &TestApp, password: &str) -> Value {
     r.json()
 }
 
+/// 비밀번호 변경 요청은 로그인한 적 없는 주소에서 보낸다 — 계정 횟수·잠금 경로를 확인하기 위해서다
+/// (Phase 181: 로그인한 주소에서는 그 주소의 횟수를 따로 쓴다, `phase177_login_guard.rs`).
 async fn change(app: &TestApp, token: &str, current: &str, new: &str) -> common::TestResponse {
-    app.post(
-        "/api/v1/users/me/password",
-        Some(token),
-        json!({"current_password": current, "new_password": new}),
-    )
-    .await
+    let mut req = axum::http::Request::post("/api/v1/users/me/password")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"))
+        .body(axum::body::Body::from(
+            json!({"current_password": current, "new_password": new}).to_string(),
+        ))
+        .unwrap();
+    let elsewhere: std::net::SocketAddr = "198.51.100.20:40000".parse().unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(elsewhere));
+    app.request_raw(req).await
 }
 
 async fn refresh(app: &TestApp, refresh_token: &str) -> common::TestResponse {

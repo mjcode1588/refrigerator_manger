@@ -41,13 +41,20 @@ async fn login(app: &TestApp, password: &str) -> common::TestResponse {
     .await
 }
 
+/// 비밀번호 변경 요청은 로그인한 적 없는 주소에서 보낸다 — 계정 횟수·잠금 경로를 확인하기 위해서다
+/// (Phase 181: 로그인한 주소에서는 그 주소의 횟수를 따로 쓴다, `phase177_login_guard.rs`).
 async fn change(app: &TestApp, token: &str, current: &str, new: &str) -> common::TestResponse {
-    app.post(
-        "/api/v1/users/me/password",
-        Some(token),
-        json!({"current_password": current, "new_password": new}),
-    )
-    .await
+    let mut req = axum::http::Request::post("/api/v1/users/me/password")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"))
+        .body(axum::body::Body::from(
+            json!({"current_password": current, "new_password": new}).to_string(),
+        ))
+        .unwrap();
+    let elsewhere: std::net::SocketAddr = "198.51.100.20:40000".parse().unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(elsewhere));
+    app.request_raw(req).await
 }
 
 async fn refresh(app: &TestApp, refresh_token: &str) -> common::TestResponse {
@@ -147,20 +154,6 @@ async fn wrong_current_password_counts_toward_lockout() {
     let locked = change(&app, &t2, NEW_PW, "Another!Pass3").await;
     assert_eq!(locked.status, 429);
     assert_eq!(locked.error_code(), "ACCOUNT_LOCKED");
-    // Phase 177: 모르는 주소의 로그인은 막히고, 방금 로그인한 주소는 자기 횟수로 따로 센다
-    let mut req = axum::http::Request::post("/api/v1/auth/login")
-        .header("content-type", "application/json")
-        .body(axum::body::Body::from(
-            json!({"username": "husband", "password": NEW_PW}).to_string(),
-        ))
-        .unwrap();
-    let stranger: std::net::SocketAddr = "198.51.100.9:40000".parse().unwrap();
-    req.extensions_mut()
-        .insert(axum::extract::ConnectInfo(stranger));
-    assert_eq!(app.request_raw(req).await.error_code(), "ACCOUNT_LOCKED");
-    for _ in 0..3 {
-        assert_eq!(login(&app, "WrongPassword!").await.status, 401);
-    }
     assert_eq!(login(&app, NEW_PW).await.error_code(), "ACCOUNT_LOCKED");
 }
 

@@ -19,6 +19,7 @@ use crate::auth::{CurrentUser, USER_COLUMNS, User};
 use crate::db::{DbKind, Tx};
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ClientIp};
+use crate::login_guard::credential_tag;
 use crate::params;
 use crate::rate_limit::{Bucket, rate_limit_subject};
 use crate::security::{
@@ -612,6 +613,41 @@ async fn ensure_not_locked(state: &AppState, user_id: i64) -> AppResult<()> {
     }
 }
 
+/// Phase 177·181: 이 계정이 지금 비밀번호로 최근 로그인한 주소면 그 주소의 횟수를 세는 키.
+fn known_address_key(
+    state: &AppState,
+    user_id: i64,
+    address: &str,
+    tag: &str,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    state
+        .known_addresses
+        .contains(user_id, address, tag, now)
+        .then(|| format!("{user_id}:{address}:{tag}"))
+}
+
+/// 비밀번호 시도 하나를 센다: 쓰던 주소면 그 주소의 횟수로, 아니면 계정 횟수로. 잠겨 있으면 429.
+async fn count_attempt(
+    state: &AppState,
+    user_id: i64,
+    known_key: Option<&str>,
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    match known_key {
+        Some(key) => state
+            .known_address_logins
+            .count(
+                key,
+                state.settings.auth_max_failed_attempts,
+                Duration::minutes(state.settings.auth_lockout_minutes),
+                now,
+            )
+            .map_err(|until| account_locked_error(Some(until), now)),
+        None => count_password_attempt(state, user_id).await,
+    }
+}
+
 /// `POST /auth/login` — 아이디/비밀번호 로그인 (연속 실패 시 계정 잠금).
 async fn login(
     State(state): State<AppState>,
@@ -658,41 +694,33 @@ async fn login(
     let address = rate_limit_subject(&ip);
     let now = utc_now();
     // Phase 177: 이 계정으로 최근 로그인한 주소면 남이 건 계정 잠금 대신 그 주소의 횟수로 센다.
-    let known_key = state
-        .known_addresses
-        .contains(user.id, &address, now)
-        .then(|| format!("{}:{address}", user.id));
-    match &known_key {
-        Some(key) => state
-            .known_address_logins
-            .count(
-                key,
-                state.settings.auth_max_failed_attempts,
-                Duration::minutes(state.settings.auth_lockout_minutes),
-                now,
-            )
-            .map_err(|until| account_locked_error(Some(until), now))?,
-        None => count_password_attempt(&state, user.id).await?,
-    }
+    let tag = credential_tag(Some(&stored_hash));
+    let known_key = known_address_key(&state, user.id, &address, &tag, now);
+    count_attempt(&state, user.id, known_key.as_deref(), now).await?;
 
     let ok = hash_with_permit(permit, move || verify_password(&password, &stored_hash)).await?;
     if !ok {
         return Err(invalid_credentials());
     }
 
-    // 맞으면 이번 시도로 센 횟수와 잠금을 함께 지운다.
     let mut tx = state.db.begin().await?;
-    tx.execute(
-        "UPDATE users SET failed_login_attempts = 0, locked_until = $1, updated_at = $2 WHERE id = $3",
-        params![None::<DateTime<Utc>>, utc_now(), user.id],
-    )
-    .await?;
+    // 맞으면 이번 시도로 센 횟수와 잠금을 함께 지운다. Phase 181: 쓰던 주소의 로그인은 계정 횟수를 세지 않았으므로
+    // 지우지도 않는다(남이 건 잠금이 집에서 로그인할 때마다 풀려 추측 기회를 더 주지 않게).
+    if known_key.is_none() {
+        tx.execute(
+            "UPDATE users SET failed_login_attempts = 0, locked_until = $1, updated_at = $2 WHERE id = $3",
+            params![None::<DateTime<Utc>>, utc_now(), user.id],
+        )
+        .await?;
+    }
     let tokens = issue_tokens(&mut tx, &state, &user).await?;
     tx.commit().await?;
     if let Some(key) = &known_key {
         state.known_address_logins.clear(key);
     }
-    state.known_addresses.remember(user.id, &address, utc_now());
+    state
+        .known_addresses
+        .remember(user.id, &address, &tag, utc_now());
     Ok(Json(tokens))
 }
 
@@ -919,9 +947,12 @@ async fn refresh_tokens(
     )
     .await?;
     tx.commit().await?;
-    state
-        .known_addresses
-        .remember(user.id, &rate_limit_subject(&ip), utc_now());
+    state.known_addresses.remember(
+        user.id,
+        &rate_limit_subject(&ip),
+        &credential_tag(user.password_hash.as_deref()),
+        utc_now(),
+    );
     Ok(Json(tokens))
 }
 
@@ -1026,6 +1057,7 @@ async fn change_password(
     State(state): State<AppState>,
     _rl: AuthRateLimit,
     CurrentUser(user): CurrentUser,
+    ClientIp(ip): ClientIp,
     ApiJson(body): ApiJson<ChangePasswordRequest>,
 ) -> AppResult<Json<TokenResponse>> {
     body.validate()?;
@@ -1047,7 +1079,19 @@ async fn change_password(
     };
 
     // Phase 157: 잠긴 계정은 해시 확인 전에 바로 429(로그인과 같은 문구).
-    ensure_not_locked(&state, user.id).await?;
+    // Phase 181: 쓰던 주소에서는 로그인과 같이 남이 건 계정 잠금 대신 그 주소의 횟수를 쓴다(시도를 먼저 센다).
+    let address = rate_limit_subject(&ip);
+    let known_key = known_address_key(
+        &state,
+        user.id,
+        &address,
+        &credential_tag(Some(&stored_hash)),
+        utc_now(),
+    );
+    match known_key.as_deref() {
+        Some(key) => count_attempt(&state, user.id, Some(key), utc_now()).await?,
+        None => ensure_not_locked(&state, user.id).await?,
+    }
     let permit = acquire_hash_permit(&state).await?;
     let current = body.current_password;
     let retried_new = body.new_password.clone();
@@ -1065,7 +1109,12 @@ async fn change_password(
     })
     .await?;
     match check {
-        PasswordCheck::Current => {}
+        PasswordCheck::Current => {
+            // 맞았으므로 위에서 먼저 센 이번 시도를 지운다
+            if let Some(key) = &known_key {
+                state.known_address_logins.clear(key);
+            }
+        }
         PasswordCheck::AlreadyChanged => {
             // 이미 바뀐 것으로 본다: 실패로 세지 않고, 로그인 성공처럼 횟수·잠금을 지운 뒤 이 기기용 새 토큰만 준다.
             // 다른 토큰은 앞선 요청이 이미 폐기했고, 그 뒤 새 비밀번호로 로그인한 기기는 건드리지 않는다.
@@ -1077,11 +1126,16 @@ async fn change_password(
             .await?;
             let tokens = issue_tokens(&mut tx, &state, &user).await?;
             tx.commit().await?;
+            if let Some(key) = &known_key {
+                state.known_address_logins.clear(key);
+            }
             return Ok(Json(tokens));
         }
         PasswordCheck::Wrong => {
             // 두 비교가 모두 틀렸을 때만 센다(잠금·남은 분 문구는 로그인과 같음).
-            count_password_attempt(&state, user.id).await?;
+            if known_key.is_none() {
+                count_password_attempt(&state, user.id).await?;
+            }
             return Err(AppError::new(
                 "INVALID_CURRENT_PASSWORD",
                 "지금 비밀번호가 맞지 않습니다.",

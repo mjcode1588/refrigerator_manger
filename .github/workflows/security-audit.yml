@@ -16,6 +16,7 @@ on:
     paths:
       - "server/Cargo.lock"
       - "legacy/fastapi-server/uv.lock"
+      - "server/ampere-watcher/requirements.txt"
       - ".github/workflows/security-audit.yml"
 
 concurrency:
@@ -45,7 +46,7 @@ jobs:
         run: cargo audit
 
   python:
-    name: AI worker (pip-audit)
+    name: AI worker · watcher (pip-audit)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -59,3 +60,6 @@ jobs:
         run: |
           uv export -q --frozen --no-dev --no-emit-project -o /tmp/requirements.txt
           uvx pip-audit@2.10.1 -r /tmp/requirements.txt --require-hashes --disable-pip
+      # Phase 181: OCI 키를 읽는 감시기 컨테이너의 라이브러리 (해시 없는 requirements.txt 라 pip 로 풀어 검사)
+      - name: Audit ampere-watcher
+        run: uvx pip-audit@2.10.1 -r server/ampere-watcher/requirements.txt

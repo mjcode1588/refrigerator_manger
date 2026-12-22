@@ -14,15 +14,19 @@ compose() { docker compose -f "$COMPOSE_FILE" "$@" </dev/null; }
 
 SITE="$(grep -E '^[[:space:]]*SITE_ADDRESS=' "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"'\r" || true)"
 SITE="${SITE%%[, ]*}"
+# 응답 본문까지 본다: Caddy 는 맞는 사이트가 없는 요청에도 빈 200 을 돌려준다
 responds() {
-  case "${SITE:-:80}" in
-    :* | http://*) curl -fsS --noproxy '*' -m 5 http://127.0.0.1/api/v1/health >/dev/null 2>&1 ;;
+  local scheme=https port=443 host="${SITE:-:80}" body
+  case "$host" in
+    :*) body="$(curl -fsS --noproxy '*' -m 5 http://127.0.0.1/api/v1/health 2>/dev/null)" ;;
     *)
-      local host="${SITE#https://}"
+      case "$host" in http://*) scheme=http port=80 ;; esac
+      host="${host#*://}"
       host="${host%%[:/]*}"
-      curl -fsS --noproxy '*' -m 5 --resolve "$host:443:127.0.0.1" "https://$host/api/v1/health" >/dev/null 2>&1
+      body="$(curl -fsS --noproxy '*' -m 5 --resolve "$host:$port:127.0.0.1" "$scheme://$host/api/v1/health" 2>/dev/null)"
       ;;
   esac
+  case "$body" in *'"status"'*) return 0 ;; *) return 1 ;; esac
 }
 wait_until_responds() {
   local _

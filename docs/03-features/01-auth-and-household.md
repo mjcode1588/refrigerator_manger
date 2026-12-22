@@ -135,6 +135,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | Phase 181: 쓰던 주소의 기억·잠금을 비밀번호에 묶음(재설정·변경하면 초기화), 비밀번호 변경도 쓰던 주소에서는 주소 횟수 사용 | `server/src/login_guard.rs`, `server/src/routes/auth.rs` |
 | 2026-12-22 | Phase 177: 최근 그 계정으로 로그인·갱신한 주소의 로그인 실패는 계정 잠금과 따로 셈 | `server/src/login_guard.rs` |
 | 2026-12-22 | Phase 173·174: 계정 목록·삭제 명령, 가입 마감 안내 문구, 없는 아이디도 같은 로그인 실패·잠금 응답 | `server/src/admin_users.rs`, `server/src/login_guard.rs` |
 | 2026-12-22 | Phase 166·168: 운영에서 공개된 예시 가입 코드는 가입 비활성, 로그인 전 인증 경로 전용 동시 처리 자리 16개·본문 16KB | `server/src/config.rs`, `server/src/routes/auth.rs` |

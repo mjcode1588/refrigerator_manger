@@ -435,6 +435,18 @@ impl Settings {
         if let Err(e) = self.validate_production_security() {
             problems.push(e);
         }
+        // Phase 181: 운영 모드가 아니면 위 검사를 건너뛴다. APP_ENV 만 바꾸면 서버가 뜨지 않을 문제를 미리 보여 준다.
+        if !self.is_production() {
+            let as_production = Settings {
+                app_env: "production".into(),
+                ..self.clone()
+            };
+            if let Err(e) = as_production.validate_production_security() {
+                problems.push(format!(
+                    "APP_ENV=production으로 바꾸기 전에 먼저 고쳐야 서버가 뜹니다 — {e}"
+                ));
+            }
+        }
         problems.extend(
             self.production_security_warnings()
                 .into_iter()
@@ -804,7 +816,16 @@ mod tests {
         let (bad, needs_fix) = s.config_report();
         assert!(needs_fix);
         assert_eq!(bad.iter().filter(|l| l.starts_with("[고칠 것]")).count(), 2);
-        for line in lines.iter().chain(&bad) {
+        // APP_ENV=local 이면 운영으로 바꿀 때 막힐 문제도 함께 보여 준다
+        s.app_env = "local".into();
+        let (local, needs_fix) = s.config_report();
+        assert!(needs_fix);
+        assert!(
+            local
+                .iter()
+                .any(|l| l.contains("바꾸기 전에") && l.contains("ALLOW_DEV_LOGIN"))
+        );
+        for line in lines.iter().chain(&bad).chain(&local) {
             assert!(!line.contains("secret"), "{line}");
         }
     }
