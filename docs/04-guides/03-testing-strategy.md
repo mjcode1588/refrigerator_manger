@@ -869,7 +869,7 @@ cd server && cargo test
 - `NoLabelExpiryTest`(방법별 프롬프트, 산 날짜 + 일수, 범위·미래 산 날짜·잘못된 일수, 포장 기한 우선, 프롬프트를 AI 답으로 착각하지 않음), `Phase169NoLabelExpiryScreenTest`(칩·직접 입력·기억, 글꼴 1.0·2.0). 챗봇이 실제로 웹 검색을 하는지는 챗봇 앱에서 직접 확인해야 합니다.
 
 ### 3.86 여러 품목 한 번에 등록 (Phase 170, Android)
-- `Phase170PoliciesTest`(빈 값 기본값, 의심 품목 제외, 묶음 더하기 조건, 폼 수정 반영, 남은 품목 처리, 결과 문구), `Phase170BulkImportScreenTest`(고르기·진행·닫힘, 글꼴 1.0·2.0).
+- `Phase170PoliciesTest`(빈 값 기본값, 의심 품목 제외, 묶음 더하기 조건, 폼 수정 반영, 남은 품목 처리, 결과 문구, 보내기 중단 규칙, Phase 175 재시도 키·방식 고정과 앱 종료 뒤 되살리기), `Phase170BulkImportScreenTest`(고르기·진행·닫힘, 글꼴 1.0·2.0).
 
 ### 3.87 계정 관리 명령·로그인 응답 (Phase 173·174, 서버)
 - `phase173_admin_users.rs`: `users`를 가리키는 칸 목록을 실제 스키마(PostgreSQL `pg_constraint`, SQLite `pragma_foreign_key_list`)와 비교 — 새 표가 `users`를 자동 정리 없이 가리키면 실패하므로 `USER_REFERENCES`에 추가합니다. 미리보기 무변경, 방장 승계, 있는·없는 아이디의 로그인 응답 비교.

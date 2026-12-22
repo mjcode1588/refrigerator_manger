@@ -83,6 +83,15 @@ async fn deletes_account_and_keeps_household_data() {
         .await;
     assert_eq!(r.status, 201, "{}", r.text());
 
+    let r = app
+        .post(
+            &format!("/api/v1/households/{shared}/invites"),
+            Some(&old_token),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+
     // 미리보기는 아무것도 바꾸지 않는다
     let preview = delete_user(&app.state.db, "old_id", "keep_id", false)
         .await
@@ -107,6 +116,8 @@ async fn deletes_account_and_keeps_household_data() {
     );
     assert_eq!(role(&app, with_son, son).await.as_deref(), Some("OWNER"));
     assert_eq!(scalar(&app, "SELECT COUNT(*) FROM shopping_items").await, 1);
+    // 지운 사람이 가진 초대 코드로 다시 들어올 수 없다
+    assert_eq!(scalar(&app, "SELECT COUNT(*) FROM invite_codes").await, 0);
     // 지운 계정의 로그인은 바로 끊긴다
     assert_eq!(
         app.get("/api/v1/users/me", Some(&old_token)).await.status,

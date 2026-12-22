@@ -2010,10 +2010,17 @@ class MainViewModel @Inject constructor(
                 request
             }
             // Phase 138: 제출 단위 중복 방지 키 — 같은 내용으로 다시 시도하면 같은 키(시간 초과 뒤 두 번 생기지 않음)
-            val idempotencyKey = addItemDraft.submitIdempotencyKey.keyFor(IdempotencyKeys.fingerprint(finalRequest))
+            // Phase 175: 한 번에 등록으로 이미 보낸 품목이면 그때 키를 쓴다(두 번 등록되지 않게)
+            val attempt = addItemDraft.currentAttempt?.takeIf { it.lotTargetId == null }
+            val idempotencyKey = attempt?.key
+                ?: addItemDraft.submitIdempotencyKey.keyFor(IdempotencyKeys.fingerprint(finalRequest))
             try {
                 repository.createItem(hhId, finalRequest, idempotencyKey)
             } catch (err: HttpException) {
+                if (attempt != null && errorCodeOf(err) == IdempotencyKeys.KEY_REUSED) {
+                    if (isCurrentHousehold(hhId)) addItemDraft.currentAttempt = null
+                    throw AlreadyRegisteredException()
+                }
                 addItemDraft.submitIdempotencyKey.onFailure(errorCodeOf(err))
                 throw err
             }
@@ -2074,10 +2081,20 @@ class MainViewModel @Inject constructor(
         }
         if (!DraftSubmitGate.tryBegin(addItemDraft)) return
         addItemDraft.bulkProgress = 0 to selected.size
-        viewModelScope.launch { submitBulkImport(rows, selected) }
+        // Phase 175: 보내기 전에 품목마다 키와 방식을 정해 초안에 적는다(도중에 앱이 종료돼도 두 번 등록되지 않게)
+        val sentBefore = rows.indices.filter { rows[it].item.attempt != null }.toSet()
+        val pinned = BulkImport.pinAttempts(rows, selected, System.currentTimeMillis())
+        val firstEdited = addItemDraft.hasEditsSinceImport
+        addItemDraft.rememberAttempts(pinned.map { it.item })
+        viewModelScope.launch { submitBulkImport(pinned, selected, sentBefore, firstEdited) }
     }
 
-    private suspend fun submitBulkImport(rows: List<BulkImportRow>, selected: Set<Int>) {
+    private suspend fun submitBulkImport(
+        rows: List<BulkImportRow>,
+        selected: Set<Int>,
+        sentBefore: Set<Int>,
+        firstEdited: Boolean,
+    ) {
         val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
         if (hhId == null) {
             DraftSubmitGate.abort(addItemDraft)
@@ -2091,10 +2108,20 @@ class MainViewModel @Inject constructor(
         val outcome = BulkImportRunner.run(
             rows = rows,
             selected = selected,
+            sentBefore = sentBefore,
             canContinue = { isCurrentHousehold(hhId) },
-            onProgress = { done -> addItemDraft.bulkProgress = done to selected.size },
-        ) { index, action ->
-            sendBulkImport(hhId, action, (if (index == 0) formPhotos else queuePhotos).takeIf { withPhoto })
+            // 가구를 바꿔 초안을 비웠으면(진행 표시 없음) 새 초안을 건드리지 않는다
+            onProgress = { done ->
+                if (addItemDraft.bulkProgress != null) addItemDraft.bulkProgress = done to selected.size
+            },
+            isOutcomeUnknown = { BulkImport.isOutcomeUnknown(it, (it as? HttpException)?.code()) },
+        ) { index, row ->
+            sendBulkImport(
+                hhId = hhId,
+                row = row,
+                photos = (if (index == 0) formPhotos else queuePhotos).takeIf { withPhoto },
+                edited = index == 0 && firstEdited,
+            )
         }
         val registered = outcome.registered.filterIsInstance<BulkImportAction.Create>().map { (request) ->
             RegistrationRecord(
@@ -2114,7 +2141,7 @@ class MainViewModel @Inject constructor(
             if (added > 0) _message.value = "${added}개를 이전 우리집에 등록했어요."
             return
         }
-        if (addItemDraft.finishBulkImport(outcome.remaining)) {
+        if (addItemDraft.finishBulkImport(outcome.remaining, outcome.firstRemains)) {
             bulkUploadedPhotos.clear()
             requestGoToFridgeAfterRegister(0)
         }
@@ -2122,32 +2149,37 @@ class MainViewModel @Inject constructor(
         _message.value = BulkImport.resultMessage(added, outcome.remaining.size, reason)
     }
 
-    private suspend fun sendBulkImport(hhId: Long, action: BulkImportAction, photos: CompressedItemPhotos?) {
-        // 남은 품목의 순서가 바뀌어도 같은 품목이면 같은 키를 쓰도록 내용으로 저장 이름을 만든다
-        val scope = "bulk-import:" + IdempotencyKeys.fingerprint(hhId to action)
+    private suspend fun sendBulkImport(
+        hhId: Long,
+        row: BulkImportRow,
+        photos: CompressedItemPhotos?,
+        /** 폼에서 고친 품목인지. */
+        edited: Boolean,
+    ) {
+        val key = row.item.attempt?.key ?: IdempotencyKeys.newKey()
         try {
-            when (action) {
-                is BulkImportAction.AddLot ->
-                    repository.addItemLot(hhId, action.target.id, action.lot, submissionKeys.keyFor(scope, action.lot))
+            when (val action = row.action) {
+                null -> return
+                is BulkImportAction.AddLot -> repository.addItemLot(hhId, action.target.id, action.lot, key)
                 is BulkImportAction.Create -> {
                     val request = if (photos == null) {
                         action.request
                     } else {
-                        val (detail, thumb) = bulkUploadedPhotos[scope]?.keysFor(photos)
+                        val (detail, thumb) = bulkUploadedPhotos[key]?.keysFor(photos)
                             ?: repository.uploadItemPhotos(hhId, photos).also { (detail, thumb) ->
-                                bulkUploadedPhotos[scope] = UploadedPhotoKeys(photos, detail, thumb)
+                                bulkUploadedPhotos[key] = UploadedPhotoKeys(photos, detail, thumb)
                             }
                         action.request.copy(detailImageKey = detail, thumbImageKey = thumb)
                     }
-                    repository.createItem(hhId, request, submissionKeys.keyFor(scope, request))
+                    repository.createItem(hhId, request, key)
                 }
             }
         } catch (err: HttpException) {
-            submissionKeys.failed(scope, errorCodeOf(err))
-            throw err
+            // 서버는 성공한 요청의 키만 남긴다. 같은 키에 내용(대개 사진)만 다르다는 답은 이미 등록됐다는 뜻이다.
+            if (errorCodeOf(err) != IdempotencyKeys.KEY_REUSED) throw err
+            if (edited) throw AlreadyRegisteredException()
         }
-        submissionKeys.succeeded(scope)
-        bulkUploadedPhotos.remove(scope)
+        bulkUploadedPhotos.remove(key)
     }
 
     /**

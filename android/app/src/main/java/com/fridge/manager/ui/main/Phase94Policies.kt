@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.domain.item.ImportAttempt
 import android.os.Bundle
 import androidx.compose.runtime.saveable.Saver
 import androidx.core.os.bundleOf
@@ -66,6 +67,7 @@ data class AddItemDraftSnapshot(
     val importPastExpiryType: String? = null,
     // Phase 140: 저장 때 등록 중이었는지(복원 때 중복 등록 안내), 등록 중복 방지 키, AI 공유 사본 경로, 사진이 있었는지
     val submitInFlight: Boolean = false,
+    val currentAttempt: SavedImportAttempt? = null,
     val submitIdempotencyKey: SavedIdempotencyKey? = null,
     val aiShareFilePath: String? = null,
     val hadPhoto: Boolean = false,
@@ -86,7 +88,17 @@ data class SavedImport(
     val expiryType: String,
     val expiryDate: String? = null,
     val memo: String? = null,
+    val attempt: SavedImportAttempt? = null,
 )
+
+/** Phase 175: 한 번에 등록으로 보낸 품목의 중복 방지 키·방식. */
+@Serializable
+data class SavedImportAttempt(val key: String, val lotTargetId: Long? = null, val atMs: Long) {
+    constructor(attempt: ImportAttempt) : this(attempt.key, attempt.lotTargetId, attempt.atMs)
+
+    fun toAttempt(): ImportAttempt? =
+        if (IdempotencyKeys.isValid(key)) ImportAttempt(key, lotTargetId, atMs) else null
+}
 
 /** AI 가져오기로 채운 직후의 폼 값(`이 품목 건너뛰기` 확인 기준). */
 @Serializable

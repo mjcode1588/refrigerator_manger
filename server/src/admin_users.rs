@@ -11,16 +11,17 @@ use crate::services::household_lock::{
 };
 
 /// `users(id)` 를 가리키지만 계정을 지울 때 자동으로 정리되지 않는(`ON DELETE` 없음) 칸.
+/// 순서는 `household_lock` 의 행 잠금 순서(장보기 → 품목 → 묶음)와 같다(앱 요청과 교착하지 않게).
 /// 빠진 칸이 있으면 삭제가 실패하므로 테스트가 실제 스키마와 비교한다.
 pub const USER_REFERENCES: &[(&str, &str)] = &[
     ("households", "created_by"),
     ("invite_codes", "created_by"),
+    ("shopping_items", "created_by"),
+    ("shopping_items", "updated_by"),
     ("items", "created_by"),
     ("items", "updated_by"),
     ("item_lots", "created_by"),
     ("activity_logs", "actor_user_id"),
-    ("shopping_items", "created_by"),
-    ("shopping_items", "updated_by"),
     ("menu_recommendations", "requested_by"),
 ];
 
@@ -178,6 +179,12 @@ pub async fn delete_user(
         let name: String = row.get("name")?;
         lock_household(&mut tx, household_id, HouseholdLockScope::Members).await?;
         hand_over_household(&mut tx, household_id, name, &mut plan).await?;
+        // 구성원을 내보낼 때(Phase 81)와 같이, 지운 사람이 남은 초대 코드로 다시 들어오지 못하게 한다
+        tx.execute(
+            "DELETE FROM invite_codes WHERE household_id = $1",
+            params![household_id],
+        )
+        .await?;
     }
 
     for (table, column) in USER_REFERENCES {

@@ -32,7 +32,15 @@ data class ResolvedItemImport(
     val expiryType: String,
     val expiryDate: String?,
     val memo: String?,
+    /** Phase 175: 한 번에 등록으로 보냈지만 결과를 모르는 품목의 보낸 방법. 다시 보낼 때 그대로 쓴다. */
+    val attempt: ImportAttempt? = null,
 )
+
+/**
+ * Phase 175: 서버가 같은 품목을 두 번 만들지 않게 고정한 중복 방지 키와 방식.
+ * [lotTargetId]가 있으면 그 품목에 묶음으로 더하기, 없으면 새 품목 등록이다. 그사이 목록이 바뀌어도 방식을 바꾸지 않는다.
+ */
+data class ImportAttempt(val key: String, val lotTargetId: Long?, val atMs: Long)
 
 data class ImportCategory(val code: String, val name: String)
 
@@ -66,6 +74,8 @@ object AiItemImport {
         // Phase 169: 기한 표시가 없는 식재료의 보관 기간
         val noLabelRules = noLabelExpiry.promptRules()
         val shelfLifeFields = if (noLabelRules == null) "" else ", \"shelf_life_days\": null, \"purchase_date\": null"
+        // 검색으로 알아낸 기간까지 `지어낸 값`으로 보고 비우지 않게 한다
+        val guessException = if (noLabelRules == null) "" else " 단, shelf_life_days와 purchase_date, 그 근거를 적은 memo는 예외입니다."
         val shelfLifeLines = noLabelRules.orEmpty().joinToString("") { "\n- $it" }
         val categoryLines = categories.joinToString("\n") { "- ${it.code}: ${it.name}" }
             .ifBlank { "- ETC: 기타" }
@@ -99,7 +109,7 @@ object AiItemImport {
             |- 포장에 "제조일로부터 N개월까지"·"제조일로부터 N년까지"처럼 적혀 있으면 제조일자에 그 기간을 더한 날짜를 expiry_date로 씁니다.
             |- 읽은 기한 날짜가 오늘 날짜보다 이전이면 제조일자를 잘못 읽은 것이 아닌지 다시 확인합니다. 확실하지 않으면 expiry_date를 null로 두고 memo에 "제조일 YYYY-MM-DD"를 적습니다.$shelfLifeLines
             |- memo: 브랜드·용량·개봉 여부 등 참고할 내용이 있으면 짧게 쓰고, 없으면 null.
-            |- 사진에서 확인할 수 없는 값은 지어내지 말고 null로 둡니다.
+            |- 사진에서 확인할 수 없는 값은 지어내지 말고 null로 둡니다.$guessException
             |
             |[카테고리]
             |$categoryLines

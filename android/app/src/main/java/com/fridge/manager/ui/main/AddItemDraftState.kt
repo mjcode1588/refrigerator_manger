@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.PhotoPickSequencer
 import com.fridge.manager.domain.item.AiItemImport
+import com.fridge.manager.domain.item.ImportAttempt
 import com.fridge.manager.domain.item.ItemLots
 import com.fridge.manager.domain.item.LotDraftRow
 import com.fridge.manager.domain.item.ResolvedItemImport
@@ -402,6 +403,15 @@ class AddItemDraftState(
      */
     fun skipCurrentImport(): Boolean = advanceImportQueue()
 
+    /** Phase 175: 지금 폼의 품목을 한 번에 등록으로 보냈지만 결과를 모를 때의 키(품목 등록도 이 키를 쓴다). */
+    var currentAttempt: ImportAttempt? = null
+
+    /** Phase 175: 보내기 직전에 키를 적어 둔다. 등록 중 앱이 종료돼도 되살린 뒤 같은 키로 다시 보낸다. */
+    fun rememberAttempts(items: List<ResolvedItemImport>) {
+        currentAttempt = items.firstOrNull()?.attempt
+        importQueue = items.drop(1)
+    }
+
     /** Phase 170: 한 번에 등록 진행(`등록 중 3/7`). 등록 중이 아니면 `null`. */
     var bulkProgress by mutableStateOf<Pair<Int, Int>?>(null)
 
@@ -426,6 +436,7 @@ class AddItemDraftState(
             expiryDate = suspicious
                 ?: if (type == AiItemImport.EXPIRY_NONE) null else ItemLots.isoDateOrNull(expiryDate),
             memo = memo.trim().ifBlank { null },
+            attempt = currentAttempt,
         )
         return listOf(current) + importQueue
     }
@@ -433,7 +444,7 @@ class AddItemDraftState(
     /**
      * Phase 170: 한 번에 등록이 끝난 뒤. [remaining]이 비면 전부 비우고(`true`), 아니면 남은 품목을 폼과 대기열에 다시 채운다.
      */
-    fun finishBulkImport(remaining: List<ResolvedItemImport>): Boolean {
+    fun finishBulkImport(remaining: List<ResolvedItemImport>, firstRemains: Boolean = false): Boolean {
         isSubmitting = false
         bulkProgress = null
         submitIdempotencyKey.clear()
@@ -442,8 +453,16 @@ class AddItemDraftState(
             reset()
             return true
         }
-        importQueue = remaining
-        advanceImportQueue()
+        if (firstRemains) {
+            // Phase 175: 폼의 품목이 남았으면 폼(직접 붙인 사진 포함)은 그대로 두고 대기열만 바꾼다
+            rememberAttempts(remaining)
+        } else {
+            importQueue = remaining
+            advanceImportQueue()
+        }
+        if (currentAttempt != null) {
+            importNotice = "'${name.ifBlank { "이름 없음" }}'은(는) 이미 등록됐을 수 있어요. 냉장고 목록을 확인해 주세요."
+        }
         return false
     }
 
@@ -484,6 +503,7 @@ class AddItemDraftState(
 
     private fun applyImport(item: ResolvedItemImport, photoAction: AiQueuePhotoReuse.Action) {
         name = item.name
+        currentAttempt = item.attempt
         category = item.categoryCode
         locationId = item.locationId
         quantity = item.quantity ?: DEFAULT_QUANTITY
@@ -523,6 +543,7 @@ class AddItemDraftState(
      */
     fun applyFrequentItem(item: FrequentItem, validLocationIds: Collection<Long>) {
         name = item.name
+        currentAttempt = null
         category = item.category
         FrequentItemRanking.locationToApply(item, validLocationIds)?.let { locationId = it }
         unit = item.unit
@@ -533,6 +554,7 @@ class AddItemDraftState(
 
     /** 입력만 비운다 (`초기화` 버튼). 넘겨받은 기본 보관 장소는 유지한다. */
     fun clearFields() {
+        currentAttempt = null
         bulkProgress = null
         importText = ""
         importError = null
@@ -607,8 +629,10 @@ class AddItemDraftState(
                 expiryType = it.expiryType,
                 expiryDate = it.expiryDate,
                 memo = it.memo,
+                attempt = it.attempt?.let(::SavedImportAttempt),
             )
         },
+        currentAttempt = currentAttempt?.let(::SavedImportAttempt),
         importedBaseline = importedSnapshot?.let { b ->
             SavedImportBaseline(
                 name = b.name,
@@ -661,8 +685,10 @@ class AddItemDraftState(
                 expiryType = it.expiryType,
                 expiryDate = it.expiryDate,
                 memo = it.memo,
+                attempt = it.attempt?.toAttempt(),
             )
         }
+        currentAttempt = snapshot.currentAttempt?.toAttempt()
         isSubmitting = false
         submitError = if (snapshot.submitInFlight) RestoreNotices.SUBMIT_IN_FLIGHT else null
         submitIdempotencyKey.restore(snapshot.submitIdempotencyKey)

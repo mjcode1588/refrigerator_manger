@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | Phase 175 — 한 번에 등록: 결과를 모르는 품목은 같은 키·방식으로 다시 보내 두 번 등록되지 않게 | `android/.../ui/main/Phase170Policies.kt` |
 | 2026-12-22 | Phase 172 — 장소 머리글 접고 펼치기·임박 개수 | `android/.../ui/main/Phase167Policies.kt` |
 | 2026-12-22 | Phase 170 — AI가 찾은 품목이 2개 이상이면 목록에서 골라 한 번에 등록 | `android/.../ui/main/Phase170Policies.kt`, `android/.../ui/components/BulkImportSheet.kt` |
 | 2026-12-22 | Phase 169 — AI로 자동 채우기: 기한 표시가 없는 식재료는 `AI가 찾기`(웹 검색)·`며칠로 정하기`·`비워 두기`, JSON `shelf_life_days`·`purchase_date`를 앱이 날짜로 계산 | `android/.../domain/item/NoLabelExpiry.kt`, `android/.../domain/item/AiItemImport.kt` |

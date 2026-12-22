@@ -31,6 +31,8 @@ class NoLabelExpiryTest {
         val text = prompt(NoLabelExpiryMode.AI_SEARCH)
         assertTrue(text.contains("웹에서 검색"))
         assertTrue(text.contains("웹 검색을 할 수 없으면"))
+        // `지어내지 말고 null` 규칙과 부딪히지 않게 예외를 적는다
+        assertTrue(text.contains("null로 둡니다. 단, shelf_life_days와 purchase_date"))
         assertTrue(text.contains("\"shelf_life_days\": null, \"purchase_date\": null"))
         // 공유 뒤 클립보드에 남은 프롬프트를 AI 답으로 착각하지 않는다
         assertNull(AiAnswerClipboard.detect(text))

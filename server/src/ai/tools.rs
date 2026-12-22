@@ -374,6 +374,7 @@ impl HttpDaiso {
     pub fn new() -> Self {
         HttpDaiso {
             http: reqwest::Client::builder()
+                .user_agent("refrigerator-manager-server")
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("daiso http client"),

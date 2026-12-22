@@ -20,6 +20,7 @@ import java.util.concurrent.CancellationException
 /** Phase 170: AI가 찾은 여러 품목을 한 번에 등록하는 규칙과 대기열 처리. */
 class Phase170PoliciesTest {
     private val today = LocalDate.of(2026, 12, 22)
+    private val NOW = System.currentTimeMillis()
     private val locations = listOf(loc(2, "냉장실"), loc(3, "냉동실"))
 
     private fun rows(vararg items: ResolvedItemImport, active: List<FoodItem> = emptyList()) =
@@ -123,7 +124,7 @@ class Phase170PoliciesTest {
         val progress = mutableListOf<Int>()
         val rows = rows(import("가"), import("나"), import("다"), import("라"))
         val outcome = runBlocking {
-            BulkImportRunner.run(rows, selected, canContinue, { progress += it }) { index, _ ->
+            BulkImportRunner.run(rows, selected, emptySet(), canContinue, { progress += it }, { it is IOException }) { index, _ ->
                 sent += index
                 fail[index]?.let { throw it }
             }
@@ -162,7 +163,7 @@ class Phase170PoliciesTest {
     @Test
     fun timeoutIsAFailureNotACancellation() {
         val outcome = runBlocking {
-            BulkImportRunner.run(rows(import("가"), import("나")), setOf(0, 1), { true }, {}) { _, _ ->
+            BulkImportRunner.run(rows(import("가"), import("나")), setOf(0, 1), emptySet(), { true }, {}, { true }) { _, _ ->
                 withTimeout(1) { delay(1_000) }
             }
         }
@@ -175,6 +176,109 @@ class Phase170PoliciesTest {
         assertThrows(CancellationException::class.java) {
             runBulk(setOf(0), fail = mapOf(0 to CancellationException("닫힘")))
         }
+    }
+
+    // ---- Phase 175: 결과를 모르는 품목을 다시 보내도 두 번 등록되지 않게 ----
+
+    private fun pinned(rows: List<BulkImportRow>, selected: Set<Int>): List<BulkImportRow> {
+        var n = 0
+        return BulkImport.pinAttempts(rows, selected, NOW) { "key-${n++}" }
+    }
+
+    @Test
+    fun retryKeepsKeyAndMethodEvenIfItemNowAppearsInFridge() {
+        val first = pinned(rows(import("우유", unit = "팩")), setOf(0)).single()
+        assertEquals("key-0", first.item.attempt?.key)
+        // 서버에는 저장됐고 목록 동기화로 나타났다 — 묶음 더하기로 바뀌면 수량이 두 배가 된다
+        val saved = food(10, "우유", 2, "NONE")
+        val again = rows(first.item, active = listOf(saved)).single()
+        assertTrue(again.action is BulkImportAction.Create)
+        assertEquals("key-0", pinned(listOf(again), setOf(0)).single().item.attempt?.key)
+    }
+
+    @Test
+    fun retryOfLotStaysOnTheSameTarget() {
+        val milk = food(10, "우유", 2, "NONE")
+        val first = pinned(rows(import("우유", unit = "팩"), active = listOf(milk)), setOf(0)).single()
+        assertEquals(10L, first.item.attempt?.lotTargetId)
+        assertEquals(10L, (rows(first.item, active = listOf(milk)).single().action as BulkImportAction.AddLot).target.id)
+        assertNull(rows(first.item).single().action)
+    }
+
+    @Test
+    fun oldAttemptMustBeCheckedByHand() {
+        val item = pinned(rows(import("우유")), setOf(0)).single().item
+        val later = NOW + BulkImport.ATTEMPT_VALID_MS + 1
+        val row = BulkImport.rows(listOf(item), locations, 2, listOf("ETC"), emptyList(), today, later).single()
+        assertNull(row.action)
+        assertTrue(row.problem!!.contains("이미 등록됐을 수 있어요"))
+    }
+
+    @Test
+    fun onlyUnknownOutcomesKeepTheirKey() {
+        val rows = pinned(rows(import("가"), import("나"), import("다"), import("라")), setOf(0, 1, 2))
+        val outcome = runBlocking {
+            BulkImportRunner.run(rows, setOf(0, 1, 2), emptySet(), { true }, {}, { it is IOException }) { index, _ ->
+                when (index) {
+                    0 -> error("422")
+                    1 -> throw IOException("끊김")
+                }
+            }
+        }
+        // 거절된 `가`와 보내지 않은 `다`·`라`는 새로 보내도 되고, `나`만 같은 키로 다시 보낸다
+        assertEquals(listOf(null, "key-1", null, null), outcome.remaining.map { it.attempt?.key })
+        assertTrue(outcome.firstRemains)
+    }
+
+    @Test
+    fun stoppedBeforeResendingKeepsEarlierKey() {
+        val rows = pinned(rows(import("가"), import("나")), setOf(0, 1))
+        val outcome = runBlocking {
+            BulkImportRunner.run(rows, setOf(0, 1), setOf(1), { true }, {}, { true }) { _, _ -> throw IOException() }
+        }
+        assertEquals(listOf("key-0", "key-1"), outcome.remaining.map { it.attempt?.key })
+    }
+
+    @Test
+    fun attemptsSurviveProcessDeath() {
+        val draft = AddItemDraftState { today }
+        draft.loadImports(listOf(import("가"), import("나")))
+        draft.rememberAttempts(pinned(rows(*draft.bulkImportItems().toTypedArray()), setOf(0, 1)).map { it.item })
+        val restored = AddItemDraftState { today }
+        restored.restoreFrom(draft.toSnapshot())
+        assertEquals(listOf("key-0", "key-1"), restored.bulkImportItems().map { it.attempt?.key })
+    }
+
+    @Test
+    fun formStaysWhenFirstItemRemains() {
+        val draft = AddItemDraftState { today }
+        draft.loadImports(listOf(import("가"), import("나"), import("다")))
+        draft.memo = "직접 적은 메모"
+        assertFalse(draft.finishBulkImport(draft.bulkImportItems().filter { it.name != "나" }, firstRemains = true))
+        assertEquals("가", draft.name)
+        assertEquals("직접 적은 메모", draft.memo)
+        assertEquals(listOf("다"), draft.importQueue.map { it.name })
+    }
+
+    @Test
+    fun missingUnitDoesNotMergeIntoDifferentUnit() {
+        // 단위를 모르면 `개`로 보내므로 `팩`인 품목에 더하지 않는다
+        val row = rows(import("우유", unit = null), active = listOf(food(10, "우유", 2, "NONE"))).single()
+        assertTrue(row.action is BulkImportAction.Create)
+    }
+
+    @Test
+    fun longMemoIsCutForLots() {
+        val item = import("우유", unit = "팩").copy(memo = "가".repeat(300))
+        val row = rows(item, active = listOf(food(10, "우유", 2, "NONE"))).single()
+        assertEquals(200, (row.action as BulkImportAction.AddLot).lot.memo?.length)
+    }
+
+    @Test
+    fun unknownOutcomeRule() {
+        assertTrue(BulkImport.isOutcomeUnknown(IOException(), null))
+        listOf(500, 504, 408, 409).forEach { assertTrue(BulkImport.isOutcomeUnknown(Exception(), it)) }
+        listOf(400, 404, 422, 429).forEach { assertFalse(BulkImport.isOutcomeUnknown(Exception(), it)) }
     }
 
     private fun import(
