@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -197,6 +198,8 @@ import androidx.compose.ui.semantics.selected
 import com.fridge.manager.ui.main.QuantityStepDecision
 import com.fridge.manager.ui.main.MinusConsumeAmount
 import com.fridge.manager.ui.main.RestoredSheetTarget
+import com.fridge.manager.ui.main.InventorySection
+import com.fridge.manager.ui.main.InventorySections
 import com.fridge.manager.ui.main.SheetTargetPresence
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenMotion
@@ -218,7 +221,7 @@ private enum class ExpiryQuickFilter(val label: String) {
 internal fun resolveLocationVector(loc: StorageLocationNode): ImageVector =
     resolveLocationIconVector(loc)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun InventoryScreen(
     households: List<HouseholdInfo>,
@@ -386,6 +389,15 @@ fun InventoryScreen(
         }.let { list ->
             // Phase 110: 이름순은 NFC + 한국어 정렬 규칙, 같으면 id. 기한순의 같은 기한도 같은 규칙
             InventoryItemOrder.sort(list, sortByName)
+        }
+    }
+    // Phase 167: `전체`에서는 품목이 든 장소별로 머리글과 카드를 나눈다. 장소를 고르면 한 묶음(머리글 없음)
+    val showSectionHeaders = selectedLocationId == null
+    val sections = remember(filteredItems, showSectionHeaders, flatLocations) {
+        if (showSectionHeaders) {
+            InventorySections.group(filteredItems, flatLocations)
+        } else {
+            listOf(InventorySection(null, null, filteredItems))
         }
     }
 
@@ -861,46 +873,54 @@ fun InventoryScreen(
                     }
                 }
             } else {
-                itemsIndexed(
-                    items = filteredItems,
-                    key = { _, item -> item.id },
-                ) { index, item ->
-                    val isFirst = index == 0
-                    val isLast = index == filteredItems.lastIndex
-                    val cardShape = RoundedCornerShape(
-                        topStart = if (isFirst) 20.dp else 0.dp,
-                        topEnd = if (isFirst) 20.dp else 0.dp,
-                        bottomStart = if (isLast) 20.dp else 0.dp,
-                        bottomEnd = if (isLast) 20.dp else 0.dp,
-                    )
-                    val locLabel = locationNameMap[item.locationId] ?: "보관 중"
+                sections.forEach { section ->
+                    if (showSectionHeaders) {
+                        stickyHeader(key = section.key, contentType = "section-header") {
+                            InventorySectionHeader(section)
+                        }
+                    }
+                    itemsIndexed(
+                        items = section.items,
+                        key = { _, item -> item.id },
+                    ) { index, item ->
+                        val isFirst = index == 0
+                        val isLast = index == section.items.lastIndex
+                        val cardShape = RoundedCornerShape(
+                            topStart = if (isFirst) 20.dp else 0.dp,
+                            topEnd = if (isFirst) 20.dp else 0.dp,
+                            bottomStart = if (isLast) 20.dp else 0.dp,
+                            bottomEnd = if (isLast) 20.dp else 0.dp,
+                        )
+                        val locLabel = locationNameMap[item.locationId] ?: "보관 중"
 
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem()
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = if (isFirst) 10.dp else 0.dp,
-                            ),
-                        shape = cardShape,
-                        color = FreshKitchenColors.SurfaceWhite,
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            InventoryItemRow(
-                                item = item,
-                                locationLabel = locLabel,
-                                availableCategories = availableCategories,
-                                onClick = { detailTargetItemId = item.id },
-                            )
-
-                            if (!isLast) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 78.dp, end = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = FreshKitchenColors.CanvasBackground,
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem()
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = if (isFirst && !showSectionHeaders) 10.dp else 0.dp,
+                                ),
+                            shape = cardShape,
+                            color = FreshKitchenColors.SurfaceWhite,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                InventoryItemRow(
+                                    item = item,
+                                    // 머리글에 장소가 있으면 줄에서는 되풀이하지 않는다
+                                    locationLabel = locLabel.takeUnless { showSectionHeaders },
+                                    availableCategories = availableCategories,
+                                    onClick = { detailTargetItemId = item.id },
                                 )
+
+                                if (!isLast) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 78.dp, end = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = FreshKitchenColors.CanvasBackground,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1457,6 +1477,44 @@ internal fun LocationPillChip(
     }
 }
 
+/** Phase 167: `전체` 목록의 장소 머리글(스크롤하면 위에 붙어 지금 어느 장소인지 보인다). */
+@Composable
+internal fun InventorySectionHeader(section: InventorySection) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(FreshKitchenColors.CanvasBackground)
+            .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 8.dp)
+            .clearAndSetSemantics {
+                heading()
+                contentDescription = section.speech
+            },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = section.location?.let(::resolveLocationVector) ?: Icons.Outlined.Kitchen,
+            contentDescription = null,
+            tint = FreshKitchenColors.Primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = listOfNotNull(section.title, section.parentPath?.let { "($it)" }).joinToString(" "),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = FreshKitchenColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(
+            text = "${section.items.size}개",
+            style = MaterialTheme.typography.labelLarge,
+            color = FreshKitchenColors.TextSecondary,
+        )
+    }
+}
+
 /**
  * 재고 목록 한 줄(썸네일·이름·묶음 칩·장소·수량·D-day 배지). 누르면 [onClick](상세 열기).
  * Phase 161: 화면 테스트에서 바로 부를 수 있게 목록에서 꺼냈다(동작 그대로).
@@ -1465,7 +1523,7 @@ internal fun LocationPillChip(
 @Composable
 internal fun InventoryItemRow(
     item: FoodItem,
-    locationLabel: String,
+    locationLabel: String?,
     availableCategories: List<HouseholdCategory>,
     onClick: () -> Unit,
 ) {
@@ -1558,7 +1616,7 @@ internal fun InventoryItemRow(
                 }
             }
             Text(
-                text = "$locationLabel · $qtyText",
+                text = listOfNotNull(locationLabel, qtyText).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = FreshKitchenColors.TextMuted,
                 maxLines = 1,
