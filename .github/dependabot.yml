@@ -1,0 +1,10 @@
+# Phase 168: 워크플로 액션은 커밋으로 고정한다. 새 버전은 매달 한 PR로 모아 받는다.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
