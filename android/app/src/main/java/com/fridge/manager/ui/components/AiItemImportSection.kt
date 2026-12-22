@@ -66,6 +66,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.domain.item.AiItemImport
+import com.fridge.manager.domain.usecase.CalculateDDayUseCase
+import java.time.LocalDate
 import com.fridge.manager.domain.item.AiItemImportException
 import com.fridge.manager.domain.item.ImportCategory
 import com.fridge.manager.domain.item.ImportLocation
@@ -103,6 +105,11 @@ fun AiItemImportSection(
         draft.importError != null
     val importCategories = categories.map { ImportCategory(it.code, it.name) }
     val importLocations = locations.map { ImportLocation(it.id, it.name, it.fullPath) }
+    // Phase 169: 기한 표시가 없는 식재료 — 방법·일수는 기기에 기억하고, 산 날짜는 화면을 새로 열면 오늘부터
+    val today = LocalDate.now(CalculateDDayUseCase.KST_ZONE)
+    var purchaseDateText by rememberSaveable { mutableStateOf<String?>(null) }
+    var noLabelSaved by remember { mutableStateOf(NoLabelExpiryPreferences.load(context, today)) }
+    val noLabelExpiry = noLabelSaved.copy(purchaseDate = purchaseDateText?.let(LocalDate::parse) ?: today)
 
     // Phase 131: 사진 한 번으로 품목 사진 + 챗봇 공유. 카메라는 TakePicture 라 CAMERA 권한이 필요 없다.
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -156,7 +163,7 @@ fun AiItemImportSection(
     LaunchedEffect(pendingShare) {
         val request = pendingShare ?: return@LaunchedEffect
         if (!draft.consumeAiShareRequest(request)) return@LaunchedEffect
-        val prompt = AiItemImport.buildPrompt(importCategories, importLocations)
+        val prompt = AiItemImport.buildPrompt(importCategories, importLocations, today, noLabelExpiry)
         clipboard.setText(AnnotatedString(prompt))
         try {
             val uri = FileProvider.getUriForFile(
@@ -323,6 +330,16 @@ fun AiItemImportSection(
                 )
             }
 
+            NoLabelExpiryOptions(
+                value = noLabelExpiry,
+                today = today,
+                onChange = { changed ->
+                    purchaseDateText = changed.purchaseDate.takeIf { it != today }?.toString()
+                    noLabelSaved = changed
+                    NoLabelExpiryPreferences.save(context, changed)
+                },
+            )
+
             // Phase 131: 사진 한 번 찍기 — 앱에서 찍은 사진을 품목 사진으로 넣고 같은 사진을 챗봇 앱에 보낸다
             val shareBusy = draft.isSubmitting || draft.isCompressingPhoto
             Button(
@@ -455,7 +472,7 @@ fun AiItemImportSection(
                             onClick = {
                                 clipboard.setText(
                                     AnnotatedString(
-                                        AiItemImport.buildPrompt(importCategories, importLocations),
+                                        AiItemImport.buildPrompt(importCategories, importLocations, today, noLabelExpiry),
                                     ),
                                 )
                                 draft.importError = null

@@ -61,7 +61,12 @@ object AiItemImport {
         categories: List<ImportCategory>,
         locations: List<ImportLocation>,
         today: LocalDate = LocalDate.now(CalculateDDayUseCase.KST_ZONE),
+        noLabelExpiry: NoLabelExpiry = NoLabelExpiry(NoLabelExpiryMode.NONE, today),
     ): String {
+        // Phase 169: 기한 표시가 없는 식재료의 보관 기간
+        val noLabelRules = noLabelExpiry.promptRules()
+        val shelfLifeFields = if (noLabelRules == null) "" else ", \"shelf_life_days\": null, \"purchase_date\": null"
+        val shelfLifeLines = noLabelRules.orEmpty().joinToString("") { "\n- $it" }
         val categoryLines = categories.joinToString("\n") { "- ${it.code}: ${it.name}" }
             .ifBlank { "- ETC: 기타" }
         // Phase 88: 이름이 같은 장소(예: 두 냉장고의 `냉장실`)를 구분하도록 전체 경로를 보여 준다
@@ -78,7 +83,7 @@ object AiItemImport {
             |
             |[출력 형식] 아래 형식의 JSON만 출력하세요. 설명 문장이나 코드 블록 표시(```)는 넣지 마세요.
             |{"items": [
-            |  {"name": "품목 이름", "category": "카테고리 코드", "location": "보관 장소 이름", "quantity": 1, "unit": "개", "expiry_type": "BEST_BEFORE", "expiry_date": "YYYY-MM-DD", "memo": null}
+            |  {"name": "품목 이름", "category": "카테고리 코드", "location": "보관 장소 이름", "quantity": 1, "unit": "개", "expiry_type": "BEST_BEFORE", "expiry_date": "YYYY-MM-DD"$shelfLifeFields, "memo": null}
             |]}
             |
             |[규칙]
@@ -92,7 +97,7 @@ object AiItemImport {
             |- expiry_date: 사진에서 읽은 날짜를 YYYY-MM-DD로 씁니다. 연도가 없으면 오늘 날짜 기준으로 가장 가까운 미래 날짜로 정합니다. 날짜를 읽을 수 없으면 null로 두고 추측하지 않습니다.
             |- 제조일자·제조일·생산일·포장일·LOT/로트 번호는 유통기한·소비기한이 아닙니다. 이 날짜는 절대 expiry_date에 넣지 않습니다.
             |- 포장에 "제조일로부터 N개월까지"·"제조일로부터 N년까지"처럼 적혀 있으면 제조일자에 그 기간을 더한 날짜를 expiry_date로 씁니다.
-            |- 읽은 기한 날짜가 오늘 날짜보다 이전이면 제조일자를 잘못 읽은 것이 아닌지 다시 확인합니다. 확실하지 않으면 expiry_date를 null로 두고 memo에 "제조일 YYYY-MM-DD"를 적습니다.
+            |- 읽은 기한 날짜가 오늘 날짜보다 이전이면 제조일자를 잘못 읽은 것이 아닌지 다시 확인합니다. 확실하지 않으면 expiry_date를 null로 두고 memo에 "제조일 YYYY-MM-DD"를 적습니다.$shelfLifeLines
             |- memo: 브랜드·용량·개봉 여부 등 참고할 내용이 있으면 짧게 쓰고, 없으면 null.
             |- 사진에서 확인할 수 없는 값은 지어내지 말고 null로 둡니다.
             |
@@ -105,7 +110,10 @@ object AiItemImport {
     }
 
     /** 챗봇 응답에서 품목 목록을 꺼낸다. 실패 시 [AiItemImportException] (사용자에게 보여 줄 문구). */
-    fun parse(text: String): List<AiImportedItem> {
+    fun parse(
+        text: String,
+        today: LocalDate = LocalDate.now(CalculateDDayUseCase.KST_ZONE),
+    ): List<AiImportedItem> {
         val root = extractJson(text)
             ?: throw AiItemImportException("JSON을 찾을 수 없습니다. AI의 답변 전체를 복사해 붙여 넣어 주세요.")
         val elements: List<JsonElement> = when (root) {
@@ -117,7 +125,7 @@ object AiItemImport {
             }
             else -> emptyList()
         }
-        val items = elements.mapNotNull { (it as? JsonObject)?.let(::toItem) }.take(MAX_ITEMS)
+        val items = elements.mapNotNull { element -> (element as? JsonObject)?.let { toItem(it, today) } }.take(MAX_ITEMS)
         if (items.isEmpty()) {
             throw AiItemImportException("이름이 있는 품목을 찾지 못했습니다. AI의 답변을 다시 확인해 주세요.")
         }
@@ -189,13 +197,19 @@ object AiItemImport {
     private val DATE_SEPARATED = Regex("""(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})""")
     private val DATE_COMPACT = Regex("""^(\d{4})(\d{2})(\d{2})$""")
 
-    private fun toItem(obj: JsonObject): AiImportedItem? {
+    private fun toItem(obj: JsonObject, today: LocalDate): AiImportedItem? {
         val name = obj.string("name", "item_name", "itemName", "품목", "이름")
             ?.take(MAX_NAME_LENGTH)
             ?: return null
-        val expiryDate = normalizeDate(obj.string("expiry_date", "expiryDate", "expiry", "expiration_date"))
+        val labelDate = normalizeDate(obj.string("expiry_date", "expiryDate", "expiry", "expiration_date"))
         val rawType = obj.string("expiry_type", "expiryType")?.uppercase()
+        // Phase 169: 포장 기한이 없고 보관 기간만 있으면 산 날짜에 더한다(포장 기한이 있으면 그것이 우선)
+        // AI가 `NONE`이라고 하면서 직접 계산한 날짜도 넣었으면 그 날짜 대신 일수로 다시 계산한다
+        val hasLabel = labelDate != null && rawType != EXPIRY_NONE
+        val shelfLife = if (hasLabel) null else shelfLifeOf(obj, today)
+        val expiryDate = shelfLife?.expiryDate?.toString() ?: labelDate
         val expiryType = when {
+            shelfLife != null -> EXPIRY_USE_BY
             rawType == EXPIRY_NONE -> EXPIRY_NONE
             expiryDate == null -> EXPIRY_NONE
             rawType in EXPIRY_TYPES -> rawType!!
@@ -209,8 +223,23 @@ object AiItemImport {
             unit = obj.string("unit")?.take(MAX_UNIT_LENGTH),
             expiryType = expiryType,
             expiryDate = if (expiryType == EXPIRY_NONE) null else expiryDate,
-            memo = obj.string("memo", "note", "notes")?.take(MAX_MEMO_LENGTH),
+            memo = obj.string("memo", "note", "notes")
+                .let { memo -> shelfLife?.let { NoLabelExpiry.memo(memo, it.purchaseDate, it.days) } ?: memo }
+                ?.take(MAX_MEMO_LENGTH),
         )
+    }
+
+    private class ShelfLife(val purchaseDate: LocalDate, val days: Int, val expiryDate: LocalDate)
+
+    /** `shelf_life_days`(+ `purchase_date`, 없으면 오늘). 산 날짜가 미래면 오늘로 본다. */
+    private fun shelfLifeOf(obj: JsonObject, today: LocalDate): ShelfLife? {
+        val days = obj.number("shelf_life_days", "shelfLifeDays")?.toInt() ?: return null
+        val purchased = normalizeDate(obj.string("purchase_date", "purchaseDate"))
+            ?.let(LocalDate::parse)
+            ?.takeUnless { it.isAfter(today) }
+            ?: today
+        val expiry = NoLabelExpiry.expiryDate(purchased, days) ?: return null
+        return ShelfLife(purchased, days, expiry)
     }
 
     private fun JsonObject.primitive(vararg keys: String): JsonPrimitive? =
