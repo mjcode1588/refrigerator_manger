@@ -2258,12 +2258,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 사용할 수 있는 명령을 알려 주고 종료 코드 1.
 - [x] **테스트**: `config.rs` 단위 1개(비밀 값이 나오지 않는지 포함), 실행 파일로 두 경우 확인
 
+### Phase 180: 배포할 때 Caddy 이미지 갱신 (배포)
+2026-12-22 보안 점검 계속: 배포가 `caddy`·`postgres` 이미지를 새로 받지 않아 처음 설치한 버전에 머무름. Caddy는 인터넷 요청을 직접 받음.
+- [x] **Caddy 갱신(높음)**: `scripts/update_caddy.sh`
+  - 결과: 배포 성공 뒤 `caddy:2-alpine`을 받아 달라졌으면 `Caddyfile` 검사 → 교체 → Caddy를 거친 API 응답 확인. 안 되면 이전 이미지(`caddy:previous`)로 되돌리고 경고만 남김. 갱신할 때 몇 초 끊길 수 있음.
+  - 확인: 대역 이미지로 받기 실패·변화 없음·설정 거부·응답 없음·정상 갱신 다섯 경우. 실제 Caddy 이미지와 HTTPS 경로는 이 환경의 네트워크 제한으로 시험하지 못함.
+- 남음: PostgreSQL은 외부에 열려 있지 않고 다시 시작이 필요해 자동으로 갱신하지 않음(백엔드 가이드 6.12의 명령으로 수동).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 180 구현** — 배포 성공 뒤 Caddy 이미지를 갱신하고, 응답하지 않으면 이전 이미지로 되돌림. (`scripts/update_caddy.sh`, `.github/workflows/deploy-server.yml`)
 - **2026-12-22**: **Phase 179 구현** — 비밀 값 없이 운영 설정을 점검하는 `check-config` 명령, 모르는 명령이면 서버를 띄우지 않고 종료. (`server/src/config.rs`, `server/src/main.rs`)
 - **2026-12-22**: **Phase 178 구현** — API·AI 워커·감시기 컨테이너 권한 축소, 이미지 빌드의 `uv` 버전 고정. (`server/compose.prod.yml`, `legacy/fastapi-server/Dockerfile*`)
 - **2026-12-22**: **Phase 177 구현** — 최근 그 계정으로 로그인한 주소의 로그인 시도는 계정 잠금과 따로 세어, 남이 일부러 건 잠금에 막히지 않게. (`server/src/login_guard.rs`, `server/src/routes/auth.rs`)

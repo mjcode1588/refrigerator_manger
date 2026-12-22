@@ -448,6 +448,8 @@ jobs:
                   save_logs ai-worker
                 fi
               fi
+              # Phase 180: Caddy 를 최신 보안 수정이 든 이미지로 갱신 (안 되면 이전 이미지로 되돌리고 경고만)
+              bash scripts/update_caddy.sh </dev/null || true
               docker image prune -f >/dev/null 2>&1 || true
               # Keep only the 3 newest <sha> tags per image (current + 2 for manual rollback);
               # latest and previous (automatic rollback, Phase 57) are never removed.
