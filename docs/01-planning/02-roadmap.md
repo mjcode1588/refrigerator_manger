@@ -1,7 +1,7 @@
 # 02. 개발 로드맵 (Development Roadmap)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-18  
+> **최종 수정일**: 2026-12-22  
 > **관련 문서**: [프로젝트 개요](./01-project-overview.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [UI/UX 디자인 지침](../04-guides/05-ui-design-guidelines.md)
 
 ---
@@ -2121,12 +2121,58 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite·PostgreSQL, Android JVM
   - 결과: 서버 `phase165_menu_title_key.rs` 2개(결과에 공백뿐·기호뿐 이름 메뉴를 넣은 추천으로 HTTP 확인), Android `Phase165PoliciesTest` 5개. 서버 SQLite·PostgreSQL 각 505개, Android 1038개 통과
 
+### Phase 166: 공개 저장소에 적힌 가입 코드 차단 (서버)
+2026-12-22 보안 점검: 저장소가 공개인데 `server/.env.example`에 실제로 쓸 수 있는 가입 코드가 적혀 있고, 운영 서버가 그 값을 그대로 써도 막지 않음(가입 자리가 비면 누구나 가입 가능).
+- [x] **예시 가입 코드 차단(높음)**: 운영에서 `FAMILY_REGISTRATION_CODE`가 공개된 예시 값이면 신규 가입을 끄고(`REGISTRATION_DISABLED`) 기동 로그에 경고 — 기동은 막지 않아 배포로 서비스가 멈추지 않게 함. 기존 계정 로그인은 영향 없음
+  - 결과: `Settings::usable_registration_code`가 운영에서 예시 값이면 `None` → `REGISTRATION_DISABLED`, `production_security_warnings`에 경고.
+- [x] **예시 파일(높음)**: `.env.example`의 가입 코드를 빈 값으로(비우면 가입 비활성), 만드는 방법 안내
+  - 결과: `.env.example` 가입 코드를 비우고 `openssl rand -hex 12` 안내.
+- [x] **테스트**: 서버 SQLite·PostgreSQL
+  - 결과: `config.rs` 단위 1개, `auth_security.rs` 통합 1개.
+
+### Phase 167: 재고 `전체`를 보관 장소별로 나눠 보기 (Android)
+2026-12-22 사용자 요청: 메인 화면을 `전체`로 볼 때 위치별로 머리글을 두고 나눠 보이게.
+- [x] **장소 머리글(높음)**: `전체`에서 품목이 실제로 든 장소(냉장실·냉동실·팬트리…)마다 머리글(아이콘·이름·개수)과 카드를 나눔 — 장소 관리 순서, 빈 장소는 숨김, 스크롤하면 머리글이 위에 붙음, 묶음 안은 기존 정렬·필터·검색 그대로. 장소 하나를 고르면 지금처럼 머리글 없음
+  - 결과: `InventorySections.group`(장소 관리 순서, 같은 이름이면 상위 장소를 괄호로), `InventorySectionHeader`를 `stickyHeader`로. 머리글이 있으면 줄에서는 장소 이름을 빼고 수량만. 화면 읽기는 `냉장실, 품목 2개` 제목.
+- [x] **테스트**: JVM 단위 테스트, 화면 테스트(글꼴 1.0·2.0)
+  - 결과: `Phase167PoliciesTest` 6개, `Phase167InventorySectionsScreenTest` 2개(글꼴 1.0·2.0).
+
+### Phase 168: 보안 보강 — CI 액션 커밋 고정, 느린 요청으로 서버 막기 차단, 외부 응답 상한, 위험한 기본값 경고 (서버·CI)
+2026-12-22 전체 보안 감사 결과입니다(인증 없이 들어오는 길·다른 가구 데이터 접근 문제는 없음).
+- [x] **CI 액션 커밋 고정(높음)**: 배포 SSH 키·앱 서명 키·Play 키가 있는 작업이 태그(`@v4`)로 외부 액션을 써서, 태그가 바뀌면 바뀐 코드가 키를 읽을 수 있음(Phase 125에서 보류) → 모든 액션을 커밋 SHA로 고정, Dependabot이 매달 한 PR로 갱신
+  - 결과: 외부 액션 14종을 모두 커밋으로 고정(`# v4` 주석 유지), `.github/dependabot.yml` 매달 한 PR.
+- [x] **느린 요청 차단(중간)**: 로그인·가입 본문을 아주 천천히 보내면 30초씩 자리를 차지해 IP 몇 개로 전체 API를 `503`으로 만들 수 있음 → JSON 본문 10초 제한(`408`), 로그인 전 인증 경로는 별도 16자리·본문 16KB
+  - 결과: `ApiJson` 본문 전체 10초(`408 REQUEST_TIMEOUT`), 가입·로그인·체험 로그인·토큰 갱신은 전용 세마포어 16개·본문 16KB. 이 자리가 차도 로그인한 사용자 요청은 그대로 처리.
+- [x] **외부 응답 상한(중간)**: 다이소 조회가 응답을 끝없이 읽고 리다이렉트를 따라감(워커는 Phase 124에서 막음, Rust는 빠짐) → 256KB 상한, 리다이렉트 금지
+  - 결과: `HttpDaiso::new()` 전용 클라이언트(리다이렉트 금지), `read_body_limited` 256KB.
+- [x] **위험한 기본값 경고(중간)**: 운영에서 공개된 기본 DB 비밀번호를 쓰거나 `APP_ENV=local`로 떠도 조용함 → 기동 로그 경고
+  - 결과: `DATABASE_URL`에 기본 비밀번호가 있거나 `APP_ENV=local`로 PostgreSQL을 쓰면 기동 로그에 경고(기동은 막지 않음).
+- [ ] **사용자 확인 필요**: VM `.env`의 `APP_ENV`·`ALLOW_DEV_LOGIN` 확인, `OCI_SSH_KNOWN_HOSTS` Secret 등록, `main` 브랜치 보호, 로그인 잠금을 IP별로 나눌지
+- [x] **테스트**: 서버 SQLite·PostgreSQL, 워크플로 YAML
+  - 결과: `phase168_hardening.rs` 4개, `config.rs` 단위 1개.
+
+### Phase 169: AI로 자동 채우기 — 유통기한 표시가 없는 식재료의 기한 정하기 (Android)
+2026-12-22 사용자 요청: 직접 깐 양파처럼 기한 표시가 없는 식재료는 산 날짜 기준 며칠까지 먹을지 정하거나, AI가 웹에서 통상 기간을 찾아 채우게.
+- [x] **방법 고르기(높음)**: 지금은 기한 표시가 없으면 무조건 비워 둠 → 자동 채우기 카드에 `AI가 찾기`(기본)·`며칠로 정하기`·`비워 두기`와 산 날짜(기본 오늘)
+  - 결과: `NoLabelExpiryOptions`. 며칠은 3·5·7·14·30일 칩 또는 1~730 직접 입력, 방법·일수는 기기에 기억. 사진 보내기와 `프롬프트 복사` 모두에 적용.
+- [x] **프롬프트·JSON(높음)**: AI의 날짜 계산 실수를 막게 AI는 보관 일수만 답하고 날짜는 앱이 계산
+  - 결과: JSON 선택 필드 `shelf_life_days`·`purchase_date`. `AI가 찾기`는 손질 상태·보관 방법을 넣어 웹 검색(식약처·농촌진흥청 우선), 범위면 짧은 쪽, 검색이 안 되면 알려진 기간, 소금·설탕은 비움, 메모에 근거. 앱은 소비기한으로 채우고 메모에 `2026-12-22 구매 · 7일 기준`. 포장에 기한이 있으면 그 날짜가 우선.
+- [x] **테스트**: JVM 단위 테스트, 화면 테스트(글꼴 1.0·2.0)
+  - 결과: `NoLabelExpiryTest` 7개, `Phase169NoLabelExpiryScreenTest` 2개.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 169 구현** — 사용자 요청: AI로 자동 채우기에서 기한 표시가 없는 식재료를 `AI가 찾기`(웹 검색)·`며칠로 정하기`·`비워 두기` 중 골라 채움. (`android/.../domain/item/NoLabelExpiry.kt`, `AiItemImport.kt`, `android/.../ui/components/NoLabelExpiryOptions.kt`)
+- **2026-12-22**: **Phase 168 구현** — CI 액션 14종 커밋 고정·Dependabot, JSON 본문 10초 제한, 로그인 전 인증 경로 전용 자리 16개·본문 16KB, 다이소 응답 256KB·리다이렉트 금지, 위험한 기본값 경고. (`.github/`, `server/src/{extract,config,state,lib}.rs`, `server/src/routes/auth.rs`, `server/src/ai/tools.rs`)
+- **2026-12-22**: **Phase 167 구현** — 재고 `전체`를 품목이 든 장소별 머리글·카드로 나눔(스크롤 시 머리글 고정). (`android/.../ui/main/Phase167Policies.kt`, `android/.../ui/screens/InventoryScreen.kt`)
+- **2026-12-22**: **Phase 166 구현** — 공개된 예시 가입 코드는 운영에서 가입 불가, 예시 파일 값 비움. (`server/src/config.rs`, `server/src/routes/auth.rs`, `server/.env.example`)
+- **2026-12-22**: **Phase 168 등록(구현 전)** — 전체 보안 감사 결과: CI 액션 커밋 고정, 느린 요청 차단, 외부 응답 상한, 위험한 기본값 경고. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-22**: **Phase 167 등록(구현 전)** — 사용자 요청: 재고 `전체`를 보관 장소별 머리글로 나눠 보기. (`docs/01-planning/02-roadmap.md`)
+- **2026-12-22**: **Phase 166 등록(구현 전)** — 보안 점검: 공개 저장소에 적힌 예시 가입 코드를 운영에서 차단. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 165 구현** — 메뉴 평가 빠른 연속 탭: 메뉴마다 요청 하나씩, 보내는 중 바뀐 값은 끝난 뒤 마지막 값만(`FeedbackSendQueue`, 실패 시 서버 확인 값으로 되돌림, 가구 바뀌면 버림). 이름 키가 비는(공백뿐) 메뉴의 평가·요리 기록은 `422 MENU_TITLE_INVALID`. 서버 SQLite·PostgreSQL 각 505개, Android 1038개 통과. (`server/src/routes/menu_preferences.rs`, `server/tests/phase165_menu_title_key.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase165Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase165PoliciesTest.kt`)
 - **2026-12-18**: **Phase 165 등록(구현 전)** — Phase 163·164 검토 수정: 평가 빠른 연속 탭 순서, 빈 메뉴 이름 키 거절. (`docs/01-planning/02-roadmap.md`)
 - **2026-12-18**: **Phase 164 구현** — 메뉴 평가(좋아요·별로예요): 마이그레이션 `0020_add_menu_feedback`, `PUT .../menus/{index}/feedback`(`LIKE`·`DISLIKE`·`null` 취소, 가구+메뉴 이름 키당 마지막 평가, 365일 보존), 응답 메뉴별 `feedback`. 다음 추천: 별로예요 60일 반복 등급 3·프롬프트 `싫어한 메뉴(피하기)`, 좋아요 종류 동점 처리 +2(Rust·LangGraph 같은 규칙, 워커 요청 `disliked_menus`·`liked_dish_types`). 앱 펼친 카드 토글(낙관적·되돌리기·중복 방지 키·오프라인 막기). 서버 SQLite·PostgreSQL 각 503개, 워커 312개, Android 1033개 통과. (`server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/routes/menu_preferences.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/menu_history.rs`, `server/src/ai/schema.rs`, `server/src/ai/agent.rs`, `server/tests/phase164_menu_feedback.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `legacy/fastapi-server/app/worker.py`, `legacy/fastapi-server/tests/test_phase164_worker_feedback.py`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase164Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/TodayMenuScreen.kt`)

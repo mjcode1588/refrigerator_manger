@@ -1,7 +1,7 @@
 # 02. 보관 장소(자유 트리) 및 재고 관리 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-18  
+> **최종 수정일**: 2026-12-22  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md)
 
 ---
@@ -104,6 +104,7 @@
 - 오류 코드·규칙 상세: [API 명세 2.5.1절](../02-architecture/04-api-spec.md#251-품목-사진-파일-media).
 
 ### 2.2 빠른 재고 액션 및 상세정보 조회·수정 (모바일 UX 최적화)
+- **`전체`는 장소별로 나눠 보기 (Phase 167)**: 장소 탭이 `전체`면 품목이 실제로 든 장소(냉장실·냉동실·팬트리…)마다 머리글(아이콘·이름·개수)과 카드를 나눕니다. 순서는 보관 장소 관리와 같고, 품목 없는 장소는 숨기며, 스크롤하면 머리글이 위에 붙습니다. 이름이 같은 장소가 둘 이상이면 상위 장소를 괄호로 붙입니다. 정렬·검색·필터는 묶음 안에 그대로 적용됩니다. 장소 하나를 고르면 머리글 없이 줄에 장소 이름을 보여 줍니다.
 - **식재료 상세정보 창(모달 바텀시트)**: 리스트 내 식재료 카드를 클릭하면 카테고리·D-Day 상태 배지, 현재 보유 수량(`-`/`+` 스테퍼), 먹고 남긴 양 기록, 보관 장소 전체 경로(브레드크럼) 및 `장소 이동`, 기한 정보(유형·날짜·임박 진행 바), 메모, `정보 수정`, `폐기`·`소비 완료` 액션을 한눈에 확인·조작할 수 있는 상세정보 바텀시트를 제공.
 - **품목 정보 수정**: 상세정보 바텀시트에서 `수정` 버튼을 눌러 품목명, 카테고리, 보관 장소, 수량/단위, 유통기한/기한 유형(기한 제거 포함), 메모를 즉시 수정할 수 있음 (`PATCH /households/{household_id}/items/{item_id}`).
   - **유통기한 다른 병 추가 (Phase 132)**: 수정 시트의 기한 입력 아래(묶음 2개 이상이면 잠금 안내 아래)에 `+ 유통기한 다른 병 추가` 버튼(보관 중 품목만, 묶음 50개면 끄고 `묶음은 최대 50개까지예요`). 상세 시트와 같은 묶음 추가 창을 열고(묶음 명세 5절), 성공해도 수정 시트는 열린 채 품목의 새 합계·대표 기한으로 수량·기한 입력칸과 비교 기준을 맞춥니다(다른 입력은 그대로). 새 값을 받기 전과 묶음이 2개 이상인 동안은 `저장`에 수량·기한을 담지 않아 옛 입력값이 새 합계를 덮어쓰지 않습니다. 묶음이 2개 이상이면 수량·기한 칸 대신 `합계 3병 · 대표 기한 ~12/18`과 병마다 수량·기한은 묶음별로 관리한다는 안내를 보여 줍니다.
@@ -235,6 +236,8 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | Phase 169 — AI로 자동 채우기: 기한 표시가 없는 식재료는 `AI가 찾기`(웹 검색)·`며칠로 정하기`·`비워 두기`, JSON `shelf_life_days`·`purchase_date`를 앱이 날짜로 계산 | `android/.../domain/item/NoLabelExpiry.kt`, `android/.../domain/item/AiItemImport.kt` |
+| 2026-12-22 | Phase 167 — 재고 `전체`를 품목이 든 보관 장소별 머리글·카드로 나눔 | `android/.../ui/main/Phase167Policies.kt`, `android/.../ui/screens/InventoryScreen.kt` |
 | 2026-12-18 | Phase 158 — `되돌리기` 알림 보일 때부터 접근성 권장 시간(기본 15초)·활동 기록 `되돌리기`, 큰 글씨 먹은 양 칩·묶음 줄 유통기한, 보관 장소·분류 줄 48dp + `⋮` 메뉴, 재고 줄 톡백(`상세 보기`·썸네일 설명 없음·`3일 남음`) | `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase158Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/StorageLocationManagementSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/CategoryManagementSheet.kt` |
 | 2026-12-18 | Phase 157 — 등록 한 줄도 보낼 때 `YYYY-MM-DD`(점 날짜 422 방지)·장보기 넣기도 ISO, 두 자리 연도가 1년 넘게 지난 날짜면 거절·네 자리 연도 안내 | `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt` |
 | 2026-12-18 | Phase 155 — 유통기한 날짜 칸 달력 창(등록 묶음 줄·수정 시트·묶음 창, 장보기와 공용)·포장지 표기(`2027.1.15`·`27.1.15`·`20270115`·`/`) 입력과 `YYYY-MM-DD` 정리, 등록 묶음 수량 숫자 눌러 직접 입력(수정 시트와 같은 검증)·`g`·`ml`·`kg`·`L` 빠른 칩, 월간 리포트 `◀ 지난 달 · 다음 달 ▶`(`?month=`, 24달 전까지·미래 막음) | `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase155Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ExpiryDatePickerDialog.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/AddItemScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/MonthlyReportCard.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt` |

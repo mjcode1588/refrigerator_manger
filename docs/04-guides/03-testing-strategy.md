@@ -1,7 +1,7 @@
 # 03. 테스팅 전략 및 품질 검증 가이드 (Testing Strategy)
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-18  
+> **최종 수정일**: 2026-12-22  
 > **관련 문서**: [개발 로드맵](../01-planning/02-roadmap.md), [백엔드 개발 가이드](./01-backend-setup.md), [Android 개발 가이드](./02-android-setup.md), [AI 오늘의 메뉴 추천 명세](../03-features/05-ai-menu-recommendation.md)
 
 ---
@@ -860,6 +860,13 @@ cd server && cargo test
 ### 3.83 메뉴 평가 연속 탭 순서·빈 메뉴 이름 키 (Phase 165, 서버·Android)
 - **서버** `server/tests/phase165_menu_title_key.rs`(SQLite·PostgreSQL 모두): 결과 JSON에 공백뿐(`"   "`)·기호뿐(`"!!!"`)·보통 이름 메뉴를 넣은 추천으로 공백뿐 메뉴의 `PUT .../feedback`(`LIKE`·`null`)·`POST .../cooked`가 `422 MENU_TITLE_INVALID`이고 `menu_feedback`·`menu_cooked_events`에 행이 없음, 기호뿐·보통 이름은 `200`·`201`로 저장. 도우미 `checked_menu_title_key` 직접 확인(빈 키만 거절, 기호뿐은 접은 키).
 - **Android** `Phase165PoliciesTest`(`FeedbackSendQueue`): 한 번 탭(한 번 보내고 끝, 별로예요 안내), 좋아요 뒤 보내는 중 취소 → 끝난 뒤 `null` 한 번 더(다른 메뉴는 따로 바로 보냄), 보낸 값으로 돌아온 연속 탭은 더 보내지 않음·여러 번 탭해도 마지막 값 하나만, 실패면 서버가 확인한 마지막 값으로 되돌림(보내는 중 바뀐 값이 있으면 그 값을 보냄), 가구가 바뀌면 남은 값 버림.
+
+### 3.84 공개 가입 코드·재고 장소별 보기·보안 보강 (Phase 166~168, 서버·Android)
+- **서버** `auth_security.rs`(예시 가입 코드 운영 거절), `phase168_hardening.rs`(로그인 자리가 차도 로그인한 사용자는 처리, 본문 16KB, 끝나지 않는 본문 `408` — 시계를 멈춰 확인하려고 `tokio` `test-util`을 테스트 의존성으로 추가, 다이소 256KB·리다이렉트), `config.rs` 경고 규칙.
+- **Android** `Phase167PoliciesTest`(장소 순서·하위 장소·장소 없음·같은 이름·깨진 부모), `Phase167InventorySectionsScreenTest`(머리글이 품목 위, 장소를 고르면 머리글 없음, 글꼴 1.0·2.0).
+
+### 3.85 기한 표시가 없는 식재료 (Phase 169, Android)
+- `NoLabelExpiryTest`(방법별 프롬프트, 산 날짜 + 일수, 범위·미래 산 날짜·잘못된 일수, 포장 기한 우선, 프롬프트를 AI 답으로 착각하지 않음), `Phase169NoLabelExpiryScreenTest`(칩·직접 입력·기억, 글꼴 1.0·2.0). 챗봇이 실제로 웹 검색을 하는지는 챗봇 앱에서 직접 확인해야 합니다.
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 

@@ -1,7 +1,7 @@
 # 01. 백엔드 개발 및 배포 가이드 (Rust Axum + SQLx / PostgreSQL · SQLite)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-18  
+> **최종 수정일**: 2026-12-22  
 > **관련 문서**: [OCI Always Free 및 무료 DB 인프라 설계](../02-architecture/02-oci-always-free-infra.md), [DB ERD 및 호환성 설계](../02-architecture/03-database-erd.md), [테스팅 전략](./03-testing-strategy.md), [개발 로드맵 Phase 25](../01-planning/02-roadmap.md)
 
 > [!NOTE]
@@ -429,6 +429,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | **Phase 166·168** — 공개된 예시 가입 코드는 운영에서 쓸 수 없음(새 값: `openssl rand -hex 12`), 기동 로그 경고(기본 DB 비밀번호, `APP_ENV=local`로 PostgreSQL 사용), 워크플로 액션 커밋 고정·Dependabot | `server/.env.example`, `server/src/config.rs`, `.github/` |
 | 2026-12-18 | **Phase 164** — 새 마이그레이션 `0020_add_menu_feedback`(빈 테이블 `menu_feedback`와 인덱스 3개, 백필 없음, 서버 시작 때 자동 적용). 주기 정리에 365일 지난 메뉴 평가 삭제 추가(새 설정 없음) | `server/migrations/{postgres,sqlite}/0020_add_menu_feedback.sql`, `server/src/db/migrate.rs`, `server/src/jobs.rs`, `server/src/services/retention.rs` |
 | 2026-12-18 | **Phase 157** — 6.9 재설정 명령의 리프레시 토큰 폐기에 비밀번호 변경 표시(`replaced_by_id = -1`) | `server/src/admin.rs` |
 | 2026-12-18 | **Phase 154** — 6.9 비밀번호 재설정 명령 `fridge-server reset-password <아이디>`(표준 입력 한 줄, 가입과 같은 규칙·해시, 잠금 해제, 리프레시 토큰 모두 폐기, 실패 시 0이 아닌 종료 코드, `docker compose exec -T api` 예) | `server/src/admin.rs`, `server/src/main.rs` |

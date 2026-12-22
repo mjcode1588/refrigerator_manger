@@ -1,7 +1,7 @@
 # 01. 인증 및 가족/동거인 공동 관리 명세
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-18  
+> **최종 수정일**: 2026-12-22  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md)
 
 ---
@@ -12,7 +12,7 @@
 - **가족 전용 자체 인증**: 외부 소셜 로그인(Kakao/Google)을 사용하지 않고, 부부 2인 전용 백엔드 자체 인증(`POST /api/v1/auth/register`, `POST /api/v1/auth/login`)만 지원합니다. (로컬 개발·테스트용 체험 로그인 `/auth/dev-login`은 `ALLOW_DEV_LOGIN=true`일 때만 동작하며, 운영 환경에서는 기동 시 차단됩니다.)
 - **가족 등록코드 가입 (`POST /api/v1/auth/register`)**:
   - 입력 필드: `username`(영문·숫자·`_`·`-`, 3~32자, 소문자 정규화 저장), `password`(8~128자, 공백만 입력 불가), `nickname`(1~100자), `registration_code`(서버 `.env`의 `FAMILY_REGISTRATION_CODE`와 상수시간 비교 `hmac.compare_digest`).
-  - `FAMILY_REGISTRATION_CODE`가 비어 있으면 신규 가입을 비활성화(`403 REGISTRATION_DISABLED`)합니다.
+  - `FAMILY_REGISTRATION_CODE`가 비어 있으면 신규 가입을 비활성화(`403 REGISTRATION_DISABLED`)합니다. 운영에서 공개 저장소에 적혔던 예시 값을 쓰는 경우도 같습니다(Phase 166, 기동은 하고 로그에 경고).
   - 등록된 비밀번호 계정(`users.username IS NOT NULL`) 수가 `MAX_REGISTERED_USERS`(기본 `2`명)에 도달하면 이후 모든 신규 가입 요청을 자동 차단(`403 REGISTRATION_CLOSED`)하여 외부 제3자의 가입을 원천 봉쇄합니다.
   - 동일 `username` 중복 가입 시 `409 USERNAME_ALREADY_EXISTS`를 반환합니다.
 - **아이디·비밀번호 로그인 (`POST /api/v1/auth/login`)**:
@@ -135,6 +135,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | Phase 166·168: 운영에서 공개된 예시 가입 코드는 가입 비활성, 로그인 전 인증 경로 전용 동시 처리 자리 16개·본문 16KB | `server/src/config.rs`, `server/src/routes/auth.rs` |
 | 2026-12-18 | Phase 158: 3절 활동 기록 배지 한국어(`되돌림`·`폐기`·모르는 종류 `변경`, 대상 이름), 큰 글씨 날짜 다음 줄, 24시간 안 소비·폐기 기록 `되돌리기`(지금 가구·보관 중 아님·`409` 뒤 숨김), 겹친 스크롤 없앰 | `android/app/src/main/java/com/fridge/manager/ui/screens/FamilyAndSettingsScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase158Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/domain/model/DomainModels.kt` |
 | 2026-12-18 | Phase 157: 재설정 명령 토큰 폐기 표시(-1), 유예 밖 재사용에서 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 401만, 비밀번호 바꾸기 재시도(새 비밀번호 일치 → 200·실패로 안 셈)·`409 PASSWORD_CHANGE_CONFLICT`, 가구 나가기 `404`·`403`은 이미 나간 것으로 | `server/src/admin.rs`, `server/src/routes/auth.rs`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase157Policies.kt` |
 | 2026-12-18 | Phase 156: 1.3절 앱에서 비밀번호 바꾸기(`POST /users/me/password`, 로그인과 같은 잠금, 모든 리프레시 토큰 폐기·이 기기 새 토큰, 바텀시트), 2.2.2절 가족 구성원 화면(방장 넘기기·내보내기·나가기, 확인 창, 나간 뒤 가구 전환·가구 없음) | `server/src/routes/auth.rs`, `android/app/src/main/java/com/fridge/manager/ui/screens/HouseholdMembersScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/PasswordChangeSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase156Policies.kt` |

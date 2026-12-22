@@ -1,7 +1,7 @@
 # 04. REST API 명세 (API Specification)
 
 > **상태**: 초안 (Draft)  
-> **최종 수정일**: 2026-12-18  
+> **최종 수정일**: 2026-12-22  
 > **관련 문서**: [DB ERD](./03-database-erd.md), [인증 및 가구 공유](../03-features/01-auth-and-household.md), [보관 장소 및 재고](../03-features/02-storage-and-inventory.md), [장보기 리스트](../03-features/04-shopping-list.md)
 
 ---
@@ -12,6 +12,7 @@
 - **인증 헤더**: `Authorization: Bearer <access_token>` (로그인/토큰 갱신/헬스체크 제외 필수)
 - **인증 공통 오류** (인증이 필요한 모든 경로, `server/src/auth.rs`): 토큰 없음 `401 UNAUTHORIZED`, 만료 `401 TOKEN_EXPIRED`, 서명·형식 오류 `401 INVALID_TOKEN`, 토큰은 유효하지만 사용자가 없음 `401 USER_NOT_FOUND`
 - **동시 요청 상한 (Phase 129)**: 서버가 동시에 처리 중인 API 요청이 `SERVER_MAX_CONCURRENT_REQUESTS`(기본 64, `0`이면 끔)개면 새 요청은 기다리지 않고 `503 SERVER_BUSY`(표준 오류 본문, "지금 요청이 많아 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.")로 거절합니다. `/health`는 상한에서 제외합니다.
+- **느린 요청 제한 (Phase 168)**: JSON 본문 전체를 10초 안에 받지 못하면 `408 REQUEST_TIMEOUT`입니다. `/auth/register`·`/auth/login`·`/auth/dev-login`·`/auth/refresh`는 위 상한 안에서 따로 16개까지만 함께 처리하고(넘으면 `503 SERVER_BUSY`) 본문은 16KB까지입니다.
 - **생성 요청 중복 방지 키 (Phase 137)**: 아래 생성 경로는 `Idempotency-Key` 요청 헤더를 받습니다(없으면 지금과 똑같이 동작). 자세한 규칙은 아래 `생성 요청 중복 방지 키` 절.
 - **요청 추적 헤더**: 모든 응답에 `X-Request-ID` 헤더를 포함하여 클라이언트 오류 진단과 서버 로그를 1:1 매칭합니다.
 - **Content-Type**: `application/json; charset=utf-8`
@@ -671,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | **Phase 168** — JSON 본문을 10초 안에 다 받지 못하면 `408 REQUEST_TIMEOUT`, 로그인 전 인증 경로는 동시 16개(`503 SERVER_BUSY`)·본문 16KB | `server/src/extract.rs`, `server/src/routes/auth.rs` |
 | 2026-12-18 | **Phase 165** — 이름 키가 비는(공백뿐) 메뉴의 `PUT .../menus/{menu_index}/feedback`·`POST .../menus/{menu_index}/cooked`는 `422 MENU_TITLE_INVALID`(저장 안 함) | `server/src/routes/menu_preferences.rs`, `server/tests/phase165_menu_title_key.rs` |
 | 2026-12-18 | **Phase 164** — `PUT /households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/feedback`(메뉴 평가 `LIKE`·`DISLIKE`·`null` 취소, 가구+메뉴 이름 키당 마지막 평가, 365일 보존), 추천 응답 메뉴 선택 필드 `feedback`, 별로예요·좋아요가 다음 추천 순서·프롬프트에 반영 | `server/src/routes/menu_preferences.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |
 | 2026-12-18 | **Phase 157** — `POST /users/me/password` 재시도(지금 비밀번호가 틀려도 새 비밀번호와 같으면 `200`·실패로 안 셈, 둘 다 틀릴 때만 셈, 잠김은 먼저 `429`), 해시 경합 `409 PASSWORD_CHANGE_CONFLICT` 추가(전에는 `400 INVALID_CURRENT_PASSWORD`). `/auth/refresh`: 유예 밖 재사용 토큰의 후속 토큰이 상한·비밀번호 변경으로 폐기됐으면 전체 폐기 없이 `401 INVALID_REFRESH_TOKEN`. 서버 `reset-password` 명령도 `replaced_by_id = -1`로 폐기 | `server/src/routes/auth.rs`, `server/src/admin.rs`, `server/tests/phase157_auth_retry.rs` |
