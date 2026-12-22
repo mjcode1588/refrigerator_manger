@@ -340,6 +340,14 @@ docker compose -f server/compose.prod.yml exec -T api /app/fridge-server delete-
 - **가구**: 혼자 쓰던 가구는 넘겨받을 계정이 방장이 되어 데이터가 남습니다. 함께 쓰던 가구에 방장이 없어지면 넘겨받을 계정(구성원일 때)이나 가장 오래된 구성원이 방장이 됩니다. 지울 계정이 속한 가구의 초대 코드는 모두 지워지므로 필요하면 새로 만듭니다.
 - **세션**: 지운 계정으로 로그인한 기기는 바로 로그아웃됩니다. 중간에 실패하면 아무것도 바뀌지 않습니다.
 
+### 6.11 운영 설정 점검 명령 (Phase 179)
+```bash
+docker compose -f server/compose.prod.yml exec -T api /app/fridge-server check-config
+```
+
+- 실행 중인 `api` 컨테이너의 설정을 점검합니다. `.env`를 고쳤다면 `docker compose -f server/compose.prod.yml up -d api`로 다시 띄운 뒤 실행합니다.
+- `[고칠 것]`이 없으면 `고칠 보안 설정이 없습니다.`가 나옵니다. 비밀번호·키·등록코드 값은 출력하지 않습니다.
+
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
 `.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
@@ -450,6 +458,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-22 | **Phase 179** — 6.11 운영 설정 점검 명령 `check-config`, 모르는 명령이면 종료 | `server/src/main.rs`, `server/src/config.rs` |
 | 2026-12-22 | **Phase 178** — API·AI 워커·감시기 컨테이너에 `no-new-privileges`·권한 축소 | `server/compose.prod.yml` |
 | 2026-12-22 | **Phase 176** — 관리 명령은 `/app/fridge-server`로 실행, 배포 실패 로그는 VM `~/fridge_deploy_logs/`, AI 워커·감시기 네트워크 분리, 주간 취약점 검사 | `server/compose.prod.yml`, `.github/workflows/` |
 | 2026-12-22 | **Phase 173** — 6.10 계정 목록·삭제 명령 | `server/src/admin_users.rs` |

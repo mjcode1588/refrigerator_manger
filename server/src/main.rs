@@ -14,7 +14,27 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // Phase 179: 명령 이름을 잘못 치면 서버가 하나 더 뜨지 않게 멈춘다
+    let command = std::env::args().nth(1);
+    if let Some(name) = command.as_deref()
+        && !COMMANDS.contains(&name)
+    {
+        anyhow::bail!(
+            "알 수 없는 명령: {name} (사용할 수 있는 명령: {})",
+            COMMANDS.join(", ")
+        );
+    }
+
     let settings = Settings::from_env().map_err(anyhow::Error::msg)?;
+
+    // Phase 179: `fridge-server check-config` — DB 에 연결하지 않고 설정만 점검한다. 고칠 것이 있으면 종료 코드 1
+    if command.as_deref() == Some("check-config") {
+        let (lines, needs_fix) = settings.config_report();
+        for line in lines {
+            println!("{line}");
+        }
+        std::process::exit(i32::from(needs_fix));
+    }
 
     // `fridge-server healthcheck`: 컨테이너 HEALTHCHECK 용 (python/curl 없는 런타임 이미지)
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
@@ -72,7 +92,6 @@ async fn main() -> anyhow::Result<()> {
         return result;
     }
     // Phase 173: 계정 목록·삭제
-    let command = std::env::args().nth(1);
     if matches!(command.as_deref(), Some("list-users" | "delete-user")) {
         let result = run_user_command(&database, command.as_deref() == Some("delete-user")).await;
         database.close().await;
@@ -138,6 +157,15 @@ async fn run_reset_password(database: &Db) -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+const COMMANDS: [&str; 6] = [
+    "healthcheck",
+    "migrate",
+    "check-config",
+    "reset-password",
+    "list-users",
+    "delete-user",
+];
 
 /// Phase 97: 종료 신호 뒤 진행 중 요청을 기다리는 최대 시간.
 const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(25);

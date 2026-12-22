@@ -2250,12 +2250,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **빌드 도구 고정(중간)**: 워커 이미지가 빌드할 때마다 `uv:latest`를 받음
   - 결과: `uv` 0.11.32를 다이제스트로 고정(`Dockerfile`, `Dockerfile.worker`).
 
+### Phase 179: 운영 설정 점검 명령, 모르는 명령 거부 (서버)
+2026-12-22 보안 점검 계속: 운영 `.env`가 안전한지 확인하려면 파일을 직접 열거나 기동 로그를 찾아야 했음.
+- [x] **점검 명령(중간)**: `fridge-server check-config`
+  - 결과: 운영 모드, 체험 로그인, 신규 가입, AI 추천 방식과 `[고칠 것]`(기존 기동 검사·경고와 같은 규칙)을 보여 주고, 고칠 것이 있으면 종료 코드 1. DB에 연결하지 않고, 비밀번호·키·등록코드 값은 출력하지 않음.
+- [x] **모르는 명령(중간)**: 명령 이름을 잘못 치면(`list-user`) 안내 없이 서버가 하나 더 실행됨
+  - 결과: 사용할 수 있는 명령을 알려 주고 종료 코드 1.
+- [x] **테스트**: `config.rs` 단위 1개(비밀 값이 나오지 않는지 포함), 실행 파일로 두 경우 확인
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-22**: **Phase 179 구현** — 비밀 값 없이 운영 설정을 점검하는 `check-config` 명령, 모르는 명령이면 서버를 띄우지 않고 종료. (`server/src/config.rs`, `server/src/main.rs`)
 - **2026-12-22**: **Phase 178 구현** — API·AI 워커·감시기 컨테이너 권한 축소, 이미지 빌드의 `uv` 버전 고정. (`server/compose.prod.yml`, `legacy/fastapi-server/Dockerfile*`)
 - **2026-12-22**: **Phase 177 구현** — 최근 그 계정으로 로그인한 주소의 로그인 시도는 계정 잠금과 따로 세어, 남이 일부러 건 잠금에 막히지 않게. (`server/src/login_guard.rs`, `server/src/routes/auth.rs`)
 - **2026-12-22**: **Phase 176 구현** — 보안 보강 2: `orjson` 취약점 제거, 주간 취약점 검사, AI 워커·감시기와 DB 네트워크 분리, 배포 실패 로그를 VM에만 저장, 관리 명령 경로 수정. (`legacy/fastapi-server/uv.lock`, `.github/workflows/`, `server/compose.prod.yml`, `server/Dockerfile`)

@@ -407,6 +407,48 @@ impl Settings {
         warnings
     }
 
+    /// Phase 179: `fridge-server check-config` 가 보여 줄 줄들과, 고칠 것이 있는지. 비밀 값은 넣지 않는다.
+    pub fn config_report(&self) -> (Vec<String>, bool) {
+        let on_off = |on: bool| if on { "켜짐" } else { "꺼짐" };
+        let mut lines = vec![
+            format!(
+                "운영 모드: {}",
+                if self.is_production() {
+                    "예"
+                } else {
+                    "아니오(APP_ENV=local)"
+                }
+            ),
+            format!("체험 로그인: {}", on_off(self.allow_dev_login)),
+            format!(
+                "신규 가입: {} (최대 {}명)",
+                on_off(self.usable_registration_code().is_some()),
+                self.max_registered_users
+            ),
+            format!(
+                "AI 메뉴 추천: 방식 {}, Python 워커 {}",
+                self.effective_ai_menu_pipeline(),
+                on_off(self.py_ai_worker_enabled())
+            ),
+        ];
+        let mut problems = Vec::new();
+        if let Err(e) = self.validate_production_security() {
+            problems.push(e);
+        }
+        problems.extend(
+            self.production_security_warnings()
+                .into_iter()
+                .map(String::from),
+        );
+        let needs_fix = !problems.is_empty();
+        if needs_fix {
+            lines.extend(problems.into_iter().map(|p| format!("[고칠 것] {p}")));
+        } else {
+            lines.push("고칠 보안 설정이 없습니다.".into());
+        }
+        (lines, needs_fix)
+    }
+
     /// Phase 166: 가입에 쓸 수 있는 등록코드. 비어 있거나, 운영에서 공개 저장소에 적힌 예시 값이면
     /// `None`(신규 가입 비활성). 기동을 막으면 배포만으로 서비스가 멈추므로 가입만 끄고 경고한다.
     pub fn usable_registration_code(&self) -> Option<&str> {
@@ -739,6 +781,32 @@ mod tests {
                 .is_some()
         );
         assert_eq!(with("local", "  ").usable_registration_code(), None);
+    }
+
+    /// Phase 179: 화면을 그대로 공유해도 되도록 비밀 값이 나오지 않는다.
+    #[test]
+    fn config_report_lists_problems_without_secrets() {
+        let mut s = Settings {
+            app_env: "production".into(),
+            allow_dev_login: false,
+            jwt_secret_key: "jwt-secret-value-0123456789-0123456789".into(),
+            family_registration_code: "family-secret-code".into(),
+            database_url: "postgresql://fridge_user:db-secret-value@postgres/fridge".into(),
+            py_ai_worker_url: "http://ai-worker:8100".into(),
+            py_ai_worker_token: "worker-secret-value-0123456789".into(),
+            openai_api_key: "sk-secret-value".into(),
+            ..Settings::default()
+        };
+        let (lines, needs_fix) = s.config_report();
+        assert!(!needs_fix, "{lines:?}");
+        s.allow_dev_login = true;
+        s.py_ai_worker_token = "short-secret".into();
+        let (bad, needs_fix) = s.config_report();
+        assert!(needs_fix);
+        assert_eq!(bad.iter().filter(|l| l.starts_with("[고칠 것]")).count(), 2);
+        for line in lines.iter().chain(&bad) {
+            assert!(!line.contains("secret"), "{line}");
+        }
     }
 
     #[test]
