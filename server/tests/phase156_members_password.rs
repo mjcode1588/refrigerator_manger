@@ -147,6 +147,20 @@ async fn wrong_current_password_counts_toward_lockout() {
     let locked = change(&app, &t2, NEW_PW, "Another!Pass3").await;
     assert_eq!(locked.status, 429);
     assert_eq!(locked.error_code(), "ACCOUNT_LOCKED");
+    // Phase 177: 모르는 주소의 로그인은 막히고, 방금 로그인한 주소는 자기 횟수로 따로 센다
+    let mut req = axum::http::Request::post("/api/v1/auth/login")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            json!({"username": "husband", "password": NEW_PW}).to_string(),
+        ))
+        .unwrap();
+    let stranger: std::net::SocketAddr = "198.51.100.9:40000".parse().unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(stranger));
+    assert_eq!(app.request_raw(req).await.error_code(), "ACCOUNT_LOCKED");
+    for _ in 0..3 {
+        assert_eq!(login(&app, "WrongPassword!").await.status, 401);
+    }
     assert_eq!(login(&app, NEW_PW).await.error_code(), "ACCOUNT_LOCKED");
 }
 
