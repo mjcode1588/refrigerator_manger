@@ -2285,12 +2285,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 계정 횟수 경로를 보던 `phase156_members_password.rs`·`phase157_auth_retry.rs`의 비밀번호 변경 요청은 로그인한 적 없는 주소에서 보내도록 바꿈.
 - 한계: 비밀번호를 바꾼 직후에는 앱이 토큰을 갱신하기 전까지(최대 약 30분) 그 주소가 다시 모르는 주소로 취급됨.
 
+### Phase 182: DB 백업 매일 확인·알림 (배포)
+2026-12-23 백업이 멈추거나 VM 밖 복사가 설정되지 않아도 알 방법이 없었음(Phase 110 보류 `백업 실패 알림`).
+- [x] **점검 스크립트(높음)**: `scripts/check_backup.sh` — VM에서 읽기만 함
+  - 결과: 백업 타이머, 가장 최근 백업의 나이(30시간)·손상 여부, 복원 검증(4일), 남은 디스크, VM 밖 업로드 기록을 확인. 종료 코드 0 정상, 1 문제, 2 VM 밖 복사만 없음. 파일 이름·시간·크기만 출력.
+- [x] **매일 실행(높음)**: `.github/workflows/backup-check.yml`
+  - 결과: 매일 05:17 KST와 수동 실행. 문제가 있으면 실패해 GitHub가 메일로 알림. VM 밖 복사가 없으면 월요일과 수동 실행에서만 실패(주 1회), 다른 날은 경고.
+- 한계: 백업 서비스 사용자와 SSH 사용자가 같다고 가정(문서의 `ubuntu`). GitHub는 60일 동안 저장소 활동이 없으면 예약 실행을 멈춤.
+- [x] **테스트**: `scripts/tests/test_check_backup.py` 8개
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-23**: **Phase 182 구현** — DB 백업을 매일 확인해 멈춤·손상·VM 밖 복사 없음을 알리는 워크플로. (`scripts/check_backup.sh`, `.github/workflows/backup-check.yml`)
 - **2026-12-22**: **Phase 181 구현** — Phase 176~180 검토 지적 7건 수정: 쓰던 주소의 기억·잠금을 비밀번호에 묶기, 비밀번호 변경에도 적용, `check-config`·Caddy 확인·주간 검사 보강. (`server/src/login_guard.rs`, `server/src/routes/auth.rs`, `scripts/update_caddy.sh`)
 - **2026-12-22**: **Phase 180 구현** — 배포 성공 뒤 Caddy 이미지를 갱신하고, 응답하지 않으면 이전 이미지로 되돌림. (`scripts/update_caddy.sh`, `.github/workflows/deploy-server.yml`)
 - **2026-12-22**: **Phase 179 구현** — 비밀 값 없이 운영 설정을 점검하는 `check-config` 명령, 모르는 명령이면 서버를 띄우지 않고 종료. (`server/src/config.rs`, `server/src/main.rs`)

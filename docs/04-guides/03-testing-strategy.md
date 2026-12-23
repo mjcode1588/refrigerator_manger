@@ -875,6 +875,10 @@ cd server && cargo test
 - `phase173_admin_users.rs`: `users`를 가리키는 칸 목록을 실제 스키마(PostgreSQL `pg_constraint`, SQLite `pragma_foreign_key_list`)와 비교 — 새 표가 `users`를 자동 정리 없이 가리키면 실패하므로 `USER_REFERENCES`에 추가합니다. 미리보기 무변경, 방장 승계, 있는·없는 아이디의 로그인 응답 비교.
 - `phase177_login_guard.rs`: 요청에 `ConnectInfo`를 넣어 서로 다른 주소를 흉내 냅니다(남이 잠가도 쓰던 주소는 로그인, 쓰던 주소도 자기 횟수로 잠김, 토큰 갱신으로도 기억).
 
+### 3.88 백업 매일 확인 (Phase 182, 배포)
+- `scripts/tests/test_check_backup.py`: 임시 폴더와 가짜 `systemctl`로 `check_backup.sh`의 8개 경우 — 정상(PAR 토큰이 출력되지 않음), VM 밖 복사 없음(종료 코드 2), 오래된 백업, 백업 없음·타이머 꺼짐, 손상, 복원 검증 오래됨, 업로드 기록 없음·오래됨, 로컬 DB 없는 VM.
+- 워크플로(`backup-check.yml`)는 YAML 파싱과 각 단계 `bash -n`만 확인했고, 실제 VM 실행은 머지 뒤 수동 실행으로 확인합니다.
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.

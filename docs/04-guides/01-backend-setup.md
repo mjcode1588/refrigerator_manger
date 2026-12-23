@@ -356,6 +356,13 @@ docker compose -f server/compose.prod.yml exec -T api /app/fridge-server check-c
 bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull postgres && docker compose -f server/compose.prod.yml up -d --no-build postgres
 ```
 
+### 6.13 백업 매일 확인 (Phase 182)
+`Backup Check (daily)` 워크플로가 매일 05:17 KST에 VM의 백업을 확인합니다(아무것도 바꾸지 않음). Actions 탭에서 수동으로도 실행할 수 있습니다.
+
+- **실패하면** GitHub가 메일로 알립니다. 실행 기록의 `PROBLEM:` 줄에 이유가 있습니다(타이머 꺼짐, 최근 백업 없음·30시간 넘음·손상, 복원 검증 4일 넘게 없음, 디스크 300MB 미만, VM 밖 업로드 30시간 넘게 없음).
+- **VM 밖 복사를 설정하지 않았으면** 월요일과 수동 실행에서 실패합니다. 6.7절대로 설정하면 사라집니다.
+- VM에서 직접 볼 때: `bash scripts/check_backup.sh`
+
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
 `.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
@@ -466,6 +473,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-23 | **Phase 182** — 6.13 백업 매일 확인 워크플로·점검 스크립트 | `scripts/check_backup.sh`, `.github/workflows/backup-check.yml` |
 | 2026-12-22 | **Phase 180** — 6.12 배포할 때 Caddy 이미지 자동 갱신·되돌리기, PostgreSQL 수동 갱신 명령 | `scripts/update_caddy.sh` |
 | 2026-12-22 | **Phase 179** — 6.11 운영 설정 점검 명령 `check-config`, 모르는 명령이면 종료 | `server/src/main.rs`, `server/src/config.rs` |
 | 2026-12-22 | **Phase 178** — API·AI 워커·감시기 컨테이너에 `no-new-privileges`·권한 축소 | `server/compose.prod.yml` |

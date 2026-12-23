@@ -1,0 +1,81 @@
+name: Backup Check (daily)
+
+# Phase 182: VM 의 DB 백업이 실제로 만들어지고 있는지 매일 확인한다 (scripts/check_backup.sh, 읽기만 함).
+#   - 백업이 멈췄거나 손상됐으면 실패 → GitHub 가 저장소 소유자에게 메일로 알린다.
+#   - VM 밖 복사(OCI Object Storage)가 설정되지 않았으면 월요일과 수동 실행에서만 실패(주 1회 알림), 다른 날은 경고.
+# 실행 기록은 공개이므로 스크립트는 파일 이름·시간·크기만 출력한다.
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    # 매일 05:17 KST (백업 03:30 KST + 복원 검증이 끝난 뒤)
+    - cron: "17 20 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: oci-vm-ops
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check DB backups on the VM
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configure SSH key
+        env:
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_SSH_KNOWN_HOSTS: ${{ secrets.OCI_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/oci_key
+          chmod 600 ~/.ssh/oci_key
+          printf 'Host *\n  ConnectTimeout 20\n  ServerAliveInterval 30\n  ServerAliveCountMax 10\n' >> ~/.ssh/config
+          chmod 600 ~/.ssh/config
+          if [ -n "${OCI_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$OCI_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+            echo "SSH_STRICT_HOST_KEY=yes" >> "$GITHUB_ENV"
+          else
+            echo "SSH_STRICT_HOST_KEY=accept-new" >> "$GITHUB_ENV"
+          fi
+
+      - name: Check backups
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
+        run: |
+          STATUS=0
+          # 스크립트는 이 저장소의 것을 표준 입력으로 보낸다 (VM 의 체크아웃이 오래돼도 같은 검사)
+          ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+            bash -s -- "${OCI_APP_DIR:-}" < scripts/check_backup.sh || STATUS=$?
+          case "$STATUS" in
+            0) ;;
+            2)
+              # 월요일(KST) 예약 실행과 수동 실행에서만 실패로 알린다
+              if [ "$GITHUB_EVENT_NAME" != "schedule" ] || [ "$(TZ=Asia/Seoul date +%u)" = "1" ]; then
+                echo "::error::DB backups exist only on the VM. Set up the off-VM copy: run the workflow 'Set up OCI Object Storage DB Backup' (docs/04-guides/01-backend-setup.md 6.7)."
+                exit 1
+              fi
+              echo "::warning::DB backups exist only on the VM (no off-VM copy). This fails the check on Mondays."
+              ;;
+            1)
+              echo "::error::The DB backup needs attention; see the PROBLEM lines above."
+              exit 1
+              ;;
+            *)
+              echo "::error::Could not check the backups (ssh or script error, exit $STATUS)."
+              exit 1
+              ;;
+          esac
+
+      - name: Clean up temporary SSH key
+        if: always()
+        run: rm -f ~/.ssh/oci_key

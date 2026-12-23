@@ -1,0 +1,132 @@
+"""scripts/check_backup.sh 테스트 (Phase 182).
+
+임시 폴더에 백업 파일·검증 표시·로그를 만들고 가짜 `systemctl` 을 PATH 앞에 둡니다.
+실행: python -m unittest discover -s scripts/tests -v
+"""
+
+import datetime
+import gzip
+import os
+import pathlib
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
+
+SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "check_backup.sh"
+HOUR = 3600
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("gzip"), "bash/gzip required")
+class CheckBackupTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="check_backup_"))
+        self.app = self.tmp / "app"
+        (self.app / "server").mkdir(parents=True)
+        (self.app / "server" / ".env").write_text("COMPOSE_PROFILES=local-db,py-ai\n")
+        self.backups = self.tmp / "backups"
+        self.backups.mkdir()
+        self.par = self.tmp / "par_url"
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        fake = self.bin / "systemctl"
+        fake.write_text('#!/usr/bin/env bash\necho "${FAKE_TIMER:-active}"\n')
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def backup(self, name="fridge_pg_20261222_183000.sql.gz", age_hours=2, verified=True, text=None):
+        path = self.backups / name
+        with gzip.open(path, "wb") as f:
+            f.write((text or "".join(f"INSERT INTO items VALUES ({i * 7919 % 1000}, 'item{i}');\n" for i in range(60))).encode())
+        when = time.time() - age_hours * HOUR
+        os.utime(path, (when, when))
+        if verified:
+            marker = self.backups / (name + ".verified")
+            marker.write_text("")
+            os.utime(marker, (when, when))
+        return path
+
+    def upload_log(self, age_hours):
+        when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=age_hours)
+        line = f"[{when:%Y-%m-%d %H:%M:%S} UTC] Uploaded to OCI Object Storage: db/x.sql.gz (10 bytes)\n"
+        (self.backups / "backup.log").write_text("[2026-01-01 00:00:00 UTC] Rotation complete\n" + line)
+
+    def run_check(self, **env):
+        full = {
+            **os.environ,
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "APP_DIR": str(self.app),
+            "BACKUP_DIR": str(self.backups),
+            "OCI_BACKUP_PAR_FILE": str(self.par),
+            **env,
+        }
+        return subprocess.run(["bash", str(SCRIPT)], env=full, capture_output=True, text=True, timeout=30)
+
+    def test_healthy_with_remote_copy(self):
+        self.backup()
+        self.par.write_text("https://objectstorage.example/p/SECRET-TOKEN/n/ns/b/bucket/o/\n")
+        self.upload_log(age_hours=2)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RESULT: backups are healthy.", r.stdout)
+        self.assertNotIn("SECRET-TOKEN", r.stdout + r.stderr)
+
+    def test_missing_remote_copy_is_exit_2(self):
+        self.backup()
+        r = self.run_check()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("off-VM copy is NOT set up", r.stdout)
+
+    def test_stale_backup_is_a_problem(self):
+        self.backup(age_hours=40)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("40 hours old", r.stdout)
+
+    def test_no_backup_and_inactive_timer(self):
+        r = self.run_check(FAKE_TIMER="inactive")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no backup file exists", r.stdout)
+        self.assertIn("timer (fridge-db-backup.timer) is not active", r.stdout)
+        self.assertIn("RESULT: 2 problem(s).", r.stdout)
+
+    def test_damaged_backup_is_a_problem(self):
+        path = self.backup()
+        when = path.stat().st_mtime
+        path.write_bytes(b"not gzip" * 100)
+        os.utime(path, (when, when))
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("empty or damaged", r.stdout)
+
+    def test_restore_check_too_old(self):
+        self.backup("fridge_pg_20261215_183000.sql.gz", age_hours=7 * 24, verified=True)
+        self.backup("fridge_pg_20261222_183000.sql.gz", age_hours=2, verified=False)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("restore check for 7 days", r.stdout)
+
+    def test_remote_configured_but_upload_stale_or_missing(self):
+        self.backup()
+        self.par.write_text("https://objectstorage.example/p/t/n/ns/b/bucket/o/\n")
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no successful upload", r.stdout)
+        self.upload_log(age_hours=50)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("50 hours ago", r.stdout)
+
+    def test_vm_without_local_db_is_ok(self):
+        (self.app / "server" / ".env").write_text("COMPOSE_PROFILES=py-ai\n")
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("no local database", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
