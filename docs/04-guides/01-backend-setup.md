@@ -473,6 +473,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 206** — 배포가 Caddyfile 을 무엇이든 띄우기 전에 검증(실패하면 이전 커밋으로 되돌림, 출력은 `~/fridge_deploy_logs/`), 바뀜 여부는 떠 있는 Caddy 가 읽은 파일과 비교 | `deploy-server.yml` |
 | 2026-12-24 | **Phase 205** — 배포가 바뀐 Caddyfile 을 `caddy validate` 로 검증한 뒤 다시 시작하고 Caddy 를 거친 응답을 확인(실패하면 배포 실패). 백업 확인의 나이 한도를 25시간 "이상"으로. 올린 사진(`media_data`)은 백업 대상이 아님 | `deploy-server.yml`, `scripts/check_backup.sh`, `scripts/update_caddy.sh` |
 | 2026-12-24 | **Phase 183** — 6.13 백업 확인 기준 25시간, 서비스 실패·`.env` 읽기 실패 표시, 배포 전 백업 제외 | `scripts/check_backup.sh` |
 | 2026-12-23 | **Phase 182** — 6.13 백업 매일 확인 워크플로·점검 스크립트 | `scripts/check_backup.sh`, `.github/workflows/backup-check.yml` |

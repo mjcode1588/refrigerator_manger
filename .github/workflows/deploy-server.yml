@@ -376,6 +376,27 @@ jobs:
           fi
           echo "Migrations changed in this deploy: ${MIGRATIONS_CHANGED}"
 
+          # Phase 206: Caddyfile 이 "떠 있는 Caddy 가 읽은 것"과 다르면 바뀐 것으로 본다. git 기록으로 보면
+          # 실패한 배포를 다시 실행했을 때(VM 의 HEAD 는 이미 새 커밋) 바뀐 게 없다고 보고 건너뛴다.
+          # Caddy 가 없거나 읽지 못하면 바뀐 것으로 본다.
+          # 바뀌었으면 무엇이든 띄우기 전에 검증한다. 잘못됐으면 여기서 끝나 git 을 이전 커밋으로 되돌리므로
+          # (EXIT trap) 잘못된 파일이 디스크에 남아 다음 Caddy 시작(재부팅 등)을 막는 일이 없다.
+          CADDY_CHANGED=0
+          if ! docker compose -f "$COMPOSE" exec -T caddy cat /etc/caddy/Caddyfile </dev/null 2>/dev/null \
+              | cmp -s - server/Caddyfile; then
+            CADDY_CHANGED=1
+            VALIDATE_LOG="$HOME/fridge_deploy_logs/caddy-validate-$(date +%Y%m%d-%H%M%S).log"
+            install -d -m 700 "$HOME/fridge_deploy_logs"
+            if ( umask 077; timeout 180 docker compose -f "$COMPOSE" run -T --rm --no-deps caddy \
+                caddy validate --config /etc/caddy/Caddyfile </dev/null >"$VALIDATE_LOG" 2>&1 ); then
+              rm -f "$VALIDATE_LOG"
+              echo "Caddyfile differs from what the running caddy loaded; it is valid."
+            else
+              echo "::error::validating server/Caddyfile failed or timed out; nothing was changed. Details were saved on the VM: ~/fridge_deploy_logs/$(basename "$VALIDATE_LOG")" >&2
+              exit 1
+            fi
+          fi
+
           gunzip -c /tmp/fridge-server.tar.gz | docker load
           rm -f /tmp/fridge-server.tar.gz
 
@@ -427,17 +448,13 @@ jobs:
               SWITCHED=0
               # Phase 97: Caddyfile 은 파일 하나를 바인드 마운트하므로 git 이 파일을 바꿔도 떠 있는 Caddy 는
               # 이전 파일을 계속 본다. 이번 배포에서 바뀌었을 때만 Caddy 를 다시 시작한다 (실패는 경고만).
-              # Phase 205: 새 Caddyfile 이 잘못됐으면 다시 시작하지 않는다(떠 있는 Caddy 는 이전 설정으로 계속 응답).
-              # 다시 시작한 뒤에는 Caddy 를 거친 응답까지 확인하고, 안 되면 배포를 실패로 표시한다.
+              # Phase 205~206: 위에서 검증한 Caddyfile 로 다시 시작하고, Caddy 를 거친 응답까지 확인한다.
+              # 안 되면 배포를 실패로 표시한다(api 는 새 버전 그대로). 인증서를 새로 받는 경우를 위해 90초 기다린다.
               CADDY_FAILED=0
-              if [ -z "$PREV_SHA" ] || ! git diff --quiet "$PREV_SHA" HEAD -- server/Caddyfile </dev/null; then
-                if ! timeout 120 docker compose -f server/compose.prod.yml run -T --rm --no-deps caddy \
-                    caddy validate --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1; then
-                  echo "::error::server/Caddyfile changed but is not valid; caddy was NOT restarted and keeps the previous config." >&2
-                  CADDY_FAILED=1
-                elif docker compose -f server/compose.prod.yml restart caddy </dev/null; then
-                  echo "Caddyfile changed in this deploy; restarted caddy."
-                  if ! bash scripts/update_caddy.sh --check-only </dev/null; then
+              if [ "$CADDY_CHANGED" = 1 ]; then
+                if docker compose -f server/compose.prod.yml restart caddy </dev/null; then
+                  echo "Caddyfile changed; restarted caddy."
+                  if ! CADDY_HEALTH_TRIES=45 bash scripts/update_caddy.sh --check-only </dev/null; then
                     echo "::error::the API does not answer through caddy after its restart; check 'docker compose -f server/compose.prod.yml logs caddy' on the VM." >&2
                     save_logs caddy
                     CADDY_FAILED=1
