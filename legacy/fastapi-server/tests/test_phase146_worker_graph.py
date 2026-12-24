@@ -735,3 +735,48 @@ def test_phase192_avoid_filter_covers_derived_products_seasonings_and_titles() -
         ("배추 겉절이", ["새우"]),
         ("새우볶음밥", ["새우"]),
     ]
+
+
+def test_phase193_llm_id_does_not_revive_flavoured_or_processed_items() -> None:
+    for required, fridge in [
+        ("우유", "딸기 우유"),
+        ("소고기", "소고기 다시다"),
+        ("우유", "바나나맛우유"),
+        ("계란", "계란과자"),
+        ("토마토", "토마토소스"),
+        ("치즈", "치즈케이크"),
+    ]:
+        assert not im.compatible_for_llm_id(required, fridge), (required, fridge)
+    for required, fridge in [("호박", "애호박"), ("우유", "서울우유 1L"), ("두부", "부침용 두부")]:
+        assert im.compatible_for_llm_id(required, fridge), (required, fridge)
+
+
+class _FailingSecondPass(_ScriptedSupervisor):
+    def __init__(self, first: MenuRecommendationAgentOutput, error: Exception) -> None:
+        super().__init__([first])
+        self.error = error
+
+    def invoke(self, payload: dict[str, Any], config: Any = None) -> dict[str, Any]:
+        if self.prompts:
+            self.prompts.append(payload["messages"][0]["content"])
+            raise self.error
+        return super().invoke(payload, config)
+
+
+def test_phase193_failed_regenerate_keeps_the_menus_already_chosen() -> None:
+    # 첫 차례에 쓸 만한 메뉴 하나(두부조림)가 남았고, 다시 만들기가 시간 초과로 실패한다
+    sup = _FailingSecondPass(_shrimp_round(), TimeoutError("synthesis timed out"))
+    final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
+    assert len(sup.prompts) == 2
+    assert [m.title for m in final["agent_output"].menus] == ["두부조림"]
+    assert final["generations"] == 2
+
+
+def test_phase193_failed_first_pass_still_fails() -> None:
+    class _AlwaysFails(_ScriptedSupervisor):
+        def invoke(self, payload: dict[str, Any], config: Any = None) -> dict[str, Any]:
+            raise TimeoutError("no answer")
+
+    compiled = menu_agent.build_menu_graph(_AlwaysFails([]), verify_youtube=False)
+    with pytest.raises(Exception):  # noqa: B017, PT011
+        compiled.invoke(_graph_input())

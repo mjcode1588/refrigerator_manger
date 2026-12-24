@@ -44,6 +44,7 @@ from app.schemas.menu_recommendation import (
     PriceOption,
     RecommendedMenu,
 )
+from app.services import ingredient_match
 from app.services.ai_quota import (
     BUCKET_GEMINI_FREE,
     BUCKET_OPENAI_BULK,
@@ -1220,6 +1221,9 @@ def build_menu_graph(
         generate_for_tier=generate_for_tier,
         price_lookup=price_lookup,
         can_escalate=can_escalate,
+        # Phase 193: 키·권한 오류는 그대로 실패시키고,
+        # 그 밖의 다시 만들기 실패는 앞 차례 메뉴로 끝낸다
+        keep_on_regenerate_error=lambda exc: not _is_auth_error(exc),
     )
 
 
@@ -1664,6 +1668,10 @@ _ONLINE_STORE_HINTS = (
     "coupang", "kurly", "naver",
 )
 _DIGITS_RE = re.compile(r"\d[\d,]*")
+_WON_RE = re.compile(r"(\d[\d,]*)\s*원")
+# Phase 193: PriceOption.url·recipe_url 상한(500자)과 Rust 검증 상한을 넘기지 않는다
+_MAX_URL_CHARS = 500
+_SEARCH_LINK_NAME_CHARS = 40
 
 # Phase 148 lite·standard 합성 (가격은 price_lookup 이 나중에 채운다)
 TIER_SYSTEM_PROMPT_DEFERRED = (
@@ -1795,10 +1803,13 @@ def _price_value(value: Any) -> int | None:
     if isinstance(value, int | float):
         price = int(value)
     elif isinstance(value, str):
-        match = _DIGITS_RE.search(value)
-        if match is None:
+        # Phase 193: `100g당 2,480원`·`1+1 4,500원` 은 `원` 바로 앞 숫자가 가격이다.
+        # `원` 이 없으면 마지막 숫자.
+        won = _WON_RE.findall(value)
+        digits = won or _DIGITS_RE.findall(value)
+        if not digits:
             return None
-        price = int(match.group(0).replace(",", ""))
+        price = int(digits[-1].replace(",", ""))
     else:
         return None
     return price if 0 < price <= MAX_PRICE_KRW else None
@@ -1856,7 +1867,11 @@ def daiso_price_options(name: str, result: Any) -> list[PriceOption]:
             ),
             None,
         )
-        if product is None or price is None or not key or key not in price_key(product):
+        # Phase 193: 글자가 들어 있는지만 보면 `우유` 에 `바나나맛우유`,
+        # `계란` 에 `계란샌드위치` 가 붙는다
+        if product is None or price is None or not key:
+            continue
+        if ingredient_match.match_score(name, product) is None:
             continue
         if all(product != f[1] for f in found):
             found.append((price, product.strip()))
@@ -1887,7 +1902,9 @@ def parse_grounded_prices(text: str, names: list[str]) -> dict[str, list[PriceOp
             continue
         key = price_key(parts[0])
         if key not in wanted:
-            key = next((k for k in wanted if len(k) >= 2 and k in key), "")
+            # Phase 193: 여러 이름이 들어 있으면 가장 긴 이름(`순두부` 줄을 `두부` 에 넣지 않는다)
+            contained = [k for k in wanted if len(k) >= 2 and k in key]
+            key = max(contained, key=len) if contained else ""
         price = _price_value(parts[2])
         store = parts[1][:120]
         if not key or price is None or not store:
@@ -1897,6 +1914,8 @@ def parse_grounded_prices(text: str, names: list[str]) -> dict[str, list[PriceOp
             continue
         online = any(h in store.lower() for h in _ONLINE_STORE_HINTS)
         url = sanitize_url(parts[3]) if len(parts) > 3 else None
+        if url is not None and len(url) > _MAX_URL_CHARS:
+            url = None
         options.append(
             PriceOption(
                 channel="ONLINE_SHOPPING" if online else "NEARBY_MART",
@@ -1962,6 +1981,9 @@ def lookup_missing_prices(
                 results.update(parse_grounded_prices(text, rest))
     except (WorkerDeadlineExceeded, LlmCallLimitExceeded) as exc:
         logger.info("price lookup stopped early (%s)", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001
+        # Phase 193: 가격 조회는 선택 단계다. 예상하지 못한 오류로 이미 만든 추천을 버리지 않는다.
+        logger.warning("price lookup failed (%s); continuing without it", type(exc).__name__)
     status = menu_graph.PRICE_LOOKUP_DONE if ran else menu_graph.PRICE_LOOKUP_SKIPPED
     return results, status
 
@@ -2539,11 +2561,13 @@ def synthesize_with_routing(
 
 
 def _recipe_search_link(title: str) -> str:
-    return f"https://www.10000recipe.com/recipe/list.html?q={quote(title)}"
+    query = quote(title.strip()[:_SEARCH_LINK_NAME_CHARS])
+    return f"https://www.10000recipe.com/recipe/list.html?q={query}"
 
 
 def _shopping_search_link(name: str) -> str:
-    return f"https://search.shopping.naver.com/search/all?query={quote(name)}"
+    query = quote(name.strip()[:_SEARCH_LINK_NAME_CHARS])
+    return f"https://search.shopping.naver.com/search/all?query={query}"
 
 
 def apply_no_search_links(

@@ -311,13 +311,43 @@ pub fn avoid_hit_title(avoid: &str, title: &str) -> bool {
 
 /// LLM 이 준 `matched_item_id` 확인용 느슨한 일치: 점수가 있거나, 금지 쌍이 아니면서 흔한 말(`고기` 등)이
 /// 아닌 2글자 이상을 함께 품는다. LLM 은 냉장고 목록을 보고 골랐으므로 이름 맞추기보다 조금 너그럽다.
+/// Phase 193: 냉장고 품목 이름이 필요한 말을 품고는 있지만 맛 표현이거나 가공품인 경우(`딸기 우유`,
+/// `소고기 다시다`, `바나나맛우유`, `계란과자`). 이름만으로 맞출 때 이미 막는 것들이라, LLM 이 준 id 로
+/// 되살리지 않는다.
+fn llm_id_blocked(required: &str, inventory: &NormalizedName) -> bool {
+    let target = canonical(required);
+    let processed = &rules().processed_words;
+    let full_only = [inventory.full.clone()];
+    let tokens: &[String] = if inventory.tokens.is_empty() {
+        &full_only
+    } else {
+        &inventory.tokens
+    };
+    if tokens.iter().any(|t| canonical(t) == target) && !word_match(inventory, required) {
+        return tokens.len() >= 2;
+    }
+    tokens.iter().any(|token| {
+        synonyms_of(required).into_iter().any(|s| {
+            if char_len(s) < 2 || s == token {
+                return false;
+            }
+            let flavoured = token.strip_suffix(s).is_some_and(is_blocked_extra);
+            let processed_product = token
+                .strip_prefix(s)
+                .is_some_and(|rest| has(processed, rest));
+            flavoured || processed_product
+        })
+    })
+}
+
 pub fn compatible_for_llm_id(required: &str, inventory: &str) -> bool {
     if match_score(required, inventory).is_some() {
         return true;
     }
     let r = normalize(required).full;
-    let i = normalize(inventory).full;
-    if r.is_empty() || i.is_empty() || is_denied(&r, &i) {
+    let i_norm = normalize(inventory);
+    let i = i_norm.full.clone();
+    if r.is_empty() || i.is_empty() || is_denied(&r, &i) || llm_id_blocked(&r, &i_norm) {
         return false;
     }
     let chars: Vec<char> = r.chars().collect();
@@ -575,6 +605,30 @@ mod tests {
         assert!(avoid_hit_title("새우", "새우 볶음밥"));
         assert!(!avoid_hit_title("파", "양파 볶음"));
         assert!(!avoid_hit_title("버터", "땅콩버터 토스트"));
+        // Phase 193: LLM 이 준 id 로도 맛 표현·가공품은 같은 재료로 보지 않는다
+        for (required, fridge) in [
+            ("우유", "딸기 우유"),
+            ("소고기", "소고기 다시다"),
+            ("우유", "바나나맛우유"),
+            ("계란", "계란과자"),
+            ("토마토", "토마토소스"),
+            ("치즈", "치즈케이크"),
+        ] {
+            assert!(
+                !compatible_for_llm_id(required, fridge),
+                "{required} / {fridge}"
+            );
+        }
+        for (required, fridge) in [
+            ("호박", "애호박"),
+            ("우유", "서울우유 1L"),
+            ("두부", "부침용 두부"),
+        ] {
+            assert!(
+                compatible_for_llm_id(required, fridge),
+                "{required} / {fridge}"
+            );
+        }
         assert!(!avoid_hit("버터", "땅콩버터"));
         assert!(!avoid_hit("무", "나무젓가락"));
     }

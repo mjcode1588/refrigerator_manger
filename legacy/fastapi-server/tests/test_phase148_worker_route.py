@@ -256,9 +256,8 @@ def test_daiso_and_grounded_price_parsers() -> None:
         )}]},
     }
     opts = menu_agent.daiso_price_options("대파", daiso)
-    assert [(o.channel, o.price_krw) for o in opts] == [
-        ("CONVENIENCE_STORE", 1500), ("CONVENIENCE_STORE", 2900)
-    ]
+    # Phase 193: 이름에 글자만 들어 있는 다른 상품(`대파라면`)은 붙이지 않는다
+    assert [(o.channel, o.price_krw) for o in opts] == [("CONVENIENCE_STORE", 2900)]
     assert menu_agent.daiso_price_options("대파", {"fallback": True, "data": []}) == []
 
     text = (
@@ -774,3 +773,59 @@ def test_worker_model_mode_respects_strict_guard_and_short_deadline(
     res2 = _post(_body(4, deadline_seconds=60.5))
     assert res2.status_code == 200, res2.text
     assert "DECISION" not in [u["task_role"] for u in res2.json()["usage"]]
+
+
+def test_phase193_price_matching_and_parsing() -> None:
+    def daiso(*products: tuple[str, int]) -> dict:
+        import json as _json
+
+        text = _json.dumps({"products": [{"name": n, "price": p} for n, p in products]})
+        content = [{"type": "text", "text": text}]
+        return {"ok": True, "fallback": False, "data": {"content": content}}
+
+    milk = menu_agent.daiso_price_options(
+        "우유", daiso(("빙그레 바나나맛우유 240ml", 1800), ("서울우유 1L", 3200))
+    )
+    assert [o.price_krw for o in milk] == [3200]
+    assert menu_agent.daiso_price_options("계란", daiso(("계란샌드위치", 2900))) == []
+    assert menu_agent.daiso_price_options("파", daiso(("파워에이드 600ml", 2000))) == []
+
+    # `원` 바로 앞 숫자가 가격
+    assert menu_agent._price_value("100g당 2,480원") == 2480
+    assert menu_agent._price_value("1+1 4,500원") == 4500
+    assert menu_agent._price_value("500g 3980") == 3980
+    assert menu_agent._price_value("2,900") == 2900
+    assert menu_agent._price_value("가격 모름") is None
+
+    # 여러 이름이 들어 있으면 가장 긴 이름으로, 500자를 넘는 주소는 버린다
+    long_url = "https://cr.shopping.naver.com/adcr.nhn?x=" + "a" * 520
+    text = (
+        "순두부 (350g) | 쿠팡 | 1,500원 | https://coupang.example/1\n"
+        "고추장 500g | 홈플러스 | 6,900원 | -\n"
+        f"대파 | 네이버쇼핑 | 2,480원 | {long_url}\n"
+    )
+    parsed = menu_agent.parse_grounded_prices(text, ["두부", "순두부", "고추", "고추장", "대파"])
+    assert set(parsed) == {"순두부", "고추장", "대파"}
+    assert parsed["대파"][0].url is not None and len(parsed["대파"][0].url) <= 500
+    assert parsed["대파"][0].url.startswith("https://search.shopping.naver.com/")
+    # 긴 이름으로 만든 검색 링크도 500자를 넘지 않는다
+    assert len(menu_agent._shopping_search_link("가" * 200)) <= 500
+    assert len(menu_agent._recipe_search_link("가" * 200)) <= 500
+
+
+def test_phase193_price_lookup_error_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "daiso_mcp_enabled", True)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    class Boom:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        def search_convenience_store_products(self, *_: object, **__: object) -> dict:
+            raise ValueError("unexpected shape")
+
+    monkeypatch.setattr(menu_agent, "DaisoMcpClient", Boom)
+    results, status = menu_agent.lookup_missing_prices(
+        AiUsageContext(store=MemoryUsageStore()), ["대파"], "서울", lambda: None
+    )
+    assert results == {} and status == "done"

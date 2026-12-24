@@ -455,7 +455,8 @@ DECISION_PROMPT_MAX_CHARS = 1200
 PRICE_LOOKUP_MAX_ITEMS = 8
 PRICE_LOOKUP_MIN_SECONDS = 20.0
 # 한 등급 올려 재생성할 때 마감까지 필요한 최소 시간
-ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 30.0, TIER_DEEP: 60.0}
+# Phase 193: standard 는 검색(최대 20초) 뒤에 생성하므로 30초로는 모자라 시간 초과가 잦았다 → 50초
+ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 50.0, TIER_DEEP: 60.0}
 
 # Phase 152: lite 를 고른 제한 사유 (이 사유로 고른 lite 는 재생성 때 올리지 않는다)
 LIMIT_DEADLINE_SHORT = "deadline_short"
@@ -1551,8 +1552,13 @@ def compile_menu_graph(
     generate_for_tier: TierGenerator | None = None,
     price_lookup: PriceLookup | None = None,
     can_escalate: Callable[[str], bool] | None = None,
+    keep_on_regenerate_error: Callable[[BaseException], bool] | None = None,
 ) -> Any:
     """Compile the Phase 146/148 StateGraph (lazy langgraph import).
+
+    - Phase 193: `keep_on_regenerate_error(exc)` — when a regenerate pass fails and menus from
+      an earlier pass were already kept, return those instead of failing the whole run (the
+      caller says which errors still have to fail, e.g. an LLM auth error).
 
     - `invoke_supervisor(prompt)` runs the DeepAgents supervisor and parses its output.
     - `rules_text_for(fridge_only, has_selected[, web_search])` returns the Phase 23 prompt rules.
@@ -1608,6 +1614,30 @@ def compile_menu_graph(
             disliked_menus=list(state.get("disliked_menus") or []),
         )
 
+    def keep_earlier_menus(
+        state: MenuGraphState, generations: int, exc: Exception
+    ) -> dict[str, Any] | None:
+        """Phase 193: 다시 만들기가 실패해도(시간 초과 등) 앞 차례에서 고른 메뉴가 있으면 그것으로
+        끝낸다. 전체를 실패시키면 서버가 빠른 추천으로 한 번 더 호출해 사용량만 더 쓴다.
+        올리려던 단계는 실행되지 않았으므로 경로 표시는 그대로 둔다. 해당하지 않으면 `None`."""
+        keep = (
+            generations > 0
+            and bool(state.get("kept_menus"))
+            and keep_on_regenerate_error is not None
+            and keep_on_regenerate_error(exc)
+        )
+        if not keep:
+            return None
+        logger.warning(
+            "regenerate failed (%s); keeping %d menu(s) from the earlier pass",
+            type(exc).__name__,
+            len(state.get("kept_menus") or []),
+        )
+        return {
+            "raw_output": MenuRecommendationAgentOutput(menus=[]),
+            "generations": generations + 1,
+        }
+
     def node_generate(state: MenuGraphState) -> dict[str, Any]:
         ctx = state["request_context"]
         generations = int(state.get("generations") or 0)
@@ -1638,7 +1668,14 @@ def compile_menu_graph(
                 rules_text=rules_text_for(fridge_only, has_selected),
                 feedback=feedback,
             )
-            return {"raw_output": invoke_supervisor(prompt), "generations": generations + 1}
+            try:
+                raw = invoke_supervisor(prompt)
+            except Exception as exc:
+                kept_instead = keep_earlier_menus(state, generations, exc)
+                if kept_instead is None:
+                    raise
+                return kept_instead
+            return {"raw_output": raw, "generations": generations + 1}
 
         route = dict(state.get("route") or {})
         if generations > 0:
@@ -1656,10 +1693,16 @@ def compile_menu_graph(
                 defer_prices=True,
             )
 
-        if tier == TIER_DEEP or generate_for_tier is None:
-            raw = invoke_supervisor(build_prompt(True))
-        else:
-            raw = generate_for_tier(tier, build_prompt)
+        try:
+            if tier == TIER_DEEP or generate_for_tier is None:
+                raw = invoke_supervisor(build_prompt(True))
+            else:
+                raw = generate_for_tier(tier, build_prompt)
+        except Exception as exc:
+            kept_instead = keep_earlier_menus(state, generations, exc)
+            if kept_instead is None:
+                raise
+            return kept_instead
         return {"raw_output": raw, "generations": generations + 1, "route": route}
 
     def node_verify(state: MenuGraphState) -> dict[str, Any]:

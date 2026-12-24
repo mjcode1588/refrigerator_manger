@@ -895,6 +895,11 @@ cd server && cargo test
 - 워커 `tests/test_phase146_worker_graph.py`: 금지 쌍이어도 잡는 이름 6쌍, 예외(`버터` ↔ `땅콩버터`), 메뉴 이름, 그리고 양념·부족 재료·이름에만 못 먹는 재료가 있는 세 메뉴가 모두 빠지는 재현 사례.
 - 서버 `ingredient_match.rs`·`menu_history.rs` 단위 테스트에 같은 쌍과 메뉴 이름, `phase146_langgraph_matching.rs`에 못 먹는 재료에 걸리는 양념만 검증 뒤에도 남는지.
 
+### 3.91 워커 다시 만들기·가격 조회·품목 번호 (Phase 193, AI 워커·서버)
+- `test_phase146_worker_graph.py`: 다시 만들기가 실패해도 앞 차례 메뉴로 끝나는지, 첫 차례 실패는 그대로 실패하는지, `matched_item_id`로 맛 표현·가공품을 인정하지 않는지.
+- `test_phase148_worker_route.py`: 편의점 상품 매칭(다른 상품 제외), 가격 숫자 고르기, 검색 답의 이름 배정, 긴 주소, 가격 조회 중 예상하지 못한 오류.
+- 서버 `ingredient_match.rs`에 같은 품목 번호 규칙.
+
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스
 
 전체 개발 및 배포 주기는 **로컬 검증 → 배포 → 배포 후 실환경 검증** 순서로 진행합니다.

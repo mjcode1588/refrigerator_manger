@@ -254,14 +254,38 @@ def avoid_hit_title(avoid: str, title: str) -> bool:
     return avoid_contains(normalize(avoid).full, "".join(title.split()))
 
 
+def _llm_id_blocked(required: str, inventory: NormalizedName) -> bool:
+    """Phase 193: the fridge name holds the required word but as a flavour or a processed
+    product (`딸기 우유`, `소고기 다시다`, `바나나맛우유`, `계란과자`) — the name-only matcher
+    already rejects these, so an LLM-supplied id must not bring them back."""
+    target = canonical(required)
+    processed = rules().processed_words
+    tokens = inventory.tokens or (inventory.full,)
+    # 같은 낱말이 있는데 낱말 규칙(앞의 맛 표현·뒤의 가공품 말)이 막은 경우
+    if any(canonical(t) == target for t in tokens) and not _word_match(inventory, required):
+        return len(tokens) >= 2
+    for token in tokens:
+        for s in _synonyms_of(required):
+            if len(s) < 2 or s == token:
+                continue
+            # 맛 표현 + 재료 (`바나나맛우유`)
+            if token.endswith(s) and _is_blocked_extra(token[: len(token) - len(s)]):
+                return True
+            # 재료 + 가공품 말 (`계란과자`, `토마토소스`)
+            if token.startswith(s) and token[len(s) :] in processed:
+                return True
+    return False
+
+
 def compatible_for_llm_id(required: str, inventory: str) -> bool:
     """Looser check for an LLM-provided `matched_item_id` (a score, or a shared non-generic
     2-char piece without a deny pair)."""
     if match_score(required, inventory) is not None:
         return True
     r = normalize(required).full
-    i = normalize(inventory).full
-    if not r or not i or is_denied(r, i):
+    i_norm = normalize(inventory)
+    i = i_norm.full
+    if not r or not i or is_denied(r, i) or _llm_id_blocked(r, i_norm):
         return False
     bigrams = rules().generic_bigrams
     return any(r[k : k + 2] not in bigrams and r[k : k + 2] in i for k in range(len(r) - 1))
