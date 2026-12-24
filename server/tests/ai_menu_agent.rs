@@ -118,6 +118,7 @@ async fn verify(
         inv,
         region,
         VerifyOptions {
+            exclude_ingredients: &[],
             selected_item_ids: selected,
             fridge_only,
             prioritize_expiring: true,
@@ -992,6 +993,7 @@ async fn verify_youtube_can_be_disabled() {
         &[],
         "서울",
         VerifyOptions {
+            exclude_ingredients: &[],
             selected_item_ids: &[],
             fridge_only: false,
             prioritize_expiring: true,

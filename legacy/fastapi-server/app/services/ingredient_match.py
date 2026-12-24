@@ -221,16 +221,37 @@ def match_score(required: str, inventory: str) -> int | None:
     return None
 
 
+# Phase 192: names that contain an avoided word without being made from it (`버터` ↔ `땅콩버터`).
+AVOID_SAFE_PAIRS: tuple[tuple[str, str], ...] = (("버터", "땅콩버터"),)
+
+
+def avoid_contains(avoid: str, text: str) -> bool:
+    """True when `text` (already normalised, no spaces) contains the avoided name or a synonym
+    (2+ chars). Deny pairs are NOT consulted: they say two names are different fridge items
+    (`새우` ≠ `새우젓`), not that the product is safe for someone avoiding the ingredient."""
+    if not avoid or not text:
+        return False
+    for s in _synonyms_of(avoid):
+        if len(s) < 2 or s not in text:
+            continue
+        if any(s == x and y in text for x, y in AVOID_SAFE_PAIRS):
+            continue
+        return True
+    return False
+
+
 def avoid_hit(avoid: str, name: str) -> bool:
     """Avoid-ingredient check: a score, or the name contains the avoided name (2+ chars,
-    synonyms included) without a deny pair (`땅콩` ↔ `땅콩버터`)."""
+    synonyms included). Phase 192: products made from the ingredient count even when a deny
+    pair separates them for fridge matching (`새우젓`, `순두부`, `크림치즈`)."""
     if match_score(avoid, name) is not None:
         return True
-    a = normalize(avoid).full
-    n = normalize(name).full
-    if not a or not n or is_denied(a, n):
-        return False
-    return any(len(s) >= 2 and s in n for s in _synonyms_of(a))
+    return avoid_contains(normalize(avoid).full, normalize(name).full)
+
+
+def avoid_hit_title(avoid: str, title: str) -> bool:
+    """Phase 192: the menu title names the avoided ingredient (`새우볶음밥`)."""
+    return avoid_contains(normalize(avoid).full, "".join(title.split()))
 
 
 def compatible_for_llm_id(required: str, inventory: str) -> bool:

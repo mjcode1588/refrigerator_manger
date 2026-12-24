@@ -1041,6 +1041,7 @@ def verify_candidates(
         avail: list[AvailableIngredient] = []
         pantry: list[str] = []
         non_fridge: list[str] = []
+        extra_names: list[str] = []
         for ing in menu.available_ingredients:
             row = m.find(ing)
             if row is not None:
@@ -1061,6 +1062,9 @@ def verify_candidates(
             if staple is not None:
                 _add_unique(pantry, staple)
                 continue
+            # Phase 192: 기본 양념이 아닌 양념은 화면에서 빠지지만
+            # 못 먹는 재료 확인에는 남긴다(`땅콩버터`)
+            extra_names.append(raw.strip()[:150])
             if fridge_only:
                 row = m.by_name(raw)
                 if row is None:
@@ -1119,6 +1123,7 @@ def verify_candidates(
             {
                 "menu": verified,
                 "non_fridge": non_fridge,
+                "extra_names": extra_names,
                 "has_fridge_item": bool(used_ids),
             }
         )
@@ -1131,10 +1136,14 @@ def verify_candidates(
 
 
 def excluded_hit(
-    menu: RecommendedMenu, inventory: list[dict[str, Any]], excluded: list[str]
+    menu: RecommendedMenu,
+    inventory: list[dict[str, Any]],
+    excluded: list[str],
+    extra_names: list[str] | None = None,
 ) -> str | None:
     """Rust `excluded_hit`: first avoid name found in owned (incl. matched fridge item names),
-    missing ingredients or seasonings."""
+    missing ingredients, seasonings (Phase 192: also the raw non-staple ones in `extra_names`)
+    or the menu title."""
     if not excluded:
         return None
     by_id = {r["id"]: r for r in inventory}
@@ -1146,8 +1155,9 @@ def excluded_hit(
             names.append(row["name"])
     names.extend(m.name for m in menu.missing_ingredients)
     names.extend(menu.pantry_seasonings)
+    names.extend(extra_names or [])
     for ex in excluded:
-        if any(im.avoid_hit(ex, n) for n in names):
+        if any(im.avoid_hit(ex, n) for n in names) or im.avoid_hit_title(ex, menu.title):
             return ex
     return None
 
@@ -1220,7 +1230,7 @@ def policy_filter(
                 {"title": menu.title, "reason": REJECT_NON_FRIDGE, "names": cand["non_fridge"][:5]}
             )
             continue
-        hit = excluded_hit(menu, inventory, avoid)
+        hit = excluded_hit(menu, inventory, avoid, cand.get("extra_names"))
         if hit is not None:
             rejections.append({"title": menu.title, "reason": REJECT_AVOID, "names": [hit]})
             hits.append(hit)

@@ -711,6 +711,9 @@ pub struct VerifyOptions<'a> {
     pub prioritize_expiring: bool,
     pub verify_youtube: bool,
     pub youtube: &'a dyn YoutubeApi,
+    /// Phase 192: 못 먹는 재료. 기본 양념이 아닌 양념은 화면에서 빼지만, 못 먹는 재료에 걸리는 것은 남겨
+    /// 뒤의 제외 단계(`apply_menu_algorithm`)가 그 메뉴를 빼게 한다.
+    pub exclude_ingredients: &'a [String],
 }
 
 /// Deterministically re-match fridge items, sanitize URLs, compute totals, enforce fridge_only,
@@ -768,6 +771,13 @@ pub async fn verify_and_match_output(
             if let Some(s) = match_pantry_staple(Some(raw)) {
                 add_unique(&mut pantry, s);
                 continue;
+            }
+            if opts
+                .exclude_ingredients
+                .iter()
+                .any(|ex| super::ingredient_match::avoid_hit(ex, raw))
+            {
+                add_unique(&mut pantry, &truncate_chars(raw.trim(), 150));
             }
             if fridge_only {
                 match m.by_name(raw) {
@@ -2044,6 +2054,7 @@ pub async fn run_fast_structured_pipeline(
         input.resolved_region,
         VerifyOptions {
             selected_item_ids: &request.selected_item_ids,
+            exclude_ingredients: &request.exclude_ingredients,
             fridge_only,
             prioritize_expiring: request.prioritize_expiring,
             verify_youtube: true,
@@ -2349,6 +2360,7 @@ pub async fn run_deepagents_via_worker(
         input.resolved_region,
         VerifyOptions {
             selected_item_ids: &input.request.selected_item_ids,
+            exclude_ingredients: &input.request.exclude_ingredients,
             fridge_only: input.request.fridge_only,
             prioritize_expiring: input.request.prioritize_expiring,
             verify_youtube: true,
@@ -2470,6 +2482,7 @@ pub async fn generate_menu_recommendation(
             &resolved_region,
             VerifyOptions {
                 selected_item_ids: &request.selected_item_ids,
+                exclude_ingredients: &request.exclude_ingredients,
                 fridge_only: request.fridge_only,
                 prioritize_expiring: request.prioritize_expiring,
                 verify_youtube: false, // 샘플 영상은 사전 검증됨

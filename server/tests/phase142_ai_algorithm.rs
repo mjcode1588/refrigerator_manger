@@ -89,6 +89,7 @@ async fn verify(
         inv,
         "서울",
         VerifyOptions {
+            exclude_ingredients: &[],
             selected_item_ids: &[],
             fridge_only,
             prioritize_expiring,
@@ -348,6 +349,7 @@ async fn selected_item_sort_stays_primary_over_coverage() {
         &inv,
         "서울",
         VerifyOptions {
+            exclude_ingredients: &[],
             selected_item_ids: &[4],
             fridge_only: false,
             prioritize_expiring: true,

@@ -64,6 +64,7 @@ async fn verify(out: &AgentOutput, inv: &[InventoryRow]) -> AgentOutput {
         inv,
         "서울",
         VerifyOptions {
+            exclude_ingredients: &[],
             selected_item_ids: &[],
             fridge_only: false,
             prioritize_expiring: false,
@@ -284,4 +285,40 @@ async fn word_match_does_not_pull_processed_items_into_owned() {
     assert_eq!(owned_ids(&m.available_ingredients), vec![None]);
     assert_eq!(names(&m.missing_ingredients), vec!["딸기"]);
     assert!(m.used_expiring_items.is_empty());
+}
+
+/// Phase 192: 기본 양념이 아닌 양념은 결과에서 빠지지만, 못 먹는 재료에 걸리는 것은 남겨 제외 단계가 메뉴를 뺀다.
+#[tokio::test]
+async fn avoided_non_staple_seasoning_survives_verification() {
+    use fridge_server::ai::menu_history::excluded_hit;
+    let inv = vec![row(1, "두부", 1.0, "모", None)];
+    let mut menu = RecommendedMenu::new("두부 고소한 무침", "s");
+    menu.pantry_seasonings = vec!["간장".into(), "땅콩버터".into(), "유자청".into()];
+    let output = AgentOutput::with_menus("서울", vec![menu]);
+    let excluded = vec!["땅콩".to_string()];
+    let settings = Settings::for_tests();
+    let yt = FakeYoutube::default();
+    let verified = verify_and_match_output(
+        &settings,
+        &output,
+        &inv,
+        "서울",
+        VerifyOptions {
+            exclude_ingredients: &excluded,
+            selected_item_ids: &[],
+            fridge_only: false,
+            prioritize_expiring: true,
+            verify_youtube: false,
+            youtube: &yt,
+        },
+    )
+    .await;
+    let menu = &verified.menus[0];
+    // 못 먹는 재료에 걸리는 양념만 남고, 다른 비기본 양념(유자청)은 예전처럼 빠진다
+    assert!(menu.pantry_seasonings.iter().any(|s| s == "땅콩버터"));
+    assert!(!menu.pantry_seasonings.iter().any(|s| s == "유자청"));
+    assert_eq!(
+        excluded_hit(menu, &inv, &excluded).map(String::from),
+        Some("땅콩".to_string())
+    );
 }

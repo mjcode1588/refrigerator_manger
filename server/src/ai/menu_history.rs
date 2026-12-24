@@ -249,9 +249,13 @@ pub fn excluded_hit<'a>(
     }
     names.extend(menu.missing_ingredients.iter().map(|m| m.name.as_str()));
     names.extend(menu.pantry_seasonings.iter().map(String::as_str));
+    // Phase 192: 메뉴 이름도 본다(재료 목록에 빠져 있어도 `새우볶음밥`은 뺀다)
     excluded
         .iter()
-        .find(|ex| names.iter().any(|n| ingredient_match::avoid_hit(ex, n)))
+        .find(|ex| {
+            names.iter().any(|n| ingredient_match::avoid_hit(ex, n))
+                || ingredient_match::avoid_hit_title(ex, &menu.title)
+        })
         .map(String::as_str)
 }
 
@@ -788,6 +792,10 @@ mod tests {
         // 끝 일치(고추 ↔ 청양고추), 양념
         assert_eq!(excluded_hit(&menu, &inv, &ex(&["고추"])), Some("고추"));
         assert_eq!(excluded_hit(&menu, &inv, &ex(&["간장"])), Some("간장"));
+        // Phase 192: 그 재료로 만든 것(금지 쌍이어도)과 메뉴 이름
+        menu.missing_ingredients = vec![MissingIngredient::named("새우젓")];
+        assert_eq!(excluded_hit(&menu, &inv, &ex(&["새우"])), Some("새우"));
+        assert_eq!(excluded_hit(&menu, &inv, &ex(&["제육"])), Some("제육"));
         // 금지 쌍: 파 ≠ 양파, 된장 ≠ 간장
         menu.missing_ingredients = vec![MissingIngredient::named("양파")];
         assert_eq!(excluded_hit(&menu, &inv, &ex(&["파", "된장"])), None);

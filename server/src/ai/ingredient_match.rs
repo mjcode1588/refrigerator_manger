@@ -282,14 +282,31 @@ pub fn avoid_hit(avoid: &str, name: &str) -> bool {
     if match_score(avoid, name).is_some() {
         return true;
     }
-    let a = normalize(avoid).full;
-    let n = normalize(name).full;
-    if a.is_empty() || n.is_empty() || is_denied(&a, &n) {
+    avoid_contains(&normalize(avoid).full, &normalize(name).full)
+}
+
+/// Phase 192: 못 먹는 말을 품지만 그 재료로 만든 것은 아닌 이름 (`버터` ↔ `땅콩버터`).
+pub const AVOID_SAFE_PAIRS: [(&str, &str); 1] = [("버터", "땅콩버터")];
+
+/// Phase 192: `text`(정리된 이름, 공백 없음)가 못 먹는 재료나 동의어(2글자 이상)를 품는지. 금지 쌍은 보지 않는다 —
+/// 금지 쌍은 냉장고 품목으로 서로 다르다는 뜻(`새우` ≠ `새우젓`)이지, 그 재료를 피하는 사람에게 안전하다는 뜻이 아니다.
+pub fn avoid_contains(avoid: &str, text: &str) -> bool {
+    if avoid.is_empty() || text.is_empty() {
         return false;
     }
-    synonyms_of(&a)
-        .into_iter()
-        .any(|s| char_len(s) >= 2 && n.contains(s))
+    synonyms_of(avoid).into_iter().any(|s| {
+        char_len(s) >= 2
+            && text.contains(s)
+            && !AVOID_SAFE_PAIRS
+                .iter()
+                .any(|(x, y)| s == *x && text.contains(y))
+    })
+}
+
+/// Phase 192: 메뉴 이름이 못 먹는 재료를 가리킨다 (`새우볶음밥`).
+pub fn avoid_hit_title(avoid: &str, title: &str) -> bool {
+    let compact: String = title.split_whitespace().collect();
+    avoid_contains(&normalize(avoid).full, &compact)
 }
 
 /// LLM 이 준 `matched_item_id` 확인용 느슨한 일치: 점수가 있거나, 금지 쌍이 아니면서 흔한 말(`고기` 등)이
@@ -543,6 +560,21 @@ mod tests {
         assert!(avoid_hit("돼지고기", "삼겹살"));
         assert!(!avoid_hit("파", "양파"));
         assert!(!avoid_hit("간장", "된장"));
+        // Phase 192: 금지 쌍(냉장고 품목으로는 다른 재료)이어도 그 재료로 만든 것은 못 먹는 재료다
+        for (avoid, name) in [
+            ("새우", "새우젓"),
+            ("두부", "순두부"),
+            ("김치", "총각김치"),
+            ("멸치", "멸치액젓"),
+            ("치즈", "크림치즈"),
+            ("오징어", "오징어채"),
+        ] {
+            assert!(avoid_hit(avoid, name), "{avoid} / {name}");
+        }
+        assert!(!avoid_hit("버터", "땅콩버터"));
+        assert!(avoid_hit_title("새우", "새우 볶음밥"));
+        assert!(!avoid_hit_title("파", "양파 볶음"));
+        assert!(!avoid_hit_title("버터", "땅콩버터 토스트"));
         assert!(!avoid_hit("버터", "땅콩버터"));
         assert!(!avoid_hit("무", "나무젓가락"));
     }

@@ -689,3 +689,49 @@ def test_worker_old_request_without_history_still_works(worker: dict[str, Any]) 
     assert "최근 추천한 메뉴(피하기)" not in worker["prompts"][0]
     titles = [m["title"] for m in res.json()["output"]["menus"]]
     assert titles == ["두부조림", "양파두부국"]
+
+
+def test_phase192_avoid_filter_covers_derived_products_seasonings_and_titles() -> None:
+    # 금지 쌍(냉장고 품목으로는 다른 재료)이어도 그 재료로 만든 것은 못 먹는 재료다
+    for avoid, name in [
+        ("새우", "새우젓"),
+        ("두부", "순두부"),
+        ("김치", "총각김치"),
+        ("멸치", "멸치액젓"),
+        ("치즈", "크림치즈"),
+        ("오징어", "오징어채"),
+    ]:
+        assert im.avoid_hit(avoid, name), (avoid, name)
+    assert not im.avoid_hit("버터", "땅콩버터")
+    assert im.avoid_hit_title("새우", "새우 볶음밥")
+    assert not im.avoid_hit_title("파", "양파 볶음")
+    assert not im.avoid_hit_title("버터", "땅콩버터 토스트")
+
+    inv = [_row(1, "두부", 2), _row(2, "배추", 3)]
+    raw = MenuRecommendationAgentOutput(
+        menus=[
+            # 기본 양념이 아닌 양념(화면에서는 빠짐)에 못 먹는 재료
+            _menu(
+                "두부 고소한 무침",
+                available_ingredients=[AvailableIngredient(name="두부")],
+                pantry_seasonings=["간장", "땅콩버터"],
+            ),
+            # 부족 재료가 못 먹는 재료로 만든 것
+            _menu(
+                "배추 겉절이",
+                available_ingredients=[AvailableIngredient(name="배추")],
+                missing_ingredients=[_missing("새우젓")],
+            ),
+            # 재료 목록에는 없고 메뉴 이름에만 있음
+            _menu("새우볶음밥", available_ingredients=[AvailableIngredient(name="두부")]),
+            _menu("두부부침", available_ingredients=[AvailableIngredient(name="두부")]),
+        ]
+    )
+    cands = mg.verify_candidates(raw, inv, selected_ids=[], fridge_only=False)
+    out = mg.policy_filter(cands, inv, avoid=["땅콩", "새우"], fridge_only=False)
+    assert [m.title for m in out["kept_menus"]] == ["두부부침"]
+    assert [(r["title"], r["names"]) for r in out["round_rejections"]] == [
+        ("두부 고소한 무침", ["땅콩"]),
+        ("배추 겉절이", ["새우"]),
+        ("새우볶음밥", ["새우"]),
+    ]
