@@ -32,7 +32,14 @@ class CheckBackupTest(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         fake = self.bin / "systemctl"
-        fake.write_text('#!/usr/bin/env bash\necho "${FAKE_TIMER:-active}"\n')
+        fake.write_text(
+            '#!/usr/bin/env bash\n'
+            'case "$1" in\n'
+            '  is-active) echo "${FAKE_TIMER:-active}" ;;\n'
+            '  is-failed) echo "${FAKE_SERVICE:-inactive}" ;;\n'
+            '  show) echo "${FAKE_SVC_USER:-}" ;;\n'
+            'esac\n'
+        )
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
 
     def tearDown(self):
@@ -75,10 +82,10 @@ class CheckBackupTest(unittest.TestCase):
         self.assertIn("RESULT: backups are healthy.", r.stdout)
         self.assertNotIn("SECRET-TOKEN", r.stdout + r.stderr)
 
-    def test_missing_remote_copy_is_exit_2(self):
+    def test_missing_remote_copy_is_exit_12(self):
         self.backup()
         r = self.run_check()
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 12, r.stdout + r.stderr)
         self.assertIn("off-VM copy is NOT set up", r.stdout)
 
     def test_stale_backup_is_a_problem(self):
@@ -120,6 +127,32 @@ class CheckBackupTest(unittest.TestCase):
         r = self.run_check()
         self.assertEqual(r.returncode, 1)
         self.assertIn("50 hours ago", r.stdout)
+
+    def test_last_nights_failure_is_caught_the_same_morning(self):
+        # 어젯밤 백업이 실패하면 가장 최근 파일은 그 전날 것(약 26시간 전)이다
+        self.backup(age_hours=26)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("26 hours old (limit 25)", r.stdout)
+
+    def test_predeploy_backup_does_not_hide_a_stale_daily_backup(self):
+        self.backup("fridge_pg_20261221_183000.sql.gz", age_hours=50)
+        self.backup("fridge_pg_20261223_100000_predeploy.sql.gz", age_hours=3, verified=False)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("fridge_pg_20261221_183000.sql.gz) is 50 hours old", r.stdout)
+
+    def test_failed_service_is_a_problem(self):
+        self.backup()
+        r = self.run_check(FAKE_SERVICE="failed")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("the last backup run failed", r.stdout)
+
+    def test_unreadable_env_is_a_problem_not_no_database(self):
+        (self.app / "server" / ".env").unlink()
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("cannot read server/.env", r.stdout)
 
     def test_vm_without_local_db_is_ok(self):
         (self.app / "server" / ".env").write_text("COMPOSE_PROFILES=py-ai\n")

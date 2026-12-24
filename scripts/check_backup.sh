@@ -2,15 +2,24 @@
 # Phase 182: DB 백업이 실제로 만들어지고 있는지 VM 에서 확인한다 (.github/workflows/backup-check.yml 이 매일 실행).
 # 아무것도 바꾸지 않는다. 출력은 공개 실행 기록에 남으므로 파일 이름·시간·크기만 적는다.
 #
-# 종료 코드: 0 = 정상(또는 이 VM 에 로컬 DB 가 없음), 1 = 고칠 문제 있음, 2 = VM 밖 복사만 설정되지 않음
-# 환경 변수(테스트용): BACKUP_DIR, APP_DIR, OCI_BACKUP_PAR_FILE, MAX_BACKUP_AGE_HOURS(30), MAX_VERIFIED_AGE_DAYS(4)
+# 종료 코드: 0 = 정상(또는 이 VM 에 로컬 DB 가 없음), 1 = 고칠 문제 있음, 12 = VM 밖 복사만 설정되지 않음
+#   (2 는 bash 자체의 문법·사용법 오류와 겹쳐 쓰지 않는다)
+# 환경 변수(테스트용): BACKUP_DIR, APP_DIR, OCI_BACKUP_PAR_FILE, MAX_BACKUP_AGE_HOURS(25), MAX_VERIFIED_AGE_DAYS(4)
 set -uo pipefail
 
 # 첫 인자: 앱 폴더 (비어 있으면 기본값)
 APP_DIR="${APP_DIR:-${1:-$HOME/refrigerator_manger}}"
-BACKUP_DIR="${BACKUP_DIR:-$HOME/fridge_backups}"
-PAR_FILE="${OCI_BACKUP_PAR_FILE:-$HOME/.config/fridge/oci_backup_par_url}"
-MAX_AGE_HOURS="${MAX_BACKUP_AGE_HOURS:-30}"
+# 백업 폴더와 PAR 파일은 백업 서비스 사용자의 홈에 있다 (접속한 사용자와 다를 수 있음)
+SVC_HOME="$HOME"
+SVC_USER="$(systemctl show -p User --value fridge-db-backup.service 2>/dev/null || true)"
+if [ -n "$SVC_USER" ] && [ "$SVC_USER" != "$(id -un)" ]; then
+  SVC_HOME="$(getent passwd "$SVC_USER" | cut -d: -f6)"
+  SVC_HOME="${SVC_HOME:-$HOME}"
+fi
+BACKUP_DIR="${BACKUP_DIR:-$SVC_HOME/fridge_backups}"
+PAR_FILE="${OCI_BACKUP_PAR_FILE:-$SVC_HOME/.config/fridge/oci_backup_par_url}"
+# 백업은 18:30 UTC, 확인은 20:17 UTC: 어젯밤 백업이 실패했다면 가장 최근 파일은 약 26시간 전 것이다
+MAX_AGE_HOURS="${MAX_BACKUP_AGE_HOURS:-25}"
 MAX_VERIFIED_DAYS="${MAX_VERIFIED_AGE_DAYS:-4}"
 ENV_FILE="$APP_DIR/server/.env"
 NOW="$(date +%s)"
@@ -23,8 +32,15 @@ problem() {
   PROBLEMS=$((PROBLEMS + 1))
 }
 age_hours() { echo $(((NOW - $(stat -c %Y "$1")) / 3600)); }
-newest() { find "$BACKUP_DIR" -maxdepth 1 -type f -name "$1" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-; }
+# 배포 전 백업(*_predeploy*)은 매일 백업이 도는지와 무관하므로 세지 않는다
+newest() { find "$BACKUP_DIR" -maxdepth 1 -type f -name "$1" ! -name '*_predeploy*' -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-; }
 
+# 설정을 읽지 못하면 "로컬 DB 없음"으로 잘못 넘어가지 않게 문제로 알린다
+if [ ! -r "$ENV_FILE" ]; then
+  echo "PROBLEM: cannot read server/.env in the app folder; the app folder setting (OCI_APP_DIR) may be wrong."
+  echo "RESULT: 1 problem(s)."
+  exit 1
+fi
 profiles="$(grep -E '^[[:space:]]*COMPOSE_PROFILES=' "$ENV_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"' \r" || true)"
 if [[ ",$profiles," != *",local-db,"* ]] && [ ! -f "$APP_DIR/server/local_dev.db" ]; then
   ok "this VM has no local database (COMPOSE_PROFILES without local-db); nothing to back up here."
@@ -38,6 +54,14 @@ if command -v systemctl >/dev/null 2>&1; then
   else
     problem "the daily backup timer (fridge-db-backup.timer) is not active; backups are not scheduled."
   fi
+  # 타이머는 서비스가 실패해도 active 로 남는다
+  if [ "$(systemctl is-failed fridge-db-backup.service 2>/dev/null)" = "failed" ]; then
+    problem "the last backup run failed (backup, off-VM upload or restore check); see backup.log on the VM."
+  fi
+fi
+
+if [ ! -r "$BACKUP_DIR" ] && [ -e "$SVC_HOME" ] && [ "$SVC_HOME" != "$HOME" ]; then
+  problem "cannot read the backup folder of user ${SVC_USER}; run this check as that user."
 fi
 
 # 2) 가장 최근 백업
@@ -104,6 +128,6 @@ if [ "$PROBLEMS" -gt 0 ]; then
 fi
 if [ "$REMOTE_MISSING" = 1 ]; then
   echo "RESULT: local backups are fine, but there is no off-VM copy."
-  exit 2
+  exit 12
 fi
 echo "RESULT: backups are healthy."

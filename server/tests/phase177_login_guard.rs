@@ -169,3 +169,40 @@ async fn known_address_can_change_password_while_locked_by_a_stranger() {
         200
     );
 }
+
+/// Phase 183: 쓰던 주소를 여러 개 만들어도(훔친 토큰으로 갱신) 전체 시도 수는 계정 상한의 3배에서 멈춘다.
+#[tokio::test]
+async fn known_addresses_share_an_account_wide_ceiling() {
+    let app = setup().await;
+    let mut tokens = login_from(&app, HOME, PASSWORD).await.json();
+    let mut wrong = 0;
+    let mut blocked_early = false;
+    for i in 0..6 {
+        let address = format!("192.0.2.{}", 10 + i);
+        let refreshed = post_from(
+            &app,
+            &address,
+            "refresh",
+            json!({"refresh_token": tokens["refresh_token"]}),
+        )
+        .await;
+        assert_eq!(refreshed.status, 200, "{}", refreshed.text());
+        tokens = refreshed.json();
+        for _ in 0..2 {
+            match login_from(&app, &address, "wrong-password").await.status {
+                401 => wrong += 1,
+                429 => blocked_early = true,
+                other => panic!("unexpected status {other}"),
+            }
+        }
+    }
+    // 주소마다 2번씩(주소 상한 3 미만)만 틀렸는데도 9번(3 × 3)에서 막힌다
+    assert_eq!(wrong, 9);
+    assert!(blocked_early);
+    // 다른 쓰던 주소에서 맞는 비밀번호로도 잠금 시간 동안은 막힌다 (모르는 주소는 계정 잠금만 따른다)
+    assert_eq!(login_from(&app, HOME, PASSWORD).await.status, 429);
+    assert_eq!(
+        login_from(&app, "198.51.100.77", PASSWORD).await.status,
+        200
+    );
+}

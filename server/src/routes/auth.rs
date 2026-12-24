@@ -624,7 +624,29 @@ fn known_address_key(
     state
         .known_addresses
         .contains(user_id, address, tag, now)
-        .then(|| format!("{user_id}:{address}:{tag}"))
+        .then(|| format!("{user_id}:{tag}:{address}"))
+}
+
+/// Phase 183: 쓰던 주소들에서 온 시도를 계정 단위로 한 번 더 세는 키. 주소 키(`사용자:비밀번호표시:주소`)에서 주소를 뗀다.
+/// 훔친 토큰으로 주소를 계속 바꿔 가며 쓰던 주소로 만들어도 전체 시도 수가 늘지 않게 한다.
+fn known_account_key(address_key: &str) -> String {
+    let mut parts = address_key.splitn(3, ':');
+    format!(
+        "{}:{}",
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default()
+    )
+}
+
+/// 쓰던 주소 전체에서 한 잠금 시간 동안 틀릴 수 있는 횟수 = 계정 상한의 이 배수.
+const KNOWN_ADDRESS_TOTAL_FACTOR: i64 = 3;
+
+/// 비밀번호가 맞았을 때 쓰던 주소의 횟수(주소·계정 단위)를 지운다.
+fn clear_known_attempts(state: &AppState, known_key: Option<&str>) {
+    if let Some(key) = known_key {
+        state.known_address_logins.clear(key);
+        state.known_address_logins.clear(&known_account_key(key));
+    }
 }
 
 /// 비밀번호 시도 하나를 센다: 쓰던 주소면 그 주소의 횟수로, 아니면 계정 횟수로. 잠겨 있으면 429.
@@ -634,18 +656,23 @@ async fn count_attempt(
     known_key: Option<&str>,
     now: DateTime<Utc>,
 ) -> AppResult<()> {
-    match known_key {
-        Some(key) => state
-            .known_address_logins
-            .count(
-                key,
-                state.settings.auth_max_failed_attempts,
-                Duration::minutes(state.settings.auth_lockout_minutes),
+    let Some(key) = known_key else {
+        return count_password_attempt(state, user_id).await;
+    };
+    let max = state.settings.auth_max_failed_attempts;
+    let lockout = Duration::minutes(state.settings.auth_lockout_minutes);
+    let attempts = &state.known_address_logins;
+    attempts
+        .count(key, max, lockout, now)
+        .and_then(|()| {
+            attempts.count(
+                &known_account_key(key),
+                max * KNOWN_ADDRESS_TOTAL_FACTOR,
+                lockout,
                 now,
             )
-            .map_err(|until| account_locked_error(Some(until), now)),
-        None => count_password_attempt(state, user_id).await,
-    }
+        })
+        .map_err(|until| account_locked_error(Some(until), now))
 }
 
 /// `POST /auth/login` — 아이디/비밀번호 로그인 (연속 실패 시 계정 잠금).
@@ -715,9 +742,7 @@ async fn login(
     }
     let tokens = issue_tokens(&mut tx, &state, &user).await?;
     tx.commit().await?;
-    if let Some(key) = &known_key {
-        state.known_address_logins.clear(key);
-    }
+    clear_known_attempts(&state, known_key.as_deref());
     state
         .known_addresses
         .remember(user.id, &address, &tag, utc_now());
@@ -1088,11 +1113,12 @@ async fn change_password(
         &credential_tag(Some(&stored_hash)),
         utc_now(),
     );
+    // 해시 차례를 먼저 받는다: 서버가 바빠 503 으로 끝난 요청이 시도로 세어지지 않게 (로그인과 같은 순서)
+    let permit = acquire_hash_permit(&state).await?;
     match known_key.as_deref() {
         Some(key) => count_attempt(&state, user.id, Some(key), utc_now()).await?,
         None => ensure_not_locked(&state, user.id).await?,
     }
-    let permit = acquire_hash_permit(&state).await?;
     let current = body.current_password;
     let retried_new = body.new_password.clone();
     let checked_hash = stored_hash.clone();
@@ -1111,9 +1137,7 @@ async fn change_password(
     match check {
         PasswordCheck::Current => {
             // 맞았으므로 위에서 먼저 센 이번 시도를 지운다
-            if let Some(key) = &known_key {
-                state.known_address_logins.clear(key);
-            }
+            clear_known_attempts(&state, known_key.as_deref());
         }
         PasswordCheck::AlreadyChanged => {
             // 이미 바뀐 것으로 본다: 실패로 세지 않고, 로그인 성공처럼 횟수·잠금을 지운 뒤 이 기기용 새 토큰만 준다.
@@ -1126,9 +1150,7 @@ async fn change_password(
             .await?;
             let tokens = issue_tokens(&mut tx, &state, &user).await?;
             tx.commit().await?;
-            if let Some(key) = &known_key {
-                state.known_address_logins.clear(key);
-            }
+            clear_known_attempts(&state, known_key.as_deref());
             return Ok(Json(tokens));
         }
         PasswordCheck::Wrong => {

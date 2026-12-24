@@ -426,3 +426,28 @@ async fn missing_total_token_count_falls_back_to_sum() {
         .unwrap();
     assert_eq!(result.total_tokens, 15);
 }
+
+/// Phase 183: 상한을 넘는 응답 본문은 끝까지 읽지 않고 실패로 처리하되, 토큰은 쓰였을 수 있다고 본다.
+#[tokio::test]
+async fn oversized_llm_responses_are_rejected() {
+    use fridge_server::ai::llm::{HttpOpenAi, LLM_MAX_BODY_BYTES, OpenAiChat};
+    let huge = "x".repeat(LLM_MAX_BODY_BYTES + 1);
+
+    let body = huge.clone();
+    let server =
+        MockServer::start(move |_r, _n| Some((200, "application/json", body.clone()))).await;
+    let s = openai_settings(&server);
+    let outcome = HttpOpenAi { http: local_http() }
+        .invoke_structured(&s, "gpt-5.6-luna", "s", "u")
+        .await;
+    let err = outcome.result.unwrap_err();
+    assert_eq!(err.message, "Response body too large.");
+    assert!(err.may_have_consumed());
+
+    let server =
+        MockServer::start(move |_r, _n| Some((200, "application/json", huge.clone()))).await;
+    let outcome = client(&server, &[]).generate(req("x")).await;
+    let err = outcome.result.unwrap_err();
+    assert!(err.message.contains("(BodyReadError)"), "{}", err.message);
+    assert!(err.may_have_consumed());
+}

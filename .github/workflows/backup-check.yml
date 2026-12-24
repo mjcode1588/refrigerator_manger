@@ -58,7 +58,7 @@ jobs:
             bash -s -- "${OCI_APP_DIR:-}" < scripts/check_backup.sh || STATUS=$?
           case "$STATUS" in
             0) ;;
-            2)
+            12)
               # 월요일(KST) 예약 실행과 수동 실행에서만 실패로 알린다
               if [ "$GITHUB_EVENT_NAME" != "schedule" ] || [ "$(TZ=Asia/Seoul date +%u)" = "1" ]; then
                 echo "::error::DB backups exist only on the VM. Set up the off-VM copy: run the workflow 'Set up OCI Object Storage DB Backup' (docs/04-guides/01-backend-setup.md 6.7)."

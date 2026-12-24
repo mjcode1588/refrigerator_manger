@@ -134,10 +134,8 @@ impl YoutubeApi for HttpYoutube {
         };
         match resp.status().as_u16() {
             200 => {
-                let title = resp
-                    .json::<Value>()
+                let title = read_json_limited(resp)
                     .await
-                    .ok()
                     .and_then(|v| v.get("title").and_then(|t| t.as_str()).map(String::from));
                 (Some(true), title)
             }
@@ -177,7 +175,7 @@ impl YoutubeApi for HttpYoutube {
             );
             return None;
         }
-        let body: Value = resp.json().await.ok()?;
+        let body = read_json_limited(resp).await?;
         for item in body
             .get("items")
             .and_then(|i| i.as_array())
@@ -364,6 +362,17 @@ pub fn normalize_store_brand(brand: &str) -> String {
 
 /// Phase 168: 다이소 응답 상한 (Python 워커 Phase 124 와 같은 256KB).
 pub const DAISO_MAX_BODY_BYTES: usize = 256 * 1024;
+
+/// Phase 183: YouTube 응답(oEmbed·검색) 본문 상한.
+pub const YOUTUBE_MAX_BODY_BYTES: usize = 512 * 1024;
+
+/// 본문을 상한까지만 읽어 JSON 으로 해석한다. 읽기 실패·상한 초과·JSON 아님은 `None`.
+async fn read_json_limited(resp: reqwest::Response) -> Option<Value> {
+    let text = super::worker::read_body_limited(resp, YOUTUBE_MAX_BODY_BYTES)
+        .await
+        .ok()??;
+    serde_json::from_str(&text).ok()
+}
 
 pub struct HttpDaiso {
     pub http: reqwest::Client,

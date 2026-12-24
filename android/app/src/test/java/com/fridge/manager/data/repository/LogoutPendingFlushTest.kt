@@ -210,4 +210,12 @@ class LogoutPendingFlushTest {
         assertEquals(0, vault.storedCount())
         assertEquals(null, vault.sessionUserId())
     }
+
+    /** Phase 183: 로그아웃 도중 끝난 요청이 남긴 이전 계정의 캐시가 다음 로그인에 보이지 않게 한다 */
+    @Test
+    fun `login keeps the cache only for the same recorded user`() {
+        assertEquals(false, shouldClearCacheOnLogin(previousUserId = 7L, userId = 7L))
+        assertEquals(true, shouldClearCacheOnLogin(previousUserId = 7L, userId = 8L))
+        assertEquals(true, shouldClearCacheOnLogin(previousUserId = null, userId = 7L))
+    }
 }

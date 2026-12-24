@@ -344,7 +344,9 @@ class FridgeRepository @Inject constructor(
         // 만료 신호를 처리하기 전에 앱이 종료되면 이전 사용자의 캐시가 남을 수 있다. 다른 사용자면 지우고,
         // 같은 사용자면 남은 대기 체크를 그대로 두어 다음 동기화 때 보낸다.
         val previousUserId = pendingPurchaseVault.sessionUserId()
-        if (previousUserId != null && previousUserId != userId) appDatabase.clearAllTables()
+        // Phase 183: 로그아웃하면 기록한 사용자도 지워져 null 이다. 로그아웃 도중 끝난 요청이 Room 에 다시 쓴
+        // 이전 계정의 품목이 남았을 수 있으므로, 같은 사용자라고 확인된 때만 캐시를 남긴다.
+        if (shouldClearCacheOnLogin(previousUserId, userId)) appDatabase.clearAllTables()
         pendingPurchaseVault.recordSessionUser(userId)
         val restored = pendingPurchaseVault.pendingFor(userId)
         if (restored.isNotEmpty()) {
@@ -1927,3 +1929,9 @@ internal fun AiMenuUsageDto.toAiUsageOverviewDomain() = AiUsageOverview(
         )
     },
 )
+
+/**
+ * Phase 183: 로그인 직후 Room 캐시를 비울지. 이전 세션이 같은 사용자라고 기록돼 있을 때만(세션 만료 뒤 재로그인,
+ * 대기 중인 장보기 체크 보존) 남기고, 다른 사용자이거나 기록이 없으면(직접 로그아웃 뒤·첫 로그인) 비운다.
+ */
+internal fun shouldClearCacheOnLogin(previousUserId: Long?, userId: Long): Boolean = previousUserId != userId

@@ -877,6 +877,7 @@ cd server && cargo test
 
 ### 3.88 백업 매일 확인 (Phase 182, 배포)
 - `scripts/tests/test_check_backup.py`: 임시 폴더와 가짜 `systemctl`로 `check_backup.sh`의 8개 경우 — 정상(PAR 토큰이 출력되지 않음), VM 밖 복사 없음(종료 코드 2), 오래된 백업, 백업 없음·타이머 꺼짐, 손상, 복원 검증 오래됨, 업로드 기록 없음·오래됨, 로컬 DB 없는 VM.
+- Phase 183: 어젯밤 실패(26시간), 배포 전 백업 제외, 서비스 실패, `.env` 읽기 실패 4개 추가(모두 12개). 서버 `phase177_login_guard.rs`에 쓰던 주소 전체 상한, `ai_llm_clients.rs`에 상한을 넘는 LLM 응답 추가.
 - 워크플로(`backup-check.yml`)는 YAML 파싱과 각 단계 `bash -n`만 확인했고, 실제 VM 실행은 머지 뒤 수동 실행으로 확인합니다.
 
 ## 4. 개발 → 배포 → 운영 단계별 테스트 프로세스

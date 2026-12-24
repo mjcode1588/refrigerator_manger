@@ -100,6 +100,8 @@ impl LlmError {
     pub fn may_have_consumed(&self) -> bool {
         match self.type_name.as_str() {
             "OpenAITimeoutError" => true,
+            // Phase 183: 본문이 상한을 넘어 버린 응답도 토큰은 이미 쓰였다
+            "OpenAIConnectionError" => self.message == RESPONSE_TOO_LARGE,
             "GeminiError" => {
                 self.message.contains("(ReadTimeout)") || self.message.contains("(BodyReadError)")
             }
@@ -173,6 +175,10 @@ pub trait OpenAiChat: Send + Sync {
 // ---------------------------------------------------------------------------
 // Phase 112: 전체 마감
 // ---------------------------------------------------------------------------
+
+/// Phase 183: LLM 응답 본문 상한. 메뉴 추천 JSON 은 수십 KB 이고, 검색 근거가 붙어도 수백 KB 를 넘지 않는다.
+pub const LLM_MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+const RESPONSE_TOO_LARGE: &str = "Response body too large.";
 
 pub const DEADLINE_SKIPPED_TYPE: &str = "AIDeadlineSkipped";
 /// 호출마다 남겨 두는 시간. 다음 버킷(Gemini 등)과 결과 저장이 돌 수 있게 한다.
@@ -305,13 +311,17 @@ impl HttpOpenAi {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
-        let text = resp.text().await.map_err(|e| {
-            if e.is_timeout() {
-                LlmError::new("OpenAITimeoutError", "Request timed out.")
-            } else {
-                LlmError::new("OpenAIConnectionError", "Connection error.")
-            }
-        })?;
+        // Phase 183: 응답 본문은 LLM_MAX_BODY_BYTES 까지만 읽는다 (256MB 컨테이너에서 메모리 폭주 방지)
+        let text = super::worker::read_body_limited(resp, LLM_MAX_BODY_BYTES)
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    LlmError::new("OpenAITimeoutError", "Request timed out.")
+                } else {
+                    LlmError::new("OpenAIConnectionError", "Connection error.")
+                }
+            })?
+            .ok_or_else(|| LlmError::new("OpenAIConnectionError", RESPONSE_TOO_LARGE))?;
         Ok((status, retry_after, text))
     }
 }
@@ -824,13 +834,14 @@ impl GeminiClient {
                 if status == 200 {
                     // Phase 85: 본문 읽기 실패를 "JSON 아님"(사용량 0)으로 보지 않고 네트워크 오류로 돌려,
                     // 호출한 쪽이 예약 추정치를 기록하게 한다.
-                    let text = match resp.text().await {
-                        Ok(t) => t,
-                        Err(e) => {
-                            let kind = if e.is_timeout() {
-                                "ReadTimeout"
-                            } else {
-                                "BodyReadError"
+                    // Phase 183: 본문은 LLM_MAX_BODY_BYTES 까지만 읽고, 넘으면 본문 읽기 실패와 같이 처리한다
+                    let read = super::worker::read_body_limited(resp, LLM_MAX_BODY_BYTES).await;
+                    let text = match read {
+                        Ok(Some(t)) => t,
+                        other => {
+                            let kind = match &other {
+                                Err(e) if e.is_timeout() => "ReadTimeout",
+                                _ => "BodyReadError",
                             };
                             last_error = Some(LlmError::gemini(
                                 format!("Gemini network error ({kind})"),
