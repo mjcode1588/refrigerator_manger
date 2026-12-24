@@ -1,6 +1,7 @@
 package com.fridge.manager.ui.main
 
 import com.fridge.manager.core.diagnostics.ServerConnectionState
+import com.fridge.manager.domain.model.ExpiryState
 
 /**
  * Phase 185: 상세 화면의 `남은 양 기록`을 어디에 보낼지. 병(묶음)이 하나만 보이면 그 병에 보낸다 —
@@ -137,4 +138,14 @@ object AppUpdateDismissal {
 object ForceUpdateRecheck {
     fun shouldRecheck(state: ServerConnectionState): Boolean =
         state is ServerConnectionState.Failed && state.isForceUpdate
+}
+
+/** Phase 200: 재고 화면 `임박·만료 N` 칩의 개수 — 범위(장소·카테고리·검색) 안의 임박·당일·만료 품목. */
+object UrgentChipCount {
+    private val URGENT = setOf(ExpiryState.EXPIRED, ExpiryState.TODAY, ExpiryState.EXPIRING_SOON)
+
+    fun isUrgent(state: ExpiryState): Boolean = state in URGENT
+
+    fun <T> count(items: List<T>, inScope: (T) -> Boolean, stateOf: (T) -> ExpiryState): Int =
+        items.count { inScope(it) && isUrgent(stateOf(it)) }
 }

@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.fridge.manager.core.diagnostics.ServerConnectionState
+import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.MenuRating
 
 class Phase184PoliciesTest {
@@ -199,5 +200,20 @@ class Phase184PoliciesTest {
         assertFalse(ForceUpdateRecheck.shouldRecheck(failed(force = false)))
         assertFalse(ForceUpdateRecheck.shouldRecheck(ServerConnectionState.Connected))
         assertFalse(ForceUpdateRecheck.shouldRecheck(ServerConnectionState.Checking()))
+    }
+
+    /** Phase 200: 칩의 숫자는 고른 범위 안에서만 센다 */
+    @Test
+    fun `urgent chip counts only items in the selected scope`() {
+        val items = listOf(
+            1L to ExpiryState.EXPIRED,
+            1L to ExpiryState.SAFE,
+            2L to ExpiryState.TODAY,
+            2L to ExpiryState.EXPIRING_SOON,
+            2L to ExpiryState.NONE,
+        )
+        assertEquals(3, UrgentChipCount.count(items, { true }, { it.second }))
+        assertEquals(1, UrgentChipCount.count(items, { it.first == 1L }, { it.second }))
+        assertEquals(0, UrgentChipCount.count(items, { it.first == 9L }, { it.second }))
     }
 }

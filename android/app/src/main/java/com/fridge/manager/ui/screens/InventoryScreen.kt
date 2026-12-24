@@ -183,6 +183,7 @@ import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.SingleLotConsume
+import com.fridge.manager.ui.main.UrgentChipCount
 import com.fridge.manager.ui.main.LotActionKeys
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
@@ -357,11 +358,6 @@ fun InventoryScreen(
         searchQuery.isNotBlank()
 
     val totalCount = items.size
-    val urgentCount = items.count {
-        it.expiryState == ExpiryState.EXPIRED ||
-            it.expiryState == ExpiryState.TODAY ||
-            it.expiryState == ExpiryState.EXPIRING_SOON
-    }
     val rootLocations = remember(locationsTree, flatLocations) {
         if (locationsTree.isNotEmpty()) locationsTree else flatLocations.filter { it.parentId == null }
     }
@@ -406,6 +402,19 @@ fun InventoryScreen(
             // Phase 110: 이름순은 NFC + 한국어 정렬 규칙, 같으면 id. 기한순의 같은 기한도 같은 규칙
             InventoryItemOrder.sort(list, sortByName)
         }
+    }
+    // Phase 200: `임박·만료 N` 은 지금 고른 장소·카테고리·검색 안에서 센다(칩을 눌렀을 때 보이는 줄 수와 같게).
+    // 예전에는 전체 기준이라 장소를 고른 채 누르면 숫자와 목록이 달랐다.
+    val urgentCount = remember(items, searchQuery, selectedCategory, allowedLocationIds) {
+        UrgentChipCount.count(
+            items = items,
+            inScope = { item ->
+                InventorySearch.matches(searchQuery, item.name, item.memo) &&
+                    (selectedCategory == null || item.category == selectedCategory) &&
+                    (allowedLocationIds == null || item.locationId in allowedLocationIds)
+            },
+            stateOf = { it.expiryState },
+        )
     }
     // Phase 172: 접은 장소(가구를 바꾸면 모두 펼침). 회전·복원에도 유지한다
     var collapsedSections by rememberSaveable(currentHouseholdId) { mutableStateOf(emptyList<String>()) }
