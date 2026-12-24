@@ -531,6 +531,11 @@ class MainViewModel @Inject constructor(
      */
     fun onAppStart() {
         kstToday.refresh()
+        // Phase 199: 강제 업데이트 창은 연결 화면의 `다시 연결하기`를 가린다. 화면에 돌아올 때 다시 확인해,
+        // 업데이트했거나 서버의 최소 버전이 내려갔으면 창과 연결 화면이 스스로 풀리게 한다.
+        if (ForceUpdateRecheck.shouldRecheck(_serverConnectionState.value)) {
+            checkServerConnectionOnLaunch()
+        }
         // Phase 120: 보이지 않는 동안 연결이 돌아왔으면 다시 연결 동기화를 한 번 실행한다
         if (reconnectSyncGate.onStart()) {
             viewModelScope.launch { runReconnectSync() }

@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.core.diagnostics.ServerConnectionState
+
 /**
  * Phase 185: 상세 화면의 `남은 양 기록`을 어디에 보낼지. 병(묶음)이 하나만 보이면 그 병에 보낸다 —
  * 품목 전체로 보내면 서버가 모든 병의 합에서 빼므로 이 기기가 아직 모르는 새 병까지 줄어든다.
@@ -129,4 +131,10 @@ object PinnedAttemptGuard {
 object AppUpdateDismissal {
     fun shouldShow(isForceUpdate: Boolean, latestVersionCode: Int, dismissedVersionCode: Int?): Boolean =
         isForceUpdate || dismissedVersionCode == null || latestVersionCode > dismissedVersionCode
+}
+
+/** Phase 199: 강제 업데이트로 막힌 연결 화면은 앱이 다시 보일 때마다 서버를 다시 확인한다. */
+object ForceUpdateRecheck {
+    fun shouldRecheck(state: ServerConnectionState): Boolean =
+        state is ServerConnectionState.Failed && state.isForceUpdate
 }

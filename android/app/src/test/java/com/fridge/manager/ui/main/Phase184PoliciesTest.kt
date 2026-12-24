@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.fridge.manager.core.diagnostics.ServerConnectionState
 import com.fridge.manager.domain.model.MenuRating
 
 class Phase184PoliciesTest {
@@ -185,5 +186,18 @@ class Phase184PoliciesTest {
         assertFalse(AppUpdateDismissal.shouldShow(false, 50, dismissedVersionCode = 50))
         assertTrue(AppUpdateDismissal.shouldShow(false, 51, dismissedVersionCode = 50))
         assertTrue(AppUpdateDismissal.shouldShow(true, 50, dismissedVersionCode = 50))
+    }
+
+    /** Phase 199 */
+    @Test
+    fun `force update gate is rechecked when the app returns`() {
+        fun failed(force: Boolean) = ServerConnectionState.Failed(
+            badge = "b", title = "t", detail = "d", logPreview = "", isMaintenance = false,
+            attempt = 1, isForceUpdate = force,
+        )
+        assertTrue(ForceUpdateRecheck.shouldRecheck(failed(force = true)))
+        assertFalse(ForceUpdateRecheck.shouldRecheck(failed(force = false)))
+        assertFalse(ForceUpdateRecheck.shouldRecheck(ServerConnectionState.Connected))
+        assertFalse(ForceUpdateRecheck.shouldRecheck(ServerConnectionState.Checking()))
     }
 }
