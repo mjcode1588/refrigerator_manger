@@ -2504,12 +2504,18 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 확인: 테스트 단계(체크아웃·Python·Java·Gradle·캐시·산출물·uv)는 PR 검사로, 이미지 빌드(`docker/*`)와 APK 배포는 머지 뒤 실제 배포로 확인. 배포가 실패하면 운영은 이전 상태로 남고 이 커밋을 되돌림.
 - 그대로 둔 것: `Swatinem/rust-cache`·`dtolnay/rust-toolchain`·`r0adkll/upload-google-play`·`reactivecircus/android-emulator-runner`(Dependabot 제안에 없음)
 
+### Phase 203: AI 워커 `wcmatch` 취약점 (AI 워커)
+2026-12-24 Phase 202의 PR 검사에서 주간 취약점 검사(Phase 176)가 새로 알려진 취약점을 잡음.
+- [x] **`wcmatch` 12.0.4 → 13.0.2**: `CVE-2026-141598`(`**`가 여러 번 든 패턴에 긴 경로를 맞출 때 CPU를 오래 씀). `deepagents`가 끌어오는 라이브러리이고, 워커는 사용자 입력을 경로 패턴에 넣지 않아 직접 영향은 낮음
+  - 결과: `uv.lock`만 갱신(`bracex` 3.4 추가). `pip-audit` 0건, 워커 `pytest` 500개 통과.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-24**: **Phase 203 구현** — AI 워커의 `wcmatch` 취약점(`CVE-2026-141598`) 수정 버전으로 갱신. (`legacy/fastapi-server/uv.lock`)
 - **2026-12-24**: **Phase 202 구현** — GitHub 액션 10개를 새 버전의 커밋으로 고정(Dependabot PR #21 내용 + 이후 추가한 워크플로). (`.github/workflows/*.yml`)
 - **2026-12-24**: **Phase 201 구현** — 가족 구성원 화면에 `초대 코드로 다른 가구 참여` 추가(이미 가구가 있어도 가족의 가구에 합류). (`HouseholdMembersScreen.kt`, `MainViewModel.kt`, `Phase184Policies.kt`)
 - **2026-12-24**: **Phase 200 구현** — 재고 화면 `임박·만료 N` 칩의 숫자를 고른 장소·카테고리·검색 기준으로. (`InventoryScreen.kt`, `Phase184Policies.kt`)
