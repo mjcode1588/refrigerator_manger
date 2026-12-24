@@ -49,6 +49,8 @@ class IngredientRules:
     # Phase 150: (type, suffixes, contains) in table order, and the fallback type
     dish_types: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = ()
     dish_type_other: str = "기타"
+    # Phase 196: 못 먹는 재료 묶음 말·한 글자 재료 → 구체적인 이름들
+    avoid_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 def load_rules_json() -> dict[str, Any]:
@@ -76,6 +78,7 @@ def rules() -> IngredientRules:
             (d["type"], tuple(d["suffixes"]), tuple(d["contains"])) for d in raw["dish_types"]
         ),
         dish_type_other=raw["dish_type_other"],
+        avoid_groups=tuple((g, tuple(names)) for g, names in raw.get("avoid_groups", [])),
     )
 
 
@@ -227,6 +230,8 @@ AVOID_SAFE_PAIRS: tuple[tuple[str, str], ...] = (
     ("버터", "땅콩버터"),
     ("배추", "양배추"),
     ("고추", "고추냉이"),
+    # Phase 196: `밀` 을 피할 때 넓히는 `국수` 에 쌀국수는 넣지 않는다
+    ("국수", "쌀국수"),
 )
 # Phase 195: 사이시옷으로 글자가 달라지는 말 (`고추` → `고춧가루`).
 AVOID_SPELLING_VARIANTS: tuple[tuple[str, str], ...] = (("고춧", "고추"),)
@@ -255,19 +260,45 @@ def avoid_contains(avoid: str, text: str) -> bool:
     return False
 
 
+def avoid_terms(avoid: str) -> tuple[str, ...]:
+    """Phase 196: the avoided name plus what it stands for when it is a group word
+    (`유제품` → 우유·치즈·버터…) or a one-character ingredient the containment rule cannot use
+    (`게` → 꽃게·게살·게장…). Compared after normalisation and synonym mapping."""
+    key = canonical(normalize(avoid).full)
+    for group, names in rules().avoid_groups:
+        if key and canonical(normalize(group).full) == key:
+            return (avoid, *names)
+    return (avoid,)
+
+
+def _avoid_safe(avoid: str, text: str) -> bool:
+    """A safe pair applies: the name holds the avoided word but is a different food."""
+    words = _synonyms_of(avoid)
+    return any(x in words and y in text for x, y in AVOID_SAFE_PAIRS)
+
+
+def _avoid_hit_one(avoid: str, name: str) -> bool:
+    a = normalize(avoid).full
+    n = normalize(name).full
+    if _avoid_safe(a, n):
+        return False
+    if match_score(avoid, name) is not None:
+        return True
+    return avoid_contains(a, n)
+
+
 def avoid_hit(avoid: str, name: str) -> bool:
     """Avoid-ingredient check: a score, or the name contains the avoided name (2+ chars,
     synonyms included). Phase 192: products made from the ingredient count even when a deny
-    pair separates them for fridge matching (`새우젓`, `순두부`, `크림치즈`)."""
-    if match_score(avoid, name) is not None:
-        return True
-    return avoid_contains(normalize(avoid).full, normalize(name).full)
+    pair separates them for fridge matching (`새우젓`, `순두부`, `크림치즈`).
+    Phase 196: group words and one-character ingredients are expanded first (`avoid_terms`)."""
+    return any(_avoid_hit_one(term, name) for term in avoid_terms(avoid))
 
 
 def avoid_hit_title(avoid: str, title: str) -> bool:
     """Phase 192: the menu title names the avoided ingredient (`새우볶음밥`)."""
-    cleaned = _TITLE_NON_INGREDIENT_RE.sub(" ", title)
-    return avoid_contains(normalize(avoid).full, "".join(cleaned.split()))
+    compact = "".join(_TITLE_NON_INGREDIENT_RE.sub(" ", title).split())
+    return any(avoid_contains(normalize(term).full, compact) for term in avoid_terms(avoid))
 
 
 def _llm_id_blocked(required: str, inventory: NormalizedName) -> bool:

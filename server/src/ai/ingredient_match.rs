@@ -58,6 +58,9 @@ pub struct IngredientRules {
     pub dish_types: Vec<DishTypeRule>,
     /// Phase 150: 어느 규칙에도 맞지 않는 메뉴 종류 (`기타`).
     pub dish_type_other: String,
+    /// Phase 196: 못 먹는 재료 묶음 말·한 글자 재료 → 구체적인 이름들 (못 먹는 재료 확인에만 쓴다).
+    #[serde(default)]
+    pub avoid_groups: Vec<(String, Vec<String>)>,
 }
 
 /// Phase 150: 메뉴 종류 규칙 하나.
@@ -279,18 +282,48 @@ pub fn match_score(required: &str, inventory: &str) -> Option<u8> {
 /// 아니면 `true` (`땅콩` ↔ `땅콩버터`, `새우` ↔ `새우깡`). 매칭 오판 수정으로 앞·끝 일치가 좁아져도 "이 재료로
 /// 만든 재료"는 계속 뺀다.
 pub fn avoid_hit(avoid: &str, name: &str) -> bool {
-    if match_score(avoid, name).is_some() {
-        return true;
+    let n = normalize(name).full;
+    avoid_terms(avoid).into_iter().any(|term| {
+        let a = normalize(term).full;
+        // 예외 쌍: 못 먹는 말을 품지만 다른 음식이다 (`국수` ↔ `쌀국수`)
+        let words = synonyms_of(&a);
+        if AVOID_SAFE_PAIRS
+            .iter()
+            .any(|(x, y)| words.contains(x) && n.contains(y))
+        {
+            return false;
+        }
+        match_score(term, name).is_some() || avoid_contains(&a, &n)
+    })
+}
+
+/// Phase 196: 못 먹는 재료와, 그것이 묶음 말(`유제품` → 우유·치즈·버터…)이거나 포함 규칙을 쓸 수 없는 한 글자
+/// 재료(`게` → 꽃게·게살·게장…)일 때 가리키는 이름들. 정리·동의어 맞춤 뒤 비교한다.
+pub fn avoid_terms(avoid: &str) -> Vec<&str> {
+    let full = normalize(avoid).full;
+    let key = canonical(&full);
+    let mut terms = vec![avoid];
+    if key.is_empty() {
+        return terms;
     }
-    avoid_contains(&normalize(avoid).full, &normalize(name).full)
+    if let Some((_, names)) = rules()
+        .avoid_groups
+        .iter()
+        .find(|(group, _)| canonical(&normalize(group).full) == key)
+    {
+        terms.extend(names.iter().map(String::as_str));
+    }
+    terms
 }
 
 /// Phase 192: 못 먹는 말을 품지만 그 재료로 만든 것은 아닌 이름 (`버터` ↔ `땅콩버터`).
 /// Phase 195: `배추` ↔ `양배추`(다른 채소), `고추` ↔ `고추냉이`(와사비).
-pub const AVOID_SAFE_PAIRS: [(&str, &str); 3] = [
+pub const AVOID_SAFE_PAIRS: [(&str, &str); 4] = [
     ("버터", "땅콩버터"),
     ("배추", "양배추"),
     ("고추", "고추냉이"),
+    // Phase 196: `밀` 을 피할 때 넓히는 `국수` 에 쌀국수는 넣지 않는다
+    ("국수", "쌀국수"),
 ];
 /// Phase 195: 사이시옷으로 글자가 달라지는 말 (`고추` → `고춧가루`).
 pub const AVOID_SPELLING_VARIANTS: [(&str, &str); 1] = [("고춧", "고추")];
@@ -326,7 +359,9 @@ pub fn avoid_contains(avoid: &str, text: &str) -> bool {
 pub fn avoid_hit_title(avoid: &str, title: &str) -> bool {
     let cleaned = TITLE_NON_INGREDIENT_RE.replace_all(title, " ");
     let compact: String = cleaned.split_whitespace().collect();
-    avoid_contains(&normalize(avoid).full, &compact)
+    avoid_terms(avoid)
+        .into_iter()
+        .any(|term| avoid_contains(&normalize(term).full, &compact))
 }
 
 /// LLM 이 준 `matched_item_id` 확인용 느슨한 일치: 점수가 있거나, 금지 쌍이 아니면서 흔한 말(`고기` 등)이
@@ -670,6 +705,46 @@ mod tests {
         assert!(avoid_hit_title("오리", "오리불고기"));
         assert!(!avoid_hit_title("감자", "감자탕"));
         assert!(!avoid_hit_title("배추", "양배추 볶음"));
+        // Phase 196: 묶음 말과 한 글자 재료를 구체적인 이름으로 넓혀 확인한다
+        for (avoid, name) in [
+            ("유제품", "우유"),
+            ("유제품", "크림치즈"),
+            ("견과류", "호두"),
+            ("갑각류", "칵테일새우"),
+            ("해산물", "오징어"),
+            ("게", "꽃게"),
+            ("게", "게맛살"),
+            ("굴", "굴소스"),
+            ("깨", "참깨"),
+            ("콩", "두부"),
+            ("콩", "콩나물"),
+            ("밀", "밀가루"),
+            ("밀", "소면"),
+            ("닭", "닭가슴살"),
+            ("돼지고기", "베이컨"),
+            ("달걀", "마요네즈"),
+            ("매운 것", "고추장"),
+        ] {
+            assert!(avoid_hit(avoid, name), "{avoid} / {name}");
+        }
+        for (avoid, name) in [
+            ("유제품", "두유"),
+            ("유제품", "땅콩버터"),
+            ("게", "계란"),
+            ("굴", "동굴"),
+            ("깨", "깻잎"),
+            ("콩", "땅콩"),
+            ("콩", "간장"),
+            ("밀", "쌀국수"),
+            ("해산물", "미역"),
+            ("돼지고기", "햄버거"),
+        ] {
+            assert!(!avoid_hit(avoid, name), "{avoid} / {name}");
+        }
+        assert!(avoid_hit_title("닭", "닭갈비"));
+        assert!(avoid_hit_title("게", "꽃게탕"));
+        assert!(!avoid_hit_title("게", "계란말이"));
+        assert!(avoid_hit_title("유제품", "크림 파스타"));
         for (required, fridge) in [
             ("호박", "애호박"),
             ("우유", "서울우유 1L"),

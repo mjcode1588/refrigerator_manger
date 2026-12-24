@@ -808,3 +808,26 @@ def test_phase195_form_words_safe_pairs_and_titles() -> None:
     assert im.avoid_hit_title("오리", "오리불고기")
     assert not im.avoid_hit_title("감자", "감자탕")
     assert not im.avoid_hit_title("배추", "양배추 볶음")
+
+
+def test_phase196_avoid_group_words_and_one_character_ingredients() -> None:
+    hits = [
+        ("유제품", "우유"), ("유제품", "크림치즈"), ("견과류", "호두"), ("갑각류", "칵테일새우"),
+        ("해산물", "오징어"), ("게", "꽃게"), ("게", "게맛살"), ("굴", "굴소스"), ("깨", "참깨"),
+        ("콩", "두부"), ("콩", "콩나물"), ("밀", "밀가루"), ("밀", "소면"), ("닭", "닭가슴살"),
+        ("돼지고기", "베이컨"), ("달걀", "마요네즈"), ("매운 것", "고추장"),
+    ]
+    for avoid, name in hits:
+        assert im.avoid_hit(avoid, name), (avoid, name)
+    misses = [
+        ("유제품", "두유"), ("유제품", "땅콩버터"), ("게", "계란"), ("굴", "동굴"),
+        ("깨", "깻잎"), ("콩", "땅콩"), ("콩", "간장"), ("밀", "쌀국수"), ("해산물", "미역"),
+        ("돼지고기", "햄버거"),
+    ]
+    for avoid, name in misses:
+        assert not im.avoid_hit(avoid, name), (avoid, name)
+    assert im.avoid_hit_title("닭", "닭갈비")
+    assert im.avoid_hit_title("게", "꽃게탕")
+    assert not im.avoid_hit_title("게", "계란말이")
+    assert im.avoid_hit_title("유제품", "크림 파스타")
+    assert im.avoid_terms("새우") == ("새우",)
