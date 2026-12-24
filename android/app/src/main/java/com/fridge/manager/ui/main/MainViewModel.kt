@@ -1172,7 +1172,10 @@ class MainViewModel @Inject constructor(
         refreshAll(force = false, showIndicator = false)
     }
 
-    private suspend fun ensureNotificationScheduleSynced() {
+    // Phase 205: 설정을 빠르게 두 번 바꾸면 먼저 시작한 예약이 나중에 끝나 옛 시각으로 남을 수 있어 차례로 처리한다
+    private val notificationScheduleMutex = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun ensureNotificationScheduleSynced() = notificationScheduleMutex.withLock {
         val settings = notificationPreferences.getSettings()
         if (settings.enabled) {
             // Phase 52: 예약 시각이 그대로면 KEEP, 바뀌었을 때만 다시 예약

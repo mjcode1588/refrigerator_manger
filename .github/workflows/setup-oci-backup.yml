@@ -80,12 +80,14 @@ jobs:
           RETENTION_DAYS: ${{ inputs.retention_days }}
         run: |
           ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
-            bash -s -- "${OCI_APP_DIR:-}" "${FORCE_NEW_PAR}" "${RETENTION_DAYS}" "$([ -n "${OCI_BACKUP_PAR_URL:-}" ] && echo secret || echo none)" <<'EOF'
+            bash -s -- "${OCI_APP_DIR:--}" "${FORCE_NEW_PAR}" "${RETENTION_DAYS}" "$([ -n "${OCI_BACKUP_PAR_URL:-}" ] && echo secret || echo none)" <<'EOF'
           set -euo pipefail
           # Phase 103: 앞 단계에서 올린 PAR 파일은 중간에 끝나도(오류·exit) 지운다.
           # EXIT 트랩이라 스크립트가 끝날 때만 실행되고, 아래 2-a) 의 install 이 먼저 읽는다.
           trap 'rm -f /tmp/fridge_oci_par_url' EXIT
-          APP_DIR="${1:-$HOME/refrigerator_manger}"
+          # Phase 205: ssh 는 빈 인자를 없애므로 비어 있으면 `-` 를 보낸다
+          APP_DIR="${1:--}"
+          [ "$APP_DIR" = "-" ] && APP_DIR="$HOME/refrigerator_manger"
           APP_DIR="${APP_DIR/#\$HOME/$HOME}"
           APP_DIR="${APP_DIR/#\~/$HOME}"
           FORCE="${2:-false}"
@@ -135,15 +137,18 @@ jobs:
 
           # 3) 백업 1회 실행 후 이번 실행의 업로드 로그 확인
           LOG="$SVC_HOME/fridge_backups/backup.log"
-          BEFORE=$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)
+          # Phase 205: 백업 폴더는 서비스 사용자만 읽는다. 리디렉션을 sudo 안에서 열어야 한다
+          # (밖에서 열면 실패해 0 이 되고, 아래에서 로그 전체를 공개 실행 기록에 찍는다).
+          log_lines() { $SUDO sh -c 'wc -l < "$1"' _ "$LOG" 2>/dev/null || echo 0; }
+          BEFORE=$(log_lines)
           if ! sudo -n systemctl start fridge-db-backup.service </dev/null; then
             # Phase 57: 서비스가 실행 전에 backup.log 를 backup.log.1 로 넘겼으면(5MB 초과) 새 파일 처음부터 읽는다
-            if [ "$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)" -lt "$BEFORE" ]; then BEFORE=0; fi
+            if [ "$(log_lines)" -lt "$BEFORE" ]; then BEFORE=0; fi
             echo "::error::fridge-db-backup.service failed" >&2
             $SUDO tail -n +"$((BEFORE + 1))" "$LOG" 2>/dev/null || true
             exit 1
           fi
-          if [ "$($SUDO wc -l < "$LOG" 2>/dev/null || echo 0)" -lt "$BEFORE" ]; then BEFORE=0; fi
+          if [ "$(log_lines)" -lt "$BEFORE" ]; then BEFORE=0; fi
           NEW=$($SUDO tail -n +"$((BEFORE + 1))" "$LOG")
           printf '%s\n' "$NEW"
           if ! printf '%s\n' "$NEW" | grep -q "Uploaded to OCI Object Storage"; then

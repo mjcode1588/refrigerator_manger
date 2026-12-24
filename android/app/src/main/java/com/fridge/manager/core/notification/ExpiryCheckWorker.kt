@@ -106,6 +106,10 @@ class ExpiryCheckWorker @AssistedInject constructor(
             Log.i(TAG, "가구 동기화 거절($syncCode) — 이번 유통기한 알림을 건너뜀")
             return
         }
+        if (ExpirySyncSkip.householdChanged(householdId, tokenStorage.getCurrentHouseholdId())) {
+            Log.i(TAG, "동기화 중 가구가 바뀌었거나 세션이 끝남 — 이번 유통기한 알림을 건너뜀")
+            return
+        }
 
         val cutoffIso = today.plusDays(settings.alertDays.toLong()).toString()
         val candidates = itemDao.getExpiringItems(householdId, cutoffIso)

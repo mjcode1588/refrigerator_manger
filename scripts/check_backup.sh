@@ -18,7 +18,8 @@ if [ -n "$SVC_USER" ] && [ "$SVC_USER" != "$(id -un)" ]; then
 fi
 BACKUP_DIR="${BACKUP_DIR:-$SVC_HOME/fridge_backups}"
 PAR_FILE="${OCI_BACKUP_PAR_FILE:-$SVC_HOME/.config/fridge/oci_backup_par_url}"
-# 백업은 18:30 UTC, 확인은 20:17 UTC: 어젯밤 백업이 실패했다면 가장 최근 파일은 약 26시간 전 것이다
+# 백업은 18:30 UTC, 확인은 20:17 UTC: 어젯밤 백업이 빠졌다면 가장 최근 파일은 25시간 47분쯤 전 것이고
+# 시간 단위로 내리면 25 다. 그래서 한도 "이상"이면 문제로 본다(Phase 205, 정상이면 2~수 시간).
 MAX_AGE_HOURS="${MAX_BACKUP_AGE_HOURS:-25}"
 MAX_VERIFIED_DAYS="${MAX_VERIFIED_AGE_DAYS:-4}"
 ENV_FILE="$APP_DIR/server/.env"
@@ -71,7 +72,7 @@ if [ -z "$latest" ]; then
 else
   hours="$(age_hours "$latest")"
   size="$(stat -c %s "$latest")"
-  if [ "$hours" -gt "$MAX_AGE_HOURS" ]; then
+  if [ "$hours" -ge "$MAX_AGE_HOURS" ]; then
     problem "the newest backup (${latest##*/}) is ${hours} hours old (limit ${MAX_AGE_HOURS})."
   elif [ "$size" -lt 100 ] || ! gzip -t "$latest" 2>/dev/null; then
     problem "the newest backup (${latest##*/}, ${size} bytes) is empty or damaged."
@@ -115,7 +116,7 @@ else
   upload_time="$(date -u -d "$stamp UTC" +%s 2>/dev/null || true)"
   if [ -z "$stamp" ] || [ -z "$upload_time" ]; then
     problem "the off-VM copy is set up, but the backup log shows no successful upload."
-  elif [ $(((NOW - upload_time) / 3600)) -gt "$MAX_AGE_HOURS" ]; then
+  elif [ $(((NOW - upload_time) / 3600)) -ge "$MAX_AGE_HOURS" ]; then
     problem "the last successful off-VM upload was $(((NOW - upload_time) / 3600)) hours ago (limit ${MAX_AGE_HOURS})."
   else
     ok "last off-VM upload $(((NOW - upload_time) / 3600)) hours ago."

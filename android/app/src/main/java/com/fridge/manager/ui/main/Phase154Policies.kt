@@ -72,4 +72,11 @@ object ItemDeleteText {
  */
 object ExpirySyncSkip {
     fun shouldSkipNotifications(syncHttpCode: Int?): Boolean = syncHttpCode == 403
+
+    /**
+     * Phase 205: 동기화(최대 수십 초)를 기다리는 사이 가구를 바꿨거나, 세션이 끝나(다른 기기에서 비밀번호 변경·
+     * 계정 삭제 → 토큰 갱신 `401` → 토큰과 가구 선택이 지워짐) 가구 선택이 없어졌으면 시작할 때의 가구 품목으로
+     * 알리지 않는다. 갱신이 연결 문제로 실패한 `401` 은 가구 선택이 남으므로 지금처럼 기기 목록으로 알린다.
+     */
+    fun householdChanged(startedFor: Long, currentNow: Long?): Boolean = currentNow != startedFor
 }

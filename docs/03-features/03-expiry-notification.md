@@ -96,6 +96,7 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-24**: Phase 205 반영 — 알림 작업이 동기화를 기다리는 사이 가구가 바뀌었거나 세션이 끝났으면 알리지 않음, 알림 예약을 차례로 처리(`ExpiryCheckWorker.kt`, `Phase154Policies.kt`, `MainViewModel.kt`).
 - **2026-12-24**: Phase 188 반영 — 알림으로 `임박` 목록을 여는 요청 번호를 시각으로 만들어, 앱이 꺼졌다 다시 만들어져도 새 알림이 필터를 켬(`ExpiryNotificationLaunch.kt`).
 - **2026-12-24**: Phase 184 반영 — 지난 품목 하나만 알릴 때 제목을 `유통기한 지남`으로(`ExpiryNotificationText.kt`).
 - **2026-12-18**: Phase 154 반영 — 알림 작업의 품목 동기화가 `403`이면 그 가구 알림을 이번에 건너뜀(옛 캐시로 알리지 않음, 2.2절). (`android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase154Policies.kt`)

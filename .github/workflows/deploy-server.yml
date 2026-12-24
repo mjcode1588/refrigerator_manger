@@ -256,9 +256,11 @@ jobs:
           fi
           # Phase 57: 이미지(github.sha 태그)와 같은 커밋의 compose·Caddyfile 을 쓰도록 워크플로 커밋을 넘긴다.
           ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
-            bash -s -- "${OCI_APP_DIR:-}" "${PY_AI}" "${GITHUB_SHA}" <<'EOF'
+            bash -s -- "${OCI_APP_DIR:--}" "${PY_AI}" "${GITHUB_SHA}" <<'EOF'
           set -euo pipefail
-          APP_DIR="${1:-$HOME/refrigerator_manger}"
+          # Phase 205: ssh 는 빈 인자를 없애므로(뒤 인자가 앞으로 당겨짐) 비어 있으면 `-` 를 보낸다
+          APP_DIR="${1:--}"
+          [ "$APP_DIR" = "-" ] && APP_DIR="$HOME/refrigerator_manger"
           PY_AI="${2:-false}"
           DEPLOY_SHA="${3:-}"
           COMPOSE=server/compose.prod.yml
@@ -425,11 +427,24 @@ jobs:
               SWITCHED=0
               # Phase 97: Caddyfile 은 파일 하나를 바인드 마운트하므로 git 이 파일을 바꿔도 떠 있는 Caddy 는
               # 이전 파일을 계속 본다. 이번 배포에서 바뀌었을 때만 Caddy 를 다시 시작한다 (실패는 경고만).
+              # Phase 205: 새 Caddyfile 이 잘못됐으면 다시 시작하지 않는다(떠 있는 Caddy 는 이전 설정으로 계속 응답).
+              # 다시 시작한 뒤에는 Caddy 를 거친 응답까지 확인하고, 안 되면 배포를 실패로 표시한다.
+              CADDY_FAILED=0
               if [ -z "$PREV_SHA" ] || ! git diff --quiet "$PREV_SHA" HEAD -- server/Caddyfile </dev/null; then
-                if docker compose -f server/compose.prod.yml restart caddy </dev/null; then
+                if ! timeout 120 docker compose -f server/compose.prod.yml run -T --rm --no-deps caddy \
+                    caddy validate --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1; then
+                  echo "::error::server/Caddyfile changed but is not valid; caddy was NOT restarted and keeps the previous config." >&2
+                  CADDY_FAILED=1
+                elif docker compose -f server/compose.prod.yml restart caddy </dev/null; then
                   echo "Caddyfile changed in this deploy; restarted caddy."
+                  if ! bash scripts/update_caddy.sh --check-only </dev/null; then
+                    echo "::error::the API does not answer through caddy after its restart; check 'docker compose -f server/compose.prod.yml logs caddy' on the VM." >&2
+                    save_logs caddy
+                    CADDY_FAILED=1
+                  fi
                 else
-                  echo "::warning::Caddyfile changed but restarting caddy failed; run 'docker compose -f server/compose.prod.yml restart caddy' on the VM." >&2
+                  echo "::error::Caddyfile changed but restarting caddy failed; run 'docker compose -f server/compose.prod.yml restart caddy' on the VM." >&2
+                  CADDY_FAILED=1
                 fi
               fi
               if [ "$PY_AI" = "true" ]; then
@@ -459,7 +474,8 @@ jobs:
                   | while read -r tag; do docker rmi "$repo:$tag" >/dev/null 2>&1 || true; done
               done
               docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
-              exit 0
+              # Phase 205: api 는 새 버전으로 떠 있다(되돌리지 않음). Caddy 문제만 실패로 알린다
+              exit "$CADDY_FAILED"
             fi
             sleep 3
           done

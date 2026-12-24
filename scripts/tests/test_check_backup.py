@@ -129,11 +129,19 @@ class CheckBackupTest(unittest.TestCase):
         self.assertIn("50 hours ago", r.stdout)
 
     def test_last_nights_failure_is_caught_the_same_morning(self):
-        # 어젯밤 백업이 실패하면 가장 최근 파일은 그 전날 것(약 26시간 전)이다
-        self.backup(age_hours=26)
+        # 어젯밤 백업이 빠지면 가장 최근 파일은 그 전날 것(18:30 → 다음다음 날 20:17, 25시간 47분 전)이다
+        self.backup(age_hours=25.75)
         r = self.run_check()
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("26 hours old (limit 25)", r.stdout)
+        self.assertIn("25 hours old (limit 25)", r.stdout)
+
+    def test_a_backup_from_last_night_is_fine_even_when_the_check_runs_late(self):
+        # GitHub 예약 실행이 몇 시간 늦어도 정상 백업은 문제로 보지 않는다
+        self.backup(age_hours=6)
+        self.par.write_text("https://objectstorage.example/p/T/n/ns/b/bucket/o/\n")
+        self.upload_log(age_hours=6)
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_predeploy_backup_does_not_hide_a_stale_daily_backup(self):
         self.backup("fridge_pg_20261221_183000.sql.gz", age_hours=50)

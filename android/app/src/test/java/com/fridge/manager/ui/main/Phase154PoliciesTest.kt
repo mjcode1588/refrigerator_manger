@@ -78,6 +78,10 @@ class Phase154PoliciesTest {
         assertFalse(ExpirySyncSkip.shouldSkipNotifications(null))
         assertFalse(ExpirySyncSkip.shouldSkipNotifications(500))
         assertFalse(ExpirySyncSkip.shouldSkipNotifications(401))
+        // Phase 205
+        assertFalse(ExpirySyncSkip.householdChanged(startedFor = 3L, currentNow = 3L))
+        assertTrue(ExpirySyncSkip.householdChanged(startedFor = 3L, currentNow = 4L))
+        assertTrue(ExpirySyncSkip.householdChanged(startedFor = 3L, currentNow = null))
     }
 
     @Test

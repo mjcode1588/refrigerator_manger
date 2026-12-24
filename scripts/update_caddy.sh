@@ -37,6 +37,12 @@ wait_until_responds() {
   return 1
 }
 
+# Phase 205: 배포가 Caddy 를 다시 시작한 뒤 응답만 확인할 때 쓴다(이미지는 건드리지 않음)
+if [ "${1:-}" = "--check-only" ]; then
+  wait_until_responds
+  exit $?
+fi
+
 IMAGE="$(compose config --images caddy 2>/dev/null | grep -E '^caddy:' | head -n 1)"
 CID="$(compose ps -q caddy 2>/dev/null | head -n 1)"
 OLD_ID="$(docker inspect -f '{{.Image}}' "${CID:-none}" 2>/dev/null)"
