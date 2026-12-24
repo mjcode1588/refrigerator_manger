@@ -2497,12 +2497,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 코드 8자리를 입력하면(첫 화면과 같은 입력 규칙 `InviteCodeInput`) `참여`가 켜지고, 성공하면 그 가구로 바뀌며 `'가구 이름'에 참여했어요. 지금 이 가구를 보고 있어요.` 안내. 이전 가구는 그대로 남아 냉장고 화면에서 바꿀 수 있음. 실패하면 창 안에 서버 문구. 서버는 기존 `POST /households/join` 그대로.
 - [x] **테스트**: `Phase184PoliciesTest` 1개 추가, `testDebugUnitTest` 1097개·`assembleDebug`. 실기기 확인 못 함.
 
+### Phase 202: GitHub 액션 버전 올림 (CI·배포)
+2026-12-24 Dependabot이 제안한 액션 10개의 새 버전(PR #21, 사용자 위임으로 진행). 지금 버전들은 Node.js 20 기반이라 실행기가 Node.js 24로 강제 실행하며 경고를 냄.
+- [x] **액션 10개를 새 커밋으로 고정**: `actions/checkout` v7.0.1, `setup-python` v7.1.0, `setup-java` v6.3.0, `gradle/actions/setup-gradle` v6.5.0, `actions/cache` v6.1.0, `upload-artifact` v7.0.2, `astral-sh/setup-uv` v10.4.2, `docker/setup-qemu-action` v4.4.0, `setup-buildx-action` v4.4.1, `build-push-action` v7.4.0
+  - 결과: Dependabot PR의 커밋 값을 그대로 쓰고, 그 뒤에 추가한 워크플로(`security-audit.yml`·`backup-check.yml`)에도 같이 적용. 워크플로 5개.
+  - 확인: 테스트 단계(체크아웃·Python·Java·Gradle·캐시·산출물·uv)는 PR 검사로, 이미지 빌드(`docker/*`)와 APK 배포는 머지 뒤 실제 배포로 확인. 배포가 실패하면 운영은 이전 상태로 남고 이 커밋을 되돌림.
+- 그대로 둔 것: `Swatinem/rust-cache`·`dtolnay/rust-toolchain`·`r0adkll/upload-google-play`·`reactivecircus/android-emulator-runner`(Dependabot 제안에 없음)
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-24**: **Phase 202 구현** — GitHub 액션 10개를 새 버전의 커밋으로 고정(Dependabot PR #21 내용 + 이후 추가한 워크플로). (`.github/workflows/*.yml`)
 - **2026-12-24**: **Phase 201 구현** — 가족 구성원 화면에 `초대 코드로 다른 가구 참여` 추가(이미 가구가 있어도 가족의 가구에 합류). (`HouseholdMembersScreen.kt`, `MainViewModel.kt`, `Phase184Policies.kt`)
 - **2026-12-24**: **Phase 200 구현** — 재고 화면 `임박·만료 N` 칩의 숫자를 고른 장소·카테고리·검색 기준으로. (`InventoryScreen.kt`, `Phase184Policies.kt`)
 - **2026-12-24**: **Phase 199 구현** — 강제 업데이트로 막힌 화면에 돌아오면 서버를 다시 확인해, 업데이트했거나 최소 버전이 내려갔으면 스스로 풀리게 함. (`MainViewModel.kt`, `Phase184Policies.kt`)
