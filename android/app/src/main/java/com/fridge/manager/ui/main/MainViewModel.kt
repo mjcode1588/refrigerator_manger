@@ -436,6 +436,10 @@ class MainViewModel @Inject constructor(
     private var midnightTickJob: Job? = null
     private var lastForegroundRefreshMs: Long? = null
 
+    /** Phase 189: 화면에 돌아왔을 때 오프라인이라 새로고침을 건너뛰었다 → 다시 연결되면 받는다 */
+    @Volatile
+    private var foregroundRefreshOwed = false
+
     /** Phase 188: 시작 때 저장된 `진행 중 추천` 복원·이어서 확인 시작이 끝났는지 */
     @Volatile
     private var pendingMenuRestoreSettled = false
@@ -536,7 +540,12 @@ class MainViewModel @Inject constructor(
         // Phase 188: 기기가 오프라인이면 받지 않는다(실패 안내·동기화 실패 표시가 뜨지 않게, 다시 연결되면 Phase 47 이 맡음)
         val connected = _serverConnectionState.value is ServerConnectionState.Connected &&
             !_offlineEntry.value && isOnline.value
+        // Phase 189: 오프라인이라 건너뛰었으면 다시 연결됐을 때 받도록 표시해 둔다(밀린 일이 없으면 Phase 47 이 돌지 않는다)
+        if (!isOnline.value && _serverConnectionState.value is ServerConnectionState.Connected && !_offlineEntry.value) {
+            foregroundRefreshOwed = true
+        }
         if (ForegroundRefresh.shouldRefresh(lastForegroundRefreshMs, nowMs, connected)) {
+            foregroundRefreshOwed = false
             lastForegroundRefreshMs = nowMs
             viewModelScope.launch {
                 runCatchingCancellable { repository.flushPendingShoppingPurchasesForAllHouseholds() }
@@ -656,7 +665,7 @@ class MainViewModel @Inject constructor(
                     hasSyncError = _syncError.value != null,
                     // Phase 102: 현재 가구만이 아니라 모든 가구의 대기 체크를 본다
                     hasPendingPurchases = repository.countPendingShoppingPurchases() > 0,
-                )
+                ) || foregroundRefreshOwed
                 if (!decider.onConnectivityChanged(online, hasPendingWork)) return@collectLatest
                 // Phase 120: 앱이 보이지 않으면 미뤄 두고 다음 화면 복귀(onAppStart) 때 한 번 실행한다
                 if (!reconnectSyncGate.onReconnectSyncNeeded()) return@collectLatest
@@ -668,6 +677,7 @@ class MainViewModel @Inject constructor(
 
     /** Phase 47·102: 대기 체크를 보내고, 서버 연결 상태에 따라 다시 확인하거나 조용히 새로고침한다. */
     private suspend fun runReconnectSync() {
+        foregroundRefreshOwed = false
         if (_serverConnectionState.value is ServerConnectionState.Connected) {
             // Phase 102: 대기 체크가 있는 모든 가구를 보낸다(로그아웃 전 전송과 같은 방식, 한 가구 실패가 다른 가구를 막지 않음)
             runCatchingCancellable { repository.flushPendingShoppingPurchasesForAllHouseholds() }
@@ -2246,10 +2256,12 @@ class MainViewModel @Inject constructor(
      */
     private fun usablePinnedAttempt(): ImportAttempt? {
         val attempt = addItemDraft.currentAttempt ?: return null
+        // Phase 189: 목록을 아직 읽지 못했거나 다른 가구의 목록이면 `대상이 없어졌다`고 판단하지 않는다
+        val snapshot = activeItemsSnapshot.value?.takeIf { it.householdId == currentHouseholdId.value }
         val usable = PinnedAttemptGuard.isUsable(
             ageMs = System.currentTimeMillis() - attempt.atMs,
             lotTargetId = attempt.lotTargetId,
-            activeItemIds = activeItems.value.mapTo(HashSet()) { it.id },
+            activeItemIds = snapshot?.items?.mapTo(HashSet()) { it.id },
         )
         if (!usable) addItemDraft.currentAttempt = null
         return attempt.takeIf { usable }
@@ -2295,8 +2307,12 @@ class MainViewModel @Inject constructor(
                 failure = result.exceptionOrNull()
                 // Phase 188: 더하려던 품목이 없어졌거나 끝났으면(404·409) 그 요청은 더 볼 것이 없다 → 표시를 지워
                 // 다음에는 새 품목으로 등록할 수 있게 한다
-                if (pinnedKey != null && (failure as? HttpException)?.code() in setOf(404, 409) &&
-                    failure?.let { errorCodeOf(it) } != IdempotencyKeys.KEY_REUSED && isCurrentHousehold(hhId)
+                // Phase 189: `409 IDEMPOTENCY_IN_PROGRESS` 는 앞 요청이 아직 처리 중이라는 뜻이라 지우지 않는다
+                // (지우면 앞 요청이 저장된 뒤 새 키로 한 번 더 들어간다)
+                if (pinnedKey != null && isCurrentHousehold(hhId) && PinnedAttemptGuard.isDefinitiveFailure(
+                        (failure as? HttpException)?.code(),
+                        failure?.let { errorCodeOf(it) },
+                    )
                 ) {
                     addItemDraft.currentAttempt = null
                 }
@@ -3095,7 +3111,8 @@ class MainViewModel @Inject constructor(
     ) {
         // Phase 188: 이어서 확인(시작 때 복원 포함)이 그 추천을 처리하는 중이면 건드리지 않는다
         // (먼저 지우면 완료 안내와 방금 끝난 추천 고르기가 빠진다)
-        if (pendingMenuRestoreSettled && !_isGeneratingMenu.value) {
+        // Phase 189: 이어서 확인 코루틴이 막 시작해 아직 `추천 중` 표시를 올리기 전인 틈도 건너뛴다
+        if (pendingMenuRestoreSettled && !_isGeneratingMenu.value && menuPollingJob?.isActive != true) {
             SharedMenuRecommendation.finishedPendingId(
                 pendingMenuRecommendation.resumeIdFor(householdId),
                 list.associate { it.id to it.status },
@@ -4120,6 +4137,7 @@ class MainViewModel @Inject constructor(
         pendingCheckRetryJob?.cancel()
         pendingCheckRetryJob = null
         lastForegroundRefreshMs = null
+        foregroundRefreshOwed = false
         // Phase 100: 저장소(Room)를 비우기 전에 알림 작업부터 취소한다(그 사이 끝난 동기화가 이전 품목을 다시 쓰지 않게).
         // 취소 실패로 로그아웃이 막히지 않게 하고, 작업은 토큰이 없으면 스스로도 예약을 취소한다.
         runCatchingCancellable { ExpiryCheckWorker.cancel(appContext, notificationPreferences) }

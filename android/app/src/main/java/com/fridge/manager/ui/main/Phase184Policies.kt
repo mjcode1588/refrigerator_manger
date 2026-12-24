@@ -76,8 +76,24 @@ object PinnedAttemptGuard {
      * Phase 188: 표시를 아직 믿을 수 있는지. 오래됐거나(서버가 키를 잊었을 수 있음) 더하려던 품목이 없어졌으면
      * 더 확인할 방법이 없으므로 표시를 버리고 평소처럼 보낸다.
      */
-    fun isUsable(ageMs: Long, lotTargetId: Long?, activeItemIds: Set<Long>): Boolean =
-        ageMs in 0..BulkImport.ATTEMPT_VALID_MS && (lotTargetId == null || lotTargetId in activeItemIds)
+    /**
+     * [activeItemIds] 가 `null` 이면 목록을 아직 읽지 못한 것이라 `대상이 없어졌다`고 보지 않는다(Phase 189).
+     * 기기 시계가 뒤로 가 나이가 음수여도 버리지 않는다.
+     */
+    fun isUsable(ageMs: Long, lotTargetId: Long?, activeItemIds: Set<Long>?): Boolean =
+        ageMs <= BulkImport.ATTEMPT_VALID_MS &&
+            (lotTargetId == null || activeItemIds == null || lotTargetId in activeItemIds)
+
+    /**
+     * Phase 189: 다시 보낸 묶음 추가가 `그 요청은 저장되지 않았다`로 확실히 끝났는지. `404`(품목 없음)와
+     * 처리 중이 아닌 `409`(끝난 품목·개수 한도)만 해당한다. `409 IDEMPOTENCY_IN_PROGRESS` 는 앞 요청이 아직
+     * 처리 중이라는 뜻이므로 표시를 남긴다.
+     */
+    fun isDefinitiveFailure(httpCode: Int?, errorCode: String?): Boolean = when (httpCode) {
+        404 -> true
+        409 -> errorCode != IdempotencyKeys.IN_PROGRESS
+        else -> false
+    }
 
     sealed interface Decision {
         /** 보낸 적이 없다: 평소처럼 새 키로 보낸다. */

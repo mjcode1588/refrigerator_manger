@@ -2372,12 +2372,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - 남음: 다른 가족의 추천을 대신 받은 뒤 확인이 끊겼다 이어지면 `조건이 반영되지 않았어요` 안내 대신 일반 완료 문구가 나옴. 병 단위 `남은 양 기록` 실패 안내에 `다시 시도` 버튼이 없음.
 - [x] **테스트**: `Phase184PoliciesTest`·`Phase100PoliciesTest` 보강, `testDebugUnitTest` 1093개·`assembleDebug`. 실기기 확인 못 함.
 
+### Phase 189: Phase 188 재검토 지적 수정 (Android)
+2026-12-24 Phase 188을 별도 검토해 나온 5건입니다(알림 요청 번호, 확인 창, g·ml 칸, 진행 중 표시는 문제 없음).
+- [x] **`처리 중` 응답에 표시를 지워 중복 가능(중간)**: 다시 보낸 묶음 추가가 `409 IDEMPOTENCY_IN_PROGRESS`(앞 요청이 아직 처리 중)로 끝나면 표시를 지워, 다음 누름이 새 키로 한 번 더 들어감
+  - 결과: `404`와 처리 중이 아닌 `409`만 표시를 지움(`PinnedAttemptGuard.isDefinitiveFailure`).
+- [x] **오프라인으로 돌아온 뒤 연결돼도 새로 받지 않음(중간)**: 화면 복귀 새로고침을 건너뛰면 밀린 일이 없어 다시 연결 동기화도 돌지 않음
+  - 결과: 건너뛴 것을 기억해 다시 연결되면 받음.
+- [x] **목록을 읽기 전에 표시를 버림(낮음)**: 복원 직후 목록이 비어 있으면 `대상이 없어졌다`고 판단 → 읽은 목록이 있고 현재 가구의 것일 때만 판단. 시계가 뒤로 가도 버리지 않음.
+- [x] **끝난 추천 기억 정리의 짧은 틈(낮음)**: 이어서 확인이 막 시작한 순간도 건너뜀
+- [x] **확인 창의 답을 저장 상태에 넣음(낮음)**: 큰 답이 Bundle 한도를 넘을 수 있어 저장하지 않음
+- [x] **테스트**: `Phase184PoliciesTest` 보강, `testDebugUnitTest` 1093개·`assembleDebug`. 실기기 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-24**: **Phase 189 구현** — Phase 188 재검토 지적 5건 수정: 처리 중 응답에서 이미 보낸 요청 표시 유지, 오프라인 복귀 뒤 다시 연결되면 새로고침 등. (`MainViewModel.kt`, `Phase184Policies.kt`)
 - **2026-12-24**: **Phase 188 구현** — Phase 184~187 재검토 지적 7건 수정: 알림 요청 번호, 등록 버튼 막힘, 새 답 채우기 확인 창, 오프라인 복귀 새로고침, g·ml 칸 크기 등. (`ExpiryNotificationLaunch.kt`, `Phase184Policies.kt`, `MainViewModel.kt`, `AiItemImportSection.kt`)
 - **2026-12-24**: **Phase 187 구현** — AI 답에 산 날짜가 빠져도 화면에서 고른 날짜로 기한 계산, 새 답을 채울 때 남은 대기 품목 유지, 이미 보낸 품목의 중복 전송 방지, 사진 키 재사용 문제. (`AiItemImport.kt`, `AddItemDraftState.kt`, `MainViewModel.kt`)
 - **2026-12-24**: **Phase 186 구현** — 요리 사용 처리에서 g·ml 재료가 1씩만 줄던 문제, 가족의 진행 중 추천을 대신 받을 때 안내, 끝난 추천 기억 정리, 평가 표시를 서버 값과 맞춤. (`Phase144Policies.kt`, `MainViewModel.kt`, `server/src/routes/menu_recommendations.rs`)

@@ -163,7 +163,15 @@ class Phase184PoliciesTest {
         assertTrue(PinnedAttemptGuard.isUsable(1_000L, 9L, setOf(9L)))
         assertFalse(PinnedAttemptGuard.isUsable(1_000L, 9L, setOf(10L)))
         assertFalse(PinnedAttemptGuard.isUsable(valid + 1, null, emptySet()))
-        assertFalse(PinnedAttemptGuard.isUsable(-5L, null, emptySet()))
+        // Phase 189: 시계가 뒤로 가도 버리지 않고, 목록을 아직 못 읽었으면 대상이 없다고 보지 않는다
+        assertTrue(PinnedAttemptGuard.isUsable(-5L, null, emptySet()))
+        assertTrue(PinnedAttemptGuard.isUsable(1_000L, 9L, activeItemIds = null))
+        // Phase 189: 처리 중(409)은 앞 요청이 아직 살아 있으므로 표시를 지우지 않는다
+        assertTrue(PinnedAttemptGuard.isDefinitiveFailure(404, "ITEM_NOT_FOUND"))
+        assertTrue(PinnedAttemptGuard.isDefinitiveFailure(409, "ITEM_NOT_ACTIVE"))
+        assertFalse(PinnedAttemptGuard.isDefinitiveFailure(409, "IDEMPOTENCY_IN_PROGRESS"))
+        assertFalse(PinnedAttemptGuard.isDefinitiveFailure(422, "IDEMPOTENCY_KEY_REUSED"))
+        assertFalse(PinnedAttemptGuard.isDefinitiveFailure(null, null))
         // Phase 188: 남은 대기 품목이 있으면 새 답으로 채우기 전에 확인한다
         assertFalse(ImportReplaceConfirm.needsConfirm(0))
         assertTrue(ImportReplaceConfirm.needsConfirm(2))

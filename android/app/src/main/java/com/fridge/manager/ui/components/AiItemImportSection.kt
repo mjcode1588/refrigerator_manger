@@ -244,7 +244,8 @@ fun AiItemImportSection(
     val bulkAvailable = onRegisterTogether != null && bulkItems.size >= BulkImport.MIN_ITEMS
 
     // Phase 188: 아직 등록하지 않은 대기 품목이 있으면 새 답으로 채우기 전에 확인받는다(확인을 기다리는 답)
-    var pendingReplaceText by rememberSaveable { mutableStateOf<String?>(null) }
+    // Phase 189: 붙여 넣은 답은 클 수 있어 저장 상태(Bundle)에 넣지 않는다(화면이 다시 만들어지면 창만 닫힘)
+    var pendingReplaceText by remember { mutableStateOf<String?>(null) }
 
     fun fillNow(text: String) {
         try {
