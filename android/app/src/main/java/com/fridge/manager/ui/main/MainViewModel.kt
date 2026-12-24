@@ -533,7 +533,8 @@ class MainViewModel @Inject constructor(
         kstToday.refresh()
         // Phase 199: 강제 업데이트 창은 연결 화면의 `다시 연결하기`를 가린다. 화면에 돌아올 때 다시 확인해,
         // 업데이트했거나 서버의 최소 버전이 내려갔으면 창과 연결 화면이 스스로 풀리게 한다.
-        if (ForceUpdateRecheck.shouldRecheck(_serverConnectionState.value)) {
+        val forceDialogShowing = _appUpdateInfo.value?.isForceUpdate == true
+        if (ForceUpdateRecheck.shouldRecheck(_serverConnectionState.value, forceDialogShowing)) {
             checkServerConnectionOnLaunch()
         }
         // Phase 120: 보이지 않는 동안 연결이 돌아왔으면 다시 연결 동기화를 한 번 실행한다
@@ -1259,7 +1260,10 @@ class MainViewModel @Inject constructor(
                 // 저장소가 참여한 가구를 현재 가구로 저장한다
                 val joined = runCatchingCancellable { repository.joinHousehold(code) }
                     .getOrElse {
-                        onResult(readableError(it, JoinOtherHousehold.FALLBACK_ERROR))
+                        val text = readableError(it, JoinOtherHousehold.FALLBACK_ERROR)
+                        // Phase 204: 화면이 다시 만들어져(회전) 창이 결과를 받지 못해도 이유가 보이게 한다
+                        _message.value = text
+                        onResult(text)
                         return@launch
                     }
                 if (joined.id != previous) {

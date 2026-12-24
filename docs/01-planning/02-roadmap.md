@@ -2509,12 +2509,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **`wcmatch` 12.0.4 → 13.0.2**: `CVE-2026-141598`(`**`가 여러 번 든 패턴에 긴 경로를 맞출 때 CPU를 오래 씀). `deepagents`가 끌어오는 라이브러리이고, 워커는 사용자 입력을 경로 패턴에 넣지 않아 직접 영향은 낮음
   - 결과: `uv.lock`만 갱신(`bracex` 3.4 추가). `pip-audit` 0건, 워커 `pytest` 500개 통과.
 
+### Phase 204: Phase 199~201 재검토 보완 (Android)
+2026-12-24 배포한 Phase 199~201 재검토. 심각한 문제는 없었고 작은 보완 3건.
+- [x] **강제 업데이트 창이 떠 있는 동안에는 계속 다시 확인**
+  - 결과: 다시 확인이 시간 초과 등 다른 이유로 실패하면 상태가 일반 실패가 되어 다음부터 다시 확인하지 않았음(창은 남아 `다시 연결하기`를 가림). 창이 떠 있으면 앱으로 돌아올 때마다 다시 확인(`ForceUpdateRecheck.shouldRecheck(state, forceDialogShowing)`).
+- [x] **초대 코드 참여 실패 문구를 화면 아래 안내로도 표시**
+  - 결과: 요청 중 화면이 회전하면 창이 결과를 받지 못해 이유 없이 멈춘 것처럼 보였음.
+- [x] **초대 코드 창에 헷갈리는 글자 안내**
+  - 결과: 0·1·I·L·O를 넣으면 첫 화면과 같은 안내(`InviteCodeInput.AMBIGUOUS_HINT`)를 바로 표시.
+- [x] **테스트**: `Phase184PoliciesTest` 보강, `testDebugUnitTest` 1097개·`assembleDebug`. 실기기 확인 못 함.
+- 남음: 참여 요청은 서버에 반영됐는데 응답만 잃으면 창에 연결 오류가 뜨고, 다시 누르면 `이미 참여 중인 가구입니다`가 뜸(가구는 새로고침 뒤 가구 목록에 보임).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-24**: **Phase 204 구현** — Phase 199~201 재검토 보완(강제 업데이트 창이 떠 있는 동안 다시 확인, 초대 코드 참여 실패 안내, 헷갈리는 글자 안내). (`MainViewModel.kt`, `HouseholdMembersScreen.kt`, `Phase184Policies.kt`)
 - **2026-12-24**: **Phase 203 구현** — AI 워커의 `wcmatch` 취약점(`CVE-2026-141598`) 수정 버전으로 갱신. (`legacy/fastapi-server/uv.lock`)
 - **2026-12-24**: **Phase 202 구현** — GitHub 액션 10개를 새 버전의 커밋으로 고정(Dependabot PR #21 내용 + 이후 추가한 워크플로). (`.github/workflows/*.yml`)
 - **2026-12-24**: **Phase 201 구현** — 가족 구성원 화면에 `초대 코드로 다른 가구 참여` 추가(이미 가구가 있어도 가족의 가구에 합류). (`HouseholdMembersScreen.kt`, `MainViewModel.kt`, `Phase184Policies.kt`)

@@ -372,7 +372,12 @@ fun HouseholdMembersScreen(
                         isError = joinOtherError != null,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    joinOtherError?.let { error ->
+                    // Phase 204: 첫 화면과 같이 헷갈리는 글자(0·1·I·L·O)를 넣으면 바로 알려 준다
+                    val shownError = joinOtherError
+                        ?: InviteCodeInput.AMBIGUOUS_HINT.takeIf {
+                            InviteCodeInput.hasCharsOutsideAlphabet(joinOtherCode)
+                        }
+                    shownError?.let { error ->
                         Text(
                             text = error,
                             style = MaterialTheme.typography.bodySmall,

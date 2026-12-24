@@ -200,6 +200,9 @@ class Phase184PoliciesTest {
         assertFalse(ForceUpdateRecheck.shouldRecheck(failed(force = false)))
         assertFalse(ForceUpdateRecheck.shouldRecheck(ServerConnectionState.Connected))
         assertFalse(ForceUpdateRecheck.shouldRecheck(ServerConnectionState.Checking()))
+        // Phase 204: 일반 실패여도 강제 업데이트 창이 떠 있으면 다시 확인한다
+        assertTrue(ForceUpdateRecheck.shouldRecheck(failed(force = false), forceDialogShowing = true))
+        assertFalse(ForceUpdateRecheck.shouldRecheck(ServerConnectionState.Connected, forceDialogShowing = true))
     }
 
     /** Phase 200: 칩의 숫자는 고른 범위 안에서만 센다 */

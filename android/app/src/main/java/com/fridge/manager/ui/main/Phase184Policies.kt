@@ -136,8 +136,12 @@ object AppUpdateDismissal {
 
 /** Phase 199: 강제 업데이트로 막힌 연결 화면은 앱이 다시 보일 때마다 서버를 다시 확인한다. */
 object ForceUpdateRecheck {
-    fun shouldRecheck(state: ServerConnectionState): Boolean =
-        state is ServerConnectionState.Failed && state.isForceUpdate
+    /**
+     * [forceDialogShowing]: 강제 업데이트 창이 떠 있다. Phase 204: 다시 확인이 다른 이유(시간 초과 등)로 실패하면
+     * 상태는 일반 실패가 되지만 창은 남아 `다시 연결하기`를 가리므로, 창이 떠 있는 동안에도 다시 확인한다.
+     */
+    fun shouldRecheck(state: ServerConnectionState, forceDialogShowing: Boolean = false): Boolean =
+        state is ServerConnectionState.Failed && (state.isForceUpdate || forceDialogShowing)
 }
 
 /** Phase 200: 재고 화면 `임박·만료 N` 칩의 개수 — 범위(장소·카테고리·검색) 안의 임박·당일·만료 품목. */
