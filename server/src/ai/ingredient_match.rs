@@ -804,6 +804,22 @@ mod tests {
         assert!(!avoid_hit_title("생선", "대구막창"));
         assert!(!avoid_hit_title("유제품", "코코넛크림커리"));
         assert!(!avoid_hit_title("매운 것", "안매운 떡볶이"));
+        // Phase 198: 추가한 이름과 묶음 안의 조개류
+        for (avoid, name) in [
+            ("해산물", "가리비"),
+            ("해물", "꼬막"),
+            ("해산물", "쭈꾸미"),
+            ("해산물", "까나리액젓"),
+            ("갑각류", "대하"),
+            ("생선", "가자미"),
+            ("생선", "황태"),
+            ("돼지고기", "보쌈"),
+        ] {
+            assert!(avoid_hit(avoid, name), "{avoid} / {name}");
+        }
+        assert!(avoid_hit_title("해산물", "가리비찜"));
+        assert!(!avoid_hit("해산물", "미역"));
+        assert!(!avoid_hit("조개류", "굴비"));
         for (required, fridge) in [
             ("호박", "애호박"),
             ("우유", "서울우유 1L"),

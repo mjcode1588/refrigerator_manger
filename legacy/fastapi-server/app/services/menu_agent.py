@@ -1800,6 +1800,7 @@ _NOT_THE_PRICE_BEFORE = ("당", "배송비", "배송", "정가", "정상가", "�
 _SALE_PRICE_BEFORE = ("할인가", "행사가", "→", "->")
 _MULTIPLIER_BEFORE = ("+", "x", "X", "*", "×")
 _UNPAIRED_PAREN_RE = re.compile(r"^([^()]*)\)")
+_SPACED_THOUSANDS_RE = re.compile(r"(?<=\d) (?=\d{3}(?!\d))")
 _UNIT_AFTER_RE = re.compile(r"\s*(?:kg|g|ml|l|L|개|매|입|팩|봉|%|\+|\.\d)")
 
 
@@ -1810,17 +1811,32 @@ def _pick_price_text(text: str) -> str | None:
     (`2,480원 (100g당 248원)` → 2,480). `원` 이 없으면 단위(`g`·`ml`·`개`…)가 뒤따르지 않고
     `+` 뒤가 아닌 첫 숫자(`₩2,480 / 500g` → 2,480, `1+1 4500` → 4500). 고를 수 없으면 첫 숫자."""
 
+    # Phase 198: `3 000`·`12 500` 처럼 띄어 쓴 천 단위는 한 숫자로 본다
+    text = _SPACED_THOUSANDS_RE.sub("", text)
+
     def before(match: re.Match[str]) -> str:
-        return text[: match.start()].rstrip()
+        # `할인가: 2,900원`·`(할인가) 2,900원` 의 구두점은 건너뛴다
+        return text[: match.start()].rstrip(" :：)]")
+
+    def not_the_price(match: re.Match[str]) -> bool:
+        return before(match).endswith(_NOT_THE_PRICE_BEFORE)
 
     won = list(_WON_RE.finditer(text))
     if won:
         # Phase 197: `판매가 3,500원 할인가 2,900원`·`4,980원 → 3,980원` 은 할인된 쪽
+        # Phase 198: 여러 번 내렸으면 마지막 금액.
+        # 단가·정가의 변화(`100g당 398원 → 298원`)는 가격이 아니다.
+        sale = [
+            m
+            for k, m in enumerate(won)
+            if before(m).endswith(_SALE_PRICE_BEFORE)
+            and not not_the_price(m)
+            and not (k > 0 and before(m).endswith(("→", "->")) and not_the_price(won[k - 1]))
+        ]
+        if sale:
+            return sale[-1].group(1)
         for m in won:
-            if before(m).endswith(_SALE_PRICE_BEFORE):
-                return m.group(1)
-        for m in won:
-            if not before(m).endswith(_NOT_THE_PRICE_BEFORE):
+            if not not_the_price(m):
                 return m.group(1)
         return won[0].group(1)
     plain = list(_DIGITS_RE.finditer(text))
@@ -1831,7 +1847,8 @@ def _pick_price_text(text: str) -> str | None:
         and not before(m).endswith(_MULTIPLIER_BEFORE)
     ]
     # Phase 197: `500ml x 2 3,000` 의 2 같은 묶음 수보다 세 자리 이상인 숫자를 먼저 고른다
-    for c in candidates:
+    # Phase 198: 세 자리 이상이 여럿이면 뒤쪽(`리뷰 1234 가격 3000`)
+    for c in reversed(candidates):
         if len(c.replace(",", "")) >= 3:
             return c
     if candidates:

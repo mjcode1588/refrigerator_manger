@@ -893,3 +893,22 @@ def test_phase197_sale_price_multiplier_and_bracketed_names() -> None:
     assert options("양파", "양파(국산)") == [3000]
     assert options("우유", "서울)우유 1L") == [3000]
     assert options("우유", "빙그레)바나나맛우유") == []
+
+
+def test_phase198_price_arrow_unit_price_and_spaced_thousands() -> None:
+    cases = {
+        "3,980원 (100g당 398원 → 298원)": 3980,
+        "3,500원 → 2,900원 → 2,500원": 2500,
+        "판매가 3,500원 할인가: 2,900원": 2900,
+        "(할인가) 2,900원": 2900,
+        "4,980원 → 3,980원": 3980,
+        "3 000": 3000,
+        "12 500": 12500,
+        "별점 5 리뷰 1234 가격 3000": 3000,
+        "500ml x 2 3,000": 3000,
+        "₩2,480 / 500g": 2480,
+        "2,480원 (100g당 248원)": 2480,
+        "2개 → 3,000원": 3000,
+    }
+    for text, expected in cases.items():
+        assert menu_agent._price_value(text) == expected, text

@@ -880,3 +880,16 @@ def test_phase197_avoided_staple_seasoning_survives_the_item_limit() -> None:
     out = mg.policy_filter(cands, inv, avoid=["깨"], fridge_only=False)
     assert out["kept_menus"] == []
     assert out["avoid_hits"] == ["깨"]
+
+
+def test_phase198_more_group_members() -> None:
+    for avoid, name in [
+        ("해산물", "가리비"), ("해물", "꼬막"), ("해산물", "쭈꾸미"), ("해산물", "까나리액젓"),
+        ("해산물", "명란젓"), ("갑각류", "대하"), ("생선", "가자미"), ("생선", "장어"),
+        ("생선", "황태"), ("돼지고기", "보쌈"),
+    ]:
+        assert im.avoid_hit(avoid, name), (avoid, name)
+    assert im.avoid_hit_title("해산물", "가리비찜")
+    assert im.avoid_hit_title("돼지고기", "돼지국밥")
+    assert not im.avoid_hit("해산물", "미역")
+    assert not im.avoid_hit("조개류", "굴비")
