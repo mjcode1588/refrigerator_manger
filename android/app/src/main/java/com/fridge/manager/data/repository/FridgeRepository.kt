@@ -1769,6 +1769,7 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
     id = id,
     householdId = householdId,
     requestedByNickname = requestedByNickname,
+    sharedFromOtherMember = sharedFromOtherMember,
     modelName = modelName,
     status = status,
     progressStage = progressStage,

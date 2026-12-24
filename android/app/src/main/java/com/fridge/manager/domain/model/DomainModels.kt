@@ -294,6 +294,8 @@ data class MenuRecommendation(
     val id: Long,
     val householdId: Long,
     val requestedByNickname: String? = null,
+    /** Phase 186: 새 요청 대신 다른 가족이 진행 중이던 추천을 받았다. */
+    val sharedFromOtherMember: Boolean = false,
     val modelName: String,
     val status: String = "SUCCEEDED",
     val progressStage: String? = null,

@@ -647,6 +647,8 @@ data class MenuRecommendationDto(
     val id: Long,
     @SerialName("household_id") val householdId: Long,
     @SerialName("requested_by_nickname") val requestedByNickname: String? = null,
+    // Phase 186: 다른 가족이 진행 중인 추천을 대신 받았다(이번에 고른 조건은 쓰이지 않음)
+    @SerialName("shared_from_other_member") val sharedFromOtherMember: Boolean = false,
     @SerialName("model_name") val modelName: String,
     val status: String = "SUCCEEDED",
     @SerialName("progress_stage") val progressStage: String? = null,

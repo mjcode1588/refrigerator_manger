@@ -255,6 +255,7 @@ fn to_response(
         id: row.id,
         household_id: row.household_id,
         requested_by_nickname: nickname,
+        shared_from_other_member: false,
         model_name: row.model_name.clone(),
         status: row.status(),
         progress_stage: row.progress_stage.clone(),
@@ -987,7 +988,10 @@ async fn create_menu_recommendation(
                 .await?
                 .remove(&running.requested_by);
             tx.commit().await?;
-            let mut resp = created(to_response(&running, nickname, None, &HashMap::new()));
+            let mut body = to_response(&running, nickname, None, &HashMap::new());
+            // Phase 186: 다른 가족의 진행 중 추천을 돌려줄 때는 앱이 `조건이 반영되지 않았다`고 알릴 수 있게 표시한다
+            body.shared_from_other_member = running.requested_by != user_id;
+            let mut resp = created(body);
             resp.headers_mut().insert(
                 REUSED_JOB_HEADER,
                 axum::http::HeaderValue::from_static("true"),

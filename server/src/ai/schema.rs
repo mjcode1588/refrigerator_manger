@@ -947,6 +947,9 @@ pub struct MenuRecommendationResponse {
     pub id: i64,
     pub household_id: i64,
     pub requested_by_nickname: Option<String>,
+    /// Phase 186: 새 요청 대신 다른 가족이 진행 중인 추천을 돌려줬다(이번 요청의 조건은 쓰이지 않음). 그때만 `true`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shared_from_other_member: bool,
     pub model_name: String,
     pub status: String,
     pub progress_stage: Option<String>,

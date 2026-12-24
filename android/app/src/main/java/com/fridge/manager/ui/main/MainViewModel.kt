@@ -1364,9 +1364,11 @@ class MainViewModel @Inject constructor(
                 async {
                     runStepWithTimeout {
                         val token = menuListFreshness.requestToken()
+                        val settledFeedback = menuFeedbackQueue.settledSnapshot()
                         val list = repository.getMenuRecommendations(hhId)
                         householdCheck.ifCurrent(hhId) {
                             _menuRecommendations.value = menuListFreshness.merge(list, _menuRecommendations.value, token)
+                            onMenuListRefreshed(hhId, list, settledFeedback)
                         }
                     }
                 }
@@ -3011,14 +3013,35 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Phase 186: 추천 목록을 새로 받은 뒤 정리.
+     * - 기억해 둔 `진행 중` 추천이 이미 끝났으면 기억을 지운다(다음 `추천받기`가 새 조건으로 요청하도록).
+     * - 목록을 받기 전에 끝난 평가의 화면 값은 버려 서버 값(다른 가족의 평가)을 보여 준다.
+     */
+    private fun onMenuListRefreshed(
+        householdId: Long,
+        list: List<MenuRecommendation>,
+        settledFeedback: Map<CookedMenuRef, MenuRatingOverride>,
+    ) {
+        SharedMenuRecommendation.finishedPendingId(
+            pendingMenuRecommendation.resumeIdFor(householdId),
+            list.associate { it.id to it.status },
+        )?.let { pendingMenuRecommendation.clear(it) }
+        if (menuFeedbackQueue.dropSettled(settledFeedback)) {
+            _menuFeedback.value = menuFeedbackQueue.snapshot()
+        }
+    }
+
     fun refreshMenuRecommendations() = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
             // Phase 94: 요청 뒤 성공으로 끝난 추천이 늦게 온 응답에 없으면 지우지 않는다
             val token = menuListFreshness.requestToken()
+            val settledFeedback = menuFeedbackQueue.settledSnapshot()
             val list = repository.getMenuRecommendations(hhId)
             if (isCurrentHousehold(hhId)) {
                 _menuRecommendations.value = menuListFreshness.merge(list, _menuRecommendations.value, token)
+                onMenuListRefreshed(hhId, list, settledFeedback)
             }
         }
         loadAiMenuStatus(hhId)
@@ -3220,7 +3243,10 @@ class MainViewModel @Inject constructor(
                         runCatchingCancellable { _aiMenuStatus.value = repository.getAiMenuStatus(hhId) }
                         // Phase 24: 추천 완료 시 무료 AI 잔여 사용량 자동 갱신
                         loadAiUsage(hhId)
-                        _message.value = "오늘의 메뉴 ${finalResult.menus.size}가지를 추천했습니다."
+                        _message.value = SharedMenuRecommendation.successMessage(
+                            shared = initial.sharedFromOtherMember,
+                            menuCount = finalResult.menus.size,
+                        )
                     }
                     "FAILED" -> {
                         // Phase 115: 코드별 실제 상태(항상 502 아님)

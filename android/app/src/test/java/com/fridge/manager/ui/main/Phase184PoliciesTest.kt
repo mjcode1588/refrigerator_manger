@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.fridge.manager.domain.model.MenuRating
 
 class Phase184PoliciesTest {
     @Test
@@ -65,5 +66,56 @@ class Phase184PoliciesTest {
             ExpiringOpenTracker.inputsKey(true, 1, 10L),
         )
         assertFalse(ExpiringOpenTracker.inputsKey(true, 1, 10L) == ExpiringOpenTracker.inputsKey(true, 2, 10L))
+    }
+
+    /** Phase 186: `돼지고기 500g` 을 요리에 썼을 때 1g 만 줄지 않는다 */
+    @Test
+    fun `cooked usage uses a sensible step for grams and millilitres`() {
+        assertEquals(50.0, CookedUsageStepper.step(500.0, "g"), 0.0)
+        assertEquals(250.0, CookedUsageStepper.initialRemaining(500.0, "g"), 0.0)
+        assertEquals(200.0, CookedUsageStepper.decrease(250.0, 500.0, "g"), 0.0)
+        assertEquals(100.0, CookedUsageStepper.step(900.0, "ML"), 0.0)
+        assertEquals(400.0, CookedUsageStepper.initialRemaining(900.0, "ml"), 0.0)
+        assertEquals(10.0, CookedUsageStepper.initialRemaining(30.0, "g"), 0.0)
+        assertTrue(CookedUsageStepper.canPartial(30.0, "g"))
+        // 한 칸보다 적게 남은 양은 `다 씀`만 고를 수 있다
+        assertFalse(CookedUsageStepper.canPartial(1.0, "g"))
+        // 낱개·kg 은 그대로
+        assertEquals(4.0, CookedUsageStepper.initialRemaining(5.0, "개"), 0.0)
+        assertEquals(0.5, CookedUsageStepper.step(2.0, "kg"), 0.0)
+    }
+
+    /** Phase 186 */
+    @Test
+    fun `shared recommendation message and finished pending id`() {
+        assertEquals(SharedMenuRecommendation.MESSAGE, SharedMenuRecommendation.successMessage(true, 3))
+        assertEquals("오늘의 메뉴 3가지를 추천했습니다.", SharedMenuRecommendation.successMessage(false, 3))
+        val statuses = mapOf(5L to "SUCCEEDED", 6L to "RUNNING", 7L to "FAILED")
+        assertEquals(5L, SharedMenuRecommendation.finishedPendingId(5L, statuses))
+        assertEquals(7L, SharedMenuRecommendation.finishedPendingId(7L, statuses))
+        assertNull(SharedMenuRecommendation.finishedPendingId(6L, statuses))
+        assertNull(SharedMenuRecommendation.finishedPendingId(9L, statuses))
+        assertNull(SharedMenuRecommendation.finishedPendingId(null, statuses))
+    }
+
+    /** Phase 186: 목록을 새로 받으면 끝난 평가의 화면 값은 버리고, 그 뒤 다시 누른 값은 남긴다 */
+    @Test
+    fun `settled rating overrides are dropped after a list refresh`() {
+        val queue = FeedbackSendQueue()
+        val a = CookedMenuRef(1L, 0)
+        val b = CookedMenuRef(1L, 1)
+        queue.tap(a, MenuRating.LIKE)
+        queue.succeeded(a, MenuRating.LIKE, sameHousehold = true)
+        val snapshot = queue.settledSnapshot()
+        assertEquals(setOf(a), snapshot.keys)
+        // 목록을 받는 사이 b 를 누르고(보내는 중) a 를 다시 눌렀다
+        queue.tap(b, MenuRating.DISLIKE)
+        queue.tap(a, null)
+        assertFalse(queue.dropSettled(snapshot))
+        assertTrue(a in queue.snapshot() && b in queue.snapshot())
+        queue.succeeded(a, null, sameHousehold = true)
+        assertTrue(queue.dropSettled(queue.settledSnapshot()))
+        assertFalse(a in queue.snapshot())
+        assertTrue(b in queue.snapshot())
     }
 }

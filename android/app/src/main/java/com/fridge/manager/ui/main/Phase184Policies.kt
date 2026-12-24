@@ -34,3 +34,17 @@ object PendingCheckRetry {
     /** 체크가 대기 상태가 됐을 때 다시 보내기를 예약할지. 기기가 오프라인이면 `다시 연결됨` 동기화(Phase 47)가 맡는다. */
     fun shouldSchedule(online: Boolean, alreadyScheduled: Boolean): Boolean = online && !alreadyScheduled
 }
+
+/** Phase 186: 다른 가족이 진행 중이던 추천을 대신 받았을 때의 안내. */
+object SharedMenuRecommendation {
+    const val MESSAGE = "가족이 먼저 요청한 추천을 함께 보여 드려요. 방금 고른 조건은 반영되지 않았어요."
+
+    fun successMessage(shared: Boolean, menuCount: Int): String =
+        if (shared) MESSAGE else "오늘의 메뉴 ${menuCount}가지를 추천했습니다."
+
+    /** 새로 받은 목록에서 기억해 둔 추천이 이미 끝났으면 그 id (기억을 지운다). 진행 중이거나 목록에 없으면 `null`. */
+    fun finishedPendingId(pendingId: Long?, statuses: Map<Long, String>): Long? {
+        val status = pendingId?.let { statuses[it] } ?: return null
+        return pendingId.takeIf { status == "SUCCEEDED" || status == "FAILED" }
+    }
+}

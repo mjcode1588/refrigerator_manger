@@ -510,6 +510,8 @@ async fn ai_recommendation_reuses_running_job_without_counting_twice() {
     let v = r.json();
     assert_eq!(v["id"], running);
     assert_eq!(v["status"], "RUNNING");
+    // Phase 186: 본인이 다시 보낸 요청이면 표시가 없다
+    assert!(v.get("shared_from_other_member").is_none());
     assert_eq!(v["requested_by_nickname"], "민지");
     assert!(v.get("menus").is_some() && v.get("usage_summary").is_some());
     let jobs = count(
@@ -592,4 +594,28 @@ async fn concurrent_duplicates_create_one_item() {
     }
     assert!(results.iter().any(|r| r.status == 201));
     assert_eq!(item_count(&app, hh).await, before + 1);
+}
+
+/// Phase 186: 다른 가족이 진행 중인 추천을 대신 받으면 응답에 표시한다(이번 요청의 조건은 쓰이지 않았음).
+#[tokio::test]
+async fn reusing_another_members_running_job_is_marked() {
+    let app = TestApp::with_settings(ai_settings).await;
+    let (uid, _t) = app.seed_user("민지", None).await;
+    let hh = app.seed_household(uid, "민지네").await;
+    let (partner, partner_token) = app.seed_user("준호", None).await;
+    app.seed_member(hh, partner).await;
+    let running = insert_running(&app, hh, uid, 1).await;
+
+    let r = app
+        .post(
+            &format!("/api/v1/households/{hh}/menu-recommendations?async_mode=true"),
+            Some(&partner_token),
+            json!({"servings": 4}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    assert_eq!(r.headers.get("ai-job-reused").unwrap(), "true");
+    let v = r.json();
+    assert_eq!(v["id"], running);
+    assert_eq!(v["shared_from_other_member"], true);
 }

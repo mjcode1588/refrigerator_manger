@@ -31,6 +31,24 @@ class FeedbackSendQueue {
 
     fun isInFlight(ref: CookedMenuRef): Boolean = slots.containsKey(ref)
 
+    /** Phase 186: 지금 보내는 중이 아닌(서버에 반영이 끝난) 화면 값들. 목록을 새로 받기 직전에 찍어 둔다. */
+    fun settledSnapshot(): Map<CookedMenuRef, MenuRatingOverride> = overrides.filterKeys { it !in slots }
+
+    /**
+     * Phase 186: 목록을 새로 받았으면 그 전에 끝난 화면 값은 버려 서버 값(다른 가족의 평가 포함)이 보이게 한다.
+     * 찍어 둔 뒤 다시 누른 메뉴(값이 바뀌었거나 보내는 중)는 남긴다. 버린 것이 있으면 `true`.
+     */
+    fun dropSettled(snapshot: Map<CookedMenuRef, MenuRatingOverride>): Boolean {
+        var dropped = false
+        for ((ref, value) in snapshot) {
+            if (ref !in slots && overrides[ref] === value) {
+                overrides.remove(ref)
+                dropped = true
+            }
+        }
+        return dropped
+    }
+
     /** 탭: 화면 값을 [rating] 으로 바꾼다. 지금 보내야 하면 [Step.Send], 보내는 중이면 `null`(끝난 뒤 처리). */
     fun tap(ref: CookedMenuRef, rating: MenuRating?): Step.Send? {
         val previous = overrides[ref]

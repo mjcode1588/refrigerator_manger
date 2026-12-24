@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-24 | **Phase 186** — `POST /menu-recommendations?async_mode=true`가 다른 가족의 진행 중 추천을 돌려줄 때 응답에 `shared_from_other_member: true`(그 밖에는 필드 없음) | `server/src/routes/menu_recommendations.rs` |
 | 2026-12-22 | **Phase 168** — JSON 본문을 10초 안에 다 받지 못하면 `408 REQUEST_TIMEOUT`, 로그인 전 인증 경로는 동시 16개(`503 SERVER_BUSY`)·본문 16KB | `server/src/extract.rs`, `server/src/routes/auth.rs` |
 | 2026-12-18 | **Phase 165** — 이름 키가 비는(공백뿐) 메뉴의 `PUT .../menus/{menu_index}/feedback`·`POST .../menus/{menu_index}/cooked`는 `422 MENU_TITLE_INVALID`(저장 안 함) | `server/src/routes/menu_preferences.rs`, `server/tests/phase165_menu_title_key.rs` |
 | 2026-12-18 | **Phase 164** — `PUT /households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/feedback`(메뉴 평가 `LIKE`·`DISLIKE`·`null` 취소, 가구+메뉴 이름 키당 마지막 평가, 365일 보존), 추천 응답 메뉴 선택 필드 `feedback`, 별로예요·좋아요가 다음 추천 순서·프롬프트에 반영 | `server/src/routes/menu_preferences.rs`, `server/src/routes/menu_recommendations.rs`, `server/src/ai/schema.rs` |

@@ -205,7 +205,22 @@ object CookedUsageStepper {
 
     fun round(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 
+    /** Phase 186: 무게·부피로 재는 단위. `500g` 을 1씩 줄이면 쓸 수 없으므로 양에 맞는 큰 칸으로 조절한다. */
+    val BULK_UNITS: Set<String> = setOf("g", "ml", "mg", "cc", "그램", "밀리리터")
+
+    fun isBulk(unit: String): Boolean = unit.trim().lowercase() in BULK_UNITS
+
+    /** 무게·부피 단위의 한 칸: 20 이하 1, 100 이하 10, 500 이하 50, 2000 이하 100, 그보다 많으면 500. */
+    fun bulkStep(quantity: Double): Double = when {
+        quantity <= 20.0 -> 1.0
+        quantity <= 100.0 -> 10.0
+        quantity <= 500.0 -> 50.0
+        quantity <= 2000.0 -> 100.0
+        else -> 500.0
+    }
+
     fun step(quantity: Double, unit: String): Double {
+        if (isBulk(unit)) return bulkStep(quantity)
         val fractionalQty = quantity != floor(quantity)
         return if (fractionalQty || unit.trim().lowercase() in FRACTIONAL_UNITS) HALF_STEP else WHOLE_STEP
     }
@@ -222,10 +237,13 @@ object CookedUsageStepper {
         return round(value.coerceIn(min(quantity, unit), max(quantity, unit)))
     }
 
-    /** 처음 남은 양: 수량이 1보다 많으면 수량 − 1, 아니면 절반(한 칸 단위로 내림). */
+    /**
+     * 처음 남은 양: 수량이 1보다 많으면 수량 − 1, 아니면 절반(한 칸 단위로 내림).
+     * Phase 186: 무게·부피 단위는 1을 빼는 대신 절반(한 칸 단위로 내림)에서 시작한다.
+     */
     fun initialRemaining(quantity: Double, unit: String): Double {
         val s = step(quantity, unit)
-        val raw = if (quantity > 1.0) quantity - 1.0 else floor((quantity / 2.0) / s) * s
+        val raw = if (quantity > 1.0 && !isBulk(unit)) quantity - 1.0 else floor((quantity / 2.0) / s) * s
         return clamp(raw, quantity, unit)
     }
 
