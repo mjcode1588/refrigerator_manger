@@ -272,8 +272,24 @@ object InventoryMoveRecovery {
 
     fun isAlreadyMoved(httpCode: Int?, errorCode: String?): Boolean = httpCode == 409 && errorCode == ALREADY_MOVED
 
+    /** Phase 184: 다른 가족이 먼저 옮기거나 지운 장보기 품목(요청 전에 이미 없어 `404`) */
+    const val ITEM_NOT_FOUND = "SHOPPING_ITEM_NOT_FOUND"
+
+    /** Phase 184: 다른 가족이 지운 보관 장소 */
+    const val LOCATION_NOT_FOUND = "LOCATION_NOT_FOUND"
+    const val ITEM_GONE_MESSAGE = "다른 가족이 먼저 옮기거나 지운 품목이 있어 목록을 새로 받았어요. 다시 눌러 주세요."
+    const val LOCATION_GONE_MESSAGE = "고른 보관 장소가 삭제됐어요. 장소를 다시 골라 주세요."
+
+    /** 목록이 낡아서 난 오류면 다시 받아야 다음 시도가 성공한다(Phase 184: 없는 품목·장소 포함). */
     fun shouldSync(err: Throwable?, errorCode: String?): Boolean =
-        err is IOException || errorCode == ALREADY_MOVED
+        err is IOException || errorCode == ALREADY_MOVED || staleMessage(errorCode) != null
+
+    /** 기기의 목록이 낡아서 난 오류의 안내. 아니면 `null`. */
+    fun staleMessage(errorCode: String?): String? = when (errorCode) {
+        ITEM_NOT_FOUND -> ITEM_GONE_MESSAGE
+        LOCATION_NOT_FOUND -> LOCATION_GONE_MESSAGE
+        else -> null
+    }
 }
 
 /** Phase 138: 삭제 응답 `404`(시간 초과 뒤 다시 지움 — 이미 지워짐)는 성공으로 본다. */

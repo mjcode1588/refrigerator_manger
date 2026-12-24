@@ -433,6 +433,7 @@ class MainViewModel @Inject constructor(
 
     /** Phase 84: 화면에 보이는 동안 다음 KST 자정에 D-day 기준 날짜를 다시 계산하는 작업 */
     private var midnightTickJob: Job? = null
+    private var lastForegroundRefreshMs: Long? = null
 
     /** Phase 104: 앱 시작·KST 자정에 AI 메뉴 상태를 다시 불러오는 중인지(겹쳐 부르지 않음) */
     private val aiMenuStatusDayReload = AiMenuStatusDayReload()
@@ -523,6 +524,16 @@ class MainViewModel @Inject constructor(
         // Phase 120: 보이지 않는 동안 연결이 돌아왔으면 다시 연결 동기화를 한 번 실행한다
         if (reconnectSyncGate.onStart()) {
             viewModelScope.launch { runReconnectSync() }
+        }
+        // Phase 184: 다른 가족이 바꾼 냉장고·장보기 목록이 보이도록 화면에 돌아올 때 조용히 새로 받는다
+        val nowMs = System.currentTimeMillis()
+        val connected = _serverConnectionState.value is ServerConnectionState.Connected && !_offlineEntry.value
+        if (ForegroundRefresh.shouldRefresh(lastForegroundRefreshMs, nowMs, connected)) {
+            lastForegroundRefreshMs = nowMs
+            viewModelScope.launch {
+                runCatchingCancellable { repository.flushPendingShoppingPurchasesForAllHouseholds() }
+                refreshAll(force = false, showIndicator = false)
+            }
         }
         // Phase 104: 밤에 하루 추천 한도를 다 쓰고 아침에 돌아와도 `오늘 추천 완료`가 남지 않게 다시 불러온다
         reloadAiMenuStatusForNewDay()
@@ -2769,6 +2780,29 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    private var pendingCheckRetryJob: Job? = null
+
+    /**
+     * Phase 184: 체크가 `반영 대기`가 됐는데 기기는 온라인이면(약한 신호·서버 재시작) 잠시 뒤 스스로 다시 보낸다.
+     * 모두 보내면 목록을 새로 받고 끝낸다. 끝까지 못 보내면 화면 복귀·다시 연결·당겨서 새로고침이 이어서 맡는다.
+     */
+    private fun schedulePendingCheckRetry() {
+        val scheduled = pendingCheckRetryJob?.isActive == true
+        if (!PendingCheckRetry.shouldSchedule(online = isOnline.value, alreadyScheduled = scheduled)) return
+        pendingCheckRetryJob = viewModelScope.launch {
+            for (waitMs in PendingCheckRetry.DELAYS_MS) {
+                delay(waitMs)
+                if (repository.countPendingShoppingPurchases() == 0) return@launch
+                if (_serverConnectionState.value !is ServerConnectionState.Connected) continue
+                runCatchingCancellable { repository.flushPendingShoppingPurchasesForAllHouseholds() }
+                if (repository.countPendingShoppingPurchases() == 0) {
+                    tokenStorage.getCurrentHouseholdId()?.let { refreshAfterChange(it, shopping = true) }
+                    return@launch
+                }
+            }
+        }
+    }
+
     fun toggleShoppingItemPurchased(item: ShoppingItem) = viewModelScope.launch {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
         runCatchingCancellable {
@@ -2779,6 +2813,8 @@ class MainViewModel @Inject constructor(
             val result = repository.toggleShoppingItemPurchased(hhId, item.id, shownPurchased = item.isPurchased)
             if (result == ShoppingPurchaseResult.SYNCED) {
                 refreshAfterChange(hhId, shopping = true)
+            } else {
+                schedulePendingCheckRetry()
             }
         }.onFailure { _message.value = readableError(it, "구매 상태 변경 실패") }
     }
@@ -2907,6 +2943,10 @@ class MainViewModel @Inject constructor(
             InventoryMoveRecovery.shouldSync(error, errorBody?.code)
         ) {
             repository.syncAfterInventoryMove(hhId)
+            // Phase 184: 고른 장소가 지워졌으면 장소 목록도 다시 받는다
+            if (errorBody?.code == InventoryMoveRecovery.LOCATION_NOT_FOUND) {
+                runCatchingCancellable { repository.syncLocations(hhId) }
+            }
             if (result.sent.isNotEmpty()) refreshActivitiesQuietly(hhId)
         }
         val movedCount = result.responses.sumOf { it?.movedCount ?: 0 } + alreadyMovedCount
@@ -2931,7 +2971,8 @@ class MainViewModel @Inject constructor(
         val reason = when {
             error is AlreadyMovedPartialException -> AlreadyMovedChunk.REASON
             body?.code == MergeUnitMismatch.CODE -> MergeUnitMismatch.message(mismatchId?.let { namesById[it] })
-            else -> NetworkErrorMessages.userMessage(error, body, "냉장고 입고에 실패했습니다.")
+            else -> InventoryMoveRecovery.staleMessage(body?.code)
+                ?: NetworkErrorMessages.userMessage(error, body, "냉장고 입고에 실패했습니다.")
         }
         // Phase 139: 멈춘 묶음에서 실제로 옮겨진 항목은 넣은 수에 더하고 실패 수에서 뺀다
         val text = ShoppingMoveChunks.partialFailureMessage(
@@ -3976,6 +4017,9 @@ class MainViewModel @Inject constructor(
         activeRefreshHouseholdId = null
         menuPollingJob?.cancel()
         menuPollingJob = null
+        pendingCheckRetryJob?.cancel()
+        pendingCheckRetryJob = null
+        lastForegroundRefreshMs = null
         // Phase 100: 저장소(Room)를 비우기 전에 알림 작업부터 취소한다(그 사이 끝난 동기화가 이전 품목을 다시 쓰지 않게).
         // 취소 실패로 로그아웃이 막히지 않게 하고, 작업은 토큰이 없으면 스스로도 예약을 취소한다.
         runCatchingCancellable { ExpiryCheckWorker.cancel(appContext, notificationPreferences) }

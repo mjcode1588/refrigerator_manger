@@ -32,6 +32,8 @@ object ExpiryNotificationText {
         } else {
             "${first.locationPath} · 기한 ${first.expiryDate}"
         }
-        return ExpiryNotificationContent(title = "⏰ 유통기한 임박: $label", body = body)
+        // Phase 184: 이미 지난 품목 하나만 알릴 때는 `임박`이라고 하지 않는다
+        val heading = if (first.dDay != null && first.dDay < 0) "유통기한 지남" else "유통기한 임박"
+        return ExpiryNotificationContent(title = "⏰ $heading: $label", body = body)
     }
 }

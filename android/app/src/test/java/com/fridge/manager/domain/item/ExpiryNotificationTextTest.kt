@@ -20,6 +20,19 @@ class ExpiryNotificationTextTest {
         assertEquals("냉장고 > 문칸 · 기한 2026-12-11", content.body)
     }
 
+    /** Phase 184 */
+    @Test
+    fun `이미 지난 품목 하나는 임박이라고 하지 않는다`() {
+        val content = ExpiryNotificationText.build(
+            listOf(ExpiryAlertEntry("우유", "개", "냉장고 > 문칸", "2026-12-08", -2)),
+        )!!
+        assertEquals("⏰ 유통기한 지남: 우유", content.title)
+        val today = ExpiryNotificationText.build(
+            listOf(ExpiryAlertEntry("우유", "개", "냉장고 > 문칸", "2026-12-10", 0)),
+        )!!
+        assertEquals("⏰ 유통기한 임박: 우유", today.title)
+    }
+
     @Test
     fun `묶음 2개 이상이면 가장 빠른 묶음 수량을 붙인다`() {
         val content = ExpiryNotificationText.build(

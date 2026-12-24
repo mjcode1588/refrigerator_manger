@@ -124,6 +124,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-24 | Phase 184: 앱을 다시 띄우면 목록을 새로 받음(30초 간격), `반영 대기` 체크를 5·15·45·120초 뒤 다시 보냄, `냉장고에 넣기`에서 없는 품목·장소면 목록을 다시 받고 안내 | `MainViewModel.kt`, `Phase184Policies.kt`, `Phase138Policies.kt` |
 | 2026-12-18 | Phase 144 — `구매한 N개 냉장고에 넣기` 시트: 품목마다 장소 드롭다운(같은 이름 지난번 장소 기본)·선택 유통기한(날짜 고르기·지우기, 지난 날짜 확인), `N개 냉장고에 넣기`, 기존 넣기 요청·부분 실패 안내 유지, 새 품목으로 넣은 항목은 기기 등록 기록에 남김 | `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
 | 2026-12-15 | Phase 139 — `냉장고에 넣기` `409 SHOPPING_ITEM_ALREADY_MOVED`는 실제로 사라진 항목만 옮긴 것으로 세고 나머지는 실패 안내(시트 유지), 장보기 추가 키 10분 유효·시트 닫기·목록 받기 때 버림, 재생 응답은 목록 다시 받기 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase139Policies.kt`, `android/app/src/main/java/com/fridge/manager/data/repository/FridgeRepository.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt` |
 | 2026-12-15 | Phase 138 — 장보기 추가 중복 방지 키, 삭제 진행 중 막기·연결 오류 `다시 시도`, 오프라인 쓰기 바로 안내(구매 체크 대기열 제외), `냉장고에 넣기` 시간 초과 동기화·`409 SHOPPING_ITEM_ALREADY_MOVED` 성공 처리 | `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt` |

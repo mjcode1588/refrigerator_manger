@@ -2308,12 +2308,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 로그인할 때 같은 사용자라고 기록된 경우에만 캐시를 남김(`shouldClearCacheOnLogin`).
 - [x] **테스트**: 서버 SQLite·PostgreSQL, Android `testDebugUnitTest` 1082개, 스크립트 `test_check_backup.py` 12개
 
+### Phase 184: 화면 복귀 때 새로고침, 대기 체크 다시 보내기, 냉장고에 넣기 막힘 (Android)
+2026-12-24 장보기·알림 영역을 별도 검토해 나온 4건입니다(알림 예약·로그아웃·대기 체크 보존은 문제 없음).
+- [x] **화면에 돌아와도 목록이 그대로(높음)**: 다른 가족이 추가·체크한 내용이 당겨서 새로고침을 하기 전까지 보이지 않음
+  - 결과: 앱이 다시 보일 때(`ON_START`) 서버에 연결돼 있으면 대기 체크를 보내고 조용히 새로 받음(30초 안에는 다시 받지 않음, `ForegroundRefresh`).
+- [x] **`반영 대기` 체크가 남음(높음)**: 약한 신호·서버 재시작처럼 기기가 `연결 없음`을 알리지 않으면 다시 보내는 계기가 없음
+  - 결과: 체크가 대기 상태가 됐고 기기가 온라인이면 5·15·45·120초 뒤 다시 보냄(`PendingCheckRetry`). 모두 보내면 목록을 새로 받음.
+- [x] **`냉장고에 넣기`가 계속 실패(중간)**: 다른 가족이 먼저 옮기거나 지운 품목이 섞여 있으면 `404`가 나고, 목록을 다시 받지 않아 다시 눌러도 같은 실패
+  - 결과: `SHOPPING_ITEM_NOT_FOUND`·`LOCATION_NOT_FOUND`면 목록(장소 포함)을 다시 받고 이유를 안내. 시트는 최신 목록으로 바뀌어 다시 누르면 남은 품목이 들어감.
+- [x] **지난 품목 하나의 알림 제목(낮음)**: `유통기한 임박` → 기한이 지났으면 `유통기한 지남`
+- 남음: `만료된 품목도 알림에 포함`을 끈 경우 알림의 건수(임박만)와 눌러서 여는 임박 목록(만료 포함)의 개수가 다름.
+- [x] **테스트**: `Phase184PoliciesTest` 3개, `ExpiryNotificationTextTest` 1개, `testDebugUnitTest`·`assembleDebug`
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-24**: **Phase 184 구현** — 앱을 다시 띄울 때 목록 새로고침, 대기 중인 장보기 체크 자동 재전송, 낡은 목록으로 `냉장고에 넣기`가 막히던 문제. (`MainViewModel.kt`, `Phase184Policies.kt`, `Phase138Policies.kt`)
 - **2026-12-24**: **Phase 183 구현** — 쓰던 주소 전체의 비밀번호 시도 상한, 백업 확인 기준 보강(25시간·서비스 실패·배포 전 백업 제외), AI 응답 크기 상한, 로그인 때 이전 계정 캐시 비우기. (`server/src/routes/auth.rs`, `server/src/ai/llm.rs`, `scripts/check_backup.sh`, `FridgeRepository.kt`)
 - **2026-12-23**: **Phase 182 구현** — DB 백업을 매일 확인해 멈춤·손상·VM 밖 복사 없음을 알리는 워크플로. (`scripts/check_backup.sh`, `.github/workflows/backup-check.yml`)
 - **2026-12-22**: **Phase 181 구현** — Phase 176~180 검토 지적 7건 수정: 쓰던 주소의 기억·잠금을 비밀번호에 묶기, 비밀번호 변경에도 적용, `check-config`·Caddy 확인·주간 검사 보강. (`server/src/login_guard.rs`, `server/src/routes/auth.rs`, `scripts/update_caddy.sh`)
