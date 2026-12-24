@@ -365,7 +365,7 @@ flowchart LR
 | 2 | 실행 버킷 또는 `openai_bulk`가 `LOW`/`EXHAUSTED` | `lite` | 가격 비교 필요하면 함 |
 | 3 | 냉장고 재료만 · 재고 5개 이하 (`ROUTE_FEW_ITEMS`) | `lite` | 안 함 |
 | 4 | Gemini 검색 남은 횟수 0 · 재고 5개 이하 | `lite` | 함 |
-| 5 | 가격 비교 필요 · Gemini 검색 2회 이상 남음(`ROUTE_DEEP_MIN_SEARCHES`) · 마감까지 120초 이상(`ROUTE_DEEP_MIN_SECONDS`) | `deep` | 함 |
+| ~~5~~ | ~~가격 비교 필요 · Gemini 검색 2회 이상 · 마감까지 120초 이상~~ — **Phase 194에서 삭제**(운영에서 서버가 주는 시간 115초로는 한 번도 선택되지 않았고, 켜면 LLM 호출이 최대 20회라 무료 한도·시간 초과 위험이 큼). 이제 이 조건도 아래 행의 `standard` | — | — |
 | 6 | 그 밖 | `standard` | 가격 비교 필요하면 함 |
 
 | 등급 | 실행 | LLM·검색 호출(대략) |
@@ -700,3 +700,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-24 | Phase 188 — 요리 사용 처리의 g·ml 칸을 수량 ÷ 칸 ≥ 5가 되는 가장 큰 칸으로(500g → 100, 120g → 10, 25g → 5), 끝난 추천 기억은 복원이 끝나고 추천 중이 아닐 때만 지움 | `Phase144Policies.kt`, `MainViewModel.kt` |
 | 2026-12-24 | Phase 192 — 못 먹는 재료 확인: 금지 쌍이어도 그 재료로 만든 것은 제외(`새우` → `새우젓`, 예외 `버터` ↔ `땅콩버터`), 기본 양념이 아닌 양념과 메뉴 이름도 확인. 워커·서버 같은 규칙 | `ingredient_match.py`, `menu_graph.py`, `ingredient_match.rs`, `menu_history.rs`, `agent.rs` |
 | 2026-12-24 | Phase 193 — 다시 만들기 실패 때 앞 차례 메뉴 유지(standard로 올리는 기준 50초), 가격 조회 오류는 건너뜀·주소 500자 상한, 편의점 가격은 재료 매칭 규칙으로 확인, 가격은 `원` 앞 숫자, `matched_item_id`로도 맛 표현·가공품은 인정하지 않음 | `menu_graph.py`, `menu_agent.py`, `ingredient_match.py`, `ingredient_match.rs` |
+| 2026-12-24 | Phase 194 — 경로 결정에서 `deep` 등급 삭제(2.11절 규칙 5행): 규칙·결정 모델의 선택지와 재생성 등급 올리기는 `lite`·`standard`만. 감독 에이전트 실행 경로와 `deep` 값은 경로를 직접 지정한 실행과 서버 허용 값으로만 남음 | `menu_graph.py` |

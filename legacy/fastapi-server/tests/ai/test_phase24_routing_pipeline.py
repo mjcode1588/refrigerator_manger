@@ -394,6 +394,14 @@ def test_gemini_only_configuration_runs_without_openai(
 def test_deepagents_supervisor_on_bulk_with_gemini_tools_and_usage_callback(
     fakes: Fakes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Phase 194: 규칙은 deep(감독자)을 고르지 않으므로 감독자 경로는 경로를 고정해 확인한다
+    from app.services import menu_graph as _mg
+
+    monkeypatch.setattr(
+        _mg,
+        "decide_route",
+        lambda *_a, **_k: _mg.Route("deep", "테스트 고정", price_research=True, allowed=("deep",)),
+    )
     monkeypatch.setattr(settings, "ai_menu_pipeline", "deepagents")
     captured: dict[str, Any] = {}
 
@@ -443,6 +451,14 @@ def test_deepagents_supervisor_on_bulk_with_gemini_tools_and_usage_callback(
 def test_deepagents_non_strict_allows_openai_web_search(
     fakes: Fakes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Phase 194: 규칙은 deep(감독자)을 고르지 않으므로 감독자 경로는 경로를 고정해 확인한다
+    from app.services import menu_graph as _mg
+
+    monkeypatch.setattr(
+        _mg,
+        "decide_route",
+        lambda *_a, **_k: _mg.Route("deep", "테스트 고정", price_research=True, allowed=("deep",)),
+    )
     monkeypatch.setattr(settings, "ai_menu_pipeline", "deepagents")
     monkeypatch.setattr(settings, "ai_strict_free_tier_guard", False)
     captured: dict[str, Any] = {}

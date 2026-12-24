@@ -77,11 +77,10 @@ def _features(**overrides: Any) -> mg.RouteFeatures:
         ({"fridge_only": True, "inventory_count": 5}, "lite", False),
         # 4. 검색 한도 없음 · 재료 적음 → lite
         ({"gemini_searches_remaining": 0, "inventory_count": 4}, "lite", True),
-        # 5. 가격 비교 · 검색 ≥ 2 · 120초 이상 → deep
-        ({}, "deep", True),
-        ({"seconds_left": None}, "deep", True),
-        ({"seconds_left": 120.0, "inventory_count": 2}, "deep", True),
-        # 6. 그 밖 → standard
+        # 5. 그 밖 → standard (Phase 194: 가격 비교·검색·시간이 넉넉해도 deep 은 고르지 않는다)
+        ({}, "standard", True),
+        ({"seconds_left": None}, "standard", True),
+        ({"seconds_left": 120.0, "inventory_count": 2}, "standard", True),
         ({"seconds_left": 119.0}, "standard", True),
         ({"gemini_searches_remaining": 1}, "standard", True),
         ({"gemini_searches_remaining": 0, "inventory_count": 6}, "standard", True),
@@ -106,7 +105,7 @@ def test_borderline_and_allowed_tiers() -> None:
     assert [mg.decide_route(_features(inventory_count=n)).borderline for n in (2, 3, 7, 8)] == [
         False, True, True, False
     ]
-    assert mg.decide_route(_features()).allowed == ("lite", "standard", "deep")
+    assert mg.decide_route(_features()).allowed == ("lite", "standard")
     assert mg.decide_route(_features(gemini_searches_remaining=1)).allowed == ("lite", "standard")
 
 
@@ -159,7 +158,7 @@ def test_decision_model_only_when_borderline_and_falls_back() -> None:
     assert asked == []
     chosen = mg.decide_route_with_model(_features(inventory_count=4), model, ask)
     assert (chosen.tier, chosen.decided_by, chosen.price_research) == ("lite", "model", True)
-    assert asked == [("lite", "standard", "deep")]
+    assert asked == [("lite", "standard")]
 
     def invalid(_f: mg.RouteFeatures, _a: tuple[str, ...]) -> str | None:
         return "ultra"
@@ -169,7 +168,7 @@ def test_decision_model_only_when_borderline_and_falls_back() -> None:
 
     for bad in (invalid, boom, lambda _f, _a: None):
         route = mg.decide_route_with_model(_features(inventory_count=4), model, bad)
-        assert (route.tier, route.decided_by) == ("deep", "rules")
+        assert (route.tier, route.decided_by) == ("standard", "rules")
         assert "결정 모델 실패" in route.reason
     # deep 이 허용되지 않으면 모델이 deep 을 골라도 규칙 결과
     no_deep = mg.decide_route_with_model(
@@ -189,8 +188,10 @@ def test_decision_prompt_is_small_and_answer_parsing() -> None:
     assert mg.parse_decision_answer("lite", allowed) is None
     assert mg.parse_decision_answer("", allowed) is None
     assert mg.next_tier("lite") == "standard"
-    assert mg.next_tier("standard") == "deep"
-    assert mg.next_tier("deep") == "deep"
+    # Phase 194: standard 가 가장 높은 등급이다
+    assert mg.next_tier("standard") == "standard"
+    assert mg.next_tier("deep") == "standard"
+    assert mg.TIER_ORDER == ("lite", "standard")
     assert TASK_DECISION == "DECISION" and TASK_DECISION in TASK_ROLES
 
 
@@ -424,8 +425,9 @@ def test_escalation_runs_once_one_tier_higher() -> None:
     final2 = _compile(rec2, mg.Route("standard", "검색", allowed=mg.TIER_ORDER)).invoke(
         _state()
     )
-    assert rec2.tiers == ["standard", "deep"]
-    assert final2["generations"] == 2
+    # Phase 194: standard 위로는 올리지 않는다(뺀 메뉴가 없으면 다시 만들지도 않음)
+    assert rec2.tiers == ["standard"]
+    assert final2["generations"] == 1
 
 
 def test_escalation_respects_deadline_and_deep_stays_deep() -> None:
@@ -604,7 +606,14 @@ def test_worker_deep_route_defers_prices_to_lookup(
 
     monkeypatch.setattr(menu_agent, "DaisoMcpClient", _DaisoMiss)
     _FakeGemini.script = ["고수 | 쿠팡 | 1,990원 | https://www.coupang.com/vp/1"]
-    res = _post(_body(9))  # 재고 9개 · 가격 비교 · 검색 여유 → deep
+    # Phase 194: 규칙은 deep 을 고르지 않으므로 이 경로(감독자 + 가격 조회 미루기)는
+    # 경로를 고정해 확인한다
+    monkeypatch.setattr(
+        mg,
+        "decide_route",
+        lambda *_a, **_k: mg.Route("deep", "테스트 고정", price_research=True, allowed=("deep",)),
+    )
+    res = _post(_body(9))
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["route"]["tier"] == "deep"
@@ -691,7 +700,7 @@ def test_worker_model_mode_gemini_decision_recorded(
     (call,) = _FakeGemini.calls
     assert call["max_output_tokens"] == menu_agent.DECISION_MAX_OUTPUT_TOKENS
     assert call["timeout_seconds"] <= menu_agent.DECISION_TIMEOUT_SECONDS
-    assert call["response_schema"]["properties"]["tier"]["enum"] == ["lite", "standard", "deep"]
+    assert call["response_schema"]["properties"]["tier"]["enum"] == ["lite", "standard"]
     assert len(call["prompt"]) <= mg.DECISION_PROMPT_MAX_CHARS
     assert "두부" not in call["prompt"]  # 재료 이름은 보내지 않는다
 

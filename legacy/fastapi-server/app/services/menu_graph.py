@@ -427,8 +427,12 @@ def build_context(
 
 TIER_LITE = "lite"
 TIER_STANDARD = "standard"
+# Phase 194: `deep`(DeepAgents 감독자, LLM 최대 20회)은 경로 결정·등급 올리기에서 뺐다.
+# 운영 설정(서버가 주는 115초 < 필요 120초)에서 한 번도 선택되지 않았고, 켜면 무료 한도와
+# 시간 초과 위험만 커진다. 상수와 실행 경로는 경로를 직접 지정한 실행(테스트)과 서버가 받는
+# 값 목록을 위해 남긴다.
 TIER_DEEP = "deep"
-TIER_ORDER: tuple[str, ...] = (TIER_LITE, TIER_STANDARD, TIER_DEEP)
+TIER_ORDER: tuple[str, ...] = (TIER_LITE, TIER_STANDARD)
 DECIDED_BY_RULES = "rules"
 DECIDED_BY_MODEL = "model"
 DECISION_MODES = (DECIDED_BY_RULES, DECIDED_BY_MODEL)
@@ -439,12 +443,8 @@ PRICE_LOOKUP_NONE = "none"
 # 결정 규칙 기준값 (docs/03-features/05-ai-menu-recommendation.md 2.11절 표)
 # 마감까지 이보다 적게 남으면 lite (가격 조사도 하지 않음)
 ROUTE_LITE_MAX_SECONDS = 60.0
-# deep 은 마감까지 이만큼 남았을 때만
-ROUTE_DEEP_MIN_SECONDS = 120.0
 # 재고가 이 개수 이하면 "재료가 적음"
 ROUTE_FEW_ITEMS = 5
-# deep 에 필요한 Gemini 검색 남은 횟수 (레시피 + 가격)
-ROUTE_DEEP_MIN_SEARCHES = 2
 # 결정 모델(AI_DECISION_MODE=model)은 재고 수가 "적음" 기준 ±이 값 안일 때만(애매함) 묻는다
 ROUTE_BORDERLINE_ITEMS_MARGIN = 2
 # 이 상태인 버킷은 "한도 부족" (ai_quota.build_bucket_status 와 같은 의미)
@@ -456,7 +456,7 @@ PRICE_LOOKUP_MAX_ITEMS = 8
 PRICE_LOOKUP_MIN_SECONDS = 20.0
 # 한 등급 올려 재생성할 때 마감까지 필요한 최소 시간
 # Phase 193: standard 는 검색(최대 20초) 뒤에 생성하므로 30초로는 모자라 시간 초과가 잦았다 → 50초
-ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 50.0, TIER_DEEP: 60.0}
+ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 50.0}
 
 # Phase 152: lite 를 고른 제한 사유 (이 사유로 고른 lite 는 재생성 때 올리지 않는다)
 LIMIT_DEADLINE_SHORT = "deadline_short"
@@ -565,15 +565,14 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
     | 2 | 실행 버킷 또는 openai_bulk 가 LOW/EXHAUSTED | lite |
     | 3 | 냉장고 재료만 · 재고 ≤ ROUTE_FEW_ITEMS(5) | lite |
     | 4 | Gemini 검색 남은 횟수 0 · 재고 ≤ 5 | lite |
-    | 5 | 가격 비교 필요 · Gemini 검색 ≥ 2 · 마감까지 ≥ 120초 | deep |
-    | 6 | 그 밖 | standard |
+    | 5 | 그 밖 | standard |
 
     `price_research` = 가격 비교 필요(냉장고 재료만이 아님) · 1번 행이 아님. `borderline`(결정
     모델을 물을 수 있음) = 1·2번 행이 아니고 재고 수가 5 ± 2 안.
 
     `allowed` = 이 요청에서 쓸 수 있는 등급(결정 모델의 선택지이자 Phase 152 재생성 등급 올리기의
-    상한): 1·2번 행은 lite 만(`limit` = deadline_short / quota_short), 그 밖에는 lite·standard 와
-    5번 행 조건(가격 비교·검색 ≥ 2·시간 ≥ 120초)을 채울 때만 deep."""
+    상한): 1·2번 행은 lite 만(`limit` = deadline_short / quota_short), 그 밖에는 lite·standard.
+    Phase 194: deep 은 고르지 않는다."""
     del settings  # 기준값은 모듈 상수, 결정 방식은 decide_route_with_model 이 본다
     f = features
     if f.seconds_left is not None and f.seconds_left < ROUTE_LITE_MAX_SECONDS:
@@ -585,20 +584,13 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
             price_research=f.needs_price,
             limit=LIMIT_QUOTA_SHORT,
         )
-    deep_ok = (
-        f.needs_price
-        and f.gemini_searches_remaining >= ROUTE_DEEP_MIN_SEARCHES
-        and (f.seconds_left is None or f.seconds_left >= ROUTE_DEEP_MIN_SECONDS)
-    )
-    allowed = (TIER_LITE, TIER_STANDARD, TIER_DEEP) if deep_ok else (TIER_LITE, TIER_STANDARD)
+    allowed = (TIER_LITE, TIER_STANDARD)
     borderline = abs(f.inventory_count - ROUTE_FEW_ITEMS) <= ROUTE_BORDERLINE_ITEMS_MARGIN
     few = f.inventory_count <= ROUTE_FEW_ITEMS
     if f.fridge_only and few:
         tier, reason = TIER_LITE, "냉장고 재료만·재료가 적어 간단히 생성"
     elif f.gemini_searches_remaining <= 0 and few:
         tier, reason = TIER_LITE, "검색 한도가 없고 재료가 적어 간단히 생성"
-    elif deep_ok:
-        tier, reason = TIER_DEEP, "가격 비교가 필요하고 한도·시간이 넉넉해 깊게 조사"
     else:
         tier, reason = TIER_STANDARD, "레시피 검색 후 생성"
     return Route(
@@ -678,9 +670,9 @@ def parse_decision_answer(text: str | None, allowed: tuple[str, ...]) -> str | N
 
 
 def next_tier(tier: str) -> str:
-    """lite → standard → deep (deep stays deep)."""
+    """lite → standard (standard stays standard; Phase 194: deep is no longer a target)."""
     if tier not in TIER_ORDER:
-        return TIER_DEEP
+        return TIER_ORDER[-1]
     return TIER_ORDER[min(TIER_ORDER.index(tier) + 1, len(TIER_ORDER) - 1)]
 
 
@@ -702,6 +694,8 @@ def escalation_target_for(
     if tier == TIER_DEEP or route.get("escalated_from") or route.get("limit"):
         return None
     target = next_tier(tier)
+    if target == tier:
+        return None
     allowed = route.get("allowed")
     if allowed is not None and target not in allowed:
         return None

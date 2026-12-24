@@ -247,16 +247,17 @@ def test_escalation_stays_inside_decision_table(
 
 
 def test_escalation_to_deep_only_when_allowed_and_deadline_ok() -> None:
-    route = mg.decide_route(_features())  # 5: deep
-    assert route.tier == "deep" and route.allowed == mg.TIER_ORDER
-    # 결정 모델이 lite·standard 를 골랐으면 허용 안에서 한 단계씩
+    # Phase 194: 조건이 넉넉해도 standard 까지만 고르고, 그 위로는 올리지 않는다
+    route = mg.decide_route(_features())
+    assert route.tier == "standard" and route.allowed == mg.TIER_ORDER == ("lite", "standard")
     lite = {**route.as_state(), "tier": "lite"}
     standard = {**route.as_state(), "tier": "standard"}
     assert mg.escalation_target_for(lite) == "standard"
-    assert mg.escalation_target_for(standard) == "deep"
-    assert mg.escalation_target_for(standard, can_escalate=lambda _t: False) is None
-    assert mg.escalation_target_for({**standard, "escalated_from": "lite"}) is None
-    assert mg.escalation_target_for(route.as_state()) is None  # deep 은 그대로
+    assert mg.escalation_target_for(lite, can_escalate=lambda _t: False) is None
+    assert mg.escalation_target_for(standard) is None
+    assert mg.escalation_target_for({**lite, "escalated_from": "lite"}) is None
+    # 경로를 직접 deep 으로 지정한 실행도 그대로 둔다
+    assert mg.escalation_target_for({**route.as_state(), "tier": "deep"}) is None
 
 
 def test_graph_never_escalates_quota_short_lite() -> None:
