@@ -365,8 +365,7 @@ flowchart LR
 | 2 | 실행 버킷 또는 `openai_bulk`가 `LOW`/`EXHAUSTED` | `lite` | 가격 비교 필요하면 함 |
 | 3 | 냉장고 재료만 · 재고 5개 이하 (`ROUTE_FEW_ITEMS`) | `lite` | 안 함 |
 | 4 | Gemini 검색 남은 횟수 0 · 재고 5개 이하 | `lite` | 함 |
-| ~~5~~ | ~~가격 비교 필요 · Gemini 검색 2회 이상 · 마감까지 120초 이상~~ — **Phase 194에서 삭제**(운영에서 서버가 주는 시간 115초로는 한 번도 선택되지 않았고, 켜면 LLM 호출이 최대 20회라 무료 한도·시간 초과 위험이 큼). 이제 이 조건도 아래 행의 `standard` | — | — |
-| 6 | 그 밖 | `standard` | 가격 비교 필요하면 함 |
+| 5 | 그 밖 | `standard` | 가격 비교 필요하면 함 |
 
 | 등급 | 실행 | LLM·검색 호출(대략) |
 |---|---|---|
@@ -383,7 +382,7 @@ flowchart LR
 - **애매할 때만**: 1·2행(마감·한도)으로 정해지지 않았고 재고 수가 5 ± 2개(3~7개, `ROUTE_BORDERLINE_ITEMS_MARGIN`)일 때만 묻습니다. 그 밖에는 규칙 결과를 그대로 씁니다.
 - **가장 싼 버킷**: `DECISION` 라우팅 `gemini_free` → `openai_bulk`(strict 가드·예약 그대로, 한도를 넘으면 non-strict여도 호출하지 않음). Gemini는 체인에서 `flash-lite` 모델(없으면 `GEMINI_MODEL`), 남은 요청이 5회 이상일 때만(레시피·가격 검색 몫 보호), `responseSchema` `{"tier": enum}`. `openai_bulk`는 `ChatOpenAI`(`max_tokens=60`, 재시도 0회).
 - **짧게**: 입력은 요약 특징 JSON(재고·고른·임박 수, 냉장고만, 가격 비교, 남은 검색·초, 허용 등급)과 한 줄 지시 — 1200자(약 400토큰) 상한, 출력 60토큰, 제한 시간 `min(8초, 남은 시간 − 60초)`(1초 미만이면 묻지 않음).
-- **허용 등급 안에서만**: 규칙 5행 조건을 못 채우면 `deep`은 허용하지 않습니다. 답이 `{"tier": "lite"|"standard"|"deep"}` 중 허용 값이면 `decided_by=model`, 실패·시간 초과·이상한 답이면 규칙 결과(`decided_by=rules`, 이유 끝에 `(결정 모델 실패·규칙 사용)`). 사용량은 응답이 왔으면 이상한 답이어도 `task_role=DECISION`으로 기록됩니다.
+- **허용 등급 안에서만**(Phase 194: `lite`·`standard`만): 답이 `{"tier": "lite"|"standard"}` 중 허용 값이면 `decided_by=model`, 실패·시간 초과·이상한 답이면 규칙 결과(`decided_by=rules`, 이유 끝에 `(결정 모델 실패·규칙 사용)`). 사용량은 응답이 왔으면 이상한 답이어도 `task_role=DECISION`으로 기록됩니다.
 
 #### 3) 가격 조사 뒤로 미루기 (`price_lookup` 조건 분기)
 - 위치: 최종 메뉴가 정해진 `rerank` 뒤. `route.price_research` · 냉장고 재료만 아님 · 최종 메뉴에 가격 없는 부족 재료가 있을 때만 들어가고, 아니면 바로 `explain`(`price_lookup="none"`).
@@ -393,7 +392,7 @@ flowchart LR
 - 건너뜀: 마감까지 20초 미만이면 조사하지 않고(`skipped`), 조사 중 마감·호출 상한에 걸리면 찾은 만큼만 씁니다(요청은 실패하지 않음). 다이소·Gemini 모두 쓸 수 없으면 `skipped`.
 
 #### 4) 실패 시 한 단계 올리기
-- Phase 146 재생성(최대 1회, 마감 30초 이상·호출 상한 아래)을 한 등급 위(`lite → standard → deep`, `deep`은 그대로)로 실행하고 `route.escalated_from`에 이전 등급, `route.tier`에 올린 등급을 남깁니다.
+- Phase 146 재생성(최대 1회, 마감 30초 이상·호출 상한 아래)을 한 등급 위(`lite → standard`, Phase 194: `deep`은 없음)로 실행하고 `route.escalated_from`에 이전 등급, `route.tier`에 올린 등급을 남깁니다.
 - (Phase 152) **결정 규칙 안에서만**: 다음 등급이 결정 때 남긴 `allowed`에 있을 때만 올립니다 — 1·2행(마감·한도 부족, `limit` 있음)으로 고른 `lite`는 올리지 않고, 5행 조건(가격 비교·Gemini 검색 2회 이상·마감 120초 이상)을 못 채운 요청(냉장고 재료만·검색 부족·시간 부족)은 `standard`까지만 올립니다. 결정 모델이 낮은 등급을 골랐으면 허용 안에서 올릴 수 있습니다. 워커의 `can_escalate`는 마감(아래 시간)과 호출 상한 20회 아래인지도 봅니다(`escalation_target_for`).
 
 | 결정 행 | 등급 | `allowed` | 재생성 때 올릴 등급 |
@@ -402,10 +401,9 @@ flowchart LR
 | 2 한도 부족 | `lite` | `lite` | 없음 |
 | 3 냉장고만·재고 적음 | `lite` | `lite`·`standard` | `standard` |
 | 4 검색 0회·재고 적음 | `lite` | `lite`·`standard` | `standard` |
-| 5 deep 조건 | `deep` | 세 등급 | 없음(결정 모델이 낮게 골랐으면 한 단계) |
-| 6 그 밖 | `standard` | `lite`·`standard`(5행 조건이면 `deep` 포함) | `deep`이 허용일 때만 |
+| 5 그 밖 | `standard` | `lite`·`standard` | 없음 |
 
-- 올릴 수 있을 때(다음 등급에 필요한 시간 — `standard` 30초·`deep` 60초 — 가 남음)는 뺀 메뉴가 없어도 쓸 메뉴가 2개 미만이면 재생성합니다(값싼 등급이 메뉴 1개만 낸 경우). 올릴 수 없거나 이미 `deep`이면 Phase 146 조건(뺀 메뉴 있음 또는 0개)일 때만 같은 등급으로 재생성합니다.
+- 올릴 수 있을 때(다음 등급에 필요한 시간 — `standard` 50초(Phase 193) — 가 남음)는 뺀 메뉴가 없어도 쓸 메뉴가 2개 미만이면 재생성합니다(값싼 등급이 메뉴 1개만 낸 경우). 올릴 수 없거나 이미 `deep`이면 Phase 146 조건(뺀 메뉴 있음 또는 0개)일 때만 같은 등급으로 재생성합니다.
 
 #### 5) 기록 (`route`)
 - 워커 200 응답 `route`: `{tier, reason, decided_by, escalated_from?, price_lookup: "done"|"skipped"|"none"}`(2.6절 계약). 결정 노드를 쓰지 않은 실행·옛 워커는 `null`/없음.
@@ -543,7 +541,7 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 | 3 | 진행·오류 카드 | 추천 실행 중 카드, 무료 AI 소진 안내, 냉장고 재료 전용 실패 안내, 오류 배너. 지금과 같음 |
 | 4 | `최근 추천` 칩 | 추천이 2건 이상일 때만 표시. 칩 글자는 받은 시각 |
 | 5 | 추천 메타 한 줄 | `{닉네임}님이 받은 추천 · {기준 위치 또는 냉장고 재료 전용}` |
-| 6 | 메뉴 카드 | 접힌 요약 행으로 표시, 누르면 펼침 |
+| 5 | 메뉴 카드 | 접힌 요약 행으로 표시, 누르면 펼침 |
 
 **세부 규칙**
 
@@ -701,3 +699,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-24 | Phase 192 — 못 먹는 재료 확인: 금지 쌍이어도 그 재료로 만든 것은 제외(`새우` → `새우젓`, 예외 `버터` ↔ `땅콩버터`), 기본 양념이 아닌 양념과 메뉴 이름도 확인. 워커·서버 같은 규칙 | `ingredient_match.py`, `menu_graph.py`, `ingredient_match.rs`, `menu_history.rs`, `agent.rs` |
 | 2026-12-24 | Phase 193 — 다시 만들기 실패 때 앞 차례 메뉴 유지(standard로 올리는 기준 50초), 가격 조회 오류는 건너뜀·주소 500자 상한, 편의점 가격은 재료 매칭 규칙으로 확인, 가격은 `원` 앞 숫자, `matched_item_id`로도 맛 표현·가공품은 인정하지 않음 | `menu_graph.py`, `menu_agent.py`, `ingredient_match.py`, `ingredient_match.rs` |
 | 2026-12-24 | Phase 194 — 경로 결정에서 `deep` 등급 삭제(2.11절 규칙 5행): 규칙·결정 모델의 선택지와 재생성 등급 올리기는 `lite`·`standard`만. 감독 에이전트 실행 경로와 `deep` 값은 경로를 직접 지정한 실행과 서버 허용 값으로만 남음 | `menu_graph.py` |
+| 2026-12-24 | Phase 195 — Phase 191~194 재검토 수정: 형태만 다른 보유 재료(`통조림`·`가루`·`분말`)는 `matched_item_id`로 인정, 못 먹는 재료 예외(`배추` ↔ `양배추`, `고추` ↔ `고추냉이`)와 `고춧가루` 확인, 메뉴 이름의 재료가 아닌 말(`세 가지`·`오리엔탈`·`감자탕`) 제외, 가격은 단가·배송비·정가가 아닌 숫자, 서버 검증에 못 먹는 재료 전체 목록 전달. 2.11절에서 `deep` 설명 정리 | `ingredient_match.py`, `menu_agent.py`, `menu_graph.py`, `ingredient_match.rs`, `agent.rs` |

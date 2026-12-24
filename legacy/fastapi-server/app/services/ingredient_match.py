@@ -222,7 +222,20 @@ def match_score(required: str, inventory: str) -> int | None:
 
 
 # Phase 192: names that contain an avoided word without being made from it (`버터` ↔ `땅콩버터`).
-AVOID_SAFE_PAIRS: tuple[tuple[str, str], ...] = (("버터", "땅콩버터"),)
+# Phase 195: `배추` ↔ `양배추`(다른 채소), `고추` ↔ `고추냉이`(와사비).
+AVOID_SAFE_PAIRS: tuple[tuple[str, str], ...] = (
+    ("버터", "땅콩버터"),
+    ("배추", "양배추"),
+    ("고추", "고추냉이"),
+)
+# Phase 195: 사이시옷으로 글자가 달라지는 말 (`고추` → `고춧가루`).
+AVOID_SPELLING_VARIANTS: tuple[tuple[str, str], ...] = (("고춧", "고추"),)
+# Phase 195: 메뉴 이름에서 재료가 아닌 말 (`세 가지 나물`, `오리엔탈 샐러드`, `감자탕`).
+_TITLE_NON_INGREDIENT_RE = re.compile(
+    r"(?:한|두|세|네|몇|여러|[0-9]+)\s*가지|오리엔탈|오리지널|감자탕"
+)
+# Phase 195: 형태만 다른 같은 재료 (`참치 통조림`, `카레가루`) — LLM 품목 번호 확인에서 막지 않는다.
+LLM_ID_FORM_WORDS: frozenset[str] = frozenset({"통조림", "가루", "분말"})
 
 
 def avoid_contains(avoid: str, text: str) -> bool:
@@ -231,6 +244,8 @@ def avoid_contains(avoid: str, text: str) -> bool:
     (`새우` ≠ `새우젓`), not that the product is safe for someone avoiding the ingredient."""
     if not avoid or not text:
         return False
+    for variant, plain in AVOID_SPELLING_VARIANTS:
+        text = text.replace(variant, plain)
     for s in _synonyms_of(avoid):
         if len(s) < 2 or s not in text:
             continue
@@ -251,7 +266,8 @@ def avoid_hit(avoid: str, name: str) -> bool:
 
 def avoid_hit_title(avoid: str, title: str) -> bool:
     """Phase 192: the menu title names the avoided ingredient (`새우볶음밥`)."""
-    return avoid_contains(normalize(avoid).full, "".join(title.split()))
+    cleaned = _TITLE_NON_INGREDIENT_RE.sub(" ", title)
+    return avoid_contains(normalize(avoid).full, "".join(cleaned.split()))
 
 
 def _llm_id_blocked(required: str, inventory: NormalizedName) -> bool:
@@ -259,10 +275,14 @@ def _llm_id_blocked(required: str, inventory: NormalizedName) -> bool:
     product (`딸기 우유`, `소고기 다시다`, `바나나맛우유`, `계란과자`) — the name-only matcher
     already rejects these, so an LLM-supplied id must not bring them back."""
     target = canonical(required)
-    processed = rules().processed_words
+    processed = rules().processed_words - LLM_ID_FORM_WORDS
     tokens = inventory.tokens or (inventory.full,)
     # 같은 낱말이 있는데 낱말 규칙(앞의 맛 표현·뒤의 가공품 말)이 막은 경우
     if any(canonical(t) == target for t in tokens) and not _word_match(inventory, required):
+        # 형태 말만 뒤따르면(`참치 통조림`) 같은 재료다
+        others = [t for t in tokens if canonical(t) != target]
+        if others and all(t in LLM_ID_FORM_WORDS for t in others):
+            return False
         return len(tokens) >= 2
     for token in tokens:
         for s in _synonyms_of(required):

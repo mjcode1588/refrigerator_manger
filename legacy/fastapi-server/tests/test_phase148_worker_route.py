@@ -838,3 +838,28 @@ def test_phase193_price_lookup_error_does_not_fail_the_run(monkeypatch: pytest.M
         AiUsageContext(store=MemoryUsageStore()), ["대파"], "서울", lambda: None
     )
     assert results == {} and status == "done"
+
+
+def test_phase195_price_text_picks_the_item_price() -> None:
+    cases = {
+        "2,480원 (100g당 248원)": 2480,
+        "9,900원(배송비 3,000원)": 9900,
+        "15,800원 (정가 19,800원)": 15800,
+        "정가 19,800원 → 15,800원": 15800,
+        "₩2,480 / 500g": 2480,
+        "2,980 (1.5L)": 2980,
+        "2480 KRW (500g)": 2480,
+        "100g당 2,480원": 2480,
+        "1+1 4,500원": 4500,
+        "1+1 4500": 4500,
+        "500g 3980": 3980,
+        "0원": None,
+    }
+    for text, expected in cases.items():
+        assert menu_agent._price_value(text) == expected, text
+    # `)` 로 붙인 상표는 띄어서 본다
+    data = {"content": [{"type": "text", "text": (
+        '{"products": [{"name": "서울)체다슬라이스치즈", "price": 3900}]}'
+    )}]}
+    cheese = menu_agent.daiso_price_options("치즈", {"ok": True, "fallback": False, "data": data})
+    assert [o.price_krw for o in cheese] == [3900]

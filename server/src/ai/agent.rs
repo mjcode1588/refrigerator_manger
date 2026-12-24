@@ -738,6 +738,7 @@ pub async fn verify_and_match_output(
     for (menu_index, menu) in output.menus.iter().enumerate() {
         let mut avail: Vec<AvailableIngredient> = Vec::new();
         let mut pantry: Vec<String> = Vec::new();
+        let mut avoided_seasonings: Vec<String> = Vec::new();
         let mut violates = false;
 
         for ing in &menu.available_ingredients {
@@ -777,7 +778,7 @@ pub async fn verify_and_match_output(
                 .iter()
                 .any(|ex| super::ingredient_match::avoid_hit(ex, raw))
             {
-                add_unique(&mut pantry, &truncate_chars(raw.trim(), 150));
+                add_unique(&mut avoided_seasonings, &truncate_chars(raw.trim(), 150));
             }
             if fridge_only {
                 match m.by_name(raw) {
@@ -862,6 +863,10 @@ pub async fn verify_and_match_output(
             .filter_map(|i| m.id(*i).map(|r| r.name.clone()))
             .collect();
         pantry.truncate(MAX_PANTRY_SEASONINGS);
+        // Phase 195: 못 먹는 재료에 걸린 양념은 개수 상한에 잘리지 않게 뒤에 붙인다(이 메뉴는 제외 단계에서 빠진다)
+        for name in &avoided_seasonings {
+            add_unique(&mut pantry, name);
+        }
         verified_menus.push(RecommendedMenu {
             recipe_url: sanitize_url(menu.recipe_url.as_deref()),
             available_ingredients: avail,
@@ -2054,7 +2059,7 @@ pub async fn run_fast_structured_pipeline(
         input.resolved_region,
         VerifyOptions {
             selected_item_ids: &request.selected_item_ids,
-            exclude_ingredients: &request.exclude_ingredients,
+            exclude_ingredients: input.excluded,
             fridge_only,
             prioritize_expiring: request.prioritize_expiring,
             verify_youtube: true,
@@ -2360,7 +2365,7 @@ pub async fn run_deepagents_via_worker(
         input.resolved_region,
         VerifyOptions {
             selected_item_ids: &input.request.selected_item_ids,
-            exclude_ingredients: &input.request.exclude_ingredients,
+            exclude_ingredients: input.excluded,
             fridge_only: input.request.fridge_only,
             prioritize_expiring: input.request.prioritize_expiring,
             verify_youtube: true,
@@ -2482,7 +2487,7 @@ pub async fn generate_menu_recommendation(
             &resolved_region,
             VerifyOptions {
                 selected_item_ids: &request.selected_item_ids,
-                exclude_ingredients: &request.exclude_ingredients,
+                exclude_ingredients: &excluded,
                 fridge_only: request.fridge_only,
                 prioritize_expiring: request.prioritize_expiring,
                 verify_youtube: false, // 샘플 영상은 사전 검증됨

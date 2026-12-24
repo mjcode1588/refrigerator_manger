@@ -1795,6 +1795,34 @@ def ask_decision_model(
     return None
 
 
+_NOT_THE_PRICE_BEFORE = ("당", "배송비", "배송", "정가", "+")
+_UNIT_AFTER_RE = re.compile(r"\s*(?:kg|g|ml|l|L|개|매|입|팩|봉|%|\+|\.\d)")
+
+
+def _pick_price_text(text: str) -> str | None:
+    """Phase 193·195: the number that is the price.
+
+    `원` 이 붙은 숫자 중 단가(`100g당`)·배송비·정가가 아닌 첫 번째
+    (`2,480원 (100g당 248원)` → 2,480). `원` 이 없으면 단위(`g`·`ml`·`개`…)가 뒤따르지 않고
+    `+` 뒤가 아닌 첫 숫자(`₩2,480 / 500g` → 2,480, `1+1 4500` → 4500). 고를 수 없으면 첫 숫자."""
+
+    def before(match: re.Match[str]) -> str:
+        return text[: match.start()].rstrip()
+
+    won = list(_WON_RE.finditer(text))
+    if won:
+        for m in won:
+            if not before(m).endswith(_NOT_THE_PRICE_BEFORE):
+                return m.group(1)
+        return won[0].group(1)
+    plain = list(_DIGITS_RE.finditer(text))
+    for m in plain:
+        if _UNIT_AFTER_RE.match(text, m.end()) or before(m).endswith("+"):
+            continue
+        return m.group(0)
+    return plain[0].group(0) if plain else None
+
+
 def _price_value(value: Any) -> int | None:
     from app.services.menu_graph import MAX_PRICE_KRW
 
@@ -1803,13 +1831,10 @@ def _price_value(value: Any) -> int | None:
     if isinstance(value, int | float):
         price = int(value)
     elif isinstance(value, str):
-        # Phase 193: `100g당 2,480원`·`1+1 4,500원` 은 `원` 바로 앞 숫자가 가격이다.
-        # `원` 이 없으면 마지막 숫자.
-        won = _WON_RE.findall(value)
-        digits = won or _DIGITS_RE.findall(value)
-        if not digits:
+        picked = _pick_price_text(value)
+        if picked is None:
             return None
-        price = int(digits[-1].replace(",", ""))
+        price = int(picked.replace(",", ""))
     else:
         return None
     return price if 0 < price <= MAX_PRICE_KRW else None
@@ -1871,7 +1896,8 @@ def daiso_price_options(name: str, result: Any) -> list[PriceOption]:
         # `계란` 에 `계란샌드위치` 가 붙는다
         if product is None or price is None or not key:
             continue
-        if ingredient_match.match_score(name, product) is None:
+        # Phase 195: `서울)체다슬라이스치즈5매` 처럼 `)` 로 붙인 상표는 띄어서 본다
+        if ingredient_match.match_score(name, product.replace(")", " ")) is None:
             continue
         if all(product != f[1] for f in found):
             found.append((price, product.strip()))

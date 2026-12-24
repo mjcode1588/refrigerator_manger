@@ -643,7 +643,7 @@ def decision_prompt(features: RouteFeatures, allowed: tuple[str, ...]) -> str:
     }
     text = (
         "냉장고 메뉴 추천 실행 등급을 고르세요. lite=LLM 1회(검색 없음, 가장 쌈), "
-        "standard=레시피 검색 1회+LLM 1회, deep=여러 단계 조사(느리고 비쌈). "
+        "standard=레시피 검색 1회+LLM 1회. "
         "재료가 적거나 단순하면 낮은 등급을 고르세요. "
         f'allowed 중 하나만 JSON으로 답하세요: {{"tier": "..."}}\n{_dumps(data)}'
     )

@@ -286,7 +286,21 @@ pub fn avoid_hit(avoid: &str, name: &str) -> bool {
 }
 
 /// Phase 192: 못 먹는 말을 품지만 그 재료로 만든 것은 아닌 이름 (`버터` ↔ `땅콩버터`).
-pub const AVOID_SAFE_PAIRS: [(&str, &str); 1] = [("버터", "땅콩버터")];
+/// Phase 195: `배추` ↔ `양배추`(다른 채소), `고추` ↔ `고추냉이`(와사비).
+pub const AVOID_SAFE_PAIRS: [(&str, &str); 3] = [
+    ("버터", "땅콩버터"),
+    ("배추", "양배추"),
+    ("고추", "고추냉이"),
+];
+/// Phase 195: 사이시옷으로 글자가 달라지는 말 (`고추` → `고춧가루`).
+pub const AVOID_SPELLING_VARIANTS: [(&str, &str); 1] = [("고춧", "고추")];
+/// Phase 195: 형태만 다른 같은 재료 (`참치 통조림`, `카레가루`) — LLM 품목 번호 확인에서 막지 않는다.
+pub const LLM_ID_FORM_WORDS: [&str; 3] = ["통조림", "가루", "분말"];
+
+/// Phase 195: 메뉴 이름에서 재료가 아닌 말 (`세 가지 나물`, `오리엔탈 샐러드`, `감자탕`).
+static TITLE_NON_INGREDIENT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:한|두|세|네|몇|여러|[0-9]+)\s*가지|오리엔탈|오리지널|감자탕").unwrap()
+});
 
 /// Phase 192: `text`(정리된 이름, 공백 없음)가 못 먹는 재료나 동의어(2글자 이상)를 품는지. 금지 쌍은 보지 않는다 —
 /// 금지 쌍은 냉장고 품목으로 서로 다르다는 뜻(`새우` ≠ `새우젓`)이지, 그 재료를 피하는 사람에게 안전하다는 뜻이 아니다.
@@ -294,6 +308,11 @@ pub fn avoid_contains(avoid: &str, text: &str) -> bool {
     if avoid.is_empty() || text.is_empty() {
         return false;
     }
+    let mut text = text.to_string();
+    for (variant, plain) in AVOID_SPELLING_VARIANTS {
+        text = text.replace(variant, plain);
+    }
+    let text = text.as_str();
     synonyms_of(avoid).into_iter().any(|s| {
         char_len(s) >= 2
             && text.contains(s)
@@ -305,7 +324,8 @@ pub fn avoid_contains(avoid: &str, text: &str) -> bool {
 
 /// Phase 192: 메뉴 이름이 못 먹는 재료를 가리킨다 (`새우볶음밥`).
 pub fn avoid_hit_title(avoid: &str, title: &str) -> bool {
-    let compact: String = title.split_whitespace().collect();
+    let cleaned = TITLE_NON_INGREDIENT_RE.replace_all(title, " ");
+    let compact: String = cleaned.split_whitespace().collect();
     avoid_contains(&normalize(avoid).full, &compact)
 }
 
@@ -323,7 +343,13 @@ fn llm_id_blocked(required: &str, inventory: &NormalizedName) -> bool {
     } else {
         &inventory.tokens
     };
+    let is_form = |t: &str| LLM_ID_FORM_WORDS.contains(&t);
     if tokens.iter().any(|t| canonical(t) == target) && !word_match(inventory, required) {
+        // 형태 말만 뒤따르면(`참치 통조림`) 같은 재료다
+        let mut others = tokens.iter().filter(|t| canonical(t) != target).peekable();
+        if others.peek().is_some() && others.all(|t| is_form(t)) {
+            return false;
+        }
         return tokens.len() >= 2;
     }
     tokens.iter().any(|token| {
@@ -334,7 +360,7 @@ fn llm_id_blocked(required: &str, inventory: &NormalizedName) -> bool {
             let flavoured = token.strip_suffix(s).is_some_and(is_blocked_extra);
             let processed_product = token
                 .strip_prefix(s)
-                .is_some_and(|rest| has(processed, rest));
+                .is_some_and(|rest| has(processed, rest) && !is_form(rest));
             flavoured || processed_product
         })
     })
@@ -619,6 +645,31 @@ mod tests {
                 "{required} / {fridge}"
             );
         }
+        // Phase 195: 형태만 다른 보유 재료는 인정, 다른 재료는 빼지 않음, 메뉴 이름의 재료가 아닌 말
+        for (required, fridge) in [
+            ("참치", "동원 참치 통조림"),
+            ("참치", "참치통조림"),
+            ("카레", "카레가루"),
+            ("카레", "카레 분말"),
+            ("옥수수", "옥수수 통조림"),
+            ("생강", "생강가루"),
+        ] {
+            assert!(
+                compatible_for_llm_id(required, fridge),
+                "{required} / {fridge}"
+            );
+        }
+        assert!(!avoid_hit("배추", "양배추"));
+        assert!(!avoid_hit("고추", "고추냉이"));
+        assert!(avoid_hit("고추", "고춧가루"));
+        assert!(avoid_hit("고추", "고추장"));
+        assert!(avoid_hit("배추", "배추김치"));
+        assert!(!avoid_hit_title("가지", "세 가지 나물 비빔밥"));
+        assert!(avoid_hit_title("가지", "가지볶음"));
+        assert!(!avoid_hit_title("오리", "오리엔탈 샐러드"));
+        assert!(avoid_hit_title("오리", "오리불고기"));
+        assert!(!avoid_hit_title("감자", "감자탕"));
+        assert!(!avoid_hit_title("배추", "양배추 볶음"));
         for (required, fridge) in [
             ("호박", "애호박"),
             ("우유", "서울우유 1L"),

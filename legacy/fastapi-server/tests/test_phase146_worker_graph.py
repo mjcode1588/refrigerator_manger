@@ -780,3 +780,31 @@ def test_phase193_failed_first_pass_still_fails() -> None:
     compiled = menu_agent.build_menu_graph(_AlwaysFails([]), verify_youtube=False)
     with pytest.raises(Exception):  # noqa: B017, PT011
         compiled.invoke(_graph_input())
+
+
+def test_phase195_form_words_safe_pairs_and_titles() -> None:
+    # 형태만 다른 보유 재료는 LLM 품목 번호로 인정한다(냉장고 재료만 메뉴가 빠지지 않게)
+    for required, fridge in [
+        ("참치", "동원 참치 통조림"),
+        ("참치", "참치통조림"),
+        ("카레", "카레가루"),
+        ("카레", "카레 분말"),
+        ("옥수수", "옥수수 통조림"),
+        ("생강", "생강가루"),
+    ]:
+        assert im.compatible_for_llm_id(required, fridge), (required, fridge)
+    assert not im.compatible_for_llm_id("우유", "딸기 우유")
+    assert not im.compatible_for_llm_id("토마토", "토마토소스")
+    # 다른 재료(양배추·고추냉이)는 빼지 않고, 사이시옷으로 글자가 달라진 말(고춧가루)은 뺀다
+    assert not im.avoid_hit("배추", "양배추")
+    assert not im.avoid_hit("고추", "고추냉이")
+    assert im.avoid_hit("고추", "고춧가루")
+    assert im.avoid_hit("고추", "고추장")
+    assert im.avoid_hit("배추", "배추김치")
+    # 메뉴 이름에서 재료가 아닌 말
+    assert not im.avoid_hit_title("가지", "세 가지 나물 비빔밥")
+    assert im.avoid_hit_title("가지", "가지볶음")
+    assert not im.avoid_hit_title("오리", "오리엔탈 샐러드")
+    assert im.avoid_hit_title("오리", "오리불고기")
+    assert not im.avoid_hit_title("감자", "감자탕")
+    assert not im.avoid_hit_title("배추", "양배추 볶음")
