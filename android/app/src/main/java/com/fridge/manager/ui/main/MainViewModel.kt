@@ -1995,6 +1995,15 @@ class MainViewModel @Inject constructor(
             return
         }
         if (!DraftSubmitGate.tryBegin(addItemDraft)) return
+        // Phase 187: `한 번에 등록`에서 기존 품목에 더하는 요청으로 이미 보낸 품목은 새 품목으로 또 보내지 않는다
+        val pinnedForCreate = addItemDraft.currentAttempt
+        val createDecision = PinnedAttemptGuard.forCreate(pinnedForCreate != null, pinnedForCreate?.lotTargetId)
+        if (createDecision is PinnedAttemptGuard.Decision.Block) {
+            DraftSubmitGate.abort(addItemDraft)
+            addItemDraft.submitError = createDecision.message
+            _message.value = createDecision.message
+            return
+        }
         viewModelScope.launch { submitCreateItem(request, photos) }
     }
 
@@ -2033,6 +2042,16 @@ class MainViewModel @Inject constructor(
                 if (attempt != null && errorCodeOf(err) == IdempotencyKeys.KEY_REUSED) {
                     if (isCurrentHousehold(hhId)) addItemDraft.currentAttempt = null
                     throw AlreadyRegisteredException()
+                }
+                // Phase 187: 올려 둔 사진 키가 이미 다른 품목의 것이면(앞 요청이 응답 없이 저장됨) 키를 버리고
+                // `이미 등록됐을 수 있어요`로 안내한다. 발급·업로드가 확인되지 않는 키도 버려 다음 시도에 새로 올린다.
+                when (errorCodeOf(err)) {
+                    "MEDIA_KEY_ALREADY_USED" -> {
+                        if (isCurrentHousehold(hhId)) addItemDraft.uploadedPhotoKeys = null
+                        throw AlreadyRegisteredException()
+                    }
+                    "MEDIA_KEY_NOT_ISSUED", "MEDIA_NOT_UPLOADED" ->
+                        if (isCurrentHousehold(hhId)) addItemDraft.uploadedPhotoKeys = null
                 }
                 addItemDraft.submitIdempotencyKey.onFailure(errorCodeOf(err))
                 throw err
@@ -2226,17 +2245,38 @@ class MainViewModel @Inject constructor(
             }
             return
         }
+        // Phase 187: `한 번에 등록`으로 이미 보낸 품목이면 그때와 같은 요청일 때만 그 키로 다시 보낸다
+        val pinned = addItemDraft.currentAttempt
+        val pinnedDecision = PinnedAttemptGuard.forMerge(
+            hasAttempt = pinned != null,
+            attemptLotTargetId = pinned?.lotTargetId,
+            targetId = target.id,
+            lotCount = lots.size,
+        )
+        if (pinnedDecision is PinnedAttemptGuard.Decision.Block) {
+            DraftSubmitGate.abort(addItemDraft)
+            addItemDraft.submitError = pinnedDecision.message
+            _message.value = pinnedDecision.message
+            return
+        }
+        val pinnedKey = pinned?.key?.takeIf { pinnedDecision == PinnedAttemptGuard.Decision.UsePinned }
         var added = 0
         var failure: Throwable? = null
         for (lot in lots) {
             // Phase 117: 다른 구성원이 지운 품목이면(`404`) 저장소가 목록을 다시 받아 오래된 합치기 카드가 사라진다
             // Phase 138: 묶음마다 중복 방지 키. 실패한 묶음은 앞쪽 행만 지우고 남으므로 다시 시도하면 같은 키를 쓴다
             val scope = SubmissionScopes.lotAdd(target.id)
-            val idempotencyKey = submissionKeys.keyFor(scope, hhId to lot)
+            val idempotencyKey = pinnedKey ?: submissionKeys.keyFor(scope, hhId to lot)
             val result = runCatchingCancellable { repository.addItemLot(hhId, target.id, lot, idempotencyKey) }
             if (result.isFailure) {
                 failure = result.exceptionOrNull()
-                failure?.let { submissionKeys.failed(scope, errorCodeOf(it)) }
+                if (pinnedKey != null && failure?.let { errorCodeOf(it) } == IdempotencyKeys.KEY_REUSED) {
+                    // 고친 내용으로 다시 보냈다: 앞 요청은 이미 저장됐다
+                    if (isCurrentHousehold(hhId)) addItemDraft.currentAttempt = null
+                    failure = AlreadyRegisteredException()
+                    break
+                }
+                if (pinnedKey == null) failure?.let { submissionKeys.failed(scope, errorCodeOf(it)) }
                 break
             }
             submissionKeys.succeeded(scope)

@@ -118,4 +118,33 @@ class Phase184PoliciesTest {
         assertFalse(a in queue.snapshot())
         assertTrue(b in queue.snapshot())
     }
+
+    /** Phase 187: 이미 보낸 품목은 같은 방식일 때만 그때 키로 다시 보내고, 다른 방식이면 막는다 */
+    @Test
+    fun `pinned attempt is reused only for the same kind of request`() {
+        val fresh = PinnedAttemptGuard.Decision.Fresh
+        val pinned = PinnedAttemptGuard.Decision.UsePinned
+        assertEquals(fresh, PinnedAttemptGuard.forCreate(hasAttempt = false, attemptLotTargetId = null))
+        assertEquals(pinned, PinnedAttemptGuard.forCreate(hasAttempt = true, attemptLotTargetId = null))
+        assertEquals(
+            PinnedAttemptGuard.Decision.Block(PinnedAttemptGuard.MERGE_FIRST),
+            PinnedAttemptGuard.forCreate(hasAttempt = true, attemptLotTargetId = 9L),
+        )
+        assertEquals(fresh, PinnedAttemptGuard.forMerge(false, null, targetId = 9L, lotCount = 2))
+        assertEquals(pinned, PinnedAttemptGuard.forMerge(true, 9L, targetId = 9L, lotCount = 1))
+        assertEquals(
+            PinnedAttemptGuard.Decision.Block(PinnedAttemptGuard.CREATE_FIRST),
+            PinnedAttemptGuard.forMerge(true, null, targetId = 9L, lotCount = 1),
+        )
+        // 다른 품목이거나 묶음을 더 붙였으면 같은 요청이 아니다
+        assertEquals(
+            PinnedAttemptGuard.Decision.Block(PinnedAttemptGuard.CHECK_FRIDGE),
+            PinnedAttemptGuard.forMerge(true, 9L, targetId = 10L, lotCount = 1),
+        )
+        assertEquals(
+            PinnedAttemptGuard.Decision.Block(PinnedAttemptGuard.CHECK_FRIDGE),
+            PinnedAttemptGuard.forMerge(true, 9L, targetId = 9L, lotCount = 2),
+        )
+        assertTrue(ImportQueueAppend.notice(added = 2, waiting = 4).contains("대기 4개"))
+    }
 }

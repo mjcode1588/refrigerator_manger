@@ -45,6 +45,27 @@ class NoLabelExpiryTest {
         assertEquals(AiItemImport.buildPrompt(emptyList(), emptyList(), today), text)
     }
 
+    /** Phase 187: 답에 산 날짜가 없으면 화면에서 고른 산 날짜로 계산한다(오늘 기준으로 늦어지지 않게) */
+    @Test
+    fun missingPurchaseDateFallsBackToTheChosenDate() {
+        val json = """[{"name":"깐 양파","expiry_type":"NONE","expiry_date":null,"shelf_life_days":7,"purchase_date":null}]"""
+        val today = LocalDate.parse("2026-12-24")
+        val chosen = AiItemImport.parse(json, today, purchaseDate = LocalDate.parse("2026-12-20")).single()
+        assertEquals("2026-12-27", chosen.expiryDate)
+        // 고른 날짜가 없거나 미래면 오늘 기준
+        assertEquals("2026-12-31", AiItemImport.parse(json, today).single().expiryDate)
+        assertEquals(
+            "2026-12-31",
+            AiItemImport.parse(json, today, purchaseDate = LocalDate.parse("2026-12-30")).single().expiryDate,
+        )
+        // 답에 산 날짜가 있으면 그 날짜가 우선
+        val stated = json.replace("\"purchase_date\":null", "\"purchase_date\":\"2026-12-22\"")
+        assertEquals(
+            "2026-12-29",
+            AiItemImport.parse(stated, today, purchaseDate = LocalDate.parse("2026-12-20")).single().expiryDate,
+        )
+    }
+
     @Test
     fun appAddsDaysToPurchaseDate() {
         val item = parseOne(

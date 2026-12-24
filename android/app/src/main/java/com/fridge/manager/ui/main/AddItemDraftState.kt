@@ -343,6 +343,16 @@ class AddItemDraftState(
     /** AI 가져오기 결과를 폼에 채운다. 첫 품목은 바로 채우고 나머지는 대기열에 둔다. */
     fun loadImports(items: List<ResolvedItemImport>) {
         val first = items.firstOrNull() ?: return
+        // Phase 187: 아직 등록하지 않은 품목이 대기열에 남아 있으면 지우지 않고 그 뒤에 잇는다
+        // (폼에 채워 둔 품목과 고친 내용, 이미 보낸 요청 표시도 그대로 둔다).
+        if (importQueue.isNotEmpty()) {
+            importQueue = importQueue + items
+            importText = ""
+            importError = null
+            awaitingAiAnswer = false
+            importNotice = ImportQueueAppend.notice(added = items.size, waiting = importQueue.size)
+            return
+        }
         // Phase 131: AI 공유로 찍은 사진(압축 중 포함)이면 붙여 넣은 답을 채워도 사진을 그대로 둔다
         val photoAction = AiQueuePhotoReuse.forFirstImport(
             photoFromAiShare = photoFromAiShare,
@@ -504,6 +514,9 @@ class AddItemDraftState(
     private fun applyImport(item: ResolvedItemImport, photoAction: AiQueuePhotoReuse.Action) {
         name = item.name
         currentAttempt = item.attempt
+        // Phase 187: 앞 품목 등록에 쓴 사진 키를 다음 품목에 다시 보내지 않는다(같은 사진을 이어 써도 새로 올린다).
+        // 앞 요청이 응답 없이 저장됐다면 그 키는 이미 그 품목의 것이라 계속 `409` 가 난다.
+        uploadedPhotoKeys = null
         category = item.categoryCode
         locationId = item.locationId
         quantity = item.quantity ?: DEFAULT_QUANTITY

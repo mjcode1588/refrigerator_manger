@@ -48,3 +48,47 @@ object SharedMenuRecommendation {
         return pendingId.takeIf { status == "SUCCEEDED" || status == "FAILED" }
     }
 }
+
+/** Phase 187: 대기열에 품목이 남아 있을 때 새 AI 답을 채우면 뒤에 잇는다. */
+object ImportQueueAppend {
+    /** [added] 는 새로 이은 품목 수, [waiting] 은 폼에 있는 품목을 뺀 대기 품목 수. */
+    fun notice(added: Int, waiting: Int): String =
+        "${added}개 품목을 대기열 뒤에 추가했어요. 지금 품목을 등록하면 이어서 채워집니다. (대기 ${waiting}개)"
+}
+
+/**
+ * Phase 187: `한 번에 등록`으로 이미 보낸 품목(결과를 모름)을 폼의 버튼으로 다시 보낼 때.
+ * 그때와 같은 방식(새 품목·같은 품목에 묶음 1개)이면 그때의 중복 방지 키로 보내 두 번 등록되지 않게 하고,
+ * 다른 방식이면 보내지 않고 맞는 버튼을 안내한다(새 키로 보내면 앞 요청과 겹쳐 두 번 들어갈 수 있다).
+ */
+object PinnedAttemptGuard {
+    const val CREATE_FIRST = "이 품목은 이미 새 품목으로 등록됐을 수 있어요. '등록하기'를 눌러 먼저 확인해 주세요."
+    const val MERGE_FIRST = "이 품목은 이미 기존 품목에 더해졌을 수 있어요. '기존 품목에 묶음 추가'를 눌러 먼저 확인해 주세요."
+    const val CHECK_FRIDGE = "이 품목은 이미 등록됐을 수 있어요. 냉장고 목록에서 확인하고, 들어가 있으면 '이 품목 건너뛰기'를 눌러 주세요."
+
+    sealed interface Decision {
+        /** 보낸 적이 없다: 평소처럼 새 키로 보낸다. */
+        data object Fresh : Decision
+
+        /** 그때와 같은 방식: 그때의 키로 보낸다. */
+        data object UsePinned : Decision
+
+        /** 다른 방식: 보내지 않고 [message] 를 보여 준다. */
+        data class Block(val message: String) : Decision
+    }
+
+    /** `등록하기`(새 품목). [attemptLotTargetId] 는 보낸 요청이 묶음 추가였을 때 그 품목 id. */
+    fun forCreate(hasAttempt: Boolean, attemptLotTargetId: Long?): Decision = when {
+        !hasAttempt -> Decision.Fresh
+        attemptLotTargetId == null -> Decision.UsePinned
+        else -> Decision.Block(MERGE_FIRST)
+    }
+
+    /** `기존 품목에 묶음 추가`. 보낸 요청은 묶음 1개였으므로 같은 품목에 1개를 보낼 때만 같은 요청이다. */
+    fun forMerge(hasAttempt: Boolean, attemptLotTargetId: Long?, targetId: Long, lotCount: Int): Decision = when {
+        !hasAttempt -> Decision.Fresh
+        attemptLotTargetId == null -> Decision.Block(CREATE_FIRST)
+        attemptLotTargetId == targetId && lotCount == 1 -> Decision.UsePinned
+        else -> Decision.Block(CHECK_FRIDGE)
+    }
+}

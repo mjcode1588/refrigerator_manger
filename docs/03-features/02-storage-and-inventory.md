@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-24 | Phase 187: AI 답에 `purchase_date`가 없으면 화면에서 고른 산 날짜로 계산, 대기열이 남아 있을 때 새 답은 뒤에 이음, 이미 보낸 품목은 같은 요청일 때만 그때 키로 다시 보냄, 다음 품목에 사진 키 재사용 안 함 | `AiItemImport.kt`, `AddItemDraftState.kt`, `Phase184Policies.kt` |
 | 2026-12-24 | Phase 185: 알림으로 연 `임박` 필터는 요청마다 한 번만 켬(탭 이동 뒤 다시 켜지지 않음), 지워진 장소로 이동하면 장소 목록을 다시 받음 | `InventoryScreen.kt`, `Phase110Policies.kt` |
 | 2026-12-22 | Phase 175 — 한 번에 등록: 결과를 모르는 품목은 같은 키·방식으로 다시 보내 두 번 등록되지 않게 | `android/.../ui/main/Phase170Policies.kt` |
 | 2026-12-22 | Phase 172 — 장소 머리글 접고 펼치기·임박 개수 | `android/.../ui/main/Phase167Policies.kt` |

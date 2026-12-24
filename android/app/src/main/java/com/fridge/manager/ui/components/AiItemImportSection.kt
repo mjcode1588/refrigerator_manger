@@ -244,7 +244,7 @@ fun AiItemImportSection(
 
     fun fillFrom(text: String) {
         try {
-            val items = AiItemImport.parse(text)
+            val items = AiItemImport.parse(text, purchaseDate = noLabelExpiry.purchaseDate)
                 .map { AiItemImport.resolve(it, importCategories, importLocations) }
             draft.loadImports(items)
             // Phase 170: 여러 품목이면 한 번에 등록할 목록을 바로 보여 준다
