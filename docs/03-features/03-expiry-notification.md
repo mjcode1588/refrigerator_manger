@@ -96,6 +96,7 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-24**: Phase 188 반영 — 알림으로 `임박` 목록을 여는 요청 번호를 시각으로 만들어, 앱이 꺼졌다 다시 만들어져도 새 알림이 필터를 켬(`ExpiryNotificationLaunch.kt`).
 - **2026-12-24**: Phase 184 반영 — 지난 품목 하나만 알릴 때 제목을 `유통기한 지남`으로(`ExpiryNotificationText.kt`).
 - **2026-12-18**: Phase 154 반영 — 알림 작업의 품목 동기화가 `403`이면 그 가구 알림을 이번에 건너뜀(옛 캐시로 알리지 않음, 2.2절). (`android/app/src/main/java/com/fridge/manager/core/notification/ExpiryCheckWorker.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase154Policies.kt`)
 - **2026-12-15**: Phase 100 반영 — 앱 시작 때 로그인·가구가 있으면 알림 예약 다시 맞춤, 워커 끝부분 오류에도 다음 예약 유지·성공 반환, 토큰이 없으면 워커가 예약 취소 후 종료, 로그아웃 시 작업 취소를 저장소 비우기보다 먼저·요약 알림 지우기(가구 전환 포함), 알림을 누르면 열린 화면 재사용(`SINGLE_TOP`·`onNewIntent`), 예약 지연 분 단위 올림(2.2·2.3절). 실기기 확인은 미실시. (`android/app/src/main/java/com/fridge/manager/core/notification/`, `android/app/src/main/java/com/fridge/manager/domain/notification/Phase100Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt`)

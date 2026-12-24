@@ -174,7 +174,7 @@ class MainActivity : ComponentActivity() {
             launchedFromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
         )
         intent?.removeExtra(NotificationHelper.EXTRA_OPEN_EXPIRING)
-        expiringOpenRequest = ExpiryNotificationLaunch.nextOpenRequest(expiringOpenRequest, open)
+        expiringOpenRequest = ExpiryNotificationLaunch.nextOpenRequest(expiringOpenRequest, open, System.currentTimeMillis())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

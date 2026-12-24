@@ -183,6 +183,7 @@ import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
 import com.fridge.manager.ui.main.SingleLotConsume
+import com.fridge.manager.ui.main.LotActionKeys
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.ItemActionKeys
@@ -1295,7 +1296,11 @@ fun InventoryScreen(
                 },
                 lotCallbacks = lotCallbacks,
                 // Phase 138: 소비·폐기·이동·수량 변경이 진행 중이면 버튼을 막고 수량 옆에 진행 표시
-                actionBusy = ItemActionKeys.isItemBusy(saveState.inFlight, detailTargetItem.id),
+                // Phase 188: 병이 하나일 때 `남은 양 기록`은 병 단위로 보내므로 그 진행 중 표시도 함께 본다
+                actionBusy = ItemActionKeys.isItemBusy(saveState.inFlight, detailTargetItem.id) ||
+                    detailTargetItem.lots.any {
+                        LotActionKeys.lot(detailTargetItem.id, it.id) in lotCallbacks?.busyLots.orEmpty()
+                    },
                 quantityBusy = ItemActionKeys.quantity(detailTargetItem.id) in saveState.inFlight,
             )
         }

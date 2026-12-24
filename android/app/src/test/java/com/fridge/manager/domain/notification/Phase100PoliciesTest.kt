@@ -133,6 +133,13 @@ class Phase100PoliciesTest {
         assertEquals(1, ExpiryNotificationLaunch.nextOpenRequest(0, open = true))
         assertEquals(2, ExpiryNotificationLaunch.nextOpenRequest(1, open = true))
         assertEquals(2, ExpiryNotificationLaunch.nextOpenRequest(2, open = false))
+        // Phase 188: 시각으로 만든 번호 — 앱이 다시 만들어져도 이전 실행의 번호(1, 2…)와 겹치지 않는다
+        val now = 1_798_000_000_000L
+        val first = ExpiryNotificationLaunch.nextOpenRequest(0, open = true, nowMs = now)
+        assertTrue(first > 1_000)
+        assertEquals(first + 1, ExpiryNotificationLaunch.nextOpenRequest(first, open = true, nowMs = now))
+        assertEquals(first, ExpiryNotificationLaunch.nextOpenRequest(first, open = false, nowMs = now + 5))
+        assertTrue(ExpiryNotificationLaunch.nextOpenRequest(first, open = true, nowMs = now + 60_000) != first)
         // 새 인텐트(onNewIntent)는 복원이 아니므로 알림 표시가 있으면 연다
         assertTrue(
             ExpiryNotificationLaunch.shouldOpenExpiring(

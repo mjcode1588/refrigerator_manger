@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.fridge.manager.ui.main.ImportReplaceConfirm
 import com.fridge.manager.ui.main.AiAnswerClipboard
 import com.fridge.manager.ui.main.BulkImport
 import com.fridge.manager.ui.main.BulkImportRow
@@ -242,7 +243,10 @@ fun AiItemImportSection(
     val bulkItems = draft.bulkImportItems()
     val bulkAvailable = onRegisterTogether != null && bulkItems.size >= BulkImport.MIN_ITEMS
 
-    fun fillFrom(text: String) {
+    // Phase 188: 아직 등록하지 않은 대기 품목이 있으면 새 답으로 채우기 전에 확인받는다(확인을 기다리는 답)
+    var pendingReplaceText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun fillNow(text: String) {
         try {
             val items = AiItemImport.parse(text, purchaseDate = noLabelExpiry.purchaseDate)
                 .map { AiItemImport.resolve(it, importCategories, importLocations) }
@@ -253,6 +257,34 @@ fun AiItemImportSection(
             draft.importNotice = null
             draft.importError = err.message
         }
+    }
+
+    fun fillFrom(text: String) {
+        if (ImportReplaceConfirm.needsConfirm(draft.importQueue.size)) {
+            pendingReplaceText = text
+        } else {
+            fillNow(text)
+        }
+    }
+
+    pendingReplaceText?.let { waitingText ->
+        val queueSize = draft.importQueue.size
+        AlertDialog(
+            onDismissRequest = { pendingReplaceText = null },
+            title = { Text(ImportReplaceConfirm.TITLE) },
+            text = { Text(ImportReplaceConfirm.message(queueSize)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingReplaceText = null
+                        fillNow(waitingText)
+                    },
+                ) { Text(ImportReplaceConfirm.CONFIRM) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingReplaceText = null }) { Text(ImportReplaceConfirm.DISMISS) }
+            },
+        )
     }
 
     if (showBulkSheet && bulkAvailable) {

@@ -343,16 +343,6 @@ class AddItemDraftState(
     /** AI 가져오기 결과를 폼에 채운다. 첫 품목은 바로 채우고 나머지는 대기열에 둔다. */
     fun loadImports(items: List<ResolvedItemImport>) {
         val first = items.firstOrNull() ?: return
-        // Phase 187: 아직 등록하지 않은 품목이 대기열에 남아 있으면 지우지 않고 그 뒤에 잇는다
-        // (폼에 채워 둔 품목과 고친 내용, 이미 보낸 요청 표시도 그대로 둔다).
-        if (importQueue.isNotEmpty()) {
-            importQueue = importQueue + items
-            importText = ""
-            importError = null
-            awaitingAiAnswer = false
-            importNotice = ImportQueueAppend.notice(added = items.size, waiting = importQueue.size)
-            return
-        }
         // Phase 131: AI 공유로 찍은 사진(압축 중 포함)이면 붙여 넣은 답을 채워도 사진을 그대로 둔다
         val photoAction = AiQueuePhotoReuse.forFirstImport(
             photoFromAiShare = photoFromAiShare,

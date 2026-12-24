@@ -49,11 +49,17 @@ object SharedMenuRecommendation {
     }
 }
 
-/** Phase 187: 대기열에 품목이 남아 있을 때 새 AI 답을 채우면 뒤에 잇는다. */
-object ImportQueueAppend {
-    /** [added] 는 새로 이은 품목 수, [waiting] 은 폼에 있는 품목을 뺀 대기 품목 수. */
-    fun notice(added: Int, waiting: Int): String =
-        "${added}개 품목을 대기열 뒤에 추가했어요. 지금 품목을 등록하면 이어서 채워집니다. (대기 ${waiting}개)"
+/** Phase 188: 아직 등록하지 않은 대기 품목이 있을 때 새 AI 답을 채우려면 먼저 확인받는다(말없이 지우지 않는다). */
+object ImportReplaceConfirm {
+    const val TITLE = "남은 품목을 지우고 채울까요?"
+    const val CONFIRM = "새 답으로 채우기"
+    const val DISMISS = "취소"
+
+    fun needsConfirm(queueSize: Int): Boolean = queueSize > 0
+
+    /** [queueSize] 는 폼에 채워진 품목을 뺀 대기 품목 수. */
+    fun message(queueSize: Int): String =
+        "아직 등록하지 않은 품목이 ${queueSize + 1}개 남아 있어요. 새 답으로 채우면 이 품목들은 지워집니다."
 }
 
 /**
@@ -65,6 +71,13 @@ object PinnedAttemptGuard {
     const val CREATE_FIRST = "이 품목은 이미 새 품목으로 등록됐을 수 있어요. '등록하기'를 눌러 먼저 확인해 주세요."
     const val MERGE_FIRST = "이 품목은 이미 기존 품목에 더해졌을 수 있어요. '기존 품목에 묶음 추가'를 눌러 먼저 확인해 주세요."
     const val CHECK_FRIDGE = "이 품목은 이미 등록됐을 수 있어요. 냉장고 목록에서 확인하고, 들어가 있으면 '이 품목 건너뛰기'를 눌러 주세요."
+
+    /**
+     * Phase 188: 표시를 아직 믿을 수 있는지. 오래됐거나(서버가 키를 잊었을 수 있음) 더하려던 품목이 없어졌으면
+     * 더 확인할 방법이 없으므로 표시를 버리고 평소처럼 보낸다.
+     */
+    fun isUsable(ageMs: Long, lotTargetId: Long?, activeItemIds: Set<Long>): Boolean =
+        ageMs in 0..BulkImport.ATTEMPT_VALID_MS && (lotTargetId == null || lotTargetId in activeItemIds)
 
     sealed interface Decision {
         /** 보낸 적이 없다: 평소처럼 새 키로 보낸다. */

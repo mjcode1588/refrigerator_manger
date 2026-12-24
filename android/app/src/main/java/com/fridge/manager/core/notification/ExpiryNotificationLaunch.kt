@@ -19,4 +19,15 @@ object ExpiryNotificationLaunch {
      * 열 요청이 아니면 그대로 둔다.
      */
     fun nextOpenRequest(current: Int, open: Boolean): Int = if (open) current + 1 else current
+
+    /**
+     * Phase 188: 앱이 꺼졌다 다시 만들어지면 번호가 0부터 다시 시작해, 화면에 저장된 `이미 처리한 요청 1` 과 겹쳐
+     * 새 알림을 눌러도 `임박`이 켜지지 않는다. 시각으로 만든 번호를 써서 이전 실행의 번호와 겹치지 않게 한다.
+     * [nowMs] 기준 번호(양수)이고, 같은 밀리초에 두 번 불려도 [current] 와 다르다.
+     */
+    fun nextOpenRequest(current: Int, open: Boolean, nowMs: Long): Int {
+        if (!open) return current
+        val stamp = ((nowMs and 0x3fffffffL).toInt()).coerceAtLeast(1)
+        return if (stamp == current) stamp + 1 else stamp
+    }
 }

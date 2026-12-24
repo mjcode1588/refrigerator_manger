@@ -210,14 +210,14 @@ object CookedUsageStepper {
 
     fun isBulk(unit: String): Boolean = unit.trim().lowercase() in BULK_UNITS
 
-    /** 무게·부피 단위의 한 칸: 20 이하 1, 100 이하 10, 500 이하 50, 2000 이하 100, 그보다 많으면 500. */
-    fun bulkStep(quantity: Double): Double = when {
-        quantity <= 20.0 -> 1.0
-        quantity <= 100.0 -> 10.0
-        quantity <= 500.0 -> 50.0
-        quantity <= 2000.0 -> 100.0
-        else -> 500.0
-    }
+    private val BULK_STEPS = listOf(500.0, 100.0, 50.0, 10.0, 5.0, 1.0)
+
+    /**
+     * 무게·부피 단위의 한 칸: 고를 수 있는 자리가 넉넉하도록(수량 ÷ 칸 ≥ 5) 가장 큰 칸을 고른다.
+     * 500g → 100, 120g → 10, 25g → 5, 3000ml → 500. 5보다 적은 양은 0.5.
+     */
+    fun bulkStep(quantity: Double): Double =
+        BULK_STEPS.firstOrNull { quantity / it >= 5.0 } ?: HALF_STEP
 
     fun step(quantity: Double, unit: String): Double {
         if (isBulk(unit)) return bulkStep(quantity)

@@ -107,6 +107,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
+import com.fridge.manager.domain.item.ImportAttempt
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -435,6 +436,10 @@ class MainViewModel @Inject constructor(
     private var midnightTickJob: Job? = null
     private var lastForegroundRefreshMs: Long? = null
 
+    /** Phase 188: 시작 때 저장된 `진행 중 추천` 복원·이어서 확인 시작이 끝났는지 */
+    @Volatile
+    private var pendingMenuRestoreSettled = false
+
     /** Phase 104: 앱 시작·KST 자정에 AI 메뉴 상태를 다시 불러오는 중인지(겹쳐 부르지 않음) */
     private val aiMenuStatusDayReload = AiMenuStatusDayReload()
 
@@ -512,6 +517,7 @@ class MainViewModel @Inject constructor(
                     resumePendingMenuRecommendationOnStart()
                 }
             }
+            pendingMenuRestoreSettled = true
         }
     }
 
@@ -527,7 +533,9 @@ class MainViewModel @Inject constructor(
         }
         // Phase 184: 다른 가족이 바꾼 냉장고·장보기 목록이 보이도록 화면에 돌아올 때 조용히 새로 받는다
         val nowMs = System.currentTimeMillis()
-        val connected = _serverConnectionState.value is ServerConnectionState.Connected && !_offlineEntry.value
+        // Phase 188: 기기가 오프라인이면 받지 않는다(실패 안내·동기화 실패 표시가 뜨지 않게, 다시 연결되면 Phase 47 이 맡음)
+        val connected = _serverConnectionState.value is ServerConnectionState.Connected &&
+            !_offlineEntry.value && isOnline.value
         if (ForegroundRefresh.shouldRefresh(lastForegroundRefreshMs, nowMs, connected)) {
             lastForegroundRefreshMs = nowMs
             viewModelScope.launch {
@@ -1996,7 +2004,7 @@ class MainViewModel @Inject constructor(
         }
         if (!DraftSubmitGate.tryBegin(addItemDraft)) return
         // Phase 187: `한 번에 등록`에서 기존 품목에 더하는 요청으로 이미 보낸 품목은 새 품목으로 또 보내지 않는다
-        val pinnedForCreate = addItemDraft.currentAttempt
+        val pinnedForCreate = usablePinnedAttempt()
         val createDecision = PinnedAttemptGuard.forCreate(pinnedForCreate != null, pinnedForCreate?.lotTargetId)
         if (createDecision is PinnedAttemptGuard.Decision.Block) {
             DraftSubmitGate.abort(addItemDraft)
@@ -2232,6 +2240,21 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { submitMergeIntoItem(target, lots) }
     }
 
+    /**
+     * Phase 188: 폼의 품목이 `한 번에 등록`으로 이미 보낸 것이면 그 표시. 더 확인할 수 없는 표시(오래됨 — 서버가 키를
+     * 잊었을 수 있음, 또는 더하려던 품목이 목록에서 사라짐)는 지우고 `null` — 그대로 두면 어느 버튼으로도 보낼 수 없다.
+     */
+    private fun usablePinnedAttempt(): ImportAttempt? {
+        val attempt = addItemDraft.currentAttempt ?: return null
+        val usable = PinnedAttemptGuard.isUsable(
+            ageMs = System.currentTimeMillis() - attempt.atMs,
+            lotTargetId = attempt.lotTargetId,
+            activeItemIds = activeItems.value.mapTo(HashSet()) { it.id },
+        )
+        if (!usable) addItemDraft.currentAttempt = null
+        return attempt.takeIf { usable }
+    }
+
     private suspend fun submitMergeIntoItem(target: FoodItem, lots: List<LotInput>) {
         val hhIdRead = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }
         val hhId = hhIdRead.getOrNull()
@@ -2246,7 +2269,7 @@ class MainViewModel @Inject constructor(
             return
         }
         // Phase 187: `한 번에 등록`으로 이미 보낸 품목이면 그때와 같은 요청일 때만 그 키로 다시 보낸다
-        val pinned = addItemDraft.currentAttempt
+        val pinned = usablePinnedAttempt()
         val pinnedDecision = PinnedAttemptGuard.forMerge(
             hasAttempt = pinned != null,
             attemptLotTargetId = pinned?.lotTargetId,
@@ -2270,6 +2293,13 @@ class MainViewModel @Inject constructor(
             val result = runCatchingCancellable { repository.addItemLot(hhId, target.id, lot, idempotencyKey) }
             if (result.isFailure) {
                 failure = result.exceptionOrNull()
+                // Phase 188: 더하려던 품목이 없어졌거나 끝났으면(404·409) 그 요청은 더 볼 것이 없다 → 표시를 지워
+                // 다음에는 새 품목으로 등록할 수 있게 한다
+                if (pinnedKey != null && (failure as? HttpException)?.code() in setOf(404, 409) &&
+                    failure?.let { errorCodeOf(it) } != IdempotencyKeys.KEY_REUSED && isCurrentHousehold(hhId)
+                ) {
+                    addItemDraft.currentAttempt = null
+                }
                 if (pinnedKey != null && failure?.let { errorCodeOf(it) } == IdempotencyKeys.KEY_REUSED) {
                     // 고친 내용으로 다시 보냈다: 앞 요청은 이미 저장됐다
                     if (isCurrentHousehold(hhId)) addItemDraft.currentAttempt = null
@@ -3063,10 +3093,14 @@ class MainViewModel @Inject constructor(
         list: List<MenuRecommendation>,
         settledFeedback: Map<CookedMenuRef, MenuRatingOverride>,
     ) {
-        SharedMenuRecommendation.finishedPendingId(
-            pendingMenuRecommendation.resumeIdFor(householdId),
-            list.associate { it.id to it.status },
-        )?.let { pendingMenuRecommendation.clear(it) }
+        // Phase 188: 이어서 확인(시작 때 복원 포함)이 그 추천을 처리하는 중이면 건드리지 않는다
+        // (먼저 지우면 완료 안내와 방금 끝난 추천 고르기가 빠진다)
+        if (pendingMenuRestoreSettled && !_isGeneratingMenu.value) {
+            SharedMenuRecommendation.finishedPendingId(
+                pendingMenuRecommendation.resumeIdFor(householdId),
+                list.associate { it.id to it.status },
+            )?.let { pendingMenuRecommendation.clear(it) }
+        }
         if (menuFeedbackQueue.dropSettled(settledFeedback)) {
             _menuFeedback.value = menuFeedbackQueue.snapshot()
         }

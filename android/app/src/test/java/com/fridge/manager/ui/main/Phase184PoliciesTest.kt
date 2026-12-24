@@ -71,15 +71,27 @@ class Phase184PoliciesTest {
     /** Phase 186: `돼지고기 500g` 을 요리에 썼을 때 1g 만 줄지 않는다 */
     @Test
     fun `cooked usage uses a sensible step for grams and millilitres`() {
-        assertEquals(50.0, CookedUsageStepper.step(500.0, "g"), 0.0)
-        assertEquals(250.0, CookedUsageStepper.initialRemaining(500.0, "g"), 0.0)
-        assertEquals(200.0, CookedUsageStepper.decrease(250.0, 500.0, "g"), 0.0)
+        assertEquals(100.0, CookedUsageStepper.step(500.0, "g"), 0.0)
+        assertEquals(200.0, CookedUsageStepper.initialRemaining(500.0, "g"), 0.0)
+        assertEquals(100.0, CookedUsageStepper.decrease(200.0, 500.0, "g"), 0.0)
         assertEquals(100.0, CookedUsageStepper.step(900.0, "ML"), 0.0)
         assertEquals(400.0, CookedUsageStepper.initialRemaining(900.0, "ml"), 0.0)
-        assertEquals(10.0, CookedUsageStepper.initialRemaining(30.0, "g"), 0.0)
+        // Phase 188: 양이 적어도 고를 자리가 넉넉하다(25g 은 5g 씩, 120g 은 10g 씩)
+        assertEquals(5.0, CookedUsageStepper.step(25.0, "g"), 0.0)
+        assertEquals(10.0, CookedUsageStepper.step(120.0, "g"), 0.0)
+        assertEquals(10.0, CookedUsageStepper.step(101.0, "g"), 0.0)
+        assertEquals(91.0, CookedUsageStepper.max(101.0, "g"), 0.0)
+        assertEquals(500.0, CookedUsageStepper.step(3000.0, "ml"), 0.0)
+        assertEquals(15.0, CookedUsageStepper.initialRemaining(30.0, "g"), 0.0)
         assertTrue(CookedUsageStepper.canPartial(30.0, "g"))
-        // 한 칸보다 적게 남은 양은 `다 씀`만 고를 수 있다
-        assertFalse(CookedUsageStepper.canPartial(1.0, "g"))
+        // 아주 적은 양은 예전처럼 0.5 씩
+        assertEquals(0.5, CookedUsageStepper.step(1.5, "g"), 0.0)
+        assertTrue(CookedUsageStepper.canPartial(1.5, "g"))
+        for (quantity in listOf(3.0, 25.0, 101.0, 120.0, 600.0, 3000.0)) {
+            val step = CookedUsageStepper.step(quantity, "g")
+            val positions = ((CookedUsageStepper.max(quantity, "g") - CookedUsageStepper.min(quantity, "g")) / step).toInt() + 1
+            assertTrue("$quantity g: $positions", positions >= 4)
+        }
         // 낱개·kg 은 그대로
         assertEquals(4.0, CookedUsageStepper.initialRemaining(5.0, "개"), 0.0)
         assertEquals(0.5, CookedUsageStepper.step(2.0, "kg"), 0.0)
@@ -145,6 +157,16 @@ class Phase184PoliciesTest {
             PinnedAttemptGuard.Decision.Block(PinnedAttemptGuard.CHECK_FRIDGE),
             PinnedAttemptGuard.forMerge(true, 9L, targetId = 9L, lotCount = 2),
         )
-        assertTrue(ImportQueueAppend.notice(added = 2, waiting = 4).contains("대기 4개"))
+        // Phase 188: 오래됐거나 더하려던 품목이 없어진 표시는 믿지 않는다(어느 버튼으로도 못 보내는 상태 방지)
+        val valid = BulkImport.ATTEMPT_VALID_MS
+        assertTrue(PinnedAttemptGuard.isUsable(ageMs = 1_000L, lotTargetId = null, activeItemIds = emptySet()))
+        assertTrue(PinnedAttemptGuard.isUsable(1_000L, 9L, setOf(9L)))
+        assertFalse(PinnedAttemptGuard.isUsable(1_000L, 9L, setOf(10L)))
+        assertFalse(PinnedAttemptGuard.isUsable(valid + 1, null, emptySet()))
+        assertFalse(PinnedAttemptGuard.isUsable(-5L, null, emptySet()))
+        // Phase 188: 남은 대기 품목이 있으면 새 답으로 채우기 전에 확인한다
+        assertFalse(ImportReplaceConfirm.needsConfirm(0))
+        assertTrue(ImportReplaceConfirm.needsConfirm(2))
+        assertTrue(ImportReplaceConfirm.message(2).contains("3개"))
     }
 }
