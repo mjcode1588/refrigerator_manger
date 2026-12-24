@@ -55,26 +55,6 @@ pub async fn cleanup_expired_diagnostic_reports(db: &Db) -> AppResult<u64> {
     Ok(n)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn redacts_secrets() {
-        let s = sanitize_diagnostic_text(
-            "Authorization: Bearer abc.def.ghi user@example.com \"password\":\"hunter2\" sk-abcdefghijklmnop",
-            32768,
-        );
-        assert!(!s.contains("abc.def.ghi"));
-        assert!(s.contains("[REDACTED_EMAIL]"));
-        assert!(!s.contains("hunter2"));
-        assert!(s.contains("[REDACTED_KEY]"));
-        let long = sanitize_diagnostic_text(&"가".repeat(100), 50);
-        assert_eq!(long.chars().count(), 50);
-        assert!(long.ends_with("[TRUNCATED]"));
-    }
-}
-
 /// Phase 71: 사용자별 최근 24시간 작성 한도 (진단 리포트·기능 제안 각각).
 /// 앱은 사용자가 직접 누를 때만 보내므로 정상 사용에서는 닿지 않는다.
 pub const DAILY_SUBMISSION_LIMIT: i64 = 20;
@@ -113,4 +93,24 @@ pub async fn ensure_daily_submission_quota(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_secrets() {
+        let s = sanitize_diagnostic_text(
+            "Authorization: Bearer abc.def.ghi user@example.com \"password\":\"hunter2\" sk-abcdefghijklmnop",
+            32768,
+        );
+        assert!(!s.contains("abc.def.ghi"));
+        assert!(s.contains("[REDACTED_EMAIL]"));
+        assert!(!s.contains("hunter2"));
+        assert!(s.contains("[REDACTED_KEY]"));
+        let long = sanitize_diagnostic_text(&"가".repeat(100), 50);
+        assert_eq!(long.chars().count(), 50);
+        assert!(long.ends_with("[TRUNCATED]"));
+    }
 }
