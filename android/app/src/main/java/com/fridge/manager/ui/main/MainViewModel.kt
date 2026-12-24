@@ -708,7 +708,10 @@ class MainViewModel @Inject constructor(
             }
 
             healthOutcome.onSuccess { health ->
-                _appUpdateInfo.value = repository.extractAppUpdateInfo(health)
+                val launchUpdate = repository.extractAppUpdateInfo(health)
+                _appUpdateInfo.value = launchUpdate?.takeIf {
+                    AppUpdateDismissal.shouldShow(it.isForceUpdate, it.latestVersionCode, dismissedUpdateVersionCode)
+                }
                 _serverConnectionState.value = ServerConnectionState.Connected
                 // Phase 84: 연결되면 저장된 목록 보기(제한 모드)를 풀고 평소처럼 동기화한다
                 _offlineEntry.value = false
@@ -756,7 +759,14 @@ class MainViewModel @Inject constructor(
                     isForceUpdate = classified.isForceUpdate,
                 )
                 // Phase 84: 강제 업데이트가 필요하면 저장된 목록 보기 중이어도 연결 화면으로 돌아가 막는다
-                if (classified.isForceUpdate) _offlineEntry.value = false
+                if (classified.isForceUpdate) {
+                    _offlineEntry.value = false
+                    // Phase 190: 앱을 새로 켰을 때 강제 업데이트면 연결 화면에 `다시 연결하기`만 있어 업데이트할 길이 없었다.
+                    // 업데이트 정보를 받아 업데이트 창(Play 이동·내려받기)을 연결 화면 위에 띄운다.
+                    runCatchingCancellable { repository.checkAppUpdate() }.getOrNull()?.let { info ->
+                        _appUpdateInfo.value = info
+                    }
+                }
             }
         }
     }
@@ -849,8 +859,13 @@ class MainViewModel @Inject constructor(
             .onFailure { _message.value = APP_UPDATE_RECHECK_FAILED_MESSAGE }
     }
 
+    /** Phase 190: `나중에`로 닫은 선택 업데이트의 버전. 같은 버전 안내를 이번 실행에서 다시 띄우지 않는다. */
+    private var dismissedUpdateVersionCode: Int? = null
+
     fun dismissAppUpdate() {
-        if (_appUpdateInfo.value?.isForceUpdate != true) {
+        val info = _appUpdateInfo.value
+        if (info?.isForceUpdate != true) {
+            dismissedUpdateVersionCode = info?.latestVersionCode ?: dismissedUpdateVersionCode
             _appUpdateInfo.value = null
         }
     }
@@ -1406,7 +1421,10 @@ class MainViewModel @Inject constructor(
                     async {
                         runStepWithTimeout {
                             repository.checkAppUpdate()?.let { info ->
-                                _appUpdateInfo.value = info
+                                // Phase 190: `나중에`로 닫은 버전은 새로고침할 때마다 다시 띄우지 않는다
+                                if (AppUpdateDismissal.shouldShow(info.isForceUpdate, info.latestVersionCode, dismissedUpdateVersionCode)) {
+                                    _appUpdateInfo.value = info
+                                }
                             }
                         }
                     }

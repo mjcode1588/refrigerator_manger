@@ -177,4 +177,13 @@ class Phase184PoliciesTest {
         assertTrue(ImportReplaceConfirm.needsConfirm(2))
         assertTrue(ImportReplaceConfirm.message(2).contains("3개"))
     }
+
+    /** Phase 190 */
+    @Test
+    fun `dismissed optional update is not shown again for the same version`() {
+        assertTrue(AppUpdateDismissal.shouldShow(false, 50, dismissedVersionCode = null))
+        assertFalse(AppUpdateDismissal.shouldShow(false, 50, dismissedVersionCode = 50))
+        assertTrue(AppUpdateDismissal.shouldShow(false, 51, dismissedVersionCode = 50))
+        assertTrue(AppUpdateDismissal.shouldShow(true, 50, dismissedVersionCode = 50))
+    }
 }

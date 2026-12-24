@@ -121,3 +121,12 @@ object PinnedAttemptGuard {
         else -> Decision.Block(CHECK_FRIDGE)
     }
 }
+
+/**
+ * Phase 190: 선택 업데이트 안내를 다시 띄울지. `나중에`로 닫은 버전은 이번 실행에서 다시 띄우지 않고,
+ * 더 새 버전이 나왔거나 강제 업데이트면 띄운다.
+ */
+object AppUpdateDismissal {
+    fun shouldShow(isForceUpdate: Boolean, latestVersionCode: Int, dismissedVersionCode: Int?): Boolean =
+        isForceUpdate || dismissedVersionCode == null || latestVersionCode > dismissedVersionCode
+}
