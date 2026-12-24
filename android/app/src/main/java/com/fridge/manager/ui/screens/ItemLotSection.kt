@@ -981,6 +981,18 @@ internal fun LotEditDialog(
     var awaiting by rememberSaveable(lot.id) { mutableStateOf(false) }
     // Phase 134: 기한을 오늘(KST) 이전으로 바꿨으면 저장 전에 확인한다(확인 중인 날짜)
     var pastConfirmDate by rememberSaveable(lot.id) { mutableStateOf<String?>(null) }
+    // Phase 185: 창을 열 때의 값. 열어 둔 사이 다른 가족이 바꾼 값(목록이 새로 받아짐)을 `내가 고친 것`으로 보고
+    // 되돌려 보내지 않도록, 손댄 필드는 이 값과 비교해 정한다.
+    val openedQuantity by rememberSaveable(lot.id) { mutableStateOf(lot.quantity) }
+    val openedExpiry by rememberSaveable(lot.id) { mutableStateOf(lot.expiryDate) }
+    val openedOpenedAt by rememberSaveable(lot.id) { mutableStateOf(lot.openedAt) }
+    val openedMemo by rememberSaveable(lot.id) { mutableStateOf(lot.memo) }
+    val baseline = lot.copy(
+        quantity = openedQuantity,
+        expiryDate = openedExpiry,
+        openedAt = openedOpenedAt,
+        memo = openedMemo,
+    )
     SaveResultEffect(saveKey, awaiting, saveState) { err ->
         awaiting = false
         if (err == null) onDismiss() else error = err
@@ -991,7 +1003,7 @@ internal fun LotEditDialog(
     fun submit(confirmed: Boolean) {
         when (
             val result = ItemLots.buildLotUpdate(
-                original = lot,
+                original = baseline,
                 quantityText = quantityText,
                 expiryText = expiryText,
                 openedText = openedText,
@@ -1007,7 +1019,7 @@ internal fun LotEditDialog(
                     // 바뀐 것이 없으면 보내지 않고 닫는다
                     onDismiss()
                 } else if (!confirmed && edited != null &&
-                    PastDateChange.needsConfirm(lot.expiryDate, edited, expiryType, today)
+                    PastDateChange.needsConfirm(baseline.expiryDate, edited, expiryType, today)
                 ) {
                     // 원래부터 지난 날짜였고 바꾸지 않았으면(edited == null) 묻지 않는다
                     pastConfirmDate = PastDateChange.display(edited)

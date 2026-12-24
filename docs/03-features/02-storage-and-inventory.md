@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-24 | Phase 185: 알림으로 연 `임박` 필터는 요청마다 한 번만 켬(탭 이동 뒤 다시 켜지지 않음), 지워진 장소로 이동하면 장소 목록을 다시 받음 | `InventoryScreen.kt`, `Phase110Policies.kt` |
 | 2026-12-22 | Phase 175 — 한 번에 등록: 결과를 모르는 품목은 같은 키·방식으로 다시 보내 두 번 등록되지 않게 | `android/.../ui/main/Phase170Policies.kt` |
 | 2026-12-22 | Phase 172 — 장소 머리글 접고 펼치기·임박 개수 | `android/.../ui/main/Phase167Policies.kt` |
 | 2026-12-22 | Phase 170 — AI가 찾은 품목이 2개 이상이면 목록에서 골라 한 번에 등록 | `android/.../ui/main/Phase170Policies.kt`, `android/.../ui/components/BulkImportSheet.kt` |

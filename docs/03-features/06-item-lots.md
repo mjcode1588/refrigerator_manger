@@ -238,6 +238,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-24 | Phase 185: 병 수정은 창을 열 때 값과 다른 필드만 전송, 병이 하나면 `남은 양 기록`을 그 병에 적용 | `ItemLotSection.kt`, `InventoryScreen.kt` |
 | 2026-12-18 | Phase 155 — 묶음 추가·수정·개봉 창 날짜 칸 달력 버튼·포장지 표기 날짜 입력(`YYYY-MM-DD`로 저장), 등록 묶음 줄 수량 직접 입력·빠른 칩 | `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ExpiryDateText.kt`, `android/app/src/main/java/com/fridge/manager/domain/item/ItemLots.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase155Policies.kt` |
 | 2026-12-15 | Phase 134 — `유통기한 다른 병 추가`·묶음 `수정` 창 저장 전 지난 날짜 확인(`이미 지난 날짜예요`·`날짜 고치기`·`그대로 저장`, 묶음 수정은 바꾼 날짜만, 저장 추적·진행 중 막기 유지)(5절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase134Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt` |
 | 2026-12-15 | Phase 132 — 묶음 추가 창 들어가는 곳: 품목 `수정` 시트에 `유통기한 다른 병 추가` 추가(같은 창·콜백·저장 추적), 상세 시트는 묶음 1개로 접혀 있어도 바로 보임, 버튼·창 제목 이름 `유통기한 다른 병 추가`, 버튼은 `ACTIVE` 품목만·서버 상한 50개면 끄고 안내(5절) | `android/app/src/main/java/com/fridge/manager/ui/main/Phase132Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/ItemLotSection.kt`, `android/app/src/main/java/com/fridge/manager/ui/components/ItemEditSheet.kt`, `android/app/src/main/java/com/fridge/manager/ui/screens/InventoryScreen.kt` |

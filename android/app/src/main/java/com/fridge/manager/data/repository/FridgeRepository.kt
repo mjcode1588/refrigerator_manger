@@ -1056,6 +1056,10 @@ class FridgeRepository @Inject constructor(
             if (LotStaleErrors.shouldSync(err.code(), code)) {
                 syncQuietly("items") { syncItems(householdId) }
             }
+            // Phase 185: 다른 가족이 지운 장소를 골랐으면 장소 목록도 다시 받아 같은 실패가 반복되지 않게 한다
+            if (err.code() == 404 && extractErrorBody(err)?.code == "LOCATION_NOT_FOUND") {
+                syncQuietly("locations") { syncLocations(householdId) }
+            }
             throw err
         }
     }

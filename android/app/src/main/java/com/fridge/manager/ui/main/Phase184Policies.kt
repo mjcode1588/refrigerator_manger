@@ -1,6 +1,14 @@
 package com.fridge.manager.ui.main
 
 /**
+ * Phase 185: 상세 화면의 `남은 양 기록`을 어디에 보낼지. 병(묶음)이 하나만 보이면 그 병에 보낸다 —
+ * 품목 전체로 보내면 서버가 모든 병의 합에서 빼므로 이 기기가 아직 모르는 새 병까지 줄어든다.
+ */
+object SingleLotConsume {
+    fun lotId(lotIds: List<Long>): Long? = lotIds.singleOrNull()
+}
+
+/**
  * Phase 184: 앱을 다시 화면에 띄웠을 때 목록을 새로 받을지. 다른 가족이 추가·체크한 내용이 당겨서 새로고침을 하기 전까지
  * 보이지 않던 문제를 막는다. 화면을 자주 오가도 서버를 계속 부르지 않게 [MIN_INTERVAL_MS] 안에는 다시 받지 않는다.
  */

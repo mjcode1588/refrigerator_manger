@@ -52,10 +52,25 @@ object InventoryFilterSelection {
  * - 새 열기 요청이면 켜고, 그때 가구를 기억한다(아직 가구를 모르면 처음 정해지는 가구를 기억).
  * - 같은 요청인데 가구가 바뀌었으면 끄고, 이 요청은 다 쓴 것으로 본다(A→B→A 로 돌아와도 다시 켜지 않음).
  */
-class ExpiringOpenTracker {
-    private var request: Int = 0
-    private var householdId: Long? = null
-    private var consumed: Boolean = false
+class ExpiringOpenTracker(
+    private var request: Int = 0,
+    private var householdId: Long? = null,
+    private var consumed: Boolean = false,
+) {
+    /** Phase 185: 탭을 옮겼다 돌아와도 같은 요청을 새 요청으로 보지 않도록 상태를 저장·복원한다. */
+    fun snapshot(): List<Any?> = listOf(request, householdId, consumed)
+
+    companion object {
+        fun restore(saved: List<Any?>): ExpiringOpenTracker = ExpiringOpenTracker(
+            request = saved.getOrNull(0) as? Int ?: 0,
+            householdId = saved.getOrNull(1) as? Long,
+            consumed = saved.getOrNull(2) as? Boolean ?: false,
+        )
+
+        /** Phase 185: 화면이 받은 값(알림으로 열기·요청 번호·가구)을 한 줄로. 이 값이 바뀔 때만 필터를 다시 정한다. */
+        fun inputsKey(expiringOnlyInitial: Boolean, openRequest: Int, currentHouseholdId: Long?): String =
+            "$expiringOnlyInitial|$openRequest|$currentHouseholdId"
+    }
 
     fun initialExpiring(expiringOnlyInitial: Boolean, openRequest: Int, currentHouseholdId: Long?): Boolean {
         if (!expiringOnlyInitial) return false

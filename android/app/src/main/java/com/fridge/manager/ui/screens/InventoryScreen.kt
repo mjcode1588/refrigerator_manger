@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
@@ -181,6 +182,7 @@ import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.components.resolveCategoryVisual
 import com.fridge.manager.ui.components.resolveLocationIconVector
 import com.fridge.manager.ui.components.toVisual
+import com.fridge.manager.ui.main.SingleLotConsume
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.ItemActionKeys
@@ -291,10 +293,18 @@ fun InventoryScreen(
     var includeSubLocations by remember(currentHouseholdId) { mutableStateOf(true) }
     var searchQuery by remember(currentHouseholdId) { mutableStateOf("") }
     // Phase 110: 가구가 바뀌면 `임박`도 해제한다. 알림으로 연 요청은 그 가구에서만 켠다(Phase 100 흐름 유지)
-    val expiringOpenTracker = remember { ExpiringOpenTracker() }
-    var expiryFilter by remember(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId) {
+    // Phase 185: 다른 탭에 다녀오면 이 화면이 다시 만들어진다. 이미 처리한 알림 열기 요청을 새 요청으로 보고 `임박`을
+    // 다시 켜지 않도록, 처리한 요청(추적기)과 마지막으로 반영한 입력 값을 탭 상태에 저장한다.
+    val expiringOpenTracker = rememberSaveable(
+        saver = listSaver(save = { it.snapshot() }, restore = { ExpiringOpenTracker.restore(it) }),
+    ) { ExpiringOpenTracker() }
+    var appliedExpiringInputs by rememberSaveable { mutableStateOf<String?>(null) }
+    var expiryFilter by remember { mutableStateOf(ExpiryQuickFilter.ALL) }
+    val expiringInputs = ExpiringOpenTracker.inputsKey(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId)
+    if (appliedExpiringInputs != expiringInputs) {
+        appliedExpiringInputs = expiringInputs
         val expiring = expiringOpenTracker.initialExpiring(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId)
-        mutableStateOf(if (expiring) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL)
+        expiryFilter = if (expiring) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL
     }
     var selectedCategory by remember(currentHouseholdId) { mutableStateOf<String?>(null) }
     // Phase 110: 선택한 장소·카테고리가 지워졌으면 선택을 푼다(목록이 비고 아무 칩도 선택 안 된 상태 방지)
@@ -1267,7 +1277,14 @@ fun InventoryScreen(
                     if (remainingQuantity <= 0.0) {
                         detailTargetItemId = null
                     }
-                    onConsumeItem(id, null, remainingQuantity, note)
+                    // Phase 185: 병이 하나로 보이는 화면에서 적은 남은 양은 그 병에만 적용한다. 품목 전체로 보내면
+                    // 다른 가족이 방금 추가한 병(이 기기는 아직 모름)까지 먹은 것으로 처리된다.
+                    val onlyLot = SingleLotConsume.lotId(detailTargetItem.lots.map { it.id })
+                    if (lotCallbacks != null && onlyLot != null) {
+                        lotCallbacks.onConsumeLot(id, onlyLot, remainingQuantity, note)
+                    } else {
+                        onConsumeItem(id, null, remainingQuantity, note)
+                    }
                 },
                 onConsumeItem = { id ->
                     detailTargetItemId = null
