@@ -198,7 +198,8 @@ pub async fn cleanup_expired_detail_images(
     let rows = tx
         .fetch_all(
             "SELECT id, detail_image_key FROM items WHERE status IN ('CONSUMED', 'DISCARDED') \
-             AND detail_image_key IS NOT NULL AND COALESCE(finished_at, updated_at) <= $1",
+             AND detail_image_key IS NOT NULL AND COALESCE(finished_at, updated_at) <= $1 \
+             ORDER BY id",
             params![cutoff],
         )
         .await?;

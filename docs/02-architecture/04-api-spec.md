@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-24 | **Phase 191** — 끝난 품목(`CONSUMED`·`DISCARDED`)의 `PATCH /items/{id}`에서 `expiry_type`이 지금 값과 다르면 `409 ITEM_NOT_ACTIVE`(같은 값은 허용) | `server/src/routes/items.rs` |
 | 2026-12-24 | **Phase 186** — `POST /menu-recommendations?async_mode=true`가 다른 가족의 진행 중 추천을 돌려줄 때 응답에 `shared_from_other_member: true`(그 밖에는 필드 없음) | `server/src/routes/menu_recommendations.rs` |
 | 2026-12-22 | **Phase 168** — JSON 본문을 10초 안에 다 받지 못하면 `408 REQUEST_TIMEOUT`, 로그인 전 인증 경로는 동시 16개(`503 SERVER_BUSY`)·본문 16KB | `server/src/extract.rs`, `server/src/routes/auth.rs` |
 | 2026-12-18 | **Phase 165** — 이름 키가 비는(공백뿐) 메뉴의 `PUT .../menus/{menu_index}/feedback`·`POST .../menus/{menu_index}/cooked`는 `422 MENU_TITLE_INVALID`(저장 안 함) | `server/src/routes/menu_preferences.rs`, `server/tests/phase165_menu_title_key.rs` |

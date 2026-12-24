@@ -1078,6 +1078,11 @@ fn finished_item_patch_changes_stock(item: &ItemRow, body: &UpdateItemRequest) -
             .expiry_date
             .is_some_and(|e| Some(e) != item.expiry_date)
         || (body.clear_expiry_date && item.expiry_date.is_some())
+        // Phase 191: 기한 유형만 바꿔도 묶음의 날짜와 어긋난다(`기한 없음`인데 되살리면 날짜가 살아남)
+        || body
+            .expiry_type
+            .as_deref()
+            .is_some_and(|t| t != item.expiry_type)
 }
 
 async fn update_item(

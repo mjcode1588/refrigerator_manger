@@ -1443,6 +1443,26 @@ async fn finished_items_expiry_none_and_quantity_rounding() {
         )
         .await;
     assert_eq!(r.error_code(), "ITEM_NOT_ACTIVE");
+    // Phase 191: 끝난 품목의 기한 유형만 바꾸는 것도 막는다(되살리면 `기한 없음`인데 날짜가 남는다).
+    // 같은 값을 다시 보내는 것(모든 칸을 보내는 앱)과 다른 칸 수정은 그대로 된다.
+    let r = app
+        .patch(
+            &format!("{items}/{id2}"),
+            Some(t),
+            json!({"expiry_type": "NONE"}),
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert_eq!(r.error_code(), "ITEM_NOT_ACTIVE");
+    let same_type = item["expiry_type"].as_str().unwrap();
+    let r = app
+        .patch(
+            &format!("{items}/{id2}"),
+            Some(t),
+            json!({"expiry_type": same_type, "memo": "메모만 수정"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
     let r = app
         .patch(
             &format!("{items}/{id2}/lots/{lot}"),

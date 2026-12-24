@@ -502,6 +502,7 @@ async fn delete_location(
                         409,
                     ));
                 };
+                lock_items_in_location(&mut tx, location_id).await?;
                 tx.execute(
                     "UPDATE items SET location_id = $1 WHERE household_id = $2 AND location_id = $3",
                     params![dest, household_id, location_id],
@@ -546,6 +547,7 @@ async fn delete_location(
                 params![dest, now, location_id],
             )
             .await?;
+            lock_items_in_location(&mut tx, location_id).await?;
             tx.execute(
                 "UPDATE items SET location_id = $1, updated_at = $2 WHERE location_id = $3",
                 params![dest, now, location_id],
@@ -660,4 +662,17 @@ async fn delete_location(
         delete_media_file(&state.settings, Some(key)).await;
     }
     Ok(Json(json!({"status": "ok"})))
+}
+
+/// Phase 191: 일괄 `UPDATE` 는 행을 훑는 순서대로 잠가 다른 요청(카테고리 삭제·냉장고에 넣기)과 순서가 어긋나면
+/// PostgreSQL 이 교착으로 한쪽을 실패시킨다. 전역 순서(품목 id 오름차순, `services::household_lock`)로 먼저 잠근다.
+async fn lock_items_in_location(tx: &mut Tx, location_id: i64) -> AppResult<()> {
+    if tx.kind() == DbKind::Postgres {
+        tx.execute(
+            "SELECT id FROM items WHERE location_id = $1 ORDER BY id FOR UPDATE",
+            params![location_id],
+        )
+        .await?;
+    }
+    Ok(())
 }
