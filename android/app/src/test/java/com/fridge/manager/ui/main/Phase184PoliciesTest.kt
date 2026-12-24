@@ -216,4 +216,15 @@ class Phase184PoliciesTest {
         assertEquals(1, UrgentChipCount.count(items, { it.first == 1L }, { it.second }))
         assertEquals(0, UrgentChipCount.count(items, { it.first == 9L }, { it.second }))
     }
+
+    /** Phase 201 */
+    @Test
+    fun `join another household needs a complete code and is not sent twice`() {
+        assertTrue(JoinOtherHousehold.canSubmit(InviteCodeInput.PLACEHOLDER, busy = false))
+        assertFalse(JoinOtherHousehold.canSubmit(InviteCodeInput.PLACEHOLDER, busy = true))
+        assertFalse(JoinOtherHousehold.canSubmit("A7K9", busy = false))
+        assertFalse(JoinOtherHousehold.canSubmit("", busy = false))
+        assertEquals("'엄마네'에 참여했어요. 지금 이 가구를 보고 있어요.", JoinOtherHousehold.successMessage(" 엄마네 "))
+        assertTrue(JoinOtherHousehold.successMessage("").startsWith("'새 가구'"))
+    }
 }

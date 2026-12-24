@@ -135,6 +135,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-24 | Phase 201: 가족 구성원 화면 `초대 코드로 다른 가구 참여`(코드 입력 창, 성공하면 그 가구로 전환, 이전 가구는 유지). Stitch 화면 `f9fc35a94d4f4702bdeaa5a3cc112cba` | `HouseholdMembersScreen.kt`, `MainViewModel.kt` |
 | 2026-12-24 | Phase 183: 쓰던 주소 전체의 시도를 계정 단위로도 셈(계정 상한의 3배), 로그인 때 같은 사용자가 아니면 기기 캐시 비움 | `server/src/routes/auth.rs`, `FridgeRepository.kt` |
 | 2026-12-22 | Phase 181: 쓰던 주소의 기억·잠금을 비밀번호에 묶음(재설정·변경하면 초기화), 비밀번호 변경도 쓰던 주소에서는 주소 횟수 사용 | `server/src/login_guard.rs`, `server/src/routes/auth.rs` |
 | 2026-12-22 | Phase 177: 최근 그 계정으로 로그인·갱신한 주소의 로그인 실패는 계정 잠금과 따로 셈 | `server/src/login_guard.rs` |

@@ -149,3 +149,23 @@ object UrgentChipCount {
     fun <T> count(items: List<T>, inScope: (T) -> Boolean, stateOf: (T) -> ExpiryState): Int =
         items.count { inScope(it) && isUrgent(stateOf(it)) }
 }
+
+/**
+ * Phase 201: 이미 가구가 있는 사람이 초대 코드로 다른 가구에 참여한다(가족 구성원 화면).
+ * 먼저 `우리집 만들기`를 누른 사람이 나중에 가족의 코드를 입력할 곳이 없던 문제.
+ */
+object JoinOtherHousehold {
+    const val ROW_LABEL = "초대 코드로 다른 가구 참여"
+    const val TITLE = "초대 코드로 참여"
+    const val BODY = "가족에게 받은 초대 코드를 입력하세요. 참여하면 그 가구의 냉장고를 함께 봅니다. " +
+        "지금 가구는 그대로 남고, 냉장고 화면에서 가구를 바꿀 수 있어요."
+    const val FIELD_LABEL = "초대 코드"
+    const val CONFIRM = "참여"
+    const val DISMISS = "취소"
+    const val FALLBACK_ERROR = "초대 코드로 참여하지 못했어요. 코드를 다시 확인해 주세요."
+
+    fun canSubmit(code: String, busy: Boolean): Boolean = !busy && InviteCodeInput.isComplete(code)
+
+    fun successMessage(householdName: String): String =
+        "'${householdName.trim().ifEmpty { "새 가구" }}'에 참여했어요. 지금 이 가구를 보고 있어요."
+}

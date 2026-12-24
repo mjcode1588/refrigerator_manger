@@ -1253,6 +1253,8 @@ class MainActivity : ComponentActivity() {
                                 onRemove = vm::removeHouseholdMember,
                                 onLeave = vm::leaveHousehold,
                                 onClearError = vm::clearMemberActionError,
+                                isJoiningOther = isSettingUpHousehold,
+                                onJoinOther = vm::joinOtherHousehold,
                                 onOpenInvite = {
                                     membersScreenFor = null
                                     inviteSheetRequested = true

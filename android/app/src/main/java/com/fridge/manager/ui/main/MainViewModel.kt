@@ -1247,6 +1247,35 @@ class MainViewModel @Inject constructor(
     }
 
     /**
+     * Phase 201: 이미 가구가 있는 상태에서 초대 코드로 다른 가구에 참여한다. 참여하면 그 가구로 바뀐다
+     * (가구 전환과 같이 이전 가구의 화면 상태를 비운다). [onResult]: 성공 `null`, 실패면 창에 보일 문구.
+     */
+    fun joinOtherHousehold(code: String, onResult: (String?) -> Unit) {
+        if (offlineBlocked(onResult)) return
+        if (!householdSetupFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                val previous = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
+                // 저장소가 참여한 가구를 현재 가구로 저장한다
+                val joined = runCatchingCancellable { repository.joinHousehold(code) }
+                    .getOrElse {
+                        onResult(readableError(it, JoinOtherHousehold.FALLBACK_ERROR))
+                        return@launch
+                    }
+                if (joined.id != previous) {
+                    resetHouseholdScopedState()
+                    runCatching { NotificationHelper.cancelExpirySummary(appContext) }
+                }
+                finishHouseholdSetup(joined, isJoin = true)
+                _message.value = JoinOtherHousehold.successMessage(joined.name)
+                onResult(null)
+            } finally {
+                householdSetupFlag.finish()
+            }
+        }
+    }
+
+    /**
      * Phase 111: 가구 만들기·참여가 성공한 뒤의 후속 작업. 사용자 정보 조회가 실패해도 가구는 이미 선택돼 있으므로
      * 실패 문구 대신 부드러운 안내만 보이고, 만든·참여한 가구를 목록에 넣은 채 새로고침을 이어 간다.
      */

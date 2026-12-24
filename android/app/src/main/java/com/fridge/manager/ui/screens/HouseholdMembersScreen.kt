@@ -1,5 +1,8 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.JoinOtherHousehold
+import com.fridge.manager.ui.main.InviteCodeInput
+import androidx.compose.material3.OutlinedTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -76,6 +79,9 @@ fun HouseholdMembersScreen(
     onOpenInvite: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    // Phase 201: 초대 코드로 다른 가구 참여(결과: 성공 `null`, 실패면 문구)
+    isJoiningOther: Boolean = false,
+    onJoinOther: ((code: String, onResult: (String?) -> Unit) -> Unit)? = null,
 ) {
     LaunchedEffect(householdId) { onLoad() }
     BackHandler(onBack = onClose)
@@ -88,6 +94,10 @@ fun HouseholdMembersScreen(
     var pendingTarget by rememberSaveable { mutableStateOf<Long?>(null) }
     // 마지막 방장 나가기 안내(서버에 보내도 `LAST_OWNER_CANNOT_LEAVE` — 미리 같은 문구로 알림)
     var showLastOwnerNotice by rememberSaveable { mutableStateOf(false) }
+    // Phase 201: 초대 코드로 다른 가구 참여 창
+    var showJoinOther by rememberSaveable { mutableStateOf(false) }
+    var joinOtherCode by rememberSaveable { mutableStateOf("") }
+    var joinOtherError by rememberSaveable { mutableStateOf<String?>(null) }
 
     Surface(modifier = modifier.fillMaxSize(), color = FreshKitchenColors.CanvasBackground) {
         Column(
@@ -219,6 +229,26 @@ fun HouseholdMembersScreen(
                             }
                         }
 
+                        if (onJoinOther != null) {
+                            TextButton(
+                                onClick = {
+                                    joinOtherCode = ""
+                                    joinOtherError = null
+                                    showJoinOther = true
+                                },
+                                enabled = !state.isBusy && !isJoiningOther,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = JoinOtherHousehold.ROW_LABEL,
+                                    color = FreshKitchenColors.Primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+
                         Spacer(Modifier.size(12.dp))
                         val leaving = state.busyAction == MemberAction.LEAVE
                         OutlinedButton(
@@ -317,6 +347,69 @@ fun HouseholdMembersScreen(
                 },
             )
         }
+    }
+    if (showJoinOther && onJoinOther != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isJoiningOther) showJoinOther = false },
+            title = { Text(JoinOtherHousehold.TITLE, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = JoinOtherHousehold.BODY,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FreshKitchenColors.TextSecondary,
+                    )
+                    OutlinedTextField(
+                        value = joinOtherCode,
+                        onValueChange = {
+                            joinOtherCode = InviteCodeInput.onFieldChange(it)
+                            joinOtherError = null
+                        },
+                        label = { Text(JoinOtherHousehold.FIELD_LABEL) },
+                        placeholder = { Text(InviteCodeInput.PLACEHOLDER) },
+                        singleLine = true,
+                        enabled = !isJoiningOther,
+                        isError = joinOtherError != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    joinOtherError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.ExpiredText,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = JoinOtherHousehold.canSubmit(joinOtherCode, isJoiningOther),
+                    onClick = {
+                        joinOtherError = null
+                        onJoinOther(joinOtherCode) { error ->
+                            if (error == null) {
+                                // 참여한 가구로 바뀌었으므로 이 화면(이전 가구의 구성원)을 닫는다
+                                showJoinOther = false
+                                onClose()
+                            } else {
+                                joinOtherError = error
+                            }
+                        }
+                    },
+                ) {
+                    if (isJoiningOther) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(JoinOtherHousehold.CONFIRM, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isJoiningOther, onClick = { showJoinOther = false }) {
+                    Text(JoinOtherHousehold.DISMISS, color = FreshKitchenColors.TextMuted)
+                }
+            },
+        )
     }
     if (showLastOwnerNotice) {
         AlertDialog(
