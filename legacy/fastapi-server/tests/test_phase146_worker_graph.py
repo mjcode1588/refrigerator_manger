@@ -831,3 +831,52 @@ def test_phase196_avoid_group_words_and_one_character_ingredients() -> None:
     assert not im.avoid_hit_title("게", "계란말이")
     assert im.avoid_hit_title("유제품", "크림 파스타")
     assert im.avoid_terms("새우") == ("새우",)
+
+
+def test_phase197_nested_groups_added_names_and_safe_pairs() -> None:
+    hits = [
+        ("조개류", "굴소스"), ("조개류", "생굴"), ("해산물", "굴소스"), ("해산물", "삼치"),
+        ("해산물", "꽃게"), ("해물", "오징어"), ("어패류", "바지락"), ("견과류", "잣죽"),
+        ("견과", "호두"), ("밀", "빵가루"), ("닭", "찜닭"), ("닭", "닭발"), ("닭고기", "닭육수"),
+        ("유제품류", "치즈"), ("매운거", "고추장"), ("깨", "들기름"), ("돼지고기", "부대찌개"),
+    ]
+    for avoid, name in hits:
+        assert im.avoid_hit(avoid, name), (avoid, name)
+    misses = [
+        ("유제품", "코코넛크림"), ("밀", "쌀라면"), ("갑각류", "가재미구이"),
+        ("매운것", "안매운떡볶이"), ("밀", "쌀국수"), ("해산물", "미역"), ("콩", "간장"),
+    ]
+    for avoid, name in misses:
+        assert not im.avoid_hit(avoid, name), (avoid, name)
+    for avoid, title in [
+        ("해산물", "대구탕"), ("해산물", "조기구이"), ("해산물", "해물파전"),
+        ("해산물", "간장게장"), ("밀", "만둣국"), ("닭", "안동찜닭"), ("조개류", "굴국밥"),
+    ]:
+        assert im.avoid_hit_title(avoid, title), (avoid, title)
+    for avoid, title in [
+        ("생선", "대구막창"), ("생선", "대구식 납작만두"), ("유제품", "코코넛크림커리"),
+        ("매운 것", "안매운 떡볶이"),
+    ]:
+        assert not im.avoid_hit_title(avoid, title), (avoid, title)
+
+
+def test_phase197_avoided_staple_seasoning_survives_the_item_limit() -> None:
+    # 기본 양념 12개 상한에 잘릴 자리(13번째)에 있는 못 먹는 양념도 확인한다
+    seasonings = [
+        "소금", "설탕", "간장", "식초", "후추", "식용유", "된장", "고추장", "고춧가루",
+        "마늘", "맛술", "올리고당", "참기름",
+    ]
+    inv = [_row(1, "두부", 2)]
+    raw = MenuRecommendationAgentOutput(
+        menus=[
+            _menu(
+                "두부조림",
+                available_ingredients=[AvailableIngredient(name="두부")],
+                pantry_seasonings=seasonings,
+            )
+        ]
+    )
+    cands = mg.verify_candidates(raw, inv, selected_ids=[], fridge_only=False)
+    out = mg.policy_filter(cands, inv, avoid=["깨"], fridge_only=False)
+    assert out["kept_menus"] == []
+    assert out["avoid_hits"] == ["깨"]

@@ -1053,13 +1053,13 @@ def verify_candidates(
         for raw in menu.pantry_seasonings:
             if not isinstance(raw, str) or not raw.strip():
                 continue
+            # Phase 192·197: 양념은 화면에서 빠지거나 개수 상한에 잘려도
+            # 못 먹는 재료 확인에는 모두 남긴다(`땅콩버터`, 13번째 `참기름`)
+            extra_names.append(raw.strip()[:150])
             staple = im.match_pantry_staple(raw)
             if staple is not None:
                 _add_unique(pantry, staple)
                 continue
-            # Phase 192: 기본 양념이 아닌 양념은 화면에서 빠지지만
-            # 못 먹는 재료 확인에는 남긴다(`땅콩버터`)
-            extra_names.append(raw.strip()[:150])
             if fridge_only:
                 row = m.by_name(raw)
                 if row is None:

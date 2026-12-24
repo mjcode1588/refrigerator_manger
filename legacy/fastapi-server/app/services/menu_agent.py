@@ -1795,7 +1795,11 @@ def ask_decision_model(
     return None
 
 
-_NOT_THE_PRICE_BEFORE = ("당", "배송비", "배송", "정가", "+")
+_NOT_THE_PRICE_BEFORE = ("당", "배송비", "배송", "정가", "정상가", "소비자가", "원가", "+")
+# Phase 197: 이 말 바로 뒤의 금액이 실제 판매 가격이다
+_SALE_PRICE_BEFORE = ("할인가", "행사가", "→", "->")
+_MULTIPLIER_BEFORE = ("+", "x", "X", "*", "×")
+_UNPAIRED_PAREN_RE = re.compile(r"^([^()]*)\)")
 _UNIT_AFTER_RE = re.compile(r"\s*(?:kg|g|ml|l|L|개|매|입|팩|봉|%|\+|\.\d)")
 
 
@@ -1811,15 +1815,27 @@ def _pick_price_text(text: str) -> str | None:
 
     won = list(_WON_RE.finditer(text))
     if won:
+        # Phase 197: `판매가 3,500원 할인가 2,900원`·`4,980원 → 3,980원` 은 할인된 쪽
+        for m in won:
+            if before(m).endswith(_SALE_PRICE_BEFORE):
+                return m.group(1)
         for m in won:
             if not before(m).endswith(_NOT_THE_PRICE_BEFORE):
                 return m.group(1)
         return won[0].group(1)
     plain = list(_DIGITS_RE.finditer(text))
-    for m in plain:
-        if _UNIT_AFTER_RE.match(text, m.end()) or before(m).endswith("+"):
-            continue
-        return m.group(0)
+    candidates = [
+        m.group(0)
+        for m in plain
+        if not _UNIT_AFTER_RE.match(text, m.end())
+        and not before(m).endswith(_MULTIPLIER_BEFORE)
+    ]
+    # Phase 197: `500ml x 2 3,000` 의 2 같은 묶음 수보다 세 자리 이상인 숫자를 먼저 고른다
+    for c in candidates:
+        if len(c.replace(",", "")) >= 3:
+            return c
+    if candidates:
+        return candidates[0]
     return plain[0].group(0) if plain else None
 
 
@@ -1897,7 +1913,10 @@ def daiso_price_options(name: str, result: Any) -> list[PriceOption]:
         if product is None or price is None or not key:
             continue
         # Phase 195: `서울)체다슬라이스치즈5매` 처럼 `)` 로 붙인 상표는 띄어서 본다
-        if ingredient_match.match_score(name, product.replace(")", " ")) is None:
+        # Phase 197: 여는 괄호가 없는 `)` 만 띄운다
+        # (`양파(국산)` 의 괄호는 그대로 둬야 내용이 지워진다)
+        spaced = _UNPAIRED_PAREN_RE.sub(r"\1 ", product)
+        if ingredient_match.match_score(name, spaced) is None:
             continue
         if all(product != f[1] for f in found):
             found.append((price, product.strip()))

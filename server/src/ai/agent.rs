@@ -769,16 +769,17 @@ pub async fn verify_and_match_output(
             if raw.trim().is_empty() {
                 continue;
             }
-            if let Some(s) = match_pantry_staple(Some(raw)) {
-                add_unique(&mut pantry, s);
-                continue;
-            }
+            // Phase 195·197: 못 먹는 재료에 걸린 양념은 기본 양념이어도(개수 상한에 잘릴 수 있음) 따로 남긴다
             if opts
                 .exclude_ingredients
                 .iter()
                 .any(|ex| super::ingredient_match::avoid_hit(ex, raw))
             {
                 add_unique(&mut avoided_seasonings, &truncate_chars(raw.trim(), 150));
+            }
+            if let Some(s) = match_pantry_staple(Some(raw)) {
+                add_unique(&mut pantry, s);
+                continue;
             }
             if fridge_only {
                 match m.by_name(raw) {

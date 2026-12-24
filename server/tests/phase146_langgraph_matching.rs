@@ -322,3 +322,52 @@ async fn avoided_non_staple_seasoning_survives_verification() {
         Some("땅콩".to_string())
     );
 }
+
+/// Phase 197: 못 먹는 재료에 걸리는 기본 양념이 양념 12개 상한 뒤(13번째)에 있어도 남아, 메뉴가 빠진다.
+#[tokio::test]
+async fn avoided_staple_seasoning_survives_the_item_limit() {
+    use fridge_server::ai::menu_history::excluded_hit;
+    let inv = vec![row(1, "두부", 1.0, "모", None)];
+    let mut menu = RecommendedMenu::new("두부조림", "s");
+    menu.pantry_seasonings = [
+        "소금",
+        "설탕",
+        "간장",
+        "식초",
+        "후추",
+        "식용유",
+        "된장",
+        "고추장",
+        "고춧가루",
+        "마늘",
+        "맛술",
+        "올리고당",
+        "참기름",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let output = AgentOutput::with_menus("서울", vec![menu]);
+    let excluded = vec!["깨".to_string()];
+    let settings = Settings::for_tests();
+    let yt = FakeYoutube::default();
+    let verified = verify_and_match_output(
+        &settings,
+        &output,
+        &inv,
+        "서울",
+        VerifyOptions {
+            exclude_ingredients: &excluded,
+            selected_item_ids: &[],
+            fridge_only: false,
+            prioritize_expiring: true,
+            verify_youtube: false,
+            youtube: &yt,
+        },
+    )
+    .await;
+    assert_eq!(
+        excluded_hit(&verified.menus[0], &inv, &excluded).map(String::from),
+        Some("깨".to_string())
+    );
+}

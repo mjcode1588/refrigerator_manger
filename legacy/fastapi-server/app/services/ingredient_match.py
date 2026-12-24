@@ -232,9 +232,16 @@ AVOID_SAFE_PAIRS: tuple[tuple[str, str], ...] = (
     ("고추", "고추냉이"),
     # Phase 196: `밀` 을 피할 때 넓히는 `국수` 에 쌀국수는 넣지 않는다
     ("국수", "쌀국수"),
+    # Phase 197: 묶음 말을 넓힌 이름이 다른 음식 이름에 들어 있는 경우
+    ("라면", "쌀라면"),
+    ("크림", "코코넛크림"),
+    ("가재", "가재미"),
+    ("대구", "대구막창"),
+    ("대구", "대구식"),
+    ("매운", "안매운"),
 )
 # Phase 195: 사이시옷으로 글자가 달라지는 말 (`고추` → `고춧가루`).
-AVOID_SPELLING_VARIANTS: tuple[tuple[str, str], ...] = (("고춧", "고추"),)
+AVOID_SPELLING_VARIANTS: tuple[tuple[str, str], ...] = (("고춧", "고추"), ("만둣", "만두"))
 # Phase 195: 메뉴 이름에서 재료가 아닌 말 (`세 가지 나물`, `오리엔탈 샐러드`, `감자탕`).
 _TITLE_NON_INGREDIENT_RE = re.compile(
     r"(?:한|두|세|네|몇|여러|[0-9]+)\s*가지|오리엔탈|오리지널|감자탕"
@@ -260,15 +267,30 @@ def avoid_contains(avoid: str, text: str) -> bool:
     return False
 
 
+def _avoid_group_members(word: str) -> tuple[str, ...] | None:
+    key = canonical(normalize(word).full)
+    if not key:
+        return None
+    for group, names in rules().avoid_groups:
+        if canonical(normalize(group).full) == key:
+            return names
+    return None
+
+
 def avoid_terms(avoid: str) -> tuple[str, ...]:
     """Phase 196: the avoided name plus what it stands for when it is a group word
     (`유제품` → 우유·치즈·버터…) or a one-character ingredient the containment rule cannot use
     (`게` → 꽃게·게살·게장…). Compared after normalisation and synonym mapping."""
-    key = canonical(normalize(avoid).full)
-    for group, names in rules().avoid_groups:
-        if key and canonical(normalize(group).full) == key:
-            return (avoid, *names)
-    return (avoid,)
+    members = _avoid_group_members(avoid)
+    if members is None:
+        return (avoid,)
+    # Phase 197: 묶음 안의 이름이 다른 묶음의 이름이면 한 번 더 넓힌다(`해산물` → `생선` → 고등어…)
+    terms: list[str] = [avoid]
+    for name in members:
+        for term in (name, *(_avoid_group_members(name) or ())):
+            if term not in terms:
+                terms.append(term)
+    return tuple(terms)
 
 
 def _avoid_safe(avoid: str, text: str) -> bool:

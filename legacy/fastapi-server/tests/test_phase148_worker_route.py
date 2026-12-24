@@ -863,3 +863,33 @@ def test_phase195_price_text_picks_the_item_price() -> None:
     )}]}
     cheese = menu_agent.daiso_price_options("치즈", {"ok": True, "fallback": False, "data": data})
     assert [o.price_krw for o in cheese] == [3900]
+
+
+def test_phase197_sale_price_multiplier_and_bracketed_names() -> None:
+    cases = {
+        "판매가 3,500원 할인가 2,900원": 2900,
+        "4,980원 → 3,980원": 3980,
+        "정상가 3,000원 2,400원": 2400,
+        "소비자가 5,000원 판매가 4,000원": 4000,
+        "500ml x 2 3,000": 3000,
+        "300g*2 6,900": 6900,
+        "12개입 3,980원": 3980,
+        "2,480원 (100g당 248원)": 2480,
+    }
+    for text, expected in cases.items():
+        assert menu_agent._price_value(text) == expected, text
+
+    def options(name: str, product: str) -> list[int]:
+        import json as _json
+
+        text = _json.dumps({"products": [{"name": product, "price": 3000}]})
+        data = {"content": [{"type": "text", "text": text}]}
+        found = menu_agent.daiso_price_options(name, {"ok": True, "fallback": False, "data": data})
+        return [o.price_krw for o in found]
+
+    # 짝이 맞는 괄호가 있는 평범한 상품 이름은 그대로 맞는다
+    assert options("우유", "서울우유(1L)") == [3000]
+    assert options("두부", "풀무원 두부(부침용) 300g") == [3000]
+    assert options("양파", "양파(국산)") == [3000]
+    assert options("우유", "서울)우유 1L") == [3000]
+    assert options("우유", "빙그레)바나나맛우유") == []
