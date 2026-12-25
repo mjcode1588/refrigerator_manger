@@ -66,6 +66,19 @@ fn clean_web_url(url: Option<&str>, allow_http: bool) -> Option<String> {
     Some(cleaned.to_string())
 }
 
+/// Phase 230: `recipe_url` 전용. 형식이 맞는 `http://` 주소는 버리지 않고 `https://` 로 바꾼다
+/// (호스트·경로는 그대로). 그 밖의 규칙은 [`sanitize_url`] 과 같고, 바꾼 주소가 결과 주소 상한
+/// ([`MAX_RESULT_URL_CHARS`])을 넘으면 버린다. 가격 후보·검색 출처 주소는 계속 https 만 받는다.
+pub fn sanitize_recipe_url(url: Option<&str>) -> Option<String> {
+    let cleaned = clean_web_url(url, true)?;
+    let (scheme, rest) = cleaned.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("http") {
+        return Some(cleaned);
+    }
+    let upgraded = format!("https:{rest}");
+    (upgraded.chars().count() <= MAX_RESULT_URL_CHARS).then_some(upgraded)
+}
+
 fn url_host(url: &str) -> Option<String> {
     let (_, rest) = url.split_once(':')?;
     let after = rest.strip_prefix("//")?;
@@ -130,6 +143,33 @@ pub fn match_pantry_staple(name: Option<&str>) -> Option<&'static str> {
     }
     let norm = normalize_name(name);
     alias(&norm).or_else(|| alias(&PAREN_RE.replace_all(&norm, "")))
+}
+
+/// Phase 230: 수식어·양이 붙었거나 여러 개를 한 줄에 적은 기본 양념(`소금 약간`, `물 500ml`,
+/// `소금, 후추`)의 정식 이름들. 먼저 이름 전체를, 아니면 `,` `·` `/` 로 나눈 조각마다 원래 글자와
+/// 정규화한 이름([`ingredient_match::normalize`] 의 `full`)으로 찾는다. 조각이 모두 기본 양념일 때만
+/// 그 이름들(중복 없이)을 돌려주고, 하나라도 아니면 `None`(기본 양념이 아닌 재료로 다룬다).
+/// 워커 `ingredient_match.match_pantry_staples` 와 같은 규칙.
+pub fn match_pantry_staples(name: &str) -> Option<Vec<&'static str>> {
+    let one = |part: &str| {
+        match_pantry_staple(Some(part))
+            .or_else(|| match_pantry_staple(Some(&ingredient_match::normalize(part).full)))
+    };
+    if let Some(s) = one(name) {
+        return Some(vec![s]);
+    }
+    let mut out: Vec<&'static str> = Vec::new();
+    for part in name
+        .split([',', '·', '/'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let s = one(part)?;
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -593,6 +633,13 @@ impl<'a> Matcher<'a> {
         }
         self.by_name(&ing.name)
     }
+    /// Phase 230: LLM 이 준 `matched_item_id` 가 실제 냉장고 품목이고, 그 품목이 필요한 재료와
+    /// 분명히 다른 재료(금지 쌍·맛 표현·가공품)는 아닌지. [`Matcher::find`] 가 못 맞춘 재료에만 쓴다.
+    fn id_not_denied(&self, ing: &AvailableIngredient) -> bool {
+        ing.matched_item_id
+            .and_then(|i| self.id(i))
+            .is_some_and(|r| !ingredient_match::llm_id_denied(&ing.name, &r.name))
+    }
 }
 
 /// Phase 142: 메뉴가 실제로 쓴 임박(D≤3) 냉장고 품목 (중복 없이 재료 순서대로).
@@ -718,11 +765,13 @@ pub const MAX_MISSING_INGREDIENTS: usize = crate::ai::worker::WORKER_MAX_LIST_IT
 /// Phase 228: 냉장고와 맞지 않은 "보유 재료"를 부족 재료로 옮긴다. 이름(소문자·공백 제거)이 이미
 /// 부족 재료나 보유로 옮겨진 재료에 있으면 넣지 않고, 상한([`MAX_MISSING_INGREDIENTS`])에 닿으면 버린다.
 /// 필요량은 그대로 가져오고(비어 있으면 `1개`), 분류는 `ETC`, 가격 후보는 빈 목록이다.
+/// Phase 230: 새로 붙인 개수를 돌려준다(붙인 재료는 `remaining` 의 끝에 그 개수만큼 있다).
 fn append_unmatched_as_missing(
     remaining: &mut Vec<MissingIngredient>,
     moved: &[MissingIngredient],
     unmatched: &[&AvailableIngredient],
-) {
+) -> usize {
+    let before = remaining.len();
     for ing in unmatched {
         let key = normalize_name(&ing.name);
         if key.is_empty()
@@ -740,6 +789,18 @@ fn append_unmatched_as_missing(
             miss.required_amount = amount.to_string();
         }
         remaining.push(miss);
+    }
+    remaining.len() - before
+}
+
+/// Phase 230: 보유 재료에서 옮겨 온 부족 재료(목록 끝의 `appended` 개) 가운데 가격 확인 뒤에도 가격
+/// 후보가 하나도 없는 것에 쇼핑 검색 링크를 넣는다. LLM 이 준 부족 재료는 건드리지 않는다.
+fn fill_moved_search_links(missing: &mut [MissingIngredient], appended: usize) {
+    let start = missing.len().saturating_sub(appended);
+    for miss in &mut missing[start..] {
+        if miss.nearby_mart_options.is_empty() && miss.online_shopping_options.is_empty() {
+            miss.online_shopping_options = vec![search_link_option(&miss.name)];
+        }
     }
 }
 
@@ -764,6 +825,31 @@ pub async fn verify_and_match_output(
     resolved_region: &str,
     opts: VerifyOptions<'_>,
 ) -> AgentOutput {
+    verify_and_match_inner(settings, output, inventory, resolved_region, opts, false).await
+}
+
+/// Phase 230: 워커 결과를 다시 확인할 때. 워커는 같은 규칙으로 이미 한 번 확인했으므로, 냉장고와
+/// 맞지 않으면서 품목 번호가 없는 "보유 재료"는 워커가 연결 없이 보유로 두기로 한 것이다
+/// (LLM 이 실제 품목을 가리켰고 분명히 다른 재료는 아닌 경우). 여기서 다시 부족 재료·양념으로 옮기지
+/// 않고 그대로 둔다. 그 밖의 규칙은 [`verify_and_match_output`] 과 같다.
+async fn verify_and_match_worker_output(
+    settings: &Settings,
+    output: &AgentOutput,
+    inventory: &[InventoryRow],
+    resolved_region: &str,
+    opts: VerifyOptions<'_>,
+) -> AgentOutput {
+    verify_and_match_inner(settings, output, inventory, resolved_region, opts, true).await
+}
+
+async fn verify_and_match_inner(
+    settings: &Settings,
+    output: &AgentOutput,
+    inventory: &[InventoryRow],
+    resolved_region: &str,
+    opts: VerifyOptions<'_>,
+    keep_unlinked_owned: bool,
+) -> AgentOutput {
     let m = Matcher::new(inventory);
     let mut effective_selected: Vec<i64> = Vec::new();
     for id in opts.selected_item_ids {
@@ -781,6 +867,8 @@ pub async fn verify_and_match_output(
         let mut violates = false;
         // Phase 228: 냉장고와 맞지 않은 보유 재료(기본 양념 제외) — 일반 요청에서 부족 재료로 옮긴다
         let mut unmatched_avail: Vec<&AvailableIngredient> = Vec::new();
+        // Phase 230: 품목 번호는 맞지만 같은 재료로 확인되지 않아 연결 없이 보유로 둔 재료 수
+        let mut kept_unlinked = 0usize;
 
         for ing in &menu.available_ingredients {
             if let Some(row) = m.find(ing) {
@@ -797,8 +885,23 @@ pub async fn verify_and_match_output(
             }
             // Phase 228: 냉장고 어느 품목과도 맞지 않는 "보유 재료"는 보유로 두지 않는다.
             // 기본 양념이면 양념 목록으로, 아니면 부족 재료로 옮긴다(아래 부족 재료 단계에서 합친다).
-            match staple {
-                Some(s) => {
+            // Phase 230: LLM 이 실제 냉장고 품목을 가리켰고 분명히 다른 재료(금지 쌍·맛 표현·가공품)가
+            // 아니면 집에 있는 재료로 보고 연결 없이 보유로 둔다(`무` ↔ `조선무`, `생선` ↔ `고등어`).
+            // 품목 번호가 없거나 없는 품목이거나 분명히 다른 재료일 때만 아래에서 옮긴다.
+            // 워커 결과에서는 품목 번호 없는 재료도 그대로 둔다([`verify_and_match_worker_output`]).
+            let from_worker = keep_unlinked_owned && ing.matched_item_id.is_none();
+            if from_worker || m.id_not_denied(ing) {
+                kept_unlinked += usize::from(!from_worker);
+                avail.push(AvailableIngredient {
+                    required_amount: ing.required_amount.clone(),
+                    ..AvailableIngredient::named(&ing.name)
+                });
+                continue;
+            }
+            // Phase 230: 수식어·양이 붙었거나 여러 개를 한 줄에 적은 기본 양념도 양념으로 본다
+            // (`소금 약간`, `물 500ml`, `소금, 후추`). 일부만 기본 양념이면 부족 재료 하나로 옮긴다.
+            match match_pantry_staples(&ing.name) {
+                Some(staples) => {
                     // Phase 228: 못 먹는 재료 확인이 원래 이름을 놓치지 않게 남긴다(양념 단계와 같은 방식)
                     if opts
                         .exclude_ingredients
@@ -810,10 +913,18 @@ pub async fn verify_and_match_output(
                             &truncate_chars(ing.name.trim(), 150),
                         );
                     }
-                    add_unique(&mut pantry, s);
+                    for s in staples {
+                        add_unique(&mut pantry, s);
+                    }
                 }
                 None => unmatched_avail.push(ing),
             }
+        }
+        if kept_unlinked > 0 {
+            // Phase 230: 얼마나 자주 생기는지 볼 수 있게 남긴다(재료 이름은 남기지 않는다)
+            tracing::info!(
+                "verify: menu #{menu_index} valid id kept unlinked={kept_unlinked} (not confirmed, not denied)"
+            );
         }
 
         for raw in &menu.pantry_seasonings {
@@ -899,8 +1010,10 @@ pub async fn verify_and_match_output(
                 }
             }
             // Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다(가격·합계 계산 전에)
-            append_unmatched_as_missing(&mut remaining, &moved, &unmatched_avail);
-            let (vm, cn, co) = verify_price_options(&remaining);
+            let appended = append_unmatched_as_missing(&mut remaining, &moved, &unmatched_avail);
+            let (mut vm, cn, co) = verify_price_options(&remaining);
+            // Phase 230: 옮긴 재료에 가격 후보가 없으면 쇼핑 검색 링크를 넣는다(가격이 없어 합계는 그대로)
+            fill_moved_search_links(&mut vm, appended);
             missing = vm;
             (nearby_total, online_total) = remapped_totals(menu, &moved, &missing, cn, co);
         }
@@ -922,7 +1035,8 @@ pub async fn verify_and_match_output(
             add_unique(&mut pantry, name);
         }
         verified_menus.push(RecommendedMenu {
-            recipe_url: sanitize_url(menu.recipe_url.as_deref()),
+            // Phase 230: http 레시피 주소는 https 로 바꿔 남긴다(뒤의 유튜브 확인이 이 값을 읽는다)
+            recipe_url: sanitize_recipe_url(menu.recipe_url.as_deref()),
             available_ingredients: avail,
             missing_ingredients: missing,
             pantry_seasonings: pantry,
@@ -1943,6 +2057,20 @@ fn shopping_search_link(name: &str) -> String {
     bounded_search_link("https://search.shopping.naver.com/search/all?query=", name)
 }
 
+/// Phase 230: 가격 없이 쇼핑 검색 결과로 가는 가격 후보 하나(워커 `search_link_option` 과 같은 값).
+fn search_link_option(name: &str) -> PriceOption {
+    PriceOption {
+        channel: "ONLINE_SHOPPING".into(),
+        store_name: "네이버쇼핑".into(),
+        product_name: name.to_string(),
+        price_krw: None,
+        price_display: "검색 결과에서 확인".into(),
+        distance_or_delivery: None,
+        url: Some(shopping_search_link(name)),
+        note: Some("실시간 검색 없이 제공된 검색 링크".into()),
+    }
+}
+
 /// Deterministic search-result links when web search was skipped.
 pub fn apply_no_search_links(output: AgentOutput, fill_prices: bool) -> AgentOutput {
     let menus = output
@@ -1956,16 +2084,7 @@ pub fn apply_no_search_links(output: AgentOutput, fill_prices: bool) -> AgentOut
             if fill_prices {
                 for miss in menu.missing_ingredients.iter_mut() {
                     if miss.online_shopping_options.is_empty() {
-                        miss.online_shopping_options = vec![PriceOption {
-                            channel: "ONLINE_SHOPPING".into(),
-                            store_name: "네이버쇼핑".into(),
-                            product_name: miss.name.clone(),
-                            price_krw: None,
-                            price_display: "검색 결과에서 확인".into(),
-                            distance_or_delivery: None,
-                            url: Some(shopping_search_link(&miss.name)),
-                            note: Some("실시간 검색 없이 제공된 검색 링크".into()),
-                        }];
+                        miss.online_shopping_options = vec![search_link_option(&miss.name)];
                     }
                 }
             }
@@ -2473,7 +2592,8 @@ pub async fn run_deepagents_via_worker(
     ctx.synthesis_model = Some(model_name.clone());
 
     *stage = "verify_and_match".into();
-    let verified = verify_and_match_output(
+    // Phase 230: 워커가 연결 없이 보유로 둔 재료를 다시 옮기지 않는다
+    let verified = verify_and_match_worker_output(
         &settings,
         &raw,
         input.inventory,

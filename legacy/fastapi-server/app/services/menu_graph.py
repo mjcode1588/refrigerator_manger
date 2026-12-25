@@ -736,22 +736,39 @@ def _has_price(miss: MissingIngredient) -> bool:
     )
 
 
+def is_search_link_only(miss: MissingIngredient) -> bool:
+    """Phase 230: 가격 후보가 쇼핑 검색 링크 하나뿐인 부족 재료 — 검증 단계가 보유 재료에서 옮기며
+    넣은 것(`fill_moved_search_links`). 검색 없는 경로의 링크 채우기는 그래프가 끝난 뒤에 한다."""
+    from app.services.menu_agent import search_link_option
+
+    return not miss.nearby_mart_options and miss.online_shopping_options == [
+        search_link_option(miss.name)
+    ]
+
+
 def missing_price_names(
-    menus: list[RecommendedMenu], max_items: int = PRICE_LOOKUP_MAX_ITEMS
+    menus: list[RecommendedMenu],
+    max_items: int = PRICE_LOOKUP_MAX_ITEMS,
+    *,
+    with_moved: bool = False,
 ) -> list[str]:
-    """Missing ingredients of the final menus that have no price yet (deduped, capped)."""
+    """Missing ingredients of the final menus that have no price yet (deduped, capped).
+    Phase 230: 보유 재료에서 옮겨 온 재료(`is_search_link_only`)는 세지 않는다 — 그것만으로 가격
+    조사(검색 한도)를 쓰지 않게. `with_moved=True`면 다른 재료 뒤에 붙인다(이미 하기로 한 조사에
+    함께 묻는 용도, 상한은 같다)."""
     keys: set[str] = set()
     out: list[str] = []
+    moved: list[str] = []
     for menu in menus:
         for miss in menu.missing_ingredients:
             key = price_key(miss.name)
             if not key or key in keys or _has_price(miss):
                 continue
             keys.add(key)
-            out.append(miss.name.strip())
-            if len(out) >= max_items:
-                return out
-    return out
+            (moved if is_search_link_only(miss) else out).append(miss.name.strip())
+    if with_moved:
+        out.extend(moved)
+    return out[:max_items]
 
 
 def apply_price_results(
@@ -1006,6 +1023,13 @@ class _Matcher:
             return row
         return self.by_name(ing.name)
 
+    def id_not_denied(self, ing: AvailableIngredient) -> bool:
+        """Phase 230 (Rust `Matcher::id_not_denied`): LLM이 준 `matched_item_id`가 실제 냉장고
+        품목이고, 그 품목이 필요한 재료와 분명히 다른 재료(금지 쌍·맛 표현·가공품)는 아닌지.
+        `find`가 못 맞춘 재료에만 쓴다."""
+        row = self.by_id.get(ing.matched_item_id) if ing.matched_item_id is not None else None
+        return row is not None and not im.llm_id_denied(ing.name, row["name"])
+
 
 def _matched_ingredient(name: str, amount: str, row: dict[str, Any]) -> AvailableIngredient:
     """Rust `matched_ingredient` (Phase 150: `insufficient` when the fridge amount is short)."""
@@ -1030,11 +1054,13 @@ def append_unmatched_as_missing(
     remaining: list[MissingIngredient],
     moved: list[MissingIngredient],
     unmatched: list[AvailableIngredient],
-) -> None:
+) -> int:
     """Phase 228 (Rust `append_unmatched_as_missing`): 냉장고와 맞지 않은 "보유 재료"를 부족 재료로
     옮긴다. 이름(소문자·공백 제거)이 이미 부족 재료나 보유로 옮겨진 재료에 있으면 넣지 않고,
     상한(`MAX_MISSING_INGREDIENTS`)에 닿으면 버린다. 필요량은 그대로(비어 있으면 `1개`),
-    분류는 `ETC`, 가격 후보는 빈 목록."""
+    분류는 `ETC`, 가격 후보는 빈 목록.
+    Phase 230: 새로 붙인 개수를 돌려준다(붙인 재료는 `remaining`의 끝에 그 개수만큼 있다)."""
+    before = len(remaining)
     for ing in unmatched:
         key = _normalize_name(ing.name)
         if (
@@ -1048,6 +1074,26 @@ def append_unmatched_as_missing(
             remaining.append(MissingIngredient(name=ing.name, required_amount=amount))
         else:
             remaining.append(MissingIngredient(name=ing.name))
+    return len(remaining) - before
+
+
+def fill_moved_search_links(
+    missing: list[MissingIngredient], appended: int
+) -> list[MissingIngredient]:
+    """Phase 230 (Rust `fill_moved_search_links`): 보유 재료에서 옮겨 온 부족 재료(목록 끝의
+    `appended`개) 가운데 가격 확인 뒤에도 가격 후보가 하나도 없는 것에 쇼핑 검색 링크를 넣는다.
+    LLM이 준 부족 재료는 건드리지 않는다."""
+    if appended <= 0:
+        return missing
+    from app.services.menu_agent import search_link_option
+
+    start = max(len(missing) - appended, 0)
+    return [
+        miss.model_copy(update={"online_shopping_options": [search_link_option(miss.name)]})
+        if k >= start and not miss.nearby_mart_options and not miss.online_shopping_options
+        else miss
+        for k, miss in enumerate(missing)
+    ]
 
 
 def verify_candidates(
@@ -1063,13 +1109,15 @@ def verify_candidates(
     m = _Matcher(inventory)
     effective_selected = [i for i in dict.fromkeys(selected_ids) if i in m.by_id]
     candidates: list[dict[str, Any]] = []
-    for menu in output.menus:
+    for menu_index, menu in enumerate(output.menus):
         avail: list[AvailableIngredient] = []
         pantry: list[str] = []
         non_fridge: list[str] = []
         extra_names: list[str] = []
         # Phase 228: 냉장고와 맞지 않은 보유 재료(기본 양념 제외) — 일반 요청에서 부족 재료로 옮긴다
         unmatched_avail: list[AvailableIngredient] = []
+        # Phase 230: 품목 번호는 맞지만 같은 재료로 확인되지 않아 연결 없이 보유로 둔 재료 수
+        kept_unlinked = 0
         for ing in menu.available_ingredients:
             row = m.find(ing)
             if row is not None:
@@ -1084,12 +1132,32 @@ def verify_candidates(
                 continue
             # Phase 228: 냉장고 어느 품목과도 맞지 않는 "보유 재료"는 보유로 두지 않는다.
             # 기본 양념이면 양념 목록으로, 아니면 부족 재료로 옮긴다(부족 재료 단계에서 합친다).
-            if staple is not None:
+            # Phase 230: LLM이 실제 냉장고 품목을 가리켰고 분명히 다른 재료(금지 쌍·맛 표현·
+            # 가공품)가 아니면 집에 있는 재료로 보고 연결 없이 보유로 둔다(`무` ↔ `조선무`).
+            # 품목 번호가 없거나 없는 품목이거나 분명히 다른 재료일 때만 아래에서 옮긴다.
+            if m.id_not_denied(ing):
+                kept_unlinked += 1
+                avail.append(
+                    AvailableIngredient(name=ing.name, required_amount=ing.required_amount)
+                )
+                continue
+            # Phase 230: 수식어·양이 붙었거나 여러 개를 한 줄에 적은 기본 양념도 양념으로 본다
+            # (`소금 약간`, `물 500ml`, `소금, 후추`). 일부만 기본 양념이면 부족 재료 하나로 옮긴다.
+            staples = im.match_pantry_staples(ing.name)
+            if staples is not None:
                 # Phase 228: 못 먹는 재료 확인이 원래 이름을 놓치지 않게 남긴다
                 extra_names.append(ing.name.strip()[:150])
-                _add_unique(pantry, staple)
+                for staple in staples:
+                    _add_unique(pantry, staple)
             else:
                 unmatched_avail.append(ing)
+        if kept_unlinked:
+            # Phase 230: 얼마나 자주 생기는지 볼 수 있게 남긴다(재료 이름은 남기지 않는다)
+            logger.info(
+                "verify: menu #%d valid id kept unlinked=%d (not confirmed, not denied)",
+                menu_index,
+                kept_unlinked,
+            )
         for raw in menu.pantry_seasonings:
             if not isinstance(raw, str) or not raw.strip():
                 continue
@@ -1138,16 +1206,19 @@ def verify_candidates(
                 else:
                     remaining.append(miss)
             # Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다(가격·합계 계산 전에)
-            append_unmatched_as_missing(remaining, moved, unmatched_avail)
+            appended = append_unmatched_as_missing(remaining, moved, unmatched_avail)
             missing, cn, co = verify_price_options(remaining)
+            # Phase 230: 옮긴 재료에 가격 후보가 없으면 쇼핑 검색 링크를 넣는다(합계는 그대로)
+            missing = fill_moved_search_links(missing, appended)
             nearby_total, online_total = remapped_totals(menu, moved, missing, cn, co)
         used_ids = {a.matched_item_id for a in avail if a.matched_item_id is not None}
         used_selected = [m.by_id[i]["name"] for i in effective_selected if i in used_ids]
-        from app.services.menu_agent import sanitize_url
+        from app.services.menu_agent import sanitize_recipe_url
 
         verified = menu.model_copy(
             update={
-                "recipe_url": sanitize_url(menu.recipe_url),
+                # Phase 230: http 레시피 주소는 https로 바꿔 남긴다(유튜브 확인 전에)
+                "recipe_url": sanitize_recipe_url(menu.recipe_url),
                 "available_ingredients": avail,
                 "missing_ingredients": missing,
                 "pantry_seasonings": pantry[:MAX_PANTRY_SEASONINGS],
@@ -1814,7 +1885,8 @@ def compile_menu_graph(
     def node_price_lookup(state: MenuGraphState) -> dict[str, Any]:
         assert price_lookup is not None
         menus = list(state.get("kept_menus") or [])
-        names = missing_price_names(menus)
+        # Phase 230: 조사를 하기로 했으면 옮겨 온 재료도 함께 묻는다(조사 여부는 바꾸지 않는다)
+        names = missing_price_names(menus, with_moved=True)
         results, status = price_lookup(names)
         route = {**(state.get("route") or {}), "price_lookup": status}
         return {"kept_menus": apply_price_results(menus, results), "route": route}

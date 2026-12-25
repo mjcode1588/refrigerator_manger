@@ -142,7 +142,10 @@ async fn unmatched_non_staple_moves_to_missing() {
     let pork = &menu.missing_ingredients[1];
     assert_eq!(pork.required_amount, "200g");
     assert_eq!(pork.category, "ETC");
-    assert!(pork.nearby_mart_options.is_empty() && pork.online_shopping_options.is_empty());
+    // Phase 230: 옮긴 재료는 가격 없이 쇼핑 검색 링크 하나를 갖는다
+    assert!(pork.nearby_mart_options.is_empty());
+    assert_eq!(pork.online_shopping_options.len(), 1);
+    assert_eq!(pork.online_shopping_options[0].price_krw, None);
     // 필요량이 비어 있으면 부족 재료 기본값
     assert_eq!(menu.missing_ingredients[2].required_amount, "1개");
     // 옮긴 재료에는 가격이 없어 합계는 그대로
@@ -366,7 +369,11 @@ async fn http_urls_are_dropped_and_https_kept() {
         })
     };
     let http = verify(&menu_with("http://www.10000recipe.com/recipe/1"), &inv).await;
-    assert_eq!(http.menus[0].recipe_url, None);
+    // Phase 230: 레시피 주소의 http 는 버리지 않고 https 로 바꾼다
+    assert_eq!(
+        http.menus[0].recipe_url.as_deref(),
+        Some("https://www.10000recipe.com/recipe/1")
+    );
     let https = verify(&menu_with("https://www.10000recipe.com/recipe/1"), &inv).await;
     assert_eq!(
         https.menus[0].recipe_url.as_deref(),

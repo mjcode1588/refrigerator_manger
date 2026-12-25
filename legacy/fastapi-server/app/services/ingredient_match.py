@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -350,6 +350,16 @@ def _llm_id_blocked(required: str, inventory: NormalizedName) -> bool:
     return False
 
 
+def llm_id_denied(required: str, inventory: str) -> bool:
+    """Phase 230 (Rust `llm_id_denied`): LLM이 준 `matched_item_id`의 품목이 필요한 재료와
+    "분명히 다른 재료"인지. 금지 쌍(`is_denied`)이거나 맛 표현·가공품(`_llm_id_blocked`)이면 True
+    (이름이 비어도 True). False는 "같다고 확인되지는 않았지만 막을 근거도 없음"
+    (`무` ↔ `조선무`, `생선` ↔ `고등어`)."""
+    r = normalize(required).full
+    i = normalize(inventory)
+    return not r or not i.full or is_denied(r, i.full) or _llm_id_blocked(r, i)
+
+
 def compatible_for_llm_id(required: str, inventory: str) -> bool:
     """Looser check for an LLM-provided `matched_item_id` (a score, or a shared non-generic
     2-char piece without a deny pair)."""
@@ -388,6 +398,39 @@ def match_pantry_staple(name: str | None) -> str | None:
     norm = "".join(name.lower().split())
     aliases = rules().pantry_aliases
     return aliases.get(norm) or aliases.get(_PAREN_RE.sub("", norm))
+
+
+_STAPLE_SPLIT_RE = re.compile(r"[,·/]")
+
+
+def match_pantry_staples(
+    name: str | None, lookup: Callable[[str | None], str | None] | None = None
+) -> list[str] | None:
+    """Phase 230 (Rust `match_pantry_staples`): 수식어·양이 붙었거나 여러 개를 한 줄에 적은 기본
+    양념(`소금 약간`, `물 500ml`, `소금, 후추`)의 정식 이름들. 먼저 이름 전체를, 아니면 `,` `·` `/`
+    로 나눈 조각마다 원래 글자와 정규화한 이름(`normalize(...).full`)으로 찾는다. 조각이 모두 기본
+    양념일 때만 그 이름들(중복 없이)을 돌려주고, 하나라도 아니면 None.
+    `lookup`은 기본 양념 찾기 함수(기본 `match_pantry_staple`; 예전 경로는 자기 표를 넘긴다)."""
+    find = lookup or match_pantry_staple
+
+    def one(part: str) -> str | None:
+        return find(part) or find(normalize(part).full)
+
+    if not name:
+        return None
+    whole = one(name)
+    if whole is not None:
+        return [whole]
+    out: list[str] = []
+    for part in (p.strip() for p in _STAPLE_SPLIT_RE.split(name)):
+        if not part:
+            continue
+        staple = one(part)
+        if staple is None:
+            return None
+        if staple not in out:
+            out.append(staple)
+    return out or None
 
 
 # ---------------------------------------------------------------------------

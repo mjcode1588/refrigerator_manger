@@ -23,7 +23,8 @@ use fridge_server::ai::quota::{
     TASK_DECISION, TASK_TIMEOUT_ESTIMATE, UsageEntry,
 };
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, RecommendedMenu,
+    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
+    RecommendedMenu,
 };
 use fridge_server::ai::worker::{
     HttpPyWorker, PyWorkerApi, WorkerError, WorkerResult, WorkerSuccess, WorkerUsage,
@@ -1429,4 +1430,61 @@ async fn worker_zero_menus_falls_back_unless_fridge_only() {
     assert_eq!(err.status.as_u16(), 422);
     assert!(r.fakes.openai.calls().is_empty());
     assert_eq!(r.store.snapshot().len(), 1);
+}
+
+// Phase 230: 워커가 연결 없이 보유로 둔 재료(품목 번호 없음)를 Rust 재확인이 부족 재료·양념으로 다시
+// 옮기지 않는다. 워커가 옮겨 둔 부족 재료(검색 링크 포함)와 https 로 바꾼 레시피 주소도 그대로다.
+#[tokio::test]
+async fn phase230_worker_unlinked_owned_entries_are_not_moved_again() {
+    let link = PriceOption {
+        channel: "ONLINE_SHOPPING".into(),
+        store_name: "네이버쇼핑".into(),
+        product_name: "대파".into(),
+        price_krw: None,
+        price_display: "검색 결과에서 확인".into(),
+        distance_or_delivery: None,
+        url: Some("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C".into()),
+        note: Some("실시간 검색 없이 제공된 검색 링크".into()),
+    };
+    let worker = AgentOutput::with_menus(
+        "대한민국",
+        vec![RecommendedMenu {
+            recipe_url: Some("https://www.10000recipe.com/recipe/1".into()),
+            available_ingredients: vec![
+                avail("배추김치", Some(102)),
+                avail("무", None),
+                avail("소금", None),
+            ],
+            missing_ingredients: vec![MissingIngredient {
+                online_shopping_options: vec![link],
+                ..MissingIngredient::named("대파")
+            }],
+            ..RecommendedMenu::new("워커 김치찌개", "딥리서치 결과")
+        }],
+    );
+    let r = run(
+        deep_settings(|_| {}),
+        success(to_value(&worker), vec![], vec![]),
+    )
+    .await;
+    let (out, _) = r.result.unwrap();
+    assert!(r.fakes.openai.calls().is_empty());
+    let menu = &out.menus[0];
+    let owned: Vec<(&str, Option<i64>)> = menu
+        .available_ingredients
+        .iter()
+        .map(|a| (a.name.as_str(), a.matched_item_id))
+        .collect();
+    assert_eq!(
+        owned,
+        [("배추김치", Some(102)), ("무", None), ("소금", None)]
+    );
+    assert!(menu.pantry_seasonings.is_empty());
+    assert_eq!(menu.missing_ingredients.len(), 1);
+    assert_eq!(menu.missing_ingredients[0].name, "대파");
+    assert_eq!(menu.missing_ingredients[0].online_shopping_options.len(), 1);
+    assert_eq!(
+        menu.recipe_url.as_deref(),
+        Some("https://www.10000recipe.com/recipe/1")
+    );
 }

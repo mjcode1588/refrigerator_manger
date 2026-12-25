@@ -421,6 +421,16 @@ fn llm_id_blocked(required: &str, inventory: &NormalizedName) -> bool {
     })
 }
 
+/// Phase 230: LLM 이 준 `matched_item_id` 의 품목이 필요한 재료와 "분명히 다른 재료"인지.
+/// 금지 쌍([`is_denied`])이거나 맛 표현·가공품([`llm_id_blocked`])이면 `true` (이름이 비어도 `true`).
+/// `false` 는 "같다고 확인되지는 않았지만 막을 근거도 없음"(`무` ↔ `조선무`, `생선` ↔ `고등어`)이다.
+/// 워커 `ingredient_match.llm_id_denied` 와 같은 규칙.
+pub fn llm_id_denied(required: &str, inventory: &str) -> bool {
+    let r = normalize(required).full;
+    let i = normalize(inventory);
+    r.is_empty() || i.full.is_empty() || is_denied(&r, &i.full) || llm_id_blocked(&r, &i)
+}
+
 pub fn compatible_for_llm_id(required: &str, inventory: &str) -> bool {
     if match_score(required, inventory).is_some() {
         return true;

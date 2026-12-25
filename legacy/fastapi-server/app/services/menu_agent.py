@@ -111,6 +111,21 @@ def _clean_web_url(url: str | None, *, allow_http: bool) -> str | None:
     return cleaned
 
 
+def sanitize_recipe_url(url: str | None) -> str | None:
+    """Phase 230 (Rust `sanitize_recipe_url`): `recipe_url` 전용. 형식이 맞는 `http://` 주소는
+    버리지 않고 `https://`로 바꾼다(호스트·경로는 그대로). 그 밖의 규칙은 `sanitize_url`과 같고,
+    바꾼 주소가 결과 주소 상한(`_MAX_URL_CHARS`)을 넘으면 버린다.
+    가격 후보·검색 출처 주소는 계속 https만 받는다."""
+    cleaned = _clean_web_url(url, allow_http=True)
+    if cleaned is None:
+        return None
+    scheme, _, rest = cleaned.partition(":")
+    if scheme.lower() != "http":
+        return cleaned
+    upgraded = f"https:{rest}"
+    return upgraded if len(upgraded) <= _MAX_URL_CHARS else None
+
+
 # ---------------------------------------------------------------------------
 # Phase 23: 기본 양념 화이트리스트 (냉장고 재료 전용 추천 시 DB 재고 없이도 허용)
 # ---------------------------------------------------------------------------
@@ -646,8 +661,14 @@ def verify_and_match_output(
                 continue
             # Phase 228: 냉장고와 맞지 않는 "보유 재료"는 보유로 두지 않는다
             # (기본 양념 → 양념 목록, 그 밖 → 부족 재료; `menu_graph.verify_candidates`와 같은 규칙)
-            if staple is not None:
-                _add_unique(pantry, staple)
+            # Phase 230: 수식어·양이 붙었거나 여러 개를 한 줄에 적은 기본 양념도 양념으로 본다
+            # (`소금 약간`, `물 500ml`, `소금, 후추`; 이 경로의 12종 표로 찾는다)
+            from app.services.ingredient_match import match_pantry_staples
+
+            staples = match_pantry_staples(ing.name, match_pantry_staple)
+            if staples is not None:
+                for staple in staples:
+                    _add_unique(pantry, staple)
             else:
                 unmatched_avail.append(ing)
 
@@ -694,11 +715,16 @@ def verify_and_match_output(
             online_total: int | None = None
         else:
             # Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다(가격·합계 계산 전에)
-            from app.services.menu_graph import append_unmatched_as_missing
+            from app.services.menu_graph import (
+                append_unmatched_as_missing,
+                fill_moved_search_links,
+            )
 
             llm_missing = list(menu.missing_ingredients)
-            append_unmatched_as_missing(llm_missing, [], unmatched_avail)
+            appended = append_unmatched_as_missing(llm_missing, [], unmatched_avail)
             verified_missing, computed_nearby, computed_online = _verify_price_options(llm_missing)
+            # Phase 230: 옮긴 재료에 가격 후보가 없으면 쇼핑 검색 링크를 넣는다(합계는 그대로)
+            verified_missing = fill_moved_search_links(verified_missing, appended)
             nearby_total = (
                 menu.estimated_missing_cost_nearby_krw
                 if menu.estimated_missing_cost_nearby_krw is not None
@@ -716,7 +742,8 @@ def verify_and_match_output(
         verified_menus.append(
             menu.model_copy(
                 update={
-                    "recipe_url": sanitize_url(menu.recipe_url),
+                    # Phase 230: http 레시피 주소는 https로 바꿔 남긴다(유튜브 확인 전에)
+                    "recipe_url": sanitize_recipe_url(menu.recipe_url),
                     "available_ingredients": verified_avail,
                     "missing_ingredients": verified_missing,
                     "pantry_seasonings": pantry[:_MAX_PANTRY_SEASONINGS],
@@ -2733,6 +2760,19 @@ def _shopping_search_link(name: str) -> str:
     return f"https://search.shopping.naver.com/search/all?query={query}"
 
 
+def search_link_option(name: str) -> PriceOption:
+    """Phase 230 (Rust `search_link_option`): 가격 없이 쇼핑 검색 결과로 가는 가격 후보 하나."""
+    return PriceOption(
+        channel="ONLINE_SHOPPING",
+        store_name="네이버쇼핑",
+        product_name=name,
+        price_krw=None,
+        price_display="검색 결과에서 확인",
+        url=_shopping_search_link(name),
+        note="실시간 검색 없이 제공된 검색 링크",
+    )
+
+
 def apply_no_search_links(
     output: MenuRecommendationAgentOutput,
     *,
@@ -2750,19 +2790,7 @@ def apply_no_search_links(
             for miss in menu.missing_ingredients:
                 if not miss.online_shopping_options:
                     miss = miss.model_copy(
-                        update={
-                            "online_shopping_options": [
-                                PriceOption(
-                                    channel="ONLINE_SHOPPING",
-                                    store_name="네이버쇼핑",
-                                    product_name=miss.name,
-                                    price_krw=None,
-                                    price_display="검색 결과에서 확인",
-                                    url=_shopping_search_link(miss.name),
-                                    note="실시간 검색 없이 제공된 검색 링크",
-                                )
-                            ]
-                        }
+                        update={"online_shopping_options": [search_link_option(miss.name)]}
                     )
                 missing.append(miss)
             update["missing_ingredients"] = missing

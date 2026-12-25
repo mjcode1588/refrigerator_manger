@@ -128,14 +128,17 @@ def test_unmatched_non_staple_moves_to_missing() -> None:
     pork = menu.missing_ingredients[1]
     assert pork.required_amount == "200g"
     assert pork.category.value == "ETC"
-    assert pork.nearby_mart_options == [] and pork.online_shopping_options == []
+    # Phase 230: 옮긴 재료는 가격 없이 쇼핑 검색 링크 하나를 갖는다
+    assert pork.nearby_mart_options == []
+    assert [o.price_krw for o in pork.online_shopping_options] == [None]
     # 필요량이 비어 있으면 부족 재료 기본값
     assert menu.missing_ingredients[2].required_amount == "1개"
     # 옮긴 재료에는 가격이 없어 합계는 그대로
     assert menu.estimated_missing_cost_nearby_krw == 1500
     assert menu.estimated_missing_cost_online_krw is None
-    # 뒤 단계(가격 조사)가 옮긴 재료를 본다
-    assert mg.missing_price_names([menu]) == ["돼지고기", "대파"]
+    # Phase 230: 옮긴 재료만으로는 가격 조사를 하지 않고, 하기로 한 조사에는 함께 묻는다
+    assert mg.missing_price_names([menu]) == []
+    assert mg.missing_price_names([menu], with_moved=True) == ["돼지고기", "대파"]
 
 
 def test_unmatched_already_in_missing_is_not_duplicated() -> None:
@@ -350,7 +353,8 @@ def test_http_urls_are_dropped_and_https_kept() -> None:
     [http] = _verify(
         "두부조림", recipe_url="http://www.10000recipe.com/recipe/1", available_ingredients=owned
     )
-    assert http["menu"].recipe_url is None
+    # Phase 230: 레시피 주소의 http는 버리지 않고 https로 바꾼다
+    assert http["menu"].recipe_url == "https://www.10000recipe.com/recipe/1"
     [https] = _verify(
         "두부조림", recipe_url="https://www.10000recipe.com/recipe/1", available_ingredients=owned
     )
