@@ -166,7 +166,7 @@ class Phase133PoliciesTest {
             SubmitPastDateConfirm.decide(mixed, "USE_BY", today, confirmed = true),
         )
         assertEquals(
-            "유통기한 2024-08-28은(는) 오늘보다 이전이에요. 이대로 등록할까요?",
+            "유통기한 2024-08-28은 오늘보다 이전이에요. 이대로 등록할까요?",
             SubmitPastDateConfirm.message("2024-08-28"),
         )
         assertEquals("이미 지난 날짜예요", SubmitPastDateConfirm.TITLE)

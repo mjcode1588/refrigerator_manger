@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.core.network.ValidationErrorMessages
 import com.fridge.manager.domain.item.AiItemImport
 import com.fridge.manager.domain.item.ExpiryDateText
 import com.fridge.manager.domain.item.LotDraftRow
@@ -96,5 +97,7 @@ object SubmitPastDateConfirm {
     const val FIX_LABEL = "날짜 고치기"
     const val PROCEED_LABEL = "그대로 등록"
 
-    fun message(date: String): String = "유통기한 ${date}은(는) 오늘보다 이전이에요. 이대로 등록할까요?"
+    // Phase 232: 날짜 끝 숫자에 맞는 조사
+    fun message(date: String): String =
+        "유통기한 ${date}${ValidationErrorMessages.josaForName(date, "은", "는")} 오늘보다 이전이에요. 이대로 등록할까요?"
 }

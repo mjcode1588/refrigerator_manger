@@ -84,4 +84,24 @@ class Phase111ValidationErrorMessagesTest {
         assertEquals("은", ValidationErrorMessages.josa("이름", "은", "는"))
         assertEquals("는", ValidationErrorMessages.josa("비밀번호", "은", "는"))
     }
+
+    // Phase 232: 이름·번호·날짜 뒤 조사 — 따옴표·기호는 건너뛰고, 숫자는 읽는 소리로 고른다
+    @Test
+    fun josaForNameSkipsSymbolsAndReadsDigits() {
+        assertEquals("을", ValidationErrorMessages.josaForName("대파 한 단", "을", "를"))
+        assertEquals("를", ValidationErrorMessages.josaForName("우유", "을", "를"))
+        assertEquals("는", ValidationErrorMessages.josaForName("'두부'", "은", "는"))
+        // 괄호 안까지 읽는 대로: `계란(30구)를`, `달걀(10개입)을`
+        assertEquals("를", ValidationErrorMessages.josaForName("계란(30구) ", "을", "를"))
+        assertEquals("을", ValidationErrorMessages.josaForName("달걀(10개입)", "을", "를"))
+        assertEquals("은", ValidationErrorMessages.josaForName("2024-08-28", "은", "는"))
+        assertEquals("는", ValidationErrorMessages.josaForName("2024-08-29", "은", "는"))
+        assertEquals("을", ValidationErrorMessages.josaForName("10", "을", "를"))
+        assertEquals("를", ValidationErrorMessages.josaForName("12", "을", "를"))
+        assertEquals("은", ValidationErrorMessages.josaForName("이름 없음", "은", "는"))
+        // 영문·빈 값·기호뿐이면 josa 와 같이 받침 있는 쪽
+        assertEquals("을", ValidationErrorMessages.josaForName("Cola", "을", "를"))
+        assertEquals("을", ValidationErrorMessages.josaForName("", "을", "를"))
+        assertEquals("을", ValidationErrorMessages.josaForName("'!'", "을", "를"))
+    }
 }

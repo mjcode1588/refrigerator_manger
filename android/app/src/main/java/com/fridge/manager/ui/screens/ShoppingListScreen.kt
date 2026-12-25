@@ -780,7 +780,7 @@ fun ShoppingListScreen(
                         }
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "장보기 리스트가 비어 있어요",
+                            text = "장보기 목록이 비어 있어요",
                             style = MaterialTheme.typography.titleMedium,
                             color = FreshKitchenColors.TextPrimary,
                         )

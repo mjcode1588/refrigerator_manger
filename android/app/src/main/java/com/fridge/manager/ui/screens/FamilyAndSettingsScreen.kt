@@ -504,7 +504,7 @@ fun FamilyAndSettingsScreen(
                     ),
                     SettingsMenuRowData(
                         icon = Icons.Outlined.History,
-                        title = "최근 활동 이력",
+                        title = "최근 활동 기록",
                         // Phase 114: 활동은 최근 20건만 받는다 — 전체처럼 보이지 않게
                         meta = SettingsCountLabels.recentActivities(activities.size),
                         onClick = { showActivitySheet = true },
@@ -802,7 +802,7 @@ fun FamilyAndSettingsScreen(
                     color = FreshKitchenColors.TextPrimary,
                 )
                 Text(
-                    text = "코드를 가족에게 공유하면 같은 냉장고 재고와 장보기 리스트를 함께 관리할 수 있어요.",
+                    text = "코드를 가족에게 공유하면 같은 냉장고 재고와 장보기 목록을 함께 관리할 수 있어요.",
                     style = MaterialTheme.typography.bodySmall,
                     color = FreshKitchenColors.TextMuted,
                 )
@@ -1109,7 +1109,7 @@ fun FamilyAndSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "최근 활동 이력",
+                    text = "최근 활동 기록",
                     style = MaterialTheme.typography.titleMedium,
                     color = FreshKitchenColors.TextPrimary,
                     // Phase 222: 시트 제목을 머리글로 알린다
@@ -1117,7 +1117,7 @@ fun FamilyAndSettingsScreen(
                 )
                 if (activities.isEmpty()) {
                     Text(
-                        text = "아직 기록된 활동 이력이 없습니다.",
+                        text = "아직 활동 기록이 없어요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextMuted,
                         modifier = Modifier.padding(vertical = 24.dp),

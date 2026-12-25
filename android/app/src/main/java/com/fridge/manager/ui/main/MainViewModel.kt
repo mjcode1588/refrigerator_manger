@@ -40,6 +40,7 @@ import com.fridge.manager.core.network.MissingIngredientShoppingEntryDto
 import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import com.fridge.manager.core.network.UpdateItemRequest
 import com.fridge.manager.core.network.UpdateLocationRequest
+import com.fridge.manager.core.network.ValidationErrorMessages
 import com.fridge.manager.core.notification.ExpiryCheckWorker
 import com.fridge.manager.core.notification.NotificationHelper
 import com.fridge.manager.domain.notification.Phase100Policies
@@ -1037,7 +1038,9 @@ class MainViewModel @Inject constructor(
                 val sentIds = events.map { it.id }.toSet()
                 diagnosticLogStore.removeAll(sentIds)
                 if (_lastMenuError.value?.id in sentIds) _lastMenuError.value = null
-                _message.value = "진단 리포트 #${created.id}을(를) 서버로 전송했습니다. (14일 후 자동 삭제)"
+                // Phase 232: 번호에 맞는 조사
+                val reportNo = created.id.toString()
+                _message.value = "진단 리포트 #$reportNo${ValidationErrorMessages.josaForName(reportNo, "을", "를")} 서버로 전송했어요. (14일 후 자동 삭제)"
             }.onFailure { err ->
                 _message.value = readableError(err, "진단 리포트 전송에 실패했습니다.")
             }
@@ -1077,7 +1080,9 @@ class MainViewModel @Inject constructor(
                     appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                 )
                 _featureRequests.value = listOf(created) + _featureRequests.value.filterNot { it.id == created.id }
-                _message.value = "기능 제안 #${created.id}을(를) 서버에 올렸습니다."
+                // Phase 232: 번호에 맞는 조사
+                val requestNo = created.id.toString()
+                _message.value = "기능 제안 #$requestNo${ValidationErrorMessages.josaForName(requestNo, "을", "를")} 서버에 올렸어요."
                 onSuccess()
             }.onFailure { err ->
                 _message.value = readableError(err, "기능 제안 전송에 실패했습니다.")
@@ -2211,8 +2216,10 @@ class MainViewModel @Inject constructor(
             )
             // Phase 72: 등록 중 다른 가구로 전환했으면 새 가구의 입력 내용을 지우지 않는다
             // (전환 때 초안은 이미 비웠고 등록 중 표시도 풀렸다)
+            // Phase 232: 이름 끝 글자에 맞는 조사
+            val nameJosa = ValidationErrorMessages.josaForName(request.name, "을", "를")
             if (!isCurrentHousehold(hhId)) {
-                _message.value = "'${request.name}'을(를) 이전 우리집에 등록했어요."
+                _message.value = "'${request.name}'$nameJosa 이전 우리집에 등록했어요."
                 return@onSuccess
             }
             // 등록이 끝난 뒤에만 초안을 비운다 (AI 가져오기 대기열이 있으면 다음 품목을 채움)
@@ -2221,7 +2228,7 @@ class MainViewModel @Inject constructor(
             val queueRemaining = addItemDraft.importQueue.size
             addItemDraft.onSubmitSucceeded()
             requestGoToFridgeAfterRegister(queueRemaining)
-            _message.value = "'${request.name}'을(를) 등록했어요."
+            _message.value = "'${request.name}'$nameJosa 등록했어요."
             refreshActivitiesQuietly(hhId)
         }.onFailure {
             // 실패 시 입력은 그대로 두고 등록 버튼 위에 오류를 표시한다
@@ -3016,7 +3023,8 @@ class MainViewModel @Inject constructor(
             if (text != null) _addToShoppingNote.value = normalizedName to text
         }
         if (alreadyExists) {
-            _message.value = "'$normalizedName'은(는) 이미 장보기 리스트에 있어요."
+            // Phase 232: `장보기 목록`으로 통일, 이름 끝 글자에 맞는 조사
+            _message.value = "'$normalizedName'${ValidationErrorMessages.josaForName(normalizedName, "은", "는")} 이미 장보기 목록에 있어요."
             report(_message.value)
             return
         }
@@ -3032,10 +3040,10 @@ class MainViewModel @Inject constructor(
                 repository.createShoppingItem(hhId, request, key)
             }
             refreshAfterChange(hhId, shopping = true)
-            _message.value = "'$normalizedName'을(를) 장보기 리스트에 추가했습니다."
+            _message.value = "'$normalizedName'${ValidationErrorMessages.josaForName(normalizedName, "을", "를")} 장보기 목록에 추가했어요."
             report(_message.value)
         }.onFailure {
-            _message.value = readableError(it, "장보기 리스트 추가 실패")
+            _message.value = readableError(it, "장보기 목록 추가 실패")
             report(_message.value)
         }
     }
@@ -4367,7 +4375,7 @@ class MainViewModel @Inject constructor(
                 MissingShoppingMessage.format(result.addedCount, result.skippedNames),
             )
             if (isCurrentHousehold(hhId)) onAdded()
-        }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
+        }.onFailure { _message.value = readableError(it, "장보기 목록 추가 실패") }
     }
 
     /** Phase 55: 로그아웃하면 사라질, 보내지 못한 장보기 체크 건수 (null 이면 확인 대화상자 없음) */

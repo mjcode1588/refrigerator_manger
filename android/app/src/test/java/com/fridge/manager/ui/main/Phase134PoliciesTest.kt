@@ -46,7 +46,7 @@ class Phase134PoliciesTest {
         assertEquals("날짜 고치기", SavePastDateConfirm.FIX_LABEL)
         assertEquals("그대로 저장", SavePastDateConfirm.PROCEED_LABEL)
         assertEquals(
-            "유통기한 2024-08-28은(는) 오늘보다 이전이에요. 이대로 저장할까요?",
+            "유통기한 2024-08-28은 오늘보다 이전이에요. 이대로 저장할까요?",
             SavePastDateConfirm.message(PastDateChange.display(" 2024-08-28 ")),
         )
     }

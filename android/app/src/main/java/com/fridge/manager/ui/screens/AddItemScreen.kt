@@ -1328,7 +1328,7 @@ private fun AddItemForm(
                 Spacer(Modifier.width(4.dp))
                 Text(
                     // Phase 214: 등록 알림은 보내지 않는다(활동 이력에 남을 뿐) — 사실과 다른 문구를 고침
-                    text = "등록하면 가족 활동 이력에 남아요.",
+                    text = "등록하면 가족 활동 기록에 남아요.",
                     style = MaterialTheme.typography.labelSmall,
                     color = FreshKitchenColors.TextMuted,
                 )

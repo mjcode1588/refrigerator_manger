@@ -143,4 +143,14 @@ object ValidationErrorMessages {
         if (last !in '가'..'힣') return withFinal
         return if ((last - '가') % 28 != 0) withFinal else withoutFinal
     }
+
+    /**
+     * Phase 232: 이름·번호·날짜 뒤에 붙일 조사. 끝의 따옴표·괄호·공백 같은 기호는 건너뛰고 마지막 글자·숫자로 고른다.
+     * 숫자는 읽는 소리(0·1·3·6·7·8 은 받침 있음)로, 한글은 받침으로 고르고, 그 밖(영문·빈 값)은 [josa] 처럼 [withFinal].
+     */
+    internal fun josaForName(name: String, withFinal: String, withoutFinal: String): String {
+        val last = name.lastOrNull { it.isLetterOrDigit() } ?: return withFinal
+        if (last in '0'..'9') return if (last in "013678") withFinal else withoutFinal
+        return josa(last.toString(), withFinal, withoutFinal)
+    }
 }

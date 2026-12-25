@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fridge.manager.core.media.CompressedItemPhotos
 import com.fridge.manager.core.media.PhotoPickSequencer
+import com.fridge.manager.core.network.ValidationErrorMessages
 import com.fridge.manager.domain.item.AiItemImport
 import com.fridge.manager.domain.item.ImportAttempt
 import com.fridge.manager.domain.item.ItemLots
@@ -471,7 +472,9 @@ class AddItemDraftState(
             advanceImportQueue()
         }
         if (currentAttempt != null) {
-            importNotice = "'${name.ifBlank { "이름 없음" }}'은(는) 이미 등록됐을 수 있어요. 냉장고 목록을 확인해 주세요."
+            // Phase 232: 이름 끝 글자에 맞는 조사
+            val shownName = name.ifBlank { "이름 없음" }
+            importNotice = "'$shownName'${ValidationErrorMessages.josaForName(shownName, "은", "는")} 이미 등록됐을 수 있어요. 냉장고 목록을 확인해 주세요."
         }
         return false
     }

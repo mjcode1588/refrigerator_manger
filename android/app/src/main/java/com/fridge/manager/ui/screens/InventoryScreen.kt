@@ -1191,7 +1191,7 @@ fun InventoryScreen(
             title = { Text("식재료를 폐기할까요?", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
-                    text = "'${target.name}' 품목을 폐기 처리하면 보관 목록에서 제거되고 변경 이력에 기록됩니다.",
+                    text = "'${target.name}' 품목을 폐기 처리하면 보관 목록에서 제거되고 활동 기록에 남아요.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = FreshKitchenColors.TextSecondary,
                 )

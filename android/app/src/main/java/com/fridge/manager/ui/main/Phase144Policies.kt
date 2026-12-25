@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.core.network.ValidationErrorMessages
 import com.fridge.manager.domain.item.ConsumePresets
 import com.fridge.manager.domain.item.MoveEntryPlan
 import com.fridge.manager.domain.item.SameItemMatcher
@@ -386,7 +387,9 @@ object PurchasedMoveSheet {
 
     fun buttonLabel(count: Int): String = "${count}개 냉장고에 넣기"
 
-    fun pastDateMessage(date: String): String = "유통기한 ${date}은(는) 오늘보다 이전이에요. 이대로 넣을까요?"
+    // Phase 232: 날짜 끝 숫자에 맞는 조사
+    fun pastDateMessage(date: String): String =
+        "유통기한 ${date}${ValidationErrorMessages.josaForName(date, "은", "는")} 오늘보다 이전이에요. 이대로 넣을까요?"
 
     /**
      * 기본 장소: 이 가구에서 같은 이름(정규화)을 마지막으로 넣은 장소(아직 있을 때), 없으면 [fallback].

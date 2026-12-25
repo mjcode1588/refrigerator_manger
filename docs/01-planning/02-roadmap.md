@@ -2804,12 +2804,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **가격 조회가 메뉴 순서에 따라 빠지던 문제 (워커)**: 옮긴 재료와 AI가 적은 부족한 재료가 같은 이름일 때, 먼저 나온 쪽에 따라 가격 조회를 건너뛰었음. 순서와 무관하게 판단.
 - [x] **테스트**: Android `testDebugUnitTest` 1148개(13개 추가), 서버 SQLite 573·PostgreSQL 573·clippy(1.101 포함), 워커 `pytest` 609개(41개 추가)·`ruff`. 실기기·실제 AI 호출로는 확인 못 함(키보드 동작은 기기에서 봐야 함).
 
+### Phase 232: 앱 문구 통일 — 부담이 작은 부분 (Android)
+2026-12-25 Phase 220에서 미뤄 둔 문구 통일 가운데 적은 수정으로 끝나는 세 가지. 서버 문구와 `~습니다`·`~어요` 전체 통일은 하지 않음(앱 500개 이상·서버 문구와 얽힘).
+- [x] **`장보기 리스트` → `장보기 목록`**: 버튼·안내·빈 화면 문구 9곳(탭 이름 `장보기`는 그대로).
+- [x] **활동 `이력` → `기록`**: `최근 활동 기록`, `아직 활동 기록이 없어요.`, `등록하면 가족 활동 기록에 남아요.` 등 5곳.
+- [x] **`을(를)`·`은(는)` 대신 이름에 맞는 조사**: `'우유'를 등록했어요.`·`'달걀'을 …`처럼. 따옴표·괄호는 건너뛰고 마지막 글자로 고르며, 숫자는 읽는 소리로 고름(`2024-08-28은`, `#12를`). 영문으로 끝나면 받침 있는 쪽(`josaForName`).
+  - 함께 고친 문장은 `~어요`로(`…장보기 목록에 추가했어요.`).
+- [x] **테스트**: `Phase111ValidationErrorMessagesTest` 1개 추가, 문구를 확인하는 기존 테스트 5곳 수정. `testDebugUnitTest` 1149개.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 232 구현** — 앱 문구 통일(장보기 목록, 활동 기록, 이름에 맞는 조사). (`MainViewModel.kt`, `ValidationErrorMessages.kt`, `MissingShoppingMessage.kt`, 화면 4개)
 - **2026-12-25**: **Phase 231 구현** — 장보기 바로 추가 칸에 여러 개(쉼표·줄바꿈으로 나눠 한 줄씩), AI 추천의 수식어 붙은 기본 양념 인식 넓힘·가격 조회 순서 문제. (`ShoppingListScreen.kt`, `Phase231Policies.kt`, `server/src/ai/agent.rs`, `ingredient_rules.json`(양쪽), `legacy/fastapi-server/app/services/ingredient_match.py`, `menu_graph.py`)
 - **2026-12-25**: **Phase 230 구현** — Phase 228 보완: AI가 가리킨 냉장고 품목은 `부족한 재료`로 옮기지 않음, 수식어가 붙은 기본 양념 인식, `http://` 레시피 주소는 https 로 바꿔 유지, 옮긴 재료에 검색 링크. (`server/src/ai/agent.rs`, `ingredient_match.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `ingredient_match.py`, `menu_agent.py`)
 - **2026-12-25**: **Phase 229 구현** — 소비 요청이 `처리 중`(409)일 때 다시 누르라는 안내 대신 잠시 뒤 목록을 다시 받고 수량 확인을 안내. (`MainViewModel.kt`, `Phase228Policies.kt`)
