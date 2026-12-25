@@ -2617,7 +2617,12 @@ class MainViewModel @Inject constructor(
     ) {
         if (offlineBlocked()) return
         // Phase 138: 같은 품목의 소비·폐기·이동은 하나만 진행, 연결 오류면 `다시 시도`
-        launchKeyedAction(ItemActionKeys.item(itemId)) { consumeItemNow(itemId, amount, remainingQuantity, note) }
+        // Phase 228: 누를 때마다 새 중복 방지 키(같은 내용으로 일부러 두 번 눌러도 두 번 빠진다). 이 한 번의 요청이
+        // 전송 단계에서 다시 나가도(토큰 갱신 뒤 재전송·연결 재시도) 같은 키라 서버가 한 번만 뺀다. `다시 시도` 도 새 키.
+        val idempotencyKey = ConsumeActionKeys.newActionKey()
+        launchKeyedAction(ItemActionKeys.item(itemId)) {
+            consumeItemNow(itemId, amount, remainingQuantity, note, idempotencyKey)
+        }
     }
 
     private suspend fun consumeItemNow(
@@ -2625,6 +2630,8 @@ class MainViewModel @Inject constructor(
         amount: Double?,
         remainingQuantity: Double?,
         note: String?,
+        // Phase 228: 이 동작 하나의 중복 방지 키([consumeItem] 이 누를 때 만든다)
+        idempotencyKey: String?,
     ) {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         val targetItem = activeItems.value.find { it.id == itemId }
@@ -2635,6 +2642,7 @@ class MainViewModel @Inject constructor(
                 amount = amount,
                 remainingQuantity = remainingQuantity,
                 note = note,
+                idempotencyKey = idempotencyKey,
             )
         }.onSuccess { status ->
             // Phase 53: 소비는 이미 성공했으므로 이력 새로고침 실패는 소비 실패로 표시하지 않는다
@@ -2826,6 +2834,8 @@ class MainViewModel @Inject constructor(
     ) {
         // Phase 117: 반올림한 남은 양을 보내고, 문구도 그 값으로 정한다(0이면 다 먹음)
         val rounded = ConsumeAmountPlan.roundedRemaining(remainingQuantity)
+        // Phase 228: 누를 때마다 새 중복 방지 키(이 요청이 전송 단계에서 다시 나가도 서버가 한 번만 처리)
+        val idempotencyKey = ConsumeActionKeys.newActionKey()
         runLotAction(
             itemId = itemId,
             lotId = lotId,
@@ -2833,7 +2843,14 @@ class MainViewModel @Inject constructor(
             successMessage = ConsumeAmountPlan.lotSuccessMessage(rounded),
             failureMessage = "소비 기록에 실패했습니다.",
         ) { hhId ->
-            repository.consumeItemLot(hhId, itemId, lotId, remainingQuantity = rounded, note = note)
+            repository.consumeItemLot(
+                hhId,
+                itemId,
+                lotId,
+                remainingQuantity = rounded,
+                note = note,
+                idempotencyKey = idempotencyKey,
+            )
         }
     }
 
@@ -4249,7 +4266,12 @@ class MainViewModel @Inject constructor(
                     if (current != null) {
                         when (action) {
                             is CookedUsageAction.Finish -> {
-                                repository.consumeItem(householdId = hhId, itemId = action.itemId)
+                                // Phase 228: 요청 하나마다 새 중복 방지 키(다시 시도는 최신 수량으로 새로 계산한 새 요청)
+                                repository.consumeItem(
+                                    householdId = hhId,
+                                    itemId = action.itemId,
+                                    idempotencyKey = ConsumeActionKeys.newActionKey(),
+                                )
                             }
                             is CookedUsageAction.Remain -> {
                                 val delta = action.deltaFrom(current)

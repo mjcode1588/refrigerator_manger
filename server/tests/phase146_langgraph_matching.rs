@@ -282,8 +282,9 @@ async fn word_match_does_not_pull_processed_items_into_owned() {
     );
     let v = verify(&raw, &inv).await;
     let m = &v.menus[0];
-    assert_eq!(owned_ids(&m.available_ingredients), vec![None]);
-    assert_eq!(names(&m.missing_ingredients), vec!["딸기"]);
+    // Phase 228: 맞는 품목이 없는 `토마토`는 보유로 두지 않고 부족 재료로 옮긴다
+    assert!(m.available_ingredients.is_empty());
+    assert_eq!(names(&m.missing_ingredients), vec!["딸기", "토마토"]);
     assert!(m.used_expiring_items.is_empty());
 }
 

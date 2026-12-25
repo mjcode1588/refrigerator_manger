@@ -105,7 +105,10 @@ def test_resolve_region_label_priority() -> None:
     ("raw_url", "expected"),
     [
         ("https://www.10000recipe.com/recipe/1", "https://www.10000recipe.com/recipe/1"),
-        ("  http://example.com/item?id=1  ", "http://example.com/item?id=1"),
+        # Phase 228: http는 버리고 https만 남긴다
+        ("  http://example.com/item?id=1  ", None),
+        ("  https://example.com/item?id=1  ", "https://example.com/item?id=1"),
+        ("HTTPS://example.com/a", "HTTPS://example.com/a"),
         ("javascript:alert(1)", None),
         ("data:text/html,<script>alert(1)</script>", None),
         ("ftp://files.example.com/a.txt", None),

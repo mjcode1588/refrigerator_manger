@@ -479,7 +479,14 @@ async fn llm_matched_id_is_checked_against_names() {
         .iter()
         .map(|a| a.matched_item_id)
         .collect();
-    assert_eq!(ids, vec![Some(2), Some(4), Some(3), None]);
+    // Phase 228: 맞는 품목이 없는 `버터`는 보유로 두지 않고 부족 재료로 옮긴다
+    assert_eq!(ids, vec![Some(2), Some(4), Some(3)]);
+    let missing: Vec<&str> = v.menus[0]
+        .missing_ingredients
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(missing, vec!["버터"]);
 }
 
 #[tokio::test]

@@ -265,8 +265,9 @@ def test_verify_non_fridge_only_keeps_legacy_missing_and_costs() -> None:
     )
     verified = verify_and_match_output(raw, _inventory(), "서울")
     menu = verified.menus[0]
-    assert menu.available_ingredients[0].matched_item_id is None
-    assert [m.name for m in menu.missing_ingredients] == ["굴소스"]
+    # Phase 228: 냉장고와 맞지 않는 보유 재료는 부족 재료로 옮긴다
+    assert menu.available_ingredients == []
+    assert [m.name for m in menu.missing_ingredients] == ["굴소스", "소고기"]
     assert menu.estimated_missing_cost_online_krw == 4500
     assert menu.pantry_seasonings == ["간장"]
 

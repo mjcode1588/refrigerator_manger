@@ -1002,6 +1002,8 @@ class FridgeRepository @Inject constructor(
         amount: Double? = null,
         remainingQuantity: Double? = null,
         note: String? = null,
+        // Phase 228: 한 번의 소비 동작에 하나씩 만든 중복 방지 키(없으면 머리글 없이 지금처럼 보낸다)
+        idempotencyKey: String? = null,
     ): String {
         val updated = refreshItemsIfStale(householdId) {
             apiService.consumeItem(
@@ -1012,6 +1014,7 @@ class FridgeRepository @Inject constructor(
                     remainingQuantity = remainingQuantity,
                     note = note?.trim()?.takeIf { it.isNotEmpty() },
                 ),
+                idempotencyKey, // Phase 228
             )
         }
         upsertItem(householdId, updated)
@@ -1087,6 +1090,8 @@ class FridgeRepository @Inject constructor(
         amount: Double? = null,
         remainingQuantity: Double? = null,
         note: String? = null,
+        // Phase 228: 한 번의 묶음 소비 동작에 하나씩 만든 중복 방지 키(없으면 머리글 없이 지금처럼 보낸다)
+        idempotencyKey: String? = null,
     ): String {
         val updated = refreshItemsIfStale(householdId) {
             apiService.consumeItemLot(
@@ -1098,6 +1103,7 @@ class FridgeRepository @Inject constructor(
                     remainingQuantity = remainingQuantity,
                     note = note?.trim()?.takeIf { it.isNotEmpty() },
                 ),
+                idempotencyKey, // Phase 228
             )
         }
         upsertItem(householdId, updated)

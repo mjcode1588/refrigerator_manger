@@ -218,7 +218,9 @@ def test_urgency_rule_sits_between_fridge_only_and_youtube_rules() -> None:
     lines = _phase23_prompt_rules(
         fridge_only=True, has_selected=True, web_search=True, urgency_rule=True
     ).split("\n")
-    assert len(lines) == 4
+    # Phase 228: 마지막 줄은 자료 속 지시 금지 문장
+    assert len(lines) == 5
+    assert lines[4].startswith("- 재고 이름·메모")
     assert lines[1].startswith("- [냉장고 재료 전용]")
     assert lines[2] == URGENCY_PROMPT_RULE
     assert "urgent=true" in lines[2] and "opened=true" in lines[2]

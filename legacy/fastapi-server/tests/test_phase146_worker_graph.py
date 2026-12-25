@@ -356,7 +356,9 @@ def test_verify_rejects_llm_id_with_wrong_name_and_processed_items() -> None:
         ]
     )
     [cand] = mg.verify_candidates(raw, inv, selected_ids=[], fridge_only=False)
-    assert [a.matched_item_id for a in cand["menu"].available_ingredients] == [2, None]
+    # Phase 228: 맞는 품목이 없는 `딸기`는 보유로 두지 않고 부족 재료로 옮긴다
+    assert [a.matched_item_id for a in cand["menu"].available_ingredients] == [2]
+    assert [m.name for m in cand["menu"].missing_ingredients] == ["딸기"]
 
 
 def test_policy_filter_drops_avoid_and_non_fridge_menus() -> None:

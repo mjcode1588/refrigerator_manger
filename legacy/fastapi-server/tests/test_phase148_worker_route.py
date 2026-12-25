@@ -649,6 +649,11 @@ def test_worker_standard_route_recipe_research_then_synthesis(
     assert _roles(body) == [(BUCKET_GEMINI_FREE, "RECIPE_RESEARCH"),
                             (BUCKET_OPENAI_BULK, "SYNTHESIS")]
     assert "웹검색 참고(레시피·영상)" in env["synth"][0]["user"]
+    # Phase 228: 웹검색 참고 글은 시작·끝 표시 안에 있다
+    assert env["synth"][0]["user"].endswith(
+        "웹검색 참고(레시피·영상):\n<<<웹검색 참고 시작>>>\n"
+        "두부조림 https://www.10000recipe.com/recipe/1\n<<<웹검색 참고 끝>>>"
+    )
     assert env["supervisor_built"] == 0
 
 

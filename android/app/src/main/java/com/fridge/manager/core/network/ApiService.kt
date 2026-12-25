@@ -213,6 +213,8 @@ interface ApiService {
         @Path("householdId") householdId: Long,
         @Path("itemId") itemId: Long,
         @Body body: ConsumeItemRequest = ConsumeItemRequest(),
+        // Phase 228: 소비 요청 중복 방지 키(전송 단계에서 같은 요청이 두 번 가도 한 번만 빠진다). null 이면 머리글을 보내지 않는다
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): ItemDto
 
     @POST("households/{householdId}/items/{itemId}/discard")
@@ -251,6 +253,8 @@ interface ApiService {
         @Path("itemId") itemId: Long,
         @Path("lotId") lotId: Long,
         @Body body: ConsumeItemRequest = ConsumeItemRequest(),
+        // Phase 228: 묶음 소비 요청 중복 방지 키. null 이면 머리글을 보내지 않는다
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): ItemDto
 
     @POST("households/{householdId}/items/{itemId}/lots/{lotId}/open")

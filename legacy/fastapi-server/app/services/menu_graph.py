@@ -104,6 +104,8 @@ DISLIKED_MENU_MAX_TITLES = 50
 PROMPT_TITLE_MAX_CHARS = 40
 SHORT_COOK_MINUTES = 15
 MAX_PANTRY_SEASONINGS = 12
+# Phase 228: 메뉴 하나의 부족 재료 개수 상한 (Rust `MAX_MISSING_INGREDIENTS` = 워커 목록 상한 20)
+MAX_MISSING_INGREDIENTS = 20
 MAX_PRICE_KRW = 100_000_000
 REMAP_MIN_SCORE = 85
 # 재생성 분기: 쓸 수 있는 메뉴가 이보다 적으면 한 번만 다시 생성
@@ -1019,6 +1021,35 @@ def _matched_ingredient(name: str, amount: str, row: dict[str, Any]) -> Availabl
     )
 
 
+def _normalize_name(text: str) -> str:
+    """Rust `normalize_name` (lowercase, whitespace removed)."""
+    return "".join(text.lower().split())
+
+
+def append_unmatched_as_missing(
+    remaining: list[MissingIngredient],
+    moved: list[MissingIngredient],
+    unmatched: list[AvailableIngredient],
+) -> None:
+    """Phase 228 (Rust `append_unmatched_as_missing`): 냉장고와 맞지 않은 "보유 재료"를 부족 재료로
+    옮긴다. 이름(소문자·공백 제거)이 이미 부족 재료나 보유로 옮겨진 재료에 있으면 넣지 않고,
+    상한(`MAX_MISSING_INGREDIENTS`)에 닿으면 버린다. 필요량은 그대로(비어 있으면 `1개`),
+    분류는 `ETC`, 가격 후보는 빈 목록."""
+    for ing in unmatched:
+        key = _normalize_name(ing.name)
+        if (
+            not key
+            or len(remaining) >= MAX_MISSING_INGREDIENTS
+            or any(_normalize_name(m.name) == key for m in [*remaining, *moved])
+        ):
+            continue
+        amount = ing.required_amount.strip()
+        if amount:
+            remaining.append(MissingIngredient(name=ing.name, required_amount=amount))
+        else:
+            remaining.append(MissingIngredient(name=ing.name))
+
+
 def verify_candidates(
     output: MenuRecommendationAgentOutput,
     inventory: list[dict[str, Any]],
@@ -1037,6 +1068,8 @@ def verify_candidates(
         pantry: list[str] = []
         non_fridge: list[str] = []
         extra_names: list[str] = []
+        # Phase 228: 냉장고와 맞지 않은 보유 재료(기본 양념 제외) — 일반 요청에서 부족 재료로 옮긴다
+        unmatched_avail: list[AvailableIngredient] = []
         for ing in menu.available_ingredients:
             row = m.find(ing)
             if row is not None:
@@ -1049,7 +1082,14 @@ def verify_candidates(
                 else:
                     non_fridge.append(ing.name)
                 continue
-            avail.append(AvailableIngredient(name=ing.name, required_amount=ing.required_amount))
+            # Phase 228: 냉장고 어느 품목과도 맞지 않는 "보유 재료"는 보유로 두지 않는다.
+            # 기본 양념이면 양념 목록으로, 아니면 부족 재료로 옮긴다(부족 재료 단계에서 합친다).
+            if staple is not None:
+                # Phase 228: 못 먹는 재료 확인이 원래 이름을 놓치지 않게 남긴다
+                extra_names.append(ing.name.strip()[:150])
+                _add_unique(pantry, staple)
+            else:
+                unmatched_avail.append(ing)
         for raw in menu.pantry_seasonings:
             if not isinstance(raw, str) or not raw.strip():
                 continue
@@ -1097,6 +1137,8 @@ def verify_candidates(
                         avail.append(_matched_ingredient(miss.name, miss.required_amount, row))
                 else:
                     remaining.append(miss)
+            # Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다(가격·합계 계산 전에)
+            append_unmatched_as_missing(remaining, moved, unmatched_avail)
             missing, cn, co = verify_price_options(remaining)
             nearby_total, online_total = remapped_totals(menu, moved, missing, cn, co)
         used_ids = {a.matched_item_id for a in avail if a.matched_item_id is not None}

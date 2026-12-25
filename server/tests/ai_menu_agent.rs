@@ -144,10 +144,8 @@ fn sanitize_url_blocks_unsafe_schemes() {
             Some("https://www.10000recipe.com/recipe/1"),
             Some("https://www.10000recipe.com/recipe/1"),
         ),
-        (
-            Some("  http://example.com/item?id=1  "),
-            Some("http://example.com/item?id=1"),
-        ),
+        // Phase 228: http 는 버리고 https 만 남긴다
+        (Some("  http://example.com/item?id=1  "), None),
         (Some("javascript:alert(1)"), None),
         (Some("data:text/html,<script>alert(1)</script>"), None),
         (Some("data:text/html,hi"), None),
@@ -735,13 +733,14 @@ async fn verify_non_fridge_only_keeps_legacy_missing_and_costs() {
     )
     .await;
     let m = &v.menus[0];
-    assert_eq!(m.available_ingredients[0].matched_item_id, None);
+    // Phase 228: 냉장고와 맞지 않는 보유 재료는 부족 재료로 옮긴다
+    assert!(m.available_ingredients.is_empty());
     assert_eq!(
         m.missing_ingredients
             .iter()
             .map(|x| x.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["버터"]
+        vec!["버터", "소고기"]
     );
     assert_eq!(m.estimated_missing_cost_online_krw, Some(4500));
     assert_eq!(m.pantry_seasonings, vec!["간장"]);
@@ -1564,6 +1563,15 @@ async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     assert_eq!(fakes.openai.models(), vec!["gpt-5.6-luna"]);
     let user = fakes.openai.calls()[0].user.clone();
     assert!(user.contains("웹검색 참고(레시피·영상)"));
+    // Phase 228: 웹검색 참고 글은 시작·끝 표시 안에 있고, 시스템 프롬프트·추가 규칙에 금지 문장이 있다
+    let start = user.find(RESEARCH_BLOCK_START).unwrap();
+    let end = user.find(RESEARCH_BLOCK_END).unwrap();
+    let body = user.find("김치찌개 황금레시피").unwrap();
+    assert!(start < body && body < end, "{user}");
+    assert_eq!(user.matches(RESEARCH_BLOCK_START).count(), 2, "{user}");
+    assert_eq!(user.matches(RESEARCH_BLOCK_END).count(), 2, "{user}");
+    assert!(user.ends_with(&format!("- {DATA_ONLY_GUARD}")), "{user}");
+    assert!(fakes.openai.calls()[0].system.ends_with(DATA_ONLY_GUARD));
     assert!(user.contains("김치찌개 황금레시피"));
     assert!(user.contains("출처 URL: https://www.10000recipe.com/recipe/6873683"));
     let mut prompts = vec![user];
