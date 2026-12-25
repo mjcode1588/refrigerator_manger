@@ -189,3 +189,31 @@ data class ItemHistoryState(
     val logs: List<com.fridge.manager.domain.model.ActivityLogItem>?,
     val failed: Boolean = false,
 )
+
+/** Phase 218: 좋아요한 메뉴 하나 — 어느 추천의 몇 번째 메뉴인지([menuIndex] 는 그 추천의 화면 순서). */
+data class LikedMenuEntry(val recommendationId: Long, val menuIndex: Int, val title: String)
+
+/**
+ * Phase 218: 오늘 메뉴 탭의 `좋아요한 메뉴`. 불러온 최근 추천 안에서 👍 한 메뉴를 모아, 눌러서 다시 연다.
+ * 지금까지는 👍 가 AI 에만 쓰이고, 그 메뉴를 다시 찾으려면 언제 추천받았는지 기억해야 했다.
+ * 같은 이름은 가장 최근 것 하나, 최대 [MAX]개. 추천은 최근 것부터 넘긴다.
+ */
+object LikedMenus {
+    const val TITLE = "좋아요한 메뉴"
+    const val MAX = 8
+
+    /** [recommendations]: (추천 id, 그 추천의 메뉴별 (제목, 좋아요 여부)) — 최근 추천부터. */
+    fun pick(recommendations: List<Pair<Long, List<Pair<String, Boolean>>>>): List<LikedMenuEntry> {
+        val seen = HashSet<String>()
+        val out = ArrayList<LikedMenuEntry>()
+        for ((recId, menus) in recommendations) {
+            menus.forEachIndexed { index, (title, liked) ->
+                val key = title.trim().lowercase()
+                if (liked && key.isNotEmpty() && out.size < MAX && seen.add(key)) {
+                    out.add(LikedMenuEntry(recId, index, title.trim()))
+                }
+            }
+        }
+        return out
+    }
+}

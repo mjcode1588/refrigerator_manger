@@ -2659,12 +2659,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 결과: 품목 상세 창의 `장보기에 추가` 위. 누를 때만 최근 20건을 받아 활동 이력과 같은 줄 모양으로 보여 주고, 다시 누르면 접음. 창을 닫으면 비움. 기기에 저장하지 않음(오프라인이면 안내). 예전 서버는 `item_id` 를 모르고 가구 전체를 돌려주므로 받은 것에서 그 품목 것만 남김.
 - [x] **테스트**: 서버 SQLite 532·PostgreSQL 532(`inventory_locations_items` 보강)·clippy, Android `testDebugUnitTest` 1111개(1개 추가). 실기기 확인 못 함.
 
+### Phase 218: 오늘 메뉴 `좋아요한 메뉴` (Android, 새 기능)
+2026-12-25 Phase 214 후보. 👍 는 지금까지 AI 추천에만 쓰였고, 그 메뉴를 다시 찾으려면 언제 추천받았는지 기억해야 했음(`최근 추천` 칩은 시각만 보임). 서버 변경 없음.
+- [x] **화면 시안**: Stitch `오늘 메뉴 - 좋아요한 메뉴 칩 추가`(프로젝트 `14231993319818513329`, 화면 `388364e91687461fa5bb081f5b6d3d48`)
+- [x] **`좋아요한 메뉴` 칩**: `최근 추천` 위의 가로 칩(최대 8개). 누르면 그 추천으로 바꾸고 그 메뉴를 펼침
+  - 결과: 불러온 최근 추천(20건) 안에서 👍 한 메뉴를 모음(서버 평가 + 방금 누른 평가). 같은 이름은 가장 최근 것 하나(`LikedMenus.pick`). 👍 를 풀면 바로 사라짐.
+  - 한계: 최근 추천 20건 안의 것만 보임(더 오래된 좋아요를 모으려면 서버 조회가 필요).
+- [x] **테스트**: `Phase208PoliciesTest` 1개 추가, `testDebugUnitTest` 1112개·`assembleDebug`. 실기기 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 218 구현** — 오늘 메뉴 `좋아요한 메뉴` 칩(최근 추천 안의 👍 메뉴를 눌러 다시 열기). (`TodayMenuScreen.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 217 구현** — 품목 상세 창 `이 품목 기록`(서버 활동 기록 조회의 `item_id` 조건, 앱에서 누를 때 최근 20건). (`server/src/routes/activities.rs`, `InventoryScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`)
 - **2026-12-25**: **Phase 216 구현** — Phase 213~215 재검토 보완(방금 다 먹은 품목의 칩 반영, 계속 입력 때 맨 위로, 가구 전환 중 장보기 추가, 초성 검색 띄어쓰기·메모). (`MainViewModel.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt`, `Phase92Policies.kt`)
 - **2026-12-25**: **Phase 215 구현** — 냉장고 `최근 등록순` 정렬(정렬 선택을 회전·복원에도 유지), 등록 탭 `등록한 뒤 계속 입력`. (`InventoryScreen.kt`, `Phase110Policies.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt`)

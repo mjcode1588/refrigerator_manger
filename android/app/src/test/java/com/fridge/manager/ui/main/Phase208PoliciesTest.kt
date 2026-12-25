@@ -195,4 +195,21 @@ class Phase208PoliciesTest {
         assertEquals(listOf(5L, 3L), ItemHistory.onlyFor(logs, 7).map { it.id })
         assertEquals(emptyList<Long>(), ItemHistory.onlyFor(logs, 99).map { it.id })
     }
+
+    /** Phase 218 */
+    @Test
+    fun `liked menus keep the most recent of each title and point at their recommendation`() {
+        val recs = listOf(
+            9L to listOf("두부조림" to true, "계란말이" to false),
+            7L to listOf("김치찌개" to true, " 두부조림 " to true),
+            3L to listOf("" to true),
+        )
+        assertEquals(
+            listOf(LikedMenuEntry(9L, 0, "두부조림"), LikedMenuEntry(7L, 0, "김치찌개")),
+            LikedMenus.pick(recs),
+        )
+        val many = listOf(1L to (1..20).map { "메뉴$it" to true })
+        assertEquals(LikedMenus.MAX, LikedMenus.pick(many).size)
+        assertEquals(emptyList<LikedMenuEntry>(), LikedMenus.pick(emptyList()))
+    }
 }

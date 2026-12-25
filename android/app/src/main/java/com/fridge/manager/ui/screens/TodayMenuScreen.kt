@@ -1,5 +1,8 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.foundation.layout.widthIn
+import com.fridge.manager.ui.main.LikedMenuEntry
+import com.fridge.manager.ui.main.LikedMenus
 import com.fridge.manager.ui.main.MenuShareText
 import androidx.compose.material.icons.outlined.Share
 import android.content.Intent
@@ -353,6 +356,18 @@ fun TodayMenuScreen(
     val isDailyLimitReached = aiMenuStatus?.isDailyLimitReached == true
     val validRecommendations = remember(recommendations) {
         recommendations.filter { it.status == "SUCCEEDED" && it.menus.isNotEmpty() }
+    }
+    // Phase 218: 좋아요한 메뉴(서버 평가 + 방금 누른 평가). 고른 것은 그 추천이 보일 때 펼치고 비운다
+    var likedMenuToOpen by remember { mutableStateOf<LikedMenuEntry?>(null) }
+    val likedMenus = remember(validRecommendations, menuFeedback) {
+        LikedMenus.pick(
+            validRecommendations.map { rec ->
+                rec.id to rec.menus.map { menu ->
+                    val ref = CookedMenuRef(rec.id, CookedMenuIndex.serverIndexOf(rec.menus, menu) ?: -1)
+                    menu.title to (MenuFeedbackPolicy.effective(menu.feedback, menuFeedback[ref]) == MenuRating.LIKE)
+                }
+            },
+        )
     }
     val currentRecommendation = remember(validRecommendations, selectedRecommendationId) {
         validRecommendations.find { it.id == selectedRecommendationId }
@@ -802,6 +817,41 @@ fun TodayMenuScreen(
             }
         }
 
+        // Phase 218: 좋아요한 메뉴 — 눌러서 그 추천의 그 메뉴를 다시 연다
+        if (likedMenus.isNotEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = LikedMenus.TITLE,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextSecondary,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(likedMenus, key = { "${it.recommendationId}_${it.menuIndex}" }) { liked ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    likedMenuToOpen = liked
+                                    updateHouseholdInputs { it.copy(selectedRecommendationId = liked.recommendationId) }
+                                },
+                                label = {
+                                    Text(
+                                        text = liked.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 200.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // History selector strip if multiple records exist
         if (validRecommendations.size > 1) {
             item {
@@ -893,6 +943,14 @@ fun TodayMenuScreen(
                 ) { rec ->
                     // 새 추천이 오거나 다른 추천을 고르면 첫 메뉴만 펼침 (한 번에 하나)
                     var expandedMenuIndex by remember(rec.id) { mutableStateOf<Int?>(0) }
+                    // Phase 218: `좋아요한 메뉴`에서 고른 메뉴를 펼친다
+                    val openLiked = likedMenuToOpen
+                    LaunchedEffect(openLiked, rec.id) {
+                        if (openLiked != null && openLiked.recommendationId == rec.id) {
+                            expandedMenuIndex = openLiked.menuIndex.takeIf { it in rec.menus.indices } ?: 0
+                            likedMenuToOpen = null
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         RecommendationMetaHeader(rec)
                         rec.fallbackNotice?.let { notice ->
