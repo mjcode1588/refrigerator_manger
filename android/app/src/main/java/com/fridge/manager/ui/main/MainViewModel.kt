@@ -2855,6 +2855,32 @@ class MainViewModel @Inject constructor(
 
     fun addFoodItemToShopping(item: FoodItem) = addToShoppingByName(item.name, item.category, item.unit)
 
+    // Phase 217: 품목 상세 창 `이 품목 기록`. 창을 열고 누를 때만 받는다(저장하지 않음)
+    private val _itemHistory = MutableStateFlow<ItemHistoryState?>(null)
+    val itemHistory: StateFlow<ItemHistoryState?> = _itemHistory.asStateFlow()
+
+    fun loadItemHistory(itemId: Long) {
+        if (offlineBlocked()) return
+        _itemHistory.value = ItemHistoryState(itemId, logs = null)
+        viewModelScope.launch {
+            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+            val result = runCatchingCancellable { repository.getItemActivities(hhId, itemId) }
+            // 그사이 다른 품목을 열었거나 닫았으면 덮어쓰지 않는다
+            if (_itemHistory.value?.itemId != itemId || !isCurrentHousehold(hhId)) return@launch
+            _itemHistory.value = result.fold(
+                onSuccess = { ItemHistoryState(itemId, it) },
+                onFailure = {
+                    _message.value = readableError(it, ItemHistory.FAILED)
+                    ItemHistoryState(itemId, emptyList(), failed = true)
+                },
+            )
+        }
+    }
+
+    fun clearItemHistory() {
+        _itemHistory.value = null
+    }
+
     // Phase 211: 장보기 탭 `최근 다 먹은 것` — 가구별로 받아 둔다(다른 가구 것은 보여 주지 않음)
     private val _recentlyConsumed = MutableStateFlow<Pair<Long, List<BuyAgainEntry>>?>(null)
     val recentlyConsumed: StateFlow<Pair<Long, List<BuyAgainEntry>>?> = _recentlyConsumed.asStateFlow()

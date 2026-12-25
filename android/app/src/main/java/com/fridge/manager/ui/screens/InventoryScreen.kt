@@ -1,5 +1,11 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.runtime.key
+import com.fridge.manager.ui.main.ItemHistoryState
+import com.fridge.manager.ui.main.ItemHistory
 import com.fridge.manager.ui.main.InventorySortMode
 import com.fridge.manager.ui.main.DetailAddToShopping
 import androidx.compose.material.icons.outlined.ShoppingCart
@@ -288,6 +294,10 @@ fun InventoryScreen(
     onDiscardItem: (Long) -> Unit,
     // Phase 208: 상세 창 `장보기에 추가`(남아 있는 품목도 미리 장보기에 넣는다)
     onAddItemToShopping: ((FoodItem) -> Unit)? = null,
+    // Phase 217: 상세 창 `이 품목 기록`
+    itemHistory: ItemHistoryState? = null,
+    onLoadItemHistory: ((Long) -> Unit)? = null,
+    onClearItemHistory: () -> Unit = {},
     // Phase 154: 수정 창 `잘못 등록했어요 · 삭제`
     onDeleteItem: ((Long) -> Unit)? = null,
     // Phase 36: 상세 시트 묶음 작업 (null 이면 묶음 섹션 숨김)
@@ -1318,6 +1328,9 @@ fun InventoryScreen(
                     discardTargetItemId = detailTargetItem?.id
                 },
                 onAddToShopping = onAddItemToShopping?.let { add -> { add(detailTargetItem) } },
+                history = itemHistory?.takeIf { it.itemId == detailTargetItem.id },
+                onLoadHistory = onLoadItemHistory?.let { load -> { load(detailTargetItem.id) } },
+                onClearHistory = onClearItemHistory,
                 lotCallbacks = lotCallbacks,
                 // Phase 138: 소비·폐기·이동·수량 변경이 진행 중이면 버튼을 막고 수량 옆에 진행 표시
                 // Phase 188: 병이 하나일 때 `남은 양 기록`은 병 단위로 보내므로 그 진행 중 표시도 함께 본다
@@ -1837,6 +1850,9 @@ private fun FoodItemDetailSheetContent(
     onConsumeItem: (Long) -> Unit,
     onDiscardItem: (Long) -> Unit,
     onAddToShopping: (() -> Unit)? = null,
+    history: ItemHistoryState? = null,
+    onLoadHistory: (() -> Unit)? = null,
+    onClearHistory: () -> Unit = {},
     lotCallbacks: ItemLotCallbacks? = null,
     actionBusy: Boolean = false,
     quantityBusy: Boolean = false,
@@ -2432,6 +2448,47 @@ private fun FoodItemDetailSheetContent(
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     )
+                }
+            }
+        }
+
+        // Phase 217: 이 품목 기록(누가 언제 등록·소비·이동했는지). 누를 때만 받는다
+        if (onLoadHistory != null) {
+            // 창을 닫거나 다른 품목으로 바뀌면 비운다(다시 열었을 때 예전 기록이 펼쳐져 있지 않게)
+            DisposableEffect(item.id) { onDispose { onClearHistory() } }
+            TextButton(
+                onClick = { if (history == null) onLoadHistory() else onClearHistory() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = if (history == null) ItemHistory.SHOW else ItemHistory.HIDE,
+                    color = FreshKitchenColors.Primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (history != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val logs = history.logs
+                    when {
+                        logs == null -> Text(
+                            text = ItemHistory.LOADING,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                        logs.isEmpty() -> Text(
+                            text = if (history.failed) ItemHistory.FAILED else ItemHistory.EMPTY,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextMuted,
+                        )
+                        else -> logs.forEach { log -> key(log.id) { ActivityCompactRow(log = log) } }
+                    }
                 }
             }
         }

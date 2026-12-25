@@ -2650,12 +2650,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **초성 검색 다듬기**: 띄어쓰기를 무시(`ㅅㅇㅇㅇ` → `서울 우유`), 메모에 그 글자가 그대로 있으면 예전처럼 찾음(`ㅋㅋ`).
 - [x] **테스트**: `Phase208PoliciesTest` 보강, `testDebugUnitTest` 1110개·`assembleDebug`. 실기기 확인 못 함.
 
+### Phase 217: 품목 상세 창 `이 품목 기록` (서버·Android, 새 기능)
+2026-12-25 Phase 214 후보. 누가 언제 등록했고 마지막으로 누가 무엇을 바꿨는지(가족이 함께 쓰는 냉장고에서 "이거 누가 넣었지?").
+- [x] **화면 시안**: Stitch `식재료 상세정보 - 우유 (활동 기록 통합 바텀시트)`(프로젝트 `14231993319818513329`, 화면 `8a3711540f9e4345bfb7260063f91cd4`)
+- [x] **서버: 활동 기록 조회에 `item_id` 조건**
+  - 결과: `GET /households/{id}/activities?item_id=` 가 그 품목의 기록만 돌려줌(품목·묶음 동작은 모두 `entity_type = ITEM`). 조건 하나 추가뿐이라 마이그레이션·응답 변화 없음. 품목 응답에 등록자를 넣는 방법은 기기 DB(Room) 구조를 바꿔야 해서 택하지 않음. `cursor` 자리 표시를 순서에 맞게 고침(조건이 늘어도 맞도록).
+- [x] **Android: `이 품목 기록 보기`**
+  - 결과: 품목 상세 창의 `장보기에 추가` 위. 누를 때만 최근 20건을 받아 활동 이력과 같은 줄 모양으로 보여 주고, 다시 누르면 접음. 창을 닫으면 비움. 기기에 저장하지 않음(오프라인이면 안내). 예전 서버는 `item_id` 를 모르고 가구 전체를 돌려주므로 받은 것에서 그 품목 것만 남김.
+- [x] **테스트**: 서버 SQLite 532·PostgreSQL 532(`inventory_locations_items` 보강)·clippy, Android `testDebugUnitTest` 1111개(1개 추가). 실기기 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 217 구현** — 품목 상세 창 `이 품목 기록`(서버 활동 기록 조회의 `item_id` 조건, 앱에서 누를 때 최근 20건). (`server/src/routes/activities.rs`, `InventoryScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`)
 - **2026-12-25**: **Phase 216 구현** — Phase 213~215 재검토 보완(방금 다 먹은 품목의 칩 반영, 계속 입력 때 맨 위로, 가구 전환 중 장보기 추가, 초성 검색 띄어쓰기·메모). (`MainViewModel.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt`, `Phase92Policies.kt`)
 - **2026-12-25**: **Phase 215 구현** — 냉장고 `최근 등록순` 정렬(정렬 선택을 회전·복원에도 유지), 등록 탭 `등록한 뒤 계속 입력`. (`InventoryScreen.kt`, `Phase110Policies.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt`)
 - **2026-12-25**: **Phase 214 구현** — 냉장고 초성 검색, 유통기한 알림을 펼치면 품목별 줄, 오늘 메뉴 `메뉴 공유`, 등록 화면의 사실과 다른 알림 문구 수정. (`Phase92Policies.kt`, `ExpiryNotificationText.kt`, `NotificationHelper.kt`, `TodayMenuScreen.kt`, `AddItemScreen.kt`)

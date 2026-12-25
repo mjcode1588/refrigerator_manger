@@ -1,5 +1,6 @@
 package com.fridge.manager.data.repository
 
+import com.fridge.manager.ui.main.ItemHistory
 import com.fridge.manager.ui.main.BuyAgainChips
 import com.fridge.manager.ui.main.BuyAgainEntry
 import com.fridge.manager.core.network.ActivityLogDto
@@ -1144,6 +1145,16 @@ class FridgeRepository @Inject constructor(
      */
     suspend fun getRecentlyConsumed(householdId: Long): List<BuyAgainEntry> =
         apiService.getItems(householdId, status = "CONSUMED", sort = BuyAgainChips.SERVER_SORT).map { BuyAgainEntry(it.name, it.category, it.unit) }
+
+    /**
+     * Phase 217: 한 품목의 최근 기록. 예전 서버는 `item_id` 를 모르고 가구 전체 기록을 돌려주므로
+     * 받은 것에서 그 품목 것만 남긴다(그때는 최근 기록 안에 있는 것만 보인다).
+     */
+    suspend fun getItemActivities(householdId: Long, itemId: Long): List<ActivityLogItem> =
+        ItemHistory.onlyFor(
+            toActivityLogItems(apiService.getActivities(householdId, limit = ItemHistory.LIMIT, itemId = itemId).items),
+            itemId,
+        )
 
     /** Phase 209: [cursor] 보다 오래된 활동 기록 한 쪽과, 더 있으면 다음 cursor(없으면 `null`). */
     suspend fun getOlderActivities(householdId: Long, cursor: Long): Pair<List<ActivityLogItem>, Long?> {

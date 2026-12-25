@@ -442,6 +442,49 @@ async fn items_crud_consume_discard_expiring_and_activity_logs() {
         .json();
     assert!(page2["items"][0]["id"].as_i64().unwrap() < cursor);
     assert_eq!(page2["next_cursor"], Value::Null);
+
+    // Phase 217: `item_id` 를 주면 그 품목의 기록만(커서와 함께 써도 됨)
+    let all = app
+        .get(
+            &format!("/api/v1/households/{hh}/activities?limit=100"),
+            Some(t),
+        )
+        .await
+        .json();
+    let all_items = all["items"].as_array().unwrap();
+    let one = all_items
+        .iter()
+        .find(|a| a["entity_type"] == "ITEM")
+        .expect("an item activity");
+    let item_id = one["entity_id"].as_i64().unwrap();
+    let only = app
+        .get(
+            &format!("/api/v1/households/{hh}/activities?limit=100&item_id={item_id}"),
+            Some(t),
+        )
+        .await
+        .json();
+    let only_items = only["items"].as_array().unwrap();
+    assert!(!only_items.is_empty() && only_items.len() < all_items.len());
+    assert!(
+        only_items
+            .iter()
+            .all(|a| a["entity_type"] == "ITEM" && a["entity_id"] == item_id)
+    );
+    let newest = only_items[0]["id"].as_i64().unwrap();
+    let older = app
+        .get(
+            &format!(
+                "/api/v1/households/{hh}/activities?limit=100&item_id={item_id}&cursor={newest}"
+            ),
+            Some(t),
+        )
+        .await
+        .json();
+    assert_eq!(
+        older["items"].as_array().unwrap().len(),
+        only_items.len() - 1
+    );
     assert_eq!(
         app.get(
             &format!("/api/v1/households/{hh}/activities?limit=0"),

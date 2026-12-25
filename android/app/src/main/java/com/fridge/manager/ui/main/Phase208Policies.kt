@@ -164,3 +164,28 @@ object MenuShareText {
         return lines.joinToString("\n")
     }
 }
+
+/** Phase 217: 품목 상세 창의 `이 품목 기록` — 누가 언제 등록했고 무엇을 바꿨는지. */
+object ItemHistory {
+    const val LIMIT = 20
+    const val SHOW = "이 품목 기록 보기"
+    const val HIDE = "기록 접기"
+    const val TITLE = "이 품목 기록"
+    const val LOADING = "기록을 불러오는 중..."
+    const val EMPTY = "남아 있는 기록이 없어요."
+    const val FAILED = "기록을 불러오지 못했어요"
+
+    /** 품목 기록만 남긴다(`entity_type` 이 `ITEM` 이고 id 가 같은 것). */
+    fun onlyFor(
+        logs: List<com.fridge.manager.domain.model.ActivityLogItem>,
+        itemId: Long,
+    ): List<com.fridge.manager.domain.model.ActivityLogItem> =
+        logs.filter { it.entityId == itemId && it.entityType.equals("ITEM", ignoreCase = true) }
+}
+
+/** Phase 217: 한 품목의 기록 상태([itemId] 의 것만 화면에 쓴다). `logs == null` 은 불러오는 중. */
+data class ItemHistoryState(
+    val itemId: Long,
+    val logs: List<com.fridge.manager.domain.model.ActivityLogItem>?,
+    val failed: Boolean = false,
+)

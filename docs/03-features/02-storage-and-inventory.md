@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 217: 품목 상세 창 `이 품목 기록 보기`(누가 언제 등록·소비·이동했는지 최근 20건). Stitch 화면 `8a3711540f9e4345bfb7260063f91cd4` | `server/src/routes/activities.rs`, `InventoryScreen.kt`, `MainViewModel.kt` |
 | 2026-12-25 | Phase 216: 초성 검색이 띄어쓰기를 무시하고 메모의 같은 글자도 찾음, `등록한 뒤 계속 입력`으로 비우면 맨 위로 올림 | `Phase92Policies.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt` |
 | 2026-12-25 | Phase 215: `최근 등록순` 정렬 추가(정렬 선택은 회전·복원에도 유지), 등록 탭 `등록한 뒤 계속 입력 (장소·카테고리 유지)`. Stitch 화면 `32738a4c14cf4d94a800d9c8d8e984fe` | `InventoryScreen.kt`, `Phase110Policies.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt` |
 | 2026-12-25 | Phase 214: 초성 검색(`ㅇㅇ` → `우유`), 등록 화면 안내 문구를 `등록하면 가족 활동 이력에 남아요.`로 | `Phase92Policies.kt`, `AddItemScreen.kt` |

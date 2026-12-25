@@ -170,7 +170,7 @@
 ### 2.6 변경 이력 (`activities`)
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
-| `GET` | `/households/{household_id}/activities` | 가구 내 재고/장소/구성원 변경 이력 커서(Cursor) 기반 페이지네이션 조회 | `MEMBER`+ |
+| `GET` | `/households/{household_id}/activities` | 가구 내 재고/장소/구성원 변경 이력 커서(Cursor) 기반 페이지네이션 조회 | `MEMBER`+ Phase 217: 쿼리 `item_id`(선택) — 그 품목의 기록만(`entity_type = ITEM`, 품목·묶음 동작 모두). `cursor`·`limit` 와 함께 쓸 수 있음. |
 
 ### 2.7 장보기 리스트 (`shopping-items`)
 | Method | Endpoint | 설명 | 권한 |
@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 217** — `GET /households/{id}/activities` 에 `item_id` 쿼리(한 품목의 기록만) 추가 | `server/src/routes/activities.rs` |
 | 2026-12-25 | **Phase 212** — `GET /households/{id}/items/stats` 응답에 `discarded_items`(폐기한 품목 `name`·`category`, 최대 30개) 추가 | `server/src/routes/items.rs` |
 | 2026-12-24 | **Phase 191** — 끝난 품목(`CONSUMED`·`DISCARDED`)의 `PATCH /items/{id}`에서 `expiry_type`이 지금 값과 다르면 `409 ITEM_NOT_ACTIVE`(같은 값은 허용) | `server/src/routes/items.rs` |
 | 2026-12-24 | **Phase 186** — `POST /menu-recommendations?async_mode=true`가 다른 가족의 진행 중 추천을 돌려줄 때 응답에 `shared_from_other_member: true`(그 밖에는 필드 없음) | `server/src/routes/menu_recommendations.rs` |

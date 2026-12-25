@@ -50,6 +50,7 @@ async fn list_activities(
 ) -> AppResult<Json<ActivityListResponse>> {
     let query = QueryMap(query);
     let cursor = query.int("cursor")?;
+    let item_id = query.int("item_id")?;
     let limit = query.int("limit")?.unwrap_or(20);
     if limit < 1 {
         return Err(err_ge(&["query", "limit"], "1"));
@@ -66,7 +67,15 @@ async fn list_activities(
     let mut p: Vec<Value> = vec![Value::from(member.household_id)];
     if let Some(c) = cursor {
         p.push(Value::from(c));
-        sql.push_str(" AND a.id < $2");
+        sql.push_str(&format!(" AND a.id < ${}", p.len()));
+    }
+    // Phase 217: 한 품목의 기록만(품목 상세 창 `이 품목 기록`). 품목·묶음 동작은 모두 `entity_type = 'ITEM'` 으로 남는다.
+    if let Some(item_id) = item_id {
+        p.push(Value::from(item_id));
+        sql.push_str(&format!(
+            " AND a.entity_type = 'ITEM' AND a.entity_id = ${}",
+            p.len()
+        ));
     }
     p.push(Value::from(limit + 1));
     sql.push_str(&format!(" ORDER BY a.id DESC LIMIT ${}", p.len()));

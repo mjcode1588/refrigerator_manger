@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
                 // Phase 158: 활동 기록 `되돌리기`가 `409` 로 거절돼 숨긴 기록
                 val hiddenUndoActivityIds by vm.hiddenUndoActivityIds.collectAsStateWithLifecycle()
                 val activities by vm.activities.collectAsStateWithLifecycle()
+                val itemHistory by vm.itemHistory.collectAsStateWithLifecycle()
                 val recentlyConsumed by vm.recentlyConsumed.collectAsStateWithLifecycle()
                 val activityHistory by vm.activityHistory.collectAsStateWithLifecycle()
                 val activityHasMore by vm.activityHasMore.collectAsStateWithLifecycle()
@@ -1073,6 +1074,9 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onDiscardItem = vm::discardItem,
                                             onAddItemToShopping = { vm.addFoodItemToShopping(it) },
+                                            itemHistory = itemHistory,
+                                            onLoadItemHistory = vm::loadItemHistory,
+                                            onClearItemHistory = vm::clearItemHistory,
                                             onDeleteItem = vm::deleteItem,
                                             lotCallbacks = remember(vm, inFlightLotActions, saveState) {
                                                 ItemLotCallbacks(

@@ -183,4 +183,16 @@ class Phase208PoliciesTest {
         assertNull(draft.locationId)
         assertNull(draft.category)
     }
+
+    /** Phase 217 */
+    @Test
+    fun `item history keeps only that item's records`() {
+        fun log(id: Long, type: String, entity: Long?) = com.fridge.manager.domain.model.ActivityLogItem(
+            id = id, actorNickname = "엄마", entityType = type, actionType = "CREATED", summaryName = "우유",
+            createdAt = "2026-12-25T00:00:00Z", entityId = entity,
+        )
+        val logs = listOf(log(5, "ITEM", 7), log(4, "SHOPPING_ITEM", 7), log(3, "item", 7), log(2, "ITEM", 8), log(1, "ITEM", null))
+        assertEquals(listOf(5L, 3L), ItemHistory.onlyFor(logs, 7).map { it.id })
+        assertEquals(emptyList<Long>(), ItemHistory.onlyFor(logs, 99).map { it.id })
+    }
 }

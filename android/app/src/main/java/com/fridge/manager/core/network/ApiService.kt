@@ -283,6 +283,8 @@ interface ApiService {
         @Query("limit") limit: Int = 20,
         // Phase 209: 이 id 보다 오래된 기록(`더 보기`)
         @Query("cursor") cursor: Long? = null,
+        // Phase 217: 한 품목의 기록만
+        @Query("item_id") itemId: Long? = null,
     ): ActivityListDto
 
     @GET("households/{householdId}/shopping-items")
