@@ -2591,12 +2591,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 스크립트 `pytest` 82개(3개 추가) + OCI 설정 13개(SDK 설치 환경), Android `testDebugUnitTest` 1102개(1개 추가)
 - 남음: 묶음 하나를 300초 안에 올려야 함(사진이 1GB 가까이 되면 실패). 지금 규모에서는 문제없음.
 
+### Phase 211: 장보기 `최근 다 먹은 것` 다시 담기 (Android, 새 기능)
+2026-12-25 Phase 208 후보. 매주 사는 것을 몇 번 눌러 장보기에 다시 담는다. 서버 변경 없음(`GET /households/{id}/items?status=CONSUMED` — 끝난 시각 최근 순, 최대 500개).
+- [x] **화면 시안**: Stitch `장보기 - 최근 다 먹은 것 퀵 추가`(프로젝트 `14231993319818513329`, 화면 `cbcc7836f2764a2ebb7f3c5c06ff8e5e`)
+- [x] **`최근 다 먹은 것` 칩**: 장보기 탭의 바로 추가 칸 아래 가로로 넘기는 칩(최대 8개). 누르면 장보기에 1개 추가(카테고리·단위는 다 먹은 품목 것)
+  - 결과: 지금 냉장고에 있거나 이미 장보기(살 것)에 있는 이름은 빼고, 같은 이름은 가장 최근 것 하나만(`BuyAgainChips.pick`). 담으면 장보기에 생기므로 그 칩은 사라짐. 탭을 열 때마다 받고 기기에 저장하지 않음(오프라인이면 안 보임). 다른 가구에서 받은 것은 보여 주지 않음.
+  - 추가는 상세 창 `장보기에 추가`와 같은 경로(한 번에 하나, 같은 이름 확인, 오프라인 차단).
+- [x] **테스트**: `Phase208PoliciesTest` 1개 추가, `testDebugUnitTest` 1103개·`assembleDebug`. 실기기 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 211 구현** — 장보기 탭 `최근 다 먹은 것` 칩(눌러서 장보기에 다시 담기). (`ShoppingListScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 210 구현** — 사진 백업 보완(로컬 DB 없는 VM, 원격 `media/` 30일 보관 규칙·7일마다 다시 올리기, 목록 읽기 실패), 활동 이력의 빈 구간, `장보기에 추가` 중복. (`scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py`, `MainViewModel.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 209 구현** — 설정 탭 활동 이력 창의 `더 보기`(이전 기록 30건씩 이어 보기). (`FamilyAndSettingsScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 208 구현** — 장보기 목록 공유, 바로 추가의 `이미 있어요` 안내, 품목 상세 창 `장보기에 추가`. (`ShoppingListScreen.kt`, `InventoryScreen.kt`, `Phase208Policies.kt`)

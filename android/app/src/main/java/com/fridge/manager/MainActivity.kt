@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
                 // Phase 158: 활동 기록 `되돌리기`가 `409` 로 거절돼 숨긴 기록
                 val hiddenUndoActivityIds by vm.hiddenUndoActivityIds.collectAsStateWithLifecycle()
                 val activities by vm.activities.collectAsStateWithLifecycle()
+                val recentlyConsumed by vm.recentlyConsumed.collectAsStateWithLifecycle()
                 val activityHistory by vm.activityHistory.collectAsStateWithLifecycle()
                 val activityHasMore by vm.activityHasMore.collectAsStateWithLifecycle()
                 val isLoadingMoreActivities by vm.isLoadingMoreActivities.collectAsStateWithLifecycle()
@@ -1089,6 +1090,10 @@ class MainActivity : ComponentActivity() {
                                             onOpenProfile = { selectedTab = TAB_ALL },
                                         )
                                         TAB_SHOPPING -> ShoppingListScreen(
+                                            recentlyConsumed = recentlyConsumed
+                                                ?.takeIf { it.first == householdId }?.second.orEmpty(),
+                                            onLoadBuyAgain = vm::loadRecentlyConsumed,
+                                            onBuyAgain = { vm.addBuyAgainToShopping(it) },
                                             householdName = currentHousehold?.name ?: "우리집",
                                             items = shoppingItems,
                                             loadedItemIds = loadedShoppingIds,

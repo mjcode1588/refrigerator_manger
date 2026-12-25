@@ -2845,18 +2845,42 @@ class MainViewModel @Inject constructor(
     // 같은 이름 확인을 통과해 두 줄이 생기므로, 다시 받을 때까지 한 번에 하나만 처리한다.
     private val addToShoppingFlag = InFlightFlag()
 
-    fun addFoodItemToShopping(item: FoodItem) = viewModelScope.launch {
+    fun addFoodItemToShopping(item: FoodItem) = addToShoppingByName(item.name, item.category, item.unit)
+
+    // Phase 211: 장보기 탭 `최근 다 먹은 것` — 가구별로 받아 둔다(다른 가구 것은 보여 주지 않음)
+    private val _recentlyConsumed = MutableStateFlow<Pair<Long, List<BuyAgainEntry>>?>(null)
+    val recentlyConsumed: StateFlow<Pair<Long, List<BuyAgainEntry>>?> = _recentlyConsumed.asStateFlow()
+    private val recentlyConsumedFlag = InFlightFlag()
+
+    /** 장보기 탭을 열 때 부른다. 실패는 조용히 넘긴다(칩이 안 보일 뿐). */
+    fun loadRecentlyConsumed() {
+        if (!isOnline.value) return
+        if (!recentlyConsumedFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+                runCatchingCancellable { repository.getRecentlyConsumed(hhId) }
+                    .onSuccess { if (isCurrentHousehold(hhId)) _recentlyConsumed.value = hhId to it }
+            } finally {
+                recentlyConsumedFlag.finish()
+            }
+        }
+    }
+
+    fun addBuyAgainToShopping(entry: BuyAgainEntry) = addToShoppingByName(entry.name, entry.category, entry.unit)
+
+    private fun addToShoppingByName(name: String, category: String, unit: String) = viewModelScope.launch {
         if (!addToShoppingFlag.tryStart()) return@launch
         try {
-            addFoodItemToShoppingLocked(item)
+            addToShoppingLocked(name, category, unit)
         } finally {
             addToShoppingFlag.finish()
         }
     }
 
-    private suspend fun addFoodItemToShoppingLocked(item: FoodItem) {
+    private suspend fun addToShoppingLocked(name: String, category: String, unit: String) {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return
-        val normalizedName = item.name.trim()
+        val normalizedName = name.trim()
         val alreadyExists = shoppingItems.value.any {
             !it.isPurchased && it.name.trim().equals(normalizedName, ignoreCase = true)
         }
@@ -2868,9 +2892,9 @@ class MainViewModel @Inject constructor(
         runCatchingCancellable {
             val request = CreateShoppingItemRequest(
                 name = normalizedName,
-                category = item.category,
+                category = category,
                 quantity = 1.0,
-                unit = item.unit.ifBlank { "개" },
+                unit = unit.ifBlank { "개" },
             )
             withSubmissionKey(hhId, SubmissionScopes.SHOPPING_FROM_ITEM, request) { key ->
                 repository.createShoppingItem(hhId, request, key)

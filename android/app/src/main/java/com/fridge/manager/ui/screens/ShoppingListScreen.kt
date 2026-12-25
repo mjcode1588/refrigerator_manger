@@ -1,5 +1,9 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import com.fridge.manager.ui.main.BuyAgainEntry
+import com.fridge.manager.ui.main.BuyAgainChips
 import com.fridge.manager.ui.main.ShoppingAlreadyHave
 import com.fridge.manager.ui.main.ShoppingShareText
 import androidx.compose.material.icons.outlined.Share
@@ -175,6 +179,10 @@ fun ShoppingListScreen(
     onMoveToInventory: (List<MoveShoppingItemEntryDto>, (ShoppingMoveOutcome) -> Unit) -> Unit = { _, _ -> },
     /** Phase 38: 같은 품목 찾기 대상(로컬 캐시의 ACTIVE 품목). */
     activeItems: List<FoodItem> = emptyList(),
+    // Phase 211: `최근 다 먹은 것` — 눌러서 장보기에 다시 담는다([onLoadBuyAgain] 은 탭을 열 때 한 번)
+    recentlyConsumed: List<BuyAgainEntry> = emptyList(),
+    onLoadBuyAgain: () -> Unit = {},
+    onBuyAgain: (BuyAgainEntry) -> Unit = {},
     /** Phase 82: `냉장고에 넣기` 요청 진행 중이면 버튼을 막는다. */
     isMovingToInventory: Boolean = false,
     /** Phase 116: 저장 진행 중 표시·결과(뷰모델에 있어 회전 뒤에도 저장 버튼을 막고 결과로 입력을 비우거나 시트를 닫음). */
@@ -231,6 +239,15 @@ fun ShoppingListScreen(
 
     // Phase 113: 빠른 추가는 성공했을 때만 입력을 비운다. 실패하면 입력을 두고 입력칸 아래에 이유를 보여 준다
     var quickAddError by rememberSaveable { mutableStateOf<String?>(null) }
+    // Phase 211
+    LaunchedEffect(Unit) { onLoadBuyAgain() }
+    val buyAgainChips = remember(recentlyConsumed, activeItems, items) {
+        BuyAgainChips.pick(
+            consumed = recentlyConsumed,
+            inStockNames = activeItems.map { it.name },
+            unpurchasedNames = items.filter { !it.isPurchased }.map { it.name },
+        )
+    }
     // Phase 116: 진행 중 표시는 뷰모델에 둬 회전 뒤에도 다시 보내지 않는다. 보낸 입력은 회전에 저장해 두고
     // 결과가 오면(회전 뒤라도) 그 입력과 같을 때만 비운다
     val quickAddBusy = saveState.isSaving(SaveKeys.SHOPPING_QUICK_ADD)
@@ -496,6 +513,62 @@ fun ShoppingListScreen(
                                 tint = FreshKitchenColors.Primary,
                                 modifier = Modifier.size(24.dp),
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Phase 211: 최근 다 먹은 것 가운데 지금 냉장고에도 장보기에도 없는 것을 칩으로 보여 준다
+        if (buyAgainChips.isNotEmpty()) {
+            item(key = "buy-again") {
+                Column(
+                    modifier = Modifier
+                        .padding(top = SectionGap)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = BuyAgainChips.TITLE,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(buyAgainChips, key = { it.name }) { entry ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = FreshKitchenColors.SurfaceWhite,
+                                border = BorderStroke(1.dp, FreshKitchenColors.Primary.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClickLabel = "장보기에 추가") { onBuyAgain(entry) }
+                                    .semantics { contentDescription = BuyAgainChips.chipDescription(entry.name) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = null,
+                                        tint = FreshKitchenColors.Primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = entry.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = FreshKitchenColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -83,3 +83,35 @@ object ActivityHistory {
     fun canLoadMore(seenCount: Int, serverHasMore: Boolean?): Boolean =
         serverHasMore ?: (seenCount >= LATEST_SIZE)
 }
+
+/** Phase 211: 다 먹은 품목 하나(장보기에 다시 담을 때 쓰는 이름·카테고리·단위). */
+data class BuyAgainEntry(val name: String, val category: String, val unit: String)
+
+/**
+ * Phase 211: 장보기 탭의 `최근 다 먹은 것` — 최근에 다 먹은 품목을 눌러 장보기에 다시 담는다.
+ * 지금 냉장고에 있거나 이미 장보기(살 것)에 있는 이름은 빼고, 같은 이름은 가장 최근 것 하나만, 최대 [MAX]개.
+ */
+object BuyAgainChips {
+    const val TITLE = "최근 다 먹은 것"
+    const val MAX = 8
+
+    /** [consumed]: 최근에 끝난 순서. */
+    fun pick(
+        consumed: List<BuyAgainEntry>,
+        inStockNames: List<String>,
+        unpurchasedNames: List<String>,
+    ): List<BuyAgainEntry> {
+        val excluded = (inStockNames + unpurchasedNames).map(SameItemMatcher::normalizeName).toSet()
+        val seen = HashSet<String>()
+        val out = ArrayList<BuyAgainEntry>()
+        for (entry in consumed) {
+            val key = SameItemMatcher.normalizeName(entry.name)
+            if (key.isEmpty() || key in excluded || !seen.add(key)) continue
+            out.add(entry)
+            if (out.size == MAX) break
+        }
+        return out
+    }
+
+    fun chipDescription(name: String): String = "$name 장보기에 추가"
+}

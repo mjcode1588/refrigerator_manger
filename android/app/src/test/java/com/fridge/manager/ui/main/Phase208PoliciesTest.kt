@@ -73,4 +73,22 @@ class Phase208PoliciesTest {
         assertEquals(false, ActivityHistory.hasGap((250L..260L).toList(), seen, id))
         assertEquals(false, ActivityHistory.hasGap((241L..260L).toList(), emptyList(), id))
     }
+
+    /** Phase 211 */
+    @Test
+    fun `buy again shows recent finished names that are neither in stock nor on the list`() {
+        val consumed = listOf(
+            BuyAgainEntry("우유", "유제품", "팩"),
+            BuyAgainEntry("달걀", "기타", "판"),
+            BuyAgainEntry(" 우유 ", "유제품", "개"),
+            BuyAgainEntry("두부", "기타", "개"),
+            BuyAgainEntry("대파", "채소", "단"),
+        )
+        val picked = BuyAgainChips.pick(consumed, inStockNames = listOf("달걀"), unpurchasedNames = listOf("대파 "))
+        // 같은 이름은 가장 최근 것 하나, 냉장고·장보기에 있는 이름은 뺀다
+        assertEquals(listOf(BuyAgainEntry("우유", "유제품", "팩"), BuyAgainEntry("두부", "기타", "개")), picked)
+        val many = (1..20).map { BuyAgainEntry("품목$it", "기타", "개") }
+        assertEquals(BuyAgainChips.MAX, BuyAgainChips.pick(many, emptyList(), emptyList()).size)
+        assertEquals(emptyList<BuyAgainEntry>(), BuyAgainChips.pick(listOf(BuyAgainEntry(" ", "기타", "개")), emptyList(), emptyList()))
+    }
 }

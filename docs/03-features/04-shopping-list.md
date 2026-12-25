@@ -124,6 +124,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 211: 바로 추가 칸 아래 `최근 다 먹은 것` 칩(냉장고·장보기에 없는 최근 소비 품목 최대 8개, 눌러서 다시 담기). Stitch 화면 `cbcc7836f2764a2ebb7f3c5c06ff8e5e` | `ShoppingListScreen.kt`, `MainViewModel.kt`, `Phase208Policies.kt` |
 | 2026-12-25 | Phase 208: 장보기 목록 글로 공유(머리글 공유 버튼), 바로 추가 칸의 `이미 장보기에 있어요`·`냉장고에 있어요 · 장소 · 수량` 안내, 품목 상세 창 `장보기에 추가`. Stitch 화면 `e573edceb5ca4a2e8b11755dccf34e57` | `ShoppingListScreen.kt`, `Phase208Policies.kt` |
 | 2026-12-24 | Phase 184: 앱을 다시 띄우면 목록을 새로 받음(30초 간격), `반영 대기` 체크를 5·15·45·120초 뒤 다시 보냄, `냉장고에 넣기`에서 없는 품목·장소면 목록을 다시 받고 안내 | `MainViewModel.kt`, `Phase184Policies.kt`, `Phase138Policies.kt` |
 | 2026-12-18 | Phase 144 — `구매한 N개 냉장고에 넣기` 시트: 품목마다 장소 드롭다운(같은 이름 지난번 장소 기본)·선택 유통기한(날짜 고르기·지우기, 지난 날짜 확인), `N개 냉장고에 넣기`, 기존 넣기 요청·부분 실패 안내 유지, 새 품목으로 넣은 항목은 기기 등록 기록에 남김 | `android/app/src/main/java/com/fridge/manager/ui/screens/ShoppingListScreen.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase144Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |
