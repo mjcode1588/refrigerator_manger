@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.ActivityHistory
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -142,6 +143,11 @@ fun FamilyAndSettingsScreen(
     // Phase 93: 만료 시각·사용 횟수 포함. 만료되었으면 화면에서 지운다
     inviteCode: InviteCodeInfo?,
     activities: List<ActivityLogItem>,
+    // Phase 209: 활동 이력 `더 보기` — 지금까지 본 기록(비어 있으면 [activities]), 더 있는지, 불러오는 중인지
+    activityHistory: List<ActivityLogItem> = emptyList(),
+    canLoadMoreActivities: Boolean = false,
+    isLoadingMoreActivities: Boolean = false,
+    onLoadMoreActivities: () -> Unit = {},
     categories: List<HouseholdCategory>,
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
@@ -1114,13 +1120,29 @@ fun FamilyAndSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // Phase 114: 서버에서 최근 20건만 받으므로(`limit` 기본 20) 자르지 않는다
-                        activities.take(ACTIVITY_SHEET_MAX_ROWS).forEach { log ->
+                        // Phase 209: 최근 20건 아래로 `더 보기`로 불러온 이전 기록을 이어 보여 준다
+                        val shownActivities = activityHistory.ifEmpty { activities }
+                        shownActivities.forEach { log ->
                             key(log.id) {
                                 ActivityCompactRow(
                                     log = log,
                                     showUndo = log.id in undoEligibleIds,
                                     onUndo = { onUndoActivity(log) },
+                                )
+                            }
+                        }
+                        if (canLoadMoreActivities) {
+                            TextButton(
+                                onClick = onLoadMoreActivities,
+                                enabled = !isLoadingMoreActivities,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = if (isLoadingMoreActivities) ActivityHistory.LOADING else ActivityHistory.LOAD_MORE,
+                                    color = FreshKitchenColors.Primary,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
@@ -1448,4 +1470,3 @@ internal fun ActivityCompactRow(
 }
 
 /** Phase 158: 활동 기록 시트에 그리는 최대 줄 수(서버 기본 20건). */
-private const val ACTIVITY_SHEET_MAX_ROWS = 20

@@ -1,5 +1,6 @@
 package com.fridge.manager
 
+import com.fridge.manager.ui.main.ActivityHistory
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -221,6 +222,9 @@ class MainActivity : ComponentActivity() {
                 // Phase 158: 활동 기록 `되돌리기`가 `409` 로 거절돼 숨긴 기록
                 val hiddenUndoActivityIds by vm.hiddenUndoActivityIds.collectAsStateWithLifecycle()
                 val activities by vm.activities.collectAsStateWithLifecycle()
+                val activityHistory by vm.activityHistory.collectAsStateWithLifecycle()
+                val activityHasMore by vm.activityHasMore.collectAsStateWithLifecycle()
+                val isLoadingMoreActivities by vm.isLoadingMoreActivities.collectAsStateWithLifecycle()
                 val shoppingItems by vm.shoppingItems.collectAsStateWithLifecycle()
                 // Phase 98: 실제로 읽은 목록(가구 번호 포함) — 복원된 시트 대상이 끝내 없을 때 지우는 데 쓴다
                 val activeItemsSnapshot by vm.activeItemsSnapshot.collectAsStateWithLifecycle()
@@ -1179,6 +1183,10 @@ class MainActivity : ComponentActivity() {
                                             preferredMarts = currentHousehold?.preferredMarts,
                                             inviteCode = inviteCode,
                                             activities = activities,
+                                            activityHistory = activityHistory,
+                                            canLoadMoreActivities = ActivityHistory.canLoadMore(activityHistory.size, activityHasMore),
+                                            isLoadingMoreActivities = isLoadingMoreActivities,
+                                            onLoadMoreActivities = vm::loadMoreActivities,
                                             categories = categories,
                                             flatLocations = flatLocations,
                                             activeItems = activeItems,

@@ -340,6 +340,36 @@ class MainViewModel @Inject constructor(
     private val _activities = MutableStateFlow<List<ActivityLogItem>>(emptyList())
     val activities: StateFlow<List<ActivityLogItem>> = _activities.asStateFlow()
 
+    // Phase 209: 활동 이력 `더 보기` — 지금까지 본 기록(최근 20건 + 더 불러온 쪽). 가구가 바뀌면 비운다
+    private val _activityHistory = MutableStateFlow<List<ActivityLogItem>>(emptyList())
+    val activityHistory: StateFlow<List<ActivityLogItem>> = _activityHistory.asStateFlow()
+    private val _activityHasMore = MutableStateFlow<Boolean?>(null)
+    val activityHasMore: StateFlow<Boolean?> = _activityHasMore.asStateFlow()
+    private val activityLoadMoreFlag = InFlightFlag()
+    val isLoadingMoreActivities: StateFlow<Boolean> = activityLoadMoreFlag.active
+
+    fun loadMoreActivities() {
+        if (offlineBlocked()) return
+        val cursor = ActivityHistory.cursor(_activityHistory.value) { it.id } ?: return
+        if (!activityLoadMoreFlag.tryStart()) return
+        viewModelScope.launch {
+            try {
+                val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+                runCatchingCancellable { repository.getOlderActivities(hhId, cursor) }
+                    .onSuccess { (page, next) ->
+                        // 그사이 가구가 바뀌어 기록이 비워졌으면(다른 가구) 붙이지 않는다
+                        if (isCurrentHousehold(hhId) && _activityHistory.value.isNotEmpty()) {
+                            _activityHistory.value = ActivityHistory.merge(page, _activityHistory.value) { it.id }
+                            _activityHasMore.value = next != null
+                        }
+                    }
+                    .onFailure { _message.value = readableError(it, ActivityHistory.FAILED) }
+            } finally {
+                activityLoadMoreFlag.finish()
+            }
+        }
+    }
+
     private val _menuRecommendations = MutableStateFlow<List<MenuRecommendation>>(emptyList())
     val menuRecommendations: StateFlow<List<MenuRecommendation>> = _menuRecommendations.asStateFlow()
 
@@ -455,6 +485,18 @@ class MainViewModel @Inject constructor(
     private var monthlyStatsRolloverJob: Job? = null
 
     init {
+        // Phase 209: 최근 20건이 바뀔 때마다 본 기록에 합친다. 비워지면(가구 전환·로그아웃) 함께 비운다
+        viewModelScope.launch {
+            _activities.collect { latest ->
+                if (latest.isEmpty()) {
+                    _activityHistory.value = emptyList()
+                    _activityHasMore.value = null
+                } else {
+                    val seen = _activityHistory.value.filter { it.householdId == null || it.householdId == latest.first().householdId }
+                    _activityHistory.value = ActivityHistory.merge(latest, seen) { it.id }
+                }
+            }
+        }
         checkServerConnectionOnLaunch()
         observeReconnectForSync()
         observeSessionExpiry()

@@ -2568,12 +2568,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: `Phase208PoliciesTest` 2개, `testDebugUnitTest` 1099개·`assembleDebug`. 실기기 확인 못 함.
 - 후보로 남김: 최근 다 먹은 것으로 다시 담기(칩), 활동 이력 `더 보기`, 월간 통계에서 폐기한 품목 보기.
 
+### Phase 209: 활동 이력 `더 보기` (Android, 새 기능)
+2026-12-25 보류해 둔 항목("활동 이력 더 보기 — 화면 추가가 필요해 보류"). 서버는 이미 `cursor`·`next_cursor` 로 쪽을 나눠 줌(`routes/activities.rs`). 서버 변경 없음.
+- [x] **화면 시안**: Stitch `최근 활동 이력 (바텀시트 모달)`(프로젝트 `14231993319818513329`, 화면 `4bf04cedba8d4549b4079d1163388bac`)
+- [x] **`더 보기`**: 설정 탭 `최근 활동 이력` 창의 목록 끝. 누르면 이전 기록 30건을 이어 붙이고, 더 없으면 버튼이 사라짐
+  - 결과: 새로고침은 최근 20건만 다시 받으므로, 지금까지 본 기록을 따로 모아 둠(`ActivityHistory.merge`, 같은 id 는 새로 받은 쪽). 새 기록이 생겨 최근 목록이 밀려도 사이의 기록이 빠지지 않음. 가구가 바뀌거나 로그아웃하면 비움. 오프라인이면 막고, 실패하면 안내.
+  - `되돌리기` 대상 판단은 지금처럼 최근 20건만 봄(되돌리기는 시간 제한이 있어 오래된 기록은 대상이 아님).
+- [x] **테스트**: `Phase208PoliciesTest` 2개 추가, `testDebugUnitTest` 1101개·`assembleDebug`. 실기기 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 209 구현** — 설정 탭 활동 이력 창의 `더 보기`(이전 기록 30건씩 이어 보기). (`FamilyAndSettingsScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 208 구현** — 장보기 목록 공유, 바로 추가의 `이미 있어요` 안내, 품목 상세 창 `장보기에 추가`. (`ShoppingListScreen.kt`, `InventoryScreen.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 207 구현** — 올린 사진(`media_data`)을 매일 DB 백업 뒤에 묶어 백업(바뀌었을 때만, 원격 `media/`), 복원 절차 문서. (`scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh`)
 - **2026-12-25**: **Phase 206 구현** — Caddyfile 검증을 전환 전으로 옮기고(실패하면 되돌림), 바뀜 여부를 떠 있는 Caddy 가 읽은 파일과 비교, 재시작 뒤 응답 확인 90초. (`.github/workflows/deploy-server.yml`)

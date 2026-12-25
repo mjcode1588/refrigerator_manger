@@ -1,5 +1,7 @@
 package com.fridge.manager.data.repository
 
+import com.fridge.manager.core.network.ActivityLogDto
+import com.fridge.manager.ui.main.ActivityHistory
 import com.fridge.manager.ui.main.LotStaleErrors
 import com.fridge.manager.ui.main.DeleteGonePolicy
 import com.fridge.manager.ui.main.LocationSettingsChanges
@@ -1130,8 +1132,17 @@ class FridgeRepository @Inject constructor(
         return apiService.createInvite(householdId)
     }
 
-    suspend fun getActivities(householdId: Long): List<ActivityLogItem> {
-        return apiService.getActivities(householdId).items.map {
+    suspend fun getActivities(householdId: Long): List<ActivityLogItem> =
+        toActivityLogItems(apiService.getActivities(householdId).items)
+
+    /** Phase 209: [cursor] 보다 오래된 활동 기록 한 쪽과, 더 있으면 다음 cursor(없으면 `null`). */
+    suspend fun getOlderActivities(householdId: Long, cursor: Long): Pair<List<ActivityLogItem>, Long?> {
+        val page = apiService.getActivities(householdId, limit = ActivityHistory.PAGE_SIZE, cursor = cursor)
+        return toActivityLogItems(page.items) to page.nextCursor
+    }
+
+    private fun toActivityLogItems(items: List<ActivityLogDto>): List<ActivityLogItem> {
+        return items.map {
             val detailMap = it.detail
             val baseName = detailMap?.get("name")?.jsonPrimitive?.contentOrNull
                 ?: detailMap?.get("nickname")?.jsonPrimitive?.contentOrNull

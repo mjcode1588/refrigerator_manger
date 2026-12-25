@@ -37,4 +37,27 @@ class Phase208PoliciesTest {
         assertNull(ShoppingAlreadyHave.hint("", listOf(""), stock))
         assertNull(ShoppingAlreadyHave.hint("치즈", listOf("우유"), stock))
     }
+
+    /** Phase 209 */
+    @Test
+    fun `activity history keeps older pages across a refresh of the latest twenty`() {
+        val id: (Pair<Long, String>) -> Long = { it.first }
+        val latest = listOf(30L to "c", 29L to "b")
+        val older = listOf(28L to "a", 27L to "z")
+        val seen = ActivityHistory.merge(older, latest, id)
+        assertEquals(listOf(30L, 29L, 28L, 27L), seen.map(id))
+        assertEquals(27L, ActivityHistory.cursor(seen, id))
+        // 새 기록이 생겨 최근 목록이 밀려도 사이의 기록이 빠지지 않고, 같은 id 는 새로 받은 쪽을 쓴다
+        val refreshed = ActivityHistory.merge(listOf(31L to "d", 30L to "c2"), seen, id)
+        assertEquals(listOf(31L to "d", 30L to "c2", 29L to "b", 28L to "a", 27L to "z"), refreshed)
+        assertNull(ActivityHistory.cursor(emptyList<Pair<Long, String>>(), id))
+    }
+
+    @Test
+    fun `load more is offered until the server says there is nothing older`() {
+        assertEquals(true, ActivityHistory.canLoadMore(seenCount = 20, serverHasMore = null))
+        assertEquals(false, ActivityHistory.canLoadMore(seenCount = 7, serverHasMore = null))
+        assertEquals(true, ActivityHistory.canLoadMore(seenCount = 50, serverHasMore = true))
+        assertEquals(false, ActivityHistory.canLoadMore(seenCount = 50, serverHasMore = false))
+    }
 }

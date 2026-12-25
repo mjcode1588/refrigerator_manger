@@ -281,6 +281,8 @@ interface ApiService {
     suspend fun getActivities(
         @Path("householdId") householdId: Long,
         @Query("limit") limit: Int = 20,
+        // Phase 209: 이 id 보다 오래된 기록(`더 보기`)
+        @Query("cursor") cursor: Long? = null,
     ): ActivityListDto
 
     @GET("households/{householdId}/shopping-items")

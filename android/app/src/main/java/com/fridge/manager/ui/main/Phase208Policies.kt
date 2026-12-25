@@ -47,3 +47,30 @@ object ShoppingAlreadyHave {
 object DetailAddToShopping {
     const val LABEL = "장보기에 추가"
 }
+
+/**
+ * Phase 209: 활동 이력 `더 보기`. 새로고침은 최근 20건만 다시 받으므로, 지금까지 본 기록을 따로 모아 둔다.
+ * id 가 클수록 최근(서버는 `id < cursor` 로 넘긴다).
+ */
+object ActivityHistory {
+    const val PAGE_SIZE = 30
+    const val LATEST_SIZE = 20
+    const val LOAD_MORE = "더 보기"
+    const val LOADING = "불러오는 중..."
+    const val FAILED = "이전 기록을 불러오지 못했어요"
+
+    /** 같은 id 는 [fresh] 쪽을 쓰고, 최근 것부터 늘어놓는다. */
+    fun <T> merge(fresh: List<T>, seen: List<T>, idOf: (T) -> Long): List<T> {
+        val byId = LinkedHashMap<Long, T>()
+        seen.forEach { byId[idOf(it)] = it }
+        fresh.forEach { byId[idOf(it)] = it }
+        return byId.values.sortedByDescending(idOf)
+    }
+
+    /** 다음 쪽을 물을 cursor: 지금까지 본 것 중 가장 오래된 id. */
+    fun <T> cursor(seen: List<T>, idOf: (T) -> Long): Long? = seen.minOfOrNull(idOf)
+
+    /** [serverHasMore]: 마지막으로 받은 쪽이 알려 준 값(아직 받은 적 없으면 `null` → 최근 목록이 꽉 찼으면 더 있다고 본다). */
+    fun canLoadMore(seenCount: Int, serverHasMore: Boolean?): Boolean =
+        serverHasMore ?: (seenCount >= LATEST_SIZE)
+}
