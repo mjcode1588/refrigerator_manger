@@ -2881,12 +2881,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - 하지 않음: Caddy 이미지 고정(보안 패치를 빨리 받으려는 선택), `deploy-android-apk.yml` 의 `/tmp` 경로(후속).
 - [x] **테스트**: 서버 SQLite 585·PostgreSQL 585·clippy(1.101 포함), 워커 628개, 스크립트 107+22개, Android 1217개. 서버·워커는 같은 표(`server/tests/fixtures/phase238_cases.json`, 주소 74건)를 읽음. 배포 단계는 가짜 `ssh`·`scp`·`docker` 로 성공·중간 실패·롤백을 돌려 봄. 운영에서의 첫 배포가 실제 확인.
 
+### Phase 239: 앱 배포 절차에도 비공개 업로드 폴더, CI 에 Android lint (CI)
+2026-12-25 Phase 238 재검토의 후속과 네 번째 조사(운영 빈틈).
+- [x] **`deploy-android-apk.yml` 도 VM 의 `/tmp` 대신 비공개 폴더**: Phase 238 과 같은 방식(`mktemp -d ~/.fridge_deploy.XXXXXX`, 문자열 전체 경로 확인, 끝나면 삭제, 원격에서 다시 확인). 호스트 키 미확인 경고도 같은 문구로 추가. `latest.json` 의 버전 되돌림 방지는 그대로.
+  - 하지 않음: 이 작업을 `oci-vm-ops` 동시 실행 그룹에 넣기 — 빌드·에뮬레이터까지 60분짜리 한 작업이라 그 동안 서버 배포와 백업 점검을 막고, 대기 중인 실행이 서로 취소될 수 있음. 이 단계는 자기 폴더와 `server/releases` 만 건드려 그룹 없이도 안전.
+- [x] **PR 검사에 Android lint(`lintDebug`)**: 지금까지 한 번도 돌지 않았음. 기존 지적 29건(오류 1·경고와 참고 28)은 `lint-baseline.xml` 로 묶고, 새 오류가 생기면 검사가 실패. 버전 알림 계열 검사는 결과가 날마다 달라져 끔. 로컬 약 1분 15초.
+  - 기준선에 든 것 중 볼 만한 것: `MainActivity.kt:726` Scaffold 여백 미사용(오류 — 화면이 직접 여백을 넣고 있어 그대로 넘기면 이중 여백), 진단 로그의 `String.format` 로캘 미지정 5곳, `PendingPurchaseVault` 의 `commit()`(의도된 것이나 호출 스레드 확인 필요), 낡은 navigation lint 검사 3건.
+- [x] **테스트**: 스크립트 `pytest` 112개(5개 추가), 배포 단계는 가짜 `ssh`·`scp` 로 성공·올리기 실패·이상한 경로 출력을 실행. Android `testDebugUnitTest` 1217개. 기준선을 일부러 비우면 lint 가 실패함을 확인.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 239 구현** — 앱 배포도 VM 의 비공개 폴더로 올림·호스트 키 미확인 경고, PR 검사에 Android lint(기준선 29건). (`.github/workflows/deploy-android-apk.yml`, `pr-check.yml`, `android/app/build.gradle.kts`, `android/app/lint-baseline.xml`)
 - **2026-12-25**: **Phase 238 구현** — 보안 보강: 프롬프트 참고 자료 표시 우회 차단, 속이는 링크 차단(서버·워커·앱), 백업 버킷 버전 관리, 배포 임시 파일을 비공개 폴더로, 호스트 키 미확인 경고. (`server/src/ai/agent.rs`, `menu_agent.py`, `menu_graph.py`, `UrlSafety.kt`, `scripts/oci_backup_setup.py`, 워크플로 3개)
 - **2026-12-25**: **Phase 237 구현** — 장보기 여러 개 추가의 진행 로직을 순수 함수로 분리하고 테스트 27개, 메뉴 생성 취소 시 표시 보강, `만들었어요` 응답의 빈 추천 번호 처리. (`Phase237Policies.kt`, `ShoppingListScreen.kt`, `MainViewModel.kt`, `Dtos.kt`)
 - **2026-12-25**: **Phase 236 구현** — 화면 구독에 기대던 ViewModel 판단 5곳을 저장소 읽기로, 먹었어요 연달아 누름 안내, 알림 시각 7시·20시, 오래된 추천 기록 정리(`MENU_RECOMMENDATION_RETENTION_DAYS`, 기본 꺼짐). (`MainViewModel.kt`, `Phase236Policies.kt`, `FamilyAndSettingsScreen.kt`, `server/src/services/retention.rs`, `jobs.rs`, `config.rs`)

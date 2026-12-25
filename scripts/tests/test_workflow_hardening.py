@@ -1,4 +1,4 @@
-"""Phase 238: VM 작업 워크플로의 임시 파일 위치·호스트 키 경고 점검 (글자 검사, 네트워크 없음).
+"""Phase 238/239: VM 작업 워크플로의 임시 파일 위치·호스트 키 경고 점검 (글자 검사, 네트워크 없음).
 
 실행: python -m unittest discover -s scripts/tests -v
 """
@@ -53,6 +53,74 @@ class PrivateUploadDirTest(unittest.TestCase):
         self.assertIn('"$PAR_TMP_DIR/par_url" "$PAR_DIR/oci_backup_par_url"', setup)
         self.assertIn("trap cleanup_par_tmp EXIT", setup)
         self.assertIn("if: always() && env.REMOTE_PAR_DIR != ''", setup)
+
+
+class ApkDeployPrivateUploadDirTest(unittest.TestCase):
+    """Phase 239: APK 배포 워크플로도 같은 방식(비공개 폴더·경고)을 쓴다."""
+
+    NAME = "deploy-android-apk.yml"
+
+    def test_apk_is_not_uploaded_to_tmp(self):
+        for line in _code_lines(self.NAME):
+            self.assertNotRegex(line, r":/tmp/", line.strip())
+            self.assertNotIn("REMOTE_TMP_APK", line)
+            self.assertNotRegex(line, r"/tmp/\$\{APK_NAME\}", line.strip())
+
+    def test_apk_goes_to_a_private_mktemp_dir_that_is_removed(self):
+        lines = _code_lines(self.NAME)
+        code = "\n".join(lines)
+        self.assertIn("umask 077", code)
+        self.assertIn('mktemp -d "$HOME/.fridge_deploy.XXXXXX"', code)
+        self.assertIn("-name '.fridge_deploy.*' -mmin +120", code)
+        self.assertIn(r"DIR_RE='^/[A-Za-z0-9/._-]+/\.fridge_deploy\.[A-Za-z0-9]{6}$'", code)
+        self.assertIn('if ! [[ "$REMOTE_DIR" =~ $DIR_RE ]]; then', code)
+        self.assertRegex(code, r"rm -rf -- '\$\{REMOTE_DIR\}'")
+        targets = re.findall(r"\$\{OCI_USER\}@\$\{OCI_HOST\}:(\S+?)\"", code)
+        self.assertEqual(targets, ["${REMOTE_DIR}/${APK_NAME}"])
+        # 순서: 폴더 만들기 → 글자 검사 → 지우기 예약(trap) → 올리기 → 원격 스크립트
+        order = [
+            next(i for i, line in enumerate(lines) if needle in line)
+            for needle in (
+                'mktemp -d "$HOME/.fridge_deploy.XXXXXX"',
+                "=~ $DIR_RE ]]",
+                "trap cleanup_remote_dir EXIT",
+                ":${REMOTE_DIR}/${APK_NAME}",
+                "printf 'export REMOTE_DIR=%q",
+            )
+        ]
+        self.assertEqual(order, sorted(order))
+
+    def test_remote_script_checks_the_directory_before_moving_the_apk(self):
+        lines = _code_lines(self.NAME)
+        code = "\n".join(lines)
+        self.assertIn('"$HOME"/.fridge_deploy.??????) ;;', code)
+        self.assertIn('[ ! -O "$REMOTE_DIR" ]', code)
+        move = 'mv -f "${REMOTE_DIR}/${APK_NAME}" "${REMOTE_RELEASES_DIR}/${APK_NAME}"'
+        self.assertIn(move, code)
+        check = next(i for i, line in enumerate(lines) if '"$HOME"/.fridge_deploy.??????) ;;' in line)
+        self.assertLess(check, next(i for i, line in enumerate(lines) if move in line))
+        # 낮은 versionCode 가 latest.json 을 되돌리지 않는 검사는 그대로
+        self.assertIn('[ "${VERSION_CODE}" -lt "${CURRENT_CODE}" ]', code)
+
+    def test_host_key_fallback_warns(self):
+        lines = _code_lines(self.NAME)
+        fallback = [i for i, line in enumerate(lines) if 'SSH_STRICT_HOST_KEY="accept-new"' in line]
+        self.assertEqual(len(fallback), 1)
+        warning = lines[fallback[0] - 1]
+        self.assertIn("::warning title=SSH host key is not verified::", warning)
+        self.assertIn("OCI_SSH_KNOWN_HOSTS", warning)
+        self.assertIn("ssh-keyscan -t ed25519 HOST", warning)
+        self.assertIn('SSH_STRICT_HOST_KEY="yes"', "\n".join(lines))
+
+    def test_warning_text_is_identical_across_vm_workflows(self):
+        def warning(name):
+            found = [line.strip() for line in _code_lines(name) if "::warning title=SSH host key is not verified::" in line]
+            self.assertEqual(len(found), 1, name)
+            return found[0]
+
+        expected = warning("deploy-server.yml")
+        for name in VM_WORKFLOWS + (self.NAME,):
+            self.assertEqual(warning(name), expected, name)
 
 
 class HostKeyFallbackWarningTest(unittest.TestCase):

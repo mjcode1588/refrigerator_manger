@@ -85,6 +85,22 @@ jobs:
       - name: Build debug APK
         run: gradle -p android assembleDebug
 
+      # Phase 239: Android lint. 지금까지 쌓인 항목은 android/app/lint-baseline.xml 에 적혀 있어 통과하고,
+      # 새로 생긴 오류(Error)만 실패시킨다. 테스트·빌드 실패와 구분되도록 따로 둔다(컴파일 결과를 다시 써서 1~2분).
+      - name: Run Android lint (new errors only, baseline applied)
+        run: gradle -p android :app:lintDebug
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-lint-report
+          path: |
+            android/app/build/reports/lint-results-debug.html
+            android/app/build/reports/lint-results-debug.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload test report on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

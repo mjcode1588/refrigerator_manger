@@ -274,16 +274,45 @@ jobs:
             chmod 644 ~/.ssh/known_hosts
             SSH_STRICT_HOST_KEY="yes"
           else
+            # Phase 239: 비밀값이 없으면 처음 본 호스트 키를 그대로 믿는다(검증 없음). 배포는 계속하되 눈에 띄게 알린다.
+            echo "::warning title=SSH host key is not verified::Secret OCI_SSH_KNOWN_HOSTS is not set, so this run trusts whatever host key the VM address presents (StrictHostKeyChecking=accept-new). To pin it, run 'ssh-keyscan -t ed25519 HOST' (HOST = the VM address in secret OCI_HOST) from a trusted network, check the fingerprint against the VM console, and save the output line as the repository secret OCI_SSH_KNOWN_HOSTS."
             SSH_STRICT_HOST_KEY="accept-new"
           fi
 
-          REMOTE_TMP_APK="/tmp/${APK_NAME}"
+          # Phase 239: APK 를 누구나 쓸 수 있는 /tmp 의 정해진 이름(/tmp/fridge-manager-v….apk)에 올리지 않는다.
+          # VM 의 다른 사용자가 그 이름을 먼저 만들어 두거나 바꿔치기할 수 있다. 홈 아래에 이번 실행만 쓰는
+          # 비공개 폴더(700)를 만들어 그 안에 올리고, 이 단계가 어떻게 끝나든 지운다(아래 trap).
+          # 이전 실행이 중간에 끊겨 남은 폴더(2시간 넘은 것)는 여기서 함께 지운다. 서버 배포(제한 40분)와
+          # 이 작업(제한 60분) 모두 2시간보다 짧아 실행 중인 폴더는 지워지지 않는다.
+          # 이 작업은 oci-vm-ops 그룹에 넣지 않았다: 작업 전체(빌드·에뮬레이터 포함 최대 60분)가 그룹을 잡아
+          # 서버 배포·백업 점검이 그동안 기다리고, 기다리는 실행은 그룹당 하나만 남아 먼저 기다리던 것이 취소된다.
+          # 이 단계는 자기 폴더와 server/releases 만 건드려 서버 배포와 겹쳐도 서로 영향을 주지 않는다.
+          REMOTE_DIR=$(ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+            bash -s <<'EOF'
+          set -euo pipefail
+          umask 077
+          find "$HOME" -maxdepth 1 -type d -name '.fridge_deploy.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
+          mktemp -d "$HOME/.fridge_deploy.XXXXXX"
+          EOF
+          )
+          # 경로는 아래에서 scp 대상과 원격 명령에 쓰므로 안전한 글자만 받는다
+          # 문자열 전체가 한 줄의 경로여야 한다(grep -x 는 여러 줄 중 한 줄만 맞아도 통과)
+          DIR_RE='^/[A-Za-z0-9/._-]+/\.fridge_deploy\.[A-Za-z0-9]{6}$'
+          if ! [[ "$REMOTE_DIR" =~ $DIR_RE ]]; then
+            echo "::error::Could not create a private upload directory on the VM (unexpected mktemp output). Nothing was changed." >&2
+            exit 1
+          fi
+          cleanup_remote_dir() {
+            ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+              "rm -rf -- '${REMOTE_DIR}'" </dev/null || true
+          }
+          trap cleanup_remote_dir EXIT
           scp -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" \
-            "${APK_PATH}" "${OCI_USER}@${OCI_HOST}:${REMOTE_TMP_APK}"
+            "${APK_PATH}" "${OCI_USER}@${OCI_HOST}:${REMOTE_DIR}/${APK_NAME}"
 
           {
             printf 'export OCI_APP_DIR=%q\n' "${OCI_APP_DIR:-}"
-            printf 'export REMOTE_TMP_APK=%q\n' "${REMOTE_TMP_APK}"
+            printf 'export REMOTE_DIR=%q\n' "${REMOTE_DIR}"
             printf 'export APK_NAME=%q\n' "${APK_NAME}"
             printf 'export VERSION_NAME=%q\n' "${VERSION_NAME}"
             printf 'export VERSION_CODE=%q\n' "${VERSION_CODE}"
@@ -305,9 +334,18 @@ jobs:
             /*) ;;
             *) echo "OCI_APP_DIR must resolve to an absolute path: ${APP_DIR}" >&2; exit 1 ;;
           esac
+          # Phase 239: APK 를 올려 둔 비공개 폴더(홈 아래 .fridge_deploy.XXXXXX, 700). 지우기는 워크플로 쪽 trap 이 한다.
+          case "$REMOTE_DIR" in
+            "$HOME"/.fridge_deploy.??????) ;;
+            *) echo "::error::invalid APK upload directory: '$REMOTE_DIR'" >&2; exit 1 ;;
+          esac
+          if [ -L "$REMOTE_DIR" ] || [ ! -d "$REMOTE_DIR" ] || [ ! -O "$REMOTE_DIR" ] || [ ! -f "$REMOTE_DIR/$APK_NAME" ] || [ -L "$REMOTE_DIR/$APK_NAME" ]; then
+            echo "::error::APK upload directory is missing or not ours: '$REMOTE_DIR'" >&2
+            exit 1
+          fi
           REMOTE_RELEASES_DIR="${APP_DIR%/}/server/releases"
           mkdir -p "${REMOTE_RELEASES_DIR}"
-          mv -f "${REMOTE_TMP_APK}" "${REMOTE_RELEASES_DIR}/${APK_NAME}"
+          mv -f "${REMOTE_DIR}/${APK_NAME}" "${REMOTE_RELEASES_DIR}/${APK_NAME}"
           chmod 644 "${REMOTE_RELEASES_DIR}/${APK_NAME}"
           cd "${REMOTE_RELEASES_DIR}"
 

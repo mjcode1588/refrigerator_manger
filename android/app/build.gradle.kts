@@ -99,6 +99,21 @@ android {
             isIncludeAndroidResources = true
         }
     }
+    // Phase 239: PR 검사에서 lint 를 돌린다. 지금까지 쌓인 항목은 lint-baseline.xml 에 적어 두어 통과시키고,
+    // 새로 생긴 오류(Error)만 빌드를 실패시킨다. 기준 파일을 다시 만들 때는 lint-baseline.xml 을 지우고
+    // `gradle -p android :app:lintDebug` 를 한 번 돌린다(만든 뒤 한 번은 실패로 끝나는 것이 정상).
+    lint {
+        baseline = file("lint-baseline.xml")
+        abortOnError = true
+        // 릴리스 빌드(assembleRelease) 중에 lint 를 또 돌리지 않는다. 배포 시간·결과를 바꾸지 않기 위해서다.
+        checkReleaseBuilds = false
+        checkDependencies = false
+        // 새 버전이 나올 때마다(그리고 실행 환경의 캐시에 따라) 내용이 바뀌는 항목이라 기준 파일과 어긋난다.
+        disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
+        textReport = true
+        xmlReport = true
+        htmlReport = true
+    }
     sourceSets {
         // Phase 55: 내보낸 Room 스키마 JSON 을 assets 로 넣어 MigrationTestHelper 가 읽게 한다.
         // Robolectric 단위 테스트는 test 소스 세트 assets 가 아니라 앱의 mergeDebugAssets 를 읽으므로 debug 에 넣는다
