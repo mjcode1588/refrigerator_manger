@@ -1,0 +1,375 @@
+"""scripts/fetch_menu_traces.py 단위 테스트 (Phase 242 운영자 조회 CLI).
+
+로컬 가짜 HTTP 서버(127.0.0.1)만 쓴다 — 실제 서버로는 나가지 않는다.
+`LOCAL_ENV_PATH` 는 없는 경로로 바꿔 실제 diagnostics_local/.env.local 을 읽지 않는다.
+실행: python -m unittest discover -s scripts/tests -v
+"""
+
+import contextlib
+import http.server
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import shutil
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
+
+spec = importlib.util.spec_from_file_location("fetch_menu_traces", SCRIPTS / "fetch_menu_traces.py")
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+
+KEY = "test-inbox-key-DO-NOT-PRINT-0123456789"
+
+WORKER_TRACE = {
+    "v": 1,
+    "request_id": "req-abc123",
+    "pipeline": "worker",
+    "worker_fallback": None,
+    "stages": [
+        {"stage": "load_inventory", "ms": 40},
+        {"stage": "worker_call", "ms": 18000},
+        {"stage": "verify", "ms": 360},
+    ],
+    "total_ms": 18400,
+    "inventory_total": 24,
+    "inventory_sent": 24,
+    "expired_excluded": 2,
+    "selected_items": 0,
+    "menus_generated": 5,
+    "menus_returned": 3,
+    "dropped": {"cap": 0, "verification": 1, "policy": 1},
+    "llm_calls": 3,
+    "search_calls": 1,
+    "worker": {
+        "nodes": [{"node": "build_context", "ms": 3}, {"node": "generate", "ms": 1200.5}],
+        "total_ms": 1210,
+        "route": {"tier": "standard", "decided_by": "rules", "limit": None},
+        "rejections": {"non_fridge": 1},
+    },
+    "future_key": 7,
+}
+FALLBACK_TRACE = {
+    "v": 1, "request_id": None, "pipeline": "fast",
+    "worker_fallback": {"reason_code": "WORKER_TIMEOUT", "http_status": 504},
+    "stages": [{"stage": "generate", "ms": 900}], "total_ms": 900,
+    "inventory_total": 10, "inventory_sent": 8, "expired_excluded": 0, "selected_items": None,
+    "menus_generated": None, "menus_returned": 0, "dropped": {"cap": 0, "verification": 0, "policy": 0},
+    "llm_calls": 1, "search_calls": 0, "worker": None, "error_code": "AI_TIMEOUT",
+}
+
+
+def _item(rid, status="SUCCEEDED", trace=None, error_code=None, created="2026-12-25T13:10:00Z"):
+    return {"id": rid, "household_id": 1, "status": status, "created_at": created,
+            "model_name": "gemini-test", "error_code": error_code, "trace": trace}
+
+
+ITEMS = [
+    _item(123, trace=WORKER_TRACE),
+    _item(122, status="FAILED", trace=FALLBACK_TRACE, error_code="AI_TIMEOUT"),
+    _item(121, trace=None),
+    _item(120, trace={"pipeline": "fast", "stages": "oops", "total_ms": "slow"}),
+]
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        srv = self.server
+        srv.requests.append((self.path, dict(self.headers)))
+        status, body = srv.route(self.path, self.headers)
+        data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):  # 테스트 출력 조용히
+        pass
+
+
+class FetchMenuTracesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="menu_traces_"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+        self.server.requests = []
+        self.server.route = self.route
+        self.forced = None  # (status, body) 로 두면 모든 요청에 그 응답
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}/api/v1"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FRIDGE_")}
+        env.update({"FRIDGE_INBOX_KEY": KEY, "FRIDGE_API_BASE_URL": self.base})
+        for p in (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(cli, "LOCAL_ENV_PATH", self.tmp / "none.env"),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def route(self, path, headers):
+        if self.forced:
+            return self.forced
+        if headers.get("X-Inbox-Key") != KEY:
+            return 401, {"detail": "nope"}
+        prefix = "/api/v1/diagnostics/menu-recommendations/"
+        if path.startswith(prefix + "traces?limit="):
+            return 200, ITEMS[: int(path.rsplit("=", 1)[1])]
+        if path.startswith(prefix) and path.endswith("/trace"):
+            rid = int(path[len(prefix):].split("/")[0])
+            found = [i for i in ITEMS if i["id"] == rid]
+            return (200, found[0]) if found else (404, {"detail": "없음"})
+        return 404, {"detail": "no route"}
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        self.assertNotIn(KEY, out.getvalue())
+        self.assertNotIn(KEY, err.getvalue())
+        return code, out.getvalue(), err.getvalue()
+
+    # ------------------------------------------------------------ 목록
+
+    def test_list_renders_one_line_per_recommendation(self):
+        code, out, err = self.run_cli()
+        self.assertEqual(code, 0, err)
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 4)
+        # 13:10 UTC → 22:10 KST
+        self.assertEqual(
+            lines[0],
+            "#123 2026-12-25 22:10 SUCCEEDED worker(standard) 18.4s menus 3/5 inv 24→24 llm 3 search 1",
+        )
+        self.assertEqual(
+            lines[1],
+            "#122 2026-12-25 22:10 FAILED fast←worker대체 0.9s menus 0/- inv 10→8 llm 1 search 0"
+            " err=AI_TIMEOUT",
+        )
+        self.assertEqual(self.server.requests[0][0],
+                         "/api/v1/diagnostics/menu-recommendations/traces?limit=20")
+        self.assertEqual(self.server.requests[0][1].get("X-Inbox-Key"), KEY)
+
+    def test_limit_is_sent_and_validated(self):
+        code, out, _ = self.run_cli("--limit", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertTrue(self.server.requests[-1][0].endswith("traces?limit=2"))
+        sent = len(self.server.requests)
+        for bad in ("0", "51", "-3"):
+            code, out, err = self.run_cli("--limit", bad)
+            self.assertEqual(code, 1)
+            self.assertIn("--limit 는 1~50", err)
+        self.assertEqual(len(self.server.requests), sent, "잘못된 limit 은 서버로 보내지 않는다")
+
+    def test_trace_null_row(self):
+        _, out, _ = self.run_cli()
+        self.assertIn(
+            "#121 2026-12-25 22:10 SUCCEEDED 기록 없음 — Phase 242 이전이거나 정리된 작업", out
+        )
+        code, out, _ = self.run_cli("--id", "121")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip().splitlines(), [
+            "#121 2026-12-25 22:10 SUCCEEDED 기록 없음 — Phase 242 이전이거나 정리된 작업"])
+
+    def test_malformed_trace_prints_raw_json_and_keeps_going(self):
+        code, out, err = self.run_cli("--stages")
+        self.assertEqual(code, 0, err)
+        row = [line for line in out.splitlines() if line.startswith("#120")]
+        self.assertEqual(len(row), 1)
+        self.assertIn("요약 형식을 읽지 못했습니다", row[0])
+        self.assertIn('"stages": "oops"', row[0])
+        self.assertIn("#123", out)
+
+    def test_non_object_rows_and_odd_values_do_not_crash(self):
+        weird = [
+            "text", 5, None, {"id": 9},
+            _item(8, trace={"stages": [{"ms": 5}], "worker": {"nodes": []}, "dropped": {}}),
+            _item(7, trace={"stages": [{"stage": "a", "ms": 0}], "total_ms": 0}, created="bad"),
+            _item(6, trace={"total_ms": True}),
+        ]
+        self.forced = (200, weird)
+        code, out, err = self.run_cli("--stages")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Traceback", out + err)
+        for marker in ("#? ", "#9 ", "#8 ", "#7 ", "#6 "):
+            self.assertIn(marker, out)
+
+    def test_failed_only_filters_client_side(self):
+        code, out, _ = self.run_cli("--failed-only")
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        self.assertTrue(lines[0].startswith("#122 "))
+        self.assertEqual(lines[1], "-- 최근 4건 중 실패·오류 1건")
+        self.assertEqual(len(lines), 2)
+        # trace.error_code 만 있어도(상태는 성공) 걸러 보여준다
+        self.forced = (200, [_item(1, trace={"error_code": "X_CODE"}), _item(2, trace={})])
+        _, out, _ = self.run_cli("--failed-only")
+        self.assertIn("#1 ", out)
+        self.assertNotIn("#2 ", out)
+        self.forced = (200, [_item(2, trace={})])
+        _, out, _ = self.run_cli("--failed-only")
+        self.assertIn("실패한 추천이 없습니다.", out)
+
+    def test_empty_list(self):
+        self.forced = (200, [])
+        code, out, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("추천 기록이 없습니다.", out)
+
+    # ------------------------------------------------------------ 하나
+
+    def test_id_renders_stages_worker_nodes_and_codes(self):
+        code, out, err = self.run_cli("--id", "123")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.server.requests[-1][0],
+                         "/api/v1/diagnostics/menu-recommendations/123/trace")
+        lines = out.splitlines()
+        self.assertTrue(lines[0].startswith("#123 2026-12-25 22:10 SUCCEEDED worker(standard) 18.4s"))
+        stage_lines = [line for line in lines if line.lstrip().startswith(
+            ("load_inventory", "worker_call", "verify"))]
+        # 실행 순서 그대로, 가장 긴 단계가 막대 전체 폭
+        self.assertEqual([line.split()[0] for line in stage_lines],
+                         ["load_inventory", "worker_call", "verify"])
+        self.assertIn("18,000ms", stage_lines[1])
+        self.assertEqual(stage_lines[1].count("█"), cli.BAR_WIDTH)
+        self.assertEqual(stage_lines[0].count("█"), 1)  # 아주 짧아도 한 칸
+        self.assertIn("98%", stage_lines[1])
+        self.assertIn("워커 노드별 시간 (합계 1.2s):", out)
+        self.assertRegex(out, r"build_context\s+3ms")
+        self.assertRegex(out, r"generate\s+1,200\.5ms")
+        self.assertIn("워커 경로: tier=standard decided_by=rules limit=-", out)
+        self.assertIn('워커 기타: {"rejections": {"non_fridge": 1}}', out)
+        self.assertIn("빠진 메뉴: 개수상한 0 검증 1 정책 1", out)
+        self.assertIn("기한 지나 제외 2", out)
+        self.assertIn("요청 id: req-abc123", out)
+        self.assertIn('기타: {"future_key": 7}', out)  # 모르는 키도 버리지 않는다
+
+    def test_id_shows_fallback_reason_and_error_code(self):
+        code, out, _ = self.run_cli("--id", "122")
+        self.assertEqual(code, 0)
+        self.assertIn("워커→fast 대체 사유: WORKER_TIMEOUT (HTTP 504)", out)
+        self.assertIn("오류 코드: AI_TIMEOUT", out)
+        self.assertIn("요청 id: -", out)
+
+    def test_stages_flag_adds_detail_to_list(self):
+        _, plain, _ = self.run_cli()
+        _, detailed, _ = self.run_cli("--stages")
+        self.assertNotIn("단계별 시간", plain)
+        self.assertEqual(detailed.count("단계별 시간:"), 2)
+
+    # ------------------------------------------------------------ JSON
+
+    def test_json_passthrough(self):
+        code, out, _ = self.run_cli("--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), ITEMS)
+        code, out, _ = self.run_cli("--id", "123", "--json")
+        self.assertEqual(json.loads(out), ITEMS[0])
+        code, out, _ = self.run_cli("--json", "--failed-only")
+        self.assertEqual(json.loads(out), [ITEMS[1]])
+
+    # ------------------------------------------------------------ 오류
+
+    def test_401_message_has_no_key_and_no_server_body(self):
+        with mock.patch.dict(os.environ, {"FRIDGE_INBOX_KEY": "wrong-key-SECRET-xyz"}):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main([])
+        self.assertEqual(code, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("[ERROR] 인증 실패(401)", err.getvalue())
+        self.assertNotIn("wrong-key-SECRET-xyz", err.getvalue())
+        self.assertNotIn("X-Inbox-Key", err.getvalue())
+        self.assertNotIn("nope", err.getvalue())
+
+    def test_http_error_messages(self):
+        for status, expect in ((403, "권한 없음(403)"), (404, "찾을 수 없음(404)"),
+                               (429, "요청이 너무 많습니다(429)"), (500, "서버 오류(500)"),
+                               (503, "서버 오류(503)"), (418, "HTTP 418")):
+            self.forced = (status, {"detail": "LEAKY-BODY"})
+            code, out, err = self.run_cli("--id", "5")
+            self.assertEqual(code, 1, status)
+            self.assertIn(expect, err)
+            self.assertNotIn("LEAKY-BODY", err)
+
+    def test_redirect_is_not_followed(self):
+        class _Redirect(_Handler):
+            def do_GET(self):  # noqa: N802
+                self.server.requests.append((self.path, dict(self.headers)))
+                self.send_response(302)
+                self.send_header("Location", f"{self.server.target}/stolen")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        redirecting = http.server.HTTPServer(("127.0.0.1", 0), _Redirect)
+        redirecting.requests = []
+        redirecting.target = self.base
+        threading.Thread(target=redirecting.serve_forever, daemon=True).start()
+        self.addCleanup(redirecting.server_close)
+        self.addCleanup(redirecting.shutdown)
+        code, _, err = self.run_cli(
+            "--base-url", f"http://127.0.0.1:{redirecting.server_address[1]}/api/v1")
+        self.assertEqual(code, 1)
+        self.assertIn("다른 주소로 넘기려", err)
+        self.assertEqual(self.server.requests, [], "키를 든 채 리다이렉트를 따라가지 않는다")
+
+    def test_non_json_and_non_list_responses(self):
+        self.forced = (200, b"<html>caddy</html>")
+        code, _, err = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("JSON 이 아닙니다", err)
+        self.forced = (200, {"detail": "x"})
+        code, _, err = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("예상치 못한 응답 형식", err)
+
+    def test_connection_failure(self):
+        closed = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+        port = closed.server_address[1]
+        closed.server_close()
+        code, _, err = self.run_cli("--base-url", f"http://127.0.0.1:{port}/api/v1")
+        self.assertEqual(code, 1)
+        self.assertIn("네트워크 연결 실패", err)
+
+    def test_missing_key_and_plain_http_are_refused_before_any_request(self):
+        with mock.patch.dict(os.environ, {"FRIDGE_INBOX_KEY": ""}):
+            code, _, err = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn("FRIDGE_INBOX_KEY 가 필요합니다", err)
+        code, _, err = self.run_cli("--base-url", "http://example.invalid/api/v1")
+        self.assertEqual(code, 1)
+        self.assertIn("https 주소여야", err)
+        code, _, err = self.run_cli("--id", "0")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.server.requests, [])
+
+    def test_key_and_base_url_from_local_env_file(self):
+        env_file = self.tmp / ".env.local"
+        env_file.write_text(
+            f'# comment\nFRIDGE_API_BASE_URL={self.base}\nFRIDGE_INBOX_KEY="{KEY}"\n', encoding="utf-8")
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("FRIDGE_")}
+        with mock.patch.dict(os.environ, clean, clear=True), \
+                mock.patch.object(cli, "LOCAL_ENV_PATH", env_file):
+            code, out, err = self.run_cli("--limit", "1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("#123", out)
+
+    def test_access_token_fallback(self):
+        self.forced = (200, [])
+        with mock.patch.dict(os.environ, {"FRIDGE_INBOX_KEY": "", "FRIDGE_ACCESS_TOKEN": "tok-abc"}):
+            code, _, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.server.requests[-1][1].get("Authorization"), "Bearer tok-abc")
+        self.assertNotIn("X-Inbox-Key", self.server.requests[-1][1])
+
+
+if __name__ == "__main__":
+    unittest.main()

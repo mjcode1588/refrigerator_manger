@@ -363,6 +363,17 @@ bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull post
 - **VM 밖 복사를 설정하지 않았으면** 월요일과 수동 실행에서 실패합니다. 6.7절대로 설정하면 사라집니다.
 - VM에서 직접 볼 때: `bash scripts/check_backup.sh`
 
+### 6.16 AI 추천 실행 기록 보기 (Phase 242·244)
+`추천이 이상했어`라는 말을 들었을 때, 그 추천이 어느 경로로 만들어졌고 어디서 얼마나 걸렸는지 봅니다. 기록에는 숫자와 코드만 있습니다(품목·메뉴 이름 없음).
+
+```bash
+python scripts/fetch_menu_traces.py                # 최근 20건
+python scripts/fetch_menu_traces.py --failed-only  # 실패·오류만
+python scripts/fetch_menu_traces.py --id 123       # 한 건 상세(단계별 시간)
+```
+
+키는 진단 수신함과 같습니다(`FRIDGE_INBOX_KEY` 또는 `diagnostics_local/.env.local`). Phase 242 배포 이전의 추천은 `기록 없음`으로 나옵니다.
+
 ### 6.15 서비스 상태 매일 확인 (Phase 233)
 `Backup Check (daily)` 워크플로가 백업 확인에 이어 `scripts/check_health.sh` 로 서비스 상태를 확인합니다(읽기만 함).
 
@@ -494,6 +505,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-26 | **Phase 244** — 6.16 AI 추천 실행 기록 보기(`scripts/fetch_menu_traces.py`) | `scripts/fetch_menu_traces.py` |
 | 2026-12-25 | **Phase 241** — `DB_STATEMENT_TIMEOUT_MS`(30000)·`DB_LOCK_TIMEOUT_MS`(10000)·`DB_IDLE_IN_TX_TIMEOUT_MS`(60000): PostgreSQL 대기 제한(0 이하면 끔), `SLOW_REQUEST_LOG_MS`(1500): 느린 요청 기록 기준. 로그 줄 앞에 `req{id=… route=…}` 가 붙음 | `server/src/db/mod.rs`, `server/src/lib.rs`, `server/.env.example` |
 | 2026-12-25 | **Phase 238** — 백업 버킷 객체 버전 관리와 이전 버전 30일 보관, 배포 때 이미지 파일을 VM 의 비공개 폴더(`~/.fridge_deploy.XXXXXX`)로, 호스트 키 미확인 경고(`OCI_SSH_KNOWN_HOSTS`) | `scripts/oci_backup_setup.py`, `.github/workflows/deploy-server.yml`, `setup-oci-backup.yml`, `backup-check.yml` |
 | 2026-12-25 | **Phase 236** — `MENU_RECOMMENDATION_RETENTION_DAYS`(오래된 AI 추천 기록 정리, 기본 꺼짐·권장 180·최소 30, 가구별 최근 50개와 좋아요한 추천은 남김) | `server/src/services/retention.rs`, `server/.env.example` |

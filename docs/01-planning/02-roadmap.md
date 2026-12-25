@@ -2930,12 +2930,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] 운영자용 실행 기록 목록을 `id` 순으로(기본 키 사용).
 - [x] **테스트**: 서버 SQLite 629·PostgreSQL 629(7개 추가)·clippy(1.101 포함), 워커 `pytest` 696개(22개 추가)·`ruff`.
 
+### Phase 244: 추천 실행 기록 조회 스크립트 (운영)
+2026-12-26 Phase 242 의 기록을 운영자가 터미널에서 보는 도구. 서버 변경 없음.
+- [x] **`scripts/fetch_menu_traces.py`**: 최근 목록(`--limit`, `--failed-only`, `--stages`)과 한 건 상세(`--id`), 원문(`--json`). 한 줄 요약(상태·경로·전체 시간·메뉴 수·재고 수·호출 수·오류 코드)과 단계별 시간 막대, 워커 노드별 시간, fast 로 넘어간 이유 코드. 시각은 KST. 기록이 없거나 형식이 다른 행도 멈추지 않고 표시.
+  - 키는 진단 수신함과 같음(`FRIDGE_INBOX_KEY` 또는 `diagnostics_local/.env.local`). 키는 출력·오류 문구에 나오지 않음(테스트로 고정). 리디렉션을 따라가지 않고, localhost 가 아닌 `http://` 는 거부.
+- [x] **테스트**: 스크립트 `pytest` 131개(19개 추가, 로컬 가짜 서버). 실제 서버로는 실행해 보지 않음.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-26**: **Phase 244 구현** — 추천 실행 기록 조회 스크립트 `scripts/fetch_menu_traces.py`. (`scripts/fetch_menu_traces.py`, `scripts/tests/test_fetch_menu_traces.py`)
 - **2026-12-25**: **Phase 243 구현** — 서버·워커 공통 계산 7종을 같은 표로 고정하고 차이 4건을 맞춤, 가입 시 비밀번호 해시를 잠금 밖으로. (`server/tests/fixtures/phase243_cases.json`, `server/src/routes/auth.rs`, `server/src/ai/menu_history.rs`, `legacy/fastapi-server/app/services/rust_text.py`, `ingredient_match.py`, `menu_graph.py`)
 - **2026-12-25**: **Phase 242 구현** — 추천 한 건의 실행 기록(`trace_json`, 숫자·코드만)을 저장하고 운영자 전용으로 조회(`/api/v1/diagnostics/menu-recommendations/{id}/trace`). 마이그레이션 `0022_add_menu_rec_trace`. (`server/src/ai/trace.rs`, `agent.rs`, `routes/menu_recommendations.rs`, `routes/diagnostics/menu_trace.rs`)
 - **2026-12-25**: **Phase 241 구현** — DB 대기 시간 제한과 503 `DB_BUSY`, 느린 요청 기록(`SLOW_REQUEST_LOG_MS`)과 요청 번호가 붙는 로그, 워커의 시간 초과 호출 사용량 집계와 실행 기록(`trace`). (`server/src/db/mod.rs`, `error.rs`, `lib.rs`, `jobs.rs`, `routes/media.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `ai_quota.py`, `worker.py`)
