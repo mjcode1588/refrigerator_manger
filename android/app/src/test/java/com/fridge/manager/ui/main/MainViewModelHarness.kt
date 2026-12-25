@@ -82,10 +82,16 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
  * - 경로는 `/api/v1` 뒤 부분(쿼리 제외)을 정규식 전체 일치로 본다. 나중에 넣은 경로가 먼저 쓰인다(기본 경로를 덮어씀).
  *   어느 경로에도 맞지 않으면 `404 {}`.
  * - 뷰모델의 `WhileSubscribed` 흐름(`activeItems`·`shoppingItems` 등)은 화면이 모으고 있어야 `.value` 가 채워진다.
- *   [vm] 을 만들 때 화면 대신 모아 둔다.
+ *   [vm] 을 만들 때 화면 대신 모아 둔다. `MainViewModelHarness(collectFlows = false)` 면 모으지 않는다(Phase 236).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class MainViewModelHarness {
+class MainViewModelHarness(
+    /**
+     * Phase 236: `false` 면 뷰모델의 `WhileSubscribed` 흐름을 모으지 않는다(화면이 그 흐름을 보고 있지 않은 상황 —
+     * `.value` 가 처음 값(빈 목록·`null`)에 머문다). 동작이 `.value` 에 기대지 않는지 확인할 때 쓴다.
+     */
+    private val collectFlows: Boolean = true,
+) {
 
     /** 받은 요청 하나(본문은 받은 때 읽어 둔다 — `RecordedRequest.body` 는 한 번 읽으면 비워진다). */
     data class Recorded(
@@ -242,7 +248,7 @@ class MainViewModelHarness {
             created.categories,
             created.flatLocations,
             created.locationTree,
-        ).forEach { flow -> collectScope.launch { flow.collect { } } }
+        ).forEach { flow -> if (collectFlows) collectScope.launch { flow.collect { } } }
         created
     }
 

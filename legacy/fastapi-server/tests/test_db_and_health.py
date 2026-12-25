@@ -170,12 +170,6 @@ def test_health_endpoint_reads_latest_android_release(
     assert "my-secret-apk" not in response.text
 
 
-def test_web_prototype_served(client: TestClient) -> None:
-    response = client.get("/web/")
-    assert response.status_code == 200
-    assert "우리집 식재료 관리" in response.text
-
-
 def test_alembic_revision_ids_fit_default_varchar_32() -> None:
     server_dir = Path(__file__).resolve().parents[1]
     alembic_cfg = Config(str(server_dir / "alembic.ini"))

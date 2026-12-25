@@ -494,6 +494,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 236** — `MENU_RECOMMENDATION_RETENTION_DAYS`(오래된 AI 추천 기록 정리, 기본 꺼짐·권장 180·최소 30, 가구별 최근 50개와 좋아요한 추천은 남김) | `server/src/services/retention.rs`, `server/.env.example` |
 | 2026-12-25 | **Phase 233** — 6.15 서비스 상태 매일 확인(컨테이너·API 응답·인증서·디스크) | `scripts/check_health.sh`, `.github/workflows/backup-check.yml` |
 | 2026-12-25 | **Phase 210** — 6.14 사진 백업 보완: 로컬 DB 없는 VM 에서도 실행, 버킷 `media/` 30일 보관 규칙, 7일마다 다시 올리기 | `scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py` |
 | 2026-12-25 | **Phase 207** — 6.14 올린 사진 백업·복원(매일 DB 백업 뒤, 바뀌었을 때만 묶음·원격 `media/`) | `scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh` |

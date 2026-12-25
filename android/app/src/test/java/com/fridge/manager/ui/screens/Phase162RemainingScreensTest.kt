@@ -33,6 +33,7 @@ import com.fridge.manager.ui.main.AddLotEntryPolicy
 import com.fridge.manager.ui.main.ExpiryDatePicker
 import com.fridge.manager.ui.main.InviteCodeInput
 import com.fridge.manager.ui.main.ItemDeleteText
+import com.fridge.manager.ui.main.NotificationHourOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -206,6 +207,7 @@ class Phase162RemainingScreensTest(private val fontScale: Float) {
         onOpenMembers: () -> Unit = {},
         onOpenAvoid: () -> Unit = {},
         onOpenPassword: () -> Unit = {},
+        onUpdateNotification: ((NotificationSettings) -> NotificationSettings) -> Unit = {},
     ) {
         rule.setScaledContent(fontScale) {
             FamilyAndSettingsScreen(
@@ -223,7 +225,7 @@ class Phase162RemainingScreensTest(private val fontScale: Float) {
                 diagnosticLogs = emptyList(),
                 notificationSettings = NotificationSettings(enabled = true, alertDays = 3, hour = 9, minute = 0),
                 onGenerateInvite = {},
-                onUpdateNotificationSettings = {},
+                onUpdateNotificationSettings = onUpdateNotification,
                 onUpdateLocationSettings = { _, _, _ -> },
                 onUpdateProfile = { _, _, _ -> },
                 onCreateCategory = { _, _, _ -> },
@@ -283,6 +285,27 @@ class Phase162RemainingScreensTest(private val fontScale: Float) {
         // 프로필 줄: 가구 이름 · 인원
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("전체"))
         rule.assertTextsFit("엄마", "방장")
+    }
+
+    // Phase 236: 알림 시각 칩 6개(7·8·9·12·18·20시)가 큰 글씨·360dp 에서도 줄을 넘겨 화면 폭 안에 보이고 눌린다
+    @Test
+    fun settings_notificationSheetOffersSixHoursInsideScreenWidth() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        var settings = NotificationSettings(enabled = true, alertDays = 3, hour = 9, minute = 30)
+        setSettings(memberCount = 3, avoidCount = 2, onUpdateNotification = { change -> settings = change(settings) })
+
+        assertSettingsRow("유통기한 알림", "오전 9시 · D-3").performClick()
+        rule.waitForIdle()
+
+        assertEquals(listOf(7, 8, 9, 12, 18, 20), NotificationHourOptions.ALL.map { it.hour })
+        NotificationHourOptions.ALL.forEach { option ->
+            val chip = rule.onNode(hasText(option.label) and hasClickAction())
+            chip.performScrollTo().assertIsDisplayed().assertInsideScreenWidth()
+            rule.onNodeWithText(option.label, useUnmergedTree = true).assertTextFits()
+            chip.performClick()
+            assertEquals(option.hour, settings.hour)
+            assertEquals(0, settings.minute)
+        }
     }
 
     @Test

@@ -2846,12 +2846,26 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 남음: 가구를 바꾸기 직전 0.6초 안에 고친 스타일은 저장되지 않음, 단위가 빈 품목의 소비 문구가 두 목록에서 다름(`1 소비`/`1개 소비`).
 - [x] **테스트**: `Phase235PoliciesTest` 16개, 조건 시트 화면 테스트(글자 크기별), `testDebugUnitTest` 1177개. 실기기로는 확인 못 함.
 
+### Phase 236: 화면 구독에 기대던 판단 고침, 연달아 누름 안내, 알림 시각, 추천 기록 정리(기본 꺼짐) (Android·서버)
+2026-12-25 Phase 234 테스트에서 확인된 약점과 네 번째 조사의 남은 항목. 앱과 서버를 에이전트 둘이 동시에 구현.
+- [x] **ViewModel 이 화면이 구독 중인 목록 값으로 판단하던 곳 (Android)**
+  - 결과: `shoppingItems.value`·`activeItems.value` 는 화면이 보고 있을 때만 채워지는 값(`WhileSubscribed`)이라, 비어 있거나 낡았으면 잘못 판단했음. 저장소에서 한 번 읽도록 바꿈 — 장보기 중복 확인(같은 품목이 두 줄), 장보기 품목 수정(보낼 값 결정), 산 물건을 냉장고로 옮길 때(등록 기록·오류 품목 이름), 메뉴 요청의 고른 재료(조용히 빠짐), 먹음·버림 뒤 `다시 담기` 안내.
+  - 그대로 둠: 분류·위치 순서 바꾸기(목록에 없을 때의 대체 값이 있고 그 화면에서만 쓰임), 사진 다시 쓰기 판단(빈 값이 안전한 쪽).
+- [x] **먹었어요를 처리 중에 다시 누르면 안내 (Android)**: 지금까지 아무 반응 없이 무시. `앞의 요청을 처리하고 있어요. 잠시만요.`를 처리 한 번에 한 번만 표시(수량은 그대로 한 번만 빠짐).
+- [x] **알림 시각에 오전 7시·오후 8시 추가 (Android)**: 7·8·9·정오·18·20시. 알림 시각은 기기에만 저장(서버 전송 없음), 스케줄러는 임의 시각을 받음.
+- [x] **오래된 AI 추천 기록 정리 — 기본은 꺼짐 (서버)**
+  - 결과: `menu_recommendations` 는 지워지지 않고 쌓임(가장 큰 행). `MENU_RECOMMENDATION_RETENTION_DAYS` 를 주면(권장 180, 최소 30으로 보정) 끝난(SUCCEEDED·FAILED) 기록 중 기간이 지난 것을 500행씩 정리. 운영 데이터를 지우는 일이라 **기본값은 0(끔)** 으로 두고 운영자가 켬.
+  - 남기는 것: 처리 중인 기록, 가구별 최근 50개(앱이 목록에서 볼 수 있는 최대), `좋아요`가 달린 추천. 추천을 지워도 좋아요·싫어요, 만들었어요, 사용량 기록은 남음(참조만 비움 — 마이그레이션의 `ON DELETE SET NULL`). 마이그레이션 없음.
+- [x] **낡은 테스트 제거 (레거시)**: 저장소에 없는 `legacy/web-proto/` 를 찾던 `test_web_prototype_served`.
+- [x] **테스트**: Android `testDebugUnitTest` 1187개(10개 추가 — 화면 구독 없이 같은 품목을 다시 추가해도 한 번만 생성, 연달아 눌렀을 때 요청 한 번과 안내; 고친 것을 되돌리면 실패함을 확인), 서버 SQLite 579·PostgreSQL 579(6개 추가)·clippy(1.101 포함).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 236 구현** — 화면 구독에 기대던 ViewModel 판단 5곳을 저장소 읽기로, 먹었어요 연달아 누름 안내, 알림 시각 7시·20시, 오래된 추천 기록 정리(`MENU_RECOMMENDATION_RETENTION_DAYS`, 기본 꺼짐). (`MainViewModel.kt`, `Phase236Policies.kt`, `FamilyAndSettingsScreen.kt`, `server/src/services/retention.rs`, `jobs.rs`, `config.rs`)
 - **2026-12-25**: **Phase 235 구현** — 활동·품목 기록에 바뀐 내용 표시, 가입 화면 문구, 오늘 메뉴 스타일 칩과 스타일 기억. (`Phase235Policies.kt`, `FridgeRepository.kt`, `FamilyAndSettingsScreen.kt`, `InventoryScreen.kt`, `AuthOnboardingScreen.kt`, `TodayMenuScreen.kt`, `Phase143Policies.kt`)
 - **2026-12-25**: **Phase 234 구현** — `MainViewModel` 테스트 틀과 테스트 10개, 기기를 켠 직후 다시 사기 목록이 갱신되지 않던 버그 수정. (`MainViewModelHarness.kt`, `MainViewModelHarnessTest.kt`, `MainViewModel.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 233 구현** — CI 가 AI 워커 테스트 전체(609개)를 돌리게 함, 테스트 순서 의존 수정, 매일 점검에 서비스 상태 확인(`scripts/check_health.sh`: 컨테이너·API 응답·인증서·디스크). (`.github/workflows/deploy-server.yml`, `backup-check.yml`, `scripts/check_health.sh`)

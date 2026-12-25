@@ -90,6 +90,17 @@ pub async fn run_cleanup_once(state: &AppState) {
         Ok(_) => {}
         Err(e) => tracing::error!("Menu feedback retention cleanup failed: {e}"),
     }
+    // Phase 236: 보존 기간(기본 180일)이 지난, 끝난 AI 메뉴 추천 기록 (가구별 최근 50개·좋아요한 메뉴의 추천은 남김)
+    match crate::services::retention::cleanup_old_menu_recommendations(
+        &state.db,
+        s.menu_recommendation_retention_days,
+    )
+    .await
+    {
+        Ok(n) if n > 0 => tracing::info!("Cleaned {n} old menu recommendation(s)."),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Menu recommendation retention cleanup failed: {e}"),
+    }
     // Phase 137: 보존 시간이 지난 생성 요청 중복 방지 키 (0 이하면 끔, 500행씩 나눠 삭제)
     match crate::idempotency::cleanup_expired_idempotency_keys(
         &state.db,

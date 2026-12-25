@@ -4,6 +4,8 @@ import android.app.Application
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.json.Json
@@ -163,6 +165,93 @@ class MainViewModelHarnessTest {
         assertEquals("같은 이름을 두 번 만들면 안 된다", 1, h.requests("POST", shoppingPath).size)
         assertEquals(listOf("우유"), vm.shoppingItems.value.map { it.name })
         assertEquals("우유" to alreadyThere, vm.addToShoppingNote.value)
+    }
+
+    // Phase 236: 장보기 목록을 보고 있는 화면이 없어도(`shoppingItems.value` 가 빈 목록) 같은 이름을 두 번 만들지 않는다
+    @Test
+    fun addingTheSameItemToShoppingAgainWithoutAnyCollectorCreatesOnlyOne() {
+        // 흐름을 모으지 않는 도구로 바꾼다(뷰모델은 아직 만들지 않았다)
+        h.close()
+        h = MainViewModelHarness(collectFlows = false)
+        h.seedSession(householdId = hh, userId = 7)
+        val serverList = CopyOnWriteArrayList<String>()
+        val nextId = AtomicInteger(100)
+        h.route("GET", shoppingPath) { h.json(serverList.joinToString(",", "[", "]")) }
+        h.route("POST", shoppingPath) { req ->
+            val name = Json.parseToJsonElement(req.body).jsonObject["name"]!!.jsonPrimitive.content
+            val created = shoppingJson(nextId.getAndIncrement().toLong(), name)
+            serverList += created
+            h.json(created, code = 201)
+        }
+        val item = milk()
+
+        h.onMain { vm.addFoodItemToShopping(item) }
+        h.awaitUntil(what = "first add done") { vm.message.value == "'우유'를 장보기 목록에 추가했어요." }
+        assertEquals(1, h.requests("POST", shoppingPath).size)
+        // 모으는 곳이 없으니 `.value` 는 여전히 비어 있다 — 중복 확인이 이 값에 기대면 둘째도 만들어진다
+        assertEquals(emptyList<Any>(), vm.shoppingItems.value)
+
+        h.onMain { vm.addFoodItemToShopping(item) }
+        val alreadyThere = "'우유'는 이미 장보기 목록에 있어요."
+        h.awaitUntil(what = "second add reports already there") { vm.message.value == alreadyThere }
+
+        assertEquals("같은 이름을 두 번 만들면 안 된다", 1, h.requests("POST", shoppingPath).size)
+        assertEquals("우유" to alreadyThere, vm.addToShoppingNote.value)
+    }
+
+    // Phase 236: 앞의 `먹었어요` 가 처리되는 동안 또 누르면 요청은 하나만 나가고, 안내는 한 번만 뜬다
+    @Test
+    fun secondConsumeTapWhileFirstIsInFlightSendsOnePostAndTellsTheUserOnce() {
+        val release = CountDownLatch(1)
+        h.route("GET", itemsPath) { h.json("[${itemJson(5, "우유", 3.0)}]") }
+        h.route("POST", consumePath) {
+            // 첫 요청이 진행 중인 동안의 화면을 보려고 응답을 붙잡아 둔다
+            release.await(10, TimeUnit.SECONDS)
+            h.json(itemJson(5, "우유", 2.0))
+        }
+        try {
+            h.onMain {
+                vm.consumeItem(5, amount = 1.0)
+                vm.consumeItem(5, amount = 1.0)
+            }
+            h.awaitUntil(what = "busy notice") { vm.message.value == BusyTapNotice.MESSAGE }
+            assertEquals("앞의 요청을 처리하고 있어요. 잠시만요.", vm.message.value)
+            h.awaitUntil(what = "first consume sent") { consumeRequests().size == 1 }
+
+            // 안내를 닫은 뒤 더 눌러도 같은 진행 중 동작에는 다시 띄우지 않는다
+            h.onMain {
+                vm.clearMessage()
+                vm.consumeItem(5, amount = 1.0)
+                vm.consumeItem(5, amount = 1.0)
+            }
+            assertNull("진행 중 동작 하나에 안내는 한 번만", h.onMain { vm.message.value })
+            // 다른 동작(폐기)은 진행 중이어도 안내하지 않는다
+            h.onMain { vm.discardItem(5) }
+            assertNull(h.onMain { vm.message.value })
+        } finally {
+            release.countDown()
+        }
+        h.awaitUntil(what = "first consume done") {
+            vm.message.value == "먹고 남은 양을 기록했습니다." && noItemActionInFlight()
+        }
+        assertEquals("진행 중에 누른 것은 보내지 않는다", 1, consumeRequests().size)
+
+        // 앞 동작이 끝난 뒤의 새 진행 중 동작에서는 다시 알린다
+        val release2 = CountDownLatch(1)
+        h.route("POST", consumePath) {
+            release2.await(10, TimeUnit.SECONDS)
+            h.json(itemJson(5, "우유", 1.0))
+        }
+        try {
+            h.onMain {
+                vm.consumeItem(5, amount = 1.0)
+                vm.consumeItem(5, amount = 1.0)
+            }
+            h.awaitUntil(what = "busy notice again") { vm.message.value == BusyTapNotice.MESSAGE }
+        } finally {
+            release2.countDown()
+        }
+        h.awaitUntil(what = "second consume done") { consumeRequests().size == 2 && noItemActionInFlight() }
     }
 
     // ---- d. AI 메뉴 추천: 이번만 뺄 재료 ----

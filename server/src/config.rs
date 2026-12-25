@@ -187,6 +187,9 @@ settings_struct! {
     feature_request_retention_days: i64 = 365i64,
     // Phase 137: 생성 요청 중복 방지 키(`Idempotency-Key`) 보존 시간(시간, 0 이하면 지우지 않음)
     idempotency_key_retention_hours: i64 = 24i64,
+    // Phase 236: 끝난(SUCCEEDED·FAILED) AI 메뉴 추천 기록 보존 기간(일, 0 이하면 지우지 않음, 최소 30일로 보정)
+    // Phase 236: 기본은 꺼짐(0) — 운영 데이터를 지우는 일이라 운영자가 값을 정해 켠다(권장 180)
+    menu_recommendation_retention_days: i64 = 0i64,
 
     // Phase 129: 앱 전체 동시 처리 요청 상한(넘으면 503 SERVER_BUSY, 0이면 끔). `/health` 는 제외
     server_max_concurrent_requests: usize = 64usize,

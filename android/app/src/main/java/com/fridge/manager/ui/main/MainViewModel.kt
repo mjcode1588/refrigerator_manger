@@ -99,6 +99,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -984,17 +985,50 @@ class MainViewModel @Inject constructor(
         _message.value = ActionRetryPolicy.nonRetryableMessage(text, refreshed)
     }
 
-    /** Phase 138: [key] 가 진행 중이면 무시하고, 아니면 진행 중으로 표시한 채 [block] 을 실행한다. */
-    private fun launchKeyedAction(key: String, block: suspend () -> Unit) {
-        if (!itemActionsInFlight.tryStart(key)) return
+    // Phase 236: 진행 중에 또 누른 `먹었어요` 안내를 동작 하나에 한 번만 띄우기 위한 기억
+    private val busyTapNotice = BusyTapNotice()
+
+    /** Phase 236: 진행 중이라 무시한 누름을 한 번만 알린다([noticeKey] 의 동작이 끝나면 다시 알릴 수 있다). */
+    private fun notifyBusyTapOnce(noticeKey: String) {
+        if (busyTapNotice.shouldNotify(noticeKey)) _message.value = BusyTapNotice.MESSAGE
+    }
+
+    /**
+     * Phase 138: [key] 가 진행 중이면 무시하고, 아니면 진행 중으로 표시한 채 [block] 을 실행한다.
+     * Phase 236: [notifyWhenBusy] 면(`먹었어요`) 무시할 때 `앞의 요청을 처리하고 있어요` 를 한 번 알린다.
+     */
+    private fun launchKeyedAction(key: String, notifyWhenBusy: Boolean = false, block: suspend () -> Unit) {
+        if (!itemActionsInFlight.tryStart(key)) {
+            if (notifyWhenBusy) notifyBusyTapOnce(key)
+            return
+        }
         viewModelScope.launch {
             try {
                 block()
             } finally {
                 itemActionsInFlight.finish(key)
+                // Phase 236: 이 동작이 끝났으니 다음 진행 중 동작에서는 다시 알릴 수 있다
+                busyTapNotice.clear(key)
             }
         }
     }
+
+    /**
+     * Phase 236: 지금 가구의 장보기 목록을 저장소에서 바로 읽는다. `shoppingItems.value` 는 화면이 모으고 있을 때만
+     * 채워져(`WhileSubscribed`) 동작의 판단에 쓰면 빈 목록·오래된 목록으로 잘못 처리할 수 있다.
+     */
+    private suspend fun shoppingItemsNow(hhId: Long): List<ShoppingItem> = repository.observeShoppingItems(hhId).first()
+
+    /** Phase 236: [shoppingItemsNow] 와 같은 이유로 사용 중(ACTIVE) 품목을 저장소에서 바로 읽는다. */
+    private suspend fun activeItemsNow(hhId: Long): List<FoodItem> = repository.observeActiveItems(hhId).first()
+
+    /**
+     * Phase 236: `다시 담기` 안내에 쓸 품목. 화면이 모으는 중이면 그 목록에서(임박 표시가 화면과 같음), 모으는 곳이 없어
+     * 비었거나 다른 가구 것이면 저장소에서 바로 읽는다.
+     */
+    private suspend fun activeItemNow(hhId: Long, itemId: Long): FoodItem? =
+        activeItemsSnapshot.value?.takeIf { it.householdId == hhId }?.items?.find { it.id == itemId }
+            ?: runCatchingCancellable { activeItemsNow(hhId) }.getOrNull()?.find { it.id == itemId }
 
     fun showMessage(text: String) {
         _message.value = text
@@ -2627,7 +2661,8 @@ class MainViewModel @Inject constructor(
         // Phase 228: 누를 때마다 새 중복 방지 키(같은 내용으로 일부러 두 번 눌러도 두 번 빠진다). 이 한 번의 요청이
         // 전송 단계에서 다시 나가도(토큰 갱신 뒤 재전송·연결 재시도) 같은 키라 서버가 한 번만 뺀다. `다시 시도` 도 새 키.
         val idempotencyKey = ConsumeActionKeys.newActionKey()
-        launchKeyedAction(ItemActionKeys.item(itemId)) {
+        // Phase 236: 앞의 요청이 진행 중이면 조용히 무시하지 않고 한 번 알린다
+        launchKeyedAction(ItemActionKeys.item(itemId), notifyWhenBusy = true) {
             consumeItemNow(itemId, amount, remainingQuantity, note, idempotencyKey)
         }
     }
@@ -2641,7 +2676,8 @@ class MainViewModel @Inject constructor(
         idempotencyKey: String?,
     ) {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return
-        val targetItem = activeItems.value.find { it.id == itemId }
+        // Phase 236: 화면이 모으지 않아도 `다시 담기` 안내가 빠지지 않게 저장소에서도 찾는다
+        val targetItem = activeItemNow(hhId, itemId)
         runCatchingCancellable {
             repository.consumeItem(
                 householdId = hhId,
@@ -2693,7 +2729,8 @@ class MainViewModel @Inject constructor(
 
     private suspend fun discardItemNow(itemId: Long) {
         val hhId = tokenStorage.getCurrentHouseholdId() ?: return
-        val targetItem = activeItems.value.find { it.id == itemId }
+        // Phase 236: 화면이 모으지 않아도 `다시 담기` 안내가 빠지지 않게 저장소에서도 찾는다
+        val targetItem = activeItemNow(hhId, itemId)
         runCatchingCancellable {
             repository.discardItem(hhId, itemId)
         }.onSuccess {
@@ -2739,7 +2776,11 @@ class MainViewModel @Inject constructor(
             return
         }
         val busyKey = lotId?.let { LotActionKeys.lot(itemId, it) }
-        if (busyKey != null && !lotActionsInFlight.tryStart(busyKey)) return
+        if (busyKey != null && !lotActionsInFlight.tryStart(busyKey)) {
+            // Phase 236: 같은 묶음의 `먹었어요` 가 진행 중이면 조용히 무시하지 않고 한 번 알린다
+            if (isConsume) notifyBusyTapOnce(busyKey)
+            return
+        }
         val token = if (saveKey != null) {
             saveRequests.tryStart(saveKey) ?: run {
                 busyKey?.let(lotActionsInFlight::finish)
@@ -2756,6 +2797,8 @@ class MainViewModel @Inject constructor(
                 if (!released) {
                     released = true
                     busyKey?.let(lotActionsInFlight::finish)
+                    // Phase 236: 이 묶음 동작이 끝났으니 다음 진행 중 동작에서는 다시 알릴 수 있다
+                    busyKey?.let(busyTapNotice::clear)
                 }
             }
             val report: (String?) -> Unit = { error ->
@@ -2771,7 +2814,8 @@ class MainViewModel @Inject constructor(
                     report(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
                     return@launch
                 }
-                val targetItem = activeItems.value.find { it.id == itemId }
+                // Phase 236: 화면이 모으지 않아도 `다시 담기` 안내가 빠지지 않게 저장소에서도 찾는다
+                val targetItem = activeItemNow(hhId, itemId)
                 val result = try {
                     runCatchingCancellable { action(hhId) }
                 } finally {
@@ -3016,9 +3060,11 @@ class MainViewModel @Inject constructor(
 
     private suspend fun addToShoppingLocked(hhId: Long, name: String, category: String, unit: String) {
         val normalizedName = name.trim()
-        val alreadyExists = shoppingItems.value.any {
-            !it.isPurchased && it.name.trim().equals(normalizedName, ignoreCase = true)
-        }
+        // Phase 236: 화면이 모으고 있을 때만 채워지는 `shoppingItems.value` 대신, 차례를 잡은 뒤 이 가구의 목록을
+        // 저장소에서 바로 읽어 확인한다(모으는 곳이 없으면 빈 목록이라 같은 이름이 두 번 만들어지던 문제).
+        // 읽지 못하면 이전처럼 없는 것으로 보고 서버 요청으로 넘어간다.
+        val current = runCatchingCancellable { shoppingItemsNow(hhId) }.getOrDefault(emptyList())
+        val alreadyExists = ShoppingDuplicateCheck.exists(current, normalizedName)
         // Phase 220: 품목 상세 창은 화면 아래 안내(스낵바)를 가린다. 결과를 창 안에도 보이게 남긴다
         fun report(text: String?) {
             if (text != null) _addToShoppingNote.value = normalizedName to text
@@ -3212,7 +3258,9 @@ class MainViewModel @Inject constructor(
             return@launchSave
         }
         if (offlineBlocked(report)) return@launchSave
-        val latest = shoppingItems.value.find { it.id == itemId }?.let(ShoppingEditFields::fromItem)
+        // Phase 236: 어떤 칸을 보낼지 정하는 최신 값은 저장소에서 바로 읽는다(`shoppingItems.value` 는 모으는 곳이 없으면 빔)
+        val latest = runCatchingCancellable { shoppingItemsNow(hhId) }.getOrNull()
+            ?.find { it.id == itemId }?.let(ShoppingEditFields::fromItem)
         val request = ShoppingItemUpdate.build(initial = initial, edited = edited, latest = latest)
         if (ShoppingItemUpdate.hasNoChanges(request)) {
             report(null)
@@ -3291,8 +3339,10 @@ class MainViewModel @Inject constructor(
         val hhId = tokenStorage.getCurrentHouseholdId()
             ?: return ShoppingMoveOutcome.failure(ItemEditSaveOutcome.NO_HOUSEHOLD_MESSAGE)
         // 오류의 품목 이름을 찾도록 보내기 전 이름을 기억한다(앞 묶음이 성공하면 목록에서 빠짐)
-        val namesById = shoppingItems.value.associate { it.id to it.name }
-        val shoppingById = shoppingItems.value.associateBy { it.id }
+        // Phase 236: 등록 기록에 남길 항목이라 저장소에서 바로 읽는다(`shoppingItems.value` 는 모으는 곳이 없으면 빔)
+        val shoppingNow = runCatchingCancellable { shoppingItemsNow(hhId) }.getOrDefault(emptyList())
+        val namesById = shoppingNow.associate { it.id to it.name }
+        val shoppingById = shoppingNow.associateBy { it.id }
         // Phase 138: 시간 초과 뒤 다시 보낸 묶음이 이미 옮겨졌으면(`409 SHOPPING_ITEM_ALREADY_MOVED`) 넣은 것으로 보고 다음 묶음을 보낸다
         // Phase 139: 서버는 그 묶음 전체를 되돌리므로 장보기 목록을 다시 받아 실제로 사라진 항목만 옮긴 것으로 센다.
         // 남은 항목이 있으면 거기서 멈추고 실패로 안내한다(시트는 열어 둠).
@@ -3539,7 +3589,9 @@ class MainViewModel @Inject constructor(
         val startedMs = System.currentTimeMillis()
         _menuGenerationStartedAtMs.value = startedMs
         // 요청 직전 현재 보유(ACTIVE) 품목 기준으로 선택 ID 정규화 (중복·소진 품목·30개 초과 제거)
-        val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems.value)
+        // Phase 236: `activeItems.value` 는 모으는 화면이 없으면 비어 고른 재료가 모두 빠진다 — 저장소에서 바로 읽는다
+        val activeNow = runCatchingCancellable { activeItemsNow(hhId) }.getOrDefault(activeItems.value)
+        val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeNow)
         // Phase 138: 새 추천 요청(`POST`)을 보내는 중인지 — 끊기거나 시간 초과되면 서버에 만들어진 작업을 찾아 이어서 확인한다
         var postInFlight = false
         var recoveredRecommendationId: Long? = null

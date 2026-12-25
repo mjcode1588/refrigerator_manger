@@ -86,6 +86,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.clipboard.copySensitiveText
 import com.fridge.manager.ui.main.LocationSettingsChanges
+import com.fridge.manager.ui.main.NotificationHourOptions
 import com.fridge.manager.ui.main.SensitiveClipPolicy
 import com.fridge.manager.core.datastore.NotificationSettings
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
@@ -1011,7 +1012,8 @@ fun FamilyAndSettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            listOf(8 to "오전 8시", 9 to "오전 9시", 12 to "정오", 18 to "오후 6시").forEach { (hour, label) ->
+                            // Phase 236: 오전 7시·오후 8시를 더했다(칩이 늘어도 FlowRow 가 다음 줄로 넘긴다)
+                            NotificationHourOptions.ALL.forEach { (hour, label) ->
                                 FilterChip(
                                     selected = notificationSettings.hour == hour,
                                     onClick = {
