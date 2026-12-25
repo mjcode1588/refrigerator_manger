@@ -96,6 +96,7 @@ sequenceDiagram
 ---
 
 ## 변경 이력
+- **2026-12-25**: Phase 236 반영 — 알림 시각에 오전 7시·오후 8시 추가(7·8·9·정오·18·20시)(`FamilyAndSettingsScreen.kt`, `Phase236Policies.kt`).
 - **2026-12-25**: Phase 214 반영 — 품목이 둘 이상인 알림을 펼치면 품목별 줄(기한이 빠른 순 5줄, 넘으면 `외 N개`). 잠금 화면 공개 버전은 그대로(`ExpiryNotificationText.kt`, `NotificationHelper.kt`).
 - **2026-12-24**: Phase 205 반영 — 알림 작업이 동기화를 기다리는 사이 가구가 바뀌었거나 세션이 끝났으면 알리지 않음, 알림 예약을 차례로 처리(`ExpiryCheckWorker.kt`, `Phase154Policies.kt`, `MainViewModel.kt`).
 - **2026-12-24**: Phase 188 반영 — 알림으로 `임박` 목록을 여는 요청 번호를 시각으로 만들어, 앱이 꺼졌다 다시 만들어져도 새 알림이 필터를 켬(`ExpiryNotificationLaunch.kt`).
