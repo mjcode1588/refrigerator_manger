@@ -101,4 +101,16 @@ class Phase208PoliciesTest {
         assertEquals(false, DiscardedNamesSummary.canShow(listOf(" ")))
         assertEquals(true, DiscardedNamesSummary.canShow(listOf("두부")))
     }
+
+    /** Phase 213 */
+    @Test
+    fun `recently consumed is reloaded for another household or after five minutes`() {
+        assertEquals("recent", BuyAgainChips.SERVER_SORT)
+        assertEquals(true, BuyAgainChips.shouldReload(null, 0L, 7L, 1_000L))
+        assertEquals(false, BuyAgainChips.shouldReload(7L, 1_000L, 7L, 60_000L))
+        assertEquals(true, BuyAgainChips.shouldReload(8L, 1_000L, 7L, 60_000L))
+        assertEquals(true, BuyAgainChips.shouldReload(7L, 1_000L, 7L, 1_000L + BuyAgainChips.RELOAD_AFTER_MS))
+        // 기기를 다시 켜 시계가 처음부터 시작했으면 다시 받는다
+        assertEquals(true, BuyAgainChips.shouldReload(7L, 900_000L, 7L, 10L))
+    }
 }

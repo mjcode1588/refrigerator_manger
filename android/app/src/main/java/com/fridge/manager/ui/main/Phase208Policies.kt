@@ -95,6 +95,15 @@ object BuyAgainChips {
     const val TITLE = "최근 다 먹은 것"
     const val MAX = 8
 
+    /** Phase 213: 서버 정렬 — 수정 시각 최근 순(다 먹은 시각과 거의 같다). */
+    const val SERVER_SORT = "recent"
+
+    /** Phase 213: 탭을 오갈 때마다 500개를 다시 받지 않게, 같은 가구 것을 받은 지 이만큼 안 됐으면 건너뛴다. */
+    const val RELOAD_AFTER_MS = 5 * 60 * 1000L
+
+    fun shouldReload(loadedHouseholdId: Long?, loadedAtMs: Long, householdId: Long, nowMs: Long): Boolean =
+        loadedHouseholdId != householdId || nowMs - loadedAtMs >= RELOAD_AFTER_MS || nowMs < loadedAtMs
+
     /** [consumed]: 최근에 끝난 순서. */
     fun pick(
         consumed: List<BuyAgainEntry>,
@@ -113,7 +122,7 @@ object BuyAgainChips {
         return out
     }
 
-    fun chipDescription(name: String): String = "$name 장보기에 추가"
+    const val CLICK_LABEL = "장보기에 추가"
 }
 
 /**

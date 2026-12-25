@@ -2843,7 +2843,9 @@ class MainViewModel @Inject constructor(
 
     // Phase 210: 상세 창의 `장보기에 추가`는 계속 눌러 볼 수 있다. 저장한 뒤 목록을 다시 받기 전에 또 누르면
     // 같은 이름 확인을 통과해 두 줄이 생기므로, 다시 받을 때까지 한 번에 하나만 처리한다.
-    private val addToShoppingFlag = InFlightFlag()
+    // Phase 213: 건너뛰지 않고 차례로 처리한다(칩 두 개를 연달아 눌러도 둘 다 담김). 앞의 것이 목록을 다시 받은 뒤
+    // 다음 것이 같은 이름 확인을 하므로 두 줄이 생기지 않는다.
+    private val addToShoppingMutex = Mutex()
 
     fun addFoodItemToShopping(item: FoodItem) = addToShoppingByName(item.name, item.category, item.unit)
 
@@ -2851,6 +2853,7 @@ class MainViewModel @Inject constructor(
     private val _recentlyConsumed = MutableStateFlow<Pair<Long, List<BuyAgainEntry>>?>(null)
     val recentlyConsumed: StateFlow<Pair<Long, List<BuyAgainEntry>>?> = _recentlyConsumed.asStateFlow()
     private val recentlyConsumedFlag = InFlightFlag()
+    private var recentlyConsumedLoadedAtMs = 0L
 
     /** 장보기 탭을 열 때 부른다. 실패는 조용히 넘긴다(칩이 안 보일 뿐). */
     fun loadRecentlyConsumed() {
@@ -2859,8 +2862,17 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (!BuyAgainChips.shouldReload(_recentlyConsumed.value?.first, recentlyConsumedLoadedAtMs, hhId, now)) {
+                    return@launch
+                }
                 runCatchingCancellable { repository.getRecentlyConsumed(hhId) }
-                    .onSuccess { if (isCurrentHousehold(hhId)) _recentlyConsumed.value = hhId to it }
+                    .onSuccess {
+                        if (isCurrentHousehold(hhId)) {
+                            _recentlyConsumed.value = hhId to it
+                            recentlyConsumedLoadedAtMs = now
+                        }
+                    }
             } finally {
                 recentlyConsumedFlag.finish()
             }
@@ -2870,12 +2882,7 @@ class MainViewModel @Inject constructor(
     fun addBuyAgainToShopping(entry: BuyAgainEntry) = addToShoppingByName(entry.name, entry.category, entry.unit)
 
     private fun addToShoppingByName(name: String, category: String, unit: String) = viewModelScope.launch {
-        if (!addToShoppingFlag.tryStart()) return@launch
-        try {
-            addToShoppingLocked(name, category, unit)
-        } finally {
-            addToShoppingFlag.finish()
-        }
+        addToShoppingMutex.withLock { addToShoppingLocked(name, category, unit) }
     }
 
     private suspend fun addToShoppingLocked(name: String, category: String, unit: String) {

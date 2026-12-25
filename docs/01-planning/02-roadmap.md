@@ -2609,12 +2609,26 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite 532·PostgreSQL 532(`inventory_hardening` 보강)·clippy(1.101 포함), Android `testDebugUnitTest` 1104개(1개 추가). 실기기 확인 못 함.
 - 그대로인 것: 묶음 일부만 폐기한 것은 통계에 세지 않음(기존 규칙, `06-item-lots.md`).
 
+### Phase 213: Phase 210~212 재검토 보완 (Android·운영)
+2026-12-25 Phase 210~212 재검토. 실제 버그 1건과 보완 4건(백업 스크립트의 셸 동작·통계 응답 호환·가구 범위는 문제없음).
+- [x] **`최근 다 먹은 것` 칩이 최근 순이 아니던 버그**
+  - 결과: 서버는 최근에 끝난 500개를 고른 뒤 `sort` 값으로 다시 늘어놓는데, 앱이 기본값 `expiry` 로 받아 앞의 8개가 유통기한이 가장 오래된(몇 달 전에 먹은) 것이었음. `sort=recent` 로 받도록 고침.
+- [x] **칩을 연달아 누르면 두 번째가 조용히 무시되던 문제**
+  - 결과: 저장 → 목록 다시 받기 동안의 누름을 건너뛰었음. 건너뛰지 않고 차례로 처리(`Mutex`) — 둘 다 담기고, 같은 이름 확인은 앞의 것이 끝난 뒤라 두 줄이 생기지 않음. 상세 창 `장보기에 추가`도 같음.
+- [x] **장보기 탭을 열 때마다 500개를 다시 받던 것**: 같은 가구 것을 받은 지 5분이 안 됐으면 건너뜀. 가구가 바뀌거나 목록을 읽은 뒤에도 다시 확인.
+- [x] **칩 다듬기**: 긴 이름은 200dp 에서 줄임(가로 목록은 폭 제한이 없어 줄어들지 않았음), TalkBack 이 버튼으로 읽고 이름을 두 번 읽지 않게.
+- [x] **VM 밖 백업 설정 워크플로가 `backup_media.sh` 도 갱신**
+  - 결과: 설정 워크플로는 백업 스크립트 몇 개만 main 기준으로 갱신하는데 `backup_media.sh` 가 빠져 있었음. `media/` 30일 삭제 규칙만 들어가고 VM 의 스크립트가 "7일마다 다시 올리기" 이전 것이면, 사진이 30일 동안 그대로일 때 유일한 원격 복사본이 지워짐.
+- [x] **테스트**: Android `testDebugUnitTest` 1105개(1개 추가), 워크플로 YAML 파싱. 실기기 확인 못 함.
+- 그대로 둔 것: 활동 이력에서 새 기록이 정확히 20건일 때도 다시 시작함(이어져 있는지 확인할 방법이 없어 안전한 쪽).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 213 구현** — `최근 다 먹은 것` 칩을 최근 순으로(서버 `sort=recent`), 연달아 누른 추가를 차례로 처리, 5분 안의 다시 받기 생략, 설정 워크플로가 `backup_media.sh` 갱신. (`FridgeRepository.kt`, `MainViewModel.kt`, `ShoppingListScreen.kt`, `setup-oci-backup.yml`)
 - **2026-12-25**: **Phase 212 구현** — 월간 통계 카드에서 폐기한 품목 보기(서버 통계 응답 `discarded_items`, 앱 `무엇을 버렸는지 보기`). (`server/src/routes/items.rs`, `MonthlyReportCard.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 211 구현** — 장보기 탭 `최근 다 먹은 것` 칩(눌러서 장보기에 다시 담기). (`ShoppingListScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 210 구현** — 사진 백업 보완(로컬 DB 없는 VM, 원격 `media/` 30일 보관 규칙·7일마다 다시 올리기, 목록 읽기 실패), 활동 이력의 빈 구간, `장보기에 추가` 중복. (`scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py`, `MainViewModel.kt`, `Phase208Policies.kt`)

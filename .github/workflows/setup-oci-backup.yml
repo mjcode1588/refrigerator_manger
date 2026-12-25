@@ -97,7 +97,8 @@ jobs:
 
           # 1) 백업 관련 스크립트만 main 기준으로 갱신 (다음 서버 배포의 reset --hard 와 충돌 없음)
           git fetch -q origin main
-          git checkout origin/main -- scripts/backup_db.sh scripts/upload_backup_oci.sh scripts/verify_backup.sh scripts/oci_backup_setup.py
+          # Phase 213: backup_media.sh 도 함께 — 여기서 넣는 media/ 30일 삭제 규칙은 "그대로여도 7일마다 다시 올리기"와 짝이다
+          git checkout origin/main -- scripts/backup_db.sh scripts/backup_media.sh scripts/upload_backup_oci.sh scripts/verify_backup.sh scripts/oci_backup_setup.py
 
           SVC_USER=$(systemctl show -p User --value fridge-db-backup.service 2>/dev/null || true)
           if [ -z "$SVC_USER" ] || ! systemctl is-enabled -q fridge-db-backup.timer 2>/dev/null; then

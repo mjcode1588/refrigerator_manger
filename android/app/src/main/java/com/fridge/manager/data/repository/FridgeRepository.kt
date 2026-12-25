@@ -1,5 +1,6 @@
 package com.fridge.manager.data.repository
 
+import com.fridge.manager.ui.main.BuyAgainChips
 import com.fridge.manager.ui.main.BuyAgainEntry
 import com.fridge.manager.core.network.ActivityLogDto
 import com.fridge.manager.ui.main.ActivityHistory
@@ -1136,9 +1137,13 @@ class FridgeRepository @Inject constructor(
     suspend fun getActivities(householdId: Long): List<ActivityLogItem> =
         toActivityLogItems(apiService.getActivities(householdId).items)
 
-    /** Phase 211: 최근에 다 먹은 품목(끝난 시각 최근 순, 서버가 최대 500개). 저장하지 않고 그때그때 받는다. */
+    /**
+     * Phase 211: 최근에 다 먹은 품목(서버가 최근에 끝난 500개까지). 저장하지 않고 그때그때 받는다.
+     * Phase 213: `sort=recent`(수정 시각 최근 순)로 받는다. 기본값 `expiry` 는 받은 것을 유통기한 순으로 다시
+     * 늘어놓아, 앞의 8개가 "최근"이 아니라 기한이 가장 오래된 것이 됐다.
+     */
     suspend fun getRecentlyConsumed(householdId: Long): List<BuyAgainEntry> =
-        apiService.getItems(householdId, status = "CONSUMED").map { BuyAgainEntry(it.name, it.category, it.unit) }
+        apiService.getItems(householdId, status = "CONSUMED", sort = BuyAgainChips.SERVER_SORT).map { BuyAgainEntry(it.name, it.category, it.unit) }
 
     /** Phase 209: [cursor] 보다 오래된 활동 기록 한 쪽과, 더 있으면 다음 cursor(없으면 `null`). */
     suspend fun getOlderActivities(householdId: Long, cursor: Long): Pair<List<ActivityLogItem>, Long?> {

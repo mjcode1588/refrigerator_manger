@@ -240,7 +240,7 @@ fun ShoppingListScreen(
     // Phase 113: 빠른 추가는 성공했을 때만 입력을 비운다. 실패하면 입력을 두고 입력칸 아래에 이유를 보여 준다
     var quickAddError by rememberSaveable { mutableStateOf<String?>(null) }
     // Phase 211
-    LaunchedEffect(Unit) { onLoadBuyAgain() }
+    LaunchedEffect(householdName, loadedItemIds != null) { onLoadBuyAgain() }
     val buyAgainChips = remember(recentlyConsumed, activeItems, items) {
         BuyAgainChips.pick(
             consumed = recentlyConsumed,
@@ -546,8 +546,10 @@ fun ShoppingListScreen(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable(onClickLabel = "장보기에 추가") { onBuyAgain(entry) }
-                                    .semantics { contentDescription = BuyAgainChips.chipDescription(entry.name) },
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = BuyAgainChips.CLICK_LABEL,
+                                    ) { onBuyAgain(entry) },
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 14.dp),
@@ -566,6 +568,8 @@ fun ShoppingListScreen(
                                         color = FreshKitchenColors.TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        // 가로 목록은 폭 제한이 없어 긴 이름이 줄어들지 않는다
+                                        modifier = Modifier.widthIn(max = 200.dp),
                                     )
                                 }
                             }
