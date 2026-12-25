@@ -109,6 +109,7 @@ import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.main.RegisterInputRules
 import com.fridge.manager.ui.main.SaveRequestUiState
 import com.fridge.manager.ui.main.ActivityActionLabel
+import com.fridge.manager.ui.main.ActivityRowText
 import com.fridge.manager.ui.main.ActivityBadgeTone
 import com.fridge.manager.ui.main.ActivityLogDate
 import com.fridge.manager.ui.main.ActivityUndoEligibility
@@ -1392,6 +1393,8 @@ internal fun ActivityCompactRow(
     log: ActivityLogItem,
     showUndo: Boolean = false,
     onUndo: () -> Unit = {},
+    // Phase 235: 품목 기록 창에서는 줄마다 같은 품목 이름 대신 바뀐 내용을 보인다
+    itemHistory: Boolean = false,
 ) {
     // Phase 158: `RESTORED`→`되돌림`, 폐기·삭제 구분, 모르는 값은 `변경`(서버 코드를 그대로 보이지 않음)
     val label = ActivityActionLabel.of(log.actionType)
@@ -1435,10 +1438,11 @@ internal fun ActivityCompactRow(
                     )
                 }
                 Text(
-                    text = ActivityActionLabel.rowText(log),
+                    // Phase 235: `닉네임 · 이름 · 바뀐 내용`(품목 기록 창은 `닉네임 · 바뀐 내용`). 내용이 붙으면 두 줄까지
+                    text = if (itemHistory) ActivityRowText.itemHistory(log) else ActivityRowText.general(log),
                     style = MaterialTheme.typography.bodySmall,
                     color = FreshKitchenColors.TextPrimary,
-                    maxLines = if (stackedRow) 2 else 1,
+                    maxLines = if (stackedRow || ActivityRowText.hasDetail(log)) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )

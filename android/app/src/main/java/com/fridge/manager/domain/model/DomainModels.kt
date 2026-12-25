@@ -90,6 +90,8 @@ data class ActivityLogItem(
     val householdId: Long? = null,
     val entityId: Long? = null,
     val itemDiscarded: Boolean? = null,
+    // Phase 235: 무엇이 바뀌었는지 짧은 문구(`2개 추가`·`3개 → 1개`). 서버 상세에서 읽을 것이 없으면 null
+    val detailText: String? = null,
 )
 
 data class ShoppingItem(

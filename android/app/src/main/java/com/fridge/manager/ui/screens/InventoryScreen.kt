@@ -2492,7 +2492,8 @@ private fun FoodItemDetailSheetContent(
                             color = FreshKitchenColors.TextMuted,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
-                        else -> logs.forEach { log -> key(log.id) { ActivityCompactRow(log = log) } }
+                        // Phase 235: 줄마다 같은 품목 이름 대신 바뀐 내용을 보인다
+                        else -> logs.forEach { log -> key(log.id) { ActivityCompactRow(log = log, itemHistory = true) } }
                     }
                 }
             }

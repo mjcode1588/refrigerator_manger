@@ -136,19 +136,25 @@ object ExpiringStrip {
 /**
  * Phase 143: 추천 조건 중 가구별로 기억하는 값(인원수·조리 시간·임박 우선·냉장고 재료만).
  * DataStore 문자열 `v1|servings=2|cook=30|expiring=1|fridge=0` (조리 시간 제한 없음은 `cook=none`).
+ * Phase 235: 마지막으로 쓴 `원하는 스타일`도 기억한다 — 있을 때만 끝에 `style=<URL-safe Base64>` 칸을 붙인다
+ * (버전은 그대로 `v1`: 예전 앱은 모르는 칸을 건너뛰고, 예전 저장 문자열은 스타일 없음으로 읽힌다).
  */
 data class MenuConditionDefaults(
     val servings: Int = DEFAULT_SERVINGS,
     val maxCookMinutes: Int? = DEFAULT_COOK_MINUTES,
     val prioritizeExpiring: Boolean = true,
     val fridgeOnly: Boolean = false,
+    // Phase 235: 마지막으로 쓴 스타일(없으면 빈 문자열)
+    val style: String = "",
 ) {
-    fun encode(): String = listOf(
+    fun encode(): String = listOfNotNull(
         VERSION,
         "servings=$servings",
         "cook=${maxCookMinutes ?: "none"}",
         "expiring=${if (prioritizeExpiring) 1 else 0}",
         "fridge=${if (fridgeOnly) 1 else 0}",
+        // Phase 235: 사용자 글은 `|`·`=` 가 섞일 수 있어 Base64 로 바꿔 넣는다(비어 있으면 칸을 쓰지 않음)
+        MenuStyleStorage.encode(style)?.let { "${MenuStyleStorage.KEY}=$it" },
     ).joinToString("|")
 
     companion object {
@@ -178,6 +184,7 @@ data class MenuConditionDefaults(
                 maxCookMinutes = cook,
                 prioritizeExpiring = flag(map["expiring"], default.prioritizeExpiring),
                 fridgeOnly = flag(map["fridge"], default.fridgeOnly),
+                style = MenuStyleStorage.decode(map[MenuStyleStorage.KEY]),
             )
         }
 

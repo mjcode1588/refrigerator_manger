@@ -9,6 +9,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AssistChip
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -129,6 +130,8 @@ import com.fridge.manager.ui.main.TodayMenuHouseholdInputs
 import com.fridge.manager.ui.main.AvailableIngredientOrder
 import com.fridge.manager.ui.main.ExpiringStrip
 import com.fridge.manager.ui.main.MenuConditionDefaults
+import com.fridge.manager.ui.main.MenuStyleChips
+import com.fridge.manager.ui.main.MenuStyleStorage
 import com.fridge.manager.ui.main.MenuGenerateGate
 import com.fridge.manager.ui.main.AvoidIngredientsConditionLine
 import com.fridge.manager.ui.main.CookedMenuIndex
@@ -317,13 +320,23 @@ fun TodayMenuScreen(
         maxCookMinutes = defaults.maxCookMinutes
         prioritizeExpiring = defaults.prioritizeExpiring
         fridgeOnly = defaults.fridgeOnly
+        // Phase 235: 마지막으로 쓴 스타일도 가구별로 되살린다(저장한 적 없으면 비워 다른 가구 것이 남지 않게)
+        stylePreference = defaults.style
         conditionsAppliedHouseholdId = saved.householdId
     }
-    LaunchedEffect(servings, maxCookMinutes, prioritizeExpiring, fridgeOnly, conditionsAppliedHouseholdId) {
+    // Phase 235: 스타일도 같이 저장한다(저장 모양으로 다듬은 값으로 비교)
+    val styleToStore = MenuStyleStorage.normalize(stylePreference)
+    LaunchedEffect(servings, maxCookMinutes, prioritizeExpiring, fridgeOnly, styleToStore, conditionsAppliedHouseholdId) {
         val hhId = conditionsAppliedHouseholdId ?: return@LaunchedEffect
         if (hhId != currentHouseholdId) return@LaunchedEffect
-        val current = MenuConditionDefaults(servings, maxCookMinutes, prioritizeExpiring, fridgeOnly)
-        if (savedConditions?.householdId == hhId && savedConditions?.defaults == current) return@LaunchedEffect
+        val current = MenuConditionDefaults(servings, maxCookMinutes, prioritizeExpiring, fridgeOnly, styleToStore)
+        val savedDefaults = savedConditions?.takeIf { it.householdId == hhId }?.defaults
+        if (savedDefaults == current) return@LaunchedEffect
+        // Phase 235: 글자를 칠 때마다 저장하지 않게, 스타일만 바뀐 경우에는 입력이 잠깐 멈춘 뒤 저장한다
+        // (그 사이 값이 바뀌면 이 효과가 다시 시작돼 앞의 저장은 취소된다)
+        if (savedDefaults != null && savedDefaults.copy(style = current.style) == current) {
+            delay(MenuStyleStorage.SAVE_DEBOUNCE_MS)
+        }
         onSaveConditions(hhId, current)
     }
     LaunchedEffect(selectedRecommendationId) {
@@ -1230,13 +1243,57 @@ fun TodayMenuScreen(
 
                 OutlinedTextField(
                     value = stylePreference,
-                    onValueChange = { stylePreference = it },
+                    // Phase 235: 서버가 받는 길이(120자)까지만
+                    onValueChange = { stylePreference = MenuStyleChips.limit(it) },
                     label = { Text("원하는 스타일 (선택)") },
                     placeholder = { Text("예: 얼큰한 국물, 아이 반찬") },
                     singleLine = true,
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // Phase 235: 스타일 빠른 칩 — 누르면 입력칸에 쉼표로 붙이고, 다시 누르면 뺀다(좁거나 큰 글씨면 줄바꿈)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    MenuStyleChips.CHIPS.forEach { chip ->
+                        key(chip) {
+                            val chipSelected = MenuStyleChips.isSelected(stylePreference, chip)
+                            Surface(
+                                selected = chipSelected,
+                                onClick = {
+                                    if (MenuStyleChips.isRejected(stylePreference, chip)) {
+                                        onCopiedMessage(MenuStyleChips.FULL_MESSAGE)
+                                    } else {
+                                        stylePreference = MenuStyleChips.toggle(stylePreference, chip)
+                                    }
+                                },
+                                shape = FreshKitchenShapes.Control,
+                                color = if (chipSelected) FreshKitchenColors.TextPrimary else FreshKitchenColors.SurfaceSubtle,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = chip,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (chipSelected) {
+                                            FreshKitchenColors.SurfaceWhite
+                                        } else {
+                                            FreshKitchenColors.TextPrimary
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Phase 149: 가구 못 먹는 재료 한 줄 — 누르면 창을 닫고 설정 하위 화면으로
                 Row(

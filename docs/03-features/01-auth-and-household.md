@@ -135,6 +135,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 235: 가입 화면 문구(인원 숫자 제거, 등록코드·초대 코드가 다른 코드라는 안내, 닉네임 예시) | `AuthOnboardingScreen.kt`, `Phase235Policies.kt` |
 | 2026-12-25 | Phase 209: 설정 탭 `최근 활동 이력` 창의 `더 보기`(이전 기록을 30건씩 이어 보기, 서버의 기존 `cursor` 사용). Stitch 화면 `4bf04cedba8d4549b4079d1163388bac` | `FamilyAndSettingsScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt` |
 | 2026-12-24 | Phase 204: 초대 코드 참여 창에 헷갈리는 글자 안내, 실패 문구를 화면 아래 안내로도 표시. 강제 업데이트 창이 떠 있는 동안 앱으로 돌아올 때마다 다시 확인 | `HouseholdMembersScreen.kt`, `MainViewModel.kt`, `Phase184Policies.kt` |
 | 2026-12-24 | Phase 201: 가족 구성원 화면 `초대 코드로 다른 가구 참여`(코드 입력 창, 성공하면 그 가구로 전환, 이전 가구는 유지). Stitch 화면 `f9fc35a94d4f4702bdeaa5a3cc112cba` | `HouseholdMembersScreen.kt`, `MainViewModel.kt` |

@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import com.fridge.manager.ui.main.InviteCodeHelp
 import com.fridge.manager.ui.main.LargeFontRowLayout
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.platform.LocalDensity
@@ -390,7 +391,7 @@ fun AuthOnboardingScreen(
                             SoftInputField(
                                 value = nickname,
                                 onValueChange = { nickname = RegisterInputRules.limitCodePoints(it) },
-                                placeholder = "예: 남편, 아내",
+                                placeholder = "예: 엄마, 아빠, 남편, 아내",
                                 leadingIcon = Icons.Outlined.Badge,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 fieldLabel = "닉네임",
@@ -453,7 +454,7 @@ fun AuthOnboardingScreen(
                             SoftInputField(
                                 value = registrationCode,
                                 onValueChange = { registrationCode = it },
-                                placeholder = "서버에 설정된 가족 등록코드",
+                                placeholder = "가족에게 받은 등록코드",
                                 leadingIcon = Icons.Outlined.Key,
                                 isPassword = true,
                                 passwordVisible = registrationCodeVisible,
@@ -524,7 +525,7 @@ fun AuthOnboardingScreen(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "우리집 가족 전용 · 2인 등록 완료 시 외부 가입 자동 차단",
+                            text = "우리집 가족 전용 · 가족 등록이 끝나면 외부 가입이 자동으로 막혀요",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.PrimaryDark,
                         )
@@ -781,6 +782,12 @@ fun AuthOnboardingScreen(
                     }
                     Text(
                         text = "가족이나 룸메이트에게 공유받은 8자리 코드를 입력해주세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextMuted,
+                    )
+                    // Phase 235: 가입할 때 쓴 등록코드와 헷갈리지 않게, 초대 코드를 어디서 받는지 알려 준다
+                    Text(
+                        text = InviteCodeHelp.DIFFERENT_FROM_REGISTRATION,
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextMuted,
                     )

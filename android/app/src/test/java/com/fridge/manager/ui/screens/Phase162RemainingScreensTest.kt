@@ -174,6 +174,8 @@ class Phase162RemainingScreensTest(private val fontScale: Float) {
         rule.onNodeWithText("초대 코드로 참여하기", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             .assertTextFits()
         rule.assertTextsFit("가족이나 룸메이트에게 공유받은 8자리 코드를 입력해주세요.")
+        // Phase 235: 가입할 때 쓴 등록코드와 다른 코드라는 안내
+        rule.assertTextsFit(com.fridge.manager.ui.main.InviteCodeHelp.DIFFERENT_FROM_REGISTRATION)
         val join = button("가족 공간 참여하기")
         join.performScrollTo().assertIsDisplayed().assertIsNotEnabled().assertInsideScreenWidth()
         rule.onNodeWithContentDescription("초대 코드 붙여넣기").performScrollTo().assertIsDisplayed()

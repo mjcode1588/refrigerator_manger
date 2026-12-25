@@ -1199,6 +1199,8 @@ class FridgeRepository @Inject constructor(
                 householdId = it.householdId,
                 entityId = it.entityId,
                 itemDiscarded = detailMap?.get("item_discarded")?.jsonPrimitive?.booleanOrNull,
+                // Phase 235: 무엇이 바뀌었는지(형식이 달라도 죽지 않고 null)
+                detailText = com.fridge.manager.ui.main.ActivityDetailText.of(it.actionType, detailMap, it.entityType),
             )
         }
     }

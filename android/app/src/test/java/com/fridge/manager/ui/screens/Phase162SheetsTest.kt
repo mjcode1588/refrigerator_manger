@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -41,6 +43,7 @@ import com.fridge.manager.ui.main.AvoidIngredientsConditionLine
 import com.fridge.manager.ui.main.ExpiringStrip
 import com.fridge.manager.ui.main.ExpiryDatePicker
 import com.fridge.manager.ui.main.MenuConditionDefaults
+import com.fridge.manager.ui.main.MenuStyleChips
 import com.fridge.manager.ui.main.MenuGenerateGate
 import com.fridge.manager.ui.main.PurchasedMoveSheet
 import com.fridge.manager.ui.main.SavedMenuConditions
@@ -167,7 +170,13 @@ class Phase162SheetsTest(private val fontScale: Float) {
         food(3, "감자", dDay = 10),
     )
 
-    private fun setTodayMenu(onGenerate: (GenerateCall) -> Unit, onOpenAvoid: () -> Unit) {
+    private fun setTodayMenu(
+        onGenerate: (GenerateCall) -> Unit,
+        onOpenAvoid: () -> Unit,
+        // Phase 235: 저장된 스타일과 추천 요청에 실린 스타일
+        savedStyle: String = "",
+        onStyle: (String?) -> Unit = {},
+    ) {
         rule.setScaledContent(fontScale) {
             TodayMenuScreen(
                 household = HouseholdInfo(id = 1, name = "우리집", role = "OWNER"),
@@ -187,13 +196,16 @@ class Phase162SheetsTest(private val fontScale: Float) {
                 ),
                 activeItems = menuItems,
                 // Phase 226: 11번째 인자(이번만 뺄 재료) 추가
-                onGenerate = { servings, cook, _, expiring, _, _, _, _, fridgeOnly, _, _ ->
+                onGenerate = { servings, cook, style, expiring, _, _, _, _, fridgeOnly, _, _ ->
+                    onStyle(style)
                     onGenerate(GenerateCall(servings, cook, expiring, fridgeOnly))
                 },
                 onAddMissingToShopping = { _, _, _, _ -> },
                 savedConditions = SavedMenuConditions(
                     householdId = 1,
-                    defaults = MenuConditionDefaults(servings = 3, maxCookMinutes = 15, prioritizeExpiring = false, fridgeOnly = true),
+                    defaults = MenuConditionDefaults(
+                        servings = 3, maxCookMinutes = 15, prioritizeExpiring = false, fridgeOnly = true, style = savedStyle,
+                    ),
                 ),
                 avoidIngredientCount = 2,
                 onOpenAvoidIngredients = onOpenAvoid,
@@ -254,6 +266,33 @@ class Phase162SheetsTest(private val fontScale: Float) {
         rule.onNode(hasText(avoidLine) and hasClickAction()).performScrollTo().performClick()
         assertEquals(1, avoidOpened)
         rule.onNodeWithText("추천 조건 설정").assertDoesNotExist()
+    }
+
+    /** Phase 235: 스타일 빠른 칩 — 저장된 스타일이 되살아나고, 칩이 화면 안에서 줄바꿈되며 눌러서 붙이고 뺀다. */
+    @Test
+    fun conditionSheet_styleChipsToggleAndRestoreSavedStyle() {
+        val styles = mutableListOf<String?>()
+        setTodayMenu(onGenerate = {}, onOpenAvoid = {}, savedStyle = "얼큰하게, 매콤하게", onStyle = { styles += it })
+
+        button("조건 변경").performClick()
+        MenuStyleChips.CHIPS.forEach { chip ->
+            val node = rule.onNode(hasText(chip) and isSelectable())
+            node.performScrollTo().assertIsDisplayed().assertInsideScreenWidth()
+            assertTrue("$chip 높이", node.getUnclippedBoundsInRoot().let { it.bottom - it.top } >= 48.dp)
+            rule.onNodeWithText(chip, useUnmergedTree = true).assertTextFits()
+        }
+        // 저장된 스타일에 든 칩만 선택돼 있다
+        rule.onNode(hasText("매콤하게") and isSelectable()).assertIsSelected()
+        rule.onNode(hasText("국물 요리") and isSelectable()).assertIsNotSelected()
+
+        // 누르면 붙고, 다시 누르면 빠진다
+        rule.onNode(hasText("국물 요리") and isSelectable()).performScrollTo().performClick()
+        rule.onNode(hasText("국물 요리") and isSelectable()).assertIsSelected()
+        rule.onNode(hasText("매콤하게") and isSelectable()).performScrollTo().performClick()
+        rule.onNode(hasText("매콤하게") and isSelectable()).assertIsNotSelected()
+
+        button(MenuGenerateGate.applyButtonLabel(3, 2)).performScrollTo().performClick()
+        assertEquals(listOf<String?>("얼큰하게, 국물 요리"), styles)
     }
 
     // ---------------------------------------------------------------------------------------------
