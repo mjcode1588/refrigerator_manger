@@ -1,5 +1,9 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.AfterRegisterNavigation
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -1305,6 +1309,27 @@ private fun AddItemForm(
                             text = if (draft.isSubmitting) "등록 중..." else "등록하기",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
+                        )
+                    }
+
+                    // Phase 215: 켜 두면 등록 뒤에도 이 탭에 머물고 장소·카테고리를 남긴다
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = draft.keepAdding,
+                                role = Role.Checkbox,
+                                onValueChange = { draft.keepAdding = it },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = draft.keepAdding, onCheckedChange = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = AfterRegisterNavigation.KEEP_ADDING_LABEL,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = FreshKitchenColors.TextPrimary,
                         )
                     }
 

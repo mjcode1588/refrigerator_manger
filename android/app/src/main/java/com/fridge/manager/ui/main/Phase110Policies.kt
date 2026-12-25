@@ -37,6 +37,32 @@ object InventoryItemOrder {
 
     fun sort(items: List<FoodItem>, sortByName: Boolean): List<FoodItem> =
         items.sortedWith(if (sortByName) byName() else byExpiry())
+
+    /** Phase 215: 최근 등록순 — id 가 클수록 나중에 등록한 것. */
+    fun byRecent(): Comparator<FoodItem> = compareByDescending { it.id }
+
+    fun sort(items: List<FoodItem>, mode: String): List<FoodItem> = items.sortedWith(
+        when (mode) {
+            InventorySortMode.NAME -> byName()
+            InventorySortMode.RECENT -> byRecent()
+            else -> byExpiry()
+        },
+    )
+}
+
+/** Phase 215: 재고 정렬 기준(문자열로 저장해 화면 회전·복원에도 유지). 모르는 값은 기한순. */
+object InventorySortMode {
+    const val EXPIRY = "EXPIRY"
+    const val NAME = "NAME"
+    const val RECENT = "RECENT"
+
+    val OPTIONS: List<Pair<String, String>> = listOf(
+        EXPIRY to "유통기한 임박순",
+        NAME to "이름순",
+        RECENT to "최근 등록순",
+    )
+
+    fun isDefault(mode: String): Boolean = mode != NAME && mode != RECENT
 }
 
 /** Phase 110: 선택한 장소·카테고리가 지워졌으면 선택을 푼다. */

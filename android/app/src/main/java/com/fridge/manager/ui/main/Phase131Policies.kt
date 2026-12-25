@@ -16,6 +16,12 @@ object AfterRegisterNavigation {
     /** [queueRemaining]: 등록에 성공하기 직전 대기열에 남아 있던 품목 수. */
     fun shouldGoToFridge(queueRemaining: Int): Boolean = queueRemaining <= 0
 
+    /** Phase 215: `등록한 뒤 계속 입력`을 켰으면 대기열이 끝나도 `등록` 탭에 머문다. */
+    fun shouldGoToFridge(queueRemaining: Int, keepAdding: Boolean): Boolean =
+        !keepAdding && shouldGoToFridge(queueRemaining)
+
+    const val KEEP_ADDING_LABEL = "등록한 뒤 계속 입력 (장소·카테고리 유지)"
+
     /** 옮겨야 하면 요청 번호를 하나 올린다(0 은 요청 없음). */
     fun nextRequest(current: Int, goToFridge: Boolean): Int =
         if (goToFridge) current.coerceAtLeast(0) + 1 else current

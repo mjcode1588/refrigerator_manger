@@ -1668,6 +1668,7 @@ class MainViewModel @Inject constructor(
         _freeQuotaNotice.value = null
         menuListFreshness.reset()
         addItemDraft.reset()
+        addItemDraft.keepAdding = false
         // Phase 120: 이전 가구 사진 메모리 캐시·실패 주소 기억을 비운다
         RemoteImageCache.clear()
     }
@@ -2045,7 +2046,10 @@ class MainViewModel @Inject constructor(
 
     private fun requestGoToFridgeAfterRegister(queueRemaining: Int) {
         _goToFridgeRequest.update {
-            AfterRegisterNavigation.nextRequest(it, AfterRegisterNavigation.shouldGoToFridge(queueRemaining))
+            AfterRegisterNavigation.nextRequest(
+                it,
+                AfterRegisterNavigation.shouldGoToFridge(queueRemaining, addItemDraft.keepAdding),
+            )
         }
     }
 
@@ -4299,6 +4303,7 @@ class MainViewModel @Inject constructor(
         // Phase 75: 같은 기기에서 다른 사용자가 같은 날 로그인해도 알림을 받도록 마지막 알림 날짜를 지운다
         notificationPreferences.clearLastNotifiedDate()
         addItemDraft.reset()
+        addItemDraft.keepAdding = false
         _isRefreshing.value = false
         _isShoppingRefreshing.value = false
         _syncError.value = null

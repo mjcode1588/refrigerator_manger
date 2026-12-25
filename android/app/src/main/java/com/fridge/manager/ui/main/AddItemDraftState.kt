@@ -36,6 +36,12 @@ class AddItemDraftState(
      */
     var defaultLocationId by mutableStateOf<Long?>(null)
 
+    /**
+     * Phase 215: `등록한 뒤 계속 입력`. 켜 두면 등록에 성공해도 `등록` 탭에 머물고 보관 장소·카테고리를 남긴다
+     * (장 본 뒤 여러 개를 연달아 등록). 입력을 비워도([clearFields]·[reset]) 꺼지지 않고, 로그아웃·가구 전환 때 끈다.
+     */
+    var keepAdding by mutableStateOf(false)
+
     var name by mutableStateOf("")
     var locationId by mutableStateOf<Long?>(null)
     var category by mutableStateOf<String?>(null)
@@ -497,7 +503,20 @@ class AddItemDraftState(
         submitIdempotencyKey.clear()
         uploadedPhotoKeys = null
         val continued = advanceImportQueue()
-        if (!continued) reset()
+        if (!continued) {
+            if (keepAdding) {
+                // Phase 215: 장소·카테고리만 남기고 비운다(이름·수량·기한·사진·메모는 새로)
+                val keptLocation = locationId
+                val keptCategory = category
+                val keptDefault = defaultLocationId
+                reset()
+                locationId = keptLocation
+                category = keptCategory
+                defaultLocationId = keptDefault
+            } else {
+                reset()
+            }
+        }
         return continued
     }
 

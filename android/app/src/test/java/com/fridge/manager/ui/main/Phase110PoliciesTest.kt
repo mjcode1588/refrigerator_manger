@@ -68,6 +68,20 @@ class Phase110PoliciesTest {
         assertEquals(listOf(3L, 4L, 5L, 2L, 1L), sorted)
     }
 
+    /** Phase 215 */
+    @Test
+    fun `recent sort puts the latest registered first and unknown modes fall back to expiry`() {
+        val items = listOf(item(1, "다시마"), item(5, "가지"), item(3, "나물"))
+        assertEquals(listOf(5L, 3L, 1L), InventoryItemOrder.sort(items, InventorySortMode.RECENT).map { it.id })
+        assertEquals(listOf(5L, 3L, 1L), InventoryItemOrder.sort(items, InventorySortMode.NAME).map { it.id })
+        assertEquals(
+            InventoryItemOrder.sort(items, sortByName = false).map { it.id },
+            InventoryItemOrder.sort(items, "???").map { it.id },
+        )
+        assertEquals(true, InventorySortMode.isDefault("???"))
+        assertEquals(false, InventorySortMode.isDefault(InventorySortMode.RECENT))
+    }
+
     // 이름순: 대소문자는 1차 기준이 아님(apple 이 Banana 앞)
     @Test
     fun nameOrder_isNotCaseSensitiveAtPrimaryLevel() {

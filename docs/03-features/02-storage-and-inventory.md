@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 215: `최근 등록순` 정렬 추가(정렬 선택은 회전·복원에도 유지), 등록 탭 `등록한 뒤 계속 입력 (장소·카테고리 유지)`. Stitch 화면 `32738a4c14cf4d94a800d9c8d8e984fe` | `InventoryScreen.kt`, `Phase110Policies.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt` |
 | 2026-12-25 | Phase 214: 초성 검색(`ㅇㅇ` → `우유`), 등록 화면 안내 문구를 `등록하면 가족 활동 이력에 남아요.`로 | `Phase92Policies.kt`, `AddItemScreen.kt` |
 | 2026-12-25 | Phase 212: 월간 통계 카드 `무엇을 버렸는지 보기`(그 달에 폐기한 품목 이름, 서버 `discarded_items`). Stitch 화면 `d145afe99cf3430299abd6080168be64` | `server/src/routes/items.rs`, `MonthlyReportCard.kt` |
 | 2026-12-25 | Phase 208: 품목 상세 창에 `장보기에 추가`(남아 있는 품목도 미리 장보기에). Stitch 화면 `71ef5a5b488c4c16b022cacfecfdd94f` | `InventoryScreen.kt`, `MainActivity.kt` |

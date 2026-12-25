@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.InventorySortMode
 import com.fridge.manager.ui.main.DetailAddToShopping
 import androidx.compose.material.icons.outlined.ShoppingCart
 import android.net.Uri
@@ -322,7 +323,8 @@ fun InventoryScreen(
         val kept = InventoryFilterSelection.keepIfPresent(selectedCategory, availableCategories.map { it.code })
         if (kept != selectedCategory) selectedCategory = kept
     }
-    var sortByName by remember { mutableStateOf(false) }
+    // Phase 215: 기한순·이름순·최근 등록순
+    var sortMode by rememberSaveable { mutableStateOf(InventorySortMode.EXPIRY) }
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var searchOpen by remember(currentHouseholdId) { mutableStateOf(false) }
@@ -385,7 +387,7 @@ fun InventoryScreen(
         expiryFilter,
         selectedCategory,
         allowedLocationIds,
-        sortByName,
+        sortMode,
     ) {
         items.filter { item ->
             // Phase 92: 검색어 앞뒤 공백은 무시한다
@@ -404,7 +406,7 @@ fun InventoryScreen(
             matchesQuery && matchesExpiry && matchesCat && matchesLoc
         }.let { list ->
             // Phase 110: 이름순은 NFC + 한국어 정렬 규칙, 같으면 id. 기한순의 같은 기한도 같은 규칙
-            InventoryItemOrder.sort(list, sortByName)
+            InventoryItemOrder.sort(list, sortMode)
         }
     }
     // Phase 200: `임박·만료 N` 은 지금 고른 장소·카테고리·검색 안에서 센다(칩을 눌렀을 때 보이는 줄 수와 같게).
@@ -675,7 +677,7 @@ fun InventoryScreen(
                                         .size(38.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (selectedCategory != null || sortByName) {
+                                            if (selectedCategory != null || !InventorySortMode.isDefault(sortMode)) {
                                                 FreshKitchenColors.PrimarySoft
                                             } else {
                                                 Color.Transparent
@@ -686,7 +688,7 @@ fun InventoryScreen(
                                 Icon(
                                     imageVector = Icons.Outlined.Tune,
                                     contentDescription = "필터 및 장소 관리",
-                                    tint = if (selectedCategory != null || sortByName) {
+                                    tint = if (selectedCategory != null || !InventorySortMode.isDefault(sortMode)) {
                                         FreshKitchenColors.Primary
                                     } else {
                                         FreshKitchenColors.TextSecondary
@@ -1001,13 +1003,13 @@ fun InventoryScreen(
                         // Phase 130: 화면 구역 제목
                         modifier = Modifier.semantics { heading() },
                     )
-                    if (hasActiveFilters || sortByName) {
+                    if (hasActiveFilters || !InventorySortMode.isDefault(sortMode)) {
                         TextButton(
                             onClick = {
                                 selectedLocationId = null
                                 selectedCategory = null
                                 expiryFilter = ExpiryQuickFilter.ALL
-                                sortByName = false
+                                sortMode = InventorySortMode.EXPIRY
                                 // Phase 84: `초기화`가 검색어도 지운다(검색어만 남아 목록이 비어 보이지 않게)
                                 searchQuery = ""
                                 searchOpen = false
@@ -1020,11 +1022,19 @@ fun InventoryScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("정렬 기준", style = MaterialTheme.typography.labelMedium, color = FreshKitchenColors.TextMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(false to "유통기한 임박순", true to "이름순").forEach { (isName, label) ->
-                            val selected = sortByName == isName
+                    // 세 개가 좁은 화면·큰 글자에서 넘치면 가로로 넘긴다
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        InventorySortMode.OPTIONS.forEach { (mode, label) ->
+                            val selected = if (mode == InventorySortMode.EXPIRY) {
+                                InventorySortMode.isDefault(sortMode)
+                            } else {
+                                sortMode == mode
+                            }
                             Surface(
-                                onClick = { sortByName = isName },
+                                onClick = { sortMode = mode },
                                 shape = FreshKitchenShapes.Control,
                                 color = if (selected) FreshKitchenColors.TextPrimary else FreshKitchenColors.SurfaceMuted,
                             ) {

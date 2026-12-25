@@ -2632,12 +2632,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: `Phase208PoliciesTest` 3개 추가, `testDebugUnitTest` 1108개·`assembleDebug`. 실기기 확인 못 함(알림 모양은 기기에서 봐야 함).
 - 후보로 남김: 등록 탭 `등록하고 계속`, `좋아요한 메뉴` 줄, 냉장고 `최근 등록순` 정렬(문서에는 있는데 코드에 없음), 품목별 기록 보기(서버 조회 조건 추가 필요).
 
+### Phase 215: `최근 등록순` 정렬, `등록한 뒤 계속 입력` (Android, 새 기능)
+2026-12-25 Phase 214 후보. 서버 변경 없음.
+- [x] **냉장고 `최근 등록순` 정렬**: 필터 창 `정렬 기준`의 세 번째 선택지. 기능 문서에는 있었는데 코드에 없던 것.
+  - 결과: 나중에 등록한 것부터(`InventoryItemOrder.byRecent`, id 내림차순). `전체`에서는 장소별 묶음 안에서 적용. 정렬 선택을 문자열(`InventorySortMode`)로 바꿔 화면 회전·복원에도 유지(예전에는 회전하면 기한순으로 돌아갔음). 세 개가 좁은 화면에서 넘치면 가로로 넘김.
+- [x] **등록 탭 `등록한 뒤 계속 입력 (장소·카테고리 유지)`**: `등록하기` 아래 체크 상자
+  - 결과: 켜 두면 등록에 성공해도 `등록` 탭에 머물고 보관 장소·카테고리만 남긴 채 이름·수량·기한·사진·메모를 비움(장 본 뒤 여러 개를 연달아 등록). 끄면 지금처럼 `냉장고` 탭으로 이동. `초기화`를 눌러도 꺼지지 않고, 로그아웃·가구 전환 때 꺼짐. AI 대기열이 남아 있을 때는 지금처럼 다음 품목을 채움.
+  - 화면 시안: Stitch `새 품목 등록 - 계속 입력 옵션`(프로젝트 `14231993319818513329`, 화면 `32738a4c14cf4d94a800d9c8d8e984fe`)
+- [x] **테스트**: `Phase110PoliciesTest` 1개·`Phase208PoliciesTest` 1개 추가, `testDebugUnitTest` 1110개·`assembleDebug`. 실기기 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 215 구현** — 냉장고 `최근 등록순` 정렬(정렬 선택을 회전·복원에도 유지), 등록 탭 `등록한 뒤 계속 입력`. (`InventoryScreen.kt`, `Phase110Policies.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt`)
 - **2026-12-25**: **Phase 214 구현** — 냉장고 초성 검색, 유통기한 알림을 펼치면 품목별 줄, 오늘 메뉴 `메뉴 공유`, 등록 화면의 사실과 다른 알림 문구 수정. (`Phase92Policies.kt`, `ExpiryNotificationText.kt`, `NotificationHelper.kt`, `TodayMenuScreen.kt`, `AddItemScreen.kt`)
 - **2026-12-25**: **Phase 213 구현** — `최근 다 먹은 것` 칩을 최근 순으로(서버 `sort=recent`), 연달아 누른 추가를 차례로 처리, 5분 안의 다시 받기 생략, 설정 워크플로가 `backup_media.sh` 갱신. (`FridgeRepository.kt`, `MainViewModel.kt`, `ShoppingListScreen.kt`, `setup-oci-backup.yml`)
 - **2026-12-25**: **Phase 212 구현** — 월간 통계 카드에서 폐기한 품목 보기(서버 통계 응답 `discarded_items`, 앱 `무엇을 버렸는지 보기`). (`server/src/routes/items.rs`, `MonthlyReportCard.kt`, `Phase208Policies.kt`)

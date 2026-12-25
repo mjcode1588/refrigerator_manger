@@ -151,4 +151,31 @@ class Phase208PoliciesTest {
         // 하나뿐이면 펼칠 줄이 없다
         assertEquals(emptyList<String>(), com.fridge.manager.domain.item.ExpiryNotificationText.build(listOf(entry("우유", 2)))!!.lines)
     }
+
+    /** Phase 215 */
+    @Test
+    fun `keep adding stays on the register tab and keeps place and category only`() {
+        assertEquals(true, AfterRegisterNavigation.shouldGoToFridge(queueRemaining = 0, keepAdding = false))
+        assertEquals(false, AfterRegisterNavigation.shouldGoToFridge(queueRemaining = 0, keepAdding = true))
+        assertEquals(false, AfterRegisterNavigation.shouldGoToFridge(queueRemaining = 2, keepAdding = false))
+
+        val draft = AddItemDraftState()
+        draft.name = "우유"
+        draft.locationId = 7L
+        draft.category = "DAIRY"
+        draft.memo = "서울"
+        draft.keepAdding = true
+        assertEquals(false, draft.onSubmitSucceeded())
+        assertEquals("", draft.name)
+        assertEquals("", draft.memo)
+        assertEquals(7L, draft.locationId)
+        assertEquals("DAIRY", draft.category)
+        assertEquals(true, draft.keepAdding)
+
+        draft.name = "두부"
+        draft.keepAdding = false
+        draft.onSubmitSucceeded()
+        assertNull(draft.locationId)
+        assertNull(draft.category)
+    }
 }
