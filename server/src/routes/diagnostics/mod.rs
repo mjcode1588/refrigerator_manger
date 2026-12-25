@@ -2,8 +2,11 @@
 //!
 //! - `POST /diagnostics/reports` : 앱 진단 리포트 업로드 (JWT, `diagnostic_report` 레이트리밋)
 //! - `GET  /diagnostics/reports` : 인박스 조회 (X-Inbox-Key 운영자 / JWT 본인 것만, `inbox` 레이트리밋)
+//! - Phase 242: `GET /diagnostics/menu-recommendations/{id}/trace`·`…/traces` : 추천 실행 요약 (운영자만, `menu_trace`)
 
 pub mod limits;
+// Phase 242: 추천 실행 요약 운영자 조회
+pub mod menu_trace;
 pub mod pyval;
 
 use axum::extract::State;
@@ -30,10 +33,20 @@ use self::limits::{LimitDiagnosticReport, LimitInbox};
 use self::pyval::Body;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(
-        "/diagnostics/reports",
-        get(list_diagnostic_reports).post(create_diagnostic_report),
-    )
+    Router::new()
+        .route(
+            "/diagnostics/reports",
+            get(list_diagnostic_reports).post(create_diagnostic_report),
+        )
+        // Phase 242: 추천 실행 요약(운영자 전용)
+        .route(
+            "/diagnostics/menu-recommendations/traces",
+            get(menu_trace::list_menu_recommendation_traces),
+        )
+        .route(
+            "/diagnostics/menu-recommendations/{recommendation_id}/trace",
+            get(menu_trace::get_menu_recommendation_trace),
+        )
 }
 
 struct DiagnosticReportCreate {

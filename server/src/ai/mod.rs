@@ -10,6 +10,8 @@ pub mod menu_history;
 pub mod quota;
 pub mod schema;
 pub mod tools;
+// Phase 242: 추천 실행 요약(운영자 전용)
+pub mod trace;
 pub mod worker;
 
 use std::collections::HashMap;

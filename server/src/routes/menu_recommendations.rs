@@ -30,6 +30,7 @@ use crate::ai::schema::{
     AiUsageResponse, AiUsageRun, MenuRecommendationRequest, MenuRecommendationResponse,
     RequestConditions, ResponseMenu, UsageSummary, parse_add_to_shopping, truncate_chars,
 };
+use crate::ai::trace::{RunTrace, TraceOutcome};
 use crate::auth::HouseholdMember;
 use crate::config::AI_MENU_STALE_RUNNING_JOB_MINUTES;
 use crate::db::{Db, DbKind, Row, Tx};
@@ -45,6 +46,7 @@ use crate::state::AppState;
 use crate::time::{KST, utc_now};
 
 const COUNTED_STATUSES_SQL: &str = "('RUNNING', 'SUCCEEDED')";
+// Phase 242: `trace_json`(운영자 전용 실행 요약)은 여기에 넣지 않는다 — 앱이 받는 목록·상세 응답은 그대로다.
 const REC_COLUMNS: &str = "id, household_id, requested_by, request_context_json, result_json, model_name, \
      created_at, status, progress_stage, error_code, error_message";
 
@@ -653,7 +655,13 @@ pub fn client_facing_ai_error(mut err: AppError) -> AppError {
     err
 }
 
-async fn mark_failed(state: &AppState, recommendation_id: i64, err: &AppError) {
+async fn mark_failed(
+    state: &AppState,
+    recommendation_id: i64,
+    err: &AppError,
+    trace: &RunTrace,
+    request_id: Option<&str>,
+) {
     let (code, message) = match &err.kind {
         ErrorKind::Internal { error_type } => (
             "AI_RECOMMENDATION_FAILED".to_string(),
@@ -680,14 +688,27 @@ async fn mark_failed(state: &AppState, recommendation_id: i64, err: &AppError) {
             (truncate_chars(&err.code, 64), err.message.clone())
         }
     };
+    // Phase 242: 실패한 실행의 요약(어느 단계까지 갔는지·오류 코드)을 같은 문장으로 저장한다.
+    // 만들지 못하면 NULL 로 두고 실패 기록은 그대로 한다.
+    let trace_json = trace.build(&TraceOutcome {
+        request_id,
+        menus_returned: None,
+        error_code: Some(&code),
+    });
     let r: AppResult<u64> = async {
         let mut tx = state.db.begin().await?;
         // Phase 56: 이미 끝난(정리·성공) 작업은 덮어쓰지 않는다.
         let n = tx
             .execute(
-                "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3 \
-                 WHERE id = $4 AND status = 'RUNNING'",
-                params!["실패", code.clone(), truncate_chars(&message, 500), recommendation_id],
+                "UPDATE menu_recommendations SET status = 'FAILED', progress_stage = $1, error_code = $2, error_message = $3, \
+                 trace_json = $4 WHERE id = $5 AND status = 'RUNNING'",
+                params![
+                    "실패",
+                    code.clone(),
+                    truncate_chars(&message, 500),
+                    trace_json,
+                    recommendation_id
+                ],
             )
             .await?;
         tx.commit().await?;
@@ -739,7 +760,11 @@ async fn execute_recommendation(
     // Phase 85: 제한 시간은 가구·품목을 읽기 전(DB 연결 대기 포함)부터 센다. 오래된 작업 정리 기준(5분)을
     // 넘겨 끝난 뒤 결과를 쓰려는 일이 없게 한다.
     let job_started = std::time::Instant::now();
+    // Phase 242: 실행 요약(운영자 전용). 작업 밖에 두어 제한 시간·패닉으로 끊겨도 그때까지의 단계를 저장한다.
+    let trace = RunTrace::new();
+    let request_id = current_request_id();
     let job = async {
+        trace.stage("load_context");
         let mut tx = state.db.begin().await?;
         let mut household = load_household(&mut tx, household_id, false).await?;
         let items = load_active_items(&mut tx, household_id).await?;
@@ -759,6 +784,7 @@ async fn execute_recommendation(
         );
         ctx.household_id = Some(household_id);
         ctx.recommendation_id = Some(recommendation_id);
+        ctx.trace = trace.clone();
         // Phase 56: 생성 전체를 오래된 작업 정리 기준보다 짧은 제한 시간으로 감싼다.
         let deadline = state.settings.ai_menu_job_deadline();
         let remaining = deadline.saturating_sub(job_started.elapsed());
@@ -787,16 +813,24 @@ async fn execute_recommendation(
         validate_for_storage(&output, Some(recommendation_id))?;
         // Phase 112: `model_name` 열은 VARCHAR(64) — 워커가 준 긴 이름에 PG 가 거절했다.
         let model_name = truncate_chars(&model_name, 64);
+        // Phase 242: 결과와 같은 문장으로 실행 요약을 저장한다(만들지 못하면 NULL — 추천은 그대로 성공).
+        let trace_json = trace.build(&TraceOutcome {
+            request_id: request_id.as_deref(),
+            menus_returned: Some(output.menus.len()),
+            error_code: None,
+        });
 
         let mut tx = state.db.begin().await?;
         let updated = tx
             .execute(
                 "UPDATE menu_recommendations SET result_json = $1, model_name = $2, status = 'SUCCEEDED', \
-                 progress_stage = $3, error_code = NULL, error_message = NULL WHERE id = $4 AND status = 'RUNNING'",
+                 progress_stage = $3, error_code = NULL, error_message = NULL, trace_json = $4 \
+                 WHERE id = $5 AND status = 'RUNNING'",
                 params![
                     result_json_with_route(&output, ctx.worker_route.as_ref()),
                     model_name.clone(),
                     "완료",
+                    trace_json,
                     recommendation_id
                 ],
             )
@@ -844,7 +878,7 @@ async fn execute_recommendation(
     };
     // Phase 119: 내부 오류(패닉 포함)는 `AppError::internal`이 만들 때 이미 기록하므로 다시 남기지 않는다.
     if let Err(e) = &result {
-        mark_failed(state, recommendation_id, e).await;
+        mark_failed(state, recommendation_id, e, &trace, request_id.as_deref()).await;
     }
     result
 }

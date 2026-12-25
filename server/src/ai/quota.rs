@@ -585,6 +585,8 @@ pub struct AiUsageContext {
     pub openai_insufficient_quota: bool,
     /// Phase 148: 워커 결정 노드가 고른 실행 등급(`route`, 정리한 값). 워커 결과를 쓴 경우에만 채운다.
     pub worker_route: Option<serde_json::Value>,
+    /// Phase 242: 실행 요약(단계·수치·코드만). 복사본을 밖에 두면 작업이 끊겨도 그때까지의 값을 저장할 수 있다.
+    pub trace: crate::ai::trace::RunTrace,
     /// Phase 56: 아직 해제되지 않은 예약. 작업이 제한 시간으로 중단되면 이 목록을 정산한다.
     held: std::sync::Mutex<Vec<Reservation>>,
 }
@@ -649,6 +651,7 @@ impl AiUsageContext {
             deadline: None,
             openai_insufficient_quota: false,
             worker_route: None,
+            trace: crate::ai::trace::RunTrace::new(),
             held: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -806,6 +809,8 @@ impl AiUsageContext {
             created_at: utc_now(),
         };
         self.records.push(entry.clone());
+        // Phase 242: 실행 요약의 LLM 호출 수·검색 횟수
+        self.trace.add_llm_call(entry.search_calls);
         if let Err(e) = self.store.add(&entry).await {
             tracing::error!("Failed to persist AI usage log (provider={provider}): {e}");
         }

@@ -337,6 +337,7 @@ impl PyWorkerApi for FakeWorker {
             usage: vec![],
             notices: vec![],
             route: None,
+            trace: None,
         })
     }
 }

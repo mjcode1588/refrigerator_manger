@@ -193,7 +193,8 @@ async fn migration_0021_creates_activity_entity_index_and_query_uses_it() {
     );
     assert_eq!(
         fridge_server::db::migrate::head_revision(),
-        "0021_add_activity_entity_ix"
+        // Phase 242: 0022 추천 실행 요약 열
+        "0022_add_menu_rec_trace"
     );
 }
 

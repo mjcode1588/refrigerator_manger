@@ -2911,12 +2911,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite 600·PostgreSQL 600(15개 추가)·clippy(1.101 포함), 워커 `pytest` 674개(46개 추가)·`ruff`.
 - 남음: `trace` 를 추천 기록에 저장해 운영자가 조회(마이그레이션 필요), 성공했지만 사용량이 없는 응답의 추정 기록(워커), fast 경로의 가격 검색을 고른 메뉴 기준으로 미루기, 서버·워커 공통 표로 고정되지 않은 순수 함수들.
 
+### Phase 242: 추천 한 건의 실행 기록을 저장해 운영자가 조회 (서버)
+2026-12-25 다섯 번째 조사의 가장 큰 빈틈: `추천이 이상했어`라는 말을 들어도 어느 경로로 만들어졌고 어디서 얼마나 걸렸는지 남아 있지 않았음. 머지 전 재검토("머지해도 안전").
+- [x] **마이그레이션 `0022_add_menu_rec_trace`**: `menu_recommendations.trace_json TEXT NULL` 칸 하나 추가(PostgreSQL·SQLite). 기존 행은 그대로(`null`).
+- [x] **실행 기록 만들기·저장(`RunTrace`)**
+  - 결과: 요청 번호, 경로(`stub`/`fast`/`worker`), 워커에서 fast 로 넘어간 이유 코드, 단계별 소요 시간(최대 30), 전체 시간, 보낸 재고 수·고른 재료 수, 만든·돌려준 메뉴 수, 걸러 낸 수(개수 제한·검증·정책), AI·검색 호출 수, 워커가 보낸 `trace`(Phase 241), 실패 코드. 결과를 저장하는 같은 UPDATE 에(성공·실패·시간 초과 모두) 적음.
+  - 숫자와 정해진 코드만: 품목·메뉴 이름, 스타일·뺄 재료 글, 주소, 모델 출력, 워커 오류 문구는 넣지 않음(테스트로 고정). 워커의 `trace` 는 검사 후 통과(객체, 4KB 이하, 깊이 4, 값은 숫자·참거짓·짧은 ASCII 코드만 — 아니면 통째로 버림). 전체 8KB 제한. 기록을 만들다 실패해도 추천은 그대로 끝남.
+- [x] **운영자 전용 조회**: `GET /api/v1/diagnostics/menu-recommendations/{id}/trace`, `…/traces?limit=`(1–50). 기존 수신함 인증(`X-Inbox-Key` 또는 관리자 계정)과 같은 요청 제한. 가구 소유자를 포함한 일반 사용자는 403. 앱이 쓰는 목록·상세 응답은 그대로(테스트로 고정).
+- [x] **테스트**: 서버 SQLite 622·PostgreSQL 622(22개 추가)·clippy(1.101 포함).
+- 참고: 마이그레이션이 든 배포라 이전 버전으로 자동 되돌리기는 안 됨(기존 규칙, 배포 전 백업 자동). 보존 기간 정리(Phase 236)를 켜면 이 기록도 행과 함께 지워짐. 오래 멈춰 정리된 작업의 행은 기록이 `null`.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 242 구현** — 추천 한 건의 실행 기록(`trace_json`, 숫자·코드만)을 저장하고 운영자 전용으로 조회(`/api/v1/diagnostics/menu-recommendations/{id}/trace`). 마이그레이션 `0022_add_menu_rec_trace`. (`server/src/ai/trace.rs`, `agent.rs`, `routes/menu_recommendations.rs`, `routes/diagnostics/menu_trace.rs`)
 - **2026-12-25**: **Phase 241 구현** — DB 대기 시간 제한과 503 `DB_BUSY`, 느린 요청 기록(`SLOW_REQUEST_LOG_MS`)과 요청 번호가 붙는 로그, 워커의 시간 초과 호출 사용량 집계와 실행 기록(`trace`). (`server/src/db/mod.rs`, `error.rs`, `lib.rs`, `jobs.rs`, `routes/media.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `ai_quota.py`, `worker.py`)
 - **2026-12-25**: **Phase 240 구현** — Android lint 지적 수정(숫자 형식 로캘, 통계 `month` 값, 연결 확인 화면 여백, 보류 구매 저장을 IO 로), 기준선 29건 → 11건. (`Phase155Policies.kt`, `LaunchConnectionGateScreen.kt`, `MainActivity.kt`, `FridgeRepository.kt`, `PendingPurchaseVault.kt`, `lint-baseline.xml`)
 - **2026-12-25**: **Phase 239 구현** — 앱 배포도 VM 의 비공개 폴더로 올림·호스트 키 미확인 경고, PR 검사에 Android lint(기준선 29건). (`.github/workflows/deploy-android-apk.yml`, `pr-check.yml`, `android/app/build.gradle.kts`, `android/app/lint-baseline.xml`)

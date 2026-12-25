@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 242: 운영자 전용 `GET /api/v1/diagnostics/menu-recommendations/{id}/trace`, `GET …/menu-recommendations/traces?limit=`(1–50) — 추천 실행 기록(숫자·코드만). 수신함 인증, 일반 사용자는 403. 앱용 응답은 변화 없음 | `server/src/routes/diagnostics/menu_trace.rs`, `server/src/ai/trace.rs` |
 | 2026-12-25 | Phase 241: 오류 코드 `DB_BUSY`(503) — DB 문장·잠금 대기가 제한을 넘음, 잠시 후 다시 시도. 사진 업로드 본문이 25초 안에 오지 않으면 408 `REQUEST_TIMEOUT` | `server/src/error.rs`, `server/src/routes/media.rs` |
 | 2026-12-25 | **Phase 226** — `POST …/items/{id}/consume`·`…/items/{id}/lots/{lot_id}/consume` 가 `Idempotency-Key` 를 지원(같은 키 재전송은 저장된 응답, 다른 본문은 `422 IDEMPOTENCY_KEY_REUSED`). `GET …/items/stats` 는 DB 집계로 바뀜(응답 변화 없음). 마이그레이션 `0021_add_activity_entity_ix` | `server/src/idempotency.rs`, `routes/items.rs`, `migrations/*/0021_add_activity_entity_ix.sql` |
 | 2026-12-25 | **Phase 222** — `POST /households/join` 에 `409 HOUSEHOLD_MEMBER_LIMIT_REACHED`(가구당 구성원 30명) 추가. `clear-purchased` 는 지울 행을 id 순으로 잠근 뒤 삭제(응답 변화 없음) | `server/src/routes/households.rs`, `shopping_items.rs` |

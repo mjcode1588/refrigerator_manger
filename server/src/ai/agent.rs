@@ -31,6 +31,11 @@ use crate::ai::schema::{
     MissingIngredient, PriceOption, RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
 };
 use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
+use crate::ai::trace::{
+    FALLBACK_WORKER_CONNECTION_ERROR, FALLBACK_WORKER_INVALID_RESPONSE, FALLBACK_WORKER_NO_MENUS,
+    FALLBACK_WORKER_NOT_CONFIGURED, FALLBACK_WORKER_OUTPUT_INVALID, FALLBACK_WORKER_TIMEOUT,
+    PIPELINE_FAST, PIPELINE_STUB, PIPELINE_WORKER, is_trace_code,
+};
 use crate::ai::worker::{WorkerError, WorkerUsage};
 use crate::config::Settings;
 use crate::error::{AppError, AppResult};
@@ -2151,6 +2156,8 @@ pub async fn synthesize_with_routing(
         };
         let model_label = bucket_config(&ctx.settings, &bucket).model_name;
         *stage = format!("synthesis:{model_label}");
+        // Phase 242: 실행 요약 단계
+        ctx.trace.stage(stage);
         if let Some(p) = progress {
             p.update(&format!("{progress_label} ({model_label})..."))
                 .await;
@@ -2354,6 +2361,8 @@ pub async fn run_fast_structured_pipeline(
     let mut mart_context = String::new();
     if settings.daiso_mcp_enabled && !fridge_only {
         *stage = "prefetch_marts".into();
+        // Phase 242: 실행 요약 단계
+        ctx.trace.stage(stage);
         if let Some(p) = progress {
             p.update("주변 마트 정보 확인 중...").await;
         }
@@ -2375,8 +2384,12 @@ pub async fn run_fast_structured_pipeline(
         settings.ai_menu_max_inventory_items,
     );
     let inventory_block = inventory_prompt_block(&selected, &other);
+    // Phase 242: 프롬프트에 실은 품목 수
+    ctx.trace.set_inventory_sent(selected.len() + other.len());
 
     *stage = "recipe_research".into();
+    // Phase 242: 실행 요약 단계
+    ctx.trace.stage(stage);
     let names: Vec<String> = selected
         .iter()
         .chain(other.iter())
@@ -2396,6 +2409,8 @@ pub async fn run_fast_structured_pipeline(
     let mut price_research: Option<String> = None;
     if !fridge_only {
         *stage = "price_research".into();
+        // Phase 242: 실행 요약 단계
+        ctx.trace.stage(stage);
         let price_prompt = format!(
             "지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
         );
@@ -2455,9 +2470,13 @@ pub async fn run_fast_structured_pipeline(
     .await?;
     if !settings.youtube_api_key.trim().is_empty() {
         *stage = "youtube_search".into();
+        // Phase 242: 실행 요약 단계
+        ctx.trace.stage(stage);
         raw_output = enrich_menus_with_youtube_search(&settings, &*svc.youtube, raw_output).await;
     }
     *stage = "verify_and_match".into();
+    // Phase 242: 실행 요약 단계
+    ctx.trace.stage(stage);
     let mut verified = verify_and_match_output(
         &settings,
         &raw_output,
@@ -2473,6 +2492,10 @@ pub async fn run_fast_structured_pipeline(
         },
     )
     .await;
+    // Phase 242: 모델이 만든 메뉴 수와 검증으로 빠진 수
+    let generated = raw_output.menus.len();
+    ctx.trace
+        .set_generated(generated, generated, verified.menus.len());
     if ctx.search_skipped {
         verified = apply_no_search_links(verified, !fridge_only && price_research.is_none());
     }
@@ -2664,6 +2687,25 @@ pub fn classify_worker_error(err: &WorkerError) -> DeepAgentsFailure {
     DeepAgentsFailure::Fallback(scrub_error_hint(&reason, 500))
 }
 
+/// Phase 242: 워커 → fast 대체 사유 코드(실행 요약용)와 워커 HTTP 상태. 사유 원문(`classify_worker_error` 의
+/// `reason`, 워커 메시지·힌트 포함)은 로그에만 남기고, 저장은 코드만 한다. 워커가 준 `error.code` 는
+/// 코드 형식(`^[A-Za-z0-9_.:-]{1,40}$`)일 때만 그대로 쓰고 아니면 `WORKER_HTTP_<상태>`.
+pub fn worker_fallback_code(err: &WorkerError) -> (String, Option<u16>) {
+    match err {
+        WorkerError::Transport { timeout: true, .. } => (FALLBACK_WORKER_TIMEOUT.into(), None),
+        WorkerError::Transport { .. } => (FALLBACK_WORKER_CONNECTION_ERROR.into(), None),
+        WorkerError::InvalidResponse { .. } => (FALLBACK_WORKER_INVALID_RESPONSE.into(), None),
+        WorkerError::Status { status, code, .. } => {
+            let code = code
+                .as_deref()
+                .filter(|c| is_trace_code(c))
+                .map(String::from)
+                .unwrap_or_else(|| format!("WORKER_HTTP_{status}"));
+            (code, Some(*status))
+        }
+    }
+}
+
 /// SUPERVISOR 예약 → 워커 호출 → 사용량 기록 → 예약 해제 → 검증.
 /// 레거시 `_run_live_langgraph_deepagent` 대응.
 pub async fn run_deepagents_via_worker(
@@ -2673,8 +2715,12 @@ pub async fn run_deepagents_via_worker(
     ctx: &mut AiUsageContext,
 ) -> Result<(AgentOutput, String), DeepAgentsFailure> {
     let settings = ctx.settings.clone();
+    // Phase 242: 실행 요약 — 워커 경로 시작(예약 단계)
+    ctx.trace.set_pipeline(PIPELINE_WORKER);
+    ctx.trace.stage("worker_reserve");
     if settings.openai_api_key.trim().is_empty() {
         // 레거시: SUPERVISOR 는 OpenAI 전용 → AI_NOT_CONFIGURED → fast 폴백 (fast 가 최종 판정)
+        ctx.trace.set_worker_fallback("AI_NOT_CONFIGURED", None);
         return Err(DeepAgentsFailure::Fallback("AI_NOT_CONFIGURED".into()));
     }
 
@@ -2694,6 +2740,8 @@ pub async fn run_deepagents_via_worker(
     }
     let Some(reservation) = reservation else {
         // 레거시: quota_exhausted_error(SUPERVISOR) 는 폴백 대상 코드다
+        ctx.trace
+            .set_worker_fallback(FREE_QUOTA_EXHAUSTED_CODE, None);
         return Err(DeepAgentsFailure::Fallback(
             FREE_QUOTA_EXHAUSTED_CODE.into(),
         ));
@@ -2701,6 +2749,11 @@ pub async fn run_deepagents_via_worker(
     let bucket = reservation.bucket.clone();
 
     *stage = "deep_research".into();
+    // Phase 242: 실행 요약 단계
+    ctx.trace.stage(stage);
+    // Phase 242: 워커 요청에 실은 품목 수
+    ctx.trace
+        .set_inventory_sent(input.inventory.len().min(WORKER_MAX_INVENTORY));
     let outcome = match build_worker_request(input, &bucket, ctx).await {
         Ok(body) => Ok(svc.py_worker.run_deepagents(&settings, &body).await),
         Err(e) => Err(e),
@@ -2728,15 +2781,30 @@ pub async fn run_deepagents_via_worker(
     }
     ctx.release(Some(reservation)).await;
 
-    let success = outcome.map_err(|e| classify_worker_error(&e))?;
+    let success = outcome.map_err(|e| {
+        let failure = classify_worker_error(&e);
+        // Phase 242: 대체 사유는 코드로만 남긴다(원문 `reason` 은 로그 전용)
+        if matches!(failure, DeepAgentsFailure::Fallback(_)) {
+            let (code, status) = worker_fallback_code(&e);
+            ctx.trace.set_worker_fallback(&code, status);
+        }
+        failure
+    })?;
     let mut raw = AgentOutput::from_value(&success.output).map_err(|e| {
+        ctx.trace
+            .set_worker_fallback(FALLBACK_WORKER_OUTPUT_INVALID, None);
         DeepAgentsFailure::Fallback(format!("worker output validation failed: {e}"))
     })?;
+    // Phase 242: 워커가 준 실행 요약(검사 통과분만)과 워커가 만든 메뉴 수
+    ctx.trace.set_worker_trace(success.trace.as_ref());
+    let generated = raw.menus.len();
     // Phase 112: 워커 응답의 메뉴·목록 개수 상한
     crate::ai::worker::cap_worker_output(&mut raw);
     // Phase 223: 워커가 메뉴 0개를 돌려주면(오류 아님) 일반 요청은 워커 오류처럼 fast 로 대체한다.
     // 사용량은 위에서 이미 기록·예약 해제했다. 냉장고 전용은 그대로 진행해 기존 422 로 끝난다.
     if raw.menus.is_empty() && !input.request.fridge_only {
+        ctx.trace
+            .set_worker_fallback(FALLBACK_WORKER_NO_MENUS, None);
         return Err(DeepAgentsFailure::Fallback(
             "worker returned no menus".into(),
         ));
@@ -2771,6 +2839,8 @@ pub async fn run_deepagents_via_worker(
     ctx.synthesis_model = Some(model_name.clone());
 
     *stage = "verify_and_match".into();
+    // Phase 242: 실행 요약 단계
+    ctx.trace.stage(stage);
     // Phase 230: 워커가 연결 없이 보유로 둔 재료를 다시 옮기지 않는다
     let verified = verify_and_match_worker_output(
         &settings,
@@ -2787,6 +2857,9 @@ pub async fn run_deepagents_via_worker(
         },
     )
     .await;
+    // Phase 242: 개수 상한·검증으로 빠진 수
+    ctx.trace
+        .set_generated(generated, raw.menus.len(), verified.menus.len());
     Ok((verified, model_name))
 }
 
@@ -2843,6 +2916,11 @@ pub async fn generate_menu_recommendation(
     if let Some(n) = expired_items_notice(&expired) {
         ctx.add_notice(&n);
     }
+    // Phase 242: 실행 요약 — 재고 수(전체·기한 지나 뺀 수·고른 수). 실은 수는 경로마다 다시 적는다.
+    ctx.trace.stage("prepare");
+    ctx.trace
+        .set_inventory(items.len(), expired.len(), request.selected_item_ids.len());
+    ctx.trace.set_inventory_sent(inventory.len());
     let resolved_region = resolve_region_label(household, request);
     // Phase 145: 가구 저장 못 먹는 재료 + 요청 제외 재료. 전체는 프롬프트 규칙·결과 검증에 쓰고, 요청 JSON
     // (프롬프트 요청 조건·워커 요청)에는 요청 스키마 상한(20개)까지만 싣는다(가구 저장분 먼저).
@@ -2870,8 +2948,13 @@ pub async fn generate_menu_recommendation(
         prioritize_expiring: request.prioritize_expiring,
     };
     let finish = |verified: AgentOutput, ctx: &mut AiUsageContext| -> AppResult<AgentOutput> {
+        // Phase 242: 정책 단계와 거기서 빠진 메뉴 수
+        ctx.trace.stage("apply_policy");
+        let before_policy = verified.menus.len();
         let (verified, notices) =
             apply_menu_algorithm(verified, &inventory, &household.history, &excluded, &algo);
+        ctx.trace
+            .set_policy_dropped(before_policy, verified.menus.len());
         for n in &notices {
             ctx.add_notice(n);
         }
@@ -2880,6 +2963,9 @@ pub async fn generate_menu_recommendation(
     };
 
     if settings.ai_menu_mode.trim().to_lowercase() == "stub" {
+        // Phase 242: 실행 요약 — 샘플(stub) 경로
+        ctx.trace.set_pipeline(PIPELINE_STUB);
+        ctx.trace.stage("stub_generate");
         let raw = match &svc.stub_generator {
             Some(f) => f(
                 &inventory,
@@ -2894,6 +2980,7 @@ pub async fn generate_menu_recommendation(
                 household.preferred_marts.as_deref(),
             ),
         };
+        ctx.trace.stage("verify_and_match");
         let verified = verify_and_match_output(
             &settings,
             &raw,
@@ -2909,6 +2996,8 @@ pub async fn generate_menu_recommendation(
             },
         )
         .await;
+        ctx.trace
+            .set_generated(raw.menus.len(), raw.menus.len(), verified.menus.len());
         return Ok((
             finish(verified, ctx)?,
             format!("{}-stub", settings.openai_model),
@@ -2946,6 +3035,9 @@ pub async fn generate_menu_recommendation(
                 }
             }
         } else {
+            // Phase 242: 워커 주소가 없어 fast 로 간 것도 요약에 남긴다
+            ctx.trace
+                .set_worker_fallback(FALLBACK_WORKER_NOT_CONFIGURED, None);
             DEEPAGENTS_NOTICE.call_once(|| {
                 tracing::warn!(
                     "AI_MENU_PIPELINE=deepagents requires PY_AI_WORKER_URL; using the fast structured pipeline"
@@ -2958,6 +3050,9 @@ pub async fn generate_menu_recommendation(
     {
         p.update("냉장고 재료 전용 모드: 가격 비교 단계 생략").await;
     }
+    // Phase 242: 실행 요약 — fast 경로(워커에서 넘어온 경우 `worker_fallback` 이 함께 남는다)
+    ctx.trace.set_pipeline(PIPELINE_FAST);
+    ctx.trace.set_inventory_sent(inventory.len());
     match run_fast_structured_pipeline(svc, &input, &mut stage, progress, ctx).await {
         Ok((verified, model_name)) => Ok((finish(verified, ctx)?, model_name)),
         Err(PipelineError::App(e)) => Err(e),

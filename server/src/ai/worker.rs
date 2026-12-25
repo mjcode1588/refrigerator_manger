@@ -2,7 +2,8 @@
 //!
 //! 계약 (단일 기준: `docs/03-features/05-ai-menu-recommendation.md` 2.6절):
 //! `POST {PY_AI_WORKER_URL}/internal/v1/menu-agent/deepagents`, 헤더 `X-Worker-Token`.
-//! - 200: `{"output", "synthesis_model", "usage": [...], "notices": [...], "route"?}`
+//! - 200: `{"output", "synthesis_model", "usage": [...], "notices": [...], "route"?, "trace"?}`
+//!   (Phase 242 `trace`: 워커 실행 요약 — 수치·코드만, 선택. 검사를 통과한 것만 운영자용 요약에 싣는다)
 //!   (Phase 148 `route`: 워커 결정 노드가 고른 실행 등급, 선택 — 없거나 형식이 틀리면 무시)
 //! - 오류: `{"error": {"code", "message", "details"}}` + HTTP 상태, 소비된 사용량은 `error.details.usage`.
 //!
@@ -116,6 +117,9 @@ pub struct WorkerSuccess {
     pub notices: Vec<String>,
     /// Phase 148: 정리한 `route` (`parse_route`). 옛 워커·형식 오류면 `None`.
     pub route: Option<Value>,
+    /// Phase 242: 워커가 준 실행 요약 `trace`(Phase 241, 선택) 원본. 객체일 때만 담고, 저장 전에
+    /// `crate::ai::trace::validate_worker_trace` 로 검사한다(수치·코드만 통과).
+    pub trace: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -282,6 +286,8 @@ pub fn parse_success_body(body: &str) -> WorkerResult {
         usage,
         notices,
         route: parse_route(obj.get("route")),
+        // Phase 242: 객체가 아니면 없는 것으로 본다(결과는 그대로 받는다)
+        trace: obj.get("trace").filter(|t| t.is_object()).cloned(),
     })
 }
 

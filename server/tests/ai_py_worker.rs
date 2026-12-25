@@ -165,6 +165,7 @@ fn success(output: Value, usage: Vec<WorkerUsage>, notices: Vec<&str>) -> Worker
         usage,
         notices: notices.into_iter().map(String::from).collect(),
         route: None,
+        trace: None,
     })
 }
 
