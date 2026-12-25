@@ -172,6 +172,9 @@ object ActivityRowText {
 object MenuStyleChips {
     const val MAX_LENGTH = 120
     const val FULL_MESSAGE = "스타일은 ${MAX_LENGTH}자까지 쓸 수 있어요."
+
+    /** 입력칸 아래 안내: 스타일은 `이번만 뺄 재료`와 달리 다음 추천에도 남는다. */
+    const val REMEMBERED_HINT = "다음 추천에도 기억해요. 지우면 적용하지 않아요."
     val CHIPS = listOf("국물 요리", "아이 반찬", "간단하게", "매콤하게", "담백하게")
 
     private val SEPARATORS = charArrayOf(',', '，', '、')

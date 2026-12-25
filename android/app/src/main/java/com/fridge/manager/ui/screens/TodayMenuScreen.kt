@@ -1241,11 +1241,24 @@ fun TodayMenuScreen(
                     )
                 }
 
+                // Phase 235: 칩을 눌렀는데 길이 한도라 못 넣었을 때 — 시트가 스낵바를 가리므로 입력칸 아래에 보여 준다
+                var styleFull by remember { mutableStateOf(false) }
                 OutlinedTextField(
                     value = stylePreference,
                     // Phase 235: 서버가 받는 길이(120자)까지만
-                    onValueChange = { stylePreference = MenuStyleChips.limit(it) },
+                    onValueChange = {
+                        stylePreference = MenuStyleChips.limit(it)
+                        styleFull = false
+                    },
                     label = { Text("원하는 스타일 (선택)") },
+                    // 이 칸은 `이번만 뺄 재료`와 달리 다음에도 남는다는 것을 알린다
+                    supportingText = {
+                        Text(
+                            text = if (styleFull) MenuStyleChips.FULL_MESSAGE else MenuStyleChips.REMEMBERED_HINT,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    },
+                    isError = styleFull,
                     placeholder = { Text("예: 얼큰한 국물, 아이 반찬") },
                     singleLine = true,
                     shape = FreshKitchenShapes.Control,
@@ -1263,8 +1276,9 @@ fun TodayMenuScreen(
                                 selected = chipSelected,
                                 onClick = {
                                     if (MenuStyleChips.isRejected(stylePreference, chip)) {
-                                        onCopiedMessage(MenuStyleChips.FULL_MESSAGE)
+                                        styleFull = true
                                     } else {
+                                        styleFull = false
                                         stylePreference = MenuStyleChips.toggle(stylePreference, chip)
                                     }
                                 },
