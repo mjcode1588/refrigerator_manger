@@ -2329,6 +2329,13 @@ pub async fn run_deepagents_via_worker(
     })?;
     // Phase 112: 워커 응답의 메뉴·목록 개수 상한
     crate::ai::worker::cap_worker_output(&mut raw);
+    // Phase 223: 워커가 메뉴 0개를 돌려주면(오류 아님) 일반 요청은 워커 오류처럼 fast 로 대체한다.
+    // 사용량은 위에서 이미 기록·예약 해제했다. 냉장고 전용은 그대로 진행해 기존 422 로 끝난다.
+    if raw.menus.is_empty() && !input.request.fridge_only {
+        return Err(DeepAgentsFailure::Fallback(
+            "worker returned no menus".into(),
+        ));
+    }
     raw.resolved_region = input.resolved_region.to_string();
     for n in &success.notices {
         ctx.add_notice(n);

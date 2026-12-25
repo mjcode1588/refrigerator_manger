@@ -2005,3 +2005,110 @@ fn validate_for_storage_rejects_empty_menus() {
     let err = validate_for_storage(&fridge, Some(1)).unwrap_err();
     assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
 }
+
+// Phase 223: LLM 출력의 사소한 범위·길이 초과는 결과 전체를 버리지 않고 그 값만 고친다.
+fn lenient_menu(extra: serde_json::Value) -> Result<RecommendedMenu, String> {
+    let mut menu = json!({"title": "김치찌개", "summary": "얼큰한 찌개"});
+    for (k, v) in extra.as_object().unwrap() {
+        menu[k.as_str()] = v.clone();
+    }
+    AgentOutput::from_value(&json!({"menus": [menu]})).map(|mut o| o.menus.remove(0))
+}
+
+#[test]
+fn phase223_out_of_range_scalars_are_normalised_not_fatal() {
+    for bad in [
+        json!(0),
+        json!(301),
+        json!(-5),
+        json!("30분"),
+        json!(12.5),
+        json!([30]),
+    ] {
+        let m = lenient_menu(json!({"cook_minutes": bad})).unwrap();
+        assert_eq!(m.cook_minutes, None, "{bad}");
+    }
+    assert_eq!(
+        lenient_menu(json!({"cook_minutes": 300}))
+            .unwrap()
+            .cook_minutes,
+        Some(300)
+    );
+    assert_eq!(
+        lenient_menu(json!({"cook_minutes": "25"}))
+            .unwrap()
+            .cook_minutes,
+        Some(25)
+    );
+
+    let long = |n: usize| "가".repeat(n);
+    let m = lenient_menu(json!({
+        "title": format!("  {}  ", long(200)),
+        "summary": format!(" {}", long(450)),
+        "difficulty": long(40),
+        "recipe_source": long(100),
+        "recipe_url": format!("https://example.com/{}", "a".repeat(500)),
+    }))
+    .unwrap();
+    assert_eq!(m.title, long(150));
+    assert_eq!(m.summary, long(400));
+    assert_eq!(m.difficulty, long(30));
+    assert_eq!(m.recipe_source, long(80));
+    assert_eq!(m.recipe_url, None);
+    // 한도 안의 값은 그대로
+    let m = lenient_menu(json!({"recipe_url": "https://example.com/r/1", "difficulty": "쉬움"}))
+        .unwrap();
+    assert_eq!(m.recipe_url.as_deref(), Some("https://example.com/r/1"));
+    assert_eq!(m.difficulty, "쉬움");
+}
+
+#[test]
+fn phase223_blank_price_options_are_dropped_from_their_list() {
+    let opt = |store: serde_json::Value, display: serde_json::Value| {
+        json!({"channel": "NEARBY_MART", "store_name": store, "product_name": "두부 300g",
+               "price_krw": 1500, "price_display": display})
+    };
+    let m = lenient_menu(json!({"missing_ingredients": [{
+        "name": "두부",
+        "nearby_mart_options": [
+            opt(json!("이마트"), json!("")),
+            opt(json!("  "), json!("1,500원")),
+            opt(json!("홈플러스"), json!("1,500원")),
+            opt(json!("롯데마트"), serde_json::Value::Null),
+        ],
+        "online_shopping_options": [opt(json!(""), json!(""))],
+    }]}))
+    .unwrap();
+    let missing = &m.missing_ingredients[0];
+    assert_eq!(missing.nearby_mart_options.len(), 1);
+    assert_eq!(missing.nearby_mart_options[0].store_name, "홈플러스");
+    assert!(missing.online_shopping_options.is_empty());
+    // 다른 필드 오류는 여전히 실패(목록 위치 포함)
+    let err = lenient_menu(json!({"missing_ingredients": [{
+        "name": "두부",
+        "nearby_mart_options": [
+            opt(json!(""), json!("1원")),
+            {"channel": "MOON", "store_name": "달", "product_name": "두부", "price_display": "1원"},
+        ],
+    }]}))
+    .unwrap_err();
+    assert!(err.contains("nearby_mart_options.1: channel"), "{err}");
+}
+
+#[test]
+fn phase223_missing_or_empty_title_and_list_shape_still_fail() {
+    for menu in [
+        json!({"summary": "요약"}),
+        json!({"title": "", "summary": "요약"}),
+        json!({"title": " ".repeat(200), "summary": "요약"}),
+        json!({"title": 3, "summary": "요약"}),
+        json!({"title": "제목"}),
+        json!({"title": "제목", "summary": ""}),
+    ] {
+        assert!(
+            AgentOutput::from_value(&json!({"menus": [menu.clone()]})).is_err(),
+            "{menu}"
+        );
+    }
+    assert!(AgentOutput::from_value(&json!({"menus": "not-a-list"})).is_err());
+}

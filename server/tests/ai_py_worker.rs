@@ -1366,3 +1366,67 @@ async fn fast_result_has_no_route_in_usage_summary() {
     assert_eq!(r.status, 201, "{}", r.text());
     assert!(r.json()["usage_summary"].get("route").is_none());
 }
+
+// Phase 223: 워커가 오류 없이 메뉴 0개를 돌려주면 일반 요청은 fast 로 대체, 냉장고 전용은 기존 422.
+#[tokio::test]
+async fn worker_zero_menus_falls_back_unless_fridge_only() {
+    let spent = || {
+        vec![usage(
+            BUCKET_OPENAI_BULK,
+            "gpt-5.6-luna",
+            "SUPERVISOR",
+            777,
+            0,
+        )]
+    };
+    let empty = to_value(&AgentOutput::with_menus("대한민국", vec![]));
+    let s = deep_settings(|_| {});
+    let r = run(
+        s.clone(),
+        success(empty.clone(), spent(), vec!["워커 안내"]),
+    )
+    .await;
+    let (out, model) = r.result.unwrap();
+    assert_eq!(model, s.openai_bulk_model);
+    assert_eq!(out.menus[0].title, "fast 김치볶음밥");
+    assert_eq!(r.worker.calls().len(), 1);
+    assert_eq!(r.fakes.openai.calls().len(), 1);
+    assert!(r.ctx.worker_route.is_none());
+    let rows = r.store.snapshot();
+    // 워커가 쓴 사용량도, fast 사용량도 기록된다
+    let supervisor: Vec<_> = rows
+        .iter()
+        .filter(|e| e.task_role == "SUPERVISOR")
+        .collect();
+    assert_eq!(supervisor.len(), 1);
+    assert_eq!(supervisor[0].total_tokens, 777);
+    assert!(rows.iter().any(|e| e.task_role == "SYNTHESIS"));
+
+    // 사용량 보고가 없는 0개 응답도 예약 추정치로 기록한 뒤 대체한다
+    let r = run(s.clone(), success(empty.clone(), vec![], vec![])).await;
+    assert_eq!(r.result.unwrap().0.menus[0].title, "fast 김치볶음밥");
+    assert!(
+        r.store
+            .snapshot()
+            .iter()
+            .any(|e| e.task_role == TASK_TIMEOUT_ESTIMATE)
+    );
+
+    // 냉장고 전용: 대체하지 않고 기존 오류
+    let r = run_with(
+        s,
+        success(empty, spent(), vec![]),
+        MenuRecommendationRequest {
+            fridge_only: true,
+            ..Default::default()
+        },
+        vec![],
+        None,
+    )
+    .await;
+    let err = r.result.unwrap_err();
+    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
+    assert_eq!(err.status.as_u16(), 422);
+    assert!(r.fakes.openai.calls().is_empty());
+    assert_eq!(r.store.snapshot().len(), 1);
+}

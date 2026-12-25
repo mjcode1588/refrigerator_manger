@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -703,6 +704,8 @@ fun AuthOnboardingScreen(
                         Switch(
                             checked = createDefaultLocations,
                             onCheckedChange = null,
+                            // Phase 224: 줄 높이가 예전과 같게(스위치 자리 48dp 유지)
+                            modifier = Modifier.minimumInteractiveComponentSize(),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = FreshKitchenColors.Primary,

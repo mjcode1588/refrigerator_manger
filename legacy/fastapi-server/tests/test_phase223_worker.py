@@ -1,0 +1,245 @@
+"""Phase 223 worker fixes: recipe research reuse on regenerate, lenient LLM scalars,
+fridge-only prompt rules."""
+
+from __future__ import annotations
+
+import inspect
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from app.schemas.menu_recommendation import (
+    MenuRecommendationAgentOutput,
+    MissingIngredient,
+    RecommendedMenu,
+)
+from app.services import menu_agent
+from app.services import menu_graph as mg
+from app.services.ingredient_match import rules as ingredient_rules
+from app.services.menu_agent import (
+    MIN_REGENERATE_SECONDS,
+    URGENCY_PROMPT_RULE,
+    RecipeResearchCache,
+    _phase23_prompt_rules,
+)
+
+# ---------------------------------------------------------------------------
+# 1. recipe research cache / regenerate gate
+# ---------------------------------------------------------------------------
+
+
+def test_research_runs_once_across_two_standard_generations() -> None:
+    cache = RecipeResearchCache()
+    calls: list[int] = []
+
+    def research() -> str | None:
+        calls.append(1)
+        return "레시피 목록"
+
+    assert cache.fetch(research) == "레시피 목록"
+    assert cache.fetch(research) == "레시피 목록"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("failed", [None, ""])
+def test_failed_or_empty_research_is_retried(failed: str | None) -> None:
+    cache = RecipeResearchCache()
+    results: list[str | None] = [failed, "두 번째 결과"]
+    calls: list[int] = []
+
+    def research() -> str | None:
+        calls.append(1)
+        return results[len(calls) - 1]
+
+    assert cache.fetch(research) == failed
+    assert cache.fetch(research) == "두 번째 결과"
+    assert cache.fetch(research) == "두 번째 결과"
+    assert len(calls) == 2
+
+
+def test_regenerate_gate_with_and_without_cached_research() -> None:
+    escalate = mg.ESCALATE_MIN_SECONDS[mg.TIER_STANDARD]
+    assert escalate > MIN_REGENERATE_SECONDS
+    cache = RecipeResearchCache()
+    # 아직 생성 전 / lite 뒤: 기존 기준
+    assert cache.regenerate_min_seconds(True) == MIN_REGENERATE_SECONDS
+    cache.last_tier = mg.TIER_LITE
+    assert cache.regenerate_min_seconds(True) == MIN_REGENERATE_SECONDS
+    # standard 뒤, 검색 결과 없음: 검색 시간까지 필요
+    cache.last_tier = mg.TIER_STANDARD
+    assert cache.regenerate_min_seconds(True) == escalate
+    # 검색을 쓸 수 없으면 다시 검색하지 않으므로 기존 기준
+    assert cache.regenerate_min_seconds(False) == MIN_REGENERATE_SECONDS
+    # 검색 결과가 있으면 기존 기준
+    cache.fetch(lambda: "결과")
+    assert cache.regenerate_min_seconds(True) == MIN_REGENERATE_SECONDS
+
+
+def test_live_graph_closures_use_the_research_cache() -> None:
+    source = inspect.getsource(menu_agent._run_live_langgraph_deepagent)
+    assert "research_cache = RecipeResearchCache()" in source
+    assert "research_cache.fetch(run_recipe_research)" in source
+    assert "research_cache.regenerate_min_seconds(" in source
+    assert "research_cache.last_tier = tier" in source
+
+
+# ---------------------------------------------------------------------------
+# 2. lenient scalars
+# ---------------------------------------------------------------------------
+
+
+def _menu(**overrides: Any) -> dict[str, Any]:
+    return {"title": "두부조림", "summary": "간단한 두부조림", **overrides}
+
+
+def _option(**overrides: Any) -> dict[str, Any]:
+    return {
+        "channel": "NEARBY_MART",
+        "store_name": "이마트",
+        "product_name": "대파 1단",
+        "price_display": "2,980원",
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize("value", [0, -5, 301, 100000, "삼십분", 12.5, True, [30]])
+def test_bad_cook_minutes_becomes_none(value: Any) -> None:
+    assert RecommendedMenu.model_validate(_menu(cook_minutes=value)).cook_minutes is None
+
+
+@pytest.mark.parametrize(("value", "expected"), [(1, 1), (300, 300), ("25", 25), (20.0, 20)])
+def test_valid_cook_minutes_kept(value: Any, expected: int) -> None:
+    assert RecommendedMenu.model_validate(_menu(cook_minutes=value)).cook_minutes == expected
+
+
+def test_overlong_text_fields_are_truncated() -> None:
+    menu = RecommendedMenu.model_validate(
+        _menu(
+            title="  " + "가" * 200,
+            summary="  " + "나" * 500 + "  ",
+            difficulty="다" * 50,
+            recipe_source="라" * 100,
+        )
+    )
+    assert menu.title == "가" * 150
+    assert menu.summary == "나" * 400
+    assert menu.difficulty == "다" * 30
+    assert menu.recipe_source == "라" * 80
+
+
+def test_overlong_recipe_url_dropped_and_normal_kept() -> None:
+    long_url = "https://example.com/" + "a" * 500
+    assert RecommendedMenu.model_validate(_menu(recipe_url=long_url)).recipe_url is None
+    ok = RecommendedMenu.model_validate(_menu(recipe_url=" https://example.com/r "))
+    assert ok.recipe_url == "https://example.com/r"
+
+
+def test_unusable_price_options_are_dropped_from_the_list() -> None:
+    miss = MissingIngredient.model_validate(
+        {
+            "name": "대파",
+            "nearby_mart_options": [
+                _option(price_display=""),
+                _option(store_name="   "),
+                _option(),
+            ],
+            "online_shopping_options": [
+                _option(channel="ONLINE_SHOPPING", price_display=None),
+            ],
+        }
+    )
+    assert [o.store_name for o in miss.nearby_mart_options] == ["이마트"]
+    assert miss.online_shopping_options == []
+
+
+def test_one_bad_scalar_no_longer_fails_the_whole_output() -> None:
+    output = MenuRecommendationAgentOutput.model_validate(
+        {
+            "menus": [
+                _menu(
+                    cook_minutes=0,
+                    summary="요" * 401,
+                    missing_ingredients=[
+                        {"name": "대파", "nearby_mart_options": [_option(price_display="")]}
+                    ],
+                ),
+                _menu(title="된장찌개"),
+            ]
+        }
+    )
+    assert len(output.menus) == 2
+    assert output.menus[0].cook_minutes is None
+    assert len(output.menus[0].summary) == 400
+    assert output.menus[0].missing_ingredients[0].nearby_mart_options == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"summary": "제목 없음"},
+        {"title": "   ", "summary": "빈 제목"},
+        {"title": "두부조림", "summary": "  "},
+        _menu(
+            missing_ingredients=[
+                {"name": "대파", "nearby_mart_options": [_option(channel="SOMEWHERE")]}
+            ]
+        ),
+        _menu(estimated_missing_cost_nearby_krw=-1),
+    ],
+)
+def test_genuinely_invalid_payload_still_fails(payload: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        RecommendedMenu.model_validate(payload)
+
+
+# ---------------------------------------------------------------------------
+# 3. fridge-only prompt rules
+# ---------------------------------------------------------------------------
+
+
+def test_fridge_only_rule_does_not_forbid_a_pantry_staple() -> None:
+    staples = ingredient_rules().pantry_staples
+    assert "굴소스" in staples
+    text = _phase23_prompt_rules(
+        fridge_only=True,
+        has_selected=False,
+        web_search=False,
+        staples_text=", ".join(staples),
+    )
+    forbidden = text.split("기본 양념 외 재료(", 1)[1].split(")", 1)[0]
+    assert "굴소스" not in forbidden
+    assert "치즈" in forbidden
+    # 기본 양념 목록에는 그대로 있다
+    assert "굴소스" in text.split("기본 양념(", 1)[1].split(")만 사용", 1)[0]
+
+
+def test_urgency_rule_sits_between_fridge_only_and_youtube_rules() -> None:
+    lines = _phase23_prompt_rules(
+        fridge_only=True, has_selected=True, web_search=True, urgency_rule=True
+    ).split("\n")
+    assert len(lines) == 4
+    assert lines[1].startswith("- [냉장고 재료 전용]")
+    assert lines[2] == URGENCY_PROMPT_RULE
+    assert "urgent=true" in lines[2] and "opened=true" in lines[2]
+    assert "유통기한이 지난 재료" in lines[2]
+    assert "youtube_url" in lines[3]
+
+
+def test_urgency_rule_is_on_for_the_graph_prompt_only() -> None:
+    # 빠른 경로 재료 줄에는 urgent/opened 표시가 없어 기본값은 끈다
+    plain = _phase23_prompt_rules(fridge_only=True, has_selected=False, web_search=False)
+    assert URGENCY_PROMPT_RULE not in plain
+    captured: list[str] = []
+
+    class _Supervisor:
+        def invoke(self, payload: dict[str, Any], config: Any = None) -> Any:
+            captured.append(payload["messages"][0]["content"])
+            raise RuntimeError("stop after the prompt")
+
+    from tests.test_phase148_worker_route import _state
+
+    graph = menu_agent.build_menu_graph(_Supervisor(), verify_youtube=False)
+    with pytest.raises(RuntimeError):
+        graph.invoke(_state())
+    assert captured and URGENCY_PROMPT_RULE in captured[0]

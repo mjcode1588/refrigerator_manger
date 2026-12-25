@@ -1013,7 +1013,14 @@ private fun AddItemForm(
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = if (isSel) Color.White else FreshKitchenColors.TextPrimary,
                                                     // Phase 222: 큰 글씨에서 장소 이름이 잘리지 않게 두 줄까지
-                                                    maxLines = 2,
+                                                    // Phase 224: 평소 글씨에서는 한 줄(한 줄의 두 칸 높이가 달라지지 않게)
+                                                    maxLines = if (
+                                                        LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+                                                    ) {
+                                                        2
+                                                    } else {
+                                                        1
+                                                    },
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }

@@ -789,7 +789,21 @@ async fn join_household(
             409,
         ));
     }
-    // Phase 222: 가구당 구성원 수 상한. 가구 잠금 뒤에 세므로 동시에 참여해도 넘지 않는다.
+    let existing = tx
+        .fetch_optional(
+            "SELECT id FROM household_members WHERE household_id = $1 AND user_id = $2",
+            params![household_id, user.id],
+        )
+        .await?;
+    if existing.is_some() {
+        return Err(AppError::new(
+            "ALREADY_HOUSEHOLD_MEMBER",
+            "이미 참여 중인 가구입니다.",
+            409,
+        ));
+    }
+    // Phase 222: 가구당 구성원 수 상한(Phase 224: 이미 구성원인지 확인한 뒤에 센다 — 가득 찬 가구의 기존
+    // 구성원이 다시 참여하려 하면 `이미 참여 중`이 나와야 한다). 가구 잠금 뒤에 세므로 동시에 참여해도 넘지 않는다.
     // (초대는 10개 × 50회로 계속 다시 만들 수 있어 상한이 없었다 — 구성원 목록은 전부 돌려준다.)
     let members = tx
         .scalar_i64(
@@ -801,19 +815,6 @@ async fn join_household(
         return Err(AppError::new(
             "HOUSEHOLD_MEMBER_LIMIT_REACHED",
             "이 가구는 구성원이 가득 찼습니다.",
-            409,
-        ));
-    }
-    let existing = tx
-        .fetch_optional(
-            "SELECT id FROM household_members WHERE household_id = $1 AND user_id = $2",
-            params![household_id, user.id],
-        )
-        .await?;
-    if existing.is_some() {
-        return Err(AppError::new(
-            "ALREADY_HOUSEHOLD_MEMBER",
-            "이미 참여 중인 가구입니다.",
             409,
         ));
     }

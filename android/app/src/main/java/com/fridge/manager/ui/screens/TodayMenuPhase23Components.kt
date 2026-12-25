@@ -281,6 +281,7 @@ internal fun IngredientPickerBottomSheet(
     onDismiss: () -> Unit,
     onApply: (List<Long>) -> Unit,
 ) {
+    val pickerLargeFont = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     var categoryCode by remember { mutableStateOf(TodayMenuLogic.ALL_CATEGORY) }
@@ -405,9 +406,11 @@ internal fun IngredientPickerBottomSheet(
             } else {
                 LazyColumn(
                     // Phase 222: 큰 글씨에서도 아래 적용 버튼이 보이게 목록만 줄어들며 스크롤한다
+                    // Phase 224: 평소 글씨에서는 예전 높이(380dp)를 넘지 않는다(창이 화면 가득 커지지 않게)
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false),
+                        .weight(1f, fill = false)
+                        .then(if (pickerLargeFont) Modifier else Modifier.heightIn(max = 380.dp)),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(visibleItems, key = { it.id }) { item ->

@@ -906,6 +906,11 @@ def _generate_stub_output(
 
 
 _PANTRY_STAPLES_TEXT = ", ".join(BASIC_PANTRY_STAPLES)
+# Phase 223: Rust `phase23_prompt_rules`와 같은 문구
+URGENCY_PROMPT_RULE = (
+    "- urgent=true(유통기한 3일 이내)·opened=true(개봉함) 재료를 우선 활용하는 메뉴를 앞에 "
+    "두세요. 유통기한이 지난 재료는 목록에 없으니 쓰지 마세요."
+)
 
 
 def _inventory_prompt_block(
@@ -932,6 +937,7 @@ def _phase23_prompt_rules(
     has_selected: bool,
     web_search: bool,
     staples_text: str | None = None,
+    urgency_rule: bool = False,
 ) -> str:
     rules: list[str] = []
     staples = staples_text if staples_text is not None else _PANTRY_STAPLES_TEXT
@@ -947,10 +953,15 @@ def _phase23_prompt_rules(
             "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념"
             f"({staples})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), "
             "estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. "
-            "기본 양념 외 재료(굴소스·치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 "
+            # Phase 223: 굴소스는 기본 양념(pantry_staples)이라 금지 예시에서 뺐다(Rust와 같음)
+            "기본 양념 외 재료(치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 "
             "없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. "
             "주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요."
         )
+    if urgency_rule:
+        # Phase 223: Rust `phase23_prompt_rules`의 긴급도 규칙(Phase 142). 재료 줄에
+        # urgent/opened 표시가 있고 지난 재료를 뺀 그래프 프롬프트에서만 켠다.
+        rules.append(URGENCY_PROMPT_RULE)
     if web_search:
         rules.append(
             "- web_search로 실제 존재를 확인한 한국어 유튜브 레시피 영상이 있으면 youtube_url"
@@ -1202,6 +1213,8 @@ def build_menu_graph(
             has_selected=has_selected,
             web_search=web_search,
             staples_text=staples_text,
+            # Phase 223: 그래프 재료 줄에는 urgent/opened 표시가 있다
+            urgency_rule=True,
         )
 
     def youtube(menus: list[RecommendedMenu]) -> list[RecommendedMenu]:
@@ -1685,6 +1698,40 @@ TIER_SYSTEM_PROMPT_DEFERRED = (
     "3. recipe_url에는 실제 접속 가능한 https URL만 넣고, 확실하지 않으면 null로 두세요.\n"
     "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
 )
+
+
+class RecipeResearchCache:
+    """Phase 223: 한 실행 안에서 레시피 검색 결과를 한 번만 받아 다시 쓴다.
+
+    standard 재생성은 같은 질의를 또 보내므로(재료 이름 목록이 고정) 검색 한도와 시간을
+    두 번 쓴다. 글을 받은 적이 있으면 그 글을 돌려주고, 실패·빈 결과는 다시 시도한다."""
+
+    def __init__(self) -> None:
+        self.text: str | None = None
+        self.last_tier: str | None = None
+
+    def fetch(self, run: Callable[[], str | None]) -> str | None:
+        if self.text:
+            return self.text
+        text = run()
+        if text:
+            self.text = text
+        return text
+
+    def regenerate_min_seconds(self, search_configured: bool) -> float:
+        """재생성에 필요한 남은 시간(초): 다음 생성이 standard이고 검색을 다시 해야 하면
+        등급 올림과 같은 기준(`ESCALATE_MIN_SECONDS`), 아니면 `MIN_REGENERATE_SECONDS`."""
+        from app.services import menu_graph
+
+        if (
+            self.last_tier == menu_graph.TIER_STANDARD
+            and search_configured
+            and not self.text
+        ):
+            return menu_graph.ESCALATE_MIN_SECONDS.get(
+                menu_graph.TIER_STANDARD, MIN_REGENERATE_SECONDS
+            )
+        return MIN_REGENERATE_SECONDS
 
 
 def recipe_research_prompt(names: str, fridge_only: bool) -> str:
@@ -2247,10 +2294,17 @@ def _run_live_langgraph_deepagent(
                 fridge_only=request.fridge_only,
             )
 
+        # Phase 223: 이 실행의 레시피 검색 결과(재생성 때 다시 쓴다)
+        research_cache = RecipeResearchCache()
+
         def can_regenerate() -> bool:
             # Phase 146: 마감·LLM 호출 상한(Phase 124) 안에서만 한 번 더 생성
             remaining_now = ctx.remaining_seconds()
-            if remaining_now is not None and remaining_now < MIN_REGENERATE_SECONDS:
+            # Phase 223: 다음 생성이 standard이고 검색 결과가 아직 없으면 검색 시간까지 본다
+            need = research_cache.regenerate_min_seconds(
+                bucket_configs()[BUCKET_GEMINI_FREE].configured
+            )
+            if remaining_now is not None and remaining_now < need:
                 return False
             return usage_callback.call_count < MAX_LLM_CALLS_PER_RUN
 
@@ -2296,21 +2350,26 @@ def _run_live_langgraph_deepagent(
         selected_rows, other_rows = split_inventory_for_prompt(inventory, request.selected_item_ids)
         names = ", ".join(str(r["name"]) for r in (selected_rows + other_rows)[:15])
 
+        def run_recipe_research() -> str | None:
+            if ctx.search_available():
+                count_call()
+            return grounded_research(
+                ctx,
+                TASK_RECIPE_RESEARCH,
+                recipe_research_prompt(names, request.fridge_only),
+            )
+
         def generate_for_tier(
             tier: str, build_prompt: Callable[[bool], str]
         ) -> MenuRecommendationAgentOutput:
             research: str | None = None
+            research_cache.last_tier = tier
             if tier == menu_graph.TIER_STANDARD:
                 if stage_holder is not None:
                     stage_holder["stage"] = "recipe_research"
                 if bucket_configs()[BUCKET_GEMINI_FREE].configured:
-                    if ctx.search_available():
-                        count_call()
-                    research = grounded_research(
-                        ctx,
-                        TASK_RECIPE_RESEARCH,
-                        recipe_research_prompt(names, request.fridge_only),
-                    )
+                    # Phase 223: 재생성 때 같은 질의를 다시 검색하지 않는다
+                    research = research_cache.fetch(run_recipe_research)
             prompt = build_prompt(research is not None)
             if research:
                 prompt = f"{prompt}\n\n웹검색 참고(레시피·영상):\n{research}"

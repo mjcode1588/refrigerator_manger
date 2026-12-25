@@ -535,7 +535,8 @@ fn price_totals_saturate_and_prices_are_capped() {
 fn validate_for_storage_rejects_output_that_fails_its_own_validator() {
     let bad = AgentOutput::with_menus(
         "서울",
-        vec![RecommendedMenu::new(&"제".repeat(151), "요약")],
+        // Phase 223: 긴 제목은 이제 잘려서 통과한다 → 여전히 실패하는 빈 제목으로 확인
+        vec![RecommendedMenu::new("", "요약")],
     );
     let err = validate_for_storage(&bad, Some(1)).unwrap_err();
     assert_eq!(err.code, "AI_RECOMMENDATION_FAILED");
@@ -552,7 +553,8 @@ fn oversized_stub(
 ) -> AgentOutput {
     AgentOutput::with_menus(
         region,
-        vec![RecommendedMenu::new(&"제".repeat(151), "요약")],
+        // Phase 223: 긴 제목은 이제 잘려서 통과한다 → 여전히 실패하는 빈 제목으로 확인
+        vec![RecommendedMenu::new("", "요약")],
     )
 }
 

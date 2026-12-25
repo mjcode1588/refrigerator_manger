@@ -81,6 +81,28 @@ class PriceOption(BaseModel):
     note: str | None = Field(default=None, max_length=200)
 
 
+def _drop_unusable_price_options(v: Any) -> Any:
+    """Phase 223: 가게 이름이나 가격 표시가 빈 선택지 하나 때문에 전체 응답이 실패하지 않도록
+    그 선택지만 뺀다(다른 오류는 그대로 검증에 맡긴다)."""
+    if not isinstance(v, list):
+        return v
+
+    def blank(option: Any, key: str) -> bool:
+        if isinstance(option, PriceOption):
+            return False
+        if not isinstance(option, dict):
+            return False
+        value = option.get(key)
+        return value is None or (isinstance(value, str) and not value.strip())
+
+    return [o for o in v if not (blank(o, "store_name") or blank(o, "price_display"))]
+
+
+def _strip_and_truncate(v: Any, max_chars: int) -> Any:
+    """Phase 223: 너무 긴 글은 실패시키지 않고 앞뒤 공백을 떼고 자른다."""
+    return v.strip()[:max_chars] if isinstance(v, str) else v
+
+
 class AvailableIngredient(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     required_amount: str = Field(default="적당량", max_length=80)
@@ -104,6 +126,12 @@ class MissingIngredient(BaseModel):
     category: ItemCategory = ItemCategory.ETC
     nearby_mart_options: list[PriceOption] = Field(default_factory=list)
     online_shopping_options: list[PriceOption] = Field(default_factory=list)
+
+    # Phase 223: 빈 가게 이름·가격 표시 선택지는 목록에서만 뺀다
+    @field_validator("nearby_mart_options", "online_shopping_options", mode="before")
+    @classmethod
+    def drop_unusable_options(cls, v: Any) -> Any:
+        return _drop_unusable_price_options(v)
 
 
 class RecommendedMenu(BaseModel):
@@ -132,6 +160,48 @@ class RecommendedMenu(BaseModel):
     # Phase 150: 메뉴 종류(공유 표 `dish_types`, 예: 국물·볶음·밥·기타). 그래프 `rerank`가 채우고
     # Rust가 다시 계산한다(LLM 스키마에는 넣지 않음).
     dish_type: SkipJsonSchema[str | None] = None
+
+    # Phase 223: 범위를 벗어난 값 하나 때문에 LLM 응답 전체가 실패하지 않도록 너그럽게 받는다
+    @field_validator("cook_minutes", mode="before")
+    @classmethod
+    def drop_invalid_cook_minutes(cls, v: Any) -> int | None:
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        elif isinstance(v, str) and v.strip().isascii() and v.strip().isdigit():
+            v = int(v.strip())
+        if not isinstance(v, int) or not 1 <= v <= 300:
+            return None
+        return v
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, v: Any) -> Any:
+        return _strip_and_truncate(v, 150)
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def trim_summary(cls, v: Any) -> Any:
+        return _strip_and_truncate(v, 400)
+
+    @field_validator("difficulty", mode="before")
+    @classmethod
+    def trim_difficulty(cls, v: Any) -> Any:
+        return _strip_and_truncate(v, 30)
+
+    @field_validator("recipe_source", mode="before")
+    @classmethod
+    def trim_recipe_source(cls, v: Any) -> Any:
+        return _strip_and_truncate(v, 80)
+
+    @field_validator("recipe_url", mode="before")
+    @classmethod
+    def drop_oversized_recipe_url(cls, v: Any) -> Any:
+        if not isinstance(v, str):
+            return v
+        cleaned = v.strip()
+        return cleaned if len(cleaned) <= 500 else None
 
     @field_validator("dish_type", mode="before")
     @classmethod

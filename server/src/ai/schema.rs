@@ -200,6 +200,75 @@ impl<'a> Obj<'a> {
             }
         }
     }
+    // Phase 223: LLM 출력의 사소한 범위 초과가 결과 전체를 무효로 만들지 않게 하는 너그러운 읽기.
+    /// 필수 문자열: `max` 글자를 넘으면 앞뒤 공백을 지우고 자른다. 없거나 비면 여전히 오류.
+    /// (한도 안의 값은 저장된 결과를 다시 읽을 때와 같도록 손대지 않는다.)
+    fn req_str_lenient(&self, k: &str, max: usize) -> VResult<String> {
+        let v = self.get(k).ok_or_else(|| format!("{k}: Field required"))?;
+        let mut s = prefixed(k, strict_str(v))?;
+        if s.chars().count() > max {
+            s = truncate_chars(s.trim(), max);
+        }
+        prefixed(k, check_len(&s, 1, max))?;
+        Ok(s)
+    }
+    /// 기본값 있는 문자열: `max` 글자를 넘으면 앞뒤 공백을 지우고 자른다.
+    fn str_default_lenient(&self, k: &str, default: &str, max: usize) -> VResult<String> {
+        match self.get(k) {
+            None => Ok(default.to_string()),
+            Some(v) => {
+                let s = prefixed(k, strict_str(v))?;
+                if s.chars().count() <= max {
+                    Ok(s)
+                } else {
+                    Ok(truncate_chars(s.trim(), max))
+                }
+            }
+        }
+    }
+    /// 선택 문자열(URL): 앞뒤 공백을 지워도 `max` 글자를 넘으면 없음(자른 URL 은 쓸 수 없다).
+    fn opt_str_or_none(&self, k: &str, max: usize) -> VResult<Option<String>> {
+        match self.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => {
+                let s = prefixed(k, strict_str(v))?;
+                if s.chars().count() <= max {
+                    return Ok(Some(s));
+                }
+                let t = s.trim();
+                Ok((t.chars().count() <= max).then(|| t.to_string()))
+            }
+        }
+    }
+    /// 선택 정수: 정수가 아니거나 범위를 벗어나면 없음.
+    fn opt_int_or_none(&self, k: &str, min: i64, max: i64) -> Option<i64> {
+        self.get(k)
+            .and_then(|v| lax_int(v).ok())
+            .filter(|i| (min..=max).contains(i))
+    }
+    /// 가격 후보 목록: 가게 이름이나 가격 표시가 없거나 빈 후보는 버리고 나머지만 검증한다.
+    fn price_options(&self, k: &str) -> VResult<Vec<PriceOption>> {
+        let blank = |v: &Value, field: &str| match v.get(field) {
+            None | Some(Value::Null) => true,
+            Some(Value::String(s)) => s.trim().is_empty(),
+            Some(_) => false,
+        };
+        match self.get(k) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(a)) => a
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| {
+                    !(v.is_object() && (blank(v, "store_name") || blank(v, "price_display")))
+                })
+                .map(|(i, v)| PriceOption::from_value(v).map_err(|e| format!("{k}.{i}: {e}")))
+                .collect(),
+            Some(other) => Err(format!(
+                "{k}: Input should be a valid list (got {})",
+                type_name(other)
+            )),
+        }
+    }
     fn opt_float(&self, k: &str) -> VResult<Option<f64>> {
         match self.get(k) {
             None | Some(Value::Null) => Ok(None),
@@ -368,8 +437,9 @@ impl MissingIngredient {
                 None => "ETC".into(),
                 Some(v) => prefixed("category", enum_value(v, &ITEM_CATEGORIES))?,
             },
-            nearby_mart_options: o.list("nearby_mart_options", PriceOption::from_value)?,
-            online_shopping_options: o.list("online_shopping_options", PriceOption::from_value)?,
+            // Phase 223: 빈 가게 이름·가격 표시 후보는 목록에서만 뺀다(전체 실패 아님)
+            nearby_mart_options: o.price_options("nearby_mart_options")?,
+            online_shopping_options: o.price_options("online_shopping_options")?,
         })
     }
 }
@@ -496,12 +566,13 @@ impl RecommendedMenu {
         let o = Obj::new(v, "RecommendedMenu")?;
         let str_list = |k: &str| o.list(k, strict_str);
         Ok(RecommendedMenu {
-            title: o.req_str("title", 1, 150)?,
-            summary: o.req_str("summary", 1, 400)?,
-            cook_minutes: o.opt_int("cook_minutes", Some(1), Some(300))?,
-            difficulty: o.str_default("difficulty", "보통", 30)?,
-            recipe_url: o.opt_str("recipe_url", 500)?,
-            recipe_source: o.str_default("recipe_source", "웹 레시피", 80)?,
+            // Phase 223: 길이·범위 초과는 자르거나 비운다(유튜브 필드와 같은 방식). 제목·요약이 없거나 비면 실패.
+            title: o.req_str_lenient("title", 150)?,
+            summary: o.req_str_lenient("summary", 400)?,
+            cook_minutes: o.opt_int_or_none("cook_minutes", 1, 300),
+            difficulty: o.str_default_lenient("difficulty", "보통", 30)?,
+            recipe_url: o.opt_str_or_none("recipe_url", 500)?,
+            recipe_source: o.str_default_lenient("recipe_source", "웹 레시피", 80)?,
             youtube_url: clean_youtube_url(o.get("youtube_url")),
             youtube_video_id: clean_video_id(o.get("youtube_video_id")),
             youtube_title: clean_youtube_title(o.get("youtube_title")),
