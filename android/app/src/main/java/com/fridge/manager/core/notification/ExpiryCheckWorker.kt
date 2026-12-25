@@ -141,7 +141,12 @@ class ExpiryCheckWorker @AssistedInject constructor(
         )
         if (content != null) {
             // Phase 52: 권한이 없어 실제로 보내지 못한 날은 기록하지 않는다 (권한을 켜면 같은 날 다시 시도)
-            val posted = notificationHelper.showExpirySummary(content.title, content.body, itemCount = alertItems.size)
+            val posted = notificationHelper.showExpirySummary(
+                content.title,
+                content.body,
+                itemCount = alertItems.size,
+                lines = content.lines,
+            )
             if (posted) {
                 notificationPreferences.setLastNotifiedDate(todayIso)
             }

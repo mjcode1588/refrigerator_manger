@@ -33,7 +33,8 @@ class NotificationHelper @Inject constructor(
     /**
      * 요약 알림을 띄운다. Phase 52: 권한이 없거나 알림이 꺼져 있어 보내지 못하면 `false`.
      */
-    fun showExpirySummary(title: String, body: String, itemCount: Int): Boolean {
+    /** [lines]: Phase 214 — 펼쳤을 때 보일 품목별 줄. 잠금 화면 공개 버전에는 넣지 않는다(개수만). */
+    fun showExpirySummary(title: String, body: String, itemCount: Int, lines: List<String> = emptyList()): Boolean {
         if (!NotificationPermissions.canPostNotifications(context)) return false
 
         ensureChannel()
@@ -56,6 +57,13 @@ class NotificationHelper @Inject constructor(
             .setContentText(body)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .apply {
+                if (lines.size > 1) {
+                    val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+                    lines.forEach { style.addLine(it) }
+                    setStyle(style)
+                }
+            }
             // Phase 121: 잠금 화면에는 품목 이름 없이 개수만 보이는 공개 버전
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(

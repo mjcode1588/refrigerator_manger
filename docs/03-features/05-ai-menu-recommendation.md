@@ -703,3 +703,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-24 | Phase 196 — 못 먹는 재료 묶음 표 `avoid_groups`(19개: `유제품`·`견과류`·`갑각류`·`해산물`·`게`·`굴`·`깨`·`콩`·`밀`·`돼지고기`·`닭` 등)로 묶음 말과 한 글자 재료를 구체적인 이름으로 넓혀 확인(냉장고 매칭에는 쓰지 않음). 예외 `국수` ↔ `쌀국수` | `ingredient_rules.json`, `ingredient_match.py`, `ingredient_match.rs` |
 | 2026-12-24 | Phase 197 — `avoid_groups` 26개(묶음 안의 묶음은 한 번 더 넓힘, 이름·같은 뜻의 말 추가), 예외 쌍 10개, 가격은 `할인가`·`→` 뒤 금액 우선, 편의점 상품 이름은 짝 없는 `)`만 띄움, 못 먹는 재료에 걸리는 양념은 기본 양념이어도 확인에 남김 | `ingredient_rules.json`, `ingredient_match.py`, `menu_agent.py`, `menu_graph.py`, `ingredient_match.rs`, `agent.rs` |
 | 2026-12-24 | Phase 198 — `avoid_groups` 이름 추가(해산물·해물·어패류에 조개류·쭈꾸미·액젓·명란, 갑각류에 대하, 생선에 가자미·장어·황태 등, 돼지고기에 돼지국밥·보쌈), 가격은 단가·정가의 변화를 건너뛰고 마지막 할인 금액, 띄어 쓴 천 단위 | `ingredient_rules.json`, `menu_agent.py` |
+| 2026-12-25 | Phase 214: 펼친 메뉴 카드의 `메뉴 공유`(제목·시간·사야 할 것·레시피 주소를 글로). Stitch 화면 `bc19e0a8b102408aa383a0aca3154e60` | `TodayMenuScreen.kt`, `Phase208Policies.kt` |

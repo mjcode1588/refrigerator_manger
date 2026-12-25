@@ -145,3 +145,22 @@ object DiscardedNamesSummary {
         return out
     }
 }
+
+/**
+ * Phase 214: 추천받은 메뉴를 글로 공유한다("오늘 저녁 이거 어때?"). 제목·조리 시간·부족한 재료·레시피 주소.
+ * 주소는 열 수 있는(안전한) 것만 넣는다 — 호출하는 쪽이 걸러서 넘긴다.
+ */
+object MenuShareText {
+    const val LABEL = "메뉴 공유"
+    const val CHOOSER_TITLE = "메뉴 공유"
+
+    fun build(title: String, cookMinutes: Int?, missingNames: List<String>, link: String?): String {
+        val lines = ArrayList<String>()
+        val time = cookMinutes?.takeIf { it > 0 }?.let { " (약 ${it}분)" }.orEmpty()
+        lines.add("오늘 메뉴: ${title.trim()}$time")
+        val missing = missingNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (missing.isNotEmpty()) lines.add("사야 할 것: ${missing.joinToString(", ")}")
+        link?.trim()?.takeIf { it.isNotEmpty() }?.let { lines.add(it) }
+        return lines.joinToString("\n")
+    }
+}

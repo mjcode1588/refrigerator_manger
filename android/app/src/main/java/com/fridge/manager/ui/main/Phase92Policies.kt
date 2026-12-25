@@ -18,8 +18,28 @@ object InventorySearch {
     fun matches(query: String, name: String, memo: String?): Boolean {
         val q = KoreanText.nfc(query.trim())
         if (q.isEmpty()) return true
-        return KoreanText.nfc(name).contains(q, ignoreCase = true) ||
+        val nfcName = KoreanText.nfc(name)
+        // Phase 214: 초성만 입력하면(`ㅇㅇ`) 이름의 초성과 비교한다(`우유`). 메모는 초성으로 찾지 않는다
+        if (Chosung.isChosungOnly(q)) return Chosung.of(nfcName).contains(q)
+        return nfcName.contains(q, ignoreCase = true) ||
             memo?.let { KoreanText.nfc(it).contains(q, ignoreCase = true) } == true
+    }
+}
+
+/** Phase 214: 한글 초성. 완성형 음절(가~힣)의 첫소리를 호환 자모(ㄱ~ㅎ)로 바꾸고, 그 밖의 글자는 그대로 둔다. */
+object Chosung {
+    private const val LEADS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+    private const val SYLLABLE_FIRST = 0xAC00
+    private const val SYLLABLE_LAST = 0xD7A3
+    private const val PER_LEAD = 588
+
+    fun isChosungOnly(text: String): Boolean = text.isNotEmpty() && text.all { it in LEADS }
+
+    fun of(text: String): String = buildString(text.length) {
+        for (ch in text) {
+            val code = ch.code
+            append(if (code in SYLLABLE_FIRST..SYLLABLE_LAST) LEADS[(code - SYLLABLE_FIRST) / PER_LEAD] else ch)
+        }
     }
 }
 

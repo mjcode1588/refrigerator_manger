@@ -113,4 +113,42 @@ class Phase208PoliciesTest {
         // 기기를 다시 켜 시계가 처음부터 시작했으면 다시 받는다
         assertEquals(true, BuyAgainChips.shouldReload(7L, 900_000L, 7L, 10L))
     }
+
+    /** Phase 214 */
+    @Test
+    fun `chosung query matches the leading consonants of the name`() {
+        assertEquals("ㅇㅇ", Chosung.of("우유"))
+        assertEquals("ㄸㄱ 2ㅍ", Chosung.of("딸기 2팩"))
+        assertEquals(true, InventorySearch.matches("ㅇㅇ", "서울우유", null))
+        assertEquals(true, InventorySearch.matches(" ㄷㅂ ", "두부", null))
+        assertEquals(false, InventorySearch.matches("ㅇㅇ", "두부", "우유랑 같이"))
+        // 초성이 아닌 검색은 예전과 같다(이름·메모)
+        assertEquals(true, InventorySearch.matches("우유", "두부", "우유랑 같이"))
+        assertEquals(false, Chosung.isChosungOnly("우ㅇ"))
+        assertEquals(false, Chosung.isChosungOnly(""))
+    }
+
+    @Test
+    fun `menu share text has the title missing items and link`() {
+        assertEquals(
+            "오늘 메뉴: 두부조림 (약 20분)\n사야 할 것: 대파, 양파\nhttps://example.com/r",
+            MenuShareText.build(" 두부조림 ", 20, listOf("대파", " 양파 ", "대파", ""), "https://example.com/r"),
+        )
+        assertEquals("오늘 메뉴: 달걀말이", MenuShareText.build("달걀말이", null, emptyList(), null))
+    }
+
+    @Test
+    fun `expanded notification lists the soonest items first and counts the rest`() {
+        fun entry(name: String, dDay: Int?) = com.fridge.manager.domain.item.ExpiryAlertEntry(
+            name = name, unit = "개", locationPath = "냉장실", expiryDate = "2026-12-30", dDay = dDay,
+        )
+        val alerts = listOf(entry("우유", 2), entry("두부", -1), entry("달걀", 0), entry("김치", null), entry("요거트", 1), entry("상추", 3), entry("버섯", 3))
+        val content = com.fridge.manager.domain.item.ExpiryNotificationText.build(alerts)!!
+        assertEquals(
+            listOf("두부 · 1일 지남", "달걀 · 오늘까지", "요거트 · 내일까지", "우유 · 2일 남음", "상추 · 3일 남음", "외 2개"),
+            content.lines,
+        )
+        // 하나뿐이면 펼칠 줄이 없다
+        assertEquals(emptyList<String>(), com.fridge.manager.domain.item.ExpiryNotificationText.build(listOf(entry("우유", 2)))!!.lines)
+    }
 }

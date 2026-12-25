@@ -1,5 +1,8 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.MenuShareText
+import androidx.compose.material.icons.outlined.Share
+import android.content.Intent
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -1637,6 +1640,39 @@ internal fun RecommendedMenuCard(
                     // Phase 143: 레시피·영상은 맨 아래
                     // Phase 115: 열 수 있는(안전한) 주소일 때만 링크 행 표시
                     val recipeLink = Phase115LinkPolicy.linkOrNull(menu.recipeUrl)
+                    // Phase 214: 메뉴를 글로 공유(제목·시간·부족한 재료·레시피 주소)
+                    val shareContext = LocalContext.current
+                    TextButton(
+                        onClick = {
+                            val text = MenuShareText.build(
+                                title = menu.title,
+                                cookMinutes = menu.cookMinutes,
+                                missingNames = menu.missingIngredients.map { it.name },
+                                link = recipeLink ?: Phase115LinkPolicy.linkOrNull(menu.youtubeUrl),
+                            )
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            runCatching {
+                                shareContext.startActivity(Intent.createChooser(send, MenuShareText.CHOOSER_TITLE))
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.Primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = MenuShareText.LABEL,
+                            color = FreshKitchenColors.Primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     if (recipeLink != null) {
                         Row(
                             modifier = Modifier
