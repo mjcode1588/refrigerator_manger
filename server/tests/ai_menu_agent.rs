@@ -2024,6 +2024,8 @@ fn phase223_out_of_range_scalars_are_normalised_not_fatal() {
         json!("30분"),
         json!(12.5),
         json!([30]),
+        // Phase 225: 참·거짓은 숫자가 아니다
+        json!(true),
     ] {
         let m = lenient_menu(json!({"cook_minutes": bad})).unwrap();
         assert_eq!(m.cook_minutes, None, "{bad}");

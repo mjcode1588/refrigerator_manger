@@ -2737,12 +2737,20 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 위와 같음, Android `testDebugUnitTest` 1114개
 - 그대로 둔 것: `등록한 뒤 계속 입력` 체크 상자가 폼 맨 아래로 내려감(키보드가 올라왔을 때 폼이 보이게 하려는 선택), 완료 비우기의 잠금에 남은 아주 짧은 틈.
 
+### Phase 225: Phase 223 재검토 보완 (AI 워커·서버)
+2026-12-25 Phase 223 재검토. 배포를 막을 문제 없음 — 워커(Python)가 통과시킨 것을 서버(Rust)가 거부하는 경우가 없고, 길이 한도·자르는 단위(글자)·버리는 가격 정보가 양쪽에서 같음을 확인.
+- [x] **검색을 건너뛰는 날에 다시 만들기까지 막던 문제 (워커)**: Phase 223의 "검색 결과가 없으면 50초 이상" 기준이, 오늘 검색 한도가 끝나 검색을 하지 않는 경우에도 적용됐음. 검색이 실제로 돌 때만 긴 기준을 씀.
+- [x] **조리 시간 `true` 가 1분이 되던 차이 (서버)**: 참·거짓은 숫자로 보지 않음(워커와 같은 규칙).
+- [x] **테스트**: 서버 SQLite 536·PostgreSQL 536·clippy, 워커 `pytest` 529개·`ruff`
+- 그대로 둔 것: 워커가 돌려준 메뉴가 서버 검증에서 모두 빠지는 경우는 여전히 "찾지 못했어요"(빠른 경로로 넘기려면 안내·경로 기록을 뒤로 미뤄야 함), 공백뿐인 제목을 서버는 받아들임(예전과 같음).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 225 구현** — Phase 223 재검토 보완(검색을 건너뛰는 날의 다시 만들기 기준, 조리 시간 참·거짓 처리). (`legacy/fastapi-server/app/services/menu_agent.py`, `server/src/ai/schema.rs`)
 - **2026-12-25**: **Phase 223~224 구현** — AI 추천: 같은 웹 검색 반복 제거, 값 하나가 범위를 벗어나도 추천을 살림, 지시 모순 수정, 메뉴 0개일 때 빠른 경로로. Phase 222 재검토 보완(구성원 오류 순서, 평소 글씨 모양 유지). (`legacy/fastapi-server/app/services/menu_agent.py`, `app/schemas/menu_recommendation.py`, `server/src/ai/schema.rs`, `agent.rs`, `server/src/routes/households.rs`, Android 화면 3개)
 - **2026-12-25**: **Phase 222 구현** — 큰 글씨에서 닿을 수 없거나 잘리던 곳과 화면 읽기 보완(알림 설정 창 스크롤, 재료 고르기·옮기기 창·등록 화면·가입 화면 등), 서버 완료 비우기 잠금 순서·가구당 구성원 30명 상한. (`android/.../ui/screens/*.kt` 11개, `server/src/routes/shopping_items.rs`, `households.rs`)
 - **2026-12-25**: **Phase 221 구현** — 활동 줄에 시각 표시, AI 메뉴 인원수 6인까지(칩 가로 넘김), 장보기 → 냉장고 옮기기 창의 기한 빠른 입력. (`Phase104Policies.kt`, `TodayMenuScreen.kt`, `ShoppingListScreen.kt`, `Phase208Policies.kt`)

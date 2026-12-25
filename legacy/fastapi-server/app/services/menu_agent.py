@@ -2301,8 +2301,11 @@ def _run_live_langgraph_deepagent(
             # Phase 146: 마감·LLM 호출 상한(Phase 124) 안에서만 한 번 더 생성
             remaining_now = ctx.remaining_seconds()
             # Phase 223: 다음 생성이 standard이고 검색 결과가 아직 없으면 검색 시간까지 본다
+            # Phase 225: 검색이 실제로 돌 때만(설정됨 + 오늘 검색 한도가 남음) 긴 기준을 쓴다.
+            # 한도가 끝나 검색을 건너뛰는 날에 재생성까지 막지 않는다.
             need = research_cache.regenerate_min_seconds(
                 bucket_configs()[BUCKET_GEMINI_FREE].configured
+                and ctx.search_available()
             )
             if remaining_now is not None and remaining_now < need:
                 return False

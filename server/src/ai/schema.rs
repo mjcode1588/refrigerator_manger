@@ -242,7 +242,9 @@ impl<'a> Obj<'a> {
     }
     /// 선택 정수: 정수가 아니거나 범위를 벗어나면 없음.
     fn opt_int_or_none(&self, k: &str, min: i64, max: i64) -> Option<i64> {
+        // Phase 225: 참·거짓은 숫자로 보지 않는다(`true` 가 1분이 되지 않게 — 워커와 같은 규칙)
         self.get(k)
+            .filter(|v| !v.is_boolean())
             .and_then(|v| lax_int(v).ok())
             .filter(|i| (min..=max).contains(i))
     }
