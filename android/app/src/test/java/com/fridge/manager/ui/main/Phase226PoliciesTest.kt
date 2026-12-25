@@ -73,7 +73,7 @@ class Phase226PoliciesTest {
         assertEquals("예: 두부, 버섯", ExcludeOnceIngredients.PLACEHOLDER)
         assertEquals("추가", ExcludeOnceIngredients.ADD_LABEL)
         assertEquals(
-            "이번 추천에만 적용돼요. 항상 빼려면 '못 먹는 재료'에 넣어 주세요.",
+            "이번 추천에만 적용되고, 추천이 끝나면 비워져요. 항상 빼려면 '못 먹는 재료'에 넣어 주세요.",
             ExcludeOnceIngredients.helperText(0),
         )
         assertEquals("20개까지 넣을 수 있어요.", ExcludeOnceIngredients.helperText(20))
@@ -104,5 +104,15 @@ class Phase226PoliciesTest {
             TodayMenuHouseholdInputs.reconcile(unknownOwner, 4L, "서울", null).excludeIngredients,
         )
         assertEquals(emptyList<String>(), TodayMenuHouseholdInputs.initial(1L, "서울", null).excludeIngredients)
+    }
+
+    /** Phase 227 */
+    @Test
+    fun `control characters split or vanish instead of reaching the server`() {
+        assertEquals(listOf("두부", "버섯"), ExcludeOnceIngredients.parse("두부\t버섯"))
+        assertEquals(listOf("두부", "버섯"), ExcludeOnceIngredients.parse("두부\r\n버섯"))
+        assertEquals(listOf("두부버섯"), ExcludeOnceIngredients.sanitize(listOf("두부\u0007버섯", "\t")))
+        assertEquals("이미 넣은 재료예요.", ExcludeOnceIngredients.notAddedMessage(3))
+        assertEquals(ExcludeOnceIngredients.FULL_HELPER, ExcludeOnceIngredients.notAddedMessage(20))
     }
 }

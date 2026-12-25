@@ -354,7 +354,11 @@ fun TodayMenuScreen(
     // Phase 23: 추천 완료(SUCCEEDED) 시 방금 생성된 신규 추천 ID로 자동 전환
     LaunchedEffect(latestCompletedRecommendationId) {
         if (latestCompletedRecommendationId != null) {
-            updateHouseholdInputs { it.copy(selectedRecommendationId = latestCompletedRecommendationId) }
+            // Phase 227: `이번만 뺄 재료`는 추천이 끝나면 비운다(이름대로 이번 한 번만 — 다음 날 요청에 남지 않게).
+            // 실패하면 남아 있어 `다시 시도`에 그대로 쓰인다.
+            updateHouseholdInputs {
+                it.copy(selectedRecommendationId = latestCompletedRecommendationId, excludeIngredients = emptyList())
+            }
             onLatestCompletedConsumed()
         }
     }
@@ -410,10 +414,18 @@ fun TodayMenuScreen(
     val expiringStripItems = remember(activeItems) { ExpiringStrip.select(activeItems) }
     val isNoFridgeOnlyFailure = TodayMenuLogic.isNoFridgeOnlyMenuFound(lastMenuError?.serverErrorCode)
 
+    // Phase 227: 입력만 하고 `추가`를 누르지 않은 이름도 추천을 시작할 때 함께 보낸다(다른 조건 칸처럼 적은 대로 적용).
+    var excludeDraft by rememberSaveable(currentHouseholdId) { mutableStateOf("") }
+
     fun triggerGenerate(
         fridgeOnlyOverride: Boolean = fridgeOnly,
         preferenceOverride: AiProviderPreference = providerPreference,
     ) {
+        val excludeNow = ExcludeOnceIngredients.add(excludeIngredients, excludeDraft)
+        if (excludeDraft.isNotBlank()) {
+            updateHouseholdInputs { it.copy(excludeIngredients = excludeNow) }
+            excludeDraft = ""
+        }
         onGenerate(
             servings,
             maxCookMinutes,
@@ -426,7 +438,7 @@ fun TodayMenuScreen(
             fridgeOnlyOverride,
             preferenceOverride,
             // Phase 226: 이번만 뺄 재료
-            ExcludeOnceIngredients.sanitize(excludeIngredients),
+            excludeNow,
         )
     }
 
@@ -1257,16 +1269,17 @@ fun TodayMenuScreen(
 
                 // Phase 226: 이번만 뺄 재료 — 이번 추천 요청에만 보내는 제외 재료(가구에 저장하지 않음)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    var excludeDraft by rememberSaveable(currentHouseholdId) { mutableStateOf("") }
                     val canAddExclude = ExcludeOnceIngredients.canAdd(excludeIngredients.size)
                     val addExcludeDraft = {
                         val typed = excludeDraft
-                        if (typed.isNotBlank()) {
-                            updateHouseholdInputs {
-                                it.copy(excludeIngredients = ExcludeOnceIngredients.add(it.excludeIngredients, typed))
-                            }
+                        val added = ExcludeOnceIngredients.add(excludeIngredients, typed)
+                        if (added.size > excludeIngredients.size) {
+                            updateHouseholdInputs { it.copy(excludeIngredients = added) }
+                            excludeDraft = ""
+                        } else if (typed.isNotBlank()) {
+                            // Phase 227: 이미 넣은 이름이거나 가득 찼으면 지우지 않고 알려 준다
+                            onCopiedMessage(ExcludeOnceIngredients.notAddedMessage(excludeIngredients.size))
                         }
-                        excludeDraft = ""
                     }
                     Text(
                         text = ExcludeOnceIngredients.TITLE,

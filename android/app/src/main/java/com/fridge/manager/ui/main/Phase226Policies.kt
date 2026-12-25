@@ -12,7 +12,7 @@ object ExcludeOnceIngredients {
     const val TITLE = "이번만 뺄 재료"
     const val PLACEHOLDER = "예: 두부, 버섯"
     const val ADD_LABEL = "추가"
-    const val HELPER = "이번 추천에만 적용돼요. 항상 빼려면 '못 먹는 재료'에 넣어 주세요."
+    const val HELPER = "이번 추천에만 적용되고, 추천이 끝나면 비워져요. 항상 빼려면 '못 먹는 재료'에 넣어 주세요."
     const val FULL_HELPER = "20개까지 넣을 수 있어요."
 
     /** 한 번에 보낼 수 있는 개수(서버 `MAX_EXCLUDE_INGREDIENTS`). */
@@ -23,7 +23,10 @@ object ExcludeOnceIngredients {
 
     /** 입력한 글을 쉼표·줄바꿈으로 나눠 앞뒤 공백을 떼고, 빈 것은 버리고, 50자를 넘으면 자른다. */
     fun parse(text: String): List<String> =
-        text.split(',', '，', '\n', '\r')
+        // Phase 227: 탭 같은 제어 문자도 구분자로 본다(메모·표에서 붙여 넣은 글). 서버는 제어 문자가 든 이름을
+        // `422` 로 거절하므로 그대로 두면 지울 때까지 추천이 계속 실패한다.
+        text.map { if (Character.isISOControl(it)) ',' else it }.joinToString("")
+            .split(',', '，')
             .map { capLength(it.trim()) }
             .filter { it.isNotEmpty() }
 
@@ -48,12 +51,15 @@ object ExcludeOnceIngredients {
         val result = ArrayList<String>()
         for (raw in names) {
             if (result.size >= MAX_ENTRIES) break
-            val name = capLength(raw.trim())
+            val name = capLength(raw.filterNot { Character.isISOControl(it) }.trim())
             if (name.isEmpty()) continue
             if (seen.add(dedupKey(name))) result.add(name)
         }
         return result
     }
+
+    /** Phase 227: 입력했는데 하나도 더해지지 않았을 때의 안내. */
+    fun notAddedMessage(count: Int): String = if (canAdd(count)) "이미 넣은 재료예요." else FULL_HELPER
 
     /** 더 넣을 수 있는지(20개가 차면 입력 칸을 막는다). */
     fun canAdd(count: Int): Boolean = count < MAX_ENTRIES
