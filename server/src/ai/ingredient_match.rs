@@ -856,7 +856,7 @@ mod tests {
     fn rules_table_loads_with_expected_sizes() {
         let r = rules();
         assert_eq!(r.pantry_staples.len(), 16);
-        assert_eq!(r.pantry_aliases.len(), 46); // Phase 163: 별칭 11개 추가
+        assert_eq!(r.pantry_aliases.len(), 50); // Phase 163: 별칭 11개 추가, Phase 231: 물 별칭 4개
         assert!(r.deny_pairs.len() >= 19);
         for (_, canon) in &r.pantry_aliases {
             assert!(r.pantry_staples.contains(canon), "{canon}");

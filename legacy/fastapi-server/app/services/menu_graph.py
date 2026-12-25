@@ -756,19 +756,20 @@ def missing_price_names(
     Phase 230: 보유 재료에서 옮겨 온 재료(`is_search_link_only`)는 세지 않는다 — 그것만으로 가격
     조사(검색 한도)를 쓰지 않게. `with_moved=True`면 다른 재료 뒤에 붙인다(이미 하기로 한 조사에
     함께 묻는 용도, 상한은 같다)."""
-    keys: set[str] = set()
-    out: list[str] = []
-    moved: list[str] = []
+    # Phase 231: 옮겨 온 재료가 같은 이름의 LLM 부족 재료를 가리지 않게 따로 모은다 — 옮겨 온 것이
+    # 아닌 재료가 하나라도 가격이 없으면 그 이름을 넣는다(메뉴 순서와 무관).
+    out: dict[str, str] = {}
+    moved: dict[str, str] = {}
     for menu in menus:
         for miss in menu.missing_ingredients:
             key = price_key(miss.name)
-            if not key or key in keys or _has_price(miss):
+            if not key or _has_price(miss):
                 continue
-            keys.add(key)
-            (moved if is_search_link_only(miss) else out).append(miss.name.strip())
+            (moved if is_search_link_only(miss) else out).setdefault(key, miss.name.strip())
+    names = list(out.values())
     if with_moved:
-        out.extend(moved)
-    return out[:max_items]
+        names.extend(name for key, name in moved.items() if key not in out)
+    return names[:max_items]
 
 
 def apply_price_results(

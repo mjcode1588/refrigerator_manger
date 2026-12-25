@@ -1101,6 +1101,8 @@ class MainActivity : ComponentActivity() {
                                                 ?.takeIf { it.first == householdId }?.second.orEmpty(),
                                             onLoadBuyAgain = vm::loadRecentlyConsumed,
                                             onBuyAgain = { vm.addBuyAgainToShopping(it) },
+                                            // Phase 231: 여러 이름 추가 중 가구가 바뀌면 멈추도록 넘긴다
+                                            householdId = householdId,
                                             householdName = currentHousehold?.name ?: "우리집",
                                             items = shoppingItems,
                                             loadedItemIds = loadedShoppingIds,

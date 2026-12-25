@@ -145,16 +145,92 @@ pub fn match_pantry_staple(name: Option<&str>) -> Option<&'static str> {
     alias(&norm).or_else(|| alias(&PAREN_RE.replace_all(&norm, "")))
 }
 
+// Phase 231: 기본 양념 옆에 붙어도 되는 낱말(양·온도·정도). 워커 `ingredient_match` 의
+// `_STAPLE_UNIT_WORDS`·`_STAPLE_STATE_WORDS`·`_STAPLE_NUMBER_RE` 와 같아야 한다.
+const STAPLE_UNIT_WORDS: [&str; 23] = [
+    "큰술",
+    "작은술",
+    "스푼",
+    "숟가락",
+    "컵",
+    "꼬집",
+    "줌",
+    "방울",
+    "ml",
+    "l",
+    "g",
+    "kg",
+    "개",
+    "조금",
+    "약간",
+    "약간씩",
+    "적당량",
+    "적당히",
+    "톡톡",
+    "한",
+    "두",
+    "세",
+    "반",
+];
+const STAPLE_STATE_WORDS: [&str; 7] = [
+    "뜨거운",
+    "끓는",
+    "끓인",
+    "찬",
+    "차가운",
+    "미지근한",
+    "따뜻한",
+];
+static STAPLE_NUMBER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[0-9]+/[0-9]+|[0-9]+\.[0-9]+|[0-9]+)(.*)$").unwrap());
+
+fn is_staple_unit(word: &str) -> bool {
+    STAPLE_UNIT_WORDS.contains(&word)
+}
+
+/// Phase 231: 양·온도·정도를 나타내는 낱말인지 — (a) 수·분수·소수(`2`, `1/2`, `0.5`)에 단위가
+/// 붙어도 됨(`500ml`), (b) 단위 낱말, (c) 온도·상태 낱말. 소문자로 바꿔 본다.
+fn is_staple_qualifier(token: &str) -> bool {
+    let t = token.to_lowercase();
+    if is_staple_unit(&t) || STAPLE_STATE_WORDS.contains(&t.as_str()) {
+        return true;
+    }
+    STAPLE_NUMBER_RE
+        .captures(&t)
+        .is_some_and(|c| c[1].is_empty() || is_staple_unit(&c[1]))
+}
+
+/// Phase 230 의 찾기: 원래 글자, 아니면 정규화한 이름([`ingredient_match::normalize`] 의 `full`).
+fn staple_exact(part: &str) -> Option<&'static str> {
+    match_pantry_staple(Some(part))
+        .or_else(|| match_pantry_staple(Some(&ingredient_match::normalize(part).full)))
+}
+
+/// Phase 231: 띄어쓰기로 나눈 낱말에서 양·온도·정도 낱말([`is_staple_qualifier`])을 뺀 나머지가
+/// 기본 양념이면 그 양념(`뜨거운 물`, `소금 한 꼬집`, `다진 마늘 1 큰술`). 뺄 낱말이 없거나 나머지가
+/// 없으면 `None` — `간장 게장`·`고추장 삼겹살`·`버터 한 조각`·`소금 후추` 는 아니다.
+fn staple_with_qualifiers(part: &str) -> Option<&'static str> {
+    let tokens: Vec<&str> = part.split_whitespace().collect();
+    let rest: Vec<&str> = tokens
+        .iter()
+        .copied()
+        .filter(|t| !is_staple_qualifier(t))
+        .collect();
+    if rest.is_empty() || rest.len() == tokens.len() {
+        return None;
+    }
+    staple_exact(&rest.join(" "))
+}
+
 /// Phase 230: 수식어·양이 붙었거나 여러 개를 한 줄에 적은 기본 양념(`소금 약간`, `물 500ml`,
 /// `소금, 후추`)의 정식 이름들. 먼저 이름 전체를, 아니면 `,` `·` `/` 로 나눈 조각마다 원래 글자와
 /// 정규화한 이름([`ingredient_match::normalize`] 의 `full`)으로 찾는다. 조각이 모두 기본 양념일 때만
 /// 그 이름들(중복 없이)을 돌려주고, 하나라도 아니면 `None`(기본 양념이 아닌 재료로 다룬다).
 /// 워커 `ingredient_match.match_pantry_staples` 와 같은 규칙.
+/// Phase 231: 조각이 그래도 안 맞으면 띄어쓰기로 나눈 낱말을 본다([`staple_with_qualifiers`]) —
+/// `뜨거운 물`, `소금 한 꼬집`, `간장 1/2 큰술`.
 pub fn match_pantry_staples(name: &str) -> Option<Vec<&'static str>> {
-    let one = |part: &str| {
-        match_pantry_staple(Some(part))
-            .or_else(|| match_pantry_staple(Some(&ingredient_match::normalize(part).full)))
-    };
+    let one = |part: &str| staple_exact(part).or_else(|| staple_with_qualifiers(part));
     if let Some(s) = one(name) {
         return Some(vec![s]);
     }

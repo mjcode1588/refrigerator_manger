@@ -124,6 +124,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 231: 바로 추가 칸에 `우유, 계란, 두부`처럼 여러 개를 적으면 한 줄씩 추가(쉼표·줄바꿈, 한 번에 10개, 이미 있는 이름은 건너뜀, 실패하면 남은 이름을 입력칸에 둠) | `ShoppingListScreen.kt`, `Phase231Policies.kt` |
 | 2026-12-25 | Phase 221: 냉장고로 옮기기 창의 줄마다 `+3일`·`+1주`·`+1개월`(달력을 열지 않고 기한 입력) | `ShoppingListScreen.kt`, `Phase208Policies.kt` |
 | 2026-12-25 | Phase 213: `최근 다 먹은 것` 칩을 최근 순으로(`sort=recent`), 연달아 누른 추가를 차례로 처리, 받은 지 5분 안이면 다시 받지 않음, 긴 이름 줄임 | `FridgeRepository.kt`, `MainViewModel.kt`, `ShoppingListScreen.kt` |
 | 2026-12-25 | Phase 211: 바로 추가 칸 아래 `최근 다 먹은 것` 칩(냉장고·장보기에 없는 최근 소비 품목 최대 8개, 눌러서 다시 담기). Stitch 화면 `cbcc7836f2764a2ebb7f3c5c06ff8e5e` | `ShoppingListScreen.kt`, `MainViewModel.kt`, `Phase208Policies.kt` |

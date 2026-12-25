@@ -402,6 +402,26 @@ def match_pantry_staple(name: str | None) -> str | None:
 
 _STAPLE_SPLIT_RE = re.compile(r"[,·/]")
 
+# Phase 231: 기본 양념 옆에 붙어도 되는 낱말(양·온도·정도). Rust `STAPLE_UNIT_WORDS`·
+# `STAPLE_STATE_WORDS`·`STAPLE_NUMBER_RE`와 같아야 한다.
+_STAPLE_UNIT_WORDS = frozenset(
+    "큰술 작은술 스푼 숟가락 컵 꼬집 줌 방울 ml l g kg 개 조금 약간 약간씩 적당량 적당히 톡톡 "
+    "한 두 세 반".split()
+)
+_STAPLE_STATE_WORDS = frozenset("뜨거운 끓는 끓인 찬 차가운 미지근한 따뜻한".split())
+_STAPLE_NUMBER_RE = re.compile(r"^(?:[0-9]+/[0-9]+|[0-9]+\.[0-9]+|[0-9]+)(.*)$", re.DOTALL)
+
+
+def is_staple_qualifier(token: str) -> bool:
+    """Phase 231 (Rust `is_staple_qualifier`): 양·온도·정도를 나타내는 낱말인지 — (a) 수·분수·
+    소수(`2`, `1/2`, `0.5`)에 단위가 붙어도 됨(`500ml`), (b) 단위 낱말, (c) 온도·상태 낱말.
+    소문자로 바꿔 본다."""
+    t = token.lower()
+    if t in _STAPLE_UNIT_WORDS or t in _STAPLE_STATE_WORDS:
+        return True
+    m = _STAPLE_NUMBER_RE.match(t)
+    return m is not None and (not m.group(1) or m.group(1) in _STAPLE_UNIT_WORDS)
+
 
 def match_pantry_staples(
     name: str | None, lookup: Callable[[str | None], str | None] | None = None
@@ -413,8 +433,22 @@ def match_pantry_staples(
     `lookup`은 기본 양념 찾기 함수(기본 `match_pantry_staple`; 예전 경로는 자기 표를 넘긴다)."""
     find = lookup or match_pantry_staple
 
-    def one(part: str) -> str | None:
+    def exact(part: str) -> str | None:
         return find(part) or find(normalize(part).full)
+
+    def one(part: str) -> str | None:
+        # Phase 231: 그래도 안 맞으면 띄어쓰기로 나눈 낱말에서 양·온도·정도 낱말을 뺀 나머지가 기본
+        # 양념인지 본다(`뜨거운 물`, `소금 한 꼬집`, `다진 마늘 1 큰술`). 뺄 낱말이 없거나 나머지가
+        # 없으면 None — `간장 게장`·`버터 한 조각`·`소금 후추`는 아니다.
+        # Rust `staple_with_qualifiers`.
+        found = exact(part)
+        if found is not None:
+            return found
+        tokens = part.split()
+        rest = [t for t in tokens if not is_staple_qualifier(t)]
+        if not rest or len(rest) == len(tokens):
+            return None
+        return exact(" ".join(rest))
 
     if not name:
         return None
