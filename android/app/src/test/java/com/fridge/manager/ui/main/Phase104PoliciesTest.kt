@@ -50,6 +50,18 @@ class Phase104PoliciesTest {
         assertEquals("2026-12-15", ActivityLogDate.label("2026-12-14T15:00:00"))
     }
 
+    /** Phase 221 */
+    @Test
+    fun activityLogLabelShowsTimeForTodayAndYesterday() {
+        // 지금: 2026-12-15 12:00 KST
+        val now = java.time.Instant.parse("2026-12-15T03:00:00Z")
+        assertEquals("오늘 오전 8:30", ActivityLogDate.labelWithTime("2026-12-14T23:30:00Z", now))
+        assertEquals("어제 오후 7:40", ActivityLogDate.labelWithTime("2026-12-14T10:40:00Z", now))
+        assertEquals("12월 10일", ActivityLogDate.labelWithTime("2026-12-10T01:00:00Z", now))
+        assertEquals("2025-12-20", ActivityLogDate.labelWithTime("2025-12-20T01:00:00Z", now))
+        assertEquals("2026-12-14", ActivityLogDate.labelWithTime("2026-12-14 broken", now))
+    }
+
     @Test
     fun activityLogDateFallsBackToFirstTenChars() {
         assertEquals("2026-12-14", ActivityLogDate.label("2026-12-14 broken"))

@@ -216,3 +216,23 @@ object LikedMenus {
         return out
     }
 }
+
+/** Phase 221: AI 메뉴 조건의 인원수 선택지. 서버는 1~10인을 받는다. */
+object MenuServingsOptions {
+    val COUNTS: List<Int> = listOf(1, 2, 3, 4, 5, 6)
+}
+
+/**
+ * Phase 221: 장보기 → 냉장고 옮기기 창의 기한 빠른 입력. 등록 화면·묶음 편집과 같은 `+3일`·`+1주`·`+1개월`.
+ * 열 개를 사 와도 달력을 열 번 열지 않게 한다. 기본값으로 넣지 않고 눌렀을 때만 넣는다.
+ */
+object MoveQuickExpiry {
+    val OPTIONS: List<Pair<Long, String>> = listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월")
+
+    fun dateAfter(
+        days: Long,
+        today: java.time.LocalDate = java.time.LocalDate.now(com.fridge.manager.domain.usecase.CalculateDDayUseCase.KST_ZONE),
+    ): String = today.plusDays(days).toString()
+
+    fun description(itemName: String, label: String): String = "$itemName 유통기한 $label"
+}

@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
+import com.fridge.manager.ui.main.MoveQuickExpiry
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
 import com.fridge.manager.ui.main.BuyAgainEntry
@@ -1508,6 +1510,11 @@ internal fun MovePurchasedToInventoryBottomSheet(
                             chosenLocationRaw = MoveSheetStateCodec.encodeMap(chosenLocations + (item.id to locId))
                         },
                         onPickExpiry = { datePickerForId = item.id },
+                        onQuickExpiry = { days ->
+                            chosenExpiryRaw = PurchasedMoveSheet.encodeExpiry(
+                                chosenExpiry + (item.id to MoveQuickExpiry.dateAfter(days)),
+                            )
+                        },
                         onClearExpiry = {
                             chosenExpiryRaw = PurchasedMoveSheet.encodeExpiry(chosenExpiry - item.id)
                         },
@@ -1599,6 +1606,8 @@ private fun PurchasedMoveRow(
     onChooseLocation: (Long) -> Unit,
     onPickExpiry: () -> Unit,
     onClearExpiry: () -> Unit,
+    // Phase 221: `+3일`·`+1주`·`+1개월` — 달력을 열지 않고 기한을 넣는다(오늘부터 며칠)
+    onQuickExpiry: (Long) -> Unit = {},
 ) {
     var showLocations by remember { mutableStateOf(false) }
     val location = flatLocations.firstOrNull { it.id == locationId }
@@ -1694,6 +1703,33 @@ private fun PurchasedMoveRow(
                             contentDescription = "${item.name} 유통기한 지우기",
                             tint = FreshKitchenColors.TextMuted,
                             modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+        if (showExpiry) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MoveQuickExpiry.OPTIONS.forEach { (days, label) ->
+                    Surface(
+                        onClick = { onQuickExpiry(days) },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(999.dp),
+                        color = FreshKitchenColors.SurfaceWhite,
+                        border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
+                        modifier = Modifier.semantics {
+                            contentDescription = MoveQuickExpiry.description(item.name, label)
+                        },
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.TextPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
                 }

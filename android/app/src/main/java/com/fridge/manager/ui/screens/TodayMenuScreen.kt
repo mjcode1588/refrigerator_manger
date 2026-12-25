@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.MenuServingsOptions
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AssistChip
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1084,8 +1086,12 @@ fun TodayMenuScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextMuted,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1, 2, 3, 4).forEach { count ->
+                    // Phase 221: 6인까지(부부와 부모님·손님). 큰 글씨에서 넘치면 가로로 넘긴다
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MenuServingsOptions.COUNTS.forEach { count ->
                             FilterChip(
                                 selected = servings == count,
                                 onClick = { servings = count },
@@ -1108,7 +1114,10 @@ fun TodayMenuScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextMuted,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         listOf(null to "제한 없음", 15 to "15분", 30 to "30분", 60 to "60분").forEach { (mins, label) ->
                             FilterChip(
                                 selected = maxCookMinutes == mins,

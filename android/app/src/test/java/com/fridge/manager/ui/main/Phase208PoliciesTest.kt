@@ -212,4 +212,14 @@ class Phase208PoliciesTest {
         assertEquals(LikedMenus.MAX, LikedMenus.pick(many).size)
         assertEquals(emptyList<LikedMenuEntry>(), LikedMenus.pick(emptyList()))
     }
+
+    /** Phase 221 */
+    @Test
+    fun `quick expiry counts days from today and servings go up to six`() {
+        val today = java.time.LocalDate.of(2026, 12, 29)
+        assertEquals("2027-01-01", MoveQuickExpiry.dateAfter(3, today))
+        assertEquals("2027-01-28", MoveQuickExpiry.dateAfter(30, today))
+        assertEquals(listOf("+3일", "+1주", "+1개월"), MoveQuickExpiry.OPTIONS.map { it.second })
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), MenuServingsOptions.COUNTS)
+    }
 }

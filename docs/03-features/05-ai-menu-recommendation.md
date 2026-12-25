@@ -705,3 +705,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-24 | Phase 198 — `avoid_groups` 이름 추가(해산물·해물·어패류에 조개류·쭈꾸미·액젓·명란, 갑각류에 대하, 생선에 가자미·장어·황태 등, 돼지고기에 돼지국밥·보쌈), 가격은 단가·정가의 변화를 건너뛰고 마지막 할인 금액, 띄어 쓴 천 단위 | `ingredient_rules.json`, `menu_agent.py` |
 | 2026-12-25 | Phase 214: 펼친 메뉴 카드의 `메뉴 공유`(제목·시간·사야 할 것·레시피 주소를 글로). Stitch 화면 `bc19e0a8b102408aa383a0aca3154e60` | `TodayMenuScreen.kt`, `Phase208Policies.kt` |
 | 2026-12-25 | Phase 218: `좋아요한 메뉴` 칩(최근 추천 20건 안에서 👍 한 메뉴, 눌러서 그 추천의 그 메뉴를 펼침). Stitch 화면 `388364e91687461fa5bb081f5b6d3d48` | `TodayMenuScreen.kt`, `Phase208Policies.kt` |
+| 2026-12-25 | Phase 221: 조건 창의 인원수를 6인까지, 인원수·조리 시간 칩이 넘치면 가로로 넘김 | `TodayMenuScreen.kt` |

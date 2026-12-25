@@ -18,6 +18,26 @@ object ActivityLogDate {
 
     fun label(createdAt: String): String =
         AiUsageLogic.parseInstant(createdAt)?.atZone(AiUsageLogic.KST)?.format(DATE) ?: createdAt.take(10)
+
+    /**
+     * Phase 221: 활동 줄에 시각도 보인다(KST). 오늘 `오늘 오후 3:12`, 어제 `어제 오후 7:40`, 올해 `12월 20일`,
+     * 그 이전 해는 `2025-12-20`. 날짜만 보이면 같은 날의 여러 기록을 구분할 수 없고, 되돌리기(24시간)와도 맞지 않았다.
+     * 해석하지 못하면 [label] 과 같이 앞 10자리.
+     */
+    fun labelWithTime(createdAt: String, now: java.time.Instant = java.time.Instant.now()): String {
+        val created = AiUsageLogic.parseInstant(createdAt)?.atZone(AiUsageLogic.KST) ?: return createdAt.take(10)
+        val today = now.atZone(AiUsageLogic.KST).toLocalDate()
+        val time = created.format(DateTimeFormatter.ofPattern("a h:mm", java.util.Locale.KOREAN))
+        return when (java.time.temporal.ChronoUnit.DAYS.between(created.toLocalDate(), today)) {
+            0L -> "오늘 $time"
+            1L -> "어제 $time"
+            else -> if (created.year == today.year) {
+                created.format(DateTimeFormatter.ofPattern("M월 d일", java.util.Locale.KOREAN))
+            } else {
+                created.format(DATE)
+            }
+        }
+    }
 }
 
 /**

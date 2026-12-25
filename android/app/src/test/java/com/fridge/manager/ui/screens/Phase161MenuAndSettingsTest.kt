@@ -289,7 +289,11 @@ class Phase161MenuAndSettingsTest(private val fontScale: Float) {
         logs.forEach { item ->
             val text = rule.onNodeWithText("엄마 · ${item.summaryName}", useUnmergedTree = true).performScrollTo()
                 .assertIsDisplayed().assertTextFits().bounds()
-            val date = rule.onNodeWithText(item.createdAt.take(10), useUnmergedTree = true).assertIsDisplayed()
+            val date = rule.onNodeWithText(
+                // Phase 221: 줄에는 시각이 들어간 문구가 보인다
+                com.fridge.manager.ui.main.ActivityLogDate.labelWithTime(item.createdAt),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
                 .assertTextFits().assertInsideScreenWidth().bounds()
             if (stacked) {
                 assertTrue("날짜가 다음 줄이어야 함: $text / $date", date.top >= text.bottom)

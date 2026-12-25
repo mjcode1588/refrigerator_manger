@@ -1400,7 +1400,7 @@ internal fun ActivityCompactRow(
     }
     // Phase 158: 큰 글씨(1.3배~)에서는 날짜를 다음 줄로 내려 품목 이름 자리를 남긴다
     val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
-    val dateLabel = ActivityLogDate.label(log.createdAt) // Phase 104: KST 날짜
+    val dateLabel = ActivityLogDate.labelWithTime(log.createdAt) // Phase 104: KST 날짜
 
     Surface(
         shape = RoundedCornerShape(14.dp),
