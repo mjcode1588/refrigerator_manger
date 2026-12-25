@@ -1,6 +1,7 @@
 package com.fridge.manager.ui.main
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -45,5 +46,14 @@ class Phase228PoliciesTest {
         // 키가 생겨도 `다시 시도` 는 새 키로 나가므로 `amount` 소비에는 여전히 주지 않는다
         assertTrue(!ActionRetryPolicy.isRetrySafe(ActionRetryPolicy.consumeKind(amount = 1.0, remainingQuantity = null)))
         assertTrue(ActionRetryPolicy.isRetrySafe(ActionRetryPolicy.consumeKind(amount = null, remainingQuantity = 0.5)))
+    }
+
+    /** Phase 229 */
+    @Test
+    fun `in-progress consume is reported as check-the-quantity not retry`() {
+        assertTrue(ConsumeInProgress.applies(IdempotencyKeys.IN_PROGRESS))
+        assertFalse(ConsumeInProgress.applies("ITEM_NOT_ACTIVE"))
+        assertFalse(ConsumeInProgress.applies(null))
+        assertFalse(ConsumeInProgress.MESSAGE.contains("다시 시도"))
     }
 }

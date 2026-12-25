@@ -2658,6 +2658,11 @@ class MainViewModel @Inject constructor(
                 }
             }
         }.onFailure {
+            // Phase 229: 앞 요청이 아직 처리 중 — 다시 누르라고 하지 않고 잠시 뒤 목록을 다시 받는다
+            if (ConsumeInProgress.applies(errorCodeOf(it))) {
+                settleConsumeInProgress(hhId)
+                return@onFailure
+            }
             // Phase 139: `amount` 소비는 다시 보내면 또 빼므로 `다시 시도` 를 주지 않는다(남은 양·다 먹음은 그대로)
             if (ActionRetryPolicy.isRetrySafe(ActionRetryPolicy.consumeKind(amount, remainingQuantity))) {
                 reportActionFailure(it, "소비 처리에 실패했습니다.") { consumeItem(itemId, amount, remainingQuantity, note) }
@@ -2665,6 +2670,13 @@ class MainViewModel @Inject constructor(
                 reportNonRetryableFailure(it, "소비 처리에 실패했습니다.", hhId)
             }
         }
+    }
+
+    /** Phase 229: 처리 중인 소비가 끝날 시간을 준 뒤 목록을 다시 받고 안내한다. */
+    private suspend fun settleConsumeInProgress(hhId: Long) {
+        delay(ConsumeInProgress.SETTLE_DELAY_MS)
+        runCatchingCancellable { repository.syncItems(hhId) }
+        if (isCurrentHousehold(hhId)) _message.value = ConsumeInProgress.MESSAGE
     }
 
     fun discardItem(itemId: Long) {
@@ -2709,6 +2721,8 @@ class MainViewModel @Inject constructor(
         successMessage: String,
         failureMessage: String,
         isCreate: Boolean = false,
+        // Phase 229: 소비 동작이면 `처리 중`(409)을 "다시 시도" 대신 "수량을 확인"으로 안내한다
+        isConsume: Boolean = false,
         action: suspend (hhId: Long) -> String,
     ) {
         // Phase 138: 오프라인이면 보내지 않고 바로 안내(창에서 연 동작이면 창 안에도 문구)
@@ -2767,6 +2781,11 @@ class MainViewModel @Inject constructor(
                     }
                     _message.value = successMessage
                 }.onFailure {
+                    if (isConsume && ConsumeInProgress.applies(errorCodeOf(it))) {
+                        settleConsumeInProgress(hhId)
+                        report(ConsumeInProgress.MESSAGE)
+                        return@onFailure
+                    }
                     val text = readableError(it, failureMessage, isCreate)
                     _message.value = text
                     report(text)
@@ -2842,6 +2861,7 @@ class MainViewModel @Inject constructor(
             saveKey = null,
             successMessage = ConsumeAmountPlan.lotSuccessMessage(rounded),
             failureMessage = "소비 기록에 실패했습니다.",
+            isConsume = true,
         ) { hhId ->
             repository.consumeItemLot(
                 hhId,

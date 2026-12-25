@@ -9,6 +9,18 @@ package com.fridge.manager.ui.main
  *
  * 화면 동작은 그대로다 — `amount` 소비에 `다시 시도` 를 주지 않는 것([ActionRetryPolicy])도 바뀌지 않는다.
  */
+/**
+ * Phase 229: 소비 요청이 전송 단계에서 다시 나갔는데 앞 요청이 아직 처리 중이면 서버가 `409 IDEMPOTENCY_IN_PROGRESS`
+ * 를 준다. 앞 요청은 그대로 끝나므로 "다시 시도해 주세요"라고 하면 한 번 더 빼게 된다. 잠시 기다렸다 목록을 다시
+ * 받고, 수량을 확인하라고만 안내한다(`다시 시도` 없음).
+ */
+object ConsumeInProgress {
+    const val MESSAGE = "처리 중이에요. 잠시 후 목록에서 수량을 확인해 주세요."
+    const val SETTLE_DELAY_MS = 1_200L
+
+    fun applies(errorCode: String?): Boolean = errorCode == IdempotencyKeys.IN_PROGRESS
+}
+
 object ConsumeActionKeys {
     /**
      * 동작 하나의 새 키. 서버 형식(`[A-Za-z0-9_-]` 1~128자)에 맞지 않으면 `null`(머리글 없이 지금처럼 보낸다 —
