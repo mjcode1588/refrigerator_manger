@@ -1,5 +1,8 @@
 package com.fridge.manager.ui.screens
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.widthIn
 import com.fridge.manager.ui.main.LikedMenuEntry
 import com.fridge.manager.ui.main.LikedMenus
@@ -410,7 +413,11 @@ fun TodayMenuScreen(
         )
     }
 
+    // Phase 219: `좋아요한 메뉴`를 누르면 메뉴 카드(목록의 마지막 항목)가 보이게 내린다
+    val menuListState = rememberLazyListState()
+    val menuListScope = rememberCoroutineScope()
     LazyColumn(
+        state = menuListState,
         modifier = Modifier
             .fillMaxSize()
             .background(FreshKitchenColors.CanvasBackground),
@@ -836,6 +843,10 @@ fun TodayMenuScreen(
                                 onClick = {
                                     likedMenuToOpen = liked
                                     updateHouseholdInputs { it.copy(selectedRecommendationId = liked.recommendationId) }
+                                    menuListScope.launch {
+                                        val last = menuListState.layoutInfo.totalItemsCount - 1
+                                        if (last >= 0) menuListState.animateScrollToItem(last)
+                                    }
                                 },
                                 label = {
                                     Text(
@@ -871,7 +882,11 @@ fun TodayMenuScreen(
                                 ?: "추천 #${rec.id}"
                             FilterChip(
                                 selected = rec.id == currentRecommendation?.id,
-                                onClick = { updateHouseholdInputs { it.copy(selectedRecommendationId = rec.id) } },
+                                onClick = {
+                                    // Phase 219: 처리되지 않은 `좋아요한 메뉴` 선택이 나중에 엉뚱하게 펼치지 않게 비운다
+                                    likedMenuToOpen = null
+                                    updateHouseholdInputs { it.copy(selectedRecommendationId = rec.id) }
+                                },
                                 label = {
                                     Text(
                                         text = chipLabel,

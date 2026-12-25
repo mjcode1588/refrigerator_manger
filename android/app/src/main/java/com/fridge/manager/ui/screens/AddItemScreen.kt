@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.runtime.mutableIntStateOf
 import com.fridge.manager.ui.main.AfterRegisterNavigation
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
@@ -537,8 +538,14 @@ private fun AddItemForm(
         // 그대로 두면 품목마다 위로 올려야 한다
         val formScroll = rememberScrollState()
         val keepAddingCleared = draft.keepAddingClearedCount
+        // Phase 219: 처리한 횟수를 기억한다. 횟수는 뷰모델에 남아 있어, 기억하지 않으면 탭에 돌아오거나 화면을
+        // 돌릴 때마다(이 효과가 다시 시작될 때마다) 입력하던 자리에서 맨 위로 올라갔다.
+        var handledCleared by rememberSaveable { mutableIntStateOf(draft.keepAddingClearedCount) }
         LaunchedEffect(keepAddingCleared) {
-            if (keepAddingCleared > 0) formScroll.animateScrollTo(0)
+            if (keepAddingCleared != handledCleared) {
+                handledCleared = keepAddingCleared
+                formScroll.animateScrollTo(0)
+            }
         }
         Column(
             modifier = Modifier

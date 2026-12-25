@@ -2509,10 +2509,22 @@ class MainViewModel @Inject constructor(
 
     /** 품목 동작이 성공한 뒤 변경 이력만 다시 받는다. 실패해도 동작 결과 안내는 바꾸지 않는다. */
     private suspend fun refreshActivitiesQuietly(hhId: Long) {
+        // Phase 219: 무언가 바뀐 뒤에 불린다(다 먹음·폐기·묶음 소비·수량 조절 등 모든 경로가 여기를 지난다).
+        // `최근 다 먹은 것`을 다음에 장보기 탭을 열 때 다시 받게 한다. Phase 216 은 이 줄을 품목 변경이 지나지 않는
+        // 함수에 넣어 효과가 없었다.
+        recentlyConsumedLoadedAtMs = 0L
         runCatchingCancellable {
             val list = repository.getActivities(hhId)
             // Phase 72: 그사이 가구를 바꿨으면 이전 가구 이력을 보여 주지 않는다
             if (isCurrentHousehold(hhId)) _activities.value = list
+        }
+        // Phase 219: 품목 상세 창에 `이 품목 기록`을 펼쳐 둔 채 그 창에서 바꿨으면 방금 한 것도 보이게 조용히 다시 받는다
+        _itemHistory.value?.takeIf { it.logs != null }?.let { shown ->
+            runCatchingCancellable { repository.getItemActivities(hhId, shown.itemId) }.onSuccess { logs ->
+                if (isCurrentHousehold(hhId) && _itemHistory.value?.itemId == shown.itemId) {
+                    _itemHistory.value = ItemHistoryState(shown.itemId, logs)
+                }
+            }
         }
     }
 
@@ -2540,8 +2552,6 @@ class MainViewModel @Inject constructor(
         categories: Boolean = false,
         shopping: Boolean = false,
     ) {
-        // Phase 216: 품목이 바뀌었으면(다 먹음·폐기 등) `최근 다 먹은 것`을 다음에 장보기 탭을 열 때 다시 받는다
-        recentlyConsumedLoadedAtMs = 0L
         if (categories) runCatchingCancellable { repository.getCategories(hhId) }
         if (shopping) runCatchingCancellable { repository.getShoppingItems(hhId) }
         refreshActivitiesQuietly(hhId)
@@ -2863,10 +2873,19 @@ class MainViewModel @Inject constructor(
         if (offlineBlocked()) return
         _itemHistory.value = ItemHistoryState(itemId, logs = null)
         viewModelScope.launch {
-            val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+            val hhId = tokenStorage.getCurrentHouseholdId()
+            if (hhId == null) {
+                // Phase 219: `불러오는 중`에 멈춰 있지 않게 한다
+                _itemHistory.value = null
+                return@launch
+            }
             val result = runCatchingCancellable { repository.getItemActivities(hhId, itemId) }
             // 그사이 다른 품목을 열었거나 닫았으면 덮어쓰지 않는다
-            if (_itemHistory.value?.itemId != itemId || !isCurrentHousehold(hhId)) return@launch
+            if (_itemHistory.value?.itemId != itemId) return@launch
+            if (!isCurrentHousehold(hhId)) {
+                _itemHistory.value = null
+                return@launch
+            }
             _itemHistory.value = result.fold(
                 onSuccess = { ItemHistoryState(itemId, it) },
                 onFailure = {
