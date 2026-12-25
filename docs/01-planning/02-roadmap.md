@@ -2936,12 +2936,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 키는 진단 수신함과 같음(`FRIDGE_INBOX_KEY` 또는 `diagnostics_local/.env.local`). 키는 출력·오류 문구에 나오지 않음(테스트로 고정). 리디렉션을 따라가지 않고, localhost 가 아닌 `http://` 는 거부.
 - [x] **테스트**: 스크립트 `pytest` 131개(19개 추가, 로컬 가짜 서버). 실제 서버로는 실행해 보지 않음.
 
+### Phase 245: 웹검색 한도가 얼마 안 남으면 가격 검색을 건너뛰고 레시피 검색에 남김 (서버)
+2026-12-26 다섯 번째 조사: 기본 경로(`fast`)는 추천 한 번에 웹검색을 두 번(레시피·가격) 쓰는데 하루 한도가 20회라, 10번쯤 뒤에는 그날 추천에 레시피 링크도 붙지 않았음. 가격 검색은 `흔히 부족한 식재료` 수준의 일반 질문.
+- [x] **남은 검색 횟수가 예비분보다 적으면 가격 검색을 건너뜀**
+  - 결과: 레시피 검색을 마친 뒤 오늘 남은 횟수(한도 − 기록된 검색 − 진행 중 예약, 서버 전체 기준, 날짜는 기존 한도 계산과 같은 `GEMINI_QUOTA_RESET_TIMEZONE`)가 `AI_PRICE_SEARCH_RESERVE`(기본 8)보다 적고 0 은 아니면 가격 검색을 하지 않음. 가격 검색이 실패했을 때와 같은 길로 감(검색 글 없이 합성, 빈 가격 칸은 쇼핑 검색 링크). 기본값이면 두 번 검색 6회쯤 + 레시피만 8회쯤 → 레시피 링크가 붙는 추천이 하루 약 10회에서 14회로.
+  - 그대로인 것: 한도가 넉넉할 때, 한도가 이미 끝났을 때(기존 안내), 냉장고 재료만 모드, 워커 경로, 사용량 기록(건너뛴 검색은 세지 않음). `0` 이면 규칙을 끔. 남은 횟수를 읽지 못하면 원래대로 검색.
+  - 실행 기록(Phase 242)에 `price_research_skipped: "search_reserve"` 를 남김(있을 때만 붙는 선택 항목).
+- [x] **테스트**: 서버 SQLite 637·PostgreSQL 637(8개 추가 — 예비분 위·경계·아래, 0 으로 끔, 냉장고만, 한도 소진, 마지막 한 번)·clippy(1.101 포함). 실제 AI 호출로는 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-26**: **Phase 245 구현** — 오늘 남은 웹검색 횟수가 `AI_PRICE_SEARCH_RESERVE`(기본 8)보다 적으면 가격 검색을 건너뛰어 레시피 검색에 남김. (`server/src/ai/agent.rs`, `trace.rs`, `config.rs`)
 - **2026-12-26**: **Phase 244 구현** — 추천 실행 기록 조회 스크립트 `scripts/fetch_menu_traces.py`. (`scripts/fetch_menu_traces.py`, `scripts/tests/test_fetch_menu_traces.py`)
 - **2026-12-25**: **Phase 243 구현** — 서버·워커 공통 계산 7종을 같은 표로 고정하고 차이 4건을 맞춤, 가입 시 비밀번호 해시를 잠금 밖으로. (`server/tests/fixtures/phase243_cases.json`, `server/src/routes/auth.rs`, `server/src/ai/menu_history.rs`, `legacy/fastapi-server/app/services/rust_text.py`, `ingredient_match.py`, `menu_graph.py`)
 - **2026-12-25**: **Phase 242 구현** — 추천 한 건의 실행 기록(`trace_json`, 숫자·코드만)을 저장하고 운영자 전용으로 조회(`/api/v1/diagnostics/menu-recommendations/{id}/trace`). 마이그레이션 `0022_add_menu_rec_trace`. (`server/src/ai/trace.rs`, `agent.rs`, `routes/menu_recommendations.rs`, `routes/diagnostics/menu_trace.rs`)

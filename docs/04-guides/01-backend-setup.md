@@ -505,6 +505,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-26 | **Phase 245** — `AI_PRICE_SEARCH_RESERVE`(기본 8, 0 이면 끔): 오늘 남은 웹검색 횟수가 이보다 적으면 가격 검색을 건너뛰고 레시피 검색에 남김 | `server/src/ai/agent.rs`, `server/.env.example` |
 | 2026-12-26 | **Phase 244** — 6.16 AI 추천 실행 기록 보기(`scripts/fetch_menu_traces.py`) | `scripts/fetch_menu_traces.py` |
 | 2026-12-25 | **Phase 241** — `DB_STATEMENT_TIMEOUT_MS`(30000)·`DB_LOCK_TIMEOUT_MS`(10000)·`DB_IDLE_IN_TX_TIMEOUT_MS`(60000): PostgreSQL 대기 제한(0 이하면 끔), `SLOW_REQUEST_LOG_MS`(1500): 느린 요청 기록 기준. 로그 줄 앞에 `req{id=… route=…}` 가 붙음 | `server/src/db/mod.rs`, `server/src/lib.rs`, `server/.env.example` |
 | 2026-12-25 | **Phase 238** — 백업 버킷 객체 버전 관리와 이전 버전 30일 보관, 배포 때 이미지 파일을 VM 의 비공개 폴더(`~/.fridge_deploy.XXXXXX`)로, 호스트 키 미확인 경고(`OCI_SSH_KNOWN_HOSTS`) | `scripts/oci_backup_setup.py`, `.github/workflows/deploy-server.yml`, `setup-oci-backup.yml`, `backup-check.yml` |

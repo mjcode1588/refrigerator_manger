@@ -34,7 +34,7 @@ use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
 use crate::ai::trace::{
     FALLBACK_WORKER_CONNECTION_ERROR, FALLBACK_WORKER_INVALID_RESPONSE, FALLBACK_WORKER_NO_MENUS,
     FALLBACK_WORKER_NOT_CONFIGURED, FALLBACK_WORKER_OUTPUT_INVALID, FALLBACK_WORKER_TIMEOUT,
-    PIPELINE_FAST, PIPELINE_STUB, PIPELINE_WORKER, is_trace_code,
+    PIPELINE_FAST, PIPELINE_STUB, PIPELINE_WORKER, PRICE_SKIP_SEARCH_RESERVE, is_trace_code,
 };
 use crate::ai::worker::{WorkerError, WorkerUsage};
 use crate::config::Settings;
@@ -2344,6 +2344,22 @@ pub struct PipelineInput<'a> {
     pub excluded: &'a [String],
 }
 
+/// Phase 245: 가격 검색을 건너뛰고 남은 웹검색 횟수를 레시피 검색용으로 남길지.
+///
+/// 남은 횟수 = Gemini 버킷의 하루 검색 한도 − (오늘 기록된 검색 수 + 진행 중인 예약). 이 요청의 레시피 검색이
+/// 끝난 뒤에 부르므로 그 검색은 이미 들어 있다. 예비분이 0 이면 규칙을 끄고, 남은 횟수가 0 이면(한도 소진)
+/// 원래 길(`grounded_research` 의 소진 안내)에 맡긴다.
+async fn price_search_reserved_for_recipes(ctx: &AiUsageContext) -> AppResult<bool> {
+    let reserve = ctx.settings.ai_price_search_reserve;
+    if reserve <= 0 {
+        return Ok(false);
+    }
+    let statuses = ctx.statuses(true).await?;
+    let gemini = &statuses[BUCKET_GEMINI_FREE];
+    let remaining = (gemini.search_limit - gemini.searches_used).max(0);
+    Ok(gemini.configured && remaining > 0 && remaining < reserve)
+}
+
 /// Fast pipeline: (Gemini grounded research) -> routed SYNTHESIS -> verify.
 pub async fn run_fast_structured_pipeline(
     svc: &AiServices,
@@ -2408,13 +2424,32 @@ pub async fn run_fast_structured_pipeline(
     let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
     let mut price_research: Option<String> = None;
     if !fridge_only {
-        *stage = "price_research".into();
-        // Phase 242: 실행 요약 단계
-        ctx.trace.stage(stage);
-        let price_prompt = format!(
-            "지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
-        );
-        price_research = grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
+        // Phase 245: 오늘 남은 웹검색 횟수가 예비분(`AI_PRICE_SEARCH_RESERVE`)보다 적으면 가격 검색을 건너뛴다.
+        // 남은 횟수는 레시피 검색에 쓰도록 남겨 둔다(레시피 링크가 일반 시세 한 줄보다 중요하다).
+        // 남은 횟수를 읽지 못하면(DB 오류 등) 추천을 실패시키지 않고 원래대로 가격 검색을 한다
+        if price_search_reserved_for_recipes(ctx)
+            .await
+            .unwrap_or(false)
+        {
+            // 가격 검색이 실패했을 때와 같은 길: 검색 글 없이 합성하고, 빈 가격 칸은 검색 링크로 채운다.
+            // Gemini 를 부르지 않으므로 사용량(검색 횟수)도 기록되지 않는다.
+            ctx.search_skipped = true;
+            ctx.trace
+                .set_price_research_skipped(PRICE_SKIP_SEARCH_RESERVE);
+            tracing::info!(
+                "AI price research skipped: remaining grounded searches below reserve ({})",
+                settings.ai_price_search_reserve
+            );
+        } else {
+            *stage = "price_research".into();
+            // Phase 242: 실행 요약 단계
+            ctx.trace.stage(stage);
+            let price_prompt = format!(
+                "지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
+            );
+            price_research =
+                grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
+        }
     }
 
     let mut rules_text =

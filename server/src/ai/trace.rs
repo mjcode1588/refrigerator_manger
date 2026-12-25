@@ -43,6 +43,9 @@ pub const FALLBACK_WORKER_INVALID_RESPONSE: &str = "WORKER_INVALID_RESPONSE";
 pub const FALLBACK_WORKER_OUTPUT_INVALID: &str = "WORKER_OUTPUT_INVALID";
 pub const FALLBACK_WORKER_NO_MENUS: &str = "WORKER_NO_MENUS";
 
+/// Phase 245: 가격 검색을 건너뛴 사유 코드(`price_research_skipped`). 남은 웹검색 횟수가 예비분보다 적음.
+pub const PRICE_SKIP_SEARCH_RESERVE: &str = "search_reserve";
+
 fn is_code_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-')
 }
@@ -128,6 +131,8 @@ struct TraceState {
     search_calls: u64,
     worker: Option<Value>,
     worker_dropped: bool,
+    /// Phase 245: 가격 검색을 건너뛴 사유 코드(건너뛰지 않았으면 없음)
+    price_research_skipped: Option<&'static str>,
 }
 
 /// Phase 242: 추천 한 번의 실행 요약을 모으는 손잡이. 복사본은 같은 상태를 가리킨다 — 작업이 제한 시간으로
@@ -237,6 +242,11 @@ impl RunTrace {
         s.search_calls += u64::try_from(search_calls).unwrap_or(0);
     }
 
+    /// Phase 245: fast 경로가 가격 검색을 건너뜀(사유 코드만). 건너뛰었을 때만 요약에 키가 생긴다.
+    pub fn set_price_research_skipped(&self, reason_code: &'static str) {
+        self.lock().price_research_skipped = Some(reason_code);
+    }
+
     /// 워커 응답의 `trace`(없으면 `None`). 검사를 통과하지 못하면 버리고 버렸다는 표시만 남긴다.
     pub fn set_worker_trace(&self, raw: Option<&Value>) {
         let Some(raw) = raw else { return };
@@ -296,6 +306,10 @@ impl RunTrace {
         o.insert("worker".into(), s.worker.clone().unwrap_or(Value::Null));
         if s.worker_dropped {
             o.insert("worker_trace_dropped".into(), json!(true));
+        }
+        // Phase 245: 선택 키(건너뛴 실행에만 있음)
+        if let Some(code) = s.price_research_skipped {
+            o.insert("price_research_skipped".into(), json!(sanitize_code(code)));
         }
         if let Some(code) = outcome.error_code {
             o.insert("error_code".into(), json!(sanitize_code(code)));

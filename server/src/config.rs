@@ -253,6 +253,8 @@ settings_struct! {
     gemini_daily_token_limit: i64 = 1_000_000i64,
     gemini_daily_request_limit: i64 = 20i64,
     gemini_daily_search_limit: i64 = 20i64,
+    // Phase 245: 남은 하루 웹검색 횟수가 이 값보다 적으면 fast 경로의 가격 검색을 건너뛴다(0 = 끔)
+    ai_price_search_reserve: i64 = 8i64,
     gemini_quota_reset_timezone: String = "America/Los_Angeles",
     gemini_timeout_seconds: f64 = 20.0f64,
     gemini_thinking_budget: i64 = 0i64,

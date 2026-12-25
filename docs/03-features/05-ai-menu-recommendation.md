@@ -716,3 +716,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-25 | Phase 241 — 워커: 시간 초과한 호출의 사용량 추정 기록(`TIMEOUT_ESTIMATE`), `insufficient_quota` 면 OpenAI 모델 더 시도하지 않음, 추천 한 건의 실행 기록 `trace`(단계별 시간·횟수, 숫자만) | `menu_agent.py`, `menu_graph.py`, `ai_quota.py`, `worker.py` |
 | 2026-12-25 | Phase 242 — 추천 한 건의 실행 기록 저장(`trace_json`: 경로, 단계별 시간, 걸러 낸 수, 호출 수, 워커 `trace`)과 운영자 전용 조회 | `server/src/ai/trace.rs`, `agent.rs`, `routes/diagnostics/menu_trace.rs` |
 | 2026-12-25 | Phase 243 — 서버·워커 공통 계산(양 읽기, 조리 시간, 이름 정규화·겹침, 임박도)을 같은 표로 고정, 차이 4건 맞춤 | `server/tests/fixtures/phase243_cases.json`, `rust_text.py`, `ingredient_match.py`, `menu_history.rs` |
+| 2026-12-26 | Phase 245 — fast 경로: 오늘 남은 웹검색 횟수가 예비분(`AI_PRICE_SEARCH_RESERVE`, 기본 8)보다 적으면 가격 검색을 건너뜀(레시피 링크 우선). 2.11(5)의 "가격 검색을 미루려면 LLM 호출이 하나 더 든다"는 이유와 별개의 작은 조치 | `server/src/ai/agent.rs`, `trace.rs` |
