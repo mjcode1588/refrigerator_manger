@@ -26,6 +26,11 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import com.fridge.manager.ui.main.LargeFontRowLayout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -310,6 +315,8 @@ fun AiItemImportSection(
         color = FreshKitchenColors.PrimarySoft,
         border = BorderStroke(1.dp, FreshKitchenColors.BorderSubtle),
     ) {
+        // Phase 222: 큰 글씨(1.3배~)에서는 글 옆 버튼을 글 아래 줄로 내린다
+        val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -317,7 +324,8 @@ fun AiItemImportSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expandedByUser = !expanded },
+                    // Phase 222: 펼침 머리줄을 버튼으로 알린다
+                    .clickable(role = Role.Button) { expandedByUser = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -359,17 +367,17 @@ fun AiItemImportSection(
                     border = BorderStroke(1.dp, FreshKitchenColors.Primary),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    // Phase 222: 큰 글씨에서는 `채우기` 버튼을 글 아래 줄로
+                    val foundLabel: @Composable (Modifier) -> Unit = { labelModifier ->
                         Text(
                             text = found.label,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = FreshKitchenColors.TextPrimary,
-                            modifier = Modifier.weight(1f),
+                            modifier = labelModifier,
                         )
+                    }
+                    val fillButton: @Composable () -> Unit = {
                         Button(
                             onClick = {
                                 foundAnswerText = null
@@ -385,6 +393,23 @@ fun AiItemImportSection(
                             Text(AiAnswerClipboard.FILL_LABEL, fontWeight = FontWeight.Bold)
                         }
                     }
+                    if (stackedRow) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            foundLabel(Modifier.fillMaxWidth())
+                            fillButton()
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            foundLabel(Modifier.weight(1f))
+                            fillButton()
+                        }
+                    }
                 }
             }
 
@@ -394,6 +419,8 @@ fun AiItemImportSection(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = FreshKitchenColors.Primary,
+                    // Phase 222: 안내 문구를 화면 낭독기가 읽어 준다
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
 
@@ -440,11 +467,9 @@ fun AiItemImportSection(
 
             if (draft.importQueue.isNotEmpty()) {
                 // Phase 88: 건너뛰기는 지금 입력 중인 품목을 버린다 → 그 품목 옆에 `이 품목 건너뛰기`로 둔다
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
+                // Phase 222: 큰 글씨에서는 `이 품목 건너뛰기`를 글 아래 줄로
+                val queueText: @Composable (Modifier) -> Unit = { textModifier ->
+                    Column(textModifier) {
                         Text(
                             text = "지금 입력 중: ${draft.name.ifBlank { "이름 없음" }}",
                             style = MaterialTheme.typography.bodySmall,
@@ -458,6 +483,8 @@ fun AiItemImportSection(
                             color = FreshKitchenColors.TextSecondary,
                         )
                     }
+                }
+                val skipButton: @Composable () -> Unit = {
                     TextButton(
                         onClick = {
                             if (draft.hasEditsSinceImport) {
@@ -469,6 +496,20 @@ fun AiItemImportSection(
                         enabled = !draft.isSubmitting,
                     ) {
                         Text("이 품목 건너뛰기")
+                    }
+                }
+                if (stackedRow) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        queueText(Modifier.fillMaxWidth())
+                        skipButton()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        queueText(Modifier.weight(1f))
+                        skipButton()
                     }
                 }
             }
@@ -603,6 +644,8 @@ fun AiItemImportSection(
                             text = error,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
+                            // Phase 222: 오류 문구를 화면 낭독기가 읽어 준다
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                     Button(

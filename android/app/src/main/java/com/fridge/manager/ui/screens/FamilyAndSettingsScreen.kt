@@ -919,6 +919,8 @@ fun FamilyAndSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // Phase 222: 큰 글씨에서 마지막 스위치·닫기 버튼까지 닿도록 시트 세로 스크롤
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1110,6 +1112,8 @@ fun FamilyAndSettingsScreen(
                     text = "최근 활동 이력",
                     style = MaterialTheme.typography.titleMedium,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 222: 시트 제목을 머리글로 알린다
+                    modifier = Modifier.semantics { heading() },
                 )
                 if (activities.isEmpty()) {
                     Text(

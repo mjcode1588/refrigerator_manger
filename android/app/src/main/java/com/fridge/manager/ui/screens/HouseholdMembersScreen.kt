@@ -48,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -210,7 +212,10 @@ fun HouseholdMembersScreen(
                                 text = error,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FreshKitchenColors.ExpiredText,
-                                modifier = Modifier.padding(horizontal = 4.dp),
+                                // Phase 222: 오류 문구를 화면 읽기에 알린다
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
 
@@ -382,6 +387,8 @@ fun HouseholdMembersScreen(
                             text = error,
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.ExpiredText,
+                            // Phase 222: 오류 문구를 화면 읽기에 알린다
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -472,7 +479,8 @@ private fun MemberRow(
             text = HouseholdMemberRules.displayName(member, myUserId),
             style = MaterialTheme.typography.titleSmall,
             color = FreshKitchenColors.TextPrimary,
-            maxLines = 1,
+            // Phase 222: 큰 글씨에서 이름이 두 줄까지 보이게 한다
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )

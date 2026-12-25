@@ -182,6 +182,11 @@ import com.fridge.manager.ui.main.InputFieldLabels
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.platform.LocalDensity
+import com.fridge.manager.ui.main.LargeFontRowLayout
 import androidx.compose.ui.semantics.semantics
 import com.fridge.manager.ui.main.PhotoErrorText
 import com.fridge.manager.ui.main.AiImportPastExpiry
@@ -611,7 +616,9 @@ private fun AddItemForm(
                     ) {
                         PhotoScanMode.entries.forEach { mode ->
                             val selected = scanMode == mode
+                            // Phase 222: 선택 상태를 색뿐 아니라 화면 낭독기에도 알린다
                             Surface(
+                                selected = selected,
                                 onClick = { scanMode = mode },
                                 shape = RoundedCornerShape(999.dp),
                                 color = if (selected) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceWhite,
@@ -736,6 +743,8 @@ private fun AddItemForm(
                             text = "사진을 최적화(WebP 압축)하는 중...",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.Primary,
+                            // Phase 222: 상태 문구를 화면 낭독기가 읽어 준다
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
 
@@ -792,7 +801,7 @@ private fun AddItemForm(
                                         draft.removePhoto()
                                         photoError = null
                                     },
-                                    modifier = Modifier.size(28.dp),
+                                    // Phase 222: 크기 지정을 빼 기본 48dp 누름 영역을 쓴다(아이콘만 작게)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
@@ -808,6 +817,8 @@ private fun AddItemForm(
                             text = photoError!!,
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.ExpiredText,
+                            // Phase 222: 오류 문구를 화면 낭독기가 읽어 준다
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -971,7 +982,9 @@ private fun AddItemForm(
                                 ) {
                                     pair.forEach { loc ->
                                         val isSel = loc.id == locationId
+                                        // Phase 222: 선택 상태를 색뿐 아니라 화면 낭독기에도 알린다
                                         Surface(
+                                            selected = isSel,
                                             onClick = { locationId = loc.id },
                                             shape = RoundedCornerShape(10.dp),
                                             color = if (isSel) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceWhite,
@@ -999,7 +1012,8 @@ private fun AddItemForm(
                                                     text = loc.name,
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = if (isSel) Color.White else FreshKitchenColors.TextPrimary,
-                                                    maxLines = 1,
+                                                    // Phase 222: 큰 글씨에서 장소 이름이 잘리지 않게 두 줄까지
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
@@ -1094,7 +1108,9 @@ private fun AddItemForm(
                     )
                     listOf("개", "단", "봉", "팩", "병", "g", "kg", "ml").forEach { preset ->
                         val isSel = unit == preset
+                        // Phase 222: 선택 상태를 색뿐 아니라 화면 낭독기에도 알린다
                         Surface(
+                            selected = isSel,
                             onClick = { unit = preset },
                             shape = RoundedCornerShape(8.dp),
                             color = if (isSel) FreshKitchenColors.PrimarySoft else FreshKitchenColors.SurfaceMuted,
@@ -1141,6 +1157,8 @@ private fun AddItemForm(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = FreshKitchenColors.TextPrimary,
+                                // Phase 222: 섹션 제목
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
                         Text(
@@ -1157,12 +1175,16 @@ private fun AddItemForm(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(FreshKitchenColors.SurfaceMuted)
-                            .padding(4.dp),
+                            .padding(4.dp)
+                            // Phase 222: 하나만 고르는 묶음임을 화면 낭독기에 알린다
+                            .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         listOf("USE_BY" to "소비기한", "BEST_BEFORE" to "유통기한", "NONE" to "기한 없음").forEach { (code, label) ->
                             val isSel = expiryType == code
+                            // Phase 222: 선택 상태를 색뿐 아니라 화면 낭독기에도 알린다
                             Surface(
+                                selected = isSel,
                                 onClick = { expiryType = code },
                                 shape = RoundedCornerShape(9.dp),
                                 color = if (isSel) FreshKitchenColors.SurfaceWhite else Color.Transparent,
@@ -1262,6 +1284,48 @@ private fun AddItemForm(
                     )
                 }
             }
+
+            // Phase 222: 체크박스·안내 문구는 스크롤 영역 끝으로 옮겨, 키보드가 올라와도 입력란이 가려지지 않게 한다
+            // Phase 215: 켜 두면 등록 뒤에도 이 탭에 머물고 장소·카테고리를 남긴다
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = draft.keepAdding,
+                        role = Role.Checkbox,
+                        onValueChange = { draft.keepAdding = it },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = draft.keepAdding, onCheckedChange = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = AfterRegisterNavigation.KEEP_ADDING_LABEL,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = FreshKitchenColors.TextMuted,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    // Phase 214: 등록 알림은 보내지 않는다(활동 이력에 남을 뿐) — 사실과 다른 문구를 고침
+                    text = "등록하면 가족 활동 이력에 남아요.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FreshKitchenColors.TextMuted,
+                )
+            }
             Spacer(Modifier.height(4.dp))
         }
 
@@ -1280,7 +1344,10 @@ private fun AddItemForm(
                             text = error,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.fillMaxWidth(),
+                            // Phase 222: 오류 문구를 화면 낭독기가 읽어 준다
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
 
@@ -1325,47 +1392,6 @@ private fun AddItemForm(
                             fontSize = 16.sp,
                         )
                     }
-
-                    // Phase 215: 켜 두면 등록 뒤에도 이 탭에 머물고 장소·카테고리를 남긴다
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .toggleable(
-                                value = draft.keepAdding,
-                                role = Role.Checkbox,
-                                onValueChange = { draft.keepAdding = it },
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = draft.keepAdding, onCheckedChange = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = AfterRegisterNavigation.KEEP_ADDING_LABEL,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = FreshKitchenColors.TextPrimary,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.TextMuted,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            // Phase 214: 등록 알림은 보내지 않는다(활동 이력에 남을 뿐) — 사실과 다른 문구를 고침
-                            text = "등록하면 가족 활동 이력에 남아요.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FreshKitchenColors.TextMuted,
-                        )
-                    }
                 }
             }
         }
@@ -1399,7 +1425,10 @@ private fun LotRowsSection(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = FreshKitchenColors.TextPrimary,
-                modifier = Modifier.weight(1f),
+                // Phase 222: 섹션 제목
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
             )
             if (extras.isNotEmpty()) {
                 Text(
@@ -1511,10 +1540,9 @@ private fun LotDraftRowCard(
             modifier = Modifier.padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            // Phase 222: 큰 글씨(1.3배~)에서는 날짜 칸을 스테퍼 아래 줄로 내려 잘리지 않게 한다
+            val stackedRow = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+            val stepper: @Composable () -> Unit = {
                 LotQuantityStepper(
                     value = quantity,
                     onDecrease = { if (quantity > 1.0) onQuantityChange(quantity - 1.0) },
@@ -1523,40 +1551,39 @@ private fun LotDraftRowCard(
                     // Phase 155: 숫자를 눌러 500·1.5 같은 값을 직접 입력
                     onValueSet = onQuantityChange,
                 )
-                if (hasExpiry) {
-                    Row(
+            }
+            val dateField: @Composable (Modifier) -> Unit = { rowModifier ->
+                Row(
+                    modifier = rowModifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(FreshKitchenColors.SurfaceMuted)
+                        .clickable(onClickLabel = ExpiryDatePicker.OPEN_DESCRIPTION) { showPicker = true }
+                        .padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicTextField(
+                        value = expiryDate,
+                        onValueChange = onExpiryDateChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = if (validDate) FreshKitchenColors.TextPrimary else MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        cursorBrush = SolidColor(FreshKitchenColors.Primary),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(FreshKitchenColors.SurfaceMuted)
-                            .clickable(onClickLabel = ExpiryDatePicker.OPEN_DESCRIPTION) { showPicker = true }
-                            .padding(start = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicTextField(
-                            value = expiryDate,
-                            onValueChange = onExpiryDateChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = if (validDate) FreshKitchenColors.TextPrimary else MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                            modifier = Modifier
-                                .weight(1f)
-                                .normalizeDateOnBlur(expiryDate, onExpiryDateChange)
-                                .semantics { contentDescription = InputFieldLabels.EXPIRY_DATE },
-                        )
-                        CalendarPickerButton(
-                            onClick = { showPicker = true },
-                            tint = FreshKitchenColors.TextMuted,
-                            iconSize = 16,
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.weight(1f))
+                            .normalizeDateOnBlur(expiryDate, onExpiryDateChange)
+                            .semantics { contentDescription = InputFieldLabels.EXPIRY_DATE },
+                    )
+                    CalendarPickerButton(
+                        onClick = { showPicker = true },
+                        tint = FreshKitchenColors.TextMuted,
+                        iconSize = 16,
+                    )
                 }
+            }
+            val removeButton: @Composable () -> Unit = {
                 if (onRemove != null) {
                     // Phase 130: 버튼은 기본 48dp 누름 영역, 아이콘만 작게
                     IconButton(onClick = onRemove) {
@@ -1567,6 +1594,31 @@ private fun LotDraftRowCard(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                }
+            }
+            if (stackedRow) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    stepper()
+                    Spacer(Modifier.weight(1f))
+                    removeButton()
+                }
+                if (hasExpiry) dateField(Modifier.fillMaxWidth())
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    stepper()
+                    if (hasExpiry) {
+                        dateField(Modifier.weight(1f))
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    removeButton()
                 }
             }
             // Phase 157: 두 자리 연도가 1년 넘게 지난 날짜가 되면 네 자리 연도를 안내

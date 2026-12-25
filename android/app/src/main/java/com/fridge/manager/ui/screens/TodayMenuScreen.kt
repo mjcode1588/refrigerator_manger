@@ -106,6 +106,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
@@ -548,7 +550,8 @@ fun TodayMenuScreen(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = FreshKitchenColors.TextSecondary,
-                            maxLines = 1,
+                            // Phase 222: 조건 요약이 한 줄에서 잘리지 않게 두 줄까지
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
@@ -693,6 +696,8 @@ fun TodayMenuScreen(
                             text = "AI 메뉴 추천 기능은 현재 점검 중으로 일시 비활성화되어 있습니다.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextMuted,
+                            // Phase 222: 상태 안내는 낭독기가 읽는다
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     } else if (!hasActiveProvider) {
                         Text(
@@ -702,12 +707,16 @@ fun TodayMenuScreen(
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.ExpiredText,
+                            // Phase 222: 상태 안내는 낭독기가 읽는다
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     } else if (isDailyLimitReached) {
                         Text(
                             text = "오늘 ${aiMenuStatus?.dailyLimit ?: 0}회 추천을 모두 사용했어요. 추천 결과는 가족과 함께 공유됩니다.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextMuted,
+                            // Phase 222: 상태 안내는 낭독기가 읽는다
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -838,6 +847,8 @@ fun TodayMenuScreen(
                         text = LikedMenus.TITLE,
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextSecondary,
+                        // Phase 222: 구역 제목으로 읽힌다
+                        modifier = Modifier.semantics { heading() },
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(likedMenus, key = { "${it.recommendationId}_${it.menuIndex}" }) { liked ->
@@ -877,6 +888,8 @@ fun TodayMenuScreen(
                         text = "최근 추천",
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextSecondary,
+                        // Phase 222: 구역 제목으로 읽힌다
+                        modifier = Modifier.semantics { heading() },
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(validRecommendations, key = { it.id }) { rec ->
@@ -1085,6 +1098,8 @@ fun TodayMenuScreen(
                         text = "인원수",
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextMuted,
+                        // Phase 222: 구역 제목으로 읽힌다
+                        modifier = Modifier.semantics { heading() },
                     )
                     // Phase 221: 6인까지(부부와 부모님·손님). 큰 글씨에서 넘치면 가로로 넘긴다
                     Row(
@@ -1113,6 +1128,8 @@ fun TodayMenuScreen(
                         text = "조리 시간",
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextMuted,
+                        // Phase 222: 구역 제목으로 읽힌다
+                        modifier = Modifier.semantics { heading() },
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1448,6 +1465,8 @@ internal fun RecommendedMenuCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(
+                        // Phase 222: 버튼으로 읽히게 역할을 붙인다
+                        role = Role.Button,
                         onClickLabel = if (expanded) "접기" else "펼치기",
                         onClick = onToggleExpanded,
                     )
@@ -1477,7 +1496,9 @@ internal fun RecommendedMenuCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     // Phase 151: 제목 옆 메뉴 종류 라벨(`기타`·없음·모르는 값은 숨김)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Phase 222: 큰 글씨에서는 종류 라벨을 제목 아래로 내려 제목이 폭을 다 쓴다
+                    val titleStacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+                    val titleText: @Composable (Modifier) -> Unit = { titleModifier ->
                         Text(
                             text = menu.title,
                             style = MaterialTheme.typography.titleMedium,
@@ -1486,24 +1507,37 @@ internal fun RecommendedMenuCard(
                             // Phase 115: 펼치면 전체 제목
                             maxLines = if (expanded) Int.MAX_VALUE else 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = titleModifier,
                         )
-                        dishTypeLabel?.let { label ->
-                            Spacer(Modifier.width(6.dp))
-                            Surface(
-                                shape = FreshKitchenShapes.Pill,
-                                color = FreshKitchenColors.SurfaceMuted,
-                                modifier = Modifier.semantics {
-                                    contentDescription = MenuDishTypeLabel.contentDescription(label)
-                                },
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = FreshKitchenColors.TextSecondary,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+                    }
+                    val dishTypePill: @Composable (String) -> Unit = { label ->
+                        Surface(
+                            shape = FreshKitchenShapes.Pill,
+                            color = FreshKitchenColors.SurfaceMuted,
+                            modifier = Modifier.semantics {
+                                contentDescription = MenuDishTypeLabel.contentDescription(label)
+                            },
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FreshKitchenColors.TextSecondary,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (titleStacked) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            titleText(Modifier)
+                            dishTypeLabel?.let { label -> dishTypePill(label) }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            titleText(Modifier.weight(1f, fill = false))
+                            dishTypeLabel?.let { label ->
+                                Spacer(Modifier.width(6.dp))
+                                dishTypePill(label)
                             }
                         }
                     }
@@ -1562,6 +1596,8 @@ internal fun RecommendedMenuCard(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = FreshKitchenColors.TextSecondary,
+                            // Phase 222: 구역 제목으로 읽힌다
+                            modifier = Modifier.semantics { heading() },
                         )
                         if (menu.availableIngredients.isEmpty() && menu.usedSelectedItems.isEmpty()) {
                             Text(
@@ -1634,7 +1670,10 @@ internal fun RecommendedMenuCard(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = FreshKitchenColors.TextSecondary,
-                                modifier = Modifier.padding(bottom = 4.dp),
+                                // Phase 222: 구역 제목으로 읽힌다
+                                modifier = Modifier
+                                    .padding(bottom = 4.dp)
+                                    .semantics { heading() },
                             )
                             menu.missingIngredients.forEach { miss ->
                                 HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
@@ -1897,6 +1936,8 @@ private fun MissingIngredientRow(
     val hasOptions = ingredient.nearbyMartOptions.isNotEmpty() || ingredient.onlineShoppingOptions.isNotEmpty()
     val cheapestLabel = remember(ingredient) { TodayMenuLogic.cheapestPriceLabel(ingredient) }
     var pricesExpanded by remember(ingredient) { mutableStateOf(false) }
+    // Phase 222: 큰 글씨에서는 가격을 이름 아래 줄로 내린다
+    val priceStacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1905,6 +1946,8 @@ private fun MissingIngredientRow(
                 .then(
                     if (hasOptions) {
                         Modifier.clickable(
+                            // Phase 222: 버튼으로 읽히게 역할을 붙인다
+                            role = Role.Button,
                             onClickLabel = if (pricesExpanded) "가격 접기" else "가격 비교 보기",
                         ) { pricesExpanded = !pricesExpanded }
                     } else {
@@ -1922,23 +1965,36 @@ private fun MissingIngredientRow(
                 // Phase 94: 어떤 재료의 체크박스인지 읽히게 한다
                 modifier = Modifier.semantics { contentDescription = "${ingredient.name} 장보기 선택" },
             )
-            Text(
-                text = listOf(ingredient.name, ingredient.requiredAmount)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = FreshKitchenColors.TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (cheapestLabel != null) {
+            // Phase 222: 큰 글씨면 이름 아래에 가격, 보통 글씨면 기존처럼 옆에 둔다
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = listOf(ingredient.name, ingredient.requiredAmount)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FreshKitchenColors.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (priceStacked && cheapestLabel != null) {
+                    Text(
+                        text = cheapestLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!priceStacked && cheapestLabel != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = cheapestLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = FreshKitchenColors.TextSecondary,
                     maxLines = 1,
+                    // Phase 222: 넘치면 말줄임
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (hasOptions) {
@@ -2030,7 +2086,8 @@ private fun PriceOptionRow(
             .fillMaxWidth()
             .then(
                 if (link != null) {
-                    Modifier.clickable { onOpenUrl(link) }
+                    // Phase 222: 버튼으로 읽히게 역할을 붙인다
+                    Modifier.clickable(role = Role.Button) { onOpenUrl(link) }
                 } else {
                     Modifier
                 },
@@ -2049,7 +2106,8 @@ private fun PriceOptionRow(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = FreshKitchenColors.TextPrimary,
-                    maxLines = 1,
+                    // Phase 222: 매장·상품명이 잘리지 않게 두 줄까지
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val sub = listOfNotNull(option.distanceOrDelivery, option.note).joinToString(" · ")

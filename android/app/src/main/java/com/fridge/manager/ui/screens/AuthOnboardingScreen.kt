@@ -76,7 +76,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import com.fridge.manager.ui.main.LargeFontRowLayout
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -218,6 +224,8 @@ fun AuthOnboardingScreen(
             text = "우리집 냉장고",
             style = MaterialTheme.typography.headlineMedium,
             color = FreshKitchenColors.TextPrimary,
+            // Phase 222: 제목을 머리글로 알린다
+            modifier = Modifier.semantics { heading() },
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -341,8 +349,13 @@ fun AuthOnboardingScreen(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = FreshKitchenColors.Primary,
                                 contentColor = Color.White,
-                                disabledContainerColor = FreshKitchenColors.Primary.copy(alpha = 0.45f),
-                                disabledContentColor = Color.White.copy(alpha = 0.85f),
+                                // Phase 222: 연결 중(잠시 비활성)에는 안내 글자가 흐려지지 않게 평소 색을 쓴다
+                                disabledContainerColor = if (isLoggingIn) {
+                                    FreshKitchenColors.Primary
+                                } else {
+                                    FreshKitchenColors.Primary.copy(alpha = 0.45f)
+                                },
+                                disabledContentColor = if (isLoggingIn) Color.White else Color.White.copy(alpha = 0.85f),
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -465,8 +478,13 @@ fun AuthOnboardingScreen(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = FreshKitchenColors.Primary,
                                 contentColor = Color.White,
-                                disabledContainerColor = FreshKitchenColors.Primary.copy(alpha = 0.45f),
-                                disabledContentColor = Color.White.copy(alpha = 0.85f),
+                                // Phase 222: 연결 중(잠시 비활성)에는 안내 글자가 흐려지지 않게 평소 색을 쓴다
+                                disabledContainerColor = if (isLoggingIn) {
+                                    FreshKitchenColors.Primary
+                                } else {
+                                    FreshKitchenColors.Primary.copy(alpha = 0.45f)
+                                },
+                                disabledContentColor = if (isLoggingIn) Color.White else Color.White.copy(alpha = 0.85f),
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -567,6 +585,8 @@ fun AuthOnboardingScreen(
                     text = "우리집 공간을 시작해볼까요?",
                     style = MaterialTheme.typography.titleLarge,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 222: 제목을 머리글로 알린다
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -607,6 +627,8 @@ fun AuthOnboardingScreen(
                                 text = "새 우리집 만들기",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = FreshKitchenColors.TextPrimary,
+                                // Phase 222: 제목을 머리글로 알린다
+                                modifier = Modifier.semantics { heading() },
                             )
                         }
                         Surface(
@@ -642,6 +664,12 @@ fun AuthOnboardingScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(FreshKitchenShapes.Control)
+                            // Phase 222: 행 전체를 스위치로 읽고 누르게 한다(스위치 이름 = 행 제목)
+                            .toggleable(
+                                value = createDefaultLocations,
+                                role = Role.Switch,
+                                onValueChange = { createDefaultLocations = it },
+                            )
                             .background(FreshKitchenColors.SurfaceMuted)
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -674,7 +702,7 @@ fun AuthOnboardingScreen(
                         }
                         Switch(
                             checked = createDefaultLocations,
-                            onCheckedChange = { createDefaultLocations = it },
+                            onCheckedChange = null,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = FreshKitchenColors.Primary,
@@ -744,6 +772,8 @@ fun AuthOnboardingScreen(
                             text = "초대 코드로 참여하기",
                             style = MaterialTheme.typography.titleMedium,
                             color = FreshKitchenColors.TextPrimary,
+                            // Phase 222: 제목을 머리글로 알린다
+                            modifier = Modifier.semantics { heading() },
                         )
                     }
                     Text(
@@ -752,52 +782,9 @@ fun AuthOnboardingScreen(
                         color = FreshKitchenColors.TextMuted,
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(FreshKitchenShapes.Control)
-                            .background(FreshKitchenColors.SurfaceMuted)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (inviteCode.isEmpty()) {
-                                Text(
-                                    text = InviteCodeInput.PLACEHOLDER,
-                                    color = FreshKitchenColors.TextMuted.copy(alpha = 0.6f),
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.sp,
-                                    fontSize = 15.sp,
-                                )
-                            }
-                            BasicTextField(
-                                value = inviteCode,
-                                // Phase 93: 영문·숫자만 남겨 대문자 8자(띄어쓰기·`-`는 버림, 문장을 붙여넣으면 코드만)
-                                onValueChange = { inviteCode = InviteCodeInput.onFieldChange(it) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Characters,
-                                    autoCorrectEnabled = false,
-                                    keyboardType = KeyboardType.Ascii,
-                                    imeAction = ImeAction.Go,
-                                ),
-                                keyboardActions = KeyboardActions(onGo = { submitJoin() }),
-                                textStyle = TextStyle(
-                                    color = FreshKitchenColors.TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    letterSpacing = 2.sp,
-                                    textAlign = TextAlign.Center,
-                                ),
-                                cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .semantics { contentDescription = "초대 코드 8자리" },
-                            )
-                        }
+                    // Phase 222: 큰 글씨에서는 붙여넣기 버튼을 입력칸 아래로 내려 8자리 코드가 잘리지 않게 한다
+                    val stackInvitePaste = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+                    val invitePasteButton: @Composable () -> Unit = {
                         Surface(
                             onClick = {
                                 // Phase 93: "우리집 냉장고 초대 코드: XXXXXXXX" 처럼 문장을 붙여넣어도 코드만 넣는다
@@ -829,6 +816,56 @@ fun AuthOnboardingScreen(
                             }
                         }
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(FreshKitchenShapes.Control)
+                            .background(FreshKitchenColors.SurfaceMuted)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (inviteCode.isEmpty()) {
+                                Text(
+                                    text = InviteCodeInput.PLACEHOLDER,
+                                    // Phase 222: 안내 글자 대비 확보(투명도 제거)
+                                    color = FreshKitchenColors.TextMuted,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 2.sp,
+                                    fontSize = 15.sp,
+                                )
+                            }
+                            BasicTextField(
+                                value = inviteCode,
+                                // Phase 93: 영문·숫자만 남겨 대문자 8자(띄어쓰기·`-`는 버림, 문장을 붙여넣으면 코드만)
+                                onValueChange = { inviteCode = InviteCodeInput.onFieldChange(it) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Characters,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Ascii,
+                                    imeAction = ImeAction.Go,
+                                ),
+                                keyboardActions = KeyboardActions(onGo = { submitJoin() }),
+                                textStyle = TextStyle(
+                                    color = FreshKitchenColors.TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    letterSpacing = 2.sp,
+                                    textAlign = TextAlign.Center,
+                                ),
+                                cursorBrush = SolidColor(FreshKitchenColors.Primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "초대 코드 8자리" },
+                            )
+                        }
+                        if (!stackInvitePaste) invitePasteButton()
+                    }
+                    if (stackInvitePaste) invitePasteButton()
 
                     if (InviteCodeInput.hasCharsOutsideAlphabet(inviteCode)) {
                         Text(
@@ -917,6 +954,8 @@ private fun HouseholdRecheckCard(
                     style = MaterialTheme.typography.titleSmall,
                     color = FreshKitchenColors.TextPrimary,
                     textAlign = TextAlign.Center,
+                    // Phase 222: 상태 문구를 화면 읽기에 알린다
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             } else {
                 Text(
@@ -930,6 +969,8 @@ private fun HouseholdRecheckCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = FreshKitchenColors.TextMuted,
                     textAlign = TextAlign.Center,
+                    // Phase 222: 오류 문구를 화면 읽기에 알린다
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 Button(
                     onClick = onRetry,
@@ -984,6 +1025,8 @@ private fun AuthSegmentTab(
             .background(bgColor)
             // Phase 93: 탭 역할·선택 상태를 화면 읽기에 알린다
             .selectable(selected = selected, onClick = onClick, role = Role.Tab)
+            // Phase 222: 탭 누름 영역 최소 48dp
+            .heightIn(min = 48.dp)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1003,7 +1046,10 @@ private fun InputHint(hint: String?) {
         text = hint,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.padding(start = 4.dp),
+        // Phase 222: 규칙 안내가 나타나면 화면 읽기에 알린다
+        modifier = Modifier
+            .padding(start = 4.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
@@ -1046,7 +1092,6 @@ private fun SoftInputField(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyMedium,
                     color = FreshKitchenColors.TextMuted,
-                    // Phase 130: 큰 글꼴에서 안내 문구는 한 줄 말줄임
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

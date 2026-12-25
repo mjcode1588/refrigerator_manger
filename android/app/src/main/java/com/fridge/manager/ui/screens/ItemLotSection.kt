@@ -570,8 +570,11 @@ internal fun LotQuantityStepper(
     }
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(shape = FreshKitchenShapes.Control, color = background) {
+            // Phase 222: 큰 글씨(줄을 나눠 쌓는 배치)에서는 버튼 누름 영역을 48dp로 넓힌다
+            val stepButtonSize =
+                if (LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)) 48.dp else 40.dp
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDecrease, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onDecrease, modifier = Modifier.size(stepButtonSize)) {
                     Icon(Icons.Outlined.Remove, contentDescription = "수량 줄이기", modifier = Modifier.size(18.dp))
                 }
                 if (editing && onValueSet != null) {
@@ -636,7 +639,7 @@ internal fun LotQuantityStepper(
                         textAlign = TextAlign.Center,
                     )
                 }
-                IconButton(onClick = onIncrease, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onIncrease, modifier = Modifier.size(stepButtonSize)) {
                     Icon(Icons.Outlined.Add, contentDescription = "수량 늘리기", modifier = Modifier.size(18.dp))
                 }
             }

@@ -54,6 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -327,7 +330,10 @@ private fun AvoidIngredientsEditor(
                         shape = FreshKitchenShapes.Control,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { onAdd() }),
-                        modifier = Modifier.weight(1f),
+                        // Phase 222: 라벨 없는 입력란에 이름을 붙인다(화면 읽기가 `편집 상자` 대신 읽음)
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = "못 먹는 재료 이름" },
                     )
                     Button(
                         onClick = onAdd,
@@ -382,6 +388,8 @@ private fun AvoidIngredientsEditor(
                         text = message,
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.ExpiredText,
+                        // Phase 222: 안내·오류 문구를 화면 읽기에 알린다
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }

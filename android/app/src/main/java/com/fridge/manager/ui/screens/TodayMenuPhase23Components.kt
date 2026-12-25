@@ -20,6 +20,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -310,6 +315,10 @@ internal fun IngredientPickerBottomSheet(
                     text = "내 냉장고 식재료 선택",
                     style = MaterialTheme.typography.titleMedium,
                     color = FreshKitchenColors.TextPrimary,
+                    // Phase 222: 제목이 남는 폭을 가져가 큰 글씨에서도 초기화 버튼이 눌리지 않게 하고, 제목으로 읽힌다
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
                 )
                 Spacer(Modifier.width(8.dp))
                 Surface(
@@ -324,7 +333,6 @@ internal fun IngredientPickerBottomSheet(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
-                Spacer(Modifier.weight(1f))
                 TextButton(onClick = { draft = emptyList() }, enabled = draft.isNotEmpty()) {
                     Text("초기화", style = MaterialTheme.typography.labelMedium)
                 }
@@ -350,7 +358,10 @@ internal fun IngredientPickerBottomSheet(
                 },
                 singleLine = true,
                 shape = FreshKitchenShapes.Pill,
-                modifier = Modifier.fillMaxWidth(),
+                // Phase 222: 안내 글자만 있는 검색란에 이름을 붙인다
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "식재료 검색" },
             )
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -393,9 +404,10 @@ internal fun IngredientPickerBottomSheet(
                 }
             } else {
                 LazyColumn(
+                    // Phase 222: 큰 글씨에서도 아래 적용 버튼이 보이게 목록만 줄어들며 스크롤한다
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 380.dp),
+                        .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(visibleItems, key = { it.id }) { item ->
@@ -489,7 +501,8 @@ private fun PickerItemRow(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = FreshKitchenColors.TextPrimary,
-                    maxLines = 1,
+                    // Phase 222: 큰 글씨에서 이름이 잘리지 않게 두 줄까지
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -567,6 +580,8 @@ internal fun MenuGeneratingProgressCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 222: 추천 시작을 낭독기가 알려 준다(경과 시간은 제외)
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     Text(
                         text = TodayMenuLogic.formatElapsed(elapsedSeconds),
@@ -593,8 +608,10 @@ internal fun MenuGeneratingProgressCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = FreshKitchenColors.Primary,
-                        maxLines = 1,
+                        // Phase 222: 단계 안내는 두 줄까지 보이고 바뀔 때 읽힌다
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
@@ -677,6 +694,8 @@ internal fun FridgeOnlyFallbackGuideCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 222: 안내가 뜨면 낭독기가 읽는다
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     if (!message.isNullOrBlank()) {
                         Spacer(Modifier.height(2.dp))
@@ -778,6 +797,8 @@ internal fun FallbackNoticeBanner(notice: String, modifier: Modifier = Modifier)
                 text = notice,
                 style = MaterialTheme.typography.bodySmall,
                 color = FreshKitchenColors.TextPrimary,
+                // Phase 222: 안내가 뜨면 낭독기가 읽는다
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }
@@ -800,7 +821,8 @@ internal fun YoutubePreviewCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(FreshKitchenShapes.Control)
-            .clickable(onClick = onPlay),
+            // Phase 222: 버튼으로 읽히게 역할을 붙인다
+            .clickable(role = Role.Button, onClick = onPlay),
     ) {
         Column {
             Box(

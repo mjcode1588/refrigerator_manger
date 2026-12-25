@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 222** — `POST /households/join` 에 `409 HOUSEHOLD_MEMBER_LIMIT_REACHED`(가구당 구성원 30명) 추가. `clear-purchased` 는 지울 행을 id 순으로 잠근 뒤 삭제(응답 변화 없음) | `server/src/routes/households.rs`, `shopping_items.rs` |
 | 2026-12-25 | **Phase 217** — `GET /households/{id}/activities` 에 `item_id` 쿼리(한 품목의 기록만) 추가 | `server/src/routes/activities.rs` |
 | 2026-12-25 | **Phase 212** — `GET /households/{id}/items/stats` 응답에 `discarded_items`(폐기한 품목 `name`·`category`, 최대 30개) 추가 | `server/src/routes/items.rs` |
 | 2026-12-24 | **Phase 191** — 끝난 품목(`CONSUMED`·`DISCARDED`)의 `PATCH /items/{id}`에서 `expiry_type`이 지금 값과 다르면 `409 ITEM_NOT_ACTIVE`(같은 값은 허용) | `server/src/routes/items.rs` |

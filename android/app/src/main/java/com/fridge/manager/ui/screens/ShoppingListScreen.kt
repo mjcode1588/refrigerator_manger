@@ -118,6 +118,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import com.fridge.manager.ui.components.FreshSheetDragHandle
 import com.fridge.manager.ui.components.effectiveCategories
 import com.fridge.manager.ui.components.resolveCategoryVisual
@@ -1469,6 +1470,8 @@ internal fun MovePurchasedToInventoryBottomSheet(
                         text = "이미 냉장고에 있는 품목",
                         style = MaterialTheme.typography.labelMedium,
                         color = FreshKitchenColors.TextMuted,
+                        // Phase 222: 구역 제목으로 읽히게
+                        modifier = Modifier.semantics { heading() },
                     )
                     purchasedItems.forEach { shopping ->
                         val candidates = candidatesByShoppingId[shopping.id] ?: return@forEach
@@ -1620,24 +1623,24 @@ private fun PurchasedMoveRow(
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = FreshKitchenColors.TextPrimary,
-            maxLines = 1,
+            // Phase 222: 큰 글씨에서 수량이 먼저 잘리지 않게 두 줄까지
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        // Phase 222: 큰 글씨에서는 장소를 한 줄 전체에, 유통기한·지우기를 다음 줄에 둔다
+        val stacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
+        val locationPart: @Composable (Modifier) -> Unit = { partModifier ->
             if (mergeTarget != null) {
                 Text(
                     text = "${PurchasedMoveSheet.MERGE_NOTE} · ${SameItemMatcher.candidateLabel(mergeTarget)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = FreshKitchenColors.TextSecondary,
-                    maxLines = 1,
+                    maxLines = if (stacked) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = partModifier,
                 )
             } else {
-                Box(modifier = Modifier.weight(1f)) {
+                Box(modifier = partModifier) {
                     OutlinedButton(
                         onClick = { showLocations = true },
                         enabled = enabled,
@@ -1678,11 +1681,15 @@ private fun PurchasedMoveRow(
                                     onChooseLocation(loc.id)
                                     showLocations = false
                                 },
+                                // Phase 222: 굵기만으로 표시하던 선택 항목을 TalkBack에도 알린다
+                                modifier = Modifier.semantics { selected = loc.id == locationId },
                             )
                         }
                     }
                 }
             }
+        }
+        val expiryPart: @Composable () -> Unit = {
             if (showExpiry) {
                 OutlinedButton(
                     onClick = onPickExpiry,
@@ -1706,6 +1713,25 @@ private fun PurchasedMoveRow(
                         )
                     }
                 }
+            }
+        }
+        if (stacked) {
+            locationPart(Modifier.fillMaxWidth())
+            if (showExpiry) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    expiryPart()
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                locationPart(Modifier.weight(1f))
+                expiryPart()
             }
         }
         if (showExpiry) {
@@ -1764,7 +1790,18 @@ private fun MergeCandidateRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Phase 222: 스위치를 이름표와 한 덩어리로 읽고 누르게 한다
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Phase130A11y.MIN_TOUCH_TARGET_DP.dp)
+                    .toggleable(
+                        value = mergeEnabled,
+                        role = Role.Switch,
+                        onValueChange = onToggle,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${shopping.name} ${ShoppingQuantityText.format(shopping.quantity, shopping.unit)}",
@@ -1782,7 +1819,8 @@ private fun MergeCandidateRow(
                 }
                 Switch(
                     checked = mergeEnabled,
-                    onCheckedChange = onToggle,
+                    // Phase 222: 줄 전체가 토글을 맡는다
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = FreshKitchenColors.Primary,
@@ -1841,6 +1879,8 @@ private fun MergeCandidateRow(
                                     onChooseTarget(candidate)
                                     showChooser = false
                                 },
+                                // Phase 222: 굵기만으로 표시하던 선택 후보를 TalkBack에도 알린다
+                                modifier = Modifier.semantics { selected = candidate.id == target.id },
                             )
                         }
                     }

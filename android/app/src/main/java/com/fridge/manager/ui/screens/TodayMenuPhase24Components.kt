@@ -44,6 +44,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -445,6 +448,8 @@ internal fun FreeQuotaExhaustedCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = FreshKitchenColors.TextPrimary,
+                        // Phase 222: 안내가 뜨면 낭독기가 읽는다
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     AiUsageLogic.formatResetKst(notice.resetsAt)?.let { reset ->
                         Text(

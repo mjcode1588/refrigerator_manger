@@ -709,6 +709,13 @@ async fn clear_purchased_shopping_items(
 ) -> AppResult<Json<ClearPurchasedResponse>> {
     let hh_id = member.household_id;
     let mut tx = state.db.begin().await?;
+    // Phase 222: 지울 행을 id 순으로 먼저 잠근다(냉장고로 옮기기·카테고리 삭제와 같은 순서).
+    // 잠그지 않고 지우면 다른 가족의 `냉장고로 옮기기`와 잠금 순서가 엇갈려 교착(500)이 날 수 있다.
+    let lock_sql = format!(
+        "SELECT id FROM shopping_items WHERE household_id = $1 AND is_purchased = $2 ORDER BY id{}",
+        for_update_suffix(&tx)
+    );
+    tx.fetch_all(&lock_sql, params![hh_id, true]).await?;
     let deleted = tx
         .execute(
             "DELETE FROM shopping_items WHERE household_id = $1 AND is_purchased = $2",

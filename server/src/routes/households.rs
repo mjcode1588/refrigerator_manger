@@ -206,6 +206,9 @@ async fn lock_household(tx: &mut Tx, household_id: i64) -> AppResult<()> {
 /// 사용자당 가구(소속) 수 상한 (Phase 91).
 pub const MAX_HOUSEHOLDS_PER_USER: i64 = 20;
 
+/// Phase 222: 가구 하나의 구성원 수 상한(가족 앱 — 넉넉하게).
+const HOUSEHOLD_MEMBER_LIMIT: i64 = 30;
+
 /// 가구를 하나 더 만들거나 참여할 수 있는지 확인한다 (넘으면 `409 HOUSEHOLD_LIMIT_REACHED`, Phase 91).
 /// 호출 전에 `lock_user_households` 를 잡아야 동시 요청이 상한을 넘기지 않는다.
 async fn ensure_household_capacity(tx: &mut Tx, user_id: i64) -> AppResult<()> {
@@ -783,6 +786,21 @@ async fn join_household(
         return Err(AppError::new(
             "HOUSEHOLD_HAS_NO_OWNER",
             "방장이 없는 가구라 참여할 수 없습니다.",
+            409,
+        ));
+    }
+    // Phase 222: 가구당 구성원 수 상한. 가구 잠금 뒤에 세므로 동시에 참여해도 넘지 않는다.
+    // (초대는 10개 × 50회로 계속 다시 만들 수 있어 상한이 없었다 — 구성원 목록은 전부 돌려준다.)
+    let members = tx
+        .scalar_i64(
+            "SELECT COUNT(*) FROM household_members WHERE household_id = $1",
+            params![household_id],
+        )
+        .await?;
+    if members >= HOUSEHOLD_MEMBER_LIMIT {
+        return Err(AppError::new(
+            "HOUSEHOLD_MEMBER_LIMIT_REACHED",
+            "이 가구는 구성원이 가득 찼습니다.",
             409,
         ));
     }
