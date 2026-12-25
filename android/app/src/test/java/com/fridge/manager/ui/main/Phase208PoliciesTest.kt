@@ -122,6 +122,10 @@ class Phase208PoliciesTest {
         assertEquals(true, InventorySearch.matches("ㅇㅇ", "서울우유", null))
         assertEquals(true, InventorySearch.matches(" ㄷㅂ ", "두부", null))
         assertEquals(false, InventorySearch.matches("ㅇㅇ", "두부", "우유랑 같이"))
+        // Phase 216: 띄어쓰기 무시, 메모에 그 글자가 그대로 있으면 찾는다
+        assertEquals(true, InventorySearch.matches("ㅅㅇㅇㅇ", "서울 우유", null))
+        assertEquals(true, InventorySearch.matches("ㅅㅇ ㅇㅇ", "서울우유", null))
+        assertEquals(true, InventorySearch.matches("ㅋㅋ", "두부", "맛있음 ㅋㅋ"))
         // 초성이 아닌 검색은 예전과 같다(이름·메모)
         assertEquals(true, InventorySearch.matches("우유", "두부", "우유랑 같이"))
         assertEquals(false, Chosung.isChosungOnly("우ㅇ"))
@@ -171,6 +175,7 @@ class Phase208PoliciesTest {
         assertEquals(7L, draft.locationId)
         assertEquals("DAIRY", draft.category)
         assertEquals(true, draft.keepAdding)
+        assertEquals(1, draft.keepAddingClearedCount)
 
         draft.name = "두부"
         draft.keepAdding = false

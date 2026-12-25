@@ -2641,12 +2641,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 화면 시안: Stitch `새 품목 등록 - 계속 입력 옵션`(프로젝트 `14231993319818513329`, 화면 `32738a4c14cf4d94a800d9c8d8e984fe`)
 - [x] **테스트**: `Phase110PoliciesTest` 1개·`Phase208PoliciesTest` 1개 추가, `testDebugUnitTest` 1110개·`assembleDebug`. 실기기 확인 못 함.
 
+### Phase 216: Phase 213~215 재검토 보완 (Android)
+2026-12-25 Phase 213~215 재검토. 막아야 할 결함은 없었고 작은 문제 4건(서버 정렬·알림·정렬 선택·계속 입력의 다른 경로는 문제없음).
+- [x] **방금 다 먹은 품목이 `최근 다 먹은 것`에 5분 동안 안 나오던 문제**
+  - 결과: Phase 213의 "5분 안이면 다시 받지 않음"이 품목을 다 먹은 뒤에도 적용됐음. 품목이 바뀌면(다 먹음·폐기 등 저장 뒤 새로고침) 다음에 장보기 탭을 열 때 다시 받도록 함.
+- [x] **`등록한 뒤 계속 입력`에서 등록 뒤 화면이 맨 아래에 머물던 문제**: 폼을 비우면 맨 위(이름 칸)로 올림.
+- [x] **차례를 기다리던 장보기 추가가 가구를 바꾼 뒤 새 가구에 담기던 문제**: 누른 때의 가구를 기억하고, 그사이 가구가 바뀌었으면 담지 않음.
+- [x] **초성 검색 다듬기**: 띄어쓰기를 무시(`ㅅㅇㅇㅇ` → `서울 우유`), 메모에 그 글자가 그대로 있으면 예전처럼 찾음(`ㅋㅋ`).
+- [x] **테스트**: `Phase208PoliciesTest` 보강, `testDebugUnitTest` 1110개·`assembleDebug`. 실기기 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 216 구현** — Phase 213~215 재검토 보완(방금 다 먹은 품목의 칩 반영, 계속 입력 때 맨 위로, 가구 전환 중 장보기 추가, 초성 검색 띄어쓰기·메모). (`MainViewModel.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt`, `Phase92Policies.kt`)
 - **2026-12-25**: **Phase 215 구현** — 냉장고 `최근 등록순` 정렬(정렬 선택을 회전·복원에도 유지), 등록 탭 `등록한 뒤 계속 입력`. (`InventoryScreen.kt`, `Phase110Policies.kt`, `AddItemScreen.kt`, `AddItemDraftState.kt`)
 - **2026-12-25**: **Phase 214 구현** — 냉장고 초성 검색, 유통기한 알림을 펼치면 품목별 줄, 오늘 메뉴 `메뉴 공유`, 등록 화면의 사실과 다른 알림 문구 수정. (`Phase92Policies.kt`, `ExpiryNotificationText.kt`, `NotificationHelper.kt`, `TodayMenuScreen.kt`, `AddItemScreen.kt`)
 - **2026-12-25**: **Phase 213 구현** — `최근 다 먹은 것` 칩을 최근 순으로(서버 `sort=recent`), 연달아 누른 추가를 차례로 처리, 5분 안의 다시 받기 생략, 설정 워크플로가 `backup_media.sh` 갱신. (`FridgeRepository.kt`, `MainViewModel.kt`, `ShoppingListScreen.kt`, `setup-oci-backup.yml`)

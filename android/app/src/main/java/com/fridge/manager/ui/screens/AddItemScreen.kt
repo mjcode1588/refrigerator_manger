@@ -533,11 +533,18 @@ private fun AddItemForm(
             showReset = draft.hasContent && !draft.isSubmitting,
             onReset = { draft.clearFields() },
         )
+        // Phase 216: `등록한 뒤 계속 입력`으로 폼을 비웠으면 맨 위(이름 칸)로 올린다 — 등록 버튼은 맨 아래라
+        // 그대로 두면 품목마다 위로 올려야 한다
+        val formScroll = rememberScrollState()
+        val keepAddingCleared = draft.keepAddingClearedCount
+        LaunchedEffect(keepAddingCleared) {
+            if (keepAddingCleared > 0) formScroll.animateScrollTo(0)
+        }
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(formScroll)
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

@@ -42,6 +42,10 @@ class AddItemDraftState(
      */
     var keepAdding by mutableStateOf(false)
 
+    /** Phase 216: 계속 입력으로 폼을 비울 때마다 하나씩 올린다(화면이 맨 위 이름 칸으로 올라가는 신호). */
+    var keepAddingClearedCount by mutableStateOf(0)
+        private set
+
     var name by mutableStateOf("")
     var locationId by mutableStateOf<Long?>(null)
     var category by mutableStateOf<String?>(null)
@@ -513,6 +517,7 @@ class AddItemDraftState(
                 locationId = keptLocation
                 category = keptCategory
                 defaultLocationId = keptDefault
+                keepAddingClearedCount += 1
             } else {
                 reset()
             }

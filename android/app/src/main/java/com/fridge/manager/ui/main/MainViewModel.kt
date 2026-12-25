@@ -2540,6 +2540,8 @@ class MainViewModel @Inject constructor(
         categories: Boolean = false,
         shopping: Boolean = false,
     ) {
+        // Phase 216: 품목이 바뀌었으면(다 먹음·폐기 등) `최근 다 먹은 것`을 다음에 장보기 탭을 열 때 다시 받는다
+        recentlyConsumedLoadedAtMs = 0L
         if (categories) runCatchingCancellable { repository.getCategories(hhId) }
         if (shopping) runCatchingCancellable { repository.getShoppingItems(hhId) }
         refreshActivitiesQuietly(hhId)
@@ -2886,11 +2888,14 @@ class MainViewModel @Inject constructor(
     fun addBuyAgainToShopping(entry: BuyAgainEntry) = addToShoppingByName(entry.name, entry.category, entry.unit)
 
     private fun addToShoppingByName(name: String, category: String, unit: String) = viewModelScope.launch {
-        addToShoppingMutex.withLock { addToShoppingLocked(name, category, unit) }
+        // Phase 216: 누른 때의 가구를 기억한다. 차례를 기다리는 사이 가구를 바꾸면 새 가구에 담지 않는다
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        addToShoppingMutex.withLock {
+            if (isCurrentHousehold(hhId)) addToShoppingLocked(hhId, name, category, unit)
+        }
     }
 
-    private suspend fun addToShoppingLocked(name: String, category: String, unit: String) {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
+    private suspend fun addToShoppingLocked(hhId: Long, name: String, category: String, unit: String) {
         val normalizedName = name.trim()
         val alreadyExists = shoppingItems.value.any {
             !it.isPurchased && it.name.trim().equals(normalizedName, ignoreCase = true)

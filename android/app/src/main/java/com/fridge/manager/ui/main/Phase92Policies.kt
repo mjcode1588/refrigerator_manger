@@ -20,7 +20,12 @@ object InventorySearch {
         if (q.isEmpty()) return true
         val nfcName = KoreanText.nfc(name)
         // Phase 214: 초성만 입력하면(`ㅇㅇ`) 이름의 초성과 비교한다(`우유`). 메모는 초성으로 찾지 않는다
-        if (Chosung.isChosungOnly(q)) return Chosung.of(nfcName).contains(q)
+        // Phase 216: 띄어쓰기는 무시하고(`ㅅㅇㅇㅇ` → `서울 우유`), 메모에 그 글자가 그대로 있으면 예전처럼 찾는다
+        val compactQuery = q.filterNot { it.isWhitespace() }
+        if (Chosung.isChosungOnly(compactQuery)) {
+            return Chosung.of(nfcName).filterNot { it.isWhitespace() }.contains(compactQuery) ||
+                memo?.let { KoreanText.nfc(it).contains(q, ignoreCase = true) } == true
+        }
         return nfcName.contains(q, ignoreCase = true) ||
             memo?.let { KoreanText.nfc(it).contains(q, ignoreCase = true) } == true
     }
