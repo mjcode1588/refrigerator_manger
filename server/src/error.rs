@@ -13,6 +13,15 @@ tokio::task_local! {
     pub static REQUEST_ID: String;
 }
 
+/// Phase 241: DB 대기 상한에 걸린 요청의 오류 코드·문구 (`503`).
+pub const DB_BUSY_CODE: &str = "DB_BUSY";
+pub const DB_BUSY_MESSAGE: &str = "서버가 잠시 바빠요. 잠시 후 다시 시도해 주세요.";
+
+/// Phase 241: PostgreSQL `query_canceled`(57014, 문장 실행 상한)·`lock_not_available`(55P03, 잠금 대기 상한).
+pub fn is_db_wait_limit_sqlstate(code: &str) -> bool {
+    matches!(code, "57014" | "55P03")
+}
+
 pub fn current_request_id() -> Option<String> {
     REQUEST_ID.try_with(|id| id.clone()).ok()
 }
@@ -122,6 +131,13 @@ impl AppError {
         }
     }
 
+    /// Phase 241: DB 대기 상한(문장 실행·잠금 대기)에 걸렸을 때의 `503 DB_BUSY`.
+    pub fn db_busy(err: impl std::fmt::Display) -> Self {
+        let mut e = AppError::new(DB_BUSY_CODE, DB_BUSY_MESSAGE, 503);
+        e.internal_message = Some(err.to_string());
+        e
+    }
+
     // 자주 쓰는 업무 에러 헬퍼
     pub fn not_found(code: &str, message: &str) -> Self {
         Self::new(code, message, 404)
@@ -158,6 +174,15 @@ impl From<sqlx::Error> for AppError {
         {
             tracing::warn!(request_id = ?current_request_id(), "Unique violation: {e}");
             return AppError::internal_unlogged(e, "DatabaseError");
+        }
+        // Phase 241: 문장 실행 상한(57014)·잠금 대기 상한(55P03)에 걸린 것은 서버 오류가 아니라 잠시 바쁜 상태다.
+        // 500 대신 `503 DB_BUSY` 로 답해 앱이 다시 시도하게 한다 (원문은 로그에만).
+        if let sqlx::Error::Database(db) = &e
+            && let Some(code) = db.code()
+            && is_db_wait_limit_sqlstate(&code)
+        {
+            tracing::warn!(request_id = ?current_request_id(), "DB wait limit hit ({code}): {e}");
+            return AppError::db_busy(e);
         }
         AppError::internal(e, "DatabaseError")
     }

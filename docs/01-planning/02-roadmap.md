@@ -2899,12 +2899,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - 남음(기준선 11건): 의존성 표기 6, 낡은 navigation lint 검사 3, `MainActivity` 주석 대상 1, `mipmap-anydpi-v26` 폴더 1(이름을 바꾸면 리소스 빌드가 실패해 되돌림).
 - [x] **테스트**: `testDebugUnitTest` 1217개, `lintDebug` 통과. 연결 확인 화면은 화면 테스트가 없어 실기기 확인이 필요.
 
+### Phase 241: DB 대기 제한, 느린 요청 기록, 워커 사용량 집계·실행 기록 (서버·AI 워커)
+2026-12-25 다섯 번째 조사(서버·AI 워커): 서버는 대체로 견고(잠금 순서, 오류 응답, 목록 제한, KST 계산, 업로드 검사 확인), 빈틈은 대기 시간 제한·사용량 집계·원인 파악 수단. 서버 쪽은 머지 전 재검토("머지해도 안전", `begin()` 107곳 확인).
+- [x] **PostgreSQL 대기 시간 제한 (서버)**
+  - 결과: 멈춘 문장·잠금 대기가 끝없이 기다렸음. 연결마다 `statement_timeout`(30초)·`lock_timeout`(10초)·`idle_in_transaction_session_timeout`(60초)을 설정(`DB_STATEMENT_TIMEOUT_MS`·`DB_LOCK_TIMEOUT_MS`·`DB_IDLE_IN_TX_TIMEOUT_MS`, 0 이하면 설정 안 함, Supabase 트랜잭션 풀러에서는 건너뜀). 제한에 걸리면 500 대신 **503 `DB_BUSY`**(`서버가 잠시 바빠요. 잠시 후 다시 시도해 주세요.`). 마이그레이션과 보존 기간 정리 배치는 제한에서 제외.
+  - 정리 작업 한 번을 10분으로 제한(멈추면 기록하고 다음 차례에 계속), 사진 업로드 본문 읽기 25초 제한(408).
+  - 재검토 메모: 트랜잭션을 연 채 DB 밖 일을 기다리는 곳은 회원가입(비밀번호 해시, 약 6초 이내) 하나뿐 — 동시에 3명 이상 가입하면 `DB_BUSY` 가 날 수 있음(가족 앱에서는 사실상 없음).
+- [x] **느린 요청 기록과 요청 번호 (서버)**: 요청을 추적 구간(`req{id, method, route, user_id, household_id}`) 안에서 처리해 그 요청의 모든 로그 줄에 요청 번호가 붙음. 느린 요청 기준을 5초 고정에서 `SLOW_REQUEST_LOG_MS`(기본 1500)로. 로그 줄은 실제 경로 대신 경로 틀(`/api/v1/households/{household_id}/items`)을 적음. 이름·토큰·질의 문자열은 넣지 않음.
+- [x] **워커: 시간 초과한 호출도 사용량에 (서버 로직과 같게)**: 요청이 나갔을 수 있는데 응답을 못 받은 호출(응답 대기 시간 초과, 중간 끊김)은 추정치(`TIMEOUT_ESTIMATE`)를 기록 — 지금까지 워커는 아무것도 기록하지 않아 무료 한도 보호가 덜 세고 있었음. 나가지 않은 호출(연결 실패·설정 없음)은 세지 않음. OpenAI `insufficient_quota` 면 나머지 OpenAI 모델을 시도하지 않음.
+- [x] **워커: 추천 한 건의 실행 기록(`trace`)**: 단계별 소요 시간, 다시 생성 횟수, 걸러 낸 이유별 개수, AI 호출 수, 가격 조회 수를 응답에 선택 항목으로 싣고 로그 한 줄로 남김. 숫자와 정해진 코드만(품목·메뉴 이름·사용자 글 없음, 테스트로 고정). 기록을 만들다 실패해도 추천은 끝남. 서버는 아직 이 값을 쓰지 않음.
+- [x] **테스트**: 서버 SQLite 600·PostgreSQL 600(15개 추가)·clippy(1.101 포함), 워커 `pytest` 674개(46개 추가)·`ruff`.
+- 남음: `trace` 를 추천 기록에 저장해 운영자가 조회(마이그레이션 필요), 성공했지만 사용량이 없는 응답의 추정 기록(워커), fast 경로의 가격 검색을 고른 메뉴 기준으로 미루기, 서버·워커 공통 표로 고정되지 않은 순수 함수들.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 241 구현** — DB 대기 시간 제한과 503 `DB_BUSY`, 느린 요청 기록(`SLOW_REQUEST_LOG_MS`)과 요청 번호가 붙는 로그, 워커의 시간 초과 호출 사용량 집계와 실행 기록(`trace`). (`server/src/db/mod.rs`, `error.rs`, `lib.rs`, `jobs.rs`, `routes/media.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `ai_quota.py`, `worker.py`)
 - **2026-12-25**: **Phase 240 구현** — Android lint 지적 수정(숫자 형식 로캘, 통계 `month` 값, 연결 확인 화면 여백, 보류 구매 저장을 IO 로), 기준선 29건 → 11건. (`Phase155Policies.kt`, `LaunchConnectionGateScreen.kt`, `MainActivity.kt`, `FridgeRepository.kt`, `PendingPurchaseVault.kt`, `lint-baseline.xml`)
 - **2026-12-25**: **Phase 239 구현** — 앱 배포도 VM 의 비공개 폴더로 올림·호스트 키 미확인 경고, PR 검사에 Android lint(기준선 29건). (`.github/workflows/deploy-android-apk.yml`, `pr-check.yml`, `android/app/build.gradle.kts`, `android/app/lint-baseline.xml`)
 - **2026-12-25**: **Phase 238 구현** — 보안 보강: 프롬프트 참고 자료 표시 우회 차단, 속이는 링크 차단(서버·워커·앱), 백업 버킷 버전 관리, 배포 임시 파일을 비공개 폴더로, 호스트 키 미확인 경고. (`server/src/ai/agent.rs`, `menu_agent.py`, `menu_graph.py`, `UrlSafety.kt`, `scripts/oci_backup_setup.py`, 워크플로 3개)

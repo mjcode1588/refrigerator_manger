@@ -19,6 +19,8 @@ async fn delete_in_batches(db: &Db, sql: &str, cutoff: DateTime<Utc>) -> AppResu
     let mut total: u64 = 0;
     loop {
         let mut tx = db.begin().await?;
+        // Phase 241: 묶음 삭제는 연결의 문장 실행 상한에서 뺀다 (정리 한 회 전체는 `jobs` 의 제한 시간이 막는다).
+        tx.disable_statement_timeout().await?;
         let n = tx
             .execute(sql, params![cutoff, RETENTION_DELETE_BATCH])
             .await?;

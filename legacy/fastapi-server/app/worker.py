@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -371,18 +372,46 @@ def run_deepagents(
         return _error_response(classified, [_usage_entry_json(e) for e in ctx.records])
 
     synthesis_model = ctx.synthesis_model or bucket_configs()[payload.bucket].model_name
-    return JSONResponse(
-        status_code=status.HTTP_200_OK,
-        content={
-            "output": output.model_dump(mode="json"),
-            "synthesis_model": synthesis_model,
-            "usage": [_usage_entry_json(e) for e in ctx.records],
-            "notices": list(ctx.notices),
-            # Phase 148: 결정 노드가 고른 실행 등급 {tier, reason, decided_by, escalated_from?,
-            # price_lookup} (Rust 가 결과 메타데이터·로그에 남김, 옛 Rust 는 무시)
-            "route": ctx.route_info,
-        },
-    )
+    content: dict[str, Any] = {
+        "output": output.model_dump(mode="json"),
+        "synthesis_model": synthesis_model,
+        "usage": [_usage_entry_json(e) for e in ctx.records],
+        "notices": list(ctx.notices),
+        # Phase 148: 결정 노드가 고른 실행 등급 {tier, reason, decided_by, escalated_from?,
+        # price_lookup} (Rust 가 결과 메타데이터·로그에 남김, 옛 Rust 는 무시)
+        "route": ctx.route_info,
+    }
+    trace = _response_trace(ctx.trace_info, request_id)
+    if trace is not None:
+        # Phase 241: 실행 요약(수치만, 선택 항목 — 없으면 키를 넣지 않는다).
+        # Rust 는 모르는 키를 무시한다.
+        content["trace"] = trace
+    return JSONResponse(status_code=status.HTTP_200_OK, content=content)
+
+
+# Phase 241: 응답 `trace`의 크기 상한(바이트). 넘으면 요약을 빼고 응답한다.
+MAX_TRACE_BYTES = 4096
+
+
+def _response_trace(trace: dict[str, Any] | None, request_id: str) -> dict[str, Any] | None:
+    """Phase 241: 응답에 넣을 실행 요약을 확인하고 요약 한 줄을 INFO로 남긴다(요청당 한 번).
+    JSON으로 만들 수 없거나 너무 크면, 또는 로그를 만들다 실패하면 요약 없이 응답한다."""
+    if not trace:
+        return None
+    try:
+        size = len(json.dumps(trace, ensure_ascii=False).encode("utf-8"))
+        if size > MAX_TRACE_BYTES:
+            logger.warning("menu_graph trace dropped (%d bytes) [request_id=%s]", size, request_id)
+            return None
+        from app.services import menu_graph  # 지연 import (menu_agent 와 같은 방식)
+
+        logger.info("%s", menu_graph.trace_log_line(trace, request_id))
+    except Exception as exc:  # noqa: BLE001 - 요약은 선택 사항
+        logger.warning(
+            "menu_graph trace skipped (%s) [request_id=%s]", type(exc).__name__, request_id
+        )
+        return None
+    return trace
 
 
 # ---------------------------------------------------------------------------

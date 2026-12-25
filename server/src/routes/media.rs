@@ -70,25 +70,8 @@ async fn upload_media_object(
         state.settings.media_max_detail_bytes
     };
     // 상한을 넘는 본문은 끝까지 읽지 않고 413 으로 처리 (Python 은 전체를 읽은 뒤 같은 에러를 낸다).
-    let payload = match axum::body::to_bytes(body, max_bytes + 1).await {
-        Ok(b) => b,
-        Err(err) if is_length_limit_error(&err) => {
-            return Err(AppError::new(
-                "MEDIA_FILE_TOO_LARGE",
-                format!("이미지 크기가 상한({}KB)을 초과했습니다.", max_bytes / 1024),
-                413,
-            ));
-        }
-        // Phase 83: 연결 끊김 등 다른 본문 읽기 오류는 크기 초과가 아니다.
-        Err(err) => {
-            tracing::warn!("media upload body read failed: {err}");
-            return Err(AppError::new(
-                "MEDIA_UPLOAD_INCOMPLETE",
-                "이미지를 끝까지 받지 못했습니다. 다시 시도해 주세요.",
-                400,
-            ));
-        }
-    };
+    // Phase 241: 본문을 아주 천천히 보내 동시 처리 자리를 오래 잡지 못하게 받는 시간 전체를 제한한다.
+    let payload = read_media_body(body, max_bytes, MEDIA_BODY_TIMEOUT).await?;
     // 본문을 다 받은 뒤 키 행을 잠그고 다시 확인한 다음 저장·업로드 시각을 기록한다. 그사이 품목에
     // 연결되었으면 덮어쓰지 않는다. 품목에 연결되기 전 같은 사용자의 재전송은 덮어쓴다(재시도 허용).
     let mut tx = state.db.begin().await?;
@@ -97,6 +80,40 @@ async fn upload_media_object(
     mark_media_uploaded(&mut tx, &image_key).await?;
     tx.commit().await?;
     Ok(Json(json!({"image_key": image_key, "status": "uploaded"})))
+}
+
+/// Phase 241: 업로드 본문 전체를 받는 제한 시간 (JSON 본문의 10초보다 길게, Caddy `read_body` 30초보다 짧게).
+pub const MEDIA_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// 업로드 본문을 `max_bytes + 1` 까지 읽는다. 그보다 길면 끝까지 읽지 않고 `413`, 연결 끊김 등은 `400`,
+/// `limit` 안에 다 받지 못하면 `ApiJson` 과 같은 `408 REQUEST_TIMEOUT` (Phase 241).
+pub async fn read_media_body(
+    body: Body,
+    max_bytes: usize,
+    limit: std::time::Duration,
+) -> AppResult<axum::body::Bytes> {
+    match tokio::time::timeout(limit, axum::body::to_bytes(body, max_bytes + 1)).await {
+        Err(_) => Err(AppError::new(
+            "REQUEST_TIMEOUT",
+            "요청을 받는 데 너무 오래 걸렸습니다. 연결을 확인하고 다시 시도해 주세요.",
+            408,
+        )),
+        Ok(Ok(b)) => Ok(b),
+        Ok(Err(err)) if is_length_limit_error(&err) => Err(AppError::new(
+            "MEDIA_FILE_TOO_LARGE",
+            format!("이미지 크기가 상한({}KB)을 초과했습니다.", max_bytes / 1024),
+            413,
+        )),
+        // Phase 83: 연결 끊김 등 다른 본문 읽기 오류는 크기 초과가 아니다.
+        Ok(Err(err)) => {
+            tracing::warn!("media upload body read failed: {err}");
+            Err(AppError::new(
+                "MEDIA_UPLOAD_INCOMPLETE",
+                "이미지를 끝까지 받지 못했습니다. 다시 시도해 주세요.",
+                400,
+            ))
+        }
+    }
 }
 
 /// 본문 읽기 오류가 크기 상한 초과인지 (`to_bytes` 의 `LengthLimitError` 를 원인 사슬에서 찾는다).

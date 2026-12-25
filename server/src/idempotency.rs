@@ -34,6 +34,7 @@ use crate::params;
 use crate::security::decode_access_token;
 use crate::state::AppState;
 use crate::time::utc_now;
+use tracing::Instrument;
 
 /// 요청 머리글 이름.
 pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
@@ -360,9 +361,11 @@ pub async fn idempotency_middleware(
             }
         }
     };
+    // Phase 241: 따로 띄운 작업도 요청 구간(`req`) 안에서 돌려, 요청이 끊긴 뒤 남는 로그 줄에도 요청 id가 붙게 한다.
+    let span = tracing::Span::current();
     let handle = match current_request_id() {
-        Some(id) => tokio::spawn(REQUEST_ID.scope(id, job)),
-        None => tokio::spawn(job),
+        Some(id) => tokio::spawn(REQUEST_ID.scope(id, job).instrument(span)),
+        None => tokio::spawn(job.instrument(span)),
     };
     match handle.await {
         Ok(resp) => resp,
@@ -384,6 +387,8 @@ pub async fn cleanup_expired_idempotency_keys(db: &Db, retention_hours: i64) -> 
     let mut total: u64 = 0;
     loop {
         let mut tx = db.begin().await?;
+        // Phase 241: 묶음 삭제는 연결의 문장 실행 상한에서 뺀다.
+        tx.disable_statement_timeout().await?;
         let n = tx
             .execute(
                 "DELETE FROM idempotency_keys WHERE id IN \

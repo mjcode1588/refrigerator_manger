@@ -268,7 +268,8 @@ def test_success_returns_output_usage_and_synthesis_model(
     )
     assert res.status_code == 200, res.text
     body = res.json()
-    assert set(body) == {"output", "synthesis_model", "usage", "notices", "route"}
+    # Phase 241: 실행 요약 `trace`(수치만, 선택 항목)가 응답에 더해졌다
+    assert set(body) == {"output", "synthesis_model", "usage", "notices", "route", "trace"}
     assert body["route"] == {
         "tier": "deep", "reason": "테스트 고정", "decided_by": "rules", "price_lookup": "none"
     }

@@ -494,6 +494,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 241** — `DB_STATEMENT_TIMEOUT_MS`(30000)·`DB_LOCK_TIMEOUT_MS`(10000)·`DB_IDLE_IN_TX_TIMEOUT_MS`(60000): PostgreSQL 대기 제한(0 이하면 끔), `SLOW_REQUEST_LOG_MS`(1500): 느린 요청 기록 기준. 로그 줄 앞에 `req{id=… route=…}` 가 붙음 | `server/src/db/mod.rs`, `server/src/lib.rs`, `server/.env.example` |
 | 2026-12-25 | **Phase 238** — 백업 버킷 객체 버전 관리와 이전 버전 30일 보관, 배포 때 이미지 파일을 VM 의 비공개 폴더(`~/.fridge_deploy.XXXXXX`)로, 호스트 키 미확인 경고(`OCI_SSH_KNOWN_HOSTS`) | `scripts/oci_backup_setup.py`, `.github/workflows/deploy-server.yml`, `setup-oci-backup.yml`, `backup-check.yml` |
 | 2026-12-25 | **Phase 236** — `MENU_RECOMMENDATION_RETENTION_DAYS`(오래된 AI 추천 기록 정리, 기본 꺼짐·권장 180·최소 30, 가구별 최근 50개와 좋아요한 추천은 남김) | `server/src/services/retention.rs`, `server/.env.example` |
 | 2026-12-25 | **Phase 233** — 6.15 서비스 상태 매일 확인(컨테이너·API 응답·인증서·디스크) | `scripts/check_health.sh`, `.github/workflows/backup-check.yml` |

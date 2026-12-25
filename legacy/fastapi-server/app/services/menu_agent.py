@@ -1701,6 +1701,76 @@ def _is_quota_error(exc: Exception) -> bool:
     return "ratelimit" in err_lower or "insufficient_quota" in err_lower or "quota" in err_lower
 
 
+# Phase 241: 요청이 나간 뒤(보내는 중·응답 읽는 중)에 끊긴 httpx 오류 이름
+_SENT_NETWORK_ERRORS = frozenset(
+    {"ReadTimeout", "WriteTimeout", "ReadError", "WriteError", "RemoteProtocolError"}
+)
+# Phase 241: 연결조차 되지 않아 요청이 나가지 않은 httpx 오류 이름
+_UNSENT_NETWORK_ERRORS = frozenset(
+    {"ConnectError", "ConnectTimeout", "PoolTimeout", "UnsupportedProtocol", "ProxyError"}
+)
+# Phase 241: 2xx 응답을 받은 뒤의 OpenAI SDK 실패(형식 오류·길이 초과·거절)
+_AFTER_RESPONSE_ERRORS = frozenset(
+    {"APIResponseValidationError", "LengthFinishReasonError", "ContentFilterFinishReasonError"}
+)
+
+
+def _may_have_consumed(exc: BaseException) -> bool:
+    """Phase 241: 사용량 없이 끝난 호출이 제공자의 토큰을 썼을 수 있는지
+    (Rust `usage_unknown` = `LlmError::may_have_consumed() || after_response()`).
+
+    센다: 요청을 보낸 뒤의 시간 초과·연결 끊김, 2xx 응답을 받은 뒤의 실패.
+    세지 않는다: 마감이 가까워 보내지 않음(`WorkerDeadlineExceeded`), 호출 상한, 설정 없음,
+    보내기 전 검증 오류, 연결 실패(거부·연결 시간 초과), 4xx·5xx 응답, 그 밖의 알 수 없는 오류."""
+    chain = _exception_chain(exc)
+    if any(isinstance(err, (WorkerDeadlineExceeded, LlmCallLimitExceeded)) for err in chain):
+        return False
+    names = {type(err).__name__ for err in chain}
+    if names & _UNSENT_NETWORK_ERRORS:
+        return False
+    for err in chain:
+        if isinstance(err, GeminiError):
+            # Rust: `(ReadTimeout)`·`(BodyReadError)` 문구 또는 2xx 뒤 실패(JSON 아님·빈 후보)
+            if err.status_code is not None:
+                return 200 <= err.status_code < 300
+            text = str(err)
+            return "(BodyReadError)" in text or any(
+                f"({name})" in text for name in _SENT_NETWORK_ERRORS
+            )
+        status_code = getattr(err, "status_code", None)
+        if isinstance(status_code, int) and not isinstance(status_code, bool):
+            # 응답을 받은 오류(openai.APIStatusError 등): 2xx 뒤의 실패만 센다
+            return 200 <= status_code < 300
+    if names & _SENT_NETWORK_ERRORS or names & _AFTER_RESPONSE_ERRORS:
+        return True
+    # openai.APITimeoutError("Request timed out.") · 표준 TimeoutError · httpx 시간 초과
+    return "APITimeoutError" in names or any(
+        isinstance(err, (TimeoutError, httpx.TimeoutException)) for err in chain
+    )
+
+
+def _is_openai_insufficient_quota(exc: BaseException) -> bool:
+    """Phase 241: OpenAI `429 insufficient_quota`(크레딧 소진)인지
+    (Rust `is_openai_insufficient_quota`). 같은 계정의 다른 모델도 같으므로 남은 모델을 건너뛴다.
+    분당 한도 429(`rate_limit_exceeded`)는 해당하지 않는다."""
+    for err in _exception_chain(exc):
+        if isinstance(err, GeminiError):
+            return False
+        if getattr(err, "status_code", None) != 429:
+            continue
+        code = getattr(err, "code", None)
+        body = getattr(err, "body", None)
+        text = f"{code} {body} {err}".lower()
+        return "insufficient_quota" in text
+    return False
+
+
+def _skip_openai_bucket(ctx: AiUsageContext, bucket: str) -> bool:
+    """Phase 241: 이번 실행에서 OpenAI 크레딧 소진을 받았으면 다른 OpenAI 버킷도 건너뛴다
+    (Rust `skip_openai_bucket`)."""
+    return bucket != BUCKET_GEMINI_FREE and getattr(ctx, "openai_insufficient_quota", False)
+
+
 def _require_llm_configured() -> None:
     if not settings.openai_api_key.strip() and not settings.gemini_api_key.strip():
         raise AppError(
@@ -1755,6 +1825,8 @@ def grounded_research(ctx: AiUsageContext, task_role: str, prompt: str) -> str |
     if reservation is None:
         ctx.search_skipped = True
         return None
+    # Phase 241: 사용량을 받았는지 본다(받았으면 추정치를 또 기록하지 않는다)
+    recorded_before = len(ctx.records)
     try:
         result = GeminiClient().generate(
             prompt,
@@ -1764,6 +1836,10 @@ def grounded_research(ctx: AiUsageContext, task_role: str, prompt: str) -> str |
             deadline=ctx,
         )
     except GeminiError as exc:
+        # Phase 241: 요청을 보낸 뒤 시간 초과 등으로 사용량을 못 받았으면 검색 1회를 포함한
+        # 예약 추정치로 기록한다(Rust `grounded_research`). 보내지 못한 오류는 세지 않는다.
+        if len(ctx.records) == recorded_before and _may_have_consumed(exc):
+            ctx.record_estimate(BUCKET_GEMINI_FREE, with_search=True)
         logger.warning("Gemini grounded %s skipped (%s)", task_role, exc)
         ctx.search_skipped = True
         return None
@@ -1855,9 +1931,12 @@ class RecipeResearchCache:
     def __init__(self) -> None:
         self.text: str | None = None
         self.last_tier: str | None = None
+        # Phase 241: 받아 둔 글을 다시 쓴 횟수(실행 요약 `research.recipe_cache_hit`)
+        self.hits = 0
 
     def fetch(self, run: Callable[[], str | None]) -> str | None:
         if self.text:
+            self.hits += 1
             return self.text
         text = run()
         if text:
@@ -2575,6 +2654,20 @@ def _run_live_langgraph_deepagent(
         ctx.release(reservation)
     for notice in final_state.get("notices") or []:
         ctx.add_notice(notice)
+    # Phase 241: 실행 요약(수치만)을 맥락에 남긴다 — 워커 응답 `trace`. 실패해도 추천은 그대로.
+    try:
+        graph_trace = final_state.get("trace")
+        if graph_trace:
+            ctx.trace_info = menu_graph.finish_trace(
+                graph_trace,
+                llm_calls=int(usage_callback.call_count),
+                searches=sum(int(e.search_calls) for e in ctx.records),
+                recipe_cache_hit=research_cache.hits > 0,
+                search_skipped=bool(ctx.search_skipped),
+            )
+    except Exception as exc:  # noqa: BLE001 - 요약은 선택 사항
+        logger.warning("menu_graph trace skipped (%s)", type(exc).__name__)
+        ctx.trace_info = None
     if stage_holder is not None:
         stage_holder["stage"] = "verify_and_match"
 
@@ -2692,47 +2785,80 @@ def _call_bucket(
     Phase 152: `attempt_gate` (worker graph) runs before EACH attempt — deadline check, call
     count and a fresh `(timeout, max_retries)`; its stop errors propagate. Without it the
     legacy behaviour (fixed `timeout`/`max_retries` or the SDK defaults) is unchanged."""
-    if bucket == BUCKET_GEMINI_FREE:
-        if attempt_gate is not None:
-            attempt_gate()  # Gemini 클라이언트는 자체로 마감(deadline=ctx)을 본다
-        return _invoke_gemini_structured(ctx, task_role, system_prompt, user_prompt)
-    last_exc: Exception | None = None
-    for owner, model_name in _openai_model_chain(bucket):
-        # 기존 호출(빠른 경로)은 인자를 넘기지 않는다 — 테스트 대역 시그니처도 그대로
-        limits: dict[str, Any] = {}
-        if attempt_gate is not None:
-            limits["timeout"], limits["max_retries"] = attempt_gate()
-        else:
-            if timeout is not None:
-                limits["timeout"] = timeout
-            if max_retries is not None:
-                limits["max_retries"] = max_retries
-
-        def _on_message(msg: Any, owner: str = owner, model_name: str = model_name) -> None:
-            record_openai_message_usage(
-                ctx, bucket=owner, model_name=model_name, task_role=task_role, message=msg
-            )
-
-        try:
-            return (
-                _invoke_structured_model(
-                    model_name, system_prompt, user_prompt, on_message=_on_message, **limits
-                ),
-                model_name,
-            )
-        except StructuredOutputError:
-            raise
-        except Exception as exc:
-            if _is_auth_error(exc):
+    # Phase 241: 요청을 보낸 뒤 사용량을 받지 못한 시도가 있었으면, 이 호출이 어떻게 끝나든
+    # 예약 추정치를 한 번 기록한다(Rust `call_bucket`의 `unknown_usage` → 호출한 쪽이
+    # `record_reservation_estimate` 1회. 모델마다가 아니라 버킷 호출마다 한 번).
+    unknown_usage = False
+    try:
+        if bucket == BUCKET_GEMINI_FREE:
+            if attempt_gate is not None:
+                attempt_gate()  # Gemini 클라이언트는 자체로 마감(deadline=ctx)을 본다
+            recorded_before = len(ctx.records)
+            try:
+                return _invoke_gemini_structured(ctx, task_role, system_prompt, user_prompt)
+            except Exception as exc:
+                if len(ctx.records) == recorded_before and _may_have_consumed(exc):
+                    unknown_usage = True
                 raise
-            last_exc = exc
-            logger.warning(
-                "OpenAI model %s failed (%s); trying next model in bucket chain",
-                model_name,
-                type(exc).__name__,
-            )
-    assert last_exc is not None
-    raise last_exc
+        last_exc: Exception | None = None
+        for owner, model_name in _openai_model_chain(bucket):
+            # 기존 호출(빠른 경로)은 인자를 넘기지 않는다 — 테스트 대역 시그니처도 그대로
+            limits: dict[str, Any] = {}
+            if attempt_gate is not None:
+                limits["timeout"], limits["max_retries"] = attempt_gate()
+            else:
+                if timeout is not None:
+                    limits["timeout"] = timeout
+                if max_retries is not None:
+                    limits["max_retries"] = max_retries
+            usage_seen = [False]
+
+            def _on_message(
+                msg: Any,
+                owner: str = owner,
+                model_name: str = model_name,
+                usage_seen: list[bool] = usage_seen,
+            ) -> None:
+                if record_openai_message_usage(
+                    ctx, bucket=owner, model_name=model_name, task_role=task_role, message=msg
+                ):
+                    usage_seen[0] = True
+
+            try:
+                return (
+                    _invoke_structured_model(
+                        model_name, system_prompt, user_prompt, on_message=_on_message, **limits
+                    ),
+                    model_name,
+                )
+            except StructuredOutputError:
+                raise
+            except Exception as exc:
+                if not usage_seen[0] and _may_have_consumed(exc):
+                    unknown_usage = True
+                if _is_auth_error(exc):
+                    raise
+                if _is_openai_insufficient_quota(exc):
+                    # Phase 241: 크레딧 소진은 같은 계정의 다른 모델도 같다. 남은 모델을 건너뛰고
+                    # 다음 버킷(Gemini 등)으로 넘긴다(Rust Phase 112).
+                    ctx.openai_insufficient_quota = True
+                    logger.warning(
+                        "OpenAI model %s failed (%s); skipping the rest of the OpenAI chain",
+                        model_name,
+                        type(exc).__name__,
+                    )
+                    raise
+                last_exc = exc
+                logger.warning(
+                    "OpenAI model %s failed (%s); trying next model in bucket chain",
+                    model_name,
+                    type(exc).__name__,
+                )
+        assert last_exc is not None
+        raise last_exc
+    finally:
+        if unknown_usage:
+            ctx.record_estimate(bucket)
 
 
 def _repair_output(
@@ -2752,6 +2878,8 @@ def _repair_output(
         f"{raw_text[:6000]}"
     )
     for bucket in ctx.route(TASK_REPAIR):
+        if _skip_openai_bucket(ctx, bucket):  # Phase 241
+            continue
         reservation = ctx.reserve(bucket)
         if reservation is None:
             continue
@@ -2791,6 +2919,8 @@ def synthesize_with_routing(
     last_exc: Exception | None = None
     only_quota_failures = True
     for bucket in candidates:
+        if _skip_openai_bucket(ctx, bucket):  # Phase 241
+            continue
         reservation = ctx.reserve(bucket)
         if reservation is None:
             continue

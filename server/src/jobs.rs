@@ -121,6 +121,46 @@ pub async fn run_cleanup_once(state: &AppState) {
     }
 }
 
+/// Phase 241: 정리 한 회 전체의 제한 시간.
+pub const CLEANUP_PASS_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Phase 241: 정리 한 회가 끝나지 않은 까닭.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PassError {
+    /// 제한 시간을 넘겨 중단했다.
+    TimedOut(Duration),
+    /// 작업이 패닉했다.
+    Panicked(String),
+}
+
+impl std::fmt::Display for PassError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PassError::TimedOut(limit) => {
+                write!(f, "timed out after {}s (pass aborted)", limit.as_secs())
+            }
+            PassError::Panicked(msg) => write!(f, "panicked: {msg}"),
+        }
+    }
+}
+
+/// Phase 241: `pass` 를 별도 작업으로 돌리고 `limit` 안에 끝나지 않으면 중단(abort)한 뒤 오류를 돌려준다.
+/// 별도 작업이라 패닉도 호출한 쪽(정리 반복)을 멈추지 않는다(Phase 97).
+pub async fn run_pass_with_timeout<F>(limit: Duration, pass: F) -> Result<(), PassError>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let mut handle = tokio::spawn(pass);
+    match tokio::time::timeout(limit, &mut handle).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(PassError::Panicked(e.to_string())),
+        Err(_) => {
+            handle.abort();
+            Err(PassError::TimedOut(limit))
+        }
+    }
+}
+
 /// 운영 환경에서 기동 60초 후 1차 실행, 이후 MEDIA_CLEANUP_INTERVAL_HOURS 마다 실행.
 pub fn spawn_periodic_cleanup(state: AppState) -> Option<tokio::task::JoinHandle<()>> {
     // Phase 97: 사진 정리 설정과 무관하게 운영에서는 항상 돈다 (사진 단계만 설정을 본다).
@@ -132,9 +172,14 @@ pub fn spawn_periodic_cleanup(state: AppState) -> Option<tokio::task::JoinHandle
         tokio::time::sleep(Duration::from_secs(60)).await;
         loop {
             // Phase 97: 회차마다 별도 작업으로 돌려, 한 번의 패닉이 정리 반복 전체를 멈추지 않게 한다.
+            // Phase 241: 한 회가 멈춰도(DB 대기 등) 제한 시간 뒤 끊고 다음 회차로 넘어간다.
             let pass_state = state.clone();
-            if let Err(e) = tokio::spawn(async move { run_cleanup_once(&pass_state).await }).await {
-                tracing::error!("Periodic cleanup pass panicked: {e}");
+            if let Err(e) = run_pass_with_timeout(CLEANUP_PASS_TIMEOUT, async move {
+                run_cleanup_once(&pass_state).await
+            })
+            .await
+            {
+                tracing::error!("Periodic cleanup pass failed: {e}");
             }
             tokio::time::sleep(interval).await;
         }

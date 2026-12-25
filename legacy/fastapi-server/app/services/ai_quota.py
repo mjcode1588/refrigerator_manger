@@ -55,6 +55,9 @@ TASK_SYNTHESIS = "SYNTHESIS"
 TASK_REPAIR = "REPAIR"
 # Phase 148: 워커 결정 노드의 선택적 결정 모델 호출(AI_DECISION_MODE=model, 애매할 때만)
 TASK_DECISION = "DECISION"
+# Phase 241: 요청을 보낸 뒤 시간 초과 등으로 사용량을 받지 못한 호출의 추정치 기록
+# (Rust `TASK_TIMEOUT_ESTIMATE`와 같은 값. 호출 단계가 아니므로 TASK_ROLES에는 넣지 않는다)
+TASK_TIMEOUT_ESTIMATE = "TIMEOUT_ESTIMATE"
 TASK_ROLES: tuple[str, ...] = (
     TASK_SUPERVISOR,
     TASK_RECIPE_RESEARCH,
@@ -502,6 +505,11 @@ class AiUsageContext:
         self.search_skipped = False
         # Phase 148: 워커 결정 노드 결과(응답 `route`) — 그래프가 결정하지 않았으면 None
         self.route_info: dict[str, Any] | None = None
+        # Phase 241: 그래프 실행 요약(응답 `trace`, 수치만) — 만들지 못했으면 None
+        self.trace_info: dict[str, Any] | None = None
+        # Phase 241: 이번 실행에서 OpenAI `insufficient_quota`(크레딧 소진)를 받았는지
+        # (Rust `openai_insufficient_quota`: 남은 OpenAI 모델·버킷을 건너뛴다)
+        self.openai_insufficient_quota = False
         # Phase 66: 절대 마감 시각(time.monotonic 기준). None이면 전체 제한 없음(이전 동작).
         self.deadline: float | None = None
 
@@ -621,6 +629,18 @@ class AiUsageContext:
         except Exception:
             logger.exception("Failed to persist AI usage log (provider=%s)", provider)
         return entry
+
+    def record_estimate(self, bucket: str, *, with_search: bool = False) -> UsageEntry:
+        """Phase 241: 사용량을 받지 못했지만 제공자가 토큰을 썼을 수 있는 호출을 예약 추정치로
+        기록한다 (Rust `record_reservation_estimate`: 예약한 버킷·그 버킷의 기본 모델,
+        `TIMEOUT_ESTIMATE`, 입력·출력 0, 합계 = 실행당 추정 토큰, 검색 예약이면 검색 1회)."""
+        return self.record(
+            provider=bucket,
+            model_name=bucket_configs()[bucket].model_name,
+            task_role=TASK_TIMEOUT_ESTIMATE,
+            total_tokens=_estimated_tokens(),
+            search_calls=1 if with_search else 0,
+        )
 
     def add_notice(self, text: str) -> None:
         if text not in self.notices:

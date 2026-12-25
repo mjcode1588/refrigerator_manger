@@ -28,7 +28,7 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{MatchedPath, Request};
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -38,6 +38,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
+use tracing::Instrument;
 
 use crate::error::{AppError, REQUEST_ID};
 use crate::state::AppState;
@@ -45,7 +46,47 @@ use crate::state::AppState;
 static SAFE_REQUEST_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._-]{4,64}$").unwrap());
 
-async fn request_id_middleware(req: Request, next: Next) -> Response {
+/// Phase 241: 요청 구간(`req`)의 이름. 요청을 처리하며 남기는 모든 로그 줄에 이 구간(요청 id·메서드·경로 틀·
+/// 사용자/가구 번호)이 붙는다. 토큰·이름·쿼리 문자열·본문은 넣지 않는다.
+pub const REQUEST_SPAN_NAME: &str = "req";
+
+/// Phase 241: 경로 틀을 응답 확장에 실어 바깥의 요청 id 미들웨어로 넘긴다 (바깥에서는 중첩 라우터의
+/// `MatchedPath` 가 보이지 않는다).
+#[derive(Clone)]
+struct MatchedRoute(String);
+
+/// Phase 241: 경로 틀(예: `/api/v1/households/{household_id}/items`)을 요청 구간과 응답 확장에 남긴다.
+async fn route_tag_middleware(req: Request, next: Next) -> Response {
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| m.as_str().to_string());
+    if let Some(route) = &route {
+        tracing::Span::current().record("route", route.as_str());
+    }
+    let mut resp = next.run(req).await;
+    if let Some(route) = route {
+        resp.extensions_mut().insert(MatchedRoute(route));
+    }
+    resp
+}
+
+/// Phase 241: 요청 구간에 사용자 번호를 남긴다 (숫자만).
+pub fn record_span_user_id(user_id: i64) {
+    tracing::Span::current().record("user_id", user_id);
+}
+
+/// Phase 241: 요청 구간에 가구 번호를 남긴다 (숫자만).
+pub fn record_span_household_id(household_id: i64) {
+    tracing::Span::current().record("household_id", household_id);
+}
+
+/// Phase 241: 요청 한 건을 로그에 남길지 — 400 이상은 항상, 그 밖에는 `slow_ms`(0 이하면 끔) 이상 걸렸을 때.
+pub fn should_log_request(status: u16, elapsed_ms: u128, slow_ms: i64) -> bool {
+    status >= 400 || (slow_ms > 0 && elapsed_ms >= slow_ms as u128)
+}
+
+async fn request_id_middleware(slow_ms: i64, req: Request, next: Next) -> Response {
     let incoming = req
         .headers()
         .get("x-request-id")
@@ -58,22 +99,39 @@ async fn request_id_middleware(req: Request, next: Next) -> Response {
         uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
     };
     let method = req.method().clone();
-    let path = req.uri().path().to_string();
+    // Phase 241: 요청 처리 전체를 추적 구간 안에서 돌려, 그사이 남는 모든 로그 줄(DB 오류 등)에 요청 id가 붙게 한다.
+    // `route`·`user_id`·`household_id` 는 알게 되는 대로 채운다.
+    let span = tracing::info_span!(
+        "req",
+        id = %req_id,
+        method = %method,
+        route = tracing::field::Empty,
+        user_id = tracing::field::Empty,
+        household_id = tracing::field::Empty,
+    );
     let started = Instant::now();
-    let mut resp = REQUEST_ID.scope(req_id.clone(), next.run(req)).await;
+    let mut resp = REQUEST_ID
+        .scope(req_id.clone(), next.run(req))
+        .instrument(span.clone())
+        .await;
     let elapsed_ms = started.elapsed().as_millis();
     if let Ok(v) = HeaderValue::from_str(&req_id) {
         resp.headers_mut().insert("X-Request-ID", v);
     }
-    if resp.status().as_u16() >= 400 || elapsed_ms >= 5000 {
-        tracing::info!(
-            "HTTP {} {} -> {} ({}ms) [request_id={}]",
-            method,
-            path,
-            resp.status().as_u16(),
-            elapsed_ms,
-            req_id
-        );
+    let route = resp.extensions_mut().remove::<MatchedRoute>();
+    if should_log_request(resp.status().as_u16(), elapsed_ms, slow_ms) {
+        // Phase 241: 실제 경로(가구·품목 번호 포함) 대신 경로 틀을 남긴다. 맞는 경로가 없으면 `unmatched`.
+        let route = route.as_ref().map_or("unmatched", |r| r.0.as_str());
+        span.in_scope(|| {
+            tracing::info!(
+                "HTTP {} {} -> {} ({}ms) [request_id={}]",
+                method,
+                route,
+                resp.status().as_u16(),
+                elapsed_ms,
+                req_id
+            );
+        });
     }
     resp
 }
@@ -150,7 +208,10 @@ pub fn build_app(state: AppState) -> Router {
         );
     }
     // Phase 129: `/health` 는 동시 요청 상한 밖에 둔다 (과부하 중에도 상태 확인은 응답, DB 확인은 캐시).
-    let api = api.merge(routes::health::router());
+    // Phase 241: 경로 틀을 요청 구간·느린 요청 로그에 남긴다 (모든 API 경로의 가장 바깥).
+    let api = api
+        .merge(routes::health::router())
+        .layer(middleware::from_fn(route_tag_middleware));
     let mut app = Router::new()
         .nest(
             &settings.api_v1_prefix,
@@ -199,9 +260,12 @@ pub fn build_app(state: AppState) -> Router {
             }
         }));
     }
+    let slow_request_log_ms = settings.slow_request_log_ms;
     let mut app = app
         .layer(CatchPanicLayer::custom(panic_response))
-        .layer(middleware::from_fn(request_id_middleware))
+        .layer(middleware::from_fn(move |req: Request, next: Next| {
+            request_id_middleware(slow_request_log_ms, req, next)
+        }))
         .layer(
             CompressionLayer::new().gzip(true).compress_when(
                 SizeAbove::new(500)

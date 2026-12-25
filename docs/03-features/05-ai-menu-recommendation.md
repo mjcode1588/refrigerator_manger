@@ -713,3 +713,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-25 | Phase 231 — 기본 양념 인식 넓힘: 수량·단위·온도 말이 붙은 이름(`뜨거운 물`, `소금 한 꼬집`, `간장 1/2 큰술`)과 물의 다른 이름(`찬물`·`온수`·`냉수`·`끓는물`). 워커의 가격 조회 판단이 메뉴 순서에 좌우되지 않게 | `server/src/ai/agent.rs`, `ingredient_rules.json`, `ingredient_match.py`, `menu_graph.py` |
 | 2026-12-25 | Phase 235 — 스타일 빠른 선택 칩 5개와 가구별 스타일 기억(120자 제한) | `TodayMenuScreen.kt`, `Phase235Policies.kt`, `Phase143Policies.kt` |
 | 2026-12-25 | Phase 238 — 프롬프트의 참고 자료 표시를 겹쳐 써서 벗어나는 것 차단, 추천 링크의 호스트 검사 강화(`@`·IP·퓨니코드 거부) | `server/src/ai/agent.rs`, `menu_agent.py`, `menu_graph.py`, `UrlSafety.kt` |
+| 2026-12-25 | Phase 241 — 워커: 시간 초과한 호출의 사용량 추정 기록(`TIMEOUT_ESTIMATE`), `insufficient_quota` 면 OpenAI 모델 더 시도하지 않음, 추천 한 건의 실행 기록 `trace`(단계별 시간·횟수, 숫자만) | `menu_agent.py`, `menu_graph.py`, `ai_quota.py`, `worker.py` |

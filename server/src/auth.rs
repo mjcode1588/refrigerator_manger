@@ -108,6 +108,8 @@ impl FromRequestParts<AppState> for CurrentUser {
             return Ok(u.clone());
         }
         let user = load_current_user(parts, state).await?;
+        // Phase 241: 요청 구간에 사용자 번호만 남긴다 (이름·토큰 없음).
+        crate::record_span_user_id(user.id);
         parts.extensions.insert(CurrentUser(user.clone()));
         Ok(CurrentUser(user))
     }
@@ -167,6 +169,8 @@ pub async fn get_household_membership(
     let Some(r) = row else {
         return Err(AppError::forbidden("해당 가구에 접근 권한이 없습니다."));
     };
+    // Phase 241: 구성원으로 확인된 가구 번호를 요청 구간에 남긴다.
+    crate::record_span_household_id(household_id);
     Ok(HouseholdMember {
         member_id: r.get("id")?,
         household_id: r.get("household_id")?,

@@ -55,6 +55,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, TypedDict
@@ -169,6 +171,14 @@ class MenuGraphState(TypedDict, total=False):
     liked_dish_types: dict[str, int]
     # rerank / explain → 최종 결과
     agent_output: MenuRecommendationAgentOutput | None
+    # Phase 241: 실행 요약(수치만). `trace_meta` = {"t0": 시작 시각, "nodes": [{node, ms}],
+    # "over": 상한을 넘어 버린 수, "verify_dropped": 검증에서 빠진 메뉴 수},
+    # `price_stats` = 가격 조사 {requested, found, sources}, `regenerate_failed` = 다시 만들기가
+    # 실패해 앞 차례 메뉴로 끝냄, `trace` = 마지막 노드가 만든 요약(만들지 못하면 없음)
+    trace_meta: dict[str, Any]
+    price_stats: dict[str, Any]
+    regenerate_failed: bool
+    trace: dict[str, Any] | None
 
 
 # ---------------------------------------------------------------------------
@@ -1645,6 +1655,182 @@ def _request_max_cook(request_context: Mapping[str, Any]) -> int | None:
 
 
 # ---------------------------------------------------------------------------
+# Phase 241: 실행 요약(trace) — 수치·코드만 담는다(재료·메뉴 이름, 사용자 글, URL 없음)
+# ---------------------------------------------------------------------------
+
+TRACE_MAX_NODES = 40
+_TRACE_REJECT_CODES = (REJECT_AVOID, REJECT_NON_FRIDGE, REJECT_COOK_TIME)
+_TRACE_TIERS = ("lite", "standard", "deep")
+_TRACE_PRICE_CHANNELS = ("NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING")
+
+
+def _trace_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    return max(0, int(value))
+
+
+def _trace_code(value: Any, allowed: tuple[str, ...]) -> str | None:
+    """정해진 코드만 통과시킨다(그 밖의 글은 요약에 넣지 않는다)."""
+    return value if isinstance(value, str) and value in allowed else None
+
+
+def price_lookup_stats(
+    names: list[str], results: Mapping[str, list[PriceOption]]
+) -> dict[str, Any]:
+    """Phase 241: 가격 조사 요약 — 물은 재료 수, 가격을 찾은 재료 수, 판매처 종류별 선택지 수."""
+    sources: Counter[str] = Counter()
+    for options in results.values():
+        for option in options:
+            sources[str(getattr(option, "channel", "OTHER"))] += 1
+    return {
+        "requested": len(names),
+        "found": sum(1 for options in results.values() if options),
+        "sources": dict(sources),
+    }
+
+
+def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Phase 241: 그래프 상태에서 실행 요약을 만든다. 수치·불리언·정해진 코드만 담는다
+    (Phase 119: 재료·메뉴 이름, 사용자 글, URL은 로그·요약에 남기지 않는다).
+
+    키: nodes [{node, ms}] (실행 순서, 최대 `TRACE_MAX_NODES`), nodes_dropped(상한을 넘은 수,
+    있을 때만), total_ms, generations, menus, rejections {사유 코드: 수},
+    dropped {avoid, cook_time, fridge_only, verification}, price_lookup {requested, found,
+    sources {판매처 종류: 수}}, route {tier, decided_by, escalated_from?, limit?} (결정이 있을
+    때만), fallback {regenerate_failed, fallback_notice}."""
+    meta = state.get("trace_meta") or {}
+    nodes = [
+        {"node": str(n.get("node"))[:40], "ms": _trace_int(n.get("ms"))}
+        for n in list(meta.get("nodes") or [])[:TRACE_MAX_NODES]
+    ]
+    t0 = meta.get("t0")
+    total_ms = (
+        int((time.perf_counter() - t0) * 1000)
+        if isinstance(t0, float)
+        else sum(n["ms"] for n in nodes)
+    )
+    rejections: dict[str, int] = {}
+    for rejection in state.get("rejections") or []:
+        code = _trace_code(rejection.get("reason"), _TRACE_REJECT_CODES) or "other"
+        rejections[code] = rejections.get(code, 0) + 1
+    stats = state.get("price_stats") or {}
+    sources: dict[str, int] = {}
+    for channel, count in (stats.get("sources") or {}).items():
+        key = _trace_code(channel, _TRACE_PRICE_CHANNELS) or "OTHER"
+        sources[key] = sources.get(key, 0) + _trace_int(count)
+    trace: dict[str, Any] = {
+        "nodes": nodes,
+        "total_ms": max(0, total_ms),
+        "generations": _trace_int(state.get("generations")),
+        "menus": len(state.get("kept_menus") or []),
+        "rejections": rejections,
+        "dropped": {
+            "avoid": _trace_int(state.get("avoid_dropped")),
+            "cook_time": _trace_int(state.get("cook_dropped")),
+            "fridge_only": rejections.get(REJECT_NON_FRIDGE, 0),
+            "verification": _trace_int(meta.get("verify_dropped")),
+        },
+        "price_lookup": {
+            "requested": _trace_int(stats.get("requested")),
+            "found": _trace_int(stats.get("found")),
+            "sources": sources,
+        },
+        "fallback": {
+            "regenerate_failed": bool(state.get("regenerate_failed")),
+            "fallback_notice": bool(state.get("fallback_notice")),
+        },
+    }
+    over = _trace_int(meta.get("over"))
+    if over:
+        trace["nodes_dropped"] = over
+    route = state.get("route")
+    if route:
+        # reason(문장)은 응답 `route`에 이미 있으므로 넣지 않는다
+        public: dict[str, Any] = {
+            "tier": _trace_code(route.get("tier"), _TRACE_TIERS),
+            "decided_by": _trace_code(route.get("decided_by"), DECISION_MODES),
+        }
+        escalated = _trace_code(route.get("escalated_from"), _TRACE_TIERS)
+        if escalated:
+            public["escalated_from"] = escalated
+        limit = _trace_code(route.get("limit"), (LIMIT_DEADLINE_SHORT, LIMIT_QUOTA_SHORT))
+        if limit:
+            public["limit"] = limit
+        trace["route"] = public
+    return trace
+
+
+def finish_trace(
+    trace: Mapping[str, Any],
+    *,
+    llm_calls: int,
+    searches: int,
+    recipe_cache_hit: bool,
+    search_skipped: bool,
+) -> dict[str, Any]:
+    """Phase 241: 그래프 밖(실행 맥락)에서만 아는 수치를 요약에 더한다 —
+    research {recipe_cache_hit, searches}, llm_calls, fallback.search_skipped."""
+    out = dict(trace)
+    out["research"] = {
+        "recipe_cache_hit": bool(recipe_cache_hit),
+        "searches": _trace_int(searches),
+    }
+    out["llm_calls"] = _trace_int(llm_calls)
+    out["fallback"] = {**(out.get("fallback") or {}), "search_skipped": bool(search_skipped)}
+    return out
+
+
+def trace_log_line(trace: Mapping[str, Any], request_id: str) -> str:
+    """Phase 241: 실행 요약 한 줄(INFO 로그). 노드 이름·시간과 수치만 쓴다."""
+    nodes = ",".join(f"{n['node']}:{n['ms']}" for n in trace.get("nodes") or [])
+    route = trace.get("route") or {}
+    return (
+        f"menu_graph trace request_id={request_id} total_ms={trace.get('total_ms')} "
+        f"nodes={nodes} generations={trace.get('generations')} "
+        f"rejections={sum((trace.get('rejections') or {}).values())} "
+        f"menus={trace.get('menus')} llm_calls={trace.get('llm_calls', 0)} "
+        f"tier={route.get('tier') or '-'}"
+    )
+
+
+def _timed_node(
+    name: str, fn: Callable[[MenuGraphState], dict[str, Any]], *, last: bool = False
+) -> Callable[[MenuGraphState], dict[str, Any]]:
+    """Phase 241: 노드 실행 시간을 `trace_meta`에 실행 순서대로 쌓고(재생성은 같은 이름이 다시
+    쌓인다, 최대 `TRACE_MAX_NODES`), 마지막 노드에서 `trace`를 만든다. 요약을 만들다 실패해도
+    실행은 그대로 끝낸다(요약만 뺀다)."""
+
+    def run(state: MenuGraphState) -> dict[str, Any]:
+        started = time.perf_counter()
+        out = fn(state)
+        try:
+            meta = dict(state.get("trace_meta") or {})
+            meta.setdefault("t0", started)
+            nodes = list(meta.get("nodes") or [])
+            entry = {"node": name, "ms": int((time.perf_counter() - started) * 1000)}
+            if len(nodes) < TRACE_MAX_NODES:
+                nodes.append(entry)
+            else:
+                meta["over"] = int(meta.get("over") or 0) + 1
+            meta["nodes"] = nodes
+            if name == NODE_VERIFY:
+                raw = state.get("raw_output")
+                lost = (len(raw.menus) if raw is not None else 0) - len(
+                    out.get("candidates") or []
+                )
+                meta["verify_dropped"] = int(meta.get("verify_dropped") or 0) + max(0, lost)
+            out = {**out, "trace_meta": meta}
+            if last:
+                out["trace"] = build_trace({**state, **out})
+        except Exception as exc:  # noqa: BLE001 - 요약은 선택 사항
+            logger.warning("menu_graph trace skipped (%s)", type(exc).__name__)
+        return out
+
+    return run
+
+
+# ---------------------------------------------------------------------------
 # Graph assembly
 # ---------------------------------------------------------------------------
 
@@ -1749,6 +1935,7 @@ def compile_menu_graph(
         return {
             "raw_output": MenuRecommendationAgentOutput(menus=[]),
             "generations": generations + 1,
+            "regenerate_failed": True,  # Phase 241: 실행 요약의 fallback 표시
         }
 
     def node_generate(state: MenuGraphState) -> dict[str, Any]:
@@ -1895,7 +2082,11 @@ def compile_menu_graph(
         names = missing_price_names(menus, with_moved=True)
         results, status = price_lookup(names)
         route = {**(state.get("route") or {}), "price_lookup": status}
-        return {"kept_menus": apply_price_results(menus, results), "route": route}
+        return {
+            "kept_menus": apply_price_results(menus, results),
+            "route": route,
+            "price_stats": price_lookup_stats(names, results),  # Phase 241
+        }
 
     def node_rerank(state: MenuGraphState) -> dict[str, Any]:
         ctx = state["request_context"]
@@ -1940,15 +2131,16 @@ def compile_menu_graph(
         return {"agent_output": output, "notices": notices}
 
     builder = StateGraph(MenuGraphState)
-    builder.add_node(NODE_PRIORITIZE, node_prioritize)
-    builder.add_node(NODE_BUILD_CONTEXT, node_build_context)
-    builder.add_node(NODE_ROUTE, node_route)
-    builder.add_node(NODE_GENERATE, node_generate)
-    builder.add_node(NODE_VERIFY, node_verify)
-    builder.add_node(NODE_POLICY, node_policy)
-    builder.add_node(NODE_RERANK, node_rerank)
-    builder.add_node(NODE_PRICE_LOOKUP, node_price_lookup)
-    builder.add_node(NODE_EXPLAIN, node_explain)
+    # Phase 241: 노드마다 실행 시간을 재고, 마지막 노드(explain)에서 실행 요약을 만든다
+    builder.add_node(NODE_PRIORITIZE, _timed_node(NODE_PRIORITIZE, node_prioritize))
+    builder.add_node(NODE_BUILD_CONTEXT, _timed_node(NODE_BUILD_CONTEXT, node_build_context))
+    builder.add_node(NODE_ROUTE, _timed_node(NODE_ROUTE, node_route))
+    builder.add_node(NODE_GENERATE, _timed_node(NODE_GENERATE, node_generate))
+    builder.add_node(NODE_VERIFY, _timed_node(NODE_VERIFY, node_verify))
+    builder.add_node(NODE_POLICY, _timed_node(NODE_POLICY, node_policy))
+    builder.add_node(NODE_RERANK, _timed_node(NODE_RERANK, node_rerank))
+    builder.add_node(NODE_PRICE_LOOKUP, _timed_node(NODE_PRICE_LOOKUP, node_price_lookup))
+    builder.add_node(NODE_EXPLAIN, _timed_node(NODE_EXPLAIN, node_explain, last=True))
     builder.add_edge(START, NODE_PRIORITIZE)
     builder.add_edge(NODE_PRIORITIZE, NODE_BUILD_CONTEXT)
     builder.add_edge(NODE_BUILD_CONTEXT, NODE_ROUTE)

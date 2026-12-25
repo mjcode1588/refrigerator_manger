@@ -194,6 +194,13 @@ settings_struct! {
     // Phase 129: 앱 전체 동시 처리 요청 상한(넘으면 503 SERVER_BUSY, 0이면 끔). `/health` 는 제외
     server_max_concurrent_requests: usize = 64usize,
 
+    // Phase 241: 이 시간(ms) 이상 걸린 요청을 로그에 남긴다 (0 이하면 느린 요청 로그 끔, 400 이상 응답은 항상 남김)
+    slow_request_log_ms: i64 = 1500i64,
+    // Phase 241: PostgreSQL 연결마다 거는 대기 상한(ms, 0 이하면 걸지 않음) — 문장 실행, 잠금 대기, 트랜잭션 안 유휴
+    db_statement_timeout_ms: i64 = 30_000i64,
+    db_lock_timeout_ms: i64 = 10_000i64,
+    db_idle_in_tx_timeout_ms: i64 = 60_000i64,
+
     // Rate Limiting
     rate_limit_enabled: bool = true,
     rate_limit_auth_per_minute: usize = 20usize,

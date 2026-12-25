@@ -630,6 +630,7 @@ where
     F::Output: Send + 'static,
 {
     let request_id = current_request_id();
+    // Phase 241: 이 구간은 만들 때의 요청 구간(`req`)을 부모로 삼으므로 요청이 끝난 뒤에도 로그 줄에 요청 구간이 함께 붙는다.
     let span = tracing::info_span!(
         "ai_job",
         recommendation_id,

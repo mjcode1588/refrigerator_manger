@@ -425,6 +425,31 @@ macro_rules! bind_sqlite {
     }};
 }
 
+/// Phase 241: PostgreSQL 연결마다 실행할 대기 상한 `SET` 문 (걸 것이 없으면 `None`).
+///
+/// - `statement_timeout`: 문장 하나의 실행 시간, `lock_timeout`: 잠금(행·표·advisory) 대기 시간,
+///   `idle_in_transaction_session_timeout`: 트랜잭션을 연 채 아무것도 하지 않는 시간.
+/// - 값이 0 이하인 항목은 `SET` 하지 않는다(서버 기본값 그대로).
+/// - Supabase Transaction Pooler 는 세션 설정이 다른 클라이언트의 연결로 새므로 아무것도 걸지 않는다.
+pub fn pg_session_timeout_sql(settings: &Settings) -> Option<String> {
+    if settings.db_provider == DbProvider::Supabase && settings.supabase_use_transaction_pooler {
+        return None;
+    }
+    let parts: Vec<String> = [
+        ("statement_timeout", settings.db_statement_timeout_ms),
+        ("lock_timeout", settings.db_lock_timeout_ms),
+        (
+            "idle_in_transaction_session_timeout",
+            settings.db_idle_in_tx_timeout_ms,
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, ms)| *ms > 0)
+    .map(|(name, ms)| format!("SET {name} = {ms}"))
+    .collect();
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
 impl Db {
     /// 설정으로부터 커넥션 풀 생성. Python 형식 URL(`postgresql+psycopg://`, `sqlite:///./x.db`)도 허용.
     pub async fn connect(settings: &Settings) -> anyhow::Result<Db> {
@@ -452,13 +477,22 @@ impl Db {
                     // Supavisor Transaction Pooler(6543): prepared statement 캐시 비활성화
                     opts = opts.statement_cache_capacity(0);
                 }
-                let pool = PgPoolOptions::new()
+                let mut pool_opts = PgPoolOptions::new()
                     .max_connections((settings.db_pool_size + settings.db_max_overflow).max(1))
                     // Phase 129: 연결을 30초씩 기다리며 요청이 쌓이지 않게 10초로 줄인다.
                     .acquire_timeout(Duration::from_secs(10))
-                    .test_before_acquire(true)
-                    .connect_with(opts)
-                    .await?;
+                    .test_before_acquire(true);
+                // Phase 241: 풀의 연결마다 대기 상한을 건다 (접속 옵션이 아니라 접속 뒤 `SET` — 연결 풀러와 호환).
+                if let Some(sql) = pg_session_timeout_sql(settings) {
+                    pool_opts = pool_opts.after_connect(move |conn, _meta| {
+                        let sql = sql.clone();
+                        Box::pin(async move {
+                            sqlx::raw_sql(AssertSqlSafe(sql)).execute(conn).await?;
+                            Ok(())
+                        })
+                    });
+                }
+                let pool = pool_opts.connect_with(opts).await?;
                 Ok(Db::Pg(pool))
             }
         }
@@ -516,6 +550,16 @@ impl Tx {
         match self {
             Tx::Pg(t) => t.commit().await?,
             Tx::Sqlite(t) => t.commit().await?,
+        }
+        Ok(())
+    }
+
+    /// Phase 241: 이 트랜잭션에서만 문장 실행 상한을 끈다 (PostgreSQL 만, 정리 작업의 묶음 삭제용).
+    pub async fn disable_statement_timeout(&mut self) -> AppResult<()> {
+        if let Tx::Pg(t) = self {
+            sqlx::query("SET LOCAL statement_timeout = 0")
+                .execute(&mut **t)
+                .await?;
         }
         Ok(())
     }

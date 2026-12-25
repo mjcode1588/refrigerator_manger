@@ -54,7 +54,7 @@ pub const MIGRATIONS: &[Migration] = &[
 ];
 
 /// Phase 97: 마이그레이션 직렬화용 PostgreSQL advisory lock 키 (임의의 고정값).
-const MIGRATION_ADVISORY_LOCK_KEY: i64 = 0x6672_6964_6765_0002;
+pub const MIGRATION_ADVISORY_LOCK_KEY: i64 = 0x6672_6964_6765_0002;
 
 pub fn head_revision() -> &'static str {
     MIGRATIONS.last().map(|m| m.revision).unwrap_or("")
@@ -112,6 +112,12 @@ pub async fn run(db: &Db) -> anyhow::Result<Vec<&'static str>> {
         if db.kind() == DbKind::Postgres {
             // Phase 97: `migrate` 명령과 서버 기동이 동시에 돌아도 한쪽만 적용하고, 백업 등이 테이블을
             // 잡고 있으면 끝없이 기다리지 않고 실패해 기동 재시도(최대 5회)로 넘긴다.
+            // Phase 241: 연결마다 걸린 대기 상한(`DB_STATEMENT_TIMEOUT_MS`·`DB_LOCK_TIMEOUT_MS`)이 오래 걸리는
+            // 마이그레이션이나 다른 프로세스의 마이그레이션을 기다리는 것을 끊지 않게 이 트랜잭션에서만 끈다.
+            // (표 잠금 대기는 바로 아래에서 전처럼 10초로 다시 건다.)
+            tx.execute("SET LOCAL statement_timeout = 0", params![])
+                .await?;
+            tx.execute("SET LOCAL lock_timeout = 0", params![]).await?;
             tx.execute(
                 "SELECT pg_advisory_xact_lock($1)",
                 params![MIGRATION_ADVISORY_LOCK_KEY],
