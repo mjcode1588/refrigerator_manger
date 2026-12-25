@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.DetailAddToShopping
+import androidx.compose.material.icons.outlined.ShoppingCart
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -283,6 +285,8 @@ fun InventoryScreen(
     onMoveItem: (itemId: Long, newLocationId: Long) -> Unit,
     onConsumeItem: (itemId: Long, amount: Double?, remainingQuantity: Double?, note: String?) -> Unit,
     onDiscardItem: (Long) -> Unit,
+    // Phase 208: 상세 창 `장보기에 추가`(남아 있는 품목도 미리 장보기에 넣는다)
+    onAddItemToShopping: ((FoodItem) -> Unit)? = null,
     // Phase 154: 수정 창 `잘못 등록했어요 · 삭제`
     onDeleteItem: ((Long) -> Unit)? = null,
     // Phase 36: 상세 시트 묶음 작업 (null 이면 묶음 섹션 숨김)
@@ -1303,6 +1307,7 @@ fun InventoryScreen(
                 onDiscardItem = { _ ->
                     discardTargetItemId = detailTargetItem?.id
                 },
+                onAddToShopping = onAddItemToShopping?.let { add -> { add(detailTargetItem) } },
                 lotCallbacks = lotCallbacks,
                 // Phase 138: 소비·폐기·이동·수량 변경이 진행 중이면 버튼을 막고 수량 옆에 진행 표시
                 // Phase 188: 병이 하나일 때 `남은 양 기록`은 병 단위로 보내므로 그 진행 중 표시도 함께 본다
@@ -1821,6 +1826,7 @@ private fun FoodItemDetailSheetContent(
     onRecordRemaining: (itemId: Long, remainingQuantity: Double, note: String?) -> Unit,
     onConsumeItem: (Long) -> Unit,
     onDiscardItem: (Long) -> Unit,
+    onAddToShopping: (() -> Unit)? = null,
     lotCallbacks: ItemLotCallbacks? = null,
     actionBusy: Boolean = false,
     quantityBusy: Boolean = false,
@@ -2417,6 +2423,30 @@ private fun FoodItemDetailSheetContent(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
+            }
+        }
+
+        // Phase 208: 다 먹기 전에도 장보기에 미리 넣는다(같은 이름이 이미 있으면 뷰모델이 알려 줌)
+        if (onAddToShopping != null) {
+            TextButton(
+                onClick = onAddToShopping,
+                enabled = !actionBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ShoppingCart,
+                    contentDescription = null,
+                    tint = FreshKitchenColors.Primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = DetailAddToShopping.LABEL,
+                    color = FreshKitchenColors.Primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
 

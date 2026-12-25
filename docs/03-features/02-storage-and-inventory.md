@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 208: 품목 상세 창에 `장보기에 추가`(남아 있는 품목도 미리 장보기에). Stitch 화면 `71ef5a5b488c4c16b022cacfecfdd94f` | `InventoryScreen.kt`, `MainActivity.kt` |
 | 2026-12-24 | Phase 200: `임박·만료 N` 칩의 숫자를 고른 장소·카테고리·검색 안의 개수로(눌렀을 때 보이는 줄 수와 같음) | `InventoryScreen.kt`, `Phase184Policies.kt` |
 | 2026-12-24 | Phase 188: 대기 품목이 남아 있을 때 새 AI 답은 확인 창을 거쳐 교체(Phase 187의 뒤에 잇기 취소), 이미 보낸 요청 표시는 20시간이 지났거나 대상 품목이 없으면 버림 | `AiItemImportSection.kt`, `Phase184Policies.kt` |
 | 2026-12-24 | Phase 187: AI 답에 `purchase_date`가 없으면 화면에서 고른 산 날짜로 계산, 대기열이 남아 있을 때 새 답은 뒤에 이음, 이미 보낸 품목은 같은 요청일 때만 그때 키로 다시 보냄, 다음 품목에 사진 키 재사용 안 함 | `AiItemImport.kt`, `AddItemDraftState.kt`, `Phase184Policies.kt` |

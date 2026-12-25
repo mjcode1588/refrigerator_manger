@@ -1067,6 +1067,7 @@ class MainActivity : ComponentActivity() {
                                                 vm.consumeItem(id, amount, remainingQuantity, note)
                                             },
                                             onDiscardItem = vm::discardItem,
+                                            onAddItemToShopping = { vm.addFoodItemToShopping(it) },
                                             onDeleteItem = vm::deleteItem,
                                             lotCallbacks = remember(vm, inFlightLotActions, saveState) {
                                                 ItemLotCallbacks(

@@ -2559,12 +2559,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: `test_backup_media.py` 7개, `test_check_backup.py` 1개 추가. 스크립트 `pytest` 79개. 운영에서는 다음 서버 배포로 VM 에 반영된 뒤 그날 밤 백업에서 처음 실행됨.
 - 남음: VM 밖 복사가 설정되지 않아 지금은 사진 묶음도 VM 안에만 있음(사용자 작업 필요).
 
+### Phase 208: 장보기 편의 기능 3가지 (Android, 새 기능)
+2026-12-25 사용자 요청("새 기능 추가도 좋아")으로 기존 코드·엔드포인트만으로 넣을 수 있는 작은 기능을 조사해 상위 3개를 구현. 서버 변경 없음.
+- [x] **화면 시안**: Stitch `장보기 (Shopping List) 탭`(화면 `e573edceb5ca4a2e8b11755dccf34e57`), `식재료 상세정보 - 달걀 (바텀시트)`(화면 `71ef5a5b488c4c16b022cacfecfdd94f`), 프로젝트 `14231993319818513329`
+- [x] **장보기 목록 공유**: 장보기 머리글의 공유 버튼(살 것이 있을 때만) → `장보기 (N개)` + `- 이름 수량 (메모)` 글을 카카오톡·문자 등으로 보냄(`ShoppingShareText`). 산 것은 담지 않음.
+- [x] **`이미 있어요` 안내**: 바로 추가 칸에 입력한 이름이 장보기에 이미 있으면 `이미 장보기에 있어요`, 냉장고에 있으면 `냉장고에 있어요 · 장소 · 수량 (외 N곳)`(`ShoppingAlreadyHave`). 이름이 정확히 같을 때만(등록 탭의 같은 품목 찾기와 같은 규칙). 추가는 그대로 할 수 있음.
+- [x] **상세 창 `장보기에 추가`**: 품목 상세 창의 `폐기`·`다 먹었어요` 위. 다 먹기 전에도 미리 장보기에 넣음(기존 `addFoodItemToShopping` — 같은 이름이 이미 있으면 알려 줌, 오프라인이면 막음).
+- [x] **테스트**: `Phase208PoliciesTest` 2개, `testDebugUnitTest` 1099개·`assembleDebug`. 실기기 확인 못 함.
+- 후보로 남김: 최근 다 먹은 것으로 다시 담기(칩), 활동 이력 `더 보기`, 월간 통계에서 폐기한 품목 보기.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 208 구현** — 장보기 목록 공유, 바로 추가의 `이미 있어요` 안내, 품목 상세 창 `장보기에 추가`. (`ShoppingListScreen.kt`, `InventoryScreen.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 207 구현** — 올린 사진(`media_data`)을 매일 DB 백업 뒤에 묶어 백업(바뀌었을 때만, 원격 `media/`), 복원 절차 문서. (`scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh`)
 - **2026-12-25**: **Phase 206 구현** — Caddyfile 검증을 전환 전으로 옮기고(실패하면 되돌림), 바뀜 여부를 떠 있는 Caddy 가 읽은 파일과 비교, 재시작 뒤 응답 확인 90초. (`.github/workflows/deploy-server.yml`)
 - **2026-12-24**: **Phase 205 구현** — 잘못된 Caddyfile 배포를 실패로 표시(검증 후 재시작), 백업 나이 점검의 하루 빠짐 누락, 빈 `OCI_APP_DIR`, 백업 로그 공개 출력, 알림 작업의 가구 재확인. (`deploy-server.yml`, `setup-oci-backup.yml`, `scripts/check_backup.sh`, `scripts/update_caddy.sh`, `ExpiryCheckWorker.kt`)

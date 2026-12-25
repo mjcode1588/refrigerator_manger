@@ -1,5 +1,10 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.ShoppingAlreadyHave
+import com.fridge.manager.ui.main.ShoppingShareText
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -338,6 +343,30 @@ fun ShoppingListScreen(
                             )
                         }
                     }
+                    // Phase 208: 살 것을 글로 공유(카카오톡·문자 등). 살 것이 있을 때만 보인다
+                    val shareText = remember(items) { ShoppingShareText.build(items) }
+                    if (shareText != null) {
+                        val shareContext = LocalContext.current
+                        IconButton(
+                            onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                runCatching {
+                                    shareContext.startActivity(
+                                        Intent.createChooser(send, ShoppingShareText.CHOOSER_TITLE),
+                                    )
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = ShoppingShareText.CONTENT_DESCRIPTION,
+                                tint = FreshKitchenColors.TextSecondary,
+                            )
+                        }
+                    }
                     IconButton(onClick = onRefresh) {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
@@ -470,6 +499,31 @@ fun ShoppingListScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Phase 208: 입력한 이름이 이미 장보기·냉장고에 있으면 알려 준다(추가는 그대로 할 수 있음)
+        val alreadyHaveHint = if (quickAddError == null) {
+            ShoppingAlreadyHave.hint(
+                input = quickInput,
+                unpurchasedNames = unpurchasedItems.map { it.name },
+                inStock = activeItems.map { it.name to SameItemMatcher.candidateLabel(it) },
+            )
+        } else {
+            null
+        }
+        if (alreadyHaveHint != null) {
+            item(key = "quick-add-already-have") {
+                Text(
+                    text = alreadyHaveHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextSecondary,
+                    modifier = Modifier
+                        .padding(top = SectionGap)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
         }
 
