@@ -99,6 +99,14 @@ async fn monthly_item_stats() {
     assert_eq!(s["consumption_rate_percent"], 50);
     assert_eq!(s["top_discarded_category"], "FRESH");
     assert_eq!(s["month"].as_str().unwrap().len(), 7);
+    // Phase 212: 폐기한 품목 이름도 같은 집계에서 나온다(최근에 등록한 것부터)
+    let names = s["discarded_items"].as_array().unwrap();
+    assert_eq!(names.len(), 2);
+    assert!(
+        names
+            .iter()
+            .all(|n| n["name"].is_string() && n["category"].is_string())
+    );
 
     let empty = app
         .get(
@@ -110,7 +118,8 @@ async fn monthly_item_stats() {
     assert_eq!(
         empty,
         json!({"month": "2001-01", "consumed_count": 0, "discarded_count": 0,
-               "consumption_rate_percent": null, "top_discarded_category": null})
+               "consumption_rate_percent": null, "top_discarded_category": null,
+               "discarded_items": []})
     );
     let bad = app
         .get(

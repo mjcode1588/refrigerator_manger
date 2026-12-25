@@ -1,5 +1,11 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.fridge.manager.ui.main.DiscardedNamesSummary
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -202,6 +208,39 @@ private fun MonthlyCounts(stats: MonthlyItemStats) {
                 fontWeight = FontWeight.Bold,
                 color = if (stats.discardedCount > 0) FreshKitchenColors.ExpiredText else FreshKitchenColors.TextPrimary,
             )
+        }
+    }
+    // Phase 212: 무엇을 버렸는지 — 달이 바뀌면 접는다
+    if (DiscardedNamesSummary.canShow(stats.discardedNames)) {
+        var expanded by rememberSaveable(stats.month) { mutableStateOf(false) }
+        TextButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text(
+                text = if (expanded) DiscardedNamesSummary.HIDE else DiscardedNamesSummary.SHOW,
+                color = FreshKitchenColors.Primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = DiscardedNamesSummary.TITLE,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FreshKitchenColors.TextMuted,
+                )
+                Text(
+                    text = DiscardedNamesSummary.lines(stats.discardedNames, stats.discardedCount).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FreshKitchenColors.TextPrimary,
+                )
+            }
         }
     }
 }

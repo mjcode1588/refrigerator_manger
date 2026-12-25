@@ -91,4 +91,14 @@ class Phase208PoliciesTest {
         assertEquals(BuyAgainChips.MAX, BuyAgainChips.pick(many, emptyList(), emptyList()).size)
         assertEquals(emptyList<BuyAgainEntry>(), BuyAgainChips.pick(listOf(BuyAgainEntry(" ", "기타", "개")), emptyList(), emptyList()))
     }
+
+    /** Phase 212 */
+    @Test
+    fun `discarded names are grouped and the remainder is counted`() {
+        assertEquals(listOf("두부 ×2", "우유"), DiscardedNamesSummary.lines(listOf("두부", "우유", " 두부 "), 3))
+        assertEquals(listOf("두부", "외 4건"), DiscardedNamesSummary.lines(listOf("두부"), 5))
+        assertEquals(emptyList<String>(), DiscardedNamesSummary.lines(emptyList(), 3))
+        assertEquals(false, DiscardedNamesSummary.canShow(listOf(" ")))
+        assertEquals(true, DiscardedNamesSummary.canShow(listOf("두부")))
+    }
 }

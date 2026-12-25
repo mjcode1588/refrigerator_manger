@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | Phase 212: 월간 통계 카드 `무엇을 버렸는지 보기`(그 달에 폐기한 품목 이름, 서버 `discarded_items`). Stitch 화면 `d145afe99cf3430299abd6080168be64` | `server/src/routes/items.rs`, `MonthlyReportCard.kt` |
 | 2026-12-25 | Phase 208: 품목 상세 창에 `장보기에 추가`(남아 있는 품목도 미리 장보기에). Stitch 화면 `71ef5a5b488c4c16b022cacfecfdd94f` | `InventoryScreen.kt`, `MainActivity.kt` |
 | 2026-12-24 | Phase 200: `임박·만료 N` 칩의 숫자를 고른 장소·카테고리·검색 안의 개수로(눌렀을 때 보이는 줄 수와 같음) | `InventoryScreen.kt`, `Phase184Policies.kt` |
 | 2026-12-24 | Phase 188: 대기 품목이 남아 있을 때 새 AI 답은 확인 창을 거쳐 교체(Phase 187의 뒤에 잇기 취소), 이미 보낸 요청 표시는 20시간이 지났거나 대상 품목이 없으면 버림 | `AiItemImportSection.kt`, `Phase184Policies.kt` |

@@ -727,6 +727,14 @@ data class MonthlyItemStatsDto(
     @SerialName("discarded_count") val discardedCount: Int,
     @SerialName("consumption_rate_percent") val consumptionRatePercent: Int? = null,
     @SerialName("top_discarded_category") val topDiscardedCategory: String? = null,
+    // Phase 212: 그 달에 폐기한 품목(최근 순, 서버가 최대 30개). 예전 서버는 보내지 않는다
+    @SerialName("discarded_items") val discardedItems: List<DiscardedItemNameDto> = emptyList(),
+)
+
+@Serializable
+data class DiscardedItemNameDto(
+    val name: String,
+    val category: String = "",
 )
 
 @Serializable

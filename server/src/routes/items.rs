@@ -583,7 +583,18 @@ pub struct MonthlyItemStatsResponse {
     pub discarded_count: i64,
     pub consumption_rate_percent: Option<i64>,
     pub top_discarded_category: Option<String>,
+    /// Phase 212: 그 달에 폐기한 품목(최근 순, 최대 [`DISCARDED_NAMES_LIMIT`]개). `discarded_count` 와 같은 집계에서 나온다.
+    pub discarded_items: Vec<DiscardedItemName>,
 }
+
+#[derive(Debug, Serialize)]
+pub struct DiscardedItemName {
+    pub name: String,
+    pub category: String,
+}
+
+/// Phase 212: 통계 카드에 보여 줄 폐기 품목 이름 상한.
+const DISCARDED_NAMES_LIMIT: usize = 30;
 
 async fn get_monthly_item_stats(
     State(state): State<AppState>,
@@ -651,7 +662,7 @@ async fn get_monthly_item_stats(
     let mut tx = state.db.begin().await?;
     let rows = tx
         .fetch_all(
-            "SELECT status, category FROM items WHERE household_id = $1 \
+            "SELECT status, category, name FROM items WHERE household_id = $1 \
              AND status IN ('CONSUMED', 'DISCARDED') \
              AND COALESCE(finished_at, updated_at) >= $2 AND COALESCE(finished_at, updated_at) < $3 ORDER BY id",
             params![member.household_id, start_utc, end_utc],
@@ -661,14 +672,23 @@ async fn get_monthly_item_stats(
 
     let mut consumed = 0i64;
     let mut discarded_cats: Vec<String> = Vec::new();
+    let mut discarded_items: Vec<DiscardedItemName> = Vec::new();
     for r in &rows {
         let st: String = r.get("status")?;
         if st == "CONSUMED" {
             consumed += 1;
         } else if st == "DISCARDED" {
-            discarded_cats.push(r.get("category")?);
+            let category: String = r.get("category")?;
+            discarded_items.push(DiscardedItemName {
+                name: r.get("name")?,
+                category: category.clone(),
+            });
+            discarded_cats.push(category);
         }
     }
+    // 조회는 id 순(먼저 등록한 것부터) — 최근에 등록한 것부터 보여 주고 상한까지만
+    discarded_items.reverse();
+    discarded_items.truncate(DISCARDED_NAMES_LIMIT);
     let discarded = discarded_cats.len() as i64;
     let total = consumed + discarded;
     // Python round() 은 banker's rounding
@@ -694,6 +714,7 @@ async fn get_monthly_item_stats(
         discarded_count: discarded,
         consumption_rate_percent: rate,
         top_discarded_category: top.map(|(k, _)| k),
+        discarded_items,
     }))
 }
 

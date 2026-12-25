@@ -2599,12 +2599,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 추가는 상세 창 `장보기에 추가`와 같은 경로(한 번에 하나, 같은 이름 확인, 오프라인 차단).
 - [x] **테스트**: `Phase208PoliciesTest` 1개 추가, `testDebugUnitTest` 1103개·`assembleDebug`. 실기기 확인 못 함.
 
+### Phase 212: 월간 통계에서 폐기한 품목 보기 (서버·Android, 새 기능)
+2026-12-25 Phase 208 후보. `폐기 3건`이 "무엇을 버렸는지"로 이어져야 사는 습관이 바뀜.
+- [x] **화면 시안**: Stitch `설정 - 월간 리포트 및 폐기 내역 (확장)`(프로젝트 `14231993319818513329`, 화면 `d145afe99cf3430299abd6080168be64`)
+- [x] **서버: 통계 응답에 `discarded_items` 추가**
+  - 결과: `GET /households/{id}/items/stats` 가 건수를 세는 같은 조회에서 폐기한 품목의 이름·카테고리를 함께 돌려줌(최근에 등록한 것부터 최대 30개). 목록 API 를 따로 받아 기기에서 달을 나누면 건수와 어긋날 수 있어(`finished_at` 기준, KST 달 경계) 서버에서 같은 집계로 만듦. 필드 추가뿐이라 예전 앱은 영향 없음. 마이그레이션 없음.
+- [x] **Android: 통계 카드의 `무엇을 버렸는지 보기`**
+  - 결과: 폐기한 품목이 있을 때만 버튼이 보이고, 누르면 `폐기한 품목` 아래에 `두부 ×2 · 우유 · 상추`처럼 보여 줌(같은 이름은 묶음, 30개를 넘으면 `외 N건`). 달을 옮기면 접힘. 지난달도 같은 방식.
+- [x] **테스트**: 서버 SQLite 532·PostgreSQL 532(`inventory_hardening` 보강)·clippy(1.101 포함), Android `testDebugUnitTest` 1104개(1개 추가). 실기기 확인 못 함.
+- 그대로인 것: 묶음 일부만 폐기한 것은 통계에 세지 않음(기존 규칙, `06-item-lots.md`).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 212 구현** — 월간 통계 카드에서 폐기한 품목 보기(서버 통계 응답 `discarded_items`, 앱 `무엇을 버렸는지 보기`). (`server/src/routes/items.rs`, `MonthlyReportCard.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 211 구현** — 장보기 탭 `최근 다 먹은 것` 칩(눌러서 장보기에 다시 담기). (`ShoppingListScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 210 구현** — 사진 백업 보완(로컬 DB 없는 VM, 원격 `media/` 30일 보관 규칙·7일마다 다시 올리기, 목록 읽기 실패), 활동 이력의 빈 구간, `장보기에 추가` 중복. (`scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py`, `MainViewModel.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 209 구현** — 설정 탭 활동 이력 창의 `더 보기`(이전 기록 30건씩 이어 보기). (`FamilyAndSettingsScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Phase208Policies.kt`)

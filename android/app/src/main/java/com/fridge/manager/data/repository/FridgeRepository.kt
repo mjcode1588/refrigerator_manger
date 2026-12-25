@@ -1520,6 +1520,7 @@ class FridgeRepository @Inject constructor(
             discardedCount = dto.discardedCount,
             consumptionRatePercent = dto.consumptionRatePercent,
             topDiscardedCategory = dto.topDiscardedCategory,
+            discardedNames = dto.discardedItems.map { it.name },
         )
     }
 

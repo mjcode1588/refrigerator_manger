@@ -339,6 +339,8 @@ data class MonthlyItemStats(
     val discardedCount: Int,
     val consumptionRatePercent: Int?,
     val topDiscardedCategory: String?,
+    // Phase 212: 그 달에 폐기한 품목 이름(최근 순)
+    val discardedNames: List<String> = emptyList(),
 )
 
 data class FeatureRequestItem(

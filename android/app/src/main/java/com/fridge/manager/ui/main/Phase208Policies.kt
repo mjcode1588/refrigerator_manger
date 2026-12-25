@@ -115,3 +115,24 @@ object BuyAgainChips {
 
     fun chipDescription(name: String): String = "$name 장보기에 추가"
 }
+
+/**
+ * Phase 212: 월간 통계 카드의 `폐기 N건`을 누르면 무엇을 버렸는지 보여 준다.
+ * 같은 이름은 `이름 ×N` 으로 묶고(처음 나온 순서 = 최근 순), 서버가 준 것보다 건수가 많으면 `외 N건`.
+ */
+object DiscardedNamesSummary {
+    const val SHOW = "무엇을 버렸는지 보기"
+    const val HIDE = "접기"
+    const val TITLE = "폐기한 품목"
+
+    fun canShow(names: List<String>): Boolean = names.any { it.isNotBlank() }
+
+    fun lines(names: List<String>, discardedCount: Int): List<String> {
+        val counts = LinkedHashMap<String, Int>()
+        names.map { it.trim() }.filter { it.isNotEmpty() }.forEach { counts[it] = (counts[it] ?: 0) + 1 }
+        val out = counts.map { (name, n) -> if (n > 1) "$name ×$n" else name }.toMutableList()
+        val missing = discardedCount - counts.values.sum()
+        if (out.isNotEmpty() && missing > 0) out.add("외 ${missing}건")
+        return out
+    }
+}
