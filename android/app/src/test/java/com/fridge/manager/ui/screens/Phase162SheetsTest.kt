@@ -186,7 +186,8 @@ class Phase162SheetsTest(private val fontScale: Float) {
                     remainingToday = 2,
                 ),
                 activeItems = menuItems,
-                onGenerate = { servings, cook, _, expiring, _, _, _, _, fridgeOnly, _ ->
+                // Phase 226: 11번째 인자(이번만 뺄 재료) 추가
+                onGenerate = { servings, cook, _, expiring, _, _, _, _, fridgeOnly, _, _ ->
                     onGenerate(GenerateCall(servings, cook, expiring, fridgeOnly))
                 },
                 onAddMissingToShopping = { _, _, _, _ -> },

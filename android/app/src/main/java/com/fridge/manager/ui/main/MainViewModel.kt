@@ -3459,6 +3459,8 @@ class MainViewModel @Inject constructor(
         selectedItemIds: List<Long> = emptyList(),
         fridgeOnly: Boolean = false,
         providerPreference: AiProviderPreference? = null,
+        // Phase 226: 이번 추천에만 뺄 재료(`exclude_ingredients`) — 화면 `onGenerate` 의 11번째 인자
+        excludeIngredients: List<String> = emptyList(),
         resumeOnly: Boolean = false,
     ) {
         if (_isGeneratingMenu.value) return
@@ -3510,6 +3512,8 @@ class MainViewModel @Inject constructor(
                         servings = servings,
                         maxCookMinutes = maxCookMinutes,
                         stylePreference = stylePreference?.trim()?.takeIf { it.isNotEmpty() },
+                        // Phase 226: 이번만 뺄 재료 — 비어 있으면 기본값(빈 목록)이라 요청 본문에 실리지 않는다
+                        excludeIngredients = ExcludeOnceIngredients.sanitize(excludeIngredients),
                         prioritizeExpiring = prioritizeExpiring,
                         selectedItemIds = sanitizedSelectedIds,
                         fridgeOnly = fridgeOnly,

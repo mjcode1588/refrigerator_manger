@@ -47,6 +47,9 @@ pub const IDEMPOTENT_ROUTES: &[&str] = &[
     "/households/{household_id}/items/{item_id}/lots/{lot_id}/open",
     // Phase 154: 되돌리기 (응답이 사라져 다시 보내도 같은 결과)
     "/households/{household_id}/items/{item_id}/restore",
+    // Phase 226: 소비 (응답이 사라져 다시 보내도 `amount` 가 한 번만 빠진다)
+    "/households/{household_id}/items/{item_id}/consume",
+    "/households/{household_id}/items/{item_id}/lots/{lot_id}/consume",
     "/households/{household_id}/shopping-items",
     "/households/{household_id}/locations",
     // Phase 145: `요리했어요` 기록 (같은 날 같은 메뉴는 서버도 한 번만 넣는다)

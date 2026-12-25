@@ -1,6 +1,12 @@
 package com.fridge.manager.ui.screens
 
 import com.fridge.manager.ui.main.MenuServingsOptions
+// Phase 226: 이번만 뺄 재료
+import com.fridge.manager.ui.main.ExcludeOnceIngredients
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AssistChip
 import kotlinx.coroutines.launch
@@ -200,6 +206,8 @@ fun TodayMenuScreen(
         selectedItemIds: List<Long>,
         fridgeOnly: Boolean,
         providerPreference: AiProviderPreference?,
+        // Phase 226: 이번 추천에만 뺄 재료(없으면 빈 목록)
+        excludeIngredients: List<String>,
     ) -> Unit,
     // Phase 72: 성공하면 세 번째 인자(onAdded)를 불러 선택을 비운다
     // Phase 143: 두 번째 인자는 메뉴 이름(장보기 메모 `된장찌개용 · 200g · …`)
@@ -275,6 +283,8 @@ fun TodayMenuScreen(
     val selectedItemIds = householdInputs.selectedItemIds
     val selectedRecommendationId = householdInputs.selectedRecommendationId
     val regionInput = householdInputs.regionInput
+    // Phase 226: 이번만 뺄 재료(가구별 입력 — 가구를 바꾸면 비워진다)
+    val excludeIngredients = householdInputs.excludeIngredients
     var fridgeOnly by rememberSaveable { mutableStateOf(false) }
     var showIngredientPicker by rememberSaveable { mutableStateOf(false) }
     var playingVideo by remember { mutableStateOf<Pair<String, String?>?>(null) }
@@ -415,6 +425,8 @@ fun TodayMenuScreen(
             TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeItems),
             fridgeOnlyOverride,
             preferenceOverride,
+            // Phase 226: 이번만 뺄 재료
+            ExcludeOnceIngredients.sanitize(excludeIngredients),
         )
     }
 
@@ -527,6 +539,8 @@ fun TodayMenuScreen(
                 stylePreference = stylePreference,
                 selectedCount = selectedItems.size,
                 fridgeOnly = fridgeOnly,
+                // Phase 226: `N개 빼고`
+                excludeCount = excludeIngredients.size,
             )
             val conditionEditable = !AI_MENU_TEMPORARILY_DISABLED && !isDailyLimitReached && !isGenerating
             Surface(
@@ -1238,6 +1252,112 @@ fun TodayMenuScreen(
                         contentDescription = null,
                         tint = FreshKitchenColors.TextMuted,
                         modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                // Phase 226: 이번만 뺄 재료 — 이번 추천 요청에만 보내는 제외 재료(가구에 저장하지 않음)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    var excludeDraft by rememberSaveable(currentHouseholdId) { mutableStateOf("") }
+                    val canAddExclude = ExcludeOnceIngredients.canAdd(excludeIngredients.size)
+                    val addExcludeDraft = {
+                        val typed = excludeDraft
+                        if (typed.isNotBlank()) {
+                            updateHouseholdInputs {
+                                it.copy(excludeIngredients = ExcludeOnceIngredients.add(it.excludeIngredients, typed))
+                            }
+                        }
+                        excludeDraft = ""
+                    }
+                    Text(
+                        text = ExcludeOnceIngredients.TITLE,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FreshKitchenColors.TextMuted,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = excludeDraft,
+                            onValueChange = { excludeDraft = it },
+                            placeholder = { Text(ExcludeOnceIngredients.PLACEHOLDER) },
+                            singleLine = true,
+                            enabled = canAddExclude,
+                            shape = FreshKitchenShapes.Control,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addExcludeDraft() }),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { contentDescription = ExcludeOnceIngredients.TITLE },
+                        )
+                        OutlinedButton(
+                            onClick = { addExcludeDraft() },
+                            enabled = canAddExclude && excludeDraft.isNotBlank(),
+                            shape = FreshKitchenShapes.Control,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(ExcludeOnceIngredients.ADD_LABEL)
+                        }
+                    }
+                    if (excludeIngredients.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            excludeIngredients.forEach { name ->
+                                key(name) {
+                                    Surface(
+                                        shape = FreshKitchenShapes.Control,
+                                        color = FreshKitchenColors.SurfaceSubtle,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = FreshKitchenColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(FreshKitchenShapes.Control)
+                                                    .clickable(role = Role.Button) {
+                                                        updateHouseholdInputs {
+                                                            it.copy(
+                                                                excludeIngredients =
+                                                                    ExcludeOnceIngredients.remove(it.excludeIngredients, name),
+                                                            )
+                                                        }
+                                                    }
+                                                    .size(48.dp)
+                                                    .semantics {
+                                                        contentDescription = ExcludeOnceIngredients.removeDescription(name)
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = null,
+                                                    tint = FreshKitchenColors.TextSecondary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = ExcludeOnceIngredients.helperText(excludeIngredients.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextMuted,
                     )
                 }
 

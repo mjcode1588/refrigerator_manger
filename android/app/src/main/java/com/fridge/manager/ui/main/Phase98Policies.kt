@@ -19,6 +19,8 @@ data class TodayMenuHouseholdInputs(
     val selectedRecommendationId: Long? = null,
     val regionInput: String = "",
     val regionEdited: Boolean = false,
+    // Phase 226: 이번 추천에만 뺄 재료(가구별 — 가구를 바꾸면 비운다)
+    val excludeIngredients: List<String> = emptyList(),
 ) {
     companion object {
         /** 처음 화면을 열 때(복원할 값이 없을 때)의 값. */
@@ -68,6 +70,8 @@ data class TodayMenuHouseholdInputs(
         private const val KEY_RECOMMENDATION = "recommendation"
         private const val KEY_REGION = "region"
         private const val KEY_REGION_EDITED = "regionEdited"
+        // Phase 226: 이번만 뺄 재료(예전에 저장한 값에는 키가 없어 빈 목록으로 복원)
+        private const val KEY_EXCLUDE = "exclude"
 
         /** `rememberSaveable` 저장 변환. 없는 번호는 키를 빼서 `null` 로 복원한다. */
         val Saver: Saver<TodayMenuHouseholdInputs, Bundle> = Saver(
@@ -78,6 +82,8 @@ data class TodayMenuHouseholdInputs(
                     value.selectedRecommendationId?.let { putLong(KEY_RECOMMENDATION, it) }
                     putString(KEY_REGION, value.regionInput)
                     putBoolean(KEY_REGION_EDITED, value.regionEdited)
+                    // Phase 226: 이번만 뺄 재료
+                    putStringArrayList(KEY_EXCLUDE, ArrayList(value.excludeIngredients))
                 }
             },
             restore = { bundle ->
@@ -88,6 +94,8 @@ data class TodayMenuHouseholdInputs(
                         if (bundle.containsKey(KEY_RECOMMENDATION)) bundle.getLong(KEY_RECOMMENDATION) else null,
                     regionInput = bundle.getString(KEY_REGION).orEmpty(),
                     regionEdited = bundle.getBoolean(KEY_REGION_EDITED, false),
+                    // Phase 226: 키가 없으면(예전 저장 값) 빈 목록
+                    excludeIngredients = bundle.getStringArrayList(KEY_EXCLUDE)?.toList().orEmpty(),
                 )
             },
         )

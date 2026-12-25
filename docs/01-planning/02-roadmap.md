@@ -2744,12 +2744,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite 536·PostgreSQL 536·clippy, 워커 `pytest` 529개·`ruff`
 - 그대로 둔 것: 워커가 돌려준 메뉴가 서버 검증에서 모두 빠지는 경우는 여전히 "찾지 못했어요"(빠른 경로로 넘기려면 안내·경로 기록을 뒤로 미뤄야 함), 공백뿐인 제목을 서버는 받아들임(예전과 같음).
 
+### Phase 226: AI 메뉴 `이번만 뺄 재료`, 서버 보완 3건 (Android·서버)
+2026-12-25 세 번째 조사의 1순위 기능과 서버 2차 점검의 남은 항목. 앱과 서버를 에이전트 둘이 동시에 구현.
+- [x] **화면 시안**: Stitch `오늘 메뉴 - 추천 조건 설정 (바텀시트)`(프로젝트 `14231993319818513329`, 화면 `b19cbfd5bf054946aa6527a40bc1c4d7`)
+- [x] **`이번만 뺄 재료` (Android)**: 추천 조건 창의 `못 먹는 재료` 아래. `두부, 버섯`처럼 적어 추가하면 이번 추천에서만 뺌
+  - 결과: 서버는 이미 요청의 `exclude_ingredients`(20개·각 50자)를 받아 가구의 못 먹는 재료와 합쳐 적용하는데 앱이 보내지 않았음. 입력은 쉼표·줄바꿈으로 나누고, 같은 이름(대소문자 무시)은 한 번만, 20개까지(`ExcludeOnceIngredients`). 칩으로 보이고 눌러서 취소. 조건 요약에 `N개 빼고`. 가구별로 따로 기억하고 가구를 바꾸면 비움. 뺄 재료가 없으면 요청 형식은 예전과 같음.
+- [x] **월간 통계를 DB 에서 집계 (서버)**: 그 달에 끝난 품목을 전부 읽어 메모리에서 세었음(끝난 품목은 지우지 않아 계속 늘어남). `GROUP BY` 로 세고 폐기한 품목 이름은 30개만 따로 조회. 응답은 예전과 같음(가장 많이 버린 카테고리의 동률 규칙 포함).
+- [x] **활동 기록 품목 조회용 색인 (서버, 마이그레이션 `0021_add_activity_entity_ix`)**: `이 품목 기록`과 되돌리기가 쓰는 조건(`household_id, entity_type, entity_id, id`)에 색인이 없어 가구의 기록 전체를 거슬러 읽었음. 색인 추가뿐이라 데이터는 바뀌지 않음.
+- [x] **소비 요청의 중복 방지 키 (서버)**: `…/items/{id}/consume`·`…/lots/{id}/consume` 를 중복 방지 키 대상에 추가. 같은 키로 다시 보내면 저장된 응답을 돌려주고 수량은 한 번만 빠짐. 키가 없으면 예전과 같음.
+  - 남음: 앱이 소비 요청에 키를 보내도록 하는 일(지금은 앱이 소비의 `다시 시도`를 제공하지 않아 두 번 빠지지 않음).
+- [x] **테스트**: Android `testDebugUnitTest` 1124개(10개 추가), 서버 SQLite 541·PostgreSQL 541(5개 추가)·clippy(1.101 포함). 실기기·실제 AI 호출로는 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 226 구현** — AI 메뉴 `이번만 뺄 재료`(앱이 `exclude_ingredients` 전송), 서버 월간 통계 DB 집계, 활동 기록 색인(마이그레이션 0021), 소비 요청 중복 방지 키. (`TodayMenuScreen.kt`, `Phase226Policies.kt`, `server/src/routes/items.rs`, `idempotency.rs`, `migrations/*/0021_add_activity_entity_ix.sql`)
 - **2026-12-25**: **Phase 225 구현** — Phase 223 재검토 보완(검색을 건너뛰는 날의 다시 만들기 기준, 조리 시간 참·거짓 처리). (`legacy/fastapi-server/app/services/menu_agent.py`, `server/src/ai/schema.rs`)
 - **2026-12-25**: **Phase 223~224 구현** — AI 추천: 같은 웹 검색 반복 제거, 값 하나가 범위를 벗어나도 추천을 살림, 지시 모순 수정, 메뉴 0개일 때 빠른 경로로. Phase 222 재검토 보완(구성원 오류 순서, 평소 글씨 모양 유지). (`legacy/fastapi-server/app/services/menu_agent.py`, `app/schemas/menu_recommendation.py`, `server/src/ai/schema.rs`, `agent.rs`, `server/src/routes/households.rs`, Android 화면 3개)
 - **2026-12-25**: **Phase 222 구현** — 큰 글씨에서 닿을 수 없거나 잘리던 곳과 화면 읽기 보완(알림 설정 창 스크롤, 재료 고르기·옮기기 창·등록 화면·가입 화면 등), 서버 완료 비우기 잠금 순서·가구당 구성원 30명 상한. (`android/.../ui/screens/*.kt` 11개, `server/src/routes/shopping_items.rs`, `households.rs`)

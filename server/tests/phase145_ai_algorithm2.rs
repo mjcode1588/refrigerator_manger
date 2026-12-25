@@ -660,6 +660,7 @@ async fn migration_0019_creates_tables_and_indexes() {
     tx.commit().await.unwrap();
     assert_eq!(
         fridge_server::db::migrate::head_revision(),
-        "0020_add_menu_feedback"
+        // Phase 226: 0021 활동 기록 품목별 인덱스
+        "0021_add_activity_entity_ix"
     );
 }

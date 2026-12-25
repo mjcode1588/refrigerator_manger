@@ -82,6 +82,23 @@ class TodayMenuSummaryLogicTest {
         )
     }
 
+    // Phase 226: 이번만 뺄 재료가 있으면 끝에 `N개 빼고`
+    @Test
+    fun conditionSummary_appendsExcludeCount() {
+        assertEquals(
+            "2인분 · 30분 이내 · 임박 재료 우선 · 2개 빼고",
+            TodayMenuLogic.conditionSummary(2, 30, true, "", 0, false, excludeCount = 2),
+        )
+        assertEquals(
+            "4인분 · 시간 제한 없음 · 주재료 3개 · 냉장고 재료만 · 얼큰한 국물 · 1개 빼고",
+            TodayMenuLogic.conditionSummary(4, null, false, "  얼큰한 국물 ", 3, true, excludeCount = 1),
+        )
+        assertEquals(
+            "2인분 · 30분 이내 · 임박 재료 우선",
+            TodayMenuLogic.conditionSummary(2, 30, true, "", 0, false, excludeCount = 0),
+        )
+    }
+
     @Test
     fun recommendationTimeLabel_todayYesterdayAndOlder_inKst() {
         // 2026-12-14 20:00 KST

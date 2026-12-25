@@ -594,7 +594,7 @@ pub struct DiscardedItemName {
 }
 
 /// Phase 212: 통계 카드에 보여 줄 폐기 품목 이름 상한.
-const DISCARDED_NAMES_LIMIT: usize = 30;
+const DISCARDED_NAMES_LIMIT: i64 = 30;
 
 async fn get_monthly_item_stats(
     State(state): State<AppState>,
@@ -659,61 +659,70 @@ async fn get_monthly_item_stats(
     let start_utc = kst_midnight(year, mon)?;
     let end_utc = kst_midnight(ny, nm)?;
 
+    // Phase 226: 끝난 품목은 지워지지 않아 한 달치를 모두 읽어 메모리에서 세면 끝없이 커진다.
+    // 개수·최다 폐기 카테고리는 DB 에서 묶어 세고, 이름은 최근 등록 순으로 상한까지만 따로 읽는다.
     let mut tx = state.db.begin().await?;
-    let rows = tx
+    let groups = tx
         .fetch_all(
-            "SELECT status, category, name FROM items WHERE household_id = $1 \
+            "SELECT status, category, COUNT(*) AS n, MIN(id) AS first_id FROM items WHERE household_id = $1 \
              AND status IN ('CONSUMED', 'DISCARDED') \
-             AND COALESCE(finished_at, updated_at) >= $2 AND COALESCE(finished_at, updated_at) < $3 ORDER BY id",
+             AND COALESCE(finished_at, updated_at) >= $2 AND COALESCE(finished_at, updated_at) < $3 \
+             GROUP BY status, category",
             params![member.household_id, start_utc, end_utc],
+        )
+        .await?;
+    let name_rows = tx
+        .fetch_all(
+            "SELECT name, category FROM items WHERE household_id = $1 \
+             AND status = 'DISCARDED' \
+             AND COALESCE(finished_at, updated_at) >= $2 AND COALESCE(finished_at, updated_at) < $3 \
+             ORDER BY id DESC LIMIT $4",
+            params![
+                member.household_id,
+                start_utc,
+                end_utc,
+                DISCARDED_NAMES_LIMIT
+            ],
         )
         .await?;
     tx.commit().await?;
 
     let mut consumed = 0i64;
-    let mut discarded_cats: Vec<String> = Vec::new();
-    let mut discarded_items: Vec<DiscardedItemName> = Vec::new();
-    for r in &rows {
+    let mut discarded = 0i64;
+    // Counter.most_common(1): 최빈값, 동률이면 먼저 등장한 값(= 첫 품목 id 가 가장 작은 카테고리)
+    let mut top: Option<(String, i64, i64)> = None;
+    for r in &groups {
         let st: String = r.get("status")?;
+        let n: i64 = r.get("n")?;
         if st == "CONSUMED" {
-            consumed += 1;
+            consumed += n;
         } else if st == "DISCARDED" {
-            let category: String = r.get("category")?;
-            discarded_items.push(DiscardedItemName {
-                name: r.get("name")?,
-                category: category.clone(),
-            });
-            discarded_cats.push(category);
+            discarded += n;
+            let first_id: i64 = r.get("first_id")?;
+            if top.as_ref().is_none_or(|(_, best, best_first)| {
+                n > *best || (n == *best && first_id < *best_first)
+            }) {
+                top = Some((r.get("category")?, n, first_id));
+            }
         }
     }
-    // 조회는 id 순(먼저 등록한 것부터) — 최근에 등록한 것부터 보여 주고 상한까지만
-    discarded_items.reverse();
-    discarded_items.truncate(DISCARDED_NAMES_LIMIT);
-    let discarded = discarded_cats.len() as i64;
+    let mut discarded_items: Vec<DiscardedItemName> = Vec::with_capacity(name_rows.len());
+    for r in &name_rows {
+        discarded_items.push(DiscardedItemName {
+            name: r.get("name")?,
+            category: r.get("category")?,
+        });
+    }
     let total = consumed + discarded;
     // Python round() 은 banker's rounding
     let rate =
         (total > 0).then(|| ((consumed as f64 / total as f64) * 100.0).round_ties_even() as i64);
-    // Counter.most_common(1): 최빈값, 동률이면 먼저 등장한 값
-    let mut counts: Vec<(String, usize)> = Vec::new();
-    for c in &discarded_cats {
-        match counts.iter_mut().find(|(k, _)| k == c) {
-            Some(e) => e.1 += 1,
-            None => counts.push((c.clone(), 1)),
-        }
-    }
-    let mut top: Option<(String, usize)> = None;
-    for (k, n) in counts {
-        if top.as_ref().is_none_or(|(_, best)| n > *best) {
-            top = Some((k, n));
-        }
-    }
     Ok(Json(MonthlyItemStatsResponse {
         month: target_month,
         consumed_count: consumed,
         discarded_count: discarded,
         consumption_rate_percent: rate,
-        top_discarded_category: top.map(|(k, _)| k),
+        top_discarded_category: top.map(|(k, _, _)| k),
         discarded_items,
     }))
 }

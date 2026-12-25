@@ -248,6 +248,8 @@ object TodayMenuLogic {
         stylePreference: String?,
         selectedCount: Int,
         fridgeOnly: Boolean,
+        // Phase 226: 이번만 뺄 재료 개수 — 1개 이상이면 끝에 `N개 빼고`
+        excludeCount: Int = 0,
     ): String = listOfNotNull(
         "${servings}인분",
         maxCookMinutes?.let { "${it}분 이내" } ?: "시간 제한 없음",
@@ -255,6 +257,7 @@ object TodayMenuLogic {
         "주재료 ${selectedCount}개".takeIf { selectedCount > 0 },
         "냉장고 재료만".takeIf { fridgeOnly },
         stylePreference?.trim()?.takeIf { it.isNotEmpty() },
+        "${excludeCount}개 빼고".takeIf { excludeCount > 0 },
     ).joinToString(" · ")
 
     /**
