@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,29 @@ from app.db.models import AiUsageLog
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 MIGRATION = SERVER_DIR / "alembic" / "versions" / "0011_add_ai_usage_logs.py"
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging() -> Iterator[None]:
+    """Phase 233: alembic/env.py 의 fileConfig 가 바꾼 로깅 설정을 테스트 뒤에 되돌린다.
+
+    fileConfig 는 이미 만들어진 로거(app.worker 등)를 모두 disabled 로 만들고 루트 핸들러·레벨을
+    바꾼다. 되돌리지 않으면 이 파일보다 늦게 실행되는 caplog 테스트가 로그를 받지 못해 실패한다
+    (지금은 이 파일이 CI 선택에서 맨 마지막이라 드러나지 않았을 뿐).
+    """
+    root = logging.getLogger()
+    loggers = [lg for lg in root.manager.loggerDict.values() if isinstance(lg, logging.Logger)]
+    disabled = {lg: lg.disabled for lg in loggers}
+    levels = {lg: lg.level for lg in loggers}
+    root_level, root_handlers = root.level, list(root.handlers)
+    yield
+    for lg in root.manager.loggerDict.values():
+        if isinstance(lg, logging.Logger):
+            lg.disabled = disabled.get(lg, False)
+            if lg in levels:
+                lg.setLevel(levels[lg])
+    root.setLevel(root_level)
+    root.handlers[:] = root_handlers
 
 
 def _alembic_config() -> Config:

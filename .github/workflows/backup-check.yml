@@ -4,6 +4,9 @@ name: Backup Check (daily)
 #   - 백업이 멈췄거나 손상됐으면 실패 → GitHub 가 저장소 소유자에게 메일로 알린다.
 #   - VM 밖 복사(OCI Object Storage)가 설정되지 않았으면 월요일과 수동 실행에서만 실패(주 1회 알림), 다른 날은 경고.
 # 실행 기록은 공개이므로 스크립트는 파일 이름·시간·크기만 출력한다.
+# Phase 233: 같은 접속으로 서비스가 살아 있는지도 확인한다 (scripts/check_health.sh, 읽기만 함):
+#   컨테이너(api·caddy·postgres) 실행 여부, Caddy 를 거친 API 응답, TLS 인증서 남은 기간, 루트 디스크 여유.
+#   배포가 없는 날에도 서비스가 죽으면 하루 안에 메일로 알 수 있다.
 
 permissions:
   contents: read
@@ -20,7 +23,7 @@ concurrency:
 
 jobs:
   check:
-    name: Check DB backups on the VM
+    name: Check DB backups and service health on the VM
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -72,6 +75,31 @@ jobs:
               ;;
             *)
               echo "::error::Could not check the backups (ssh or script error, exit $STATUS)."
+              exit 1
+              ;;
+          esac
+
+      # Phase 233: 백업 확인이 실패해도 서비스 확인은 한다 (둘 중 하나라도 문제면 작업은 실패)
+      - name: Check service health
+        if: ${{ !cancelled() }}
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
+        run: |
+          STATUS=0
+          # 백업 확인과 같은 방식: 이 저장소의 스크립트를 표준 입력으로 보낸다. Caddy 를 거친 응답 확인만
+          # VM 체크아웃의 scripts/update_caddy.sh --check-only 를 쓴다(배포 때와 같은 확인).
+          ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+            bash -s -- "${OCI_APP_DIR:-}" < scripts/check_health.sh || STATUS=$?
+          case "$STATUS" in
+            0) ;;
+            1)
+              echo "::error::The service needs attention; see the PROBLEM lines above."
+              exit 1
+              ;;
+            *)
+              echo "::error::Could not check the service (ssh or script error, exit $STATUS)."
               exit 1
               ;;
           esac

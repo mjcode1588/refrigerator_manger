@@ -363,6 +363,13 @@ bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull post
 - **VM 밖 복사를 설정하지 않았으면** 월요일과 수동 실행에서 실패합니다. 6.7절대로 설정하면 사라집니다.
 - VM에서 직접 볼 때: `bash scripts/check_backup.sh`
 
+### 6.15 서비스 상태 매일 확인 (Phase 233)
+`Backup Check (daily)` 워크플로가 백업 확인에 이어 `scripts/check_health.sh` 로 서비스 상태를 확인합니다(읽기만 함).
+
+- 확인: `api`·`caddy`(로컬 DB 를 쓰면 `postgres`) 컨테이너, Caddy 를 거친 API 응답, 인증서 남은 날(14일 이하면 문제), 루트 디스크 여유(기본 2GB — `MIN_FREE_MB`).
+- 문제가 있으면 그날 실행이 실패해 GitHub 가 메일로 알립니다. 실행 기록의 `PROBLEM:` 줄에 이유가 있습니다.
+- VM 에서 직접: `bash scripts/check_health.sh`
+
 ### 6.14 올린 사진 백업·복원 (Phase 207)
 매일 DB 백업 뒤에 `scripts/backup_media.sh`가 올린 품목 사진(`media_data` 볼륨)을 `~/fridge_backups/media_<UTC 시각>.tar.gz`로 묶습니다.
 
@@ -487,6 +494,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 233** — 6.15 서비스 상태 매일 확인(컨테이너·API 응답·인증서·디스크) | `scripts/check_health.sh`, `.github/workflows/backup-check.yml` |
 | 2026-12-25 | **Phase 210** — 6.14 사진 백업 보완: 로컬 DB 없는 VM 에서도 실행, 버킷 `media/` 30일 보관 규칙, 7일마다 다시 올리기 | `scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py` |
 | 2026-12-25 | **Phase 207** — 6.14 올린 사진 백업·복원(매일 DB 백업 뒤, 바뀌었을 때만 묶음·원격 `media/`) | `scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh` |
 | 2026-12-25 | **Phase 206** — 배포가 Caddyfile 을 무엇이든 띄우기 전에 검증(실패하면 이전 커밋으로 되돌림, 출력은 `~/fridge_deploy_logs/`), 바뀜 여부는 떠 있는 Caddy 가 읽은 파일과 비교 | `deploy-server.yml` |

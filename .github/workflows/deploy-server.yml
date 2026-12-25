@@ -103,16 +103,23 @@ jobs:
       - name: ruff
         run: uv run --frozen ruff check .
 
+      # Phase 233: 이름에 worker 가 든 파일만 고르던 선택(11개 파일·428개)이 tests/ai/ 전체와
+      # worker 가 이름에 없는 test_phase*.py 를 빼먹어, menu_agent.py 를 다루는 단위 테스트가 CI 에서
+      # 돌지 않았다. 로컬에서 돌리는 것과 같은 묶음(27개 파일·609개)을 그대로 실행한다.
+      # live_ai 표시 테스트는 tests/conftest.py 가 건너뛴다(네트워크·API 키 불필요).
+      # 나머지 tests/test_*.py 9개는 예전 FastAPI API 테스트라 여기서 돌리지 않는다.
       - name: pytest (AI worker)
         env:
           AI_MENU_MODE: stub
         run: |
-          mapfile -t WORKER_TESTS < <(find tests -type f -name 'test_*worker*.py' | sort)
-          if [ "${#WORKER_TESTS[@]}" -eq 0 ]; then
-            echo "No AI worker tests found (tests/**/test_*worker*.py)" >&2
+          shopt -s nullglob
+          PHASE_TESTS=(tests/test_phase*.py)
+          AI_TESTS=(tests/ai/test_*.py)
+          if [ "${#PHASE_TESTS[@]}" -eq 0 ] || [ "${#AI_TESTS[@]}" -eq 0 ] || [ ! -f tests/test_ai_worker.py ]; then
+            echo "AI worker tests are missing (tests/ai/test_*.py, tests/test_ai_worker.py, tests/test_phase*.py)" >&2
             exit 1
           fi
-          uv run --frozen pytest -q "${WORKER_TESTS[@]}"
+          uv run --frozen pytest -q tests/ai tests/test_ai_worker.py "${PHASE_TESTS[@]}"
 
   deploy:
     name: Build image & deploy to OCI Compute VM

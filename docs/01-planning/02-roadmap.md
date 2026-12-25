@@ -2812,12 +2812,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 함께 고친 문장은 `~어요`로(`…장보기 목록에 추가했어요.`).
 - [x] **테스트**: `Phase111ValidationErrorMessagesTest` 1개 추가, 문구를 확인하는 기존 테스트 5곳 수정. `testDebugUnitTest` 1149개.
 
+### Phase 233: CI 에서 빠져 있던 AI 테스트, 매일 서비스 상태 점검 (CI·운영)
+2026-12-25 네 번째 조사(운영 빈틈).
+- [x] **CI 가 AI 워커 테스트의 일부만 돌리던 문제**
+  - 결과: `deploy-server.yml` 의 워커 테스트가 이름에 `worker` 가 든 파일만 골라(11개 파일·428개) `tests/ai/` 전체와 나머지 `test_phase*.py` 가 CI 에서 돌지 않았음. 그중 3개 파일은 최근 Phase 에서 고친 것(`menu_agent.py` 를 다룸). 로컬에서 돌리는 것과 같은 묶음(27개 파일·609개)을 돌리도록 바꿈.
+  - 함께 찾은 것: 실행 순서를 뒤집으면 5개가 실패했음 — `test_phase24_migration.py` 가 돌리는 alembic 이 로그 설정을 바꿔 뒤에 오는 로그 확인 테스트를 깨뜨림(지금은 그 파일이 맨 뒤라 우연히 통과). 그 파일이 로그 설정을 되돌리도록 고침. 순서를 바꿔도 609개 통과.
+- [x] **매일 점검에 서비스 상태 추가(`scripts/check_health.sh`)**
+  - 결과: 매일 도는 점검이 백업만 봐서, 배포 사이에 서버가 내려가거나 인증서가 만료돼도 알 방법이 없었음. 같은 워크플로에 단계를 추가: 컨테이너(api·caddy, 로컬 DB 를 쓰면 postgres) 실행 여부, Caddy 를 거친 API 응답(배포 때와 같은 확인), 인증서 남은 날(14일 이하면 문제), 루트 디스크 여유(2GB 미만이면 문제). 읽기만 하고, 문제가 있으면 그날 워크플로가 실패해 GitHub 가 메일로 알림.
+  - AI 워커·감시기가 떠 있지 않은 것은 참고로만 표시.
+- [x] **테스트**: 스크립트 `pytest` 102개(20개 추가), 워커 609개(순서 반대로도), 워크플로 YAML 파싱
+- 확인 필요: `check_health.sh` 는 가짜 `docker`·`curl`·`openssl` 로만 돌려 봄. 운영에서의 첫 실행 결과를 확인해야 함(디스크 여유 기준 포함).
+- 남음: 예전 FastAPI API 테스트 9개 파일은 CI 밖(44개 통과, 1개는 없는 폴더를 찾아 실패 — 낡은 테스트), Android lint 를 CI 에서 돌리지 않음, 추천 기록(`menu_recommendations`)은 지우지 않아 계속 쌓임(가족 규모에서는 한 해 수 MB).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 233 구현** — CI 가 AI 워커 테스트 전체(609개)를 돌리게 함, 테스트 순서 의존 수정, 매일 점검에 서비스 상태 확인(`scripts/check_health.sh`: 컨테이너·API 응답·인증서·디스크). (`.github/workflows/deploy-server.yml`, `backup-check.yml`, `scripts/check_health.sh`)
 - **2026-12-25**: **Phase 232 구현** — 앱 문구 통일(장보기 목록, 활동 기록, 이름에 맞는 조사). (`MainViewModel.kt`, `ValidationErrorMessages.kt`, `MissingShoppingMessage.kt`, 화면 4개)
 - **2026-12-25**: **Phase 231 구현** — 장보기 바로 추가 칸에 여러 개(쉼표·줄바꿈으로 나눠 한 줄씩), AI 추천의 수식어 붙은 기본 양념 인식 넓힘·가격 조회 순서 문제. (`ShoppingListScreen.kt`, `Phase231Policies.kt`, `server/src/ai/agent.rs`, `ingredient_rules.json`(양쪽), `legacy/fastapi-server/app/services/ingredient_match.py`, `menu_graph.py`)
 - **2026-12-25**: **Phase 230 구현** — Phase 228 보완: AI가 가리킨 냉장고 품목은 `부족한 재료`로 옮기지 않음, 수식어가 붙은 기본 양념 인식, `http://` 레시피 주소는 https 로 바꿔 유지, 옮긴 재료에 검색 링크. (`server/src/ai/agent.rs`, `ingredient_match.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `ingredient_match.py`, `menu_agent.py`)
