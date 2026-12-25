@@ -152,6 +152,8 @@ jobs:
             chmod 644 ~/.ssh/known_hosts
             echo "SSH_STRICT_HOST_KEY=yes" >> "$GITHUB_ENV"
           else
+            # Phase 238: 비밀값이 없으면 처음 본 호스트 키를 그대로 믿는다(검증 없음). 배포는 계속하되 눈에 띄게 알린다.
+            echo "::warning title=SSH host key is not verified::Secret OCI_SSH_KNOWN_HOSTS is not set, so this run trusts whatever host key the VM address presents (StrictHostKeyChecking=accept-new). To pin it, run 'ssh-keyscan -t ed25519 HOST' (HOST = the VM address in secret OCI_HOST) from a trusted network, check the fingerprint against the VM console, and save the output line as the repository secret OCI_SSH_KNOWN_HOSTS."
             echo "SSH_STRICT_HOST_KEY=accept-new" >> "$GITHUB_ENV"
           fi
 
@@ -235,7 +237,8 @@ jobs:
           OCI_USER: ${{ secrets.OCI_USER }}
           OCI_APP_DIR: ${{ secrets.OCI_APP_DIR }}
         run: |
-          # Phase 106: 이미지 업로드(/tmp)·docker load(Docker 루트) 전에 여유 공간을 확인한다.
+          # Phase 106: 이미지 업로드·docker load(Docker 루트) 전에 여유 공간을 확인한다.
+          # Phase 238: 업로드 위치가 /tmp 에서 홈 아래 비공개 폴더로 바뀌어, /tmp 대신 홈의 여유 공간을 본다.
           # 모자라면 아무것도 바꾸기 전에(업로드·git reset·SWITCHED=1 전에) 실패로 끝낸다.
           ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
             bash -s -- 2048 <<'EOF'
@@ -245,7 +248,7 @@ jobs:
           if [ -z "$DOCKER_ROOT" ] || [ ! -e "$DOCKER_ROOT" ]; then DOCKER_ROOT=/var/lib/docker; fi
           if [ ! -e "$DOCKER_ROOT" ]; then DOCKER_ROOT=/; fi
           LOW=0
-          for dir in "$DOCKER_ROOT" /tmp; do
+          for dir in "$DOCKER_ROOT" "$HOME"; do
             AVAIL_MB=$(df -Pm "$dir" | awk 'NR == 2 { print $4 }')
             if ! printf '%s' "$AVAIL_MB" | grep -Eqx '[0-9]+'; then
               echo "::error::Could not read free disk space for $dir (df output: '${AVAIL_MB}')." >&2
@@ -253,30 +256,65 @@ jobs:
             fi
             echo "Free disk space on VM: $dir ${AVAIL_MB} MB (need ${MIN_FREE_MB} MB)"
             if [ "$AVAIL_MB" -lt "$MIN_FREE_MB" ]; then
-              echo "::error::Not enough disk space on the VM: $dir has ${AVAIL_MB} MB free, need at least ${MIN_FREE_MB} MB. Nothing was changed. Free space (e.g. 'docker image prune -f', 'docker builder prune -f', old files in /tmp) and re-run the deploy." >&2
+              echo "::error::Not enough disk space on the VM: $dir has ${AVAIL_MB} MB free, need at least ${MIN_FREE_MB} MB. Nothing was changed. Free space (e.g. 'docker image prune -f', 'docker builder prune -f', old files in the home directory) and re-run the deploy." >&2
               LOW=1
             fi
           done
           exit "$LOW"
           EOF
+          # Phase 238: 이미지를 누구나 쓸 수 있는 /tmp 의 정해진 이름(/tmp/fridge-server.tar.gz)에 올리지 않는다.
+          # VM 의 다른 사용자가 그 이름을 먼저 만들어 두거나 바꿔치기할 수 있다. 홈 아래에 이번 실행만 쓰는
+          # 비공개 폴더(700)를 만들어 그 안에 올리고, 이 단계가 어떻게 끝나든 지운다(아래 trap).
+          # 이전 실행이 중간에 끊겨 남은 폴더(2시간 넘은 것)는 여기서 함께 지운다. 같은 VM 작업은
+          # concurrency 그룹(oci-vm-ops)으로 한 번에 하나만 돌고 제한 시간이 40분이라 실행 중인 폴더는 지워지지 않는다.
+          REMOTE_DIR=$(ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+            bash -s <<'EOF'
+          set -euo pipefail
+          umask 077
+          find "$HOME" -maxdepth 1 -type d -name '.fridge_deploy.*' -mmin +120 -exec rm -rf -- {} + 2>/dev/null || true
+          mktemp -d "$HOME/.fridge_deploy.XXXXXX"
+          EOF
+          )
+          # 경로는 아래에서 scp 대상과 원격 명령에 쓰므로 안전한 글자만 받는다
+          # 문자열 전체가 한 줄의 경로여야 한다(grep -x 는 여러 줄 중 한 줄만 맞아도 통과)
+          DIR_RE='^/[A-Za-z0-9/._-]+/\.fridge_deploy\.[A-Za-z0-9]{6}$'
+          if ! [[ "$REMOTE_DIR" =~ $DIR_RE ]]; then
+            echo "::error::Could not create a private upload directory on the VM (unexpected mktemp output). Nothing was changed." >&2
+            exit 1
+          fi
+          cleanup_remote_dir() {
+            ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
+              "rm -rf -- '${REMOTE_DIR}'" </dev/null || true
+          }
+          trap cleanup_remote_dir EXIT
           scp -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" \
-            fridge-server.tar.gz "${OCI_USER}@${OCI_HOST}:/tmp/fridge-server.tar.gz"
+            fridge-server.tar.gz "${OCI_USER}@${OCI_HOST}:${REMOTE_DIR}/fridge-server.tar.gz"
           if [ "${PY_AI}" = "true" ]; then
             scp -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" \
-              fridge-ai-worker.tar.gz "${OCI_USER}@${OCI_HOST}:/tmp/fridge-ai-worker.tar.gz"
+              fridge-ai-worker.tar.gz "${OCI_USER}@${OCI_HOST}:${REMOTE_DIR}/fridge-ai-worker.tar.gz"
           fi
           # Phase 57: 이미지(github.sha 태그)와 같은 커밋의 compose·Caddyfile 을 쓰도록 워크플로 커밋을 넘긴다.
           ssh -i ~/.ssh/oci_key -o "StrictHostKeyChecking=${SSH_STRICT_HOST_KEY}" "${OCI_USER}@${OCI_HOST}" \
-            bash -s -- "${OCI_APP_DIR:--}" "${PY_AI}" "${GITHUB_SHA}" <<'EOF'
+            bash -s -- "${OCI_APP_DIR:--}" "${PY_AI}" "${GITHUB_SHA}" "${REMOTE_DIR}" <<'EOF'
           set -euo pipefail
           # Phase 205: ssh 는 빈 인자를 없애므로(뒤 인자가 앞으로 당겨짐) 비어 있으면 `-` 를 보낸다
           APP_DIR="${1:--}"
           [ "$APP_DIR" = "-" ] && APP_DIR="$HOME/refrigerator_manger"
           PY_AI="${2:-false}"
           DEPLOY_SHA="${3:-}"
+          # Phase 238: 이미지 파일을 올려 둔 비공개 폴더(홈 아래 .fridge_deploy.XXXXXX, 700). 지우기는 워크플로 쪽 trap 이 한다.
+          IMAGE_DIR="${4:-}"
           COMPOSE=server/compose.prod.yml
           if ! printf '%s' "$DEPLOY_SHA" | grep -Eqx '[0-9a-f]{40}'; then
             echo "::error::invalid deploy commit SHA: '$DEPLOY_SHA'" >&2
+            exit 1
+          fi
+          case "$IMAGE_DIR" in
+            "$HOME"/.fridge_deploy.??????) ;;
+            *) echo "::error::invalid image upload directory: '$IMAGE_DIR'" >&2; exit 1 ;;
+          esac
+          if [ -L "$IMAGE_DIR" ] || [ ! -d "$IMAGE_DIR" ] || [ ! -O "$IMAGE_DIR" ] || [ ! -f "$IMAGE_DIR/fridge-server.tar.gz" ]; then
+            echo "::error::image upload directory is missing or not ours: '$IMAGE_DIR'" >&2
             exit 1
           fi
           cd "$APP_DIR"
@@ -408,12 +446,12 @@ jobs:
             fi
           fi
 
-          gunzip -c /tmp/fridge-server.tar.gz | docker load
-          rm -f /tmp/fridge-server.tar.gz
+          gunzip -c "$IMAGE_DIR/fridge-server.tar.gz" | docker load
+          rm -f "$IMAGE_DIR/fridge-server.tar.gz"
 
           if [ "$PY_AI" = "true" ]; then
-            gunzip -c /tmp/fridge-ai-worker.tar.gz | docker load
-            rm -f /tmp/fridge-ai-worker.tar.gz
+            gunzip -c "$IMAGE_DIR/fridge-ai-worker.tar.gz" | docker load
+            rm -f "$IMAGE_DIR/fridge-ai-worker.tar.gz"
           else
             # py-ai 프로필을 끈 경우 이전에 떠 있던 워커 컨테이너 정리 (없으면 아무 일도 하지 않음)
             docker compose -f server/compose.prod.yml --profile py-ai rm -sf ai-worker </dev/null >/dev/null 2>&1 || true

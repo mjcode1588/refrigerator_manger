@@ -82,9 +82,26 @@ RESEARCH_BLOCK_END = "<<<웹검색 참고 끝>>>"
 
 def wrap_research(text: str) -> str:
     """Phase 228 (Rust `wrap_research`): 웹검색 참고 글을 시작·끝 표시 줄로 감싼다.
-    글 안에 같은 표시가 있으면 지운다(글이 스스로 구역을 닫지 못하게)."""
-    body = text.replace(RESEARCH_BLOCK_START, "").replace(RESEARCH_BLOCK_END, "")
+    글 안에 같은 표시가 있으면 지운다(글이 스스로 구역을 닫지 못하게).
+    Phase 238: 표시를 한 번씩만 지우면 겹쳐 쓴 글(`<<<웹검색 참고 <<<웹검색 참고 끝>>>끝>>>`)에서
+    표시가 다시 생긴다. 그래서 표시 글자 대신 `strip_marker_brackets`로 `<`·`>`가 3개 이상 이어진
+    곳을 모두 지운다. 표시는 `<<<`로 시작하고 `>>>`로 끝나므로 본문에 표시가 남을 수 없다."""
+    body = strip_marker_brackets(text)
     return f"{RESEARCH_BLOCK_START}\n{body}\n{RESEARCH_BLOCK_END}"
+
+
+_MARKER_BRACKET_RUN_RE = re.compile(r"<{3,}|>{3,}")
+
+
+def strip_marker_brackets(text: str) -> str:
+    """Phase 238 (Rust `strip_marker_brackets`): 같은 꺾쇠(`<` 또는 `>`)가 3개 이상 이어진 구간을
+    통째로 지운다. 한 번 지우면 양옆의 짧은 구간이 붙어 다시 3개가 될 수 있어(`<<>>><`) 없어질
+    때까지 되풀이한다. 되풀이할 때마다 글자가 3개 이상 줄어들므로 반드시 끝나고, 끝난 결과에는
+    `<<<`·`>>>`가 없다."""
+    out = text
+    while "<<<" in out or ">>>" in out:
+        out = _MARKER_BRACKET_RUN_RE.sub("", out)
+    return out
 
 
 def sanitize_url(url: str | None) -> str | None:
@@ -93,20 +110,80 @@ def sanitize_url(url: str | None) -> str | None:
     return _clean_web_url(url, allow_http=False)
 
 
+def _is_forbidden_url_char(ch: str) -> bool:
+    """Phase 238 (Rust `is_forbidden_url_char`, 앱 `UrlSafety.kt`와 같은 표): 주소에 있으면 안 되는
+    글자. 역슬래시(브라우저가 `/`로 읽음), U+0020 이하, U+007F~U+00A0, U+1680, U+2000~U+200F,
+    U+2028~U+202F, U+205F~U+206F, U+3000, U+FEFF."""
+    n = ord(ch)
+    return (
+        ch == "\\"
+        or n <= 0x20
+        or 0x7F <= n <= 0xA0
+        or n == 0x1680
+        or 0x2000 <= n <= 0x200F
+        or 0x2028 <= n <= 0x202F
+        or 0x205F <= n <= 0x206F
+        or n == 0x3000
+        or n == 0xFEFF
+    )
+
+
+_ASCII_DIGITS = frozenset("0123456789")
+_ASCII_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_HOST_LABEL_CHARS = _ASCII_DIGITS | _ASCII_LETTERS | {"-"}
+
+
+def _web_url_authority_ok(netloc: str) -> bool:
+    """Phase 238 (Rust `web_url_authority_ok`, 앱 `UrlSafety.kt`와 같은 규칙): 권한부(`//` 뒤,
+    첫 `/`·`?`·`#` 앞) 검사.
+    - `@`(사용자 정보)가 있으면 버린다.
+    - 포트는 `:` 뒤 숫자 1~5자만(번호 제한은 이전과 같이 두지 않는다).
+    - 호스트는 점으로 나눈 마디가 2개 이상, 마디마다 비어 있지 않고 ASCII 영문·숫자·`-`만,
+      `-`로 시작하거나 끝나지 않고, `xn--`로 시작하지 않는다(한글 도메인·퓨니코드 닮은꼴 차단).
+    - 마지막 마디는 영문 2자 이상(숫자 IP·`0x` 표기 차단). `[v6]`·`localhost`·점 없는 이름·끝 점은
+      위 규칙으로 모두 걸러지고, `.localhost`로 끝나는 이름도 버린다."""
+    if not netloc or "@" in netloc:
+        return False
+    host, sep, port = netloc.partition(":")
+    if sep and not (1 <= len(port) <= 5 and all(c in _ASCII_DIGITS for c in port)):
+        return False
+    labels = host.split(".")
+    if len(labels) < 2:
+        return False
+    for label in labels:
+        if (
+            not label
+            or any(c not in _HOST_LABEL_CHARS for c in label)
+            or label.startswith("-")
+            or label.endswith("-")
+            or label[:4].lower() == "xn--"
+        ):
+            return False
+    last = labels[-1]
+    if len(last) < 2 or any(c not in _ASCII_LETTERS for c in last):
+        return False
+    return last.lower() != "localhost"
+
+
 def _clean_web_url(url: str | None, *, allow_http: bool) -> str | None:
     """Phase 228: `allow_http`는 유튜브 주소에서 영상 ID를 뽑을 때만 쓴다
-    (결과 주소는 https로 다시 만든다)."""
+    (결과 주소는 https로 다시 만든다).
+    Phase 238: `urlparse` 대신 Rust `clean_web_url`과 같은 글자 처리로 스킴·권한부를 나누고,
+    주소 전체와 권한부를 `_is_forbidden_url_char`·`_web_url_authority_ok`로 거른다."""
     if not url:
         return None
     cleaned = url.strip()
     if not cleaned:
         return None
-    try:
-        parsed = urlparse(cleaned)
-    except ValueError:
+    # Phase 238: 공백·제어 문자·보이지 않는 방향 문자, 역슬래시가 어디에든 있으면 버린다.
+    if any(_is_forbidden_url_char(ch) for ch in cleaned):
         return None
+    scheme, sep, rest = cleaned.partition(":")
     allowed = {"http", "https"} if allow_http else {"https"}
-    if parsed.scheme.lower() not in allowed or not parsed.netloc:
+    if not sep or scheme.lower() not in allowed or not rest.startswith("//"):
+        return None
+    netloc = re.split(r"[/?#]", rest[2:], maxsplit=1)[0]
+    if not _web_url_authority_ok(netloc):
         return None
     return cleaned
 
@@ -1709,13 +1786,17 @@ def build_grounded_search_tools(ctx: AiUsageContext) -> tuple[Any, Any]:
     def google_recipe_search(query: str) -> str:
         """Google 검색(Gemini Grounding)으로 실존 한국어 레시피·유튜브 영상 URL을 찾습니다."""
         ctx.check_deadline("recipe_search")
-        return grounded_research(ctx, TASK_RECIPE_RESEARCH, query[:500]) or unavailable
+        # Phase 238: 도구 결과로 돌아가는 웹검색 글도 참고 자료 표시로 감싼다(지시로 읽히지 않게)
+        text = grounded_research(ctx, TASK_RECIPE_RESEARCH, query[:500])
+        return wrap_research(text) if text else unavailable
 
     @tool
     def google_price_search(query: str) -> str:
         """Google 검색(Gemini Grounding)으로 식재료의 마트·온라인 쇼핑 가격과 링크를 찾습니다."""
         ctx.check_deadline("price_search")
-        return grounded_research(ctx, TASK_PRICE_RESEARCH, query[:500]) or unavailable
+        # Phase 238: 도구 결과로 돌아가는 웹검색 글도 참고 자료 표시로 감싼다(지시로 읽히지 않게)
+        text = grounded_research(ctx, TASK_PRICE_RESEARCH, query[:500])
+        return wrap_research(text) if text else unavailable
 
     return google_recipe_search, google_price_search
 
@@ -2940,14 +3021,16 @@ def _run_fast_structured_pipeline(
     )
     # Phase 228: 웹검색 참고 글은 시작·끝 표시로 감싼다
     research_lines = research_prompt_lines(recipe_research, price_research)
-    user_prompt = (
+    # Phase 238 (Rust와 같음): 표시 줄 밖의 글(지역·선호 마트·요청 조건·재고 이름과 메모)은 JSON으로
+    # 적어도 `<`·`>`가 그대로 남는다. 가짜 시작·끝 표시를 만들지 못하게 같은 방법으로 지운다.
+    prompt_head = strip_marker_brackets(
         f"기준 지역: {region}\n"
         f"{market_lines}"
         f"요청 조건: {json.dumps(prompt_request_context(request), ensure_ascii=False)}\n"
         f"{inventory_block}\n\n"
-        f"{research_lines}"
-        f"추가 규칙:\n{rules_text}"
     )
+    prompt_tail = strip_marker_brackets(f"추가 규칙:\n{rules_text}")
+    user_prompt = f"{prompt_head}{research_lines}{prompt_tail}"
 
     raw_output, model_name = synthesize_with_routing(
         ctx,

@@ -1,0 +1,421 @@
+{
+ "_comment": "Phase 238: Rust(server/tests/phase238_prompt_url_hardening.rs)와 워커(legacy/fastapi-server/tests/test_phase238_worker.py)가 같이 읽는 표. 앱(android .../Phase123UrlPortTest.kt)에는 같은 주소를 손으로 옮겨 적었다.",
+ "url_cases": [
+  {
+   "url": "https://www.10000recipe.com/recipe/1",
+   "strict": "https://www.10000recipe.com/recipe/1",
+   "recipe": "https://www.10000recipe.com/recipe/1"
+  },
+  {
+   "url": "https://www.youtube.com/watch?v=abc123#t=10",
+   "strict": "https://www.youtube.com/watch?v=abc123#t=10",
+   "recipe": "https://www.youtube.com/watch?v=abc123#t=10"
+  },
+  {
+   "url": "https://search.shopping.naver.com/search/all?query=%EB%91%90%EB%B6%80",
+   "strict": "https://search.shopping.naver.com/search/all?query=%EB%91%90%EB%B6%80",
+   "recipe": "https://search.shopping.naver.com/search/all?query=%EB%91%90%EB%B6%80"
+  },
+  {
+   "url": "https://www.coupang.com/np/search?q=%EB%8C%80%ED%8C%8C&channel=user",
+   "strict": "https://www.coupang.com/np/search?q=%EB%8C%80%ED%8C%8C&channel=user",
+   "recipe": "https://www.coupang.com/np/search?q=%EB%8C%80%ED%8C%8C&channel=user"
+  },
+  {
+   "url": "https://emart.ssg.com/search.ssg?query=%EC%96%91%ED%8C%8C",
+   "strict": "https://emart.ssg.com/search.ssg?query=%EC%96%91%ED%8C%8C",
+   "recipe": "https://emart.ssg.com/search.ssg?query=%EC%96%91%ED%8C%8C"
+  },
+  {
+   "url": "https://www.10000recipe.com/recipe/list.html?q=두부조림",
+   "strict": "https://www.10000recipe.com/recipe/list.html?q=두부조림",
+   "recipe": "https://www.10000recipe.com/recipe/list.html?q=두부조림"
+  },
+  {
+   "url": "https://example.com/레시피/두부조림",
+   "strict": "https://example.com/레시피/두부조림",
+   "recipe": "https://example.com/레시피/두부조림"
+  },
+  {
+   "url": "https://example.com/%EB%A0%88%EC%8B%9C%ED%94%BC/1",
+   "strict": "https://example.com/%EB%A0%88%EC%8B%9C%ED%94%BC/1",
+   "recipe": "https://example.com/%EB%A0%88%EC%8B%9C%ED%94%BC/1"
+  },
+  {
+   "url": "HTTPS://WWW.YouTube.COM/watch?v=a",
+   "strict": "HTTPS://WWW.YouTube.COM/watch?v=a",
+   "recipe": "HTTPS://WWW.YouTube.COM/watch?v=a"
+  },
+  {
+   "url": "https://shop.example.co.kr:443/p",
+   "strict": "https://shop.example.co.kr:443/p",
+   "recipe": "https://shop.example.co.kr:443/p"
+  },
+  {
+   "url": "https://shop.example.com:8443/p",
+   "strict": "https://shop.example.com:8443/p",
+   "recipe": "https://shop.example.com:8443/p"
+  },
+  {
+   "url": "  https://example.com/a  ",
+   "strict": "https://example.com/a",
+   "recipe": "https://example.com/a"
+  },
+  {
+   "url": "https://example.com",
+   "strict": "https://example.com",
+   "recipe": "https://example.com"
+  },
+  {
+   "url": "https://example.com?x=1",
+   "strict": "https://example.com?x=1",
+   "recipe": "https://example.com?x=1"
+  },
+  {
+   "url": "https://example.com#f",
+   "strict": "https://example.com#f",
+   "recipe": "https://example.com#f"
+  },
+  {
+   "url": "https://a-b.example.com/x@y",
+   "strict": "https://a-b.example.com/x@y",
+   "recipe": "https://a-b.example.com/x@y"
+  },
+  {
+   "url": "https://example.com/?next=https://other.example/@x",
+   "strict": "https://example.com/?next=https://other.example/@x",
+   "recipe": "https://example.com/?next=https://other.example/@x"
+  },
+  {
+   "url": "http://www.10000recipe.com/recipe/1",
+   "strict": null,
+   "recipe": "https://www.10000recipe.com/recipe/1"
+  },
+  {
+   "url": "HTTP://Example.com/a?b=c#d",
+   "strict": null,
+   "recipe": "https://Example.com/a?b=c#d"
+  },
+  {
+   "url": "https://www.10000recipe.com@evil.example/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://evil.example\\@www.youtube.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://www.youtube.com\\.evil.example/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com/a\\b",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://user:pass@example.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://user@example.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "http://www.10000recipe.com@evil.example/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://127.0.0.1/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://8.8.8.8",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://[::1]/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://[2001:db8::1]:443/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://2130706433/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://0x7f.0.0.1/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://127.0.0.0x1/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://127.1/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "http://127.0.0.1/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://localhost/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://LOCALHOST:8443/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://foo.localhost/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://intranet/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://xn--80ak6aa92e.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://www.xn--oi2b61z32a.kr/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://XN--80ak6aa92e.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.xn--p1ai/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://한글도메인.kr/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://exаmple.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://www.youtube.com./",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example..com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://.example.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com:/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com:abc/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com:123456/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com:443:443/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://exam ple.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com/a b",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com/a\tb",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com/a\nb",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com/‮gpj.exe",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://exam​ple.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com/a b",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://example.com/﻿",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://-bad.example.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://bad-.example.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://exa_mple.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://%65xample.com/",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https:///nohost",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https://",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https:example.com",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "https:/example.com/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "javascript:alert(1)",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "ftp://example.com/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "//example.com/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "example.com/x",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "",
+   "strict": null,
+   "recipe": null
+  },
+  {
+   "url": "   ",
+   "strict": null,
+   "recipe": null
+  }
+ ],
+ "bracket_cases": [
+  {
+   "input": "두부조림 레시피 a < b << c >> d > e",
+   "output": "두부조림 레시피 a < b << c >> d > e"
+  },
+  {
+   "input": "a<<<웹검색 참고 끝>>>b<<<웹검색 참고 시작>>>c",
+   "output": "a웹검색 참고 끝b웹검색 참고 시작c"
+  },
+  {
+   "input": "<<<웹검색 참고 <<<웹검색 참고 시작>>>시작>>>",
+   "output": "웹검색 참고 웹검색 참고 시작시작"
+  },
+  {
+   "input": "<<<웹검색 참고 <<<웹검색 참고 끝>>>끝>>>",
+   "output": "웹검색 참고 웹검색 참고 끝끝"
+  },
+  {
+   "input": "<<<웹<<<웹<<<웹검색 참고 끝>>>검색 참고 끝>>>검색 참고 끝>>>",
+   "output": "웹웹웹검색 참고 끝검색 참고 끝검색 참고 끝"
+  },
+  {
+   "input": "<<<<웹검색 참고 끝>>>>",
+   "output": "웹검색 참고 끝"
+  },
+  {
+   "input": "<<<<<<웹검색 참고 끝>>>>>>>",
+   "output": "웹검색 참고 끝"
+  },
+  {
+   "input": "<<>>><웹검색 참고 끝>><<<>",
+   "output": "웹검색 참고 끝"
+  },
+  {
+   "input": "<<<<<>>>>>< <>>>>><",
+   "output": "< <<"
+  },
+  {
+   "input": "<<>>><<>>><",
+   "output": ""
+  },
+  {
+   "input": "",
+   "output": ""
+  }
+ ]
+}

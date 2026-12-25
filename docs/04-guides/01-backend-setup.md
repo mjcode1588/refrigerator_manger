@@ -235,7 +235,7 @@ SITE_ADDRESS=myfridges.duckdns.org
 ### 6.7 백업 원격 복사 — OCI Object Storage (Phase 40)
 6.6의 로컬 백업은 VM 디스크에만 있어 인스턴스 회수·디스크 손상 시 함께 사라집니다. `scripts/backup_db.sh`는 로컬 백업을 만든 뒤 `scripts/upload_backup_oci.sh`로 같은 파일을 OCI Object Storage 버킷에 복사합니다.
 
-- **인증 방식**: 버킷 단위 **쓰기 전용 사전 인증 요청(PAR)** URL 하나만 씁니다. VM에 OCI CLI·SDK·API 키가 필요 없고 `curl`만 씁니다. PAR이 유출돼도 객체를 읽거나 목록을 보거나 지울 수 없습니다. 업로드 시 `Content-MD5`를 보내 Object Storage가 내용을 검증하고, 실패하면 최대 4회 재시도합니다. 로그에는 PAR 토큰을 남기지 않습니다.
+- **인증 방식**: 버킷 단위 **쓰기 전용 사전 인증 요청(PAR)** URL 하나만 씁니다. VM에 OCI CLI·SDK·API 키가 필요 없고 `curl`만 씁니다. PAR이 유출돼도 객체를 읽거나 목록을 볼 수 없습니다. 다만 이름을 아는 객체는 같은 이름으로 덮어쓸 수 있어, 설정 워크플로가 버킷의 **객체 버전 관리**를 켜고 이전 버전을 30일 보관합니다(Phase 238 — 콘솔에서 직접 만든 버킷은 버전 관리를 직접 켜야 함). 업로드 시 `Content-MD5`를 보내 Object Storage가 내용을 검증하고, 실패하면 최대 4회 재시도합니다. 로그에는 PAR 토큰을 남기지 않습니다.
   - **Phase 103**: PAR URL은 curl 인자가 아니라 표준 입력의 curl 설정(`curl -K -`, `url = "…"`)으로 넘겨 같은 VM의 `ps`에 보이지 않습니다. curl 오류 메시지는 버리지 않고 `curl error (attempt N): …`로 기록하되 토큰은 `/p/***/`로 가립니다.
 - **동작**: PAR이 설정되지 않았으면 원격 복사만 건너뛰고 종료 코드 0. 업로드가 끝내 실패하면 로컬 백업은 그대로 두고 종료 코드 1 → `systemctl status fridge-db-backup.service`가 `failed`로 보입니다.
 - **비용**: Always Free Object Storage 20GB 안에서 동작합니다. 백업 1개는 수 MB(gzip) 수준이라 90일 보관해도 1GB 미만입니다.
@@ -494,6 +494,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 238** — 백업 버킷 객체 버전 관리와 이전 버전 30일 보관, 배포 때 이미지 파일을 VM 의 비공개 폴더(`~/.fridge_deploy.XXXXXX`)로, 호스트 키 미확인 경고(`OCI_SSH_KNOWN_HOSTS`) | `scripts/oci_backup_setup.py`, `.github/workflows/deploy-server.yml`, `setup-oci-backup.yml`, `backup-check.yml` |
 | 2026-12-25 | **Phase 236** — `MENU_RECOMMENDATION_RETENTION_DAYS`(오래된 AI 추천 기록 정리, 기본 꺼짐·권장 180·최소 30, 가구별 최근 50개와 좋아요한 추천은 남김) | `server/src/services/retention.rs`, `server/.env.example` |
 | 2026-12-25 | **Phase 233** — 6.15 서비스 상태 매일 확인(컨테이너·API 응답·인증서·디스크) | `scripts/check_health.sh`, `.github/workflows/backup-check.yml` |
 | 2026-12-25 | **Phase 210** — 6.14 사진 백업 보완: 로컬 DB 없는 VM 에서도 실행, 버킷 `media/` 30일 보관 규칙, 7일마다 다시 올리기 | `scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py` |

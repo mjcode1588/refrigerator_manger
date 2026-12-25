@@ -33,7 +33,8 @@ def _resp(data):
 
 class FakeClient:
     def __init__(self, bucket_exists=True, public=False, lifecycle_error=False, old_pars=(),
-                 existing_rules=None, lifecycle_get_status=None):
+                 existing_rules=None, lifecycle_get_status=None, versioning="Disabled",
+                 update_bucket_status=None):
         import oci
 
         self.oci = oci
@@ -41,6 +42,10 @@ class FakeClient:
         self.public = public
         self.lifecycle_error = lifecycle_error
         self.created_bucket = None
+        # Phase 238: 기존 버킷의 버전 관리 상태, update_bucket 호출 기록·실패 코드
+        self.versioning = versioning
+        self.update_bucket_status = update_bucket_status
+        self.bucket_updates = []
         self.lifecycle = None
         # Phase 103: None 이면 정책 없음(404), 목록이면 기존 규칙
         self.existing_rules = existing_rules
@@ -56,10 +61,19 @@ class FakeClient:
     def get_bucket(self, ns, name):
         if not self.bucket_exists:
             raise self.oci.exceptions.ServiceError(404, "BucketNotFound", {}, "not found")
-        return _resp(types.SimpleNamespace(public_access_type="ObjectRead" if self.public else "NoPublicAccess"))
+        return _resp(types.SimpleNamespace(
+            public_access_type="ObjectRead" if self.public else "NoPublicAccess",
+            versioning=self.versioning,
+        ))
 
     def create_bucket(self, ns, details):
         self.created_bucket = details
+
+    def update_bucket(self, ns, bucket, details):
+        if self.update_bucket_status:
+            raise self.oci.exceptions.ServiceError(self.update_bucket_status, "Err", {}, "update failed")
+        self.bucket_updates.append((bucket, details))
+        self.versioning = details.versioning
 
     def get_object_lifecycle_policy(self, ns, bucket):
         if self.lifecycle_get_status:
@@ -154,6 +168,97 @@ class SetupFlowTest(unittest.TestCase):
         self.assertEqual(self.run_main(c), 0)
         self.assertIsNone(c.created_bucket)
 
+    # Phase 238: 쓰기 전용 PAR 로 덮어써도 이전 백업이 남도록 버전 관리를 켠다
+    def test_new_bucket_is_created_with_versioning_enabled(self):
+        c = FakeClient(bucket_exists=False)
+        self.assertEqual(self.run_main(c), 0)
+        self.assertEqual(c.created_bucket.versioning, "Enabled")
+        self.assertEqual(c.bucket_updates, [], "new bucket needs no update")
+
+    def test_existing_bucket_gets_versioning_enabled_once(self):
+        for state in ("Disabled", "Suspended"):
+            c = FakeClient(bucket_exists=True, versioning=state)
+            self.assertEqual(self.run_main(c), 0)
+            self.assertEqual(len(c.bucket_updates), 1, state)
+            bucket, details = c.bucket_updates[0]
+            self.assertEqual((bucket, details.versioning), ("fridge-db-backups", "Enabled"))
+            # 버전 관리 말고는 아무것도 바꾸지 않는다
+            self.assertIsNone(details.public_access_type)
+            self.assertIsNone(details.name)
+            # 다시 실행해도 또 바꾸지 않는다
+            self.assertEqual(self.run_main(c, "--no-par"), 0)
+            self.assertEqual(len(c.bucket_updates), 1, state)
+
+    def test_existing_versioned_bucket_is_not_updated(self):
+        c = FakeClient(bucket_exists=True, versioning="Enabled")
+        self.assertEqual(self.run_main(c), 0)
+        self.assertEqual(c.bucket_updates, [])
+
+    def test_public_bucket_is_not_updated(self):
+        c = FakeClient(bucket_exists=True, public=True)
+        with self.assertRaises(SystemExit):
+            self.run_main(c)
+        self.assertEqual(c.bucket_updates, [])
+
+    def test_versioning_failure_is_warning_only_and_skips_previous_version_rule(self):
+        from io import StringIO
+
+        c = FakeClient(bucket_exists=True, update_bucket_status=403)
+        buf = StringIO()
+        with mock.patch.object(sys, "stdout", buf):
+            self.assertEqual(self.run_main(c), 0)
+        self.assertIn("버전 관리를 켜지 못했습니다", buf.getvalue())
+        self.assertEqual([r.name for r in c.lifecycle.items], ["delete-old-db-backups", "delete-old-media-backups"])
+        self.assertTrue(self.out.exists(), "PAR is still issued")
+
+    def test_previous_versions_rule_covers_db_and_media(self):
+        c = FakeClient(bucket_exists=False)
+        self.assertEqual(self.run_main(c), 0)
+        db, media, prev = c.lifecycle.items
+        # 현재 버전 규칙 2개는 그대로(target 을 지정하지 않음 = objects)
+        self.assertIsNone(db.target)
+        self.assertIsNone(media.target)
+        self.assertEqual(prev.name, "delete-previous-backup-versions")
+        self.assertEqual(prev.target, "previous-object-versions")
+        self.assertEqual((prev.action, prev.time_amount, prev.time_unit, prev.is_enabled), ("DELETE", 30, "DAYS", True))
+        self.assertEqual(prev.object_name_filter.inclusion_prefixes, ["db/", "media/"])
+
+    def test_previous_version_days_option_and_env(self):
+        c = FakeClient()
+        self.assertEqual(self.run_main(c, "--previous-version-days", "14"), 0)
+        self.assertEqual(c.lifecycle.items[-1].time_amount, 14)
+        c = FakeClient()
+        with mock.patch.dict(os.environ, {"PREVIOUS_VERSION_DAYS": "45"}):
+            self.assertEqual(self.run_main(c), 0)
+        self.assertEqual(c.lifecycle.items[-1].time_amount, 45)
+        with self.assertRaises(SystemExit):
+            self.run_main(FakeClient(), "--previous-version-days", "0")
+
+    def test_previous_versions_rule_is_replaced_not_duplicated(self):
+        m = self.oci.object_storage.models
+        old_prev = m.ObjectLifecycleRule(
+            name="delete-previous-backup-versions", target="previous-object-versions", action="DELETE",
+            time_amount=5, time_unit="DAYS", is_enabled=True,
+            object_name_filter=m.ObjectNameFilter(inclusion_prefixes=["db/"]),
+        )
+        other = self._rule("archive-logs")
+        c = FakeClient(existing_rules=[old_prev, other], versioning="Enabled")
+        self.assertEqual(self.run_main(c), 0)
+        names = [r.name for r in c.lifecycle.items]
+        self.assertEqual(names, ["delete-previous-backup-versions", "archive-logs", "delete-old-db-backups", "delete-old-media-backups"])
+        self.assertEqual(c.lifecycle.items[0].time_amount, 30)
+        self.assertEqual(c.lifecycle.items[0].object_name_filter.inclusion_prefixes, ["db/", "media/"])
+        self.assertIs(c.lifecycle.items[1], other)
+
+    def test_lifecycle_failure_with_versioning_warns_about_growth(self):
+        from io import StringIO
+
+        c = FakeClient(lifecycle_error=True)
+        buf = StringIO()
+        with mock.patch.object(sys, "stdout", buf):
+            self.assertEqual(self.run_main(c), 0)
+        self.assertIn("이전 버전 삭제 규칙을 넣지 못했습니다", buf.getvalue())
+
     def test_public_bucket_aborts(self):
         c = FakeClient(bucket_exists=True, public=True)
         with self.assertRaises(SystemExit):
@@ -185,7 +290,7 @@ class SetupFlowTest(unittest.TestCase):
         c = FakeClient(existing_rules=[other, old_ours])
         self.assertEqual(self.run_main(c, "--retention-days", "120"), 0)
         names = [r.name for r in c.lifecycle.items]
-        self.assertEqual(names, ["archive-logs", "delete-old-db-backups", "delete-old-media-backups"])
+        self.assertEqual(names, ["archive-logs", "delete-old-db-backups", "delete-old-media-backups", "delete-previous-backup-versions"])
         self.assertIs(c.lifecycle.items[0], other)
         self.assertEqual(c.lifecycle.items[1].time_amount, 120)
 
@@ -193,12 +298,12 @@ class SetupFlowTest(unittest.TestCase):
         other = self._rule("archive-logs")
         c = FakeClient(existing_rules=[other])
         self.assertEqual(self.run_main(c), 0)
-        self.assertEqual([r.name for r in c.lifecycle.items], ["archive-logs", "delete-old-db-backups", "delete-old-media-backups"])
+        self.assertEqual([r.name for r in c.lifecycle.items], ["archive-logs", "delete-old-db-backups", "delete-old-media-backups", "delete-previous-backup-versions"])
 
     def test_lifecycle_404_means_no_policy(self):
         c = FakeClient(existing_rules=None)
         self.assertEqual(self.run_main(c), 0)
-        self.assertEqual([r.name for r in c.lifecycle.items], ["delete-old-db-backups", "delete-old-media-backups"])
+        self.assertEqual([r.name for r in c.lifecycle.items], ["delete-old-db-backups", "delete-old-media-backups", "delete-previous-backup-versions"])
         # Phase 210: 사진 묶음(media/)은 30일 뒤 지운다
         media = c.lifecycle.items[1]
         self.assertEqual(media.object_name_filter.inclusion_prefixes, ["media/"])

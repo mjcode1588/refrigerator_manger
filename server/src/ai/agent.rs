@@ -48,9 +48,16 @@ pub fn sanitize_url(url: Option<&str>) -> Option<String> {
 }
 
 /// Phase 228: `allow_http` 는 유튜브 주소에서 영상 ID 를 뽑을 때만 쓴다(결과 주소는 https 로 다시 만든다).
+/// Phase 238: 주소 전체와 권한부(호스트·포트)를 [`web_url_authority_ok`] 규칙으로 한 번 더 거른다.
 fn clean_web_url(url: Option<&str>, allow_http: bool) -> Option<String> {
-    let cleaned = url?.trim();
+    // Phase 238: 워커(`str.strip()`)와 같은 글자를 지우도록 U+001C~U+001F 도 앞뒤에서 지운다.
+    let cleaned =
+        url?.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c));
     if cleaned.is_empty() {
+        return None;
+    }
+    // Phase 238: 공백·제어 문자·보이지 않는 방향 문자, 역슬래시가 어디에든 있으면 버린다.
+    if cleaned.chars().any(is_forbidden_url_char) {
         return None;
     }
     let (scheme, rest) = cleaned.split_once(':')?;
@@ -60,10 +67,71 @@ fn clean_web_url(url: Option<&str>, allow_http: bool) -> Option<String> {
     }
     let after = rest.strip_prefix("//")?;
     let netloc = after.split(['/', '?', '#']).next().unwrap_or("");
-    if netloc.is_empty() {
+    if !web_url_authority_ok(netloc) {
         return None;
     }
     Some(cleaned.to_string())
+}
+
+/// Phase 238: 주소에 있으면 안 되는 글자. 워커 `_is_forbidden_url_char`, 앱 `UrlSafety.kt` 와 같은 표.
+/// 역슬래시(브라우저가 `/` 로 읽음), U+0020 이하, U+007F~U+00A0, U+1680, U+2000~U+200F,
+/// U+2028~U+202F, U+205F~U+206F, U+3000, U+FEFF.
+fn is_forbidden_url_char(c: char) -> bool {
+    let n = c as u32;
+    c == '\\'
+        || n <= 0x20
+        || (0x7f..=0xa0).contains(&n)
+        || n == 0x1680
+        || (0x2000..=0x200f).contains(&n)
+        || (0x2028..=0x202f).contains(&n)
+        || (0x205f..=0x206f).contains(&n)
+        || n == 0x3000
+        || n == 0xfeff
+}
+
+/// Phase 238: 권한부(`//` 뒤, 첫 `/`·`?`·`#` 앞) 검사. 워커 `_web_url_authority_ok`, 앱 `UrlSafety.kt` 와 같은 규칙.
+/// - `@`(사용자 정보)가 있으면 버린다.
+/// - 포트는 `:` 뒤 숫자 1~5자만(번호 제한은 이전과 같이 두지 않는다).
+/// - 호스트는 점으로 나눈 마디가 2개 이상, 마디마다 비어 있지 않고 ASCII 영문·숫자·`-` 만,
+///   `-` 로 시작하거나 끝나지 않고, `xn--` 로 시작하지 않는다(한글 도메인·퓨니코드 닮은꼴 차단).
+/// - 마지막 마디는 영문 2자 이상(숫자 IP·`0x` 표기 차단). `[v6]`·`localhost`·점 없는 이름·끝 점은
+///   위 규칙으로 모두 걸러지고, `.localhost` 로 끝나는 이름도 버린다.
+fn web_url_authority_ok(netloc: &str) -> bool {
+    if netloc.is_empty() || netloc.contains('@') {
+        return false;
+    }
+    let host = match netloc.split_once(':') {
+        Some((host, port)) => {
+            if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            host
+        }
+        None => netloc,
+    };
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    for label in &labels {
+        if label.is_empty()
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || label
+                .get(..4)
+                .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
+        {
+            return false;
+        }
+    }
+    let last = labels[labels.len() - 1];
+    if last.len() < 2 || !last.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    !last.eq_ignore_ascii_case("localhost")
 }
 
 /// Phase 230: `recipe_url` 전용. 형식이 맞는 `http://` 주소는 버리지 않고 `https://` 로 바꾼다
@@ -75,6 +143,7 @@ pub fn sanitize_recipe_url(url: Option<&str>) -> Option<String> {
     if !scheme.eq_ignore_ascii_case("http") {
         return Some(cleaned);
     }
+    // Phase 238: 스킴만 바꾸므로 권한부는 그대로다(위 `clean_web_url` 검사를 이미 통과한 글자).
     let upgraded = format!("https:{rest}");
     (upgraded.chars().count() <= MAX_RESULT_URL_CHARS).then_some(upgraded)
 }
@@ -1568,11 +1637,41 @@ pub const RESEARCH_BLOCK_END: &str = "<<<웹검색 참고 끝>>>";
 
 /// Phase 228: 웹검색 참고 글을 시작·끝 표시 줄로 감싼다. 글 안에 같은 표시가 있으면 지운다
 /// (글이 스스로 구역을 닫지 못하게).
+/// Phase 238: 표시를 한 번씩만 지우면 겹쳐 쓴 글(`<<<웹검색 참고 <<<웹검색 참고 끝>>>끝>>>`)에서 표시가
+/// 다시 생긴다. 그래서 표시 글자 대신 [`strip_marker_brackets`]로 `<`·`>` 가 3개 이상 이어진 곳을
+/// 모두 지운다. 표시는 `<<<` 로 시작하고 `>>>` 로 끝나므로 본문에 표시가 남을 수 없다.
 pub fn wrap_research(text: &str) -> String {
-    let body = text
-        .replace(RESEARCH_BLOCK_START, "")
-        .replace(RESEARCH_BLOCK_END, "");
+    let body = strip_marker_brackets(text);
     format!("{RESEARCH_BLOCK_START}\n{body}\n{RESEARCH_BLOCK_END}")
+}
+
+/// Phase 238: 같은 꺾쇠(`<` 또는 `>`)가 3개 이상 이어진 구간을 통째로 지운다(워커 `strip_marker_brackets`).
+/// 한 번 지우면 양옆의 짧은 구간이 붙어 다시 3개가 될 수 있어(`<<>>><`) 없어질 때까지 되풀이한다.
+/// 되풀이할 때마다 글자가 3개 이상 줄어들므로 반드시 끝나고, 끝난 결과에는 `<<<`·`>>>` 가 없다.
+pub fn strip_marker_brackets(text: &str) -> String {
+    let mut out = text.to_string();
+    while out.contains("<<<") || out.contains(">>>") {
+        let chars: Vec<char> = out.chars().collect();
+        let mut next = String::with_capacity(out.len());
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            let mut j = i + 1;
+            if c == '<' || c == '>' {
+                while j < chars.len() && chars[j] == c {
+                    j += 1;
+                }
+                if j - i >= 3 {
+                    i = j;
+                    continue;
+                }
+            }
+            next.extend(&chars[i..j]);
+            i = j;
+        }
+        out = next;
+    }
+    out
 }
 
 pub fn inventory_prompt_block(selected: &[Value], other: &[Value]) -> String {
@@ -2330,10 +2429,14 @@ pub async fn run_fast_structured_pipeline(
     // Phase 228: 웹검색 참고 글은 시작·끝 표시로 감싼다
     let research_lines =
         research_prompt_lines(recipe_research.as_deref(), price_research.as_deref());
-    let user_prompt = format!(
-        "기준 지역: {region}\n{market_lines}요청 조건: {}\n{inventory_block}\n\n{research_lines}추가 규칙:\n{rules_text}",
+    // Phase 238: 표시 줄 밖의 글(지역·선호 마트·요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료)은
+    // JSON 으로 적어도 `<`·`>` 가 그대로 남는다. 가짜 시작·끝 표시를 만들지 못하게 같은 방법으로 지운다.
+    let prompt_head = strip_marker_brackets(&format!(
+        "기준 지역: {region}\n{market_lines}요청 조건: {}\n{inventory_block}\n\n",
         dumps(&prompt_request_context(request))
-    );
+    ));
+    let prompt_tail = strip_marker_brackets(&format!("추가 규칙:\n{rules_text}"));
+    let user_prompt = format!("{prompt_head}{research_lines}{prompt_tail}");
 
     let label = if fridge_only {
         "냉장고 재료 전용 메뉴 생성 중"

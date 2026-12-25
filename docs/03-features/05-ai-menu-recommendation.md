@@ -712,3 +712,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-25 | Phase 230 — Phase 228 보완: AI가 준 품목 번호가 실제 냉장고 품목이고 금지된 짝이 아니면 이름이 확인되지 않아도 `있는 재료`에 둠(번호 없음·틀림·금지된 짝만 `부족한 재료`로), `소금 약간`·`소금, 후추` 등 수식어가 붙은 기본 양념 인식, `http://` 레시피 주소는 https 로 바꿔 유지, 옮긴 재료에 쇼핑 검색 링크 | `server/src/ai/agent.rs`, `ingredient_match.rs`, `menu_graph.py`, `ingredient_match.py`, `menu_agent.py` |
 | 2026-12-25 | Phase 231 — 기본 양념 인식 넓힘: 수량·단위·온도 말이 붙은 이름(`뜨거운 물`, `소금 한 꼬집`, `간장 1/2 큰술`)과 물의 다른 이름(`찬물`·`온수`·`냉수`·`끓는물`). 워커의 가격 조회 판단이 메뉴 순서에 좌우되지 않게 | `server/src/ai/agent.rs`, `ingredient_rules.json`, `ingredient_match.py`, `menu_graph.py` |
 | 2026-12-25 | Phase 235 — 스타일 빠른 선택 칩 5개와 가구별 스타일 기억(120자 제한) | `TodayMenuScreen.kt`, `Phase235Policies.kt`, `Phase143Policies.kt` |
+| 2026-12-25 | Phase 238 — 프롬프트의 참고 자료 표시를 겹쳐 써서 벗어나는 것 차단, 추천 링크의 호스트 검사 강화(`@`·IP·퓨니코드 거부) | `server/src/ai/agent.rs`, `menu_agent.py`, `menu_graph.py`, `UrlSafety.kt` |

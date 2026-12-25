@@ -916,7 +916,12 @@ def build_generate_prompt(
     )
     if feedback:
         prompt = f"{prompt}\n\n{feedback}"
-    return prompt
+    # Phase 238: 이 글 뒤에 웹검색 참고 구역이 붙는다(`menu_agent.wrap_research`). 지역·선호 마트·
+    # 요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료는 JSON으로 적어도 `<`·`>`가 그대로
+    # 남으므로, 가짜 시작·끝 표시를 만들지 못하게 `<`·`>`가 3개 이상 이어진 곳을 지운다.
+    from app.services.menu_agent import strip_marker_brackets
+
+    return strip_marker_brackets(prompt)
 
 
 # ---------------------------------------------------------------------------

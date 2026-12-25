@@ -46,6 +46,8 @@ jobs:
             chmod 644 ~/.ssh/known_hosts
             echo "SSH_STRICT_HOST_KEY=yes" >> "$GITHUB_ENV"
           else
+            # Phase 238: 비밀값이 없으면 처음 본 호스트 키를 그대로 믿는다(검증 없음). 배포는 계속하되 눈에 띄게 알린다.
+            echo "::warning title=SSH host key is not verified::Secret OCI_SSH_KNOWN_HOSTS is not set, so this run trusts whatever host key the VM address presents (StrictHostKeyChecking=accept-new). To pin it, run 'ssh-keyscan -t ed25519 HOST' (HOST = the VM address in secret OCI_HOST) from a trusted network, check the fingerprint against the VM console, and save the output line as the repository secret OCI_SSH_KNOWN_HOSTS."
             echo "SSH_STRICT_HOST_KEY=accept-new" >> "$GITHUB_ENV"
           fi
 

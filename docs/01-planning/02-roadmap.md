@@ -2869,12 +2869,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] 서버 주석 1줄(추천 기록 보존 기본값은 꺼짐).
 - [x] **테스트**: `testDebugUnitTest` 1215개(28개 추가).
 
+### Phase 238: 보안 점검(Phase 201–236 변경분) 후속 보강 (서버·AI 워커·Android·CI)
+2026-12-25 최근 변경분 보안 점검: 지금 악용 가능한 문제는 없음, 보강 6건 중 5건 반영. 머지 전 재검토("머지해도 안전")를 받고 지적 2건 반영.
+- [x] **프롬프트의 참고 자료 표시 우회 차단 (서버·워커 같은 규칙)**
+  - 결과: 표시를 한 번씩만 지워서 겹쳐 쓴 글(`<<<웹검색 참고 <<<웹검색 참고 끝>>>끝>>>`)에서 끝 표시가 다시 생겼음. `<`·`>` 가 3개 이상 이어진 곳을 남지 않을 때까지 지움(`strip_marker_brackets`). 웹검색 글뿐 아니라 품목 이름·메모·스타일·뺄 재료 등 프롬프트의 나머지 부분에도 적용. 워커의 검색 도구가 돌려주는 글도 표시로 감쌈(재검토 지적).
+- [x] **속이는 링크 차단 (서버·워커·앱 같은 규칙)**
+  - 결과: 주소의 호스트 부분에 `@`(`https://믿을만한곳@다른곳/`), 역슬래시·공백·제어 문자, IP 주소, `localhost`, 점 없는 이름, 한글·퓨니코드(`xn--`) 도메인이 있으면 링크를 버림. 앱이 실제로 쓰는 곳(유튜브, 만개의레시피, 네이버쇼핑, 쿠팡, SSG, 컬리, 검색 결과 경유 주소)은 그대로 통과. 앱 업데이트 주소는 이 검사를 거치지 않아 영향 없음.
+- [x] **서버 밖 백업 덮어쓰기 대비**: 쓰기 전용 주소(PAR)로도 이름을 아는 백업은 덮어쓸 수 있었음. 설정 스크립트가 버킷의 객체 버전 관리를 켜고 이전 버전을 30일 뒤 지우는 규칙을 추가. 설정 워크플로를 실행할 때 적용됨.
+- [x] **배포 때 VM 의 공용 `/tmp` 대신 비공개 폴더**: `mktemp -d ~/.fridge_deploy.XXXXXX`(700)에 올리고 끝나면 지움. 폴더를 만들기 전·올리기 전의 실패는 모두 VM 을 바꾸기 전에 멈춤(롤백 동작은 그대로). 경로 확인은 문자열 전체 일치(재검토 지적: 여러 줄 출력이 통과하던 것).
+- [x] **호스트 키 미확인 경고**: `OCI_SSH_KNOWN_HOSTS` 시크릿이 없으면 접속 대상 확인 없이 접속함을 경고와 설정 방법으로 표시(동작은 그대로).
+- 하지 않음: Caddy 이미지 고정(보안 패치를 빨리 받으려는 선택), `deploy-android-apk.yml` 의 `/tmp` 경로(후속).
+- [x] **테스트**: 서버 SQLite 585·PostgreSQL 585·clippy(1.101 포함), 워커 628개, 스크립트 107+22개, Android 1217개. 서버·워커는 같은 표(`server/tests/fixtures/phase238_cases.json`, 주소 74건)를 읽음. 배포 단계는 가짜 `ssh`·`scp`·`docker` 로 성공·중간 실패·롤백을 돌려 봄. 운영에서의 첫 배포가 실제 확인.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 238 구현** — 보안 보강: 프롬프트 참고 자료 표시 우회 차단, 속이는 링크 차단(서버·워커·앱), 백업 버킷 버전 관리, 배포 임시 파일을 비공개 폴더로, 호스트 키 미확인 경고. (`server/src/ai/agent.rs`, `menu_agent.py`, `menu_graph.py`, `UrlSafety.kt`, `scripts/oci_backup_setup.py`, 워크플로 3개)
 - **2026-12-25**: **Phase 237 구현** — 장보기 여러 개 추가의 진행 로직을 순수 함수로 분리하고 테스트 27개, 메뉴 생성 취소 시 표시 보강, `만들었어요` 응답의 빈 추천 번호 처리. (`Phase237Policies.kt`, `ShoppingListScreen.kt`, `MainViewModel.kt`, `Dtos.kt`)
 - **2026-12-25**: **Phase 236 구현** — 화면 구독에 기대던 ViewModel 판단 5곳을 저장소 읽기로, 먹었어요 연달아 누름 안내, 알림 시각 7시·20시, 오래된 추천 기록 정리(`MENU_RECOMMENDATION_RETENTION_DAYS`, 기본 꺼짐). (`MainViewModel.kt`, `Phase236Policies.kt`, `FamilyAndSettingsScreen.kt`, `server/src/services/retention.rs`, `jobs.rs`, `config.rs`)
 - **2026-12-25**: **Phase 235 구현** — 활동·품목 기록에 바뀐 내용 표시, 가입 화면 문구, 오늘 메뉴 스타일 칩과 스타일 기억. (`Phase235Policies.kt`, `FridgeRepository.kt`, `FamilyAndSettingsScreen.kt`, `InventoryScreen.kt`, `AuthOnboardingScreen.kt`, `TodayMenuScreen.kt`, `Phase143Policies.kt`)

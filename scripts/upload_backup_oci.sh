@@ -3,7 +3,11 @@
 #
 # 인증은 버킷 단위 "쓰기 전용" 사전 인증 요청(PAR) URL 하나만 씁니다.
 #   - VM 에 OCI SDK·CLI·API 키가 필요 없고, curl 만 사용
-#   - PAR 이 유출돼도 객체 읽기·목록·삭제는 불가(쓰기만 가능)
+#   - Phase 238: PAR 이 유출되면 객체를 읽거나 목록을 볼 수는 없지만, 새 객체를 올리거나
+#     이름을 아는 객체를 같은 이름으로 덮어쓸 수 있다(쓰기 전용 = 덮어쓰기 포함).
+#     그래서 버킷의 객체 버전 관리를 켜 둔다(scripts/oci_backup_setup.py): 덮어써도 이전 내용이
+#     "이전 버전"으로 남고, PAR 로는 이전 버전을 읽거나 지울 수 없다. 이전 버전은 30일 뒤 지워진다.
+#     콘솔에서 직접 만든 버킷(OCI_BACKUP_PAR_URL 방식)은 Object Versioning 을 직접 켜야 한다.
 # PAR URL 은 저장소 밖 파일(기본 ~/.config/fridge/oci_backup_par_url, 권한 600)에 둡니다.
 #   형식: https://objectstorage.<region>.oraclecloud.com/p/<token>/n/<namespace>/b/<bucket>/o/
 #

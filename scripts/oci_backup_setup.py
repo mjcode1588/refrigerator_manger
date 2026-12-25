@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """OCI Object Storage 백업 버킷·쓰기 전용 PAR·수명 주기 규칙 자동 설정 (Phase 40).
 
+Phase 238: 버킷의 객체 버전 관리를 켜고(덮어써도 이전 버전이 남음), 이전 버전은
+`--previous-version-days`(기본 30)일 뒤 지우는 규칙을 함께 넣는다.
+
 VM 에서 ampere-watcher 이미지(python + oci SDK) 안에서 실행합니다. 워크플로
 `.github/workflows/setup-oci-backup.yml` 이 다음처럼 호출합니다:
 
@@ -80,14 +83,26 @@ def build_clients(cfg_path: str):
     return oci.object_storage.ObjectStorageClient(cfg), cfg["tenancy"], cfg["region"]
 
 
-def ensure_bucket(client, namespace: str, compartment_id: str) -> None:
+def _versioning_warning(e) -> None:
+    log(
+        f"경고: 버킷 {BUCKET} 의 객체 버전 관리를 켜지 못했습니다 (HTTP {e.status} {e.code}). "
+        "쓰기 전용 PAR 을 가진 쪽이 같은 이름으로 올리면 이전 백업이 덮어써집니다. "
+        "콘솔에서 버킷의 Object Versioning 을 Enabled 로 바꾸거나 권한을 확인한 뒤 다시 실행하세요. "
+        "백업 업로드는 영향 없음."
+    )
+
+
+def ensure_bucket(client, namespace: str, compartment_id: str) -> bool:
+    """버킷을 확인하거나 만든다. 반환값: 객체 버전 관리가 켜져 있는지.
+
+    Phase 238: 쓰기 전용 PAR(AnyObjectWrite)은 이름을 아는 객체를 덮어쓸 수 있다. 버전 관리를 켜 두면
+    덮어써도 이전 내용이 "이전 버전"으로 남는다(PAR 로는 이전 버전을 읽거나 지울 수 없음).
+    새 버킷은 켠 채로 만들고, 이미 있는 버킷은 꺼져 있을 때만 update_bucket 으로 켠다(여러 번 실행해도 같음).
+    """
     import oci
 
     try:
         b = client.get_bucket(namespace, BUCKET).data
-        if getattr(b, "public_access_type", "NoPublicAccess") != "NoPublicAccess":
-            raise SystemExit(f"버킷 {BUCKET} 이 공개 상태입니다. 콘솔에서 Private 으로 바꾼 뒤 다시 실행하세요.")
-        log(f"버킷 {BUCKET} 이미 있음 (Private)")
     except oci.exceptions.ServiceError as e:
         if e.status != 404:
             raise
@@ -98,10 +113,26 @@ def ensure_bucket(client, namespace: str, compartment_id: str) -> None:
                 compartment_id=compartment_id,
                 public_access_type="NoPublicAccess",
                 storage_tier="Standard",
-                versioning="Disabled",
+                versioning="Enabled",
             ),
         )
-        log(f"버킷 {BUCKET} 생성 (Private, Standard)")
+        log(f"버킷 {BUCKET} 생성 (Private, Standard, 버전 관리 켬)")
+        return True
+    if getattr(b, "public_access_type", "NoPublicAccess") != "NoPublicAccess":
+        raise SystemExit(f"버킷 {BUCKET} 이 공개 상태입니다. 콘솔에서 Private 으로 바꾼 뒤 다시 실행하세요.")
+    log(f"버킷 {BUCKET} 이미 있음 (Private)")
+    if getattr(b, "versioning", None) == "Enabled":
+        log("객체 버전 관리: 이미 켜져 있음")
+        return True
+    try:
+        client.update_bucket(
+            namespace, BUCKET, oci.object_storage.models.UpdateBucketDetails(versioning="Enabled")
+        )
+    except oci.exceptions.ServiceError as e:
+        _versioning_warning(e)
+        return False
+    log("객체 버전 관리: 켬 (덮어써도 이전 버전이 남음)")
+    return True
 
 
 LIFECYCLE_RULE_NAME = "delete-old-db-backups"
@@ -110,6 +141,10 @@ LIFECYCLE_RULE_NAME = "delete-old-db-backups"
 MEDIA_PREFIX = "media/"
 MEDIA_LIFECYCLE_RULE_NAME = "delete-old-media-backups"
 MEDIA_RETENTION_DAYS = 30
+# Phase 238: 버전 관리를 켜면 덮어쓰거나 위 규칙으로 지운 객체가 "이전 버전"으로 남는다.
+# 이전 버전을 N일 뒤 지우는 규칙이 없으면 저장 공간이 계속 늘어난다(무료 20GB).
+PREVIOUS_VERSIONS_RULE_NAME = "delete-previous-backup-versions"
+PREVIOUS_VERSION_DAYS = 30
 
 
 def merge_lifecycle_rules(existing: list, rule) -> list:
@@ -135,7 +170,13 @@ def _lifecycle_permission_warning(e) -> None:
     )
 
 
-def ensure_lifecycle(client, namespace: str, days: int) -> bool:
+def ensure_lifecycle(
+    client,
+    namespace: str,
+    days: int,
+    previous_version_days: int = PREVIOUS_VERSION_DAYS,
+    versioning_enabled: bool = True,
+) -> bool:
     import oci
 
     m = oci.object_storage.models
@@ -166,12 +207,30 @@ def ensure_lifecycle(client, namespace: str, days: int) -> bool:
         object_name_filter=m.ObjectNameFilter(inclusion_prefixes=[MEDIA_PREFIX]),
     )
     items = merge_lifecycle_rules(merge_lifecycle_rules(existing, rule), media_rule)
+    ours = 2
+    if versioning_enabled:
+        # Phase 238: 이전(현재가 아닌) 버전은 이전 버전이 된 날부터 N일 뒤 지운다. db/·media/ 둘 다.
+        #            위의 현재 버전 규칙 2개는 그대로 둔다(target 기본값 "objects").
+        #            버전 관리를 켜지 못한 버킷에는 넣지 않는다(이전 버전이 없고, 정책 저장이 거절될 수 있음).
+        previous_rule = m.ObjectLifecycleRule(
+            name=PREVIOUS_VERSIONS_RULE_NAME,
+            target="previous-object-versions",
+            action="DELETE",
+            time_amount=previous_version_days,
+            time_unit="DAYS",
+            is_enabled=True,
+            object_name_filter=m.ObjectNameFilter(inclusion_prefixes=[PREFIX, MEDIA_PREFIX]),
+        )
+        items = merge_lifecycle_rules(items, previous_rule)
+        ours = 3
     try:
         client.put_object_lifecycle_policy(
             namespace, BUCKET, m.PutObjectLifecyclePolicyDetails(items=items)
         )
-        kept = len(items) - 2
+        kept = len(items) - ours
         log(f"수명 주기 규칙: {PREFIX} {days}일 지나면 삭제" + (f" (다른 규칙 {kept}개 유지)" if kept else ""))
+        if versioning_enabled:
+            log(f"수명 주기 규칙: {PREFIX}·{MEDIA_PREFIX} 이전 버전은 {previous_version_days}일 지나면 삭제")
         return True
     except oci.exceptions.ServiceError as e:
         _lifecycle_permission_warning(e)
@@ -218,13 +277,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-par", action="store_true", help="버킷·규칙만 점검, PAR 은 새로 만들지 않음")
     ap.add_argument("--retention-days", type=int, default=int(os.environ.get("RETENTION_DAYS", "90")))
     ap.add_argument("--par-days", type=int, default=int(os.environ.get("PAR_DAYS", "365")))
+    # Phase 238: 덮어쓰였거나 수명 주기로 지워진 객체의 이전 버전을 며칠 뒤 지울지
+    ap.add_argument(
+        "--previous-version-days",
+        type=int,
+        default=int(os.environ.get("PREVIOUS_VERSION_DAYS", str(PREVIOUS_VERSION_DAYS))),
+    )
     a = ap.parse_args(argv)
+    if a.previous_version_days < 1:
+        ap.error("--previous-version-days 는 1 이상이어야 합니다")
 
     client, tenancy, region = build_clients(a.config)
     namespace = client.get_namespace().data
     log(f"리전 {region}, 네임스페이스 확인")
-    ensure_bucket(client, namespace, tenancy)
-    ensure_lifecycle(client, namespace, a.retention_days)
+    versioning_enabled = ensure_bucket(client, namespace, tenancy)
+    lifecycle_ok = ensure_lifecycle(
+        client, namespace, a.retention_days, a.previous_version_days, versioning_enabled
+    )
+    if versioning_enabled and not lifecycle_ok:
+        # Phase 238: 버전 관리는 켜졌는데 이전 버전을 지우는 규칙이 없으면 저장 공간이 계속 늘어난다
+        log("경고: 버전 관리는 켜져 있지만 이전 버전 삭제 규칙을 넣지 못했습니다. 위 경고를 해결한 뒤 다시 실행하세요.")
     if a.no_par:
         log("--no-par: 기존 PAR 파일 유지")
         return 0
