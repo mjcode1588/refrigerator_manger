@@ -107,6 +107,9 @@ class Phase208PoliciesTest {
     fun `recently consumed is reloaded for another household or after five minutes`() {
         assertEquals("recent", BuyAgainChips.SERVER_SORT)
         assertEquals(true, BuyAgainChips.shouldReload(null, 0L, 7L, 1_000L))
+        // Phase 234: 기기를 켠 직후(경과 시간이 5분 미만)에도 "다시 받아야 함"은 다시 받는다
+        assertEquals(true, BuyAgainChips.shouldReload(7L, null, 7L, 1_000L))
+        assertEquals(false, BuyAgainChips.shouldReload(7L, 0L, 7L, 1_000L))
         assertEquals(false, BuyAgainChips.shouldReload(7L, 1_000L, 7L, 60_000L))
         assertEquals(true, BuyAgainChips.shouldReload(8L, 1_000L, 7L, 60_000L))
         assertEquals(true, BuyAgainChips.shouldReload(7L, 1_000L, 7L, 1_000L + BuyAgainChips.RELOAD_AFTER_MS))

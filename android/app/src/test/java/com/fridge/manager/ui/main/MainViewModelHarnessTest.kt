@@ -1,0 +1,367 @@
+package com.fridge.manager.ui.main
+
+import android.app.Application
+import com.fridge.manager.domain.model.ExpiryState
+import com.fridge.manager.domain.model.FoodItem
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * [MainViewModel] 을 실제 저장소·Room·MockWebServer 위에서 돌려 보는 테스트([MainViewModelHarness]).
+ * 정책 객체 단위 테스트로는 잡히지 않는 "뷰모델이 그 정책을 실제로 부르는지"(한 줄을 지워도 테스트가 통과하던 곳)를 본다.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class MainViewModelHarnessTest {
+
+    private val hh = 1L
+    private lateinit var h: MainViewModelHarness
+    private val vm get() = h.vm
+
+    @Before
+    fun setUp() {
+        h = MainViewModelHarness()
+        h.seedSession(householdId = hh, userId = 7)
+    }
+
+    @After
+    fun tearDown() {
+        h.close()
+    }
+
+    // ---- JSON ----
+
+    private fun itemJson(id: Long, name: String, quantity: Double, status: String = "ACTIVE", household: Long = hh) =
+        """{"id":$id,"household_id":$household,"location_id":10,"location_path":"냉장고","name":"$name",
+           "category":"DAIRY","quantity":$quantity,"unit":"개","expiry_date":null,"expiry_type":"USE_BY",
+           "expiry_state":"NONE","status":"$status","updated_at":"2026-12-18T00:00:00Z"}"""
+
+    private fun activityJson(id: Long, household: Long = hh, entityId: Long = 5) =
+        """{"id":$id,"household_id":$household,"actor_user_id":7,"actor_nickname":"tester","entity_type":"ITEM",
+           "entity_id":$entityId,"action_type":"CREATED","detail":{"name":"우유"},"created_at":"2026-12-18T00:00:00Z"}"""
+
+    private fun activitiesJson(ids: Iterable<Long>, nextCursor: Long?, household: Long = hh) =
+        """{"items":[${ids.joinToString(",") { activityJson(it, household) }}],"next_cursor":$nextCursor}"""
+
+    private fun shoppingJson(id: Long, name: String) =
+        """{"id":$id,"household_id":$hh,"name":"$name","category":"DAIRY","quantity":1.0,"unit":"개",
+           "is_purchased":false,"created_by":7,"created_at":"2026-12-18T00:00:00Z","updated_at":"2026-12-18T00:00:00Z"}"""
+
+    private fun menuJson(id: Long) =
+        """{"id":$id,"household_id":$hh,"model_name":"test-model","status":"SUCCEEDED","resolved_region":"서울",
+           "menus":[],"created_at":"2026-12-18T00:00:00Z"}"""
+
+    private fun milk() = FoodItem(
+        id = 5, householdId = hh, locationId = 10, locationPath = "냉장고", name = "우유", category = "DAIRY",
+        quantity = 3.0, unit = "개", expiryDate = null, expiryType = "USE_BY", dDay = null,
+        expiryState = ExpiryState.NONE, status = "ACTIVE", memo = null,
+    )
+
+    private val consumePath = "/households/1/items/5/consume"
+    private val itemsPath = "/households/1/items"
+    private val shoppingPath = "/households/1/shopping-items"
+    private val activitiesPath = "/households/1/activities"
+    private val menuPath = "/households/1/menu-recommendations"
+
+    private fun consumeRequests() = h.requests("POST", consumePath)
+
+    private fun recentlyConsumedRequests() = h.requests("GET", itemsPath).filter { it.query["status"] == "CONSUMED" }
+
+    /** 서버에 우유 3개가 있고, 소비하면 남은 양을 돌려준다(부분 소비). */
+    private fun serveMilkWithPartialConsume() {
+        val quantity = AtomicInteger(3)
+        h.route("GET", itemsPath) { req ->
+            if (req.query["status"] == "CONSUMED") h.json("[${itemJson(9, "두부", 0.0, "CONSUMED")}]")
+            else h.json("[${itemJson(5, "우유", quantity.get().toDouble())}]")
+        }
+        h.route("POST", consumePath) { h.json(itemJson(5, "우유", quantity.decrementAndGet().toDouble())) }
+    }
+
+    private fun noItemActionInFlight() = vm.inFlightItemActions.value.isEmpty()
+
+    // ---- a. 소비 중복 방지 키 ----
+
+    @Test
+    fun consumeItemSendsAFreshIdempotencyKeyForEveryTap() {
+        serveMilkWithPartialConsume()
+
+        h.onMain { vm.consumeItem(5, amount = 1.0) }
+        h.awaitUntil(what = "first consume") { consumeRequests().size == 1 && noItemActionInFlight() }
+        h.onMain { vm.consumeItem(5, amount = 1.0) }
+        h.awaitUntil(what = "second consume") { consumeRequests().size == 2 && noItemActionInFlight() }
+
+        val keys = consumeRequests().map { it.header("Idempotency-Key") }
+        assertEquals(2, keys.size)
+        assertFalse("첫 요청에 키가 없다", keys[0].isNullOrBlank())
+        assertFalse("둘째 요청에 키가 없다", keys[1].isNullOrBlank())
+        assertNotEquals("누를 때마다 새 키여야 한다", keys[0], keys[1])
+        // 보낸 내용도 그대로(차감량 1)
+        consumeRequests().forEach { req ->
+            assertEquals(1.0, Json.parseToJsonElement(req.body).jsonObject["amount"]!!.jsonPrimitive.content.toDouble(), 0.0)
+        }
+    }
+
+    // ---- b. 소비 `처리 중`(409) ----
+
+    @Test
+    fun consumeInProgressShowsCheckMessageAndResyncsItemsWithoutResending() {
+        h.route("GET", itemsPath) { h.json("[${itemJson(5, "우유", 3.0)}]") }
+        h.route("POST", consumePath) { h.error(409, "IDEMPOTENCY_IN_PROGRESS", "앞선 요청을 처리하고 있어요.") }
+
+        h.onMain { vm.consumeItem(5, amount = 1.0) }
+        h.awaitUntil(what = "in-progress message") { vm.message.value == ConsumeInProgress.MESSAGE && noItemActionInFlight() }
+
+        assertEquals(ConsumeInProgress.MESSAGE, vm.message.value)
+        val consumeIndex = h.recorded.indexOfFirst { it.method == "POST" && it.path == consumePath }
+        val syncAfter = h.recorded.drop(consumeIndex + 1)
+            .any { it.method == "GET" && it.path == itemsPath && it.query["status"] == "ACTIVE" }
+        assertTrue("소비 요청 뒤에 품목 목록을 다시 받아야 한다", syncAfter)
+        assertEquals("소비 요청을 다시 보내면 안 된다", 1, consumeRequests().size)
+        assertNull("`다시 시도` 스낵바를 띄우면 안 된다", vm.retryPrompt.value)
+    }
+
+    // ---- c. 장보기에 추가: 차례로 처리 ----
+
+    @Test
+    fun addingTheSameItemToShoppingTwiceInARowCreatesOnlyOne() {
+        val serverList = CopyOnWriteArrayList<String>()
+        val nextId = AtomicInteger(100)
+        h.route("GET", shoppingPath) { h.json(serverList.joinToString(",", "[", "]")) }
+        h.route("POST", shoppingPath) { req ->
+            val name = Json.parseToJsonElement(req.body).jsonObject["name"]!!.jsonPrimitive.content
+            val created = shoppingJson(nextId.getAndIncrement().toLong(), name)
+            serverList += created
+            h.json(created, code = 201)
+        }
+        val item = milk()
+
+        // 한 번에 두 번 누른다(둘 다 첫 요청이 나가기 전에 시작)
+        h.onMain {
+            vm.addFoodItemToShopping(item)
+            vm.addFoodItemToShopping(item)
+        }
+        val alreadyThere = "'우유'는 이미 장보기 목록에 있어요."
+        h.awaitUntil(what = "second tap reports already there") { vm.message.value == alreadyThere }
+
+        assertEquals("같은 이름을 두 번 만들면 안 된다", 1, h.requests("POST", shoppingPath).size)
+        assertEquals(listOf("우유"), vm.shoppingItems.value.map { it.name })
+        assertEquals("우유" to alreadyThere, vm.addToShoppingNote.value)
+    }
+
+    // ---- d. AI 메뉴 추천: 이번만 뺄 재료 ----
+
+    private fun generateMenu(exclude: List<String>) = h.onMain {
+        vm.generateMenuRecommendation(
+            // 기본값(2)은 본문에 실리지 않으므로 다른 값을 쓴다
+            servings = 3,
+            maxCookMinutes = null,
+            stylePreference = null,
+            prioritizeExpiring = true,
+            latitude = null,
+            longitude = null,
+            regionOverride = null,
+            excludeIngredients = exclude,
+        )
+    }
+
+    @Test
+    fun menuRequestCarriesSanitizedExcludeIngredients() {
+        h.route("POST", menuPath) { h.json(menuJson(77)) }
+
+        generateMenu(listOf("  두부 ", "버섯", "두부", "", "  "))
+        h.awaitUntil(what = "menu request") { h.requests("POST", menuPath).size == 1 && !vm.isGeneratingMenu.value }
+
+        val body = Json.parseToJsonElement(h.requests("POST", menuPath).single().body).jsonObject
+        val sent = body["exclude_ingredients"]?.jsonArray?.map { it.jsonPrimitive.content }
+        assertEquals(listOf("두부", "버섯"), sent)
+        assertEquals(sent, ExcludeOnceIngredients.sanitize(listOf("  두부 ", "버섯", "두부", "", "  ")))
+        assertEquals("true", h.requests("POST", menuPath).single().query["async_mode"])
+    }
+
+    @Test
+    fun menuRequestOmitsExcludeIngredientsWhenNothingToExclude() {
+        h.route("POST", menuPath) { h.json(menuJson(78)) }
+
+        // 공백뿐인 이름은 정리하면 빈 목록이다
+        generateMenu(listOf("   "))
+        h.awaitUntil(what = "menu request") { h.requests("POST", menuPath).size == 1 && !vm.isGeneratingMenu.value }
+        generateMenu(emptyList())
+        h.awaitUntil(what = "second menu request") { h.requests("POST", menuPath).size == 2 && !vm.isGeneratingMenu.value }
+
+        h.requests("POST", menuPath).forEach { req ->
+            val body = Json.parseToJsonElement(req.body).jsonObject
+            assertFalse("빈 목록이면 칸을 보내지 않는다: ${req.body}", body.containsKey("exclude_ingredients"))
+            assertEquals(3, body["servings"]!!.jsonPrimitive.content.toInt())
+        }
+    }
+
+    // ---- e. 최근 다 먹은 것: 잦은 요청 막기 + 품목이 바뀌면 다시 받기 ----
+
+    @Test
+    fun recentlyConsumedIsThrottledAndReloadedAfterAConsume() {
+        serveMilkWithPartialConsume()
+
+        h.onMain { vm.loadRecentlyConsumed() }
+        h.awaitUntil(what = "first recently-consumed load") { vm.recentlyConsumed.value != null }
+        assertEquals(hh to listOf(BuyAgainEntry("두부", "DAIRY", "개")), vm.recentlyConsumed.value)
+        assertEquals(1, recentlyConsumedRequests().size)
+        assertEquals("recent", recentlyConsumedRequests().single().query["sort"])
+
+        // 바로 다시 열면 받지 않는다(요청이 나갔다면 로컬 서버에는 수 ms 안에 닿는다)
+        h.onMain { vm.loadRecentlyConsumed() }
+        Thread.sleep(400)
+        assertEquals("5분 안에 다시 열면 받지 않는다", 1, recentlyConsumedRequests().size)
+
+        // 품목을 소비한 뒤에는 다음에 열 때 다시 받는다
+        h.onMain { vm.consumeItem(5, amount = 1.0) }
+        h.awaitUntil(what = "consume done") { vm.message.value == "먹고 남은 양을 기록했습니다." && noItemActionInFlight() }
+        assertEquals("소비만으로는 받지 않는다(다음에 열 때)", 1, recentlyConsumedRequests().size)
+        h.onMain { vm.loadRecentlyConsumed() }
+        h.awaitUntil(what = "reload after consume") { recentlyConsumedRequests().size == 2 }
+    }
+
+    // ---- f. 활동 이력 더 보기 ----
+
+    @Test
+    fun loadMoreActivitiesUsesOldestShownIdAsCursorAndStopsAtTheEnd() {
+        h.route("GET", activitiesPath) { req ->
+            when (req.query["cursor"]) {
+                null -> h.json(activitiesJson((30L downTo 11L), nextCursor = 11))
+                "11" -> h.json(activitiesJson((10L downTo 6L), nextCursor = 6))
+                "6" -> h.json(activitiesJson((5L downTo 1L), nextCursor = null))
+                else -> h.json("{}", code = 400)
+            }
+        }
+        h.onMain { vm.refreshAll() }
+        h.awaitUntil(what = "latest 20 activities") { vm.activityHistory.value.size == 20 }
+        assertNull(vm.activityHasMore.value)
+
+        h.onMain { vm.loadMoreActivities() }
+        h.awaitUntil(what = "second page") { vm.activityHistory.value.size == 25 && !vm.isLoadingMoreActivities.value }
+        val cursorRequests = { h.requests("GET", activitiesPath).filter { it.query["cursor"] != null } }
+        assertEquals(listOf("11"), cursorRequests().map { it.query["cursor"] })
+        assertEquals("30", cursorRequests().single().query["limit"])
+        assertEquals((30L downTo 6L).toList(), vm.activityHistory.value.map { it.id })
+        assertEquals(true, vm.activityHasMore.value)
+
+        h.onMain { vm.loadMoreActivities() }
+        h.awaitUntil(what = "last page") { vm.activityHistory.value.size == 30 && !vm.isLoadingMoreActivities.value }
+        assertEquals(listOf("11", "6"), cursorRequests().map { it.query["cursor"] })
+        assertEquals((30L downTo 1L).toList(), vm.activityHistory.value.map { it.id })
+        assertEquals(false, vm.activityHasMore.value)
+        assertNull(vm.activityLoadMoreError.value)
+    }
+
+    // ---- g. 가구 전환·로그아웃 때 화면 상태 비우기 ----
+
+    /** 품목 기록·장보기 추가 결과·최근 다 먹은 것·활동 이력을 모두 채운다. */
+    private fun fillHouseholdScopedState() {
+        h.route("GET", itemsPath) { req ->
+            if (req.query["status"] == "CONSUMED") h.json("[${itemJson(9, "두부", 0.0, "CONSUMED")}]")
+            else h.json("[${itemJson(5, "우유", 3.0)}]")
+        }
+        h.route("GET", activitiesPath) { h.json(activitiesJson((30L downTo 11L), nextCursor = 11)) }
+        val serverList = CopyOnWriteArrayList<String>()
+        h.route("GET", shoppingPath) { h.json(serverList.joinToString(",", "[", "]")) }
+        h.route("POST", shoppingPath) {
+            val created = shoppingJson(100, "우유")
+            serverList += created
+            h.json(created, code = 201)
+        }
+
+        h.onMain { vm.refreshAll() }
+        h.awaitUntil(what = "activities") { vm.activityHistory.value.size == 20 }
+        h.onMain { vm.loadMoreActivities() }
+        h.awaitUntil(what = "has-more known") { vm.activityHasMore.value != null }
+        h.onMain { vm.loadItemHistory(5) }
+        h.awaitUntil(what = "item history") { vm.itemHistory.value?.logs?.isNotEmpty() == true }
+        h.onMain { vm.loadRecentlyConsumed() }
+        h.awaitUntil(what = "recently consumed") { vm.recentlyConsumed.value != null }
+        h.onMain { vm.addFoodItemToShopping(milk()) }
+        h.awaitUntil(what = "add-to-shopping note") { vm.addToShoppingNote.value != null }
+    }
+
+    private fun householdScopedStateIsEmpty() = vm.itemHistory.value == null &&
+        vm.addToShoppingNote.value == null &&
+        vm.recentlyConsumed.value == null &&
+        vm.activityHistory.value.isEmpty() &&
+        vm.activityHasMore.value == null
+
+    private fun assertHouseholdScopedStateIsEmpty() {
+        assertNull(vm.itemHistory.value)
+        assertNull(vm.addToShoppingNote.value)
+        assertNull(vm.recentlyConsumed.value)
+        assertEquals(emptyList<Any>(), vm.activityHistory.value)
+        assertNull(vm.activityHasMore.value)
+    }
+
+    @Test
+    fun switchingHouseholdClearsHouseholdScopedState() {
+        h.addHousehold(2)
+        fillHouseholdScopedState()
+
+        h.onMain { vm.switchHousehold(2) }
+        // 새 가구(기록 없음)의 새로고침까지 끝난 뒤에 본다
+        h.awaitUntil(what = "household 2 refreshed") {
+            vm.currentHouseholdId.value == 2L && h.requests("GET", "/households/2/activities").isNotEmpty()
+        }
+        h.awaitUntil(what = "state cleared after switch") { householdScopedStateIsEmpty() }
+
+        assertHouseholdScopedStateIsEmpty()
+        // 이전 가구 것을 새 가구에서 다시 받지도 않는다(화면이 열 때만 받음)
+        assertTrue(h.requests("GET", "/households/2/items").none { it.query["status"] == "CONSUMED" })
+    }
+
+    @Test
+    fun logoutClearsHouseholdScopedState() {
+        fillHouseholdScopedState()
+
+        h.onMain { vm.logout() }
+        h.awaitUntil(what = "logged out") {
+            !vm.isLoggingOut.value && vm.currentHouseholdId.value == null && vm.isLoggedIn.value == null
+        }
+        h.awaitUntil(what = "state cleared after logout") { householdScopedStateIsEmpty() }
+
+        assertHouseholdScopedStateIsEmpty()
+        assertEquals(1, h.requests("POST", "/auth/logout").size)
+        assertEquals(emptyList<Any>(), vm.shoppingItems.value)
+    }
+
+    // ---- h. 다른 가구 참여 실패 ----
+
+    @Test
+    fun joinOtherHouseholdFailureReportsTheReasonAndReleasesTheButton() {
+        h.route("POST", "/households/join") { h.error(404, "INVITE_NOT_FOUND", "초대 코드를 찾을 수 없어요.") }
+        val results = CopyOnWriteArrayList<AtomicReference<String?>>()
+
+        h.onMain { vm.joinOtherHousehold("NOPE1234") { results += AtomicReference(it) } }
+        h.awaitUntil(what = "join result") { results.isNotEmpty() && !vm.isSettingUpHousehold.value }
+
+        assertEquals(1, results.size)
+        val text = results.single().get()
+        assertNotNull("실패면 창에 보일 문구가 와야 한다", text)
+        assertEquals("초대 코드를 찾을 수 없어요.", text)
+        assertEquals(text, vm.message.value)
+        assertFalse(vm.isSettingUpHousehold.value)
+        assertEquals("""{"code":"NOPE1234"}""", h.requests("POST", "/households/join").single().body)
+        // 가구는 그대로
+        assertEquals(hh, vm.currentHouseholdId.value)
+    }
+}

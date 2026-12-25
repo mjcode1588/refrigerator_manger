@@ -101,8 +101,10 @@ object BuyAgainChips {
     /** Phase 213: 탭을 오갈 때마다 500개를 다시 받지 않게, 같은 가구 것을 받은 지 이만큼 안 됐으면 건너뛴다. */
     const val RELOAD_AFTER_MS = 5 * 60 * 1000L
 
-    fun shouldReload(loadedHouseholdId: Long?, loadedAtMs: Long, householdId: Long, nowMs: Long): Boolean =
-        loadedHouseholdId != householdId || nowMs - loadedAtMs >= RELOAD_AFTER_MS || nowMs < loadedAtMs
+    /** [loadedAtMs] 가 `null` 이면 아직 안 받았거나 다시 받아야 하는 상태(Phase 234: 0 과 구분). */
+    fun shouldReload(loadedHouseholdId: Long?, loadedAtMs: Long?, householdId: Long, nowMs: Long): Boolean =
+        loadedAtMs == null || loadedHouseholdId != householdId ||
+            nowMs - loadedAtMs >= RELOAD_AFTER_MS || nowMs < loadedAtMs
 
     /** [consumed]: 최근에 끝난 순서. */
     fun pick(

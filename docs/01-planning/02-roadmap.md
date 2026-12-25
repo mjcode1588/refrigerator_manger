@@ -2824,12 +2824,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - 확인 필요: `check_health.sh` 는 가짜 `docker`·`curl`·`openssl` 로만 돌려 봄. 운영에서의 첫 실행 결과를 확인해야 함(디스크 여유 기준 포함).
 - 남음: 예전 FastAPI API 테스트 9개 파일은 CI 밖(44개 통과, 1개는 없는 폴더를 찾아 실패 — 낡은 테스트), Android lint 를 CI 에서 돌리지 않음, 추천 기록(`menu_recommendations`)은 지우지 않아 계속 쌓임(가족 규모에서는 한 해 수 MB).
 
+### Phase 234: 화면 뒤 핵심 로직(MainViewModel) 테스트 틀, 다시 사기 목록 갱신 버그 (Android)
+2026-12-25 네 번째 조사(테스트 빈틈). `MainViewModel`(약 4,400줄)을 직접 실행하는 테스트가 하나도 없어, 재검토에서 "이 줄을 지워도 테스트가 통과한다"는 지적이 반복됐고 효과 없는 수정이 배포된 적도 있었음(Phase 216).
+- [x] **테스트 틀 `MainViewModelHarness`**: 가짜 서버(MockWebServer)·메모리 DB 로 실제 ViewModel 을 만들고, 경로별 응답 지정·보낸 요청 기록·조건 대기(`awaitUntil`)를 제공. 앱 코드 변경 없이 테스트 소스만 추가.
+- [x] **테스트 10개(`MainViewModelHarnessTest`)**
+  - 결과: 먹었어요를 누를 때마다 다른 `Idempotency-Key` 전송 / 409 "처리 중"이면 안내 문구·목록 다시 받기·재전송 없음 / 같은 품목을 연달아 장보기에 추가해도 한 번만 생성 / 메뉴 요청에 `exclude_ingredients` 가 실리고 비면 빠짐 / 다시 사기 목록의 5분 건너뛰기와 먹은 뒤 다시 받기 / 활동 더 보기의 커서와 끝 표시 / 가구 전환·로그아웃 때 가구별 상태 비움 / 다른 우리집 참여 실패 때 이유 전달과 버튼 풀림.
+- [x] **테스트가 찾은 버그 — 기기를 켠 지 5분 안에는 먹은 뒤에도 다시 사기 목록이 갱신되지 않음**
+  - 결과: "다시 받아야 함"을 시각 0 으로 표시했는데, 비교 기준이 기기를 켠 뒤 경과 시간이라 5분이 안 됐으면 "방금 받음"으로 판단. `null` 로 구분(`BuyAgainChips.shouldReload`). Phase 216·219 에서 고친 것의 남은 구멍.
+- [x] **테스트**: `testDebugUnitTest` 1159개(10개 추가). 새 테스트 묶음은 약 8초, 연속 5회 통과.
+- 남음(테스트를 쓰며 확인된 것, 고치지 않음): 장보기 중복 확인이 화면이 구독 중인 목록 값에 의존(구독자가 없으면 빈 목록으로 봄), 같은 품목을 처리 중에 다시 누르면 안내 없이 무시됨, 메뉴 요청의 기본값(2인분 등)은 보내지 않아 서버 기본값과 같아야 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 234 구현** — `MainViewModel` 테스트 틀과 테스트 10개, 기기를 켠 직후 다시 사기 목록이 갱신되지 않던 버그 수정. (`MainViewModelHarness.kt`, `MainViewModelHarnessTest.kt`, `MainViewModel.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 233 구현** — CI 가 AI 워커 테스트 전체(609개)를 돌리게 함, 테스트 순서 의존 수정, 매일 점검에 서비스 상태 확인(`scripts/check_health.sh`: 컨테이너·API 응답·인증서·디스크). (`.github/workflows/deploy-server.yml`, `backup-check.yml`, `scripts/check_health.sh`)
 - **2026-12-25**: **Phase 232 구현** — 앱 문구 통일(장보기 목록, 활동 기록, 이름에 맞는 조사). (`MainViewModel.kt`, `ValidationErrorMessages.kt`, `MissingShoppingMessage.kt`, 화면 4개)
 - **2026-12-25**: **Phase 231 구현** — 장보기 바로 추가 칸에 여러 개(쉼표·줄바꿈으로 나눠 한 줄씩), AI 추천의 수식어 붙은 기본 양념 인식 넓힘·가격 조회 순서 문제. (`ShoppingListScreen.kt`, `Phase231Policies.kt`, `server/src/ai/agent.rs`, `ingredient_rules.json`(양쪽), `legacy/fastapi-server/app/services/ingredient_match.py`, `menu_graph.py`)

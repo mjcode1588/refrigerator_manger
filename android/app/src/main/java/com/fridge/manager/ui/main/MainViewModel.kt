@@ -2528,7 +2528,7 @@ class MainViewModel @Inject constructor(
         // Phase 219: 무언가 바뀐 뒤에 불린다(다 먹음·폐기·묶음 소비·수량 조절 등 모든 경로가 여기를 지난다).
         // `최근 다 먹은 것`을 다음에 장보기 탭을 열 때 다시 받게 한다. Phase 216 은 이 줄을 품목 변경이 지나지 않는
         // 함수에 넣어 효과가 없었다.
-        recentlyConsumedLoadedAtMs = 0L
+        recentlyConsumedLoadedAtMs = null
         runCatchingCancellable {
             val list = repository.getActivities(hhId)
             // Phase 72: 그사이 가구를 바꿨으면 이전 가구 이력을 보여 주지 않는다
@@ -2967,7 +2967,7 @@ class MainViewModel @Inject constructor(
         _itemHistory.value = null
         _addToShoppingNote.value = null
         _recentlyConsumed.value = null
-        recentlyConsumedLoadedAtMs = 0L
+        recentlyConsumedLoadedAtMs = null
         _activityHistory.value = emptyList()
         _activityHasMore.value = null
         _activityLoadMoreError.value = null
@@ -2977,7 +2977,8 @@ class MainViewModel @Inject constructor(
     private val _recentlyConsumed = MutableStateFlow<Pair<Long, List<BuyAgainEntry>>?>(null)
     val recentlyConsumed: StateFlow<Pair<Long, List<BuyAgainEntry>>?> = _recentlyConsumed.asStateFlow()
     private val recentlyConsumedFlag = InFlightFlag()
-    private var recentlyConsumedLoadedAtMs = 0L
+    // Phase 234: "아직 안 받음"을 0 으로 두면 기기를 켠 지 5분 안에는(경과 시간 < 5분) 다시 받지 않았다
+    private var recentlyConsumedLoadedAtMs: Long? = null
 
     /** 장보기 탭을 열 때 부른다. 실패는 조용히 넘긴다(칩이 안 보일 뿐). */
     fun loadRecentlyConsumed() {
