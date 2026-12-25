@@ -128,6 +128,18 @@ class CheckBackupTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("50 hours ago", r.stdout)
 
+    def test_media_upload_does_not_hide_a_stale_db_upload(self):
+        # Phase 207: 사진 묶음 업로드 줄은 DB 업로드로 세지 않는다
+        self.backup()
+        self.par.write_text("https://objectstorage.example/p/T/n/ns/b/bucket/o/\n")
+        self.upload_log(age_hours=50)
+        with (self.backups / "backup.log").open("a") as fh:
+            now = datetime.datetime.now(datetime.timezone.utc)
+            fh.write(f"[{now:%Y-%m-%d %H:%M:%S} UTC] Uploaded to OCI Object Storage: media/media_x.tar.gz (9 bytes)\n")
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("50 hours ago", r.stdout)
+
     def test_last_nights_failure_is_caught_the_same_morning(self):
         # 어젯밤 백업이 빠지면 가장 최근 파일은 그 전날 것(18:30 → 다음다음 날 20:17, 25시간 47분 전)이다
         self.backup(age_hours=25.75)

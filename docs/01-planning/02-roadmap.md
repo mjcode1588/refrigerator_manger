@@ -2549,12 +2549,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **다시 시작한 뒤 응답 확인을 90초로**: 인증서를 새로 받아야 하는 경우(도메인 변경) 30초로는 정상인데도 실패로 볼 수 있었음.
 - 확인: 워크플로 YAML 파싱, 원격 스크립트 `bash -n`, 비교 파이프라인의 두 경우(읽기 실패 → 바뀜, 같음 → 그대로)를 `set -euo pipefail` 에서 실행. 운영에서는 Caddyfile 이 바뀌는 배포에서 처음 실행됨.
 
+### Phase 207: 올린 사진 백업 (운영)
+2026-12-25 Phase 205에서 남긴 빈틈: 백업은 DB(`pg_dump`)뿐이라 VM 을 잃으면 품목 사진은 복구할 수 없었음.
+- [x] **`scripts/backup_media.sh`**: 매일 DB 백업 뒤에 `media_data` 볼륨을 `media_<UTC 시각>.tar.gz` 로 묶음
+  - 결과: api 컨테이너 안에서 `tar` 로 묶고(새 이미지·권한 불필요), 묶음의 파일 수를 확인한 뒤 자리를 잡음. 사진이 지난번과 같으면(이름·크기·수정 시각 요약) 새로 만들지 않아 원격 저장소에 같은 묶음이 매일 쌓이지 않음. 로컬에는 최근 2개. VM 밖 복사가 설정돼 있으면 `media/` 아래에 올리고, 올리지 못하면 다음 날 다시 시도.
+  - DB 백업의 보관·검증·점검 규칙(`fridge_*.gz`)과 섞이지 않게 이름을 다르게 함. 배포 전 백업에서는 돌지 않음. 실패하면 DB 백업은 그대로 두고 서비스만 실패로 표시(매일 점검이 알림).
+- [x] **백업 점검이 사진 업로드 줄을 DB 업로드로 세지 않게**(`check_backup.sh`)
+- [x] **복원 절차 문서**: `docs/04-guides/01-backend-setup.md` 6.14
+- [x] **테스트**: `test_backup_media.py` 7개, `test_check_backup.py` 1개 추가. 스크립트 `pytest` 79개. 운영에서는 다음 서버 배포로 VM 에 반영된 뒤 그날 밤 백업에서 처음 실행됨.
+- 남음: VM 밖 복사가 설정되지 않아 지금은 사진 묶음도 VM 안에만 있음(사용자 작업 필요).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 207 구현** — 올린 사진(`media_data`)을 매일 DB 백업 뒤에 묶어 백업(바뀌었을 때만, 원격 `media/`), 복원 절차 문서. (`scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh`)
 - **2026-12-25**: **Phase 206 구현** — Caddyfile 검증을 전환 전으로 옮기고(실패하면 되돌림), 바뀜 여부를 떠 있는 Caddy 가 읽은 파일과 비교, 재시작 뒤 응답 확인 90초. (`.github/workflows/deploy-server.yml`)
 - **2026-12-24**: **Phase 205 구현** — 잘못된 Caddyfile 배포를 실패로 표시(검증 후 재시작), 백업 나이 점검의 하루 빠짐 누락, 빈 `OCI_APP_DIR`, 백업 로그 공개 출력, 알림 작업의 가구 재확인. (`deploy-server.yml`, `setup-oci-backup.yml`, `scripts/check_backup.sh`, `scripts/update_caddy.sh`, `ExpiryCheckWorker.kt`)
 - **2026-12-24**: **Phase 204 구현** — Phase 199~201 재검토 보완(강제 업데이트 창이 떠 있는 동안 다시 확인, 초대 코드 참여 실패 안내, 헷갈리는 글자 안내). (`MainViewModel.kt`, `HouseholdMembersScreen.kt`, `Phase184Policies.kt`)

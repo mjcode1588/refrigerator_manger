@@ -363,6 +363,19 @@ bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull post
 - **VM 밖 복사를 설정하지 않았으면** 월요일과 수동 실행에서 실패합니다. 6.7절대로 설정하면 사라집니다.
 - VM에서 직접 볼 때: `bash scripts/check_backup.sh`
 
+### 6.14 올린 사진 백업·복원 (Phase 207)
+매일 DB 백업 뒤에 `scripts/backup_media.sh`가 올린 품목 사진(`media_data` 볼륨)을 `~/fridge_backups/media_<UTC 시각>.tar.gz`로 묶습니다.
+
+- 사진이 지난번과 같으면 새로 만들지 않습니다. 로컬에는 최근 2개만 남깁니다(`MEDIA_KEEP`).
+- VM 밖 복사(6.7)를 설정했으면 버킷의 `media/` 아래에도 올립니다. 설정하지 않았으면 VM 안에만 있으므로 VM을 잃으면 사진도 잃습니다.
+- 끄려면 서비스 환경에 `MEDIA_BACKUP=0`. 배포 전 백업에서는 돌지 않습니다.
+- **복원** (DB를 복원한 뒤, api 컨테이너가 떠 있는 상태에서):
+  ```bash
+  cd ~/refrigerator_manger
+  docker compose -f server/compose.prod.yml exec -T api tar -xzf - -C /app/data/media < ~/fridge_backups/media_<UTC 시각>.tar.gz
+  ```
+  묶음에 없는 사진을 가리키는 DB 행은 앱에서 사진 없이 보입니다.
+
 ## 7. 코드 수정 시 자동 검증·배포 (GitHub Actions CI/CD)
 
 `.github/workflows/deploy-server.yml`은 `server/**`, `legacy/fastapi-server/**`(Phase 26 AI 워커) 또는 워크플로 파일 변경 시 동작합니다.
@@ -473,6 +486,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 207** — 6.14 올린 사진 백업·복원(매일 DB 백업 뒤, 바뀌었을 때만 묶음·원격 `media/`) | `scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh` |
 | 2026-12-25 | **Phase 206** — 배포가 Caddyfile 을 무엇이든 띄우기 전에 검증(실패하면 이전 커밋으로 되돌림, 출력은 `~/fridge_deploy_logs/`), 바뀜 여부는 떠 있는 Caddy 가 읽은 파일과 비교 | `deploy-server.yml` |
 | 2026-12-24 | **Phase 205** — 배포가 바뀐 Caddyfile 을 `caddy validate` 로 검증한 뒤 다시 시작하고 Caddy 를 거친 응답을 확인(실패하면 배포 실패). 백업 확인의 나이 한도를 25시간 "이상"으로. 올린 사진(`media_data`)은 백업 대상이 아님 | `deploy-server.yml`, `scripts/check_backup.sh`, `scripts/update_caddy.sh` |
 | 2026-12-24 | **Phase 183** — 6.13 백업 확인 기준 25시간, 서비스 실패·`.env` 읽기 실패 표시, 배포 전 백업 제외 | `scripts/check_backup.sh` |

@@ -111,7 +111,8 @@ if [ ! -s "$PAR_FILE" ]; then
   echo "REMOTE: the off-VM copy is NOT set up. If this VM or its disk is lost, every backup is lost with it."
   echo "REMOTE: set it up with the workflow 'Set up OCI Object Storage DB Backup' (docs/04-guides/01-backend-setup.md 6.7)."
 else
-  uploaded="$(grep -h 'Uploaded to OCI Object Storage' "$BACKUP_DIR/backup.log" 2>/dev/null | tail -n 1 || true)"
+  # Phase 207: 사진 묶음(media/) 업로드 줄은 세지 않는다 (DB 업로드가 실패한 날을 가리지 않게)
+  uploaded="$(grep -h 'Uploaded to OCI Object Storage' "$BACKUP_DIR/backup.log" 2>/dev/null | grep -v 'Object Storage: media/' | tail -n 1 || true)"
   stamp="$(printf '%s' "$uploaded" | sed -nE 's/^\[([0-9-]+ [0-9:]+) UTC\].*/\1/p')"
   upload_time="$(date -u -d "$stamp UTC" +%s 2>/dev/null || true)"
   if [ -z "$stamp" ] || [ -z "$upload_time" ]; then

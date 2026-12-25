@@ -159,6 +159,13 @@ if [ "${VERIFY_BACKUP:-1}" != "0" ] && [[ "${OUT_FILE}" == *.sql.gz ]]; then
   fi
 fi
 
-if [ "${UPLOAD_STATUS}" -ne 0 ] || [ "${VERIFY_STATUS}" -ne 0 ]; then
+# Phase 207: 올린 사진(media_data 볼륨)도 백업한다. 배포 전 백업(BACKUP_TAG)에서는 하지 않고,
+# MEDIA_BACKUP=0 이면 건너뛴다. 실패해도 DB 백업은 이미 끝났고, 종료 코드 1로 서비스 실패만 표시한다.
+MEDIA_STATUS=0
+if [ -z "${BACKUP_TAG}" ] && [ "${MEDIA_BACKUP:-1}" != "0" ] && [ -x "${APP_DIR}/scripts/backup_media.sh" ]; then
+  "${APP_DIR}/scripts/backup_media.sh" || MEDIA_STATUS=$?
+fi
+
+if [ "${UPLOAD_STATUS}" -ne 0 ] || [ "${VERIFY_STATUS}" -ne 0 ] || [ "${MEDIA_STATUS}" -ne 0 ]; then
   exit 1
 fi
