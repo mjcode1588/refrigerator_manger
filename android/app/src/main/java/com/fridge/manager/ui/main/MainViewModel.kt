@@ -3588,14 +3588,15 @@ class MainViewModel @Inject constructor(
         val beforeEventId = diagnosticLogStore.events.value.firstOrNull()?.id ?: 0L
         val startedMs = System.currentTimeMillis()
         _menuGenerationStartedAtMs.value = startedMs
-        // 요청 직전 현재 보유(ACTIVE) 품목 기준으로 선택 ID 정규화 (중복·소진 품목·30개 초과 제거)
-        // Phase 236: `activeItems.value` 는 모으는 화면이 없으면 비어 고른 재료가 모두 빠진다 — 저장소에서 바로 읽는다
-        val activeNow = runCatchingCancellable { activeItemsNow(hhId) }.getOrDefault(activeItems.value)
-        val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeNow)
         // Phase 138: 새 추천 요청(`POST`)을 보내는 중인지 — 끊기거나 시간 초과되면 서버에 만들어진 작업을 찾아 이어서 확인한다
         var postInFlight = false
         var recoveredRecommendationId: Long? = null
         try {
+            // 요청 직전 현재 보유(ACTIVE) 품목 기준으로 선택 ID 정규화 (중복·소진 품목·30개 초과 제거)
+            // Phase 236: `activeItems.value` 는 모으는 화면이 없으면 비어 고른 재료가 모두 빠진다 — 저장소에서 바로 읽는다
+            // Phase 237: 이 읽기는 멈출 수 있어 `try` 안에서 한다 — 여기서 취소돼도 `finally` 가 진행 중 표시를 끈다
+            val activeNow = runCatchingCancellable { activeItemsNow(hhId) }.getOrDefault(activeItems.value)
+            val sanitizedSelectedIds = TodayMenuLogic.sanitizeSelectedItemIds(selectedItemIds, activeNow)
             runCatchingCancellable {
                 val resumed = resumeId?.let { id -> resumePendingMenuRecommendation(hhId, id) }
                 if (resumeOnly && resumed == null) {

@@ -104,6 +104,10 @@ import com.fridge.manager.ui.main.MoveToInventoryEntry
 import com.fridge.manager.ui.main.ShoppingInputLimits
 // Phase 231: 여러 이름 한 번에 추가
 import com.fridge.manager.ui.main.ShoppingMultiAdd
+import com.fridge.manager.ui.main.QuickAddEffect
+import com.fridge.manager.ui.main.QuickAddQueue
+import com.fridge.manager.ui.main.QuickAddQueueState
+import com.fridge.manager.ui.main.QuickAddStep
 import kotlinx.coroutines.delay
 import com.fridge.manager.ui.main.ShoppingMoveOutcome
 import com.fridge.manager.ui.main.RestoreNotices
@@ -206,7 +210,9 @@ fun ShoppingListScreen(
     }
 
     // Phase 92: 회전·프로세스 종료 뒤에도 입력·편집 시트를 유지한다. 편집 대상은 id 만 저장하고 최신 목록에서 찾는다
-    var quickInput by rememberSaveable { mutableStateOf("") }
+    // Phase 237: 빠른 추가의 입력·줄·안내·오류를 한 상태로 두고, 전이는 [QuickAddQueue] 가 계산한다
+    var quickAdd by rememberSaveable(stateSaver = QuickAddQueue.Saver) { mutableStateOf(QuickAddQueueState()) }
+    val quickInput = quickAdd.inputText
     var showEditorSheet by rememberSaveable { mutableStateOf(false) }
     var editingItemId by rememberSaveable { mutableStateOf<Long?>(null) }
     val editingItem = remember(items, editingItemId) {
@@ -246,7 +252,7 @@ fun ShoppingListScreen(
     }
 
     // Phase 113: 빠른 추가는 성공했을 때만 입력을 비운다. 실패하면 입력을 두고 입력칸 아래에 이유를 보여 준다
-    var quickAddError by rememberSaveable { mutableStateOf<String?>(null) }
+    val quickAddError = quickAdd.error
     val headerStacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
     // Phase 211
     LaunchedEffect(householdName, loadedItemIds != null) { onLoadBuyAgain() }
@@ -260,103 +266,55 @@ fun ShoppingListScreen(
     // Phase 116: 진행 중 표시는 뷰모델에 둬 회전 뒤에도 다시 보내지 않는다. 보낸 입력은 회전에 저장해 두고
     // 결과가 오면(회전 뒤라도) 그 입력과 같을 때만 비운다
     val quickAddSaving = saveState.isSaving(SaveKeys.SHOPPING_QUICK_ADD)
-    var quickAddSentText by rememberSaveable { mutableStateOf<String?>(null) }
-    // Phase 231: 쉼표·줄바꿈으로 여러 이름을 넣으면 기존 한 개 추가 경로로 하나씩 보낸다. 줄([quickAddQueue])의 맨 앞이
+    // Phase 231: 쉼표·줄바꿈으로 여러 이름을 넣으면 기존 한 개 추가 경로로 하나씩 보낸다. 줄의 맨 앞이
     // 지금 보내는 이름이고, 성공 결과가 오면 빼고 다음 이름을 보낸다. 입력칸에는 아직 추가하지 못한 이름만 남긴다
-    // (회전·앱 종료 뒤에도 입력한 것을 잃지 않음). [quickAddLeftover] 는 한 번에 10개를 넘어 이번에 보내지 않는 이름.
-    var quickAddQueue by rememberSaveable { mutableStateOf(ArrayList<String>()) }
-    var quickAddLeftover by rememberSaveable { mutableStateOf(ArrayList<String>()) }
-    var quickAddQueueHouseholdId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // (회전·앱 종료 뒤에도 입력한 것을 잃지 않음).
     // Phase 231: 이미 있어 건너뛴 개수 안내(오류가 아니라 보통 색으로 보여 준다)
-    var quickAddNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    val quickAddQueueRunning = quickAddQueue.isNotEmpty()
+    val quickAddNotice = quickAdd.notice
+    val quickAddQueueRunning = quickAdd.isRunning
     // Phase 231: 줄이 도는 동안은 요청 사이의 짧은 틈에도 한 개 추가 진행 중과 똑같이 막는다
     val quickAddBusy = quickAddSaving || quickAddQueueRunning
 
-    // Phase 231: 줄을 멈춘다. 입력칸에는 이미 남은 이름이 들어 있어 건드리지 않는다
-    fun stopQuickAddQueue() {
-        quickAddQueue = ArrayList()
-        quickAddLeftover = ArrayList()
-        quickAddQueueHouseholdId = null
+    // Phase 237: 새 상태를 담고, 보낼 이름이 있으면 기존 한 개 추가 경로로 보낸다
+    fun applyQuickAdd(step: QuickAddStep) {
+        quickAdd = step.state
+        when (val effect = step.effect) {
+            is QuickAddEffect.Submit ->
+                onCreateItem(effect.name, defaultCategoryCode, 1.0, "개", null, SaveKeys.SHOPPING_QUICK_ADD)
+            null -> Unit
+        }
     }
     // Phase 231: 줄이 남았는데 진행 중인 요청도 결과도 없으면(요청이 결과 없이 취소됨) 입력칸이 잠긴 채 남지 않게 푼다
     val quickAddHasResult = saveState.results[SaveKeys.SHOPPING_QUICK_ADD] != null
     LaunchedEffect(quickAddQueueRunning, quickAddSaving, quickAddHasResult) {
-        if (quickAddQueueRunning && !quickAddSaving && !quickAddHasResult) {
-            delay(2_000)
-            quickAddSentText = null
-            stopQuickAddQueue()
+        if (QuickAddQueue.needsWatchdog(quickAdd, quickAddSaving, quickAddHasResult)) {
+            delay(QuickAddQueue.WATCHDOG_MS)
+            applyQuickAdd(QuickAddQueue.onWatchdog(quickAdd))
         }
     }
     SaveResultEffect(
         SaveKeys.SHOPPING_QUICK_ADD,
-        quickAddSentText != null,
+        quickAdd.isAwaitingResult,
         saveState,
         // Phase 140: 빠른 추가 결과를 기다리던 중 앱이 종료됐으면 직전 저장 확인 안내
-        onLost = {
-            quickAddSentText = null
-            // Phase 231: 이어서 추가하던 중이었으면 멈춘다(남은 이름은 입력칸에 있음)
-            stopQuickAddQueue()
-            quickAddError = RestoreNotices.SAVE_IN_FLIGHT
-        },
+        // Phase 231: 이어서 추가하던 중이었으면 멈춘다(남은 이름은 입력칸에 있음)
+        onLost = { applyQuickAdd(QuickAddQueue.onLost(quickAdd)) },
     ) { error ->
-        val sent = quickAddSentText
-        quickAddSentText = null
-        if (quickAddQueue.isNotEmpty()) {
-            // Phase 231: 여러 이름 추가 중 — 성공이면 방금 것을 빼고 다음 이름을 보내고, 실패면 멈춘다
-            if (error != null) {
-                // 실패한 이름과 남은 이름은 입력칸에 그대로 있다
-                stopQuickAddQueue()
-                quickAddError = error
-            } else {
-                val rest = quickAddQueue.drop(1)
-                quickInput = ShoppingMultiAdd.remainingText(rest + quickAddLeftover)
-                if (rest.isEmpty() || householdId != quickAddQueueHouseholdId) {
-                    // 다 보냈거나 가구가 바뀜 — 가구가 바뀌었으면 남은 이름은 입력칸에 두고 더 보내지 않는다
-                    stopQuickAddQueue()
-                } else {
-                    val next = rest.first()
-                    quickAddQueue = ArrayList(rest)
-                    quickAddSentText = next
-                    onCreateItem(next, defaultCategoryCode, 1.0, "개", null, SaveKeys.SHOPPING_QUICK_ADD)
-                }
-            }
-        } else if (error == null) {
-            // 보내는 사이 새로 입력했으면 그 입력은 남긴다
-            if (quickInput.trim() == sent) quickInput = ""
-        } else {
-            quickAddError = error
-        }
+        // Phase 231: 여러 이름 추가 중 — 성공이면 방금 것을 빼고 다음 이름을 보내고, 실패면 멈춘다
+        applyQuickAdd(QuickAddQueue.onResult(quickAdd, error == null, error, householdId))
     }
 
     fun submitQuickAdd() {
-        // Phase 231: 구분자(쉼표·줄바꿈)가 있으면 이름을 나눈다. 구분자가 없으면 아래 기존 경로 그대로다
-        if (!quickAddBusy && ShoppingMultiAdd.hasSeparator(quickInput)) {
-            val names = ShoppingMultiAdd.parse(quickInput)
-            if (names.size >= 2) {
-                // 이미 장보기에 있는 이름은 빼고(서버는 같은 이름도 그대로 또 담는다) 최대 10개를 하나씩 보낸다
-                val plan = ShoppingMultiAdd.split(quickInput, unpurchasedItems.map { it.name })
-                quickAddError = null
-                quickAddNotice = ShoppingMultiAdd.batchNotice(plan.skippedExisting, plan.leftover.size)
-                quickInput = ShoppingMultiAdd.remainingText(plan.toAdd + plan.leftover)
-                val first = plan.toAdd.firstOrNull() ?: return
-                quickAddQueue = ArrayList(plan.toAdd)
-                quickAddLeftover = ArrayList(plan.leftover)
-                quickAddQueueHouseholdId = householdId
-                quickAddSentText = first
-                onCreateItem(first, defaultCategoryCode, 1.0, "개", null, SaveKeys.SHOPPING_QUICK_ADD)
-                return
-            }
-            // 이름이 하나뿐(`우유,`)이거나 구분자만 있으면 정리한 글로 바꿔 기존 한 개 추가 경로를 탄다
-            quickInput = names.firstOrNull().orEmpty()
-        }
-        val trimmed = quickInput.trim()
-        if (trimmed.isEmpty() || quickAddBusy) return
-        quickAddSentText = trimmed
-        quickAddError = null
-        // Phase 231
-        quickAddNotice = null
-        onCreateItem(trimmed, defaultCategoryCode, 1.0, "개", null, SaveKeys.SHOPPING_QUICK_ADD)
+        // Phase 231: 구분자(쉼표·줄바꿈)가 있으면 이름을 나눈다. 구분자가 없으면 기존 한 개 추가 경로 그대로다
+        applyQuickAdd(
+            QuickAddQueue.submit(
+                state = quickAdd,
+                input = quickAdd.inputText,
+                existingNames = unpurchasedItems.map { it.name },
+                householdId = householdId,
+                isSaving = quickAddSaving,
+            ),
+        )
     }
 
     // Phase 159: 행 콜백을 한 번만 만들어 모든 행이 같은 인스턴스를 받는다(행마다 id 를 잡은 새 람다를 만들지 않음).
@@ -570,13 +528,9 @@ fun ShoppingListScreen(
                             onValueChange = {
                                 // Phase 231: 여러 이름을 이어서 추가하는 동안에는 입력을 바꾸지 않는다(남은 이름을 화면이
                                 // 고쳐 씀). `readOnly` 로 잠그면 키보드가 내려갔다 올라올 수 있어 입력만 무시한다.
-                                if (!quickAddQueueRunning) {
-                                    // 구분자가 없으면 지금까지처럼 이름 한도, 있으면 여러 이름이 들어가게 더 길게.
-                                    // 붙여 넣은 줄바꿈·탭은 쉼표로 바꿔 한 줄에서도 모두 보이게 한다
-                                    quickInput = ShoppingMultiAdd.capInput(ShoppingMultiAdd.showSeparators(it))
-                                    quickAddError = null
-                                    quickAddNotice = null
-                                }
+                                // 구분자가 없으면 지금까지처럼 이름 한도, 있으면 여러 이름이 들어가게 더 길게.
+                                // 붙여 넣은 줄바꿈·탭은 쉼표로 바꿔 한 줄에서도 모두 보이게 한다
+                                applyQuickAdd(QuickAddQueue.onInputChanged(quickAdd, it))
                             },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(

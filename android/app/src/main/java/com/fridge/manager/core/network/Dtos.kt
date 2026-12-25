@@ -546,7 +546,8 @@ data class MenuFeedbackDto(
 data class MenuCookedEventDto(
     val id: Long,
     @SerialName("household_id") val householdId: Long,
-    @SerialName("recommendation_id") val recommendationId: Long,
+    // Phase 237: 오래된 추천 기록이 정리되면 서버가 `null` 을 보낸다(`Option<i64>`)
+    @SerialName("recommendation_id") val recommendationId: Long? = null,
     @SerialName("menu_index") val menuIndex: Int,
     @SerialName("menu_title") val menuTitle: String = "",
     @SerialName("cooked_by") val cookedBy: Long? = null,

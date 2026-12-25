@@ -164,6 +164,25 @@ class Phase149RepositoryTest {
         assertEquals("", sent.third)
     }
 
+    // Phase 237: 오래된 추천이 정리되면 서버가 `recommendation_id` 를 `null` 로(또는 빼고) 보낸다 — 요청한 번호로 채운다
+    @Test
+    fun cookedNullRecommendationIdFallsBackToRequestedId(): Unit = runBlocking {
+        routes["POST /households/1/menu-recommendations/9/menus/2/cooked"] = {
+            json(200, cookedJson(already = true).replace("\"recommendation_id\":9", "\"recommendation_id\":null"))
+        }
+        val record = repository.recordMenuCooked(hh, 9, 2, "cook-key-3")
+        assertEquals(9L, record.recommendationId)
+        assertEquals(42L, record.id)
+        assertTrue(record.alreadyRecorded)
+
+        routes["POST /households/1/menu-recommendations/9/menus/2/cooked"] = {
+            json(201, cookedJson(already = false).replace("\"recommendation_id\":9,", ""))
+        }
+        val missing = repository.recordMenuCooked(hh, 9, 2, "cook-key-4")
+        assertEquals(9L, missing.recommendationId)
+        assertFalse(missing.alreadyRecorded)
+    }
+
     @Test
     fun cookedAlreadyRecorded200IsSuccess(): Unit = runBlocking {
         routes["POST /households/1/menu-recommendations/9/menus/2/cooked"] = {

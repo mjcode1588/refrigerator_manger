@@ -2859,12 +2859,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **낡은 테스트 제거 (레거시)**: 저장소에 없는 `legacy/web-proto/` 를 찾던 `test_web_prototype_served`.
 - [x] **테스트**: Android `testDebugUnitTest` 1187개(10개 추가 — 화면 구독 없이 같은 품목을 다시 추가해도 한 번만 생성, 연달아 눌렀을 때 요청 한 번과 안내; 고친 것을 되돌리면 실패함을 확인), 서버 SQLite 579·PostgreSQL 579(6개 추가)·clippy(1.101 포함).
 
+### Phase 237: 장보기 여러 개 추가의 진행 로직 분리·테스트, Phase 236 재검토 후속 (Android)
+2026-12-25 Phase 236 재검토("후속 수정 필요 없음")의 작은 지적과 네 번째 조사의 테스트 빈틈.
+- [x] **여러 개 추가 진행 로직을 화면에서 분리(`QuickAddQueue`)**
+  - 결과: Phase 231 의 "성공하면 다음 이름, 실패하면 멈추고 남은 이름 유지, 가구가 바뀌면 멈춤, 응답을 잃으면 멈춤"이 화면 코드 안에 있어 테스트가 없었음. 상태와 전이를 순수 함수로 옮기고 화면은 저장·실행만 함. 동작은 그대로. 테스트 27개(모든 전이, 저장·복원 왕복).
+  - 달라진 점: 입력칸과 진행 상태를 한 묶음으로 저장 — 앱을 업데이트하는 순간 입력칸에 적어 둔 글은 한 번 이어지지 않을 수 있음.
+- [x] **메뉴 생성 중 취소돼도 `생성 중` 표시가 남지 않게**: Phase 236 에서 넣은 저장소 읽기를 `try` 안으로 옮김(지금은 취소하는 두 곳이 직접 되돌리지만 예방).
+- [x] **`만들었어요` 응답의 추천 번호가 비어 있어도 읽기**: 추천 기록 정리를 켜면 서버가 `null` 을 보낼 수 있음(`MenuCookedEventDto.recommendationId` 를 nullable 로, 요청한 번호로 대체).
+- [x] 서버 주석 1줄(추천 기록 보존 기본값은 꺼짐).
+- [x] **테스트**: `testDebugUnitTest` 1215개(28개 추가).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 237 구현** — 장보기 여러 개 추가의 진행 로직을 순수 함수로 분리하고 테스트 27개, 메뉴 생성 취소 시 표시 보강, `만들었어요` 응답의 빈 추천 번호 처리. (`Phase237Policies.kt`, `ShoppingListScreen.kt`, `MainViewModel.kt`, `Dtos.kt`)
 - **2026-12-25**: **Phase 236 구현** — 화면 구독에 기대던 ViewModel 판단 5곳을 저장소 읽기로, 먹었어요 연달아 누름 안내, 알림 시각 7시·20시, 오래된 추천 기록 정리(`MENU_RECOMMENDATION_RETENTION_DAYS`, 기본 꺼짐). (`MainViewModel.kt`, `Phase236Policies.kt`, `FamilyAndSettingsScreen.kt`, `server/src/services/retention.rs`, `jobs.rs`, `config.rs`)
 - **2026-12-25**: **Phase 235 구현** — 활동·품목 기록에 바뀐 내용 표시, 가입 화면 문구, 오늘 메뉴 스타일 칩과 스타일 기억. (`Phase235Policies.kt`, `FridgeRepository.kt`, `FamilyAndSettingsScreen.kt`, `InventoryScreen.kt`, `AuthOnboardingScreen.kt`, `TodayMenuScreen.kt`, `Phase143Policies.kt`)
 - **2026-12-25**: **Phase 234 구현** — `MainViewModel` 테스트 틀과 테스트 10개, 기기를 켠 직후 다시 사기 목록이 갱신되지 않던 버그 수정. (`MainViewModelHarness.kt`, `MainViewModelHarnessTest.kt`, `MainViewModel.kt`, `Phase208Policies.kt`)

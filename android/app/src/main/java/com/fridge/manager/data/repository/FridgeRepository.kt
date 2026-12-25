@@ -1729,7 +1729,8 @@ class FridgeRepository @Inject constructor(
         val dto = apiService.recordMenuCooked(householdId, recommendationId, menuIndex, idempotencyKey)
         return MenuCookedRecord(
             id = dto.id,
-            recommendationId = dto.recommendationId,
+            // Phase 237: 서버가 추천 번호를 비워 보내면(정리된 추천) 요청한 번호를 쓴다
+            recommendationId = dto.recommendationId ?: recommendationId,
             menuIndex = dto.menuIndex,
             menuTitle = dto.menuTitle,
             alreadyRecorded = dto.alreadyRecorded,
