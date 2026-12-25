@@ -348,8 +348,13 @@ class MainViewModel @Inject constructor(
     private val activityLoadMoreFlag = InFlightFlag()
     val isLoadingMoreActivities: StateFlow<Boolean> = activityLoadMoreFlag.active
 
+    // Phase 220: 활동 이력 창이 스낵바를 가리므로 `더 보기` 실패를 창 안에 보인다
+    private val _activityLoadMoreError = MutableStateFlow<String?>(null)
+    val activityLoadMoreError: StateFlow<String?> = _activityLoadMoreError.asStateFlow()
+
     fun loadMoreActivities() {
-        if (offlineBlocked()) return
+        _activityLoadMoreError.value = null
+        if (offlineBlocked { _activityLoadMoreError.value = it }) return
         val cursor = ActivityHistory.cursor(_activityHistory.value) { it.id } ?: return
         if (!activityLoadMoreFlag.tryStart()) return
         viewModelScope.launch {
@@ -363,7 +368,10 @@ class MainViewModel @Inject constructor(
                             _activityHasMore.value = next != null
                         }
                     }
-                    .onFailure { _message.value = readableError(it, ActivityHistory.FAILED) }
+                    .onFailure {
+                        _message.value = readableError(it, ActivityHistory.FAILED)
+                        _activityLoadMoreError.value = _message.value
+                    }
             } finally {
                 activityLoadMoreFlag.finish()
             }
@@ -1659,6 +1667,7 @@ class MainViewModel @Inject constructor(
         clearMonthlyStats()
         _readdPromptItem.value = null
         _activities.value = emptyList()
+        clearPhase208State()
         _menuRecommendations.value = emptyList()
         _aiMenuStatus.value = null
         _lastMenuError.value = null
@@ -2870,7 +2879,11 @@ class MainViewModel @Inject constructor(
     val itemHistory: StateFlow<ItemHistoryState?> = _itemHistory.asStateFlow()
 
     fun loadItemHistory(itemId: Long) {
-        if (offlineBlocked()) return
+        if (offlineBlocked()) {
+            // Phase 220: 창이 스낵바를 가리므로 창 안에 실패로 보인다
+            _itemHistory.value = ItemHistoryState(itemId, emptyList(), failed = true)
+            return
+        }
         _itemHistory.value = ItemHistoryState(itemId, logs = null)
         viewModelScope.launch {
             val hhId = tokenStorage.getCurrentHouseholdId()
@@ -2898,6 +2911,22 @@ class MainViewModel @Inject constructor(
 
     fun clearItemHistory() {
         _itemHistory.value = null
+        _addToShoppingNote.value = null
+    }
+
+    /** Phase 220: 상세 창 `장보기에 추가`의 결과(품목 이름, 문구). 창이 닫히면 비운다. */
+    private val _addToShoppingNote = MutableStateFlow<Pair<String, String>?>(null)
+    val addToShoppingNote: StateFlow<Pair<String, String>?> = _addToShoppingNote.asStateFlow()
+
+    /** Phase 220: 가구 전환·로그아웃 때 이번에 더한 화면 상태를 모두 비운다. */
+    private fun clearPhase208State() {
+        _itemHistory.value = null
+        _addToShoppingNote.value = null
+        _recentlyConsumed.value = null
+        recentlyConsumedLoadedAtMs = 0L
+        _activityHistory.value = emptyList()
+        _activityHasMore.value = null
+        _activityLoadMoreError.value = null
     }
 
     // Phase 211: 장보기 탭 `최근 다 먹은 것` — 가구별로 받아 둔다(다른 가구 것은 보여 주지 않음)
@@ -2945,11 +2974,16 @@ class MainViewModel @Inject constructor(
         val alreadyExists = shoppingItems.value.any {
             !it.isPurchased && it.name.trim().equals(normalizedName, ignoreCase = true)
         }
+        // Phase 220: 품목 상세 창은 화면 아래 안내(스낵바)를 가린다. 결과를 창 안에도 보이게 남긴다
+        fun report(text: String?) {
+            if (text != null) _addToShoppingNote.value = normalizedName to text
+        }
         if (alreadyExists) {
             _message.value = "'$normalizedName'은(는) 이미 장보기 리스트에 있어요."
+            report(_message.value)
             return
         }
-        if (offlineBlocked()) return
+        if (offlineBlocked(::report)) return
         runCatchingCancellable {
             val request = CreateShoppingItemRequest(
                 name = normalizedName,
@@ -2962,7 +2996,11 @@ class MainViewModel @Inject constructor(
             }
             refreshAfterChange(hhId, shopping = true)
             _message.value = "'$normalizedName'을(를) 장보기 리스트에 추가했습니다."
-        }.onFailure { _message.value = readableError(it, "장보기 리스트 추가 실패") }
+            report(_message.value)
+        }.onFailure {
+            _message.value = readableError(it, "장보기 리스트 추가 실패")
+            report(_message.value)
+        }
     }
 
     fun moveItem(itemId: Long, newLocationId: Long) {
@@ -4362,6 +4400,7 @@ class MainViewModel @Inject constructor(
         clearMonthlyStats()
         _readdPromptItem.value = null
         _activities.value = emptyList()
+        clearPhase208State()
         _menuRecommendations.value = emptyList()
         _aiMenuStatus.value = null
         _lastMenuError.value = null

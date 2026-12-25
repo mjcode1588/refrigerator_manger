@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import com.fridge.manager.ui.main.ActivityHistory
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -148,6 +150,7 @@ fun FamilyAndSettingsScreen(
     canLoadMoreActivities: Boolean = false,
     isLoadingMoreActivities: Boolean = false,
     onLoadMoreActivities: () -> Unit = {},
+    activityLoadMoreError: String? = null,
     categories: List<HouseholdCategory>,
     flatLocations: List<StorageLocationNode>,
     activeItems: List<FoodItem>,
@@ -1130,6 +1133,14 @@ fun FamilyAndSettingsScreen(
                                     onUndo = { onUndoActivity(log) },
                                 )
                             }
+                        }
+                        if (activityLoadMoreError != null) {
+                            Text(
+                                text = activityLoadMoreError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.ExpiredText,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                         }
                         if (canLoadMoreActivities) {
                             TextButton(

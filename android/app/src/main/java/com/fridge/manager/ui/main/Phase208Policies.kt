@@ -57,7 +57,7 @@ object ActivityHistory {
     const val LATEST_SIZE = 20
     const val LOAD_MORE = "더 보기"
     const val LOADING = "불러오는 중..."
-    const val FAILED = "이전 기록을 불러오지 못했어요"
+    const val FAILED = "이전 기록을 불러오지 못했어요."
 
     /** 같은 id 는 [fresh] 쪽을 쓰고, 최근 것부터 늘어놓는다. */
     fun <T> merge(fresh: List<T>, seen: List<T>, idOf: (T) -> Long): List<T> {
@@ -170,10 +170,9 @@ object ItemHistory {
     const val LIMIT = 20
     const val SHOW = "이 품목 기록 보기"
     const val HIDE = "기록 접기"
-    const val TITLE = "이 품목 기록"
     const val LOADING = "기록을 불러오는 중..."
     const val EMPTY = "남아 있는 기록이 없어요."
-    const val FAILED = "기록을 불러오지 못했어요"
+    const val FAILED = "기록을 불러오지 못했어요."
 
     /** 품목 기록만 남긴다(`entity_type` 이 `ITEM` 이고 id 가 같은 것). */
     fun onlyFor(

@@ -223,6 +223,8 @@ class MainActivity : ComponentActivity() {
                 val hiddenUndoActivityIds by vm.hiddenUndoActivityIds.collectAsStateWithLifecycle()
                 val activities by vm.activities.collectAsStateWithLifecycle()
                 val itemHistory by vm.itemHistory.collectAsStateWithLifecycle()
+                val addToShoppingNote by vm.addToShoppingNote.collectAsStateWithLifecycle()
+                val activityLoadMoreError by vm.activityLoadMoreError.collectAsStateWithLifecycle()
                 val recentlyConsumed by vm.recentlyConsumed.collectAsStateWithLifecycle()
                 val activityHistory by vm.activityHistory.collectAsStateWithLifecycle()
                 val activityHasMore by vm.activityHasMore.collectAsStateWithLifecycle()
@@ -1077,6 +1079,7 @@ class MainActivity : ComponentActivity() {
                                             itemHistory = itemHistory,
                                             onLoadItemHistory = vm::loadItemHistory,
                                             onClearItemHistory = vm::clearItemHistory,
+                                            addToShoppingNote = addToShoppingNote,
                                             onDeleteItem = vm::deleteItem,
                                             lotCallbacks = remember(vm, inFlightLotActions, saveState) {
                                                 ItemLotCallbacks(
@@ -1196,6 +1199,7 @@ class MainActivity : ComponentActivity() {
                                             canLoadMoreActivities = ActivityHistory.canLoadMore(activityHistory.size, activityHasMore),
                                             isLoadingMoreActivities = isLoadingMoreActivities,
                                             onLoadMoreActivities = vm::loadMoreActivities,
+                                            activityLoadMoreError = activityLoadMoreError,
                                             categories = categories,
                                             flatLocations = flatLocations,
                                             activeItems = activeItems,

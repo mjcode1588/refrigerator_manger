@@ -298,6 +298,8 @@ fun InventoryScreen(
     itemHistory: ItemHistoryState? = null,
     onLoadItemHistory: ((Long) -> Unit)? = null,
     onClearItemHistory: () -> Unit = {},
+    // Phase 220: 상세 창 `장보기에 추가`의 결과(품목 이름, 문구) — 창이 스낵바를 가려 창 안에 보인다
+    addToShoppingNote: Pair<String, String>? = null,
     // Phase 154: 수정 창 `잘못 등록했어요 · 삭제`
     onDeleteItem: ((Long) -> Unit)? = null,
     // Phase 36: 상세 시트 묶음 작업 (null 이면 묶음 섹션 숨김)
@@ -1331,6 +1333,7 @@ fun InventoryScreen(
                 history = itemHistory?.takeIf { it.itemId == detailTargetItem.id },
                 onLoadHistory = onLoadItemHistory?.let { load -> { load(detailTargetItem.id) } },
                 onClearHistory = onClearItemHistory,
+                addToShoppingNote = addToShoppingNote?.takeIf { it.first == detailTargetItem.name.trim() }?.second,
                 lotCallbacks = lotCallbacks,
                 // Phase 138: 소비·폐기·이동·수량 변경이 진행 중이면 버튼을 막고 수량 옆에 진행 표시
                 // Phase 188: 병이 하나일 때 `남은 양 기록`은 병 단위로 보내므로 그 진행 중 표시도 함께 본다
@@ -1853,6 +1856,7 @@ private fun FoodItemDetailSheetContent(
     history: ItemHistoryState? = null,
     onLoadHistory: (() -> Unit)? = null,
     onClearHistory: () -> Unit = {},
+    addToShoppingNote: String? = null,
     lotCallbacks: ItemLotCallbacks? = null,
     actionBusy: Boolean = false,
     quantityBusy: Boolean = false,
@@ -2470,22 +2474,23 @@ private fun FoodItemDetailSheetContent(
             }
             if (history != null) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val logs = history.logs
+                    // Phase 220: 상태 문구만 읽어 준다(목록 전체를 바뀔 때마다 읽지 않게)
                     when {
                         logs == null -> Text(
                             text = ItemHistory.LOADING,
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextMuted,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                         logs.isEmpty() -> Text(
                             text = if (history.failed) ItemHistory.FAILED else ItemHistory.EMPTY,
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextMuted,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                         else -> logs.forEach { log -> key(log.id) { ActivityCompactRow(log = log) } }
                     }
@@ -2515,6 +2520,19 @@ private fun FoodItemDetailSheetContent(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+        }
+
+        // Phase 220: `장보기에 추가`의 결과를 창 안에 보인다(스낵바는 창에 가려 보이지 않는다)
+        if (onAddToShopping != null && addToShoppingNote != null) {
+            Text(
+                text = addToShoppingNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = FreshKitchenColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
 
         // 5. Bottom Action Bar (Discard / Consume Complete)

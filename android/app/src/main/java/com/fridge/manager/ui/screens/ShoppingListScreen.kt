@@ -239,6 +239,7 @@ fun ShoppingListScreen(
 
     // Phase 113: 빠른 추가는 성공했을 때만 입력을 비운다. 실패하면 입력을 두고 입력칸 아래에 이유를 보여 준다
     var quickAddError by rememberSaveable { mutableStateOf<String?>(null) }
+    val headerStacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
     // Phase 211
     LaunchedEffect(householdName, loadedItemIds != null) { onLoadBuyAgain() }
     val buyAgainChips = remember(recentlyConsumed, activeItems, items) {
@@ -351,7 +352,9 @@ fun ShoppingListScreen(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (purchasedItems.isNotEmpty()) {
+                    // Phase 220: 큰 글씨에서는 아래 줄로 내린다(공유 버튼이 생긴 뒤 한 줄에 다 들어가지 않아
+                    // 맨 끝의 새로고침이 잘렸다)
+                    if (purchasedItems.isNotEmpty() && !headerStacked) {
                         TextButton(onClick = { confirmClearPurchased = true }) {
                             Text(
                                 text = "완료 비우기",
@@ -389,6 +392,25 @@ fun ShoppingListScreen(
                             imageVector = Icons.Outlined.Refresh,
                             contentDescription = "새로고침",
                             tint = FreshKitchenColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (headerStacked && purchasedItems.isNotEmpty()) {
+            item(key = "header-clear-purchased") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { confirmClearPurchased = true }) {
+                        Text(
+                            text = "완료 비우기",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = FreshKitchenColors.TextSecondary,
                         )
                     }
                 }

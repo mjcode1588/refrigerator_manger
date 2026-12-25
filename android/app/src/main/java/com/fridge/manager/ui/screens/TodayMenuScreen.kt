@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import androidx.compose.material3.AssistChip
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -838,8 +839,8 @@ fun TodayMenuScreen(
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(likedMenus, key = { "${it.recommendationId}_${it.menuIndex}" }) { liked ->
-                            FilterChip(
-                                selected = false,
+                            // Phase 220: 고르는 칩이 아니라 여는 동작이다(TalkBack 이 `선택 안 됨`으로 읽지 않게)
+                            AssistChip(
                                 onClick = {
                                     likedMenuToOpen = liked
                                     updateHouseholdInputs { it.copy(selectedRecommendationId = liked.recommendationId) }
