@@ -292,7 +292,8 @@ class FridgeRepository @Inject constructor(
         tokenRefresher.clearSession()
         // Phase 64: 직접 로그아웃은 Phase 55 확인을 거쳤으므로 세션 만료 보관함도 함께 지운다
         // Phase 240: 보관함은 commit() 으로 바로 기록하므로 메인 스레드가 아닌 IO 에서 지운다
-        withContext(Dispatchers.IO) {
+        // Phase 246: 로그아웃 도중 화면이 닫혀 호출한 쪽이 취소돼도 기기 데이터 정리는 끝까지 한다
+        withContext(NonCancellable + Dispatchers.IO) {
             pendingPurchaseVault.clear()
             appDatabase.clearAllTables()
         }

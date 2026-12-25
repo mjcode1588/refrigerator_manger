@@ -2944,12 +2944,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 실행 기록(Phase 242)에 `price_research_skipped: "search_reserve"` 를 남김(있을 때만 붙는 선택 항목).
 - [x] **테스트**: 서버 SQLite 637·PostgreSQL 637(8개 추가 — 예비분 위·경계·아래, 0 으로 끔, 냉장고만, 한도 소진, 마지막 한 번)·clippy(1.101 포함). 실제 AI 호출로는 확인 못 함.
 
+### Phase 246: 로그아웃 도중 취소돼도 기기 데이터 정리를 끝까지 (Android)
+2026-12-26 따로 검토받지 않고 배포된 Phase 237·240 의 배포 후 재검토("후속 수정 필요 없음", 읽기 전용)에서 나온 보강 1건.
+- [x] **로그아웃의 보관함·캐시 삭제를 취소 불가 구간으로**: 서버 토큰 폐기(최대 4초)를 기다리는 사이 화면이 닫혀 호출한 쪽이 취소되면, Phase 240 이후로는 보류 구매 보관함 삭제와 캐시 삭제가 둘 다 건너뛰어졌음(그 전에는 캐시 삭제만). 토큰은 그대로 지워지고 다른 사용자가 로그인하면 캐시를 지우므로 정보가 새지는 않지만, 같은 사용자가 다시 로그인하면 지워졌어야 할 것이 남음. `NonCancellable` 로 감쌈.
+- 재검토에서 확인: 연결 확인 화면의 여백(배경은 끝까지, 내용은 한 번만 들여 씀, 이중 여백 없음), 로그아웃·가구 선택의 순서, 기본형 상태 저장, 장보기 여러 개 추가 로직이 분리 전과 전이마다 같음, 저장 형식이 프로세스 종료에도 안전.
+- [x] **테스트**: `testDebugUnitTest` 1217개, `lintDebug` 통과.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-26**: **Phase 246 구현** — 로그아웃 도중 취소돼도 보관함·캐시 삭제를 끝까지(`NonCancellable`). (`FridgeRepository.kt`)
 - **2026-12-26**: **Phase 245 구현** — 오늘 남은 웹검색 횟수가 `AI_PRICE_SEARCH_RESERVE`(기본 8)보다 적으면 가격 검색을 건너뛰어 레시피 검색에 남김. (`server/src/ai/agent.rs`, `trace.rs`, `config.rs`)
 - **2026-12-26**: **Phase 244 구현** — 추천 실행 기록 조회 스크립트 `scripts/fetch_menu_traces.py`. (`scripts/fetch_menu_traces.py`, `scripts/tests/test_fetch_menu_traces.py`)
 - **2026-12-25**: **Phase 243 구현** — 서버·워커 공통 계산 7종을 같은 표로 고정하고 차이 4건을 맞춤, 가입 시 비밀번호 해시를 잠금 밖으로. (`server/tests/fixtures/phase243_cases.json`, `server/src/routes/auth.rs`, `server/src/ai/menu_history.rs`, `legacy/fastapi-server/app/services/rust_text.py`, `ingredient_match.py`, `menu_graph.py`)
