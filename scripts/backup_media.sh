@@ -2,6 +2,8 @@
 # Phase 207: 올린 품목 사진(media_data 볼륨, api 컨테이너의 /app/data/media)을 묶어 백업한다.
 # DB 백업(pg_dump)만으로는 VM 을 잃었을 때 사진을 복구할 수 없다. backup_db.sh 가 매일 백업 뒤에 호출한다.
 #   - 사진이 지난번과 같으면(파일 이름·크기·수정 시각) 새로 만들지 않는다 → 원격 저장소에 같은 묶음이 매일 쌓이지 않는다.
+#     단, MEDIA_REFRESH_DAYS(기본 7)일이 지나면 그대로여도 다시 만들어 올린다: 원격의 media/ 는 30일 뒤 지워지므로
+#     (oci_backup_setup.py 수명 주기 규칙) 오래 바뀌지 않은 사진의 유일한 원격 복사본이 사라지지 않게 한다.
 #   - 파일 이름은 media_<UTC 시각>.tar.gz. DB 백업(fridge_*.gz)의 보관·검증·점검 규칙과 섞이지 않게 다른 이름을 쓴다.
 #   - 로컬에는 최근 MEDIA_KEEP(기본 2)개만 남긴다. 원격 복사는 upload_backup_oci.sh 의 media/ 접두사.
 # 복원: 6.14 (docs/04-guides/01-backend-setup.md)
@@ -14,6 +16,7 @@ BACKUP_DIR="${BACKUP_DIR:-$HOME/fridge_backups}"
 COMPOSE_FILE="${APP_DIR}/server/compose.prod.yml"
 MEDIA_PATH="${MEDIA_PATH:-/app/data/media}"
 MEDIA_KEEP="${MEDIA_KEEP:-2}"
+MEDIA_REFRESH_DAYS="${MEDIA_REFRESH_DAYS:-7}"
 SIG_FILE="${BACKUP_DIR}/media.signature"
 TIMESTAMP="$(date -u '+%Y%m%d_%H%M%S')"
 
@@ -34,7 +37,13 @@ if [[ $'\n'"${services}"$'\n' != *$'\napi\n'* ]]; then
 fi
 
 # 파일 목록(이름·크기·수정 시각)의 요약. 사진이 하나도 없으면 빈 목록
-listing="$(in_api sh -c 'cd "$1" 2>/dev/null && find . -type f -printf "%p %s %T@\n" | LC_ALL=C sort' _ "${MEDIA_PATH}")"
+# Phase 210: 컨테이너 안에서는 find 만 돌리고 정렬은 여기서 한다(안쪽 파이프는 find 실패를 가린다).
+# 읽지 못하면 "사진 없음"으로 넘어가지 않고 실패로 끝낸다.
+if ! listing="$(in_api sh -c 'cd "$1" && find . -type f -printf "%p %s %T@\n"' _ "${MEDIA_PATH}")"; then
+  log "ERROR: could not list the media files in the api container; no media backup was created."
+  exit 1
+fi
+listing="$(printf '%s' "${listing}" | LC_ALL=C sort)"
 if [ -z "${listing}" ]; then
   log "No media files; media backup skipped."
   exit 0
@@ -42,7 +51,8 @@ fi
 count="$(printf '%s\n' "${listing}" | wc -l)"
 signature="$(printf '%s\n' "${listing}" | sha256sum | cut -d' ' -f1)"
 latest="$(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'media_*.tar.gz' | LC_ALL=C sort | tail -n 1)"
-if [ -n "${latest}" ] && [ -f "${SIG_FILE}" ] && [ "$(cat "${SIG_FILE}")" = "${signature}" ]; then
+fresh="$(find "${SIG_FILE}" -mtime "-${MEDIA_REFRESH_DAYS}" 2>/dev/null || true)"
+if [ -n "${latest}" ] && [ -n "${fresh}" ] && [ "$(cat "${SIG_FILE}")" = "${signature}" ]; then
   log "Media unchanged (${count} files); keeping ${latest##*/}."
   exit 0
 fi

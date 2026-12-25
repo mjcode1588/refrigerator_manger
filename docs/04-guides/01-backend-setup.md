@@ -367,6 +367,7 @@ bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull post
 매일 DB 백업 뒤에 `scripts/backup_media.sh`가 올린 품목 사진(`media_data` 볼륨)을 `~/fridge_backups/media_<UTC 시각>.tar.gz`로 묶습니다.
 
 - 사진이 지난번과 같으면 새로 만들지 않습니다. 로컬에는 최근 2개만 남깁니다(`MEDIA_KEEP`).
+- 사진이 그대로여도 7일이 지나면 다시 만들어 올립니다(`MEDIA_REFRESH_DAYS`). 버킷의 `media/` 는 30일 뒤 지워지므로(6.7 설정 워크플로가 규칙을 넣음) 최신 묶음이 항상 남습니다.
 - VM 밖 복사(6.7)를 설정했으면 버킷의 `media/` 아래에도 올립니다. 설정하지 않았으면 VM 안에만 있으므로 VM을 잃으면 사진도 잃습니다.
 - 끄려면 서비스 환경에 `MEDIA_BACKUP=0`. 배포 전 백업에서는 돌지 않습니다.
 - **복원** (DB를 복원한 뒤, api 컨테이너가 떠 있는 상태에서):
@@ -486,6 +487,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-25 | **Phase 210** — 6.14 사진 백업 보완: 로컬 DB 없는 VM 에서도 실행, 버킷 `media/` 30일 보관 규칙, 7일마다 다시 올리기 | `scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py` |
 | 2026-12-25 | **Phase 207** — 6.14 올린 사진 백업·복원(매일 DB 백업 뒤, 바뀌었을 때만 묶음·원격 `media/`) | `scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh` |
 | 2026-12-25 | **Phase 206** — 배포가 Caddyfile 을 무엇이든 띄우기 전에 검증(실패하면 이전 커밋으로 되돌림, 출력은 `~/fridge_deploy_logs/`), 바뀜 여부는 떠 있는 Caddy 가 읽은 파일과 비교 | `deploy-server.yml` |
 | 2026-12-24 | **Phase 205** — 배포가 바뀐 Caddyfile 을 `caddy validate` 로 검증한 뒤 다시 시작하고 Caddy 를 거친 응답을 확인(실패하면 배포 실패). 백업 확인의 나이 한도를 25시간 "이상"으로. 올린 사진(`media_data`)은 백업 대상이 아님 | `deploy-server.yml`, `scripts/check_backup.sh`, `scripts/update_caddy.sh` |

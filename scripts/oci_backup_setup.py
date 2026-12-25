@@ -105,6 +105,11 @@ def ensure_bucket(client, namespace: str, compartment_id: str) -> None:
 
 
 LIFECYCLE_RULE_NAME = "delete-old-db-backups"
+# Phase 210: 사진 묶음(media/)은 바뀐 날마다 전체가 올라가므로 따로 지운다. VM 은 쓰기 전용이라 지울 수 없다.
+# backup_media.sh 는 사진이 그대로여도 7일마다 다시 올리므로 30일 안에 최신 묶음이 항상 남는다.
+MEDIA_PREFIX = "media/"
+MEDIA_LIFECYCLE_RULE_NAME = "delete-old-media-backups"
+MEDIA_RETENTION_DAYS = 30
 
 
 def merge_lifecycle_rules(existing: list, rule) -> list:
@@ -152,12 +157,20 @@ def ensure_lifecycle(client, namespace: str, days: int) -> bool:
             _lifecycle_permission_warning(e)
             return False
         existing = []
-    items = merge_lifecycle_rules(existing, rule)
+    media_rule = m.ObjectLifecycleRule(
+        name=MEDIA_LIFECYCLE_RULE_NAME,
+        action="DELETE",
+        time_amount=MEDIA_RETENTION_DAYS,
+        time_unit="DAYS",
+        is_enabled=True,
+        object_name_filter=m.ObjectNameFilter(inclusion_prefixes=[MEDIA_PREFIX]),
+    )
+    items = merge_lifecycle_rules(merge_lifecycle_rules(existing, rule), media_rule)
     try:
         client.put_object_lifecycle_policy(
             namespace, BUCKET, m.PutObjectLifecyclePolicyDetails(items=items)
         )
-        kept = len(items) - 1
+        kept = len(items) - 2
         log(f"수명 주기 규칙: {PREFIX} {days}일 지나면 삭제" + (f" (다른 규칙 {kept}개 유지)" if kept else ""))
         return True
     except oci.exceptions.ServiceError as e:

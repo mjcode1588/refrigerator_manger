@@ -493,7 +493,13 @@ class MainViewModel @Inject constructor(
                     _activityHasMore.value = null
                 } else {
                     val seen = _activityHistory.value.filter { it.householdId == null || it.householdId == latest.first().householdId }
-                    _activityHistory.value = ActivityHistory.merge(latest, seen) { it.id }
+                    if (ActivityHistory.hasGap(latest, seen) { it.id }) {
+                        // Phase 210: 사이에 받지 않은 기록이 있다 — 최근 목록부터 다시 시작
+                        _activityHistory.value = latest
+                        _activityHasMore.value = null
+                    } else {
+                        _activityHistory.value = ActivityHistory.merge(latest, seen) { it.id }
+                    }
                 }
             }
         }
@@ -2835,17 +2841,30 @@ class MainViewModel @Inject constructor(
         failureMessage = "묶음 폐기에 실패했습니다.",
     ) { hhId -> repository.discardItemLot(hhId, itemId, lotId) }
 
+    // Phase 210: 상세 창의 `장보기에 추가`는 계속 눌러 볼 수 있다. 저장한 뒤 목록을 다시 받기 전에 또 누르면
+    // 같은 이름 확인을 통과해 두 줄이 생기므로, 다시 받을 때까지 한 번에 하나만 처리한다.
+    private val addToShoppingFlag = InFlightFlag()
+
     fun addFoodItemToShopping(item: FoodItem) = viewModelScope.launch {
-        val hhId = tokenStorage.getCurrentHouseholdId() ?: return@launch
+        if (!addToShoppingFlag.tryStart()) return@launch
+        try {
+            addFoodItemToShoppingLocked(item)
+        } finally {
+            addToShoppingFlag.finish()
+        }
+    }
+
+    private suspend fun addFoodItemToShoppingLocked(item: FoodItem) {
+        val hhId = tokenStorage.getCurrentHouseholdId() ?: return
         val normalizedName = item.name.trim()
         val alreadyExists = shoppingItems.value.any {
             !it.isPurchased && it.name.trim().equals(normalizedName, ignoreCase = true)
         }
         if (alreadyExists) {
             _message.value = "'$normalizedName'은(는) 이미 장보기 리스트에 있어요."
-            return@launch
+            return
         }
-        if (offlineBlocked()) return@launch
+        if (offlineBlocked()) return
         runCatchingCancellable {
             val request = CreateShoppingItemRequest(
                 name = normalizedName,

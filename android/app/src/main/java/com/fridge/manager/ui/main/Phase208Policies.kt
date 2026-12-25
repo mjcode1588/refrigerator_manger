@@ -67,6 +67,15 @@ object ActivityHistory {
         return byId.values.sortedByDescending(idOf)
     }
 
+    /**
+     * Phase 210: 새로 받은 최근 목록이 꽉 찼고 지금까지 본 것과 겹치지 않으면(그사이 20건 넘게 생김) 사이에 받지 않은
+     * 기록이 있다. 이어 붙이면 구멍이 난 채 이어진 것처럼 보이므로 본 기록을 버리고 최근 목록부터 다시 시작한다.
+     */
+    fun <T> hasGap(fresh: List<T>, seen: List<T>, idOf: (T) -> Long): Boolean {
+        if (seen.isEmpty() || fresh.size < LATEST_SIZE) return false
+        return fresh.minOf(idOf) > seen.maxOf(idOf)
+    }
+
     /** 다음 쪽을 물을 cursor: 지금까지 본 것 중 가장 오래된 id. */
     fun <T> cursor(seen: List<T>, idOf: (T) -> Long): Long? = seen.minOfOrNull(idOf)
 

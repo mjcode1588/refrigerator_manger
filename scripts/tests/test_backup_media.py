@@ -11,6 +11,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
@@ -102,6 +103,28 @@ class BackupMediaTest(unittest.TestCase):
         self.assertIn("Media unchanged", r.stdout)
         self.assertEqual(self.archives(), first)
         self.assertEqual(len(self.uploads()), 1)
+
+    def test_unchanged_photos_are_uploaded_again_after_the_refresh_period(self):
+        # Phase 210: 원격 media/ 는 30일 뒤 지워지므로 그대로여도 주기적으로 다시 올린다
+        self.assertEqual(self.run_script().returncode, 0)
+        old = time.time() - 8 * 86400
+        os.utime(self.backups / "media.signature", (old, old))
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Media unchanged", r.stdout)
+        self.assertEqual(len(self.uploads()), 2)
+
+    def test_unreadable_media_folder_is_an_error_not_no_photos(self):
+        r = self.run_script(MEDIA_PATH=str(self.tmp / "missing"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("could not list", r.stdout)
+
+    def test_runs_when_this_vm_has_no_local_database(self):
+        shutil.copy(SCRIPT, self.app / "scripts" / "backup_media.sh")
+        (self.app / "server" / ".env").write_text("COMPOSE_PROFILES=py-ai\n")
+        r = self.run_script(BACKUP_DB)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.archives()), 1)
 
     def test_a_new_photo_makes_a_new_archive_and_old_ones_are_trimmed(self):
         self.backups.mkdir()

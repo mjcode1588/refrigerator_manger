@@ -87,6 +87,16 @@ profile_enabled() {
   [[ ",${profiles}," == *",$1,"* ]]
 }
 
+# Phase 207: 올린 사진(media_data 볼륨)도 백업한다. 배포 전 백업(BACKUP_TAG)에서는 하지 않고,
+# MEDIA_BACKUP=0 이면 건너뛴다. 실패해도 DB 백업은 그대로이고, 종료 코드 1로 서비스 실패만 표시한다.
+# Phase 210: 로컬 DB 가 없는 VM(외부 DB)이나 postgres 가 꺼진 날에도 사진은 백업한다.
+MEDIA_STATUS=0
+run_media_backup() {
+  if [ -z "${BACKUP_TAG}" ] && [ "${MEDIA_BACKUP:-1}" != "0" ] && [ -x "${APP_DIR}/scripts/backup_media.sh" ]; then
+    "${APP_DIR}/scripts/backup_media.sh"
+  fi
+}
+
 # 1) Docker PostgreSQL 컨테이너가 기동 중인 경우 pg_dump 수행
 if command -v docker >/dev/null 2>&1 && postgres_running; then
   OUT_FILE="${BACKUP_DIR}/fridge_pg_${TIMESTAMP}${BACKUP_TAG}.sql.gz"
@@ -101,6 +111,7 @@ if command -v docker >/dev/null 2>&1 && postgres_running; then
 elif profile_enabled local-db; then
   # Phase 57: 로컬 PostgreSQL 을 쓰도록 설정됐는데 컨테이너가 꺼져 있으면 백업이 없는 것이므로 실패로 표시
   echo "[$(date -u '+%F %T UTC')] ERROR: COMPOSE_PROFILES includes local-db but the postgres container is not running; no backup was created." >&2
+  run_media_backup || true
   exit 1
 elif [ -f "${APP_DIR}/server/local_dev.db" ]; then
   # 2) SQLite 로컬 파일 폴백
@@ -114,6 +125,7 @@ elif [ -f "${APP_DIR}/server/local_dev.db" ]; then
 else
   # 외부 DB(Supabase 등)만 쓰는 VM: 로컬에서 백업할 대상이 없음
   echo "[$(date -u '+%F %T UTC')] No local PostgreSQL (COMPOSE_PROFILES without local-db) or SQLite file; skipping backup."
+  run_media_backup || exit 1
   exit 0
 fi
 
@@ -159,12 +171,7 @@ if [ "${VERIFY_BACKUP:-1}" != "0" ] && [[ "${OUT_FILE}" == *.sql.gz ]]; then
   fi
 fi
 
-# Phase 207: 올린 사진(media_data 볼륨)도 백업한다. 배포 전 백업(BACKUP_TAG)에서는 하지 않고,
-# MEDIA_BACKUP=0 이면 건너뛴다. 실패해도 DB 백업은 이미 끝났고, 종료 코드 1로 서비스 실패만 표시한다.
-MEDIA_STATUS=0
-if [ -z "${BACKUP_TAG}" ] && [ "${MEDIA_BACKUP:-1}" != "0" ] && [ -x "${APP_DIR}/scripts/backup_media.sh" ]; then
-  "${APP_DIR}/scripts/backup_media.sh" || MEDIA_STATUS=$?
-fi
+run_media_backup || MEDIA_STATUS=$?
 
 if [ "${UPLOAD_STATUS}" -ne 0 ] || [ "${VERIFY_STATUS}" -ne 0 ] || [ "${MEDIA_STATUS}" -ne 0 ]; then
   exit 1

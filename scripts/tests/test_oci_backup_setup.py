@@ -185,7 +185,7 @@ class SetupFlowTest(unittest.TestCase):
         c = FakeClient(existing_rules=[other, old_ours])
         self.assertEqual(self.run_main(c, "--retention-days", "120"), 0)
         names = [r.name for r in c.lifecycle.items]
-        self.assertEqual(names, ["archive-logs", "delete-old-db-backups"])
+        self.assertEqual(names, ["archive-logs", "delete-old-db-backups", "delete-old-media-backups"])
         self.assertIs(c.lifecycle.items[0], other)
         self.assertEqual(c.lifecycle.items[1].time_amount, 120)
 
@@ -193,12 +193,16 @@ class SetupFlowTest(unittest.TestCase):
         other = self._rule("archive-logs")
         c = FakeClient(existing_rules=[other])
         self.assertEqual(self.run_main(c), 0)
-        self.assertEqual([r.name for r in c.lifecycle.items], ["archive-logs", "delete-old-db-backups"])
+        self.assertEqual([r.name for r in c.lifecycle.items], ["archive-logs", "delete-old-db-backups", "delete-old-media-backups"])
 
     def test_lifecycle_404_means_no_policy(self):
         c = FakeClient(existing_rules=None)
         self.assertEqual(self.run_main(c), 0)
-        self.assertEqual([r.name for r in c.lifecycle.items], ["delete-old-db-backups"])
+        self.assertEqual([r.name for r in c.lifecycle.items], ["delete-old-db-backups", "delete-old-media-backups"])
+        # Phase 210: 사진 묶음(media/)은 30일 뒤 지운다
+        media = c.lifecycle.items[1]
+        self.assertEqual(media.object_name_filter.inclusion_prefixes, ["media/"])
+        self.assertEqual((media.time_amount, media.time_unit, media.action), (30, "DAYS", "DELETE"))
 
     def test_lifecycle_read_failure_does_not_overwrite(self):
         c = FakeClient(lifecycle_get_status=403)

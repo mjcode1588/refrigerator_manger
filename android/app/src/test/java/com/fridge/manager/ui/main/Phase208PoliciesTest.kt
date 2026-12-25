@@ -60,4 +60,17 @@ class Phase208PoliciesTest {
         assertEquals(true, ActivityHistory.canLoadMore(seenCount = 50, serverHasMore = true))
         assertEquals(false, ActivityHistory.canLoadMore(seenCount = 50, serverHasMore = false))
     }
+
+    /** Phase 210 */
+    @Test
+    fun `a full latest page that does not reach what was seen means a gap`() {
+        val id: (Long) -> Long = { it }
+        val seen = (181L..200L).toList()
+        assertEquals(true, ActivityHistory.hasGap((241L..260L).toList(), seen, id))
+        // 겹치거나 바로 이어지면 구멍이 아니다
+        assertEquals(false, ActivityHistory.hasGap((195L..214L).toList(), seen, id))
+        // 최근 목록이 꽉 차지 않았으면 그게 전부다
+        assertEquals(false, ActivityHistory.hasGap((250L..260L).toList(), seen, id))
+        assertEquals(false, ActivityHistory.hasGap((241L..260L).toList(), emptyList(), id))
+    }
 }

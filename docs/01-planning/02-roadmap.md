@@ -2576,12 +2576,28 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - `되돌리기` 대상 판단은 지금처럼 최근 20건만 봄(되돌리기는 시간 제한이 있어 오래된 기록은 대상이 아님).
 - [x] **테스트**: `Phase208PoliciesTest` 2개 추가, `testDebugUnitTest` 1101개·`assembleDebug`. 실기기 확인 못 함.
 
+### Phase 210: Phase 207~209 재검토 보완 (운영·Android)
+2026-12-25 Phase 207~209 재검토. 배포를 막을 문제는 없었고 실제 문제 5건.
+- [x] **로컬 DB 가 없는 VM 에서는 사진 백업이 돌지 않던 문제**
+  - 결과: `backup_db.sh` 가 "백업할 로컬 DB 없음"에서 먼저 끝나 사진 백업에 닿지 않았음(그 VM 에서는 사진이 유일한 로컬 상태). 그 경우와 postgres 가 꺼져 실패하는 날에도 사진 백업을 실행.
+- [x] **원격 `media/` 묶음이 지워지지 않던 문제**
+  - 결과: 수명 주기 규칙이 `db/` 만 지워, 사진이 바뀐 날마다 올라간 전체 묶음이 끝없이 쌓였음(한도에 닿으면 DB 업로드도 실패). `media/` 를 30일 뒤 지우는 규칙을 추가(`oci_backup_setup.py`, VM 밖 복사 설정 워크플로가 적용). 사진이 그대로면 다시 올리지 않으므로, 30일 안에 최신 묶음이 항상 남도록 7일이 지나면 그대로여도 다시 만들어 올림(`MEDIA_REFRESH_DAYS`).
+- [x] **사진 목록을 읽지 못한 것을 "사진 없음"으로 보던 문제**
+  - 결과: 컨테이너 안의 `find | sort` 가 find 실패를 가렸음. 정렬을 밖으로 빼고, 읽지 못하면 실패로 끝냄.
+- [x] **활동 이력에 조용한 구멍이 생기던 문제 (Android)**
+  - 결과: 새로고침 사이에 기록이 20건 넘게 생기면(한꺼번에 등록 등) 새 최근 목록과 본 기록 사이가 비는데 이어진 것처럼 보였음. 겹치지 않으면 본 기록을 버리고 최근 목록부터 다시 시작(`ActivityHistory.hasGap`).
+- [x] **`장보기에 추가`를 빠르게 두 번 누르면 두 줄이 생길 수 있던 문제 (Android)**
+  - 결과: 저장한 뒤 목록을 다시 받기 전의 두 번째 누름이 같은 이름 확인을 통과했음. 다시 받을 때까지 한 번에 하나만 처리.
+- [x] **테스트**: 스크립트 `pytest` 82개(3개 추가) + OCI 설정 13개(SDK 설치 환경), Android `testDebugUnitTest` 1102개(1개 추가)
+- 남음: 묶음 하나를 300초 안에 올려야 함(사진이 1GB 가까이 되면 실패). 지금 규모에서는 문제없음.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 210 구현** — 사진 백업 보완(로컬 DB 없는 VM, 원격 `media/` 30일 보관 규칙·7일마다 다시 올리기, 목록 읽기 실패), 활동 이력의 빈 구간, `장보기에 추가` 중복. (`scripts/backup_db.sh`, `scripts/backup_media.sh`, `scripts/oci_backup_setup.py`, `MainViewModel.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 209 구현** — 설정 탭 활동 이력 창의 `더 보기`(이전 기록 30건씩 이어 보기). (`FamilyAndSettingsScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 208 구현** — 장보기 목록 공유, 바로 추가의 `이미 있어요` 안내, 품목 상세 창 `장보기에 추가`. (`ShoppingListScreen.kt`, `InventoryScreen.kt`, `Phase208Policies.kt`)
 - **2026-12-25**: **Phase 207 구현** — 올린 사진(`media_data`)을 매일 DB 백업 뒤에 묶어 백업(바뀌었을 때만, 원격 `media/`), 복원 절차 문서. (`scripts/backup_media.sh`, `scripts/backup_db.sh`, `scripts/check_backup.sh`)
