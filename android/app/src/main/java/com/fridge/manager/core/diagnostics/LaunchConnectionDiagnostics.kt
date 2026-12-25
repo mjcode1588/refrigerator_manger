@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.Locale
 import javax.net.ssl.SSLException
 
 /**
@@ -57,7 +58,7 @@ object LaunchConnectionClassifier {
         elapsedMs: Long,
         isNetworkAvailable: Boolean = true,
     ): LaunchFailureClassification {
-        val elapsedSec = String.format("%.1f", elapsedMs / 1000.0)
+        val elapsedSec = String.format(Locale.ROOT, "%.1f", elapsedMs / 1000.0)
         return when {
             err is ServerUnavailableException && err.isMaintenance -> LaunchFailureClassification(
                 badge = "서버 점검 중",

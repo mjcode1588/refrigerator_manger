@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -696,7 +697,7 @@ internal fun OpenLotDialog(
 ) {
     val today = remember { todayKst() }
     // Phase 117: 입력·실패 문구·결과 기다림을 회전에도 남긴다
-    var quantity by rememberSaveable(lot.id) { mutableStateOf(ItemLots.defaultOpenQuantity(lot.quantity)) }
+    var quantity by rememberSaveable(lot.id) { mutableDoubleStateOf(ItemLots.defaultOpenQuantity(lot.quantity)) }
     var mode by rememberSaveable(lot.id) { mutableStateOf(OpenExpiryMode.KEEP) }
     var daysText by rememberSaveable(lot.id) { mutableStateOf("3") }
     var dateText by rememberSaveable(lot.id) { mutableStateOf(lot.expiryDate.orEmpty()) }
@@ -986,7 +987,7 @@ internal fun LotEditDialog(
     var pastConfirmDate by rememberSaveable(lot.id) { mutableStateOf<String?>(null) }
     // Phase 185: 창을 열 때의 값. 열어 둔 사이 다른 가족이 바꾼 값(목록이 새로 받아짐)을 `내가 고친 것`으로 보고
     // 되돌려 보내지 않도록, 손댄 필드는 이 값과 비교해 정한다.
-    val openedQuantity by rememberSaveable(lot.id) { mutableStateOf(lot.quantity) }
+    val openedQuantity by rememberSaveable(lot.id) { mutableDoubleStateOf(lot.quantity) }
     val openedExpiry by rememberSaveable(lot.id) { mutableStateOf(lot.expiryDate) }
     val openedOpenedAt by rememberSaveable(lot.id) { mutableStateOf(lot.openedAt) }
     val openedMemo by rememberSaveable(lot.id) { mutableStateOf(lot.memo) }

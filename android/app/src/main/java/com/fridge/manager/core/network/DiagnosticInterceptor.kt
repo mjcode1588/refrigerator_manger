@@ -11,6 +11,7 @@ import okhttp3.Response
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -46,7 +47,7 @@ class DiagnosticInterceptor @Inject constructor(
             val kind = if (isTimeout) DiagnosticErrorKind.TIMEOUT else DiagnosticErrorKind.NETWORK_ERROR
             val summary = when {
                 isTimeout ->
-                    "서버 응답 시간이 초과되었습니다 (${String.format("%.1f", elapsedMs / 1000.0)}초)."
+                    "서버 응답 시간이 초과되었습니다 (${String.format(Locale.ROOT, "%.1f", elapsedMs / 1000.0)}초)."
                 err is UnknownHostException ->
                     "DNS 조회에 실패했습니다(도메인 주소를 찾지 못함). 잠시 후 다시 시도하거나 Wi-Fi/모바일 데이터를 전환해 주세요."
                 else ->

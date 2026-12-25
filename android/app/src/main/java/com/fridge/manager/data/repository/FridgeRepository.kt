@@ -291,8 +291,11 @@ class FridgeRepository @Inject constructor(
         // Phase 77: 세션 번호를 올리고 지워, 제한 시간으로 끊긴 로그아웃 요청의 토큰 갱신이 뒤늦게 저장하지 못하게 한다
         tokenRefresher.clearSession()
         // Phase 64: 직접 로그아웃은 Phase 55 확인을 거쳤으므로 세션 만료 보관함도 함께 지운다
-        pendingPurchaseVault.clear()
-        withContext(Dispatchers.IO) { appDatabase.clearAllTables() }
+        // Phase 240: 보관함은 commit() 으로 바로 기록하므로 메인 스레드가 아닌 IO 에서 지운다
+        withContext(Dispatchers.IO) {
+            pendingPurchaseVault.clear()
+            appDatabase.clearAllTables()
+        }
     }
 
     /**
@@ -512,7 +515,8 @@ class FridgeRepository @Inject constructor(
     suspend fun fetchAndSelectHousehold(): List<HouseholdInfo> {
         val me = apiService.getMe()
         // Phase 64: 이 버전 이전부터 로그인해 있던 경우에도 세션 만료 때 소유자를 알 수 있게 기록한다
-        pendingPurchaseVault.recordSessionUser(me.id)
+        // Phase 240: 디스크 기록(commit)이라 IO 에서 한다. 기록이 끝난 뒤에 다음 단계로 넘어간다
+        withContext(Dispatchers.IO) { pendingPurchaseVault.recordSessionUser(me.id) }
         return selectHousehold(me)
     }
 

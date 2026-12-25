@@ -2889,12 +2889,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
   - 기준선에 든 것 중 볼 만한 것: `MainActivity.kt:726` Scaffold 여백 미사용(오류 — 화면이 직접 여백을 넣고 있어 그대로 넘기면 이중 여백), 진단 로그의 `String.format` 로캘 미지정 5곳, `PendingPurchaseVault` 의 `commit()`(의도된 것이나 호출 스레드 확인 필요), 낡은 navigation lint 검사 3건.
 - [x] **테스트**: 스크립트 `pytest` 112개(5개 추가), 배포 단계는 가짜 `ssh`·`scp` 로 성공·올리기 실패·이상한 경로 출력을 실행. Android `testDebugUnitTest` 1217개. 기준선을 일부러 비우면 lint 가 실패함을 확인.
 
+### Phase 240: Android lint 기준선에 묶어 둔 지적 수정 (Android)
+2026-12-25 Phase 239 에서 기준선으로 묶은 29건 중 실제 문제를 고침. 기준선 29건 → 11건(오류 0).
+- [x] **숫자 형식이 기기 언어를 따르던 곳**: 진단 로그의 `String.format("%.1f")` 5곳에 `Locale.ROOT`. lint 가 놓친 실제 버그 1건 — 월별 통계가 서버로 보내는 `month` 값(`"%04d-%02d".format`)이 아랍어·페르시아어 기기에서는 다른 숫자 글자로 만들어질 수 있었음(`StatsMonthNavigation.queryParam`).
+- [x] **서버 연결 확인 화면의 Scaffold 여백(오류 1건)**: 화면이 직접 넣던 상태바·내비게이션바 여백을 빼고 Scaffold 가 주는 여백을 받아 씀(배경은 그대로 끝까지 칠함). 일반 기기에서 배치는 같음.
+- [x] **보류 구매 정보 저장(`commit()`)이 메인 스레드에서 돌 수 있던 두 경로**: 로그아웃과 가구 선택 직전 기록을 IO 로 옮김(디스크에 쓴 뒤 다음 단계로 가는 순서는 유지).
+- [x] **복사한 값의 민감 표시**: API 33 확인을 lint 가 볼 수 있게 직접 비교로(동작 같음).
+- [x] 쓰이지 않는 SDK 확인 1곳 제거, 기본형 상태 7곳을 `mutableIntStateOf` 등으로.
+- 남음(기준선 11건): 의존성 표기 6, 낡은 navigation lint 검사 3, `MainActivity` 주석 대상 1, `mipmap-anydpi-v26` 폴더 1(이름을 바꾸면 리소스 빌드가 실패해 되돌림).
+- [x] **테스트**: `testDebugUnitTest` 1217개, `lintDebug` 통과. 연결 확인 화면은 화면 테스트가 없어 실기기 확인이 필요.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 240 구현** — Android lint 지적 수정(숫자 형식 로캘, 통계 `month` 값, 연결 확인 화면 여백, 보류 구매 저장을 IO 로), 기준선 29건 → 11건. (`Phase155Policies.kt`, `LaunchConnectionGateScreen.kt`, `MainActivity.kt`, `FridgeRepository.kt`, `PendingPurchaseVault.kt`, `lint-baseline.xml`)
 - **2026-12-25**: **Phase 239 구현** — 앱 배포도 VM 의 비공개 폴더로 올림·호스트 키 미확인 경고, PR 검사에 Android lint(기준선 29건). (`.github/workflows/deploy-android-apk.yml`, `pr-check.yml`, `android/app/build.gradle.kts`, `android/app/lint-baseline.xml`)
 - **2026-12-25**: **Phase 238 구현** — 보안 보강: 프롬프트 참고 자료 표시 우회 차단, 속이는 링크 차단(서버·워커·앱), 백업 버킷 버전 관리, 배포 임시 파일을 비공개 폴더로, 호스트 키 미확인 경고. (`server/src/ai/agent.rs`, `menu_agent.py`, `menu_graph.py`, `UrlSafety.kt`, `scripts/oci_backup_setup.py`, 워크플로 3개)
 - **2026-12-25**: **Phase 237 구현** — 장보기 여러 개 추가의 진행 로직을 순수 함수로 분리하고 테스트 27개, 메뉴 생성 취소 시 표시 보강, `만들었어요` 응답의 빈 추천 번호 처리. (`Phase237Policies.kt`, `ShoppingListScreen.kt`, `MainViewModel.kt`, `Dtos.kt`)

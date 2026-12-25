@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.fridge.manager.core.diagnostics.DiagnosticEvent
 import com.fridge.manager.ui.theme.FreshKitchenColors
 import com.fridge.manager.ui.theme.FreshKitchenShapes
+import java.util.Locale
 
 @Composable
 fun DiagnosticErrorBannerCard(
@@ -102,7 +103,7 @@ fun DiagnosticErrorBannerCard(
                     }
                     event.elapsedMs?.let { ms ->
                         Text(
-                            text = "${String.format("%.1f", ms / 1000.0)}초",
+                            text = "${String.format(Locale.ROOT, "%.1f", ms / 1000.0)}초",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextSecondary,
                         )
@@ -378,7 +379,7 @@ fun DiagnosticLogBottomSheet(
                                         )
                                         ev.elapsedMs?.let { ms ->
                                             Text(
-                                                text = "${String.format("%.1f", ms / 1000.0)}초",
+                                                text = "${String.format(Locale.ROOT, "%.1f", ms / 1000.0)}초",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = FreshKitchenColors.TextSecondary,
                                             )

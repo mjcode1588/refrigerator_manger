@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -75,6 +75,8 @@ fun LaunchConnectionGateScreen(
     onRetry: () -> Unit,
     onClearLogs: () -> Unit,
     onCopiedLogMessage: (String) -> Unit,
+    // Phase 240: 바깥 Scaffold 가 주는 시스템 바 여백. 배경은 화면 끝까지 칠하고 내용만 이만큼 안쪽에 둔다
+    contentPadding: PaddingValues,
     // Phase 84: 로그인·가구 정보가 있고 강제 업데이트가 아니면 저장된 목록으로 들어갈 수 있다
     canOpenSavedList: Boolean = false,
     onOpenSavedList: () -> Unit = {},
@@ -92,6 +94,7 @@ fun LaunchConnectionGateScreen(
         if (isFailed && state is ServerConnectionState.Failed) {
             LaunchConnectionFailedContent(
                 state = state,
+                contentPadding = contentPadding,
                 logCount = diagnosticLogs.size,
                 onRetry = onRetry,
                 onOpenLogs = { showDiagnosticSheet = true },
@@ -101,7 +104,7 @@ fun LaunchConnectionGateScreen(
         } else {
             val checkingState = state as? ServerConnectionState.Checking
                 ?: ServerConnectionState.Checking()
-            LaunchConnectionCheckingContent(state = checkingState)
+            LaunchConnectionCheckingContent(state = checkingState, contentPadding = contentPadding)
         }
     }
 
@@ -120,6 +123,7 @@ fun LaunchConnectionGateScreen(
 @Composable
 private fun LaunchConnectionCheckingContent(
     state: ServerConnectionState.Checking,
+    contentPadding: PaddingValues,
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "launch_dot_pulse")
     val dotAlpha by infiniteTransition.animateFloat(
@@ -136,8 +140,8 @@ private fun LaunchConnectionCheckingContent(
         modifier = Modifier
             .fillMaxSize()
             .background(FreshKitchenColors.SurfaceWhite)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .padding(contentPadding)
+            .consumeWindowInsets(contentPadding)
             .padding(horizontal = 24.dp, vertical = 24.dp),
     ) {
         Column(
@@ -244,6 +248,7 @@ private fun LaunchConnectionCheckingContent(
 @Composable
 private fun LaunchConnectionFailedContent(
     state: ServerConnectionState.Failed,
+    contentPadding: PaddingValues,
     logCount: Int,
     onRetry: () -> Unit,
     onOpenLogs: () -> Unit,
@@ -257,8 +262,8 @@ private fun LaunchConnectionFailedContent(
         modifier = Modifier
             .fillMaxSize()
             .background(FreshKitchenColors.CanvasBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .padding(contentPadding)
+            .consumeWindowInsets(contentPadding),
     ) {
         Column(
             modifier = Modifier

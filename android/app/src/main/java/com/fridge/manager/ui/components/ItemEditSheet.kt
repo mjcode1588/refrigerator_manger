@@ -54,6 +54,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -168,7 +171,7 @@ fun ItemEditBottomSheet(
     // Phase 92: 회전·프로세스 종료 뒤에도 작성 중인 값을 유지한다(Phase 108: 새 사진은 작을 때만 바이트 저장)
     var name by rememberSaveable(item.id) { mutableStateOf(item.name) }
     var categoryCode by rememberSaveable(item.id) { mutableStateOf(item.category) }
-    var locationId by rememberSaveable(item.id) { mutableStateOf(item.locationId) }
+    var locationId by rememberSaveable(item.id) { mutableLongStateOf(item.locationId) }
     var quantityText by rememberSaveable(item.id) { mutableStateOf(ConsumePresets.formatQuantity(item.quantity)) }
     var unit by rememberSaveable(item.id) { mutableStateOf(item.unit) }
     var expiryType by rememberSaveable(item.id) { mutableStateOf(item.expiryType) }
@@ -232,8 +235,8 @@ fun ItemEditBottomSheet(
     var showAddLot by rememberSaveable(item.id) { mutableStateOf(false) }
     // 추가에 성공한 뒤 새 품목 값이 올 때까지 기다리는 중인지와, 창을 열 때의 품목 모습
     var lotRebasePending by rememberSaveable(item.id) { mutableStateOf(false) }
-    var snapLotCount by rememberSaveable(item.id) { mutableStateOf(item.lots.size) }
-    var snapQuantity by rememberSaveable(item.id) { mutableStateOf(item.quantity) }
+    var snapLotCount by rememberSaveable(item.id) { mutableIntStateOf(item.lots.size) }
+    var snapQuantity by rememberSaveable(item.id) { mutableDoubleStateOf(item.quantity) }
     var snapExpiry by rememberSaveable(item.id) { mutableStateOf(item.expiryDate) }
     var snapUpdatedAt by rememberSaveable(item.id) { mutableStateOf(item.updatedAt) }
     LaunchedEffect(lotRebasePending, item) {

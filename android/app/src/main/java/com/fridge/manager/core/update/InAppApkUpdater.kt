@@ -179,13 +179,8 @@ class InAppApkUpdater internal constructor(
         allowedOrigin = BuildConfig.API_BASE_URL.toHttpUrlOrNull(),
         archiveVerifier = AndroidApkArchiveVerifier(context),
         cacheDirProvider = { context.cacheDir },
-        canRequestInstallsProvider = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.packageManager.canRequestPackageInstalls()
-            } else {
-                true
-            }
-        },
+        // Phase 240: minSdk 가 26(O)이라 버전 확인 없이 바로 묻는다
+        canRequestInstallsProvider = { context.packageManager.canRequestPackageInstalls() },
         refreshAccessToken = tokenRefresher::refreshBlocking,
     )
 

@@ -15,7 +15,9 @@ import com.fridge.manager.ui.main.SensitiveClipPolicy
 fun copySensitiveText(context: Context, label: String, text: String): Boolean {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
     val clip = ClipData.newPlainText(label, text)
-    val key = if (SensitiveClipPolicy.usesPlatformExtra(Build.VERSION.SDK_INT)) {
+    // Phase 240: 두 키는 값이 같다. lint 가 버전 확인을 알아보도록 SDK_INT 를 직접 비교한다
+    // (기준은 SensitiveClipPolicy.PLATFORM_EXTRA_MIN_SDK = 33 과 같다)
+    val key = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         ClipDescription.EXTRA_IS_SENSITIVE
     } else {
         SensitiveClipPolicy.EXTRA_IS_SENSITIVE_KEY

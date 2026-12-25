@@ -1,5 +1,6 @@
 package com.fridge.manager.core.datastore
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.fridge.manager.core.database.ShoppingItemEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -25,6 +26,9 @@ class SharedPreferencesVaultStore @Inject constructor(
 
     override fun read(key: String): String? = prefs.getString(key, null)
 
+    // Phase 240: 세션 정리·네트워크 요청보다 먼저 디스크에 남아야 해서 apply() 가 아닌 commit() 을 쓴다.
+    // 호출하는 쪽(FridgeRepository)은 모두 Dispatchers.IO 에서 부른다(메인 스레드에서 부르지 않는다).
+    @SuppressLint("ApplySharedPref")
     override fun write(key: String, value: String?) {
         // 세션 정리 직후 프로세스가 끝나도 남도록 바로 기록한다
         if (value == null) prefs.edit().remove(key).commit() else prefs.edit().putString(key, value).commit()

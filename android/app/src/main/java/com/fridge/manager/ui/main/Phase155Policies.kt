@@ -8,6 +8,7 @@ import com.fridge.manager.ui.components.validateQuantityText
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeParseException
+import java.util.Locale
 
 /**
  * Phase 155: 유통기한 달력 창. 날짜 칸 값(포장지 표기 포함)을 해석해 달력의 처음 날짜로 쓰고,
@@ -93,7 +94,8 @@ object StatsMonthNavigation {
     }
 
     /** 서버 `month` 값(`YYYY-MM`, 네 자리 해). */
-    fun queryParam(month: YearMonth): String = "%04d-%02d".format(month.year, month.monthValue)
+    // Phase 240: 기기 언어가 아랍어 등이어도 서버에는 항상 ASCII 숫자로 보낸다
+    fun queryParam(month: YearMonth): String = "%04d-%02d".format(Locale.ROOT, month.year, month.monthValue)
 
     /** 화면 회전 뒤 되살릴 값(`YYYY-MM`)을 해석해 범위 안으로. 없거나 깨졌으면 이번 달. */
     fun restore(saved: String?, current: YearMonth): YearMonth {

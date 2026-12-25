@@ -723,8 +723,10 @@ class MainActivity : ComponentActivity() {
                         Scaffold(
                             containerColor = FreshKitchenColors.SurfaceWhite,
                             snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
-                        ) { _ ->
+                        ) { innerPadding ->
                             LaunchConnectionGateScreen(
+                                // Phase 240: 시스템 바 여백은 Scaffold 가 준 값 하나만 쓴다(화면 안에서 따로 더하지 않는다)
+                                contentPadding = innerPadding,
                                 state = serverConnectionState,
                                 diagnosticLogs = diagnosticLogs,
                                 onRetry = vm::checkServerConnectionOnLaunch,

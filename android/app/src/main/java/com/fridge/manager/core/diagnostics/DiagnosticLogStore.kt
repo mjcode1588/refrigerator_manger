@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.update
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,7 +44,7 @@ data class DiagnosticEvent(
     fun formatReport(): String = buildString {
         appendLine("[$timestamp] ${badgeLabel()} · $method $path")
         appendLine("- 요약: $summary")
-        if (elapsedMs != null) appendLine("- 소요 시간: ${String.format("%.1f", elapsedMs / 1000.0)}초 (${elapsedMs}ms)")
+        if (elapsedMs != null) appendLine("- 소요 시간: ${String.format(Locale.ROOT, "%.1f", elapsedMs / 1000.0)}초 (${elapsedMs}ms)")
         if (!serverErrorCode.isNullOrBlank()) appendLine("- 서버 코드: $serverErrorCode")
         if (!requestId.isNullOrBlank()) appendLine("- Request ID: $requestId")
         if (!stage.isNullOrBlank()) appendLine("- 실패 단계: $stage")
