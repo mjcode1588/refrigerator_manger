@@ -715,3 +715,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-25 | Phase 238 — 프롬프트의 참고 자료 표시를 겹쳐 써서 벗어나는 것 차단, 추천 링크의 호스트 검사 강화(`@`·IP·퓨니코드 거부) | `server/src/ai/agent.rs`, `menu_agent.py`, `menu_graph.py`, `UrlSafety.kt` |
 | 2026-12-25 | Phase 241 — 워커: 시간 초과한 호출의 사용량 추정 기록(`TIMEOUT_ESTIMATE`), `insufficient_quota` 면 OpenAI 모델 더 시도하지 않음, 추천 한 건의 실행 기록 `trace`(단계별 시간·횟수, 숫자만) | `menu_agent.py`, `menu_graph.py`, `ai_quota.py`, `worker.py` |
 | 2026-12-25 | Phase 242 — 추천 한 건의 실행 기록 저장(`trace_json`: 경로, 단계별 시간, 걸러 낸 수, 호출 수, 워커 `trace`)과 운영자 전용 조회 | `server/src/ai/trace.rs`, `agent.rs`, `routes/diagnostics/menu_trace.rs` |
+| 2026-12-25 | Phase 243 — 서버·워커 공통 계산(양 읽기, 조리 시간, 이름 정규화·겹침, 임박도)을 같은 표로 고정, 차이 4건 맞춤 | `server/tests/fixtures/phase243_cases.json`, `rust_text.py`, `ingredient_match.py`, `menu_history.rs` |

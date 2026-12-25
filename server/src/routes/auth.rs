@@ -465,6 +465,24 @@ async fn register(
         ));
     };
 
+    // Phase 243: 비밀번호 해시(수백 ms)를 가입 잠금·트랜잭션 밖으로 뺐다. 예전에는 advisory lock 을
+    // 쥔 채 해시해서 가입이 몰리면 뒤 요청이 Phase 241 의 lock_timeout(10초)에 걸려 503 이 될 수
+    // 있었다. 순서: ① 잠금 없는 읽기 트랜잭션으로 오류 검사(오류 순서는 예전과 같다 — 마감 → 등록코드
+    // → 닉네임 → 비밀번호 → 아이디 중복) ② 모두 통과했을 때만 해시 ③ 잠금을 쥐고 마감·아이디 중복을
+    // 다시 확인한 뒤 삽입. 마감·코드 오류·중복이면 해시를 하지 않으므로 응답 시간으로 등록코드가
+    // 맞는지 알 수 없고(Phase 90), 코드 없이 비싼 해시를 시킬 수도 없다.
+    let username = body.username.trim().to_lowercase();
+    let nickname = body.nickname.trim().to_string();
+    let mut tx = state.db.begin().await?;
+    let precheck =
+        registration_precheck(&mut tx, &state, &body, expected_code, &username, &nickname).await;
+    // 읽기만 했으므로 결과와 상관없이 끝낸다(오류면 그 오류가 먼저).
+    let _ = tx.rollback().await;
+    precheck?;
+
+    let password = body.password;
+    let password_hash = hash_blocking(&state, move || hash_password(&password)).await?;
+
     let mut tx = state.db.begin().await?;
     // Phase 51: 인원 수를 센 뒤 삽입하기까지 동시 가입이 끼어들지 않도록 PostgreSQL 에서는
     // 트랜잭션 범위 advisory lock 으로 가입을 직렬화한다 (READ COMMITTED 에서는 삽입 후 다시
@@ -476,50 +494,12 @@ async fn register(
         )
         .await?;
     }
-    let registered_count = tx
-        .scalar_i64(
-            "SELECT COUNT(id) FROM users WHERE username IS NOT NULL",
-            params![],
-        )
-        .await?;
-    if registered_count >= state.settings.max_registered_users {
-        return Err(AppError::new(
-            "REGISTRATION_CLOSED",
-            "가입할 수 있는 인원이 모두 찼습니다. 서버 관리자에게 인원을 늘려 달라고 요청해 주세요.",
-            403,
-        ));
-    }
-    // Phase 90: 마감 뒤에는 등록코드가 맞는지 알려 주지 않도록 마감 여부를 먼저 확인한다.
-    if !constant_time_equals(body.registration_code.trim(), expected_code) {
-        return Err(AppError::new(
-            "INVALID_REGISTRATION_CODE",
-            "가족 등록코드가 올바르지 않습니다.",
-            403,
-        ));
-    }
-
-    let username = body.username.trim().to_lowercase();
-    let nickname = body.nickname.trim().to_string();
-    if nickname.is_empty() {
-        return Err(AppError::new(
-            "INVALID_NICKNAME",
-            "닉네임을 입력해 주세요.",
-            400,
-        ));
-    }
-    if body.password.trim().is_empty() {
-        return Err(AppError::new(
-            "INVALID_PASSWORD",
-            "공백만 포함된 비밀번호는 사용할 수 없습니다.",
-            400,
-        ));
-    }
+    // Phase 243: 해시하는 동안 다른 가입이 끝났을 수 있으므로 잠금 안에서 다시 확인한다.
+    ensure_registration_open(&mut tx, &state).await?;
     if find_user_by_username(&mut tx, &username).await?.is_some() {
         return Err(username_taken());
     }
 
-    let password = body.password;
-    let password_hash = hash_blocking(&state, move || hash_password(&password)).await?;
     let user = match insert_user(
         &mut tx,
         Some(&username),
@@ -539,6 +519,62 @@ async fn register(
     let tokens = issue_tokens(&mut tx, &state, &user).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(tokens)))
+}
+
+/// Phase 243: 가입 인원이 다 찼으면 `403 REGISTRATION_CLOSED`.
+async fn ensure_registration_open(tx: &mut Tx, state: &AppState) -> AppResult<()> {
+    let registered_count = tx
+        .scalar_i64(
+            "SELECT COUNT(id) FROM users WHERE username IS NOT NULL",
+            params![],
+        )
+        .await?;
+    if registered_count >= state.settings.max_registered_users {
+        return Err(AppError::new(
+            "REGISTRATION_CLOSED",
+            "가입할 수 있는 인원이 모두 찼습니다. 서버 관리자에게 인원을 늘려 달라고 요청해 주세요.",
+            403,
+        ));
+    }
+    Ok(())
+}
+
+/// Phase 243: 비밀번호 해시 전에 하는 가입 검사 (잠금 없음, 오류 순서는 Phase 90 그대로).
+async fn registration_precheck(
+    tx: &mut Tx,
+    state: &AppState,
+    body: &RegisterRequest,
+    expected_code: &str,
+    username: &str,
+    nickname: &str,
+) -> AppResult<()> {
+    ensure_registration_open(tx, state).await?;
+    // Phase 90: 마감 뒤에는 등록코드가 맞는지 알려 주지 않도록 마감 여부를 먼저 확인한다.
+    if !constant_time_equals(body.registration_code.trim(), expected_code) {
+        return Err(AppError::new(
+            "INVALID_REGISTRATION_CODE",
+            "가족 등록코드가 올바르지 않습니다.",
+            403,
+        ));
+    }
+    if nickname.is_empty() {
+        return Err(AppError::new(
+            "INVALID_NICKNAME",
+            "닉네임을 입력해 주세요.",
+            400,
+        ));
+    }
+    if body.password.trim().is_empty() {
+        return Err(AppError::new(
+            "INVALID_PASSWORD",
+            "공백만 포함된 비밀번호는 사용할 수 없습니다.",
+            400,
+        ));
+    }
+    if find_user_by_username(tx, username).await?.is_some() {
+        return Err(username_taken());
+    }
+    Ok(())
 }
 
 /// Phase 90·98·111(Phase 156에서 함수로 뺌): 비밀번호 검사 전에 이번 시도를 먼저 센다. 잠긴 행은 갱신되지

@@ -1,0 +1,2648 @@
+{
+ "_comment": "Phase 243: Rust(server/tests/phase243_golden.rs)와 워커(legacy/fastapi-server/tests/test_phase243_worker.py)가 같이 읽는 입력→기대값 표. 서로 거울인 순수 함수(parse_amount·amount_insufficient·cook_time_exceeds·normalize_title·titles_overlap·urgency_score·sort_by_urgency)를 두 언어에서 같은 값으로 고정한다. value 는 부동소수라 1e-9 상대 오차로 비교한다.",
+ "parse_amount": [
+  {
+   "text": "300g",
+   "expected": {
+    "value": 300.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "300 g",
+   "expected": {
+    "value": 300.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": " 300g ",
+   "expected": {
+    "value": 300.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "1kg",
+   "expected": {
+    "value": 1000.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "1.5kg",
+   "expected": {
+    "value": 1500.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "0.5 kg",
+   "expected": {
+    "value": 500.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "500ml",
+   "expected": {
+    "value": 500.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "1L",
+   "expected": {
+    "value": 1000.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "1l",
+   "expected": {
+    "value": 1000.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "2 L",
+   "expected": {
+    "value": 2000.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "1.25L",
+   "expected": {
+    "value": 1250.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "2개",
+   "expected": {
+    "value": 2.0,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "2 개",
+   "expected": {
+    "value": 2.0,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "1/2개",
+   "expected": {
+    "value": 0.5,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "1 / 2 개",
+   "expected": {
+    "value": 0.5,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "3/4kg",
+   "expected": {
+    "value": 750.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "1/3개",
+   "expected": {
+    "value": 0.3333333333333333,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "1/0개",
+   "expected": null
+  },
+  {
+   "text": "0g",
+   "expected": {
+    "value": 0.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "0/5개",
+   "expected": {
+    "value": 0.0,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "2큰술",
+   "expected": {
+    "value": 2.0,
+    "unit": "큰술"
+   }
+  },
+  {
+   "text": "1.5큰술",
+   "expected": {
+    "value": 1.5,
+    "unit": "큰술"
+   }
+  },
+  {
+   "text": "1/2큰술",
+   "expected": {
+    "value": 0.5,
+    "unit": "큰술"
+   }
+  },
+  {
+   "text": "1작은술",
+   "expected": {
+    "value": 1.0,
+    "unit": "작은술"
+   }
+  },
+  {
+   "text": "1컵",
+   "expected": {
+    "value": 1.0,
+    "unit": "컵"
+   }
+  },
+  {
+   "text": "3EA",
+   "expected": {
+    "value": 3.0,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "2ea",
+   "expected": {
+    "value": 2.0,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "2Ea",
+   "expected": {
+    "value": 2.0,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "1KG",
+   "expected": {
+    "value": 1000.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "1Kg",
+   "expected": {
+    "value": 1000.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "100ML",
+   "expected": {
+    "value": 100.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "5그램",
+   "expected": {
+    "value": 5.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "2킬로그램",
+   "expected": {
+    "value": 2000.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "1킬로",
+   "expected": {
+    "value": 1000.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "2리터",
+   "expected": {
+    "value": 2000.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "250밀리리터",
+   "expected": {
+    "value": 250.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "2~3개",
+   "expected": null
+  },
+  {
+   "text": "2-3개",
+   "expected": null
+  },
+  {
+   "text": "2,3개",
+   "expected": null
+  },
+  {
+   "text": "약 300g",
+   "expected": null
+  },
+  {
+   "text": "300g 정도",
+   "expected": null
+  },
+  {
+   "text": "300",
+   "expected": null
+  },
+  {
+   "text": "g",
+   "expected": null
+  },
+  {
+   "text": "",
+   "expected": null
+  },
+  {
+   "text": "   ",
+   "expected": null
+  },
+  {
+   "text": "한 줌",
+   "expected": null
+  },
+  {
+   "text": "적당량",
+   "expected": null
+  },
+  {
+   "text": "abc",
+   "expected": null
+  },
+  {
+   "text": "３００g",
+   "expected": null
+  },
+  {
+   "text": "１/2개",
+   "expected": null
+  },
+  {
+   "text": "1/２개",
+   "expected": null
+  },
+  {
+   "text": "300ｇ",
+   "expected": null
+  },
+  {
+   "text": "300 グラム",
+   "expected": null
+  },
+  {
+   "text": "1.g",
+   "expected": null
+  },
+  {
+   "text": "1.5.2g",
+   "expected": null
+  },
+  {
+   "text": "-300g",
+   "expected": null
+  },
+  {
+   "text": ".5kg",
+   "expected": null
+  },
+  {
+   "text": "1e3g",
+   "expected": null
+  },
+  {
+   "text": "300g\n",
+   "expected": {
+    "value": 300.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "\t300g",
+   "expected": {
+    "value": 300.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "300 g",
+   "expected": {
+    "value": 300.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "300　g",
+   "expected": {
+    "value": 300.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "\u001f300g",
+   "expected": null
+  },
+  {
+   "text": "300g\u001c",
+   "expected": null
+  },
+  {
+   "text": "300 g!",
+   "expected": null
+  },
+  {
+   "text": "300g(한 봉)",
+   "expected": null
+  },
+  {
+   "text": "1/2/3개",
+   "expected": null
+  },
+  {
+   "text": "1 1/2컵",
+   "expected": null
+  },
+  {
+   "text": "½개",
+   "expected": null
+  },
+  {
+   "text": "1½개",
+   "expected": null
+  },
+  {
+   "text": "2 개입",
+   "expected": {
+    "value": 2.0,
+    "unit": "개입"
+   }
+  },
+  {
+   "text": "10000000000000000000000kg",
+   "expected": {
+    "value": 1e+25,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "0.1kg",
+   "expected": {
+    "value": 100.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "0.1L",
+   "expected": {
+    "value": 100.0,
+    "unit": "ml"
+   }
+  },
+  {
+   "text": "007g",
+   "expected": {
+    "value": 7.0,
+    "unit": "g"
+   }
+  },
+  {
+   "text": "٣٠٠g",
+   "expected": null
+  },
+  {
+   "text": "300 큰 술",
+   "expected": null
+  },
+  {
+   "text": "2줌",
+   "expected": {
+    "value": 2.0,
+    "unit": "줌"
+   }
+  },
+  {
+   "text": "1대",
+   "expected": {
+    "value": 1.0,
+    "unit": "대"
+   }
+  },
+  {
+   "text": "1쪽",
+   "expected": {
+    "value": 1.0,
+    "unit": "쪽"
+   }
+  },
+  {
+   "text": "3알",
+   "expected": {
+    "value": 3.0,
+    "unit": "알"
+   }
+  },
+  {
+   "text": "1모",
+   "expected": {
+    "value": 1.0,
+    "unit": "모"
+   }
+  },
+  {
+   "text": "1봉지",
+   "expected": {
+    "value": 1.0,
+    "unit": "봉지"
+   }
+  },
+  {
+   "text": "2장",
+   "expected": {
+    "value": 2.0,
+    "unit": "장"
+   }
+  },
+  {
+   "text": "1.0개",
+   "expected": {
+    "value": 1.0,
+    "unit": "개"
+   }
+  },
+  {
+   "text": "12.50g",
+   "expected": {
+    "value": 12.5,
+    "unit": "g"
+   }
+  }
+ ],
+ "amount_insufficient": [
+  {
+   "required": "300g",
+   "quantity": 200,
+   "unit": "g",
+   "expected": true
+  },
+  {
+   "required": "300g",
+   "quantity": 300,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": 0.3,
+   "unit": "kg",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": 0.29,
+   "unit": "kg",
+   "expected": true
+  },
+  {
+   "required": "0.3kg",
+   "quantity": 300,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "0.31kg",
+   "quantity": 300,
+   "unit": "g",
+   "expected": true
+  },
+  {
+   "required": "1kg",
+   "quantity": 999.9,
+   "unit": "g",
+   "expected": true
+  },
+  {
+   "required": "500ml",
+   "quantity": 0.5,
+   "unit": "L",
+   "expected": false
+  },
+  {
+   "required": "501ml",
+   "quantity": 0.5,
+   "unit": "l",
+   "expected": true
+  },
+  {
+   "required": "1L",
+   "quantity": 999,
+   "unit": "ml",
+   "expected": true
+  },
+  {
+   "required": "1L",
+   "quantity": 1000,
+   "unit": "ML",
+   "expected": false
+  },
+  {
+   "required": "2개",
+   "quantity": 1,
+   "unit": "개",
+   "expected": true
+  },
+  {
+   "required": "2개",
+   "quantity": 1,
+   "unit": "EA",
+   "expected": true
+  },
+  {
+   "required": "2개",
+   "quantity": 2,
+   "unit": "ea",
+   "expected": false
+  },
+  {
+   "required": "3ea",
+   "quantity": 2,
+   "unit": "개",
+   "expected": true
+  },
+  {
+   "required": "1/2개",
+   "quantity": 0.5,
+   "unit": "개",
+   "expected": false
+  },
+  {
+   "required": "1/2개",
+   "quantity": 0.4,
+   "unit": "개",
+   "expected": true
+  },
+  {
+   "required": "1/3개",
+   "quantity": 0.3333333333,
+   "unit": "개",
+   "expected": false
+  },
+  {
+   "required": "2큰술",
+   "quantity": 1,
+   "unit": "큰술",
+   "expected": true
+  },
+  {
+   "required": "2큰술",
+   "quantity": 1,
+   "unit": "작은술",
+   "expected": false
+  },
+  {
+   "required": "2큰술",
+   "quantity": 1,
+   "unit": " 큰술 ",
+   "expected": true
+  },
+  {
+   "required": "300g",
+   "quantity": 1,
+   "unit": "개",
+   "expected": false
+  },
+  {
+   "required": "2개",
+   "quantity": 100,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": null,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": 200,
+   "unit": "",
+   "expected": false
+  },
+  {
+   "required": "",
+   "quantity": 1,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "적당량",
+   "quantity": 0,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "2~3개",
+   "quantity": 1,
+   "unit": "개",
+   "expected": false
+  },
+  {
+   "required": "３００g",
+   "quantity": 200,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": 200,
+   "unit": "\u001fg",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": 200,
+   "unit": "g\u001c",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": 200,
+   "unit": "　g ",
+   "expected": true
+  },
+  {
+   "required": "300g",
+   "quantity": 200,
+   "unit": "G",
+   "expected": true
+  },
+  {
+   "required": "1킬로",
+   "quantity": 500,
+   "unit": "그램",
+   "expected": true
+  },
+  {
+   "required": "1리터",
+   "quantity": 500,
+   "unit": "밀리리터",
+   "expected": true
+  },
+  {
+   "required": "300g",
+   "quantity": 0,
+   "unit": "g",
+   "expected": true
+  },
+  {
+   "required": "0g",
+   "quantity": 0,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "300g",
+   "quantity": -1,
+   "unit": "g",
+   "expected": true
+  },
+  {
+   "required": "1.0000000001g",
+   "quantity": 1,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "1.000000001g",
+   "quantity": 1,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "2 컵",
+   "quantity": 1,
+   "unit": "컵",
+   "expected": true
+  },
+  {
+   "required": "2Cup",
+   "quantity": 1,
+   "unit": "cup",
+   "expected": true
+  },
+  {
+   "required": "2CUP",
+   "quantity": 3,
+   "unit": "cup",
+   "expected": false
+  },
+  {
+   "required": "0.1kg",
+   "quantity": 100,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "0.3kg",
+   "quantity": 0.30000000000000004,
+   "unit": "kg",
+   "expected": false
+  },
+  {
+   "required": "\u001f300g",
+   "quantity": 200,
+   "unit": "g",
+   "expected": false
+  },
+  {
+   "required": "10000000000000000000000kg",
+   "quantity": 5,
+   "unit": "g",
+   "expected": true
+  }
+ ],
+ "cook_time_exceeds": [
+  {
+   "cook": null,
+   "max": null,
+   "expected": false
+  },
+  {
+   "cook": 30,
+   "max": null,
+   "expected": false
+  },
+  {
+   "cook": null,
+   "max": 30,
+   "expected": false
+  },
+  {
+   "cook": 30,
+   "max": 30,
+   "expected": false
+  },
+  {
+   "cook": 36,
+   "max": 30,
+   "expected": false
+  },
+  {
+   "cook": 37,
+   "max": 30,
+   "expected": false
+  },
+  {
+   "cook": 40,
+   "max": 30,
+   "expected": false
+  },
+  {
+   "cook": 41,
+   "max": 30,
+   "expected": true
+  },
+  {
+   "cook": 42,
+   "max": 30,
+   "expected": true
+  },
+  {
+   "cook": 11,
+   "max": 0,
+   "expected": true
+  },
+  {
+   "cook": 10,
+   "max": 0,
+   "expected": false
+  },
+  {
+   "cook": 1,
+   "max": 0,
+   "expected": false
+  },
+  {
+   "cook": 0,
+   "max": 0,
+   "expected": false
+  },
+  {
+   "cook": 20,
+   "max": 10,
+   "expected": false
+  },
+  {
+   "cook": 21,
+   "max": 10,
+   "expected": true
+  },
+  {
+   "cook": 22,
+   "max": 10,
+   "expected": true
+  },
+  {
+   "cook": 60,
+   "max": 50,
+   "expected": false
+  },
+  {
+   "cook": 61,
+   "max": 50,
+   "expected": true
+  },
+  {
+   "cook": 120,
+   "max": 100,
+   "expected": false
+  },
+  {
+   "cook": 121,
+   "max": 100,
+   "expected": true
+  },
+  {
+   "cook": 13,
+   "max": 1,
+   "expected": true
+  },
+  {
+   "cook": 12,
+   "max": 1,
+   "expected": true
+  },
+  {
+   "cook": 11,
+   "max": 1,
+   "expected": false
+  },
+  {
+   "cook": 5,
+   "max": -10,
+   "expected": true
+  },
+  {
+   "cook": 1,
+   "max": -10,
+   "expected": true
+  },
+  {
+   "cook": 0,
+   "max": -10,
+   "expected": false
+  },
+  {
+   "cook": -5,
+   "max": -10,
+   "expected": false
+  },
+  {
+   "cook": -1,
+   "max": -20,
+   "expected": true
+  },
+  {
+   "cook": -30,
+   "max": 30,
+   "expected": false
+  },
+  {
+   "cook": 9223372036854775807,
+   "max": 30,
+   "expected": true
+  },
+  {
+   "cook": 9223372036854775807,
+   "max": 9223372036854775807,
+   "expected": false
+  },
+  {
+   "cook": 9223372036854775807,
+   "max": 1844674407370955161,
+   "expected": true
+  },
+  {
+   "cook": 9223372036854775807,
+   "max": 4611686018427387903,
+   "expected": true
+  },
+  {
+   "cook": 9223372036854775807,
+   "max": 9223372036854775797,
+   "expected": false
+  },
+  {
+   "cook": 9223372036854775807,
+   "max": 9223372036854775796,
+   "expected": false
+  },
+  {
+   "cook": -9223372036854775808,
+   "max": -9223372036854775808,
+   "expected": false
+  },
+  {
+   "cook": 0,
+   "max": -9223372036854775808,
+   "expected": true
+  },
+  {
+   "cook": -9223372036854775808,
+   "max": 0,
+   "expected": false
+  },
+  {
+   "cook": 15,
+   "max": 5,
+   "expected": false
+  },
+  {
+   "cook": 16,
+   "max": 5,
+   "expected": true
+  },
+  {
+   "cook": 180,
+   "max": 150,
+   "expected": false
+  },
+  {
+   "cook": 181,
+   "max": 150,
+   "expected": true
+  },
+  {
+   "cook": 600,
+   "max": 480,
+   "expected": true
+  }
+ ],
+ "normalize_title": [
+  {
+   "title": "돼지고기 김치찌개(2인분)",
+   "expected": "돼지고기김치찌개"
+  },
+  {
+   "title": "돼지고기김치찌개",
+   "expected": "돼지고기김치찌개"
+  },
+  {
+   "title": "김치찌개",
+   "expected": "김치찌개"
+  },
+  {
+   "title": "Kimchi Jjigae",
+   "expected": "kimchijjigae"
+  },
+  {
+   "title": "KIMCHI-JJIGAE!!",
+   "expected": "kimchijjigae"
+  },
+  {
+   "title": "kimchi  jjigae [매운맛]",
+   "expected": "kimchijjigae"
+  },
+  {
+   "title": "{초간단} 계란말이",
+   "expected": "계란말이"
+  },
+  {
+   "title": "계란말이 🍳",
+   "expected": "계란말이"
+  },
+  {
+   "title": "🍳",
+   "expected": ""
+  },
+  {
+   "title": "",
+   "expected": ""
+  },
+  {
+   "title": "   ",
+   "expected": ""
+  },
+  {
+   "title": "(2인분)",
+   "expected": ""
+  },
+  {
+   "title": "((중첩) 괄호)",
+   "expected": "괄호"
+  },
+  {
+   "title": "닫히지 않은 (괄호",
+   "expected": "닫히지않은괄호"
+  },
+  {
+   "title": "괄호) 먼저 (열림",
+   "expected": "괄호먼저열림"
+  },
+  {
+   "title": "［전각 괄호］ 두부조림",
+   "expected": "전각괄호두부조림"
+  },
+  {
+   "title": "（전각） 두부조림",
+   "expected": "전각두부조림"
+  },
+  {
+   "title": "두부조림.",
+   "expected": "두부조림"
+  },
+  {
+   "title": "두부 · 조림",
+   "expected": "두부조림"
+  },
+  {
+   "title": "두부_조림",
+   "expected": "두부조림"
+  },
+  {
+   "title": "두부-조림/찜",
+   "expected": "두부조림찜"
+  },
+  {
+   "title": "ㄱㄴㄷ 볶음",
+   "expected": "ㄱㄴㄷ볶음"
+  },
+  {
+   "title": "ㅋㅋ 떡볶이",
+   "expected": "ㅋㅋ떡볶이"
+  },
+  {
+   "title": "떡볶이",
+   "expected": "떡볶이"
+  },
+  {
+   "title": "떡볶이",
+   "expected": "떡볶이"
+  },
+  {
+   "title": "떡볶이 2",
+   "expected": "떡볶이2"
+  },
+  {
+   "title": "떡볶이 ２",
+   "expected": "떡볶이２"
+  },
+  {
+   "title": "떡볶이 ②",
+   "expected": "떡볶이②"
+  },
+  {
+   "title": "떡볶이 Ⅱ",
+   "expected": "떡볶이ⅱ"
+  },
+  {
+   "title": "떡볶이½",
+   "expected": "떡볶이½"
+  },
+  {
+   "title": "Ⓐ급 스테이크",
+   "expected": "ⓐ급스테이크"
+  },
+  {
+   "title": "A급 스테이크",
+   "expected": "a급스테이크"
+  },
+  {
+   "title": "Café Latte",
+   "expected": "cafélatte"
+  },
+  {
+   "title": "Café Latte",
+   "expected": "cafelatte"
+  },
+  {
+   "title": "CAFÉ LATTE",
+   "expected": "cafélatte"
+  },
+  {
+   "title": "ΣΑΛΑΤΑ ΧΩΡΙΑΤΙΚΗΣ",
+   "expected": "σαλαταχωριατικης"
+  },
+  {
+   "title": "Straße",
+   "expected": "straße"
+  },
+  {
+   "title": "STRASSE",
+   "expected": "strasse"
+  },
+  {
+   "title": "İstanbul Kebap",
+   "expected": "istanbulkebap"
+  },
+  {
+   "title": "ǅ",
+   "expected": "ǆ"
+  },
+  {
+   "title": "करी",
+   "expected": "करी"
+  },
+  {
+   "title": "कर",
+   "expected": "कर"
+  },
+  {
+   "title": "ต้มยำกุ้ง",
+   "expected": "ตมยำกุง"
+  },
+  {
+   "title": "カレーライス",
+   "expected": "カレーライス"
+  },
+  {
+   "title": "ｶﾚｰ",
+   "expected": "ｶﾚｰ"
+  },
+  {
+   "title": "咖喱飯",
+   "expected": "咖喱飯"
+  },
+  {
+   "title": "パ゙ン",
+   "expected": "パン"
+  },
+  {
+   "title": "ガパオ",
+   "expected": "ガパオ"
+  },
+  {
+   "title": "Tom & Jerry's 파스타",
+   "expected": "tomjerrys파스타"
+  },
+  {
+   "title": "100% 과일주스",
+   "expected": "100과일주스"
+  },
+  {
+   "title": "3분 카레",
+   "expected": "3분카레"
+  },
+  {
+   "title": "닭​갈비",
+   "expected": "닭갈비"
+  },
+  {
+   "title": "닭갈비",
+   "expected": "닭갈비"
+  },
+  {
+   "title": "닭 갈비 볶음",
+   "expected": "닭갈비볶음"
+  },
+  {
+   "title": "된장\n찌개",
+   "expected": "된장찌개"
+  },
+  {
+   "title": "된장찌개 (구수한) [2인] {매콤}",
+   "expected": "된장찌개"
+  },
+  {
+   "title": "a",
+   "expected": "a"
+  },
+  {
+   "title": "ab",
+   "expected": "ab"
+  },
+  {
+   "title": "밥",
+   "expected": "밥"
+  },
+  {
+   "title": "볶음밥",
+   "expected": "볶음밥"
+  },
+  {
+   "title": "김치볶음밥",
+   "expected": "김치볶음밥"
+  },
+  {
+   "title": "X Æ A-12",
+   "expected": "xæa12"
+  },
+  {
+   "title": "ﬁsh & chips",
+   "expected": "ﬁshchips"
+  },
+  {
+   "title": "FISH & CHIPS",
+   "expected": "fishchips"
+  },
+  {
+   "title": "x²",
+   "expected": "x²"
+  },
+  {
+   "title": "١٢٣ كباب",
+   "expected": "١٢٣كباب"
+  },
+  {
+   "title": "👨‍👩‍👧 가족 전골",
+   "expected": "가족전골"
+  },
+  {
+   "title": "전골️",
+   "expected": "전골"
+  },
+  {
+   "title": "한식",
+   "expected": "한식"
+  }
+ ],
+ "titles_overlap": [
+  {
+   "a": "돼지고기 김치찌개(2인분)",
+   "b": "김치찌개",
+   "expected": true
+  },
+  {
+   "a": "김치찌개",
+   "b": "김치찜",
+   "expected": false
+  },
+  {
+   "a": "Kimchi Jjigae",
+   "b": "KIMCHI-JJIGAE!!",
+   "expected": true
+  },
+  {
+   "a": "밥",
+   "b": "볶음밥",
+   "expected": false
+  },
+  {
+   "a": "볶음밥",
+   "b": "김치볶음밥",
+   "expected": true
+  },
+  {
+   "a": "a",
+   "b": "ab",
+   "expected": false
+  },
+  {
+   "a": "ab",
+   "b": "cab",
+   "expected": true
+  },
+  {
+   "a": "",
+   "b": "김치찌개",
+   "expected": false
+  },
+  {
+   "a": "🍳",
+   "b": "🍳",
+   "expected": false
+  },
+  {
+   "a": "(2인분)",
+   "b": "(2인분)",
+   "expected": false
+  },
+  {
+   "a": "계란말이 🍳",
+   "b": "{초간단} 계란말이",
+   "expected": true
+  },
+  {
+   "a": "ㅋㅋ 떡볶이",
+   "b": "떡볶이",
+   "expected": true
+  },
+  {
+   "a": "떡볶이",
+   "b": "떡볶이",
+   "expected": false
+  },
+  {
+   "a": "떡볶이 2",
+   "b": "떡볶이 ２",
+   "expected": false
+  },
+  {
+   "a": "Café Latte",
+   "b": "Café Latte",
+   "expected": false
+  },
+  {
+   "a": "Café Latte",
+   "b": "CAFÉ LATTE",
+   "expected": true
+  },
+  {
+   "a": "Straße",
+   "b": "STRASSE",
+   "expected": false
+  },
+  {
+   "a": "करी",
+   "b": "कर",
+   "expected": true
+  },
+  {
+   "a": "करी",
+   "b": "कुरी",
+   "expected": false
+  },
+  {
+   "a": "Ⓐ급 스테이크",
+   "b": "A급 스테이크",
+   "expected": false
+  },
+  {
+   "a": "Ⓐ급 스테이크",
+   "b": "급 스테이크",
+   "expected": true
+  },
+  {
+   "a": "닭​갈비",
+   "b": "닭갈비",
+   "expected": true
+  },
+  {
+   "a": "닭 갈비 볶음",
+   "b": "닭갈비",
+   "expected": true
+  },
+  {
+   "a": "ﬁsh & chips",
+   "b": "FISH & CHIPS",
+   "expected": false
+  },
+  {
+   "a": "두부 · 조림",
+   "b": "두부-조림/찜",
+   "expected": true
+  },
+  {
+   "a": "［전각 괄호］ 두부조림",
+   "b": "두부조림.",
+   "expected": true
+  },
+  {
+   "a": "（전각） 두부조림",
+   "b": "두부조림",
+   "expected": true
+  },
+  {
+   "a": "된장\n찌개",
+   "b": "된장찌개 (구수한) [2인] {매콤}",
+   "expected": true
+  },
+  {
+   "a": "3분 카레",
+   "b": "카레",
+   "expected": true
+  },
+  {
+   "a": "x²",
+   "b": "x2",
+   "expected": false
+  },
+  {
+   "a": "ΣΑΛΑΤΑ ΧΩΡΙΑΤΙΚΗΣ",
+   "b": "σαλατα χωριατικης",
+   "expected": true
+  },
+  {
+   "a": "カレーライス",
+   "b": "ｶﾚｰ",
+   "expected": false
+  },
+  {
+   "a": "12",
+   "b": "123",
+   "expected": true
+  },
+  {
+   "a": "1",
+   "b": "12",
+   "expected": false
+  },
+  {
+   "a": "김치",
+   "b": "치김",
+   "expected": false
+  }
+ ],
+ "urgency_score": [
+  {
+   "days": null,
+   "opened": false,
+   "storage_type": null,
+   "expected": 0
+  },
+  {
+   "days": null,
+   "opened": true,
+   "storage_type": null,
+   "expected": 15
+  },
+  {
+   "days": null,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": -30
+  },
+  {
+   "days": null,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": -15
+  },
+  {
+   "days": -9223372036854775808,
+   "opened": false,
+   "storage_type": null,
+   "expected": 100
+  },
+  {
+   "days": -400,
+   "opened": false,
+   "storage_type": null,
+   "expected": 100
+  },
+  {
+   "days": -1,
+   "opened": false,
+   "storage_type": null,
+   "expected": 100
+  },
+  {
+   "days": 0,
+   "opened": false,
+   "storage_type": null,
+   "expected": 100
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": null,
+   "expected": 90
+  },
+  {
+   "days": 2,
+   "opened": false,
+   "storage_type": null,
+   "expected": 80
+  },
+  {
+   "days": 3,
+   "opened": false,
+   "storage_type": null,
+   "expected": 70
+  },
+  {
+   "days": 4,
+   "opened": false,
+   "storage_type": null,
+   "expected": 50
+  },
+  {
+   "days": 5,
+   "opened": false,
+   "storage_type": null,
+   "expected": 45
+  },
+  {
+   "days": 6,
+   "opened": false,
+   "storage_type": null,
+   "expected": 40
+  },
+  {
+   "days": 7,
+   "opened": false,
+   "storage_type": null,
+   "expected": 35
+  },
+  {
+   "days": 8,
+   "opened": false,
+   "storage_type": null,
+   "expected": 20
+  },
+  {
+   "days": 9,
+   "opened": false,
+   "storage_type": null,
+   "expected": 19
+  },
+  {
+   "days": 13,
+   "opened": false,
+   "storage_type": null,
+   "expected": 15
+  },
+  {
+   "days": 14,
+   "opened": false,
+   "storage_type": null,
+   "expected": 14
+  },
+  {
+   "days": 15,
+   "opened": false,
+   "storage_type": null,
+   "expected": 10
+  },
+  {
+   "days": 16,
+   "opened": false,
+   "storage_type": null,
+   "expected": 10
+  },
+  {
+   "days": 24,
+   "opened": false,
+   "storage_type": null,
+   "expected": 10
+  },
+  {
+   "days": 25,
+   "opened": false,
+   "storage_type": null,
+   "expected": 9
+  },
+  {
+   "days": 34,
+   "opened": false,
+   "storage_type": null,
+   "expected": 9
+  },
+  {
+   "days": 35,
+   "opened": false,
+   "storage_type": null,
+   "expected": 8
+  },
+  {
+   "days": 44,
+   "opened": false,
+   "storage_type": null,
+   "expected": 8
+  },
+  {
+   "days": 45,
+   "opened": false,
+   "storage_type": null,
+   "expected": 7
+  },
+  {
+   "days": 104,
+   "opened": false,
+   "storage_type": null,
+   "expected": 2
+  },
+  {
+   "days": 105,
+   "opened": false,
+   "storage_type": null,
+   "expected": 1
+  },
+  {
+   "days": 106,
+   "opened": false,
+   "storage_type": null,
+   "expected": 1
+  },
+  {
+   "days": 114,
+   "opened": false,
+   "storage_type": null,
+   "expected": 1
+  },
+  {
+   "days": 115,
+   "opened": false,
+   "storage_type": null,
+   "expected": 1
+  },
+  {
+   "days": 1000,
+   "opened": false,
+   "storage_type": null,
+   "expected": 1
+  },
+  {
+   "days": 9223372036854775807,
+   "opened": false,
+   "storage_type": null,
+   "expected": 1
+  },
+  {
+   "days": -1,
+   "opened": true,
+   "storage_type": null,
+   "expected": 115
+  },
+  {
+   "days": -1,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": 70
+  },
+  {
+   "days": -1,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": 85
+  },
+  {
+   "days": 0,
+   "opened": true,
+   "storage_type": null,
+   "expected": 115
+  },
+  {
+   "days": 0,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": 70
+  },
+  {
+   "days": 0,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": 85
+  },
+  {
+   "days": 3,
+   "opened": true,
+   "storage_type": null,
+   "expected": 85
+  },
+  {
+   "days": 3,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": 40
+  },
+  {
+   "days": 3,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": 55
+  },
+  {
+   "days": 4,
+   "opened": true,
+   "storage_type": null,
+   "expected": 65
+  },
+  {
+   "days": 4,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": 20
+  },
+  {
+   "days": 4,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": 35
+  },
+  {
+   "days": 7,
+   "opened": true,
+   "storage_type": null,
+   "expected": 50
+  },
+  {
+   "days": 7,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": 5
+  },
+  {
+   "days": 7,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": 20
+  },
+  {
+   "days": 8,
+   "opened": true,
+   "storage_type": null,
+   "expected": 35
+  },
+  {
+   "days": 8,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": -10
+  },
+  {
+   "days": 8,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": 5
+  },
+  {
+   "days": 14,
+   "opened": true,
+   "storage_type": null,
+   "expected": 29
+  },
+  {
+   "days": 14,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": -16
+  },
+  {
+   "days": 14,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": -1
+  },
+  {
+   "days": 15,
+   "opened": true,
+   "storage_type": null,
+   "expected": 25
+  },
+  {
+   "days": 15,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": -20
+  },
+  {
+   "days": 15,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": -5
+  },
+  {
+   "days": 200,
+   "opened": true,
+   "storage_type": null,
+   "expected": 16
+  },
+  {
+   "days": 200,
+   "opened": false,
+   "storage_type": "FREEZER",
+   "expected": -29
+  },
+  {
+   "days": 200,
+   "opened": true,
+   "storage_type": "FREEZER",
+   "expected": -14
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "freezer",
+   "expected": 60
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "Freezer",
+   "expected": 60
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": " FREEZER",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "FREEZER ",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "FRIDGE",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "PANTRY",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "ROOM_TEMP",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "CUSTOM",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "ＦＲＥＥＺＥＲ",
+   "expected": 90
+  },
+  {
+   "days": 1,
+   "opened": true,
+   "storage_type": "fReEzEr",
+   "expected": 75
+  },
+  {
+   "days": 1,
+   "opened": false,
+   "storage_type": "FREEZERS",
+   "expected": 90
+  }
+ ],
+ "sort_by_urgency": [
+  {
+   "rows": [
+    {
+     "id": 1,
+     "days_until_expiry": null,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 2,
+     "days_until_expiry": 10,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 0,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 4,
+     "days_until_expiry": 3,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 5,
+     "days_until_expiry": -2,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 6,
+     "days_until_expiry": 4,
+     "opened": false,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     5,
+     -2,
+     false,
+     null
+    ],
+    [
+     3,
+     0,
+     false,
+     null
+    ],
+    [
+     4,
+     3,
+     false,
+     null
+    ],
+    [
+     6,
+     4,
+     false,
+     null
+    ],
+    [
+     2,
+     10,
+     false,
+     null
+    ],
+    [
+     1,
+     null,
+     false,
+     null
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 5,
+     "days_until_expiry": 2,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 4,
+     "days_until_expiry": 2,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 2,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 2,
+     "days_until_expiry": 2,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 1,
+     "days_until_expiry": 2,
+     "opened": false,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     1,
+     2,
+     false,
+     null
+    ],
+    [
+     2,
+     2,
+     false,
+     null
+    ],
+    [
+     3,
+     2,
+     false,
+     null
+    ],
+    [
+     4,
+     2,
+     false,
+     null
+    ],
+    [
+     5,
+     2,
+     false,
+     null
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 1,
+     "days_until_expiry": 0,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 2,
+     "days_until_expiry": -1,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": -5,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 4,
+     "days_until_expiry": 0,
+     "opened": false,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     3,
+     -5,
+     false,
+     null
+    ],
+    [
+     2,
+     -1,
+     false,
+     null
+    ],
+    [
+     1,
+     0,
+     false,
+     null
+    ],
+    [
+     4,
+     0,
+     false,
+     null
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 1,
+     "days_until_expiry": null,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 2,
+     "days_until_expiry": null,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": null,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 4,
+     "days_until_expiry": null,
+     "opened": true,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 5,
+     "days_until_expiry": 200,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 6,
+     "days_until_expiry": 200,
+     "opened": false,
+     "storage_type": "FREEZER"
+    }
+   ],
+   "expected_order": [
+    [
+     2,
+     null,
+     true,
+     null
+    ],
+    [
+     5,
+     200,
+     false,
+     null
+    ],
+    [
+     1,
+     null,
+     false,
+     null
+    ],
+    [
+     4,
+     null,
+     true,
+     "FREEZER"
+    ],
+    [
+     6,
+     200,
+     false,
+     "FREEZER"
+    ],
+    [
+     3,
+     null,
+     false,
+     "FREEZER"
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 1,
+     "days_until_expiry": 5,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 2,
+     "days_until_expiry": 3,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 4,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 4,
+     "days_until_expiry": 1,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 5,
+     "days_until_expiry": 6,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 6,
+     "days_until_expiry": 2,
+     "opened": false,
+     "storage_type": "freezer"
+    }
+   ],
+   "expected_order": [
+    [
+     3,
+     4,
+     true,
+     null
+    ],
+    [
+     4,
+     1,
+     false,
+     "FREEZER"
+    ],
+    [
+     1,
+     5,
+     true,
+     null
+    ],
+    [
+     5,
+     6,
+     true,
+     null
+    ],
+    [
+     6,
+     2,
+     false,
+     "freezer"
+    ],
+    [
+     2,
+     3,
+     false,
+     "FREEZER"
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 10,
+     "days_until_expiry": 15,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 9,
+     "days_until_expiry": 24,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 8,
+     "days_until_expiry": 25,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 7,
+     "days_until_expiry": 34,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 6,
+     "days_until_expiry": 105,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 5,
+     "days_until_expiry": 1000,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 4,
+     "days_until_expiry": null,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 104,
+     "opened": false,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     4,
+     null,
+     true,
+     null
+    ],
+    [
+     10,
+     15,
+     false,
+     null
+    ],
+    [
+     9,
+     24,
+     false,
+     null
+    ],
+    [
+     8,
+     25,
+     false,
+     null
+    ],
+    [
+     7,
+     34,
+     false,
+     null
+    ],
+    [
+     3,
+     104,
+     false,
+     null
+    ],
+    [
+     6,
+     105,
+     false,
+     null
+    ],
+    [
+     5,
+     1000,
+     false,
+     null
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 3,
+     "days_until_expiry": 7,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 7,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 1,
+     "days_until_expiry": 7,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 7,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 2,
+     "days_until_expiry": 7,
+     "opened": false,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     3,
+     7,
+     true,
+     null
+    ],
+    [
+     1,
+     7,
+     false,
+     null
+    ],
+    [
+     2,
+     7,
+     false,
+     null
+    ],
+    [
+     3,
+     7,
+     false,
+     null
+    ],
+    [
+     3,
+     7,
+     false,
+     "FREEZER"
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 1,
+     "days_until_expiry": 8,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 2,
+     "days_until_expiry": 4,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 2,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 4,
+     "days_until_expiry": 7,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 5,
+     "days_until_expiry": 14,
+     "opened": true,
+     "storage_type": null
+    },
+    {
+     "id": 6,
+     "days_until_expiry": null,
+     "opened": true,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     3,
+     2,
+     false,
+     "FREEZER"
+    ],
+    [
+     4,
+     7,
+     false,
+     null
+    ],
+    [
+     1,
+     8,
+     true,
+     null
+    ],
+    [
+     5,
+     14,
+     true,
+     null
+    ],
+    [
+     2,
+     4,
+     false,
+     "FREEZER"
+    ],
+    [
+     6,
+     null,
+     true,
+     null
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": -1,
+     "days_until_expiry": 3,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 0,
+     "days_until_expiry": 3,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 9223372036854775807,
+     "days_until_expiry": 3,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": -9223372036854775808,
+     "days_until_expiry": 3,
+     "opened": false,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     -9223372036854775808,
+     3,
+     false,
+     null
+    ],
+    [
+     -1,
+     3,
+     false,
+     null
+    ],
+    [
+     0,
+     3,
+     false,
+     null
+    ],
+    [
+     9223372036854775807,
+     3,
+     false,
+     null
+    ]
+   ]
+  },
+  {
+   "rows": [],
+   "expected_order": []
+  },
+  {
+   "rows": [
+    {
+     "id": 1,
+     "days_until_expiry": null,
+     "opened": false,
+     "storage_type": null
+    }
+   ],
+   "expected_order": [
+    [
+     1,
+     null,
+     false,
+     null
+    ]
+   ]
+  },
+  {
+   "rows": [
+    {
+     "id": 1,
+     "days_until_expiry": 14,
+     "opened": true,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 2,
+     "days_until_expiry": null,
+     "opened": false,
+     "storage_type": null
+    },
+    {
+     "id": 3,
+     "days_until_expiry": 300,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 4,
+     "days_until_expiry": null,
+     "opened": false,
+     "storage_type": "FREEZER"
+    },
+    {
+     "id": 5,
+     "days_until_expiry": 20,
+     "opened": true,
+     "storage_type": "FREEZER"
+    }
+   ],
+   "expected_order": [
+    [
+     2,
+     null,
+     false,
+     null
+    ],
+    [
+     1,
+     14,
+     true,
+     "FREEZER"
+    ],
+    [
+     5,
+     20,
+     true,
+     "FREEZER"
+    ],
+    [
+     3,
+     300,
+     false,
+     "FREEZER"
+    ],
+    [
+     4,
+     null,
+     false,
+     "FREEZER"
+    ]
+   ]
+  }
+ ]
+}

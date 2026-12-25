@@ -30,6 +30,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from app.services.rust_text import RUST_WS, is_rust_alphanumeric, rust_trim
+
 RULES_PATH = Path(__file__).with_name("ingredient_rules.json")
 
 
@@ -471,7 +473,12 @@ def match_pantry_staples(
 # Amounts (missing → owned remap)
 # ---------------------------------------------------------------------------
 
-_AMOUNT_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)(?:\s*/\s*(\d+))?\s*([a-zA-Z가-힣]+)\s*$")
+# Phase 243: 숫자는 ASCII `[0-9]` 만(전각 `３００g` 는 Rust `.parse::<f64>()` 가 못 읽어 None 이다 —
+# 파이썬 `float("３００")` 은 읽어서 워커만 양 부족 표시를 달았다), 공백은 Rust `\s` 와 같게
+# (U+001C~U+001F 제외). `\Z` — `$` 는 끝 줄바꿈 앞에서도 맞지만 결과는 같다(뒤 공백 허용).
+_AMOUNT_RE = re.compile(
+    rf"^{RUST_WS}*([0-9]+(?:\.[0-9]+)?)(?:{RUST_WS}*/{RUST_WS}*([0-9]+))?{RUST_WS}*([a-zA-Z가-힣]+){RUST_WS}*\Z"
+)
 _UNIT_BASE = {
     "kg": ("g", 1000.0),
     "킬로그램": ("g", 1000.0),
@@ -489,7 +496,8 @@ _UNIT_BASE = {
 
 
 def _unit_base(unit: str | None) -> tuple[str, float]:
-    u = (unit or "").strip().lower()
+    # Phase 243: Rust `trim()` 과 같은 공백 기준
+    u = rust_trim(unit or "").lower()
     return _UNIT_BASE.get(u, (u, 1.0))
 
 
@@ -536,7 +544,7 @@ _TITLE_BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
 
 def _title_key(title: str) -> str:
     """Same as Rust `menu_history::normalize_title` (lowercase, brackets out, letters/digits)."""
-    return "".join(c for c in _TITLE_BRACKET_RE.sub(" ", title.lower()) if c.isalnum())
+    return "".join(c for c in _TITLE_BRACKET_RE.sub(" ", title.lower()) if is_rust_alphanumeric(c))
 
 
 def classify_dish_type(title: str | None) -> str:

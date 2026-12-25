@@ -2921,12 +2921,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite 622·PostgreSQL 622(22개 추가)·clippy(1.101 포함).
 - 참고: 마이그레이션이 든 배포라 이전 버전으로 자동 되돌리기는 안 됨(기존 규칙, 배포 전 백업 자동). 보존 기간 정리(Phase 236)를 켜면 이 기록도 행과 함께 지워짐. 오래 멈춰 정리된 작업의 행은 기록이 `null`.
 
+### Phase 243: 서버·워커 공통 계산을 같은 표로 고정, 가입 시 잠금 시간 줄이기 (서버·AI 워커)
+2026-12-25 다섯 번째 조사의 남은 항목과 Phase 241·242 재검토 후속.
+- [x] **공통 표(`server/tests/fixtures/phase243_cases.json`)를 Rust·Python 테스트가 함께 읽음**: `parse_amount` 86건, `amount_insufficient` 47, `cook_time_exceeds` 43, `normalize_title` 69, `titles_overlap` 35, `urgency_score` 73, 임박도 정렬 12.
+  - 찾아서 맞춘 차이 4건: (1) 전각·다른 문자 숫자(`３００g`)를 워커만 양으로 읽음 → 워커가 ASCII 숫자만 읽게, (2) 제어 문자 U+001C–1F 를 워커만 공백으로 봄 → Rust 와 같은 공백 기준, (3) 메뉴 이름 정규화에서 결합 모음 기호·원문자를 워커만 버려 다른 이름이 같아짐 → Rust 와 같은 글자 기준(`rust_text.py`), (4) 조리 시간 비교의 큰 수 곱셈이 Rust 에서 잘려 거짓이 됨 → Rust 를 고침.
+  - 남는 차이: 두 언어의 유니코드 버전이 달라 아주 새 글자 일부(표에는 넣지 않음).
+- [x] **가입: 비밀번호 해시를 잠금 밖으로**: 가입 잠금과 트랜잭션을 잡은 채 해시를 계산해, Phase 241 의 잠금 대기 10초 제한에서 동시 가입이 `DB_BUSY` 가 될 수 있었음. 잠금 없이 짧게 먼저 확인(마감·등록코드·닉네임·비밀번호·중복) → 통과한 요청만 해시 → 잠금 안에서 마감·중복을 다시 확인하고 저장. 오류 순서는 그대로, 등록코드가 틀린 요청은 해시를 계산하지 않음(응답 시간으로 구분되지 않게 하는 기존 규칙 유지).
+- [x] 운영자용 실행 기록 목록을 `id` 순으로(기본 키 사용).
+- [x] **테스트**: 서버 SQLite 629·PostgreSQL 629(7개 추가)·clippy(1.101 포함), 워커 `pytest` 696개(22개 추가)·`ruff`.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-25**: **Phase 243 구현** — 서버·워커 공통 계산 7종을 같은 표로 고정하고 차이 4건을 맞춤, 가입 시 비밀번호 해시를 잠금 밖으로. (`server/tests/fixtures/phase243_cases.json`, `server/src/routes/auth.rs`, `server/src/ai/menu_history.rs`, `legacy/fastapi-server/app/services/rust_text.py`, `ingredient_match.py`, `menu_graph.py`)
 - **2026-12-25**: **Phase 242 구현** — 추천 한 건의 실행 기록(`trace_json`, 숫자·코드만)을 저장하고 운영자 전용으로 조회(`/api/v1/diagnostics/menu-recommendations/{id}/trace`). 마이그레이션 `0022_add_menu_rec_trace`. (`server/src/ai/trace.rs`, `agent.rs`, `routes/menu_recommendations.rs`, `routes/diagnostics/menu_trace.rs`)
 - **2026-12-25**: **Phase 241 구현** — DB 대기 시간 제한과 503 `DB_BUSY`, 느린 요청 기록(`SLOW_REQUEST_LOG_MS`)과 요청 번호가 붙는 로그, 워커의 시간 초과 호출 사용량 집계와 실행 기록(`trace`). (`server/src/db/mod.rs`, `error.rs`, `lib.rs`, `jobs.rs`, `routes/media.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `ai_quota.py`, `worker.py`)
 - **2026-12-25**: **Phase 240 구현** — Android lint 지적 수정(숫자 형식 로캘, 통계 `month` 값, 연결 확인 화면 여백, 보류 구매 저장을 IO 로), 기준선 29건 → 11건. (`Phase155Policies.kt`, `LaunchConnectionGateScreen.kt`, `MainActivity.kt`, `FridgeRepository.kt`, `PendingPurchaseVault.kt`, `lint-baseline.xml`)

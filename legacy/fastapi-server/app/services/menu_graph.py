@@ -298,7 +298,10 @@ _TITLE_BRACKET_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
 
 def normalize_title(title: str) -> str:
     """Rust `normalize_title`: lowercase, bracket contents removed, letters/digits only."""
-    return "".join(c for c in _TITLE_BRACKET_RE.sub(" ", title.lower()) if c.isalnum())
+    # Phase 243: `str.isalnum()` 대신 Rust `is_alphanumeric()` 과 같은 판정
+    return "".join(
+        c for c in _TITLE_BRACKET_RE.sub(" ", title.lower()) if im.is_rust_alphanumeric(c)
+    )
 
 
 def titles_overlap(a: str, b: str) -> bool:

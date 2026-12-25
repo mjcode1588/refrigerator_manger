@@ -484,9 +484,12 @@ pub fn apply_menu_algorithm(
 /// Phase 150: 조리 시간이 조건보다 분명히 긴지 — C > M × 1.2 그리고 C > M + 10. 둘 중 하나라도 없으면 `false`.
 pub fn cook_time_exceeds(cook_minutes: Option<i64>, max_cook_minutes: Option<i64>) -> bool {
     match (cook_minutes, max_cook_minutes) {
+        // Phase 243: i128 로 계산 — 포화 곱셈은 아주 큰 값에서 양쪽이 같이 i64::MAX 로 눌려
+        // `false` 가 됐다(워커는 정수 크기 제한이 없어 `true`).
         (Some(c), Some(m)) => {
-            c.saturating_mul(10) > m.saturating_mul(COOK_TIME_RATIO_TENTHS)
-                && c > m.saturating_add(COOK_TIME_MARGIN_MINUTES)
+            let (c, m) = (i128::from(c), i128::from(m));
+            c * 10 > m * i128::from(COOK_TIME_RATIO_TENTHS)
+                && c > m + i128::from(COOK_TIME_MARGIN_MINUTES)
         }
         _ => false,
     }

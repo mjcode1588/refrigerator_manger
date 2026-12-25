@@ -102,8 +102,8 @@ pub async fn list_menu_recommendation_traces(
     let rows = tx
         .fetch_all(
             &format!(
-                "SELECT {TRACE_COLUMNS} FROM menu_recommendations \
-                 ORDER BY created_at DESC, id DESC LIMIT $1"
+                // Phase 243: 기본 키 순서(id 는 단조 증가) — `created_at` 에는 색인이 없어 전체 정렬이었다.
+                "SELECT {TRACE_COLUMNS} FROM menu_recommendations ORDER BY id DESC LIMIT $1"
             ),
             params![limit],
         )
