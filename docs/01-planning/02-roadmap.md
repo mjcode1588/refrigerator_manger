@@ -2950,12 +2950,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - 재검토에서 확인: 연결 확인 화면의 여백(배경은 끝까지, 내용은 한 번만 들여 씀, 이중 여백 없음), 로그아웃·가구 선택의 순서, 기본형 상태 저장, 장보기 여러 개 추가 로직이 분리 전과 전이마다 같음, 저장 형식이 프로세스 종료에도 안전.
 - [x] **테스트**: `testDebugUnitTest` 1217개, `lintDebug` 통과.
 
+### Phase 247: 네이버 MYBOX APK 미러 업로드 제거 (CI)
+2026-12-27 사용자 요청: MYBOX 로 `.apk` 를 올리는 것은 쓰임이 없음(가족 기기는 OCI 서버의 앱 내 업데이트와 Play 내부 테스트로 받음).
+- [x] **제거**: `deploy-android-apk.yml` 의 `Optional mirror to Naver MYBOX` 단계와 경로 필터, `scripts/upload_to_mybox.py`, `scripts/tests/test_upload_to_mybox.py`, 안드로이드 가이드의 `NAVER_MY_BOX`·`NAVER_MYBOX_FOLDER_ID`·`NAVER_MYBOX_FOLDER_NAME` 안내. Phase 5.2 의 기록은 이력으로 남김.
+- 사용자 쪽에서 할 일(선택): GitHub 저장소 시크릿 `NAVER_MY_BOX`·`NAVER_MYBOX_FOLDER_ID`·`NAVER_MYBOX_FOLDER_NAME` 삭제, 네이버 개발자 센터의 해당 토큰 폐기, MYBOX 에 올라가 있는 APK 파일 삭제.
+- [x] **테스트**: 스크립트 `pytest`, 워크플로 YAML 파싱. 앱·서버 코드 변경 없음.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-27**: **Phase 247 구현** — 네이버 MYBOX APK 미러 업로드 제거. (`.github/workflows/deploy-android-apk.yml`, `scripts/upload_to_mybox.py` 삭제)
 - **2026-12-26**: **Phase 246 구현** — 로그아웃 도중 취소돼도 보관함·캐시 삭제를 끝까지(`NonCancellable`). (`FridgeRepository.kt`)
 - **2026-12-26**: **Phase 245 구현** — 오늘 남은 웹검색 횟수가 `AI_PRICE_SEARCH_RESERVE`(기본 8)보다 적으면 가격 검색을 건너뛰어 레시피 검색에 남김. (`server/src/ai/agent.rs`, `trace.rs`, `config.rs`)
 - **2026-12-26**: **Phase 244 구현** — 추천 실행 기록 조회 스크립트 `scripts/fetch_menu_traces.py`. (`scripts/fetch_menu_traces.py`, `scripts/tests/test_fetch_menu_traces.py`)

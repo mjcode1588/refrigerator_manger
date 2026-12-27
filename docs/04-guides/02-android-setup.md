@@ -88,7 +88,7 @@ app/src/main/java/com/fridge/manager/
 
 ## 5. GitHub Actions Release APK 자동 서명 및 OCI 서버 배포
 
-`.github/workflows/deploy-android-apk.yml` 워크플로우를 통해 GitHub Actions에서 단위 테스트, Release APK 서명 빌드, `apksigner` 서명 검증, **기존 OCI 서버(`myfridges.duckdns.org`) 자동 배포**를 수행합니다. (네이버 MYBOX 업로드는 `NAVER_MY_BOX`가 설정된 경우에만 동작하는 선택적 미러입니다.)
+`.github/workflows/deploy-android-apk.yml` 워크플로우를 통해 GitHub Actions에서 단위 테스트, Release APK 서명 빌드, `apksigner` 서명 검증, **기존 OCI 서버(`myfridges.duckdns.org`) 자동 배포**를 수행합니다.
 
 ### 5.1 Release 키스토어 생성 및 Base64 인코딩
 
@@ -123,9 +123,6 @@ keytool -genkeypair -v \
 | `OCI_SSH_KEY` | **필수** | OCI VM SSH 개인키 (`deploy-server.yml`과 공용, 만료 없음) |
 | `OCI_APP_DIR` | 선택 | VM 내 저장소 경로 (미설정 시 `$HOME/refrigerator_manger`) |
 | `ANDROID_API_BASE_URL` | 선택 | Release APK에 주입할 API URL (미설정 시 `https://myfridges.duckdns.org/api/v1/`) |
-| `NAVER_MY_BOX` | 선택 | 설정 시 네이버 MYBOX에도 미러 업로드 (180일 만료 시에도 OCI 배포는 정상 진행) |
-| `NAVER_MYBOX_FOLDER_NAME` | 선택 | MYBOX 루트에 생성/사용할 폴더명 (미설정 시 `FridgeManager-APK`) |
-| `NAVER_MYBOX_FOLDER_ID` | 선택 | 특정 MYBOX 폴더 `resourceId` 직접 지정 (`NAVER_MYBOX_FOLDER_NAME`보다 우선) |
 
 ### 5.3 OCI 서버 인증 기반 APK 제공 (`server/app/api/routers/releases.py`)
 
@@ -136,7 +133,7 @@ keytool -genkeypair -v \
 
 ### 5.4 워크플로우 동작 요약 및 업데이트 정책 (`ENABLE_IN_APP_APK_UPDATER`)
 
-1. **트리거**: `main` 브랜치에 `android/**`, `.github/workflows/deploy-android-apk.yml`, `scripts/upload_to_mybox.py` 변경이 push되거나 `v*` 태그가 push될 때, 또는 `workflow_dispatch` 수동 실행 시 동작합니다.
+1. **트리거**: `main` 브랜치에 `android/**`, `.github/workflows/deploy-android-apk.yml` 변경이 push되거나 `v*` 태그가 push될 때, 또는 `workflow_dispatch` 수동 실행 시 동작합니다.
 2. **테스트 및 서명 빌드**:
    - `scripts/tests` 파이썬 단위 테스트 및 `gradle -p android testDebugUnitTest` 실행
    - `ANDROID_KEYSTORE_BASE64`를 임시 파일(`${{ runner.temp }}/release-keystore.jks`)로 복원해 `assembleRelease` 서명 빌드 후 `apksigner verify --print-certs`로 서명 검증 (완료/실패 무관하게 임시 키스토어 즉시 삭제)
@@ -153,8 +150,8 @@ keytool -genkeypair -v \
    - **사이드로드 전용 빌드 (`-PENABLE_IN_APP_APK_UPDATER=true`)**: 로그인 후 인증된 `/api/v1/releases/android/latest`에서 메타데이터를 받아 리다이렉트가 비활성화된 전용 `OkHttpClient`로 다운로드하며, **API 호스트·`/api/v1/releases/` 경로 고정, 100MB 용량 상한, SHA-256 상수시간 무결성 검증, `PackageManager` 패키지명·서명 인증서 일치 검증**을 모두 통과한 경우에만 설치를 실행합니다(브라우저 폴백 제거).
    - **Phase 77**: 다운로드가 `401`(마지막 API 호출 뒤 액세스 토큰 만료)이면 API 클라이언트와 같은 갱신 경로(`TokenRefresher`, 같은 잠금)로 한 번 갱신해 재시도하고, 갱신할 수 없으면 다시 로그인하라고 안내합니다. 다운로드 중 다시 누르면 무시하고, 앞선 실행에서 남은 APK는 앱 시작 때 지웁니다(이번 실행에서 다운로드 중·설치 대기면 건너뜀). 최소 버전보다 낮으면 최신 버전 코드가 비어 있어도 강제 업데이트로 안내합니다(표시 버전은 최소 버전 코드).
    - **Phase 96**: 강제 업데이트인데 최신 버전이 없거나 최소 버전보다 낮으면(받아도 다시 강제 업데이트가 뜸) 내려받기 주소를 주지 않고, 사이드로드 빌드의 강제 업데이트 창은 `필요한 새 버전을 준비하고 있어요…` 안내와 `다시 확인` 버튼만 보여 줍니다(사용은 계속 막음, Play 빌드는 `Google Play로 이동` 유지). 받은 APK는 서명 검증과 함께 `longVersionCode`가 안내된 versionCode와 같고 현재 버전보다 높아야 설치로 넘어가며, 아니면 파일을 지우고 사유를 보여 줍니다. 내려받기는 화면이 아니라 업데이트 관리자(싱글턴)가 가진 `SupervisorJob + Dispatchers.IO` 범위에서 실행돼 회전에도 이어지고 화면은 `state`만 구독합니다. 취소되면(`cancelDownload()`) 진행 중인 요청을 끊고 받던 파일을 지웁니다. 실패 뒤 `다시 시도`는 업데이트 정보를 다시 받아 새 주소·해시로 내려받습니다. 매니페스트에 `REQUEST_INSTALL_PACKAGES`는 Play 정책상 넣지 않습니다.
-6. **백업 및 선택적 MYBOX 미러**:
-   - GitHub Actions Artifact에 14일간 백업하고, `NAVER_MY_BOX` 시크릿이 있는 경우 `scripts/upload_to_mybox.py`로 미러 업로드를 시도합니다(`continue-on-error: true`).
+6. **백업**:
+   - GitHub Actions Artifact에 14일간 백업하고. (네이버 MYBOX 미러 업로드는 Phase 247 에서 제거했습니다.)
 7. **Google Play 내부 테스트(Internal Testing) `.aab` 배포 (Phase 21)**:
    - 고유 `applicationId`(`com.mjcode.fridgemanager`) 및 Play 정책 준수(`REQUEST_INSTALL_PACKAGES` 제거) 상태로 서명된 `bundleRelease`(`.aab`)를 함께 빌드하고 Actions Artifact(`fridge-manager-v{versionName}-b{versionCode}.aab`)로 업로드합니다.
    - **최초 1회 수동 등록**: Google Play Console에서 새 앱(`우리집 냉장고`) 생성 후 **테스트 > 내부 테스트**에 첫 `.aab`를 업로드하고 가족 이메일을 테스터로 등록합니다.
@@ -167,6 +164,7 @@ keytool -genkeypair -v \
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-27 | Phase 247: 네이버 MYBOX 미러 업로드 제거(워크플로 단계, `scripts/upload_to_mybox.py`, `NAVER_MY_BOX`·`NAVER_MYBOX_FOLDER_*` 시크릿 안내). APK 배포는 OCI 서버와 Play 내부 테스트만 | `.github/workflows/deploy-android-apk.yml` |
 | 2026-12-24 | Phase 199 — 강제 업데이트로 막힌 상태에서 앱이 다시 보이면 서버를 다시 확인(최소 버전을 내리면 앱을 껐다 켜지 않아도 풀림) | `MainViewModel.kt` |
 | 2026-12-24 | Phase 190 — 강제 업데이트로 연결 확인이 실패해도 업데이트 창을 띄움(앱을 새로 켠 경우 포함), 닫은 선택 업데이트는 같은 버전에서 다시 띄우지 않음 | `MainViewModel.kt` |
 | 2026-12-15 | Phase 138 — 생성 요청 `Idempotency-Key`(같은 제출은 같은 키, 등록 다시 시도는 올린 사진 키 재사용), 메인 클라이언트 `callTimeout` 45초(사진·APK 클라이언트 제외), 오프라인 상단 띠·쓰기 바로 안내, `5xx`·생성 `504` 문구, 품목 동작 진행 중 막기·연결 오류 `다시 시도`, `냉장고에 넣기` 시간 초과 동기화, 카테고리·장소 삭제 `404` 성공, AI 추천 요청 시간 초과 뒤 진행 중 작업 이어 보기 | `android/app/src/main/java/com/fridge/manager/core/di/AppModule.kt`, `android/app/src/main/java/com/fridge/manager/core/network/ApiService.kt`, `android/app/src/main/java/com/fridge/manager/core/network/NetworkErrorMessages.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/Phase138Policies.kt`, `android/app/src/main/java/com/fridge/manager/ui/main/MainViewModel.kt`, `android/app/src/main/java/com/fridge/manager/MainActivity.kt` |

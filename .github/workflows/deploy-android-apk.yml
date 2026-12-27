@@ -9,7 +9,6 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/deploy-android-apk.yml"
-      - "scripts/upload_to_mybox.py"
       - "scripts/smoke_test_release_apk.sh"
     tags:
       - "v*"
@@ -60,7 +59,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run MYBOX uploader unit tests
+      - name: Run scripts unit tests
         run: python -m unittest discover -s scripts/tests -v
 
       - name: Set up JDK 17
@@ -461,26 +460,3 @@ jobs:
       - name: Clean up temporary SSH key
         if: always()
         run: rm -f ~/.ssh/oci_key
-
-      - name: Optional mirror to Naver MYBOX
-        continue-on-error: true
-        env:
-          NAVER_MY_BOX: ${{ secrets.NAVER_MY_BOX }}
-          NAVER_MYBOX_FOLDER_ID: ${{ secrets.NAVER_MYBOX_FOLDER_ID }}
-          NAVER_MYBOX_FOLDER_NAME: ${{ secrets.NAVER_MYBOX_FOLDER_NAME }}
-          UPLOAD_LATEST: ${{ env.SHOULD_UPDATE_LATEST }}
-        run: |
-          if [ -z "${NAVER_MY_BOX:-}" ]; then
-            echo "NAVER_MY_BOX secret is not configured; skipping optional MYBOX mirror."
-            exit 0
-          fi
-
-          ARGS=(
-            --file "${APK_PATH}"
-            --remote-name "${APK_NAME}"
-          )
-          if [ "${UPLOAD_LATEST:-true}" = "true" ]; then
-            ARGS+=(--also-upload-as "fridge-manager-latest.apk")
-          fi
-
-          python scripts/upload_to_mybox.py "${ARGS[@]}"
