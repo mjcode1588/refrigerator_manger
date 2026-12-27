@@ -151,7 +151,7 @@ keytool -genkeypair -v \
    - **Phase 77**: 다운로드가 `401`(마지막 API 호출 뒤 액세스 토큰 만료)이면 API 클라이언트와 같은 갱신 경로(`TokenRefresher`, 같은 잠금)로 한 번 갱신해 재시도하고, 갱신할 수 없으면 다시 로그인하라고 안내합니다. 다운로드 중 다시 누르면 무시하고, 앞선 실행에서 남은 APK는 앱 시작 때 지웁니다(이번 실행에서 다운로드 중·설치 대기면 건너뜀). 최소 버전보다 낮으면 최신 버전 코드가 비어 있어도 강제 업데이트로 안내합니다(표시 버전은 최소 버전 코드).
    - **Phase 96**: 강제 업데이트인데 최신 버전이 없거나 최소 버전보다 낮으면(받아도 다시 강제 업데이트가 뜸) 내려받기 주소를 주지 않고, 사이드로드 빌드의 강제 업데이트 창은 `필요한 새 버전을 준비하고 있어요…` 안내와 `다시 확인` 버튼만 보여 줍니다(사용은 계속 막음, Play 빌드는 `Google Play로 이동` 유지). 받은 APK는 서명 검증과 함께 `longVersionCode`가 안내된 versionCode와 같고 현재 버전보다 높아야 설치로 넘어가며, 아니면 파일을 지우고 사유를 보여 줍니다. 내려받기는 화면이 아니라 업데이트 관리자(싱글턴)가 가진 `SupervisorJob + Dispatchers.IO` 범위에서 실행돼 회전에도 이어지고 화면은 `state`만 구독합니다. 취소되면(`cancelDownload()`) 진행 중인 요청을 끊고 받던 파일을 지웁니다. 실패 뒤 `다시 시도`는 업데이트 정보를 다시 받아 새 주소·해시로 내려받습니다. 매니페스트에 `REQUEST_INSTALL_PACKAGES`는 Play 정책상 넣지 않습니다.
 6. **백업**:
-   - GitHub Actions Artifact에 14일간 백업하고. (네이버 MYBOX 미러 업로드는 Phase 247 에서 제거했습니다.)
+   - GitHub Actions Artifact에 14일간 백업합니다. (네이버 MYBOX 미러 업로드는 Phase 247 에서 제거했습니다.)
 7. **Google Play 내부 테스트(Internal Testing) `.aab` 배포 (Phase 21)**:
    - 고유 `applicationId`(`com.mjcode.fridgemanager`) 및 Play 정책 준수(`REQUEST_INSTALL_PACKAGES` 제거) 상태로 서명된 `bundleRelease`(`.aab`)를 함께 빌드하고 Actions Artifact(`fridge-manager-v{versionName}-b{versionCode}.aab`)로 업로드합니다.
    - **최초 1회 수동 등록**: Google Play Console에서 새 앱(`우리집 냉장고`) 생성 후 **테스트 > 내부 테스트**에 첫 `.aab`를 업로드하고 가족 이메일을 테스터로 등록합니다.
