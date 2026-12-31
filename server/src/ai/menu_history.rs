@@ -549,11 +549,19 @@ pub fn unreal_menu_reason(
     let check_as_is = !inventory
         .iter()
         .any(|r| selected_item_ids.contains(&r.id) && r.eat_as_is());
-    ingredient_match::unreal_title_reason(
+    let reason = ingredient_match::unreal_title_reason(
         &menu.title,
         &unreal_check_names(menu, inventory),
         check_as_is,
-    )
+    );
+    // Phase 250: 목록의 요리(`참치 두부 김치찌개` → 김치찌개)는 재료 나열 제목으로 보지 않는다.
+    // 그대로 먹는 재료에 조리법을 붙인 제목(`as_is`)은 그대로 건다.
+    if reason == Some(ingredient_match::UNREAL_INGREDIENT_LIST)
+        && crate::ai::dish_catalog::in_catalog(&menu.title).is_some()
+    {
+        return None;
+    }
+    reason
 }
 
 /// Phase 249: 걸리지 않은 메뉴가 이보다 적으면 재료 나열 제목(덜 심한 쪽)을 다시 넣어 채운다.
@@ -683,12 +691,18 @@ fn expiring_coverage(menu: &RecommendedMenu, inventory: &[InventoryRow]) -> i64 
     total
 }
 
+/// Phase 250: 정렬 키 — 실제 요리 목록의 요리면 0, 아니면 1(목록의 요리가 앞).
+pub fn off_catalog_rank(title: &str) -> u8 {
+    u8::from(crate::ai::dish_catalog::in_catalog(title).is_none())
+}
+
 fn menu_dish_type(menu: &RecommendedMenu) -> &str {
     menu.dish_type
         .as_deref()
         .unwrap_or_else(|| ingredient_match::classify_dish_type(&menu.title))
 }
 
+/// Phase 250: 고른 재료 수·임박 재료 점수 다음에 실제 요리 목록 여부([`off_catalog_rank`])를 본다.
 /// Phase 150: 같은 (반복 등급, 고른 재료 수, 임박 재료 점수 — `prioritize_expiring` 일 때만) 안에서 최근 60일
 /// 자주 해 먹는 종류를 조금 앞으로 (안정 정렬, 기록이 없으면 그대로).
 pub fn cooked_type_tiebreak(
@@ -700,7 +714,9 @@ pub fn cooked_type_tiebreak(
     if history.cooked_dish_types.is_empty() && history.liked_dish_types.is_empty() {
         return menus;
     }
-    let mut keyed: Vec<((u8, i64, i64, i64), RecommendedMenu)> = menus
+    // (반복 등급, −고른 재료 수, −임박 점수, 목록 밖, −종류 점수)
+    type TieKey = (u8, i64, i64, u8, i64);
+    let mut keyed: Vec<(TieKey, RecommendedMenu)> = menus
         .into_iter()
         .map(|m| {
             let count = history.dish_type_score(menu_dish_type(&m));
@@ -714,6 +730,8 @@ pub fn cooked_type_tiebreak(
                     repeat_rank(&m.title, history),
                     -(m.used_selected_items.len() as i64),
                     -coverage,
+                    // Phase 250: 실제 요리 목록의 요리가 앞
+                    off_catalog_rank(&m.title),
                     -count,
                 ),
                 m,

@@ -132,6 +132,9 @@ def _strip_token(token: str) -> str | None:
     return t
 
 
+# Phase 250: 결과를 기억해 둔다 — 실제 요리 후보를 고를 때 같은 이름을 수천 번 정규화한다.
+# 순수 함수이고 결과(`NormalizedName`)는 바뀌지 않는 값이라 안전하다.
+@lru_cache(maxsize=8192)
 def normalize(name: str) -> NormalizedName:
     """Lowercase, drop bracket contents, quantities (`15구`, `300g`) and modifiers, join words."""
     spaced = _SEPARATOR_RE.sub(" ", _BRACKET_RE.sub(" ", name.lower()))

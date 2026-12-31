@@ -60,6 +60,19 @@ Phase 249 (실제로 없는 요리 막기, Rust `menu_history`·`agent`와 같�
 - `rerank`: 걸리지 않은 메뉴가 2개보다 적으면 걸러 둔 재료 나열 제목을 2개까지, 하나도 없으면
   3개까지(없으면 첫 메뉴 하나) 되살린다(`restore_unreal_held`, 마지막 차례 것부터) — 이 규칙
   때문에 메뉴가 0개가 되지는 않는다. 임박 재료 점수·이유 줄에는 그대로 먹는 재료를 넣지 않는다.
+
+Phase 250 (실제 요리 목록에서 고르기, Rust `dish_catalog.rs`와 같은 규칙):
+- 새 노드 `candidate_dishes`(`build_context` 다음): 실제 요리 목록(`dish_catalog.json`)에서
+  냉장고 재료로 만들 수 있는 요리를 LLM 없이 고른다(`dish_candidates`, 최대 12개).
+
+    START → prioritize_inventory → build_context → candidate_dishes → route_decision → generate …
+
+- 생성 프롬프트: 후보가 있으면 규칙 한 줄과 후보 한 줄을 붙인다(`dish_catalog.candidates_prompt`).
+  모델은 이름을 짓지 않고 후보에서 고른다. 후보가 없으면 프롬프트는 Phase 249와 같다.
+- `policy_filter`: 목록의 요리(`dish_catalog.in_catalog`)는 재료 나열 제목(`ingredient_list`)
+  검사를 받지 않는다(`참치 두부 김치찌개`). 목록에 없다는 이유만으로 빼지는 않는다.
+- `rerank`: 고른 재료 수와 임박 재료 점수가 같으면 목록의 요리를 앞에 둔다(동점 처리).
+- 실행 요약: `catalog {candidates, in_catalog, off_catalog}` (수치만).
 """
 
 from __future__ import annotations
@@ -71,6 +84,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any, TypedDict
 
 from app.schemas.menu_recommendation import (
@@ -81,6 +95,7 @@ from app.schemas.menu_recommendation import (
     PriceOption,
     RecommendedMenu,
 )
+from app.services import dish_catalog
 from app.services import ingredient_match as im
 
 logger = logging.getLogger(__name__)
@@ -89,6 +104,8 @@ logger = logging.getLogger(__name__)
 # between RERANK and EXPLAIN).
 NODE_PRIORITIZE = "prioritize_inventory"
 NODE_BUILD_CONTEXT = "build_context"
+# Phase 250: 실제 요리 목록에서 후보를 고르는 노드(LLM 호출 없음)
+NODE_CANDIDATES = "candidate_dishes"
 NODE_ROUTE = "route_decision"
 NODE_GENERATE = "generate"
 NODE_VERIFY = "verify_and_match"
@@ -99,6 +116,7 @@ NODE_EXPLAIN = "explain"
 GRAPH_NODES: tuple[str, ...] = (
     NODE_PRIORITIZE,
     NODE_BUILD_CONTEXT,
+    NODE_CANDIDATES,
     NODE_ROUTE,
     NODE_GENERATE,
     NODE_VERIFY,
@@ -169,6 +187,8 @@ class MenuGraphState(TypedDict, total=False):
     other_inventory: list[dict[str, Any]]
     context_rules: str
     avoid: list[str]
+    # Phase 250: candidate_dishes — 실제 요리 목록에서 고른 후보(`dish_candidates` 결과)
+    dish_candidates: list[dict[str, Any]]
     # Phase 148: route_decision 결과 {"tier", "reason", "decided_by", "price_research",
     # "price_lookup", "escalated_from"?} (결정 노드가 없으면 None — Phase 146 동작)
     # Phase 152: + "allowed"(허용 등급), "limit"(lite 를 고른 한도·마감 사유 또는 None)
@@ -473,6 +493,277 @@ def build_context(
             recent_menus, recently_cooked, avoid, list(disliked_menus or [])
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# candidate_dishes (Phase 250)
+# ---------------------------------------------------------------------------
+
+# Phase 250 (Rust `dish_catalog.rs` 의 같은 이름 상수): 후보 수, 맞춰 보는 냉장고 품목 수(고른 품목
+# 제외, 긴급도순 앞에서부터), 점수 가중치
+DISH_CANDIDATE_LIMIT = 12
+DISH_CANDIDATE_MAX_ROWS = 60
+DISH_SCORE_BASE = 10
+DISH_SCORE_EXTRA_MAIN = 4
+DISH_SCORE_OPTIONAL = 3
+DISH_SCORE_OPTIONAL_MAX = 4
+DISH_SCORE_URGENT_MAX = 20
+DISH_SCORE_POPULAR = 8
+DISH_POPULAR_TAG = "대표"
+# 못 먹는 재료에 매운 음식이 있으면 빼는 요리의 태그
+DISH_SPICY_TAG = "매운"
+# 못 먹는 재료(넓힌 낱말 포함)에 이 말이 들어 있으면 매운 음식을 피하는 것으로 본다
+DISH_SPICY_AVOID_WORDS = ("매운", "맵")
+DISH_MINUTES_PER_PENALTY = 20
+# 같은 주재료(첫 번째로 맞은 냉장고 품목)로 시작하는 후보의 최대 수
+DISH_SAME_MAIN_MAX = 2
+# 같은 종류(`type`) 후보의 최대 수
+DISH_SAME_TYPE_MAX = 3
+
+
+@lru_cache(maxsize=1024)
+def _related_chars(name: str) -> frozenset[str]:
+    """Phase 250: 재료 이름과 그 동의어·하위 재료(`돼지고기` ⊃ `삼겹살`)에 나오는 글자."""
+    rules = im.rules()
+    words = {name, *im._synonyms_of(name)}
+    for generic, specifics in rules.generic_groups:
+        if generic == im.canonical(name):
+            words.update(specifics)
+    return frozenset("".join(words).lower())
+
+
+def avoids_spicy(avoid: list[str]) -> bool:
+    """Phase 250 (Rust `avoids_spicy`): 못 먹는 재료(가구 저장 + 요청 제외 재료)에 매운 음식이
+    있는지 — 넓힌 낱말(`ingredient_match.avoid_terms`: `매운것` → 고추·고추장·매운 …)
+    어느 하나에 `매운`·`맵`이 들어 있으면 True. 스타일 글은 보지 않는다."""
+    return any(
+        word in term
+        for ex in avoid
+        for term in im.avoid_terms(ex)
+        for word in DISH_SPICY_AVOID_WORDS
+    )
+
+
+def dish_candidates(
+    inventory: list[dict[str, Any]],
+    *,
+    selected_ids: list[int] | None = None,
+    fridge_only: bool = False,
+    max_cook_minutes: int | None = None,
+    avoid: list[str] | None = None,
+    recent: list[str] | None = None,
+    cooked: list[str] | None = None,
+    disliked: list[str] | None = None,
+    prioritize_expiring: bool = True,
+    limit: int = DISH_CANDIDATE_LIMIT,
+) -> list[dict[str, Any]]:
+    """Phase 250 (Rust `dish_candidates`): 실제 요리 목록에서 냉장고 재료로 만들 수 있는 요리를
+    LLM 없이 고른다. `inventory` 는 긴급도순(`prioritize_inventory` 결과).
+
+    1. 맞춰 볼 품목: 사용자가 고른 품목(먼저) + 그 밖의 품목 앞에서 `DISH_CANDIDATE_MAX_ROWS`개.
+       그대로 먹는 재료(과일·간식·음료)는 사용자가 고른 것만 넣는다.
+    2. 재료 맞추기: 목록의 재료 이름(과 `alternatives`)을 `ingredient_match.best_match_scored`
+       로 맞춘다(점수가 같으면 앞 품목). 그 재료의 제외 낱말(`not_match`: `돼지고기` ✗ `갈비`)이
+       들어간 품목은 맞춰 보지 않는다. 못 먹는 재료에 걸리는 재료(이름이나 맞은 품목)는 쓰지
+       않는다.
+    3. 요리마다: 조리 시간이 조건보다 길면(`minutes > max_cook_minutes`) 뺀다. 제목이나
+       주재료가 못 먹는 재료에 걸리면 뺀다. 못 먹는 재료에 매운 음식이 있으면(`avoids_spicy`)
+       `매운` 태그 요리를 뺀다. 주재료가 하나도 냉장고에 없으면 뺀다.
+       냉장고 재료 전용이면 주재료가 모두 있어야 하고(부재료는 없어도 됨), 아니면 주재료 하나까지
+       모자라도 된다(`missing`) — 단, 첫 번째 주재료(그 요리를 정하는 재료)는 냉장고에 있어야
+       한다(버터만 있다고 오징어버터구이를 권하지 않는다). `assumed_staples`(밥)는 일반
+       요청에서는 있는 것으로 본다. 사용자가 품목을 골랐으면 고른 품목을 쓰는 요리만 남긴다.
+    4. 점수 = 10 + (있는 주재료 − 1) × 4 + 있는 부재료(최대 4개) × 3 + 임박 재료 점수(쓴 품목 중
+       임박하고 그대로 먹는 재료가 아닌 것의 긴급도 합 ÷ 10, 최대 20 — `prioritize_expiring` 일
+       때만) + 대표 가정식(`대표` 태그)이면 8 − 조리 시간 ÷ 20.
+    5. 순서: 고른 재료를 쓴 수(많은 것 먼저) → 반복 등급(`repeat_rank`: 새 메뉴 먼저) → 주재료가
+       모자란 요리는 뒤 → 점수 → 정규화한 제목.
+    6. 앞에서부터 `limit`개를 고른다 — 이미 고른 후보와 제목이 겹치거나(`titles_overlap`: 김치찌개
+       ⊂ 돼지고기김치찌개), 같은 묶음(`family`: 된장국·된장찌개·두부찌개)이거나, 같은 주재료
+       품목(첫 번째로 맞은 품목)으로 시작하는 후보가 이미
+       `DISH_SAME_MAIN_MAX`개거나, 같은 종류(`type`)가 이미 `DISH_SAME_TYPE_MAX`개면 건너뛴다.
+       그래도 자리가 남으면(재료가 적은 냉장고) 뒤의 두 상한 없이 한 번 더 돌아 채운다.
+    7. 고른 후보를, 5의 앞 세 값이 같은 묶음 안에서 점수순(5의 순서)으로 놓되 바로 앞 후보와
+       종류가 같으면 종류가 다른 다음 후보를 먼저 놓는다 — 찌개만 줄줄이 나오지 않게, 그러면서
+       점수 높은 요리(불고기·삼겹살구이)가 종류 차례를 기다리느라 뒤로 밀리지 않게.
+
+    결과 항목: title, type, minutes, main(있는 주재료의 목록 이름), owned_main·owned_optional
+    (맞은 냉장고 품목 이름), missing(모자란 주재료의 목록 이름), uses_selected, score."""
+    cat = dish_catalog.catalog()
+    avoid = list(avoid or [])
+    by_id = {r["id"]: r for r in inventory}
+    selected = [i for i in dict.fromkeys(selected_ids or []) if i in by_id]
+    rows = [by_id[i] for i in selected]
+    rows += [r for r in inventory if r["id"] not in selected and not row_eat_as_is(r)][
+        :DISH_CANDIDATE_MAX_ROWS
+    ]
+    names = [(index, str(row.get("name") or "")) for index, row in enumerate(rows)]
+    normalized = [im.normalize(name).full for _, name in names]
+    no_spicy = avoids_spicy(avoid)
+    # 빠르게 거르기(결과는 같다): 맞으려면 품목 이름이 재료 이름·동의어·하위 재료와 글자를 하나는
+    # 나눠 가져야 한다. Rust 는 충분히 빨라 이 단계가 없다.
+    name_chars = [set(name.lower()) for _, name in names]
+    matched: dict[str, int | None] = {}
+
+    def match(ingredient: str) -> int | None:
+        """맞은 품목의 위치(`rows`), 없거나 못 먹는 재료면 None."""
+        if ingredient not in matched:
+            best: tuple[int, int] | None = None
+            if not any(im.avoid_hit(ex, ingredient) for ex in avoid):
+                for name in dish_catalog.ingredient_names(ingredient):
+                    chars = _related_chars(name)
+                    found = im.best_match_scored(
+                        name,
+                        [
+                            n
+                            for n in names
+                            if not chars.isdisjoint(name_chars[n[0]])
+                            and not dish_catalog.vetoed(ingredient, n[1], normalized[n[0]])
+                        ],
+                    )
+                    if found is not None and (best is None or found[0] > best[0]):
+                        best = found
+            index = best[1] if best is not None else None
+            if index is not None and any(im.avoid_hit(ex, names[index][1]) for ex in avoid):
+                index = None
+            matched[ingredient] = index
+        return matched[ingredient]
+
+    scored: list[tuple[tuple[int, int, int, int, str], dict[str, Any], int, str | None]] = []
+    for dish in cat.dishes:
+        if max_cook_minutes is not None and dish.minutes > max_cook_minutes:
+            continue
+        if any(
+            im.avoid_hit_title(ex, dish.title) or any(im.avoid_hit(ex, m) for m in dish.main)
+            for ex in avoid
+        ):
+            continue
+        if no_spicy and DISH_SPICY_TAG in dish.tags:
+            continue
+        used: list[int] = []
+        main: list[str] = []
+        owned_main: list[str] = []
+        missing: list[str] = []
+        for ingredient in dish.main:
+            index = match(ingredient)
+            if index is not None:
+                main.append(ingredient)
+                if index not in used:
+                    used.append(index)
+                    owned_main.append(names[index][1])
+            elif fridge_only or ingredient not in cat.assumed_staples:
+                missing.append(ingredient)
+        if not used or len(missing) > (0 if fridge_only else 1):
+            continue
+        # 주재료가 모자라면, 그 요리를 정하는 첫 번째 주재료는 냉장고에 있어야 한다
+        if missing and match(dish.main[0]) is None:
+            continue
+        first_main = used[0]
+        owned_optional: list[str] = []
+        for ingredient in dish.optional:
+            index = match(ingredient)
+            if index is not None and index not in used:
+                used.append(index)
+                owned_optional.append(names[index][1])
+        urgent = 0
+        if prioritize_expiring:
+            urgent = sum(
+                max(row_urgency(rows[i]), 1)
+                for i in used
+                if is_expiring(rows[i]) and not row_eat_as_is(rows[i])
+            )
+        score = (
+            DISH_SCORE_BASE
+            + DISH_SCORE_EXTRA_MAIN * (len(owned_main) - 1)
+            + DISH_SCORE_OPTIONAL * min(len(owned_optional), DISH_SCORE_OPTIONAL_MAX)
+            + min(urgent // 10, DISH_SCORE_URGENT_MAX)
+            + (DISH_SCORE_POPULAR if DISH_POPULAR_TAG in dish.tags else 0)
+            - dish.minutes // DISH_MINUTES_PER_PENALTY
+        )
+        uses_selected = sum(1 for i in used if rows[i]["id"] in selected)
+        # 사용자가 품목을 골랐으면 그 품목을 쓰는 요리만 후보다(없으면 후보 없음 — 프롬프트에는
+        # 고른 재료 규칙만 남는다)
+        if selected and uses_selected == 0:
+            continue
+        rank = repeat_rank(dish.title, list(recent or []), list(cooked or []), disliked)
+        key = (-uses_selected, rank, 1 if missing else 0, -score, dish.key)
+        scored.append(
+            (
+                key,
+                {
+                    "title": dish.title,
+                    "type": dish.type,
+                    "minutes": dish.minutes,
+                    "main": main,
+                    "owned_main": owned_main,
+                    "owned_optional": owned_optional,
+                    "missing": missing,
+                    "uses_selected": uses_selected,
+                    "score": score,
+                },
+                first_main,
+                dish.family,
+            )
+        )
+    scored.sort(key=lambda entry: entry[0])
+    # 6. 앞에서부터 고른다(제목 겹침·같은 주재료·같은 종류 상한)
+    picked: list[tuple[tuple[int, int, int, int, str], dict[str, Any]]] = []
+    main_counts: dict[int, int] = {}
+    type_counts: dict[str, int] = {}
+    families: set[str] = set()
+    # 첫 바퀴는 상한을 지키고, 자리가 남으면(재료가 적은 냉장고) 둘째 바퀴에서 상한 없이 채운다
+    for capped in (True, False):
+        for key, cand, first_main, family in scored:
+            if len(picked) >= limit:
+                break
+            if (
+                any(titles_overlap(key[4], other[4]) for other, _ in picked)
+                or (family is not None and family in families)
+                or (
+                    capped
+                    and (
+                        main_counts.get(first_main, 0) >= DISH_SAME_MAIN_MAX
+                        or type_counts.get(cand["type"], 0) >= DISH_SAME_TYPE_MAX
+                    )
+                )
+            ):
+                continue
+            if family is not None:
+                families.add(family)
+            main_counts[first_main] = main_counts.get(first_main, 0) + 1
+            type_counts[cand["type"]] = type_counts.get(cand["type"], 0) + 1
+            picked.append((key, cand))
+    picked.sort(key=lambda entry: entry[0])
+    # 7. 묶음(고른 재료 수·반복 등급·모자람) 안에서 점수순을 지키되 같은 종류가 연달아 나오지 않게
+    out: list[dict[str, Any]] = []
+    start = 0
+    while start < len(picked):
+        end = start
+        while end < len(picked) and picked[end][0][:3] == picked[start][0][:3]:
+            end += 1
+        pending = [cand for _, cand in picked[start:end]]
+        while pending:
+            last = out[-1]["type"] if out else None
+            pos = next((i for i, cand in enumerate(pending) if cand["type"] != last), 0)
+            out.append(pending.pop(pos))
+        start = end
+    return out
+
+
+def state_dish_candidates(state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Phase 250: `candidate_dishes` 노드가 하는 일 — 그래프 상태로 `dish_candidates` 를 부른다."""
+    ctx = state.get("request_context") or {}
+    return dish_candidates(
+        list(state.get("inventory") or []),
+        selected_ids=list(state.get("selected_ids") or context_selected_ids(ctx)),
+        fridge_only=bool(ctx.get("fridge_only")),
+        max_cook_minutes=_request_max_cook(ctx),
+        avoid=list(state.get("avoid") or []),
+        recent=list(state.get("recent_menus") or []),
+        cooked=list(state.get("recently_cooked") or []),
+        disliked=list(state.get("disliked_menus") or []),
+        prioritize_expiring=bool(ctx.get("prioritize_expiring", True)),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -970,7 +1261,13 @@ def build_generate_prompt(
             "현재 냉장고 보유 식재료(긴급도순, urgent=임박·opened=개봉, "
             f"{AS_IS_LEGEND}): {_dumps(other)}"
         )
-    all_rules = rules_text
+    # Phase 250: 실제 요리 후보가 있으면 규칙 한 줄 + 후보 한 줄을 넣는다(없으면 Phase 249 와 같음).
+    # 자료 속 지시 금지 문장(Phase 228)이 계속 이 규칙들의 마지막 줄이도록 그 앞에 넣는다.
+    from app.services.menu_agent import DATA_ONLY_GUARD
+
+    all_rules = dish_catalog.add_candidates_to_rules(
+        rules_text, state.get("dish_candidates") or [], f"- {DATA_ONLY_GUARD}"
+    )
     if state.get("context_rules"):
         all_rules = f"{all_rules}\n{state['context_rules']}"
     prompt = (
@@ -1402,7 +1699,15 @@ def unreal_menu_reason(
     그대로 먹는 재료를 직접 골랐으면 그 재료에 조리법을 붙인 제목 검사(C1)는 하지 않는다."""
     check_as_is = not any(r["id"] in selected_ids and row_eat_as_is(r) for r in inventory)
     by_id = {r["id"]: r for r in inventory}
-    return im.unreal_title_reason(menu.title, unreal_check_names(menu, by_id), check_as_is)
+    reason = im.unreal_title_reason(menu.title, unreal_check_names(menu, by_id), check_as_is)
+    # Phase 250: 목록의 요리(`참치 두부 김치찌개` → 김치찌개)는 재료 나열 제목으로 보지 않는다.
+    # 그대로 먹는 재료에 조리법을 붙인 제목(`as_is`)은 그대로 건다.
+    if (
+        reason == im.UNREAL_INGREDIENT_LIST
+        and dish_catalog.in_catalog_or_none(menu.title) is not None
+    ):
+        return None
+    return reason
 
 
 # Phase 249 (Rust `UNREAL_FILL_MIN`·`UNREAL_ALL_FLAGGED_MAX`): 걸리지 않은 메뉴가 이보다 적으면
@@ -1579,6 +1884,11 @@ def _expiring_coverage(menu: RecommendedMenu, by_id: dict[Any, dict[str, Any]]) 
     )
 
 
+def _off_catalog(menu: RecommendedMenu) -> int:
+    """Phase 250: 정렬 키 — 실제 요리 목록의 요리면 0, 아니면 1(목록의 요리가 앞)."""
+    return 0 if dish_catalog.in_catalog_or_none(menu.title) is not None else 1
+
+
 def dish_type_score(
     dish_type: str,
     cooked_dish_types: Mapping[str, int] | None,
@@ -1608,7 +1918,7 @@ def cooked_type_tiebreak(
     if not cooked_dish_types and not liked_dish_types:
         return list(menus)
 
-    def key(mm: RecommendedMenu) -> tuple[int, int, int, int]:
+    def key(mm: RecommendedMenu) -> tuple[int, int, int, int, int]:
         count = dish_type_score(
             mm.dish_type or im.classify_dish_type(mm.title), cooked_dish_types, liked_dish_types
         )
@@ -1616,6 +1926,7 @@ def cooked_type_tiebreak(
             repeat_rank(mm.title, recent, cooked, disliked),
             -len(mm.used_selected_items),
             -_expiring_coverage(mm, by_id) if prioritize_expiring else 0,
+            _off_catalog(mm),  # Phase 250
             -count,
         )
 
@@ -1667,19 +1978,23 @@ def rerank(
     liked_dish_types: Mapping[str, int] | None = None,
 ) -> tuple[list[RecommendedMenu], str | None]:
     """Selected-first (and expiring coverage when prioritizing), then repeats to the back.
-    Phase 150: `dish_type` on every menu, cooked-type tie-breaker, top-two diversity."""
+    Phase 150: `dish_type` on every menu, cooked-type tie-breaker, top-two diversity.
+    Phase 250: 고른 재료 수·임박 재료 점수가 같으면 실제 요리 목록의 요리를 앞에 둔다."""
     by_id = {r["id"]: r for r in inventory}
     effective_selected = [i for i in dict.fromkeys(selected_ids) if i in by_id]
     ordered = [m.model_copy(update={"dish_type": im.classify_dish_type(m.title)}) for m in menus]
+    # Phase 250: 고른 재료 수와 임박 재료 점수가 같으면 실제 요리 목록의 요리를 앞에 둔다(동점
+    # 처리 — 임박 재료 두 개를 쓰는 실제 요리가 목록의 계란후라이 뒤로 밀리지 않게)
     if prioritize_expiring:
         ordered.sort(
             key=lambda mm: (
                 -len(mm.used_selected_items),
                 -_expiring_coverage(mm, by_id),
+                _off_catalog(mm),
             )
         )
-    elif effective_selected:
-        ordered.sort(key=lambda mm: -len(mm.used_selected_items))
+    else:
+        ordered.sort(key=lambda mm: (-len(mm.used_selected_items), _off_catalog(mm)))
     if (
         effective_selected
         and fallback_notice is None
@@ -1836,7 +2151,9 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     있을 때만), total_ms, generations, menus, rejections {사유 코드: 수},
     dropped {avoid, cook_time, fridge_only, verification, unreal}, price_lookup {requested,
     found, sources {판매처 종류: 수}}, route {tier, decided_by, escalated_from?, limit?} (결정이
-    있을 때만), fallback {regenerate_failed, fallback_notice, unreal_kept}.
+    있을 때만), fallback {regenerate_failed, fallback_notice, unreal_kept},
+    catalog {candidates, in_catalog, off_catalog} (Phase 250: 실제 요리 목록의 후보 수, 돌려준
+    메뉴 가운데 목록의 요리 수·목록 밖 요리 수).
     Phase 249: rejections 에 `unreal_dish`(실제로 없는 요리 이름) 코드가 생기고, 걸린 메뉴가
     있었던 실행에만 dropped.unreal(그 사유로 걸린 수)·fallback.unreal_kept(다른 메뉴가 모자라
     되살린 수)가 생긴다."""
@@ -1888,6 +2205,19 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     unreal_kept = _trace_int(state.get("unreal_kept"))
     if unreal_kept:
         trace["fallback"]["unreal_kept"] = unreal_kept
+    # Phase 250: 실제 요리 목록 — 후보 수와, 돌려준 메뉴 가운데 목록의 요리·목록 밖 요리 수
+    kept_menus = list(state.get("kept_menus") or [])
+    in_catalog = sum(
+        1
+        for m in kept_menus
+        if isinstance(getattr(m, "title", None), str)
+        and dish_catalog.in_catalog_or_none(m.title) is not None
+    )
+    trace["catalog"] = {
+        "candidates": len(state.get("dish_candidates") or []),
+        "in_catalog": in_catalog,
+        "off_catalog": len(kept_menus) - in_catalog,
+    }
     over = _trace_int(meta.get("over"))
     if over:
         trace["nodes_dropped"] = over
@@ -2061,6 +2391,15 @@ def compile_menu_graph(
             max_items=max_inventory_items,
             disliked_menus=list(state.get("disliked_menus") or []),
         )
+
+    def node_candidates(state: MenuGraphState) -> dict[str, Any]:
+        # Phase 250: 실제 요리 목록에서 후보를 고른다(LLM 호출 없음). 실패해도 추천은 그대로
+        # 진행한다(후보 없이 = Phase 249 프롬프트).
+        try:
+            return {"dish_candidates": state_dish_candidates(state)}
+        except Exception as exc:  # noqa: BLE001 - 후보는 선택 사항
+            logger.warning("candidate_dishes skipped (%s)", type(exc).__name__)
+            return {"dish_candidates": []}
 
     def keep_earlier_menus(
         state: MenuGraphState, generations: int, exc: Exception
@@ -2297,6 +2636,7 @@ def compile_menu_graph(
     # Phase 241: 노드마다 실행 시간을 재고, 마지막 노드(explain)에서 실행 요약을 만든다
     builder.add_node(NODE_PRIORITIZE, _timed_node(NODE_PRIORITIZE, node_prioritize))
     builder.add_node(NODE_BUILD_CONTEXT, _timed_node(NODE_BUILD_CONTEXT, node_build_context))
+    builder.add_node(NODE_CANDIDATES, _timed_node(NODE_CANDIDATES, node_candidates))
     builder.add_node(NODE_ROUTE, _timed_node(NODE_ROUTE, node_route))
     builder.add_node(NODE_GENERATE, _timed_node(NODE_GENERATE, node_generate))
     builder.add_node(NODE_VERIFY, _timed_node(NODE_VERIFY, node_verify))
@@ -2306,7 +2646,8 @@ def compile_menu_graph(
     builder.add_node(NODE_EXPLAIN, _timed_node(NODE_EXPLAIN, node_explain, last=True))
     builder.add_edge(START, NODE_PRIORITIZE)
     builder.add_edge(NODE_PRIORITIZE, NODE_BUILD_CONTEXT)
-    builder.add_edge(NODE_BUILD_CONTEXT, NODE_ROUTE)
+    builder.add_edge(NODE_BUILD_CONTEXT, NODE_CANDIDATES)
+    builder.add_edge(NODE_CANDIDATES, NODE_ROUTE)
     builder.add_edge(NODE_ROUTE, NODE_GENERATE)
     builder.add_edge(NODE_GENERATE, NODE_VERIFY)
     builder.add_edge(NODE_VERIFY, NODE_POLICY)

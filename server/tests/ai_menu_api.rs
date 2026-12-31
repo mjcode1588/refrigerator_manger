@@ -133,7 +133,9 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert!(!menus.is_empty());
     let menu = &menus[0];
     assert!(menu["recipe_url"].as_str().unwrap().starts_with("https://"));
-    assert_eq!(menu["title"], "냉장고 털이 돼지고기 김치찌개 (얼큰한 한식)");
+    // Phase 250: stub 은 실제 요리 목록의 첫 후보를 고른다(돼지고기·배추김치, 30분 이내 →
+    // 돼지고기김치찌개). 후보가 없을 때만 예전 샘플 제목(`냉장고 털이 돼지고기 김치찌개`)을 쓴다.
+    assert_eq!(menu["title"], "돼지고기김치찌개 (얼큰한 한식)");
     let matched: Vec<i64> = menu["available_ingredients"]
         .as_array()
         .unwrap()
@@ -196,7 +198,7 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
         detail_v,
         json!({
             "model_name": "gpt-6-luna-stub",
-            "menu_titles": ["냉장고 털이 돼지고기 김치찌개 (얼큰한 한식)"],
+            "menu_titles": ["돼지고기김치찌개 (얼큰한 한식)"],
             "resolved_region": "서울 강남구 역삼동",
             "fridge_only": false,
             "selected_item_count": 0,

@@ -896,6 +896,23 @@ def _generate_stub_output(
     selected_rows = [row for row in inventory if row["id"] in selected_set]
     other_rows = [row for row in inventory if row["id"] not in selected_set]
     used_items = (selected_rows + other_rows)[: max(3, len(selected_rows))]
+    # Phase 250: 실제 요리 목록에 냉장고 재료로 만들 수 있는 요리가 있으면 첫 후보를 고른다
+    # (제목 = 그 요리 이름, 보유 재료 = 고른 재료 + 그 요리에 맞은 품목). 없으면 예전 샘플 그대로.
+    from app.services import menu_graph
+
+    stub_candidates = menu_graph.dish_candidates(
+        inventory,
+        selected_ids=list(request.selected_item_ids),
+        fridge_only=request.fridge_only,
+        max_cook_minutes=request.max_cook_minutes,
+        avoid=list(request.exclude_ingredients),
+    )
+    stub_title: str | None = None
+    if stub_candidates:
+        top = stub_candidates[0]
+        stub_title = top["title"]
+        owned = [*top["owned_main"], *top["owned_optional"]]
+        used_items = selected_rows + [row for row in other_rows if row["name"] in owned]
     avail_list = [
         AvailableIngredient(
             name=item["name"],
@@ -916,7 +933,7 @@ def _generate_stub_output(
     style_suffix = f" ({request.style_preference})" if request.style_preference else ""
     if request.fridge_only:
         fridge_menu = RecommendedMenu(
-            title=f"냉장고 재료 초간단 볶음{style_suffix}",
+            title=f"{stub_title or '냉장고 재료 초간단 볶음'}{style_suffix}",
             summary=(
                 f"추가 장보기 없이 냉장고에 있는 재료와 기본 양념만으로 {request.servings}인분을 "
                 "빠르게 볶아내는 한 끼입니다."
@@ -941,7 +958,7 @@ def _generate_stub_output(
         )
 
     menu1 = RecommendedMenu(
-        title=f"냉장고 털이 돼지고기 김치찌개{style_suffix}",
+        title=f"{stub_title or '냉장고 털이 돼지고기 김치찌개'}{style_suffix}",
         summary=(
             f"보유 중인 재료를 우선 활용해 {request.servings}인분 기준으로 "
             "빠르게 끓일 수 있는 든든한 집밥 메뉴입니다."

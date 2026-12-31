@@ -158,8 +158,11 @@ def test_dish_type_table_lives_in_the_shared_json() -> None:
     rust = json.loads((RUST_RULES / "ingredient_rules.json").read_text(encoding="utf-8"))
     assert py == rust
     assert [d["type"] for d in py["dish_types"]] == [
-        "국물", "볶음", "구이", "조림", "무침/나물", "면", "밥", "전", "샐러드"
+        "국물", "볶음", "구이", "조림", "무침/나물", "면", "밥", "전", "샐러드",
+        "기타",  # Phase 250: `맛탕`(고구마맛탕)은 국물(탕)이 아니다
     ]
+    assert im.classify_dish_type("고구마맛탕") == "기타"
+    assert im.classify_dish_type("꽃게탕") == "국물"
     assert py["dish_type_other"] == "기타"
     assert im.classify_dish_type(None) == "기타"
 

@@ -363,10 +363,12 @@ def test_worker_response_reports_estimate_in_the_existing_usage_schema(
 TRACE_KEYS = {
     "nodes", "total_ms", "generations", "menus", "rejections", "dropped", "price_lookup",
     "fallback", "route", "research", "llm_calls",
+    "catalog",  # Phase 250: 실제 요리 목록 {candidates, in_catalog, off_catalog}
 }
+# Phase 250: build_context 다음에 candidate_dishes 노드가 생겼다
 SIMPLE_NODES = [
-    "prioritize_inventory", "build_context", "route_decision", "generate", "verify_and_match",
-    "policy_filter", "rerank", "price_lookup", "explain",
+    "prioritize_inventory", "build_context", "candidate_dishes", "route_decision", "generate",
+    "verify_and_match", "policy_filter", "rerank", "price_lookup", "explain",
 ]
 # 요약에 나오면 안 되는 글: 재료·메뉴 이름, 지역, 사유 문장, URL
 FORBIDDEN = ["두부", "양파", "대파", "조림", "볶음", "서울", "마포", "간단히", "http", "요약"]
@@ -429,8 +431,8 @@ def test_worker_trace_for_a_regenerate_run(env: dict[str, Any]) -> None:  # noqa
     names = [n["node"] for n in trace["nodes"]]
     loop = ["generate", "verify_and_match", "policy_filter"]
     assert names == [
-        "prioritize_inventory", "build_context", "route_decision", *loop, *loop, "rerank",
-        "explain",
+        "prioritize_inventory", "build_context", "candidate_dishes", "route_decision", *loop,
+        *loop, "rerank", "explain",
     ]
     assert trace["generations"] == 2 and trace["llm_calls"] == 2
     assert trace["route"] == {"tier": "standard", "decided_by": "rules", "escalated_from": "lite"}
@@ -523,6 +525,8 @@ def test_build_trace_is_counts_only_for_hostile_state() -> None:
         "tier": None, "decided_by": "rules", "escalated_from": "lite", "limit": "quota_short",
     }
     assert trace["fallback"] == {"regenerate_failed": True, "fallback_notice": True}
+    # Phase 250: 제목이 없는 값은 목록 밖으로 센다(수치만)
+    assert trace["catalog"] == {"candidates": 0, "in_catalog": 0, "off_catalog": 1}
     assert trace["total_ms"] == 5
     assert not [w for w in ("두부", "양파") if w in json.dumps(trace, ensure_ascii=False)]
 

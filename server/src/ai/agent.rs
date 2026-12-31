@@ -14,11 +14,14 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::ai::AiServices;
+use crate::ai::dish_catalog::{
+    CandidateOptions, add_candidates_to_rules, dish_candidates, in_catalog,
+};
 use crate::ai::ingredient_match;
 use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
 use crate::ai::menu_history::{
     MenuAlgorithmOptions, MenuHistory, apply_menu_algorithm_traced, menu_history_prompt_rules,
-    merge_avoid_ingredients,
+    merge_avoid_ingredients, off_catalog_rank,
 };
 use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
@@ -1230,17 +1233,25 @@ async fn verify_and_match_inner(
     .await;
 
     let mut fallback_notice = output.fallback_notice.clone();
+    // Phase 250: 고른 재료 수와 임박 재료 점수가 같으면 실제 요리 목록의 요리를 앞에 둔다(동점 처리 —
+    // 임박 재료 두 개를 쓰는 실제 요리가 목록의 계란후라이 뒤로 밀리지 않게). 워커 `rerank` 와 같은 순서.
     if opts.prioritize_expiring {
         // Phase 142: 선택 재료를 더 많이 활용한 메뉴 우선(기존), 그다음 임박 재료 활용 점수 (stable sort)
         verified_menus.sort_by_cached_key(|menu| {
             (
                 std::cmp::Reverse(menu.used_selected_items.len()),
                 std::cmp::Reverse(expiring_coverage(&m, menu)),
+                off_catalog_rank(&menu.title),
             )
         });
-    } else if !effective_selected.is_empty() {
+    } else {
         // 선택 재료를 더 많이 활용한 메뉴를 우선 배치 (stable sort)
-        verified_menus.sort_by_key(|m| std::cmp::Reverse(m.used_selected_items.len()));
+        verified_menus.sort_by_cached_key(|m| {
+            (
+                std::cmp::Reverse(m.used_selected_items.len()),
+                off_catalog_rank(&m.title),
+            )
+        });
     }
     if !effective_selected.is_empty()
         && fallback_notice.is_none()
@@ -1499,6 +1510,30 @@ pub fn generate_stub_output(
         .take(n)
         .copied()
         .collect();
+    // Phase 250: 실제 요리 목록에 냉장고 재료로 만들 수 있는 요리가 있으면 첫 후보를 고른다
+    // (제목 = 그 요리 이름, 보유 재료 = 고른 재료 + 그 요리에 맞은 품목). 없으면 예전 샘플 그대로.
+    let stub_candidates = dish_candidates(
+        inventory,
+        &CandidateOptions {
+            selected_item_ids: sel,
+            fridge_only: request.fridge_only,
+            max_cook_minutes: request.max_cook_minutes,
+            avoid: &request.exclude_ingredients,
+            history: &MenuHistory::default(),
+            prioritize_expiring: true,
+        },
+    );
+    let stub_title = stub_candidates.first().map(|c| c.title.clone());
+    let used: Vec<&InventoryRow> = match stub_candidates.first() {
+        Some(top) => selected_rows
+            .iter()
+            .copied()
+            .chain(other_rows.iter().copied().filter(|r| {
+                top.owned_main.contains(&r.name) || top.owned_optional.contains(&r.name)
+            }))
+            .collect(),
+        None => used,
+    };
     let avail: Vec<AvailableIngredient> = used
         .iter()
         .map(|i| AvailableIngredient {
@@ -1539,7 +1574,10 @@ pub fn generate_stub_output(
                 .to_vec(),
             available_ingredients: avail,
             ..RecommendedMenu::new(
-                &format!("냉장고 재료 초간단 볶음{style_suffix}"),
+                &format!(
+                    "{}{style_suffix}",
+                    stub_title.as_deref().unwrap_or("냉장고 재료 초간단 볶음")
+                ),
                 &format!(
                     "추가 장보기 없이 냉장고에 있는 재료와 기본 양념만으로 {}인분을 빠르게 볶아내는 한 끼입니다.",
                     request.servings
@@ -1627,7 +1665,12 @@ pub fn generate_stub_output(
         available_ingredients: avail,
         missing_ingredients: vec![tofu, scallion],
         ..RecommendedMenu::new(
-            &format!("냉장고 털이 돼지고기 김치찌개{style_suffix}"),
+            &format!(
+                "{}{style_suffix}",
+                stub_title
+                    .as_deref()
+                    .unwrap_or("냉장고 털이 돼지고기 김치찌개")
+            ),
             &format!(
                 "보유 중인 재료를 우선 활용해 {}인분 기준으로 빠르게 끓일 수 있는 든든한 집밥 메뉴입니다.",
                 request.servings
@@ -2523,8 +2566,25 @@ pub async fn run_fast_structured_pipeline(
         }
     }
 
-    let mut rules_text =
+    let rules_text =
         phase23_prompt_rules(fridge_only, !selected.is_empty(), recipe_research.is_some());
+    // Phase 250: 실제 요리 목록에서 냉장고 재료로 만들 수 있는 요리를 골라(LLM 호출 없음) 규칙 한 줄 +
+    // 후보 한 줄을 넣는다. 모델은 이름을 짓지 않고 후보에서 고른다. 후보가 없으면 Phase 249 와 같다.
+    // 자료 속 지시 금지 문장(Phase 228)이 계속 이 규칙들의 마지막 줄이도록 그 앞에 넣는다.
+    let candidates = dish_candidates(
+        input.inventory,
+        &CandidateOptions {
+            selected_item_ids: &request.selected_item_ids,
+            fridge_only,
+            max_cook_minutes: request.max_cook_minutes,
+            avoid: input.excluded,
+            history: input.history,
+            prioritize_expiring: request.prioritize_expiring,
+        },
+    );
+    ctx.trace.set_catalog_candidates(candidates.len());
+    let mut rules_text =
+        add_candidates_to_rules(&rules_text, &candidates, &format!("- {DATA_ONLY_GUARD}"));
     // Phase 145: 최근 추천한 메뉴(피하기)·못 먹는 재료
     let history_rules = menu_history_prompt_rules(input.history, input.excluded);
     if !history_rules.is_empty() {
@@ -3063,6 +3123,14 @@ pub async fn generate_menu_recommendation(
             .set_policy_dropped(before_policy, verified.menus.len());
         // Phase 249: 실제로 없는 요리 이름으로 뺀 수·그대로 둔 수 (모든 경로: stub·워커·fast)
         ctx.trace.set_unreal_dish(unreal.dropped, unreal.kept);
+        // Phase 250: 돌려주는 메뉴 가운데 실제 요리 목록의 요리 수·목록 밖 요리 수 (모든 경로)
+        let listed = verified
+            .menus
+            .iter()
+            .filter(|m| in_catalog(&m.title).is_some())
+            .count();
+        ctx.trace
+            .set_catalog_menus(listed, verified.menus.len() - listed);
         for n in &notices {
             ctx.add_notice(n);
         }

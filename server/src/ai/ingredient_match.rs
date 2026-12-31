@@ -1175,9 +1175,13 @@ mod tests {
                 "면",
                 "밥",
                 "전",
-                "샐러드"
+                "샐러드",
+                // Phase 250: `맛탕`(고구마맛탕)은 국물(탕)이 아니다
+                "기타"
             ]
         );
         assert_eq!(rules().dish_type_other, "기타");
+        assert_eq!(classify_dish_type("고구마맛탕"), "기타");
+        assert_eq!(classify_dish_type("꽃게탕"), "국물");
     }
 }

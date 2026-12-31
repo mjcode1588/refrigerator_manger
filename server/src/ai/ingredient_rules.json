@@ -1,5 +1,5 @@
 {
-  "description": "Phase 146: 재료 매칭 공유 표. server/src/ai/ingredient_rules.json(Rust include_str!)과 legacy/fastapi-server/app/services/ingredient_rules.json(Python 워커)은 같아야 한다(서버 테스트 ingredient_rules_files_are_identical). Phase 150: dish_types(메뉴 이름 → 메뉴 종류, 이름 끝 suffixes·포함 contains 중 가장 뒤에서 끝나는 낱말, 같으면 긴 낱말, 그다음 앞선 규칙; 없으면 dish_type_other). Phase 163: 정답 세트(server/tests/data/ingredient_match_golden.json·dish_type_golden.json, 워커 tests/data 같은 파일)로 오판을 고침 — 브랜드·태양초 꾸밈말, 일반명⊃구체명(밥⊃햇반, 햄⊃스팸, 버섯⊃느타리 등), 금지 쌍(두부≠순두부, 김치≠총각김치 등), 찜→조림·불고기/갈비→구이.",
+  "description": "Phase 146: 재료 매칭 공유 표. server/src/ai/ingredient_rules.json(Rust include_str!)과 legacy/fastapi-server/app/services/ingredient_rules.json(Python 워커)은 같아야 한다(서버 테스트 ingredient_rules_files_are_identical). Phase 150: dish_types(메뉴 이름 → 메뉴 종류, 이름 끝 suffixes·포함 contains 중 가장 뒤에서 끝나는 낱말, 같으면 긴 낱말, 그다음 앞선 규칙; 없으면 dish_type_other). Phase 163: 정답 세트(server/tests/data/ingredient_match_golden.json·dish_type_golden.json, 워커 tests/data 같은 파일)로 오판을 고침 — 브랜드·태양초 꾸밈말, 일반명⊃구체명(밥⊃햇반, 햄⊃스팸, 버섯⊃느타리 등), 금지 쌍(두부≠순두부, 김치≠총각김치 등), 찜→조림·불고기/갈비→구이. Phase 250: 맛탕(고구마맛탕)은 국물(탕)이 아니라 기타 — dish_types 마지막 줄(긴 낱말이 이긴다).",
   "version": 1,
   "modifier_tokens": [
     "국산", "국내산", "수입", "수입산", "미국산", "호주산", "다진", "다진것", "냉동", "냉장",
@@ -165,7 +165,8 @@
     {"type": "면", "suffixes": ["면", "국수", "파스타", "스파게티", "우동", "라멘", "수제비", "짜장", "짬뽕", "팟타이", "까르보나라", "소바"], "contains": ["국수", "파스타", "스파게티", "우동", "라면", "냉면"]},
     {"type": "밥", "suffixes": ["밥", "죽", "리조또", "라이스", "카레", "규동", "가츠동", "오야코동", "텐동", "돈부리"], "contains": ["덮밥", "볶음밥", "비빔밥", "김밥", "리조또"]},
     {"type": "전", "suffixes": ["전", "부침개", "지짐이", "동그랑땡", "빈대떡"], "contains": ["부침개", "지짐"]},
-    {"type": "샐러드", "suffixes": ["샐러드"], "contains": ["샐러드"]}
+    {"type": "샐러드", "suffixes": ["샐러드"], "contains": ["샐러드"]},
+    {"type": "기타", "suffixes": ["맛탕"], "contains": []}
   ],
   "avoid_groups_note": "Phase 196: 못 먹는 재료 묶음 말·한 글자 재료 → 구체적인 이름들. 못 먹는 재료 확인에만 쓰고 냉장고 매칭에는 쓰지 않는다. Phase 197: 묶음 안의 이름이 다른 묶음의 이름이면 한 번 더 넓힌다(해산물 → 생선 → 고등어…).",
   "avoid_groups": [

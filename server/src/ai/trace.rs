@@ -139,6 +139,10 @@ struct TraceState {
     price_research_skipped: Option<&'static str>,
     /// Phase 249: 실제로 없는 요리 이름으로 (뺀 수, 걸렸지만 다른 메뉴가 모자라 둔 수)
     unreal_dish: (usize, usize),
+    /// Phase 250: 실제 요리 목록에서 고른 후보 수 (이 서버가 고른 경로: fast. 워커는 자기 요약에 적는다)
+    catalog_candidates: Option<usize>,
+    /// Phase 250: 돌려준 메뉴 가운데 (목록의 요리 수, 목록 밖 요리 수)
+    catalog_menus: Option<(usize, usize)>,
 }
 
 /// Phase 242: 추천 한 번의 실행 요약을 모으는 손잡이. 복사본은 같은 상태를 가리킨다 — 작업이 제한 시간으로
@@ -250,6 +254,18 @@ impl RunTrace {
         self.lock().unreal_dish = (dropped, kept);
     }
 
+    /// Phase 250: 실제 요리 목록에서 고른 후보 수(fast 경로).
+    pub fn set_catalog_candidates(&self, n: usize) {
+        self.lock().catalog_candidates = Some(n);
+    }
+
+    /// Phase 250: 돌려주는 메뉴 가운데 실제 요리 목록의 요리 수·목록 밖 요리 수. 정책 단계까지 간 실행에만
+    /// 요약에 `catalog {candidates, in_catalog, off_catalog}` 가 생긴다(`candidates` 는 이 서버가 후보를 고른
+    /// 경로에서만 숫자, 아니면 null — 워커 요약 `worker.catalog.candidates` 참고). 수치만 담는다.
+    pub fn set_catalog_menus(&self, in_catalog: usize, off_catalog: usize) {
+        self.lock().catalog_menus = Some((in_catalog, off_catalog));
+    }
+
     /// LLM 호출 1건(사용량 기록 1건)과 그 호출의 웹 검색 횟수.
     pub fn add_llm_call(&self, search_calls: i64) {
         let mut s = self.lock();
@@ -331,6 +347,17 @@ impl RunTrace {
             o.insert(
                 "unreal_dish".into(),
                 json!({"dropped": s.unreal_dish.0, "kept": s.unreal_dish.1}),
+            );
+        }
+        // Phase 250: 선택 키(정책 단계까지 간 실행에만 있음)
+        if let Some((listed, unlisted)) = s.catalog_menus {
+            o.insert(
+                "catalog".into(),
+                json!({
+                    "candidates": s.catalog_candidates,
+                    "in_catalog": listed,
+                    "off_catalog": unlisted,
+                }),
             );
         }
         if let Some(code) = outcome.error_code {
