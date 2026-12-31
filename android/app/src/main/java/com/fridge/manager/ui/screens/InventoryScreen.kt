@@ -14,6 +14,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
+import com.fridge.manager.ui.components.InitialListLoadingRow
+import com.fridge.manager.ui.main.InitialListLoading
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
@@ -305,12 +307,17 @@ fun InventoryScreen(
     // Phase 36: 상세 시트 묶음 작업 (null 이면 묶음 섹션 숨김)
     lotCallbacks: ItemLotCallbacks? = null,
     onOpenProfile: () -> Unit = {},
+    // Phase 253: 이 가구의 목록을 아직 한 번도 읽지 않았으면 `비어 있어요` 대신 `불러오는 중` 을 보인다.
+    // ([loadedItemIds] 는 기본값이 `null` 이라 따로 받는다 — 기본값은 `다 읽음`)
+    isInitialLoading: Boolean = false,
 ) {
     val availableCategories = remember(categories) { effectiveCategories(categories) }
     // Phase 53: 가구를 바꾸면 이전 가구의 보관 장소·카테고리·검색 필터를 초기화한다
-    var selectedLocationId by remember(currentHouseholdId) { mutableStateOf<Long?>(null) }
-    var includeSubLocations by remember(currentHouseholdId) { mutableStateOf(true) }
-    var searchQuery by remember(currentHouseholdId) { mutableStateOf("") }
+    // Phase 253: 다른 탭에 다녀오거나 화면을 돌려도 고른 필터를 유지한다(가구를 바꾸면 지금처럼 초기화).
+    // 장소·카테고리가 지워졌으면 아래(Phase 110)에서 `전체`로 푼다
+    var selectedLocationId by rememberSaveable(currentHouseholdId) { mutableStateOf<Long?>(null) }
+    var includeSubLocations by rememberSaveable(currentHouseholdId) { mutableStateOf(true) }
+    var searchQuery by rememberSaveable(currentHouseholdId) { mutableStateOf("") }
     // Phase 110: 가구가 바뀌면 `임박`도 해제한다. 알림으로 연 요청은 그 가구에서만 켠다(Phase 100 흐름 유지)
     // Phase 185: 다른 탭에 다녀오면 이 화면이 다시 만들어진다. 이미 처리한 알림 열기 요청을 새 요청으로 보고 `임박`을
     // 다시 켜지 않도록, 처리한 요청(추적기)과 마지막으로 반영한 입력 값을 탭 상태에 저장한다.
@@ -318,14 +325,15 @@ fun InventoryScreen(
         saver = listSaver(save = { it.snapshot() }, restore = { ExpiringOpenTracker.restore(it) }),
     ) { ExpiringOpenTracker() }
     var appliedExpiringInputs by rememberSaveable { mutableStateOf<String?>(null) }
-    var expiryFilter by remember { mutableStateOf(ExpiryQuickFilter.ALL) }
+    // Phase 253: 저장해 둔 값보다 아래의 새 알림 열기 요청이 먼저다(요청이 바뀌었을 때만 덮어씀)
+    var expiryFilter by rememberSaveable(currentHouseholdId) { mutableStateOf(ExpiryQuickFilter.ALL) }
     val expiringInputs = ExpiringOpenTracker.inputsKey(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId)
     if (appliedExpiringInputs != expiringInputs) {
         appliedExpiringInputs = expiringInputs
         val expiring = expiringOpenTracker.initialExpiring(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId)
         expiryFilter = if (expiring) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL
     }
-    var selectedCategory by remember(currentHouseholdId) { mutableStateOf<String?>(null) }
+    var selectedCategory by rememberSaveable(currentHouseholdId) { mutableStateOf<String?>(null) }
     // Phase 110: 선택한 장소·카테고리가 지워졌으면 선택을 푼다(목록이 비고 아무 칩도 선택 안 된 상태 방지)
     LaunchedEffect(selectedLocationId, flatLocations) {
         val kept = InventoryFilterSelection.keepIfPresent(selectedLocationId, flatLocations.map { it.id })
@@ -339,7 +347,7 @@ fun InventoryScreen(
     var sortMode by rememberSaveable { mutableStateOf(InventorySortMode.EXPIRY) }
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
-    var searchOpen by remember(currentHouseholdId) { mutableStateOf(false) }
+    var searchOpen by rememberSaveable(currentHouseholdId) { mutableStateOf(false) }
     // Phase 140: 회전·복원에도 이름 변경 창과 입력을 유지한다
     var showEditHouseholdNameDialog by rememberSaveable { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
@@ -850,7 +858,12 @@ fun InventoryScreen(
             }
 
             // 3. Main Grouped White List Card (Virtualized LazyColumn itemsIndexed)
-            if (filteredItems.isEmpty()) {
+            if (InitialListLoading.showPlaceholder(isInitialLoading, items.isEmpty())) {
+                // Phase 253: 아직 읽지 않았는데 `냉장고가 비어 있어요` 가 잠깐 보였다가 목록으로 바뀌지 않게 한다
+                item(key = "inventory_loading") {
+                    InitialListLoadingRow()
+                }
+            } else if (filteredItems.isEmpty()) {
                 item(key = "inventory_empty") {
                     Surface(
                         modifier = Modifier

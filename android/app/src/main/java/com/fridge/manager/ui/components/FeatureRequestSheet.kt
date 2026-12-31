@@ -1,6 +1,8 @@
 package com.fridge.manager.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -94,6 +96,9 @@ fun FeatureRequestBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // Phase 253: 큰 글씨·키보드로 시트가 화면보다 길어져도 `서버로 올리기` 버튼과 올린 메모에 닿도록
+                // 통째로 세로 스크롤한다(아래 메모 목록은 높이 한도가 있어 안에 둘 수 있다)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

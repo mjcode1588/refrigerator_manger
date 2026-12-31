@@ -286,6 +286,8 @@ object TodayMenuLogic {
         menu: RecommendedMenu,
         fridgeOnly: Boolean,
         cookTimeText: String? = menu.cookMinutes?.let { "${it}분" },
+        // Phase 253: 실제 요리 목록에서 대신 만든 메뉴는 양념·부재료를 적지 않아 `장보기 불필요`라고 하지 않는다
+        catalogFallback: Boolean = false,
     ): MenuCardSummary {
         val noShopping = fridgeOnly || menu.missingIngredients.isEmpty()
         val text = listOfNotNull(
@@ -293,7 +295,7 @@ object TodayMenuLogic {
             "보유 재료 ${menu.availableIngredients.size}개",
             "부족 ${menu.missingIngredients.size}개".takeIf { !noShopping },
         ).joinToString(" · ")
-        return MenuCardSummary(text, noShopping)
+        return MenuCardSummary(text, noShopping && !catalogFallback)
     }
 
     /** 부족 재료의 가장 싼 구매처 (주변 마트 + 인터넷 쇼핑 중 가격이 있는 것, 동률이면 주변 마트 우선). */

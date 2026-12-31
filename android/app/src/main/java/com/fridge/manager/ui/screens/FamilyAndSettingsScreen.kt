@@ -592,6 +592,14 @@ fun FamilyAndSettingsScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // Phase 253: 입력칸만 스크롤하고 오류 문구와 저장 버튼은 아래에 고정한다
+                // (큰 글씨·키보드로 시트가 화면보다 길어지면 저장 버튼에 닿을 수 없었다)
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                 Text(
                     text = "내 정보 · 냉장고 이름",
                     style = MaterialTheme.typography.titleMedium,
@@ -629,6 +637,7 @@ fun FamilyAndSettingsScreen(
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                }
                 profileError?.let { err ->
                     Text(
                         text = err,
@@ -710,6 +719,14 @@ fun FamilyAndSettingsScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // Phase 253: 입력칸만 스크롤하고 오류 문구와 저장 버튼은 아래에 고정한다
+                // (큰 글씨·키보드로 시트가 화면보다 길어지면 저장 버튼에 닿을 수 없었다)
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                 Text(
                     text = "동네 · 단골 마트 설정",
                     style = MaterialTheme.typography.titleMedium,
@@ -738,6 +755,7 @@ fun FamilyAndSettingsScreen(
                     shape = FreshKitchenShapes.Control,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                }
                 regionError?.let { err ->
                     Text(
                         text = err,
@@ -794,6 +812,8 @@ fun FamilyAndSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // Phase 253: 큰 글씨에서 발급 버튼까지 닿도록 시트 세로 스크롤(입력칸이 없어 통째로 스크롤)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

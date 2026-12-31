@@ -103,6 +103,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.text.style.TextAlign
+import com.fridge.manager.ui.main.MenuCatalogFallback
+import com.fridge.manager.ui.main.MenuResultScroll
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -365,8 +369,12 @@ fun TodayMenuScreen(
     }
 
     // Phase 23: 추천 완료(SUCCEEDED) 시 방금 생성된 신규 추천 ID로 자동 전환
+    // Phase 253: 방금 끝난 추천 — 그 결과가 화면에 올라오면 결과 카드까지 내린다(아래 목록 쪽에서 처리).
+    // 끝난 것을 한 번만 받는 곳에서만 채우므로 탭에 다시 들어올 때는 내리지 않는다
+    var pendingResultScrollId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(latestCompletedRecommendationId) {
         if (latestCompletedRecommendationId != null) {
+            pendingResultScrollId = latestCompletedRecommendationId
             // Phase 227: `이번만 뺄 재료`는 추천이 끝나면 비운다(이름대로 이번 한 번만 — 다음 날 요청에 남지 않게).
             // 실패하면 남아 있어 `다시 시도`에 그대로 쓰인다.
             updateHouseholdInputs {
@@ -458,6 +466,24 @@ fun TodayMenuScreen(
     // Phase 219: `좋아요한 메뉴`를 누르면 메뉴 카드(목록의 마지막 항목)가 보이게 내린다
     val menuListState = rememberLazyListState()
     val menuListScope = rememberCoroutineScope()
+    // Phase 253: 추천이 끝나 그 결과가 고른 추천이 되면 결과 카드(목록의 끝 칸)가 보이게 내린다.
+    // 값은 이 구성에서 읽은 것을 쓴다(효과 안에서 상태를 다시 읽으면, 먼저 시작한 효과가 새 값을 보고 내리다가
+    // 곧바로 취소된다). 결과 칸이 목록에 놓인 뒤(한 프레임 뒤)에 위치를 읽는다
+    val resultScrollId = pendingResultScrollId
+    val shownRecommendationId = currentRecommendation?.id
+    LaunchedEffect(resultScrollId, shownRecommendationId) {
+        if (MenuResultScroll.shouldScroll(resultScrollId, shownRecommendationId)) {
+            try {
+                withFrameNanos { }
+                MenuResultScroll.resultIndex(menuListState.layoutInfo.totalItemsCount)?.let { index ->
+                    menuListState.animateScrollToItem(index)
+                }
+            } finally {
+                // 한 번만 내린다(손으로 목록을 움직여 중간에 멈춰도 다시 내리지 않음)
+                if (pendingResultScrollId == resultScrollId) pendingResultScrollId = null
+            }
+        }
+    }
     LazyColumn(
         state = menuListState,
         modifier = Modifier
@@ -897,8 +923,9 @@ fun TodayMenuScreen(
                                     likedMenuToOpen = liked
                                     updateHouseholdInputs { it.copy(selectedRecommendationId = liked.recommendationId) }
                                     menuListScope.launch {
-                                        val last = menuListState.layoutInfo.totalItemsCount - 1
-                                        if (last >= 0) menuListState.animateScrollToItem(last)
+                                        // Phase 253: 결과 칸 위치는 한 곳([MenuResultScroll])에서 정한다
+                                        MenuResultScroll.resultIndex(menuListState.layoutInfo.totalItemsCount)
+                                            ?.let { menuListState.animateScrollToItem(it) }
                                     }
                                 },
                                 label = {
@@ -1634,12 +1661,18 @@ internal fun RecommendedMenuCard(
     }
     val youtubeLink = menu.youtubeUrl?.takeIf { TodayMenuLogic.isAllowedYoutubeUrl(it) }
     val showMissing = !fridgeOnly && menu.missingIngredients.isNotEmpty()
+    // Phase 253: 실제 요리 목록에서 대신 만든 메뉴 — 양념·부재료를 적지 않아 `다 갖췄다`는 표시를 숨긴다
+    val catalogFallback = remember(menu.recipeSource, menu.summary) { MenuCatalogFallback.isFallback(menu) }
+    // Phase 115: 열 수 있는(안전한) 주소일 때만 링크 표시
+    val recipeLink = Phase115LinkPolicy.linkOrNull(menu.recipeUrl)
+    val recipeLinkLabel = MenuCatalogFallback.recipeLinkLabel(menu.recipeSource)
     // Phase 153: 요청 조건보다 긴 조리 시간이면 `40분(조건보다 김)`
     val summary = remember(menu, fridgeOnly, requestMaxCookMinutes) {
         TodayMenuLogic.menuCardSummary(
             menu = menu,
             fridgeOnly = fridgeOnly,
             cookTimeText = MenuCookTimeLabel.text(menu.cookMinutes, requestMaxCookMinutes),
+            catalogFallback = catalogFallback,
         )
     }
     // Phase 143: 왜 이 메뉴인지 — `임박 재료 활용 · 두부 D-1, 우유 D-2`
@@ -1792,6 +1825,32 @@ internal fun RecommendedMenuCard(
                             color = FreshKitchenColors.TextSecondary,
                         )
                     }
+                    // Phase 253: 대신 만든 메뉴는 만드는 법이 레시피 링크에만 있어, 링크를 설명 바로 아래 큰 버튼으로 둔다
+                    if (catalogFallback && recipeLink != null) {
+                        Button(
+                            onClick = { onOpenUrl(recipeLink) },
+                            shape = FreshKitchenShapes.Control,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = FreshKitchenColors.Primary,
+                                contentColor = Color.White,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        MenuCatalogFallback.recipeButtonDescription(menu.title, menu.recipeSource)
+                                },
+                        ) {
+                            Text(text = recipeLinkLabel, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
 
                     // 냉장고에 있는 재료 (선택 주재료 강조 칩 포함)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1841,7 +1900,14 @@ internal fun RecommendedMenuCard(
                         )
                     }
 
-                    if (fridgeOnly) {
+                    if (catalogFallback) {
+                        // Phase 253: 초록 `추가 장보기 없이…` 상자 대신 — 양념·부재료는 확인하지 못한 메뉴다
+                        Text(
+                            text = MenuCatalogFallback.SEASONING_NOTE,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextSecondary,
+                        )
+                    } else if (fridgeOnly) {
                         Surface(shape = FreshKitchenShapes.Control, color = FreshKitchenColors.SafeBg) {
                             Row(
                                 modifier = Modifier
@@ -1964,8 +2030,6 @@ internal fun RecommendedMenuCard(
                     }
 
                     // Phase 143: 레시피·영상은 맨 아래
-                    // Phase 115: 열 수 있는(안전한) 주소일 때만 링크 행 표시
-                    val recipeLink = Phase115LinkPolicy.linkOrNull(menu.recipeUrl)
                     // Phase 214: 메뉴를 글로 공유(제목·시간·부족한 재료·레시피 주소)
                     val shareContext = LocalContext.current
                     TextButton(
@@ -1999,7 +2063,8 @@ internal fun RecommendedMenuCard(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    if (recipeLink != null) {
+                    // Phase 253: 대신 만든 메뉴는 위의 큰 버튼 하나만 보인다(두 번 보이지 않게)
+                    if (recipeLink != null && !catalogFallback) {
                         Row(
                             modifier = Modifier
                                 // Phase 94: 링크 행 터치 영역 48dp
@@ -2010,7 +2075,8 @@ internal fun RecommendedMenuCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "${menu.recipeSource} 보기",
+                                // Phase 253: 출처가 `… 검색`이면 `…에서 레시피 찾기`
+                                text = recipeLinkLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = FreshKitchenColors.Primary,
@@ -2052,7 +2118,8 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
         }
         "보유 $formatted${ing.fridgeUnit}"
     } else {
-        ing.requiredAmount
+        // Phase 253: 분량을 모를 때의 기본값(`적당량`)은 보이지 않는다
+        MenuCatalogFallback.visibleAmount(ing.requiredAmount)
     }
     val dDayText = ing.daysUntilExpiry?.let { d ->
         when {
@@ -2078,11 +2145,13 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
         )
     }
     val detailTexts: @Composable () -> Unit = {
-        Text(
-            text = qtyText,
-            style = MaterialTheme.typography.labelSmall,
-            color = FreshKitchenColors.TextSecondary,
-        )
+        if (qtyText != null) {
+            Text(
+                text = qtyText,
+                style = MaterialTheme.typography.labelSmall,
+                color = FreshKitchenColors.TextSecondary,
+            )
+        }
         if (dDayText != null) {
             Text(
                 text = dDayText,

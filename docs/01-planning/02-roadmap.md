@@ -3002,12 +3002,26 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 공통 표 `server/tests/fixtures/phase251_cases.json`(대체 메뉴 29건, 후보 13건, `in_catalog` 107건 등). 서버 SQLite 707·PostgreSQL 707(30개 추가)·clippy(1.101 포함), 워커 `pytest` 772개(32개 추가)·`ruff`. 재검토에서 무작위 냉장고 450가지로 대체 메뉴의 규칙 위반 0건 확인.
 - 한계: **실제 AI 호출로는 확인하지 못함.** 시간 감점 값은 표의 세 경우에 맞춘 것이라 여유가 1점씩. 실제 요리인데 재료 셋을 적은 이름만 나온 경우 일부(`베이컨 치즈 계란말이`)는 여전히 대체될 수 있음 — 실행 기록의 `unreal_dish.catalog_fallback` 빈도로 확인.
 
+### Phase 253: 입력칸·주요 버튼이 밀리거나 가려지는 곳, 대신 채운 메뉴의 표시 (Android)
+2026-12-31 장보기 입력칸 신고(Phase 248)와 같은 종류의 불편을 다른 화면에서 조사해 고침(여섯 번째 조사, 읽기 전용). 서버 변경 없음.
+- [x] **장보기: 방금 추가한 품목이 보이게** — Phase 248 에서 입력칸을 목록 밖에 고정한 뒤로, 새 품목(맨 위에 들어감)이 목록을 조금이라도 내린 상태에서는 보이는 범위 위에 추가될 수 있었음. 내가 한 추가(바로 추가·여러 개 추가의 각 단계·상세 입력의 새 품목·다시 사기 칩)가 끝나면 목록을 맨 위로. 다른 가족의 추가나 새로고침에는 움직이지 않음.
+  - 키보드가 떠 있어도 마지막 줄까지 올려 볼 수 있게(`imePadding`), 입력칸 아래 안내는 2줄까지, 큰 글씨에서는 안내문을 `살 것 입력`으로.
+- [x] **저장 버튼에 닿지 못하던 창**: 장보기 품목 수정·프로필·지역 창은 내용이 스크롤되고 저장 버튼은 아래에 고정. 초대·의견 창은 전체가 스크롤.
+- [x] **오늘 메뉴: 추천이 끝나면 결과가 있는 곳으로 스크롤**(탭에 다시 들어올 때는 움직이지 않음).
+- [x] **대신 채운 메뉴(Phase 251·252)의 표시**: 서버와 같은 세 가지 확인(`MenuCatalogFallback.isFallback`). `장보기 불필요`와 `추가 장보기 없이 지금 바로 만들 수 있어요` 대신 `양념과 부재료는 레시피에서 확인해 주세요`. 레시피 링크를 설명 바로 아래 큰 버튼 `만개의레시피에서 레시피 찾기`로(검색 링크는 모든 메뉴에서 `…에서 레시피 찾기`). 재료 칩에 `적당량`은 표시하지 않음. 화면 시안: Stitch `70689fe60c1f430480504a010aee39f4`.
+- [x] **냉장고: 고른 위치·검색어·필터가 탭을 오가거나 화면을 돌려도 유지**(가구가 바뀌면 초기화, 알림으로 연 `임박` 필터가 우선).
+- [x] **불러오기 전에 `비어 있어요`가 뜨던 것**: 첫 읽기 전에는 `불러오는 중이에요…`(냉장고·장보기).
+- [x] **스낵바가 키보드에 가려지던 것**: 키보드 위로.
+- [x] **테스트**: `testDebugUnitTest` 1252개(35개 추가 — 화면 테스트는 글자 크기 1배·2배), `lintDebug`. 스크롤 호출을 지우면 실패함을 확인.
+- 실기기 확인 필요: 스낵바·목록과 키보드 사이 간격, 큰 글씨에서 키보드가 뜬 창의 저장 버튼. 남음: 냉장고 화면의 검색·위치 칩을 위에 고정, 등록 화면의 품목명 칸 위치와 `계속 입력` 뒤 초점, 조건 창·수정 창의 주요 버튼 고정.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-31**: **Phase 253 구현** — 장보기에 방금 추가한 품목이 보이게, 저장 버튼에 닿지 못하던 창의 스크롤, 추천 완료 시 결과로 스크롤, 대신 채운 메뉴의 표시(레시피 찾기 버튼), 냉장고 필터 유지, 첫 읽기 전 안내, 스낵바를 키보드 위로. (`ShoppingListScreen.kt`, `TodayMenuScreen.kt`, `InventoryScreen.kt`, `FamilyAndSettingsScreen.kt`, `MainActivity.kt`, `Phase253Policies.kt`)
 - **2026-12-31**: **Phase 251 구현** — 모델이 낸 메뉴가 모두 지어낸 이름이면 실제 요리 목록의 후보로 대신 채움(`catalog_fallback`), 후보 순위(오래 걸리는 요리)·재료 이름 연결 다듬기, 설명형 이름 인정 넓힘. (`server/src/ai/dish_catalog.rs`, `menu_history.rs`, `agent.rs`, `dish_catalog.json`(양쪽), `legacy/fastapi-server/app/services/menu_graph.py`, `dish_catalog.py`)
 - **2026-12-31**: **Phase 250 구현** — 실제 요리 목록(`dish_catalog.json`, 381개)에서 냉장고에 맞는 후보를 뽑아(LangGraph 노드 `candidate_dishes`) 모델이 그 안에서 우선 고르게 함, 목록 요리 우선·실행 기록. (`server/src/ai/dish_catalog.rs`, `dish_catalog.json`(양쪽), `agent.rs`, `menu_history.rs`, `legacy/fastapi-server/app/services/dish_catalog.py`, `menu_graph.py`)
 - **2026-12-31**: **Phase 249 구현** — 실제로 없는 음식을 추천하지 않게: 지시문(실제 요리·평범한 이름·임박 재료는 어울릴 때만), 그대로 먹는 재료(`as_is`) 구분, 제목 검사 `unreal_dish` 와 다시 생성. (`server/src/ai/agent.rs`, `ingredient_match.rs`, `menu_history.rs`, `ingredient_rules.json`(양쪽), `legacy/fastapi-server/app/services/menu_graph.py`, `menu_agent.py`, `ingredient_match.py`)

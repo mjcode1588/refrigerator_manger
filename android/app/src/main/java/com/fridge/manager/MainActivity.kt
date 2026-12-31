@@ -27,6 +27,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import com.fridge.manager.ui.main.InitialListLoading
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -722,7 +729,14 @@ class MainActivity : ComponentActivity() {
                     if (stage == 0) {
                         Scaffold(
                             containerColor = FreshKitchenColors.SurfaceWhite,
-                            snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
+                            // Phase 253: 키보드가 올라와 있어도 알림이 그 위에 보이게 한다. 하단 바가 없는 화면은
+                            // Scaffold 가 알림을 탐색 표시줄만큼 이미 올리므로 그만큼은 소비하고 나머지만 더한다
+                            snackbarHost = {
+                                SnackbarHost(
+                                    snackbarHostState,
+                                    Modifier.consumeWindowInsets(WindowInsets.navigationBars).imePadding(),
+                                ) { AppSnackbar(it) }
+                            },
                         ) { innerPadding ->
                             LaunchConnectionGateScreen(
                                 // Phase 240: 시스템 바 여백은 Scaffold 가 준 값 하나만 쓴다(화면 안에서 따로 더하지 않는다)
@@ -743,7 +757,13 @@ class MainActivity : ComponentActivity() {
                     } else if (stage == 1) {
                         Scaffold(
                             containerColor = FreshKitchenColors.CanvasBackground,
-                            snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
+                            // Phase 253: 위와 같다(로그인·가입 입력 중 오류 알림이 키보드에 가려지지 않게)
+                            snackbarHost = {
+                                SnackbarHost(
+                                    snackbarHostState,
+                                    Modifier.consumeWindowInsets(WindowInsets.navigationBars).imePadding(),
+                                ) { AppSnackbar(it) }
+                            },
                         ) { padding ->
                             Box(Modifier.padding(padding)) {
                                 AuthOnboardingScreen(
@@ -789,11 +809,25 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
                         Box(Modifier.fillMaxSize()) {
+                        // Phase 253: 키보드가 올라와 있어도 알림이 그 위에 보이게 한다. Scaffold 가 알림을 하단 바
+                        // 높이만큼 이미 올리므로(창은 키보드에 맞춰 줄지 않고 하단 바는 키보드 뒤에 그대로 있다)
+                        // 그 높이는 소비하고 키보드의 나머지 높이만 더한다 — 두 번 올라가지 않는다
+                        var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+                        val snackbarDensity = LocalDensity.current
                         Scaffold(
                             containerColor = FreshKitchenColors.CanvasBackground,
-                            snackbarHost = { SnackbarHost(snackbarHostState) { AppSnackbar(it) } },
+                            snackbarHost = {
+                                SnackbarHost(
+                                    snackbarHostState,
+                                    Modifier
+                                        .consumeWindowInsets(
+                                            PaddingValues(bottom = with(snackbarDensity) { bottomBarHeightPx.toDp() }),
+                                        )
+                                        .imePadding(),
+                                ) { AppSnackbar(it) }
+                            },
                             bottomBar = {
-                                Column {
+                                Column(Modifier.onSizeChanged { bottomBarHeightPx = it.height }) {
                                     HorizontalDivider(thickness = 0.5.dp, color = FreshKitchenColors.BorderSubtle)
                                     NavigationBar(
                                         containerColor = FreshKitchenColors.SurfaceWhite,
@@ -1049,6 +1083,8 @@ class MainActivity : ComponentActivity() {
                                             flatLocations = flatLocations,
                                             items = activeItems,
                                             loadedItemIds = loadedItemIds,
+                                            // Phase 253: 읽기 전에는 `비어 있어요` 대신 `불러오는 중`
+                                            isInitialLoading = InitialListLoading.isLoading(householdId, loadedItemIds),
                                             expiringOnlyInitial = openExpiringRequest > 0,
                                             expiringOpenRequest = openExpiringRequest,
                                             isRefreshing = isRefreshing,
@@ -1108,6 +1144,8 @@ class MainActivity : ComponentActivity() {
                                             householdName = currentHousehold?.name ?: "우리집",
                                             items = shoppingItems,
                                             loadedItemIds = loadedShoppingIds,
+                                            // Phase 253: 읽기 전에는 `비어 있어요` 대신 `불러오는 중`
+                                            isInitialLoading = InitialListLoading.isLoading(householdId, loadedShoppingIds),
                                             categories = categories,
                                             flatLocations = flatLocations,
                                             isRefreshing = isShoppingRefreshing,

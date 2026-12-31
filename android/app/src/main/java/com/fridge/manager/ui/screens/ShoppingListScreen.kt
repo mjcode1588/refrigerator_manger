@@ -136,6 +136,15 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.fridge.manager.ui.components.InitialListLoadingRow
+import com.fridge.manager.ui.main.InitialListLoading
+import com.fridge.manager.ui.main.ShoppingOwnAddScroll
+import com.fridge.manager.ui.main.ShoppingQuickAddPlaceholder
+import kotlinx.coroutines.withTimeoutOrNull
 import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
@@ -201,8 +210,33 @@ fun ShoppingListScreen(
     registrationRecords: List<RegistrationRecord> = emptyList(),
     // Phase 231: 여러 이름을 이어서 추가하는 중에 가구가 바뀌면 멈추려고 받는다(새 가구에 남은 이름이 들어가지 않게)
     householdId: Long? = null,
+    // Phase 253: 이 가구의 목록을 아직 한 번도 읽지 않았으면 `비어 있어요` 대신 `불러오는 중` 을 보인다.
+    // ([loadedItemIds] 는 기본값이 `null` 이라 따로 받는다 — 기본값은 `다 읽음`)
+    isInitialLoading: Boolean = false,
 ) {
     val unpurchasedItems = remember(items) { items.filter { !it.isPurchased } }
+    // Phase 253: 내가 방금 추가한 품목이 보이게 목록을 맨 위로 올린다. 새 품목은 맨 앞에 들어가는데 키가 있는
+    // 지연 목록은 보이던 첫 칸을 붙잡아 둬 새 행이 화면 위쪽 밖에 생겼다(수정·다른 가족의 변경·새로고침은 그대로).
+    val listState = rememberLazyListState()
+    // (요청 번호, 새 행을 기다리는 시간, 저장 성공을 이미 확인했는지)
+    var ownAddRequest by remember { mutableStateOf(Triple(0, 0L, false)) }
+    fun noteOwnAdd(windowMs: Long, confirmed: Boolean) {
+        ownAddRequest = Triple(ownAddRequest.first + 1, windowMs, confirmed)
+    }
+    val currentUnpurchasedIds by rememberUpdatedState(remember(unpurchasedItems) { unpurchasedItems.map { it.id } })
+    LaunchedEffect(ownAddRequest.first) {
+        val (request, windowMs, confirmed) = ownAddRequest
+        if (request == 0) return@LaunchedEffect
+        if (confirmed) listState.requestScrollToItem(0)
+        // 저장 성공 알림이 목록 갱신보다 먼저 올 수 있어, 잠깐 동안 새 id 가 나타나면 다시 올린다
+        var known = currentUnpurchasedIds
+        withTimeoutOrNull(windowMs) {
+            snapshotFlow { currentUnpurchasedIds }.collect { ids ->
+                if (ShoppingOwnAddScroll.hasNewId(known, ids)) listState.requestScrollToItem(0)
+                known = ids
+            }
+        }
+    }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
     val pendingSyncCount = remember(items) { items.count { it.isPendingSync } }
     val defaultCategoryCode = remember(categories) {
@@ -302,6 +336,8 @@ fun ShoppingListScreen(
     ) { error ->
         // Phase 231: 여러 이름 추가 중 — 성공이면 방금 것을 빼고 다음 이름을 보내고, 실패면 멈춘다
         applyQuickAdd(QuickAddQueue.onResult(quickAdd, error == null, error, householdId))
+        // Phase 253: 추가에 성공할 때마다(여러 이름이면 하나씩) 방금 넣은 행이 보이게 올린다
+        if (error == null) noteOwnAdd(ShoppingOwnAddScroll.AFTER_SUCCESS_WINDOW_MS, confirmed = true)
     }
 
     fun submitQuickAdd() {
@@ -437,7 +473,8 @@ fun ShoppingListScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (quickInput.isEmpty()) {
                             Text(
-                                text = "$householdName 살 것을 입력하고 바로 추가...",
+                                // Phase 253: 큰 글씨에서는 긴 안내가 잘려 짧은 글로 바꾼다
+                                text = ShoppingQuickAddPlaceholder.text(householdName, LocalDensity.current.fontScale),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = FreshKitchenColors.TextMuted,
                                 maxLines = 1,
@@ -518,6 +555,9 @@ fun ShoppingListScreen(
                 Text(
                     text = alreadyHaveHint,
                     style = MaterialTheme.typography.bodySmall,
+                    // Phase 253: 고정된 입력 구역이 한없이 커지지 않게 두 줄까지만
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     color = FreshKitchenColors.TextSecondary,
                     modifier = Modifier
                         .padding(top = SectionGap)
@@ -534,6 +574,9 @@ fun ShoppingListScreen(
                 Text(
                     text = quickAddNotice.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
+                    // Phase 253: 고정된 입력 구역이 한없이 커지지 않게 두 줄까지만
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     color = FreshKitchenColors.TextSecondary,
                     modifier = Modifier
                         .padding(top = SectionGap)
@@ -549,6 +592,9 @@ fun ShoppingListScreen(
                 Text(
                     text = quickAddError.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
+                    // Phase 253: 고정된 입력 구역이 한없이 커지지 않게 두 줄까지만
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
                         .padding(top = SectionGap)
@@ -574,9 +620,13 @@ fun ShoppingListScreen(
         modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
-            .background(FreshKitchenColors.CanvasBackground),
+            .background(FreshKitchenColors.CanvasBackground)
+            // Phase 253: 키보드가 올라오면 목록만 그만큼 줄여 마지막 행까지 키보드 위로 올릴 수 있게 한다
+            // (위에 고정한 제목·입력칸은 움직이지 않는다. 하단 바 높이는 바깥에서 이미 소비해 겹쳐 더해지지 않음)
+            .imePadding(),
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp),
             // Phase 159: 행마다 한 칸이라 칸 사이 간격 대신 구역 첫 칸 위에 [SectionGap] 을 둔다
@@ -676,7 +726,11 @@ fun ShoppingListScreen(
                                     .clickable(
                                         role = Role.Button,
                                         onClickLabel = BuyAgainChips.CLICK_LABEL,
-                                    ) { onBuyAgain(entry) },
+                                    ) {
+                                        onBuyAgain(entry)
+                                        // Phase 253: 결과를 화면이 받지 않아, 누른 뒤 새 행이 생기면 올린다
+                                        noteOwnAdd(ShoppingOwnAddScroll.AFTER_TAP_WINDOW_MS, confirmed = false)
+                                    },
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 14.dp),
@@ -710,7 +764,12 @@ fun ShoppingListScreen(
         // 3. Pending Grouped Checklist
         // Phase 159: 최대 500개라 항목마다 지연 목록 한 칸(키 = 구역 접두어 + id). 첫·끝 행 모서리와 행 사이 구분선으로
         // 한 장의 카드처럼 보이게 하고, 체크 하나에 목록 전체를 다시 배치하지 않으며 톡백이 행마다 넘어간다.
-        if (items.isEmpty()) {
+        if (InitialListLoading.showPlaceholder(isInitialLoading, items.isEmpty())) {
+            // Phase 253: 아직 읽지 않았는데 `비어 있어요` 가 잠깐 보였다가 목록으로 바뀌지 않게 한다
+            item(key = "shopping-loading", contentType = ShoppingListKeys.CONTENT_TYPE_EMPTY) {
+                InitialListLoadingRow(modifier = Modifier.padding(top = SectionGap))
+            }
+        } else if (items.isEmpty()) {
             item(key = "shopping-empty", contentType = ShoppingListKeys.CONTENT_TYPE_EMPTY) {
                 Surface(
                     modifier = Modifier
@@ -912,6 +971,8 @@ fun ShoppingListScreen(
             },
             // Phase 113: 성공했을 때만 시트를 닫고, 실패하면 입력을 두고 시트 안에 이유를 보여 준다
             onSaved = {
+                // Phase 253: 새로 추가했을 때만 방금 넣은 행이 보이게 올린다(수정은 그 자리 그대로)
+                if (editingItem == null) noteOwnAdd(ShoppingOwnAddScroll.AFTER_SUCCESS_WINDOW_MS, confirmed = true)
                 showEditorSheet = false
                 editingItemId = null
             },
@@ -1272,6 +1333,14 @@ private fun ShoppingItemEditorBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // Phase 253: 입력칸만 스크롤하고 오류 문구와 저장 버튼은 아래에 고정한다
+            // (큰 글씨·키보드로 시트가 화면보다 길어지면 저장 버튼에 닿을 수 없었다)
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             Text(
                 text = if (initialItem == null) "장보기 품목 추가" else "장보기 품목 수정",
                 style = MaterialTheme.typography.titleMedium,
@@ -1381,6 +1450,7 @@ private fun ShoppingItemEditorBottomSheet(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            }
 
             saveError?.let { message ->
                 Text(
