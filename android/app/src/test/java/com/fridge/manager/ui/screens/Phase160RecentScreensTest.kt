@@ -463,7 +463,13 @@ class Phase160RecentScreensTest(private val fontScale: Float) {
         list.performScrollToNode(hasText("냉장고에 넣기"))
         rule.onNodeWithText("구매 완료 2").assertIsDisplayed()
         rule.onNode(hasText("냉장고에 넣기") and hasClickAction()).assertIsDisplayed()
-        assertFits("냉장고에 넣기", "구매 완료 2", "계란", "사과")
+        assertFits("냉장고에 넣기", "구매 완료 2")
+        // Phase 248: 제목과 바로 추가 칸이 목록 밖에 고정돼 목록이 보이는 높이가 줄었다 — 큰 글씨에서는 아래 행을
+        // 화면에 올린 뒤 확인한다(지연 목록은 보이는 행만 만든다)
+        listOf("계란", "사과").forEach { name ->
+            list.performScrollToNode(hasText(name) and isCheckbox)
+            assertFits(name)
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

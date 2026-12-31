@@ -337,30 +337,14 @@ fun ShoppingListScreen(
         }
     }
 
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
-        state = pullToRefreshState,
-        indicator = {
-            if (isRefreshing || pullToRefreshState.distanceFraction > 0.05f) {
-                PullToRefreshDefaults.Indicator(
-                    state = pullToRefreshState,
-                    isRefreshing = isRefreshing,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
-            }
-        },
+    // Phase 248: 제목·바로 추가 칸·그 안내는 목록 밖에 고정한다. 목록 안의 한 칸일 때는 위에 배너가 생기거나
+    // 목록을 내리면 입력칸이 밀려 내려가거나 화면 밖으로 나가, 이어서 등록하기 불편했다.
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(FreshKitchenColors.CanvasBackground),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 32.dp),
-            // Phase 159: 행마다 한 칸이라 칸 사이 간격 대신 구역 첫 칸 위에 [SectionGap] 을 둔다
-        ) {
-        // 1. Minimal Header (Title + Count + Actions)
-        item(key = "header") {
+        run {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -433,71 +417,8 @@ fun ShoppingListScreen(
                 }
             }
         }
-
-        if (headerStacked && purchasedItems.isNotEmpty()) {
-            item(key = "header-clear-purchased") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = { confirmClearPurchased = true }) {
-                        Text(
-                            text = "완료 비우기",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = FreshKitchenColors.TextSecondary,
-                        )
-                    }
-                }
-            }
-        }
-
-        // 1.5. Phase 46: 오프라인에서 한 체크가 아직 서버에 반영되지 않았을 때 안내 (냉장고 탭 동기화 배너와 같은 모양)
-        if (pendingSyncCount > 0) {
-            item(key = "pending-sync-banner") {
-                Surface(
-                    modifier = Modifier
-                        .padding(top = SectionGap)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = FreshKitchenColors.TodayBg,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CloudOff,
-                            contentDescription = null,
-                            tint = FreshKitchenColors.TodayText,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "체크 ${pendingSyncCount}건을 기기에 저장했어요. 연결되면 자동으로 반영됩니다.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FreshKitchenColors.TextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onRefresh) {
-                            Text(
-                                text = "지금 반영",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.Primary,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // 2. Inline 1-Second Quick-Add Bar
-        item(key = "quick-add") {
+        run {
             Surface(
                 modifier = Modifier
                     .padding(top = SectionGap)
@@ -579,6 +500,151 @@ fun ShoppingListScreen(
                 }
             }
         }
+        // Phase 208: 입력한 이름이 이미 장보기·냉장고에 있으면 알려 준다(추가는 그대로 할 수 있음)
+        // Phase 231: 여러 이름(구분자 있음)을 넣는 중이거나 이어서 추가하는 중에는 안내를 숨긴다(이미 있는 이름은 건너뜀)
+        val alreadyHaveHint = if (
+            quickAddError == null && !quickAddQueueRunning && !ShoppingMultiAdd.hasSeparator(quickInput)
+        ) {
+            ShoppingAlreadyHave.hint(
+                input = quickInput,
+                unpurchasedNames = unpurchasedItems.map { it.name },
+                inStock = activeItems.map { it.name to SameItemMatcher.candidateLabel(it) },
+            )
+        } else {
+            null
+        }
+        if (alreadyHaveHint != null) {
+            run {
+                Text(
+                    text = alreadyHaveHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextSecondary,
+                    modifier = Modifier
+                        .padding(top = SectionGap)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+
+        // Phase 231: 이미 있어 건너뛴 개수 안내
+        if (quickAddNotice != null) {
+            run {
+                Text(
+                    text = quickAddNotice.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextSecondary,
+                    modifier = Modifier
+                        .padding(top = SectionGap)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+
+        if (quickAddError != null) {
+            run {
+                Text(
+                    text = quickAddError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .padding(top = SectionGap)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = pullToRefreshState,
+        indicator = {
+            if (isRefreshing || pullToRefreshState.distanceFraction > 0.05f) {
+                PullToRefreshDefaults.Indicator(
+                    state = pullToRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
+        },
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .background(FreshKitchenColors.CanvasBackground),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            // Phase 159: 행마다 한 칸이라 칸 사이 간격 대신 구역 첫 칸 위에 [SectionGap] 을 둔다
+        ) {
+        // 1. Minimal Header (Title + Count + Actions)
+
+        if (headerStacked && purchasedItems.isNotEmpty()) {
+            item(key = "header-clear-purchased") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { confirmClearPurchased = true }) {
+                        Text(
+                            text = "완료 비우기",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = FreshKitchenColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1.5. Phase 46: 오프라인에서 한 체크가 아직 서버에 반영되지 않았을 때 안내 (냉장고 탭 동기화 배너와 같은 모양)
+        if (pendingSyncCount > 0) {
+            item(key = "pending-sync-banner") {
+                Surface(
+                    modifier = Modifier
+                        .padding(top = SectionGap)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = FreshKitchenColors.TodayBg,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = FreshKitchenColors.TodayText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "체크 ${pendingSyncCount}건을 기기에 저장했어요. 연결되면 자동으로 반영됩니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRefresh) {
+                            Text(
+                                text = "지금 반영",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = FreshKitchenColors.Primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
 
         // Phase 211: 최근 다 먹은 것 가운데 지금 냉장고에도 장보기에도 없는 것을 칩으로 보여 준다
         if (buyAgainChips.isNotEmpty()) {
@@ -640,64 +706,6 @@ fun ShoppingListScreen(
             }
         }
 
-        // Phase 208: 입력한 이름이 이미 장보기·냉장고에 있으면 알려 준다(추가는 그대로 할 수 있음)
-        // Phase 231: 여러 이름(구분자 있음)을 넣는 중이거나 이어서 추가하는 중에는 안내를 숨긴다(이미 있는 이름은 건너뜀)
-        val alreadyHaveHint = if (
-            quickAddError == null && !quickAddQueueRunning && !ShoppingMultiAdd.hasSeparator(quickInput)
-        ) {
-            ShoppingAlreadyHave.hint(
-                input = quickInput,
-                unpurchasedNames = unpurchasedItems.map { it.name },
-                inStock = activeItems.map { it.name to SameItemMatcher.candidateLabel(it) },
-            )
-        } else {
-            null
-        }
-        if (alreadyHaveHint != null) {
-            item(key = "quick-add-already-have") {
-                Text(
-                    text = alreadyHaveHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FreshKitchenColors.TextSecondary,
-                    modifier = Modifier
-                        .padding(top = SectionGap)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-        }
-
-        // Phase 231: 이미 있어 건너뛴 개수 안내
-        if (quickAddNotice != null) {
-            item(key = "quick-add-notice") {
-                Text(
-                    text = quickAddNotice.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FreshKitchenColors.TextSecondary,
-                    modifier = Modifier
-                        .padding(top = SectionGap)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-        }
-
-        if (quickAddError != null) {
-            item(key = "quick-add-error") {
-                Text(
-                    text = quickAddError.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .padding(top = SectionGap)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-        }
 
         // 3. Pending Grouped Checklist
         // Phase 159: 최대 500개라 항목마다 지연 목록 한 칸(키 = 구역 접두어 + id). 첫·끝 행 모서리와 행 사이 구분선으로
@@ -829,6 +837,7 @@ fun ShoppingListScreen(
                 )
             }
         }
+    }
     }
     }
 
