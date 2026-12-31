@@ -625,12 +625,21 @@ async fn llm_auth_error_and_no_fridge_only_menu_do_not_fall_back() {
         ),
     )
     .await;
-    let err = r.result.unwrap_err();
-    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
-    assert_eq!(err.status.as_u16(), 422);
+    // Phase 252: fast 로 대체하지 않는 것은 그대로다(LLM 호출 없음). 다만 냉장고(돼지고기 + 김치)로 만들 수
+    // 있는 실제 요리가 있으면 오류 대신 그 요리를 돌려준다. 만들 수 없으면 워커 오류 그대로
+    // (`phase252_no_menu_fallback.rs`).
+    let (out, model) = r.result.unwrap();
+    assert!(!out.menus.is_empty());
+    assert!(
+        out.menus
+            .iter()
+            .all(fridge_server::ai::dish_catalog::is_catalog_fallback_menu)
+    );
+    assert_eq!(model, fridge_server::ai::agent::CATALOG_FALLBACK_MODEL_NAME);
     assert!(r.fakes.openai.calls().is_empty());
 
-    // Rust 검증 후 냉장고 전용 메뉴가 없으면 ensure_fridge_only_menus → 422 (폴백 없음)
+    // Rust 검증 후 냉장고 전용 메뉴가 없으면 fast 로 대체하지 않는다(폴백 없음).
+    // Phase 252: 예전에는 여기서 422 였다 — 이제 만들 수 있는 실제 요리가 있으면 그것을 돌려준다
     let only_butter = AgentOutput::with_menus(
         "대한민국",
         vec![RecommendedMenu {
@@ -649,8 +658,15 @@ async fn llm_auth_error_and_no_fridge_only_menu_do_not_fall_back() {
         None,
     )
     .await;
-    let err = r.result.unwrap_err();
-    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
+    let (out, model) = r.result.unwrap();
+    assert_eq!(model, SYNTH_MODEL);
+    assert!(out.fridge_only);
+    assert!(!out.menus.is_empty());
+    assert!(
+        out.menus
+            .iter()
+            .all(fridge_server::ai::dish_catalog::is_catalog_fallback_menu)
+    );
     assert!(r.fakes.openai.calls().is_empty());
 }
 
@@ -1414,7 +1430,8 @@ async fn worker_zero_menus_falls_back_unless_fridge_only() {
             .any(|e| e.task_role == TASK_TIMEOUT_ESTIMATE)
     );
 
-    // 냉장고 전용: 대체하지 않고 기존 오류
+    // 냉장고 전용: fast 로 대체하지 않는다(LLM 호출 없음, 사용량은 워커 것 하나).
+    // Phase 252: 만들 수 있는 실제 요리가 있으면 기존 오류 대신 그 요리를 돌려준다
     let r = run_with(
         s,
         success(empty, spent(), vec![]),
@@ -1426,9 +1443,15 @@ async fn worker_zero_menus_falls_back_unless_fridge_only() {
         None,
     )
     .await;
-    let err = r.result.unwrap_err();
-    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
-    assert_eq!(err.status.as_u16(), 422);
+    let (out, model) = r.result.unwrap();
+    assert_eq!(model, SYNTH_MODEL);
+    assert!(out.fridge_only);
+    assert!(!out.menus.is_empty());
+    assert!(
+        out.menus
+            .iter()
+            .all(fridge_server::ai::dish_catalog::is_catalog_fallback_menu)
+    );
     assert!(r.fakes.openai.calls().is_empty());
     assert_eq!(r.store.snapshot().len(), 1);
 }

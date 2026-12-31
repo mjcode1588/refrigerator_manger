@@ -20,8 +20,8 @@ use crate::ai::dish_catalog::{
 use crate::ai::ingredient_match;
 use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
 use crate::ai::menu_history::{
-    MenuAlgorithmOptions, MenuHistory, apply_menu_algorithm_traced, menu_history_prompt_rules,
-    merge_avoid_ingredients, off_catalog_rank,
+    MenuAlgorithmOptions, MenuHistory, apply_menu_algorithm_traced, catalog_fallback_reason,
+    menu_history_prompt_rules, merge_avoid_ingredients, off_catalog_rank,
 };
 use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
@@ -2693,6 +2693,8 @@ pub const AI_AUTH_ERROR_CODE: &str = "AI_AUTH_ERROR";
 #[derive(Debug)]
 pub enum DeepAgentsFailure {
     /// 폴백하지 않고 그대로 실패 (LLM 인증 오류, NO_FRIDGE_ONLY_MENU_FOUND, 내부 오류).
+    /// Phase 252: NO_FRIDGE_ONLY_MENU_FOUND 는 호출한 쪽이 실제 요리 목록으로 대신 만들 수 있으면 그 결과를
+    /// 돌려주고, 없을 때만 이 오류를 그대로 돌려준다(`generate_menu_recommendation`).
     Fatal(AppError),
     /// 경고 로그 후 fast 파이프라인으로 폴백 (사유).
     Fallback(String),
@@ -2981,6 +2983,8 @@ pub async fn run_deepagents_via_worker(
     crate::ai::worker::cap_worker_output(&mut raw);
     // Phase 223: 워커가 메뉴 0개를 돌려주면(오류 아님) 일반 요청은 워커 오류처럼 fast 로 대체한다.
     // 사용량은 위에서 이미 기록·예약 해제했다. 냉장고 전용은 그대로 진행해 기존 422 로 끝난다.
+    // Phase 252: 이 규칙은 그대로 둔다 — fast 가 메뉴를 내면 그것이 낫다. fast 도 0개면(또는 냉장고 전용이
+    // 여기서 0개로 진행하면) `finish` 가 실제 요리 목록의 후보로 대신 만들고, 후보가 없을 때만 오류로 끝난다.
     if raw.menus.is_empty() && !input.request.fridge_only {
         ctx.trace
             .set_worker_fallback(FALLBACK_WORKER_NO_MENUS, None);
@@ -3075,6 +3079,9 @@ pub fn validate_for_storage(output: &AgentOutput, recommendation_id: Option<i64>
     }
 }
 
+/// Phase 252: 모델 결과 없이(워커가 메뉴 없음 오류를 준 뒤) 실제 요리 목록으로만 만든 추천의 `model_name`.
+pub const CATALOG_FALLBACK_MODEL_NAME: &str = "catalog-fallback";
+
 static DEEPAGENTS_NOTICE: std::sync::Once = std::sync::Once::new();
 
 /// Run stub, deepagents (Python worker) or fast (tiered routing) pipeline -> (verified_output, model_name).
@@ -3132,12 +3139,21 @@ pub async fn generate_menu_recommendation(
         let before_policy = verified.menus.len();
         let (verified, notices, unreal, catalog_fallback) =
             apply_menu_algorithm_traced(verified, &inventory, &household.history, &excluded, &algo);
-        ctx.trace
-            .set_policy_dropped(before_policy, verified.menus.len());
+        // Phase 252: 대신 만든 실행은 받은 메뉴가 모두 빠진 것이다(대신 만든 메뉴 수로 상쇄하지 않는다)
+        let after_policy = if catalog_fallback > 0 {
+            0
+        } else {
+            verified.menus.len()
+        };
+        ctx.trace.set_policy_dropped(before_policy, after_policy);
         // Phase 249: 실제로 없는 요리 이름으로 뺀 수·그대로 둔 수 (모든 경로: stub·워커·fast)
         ctx.trace.set_unreal_dish(unreal.dropped, unreal.kept);
         // Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 메뉴 수 (모든 경로)
-        ctx.trace.set_catalog_fallback(catalog_fallback);
+        // Phase 252: 메뉴가 하나도 없어 대신 만든 실행도 같다 — 사유 코드(`all_unreal`·`no_menu`)를 함께 남긴다
+        ctx.trace.set_catalog_fallback(
+            catalog_fallback,
+            catalog_fallback_reason(&unreal, catalog_fallback),
+        );
         // Phase 250: 돌려주는 메뉴 가운데 실제 요리 목록의 요리 수·목록 밖 요리 수 (모든 경로)
         let listed = verified
             .menus
@@ -3149,6 +3165,8 @@ pub async fn generate_menu_recommendation(
         for n in &notices {
             ctx.add_notice(n);
         }
+        // Phase 252: 여기까지 메뉴가 0개면 실제 요리 목록으로도 만들 수 없었다는 뜻 — 기존 오류 그대로
+        // (`NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND`, FAILED 로 기록, 일일 한도 미차감)
         ensure_fridge_only_menus(&verified, request)?;
         Ok(merge_notices(verified, &ctx.notices))
     };
@@ -3218,7 +3236,37 @@ pub async fn generate_menu_recommendation(
                 Ok((verified, model_name)) => {
                     return Ok((finish(verified, ctx)?, model_name));
                 }
-                Err(DeepAgentsFailure::Fatal(e)) => return Err(e),
+                Err(DeepAgentsFailure::Fatal(e)) => {
+                    // Phase 252: 워커가 냉장고 재료 전용 메뉴를 찾지 못했다고 답한 경우(422)도 메뉴 0개
+                    // 결과다. 실제 요리 목록의 후보로 만들 수 있으면 그것을 돌려주고, 없으면 워커 오류를
+                    // 그대로 돌려준다(코드·문구·details 변화 없음). 워커 사용량은 이미 기록·예약 해제됐다.
+                    if e.code == FRIDGE_ONLY_NO_MENU_CODE {
+                        ctx.trace.stage("verify_and_match");
+                        let empty = verify_and_match_output(
+                            &settings,
+                            &AgentOutput::with_menus(&resolved_region, vec![]),
+                            &inventory,
+                            &resolved_region,
+                            VerifyOptions {
+                                selected_item_ids: &request.selected_item_ids,
+                                exclude_ingredients: &excluded,
+                                fridge_only: request.fridge_only,
+                                prioritize_expiring: request.prioritize_expiring,
+                                verify_youtube: false,
+                                youtube: &*svc.youtube,
+                            },
+                        )
+                        .await;
+                        if let Ok(out) = finish(empty, ctx) {
+                            let model_name = ctx
+                                .synthesis_model
+                                .clone()
+                                .unwrap_or_else(|| CATALOG_FALLBACK_MODEL_NAME.to_string());
+                            return Ok((out, model_name));
+                        }
+                    }
+                    return Err(e);
+                }
                 Err(DeepAgentsFailure::Fallback(reason)) => {
                     tracing::warn!(
                         "DeepAgents worker pipeline failed ({reason}); falling back to fast structured pipeline"

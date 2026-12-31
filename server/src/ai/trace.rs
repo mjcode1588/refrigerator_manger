@@ -14,6 +14,11 @@
 //!
 //! Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 실행에는 `unreal_dish.catalog_fallback`(만든 수)이
 //! 생긴다([`RunTrace::set_catalog_fallback`]). 워커 요약에는 `fallback.catalog_fallback`(true)로 들어온다.
+//!
+//! Phase 252: 실제 요리 목록의 후보로 대신 만든 실행에는(사유와 관계없이) 선택 키
+//! `catalog_fallback {menus, reason}` 이 생긴다. `reason` 은 `all_unreal`(모두 실제로 없는 요리 이름 —
+//! `unreal_dish.catalog_fallback` 도 예전대로 남는다) 또는 `no_menu`(못 먹는 재료·조리 시간·검증·빈 모델
+//! 출력으로 메뉴 0개). 워커 요약에는 `fallback.catalog_fallback_reason`(같은 코드)으로 들어온다.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -144,6 +149,8 @@ struct TraceState {
     unreal_dish: (usize, usize),
     /// Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 메뉴 수
     catalog_fallback: usize,
+    /// Phase 252: 대신 만든 사유 코드(`all_unreal`·`no_menu`, 대신 만들지 않았으면 없음)
+    catalog_fallback_reason: Option<&'static str>,
     /// Phase 250: 실제 요리 목록에서 고른 후보 수 (이 서버가 고른 경로: fast. 워커는 자기 요약에 적는다)
     catalog_candidates: Option<usize>,
     /// Phase 250: 돌려준 메뉴 가운데 (목록의 요리 수, 목록 밖 요리 수)
@@ -224,6 +231,7 @@ impl RunTrace {
         s.dropped_policy = 0;
         s.unreal_dish = (0, 0);
         s.catalog_fallback = 0;
+        s.catalog_fallback_reason = None;
     }
 
     /// 재고 수: 가구의 활성 품목 전체, 기한이 지나 뺀 수, 사용자가 고른 품목 수.
@@ -263,8 +271,13 @@ impl RunTrace {
     /// Phase 251: 모델이 낸 메뉴가 모두 실제로 없는 요리 이름에 걸려, 실제 요리 목록의 후보로 대신 만든 메뉴 수.
     /// 0보다 클 때만 요약의 `unreal_dish` 에 `catalog_fallback`(수)이 생긴다. 워커 요약(`worker`)은 같은 일을
     /// `fallback.catalog_fallback`(true)로 적는다.
-    pub fn set_catalog_fallback(&self, n: usize) {
-        self.lock().catalog_fallback = n;
+    ///
+    /// Phase 252: `reason` 은 대신 만든 사유 코드(`all_unreal`·`no_menu`). 만든 수가 0보다 크면 요약에
+    /// `catalog_fallback {menus, reason}` 이 생긴다(걸린 메뉴가 없던 `no_menu` 실행에는 `unreal_dish` 가 없다).
+    pub fn set_catalog_fallback(&self, n: usize, reason: Option<&'static str>) {
+        let mut s = self.lock();
+        s.catalog_fallback = n;
+        s.catalog_fallback_reason = if n > 0 { reason } else { None };
     }
 
     /// Phase 250: 실제 요리 목록에서 고른 후보 수(fast 경로).
@@ -363,6 +376,16 @@ impl RunTrace {
                 unreal["catalog_fallback"] = json!(s.catalog_fallback);
             }
             o.insert("unreal_dish".into(), unreal);
+        }
+        // Phase 252: 선택 키(대신 만든 실행에만 있음) — 만든 수와 사유 코드
+        if s.catalog_fallback > 0 {
+            o.insert(
+                "catalog_fallback".into(),
+                json!({
+                    "menus": s.catalog_fallback,
+                    "reason": s.catalog_fallback_reason.map(sanitize_code),
+                }),
+            );
         }
         // Phase 250: 선택 키(정책 단계까지 간 실행에만 있음)
         if let Some((listed, unlisted)) = s.catalog_menus {

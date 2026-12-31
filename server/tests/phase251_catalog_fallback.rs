@@ -1056,9 +1056,12 @@ fn one_unflagged_menu_means_no_fallback() {
     assert!(notices.is_empty());
     assert_eq!((unreal, built), (UnrealStats::default(), 0));
 
-    // 메뉴가 하나도 없을 때(모델이 0개를 냈거나 다른 사유로 모두 빠짐)는 대신 만들지 않는다
-    let (out, notices, _, built) = policy(vec![], &inv, &[], false);
-    assert!(out.menus.is_empty() && notices.is_empty() && built == 0);
+    // Phase 252: 메뉴가 하나도 없을 때(모델이 0개를 냈거나 다른 사유로 모두 빠짐)도 대신 만든다
+    // (자세한 것은 `phase252_no_menu_fallback.rs`)
+    let (out, notices, unreal, built) = policy(vec![], &inv, &[], false);
+    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "두부김치"]);
+    assert_eq!(notices, [CATALOG_FALLBACK_NOTICE]);
+    assert_eq!((unreal, built), (UnrealStats::default(), 2));
 }
 
 #[test]

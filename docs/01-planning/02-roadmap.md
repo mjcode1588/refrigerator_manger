@@ -3015,12 +3015,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: `testDebugUnitTest` 1252개(35개 추가 — 화면 테스트는 글자 크기 1배·2배), `lintDebug`. 스크롤 호출을 지우면 실패함을 확인.
 - 실기기 확인 필요: 스낵바·목록과 키보드 사이 간격, 큰 글씨에서 키보드가 뜬 창의 저장 버튼. 남음: 냉장고 화면의 검색·위치 칩을 위에 고정, 등록 화면의 품목명 칸 위치와 `계속 입력` 뒤 초점, 조건 창·수정 창의 주요 버튼 고정.
 
+### Phase 252: 메뉴가 하나도 남지 않을 때도 실제 요리 목록으로 채우기, 실행 기록 요약 보기 (서버·AI 워커·운영)
+2026-12-31 Phase 251 의 대체는 "모델이 낸 메뉴가 모두 지어낸 이름일 때"만 동작. 메뉴가 하나도 남지 않는 다른 경우(모델이 빈 결과를 냄, 못 먹는 재료·조리 시간·`냉장고 재료만` 검증으로 모두 빠짐)는 여전히 `NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND` 오류였음. 머지 전 재검토("머지해도 안전").
+- [x] **빈 결과에도 목록 대체**: 최종 메뉴가 비면 같은 만들기 규칙(주재료가 모두 냉장고에 있음, 못 먹는 재료·매운 것·조리 시간·직접 고른 재료·싫어요 반영)으로 최대 2개를 만들고 같은 안내를 붙임. 만들 수 있는 것이 없으면 원래 오류 그대로. 서버의 모든 경로(fast·stub·워커 결과 재확인·워커의 `NO_FRIDGE_ONLY_MENU_FOUND` 422)와 워커 그래프 마지막 단계.
+  - 다른 오류는 대상이 아님(AI 미설정·인증 오류·한도 소진·시간 초과·업체 오류는 원래 코드 그대로 — 테스트로 고정). 워커가 0개를 내면 일반 요청은 지금처럼 fast 로 먼저 넘어가고, fast 도 비면 대체.
+  - 대체 결과는 성공으로 저장되고 하루 추천 횟수에 들어감(모든 경로에서 모델·워커 실행이 먼저 있었음). 지금까지 오류로 끝나 횟수가 들지 않던 `냉장고 재료만` 실패가 이제는 메뉴를 받고 횟수 하나를 씀.
+  - 실행 기록: 서버 `catalog_fallback {menus, reason: all_unreal|no_menu}`, 워커 `fallback.catalog_fallback_reason`.
+  - 검토만 하고 넣지 않음: AI 를 아예 쓸 수 없을 때(한도 소진·미설정)의 대체 — 한도 소진은 추천 기록을 만들기 전에 판단되고, 모델을 부르지 않은 결과가 하루 횟수를 쓰게 되며, 장애가 실패로 드러나지 않게 됨.
+- [x] **`scripts/fetch_menu_traces.py`**: Phase 245–252 의 기록 항목 표시(목록 요리 수 `cat 2/3`, `FALLBACK(no_menu)`, `unreal -2+1`, 다시 생성 `gen 2`, 가격 검색 건너뜀)와 `--summary`(상태·경로·평균 시간, 목록 대체 횟수와 이유, 목록 요리 비율, 지어낸 이름으로 뺀 횟수, 다시 생성 횟수) — 모델이 후보에서 고르는지를 운영에서 수치로 판단.
+- [x] **테스트**: 서버 SQLite 728·PostgreSQL 728(21개 추가)·clippy(1.101 포함), 워커 `pytest` 800개(28개 추가)·`ruff`, 스크립트 `pytest` 135개(8개 추가). 실제 AI 호출로는 확인 못 함.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2026-12-31**: **Phase 252 구현** — 최종 메뉴가 하나도 남지 않을 때도 실제 요리 목록으로 대신 채움(오류 대신 메뉴), 실행 기록 조회 스크립트에 새 항목과 `--summary`. (`server/src/ai/menu_history.rs`, `agent.rs`, `trace.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `scripts/fetch_menu_traces.py`)
 - **2026-12-31**: **Phase 253 구현** — 장보기에 방금 추가한 품목이 보이게, 저장 버튼에 닿지 못하던 창의 스크롤, 추천 완료 시 결과로 스크롤, 대신 채운 메뉴의 표시(레시피 찾기 버튼), 냉장고 필터 유지, 첫 읽기 전 안내, 스낵바를 키보드 위로. (`ShoppingListScreen.kt`, `TodayMenuScreen.kt`, `InventoryScreen.kt`, `FamilyAndSettingsScreen.kt`, `MainActivity.kt`, `Phase253Policies.kt`)
 - **2026-12-31**: **Phase 251 구현** — 모델이 낸 메뉴가 모두 지어낸 이름이면 실제 요리 목록의 후보로 대신 채움(`catalog_fallback`), 후보 순위(오래 걸리는 요리)·재료 이름 연결 다듬기, 설명형 이름 인정 넓힘. (`server/src/ai/dish_catalog.rs`, `menu_history.rs`, `agent.rs`, `dish_catalog.json`(양쪽), `legacy/fastapi-server/app/services/menu_graph.py`, `dish_catalog.py`)
 - **2026-12-31**: **Phase 250 구현** — 실제 요리 목록(`dish_catalog.json`, 381개)에서 냉장고에 맞는 후보를 뽑아(LangGraph 노드 `candidate_dishes`) 모델이 그 안에서 우선 고르게 함, 목록 요리 우선·실행 기록. (`server/src/ai/dish_catalog.rs`, `dish_catalog.json`(양쪽), `agent.rs`, `menu_history.rs`, `legacy/fastapi-server/app/services/dish_catalog.py`, `menu_graph.py`)

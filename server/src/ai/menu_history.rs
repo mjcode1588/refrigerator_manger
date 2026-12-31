@@ -40,6 +40,13 @@
 //!   냉장고에 있는 것)로 메뉴를 2개까지 만든다([`catalog_fallback`], LLM 호출 없음). 안내 문구
 //!   ([`crate::ai::dish_catalog::CATALOG_FALLBACK_NOTICE`])가 나가고 실행 요약에 `unreal_dish.catalog_fallback`
 //!   (만든 수)이 남는다. 만들 수 있는 후보가 없으면 Phase 249 그대로다.
+//!
+//! Phase 252 (메뉴가 하나도 없을 때도, 워커 `rerank` 노드와 같은 규칙):
+//! - 못 먹는 재료·조리 시간·검증으로 메뉴가 모두 빠졌거나 모델이 메뉴를 하나도 내지 않아 최종 메뉴가 0개가
+//!   될 때도 같은 방법([`catalog_fallback`])으로 실제 요리 목록의 후보에서 메뉴를 만든다(같은 안내 문구).
+//!   만들 수 있는 후보가 없으면 기존 `NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND` 오류 그대로다.
+//!   사유는 실행 요약 `catalog_fallback {menus, reason}` 에 남는다([`catalog_fallback_reason`]:
+//!   `all_unreal` = 모두 지어낸 이름, `no_menu` = 메뉴 0개).
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -498,6 +505,7 @@ pub fn apply_menu_algorithm_traced(
     // Phase 249: 실제로 없는 요리 이름(그대로 먹는 재료 + 조리법, 재료 3개 이상 나열)
     let (kept, unreal) = filter_unreal_menus(kept, inventory, &output.selected_item_ids);
     // Phase 251: 걸리지 않은 메뉴가 하나도 없으면 실제 요리 목록의 후보로 대신 만든다
+    // Phase 252: 메뉴가 하나도 남지 않았을 때(못 먹는 재료·조리 시간·검증·빈 모델 출력)도 같다
     let mut output = output;
     let (kept, unreal, fallback) =
         match catalog_fallback(&kept, &unreal, &output, inventory, history, excluded, opts) {
@@ -545,6 +553,9 @@ pub fn apply_menu_algorithm_traced(
 /// 후보가 없으면(사용자가 고른 재료를 쓰는 후보가 없을 때 포함) `None` — Phase 249 결과를 그대로 쓴다.
 /// 후보는 요청 조건(고른 재료·냉장고 재료 전용·조리 시간·못 먹는 재료·기록)으로 다시 고른다. 워커가 이미
 /// 대신 만든 메뉴는 걸리지 않으므로 여기서 다시 만들지 않는다.
+///
+/// Phase 252: 걸린 메뉴가 없어도 `kept` 가 비었으면(못 먹는 재료·조리 시간·검증으로 모두 빠졌거나 모델이
+/// 메뉴를 내지 않음) 같은 방법으로 만든다. 후보가 없으면 `None` — 호출한 쪽의 메뉴 0개 오류 그대로.
 pub fn catalog_fallback(
     kept: &[RecommendedMenu],
     unreal: &UnrealStats,
@@ -555,7 +566,10 @@ pub fn catalog_fallback(
     opts: &MenuAlgorithmOptions,
 ) -> Option<Vec<RecommendedMenu>> {
     use crate::ai::dish_catalog::{CandidateOptions, catalog_fallback_menus, dish_candidates};
-    if unreal.dropped + unreal.kept == 0 || kept.len() != unreal.kept {
+    // Phase 252: 메뉴가 하나도 남지 않았으면(걸린 메뉴가 없어도) 대신 만든다. 걸린 메뉴가 있었으면 Phase 251
+    // 그대로 — 걸리지 않은 메뉴가 하나라도 남았으면 만들지 않는다.
+    let all_unreal = unreal.dropped + unreal.kept > 0 && kept.len() == unreal.kept;
+    if !kept.is_empty() && !all_unreal {
         return None;
     }
     let candidates = dish_candidates(
@@ -582,11 +596,31 @@ pub fn catalog_fallback(
     }
     // 메뉴 이름(가구 재고 기반)은 로그에 남기지 않는다.
     tracing::info!(
-        "unreal dish: all {} menu(s) flagged; {} catalog menu(s) instead",
+        "catalog fallback ({}): {} menu(s) flagged, {} left; {} catalog menu(s) instead",
+        catalog_fallback_reason(unreal, built.len()).unwrap_or("-"),
         unreal.dropped + unreal.kept,
+        kept.len(),
         built.len()
     );
     Some(built)
+}
+
+/// Phase 252: 실제 요리 목록의 후보로 대신 만든 사유 코드(실행 요약 `catalog_fallback.reason`).
+pub const CATALOG_FALLBACK_REASON_ALL_UNREAL: &str = "all_unreal";
+pub const CATALOG_FALLBACK_REASON_NO_MENU: &str = "no_menu";
+
+/// Phase 252 (워커 `menu_graph.catalog_fallback_reason`): [`apply_menu_algorithm_traced`] 가 돌려준 걸린 수와
+/// 대신 만든 메뉴 수에서 사유 코드를 정한다. 대신 만들지 않았으면 `None`, 걸린 메뉴가 있었으면
+/// `all_unreal`(모두 실제로 없는 요리 이름), 없었으면 `no_menu`(다른 이유로 메뉴 0개).
+/// 실제로 없는 요리 이름 검사는 메뉴를 0개로 만들지 않으므로 두 경우는 겹치지 않는다.
+pub fn catalog_fallback_reason(unreal: &UnrealStats, built: usize) -> Option<&'static str> {
+    if built == 0 {
+        None
+    } else if unreal.dropped + unreal.kept > 0 {
+        Some(CATALOG_FALLBACK_REASON_ALL_UNREAL)
+    } else {
+        Some(CATALOG_FALLBACK_REASON_NO_MENU)
+    }
 }
 
 /// Phase 249: 실제로 없는 요리 이름으로 거른 결과 수.

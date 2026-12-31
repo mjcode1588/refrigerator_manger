@@ -1,0 +1,212 @@
+{
+ "_comment": "Phase 252: 메뉴가 하나도 없을 때 실제 요리 목록으로 대신 만들기 정답 표. Rust(server/tests/phase252_no_menu_fallback.rs)와 워커(legacy/fastapi-server/tests/test_phase252_worker.py)가 같은 파일을 읽는다. 냉장고·조건·기대 메뉴는 phase251_cases.json 의 fallback_cases 를 이름(fallback_case)으로 가리킨다 — 메뉴 내용은 그 표의 menus 와 글자 하나까지 같아야 한다. strings = 양쪽이 같아야 하는 코드. zero_menu_cases = {name, fallback_case, why(메뉴가 0개가 되는 이유: empty = 모델이 메뉴를 내지 않음, avoid = 못 먹는 재료로 모두 빠짐, cook_time = 조리 시간으로 모두 빠짐, fridge_only = 냉장고 재료 전용 검증으로 모두 빠짐), model(모델이 낸 메뉴: title, owned(보유 재료 이름), missing(부족 재료 이름), cook_minutes), titles(대신 만든 메뉴 제목, 정렬 — 비었으면 만들지 못함), reason(실행 요약 사유 코드 또는 null), error_code(만들지 못했을 때의 기존 오류 코드 또는 null)}.",
+ "strings": {
+  "reason_all_unreal": "all_unreal",
+  "reason_no_menu": "no_menu",
+  "no_menu_code": "NO_MENU_FOUND",
+  "fridge_only_code": "NO_FRIDGE_ONLY_MENU_FOUND"
+ },
+ "zero_menu_cases": [
+  {
+   "name": "empty_output_normal",
+   "fallback_case": "complaint_normal",
+   "why": "empty",
+   "model": [],
+   "titles": [
+    "돼지고기김치찌개",
+    "두부김치"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "empty_output_fridge_only",
+   "fallback_case": "complaint_fridge_only",
+   "why": "empty",
+   "model": [],
+   "titles": [
+    "돼지고기김치찌개",
+    "두부김치"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "empty_output_single_candidate_fridge_only",
+   "fallback_case": "single_candidate",
+   "why": "empty",
+   "model": [],
+   "titles": [
+    "알리오올리오"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "empty_output_selected_item_is_used",
+   "fallback_case": "complaint_selected_minari",
+   "why": "empty",
+   "model": [],
+   "titles": [
+    "미나리무침"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "all_dropped_by_avoid",
+   "fallback_case": "complaint_avoid_pork_and_spicy",
+   "why": "avoid",
+   "model": [
+    {
+     "title": "제육볶음",
+     "owned": [
+      "돼지고기",
+      "양파"
+     ],
+     "missing": [],
+     "cook_minutes": 25
+    },
+    {
+     "title": "돼지고기 수육",
+     "owned": [
+      "돼지고기",
+      "대파"
+     ],
+     "missing": [],
+     "cook_minutes": 60
+    }
+   ],
+   "titles": [
+    "된장국",
+    "토마토달걀볶음"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "all_dropped_by_avoided_optional_egg",
+   "fallback_case": "avoided_optional_egg_blocks_gimbap_even_with_egg_in_the_fridge",
+   "why": "avoid",
+   "model": [
+    {
+     "title": "계란말이",
+     "owned": [
+      "계란",
+      "당근"
+     ],
+     "missing": [],
+     "cook_minutes": 15
+    }
+   ],
+   "titles": [
+    "시금치나물",
+    "시금치된장국"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "all_dropped_by_cook_time",
+   "fallback_case": "complaint_within_15_minutes",
+   "why": "cook_time",
+   "model": [
+    {
+     "title": "순두부찌개",
+     "owned": [
+      "순두부",
+      "대파"
+     ],
+     "missing": [],
+     "cook_minutes": 60
+    },
+    {
+     "title": "두부조림",
+     "owned": [
+      "두부",
+      "양파"
+     ],
+     "missing": [],
+     "cook_minutes": 50
+    }
+   ],
+   "titles": [
+    "계란말이",
+    "미나리무침"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "all_dropped_by_fridge_only_verification",
+   "fallback_case": "complaint_fridge_only",
+   "why": "fridge_only",
+   "model": [
+    {
+     "title": "순두부찌개",
+     "owned": [
+      "순두부",
+      "대파"
+     ],
+     "missing": [
+      "바지락"
+     ],
+     "cook_minutes": 20
+    },
+    {
+     "title": "된장찌개",
+     "owned": [
+      "두부",
+      "양파"
+     ],
+     "missing": [
+      "애호박"
+     ],
+     "cook_minutes": 25
+    }
+   ],
+   "titles": [
+    "돼지고기김치찌개",
+    "두부김치"
+   ],
+   "reason": "no_menu",
+   "error_code": null
+  },
+  {
+   "name": "no_candidate_keeps_no_menu_found",
+   "fallback_case": "as_is_only_has_no_candidate",
+   "why": "empty",
+   "model": [],
+   "titles": [],
+   "reason": null,
+   "error_code": "NO_MENU_FOUND"
+  },
+  {
+   "name": "incomplete_candidates_keep_no_menu_found",
+   "fallback_case": "only_incomplete_candidates_rice_is_not_in_the_fridge",
+   "why": "empty",
+   "model": [],
+   "titles": [],
+   "reason": null,
+   "error_code": "NO_MENU_FOUND"
+  },
+  {
+   "name": "selected_item_without_candidate_keeps_no_menu_found",
+   "fallback_case": "complaint_selected_eat_as_is_has_no_candidate",
+   "why": "empty",
+   "model": [],
+   "titles": [],
+   "reason": null,
+   "error_code": "NO_MENU_FOUND"
+  },
+  {
+   "name": "only_disliked_candidate_keeps_fridge_only_error",
+   "fallback_case": "only_disliked_dish_means_no_fallback",
+   "why": "empty",
+   "model": [],
+   "titles": [],
+   "reason": null,
+   "error_code": "NO_FRIDGE_ONLY_MENU_FOUND"
+  }
+ ]
+}

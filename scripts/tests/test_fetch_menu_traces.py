@@ -77,6 +77,77 @@ ITEMS = [
 ]
 
 
+# ---- Phase 252: Phase 245~252 에서 생긴 키 (server/src/ai/trace.rs, 워커 menu_graph.build_trace) ----
+
+def _base_trace(pipeline, total_ms, returned, generated, **extra):
+    return {
+        "v": 1, "request_id": None, "pipeline": pipeline, "worker_fallback": None, "stages": [],
+        "total_ms": total_ms, "inventory_total": 12, "inventory_sent": 12, "expired_excluded": 0,
+        "selected_items": 0, "menus_generated": generated, "menus_returned": returned,
+        "dropped": {"cap": 0, "verification": 0, "policy": 0}, "llm_calls": 2, "search_calls": 1,
+        "worker": None, **extra,
+    }
+
+
+# fast: 메뉴 0개 → 실제 요리 목록으로 대신 만듦(no_menu), 가격 검색 건너뜀
+NO_MENU_TRACE = _base_trace(
+    "fast", 4000, 2, 3,
+    price_research_skipped="search_reserve",
+    catalog={"candidates": 12, "in_catalog": 2, "off_catalog": 0},
+    catalog_fallback={"menus": 2, "reason": "no_menu"},
+)
+# fast: 모두 지어낸 이름 → 대신 만듦(all_unreal)
+ALL_UNREAL_TRACE = _base_trace(
+    "fast", 6000, 2, 3,
+    unreal_dish={"dropped": 3, "kept": 0, "catalog_fallback": 2},
+    catalog={"candidates": 12, "in_catalog": 2, "off_catalog": 0},
+    catalog_fallback={"menus": 2, "reason": "all_unreal"},
+)
+# fast: 지어낸 메뉴 2개를 빼고 1개는 그대로 둠, 목록 밖 요리 1개
+UNREAL_TRACE = _base_trace(
+    "fast", 5000, 3, 5,
+    unreal_dish={"dropped": 2, "kept": 1},
+    catalog={"candidates": 9, "in_catalog": 2, "off_catalog": 1},
+)
+# 워커: 다시 만든 뒤 워커가 대신 만듦(Phase 252 워커 요약)
+WORKER_FALLBACK_TRACE = _base_trace(
+    "worker", 20000, 2, 2,
+    catalog={"candidates": None, "in_catalog": 2, "off_catalog": 0},
+    worker={
+        "nodes": [{"node": "generate", "ms": 9000}, {"node": "generate", "ms": 8000}],
+        "total_ms": 17500, "generations": 2, "menus": 2, "llm_calls": 4,
+        "rejections": {"unreal_dish": 6},
+        "dropped": {"avoid": 0, "cook_time": 0, "fridge_only": 0, "verification": 1, "unreal": 6},
+        "price_lookup": {"requested": 0, "found": 0, "sources": {}},
+        "fallback": {"regenerate_failed": False, "fallback_notice": False, "unreal_kept": 1,
+                     "catalog_fallback": True, "catalog_fallback_reason": "no_menu",
+                     "search_skipped": False},
+        "catalog": {"candidates": 12, "in_catalog": 2, "off_catalog": 0},
+        "route": {"tier": "deep", "decided_by": "rules"},
+        "research": {"recipe_cache_hit": False, "searches": 1},
+    },
+)
+# Phase 251 형식(사유 코드가 없던 때): 서버는 unreal_dish.catalog_fallback, 워커는 true 만
+OLD_SERVER_TRACE = _base_trace(
+    "fast", 3000, 2, 3, unreal_dish={"dropped": 3, "kept": 0, "catalog_fallback": 2})
+OLD_WORKER_TRACE = _base_trace(
+    "worker", 9000, 2, 2,
+    worker={"generations": 1, "menus": 2, "fallback": {"catalog_fallback": True}})
+
+P252_ITEMS = [
+    _item(210, trace=NO_MENU_TRACE),
+    _item(209, trace=ALL_UNREAL_TRACE),
+    _item(208, trace=UNREAL_TRACE),
+    _item(207, trace=WORKER_FALLBACK_TRACE),
+    _item(206, trace=OLD_SERVER_TRACE),
+    _item(205, trace=OLD_WORKER_TRACE),
+    _item(204, status="FAILED", trace=FALLBACK_TRACE, error_code="AI_TIMEOUT"),
+    _item(203, trace=None),
+    _item(202, trace={"pipeline": "fast", "catalog": "oops"}),
+    "not-an-object",
+]
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         srv = self.server
@@ -246,7 +317,8 @@ class FetchMenuTracesTest(unittest.TestCase):
         self.assertRegex(out, r"build_context\s+3ms")
         self.assertRegex(out, r"generate\s+1,200\.5ms")
         self.assertIn("워커 경로: tier=standard decided_by=rules limit=-", out)
-        self.assertIn('워커 기타: {"rejections": {"non_fridge": 1}}', out)
+        self.assertIn("워커 거절 사유: non_fridge 1", out)  # Phase 252: 아는 키가 됐다
+        self.assertNotIn("워커 기타", out)
         self.assertIn("빠진 메뉴: 개수상한 0 검증 1 정책 1", out)
         self.assertIn("기한 지나 제외 2", out)
         self.assertIn("요청 id: req-abc123", out)
@@ -264,6 +336,177 @@ class FetchMenuTracesTest(unittest.TestCase):
         _, detailed, _ = self.run_cli("--stages")
         self.assertNotIn("단계별 시간", plain)
         self.assertEqual(detailed.count("단계별 시간:"), 2)
+
+    # ------------------------------------------------------------ Phase 252: 새 키
+
+    def test_summary_line_markers_for_new_trace_keys(self):
+        self.forced = (200, P252_ITEMS)
+        code, out, err = self.run_cli()
+        self.assertEqual(code, 0, err)
+        lines = {line.split()[0]: line for line in out.splitlines()}
+        self.assertEqual(
+            lines["#210"],
+            "#210 2026-12-25 22:10 SUCCEEDED fast 4.0s menus 2/3 inv 12→12 llm 2 search 1"
+            " cat 2/2 FALLBACK(no_menu) price-skip",
+        )
+        self.assertTrue(lines["#209"].endswith(" cat 2/2 FALLBACK(all_unreal) unreal -3"))
+        self.assertTrue(lines["#208"].endswith(" cat 2/3 unreal -2+1"), lines["#208"])
+        self.assertNotIn("FALLBACK", lines["#208"])
+        # 워커가 대신 만든 실행: 워커 요약의 사유·걸린 수·생성 횟수
+        self.assertTrue(
+            lines["#207"].endswith(" cat 2/2 FALLBACK(no_menu) unreal -6+1 gen 2"), lines["#207"])
+        # 사유 코드가 없던 Phase 251 형식은 all_unreal 로 읽는다
+        self.assertTrue(lines["#206"].endswith(" FALLBACK(all_unreal) unreal -3"), lines["#206"])
+        self.assertTrue(lines["#205"].endswith(" FALLBACK(all_unreal)"), lines["#205"])
+        self.assertNotIn("gen ", lines["#205"])
+        # 표시가 없는 실행은 예전 줄 그대로, 형식이 어긋난 행은 원문
+        self.assertTrue(lines["#204"].endswith("search 0 err=AI_TIMEOUT"))
+        self.assertIn("요약 형식을 읽지 못했습니다", lines["#202"])
+        self.assertIn("#? 요약 형식을 읽지 못했습니다", out)
+
+    def test_detail_shows_new_server_keys(self):
+        self.forced = (200, _item(210, trace=NO_MENU_TRACE))
+        code, out, err = self.run_cli("--id", "210")
+        self.assertEqual(code, 0, err)
+        self.assertIn("  실제 요리 목록: 후보 12 · 돌려준 메뉴 중 목록의 요리 2 · 목록 밖 0", out)
+        self.assertIn("  목록으로 대신 만듦: 2개 · 사유 no_menu (쓸 메뉴가 하나도 없었음", out)
+        self.assertIn("  가격 검색 건너뜀: 사유 search_reserve", out)
+        self.assertNotIn("없는 요리 이름:", out)
+        self.assertNotIn("기타:", out)  # 새 키는 모두 아는 키다
+
+        self.forced = (200, _item(209, trace=ALL_UNREAL_TRACE))
+        _, out, _ = self.run_cli("--id", "209")
+        self.assertIn(
+            "  없는 요리 이름: 뺀 메뉴 3 · 그대로 둔 메뉴 0 · 목록으로 대신 만든 메뉴 2", out)
+        self.assertIn("  목록으로 대신 만듦: 2개 · 사유 all_unreal (모델이 낸 메뉴가 모두", out)
+        self.assertNotIn("가격 검색 건너뜀", out)
+
+        self.forced = (200, _item(208, trace=UNREAL_TRACE))
+        _, out, _ = self.run_cli("--id", "208")
+        self.assertIn("  없는 요리 이름: 뺀 메뉴 2 · 그대로 둔 메뉴 1\n", out)
+        self.assertNotIn("목록으로 대신 만듦", out)
+
+    def test_detail_shows_new_worker_keys(self):
+        self.forced = (200, _item(207, trace=WORKER_FALLBACK_TRACE))
+        code, out, err = self.run_cli("--id", "207")
+        self.assertEqual(code, 0, err)
+        self.assertIn("  실제 요리 목록: 후보 - · 돌려준 메뉴 중 목록의 요리 2 · 목록 밖 0", out)
+        self.assertIn("  목록으로 대신 만듦: 워커가 사유 no_menu (", out)
+        self.assertIn("  워커 실행: 생성 2 · 메뉴 2 · LLM 호출 4", out)
+        self.assertIn("  워커 거절 사유: unreal_dish 6", out)
+        self.assertIn(
+            "  워커 빠진 메뉴: avoid 0 cook_time 0 fridge_only 0 verification 1 unreal 6", out)
+        # 꺼진 표시는 빼고 켜진 것만
+        self.assertIn(
+            "  워커 대체·표시: unreal_kept=1 catalog_fallback catalog_fallback_reason=no_menu", out)
+        self.assertNotIn("regenerate_failed", out)
+        self.assertIn("  워커 요리 목록: 후보 12 · 목록의 요리 2 · 목록 밖 0", out)
+        # 아직 따로 보여주지 않는 워커 키는 버리지 않고 그대로
+        self.assertIn('워커 기타: {"price_lookup"', out)
+        self.assertIn('"research"', out)
+
+    def test_unknown_reason_and_odd_new_values_do_not_crash(self):
+        odd = [
+            _item(1, trace=_base_trace("fast", 1000, 1, 1,
+                                       catalog_fallback={"menus": 1, "reason": "future_reason"})),
+            _item(2, trace=_base_trace("fast", 1000, 1, 1, catalog_fallback={"menus": 1})),
+            _item(3, trace=_base_trace("fast", 1000, 1, 1, catalog_fallback={"menus": 0,
+                                                                              "reason": None})),
+            _item(4, trace=_base_trace("fast", 1000, 1, 1, unreal_dish={"dropped": "many"})),
+            _item(5, trace=_base_trace("fast", 1000, 1, 1, catalog={})),
+            _item(6, trace=_base_trace("worker", 1000, 1, 1, worker={"fallback": "x"})),
+            _item(7, trace=_base_trace("worker", 1000, 1, 1,
+                                       worker={"generations": 3, "rejections": {},
+                                               "fallback": {"catalog_fallback": False}})),
+        ]
+        self.forced = (200, odd)
+        code, out, err = self.run_cli("--stages")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Traceback", out + err)
+        lines = {line.split()[0]: line for line in out.splitlines() if line.startswith("#")}
+        self.assertTrue(lines["#1"].endswith(" FALLBACK(future_reason)"))
+        self.assertTrue(lines["#2"].endswith(" FALLBACK(?)"))
+        self.assertNotIn("FALLBACK", lines["#3"])
+        self.assertIn("요약 형식을 읽지 못했습니다", lines["#4"])
+        self.assertNotIn(" cat ", lines["#5"])
+        self.assertIn("요약 형식을 읽지 못했습니다", lines["#6"])
+        self.assertTrue(lines["#7"].endswith(" gen 3"))
+        self.assertIn("  목록으로 대신 만듦: 1개 · 사유 future_reason\n", out)
+
+    # ------------------------------------------------------------ Phase 252: --summary
+
+    def test_summary_aggregates_fetched_rows(self):
+        self.forced = (200, P252_ITEMS)
+        code, out, err = self.run_cli("--summary", "--limit", "50")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.server.requests[-1][0].endswith("traces?limit=50"))
+        self.assertEqual(out.splitlines(), [
+            "== 추천 10건 요약 (실행 요약이 있는 것 7건) ==",
+            "상태: SUCCEEDED 7 · FAILED 1",
+            "경로: fast 5 · worker 2 (워커→fast 대체 1건)",
+            # (4000+6000+5000+20000+3000+9000+900) / 7
+            "평균 걸린 시간: 6.8s (7건)",
+            "실제 요리 목록으로 대신 만든 추천: 5건 (all_unreal 3 · no_menu 2)",
+            "돌려준 메뉴: 목록의 요리 8 · 목록 밖 1 (목록의 요리 89%, 4건)",
+            "없는 요리 이름으로 메뉴를 뺀 추천: 4건 (메뉴 14개, 그대로 둔 메뉴 2개)",
+            "다시 만든 추천(워커 생성 2회 이상): 1건 (워커 요약이 있는 것 2건)",
+            "가격 검색을 건너뛴 추천: 1건",
+            "오류 코드: AI_TIMEOUT 1",
+            "실행 요약이 없는 추천: 1건",
+            "형식을 읽지 못한 행: 2건 (--json 으로 원문 확인)",
+        ])
+        self.assertNotIn("#210", out)  # 요약만 보여준다
+
+    def test_summary_json_and_failed_only(self):
+        self.forced = (200, P252_ITEMS)
+        code, out, err = self.run_cli("--summary", "--json")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["rows"], 10)
+        self.assertEqual(data["status"], {"SUCCEEDED": 7, "FAILED": 1})
+        self.assertEqual(data["pipeline"], {"fast": 5, "worker": 2})
+        self.assertEqual(data["catalog_fallback"],
+                         {"rows": 5, "by_reason": {"no_menu": 2, "all_unreal": 3}})
+        self.assertEqual(data["menus"], {"in_catalog": 8, "off_catalog": 1, "rows": 4})
+        self.assertEqual(data["unreal_dish"], {"rows": 4, "menus": 14, "kept": 2})
+        self.assertEqual((data["regenerated"], data["worker_rows"]), (1, 2))
+        self.assertEqual(data["price_research_skipped"], 1)
+        self.assertEqual((data["no_trace"], data["unreadable"]), (1, 2))
+        self.assertEqual(data["avg_total_ms"], 6842.9)
+
+        code, out, _ = self.run_cli("--summary", "--failed-only")
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        # 읽지 못한 행(문자열)은 숨기지 않으므로 실패 쪽에 든다
+        self.assertEqual(lines[0], "== 추천 2건 요약 (실행 요약이 있는 것 1건) ==")
+        self.assertIn("상태: FAILED 1", lines)
+        self.assertIn("실제 요리 목록으로 대신 만든 추천: 0건", lines)
+        self.assertEqual(lines[-1], "-- 최근 10건 중 실패·오류 2건만 모았습니다")
+
+    def test_summary_of_empty_and_old_rows(self):
+        self.forced = (200, [])
+        code, out, err = self.run_cli("--summary")
+        self.assertEqual(code, 0, err)
+        self.assertIn("== 추천 0건 요약 (실행 요약이 있는 것 0건) ==", out)
+        self.assertIn("상태: 없음", out)
+        self.assertIn("평균 걸린 시간: -", out)
+        self.assertIn("돌려준 메뉴: 목록의 요리 0 · 목록 밖 0\n", out)
+        # Phase 245 이전 형식(새 키가 하나도 없음)도 그대로 센다
+        self.forced = None
+        code, out, err = self.run_cli("--summary")
+        self.assertEqual(code, 0, err)
+        self.assertIn("== 추천 4건 요약 (실행 요약이 있는 것 2건) ==", out)
+        self.assertIn("경로: fast 1 · worker 1 (워커→fast 대체 1건)", out)
+        self.assertIn("평균 걸린 시간: 9.7s (2건)", out)
+        self.assertIn("실제 요리 목록으로 대신 만든 추천: 0건", out)
+        self.assertIn("형식을 읽지 못한 행: 1건", out)
+
+    def test_summary_cannot_be_combined_with_id(self):
+        sent = len(self.server.requests)
+        code, out, err = self.run_cli("--summary", "--id", "123")
+        self.assertEqual(code, 1)
+        self.assertIn("--summary 는 목록에만", err)
+        self.assertEqual(len(self.server.requests), sent)
 
     # ------------------------------------------------------------ JSON
 

@@ -84,6 +84,14 @@ Phase 251 (지어낸 메뉴만 남지 않게, Rust `dish_catalog.rs`·`menu_hist
   나가고, 실행 요약에 `fallback.catalog_fallback`(true)이 생긴다. 만들 수 있는 후보가 없으면
   Phase 249 그대로(걸린 메뉴를 되살린다). 못 먹는 재료가 부재료에라도 걸리는 요리·`별로예요`를
   준 메뉴는 만들지 않고, 이유 줄에 `냉장고 재료만`을 쓰지 않으며, 안내 문구는 맨 앞에 둔다.
+
+Phase 252 (메뉴가 하나도 없을 때도, Rust `menu_history.rs` `catalog_fallback` 과 같은 규칙):
+- `rerank`: 걸린 메뉴가 없어도 쓸 메뉴가 하나도 없으면(못 먹는 재료·조리 시간·냉장고 재료 전용
+  검증으로 모두 빠졌거나, 다시 만든 뒤에도 모델이 메뉴를 내지 않음) 같은 방법으로 실제 요리
+  목록의 후보에서 메뉴를 만든다(같은 안내 문구). 만들 수 있는 후보가 없으면 예전처럼 메뉴 0개로
+  끝난다(워커는 냉장고 재료 전용이면 422, 아니면 빈 결과 → Rust 가 fast 로 대체).
+- 실행 요약: 대신 만든 실행에 `fallback.catalog_fallback_reason` — `all_unreal`(모두 실제로 없는
+  요리 이름) 또는 `no_menu`(메뉴 0개).
 """
 
 from __future__ import annotations
@@ -225,6 +233,8 @@ class MenuGraphState(TypedDict, total=False):
     unreal_kept: int
     # Phase 251: 실제 요리 목록의 후보로 대신 만든 메뉴 수(모두 걸렸을 때만 0보다 크다)
     catalog_fallback: int
+    # Phase 252: 대신 만든 사유 코드(`all_unreal`·`no_menu`, 대신 만들지 않았으면 None)
+    catalog_fallback_reason: str | None
     # Phase 164: 최근 60일 `별로예요` 메뉴, 최근 180일 `좋아요` 메뉴 종류 수 (워커 요청)
     disliked_menus: list[str]
     liked_dish_types: dict[str, int]
@@ -1957,6 +1967,20 @@ def catalog_fallback_menus(
     return picked
 
 
+# Phase 252: 실제 요리 목록의 후보로 대신 만든 사유 코드 (Rust `CATALOG_FALLBACK_REASON_*`)
+CATALOG_FALLBACK_REASON_ALL_UNREAL = "all_unreal"
+CATALOG_FALLBACK_REASON_NO_MENU = "no_menu"
+CATALOG_FALLBACK_REASONS = (CATALOG_FALLBACK_REASON_ALL_UNREAL, CATALOG_FALLBACK_REASON_NO_MENU)
+
+
+def catalog_fallback_reason(flagged: int, built: int) -> str | None:
+    """Phase 252 (Rust `catalog_fallback_reason`): 대신 만든 사유 코드. 만들지 않았으면 None,
+    실제로 없는 요리 이름에 걸린 메뉴가 있었으면 `all_unreal`, 없었으면 `no_menu`."""
+    if built <= 0:
+        return None
+    return CATALOG_FALLBACK_REASON_ALL_UNREAL if flagged > 0 else CATALOG_FALLBACK_REASON_NO_MENU
+
+
 def policy_filter(
     candidates: list[dict[str, Any]],
     inventory: list[dict[str, Any]],
@@ -2370,7 +2394,8 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     있었던 실행에만 dropped.unreal(그 사유로 걸린 수)·fallback.unreal_kept(다른 메뉴가 모자라
     되살린 수)가 생긴다.
     Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 실행에만 fallback.catalog_fallback
-    (true)이 생긴다."""
+    (true)이 생긴다.
+    Phase 252: 그 실행에 fallback.catalog_fallback_reason(`all_unreal`·`no_menu`)도 생긴다."""
     meta = state.get("trace_meta") or {}
     nodes = [
         {"node": str(n.get("node"))[:40], "ms": _trace_int(n.get("ms"))}
@@ -2423,6 +2448,10 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     # `menus`·`catalog.in_catalog` 에 있다)
     if _trace_int(state.get("catalog_fallback")):
         trace["fallback"]["catalog_fallback"] = True
+        # Phase 252: 대신 만든 사유 코드(정해진 두 값만)
+        reason = _trace_code(state.get("catalog_fallback_reason"), CATALOG_FALLBACK_REASONS)
+        if reason:
+            trace["fallback"]["catalog_fallback_reason"] = reason
     # Phase 250: 실제 요리 목록 — 후보 수와, 돌려준 메뉴 가운데 목록의 요리·목록 밖 요리 수
     kept_menus = list(state.get("kept_menus") or [])
     in_catalog = sum(
@@ -2597,6 +2626,7 @@ def compile_menu_graph(
             "unreal_held": [],
             "unreal_kept": 0,
             "catalog_fallback": 0,
+            "catalog_fallback_reason": None,
             "route": state.get("route"),
         }
 
@@ -2814,8 +2844,11 @@ def compile_menu_graph(
         # Phase 251: 걸리지 않은 메뉴가 하나도 없으면(모두 실제로 없는 요리 이름), 지어낸 메뉴를
         # 되살리는 대신 실제 요리 목록의 후보(주재료가 모두 있는 것)로 메뉴를 만든다. LLM 호출 없음.
         # 만들 수 있는 후보가 없을 때만 예전처럼 되살린다. 실패해도 추천은 그대로 진행한다.
+        # Phase 252: 걸린 메뉴가 없어도 쓸 메뉴가 하나도 없으면(못 먹는 재료·조리 시간·냉장고 재료
+        # 전용 검증으로 모두 빠졌거나 모델이 메뉴를 내지 않음) 같은 방법으로 만든다. 후보가 없으면
+        # 예전처럼 메뉴 0개로 끝난다.
         catalog_menus: list[RecommendedMenu] = []
-        if not kept and held:
+        if not kept:
             try:
                 catalog_menus = catalog_fallback_menus(
                     list(state.get("dish_candidates") or []),
@@ -2830,8 +2863,10 @@ def compile_menu_graph(
                 logger.warning("catalog fallback skipped (%s)", type(exc).__name__)
         if catalog_menus:
             # 메뉴 이름(가구 재고 기반)은 로그에 남기지 않는다
+            reason = catalog_fallback_reason(len(held), len(catalog_menus))
             logger.info(
-                "unreal dish: all %d menu(s) flagged; %d catalog menu(s) instead",
+                "catalog fallback (%s): %d menu(s) flagged; %d catalog menu(s) instead",
+                reason,
                 len(held),
                 len(catalog_menus),
             )
@@ -2844,7 +2879,11 @@ def compile_menu_graph(
                 CATALOG_FALLBACK_NOTICE,
                 *(n for n in state.get("notices") or [] if n != CATALOG_FALLBACK_NOTICE),
             ]
-            update = {"catalog_fallback": len(catalog_menus), "notices": notices}
+            update = {
+                "catalog_fallback": len(catalog_menus),
+                "catalog_fallback_reason": reason,
+                "notices": notices,
+            }
         else:
             restored = restore_unreal_held(held, kept)
             unreal_kept = len(restored)

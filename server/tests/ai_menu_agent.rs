@@ -1341,8 +1341,27 @@ async fn fast_pipeline_fridge_only_no_menu_raises_422_once() {
         fridge_only: true,
         ..Default::default()
     };
+    // Phase 252: 실제 요리 목록으로도 만들 수 없는 냉장고(그대로 먹는 재료뿐)에서만 기존 422 가 난다
+    let no_candidate = vec![item(201, "샤인머스켓", "FRESH", "송이", Some(3))];
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
     let err = generate(
+        &svc,
+        &s,
+        &household("서울", None),
+        &no_candidate,
+        &req,
+        None,
+        &mut ctx,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
+    assert_eq!(fakes.openai.calls().len(), 1);
+
+    // Phase 252: 만들 수 있는 요리가 있으면(돼지고기 + 김치) 오류 대신 실제 요리 목록의 요리를 돌려준다.
+    // LLM 호출은 늘지 않는다
+    let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
+    let (out, _) = generate(
         &svc,
         &s,
         &household("서울", None),
@@ -1352,9 +1371,17 @@ async fn fast_pipeline_fridge_only_no_menu_raises_422_once() {
         &mut ctx,
     )
     .await
-    .unwrap_err();
-    assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
-    assert_eq!(fakes.openai.calls().len(), 1);
+    .unwrap();
+    assert!(!out.menus.is_empty() && out.fridge_only);
+    for m in &out.menus {
+        assert!(fridge_server::ai::dish_catalog::is_catalog_fallback_menu(m));
+        assert!(m.missing_ingredients.is_empty());
+    }
+    assert_eq!(
+        out.fallback_notice.as_deref(),
+        Some(fridge_server::ai::dish_catalog::CATALOG_FALLBACK_NOTICE)
+    );
+    assert_eq!(fakes.openai.calls().len(), 2);
 }
 
 #[tokio::test]
@@ -1978,6 +2005,7 @@ async fn synthesis_timeout_records_reservation_estimate() {
 }
 
 /// Phase 115: 일반 요청의 최종 메뉴가 0개면 NO_MENU_FOUND(422)로 실패하고, 사용량은 그대로 기록한다.
+/// Phase 252: 실제 요리 목록으로 만들 수 있으면 오류 대신 그 요리를 돌려준다(사용량 기록은 같다).
 #[tokio::test]
 async fn fast_pipeline_empty_menus_raise_no_menu_found_and_record_usage() {
     let s = fast_live_settings(|_| {});
@@ -1985,11 +2013,13 @@ async fn fast_pipeline_empty_menus_raise_no_menu_found_and_record_usage() {
     let svc = fakes.services(s.clone());
     let store = Arc::new(MemoryUsageStore::default());
     let mut ctx = ctx_for(&s, store.clone(), None);
+    // 그대로 먹는 재료뿐: 만들 수 있는 요리가 없다 → 기존 오류
+    let no_candidate = vec![item(201, "샤인머스켓", "FRESH", "송이", Some(3))];
     let err = generate(
         &svc,
         &s,
         &household("서울", None),
-        &pipeline_items(),
+        &no_candidate,
         &MenuRecommendationRequest::default(),
         None,
         &mut ctx,
@@ -2000,6 +2030,29 @@ async fn fast_pipeline_empty_menus_raise_no_menu_found_and_record_usage() {
     assert_eq!(err.status.as_u16(), 422);
     assert_eq!(err.details["quota_consumed"], false);
     assert_eq!(fakes.openai.calls().len(), 1);
+    assert!(!store.snapshot().is_empty(), "usage must still be recorded");
+
+    // 돼지고기 + 김치: 실제 요리 목록의 요리로 대신 만든다. 모델 호출 사용량은 그대로 기록된다
+    let store = Arc::new(MemoryUsageStore::default());
+    let mut ctx = ctx_for(&s, store.clone(), None);
+    let (out, _) = generate(
+        &svc,
+        &s,
+        &household("서울", None),
+        &pipeline_items(),
+        &MenuRecommendationRequest::default(),
+        None,
+        &mut ctx,
+    )
+    .await
+    .unwrap();
+    assert!(!out.menus.is_empty());
+    assert!(
+        out.menus
+            .iter()
+            .all(fridge_server::ai::dish_catalog::is_catalog_fallback_menu)
+    );
+    assert_eq!(fakes.openai.calls().len(), 2);
     assert!(!store.snapshot().is_empty(), "usage must still be recorded");
 }
 

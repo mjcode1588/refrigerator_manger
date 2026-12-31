@@ -370,6 +370,7 @@ bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull post
 python scripts/fetch_menu_traces.py                # 최근 20건
 python scripts/fetch_menu_traces.py --failed-only  # 실패·오류만
 python scripts/fetch_menu_traces.py --id 123       # 한 건 상세(단계별 시간)
+python scripts/fetch_menu_traces.py --limit 50 --summary  # 최근 50건 요약(목록 요리 비율, 대체·다시 생성 횟수)
 ```
 
 키는 진단 수신함과 같습니다(`FRIDGE_INBOX_KEY` 또는 `diagnostics_local/.env.local`). Phase 242 배포 이전의 추천은 `기록 없음`으로 나옵니다.
@@ -505,6 +506,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-31 | **Phase 252** — 6.16 에 `--summary`(최근 추천 요약: 목록 요리 비율, 목록 대체·다시 생성 횟수) | `scripts/fetch_menu_traces.py` |
 | 2026-12-26 | **Phase 245** — `AI_PRICE_SEARCH_RESERVE`(기본 8, 0 이면 끔): 오늘 남은 웹검색 횟수가 이보다 적으면 가격 검색을 건너뛰고 레시피 검색에 남김 | `server/src/ai/agent.rs`, `server/.env.example` |
 | 2026-12-26 | **Phase 244** — 6.16 AI 추천 실행 기록 보기(`scripts/fetch_menu_traces.py`) | `scripts/fetch_menu_traces.py` |
 | 2026-12-25 | **Phase 241** — `DB_STATEMENT_TIMEOUT_MS`(30000)·`DB_LOCK_TIMEOUT_MS`(10000)·`DB_IDLE_IN_TX_TIMEOUT_MS`(60000): PostgreSQL 대기 제한(0 이하면 끔), `SLOW_REQUEST_LOG_MS`(1500): 느린 요청 기록 기준. 로그 줄 앞에 `req{id=… route=…}` 가 붙음 | `server/src/db/mod.rs`, `server/src/lib.rs`, `server/.env.example` |
