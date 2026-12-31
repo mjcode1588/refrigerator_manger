@@ -138,6 +138,40 @@ def _prefix_ok(dish: Dish, word: str) -> bool:
     )
 
 
+# Phase 251: 꾸밈 낱말을 넓게 볼 때(`in_catalog` 둘째 바퀴) 바탕 요리 앞에 붙을 수 있는 낱말 수
+IN_CATALOG_VARIANT_MAX_WORDS = 3
+
+
+def _dish_uses(dish: Dish, word: str) -> bool:
+    """낱말이 그 요리의 주재료·부재료(와 `alternatives`)에 맞는지."""
+    return any(
+        im.match_score(name, word) is not None
+        for ingredient in (*dish.main, *dish.optional)
+        for name in ingredient_names(ingredient)
+    )
+
+
+def _variant_prefix_ok(dish: Dish, word: str) -> bool:
+    """Phase 251 (Rust `variant_prefix_ok`): `_prefix_ok` 를 넓힌 것 — 그 요리의 주재료·부재료가
+    아니어도, **같은 요리의 다른 종류**(제목이 그 요리 이름으로 끝나는 목록의 요리: 볶음밥 ←
+    김치볶음밥·참치볶음밥, 또는 같은 묶음 `family`: 된장국 ← 된장찌개)에 쓰는 재료면 된다.
+    그대로 먹는 재료(과일·간식·음료)는 안 된다. 목록의 다른 요리에만 쓰는 재료(`토마토`
+    된장국, `치즈` 미역국)는 여전히 안 된다."""
+    if _prefix_ok(dish, word):
+        return True
+    if not word or im.is_eat_as_is(word):
+        return False
+    return any(
+        _dish_uses(other, word)
+        for other in catalog().dishes
+        if other is not dish
+        and (
+            other.key.endswith(dish.key)
+            or (dish.family is not None and other.family == dish.family)
+        )
+    )
+
+
 def in_catalog(title: str | None) -> str | None:
     """Phase 250 (Rust `in_catalog`): 메뉴 제목이 목록의 요리면 그 바탕 요리 이름, 아니면 None.
 
@@ -147,22 +181,35 @@ def in_catalog(title: str | None) -> str | None:
     낱말이어야 한다 — 꾸밈말, 기본 양념, **그 요리의** 주재료·부재료
     (`참치 두부 김치찌개` → 김치찌개). 그 요리에 넣지 않는 재료를
     앞에 붙인 제목(`미나리 순두부 달걀찜`)은 목록의 요리가 아니다. k 는 작은 것부터, (가)를
-    (나)보다 먼저, (나)는 긴 이름부터 본다."""
+    (나)보다 먼저, (나)는 긴 이름부터 본다.
+
+    Phase 251: 위에서 찾지 못하면 한 바퀴 더 돈다 — 앞에 붙은 낱말(붙여 쓴 말 포함
+    `IN_CATALOG_VARIANT_MAX_WORDS`개까지)이 같은 요리의 다른 종류에 쓰는 재료여도 된다
+    (`_variant_prefix_ok`: `김치 참치 계란 볶음밥` → 볶음밥, `바지락 애호박 두부 된장국` →
+    된장국). 뗀 낱말에 그대로 먹는 재료가 있으면 목록의 요리가 아니다."""
     cat = catalog()
     tokens = im.title_tokens(title)
-    for k in range(len(tokens)):
-        rest = "".join(tokens[k:])
-        prefix = tokens[:k]
-        index = cat.by_key.get(rest)
-        if index is not None and all(_prefix_ok(cat.dishes[index], p) for p in prefix):
-            return cat.dishes[index].title
-        for key, idx in cat.keys_by_length:
-            glue = len(rest) - len(key)
-            # 붙은 말은 첫 낱말 안에서 끝나야 한다(여러 낱말을 이어 붙여 한 재료로 보지 않는다)
-            if 0 < glue < len(tokens[k]) and rest.endswith(key):
-                dish = cat.dishes[idx]
-                if _prefix_ok(dish, rest[:glue]) and all(_prefix_ok(dish, p) for p in prefix):
-                    return dish.title
+    for wide in (False, True):
+        ok = _variant_prefix_ok if wide else _prefix_ok
+        for k in range(len(tokens)):
+            rest = "".join(tokens[k:])
+            prefix = tokens[:k]
+            # Phase 251: 넓게 볼 때는 뗀 낱말이 너무 많거나 그대로 먹는 재료면 그만둔다
+            if wide and k and (k > IN_CATALOG_VARIANT_MAX_WORDS or im.is_eat_as_is(tokens[k - 1])):
+                break
+            index = cat.by_key.get(rest)
+            if index is not None and all(ok(cat.dishes[index], p) for p in prefix):
+                return cat.dishes[index].title
+            # 붙여 쓴 말도 낱말 하나로 센다
+            if wide and k >= IN_CATALOG_VARIANT_MAX_WORDS:
+                continue
+            for key, idx in cat.keys_by_length:
+                glue = len(rest) - len(key)
+                # 붙은 말은 첫 낱말 안에서 끝나야 한다(여러 낱말을 이어 붙여 한 재료로 보지 않는다)
+                if 0 < glue < len(tokens[k]) and rest.endswith(key):
+                    dish = cat.dishes[idx]
+                    if ok(dish, rest[:glue]) and all(ok(dish, p) for p in prefix):
+                        return dish.title
     return None
 
 

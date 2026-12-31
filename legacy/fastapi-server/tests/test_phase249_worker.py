@@ -534,7 +534,10 @@ def test_graph_regenerates_with_feedback_and_returns_real_dishes() -> None:
     assert trace["generations"] == 2 and trace["menus"] == 2
 
 
-def test_graph_never_ends_with_zero_menus_because_of_this_filter() -> None:
+def test_graph_never_ends_with_zero_menus_because_of_this_filter(monkeypatch: Any) -> None:
+    # Phase 251: 실제 요리 목록에 만들 수 있는 후보가 있으면 걸린 메뉴 대신 그 후보로 메뉴를
+    # 만든다(`test_phase251_worker.py`). 여기서는 후보가 없을 때의 Phase 249 동작을 본다.
+    monkeypatch.setattr(mg, "state_dish_candidates", lambda state: [])
     # 두 번 모두 없는 요리만 나오면(다시 만들기는 한 번뿐) 재료 나열 제목을 되살린다
     sup = _ScriptedSupervisor([_unreal_round()])
     final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
@@ -574,7 +577,10 @@ def test_graph_keeps_real_menus_and_drops_the_unreal_one_without_a_retry() -> No
     assert final["trace"]["rejections"] == {mg.REJECT_UNREAL: 1}
 
 
-def test_graph_keeps_held_menus_when_the_regenerate_call_fails() -> None:
+def test_graph_keeps_held_menus_when_the_regenerate_call_fails(monkeypatch: Any) -> None:
+    # Phase 251: 실제 요리 목록에 만들 수 있는 후보가 있으면 걸린 메뉴 대신 그 후보로 메뉴를
+    # 만든다(`test_phase251_worker.py`). 여기서는 후보가 없을 때의 Phase 249 동작을 본다.
+    monkeypatch.setattr(mg, "state_dish_candidates", lambda state: [])
     # 첫 차례가 모두 걸렸고(쓸 메뉴 0개) 다시 만들기가 실패해도(시간 초과 등) 걸러 둔 메뉴로
     # 끝낸다 — 이 규칙이 없던 때에 성공하던 실행이 실패로 바뀌지 않는다.
     sup = _ScriptedSupervisor([_unreal_round(), TimeoutError("regenerate timed out")])
@@ -603,7 +609,10 @@ def test_graph_keeps_held_menus_when_the_regenerate_call_fails() -> None:
         menu_agent.build_menu_graph(sup3, verify_youtube=False).invoke(_graph_input())
 
 
-def test_graph_fills_up_to_two_menus_with_an_ingredient_list_title() -> None:
+def test_graph_fills_up_to_two_menus_with_an_ingredient_list_title(monkeypatch: Any) -> None:
+    # Phase 251: 실제 요리 목록에 만들 수 있는 후보가 있으면 걸린 메뉴 대신 그 후보로 메뉴를
+    # 만든다(`test_phase251_worker.py`). 여기서는 후보가 없을 때의 Phase 249 동작을 본다.
+    monkeypatch.setattr(mg, "state_dish_candidates", lambda state: [])
     # 실제 요리 1개 + 걸린 메뉴 2개: 다시 만들어도 새 메뉴가 없으면 재료 나열 제목 하나를 되살려
     # 2개로 끝낸다(as_is 제목은 되살리지 않는다). 3개가 1개로 줄지 않는다.
     mixed = MenuRecommendationAgentOutput(menus=[*_unreal_round().menus, _real_round().menus[0]])

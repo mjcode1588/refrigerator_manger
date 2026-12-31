@@ -11,6 +11,9 @@
 //! Phase 249: 실제로 없는 요리 이름으로 걸린 메뉴가 있었던 실행에는 선택 키 `unreal_dish {dropped, kept}` 가
 //! 생긴다([`RunTrace::set_unreal_dish`]). 워커 요약에는 사유 코드 `unreal_dish`(`rejections`)와 선택 키
 //! `dropped.unreal`·`fallback.unreal_kept` 가 같은 뜻으로 들어온다(모두 [`validate_worker_trace`] 통과).
+//!
+//! Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 실행에는 `unreal_dish.catalog_fallback`(만든 수)이
+//! 생긴다([`RunTrace::set_catalog_fallback`]). 워커 요약에는 `fallback.catalog_fallback`(true)로 들어온다.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -139,6 +142,8 @@ struct TraceState {
     price_research_skipped: Option<&'static str>,
     /// Phase 249: 실제로 없는 요리 이름으로 (뺀 수, 걸렸지만 다른 메뉴가 모자라 둔 수)
     unreal_dish: (usize, usize),
+    /// Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 메뉴 수
+    catalog_fallback: usize,
     /// Phase 250: 실제 요리 목록에서 고른 후보 수 (이 서버가 고른 경로: fast. 워커는 자기 요약에 적는다)
     catalog_candidates: Option<usize>,
     /// Phase 250: 돌려준 메뉴 가운데 (목록의 요리 수, 목록 밖 요리 수)
@@ -218,6 +223,7 @@ impl RunTrace {
         s.dropped_verification = 0;
         s.dropped_policy = 0;
         s.unreal_dish = (0, 0);
+        s.catalog_fallback = 0;
     }
 
     /// 재고 수: 가구의 활성 품목 전체, 기한이 지나 뺀 수, 사용자가 고른 품목 수.
@@ -252,6 +258,13 @@ impl RunTrace {
     /// `dropped.unreal`·`fallback.unreal_kept` 로 따로 적는다.
     pub fn set_unreal_dish(&self, dropped: usize, kept: usize) {
         self.lock().unreal_dish = (dropped, kept);
+    }
+
+    /// Phase 251: 모델이 낸 메뉴가 모두 실제로 없는 요리 이름에 걸려, 실제 요리 목록의 후보로 대신 만든 메뉴 수.
+    /// 0보다 클 때만 요약의 `unreal_dish` 에 `catalog_fallback`(수)이 생긴다. 워커 요약(`worker`)은 같은 일을
+    /// `fallback.catalog_fallback`(true)로 적는다.
+    pub fn set_catalog_fallback(&self, n: usize) {
+        self.lock().catalog_fallback = n;
     }
 
     /// Phase 250: 실제 요리 목록에서 고른 후보 수(fast 경로).
@@ -344,10 +357,12 @@ impl RunTrace {
         }
         // Phase 249: 선택 키(걸린 메뉴가 있었던 실행에만 있음)
         if s.unreal_dish != (0, 0) {
-            o.insert(
-                "unreal_dish".into(),
-                json!({"dropped": s.unreal_dish.0, "kept": s.unreal_dish.1}),
-            );
+            let mut unreal = json!({"dropped": s.unreal_dish.0, "kept": s.unreal_dish.1});
+            // Phase 251: 선택 키(실제 요리 목록의 후보로 대신 만든 실행에만 있음)
+            if s.catalog_fallback > 0 {
+                unreal["catalog_fallback"] = json!(s.catalog_fallback);
+            }
+            o.insert("unreal_dish".into(), unreal);
         }
         // Phase 250: 선택 키(정책 단계까지 간 실행에만 있음)
         if let Some((listed, unlisted)) = s.catalog_menus {

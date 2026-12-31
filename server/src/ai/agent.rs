@@ -889,7 +889,11 @@ pub fn amount_insufficient(required_amount: &str, quantity: Option<f64>, unit: &
     quantity.is_some_and(|q| amount_exceeds_stock(required_amount, q, unit))
 }
 
-fn matched_ingredient(name: &str, amount: &str, row: &InventoryRow) -> AvailableIngredient {
+pub(crate) fn matched_ingredient(
+    name: &str,
+    amount: &str,
+    row: &InventoryRow,
+) -> AvailableIngredient {
     AvailableIngredient {
         name: name.to_string(),
         required_amount: amount.to_string(),
@@ -2353,7 +2357,7 @@ pub fn bounded_search_link(prefix: &str, query: &str) -> String {
     url
 }
 
-fn recipe_search_link(title: &str) -> String {
+pub(crate) fn recipe_search_link(title: &str) -> String {
     bounded_search_link("https://www.10000recipe.com/recipe/list.html?q=", title)
 }
 
@@ -2407,6 +2411,15 @@ pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
         if !p.is_empty() && !merged.contains(p) {
             merged.push(p.clone());
         }
+    }
+    // Phase 251 (워커 `_merge_notices`): 실제 요리 목록으로 대신 골랐다는 안내는 맨 앞에 둔다 — 다른 안내가
+    // 길어 300자에서 잘려도 남는다(워커가 보낸 안내도 같다)
+    if let Some(pos) = merged
+        .iter()
+        .position(|p| p == crate::ai::dish_catalog::CATALOG_FALLBACK_NOTICE)
+    {
+        let notice = merged.remove(pos);
+        merged.insert(0, notice);
     }
     AgentOutput {
         fallback_notice: Some(truncate_chars(&merged.join(" "), 300)),
@@ -3117,12 +3130,14 @@ pub async fn generate_menu_recommendation(
         // Phase 242: 정책 단계와 거기서 빠진 메뉴 수
         ctx.trace.stage("apply_policy");
         let before_policy = verified.menus.len();
-        let (verified, notices, unreal) =
+        let (verified, notices, unreal, catalog_fallback) =
             apply_menu_algorithm_traced(verified, &inventory, &household.history, &excluded, &algo);
         ctx.trace
             .set_policy_dropped(before_policy, verified.menus.len());
         // Phase 249: 실제로 없는 요리 이름으로 뺀 수·그대로 둔 수 (모든 경로: stub·워커·fast)
         ctx.trace.set_unreal_dish(unreal.dropped, unreal.kept);
+        // Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 메뉴 수 (모든 경로)
+        ctx.trace.set_catalog_fallback(catalog_fallback);
         // Phase 250: 돌려주는 메뉴 가운데 실제 요리 목록의 요리 수·목록 밖 요리 수 (모든 경로)
         let listed = verified
             .menus

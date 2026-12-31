@@ -181,9 +181,9 @@
         {"title": "돼지고기김치찌개", "type": "국물", "minutes": 30, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["두부", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "두부김치", "type": "기타", "minutes": 20, "main": ["두부", "김치"], "owned_main": ["두부", "김치"], "owned_optional": ["돼지고기", "양파", "대파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "순두부찌개", "type": "국물", "minutes": 20, "main": ["순두부"], "owned_main": ["순두부"], "owned_optional": ["달걀", "돼지고기", "대파", "양파", "김치"], "missing": [], "uses_selected": 0, "score": 45},
-        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
         {"title": "마파두부", "type": "볶음", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["돼지고기", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "동그랑땡", "type": "전", "minutes": 40, "main": ["돼지고기", "두부"], "owned_main": ["돼지고기", "두부"], "owned_optional": ["달걀", "양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 39},
+        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 37},
         {"title": "돼지고기두루치기", "type": "기타", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["김치", "양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 36},
         {"title": "미나리무침", "type": "무침/나물", "minutes": 10, "main": ["미나리"], "owned_main": ["미나리"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 33},
         {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["달걀"], "owned_optional": ["대파", "당근", "양파", "김"], "missing": [], "uses_selected": 0, "score": 30},
@@ -191,7 +191,7 @@
         {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "owned_main": ["달걀"], "owned_optional": ["대파", "양파", "당근"], "missing": [], "uses_selected": 0, "score": 27},
         {"title": "느타리버섯볶음", "type": "볶음", "minutes": 10, "main": ["느타리버섯"], "owned_main": ["느타리버섯"], "owned_optional": ["양파", "대파", "당근"], "missing": [], "uses_selected": 0, "score": 27}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 순두부찌개(순두부), 김치찜(김치·돼지고기), 마파두부(두부), 동그랑땡(돼지고기·두부), 돼지고기두루치기(돼지고기), 미나리무침(미나리), 계란말이(계란), 토마토달걀볶음(토마토·계란), 계란국(계란), 느타리버섯볶음(느타리버섯)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 순두부찌개(순두부), 마파두부(두부), 동그랑땡(돼지고기·두부), 김치찜(김치·돼지고기), 돼지고기두루치기(돼지고기), 미나리무침(미나리), 계란말이(계란), 토마토달걀볶음(토마토·계란), 계란국(계란), 느타리버섯볶음(느타리버섯)"
     },
     {
       "name": "complaint_normal",
@@ -202,9 +202,9 @@
         {"title": "돼지고기김치찌개", "type": "국물", "minutes": 30, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["두부", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "두부김치", "type": "기타", "minutes": 20, "main": ["두부", "김치"], "owned_main": ["두부", "김치"], "owned_optional": ["돼지고기", "양파", "대파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "순두부찌개", "type": "국물", "minutes": 20, "main": ["순두부"], "owned_main": ["순두부"], "owned_optional": ["달걀", "돼지고기", "대파", "양파", "김치"], "missing": [], "uses_selected": 0, "score": 45},
-        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
         {"title": "마파두부", "type": "볶음", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["돼지고기", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "동그랑땡", "type": "전", "minutes": 40, "main": ["돼지고기", "두부"], "owned_main": ["돼지고기", "두부"], "owned_optional": ["달걀", "양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 39},
+        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 37},
         {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "당근", "달걀"], "missing": [], "uses_selected": 0, "score": 37},
         {"title": "미나리무침", "type": "무침/나물", "minutes": 10, "main": ["미나리"], "owned_main": ["미나리"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 33},
         {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["달걀"], "owned_optional": ["대파", "당근", "양파", "김"], "missing": [], "uses_selected": 0, "score": 30},
@@ -212,7 +212,7 @@
         {"title": "토마토달걀볶음", "type": "볶음", "minutes": 10, "main": ["토마토", "계란"], "owned_main": ["토마토", "달걀"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 28},
         {"title": "베이컨볶음밥", "type": "밥", "minutes": 15, "main": ["베이컨"], "owned_main": ["베이컨"], "owned_optional": ["달걀", "대파", "양파", "당근"], "missing": [], "uses_selected": 0, "score": 30}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 순두부찌개(순두부), 김치찜(김치·돼지고기), 마파두부(두부), 동그랑땡(돼지고기·두부), 제육덮밥(돼지고기), 미나리무침(미나리), 계란말이(계란), 계란볶음밥(계란), 토마토달걀볶음(토마토·계란), 베이컨볶음밥(베이컨)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 순두부찌개(순두부), 마파두부(두부), 동그랑땡(돼지고기·두부), 김치찜(김치·돼지고기), 제육덮밥(돼지고기), 미나리무침(미나리), 계란말이(계란), 계란볶음밥(계란), 토마토달걀볶음(토마토·계란), 베이컨볶음밥(베이컨)"
     },
     {
       "name": "complaint_fridge_only_with_rice",
@@ -223,17 +223,17 @@
         {"title": "돼지고기김치찌개", "type": "국물", "minutes": 30, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["두부", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "두부김치", "type": "기타", "minutes": 20, "main": ["두부", "김치"], "owned_main": ["두부", "김치"], "owned_optional": ["돼지고기", "양파", "대파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "순두부찌개", "type": "국물", "minutes": 20, "main": ["순두부"], "owned_main": ["순두부"], "owned_optional": ["달걀", "돼지고기", "대파", "양파", "김치"], "missing": [], "uses_selected": 0, "score": 45},
-        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
         {"title": "마파두부", "type": "볶음", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["돼지고기", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기", "밥"], "owned_main": ["돼지고기", "햇반"], "owned_optional": ["양파", "대파", "당근", "달걀"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "동그랑땡", "type": "전", "minutes": 40, "main": ["돼지고기", "두부"], "owned_main": ["돼지고기", "두부"], "owned_optional": ["달걀", "양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 39},
+        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 37},
         {"title": "계란볶음밥", "type": "밥", "minutes": 10, "main": ["계란", "밥"], "owned_main": ["달걀", "햇반"], "owned_optional": ["대파", "당근", "양파", "베이컨"], "missing": [], "uses_selected": 0, "score": 34},
         {"title": "미나리무침", "type": "무침/나물", "minutes": 10, "main": ["미나리"], "owned_main": ["미나리"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 33},
         {"title": "베이컨볶음밥", "type": "밥", "minutes": 15, "main": ["베이컨", "밥"], "owned_main": ["베이컨", "햇반"], "owned_optional": ["달걀", "대파", "양파", "당근"], "missing": [], "uses_selected": 0, "score": 34},
         {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["달걀"], "owned_optional": ["대파", "당근", "양파", "김"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "토마토달걀볶음", "type": "볶음", "minutes": 10, "main": ["토마토", "계란"], "owned_main": ["토마토", "달걀"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 28}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 순두부찌개(순두부), 김치찜(김치·돼지고기), 마파두부(두부), 제육덮밥(돼지고기·밥), 동그랑땡(돼지고기·두부), 계란볶음밥(계란·밥), 미나리무침(미나리), 베이컨볶음밥(베이컨·밥), 계란말이(계란), 토마토달걀볶음(토마토·계란)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 순두부찌개(순두부), 마파두부(두부), 제육덮밥(돼지고기·밥), 동그랑땡(돼지고기·두부), 김치찜(김치·돼지고기), 계란볶음밥(계란·밥), 미나리무침(미나리), 베이컨볶음밥(베이컨·밥), 계란말이(계란), 토마토달걀볶음(토마토·계란)"
     },
     {
       "name": "selected_item_first",
@@ -303,10 +303,10 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": ["돼지고기 김치찌개"], "cooked": ["두부김치 (2인분)"], "disliked": ["순두부찌개"], "prioritize_expiring": true},
       "include": ["미나리무침", "계란말이"],
       "expect": [
-        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
         {"title": "마파두부", "type": "볶음", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["돼지고기", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "동그랑땡", "type": "전", "minutes": 40, "main": ["돼지고기", "두부"], "owned_main": ["돼지고기", "두부"], "owned_optional": ["달걀", "양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 39},
         {"title": "김치전골", "type": "국물", "minutes": 35, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["두부", "느타리버섯", "대파"], "missing": [], "uses_selected": 0, "score": 37},
+        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 37},
         {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "당근", "달걀"], "missing": [], "uses_selected": 0, "score": 37},
         {"title": "된장국", "type": "국물", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["양파", "대파", "느타리버섯"], "missing": [], "uses_selected": 0, "score": 33},
         {"title": "미나리무침", "type": "무침/나물", "minutes": 10, "main": ["미나리"], "owned_main": ["미나리"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 33},
@@ -316,7 +316,7 @@
         {"title": "베이컨볶음밥", "type": "밥", "minutes": 15, "main": ["베이컨"], "owned_main": ["베이컨"], "owned_optional": ["달걀", "대파", "양파", "당근"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "느타리버섯볶음", "type": "볶음", "minutes": 10, "main": ["느타리버섯"], "owned_main": ["느타리버섯"], "owned_optional": ["양파", "대파", "당근"], "missing": [], "uses_selected": 0, "score": 27}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 김치찜(김치·돼지고기), 마파두부(두부), 동그랑땡(돼지고기·두부), 김치전골(김치·돼지고기), 제육덮밥(돼지고기), 된장국(두부), 미나리무침(미나리), 계란말이(계란), 계란볶음밥(계란), 토마토달걀볶음(토마토·계란), 베이컨볶음밥(베이컨), 느타리버섯볶음(느타리버섯)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 마파두부(두부), 동그랑땡(돼지고기·두부), 김치전골(김치·돼지고기), 김치찜(김치·돼지고기), 제육덮밥(돼지고기), 된장국(두부), 미나리무침(미나리), 계란말이(계란), 계란볶음밥(계란), 토마토달걀볶음(토마토·계란), 베이컨볶음밥(베이컨), 느타리버섯볶음(느타리버섯)"
     },
     {
       "name": "no_expiring_priority",
@@ -331,13 +331,13 @@
         {"title": "베이컨볶음밥", "type": "밥", "minutes": 15, "main": ["베이컨"], "owned_main": ["베이컨"], "owned_optional": ["달걀", "대파", "양파", "당근"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "순두부찌개", "type": "국물", "minutes": 20, "main": ["순두부"], "owned_main": ["순두부"], "owned_optional": ["달걀", "돼지고기", "대파", "양파", "김치"], "missing": [], "uses_selected": 0, "score": 29},
         {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "당근", "달걀"], "missing": [], "uses_selected": 0, "score": 29},
-        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["김치", "돼지고기"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 28},
         {"title": "토마토달걀볶음", "type": "볶음", "minutes": 10, "main": ["토마토", "계란"], "owned_main": ["토마토", "달걀"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 28},
         {"title": "된장국", "type": "국물", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["양파", "대파", "느타리버섯"], "missing": [], "uses_selected": 0, "score": 26},
         {"title": "느타리버섯볶음", "type": "볶음", "minutes": 10, "main": ["느타리버섯"], "owned_main": ["느타리버섯"], "owned_optional": ["양파", "대파", "당근"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "미나리무침", "type": "무침/나물", "minutes": 10, "main": ["미나리"], "owned_main": ["미나리"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 24},
         {"title": "제육볶음", "type": "볶음", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "당근"], "missing": [], "uses_selected": 0, "score": 26}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 계란말이(계란), 계란볶음밥(계란), 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 베이컨볶음밥(베이컨), 순두부찌개(순두부), 제육덮밥(돼지고기), 김치찜(김치·돼지고기), 토마토달걀볶음(토마토·계란), 된장국(두부), 느타리버섯볶음(느타리버섯), 제육볶음(돼지고기)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 계란말이(계란), 계란볶음밥(계란), 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 베이컨볶음밥(베이컨), 순두부찌개(순두부), 제육덮밥(돼지고기), 토마토달걀볶음(토마토·계란), 된장국(두부), 느타리버섯볶음(느타리버섯), 미나리무침(미나리), 제육볶음(돼지고기)"
     },
     {
       "name": "type_diversity",
@@ -373,13 +373,13 @@
         {"title": "김칫국", "type": "국물", "minutes": 20, "main": ["김치"], "owned_main": ["김치"], "owned_optional": ["두부", "콩나물", "대파"], "missing": [], "uses_selected": 0, "score": 34},
         {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "owned_main": ["한우 국거리"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
         {"title": "콩나물무침", "type": "무침/나물", "minutes": 10, "main": ["콩나물"], "owned_main": ["콩나물"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 30},
-        {"title": "장조림", "type": "조림", "minutes": 60, "main": ["소고기"], "owned_main": ["한우 국거리"], "owned_optional": ["계란 10구"], "missing": [], "uses_selected": 0, "score": 26},
         {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란 10구"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 24},
         {"title": "어묵볶음", "type": "볶음", "minutes": 15, "main": ["어묵"], "owned_main": ["어묵"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "떡갈비", "type": "구이", "minutes": 35, "main": ["소고기"], "owned_main": ["한우 국거리"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
         {"title": "콩나물볶음", "type": "볶음", "minutes": 10, "main": ["콩나물"], "owned_main": ["콩나물"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 22},
         {"title": "감자볶음", "type": "볶음", "minutes": 15, "main": ["감자"], "owned_main": ["감자"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 21}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 김치콩나물국(김치·콩나물), 강된장(두부), 순두부찌개(순두부), 두부김치(두부·김치), 김칫국(김치), 불고기(소고기), 콩나물무침(콩나물), 장조림(소고기), 계란말이(계란), 어묵볶음(어묵), 콩나물볶음(콩나물), 감자볶음(감자)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 김치콩나물국(김치·콩나물), 강된장(두부), 순두부찌개(순두부), 두부김치(두부·김치), 김칫국(김치), 불고기(소고기), 콩나물무침(콩나물), 계란말이(계란), 어묵볶음(어묵), 떡갈비(소고기), 콩나물볶음(콩나물), 감자볶음(감자)"
     },
     {
       "name": "small_fridge_fills_past_caps",
@@ -521,9 +521,9 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "include": ["등갈비구이"],
       "expect": [
-        {"title": "등갈비구이", "type": "구이", "minutes": 50, "main": ["등갈비"], "owned_main": ["등갈비"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 18},
-        {"title": "등갈비찜", "type": "조림", "minutes": 70, "main": ["등갈비"], "owned_main": ["등갈비"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "등갈비김치찜", "type": "조림", "minutes": 70, "main": ["등갈비"], "owned_main": ["등갈비"], "owned_optional": ["양파"], "missing": ["김치"], "uses_selected": 0, "score": 17}
+        {"title": "등갈비구이", "type": "구이", "minutes": 50, "main": ["등갈비"], "owned_main": ["등갈비"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 15},
+        {"title": "등갈비찜", "type": "조림", "minutes": 70, "main": ["등갈비"], "owned_main": ["등갈비"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 8},
+        {"title": "등갈비김치찜", "type": "조림", "minutes": 70, "main": ["등갈비"], "owned_main": ["등갈비"], "owned_optional": ["양파"], "missing": ["김치"], "uses_selected": 0, "score": 8}
       ],
       "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 등갈비구이(등갈비), 등갈비찜(등갈비), 등갈비김치찜(등갈비 +김치)"
     },
@@ -623,17 +623,17 @@
         {"title": "돼지고기김치찌개", "type": "국물", "minutes": 30, "main": ["김치", "돼지고기"], "owned_main": ["배추김치", "돼지고기 앞다리살"], "owned_optional": ["두부", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "두부김치", "type": "기타", "minutes": 20, "main": ["두부", "김치"], "owned_main": ["두부", "배추김치"], "owned_optional": ["돼지고기 앞다리살", "양파", "대파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "콩나물밥", "type": "밥", "minutes": 30, "main": ["콩나물", "밥"], "owned_main": ["콩나물", "햇반"], "owned_optional": ["돼지고기 앞다리살", "대파"], "missing": [], "uses_selected": 0, "score": 44},
-        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["배추김치", "돼지고기 앞다리살"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
+        {"title": "김치콩나물국", "type": "국물", "minutes": 20, "main": ["김치", "콩나물"], "owned_main": ["배추김치", "콩나물"], "owned_optional": ["대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
         {"title": "마파두부", "type": "볶음", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["돼지고기 앞다리살", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기", "밥"], "owned_main": ["돼지고기 앞다리살", "햇반"], "owned_optional": ["양파", "대파", "당근", "계란 30구"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "고추장찌개", "type": "국물", "minutes": 30, "main": ["돼지고기", "감자"], "owned_main": ["돼지고기 앞다리살", "감자"], "owned_optional": ["애호박", "양파", "두부", "대파"], "missing": [], "uses_selected": 0, "score": 40},
+        {"title": "콩나물불고기", "type": "구이", "minutes": 25, "main": ["콩나물", "돼지고기"], "owned_main": ["콩나물", "돼지고기 앞다리살"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 36},
         {"title": "참치마요덮밥", "type": "밥", "minutes": 10, "main": ["참치", "마요네즈", "밥"], "owned_main": ["동원참치", "마요네즈", "햇반"], "owned_optional": ["계란 30구", "조미김", "양파"], "missing": [], "uses_selected": 0, "score": 35},
-        {"title": "콩나물국", "type": "국물", "minutes": 15, "main": ["콩나물"], "owned_main": ["콩나물"], "owned_optional": ["대파", "두부"], "missing": [], "uses_selected": 0, "score": 40},
         {"title": "스크램블에그", "type": "기타", "minutes": 5, "main": ["계란"], "owned_main": ["계란 30구"], "owned_optional": ["서울우유 1L", "슬라이스치즈"], "missing": [], "uses_selected": 0, "score": 31},
         {"title": "감자샐러드", "type": "샐러드", "minutes": 25, "main": ["감자", "마요네즈"], "owned_main": ["감자", "마요네즈"], "owned_optional": ["계란 30구", "당근", "스팸"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란 30구"], "owned_optional": ["대파", "당근", "양파", "스팸", "슬라이스치즈", "조미김"], "missing": [], "uses_selected": 0, "score": 30}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 콩나물밥(콩나물·밥), 김치찜(김치·돼지고기), 마파두부(두부), 제육덮밥(돼지고기·밥), 고추장찌개(돼지고기·감자), 참치마요덮밥(참치·마요네즈·밥), 콩나물국(콩나물), 스크램블에그(계란), 감자샐러드(감자·마요네즈), 계란말이(계란)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 콩나물밥(콩나물·밥), 김치콩나물국(김치·콩나물), 마파두부(두부), 제육덮밥(돼지고기·밥), 고추장찌개(돼지고기·감자), 콩나물불고기(콩나물·돼지고기), 참치마요덮밥(참치·마요네즈·밥), 스크램블에그(계란), 감자샐러드(감자·마요네즈), 계란말이(계란)"
     },
     {
       "name": "family_fridge_only",
@@ -644,17 +644,17 @@
         {"title": "돼지고기김치찌개", "type": "국물", "minutes": 30, "main": ["김치", "돼지고기"], "owned_main": ["배추김치", "돼지고기 앞다리살"], "owned_optional": ["두부", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "두부김치", "type": "기타", "minutes": 20, "main": ["두부", "김치"], "owned_main": ["두부", "배추김치"], "owned_optional": ["돼지고기 앞다리살", "양파", "대파"], "missing": [], "uses_selected": 0, "score": 45},
         {"title": "콩나물밥", "type": "밥", "minutes": 30, "main": ["콩나물", "밥"], "owned_main": ["콩나물", "햇반"], "owned_optional": ["돼지고기 앞다리살", "대파"], "missing": [], "uses_selected": 0, "score": 44},
-        {"title": "김치찜", "type": "조림", "minutes": 60, "main": ["김치", "돼지고기"], "owned_main": ["배추김치", "돼지고기 앞다리살"], "owned_optional": ["양파", "대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
+        {"title": "김치콩나물국", "type": "국물", "minutes": 20, "main": ["김치", "콩나물"], "owned_main": ["배추김치", "콩나물"], "owned_optional": ["대파", "두부"], "missing": [], "uses_selected": 0, "score": 43},
         {"title": "마파두부", "type": "볶음", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["돼지고기 앞다리살", "대파", "양파"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기", "밥"], "owned_main": ["돼지고기 앞다리살", "햇반"], "owned_optional": ["양파", "대파", "당근", "계란 30구"], "missing": [], "uses_selected": 0, "score": 41},
         {"title": "고추장찌개", "type": "국물", "minutes": 30, "main": ["돼지고기", "감자"], "owned_main": ["돼지고기 앞다리살", "감자"], "owned_optional": ["애호박", "양파", "두부", "대파"], "missing": [], "uses_selected": 0, "score": 40},
+        {"title": "콩나물불고기", "type": "구이", "minutes": 25, "main": ["콩나물", "돼지고기"], "owned_main": ["콩나물", "돼지고기 앞다리살"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 36},
         {"title": "참치마요덮밥", "type": "밥", "minutes": 10, "main": ["참치", "마요네즈", "밥"], "owned_main": ["동원참치", "마요네즈", "햇반"], "owned_optional": ["계란 30구", "조미김", "양파"], "missing": [], "uses_selected": 0, "score": 35},
-        {"title": "콩나물국", "type": "국물", "minutes": 15, "main": ["콩나물"], "owned_main": ["콩나물"], "owned_optional": ["대파", "두부"], "missing": [], "uses_selected": 0, "score": 40},
         {"title": "스크램블에그", "type": "기타", "minutes": 5, "main": ["계란"], "owned_main": ["계란 30구"], "owned_optional": ["서울우유 1L", "슬라이스치즈"], "missing": [], "uses_selected": 0, "score": 31},
         {"title": "감자샐러드", "type": "샐러드", "minutes": 25, "main": ["감자", "마요네즈"], "owned_main": ["감자", "마요네즈"], "owned_optional": ["계란 30구", "당근", "스팸"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란 30구"], "owned_optional": ["대파", "당근", "양파", "스팸", "슬라이스치즈", "조미김"], "missing": [], "uses_selected": 0, "score": 30}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 콩나물밥(콩나물·밥), 김치찜(김치·돼지고기), 마파두부(두부), 제육덮밥(돼지고기·밥), 고추장찌개(돼지고기·감자), 참치마요덮밥(참치·마요네즈·밥), 콩나물국(콩나물), 스크램블에그(계란), 감자샐러드(감자·마요네즈), 계란말이(계란)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 돼지고기김치찌개(김치·돼지고기), 두부김치(두부·김치), 콩나물밥(콩나물·밥), 김치콩나물국(김치·콩나물), 마파두부(두부), 제육덮밥(돼지고기·밥), 고추장찌개(돼지고기·감자), 콩나물불고기(콩나물·돼지고기), 참치마요덮밥(참치·마요네즈·밥), 스크램블에그(계란), 감자샐러드(감자·마요네즈), 계란말이(계란)"
     },
     {
       "name": "family_avoid_spicy",
@@ -667,15 +667,15 @@
         {"title": "동그랑땡", "type": "전", "minutes": 40, "main": ["돼지고기", "두부"], "owned_main": ["돼지고기 앞다리살", "두부"], "owned_optional": ["계란 30구", "양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 39},
         {"title": "된장국", "type": "국물", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["애호박", "양파", "대파", "감자"], "missing": [], "uses_selected": 0, "score": 36},
         {"title": "참치마요덮밥", "type": "밥", "minutes": 10, "main": ["참치", "마요네즈", "밥"], "owned_main": ["동원참치", "마요네즈", "햇반"], "owned_optional": ["계란 30구", "조미김", "양파"], "missing": [], "uses_selected": 0, "score": 35},
-        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["돼지고기 앞다리살"], "owned_optional": ["양파", "대파", "배추김치"], "missing": [], "uses_selected": 0, "score": 32},
-        {"title": "계란볶음밥", "type": "밥", "minutes": 10, "main": ["계란", "밥"], "owned_main": ["계란 30구", "햇반"], "owned_optional": ["대파", "당근", "양파", "스팸"], "missing": [], "uses_selected": 0, "score": 34},
         {"title": "스크램블에그", "type": "기타", "minutes": 5, "main": ["계란"], "owned_main": ["계란 30구"], "owned_optional": ["서울우유 1L", "슬라이스치즈"], "missing": [], "uses_selected": 0, "score": 31},
+        {"title": "계란볶음밥", "type": "밥", "minutes": 10, "main": ["계란", "밥"], "owned_main": ["계란 30구", "햇반"], "owned_optional": ["대파", "당근", "양파", "스팸"], "missing": [], "uses_selected": 0, "score": 34},
         {"title": "감자샐러드", "type": "샐러드", "minutes": 25, "main": ["감자", "마요네즈"], "owned_main": ["감자", "마요네즈"], "owned_optional": ["계란 30구", "당근", "스팸"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "두부구이", "type": "구이", "minutes": 15, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
         {"title": "애호박된장찌개", "type": "국물", "minutes": 25, "main": ["애호박"], "owned_main": ["애호박"], "owned_optional": ["두부", "양파", "감자", "대파"], "missing": [], "uses_selected": 0, "score": 28},
-        {"title": "어묵볶음", "type": "볶음", "minutes": 15, "main": ["어묵"], "owned_main": ["어묵"], "owned_optional": ["양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 27}
+        {"title": "어묵볶음", "type": "볶음", "minutes": 15, "main": ["어묵"], "owned_main": ["어묵"], "owned_optional": ["양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "감자그라탕", "type": "구이", "minutes": 35, "main": ["감자", "치즈"], "owned_main": ["감자", "슬라이스치즈"], "owned_optional": ["서울우유 1L", "양파"], "missing": [], "uses_selected": 0, "score": 26}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 콩나물밥(콩나물·밥), 콩나물국(콩나물), 동그랑땡(돼지고기·두부), 된장국(두부), 참치마요덮밥(참치·마요네즈·밥), 수육(돼지고기), 계란볶음밥(계란·밥), 스크램블에그(계란), 감자샐러드(감자·마요네즈), 두부구이(두부), 애호박된장찌개(애호박), 어묵볶음(어묵)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 콩나물밥(콩나물·밥), 콩나물국(콩나물), 동그랑땡(돼지고기·두부), 된장국(두부), 참치마요덮밥(참치·마요네즈·밥), 스크램블에그(계란), 계란볶음밥(계란·밥), 감자샐러드(감자·마요네즈), 두부구이(두부), 애호박된장찌개(애호박), 어묵볶음(어묵), 감자그라탕(감자·치즈)"
     },
     {
       "name": "family_avoid_spicy_phrase_and_egg",
@@ -688,15 +688,15 @@
         {"title": "동그랑땡", "type": "전", "minutes": 40, "main": ["돼지고기", "두부"], "owned_main": ["돼지고기 앞다리살", "두부"], "owned_optional": ["양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 36},
         {"title": "된장국", "type": "국물", "minutes": 20, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["애호박", "양파", "대파", "감자"], "missing": [], "uses_selected": 0, "score": 36},
         {"title": "참치볶음밥", "type": "밥", "minutes": 15, "main": ["참치", "밥"], "owned_main": ["동원참치", "햇반"], "owned_optional": ["대파", "양파", "당근", "배추김치"], "missing": [], "uses_selected": 0, "score": 34},
-        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["돼지고기 앞다리살"], "owned_optional": ["양파", "대파", "배추김치"], "missing": [], "uses_selected": 0, "score": 32},
-        {"title": "스팸볶음밥", "type": "밥", "minutes": 15, "main": ["햄", "밥"], "owned_main": ["스팸", "햇반"], "owned_optional": ["대파", "양파", "당근"], "missing": [], "uses_selected": 0, "score": 31},
         {"title": "두부구이", "type": "구이", "minutes": 15, "main": ["두부"], "owned_main": ["두부"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "스팸볶음밥", "type": "밥", "minutes": 15, "main": ["햄", "밥"], "owned_main": ["스팸", "햇반"], "owned_optional": ["대파", "양파", "당근"], "missing": [], "uses_selected": 0, "score": 31},
         {"title": "애호박된장찌개", "type": "국물", "minutes": 25, "main": ["애호박"], "owned_main": ["애호박"], "owned_optional": ["두부", "양파", "감자", "대파"], "missing": [], "uses_selected": 0, "score": 28},
         {"title": "어묵볶음", "type": "볶음", "minutes": 15, "main": ["어묵"], "owned_main": ["어묵"], "owned_optional": ["양파", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 27},
         {"title": "감자그라탕", "type": "구이", "minutes": 35, "main": ["감자", "치즈"], "owned_main": ["감자", "슬라이스치즈"], "owned_optional": ["서울우유 1L", "양파"], "missing": [], "uses_selected": 0, "score": 26},
-        {"title": "감자볶음", "type": "볶음", "minutes": 15, "main": ["감자"], "owned_main": ["감자"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 24}
+        {"title": "감자볶음", "type": "볶음", "minutes": 15, "main": ["감자"], "owned_main": ["감자"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "돼지불고기", "type": "구이", "minutes": 30, "main": ["돼지고기"], "owned_main": ["돼지고기 앞다리살"], "owned_optional": ["양파", "대파", "당근"], "missing": [], "uses_selected": 0, "score": 26}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 콩나물밥(콩나물·밥), 콩나물국(콩나물), 동그랑땡(돼지고기·두부), 된장국(두부), 참치볶음밥(참치·밥), 수육(돼지고기), 스팸볶음밥(햄·밥), 두부구이(두부), 애호박된장찌개(애호박), 어묵볶음(어묵), 감자그라탕(감자·치즈), 감자볶음(감자)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 콩나물밥(콩나물·밥), 콩나물국(콩나물), 동그랑땡(돼지고기·두부), 된장국(두부), 참치볶음밥(참치·밥), 두부구이(두부), 스팸볶음밥(햄·밥), 애호박된장찌개(애호박), 어묵볶음(어묵), 감자그라탕(감자·치즈), 감자볶음(감자), 돼지불고기(돼지고기)"
     },
     {
       "name": "family_selected_apple_has_no_candidates",
@@ -731,20 +731,20 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "include": ["불고기", "삼겹살구이"],
       "expect": [
-        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 39},
         {"title": "삼겹살구이", "type": "구이", "minutes": 20, "main": ["삼겹살"], "owned_main": ["삼겹살"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 38},
         {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
         {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 32},
         {"title": "제육볶음", "type": "볶음", "minutes": 25, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "육개장", "type": "국물", "minutes": 90, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 26},
+        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "소고기볶음밥", "type": "밥", "minutes": 15, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 25},
         {"title": "떡갈비", "type": "구이", "minutes": 35, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 24},
         {"title": "규동", "type": "밥", "minutes": 20, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "돼지고기두루치기", "type": "기타", "minutes": 25, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
         {"title": "상추겉절이", "type": "무침/나물", "minutes": 5, "main": ["상추"], "owned_main": ["상추"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
         {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
         {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 17}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 수육(돼지고기), 삼겹살구이(삼겹살), 제육덮밥(돼지고기), 불고기(소고기), 제육볶음(돼지고기), 육개장(소고기), 소고기볶음밥(소고기), 떡갈비(소고기), 규동(소고기), 상추겉절이(상추), 파무침(대파), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 삼겹살구이(삼겹살), 제육덮밥(돼지고기), 불고기(소고기), 제육볶음(돼지고기), 수육(돼지고기), 소고기볶음밥(소고기), 떡갈비(소고기), 규동(소고기), 돼지고기두루치기(돼지고기), 상추겉절이(상추), 파무침(대파), 파전(대파 +부침가루)"
     },
     {
       "name": "meat_fridge_only",
@@ -752,20 +752,20 @@
       "options": {"selected_ids": [], "fridge_only": true, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "include": ["불고기", "삼겹살구이"],
       "expect": [
-        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 39},
         {"title": "삼겹살구이", "type": "구이", "minutes": 20, "main": ["삼겹살"], "owned_main": ["삼겹살"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 38},
         {"title": "제육볶음", "type": "볶음", "minutes": 25, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
         {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 32},
-        {"title": "육개장", "type": "국물", "minutes": 90, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 26},
+        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 30},
         {"title": "떡갈비", "type": "구이", "minutes": 35, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "장조림", "type": "조림", "minutes": 60, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 24},
         {"title": "돼지고기두루치기", "type": "기타", "minutes": 25, "main": ["돼지고기"], "owned_main": ["삼겹살"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
         {"title": "상추겉절이", "type": "무침/나물", "minutes": 5, "main": ["상추"], "owned_main": ["상추"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
         {"title": "소고기스테이크", "type": "구이", "minutes": 20, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 21},
+        {"title": "샤브샤브", "type": "국물", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 18},
+        {"title": "찹스테이크", "type": "구이", "minutes": 20, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 21},
         {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "찹스테이크", "type": "구이", "minutes": 20, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 21}
+        {"title": "함박스테이크", "type": "구이", "minutes": 35, "main": ["소고기"], "owned_main": ["소고기 불고기용"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 21}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 수육(돼지고기), 삼겹살구이(삼겹살), 제육볶음(돼지고기), 불고기(소고기), 육개장(소고기), 떡갈비(소고기), 장조림(소고기), 돼지고기두루치기(돼지고기), 상추겉절이(상추), 소고기스테이크(소고기), 파무침(대파), 찹스테이크(소고기)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 삼겹살구이(삼겹살), 제육볶음(돼지고기), 불고기(소고기), 수육(돼지고기), 떡갈비(소고기), 돼지고기두루치기(돼지고기), 상추겉절이(상추), 소고기스테이크(소고기), 샤브샤브(소고기), 찹스테이크(소고기), 파무침(대파), 함박스테이크(소고기)"
     },
     {
       "name": "one_egg",
@@ -819,10 +819,9 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "include": ["라면"],
       "expect": [
-        {"title": "크림리조또", "type": "밥", "minutes": 25, "main": ["우유"], "owned_main": ["우유"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 16},
         {"title": "라면", "type": "면", "minutes": 10, "main": ["라면"], "owned_main": ["라면"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 크림리조또(우유), 라면(라면)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 라면(라면)"
     },
     {
       "name": "pork_kimchi_within_30_minutes",

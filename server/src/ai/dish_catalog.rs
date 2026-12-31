@@ -14,15 +14,30 @@
 //! - 목록의 `not_match`([`vetoed`]): 이름만 비슷한 다른 제품을 재료로 보지 않는다(`돼지고기` ✗ `돼지갈비`,
 //!   `새우` ✗ `건새우`). `family`: 거의 같은 요리는 후보에 하나만. `매운` 태그: 못 먹는 재료에 매운 음식이
 //!   있으면 뺀다([`avoids_spicy`]).
+//!
+//! Phase 251:
+//! - 후보 점수: 40분을 넘는 요리는 넘는 3분마다 1점을 더 뺀다(최대 9점, 90분을 넘으면 10분마다 1점 더 —
+//!   [`dish_minutes_penalty`]). 못 먹는 재료의
+//!   `매콤`도 매운 음식으로 보고, `매운탕`이 들어간 낱말은 보지 않는다.
+//! - [`catalog_fallback_menus`]: 모델이 낸 메뉴가 모두 실제로 없는 요리 이름에 걸렸을 때, 지어낸 메뉴를 두는
+//!   대신 후보(주재료가 모두 냉장고에 있는 것)로 메뉴를 만든다(LLM 호출 없음, 워커와 같은 규칙 — 공유 표
+//!   `tests/fixtures/phase251_cases.json`). 부르는 곳은 [`crate::ai::menu_history::apply_menu_algorithm_traced`].
+//!   못 먹는 재료가 부재료에라도 걸리는 요리·`별로예요`를 준 메뉴는 만들지 않고, 이유 줄에 `냉장고 재료만`을
+//!   쓰지 않으며, 안내 문구는 맨 앞에 둔다.
+//! - [`in_catalog`]: 같은 요리의 다른 종류에 쓰는 재료를 앞에 붙인 제목(`김치 참치 계란 볶음밥`)도 그 요리로 본다.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ai::agent::InventoryRow;
+use crate::ai::agent::{InventoryRow, matched_ingredient, recipe_search_link};
 use crate::ai::ingredient_match::{self, match_score, title_tokens};
-use crate::ai::menu_history::{MenuHistory, normalize_title, repeat_rank, titles_overlap};
+use crate::ai::menu_history::{
+    MenuHistory, build_reason_line, normalize_title, repeat_rank, titles_overlap,
+    unreal_menu_reason,
+};
+use crate::ai::schema::RecommendedMenu;
 
 /// 실제 요리 목록 원문 (`legacy/fastapi-server/app/services/dish_catalog.json` 과 같아야 함).
 pub const DISH_CATALOG_JSON: &str = include_str!("dish_catalog.json");
@@ -53,9 +68,24 @@ pub const DISH_POPULAR_TAG: &str = "대표";
 /// 못 먹는 재료에 매운 음식이 있으면 빼는 요리의 태그.
 pub const DISH_SPICY_TAG: &str = "매운";
 /// 못 먹는 재료(넓힌 낱말 포함)에 이 말이 들어 있으면 매운 음식을 피하는 것으로 본다.
-pub const DISH_SPICY_AVOID_WORDS: [&str; 2] = ["매운", "맵"];
+/// Phase 251: `매콤`도 매운 음식으로 본다(`매콤한 음식`).
+pub const DISH_SPICY_AVOID_WORDS: [&str; 3] = ["매운", "맵", "매콤"];
+/// Phase 251: 이 말이 들어간 낱말은 요리·재료 이름이라 매운 음식을 피하는 것으로 보지 않는다(`매운탕`).
+pub const DISH_SPICY_NOT_WORDS: [&str; 1] = ["매운탕"];
 /// 점수: 조리 시간 이만큼마다 1점을 뺀다.
 pub const DISH_MINUTES_PER_PENALTY: i64 = 20;
+/// Phase 251: 조리 시간이 이보다 길면 넘는 시간 [`DISH_LONG_MINUTES_PER_PENALTY`]분마다 1점을 더 뺀다
+/// (수육 70분·갈비찜 100분이 20~30분 요리보다 앞에 오지 않게).
+pub const DISH_LONG_MINUTES: i64 = 40;
+pub const DISH_LONG_MINUTES_PER_PENALTY: i64 = 3;
+/// Phase 251: 그렇게 더 빼는 점수의 상한 — 냉장고 재료가 다 있는 육개장(90분)이 후보에서 사라지지 않게.
+/// 상한 뒤에는 [`DISH_VERY_LONG_MINUTES`]분을 넘는 [`DISH_VERY_LONG_MINUTES_PER_PENALTY`]분마다 1점만 더
+/// 뺀다(갈비찜 100분이 LA갈비구이보다 앞에 오지 않게).
+pub const DISH_LONG_PENALTY_MAX: i64 = 9;
+pub const DISH_VERY_LONG_MINUTES: i64 = 90;
+pub const DISH_VERY_LONG_MINUTES_PER_PENALTY: i64 = 10;
+/// Phase 251: 꾸밈 낱말을 넓게 볼 때([`in_catalog`] 둘째 바퀴) 바탕 요리 앞에 붙을 수 있는 낱말 수.
+pub const IN_CATALOG_VARIANT_MAX_WORDS: usize = 3;
 /// 같은 주재료(첫 번째로 맞은 냉장고 품목)로 시작하는 후보의 최대 수.
 pub const DISH_SAME_MAIN_MAX: usize = 2;
 /// 같은 종류(`type`) 후보의 최대 수.
@@ -203,12 +233,24 @@ pub fn ingredient_matches(ingredient: &str, name: &str) -> bool {
 /// Phase 250 (워커 `menu_graph.avoids_spicy`): 못 먹는 재료(가구 저장 + 요청 제외 재료)에 매운 음식이 있는지 —
 /// 넓힌 낱말([`ingredient_match::avoid_terms`]: `매운것` → 고추·고추장·매운 …) 어느 하나에 `매운`·`맵`이
 /// 들어 있으면 `true`. 스타일 글은 보지 않는다.
+/// Phase 251: `매콤`도 본다. `매운탕`이 들어간 낱말은 요리·재료 이름이므로 보지 않는다.
 pub fn avoids_spicy(avoid: &[String]) -> bool {
     avoid.iter().any(|ex| {
-        ingredient_match::avoid_terms(ex)
-            .into_iter()
-            .any(|term| DISH_SPICY_AVOID_WORDS.iter().any(|w| term.contains(w)))
+        ingredient_match::avoid_terms(ex).into_iter().any(|term| {
+            !DISH_SPICY_NOT_WORDS.iter().any(|w| term.contains(w))
+                && DISH_SPICY_AVOID_WORDS.iter().any(|w| term.contains(w))
+        })
     })
+}
+
+/// Phase 251 (워커 `menu_graph.dish_minutes_penalty`): 조리 시간으로 빼는 점수 — 20분마다 1점, 40분을
+/// 넘으면 넘는 3분마다 1점 더([`DISH_LONG_PENALTY_MAX`]점까지), 90분을 넘으면 넘는 10분마다 1점 더(정수
+/// 계산). 30분 → 1, 70분(수육) → 3 + 9, 90분(육개장) → 4 + 9, 100분(갈비찜) → 5 + 9 + 1.
+pub fn dish_minutes_penalty(minutes: i64) -> i64 {
+    minutes / DISH_MINUTES_PER_PENALTY
+        + ((minutes - DISH_LONG_MINUTES).max(0) / DISH_LONG_MINUTES_PER_PENALTY)
+            .min(DISH_LONG_PENALTY_MAX)
+        + (minutes - DISH_VERY_LONG_MINUTES).max(0) / DISH_VERY_LONG_MINUTES_PER_PENALTY
 }
 
 /// 제목에서 바탕 요리 앞에 붙은 낱말이 그 요리를 바꾸지 않는지: 꾸밈말(`매콤`), 기본 양념(`간장`),
@@ -225,10 +267,34 @@ fn prefix_ok(dish: &Dish, word: &str) -> bool {
     {
         return true;
     }
+    dish_uses(dish, word)
+}
+
+/// 낱말이 그 요리의 주재료·부재료(와 `alternatives`)에 맞는지.
+fn dish_uses(dish: &Dish, word: &str) -> bool {
     dish.main.iter().chain(dish.optional.iter()).any(|ing| {
         ingredient_names(ing)
             .into_iter()
             .any(|name| match_score(name, word).is_some())
+    })
+}
+
+/// Phase 251 (워커 `dish_catalog._variant_prefix_ok`): [`prefix_ok`] 를 넓힌 것 — 그 요리의 주재료·부재료가
+/// 아니어도, **같은 요리의 다른 종류**(제목이 그 요리 이름으로 끝나는 목록의 요리: 볶음밥 ← 김치볶음밥·
+/// 참치볶음밥, 또는 같은 묶음 `family`: 된장국 ← 된장찌개)에 쓰는 재료면 된다. 그대로 먹는 재료(과일·간식·
+/// 음료)는 안 된다. 목록의 다른 요리에만 쓰는 재료(`토마토` 된장국, `치즈` 미역국)는 여전히 안 된다.
+fn variant_prefix_ok(dish: &Dish, word: &str) -> bool {
+    if prefix_ok(dish, word) {
+        return true;
+    }
+    if word.is_empty() || ingredient_match::is_eat_as_is(word, "") {
+        return false;
+    }
+    catalog().dishes.iter().any(|other| {
+        !std::ptr::eq(other, dish)
+            && (other.key.ends_with(dish.key.as_str())
+                || (dish.family.is_some() && other.family == dish.family))
+            && dish_uses(other, word)
     })
 }
 
@@ -239,29 +305,57 @@ fn prefix_ok(dish: &Dish, word: &str) -> bool {
 /// 허용되면 그 요리다. 뗀 낱말은 모두 허용되는 낱말이어야 한다 — 꾸밈말, 기본 양념, **그 요리의**
 /// 주재료·부재료(`참치 두부 김치찌개` → 김치찌개). 그 요리에 넣지 않는 재료를 앞에 붙인 제목
 /// (`미나리 순두부 달걀찜`)은 목록의 요리가 아니다. k 는 작은 것부터, (가)를 (나)보다 먼저, (나)는 긴 이름부터 본다.
+///
+/// Phase 251: 위에서 찾지 못하면 한 바퀴 더 돈다 — 앞에 붙은 낱말(붙여 쓴 말 포함
+/// [`IN_CATALOG_VARIANT_MAX_WORDS`]개까지)이 같은 요리의 다른 종류에 쓰는 재료여도 된다
+/// ([`variant_prefix_ok`]: `김치 참치 계란 볶음밥` → 볶음밥, `바지락 애호박 두부 된장국` → 된장국).
+/// 뗀 낱말에 그대로 먹는 재료가 있으면 목록의 요리가 아니다.
 pub fn in_catalog(title: &str) -> Option<&'static str> {
     let cat = catalog();
     let tokens = title_tokens(title);
-    for k in 0..tokens.len() {
-        let rest: String = tokens[k..].concat();
-        let prefix = &tokens[..k];
-        if let Some(&index) = cat.by_key.get(&rest) {
-            let dish = &cat.dishes[index];
-            if prefix.iter().all(|p| prefix_ok(dish, p)) {
-                return Some(dish.title.as_str());
+    for wide in [false, true] {
+        let ok = |dish: &Dish, word: &str| {
+            if wide {
+                variant_prefix_ok(dish, word)
+            } else {
+                prefix_ok(dish, word)
             }
-        }
-        let rest_len = char_len(&rest);
-        let first_len = char_len(&tokens[k]);
-        for (key, index) in &cat.keys_by_length {
-            let key_len = char_len(key);
-            // 붙은 말은 첫 낱말 안에서 끝나야 한다(여러 낱말을 이어 붙여 한 재료로 보지 않는다)
-            if key_len < rest_len && rest_len - key_len < first_len && rest.ends_with(key.as_str())
+        };
+        for k in 0..tokens.len() {
+            // Phase 251: 넓게 볼 때는 뗀 낱말이 너무 많거나 그대로 먹는 재료면 그만둔다
+            if wide
+                && k > 0
+                && (k > IN_CATALOG_VARIANT_MAX_WORDS
+                    || ingredient_match::is_eat_as_is(&tokens[k - 1], ""))
             {
-                let dish = &cat.dishes[*index];
-                let glue = &rest[..rest.len() - key.len()];
-                if prefix_ok(dish, glue) && prefix.iter().all(|p| prefix_ok(dish, p)) {
+                break;
+            }
+            let rest: String = tokens[k..].concat();
+            let prefix = &tokens[..k];
+            if let Some(&index) = cat.by_key.get(&rest) {
+                let dish = &cat.dishes[index];
+                if prefix.iter().all(|p| ok(dish, p)) {
                     return Some(dish.title.as_str());
+                }
+            }
+            // 붙여 쓴 말도 낱말 하나로 센다
+            if wide && k >= IN_CATALOG_VARIANT_MAX_WORDS {
+                continue;
+            }
+            let rest_len = char_len(&rest);
+            let first_len = char_len(&tokens[k]);
+            for (key, index) in &cat.keys_by_length {
+                let key_len = char_len(key);
+                // 붙은 말은 첫 낱말 안에서 끝나야 한다(여러 낱말을 이어 붙여 한 재료로 보지 않는다)
+                if key_len < rest_len
+                    && rest_len - key_len < first_len
+                    && rest.ends_with(key.as_str())
+                {
+                    let dish = &cat.dishes[*index];
+                    let glue = &rest[..rest.len() - key.len()];
+                    if ok(dish, glue) && prefix.iter().all(|p| ok(dish, p)) {
+                        return Some(dish.title.as_str());
+                    }
                 }
             }
         }
@@ -331,6 +425,33 @@ pub struct DishCandidate {
     pub score: i64,
 }
 
+/// Phase 251 (워커 `menu_graph.candidate_rows`): 후보를 고를 때 맞춰 보는 품목 — (냉장고에 있는 고른 품목
+/// 번호, 품목 목록). 사용자가 고른 품목(먼저) + 그 밖의 품목 앞에서 [`DISH_CANDIDATE_MAX_ROWS`]개. 그대로
+/// 먹는 재료(과일·간식·음료)는 사용자가 고른 것만 넣는다. [`dish_candidates`] 와 [`catalog_fallback_menu`] 가
+/// 같은 목록을 쓴다(후보의 품목 이름 → 같은 품목).
+pub fn candidate_rows<'a>(
+    inventory: &'a [InventoryRow],
+    selected_item_ids: &[i64],
+) -> (Vec<i64>, Vec<&'a InventoryRow>) {
+    let mut selected: Vec<i64> = Vec::new();
+    for id in selected_item_ids {
+        if !selected.contains(id) && inventory.iter().any(|r| r.id == *id) {
+            selected.push(*id);
+        }
+    }
+    let mut rows: Vec<&InventoryRow> = selected
+        .iter()
+        .filter_map(|id| inventory.iter().rev().find(|r| r.id == *id))
+        .collect();
+    rows.extend(
+        inventory
+            .iter()
+            .filter(|r| !selected.contains(&r.id) && !r.eat_as_is())
+            .take(DISH_CANDIDATE_MAX_ROWS),
+    );
+    (selected, rows)
+}
+
 /// Phase 250 (워커 `menu_graph.dish_candidates`): 실제 요리 목록에서 냉장고 재료로 만들 수 있는 요리를
 /// LLM 없이 고른다. `inventory` 는 긴급도순([`crate::ai::agent::prepare_inventory`] 결과).
 ///
@@ -347,7 +468,7 @@ pub struct DishCandidate {
 ///    요청에서는 있는 것으로 본다. 사용자가 품목을 골랐으면 고른 품목을 쓰는 요리만 남긴다.
 /// 4. 점수 = 10 + (있는 주재료 − 1) × 4 + 있는 부재료(최대 4개) × 3 + 임박 재료 점수(쓴 품목 중 임박하고
 ///    그대로 먹는 재료가 아닌 것의 긴급도 합 ÷ 10, 최대 20 — `prioritize_expiring` 일 때만) + 대표 가정식
-///    (`대표` 태그)이면 8 − 조리 시간 ÷ 20.
+///    (`대표` 태그)이면 8 − 조리 시간 ÷ 20 − (Phase 251) 40분을 넘는 시간 ÷ 3(최대 9) − 90분을 넘는 시간 ÷ 10.
 /// 5. 순서: 고른 재료를 쓴 수(많은 것 먼저) → 반복 등급([`repeat_rank`]: 새 메뉴 먼저) → 주재료가 모자란
 ///    요리는 뒤 → 점수 → 정규화한 제목.
 /// 6. 앞에서부터 [`DISH_CANDIDATE_LIMIT`]개를 고른다 — 이미 고른 후보와 제목이 겹치거나([`titles_overlap`]:
@@ -363,22 +484,7 @@ pub fn dish_candidates(
 ) -> Vec<DishCandidate> {
     let cat = catalog();
     let avoid = opts.avoid;
-    let mut selected: Vec<i64> = Vec::new();
-    for id in opts.selected_item_ids {
-        if !selected.contains(id) && inventory.iter().any(|r| r.id == *id) {
-            selected.push(*id);
-        }
-    }
-    let mut rows: Vec<&InventoryRow> = selected
-        .iter()
-        .filter_map(|id| inventory.iter().rev().find(|r| r.id == *id))
-        .collect();
-    rows.extend(
-        inventory
-            .iter()
-            .filter(|r| !selected.contains(&r.id) && !r.eat_as_is())
-            .take(DISH_CANDIDATE_MAX_ROWS),
-    );
+    let (selected, rows) = candidate_rows(inventory, opts.selected_item_ids);
     let avoided = |name: &str| avoid.iter().any(|ex| ingredient_match::avoid_hit(ex, name));
     // 빠르게 거르기(결과는 같다): 맞으려면 품목 이름이 재료 이름·동의어·하위 재료와 글자를 하나는 나눠 가져야 한다
     let row_names: Vec<String> = rows.iter().map(|r| r.name.to_lowercase()).collect();
@@ -492,7 +598,8 @@ pub fn dish_candidates(
             } else {
                 0
             }
-            - dish.minutes / DISH_MINUTES_PER_PENALTY;
+            // Phase 251: 긴 요리는 더 뺀다
+            - dish_minutes_penalty(dish.minutes);
         let uses_selected = used
             .iter()
             .filter(|i| selected.contains(&rows[**i].id))
@@ -638,6 +745,171 @@ pub fn add_candidates_to_rules(
         Some(head) if !guard_line.is_empty() => format!("{head}{text}\n{guard_line}"),
         _ => format!("{rules}\n{text}"),
     }
+}
+
+/// Phase 251: 모델이 낸 메뉴가 모두 실제로 없는 요리 이름에 걸렸을 때, 실제 요리 목록의 후보로 대신 만드는
+/// 메뉴 수 (워커 `menu_graph` 의 같은 이름 상수와 같은 값).
+pub const CATALOG_FALLBACK_MAX_MENUS: usize = 2;
+/// Phase 251: 대신 골랐다는 안내 문구(다른 안내와 같이 `fallback_notice` 로 합쳐져 나간다).
+pub const CATALOG_FALLBACK_NOTICE: &str =
+    "AI가 알맞은 요리를 찾지 못해, 냉장고 재료로 만들 수 있는 요리를 대신 골랐어요.";
+/// Phase 251: 대신 만든 메뉴의 요약 문장 — 머리말 + 가진 주재료의 목록 이름(쉼표) + 꼬리말.
+pub const CATALOG_FALLBACK_SUMMARY_HEAD: &str = "냉장고에 있는 재료(";
+pub const CATALOG_FALLBACK_SUMMARY_TAIL: &str =
+    ")로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.";
+/// Phase 251: 대신 만든 메뉴의 레시피 출처([`crate::ai::agent::apply_no_search_links`] 와 같은 글).
+pub const CATALOG_FALLBACK_RECIPE_SOURCE: &str = "만개의레시피 검색";
+/// Phase 251: 대신 만든 메뉴의 보유 재료 필요량(스키마 기본값 — 분량은 지어내지 않는다).
+pub const CATALOG_FALLBACK_AMOUNT: &str = "적당량";
+
+/// Phase 251 (워커 `menu_graph.is_catalog_fallback_menu`): [`catalog_fallback_menu`] 가 만든 메뉴인지 —
+/// 요약이 정해진 머리말·꼬리말이고 레시피 출처가 정해진 글이다. 이유 줄에서 `냉장고 재료만`을 빼는 데 쓴다
+/// (워커가 만든 메뉴를 여기서 다시 계산할 때도 같은 결과).
+pub fn is_catalog_fallback_menu(menu: &RecommendedMenu) -> bool {
+    menu.recipe_source == CATALOG_FALLBACK_RECIPE_SOURCE
+        && menu.summary.starts_with(CATALOG_FALLBACK_SUMMARY_HEAD)
+        && menu.summary.ends_with(CATALOG_FALLBACK_SUMMARY_TAIL)
+}
+
+/// Phase 251 (워커 `menu_graph.catalog_fallback_avoided`): 대신 만드는 메뉴는 모델이 조리법을 다시 보지
+/// 않으므로, 못 먹는 재료([`ingredient_match::avoid_hit`] — 가공품 포함: 돼지고기 → 햄·베이컨)가 그 요리의
+/// 제목·주재료·**부재료** 어느 하나에라도 걸리면 `true`(부재료가 냉장고에 없어도 — 김밥의 계란). 못 먹는
+/// 재료에 매운 음식이 있으면 `매운` 태그 요리도 `true`.
+pub fn catalog_fallback_avoided(dish: &Dish, avoid: &[String]) -> bool {
+    if avoid.is_empty() {
+        return false;
+    }
+    if avoids_spicy(avoid) && dish.tags.iter().any(|t| t == DISH_SPICY_TAG) {
+        return true;
+    }
+    avoid.iter().any(|ex| {
+        ingredient_match::avoid_hit_title(ex, &dish.title)
+            || dish
+                .main
+                .iter()
+                .chain(dish.optional.iter())
+                .any(|name| ingredient_match::avoid_hit(ex, name))
+    })
+}
+
+/// Phase 251 (워커 `menu_graph.catalog_fallback_menu`): 실제 요리 목록의 후보 하나로 메뉴를 만든다.
+/// 실제로 아는 것만 채운다 — 조리 순서·분량·가격은 지어내지 않는다.
+///
+/// - 주재료가 모두 냉장고에 있는 후보만(`missing` 없음, 목록의 주재료 수 = 맞은 주재료 수 — 일반 요청에서
+///   있다고 치는 `밥`도 실제로 있어야 한다). 아니면 `None`.
+/// - 제목·조리 시간 = 목록 값, 종류 = 제목 분류, 난이도 = 스키마 기본값(`보통`).
+/// - 요약 = 정해진 문장 + 가진 주재료의 목록 이름.
+/// - 보유 재료 = 후보에 맞은 냉장고 품목(주재료, 부재료 순) — 이름은 품목 이름, 필요량은 `적당량`(검증 단계의
+///   기본값), 품목 번호·보유량·남은 일수는 품목 값.
+/// - 못 먹는 재료(`avoid`)가 그 요리의 제목·주재료·부재료에 걸리면 `None`([`catalog_fallback_avoided`] —
+///   부재료가 냉장고에 없어도).
+/// - 부족 재료·양념 = 없음. 레시피 = 만개의레시피 검색 링크. 유튜브 = 없음.
+/// - 고른 재료·임박 재료·이유 줄은 검증·정책 단계와 같은 계산. 단, 이유 줄에 `냉장고 재료만`은 넣지 않는다
+///   (양념·부재료를 적지 않은 메뉴라 그렇게 말할 수 없다 — [`is_catalog_fallback_menu`]).
+/// - 만든 메뉴가 실제로 없는 요리 이름 검사에 걸리면(생기지 않아야 한다) `None`.
+pub fn catalog_fallback_menu(
+    cand: &DishCandidate,
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    avoid: &[String],
+) -> Option<RecommendedMenu> {
+    let cat = catalog();
+    let dish = &cat.dishes[*cat.by_key.get(&normalize_title(&cand.title))?];
+    if !cand.missing.is_empty() || cand.main.len() != dish.main.len() {
+        return None;
+    }
+    if catalog_fallback_avoided(dish, avoid) {
+        return None;
+    }
+    let (selected, rows) = candidate_rows(inventory, selected_item_ids);
+    let mut used: Vec<&InventoryRow> = Vec::new();
+    for name in cand.owned_main.iter().chain(&cand.owned_optional) {
+        // 후보를 고를 때와 같은 목록에서 같은 이름의 첫 품목(점수가 같으면 앞 품목이 맞았다)
+        let row = rows.iter().find(|r| r.name == *name)?;
+        if used.iter().all(|u| u.id != row.id) {
+            used.push(row);
+        }
+    }
+    if used.is_empty() {
+        return None;
+    }
+    let expiring: Vec<String> = used
+        .iter()
+        .filter(|r| r.is_expiring())
+        .map(|r| r.name.clone())
+        .collect();
+    let mut menu = RecommendedMenu {
+        cook_minutes: Some(dish.minutes),
+        recipe_url: Some(recipe_search_link(&dish.title)),
+        recipe_source: CATALOG_FALLBACK_RECIPE_SOURCE.into(),
+        available_ingredients: used
+            .iter()
+            .map(|r| matched_ingredient(&r.name, CATALOG_FALLBACK_AMOUNT, r))
+            .collect(),
+        used_selected_items: selected
+            .iter()
+            .filter_map(|id| used.iter().find(|r| r.id == *id).map(|r| r.name.clone()))
+            .collect(),
+        expiring_used_count: Some(expiring.len() as i64),
+        used_expiring_items: expiring,
+        dish_type: Some(ingredient_match::classify_dish_type(&dish.title).to_string()),
+        ..RecommendedMenu::new(
+            &dish.title,
+            &format!(
+                "{CATALOG_FALLBACK_SUMMARY_HEAD}{}{CATALOG_FALLBACK_SUMMARY_TAIL}",
+                cand.main.join(", ")
+            ),
+        )
+    };
+    if unreal_menu_reason(&menu, inventory, selected_item_ids).is_some() {
+        return None;
+    }
+    menu.reason_line = build_reason_line(&menu, inventory);
+    Some(menu)
+}
+
+/// Phase 251: [`repeat_rank`] 의 `별로예요` 등급 — 대신 만드는 메뉴에서 뺀다.
+pub const REPEAT_RANK_DISLIKED: u8 = 3;
+
+/// Phase 251 (워커 `menu_graph.catalog_fallback_menus`): 후보 순서대로, 주재료가 모두 있는 후보로 메뉴를
+/// [`CATALOG_FALLBACK_MAX_MENUS`]개까지 만든다. 둘째부터는 이미 고른 메뉴와 종류가 다른 후보를 먼저 찾고,
+/// 없으면 다음 후보를 쓴다. 만들 수 있는 후보가 없으면 빈 목록.
+///
+/// - 못 먹는 재료(`avoid`)가 제목·주재료·부재료에 걸리는 요리는 만들지 않는다.
+/// - `별로예요`를 준 메뉴([`repeat_rank`] 3)는 만들지 않는다 — 그것뿐이면 빈 목록(Phase 249 대로).
+/// - 최근에 추천했거나(1) 요리한(2) 메뉴는 새 메뉴(0)가 하나라도 있으면 쓰지 않는다.
+pub fn catalog_fallback_menus(
+    candidates: &[DishCandidate],
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    avoid: &[String],
+    history: &MenuHistory,
+) -> Vec<RecommendedMenu> {
+    let mut built: Vec<(u8, RecommendedMenu)> = Vec::new();
+    for cand in candidates {
+        let rank = repeat_rank(&cand.title, history);
+        if rank >= REPEAT_RANK_DISLIKED {
+            continue;
+        }
+        if let Some(menu) = catalog_fallback_menu(cand, inventory, selected_item_ids, avoid) {
+            built.push((rank, menu));
+        }
+    }
+    let any_fresh = built.iter().any(|(rank, _)| *rank == 0);
+    let mut pool: Vec<RecommendedMenu> = built
+        .into_iter()
+        .filter(|(rank, _)| !any_fresh || *rank == 0)
+        .map(|(_, menu)| menu)
+        .collect();
+    let mut picked: Vec<RecommendedMenu> = Vec::new();
+    while !pool.is_empty() && picked.len() < CATALOG_FALLBACK_MAX_MENUS {
+        let pos = pool
+            .iter()
+            .position(|m| picked.iter().all(|p| p.dish_type != m.dish_type))
+            .unwrap_or(0);
+        picked.push(pool.remove(pos));
+    }
+    picked
 }
 
 #[cfg(test)]

@@ -3089,6 +3089,13 @@ def _merge_notices(
     for part in parts:
         if part not in merged:
             merged.append(part)
+    # Phase 251 (Rust `merge_notices`): 실제 요리 목록으로 대신 골랐다는 안내는 맨 앞에 둔다 —
+    # 다른 안내가 길어 300자에서 잘려도 남는다
+    from app.services.menu_graph import CATALOG_FALLBACK_NOTICE
+
+    if CATALOG_FALLBACK_NOTICE in merged:
+        merged.remove(CATALOG_FALLBACK_NOTICE)
+        merged.insert(0, CATALOG_FALLBACK_NOTICE)
     return output.model_copy(update={"fallback_notice": " ".join(merged)[:300]})
 
 

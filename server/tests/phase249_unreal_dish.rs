@@ -462,7 +462,23 @@ fn all_unreal_menus_never_end_with_zero_menus() {
         }
     );
 
-    // 정책 전체를 거쳐도 0개가 되지 않는다
+    // 정책 전체를 거쳐도 0개가 되지 않는다.
+    // Phase 251: 실제 요리 목록에 만들 수 있는 후보가 있으면 걸린 메뉴 대신 그 후보로 메뉴를 만든다
+    // (`phase251_catalog_fallback.rs`). 후보가 없는 냉장고(그대로 먹는 재료뿐)에서는 예전 그대로다.
+    let no_candidates: Vec<InventoryRow> = inv.iter().filter(|r| r.eat_as_is()).cloned().collect();
+    assert_eq!(no_candidates.len(), 3);
+    let out = AgentOutput::with_menus("서울", vec![menu("샤인머스켓 미나리 오리엔탈 무침", &[])]);
+    let (out, notices) = apply_menu_algorithm(
+        out,
+        &no_candidates,
+        &MenuHistory::default(),
+        &[],
+        &MenuAlgorithmOptions::default(),
+    );
+    assert_eq!(titles_of(&out.menus), ["샤인머스켓 미나리 오리엔탈 무침"]);
+    assert!(notices.is_empty(), "사용자에게 보이는 안내는 없다");
+
+    // 후보가 있는 냉장고에서는 지어낸 메뉴가 남지 않고, 대신 골랐다는 안내가 나간다
     let out = AgentOutput::with_menus("서울", vec![menu("샤인머스켓 미나리 오리엔탈 무침", &[])]);
     let (out, notices) = apply_menu_algorithm(
         out,
@@ -471,8 +487,16 @@ fn all_unreal_menus_never_end_with_zero_menus() {
         &[],
         &MenuAlgorithmOptions::default(),
     );
-    assert_eq!(out.menus.len(), 1);
-    assert!(notices.is_empty(), "사용자에게 보이는 안내는 없다");
+    assert!(!out.menus.is_empty());
+    assert!(
+        out.menus
+            .iter()
+            .all(|m| fridge_server::ai::dish_catalog::in_catalog(&m.title).is_some())
+    );
+    assert_eq!(
+        notices,
+        [fridge_server::ai::dish_catalog::CATALOG_FALLBACK_NOTICE]
+    );
 }
 
 #[test]
@@ -600,7 +624,8 @@ fn complaint_stub(
     )
 }
 
-fn only_unreal_stub(
+/// Phase 251: 실제 요리 목록에 없는 재료(아스파라거스)로 지어낸 메뉴 — 대신 만들 후보가 없는 냉장고용.
+fn no_candidate_unreal_stub(
     _inv: &[InventoryRow],
     _req: &MenuRecommendationRequest,
     region: &str,
@@ -609,10 +634,13 @@ fn only_unreal_stub(
     AgentOutput::with_menus(
         region,
         vec![
-            named("샤인머스켓 미나리 오리엔탈 무침", &["샤인머스켓", "미나리"]),
             named(
-                "샤인머스켓 베이컨대파 크림치즈 김말이",
-                &["샤인머스켓", "미나리"],
+                "샤인머스켓 아스파라거스 오리엔탈 무침",
+                &["샤인머스켓", "아스파라거스"],
+            ),
+            named(
+                "샤인머스켓 아스파라거스 크림치즈 김말이",
+                &["샤인머스켓", "아스파라거스"],
             ),
         ],
     )
@@ -678,17 +706,28 @@ async fn recommendation_drops_unreal_dishes_and_records_the_count() {
 
 #[tokio::test]
 async fn recommendation_with_only_unreal_dishes_still_returns_one() {
-    let app = stub_app(only_unreal_stub).await;
-    let (token, hh) = seed(&app).await;
+    // Phase 251: 냉장고에 실제 요리 목록의 후보가 있으면 걸린 메뉴 대신 그 후보로 메뉴를 만든다
+    // (`phase251_catalog_fallback.rs`). 여기서는 후보가 없는 냉장고의 Phase 249 동작을 본다 — 그대로 먹는 재료와,
+    // 목록의 어느 요리에도 쓰지 않는 임박 조리 재료(아스파라거스)뿐이다.
+    let app = stub_app(no_candidate_unreal_stub).await;
+    let (uid, token) = app.seed_user("민수", None).await;
+    let hh = app.seed_household(uid, "우리집").await;
+    add_item(&app, hh, uid, "샤인머스켓", 0, "FRESH").await;
+    add_item(&app, hh, uid, "아스파라거스", 1, "FRESH").await;
+    add_item(&app, hh, uid, "딸기 요거트", 1, "DAIRY").await;
     let r = app.post(&menu_url(hh), Some(&token), json!({})).await;
     assert_eq!(r.status, 201, "{}", r.text());
     let body = r.json();
-    // 제목은 바꾸지 않는다
-    assert_eq!(body_titles(&body), ["샤인머스켓 미나리 오리엔탈 무침"]);
+    // 제목은 바꾸지 않는다(대신 만들 후보가 없으므로 걸린 메뉴 가운데 첫 메뉴 하나)
+    assert_eq!(
+        body_titles(&body),
+        ["샤인머스켓 아스파라거스 오리엔탈 무침"]
+    );
+    assert_eq!(body["fallback_notice"], Value::Null);
     // 그대로 먹는 재료(샤인머스켓 D-0)는 임박 재료 활용 이유로 내세우지 않는다
     let reason = body["menus"][0]["reason_line"].as_str().unwrap();
     assert!(!reason.contains("샤인머스켓"), "{reason}");
-    assert!(reason.contains("미나리 D-1"), "{reason}");
+    assert!(reason.contains("아스파라거스 D-1"), "{reason}");
 
     let t = stored_trace(&app, body["id"].as_i64().unwrap()).await;
     assert_eq!(t["unreal_dish"], json!({"dropped": 1, "kept": 1}));
