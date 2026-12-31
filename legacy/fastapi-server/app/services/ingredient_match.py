@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,22 @@ from typing import Any
 from app.services.rust_text import RUST_WS, is_rust_alphanumeric, rust_trim
 
 RULES_PATH = Path(__file__).with_name("ingredient_rules.json")
+
+
+@dataclass(frozen=True)
+class EatAsIsRules:
+    """Phase 249 (Rust `EatAsIsRules`): `ingredient_rules.json` 의 `eat_as_is`."""
+
+    categories: tuple[str, ...] = ()
+    category_exceptions: tuple[str, ...] = ()
+    names: tuple[str, ...] = ()
+    not_names: tuple[str, ...] = ()
+    not_exact: tuple[str, ...] = ()
+    cook_ok_names: tuple[str, ...] = ()
+    dish_words: tuple[str, ...] = ()
+    dish_word_exceptions: tuple[str, ...] = ()
+    title_allow: tuple[str, ...] = ()
+    sauce_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -53,6 +69,8 @@ class IngredientRules:
     dish_type_other: str = "기타"
     # Phase 196: 못 먹는 재료 묶음 말·한 글자 재료 → 구체적인 이름들
     avoid_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Phase 249: 그대로 먹는 재료(과일·간식·음료·디저트) 표
+    eat_as_is: EatAsIsRules = field(default_factory=lambda: EatAsIsRules())
 
 
 def load_rules_json() -> dict[str, Any]:
@@ -81,6 +99,9 @@ def rules() -> IngredientRules:
         ),
         dish_type_other=raw["dish_type_other"],
         avoid_groups=tuple((g, tuple(names)) for g, names in raw.get("avoid_groups", [])),
+        eat_as_is=EatAsIsRules(
+            **{k: tuple(v) for k, v in (raw.get("eat_as_is") or {}).items()}
+        ),
     )
 
 
@@ -571,3 +592,145 @@ def classify_dish_type(title: str | None) -> str:
                 best = cand
                 best_type = dish
     return best_type
+
+
+# ---------------------------------------------------------------------------
+# Phase 249: 그대로 먹는 재료 · 실제로 없는 요리 이름 (Rust `ingredient_match.rs` 와 같은 규칙)
+# ---------------------------------------------------------------------------
+
+UNREAL_AS_IS = "as_is"
+UNREAL_INGREDIENT_LIST = "ingredient_list"
+INGREDIENT_LIST_MIN = 3
+
+
+def is_eat_as_is(name: str | None, category: Any = None) -> bool:
+    """Rust `is_eat_as_is`: 그대로 먹는 재료(과일·간식·음료·디저트)인지.
+
+    마지막 낱말이나 전체가 `not_names`(배추·감자·사과식초 …)로 시작하거나 `not_exact`(포도주)와
+    같으면 아니다. 마지막 낱말(또는
+    전체)이 `names`와 같거나 2글자 이상 이름으로 끝나면 맞다(한 글자 `배`·`감`·`귤`은 같을 때만).
+    분류가 `categories`(BEVERAGE)면 맞되, 마지막 낱말이 `category_exceptions`(우유·육수 …)로 끝나고
+    전체가 맛 접두어로 시작하지 않으면 요리 재료로 본다."""
+    r = rules()
+    e = r.eat_as_is
+    nn = normalize(name or "")
+    if not nn.tokens:
+        return False
+    last = nn.tokens[-1]
+    if any(last.startswith(x) or nn.full.startswith(x) for x in e.not_names):
+        return False
+    if last in e.not_exact or nn.full in e.not_exact:
+        return False
+    if any(last == n or nn.full == n or (len(n) >= 2 and last.endswith(n)) for n in e.names):
+        return True
+    cat = str(getattr(category, "value", category) or "").strip().upper()
+    if cat not in {c.upper() for c in e.categories}:
+        return False
+    flavoured = any(len(p) >= 2 and nn.full.startswith(p) for p in r.flavour_prefixes)
+    exception = any(last.endswith(x) for x in e.category_exceptions)
+    return not (exception and not flavoured)
+
+
+def title_tokens(title: str | None) -> list[str]:
+    """Rust `title_tokens`: 소문자, 괄호 내용 제거, 글자·숫자가 아닌 곳에서 나눈다."""
+    text = _TITLE_BRACKET_RE.sub(" ", (title or "").lower())
+    tokens: list[str] = []
+    current: list[str] = []
+    for c in text:
+        if is_rust_alphanumeric(c):
+            current.append(c)
+        elif current:
+            tokens.append("".join(current))
+            current = []
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
+def has_dish_word(tokens: list[str], skip: Iterable[str] = ()) -> bool:
+    """Rust `has_dish_word`·`has_dish_word_skipping`: 두 글자 이상 요리 낱말은 어느 낱말 끝에서나,
+    한 글자는 마지막 낱말 끝에서만. `설탕` 같은 예외 낱말과 `skip`(재료 이름과 같은 낱말:
+    `콩나물`)은 건너뛴다."""
+    e = rules().eat_as_is
+    last = len(tokens) - 1
+    skipped = set(skip)
+    return any(
+        t not in e.dish_word_exceptions
+        and t not in skipped
+        and any(w and t.endswith(w) and (len(w) >= 2 or i == last) for w in e.dish_words)
+        for i, t in enumerate(tokens)
+    )
+
+
+def _as_is_name_in_token(token: str, name: str) -> bool:
+    if token == name:
+        return True
+    if not name:
+        return False
+    if len(name) == 1:
+        return token.startswith(name) and token[1:] in rules().eat_as_is.dish_words
+    if len(name) == 2:
+        return token.startswith(name) or token.endswith(name)
+    return name in token
+
+
+def title_uses_eat_as_is(title: str | None) -> bool:
+    """Rust `title_uses_eat_as_is` (C1): 그대로 먹는 재료에 조리법을 붙인 제목인지."""
+    e = rules().eat_as_is
+    key = _title_key(title or "")
+    if any(a and a in key for a in e.title_allow):
+        return False
+    tokens = title_tokens(title)
+    if not has_dish_word(tokens):
+        return False
+    names = [n for n in e.names if n not in e.cook_ok_names]
+    return any(
+        not any(t.startswith(x) for x in e.not_names)
+        and t not in e.not_exact
+        and any(_as_is_name_in_token(t, n) for n in names)
+        for t in tokens
+    )
+
+
+def title_ingredient_count(title: str | None, names: Iterable[str]) -> int:
+    """Rust `title_ingredient_count` (C2): 제목에 나열된 서로 다른 재료 수. 기본 양념·소스 이름
+    (`sauce_names`)과 한 글자 이름은 세지 않고, 센 말이 다른 센 말 안에 들어 있으면 하나로 친다."""
+    r = rules()
+    key = _title_key(title or "")
+    tokens = sorted((t for t in title_tokens(title) if len(t) >= 2), key=lambda t: -len(t))
+    spans: list[str] = []
+    for name in names:
+        nn = normalize(name)
+        if len(nn.full) < 2 or nn.full in r.pantry_aliases or nn.full in r.eat_as_is.sauce_names:
+            continue
+        keys = [nn.full, *nn.tokens, *_synonyms_of(nn.full)]
+        for t in nn.tokens:
+            keys.extend(_synonyms_of(t))
+        keys = sorted((k for k in keys if len(k) >= 2), key=lambda k: -len(k))
+        span = next((k for k in keys if k in key), None)
+        if span is None:
+            span = next((t for t in tokens if nn.full.startswith(t) or nn.full.endswith(t)), None)
+        if span is not None and span not in spans:
+            spans.append(span)
+    return sum(1 for s in spans if not any(o != s and s in o for o in spans))
+
+
+def unreal_title_reason(
+    title: str | None, ingredient_names: Iterable[str], check_as_is: bool = True
+) -> str | None:
+    """Rust `unreal_title_reason`: 실제로 없는 요리로 보이는 제목이면 사유, 아니면 None.
+    재료 나열(C2)을 볼 때는 재료 이름과 같은 제목 낱말을 요리 낱말로 치지 않는다(`콩나물`)."""
+    if check_as_is and title_uses_eat_as_is(title):
+        return UNREAL_AS_IS
+    ingredient_names = list(ingredient_names)
+    skip: list[str] = []
+    for name in ingredient_names:
+        nn = normalize(name)
+        skip.append(nn.full)
+        skip.extend(nn.tokens)
+    if (
+        has_dish_word(title_tokens(title), skip)
+        and title_ingredient_count(title, ingredient_names) >= INGREDIENT_LIST_MIN
+    ):
+        return UNREAL_INGREDIENT_LIST
+    return None

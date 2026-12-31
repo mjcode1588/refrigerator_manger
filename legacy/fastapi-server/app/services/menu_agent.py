@@ -1036,9 +1036,32 @@ def _generate_stub_output(
 
 _PANTRY_STAPLES_TEXT = ", ".join(BASIC_PANTRY_STAPLES)
 # Phase 223: Rust `phase23_prompt_rules`와 같은 문구
+# Phase 249: 임박 재료는 "어울릴 때만" 우선한다(이전: 무조건 우선). 아래 상수들은 Rust
+# `agent.rs`의 같은 이름 상수와 글자 하나까지 같아야 한다. 이전 프롬프트는 임박 재료를
+# "최대한 활용"하라고만 해서, 모델이 과일(샤인머스켓)까지 섞어 없는 요리 이름을 지어냈다.
 URGENCY_PROMPT_RULE = (
-    "- urgent=true(유통기한 3일 이내)·opened=true(개봉함) 재료를 우선 활용하는 메뉴를 앞에 "
-    "두세요. 유통기한이 지난 재료는 목록에 없으니 쓰지 마세요."
+    "- urgent=true(유통기한 3일 이내)·opened=true(개봉함) 재료는 어울리는 실제 요리가 있을 "
+    "때만 우선 쓰고, 그런 메뉴를 앞에 두세요. 유통기한이 지난 재료는 목록에 없으니 쓰지 마세요."
+)
+REAL_DISH_PROMPT_RULE = (
+    "- 실제로 있는 요리만 추천하세요. 한국 레시피 사이트(만개의레시피 등)나 보통 가정에서 흔히 "
+    "해 먹는 요리를 그 요리의 평범한 이름(이름 예: 김치찌개, 계란말이, 제육볶음처럼 누구나 아는 "
+    "이름 — 예시 메뉴를 그대로 고르라는 뜻은 아님)으로 적으세요. 재료 이름을 세 개 이상 늘어놓은 "
+    "제목과 재료를 억지로 섞어 지어낸 퓨전 요리는 금지입니다."
+)
+AS_IS_PROMPT_RULE = (
+    "- 임박 재료는 어울리는 실제 요리가 있을 때만 쓰고, 어울리는 요리가 없으면 쓰지 않습니다. "
+    "as_is=true 재료와 과일·간식·음료·디저트류(예: 샤인머스켓, 요거트, 과자, 주스)는 그대로 "
+    "먹는 재료이니 요리 재료로 억지로 넣지 마세요. (사용자가 직접 고른 selected_inventory 재료는 "
+    "예외로, 그 재료를 살린 실제 요리를 추천합니다.)"
+)
+RESEARCH_DISH_RULE = (
+    "- 웹검색으로 실제 레시피가 확인된 요리(웹검색 참고 글이 있으면 그 안에 나온 요리) 중에서 "
+    "우선 고르세요."
+)
+REAL_DISH_SYSTEM_RULE = (
+    "실제로 있는 흔한 가정식만 그 요리의 평범한 이름으로 추천합니다. 재료 이름을 나열한 제목이나 "
+    "지어낸 퓨전 요리는 금지이고, 임박 재료·과일·간식·음료를 요리에 억지로 넣지 않습니다."
 )
 
 
@@ -1091,7 +1114,11 @@ def _phase23_prompt_rules(
         # Phase 223: Rust `phase23_prompt_rules`의 긴급도 규칙(Phase 142). 재료 줄에
         # urgent/opened 표시가 있고 지난 재료를 뺀 그래프 프롬프트에서만 켠다.
         rules.append(URGENCY_PROMPT_RULE)
+    # Phase 249: 실제로 있는 요리·평범한 이름 + 임박 재료는 의무가 아님·그대로 먹는 재료
+    rules.append(REAL_DISH_PROMPT_RULE)
+    rules.append(AS_IS_PROMPT_RULE)
     if web_search:
+        rules.append(RESEARCH_DISH_RULE)
         rules.append(
             "- web_search로 실제 존재를 확인한 한국어 유튜브 레시피 영상이 있으면 youtube_url"
             "(https://www.youtube.com/watch?v=...)과 youtube_title을 채우고, 없으면 null로 두세요."
@@ -1171,7 +1198,7 @@ def build_menu_supervisor(
     recipe_subagent: dict[str, Any] = {
         "name": "recipe_researcher",
         "description": (
-            "냉장고 보유 식재료(유통기한 임박 우선)와 사용자 조건에 맞는 한국어 오늘의 메뉴 "
+            "냉장고 보유 식재료와 사용자 조건에 맞는, 실제로 있는 한국어 오늘의 메뉴 "
             "2~3개를 선정하고, OpenAI web_search로 실제 접속 가능한 레시피 참고 링크와 "
             "필요 재료 목록을 조사합니다."
         ),
@@ -1182,6 +1209,7 @@ def build_menu_supervisor(
             "한국어 레시피 URL을 찾아 포함하세요. 가능하면 실제 존재하는 한국어 유튜브 레시피 "
             "영상(youtube_url, youtube_title)도 함께 조사하세요. "
             "추측성 URL·영상 ID를 만들지 마세요."
+            f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
             f"\n{DATA_ONLY_GUARD}"  # Phase 228
         ),
         "tools": recipe_tools,
@@ -1217,15 +1245,17 @@ def build_menu_supervisor(
             system_prompt=(
                 "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
                 "반드시 아래 절차를 따르세요:\n"
-                "1. 제공된 냉장고 재고(특히 days_until_expiry가 작거나 임박한 재료)를 최대한 "
-                "활용하는 메뉴 2~3개를 recipe_researcher 서브에이전트로 조사해 실제 참고 레시피 "
-                "링크를 확보하세요.\n"
+                # Phase 249: "최대한 활용" → 실제로 있는 요리, 임박 재료는 어울릴 때만
+                "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개"
+                "(urgent·opened 표시 재료는 어울릴 때 우선)를 recipe_researcher 서브에이전트로 "
+                "조사해 실제 참고 레시피 링크를 확보하세요.\n"
                 "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id "
                 "포함)'와 '부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
                 "3. 가격 조사는 하지 마세요. 부족한 재료의 가격 선택지와 예상 비용은 비워 두면 "
                 "메뉴를 고른 뒤 따로 조사합니다.\n"
                 "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
                 "(MenuRecommendationAgentOutput)로 반환하세요."
+                f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
                 f"\n{DATA_ONLY_GUARD}"  # Phase 228
             ),
         )
@@ -1241,14 +1271,17 @@ def build_menu_supervisor(
                 "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
                 "[냉장고 재료 전용 모드] 추가 장보기 없이 만들 수 있는 메뉴만 추천합니다.\n"
                 "반드시 아래 절차를 따르세요:\n"
-                "1. 제공된 냉장고 재고(선택 주재료 최우선, 유통기한 임박 우선)와 기본 양념"
-                f"({_PANTRY_STAPLES_TEXT})만으로 조리 가능한 메뉴 2~3개를 recipe_researcher "
-                "서브에이전트로 조사해 실제 참고 레시피 링크를 확보하세요.\n"
+                # Phase 249: 임박 재료는 어울릴 때만
+                "1. 제공된 냉장고 재고(선택 주재료 최우선, 임박 재료는 어울릴 때 우선)와 기본 양념"
+                f"({_PANTRY_STAPLES_TEXT})만으로 조리 가능한, 실제로 있는 흔한 가정식 메뉴 "
+                "2~3개를 recipe_researcher 서브에이전트로 조사해 실제 참고 레시피 링크를 "
+                "확보하세요.\n"
                 "2. 모든 재료는 available_ingredients(matched_item_id 포함)에만 넣고, "
                 "missing_ingredients는 반드시 빈 배열로 두세요. 기본 양념은 pantry_seasonings에 "
                 "나열하세요. 가격 비교는 수행하지 마세요.\n"
                 "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
                 "(MenuRecommendationAgentOutput)로 반환하세요."
+                f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
                 f"\n{DATA_ONLY_GUARD}"  # Phase 228
             ),
         )
@@ -1266,8 +1299,9 @@ def build_menu_supervisor(
         system_prompt=(
             "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
             "반드시 아래 절차를 따르세요:\n"
-            "1. 제공된 냉장고 재고(특히 days_until_expiry가 작거나 임박한 재료)를 최대한 활용하는 "
-            "메뉴 2~3개를 recipe_researcher 서브에이전트로 조사해 "
+            # Phase 249: "최대한 활용" → 실제로 있는 요리, 임박 재료는 어울릴 때만
+            "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개"
+            "(urgent·opened 표시 재료는 어울릴 때 우선)를 recipe_researcher 서브에이전트로 조사해 "
             "실제 참고 레시피 링크를 확보하세요.\n"
             "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id 포함)'와 "
             "'부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
@@ -1276,6 +1310,7 @@ def build_menu_supervisor(
             "'인터넷 쇼핑 가격(online_shopping_options)'을 둘 다 채우세요.\n"
             "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
             "(MenuRecommendationAgentOutput)로 반환하세요."
+            f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
             f"\n{DATA_ONLY_GUARD}"  # Phase 228
         ),
     )
@@ -1910,7 +1945,9 @@ _SEARCH_LINK_NAME_CHARS = 40
 # Phase 148 lite·standard 합성 (가격은 price_lookup 이 나중에 채운다)
 TIER_SYSTEM_PROMPT_DEFERRED = (
     "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
-    "제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 한국어 메뉴 2~3개를 추천하세요.\n"
+    # Phase 249: "최대한 활용" → 실제로 있는 요리, 임박 재료는 어울릴 때만 (Rust fast 와 같은 줄)
+    "제공된 냉장고 식재료(urgent·opened 표시 재료는 어울릴 때 우선)로 만들 수 있는, "
+    "실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n"
     "규칙:\n"
     "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 "
     "매핑하세요.\n"
@@ -1918,6 +1955,7 @@ TIER_SYSTEM_PROMPT_DEFERRED = (
     "online_shopping_options는 빈 배열, 예상 비용은 null로 두세요(가격은 따로 조사합니다).\n"
     "3. recipe_url에는 실제 접속 가능한 https URL만 넣고, 확실하지 않으면 null로 두세요.\n"
     "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+    f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
     f"\n{DATA_ONLY_GUARD}"  # Phase 228
 )
 
@@ -1960,12 +1998,26 @@ class RecipeResearchCache:
 
 
 def recipe_research_prompt(names: str, fridge_only: bool) -> str:
-    """Same RECIPE_RESEARCH query as the fast pipeline."""
+    """Same RECIPE_RESEARCH query as the fast pipeline (Rust `recipe_research_prompt`).
+    Phase 249: 실제로 흔히 해 먹는 요리만, 재료를 모두 쓸 필요는 없다고 적는다."""
     return (
-        f"냉장고 재료({names})를 활용할 수 있는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 "
-        "한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요."
+        f"냉장고 재료({names})로 만들 수 있는, 실제로 흔히 해 먹는 한국 가정식 메뉴 2~3개와 "
+        "각 메뉴의 실제 한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 "
+        "찾아 주세요. 재료를 모두 쓸 필요는 없고, 재료를 억지로 섞은 요리는 빼 주세요."
         + (" 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요." if fridge_only else "")
     )
+
+
+def research_names(selected: list[dict[str, Any]], other: list[dict[str, Any]]) -> str:
+    """Phase 249 (Rust `research_names`): 검색 질의에 넣는 재료 이름(프롬프트 순서로 15개까지).
+    그대로 먹는 재료(과일·간식·음료)는 뺀다 — 검색어에 넣으면 그것을 넣은 요리를 찾아 온다.
+    사용자가 고른 품목은 그대로 넣는다. 그렇게 빼고 남는 재료가 없으면(과일·음료만 있는
+    냉장고) 빼지 않은 이름을 쓴다 — 질의가 `냉장고 재료()로…`가 되지 않게."""
+    from app.services.ingredient_match import is_eat_as_is
+
+    kept = [r for r in other if not is_eat_as_is(str(r.get("name") or ""), r.get("category"))]
+    rows = [*selected, *kept] or [*selected, *other]
+    return ", ".join(str(r["name"]) for r in rows[:15])
 
 
 def tier_system_prompt(fridge_only: bool) -> str:
@@ -2576,7 +2628,8 @@ def _run_live_langgraph_deepagent(
             return route.as_state()
 
         selected_rows, other_rows = split_inventory_for_prompt(inventory, request.selected_item_ids)
-        names = ", ".join(str(r["name"]) for r in (selected_rows + other_rows)[:15])
+        # Phase 249: 그대로 먹는 재료는 검색어에 넣지 않는다(사용자가 고른 품목은 넣는다)
+        names = research_names(selected_rows, other_rows)
 
         def run_recipe_research() -> str | None:
             if ctx.search_available():
@@ -3027,7 +3080,8 @@ def fast_fridge_only_system_prompt() -> str:
     return (
         "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
         "[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
-        f"({_PANTRY_STAPLES_TEXT})만으로 만들 수 있는 한국어 메뉴 2~3개를 추천하세요.\n"
+        f"({_PANTRY_STAPLES_TEXT})만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 "
+        "추천하세요.\n"
         "규칙:\n"
         "1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 "
         "정확한 matched_item_id를 매핑하세요.\n"
@@ -3037,6 +3091,7 @@ def fast_fridge_only_system_prompt() -> str:
         "3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n"
         "4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
         "5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+        f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
         f"\n{DATA_ONLY_GUARD}"  # Phase 228
     )
 
@@ -3045,8 +3100,9 @@ def fast_default_system_prompt() -> str:
     """Fast pipeline system prompt for normal (shopping-included) requests."""
     return (
         "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n"
-        "제공된 냉장고 식재료(유통기한 임박 우선)를 최대한 활용해 "
-        "한국어 메뉴 2~3개를 추천하세요.\n"
+        # Phase 249: Rust `FAST_SYSTEM_DEFAULT` 와 같은 줄
+        "제공된 냉장고 식재료(urgent·opened 표시 재료는 어울릴 때 우선)로 만들 수 있는, "
+        "실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n"
         "규칙:\n"
         "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 "
         "정확한 matched_item_id를 매핑하세요.\n"
@@ -3055,6 +3111,7 @@ def fast_default_system_prompt() -> str:
         "검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n"
         "3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
         "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
+        f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
         f"\n{DATA_ONLY_GUARD}"  # Phase 228
     )
 
@@ -3111,15 +3168,10 @@ def _run_fast_structured_pipeline(
     # --- RECIPE_RESEARCH / PRICE_RESEARCH (Gemini Google Search grounding) ---
     if stage_holder is not None:
         stage_holder["stage"] = "recipe_research"
-    names = ", ".join(row["name"] for row in (selected_inventory + other_inventory)[:15])
+    # Phase 249: 그대로 먹는 재료는 검색어에서 빼고(고른 품목은 넣는다), 질의는 공용 함수로
+    names = research_names(selected_inventory, other_inventory)
     recipe_research = grounded_research(
-        ctx,
-        TASK_RECIPE_RESEARCH,
-        (
-            f"냉장고 재료({names})를 활용할 수 있는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 "
-            "한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요."
-            + (" 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요." if fridge_only else "")
-        ),
+        ctx, TASK_RECIPE_RESEARCH, recipe_research_prompt(names, fridge_only)
     )
     price_research: str | None = None
     if not fridge_only:

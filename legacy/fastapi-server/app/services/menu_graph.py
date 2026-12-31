@@ -48,6 +48,18 @@ Phase 164 (menu feedback, same rules as Rust `menu_history`):
   within 3 days);
 - worker request `liked_dish_types` ({dish type: likes in the last 180 days}) → each like adds
   `LIKED_DISH_TYPE_WEIGHT` to the `cooked_dish_types` tie-break count.
+
+Phase 249 (실제로 없는 요리 막기, Rust `menu_history`·`agent`와 같은 규칙):
+- `build_context`: 그대로 먹는 재료(과일·간식·음료, `ingredient_match.is_eat_as_is`)를 요리 재료
+  뒤로 보내고 `urgent` 대신 `as_is`로 표시한다(사용자가 고른 품목은 그대로).
+- 생성 프롬프트: 실제로 있는 요리·평범한 이름, 임박 재료는 어울릴 때만(`menu_agent`의
+  `URGENCY_PROMPT_RULE`·`REAL_DISH_PROMPT_RULE`·`AS_IS_PROMPT_RULE`·`RESEARCH_DISH_RULE`).
+- `policy_filter`: 사유 코드 `unreal_dish` — 그대로 먹는 재료에 조리법을 붙인 제목, 재료 3개
+  이상을 늘어놓은 제목(`ingredient_match.unreal_title_reason`). 걸린 메뉴는 빼 두고
+  (`unreal_held`) 다시 만들기 안내에 사유를 싣는다.
+- `rerank`: 걸리지 않은 메뉴가 2개보다 적으면 걸러 둔 재료 나열 제목을 2개까지, 하나도 없으면
+  3개까지(없으면 첫 메뉴 하나) 되살린다(`restore_unreal_held`, 마지막 차례 것부터) — 이 규칙
+  때문에 메뉴가 0개가 되지는 않는다. 임박 재료 점수·이유 줄에는 그대로 먹는 재료를 넣지 않는다.
 """
 
 from __future__ import annotations
@@ -121,11 +133,21 @@ REJECT_AVOID = "avoid_ingredient"
 REJECT_NON_FRIDGE = "non_fridge_ingredient"
 # Phase 150: 조리 시간 조건 초과 (C > M × 1.2 그리고 C > M + 10)
 REJECT_COOK_TIME = "cook_time_over"
+# Phase 249: 실제로 없는 요리 이름(그대로 먹는 재료 + 조리법, 재료 3개 이상 나열)
+REJECT_UNREAL = "unreal_dish"
 COOK_TIME_RATIO_TENTHS = 12
 COOK_TIME_MARGIN_MINUTES = 10
 # Phase 150: 이유 줄에 붙이는 양 부족 조각, 같은 종류 재생성 피드백
 INSUFFICIENT_REASON = "양 부족 가능"
 MIX_DISH_TYPES_FEEDBACK = "다른 종류도 섞어 주세요"
+# Phase 249: 다시 생성할 때 붙이는 사유·안내 (실제로 없는 요리 이름)
+UNREAL_AS_IS_FEEDBACK = "실제로 없는 요리(그대로 먹는 과일·간식·음료를 요리에 넣음)"
+UNREAL_LIST_FEEDBACK = "실제 요리 이름이 아님(재료 이름을 세 개 이상 늘어놓음)"
+UNREAL_RETRY_FEEDBACK = (
+    "- 레시피 사이트에 실제로 있는 흔한 요리를 그 요리의 평범한 이름(이름 예: 김치찌개, 계란말이, "
+    "제육볶음처럼 누구나 아는 이름 — 예시 메뉴를 그대로 고르라는 뜻은 아님)으로 다시 추천하세요. "
+    "임박 재료나 과일·간식·음료를 억지로 넣지 마세요."
+)
 SAME_DISH_TYPE_MIN_MENUS = 3
 
 
@@ -166,6 +188,10 @@ class MenuGraphState(TypedDict, total=False):
     cook_dropped: int
     same_dish_type: str | None
     cooked_dish_types: dict[str, int]
+    # Phase 249: 실제로 없는 요리 이름으로 걸러 둔 메뉴 [{"menu", "kind"}] + 걸린 차례 "round"
+    # (쓸 메뉴가 모자랄 때만 rerank 가 되살린다)와 그렇게 되살린 수
+    unreal_held: list[dict[str, Any]]
+    unreal_kept: int
     # Phase 164: 최근 60일 `별로예요` 메뉴, 최근 180일 `좋아요` 메뉴 종류 수 (워커 요청)
     disliked_menus: list[str]
     liked_dish_types: dict[str, int]
@@ -220,6 +246,12 @@ def row_urgency(row: dict[str, Any]) -> int:
 def is_expiring(row: dict[str, Any]) -> bool:
     days = row.get("days_until_expiry")
     return days is not None and days <= EXPIRING_SOON_DAYS
+
+
+def row_eat_as_is(row: Mapping[str, Any]) -> bool:
+    """Phase 249 (Rust `InventoryRow::eat_as_is`): 그대로 먹는 재료(과일·간식·음료·디저트)인지.
+    냉장고에서 빼지는 않고, 임박 재료 우선 대상·점수에서 빼고 프롬프트에 `as_is`로 표시한다."""
+    return im.is_eat_as_is(str(row.get("name") or ""), row.get("category"))
 
 
 def sort_by_urgency(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -387,8 +419,9 @@ def merge_avoid_ingredients(saved: list[str], requested: list[str]) -> list[str]
     return out
 
 
-def compact_row(row: dict[str, Any]) -> dict[str, Any]:
-    """Rust `compact_row`: prompt row with `urgent`/`opened` only when true."""
+def compact_row(row: dict[str, Any], as_is: bool = False) -> dict[str, Any]:
+    """Rust `compact_row`: prompt row with `urgent`/`opened` only when true.
+    Phase 249: `as_is=True`(그대로 먹는 재료)면 `urgent` 대신 `as_is`를 싣는다."""
     entry: dict[str, Any] = {
         "id": row["id"],
         "name": row["name"],
@@ -400,7 +433,9 @@ def compact_row(row: dict[str, Any]) -> dict[str, Any]:
     memo = row.get("memo")
     if isinstance(memo, str) and memo.strip():
         entry["memo"] = memo.strip()[:80]
-    if is_expiring(row):
+    if as_is:
+        entry["as_is"] = True
+    elif is_expiring(row):
         entry["urgent"] = True
     if row.get("opened"):
         entry["opened"] = True
@@ -419,7 +454,11 @@ def build_context(
 ) -> dict[str, Any]:
     selected_ids = context_selected_ids(request_context)
     selected = [r for r in inventory if r["id"] in selected_ids]
-    other = [r for r in inventory if r["id"] not in selected_ids]
+    rest = [r for r in inventory if r["id"] not in selected_ids]
+    # Phase 249: 그대로 먹는 재료(과일·간식·음료)는 긴급도와 상관없이 요리 재료 뒤에 둔다(순서
+    # 유지, 품목 수 상한에 걸리면 먼저 잘린다). 사용자가 고른 품목은 표시하지 않는다.
+    other = [(r, False) for r in rest if not row_eat_as_is(r)]
+    other += [(r, True) for r in rest if row_eat_as_is(r)]
     if max_items > 0:
         other = other[: max(0, max_items - len(selected))]
     avoid = merge_avoid_ingredients(
@@ -428,7 +467,7 @@ def build_context(
     return {
         "selected_ids": selected_ids,
         "selected_inventory": [compact_row(r) for r in selected],
-        "other_inventory": [compact_row(r) for r in other],
+        "other_inventory": [compact_row(r, as_is) for r, as_is in other],
         "avoid": avoid,
         "context_rules": menu_history_prompt_rules(
             recent_menus, recently_cooked, avoid, list(disliked_menus or [])
@@ -834,6 +873,10 @@ def apply_price_results(
 # ---------------------------------------------------------------------------
 
 
+# Phase 249: 재료 줄 설명에 붙이는 `as_is` 뜻 (Rust `inventory_prompt_block` 과 같은 글)
+AS_IS_LEGEND = "as_is=그대로 먹는 재료(요리에 억지로 쓰지 말 것)"
+
+
 def regenerate_feedback(
     rejections: list[dict[str, Any]],
     kept_titles: list[str],
@@ -856,6 +899,13 @@ def regenerate_feedback(
                 f"조리 시간이 조건보다 김({r.get('cook_minutes')}분, "
                 f"조건 {r.get('max_cook_minutes')}분 이내)"
             )
+        elif r["reason"] == REJECT_UNREAL:
+            # Phase 249
+            why = (
+                UNREAL_AS_IS_FEEDBACK
+                if r.get("kind") == im.UNREAL_AS_IS
+                else UNREAL_LIST_FEEDBACK
+            )
         else:
             why = f"냉장고 밖 재료 사용({names})" if names else "냉장고 재료를 쓰지 않음"
         lines.append(f"- {r['title']}: {why}")
@@ -865,6 +915,8 @@ def regenerate_feedback(
         lines.append(f"- 이미 고른 메뉴(다시 추천하지 마세요): {_dumps(kept_titles)}")
     if same_dish_type:
         lines.append(f"- 메뉴 종류가 모두 {same_dish_type}이에요: {MIX_DISH_TYPES_FEEDBACK}")
+    if any(r["reason"] == REJECT_UNREAL for r in rejections):
+        lines.append(UNREAL_RETRY_FEEDBACK)  # Phase 249
     return "\n".join(lines)
 
 
@@ -909,12 +961,14 @@ def build_generate_prompt(
             "★ 사용자가 직접 선택한 최우선 주재료"
             "(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): "
             f"{_dumps(selected)}\n"
-            "그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 긴급도순): "
+            "그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 긴급도순, "
+            f"{AS_IS_LEGEND}): "
             f"{_dumps(other)}"
         )
     else:
         inventory_block = (
-            f"현재 냉장고 보유 식재료(긴급도순, urgent=임박·opened=개봉): {_dumps(other)}"
+            "현재 냉장고 보유 식재료(긴급도순, urgent=임박·opened=개봉, "
+            f"{AS_IS_LEGEND}): {_dumps(other)}"
         )
     all_rules = rules_text
     if state.get("context_rules"):
@@ -1324,6 +1378,71 @@ def same_dish_type(menus: list[RecommendedMenu]) -> str | None:
     return None if only == im.rules().dish_type_other else only
 
 
+def unreal_check_names(menu: RecommendedMenu, by_id: Mapping[Any, dict[str, Any]]) -> list[str]:
+    """Phase 249 (Rust `unreal_check_names`): 제목 검사에 쓰는 메뉴의 재료 이름 — 보유 재료(맞춘
+    냉장고 품목 이름 포함)와 부족 재료. 양념 분류(`SAUCE`) 품목과 맞춘 재료는 뺀다."""
+    names: list[str] = []
+    for a in menu.available_ingredients:
+        row = by_id.get(a.matched_item_id) if a.matched_item_id is not None else None
+        if row is not None:
+            category = row.get("category")
+            if str(getattr(category, "value", category) or "").strip().upper() == "SAUCE":
+                continue
+        names.append(a.name)
+        if row is not None:
+            names.append(str(row.get("name") or ""))
+    names.extend(m.name for m in menu.missing_ingredients)
+    return names
+
+
+def unreal_menu_reason(
+    menu: RecommendedMenu, inventory: list[dict[str, Any]], selected_ids: list[int]
+) -> str | None:
+    """Phase 249 (Rust `unreal_menu_reason`): 실제로 없는 요리 이름으로 보이면 그 사유. 사용자가
+    그대로 먹는 재료를 직접 골랐으면 그 재료에 조리법을 붙인 제목 검사(C1)는 하지 않는다."""
+    check_as_is = not any(r["id"] in selected_ids and row_eat_as_is(r) for r in inventory)
+    by_id = {r["id"]: r for r in inventory}
+    return im.unreal_title_reason(menu.title, unreal_check_names(menu, by_id), check_as_is)
+
+
+# Phase 249 (Rust `UNREAL_FILL_MIN`·`UNREAL_ALL_FLAGGED_MAX`): 걸리지 않은 메뉴가 이보다 적으면
+# 재료 나열 제목을 되살려 채우는 수, 모두 걸렸을 때 되살리는 재료 나열 제목의 최대 수
+UNREAL_FILL_MIN = 2
+UNREAL_ALL_FLAGGED_MAX = 3
+
+
+def restore_unreal_held(
+    held: list[dict[str, Any]], kept: list[RecommendedMenu] | None = None
+) -> list[RecommendedMenu]:
+    """Phase 249 (Rust `filter_unreal_menus` 의 2·3단계): 걸러 둔 메뉴 가운데 되살릴 메뉴.
+
+    - 걸리지 않은 메뉴(`kept`)가 `UNREAL_FILL_MIN`개보다 적으면 재료 나열 제목(덜 심한 쪽)을 그
+      수까지 되살린다. 그대로 먹는 재료에 조리법을 붙인 제목(`as_is`)은 되살리지 않는다.
+    - 걸리지 않은 메뉴가 하나도 없으면 재료 나열 제목을 `UNREAL_ALL_FLAGGED_MAX`개까지, 그것도
+      없으면 첫 메뉴 하나만 되살린다(0개로 끝내지 않는다).
+
+    마지막 차례(`round`가 큰 쪽)에서 걸린 메뉴부터 되살리고, 차례 안에서는 원래 순서를 지킨다.
+    같은 제목은 한 번만. 제목은 그대로 둔다."""
+    kept = list(kept or [])
+    if len(kept) >= UNREAL_FILL_MIN:
+        return []
+    ordered = sorted(held, key=lambda h: -int(h.get("round") or 0))  # 안정 정렬
+    target = UNREAL_FILL_MIN if kept else UNREAL_ALL_FLAGGED_MAX
+    restored: list[RecommendedMenu] = []
+    seen = {normalize_title(m.title) for m in kept}
+    for h in ordered:
+        if len(kept) + len(restored) >= target:
+            break
+        # 다시 만든 차례가 같은 제목을 또 냈으면 한 번만 되살린다
+        key = normalize_title(h["menu"].title)
+        if h.get("kind") == im.UNREAL_INGREDIENT_LIST and key not in seen:
+            seen.add(key)
+            restored.append(h["menu"])
+    if not kept and not restored and ordered:
+        return [ordered[0]["menu"]]
+    return restored
+
+
 def policy_filter(
     candidates: list[dict[str, Any]],
     inventory: list[dict[str, Any]],
@@ -1332,6 +1451,7 @@ def policy_filter(
     fridge_only: bool,
     previous_kept: list[RecommendedMenu] | None = None,
     max_cook_minutes: int | None = None,
+    selected_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """Drop fridge-only violators, menus with avoid ingredients and (Phase 150) menus clearly
     longer than `max_cook_minutes`; menus repeating an already kept title (from the previous
@@ -1343,6 +1463,7 @@ def policy_filter(
     previous_keys = {normalize_title(k.title) for k in kept}
     rejections: list[dict[str, Any]] = []
     hits: list[str] = []
+    unreal_held: list[dict[str, Any]] = []
     for index, cand in enumerate(candidates):
         menu: RecommendedMenu = cand["menu"]
         if fridge_only and (cand["non_fridge"] or not cand["has_fridge_item"]):
@@ -1374,6 +1495,15 @@ def policy_filter(
             )
             cook_dropped += 1
             continue
+        # Phase 249: 실제로 없는 요리 이름. 여기서는 빼 두기만 하고(`unreal_held`), 다시 만들어도
+        # 쓸 메뉴가 하나도 없을 때 rerank 가 되살린다 — 이 규칙 때문에 메뉴가 0개가 되지는 않는다.
+        kind = unreal_menu_reason(menu, inventory, list(selected_ids or []))
+        if kind is not None:
+            rejections.append(
+                {"title": menu.title, "reason": REJECT_UNREAL, "names": [], "kind": kind}
+            )
+            unreal_held.append({"menu": menu, "kind": kind})
+            continue
         if previous_keys and normalize_title(menu.title) in previous_keys:
             continue
         kept.append(menu)
@@ -1383,6 +1513,7 @@ def policy_filter(
         "avoid_hits": hits,
         "cook_dropped": cook_dropped,
         "same_dish_type": same_dish_type([c["menu"] for c in candidates]),
+        "unreal_held": unreal_held,
     }
 
 
@@ -1442,7 +1573,10 @@ def repeat_rank(
 
 
 def _expiring_coverage(menu: RecommendedMenu, by_id: dict[Any, dict[str, Any]]) -> int:
-    return sum(max(row_urgency(r), 1) for r in _expiring_rows(menu, by_id))
+    # Phase 249: 그대로 먹는 재료는 점수에 넣지 않는다(억지로 넣은 메뉴가 앞에 오지 않게)
+    return sum(
+        max(row_urgency(r), 1) for r in _expiring_rows(menu, by_id) if not row_eat_as_is(r)
+    )
 
 
 def dish_type_score(
@@ -1582,8 +1716,9 @@ def _name_list(names: list[str], take: int, name_max: int) -> str:
 
 def _reason_parts(menu: RecommendedMenu, by_id: dict[Any, dict[str, Any]]) -> list[list[str]]:
     parts: list[list[str]] = []
+    # Phase 249: 그대로 먹는 재료(과일·간식·음료)는 임박 재료 활용으로 내세우지 않는다
     expiring = sorted(
-        _expiring_rows(menu, by_id),
+        (r for r in _expiring_rows(menu, by_id) if not row_eat_as_is(r)),
         key=lambda r: r["days_until_expiry"] if r.get("days_until_expiry") is not None else 1 << 62,
     )
     if expiring:
@@ -1662,7 +1797,7 @@ def _request_max_cook(request_context: Mapping[str, Any]) -> int | None:
 # ---------------------------------------------------------------------------
 
 TRACE_MAX_NODES = 40
-_TRACE_REJECT_CODES = (REJECT_AVOID, REJECT_NON_FRIDGE, REJECT_COOK_TIME)
+_TRACE_REJECT_CODES = (REJECT_AVOID, REJECT_NON_FRIDGE, REJECT_COOK_TIME, REJECT_UNREAL)
 _TRACE_TIERS = ("lite", "standard", "deep")
 _TRACE_PRICE_CHANNELS = ("NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING")
 
@@ -1699,9 +1834,12 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
 
     키: nodes [{node, ms}] (실행 순서, 최대 `TRACE_MAX_NODES`), nodes_dropped(상한을 넘은 수,
     있을 때만), total_ms, generations, menus, rejections {사유 코드: 수},
-    dropped {avoid, cook_time, fridge_only, verification}, price_lookup {requested, found,
-    sources {판매처 종류: 수}}, route {tier, decided_by, escalated_from?, limit?} (결정이 있을
-    때만), fallback {regenerate_failed, fallback_notice}."""
+    dropped {avoid, cook_time, fridge_only, verification, unreal}, price_lookup {requested,
+    found, sources {판매처 종류: 수}}, route {tier, decided_by, escalated_from?, limit?} (결정이
+    있을 때만), fallback {regenerate_failed, fallback_notice, unreal_kept}.
+    Phase 249: rejections 에 `unreal_dish`(실제로 없는 요리 이름) 코드가 생기고, 걸린 메뉴가
+    있었던 실행에만 dropped.unreal(그 사유로 걸린 수)·fallback.unreal_kept(다른 메뉴가 모자라
+    되살린 수)가 생긴다."""
     meta = state.get("trace_meta") or {}
     nodes = [
         {"node": str(n.get("node"))[:40], "ms": _trace_int(n.get("ms"))}
@@ -1744,6 +1882,12 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
             "fallback_notice": bool(state.get("fallback_notice")),
         },
     }
+    # Phase 249: 선택 키 — 실제로 없는 요리 이름에 걸린 메뉴가 있었던 실행에만 생긴다
+    if rejections.get(REJECT_UNREAL):
+        trace["dropped"]["unreal"] = rejections[REJECT_UNREAL]
+    unreal_kept = _trace_int(state.get("unreal_kept"))
+    if unreal_kept:
+        trace["fallback"]["unreal_kept"] = unreal_kept
     over = _trace_int(meta.get("over"))
     if over:
         trace["nodes_dropped"] = over
@@ -1902,6 +2046,8 @@ def compile_menu_graph(
             "avoid_dropped": 0,
             "cook_dropped": 0,
             "same_dish_type": None,
+            "unreal_held": [],
+            "unreal_kept": 0,
             "route": state.get("route"),
         }
 
@@ -1924,16 +2070,18 @@ def compile_menu_graph(
         올리려던 단계는 실행되지 않았으므로 경로 표시는 그대로 둔다. 해당하지 않으면 `None`."""
         keep = (
             generations > 0
-            and bool(state.get("kept_menus"))
+            # Phase 249: 걸러 둔 메뉴(`unreal_held`)만 있어도 끝낼 수 있다 — rerank 가 되살린다
+            and (bool(state.get("kept_menus")) or bool(state.get("unreal_held")))
             and keep_on_regenerate_error is not None
             and keep_on_regenerate_error(exc)
         )
         if not keep:
             return None
         logger.warning(
-            "regenerate failed (%s); keeping %d menu(s) from the earlier pass",
+            "regenerate failed (%s); keeping %d menu(s) from the earlier pass (%d held)",
             type(exc).__name__,
             len(state.get("kept_menus") or []),
+            len(state.get("unreal_held") or []),
         )
         return {
             "raw_output": MenuRecommendationAgentOutput(menus=[]),
@@ -2039,6 +2187,7 @@ def compile_menu_graph(
             fridge_only=bool(state["request_context"].get("fridge_only")),
             previous_kept=list(state.get("kept_menus") or []),
             max_cook_minutes=_request_max_cook(state["request_context"]),
+            selected_ids=list(state.get("selected_ids") or []),
         )
         hits = list(state.get("avoid_hits") or [])
         for h in out["avoid_hits"]:
@@ -2052,6 +2201,11 @@ def compile_menu_graph(
             "avoid_dropped": int(state.get("avoid_dropped") or 0) + len(out["avoid_hits"]),
             "cook_dropped": int(state.get("cook_dropped") or 0) + out["cook_dropped"],
             "same_dish_type": out["same_dish_type"],
+            # Phase 249: 걸린 차례(`round`)를 적어 둔다 — 되살릴 때 마지막 차례 것부터 쓴다
+            "unreal_held": [
+                *(state.get("unreal_held") or []),
+                *({**h, "round": int(state.get("generations") or 0)} for h in out["unreal_held"]),
+            ],
         }
 
     def route_after_policy(state: MenuGraphState) -> str:
@@ -2093,8 +2247,14 @@ def compile_menu_graph(
 
     def node_rerank(state: MenuGraphState) -> dict[str, Any]:
         ctx = state["request_context"]
+        kept = list(state.get("kept_menus") or [])
+        # Phase 249: 걸리지 않은 메뉴가 2개보다 적으면 재료 나열 제목을 2개까지, 하나도 없으면
+        # 3개까지(없으면 첫 메뉴 하나) 되살린다(0개로 끝내지 않는다)
+        restored = restore_unreal_held(list(state.get("unreal_held") or []), kept)
+        unreal_kept = len(restored)
+        kept = [*kept, *restored]
         menus, notice = rerank(
-            list(state.get("kept_menus") or []),
+            kept,
             state["inventory"],
             selected_ids=list(state.get("selected_ids") or []),
             prioritize_expiring=bool(ctx.get("prioritize_expiring", True)),
@@ -2105,7 +2265,7 @@ def compile_menu_graph(
             disliked=list(state.get("disliked_menus") or []),
             liked_dish_types=dict(state.get("liked_dish_types") or {}),
         )
-        return {"kept_menus": menus, "fallback_notice": notice}
+        return {"kept_menus": menus, "fallback_notice": notice, "unreal_kept": unreal_kept}
 
     def node_explain(state: MenuGraphState) -> dict[str, Any]:
         ctx = state["request_context"]

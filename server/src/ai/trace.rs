@@ -7,6 +7,10 @@
 //! **수치와 정해진 코드만** 담는다. 품목·메뉴 이름, 사용자 글(스타일·제외 재료), URL, 모델 출력은 넣지 않는다
 //! (Phase 119 규칙). 워커가 준 `trace` 는 [`validate_worker_trace`] 를 통과한 것만 그대로 싣는다.
 //! 요약을 만들거나 저장하다 실패해도 추천 자체는 실패하지 않는다([`RunTrace::build`] 는 `None` 을 돌려줄 뿐).
+//!
+//! Phase 249: 실제로 없는 요리 이름으로 걸린 메뉴가 있었던 실행에는 선택 키 `unreal_dish {dropped, kept}` 가
+//! 생긴다([`RunTrace::set_unreal_dish`]). 워커 요약에는 사유 코드 `unreal_dish`(`rejections`)와 선택 키
+//! `dropped.unreal`·`fallback.unreal_kept` 가 같은 뜻으로 들어온다(모두 [`validate_worker_trace`] 통과).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -133,6 +137,8 @@ struct TraceState {
     worker_dropped: bool,
     /// Phase 245: 가격 검색을 건너뛴 사유 코드(건너뛰지 않았으면 없음)
     price_research_skipped: Option<&'static str>,
+    /// Phase 249: 실제로 없는 요리 이름으로 (뺀 수, 걸렸지만 다른 메뉴가 모자라 둔 수)
+    unreal_dish: (usize, usize),
 }
 
 /// Phase 242: 추천 한 번의 실행 요약을 모으는 손잡이. 복사본은 같은 상태를 가리킨다 — 작업이 제한 시간으로
@@ -207,6 +213,7 @@ impl RunTrace {
         s.dropped_cap = 0;
         s.dropped_verification = 0;
         s.dropped_policy = 0;
+        s.unreal_dish = (0, 0);
     }
 
     /// 재고 수: 가구의 활성 품목 전체, 기한이 지나 뺀 수, 사용자가 고른 품목 수.
@@ -233,6 +240,14 @@ impl RunTrace {
     /// 정책(조리 시간·제외 재료·반복 회피·다양성 등, `apply_menu_algorithm`)으로 빠진 수.
     pub fn set_policy_dropped(&self, before: usize, after: usize) {
         self.lock().dropped_policy = before.saturating_sub(after);
+    }
+
+    /// Phase 249: 정책 단계에서 실제로 없는 요리 이름(`unreal_dish`)으로 뺀 수와, 걸렸지만 다른 메뉴가
+    /// 모자라 그대로 둔(다시 넣은) 수. 둘 중 하나라도 있을 때만 요약에 `unreal_dish {dropped, kept}` 가 생긴다.
+    /// 뺀 수는 `dropped.policy` 에도 들어 있다. 워커 요약(`worker`)은 같은 일을 `rejections.unreal_dish`·
+    /// `dropped.unreal`·`fallback.unreal_kept` 로 따로 적는다.
+    pub fn set_unreal_dish(&self, dropped: usize, kept: usize) {
+        self.lock().unreal_dish = (dropped, kept);
     }
 
     /// LLM 호출 1건(사용량 기록 1건)과 그 호출의 웹 검색 횟수.
@@ -310,6 +325,13 @@ impl RunTrace {
         // Phase 245: 선택 키(건너뛴 실행에만 있음)
         if let Some(code) = s.price_research_skipped {
             o.insert("price_research_skipped".into(), json!(sanitize_code(code)));
+        }
+        // Phase 249: 선택 키(걸린 메뉴가 있었던 실행에만 있음)
+        if s.unreal_dish != (0, 0) {
+            o.insert(
+                "unreal_dish".into(),
+                json!({"dropped": s.unreal_dish.0, "kept": s.unreal_dish.1}),
+            );
         }
         if let Some(code) = outcome.error_code {
             o.insert("error_code".into(), json!(sanitize_code(code)));

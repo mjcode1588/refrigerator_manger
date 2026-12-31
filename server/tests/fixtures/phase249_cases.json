@@ -1,0 +1,1838 @@
+{
+ "_comment": "Phase 249: 그대로 먹는 재료·실제로 없는 요리 이름 정답 표. Rust(server/tests/phase249_unreal_dish.rs)와 워커(legacy/fastapi-server/tests/test_phase249_worker.py)가 같은 파일을 읽는다. eat_as_is = [이름, 분류, 기대값], title_cases = {title, ingredients, check_as_is, expect(null|as_is|ingredient_list)} — complaints 는 사용자가 신고한 제목 6개, real_dishes 는 반드시 통과해야 하는 실제 요리, ingredient_count = [제목, 재료 이름들, 기대 수], title_tokens = [제목, 낱말들], dish_word = [제목, 요리 낱말 있음], prompts = 양쪽이 글자 하나까지 같아야 하는 프롬프트 문장(recipe_research_prompt 는 이름 \"가, 나\"·냉장고 전용일 때의 질의).",
+ "prompts": {
+  "URGENCY_PROMPT_RULE": "- urgent=true(유통기한 3일 이내)·opened=true(개봉함) 재료는 어울리는 실제 요리가 있을 때만 우선 쓰고, 그런 메뉴를 앞에 두세요. 유통기한이 지난 재료는 목록에 없으니 쓰지 마세요.",
+  "REAL_DISH_PROMPT_RULE": "- 실제로 있는 요리만 추천하세요. 한국 레시피 사이트(만개의레시피 등)나 보통 가정에서 흔히 해 먹는 요리를 그 요리의 평범한 이름(이름 예: 김치찌개, 계란말이, 제육볶음처럼 누구나 아는 이름 — 예시 메뉴를 그대로 고르라는 뜻은 아님)으로 적으세요. 재료 이름을 세 개 이상 늘어놓은 제목과 재료를 억지로 섞어 지어낸 퓨전 요리는 금지입니다.",
+  "AS_IS_PROMPT_RULE": "- 임박 재료는 어울리는 실제 요리가 있을 때만 쓰고, 어울리는 요리가 없으면 쓰지 않습니다. as_is=true 재료와 과일·간식·음료·디저트류(예: 샤인머스켓, 요거트, 과자, 주스)는 그대로 먹는 재료이니 요리 재료로 억지로 넣지 마세요. (사용자가 직접 고른 selected_inventory 재료는 예외로, 그 재료를 살린 실제 요리를 추천합니다.)",
+  "RESEARCH_DISH_RULE": "- 웹검색으로 실제 레시피가 확인된 요리(웹검색 참고 글이 있으면 그 안에 나온 요리) 중에서 우선 고르세요.",
+  "REAL_DISH_SYSTEM_RULE": "실제로 있는 흔한 가정식만 그 요리의 평범한 이름으로 추천합니다. 재료 이름을 나열한 제목이나 지어낸 퓨전 요리는 금지이고, 임박 재료·과일·간식·음료를 요리에 억지로 넣지 않습니다.",
+  "AS_IS_LEGEND": "as_is=그대로 먹는 재료(요리에 억지로 쓰지 말 것)",
+  "recipe_research_prompt": "냉장고 재료(가, 나)로 만들 수 있는, 실제로 흔히 해 먹는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요. 재료를 모두 쓸 필요는 없고, 재료를 억지로 섞은 요리는 빼 주세요. 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요."
+ },
+ "eat_as_is": [
+  [
+   "샤인머스켓",
+   "FRESH",
+   true
+  ],
+  [
+   "샤인머스캣",
+   "FRESH",
+   true
+  ],
+  [
+   "샤인머스켓 500g",
+   "ETC",
+   true
+  ],
+  [
+   "샤인 머스켓",
+   "FRESH",
+   true
+  ],
+  [
+   "국산 샤인머스켓 포도",
+   "FRESH",
+   true
+  ],
+  [
+   "포도",
+   "FRESH",
+   true
+  ],
+  [
+   "청포도",
+   "FRESH",
+   true
+  ],
+  [
+   "건포도",
+   "PROCESSED",
+   true
+  ],
+  [
+   "딸기",
+   "FRESH",
+   true
+  ],
+  [
+   "냉동 딸기",
+   "FRESH",
+   true
+  ],
+  [
+   "사과",
+   "FRESH",
+   true
+  ],
+  [
+   "풋사과 3개",
+   "FRESH",
+   true
+  ],
+  [
+   "배",
+   "FRESH",
+   true
+  ],
+  [
+   "배 1개",
+   "FRESH",
+   true
+  ],
+  [
+   "신고배",
+   "FRESH",
+   true
+  ],
+  [
+   "귤",
+   "FRESH",
+   true
+  ],
+  [
+   "제주 감귤",
+   "FRESH",
+   true
+  ],
+  [
+   "감",
+   "FRESH",
+   true
+  ],
+  [
+   "단감",
+   "FRESH",
+   true
+  ],
+  [
+   "바나나",
+   "FRESH",
+   true
+  ],
+  [
+   "수박",
+   "FRESH",
+   true
+  ],
+  [
+   "참외",
+   "FRESH",
+   true
+  ],
+  [
+   "천도복숭아",
+   "FRESH",
+   true
+  ],
+  [
+   "키위",
+   "FRESH",
+   true
+  ],
+  [
+   "냉동블루베리",
+   "FRESH",
+   true
+  ],
+  [
+   "애플망고",
+   "FRESH",
+   true
+  ],
+  [
+   "체리",
+   "FRESH",
+   true
+  ],
+  [
+   "멜론",
+   "FRESH",
+   true
+  ],
+  [
+   "오렌지",
+   "FRESH",
+   true
+  ],
+  [
+   "자몽",
+   "FRESH",
+   true
+  ],
+  [
+   "모둠 과일",
+   "FRESH",
+   true
+  ],
+  [
+   "요거트",
+   "DAIRY",
+   true
+  ],
+  [
+   "그릭요거트",
+   "DAIRY",
+   true
+  ],
+  [
+   "딸기 요구르트",
+   "DAIRY",
+   true
+  ],
+  [
+   "과자",
+   "PROCESSED",
+   true
+  ],
+  [
+   "초콜릿",
+   "PROCESSED",
+   true
+  ],
+  [
+   "젤리",
+   "PROCESSED",
+   true
+  ],
+  [
+   "바닐라 아이스크림",
+   "PROCESSED",
+   true
+  ],
+  [
+   "치즈케이크",
+   "PROCESSED",
+   true
+  ],
+  [
+   "주스",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "오렌지주스 1L",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "사과 쥬스",
+   "ETC",
+   true
+  ],
+  [
+   "콜라",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "사이다",
+   "ETC",
+   true
+  ],
+  [
+   "탄산수",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "캔커피",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "맥주",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "식혜",
+   "ETC",
+   true
+  ],
+  [
+   "밀키스",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "생수 2L",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "밀키스",
+   "beverage",
+   true
+  ],
+  [
+   "바나나우유",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "딸기 우유",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "밀키스",
+   "ETC",
+   false
+  ],
+  [
+   "우유",
+   "DAIRY",
+   false
+  ],
+  [
+   "우유",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "서울우유 1L",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "두유",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "생크림",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "사골곰탕",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "멸치육수",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "맛술",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "바나나우유",
+   "DAIRY",
+   false
+  ],
+  [
+   "딸기 우유",
+   "DAIRY",
+   false
+  ],
+  [
+   "두부",
+   "FRESH",
+   false
+  ],
+  [
+   "계란",
+   "FRESH",
+   false
+  ],
+  [
+   "달걀 15구",
+   "FRESH",
+   false
+  ],
+  [
+   "배추",
+   "FRESH",
+   false
+  ],
+  [
+   "배추김치",
+   "PROCESSED",
+   false
+  ],
+  [
+   "알배추",
+   "FRESH",
+   false
+  ],
+  [
+   "감자",
+   "FRESH",
+   false
+  ],
+  [
+   "감자전",
+   "PROCESSED",
+   false
+  ],
+  [
+   "감자 3개",
+   "FRESH",
+   false
+  ],
+  [
+   "사과식초",
+   "SAUCE",
+   false
+  ],
+  [
+   "감식초",
+   "SAUCE",
+   false
+  ],
+  [
+   "포도씨유",
+   "SAUCE",
+   false
+  ],
+  [
+   "콜라비",
+   "FRESH",
+   false
+  ],
+  [
+   "포도주",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "수박껍질",
+   "FRESH",
+   false
+  ],
+  [
+   "체리토마토",
+   "FRESH",
+   false
+  ],
+  [
+   "방울토마토",
+   "FRESH",
+   false
+  ],
+  [
+   "토마토",
+   "FRESH",
+   false
+  ],
+  [
+   "레몬",
+   "FRESH",
+   false
+  ],
+  [
+   "미나리",
+   "FRESH",
+   false
+  ],
+  [
+   "느타리버섯",
+   "FRESH",
+   false
+  ],
+  [
+   "순두부",
+   "FRESH",
+   false
+  ],
+  [
+   "베이컨",
+   "MEAT_FISH",
+   false
+  ],
+  [
+   "크림치즈",
+   "DAIRY",
+   false
+  ],
+  [
+   "대파",
+   "FRESH",
+   false
+  ],
+  [
+   "김",
+   "PROCESSED",
+   false
+  ],
+  [
+   "딸기잼",
+   "SAUCE",
+   false
+  ],
+  [
+   "양배추",
+   "FRESH",
+   false
+  ],
+  [
+   "식빵",
+   "PROCESSED",
+   false
+  ],
+  [
+   "치즈",
+   "DAIRY",
+   false
+  ],
+  [
+   "",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "300g",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "포도주",
+   "FRESH",
+   false
+  ],
+  [
+   "포도주스",
+   "FRESH",
+   true
+  ],
+  [
+   "포도주스",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "포도주스 1L",
+   "ETC",
+   true
+  ],
+  [
+   "레몬즙",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "배즙",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "사과즙",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "양파즙",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "호박즙",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "석류즙",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "레몬즙",
+   "FRESH",
+   false
+  ],
+  [
+   "매실청",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "유자청",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "레몬청",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "딸기청",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "매실액",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "홍삼액",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "치킨스톡",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "쯔유",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "채수",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "가쓰오다시",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "정종",
+   "BEVERAGE",
+   false
+  ],
+  [
+   "식혜",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "사과주스",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "레몬에이드",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "초코우유",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "커피우유",
+   "BEVERAGE",
+   true
+  ],
+  [
+   "딸기우유",
+   "BEVERAGE",
+   true
+  ]
+ ],
+ "complaints": [
+  {
+   "title": "샤인머스켓 미나리 오리엔탈 무침",
+   "ingredients": [
+    "샤인머스켓",
+    "미나리",
+    "양파",
+    "오리엔탈 드레싱"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "샤인머스켓 베이컨대파 크림치즈 김말이",
+   "ingredients": [
+    "샤인머스켓",
+    "베이컨",
+    "대파",
+    "크림치즈",
+    "김"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "사골 토마토 느타리 채소전골",
+   "ingredients": [
+    "사골곰탕",
+    "토마토",
+    "느타리버섯",
+    "양파",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "미나리 순두부 달걀찜",
+   "ingredients": [
+    "미나리",
+    "순두부",
+    "계란",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "느타리버섯 당근 양파 굴소스볶음",
+   "ingredients": [
+    "느타리버섯",
+    "당근",
+    "양파",
+    "굴소스",
+    "마늘"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "순두부 느타리버섯 된장찌개",
+   "ingredients": [
+    "순두부",
+    "느타리버섯",
+    "된장",
+    "애호박",
+    "양파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  }
+ ],
+ "real_dishes": [
+  {
+   "title": "김치찌개",
+   "ingredients": [
+    "김치",
+    "돼지고기",
+    "두부",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "된장찌개",
+   "ingredients": [
+    "된장",
+    "두부",
+    "애호박",
+    "양파",
+    "감자"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "순두부찌개",
+   "ingredients": [
+    "순두부",
+    "계란",
+    "대파",
+    "고춧가루"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "계란말이",
+   "ingredients": [
+    "계란",
+    "대파",
+    "당근"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "계란찜",
+   "ingredients": [
+    "달걀",
+    "대파",
+    "새우젓"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "미나리무침",
+   "ingredients": [
+    "미나리",
+    "고춧가루",
+    "식초"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "버섯볶음",
+   "ingredients": [
+    "느타리버섯",
+    "양파",
+    "굴소스"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "느타리버섯볶음",
+   "ingredients": [
+    "느타리버섯",
+    "양파",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "두부김치",
+   "ingredients": [
+    "두부",
+    "김치",
+    "돼지고기"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "감자전",
+   "ingredients": [
+    "감자",
+    "부침가루",
+    "소금"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "배추전",
+   "ingredients": [
+    "배추",
+    "부침가루"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "제육볶음",
+   "ingredients": [
+    "돼지고기 앞다리살",
+    "양파",
+    "대파",
+    "고추장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "소고기무국",
+   "ingredients": [
+    "소고기 국거리",
+    "무",
+    "대파",
+    "국간장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "닭볶음탕",
+   "ingredients": [
+    "닭",
+    "감자",
+    "당근",
+    "양파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "잡채",
+   "ingredients": [
+    "당면",
+    "시금치",
+    "당근",
+    "양파",
+    "소고기"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "비빔밥",
+   "ingredients": [
+    "밥",
+    "시금치",
+    "콩나물",
+    "계란",
+    "고추장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "김치볶음밥",
+   "ingredients": [
+    "김치",
+    "밥",
+    "계란",
+    "햄"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "떡볶이",
+   "ingredients": [
+    "떡볶이떡",
+    "어묵",
+    "대파",
+    "고추장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "오므라이스",
+   "ingredients": [
+    "계란",
+    "밥",
+    "양파",
+    "당근",
+    "케첩"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "카레라이스",
+   "ingredients": [
+    "카레가루",
+    "감자",
+    "당근",
+    "양파",
+    "돼지고기"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "토마토달걀볶음",
+   "ingredients": [
+    "토마토",
+    "달걀",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "과일샐러드",
+   "ingredients": [
+    "사과",
+    "바나나",
+    "샤인머스켓",
+    "요거트"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "수박화채",
+   "ingredients": [
+    "수박",
+    "사이다",
+    "우유"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "어묵볶음",
+   "ingredients": [
+    "어묵",
+    "양파",
+    "간장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "시금치나물",
+   "ingredients": [
+    "시금치",
+    "참기름",
+    "마늘"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "콩나물국",
+   "ingredients": [
+    "콩나물",
+    "대파",
+    "마늘"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "애호박전",
+   "ingredients": [
+    "애호박",
+    "계란",
+    "부침가루"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "가지볶음",
+   "ingredients": [
+    "가지",
+    "양파",
+    "간장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "고등어조림",
+   "ingredients": [
+    "고등어",
+    "무",
+    "양파",
+    "고춧가루"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "버섯전골",
+   "ingredients": [
+    "느타리버섯",
+    "표고버섯",
+    "팽이버섯",
+    "소고기",
+    "배추"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "부대찌개",
+   "ingredients": [
+    "스팸",
+    "소시지",
+    "김치",
+    "라면사리",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "베이컨볶음밥",
+   "ingredients": [
+    "베이컨",
+    "밥",
+    "양파",
+    "계란"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "크림파스타",
+   "ingredients": [
+    "파스타면",
+    "생크림",
+    "베이컨",
+    "양파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "토마토파스타",
+   "ingredients": [
+    "파스타면",
+    "토마토",
+    "양파",
+    "마늘"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "돼지고기 김치찌개",
+   "ingredients": [
+    "돼지고기 앞다리살 300g",
+    "김치",
+    "두부",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "냉장고 털이 돼지고기 김치찌개",
+   "ingredients": [
+    "돼지고기",
+    "김치",
+    "계란",
+    "두부 1모",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "냉장고 재료 초간단 볶음 (간단하게)",
+   "ingredients": [
+    "우유",
+    "계란",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "버섯두부전골",
+   "ingredients": [
+    "버섯",
+    "두부",
+    "배추",
+    "대파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "감자조림",
+   "ingredients": [
+    "감자",
+    "간장",
+    "올리고당"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "배추된장국",
+   "ingredients": [
+    "배추",
+    "된장",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "소고기 미역국",
+   "ingredients": [
+    "소고기",
+    "미역",
+    "국간장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "참치김치찌개",
+   "ingredients": [
+    "참치캔",
+    "김치",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "콜라비무침",
+   "ingredients": [
+    "콜라비",
+    "고춧가루"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "사과 샐러드",
+   "ingredients": [
+    "사과",
+    "양상추",
+    "요거트"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "바나나 팬케이크",
+   "ingredients": [
+    "바나나",
+    "계란",
+    "우유"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "딸기잼 토스트",
+   "ingredients": [
+    "딸기잼",
+    "식빵"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "요거트볼",
+   "ingredients": [
+    "요거트",
+    "블루베리",
+    "바나나"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "고구마 맛탕",
+   "ingredients": [
+    "고구마",
+    "설탕",
+    "식용유"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "바나나 맛탕",
+   "ingredients": [
+    "바나나",
+    "설탕"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "딸기 설탕 절임",
+   "ingredients": [
+    "딸기",
+    "설탕"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "돼지갈비 배 양념구이",
+   "ingredients": [
+    "돼지갈비",
+    "배",
+    "양파",
+    "간장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "사과 돼지고기 조림",
+   "ingredients": [
+    "사과",
+    "돼지고기",
+    "간장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "콜라 닭조림",
+   "ingredients": [
+    "콜라",
+    "닭",
+    "간장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "맥주 수육",
+   "ingredients": [
+    "맥주",
+    "돼지고기",
+    "된장"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "블루베리 요거트 스무디",
+   "ingredients": [
+    "블루베리",
+    "요거트",
+    "우유"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "감자 당근 양파 카레",
+   "ingredients": [
+    "감자",
+    "당근",
+    "양파",
+    "카레가루"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "포도주 소고기찜",
+   "ingredients": [
+    "포도주",
+    "소고기",
+    "양파"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "수박껍질무침",
+   "ingredients": [
+    "수박껍질",
+    "고춧가루"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "사이다 갈비찜",
+   "ingredients": [
+    "사이다",
+    "돼지갈비",
+    "무"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "참치마요 덮밥",
+   "ingredients": [
+    "참치캔",
+    "마요네즈",
+    "밥",
+    "김"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "양파두부국",
+   "ingredients": [
+    "양파",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "수박 껍질 무침",
+   "ingredients": [
+    "수박껍질"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "멜론 프로슈토 말이",
+   "ingredients": [
+    "멜론",
+    "프로슈토"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "오렌지 치킨 구이",
+   "ingredients": [
+    "닭고기",
+    "오렌지"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "오렌지 소스 닭구이",
+   "ingredients": [
+    "닭",
+    "오렌지"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "요거트 드레싱 닭가슴살 구이",
+   "ingredients": [
+    "닭가슴살",
+    "요거트"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "요거트 소스 치킨구이",
+   "ingredients": [
+    "닭",
+    "요거트"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "요거트 카레 구이",
+   "ingredients": [
+    "요거트"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "과일 꼬치 구이",
+   "ingredients": [
+    "과일"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "포도주 닭조림",
+   "ingredients": [
+    "닭",
+    "포도주"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "콩나물 김치 라면",
+   "ingredients": [
+    "콩나물",
+    "김치",
+    "라면"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "참치마요 김치 덮밥",
+   "ingredients": [
+    "참치",
+    "마요네즈",
+    "김치"
+   ],
+   "check_as_is": true,
+   "expect": null
+  },
+  {
+   "title": "스팸 마요 김치 덮밥",
+   "ingredients": [
+    "스팸",
+    "마요",
+    "김치",
+    "밥"
+   ],
+   "check_as_is": true,
+   "expect": null
+  }
+ ],
+ "unreal_dishes": [
+  {
+   "title": "샤인머스켓무침",
+   "ingredients": [
+    "샤인머스켓"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "포도 두부 조림",
+   "ingredients": [
+    "포도",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "딸기 계란말이",
+   "ingredients": [
+    "딸기",
+    "계란"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "요거트 미나리 무침",
+   "ingredients": [
+    "요거트",
+    "미나리"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "오렌지주스 닭볶음",
+   "ingredients": [
+    "오렌지주스",
+    "닭"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "귤전",
+   "ingredients": [
+    "귤",
+    "부침가루"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "초콜릿 김치찌개",
+   "ingredients": [
+    "초콜릿",
+    "김치"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "수박 된장국",
+   "ingredients": [
+    "수박",
+    "된장"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "[특가] 샤인머스켓 (달콤) 볶음밥",
+   "ingredients": [
+    "샤인머스켓",
+    "밥"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "어묵 감자 양파 볶음",
+   "ingredients": [
+    "어묵",
+    "감자",
+    "양파"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "베이컨 대파 계란 볶음밥",
+   "ingredients": [
+    "베이컨",
+    "대파",
+    "계란",
+    "밥"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "두부·애호박·버섯 구이",
+   "ingredients": [
+    "부침두부",
+    "애호박",
+    "새송이버섯"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "김치 참치 두부 찌개",
+   "ingredients": [
+    "배추김치",
+    "참치캔",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "샤인머스켓 미나리 오리엔탈 무침",
+   "ingredients": [
+    "샤인머스켓",
+    "미나리"
+   ],
+   "check_as_is": false,
+   "expect": null
+  },
+  {
+   "title": "미나리 순두부 달걀찜",
+   "ingredients": [
+    "미나리",
+    "순두부",
+    "계란"
+   ],
+   "check_as_is": false,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "포도주스 닭조림",
+   "ingredients": [
+    "닭",
+    "포도주스"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "수박 무침",
+   "ingredients": [
+    "수박"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "오렌지 조림",
+   "ingredients": [
+    "오렌지"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "요거트 찌개",
+   "ingredients": [
+    "요거트"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "과일 볶음",
+   "ingredients": [
+    "과일"
+   ],
+   "check_as_is": true,
+   "expect": "as_is"
+  },
+  {
+   "title": "콩나물 김치 두부 국",
+   "ingredients": [
+    "콩나물",
+    "김치",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  },
+  {
+   "title": "참치 마요 김치 두부 덮밥",
+   "ingredients": [
+    "참치",
+    "마요네즈",
+    "김치",
+    "두부"
+   ],
+   "check_as_is": true,
+   "expect": "ingredient_list"
+  }
+ ],
+ "ingredient_count": [
+  [
+   "사골 토마토 느타리 채소전골",
+   [
+    "사골곰탕",
+    "토마토",
+    "느타리버섯",
+    "양파"
+   ],
+   3
+  ],
+  [
+   "느타리 버섯 볶음",
+   [
+    "느타리버섯"
+   ],
+   1
+  ],
+  [
+   "순두부 느타리버섯 된장찌개",
+   [
+    "순두부",
+    "느타리버섯",
+    "된장",
+    "두부"
+   ],
+   2
+  ],
+  [
+   "토마토달걀볶음",
+   [
+    "토마토",
+    "계란",
+    "대파"
+   ],
+   2
+  ],
+  [
+   "돼지고기 김치찌개",
+   [
+    "돼지고기",
+    "돼지고기 앞다리살",
+    "김치"
+   ],
+   2
+  ],
+  [
+   "소고기무국",
+   [
+    "소고기",
+    "무",
+    "물",
+    "소금"
+   ],
+   1
+  ],
+  [
+   "마늘 간장 설탕 조림",
+   [
+    "마늘",
+    "간장",
+    "설탕"
+   ],
+   0
+  ],
+  [
+   "김치찌개",
+   [],
+   0
+  ],
+  [
+   "",
+   [
+    "김치"
+   ],
+   0
+  ],
+  [
+   "참치마요 김치 덮밥",
+   [
+    "참치",
+    "마요네즈",
+    "김치"
+   ],
+   2
+  ],
+  [
+   "스팸 케첩 계란 볶음밥",
+   [
+    "스팸",
+    "케첩",
+    "계란"
+   ],
+   2
+  ]
+ ],
+ "title_tokens": [
+  [
+   "샤인머스켓 베이컨대파 크림치즈 김말이",
+   [
+    "샤인머스켓",
+    "베이컨대파",
+    "크림치즈",
+    "김말이"
+   ]
+  ],
+  [
+   "[특가] 두부·애호박 구이 (2인분)",
+   [
+    "두부",
+    "애호박",
+    "구이"
+   ]
+  ],
+  [
+   "Tomato Pasta 토마토파스타!",
+   [
+    "tomato",
+    "pasta",
+    "토마토파스타"
+   ]
+  ],
+  [
+   "",
+   []
+  ]
+ ],
+ "dish_word": [
+  [
+   "김말이",
+   true
+  ],
+  [
+   "채소전골",
+   true
+  ],
+  [
+   "달걀찜",
+   true
+  ],
+  [
+   "굴소스볶음",
+   true
+  ],
+  [
+   "감자전",
+   true
+  ],
+  [
+   "볶음 우동",
+   true
+  ],
+  [
+   "수박화채",
+   false
+  ],
+  [
+   "과일샐러드",
+   false
+  ],
+  [
+   "딸기 설탕",
+   false
+  ],
+  [
+   "전 부치기",
+   false
+  ],
+  [
+   "국 끓이는 법",
+   false
+  ],
+  [
+   "오므라이스",
+   false
+  ],
+  [
+   "",
+   false
+  ]
+ ]
+}

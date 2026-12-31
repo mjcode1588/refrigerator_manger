@@ -717,3 +717,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2026-12-25 | Phase 242 — 추천 한 건의 실행 기록 저장(`trace_json`: 경로, 단계별 시간, 걸러 낸 수, 호출 수, 워커 `trace`)과 운영자 전용 조회 | `server/src/ai/trace.rs`, `agent.rs`, `routes/diagnostics/menu_trace.rs` |
 | 2026-12-25 | Phase 243 — 서버·워커 공통 계산(양 읽기, 조리 시간, 이름 정규화·겹침, 임박도)을 같은 표로 고정, 차이 4건 맞춤 | `server/tests/fixtures/phase243_cases.json`, `rust_text.py`, `ingredient_match.py`, `menu_history.rs` |
 | 2026-12-26 | Phase 245 — fast 경로: 오늘 남은 웹검색 횟수가 예비분(`AI_PRICE_SEARCH_RESERVE`, 기본 8)보다 적으면 가격 검색을 건너뜀(레시피 링크 우선). 2.11(5)의 "가격 검색을 미루려면 LLM 호출이 하나 더 든다"는 이유와 별개의 작은 조치 | `server/src/ai/agent.rs`, `trace.rs` |
+| 2026-12-31 | Phase 249 — 실제로 없는 음식 방지: 지시문에 실제 요리·평범한 이름 요구(임박 재료는 어울릴 때만), 과일·간식·음료를 `as_is`(그대로 먹는 재료)로 구분해 임박 우선·점수·검색에서 제외, 제목 검사 `unreal_dish`(그대로 먹는 재료 + 요리 말, 재료 셋 이상 나열)와 워커의 한 번 다시 생성 | `agent.rs`, `ingredient_match.rs`, `menu_history.rs`, `ingredient_rules.json`, `menu_graph.py`, `menu_agent.py` |

@@ -61,6 +61,36 @@ pub struct IngredientRules {
     /// Phase 196: 못 먹는 재료 묶음 말·한 글자 재료 → 구체적인 이름들 (못 먹는 재료 확인에만 쓴다).
     #[serde(default)]
     pub avoid_groups: Vec<(String, Vec<String>)>,
+    /// Phase 249: 그대로 먹는 재료(과일·간식·음료·디저트) 표.
+    #[serde(default)]
+    pub eat_as_is: EatAsIsRules,
+}
+
+/// Phase 249: 그대로 먹는 재료 표 (`ingredient_rules.json` 의 `eat_as_is`).
+#[derive(Debug, Deserialize, Default)]
+pub struct EatAsIsRules {
+    /// 이 분류(`BEVERAGE`)의 품목은 그대로 먹는 재료로 본다.
+    pub categories: Vec<String>,
+    /// 위 분류여도 요리에 쓰는 이름(마지막 낱말이 이 말로 끝남: `우유`·`육수`·`맛술`).
+    pub category_exceptions: Vec<String>,
+    /// 그대로 먹는 재료 이름 (마지막 낱말·전체가 같거나, 2글자 이상이면 마지막 낱말이 이 말로 끝남).
+    pub names: Vec<String>,
+    /// 이 말로 시작하면 그대로 먹는 재료가 아니다 (`배추`·`감자`·`사과식초`).
+    pub not_names: Vec<String>,
+    /// Phase 249: 이 말과 같으면 그대로 먹는 재료가 아니다 (`포도주` — `포도주스` 는 그대로 먹는 재료).
+    #[serde(default)]
+    pub not_exact: Vec<String>,
+    /// 요리에도 쓰는 이름 — 제목 검사에서는 뺀다 (`사과`·`배`·`맥주`).
+    pub cook_ok_names: Vec<String>,
+    /// 조리법·요리 낱말 (제목 낱말의 끝. 한 글자는 마지막 낱말에서만).
+    pub dish_words: Vec<String>,
+    /// 요리 낱말로 치지 않는 낱말 (`설탕`).
+    pub dish_word_exceptions: Vec<String>,
+    /// 그대로 먹는 재료가 들어가도 실제로 있는 요리 (정규화한 제목에 들어 있으면 통과).
+    pub title_allow: Vec<String>,
+    /// Phase 249: 제목의 재료 수를 셀 때 빼는 소스 이름 (`마요네즈`·`케첩` — 분류를 모르는 부족 재료여도 뺀다).
+    #[serde(default)]
+    pub sauce_names: Vec<String>,
 }
 
 /// Phase 150: 메뉴 종류 규칙 하나.
@@ -503,6 +533,210 @@ pub fn classify_dish_type(title: &str) -> &'static str {
         }
     }
     best.map_or(r.dish_type_other.as_str(), |(_, t)| t)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 249: 그대로 먹는 재료 · 실제로 없는 요리 이름 (워커 `ingredient_match.py` 와 같은 규칙)
+// ---------------------------------------------------------------------------
+
+/// Phase 249: 거른 사유 — 그대로 먹는 재료(과일·간식·음료)에 조리법을 붙인 제목.
+pub const UNREAL_AS_IS: &str = "as_is";
+/// Phase 249: 거른 사유 — 재료 이름 3개 이상을 늘어놓고 요리 낱말을 붙인 제목.
+pub const UNREAL_INGREDIENT_LIST: &str = "ingredient_list";
+/// Phase 249: 제목에 재료가 이만큼 이상 나열되면 재료 나열 제목으로 본다.
+pub const INGREDIENT_LIST_MIN: usize = 3;
+
+/// Phase 249: 그대로 먹는 재료(과일·간식·음료·디저트)인지. 냉장고에서 빼지는 않고, 임박 재료 우선
+/// 대상에서 빼고 프롬프트에 `as_is` 로 표시하는 데 쓴다.
+///
+/// - 마지막 낱말이나 전체가 `not_names`(배추·감자·사과식초·포도씨유 …)로 시작하거나 `not_exact`(포도주)와
+///   같으면 아니다.
+/// - 마지막 낱말(또는 전체)이 `names` 와 같거나, 2글자 이상 이름으로 끝나면 맞다(`청포도`·`오렌지주스`).
+///   한 글자 이름(`배`·`감`·`귤`)은 같을 때만.
+/// - 분류가 `categories`(BEVERAGE)면 맞다. 단, 마지막 낱말이 `category_exceptions`(우유·육수·맛술 …)로
+///   끝나고 전체가 맛 접두어(`딸기`·`바나나` …)로 시작하지 않으면 요리 재료로 본다.
+pub fn is_eat_as_is(name: &str, category: &str) -> bool {
+    let r = rules();
+    let e = &r.eat_as_is;
+    let nn = normalize(name);
+    let Some(last) = nn.tokens.last() else {
+        return false;
+    };
+    if e.not_names
+        .iter()
+        .any(|x| last.starts_with(x.as_str()) || nn.full.starts_with(x.as_str()))
+        || has(&e.not_exact, last)
+        || has(&e.not_exact, &nn.full)
+    {
+        return false;
+    }
+    if e.names
+        .iter()
+        .any(|n| last == n || nn.full == *n || (char_len(n) >= 2 && last.ends_with(n.as_str())))
+    {
+        return true;
+    }
+    let cat = category.trim();
+    if !e.categories.iter().any(|c| c.eq_ignore_ascii_case(cat)) {
+        return false;
+    }
+    let flavoured = r
+        .flavour_prefixes
+        .iter()
+        .any(|p| char_len(p) >= 2 && nn.full.starts_with(p.as_str()));
+    let exception = e
+        .category_exceptions
+        .iter()
+        .any(|x| last.ends_with(x.as_str()));
+    !(exception && !flavoured)
+}
+
+/// Phase 249: 제목 낱말 — 소문자, 괄호 내용 제거, 글자·숫자가 아닌 곳에서 나눈다.
+pub fn title_tokens(title: &str) -> Vec<String> {
+    let lower = title.to_lowercase();
+    let no_brackets = BRACKET_RE.replace_all(&lower, " ");
+    no_brackets
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Phase 249: 제목에 조리법·요리 낱말이 있는지. 두 글자 이상 낱말은 어느 낱말 끝에서나, 한 글자
+/// (`전`·`국`·`탕`·`찜`·`죽`)는 마지막 낱말 끝에서만 본다. `설탕` 같은 예외 낱말은 건너뛴다.
+pub fn has_dish_word(tokens: &[String]) -> bool {
+    has_dish_word_skipping(tokens, &[])
+}
+
+/// Phase 249: [`has_dish_word`] 와 같되 `skip` 에 있는 낱말은 요리 낱말로 치지 않는다 — 재료 이름이
+/// 요리 낱말로 끝날 뿐인 낱말(`콩나물`·`숙주나물`)을 건너뛰는 데 쓴다.
+pub fn has_dish_word_skipping(tokens: &[String], skip: &[String]) -> bool {
+    let e = &rules().eat_as_is;
+    tokens.iter().enumerate().any(|(i, t)| {
+        !has(&e.dish_word_exceptions, t)
+            && !has(skip, t)
+            && e.dish_words.iter().any(|w| {
+                !w.is_empty()
+                    && t.ends_with(w.as_str())
+                    && (char_len(w) >= 2 || i + 1 == tokens.len())
+            })
+    })
+}
+
+fn as_is_name_in_token(token: &str, name: &str) -> bool {
+    if token == name {
+        return true;
+    }
+    match char_len(name) {
+        0 => false,
+        1 => token
+            .strip_prefix(name)
+            .is_some_and(|rest| has(&rules().eat_as_is.dish_words, rest)),
+        2 => token.starts_with(name) || token.ends_with(name),
+        _ => token.contains(name),
+    }
+}
+
+/// Phase 249 (C1): 그대로 먹는 재료에 조리법을 붙인 제목인지 (`샤인머스켓 미나리 오리엔탈 무침`).
+/// 요리에도 쓰는 이름(`cook_ok_names`)은 보지 않고, `title_allow`(과일샐러드·수박화채 …)는 통과시킨다.
+pub fn title_uses_eat_as_is(title: &str) -> bool {
+    let e = &rules().eat_as_is;
+    let key = crate::ai::menu_history::normalize_title(title);
+    if e.title_allow
+        .iter()
+        .any(|a| !a.is_empty() && key.contains(a.as_str()))
+    {
+        return false;
+    }
+    let tokens = title_tokens(title);
+    if !has_dish_word(&tokens) {
+        return false;
+    }
+    tokens.iter().any(|t| {
+        !e.not_names.iter().any(|x| t.starts_with(x.as_str()))
+            && !has(&e.not_exact, t)
+            && e.names
+                .iter()
+                .filter(|n| !has(&e.cook_ok_names, n))
+                .any(|n| as_is_name_in_token(t, n))
+    })
+}
+
+/// Phase 249 (C2): 제목에 나열된 서로 다른 재료 수. `names` 는 그 메뉴의 재료 이름(보유·부족 재료와 맞춘
+/// 냉장고 품목 이름). 기본 양념(`pantry_aliases`)·소스 이름(`sauce_names`)과 한 글자 이름은 세지 않는다.
+///
+/// 재료마다 (가) 정규화한 이름·낱말·동의어(2글자 이상) 중 가장 긴 것이 정규화한 제목에 들어 있으면 그 말을,
+/// (나) 없으면 제목 낱말(2글자 이상) 중 가장 긴 것이 재료 이름의 앞이나 끝이면 그 낱말을 한 번 센다.
+/// 센 말이 다른 센 말 안에 들어 있으면(`버섯` ⊂ `느타리버섯`) 하나로 친다.
+pub fn title_ingredient_count(title: &str, names: &[&str]) -> usize {
+    let r = rules();
+    let key = crate::ai::menu_history::normalize_title(title);
+    let mut tokens = title_tokens(title);
+    tokens.retain(|t| char_len(t) >= 2);
+    tokens.sort_by_key(|t| std::cmp::Reverse(char_len(t)));
+    let mut spans: Vec<String> = Vec::new();
+    for name in names {
+        let nn = normalize(name);
+        if char_len(&nn.full) < 2
+            || r.pantry_aliases.iter().any(|(a, _)| *a == nn.full)
+            || has(&r.eat_as_is.sauce_names, &nn.full)
+        {
+            continue;
+        }
+        let mut keys: Vec<&str> = vec![nn.full.as_str()];
+        keys.extend(nn.tokens.iter().map(String::as_str));
+        keys.extend(synonyms_of(&nn.full));
+        for t in &nn.tokens {
+            keys.extend(synonyms_of(t));
+        }
+        keys.retain(|k| char_len(k) >= 2);
+        keys.sort_by_key(|k| std::cmp::Reverse(char_len(k)));
+        let span = keys
+            .iter()
+            .find(|k| key.contains(**k))
+            .map(|k| k.to_string())
+            .or_else(|| {
+                tokens
+                    .iter()
+                    .find(|t| nn.full.starts_with(t.as_str()) || nn.full.ends_with(t.as_str()))
+                    .cloned()
+            });
+        if let Some(span) = span
+            && !spans.contains(&span)
+        {
+            spans.push(span);
+        }
+    }
+    spans
+        .iter()
+        .filter(|s| !spans.iter().any(|o| o != *s && o.contains(s.as_str())))
+        .count()
+}
+
+/// Phase 249: 실제로 없는 요리로 보이는 제목이면 사유([`UNREAL_AS_IS`]·[`UNREAL_INGREDIENT_LIST`]),
+/// 아니면 `None`. `check_as_is=false` 면 C1(그대로 먹는 재료 + 조리법)을 보지 않는다 — 사용자가 그 재료를
+/// 직접 골랐을 때. 재료 나열(C2)을 볼 때는 재료 이름과 같은 제목 낱말을 요리 낱말로 치지 않는다
+/// (`콩나물 김치 라면` 의 `콩나물` 은 `나물` 요리가 아니다).
+pub fn unreal_title_reason(
+    title: &str,
+    ingredient_names: &[&str],
+    check_as_is: bool,
+) -> Option<&'static str> {
+    if check_as_is && title_uses_eat_as_is(title) {
+        return Some(UNREAL_AS_IS);
+    }
+    let mut skip: Vec<String> = Vec::new();
+    for name in ingredient_names {
+        let nn = normalize(name);
+        skip.push(nn.full);
+        skip.extend(nn.tokens);
+    }
+    if has_dish_word_skipping(&title_tokens(title), &skip)
+        && title_ingredient_count(title, ingredient_names) >= INGREDIENT_LIST_MIN
+    {
+        return Some(UNREAL_INGREDIENT_LIST);
+    }
+    None
 }
 
 #[cfg(test)]

@@ -26,6 +26,14 @@
 //!   프롬프트에 `싫어한 메뉴(피하기)` 규칙.
 //! - 최근 180일 `좋아요` 메뉴 종류는 자주 해 먹는 종류 동점 처리 횟수에 평가 하나당
 //!   [`LIKED_DISH_TYPE_WEIGHT`]만큼 더한다.
+//!
+//! Phase 249 (실제로 없는 요리 막기, 워커 LangGraph `build_context`·`policy_filter`·`rerank` 와 같은 규칙):
+//! - 그대로 먹는 재료(과일·간식·음료, [`ingredient_match::is_eat_as_is`])는 임박 재료 점수·이유 줄에 넣지 않는다.
+//! - 조리 시간 제외 다음에 실제로 없는 요리 이름을 거른다([`filter_unreal_menus`]): 그대로 먹는 재료에 조리법을
+//!   붙인 제목(`샤인머스켓 … 무침`)과 재료 3개 이상을 늘어놓은 제목. 걸린 메뉴는 빼되, 남은 메뉴가 2개보다
+//!   적으면 재료 나열 제목을 2개까지 다시 넣고, 모두 걸렸으면 재료 나열 제목을 3개까지(없으면 첫 메뉴 하나)
+//!   둔다(이 단계로 메뉴 0개가 되지 않는다). 제목은 바꾸지 않고 안내 문구도 없다. 수는 실행 요약
+//!   `unreal_dish {dropped, kept}` 에 남는다.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -311,8 +319,10 @@ fn reason_parts(menu: &RecommendedMenu, inventory: &[InventoryRow]) -> Vec<Vec<S
         .iter()
         .filter_map(|a| a.matched_item_id)
     {
+        // Phase 249: 그대로 먹는 재료(과일·간식·음료)는 임박 재료 활용으로 내세우지 않는다
         if let Some(row) = inventory.iter().find(|r| r.id == id)
             && row.is_expiring()
+            && !row.eat_as_is()
             && expiring.iter().all(|e| e.id != row.id)
         {
             expiring.push(row);
@@ -450,6 +460,7 @@ impl Default for MenuAlgorithmOptions {
 /// Phase 145 + 150: 못 먹는 재료 제외 → 조리 시간 초과 제외 → 메뉴 종류 → 반복 회피 정렬 → 자주 해 먹는
 /// 종류 동점 처리 → 위 두 메뉴 종류 다양성 → 이유 줄. 안내 문구는 제외 순서대로(못 먹는 재료, 조리 시간).
 /// 모두 빠지면 메뉴 0개가 되어 기존 `NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND` 처리로 이어진다.
+/// Phase 249: 조리 시간 제외 다음에 실제로 없는 요리 이름을 거른다([`filter_unreal_menus`], 안내 문구 없음).
 pub fn apply_menu_algorithm(
     output: AgentOutput,
     inventory: &[InventoryRow],
@@ -457,11 +468,25 @@ pub fn apply_menu_algorithm(
     excluded: &[String],
     opts: &MenuAlgorithmOptions,
 ) -> (AgentOutput, Vec<String>) {
+    let (out, notices, _) = apply_menu_algorithm_traced(output, inventory, history, excluded, opts);
+    (out, notices)
+}
+
+/// Phase 249: [`apply_menu_algorithm`] + 실제로 없는 요리 이름으로 거른 수(실행 요약용).
+pub fn apply_menu_algorithm_traced(
+    output: AgentOutput,
+    inventory: &[InventoryRow],
+    history: &MenuHistory,
+    excluded: &[String],
+    opts: &MenuAlgorithmOptions,
+) -> (AgentOutput, Vec<String>, UnrealStats) {
     let mut notices: Vec<String> = Vec::new();
     let (kept, notice) = filter_excluded_menus(output.menus.clone(), inventory, excluded);
     notices.extend(notice);
     let (kept, notice) = filter_long_cook_menus(kept, opts.max_cook_minutes);
     notices.extend(notice);
+    // Phase 249: 실제로 없는 요리 이름(그대로 먹는 재료 + 조리법, 재료 3개 이상 나열)
+    let (kept, unreal) = filter_unreal_menus(kept, inventory, &output.selected_item_ids);
     let typed: Vec<RecommendedMenu> = kept
         .into_iter()
         .map(|mut m| {
@@ -478,7 +503,124 @@ pub fn apply_menu_algorithm(
             m
         })
         .collect();
-    (AgentOutput { menus, ..output }, notices)
+    (AgentOutput { menus, ..output }, notices, unreal)
+}
+
+/// Phase 249: 실제로 없는 요리 이름으로 거른 결과 수.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UnrealStats {
+    /// 뺀 메뉴 수
+    pub dropped: usize,
+    /// 걸렸지만 다른 메뉴가 모자라 그대로 둔(다시 넣은) 메뉴 수
+    pub kept: usize,
+}
+
+/// Phase 249: 제목 검사에 쓰는 메뉴의 재료 이름 — 보유 재료(맞춘 냉장고 품목 이름 포함)와 부족 재료.
+/// 양념 분류(`SAUCE`) 품목과 맞춘 재료는 뺀다(`된장찌개`·`굴소스볶음` 은 재료 나열이 아니다).
+/// 기본 양념은 [`ingredient_match::title_ingredient_count`] 가 뺀다.
+pub fn unreal_check_names<'a>(
+    menu: &'a RecommendedMenu,
+    inventory: &'a [InventoryRow],
+) -> Vec<&'a str> {
+    let mut names: Vec<&str> = Vec::new();
+    for a in &menu.available_ingredients {
+        let row = a
+            .matched_item_id
+            .and_then(|id| inventory.iter().find(|r| r.id == id));
+        if row.is_some_and(|r| r.category.trim().eq_ignore_ascii_case("SAUCE")) {
+            continue;
+        }
+        names.push(a.name.as_str());
+        if let Some(r) = row {
+            names.push(r.name.as_str());
+        }
+    }
+    names.extend(menu.missing_ingredients.iter().map(|m| m.name.as_str()));
+    names
+}
+
+/// Phase 249: 메뉴가 실제로 없는 요리 이름으로 보이면 그 사유. 사용자가 그대로 먹는 재료를 직접 골랐으면
+/// (`selected_item_ids`) 그 재료에 조리법을 붙인 제목 검사(C1)는 하지 않는다.
+pub fn unreal_menu_reason(
+    menu: &RecommendedMenu,
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+) -> Option<&'static str> {
+    let check_as_is = !inventory
+        .iter()
+        .any(|r| selected_item_ids.contains(&r.id) && r.eat_as_is());
+    ingredient_match::unreal_title_reason(
+        &menu.title,
+        &unreal_check_names(menu, inventory),
+        check_as_is,
+    )
+}
+
+/// Phase 249: 걸리지 않은 메뉴가 이보다 적으면 재료 나열 제목(덜 심한 쪽)을 다시 넣어 채운다.
+pub const UNREAL_FILL_MIN: usize = 2;
+/// Phase 249: 모두 걸렸을 때 그대로 두는 재료 나열 제목의 최대 수.
+pub const UNREAL_ALL_FLAGGED_MAX: usize = 3;
+
+/// Phase 249: 실제로 없는 요리 이름의 메뉴를 뺀다(워커 `policy_filter` + `restore_unreal_held` 와 같은 규칙).
+/// 제목은 바꾸지 않고 표시도 하지 않는다. 이 단계 때문에 메뉴가 0개가 되지는 않는다.
+///
+/// 1. 걸린 메뉴를 모두 뺀다.
+/// 2. 남은 메뉴가 [`UNREAL_FILL_MIN`]개보다 적으면 재료 나열 제목(`ingredient_list`)을 원래 순서대로
+///    다시 넣어 그 수까지 채운다 — 빠른 추천은 다시 만들 수 없어 3개가 1개로 줄지 않게. 그대로 먹는 재료에
+///    조리법을 붙인 제목(`as_is`)은 다시 넣지 않는다.
+/// 3. 모두 걸렸으면 재료 나열 제목을 [`UNREAL_ALL_FLAGGED_MAX`]개까지 두고, 그것도 없으면 첫 메뉴 하나만 둔다.
+///
+/// 다시 넣은(걸렸지만 둔) 메뉴는 `dropped` 가 아니라 `kept` 에 센다.
+pub fn filter_unreal_menus(
+    menus: Vec<RecommendedMenu>,
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+) -> (Vec<RecommendedMenu>, UnrealStats) {
+    let reasons: Vec<Option<&'static str>> = menus
+        .iter()
+        .map(|m| unreal_menu_reason(m, inventory, selected_item_ids))
+        .collect();
+    let flagged = reasons.iter().filter(|r| r.is_some()).count();
+    if flagged == 0 {
+        return (menus, UnrealStats::default());
+    }
+    let unflagged = reasons.len() - flagged;
+    let mut keep: Vec<bool> = reasons.iter().map(Option::is_none).collect();
+    let target = if unflagged == 0 {
+        UNREAL_ALL_FLAGGED_MAX
+    } else {
+        UNREAL_FILL_MIN
+    };
+    let mut count = unflagged;
+    for (k, r) in keep.iter_mut().zip(&reasons) {
+        if count >= target {
+            break;
+        }
+        if *r == Some(ingredient_match::UNREAL_INGREDIENT_LIST) {
+            *k = true;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        keep[0] = true;
+        count = 1;
+    }
+    let kept: Vec<RecommendedMenu> = menus
+        .into_iter()
+        .zip(&keep)
+        .filter_map(|(m, k)| k.then_some(m))
+        .collect();
+    let stats = UnrealStats {
+        dropped: reasons.len() - count,
+        kept: count - unflagged,
+    };
+    // 메뉴 이름(가구 재고 기반)은 로그에 남기지 않는다.
+    tracing::info!(
+        "unreal dish: dropped {} menu(s), kept {} flagged",
+        stats.dropped,
+        stats.kept
+    );
+    (kept, stats)
 }
 
 /// Phase 150: 조리 시간이 조건보다 분명히 긴지 — C > M × 1.2 그리고 C > M + 10. 둘 중 하나라도 없으면 `false`.
@@ -529,8 +671,10 @@ fn expiring_coverage(menu: &RecommendedMenu, inventory: &[InventoryRow]) -> i64 
         if seen.contains(&id) {
             continue;
         }
+        // Phase 249: 그대로 먹는 재료는 점수에 넣지 않는다(억지로 넣은 메뉴가 앞에 오지 않게)
         if let Some(row) = inventory.iter().rev().find(|r| r.id == id)
             && row.is_expiring()
+            && !row.eat_as_is()
         {
             seen.push(id);
             total += i64::from(row.urgency().max(1));
