@@ -255,7 +255,8 @@ class Phase162SheetsTest(private val fontScale: Float) {
         val applyLabel = MenuGenerateGate.applyButtonLabel(3, 2)
         assertEquals("이 조건으로 추천받기 (오늘 2회 남음)", applyLabel)
         val apply = button(applyLabel)
-        apply.performScrollTo().assertIsDisplayed().assertIsEnabled().assertInsideScreenWidth()
+        // Phase 254: 추천받기 버튼은 창 아래에 고정돼 내리지 않아도 보인다(스크롤 안에 있지 않아 `performScrollTo` 를 뺌)
+        apply.assertIsDisplayed().assertIsEnabled().assertInsideScreenWidth()
         rule.onNodeWithText(applyLabel, useUnmergedTree = true).assertTextFits()
         apply.performClick()
         assertEquals(listOf(GenerateCall(servings = 3, cook = 15, expiringFirst = false, fridgeOnly = true)), calls)
@@ -291,7 +292,8 @@ class Phase162SheetsTest(private val fontScale: Float) {
         rule.onNode(hasText("매콤하게") and isSelectable()).performScrollTo().performClick()
         rule.onNode(hasText("매콤하게") and isSelectable()).assertIsNotSelected()
 
-        button(MenuGenerateGate.applyButtonLabel(3, 2)).performScrollTo().performClick()
+        // Phase 254: 고정된 버튼이라 내리지 않고 누른다
+        button(MenuGenerateGate.applyButtonLabel(3, 2)).assertIsDisplayed().performClick()
         assertEquals(listOf<String?>("얼큰하게, 국물 요리"), styles)
     }
 

@@ -127,6 +127,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.runtime.withFrameNanos
+import com.fridge.manager.ui.main.KeepAddingFocus
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -546,10 +553,21 @@ private fun AddItemForm(
         // Phase 219: 처리한 횟수를 기억한다. 횟수는 뷰모델에 남아 있어, 기억하지 않으면 탭에 돌아오거나 화면을
         // 돌릴 때마다(이 효과가 다시 시작될 때마다) 입력하던 자리에서 맨 위로 올라갔다.
         var handledCleared by rememberSaveable { mutableIntStateOf(draft.keepAddingClearedCount) }
+        // Phase 254: 맨 위는 AI 등록·사진 구역이라 이름 칸이 보이지 않았다. 이어서 등록할 때는 이름 칸이 화면 위쪽에
+        // 오게 내리고 초점을 줘, 내리고 누르지 않아도 바로 다음 이름을 적을 수 있게 한다(처음 들어올 때는 그대로)
+        var nameBlockTopPx by remember { mutableIntStateOf(0) }
+        val nameFocusRequester = remember { FocusRequester() }
+        val nameKeyboard = LocalSoftwareKeyboardController.current
         LaunchedEffect(keepAddingCleared) {
             if (keepAddingCleared != handledCleared) {
                 handledCleared = keepAddingCleared
-                formScroll.animateScrollTo(0)
+                // 비운 뒤의 배치(AI 결과·합치기 안내가 사라진 뒤)를 한 프레임 기다려 읽는다
+                withFrameNanos { }
+                formScroll.animateScrollTo(KeepAddingFocus.scrollTarget(nameBlockTopPx))
+                // 다 내린 뒤에 초점을 준다. 먼저 주면 초점 받은 칸을 보이게 하려는 움직임이 위의 이동을 끊어
+                // 제목(`품목명`)이 화면 밖으로 밀렸다. 손으로 목록을 움직여 이동이 끊기면 초점도 주지 않는다
+                runCatching { nameFocusRequester.requestFocus() }
+                nameKeyboard?.show()
             }
         }
         Column(
@@ -834,7 +852,11 @@ private fun AddItemForm(
             }
 
             // Item Name
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                // Phase 254: 이어서 등록할 때 이 칸으로 내리려고 폼 안에서의 위치를 기억한다
+                modifier = Modifier.onGloballyPositioned { nameBlockTopPx = it.positionInParent().y.toInt() },
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
                     text = "품목명 *",
                     style = MaterialTheme.typography.labelLarge,
@@ -875,6 +897,7 @@ private fun AddItemForm(
                             // Phase 130: 입력 후에도 `편집 상자`가 아니라 칸 이름으로 읽힌다
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRequester(nameFocusRequester)
                                 .semantics { contentDescription = InputFieldLabels.ITEM_NAME },
                         )
                     }

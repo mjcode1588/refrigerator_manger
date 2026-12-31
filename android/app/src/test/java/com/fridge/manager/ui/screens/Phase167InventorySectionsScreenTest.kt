@@ -83,7 +83,8 @@ class Phase167InventorySectionsScreenTest(private val fontScale: Float) {
         coldHeader.assert(hasStateDescription("접힘")).performClick()
         rule.onNodeWithText("우유", useUnmergedTree = true).assertExists()
 
-        val list = rule.onAllNodes(hasScrollToNodeAction()).onFirst()
+        // Phase 254: 장소 칩 줄이 목록 밖(위쪽 고정)으로 나와, 첫 스크롤 노드가 칩 줄이다 — 세로 목록을 짚어 찾는다
+        val list = rule.inventoryList()
         list.performScrollToNode(hasText("만두"))
         assertTrue(headerTop("냉동실, 품목 1개") < top("만두"))
         list.performScrollToNode(hasText("라면"))
@@ -92,8 +93,9 @@ class Phase167InventorySectionsScreenTest(private val fontScale: Float) {
         rule.onNodeWithText("팬트리 · 1개", useUnmergedTree = true).assertDoesNotExist()
 
         // 장소 하나를 고르면 머리글 없이 줄에 장소 이름
-        list.performScrollToNode(hasText("팬트리"))
-        rule.onNodeWithText("팬트리").performClick()
+        // Phase 254: 칩은 고정된 가로 줄에 있다(세로 목록을 올릴 필요 없음)
+        rule.inventoryZoneRow().performScrollToNode(hasText("팬트리"))
+        rule.onNodeWithText("팬트리").assertIsDisplayed().performClick()
         rule.onNodeWithContentDescription("팬트리, 품목 1개").assertDoesNotExist()
         rule.onNodeWithText("팬트리 · 1개", useUnmergedTree = true).assertExists()
     }

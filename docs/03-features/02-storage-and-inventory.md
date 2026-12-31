@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2026-12-31 | Phase 254: 제목·검색 줄과 위치 칩을 목록 밖에 고정, 돋보기를 누르면 바로 입력·뒤로 가기로 닫기, `등록한 뒤 계속 입력` 뒤 품목명 칸으로 이동, 수정 창의 저장 버튼 고정 | `InventoryScreen.kt`, `AddItemScreen.kt`, `ItemEditSheet.kt`, `Phase254Policies.kt` |
 | 2026-12-31 | Phase 253: 고른 위치·검색어·필터가 탭 이동·회전에도 유지, 첫 읽기 전 `불러오는 중이에요…` | `InventoryScreen.kt`, `InitialListLoadingRow.kt` |
 | 2026-12-25 | Phase 235: 품목 기록·활동 기록에 바뀐 내용 표시(`2개 추가 · 유통기한 12/30`, `3개 → 1개`, `1개 버림` 등) | `Phase235Policies.kt`, `FridgeRepository.kt`, `InventoryScreen.kt` |
 | 2026-12-25 | Phase 217: 품목 상세 창 `이 품목 기록 보기`(누가 언제 등록·소비·이동했는지 최근 20건). Stitch 화면 `8a3711540f9e4345bfb7260063f91cd4` | `server/src/routes/activities.rs`, `InventoryScreen.kt`, `MainViewModel.kt` |

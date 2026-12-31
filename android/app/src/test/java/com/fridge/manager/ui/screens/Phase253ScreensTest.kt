@@ -229,14 +229,14 @@ class Phase253ScreensTest(private val fontScale: Float) {
         var loading by mutableStateOf(true)
         rule.setScaledContent(fontScale) { Inventory(items = emptyList(), isInitialLoading = loading) }
 
-        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(InitialListLoading.TEXT))
+        rule.inventoryList().performScrollToNode(hasText(InitialListLoading.TEXT))
         rule.onNodeWithText(InitialListLoading.TEXT, useUnmergedTree = true).assertIsDisplayed().assertTextFits()
         rule.onNodeWithText("냉장고가 비어 있어요").assertDoesNotExist()
 
         loading = false
         rule.waitForIdle()
         rule.onNodeWithText(InitialListLoading.TEXT, useUnmergedTree = true).assertDoesNotExist()
-        rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("냉장고가 비어 있어요"))
+        rule.inventoryList().performScrollToNode(hasText("냉장고가 비어 있어요"))
         rule.onNodeWithText("냉장고가 비어 있어요").assertIsDisplayed()
     }
 
@@ -253,9 +253,9 @@ class Phase253ScreensTest(private val fontScale: Float) {
                 FridgeTheme { Inventory(items = listOf(item(1, 4, "라면"), item(2, 2, "우유")), isInitialLoading = false) }
             }
         }
-        val list = rule.onAllNodes(hasScrollToNodeAction()).onFirst()
-        list.performScrollToNode(hasText("팬트리"))
-        rule.onNodeWithText("팬트리").performClick()
+        // Phase 254: 장소 칩은 목록 밖(위쪽 고정) 가로 줄에 있다
+        rule.inventoryZoneRow().performScrollToNode(hasText("팬트리"))
+        rule.onNodeWithText("팬트리").assertIsDisplayed().performClick()
         rule.onNodeWithText("팬트리 · 1개", useUnmergedTree = true).assertExists()
         rule.onNodeWithText("우유", useUnmergedTree = true).assertDoesNotExist()
 

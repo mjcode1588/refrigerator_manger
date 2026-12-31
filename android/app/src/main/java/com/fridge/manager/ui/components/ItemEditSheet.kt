@@ -306,12 +306,19 @@ fun ItemEditBottomSheet(
         shape = FreshKitchenShapes.Sheet,
         dragHandle = { FreshSheetDragHandle() },
     ) {
+        // Phase 254: 입력칸만 스크롤하고 오류 문구와 저장 버튼은 아래에 고정한다(긴 창을 끝까지 내리지 않고 저장).
+        // `잘못 등록했어요 · 삭제` 는 지금처럼 입력칸들 맨 끝에 둔다
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
+        ) {
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -587,7 +594,23 @@ fun ItemEditBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(Modifier.height(4.dp))
+            if (onDelete != null) {
+                TextButton(
+                    onClick = { showDeleteConfirm = true },
+                    enabled = !isSaving && !isDeleting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = if (isDeleting) "지우는 중…" else ItemDeleteText.BUTTON,
+                        color = if (isSaving || isDeleting) FreshKitchenColors.TextMuted else FreshKitchenColors.ExpiredText,
+                    )
+                }
+            }
+        }
+
+            Spacer(Modifier.height(12.dp))
 
             val shownError = saveError
             if (shownError != null && !isSaving) {
@@ -595,6 +618,10 @@ fun ItemEditBottomSheet(
                     text = shownError,
                     style = MaterialTheme.typography.bodySmall,
                     color = FreshKitchenColors.ExpiredText,
+                    // Phase 254: 고정 구역이 한없이 커지지 않게 세 줄까지만
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
 
@@ -619,21 +646,6 @@ fun ItemEditBottomSheet(
                     Text("저장하는 중...")
                 } else {
                     Text("수정 내용 저장")
-                }
-            }
-
-            if (onDelete != null) {
-                TextButton(
-                    onClick = { showDeleteConfirm = true },
-                    enabled = !isSaving && !isDeleting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                ) {
-                    Text(
-                        text = if (isDeleting) "지우는 중…" else ItemDeleteText.BUTTON,
-                        color = if (isSaving || isDeleting) FreshKitchenColors.TextMuted else FreshKitchenColors.ExpiredText,
-                    )
                 }
             }
         }

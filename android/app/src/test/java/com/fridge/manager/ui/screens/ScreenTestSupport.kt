@@ -79,3 +79,22 @@ fun SemanticsNodeInteraction.assertSingleLineFitsOrEllipsized(): Boolean {
     }
     return ellipsized
 }
+
+/**
+ * Phase 254: 재고 화면의 세로 목록. 장소 칩 줄(가로 목록)이 목록 밖 위쪽에 고정돼 `첫 스크롤 노드`가 칩 줄이
+ * 됐으므로, 세로로 움직이는 목록을 짚어 찾는다.
+ */
+fun ComposeContentTestRule.inventoryList(): SemanticsNodeInteraction = onNode(
+    androidx.compose.ui.test.hasScrollToNodeAction() and
+        androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange,
+        ),
+)
+
+/** Phase 254: 재고 화면 위쪽에 고정된 장소 칩 줄(가로 목록). */
+fun ComposeContentTestRule.inventoryZoneRow(): SemanticsNodeInteraction = onNode(
+    androidx.compose.ui.test.hasScrollToNodeAction() and
+        androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(
+            androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange,
+        ),
+)

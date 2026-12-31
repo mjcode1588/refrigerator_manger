@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -151,6 +152,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.activity.compose.BackHandler
+import com.fridge.manager.ui.main.RestoredFilterGuard
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -335,12 +341,19 @@ fun InventoryScreen(
     }
     var selectedCategory by rememberSaveable(currentHouseholdId) { mutableStateOf<String?>(null) }
     // Phase 110: 선택한 장소·카테고리가 지워졌으면 선택을 푼다(목록이 비고 아무 칩도 선택 안 된 상태 방지)
-    LaunchedEffect(selectedLocationId, flatLocations) {
-        val kept = InventoryFilterSelection.keepIfPresent(selectedLocationId, flatLocations.map { it.id })
+    // Phase 254: 앱이 종료됐다가 되살아나면 첫 화면에서는 장소·카테고리를 아직 읽지 못해 비어 있다. 이때 풀면
+    // 되살린 필터가 사라지므로, 한 번이라도 읽은 뒤에만 지워졌는지 본다([RestoredFilterGuard]).
+    var locationsLoadedOnce by remember(currentHouseholdId) { mutableStateOf(false) }
+    if (!locationsLoadedOnce && flatLocations.isNotEmpty()) locationsLoadedOnce = true
+    var categoriesLoadedOnce by remember(currentHouseholdId) { mutableStateOf(false) }
+    if (!categoriesLoadedOnce && categories.isNotEmpty()) categoriesLoadedOnce = true
+    LaunchedEffect(selectedLocationId, flatLocations, locationsLoadedOnce) {
+        val kept = RestoredFilterGuard.resolve(selectedLocationId, flatLocations.map { it.id }, locationsLoadedOnce)
         if (kept != selectedLocationId) selectedLocationId = kept
     }
-    LaunchedEffect(selectedCategory, availableCategories) {
-        val kept = InventoryFilterSelection.keepIfPresent(selectedCategory, availableCategories.map { it.code })
+    LaunchedEffect(selectedCategory, availableCategories, categoriesLoadedOnce) {
+        // 기본 카테고리(가구가 따로 만들지 않았을 때 쓰는 목록)에 있는 선택은 읽기 전에도 그대로 둔다
+        val kept = RestoredFilterGuard.resolve(selectedCategory, availableCategories.map { it.code }, categoriesLoadedOnce)
         if (kept != selectedCategory) selectedCategory = kept
     }
     // Phase 215: 기한순·이름순·최근 등록순
@@ -348,6 +361,17 @@ fun InventoryScreen(
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var searchOpen by rememberSaveable(currentHouseholdId) { mutableStateOf(false) }
+    // Phase 254: 검색 아이콘을 눌러 열었을 때만 입력칸에 초점을 주고 키보드를 연다. 저장하지 않는 값이라
+    // 회전·탭 복귀로 되살아난 검색칸은 키보드를 갑자기 띄우지 않는다
+    var focusSearchOnOpen by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val searchKeyboard = LocalSoftwareKeyboardController.current
+    // Phase 254: 뒤로 가기로 검색을 닫는다(`닫기` 버튼과 같게 검색어도 비움). 키보드가 떠 있으면 시스템이 먼저
+    // 키보드를 내리고, 그다음 뒤로 가기에 닫힌다
+    BackHandler(enabled = searchOpen) {
+        searchOpen = false
+        searchQuery = ""
+    }
     // Phase 140: 회전·복원에도 이름 변경 창과 입력을 유지한다
     var showEditHouseholdNameDialog by rememberSaveable { mutableStateOf(false) }
     var showHouseholdMenu by remember { mutableStateOf(false) }
@@ -482,30 +506,15 @@ fun InventoryScreen(
                 pullToRefreshState.snapTo(0f)
             }
         }
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = onRefresh,
-            state = pullToRefreshState,
-            indicator = {
-                if (isRefreshing || pullToRefreshState.distanceFraction > 0.05f) {
-                    PullToRefreshDefaults.Indicator(
-                        state = pullToRefreshState,
-                        isRefreshing = isRefreshing,
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
-                }
-            },
+        // Phase 254: 제목·검색 줄과 장소 칩은 목록 밖에 고정한다(장보기 Phase 248 과 같은 구조). 목록 안의 칸일 때는
+        // 내리면 검색·장소 칩이 화면 밖으로 나가고, 동기화 배너가 사이에 끼어들면 칩과 품목 줄이 아래로 밀렸다.
+        // 배너·품목은 목록 안에 그대로 둔다(배너가 생겨도 칩은 움직이지 않음, 장소 머리글은 고정 구역 바로 아래에 붙음).
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 88.dp),
-            ) {
                 // 1. Ultra-Simple Single-Line Top Bar (Household Switcher + Search + Filter/Manage)
-                // Phase 110: 동기화 배너가 끼어들어도 항목 위치가 섞이지 않게 키를 준다
-                item(key = "top-bar") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -514,6 +523,14 @@ fun InventoryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (searchOpen) {
+                        // Phase 254: 방금 아이콘으로 열었으면 바로 입력할 수 있게 초점을 준다(한 번만)
+                        LaunchedEffect(Unit) {
+                            if (focusSearchOnOpen) {
+                                focusSearchOnOpen = false
+                                searchFocusRequester.requestFocus()
+                                searchKeyboard?.show()
+                            }
+                        }
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -553,6 +570,7 @@ fun InventoryScreen(
                                         // Phase 92: 라벨 없는 입력칸에 이름을 붙인다
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .focusRequester(searchFocusRequester)
                                             .semantics { contentDescription = "식재료 이름 검색" },
                                     )
                                 }
@@ -677,7 +695,10 @@ fun InventoryScreen(
                         ) {
                             // Phase 110: 누름 영역 48dp(아이콘 크기는 그대로)
                             IconButton(
-                                onClick = { searchOpen = true },
+                                onClick = {
+                                    focusSearchOnOpen = true
+                                    searchOpen = true
+                                },
                                 modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
@@ -720,56 +741,9 @@ fun InventoryScreen(
                         }
                     }
                 }
-            }
-
-            // 1.5. Sync Delay / Offline Error Banner (무한 로딩 대신 원인 표시 + 1탭 재시도)
-            if (!syncError.isNullOrBlank()) {
-                item(key = "sync-error-banner") {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = FreshKitchenColors.TodayBg,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = FreshKitchenColors.TodayText,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = syncError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = FreshKitchenColors.TextPrimary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = onRefresh,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = "다시 시도",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = FreshKitchenColors.Primary,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             // 2. Single-Row Zone Tabs (전체 · 냉장 · 냉동 · 실온...) + Urgent Chip
-            // Phase 110: 키가 없으면 배너가 뜰 때 가로 스크롤 위치가 초기화된다
-            item(key = "zone-tabs") {
+            run {
                 // Phase 131: 맨 끝 `전체`가 선택돼 있는데 줄이 넘쳐 안 보이면 처음 표시 때 한 번만 그쪽으로 바로 이동한다
                 // (애니메이션 없이 흔들림 없게, 사용자가 옮긴 스크롤은 그 뒤로 건드리지 않음)
                 val zoneRowState = rememberLazyListState()
@@ -852,6 +826,80 @@ fun InventoryScreen(
                                 color = if (selected) Color.White else FreshKitchenColors.TextSecondary,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             )
+                        }
+                    }
+                }
+            }
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            state = pullToRefreshState,
+            indicator = {
+                if (isRefreshing || pullToRefreshState.distanceFraction > 0.05f) {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullToRefreshState,
+                        isRefreshing = isRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                // Phase 254: 검색 키보드가 올라오면 목록만 그만큼 줄여 마지막 줄까지 키보드 위로 올릴 수 있게 한다
+                // (위에 고정한 검색·칩은 움직이지 않는다. 하단 바 높이는 바깥에서 이미 소비해 겹쳐 더해지지 않음)
+                .imePadding(),
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 88.dp),
+            ) {
+            // Phase 254: 늘 있는 맨 앞 칸(칩 줄과 목록 사이 여백). 예전에는 제목 줄이 이 자리였다 — 키가 있는 목록은
+            // 보이던 첫 칸을 붙잡으므로, 이 칸이 없으면 맨 위를 보고 있어도 새로 끼어든 배너·장소가 화면 위쪽 밖에 생긴다
+            item(key = "list-top") {
+                Spacer(Modifier.height(6.dp))
+            }
+
+            // 1.5. Sync Delay / Offline Error Banner (무한 로딩 대신 원인 표시 + 1탭 재시도)
+            if (!syncError.isNullOrBlank()) {
+                item(key = "sync-error-banner") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = FreshKitchenColors.TodayBg,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = FreshKitchenColors.TodayText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = syncError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onRefresh,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "다시 시도",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = FreshKitchenColors.Primary,
+                                )
+                            }
                         }
                     }
                 }
@@ -996,6 +1044,7 @@ fun InventoryScreen(
                     }
                 }
             }
+        }
         }
         }
     }

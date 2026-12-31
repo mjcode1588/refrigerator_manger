@@ -396,7 +396,8 @@ class Phase162RemainingScreensTest(private val fontScale: Float) {
         val delete = button(ItemDeleteText.BUTTON)
         delete.performScrollTo().assertIsDisplayed().assertIsEnabled().assertInsideScreenWidth()
         rule.onNodeWithText(ItemDeleteText.BUTTON, useUnmergedTree = true).assertTextFits()
-        button("수정 내용 저장").performScrollTo().assertIsDisplayed().assertInsideScreenWidth()
+        // Phase 254: 저장 버튼은 창 아래에 고정돼 내리지 않아도 보인다(스크롤 안에 있지 않아 `performScrollTo` 를 뺌)
+        button("수정 내용 저장").assertIsDisplayed().assertInsideScreenWidth()
 
         // 취소하면 아무 일도 없다
         delete.performClick()

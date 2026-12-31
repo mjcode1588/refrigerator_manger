@@ -107,6 +107,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.style.TextAlign
 import com.fridge.manager.ui.main.MenuCatalogFallback
 import com.fridge.manager.ui.main.MenuResultScroll
+import com.fridge.manager.ui.main.MenuResultScrollPending
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -482,6 +483,11 @@ fun TodayMenuScreen(
                 // 한 번만 내린다(손으로 목록을 움직여 중간에 멈춰도 다시 내리지 않음)
                 if (pendingResultScrollId == resultScrollId) pendingResultScrollId = null
             }
+        } else if (resultScrollId != null) {
+            // Phase 254: 끝난 추천이 끝내 화면에 올라오지 않으면 기다림을 푼다(한참 뒤 그 추천을 골랐을 때
+            // 갑자기 내려가지 않게)
+            delay(MenuResultScrollPending.TIMEOUT_MS)
+            if (pendingResultScrollId == resultScrollId) pendingResultScrollId = null
         }
     }
     LazyColumn(
@@ -921,6 +927,9 @@ fun TodayMenuScreen(
                             AssistChip(
                                 onClick = {
                                     likedMenuToOpen = liked
+                                    // Phase 254: 직접 다른 추천을 골랐으면 끝난 추천으로 내리려던 것을 푼다
+                                    pendingResultScrollId =
+                                        MenuResultScrollPending.afterUserSelect(pendingResultScrollId, liked.recommendationId)
                                     updateHouseholdInputs { it.copy(selectedRecommendationId = liked.recommendationId) }
                                     menuListScope.launch {
                                         // Phase 253: 결과 칸 위치는 한 곳([MenuResultScroll])에서 정한다
@@ -967,6 +976,9 @@ fun TodayMenuScreen(
                                 onClick = {
                                     // Phase 219: 처리되지 않은 `좋아요한 메뉴` 선택이 나중에 엉뚱하게 펼치지 않게 비운다
                                     likedMenuToOpen = null
+                                    // Phase 254: 직접 다른 추천을 골랐으면 끝난 추천으로 내리려던 것을 푼다
+                                    pendingResultScrollId =
+                                        MenuResultScrollPending.afterUserSelect(pendingResultScrollId, rec.id)
                                     updateHouseholdInputs { it.copy(selectedRecommendationId = rec.id) }
                                 },
                                 label = {
@@ -1142,12 +1154,19 @@ fun TodayMenuScreen(
             shape = FreshKitchenShapes.Sheet,
             dragHandle = { FreshSheetDragHandle() },
         ) {
+            // Phase 254: 조건만 스크롤하고 `추천받기` 버튼은 아래에 고정한다(큰 글씨·고급 설정을 펼쳤을 때도
+            // 끝까지 내리지 않고 누를 수 있게)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
+            ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
@@ -1557,6 +1576,7 @@ fun TodayMenuScreen(
                         )
                     }
                 }
+            }
 
                 Button(
                     onClick = {
@@ -1573,6 +1593,7 @@ fun TodayMenuScreen(
                         disabledContentColor = FreshKitchenColors.TextSecondary,
                     ),
                     modifier = Modifier
+                        .padding(top = 14.dp)
                         .fillMaxWidth()
                         .heightIn(min = 50.dp),
                 ) {
