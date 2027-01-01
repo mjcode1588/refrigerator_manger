@@ -258,7 +258,11 @@ check("delete custom category", s in (200, 204), (s, b))
 
 # 10. AI menu (stub mode -> no external cost)
 s, b = req("PATCH", f"/households/{H}/location-settings", {"region_name": "서울 E2E구", "preferred_marts": "이마트"}, token=TA)
-check("location-settings", s == 200, (s, b))
+# Phase 265: 동네·단골 마트는 저장하지 않는다(Phase 263) — 예전 앱을 위해 200 은 돌려주되 값은 null 로 남는다
+check("location-settings accepted, values stay null", s == 200 and b.get("region_name") is None and b.get("preferred_marts") is None, (s, b))
+s, b = req("GET", "/households", token=TA)
+mine = [x for x in rows(b) if x.get("id") == H]
+check("household keeps no region/marts", s == 200 and len(mine) == 1 and mine[0].get("region_name") is None and mine[0].get("preferred_marts") is None, (s, b))
 s, st = req("GET", f"/households/{H}/menu-recommendations/status", token=TA)
 check("menu status (stub, no key leak)", s == 200 and st.get("ai_menu_mode") == "stub" and "openai_api_key" not in json.dumps(st), (s, st))
 req("POST", f"/households/{H}/items", {"location_id": top["id"], "name": "E2E 계란", "category": cat_code, "quantity": 6, "unit": "개", "expiry_type": "NONE"}, token=TA)

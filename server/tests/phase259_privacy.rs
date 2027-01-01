@@ -393,3 +393,50 @@ async fn uploads_with_exif_or_xmp_are_rejected_and_not_stored() {
         assert_eq!(std::fs::read(&path).unwrap(), clean);
     }
 }
+
+// Phase 265: RIFF 머리말이 선언한 끝 뒤에 덧붙은 바이트 — 깨진 파일로 보지 않고, 저장하지 않는다.
+// 덧붙은 것이 부가 정보 조각이면 거절한다.
+#[tokio::test]
+async fn bytes_after_the_declared_riff_size_are_dropped_or_rejected() {
+    let app = TestApp::with_settings(|s| s.rate_limit_enabled = false).await;
+    let (uid, token) = app.seed_user("사진", None).await;
+    let hh = app.seed_household(uid, "사진집").await;
+    let urls = app
+        .post(
+            &format!("/api/v1/households/{hh}/items/photo-upload-url"),
+            Some(&token),
+            json!({"detail_size_bytes": 4096, "thumb_size_bytes": 4096}),
+        )
+        .await;
+    assert_eq!(urls.status, 200, "{}", urls.text());
+    let urls = urls.json();
+    let url = urls["thumb_upload_url"].as_str().unwrap();
+    let key = urls["thumb_image_key"].as_str().unwrap();
+    let path = resolve_media_path(&app.state.settings, key).unwrap();
+    let file = webp(&[chunk(b"VP8 ", &[1; 20])]);
+
+    // 선언한 크기 밖에 붙인 부가 정보 조각: 거절, 파일은 남지 않는다
+    let tagged = [
+        file.clone(),
+        chunk(b"EXIF", b"Exif\0\0MM\0*GPSLatitude 37.6912"),
+    ]
+    .concat();
+    let r = put_bytes(&app, url, &token, &tagged).await;
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert_eq!(r.json()["error"]["message"], MEDIA_METADATA_ERROR_MESSAGE);
+    assert!(!path.exists());
+
+    // 조각으로 읽히지 않는 덧붙은 바이트(8바이트 이상): 받고, 선언한 끝까지만 저장한다
+    let with_tail = [
+        file.clone(),
+        b"GPS 37.6912, 126.7654 trailing note".to_vec(),
+    ]
+    .concat();
+    let r = put_bytes(&app, url, &token, &with_tail).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(std::fs::read(&path).unwrap(), file);
+    // 내려받는 것도 저장한 그대로(덧붙은 바이트 없음)
+    let got = app.get(&format!("/api/v1/media/{key}"), Some(&token)).await;
+    assert_eq!(got.status, 200);
+    assert_eq!(got.bytes, file);
+}

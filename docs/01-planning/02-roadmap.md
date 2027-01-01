@@ -3154,12 +3154,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: Android `testDebugUnitTest` 1396개(32개 추가 — EXIF 방향 8가지, 메모리 부족 재시도, WebP 조각 제거), `lintDebug`.
 - 알아 둘 것: 지우기 전 값이 든 백업(`_prescrub` 와 그 전 매일 백업)이 VM 에 14일 남음. 서버 밖 복사본은 없음.
 
+### Phase 266: 배포 뒤 검토 후속 — 배포의 정리 단계 보강, 사진 검사 완화, 실행 기록 도구 (서버·배포·스크립트)
+2027-01-01 Phase 265 의 서버 쪽. 마이그레이션 없음.
+- [x] **배포의 정리 단계 보강**: 미리보기·적용에 제한 시간 5분, 백업 파일이 실제로 만들어졌을 때만 적용(로컬 DB 가 없어 백업을 건너뛴 경우 적용하지 않음), 6시간 안에 만든 정리 전 백업이 있으면 새로 만들지 않고 그것을 씀(적용이 계속 실패해도 배포마다 덤프가 쌓이지 않게). 블록을 떼어 가짜 명령으로 실제로 돌려 보는 테스트 9가지.
+- [x] **정리 명령**: 예전 추천의 안내 문구 `…레시피·가격 링크는…` 를 지금 문구로 바꿈. 멱등 키 보관함은 위치·추천 응답을 저장하지 않음을 확인하고 테스트로 고정(경로가 추가되면 실패).
+- [x] **사진 검사 완화**: 선언된 크기 뒤에 여분 바이트가 붙은 WebP 를 형식 오류로 거부하던 것을 고침 — 여분은 저장하지 않고 잘라 내며, 그 안에 EXIF·XMP 조각이 있으면 여전히 거부.
+- [x] **실행 기록 도구 `fetch_menu_traces.py`**: 가격 검색 표시를 없애고 후보 선택 표시(`pick`, `schema-fallback`)와 요약을 추가. 고정 형식으로 돌아간 추천이 3건 이상이면 `AI_CATALOG_CHOICE_ENABLED=false` 검토 안내.
+- [x] **정리**: 쓰지 않는 좌표 정규식·함수 삭제, `e2e_api.py`·`parity_check.py`·옛 FastAPI 서버의 위치 설정 단계를 새 계약(저장하지 않음)에 맞춤.
+- [x] **테스트**: 서버 SQLite 816·PostgreSQL 816, 워커 `pytest` 889개, 스크립트 152개.
+- 남음: `parity_check.py` 는 위치 설정 단계는 일치하나 전체로는 옛 FastAPI 서버와 차이가 많음(그 서버는 배포하지 않음).
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 266 구현** — 배포의 정리 단계에 제한 시간·백업 확인·백업 재사용, 예전 안내 문구 정리, WebP 여분 바이트 허용(잘라 저장), 실행 기록 도구에 후보 선택 요약. (`.github/workflows/deploy-server.yml`, `server/src/admin_scrub.rs`, `server/src/services/media.rs`, `scripts/fetch_menu_traces.py`)
 - **2027-01-01**: **Phase 265 구현(Android·문서)** — 공유·품목 사진을 한 번의 변환으로 처리(메모리), 업로드 전 WebP 부가 정보 제거, 조건 창의 `고급 설정` 접기 제거, 세션 만료 때 찍는 중인 사진 보존, 문서 본문 정리. (`ImageCompressor.kt`, `AiShareFiles.kt`, `PhotoSizing.kt`, `WebpMetadataStripper.kt`, `TodayMenuScreen.kt`, `docs/`)
 - **2027-01-01**: **Phase 264 구현** — 가격 조사·가격 칸 제거(서버·워커), 저장된 동네·단골 마트·좌표·가격 값을 지우는 정리 명령 확장과 배포 때 자동 실행. (`server/src/ai/agent.rs`, `schema.rs`, `admin_scrub.rs`, `routes/households.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `.github/workflows/deploy-server.yml`)
 - **2027-01-01**: **Phase 263 구현(Android)** — AI 추천의 가격 정보 제거(가격 묶음·최저가·예상 비용·장보기 메모의 가격). (`TodayMenuScreen.kt`, `TodayMenuLogic.kt`, `DomainModels.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase143Policies.kt`)

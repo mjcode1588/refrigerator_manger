@@ -1954,21 +1954,8 @@ pub fn phase23_prompt_rules(o: &PromptRuleOptions<'_>) -> String {
     rules.join("\n")
 }
 
-static GPS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\(?GPS[^)]*\)?").unwrap());
-
-/// 지역 이름표에서 좌표 부분(`… (GPS 37.4979, 127.0276)`·`GPS (37.4979, 127.0276)`)을 지운다.
-///
-/// Phase 261: 동네 기능을 없앤 뒤로 API 응답·새 결과·프롬프트는 이 함수를 쓰지 않는다(지역 칸은 언제나
-/// [`NEUTRAL_REGION`] 이다). 저장분 정리 도구(`admin_scrub`, Phase 258)가 예전에 저장된 행의 좌표를 지울 때만
-/// 쓴다 — 두 가지 옛 모양을 계속 알아본다.
-pub fn privacy_safe_region(resolved_region: &str) -> String {
-    let cleaned = GPS_RE.replace_all(resolved_region, "").trim().to_string();
-    if cleaned.is_empty() {
-        "대한민국".into()
-    } else {
-        cleaned
-    }
-}
+// Phase 265: 좌표 이름표를 지우던 `GPS_RE`·`privacy_safe_region` 을 없앴다 — Phase 261 뒤로 쓰는 곳이 없었다
+// (저장분 정리 도구 `admin_scrub` 는 자기 규칙으로 좌표 이름표를 지운다).
 
 /// Request conditions for prompts without exact coordinates.
 pub fn prompt_request_context(request: &MenuRecommendationRequest) -> Value {

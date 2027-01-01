@@ -133,7 +133,7 @@ def common_env(releases_dir: Path, media_dir: Path) -> dict[str, str]:
             "MEDIA_CLEANUP_ENABLED": "false",
             "OPENAI_API_KEY": "",
             "GEMINI_API_KEY": "",
-            "DAISO_MCP_ENABLED": "false",
+            # Phase 265: `DAISO_MCP_ENABLED` 는 뺐다(가격 정보와 함께 없어진 설정)
             "RUST_LOG": "info,sqlx=warn",
         }
     )
@@ -633,11 +633,14 @@ def scenario(r: Runner, releases_dir: Path) -> None:  # noqa: C901, PLR0915
     S("patch household bad id", "PATCH", "/households/abc", token=bearer("A"), json={"name": "x"})
     S("patch household huge id", "PATCH", "/households/99999999999999999999", token=bearer("A"), json={"name": "x"})
     S("patch household negative id", "PATCH", "/households/-1", token=bearer("A"), json={"name": "x"})
+    # Phase 265: 동네·단골 마트는 저장하지 않는다(Phase 263) — 두 서버 모두 요청을 검사만 하고 200 과
+    # 두 칸이 null 인 가구 응답을 돌려준다(아래 단계의 비교 대상). 이름은 예전 그대로 둔다.
     S("location settings", "PATCH", "/households/{H1}/location-settings", token=bearer("A"), json={"region_name": " 서울 마포구 ", "preferred_marts": "이마트, 홈플러스"}, kind="household")
     S("location settings blank -> null", "PATCH", "/households/{H1}/location-settings", token=bearer("A"), json={"region_name": "  ", "preferred_marts": None}, kind="household")
     S("location settings empty body", "PATCH", "/households/{H1}/location-settings", token=bearer("A"), json={}, kind="household")
     S("location settings too long", "PATCH", "/households/{H1}/location-settings", token=bearer("A"), json={"region_name": "x" * 101})
     S("location settings non-member", "PATCH", "/households/{H1}/location-settings", token=bearer("D"), json={})
+    S("households after location settings (values stay null)", "GET", "/households", token=bearer("A"), kind="household")
     S("members H1", "GET", "/households/{H1}/members", token=bearer("A"), kind="member")
     S("members non-member", "GET", "/households/{H1}/members", token=bearer("D"))
     S("invite default", "POST", "/households/{H1}/invites", token=bearer("A"), json={}, kind="invite", save=put("INV1", lambda b: b["code"]))

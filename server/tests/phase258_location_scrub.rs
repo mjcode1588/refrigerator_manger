@@ -970,3 +970,151 @@ async fn odd_formats_are_kept_valid_and_reported() {
     assert_eq!(again.total_to_change(), 0);
     assert_eq!(again.result_json.leftover, 1);
 }
+
+// ---------------------------------------------------------------------------
+// 3. Phase 265: 옛 검색 한도 안내 문구(가격 링크 언급) → 지금 문구
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn old_search_notice_is_rewritten_counted_and_idempotent() {
+    use fridge_server::admin_scrub::{OLD_NOTICE_MARKER, OLD_SEARCH_EXHAUSTED_NOTICES};
+    use fridge_server::ai::quota::SEARCH_EXHAUSTED_NOTICE;
+
+    let old_notice = OLD_SEARCH_EXHAUSTED_NOTICES[0];
+    let result = |notice: &str| {
+        json!({"resolved_region": "대한민국", "fridge_only": false, "selected_item_ids": [],
+               "selected_item_names": [], "fallback_notice": notice,
+               "menus": [{"title": "김치찌개", "summary": "얼큰한 찌개", "missing_ingredients": [],
+                          "estimated_missing_cost_nearby_krw": null, "estimated_missing_cost_online_krw": null}]})
+    };
+    let app = TestApp::new().await;
+    let (_, hh, uid) = seed(&app, None).await;
+    let context = python_json_dumps(&old_context(false, None));
+    // 옛 문구만(간격 없는 형식), 다른 안내와 이어 붙은 옛 문구(`python_json_dumps` 형식)
+    let compact = insert_rec(
+        &app,
+        hh,
+        uid,
+        &context,
+        &result(old_notice).to_string(),
+        Some("SUCCEEDED"),
+    )
+    .await;
+    let merged_old = format!("고른 재료가 부족해 다른 재료도 썼어요. {old_notice}");
+    let merged = insert_rec(
+        &app,
+        hh,
+        uid,
+        &context,
+        &python_json_dumps(&result(&merged_old)),
+        Some("FAILED"),
+    )
+    .await;
+    // 지금 문구(정리할 것이 없다 — 조건 검색에도 걸리지 않는다)
+    let current = insert_rec(
+        &app,
+        hh,
+        uid,
+        &context,
+        &result(SEARCH_EXHAUSTED_NOTICE).to_string(),
+        Some("SUCCEEDED"),
+    )
+    .await;
+    // 같은 글이 아닌 비슷한 글(조건 검색에는 걸리지만 그대로 둔다), 진행 중인 행
+    let similar = insert_rec(
+        &app,
+        hh,
+        uid,
+        &context,
+        &result("레시피·가격 링크는 참고만 하세요.").to_string(),
+        Some("SUCCEEDED"),
+    )
+    .await;
+    let running = insert_rec(
+        &app,
+        hh,
+        uid,
+        &context,
+        &result(old_notice).to_string(),
+        Some("RUNNING"),
+    )
+    .await;
+    let before = snapshot(&app).await;
+
+    // 미리보기: 세기만
+    let preview = scrub_location_data(&app.state.db, false).await.unwrap();
+    assert_eq!(preview.scanned_recommendations, 4, "{preview:?}");
+    assert_eq!(preview.skipped_running, 1);
+    assert_eq!(preview.result_json.to_change, 2);
+    assert_eq!(preview.result_notice_rows, 2);
+    assert_eq!(
+        (preview.result_region_rows, preview.result_price_rows),
+        (0, 0)
+    );
+    assert_eq!(preview.total_to_change(), 2);
+    let output = preview.lines().join("\n");
+    assert!(
+        output.contains("옛 검색 한도 안내 문구(가격 링크 언급)를 지금 문구로 바꿀 행: 2"),
+        "{output}"
+    );
+    assert!(output.contains("backup_db.sh"), "{output}");
+    assert!(!output.contains("바꿀 것이 없습니다."), "{output}");
+    assert_eq!(snapshot(&app).await, before);
+
+    // 적용: 그 글만 바뀌고 저장 형식·다른 내용은 그대로
+    let report = scrub_location_data_with(&app.state.db, true, 1)
+        .await
+        .unwrap();
+    assert_eq!(report.result_json.changed, 2);
+    assert_eq!(report.result_notice_rows, 2);
+    assert!(report.lines().join("\n").contains("지금 문구로 바꾼 행: 2"));
+    assert_eq!(
+        result_json(&app, compact).await,
+        result(SEARCH_EXHAUSTED_NOTICE).to_string()
+    );
+    assert_eq!(
+        result_json(&app, merged).await,
+        python_json_dumps(&result(&format!(
+            "고른 재료가 부족해 다른 재료도 썼어요. {SEARCH_EXHAUSTED_NOTICE}"
+        )))
+    );
+    for id in [compact, merged] {
+        assert!(!result_json(&app, id).await.contains(OLD_NOTICE_MARKER));
+    }
+    let after = snapshot(&app).await;
+    for id in [current, similar, running] {
+        let prefix = format!("rec {id} ");
+        let find = |rows: &[String]| rows.iter().find(|r| r.starts_with(&prefix)).cloned();
+        assert_eq!(find(&after), find(&before), "rec {id}");
+    }
+
+    // 다시 실행: 바꿀 것이 없다(비슷한 글·진행 중인 행만 조건 검색에 걸린다)
+    for apply in [true, false] {
+        let again = scrub_location_data(&app.state.db, apply).await.unwrap();
+        assert_eq!(again.total_to_change(), 0, "{again:?}");
+        assert_eq!(again.result_notice_rows, 0);
+        assert_eq!(again.scanned_recommendations, 2);
+        let output = again.lines().join("\n");
+        assert!(output.contains("바꿀 것이 없습니다."), "{output}");
+        assert!(!output.contains("옛 검색 한도 안내 문구"), "{output}");
+        assert_eq!(snapshot(&app).await, after);
+    }
+}
+
+/// Phase 265: 중복 방지 키 표에는 동네·단골 마트·가격 글이 든 응답이 저장되지 않는다 — 정리 도구가 그 표를
+/// 건드리지 않아도 되는 근거. 저장 경로가 늘어 이 테스트가 깨지면 정리 도구도 같이 본다.
+#[test]
+fn idempotency_cache_never_stores_location_or_recommendation_responses() {
+    use fridge_server::idempotency::IDEMPOTENT_ROUTES;
+    for route in IDEMPOTENT_ROUTES {
+        assert!(!route.contains("location-settings"), "{route}");
+        assert!(
+            !route.ends_with("/menu-recommendations")
+                && !route.ends_with("/menu-recommendations/jobs"),
+            "{route}"
+        );
+        // 가구 자체(동네·단골 마트 칸이 든 응답)를 만드는·고치는 경로도 없다
+        assert!(route.starts_with("/households/{household_id}/"), "{route}");
+    }
+    assert_eq!(IDEMPOTENT_ROUTES.len(), 9);
+}

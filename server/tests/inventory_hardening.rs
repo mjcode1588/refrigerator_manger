@@ -9,7 +9,9 @@ use common::{TestApp, TestResponse};
 use fridge_server::services::media::resolve_media_path;
 use serde_json::{Value, json};
 
-const VALID_WEBP: &[u8] = b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+// Phase 265: 크기 값이 실제 길이와 맞는 파일로 고쳤다(전에는 선언한 끝 뒤에 2바이트가 더 있었다 — 그런 바이트는
+// 이제 저장하지 않으므로, 올린 그대로 저장되는지 보는 테스트에는 크기가 맞는 파일을 쓴다).
+const VALID_WEBP: &[u8] = b"RIFF\x1c\x00\x00\x00WEBPVP8 \x10\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 
 async fn put_bytes(app: &TestApp, url: &str, token: Option<&str>, bytes: &[u8]) -> TestResponse {
     let mut b = Request::builder()

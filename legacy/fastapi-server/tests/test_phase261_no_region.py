@@ -7,7 +7,9 @@
 - 결과의 `resolved_region` 은 언제나 `대한민국`(`NEUTRAL_REGION`) — 예전 앱이 화면 머리말에 그대로
   쓰는 칸이라 빈 글로 두지 않는다
 - 예전에 저장된 결과(지역 이름·좌표가 든 것)를 읽어도 같은 고정 값만 돌려준다
-- 가구 지역 설정 API(`location-settings`)는 예전 앱을 위해 그대로 동작한다(저장만 하고 쓰지 않는다)
+- 가구 지역 설정 API(`location-settings`)는 예전 앱을 위해 요청을 받지만(200), Phase 265 부터
+  Rust 서버와 같이 아무것도 저장하지 않고 두 칸을 null 로 돌려준다
+  (예전에 저장된 값은 테스트가 DB 에 직접 넣는다)
 
 Phase 257 의 좌표 검사(`test_phase257_region_privacy.py`)를 이어받아 넓힌 것이다.
 Rust `server/tests/phase261_no_region.rs` 와 같은 기대값이다.
@@ -26,7 +28,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
-from app.db.models import MenuRecommendation
+from app.db.models import Household, MenuRecommendation
 from app.db.models.activity_log import ActivityLog
 from app.schemas.menu_recommendation import (
     NEUTRAL_REGION,
@@ -118,22 +120,38 @@ def _login(client: TestClient, nickname: str, email: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {tokens['access_token']}"}
 
 
-def _household(client: TestClient, headers: dict[str, str], region: str | None) -> int:
+def _household(
+    client: TestClient, headers: dict[str, str], region: str | None, engine: Engine
+) -> int:
     hh_id = client.post(
         "/api/v1/households",
         json={"name": "우리집", "create_default_locations": True},
         headers=headers,
     ).json()["id"]
     if region is not None:
-        # 예전 앱의 가구 지역 설정은 그대로 받는다(저장하고 그대로 돌려준다)
+        # Phase 265: 예전 앱의 가구 지역 설정은 받기만 한다(저장하지 않고 null 을 돌려준다)
         res = client.patch(
             f"/api/v1/households/{hh_id}/location-settings",
             json={"region_name": region, "preferred_marts": MART},
             headers=headers,
         )
         assert res.status_code == 200, res.text
-        assert res.json()["region_name"] == region
-        assert res.json()["preferred_marts"] == MART
+        assert res.json()["region_name"] is None
+        assert res.json()["preferred_marts"] is None
+        # 예전에 저장된 값이 DB 에 남아 있는 가구: 그래도 어디에도 쓰이지 않고 밖으로 나가지 않는다
+        session = sessionmaker(bind=engine)()
+        try:
+            household = session.get(Household, hh_id)
+            assert household is not None
+            assert household.region_name is None and household.preferred_marts is None
+            household.region_name = region
+            household.preferred_marts = MART
+            session.commit()
+        finally:
+            session.close()
+        got = client.get("/api/v1/households", headers=headers)
+        assert got.status_code == 200, got.text
+        _assert_no_location("households", got.text)
     locations = client.get(f"/api/v1/households/{hh_id}/locations", headers=headers).json()
     for name in ("돼지고기", "김치", "두부"):
         res = client.post(
@@ -166,7 +184,7 @@ def test_api_stores_and_returns_no_location(
     old_app: bool,
 ) -> None:
     headers = _login(client, "동네", "phase261-region@example.com")
-    hh_id = _household(client, headers, region)
+    hh_id = _household(client, headers, region, sqlite_engine)
     body: dict[str, Any] = {"servings": 2}
     if old_app:
         body.update(latitude=LAT, longitude=LNG, region_override=OVERRIDE)
@@ -211,7 +229,7 @@ def test_rows_stored_before_the_change_are_read_without_any_region(
     client: TestClient, sqlite_engine: Engine, stub_mode: None
 ) -> None:
     headers = _login(client, "옛기록", "phase261-old-rows@example.com")
-    hh_id = _household(client, headers, REGION)
+    hh_id = _household(client, headers, REGION, sqlite_engine)
     base = f"/api/v1/households/{hh_id}/menu-recommendations"
     rec_id = client.post(base, json={"servings": 2}, headers=headers).json()["id"]
     # 전 버전이 저장한 꼴로 바꾼다(지역 이름, 좌표가 붙은 이름표, 좌표만 있는 이름표)

@@ -37,8 +37,9 @@ def _to_household_response(household: Household, role: str) -> HouseholdResponse
         id=household.id,
         name=household.name,
         role=role,
-        region_name=household.region_name,
-        preferred_marts=household.preferred_marts,
+        # Phase 265: Rust 서버(Phase 263)와 같은 계약 — 동네·단골 마트는 언제나 null 로 돌려준다
+        region_name=None,
+        preferred_marts=None,
         created_at=household.created_at,
     )
 
@@ -152,14 +153,9 @@ def update_household_location_settings(
     household = db.get(Household, household_id)
     if household is None:
         raise AppError("NOT_FOUND", "가구를 찾을 수 없습니다.", 404)
-    # Phase 261: 동네 기능을 없앴다 — 예전 앱을 위해 저장·응답은 그대로 두고, AI 경로가 이 두 값을
-    # 읽지 않는다(`menu_agent.generate_menu_recommendation`).
-    region = body.region_name.strip() if body.region_name else None
-    marts = body.preferred_marts.strip() if body.preferred_marts else None
-    household.region_name = region or None
-    household.preferred_marts = marts or None
-    db.commit()
-    db.refresh(household)
+    # Phase 261: 동네 기능을 없앴다 — AI 경로가 이 두 값을 읽지 않는다.
+    # Phase 265: Rust 서버(Phase 263)와 같은 계약 — 요청은 전과 같이 검사하지만(`body`)
+    # 아무것도 저장하지 않고, 예전 앱이 기다리는 가구 응답(200)을 두 칸이 null 인 채로 돌려준다.
     return _to_household_response(household, member.role)
 
 

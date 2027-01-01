@@ -72,23 +72,89 @@ pub const MEDIA_METADATA_ERROR_MESSAGE: &str =
 /// - 첫 조각은 `VP8 `·`VP8L`·`VP8X` 중 하나여야 한다
 /// - 조각의 내용이 버퍼 끝을 넘으면 깨진 파일
 /// - 마지막 조각 뒤에 8바이트 미만이 남으면 거기서 끝낸다(조각 머리말이 들어갈 수 없는 길이)
-/// - RIFF 머리말의 크기 값은 믿지 않고 받은 버퍼 전체를 본다(그 크기 밖에 붙인 조각도 저장되기 때문)
 /// - 조각 이름이 정확히 `EXIF` 또는 `XMP ` 이면 부가 정보가 있는 것으로 본다. 다른 조각(`ICCP`·`ALPH`·
 ///   `ANIM`·`ANMF`·모르는 이름)은 그대로 둔다
+/// - Phase 265: RIFF 머리말의 크기 값(`8 + 크기` = 선언한 끝)이 버퍼보다 짧고 조각의 경계(첫 조각 뒤)에 딱 맞으면
+///   거기까지가 파일이다. 그 뒤에 덧붙은 바이트는 깨진 파일로 보지 않는다(전에는 8바이트 이상 덧붙으면 조각으로
+///   읽다가 깨진 파일이라고 거절했다). 다만 덧붙은 바이트가 조각으로 읽히는 동안은 `EXIF`·`XMP ` 이름을 계속
+///   찾는다 — 선언한 크기 밖에 붙인 부가 정보도 거절한다. 조각으로 읽히지 않는 데서 멈춘다
+/// - 선언한 끝이 버퍼 끝이거나 그보다 크거나(잘린 파일·채움 없는 마지막 조각), 조각 경계가 아니면(크기 값이
+///   0 인 파일 등) 전과 같이 받은 버퍼 전체를 조각으로 읽는다
 pub fn inspect_webp(payload: &[u8]) -> Result<WebpInspection, MalformedWebp> {
+    inspect_webp_upload(payload).map(|u| WebpInspection {
+        has_metadata: u.has_metadata,
+    })
+}
+
+/// Phase 265: [`inspect_webp`] 의 결과 + 저장할 길이.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WebpUpload {
+    pub has_metadata: bool,
+    /// 저장할 앞부분의 길이. RIFF 머리말이 선언한 끝 뒤에 덧붙은 바이트가 있으면 선언한 끝, 아니면 버퍼 전체.
+    pub keep_len: usize,
+}
+
+/// Phase 265: 저장할 바이트 — 선언한 끝 뒤에 덧붙은 바이트(확인하지 않은 내용)는 버린다. 선언한 끝이 홀수
+/// 자리면 RIFF 규칙대로 채움 0 하나를 붙인다(올라온 바이트가 아니라 서버가 쓰는 0).
+pub fn webp_bytes_to_store(payload: &[u8], keep_len: usize) -> std::borrow::Cow<'_, [u8]> {
+    let keep_len = keep_len.min(payload.len());
+    if keep_len == payload.len() {
+        return std::borrow::Cow::Borrowed(payload);
+    }
+    if keep_len % 2 == 1 {
+        let mut out = payload[..keep_len].to_vec();
+        out.push(0);
+        return std::borrow::Cow::Owned(out);
+    }
+    std::borrow::Cow::Borrowed(&payload[..keep_len])
+}
+
+/// Phase 265: 덧붙은 바이트를 조각으로 읽히는 동안만 훑어 `EXIF`·`XMP ` 조각이 있는지 본다(깨진 파일로 보지 않음).
+fn trailing_has_metadata(mut rest: &[u8]) -> bool {
+    const CHUNK_HEADER: usize = 8;
+    while rest.len() >= CHUNK_HEADER {
+        let size = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as u64;
+        let body = &rest[CHUNK_HEADER..];
+        if size > body.len() as u64 {
+            return false;
+        }
+        if matches!(&rest[..4], b"EXIF" | b"XMP ") {
+            return true;
+        }
+        let advance = (size + (size & 1)).min(body.len() as u64) as usize;
+        rest = &body[advance..];
+    }
+    false
+}
+
+/// Phase 265: [`inspect_webp`] 와 같은 검사 + 저장할 길이([`WebpUpload::keep_len`]).
+pub fn inspect_webp_upload(payload: &[u8]) -> Result<WebpUpload, MalformedWebp> {
     const HEADER: usize = 12;
     const CHUNK_HEADER: usize = 8;
     if payload.len() < HEADER || &payload[..4] != b"RIFF" || &payload[8..12] != b"WEBP" {
         return Err(MalformedWebp);
     }
-    let mut rest = &payload[HEADER..];
+    let len = payload.len();
+    // Phase 265: RIFF 머리말이 선언한 끝(버퍼보다 짧을 때만 쓴다)
+    let declared = 8 + u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]) as u64;
+    let at_declared_end = |pos: usize| declared < len as u64 && pos as u64 == declared;
+    let mut pos = HEADER;
     let mut first = true;
     let mut has_metadata = false;
-    while rest.len() >= CHUNK_HEADER {
+    let mut keep_len = len;
+    loop {
+        if !first && at_declared_end(pos) {
+            keep_len = pos;
+            break;
+        }
+        if len - pos < CHUNK_HEADER {
+            break;
+        }
+        let rest = &payload[pos..];
         let name = &rest[..4];
         let size = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as u64;
-        let body = &rest[CHUNK_HEADER..];
-        if size > body.len() as u64 {
+        let body_len = (rest.len() - CHUNK_HEADER) as u64;
+        if size > body_len {
             return Err(MalformedWebp);
         }
         if first && !matches!(name, b"VP8 " | b"VP8L" | b"VP8X") {
@@ -98,15 +164,31 @@ pub fn inspect_webp(payload: &[u8]) -> Result<WebpInspection, MalformedWebp> {
         if matches!(name, b"EXIF" | b"XMP ") {
             has_metadata = true;
         }
+        let unpadded = pos + CHUNK_HEADER + size as usize;
+        // Phase 265: 홀수 길이 마지막 조각에 채움 바이트 없이 선언한 끝이 오는 파일
+        if size & 1 == 1 && at_declared_end(unpadded) {
+            keep_len = unpadded;
+            break;
+        }
         // 홀수 길이면 채움 1바이트 (마지막 조각에는 없을 수 있다)
-        let advance = (size + (size & 1)).min(body.len() as u64) as usize;
-        rest = &body[advance..];
+        pos = (unpadded + (size & 1) as usize).min(len);
     }
     if first {
         // 조각이 하나도 없다
         return Err(MalformedWebp);
     }
-    Ok(WebpInspection { has_metadata })
+    if keep_len < len {
+        // 선언한 끝 뒤에 덧붙은 바이트: 저장하지는 않지만 부가 정보 조각이면 거절하도록 알린다.
+        // 끝이 홀수 자리면 조각은 채움 뒤(짝수 자리)에서 시작하는 것이 규칙이지만 바로 붙인 것도 본다.
+        let tail = &payload[keep_len..];
+        has_metadata = has_metadata
+            || trailing_has_metadata(tail)
+            || (keep_len % 2 == 1 && trailing_has_metadata(&tail[1..]));
+    }
+    Ok(WebpUpload {
+        has_metadata,
+        keep_len,
+    })
 }
 
 /// (detail_key, thumb_key)
@@ -209,7 +291,8 @@ pub async fn save_media_bytes(
         ));
     }
     // Phase 259: 조각 목록까지 확인하고, 부가 정보(EXIF·XMP — 촬영 위치 등)가 든 사진은 저장하지 않는다
-    match inspect_webp(payload) {
+    // Phase 265: RIFF 머리말이 선언한 끝 뒤에 덧붙은 바이트는 깨진 파일로 보지 않고, 저장하지도 않는다
+    let stored = match inspect_webp_upload(payload) {
         Err(MalformedWebp) => {
             return Err(AppError::new(
                 "INVALID_MEDIA_FORMAT",
@@ -217,17 +300,20 @@ pub async fn save_media_bytes(
                 400,
             ));
         }
-        Ok(WebpInspection { has_metadata: true }) => {
+        Ok(WebpUpload {
+            has_metadata: true, ..
+        }) => {
             return Err(AppError::new(
                 MEDIA_METADATA_ERROR_CODE,
                 MEDIA_METADATA_ERROR_MESSAGE,
                 400,
             ));
         }
-        Ok(WebpInspection {
+        Ok(WebpUpload {
             has_metadata: false,
-        }) => {}
-    }
+            keep_len,
+        }) => webp_bytes_to_store(payload, keep_len),
+    };
     let target = resolve_media_path(settings, image_key)?;
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -242,7 +328,7 @@ pub async fn save_media_bytes(
         ".{file_name}.tmp-{}",
         uuid::Uuid::new_v4().simple()
     ));
-    if let Err(err) = tokio::fs::write(&tmp, payload).await {
+    if let Err(err) = tokio::fs::write(&tmp, &stored).await {
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err(err.into());
     }
@@ -756,5 +842,151 @@ mod tests {
             let _ = inspect_webp(&full[..cut]);
         }
         assert_eq!(inspect_webp(&full), TAGGED);
+    }
+
+    // Phase 265: RIFF 머리말이 선언한 끝 뒤에 덧붙은 바이트
+
+    fn upload(payload: &[u8]) -> Result<(bool, Vec<u8>), MalformedWebp> {
+        let u = inspect_webp_upload(payload)?;
+        // `inspect_webp` 는 같은 판정을 낸다
+        assert_eq!(
+            inspect_webp(payload).map(|i| i.has_metadata),
+            Ok(u.has_metadata)
+        );
+        Ok((
+            u.has_metadata,
+            webp_bytes_to_store(payload, u.keep_len).into_owned(),
+        ))
+    }
+
+    #[test]
+    fn trailing_bytes_after_the_declared_size_are_accepted_and_dropped() {
+        let file = webp(&[chunk(b"VP8 ", &[1; 10])]);
+        // 덧붙은 것이 없으면 그대로
+        assert_eq!(upload(&file), Ok((false, file.clone())));
+        // 조각으로 읽히지 않는 덧붙은 바이트(8바이트 이상 — 전에는 깨진 파일이라고 거절했다): 받고, 저장하지 않는다
+        for garbage in [
+            &[0xffu8; 8][..],
+            &[0xff; 9],
+            &[0xff; 64],
+            b"junkjunkjunkjunkjunk",
+            // 조각 이름은 맞지만 크기가 버퍼를 넘어 조각으로 읽히지 않는다
+            b"EXIF\xff\xff\xff\x7fabcd",
+            // 8바이트 미만
+            b"EXIF\0\0\0",
+            &[7; 1],
+        ] {
+            let mut with_tail = file.clone();
+            with_tail.extend_from_slice(garbage);
+            assert_eq!(upload(&with_tail), Ok((false, file.clone())), "{garbage:?}");
+        }
+        // 확장 형식 + 모르는 조각 뒤에 덧붙어도
+        let extended = webp(&[
+            chunk(b"VP8X", &[0x10, 0, 0, 0, 9, 0, 0, 9, 0, 0]),
+            chunk(b"ALPH", &[3; 5]),
+            chunk(b"VP8 ", &[1; 20]),
+        ]);
+        let mut with_tail = extended.clone();
+        with_tail.extend_from_slice(&[0xee; 33]);
+        assert_eq!(upload(&with_tail), Ok((false, extended)));
+        // 홀수 길이 마지막 조각에 채움 없이 끝나는 파일 + 덧붙은 바이트: 선언한 끝까지 + 서버가 쓰는 채움 0
+        let mut odd = webp(&[chunk(b"VP8 ", &[1; 11])]);
+        let padded = {
+            let mut p = odd.clone();
+            p[4..8].copy_from_slice(&(odd.len() as u32 - 9).to_le_bytes());
+            p
+        };
+        odd.pop();
+        let riff_size = odd.len() as u32 - 8;
+        odd[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        let mut with_tail = odd.clone();
+        with_tail.extend_from_slice(&[0xff; 20]);
+        let (tagged, stored) = upload(&with_tail).unwrap();
+        assert!(!tagged);
+        assert_eq!(stored, padded);
+        assert_eq!(stored.len() % 2, 0);
+        // 저장한 것을 다시 검사해도 통과하고 길이가 같다
+        assert_eq!(upload(&stored), Ok((false, stored.clone())));
+    }
+
+    #[test]
+    fn metadata_chunk_appended_after_the_declared_size_is_rejected() {
+        let file = webp(&[chunk(b"VP8 ", &[1; 10])]);
+        let exif = chunk(b"EXIF", b"Exif\0\0MM\0*GPS");
+        let xmp = chunk(b"XMP ", b"<x:xmpmeta exif:GPSLatitude='37,41.47N'/>");
+        for tail in [
+            exif.clone(),
+            xmp.clone(),
+            // 다른 조각 뒤에 있어도
+            [chunk(b"ZZZZ", &[0; 6]), exif.clone()].concat(),
+            // 그 뒤에 조각으로 읽히지 않는 바이트가 더 있어도
+            [exif.clone(), vec![0xff; 30]].concat(),
+            // 내용이 없는 조각이어도
+            chunk(b"EXIF", b""),
+        ] {
+            let mut with_tail = file.clone();
+            with_tail.extend_from_slice(&tail);
+            assert_eq!(inspect_webp(&with_tail), TAGGED, "{tail:?}");
+        }
+        // 홀수 자리에서 끝나는 파일: 채움 뒤에 붙여도, 바로 붙여도 찾는다
+        let mut odd = webp(&[chunk(b"VP8 ", &[1; 11])]);
+        odd.pop();
+        let riff_size = odd.len() as u32 - 8;
+        odd[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        for pad in [&[0u8][..], &[]] {
+            let with_tail = [&odd[..], pad, &exif[..]].concat();
+            assert_eq!(inspect_webp(&with_tail), TAGGED, "pad {}", pad.len());
+        }
+        // 조각으로 읽히지 않는 글 속의 이름은 부가 정보가 아니다
+        let mut text = file.clone();
+        text.extend_from_slice(b"\xff\xff\xff\xff\xff\xff\xff\xffEXIF\x04\0\0\0abcd");
+        assert_eq!(upload(&text), Ok((false, file)));
+    }
+
+    #[test]
+    fn declared_size_beyond_or_off_the_chunk_list_behaves_as_before() {
+        let bad = Err(MalformedWebp);
+        let file = webp(&[chunk(b"VP8 ", &[1; 10]), chunk(b"ICCP", &[1; 4])]);
+        // 선언한 크기가 버퍼보다 크다: 버퍼 전체를 조각으로 읽는다(저장도 전체) — 조각이 버퍼를 넘으면 깨진 파일
+        for declared in [file.len() as u32, file.len() as u32 + 100, u32::MAX] {
+            let mut big = file.clone();
+            big[4..8].copy_from_slice(&declared.to_le_bytes());
+            assert_eq!(upload(&big), Ok((false, big.clone())), "{declared}");
+            let mut cut = big.clone();
+            cut.truncate(big.len() - 2);
+            assert_eq!(inspect_webp(&cut), bad, "{declared}");
+            let mut junk = big.clone();
+            junk.extend_from_slice(&[0xff; 12]);
+            assert_eq!(inspect_webp(&junk), bad, "{declared}");
+        }
+        // 선언한 끝이 조각 경계가 아니다(0, 머리말 안, 조각 한가운데): 버퍼 전체를 조각으로 읽는다
+        for declared in [0u32, 4, 9, 20] {
+            let mut off = file.clone();
+            off[4..8].copy_from_slice(&declared.to_le_bytes());
+            assert_eq!(upload(&off), Ok((false, off.clone())), "{declared}");
+            let mut junk = off.clone();
+            junk.extend_from_slice(&[0xff; 12]);
+            assert_eq!(inspect_webp(&junk), bad, "{declared}");
+            let mut tagged = off.clone();
+            tagged.extend_from_slice(&chunk(b"EXIF", &[2; 4]));
+            assert_eq!(inspect_webp(&tagged), TAGGED, "{declared}");
+        }
+        // 선언한 끝이 첫 조각 뒤의 경계(뒤 조각은 덧붙은 것): 첫 조각까지만 저장
+        let mut first_only = file.clone();
+        first_only[4..8].copy_from_slice(&(4 + 8 + 10u32).to_le_bytes());
+        assert_eq!(upload(&first_only), Ok((false, first_only[..30].to_vec())));
+        // 어디서 잘라도, 선언한 크기가 무엇이어도 멈추지 않고 끝난다
+        let mut tail = file.clone();
+        tail.extend_from_slice(&chunk(b"XMP ", &[2; 9]));
+        for declared in 0..tail.len() as u32 + 3 {
+            let mut t = tail.clone();
+            t[4..8].copy_from_slice(&declared.to_le_bytes());
+            for cut in 0..=t.len() {
+                if let Ok(u) = inspect_webp_upload(&t[..cut]) {
+                    assert!(u.keep_len <= cut);
+                    let _ = webp_bytes_to_store(&t[..cut], u.keep_len);
+                }
+            }
+        }
     }
 }

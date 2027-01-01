@@ -532,21 +532,41 @@ jobs:
               # Phase 264: 저장된 위치·동네·가격 정보 정리(사용자 결정). 미리보기로 바꿀 것이 있는지 먼저 보고,
               # 있을 때만 DB 를 백업한 뒤 적용한다. 깨끗하면 조회 세 번으로 끝난다. 출력은 개수·글자 수뿐이다.
               # 실패해도 배포 실패로 보지 않는다(경고만, 다음 배포에서 다시 시도).
-              SCRUB_CMD=(docker compose -f server/compose.prod.yml exec -T api /app/fridge-server scrub-location-data)
+              # Phase 265: (1) 미리보기·적용에 제한 시간(5분)을 둔다 — 멈춰도 배포가 끝난다.
+              # (2) 백업 파일이 실제로 만들어졌을 때만 적용한다. backup_db.sh 는 이 VM 에 로컬 DB 가 없으면
+              #     "skipping backup" 을 적고 0 으로 끝나므로, 출력의 "backup created" 줄을 확인한다.
+              # (3) 6시간 안에 만든 정리 전 백업(*_prescrub*)이 있으면 새로 만들지 않고 그것을 쓴다 —
+              #     적용이 계속 실패해도 배포마다 전체 덤프가 하나씩 쌓이지 않는다.
+              SCRUB_CMD=(timeout 300 docker compose -f server/compose.prod.yml exec -T api /app/fridge-server scrub-location-data)
               if SCRUB_PREVIEW=$("${SCRUB_CMD[@]}" </dev/null 2>&1); then
                 if printf '%s\n' "$SCRUB_PREVIEW" | grep -q '바꿀 것이 없습니다'; then
                   echo "Location data scrub: nothing to change."
                 else
                   printf '%s\n' "$SCRUB_PREVIEW"
-                  if BACKUP_TAG=_prescrub UPLOAD_BACKUP=0 VERIFY_BACKUP=0 bash scripts/backup_db.sh </dev/null; then
-                    "${SCRUB_CMD[@]}" --apply </dev/null \
-                      || echo "::warning::scrub-location-data --apply failed; it will be retried on the next deploy." >&2
+                  SCRUB_BACKUP_DIR="${BACKUP_DIR:-$HOME/fridge_backups}"
+                  SCRUB_BACKUP_OK=0
+                  RECENT_PRESCRUB=$(find "$SCRUB_BACKUP_DIR" -maxdepth 1 -type f -name 'fridge_*_prescrub*.gz' -size +0 -mmin -360 2>/dev/null | sort | tail -n 1 || true)
+                  if [ -n "$RECENT_PRESCRUB" ]; then
+                    echo "Location data scrub: reusing the pre-scrub backup made within the last 6 hours ($(basename "$RECENT_PRESCRUB"))."
+                    SCRUB_BACKUP_OK=1
+                  elif SCRUB_BACKUP_OUT=$(BACKUP_TAG=_prescrub UPLOAD_BACKUP=0 VERIFY_BACKUP=0 bash scripts/backup_db.sh </dev/null 2>&1); then
+                    printf '%s\n' "$SCRUB_BACKUP_OUT"
+                    if printf '%s\n' "$SCRUB_BACKUP_OUT" | grep -q 'backup created: '; then
+                      SCRUB_BACKUP_OK=1
+                    else
+                      echo "::warning::no backup was created; stored data was NOT scrubbed." >&2
+                    fi
                   else
+                    printf '%s\n' "${SCRUB_BACKUP_OUT:-}"
                     echo "::warning::pre-scrub backup failed; stored location data was NOT scrubbed." >&2
+                  fi
+                  if [ "$SCRUB_BACKUP_OK" = 1 ]; then
+                    "${SCRUB_CMD[@]}" --apply </dev/null \
+                      || echo "::warning::scrub-location-data --apply failed or timed out; it will be retried on the next deploy." >&2
                   fi
                 fi
               else
-                echo "::warning::scrub-location-data preview failed; nothing was changed." >&2
+                echo "::warning::scrub-location-data preview failed or timed out; nothing was changed." >&2
               fi
               # Phase 180: Caddy 를 최신 보안 수정이 든 이미지로 갱신 (안 되면 이전 이미지로 되돌리고 경고만)
               bash scripts/update_caddy.sh </dev/null || true

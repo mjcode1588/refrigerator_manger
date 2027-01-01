@@ -47,8 +47,9 @@ def test_menu_recommendation_end_to_end_and_shopping_integration(
         headers=headers,
     )
     assert loc_res.status_code == 200
-    assert loc_res.json()["region_name"] == "서울 강남구 역삼동"
-    assert loc_res.json()["preferred_marts"] == "이마트,홈플러스,쿠팡"
+    # Phase 265: Rust 서버와 같은 계약 — 받기는 하지만 저장하지 않고 null 을 돌려준다
+    assert loc_res.json()["region_name"] is None
+    assert loc_res.json()["preferred_marts"] is None
 
     # 2. Add expiring fridge items
     locations = client.get(f"/api/v1/households/{hh_id}/locations", headers=headers).json()

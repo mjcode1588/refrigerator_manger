@@ -89,7 +89,8 @@ def _base_trace(pipeline, total_ms, returned, generated, **extra):
     }
 
 
-# fast: 메뉴 0개 → 실제 요리 목록으로 대신 만듦(no_menu), 가격 검색 건너뜀
+# fast: 메뉴 0개 → 실제 요리 목록으로 대신 만듦(no_menu). `price_research_skipped` 는 Phase 263 에서 없어진
+# 옛 키 — Phase 265 부터 표시하지 않지만 옛 기록에 남아 있어도 읽힌다("기타"로 보임)
 NO_MENU_TRACE = _base_trace(
     "fast", 4000, 2, 3,
     price_research_skipped="search_reserve",
@@ -133,6 +134,45 @@ OLD_SERVER_TRACE = _base_trace(
 OLD_WORKER_TRACE = _base_trace(
     "worker", 9000, 2, 2,
     worker={"generations": 1, "menus": 2, "fallback": {"catalog_fallback": True}})
+
+# ---- Phase 265: Phase 257 후보 선택 키 (server/src/ai/trace.rs `catalog.picked`·`not_in_list`·`schema_fallback`) ----
+
+# 응답 형식에 후보 선택 칸을 넣은 실행: 메뉴 3개 가운데 2개를 후보에서 고름
+CHOICE_TRACE = _base_trace(
+    "fast", 4000, 3, 3,
+    catalog={"candidates": 10, "in_catalog": 2, "off_catalog": 1, "picked": 2, "not_in_list": 1})
+# 업체가 그 형식을 거절해 고정 형식으로 다시 부른 실행
+SCHEMA_FALLBACK_TRACE = _base_trace(
+    "fast", 5000, 2, 2,
+    catalog={"candidates": 10, "in_catalog": 1, "off_catalog": 1, "schema_fallback": True})
+# 메뉴 없이 끝난 실행: `catalog` 에 `schema_fallback` 만 있다
+SCHEMA_ONLY_TRACE = _base_trace(
+    "fast", 2000, 0, None, catalog={"schema_fallback": True}, error_code="AI_PROVIDER_ERROR")
+# 시간 초과 뒤 남은 호출만 고정 형식으로 부른 실행: 둘 다 있다
+CHOICE_TIMEOUT_TRACE = _base_trace(
+    "fast", 9000, 1, 1,
+    catalog={"candidates": 8, "in_catalog": 1, "off_catalog": 0, "picked": 1, "not_in_list": 0,
+             "schema_fallback": True})
+# 워커 요약에만 후보 선택 키가 있는 실행
+WORKER_CHOICE_TRACE = _base_trace(
+    "worker", 15000, 2, 2,
+    catalog={"candidates": None, "in_catalog": 2, "off_catalog": 0},
+    worker={"generations": 1, "menus": 2,
+            "catalog": {"candidates": 12, "in_catalog": 2, "off_catalog": 0, "picked": 1,
+                        "not_in_list": 1, "schema_fallback": True}})
+WORKER_SCHEMA_ONLY_TRACE = _base_trace(
+    "worker", 8000, 2, 2, worker={"generations": 1, "menus": 2, "catalog": {"schema_fallback": True}})
+
+P265_ITEMS = [
+    _item(310, trace=CHOICE_TRACE),
+    _item(309, trace=SCHEMA_FALLBACK_TRACE),
+    _item(308, status="FAILED", trace=SCHEMA_ONLY_TRACE),
+    _item(307, trace=CHOICE_TIMEOUT_TRACE),
+    _item(306, trace=WORKER_CHOICE_TRACE),
+    _item(305, trace=WORKER_SCHEMA_ONLY_TRACE),
+    _item(304, trace=UNREAL_TRACE),
+    "not-an-object",
+]
 
 P252_ITEMS = [
     _item(210, trace=NO_MENU_TRACE),
@@ -347,8 +387,10 @@ class FetchMenuTracesTest(unittest.TestCase):
         self.assertEqual(
             lines["#210"],
             "#210 2026-12-25 22:10 SUCCEEDED fast 4.0s menus 2/3 inv 12→12 llm 2 search 1"
-            " cat 2/2 FALLBACK(no_menu) price-skip",
+            " cat 2/2 FALLBACK(no_menu)",
         )
+        # Phase 265: 가격 검색 건너뜀 표시는 없앴다(옛 키가 있어도)
+        self.assertNotIn("price-skip", out)
         self.assertTrue(lines["#209"].endswith(" cat 2/2 FALLBACK(all_unreal) unreal -3"))
         self.assertTrue(lines["#208"].endswith(" cat 2/3 unreal -2+1"), lines["#208"])
         self.assertNotIn("FALLBACK", lines["#208"])
@@ -370,16 +412,17 @@ class FetchMenuTracesTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("  실제 요리 목록: 후보 12 · 돌려준 메뉴 중 목록의 요리 2 · 목록 밖 0", out)
         self.assertIn("  목록으로 대신 만듦: 2개 · 사유 no_menu (쓸 메뉴가 하나도 없었음", out)
-        self.assertIn("  가격 검색 건너뜀: 사유 search_reserve", out)
         self.assertNotIn("없는 요리 이름:", out)
-        self.assertNotIn("기타:", out)  # 새 키는 모두 아는 키다
+        # Phase 265: 없어진 옛 키는 따로 설명하지 않고 "기타"에 그대로 보여준다
+        self.assertNotIn("가격 검색 건너뜀", out)
+        self.assertIn('  기타: {"price_research_skipped": "search_reserve"}', out)
 
         self.forced = (200, _item(209, trace=ALL_UNREAL_TRACE))
         _, out, _ = self.run_cli("--id", "209")
         self.assertIn(
             "  없는 요리 이름: 뺀 메뉴 3 · 그대로 둔 메뉴 0 · 목록으로 대신 만든 메뉴 2", out)
         self.assertIn("  목록으로 대신 만듦: 2개 · 사유 all_unreal (모델이 낸 메뉴가 모두", out)
-        self.assertNotIn("가격 검색 건너뜀", out)
+        self.assertNotIn("기타:", out)  # 새 키는 모두 아는 키다
 
         self.forced = (200, _item(208, trace=UNREAL_TRACE))
         _, out, _ = self.run_cli("--id", "208")
@@ -433,6 +476,111 @@ class FetchMenuTracesTest(unittest.TestCase):
         self.assertTrue(lines["#7"].endswith(" gen 3"))
         self.assertIn("  목록으로 대신 만듦: 1개 · 사유 future_reason\n", out)
 
+    # ------------------------------------------------------------ Phase 265: 후보 선택(Phase 257) 키
+
+    def test_catalog_choice_markers_and_detail(self):
+        self.forced = (200, P265_ITEMS)
+        code, out, err = self.run_cli()
+        self.assertEqual(code, 0, err)
+        lines = {line.split()[0]: line for line in out.splitlines()}
+        self.assertTrue(lines["#310"].endswith(" cat 2/3 pick 2/3"), lines["#310"])
+        # 형식을 거절당해 고정 형식으로 부른 실행: 선택 수는 없고 표시만
+        self.assertTrue(lines["#309"].endswith(" cat 1/2 schema-fallback"), lines["#309"])
+        self.assertNotIn("pick", lines["#309"])
+        # 메뉴 없이 끝난 실행(catalog 에 schema_fallback 만 있음)
+        self.assertTrue(lines["#308"].endswith(" schema-fallback err=AI_PROVIDER_ERROR"), lines["#308"])
+        self.assertNotIn(" cat ", lines["#308"])
+        # 시간 초과 뒤 남은 호출만 고정 형식: 선택 수와 표시가 같이 있다
+        self.assertTrue(lines["#307"].endswith(" cat 1/1 pick 1/1 schema-fallback"), lines["#307"])
+        # 워커 요약에만 있는 키도 읽는다
+        self.assertTrue(lines["#306"].endswith(" cat 2/2 pick 1/2 schema-fallback"), lines["#306"])
+        self.assertTrue(lines["#305"].endswith(" schema-fallback"), lines["#305"])
+        # Phase 257 키가 없는 실행은 표시가 없다
+        self.assertNotIn("pick", lines["#304"])
+        self.assertNotIn("schema-fallback", lines["#304"])
+
+        self.forced = (200, _item(310, trace=CHOICE_TRACE))
+        _, out, _ = self.run_cli("--id", "310")
+        self.assertIn("  실제 요리 목록: 후보 10 · 돌려준 메뉴 중 목록의 요리 2 · 목록 밖 1\n", out)
+        self.assertIn("  후보 선택: 후보에서 고른 메뉴 2 · 후보 밖 메뉴 1\n", out)
+        self.assertNotIn("기타:", out)
+
+        self.forced = (200, _item(308, status="FAILED", trace=SCHEMA_ONLY_TRACE))
+        _, out, _ = self.run_cli("--id", "308")
+        self.assertIn("  후보 선택: 형식을 거절당해(또는 시간 초과) 고정 형식으로 부름\n", out)
+        self.assertNotIn("실제 요리 목록:", out)
+
+        self.forced = (200, _item(307, trace=CHOICE_TIMEOUT_TRACE))
+        _, out, _ = self.run_cli("--id", "307")
+        self.assertIn(
+            "  후보 선택: 후보에서 고른 메뉴 1 · 후보 밖 메뉴 0 · 형식을 거절당해(또는 시간 초과) 고정 형식으로 부름",
+            out)
+
+        self.forced = (200, _item(306, trace=WORKER_CHOICE_TRACE))
+        _, out, _ = self.run_cli("--id", "306")
+        self.assertIn("  후보 선택: 후보에서 고른 메뉴 1 · 후보 밖 메뉴 1 · 형식을", out)
+        self.assertIn("  워커 요리 목록: 후보 12 · 목록의 요리 2 · 목록 밖 0", out)
+
+    def test_catalog_choice_summary_and_hint(self):
+        self.forced = (200, P265_ITEMS)
+        code, out, err = self.run_cli("--summary")
+        self.assertEqual(code, 0, err)
+        lines = out.splitlines()
+        at = lines.index(
+            "후보 선택을 요청한 추천: 3건 (후보에서 고른 메뉴 4개 · 후보 밖 메뉴 2개) · 고정 형식으로 부른 추천 5건")
+        self.assertEqual(
+            lines[at + 1],
+            "  → AI 업체가 후보 선택 형식을 거부하고 있을 수 있어요 — AI_CATALOG_CHOICE_ENABLED=false 를 검토하세요",
+        )
+        self.assertNotIn("가격 검색", out)
+        self.assertIn("형식을 읽지 못한 행: 1건", out)
+
+        code, out, _ = self.run_cli("--summary", "--json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data["catalog_choice"],
+                         {"rows": 3, "picked": 4, "not_in_list": 2, "schema_fallback": 5})
+        self.assertEqual(data["unreadable"], 1)
+
+        # 고정 형식으로 부른 추천이 3건 미만이면 안내가 없다
+        self.forced = (200, [_item(310, trace=CHOICE_TRACE), _item(309, trace=SCHEMA_FALLBACK_TRACE),
+                             _item(308, status="FAILED", trace=SCHEMA_ONLY_TRACE)])
+        _, out, _ = self.run_cli("--summary")
+        self.assertIn(
+            "후보 선택을 요청한 추천: 1건 (후보에서 고른 메뉴 2개 · 후보 밖 메뉴 1개) · 고정 형식으로 부른 추천 2건",
+            out)
+        self.assertNotIn("AI_CATALOG_CHOICE_ENABLED", out)
+
+    def test_old_and_unknown_trace_keys_are_tolerated(self):
+        rows = [
+            # Phase 263 에서 없어진 키·앞으로 생길 키·모르는 catalog 키
+            _item(1, trace=_base_trace("fast", 1000, 1, 1, price_research_skipped="search_reserve",
+                                       future_key={"a": 1},
+                                       catalog={"candidates": 3, "in_catalog": 1, "off_catalog": 0,
+                                                "future": 7})),
+            # 값의 형식이 다른 Phase 257 키: 읽지 못한 행으로(원문) — 다른 행은 그대로
+            _item(2, trace=_base_trace("fast", 1000, 1, 1, catalog={"picked": "two"})),
+            # schema_fallback 이 true 가 아니면 표시하지 않는다
+            _item(3, trace=_base_trace("fast", 1000, 1, 1,
+                                       catalog={"in_catalog": 1, "off_catalog": 0,
+                                                "schema_fallback": False, "picked": None})),
+        ]
+        self.forced = (200, rows)
+        code, out, err = self.run_cli("--stages")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Traceback", out + err)
+        lines = {line.split()[0]: line for line in out.splitlines() if line.startswith("#")}
+        self.assertTrue(lines["#1"].endswith(" cat 1/1"), lines["#1"])
+        self.assertIn('"future_key": {"a": 1}', out)
+        self.assertIn('"price_research_skipped": "search_reserve"', out)
+        self.assertIn("요약 형식을 읽지 못했습니다", lines["#2"])
+        self.assertTrue(lines["#3"].endswith(" cat 1/1"), lines["#3"])
+        self.assertNotIn("후보 선택:", out)
+        code, out, _ = self.run_cli("--summary")
+        self.assertEqual(code, 0)
+        self.assertIn("후보 선택을 요청한 추천: 0건", out)
+        self.assertIn("형식을 읽지 못한 행: 1건", out)
+
     # ------------------------------------------------------------ Phase 252: --summary
 
     def test_summary_aggregates_fetched_rows(self):
@@ -450,7 +598,7 @@ class FetchMenuTracesTest(unittest.TestCase):
             "돌려준 메뉴: 목록의 요리 8 · 목록 밖 1 (목록의 요리 89%, 4건)",
             "없는 요리 이름으로 메뉴를 뺀 추천: 4건 (메뉴 14개, 그대로 둔 메뉴 2개)",
             "다시 만든 추천(워커 생성 2회 이상): 1건 (워커 요약이 있는 것 2건)",
-            "가격 검색을 건너뛴 추천: 1건",
+            "후보 선택을 요청한 추천: 0건 (후보에서 고른 메뉴 0개 · 후보 밖 메뉴 0개) · 고정 형식으로 부른 추천 0건",
             "오류 코드: AI_TIMEOUT 1",
             "실행 요약이 없는 추천: 1건",
             "형식을 읽지 못한 행: 2건 (--json 으로 원문 확인)",
@@ -470,7 +618,9 @@ class FetchMenuTracesTest(unittest.TestCase):
         self.assertEqual(data["menus"], {"in_catalog": 8, "off_catalog": 1, "rows": 4})
         self.assertEqual(data["unreal_dish"], {"rows": 4, "menus": 14, "kept": 2})
         self.assertEqual((data["regenerated"], data["worker_rows"]), (1, 2))
-        self.assertEqual(data["price_research_skipped"], 1)
+        self.assertNotIn("price_research_skipped", data)
+        self.assertEqual(data["catalog_choice"],
+                         {"rows": 0, "picked": 0, "not_in_list": 0, "schema_fallback": 0})
         self.assertEqual((data["no_trace"], data["unreadable"]), (1, 2))
         self.assertEqual(data["avg_total_ms"], 6842.9)
 

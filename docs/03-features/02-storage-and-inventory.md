@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 266: WebP 업로드에서 선언된 크기 뒤의 여분 바이트는 저장하지 않고 잘라 냄(그 안의 EXIF·XMP 는 거부) | `server/src/services/media.rs` |
 | 2027-01-01 | 본문 정리 — AI 공유 사본은 항상 다시 인코딩(EXIF 없음)한다는 현재 동작으로 고침(Phase 259) | (문서) |
 | 2027-01-01 | Phase 260: 부가 정보(EXIF·XMP)가 든 WebP 업로드 거부 — 앱은 항상 다시 인코딩해 올림 | `server/src/services/media.rs` |
 | 2026-12-31 | Phase 254: 제목·검색 줄과 위치 칩을 목록 밖에 고정, 돋보기를 누르면 바로 입력·뒤로 가기로 닫기, `등록한 뒤 계속 입력` 뒤 품목명 칸으로 이동, 수정 창의 저장 버튼 고정 | `InventoryScreen.kt`, `AddItemScreen.kt`, `ItemEditSheet.kt`, `Phase254Policies.kt` |

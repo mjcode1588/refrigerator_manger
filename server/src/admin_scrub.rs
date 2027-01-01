@@ -18,6 +18,8 @@
 //!     (API 가 돌려주는 값과 같다)
 //!   - `route.price_lookup` 키 삭제(API 도 돌려주지 않는다)
 //!   - 그 밖의 문자열 값에 든 좌표 이름표
+//!   - Phase 265: `fallback_notice` 에 든 옛 검색 한도 안내([`OLD_SEARCH_EXHAUSTED_NOTICES`] — `레시피·가격 링크`)
+//!     → 지금 문구([`SEARCH_EXHAUSTED_NOTICE`])
 //! - `activity_logs.detail_json`(추천 기록 `MENU_RECOMMENDATION` 만): `resolved_region` → [`NEUTRAL_REGION`],
 //!   그 밖의 문자열 값에 든 좌표 이름표
 //! - `menu_recommendations.request_context_json`: `latitude`·`longitude`·`region_override` 값을 `null` 로
@@ -34,12 +36,17 @@
 //! - JSON 으로 읽히지 않는 행은 건드리지 않고 센다. 다시 쓸 때는 원래 저장 형식(간격 없는 형식 또는
 //!   `python_json_dumps`)을 그대로 쓴다.
 //! - 출력·예시에 좌표·지역 이름·가게 이름·단골 마트 글을 싣지 않는다(글자 수와 개수만 적는다).
+//!
+//! Phase 265: 중복 방지 키 표(`idempotency_keys`)는 건드리지 않는다. 응답을 저장하는 경로
+//! (`idempotency::IDEMPOTENT_ROUTES`)는 품목·묶음·소비·되돌리기·장보기·보관 장소·`요리했어요` 의 `POST` 뿐이고,
+//! 동네·단골 마트 설정(`PATCH …/location-settings`)과 추천 결과(가격·지역 글)는 저장하지 않는다 — 지울 것이 없다.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value as Json;
 
+use crate::ai::quota::SEARCH_EXHAUSTED_NOTICE;
 use crate::ai::schema::NEUTRAL_REGION;
 use crate::db::Db;
 use crate::error::AppResult;
@@ -71,6 +78,14 @@ const COST_KEYS: [&str; 2] = [
     "estimated_missing_cost_nearby_krw",
     "estimated_missing_cost_online_krw",
 ];
+/// Phase 265: 가격 정보를 없애기 전(Phase 263 이전)의 검색 한도 안내 문구 — Rust 서버와 Python 워커가 같은 글을
+/// 썼다. 다른 안내와 한 칸 띄어 이어 붙여 저장되기도 하므로 `fallback_notice` 안의 이 글(토씨 하나 다르지 않은
+/// 것)만 [`SEARCH_EXHAUSTED_NOTICE`] 로 바꾼다.
+pub const OLD_SEARCH_EXHAUSTED_NOTICES: [&str; 1] = [
+    "오늘 무료 웹검색 한도를 모두 사용해 검색 없이 추천했어요. 레시피·가격 링크는 검색 결과 페이지로 안내해요.",
+];
+/// 옛 안내 문구에만 있는 말(행을 고르는 조건·테스트용).
+pub const OLD_NOTICE_MARKER: &str = "레시피·가격 링크";
 /// 요청 조건에서 `null` 로 바꾸는 키.
 const CONTEXT_KEYS: [&str; 3] = ["latitude", "longitude", "region_override"];
 
@@ -95,6 +110,7 @@ fn region_suspect_sql(column: &str) -> String {
 
 /// 추천 결과(`result_json`)에 바꿀 것이 있을 만한 행: 좌표 글, 중립 값이 아닌 지역, `price_lookup`, 비어 있지 않은
 /// 가격 후보 목록, `null` 이 아닌 예상 비용. (정리된 꼴을 모두 지운 뒤에도 그 키가 남아 있으면 정리되지 않은 것이다.)
+/// Phase 265: 옛 안내 문구의 말([`OLD_NOTICE_MARKER`])이 든 행도 고른다(두 저장 형식 모두 한글을 그대로 쓴다).
 ///
 /// 좌표 글은 대문자 `GPS` 로 찾는다 — 좌표 이름표를 지우는 규칙([`scrub_label_text`])이 보는 글자와 같다
 /// (`LOWER(…)` 로 대소문자를 가리지 않게 하면 PostgreSQL 에서 이 조건 하나가 나머지를 모두 합친 것만큼 느리다).
@@ -105,6 +121,7 @@ pub static RESULT_SUSPECT_SQL: LazyLock<String> = LazyLock::new(|| {
     let costs = strip_clean_sql("result_json", &COST_KEYS, "null");
     format!(
         "(result_json LIKE '%GPS%' OR {region} OR result_json LIKE '%price_lookup%' \
+         OR result_json LIKE '%{OLD_NOTICE_MARKER}%' \
          OR {options} LIKE '%mart_options\"%' OR {options} LIKE '%shopping_options\"%' \
          OR {costs} LIKE '%estimated_missing_cost%')",
         region = region_suspect_sql("result_json"),
@@ -218,6 +235,8 @@ pub struct ScrubReport {
     pub result_cost_fields: u64,
     /// `result_json` 에서 바꿀 그 밖의 문자열 값(좌표 이름표) 수
     pub result_other_strings: u64,
+    /// Phase 265: `result_json` 에서 옛 검색 한도 안내 문구를 지금 문구로 바꿀 행
+    pub result_notice_rows: u64,
     pub request_context_json: ColumnReport,
     /// 요청 조건에서 좌표를 지울 행
     pub request_coordinate_rows: u64,
@@ -326,6 +345,14 @@ impl ScrubReport {
                 ));
             }
             out.push(line);
+            // Phase 265: 있을 때만 적는다(없으면 출력은 전과 같다)
+            if target == Target::ResultJson && self.result_notice_rows > 0 {
+                out.push(format!(
+                    "  · 옛 검색 한도 안내 문구(가격 링크 언급)를 지금 문구로 {} 행: {}",
+                    if self.applied { "바꾼" } else { "바꿀" },
+                    self.result_notice_rows
+                ));
+            }
         }
         out.push(format!(
             "- 진행 중(RUNNING)이라 건너뛴 추천: {}건",
@@ -382,6 +409,8 @@ pub struct Scrubbed {
     pub coordinate_fields: u64,
     /// 바꾼 그 밖의 문자열 값(좌표 이름표) 수
     pub other_strings: u64,
+    /// Phase 265: 옛 검색 한도 안내 문구를 지금 문구로 바꿨는지
+    pub notice_changed: bool,
     /// 저장 형식을 그대로 되살리지 못했는지
     pub reformatted: bool,
     /// 고치지 않은 좌표 꼴이 남았는지
@@ -497,6 +526,27 @@ fn empty_price_data(v: &mut Json, out: &mut Scrubbed) {
     }
 }
 
+/// Phase 265: 맨 위 `fallback_notice` 에 든 옛 검색 한도 안내 문구([`OLD_SEARCH_EXHAUSTED_NOTICES`])를 지금 문구로
+/// 바꾼다. 같은 글만 바꾸고(다른 안내와 이어 붙은 글에서는 그 부분만), 지금 문구에는 옛 글이 없어 두 번째는
+/// 바꿀 것이 없다.
+fn rewrite_old_notice(v: &mut Json, out: &mut Scrubbed) {
+    let Some(Json::String(notice)) = v.get_mut("fallback_notice") else {
+        return;
+    };
+    if !notice.contains(OLD_NOTICE_MARKER) {
+        return;
+    }
+    let mut new = notice.clone();
+    for old in OLD_SEARCH_EXHAUSTED_NOTICES {
+        new = new.replace(old, SEARCH_EXHAUSTED_NOTICE);
+    }
+    if new != *notice {
+        *notice = new;
+        out.notice_changed = true;
+        out.notes.push("옛 검색 한도 안내 문구".into());
+    }
+}
+
 /// 바뀐 값이 있으면 원래 형식으로 다시 쓴다. 다시 읽어 같은 값이 아니면 건드리지 않는다(`None`).
 fn finish(raw: &str, original: &Json, v: Json, mut out: Scrubbed) -> Option<Scrubbed> {
     if v != *original {
@@ -518,6 +568,7 @@ pub fn scrub_result_json(raw: &str) -> Option<Scrubbed> {
     let mut out = Scrubbed::default();
     neutralize_region(&mut v, &mut out);
     empty_price_data(&mut v, &mut out);
+    rewrite_old_notice(&mut v, &mut out);
     walk_strings(&mut v, &mut out);
     finish(raw, &original, v, out)
 }
@@ -597,6 +648,7 @@ fn plan_column(
             report.result_price_options += s.price_options;
             report.result_cost_fields += s.cost_fields;
             report.result_other_strings += s.other_strings;
+            report.result_notice_rows += u64::from(s.notice_changed);
         }
         Target::ActivityDetail => report.activity_region_rows += u64::from(s.region_changed),
         Target::RequestContext => {
@@ -995,5 +1047,46 @@ mod tests {
         let clean = r#"{"servings": 2, "latitude": null, "longitude": null}"#;
         assert_eq!(scrub_request_context_json(clean).unwrap().new, None);
         assert_eq!(scrub_request_context_json("[1, 2]").unwrap().new, None);
+    }
+
+    // Phase 265: 옛 검색 한도 안내 문구(가격 링크 언급) → 지금 문구
+    #[test]
+    fn old_search_notice_becomes_the_current_wording() {
+        let old = OLD_SEARCH_EXHAUSTED_NOTICES[0];
+        assert!(old.contains(OLD_NOTICE_MARKER));
+        assert!(!SEARCH_EXHAUSTED_NOTICE.contains(OLD_NOTICE_MARKER));
+        assert_eq!(
+            old.replace("레시피·가격 링크", "레시피 링크"),
+            SEARCH_EXHAUSTED_NOTICE
+        );
+        for (stored, expected) in [
+            (old.to_string(), SEARCH_EXHAUSTED_NOTICE.to_string()),
+            // 다른 안내와 이어 붙은 글: 그 부분만
+            (
+                format!("고른 재료로는 부족했어요. {old}"),
+                format!("고른 재료로는 부족했어요. {SEARCH_EXHAUSTED_NOTICE}"),
+            ),
+        ] {
+            let v = json!({"resolved_region": "대한민국", "fallback_notice": stored, "menus": []});
+            for raw in [v.to_string(), python_json_dumps(&v)] {
+                let s = scrub_result_json(&raw).unwrap();
+                assert!(s.notice_changed && !s.region_changed && !s.price_changed());
+                assert_eq!(s.notes, vec!["옛 검색 한도 안내 문구"]);
+                let new: Json = serde_json::from_str(s.new.as_deref().unwrap()).unwrap();
+                assert_eq!(new["fallback_notice"], expected.as_str());
+                // 두 번째는 바꿀 것이 없다
+                let again = scrub_result_json(s.new.as_deref().unwrap()).unwrap();
+                assert_eq!((again.new, again.notice_changed), (None, false));
+            }
+        }
+        // 같은 글이 아니면(모델이 쓴 비슷한 글, 다른 칸) 건드리지 않는다
+        for v in [
+            json!({"fallback_notice": "레시피·가격 링크는 참고만 하세요.", "menus": []}),
+            json!({"fallback_notice": null, "menus": [{"summary": old}]}),
+            json!({"fallback_notice": SEARCH_EXHAUSTED_NOTICE, "menus": []}),
+        ] {
+            let s = scrub_result_json(&v.to_string()).unwrap();
+            assert_eq!((s.new, s.notice_changed), (None, false), "{v}");
+        }
     }
 }

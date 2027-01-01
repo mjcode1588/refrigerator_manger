@@ -1766,13 +1766,8 @@ async fn non_quota_llm_errors_are_classified() {
 }
 
 #[test]
-fn privacy_safe_region_and_no_search_links() {
-    assert_eq!(
-        privacy_safe_region("서울 강남구 (GPS 37.4979, 127.0276)"),
-        "서울 강남구"
-    );
-    assert_eq!(privacy_safe_region("GPS (37.4979, 127.0276)"), "대한민국");
-    assert_eq!(privacy_safe_region("부산 해운대구"), "부산 해운대구");
+fn no_search_links() {
+    // Phase 265: `privacy_safe_region` 은 쓰는 곳이 없어 없앴다(좌표 이름표 정리는 admin_scrub 테스트가 본다)
     let out = apply_no_search_links(routing_output(None));
     assert_eq!(out.menus[0].recipe_source, "만개의레시피 검색");
     // Phase 263: 가격 칸에는 아무것도 넣지 않는다

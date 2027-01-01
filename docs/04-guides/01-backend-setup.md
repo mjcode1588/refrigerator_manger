@@ -520,6 +520,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | **Phase 266** — 배포의 정리 단계: 제한 시간 5분, 백업이 실제로 만들어졌을 때만 적용, 6시간 안의 `_prescrub` 백업 재사용. `fetch_menu_traces.py --summary` 에 후보 선택·형식 거부 요약 | `.github/workflows/deploy-server.yml`, `scripts/fetch_menu_traces.py` |
 | 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |
 | 2027-01-01 | **Phase 264** — 가격 조사 제거: `AI_PRICE_SEARCH_RESERVE`·`DAISO_MCP_ENABLED`·`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS` 삭제(`.env` 에 남아 있어도 무시). 6.17 의 정리 명령이 동네·단골 마트·가격 값까지 지우고, 배포 때 자동 실행(바꿀 것이 있으면 `_prescrub` 백업 후 적용) | `server/.env.example`, `server/compose.prod.yml`, `.github/workflows/deploy-server.yml` |
 | 2027-01-01 | **Phase 262** — 서버는 마트 MCP 를 더 부르지 않음(`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS` 는 워커의 편의점 상품 가격 조회에만 쓰임, 상품 이름만 보냄. 끄려면 `DAISO_MCP_ENABLED=false`) | `server/src/config.rs`, `server/.env.example` |
