@@ -241,9 +241,11 @@ class Phase162SheetsTest(private val fontScale: Float) {
             .assertInsideScreenWidth()
         rule.onNodeWithText(avoidLine, useUnmergedTree = true).assertTextFits()
 
-        // Phase 265: `고급 설정` 접기는 없고 AI 엔진 선택이 바로 보인다 (Phase 261: 동네 칸은 없앴다)
+        // Phase 265: `고급 설정` 접기는 없다 (Phase 261: 동네 칸은 없앴다)
         assertEquals(0, rule.onAllNodesWithText("고급 설정", useUnmergedTree = true).fetchSemanticsNodes().size)
-        rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertTextFits()
+        // Phase 269: AI 엔진 선택은 조건 창에서 `전체` 탭 설정(`AI 추천 방식`)으로 옮겼다
+        assertEquals(0, rule.onAllNodesWithText("AI 엔진", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("자동 절약", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // `이 조건으로 추천받기 (오늘 2회 남음)` → 저장 조건 그대로 추천 시작
         val applyLabel = MenuGenerateGate.applyButtonLabel(3, 2)

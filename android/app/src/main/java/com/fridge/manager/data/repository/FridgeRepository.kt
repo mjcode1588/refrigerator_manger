@@ -159,7 +159,7 @@ enum class ShoppingPurchaseResult { SYNCED, QUEUED }
 
 /** Phase 82: 대기 중인 구매 체크를 서버에 보내지 못해 `완료 비우기`를 하지 않았다. */
 class PendingShoppingPurchasesException(cause: Throwable? = null) :
-    IllegalStateException("보내지 못한 구매 체크가 있어 완료 비우기를 하지 않았습니다.", cause),
+    IllegalStateException("보내지 못한 구매 체크가 있어 완료 비우기를 하지 않았어요.", cause),
     UserFacingException
 
 @Singleton
@@ -197,18 +197,18 @@ class FridgeRepository @Inject constructor(
             apiService.getHealth()
         }
         if (health.status != "healthy") {
-            throw ServerUnavailableException("서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+            throw ServerUnavailableException("서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.")
         }
         if (health.maintenance) {
             throw ServerUnavailableException(
                 userMessage = health.maintenanceMessage?.takeIf { it.isNotBlank() }
-                    ?: "현재 서버 점검 중입니다. 잠시 후 다시 이용해 주세요.",
+                    ?: "현재 서버 점검 중이에요. 잠시 후 다시 이용해 주세요.",
                 isMaintenance = true,
             )
         }
         if (BuildConfig.VERSION_CODE < health.minAndroidVersionCode) {
             throw ServerUnavailableException(
-                userMessage = "최신 버전의 앱으로 업데이트가 필요합니다.",
+                userMessage = "최신 버전의 앱으로 업데이트가 필요해요.",
                 isForceUpdate = true,
             )
         }
@@ -426,7 +426,7 @@ class FridgeRepository @Inject constructor(
             val fallback = if (err.code() == 422) {
                 ValidationErrorMessages.GENERIC
             } else {
-                "인증에 실패했습니다. 입력 내용을 확인해 주세요."
+                "인증에 실패했어요. 입력 내용을 확인해 주세요."
             }
             throw AuthApiException(extractErrorMessage(err) ?: fallback)
         }

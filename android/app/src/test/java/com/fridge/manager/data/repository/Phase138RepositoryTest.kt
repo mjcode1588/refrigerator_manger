@@ -215,7 +215,7 @@ class Phase138RepositoryTest {
         }.exceptionOrNull() as HttpException
         assertEquals(
             NetworkErrorMessages.MAYBE_SAVED,
-            NetworkErrorMessages.userMessage(createErr, repository.extractErrorBody(createErr), "품목 등록에 실패했습니다.", isCreate = true),
+            NetworkErrorMessages.userMessage(createErr, repository.extractErrorBody(createErr), "품목 등록에 실패했어요.", isCreate = true),
         )
         val shopErr = runCatching {
             repository.createShoppingItem(hh, CreateShoppingItemRequest(name = "계란"), "k")

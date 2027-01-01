@@ -368,9 +368,9 @@ class AddItemDraftState(
         importError = null
         awaitingAiAnswer = false
         importNotice = if (items.size > 1) {
-            "${items.size}개 품목을 불러왔습니다. 등록하면 다음 품목이 이어서 채워집니다."
+            "${items.size}개 품목을 불러왔어요. 등록하면 다음 품목이 이어서 채워져요."
         } else {
-            "내용을 채웠습니다. 확인 후 등록해 주세요."
+            "내용을 채웠어요. 확인 후 등록해 주세요."
         }
     }
 
@@ -495,9 +495,9 @@ class AddItemDraftState(
         )
         importQueue = rest
         importNotice = if (rest.isEmpty()) {
-            "마지막 품목입니다. 확인 후 등록해 주세요."
+            "마지막 품목이에요. 확인 후 등록해 주세요."
         } else {
-            "다음 품목을 채웠습니다. (남은 품목 ${rest.size}개)"
+            "다음 품목을 채웠어요. (남은 품목 ${rest.size}개)"
         }
         return true
     }

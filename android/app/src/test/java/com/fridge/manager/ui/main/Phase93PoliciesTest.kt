@@ -119,14 +119,14 @@ class Phase93PoliciesTest {
     @Test
     fun `둘 다 바꾸면 안내를 합치고 실패가 있으면 시트를 닫지 않는다`() {
         val ok = ProfileSaveOutcome.combine(ProfileStepResult.Success, ProfileStepResult.Success)
-        assertEquals(ProfileSaveOutcome("닉네임과 냉장고 이름을 변경했습니다.", null), ok)
+        assertEquals(ProfileSaveOutcome("닉네임과 냉장고 이름을 변경했어요.", null), ok)
 
         val partial = ProfileSaveOutcome.combine(
             ProfileStepResult.Success,
             ProfileStepResult.Failure("방장만 할 수 있습니다."),
         )
         assertEquals("냉장고 이름: 방장만 할 수 있습니다.", partial.error)
-        assertEquals("닉네임을 변경했습니다.\n냉장고 이름: 방장만 할 수 있습니다.", partial.message)
+        assertEquals("닉네임을 변경했어요.\n냉장고 이름: 방장만 할 수 있습니다.", partial.message)
 
         val onlyNickFail = ProfileSaveOutcome.combine(ProfileStepResult.Failure("네트워크 오류"), null)
         assertEquals(ProfileSaveOutcome("네트워크 오류", "네트워크 오류"), onlyNickFail)

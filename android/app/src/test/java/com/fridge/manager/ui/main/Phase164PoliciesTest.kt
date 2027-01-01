@@ -29,6 +29,13 @@ class Phase164PoliciesTest {
         assertNull(MenuFeedbackPolicy.successMessage(MenuRating.LIKE))
         assertNull(MenuFeedbackPolicy.successMessage(null))
         assertEquals(48, MenuFeedbackPolicy.MIN_TOUCH_DP)
+        // Phase 269: 버튼 아래 안내 한 줄
+        assertEquals("평가하면 다음 추천에 반영돼요", MenuFeedbackPolicy.CAPTION)
+        // Phase 269: 별로예요를 저장한 뒤 알림에는 `다시 추천받기`가 붙는다(같은 안내 글)
+        val prompt = MenuFollowUpPrompt.afterDislike(1)
+        assertEquals(MenuFeedbackPolicy.successMessage(MenuRating.DISLIKE), prompt.message)
+        assertEquals(RegenerateFromSnackbar.ACTION_LABEL, prompt.actionLabel)
+        assertEquals(MenuFollowUpAction.Regenerate, prompt.action)
     }
 
     @Test

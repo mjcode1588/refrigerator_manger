@@ -54,7 +54,7 @@ class Phase117PoliciesTest {
         assertNull(ConsumeAmountPlan.roundedRemaining(null))
         assertEquals("묶음을 다 먹었어요.", ConsumeAmountPlan.lotSuccessMessage(ConsumeAmountPlan.roundedRemaining(0.004)))
         assertEquals("묶음을 다 먹었어요.", ConsumeAmountPlan.lotSuccessMessage(null))
-        assertEquals("먹고 남은 양을 기록했습니다.", ConsumeAmountPlan.lotSuccessMessage(0.5))
+        assertEquals("먹고 남은 양을 기록했어요.", ConsumeAmountPlan.lotSuccessMessage(0.5))
     }
 
     @Test

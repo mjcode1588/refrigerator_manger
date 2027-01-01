@@ -28,14 +28,14 @@ class Phase108PoliciesTest {
         }
         // 시스템 예외 원문(영문·URI)은 감춘다
         assertEquals(
-            "이미지를 처리할 수 없습니다.",
+            "이미지를 처리할 수 없어요.",
             PhotoErrorText.of(FileNotFoundException("content://media/external/images/1: open failed: ENOENT")),
         )
-        assertEquals("이미지를 처리할 수 없습니다.", PhotoErrorText.of(IllegalStateException("Bitmap decode failed")))
-        assertEquals("이미지를 처리할 수 없습니다.", PhotoErrorText.of(RuntimeException()))
+        assertEquals("이미지를 처리할 수 없어요.", PhotoErrorText.of(IllegalStateException("Bitmap decode failed")))
+        assertEquals("이미지를 처리할 수 없어요.", PhotoErrorText.of(RuntimeException()))
         // 앱 예외라도 문구가 비면 기본 문구, 카메라는 카메라 기본 문구
-        assertEquals("이미지를 처리할 수 없습니다.", PhotoErrorText.of(PhotoProcessingException("")))
-        assertEquals("카메라를 실행할 수 없습니다.", PhotoErrorText.of(SecurityException("Permission Denial"), PhotoErrorText.CAMERA_DEFAULT))
+        assertEquals("이미지를 처리할 수 없어요.", PhotoErrorText.of(PhotoProcessingException("")))
+        assertEquals("카메라를 실행할 수 없어요.", PhotoErrorText.of(SecurityException("Permission Denial"), PhotoErrorText.CAMERA_DEFAULT))
     }
 
     @Test

@@ -115,7 +115,7 @@ class Phase111ValidationErrorRepositoryTest {
         }
         val err = runCatching { repository.register("mjcode", "password1", "남편", "family") }.exceptionOrNull()
         assertTrue("AuthApiException: $err", err is AuthApiException)
-        assertTrue(err!!.message!!, !err.message!!.contains("인증에 실패했습니다"))
+        assertTrue(err!!.message!!, !err.message!!.contains("인증에 실패했어요"))
     }
 
     @Test

@@ -84,10 +84,13 @@ class Phase259ScreensTest(private val fontScale: Float) {
         assertEquals(0, rule.onAllNodesWithText("GPS 사용 중", useUnmergedTree = true).fetchSemanticsNodes().size)
         // Phase 261: 동네 칸도 없앴다
         assertEquals(0, rule.onAllNodesWithText("동네", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
-        val engine = rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        // Phase 265: AI 엔진 선택은 스크롤 구역의 마지막 조건이고, 그 아래에는 AI 안내 한 줄만 있다
+        // Phase 269: AI 엔진 선택은 설정(`AI 추천 방식`)으로 옮겼다 — 마지막 조건(`이번만 뺄 재료`) 아래에 AI 안내 한 줄만 있다
+        assertEquals(0, rule.onAllNodesWithText("AI 엔진", useUnmergedTree = true).fetchSemanticsNodes().size)
+        val lastCondition = rule.onNodeWithText(com.fridge.manager.ui.main.ExcludeOnceIngredients.TITLE, useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
         val notice = rule.onNodeWithText(AiDataNotice.MENU_INPUTS, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        assertTrue(notice.getUnclippedBoundsInRoot().top >= engine.getUnclippedBoundsInRoot().top)
+        assertTrue(notice.getUnclippedBoundsInRoot().top >= lastCondition.getUnclippedBoundsInRoot().bottom)
+        assertEquals(1, rule.onAllNodesWithText(AiDataNotice.MENU_INPUTS, useUnmergedTree = true).fetchSemanticsNodes().size)
 
         rule.onNode(hasText(MenuGenerateGate.applyButtonLabel(3, 2)) and hasClickAction()).performClick()
         assertEquals(1, generatedCount)

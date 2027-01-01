@@ -111,7 +111,7 @@ fun DiagnosticErrorBannerCard(
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(28.dp),
+                    // Phase 269: 크기 지정(28dp)을 빼 기본 48dp 누름 영역을 쓴다(아이콘만 작게)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
@@ -286,7 +286,7 @@ fun DiagnosticLogBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "현재 기록된 오류 로그가 없습니다. AI 메뉴 추천이나 서버 요청 중 오류가 발생하면 원인·소요 시간·요청 ID가 이곳에 자동 기록됩니다.",
+                        text = "현재 기록된 오류 로그가 없어요. AI 메뉴 추천이나 서버 요청 중 오류가 발생하면 원인·소요 시간·요청 ID가 이곳에 자동 기록돼요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextMuted,
                         modifier = Modifier.padding(16.dp),
@@ -320,7 +320,7 @@ fun DiagnosticLogBottomSheet(
                         onClick = {
                             val allText = events.joinToString("\n\n---\n\n") { it.formatReport() }
                             clipboard.setText(AnnotatedString(allText))
-                            onCopied("전체 오류 로그 ${events.size}건을 복사했습니다.")
+                            onCopied("전체 오류 로그 ${events.size}건을 복사했어요.")
                         },
                         shape = FreshKitchenShapes.Control,
                         modifier = Modifier.weight(1f),
@@ -388,9 +388,9 @@ fun DiagnosticLogBottomSheet(
                                     IconButton(
                                         onClick = {
                                             clipboard.setText(AnnotatedString(ev.formatReport()))
-                                            onCopied("진단 로그를 클립보드에 복사했습니다.")
+                                            onCopied("진단 로그를 클립보드에 복사했어요.")
                                         },
-                                        modifier = Modifier.size(28.dp),
+                                        // Phase 269: 크기 지정(28dp)을 빼 기본 48dp 누름 영역을 쓴다(아이콘만 작게)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.ContentCopy,
@@ -446,7 +446,7 @@ fun DiagnosticLogBottomSheet(
             onDismissRequest = { showClearConfirm = false },
             containerColor = FreshKitchenColors.SurfaceWhite,
             title = { Text("진단 기록을 비울까요?") },
-            text = { Text("이 기기에 쌓인 오류 기록 ${events.size}건을 지웁니다. 되돌릴 수 없어요.") },
+            text = { Text("이 기기에 쌓인 오류 기록 ${events.size}건을 지워요. 되돌릴 수 없어요.") },
             confirmButton = {
                 Button(
                     onClick = {

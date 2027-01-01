@@ -112,7 +112,7 @@ class DiagnosticLogStore @Inject constructor() {
 
     fun formatAllForClipboard(): String {
         val list = _events.value
-        if (list.isEmpty()) return "기록된 오류 로그가 없습니다."
+        if (list.isEmpty()) return "기록된 오류 로그가 없어요."
         return list.joinToString("\n\n---\n\n") { it.formatReport() }
     }
 

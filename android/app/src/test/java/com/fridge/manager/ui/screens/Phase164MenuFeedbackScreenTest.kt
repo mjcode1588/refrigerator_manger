@@ -132,6 +132,21 @@ class Phase164MenuFeedbackScreenTest(private val fontScale: Float) {
                 )
             }
         }
+        // Phase 269: 평가 버튼은 설명 바로 아래(재료 구역·요리했어요 버튼보다 위)에 있고, 아래에 안내 한 줄이 붙는다
+        val summaryBottom = rule.onNodeWithText("요약", useUnmergedTree = true).getUnclippedBoundsInRoot().bottom
+        val likeBounds = rule.onNodeWithText(MenuFeedbackPolicy.LIKE_LABEL).getUnclippedBoundsInRoot()
+        val dislikeBounds = rule.onNodeWithText(MenuFeedbackPolicy.DISLIKE_LABEL).getUnclippedBoundsInRoot()
+        val caption = rule.onNodeWithText(MenuFeedbackPolicy.CAPTION, useUnmergedTree = true)
+        val captionBounds = caption.getUnclippedBoundsInRoot()
+        val ingredientsTop = rule.onNodeWithText("냉장고에 있는 재료", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        val cookedTop = rule.onNodeWithText(com.fridge.manager.ui.main.CookedMenuUsage.BUTTON_LABEL, useUnmergedTree = true)
+            .getUnclippedBoundsInRoot().top
+        assertTrue("설명 아래: $summaryBottom / $likeBounds", likeBounds.top >= summaryBottom)
+        assertTrue("안내는 버튼 아래: $dislikeBounds / $captionBounds", captionBounds.top >= dislikeBounds.bottom)
+        assertTrue("재료 구역보다 위: $captionBounds / $ingredientsTop", captionBounds.bottom <= ingredientsTop)
+        assertTrue("요리했어요 버튼보다 위", captionBounds.bottom <= cookedTop)
+        caption.performScrollTo().assertIsDisplayed().assertTextFits()
+
         rule.onNodeWithText(MenuFeedbackPolicy.DISLIKE_LABEL).performScrollTo().assertIsSelected()
         rule.onNodeWithText(MenuFeedbackPolicy.LIKE_LABEL).performScrollTo().assertIsNotSelected().performClick()
         assertEquals(listOf(Triple(CookedMenuRef(9, 1), MenuRating.DISLIKE, MenuRating.LIKE)), rated)

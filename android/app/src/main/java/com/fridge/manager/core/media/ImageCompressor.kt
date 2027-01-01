@@ -35,8 +35,8 @@ object ImageCompressor {
     /** 서버 `photo-upload-url`의 `thumb_size_bytes <= 102400`과 같다. */
     const val THUMB_MAX_BYTES = 100 * 1024
 
-    const val MESSAGE_UNREADABLE = "이미지를 읽을 수 없습니다."
-    const val MESSAGE_UNSUPPORTED = "지원하지 않는 이미지 형식입니다."
+    const val MESSAGE_UNREADABLE = "이미지를 읽을 수 없어요."
+    const val MESSAGE_UNSUPPORTED = "지원하지 않는 이미지 형식이에요."
     const val MESSAGE_TOO_LARGE_BYTES = "사진 용량이 너무 커서 첨부할 수 없어요. 다른 사진을 선택해 주세요."
     const val MESSAGE_OUT_OF_MEMORY = "사진이 너무 커서 처리할 수 없어요. 다른 사진을 선택해 주세요."
 

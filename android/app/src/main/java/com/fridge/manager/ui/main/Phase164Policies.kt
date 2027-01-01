@@ -17,6 +17,9 @@ object MenuFeedbackPolicy {
     const val FAILED_MESSAGE = "평가를 저장하지 못했어요"
     const val DISLIKE_MESSAGE = "다음 추천부터 덜 보여 드릴게요"
 
+    /** Phase 269: 평가 버튼 아래 한 줄 — 왜 누르는지 알린다. */
+    const val CAPTION = "평가하면 다음 추천에 반영돼요"
+
     /** 버튼 최소 높이(dp, 터치 영역). */
     const val MIN_TOUCH_DP = 48
 

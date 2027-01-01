@@ -12,7 +12,8 @@ import com.fridge.manager.ui.components.ItemEditFields
  * `LOT_LIMIT_REACHED`) 이미 50개면 버튼을 끄고 [LIMIT_HINT]를 보여 준다.
  */
 object AddLotEntryPolicy {
-    const val LABEL = "유통기한 다른 병 추가"
+    // Phase 269: `병`이 아닌 품목에도 맞게 `묶음`으로
+    const val LABEL = "유통기한이 다른 묶음 추가"
     const val CONTENT_DESCRIPTION = "유통기한이 다른 병이나 봉지를 이 품목에 묶음으로 추가"
 
     /** Phase 128 서버 상한(`MAX_ACTIVE_LOTS_PER_ITEM`). 등록 때 한 번에 보내는 묶음 수 상한([ItemLots.MAX_LOTS])과 다르다. */

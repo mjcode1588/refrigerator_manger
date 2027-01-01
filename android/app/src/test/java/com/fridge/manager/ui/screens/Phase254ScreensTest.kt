@@ -340,11 +340,13 @@ class Phase254ScreensTest(private val fontScale: Float) {
         val nameField = rule.onNodeWithContentDescription(InputFieldLabels.ITEM_NAME)
         // 처음 들어왔을 때는 그대로: 맨 위에서 시작하고 초점도 주지 않는다
         nameField.assertIsNotFocused()
+        // Phase 269: 이름 칸이 폼의 첫 칸이다(AI 등록·사진 구역은 그 아래) — 처음부터 화면 위쪽에 있다
         val initialOffset = nameHeadingOffsetFromFormTop()
-        assertTrue("이름 칸 위에 다른 구역이 있어야 하는 테스트: $initialOffset", initialOffset > 60f)
+        assertTrue("이름 칸이 폼의 맨 위여야 함: $initialOffset", initialOffset in 0f..40f)
 
         // 맨 아래 등록 버튼까지 내려가 등록했다 → 뷰모델이 폼을 비우고 횟수를 올린다
         scrollFormBy(5_000f)
+        assertTrue("아래로 내려가 이름 칸이 화면 밖이어야 하는 테스트", nameHeadingOffsetFromFormTop() < -60f)
         rule.runOnIdle { registerAndKeepAdding(draft) }
         rule.waitForIdle()
 
@@ -409,8 +411,9 @@ class Phase254ScreensTest(private val fontScale: Float) {
         val pinnedTop = apply.getUnclippedBoundsInRoot().top
         rule.onNodeWithText(MenuGenerateGate.applyButtonLabel(3, 2), useUnmergedTree = true).assertTextFits()
 
-        // Phase 265: AI 엔진 선택(접기 없이 맨 아래 조건)까지 내려도 버튼은 보이고, 조건은 버튼 위에서만 움직인다
-        val engine = rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        // Phase 269: AI 엔진 선택은 설정으로 옮겼다 — 맨 아래 줄(AI 안내)까지 내려도 버튼은 보이고, 조건은 버튼 위에서만 움직인다
+        val engine = rule.onNodeWithText(com.fridge.manager.ui.main.AiDataNotice.MENU_INPUTS, useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed()
         apply.assertIsDisplayed()
         assertTrue(apply.getUnclippedBoundsInRoot().top >= pinnedTop - 1.dp)
         assertTrue(engine.getUnclippedBoundsInRoot().bottom <= apply.getUnclippedBoundsInRoot().top)

@@ -229,7 +229,7 @@ object MenuServingsOptions {
  * 열 개를 사 와도 달력을 열 번 열지 않게 한다. 기본값으로 넣지 않고 눌렀을 때만 넣는다.
  */
 object MoveQuickExpiry {
-    val OPTIONS: List<Pair<Long, String>> = listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월")
+    val OPTIONS: List<Pair<Long, String>> = ExpiryQuickChips.OPTIONS
 
     fun dateAfter(
         days: Long,

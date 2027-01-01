@@ -77,7 +77,7 @@ object ConsumeAmountPlan {
     fun lotSuccessMessage(roundedRemaining: Double?): String =
         if (roundedRemaining != null && roundedRemaining > 0.0) PARTIAL_MESSAGE else ALL_EATEN_MESSAGE
 
-    const val PARTIAL_MESSAGE = "먹고 남은 양을 기록했습니다."
+    const val PARTIAL_MESSAGE = "먹고 남은 양을 기록했어요."
     const val ALL_EATEN_MESSAGE = "묶음을 다 먹었어요."
 }
 

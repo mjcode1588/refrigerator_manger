@@ -47,11 +47,11 @@ class DiagnosticInterceptor @Inject constructor(
             val kind = if (isTimeout) DiagnosticErrorKind.TIMEOUT else DiagnosticErrorKind.NETWORK_ERROR
             val summary = when {
                 isTimeout ->
-                    "서버 응답 시간이 초과되었습니다 (${String.format(Locale.ROOT, "%.1f", elapsedMs / 1000.0)}초)."
+                    "서버 응답 시간이 초과됐어요 (${String.format(Locale.ROOT, "%.1f", elapsedMs / 1000.0)}초)."
                 err is UnknownHostException ->
-                    "DNS 조회에 실패했습니다(도메인 주소를 찾지 못함). 잠시 후 다시 시도하거나 Wi-Fi/모바일 데이터를 전환해 주세요."
+                    "DNS 조회에 실패했어요(도메인 주소를 찾지 못함). 잠시 후 다시 시도하거나 Wi-Fi/모바일 데이터를 전환해 주세요."
                 else ->
-                    "네트워크 연결에 실패했습니다 (${err.javaClass.simpleName})."
+                    "네트워크 연결에 실패했어요 (${err.javaClass.simpleName})."
             }
             logStore.record(
                 method = method,
@@ -100,7 +100,7 @@ class DiagnosticInterceptor @Inject constructor(
                 serverErrorCode = parsed?.code,
                 requestId = parsed?.requestId ?: serverReqId,
                 elapsedMs = elapsedMs,
-                summary = parsed?.message ?: "HTTP ${response.code} 오류가 발생했습니다.",
+                summary = parsed?.message ?: "HTTP ${response.code} 오류가 발생했어요.",
                 stage = stage,
                 model = model,
                 errorType = errorType,

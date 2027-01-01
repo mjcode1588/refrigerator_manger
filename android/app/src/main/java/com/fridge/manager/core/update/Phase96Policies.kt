@@ -37,13 +37,13 @@ object ApkVersionCheck {
 
     /** 문제가 없으면 null, 있으면 사용자에게 보여 줄 사유 */
     fun rejectReason(archiveVersionCode: Long?, expectedVersionCode: Int?, currentVersionCode: Int): String? {
-        if (archiveVersionCode == null) return "다운로드된 APK의 버전 정보를 읽을 수 없습니다."
+        if (archiveVersionCode == null) return "다운로드된 APK의 버전 정보를 읽을 수 없어요."
         if (expectedVersionCode != null && archiveVersionCode != expectedVersionCode.toLong()) {
-            return "다운로드된 APK 버전(Build $archiveVersionCode)이 안내된 버전(Build $expectedVersionCode)과 다릅니다. " +
+            return "다운로드된 APK 버전(Build $archiveVersionCode)이 안내된 버전(Build $expectedVersionCode)과 달라요. " +
                 "잠시 뒤 다시 시도해 주세요."
         }
         if (archiveVersionCode <= currentVersionCode.toLong()) {
-            return "다운로드된 APK 버전(Build $archiveVersionCode)이 현재 앱(Build $currentVersionCode)보다 높지 않습니다."
+            return "다운로드된 APK 버전(Build $archiveVersionCode)이 현재 앱(Build $currentVersionCode)보다 높지 않아요."
         }
         return null
     }

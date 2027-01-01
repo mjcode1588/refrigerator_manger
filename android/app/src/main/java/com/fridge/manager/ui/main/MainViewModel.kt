@@ -189,6 +189,31 @@ class MainViewModel @Inject constructor(
         _retryPrompt.update { if (it?.id == id) null else it }
     }
 
+    /** Phase 269: 동작이 붙은 메뉴 알림(`다시 추천받기`·`좋아요`). */
+    private val _menuFollowUpPrompt = MutableStateFlow<MenuFollowUpPrompt?>(null)
+    val menuFollowUpPrompt: StateFlow<MenuFollowUpPrompt?> = _menuFollowUpPrompt.asStateFlow()
+    private var menuFollowUpSeq = 0L
+
+    fun clearMenuFollowUpPrompt(id: Long) {
+        _menuFollowUpPrompt.update { if (it?.id == id) null else it }
+    }
+
+    /** Phase 269: 화면에 보이는 그 메뉴의 평가(이번 실행에서 바꾼 값이 먼저, 없으면 서버 값). */
+    private fun currentMenuRating(ref: CookedMenuRef): MenuRating? {
+        val server = _menuRecommendations.value.firstOrNull { it.id == ref.recommendationId }
+            ?.menus?.getOrNull(ref.menuIndex)?.feedback
+        return MenuFeedbackPolicy.effective(server, _menuFeedback.value[ref])
+    }
+
+    /** Phase 269: 요리 기록 뒤 알림 — 아직 좋아요가 아닌 메뉴면 [askMessage] + `좋아요`, 아니면 [plainMessage] 만. */
+    private fun showCookedMessage(ref: CookedMenuRef?, plainMessage: String, askMessage: String) {
+        if (ref != null && MenuFollowUpPrompt.shouldAskTaste(ref, currentMenuRating(ref))) {
+            _menuFollowUpPrompt.value = MenuFollowUpPrompt.afterCooked(++menuFollowUpSeq, ref).copy(message = askMessage)
+        } else {
+            _message.value = plainMessage
+        }
+    }
+
     /** Phase 138: 창에서 여는 생성 요청의 중복 방지 키(저장 이름별, 성공하면 지움). */
     private val submissionKeys = SubmissionKeyStore()
 
@@ -1044,7 +1069,7 @@ class MainViewModel @Inject constructor(
         if (_isSendingDiagnosticReport.value) return@launch
         val events = diagnosticLogs.value
         if (events.isEmpty()) {
-            _message.value = "전송할 진단 로그가 없습니다."
+            _message.value = "전송할 진단 로그가 없어요."
             return@launch
         }
         _isSendingDiagnosticReport.value = true
@@ -1077,7 +1102,7 @@ class MainViewModel @Inject constructor(
                 val reportNo = created.id.toString()
                 _message.value = "진단 리포트 #$reportNo${ValidationErrorMessages.josaForName(reportNo, "을", "를")} 서버로 전송했어요. (14일 후 자동 삭제)"
             }.onFailure { err ->
-                _message.value = readableError(err, "진단 리포트 전송에 실패했습니다.")
+                _message.value = readableError(err, "진단 리포트 전송에 실패했어요.")
             }
         } finally {
             _isSendingDiagnosticReport.value = false
@@ -1120,7 +1145,7 @@ class MainViewModel @Inject constructor(
                 _message.value = "기능 제안 #$requestNo${ValidationErrorMessages.josaForName(requestNo, "을", "를")} 서버에 올렸어요."
                 onSuccess()
             }.onFailure { err ->
-                _message.value = readableError(err, "기능 제안 전송에 실패했습니다.")
+                _message.value = readableError(err, "기능 제안 전송에 실패했어요.")
             }
         } finally {
             _isSubmittingFeatureRequest.value = false
@@ -1137,9 +1162,9 @@ class MainViewModel @Inject constructor(
             runCatchingCancellable {
                 repository.deleteFeatureRequest(feedbackId)
                 _featureRequests.value = _featureRequests.value.filterNot { it.id == feedbackId }
-                _message.value = "메모를 삭제했습니다."
+                _message.value = "메모를 삭제했어요."
             }.onFailure { err ->
-                _message.value = readableError(err, "메모 삭제에 실패했습니다.")
+                _message.value = readableError(err, "메모 삭제에 실패했어요.")
             }
         } finally {
             deletingFeatureRequests.finish(feedbackId)
@@ -1291,7 +1316,7 @@ class MainViewModel @Inject constructor(
                 _message.value = if (err is ServerUnavailableException) {
                     err.userMessage
                 } else {
-                    "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
+                    "서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요."
                 }
                 return@launch
             }
@@ -1475,12 +1500,12 @@ class MainViewModel @Inject constructor(
                             path = "/api/v1/households/$hhId/*",
                             errorKind = DiagnosticErrorKind.TIMEOUT,
                             elapsedMs = CORE_REFRESH_TIMEOUT_MS,
-                            summary = "핵심 데이터 동기화가 ${CORE_REFRESH_TIMEOUT_MS / 1000}초를 초과해 중단되었습니다.",
+                            summary = "핵심 데이터 동기화가 ${CORE_REFRESH_TIMEOUT_MS / 1000}초를 초과해 중단됐어요.",
                             stage = "refresh_all_core",
                             errorType = "TimeoutCancellationException",
                             hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
                         )
-                        coreFailureReason = "서버 응답이 12초 이상 지연되어 오프라인 캐시를 표시 중입니다."
+                        coreFailureReason = "서버 응답이 12초 이상 지연되어 오프라인 캐시를 표시 중이에요."
                     }
 
                     if (membershipChanged) {
@@ -1621,7 +1646,7 @@ class MainViewModel @Inject constructor(
                 path = "/api/v1/$stepName",
                 errorKind = DiagnosticErrorKind.TIMEOUT,
                 elapsedMs = STEP_REFRESH_TIMEOUT_MS,
-                summary = "$stepName 동기화 응답이 ${STEP_REFRESH_TIMEOUT_MS / 1000}초를 초과했습니다.",
+                summary = "$stepName 동기화 응답이 ${STEP_REFRESH_TIMEOUT_MS / 1000}초를 초과했어요.",
                 stage = "refresh_all:$stepName",
                 errorType = "TimeoutCancellationException",
                 hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
@@ -1632,12 +1657,12 @@ class MainViewModel @Inject constructor(
     private fun formatSyncFailureReason(err: Throwable): String {
         return when (err) {
             is TimeoutCancellationException, is SocketTimeoutException ->
-                "서버 응답이 지연되어 오프라인 캐시를 표시 중입니다."
+                "서버 응답이 지연되어 오프라인 캐시를 표시 중이에요."
             is IOException ->
                 "네트워크 연결을 확인해 주세요. (오프라인 캐시 표시 중)"
             is HttpException ->
                 repository.extractErrorMessage(err)
-                    ?: "서버 오류가 발생했습니다 (HTTP ${err.code()})."
+                    ?: "서버 오류가 발생했어요 (HTTP ${err.code()})."
             // Phase 72: 예외 원문(영문·내부 정보)을 보여 주지 않는다
             else -> SYNC_FAILURE_FALLBACK
         }
@@ -1655,7 +1680,7 @@ class MainViewModel @Inject constructor(
         private const val MENU_POLL_INTERVAL_MS = 2_000L
         private const val MENU_POLL_MAX_ATTEMPTS = 130
         private const val RECONNECT_SYNC_DELAY_MS = 1_500L
-        internal const val SYNC_FAILURE_FALLBACK = "동기화에 실패해 오프라인 캐시를 표시 중입니다."
+        internal const val SYNC_FAILURE_FALLBACK = "동기화에 실패해 오프라인 캐시를 표시 중이에요."
         internal const val SESSION_EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
 
         /** Phase 96: 업데이트 정보를 다시 받지 못했을 때 */
@@ -1729,8 +1754,8 @@ class MainViewModel @Inject constructor(
         runCatchingCancellable {
             val updated = repository.updateHouseholdName(hhId, trimmed)
             _households.value = _households.value.map { if (it.id == updated.id) updated else it }
-            _message.value = "냉장고 이름을 변경했습니다."
-        }.onFailure { _message.value = readableError(it, "냉장고 이름 변경에 실패했습니다.") }
+            _message.value = "냉장고 이름을 변경했어요."
+        }.onFailure { _message.value = readableError(it, "냉장고 이름 변경에 실패했어요.") }
     }
 
     /**
@@ -1747,7 +1772,7 @@ class MainViewModel @Inject constructor(
         val nickResult: ProfileStepResult? = nick?.let {
             runCatchingCancellable { repository.updateNickname(it) }.fold(
                 onSuccess = { ProfileStepResult.Success },
-                onFailure = { e -> ProfileStepResult.Failure(readableError(e, "닉네임 변경에 실패했습니다.")) },
+                onFailure = { e -> ProfileStepResult.Failure(readableError(e, "닉네임 변경에 실패했어요.")) },
             )
         }
         val hhResult: ProfileStepResult? = hhName?.let { name ->
@@ -1760,7 +1785,7 @@ class MainViewModel @Inject constructor(
                     _households.value = _households.value.map { if (it.id == updated.id) updated else it }
                 }.fold(
                     onSuccess = { ProfileStepResult.Success },
-                    onFailure = { e -> ProfileStepResult.Failure(readableError(e, "냉장고 이름 변경에 실패했습니다.")) },
+                    onFailure = { e -> ProfileStepResult.Failure(readableError(e, "냉장고 이름 변경에 실패했어요.")) },
                 )
             }
         }
@@ -1825,9 +1850,9 @@ class MainViewModel @Inject constructor(
             repository.createCategory(hhId, name = name, icon = icon, colorHex = colorHex)
             report(null)
             refreshAfterChange(hhId, categories = true)
-            _message.value = "카테고리를 추가했습니다."
+            _message.value = "카테고리를 추가했어요."
         }.onFailure {
-            val text = readableError(it, "카테고리 추가에 실패했습니다.")
+            val text = readableError(it, "카테고리 추가에 실패했어요.")
             _message.value = text
             report(text)
         }
@@ -1859,9 +1884,9 @@ class MainViewModel @Inject constructor(
             )
             report(null)
             refreshAfterChange(hhId, categories = true)
-            _message.value = "카테고리를 수정했습니다."
+            _message.value = "카테고리를 수정했어요."
         }.onFailure {
-            val text = readableError(it, "카테고리 수정에 실패했습니다.")
+            val text = readableError(it, "카테고리 수정에 실패했어요.")
             _message.value = text
             report(text)
         }
@@ -1888,7 +1913,7 @@ class MainViewModel @Inject constructor(
             )
             runCatchingCancellable {
                 changes.forEach { (id, order) -> repository.updateCategory(hhId, id, sortOrder = order) }
-            }.onFailure { _message.value = readableError(it, "카테고리 순서 변경에 실패했습니다.") }
+            }.onFailure { _message.value = readableError(it, "카테고리 순서 변경에 실패했어요.") }
             // 일부만 저장됐어도 서버 순서로 맞춘다
             runCatchingCancellable { repository.getCategories(hhId) }
         } finally {
@@ -1904,9 +1929,9 @@ class MainViewModel @Inject constructor(
             runCatchingCancellable {
                 repository.deleteCategory(hhId, categoryId, moveToCode)
                 refreshAfterChange(hhId, categories = true, shopping = true)
-                _message.value = "카테고리를 삭제했습니다."
+                _message.value = "카테고리를 삭제했어요."
             }.onFailure {
-                reportActionFailure(it, "카테고리 삭제에 실패했습니다.") { deleteCategory(categoryId, moveToCode) }
+                reportActionFailure(it, "카테고리 삭제에 실패했어요.") { deleteCategory(categoryId, moveToCode) }
             }
         }
     }
@@ -1935,10 +1960,10 @@ class MainViewModel @Inject constructor(
             submissionKeys.succeeded(scope)
             report(null)
             refreshActivitiesQuietly(hhId)
-            _message.value = "보관 장소를 추가했습니다."
+            _message.value = "보관 장소를 추가했어요."
         }.onFailure {
             submissionKeys.failed(scope, errorCodeOf(it))
-            val text = readableError(it, "보관 장소 추가에 실패했습니다.", isCreate = true)
+            val text = readableError(it, "보관 장소 추가에 실패했어요.", isCreate = true)
             _message.value = text
             report(text)
         }
@@ -1978,9 +2003,9 @@ class MainViewModel @Inject constructor(
             )
             report(null)
             refreshActivitiesQuietly(hhId)
-            _message.value = "보관 장소를 수정했습니다."
+            _message.value = "보관 장소를 수정했어요."
         }.onFailure {
-            val text = readableError(it, "보관 장소 수정에 실패했습니다.")
+            val text = readableError(it, "보관 장소 수정에 실패했어요.")
             _message.value = text
             report(text)
         }
@@ -2005,7 +2030,7 @@ class MainViewModel @Inject constructor(
                 changes.forEach { (id, order) ->
                     repository.updateLocation(hhId, id, UpdateLocationRequest(sortOrder = order), syncAfter = false)
                 }
-            }.onFailure { _message.value = readableError(it, "정렬 순서 변경에 실패했습니다.") }
+            }.onFailure { _message.value = readableError(it, "정렬 순서 변경에 실패했어요.") }
             // 일부만 저장됐어도 서버 순서로 맞춘다
             runCatchingCancellable { repository.refreshLocationsAndItems(hhId) }
         } finally {
@@ -2040,7 +2065,7 @@ class MainViewModel @Inject constructor(
         runCatchingCancellable {
             repository.deleteLocation(hhId, locationId, strategy, moveToLocationId)
             refreshActivitiesQuietly(hhId)
-            _message.value = "보관 장소를 삭제했습니다."
+            _message.value = "보관 장소를 삭제했어요."
         }.onFailure { err ->
             val http = err as? HttpException
             val body = http?.let { repository.extractErrorBody(it) }
@@ -2057,7 +2082,7 @@ class MainViewModel @Inject constructor(
                     _message.value = LocationDeleteFailure.LAST_LOCATION_MESSAGE
                 }
                 LocationDeleteFailure.OTHER ->
-                    reportActionFailure(err, "보관 장소 삭제에 실패했습니다.") {
+                    reportActionFailure(err, "보관 장소 삭제에 실패했어요.") {
                         deleteLocation(locationId, strategy, moveToLocationId, onNotEmpty)
                     }
             }
@@ -2192,7 +2217,7 @@ class MainViewModel @Inject constructor(
             // Phase 108: 보내기 전에 끝나는 길에서도 `등록 중`을 내린다
             DraftSubmitGate.abort(addItemDraft)
             hhIdRead.exceptionOrNull()?.let { err ->
-                val text = readableError(err, "품목 등록에 실패했습니다.")
+                val text = readableError(err, "품목 등록에 실패했어요.")
                 addItemDraft.submitError = text
                 _message.value = text
             }
@@ -2267,7 +2292,7 @@ class MainViewModel @Inject constructor(
             refreshActivitiesQuietly(hhId)
         }.onFailure {
             // 실패 시 입력은 그대로 두고 등록 버튼 위에 오류를 표시한다
-            val text = readableError(it, "품목 등록에 실패했습니다.", isCreate = true)
+            val text = readableError(it, "품목 등록에 실패했어요.", isCreate = true)
             if (isCurrentHousehold(hhId)) {
                 addItemDraft.isSubmitting = false
                 addItemDraft.submitError = text
@@ -2311,7 +2336,7 @@ class MainViewModel @Inject constructor(
         if (hhId == null) {
             DraftSubmitGate.abort(addItemDraft)
             addItemDraft.bulkProgress = null
-            _message.value = "품목 등록에 실패했습니다."
+            _message.value = "품목 등록에 실패했어요."
             return
         }
         val formPhotos = addItemDraft.photos
@@ -2357,7 +2382,7 @@ class MainViewModel @Inject constructor(
             bulkUploadedPhotos.clear()
             requestGoToFridgeAfterRegister(0)
         }
-        val reason = outcome.firstError?.let { readableError(it, "품목 등록에 실패했습니다.", isCreate = true) }
+        val reason = outcome.firstError?.let { readableError(it, "품목 등록에 실패했어요.", isCreate = true) }
         _message.value = BulkImport.resultMessage(added, outcome.remaining.size, reason)
     }
 
@@ -2436,7 +2461,7 @@ class MainViewModel @Inject constructor(
             // Phase 108: 보내기 전에 끝나는 길에서도 `등록 중`을 내린다
             DraftSubmitGate.abort(addItemDraft)
             hhIdRead.exceptionOrNull()?.let { err ->
-                val text = readableError(err, "묶음 추가에 실패했습니다.")
+                val text = readableError(err, "묶음 추가에 실패했어요.")
                 addItemDraft.submitError = text
                 _message.value = text
             }
@@ -2500,7 +2525,7 @@ class MainViewModel @Inject constructor(
             _message.value = if (error == null) {
                 SameItemMatcher.mergeSuccessMessage(target.name, added)
             } else {
-                readableError(error, "묶음 추가에 실패했습니다.")
+                readableError(error, "묶음 추가에 실패했어요.")
             }
             return
         }
@@ -2511,7 +2536,7 @@ class MainViewModel @Inject constructor(
             _message.value = SameItemMatcher.mergeSuccessMessage(target.name, added)
         } else {
             val text = SameItemMatcher.mergePartialFailureMessage(
-                readableError(error, "묶음 추가에 실패했습니다.", isCreate = true),
+                readableError(error, "묶음 추가에 실패했어요.", isCreate = true),
                 added,
             )
             // 다시 눌렀을 때 이미 추가된 묶음이 중복되지 않도록 추가된 앞쪽 행은 지우고 남은 행만 둔다.
@@ -2548,11 +2573,11 @@ class MainViewModel @Inject constructor(
                 request
             }
             repository.updateItem(hhId, itemId, finalRequest)
-            _message.value = "품목 정보를 수정했습니다."
+            _message.value = "품목 정보를 수정했어요."
             report(null)
             refreshActivitiesQuietly(hhId)
         }.onFailure {
-            val text = readableError(it, "품목 수정에 실패했습니다.")
+            val text = readableError(it, "품목 수정에 실패했어요.")
             _message.value = text
             report(text)
         }
@@ -2647,7 +2672,7 @@ class MainViewModel @Inject constructor(
             refreshActivitiesQuietly(hhId)
         }.onFailure {
             // Phase 139: 차이는 다시 보내면 또 더해지므로 `다시 시도` 대신 목록을 다시 받아 안내한다
-            reportNonRetryableFailure(it, "수량 변경에 실패했습니다.", hhId)
+            reportNonRetryableFailure(it, "수량 변경에 실패했어요.", hhId)
         }
     }
 
@@ -2694,7 +2719,7 @@ class MainViewModel @Inject constructor(
             // Phase 136: `−`로 0이 될 때 보이던 수량만 소비하면 그사이 더해진 묶음이 남을 수 있어 응답 상태로 정한다
             val isPartial = ConsumeResultKind.isPartial(status)
             if (isPartial) {
-                _message.value = "먹고 남은 양을 기록했습니다."
+                _message.value = "먹고 남은 양을 기록했어요."
             } else {
                 refreshMonthlyStatsQuietly(hhId)
                 if (targetItem == null || !showReaddPrompt(hhId, targetItem, FinishedKind.CONSUMED)) {
@@ -2709,9 +2734,9 @@ class MainViewModel @Inject constructor(
             }
             // Phase 139: `amount` 소비는 다시 보내면 또 빼므로 `다시 시도` 를 주지 않는다(남은 양·다 먹음은 그대로)
             if (ActionRetryPolicy.isRetrySafe(ActionRetryPolicy.consumeKind(amount, remainingQuantity))) {
-                reportActionFailure(it, "소비 처리에 실패했습니다.") { consumeItem(itemId, amount, remainingQuantity, note) }
+                reportActionFailure(it, "소비 처리에 실패했어요.") { consumeItem(itemId, amount, remainingQuantity, note) }
             } else {
-                reportNonRetryableFailure(it, "소비 처리에 실패했습니다.", hhId)
+                reportNonRetryableFailure(it, "소비 처리에 실패했어요.", hhId)
             }
         }
     }
@@ -2738,9 +2763,9 @@ class MainViewModel @Inject constructor(
             refreshActivitiesQuietly(hhId)
             refreshMonthlyStatsQuietly(hhId)
             if (targetItem == null || !showReaddPrompt(hhId, targetItem, FinishedKind.DISCARDED)) {
-                _message.value = "폐기 처리했습니다."
+                _message.value = "폐기 처리했어요."
             }
-        }.onFailure { reportActionFailure(it, "폐기 처리에 실패했습니다.") { discardItem(itemId) } }
+        }.onFailure { reportActionFailure(it, "폐기 처리에 실패했어요.") { discardItem(itemId) } }
     }
 
     // ---- Phase 36: 품목 묶음(로트) ----
@@ -2855,7 +2880,7 @@ class MainViewModel @Inject constructor(
         saveKey = LotActionKeys.add(itemId),
         successMessage = "유통기한 다른 병을 추가했어요.",
         // Phase 132: 버튼·창 이름(`유통기한 다른 병 추가`)과 맞춤
-        failureMessage = "유통기한 다른 병 추가에 실패했습니다.",
+        failureMessage = "유통기한이 다른 묶음 추가에 실패했어요.",
         isCreate = true,
     ) { hhId ->
         // Phase 138: 창에서 같은 내용으로 다시 시도하면 같은 중복 방지 키(성공하면 지움)
@@ -2912,7 +2937,7 @@ class MainViewModel @Inject constructor(
             lotId = lotId,
             saveKey = null,
             successMessage = ConsumeAmountPlan.lotSuccessMessage(rounded),
-            failureMessage = "소비 기록에 실패했습니다.",
+            failureMessage = "소비 기록에 실패했어요.",
             isConsume = true,
         ) { hhId ->
             repository.consumeItemLot(
@@ -2931,7 +2956,7 @@ class MainViewModel @Inject constructor(
         lotId = lotId,
         saveKey = LotActionKeys.open(lotId),
         successMessage = "개봉 처리했어요.",
-        failureMessage = "개봉 처리에 실패했습니다.",
+        failureMessage = "개봉 처리에 실패했어요.",
         isCreate = true,
     ) { hhId ->
         withSubmissionKey(hhId, SubmissionScopes.lotOpen(lotId), input) { key ->
@@ -2944,7 +2969,7 @@ class MainViewModel @Inject constructor(
         lotId = lotId,
         saveKey = LotActionKeys.edit(lotId),
         successMessage = "묶음 정보를 수정했어요.",
-        failureMessage = "묶음 수정에 실패했습니다.",
+        failureMessage = "묶음 수정에 실패했어요.",
     ) { hhId -> repository.updateItemLot(hhId, itemId, lotId, input) }
 
     fun discardItemLot(itemId: Long, lotId: Long) = runLotAction(
@@ -2952,7 +2977,7 @@ class MainViewModel @Inject constructor(
         lotId = lotId,
         saveKey = LotActionKeys.discard(lotId),
         successMessage = "묶음을 폐기했어요.",
-        failureMessage = "묶음 폐기에 실패했습니다.",
+        failureMessage = "묶음 폐기에 실패했어요.",
     ) { hhId -> repository.discardItemLot(hhId, itemId, lotId) }
 
     // Phase 210: 상세 창의 `장보기에 추가`는 계속 눌러 볼 수 있다. 저장한 뒤 목록을 다시 받기 전에 또 누르면
@@ -3104,8 +3129,8 @@ class MainViewModel @Inject constructor(
                 repository.moveItem(hhId, itemId, newLocationId)
             }.onSuccess {
                 refreshActivitiesQuietly(hhId)
-                _message.value = "보관 장소를 이동했습니다."
-            }.onFailure { reportActionFailure(it, "보관 장소 이동에 실패했습니다.") { moveItem(itemId, newLocationId) } }
+                _message.value = "보관 장소를 이동했어요."
+            }.onFailure { reportActionFailure(it, "보관 장소 이동에 실패했어요.") { moveItem(itemId, newLocationId) } }
         }
     }
 
@@ -3125,7 +3150,7 @@ class MainViewModel @Inject constructor(
                     )
                     // Phase 72: 전환한 가구 화면에서 이전 가구 초대 코드를 공유하지 않게 한다
                     if (isCurrentHousehold(hhId)) _inviteCode.value = info
-                }.onFailure { _message.value = readableError(it, "초대 코드 생성에 실패했습니다.") }
+                }.onFailure { _message.value = readableError(it, "초대 코드 생성에 실패했어요.") }
             } finally {
                 inviteFlag.finish()
             }
@@ -3298,7 +3323,7 @@ class MainViewModel @Inject constructor(
             val count = repository.clearPurchasedShoppingItems(hhId)
             refreshAfterChange(hhId, shopping = true)
             if (count > 0) {
-                _message.value = "구매 완료 항목 ${count}개를 정리했습니다."
+                _message.value = "구매 완료 항목 ${count}개를 정리했어요."
             }
         }.onFailure { err ->
             _message.value = if (err is PendingShoppingPurchasesException) {
@@ -3400,7 +3425,7 @@ class MainViewModel @Inject constructor(
             error is AlreadyMovedPartialException -> AlreadyMovedChunk.REASON
             body?.code == MergeUnitMismatch.CODE -> MergeUnitMismatch.message(mismatchId?.let { namesById[it] })
             else -> InventoryMoveRecovery.staleMessage(body?.code)
-                ?: NetworkErrorMessages.userMessage(error, body, "냉장고 입고에 실패했습니다.")
+                ?: NetworkErrorMessages.userMessage(error, body, "냉장고에 넣지 못했어요.")
         }
         // Phase 139: 멈춘 묶음에서 실제로 옮겨진 항목은 넣은 수에 더하고 실패 수에서 뺀다
         val text = ShoppingMoveChunks.partialFailureMessage(
@@ -3545,7 +3570,7 @@ class MainViewModel @Inject constructor(
         if (resumeOnly && resumeId == null) return@launch
         if (resumeId == null && _aiMenuStatus.value?.isDailyLimitReached == true) {
             val limit = _aiMenuStatus.value?.dailyLimit ?: 0
-            _message.value = "오늘의 AI 메뉴 추천은 하루 ${limit}회까지 이용할 수 있습니다. 내일 0시(KST)에 초기화됩니다."
+            _message.value = "오늘의 AI 메뉴 추천은 하루 ${limit}회까지 이용할 수 있어요. 내일 0시에 초기화돼요."
             refreshMenuRecommendations()
             return@launch
         }
@@ -3669,7 +3694,7 @@ class MainViewModel @Inject constructor(
                             ) {
                                 "선택한 냉장고 재료만으로는 만들 수 있는 요리를 찾지 못했어요."
                             } else {
-                                "AI 메뉴 추천에 실패했습니다."
+                                "AI 메뉴 추천에 실패했어요."
                             },
                             model = finalResult.modelName,
                         )
@@ -3693,7 +3718,7 @@ class MainViewModel @Inject constructor(
                             path = "/api/v1/households/$hhId/menu-recommendations/${finalResult.id}",
                             errorKind = DiagnosticErrorKind.TIMEOUT,
                             elapsedMs = elapsedMs,
-                            summary = "AI 추천 생성이 ${MENU_POLL_MAX_ATTEMPTS * MENU_POLL_INTERVAL_MS / 1000}초 내에 완료되지 않았습니다. 잠시 후 다시 확인해 주세요.",
+                            summary = "AI 추천 생성이 ${MENU_POLL_MAX_ATTEMPTS * MENU_POLL_INTERVAL_MS / 1000}초 내에 완료되지 않았어요. 잠시 후 다시 확인해 주세요.",
                             stage = finalResult.progressStage,
                             model = finalResult.modelName,
                         )
@@ -3732,7 +3757,7 @@ class MainViewModel @Inject constructor(
                         statusCode = (err as? HttpException)?.code(),
                         errorKind = kind,
                         elapsedMs = elapsedMs,
-                        summary = readableError(err, "메뉴 추천 생성 중 오류가 발생했습니다."),
+                        summary = readableError(err, "메뉴 추천 생성 중 오류가 발생했어요."),
                         errorType = err.javaClass.simpleName,
                         hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
                     )
@@ -4157,7 +4182,12 @@ class MainViewModel @Inject constructor(
                 record?.let { req -> recordMenuCookedQuietly(hhId, req) }
                 onResult(outcome)
                 if (outcome.failed.isEmpty()) {
-                    _message.value = outcome.message
+                    // Phase 269: 요리 기록을 남긴 메뉴면 맛을 묻는다(`좋아요` 한 번으로 평가)
+                    showCookedMessage(
+                        ref = record?.ref,
+                        plainMessage = outcome.message,
+                        askMessage = MenuFollowUpPrompt.cookedUsageMessage(outcome.message),
+                    )
                 } else {
                     val failed = outcome.failed
                     _retryPrompt.value = RetryPrompt(++retryPromptSeq, outcome.message) {
@@ -4232,7 +4262,14 @@ class MainViewModel @Inject constructor(
                 when (step) {
                     is FeedbackSendQueue.Step.Send -> sending = step.rating
                     is FeedbackSendQueue.Step.Settled -> {
-                        step.message?.let { _message.value = it }
+                        step.message?.let { text ->
+                            // Phase 269: `별로예요`를 저장했으면 알림에 `다시 추천받기`를 붙인다
+                            if (text == MenuFeedbackPolicy.DISLIKE_MESSAGE) {
+                                _menuFollowUpPrompt.value = MenuFollowUpPrompt.afterDislike(++menuFollowUpSeq)
+                            } else {
+                                _message.value = text
+                            }
+                        }
                         break
                     }
                 }
@@ -4264,7 +4301,12 @@ class MainViewModel @Inject constructor(
                     CookedRecordOnly.send(hhId, request, repository::recordMenuCooked)
                 }
                 if (result.isSuccess) {
-                    _message.value = CookedRecordOnly.SUCCESS_MESSAGE
+                    // Phase 269: `요리 기록을 남겼어요. 맛은 어땠나요?` + `좋아요`
+                    showCookedMessage(
+                        ref = request.ref,
+                        plainMessage = CookedRecordOnly.SUCCESS_MESSAGE,
+                        askMessage = MenuFollowUpPrompt.COOKED_MESSAGE,
+                    )
                     return@launch
                 }
                 val err = result.exceptionOrNull()

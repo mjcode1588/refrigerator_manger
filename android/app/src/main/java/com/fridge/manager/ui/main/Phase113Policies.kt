@@ -56,7 +56,7 @@ object ShoppingMoveChunks {
         if (mergedCount > 0) {
             "구매 완료 ${movedCount}개 품목을 냉장고에 넣었어요. 그중 ${mergedCount}개는 기존 품목에 묶음으로 추가했어요."
         } else {
-            "구매 완료 ${movedCount}개 품목을 냉장고에 입고했습니다."
+            "구매 완료 ${movedCount}개 품목을 냉장고에 넣었어요."
         }
 }
 

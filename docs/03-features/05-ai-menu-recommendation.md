@@ -760,3 +760,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침(2.14 실제 요리 후보와 선택, 2.15 개인정보와 외부 전송 추가) | (문서) |
 | 2027-01-01 | Phase 265 — 앱: 조건 창의 `고급 설정` 접기를 없애고 `AI 엔진`을 바로 보임 | `TodayMenuScreen.kt` |
 | 2027-01-01 | Phase 267 — 빈자리를 후보로 채움(`partial_fill`), 목록 밖 이름 검사(`ingredient_pair`·`foreign_prefix`)와 변형 인정, 후보만 고르는 지시문·선택지, 후보 순서(대표·시간·계열), 요리 목록 452개·`known_dishes` 138개, 지시문의 재료 목록 줄임 | `dish_catalog.rs`, `dish_catalog.json`, `menu_history.rs`, `menu_graph.py` |
+| 2027-01-01 | Phase 269 — 앱: 대신 고른 메뉴에 `레시피에서 확인` 표시, 진행 문구를 쉬운 말로(모델 이름 숨김), 평가 줄을 요약 아래로, `AI 엔진` 선택은 전체 탭 설정의 `AI 추천 방식`으로 이동, `다른 메뉴 추천받기` | `TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt`, `Phase269Policies.kt` |

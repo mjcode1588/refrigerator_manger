@@ -41,8 +41,8 @@ class NetworkErrorMessagesTest {
 
     @Test
     fun httpErrorWithoutServerMessage_usesFallback_notRetrofitText() {
-        val message = NetworkErrorMessages.userMessage(http(409), errorBody = null, fallback = "수량 변경에 실패했습니다.")
-        assertEquals("수량 변경에 실패했습니다.", message)
+        val message = NetworkErrorMessages.userMessage(http(409), errorBody = null, fallback = "수량 변경에 실패했어요.")
+        assertEquals("수량 변경에 실패했어요.", message)
     }
 
     @Test
@@ -65,14 +65,14 @@ class NetworkErrorMessagesTest {
         val message = NetworkErrorMessages.userMessage(
             ConnectException("Failed to connect to /10.0.0.1:443"),
             errorBody = null,
-            fallback = "보관 장소 이동에 실패했습니다.",
+            fallback = "보관 장소 이동에 실패했어요.",
         )
         assertEquals(NetworkErrorMessages.OFFLINE, message)
     }
 
     @Test
     fun otherErrorWithoutMessage_usesFallback() {
-        assertEquals("폐기 처리에 실패했습니다.", NetworkErrorMessages.userMessage(IllegalStateException(), null, "폐기 처리에 실패했습니다."))
+        assertEquals("폐기 처리에 실패했어요.", NetworkErrorMessages.userMessage(IllegalStateException(), null, "폐기 처리에 실패했어요."))
     }
 
     @Test

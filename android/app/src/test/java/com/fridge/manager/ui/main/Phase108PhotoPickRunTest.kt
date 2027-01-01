@@ -45,8 +45,8 @@ class Phase108PhotoPickRunTest {
     fun failureClearsBusyAndShowsOnlyAppMessages() = runTest {
         val draft = AddItemDraftState()
         for ((err, expected) in listOf(
-            PhotoProcessingException("지원하지 않는 이미지 형식입니다.") to "지원하지 않는 이미지 형식입니다.",
-            FileNotFoundException("content://x/1 ENOENT") to "이미지를 처리할 수 없습니다.",
+            PhotoProcessingException("지원하지 않는 이미지 형식이에요.") to "지원하지 않는 이미지 형식이에요.",
+            FileNotFoundException("content://x/1 ENOENT") to "이미지를 처리할 수 없어요.",
         )) {
             val generation = draft.beginPhotoPick()
             var deleted = 0

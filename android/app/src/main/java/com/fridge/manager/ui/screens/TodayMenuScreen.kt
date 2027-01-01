@@ -84,7 +84,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -97,6 +96,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.style.TextAlign
 import com.fridge.manager.ui.main.MenuCatalogFallback
+import com.fridge.manager.ui.main.CatalogMenuMark
+import com.fridge.manager.ui.main.MenuHeaderChip
+import com.fridge.manager.ui.main.ExcludeOnceInlineError
+import com.fridge.manager.ui.main.MissingSelection
+import com.fridge.manager.ui.main.RegenerateFromSnackbar
+import com.fridge.manager.ui.main.MenuMainButtonLabel
 import com.fridge.manager.ui.main.MenuResultScroll
 import com.fridge.manager.ui.main.MenuResultScrollPending
 import androidx.compose.ui.platform.LocalContext
@@ -232,6 +237,9 @@ fun TodayMenuScreen(
     // Phase 149: 조건 창 `못 먹는 재료 N개 적용 중`(모르면 null)과 설정 하위 화면 바로가기
     avoidIngredientCount: Int? = null,
     onOpenAvoidIngredients: () -> Unit = {},
+    // Phase 269: `별로예요` 알림의 `다시 추천받기` — 0보다 큰 새 번호가 오면 지금 조건으로 추천을 한 번 시작한다
+    regenerateRequest: Long = 0L,
+    onRegenerateRequestConsumed: (Long) -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
     // Phase 121: 외부 링크는 http를 https로 올려서 열고, 그 밖의 스킴은 열지 않는다. Phase 94: 열 앱이 없으면 안내한다
@@ -427,6 +435,26 @@ fun TodayMenuScreen(
         )
     }
 
+    // Phase 269: 알림의 `다시 추천받기` — 메인 버튼과 같은 조건으로만 시작하고, 막혀 있으면 까닭을 알린다
+    LaunchedEffect(regenerateRequest) {
+        if (regenerateRequest > 0L) {
+            onRegenerateRequestConsumed(regenerateRequest)
+            val decision = RegenerateFromSnackbar.decide(
+                temporarilyDisabled = AI_MENU_TEMPORARILY_DISABLED,
+                isGenerating = isGenerating,
+                dailyLimitReached = isDailyLimitReached,
+                hasActiveProvider = hasActiveProvider,
+                activeItemCount = activeItemCount,
+                dailyLimit = aiMenuStatus?.dailyLimit,
+            )
+            when (decision) {
+                RegenerateFromSnackbar.Decision.Generate -> triggerGenerate()
+                RegenerateFromSnackbar.Decision.Ignore -> Unit
+                is RegenerateFromSnackbar.Decision.Blocked -> onCopiedMessage(decision.message)
+            }
+        }
+    }
+
     // Phase 219: `좋아요한 메뉴`를 누르면 메뉴 카드(목록의 마지막 항목)가 보이게 내린다
     val menuListState = rememberLazyListState()
     val menuListScope = rememberCoroutineScope()
@@ -505,33 +533,16 @@ fun TodayMenuScreen(
                             )
                         }
                     } else {
-                        aiMenuStatus?.let { st ->
-                            val (chipText, chipBg, chipColor) = when {
-                                st.aiMenuMode.equals("stub", ignoreCase = true) -> Triple(
-                                    "테스트 모드",
-                                    FreshKitchenColors.ExpiringBg,
-                                    FreshKitchenColors.ExpiringText,
-                                )
-                                !st.apiKeyConfigured -> Triple(
-                                    "API 키 미설정",
-                                    FreshKitchenColors.ExpiredBg,
-                                    FreshKitchenColors.ExpiredText,
-                                )
-                                st.isDailyLimitReached -> Triple(
-                                    "오늘 추천 완료",
-                                    FreshKitchenColors.SurfaceSubtle,
-                                    FreshKitchenColors.TextSecondary,
-                                )
-                                st.dailyLimit > 0 -> Triple(
-                                    "오늘 ${st.remainingToday}/${st.dailyLimit}회",
-                                    FreshKitchenColors.SafeBg,
-                                    FreshKitchenColors.SafeText,
-                                )
-                                else -> Triple(
-                                    "AI 준비됨",
-                                    FreshKitchenColors.SafeBg,
-                                    FreshKitchenColors.SafeText,
-                                )
+                        // Phase 269: `AI 준비됨`은 보이지 않고, `API 키 미설정`은 `준비 중`으로 바꿨다([MenuHeaderChip])
+                        aiMenuStatus?.let { MenuHeaderChip.of(it) }?.let { chip ->
+                            val chipText = chip.text
+                            val (chipBg, chipColor) = when (chip.tone) {
+                                MenuHeaderChip.Tone.WARNING ->
+                                    FreshKitchenColors.ExpiringBg to FreshKitchenColors.ExpiringText
+                                MenuHeaderChip.Tone.NEUTRAL ->
+                                    FreshKitchenColors.SurfaceSubtle to FreshKitchenColors.TextSecondary
+                                MenuHeaderChip.Tone.OK ->
+                                    FreshKitchenColors.SafeBg to FreshKitchenColors.SafeText
                             }
                             Surface(
                                 shape = FreshKitchenShapes.Pill,
@@ -695,8 +706,14 @@ fun TodayMenuScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "메뉴 추천받기",
+                                // Phase 269: 추천 결과가 보이면 `다른 메뉴 추천받기 (오늘 N회 남음)`
+                                text = MenuMainButtonLabel.text(
+                                    hasRecommendation = currentRecommendation != null,
+                                    dailyLimit = aiMenuStatus?.dailyLimit,
+                                    remainingToday = aiMenuStatus?.remainingToday,
+                                ),
                                 fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -727,7 +744,7 @@ fun TodayMenuScreen(
 
                     if (AI_MENU_TEMPORARILY_DISABLED) {
                         Text(
-                            text = "AI 메뉴 추천 기능은 현재 점검 중으로 일시 비활성화되어 있습니다.",
+                            text = "AI 메뉴 추천은 지금 점검 중이라 잠시 쉬고 있어요.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextMuted,
                             // Phase 222: 상태 안내는 낭독기가 읽는다
@@ -746,7 +763,7 @@ fun TodayMenuScreen(
                         )
                     } else if (isDailyLimitReached) {
                         Text(
-                            text = "오늘 ${aiMenuStatus?.dailyLimit ?: 0}회 추천을 모두 사용했어요. 추천 결과는 가족과 함께 공유됩니다.",
+                            text = "오늘 ${aiMenuStatus?.dailyLimit ?: 0}회 추천을 모두 사용했어요. 추천 결과는 가족과 함께 볼 수 있어요.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.TextMuted,
                             // Phase 222: 상태 안내는 낭독기가 읽는다
@@ -863,7 +880,7 @@ fun TodayMenuScreen(
                             null
                         },
                         onDismiss = onDismissError,
-                        onCopied = { onCopiedMessage("AI 오류 진단 정보를 클립보드에 복사했습니다.") },
+                        onCopied = { onCopiedMessage("AI 오류 진단 정보를 클립보드에 복사했어요.") },
                         showBadge = Phase115MenuFailure.showBadge(lastMenuError),
                     )
                 }
@@ -992,7 +1009,7 @@ fun TodayMenuScreen(
                         )
                         Text(
                             text = if (AI_MENU_TEMPORARILY_DISABLED) {
-                                "현재 AI 메뉴 추천 기능이 일시 중단되어 있습니다. 준비가 완료되면 다시 이용하실 수 있어요."
+                                "지금은 AI 메뉴 추천을 잠시 쉬고 있어요. 준비되면 다시 이용할 수 있어요."
                             } else {
                                 "위 버튼을 누르면 냉장고 재료로 만들 수 있는 메뉴를 추천해 드려요."
                             },
@@ -1014,7 +1031,8 @@ fun TodayMenuScreen(
                     label = "menu_recommendation_content",
                 ) { rec ->
                     // 새 추천이 오거나 다른 추천을 고르면 첫 메뉴만 펼침 (한 번에 하나)
-                    var expandedMenuIndex by remember(rec.id) { mutableStateOf<Int?>(0) }
+                    // Phase 269: 회전하거나 목록을 내렸다 올라와도 펼친 메뉴가 남게 저장한다(추천마다 따로)
+                    var expandedMenuIndex by rememberSaveable(rec.id) { mutableStateOf<Int?>(0) }
                     // Phase 218: `좋아요한 메뉴`에서 고른 메뉴를 펼친다
                     val openLiked = likedMenuToOpen
                     LaunchedEffect(openLiked, rec.id) {
@@ -1350,15 +1368,20 @@ fun TodayMenuScreen(
                 // Phase 226: 이번만 뺄 재료 — 이번 추천 요청에만 보내는 제외 재료(가구에 저장하지 않음)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val canAddExclude = ExcludeOnceIngredients.canAdd(excludeIngredients.size)
+                    // Phase 269: 넣지 못한 까닭(이미 넣음·가득 참). 다음에 넣거나 고치면 지운다
+                    var excludeError by remember { mutableStateOf<String?>(null) }
                     val addExcludeDraft = {
                         val typed = excludeDraft
                         val added = ExcludeOnceIngredients.add(excludeIngredients, typed)
                         if (added.size > excludeIngredients.size) {
                             updateHouseholdInputs { it.copy(excludeIngredients = added) }
                             excludeDraft = ""
+                            // Phase 269: 넣었으면 앞의 안내를 지운다
+                            excludeError = null
                         } else if (typed.isNotBlank()) {
                             // Phase 227: 이미 넣은 이름이거나 가득 찼으면 지우지 않고 알려 준다
-                            onCopiedMessage(ExcludeOnceIngredients.notAddedMessage(excludeIngredients.size))
+                            // Phase 269: 스낵바는 시트 뒤에 가려 보이지 않는다 — 도움말 줄에 바로 보여 준다
+                            excludeError = ExcludeOnceInlineError.of(excludeIngredients.size)
                         }
                     }
                     Text(
@@ -1374,7 +1397,11 @@ fun TodayMenuScreen(
                     ) {
                         OutlinedTextField(
                             value = excludeDraft,
-                            onValueChange = { excludeDraft = it },
+                            onValueChange = {
+                                excludeDraft = it
+                                excludeError = null
+                            },
+                            isError = excludeError != null,
                             placeholder = { Text(ExcludeOnceIngredients.PLACEHOLDER) },
                             singleLine = true,
                             enabled = canAddExclude,
@@ -1448,20 +1475,15 @@ fun TodayMenuScreen(
                         }
                     }
                     Text(
-                        text = ExcludeOnceIngredients.helperText(excludeIngredients.size),
+                        text = excludeError ?: ExcludeOnceIngredients.helperText(excludeIngredients.size),
                         style = MaterialTheme.typography.bodySmall,
-                        color = FreshKitchenColors.TextMuted,
+                        color = if (excludeError != null) MaterialTheme.colorScheme.error else FreshKitchenColors.TextMuted,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
 
-                // Phase 265: `고급 설정` 접기를 없앴다 — 안에 AI 엔진 선택 하나만 남아(Phase 261 동네 칸 삭제) 바로 보여 준다
-                // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
-                AiProviderPreferenceSelector(
-                    selected = providerPreference,
-                    quotas = quotas,
-                    enabled = true,
-                    onSelect = onProviderPreferenceChange,
-                )
+                // Phase 269: AI 엔진 선택은 조건 창에서 빼 `전체` 탭 설정(`AI 추천 방식`)으로 옮겼다
+                // (저장 위치·요청 값은 그대로 — 가족이 매번 고를 조건이 아니다)
                 // Phase 259: AI 에 무엇이 전달되는지 한 줄로 알린다(스크롤 구역 끝 — 아래 고정 버튼을 밀지 않는다)
                 Text(
                     text = AiDataNotice.MENU_INPUTS,
@@ -1589,12 +1611,11 @@ internal fun RecommendedMenuCard(
     val sortedAvailable = remember(menu.availableIngredients) { AvailableIngredientOrder.sort(menu.availableIngredients) }
     val dishTypeLabel = MenuDishTypeLabel.of(menu.dishType)
     // 접어도 체크 상태가 유지되도록 카드 수준에서 보관
-    val selectedMap = remember(recommendationId, menu.title, menu.missingIngredients) {
-        mutableStateMapOf<String, Boolean>().apply {
-            menu.missingIngredients.forEach { put(it.name, true) }
-        }
+    // Phase 269: 체크를 푼 재료 이름을 저장해 회전·스크롤 뒤에도 남긴다(추천·메뉴마다 따로, 기본은 모두 체크)
+    var uncheckedMissing by rememberSaveable(recommendationId, menu.title, stateSaver = MissingSelection.Saver) {
+        mutableStateOf(emptyList<String>())
     }
-    val selectedMissing = menu.missingIngredients.filter { selectedMap[it.name] == true }
+    val selectedMissing = MissingSelection.selected(menu.missingIngredients, uncheckedMissing) { it.name }
 
     Surface(
         modifier = Modifier
@@ -1671,7 +1692,36 @@ internal fun RecommendedMenuCard(
                             )
                         }
                     }
-                    if (titleStacked) {
+                    // Phase 269: 대신 고른(요리 목록) 메뉴 표시 — 종류 라벨 옆 작은 알약. 제목 폭을 줄이지 않게 제목 아래 줄에 둔다
+                    val catalogPill: @Composable () -> Unit = {
+                        Surface(
+                            shape = FreshKitchenShapes.Pill,
+                            color = FreshKitchenColors.ExpiringBg,
+                            modifier = Modifier.semantics {
+                                contentDescription = CatalogMenuMark.PILL_DESCRIPTION
+                            },
+                        ) {
+                            Text(
+                                text = CatalogMenuMark.PILL_LABEL,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FreshKitchenColors.ExpiringText,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (catalogFallback) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            titleText(Modifier)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                dishTypeLabel?.let { label -> dishTypePill(label) }
+                                catalogPill()
+                            }
+                        }
+                    } else if (titleStacked) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             titleText(Modifier)
                             dishTypeLabel?.let { label -> dishTypePill(label) }
@@ -1732,6 +1782,15 @@ internal fun RecommendedMenuCard(
                             color = FreshKitchenColors.TextSecondary,
                         )
                     }
+                    // Phase 269: 대신 고른 메뉴는 분량·만드는 법이 없다는 것을 설명 바로 아래 한 줄로 알린다
+                    if (catalogFallback) {
+                        Text(
+                            text = CatalogMenuMark.EXPANDED_NOTE,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FreshKitchenColors.TextSecondary,
+                        )
+                    }
                     // Phase 253: 대신 만든 메뉴는 만드는 법이 레시피 링크에만 있어, 링크를 설명 바로 아래 큰 버튼으로 둔다
                     if (catalogFallback && recipeLink != null) {
                         Button(
@@ -1759,6 +1818,23 @@ internal fun RecommendedMenuCard(
                         }
                     }
 
+                    // Phase 164: 메뉴 평가 (서버 위치를 알 때만)
+                    // Phase 269: 카드 맨 아래에서 설명 바로 아래로 올리고, 왜 누르는지 한 줄로 알린다
+                    val feedbackRef = CookedMenuRef(recommendationId, serverMenuIndex ?: -1)
+                    if (MenuFeedbackPolicy.isEnabled(feedbackRef)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MenuFeedbackRow(
+                                selected = MenuFeedbackPolicy.effective(menu.feedback, menuFeedback[feedbackRef]),
+                                onTap = { current, tapped -> onRateMenu(feedbackRef, current, tapped) },
+                            )
+                            Text(
+                                text = MenuFeedbackPolicy.CAPTION,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.TextMuted,
+                            )
+                        }
+                    }
+
                     // 냉장고에 있는 재료 (선택 주재료 강조 칩 포함)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -1771,7 +1847,7 @@ internal fun RecommendedMenuCard(
                         )
                         if (menu.availableIngredients.isEmpty() && menu.usedSelectedItems.isEmpty()) {
                             Text(
-                                text = "매칭된 보유 재료가 없습니다.",
+                                text = "냉장고에 있는 재료를 찾지 못했어요.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FreshKitchenColors.TextMuted,
                             )
@@ -1856,8 +1932,10 @@ internal fun RecommendedMenuCard(
                                 HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
                                 MissingIngredientRow(
                                     ingredient = miss,
-                                    checked = selectedMap[miss.name] == true,
-                                    onCheckedChange = { checked -> selectedMap[miss.name] = checked },
+                                    checked = MissingSelection.isChecked(uncheckedMissing, miss.name),
+                                    onCheckedChange = { checked ->
+                                        uncheckedMissing = MissingSelection.set(uncheckedMissing, miss.name, checked)
+                                    },
                                 )
                             }
                             // Phase 263: 예상 금액 줄을 없앴다(마지막 구분선만 남긴다)
@@ -1869,7 +1947,7 @@ internal fun RecommendedMenuCard(
                                 val names = selectedMissing.map { it.name }
                                 onAddMissingToShopping(recommendationId, menu.title, selectedMissing) {
                                     // Phase 72: 추가한 재료는 선택을 풀어 다시 눌러도 중복 추가되지 않게 한다
-                                    names.forEach { selectedMap[it] = false }
+                                    uncheckedMissing = MissingSelection.uncheckAll(uncheckedMissing, names)
                                 }
                             },
                             // Phase 72: 추가 중에는 다시 누를 수 없다
@@ -1917,15 +1995,6 @@ internal fun RecommendedMenuCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(text = CookedMenuUsage.BUTTON_LABEL, fontWeight = FontWeight.Bold)
-                    }
-
-                    // Phase 164: 메뉴 평가 (서버 위치를 알 때만)
-                    val feedbackRef = CookedMenuRef(recommendationId, serverMenuIndex ?: -1)
-                    if (MenuFeedbackPolicy.isEnabled(feedbackRef)) {
-                        MenuFeedbackRow(
-                            selected = MenuFeedbackPolicy.effective(menu.feedback, menuFeedback[feedbackRef]),
-                            onTap = { current, tapped -> onRateMenu(feedbackRef, current, tapped) },
-                        )
                     }
 
                     // Phase 143: 레시피·영상은 맨 아래

@@ -43,7 +43,7 @@ object SharedMenuRecommendation {
     const val MESSAGE = "가족이 먼저 요청한 추천을 함께 보여 드려요. 방금 고른 조건은 반영되지 않았어요."
 
     fun successMessage(shared: Boolean, menuCount: Int): String =
-        if (shared) MESSAGE else "오늘의 메뉴 ${menuCount}가지를 추천했습니다."
+        if (shared) MESSAGE else "오늘의 메뉴 ${menuCount}가지를 추천했어요."
 
     /** 새로 받은 목록에서 기억해 둔 추천이 이미 끝났으면 그 id (기억을 지운다). 진행 중이거나 목록에 없으면 `null`. */
     fun finishedPendingId(pendingId: Long?, statuses: Map<Long, String>): Long? {
@@ -62,7 +62,7 @@ object ImportReplaceConfirm {
 
     /** [queueSize] 는 폼에 채워진 품목을 뺀 대기 품목 수. */
     fun message(queueSize: Int): String =
-        "아직 등록하지 않은 품목이 ${queueSize + 1}개 남아 있어요. 새 답으로 채우면 이 품목들은 지워집니다."
+        "아직 등록하지 않은 품목이 ${queueSize + 1}개 남아 있어요. 새 답으로 채우면 이 품목들은 지워져요."
 }
 
 /**
@@ -161,7 +161,7 @@ object UrgentChipCount {
 object JoinOtherHousehold {
     const val ROW_LABEL = "초대 코드로 다른 가구 참여"
     const val TITLE = "초대 코드로 참여"
-    const val BODY = "가족에게 받은 초대 코드를 입력하세요. 참여하면 그 가구의 냉장고를 함께 봅니다. " +
+    const val BODY = "가족에게 받은 초대 코드를 입력하세요. 참여하면 그 가구의 냉장고를 함께 봐요. " +
         "지금 가구는 그대로 남고, 냉장고 화면에서 가구를 바꿀 수 있어요."
     const val FIELD_LABEL = "초대 코드"
     const val CONFIRM = "참여"

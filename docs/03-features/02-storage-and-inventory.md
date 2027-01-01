@@ -240,6 +240,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 269: 등록 화면에서 품목명을 맨 위로, 기한 빠른 선택 `3일 뒤` 표기, `유통기한이 다른 묶음 추가`, 상세 창 동작 버튼 고정, 기술 용어(WebP 등) 제거 | `AddItemScreen.kt`, `ItemLotSection.kt`, `InventoryScreen.kt` |
 | 2027-01-01 | Phase 266: WebP 업로드에서 선언된 크기 뒤의 여분 바이트는 저장하지 않고 잘라 냄(그 안의 EXIF·XMP 는 거부) | `server/src/services/media.rs` |
 | 2027-01-01 | 본문 정리 — AI 공유 사본은 항상 다시 인코딩(EXIF 없음)한다는 현재 동작으로 고침(Phase 259) | (문서) |
 | 2027-01-01 | Phase 260: 부가 정보(EXIF·XMP)가 든 WebP 업로드 거부 — 앱은 항상 다시 인코딩해 올림 | `server/src/services/media.rs` |

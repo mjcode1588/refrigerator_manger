@@ -165,8 +165,13 @@ class Phase161MenuAndSettingsTest(private val fontScale: Float) {
         // Phase 115: 펼치면 이유 줄 전체
         rule.onNodeWithText(menu.reasonLine!!, useUnmergedTree = true).assertIsDisplayed().assertTextFits()
         // Phase 143: 임박 재료 먼저(두부 D-1 → 애호박 D-2 → 양파)
+        // Phase 269: 평가 버튼이 재료 위로 올라와 카드가 길어졌다 — 하나씩 내리며 재면 모두 화면 아래 끝에 맞춰져
+        // 위치가 같게 나오므로, 먼저 다 보이게 내린 뒤 한 번에 잰다
+        listOf("두부", "애호박", "양파").forEach { name ->
+            rule.onNodeWithText(name, useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertTextFits()
+        }
         val order = listOf("두부", "애호박", "양파").map { name ->
-            rule.onNodeWithText(name, useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertTextFits().bounds()
+            rule.onNodeWithText(name, useUnmergedTree = true).assertIsDisplayed().bounds()
         }
         order.zipWithNext().forEach { (a, b) ->
             assertTrue("재료 순서: $a → $b", b.top > a.top + 0.5.dp || (b.top >= a.top - 0.5.dp && b.left > a.left))

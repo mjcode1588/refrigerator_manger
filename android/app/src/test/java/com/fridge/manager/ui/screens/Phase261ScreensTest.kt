@@ -118,10 +118,12 @@ class Phase261ScreensTest(private val fontScale: Float) {
         rule.onNodeWithText("추천 조건 설정", useUnmergedTree = true).assertIsDisplayed()
         assertNoRegionWords()
 
-        // Phase 265: `고급 설정` 접기 없이 AI 엔진 선택이 바로 보이고, 동네 칸은 없다
+        // Phase 265: `고급 설정` 접기가 없고, 동네 칸도 없다
         assertEquals(0, countNodes("고급 설정"))
-        val engine = rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        engine.assertTextFits()
+        // Phase 269: AI 엔진 선택은 설정(`AI 추천 방식`)으로 옮겼다 — 조건 창의 마지막 줄은 AI 안내다
+        assertEquals(0, countNodes("AI 엔진"))
+        rule.onNodeWithText(com.fridge.manager.ui.main.AiDataNotice.MENU_INPUTS, useUnmergedTree = true)
+            .performScrollTo().assertIsDisplayed().assertTextFits()
         assertNoRegionWords()
         assertEquals(0, countNodes("예: 서울"))
     }

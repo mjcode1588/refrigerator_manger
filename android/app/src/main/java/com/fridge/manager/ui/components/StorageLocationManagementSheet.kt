@@ -201,7 +201,7 @@ fun StorageLocationManagementBottomSheet(
                         color = FreshKitchenColors.TextPrimary,
                     )
                     Text(
-                        text = "장소 추가·이름/유형 수정·상위 이동·정렬·삭제를 관리합니다",
+                        text = "장소 추가·이름/유형 수정·상위 이동·정렬·삭제를 관리해요",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextMuted,
                     )
@@ -232,7 +232,7 @@ fun StorageLocationManagementBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "등록된 보관 장소가 없습니다. 상단 '장소 추가' 버튼으로 냉장고나 팬트리를 추가해 보세요.",
+                        text = "등록된 보관 장소가 없어요. 상단 '장소 추가' 버튼으로 냉장고나 팬트리를 추가해 보세요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextMuted,
                         modifier = Modifier.padding(16.dp),
@@ -810,7 +810,7 @@ private fun LocationDeleteDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!isNonEmpty) {
                     Text(
-                        text = "비어 있는 보관 장소입니다. 안전하게 삭제할 수 있습니다.",
+                        text = "비어 있는 보관 장소예요. 안전하게 삭제할 수 있어요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextSecondary,
                     )
@@ -833,7 +833,7 @@ private fun LocationDeleteDialog(
                             Column {
                                 Text("다른 장소로 이동 후 삭제", style = MaterialTheme.typography.labelLarge)
                                 Text(
-                                    "하위 구역과 품목을 선택한 장소로 옮깁니다.",
+                                    "하위 구역과 품목을 선택한 장소로 옮겨요.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = FreshKitchenColors.TextMuted,
                                 )
@@ -882,7 +882,7 @@ private fun LocationDeleteDialog(
                                 color = FreshKitchenColors.ExpiredText,
                             )
                             Text(
-                                "하위 구역과 보관 중인 식재료가 함께 삭제됩니다. 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요.",
+                                "하위 구역과 보관 중인 식재료가 함께 삭제돼요. 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FreshKitchenColors.TextMuted,
                             )

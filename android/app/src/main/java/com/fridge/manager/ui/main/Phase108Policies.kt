@@ -52,8 +52,8 @@ object PhotoPickRun {
  * 원문을 보여 주고, 그 밖의 시스템 예외(영문·URI가 들어갈 수 있음)는 기본 문구로 바꾼다.
  */
 object PhotoErrorText {
-    const val DEFAULT = "이미지를 처리할 수 없습니다."
-    const val CAMERA_DEFAULT = "카메라를 실행할 수 없습니다."
+    const val DEFAULT = "이미지를 처리할 수 없어요."
+    const val CAMERA_DEFAULT = "카메라를 실행할 수 없어요."
 
     fun of(err: Throwable, fallback: String = DEFAULT): String {
         val message = err.message

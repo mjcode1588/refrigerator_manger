@@ -1,5 +1,10 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.ShoppingStackedRow
+import com.fridge.manager.ui.main.ShoppingMoveBar
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.horizontalScroll
 import com.fridge.manager.ui.main.MoveQuickExpiry
 import androidx.compose.foundation.lazy.items
@@ -655,6 +660,22 @@ fun ShoppingListScreen(
         }
       }
     }
+    // Phase 269: `냉장고에 넣기` — 목록 안 작은 버튼과 아래 고정 버튼이 같은 동작을 쓴다
+    val openMoveSheet: () -> Unit = {
+        if (MoveToInventoryEntry.canOpenSheet(flatLocations.size)) {
+            moveSnapshotRaw = MoveSheetStateCodec.encodeIds(MoveToInventorySnapshot.take(purchasedItems))
+        } else {
+            showNoLocationNotice = true
+        }
+    }
+    // Phase 269: 구매한 품목이 있으면 화면 아래에 `구매한 N개 냉장고에 넣기`를 고정한다(살 것이 많으면 목록 끝의
+    // 작은 버튼까지 내려야 했다). 낮은 화면이거나 키보드가 올라와 있으면 고정하지 않는다(목록 자리를 남김)
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val pinMoveBar = ShoppingMoveBar.shouldPin(
+        screenHeightDp = LocalConfiguration.current.screenHeightDp,
+        purchasedCount = purchasedItems.size,
+        keyboardVisible = imeVisible,
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -738,7 +759,7 @@ fun ShoppingListScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "체크 ${pendingSyncCount}건을 기기에 저장했어요. 연결되면 자동으로 반영됩니다.",
+                            text = "체크 ${pendingSyncCount}건을 기기에 저장했어요. 연결되면 자동으로 반영돼요.",
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextPrimary,
                             modifier = Modifier.weight(1f),
@@ -913,13 +934,7 @@ fun ShoppingListScreen(
                     // Phase 113: 장소가 없어도 버튼은 보이고, 누르면 장소를 먼저 추가하라고 안내한다
                     Box {
                         TextButton(
-                            onClick = {
-                                if (MoveToInventoryEntry.canOpenSheet(flatLocations.size)) {
-                                    moveSnapshotRaw = MoveSheetStateCodec.encodeIds(MoveToInventorySnapshot.take(purchasedItems))
-                                } else {
-                                    showNoLocationNotice = true
-                                }
-                            },
+                            onClick = openMoveSheet,
                             enabled = !isMovingToInventory,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
@@ -959,6 +974,36 @@ fun ShoppingListScreen(
         }
     }
     }
+        // Phase 269: 아래 고정 버튼 — 목록(weight 1) 아래라 마지막 행을 가리지 않는다
+        if (pinMoveBar) {
+            Surface(color = FreshKitchenColors.SurfaceWhite, shadowElevation = 6.dp) {
+                Button(
+                    onClick = openMoveSheet,
+                    enabled = !isMovingToInventory,
+                    shape = FreshKitchenShapes.Control,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FreshKitchenColors.Primary,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .heightIn(min = 50.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Kitchen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = ShoppingMoveBar.label(purchasedItems.size),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
     }
 
     if (moveSnapshotIds != null && itemsToMove.isNotEmpty() && flatLocations.isNotEmpty()) {
@@ -1234,12 +1279,15 @@ private fun ShoppingChecklistRow(
                 style = MaterialTheme.typography.titleSmall,
                 color = if (purchased) FreshKitchenColors.TextMuted else FreshKitchenColors.TextPrimary,
                 textDecoration = if (purchased) TextDecoration.LineThrough else TextDecoration.None,
-                maxLines = 1,
+                // Phase 269: 큰 글씨에서는 이름을 두 줄까지(한 줄이면 서너 글자에서 잘렸다)
+                maxLines = ShoppingStackedRow.nameMaxLines(stackedRow),
                 overflow = TextOverflow.Ellipsis,
             )
+            // Phase 269: 큰 글씨에서는 메모(`된장찌개용 · 200g`)를 분류와 한 줄에 넣지 않고 따로 한 줄로 둔다
+            val memoOwnLine = ShoppingStackedRow.memoOnOwnLine(stackedRow, item.memo)
             val subtitle = buildString {
                 append(categoryVisual.label)
-                if (!item.memo.isNullOrBlank()) {
+                if (!item.memo.isNullOrBlank() && !memoOwnLine) {
                     append(" · ")
                     append(item.memo)
                 }
@@ -1257,6 +1305,15 @@ private fun ShoppingChecklistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (memoOwnLine) {
+                Text(
+                    text = item.memo.orEmpty().trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             // Phase 130: 큰 글꼴(1.3배 이상)에서는 수량 칩을 이름 아래 줄로
             if (stackedRow) {
                 ShoppingQuantityChip(formattedQty)
@@ -1271,27 +1328,42 @@ private fun ShoppingChecklistRow(
         }
 
         // Phase 92: 터치 영역 48dp
-        IconButton(
-            onClick = { onEdit(item.id) },
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Edit,
-                contentDescription = "${item.name} 수정",
-                tint = FreshKitchenColors.TextMuted,
-                modifier = Modifier.size(17.dp),
-            )
+        val editButton: @Composable () -> Unit = {
+            IconButton(
+                onClick = { onEdit(item.id) },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = "${item.name} 수정",
+                    tint = FreshKitchenColors.TextMuted,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
         }
-        IconButton(
-            onClick = { onDelete(item.id) },
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.DeleteOutline,
-                contentDescription = "${item.name} 삭제",
-                tint = FreshKitchenColors.TextMuted,
-                modifier = Modifier.size(17.dp),
-            )
+        val deleteButton: @Composable () -> Unit = {
+            IconButton(
+                onClick = { onDelete(item.id) },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "${item.name} 삭제",
+                    tint = FreshKitchenColors.TextMuted,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        // Phase 269: 큰 글씨에서는 수정·삭제 버튼을 위아래로 놓아 이름 칸이 48dp 더 넓어진다
+        // (수정 창에는 삭제가 없어 행의 삭제 버튼은 남긴다 — 행은 이미 두 버튼 높이보다 크다)
+        if (stackedRow) {
+            Column {
+                editButton()
+                deleteButton()
+            }
+        } else {
+            editButton()
+            deleteButton()
         }
     }
 }

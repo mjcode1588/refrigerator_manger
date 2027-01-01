@@ -130,7 +130,7 @@ object AiItemImport {
         purchaseDate: LocalDate? = null,
     ): List<AiImportedItem> {
         val root = extractJson(text)
-            ?: throw AiItemImportException("JSON을 찾을 수 없습니다. AI의 답변 전체를 복사해 붙여 넣어 주세요.")
+            ?: throw AiItemImportException("JSON을 찾을 수 없어요. AI의 답변 전체를 복사해 붙여 넣어 주세요.")
         val elements: List<JsonElement> = when (root) {
             is JsonArray -> root
             is JsonObject -> when (val items = root["items"]) {
@@ -142,7 +142,7 @@ object AiItemImport {
         }
         val items = elements.mapNotNull { element -> (element as? JsonObject)?.let { toItem(it, today, purchaseDate) } }.take(MAX_ITEMS)
         if (items.isEmpty()) {
-            throw AiItemImportException("이름이 있는 품목을 찾지 못했습니다. AI의 답변을 다시 확인해 주세요.")
+            throw AiItemImportException("이름이 있는 품목을 찾지 못했어요. AI의 답변을 다시 확인해 주세요.")
         }
         return items
     }

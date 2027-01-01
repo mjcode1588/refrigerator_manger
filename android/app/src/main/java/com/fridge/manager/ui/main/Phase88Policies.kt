@@ -83,13 +83,13 @@ object LocationDeleteCopy {
         }
         // '장소'·'개'로 끝나 조사는 늘 '와'·'가'
         val what = (listOf("'$name' 장소") + parts).joinToString("와 ")
-        return "${what}가 삭제되고, 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요. 이 작업은 되돌릴 수 없습니다."
+        return "${what}가 삭제되고, 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요. 이 작업은 되돌릴 수 없어요."
     }
 
     fun strategyPrompt(childCount: Int, activeItemCount: Int, serverSaysNotEmpty: Boolean): String =
         if (serverSaysNotEmpty && childCount == 0 && activeItemCount == 0) {
             "그사이 이 장소에 하위 장소나 품목이 생겼어요. 삭제 방식을 선택해 주세요."
         } else {
-            "하위 구역 ${childCount}개, 보관 품목 ${activeItemCount}개가 있습니다. 삭제 방식을 선택해 주세요."
+            "하위 구역 ${childCount}개, 보관 품목 ${activeItemCount}개가 있어요. 삭제 방식을 선택해 주세요."
         }
 }

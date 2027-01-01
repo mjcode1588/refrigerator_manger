@@ -103,7 +103,7 @@ class Phase184PoliciesTest {
     @Test
     fun `shared recommendation message and finished pending id`() {
         assertEquals(SharedMenuRecommendation.MESSAGE, SharedMenuRecommendation.successMessage(true, 3))
-        assertEquals("오늘의 메뉴 3가지를 추천했습니다.", SharedMenuRecommendation.successMessage(false, 3))
+        assertEquals("오늘의 메뉴 3가지를 추천했어요.", SharedMenuRecommendation.successMessage(false, 3))
         val statuses = mapOf(5L to "SUCCEEDED", 6L to "RUNNING", 7L to "FAILED")
         assertEquals(5L, SharedMenuRecommendation.finishedPendingId(5L, statuses))
         assertEquals(7L, SharedMenuRecommendation.finishedPendingId(7L, statuses))

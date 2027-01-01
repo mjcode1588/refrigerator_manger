@@ -187,7 +187,7 @@ internal fun AiUsageDetailBottomSheet(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "무료 한도를 넘는 호출은 자동 차단돼요. 유료 과금이 발생하지 않도록 한도의 90%에서 멈춥니다.",
+                            text = "무료 한도를 넘는 호출은 자동 차단돼요. 유료 과금이 발생하지 않도록 한도의 90%에서 멈춰요.",
                             style = MaterialTheme.typography.bodySmall,
                             color = FreshKitchenColors.TextPrimary,
                         )
@@ -364,15 +364,18 @@ internal fun AiProviderPreferenceSelector(
     quotas: List<AiQuotaBucket>,
     enabled: Boolean,
     onSelect: (AiProviderPreference) -> Unit,
+    // Phase 269: 설정 시트(`AI 추천 방식`)에서는 시트 제목이 있어 이 줄을 숨긴다(`null`)
+    title: String? = "AI 엔진",
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            // Phase 265: 조건 창에 바로 보이는 줄이라 다른 조건처럼 짧은 이름으로
-            text = "AI 엔진",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = FreshKitchenColors.TextPrimary,
-        )
+        if (title != null) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = FreshKitchenColors.TextPrimary,
+            )
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),

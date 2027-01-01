@@ -163,9 +163,9 @@ data class ProfileSaveOutcome(val message: String?, val error: String?) {
                 (household as? ProfileStepResult.Failure)?.let { if (both) "냉장고 이름: ${it.message}" else it.message },
             )
             val successText = when {
-                nickOk && hhOk -> "닉네임과 냉장고 이름을 변경했습니다."
-                nickOk -> "닉네임을 변경했습니다."
-                hhOk -> "냉장고 이름을 변경했습니다."
+                nickOk && hhOk -> "닉네임과 냉장고 이름을 변경했어요."
+                nickOk -> "닉네임을 변경했어요."
+                hhOk -> "냉장고 이름을 변경했어요."
                 else -> null
             }
             if (failures.isEmpty()) return ProfileSaveOutcome(message = successText, error = null)

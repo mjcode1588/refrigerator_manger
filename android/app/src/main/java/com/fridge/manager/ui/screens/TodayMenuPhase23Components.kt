@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.MenuStageLabel
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -340,7 +341,7 @@ internal fun IngredientPickerBottomSheet(
             }
 
             Text(
-                text = "고른 재료를 주재료로 우선 활용해요. 선택하지 않으면 전체 재료를 임박순으로 사용합니다.",
+                text = "고른 재료를 주재료로 우선 활용해요. 선택하지 않으면 전체 재료를 임박순으로 사용해요.",
                 style = MaterialTheme.typography.bodySmall,
                 color = FreshKitchenColors.TextMuted,
             )
@@ -591,6 +592,12 @@ internal fun MenuGeneratingProgressCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = FreshKitchenColors.TextMuted,
                     )
+                    // Phase 269: 얼마나 기다리면 되는지 알려 준다
+                    Text(
+                        text = MenuStageLabel.USUAL_DURATION,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FreshKitchenColors.TextMuted,
+                    )
                 }
             }
 
@@ -607,7 +614,8 @@ internal fun MenuGeneratingProgressCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = stage?.takeIf { it.isNotBlank() } ?: "AI 추천 준비 중...",
+                        // Phase 269: 서버 단계 글(모델 이름·내부 용어)을 그대로 보이지 않고 쉬운 말로 바꿔 보여 준다
+                        text = MenuStageLabel.of(stage),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = FreshKitchenColors.Primary,
@@ -637,13 +645,7 @@ internal fun MenuGeneratingProgressCard(
                 SkeletonBar(widthFraction = 0.6f, height = 16)
                 SkeletonBar(widthFraction = 0.9f, height = 12)
                 SkeletonBar(widthFraction = 0.75f, height = 12)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(FreshKitchenShapes.Control)
-                        .background(FreshKitchenColors.SurfaceMuted),
-                )
+                // Phase 269: 화면을 크게 차지하던 16:9 빈 상자를 없앴다(작은 막대만 남긴다)
             }
         }
     }
@@ -798,7 +800,8 @@ internal fun FallbackNoticeBanner(notice: String, modifier: Modifier = Modifier)
             Spacer(Modifier.width(8.dp))
             Text(
                 text = notice,
-                style = MaterialTheme.typography.bodySmall,
+                // Phase 269: 대신 고른 메뉴 안내는 본문 크기로(작은 글씨라 지나치기 쉬웠다)
+                style = MaterialTheme.typography.bodyMedium,
                 color = FreshKitchenColors.TextPrimary,
                 // Phase 222: 안내가 뜨면 낭독기가 읽는다
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

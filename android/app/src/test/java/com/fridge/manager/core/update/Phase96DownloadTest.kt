@@ -100,7 +100,7 @@ class Phase96DownloadTest {
 
         val state = updater.state.value
         assertTrue(state is ApkDownloadState.Failed)
-        assertTrue((state as ApkDownloadState.Failed).reason.contains("높지 않습니다"))
+        assertTrue((state as ApkDownloadState.Failed).reason.contains("높지 않아요"))
         assertFalse(apkFile.exists())
     }
 

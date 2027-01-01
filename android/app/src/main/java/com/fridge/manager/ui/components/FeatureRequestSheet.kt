@@ -249,7 +249,7 @@ fun FeatureRequestBottomSheet(
                                     IconButton(
                                         onClick = { confirmDeleteId = item.id },
                                         enabled = item.id !in deletingIds,
-                                        modifier = Modifier.size(28.dp),
+                                        // Phase 269: 크기 지정(28dp)을 빼 기본 48dp 누름 영역을 쓴다(아이콘만 작게)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.DeleteOutline,
@@ -283,7 +283,7 @@ fun FeatureRequestBottomSheet(
             onDismissRequest = { confirmDeleteId = null },
             containerColor = FreshKitchenColors.SurfaceWhite,
             title = { Text("메모를 삭제할까요?") },
-            text = { Text("'${target.title}' 메모를 서버에서 지웁니다. 되돌릴 수 없어요.") },
+            text = { Text("'${target.title}' 메모를 서버에서 지워요. 되돌릴 수 없어요.") },
             confirmButton = {
                 Button(
                     onClick = {

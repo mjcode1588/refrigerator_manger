@@ -25,7 +25,7 @@ class NotificationHelper @Inject constructor(
             "유통기한·소비기한 임박 알림",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "유통기한이 임박하거나 만료된 식재료 알림을 표시합니다."
+            description = "유통기한이 임박하거나 만료된 식재료 알림을 표시해요."
         }
         manager.createNotificationChannel(channel)
     }

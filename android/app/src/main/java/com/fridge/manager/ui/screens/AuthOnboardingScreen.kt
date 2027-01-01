@@ -370,7 +370,7 @@ fun AuthOnboardingScreen(
                                     color = Color.White,
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("서버에 연결 중입니다...", style = MaterialTheme.typography.labelLarge)
+                                Text("서버에 연결 중이에요...", style = MaterialTheme.typography.labelLarge)
                             } else {
                                 Text("로그인", style = MaterialTheme.typography.labelLarge)
                                 Spacer(Modifier.width(6.dp))
@@ -499,7 +499,7 @@ fun AuthOnboardingScreen(
                                     color = Color.White,
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("서버에 연결 중입니다...", style = MaterialTheme.typography.labelLarge)
+                                Text("서버에 연결 중이에요...", style = MaterialTheme.typography.labelLarge)
                             } else {
                                 Text("우리집 계정 등록하기", style = MaterialTheme.typography.labelLarge)
                             }
@@ -565,7 +565,7 @@ fun AuthOnboardingScreen(
 
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "로그인 세션은 30일간 안전하게 암호화되어 유지됩니다.",
+                text = "로그인 세션은 30일간 안전하게 암호화되어 유지돼요.",
                 style = MaterialTheme.typography.bodySmall,
                 color = FreshKitchenColors.TextMuted,
                 textAlign = TextAlign.Center,

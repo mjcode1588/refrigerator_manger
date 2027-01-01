@@ -202,6 +202,7 @@ data class SavedMenuConditions(val householdId: Long, val defaults: MenuConditio
 object MenuGenerateGate {
     const val EMPTY_FRIDGE_TITLE = "냉장고에 재료를 먼저 등록해 주세요"
     const val EMPTY_FRIDGE_ACTION = "식재료 등록하러 가기"
+    const val APPLY_BASE_LABEL = "이 조건으로 추천받기"
 
     fun canGenerate(
         temporarilyDisabled: Boolean,
@@ -212,8 +213,7 @@ object MenuGenerateGate {
     ): Boolean = !temporarilyDisabled && !isGenerating && !dailyLimitReached && hasActiveProvider && activeItemCount > 0
 
     /** 조건 창 아래 버튼: `이 조건으로 추천받기 (오늘 N회 남음)`. 한도가 없으면 괄호를 붙이지 않는다. */
-    fun applyButtonLabel(dailyLimit: Int?, remainingToday: Int?): String {
-        val base = "이 조건으로 추천받기"
+    fun applyButtonLabel(dailyLimit: Int?, remainingToday: Int?, base: String = APPLY_BASE_LABEL): String {
         return if (dailyLimit != null && dailyLimit > 0 && remainingToday != null) {
             "$base (오늘 ${remainingToday.coerceAtLeast(0)}회 남음)"
         } else {

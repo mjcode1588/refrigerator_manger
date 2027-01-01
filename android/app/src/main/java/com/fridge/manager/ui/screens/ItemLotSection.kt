@@ -1,5 +1,6 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.ExpiryQuickChips
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -405,8 +406,8 @@ private fun LotDiscardDialog(
                     buildString {
                         append("${ConsumePresets.formatQuantity(lot.quantity)}$unit")
                         ItemLots.shortDate(lot.expiryDate)?.let { append(" · ~$it") }
-                        append(" 묶음을 폐기합니다.")
-                        if (isLast) append("\n마지막 묶음이라 품목도 폐기 처리됩니다.")
+                        append(" 묶음을 폐기해요.")
+                        if (isLast) append("\n마지막 묶음이라 품목도 폐기 처리돼요.")
                     },
                 )
                 LotDialogError(error)
@@ -952,7 +953,7 @@ private fun LotDateField(
 @Composable
 private fun QuickDateChips(today: LocalDate, onPick: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월").forEach { (days, label) ->
+        ExpiryQuickChips.OPTIONS.forEach { (days, label) ->
             FilterChip(
                 selected = false,
                 onClick = { onPick(today.plusDays(days).toString()) },

@@ -1,5 +1,9 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.AiEngineSetting
+import com.fridge.manager.domain.model.AiQuotaBucket
+import com.fridge.manager.domain.menu.AiProviderPreference
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import com.fridge.manager.ui.main.ActivityHistory
@@ -215,6 +219,10 @@ fun FamilyAndSettingsScreen(
     onOpenAvoidIngredients: () -> Unit = {},
     // Phase 156: `가족 구성원` 하위 화면 열기, 그 화면의 `초대 코드 만들기`가 요청한 초대 시트 열기
     onOpenMembers: () -> Unit = {},
+    // Phase 269: `AI 추천 방식` — 오늘 메뉴 조건 창에 있던 AI 엔진 선택(기기에 저장하는 값·요청 값은 그대로)
+    aiProviderPreference: AiProviderPreference = AiProviderPreference.AUTO,
+    aiQuotas: List<AiQuotaBucket> = emptyList(),
+    onAiProviderPreferenceChange: (AiProviderPreference) -> Unit = {},
     inviteSheetRequested: Boolean = false,
     onInviteSheetRequestConsumed: () -> Unit = {},
     // Phase 156: 비밀번호 바꾸기 시트(입력은 뷰모델 메모리 — 저장 상태에 넣지 않음)
@@ -244,6 +252,7 @@ fun FamilyAndSettingsScreen(
     var showActivitySheet by rememberSaveable { mutableStateOf(false) }
     var showDiagnosticSheet by rememberSaveable { mutableStateOf(false) }
     var showFeatureRequestSheet by rememberSaveable { mutableStateOf(false) }
+    var showAiEngineSheet by rememberSaveable { mutableStateOf(false) }
     // Phase 156: 구성원 화면의 `초대 코드 만들기` → 기존 초대 시트
     LaunchedEffect(inviteSheetRequested) {
         if (inviteSheetRequested) {
@@ -457,6 +466,13 @@ fun FamilyAndSettingsScreen(
                         },
                         onClick = onOpenAvoidIngredients,
                     ),
+                    // Phase 269: AI 엔진 선택(조건 창에서 옮김)
+                    SettingsMenuRowData(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = AiEngineSetting.ROW_TITLE,
+                        meta = aiProviderPreference.label,
+                        onClick = { showAiEngineSheet = true },
+                    ),
                 ),
             )
         }
@@ -544,6 +560,55 @@ fun FamilyAndSettingsScreen(
     }
 
     // --- Sub-Sheets ---
+
+    // Phase 269: `AI 추천 방식` — 고르면 바로 저장된다(조건 창에 있을 때와 같음)
+    if (showAiEngineSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAiEngineSheet = false },
+            sheetState = sheetState,
+            containerColor = FreshKitchenColors.SurfaceWhite,
+            shape = FreshKitchenShapes.Sheet,
+            dragHandle = { FreshSheetDragHandle() },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = AiEngineSetting.ROW_TITLE,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FreshKitchenColors.TextPrimary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = AiEngineSetting.SHEET_HINT,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FreshKitchenColors.TextSecondary,
+                )
+                AiProviderPreferenceSelector(
+                    selected = aiProviderPreference,
+                    quotas = aiQuotas,
+                    enabled = true,
+                    onSelect = onAiProviderPreferenceChange,
+                    title = null,
+                )
+                OutlinedButton(
+                    onClick = { showAiEngineSheet = false },
+                    shape = FreshKitchenShapes.Control,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(AiEngineSetting.CLOSE_LABEL)
+                }
+            }
+        }
+    }
 
     if (passwordChange.isOpen) {
         PasswordChangeBottomSheet(
@@ -743,7 +808,7 @@ fun FamilyAndSettingsScreen(
                                     onClick = {
                                         // Phase 121: 민감 클립으로 복사(Android 13+ 복사 미리보기에서 가림)
                                         if (copySensitiveText(context, SensitiveClipPolicy.INVITE_CODE_LABEL, code)) {
-                                            onCopiedMessage("초대 코드를 복사했습니다.")
+                                            onCopiedMessage("초대 코드를 복사했어요.")
                                         }
                                     },
                                 ) {
@@ -1117,7 +1182,7 @@ fun FamilyAndSettingsScreen(
             isSending = isSendingDiagnosticReport,
             onSendToServer = onSendDiagnosticReport,
             onClear = onClearDiagnosticLogs,
-            onCopied = { onCopiedMessage("진단 로그를 클립보드에 복사했습니다.") },
+            onCopied = { onCopiedMessage("진단 로그를 클립보드에 복사했어요.") },
             onDismiss = { showDiagnosticSheet = false },
         )
     }

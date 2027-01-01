@@ -533,7 +533,8 @@ fun ItemEditBottomSheet(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(3 to "+3일", 7 to "+7일", 14 to "+14일", 30 to "+30일").forEach { (days, label) ->
+                    // Phase 269: `+3일` → `3일 뒤`(오늘 + N일, 동작은 그대로)
+                    listOf(3 to "3일 뒤", 7 to "1주 뒤", 14 to "2주 뒤", 30 to "1개월 뒤").forEach { (days, label) ->
                         FilterChip(
                             selected = false,
                             onClick = {

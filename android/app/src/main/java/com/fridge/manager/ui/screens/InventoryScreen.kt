@@ -1952,7 +1952,7 @@ private fun formatQuantity(quantity: Double): String = ConsumePresets.formatQuan
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FoodItemDetailSheetContent(
+internal fun FoodItemDetailSheetContent(
     item: FoodItem,
     categories: List<HouseholdCategory>,
     onDismiss: () -> Unit,
@@ -2024,8 +2024,12 @@ private fun FoodItemDetailSheetContent(
         item.locationPath.split(">").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
+    // Phase 269: 내용만 스크롤하고 `폐기`·`다 먹었어요`는 아래에 고정한다(묶음·기록이 길면 끝까지 내려야 했다 —
+    // 품목 수정 창(Phase 254)과 같은 방식)
+    Column(modifier = Modifier.fillMaxWidth()) {
     Column(
         modifier = Modifier
+            .weight(1f, fill = false)
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp),
@@ -2553,7 +2557,7 @@ private fun FoodItemDetailSheetContent(
                     color = FreshKitchenColors.SurfaceWhite,
                 ) {
                     Text(
-                        text = item.memo?.takeIf { it.isNotBlank() } ?: "등록된 메모가 없습니다.",
+                        text = item.memo?.takeIf { it.isNotBlank() } ?: "등록된 메모가 없어요.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (item.memo.isNullOrBlank()) {
                             FreshKitchenColors.TextMuted
@@ -2646,11 +2650,13 @@ private fun FoodItemDetailSheetContent(
             )
         }
 
-        // 5. Bottom Action Bar (Discard / Consume Complete)
+    }
+
+        // 5. Bottom Action Bar (Discard / Consume Complete) — Phase 269: 스크롤 구역 밖(아래 고정)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 20.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
@@ -3002,7 +3008,7 @@ internal fun PartialConsumeInlineCard(
                 ) {
                     Text(
                         text = if (effectiveRemaining <= 0.0) {
-                            "다 먹음으로 처리됩니다"
+                            "다 먹음으로 처리돼요"
                         } else if (effectiveConsumed <= 0.0) {
                             "먹은 양을 고르거나 입력해 주세요 (현재 ${formatQuantityValue(effectiveRemaining)} $unit, 100%)"
                         } else {

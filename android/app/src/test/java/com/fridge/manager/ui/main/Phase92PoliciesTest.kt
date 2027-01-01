@@ -42,9 +42,9 @@ class Phase92PoliciesTest {
     @Test
     fun `수정 저장은 성공했을 때만 시트를 닫고 실패하면 문구를 남긴다`() {
         assertEquals(ItemEditSaveOutcome(closeSheet = true, errorText = null), ItemEditSaveOutcome.of(null))
-        val failed = ItemEditSaveOutcome.of("품목 수정에 실패했습니다.")
+        val failed = ItemEditSaveOutcome.of("품목 수정에 실패했어요.")
         assertFalse(failed.closeSheet)
-        assertEquals("품목 수정에 실패했습니다.", failed.errorText)
+        assertEquals("품목 수정에 실패했어요.", failed.errorText)
     }
 
     // ── 장보기 수정 범위 ──

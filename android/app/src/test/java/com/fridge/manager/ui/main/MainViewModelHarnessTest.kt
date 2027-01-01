@@ -237,7 +237,7 @@ class MainViewModelHarnessTest {
             release.countDown()
         }
         h.awaitUntil(what = "first consume done") {
-            vm.message.value == "먹고 남은 양을 기록했습니다." && noItemActionInFlight()
+            vm.message.value == "먹고 남은 양을 기록했어요." && noItemActionInFlight()
         }
         assertEquals("진행 중에 누른 것은 보내지 않는다", 1, consumeRequests().size)
 
@@ -303,6 +303,56 @@ class MainViewModelHarnessTest {
         }
     }
 
+    // ---- Phase 269: 메뉴 평가·요리 기록 뒤 동작이 붙은 알림 ----
+
+    @Test
+    fun dislikeShowsRegeneratePromptAndCookedRecordAsksTaste() {
+        val feedbackPath = "/households/1/menu-recommendations/9/menus/1/feedback"
+        val cookedPath = "/households/1/menu-recommendations/9/menus/1/cooked"
+        val ref = CookedMenuRef(9, 1)
+        h.route("PUT", feedbackPath) { req ->
+            val rating = Json.parseToJsonElement(req.body).jsonObject["rating"]?.jsonPrimitive?.content
+            h.json("""{"menu_title":"김치찌개","rating":"$rating"}""")
+        }
+        h.route("POST", cookedPath) {
+            h.json("""{"id":3,"household_id":1,"recommendation_id":9,"menu_index":1,"menu_title":"김치찌개"}""")
+        }
+
+        // 별로예요 → `다음 추천부터 덜 보여 드릴게요` + `다시 추천받기`(일반 알림으로는 띄우지 않는다)
+        assertTrue(h.onMain { vm.rateMenu(ref, null, com.fridge.manager.domain.model.MenuRating.DISLIKE) })
+        h.awaitUntil(what = "dislike prompt") { vm.menuFollowUpPrompt.value != null }
+        val dislike = vm.menuFollowUpPrompt.value!!
+        assertEquals(MenuFeedbackPolicy.DISLIKE_MESSAGE, dislike.message)
+        assertEquals("다시 추천받기", dislike.actionLabel)
+        assertEquals(MenuFollowUpAction.Regenerate, dislike.action)
+        assertNull(vm.message.value)
+        h.onMain { vm.clearMenuFollowUpPrompt(dislike.id) }
+        assertNull(vm.menuFollowUpPrompt.value)
+
+        // 요리 기록만 → `요리 기록을 남겼어요. 맛은 어땠나요?` + `좋아요`(그 메뉴)
+        assertTrue(h.onMain { vm.recordCookedOnly(ref) })
+        h.awaitUntil(what = "cooked prompt") { vm.menuFollowUpPrompt.value != null }
+        val cooked = vm.menuFollowUpPrompt.value!!
+        assertEquals("요리 기록을 남겼어요. 맛은 어땠나요?", cooked.message)
+        assertEquals("좋아요", cooked.actionLabel)
+        assertEquals(MenuFollowUpAction.Like(ref), cooked.action)
+        h.onMain { vm.clearMenuFollowUpPrompt(cooked.id) }
+
+        // `좋아요`를 누르면 그 메뉴가 좋아요로 저장되고, 좋아요에는 알림이 없다
+        assertTrue(h.onMain { vm.rateMenu(ref, null, com.fridge.manager.domain.model.MenuRating.LIKE) })
+        h.awaitUntil(what = "like saved") {
+            h.requests("PUT", feedbackPath).size == 2 &&
+                vm.menuFeedback.value[ref]?.rating == com.fridge.manager.domain.model.MenuRating.LIKE
+        }
+        assertNull(vm.menuFollowUpPrompt.value)
+
+        // 이미 좋아요한 메뉴는 다시 묻지 않고 지금까지의 알림만 보인다
+        h.awaitUntil(what = "cooked idle") { !vm.isApplyingCookedUsage.value }
+        assertTrue(h.onMain { vm.recordCookedOnly(ref) })
+        h.awaitUntil(what = "plain cooked message") { vm.message.value == CookedRecordOnly.SUCCESS_MESSAGE }
+        assertNull(vm.menuFollowUpPrompt.value)
+    }
+
     // ---- e. 최근 다 먹은 것: 잦은 요청 막기 + 품목이 바뀌면 다시 받기 ----
 
     @Test
@@ -322,7 +372,7 @@ class MainViewModelHarnessTest {
 
         // 품목을 소비한 뒤에는 다음에 열 때 다시 받는다
         h.onMain { vm.consumeItem(5, amount = 1.0) }
-        h.awaitUntil(what = "consume done") { vm.message.value == "먹고 남은 양을 기록했습니다." && noItemActionInFlight() }
+        h.awaitUntil(what = "consume done") { vm.message.value == "먹고 남은 양을 기록했어요." && noItemActionInFlight() }
         assertEquals("소비만으로는 받지 않는다(다음에 열 때)", 1, recentlyConsumedRequests().size)
         h.onMain { vm.loadRecentlyConsumed() }
         h.awaitUntil(what = "reload after consume") { recentlyConsumedRequests().size == 2 }

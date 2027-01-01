@@ -353,7 +353,7 @@ fun CategoryManagementBottomSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "이 카테고리에 속한 재고·장보기 품목은 선택한 카테고리로 자동 이동됩니다.",
+                        text = "이 카테고리에 속한 재고·장보기 품목은 선택한 카테고리로 자동 이동돼요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FreshKitchenColors.TextSecondary,
                     )

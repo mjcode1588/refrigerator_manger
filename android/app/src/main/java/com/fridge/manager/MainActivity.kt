@@ -1,5 +1,6 @@
 package com.fridge.manager
 
+import androidx.compose.runtime.mutableLongStateOf
 import com.fridge.manager.ui.main.ActivityHistory
 import android.Manifest
 import android.content.Intent
@@ -100,6 +101,8 @@ import com.fridge.manager.ui.components.ConnectionStatusBanner
 import com.fridge.manager.ui.main.OfflineWriteGuard
 import com.fridge.manager.ui.main.RetryPrompt
 import com.fridge.manager.ui.main.ShoppingShortcutPrompt
+import com.fridge.manager.ui.main.MenuFollowUpAction
+import com.fridge.manager.domain.model.MenuRating
 import com.fridge.manager.ui.main.FinishedSnackbarText
 import com.fridge.manager.ui.main.UndoFinishPolicy
 import com.fridge.manager.ui.main.UndoSnackbarTimeout
@@ -279,6 +282,8 @@ class MainActivity : ComponentActivity() {
                 val retryPrompt by vm.retryPrompt.collectAsStateWithLifecycle()
                 // Phase 143: 부족 재료를 담은 뒤 `장보기 보기`, 가구별로 저장한 추천 조건
                 val shoppingShortcutPrompt by vm.shoppingShortcutPrompt.collectAsStateWithLifecycle()
+                // Phase 269: 동작이 붙은 메뉴 알림(`다시 추천받기`·`좋아요`)
+                val menuFollowUpPrompt by vm.menuFollowUpPrompt.collectAsStateWithLifecycle()
                 val savedMenuConditions by vm.savedMenuConditions.collectAsStateWithLifecycle()
                 // Phase 117: 묶음별 진행 중 표시(남은 양 기록·개봉·수정·폐기 버튼을 막음)
                 val inFlightLotActions by vm.inFlightLotActions.collectAsStateWithLifecycle()
@@ -364,6 +369,28 @@ class MainActivity : ComponentActivity() {
                         )
                         if (result == SnackbarResult.ActionPerformed) selectedTab = TAB_SHOPPING
                         vm.clearShoppingShortcutPrompt(prompt.id)
+                    }
+                }
+
+                // Phase 269: `별로예요` 뒤 `다시 추천받기`(오늘 메뉴 탭에서 지금 조건으로), 요리 기록 뒤 `좋아요`
+                var menuRegenerateRequest by remember { mutableLongStateOf(0L) }
+                LaunchedEffect(menuFollowUpPrompt) {
+                    menuFollowUpPrompt?.let { prompt ->
+                        val result = snackbarHostState.showSnackbar(
+                            message = prompt.message,
+                            actionLabel = prompt.actionLabel,
+                            duration = SnackbarDuration.Long,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            when (val action = prompt.action) {
+                                MenuFollowUpAction.Regenerate -> {
+                                    selectedTab = TAB_MENU
+                                    menuRegenerateRequest = prompt.id
+                                }
+                                is MenuFollowUpAction.Like -> vm.rateMenu(action.ref, null, MenuRating.LIKE)
+                            }
+                        }
+                        vm.clearMenuFollowUpPrompt(prompt.id)
                     }
                 }
 
@@ -492,7 +519,7 @@ class MainActivity : ComponentActivity() {
                                         is ApkDownloadState.PermissionRequired -> {
                                             Spacer(Modifier.height(12.dp))
                                             Text(
-                                                text = "다운로드가 완료되었습니다. 최초 1회 '이 출처 허용'을 켜시면 바로 설치할 수 있습니다.",
+                                                text = "다운로드가 완료됐어요. 최초 1회 '이 출처 허용'을 켜시면 바로 설치할 수 있어요.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = FreshKitchenColors.TodayText,
                                             )
@@ -500,7 +527,7 @@ class MainActivity : ComponentActivity() {
                                         is ApkDownloadState.ReadyToInstall -> {
                                             Spacer(Modifier.height(12.dp))
                                             Text(
-                                                text = "다운로드가 완료되었습니다. 설치 팝업이 뜨지 않으면 아래 버튼을 눌러주세요.",
+                                                text = "다운로드가 완료됐어요. 설치 팝업이 뜨지 않으면 아래 버튼을 눌러주세요.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = FreshKitchenColors.SafeText,
                                             )
@@ -1223,6 +1250,10 @@ class MainActivity : ComponentActivity() {
                                             onRateMenu = { ref, current, tapped -> vm.rateMenu(ref, current, tapped) },
                                             avoidIngredientCount = avoidIngredientCount,
                                             onOpenAvoidIngredients = { showAvoidIngredients = true },
+                                            regenerateRequest = menuRegenerateRequest,
+                                            onRegenerateRequestConsumed = { handled ->
+                                                if (menuRegenerateRequest == handled) menuRegenerateRequest = 0L
+                                            },
                                         )
                                         else -> FamilyAndSettingsScreen(
                                             nickname = nickname,
@@ -1285,6 +1316,11 @@ class MainActivity : ComponentActivity() {
                                             avoidIngredientCount = avoidIngredientCount,
                                             onOpenAvoidIngredients = { showAvoidIngredients = true },
                                             onOpenMembers = { membersScreenFor = householdId },
+                                            // Phase 269: `AI 추천 방식`(조건 창에서 옮긴 AI 엔진 선택 — 저장 위치는 그대로)
+                                            aiProviderPreference = aiProviderPreference,
+                                            aiQuotas = aiUsage?.quotas?.takeIf { it.isNotEmpty() }
+                                                ?: aiMenuStatus?.quotas.orEmpty(),
+                                            onAiProviderPreferenceChange = vm::setProviderPreference,
                                             inviteSheetRequested = inviteSheetRequested,
                                             onInviteSheetRequestConsumed = { inviteSheetRequested = false },
                                             passwordChange = passwordChangeState,

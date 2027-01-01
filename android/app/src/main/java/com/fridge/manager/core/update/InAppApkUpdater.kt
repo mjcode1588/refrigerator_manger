@@ -69,18 +69,18 @@ internal class AndroidApkArchiveVerifier(
         return runCatching {
             val pm = context.packageManager
             val archiveInfo = readPackageArchiveInfo(pm, apkFile)
-                ?: throw SecurityException("다운로드된 APK 패키지 정보를 읽을 수 없습니다.")
+                ?: throw SecurityException("다운로드된 APK 패키지 정보를 읽을 수 없어요.")
             if (archiveInfo.packageName != context.packageName) {
-                throw SecurityException("업데이트 APK의 패키지 이름이 일치하지 않습니다.")
+                throw SecurityException("업데이트 APK의 패키지 이름이 일치하지 않아요.")
             }
 
             val installedInfo = readInstalledPackageInfo(pm, context.packageName)
-                ?: throw SecurityException("현재 설치된 앱의 서명 정보를 확인할 수 없습니다.")
+                ?: throw SecurityException("현재 설치된 앱의 서명 정보를 확인할 수 없어요.")
 
             val archiveSigners = extractSignerDigests(archiveInfo)
             val installedSigners = extractSignerDigests(installedInfo)
             if (archiveSigners.isEmpty() || installedSigners.isEmpty() || archiveSigners != installedSigners) {
-                throw SecurityException("업데이트 APK의 서명 인증서가 현재 앱과 일치하지 않습니다.")
+                throw SecurityException("업데이트 APK의 서명 인증서가 현재 앱과 일치하지 않아요.")
             }
             archiveVersionCode(archiveInfo)
         }
@@ -250,14 +250,14 @@ class InAppApkUpdater internal constructor(
         val normalizedSha = expectedSha256?.trim()?.lowercase(Locale.US)
         if (normalizedSha == null || !SHA256_REGEX.matches(normalizedSha)) {
             _state.value = ApkDownloadState.Failed(
-                "업데이트 파일의 무결성 정보(SHA-256)가 없어 설치를 진행할 수 없습니다.",
+                "업데이트 파일의 무결성 정보(SHA-256)가 없어 설치를 진행할 수 없어요.",
             )
             return
         }
 
         val parsedUrl = downloadUrl.trim().toHttpUrlOrNull()
         if (parsedUrl == null || (!allowHttpForTesting && parsedUrl.scheme != "https")) {
-            _state.value = ApkDownloadState.Failed("안전한 HTTPS 다운로드 주소가 아닙니다.")
+            _state.value = ApkDownloadState.Failed("안전한 HTTPS 다운로드 주소가 아니에요.")
             return
         }
         val origin = allowedOrigin
@@ -266,11 +266,11 @@ class InAppApkUpdater internal constructor(
             !parsedUrl.host.equals(origin.host, ignoreCase = true) ||
             parsedUrl.port != origin.port
         ) {
-            _state.value = ApkDownloadState.Failed("허용되지 않은 다운로드 호스트입니다.")
+            _state.value = ApkDownloadState.Failed("허용되지 않은 다운로드 호스트예요.")
             return
         }
         if (!parsedUrl.encodedPath.startsWith(ALLOWED_RELEASE_PATH_PREFIX)) {
-            _state.value = ApkDownloadState.Failed("허용되지 않은 업데이트 경로입니다.")
+            _state.value = ApkDownloadState.Failed("허용되지 않은 업데이트 경로예요.")
             return
         }
 
@@ -317,7 +317,7 @@ class InAppApkUpdater internal constructor(
                         firstResponse.close()
                         val refreshed = refreshAccessToken(accessToken)
                             ?: throw IllegalStateException(
-                                "로그인 정보가 만료되어 다운로드할 수 없습니다. 다시 로그인한 뒤 시도해 주세요. (HTTP 401)",
+                                "로그인 정보가 만료되어 다운로드할 수 없어요. 다시 로그인한 뒤 시도해 주세요. (HTTP 401)",
                             )
                         firstResponse = execute(refreshed)
                     }
@@ -325,15 +325,15 @@ class InAppApkUpdater internal constructor(
                     val digest = MessageDigest.getInstance("SHA-256")
                     firstResponse.use { response ->
                         if (response.isRedirect) {
-                            throw SecurityException("업데이트 다운로드 리다이렉트는 허용되지 않습니다.")
+                            throw SecurityException("업데이트 다운로드 리다이렉트는 허용되지 않아요.")
                         }
                         if (!response.isSuccessful) {
                             throw IllegalStateException("APK 다운로드 실패 (HTTP ${response.code})")
                         }
-                        val body = response.body ?: throw IllegalStateException("다운로드 응답이 비어 있습니다.")
+                        val body = response.body ?: throw IllegalStateException("다운로드 응답이 비어 있어요.")
                         val contentLength = body.contentLength()
                         if (contentLength > maxApkBytes) {
-                            throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했습니다.")
+                            throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했어요.")
                         }
                         val totalBytes = contentLength.takeIf { it > 0L }
                         val totalMbStr = totalBytes?.let { formatMb(it) }
@@ -351,7 +351,7 @@ class InAppApkUpdater internal constructor(
                                     if (read == -1) break
                                     downloaded += read
                                     if (downloaded > maxApkBytes) {
-                                        throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했습니다.")
+                                        throw IllegalStateException("APK 파일 크기가 허용 상한을 초과했어요.")
                                     }
                                     digest.update(buffer, 0, read)
                                     output.write(buffer, 0, read)
@@ -377,18 +377,18 @@ class InAppApkUpdater internal constructor(
                         }
                     }
                     if (!target.exists() || target.length() <= 0L) {
-                        throw IllegalStateException("다운로드된 APK 파일이 비어 있습니다.")
+                        throw IllegalStateException("다운로드된 APK 파일이 비어 있어요.")
                     }
 
                     val actualHashBytes = digest.digest()
                     if (!MessageDigest.isEqual(actualHashBytes, expectedHashBytes)) {
                         target.delete()
-                        throw SecurityException("다운로드된 APK 무결성(SHA-256) 검증에 실패했습니다.")
+                        throw SecurityException("다운로드된 APK 무결성(SHA-256) 검증에 실패했어요.")
                     }
 
                     val archiveVersionCode = archiveVerifier.verify(target).getOrElse { err ->
                         target.delete()
-                        throw SecurityException(err.message ?: "APK 서명 또는 패키지 검증에 실패했습니다.", err)
+                        throw SecurityException(err.message ?: "APK 서명 또는 패키지 검증에 실패했어요.", err)
                     }
                     // Phase 96: 안내된 버전과 같고 지금보다 높은 APK 만 설치로 넘긴다
                     ApkVersionCheck.rejectReason(archiveVersionCode, expectedVersionCode, currentVersionCode)?.let { reason ->
@@ -415,10 +415,10 @@ class InAppApkUpdater internal constructor(
             if (!currentCoroutineContext().isActive) {
                 // Phase 96: 취소로 요청을 끊어 생긴 입출력 오류는 실패가 아니라 취소로 처리한다
                 _state.value = ApkDownloadState.Idle
-                throw CancellationException("APK 다운로드가 취소되었습니다.").apply { initCause(err) }
+                throw CancellationException("APK 다운로드가 취소됐어요.").apply { initCause(err) }
             }
             _state.value = ApkDownloadState.Failed(
-                err.message?.takeIf { it.isNotBlank() } ?: "APK 다운로드 중 오류가 발생했습니다.",
+                err.message?.takeIf { it.isNotBlank() } ?: "APK 다운로드 중 오류가 발생했어요.",
             )
         }
     }

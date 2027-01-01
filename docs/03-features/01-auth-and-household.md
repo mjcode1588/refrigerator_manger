@@ -135,6 +135,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 269: 전체 탭 설정에 `AI 추천 방식`(AI 엔진 선택) 추가 | `FamilyAndSettingsScreen.kt` |
 | 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |
 | 2027-01-01 | Phase 264: 가구의 동네·단골 마트 값은 저장하지 않고 응답에 `null`, 저장돼 있던 값은 배포 때 정리 | `server/src/routes/households.rs`, `server/src/admin_scrub.rs` |
 | 2027-01-01 | Phase 261: 앱에서 `동네 · 단골 마트` 설정 제거(사용자 요청). 앱은 `location-settings` API 를 부르지 않음 | `FamilyAndSettingsScreen.kt`, `MainViewModel.kt` |

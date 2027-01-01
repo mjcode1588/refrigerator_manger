@@ -59,7 +59,7 @@ class Phase96PoliciesTest {
         assertTrue(mismatch!!.contains("안내된 버전"))
 
         val notHigher = ApkVersionCheck.rejectReason(archiveVersionCode = 5, expectedVersionCode = 5, currentVersionCode = 5)
-        assertTrue(notHigher!!.contains("높지 않습니다"))
+        assertTrue(notHigher!!.contains("높지 않아요"))
 
         assertNotNull(ApkVersionCheck.rejectReason(archiveVersionCode = null, expectedVersionCode = 9, currentVersionCode = 5))
     }

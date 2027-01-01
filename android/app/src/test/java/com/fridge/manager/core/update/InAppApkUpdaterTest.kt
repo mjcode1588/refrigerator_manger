@@ -228,7 +228,7 @@ class InAppApkUpdaterTest {
             tokenStore = FakeTokenStore(),
             allowedOrigin = server.url("/"),
             archiveVerifier = FakeArchiveVerifier(
-                Result.failure(SecurityException("업데이트 APK의 서명 인증서가 현재 앱과 일치하지 않습니다.")),
+                Result.failure(SecurityException("업데이트 APK의 서명 인증서가 현재 앱과 일치하지 않아요.")),
             ),
             cacheDirProvider = { tempCacheDir },
             canRequestInstallsProvider = { true },

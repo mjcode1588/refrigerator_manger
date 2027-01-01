@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.screens
 
+import com.fridge.manager.ui.main.AddLotEntryPolicy
+import com.fridge.manager.ui.main.ExpiryQuickChips
 import androidx.compose.runtime.mutableIntStateOf
 import com.fridge.manager.ui.main.AfterRegisterNavigation
 import com.fridge.manager.ui.main.AiDataNotice
@@ -386,9 +388,9 @@ private class DraftField<T>(private val get: () -> T, private val set: (T) -> Un
 }
 
 private enum class PhotoScanMode(val label: String, val hint: String) {
-    INGREDIENT("식재료 사진", "실물 식재료를 찍어 2단계 WebP(1280px/400px)로 저장합니다."),
-    RECEIPT("영수증", "영수증을 촬영해 구매 내역 참고용 이미지로 함께 보관합니다."),
-    BARCODE("바코드", "상품 바코드 라벨을 촬영해 품목 이미지로 첨부합니다."),
+    INGREDIENT("식재료 사진", "식재료 사진을 찍어 함께 저장해요."),
+    RECEIPT("영수증", "영수증을 찍어 구매 내역 참고용으로 함께 보관해요."),
+    BARCODE("바코드", "상품 바코드 라벨을 찍어 품목 사진으로 붙여요."),
 }
 
 @Composable
@@ -586,6 +588,101 @@ private fun AddItemForm(
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Phase 269: 품목명과 자주 등록한 품목을 맨 위에 둔다(가장 많이 쓰는 칸 — 예전에는 AI 등록·사진 구역 아래라
+            // 큰 글씨에서는 내려야 보였다). AI 등록·사진 구역은 그 아래로 내렸다
+            // Item Name
+            Column(
+                // Phase 254: 이어서 등록할 때 이 칸으로 내리려고 폼 안에서의 위치를 기억한다
+                modifier = Modifier.onGloballyPositioned { nameBlockTopPx = it.positionInParent().y.toInt() },
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "품목명 *",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                    // Phase 130: 화면 구역 제목
+                    modifier = Modifier.semantics { heading() },
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(FreshKitchenColors.SurfaceMuted)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (name.isEmpty()) {
+                            Text(
+                                text = "예: 서울우유 1L, 대파 1단",
+                                color = FreshKitchenColors.TextMuted,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = FreshKitchenColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            cursorBrush = SolidColor(FreshKitchenColors.Primary),
+                            // Phase 130: 입력 후에도 `편집 상자`가 아니라 칸 이름으로 읽힌다
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(nameFocusRequester)
+                                .semantics { contentDescription = InputFieldLabels.ITEM_NAME },
+                        )
+                    }
+                    if (name.isNotEmpty()) {
+                        // Phase 130: 버튼 크기를 줄이지 않고(48dp 누름 영역) 아이콘만 작게, offset으로 아이콘 위치 유지
+                        IconButton(onClick = { name = "" }, modifier = Modifier.offset(x = 11.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cancel,
+                                contentDescription = "지우기",
+                                tint = FreshKitchenColors.TextMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Phase 38: 이름이 기존 품목과 같으면 묶음으로 합치기 안내 (명세 5.3)
+                if (sameItem != null) {
+                    SameItemMergeCard(
+                        target = sameItem,
+                        enabled = !draft.isSubmitting && !isCompressingPhoto,
+                        onMerge = {
+                            // Phase 133: 지난 날짜가 있으면 먼저 확인
+                            when (
+                                val decision = SubmitPastDateConfirm.decide(draft.lotRows, expiryType, draft.todayKst)
+                            ) {
+                                SubmitPastDateConfirm.Decision.Proceed -> mergeNow()
+                                is SubmitPastDateConfirm.Decision.Confirm -> {
+                                    pastDateConfirmForMerge = true
+                                    pastDateConfirmDate = decision.date
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+
+            // Phase 144: 자주 등록한 품목 칩(누르면 이름·분류·장소·단위·수량을 지난번 값으로, 유통기한·사진은 그대로)
+            if (frequentItems.isNotEmpty()) {
+                FrequentItemChipRow(
+                    items = frequentItems,
+                    enabled = !draft.isSubmitting,
+                    onPick = { item -> draft.applyFrequentItem(item, flatLocations.map { it.id }) },
+                )
+            }
+
             // Phase 28: AI 챗봇 사진 인식 결과(JSON) 붙여넣기
             AiItemImportSection(
                 draft = draft,
@@ -621,18 +718,7 @@ private fun AddItemForm(
                             // Phase 130: 화면 구역 제목
                             modifier = Modifier.semantics { heading() },
                         )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = FreshKitchenColors.PrimarySoft,
-                        ) {
-                            Text(
-                                text = "WebP 자동 압축",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = FreshKitchenColors.Primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
+                        // Phase 269: `WebP 자동 압축` 알약을 없앴다(쓰는 사람에게 필요 없는 말)
                     }
 
                     // Scan Mode Chips
@@ -766,7 +852,7 @@ private fun AddItemForm(
 
                     if (isCompressingPhoto) {
                         Text(
-                            text = "사진을 최적화(WebP 압축)하는 중...",
+                            text = "사진을 준비하고 있어요...",
                             style = MaterialTheme.typography.labelSmall,
                             color = FreshKitchenColors.Primary,
                             // Phase 222: 상태 문구를 화면 낭독기가 읽어 준다
@@ -815,11 +901,7 @@ private fun AddItemForm(
                                         fontWeight = FontWeight.Bold,
                                         color = FreshKitchenColors.Primary,
                                     )
-                                    Text(
-                                        text = "상세 ${(previewPhotos.detailBytes.size / 1024).coerceAtLeast(1)}KB · 썸네일 ${(previewPhotos.thumbBytes.size / 1024).coerceAtLeast(1)}KB (WebP)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = FreshKitchenColors.TextMuted,
-                                    )
+                                    // Phase 269: 용량·형식(`상세 NKB · 썸네일 NKB (WebP)`) 줄을 없앴다
                                 }
                                 IconButton(
                                     onClick = {
@@ -847,99 +929,6 @@ private fun AddItemForm(
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
-                }
-            }
-
-            // Phase 144: 자주 등록한 품목 칩(누르면 이름·분류·장소·단위·수량을 지난번 값으로, 유통기한·사진은 그대로)
-            if (frequentItems.isNotEmpty()) {
-                FrequentItemChipRow(
-                    items = frequentItems,
-                    enabled = !draft.isSubmitting,
-                    onPick = { item -> draft.applyFrequentItem(item, flatLocations.map { it.id }) },
-                )
-            }
-
-            // Item Name
-            Column(
-                // Phase 254: 이어서 등록할 때 이 칸으로 내리려고 폼 안에서의 위치를 기억한다
-                modifier = Modifier.onGloballyPositioned { nameBlockTopPx = it.positionInParent().y.toInt() },
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = "품목명 *",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = FreshKitchenColors.TextPrimary,
-                    // Phase 130: 화면 구역 제목
-                    modifier = Modifier.semantics { heading() },
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(FreshKitchenColors.SurfaceMuted)
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (name.isEmpty()) {
-                            Text(
-                                text = "예: 서울우유 1L, 대파 1단",
-                                color = FreshKitchenColors.TextMuted,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = FreshKitchenColors.TextPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            cursorBrush = SolidColor(FreshKitchenColors.Primary),
-                            // Phase 130: 입력 후에도 `편집 상자`가 아니라 칸 이름으로 읽힌다
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(nameFocusRequester)
-                                .semantics { contentDescription = InputFieldLabels.ITEM_NAME },
-                        )
-                    }
-                    if (name.isNotEmpty()) {
-                        // Phase 130: 버튼 크기를 줄이지 않고(48dp 누름 영역) 아이콘만 작게, offset으로 아이콘 위치 유지
-                        IconButton(onClick = { name = "" }, modifier = Modifier.offset(x = 11.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Cancel,
-                                contentDescription = "지우기",
-                                tint = FreshKitchenColors.TextMuted,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Phase 38: 이름이 기존 품목과 같으면 묶음으로 합치기 안내 (명세 5.3)
-                if (sameItem != null) {
-                    SameItemMergeCard(
-                        target = sameItem,
-                        enabled = !draft.isSubmitting && !isCompressingPhoto,
-                        onMerge = {
-                            // Phase 133: 지난 날짜가 있으면 먼저 확인
-                            when (
-                                val decision = SubmitPastDateConfirm.decide(draft.lotRows, expiryType, draft.todayKst)
-                            ) {
-                                SubmitPastDateConfirm.Decision.Proceed -> mergeNow()
-                                is SubmitPastDateConfirm.Decision.Confirm -> {
-                                    pastDateConfirmForMerge = true
-                                    pastDateConfirmDate = decision.date
-                                }
-                            }
-                        },
-                    )
                 }
             }
 
@@ -1499,7 +1488,8 @@ private fun LotRowsSection(
         )
         if (hasExpiry) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(3L to "+3일", 7L to "+1주", 30L to "+1개월").forEach { (days, label) ->
+                // Phase 269: `+3일`은 무엇에 더하는지 알기 어려워 `3일 뒤`(오늘 + N일, 동작은 그대로)
+                ExpiryQuickChips.OPTIONS.forEach { (days, label) ->
                     Surface(
                         onClick = { onExpiryDateChange(LocalDate.now(CalculateDDayUseCase.KST_ZONE).plusDays(days).toString()) },
                         shape = RoundedCornerShape(999.dp),
@@ -1551,7 +1541,8 @@ private fun LotRowsSection(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "유통기한 다른 병 추가",
+                        // Phase 269: `병`이 아닌 품목(봉지·팩)에도 맞게 `묶음`으로
+                        text = AddLotEntryPolicy.LABEL,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = FreshKitchenColors.Primary,

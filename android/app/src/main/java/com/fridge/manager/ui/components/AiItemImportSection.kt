@@ -559,7 +559,7 @@ fun AiItemImportSection(
                     onDismissRequest = { confirmSkip = false },
                     title = { Text("이 품목을 건너뛸까요?") },
                     text = {
-                        Text("'${draft.name.ifBlank { "이름 없음" }}'에 고친 내용이 있어요. 건너뛰면 등록하지 않고 다음 품목을 채웁니다.")
+                        Text("'${draft.name.ifBlank { "이름 없음" }}'에 고친 내용이 있어요. 건너뛰면 등록하지 않고 다음 품목을 채워요.")
                     },
                     confirmButton = {
                         TextButton(
@@ -601,7 +601,7 @@ fun AiItemImportSection(
                                     ),
                                 )
                                 draft.importError = null
-                                draft.importNotice = "프롬프트를 복사했습니다. AI 앱에 사진과 함께 붙여 넣으세요."
+                                draft.importNotice = "프롬프트를 복사했어요. AI 앱에 사진과 함께 붙여 넣으세요."
                             },
                             modifier = Modifier.weight(1f),
                         ) {
@@ -612,7 +612,7 @@ fun AiItemImportSection(
                                 val pasted = clipboard.getText()?.text.orEmpty()
                                 if (pasted.isBlank()) {
                                     draft.importNotice = null
-                                    draft.importError = "클립보드가 비어 있습니다. AI의 답을 먼저 복사해 주세요."
+                                    draft.importError = "클립보드가 비어 있어요. AI의 답을 먼저 복사해 주세요."
                                 } else {
                                     draft.importText = pasted
                                     draft.importError = null

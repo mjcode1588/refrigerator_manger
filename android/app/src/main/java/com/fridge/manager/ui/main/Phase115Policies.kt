@@ -37,8 +37,11 @@ object Phase115MenuFailure {
             "선택한 냉장고 재료만으로는 만들 수 있는 요리를 찾지 못했어요. 재료를 다시 고르거나 장보기 포함 추천으로 바꿔 보세요. (오늘 추천 횟수는 차감되지 않았어요)",
         NO_MENU_FOUND to "$EMPTY_RESULT_MESSAGE (오늘 추천 횟수는 차감되지 않았어요)",
         AiUsageLogic.ERROR_FREE_QUOTA_EXHAUSTED to "오늘 쓸 수 있는 무료 AI 사용량을 모두 썼어요. 초기화 이후 다시 시도해 주세요.",
-        AiUsageLogic.ERROR_DAILY_LIMIT_REACHED to "오늘의 AI 메뉴 추천 횟수를 모두 사용했어요. 내일 0시(KST)에 초기화돼요.",
+        AiUsageLogic.ERROR_DAILY_LIMIT_REACHED to "오늘의 AI 메뉴 추천 횟수를 모두 사용했어요. 내일 0시에 초기화돼요.",
     )
+
+    /** Phase 269: 안내 글이 있는 모든 코드(말씨 검사용). */
+    val ALL_CODES: Set<String> get() = USER_MESSAGES.keys
 
     /** 서버 응답과 같은 코드별 HTTP 상태. */
     private val STATUS_CODES: Map<String, Int> = mapOf(

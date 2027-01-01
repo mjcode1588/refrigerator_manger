@@ -104,7 +104,7 @@ object LaunchConnectionClassifier {
             err is UnknownHostException -> LaunchFailureClassification(
                 badge = "DNS 조회 실패",
                 title = "서버 주소를 찾지 못했어요",
-                detail = "도메인 조회에 실패했습니다. Wi-Fi↔모바일 데이터를 전환하거나 사설 DNS·VPN 설정을 확인해 주세요.",
+                detail = "도메인 조회에 실패했어요. Wi-Fi↔모바일 데이터를 전환하거나 사설 DNS·VPN 설정을 확인해 주세요.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = "UnknownHostException",
                 hint = DiagnosticSummaries.exceptionHint(err),
@@ -113,7 +113,7 @@ object LaunchConnectionClassifier {
             err is TimeoutCancellationException || err is SocketTimeoutException -> LaunchFailureClassification(
                 badge = "응답 시간 초과",
                 title = "서버 응답이 지연되고 있어요",
-                detail = "${elapsedSec}초 동안 서버 응답이 없었습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.",
+                detail = "${elapsedSec}초 동안 서버 응답이 없었어요. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.",
                 errorKind = DiagnosticErrorKind.TIMEOUT,
                 errorType = err.javaClass.simpleName,
                 hint = if (err.message.isNullOrBlank()) {
@@ -135,7 +135,7 @@ object LaunchConnectionClassifier {
             err is ConnectException -> LaunchFailureClassification(
                 badge = "연결 거부됨",
                 title = "서버에 연결할 수 없어요",
-                detail = "서버가 응답하지 않거나 네트워크 방화벽에 의해 차단되었습니다.",
+                detail = "서버가 응답하지 않거나 네트워크 방화벽에 의해 차단됐어요.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = "ConnectException",
                 hint = DiagnosticSummaries.exceptionHint(err),
@@ -144,7 +144,7 @@ object LaunchConnectionClassifier {
             err is HttpException -> LaunchFailureClassification(
                 badge = "HTTP ${err.code()}",
                 title = "서버 오류가 발생했어요",
-                detail = "서버가 HTTP ${err.code()} 오류를 반환했습니다. 잠시 후 다시 시도해 주세요.",
+                detail = "서버가 HTTP ${err.code()} 오류를 반환했어요. 잠시 후 다시 시도해 주세요.",
                 errorKind = DiagnosticErrorKind.HTTP_ERROR,
                 statusCode = err.code(),
                 errorType = "HttpException(${err.code()})",
@@ -154,7 +154,7 @@ object LaunchConnectionClassifier {
             err is IOException -> LaunchFailureClassification(
                 badge = "네트워크 오류",
                 title = "네트워크 연결에 실패했어요",
-                detail = "네트워크가 불안정합니다 (${err.javaClass.simpleName}). 잠시 후 다시 시도해 주세요.",
+                detail = "네트워크가 불안정해요 (${err.javaClass.simpleName}). 잠시 후 다시 시도해 주세요.",
                 errorKind = DiagnosticErrorKind.NETWORK_ERROR,
                 errorType = err.javaClass.simpleName,
                 hint = DiagnosticSummaries.exceptionHint(err),
@@ -164,7 +164,7 @@ object LaunchConnectionClassifier {
                 badge = "연결 실패",
                 title = "서버에 연결할 수 없어요",
                 detail = err.message?.takeIf { it.isNotBlank() }
-                    ?: "알 수 없는 오류로 서버 연결에 실패했습니다.",
+                    ?: "알 수 없는 오류로 서버 연결에 실패했어요.",
                 errorKind = DiagnosticErrorKind.UNKNOWN,
                 errorType = err.javaClass.simpleName,
                 hint = DiagnosticSummaries.exceptionHint(err),
