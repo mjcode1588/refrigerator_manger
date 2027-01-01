@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -77,6 +78,72 @@ pub fn checked_menu_title_key(raw_title: &str) -> AppResult<(String, String)> {
         ));
     }
     Ok((title, key))
+}
+
+// ---------------------------------------------------------------------------
+// Phase 272: 순번으로 가리키는 메뉴가 화면의 메뉴와 같은지 확인 (`expected_title`)
+// ---------------------------------------------------------------------------
+
+/// Phase 272: `expected_title` 길이 상한 (메뉴 이름 저장 상한과 같다).
+pub const EXPECTED_TITLE_MAX_CHARS: usize = 150;
+
+/// Phase 272: 본문(객체)의 선택 필드 `expected_title`. 없거나 `null`·빈 문자열(공백뿐 포함)이면 `None`
+/// (옛 앱 — 확인하지 않는다). 문자열이 아니거나 150자를 넘거나 제어 문자(줄바꿈 포함)가 있으면 422.
+pub fn parse_expected_title(body: &Value) -> AppResult<Option<String>> {
+    let loc = ["body", "expected_title"];
+    match body.get("expected_title") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() {
+                return Ok(None);
+            }
+            if t.chars().count() > EXPECTED_TITLE_MAX_CHARS {
+                return Err(AppError::validation_typed(
+                    &loc,
+                    "string_too_long",
+                    format!("String should have at most {EXPECTED_TITLE_MAX_CHARS} characters"),
+                ));
+            }
+            if let Err((err_type, msg)) = crate::text::line_rule(t) {
+                return Err(AppError::validation_typed(&loc, err_type, msg));
+            }
+            Ok(Some(t.to_string()))
+        }
+        Some(_) => Err(AppError::validation_typed(
+            &loc,
+            "string_type",
+            "Input should be a valid string",
+        )),
+    }
+}
+
+/// Phase 272: 본문이 원래 없던 경로(요리했어요·메뉴 바꾸기)의 선택 본문에서 `expected_title` 을 읽는다.
+/// 빈 본문·JSON 이 아닌 본문·객체가 아닌 JSON 은 예전처럼 무시한다(`Content-Type` 도 보지 않는다).
+pub fn expected_title_from_optional_body(bytes: &[u8]) -> AppResult<Option<String>> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(v) if v.is_object() => parse_expected_title(&v),
+        _ => Ok(None),
+    }
+}
+
+/// Phase 272: 클라이언트가 보고 있던 메뉴 이름(`expected`)이 지금 그 순번의 메뉴 이름과 다르면
+/// 409 `MENU_CHANGED`. 비교는 평가·요리 기록과 같은 이름 키([`menu_title_key`])로 한다.
+pub fn ensure_expected_title(expected: Option<&str>, current_title: &str) -> AppResult<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    if menu_title_key(expected).1 == menu_title_key(current_title).1 {
+        return Ok(());
+    }
+    Err(AppError::new(
+        "MENU_CHANGED",
+        "메뉴가 바뀌었어요. 화면을 새로 불러올게요.",
+        409,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +551,10 @@ async fn record_menu_cooked(
     State(state): State<AppState>,
     member: HouseholdMember,
     ApiPath((_hh, recommendation_id, menu_index)): ApiPath<(i64, i64, i64)>,
+    body: Bytes,
 ) -> AppResult<Response> {
+    // Phase 272: 선택 본문 `{"expected_title": "…"}` — 없으면 예전과 같다
+    let expected_title = expected_title_from_optional_body(&body)?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
     let menu = load_succeeded_menu(
@@ -495,6 +565,8 @@ async fn record_menu_cooked(
         "완료된 추천의 메뉴만 요리했어요로 기록할 수 있습니다.",
     )
     .await?;
+    // Phase 272: 화면의 메뉴와 다른 메뉴를 기록하지 않는다
+    ensure_expected_title(expected_title.as_deref(), &menu.title)?;
     let (title, title_key) = checked_menu_title_key(&menu.title)?;
     let cooked_date: NaiveDate = today_kst();
 
@@ -641,6 +713,8 @@ async fn put_menu_feedback(
     ApiJson(body): ApiJson<Value>,
 ) -> AppResult<Json<MenuFeedbackResponse>> {
     let rating = parse_rating(&body)?;
+    // Phase 272: 선택 필드 `expected_title`
+    let expected_title = parse_expected_title(&body)?;
     let household_id = member.household_id;
     let mut tx = state.db.begin().await?;
     let menu = load_succeeded_menu(
@@ -651,6 +725,8 @@ async fn put_menu_feedback(
         "완료된 추천의 메뉴만 평가할 수 있습니다.",
     )
     .await?;
+    // Phase 272: 화면의 메뉴와 다른 메뉴를 평가하지 않는다
+    ensure_expected_title(expected_title.as_deref(), &menu.title)?;
     let (title, title_key) = checked_menu_title_key(&menu.title)?;
     let now = utc_now();
     let Some(rating) = rating else {
@@ -703,6 +779,44 @@ async fn put_menu_feedback(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // Phase 272
+    #[test]
+    fn expected_title_parsing_and_comparison() {
+        assert_eq!(parse_expected_title(&json!({})).unwrap(), None);
+        assert_eq!(
+            parse_expected_title(&json!({"expected_title": null})).unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_expected_title(&json!({"expected_title": "  "})).unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_expected_title(&json!({"expected_title": " 김치찌개 "})).unwrap(),
+            Some("김치찌개".to_string())
+        );
+        assert!(parse_expected_title(&json!({"expected_title": 1})).is_err());
+        assert!(parse_expected_title(&json!({"expected_title": "가".repeat(151)})).is_err());
+        assert!(parse_expected_title(&json!({"expected_title": "가".repeat(150)})).is_ok());
+        assert!(parse_expected_title(&json!({"expected_title": "김치\n찌개"})).is_err());
+
+        for ignored in [&b""[..], b"  \n", b"not json", b"[1]", b"\"x\"", b"{}"] {
+            assert_eq!(expected_title_from_optional_body(ignored).unwrap(), None);
+        }
+        assert_eq!(
+            expected_title_from_optional_body(br#"{"expected_title":"a"}"#).unwrap(),
+            Some("a".to_string())
+        );
+        assert!(expected_title_from_optional_body(br#"{"expected_title":[]}"#).is_err());
+
+        assert!(ensure_expected_title(None, "김치찌개").is_ok());
+        assert!(ensure_expected_title(Some("김치 찌개"), "김치찌개").is_ok());
+        assert!(ensure_expected_title(Some("KIMCHI  Stew"), "kimchi stew").is_ok());
+        let err = ensure_expected_title(Some("된장찌개"), "김치찌개").unwrap_err();
+        assert_eq!(err.code, "MENU_CHANGED");
+        assert_eq!(err.status.as_u16(), 409);
+    }
 
     #[test]
     fn avoid_ingredients_are_trimmed_deduped_and_limited() {

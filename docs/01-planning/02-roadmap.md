@@ -3218,12 +3218,19 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: `testDebugUnitTest` 1506개(52개 추가 — 자리만 바뀜, 하루 횟수 불변, 겹침 재시도, 한도, 후보 고르기 3개 제한, 접힘·펼침 규칙, 큰 글씨 맞춤), `lintDebug`.
 - 알려진 한계: 바꾸기가 끝나는 순간 이미 가고 있던 목록 조회가 옛 자리를 잠깐 보일 수 있음. 꺼진 바꾸기 버튼의 이유는 스낵바로만 한 번 알림.
 
+### Phase 272: 바뀐 메뉴에 평가·기록이 잘못 붙지 않게 — `expected_title` 확인 (서버)
+2027-01-02 Phase 270 으로 추천의 한 자리가 바뀔 수 있게 됐는데, 평가·요리했어요·바꾸기는 `(추천, 몇 번째)`만으로 요리를 가리킴. 화면이 옛 상태면(응답을 못 받음, 다른 가족이 바꿈) 화면과 다른 요리에 평가·기록이 붙음(배포 뒤 앱 검토에서 확인). 마이그레이션 없음. 앱 쪽은 이어서.
+- [x] **선택 칸 `expected_title`**: `PUT …/menus/{i}/feedback`(기존 본문에 추가), `POST …/cooked`·`POST …/replace`(본문 없음 또는 `{"expected_title": "…"}`). 값이 있으면 그 자리의 현재 제목과 비교(제목 키 기준 — 띄어쓰기·괄호 무시)해, 다르면 409 `MENU_CHANGED` "메뉴가 바뀌었어요. 화면을 새로 불러올게요."를 돌려주고 아무것도 바꾸지 않음. 없으면 이전과 같음(구버전 앱).
+- [x] Phase 270 에서 넣은 안내 문구 3개를 `~어요`로.
+- [x] **테스트**: 서버 SQLite 897·PostgreSQL 897(7개 추가) — 세 경로 각각 일치·불일치·없음, 바꾼 뒤 옛 제목은 거부·새 제목은 통과, 멱등 키 재전송.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-02**: **Phase 272 구현(서버)** — 평가·요리했어요·메뉴 바꾸기에 선택 칸 `expected_title`(다르면 409 `MENU_CHANGED`). (`server/src/routes/menu_preferences.rs`, `menu_catalog.rs`)
 - **2027-01-01**: LangGraph 흐름 그림을 현재 구조로 다시 그림 — `candidate_dishes`·`attach_links` 추가, 가격 조사·깊은 단계 제거, 빈자리를 후보로 채우는 분기 표시. (`docs/assets/langgraph-menu.html`, `langgraph-menu.png`)
 - **2027-01-01**: **Phase 271 구현(Android)** — 메뉴 카드의 `이 메뉴 말고 다른 요리로`, AI 없이 고르는 `냉장고 재료로 만들 수 있는 요리` 묶음. (`TodayMenuScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `ApiService.kt`, `Dtos.kt`, `Phase270Policies.kt`)
 - **2027-01-01**: **Phase 270 구현(서버)** — 메뉴 하나만 다른 요리로 바꾸기(`…/replace`), AI 없이 후보 보기·골라서 만들기(`candidates`, `from-catalog`). (`server/src/routes/menu_catalog.rs`, `ai/dish_catalog.rs`, `rate_limit.rs`, `idempotency.rs`)

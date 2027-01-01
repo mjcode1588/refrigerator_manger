@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 
+use axum::body::Bytes;
 use axum::extract::{FromRequestParts, RawQuery, State};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
@@ -36,7 +37,9 @@ use crate::error::{AppError, AppResult, current_request_id};
 use crate::extract::{ApiJson, ApiPath, ClientIp};
 use crate::params;
 use crate::rate_limit::Bucket;
-use crate::routes::menu_preferences::load_menu_history;
+use crate::routes::menu_preferences::{
+    ensure_expected_title, expected_title_from_optional_body, load_menu_history,
+};
 use crate::routes::menu_recommendations::{
     REC_COLUMNS, RecRow, created, get_recommendation_or_404, kst_today_bounds_utc,
     load_active_items, load_feedback_for_rows, load_nicknames, query_bool, query_limit, query_map,
@@ -345,7 +348,7 @@ fn parse_from_catalog(body: &Value) -> AppResult<(Vec<String>, PickConditions)> 
             return Err(AppError::validation_typed(
                 &loc,
                 "value_error",
-                "같은 요리를 두 번 고를 수 없습니다.",
+                "같은 요리를 두 번 고를 수 없어요.",
             ));
         }
         out.push(s.to_string());
@@ -435,7 +438,7 @@ async fn create_from_catalog(
             return Err(AppError::validation_typed(
                 &["body", "titles", index.as_str()],
                 "value_error",
-                "지금 냉장고로 만들 수 있는 요리 후보에 없는 이름입니다. 후보를 새로고침한 뒤 다시 골라 주세요.",
+                "지금 냉장고로 만들 수 있는 요리 후보에 없는 이름이에요. 후보를 새로 불러온 뒤 다시 골라 주세요.",
             ));
         };
         let (_, mut menu) = pickable.remove(pos);
@@ -600,7 +603,7 @@ fn trace_with_replaced(trace_json: Option<String>, replaced: usize) -> String {
 fn not_succeeded() -> AppError {
     AppError::new(
         "MENU_RECOMMENDATION_NOT_SUCCEEDED",
-        "완료된 추천의 메뉴만 바꿀 수 있습니다.",
+        "완료된 추천의 메뉴만 바꿀 수 있어요.",
         409,
     )
 }
@@ -610,7 +613,10 @@ async fn replace_menu(
     State(state): State<AppState>,
     member: HouseholdMember,
     ApiPath((_hh, recommendation_id, menu_index)): ApiPath<(i64, i64, i64)>,
+    body: Bytes,
 ) -> AppResult<Response> {
+    // Phase 272: 선택 본문 `{"expected_title": "…"}` — 없으면 예전과 같다
+    let expected_title = expected_title_from_optional_body(&body)?;
     let household_id = member.household_id;
     let user_id = member.user.id;
     let mut tx = state.db.begin().await?;
@@ -633,6 +639,8 @@ async fn replace_menu(
         .ok()
         .filter(|i| *i < output.menus.len())
         .ok_or_else(menu_not_found)?;
+    // Phase 272: 화면의 메뉴와 다른 메뉴를 바꾸지 않는다 (아무것도 바꾸기 전에 확인)
+    ensure_expected_title(expected_title.as_deref(), &output.menus[index].title)?;
     let mut result: Value = serde_json::from_str(&rec.result_json).map_err(|_| menu_not_found())?;
     // 저장된 글의 메뉴 배열이 읽은 메뉴와 어긋나면(생기지 않아야 한다) 읽은 결과로 다시 만든다(덧붙인 키는 옮긴다)
     if result["menus"].as_array().map(Vec::len) != Some(output.menus.len()) {
