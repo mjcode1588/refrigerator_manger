@@ -3387,13 +3387,8 @@ async fn usage_totals_json(ctx: &AiUsageContext) -> AppResult<Value> {
 
 /// Phase 257: 워커에 보내는 요청 조건 — [`MenuRecommendationRequest::to_json`] 에서 좌표 값만 비운 것.
 fn worker_request_json(request: &MenuRecommendationRequest) -> Value {
-    let mut v = request.to_json();
-    for key in ["latitude", "longitude"] {
-        if let Some(slot) = v.get_mut(key) {
-            *slot = Value::Null;
-        }
-    }
-    v
+    // Phase 258: 저장하는 요청 조건과 같은 함수를 쓴다
+    request.to_json_without_coordinates()
 }
 
 /// 워커 요청 JSON (문서 2.6절 계약).

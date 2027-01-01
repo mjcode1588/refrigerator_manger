@@ -3072,12 +3072,23 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 공통 표 `server/tests/fixtures/phase257_cases.json`(요청별 형식 전문, 선택 적용 15건, 지시문 30건). 서버 SQLite 790·PostgreSQL 790(43개 추가)·clippy(1.101 포함), 워커 `pytest` 889개(62개 추가)·`ruff`. 좌표가 결과·응답·활동 기록·실행 기록·지시문·워커 요청 어디에도 없음을 세 경로 × 세 위치 경우로 확인.
 - 한계: **OpenAI·Gemini 가 새 형식을 받아들이는지 실제 호출로 확인하지 못함**(형식 규칙 점검으로는 위반 없음). 거부되면 안전장치로 Phase 256 동작. 요청마다 형식이 달라 OpenAI 의 첫 처리가 느려질 수 있음 — 배포 후 실행 기록의 시간과 `schema_fallback` 확인.
 
+### Phase 258: 좌표를 저장하지 않기, 예전 기록 정리 도구 (서버)
+2027-01-01 Phase 257 에서 확인된 위치 정보 문제의 남은 부분. 마이그레이션 없음.
+- [x] **추천 요청 원문에도 좌표를 저장하지 않음**: `menu_recommendations.request_context_json` 이 요청 원문(위도·경도 포함)을 보관했음(응답에는 없음). 저장된 원문을 읽는 곳은 응답용 조건(인분·조리 시간 등)과 업체 선호 값뿐이고, 작업은 메모리의 요청으로 실행되며 DB 에서 다시 읽어 이어 하지 않음. 저장할 때 위도·경도를 `null` 로(키와 순서는 그대로). 앱은 지금처럼 좌표를 보내도 됨 — 지역 이름을 정하는 데만 메모리에서 쓰임.
+- [x] **예전 기록 정리 명령 `fridge-server scrub-location-data [--apply]`** — 자동으로 실행되지 않음. 운영자가 결정해 실행.
+  - 기본은 미리보기(몇 행이 바뀔지와 좌표 숫자를 `#` 로 가린 예시만 출력, 아무것도 바꾸지 않음). `--apply` 를 붙여야 고침. 다시 실행하면 0건.
+  - 대상: 추천 결과의 지역 표시와 그 안의 매장 이름 등에 든 좌표 표시(코드가 만들던 두 가지 꼴만 정확히), 추천 활동 기록의 같은 표시, 요청 원문의 위도·경도. 처리 중인 추천은 건너뜀. JSON 을 읽지 못하는 행은 건드리지 않고 셈.
+  - 안전: 200행씩 짧은 트랜잭션, 읽은 값이 그대로일 때만 쓰기(그사이 바뀐 행은 건너뜀), 쓰기 전 다시 읽어 확인, 출력에 좌표 원문 없음.
+- [x] **테스트**: 서버 SQLite 800·PostgreSQL 800(10개 추가)·clippy(1.101 포함). 좌표를 보낸 요청 뒤 추천 행의 모든 칸과 활동 기록에 좌표 숫자·`GPS` 가 없음, 작업과 시작 시 복구는 그대로. 정리 명령은 미리보기가 아무것도 바꾸지 않음·적용이 정확히 대상만 고침·다시 실행 0건·그사이 바뀐 행 건너뜀을 확인.
+- 운영 실행(운영자): 미리보기 `docker compose -f server/compose.prod.yml exec -T api /app/fridge-server scrub-location-data` → 백업 `BACKUP_TAG=_prescrub bash scripts/backup_db.sh` → 같은 명령 끝에 `--apply`.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 258 구현** — 추천 요청 원문에 좌표를 저장하지 않음, 예전 기록의 좌표를 지우는 관리 명령 `scrub-location-data`(기본 미리보기, 자동 실행 없음). (`server/src/admin_scrub.rs`, `main.rs`, `ai/schema.rs`, `routes/menu_recommendations.rs`)
 - **2027-01-01**: **Phase 257 구현** — 출력 형식에 후보 선택 칸(`catalog_title`)과 거부·시간 초과 안전장치, 서버가 정하는 칸 제거, 추천 결과·활동 기록의 지역 표시에서 GPS 좌표 제거(개인정보). (`server/src/ai/llm.rs`, `agent.rs`, `dish_catalog.rs`, `routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `dish_catalog.py`, `server/compose.prod.yml`)
 - **2027-01-01**: **Phase 256 구현** — AI 메뉴 추천 지시문을 다시 짬: 구역 순서(재고 → 검색 참고 → 실제 요리 후보 → 할 일 → 규칙), 후보 기준 웹검색, 예시 이름·반복·낡은 줄 제거, 다시 생성 안내, 제목 표기 맞춤·재고 보정. (`server/src/ai/agent.rs`, `dish_catalog.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `dish_catalog.py`)
 - **2027-01-01**: **Phase 255 구현** — 냉장고 필터·검색이 바뀌면 목록 맨 위로, 장보기 추가 후 스크롤이 사용자 조작을 방해하지 않게, 낮은 화면에서는 고정 해제, 탭 복귀 때 키보드가 뜨지 않게. (`InventoryScreen.kt`, `ShoppingListScreen.kt`, `AddItemScreen.kt`, `Phase255Policies.kt`)

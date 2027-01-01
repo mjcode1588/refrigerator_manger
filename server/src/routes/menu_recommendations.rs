@@ -1078,7 +1078,9 @@ async fn create_menu_recommendation(
                 params![
                     household_id,
                     user_id,
-                    python_json_dumps(&payload.to_json()),
+                    // Phase 258: 좌표는 저장하지 않는다(키는 그대로, 값은 null). 작업은 저장된 조건을 다시
+                    // 읽지 않고 메모리의 `payload` 로 돌며, 좌표는 지역 이름표를 만드는 데만 쓰인다.
+                    python_json_dumps(&payload.to_json_without_coordinates()),
                     empty_output.to_json_string(),
                     truncate_chars(&settings.openai_bulk_model, 64),
                     now,

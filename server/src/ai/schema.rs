@@ -930,6 +930,19 @@ impl MenuRecommendationRequest {
             "region_override": self.region_override,
         })
     }
+
+    /// Phase 258: DB(`request_context_json`)·워커 요청에 남기는 요청 조건 — [`Self::to_json`] 과 키·순서는 같고
+    /// 좌표(`latitude`·`longitude`) 값만 `null` 이다. 좌표는 요청한 사람의 위치이고 지역 이름표를 만드는 데만
+    /// 쓰이므로(그 이름표에서도 좌표는 뺀다) 메모리에만 두고 저장하지 않는다.
+    pub fn to_json_without_coordinates(&self) -> Value {
+        let mut v = self.to_json();
+        for key in ["latitude", "longitude"] {
+            if let Some(slot) = v.get_mut(key) {
+                *slot = Value::Null;
+            }
+        }
+        v
+    }
 }
 
 // ---------------------------------------------------------------------------

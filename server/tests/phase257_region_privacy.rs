@@ -210,11 +210,11 @@ async fn recommend_and_check(
         !trace.contains("강남") && !trace.contains("대한민국"),
         "{trace}"
     );
-    // 요청 원문(`request_context_json`)은 앱이 보낸 값 그대로 보관한다 — 응답으로 내보내지 않는다
-    assert_eq!(
-        saved.request_context_json.contains("37.497942"),
-        with_coordinates
-    );
+    // Phase 258: 요청 조건(`request_context_json`)에도 좌표를 저장하지 않는다(키는 그대로, 값은 null)
+    assert_no_coordinates("request_context_json", &saved.request_context_json);
+    let context: Value = serde_json::from_str(&saved.request_context_json).unwrap();
+    assert!(context["latitude"].is_null() && context["longitude"].is_null());
+    assert_eq!(context["servings"], 2);
 
     // 목록·상세 응답도 같다
     for url in [menu_url(hh), format!("{}/{id}", menu_url(hh))] {

@@ -98,6 +98,13 @@ async fn main() -> anyhow::Result<()> {
         return result;
     }
 
+    // Phase 258: `fridge-server scrub-location-data [--apply]` — 옛 추천 기록에 남은 좌표를 지운다
+    if command.as_deref() == Some("scrub-location-data") {
+        let result = run_scrub_location_data(&database).await;
+        database.close().await;
+        return result;
+    }
+
     let addr: SocketAddr = format!("{}:{}", settings.host, settings.port).parse()?;
     // Phase 85: 이전 프로세스가 끝내지 못한 AI 추천 작업(`RUNNING`)을 정리한다(단일 인스턴스).
     match fridge_server::routes::menu_recommendations::fail_interrupted_jobs_on_startup(&database)
@@ -158,13 +165,31 @@ async fn run_reset_password(database: &Db) -> anyhow::Result<()> {
     Ok(())
 }
 
-const COMMANDS: [&str; 6] = [
+/// Phase 258: 위치 정보 정리 명령. `--apply` 가 없으면 세기만 하고 아무것도 바꾸지 않는다.
+async fn run_scrub_location_data(database: &Db) -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let apply = match args.as_slice() {
+        [] => false,
+        [flag] if flag == "--apply" => true,
+        _ => anyhow::bail!("사용법: fridge-server scrub-location-data [--apply]"),
+    };
+    let report = fridge_server::admin_scrub::scrub_location_data(database, apply)
+        .await
+        .map_err(|e| anyhow::anyhow!("DB 오류: {e:?}"))?;
+    for line in report.lines() {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+const COMMANDS: [&str; 7] = [
     "healthcheck",
     "migrate",
     "check-config",
     "reset-password",
     "list-users",
     "delete-user",
+    "scrub-location-data",
 ];
 
 /// Phase 97: 종료 신호 뒤 진행 중 요청을 기다리는 최대 시간.

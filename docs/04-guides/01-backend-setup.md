@@ -363,6 +363,20 @@ bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull post
 - **VM 밖 복사를 설정하지 않았으면** 월요일과 수동 실행에서 실패합니다. 6.7절대로 설정하면 사라집니다.
 - VM에서 직접 볼 때: `bash scripts/check_backup.sh`
 
+### 6.17 예전 기록의 위치 좌표 지우기 (Phase 258)
+Phase 257 이전에는 앱이 좌표를 보낸 추천의 지역 표시에 `(GPS 위도, 경도)` 가 붙어 추천 결과·활동 기록에 저장됐습니다. 지금은 저장하지 않고, 예전 기록도 앱에는 좌표 없이 보입니다. DB 에 남은 글자까지 지우려면:
+
+```bash
+# 1) 미리보기 — 아무것도 바꾸지 않고 몇 행이 바뀔지 보여 줍니다(좌표 숫자는 # 로 가림)
+docker compose -f server/compose.prod.yml exec -T api /app/fridge-server scrub-location-data
+# 2) 백업
+BACKUP_TAG=_prescrub bash scripts/backup_db.sh
+# 3) 적용
+docker compose -f server/compose.prod.yml exec -T api /app/fridge-server scrub-location-data --apply
+```
+
+다시 실행하면 0건이 나옵니다. 처리 중인 추천은 건너뜁니다.
+
 ### 6.16 AI 추천 실행 기록 보기 (Phase 242·244)
 `추천이 이상했어`라는 말을 들었을 때, 그 추천이 어느 경로로 만들어졌고 어디서 얼마나 걸렸는지 봅니다. 기록에는 숫자와 코드만 있습니다(품목·메뉴 이름 없음).
 
@@ -506,6 +520,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | **Phase 258** — 6.17 예전 기록의 위치 좌표 지우기(`scrub-location-data`, 기본 미리보기) | `server/src/admin_scrub.rs` |
 | 2027-01-01 | **Phase 257** — `AI_CATALOG_CHOICE_ENABLED`(기본 true): 추천 출력 형식의 후보 선택 칸. 업체가 형식을 거부하면 자동으로 기본 형식으로 돌아가지만, 추천이 느려지거나 실패가 늘면 false 로 끔(api·ai-worker 모두 읽음, 워커 환경 변수 42개) | `server/.env.example`, `server/compose.prod.yml` |
 | 2026-12-31 | **Phase 252** — 6.16 에 `--summary`(최근 추천 요약: 목록 요리 비율, 목록 대체·다시 생성 횟수) | `scripts/fetch_menu_traces.py` |
 | 2026-12-26 | **Phase 245** — `AI_PRICE_SEARCH_RESERVE`(기본 8, 0 이면 끔): 오늘 남은 웹검색 횟수가 이보다 적으면 가격 검색을 건너뛰고 레시피 검색에 남김 | `server/src/ai/agent.rs`, `server/.env.example` |

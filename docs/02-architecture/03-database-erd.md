@@ -437,6 +437,7 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 258: `menu_recommendations.request_context_json` 의 `latitude`·`longitude` 는 저장할 때 `null`(요청 원문에서 좌표만 뺌). 구조 변경 없음 | `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-25 | Phase 242: `menu_recommendations.trace_json`(TEXT, NULL) — 추천 실행 기록(단계별 시간·개수, 숫자·코드만). 마이그레이션 `0022_add_menu_rec_trace` | `server/migrations/*/0022_add_menu_rec_trace.sql` |
 | 2026-11-21 | `items` 테이블에 외부 스토리지 연동용 `detail_image_key`, `thumb_image_key` 컬럼 추가 (이미지 바이너리 DB 미저장 및 TTL 정리 정책 반영) | `docs/02-architecture/03-database-erd.md` |
 | 2026-11-25 | `users` 테이블에 가족 전용 자체 인증 컬럼(`username`, `password_hash`, `failed_login_attempts`, `locked_until`) 추가 | `docs/02-architecture/03-database-erd.md` |

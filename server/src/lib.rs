@@ -5,6 +5,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod admin;
+pub mod admin_scrub;
 pub mod admin_users;
 pub mod ai;
 pub mod auth;
