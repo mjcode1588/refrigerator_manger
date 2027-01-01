@@ -142,7 +142,9 @@ def test_langgraph_legacy_context_without_phase23_keys_still_works(
     output: MenuRecommendationAgentOutput = final_state["agent_output"]
     assert output.fridge_only is False
     assert len(output.menus) == 2  # no fridge-only filtering
-    assert "선호 마트" in stub.prompts[0]
+    # Phase 261: 지역·선호 마트 줄이 없다(상태에 실려 와도)
+    assert stub.prompts[0].startswith("요청 조건: ")
+    assert "선호 마트" not in stub.prompts[0] and "기준 지역" not in stub.prompts[0]
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +187,10 @@ def test_supervisor_with_price_research_keeps_both_subagents() -> None:
         config={"recursion_limit": 5},
     )
     tools = _bound_tool_names(fake_llm)
-    assert "lookup_nearby_marts" in tools
+    # Phase 261: 주변 마트 도구는 없고, 편의점 상품 가격 도구만 남는다
+    assert "lookup_nearby_marts" not in tools
+    assert "lookup_convenience_store_prices" in tools
+    assert "주변" not in tools["task"] and "lookup_nearby_marts" not in tools["task"]
     assert "price_researcher" in tools["task"]
     assert "recipe_researcher" in tools["task"]
 
@@ -284,8 +289,6 @@ def test_live_deepagent_builds_supervisor_without_price_research(
              "quantity": 1.0, "unit": "포기", "days_until_expiry": 3, "memo": None},
         ],
         request=MenuRecommendationRequest(fridge_only=True),
-        resolved_region="서울",
-        preferred_marts=None,
     )
     assert captured["enable_price_research"] is False
     assert captured["daiso_client"] is None
@@ -327,12 +330,13 @@ def fast_live(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["llm_calls"].append((model_name, system_prompt, user_prompt))
         return state["output"]
 
-    def fake_marts(self: Any, region: str) -> dict[str, Any]:
-        state["mart_calls"].append(region)
+    # Phase 261: 빠른 추천은 daiso-mcp 를 어떤 도구로도 부르지 않는다(주변 마트 조회 단계 삭제)
+    def fake_mcp(self: Any, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        state["mart_calls"].append((tool_name, arguments))
         return {"ok": True, "fallback": False, "data": [{"name": "이마트 역삼점"}]}
 
     monkeypatch.setattr(menu_agent, "_invoke_structured_model", fake_invoke)
-    monkeypatch.setattr(menu_agent.DaisoMcpClient, "search_nearby_marts", fake_marts)
+    monkeypatch.setattr(menu_agent.DaisoMcpClient, "_call_mcp_tool", fake_mcp)
     return state
 
 
@@ -361,17 +365,31 @@ def test_fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
     assert [m.title for m in output.menus] == ["김치 삼겹살 볶음"]
 
 
-def test_fast_pipeline_default_still_prefetches_marts(fast_live: dict[str, Any]) -> None:
+def test_fast_pipeline_default_no_longer_prefetches_marts(fast_live: dict[str, Any]) -> None:
+    """Phase 261: 동네 기능을 없앴다 — 가구에 지역·단골 마트가 있고 요청이 `region_override` 를
+    실어 와도 주변 마트 조회(MCP)를 하지 않고, 프롬프트에 지역·마트 줄이 없다."""
     fast_live["output"] = _fridge_only_output()
+    stages: list[str] = []
     output, _ = generate_menu_recommendation(
-        household=SimpleNamespace(region_name="서울", preferred_marts="이마트"),
+        household=SimpleNamespace(
+            region_name="서울 강남구 역삼동", preferred_marts="킴스클럽 강남점"
+        ),
         active_items=_items(),
-        request=MenuRecommendationRequest(),
+        request=MenuRecommendationRequest(region_override="부산 해운대구"),
+        progress_callback=stages.append,
     )
-    assert fast_live["mart_calls"] == ["서울"]
+    assert fast_live["mart_calls"] == []
+    assert not any("주변 마트" in s for s in stages)
     _, system_prompt, user_prompt = fast_live["llm_calls"][0]
     assert "online_shopping_options" in system_prompt
-    assert "선호 마트" in user_prompt
+    assert user_prompt.startswith("요청 조건: ")
+    for text in (system_prompt, user_prompt):
+        for word in (
+            "기준 지역", "선호 마트", "주변", "역삼", "강남", "서울", "부산", "해운대", "대한민국",
+            "킴스클럽",
+        ):
+            assert word not in text, word
+    assert output.resolved_region == "대한민국"
     assert len(output.menus) == 2
 
 

@@ -182,7 +182,7 @@ def test_verify_used_selected_items_ordering_and_fallback_notice() -> None:
         ),
     )
     verified = verify_and_match_output(
-        raw, _inventory(), "서울", selected_item_ids=[2, 1, 999]
+        raw, _inventory(), selected_item_ids=[2, 1, 999]
     )
     assert verified.selected_item_ids == [2, 1]  # unknown id ignored
     assert verified.selected_item_names == ["배추김치", "삼겹살"]
@@ -194,9 +194,9 @@ def test_verify_used_selected_items_ordering_and_fallback_notice() -> None:
 
     # all menus use selected items -> no notice; LLM notice is preserved
     only_good = _output(raw.menus[1], fallback_notice="AI가 남긴 안내")
-    v2 = verify_and_match_output(only_good, _inventory(), "서울", selected_item_ids=[1])
+    v2 = verify_and_match_output(only_good, _inventory(), selected_item_ids=[1])
     assert v2.fallback_notice == "AI가 남긴 안내"
-    v3 = verify_and_match_output(_output(raw.menus[1]), _inventory(), "서울",
+    v3 = verify_and_match_output(_output(raw.menus[1]), _inventory(),
                                  selected_item_ids=[1])
     assert v3.fallback_notice is None
 
@@ -242,7 +242,7 @@ def test_verify_fridge_only_strict_whitelist() -> None:
             pantry_seasonings=["버터"],
         ),
     )
-    verified = verify_and_match_output(raw, _inventory(), "서울", fridge_only=True)
+    verified = verify_and_match_output(raw, _inventory(), fridge_only=True)
     assert verified.fridge_only is True
     assert [m.title for m in verified.menus] == ["김치볶음밥"]
     menu = verified.menus[0]
@@ -263,7 +263,7 @@ def test_verify_non_fridge_only_keeps_legacy_missing_and_costs() -> None:
             estimated_missing_cost_online_krw=4500,
         )
     )
-    verified = verify_and_match_output(raw, _inventory(), "서울")
+    verified = verify_and_match_output(raw, _inventory())
     menu = verified.menus[0]
     # Phase 228: 냉장고와 맞지 않는 보유 재료는 부족 재료로 옮긴다
     assert menu.available_ingredients == []
@@ -389,7 +389,7 @@ def test_verify_youtube_promotion_hallucination_and_transient() -> None:
         # bare valid video id from LLM -> canonical URL
         _menu(title="F", youtube_video_id=VID),
     )
-    verified = verify_and_match_output(raw, [], "서울", youtube_verifier=verifier)
+    verified = verify_and_match_output(raw, [], youtube_verifier=verifier)
     a, b, c, d, e, f = verified.menus
     assert (a.youtube_video_id, a.youtube_url, a.youtube_title) == (
         VID, canonical_youtube_watch_url(VID), "oEmbed 실제 제목"
@@ -416,11 +416,11 @@ def test_verify_youtube_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None
         return False, None
 
     raw = _output(_menu(youtube_url=f"https://youtu.be/{VID}"))
-    kept = verify_and_match_output(raw, [], "서울", verify_youtube=False,
+    kept = verify_and_match_output(raw, [], verify_youtube=False,
                                    youtube_verifier=verifier)
     assert kept.menus[0].youtube_video_id == VID
     monkeypatch.setattr(settings, "ai_menu_youtube_verify_enabled", False)
-    kept2 = verify_and_match_output(raw, [], "서울", youtube_verifier=verifier)
+    kept2 = verify_and_match_output(raw, [], youtube_verifier=verifier)
     assert kept2.menus[0].youtube_video_id == VID
     assert calls == []
 

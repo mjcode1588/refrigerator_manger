@@ -55,7 +55,8 @@ def test_build_menu_supervisor_isolates_host_shell_and_binds_daiso_tools() -> No
         if name:
             tool_names.add(str(name))
 
-    assert "lookup_nearby_marts" in tool_names
+    # Phase 261: 지역으로 주변 마트를 찾던 도구는 없다
+    assert "lookup_nearby_marts" not in tool_names
     assert "lookup_convenience_store_prices" in tool_names
     assert "task" in tool_names  # DeepAgents subagent delegation tool
     # Host shell execution must NOT be available with StateBackend()

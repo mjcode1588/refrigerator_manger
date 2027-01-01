@@ -75,17 +75,7 @@ class FakeDaisoMcpClient(DaisoMcpClient):
         self.large_payload = large_payload
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def search_nearby_marts(self, region: str) -> dict[str, Any]:
-        self.calls.append(("search_nearby_marts", {"region": region}))
-        if self.fail:
-            return {"ok": False, "fallback": True, "reason": "simulated_timeout", "data": []}
-        if self.large_payload:
-            return {"ok": True, "fallback": False, "data": [{"name": "이마트 " + ("가" * 4000)}]}
-        return {
-            "ok": True,
-            "fallback": False,
-            "data": [{"name": "이마트 역삼점", "address": f"{region} 인근"}],
-        }
+    # Phase 261: 지역으로 주변 마트를 찾던 `search_nearby_marts` 는 없다
 
     def search_convenience_store_products(
         self,
@@ -97,6 +87,8 @@ class FakeDaisoMcpClient(DaisoMcpClient):
         )
         if self.fail:
             return {"ok": False, "fallback": True, "reason": "simulated_500", "data": []}
+        if self.large_payload:
+            return {"ok": True, "fallback": False, "data": [{"product": "두부 " + ("가" * 4000)}]}
         return {
             "ok": True,
             "fallback": False,

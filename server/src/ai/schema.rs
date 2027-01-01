@@ -26,6 +26,13 @@ pub const ITEM_CATEGORIES: [&str; 7] = [
     "SAUCE",
     "ETC",
 ];
+/// Phase 261: 동네 기능을 없앴다. 결과·응답·활동 기록의 `resolved_region` 에 언제나 넣는 값.
+///
+/// 예전 앱은 이 칸을 화면 머리말에 그대로 쓰고(`OO님이 받은 추천 · {resolved_region}`) DTO 에서 필수
+/// 문자열이라, 칸을 없애거나 빈 글로 두면 예전 앱이 깨지거나 머리말 끝에 `·` 만 남는다. 그래서 가구 지역이
+/// 없을 때 쓰던 값을 그대로 둔다(워커 `NEUTRAL_REGION`). 새 앱은 이 칸을 보여 주지 않는다.
+pub const NEUTRAL_REGION: &str = "대한민국";
+
 pub const PRICE_CHANNELS: [&str; 3] = ["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"];
 
 pub static YOUTUBE_VIDEO_ID_RE: LazyLock<Regex> =
@@ -633,7 +640,7 @@ pub struct AgentOutput {
 impl Default for AgentOutput {
     fn default() -> Self {
         AgentOutput {
-            resolved_region: "대한민국".into(),
+            resolved_region: NEUTRAL_REGION.into(),
             fridge_only: false,
             selected_item_ids: vec![],
             selected_item_names: vec![],
@@ -667,7 +674,7 @@ impl AgentOutput {
     pub fn from_value(v: &Value) -> VResult<Self> {
         let o = Obj::new(v, "MenuRecommendationAgentOutput")?;
         Ok(AgentOutput {
-            resolved_region: o.str_default("resolved_region", "대한민국", 120)?,
+            resolved_region: o.str_default("resolved_region", NEUTRAL_REGION, 120)?,
             fridge_only: o.bool_default("fridge_only", false)?,
             selected_item_ids: o.list("selected_item_ids", lax_int)?,
             selected_item_names: o.list("selected_item_names", strict_str)?,
@@ -704,7 +711,7 @@ pub struct MenuRecommendationRequest {
     pub provider_preference: Option<String>,
     // Phase 259: 좌표(`latitude`·`longitude`) 칸을 없앴다. 예전 앱은 계속 보내지만 서버는 읽지 않고 버린다
     // ([`MenuRecommendationRequest::from_value`]). 저장·워커 요청의 JSON 에는 키만 `null` 로 남는다.
-    pub region_override: Option<String>,
+    // Phase 261: 동네 기능을 없앴다 — 직접 적은 지역(`region_override`) 칸도 같은 방식으로 없앴다.
 }
 
 impl Default for MenuRecommendationRequest {
@@ -718,7 +725,6 @@ impl Default for MenuRecommendationRequest {
             selected_item_ids: vec![],
             fridge_only: false,
             provider_preference: None,
-            region_override: None,
         }
     }
 }
@@ -870,12 +876,8 @@ impl MenuRecommendationRequest {
         };
         // Phase 259: `latitude`·`longitude` 는 읽지 않는다. 예전 앱이 보내도 값을 꺼내지 않으므로(형식·범위
         // 검사도 하지 않는다 — 어떤 값이든 422 가 아니다) 좌표는 요청 본문 밖으로 나오지 않는다.
-        let region_override = blank_to_none(
-            o.get("region_override"),
-            "region_override",
-            100,
-            Lines::Single,
-        )?;
+        // Phase 261: `region_override` 도 읽지 않는다. 예전 앱이 보내도 값을 꺼내지 않는다(형식·길이 검사도
+        // 하지 않는다 — 어떤 값이든 422 가 아니다).
         Ok(MenuRecommendationRequest {
             servings,
             max_cook_minutes,
@@ -885,7 +887,6 @@ impl MenuRecommendationRequest {
             selected_item_ids,
             fridge_only,
             provider_preference,
-            region_override,
         })
     }
 
@@ -897,6 +898,7 @@ impl MenuRecommendationRequest {
     /// `model_dump(mode="json")`
     ///
     /// Phase 259: `latitude`·`longitude` 키는 저장된 행·워커 계약과 모양을 맞추려고 남기되 값은 항상 `null`.
+    /// Phase 261: `region_override` 키도 같다(값은 항상 `null`).
     pub fn to_json(&self) -> Value {
         json!({
             "servings": self.servings,
@@ -909,7 +911,7 @@ impl MenuRecommendationRequest {
             "provider_preference": self.provider_preference,
             "latitude": Value::Null,
             "longitude": Value::Null,
-            "region_override": self.region_override,
+            "region_override": Value::Null,
         })
     }
 

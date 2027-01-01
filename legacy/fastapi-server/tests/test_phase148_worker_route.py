@@ -282,7 +282,7 @@ def test_lookup_without_sources_is_skipped(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(settings, "gemini_api_key", "")
     calls: list[int] = []
     results, status = menu_agent.lookup_missing_prices(
-        AiUsageContext(store=MemoryUsageStore()), ["대파"], "서울", lambda: calls.append(1)
+        AiUsageContext(store=MemoryUsageStore()), ["대파"], lambda: calls.append(1)
     )
     assert (results, status, calls) == ({}, "skipped", [])
 
@@ -855,7 +855,7 @@ def test_phase193_price_lookup_error_does_not_fail_the_run(monkeypatch: pytest.M
 
     monkeypatch.setattr(menu_agent, "DaisoMcpClient", Boom)
     results, status = menu_agent.lookup_missing_prices(
-        AiUsageContext(store=MemoryUsageStore()), ["대파"], "서울", lambda: None
+        AiUsageContext(store=MemoryUsageStore()), ["대파"], lambda: None
     )
     assert results == {} and status == "done"
 

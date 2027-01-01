@@ -87,7 +87,6 @@ async fn verify(
         &settings,
         out,
         inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: &[],
             selected_item_ids: &[],
@@ -347,7 +346,6 @@ async fn selected_item_sort_stays_primary_over_coverage() {
         &settings,
         &raw,
         &inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: &[],
             selected_item_ids: &[4],

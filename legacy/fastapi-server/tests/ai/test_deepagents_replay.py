@@ -22,7 +22,7 @@ def test_deepagents_replay_executes_daiso_tools_and_completes_outer_graph(
     sample_inventory_snapshot: list[dict[str, Any]],
 ) -> None:
     """Replays a full multi-step ReAct trajectory inside real DeepAgents + outer LangGraph:
-    1. Model calls lookup_nearby_marts + lookup_convenience_store_prices
+    1. Model calls lookup_convenience_store_prices (twice; Phase 261: 주변 마트 도구는 없다)
     2. Tools execute against FakeDaisoMcpClient and feed ToolMessages back
     3. Model returns structured MenuRecommendationAgentOutput JSON
     4. Outer LangGraph verify_and_match re-matches DB item_id and computes totals
@@ -35,9 +35,9 @@ def test_deepagents_replay_executes_daiso_tools_and_completes_outer_graph(
                 content="",
                 tool_calls=[
                     {
-                        "name": "lookup_nearby_marts",
-                        "args": {"region": "서울 강남구 역삼동"},
-                        "id": "call_mart_1",
+                        "name": "lookup_convenience_store_prices",
+                        "args": {"ingredient": "대파", "store_brand": "cu"},
+                        "id": "call_cvs_0",
                     },
                     {
                         "name": "lookup_convenience_store_prices",
@@ -71,7 +71,10 @@ def test_deepagents_replay_executes_daiso_tools_and_completes_outer_graph(
     # Both daiso-mcp tools were actually invoked by DeepAgents' ToolNode (parallel order-agnostic)
     called_methods = [name for name, _ in fake_daiso.calls]
     assert len(called_methods) == 2
-    assert set(called_methods) == {"search_nearby_marts", "search_convenience_store_products"}
+    assert set(called_methods) == {"search_convenience_store_products"}
+    # Phase 261: 도구가 밖으로 보내는 것은 상품 이름과 편의점 브랜드뿐이다(지역 없음)
+    assert sorted(args["ingredient"] for _, args in fake_daiso.calls) == ["대파", "두부"]
+    assert all(set(args) == {"ingredient", "service"} for _, args in fake_daiso.calls)
 
     # Confirm the second LLM turn received ToolMessage outputs from both tools
     assert len(fake_llm.seen_messages) >= 2
@@ -79,7 +82,7 @@ def test_deepagents_replay_executes_daiso_tools_and_completes_outer_graph(
         m for m in fake_llm.seen_messages[1] if isinstance(m, ToolMessage)
     ]
     assert len(second_turn_tools) == 2
-    assert any("이마트 역삼점" in str(m.content) for m in second_turn_tools)
+    assert any("두부 300g" in str(m.content) for m in second_turn_tools)
 
     # Confirm outer LangGraph verify_and_match node ran on the DeepAgents output
     verified = final_state["agent_output"]
@@ -101,9 +104,9 @@ def test_deepagents_replay_continues_gracefully_when_daiso_mcp_fails(
                 content="",
                 tool_calls=[
                     {
-                        "name": "lookup_nearby_marts",
-                        "args": {"region": "서울 강남구"},
-                        "id": "call_mart_fail",
+                        "name": "lookup_convenience_store_prices",
+                        "args": {"ingredient": "두부"},
+                        "id": "call_cvs_fail",
                     }
                 ],
             ),
@@ -145,8 +148,8 @@ def test_deepagents_replay_enforces_recursion_limit_on_runaway_tool_loop(
         content="",
         tool_calls=[
             {
-                "name": "lookup_nearby_marts",
-                "args": {"region": "서울"},
+                "name": "lookup_convenience_store_prices",
+                "args": {"ingredient": "두부"},
                 "id": "call_loop",
             }
         ],

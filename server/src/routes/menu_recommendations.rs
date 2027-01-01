@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use tracing::Instrument;
 
 use crate::ai::agent::{
-    HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, privacy_safe_region,
-    result_region_label, scrub_error_hint, validate_for_storage,
+    HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, scrub_error_hint,
+    validate_for_storage,
 };
 use crate::ai::quota::{
     AiUsageContext, DbUsageStore, UsageStore, active_providers, effective_openai_fallback_models,
@@ -28,7 +28,8 @@ use crate::ai::quota::{
 use crate::ai::schema::{
     AddMissingToShoppingResponse, AgentOutput, AiMenuStatusResponse, AiQuotaBucketStatus,
     AiUsageResponse, AiUsageRun, MenuRecommendationRequest, MenuRecommendationResponse,
-    RequestConditions, ResponseMenu, UsageSummary, parse_add_to_shopping, truncate_chars,
+    NEUTRAL_REGION, RequestConditions, ResponseMenu, UsageSummary, parse_add_to_shopping,
+    truncate_chars,
 };
 use crate::ai::trace::{RunTrace, TraceOutcome};
 use crate::auth::HouseholdMember;
@@ -244,7 +245,7 @@ fn to_response(
     feedback: &HashMap<String, String>,
 ) -> MenuRecommendationResponse {
     let parsed = AgentOutput::from_json_str(&row.result_json)
-        .unwrap_or_else(|_| AgentOutput::with_menus("대한민국", vec![]));
+        .unwrap_or_else(|_| AgentOutput::with_menus(NEUTRAL_REGION, vec![]));
     let menus = parsed
         .menus
         .into_iter()
@@ -263,8 +264,9 @@ fn to_response(
         progress_stage: row.progress_stage.clone(),
         error_code: row.error_code.clone(),
         error_message: row.error_message.clone(),
-        // Phase 257: 좌표를 싣지 않는다(전에 저장된 결과에는 좌표가 붙어 있을 수 있다)
-        resolved_region: privacy_safe_region(&parsed.resolved_region),
+        // Phase 261: 동네 기능을 없앴다 — 예전에 저장된 결과의 지역 이름(좌표가 붙은 것 포함)도 싣지 않고
+        // 언제나 같은 값을 돌려준다(저장된 행은 건드리지 않는다).
+        resolved_region: NEUTRAL_REGION.into(),
         fridge_only: parsed.fridge_only,
         selected_item_ids: parsed.selected_item_ids,
         selected_item_names: parsed.selected_item_names,
@@ -548,16 +550,14 @@ async fn load_household(
     } else {
         ""
     };
-    let row = tx
-        .fetch_optional(
-            &format!("SELECT region_name, preferred_marts FROM households WHERE id = $1{lock}"),
-            params![household_id],
-        )
-        .await?
-        .ok_or_else(|| AppError::new("NOT_FOUND", "가구를 찾을 수 없습니다.", 404))?;
+    tx.fetch_optional(
+        // Phase 261: 가구 지역·단골 마트 열은 읽지 않는다(가구가 있는지 확인하고 행을 잠그기만 한다)
+        &format!("SELECT id FROM households WHERE id = $1{lock}"),
+        params![household_id],
+    )
+    .await?
+    .ok_or_else(|| AppError::new("NOT_FOUND", "가구를 찾을 수 없습니다.", 404))?;
     Ok(HouseholdInfo {
-        region_name: row.get("region_name")?,
-        preferred_marts: row.get("preferred_marts")?,
         history: Default::default(),
     })
 }
@@ -855,8 +855,8 @@ async fn execute_recommendation(
             Some(json!({
                 "model_name": model_name,
                 "menu_titles": titles,
-                // Phase 257: 활동 기록에도 좌표 없는 지역 이름만
-                "resolved_region": privacy_safe_region(&output.resolved_region),
+                // Phase 261: 활동 기록에도 지역 이름을 남기지 않는다(키는 예전 기록과 모양을 맞추려고 둔다)
+                "resolved_region": NEUTRAL_REGION,
                 "fridge_only": output.fridge_only,
                 "selected_item_count": output.selected_item_ids.len(),
                 "provider_preference": payload.provider_preference,
@@ -1059,19 +1059,19 @@ async fn create_menu_recommendation(
 
         // 가구 행 잠금(PG) 후 한도 재확인 + RUNNING 선점 (다중 프로세스 대비)
         let mut tx = state.db.begin().await?;
-        let household = load_household(&mut tx, household_id, true).await?;
+        // Phase 261: 가구 값은 쓰지 않는다(지역·단골 마트를 읽지 않는다) — 행 잠금만 한다
+        load_household(&mut tx, household_id, true).await?;
         let usage = get_daily_usage(&mut tx, &settings, household_id).await?;
         if usage.daily_limit > 0 && usage.used_today >= usage.daily_limit {
             tx.rollback().await?;
             return Err(daily_limit_error(&usage));
         }
-        // Phase 257: 진행 중 자리 결과에도 좌표 없는 지역 이름만 저장한다
-        let resolved_region = result_region_label(&household, &payload);
+        // Phase 261: 동네 기능을 없앴다 — 진행 중 자리 결과에도 지역 이름을 저장하지 않는다
         let empty_output = AgentOutput {
             fridge_only: payload.fridge_only,
             selected_item_ids: payload.selected_item_ids.clone(),
             selected_item_names: selected_names,
-            ..AgentOutput::with_menus(&resolved_region, vec![])
+            ..AgentOutput::with_menus(NEUTRAL_REGION, vec![])
         };
         let now = utc_now();
         record_id = tx

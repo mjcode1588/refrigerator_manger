@@ -57,8 +57,6 @@ def _dumps(value: Any) -> str:
 
 def _fast_prompt(case: dict[str, Any], catalog_choice: bool) -> str:
     return ma.fast_user_prompt(
-        region=case["region"],
-        market_lines=case["market_lines"],
         request_context=case["request"],
         selected=case["selected"],
         other=case["other"],
@@ -494,9 +492,10 @@ def test_fast_path_verification_sets_every_removed_field_from_the_request() -> N
         ],
     )
     out = ma.verify_and_match_output(
-        raw, inventory, "서울 마포구", selected_item_ids=[3, 1], verify_youtube=False
+        raw, inventory, selected_item_ids=[3, 1], verify_youtube=False
     )
-    assert out.resolved_region == "서울 마포구"
+    # Phase 261: 지역 칸은 요청 값도 모델 값도 아닌 고정 값
+    assert out.resolved_region == "대한민국"
     assert out.fridge_only is False
     assert out.selected_item_ids == [3, 1]
     assert out.selected_item_names == ["계란", "두부"]
@@ -504,14 +503,14 @@ def test_fast_path_verification_sets_every_removed_field_from_the_request() -> N
     assert out.menus[0].used_expiring_items == ["두부"]
     blank = MenuRecommendationAgentOutput(menus=[_owned("두부김치", [("두부", 1), ("김치", 2)])])
     again = ma.verify_and_match_output(
-        blank, inventory, "서울 마포구", selected_item_ids=[3, 1], verify_youtube=False
+        blank, inventory, selected_item_ids=[3, 1], verify_youtube=False
     )
-    assert again.resolved_region == "서울 마포구"
+    assert again.resolved_region == "대한민국"
     assert again.menus[0].used_expiring_items == ["두부"]
     # 다시 확인해도 같다
     assert (
         ma.verify_and_match_output(
-            out, inventory, "서울 마포구", selected_item_ids=[3, 1], verify_youtube=False
+            out, inventory, selected_item_ids=[3, 1], verify_youtube=False
         )
         == out
     )
@@ -679,7 +678,9 @@ def test_worker_invented_title_with_a_valid_choice_becomes_the_candidate(
     titles = sorted(m["title"] for m in data["output"]["menus"])
     assert titles == ["돼지고기김치찌개", "두부김치"]
     assert FIELD not in _dumps(data["output"])
-    assert data["output"]["resolved_region"] == "서울 마포구"
+    # Phase 261: 워커 요청이 지역을 실어 와도(예전 API 서버) 결과의 지역 칸은 고정 값
+    assert data["output"]["resolved_region"] == "대한민국"
+    assert "서울 마포구" not in "".join(calls.prompts) and "기준 지역" not in "".join(calls.prompts)
     assert data["trace"]["catalog"]["picked"] == 2
     assert data["trace"]["catalog"]["not_in_list"] == 0
     assert data["trace"]["catalog"]["in_catalog"] == 2
@@ -816,7 +817,7 @@ def test_deep_tier_keeps_the_fixed_format_and_ignores_the_field() -> None:
     out: MenuRecommendationAgentOutput = final["agent_output"]
     assert sorted(m.title for m in out.menus) == ["돼지고기김치찌개", "두부김치"]
     assert all(m.catalog_title is None for m in out.menus)
-    assert out.resolved_region == "서울"
+    assert out.resolved_region == "대한민국"  # Phase 261: 고정 값
     assert "picked" not in final["trace"]["catalog"]
     # 총괄 에이전트의 응답 형식은 고정 모델 그대로다
     assert FIELD not in _dumps(MenuRecommendationAgentOutput.model_json_schema())
@@ -900,10 +901,8 @@ def test_stub_mode_still_works_without_the_field(monkeypatch: pytest.MonkeyPatch
     raw = ma._generate_stub_output(
         inventory=inventory,
         request=MenuRecommendationRequest(),
-        resolved_region="서울 마포구",
-        preferred_marts=None,
     )
-    out = ma.verify_and_match_output(raw, inventory, "서울 마포구", verify_youtube=False)
-    assert out.menus and out.resolved_region == "서울 마포구"
+    out = ma.verify_and_match_output(raw, inventory, verify_youtube=False)
+    assert out.menus and out.resolved_region == "대한민국"
     assert all(m.catalog_title is None for m in out.menus)
     assert FIELD not in out.model_dump_json()

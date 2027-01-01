@@ -75,7 +75,9 @@ def test_langgraph_stategraph_executes_all_nodes_and_verifies_output(
     # Confirm supervisor received prompt + recursion_limit config
     assert len(stub_supervisor.invocations) == 1
     payload, config = stub_supervisor.invocations[0]
-    assert "서울 강남구 역삼동" in payload["messages"][0]["content"]
+    # Phase 261: 동네 기능을 없앴다 — 상태에 지역이 실려 와도 프롬프트에는 없다
+    assert "서울 강남구 역삼동" not in payload["messages"][0]["content"]
+    assert "기준 지역" not in payload["messages"][0]["content"]
     assert "돼지고기 앞다리살" in payload["messages"][0]["content"]
     assert config == {"recursion_limit": 11}
 

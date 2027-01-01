@@ -24,8 +24,8 @@ use fridge_server::ai::quota::{
     MemoryUsageStore, ReservationRegistry, TASK_TIMEOUT_ESTIMATE,
 };
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
-    RecommendedMenu,
+    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, NEUTRAL_REGION,
+    PriceOption, RecommendedMenu,
 };
 use fridge_server::ai::worker::{
     HttpPyWorker, PyWorkerApi, WORKER_MAX_BODY_BYTES, WorkerResult, WorkerSuccess,
@@ -108,11 +108,7 @@ fn items() -> Vec<InventoryItem> {
 }
 
 fn household() -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        preferred_marts: None,
-        ..Default::default()
-    }
+    HouseholdInfo::default()
 }
 
 fn roles(ctx: &AiUsageContext) -> Vec<(String, String)> {
@@ -478,28 +474,19 @@ fn no_search_links_fit_url_limit() {
 }
 
 #[test]
-fn resolved_region_is_truncated_to_120_chars() {
-    // Phase 259: 이름표에 좌표가 붙지 않아 가구 지역(100자 한도)만으로는 넘지 않는다. 한도를 넘는 값이
-    // 들어와도(예: 검증을 거치지 않고 만든 요청) 120자로 자른다.
-    let req = MenuRecommendationRequest {
-        region_override: Some("가".repeat(150)),
-        ..Default::default()
-    };
-    let region = resolve_region_label(&HouseholdInfo::default(), &req);
-    assert_eq!(region.chars().count(), RESOLVED_REGION_MAX_CHARS);
+fn resolved_region_is_a_constant_that_fits_the_stored_limit() {
+    // Phase 261: 동네 기능을 없앴다 — 지역 이름표를 만들지 않는다(120자로 자르던 `resolve_region_label` 삭제).
+    // 결과의 지역 칸은 고정 값이고, 예전 앱이 150자짜리 `region_override` 를 보내도 읽지 않는다.
+    let req = MenuRecommendationRequest::from_value(&json!({"region_override": "가".repeat(150)}))
+        .unwrap();
+    assert_eq!(req, MenuRecommendationRequest::default());
+    assert!(NEUTRAL_REGION.chars().count() <= 120);
     // Phase 115: 메뉴 0개는 저장 전 검사에서 실패하므로 메뉴 하나로 지역 길이만 확인한다.
-    let out = AgentOutput::with_menus(&region, vec![RecommendedMenu::new("김치찌개", "요약")]);
-    assert!(validate_for_storage(&out, None).is_ok());
-    // 짧은 이름은 그대로
-    let hh = HouseholdInfo {
-        region_name: Some("서울".into()),
-        preferred_marts: None,
-        ..Default::default()
-    };
-    assert_eq!(
-        resolve_region_label(&hh, &MenuRecommendationRequest::default()),
-        "서울"
+    let out = AgentOutput::with_menus(
+        NEUTRAL_REGION,
+        vec![RecommendedMenu::new("김치찌개", "요약")],
     );
+    assert!(validate_for_storage(&out, None).is_ok());
 }
 
 #[test]
@@ -541,12 +528,9 @@ fn validate_for_storage_rejects_output_that_fails_its_own_validator() {
     assert!(validate_for_storage(&good_output(), Some(1)).is_ok());
 }
 
-fn oversized_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn oversized_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(
         region,
         // Phase 223: 긴 제목은 이제 잘려서 통과한다 → 여전히 실패하는 빈 제목으로 확인

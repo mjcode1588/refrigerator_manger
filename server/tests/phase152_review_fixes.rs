@@ -18,12 +18,9 @@ use fridge_server::params;
 use fridge_server::routes::menu_preferences::{NewCookedEvent, insert_cooked_event};
 use fridge_server::time::today_kst;
 
-fn stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     let menu = |title: &str, owned: &str| RecommendedMenu {
         available_ingredients: vec![AvailableIngredient::named(owned)],
         cook_minutes: Some(30),

@@ -5,10 +5,8 @@ mod common;
 use axum::Json;
 use axum::body::Body;
 use axum::http::{Request, header};
-use axum::routing::{any, post};
+use axum::routing::post;
 use common::TestApp;
-use fridge_server::ai::tools::{DAISO_MAX_BODY_BYTES, DaisoApi, HttpDaiso};
-use fridge_server::config::Settings;
 use fridge_server::extract::ApiJson;
 use fridge_server::routes::auth::PUBLIC_AUTH_MAX_CONCURRENCY;
 use serde_json::{Value, json};
@@ -70,45 +68,5 @@ async fn json_body_that_never_finishes_times_out() {
     assert_eq!(res.status(), 408);
 }
 
-async fn daiso_against(router: axum::Router) -> Value {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, router).await });
-    let settings = Settings {
-        daiso_mcp_enabled: true,
-        daiso_mcp_base_url: format!("http://{addr}/mcp"),
-        ..Settings::for_tests()
-    };
-    HttpDaiso::new()
-        .search_nearby_marts(&settings, "서울")
-        .await
-}
-
-#[tokio::test]
-async fn daiso_response_is_capped_and_redirects_are_not_followed() {
-    let huge = axum::Router::new().route(
-        "/mcp",
-        any(|| async {
-            (
-                [(header::CONTENT_TYPE, "application/json")],
-                "x".repeat(DAISO_MAX_BODY_BYTES + 1),
-            )
-        }),
-    );
-    let r = daiso_against(huge).await;
-    assert_eq!(r["fallback"], true, "{r}");
-    assert!(r["reason"].as_str().unwrap().contains("exceeds"), "{r}");
-
-    let redirecting = axum::Router::new()
-        .route(
-            "/mcp",
-            any(|| async { axum::response::Redirect::temporary("/internal") }),
-        )
-        .route(
-            "/internal",
-            any(|| async { Json(json!({"result": {"secret": 1}})) }),
-        );
-    let r = daiso_against(redirecting).await;
-    assert_eq!(r["fallback"], true, "{r}");
-    assert!(r["reason"].as_str().unwrap().contains("307"), "{r}");
-}
+// Phase 261: 동네 기능을 없앴다 — 서버의 daiso-mcp 클라이언트를 지워 그 응답 상한·리다이렉트 검사
+// (`daiso_response_is_capped_and_redirects_are_not_followed`)도 없앴다. 서버는 daiso-mcp 를 부르지 않는다.

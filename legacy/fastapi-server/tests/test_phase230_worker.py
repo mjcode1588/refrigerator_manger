@@ -87,7 +87,7 @@ def _verify(title: str, *, fridge_only: bool = False, **kwargs: Any) -> dict[str
 
 def _legacy(title: str, **kwargs: Any) -> RecommendedMenu:
     out = menu_agent.verify_and_match_output(
-        _raw(title, **kwargs), INVENTORY, "서울", verify_youtube=False
+        _raw(title, **kwargs), INVENTORY, verify_youtube=False
     )
     return out.menus[0]
 
@@ -340,7 +340,6 @@ def test_http_youtube_recipe_url_still_yields_the_video() -> None:
     legacy_out = menu_agent.verify_and_match_output(
         _raw("두부조림", **kwargs),
         INVENTORY,
-        "서울",
         verify_youtube=True,
         youtube_verifier=lambda _v: (True, "영상 제목"),
     )

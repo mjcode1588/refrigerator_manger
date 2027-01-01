@@ -3112,12 +3112,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] 서버가 아직 보내는 값(`region_name`, `preferred_marts`, `resolved_region`)은 없어도 되게 읽기만 하고 화면에서 쓰지 않음.
 - [x] **테스트**: `testDebugUnitTest` 1360개(8개 순증 — 요청 JSON 에 지역 없음, 설정 화면·조건 창에 `동네` 글자 없음, 응답에 지역이 와도 머리말에 나오지 않음), `lintDebug`.
 
+### Phase 262: 동네 기능 제거 (서버·AI 워커)
+2027-01-01 Phase 261 의 서버 쪽. 마이그레이션 없음, 저장된 값은 건드리지 않음.
+- [x] **AI 경로가 동네·단골 마트를 읽지 않음**: 가구의 `region_name`·`preferred_marts` 를 읽지 않고, 요청의 `region_override` 는 좌표처럼 어떤 값이 와도 받아들이되 읽지 않음(구버전 앱이 422 를 받지 않게).
+- [x] **밖으로 나가는 것에서 제거**: 지시문 머리말의 `기준 지역:`·`선호 마트/쇼핑몰:`·`주변 마트 조회 참고:` 줄, 가격 검색 질의의 지역, 워커 요청의 지역(상수·`null`). 동네 기준 주변 마트 조회(`search_places "<지역> 마트"`)와 서버의 해당 MCP 클라이언트를 없앰.
+- [x] **가격 추정은 유지(지역 없이)**: 편의점 상품 조회는 상품 이름만 보내고, 가격 검색은 일반 시세 질의. `nearby_mart_options`·`estimated_missing_cost_nearby_krw` 는 이름만 그대로이고 내용은 일반 마트·편의점 가격(새 앱의 `마트 · 편의점` 묶음). 지시문에서 "주변"을 빼고 워커의 가격 조사 지시문에 "특정 지역·지점·거리는 적지 마세요" 추가.
+- [x] **`resolved_region` 은 상수 `대한민국`**: 결과·응답·활동 기록·처리 중 자리표시. 구버전 앱은 이 칸이 필수이고 머리말에 `· {값}` 으로 그리므로 빈 값·생략 대신 상수(동네를 설정하지 않은 가구가 보던 값). 예전 기록도 읽을 때 상수로 돌려줌(저장된 행은 그대로).
+- [x] **구버전 앱용 `location-settings` API 는 그대로 저장만**(쓰는 곳 없음). 성공만 돌려주고 저장하지 않으면 구버전 설정 창에서 방금 쓴 값이 사라져 고장처럼 보이므로.
+- [x] **섞인 배포**: 새 서버→옛 워커(상수 지역, `null`), 옛 서버→새 워커(지역·마트 값을 받아도 무시) 양쪽 확인.
+- [x] **테스트**: 공통 표 `phase256`·`phase257` 다시 생성(지역 관련 줄만 바뀐 것을 확인). 서버 SQLite 804·PostgreSQL 804, 워커 `pytest` 892개. 가구에 동네·단골 마트가 있고 요청에 동네·좌표가 있어도 지시문·검색 질의·워커 요청·결과·응답·활동 기록·실행 기록에 위치 글자가 없음을 세 경로로 확인.
+- 남음: 예전 추천 기록의 매장 이름 안에 지역 글자가 있을 수 있음(읽을 때 그대로). 구버전 앱은 가격 묶음을 여전히 `주변 마트 · 편의점` 이라 부름.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 262 구현** — 동네 기능 제거(서버·워커): AI 경로가 동네·단골 마트를 읽지 않음, 지시문·검색·워커 요청에서 지역 제거, 주변 마트 조회 삭제, `resolved_region` 은 상수. (`server/src/ai/agent.rs`, `schema.rs`, `tools.rs`, `routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`)
 - **2027-01-01**: **Phase 261 구현(Android)** — 동네 기능 제거: 설정의 `동네 · 단골 마트`, 조건 창의 동네 입력, 추천 머리말의 지역 표시. (`FamilyAndSettingsScreen.kt`, `TodayMenuScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase261Policies.kt`)
 - **2027-01-01**: **Phase 260 구현** — 추천 요청의 좌표를 읽지 않음, 구성원 목록의 `email` 제거, EXIF·XMP 가 든 WebP 업로드 거부, 외부로 나가는 동네 이름을 3낱말로 줄임. (`server/src/ai/schema.rs`, `agent.rs`, `routes/households.rs`, `routes/menu_recommendations.rs`, `services/media.rs`)
 - **2027-01-01**: **Phase 259 구현(Android)** — 위치 수집 제거(`현재 GPS` 칩·권한), `AI에 보내기` 사진을 항상 다시 인코딩(EXIF 제거), 로그아웃 때 사진 임시 폴더·추천 조건 정리, 메모가 AI 에 전달된다는 안내. (`TodayMenuScreen.kt`, `AiShareFiles.kt`, `MainViewModel.kt`, `AiMenuPreferences.kt`, `AndroidManifest.xml`, `Phase259Policies.kt`)

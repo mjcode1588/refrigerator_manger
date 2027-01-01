@@ -1,6 +1,6 @@
 //! Phase 256 — AI 메뉴 추천 프롬프트 다시 쓰기(전문가 점검 결과) + 결정적 보완.
 //!
-//! - 프롬프트: 구역 순서(지역 → 요청 조건 → 재고 → 웹검색 참고 → 실제 요리 후보 → 할 일 → 규칙 → 자료 속
+//! - 프롬프트: 구역 순서(요청 조건 → 재고(Phase 261: 맨 앞의 지역·선호 마트 줄은 없앴다) → 웹검색 참고 → 실제 요리 후보 → 할 일 → 규칙 → 자료 속
 //!   지시 금지 문장), 예시 낱말 없음, `as_is` 설명·규칙은 그런 재료가 있을 때만, 링크 규칙 하나, 줄인 요청 조건.
 //! - 검색 질의: 후보가 3개 이상이면 후보 요리 이름으로.
 //! - D2 제목 맞추기(`snap_title`), D4 후보 주재료를 프롬프트 재고에 싣기(`extend_prompt_inventory`),
@@ -111,8 +111,6 @@ fn fast_prompt(c: &Value) -> String {
     let (selected, other) = (rows(&c["selected"]), rows(&c["other"]));
     let cands = candidates(&c["candidates"]);
     fast_user_prompt(&FastPromptInput {
-        region: c["region"].as_str().unwrap(),
-        market_lines: c["market_lines"].as_str().unwrap(),
         request: &req,
         selected: &selected,
         other: &other,
@@ -231,13 +229,15 @@ fn prompt_sentences_match_the_shared_fixture() {
     assert_eq!(BASIC_PANTRY_STAPLES.len(), 16);
     let price = &p["price_research_prompt"];
     assert_eq!(
-        price_research_prompt(
-            price["region"].as_str().unwrap(),
-            price["names"].as_str().unwrap()
-        ),
+        price_research_prompt(price["names"].as_str().unwrap()),
         price["expected"].as_str().unwrap()
     );
     let q = price["expected"].as_str().unwrap();
+    // Phase 261: 가격 검색 질의에 지역이 없다
+    assert!(price.get("region").is_none());
+    for gone in ["지역", "주변", "기준으로", "대한민국"] {
+        assert!(!q.contains(gone), "{gone}: {q}");
+    }
     assert!(
         !q.contains("위 냉장고") && !q.contains("두부·대파·양파"),
         "{q}"
@@ -568,15 +568,13 @@ fn fast_user_prompt_blocks_come_in_the_audited_order() {
         let pos = |s: &str| prompt.find(s);
         let must = |s: &str| pos(s).unwrap_or_else(|| panic!("{name}: {s}\n{prompt}"));
 
-        // ① 지역 → (마트) → ② 요청 조건 → ③ 재고
-        assert!(prompt.starts_with("기준 지역: "), "{name}");
-        let mut order = vec![0];
-        if !req.fridge_only {
-            order.push(must("선호 마트/쇼핑몰: "));
-        } else {
-            assert!(pos("선호 마트").is_none(), "{name}");
+        // Phase 261: 동네 기능을 없앴다 — 프롬프트는 `요청 조건:` 으로 시작한다(지역·선호 마트·주변 마트 줄 없음)
+        // ① 요청 조건 → ② 재고
+        assert!(prompt.starts_with("요청 조건: {\"servings\": "), "{name}");
+        for gone in ["기준 지역", "선호 마트", "주변 마트", "대한민국"] {
+            assert!(pos(gone).is_none(), "{name}: {gone}");
         }
-        order.push(must("\n요청 조건: {\"servings\": "));
+        let mut order = vec![0];
         order.push(must(if has_selected {
             INVENTORY_HEAD_SELECTED
         } else {
@@ -777,8 +775,6 @@ fn research_header_follows_the_query_decision() {
     let (selected, other) = (rows(&c["selected"]), rows(&c["other"]));
     let cands = candidates(&c["candidates"]);
     let prompt = fast_user_prompt(&FastPromptInput {
-        region: "서울",
-        market_lines: "",
         request: &req,
         selected: &selected,
         other: &other,
@@ -796,8 +792,6 @@ fn research_header_follows_the_query_decision() {
     assert!(prompt.contains(RESEARCH_DISH_RULE_SUPPLEMENT));
     // 후보가 없으면 알려 준 값이 true 여도 후보 머리말을 쓰지 않는다(가리킬 후보 구역이 없다)
     let prompt = fast_user_prompt(&FastPromptInput {
-        region: "서울",
-        market_lines: "",
         request: &req,
         selected: &selected,
         other: &other,
@@ -1082,11 +1076,8 @@ async fn fast_run(
     }
 }
 
-fn region() -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        ..Default::default()
-    }
+fn household() -> HouseholdInfo {
+    HouseholdInfo::default()
 }
 
 #[tokio::test]
@@ -1113,7 +1104,7 @@ async fn research_query_is_built_from_the_candidates_chosen_before_the_search() 
         &items,
         output,
         &MenuRecommendationRequest::default(),
-        region(),
+        household(),
     )
     .await;
     assert_eq!(r.searches.len(), 2, "레시피 + 가격");
@@ -1145,10 +1136,9 @@ async fn research_query_is_built_from_the_candidates_chosen_before_the_search() 
     );
     // 가격 질의: `위`·재료 예시가 없다
     let price_query = &r.searches[1];
-    assert!(
-        price_query.starts_with("지역 '서울 마포구' 기준으로 냉장고 재료("),
-        "{price_query}"
-    );
+    assert!(price_query.starts_with("냉장고 재료("), "{price_query}");
+    // Phase 261: 가격 질의에 지역이 없다
+    assert!(!price_query.contains("지역") && !price_query.contains("주변"));
     assert!(!price_query.contains("두부·대파·양파"));
     // 프롬프트: 웹검색 글은 후보 머리말 아래 표시 줄 안에, 후보 구역 앞에 있다
     let pos = |s: &str| {
@@ -1183,7 +1173,7 @@ async fn research_query_falls_back_to_ingredient_names_with_few_candidates() {
         &items,
         output,
         &MenuRecommendationRequest::default(),
-        region(),
+        household(),
     )
     .await;
     assert!(
@@ -1220,7 +1210,7 @@ async fn research_header_is_plain_when_the_query_used_ingredient_names() {
         &items,
         output,
         &MenuRecommendationRequest::default(),
-        region(),
+        household(),
     )
     .await;
     let block = r
@@ -1261,7 +1251,7 @@ async fn fridge_only_candidate_query_has_no_tail_and_the_block_has_no_plus_legen
         prioritize_expiring: false,
         ..Default::default()
     };
-    let r = fast_run(true, &items, output, &request, region()).await;
+    let r = fast_run(true, &items, output, &request, household()).await;
     assert_eq!(r.searches.len(), 1, "레시피만");
     assert!(
         r.searches[0].starts_with("다음 한국 가정식의 실제 한국어 레시피 URL"),
@@ -1315,7 +1305,7 @@ async fn avoided_rows_leave_the_prompt_but_verification_still_rejects_them() {
         exclude_ingredients: vec!["오이".into()],
         ..Default::default()
     };
-    let r = fast_run(false, &items, output, &request, region()).await;
+    let r = fast_run(false, &items, output, &request, household()).await;
     // 프롬프트 재고에는 오이 품목이 없다(못 먹는 재료 규칙·요청 조건에만 이름이 있다)
     let inventory_line = r
         .prompt
@@ -1361,7 +1351,7 @@ async fn empty_recipe_links_are_filled_even_when_the_search_ran() {
         &items,
         output,
         &MenuRecommendationRequest::default(),
-        region(),
+        household(),
     )
     .await;
     assert!(!r.searches.is_empty());

@@ -270,7 +270,6 @@ async fn verify(menus: Vec<RecommendedMenu>, inv: &[InventoryRow], o: &Opts) -> 
         &settings,
         &AgentOutput::with_menus("서울", menus),
         inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: &o.avoid,
             selected_item_ids: &o.selected,
@@ -569,10 +568,7 @@ async fn run(
         Arc::new(ReservationRegistry::default()),
         None,
     );
-    let household = HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        ..Default::default()
-    };
+    let household = HouseholdInfo::default();
     let result = generate_menu_recommendation(
         &svc,
         &household,
@@ -1091,12 +1087,9 @@ fn stub_settings(s: &mut Settings) {
     s.rate_limit_enabled = false;
 }
 
-fn empty_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn empty_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(region, vec![])
 }
 

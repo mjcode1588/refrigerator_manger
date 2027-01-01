@@ -61,7 +61,8 @@ fn menu(title: &str, minutes: Option<i64>, owned_names: &[&str]) -> RecommendedM
     }
 }
 
-type StubFn = fn(&[InventoryRow], &MenuRecommendationRequest, &str, Option<&str>) -> AgentOutput;
+// Phase 261: 지역 이름·단골 마트 인자가 없다
+type StubFn = fn(&[InventoryRow], &MenuRecommendationRequest) -> AgentOutput;
 
 async fn stub_app(generator: StubFn) -> TestApp {
     let mut app = TestApp::with_settings(stub_settings).await;
@@ -85,12 +86,9 @@ async fn recommend(app: &TestApp, token: &str, hh: i64, body: Value) -> Value {
 }
 
 /// 갈비찜(90분) · 김치찌개(20분) · 된장찌개(시간 없음) · 제육볶음(25분) · 계란말이(15분, 계란 3개)
-fn mixed_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn mixed_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     let mut eggs = menu("계란말이", Some(15), &[]);
     eggs.available_ingredients = vec![owned("계란", "3개"), owned("대파", "1개")];
     AgentOutput::with_menus(
@@ -105,12 +103,9 @@ fn mixed_stub(
     )
 }
 
-fn long_only_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn long_only_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(region, vec![menu("갈비찜", Some(90), &[])])
 }
 
@@ -205,12 +200,9 @@ async fn all_long_menus_follow_no_menu_found() {
 }
 
 /// 김치찌개 · 제육볶음 · 감자조림
-fn three_kinds_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn three_kinds_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(
         region,
         vec![

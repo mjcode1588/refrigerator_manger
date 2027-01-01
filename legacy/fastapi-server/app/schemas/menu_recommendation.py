@@ -40,9 +40,17 @@ class MenuRecommendationRequest(BaseModel):
     provider_preference: ProviderPreference | None = None
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
-    region_override: str | None = Field(default=None, max_length=100)
+    # Phase 261: 동네 기능을 없앴다. 예전 앱·예전 API 서버가 보내도 값을 읽지 않는다(형식·길이
+    # 검사도 하지 않는다 — 어떤 값이든 422 가 아니다). 키는 저장된 행·워커 계약과 모양을 맞추려고
+    # 남기되 값은 항상 None.
+    region_override: Any = None
 
-    @field_validator("style_preference", "region_override", mode="before")
+    @field_validator("region_override", mode="before")
+    @classmethod
+    def ignore_region_override(cls, v: Any) -> None:
+        return None
+
+    @field_validator("style_preference", mode="before")
     @classmethod
     def normalize_optional_str(cls, v: str | None) -> str | None:
         return _blank_to_none(v)
@@ -68,6 +76,12 @@ class MenuRecommendationRequest(BaseModel):
                 f"selected_item_ids는 최대 {MAX_SELECTED_ITEM_IDS}개까지 선택할 수 있습니다."
             )
         return deduped
+
+
+# Phase 261: 동네 기능을 없앴다. 결과·응답·활동 기록의 `resolved_region` 에 언제나 넣는 값 — 예전
+# 앱은 이 칸을 그대로 화면 머리말에 쓰므로(`OO님이 받은 추천 · {resolved_region}`) 빈 글 대신 가구
+# 지역이 없을 때 쓰던 값을 둔다(Rust `NEUTRAL_REGION`).
+NEUTRAL_REGION = "대한민국"
 
 
 class PriceOption(BaseModel):
@@ -275,7 +289,9 @@ class MenuRecommendationAgentOutput(BaseModel):
     # 요청 맥락 칸(`resolved_region`, `fridge_only`, `selected_item_*`)은 검증 단계가 요청 값으로
     # 확정한다(모델 값은 쓰지 않는다) — LLM 스키마에서 빼고(SkipJsonSchema), 값은 전과 같이 받고
     # `result_json` 에 저장한다(옛 워커·옛 기록은 그대로 읽힌다).
-    resolved_region: SkipJsonSchema[str] = Field(default="대한민국", max_length=120)
+    # Phase 261: 동네 기능을 없앴다 — `resolved_region` 은 예전 앱이 읽는 칸이라 남기되 검증 단계가
+    # 언제나 `NEUTRAL_REGION` 으로 채운다(지역 이름을 싣지 않는다).
+    resolved_region: SkipJsonSchema[str] = Field(default=NEUTRAL_REGION, max_length=120)
     fridge_only: SkipJsonSchema[bool] = False
     selected_item_ids: SkipJsonSchema[list[int]] = Field(default_factory=list)
     selected_item_names: SkipJsonSchema[list[str]] = Field(default_factory=list)

@@ -36,13 +36,15 @@ CASES: dict[str, Any] = json.loads(
     (_SERVER / "tests" / "fixtures" / "phase256_cases.json").read_text(encoding="utf-8")
 )
 GUARD_LINE = f"- {ma.DATA_ONLY_GUARD}"
+# Phase 261: 예전 API 서버가 보내던 값(그래프 상태에 넣어 보고, 프롬프트에 없는지 본다)
+STALE_REGION = "서울특별시 마포구 합정동"
+STALE_MART = "킴스클럽 합정점"
 STAPLES = ", ".join(im.rules().pantry_staples)
 
 
 def _fast_prompt(case: dict[str, Any]) -> str:
+    # Phase 261: 지역·선호 마트 줄이 없어 그 입력(`region`, `market_lines`)도 없다
     return ma.fast_user_prompt(
-        region=case["region"],
-        market_lines=case["market_lines"],
         request_context=case["request"],
         selected=case["selected"],
         other=case["other"],
@@ -64,7 +66,9 @@ def _audit_state(name: str) -> dict[str, Any]:
     state: dict[str, Any] = {
         "inventory": out["inventory"],
         "request_context": ctx,
-        "resolved_region": audit["region"],
+        # Phase 261: 그래프는 지역·단골 마트를 쓰지 않는다 — 상태에 실려 와도 프롬프트에 없어야 한다
+        "resolved_region": STALE_REGION,
+        "preferred_marts": STALE_MART,
         **hist,
     }
     state.update(
@@ -159,8 +163,12 @@ def test_prompt_sentences_match_the_shared_fixture() -> None:
     assert ma._pantry_staples_text() == STAPLES == p["pantry_staples_text"]
     assert len(im.rules().pantry_staples) == 16
     price = p["price_research_prompt"]
-    query = ma.price_research_prompt(price["region"], price["names"])
+    # Phase 261: 가격 검색 질의에 지역이 없다
+    assert set(price) == {"names", "expected"}
+    query = ma.price_research_prompt(price["names"])
     assert query == price["expected"]
+    for word in ("지역", "주변", "기준", "대한민국"):
+        assert word not in query, word
     assert "위 냉장고" not in query and "두부·대파·양파" not in query
     for name, value in CASES["worker_only"].items():
         owner = mg if name.startswith("UNREAL_") else ma
@@ -436,7 +444,11 @@ def _assert_block_order(
     from_candidates = len(state.get("dish_candidates") or []) >= ma.RESEARCH_CANDIDATE_MIN
     assert mg.state_research_from_candidates(state) is from_candidates
     has_selected = bool(state.get("selected_inventory"))
-    marks = ["기준 지역: ", "\n요청 조건: {\"servings\": "]
+    # Phase 261: 프롬프트는 `요청 조건:` 으로 시작한다(지역·선호 마트 줄 없음)
+    for word in ("기준 지역", "선호 마트", "주변 마트", STALE_REGION, "합정", STALE_MART):
+        assert word not in prompt, word
+    assert "대한민국" not in prompt
+    marks = ["요청 조건: {\"servings\": "]
     marks.append(ma.INVENTORY_HEAD_SELECTED if has_selected else ma.INVENTORY_HEAD_PLAIN)
     if has_selected:
         marks.append(ma.INVENTORY_HEAD_OTHER)

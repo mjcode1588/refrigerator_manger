@@ -815,10 +815,7 @@ async fn fast_run(
         Arc::new(ReservationRegistry::default()),
         None,
     );
-    let household = HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        ..Default::default()
-    };
+    let household = HouseholdInfo::default();
     let (out, _) = generate_menu_recommendation(&svc, &household, items, request, None, &mut ctx)
         .await
         .unwrap();
@@ -989,7 +986,7 @@ fn stub_picks_its_menu_from_the_candidates() {
             style_preference: Some("한식".into()),
             ..Default::default()
         };
-        let out = generate_stub_output(&inv, &req, "서울", None);
+        let out = generate_stub_output(&inv, &req);
         assert_eq!(out.menus.len(), 1);
         let m = &out.menus[0];
         // 첫 후보의 이름 + 스타일 꼬리. 보유 재료는 그 요리에 맞은 냉장고 품목이다.
@@ -1008,13 +1005,13 @@ fn stub_picks_its_menu_from_the_candidates() {
     }
     // 후보가 없으면 예전 샘플 제목 그대로
     let req = MenuRecommendationRequest::default();
-    let out = generate_stub_output(&[], &req, "서울", None);
+    let out = generate_stub_output(&[], &req);
     assert_eq!(out.menus[0].title, "냉장고 털이 돼지고기 김치찌개");
     let req = MenuRecommendationRequest {
         fridge_only: true,
         ..Default::default()
     };
-    let out = generate_stub_output(&inventory("as_is_only"), &req, "서울", None);
+    let out = generate_stub_output(&inventory("as_is_only"), &req);
     assert_eq!(out.menus[0].title, "냉장고 재료 초간단 볶음");
 }
 

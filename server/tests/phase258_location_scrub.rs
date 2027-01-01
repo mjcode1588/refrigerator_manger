@@ -127,7 +127,7 @@ async fn detail_json(app: &TestApp, id: i64) -> String {
 
 #[tokio::test]
 async fn request_with_coordinates_stores_no_coordinates_anywhere() {
-    for (region, expected) in [(Some(REGION), REGION), (None, "대한민국")] {
+    for region in [Some(REGION), None] {
         let app = TestApp::with_settings(base).await;
         let (token, hh, _) = seed(&app, region).await;
         let r = app
@@ -142,8 +142,9 @@ async fn request_with_coordinates_stores_no_coordinates_anywhere() {
         assert_eq!(r.status, 201, "{}", r.text());
         let response = r.json();
         assert_eq!(response["status"], "SUCCEEDED");
-        // 작업은 메모리의 요청으로 돌아 지역 이름이 전과 같다
-        assert_eq!(response["resolved_region"], expected);
+        // Phase 261: 동네 기능을 없앴다 — 가구 지역이 있든 없든 지역 칸은 고정 값
+        assert_eq!(response["resolved_region"], "대한민국");
+        assert!(!r.text().contains("탄현"), "{}", r.text());
         // 요청 조건은 그대로 돌려준다(저장된 조건에서 읽는다)
         assert_eq!(response["request_conditions"]["servings"], 3);
         assert_eq!(response["request_conditions"]["max_cook_minutes"], 25);
@@ -214,7 +215,8 @@ async fn async_job_and_restart_cleanup_work_without_stored_coordinates() {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     assert_eq!(done["status"], "SUCCEEDED", "{done}");
-    assert_eq!(done["resolved_region"], REGION);
+    // Phase 261: 지역 칸은 고정 값(가구 지역을 읽지 않는다)
+    assert_eq!(done["resolved_region"], "대한민국");
     assert_no_coordinates("finished row", &whole_recommendation_row(&app, id).await);
 
     // 재시작 정리: 진행 중으로 남은 행을 실패로 바꾼다(저장된 조건을 다시 읽어 돌리지 않는다)

@@ -62,7 +62,6 @@ async fn verify(out: &AgentOutput, inv: &[InventoryRow]) -> AgentOutput {
         &settings,
         out,
         inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: &[],
             selected_item_ids: &[],
@@ -303,7 +302,6 @@ async fn avoided_non_staple_seasoning_survives_verification() {
         &settings,
         &output,
         &inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: &excluded,
             selected_item_ids: &[],
@@ -356,7 +354,6 @@ async fn avoided_staple_seasoning_survives_the_item_limit() {
         &settings,
         &output,
         &inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: &excluded,
             selected_item_ids: &[],

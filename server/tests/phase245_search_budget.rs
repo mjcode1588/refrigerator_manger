@@ -165,11 +165,7 @@ async fn run(s: &Arc<Settings>, used: i64, fridge_only: bool) -> Run {
         fridge_only,
         ..Default::default()
     };
-    let household = HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        preferred_marts: None,
-        ..Default::default()
-    };
+    let household = HouseholdInfo::default();
     let (out, _model) =
         generate_menu_recommendation(&svc, &household, &items(), &request, None, &mut ctx)
             .await

@@ -37,7 +37,8 @@ use crate::ai::quota::{
 };
 use crate::ai::schema::{
     AgentOutput, AvailableIngredient, MAX_EXCLUDE_INGREDIENTS, MenuRecommendationRequest,
-    MissingIngredient, PriceOption, RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
+    MissingIngredient, NEUTRAL_REGION, PriceOption, RecommendedMenu, YOUTUBE_VIDEO_ID_RE,
+    truncate_chars,
 };
 use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
 use crate::ai::trace::{
@@ -578,8 +579,8 @@ pub fn prepare_inventory(
 
 #[derive(Debug, Clone, Default)]
 pub struct HouseholdInfo {
-    pub region_name: Option<String>,
-    pub preferred_marts: Option<String>,
+    // Phase 261: 동네 기능을 없앴다 — 가구 지역(`region_name`)·단골 마트(`preferred_marts`) 칸이 없다.
+    // AI 경로는 `households` 의 그 두 열을 읽지 않는다(열과 저장된 값은 그대로 둔다).
     /// Phase 145: 최근 추천·요리 기록과 저장한 못 먹는 재료.
     pub history: MenuHistory,
 }
@@ -741,62 +742,10 @@ pub fn compact_inventory_for_prompt(
         .collect()
 }
 
-/// 결과의 `resolved_region` 최대 길이 (`MenuRecommendationAgentOutput.resolved_region`).
-pub const RESOLVED_REGION_MAX_CHARS: usize = 120;
-
-/// 지역 이름표: 요청에 직접 적은 지역(`region_override`) → 가구 지역 → `대한민국`.
-///
-/// Phase 112: 결과 스키마 한도(120자)로 자른다.
-/// Phase 259: 좌표를 붙이던 갈래(`서울 강남구 (GPS 37.4979, 127.0276)`·`GPS (37.4979, 127.0276)`)를 없앴다.
-/// 요청에 좌표 칸이 없으므로(예전 앱이 보내도 읽지 않는다) 이름표는 지역 이름뿐이다.
-pub fn resolve_region_label(
-    household: &HouseholdInfo,
-    request: &MenuRecommendationRequest,
-) -> String {
-    let label = match &request.region_override {
-        Some(r) => r.as_str(),
-        None => household
-            .region_name
-            .as_deref()
-            .filter(|r| !r.is_empty())
-            .unwrap_or("대한민국"),
-    };
-    truncate_chars(label, RESOLVED_REGION_MAX_CHARS)
-}
-
-/// Phase 257: 결과·응답·활동 기록에 넣는 지역 이름.
-/// Phase 259: 새 이름표에는 좌표가 붙지 않는다. [`privacy_safe_region`] 은 직접 적은 지역에 좌표 꼴
-/// (`… (GPS …)`)이 들어온 경우만 걸러 내는 안전망으로 남긴다.
-pub fn result_region_label(
-    household: &HouseholdInfo,
-    request: &MenuRecommendationRequest,
-) -> String {
-    privacy_safe_region(&resolve_region_label(household, request))
-}
-
-/// Phase 259: 서버 밖(마트 조회 MCP·검색 질의·LLM 프롬프트·AI 워커)으로 나가는 지역 이름을 거친 단위로 줄인다.
-///
-/// 지역 칸은 자유 입력(100자)이라 도로명·번지·동호수까지 적을 수 있다. 저장 값과 앱에 보여 주는 이름표는
-/// 그대로 두고, 밖으로 보내는 글에만 이 함수를 쓴다.
-///
-/// - 공백으로 나눈 토막 가운데 숫자가 든 토막은 버린다(번지·동호수·도로 번호·우편번호)
-/// - 남은 토막의 앞 3개까지만 쓴다(시·도 / 시·군·구 / 구·동 정도)
-/// - 남는 것이 없으면 `대한민국`
-///
-/// 예: `경기도 고양시 일산서구 탄현동 123-4 201호` → `경기도 고양시 일산서구`, `고양시 탄현동` → 그대로.
-pub fn coarse_region_for_third_parties(region: &str) -> String {
-    const MAX_TOKENS: usize = 3;
-    let kept: Vec<&str> = region
-        .split_whitespace()
-        .filter(|token| !token.chars().any(char::is_numeric))
-        .take(MAX_TOKENS)
-        .collect();
-    if kept.is_empty() {
-        "대한민국".into()
-    } else {
-        kept.join(" ")
-    }
-}
+// Phase 261: 동네 기능을 없앴다. 지역 이름표를 만들던 `resolve_region_label`·`result_region_label` 과, 밖으로
+// 나가는 지역을 거친 단위로 줄이던 `coarse_region_for_third_parties`(Phase 259)를 지웠다 — 가구 지역
+// (`households.region_name`)·요청의 `region_override`·좌표 어느 것도 읽지 않고, 지역은 프롬프트·검색 질의·
+// 워커 요청 어디에도 나가지 않는다. 결과의 `resolved_region` 은 언제나 [`NEUTRAL_REGION`] 이다.
 
 fn normalize_name(text: &str) -> String {
     text.to_lowercase().split_whitespace().collect()
@@ -1091,10 +1040,9 @@ pub async fn verify_and_match_output(
     settings: &Settings,
     output: &AgentOutput,
     inventory: &[InventoryRow],
-    resolved_region: &str,
     opts: VerifyOptions<'_>,
 ) -> AgentOutput {
-    verify_and_match_inner(settings, output, inventory, resolved_region, opts, false).await
+    verify_and_match_inner(settings, output, inventory, opts, false).await
 }
 
 /// Phase 230: 워커 결과를 다시 확인할 때. 워커는 같은 규칙으로 이미 한 번 확인했으므로, 냉장고와
@@ -1105,17 +1053,15 @@ async fn verify_and_match_worker_output(
     settings: &Settings,
     output: &AgentOutput,
     inventory: &[InventoryRow],
-    resolved_region: &str,
     opts: VerifyOptions<'_>,
 ) -> AgentOutput {
-    verify_and_match_inner(settings, output, inventory, resolved_region, opts, true).await
+    verify_and_match_inner(settings, output, inventory, opts, true).await
 }
 
 async fn verify_and_match_inner(
     settings: &Settings,
     output: &AgentOutput,
     inventory: &[InventoryRow],
-    resolved_region: &str,
     opts: VerifyOptions<'_>,
     keep_unlinked_owned: bool,
 ) -> AgentOutput {
@@ -1362,9 +1308,9 @@ async fn verify_and_match_inner(
         .filter_map(|i| m.id(*i).map(|r| r.name.clone()))
         .collect();
     AgentOutput {
-        // Phase 257: 지역은 요청 값으로 확정한다(모델이 되돌려 쓴 값은 쓰지 않는다 — 응답 형식에서 이 칸을
-        // 뺐다. 워커 경로는 전부터 요청 값으로 덮어썼다). 좌표는 싣지 않는다(결과는 가구 구성원 모두가 본다).
-        resolved_region: privacy_safe_region(resolved_region),
+        // Phase 261: 동네 기능을 없앴다 — 지역 칸은 언제나 같은 값이다(모델·워커·요청·가구 설정의 어떤 값도
+        // 쓰지 않는다).
+        resolved_region: NEUTRAL_REGION.into(),
         fridge_only,
         selected_item_ids: effective_selected,
         selected_item_names: names,
@@ -1554,9 +1500,10 @@ pub const STUB_YOUTUBE_VIDEO_ID: &str = "dQw4w9WgXcQ";
 pub const STUB_YOUTUBE_TITLE: &str = "[샘플] 냉장고 재료 레시피 영상 (Stub)";
 
 /// 테스트에서 stub 출력을 바꿔 끼우기 위한 함수 타입 (Python `_generate_stub_output` monkeypatch).
-pub type StubGenerator = dyn Fn(&[InventoryRow], &MenuRecommendationRequest, &str, Option<&str>) -> AgentOutput
-    + Send
-    + Sync;
+///
+/// Phase 261: 지역 이름·단골 마트 인자를 없앴다(재고와 요청만 받는다).
+pub type StubGenerator =
+    dyn Fn(&[InventoryRow], &MenuRecommendationRequest) -> AgentOutput + Send + Sync;
 
 #[allow(clippy::too_many_arguments)]
 fn price(
@@ -1585,15 +1532,10 @@ fn price(
 pub fn generate_stub_output(
     inventory: &[InventoryRow],
     request: &MenuRecommendationRequest,
-    resolved_region: &str,
-    preferred_marts: Option<&str>,
 ) -> AgentOutput {
-    // Phase 257: 샘플 결과(지역·매장 이름)에도 좌표를 싣지 않는다
-    let resolved_region = &privacy_safe_region(resolved_region);
-    let primary_mart = match preferred_marts {
-        Some(p) if !p.trim().is_empty() => p.split(',').next().unwrap_or("").trim().to_string(),
-        _ => "이마트".into(),
-    };
+    // Phase 261: 샘플 결과의 매장 이름·안내 글에 지역·"주변" 표현을 싣지 않고, 가구의 단골 마트
+    // (`preferred_marts`)도 쓰지 않는다 — 매장 이름은 고정 값
+    let store = "이마트";
     let sel = &request.selected_item_ids;
     let selected_rows: Vec<&InventoryRow> =
         inventory.iter().filter(|r| sel.contains(&r.id)).collect();
@@ -1680,10 +1622,9 @@ pub fn generate_stub_output(
                 ),
             )
         };
-        return AgentOutput::with_menus(resolved_region, vec![menu]);
+        return AgentOutput::with_menus(NEUTRAL_REGION, vec![menu]);
     }
 
-    let store = format!("{primary_mart} ({resolved_region})");
     let tofu = MissingIngredient {
         name: "두부 1모".into(),
         required_amount: "1모 (300g)".into(),
@@ -1691,23 +1632,23 @@ pub fn generate_stub_output(
         nearby_mart_options: vec![
             price(
                 "NEARBY_MART",
-                &store,
+                store,
                 "풀무원 국산콩 찌개두부 300g",
                 3480,
                 "약 3,480원",
-                "주변 마트 기준",
+                "매장 구매",
                 Some("https://emart.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80"),
-                Some("주변 마트 행사 시 2,980원대"),
+                Some("행사 시 2,980원대"),
             ),
             price(
                 "CONVENIENCE_STORE",
-                "GS25 (주변 편의점)",
+                "GS25",
                 "찌개용 두부 290g",
                 2200,
                 "2,200원",
-                "도보권 편의점 즉시 구매",
+                "편의점 구매",
                 None,
-                Some("daiso-mcp 편의점 실시간 조회 기준"),
+                Some("편의점 가격 조회 기준"),
             ),
         ],
         online_shopping_options: vec![price(
@@ -1727,11 +1668,11 @@ pub fn generate_stub_output(
         category: "FRESH".into(),
         nearby_mart_options: vec![price(
             "NEARBY_MART",
-            &store,
+            store,
             "국산 흙대파 1단",
             2980,
             "약 2,980원",
-            "주변 마트 기준",
+            "매장 구매",
             Some("https://emart.ssg.com/search.ssg?query=%EB%8C%80%ED%8C%8C"),
             None,
         )],
@@ -1773,7 +1714,7 @@ pub fn generate_stub_output(
             ),
         )
     };
-    AgentOutput::with_menus(resolved_region, vec![menu])
+    AgentOutput::with_menus(NEUTRAL_REGION, vec![menu])
 }
 
 // ---------------------------------------------------------------------------
@@ -1877,7 +1818,8 @@ pub const COOK_TIME_PROMPT_RULE_TAIL: &str = "분 이내인 요리만 고릅니�
 pub const CANDIDATE_TASK_SENTENCE: &str = "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 이름 그대로 씁니다. 조건에 맞는 후보가 부족하면 아래 규칙대로 보충합니다.";
 /// Phase 256: 후보가 없을 때의 할 일 문장(워커 `TASK_SENTENCE_FRIDGE_ONLY`·`TASK_SENTENCE_WITH_PRICES`).
 pub const TASK_SENTENCE_FRIDGE_ONLY: &str = "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, 사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요.";
-pub const TASK_SENTENCE_WITH_PRICES: &str = "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요.";
+/// Phase 261: 동네 기능을 없앴다 — "주변" 을 뺐다(지역 없이 일반 시세만 묻는다).
+pub const TASK_SENTENCE_WITH_PRICES: &str = "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료의 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요.";
 /// Phase 256: 웹검색 참고 구역의 머리말. 검색 질의를 후보 요리 이름으로 만들었을 때만
 /// ([`research_uses_candidates`]) 검색 글은 링크만 가져오는 자료다(후보 구역은 이 구역 바로 아래에 있다).
 /// 질의에는 후보를 앞에서 [`RESEARCH_CANDIDATE_TITLES`]개만 넣으므로 "일부"라고 적는다. 후보가 적어 재료
@@ -1931,9 +1873,10 @@ pub fn recipe_research_prompt(names: &str, fridge_only: bool, candidate_titles: 
 
 /// Phase 256 (워커 `price_research_prompt`): 빠른 추천의 가격 검색 질의. 이 질의는 따로 보내는 글이라 `위`가
 /// 가리킬 것이 없고, 재료 예시는 검색을 그 재료로 끌고 가므로 뺐다.
-pub fn price_research_prompt(region: &str, names: &str) -> String {
+/// Phase 261: 동네 기능을 없앴다 — 질의에 지역을 넣지 않는다(`지역 '…' 기준으로`·`주변` 삭제).
+pub fn price_research_prompt(names: &str) -> String {
     format!(
-        "지역 '{region}' 기준으로 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
+        "냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료의 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
     )
 }
 
@@ -2190,9 +2133,9 @@ static GPS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\(?GPS[^)]
 
 /// 지역 이름표에서 좌표 부분(`… (GPS 37.4979, 127.0276)`·`GPS (37.4979, 127.0276)`)을 지운다.
 ///
-/// Phase 259: 새로 만드는 이름표에는 좌표가 붙지 않는다([`resolve_region_label`]). 이 함수는 (1) Phase 257
-/// 이전에 저장된 행을 읽을 때, (2) 저장분 정리 도구(`admin_scrub`), (3) 직접 적은 지역이나 예전 워커의 답에
-/// 좌표 꼴이 섞인 경우의 안전망으로 남긴다 — 두 가지 옛 모양을 계속 알아본다.
+/// Phase 261: 동네 기능을 없앤 뒤로 API 응답·새 결과·프롬프트는 이 함수를 쓰지 않는다(지역 칸은 언제나
+/// [`NEUTRAL_REGION`] 이다). 저장분 정리 도구(`admin_scrub`, Phase 258)가 예전에 저장된 행의 좌표를 지울 때만
+/// 쓴다 — 두 가지 옛 모양을 계속 알아본다.
 pub fn privacy_safe_region(resolved_region: &str) -> String {
     let cleaned = GPS_RE.replace_all(resolved_region, "").trim().to_string();
     if cleaned.is_empty() {
@@ -2944,8 +2887,9 @@ const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = concat!(
     "\n",
     data_only_guard!()
 );
+// Phase 261: 규칙 2 의 "주변 마트/편의점" 에서 "주변" 을 뺐다(지역 없이 일반 시세만 묻는다).
 const FAST_SYSTEM_DEFAULT: &str = concat!(
-    "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. ",
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)마다 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. ",
     url_system_rule!(),
     "\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
     "\n",
@@ -2993,7 +2937,8 @@ pub fn research_prompt_lines(
 }
 
 /// Phase 256 (워커 `compose_user_prompt`): 사용자 프롬프트의 구역 순서 —
-/// ① 지역·마트 ② 요청 조건 ③ 재고(`head`, 빈 줄로 끝남) → ④ 웹검색 참고(표시 줄 안) → ⑤ 실제 요리 후보 →
+/// ① 요청 조건(Phase 261: 그 앞에 있던 지역·선호 마트 줄은 없앴다) ② 재고(`head`, 빈 줄로 끝남) →
+/// ④ 웹검색 참고(표시 줄 안) → ⑤ 실제 요리 후보 →
 /// ⑥ 할 일 문장 → ⑦ 규칙 → ⑧ 자료 속 지시 금지 문장(규칙의 마지막 줄) → ⑨ 다시 생성 안내(워커만).
 /// 웹검색 참고 글만 표시 줄 안에 있고, 그 밖의 글은 모두 [`strip_marker_brackets`] 를 거친다(Phase 238).
 pub fn compose_user_prompt(
@@ -3026,10 +2971,7 @@ pub fn compose_user_prompt(
 /// Phase 256: [`fast_user_prompt`] 의 재료.
 #[derive(Clone, Copy)]
 pub struct FastPromptInput<'a> {
-    /// 좌표를 뺀 지역 이름([`privacy_safe_region`]).
-    pub region: &'a str,
-    /// 냉장고 재료 전용이 아닐 때의 선호 마트·주변 마트 두 줄(줄바꿈으로 끝남), 아니면 빈 글.
-    pub market_lines: &'a str,
+    // Phase 261: 동네 기능을 없앴다 — 지역(`region`)·선호 마트 줄(`market_lines`) 칸이 없다.
     pub request: &'a MenuRecommendationRequest,
     pub selected: &'a [Value],
     pub other: &'a [Value],
@@ -3075,10 +3017,10 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
     } else {
         TASK_SENTENCE_WITH_PRICES
     };
+    // Phase 261: 머리말의 `기준 지역:`·`선호 마트/쇼핑몰:`·`주변 마트 조회 참고:` 줄이 없다(프롬프트는
+    // `요청 조건:` 으로 시작한다).
     let head = format!(
-        "기준 지역: {}\n{}요청 조건: {}\n{}\n\n",
-        i.region,
-        i.market_lines,
+        "요청 조건: {}\n{}\n\n",
         dumps(&prompt_conditions(i.request)),
         inventory_prompt_block(i.selected, i.other, urgency)
     );
@@ -3096,8 +3038,6 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
 pub struct PipelineInput<'a> {
     pub inventory: &'a [InventoryRow],
     pub request: &'a MenuRecommendationRequest,
-    pub resolved_region: &'a str,
-    pub preferred_marts: Option<&'a str>,
     /// Phase 145: 최근 추천·요리 기록 (프롬프트 `최근 추천한 메뉴(피하기)`)
     pub history: &'a MenuHistory,
     /// Phase 145: 가구 저장 + 요청 못 먹는 재료 전체 (프롬프트·결과 검증)
@@ -3132,28 +3072,8 @@ pub async fn run_fast_structured_pipeline(
     require_llm_configured(&settings)?;
     let request = input.request;
     let fridge_only = request.fridge_only;
-    // Phase 259: 마트 조회(MCP)·가격 검색 질의·프롬프트의 `기준 지역` 에는 거친 지역 이름만 쓴다
-    // (결과의 `resolved_region` 은 아래 `verify_and_match_output` 이 `input.resolved_region` 으로 채운다)
-    let region = coarse_region_for_third_parties(&privacy_safe_region(input.resolved_region));
-
-    let mut mart_context = String::new();
-    if settings.daiso_mcp_enabled && !fridge_only {
-        *stage = "prefetch_marts".into();
-        // Phase 242: 실행 요약 단계
-        ctx.trace.stage(stage);
-        if let Some(p) = progress {
-            p.update("주변 마트 정보 확인 중...").await;
-        }
-        let res = svc.daiso.search_nearby_marts(&settings, &region).await;
-        let fallback = res.get("fallback").is_some_and(|f| match f {
-            Value::Bool(b) => *b,
-            Value::Null => false,
-            _ => true,
-        });
-        if !fallback {
-            mart_context = truncate_chars(&dumps(&res), 1200);
-        }
-    }
+    // Phase 261: 동네 기능을 없앴다 — 지역으로 주변 마트를 찾던 단계(`prefetch_marts`, daiso-mcp
+    // `search_places`)가 없다. 가격 검색 질의·프롬프트에도 지역·단골 마트를 넣지 않는다.
 
     let system_prompt = fast_system_prompt(fridge_only);
     // Phase 256: 못 먹는 재료에 걸리는 품목은 프롬프트 재고에 싣지 않는다(검증이 아는 재고는 그대로다)
@@ -3232,7 +3152,7 @@ pub async fn run_fast_structured_pipeline(
             *stage = "price_research".into();
             // Phase 242: 실행 요약 단계
             ctx.trace.stage(stage);
-            let price_prompt = price_research_prompt(&region, &names);
+            let price_prompt = price_research_prompt(&names);
             price_research =
                 grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
         }
@@ -3240,28 +3160,10 @@ pub async fn run_fast_structured_pipeline(
 
     // Phase 145: 최근 추천한 메뉴(피하기)·못 먹는 재료
     let history_rules = menu_history_prompt_rules(input.history, input.excluded);
-    let market_lines = if fridge_only {
-        String::new()
-    } else {
-        format!(
-            "선호 마트/쇼핑몰: {}\n주변 마트 조회 참고: {}\n",
-            input
-                .preferred_marts
-                .filter(|p| !p.is_empty())
-                .unwrap_or("지정 없음"),
-            if mart_context.is_empty() {
-                "일반 대형마트(이마트/홈플러스/하나로마트) 기준"
-            } else {
-                &mart_context
-            }
-        )
-    };
     // Phase 256: 구역 순서·규칙은 [`fast_user_prompt`] (재고 → 웹검색 참고 → 실제 요리 후보 → 할 일 → 규칙 →
-    // 자료 속 지시 금지 문장). Phase 228·238: 웹검색 참고 글은 시작·끝 표시로 감싸고, 표시 줄 밖의 글(지역·
-    // 선호 마트·요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료)에서는 가짜 표시를 지운다.
+    // 자료 속 지시 금지 문장). Phase 228·238: 웹검색 참고 글은 시작·끝 표시로 감싸고, 표시 줄 밖의 글(요청
+    // 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료)에서는 가짜 표시를 지운다.
     let user_prompt = fast_user_prompt(&FastPromptInput {
-        region: &region,
-        market_lines: &market_lines,
         request,
         selected: &selected,
         other: &other,
@@ -3316,7 +3218,6 @@ pub async fn run_fast_structured_pipeline(
         &settings,
         &raw_output,
         input.inventory,
-        input.resolved_region,
         VerifyOptions {
             selected_item_ids: &request.selected_item_ids,
             exclude_ingredients: input.excluded,
@@ -3404,14 +3305,10 @@ async fn usage_totals_json(ctx: &AiUsageContext) -> AppResult<Value> {
 }
 
 /// Phase 257: 워커에 보내는 요청 조건 — [`MenuRecommendationRequest::to_json`] 에서 좌표 값만 비운 것.
+/// Phase 261: 직접 적은 지역(`region_override`)도 키만 남고 값은 항상 `null` 이다(요청에 그 칸이 없다).
 fn worker_request_json(request: &MenuRecommendationRequest) -> Value {
     // Phase 258: 저장하는 요청 조건과 같은 함수를 쓴다
-    let mut v = request.to_json_without_coordinates();
-    // Phase 259: 직접 적은 지역(`region_override`)도 거친 이름으로 줄여 보낸다(워커는 이 값을 쓰지 않는다)
-    if let Some(region) = &request.region_override {
-        v["region_override"] = json!(coarse_region_for_third_parties(region));
-    }
-    v
+    request.to_json_without_coordinates()
 }
 
 /// 워커 요청 JSON (문서 2.6절 계약).
@@ -3429,12 +3326,14 @@ pub async fn build_worker_request(
             .map(inventory_row_json)
             .collect::<Vec<_>>(),
         // Phase 257: 좌표(`latitude`·`longitude`)는 보내지 않는다(키는 그대로, 값은 null) — 워커는 좌표를
-        // 쓰지 않는다. 지역도 좌표를 뺀 이름만 보낸다.
+        // 쓰지 않는다.
         "request": worker_request_json(input.request),
-        // Phase 259: 워커는 받은 지역 이름으로 검색 질의·프롬프트를 만들므로 거친 이름만 보낸다. 결과의
-        // `resolved_region` 은 워커 답이 아니라 `input.resolved_region` 으로 채운다.
-        "resolved_region": coarse_region_for_third_parties(&privacy_safe_region(input.resolved_region)),
-        "preferred_marts": input.preferred_marts,
+        // Phase 261: 동네 기능을 없앴다 — 지역·단골 마트를 워커에 보내지 않는다. 키는 남긴다: 배포 중에 예전
+        // 워커가 받을 수 있는데, 예전 워커는 `resolved_region` 을 필수 문자열로 검사하므로(없으면 422)
+        // 고정 값을 보낸다(예전 워커는 그 값을 `기준 지역:` 줄에 쓴다 — 가구 정보가 아니다).
+        // `preferred_marts` 는 예전 워커에서도 없어도 되는 칸이라 null.
+        "resolved_region": NEUTRAL_REGION,
+        "preferred_marts": Value::Null,
         "bucket": bucket,
         "provider_preference": ctx.provider_preference,
         "strict": ctx.strict,
@@ -3666,8 +3565,7 @@ pub async fn run_deepagents_via_worker(
             "worker returned no menus".into(),
         ));
     }
-    // Phase 257: 좌표를 뺀 지역 이름(전에는 좌표가 붙은 이름표를 그대로 저장했다)
-    raw.resolved_region = privacy_safe_region(input.resolved_region);
+    // Phase 261: 워커가 적어 온 지역은 쓰지 않는다(아래 검증이 고정 값으로 채운다)
     for n in &success.notices {
         ctx.add_notice(n);
     }
@@ -3704,7 +3602,6 @@ pub async fn run_deepagents_via_worker(
         &settings,
         &raw,
         input.inventory,
-        input.resolved_region,
         VerifyOptions {
             selected_item_ids: &input.request.selected_item_ids,
             exclude_ingredients: input.excluded,
@@ -3782,8 +3679,8 @@ pub async fn generate_menu_recommendation(
     ctx.trace
         .set_inventory(items.len(), expired.len(), request.selected_item_ids.len());
     ctx.trace.set_inventory_sent(inventory.len());
-    // Phase 257: 좌표를 뺀 지역 이름 — 모든 경로(stub·워커·fast)의 결과·프롬프트·워커 요청이 이 값을 쓴다
-    let resolved_region = result_region_label(household, request);
+    // Phase 261: 동네 기능을 없앴다 — 가구 지역·단골 마트·요청의 `region_override` 를 읽지 않는다. 어느 경로
+    // (stub·워커·fast)도 지역·마트 이름을 쓰지 않는다.
     // Phase 145: 가구 저장 못 먹는 재료 + 요청 제외 재료. 전체는 프롬프트 규칙·결과 검증에 쓰고, 요청 JSON
     // (프롬프트 요청 조건·워커 요청)에는 요청 스키마 상한(20개)까지만 싣는다(가구 저장분 먼저).
     let excluded = merge_avoid_ingredients(
@@ -3845,8 +3742,8 @@ pub async fn generate_menu_recommendation(
         // (`NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND`, FAILED 로 기록, 일일 한도 미차감)
         ensure_fridge_only_menus(&verified, request)?;
         let mut verified = merge_notices(verified, &ctx.notices);
-        // Phase 257: 어느 경로로 만든 결과든 좌표 없는 지역 이름만 내보낸다(마지막 안전망)
-        verified.resolved_region = privacy_safe_region(&verified.resolved_region);
+        // Phase 261: 어느 경로로 만든 결과든 지역 칸은 고정 값이다(마지막 안전망)
+        verified.resolved_region = NEUTRAL_REGION.into();
         Ok(verified)
     };
 
@@ -3855,25 +3752,14 @@ pub async fn generate_menu_recommendation(
         ctx.trace.set_pipeline(PIPELINE_STUB);
         ctx.trace.stage("stub_generate");
         let raw = match &svc.stub_generator {
-            Some(f) => f(
-                &inventory,
-                request,
-                &resolved_region,
-                household.preferred_marts.as_deref(),
-            ),
-            None => generate_stub_output(
-                &inventory,
-                request,
-                &resolved_region,
-                household.preferred_marts.as_deref(),
-            ),
+            Some(f) => f(&inventory, request),
+            None => generate_stub_output(&inventory, request),
         };
         ctx.trace.stage("verify_and_match");
         let verified = verify_and_match_output(
             &settings,
             &raw,
             &inventory,
-            &resolved_region,
             VerifyOptions {
                 selected_item_ids: &request.selected_item_ids,
                 exclude_ingredients: &excluded,
@@ -3897,8 +3783,6 @@ pub async fn generate_menu_recommendation(
     let input = PipelineInput {
         inventory: &inventory,
         request,
-        resolved_region: &resolved_region,
-        preferred_marts: household.preferred_marts.as_deref(),
         history: &household.history,
         excluded: &excluded,
     };
@@ -3923,9 +3807,8 @@ pub async fn generate_menu_recommendation(
                         ctx.trace.stage("verify_and_match");
                         let empty = verify_and_match_output(
                             &settings,
-                            &AgentOutput::with_menus(&resolved_region, vec![]),
+                            &AgentOutput::with_menus(NEUTRAL_REGION, vec![]),
                             &inventory,
-                            &resolved_region,
                             VerifyOptions {
                                 selected_item_ids: &request.selected_item_ids,
                                 exclude_ingredients: &excluded,

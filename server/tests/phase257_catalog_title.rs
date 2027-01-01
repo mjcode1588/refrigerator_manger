@@ -207,8 +207,6 @@ fn prompt_rule_appears_only_with_the_field() {
         assert_eq!(choice, c["catalog_choice"].as_bool().unwrap(), "{name}");
         let build = |catalog_choice: bool| {
             fast_user_prompt(&FastPromptInput {
-                region: src["region"].as_str().unwrap(),
-                market_lines: src["market_lines"].as_str().unwrap(),
                 request: &req,
                 selected: &selected,
                 other: &other,
@@ -693,7 +691,6 @@ async fn verification_sets_every_removed_field_from_the_request() {
                 &Settings::for_tests(),
                 &output,
                 &inv,
-                "서울 마포구",
                 VerifyOptions {
                     selected_item_ids: &selected,
                     fridge_only,
@@ -707,7 +704,7 @@ async fn verification_sets_every_removed_field_from_the_request() {
         }
     };
     let out = verify(raw.clone(), false, vec![3, 1]).await;
-    assert_eq!(out.resolved_region, "서울 마포구");
+    assert_eq!(out.resolved_region, "대한민국"); // Phase 261: 고정 값
     assert!(!out.fridge_only);
     assert_eq!(out.selected_item_ids, vec![3, 1]);
     assert_eq!(out.selected_item_names, vec!["계란", "두부"]);
@@ -818,10 +815,7 @@ fn fridge() -> Vec<InventoryItem> {
 }
 
 fn household() -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        ..Default::default()
-    }
+    HouseholdInfo::default()
 }
 
 fn new_ctx(s: &Arc<Settings>) -> AiUsageContext {
@@ -917,10 +911,10 @@ async fn invented_title_with_a_valid_choice_becomes_the_candidate() {
     assert!(titles.contains(&"돼지고기김치찌개"), "{titles:?}");
     assert!(titles.contains(&"계란말이"), "{titles:?}");
     assert!(!titles.iter().any(|t| t.contains("스튜")), "{titles:?}");
-    // 저장·응답에는 그 칸이 없고, 지역은 요청 값이다
+    // 저장·응답에는 그 칸이 없고, 지역은 고정 값이다(Phase 261)
     assert!(!r.out.to_json_string().contains(CATALOG_TITLE_FIELD));
     assert!(r.out.menus.iter().all(|m| m.catalog_title.is_none()));
-    assert_eq!(r.out.resolved_region, "서울 마포구");
+    assert_eq!(r.out.resolved_region, "대한민국"); // Phase 261: 고정 값
     assert!(validate_for_storage(&r.out, None).is_ok());
     // 실행 요약: 수만
     assert_eq!(r.trace["catalog"]["picked"], 1, "{}", r.trace);
@@ -1214,7 +1208,7 @@ async fn gemini_synthesis_gets_the_same_choice_and_the_title_follows_it() {
     assert!(titles.contains(&"돼지고기김치찌개"), "{titles:?}");
     assert!(titles.contains(&"계란말이"), "{titles:?}");
     assert!(!out.to_json_string().contains(CATALOG_TITLE_FIELD));
-    assert_eq!(out.resolved_region, "서울 마포구");
+    assert_eq!(out.resolved_region, "대한민국"); // Phase 261: 고정 값
     let trace: Value =
         serde_json::from_str(&ctx.trace.build(&TraceOutcome::default()).unwrap()).unwrap();
     assert_eq!(trace["catalog"]["picked"], 1, "{trace}");
@@ -1243,7 +1237,7 @@ async fn stub_mode_still_works_without_the_field() {
     assert!(!out.menus.is_empty());
     assert!(fakes.openai.calls().is_empty() && fakes.gemini.calls().is_empty());
     assert!(!out.to_json_string().contains(CATALOG_TITLE_FIELD));
-    assert_eq!(out.resolved_region, "서울 마포구");
+    assert_eq!(out.resolved_region, "대한민국"); // Phase 261: 고정 값
     assert!(ctx.catalog_schemas.is_none());
 }
 

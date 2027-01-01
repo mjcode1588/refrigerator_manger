@@ -70,7 +70,6 @@ async fn verify_with(
         &settings,
         out,
         inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: excluded,
             selected_item_ids: &[],

@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 262: 메뉴 추천 요청의 `region_override` 는 무시(받아들이고 읽지 않음), 응답의 `resolved_region` 은 항상 `대한민국`. `location-settings` 는 구버전 앱용으로 저장만 하고 쓰지 않음 | `server/src/ai/schema.rs`, `server/src/ai/agent.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2027-01-01 | Phase 260: 메뉴 추천 요청의 `latitude`·`longitude` 는 무시(어떤 값이든 받아들이고 읽지 않음). 구성원 목록 응답에서 `email` 제거. 사진 업로드는 `EXIF`·`XMP ` 조각이 있으면 400 `INVALID_MEDIA_FORMAT` | `server/src/ai/schema.rs`, `server/src/routes/households.rs`, `server/src/services/media.rs` |
 | 2027-01-01 | Phase 257: 메뉴 추천 응답의 `resolved_region` 은 좌표 없는 지역 이름만(좌표만 보낸 요청은 `대한민국`). 예전 기록도 응답에서는 좌표를 떼어 돌려줌 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/agent.rs` |
 | 2026-12-25 | Phase 242: 운영자 전용 `GET /api/v1/diagnostics/menu-recommendations/{id}/trace`, `GET …/menu-recommendations/traces?limit=`(1–50) — 추천 실행 기록(숫자·코드만). 수신함 인증, 일반 사용자는 403. 앱용 응답은 변화 없음 | `server/src/routes/diagnostics/menu_trace.rs`, `server/src/ai/trace.rs` |

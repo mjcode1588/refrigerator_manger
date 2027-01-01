@@ -1,8 +1,10 @@
 """Lightweight httpx client for daiso-mcp (https://mcp.aka.page).
 
-Used as an optional helper tool for:
-1. Finding real nearby marts via Naver Local Search (no extra API key required).
-2. Checking real-time convenience store prices & stock (GS25, CU, 7-Eleven, Emart24).
+Used as an optional helper tool for checking convenience store product prices
+(GS25, CU, 7-Eleven, Emart24) by product name.
+
+Phase 261: 동네 기능을 없앴다 — 지역 이름으로 주변 마트를 찾던 `search_nearby_marts`
+(`search_places`)를 지웠다. 이 클라이언트는 상품 이름만 보낸다(지역·위치를 보내지 않는다).
 
 Always enforces a short timeout and never raises unhandled errors to the caller so
 the AI agent can seamlessly fall back to OpenAI web_search if mcp.aka.page is slow or down.
@@ -151,18 +153,6 @@ class DaisoMcpClient:
             return {"raw": text[:1500]}
         parsed = json.loads(text)
         return parsed.get("result", parsed)
-
-    def search_nearby_marts(self, region: str) -> dict[str, Any]:
-        """Search real nearby grocery marts using Naver Local Search via daiso-mcp."""
-        query = f"{region.strip()} 마트" if region.strip() else "마트"
-        return self._call_mcp_tool(
-            "search_places",
-            {
-                "service": "naver",
-                "query": query,
-                "pageSize": 5,
-            },
-        )
 
     def search_convenience_store_products(
         self,

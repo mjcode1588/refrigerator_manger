@@ -152,6 +152,8 @@ def update_household_location_settings(
     household = db.get(Household, household_id)
     if household is None:
         raise AppError("NOT_FOUND", "가구를 찾을 수 없습니다.", 404)
+    # Phase 261: 동네 기능을 없앴다 — 예전 앱을 위해 저장·응답은 그대로 두고, AI 경로가 이 두 값을
+    # 읽지 않는다(`menu_agent.generate_menu_recommendation`).
     region = body.region_name.strip() if body.region_name else None
     marts = body.preferred_marts.strip() if body.preferred_marts else None
     household.region_name = region or None

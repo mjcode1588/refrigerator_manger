@@ -108,12 +108,9 @@ fn items() -> Vec<InventoryItem> {
     ]
 }
 
-fn household(marts: Option<&str>) -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        preferred_marts: marts.map(String::from),
-        ..Default::default()
-    }
+// Phase 261: 가구 지역·단골 마트 칸이 없다(AI 경로가 읽지 않는다)
+fn household() -> HouseholdInfo {
+    HouseholdInfo::default()
 }
 
 fn avail(name: &str, id: Option<i64>) -> AvailableIngredient {
@@ -198,9 +195,8 @@ async fn run_with(
     reply: WorkerResult,
     request: MenuRecommendationRequest,
     seed: Vec<UsageEntry>,
-    marts: Option<&str>,
 ) -> Run {
-    run_with_household(settings, reply, request, seed, household(marts)).await
+    run_with_household(settings, reply, request, seed, household()).await
 }
 
 async fn run_with_household(
@@ -255,7 +251,6 @@ async fn run(settings: Arc<Settings>, reply: WorkerResult) -> Run {
         reply,
         MenuRecommendationRequest::default(),
         vec![],
-        None,
     )
     .await
 }
@@ -302,7 +297,8 @@ async fn worker_success_records_usage_verifies_output_and_uses_synthesis_model()
     );
 
     // Rust verify_and_match_output 수행: 재고 재매칭, 위험 URL 제거, 지역 덮어쓰기
-    assert_eq!(out.resolved_region, "서울 마포구");
+    // Phase 261: 워커가 적어 온 지역 대신 고정 값
+    assert_eq!(out.resolved_region, "대한민국");
     let menu = &out.menus[0];
     assert_eq!(menu.recipe_url, None);
     let ids: Vec<Option<i64>> = menu
@@ -366,7 +362,6 @@ async fn worker_request_body_matches_contract() {
         success(to_value(&worker_output()), vec![], vec![]),
         request.clone(),
         seed,
-        Some("이마트,GS25"),
     )
     .await;
     r.result.unwrap();
@@ -415,8 +410,12 @@ async fn worker_request_body_matches_contract() {
     assert_eq!(body["request"], request.to_json());
     assert_eq!(body["request"]["servings"], 3);
     assert_eq!(body["request"]["selected_item_ids"], json!([102]));
-    assert_eq!(body["resolved_region"], "서울 마포구");
-    assert_eq!(body["preferred_marts"], "이마트,GS25");
+    // Phase 261: 동네 기능을 없앴다 — 워커 요청에 지역·단골 마트를 싣지 않는다. 키는 예전 워커를 위해 남긴다
+    // (예전 워커는 `resolved_region` 이 문자열이 아니면 422): 고정 값과 null.
+    assert_eq!(body["resolved_region"], "대한민국");
+    assert_eq!(body["preferred_marts"], Value::Null);
+    assert_eq!(body["request"]["region_override"], Value::Null);
+    assert_eq!(body["request"]["latitude"], Value::Null);
     assert_eq!(body["bucket"], "openai_bulk");
     assert_eq!(body["provider_preference"], "auto");
     assert_eq!(body["strict"], true);
@@ -655,7 +654,6 @@ async fn llm_auth_error_and_no_fridge_only_menu_do_not_fall_back() {
             ..Default::default()
         },
         vec![],
-        None,
     )
     .await;
     let (out, model) = r.result.unwrap();
@@ -701,7 +699,6 @@ async fn supervisor_quota_exhausted_or_no_openai_key_falls_back_without_worker_c
         success(to_value(&worker_output()), vec![], vec![]),
         MenuRecommendationRequest::default(),
         seed,
-        None,
     )
     .await;
     let (_, model) = r.result.unwrap();
@@ -1160,7 +1157,7 @@ async fn worker_request_carries_history_and_rust_recomputes_reason_line() {
     let mut shrimp = RecommendedMenu::new("새우볶음밥", "s");
     shrimp.missing_ingredients = vec![MissingIngredient::named("새우")];
     out.menus.push(shrimp);
-    let mut hh = household(None);
+    let mut hh = household();
     hh.history.recent_titles = vec!["김치찌개".into(), "계란말이".into()];
     hh.history.cooked_titles = vec!["된장국".into()];
     hh.history.avoid_ingredients = vec!["새우".into()];
@@ -1440,7 +1437,6 @@ async fn worker_zero_menus_falls_back_unless_fridge_only() {
             ..Default::default()
         },
         vec![],
-        None,
     )
     .await;
     let (out, model) = r.result.unwrap();

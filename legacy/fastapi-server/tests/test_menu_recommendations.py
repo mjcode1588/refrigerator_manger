@@ -98,7 +98,9 @@ def test_menu_recommendation_end_to_end_and_shopping_integration(
     assert rec_res.status_code == 201
     rec = rec_res.json()
     assert rec["model_name"] == "gpt-6-luna-stub"
-    assert rec["resolved_region"] == "서울 강남구 역삼동"
+    # Phase 261: 동네 기능을 없앴다 — 가구 지역·단골 마트가 저장돼 있어도 결과에 없다
+    assert rec["resolved_region"] == "대한민국"
+    assert "역삼" not in rec_res.text and "홈플러스" not in rec_res.text
     assert len(rec["menus"]) >= 1
 
     menu = rec["menus"][0]
@@ -237,7 +239,7 @@ def test_url_sanitization_and_inventory_rematching() -> None:
             "memo": None,
         }
     ]
-    verified = verify_and_match_output(raw, inventory, "서울 송파구")
+    verified = verify_and_match_output(raw, inventory)
     menu = verified.menus[0]
     assert menu.recipe_url is None
     assert menu.available_ingredients[0].matched_item_id == 77
@@ -259,7 +261,7 @@ def test_daiso_mcp_client_graceful_fallback_on_timeout(
 
     monkeypatch.setattr(httpx.Client, "post", _raise_timeout)
     client = DaisoMcpClient(base_url="https://mcp.aka.page", timeout_seconds=1.0, enabled=True)
-    result = client.search_nearby_marts("서울 강남구")
+    result = client.search_convenience_store_products("두부")
     assert result["ok"] is False
     assert result["fallback"] is True
 

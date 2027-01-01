@@ -255,7 +255,7 @@ def test_legacy_verify_moves_unmatched_owned_ingredients_too() -> None:
             )
         ]
     )
-    out = menu_agent.verify_and_match_output(raw, [_row(1, "두부")], "서울", verify_youtube=False)
+    out = menu_agent.verify_and_match_output(raw, [_row(1, "두부")], verify_youtube=False)
     menu = out.menus[0]
     assert _owned_names(menu) == ["두부"]
     assert _missing_names(menu) == ["돼지고기"]

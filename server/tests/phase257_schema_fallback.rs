@@ -286,10 +286,7 @@ fn fridge() -> Vec<InventoryItem> {
 }
 
 fn household() -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        ..Default::default()
-    }
+    HouseholdInfo::default()
 }
 
 fn new_ctx(s: &Arc<Settings>) -> AiUsageContext {
@@ -540,8 +537,6 @@ fn stripping_the_rule_line_gives_the_phase256_prompt() {
         let cands = candidates(&src["candidates"]);
         let build = |catalog_choice: bool| {
             fast_user_prompt(&FastPromptInput {
-                region: src["region"].as_str().unwrap(),
-                market_lines: src["market_lines"].as_str().unwrap(),
                 request: &req,
                 selected: &selected,
                 other: &other,

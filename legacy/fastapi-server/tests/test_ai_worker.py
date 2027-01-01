@@ -278,7 +278,8 @@ def test_success_returns_output_usage_and_synthesis_model(
     output = MenuRecommendationAgentOutput.model_validate(body["output"])
     # Phase 256: 목록의 요리 제목과 띄어쓰기만 다른 제목은 목록의 제목으로 맞춘다
     assert [m.title for m in output.menus] == ["돼지고기김치찌개"]
-    assert output.resolved_region == "서울 마포구"
+    # Phase 261: 요청·모델이 지역을 실어 와도 결과의 지역 칸은 고정 값
+    assert output.resolved_region == "대한민국"
     # verify_and_match 는 수행하되 oEmbed 네트워크 검증은 생략 (no_oembed 가 호출되지 않음)
     assert output.menus[0].youtube_video_id == "dQw4w9WgXcQ"
     assert body["usage"] == [
@@ -795,17 +796,17 @@ def test_daiso_timeout_is_bounded_by_deadline(monkeypatch: pytest.MonkeyPatch) -
     ctx = AiUsageContext(store=MemoryUsageStore())
     ctx.deadline = time.monotonic() + 3
     client = DaisoMcpClient(timeout_seconds=5.0, enabled=True, deadline=ctx)
-    result = client.search_nearby_marts("서울")
+    result = client.search_convenience_store_products("두부")
     assert result["fallback"] is True
     assert 0 < seen[0] <= 3 - DEADLINE_CALL_BUFFER_SECONDS
 
     ctx.deadline = time.monotonic() - 0.01
     with pytest.raises(WorkerDeadlineExceeded):
-        client.search_nearby_marts("서울")
+        client.search_convenience_store_products("두부")
     assert len(seen) == 1  # 마감 뒤에는 요청을 보내지 않는다
 
     # 마감이 없으면 설정값 그대로
-    DaisoMcpClient(timeout_seconds=5.0, enabled=True).search_nearby_marts("서울")
+    DaisoMcpClient(timeout_seconds=5.0, enabled=True).search_convenience_store_products("두부")
     assert seen[-1] == 5.0
 
 
@@ -1049,7 +1050,7 @@ def test_daiso_response_over_size_limit_falls_back_without_reading_all() -> None
 
     assert MAX_RESPONSE_BYTES == 256 * 1024
     stream = _TrickleStream(count=100, size=16 * 1024)  # 1.6MB
-    result = _daiso_with_stream(stream).search_nearby_marts("서울")
+    result = _daiso_with_stream(stream).search_convenience_store_products("두부")
     assert result["ok"] is False
     assert result["fallback"] is True
     assert result["data"] == []
@@ -1061,7 +1062,8 @@ def test_daiso_response_over_size_limit_falls_back_without_reading_all() -> None
 def test_daiso_trickling_response_stops_at_total_timeout() -> None:
     stream = _TrickleStream(count=50, size=10, delay=0.05)  # 약 2.5초 동안 조금씩
     started = time.monotonic()
-    result = _daiso_with_stream(stream, timeout_seconds=0.3).search_nearby_marts("서울")
+    client = _daiso_with_stream(stream, timeout_seconds=0.3)
+    result = client.search_convenience_store_products("두부")
     elapsed = time.monotonic() - started
     assert result["fallback"] is True
     assert "total timeout" in result["reason"]
@@ -1075,22 +1077,21 @@ def test_daiso_total_timeout_is_capped_by_worker_deadline() -> None:
     ctx.deadline = time.monotonic() + 2.0
     stream = _TrickleStream(count=60, size=10, delay=0.05)
     started = time.monotonic()
-    result = _daiso_with_stream(stream, timeout_seconds=5.0, deadline=ctx).search_nearby_marts(
-        "서울"
-    )
+    client = _daiso_with_stream(stream, timeout_seconds=5.0, deadline=ctx)
+    result = client.search_convenience_store_products("두부")
     assert result["fallback"] is True
     assert time.monotonic() - started < 1.5
 
 
 def test_daiso_small_streamed_response_is_parsed() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"result": {"places": ["이마트"]}})
+        return httpx.Response(200, json={"result": {"products": ["두부"]}})
 
     client = DaisoMcpClient(
         timeout_seconds=2.0, enabled=True, transport=httpx.MockTransport(handler)
     )
-    result = client.search_nearby_marts("서울")
-    assert result == {"ok": True, "fallback": False, "data": {"places": ["이마트"]}}
+    result = client.search_convenience_store_products("두부")
+    assert result == {"ok": True, "fallback": False, "data": {"products": ["두부"]}}
 
 
 def test_callback_stops_after_max_llm_calls_per_run() -> None:

@@ -605,7 +605,6 @@ async fn verify(
         &settings,
         &AgentOutput::with_menus("서울", menus),
         inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: &o.avoid,
             selected_item_ids: &o.selected,
@@ -1251,10 +1250,7 @@ async fn run(
         Arc::new(ReservationRegistry::default()),
         None,
     );
-    let household = HouseholdInfo {
-        region_name: Some("서울 마포구".into()),
-        ..Default::default()
-    };
+    let household = HouseholdInfo::default();
     let (out, _) = generate_menu_recommendation(
         &svc,
         &household,
@@ -1436,7 +1432,8 @@ fn stub_settings(s: &mut Settings) {
     s.rate_limit_enabled = false;
 }
 
-type StubFn = fn(&[InventoryRow], &MenuRecommendationRequest, &str, Option<&str>) -> AgentOutput;
+// Phase 261: 지역 이름·단골 마트 인자가 없다
+type StubFn = fn(&[InventoryRow], &MenuRecommendationRequest) -> AgentOutput;
 
 async fn stub_app(generator: StubFn) -> TestApp {
     let mut app = TestApp::with_settings(stub_settings).await;
@@ -1453,12 +1450,9 @@ async fn stub_app(generator: StubFn) -> TestApp {
     app
 }
 
-fn invented_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn invented_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(region, invented())
 }
 
@@ -1570,9 +1564,9 @@ async fn api_returns_catalog_dishes_instead_of_invented_ones() {
 #[tokio::test]
 async fn api_keeps_the_phase249_outcome_without_a_complete_candidate() {
     // 그대로 먹는 재료뿐인 냉장고: 후보가 없어 걸린 메뉴 하나를 그대로 둔다(안내 없음)
-    let app = stub_app(|_, _, region, _| {
+    let app = stub_app(|_, _| {
         AgentOutput::with_menus(
-            region,
+            "서울",
             vec![named(
                 "샤인머스켓 요거트 무침",
                 &["샤인머스켓", "딸기 요거트"],

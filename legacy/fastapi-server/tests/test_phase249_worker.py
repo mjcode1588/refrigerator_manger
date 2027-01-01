@@ -482,7 +482,7 @@ def test_stub_titles_pass_the_filter() -> None:
     inv = _inventory()
     for fridge_only in (False, True):
         out = menu_agent._generate_stub_output(
-            inv, MenuRecommendationRequest(fridge_only=fridge_only), "서울", None
+            inv, MenuRecommendationRequest(fridge_only=fridge_only)
         )
         for menu in out.menus:
             assert mg.unreal_menu_reason(menu, inv, []) is None, menu.title

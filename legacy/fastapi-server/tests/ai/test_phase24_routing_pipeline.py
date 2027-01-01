@@ -38,7 +38,6 @@ from app.services.menu_agent import (
     build_usage_callback,
     count_openai_web_search_calls,
     generate_menu_recommendation,
-    privacy_safe_region,
 )
 from tests.ai.conftest import FakeToolCallingChatModel
 
@@ -178,12 +177,16 @@ def _roles(ctx: AiUsageContext) -> list[tuple[str, str, str, int]]:
 
 def test_auto_research_on_gemini_grounding_and_synthesis_on_bulk(fakes: Fakes) -> None:
     ctx = AiUsageContext(store=MemoryUsageStore())
-    request = MenuRecommendationRequest(latitude=37.4979, longitude=127.0276)
+    request = MenuRecommendationRequest(
+        latitude=37.4979, longitude=127.0276, region_override="부산 해운대구 우동"
+    )
     output, model_name = generate_menu_recommendation(
         household=HOUSEHOLD, active_items=_items(), request=request, usage_context=ctx
     )
     assert model_name == "gpt-5.6-luna"
     assert ctx.synthesis_model == "gpt-5.6-luna"
+    # Phase 261: 결과의 지역 칸은 언제나 같은 값(가구 지역·직접 적은 지역·모델이 쓴 값 모두 아님)
+    assert output.resolved_region == "대한민국"
     assert _roles(ctx) == [
         (BUCKET_GEMINI_FREE, "gemini-3.8-flash", "RECIPE_RESEARCH", 1),
         (BUCKET_GEMINI_FREE, "gemini-3.8-flash", "PRICE_RESEARCH", 1),
@@ -205,9 +208,18 @@ def test_auto_research_on_gemini_grounding_and_synthesis_on_bulk(fakes: Fakes) -
     )
     assert "김치찌개 황금레시피" in user_prompt
     # privacy: exact coordinates never leave the server in any prompt
-    all_prompts = [user_prompt] + [c["prompt"] for c in fakes.gemini_calls]
+    # Phase 261: 지역 이름도 나가지 않는다 — 가구에 지역이 저장돼 있고(`HOUSEHOLD.region_name`)
+    # 요청이 `region_override` 를 실어 와도 프롬프트·검색 질의 어디에도 없다
+    all_prompts = [user_prompt, fakes.openai_calls[0]["system"]] + [
+        c["prompt"] for c in fakes.gemini_calls
+    ]
+    assert len(fakes.gemini_calls) == 2
     for prompt in all_prompts:
         assert "37.4979" not in prompt and "127.0276" not in prompt and "GPS" not in prompt
+        for word in ("역삼", "강남", "서울", "부산", "해운대", "대한민국", "지역", "주변", "동네"):
+            assert word not in prompt, word
+    assert not user_prompt.startswith("기준 지역")
+    assert user_prompt.startswith("요청 조건: ") and "선호 마트" not in user_prompt
     assert output.menus[0].recipe_url == "https://www.10000recipe.com/recipe/1"
 
 
@@ -441,6 +453,9 @@ def test_deepagents_supervisor_on_bulk_with_gemini_tools_and_usage_callback(
     assert captured["price_search_tool"] is None
     assert captured["enable_price_research"] is False
     assert "37.4979" not in captured["prompt"]
+    # Phase 261: 워커 등급 프롬프트에도 지역 이름이 없다
+    for word in ("역삼", "강남", "기준 지역", "대한민국"):
+        assert word not in captured["prompt"], word
 
     # The attached callback records SUPERVISOR usage incl. OpenAI web_search calls
     callback = llm.callbacks[0]
@@ -550,10 +565,7 @@ def test_count_openai_web_search_calls_and_usage_callback(fakes: Fakes) -> None:
     assert ctx.records == []  # no usage_metadata -> nothing recorded
 
 
-def test_privacy_safe_region_and_no_search_links() -> None:
-    assert privacy_safe_region("서울 강남구 (GPS 37.4979, 127.0276)") == "서울 강남구"
-    assert privacy_safe_region("GPS (37.4979, 127.0276)") == "대한민국"
-    assert privacy_safe_region("부산 해운대구") == "부산 해운대구"
+def test_no_search_links() -> None:
     out = apply_no_search_links(_output(recipe_url=None), fill_prices=False)
     assert out.menus[0].recipe_source == "만개의레시피 검색"
     assert out.menus[0].missing_ingredients[0].online_shopping_options == []

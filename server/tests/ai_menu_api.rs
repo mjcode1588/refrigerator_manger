@@ -95,7 +95,11 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert_eq!(r.status, 201, "{}", r.text());
     let rec = r.json();
     assert_eq!(rec["model_name"], "gpt-6-luna-stub");
-    assert_eq!(rec["resolved_region"], "서울 강남구 역삼동");
+    // Phase 261: 동네 기능을 없앴다 — 가구 지역·단골 마트가 저장돼 있어도 결과에 없다
+    assert_eq!(rec["resolved_region"], "대한민국");
+    for gone in ["역삼", "강남", "홈플러스", "주변"] {
+        assert!(!r.text().contains(gone), "{gone}: {}", r.text());
+    }
     assert_eq!(rec["status"], "SUCCEEDED");
     assert_eq!(rec["progress_stage"], "완료");
     assert_eq!(rec["requested_by_nickname"], "민수");
@@ -156,10 +160,8 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert!(channels("nearby_mart_options").contains(&"NEARBY_MART".to_string()));
     assert!(channels("nearby_mart_options").contains(&"CONVENIENCE_STORE".to_string()));
     assert!(channels("online_shopping_options").contains(&"ONLINE_SHOPPING".to_string()));
-    assert_eq!(
-        missing[0]["nearby_mart_options"][0]["store_name"],
-        "이마트 (서울 강남구 역삼동)"
-    );
+    // Phase 261: 매장 이름에 지역이 붙지 않고, 가구의 단골 마트도 쓰지 않는다(샘플의 고정 이름)
+    assert_eq!(missing[0]["nearby_mart_options"][0]["store_name"], "이마트");
     assert_eq!(menu["estimated_missing_cost_nearby_krw"], 2200 + 2980);
     assert_eq!(menu["estimated_missing_cost_online_krw"], 1980 + 2690);
 
@@ -199,7 +201,8 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
         json!({
             "model_name": "gpt-6-luna-stub",
             "menu_titles": ["돼지고기김치찌개 (얼큰한 한식)"],
-            "resolved_region": "서울 강남구 역삼동",
+            // Phase 261: 활동 기록에도 지역 이름을 남기지 않는다
+            "resolved_region": "대한민국",
             "fridge_only": false,
             "selected_item_count": 0,
             "provider_preference": "auto"
@@ -713,9 +716,9 @@ async fn request_schema_validation_rejects_bad_selected_ids() {
 fn unmakeable_stub(
     _inv: &[fridge_server::ai::agent::InventoryRow],
     _req: &fridge_server::ai::schema::MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
 ) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     // Phase 142: 굴소스가 기본 양념이 되어 기본 양념 밖 재료를 버터로 바꿈
     let mut missing = MissingIngredient::named("버터");
     missing.category = "ETC".into();
@@ -792,9 +795,9 @@ async fn no_fridge_only_menu_found_sync_422_and_async_failed_without_quota() {
 fn empty_stub(
     _inv: &[fridge_server::ai::agent::InventoryRow],
     _req: &fridge_server::ai::schema::MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
 ) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(region, vec![])
 }
 
@@ -850,8 +853,6 @@ async fn no_menu_found_sync_422_and_async_failed_without_quota() {
 fn panicking_stub(
     _inv: &[fridge_server::ai::agent::InventoryRow],
     _req: &fridge_server::ai::schema::MenuRecommendationRequest,
-    _region: &str,
-    _marts: Option<&str>,
 ) -> AgentOutput {
     panic!("stub pipeline exploded");
 }

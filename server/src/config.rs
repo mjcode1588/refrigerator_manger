@@ -275,10 +275,10 @@ settings_struct! {
     py_ai_worker_token: String = "",
     py_ai_worker_timeout_seconds: u64 = 120u64,
 
-    // daiso-mcp
+    // daiso-mcp: 이 서버는 daiso-mcp 를 부르지 않는다(Phase 261: 주변 마트 조회 삭제). 이 값은 AI 상태 응답의
+    // `daiso_mcp_enabled` 칸에만 쓰인다. 주소·제한 시간(`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS`)은
+    // 편의점 상품 가격을 조회하는 Python 워커만 읽는다.
     daiso_mcp_enabled: bool = true,
-    daiso_mcp_base_url: String = "https://mcp.aka.page",
-    daiso_mcp_timeout_seconds: f64 = 5.0f64,
 
     // 서버 바인딩 (uvicorn --host/--port 대체)
     host: String = "0.0.0.0",

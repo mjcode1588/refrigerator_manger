@@ -146,7 +146,7 @@ class Settings(BaseSettings):
     py_ai_worker_max_concurrency: int = Field(default=1, ge=1, le=16)
     py_ai_worker_max_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
 
-    # daiso-mcp 경량 보조 툴 (주변 마트 위치 + 편의점 실시간 재고/가격)
+    # daiso-mcp 보조 툴 (편의점 상품 가격 조회. Phase 261: 주변 마트 조회는 지웠다)
     daiso_mcp_enabled: bool = True
     daiso_mcp_base_url: str = "https://mcp.aka.page"
     daiso_mcp_timeout_seconds: float = 5.0

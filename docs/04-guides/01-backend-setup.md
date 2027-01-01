@@ -520,6 +520,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | **Phase 262** — 서버는 마트 MCP 를 더 부르지 않음(`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS` 는 워커의 편의점 상품 가격 조회에만 쓰임, 상품 이름만 보냄. 끄려면 `DAISO_MCP_ENABLED=false`) | `server/src/config.rs`, `server/.env.example` |
 | 2027-01-01 | **Phase 258** — 6.17 예전 기록의 위치 좌표 지우기(`scrub-location-data`, 기본 미리보기) | `server/src/admin_scrub.rs` |
 | 2027-01-01 | **Phase 257** — `AI_CATALOG_CHOICE_ENABLED`(기본 true): 추천 출력 형식의 후보 선택 칸. 업체가 형식을 거부하면 자동으로 기본 형식으로 돌아가지만, 추천이 느려지거나 실패가 늘면 false 로 끔(api·ai-worker 모두 읽음, 워커 환경 변수 42개) | `server/.env.example`, `server/compose.prod.yml` |
 | 2026-12-31 | **Phase 252** — 6.16 에 `--summary`(최근 추천 요약: 목록 요리 비율, 목록 대체·다시 생성 횟수) | `scripts/fetch_menu_traces.py` |

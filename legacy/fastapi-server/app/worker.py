@@ -139,8 +139,11 @@ class WorkerRequest(BaseModel):
 
     inventory: list[InventoryRow] = Field(default_factory=list, max_length=2000)
     request: MenuRecommendationRequest
-    resolved_region: str = Field(max_length=300)
-    preferred_marts: str | None = Field(default=None, max_length=500)
+    # Phase 261: 동네 기능을 없앴다. 예전 API 서버는 지역 이름을 보내고 새 서버는 고정 값을 보낸다 —
+    # 어느 쪽이든 받기만 하고 쓰지 않는다(없어도 되고, 형식·길이도 검사하지 않는다). 단골 마트
+    # (`preferred_marts`)도 같다(새 서버는 null 을 보낸다).
+    resolved_region: Any = None
+    preferred_marts: Any = None
     bucket: QuotaBucketKey
     provider_preference: ProviderPreference | None = None
     strict: bool | None = None
@@ -325,8 +328,6 @@ def run_deepagents(
         output = menu_agent._run_live_langgraph_deepagent(
             inventory=[row.model_dump() for row in payload.inventory],
             request=payload.request,
-            resolved_region=payload.resolved_region,
-            preferred_marts=payload.preferred_marts,
             stage_holder=stage_holder,
             usage_context=ctx,
             forced_bucket=payload.bucket,

@@ -75,7 +75,8 @@ fn menu(title: &str, owned: &[&str]) -> RecommendedMenu {
     }
 }
 
-type StubFn = fn(&[InventoryRow], &MenuRecommendationRequest, &str, Option<&str>) -> AgentOutput;
+// Phase 261: 지역 이름·단골 마트 인자가 없다
+type StubFn = fn(&[InventoryRow], &MenuRecommendationRequest) -> AgentOutput;
 
 async fn stub_app(generator: StubFn) -> TestApp {
     let mut app = TestApp::with_settings(stub_settings).await;
@@ -93,12 +94,9 @@ async fn stub_app(generator: StubFn) -> TestApp {
 }
 
 /// 메뉴 3개: 하나는 조리 시간 초과(정책으로 빠짐)
-fn three_menu_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn three_menu_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     let mut long = menu("흑돼지 수육", &[ITEM_NAME]);
     long.cook_minutes = Some(90);
     AgentOutput::with_menus(
@@ -111,12 +109,9 @@ fn three_menu_stub(
     )
 }
 
-fn empty_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn empty_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(region, vec![])
 }
 

@@ -108,6 +108,7 @@ from functools import lru_cache
 from typing import Any, TypedDict
 
 from app.schemas.menu_recommendation import (
+    NEUTRAL_REGION,
     REASON_LINE_MAX_CHARS,
     AvailableIngredient,
     MenuRecommendationAgentOutput,
@@ -197,8 +198,8 @@ class MenuGraphState(TypedDict, total=False):
     # 입력 (워커 요청)
     inventory: list[dict[str, Any]]
     request_context: dict[str, Any]
-    resolved_region: str
-    preferred_marts: str
+    # Phase 261: 동네 기능을 없앴다 — `resolved_region`·`preferred_marts` 칸이 없다(그래프는 지역도
+    # 단골 마트도 쓰지 않는다)
     recent_menus: list[str]
     recently_cooked: list[str]
     avoid_ingredients: list[str]
@@ -1474,7 +1475,7 @@ def build_generate_prompt(
     """`defer_prices` (Phase 148): price research runs later only for the final menus' missing
     ingredients (`price_lookup`), so the model leaves price options empty.
 
-    Phase 256: 구역 순서는 `menu_agent.compose_user_prompt` — 지역 → 요청 조건(줄인 JSON) → 재고 →
+    Phase 256: 구역 순서는 `menu_agent.compose_user_prompt` — 요청 조건(줄인 JSON) → 재고 →
     웹검색 참고(`research`, 표시 줄 안) → 실제 요리 후보 → 할 일 문장 → 규칙 → 자료 속 지시 금지
     문장(규칙의 마지막 줄) → 다시 생성 안내(`feedback`). `rules_text` 를 주지 않으면 상태로 규칙을
     만든다(`state_prompt_rules`). 준 규칙 글(옛 호출·테스트)이 금지 문장으로 끝나면 피할 메뉴·못
@@ -1484,7 +1485,6 @@ def build_generate_prompt(
     ctx = state["request_context"]
     fridge_only = bool(ctx.get("fridge_only"))
     candidate_block = dish_catalog.candidates_block(state.get("dish_candidates") or [])
-    market_line = ""
     if candidate_block:
         task_text = menu_agent.CANDIDATE_TASK_SENTENCE
     elif fridge_only:
@@ -1493,8 +1493,6 @@ def build_generate_prompt(
         task_text = menu_agent.TASK_SENTENCE_DEFER_PRICES
     else:
         task_text = menu_agent.TASK_SENTENCE_WITH_PRICES
-    if not fridge_only and not defer_prices:
-        market_line = f"선호 마트/쇼핑몰: {state.get('preferred_marts') or '지정 없음'}\n"
     inventory_block = menu_agent.inventory_prompt_block(
         state.get("selected_inventory") or [],
         state.get("other_inventory") or [],
@@ -1520,13 +1518,12 @@ def build_generate_prompt(
                 all_rules = f"{all_rules[: -len(guard_line)]}{context_rules}\n{guard_line}"
             else:
                 all_rules = f"{all_rules}\n{context_rules}"
-    # Phase 238: 지역·선호 마트·요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료는 JSON으로
+    # Phase 261: 동네 기능을 없앴다 — 머리말에 `기준 지역:`·`선호 마트/쇼핑몰:` 줄이 없다.
+    # Phase 238: 요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료는 JSON으로
     # 적어도 `<`·`>`가 그대로 남으므로, 가짜 시작·끝 표시를 만들지 못하게 `<`·`>`가 3개 이상 이어진
     # 곳을 지운다(`compose_user_prompt` 가 표시 줄 밖의 글 전체에 한다).
     return menu_agent.compose_user_prompt(
         head=(
-            f"기준 지역: {state['resolved_region']}\n"
-            f"{market_line}"
             f"요청 조건: {_dumps(menu_agent.prompt_conditions(ctx))}\n"
             f"{inventory_block}\n\n"
         ),
@@ -3219,8 +3216,8 @@ def compile_menu_graph(
         if cook_notice and cook_notice not in notices:
             notices.append(cook_notice)
         output = MenuRecommendationAgentOutput(
-            # Phase 257: 지역은 요청 값으로 확정한다(모델이 되돌려 쓴 값은 쓰지 않는다)
-            resolved_region=state["resolved_region"],
+            # Phase 261: 동네 기능을 없앴다 — 지역 칸은 언제나 같은 값(모델·요청 값을 쓰지 않는다)
+            resolved_region=NEUTRAL_REGION,
             fridge_only=bool(ctx.get("fridge_only")),
             selected_item_ids=selected,
             selected_item_names=[by_id[i]["name"] for i in selected],

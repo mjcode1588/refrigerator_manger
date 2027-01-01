@@ -40,12 +40,9 @@ fn titles(body: &Value) -> Vec<String> {
 }
 
 /// 계란말이(기타) · 김치찌개(국물) · 제육볶음(볶음) · 감자조림(조림)
-fn four_menu_stub(
-    _inv: &[InventoryRow],
-    _req: &MenuRecommendationRequest,
-    region: &str,
-    _marts: Option<&str>,
-) -> AgentOutput {
+fn four_menu_stub(_inv: &[InventoryRow], _req: &MenuRecommendationRequest) -> AgentOutput {
+    // Phase 261: 지역 인자가 없다 — 샘플이 지역을 적어 내도 서버는 고정 값으로 덮어쓴다
+    let region = "서울";
     AgentOutput::with_menus(
         region,
         ["계란말이", "김치찌개", "제육볶음", "감자조림"]

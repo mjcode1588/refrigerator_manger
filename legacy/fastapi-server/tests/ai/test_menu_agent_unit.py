@@ -9,12 +9,11 @@ import httpx
 import pytest
 
 from app.schemas.item import KST
-from app.schemas.menu_recommendation import MenuRecommendationRequest
+from app.schemas.menu_recommendation import NEUTRAL_REGION, MenuRecommendationRequest
 from app.services.daiso_mcp_client import DaisoMcpClient
 from app.services.menu_agent import (
     build_daiso_tools,
     build_inventory_snapshot,
-    resolve_region_label,
     sanitize_url,
     verify_and_match_output,
 )
@@ -68,37 +67,19 @@ def test_build_inventory_snapshot_sorts_expiring_soonest_and_none_last() -> None
     assert snapshot[-1]["days_until_expiry"] is None
 
 
-def test_resolve_region_label_priority() -> None:
-    hh_with_region = SimpleNamespace(region_name="서울 강남구 역삼동")
-    hh_empty = SimpleNamespace(region_name=None)
+def test_region_override_is_accepted_but_never_read() -> None:
+    """Phase 261: 동네 기능을 없앴다 — 예전 앱이 보내는 `region_override` 는 어떤 값이든 받고
+    (422 아님) 읽지 않는다(값은 항상 None). 지역 이름표를 만드는 함수도 없다."""
+    import app.services.menu_agent as ma
 
-    assert (
-        resolve_region_label(
-            hh_with_region,
-            MenuRecommendationRequest(
-                region_override="부산 해운대구",
-                latitude=37.5,
-                longitude=127.0,
-            ),
-        )
-        == "부산 해운대구"
-    )
-    assert (
-        resolve_region_label(
-            hh_with_region,
-            MenuRecommendationRequest(latitude=37.4979, longitude=127.0276),
-        )
-        == "서울 강남구 역삼동 (GPS 37.4979, 127.0276)"
-    )
-    assert (
-        resolve_region_label(
-            hh_empty,
-            MenuRecommendationRequest(latitude=37.4979, longitude=127.0276),
-        )
-        == "GPS (37.4979, 127.0276)"
-    )
-    assert resolve_region_label(hh_with_region, MenuRecommendationRequest()) == "서울 강남구 역삼동"
-    assert resolve_region_label(hh_empty, MenuRecommendationRequest()) == "대한민국"
+    for value in ("부산 해운대구", "가" * 5000, 12, ["x"], {"a": 1}, ""):
+        request = MenuRecommendationRequest.model_validate({"region_override": value})
+        assert request.region_override is None
+        assert request.model_dump(mode="json")["region_override"] is None
+    assert MenuRecommendationRequest(region_override="부산").region_override is None
+    for name in ("resolve_region_label", "result_region_label", "privacy_safe_region"):
+        assert not hasattr(ma, name)
+    assert NEUTRAL_REGION == "대한민국"
 
 
 @pytest.mark.parametrize(
@@ -125,14 +106,15 @@ def test_verify_and_match_output_rematches_by_name_and_computes_min_costs(
     sample_inventory_snapshot: list[dict],
 ) -> None:
     raw = make_sample_agent_output(
-        resolved_region="",
+        resolved_region="서울 강남구 역삼동",
         recipe_url="javascript:evil()",
         matched_item_id=None,
         nearby_url="javascript:bad()",
     )
-    verified = verify_and_match_output(raw, sample_inventory_snapshot, "서울 강남구 역삼동")
+    verified = verify_and_match_output(raw, sample_inventory_snapshot)
 
-    assert verified.resolved_region == "서울 강남구 역삼동"
+    # Phase 261: 모델·워커가 적어 온 지역은 쓰지 않는다 — 언제나 같은 값
+    assert verified.resolved_region == NEUTRAL_REGION
     menu = verified.menus[0]
     assert menu.recipe_url is None
     assert menu.available_ingredients[0].matched_item_id == 101
@@ -150,7 +132,7 @@ def test_daiso_mcp_client_parses_json_and_sse_responses() -> None:
         return httpx.Response(
             200,
             headers={"content-type": "application/json"},
-            json={"jsonrpc": "2.0", "id": 1, "result": {"places": ["이마트 역삼점"]}},
+            json={"jsonrpc": "2.0", "id": 1, "result": {"products": ["두부 300g"]}},
         )
 
     client = DaisoMcpClient(
@@ -159,10 +141,12 @@ def test_daiso_mcp_client_parses_json_and_sse_responses() -> None:
         enabled=True,
         transport=httpx.MockTransport(_json),
     )
-    res_json = client.search_nearby_marts("서울 강남구")
+    # Phase 261: 지역으로 주변 마트를 찾던 조회(`search_nearby_marts`)는 없다
+    assert not hasattr(client, "search_nearby_marts")
+    res_json = client.search_convenience_store_products("두부")
     assert res_json["ok"] is True
     assert res_json["fallback"] is False
-    assert res_json["data"] == {"places": ["이마트 역삼점"]}
+    assert res_json["data"] == {"products": ["두부 300g"]}
 
     def _sse(request: httpx.Request) -> httpx.Response:
         payload = '{"jsonrpc":"2.0","id":1,"result":{"products":[{"name":"두부","price":2200}]}}'
@@ -183,13 +167,15 @@ def test_daiso_tools_enforce_brand_whitelist_and_truncation() -> None:
     fake_client = FakeDaisoMcpClient(large_payload=True)
     tools = {t.name: t for t in build_daiso_tools(fake_client)}
 
-    mart_res = tools["lookup_nearby_marts"].invoke({"region": "서울 강남구"})
-    assert len(mart_res) <= 2500
+    # Phase 261: 지역을 받는 도구(`lookup_nearby_marts`)는 없고, 남은 도구는 상품 이름만 받는다
+    assert set(tools) == {"lookup_convenience_store_prices"}
+    assert set(tools["lookup_convenience_store_prices"].args) == {"ingredient", "store_brand"}
 
     # Unknown store brand must fall back to "gs25"
-    tools["lookup_convenience_store_prices"].invoke(
+    price_res = tools["lookup_convenience_store_prices"].invoke(
         {"ingredient": "두부", "store_brand": "unknown_brand"}
     )
+    assert len(price_res) <= 2500
     assert fake_client.calls[-1] == (
         "search_convenience_store_products",
         {"ingredient": "두부", "service": "gs25"},

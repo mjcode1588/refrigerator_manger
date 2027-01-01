@@ -40,6 +40,7 @@ from app.core.errors import AppError
 from app.db.models import Household, Item
 from app.schemas.item import KST, ItemCategory
 from app.schemas.menu_recommendation import (
+    NEUTRAL_REGION,
     YOUTUBE_VIDEO_ID_RE,
     AvailableIngredient,
     MenuRecommendationAgentOutput,
@@ -604,31 +605,9 @@ def _compact_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return compacted
 
 
-def resolve_region_label(
-    household: Household,
-    request: MenuRecommendationRequest,
-) -> str:
-    if request.region_override:
-        return request.region_override
-    if request.latitude is not None and request.longitude is not None:
-        if household.region_name:
-            return (
-                f"{household.region_name} "
-                f"(GPS {request.latitude:.4f}, {request.longitude:.4f})"
-            )
-        return f"GPS ({request.latitude:.4f}, {request.longitude:.4f})"
-    if household.region_name:
-        return household.region_name
-    return "대한민국"
-
-
-def result_region_label(household: Household, request: MenuRecommendationRequest) -> str:
-    """Phase 257 (Rust `result_region_label`): 결과·응답·활동 기록에 넣는 지역 이름 —
-    `resolve_region_label` 에서 좌표를 뺀 것(`privacy_safe_region`). 좌표는 요청한 사람의 위치이고
-    결과는 가구 구성원 모두가 보므로, 저장하는 결과·API 응답·활동 기록에는 좌표를 싣지 않는다.
-    좌표만 있고 가구 지역이 없으면 `대한민국`. 좌표는 이름표를 만드는 데만 쓰였다(가격·마트 조회는
-    지역 이름만 쓴다)."""
-    return privacy_safe_region(resolve_region_label(household, request))
+# Phase 261: 동네 기능을 없앴다. 지역 이름표를 만들던 `resolve_region_label`·`result_region_label`
+# 을 지웠다 — 가구 지역(`households.region_name`)·요청의 `region_override`·좌표 어느 것도 읽지
+# 않는다. 결과의 `resolved_region` 은 언제나 `NEUTRAL_REGION` 이다.
 
 
 def _normalize_name(text: str) -> str:
@@ -704,7 +683,6 @@ def _used_expiring_names(
 def verify_and_match_output(
     output: MenuRecommendationAgentOutput,
     inventory: list[dict[str, Any]],
-    resolved_region: str,
     *,
     selected_item_ids: list[int] | None = None,
     fridge_only: bool = False,
@@ -882,9 +860,9 @@ def verify_and_match_output(
             fallback_notice = DEFAULT_FALLBACK_NOTICE
 
     return MenuRecommendationAgentOutput(
-        # Phase 257: 지역은 요청 값으로 확정한다(모델이 되돌려 쓴 값은 쓰지 않는다 — 응답
-        # 형식에서 이 칸을 뺐다). 좌표는 싣지 않는다(결과는 가구 구성원 모두가 본다).
-        resolved_region=privacy_safe_region(resolved_region),
+        # Phase 261: 동네 기능을 없앴다 — 지역 칸은 언제나 같은 값이다(모델·워커·요청·가구 설정의
+        # 어떤 값도 쓰지 않는다).
+        resolved_region=NEUTRAL_REGION,
         fridge_only=fridge_only,
         selected_item_ids=effective_selected,
         selected_item_names=[by_id[i]["name"] for i in effective_selected],
@@ -922,17 +900,11 @@ STUB_YOUTUBE_TITLE = "[샘플] 냉장고 재료 레시피 영상 (Stub)"
 def _generate_stub_output(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
-    resolved_region: str,
-    preferred_marts: str | None,
 ) -> MenuRecommendationAgentOutput:
     """Deterministic stub output for tests and local development without OPENAI_API_KEY."""
-    # Phase 257: 샘플 결과(지역·매장 이름)에도 좌표를 싣지 않는다
-    resolved_region = privacy_safe_region(resolved_region)
-    primary_mart = (
-        preferred_marts.split(",")[0].strip()
-        if preferred_marts and preferred_marts.strip()
-        else "이마트"
-    )
+    # Phase 261: 샘플 결과의 매장 이름·안내 글에 지역·"주변" 표현을 싣지 않고, 가구의 단골 마트
+    # (`preferred_marts`)도 쓰지 않는다 — 매장 이름은 고정 값
+    primary_mart = "이마트"
     selected_set = set(request.selected_item_ids)
     selected_rows = [row for row in inventory if row["id"] in selected_set]
     other_rows = [row for row in inventory if row["id"] not in selected_set]
@@ -993,10 +965,7 @@ def _generate_stub_output(
             estimated_missing_cost_nearby_krw=None,
             estimated_missing_cost_online_krw=None,
         )
-        return MenuRecommendationAgentOutput(
-            resolved_region=resolved_region,
-            menus=[fridge_menu],
-        )
+        return MenuRecommendationAgentOutput(menus=[fridge_menu])
 
     menu1 = RecommendedMenu(
         title=f"{stub_title or '냉장고 털이 돼지고기 김치찌개'}{style_suffix}",
@@ -1022,23 +991,23 @@ def _generate_stub_output(
                 nearby_mart_options=[
                     PriceOption(
                         channel="NEARBY_MART",
-                        store_name=f"{primary_mart} ({resolved_region})",
+                        store_name=primary_mart,
                         product_name="풀무원 국산콩 찌개두부 300g",
                         price_krw=3480,
                         price_display="약 3,480원",
-                        distance_or_delivery="주변 마트 기준",
+                        distance_or_delivery="매장 구매",
                         url="https://emart.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80",
-                        note="주변 마트 행사 시 2,980원대",
+                        note="행사 시 2,980원대",
                     ),
                     PriceOption(
                         channel="CONVENIENCE_STORE",
-                        store_name="GS25 (주변 편의점)",
+                        store_name="GS25",
                         product_name="찌개용 두부 290g",
                         price_krw=2200,
                         price_display="2,200원",
-                        distance_or_delivery="도보권 편의점 즉시 구매",
+                        distance_or_delivery="편의점 구매",
                         url=None,
-                        note="daiso-mcp 편의점 실시간 조회 기준",
+                        note="편의점 가격 조회 기준",
                     ),
                 ],
                 online_shopping_options=[
@@ -1061,11 +1030,11 @@ def _generate_stub_output(
                 nearby_mart_options=[
                     PriceOption(
                         channel="NEARBY_MART",
-                        store_name=f"{primary_mart} ({resolved_region})",
+                        store_name=primary_mart,
                         product_name="국산 흙대파 1단",
                         price_krw=2980,
                         price_display="약 2,980원",
-                        distance_or_delivery="주변 마트 기준",
+                        distance_or_delivery="매장 구매",
                         url="https://emart.ssg.com/search.ssg?query=%EB%8C%80%ED%8C%8C",
                         note=None,
                     ),
@@ -1086,10 +1055,7 @@ def _generate_stub_output(
         ],
     )
 
-    return MenuRecommendationAgentOutput(
-        resolved_region=resolved_region,
-        menus=[menu1],
-    )
+    return MenuRecommendationAgentOutput(menus=[menu1])
 
 
 def _pantry_staples_text() -> str:
@@ -1190,7 +1156,8 @@ TASK_SENTENCE_FRIDGE_ONLY = (
 TASK_SENTENCE_WITH_PRICES = (
     "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
     "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
-    "부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
+    # Phase 261: 동네 기능을 없앴다 — "주변" 을 뺐다(지역 없이 일반 시세만 묻는다)
+    "부족한 재료의 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
 )
 # 워커 등급(lite·standard·deep)만: 가격은 메뉴를 고른 뒤 따로 조사한다
 TASK_SENTENCE_DEFER_PRICES = (
@@ -1401,7 +1368,8 @@ def compose_user_prompt(
     feedback: str | None = None,
 ) -> str:
     """Phase 256 (Rust `compose_user_prompt`): 사용자 프롬프트의 구역 순서 —
-    ① 지역·마트 ② 요청 조건 ③ 재고(`head`, 빈 줄로 끝남) → ④ 웹검색 참고(표시 줄 안) →
+    ① 요청 조건(Phase 261: 그 앞에 있던 지역·선호 마트 줄은 없앴다) ② 재고(`head`, 빈 줄로 끝남)
+    → ④ 웹검색 참고(표시 줄 안) →
     ⑤ 실제 요리 후보 → ⑥ 할 일 문장 → ⑦ 규칙 → ⑧ 자료 속 지시 금지 문장(규칙의 마지막 줄) →
     ⑨ 다시 생성 안내. 웹검색 참고 글만 표시 줄 안에 있고, 그 밖의 글은 모두
     `strip_marker_brackets` 를 거친다(Phase 238)."""
@@ -1416,22 +1384,18 @@ def build_daiso_tools(daiso_client: DaisoMcpClient) -> list[Any]:
     """Create LangChain tools backed by DaisoMcpClient (lazily imports langchain_core)."""
     from langchain_core.tools import tool
 
-    @tool
-    def lookup_nearby_marts(region: str) -> str:
-        """주변 오프라인 마트(이마트·홈플러스·하나로마트·동네 마트 등) 위치를 조회합니다."""
-        result = daiso_client.search_nearby_marts(region)
-        return json.dumps(result, ensure_ascii=False)[:2500]
-
+    # Phase 261: 동네 기능을 없앴다 — 지역으로 주변 마트를 찾던 `lookup_nearby_marts` 도구를 지웠다.
+    # 남은 도구는 상품 이름으로 편의점 상품 가격만 찾는다(지역·위치를 보내지 않는다).
     @tool
     def lookup_convenience_store_prices(ingredient: str, store_brand: str = "gs25") -> str:
-        """주변 편의점(gs25, cu, seveneleven, emart24)의 소량 식재료 가격/상품 정보를 조회합니다."""
+        """편의점(gs25, cu, seveneleven, emart24)의 소량 식재료 가격/상품 정보를 조회합니다."""
         brand = store_brand.lower().strip()
         if brand not in {"gs25", "cu", "seveneleven", "emart24"}:
             brand = "gs25"
         result = daiso_client.search_convenience_store_products(ingredient, service=brand)
         return json.dumps(result, ensure_ascii=False)[:2500]
 
-    return [lookup_nearby_marts, lookup_convenience_store_prices]
+    return [lookup_convenience_store_prices]
 
 
 def build_menu_supervisor(
@@ -1498,16 +1462,18 @@ def build_menu_supervisor(
     price_subagent: dict[str, Any] = {
         "name": "price_researcher",
         "description": (
-            "냉장고에 없는 부족한 식재료에 대해 (1) 주변 오프라인 마트 및 편의점 가격, "
+            # Phase 261: "주변" 을 뺐다(지역 없이 일반 시세만 조사한다)
+            "냉장고에 없는 부족한 식재료에 대해 (1) 오프라인 마트 및 편의점 가격, "
             "(2) 인터넷 쇼핑(쿠팡·네이버쇼핑·컬리·이마트몰 등) 가격과 링크를 모두 조사합니다."
         ),
         "system_prompt": (
             "당신은 한국 장보기 가격 비교 전문가입니다. "
             "부족한 각 식재료에 대해 다음 두 채널을 모두 조사하세요:\n"
-            "1) 주변 마트/편의점: 먼저 lookup_nearby_marts로 주변 실제 마트명을 확인하고, "
-            "소량 식재료는 lookup_convenience_store_prices로 편의점 가격을 확인하세요. "
-            "보조 툴이 실패(fallback=true)하거나 대형마트 신선식품 시세가 필요하면 "
-            "web_search로 주변 마트(이마트/홈플러스/하나로마트 등) 가격을 검색하세요.\n"
+            # Phase 261: 주변 마트 조회 단계를 없앴다. 지역·지점·거리는 묻지도 적지도 않는다
+            "1) 마트/편의점: 소량 식재료는 lookup_convenience_store_prices로 편의점 가격을 "
+            "확인하세요. 보조 툴이 실패(fallback=true)하거나 대형마트 신선식품 시세가 필요하면 "
+            "web_search로 대형마트(이마트/홈플러스/하나로마트 등)의 일반 시세를 검색하세요. "
+            "특정 지역·지점·거리는 적지 마세요.\n"
             "2) 인터넷 쇼핑: web_search로 쿠팡, 네이버쇼핑, 컬리, 이마트몰 등의 "
             "현재 가격, 배송 정보, 실제 상품/검색 링크를 찾으세요."
             f"\n{DATA_ONLY_GUARD}"  # Phase 228
@@ -1589,7 +1555,7 @@ def build_menu_supervisor(
             "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id 포함)'와 "
             "'부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
             "3. 부족한 재료는 price_researcher 서브에이전트로 "
-            "'주변 마트/편의점 가격(nearby_mart_options)'과 "
+            "'마트/편의점 가격(nearby_mart_options)'과 "
             "'인터넷 쇼핑 가격(online_shopping_options)'을 둘 다 채우세요.\n"
             "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
             "(MenuRecommendationAgentOutput)로 반환하세요."
@@ -1793,14 +1759,11 @@ def _classify_ai_exception(
 # Phase 24: privacy-safe prompt context, usage recording helpers
 # ---------------------------------------------------------------------------
 
-_GPS_RE = re.compile(r"\s*\(?GPS[^)]*\)?", re.IGNORECASE)
 _PROMPT_EXCLUDED_REQUEST_KEYS = frozenset({"latitude", "longitude"})
 
 
-def privacy_safe_region(resolved_region: str) -> str:
-    """Strip exact GPS coordinates; only the (dong-level) region name goes to LLM prompts."""
-    cleaned = _GPS_RE.sub("", resolved_region or "").strip()
-    return cleaned or "대한민국"
+# Phase 261: 동네 기능을 없앴다 — 지역 이름에서 좌표를 떼던 `privacy_safe_region` 을 지웠다(지역
+# 이름 자체를 프롬프트·결과·응답 어디에도 싣지 않는다).
 
 
 def prompt_request_context(request: MenuRecommendationRequest) -> dict[str, Any]:
@@ -2301,12 +2264,13 @@ def recipe_research_prompt(
     )
 
 
-def price_research_prompt(region: str, names: str) -> str:
+def price_research_prompt(names: str) -> str:
     """Phase 256 (Rust `price_research_prompt`): 빠른 추천의 가격 검색 질의. 이 질의는 따로 보내는
-    글이라 `위`가 가리킬 것이 없고, 재료 예시는 검색을 그 재료로 끌고 가므로 뺐다."""
+    글이라 `위`가 가리킬 것이 없고, 재료 예시는 검색을 그 재료로 끌고 가므로 뺐다.
+    Phase 261: 동네 기능을 없앴다 — 질의에 지역을 넣지 않는다(`지역 '…' 기준으로`·`주변` 삭제)."""
     return (
-        f"지역 '{region}' 기준으로 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 "
-        "식재료의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, "
+        f"냉장고 재료({names})로 한식을 만들 때 흔히 부족한 "
+        "식재료의 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, "
         "상품/검색 링크를 찾아 주세요."
     )
 
@@ -2622,7 +2586,6 @@ def parse_grounded_prices(text: str, names: list[str]) -> dict[str, list[PriceOp
 def lookup_missing_prices(
     ctx: AiUsageContext,
     names: list[str],
-    region: str,
     count_call: Callable[[], None],
 ) -> tuple[dict[str, list[PriceOption]], str]:
     """Phase 148 `price_lookup`: daiso-mcp (free) per name first, then one Gemini grounded
@@ -2658,8 +2621,9 @@ def lookup_missing_prices(
             and ctx.search_available()
         ):
             count_call()
+            # Phase 261: 동네 기능을 없앴다 — 질의에 지역을 넣지 않는다
             prompt = (
-                f"지역 '{region}' 기준으로 아래 식재료의 현재 가격을 찾아 주세요. 대형마트(이마트·"
+                "아래 식재료의 현재 가격을 찾아 주세요. 대형마트(이마트·"
                 "홈플러스·하나로마트)와 인터넷 쇼핑(쿠팡·네이버쇼핑·컬리)을 우선합니다. 한 줄에 "
                 "하나씩 '재료 | 판매처 | 가격(원) | URL' 형식으로만 답하고, 가격을 모르면 그 줄은 "
                 f"쓰지 마세요.\n식재료: {json.dumps(rest, ensure_ascii=False)}"
@@ -2766,8 +2730,6 @@ class _LazySupervisor:
 def _run_live_langgraph_deepagent(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
-    resolved_region: str,
-    preferred_marts: str | None,
     stage_holder: dict[str, str] | None = None,
     usage_context: AiUsageContext | None = None,
     *,
@@ -2829,7 +2791,6 @@ def _run_live_langgraph_deepagent(
         stage_holder["stage"] = "build_agent"
 
     model_name = bucket_configs()[bucket].model_name
-    region = privacy_safe_region(resolved_region)
     try:
         usage_callback = build_usage_callback(
             ctx, bucket=bucket, model_name=model_name, task_role=TASK_SUPERVISOR
@@ -3006,7 +2967,7 @@ def _run_live_langgraph_deepagent(
                 return {}, menu_graph.PRICE_LOOKUP_SKIPPED
             if stage_holder is not None:
                 stage_holder["stage"] = "price_lookup"
-            return lookup_missing_prices(ctx, missing_names, region, count_call)
+            return lookup_missing_prices(ctx, missing_names, count_call)
 
         compiled = build_menu_graph(
             _LazySupervisor(build_supervisor, stage_holder),
@@ -3027,8 +2988,6 @@ def _run_live_langgraph_deepagent(
             {
                 "inventory": inventory,
                 "request_context": prompt_request_context(request),
-                "resolved_region": region,
-                "preferred_marts": preferred_marts or "",
                 "recent_menus": list(hist.get("recent_menus") or []),
                 "recently_cooked": list(hist.get("recently_cooked") or []),
                 "avoid_ingredients": list(hist.get("avoid_ingredients") or []),
@@ -3076,8 +3035,8 @@ def _run_live_langgraph_deepagent(
         ctx.route_info = menu_graph.public_route(route)
     if ctx.synthesis_model is None:
         ctx.synthesis_model = model_name
-    # Phase 257: 좌표를 뺀 지역 이름(전에는 좌표가 붙은 이름표를 그대로 실었다)
-    return output.model_copy(update={"resolved_region": region})
+    # Phase 261: 동네 기능을 없앴다 — 지역 칸은 언제나 같은 값
+    return output.model_copy(update={"resolved_region": NEUTRAL_REGION})
 
 
 # ---------------------------------------------------------------------------
@@ -3773,7 +3732,8 @@ def fast_default_system_prompt() -> str:
         "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 "
         "정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 "
         "넣지 마세요.\n"
-        "2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 "
+        # Phase 261: "주변" 을 뺐다(지역 없이 일반 시세만 묻는다)
+        "2. 부족한 재료(missing_ingredients)마다 마트/편의점(nearby_mart_options)과 "
         "인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 "
         "검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n"
         f"3. {URL_SYSTEM_RULE}\n"
@@ -3785,8 +3745,6 @@ def fast_default_system_prompt() -> str:
 
 def fast_user_prompt(
     *,
-    region: str,
-    market_lines: str,
     request_context: Mapping[str, Any],
     selected: Sequence[Mapping[str, Any]],
     other: Sequence[Mapping[str, Any]],
@@ -3801,7 +3759,8 @@ def fast_user_prompt(
 ) -> str:
     """Phase 256 (Rust `fast_user_prompt`): 빠른 추천의 사용자 프롬프트. 같은 입력이면 Rust 와 글자
     하나까지 같다(공유 표 `phase256_cases.json` `fast_prompts`).
-    `market_lines` 는 냉장고 재료 전용이 아닐 때의 선호 마트·주변 마트 두 줄(줄바꿈으로 끝남).
+    Phase 261: 동네 기능을 없앴다 — 머리말의 `기준 지역:`·`선호 마트/쇼핑몰:`·`주변 마트 조회 참고:`
+    줄이 없다(프롬프트는 `요청 조건:` 으로 시작한다).
     `research_from_candidates` 는 검색 질의를 만들 때 쓴 판단(`research_uses_candidates`)이다.
     `catalog_choice` (Phase 257)는 응답 형식에 `catalog_title` 칸을 넣었는지
     (`dish_catalog.catalog_choice_titles` 가 비어 있지 않은지)."""
@@ -3838,8 +3797,6 @@ def fast_user_prompt(
     )
     return compose_user_prompt(
         head=(
-            f"기준 지역: {region}\n"
-            f"{market_lines}"
             f"요청 조건: {json.dumps(prompt_conditions(request_context), ensure_ascii=False)}\n"
             f"{block}\n\n"
         ),
@@ -3861,8 +3818,6 @@ def fast_system_prompt(fridge_only: bool) -> str:
 def _run_fast_structured_pipeline(
     inventory: list[dict[str, Any]],
     request: MenuRecommendationRequest,
-    resolved_region: str,
-    preferred_marts: str | None,
     stage_holder: dict[str, str] | None = None,
     progress_callback: Callable[[str], None] | None = None,
     usage_context: AiUsageContext | None = None,
@@ -3872,19 +3827,7 @@ def _run_fast_structured_pipeline(
     _require_llm_configured()
 
     fridge_only = request.fridge_only
-    region = privacy_safe_region(resolved_region)
-    mart_context = ""
-    if settings.daiso_mcp_enabled and not fridge_only:
-        if stage_holder is not None:
-            stage_holder["stage"] = "prefetch_marts"
-        if progress_callback is not None:
-            progress_callback("주변 마트 정보 확인 중...")
-        try:
-            mart_res = DaisoMcpClient().search_nearby_marts(region)
-            if not mart_res.get("fallback"):
-                mart_context = json.dumps(mart_res, ensure_ascii=False)[:1200]
-        except Exception:
-            logger.debug("Fast pipeline mart prefetch skipped", exc_info=True)
+    # Phase 261: 동네 기능을 없앴다 — 지역으로 주변 마트를 찾던 단계(`prefetch_marts`)가 없다
 
     system_prompt = fast_system_prompt(fridge_only)
     selected_inventory, other_inventory = split_inventory_for_prompt(
@@ -3905,23 +3848,12 @@ def _run_fast_structured_pipeline(
         if stage_holder is not None:
             stage_holder["stage"] = "price_research"
         price_research = grounded_research(
-            ctx, TASK_PRICE_RESEARCH, price_research_prompt(region, names)
+            ctx, TASK_PRICE_RESEARCH, price_research_prompt(names)
         )
 
-    market_lines = (
-        ""
-        if fridge_only
-        else (
-            f"선호 마트/쇼핑몰: {preferred_marts or '지정 없음'}\n"
-            "주변 마트 조회 참고: "
-            f"{mart_context or '일반 대형마트(이마트/홈플러스/하나로마트) 기준'}\n"
-        )
-    )
     # Phase 256: 구역 순서·규칙은 Rust 빠른 추천과 같은 함수로 만든다. 이 옛 경로에는 실제 요리
     # 후보·임박 표시가 없다(후보 없는 규칙, 옛 재고 머리말).
     user_prompt = fast_user_prompt(
-        region=region,
-        market_lines=market_lines,
         request_context=prompt_request_context(request),
         selected=selected_inventory,
         other=other_inventory,
@@ -3950,7 +3882,6 @@ def _run_fast_structured_pipeline(
     verified = verify_and_match_output(
         raw_output,
         inventory,
-        resolved_region,
         selected_item_ids=request.selected_item_ids,
         fridge_only=fridge_only,
     )
@@ -3978,21 +3909,18 @@ def generate_menu_recommendation(
     recorded through `usage_context` (ai_usage_logs when DB-backed).
     """
     inventory = build_inventory_snapshot(active_items)
-    # Phase 257: 좌표를 뺀 지역 이름 — 모든 경로(stub·deepagents·fast)의 결과·프롬프트가 이 값을
-    # 쓴다
-    resolved_region = result_region_label(household, request)
+    # Phase 261: 동네 기능을 없앴다 — 가구 지역(`household.region_name`)·단골 마트
+    # (`household.preferred_marts`)·요청의 `region_override` 를 읽지 않는다. 어느 경로
+    # (stub·deepagents·fast)도 지역·마트 이름을 쓰지 않는다.
 
     if settings.ai_menu_mode.strip().lower() == "stub":
         raw = _generate_stub_output(
             inventory=inventory,
             request=request,
-            resolved_region=resolved_region,
-            preferred_marts=household.preferred_marts,
         )
         verified = verify_and_match_output(
             raw,
             inventory,
-            resolved_region,
             selected_item_ids=request.selected_item_ids,
             fridge_only=request.fridge_only,
             verify_youtube=False,  # 샘플 영상은 사전 검증됨 — 테스트/오프라인에서 네트워크 미사용
@@ -4012,8 +3940,6 @@ def generate_menu_recommendation(
                 verified = _run_live_langgraph_deepagent(
                     inventory=inventory,
                     request=request,
-                    resolved_region=resolved_region,
-                    preferred_marts=household.preferred_marts,
                     stage_holder=stage_holder,
                     usage_context=ctx,
                 )
@@ -4042,8 +3968,6 @@ def generate_menu_recommendation(
         verified, model_name = _run_fast_structured_pipeline(
             inventory=inventory,
             request=request,
-            resolved_region=resolved_region,
-            preferred_marts=household.preferred_marts,
             stage_holder=stage_holder,
             progress_callback=progress_callback,
             usage_context=ctx,

@@ -85,7 +85,6 @@ async fn verify_with(
         &settings,
         out,
         inv,
-        "서울",
         VerifyOptions {
             exclude_ingredients: excluded,
             selected_item_ids: &[],
@@ -415,7 +414,6 @@ async fn http_youtube_recipe_url_still_yields_the_video() {
         &settings,
         &out,
         &inventory(),
-        "서울",
         VerifyOptions {
             exclude_ingredients: &[],
             selected_item_ids: &[],

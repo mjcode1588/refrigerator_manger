@@ -1,10 +1,10 @@
-//! 외부 보조 도구: YouTube oEmbed / Data API, daiso-mcp (`daiso_mcp_client.py`).
+//! 외부 보조 도구: YouTube oEmbed / Data API.
 //! 모두 trait 객체로 주입되어 테스트에서 네트워크 없이 대체할 수 있다.
 
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::ai::schema::YOUTUBE_VIDEO_ID_RE;
 use crate::config::Settings;
@@ -197,171 +197,9 @@ impl YoutubeApi for HttpYoutube {
     }
 }
 
-// ---------------------------------------------------------------------------
-// daiso-mcp
-// ---------------------------------------------------------------------------
-
-#[async_trait]
-pub trait DaisoApi: Send + Sync {
-    async fn search_nearby_marts(&self, settings: &Settings, region: &str) -> Value;
-    async fn search_convenience_store_products(
-        &self,
-        settings: &Settings,
-        ingredient: &str,
-        service: &str,
-    ) -> Value;
-}
-
-/// Stateless Streamable HTTP JSON-RPC client for daiso-mcp. 실패 시 항상 fallback 응답.
-pub struct DaisoMcpClient {
-    pub base_url: String,
-    pub timeout_seconds: f64,
-    pub enabled: bool,
-    pub http: reqwest::Client,
-}
-
-pub fn parse_mcp_response(content_type: &str, text: &str) -> Result<Value, String> {
-    let text = text.trim();
-    let is_sse = content_type.contains("text/event-stream")
-        || text.starts_with("event:")
-        || text.starts_with("data:");
-    let pick = |body: Value| -> Result<Value, String> {
-        match body {
-            Value::Object(mut m) => Ok(m.remove("result").unwrap_or(Value::Object(m))),
-            other => Err(format!(
-                "'{}' object has no attribute 'get'",
-                type_of(&other)
-            )),
-        }
-    };
-    if is_sse {
-        for line in text.lines().rev() {
-            if let Some(raw) = line.strip_prefix("data:") {
-                let raw = raw.trim();
-                if !raw.is_empty() {
-                    let body: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-                    return pick(body);
-                }
-            }
-        }
-        let raw: String = text.chars().take(1500).collect();
-        return Ok(json!({"raw": raw}));
-    }
-    let body: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    pick(body)
-}
-
-fn type_of(v: &Value) -> &'static str {
-    match v {
-        Value::Array(_) => "list",
-        Value::String(_) => "str",
-        Value::Number(_) => "int",
-        Value::Bool(_) => "bool",
-        _ => "NoneType",
-    }
-}
-
-impl DaisoMcpClient {
-    pub fn from_settings(settings: &Settings, http: reqwest::Client) -> Self {
-        DaisoMcpClient {
-            base_url: settings
-                .daiso_mcp_base_url
-                .trim_end_matches('/')
-                .to_string(),
-            timeout_seconds: settings.daiso_mcp_timeout_seconds,
-            enabled: settings.daiso_mcp_enabled,
-            http,
-        }
-    }
-
-    pub async fn call_mcp_tool(&self, tool_name: &str, arguments: Value) -> Value {
-        if !self.enabled {
-            return json!({"ok": false, "fallback": true, "reason": "daiso_mcp_disabled", "data": []});
-        }
-        let payload = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": tool_name, "arguments": arguments},
-        });
-        let res: Result<Value, String> = async {
-            let resp = self
-                .http
-                .post(&self.base_url)
-                .header("Accept", "application/json, text/event-stream")
-                .json(&payload)
-                .timeout(timeout_of(self.timeout_seconds))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            let status = resp.status();
-            if !status.is_success() {
-                return Err(format!("HTTP status {}", status.as_u16()));
-            }
-            let ct = resp
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-                .to_string();
-            // Phase 168: 외부 서버가 끝없이 보내도 메모리를 다 쓰지 않게 상한까지만 읽는다
-            let text = super::worker::read_body_limited(resp, DAISO_MAX_BODY_BYTES)
-                .await
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("response body exceeds {DAISO_MAX_BODY_BYTES} bytes"))?;
-            parse_mcp_response(&ct, &text)
-        }
-        .await;
-        match res {
-            Ok(data) => json!({"ok": true, "fallback": false, "data": data}),
-            Err(reason) => {
-                tracing::warn!(
-                    "daiso-mcp call '{tool_name}' failed (falling back to web_search): {reason}"
-                );
-                json!({"ok": false, "fallback": true, "reason": reason, "data": []})
-            }
-        }
-    }
-
-    pub async fn search_nearby_marts(&self, region: &str) -> Value {
-        let r = region.trim();
-        let query = if r.is_empty() {
-            "마트".to_string()
-        } else {
-            format!("{r} 마트")
-        };
-        self.call_mcp_tool(
-            "search_places",
-            json!({"service": "naver", "query": query, "pageSize": 5}),
-        )
-        .await
-    }
-
-    pub async fn search_convenience_store_products(
-        &self,
-        ingredient: &str,
-        service: &str,
-    ) -> Value {
-        self.call_mcp_tool(
-            "search_products",
-            json!({"service": service, "query": ingredient.trim(), "pageSize": 3}),
-        )
-        .await
-    }
-}
-
-/// `lookup_convenience_store_prices` 도구의 브랜드 화이트리스트.
-pub fn normalize_store_brand(brand: &str) -> String {
-    let b = brand.trim().to_lowercase();
-    if ["gs25", "cu", "seveneleven", "emart24"].contains(&b.as_str()) {
-        b
-    } else {
-        "gs25".into()
-    }
-}
-
-/// Phase 168: 다이소 응답 상한 (Python 워커 Phase 124 와 같은 256KB).
-pub const DAISO_MAX_BODY_BYTES: usize = 256 * 1024;
+// Phase 261: 동네 기능을 없앴다. 이 서버의 daiso-mcp 클라이언트(`DaisoApi`·`DaisoMcpClient`·`HttpDaiso`)를
+// 지웠다 — 쓰던 곳은 지역 이름으로 주변 마트를 찾는 조회(`search_places`) 하나뿐이었다. 편의점 상품 가격
+// 조회(`search_products`, 상품 이름만 보낸다)는 Python 워커(`daiso_mcp_client.py`)만 한다.
 
 /// Phase 183: YouTube 응답(oEmbed·검색) 본문 상한.
 pub const YOUTUBE_MAX_BODY_BYTES: usize = 512 * 1024;
@@ -372,49 +210,6 @@ async fn read_json_limited(resp: reqwest::Response) -> Option<Value> {
         .await
         .ok()??;
     serde_json::from_str(&text).ok()
-}
-
-pub struct HttpDaiso {
-    pub http: reqwest::Client,
-}
-
-impl HttpDaiso {
-    /// Phase 168: 리다이렉트를 따라가지 않는 전용 클라이언트 (외부 서버가 내부 주소로 돌리지 못하게).
-    pub fn new() -> Self {
-        HttpDaiso {
-            http: reqwest::Client::builder()
-                .user_agent("refrigerator-manager-server")
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("daiso http client"),
-        }
-    }
-}
-
-impl Default for HttpDaiso {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait]
-impl DaisoApi for HttpDaiso {
-    async fn search_nearby_marts(&self, settings: &Settings, region: &str) -> Value {
-        DaisoMcpClient::from_settings(settings, self.http.clone())
-            .search_nearby_marts(region)
-            .await
-    }
-
-    async fn search_convenience_store_products(
-        &self,
-        settings: &Settings,
-        ingredient: &str,
-        service: &str,
-    ) -> Value {
-        DaisoMcpClient::from_settings(settings, self.http.clone())
-            .search_convenience_store_products(ingredient, &normalize_store_brand(service))
-            .await
-    }
 }
 
 #[cfg(test)]
@@ -433,25 +228,5 @@ mod tests {
             html_unescape("백종원 &quot;김치찌개&quot;"),
             "백종원 \"김치찌개\""
         );
-    }
-
-    #[test]
-    fn mcp_parsing_json_and_sse() {
-        let v = parse_mcp_response(
-            "application/json",
-            r#"{"jsonrpc":"2.0","id":1,"result":{"places":["이마트 역삼점"]}}"#,
-        )
-        .unwrap();
-        assert_eq!(v, json!({"places": ["이마트 역삼점"]}));
-        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"products\":[{\"name\":\"두부\",\"price\":2200}]}}\n\n";
-        let v = parse_mcp_response("text/event-stream", sse).unwrap();
-        assert_eq!(v["products"][0]["price"], 2200);
-        assert!(parse_mcp_response("application/json", "[1]").is_err());
-    }
-
-    #[test]
-    fn brand_whitelist() {
-        assert_eq!(normalize_store_brand("unknown_brand"), "gs25");
-        assert_eq!(normalize_store_brand(" CU "), "cu");
     }
 }

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::Duration;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use ai_support::*;
 use fridge_server::ai::agent::*;
@@ -22,12 +22,10 @@ use fridge_server::ai::quota::{
     MemoryUsageStore, ReservationRegistry, UsageEntry, UsageStore,
 };
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
-    RecommendedMenu,
+    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, NEUTRAL_REGION,
+    PriceOption, RecommendedMenu,
 };
-use fridge_server::ai::tools::{
-    DaisoApi, DaisoMcpClient, HttpDaiso, HttpYoutube, YoutubeApi, canonical_youtube_watch_url,
-};
+use fridge_server::ai::tools::{HttpYoutube, YoutubeApi, canonical_youtube_watch_url};
 use fridge_server::config::Settings;
 use fridge_server::error::AppResult;
 use fridge_server::time::today_kst;
@@ -107,7 +105,6 @@ async fn verify(
     settings: &Settings,
     out: &AgentOutput,
     inv: &[InventoryRow],
-    region: &str,
     selected: &[i64],
     fridge_only: bool,
     youtube: &dyn YoutubeApi,
@@ -116,7 +113,6 @@ async fn verify(
         settings,
         out,
         inv,
-        region,
         VerifyOptions {
             exclude_ingredients: &[],
             selected_item_ids: selected,
@@ -203,7 +199,7 @@ async fn url_sanitization_and_inventory_rematching() {
         Some(3),
         None,
     )];
-    let v = verify(&s, &raw, &inv, "서울 송파구", &[], false, &yt).await;
+    let v = verify(&s, &raw, &inv, &[], false, &yt).await;
     let m = &v.menus[0];
     assert_eq!(m.recipe_url, None);
     assert_eq!(m.available_ingredients[0].matched_item_id, Some(77));
@@ -281,33 +277,29 @@ fn build_inventory_snapshot_sorts_expiring_soonest_and_none_last() {
     assert_eq!(snap[3].days_until_expiry, None);
 }
 
+// Phase 261: 동네 기능을 없앴다 — 지역 이름표 함수(`resolve_region_label`)와 요청의 `region_override` 칸이 없다.
 #[test]
-fn resolve_region_label_priority() {
-    let with_region = HouseholdInfo {
-        region_name: Some("서울 강남구 역삼동".into()),
-        preferred_marts: None,
-        ..Default::default()
-    };
-    let empty = HouseholdInfo::default();
-    // Phase 259: 요청에 좌표 칸이 없다 — 이름표는 직접 적은 지역 → 가구 지역 → `대한민국`
-    let req = |o: Option<&str>| MenuRecommendationRequest {
-        region_override: o.map(String::from),
-        ..Default::default()
-    };
-    assert_eq!(
-        resolve_region_label(&with_region, &req(Some("부산 해운대구"))),
-        "부산 해운대구"
-    );
-    assert_eq!(
-        resolve_region_label(&with_region, &req(None)),
-        "서울 강남구 역삼동"
-    );
-    assert_eq!(resolve_region_label(&empty, &req(None)), "대한민국");
-    let blank = HouseholdInfo {
-        region_name: Some(String::new()),
-        ..Default::default()
-    };
-    assert_eq!(resolve_region_label(&blank, &req(None)), "대한민국");
+fn region_override_is_accepted_but_never_read() {
+    // 예전 앱이 보내는 값은 어떤 모양이든 받고(422 아님) 읽지 않는다. 저장·워커 요청 JSON 에는 키만 null 로 남는다.
+    for value in [
+        json!("부산 해운대구"),
+        json!("가".repeat(5000)),
+        json!(12),
+        json!(["x"]),
+        json!({"a": 1}),
+        json!(""),
+        json!("줄\n바꿈"),
+    ] {
+        let req = MenuRecommendationRequest::from_value(&json!({"region_override": value}))
+            .unwrap_or_else(|e| panic!("{value}: {e}"));
+        assert_eq!(req, MenuRecommendationRequest::default());
+        assert_eq!(req.to_json()["region_override"], Value::Null);
+        assert_eq!(
+            req.to_json_without_coordinates()["region_override"],
+            Value::Null
+        );
+    }
+    assert_eq!(NEUTRAL_REGION, "대한민국");
 }
 
 fn sample_agent_output(
@@ -377,18 +369,23 @@ fn sample_inventory_snapshot() -> Vec<InventoryRow> {
 #[tokio::test]
 async fn verify_and_match_output_rematches_by_name_and_computes_min_costs() {
     let s = settings_with(|_| {});
-    let raw = sample_agent_output("", "javascript:evil()", None, Some("javascript:bad()"));
+    let raw = sample_agent_output(
+        "서울 강남구 역삼동",
+        "javascript:evil()",
+        None,
+        Some("javascript:bad()"),
+    );
     let v = verify(
         &s,
         &raw,
         &sample_inventory_snapshot(),
-        "서울 강남구 역삼동",
         &[],
         false,
         &FakeYoutube::default(),
     )
     .await;
-    assert_eq!(v.resolved_region, "서울 강남구 역삼동");
+    // Phase 261: 모델·워커가 적어 온 지역은 쓰지 않는다 — 언제나 같은 값
+    assert_eq!(v.resolved_region, NEUTRAL_REGION);
     let m = &v.menus[0];
     assert_eq!(m.recipe_url, None);
     assert_eq!(m.available_ingredients[0].matched_item_id, Some(101));
@@ -399,108 +396,8 @@ async fn verify_and_match_output_rematches_by_name_and_computes_min_costs() {
     assert_eq!(m.estimated_missing_cost_online_krw, Some(1980));
 }
 
-// ---------------------------------------------------------------------------
-// daiso-mcp client (local mock server instead of httpx monkeypatch)
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn daiso_mcp_client_parses_json_and_sse_responses() {
-    let server = MockServer::start(|_req, n| {
-        if n == 1 {
-            Some((
-                200,
-                "application/json",
-                json!({"jsonrpc": "2.0", "id": 1, "result": {"places": ["이마트 역삼점"]}})
-                    .to_string(),
-            ))
-        } else {
-            let payload =
-                r#"{"jsonrpc":"2.0","id":1,"result":{"products":[{"name":"두부","price":2200}]}}"#;
-            Some((
-                200,
-                "text/event-stream",
-                format!("event: message\ndata: {payload}\n\n"),
-            ))
-        }
-    })
-    .await;
-    let client = DaisoMcpClient {
-        base_url: server.base.clone(),
-        timeout_seconds: 2.0,
-        enabled: true,
-        http: local_http(),
-    };
-    let r = client.search_nearby_marts("서울 강남구").await;
-    assert_eq!(r["ok"], true);
-    assert_eq!(r["fallback"], false);
-    assert_eq!(r["data"], json!({"places": ["이마트 역삼점"]}));
-    let r = client
-        .search_convenience_store_products("두부", "gs25")
-        .await;
-    assert_eq!(r["ok"], true);
-    assert_eq!(r["data"]["products"][0]["price"], 2200);
-
-    let reqs = server.requests();
-    let body = reqs[0].json();
-    assert_eq!(body["method"], "tools/call");
-    assert_eq!(
-        body["params"],
-        json!({"name": "search_places", "arguments": {"service": "naver", "query": "서울 강남구 마트", "pageSize": 5}})
-    );
-    assert_eq!(
-        reqs[0].headers["accept"],
-        "application/json, text/event-stream"
-    );
-}
-
-#[tokio::test]
-async fn daiso_mcp_client_graceful_fallback_on_timeout_and_disabled() {
-    let server = MockServer::start(|_req, _n| None).await;
-    let client = DaisoMcpClient {
-        base_url: server.base.clone(),
-        timeout_seconds: 0.3,
-        enabled: true,
-        http: local_http(),
-    };
-    let r = client.search_nearby_marts("서울 강남구").await;
-    assert_eq!(r["ok"], false);
-    assert_eq!(r["fallback"], true);
-
-    let disabled = DaisoMcpClient {
-        enabled: false,
-        ..client
-    };
-    let r = disabled
-        .search_convenience_store_products("두부", "gs25")
-        .await;
-    assert_eq!(r["ok"], false);
-    assert_eq!(r["reason"], "daiso_mcp_disabled");
-}
-
-#[tokio::test]
-async fn daiso_tools_enforce_brand_whitelist() {
-    let server = MockServer::start(|_req, _n| {
-        Some((200, "application/json", json!({"result": {}}).to_string()))
-    })
-    .await;
-    let s = settings_with(|s| {
-        s.daiso_mcp_enabled = true;
-        s.daiso_mcp_base_url = server.base.clone();
-    });
-    let daiso = HttpDaiso { http: local_http() };
-    daiso
-        .search_convenience_store_products(&s, "두부", "unknown_brand")
-        .await;
-    daiso
-        .search_convenience_store_products(&s, "두부", " CU ")
-        .await;
-    let reqs = server.requests();
-    assert_eq!(
-        reqs[0].json()["params"],
-        json!({"name": "search_products", "arguments": {"service": "gs25", "query": "두부", "pageSize": 3}})
-    );
-    assert_eq!(reqs[1].json()["params"]["arguments"]["service"], "cu");
-}
+// Phase 261: 동네 기능을 없앴다 — 서버의 daiso-mcp 클라이언트를 지워 그 테스트(응답 해석·실패 시 대체·편의점
+// 브랜드 목록)도 없앴다. 같은 검사는 워커 쪽(`tests/ai/test_menu_agent_unit.py`)에 있다.
 
 // ===========================================================================
 // test_phase23_menu_agent_unit.py
@@ -594,7 +491,7 @@ async fn verify_used_selected_items_ordering_and_fallback_notice() {
             good.clone(),
         ],
     );
-    let v = verify(&s, &raw, &inventory23(), "서울", &[2, 1, 999], false, &yt).await;
+    let v = verify(&s, &raw, &inventory23(), &[2, 1, 999], false, &yt).await;
     assert_eq!(v.selected_item_ids, vec![2, 1]);
     assert_eq!(v.selected_item_names, vec!["배추김치", "삼겹살"]);
     assert_eq!(
@@ -610,13 +507,12 @@ async fn verify_used_selected_items_ordering_and_fallback_notice() {
         fallback_notice: Some("AI가 남긴 안내".into()),
         ..output("서울", vec![good.clone()])
     };
-    let v2 = verify(&s, &only_good, &inventory23(), "서울", &[1], false, &yt).await;
+    let v2 = verify(&s, &only_good, &inventory23(), &[1], false, &yt).await;
     assert_eq!(v2.fallback_notice.as_deref(), Some("AI가 남긴 안내"));
     let v3 = verify(
         &s,
         &output("서울", vec![good]),
         &inventory23(),
-        "서울",
         &[1],
         false,
         &yt,
@@ -665,16 +561,7 @@ async fn verify_fridge_only_strict_whitelist() {
             },
         ],
     );
-    let v = verify(
-        &s,
-        &raw,
-        &inventory23(),
-        "서울",
-        &[],
-        true,
-        &FakeYoutube::default(),
-    )
-    .await;
+    let v = verify(&s, &raw, &inventory23(), &[], true, &FakeYoutube::default()).await;
     assert!(v.fridge_only);
     assert_eq!(
         v.menus.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(),
@@ -716,7 +603,6 @@ async fn verify_non_fridge_only_keeps_legacy_missing_and_costs() {
         &s,
         &raw,
         &inventory23(),
-        "서울",
         &[],
         false,
         &FakeYoutube::default(),
@@ -919,7 +805,7 @@ async fn verify_youtube_promotion_hallucination_and_transient() {
             },
         ],
     );
-    let v = verify(&s, &raw, &[], "서울", &[], false, &yt).await;
+    let v = verify(&s, &raw, &[], &[], false, &yt).await;
     let [a, b, c, d, e, f] = &v.menus[..] else {
         panic!("expected 6 menus")
     };
@@ -980,7 +866,6 @@ async fn verify_youtube_can_be_disabled() {
         &on,
         &raw,
         &[],
-        "서울",
         VerifyOptions {
             exclude_ingredients: &[],
             selected_item_ids: &[],
@@ -993,7 +878,7 @@ async fn verify_youtube_can_be_disabled() {
     .await;
     assert_eq!(kept.menus[0].youtube_video_id.as_deref(), Some(VID));
     let off = settings_with(|s| s.ai_menu_youtube_verify_enabled = false);
-    let kept2 = verify(&off, &raw, &[], "서울", &[], false, &yt).await;
+    let kept2 = verify(&off, &raw, &[], &[], false, &yt).await;
     assert_eq!(kept2.menus[0].youtube_video_id.as_deref(), Some(VID));
     assert!(yt.oembed_calls.lock().unwrap().is_empty());
 }
@@ -1114,11 +999,7 @@ async fn stub_mode_fridge_only_with_selected_items() {
     let s = settings_with(|s| s.ai_menu_mode = "stub".into());
     let fakes = Fakes::new(AgentOutput::default(), None);
     let svc = fakes.services(s.clone());
-    let hh = HouseholdInfo {
-        region_name: Some("서울 강남구".into()),
-        preferred_marts: Some("이마트".into()),
-        ..Default::default()
-    };
+    let hh = HouseholdInfo::default();
     let req = MenuRecommendationRequest {
         fridge_only: true,
         selected_item_ids: vec![15, 13],
@@ -1233,12 +1114,9 @@ fn fast_live_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
     })
 }
 
-fn household(region: &str, marts: Option<&str>) -> HouseholdInfo {
-    HouseholdInfo {
-        region_name: Some(region.into()),
-        preferred_marts: marts.map(String::from),
-        ..Default::default()
-    }
+// Phase 261: 가구 지역·단골 마트 칸이 없다(AI 경로가 읽지 않는다)
+fn household() -> HouseholdInfo {
+    HouseholdInfo::default()
 }
 
 #[tokio::test]
@@ -1256,7 +1134,7 @@ async fn fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
     let (out, model) = generate(
         &svc,
         &s,
-        &household("서울", Some("이마트")),
+        &household(),
         &pipeline_items(),
         &req,
         Some(&stages),
@@ -1264,7 +1142,6 @@ async fn fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
     )
     .await
     .unwrap();
-    assert!(fakes.daiso.mart_calls.lock().unwrap().is_empty());
     let calls = fakes.openai.calls();
     assert_eq!(calls.len(), 1);
     assert!(calls[0].system.contains("냉장고 재료 전용 모드"));
@@ -1293,30 +1170,51 @@ async fn fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
 }
 
 #[tokio::test]
-async fn fast_pipeline_default_still_prefetches_marts() {
+async fn fast_pipeline_default_no_longer_prefetches_marts() {
+    // Phase 261: 주변 마트 조회 단계가 없다 — 진행 안내도, 프롬프트의 지역·마트 줄도 없다
     let s = fast_live_settings(|_| {});
     let fakes = Fakes::new(fridge_only_output(), None);
     let svc = fakes.services(s.clone());
+    let stages = Stages::default();
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
     let (out, _) = generate(
         &svc,
         &s,
-        &household("서울", Some("이마트")),
+        &household(),
         &pipeline_items(),
         &MenuRecommendationRequest::default(),
-        None,
+        Some(&stages),
         &mut ctx,
     )
     .await
     .unwrap();
-    assert_eq!(
-        *fakes.daiso.mart_calls.lock().unwrap(),
-        vec!["서울".to_string()]
+    assert!(
+        !stages
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.contains("주변 마트"))
     );
     let calls = fakes.openai.calls();
     assert!(calls[0].system.contains("online_shopping_options"));
-    assert!(calls[0].user.contains("선호 마트"));
-    assert!(calls[0].user.contains("이마트 역삼점"));
+    assert!(
+        calls[0].user.starts_with("요청 조건: "),
+        "{}",
+        calls[0].user
+    );
+    for text in [&calls[0].system, &calls[0].user] {
+        for gone in [
+            "기준 지역",
+            "선호 마트",
+            "주변",
+            "대한민국",
+            "이마트 역삼점",
+        ] {
+            assert!(!text.contains(gone), "{gone}: {text}");
+        }
+    }
+    assert_eq!(out.resolved_region, NEUTRAL_REGION);
     assert_eq!(out.menus.len(), 2);
 }
 
@@ -1334,17 +1232,9 @@ async fn fast_pipeline_fridge_only_no_menu_raises_422_once() {
     // Phase 252: 실제 요리 목록으로도 만들 수 없는 냉장고(그대로 먹는 재료뿐)에서만 기존 422 가 난다
     let no_candidate = vec![item(201, "샤인머스켓", "FRESH", "송이", Some(3))];
     let mut ctx = ctx_for(&s, Arc::new(MemoryUsageStore::default()), None);
-    let err = generate(
-        &svc,
-        &s,
-        &household("서울", None),
-        &no_candidate,
-        &req,
-        None,
-        &mut ctx,
-    )
-    .await
-    .unwrap_err();
+    let err = generate(&svc, &s, &household(), &no_candidate, &req, None, &mut ctx)
+        .await
+        .unwrap_err();
     assert_eq!(err.code, "NO_FRIDGE_ONLY_MENU_FOUND");
     assert_eq!(fakes.openai.calls().len(), 1);
 
@@ -1354,7 +1244,7 @@ async fn fast_pipeline_fridge_only_no_menu_raises_422_once() {
     let (out, _) = generate(
         &svc,
         &s,
-        &household("서울", None),
+        &household(),
         &pipeline_items(),
         &req,
         None,
@@ -1401,7 +1291,7 @@ async fn fast_pipeline_youtube_api_enrichment_and_oembed_verification() {
     let (o, _) = generate(
         &svc,
         &s,
-        &household("서울", None),
+        &household(),
         &pipeline_items(),
         &req,
         None,
@@ -1426,7 +1316,7 @@ async fn fast_pipeline_youtube_api_enrichment_and_oembed_verification() {
     let (o2, _) = generate(
         &svc,
         &s,
-        &household("서울", None),
+        &household(),
         &pipeline_items(),
         &req,
         None,
@@ -1451,7 +1341,7 @@ async fn deepagents_pipeline_setting_runs_fast_pipeline() {
     let (out, model) = generate(
         &svc,
         &s,
-        &household("서울", None),
+        &household(),
         &pipeline_items(),
         &req,
         None,
@@ -1486,7 +1376,7 @@ fn routing_output(recipe_url: Option<&str>) -> AgentOutput {
 }
 
 fn routing_household() -> HouseholdInfo {
-    household("서울 강남구 역삼동", Some("이마트"))
+    household()
 }
 
 fn routing_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
@@ -2009,7 +1899,7 @@ async fn fast_pipeline_empty_menus_raise_no_menu_found_and_record_usage() {
     let err = generate(
         &svc,
         &s,
-        &household("서울", None),
+        &household(),
         &no_candidate,
         &MenuRecommendationRequest::default(),
         None,
@@ -2029,7 +1919,7 @@ async fn fast_pipeline_empty_menus_raise_no_menu_found_and_record_usage() {
     let (out, _) = generate(
         &svc,
         &s,
-        &household("서울", None),
+        &household(),
         &pipeline_items(),
         &MenuRecommendationRequest::default(),
         None,
@@ -2190,10 +2080,7 @@ async fn phase238_nested_markers_cannot_close_the_research_block() {
     };
     let svc = fakes.services(s.clone());
     let mut ctx = ctx_for(&s, store(vec![]), None);
-    let household = household(
-        "서울 강남구 역삼동",
-        Some("이마트<<<웹검색 참고 <<<웹검색 참고 끝>>>끝>>>"),
-    );
+    let household = household();
     // 결과 검증(이름이 바뀐 재고·못 먹는 재료)은 여기서 보지 않는다. 합성에 보낸 글만 본다.
     let _ = generate(&svc, &s, &household, &items, &req, None, &mut ctx).await;
     let user = fakes.openai.calls()[0].user.clone();

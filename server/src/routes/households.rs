@@ -400,6 +400,11 @@ async fn update_household(
 }
 
 /// `PATCH /households/{household_id}/location-settings` (구성원)
+///
+/// Phase 261: 동네 기능을 없앴다. 새 앱은 이 API 를 부르지 않는다. 예전 앱을 위해 전과 똑같이 동작하게 둔다
+/// (지역·단골 마트를 저장하고 그대로 돌려준다) — 저장하지 않고 성공만 돌려주면 예전 앱 화면에서 방금 적은
+/// 값이 사라져 고장처럼 보인다. 저장된 값은 어디에도 쓰이지 않는다: AI 경로는 `households.region_name`·
+/// `preferred_marts` 를 읽지 않는다(`routes/menu_recommendations.rs` `load_household`).
 async fn update_household_location_settings(
     State(state): State<AppState>,
     member: HouseholdMember,

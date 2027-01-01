@@ -613,7 +613,7 @@ def test_stub_picks_its_menu_from_the_candidates() -> None:
     inv = _inventory("complaint")
     for fridge_only in (False, True):
         request = MenuRecommendationRequest(fridge_only=fridge_only, style_preference="한식")
-        out = menu_agent._generate_stub_output(inv, request, "서울", None)
+        out = menu_agent._generate_stub_output(inv, request)
         assert len(out.menus) == 1
         menu = out.menus[0]
         # 첫 후보의 이름 + 스타일 꼬리. 보유 재료는 그 요리에 맞은 냉장고 품목이다.
@@ -624,10 +624,10 @@ def test_stub_picks_its_menu_from_the_candidates() -> None:
         assert "샤인머스켓" not in names
         assert mg.unreal_menu_reason(menu, inv, []) is None
     # 후보가 없으면 예전 샘플 제목 그대로
-    out = menu_agent._generate_stub_output([], MenuRecommendationRequest(), "서울", None)
+    out = menu_agent._generate_stub_output([], MenuRecommendationRequest())
     assert out.menus[0].title == "냉장고 털이 돼지고기 김치찌개"
     out = menu_agent._generate_stub_output(
-        _inventory("as_is_only"), MenuRecommendationRequest(fridge_only=True), "서울", None
+        _inventory("as_is_only"), MenuRecommendationRequest(fridge_only=True)
     )
     assert out.menus[0].title == "냉장고 재료 초간단 볶음"
 
