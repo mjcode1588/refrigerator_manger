@@ -24,7 +24,8 @@ use ai_support::*;
 use fridge_server::ai::AiServices;
 use fridge_server::ai::agent::*;
 use fridge_server::ai::dish_catalog::{
-    CATALOG_CHOICE_PROMPT_RULE, CATALOG_TITLE_FIELD, DishCandidate, catalog_choice_titles,
+    CATALOG_CHOICE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE_STRICT, CATALOG_TITLE_FIELD,
+    DishCandidate, catalog_choice_titles,
 };
 use fridge_server::ai::llm::{
     CATALOG_SCHEMA_REJECT_WINDOW, CatalogSchemaGuard, GeminiApi, GeminiClient, GeminiOutcome,
@@ -365,10 +366,11 @@ async fn run_with(
     }
 }
 
+/// 고르는 칸의 규칙 줄 수(Phase 267: 후보에서만 고르게 하는 요청의 규칙 줄도 같은 자리의 같은 줄이다).
 fn rule_lines(prompt: &str) -> usize {
     prompt
         .lines()
-        .filter(|l| *l == CATALOG_CHOICE_PROMPT_RULE)
+        .filter(|l| *l == CATALOG_CHOICE_PROMPT_RULE || *l == CATALOG_CHOICE_PROMPT_RULE_STRICT)
         .count()
 }
 
@@ -498,6 +500,11 @@ fn candidates(v: &Value) -> Vec<DishCandidate> {
             dish_type: c["type"].as_str().unwrap().into(),
             minutes: c["minutes"].as_i64().unwrap(),
             main: strs(&c["main"]),
+            // Phase 267: 가진 부재료의 목록 이름(없는 표는 빈 목록)
+            optional: c["optional"]
+                .as_array()
+                .map(|_| strs(&c["optional"]))
+                .unwrap_or_default(),
             owned_main: strs(&c["owned_main"]),
             owned_optional: strs(&c["owned_optional"]),
             missing: strs(&c["missing"]),
@@ -534,6 +541,7 @@ fn stripping_the_rule_line_gives_the_phase256_prompt() {
         let selected = src["selected"].as_array().unwrap().clone();
         let other = src["other"].as_array().unwrap().clone();
         let cands = candidates(&src["candidates"]);
+        let other_names = strs(&src["other_names"]);
         let build = |catalog_choice: bool| {
             fast_user_prompt(&FastPromptInput {
                 request: &req,
@@ -544,6 +552,8 @@ fn stripping_the_rule_line_gives_the_phase256_prompt() {
                 context_rules: src["context_rules"].as_str().unwrap(),
                 research_from_candidates: src["research_from_candidates"].as_bool().unwrap(),
                 catalog_choice,
+                // Phase 267: 후보에 쓰이지 않아 이름만 적는 품목
+                other_names: &other_names,
             })
         };
         let phase256 = src["expected"].as_str().unwrap();

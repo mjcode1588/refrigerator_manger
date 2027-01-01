@@ -20,9 +20,10 @@ use serde_json::{Value, json};
 use ai_support::*;
 use fridge_server::ai::agent::*;
 use fridge_server::ai::dish_catalog::{
-    CANDIDATE_BLOCK_HEAD, CANDIDATE_PROMPT_RULE, CATALOG_CHOICE_MIN, CATALOG_CHOICE_PROMPT_RULE,
-    CATALOG_NOT_IN_LIST, CATALOG_TITLE_DESCRIPTION, CATALOG_TITLE_FIELD, DISH_CANDIDATE_LIMIT,
-    DishCandidate, apply_catalog_choice, catalog_choice_titles, in_catalog,
+    CANDIDATE_BLOCK_HEAD, CANDIDATE_PROMPT_RULE, CANDIDATE_PROMPT_RULE_STRICT, CATALOG_CHOICE_MIN,
+    CATALOG_CHOICE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE_STRICT, CATALOG_NOT_IN_LIST,
+    CATALOG_TITLE_DESCRIPTION, CATALOG_TITLE_FIELD, DISH_CANDIDATE_LIMIT, DishCandidate,
+    apply_catalog_choice, candidates_only, catalog_choice_titles, in_catalog,
     prompt_candidate_titles,
 };
 use fridge_server::ai::llm::{
@@ -67,6 +68,11 @@ fn candidates(v: &Value) -> Vec<DishCandidate> {
             dish_type: c["type"].as_str().unwrap().into(),
             minutes: c["minutes"].as_i64().unwrap(),
             main: strs(&c["main"]),
+            // Phase 267: 가진 부재료의 목록 이름(없는 표는 빈 목록)
+            optional: c["optional"]
+                .as_array()
+                .map(|_| strs(&c["optional"]))
+                .unwrap_or_default(),
             owned_main: strs(&c["owned_main"]),
             owned_optional: strs(&c["owned_optional"]),
             missing: strs(&c["missing"]),
@@ -164,13 +170,18 @@ fn choice_titles_are_the_candidates_shown_in_the_prompt() {
         let mut at = 0;
         for title in &shown {
             let found = block[at..]
-                .find(&format!("{title}("))
+                // Phase 267: 후보는 `제목[20분](…)` 꼴이다
+                .find(&format!("{title}["))
                 .unwrap_or_else(|| panic!("{name}: {title} not in {block}"));
             at += found;
         }
         if shown.len() < cands.len() {
             truncated += 1;
-            assert!(!block.contains(&cands[shown.len()].title), "{name}");
+            // (`두부찌개` 는 `순두부찌개` 안에도 있으므로 조각의 머리로 찾는다)
+            assert!(
+                !block.contains(&format!(", {}[", cands[shown.len()].title)),
+                "{name}"
+            );
         }
         if shown.len() >= CATALOG_CHOICE_MIN {
             with_field += 1;
@@ -203,6 +214,7 @@ fn prompt_rule_appears_only_with_the_field() {
         let selected = src["selected"].as_array().unwrap().clone();
         let other = src["other"].as_array().unwrap().clone();
         let cands = candidates(&src["candidates"]);
+        let other_names = strs(&src["other_names"]);
         let choice = !catalog_choice_titles(&cands).is_empty();
         assert_eq!(choice, c["catalog_choice"].as_bool().unwrap(), "{name}");
         let build = |catalog_choice: bool| {
@@ -215,30 +227,49 @@ fn prompt_rule_appears_only_with_the_field() {
                 context_rules: src["context_rules"].as_str().unwrap(),
                 research_from_candidates: src["research_from_candidates"].as_bool().unwrap(),
                 catalog_choice,
+                // Phase 267: 후보에 쓰이지 않아 이름만 적는 품목
+                other_names: &other_names,
             })
         };
         let prompt = build(choice);
         assert_eq!(prompt, c["prompt"].as_str().unwrap(), "{name}");
         let lines: Vec<&str> = prompt.lines().collect();
-        let count = lines
-            .iter()
-            .filter(|l| **l == CATALOG_CHOICE_PROMPT_RULE)
-            .count();
+        // Phase 267: 조건 없이 후보가 4개 이상이면 보충 이야기가 없는 규칙 줄을 쓴다(`후보에 없음` 이 없다)
+        let strict = candidates_only(
+            &cands,
+            req.style_preference.as_deref(),
+            !req.exclude_ingredients.is_empty(),
+            req.max_cook_minutes,
+            !selected.is_empty(),
+        );
+        let (rule, other_rule, candidate_rule) = if strict {
+            (
+                CATALOG_CHOICE_PROMPT_RULE_STRICT,
+                CATALOG_CHOICE_PROMPT_RULE,
+                CANDIDATE_PROMPT_RULE_STRICT,
+            )
+        } else {
+            (
+                CATALOG_CHOICE_PROMPT_RULE,
+                CATALOG_CHOICE_PROMPT_RULE_STRICT,
+                CANDIDATE_PROMPT_RULE,
+            )
+        };
+        assert!(!lines.contains(&other_rule), "{name}");
+        let count = lines.iter().filter(|l| **l == rule).count();
         if choice {
             with_rule += 1;
             assert_eq!(count, 1, "{name}");
+            assert_eq!(prompt.contains(CATALOG_NOT_IN_LIST), !strict, "{name}");
             // 후보 규칙 바로 다음 줄
-            let at = lines
-                .iter()
-                .position(|l| *l == CANDIDATE_PROMPT_RULE)
-                .unwrap();
-            assert_eq!(lines[at + 1], CATALOG_CHOICE_PROMPT_RULE, "{name}");
+            let at = lines.iter().position(|l| *l == candidate_rule).unwrap();
+            assert_eq!(lines[at + 1], rule, "{name}");
             // 자료 속 지시 금지 문장은 여전히 마지막 줄
             assert!(prompt.ends_with(&format!("- {DATA_ONLY_GUARD}")), "{name}");
             // 칸이 없는 프롬프트와는 그 한 줄만 다르다
             let without: Vec<String> = build(false).lines().map(String::from).collect();
             let mut expected = without.clone();
-            expected.insert(at + 1, CATALOG_CHOICE_PROMPT_RULE.into());
+            expected.insert(at + 1, rule.into());
             assert_eq!(lines, refs(&expected), "{name}");
         } else {
             assert_eq!(count, 0, "{name}");
@@ -872,7 +903,8 @@ fn listed_titles(prompt: &str) -> Vec<String> {
         .expect("후보 줄");
     block[CANDIDATE_BLOCK_HEAD.len()..]
         .split(", ")
-        .map(|p| p.split('(').next().unwrap().to_string())
+        // Phase 267: 후보는 `제목[20분](…)` 꼴이다
+        .map(|p| p.split(['[', '(']).next().unwrap().to_string())
         .collect()
 }
 
@@ -902,21 +934,24 @@ async fn invented_title_with_a_valid_choice_becomes_the_candidate() {
     let formats = r.fakes.openai.formats.lock().unwrap().clone();
     assert_eq!(formats.len(), 1);
     let format = formats[0].clone().expect("요청마다 만든 형식");
-    assert_eq!(format, openai_response_format_for(&refs(&listed)));
+    // Phase 267: 조건이 없고 후보가 4개 이상인 요청이라 후보에서만 고르게 한다 — enum 에 `후보에 없음` 이 없다
+    assert_eq!(
+        format,
+        fridge_server::ai::llm::openai_response_format_for_strict(&refs(&listed), true)
+    );
     let field = &format["json_schema"]["schema"]["$defs"]["RecommendedMenu"]["properties"]
         [CATALOG_TITLE_FIELD];
-    let mut expected = listed.clone();
-    expected.push(CATALOG_NOT_IN_LIST.into());
-    assert_eq!(strs(&field["enum"]), expected);
-    assert!(expected.len() <= DISH_CANDIDATE_LIMIT + 1);
+    assert_eq!(strs(&field["enum"]), listed);
+    assert!(listed.len() <= DISH_CANDIDATE_LIMIT);
     // 프롬프트에 그 칸의 규칙 한 줄
     assert_eq!(
         call.user
             .lines()
-            .filter(|l| *l == CATALOG_CHOICE_PROMPT_RULE)
+            .filter(|l| *l == CATALOG_CHOICE_PROMPT_RULE_STRICT)
             .count(),
         1
     );
+    assert!(!call.user.contains(CATALOG_NOT_IN_LIST));
     // 결과: 지어낸 제목은 없고 후보 이름이다
     let titles: Vec<&str> = r.out.menus.iter().map(|m| m.title.as_str()).collect();
     assert!(titles.contains(&"돼지고기김치찌개"), "{titles:?}");
@@ -1206,14 +1241,12 @@ async fn gemini_synthesis_gets_the_same_choice_and_the_title_follows_it() {
     let field = &schemas[0]["properties"]["menus"]["items"]["properties"][CATALOG_TITLE_FIELD];
     let choices = strs(&field["enum"]);
     assert!(choices.len() > CATALOG_CHOICE_MIN);
-    assert_eq!(
-        choices.last().map(String::as_str),
-        Some(CATALOG_NOT_IN_LIST)
-    );
+    // Phase 267: 후보에서만 고르게 하는 요청이라 `후보에 없음` 값이 없다
+    assert!(!choices.iter().any(|t| t == CATALOG_NOT_IN_LIST));
     assert!(choices.contains(&"돼지고기김치찌개".to_string()));
     assert_eq!(
         schemas[0],
-        gemini_response_schema_for(&refs(&choices[..choices.len() - 1]))
+        fridge_server::ai::llm::gemini_response_schema_for_strict(&refs(&choices), true)
     );
     let titles: Vec<&str> = out.menus.iter().map(|m| m.title.as_str()).collect();
     assert!(titles.contains(&"돼지고기김치찌개"), "{titles:?}");

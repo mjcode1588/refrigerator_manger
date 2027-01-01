@@ -284,10 +284,15 @@ def test_no_fallback_when_the_regenerated_round_has_a_menu() -> None:
     )
     final, sup = _run(case, [_model_output(case), real])
     assert len(sup.prompts) == 2
-    assert _titles(final["agent_output"].menus) == ["순두부찌개"]
-    assert final["catalog_fallback"] == 0
+    # Phase 267: 다시 만든 차례의 메뉴 하나는 그대로 쓰고, 모자란 자리 하나만 목록의 후보로 채운다
+    # (모두 바꾸지는 않는다 — 안내 문구도 "대신 골랐어요"가 아니다)
+    titles = _titles(final["agent_output"].menus)
+    assert len(titles) == 2 and "순두부찌개" in titles
+    assert final["catalog_fallback"] == 1
+    assert final["catalog_fallback_reason"] == mg.CATALOG_FALLBACK_REASON_PARTIAL_FILL
     assert mg.CATALOG_FALLBACK_NOTICE not in final["notices"]
-    assert "catalog_fallback" not in final["trace"]["fallback"]
+    assert dc.CATALOG_PARTIAL_FILL_NOTICE in final["notices"]
+    assert final["trace"]["fallback"]["catalog_fallback_reason"] == "partial_fill"
 
 
 def test_fallback_when_regenerate_cannot_run_or_fails() -> None:
@@ -434,7 +439,8 @@ def test_worker_returns_catalog_menus_when_the_model_returns_none(
     data = res.json()
     assert captured["calls"] == 2  # 생성 + 다시 만들기, 그 밖의 LLM 호출은 없다
     output = MenuRecommendationAgentOutput.model_validate(data["output"])
-    assert _titles(output.menus) == ["돼지고기김치찌개", "두부김치"]
+    # Phase 267: 후보 점수 변경. 보완: 통고기로는 동그랑땡을 권하지 않는다
+    assert sorted(_titles(output.menus)) == ["돼지고기김치찌개", "제육볶음"]
     assert data["notices"] == [mg.CATALOG_FALLBACK_NOTICE]
     assert data["trace"]["fallback"]["catalog_fallback"] is True
     assert data["trace"]["fallback"]["catalog_fallback_reason"] == "no_menu"
@@ -452,7 +458,8 @@ def test_worker_fridge_only_returns_catalog_menus_instead_of_422(
     assert res.status_code == 200, res.text
     output = MenuRecommendationAgentOutput.model_validate(res.json()["output"])
     assert output.fridge_only is True
-    assert _titles(output.menus) == ["돼지고기김치찌개", "두부김치"]
+    # Phase 267: 후보 점수 변경. 보완: 통고기로는 동그랑땡을 권하지 않는다
+    assert sorted(_titles(output.menus)) == ["돼지고기김치찌개", "제육볶음"]
     assert res.json()["trace"]["fallback"]["catalog_fallback_reason"] == "no_menu"
 
 

@@ -13,15 +13,15 @@ use serde_json::{Value, json};
 
 use ai_support::*;
 use fridge_server::ai::agent::{
-    CANDIDATE_TASK_SENTENCE, HouseholdInfo, InventoryItem, InventoryRow, PromptRuleOptions,
-    compose_user_prompt, generate_menu_recommendation, generate_stub_output, match_pantry_staple,
-    phase23_prompt_rules, sort_by_urgency,
+    CANDIDATE_TASK_SENTENCE, CANDIDATE_TASK_SENTENCE_STRICT, HouseholdInfo, InventoryItem,
+    InventoryRow, PromptRuleOptions, compose_user_prompt, generate_menu_recommendation,
+    generate_stub_output, match_pantry_staple, phase23_prompt_rules, sort_by_urgency,
 };
 use fridge_server::ai::dish_catalog::{
     CANDIDATE_BLOCK_HEAD, CANDIDATE_BLOCK_HEAD_OWNED_ONLY, CANDIDATE_BLOCK_MAX_CHARS,
-    CANDIDATE_PROMPT_RULE, CandidateOptions, DISH_CANDIDATE_LIMIT, DISH_CATALOG_JSON,
-    DISH_SAME_TYPE_MAX, DISH_SPICY_TAG, DishCandidate, avoids_spicy, candidates_block, catalog,
-    dish_candidates, in_catalog, ingredient_matches, ingredient_names,
+    CANDIDATE_PROMPT_RULE, CANDIDATE_PROMPT_RULE_STRICT, CandidateOptions, DISH_CANDIDATE_LIMIT,
+    DISH_CATALOG_JSON, DISH_SAME_TYPE_MAX, DISH_SPICY_TAG, DishCandidate, avoids_spicy,
+    candidates_block, catalog, dish_candidates, in_catalog, ingredient_matches, ingredient_names,
 };
 use fridge_server::ai::ingredient_match::{
     classify_dish_type, is_eat_as_is, match_score, normalize, rules, unreal_title_reason,
@@ -94,6 +94,7 @@ fn run_case(case: &Value) -> Vec<DishCandidate> {
             avoid: &avoid,
             history: &history,
             prioritize_expiring: o["prioritize_expiring"].as_bool().unwrap(),
+            style_preference: None,
         },
     )
 }
@@ -120,7 +121,8 @@ fn titles(cands: &[DishCandidate]) -> Vec<&str> {
 fn catalog_entries_are_well_formed() {
     let cat = catalog();
     assert!(
-        (250..=400).contains(&cat.dishes.len()),
+        // Phase 267: 요리 60개를 더했다(381 → 441)
+        (250..=500).contains(&cat.dishes.len()),
         "{}",
         cat.dishes.len()
     );
@@ -138,7 +140,7 @@ fn catalog_entries_are_well_formed() {
         assert_eq!(d.dish_type, classify_dish_type(t), "{t}");
         assert!((5..=180).contains(&d.minutes), "{t}: {}", d.minutes);
         assert!((1..=3).contains(&d.main.len()), "{t}");
-        assert!(d.optional.len() <= 6, "{t}");
+        assert!(d.optional.len() <= 7, "{t}");
         assert_eq!(d.key, normalize_title(t));
         let all: Vec<&str> = d
             .main
@@ -298,6 +300,7 @@ fn catalog_covers_common_fridge_ingredients() {
                 avoid: &[],
                 history: &MenuHistory::default(),
                 prioritize_expiring: true,
+                style_preference: None,
             },
         );
         assert!(!got.is_empty(), "{name}");
@@ -332,13 +335,17 @@ fn candidates_match_the_shared_fixture() {
         let fridge_only = c["options"]["fridge_only"].as_bool().unwrap();
         let has_selected = !c["options"]["selected_ids"].as_array().unwrap().is_empty();
         let dish = |title: &str| catalog().dishes.iter().find(|d| d.title == title).unwrap();
-        // 거의 같은 요리(묶음)는 하나만
-        let families: Vec<&str> = got
-            .iter()
-            .filter_map(|c| dish(&c.title).family.as_deref())
-            .collect();
-        let distinct: HashSet<&str> = families.iter().copied().collect();
-        assert_eq!(distinct.len(), families.len(), "{name}: {families:?}");
+        // 거의 같은 요리(묶음)는 하나만 — Phase 267: 묶음마다 `family_max` 개까지(계란 요리 3개)
+        let mut families: BTreeMap<&str, usize> = BTreeMap::new();
+        for f in got.iter().filter_map(|c| dish(&c.title).family.as_deref()) {
+            *families.entry(f).or_insert(0) += 1;
+        }
+        assert!(
+            families
+                .iter()
+                .all(|(f, n)| *n <= fridge_server::ai::dish_catalog::family_limit(Some(f))),
+            "{name}: {families:?}"
+        );
         for cand in &got {
             // 사용자가 품목을 골랐으면 그 품목을 쓰는 요리만
             if has_selected {
@@ -387,9 +394,10 @@ fn complaint_fridge_gets_real_dishes_only() {
     assert_eq!(normal.len(), 12);
     // 냉장고 재료 전용: 밥이 냉장고에 없으면 밥 요리는 후보가 아니다. 일반 요청은 밥을 있는 것으로 본다.
     assert!(fridge_only.iter().all(|c| c.dish_type != "밥"));
-    assert!(titles(&normal).contains(&"베이컨볶음밥"));
+    // Phase 267: 고기·생선이 첫 주재료인 요리에 점수를 더해 베이컨볶음밥 대신 계란볶음밥이 남는다
+    assert!(titles(&normal).contains(&"계란볶음밥"));
     let with_rice = run_case(&case("complaint_fridge_only_with_rice"));
-    assert!(titles(&with_rice).contains(&"베이컨볶음밥"));
+    assert!(titles(&with_rice).contains(&"계란볶음밥"));
     // 임박한 샤인머스켓(D-0)은 어느 후보의 점수에도 들어가지 않는다(같은 냉장고에서 빼도 결과가 같다)
     let mut rows = inventory("complaint");
     rows.retain(|r| r.name != "샤인머스켓");
@@ -400,6 +408,7 @@ fn complaint_fridge_gets_real_dishes_only() {
         avoid: &[],
         history: &MenuHistory::default(),
         prioritize_expiring: true,
+        style_preference: None,
     };
     assert_eq!(dish_candidates(&rows, &opts), fridge_only);
 }
@@ -474,12 +483,22 @@ fn candidate_rules_hold_on_the_fixture_cases() {
         assert!(!titles(&got).contains(&bad), "{bad}");
     }
     // 갈비 제품(떡갈비)은 소갈비가 아니다. 등갈비·닭가슴살·건새우는 자기 요리가 나온다.
-    assert!(run_case(&case("galbi_product_is_not_beef_ribs")).is_empty());
+    // Phase 267: 떡갈비 제품은 떡갈비 요리의 주재료다(소갈비 요리는 여전히 나오지 않는다)
+    assert_eq!(
+        titles(&run_case(&case("galbi_product_is_not_beef_ribs"))),
+        ["떡갈비"]
+    );
     let ribs = run_case(&case("back_ribs_get_their_own_dishes"));
     assert_eq!(titles(&ribs)[..2], ["등갈비구이", "등갈비찜"]);
     assert!(!titles(&ribs).contains(&"제육볶음"));
     let breast = run_case(&case("chicken_breast_gets_its_own_dishes"));
-    assert!(!breast.is_empty() && breast.iter().all(|c| c.title.contains("닭가슴살")));
+    // Phase 267: 치킨까스(닭가슴살 + 빵가루)가 목록에 생겼다
+    assert!(
+        !breast.is_empty()
+            && breast
+                .iter()
+                .all(|c| c.title.contains("닭가슴살") || c.title == "치킨까스")
+    );
     let shrimp = run_case(&case("dried_shrimp_is_not_shrimp"));
     assert!(titles(&shrimp).contains(&"건새우볶음"));
     assert!(!titles(&shrimp).contains(&"새우볶음밥"));
@@ -541,14 +560,17 @@ fn candidate_rules_hold_on_the_fixture_cases() {
             assert!(titles(&got)[..5].contains(&want), "{name}: {want}");
         }
     }
-    // 돼지고기 + 김치, 30분 이내: 김치찌개가 맨 앞
+    // 돼지고기 + 김치, 30분 이내: 김치찌개가 앞쪽
+    // Phase 267: 첫 주재료가 고기인 요리에 점수를 더해 제육볶음이 맨 앞이고 김치찌개가 그다음이다
     let got = run_case(&case("pork_kimchi_within_30_minutes"));
-    assert_eq!(got[0].title, "돼지고기김치찌개");
+    assert!(titles(&got)[..2].contains(&"돼지고기김치찌개"));
     // 같은 종류가 연달아 나오지 않는다(다른 종류가 남아 있는 동안)
     for name in ["complaint_normal", "family_normal", "meat_fridge"] {
+        // Phase 267: 고기 냉장고는 후보가 8개로 줄었다(같은 주재료 상한) — 다른 종류가 남아 있는 앞쪽만 본다
         let got = run_case(&case(name));
+        let head = if name == "meat_fridge" { 5 } else { 7 };
         assert!(
-            got[..7]
+            got[..head]
                 .windows(2)
                 .all(|w| w[0].dish_type != w[1].dish_type),
             "{name}"
@@ -642,7 +664,11 @@ fn phase249_fixture_titles_that_are_now_unflagged() {
             }
         }
     }
-    assert_eq!(now_unflagged, ["베이컨 대파 계란 볶음밥"]);
+    // Phase 267: 가운데 낀 재료 낱말 하나를 빼면 목록의 요리인 제목(`콩나물 김치 두부 국` → 김치콩나물국)
+    assert_eq!(
+        now_unflagged,
+        ["베이컨 대파 계란 볶음밥", "콩나물 김치 두부 국"]
+    );
     for c in fx["complaints"].as_array().unwrap() {
         assert_eq!(in_catalog(c["title"].as_str().unwrap()), None);
     }
@@ -701,6 +727,7 @@ fn candidate_block_drops_trailing_candidates_past_the_size_bound() {
         dish_type: "기타".into(),
         minutes: 10,
         main: vec!["두부".into()],
+        optional: vec![],
         owned_main: vec!["두부".into()],
         owned_optional: vec![],
         missing: vec!["김치".into()],
@@ -710,7 +737,8 @@ fn candidate_block_drops_trailing_candidates_past_the_size_bound() {
     let many = vec![one.clone(); 40];
     let block = candidates_block(&many);
     assert!(block.chars().count() <= CANDIDATE_BLOCK_MAX_CHARS);
-    let part = format!("{}(두부 +김치)", one.title);
+    // Phase 267: 제목 뒤에 `[조리 시간]`
+    let part = format!("{}[10분](두부 +김치)", one.title);
     let kept = block.matches(part.as_str()).count();
     assert!((1..40).contains(&kept), "{kept}");
     assert!(block.ends_with(&part));
@@ -726,13 +754,15 @@ fn candidates_are_their_own_block_and_the_guard_stays_the_last_rule_line() {
         dish_type: "기타".into(),
         minutes: 15,
         main: vec!["계란".into()],
+        optional: vec![],
         owned_main: vec!["달걀".into()],
         owned_optional: vec![],
         missing: vec![],
         uses_selected: 0,
         score: 18,
     }];
-    let block = format!("{CANDIDATE_BLOCK_HEAD_OWNED_ONLY}계란말이(계란)");
+    // Phase 267: 제목 뒤에 `[조리 시간]`
+    let block = format!("{CANDIDATE_BLOCK_HEAD_OWNED_ONLY}계란말이[15분](계란)");
     assert_eq!(candidates_block(&cand), block);
     assert_eq!(candidates_block(&[]), "");
     let rules = phase23_prompt_rules(&PromptRuleOptions {
@@ -765,8 +795,10 @@ fn candidates_are_their_own_block_and_the_guard_stays_the_last_rule_line() {
 // fast 경로 끝에서 끝까지: 프롬프트·정렬·실행 요약
 // ---------------------------------------------------------------------------
 
-fn fast_settings() -> Arc<Settings> {
+/// Phase 267: `partial_fill` = 쓸 메뉴가 하나 남았을 때 목록의 후보로 채울지(운영 기본값은 켜짐).
+fn fast_settings_with(partial_fill: bool) -> Arc<Settings> {
     let mut s = Settings::for_tests();
+    s.ai_catalog_partial_fill_enabled = partial_fill;
     s.ai_menu_mode = "live".into();
     s.ai_menu_pipeline = "fast".into();
     s.openai_api_key = "sk-test".into();
@@ -805,7 +837,16 @@ async fn fast_run(
     model_output: AgentOutput,
     request: &MenuRecommendationRequest,
 ) -> (AgentOutput, String, Value) {
-    let s = fast_settings();
+    fast_run_with(items, model_output, request, false).await
+}
+
+async fn fast_run_with(
+    items: &[InventoryItem],
+    model_output: AgentOutput,
+    request: &MenuRecommendationRequest,
+    partial_fill: bool,
+) -> (AgentOutput, String, Value) {
+    let s = fast_settings_with(partial_fill);
     let fakes = Fakes::new(model_output, Some((100, 10, 110)));
     let svc = fakes.services(s.clone());
     let mut ctx = AiUsageContext::new(
@@ -825,15 +866,15 @@ async fn fast_run(
 }
 
 #[tokio::test]
-async fn fast_prompt_carries_the_candidates_and_off_catalog_dishes_are_kept() {
+async fn fast_prompt_carries_the_candidates_and_invented_off_catalog_dishes_are_replaced() {
     let items = vec![
         item(1, "샤인머스켓", 0),
         item(2, "미나리", 1),
         item(3, "순두부", 2),
         item(4, "계란", 9),
     ];
-    // 목록 밖 요리(임박한 미나리·순두부를 둘 다 써서 임박 점수가 더 높다)는 빠지지 않고, 임박 점수가
-    // 높으니 앞에 온다 — 목록 여부는 점수가 같을 때만 본다
+    // Phase 267: 목록에 없는 요리에 재료 두 개를 붙인 제목은 걸린다(`ingredient_pair`). 남은 메뉴가 하나라
+    // 모자란 자리를 목록의 후보로 채운다 — 지어낸 제목은 나가지 않는다.
     let output = AgentOutput::with_menus(
         "서울",
         vec![
@@ -845,23 +886,49 @@ async fn fast_prompt_carries_the_candidates_and_off_catalog_dishes_are_kept() {
         fridge_only: true,
         ..Default::default()
     };
-    let (out, prompt, trace) = fast_run(&items, output, &request).await;
+    let (out, prompt, trace) = fast_run_with(&items, output.clone(), &request, true).await;
     let got: Vec<&str> = out.menus.iter().map(|m| m.title.as_str()).collect();
-    assert_eq!(got, ["미나리 순두부 들깨탕", "순두부찌개"]);
+    assert_eq!(got.len(), 2);
+    assert!(got.contains(&"순두부찌개") && !got.contains(&"미나리 순두부 들깨탕"));
+    assert!(got.iter().all(|t| in_catalog(t).is_some()), "{got:?}");
+    assert_eq!(
+        trace["unreal_dish"],
+        json!({"dropped": 1, "kept": 0, "catalog_fallback": 1, "kinds": {"ingredient_pair": 1}})
+    );
+    assert_eq!(
+        trace["catalog_fallback"],
+        json!({"menus": 1, "reason": "partial_fill"})
+    );
+    // 채우기를 끄면(`AI_CATALOG_PARTIAL_FILL_ENABLED=false`) 걸린 제목을 되살리되 목록의 요리 뒤에 둔다
+    // (그 전에는 임박 점수가 높은 목록 밖 요리가 앞이었다)
+    let (kept, _, kept_trace) = fast_run(&items, output, &request).await;
+    let got: Vec<&str> = kept.menus.iter().map(|m| m.title.as_str()).collect();
+    assert_eq!(got, ["순두부찌개", "미나리 순두부 들깨탕"]);
+    assert_eq!(kept_trace["catalog"]["off_catalog"], 1);
 
-    assert!(prompt.contains(CANDIDATE_PROMPT_RULE), "{prompt}");
+    // 후보가 4개 이상이고 조건이 없으니 후보에서만 고르게 한다(보충 이야기가 없다)
+    assert!(prompt.contains(CANDIDATE_PROMPT_RULE_STRICT), "{prompt}");
+    assert!(!prompt.contains(CANDIDATE_PROMPT_RULE), "{prompt}");
+    assert!(!prompt.contains("보충"), "{prompt}");
     let block_line = prompt
         .lines()
         .find(|l| l.starts_with("실제 요리 후보("))
         .expect("후보 줄");
-    assert!(block_line.contains("순두부찌개(순두부)"), "{block_line}");
-    assert!(block_line.contains("미나리무침(미나리)"), "{block_line}");
+    // Phase 267: 후보마다 조리 시간과 가진 부재료를 적는다
+    assert!(
+        block_line.contains("순두부찌개[20분](순두부 | 부재료: 계란)"),
+        "{block_line}"
+    );
+    assert!(
+        block_line.contains("미나리무침[10분](미나리)"),
+        "{block_line}"
+    );
     assert!(!block_line.contains("샤인머스켓"), "{block_line}");
     // Phase 256: 후보 줄은 재고 뒤의 독립 구역이고, 바로 뒤(빈 줄 하나)에 할 일 문장과 규칙이 온다.
     // 규칙의 첫 줄이 "후보에서 고른다"이다.
     assert!(
         prompt.contains(&format!(
-            "\n\n{block_line}\n\n{CANDIDATE_TASK_SENTENCE}\n{CANDIDATE_PROMPT_RULE}\n"
+            "\n\n{block_line}\n\n{CANDIDATE_TASK_SENTENCE_STRICT}\n{CANDIDATE_PROMPT_RULE_STRICT}\n"
         )),
         "{prompt}"
     );
@@ -875,8 +942,8 @@ async fn fast_prompt_carries_the_candidates_and_off_catalog_dishes_are_kept() {
 
     let n = trace["catalog"]["candidates"].as_u64().unwrap();
     assert!(n >= 4, "{trace}");
-    assert_eq!(trace["catalog"]["in_catalog"], 1);
-    assert_eq!(trace["catalog"]["off_catalog"], 1);
+    assert_eq!(trace["catalog"]["in_catalog"], 2);
+    assert_eq!(trace["catalog"]["off_catalog"], 0);
 }
 
 #[tokio::test]
@@ -920,7 +987,10 @@ async fn fast_prompt_has_no_candidate_block_when_no_candidate_uses_the_selected_
         .lines()
         .find(|l| l.starts_with("실제 요리 후보("))
         .expect("후보 줄");
-    assert!(block_line.contains("미나리무침(미나리)"), "{block_line}");
+    assert!(
+        block_line.contains("미나리무침[10분](미나리)"),
+        "{block_line}"
+    );
     assert!(!block_line.contains("순두부찌개"), "{block_line}");
 }
 
@@ -940,9 +1010,9 @@ fn rerank_titles(
 }
 
 #[test]
-fn tiebreak_uses_the_catalog_only_after_expiring_coverage() {
-    // 자주 해 먹는 종류 동점 처리(임박 점수를 키로 쓴다): 임박 재료 두 개를 쓰는 목록 밖 요리는 임박 재료를
-    // 쓰지 않는 목록의 요리보다 앞이고, 임박 점수가 같으면 목록의 요리가 앞이다
+fn tiebreak_puts_catalog_dishes_before_off_catalog_ones() {
+    // Phase 267: 자주 해 먹는 종류 동점 처리에서도 목록의 요리가 목록 밖 요리보다 앞이다 — 임박 재료 두 개를
+    // 쓰는 목록 밖 요리도 임박 재료를 쓰지 않는 목록의 요리 뒤다(그 전에는 임박 점수를 먼저 봤다)
     let inv = inventory("complaint");
     let id = |name: &str| inv.iter().find(|r| r.name == name).unwrap().id;
     let history = MenuHistory {
@@ -960,7 +1030,7 @@ fn tiebreak_uses_the_catalog_only_after_expiring_coverage() {
         ],
         &history,
     );
-    assert_eq!(got, ["미나리 돼지고기 냄비", "계란말이"]);
+    assert_eq!(got, ["계란말이", "미나리 돼지고기 냄비"]);
     let got = rerank_titles(
         &inv,
         vec![
@@ -989,14 +1059,16 @@ fn stub_picks_its_menu_from_the_candidates() {
         assert_eq!(out.menus.len(), 1);
         let m = &out.menus[0];
         // 첫 후보의 이름 + 스타일 꼬리. 보유 재료는 그 요리에 맞은 냉장고 품목이다.
-        assert_eq!(m.title, "돼지고기김치찌개 (한식)");
-        assert_eq!(in_catalog(&m.title), Some("돼지고기김치찌개"));
+        // Phase 267: 후보 점수가 바뀌었다. 보완: 통고기(`돼지고기`)로는 동그랑땡을 권하지 않아 첫 후보는
+        // 제육볶음이다
+        assert_eq!(m.title, "제육볶음 (한식)");
+        assert_eq!(in_catalog(&m.title), Some("제육볶음"));
         let names: Vec<&str> = m
             .available_ingredients
             .iter()
             .map(|a| a.name.as_str())
             .collect();
-        for want in ["김치", "돼지고기", "두부", "대파", "양파"] {
+        for want in ["돼지고기", "대파", "양파"] {
             assert!(names.contains(&want), "{names:?}");
         }
         assert!(!names.contains(&"샤인머스켓"), "{names:?}");

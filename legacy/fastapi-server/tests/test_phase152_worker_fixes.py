@@ -35,6 +35,9 @@ from app.services.menu_agent import (
 )
 from tests.test_phase148_worker_route import _compile, _features, _onion, _out, _Rec, _state, _tofu
 
+# Phase 267: 이 파일의 장면(쓸 메뉴가 하나 남음)은 목록의 후보로 채우기 전의 동작을 본다
+pytestmark = pytest.mark.usefixtures("no_partial_fill")
+
 CHAIN = [("openai_bulk", "m-1"), ("openai_bulk", "m-2"), ("openai_premium", "m-3")]
 
 

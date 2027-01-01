@@ -52,6 +52,8 @@ def _fast_prompt(case: dict[str, Any]) -> str:
         candidates=case["candidates"],
         context_rules=case["context_rules"],
         research_from_candidates=case["research_from_candidates"],
+        # Phase 267: 후보에 쓰이지 않아 이름만 적는 품목(없으면 빈 목록)
+        other_names=case.get("other_names") or [],
     )
 
 
@@ -88,6 +90,13 @@ def _audit_state(name: str) -> dict[str, Any]:
         state["selected_ids"],
         state["dish_candidates"],
         state["avoid"],
+    )
+    # Phase 267: 후보가 보이면 후보에 쓰이는 품목만 그대로 싣고 나머지는 이름만 적는다
+    state["other_inventory"], state["other_names"] = mg.diet_prompt_inventory(
+        state["other_inventory"],
+        state["inventory"],
+        state["selected_ids"],
+        state["dish_candidates"],
     )
     return state
 
@@ -465,10 +474,13 @@ def _assert_block_order(
         # '+' 설명은 사야 하는 재료가 있는 후보가 있을 때만
         any_missing = any(c.get("missing") for c in state["dish_candidates"])
         assert ("'+' 뒤는 사야 하는 재료" in prompt) is any_missing
+        # Phase 267: 후보만 고르게 하는 요청이면 보충 이야기가 없는 문장·규칙
+        strict = mg.state_candidates_only(state)
+        assert ("보충" in prompt.split("\n\n[다시 생성]")[0]) is (not strict)
         marks += [
             dc.CANDIDATE_BLOCK_HEAD if any_missing else dc.CANDIDATE_BLOCK_HEAD_OWNED_ONLY,
-            ma.CANDIDATE_TASK_SENTENCE,
-            dc.CANDIDATE_PROMPT_RULE,
+            ma.CANDIDATE_TASK_SENTENCE_STRICT if strict else ma.CANDIDATE_TASK_SENTENCE,
+            dc.CANDIDATE_PROMPT_RULE_STRICT if strict else dc.CANDIDATE_PROMPT_RULE,
         ]
     else:
         marks += [no_candidate_task, ma.REAL_DISH_PROMPT_RULE]
@@ -531,6 +543,8 @@ def test_worker_prompt_blocks_come_in_the_audited_order(name: str) -> None:
     scenario = CASES["audit"]["scenarios"][name]
     assert [c["title"] for c in state["dish_candidates"]] == scenario["candidates"]
     assert [r["id"] for r in state["other_inventory"]] == scenario["other_ids"]
+    # Phase 267: 후보에 쓰이지 않는 품목은 이름만 한 줄에 적는다
+    assert state["other_names"] == scenario["other_names"] and state["other_names"]
     task = ma.TASK_SENTENCE_FRIDGE_ONLY if name == "fridge_only" else ma.TASK_SENTENCE_DEFAULT
     prompts = _tier_prompts(state)
     for tier, prompt in prompts.items():
@@ -1019,7 +1033,9 @@ def test_graph_hands_the_candidates_to_the_tier_generator_before_research() -> N
     assert ma.RESEARCH_BLOCK_HEADER_CANDIDATES not in seen["not_from_query"]
     plain_head = f"{ma.RESEARCH_BLOCK_HEADER}\n{ma.RESEARCH_BLOCK_START}\n검색 글\n"
     assert plain_head in seen["not_from_query"]
-    assert ma.RESEARCH_DISH_RULE_SUPPLEMENT in seen["not_from_query"].split("\n")
+    # Phase 267: 후보만 고르게 하는 요청(조건 없음·후보 4개 이상)에는 보충할 때 쓰는 규칙이 없다
+    assert mg.state_candidates_only(final)
+    assert ma.RESEARCH_DISH_RULE_SUPPLEMENT not in seen["not_from_query"].split("\n")
     # 실제 등급 생성기(`generate_for_tier`)는 질의를 만든 판단을 그대로 프롬프트에 넘긴다
     import inspect
 
@@ -1032,6 +1048,7 @@ def test_graph_hands_the_candidates_to_the_tier_generator_before_research() -> N
     assert [r["id"] for r in final["other_inventory"]] == (
         CASES["audit"]["scenarios"]["normal"]["other_ids"]
     )
-    assert len(final["other_inventory"]) > 30
+    # Phase 267: 후보에 쓰이지 않는 품목은 이름만 적으므로 그 이름까지 합쳐 센다
+    assert len(final["other_inventory"]) + len(final["other_names"]) > 30
     # D2: 띄어 쓴 제목은 목록의 제목으로 맞춰 나간다
     assert sorted(m.title for m in final["agent_output"].menus) == ["두부김치", "순두부찌개"]

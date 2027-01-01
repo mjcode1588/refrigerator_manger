@@ -19,8 +19,9 @@ use serde_json::Value;
 use ai_support::*;
 use fridge_server::ai::agent::*;
 use fridge_server::ai::dish_catalog::{
-    CANDIDATE_BLOCK_HEAD, CANDIDATE_BLOCK_HEAD_OWNED_ONLY, CANDIDATE_PROMPT_RULE, CandidateOptions,
-    DishCandidate, dish_candidates, snap_title,
+    CANDIDATE_BLOCK_HEAD, CANDIDATE_BLOCK_HEAD_OWNED_ONLY, CANDIDATE_PROMPT_RULE,
+    CANDIDATE_PROMPT_RULE_STRICT, CandidateOptions, DishCandidate, candidates_only,
+    dish_candidates, snap_title,
 };
 use fridge_server::ai::menu_history::{MenuHistory, normalize_title};
 use fridge_server::ai::quota::{AiUsageContext, MemoryUsageStore, ReservationRegistry};
@@ -71,6 +72,11 @@ fn candidates(v: &Value) -> Vec<DishCandidate> {
             dish_type: c["type"].as_str().unwrap().into(),
             minutes: c["minutes"].as_i64().unwrap(),
             main: strs(&c["main"]),
+            // Phase 267: 가진 부재료의 목록 이름(없는 표는 빈 목록)
+            optional: c["optional"]
+                .as_array()
+                .map(|_| strs(&c["optional"]))
+                .unwrap_or_default(),
             owned_main: strs(&c["owned_main"]),
             owned_optional: strs(&c["owned_optional"]),
             missing: strs(&c["missing"]),
@@ -110,6 +116,8 @@ fn fast_prompt(c: &Value) -> String {
     let req = request(&c["request"]);
     let (selected, other) = (rows(&c["selected"]), rows(&c["other"]));
     let cands = candidates(&c["candidates"]);
+    // Phase 267: 후보에 쓰이지 않아 이름만 적는 품목(없는 사례는 빈 목록)
+    let other_names = strs(&c["other_names"]);
     fast_user_prompt(&FastPromptInput {
         request: &req,
         selected: &selected,
@@ -120,7 +128,20 @@ fn fast_prompt(c: &Value) -> String {
         research_from_candidates: c["research_from_candidates"].as_bool().unwrap(),
         // Phase 257: 이 표는 고르는 칸(`catalog_title`)이 없는 프롬프트다
         catalog_choice: false,
+        other_names: &other_names,
     })
+}
+
+/// Phase 267: 이 사례가 후보에서만 고르게 하는 프롬프트인지(후보 4개 이상 + 조건 없음).
+fn strict_case(c: &Value) -> bool {
+    let req = request(&c["request"]);
+    candidates_only(
+        &candidates(&c["candidates"]),
+        req.style_preference.as_deref(),
+        !req.exclude_ingredients.is_empty(),
+        req.max_cook_minutes,
+        !c["selected"].as_array().unwrap().is_empty(),
+    )
 }
 
 fn fast_cases() -> Vec<Value> {
@@ -347,6 +368,8 @@ fn rules_match_the_fixture_and_keep_the_order() {
             search_tools: b("search_tools"),
             // Phase 257: 이 표는 고르는 칸(`catalog_title`)이 없는 규칙이다
             catalog_choice: false,
+            // Phase 267: 이 표는 후보 밖에서 보충할 수 있는 규칙이다
+            candidates_only: false,
         };
         let rules = phase23_prompt_rules(&opts);
         assert_eq!(rules, c["expected"].as_str().unwrap(), "{o}");
@@ -560,6 +583,7 @@ fn fast_user_prompt_blocks_come_in_the_audited_order() {
         let prompt = fast_prompt(&c);
         let req = request(&c["request"]);
         let has_candidates = !c["candidates"].as_array().unwrap().is_empty();
+        let strict = strict_case(&c);
         // 검색 질의를 후보 이름으로 만드는 경우(후보 3개 이상)에만 후보 머리말
         let from_candidates = c["candidates"].as_array().unwrap().len() >= RESEARCH_CANDIDATE_MIN;
         assert_eq!(c["research_from_candidates"], from_candidates, "{name}");
@@ -630,7 +654,13 @@ fn fast_user_prompt_blocks_come_in_the_audited_order() {
         // ⑤ 실제 요리 후보 → ⑥ 할 일 문장
         if has_candidates {
             order.push(must(block_head));
-            order.push(must(CANDIDATE_TASK_SENTENCE));
+            // Phase 267: 조건 없이 후보가 4개 이상이면 보충 이야기가 없는 문장·규칙을 쓴다
+            order.push(must(if strict {
+                CANDIDATE_TASK_SENTENCE_STRICT
+            } else {
+                CANDIDATE_TASK_SENTENCE
+            }));
+            assert_eq!(prompt.contains("보충"), !strict, "{name}");
             // '+' 설명은 사야 하는 재료가 있는 후보가 있을 때만
             assert_eq!(
                 prompt.contains("'+' 뒤는 사야 하는 재료"),
@@ -646,7 +676,9 @@ fn fast_user_prompt_blocks_come_in_the_audited_order() {
             }));
         }
         // ⑦ 규칙 → ⑧ 금지 문장(프롬프트의 끝 — 빠른 추천에는 다시 생성 안내가 없다)
-        order.push(must(if has_candidates {
+        order.push(must(if strict {
+            CANDIDATE_PROMPT_RULE_STRICT
+        } else if has_candidates {
             CANDIDATE_PROMPT_RULE
         } else {
             REAL_DISH_PROMPT_RULE
@@ -790,6 +822,8 @@ fn research_header_follows_the_query_decision() {
         context_rules: "",
         research_from_candidates: false,
         catalog_choice: false,
+        // Phase 267: 이름만 적는 품목은 없다
+        other_names: &[],
     });
     assert!(
         !prompt.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
@@ -806,6 +840,8 @@ fn research_header_follows_the_query_decision() {
         context_rules: "",
         research_from_candidates: true,
         catalog_choice: false,
+        // Phase 267: 이름만 적는 품목은 없다
+        other_names: &[],
     });
     assert!(
         !prompt.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
@@ -936,6 +972,7 @@ fn prompt_inventory_drops_avoided_rows_and_adds_candidate_mains() {
                 avoid: &avoid,
                 history: &history,
                 prioritize_expiring: true,
+                style_preference: None,
             },
         );
         let titles: Vec<&str> = cands.iter().map(|c| c.title.as_str()).collect();
@@ -1131,7 +1168,8 @@ async fn research_query_is_built_from_the_candidates_chosen_before_the_search() 
         .expect("후보 줄");
     let listed: Vec<&str> = block[CANDIDATE_BLOCK_HEAD.len()..]
         .split(", ")
-        .map(|p| p.split('(').next().unwrap())
+        // Phase 267: 후보는 `제목[20분](…)` 꼴이다
+        .map(|p| p.split(['[', '(']).next().unwrap())
         .collect();
     assert!(listed.len() >= RESEARCH_CANDIDATE_MIN, "{block}");
     let expected: Vec<&str> = listed
@@ -1153,7 +1191,7 @@ async fn research_query_is_built_from_the_candidates_chosen_before_the_search() 
     };
     assert!(pos(RESEARCH_BLOCK_HEADER_CANDIDATES) < pos(CANDIDATE_BLOCK_HEAD));
     assert!(!r.prompt.contains("웹검색 참고(가격)"), "{}", r.prompt);
-    assert!(pos(CANDIDATE_BLOCK_HEAD) < pos(CANDIDATE_TASK_SENTENCE));
+    assert!(pos(CANDIDATE_BLOCK_HEAD) < pos(CANDIDATE_TASK_SENTENCE_STRICT));
     assert!(!r.prompt.contains(RESEARCH_DISH_RULE));
     assert!(r.prompt.ends_with(&format!("- {DATA_ONLY_GUARD}")));
     assert!(r.system.ends_with(DATA_ONLY_GUARD) || r.system.is_empty());

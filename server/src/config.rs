@@ -257,6 +257,9 @@ settings_struct! {
     // Phase 257: 응답 형식에 `catalog_title`(후보 가운데 하나를 고르는 칸)을 넣을지. 끄면 그 칸도 프롬프트의
     // 그 규칙 한 줄도 없다(Phase 256 과 같다). 제공자가 형식을 거절할 때 끄는 스위치.
     ai_catalog_choice_enabled: bool = true,
+    // Phase 267: 쓸 메뉴가 하나만 남았을 때 실제 요리 목록의 후보로 모자란 자리를 채울지(`partial_fill`).
+    // 끄면 Phase 252 까지처럼 남은 메뉴만 돌려준다(쓸 메뉴가 하나도 없을 때 대신 만드는 동작은 그대로다).
+    ai_catalog_partial_fill_enabled: bool = true,
     gemini_quota_reset_timezone: String = "America/Los_Angeles",
     gemini_timeout_seconds: f64 = 20.0f64,
     gemini_thinking_budget: i64 = 0i64,
@@ -560,6 +563,9 @@ impl Settings {
             database_url: "sqlite::memory:".into(),
             ai_menu_mode: "stub".into(),
             ai_menu_youtube_verify_enabled: false,
+            // Phase 267: 그 전 Phase 의 테스트는 "메뉴 하나가 남은 장면"으로 다른 동작을 본다 — 모자란 자리를
+            // 채우는 동작은 그것을 보는 테스트(`phase267_real_dishes.rs`)가 켠다. 운영 기본값은 켜짐이다.
+            ai_catalog_partial_fill_enabled: false,
             media_storage_dir: std::env::temp_dir()
                 .join(format!("fridge-media-{}", uuid::Uuid::new_v4().simple()))
                 .to_string_lossy()

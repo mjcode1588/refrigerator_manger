@@ -1028,6 +1028,34 @@ CANDIDATE_TASK_SENTENCE = (
     "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 "
     "이름 그대로 씁니다. 조건에 맞는 후보가 부족하면 아래 규칙대로 보충합니다."
 )
+# Phase 267: 후보만 고르게 하는 요청(`dish_catalog.candidates_only`)의 할 일 문장 — 보충 이야기가
+# 없다(Rust `CANDIDATE_TASK_SENTENCE_STRICT`)
+CANDIDATE_TASK_SENTENCE_STRICT = (
+    "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 "
+    "이름 그대로 씁니다."
+)
+# Phase 267: 후보가 보일 때(`dish_catalog.CATALOG_CHOICE_MIN` 개 이상)의 시스템 프롬프트 첫 지시 —
+# 자유롭게 지어 추천하라는 문장 대신 후보에서 고르게 한다(Rust `CANDIDATE_SYSTEM_LEAD`)
+CANDIDATE_SYSTEM_LEAD = (
+    "사용자 글의 '실제 요리 후보'에 적힌 요리 가운데 2~3개를 골라 추천하세요. 새 요리 이름을 "
+    "지어내지 말고 후보에 적힌 이름만 씁니다."
+)
+# Phase 267 보완: 후보는 보이지만 후보만 고르게 하는 요청이 아닐 때(`dish_catalog.candidates_only`
+# 가 False — 원하는 스타일·못 먹는 재료·조리 시간·고른 재료가 있거나 후보가 3개뿐)의 첫 지시.
+# 사용자 글의 규칙은 이때 보충을 허용하므로, "후보에 적힌 이름만"이라고 하면 두 지시가 어긋난다
+# (스타일이 "양식 파스타"인데 후보에 파스타가 없으면 스타일을 버렸다). Rust
+# `CANDIDATE_SYSTEM_LEAD_PREFER` 와 글자 하나까지 같다.
+CANDIDATE_SYSTEM_LEAD_PREFER = (
+    "사용자 글의 '실제 요리 후보'에 적힌 요리를 먼저 골라 2~3개를 추천하세요. 후보가 사용자 글의 "
+    "조건에 맞지 않을 때만 사용자 글의 규칙대로 실제로 있는 요리로 보충하고, 새 요리 이름을 "
+    "지어내지 않습니다."
+)
+# Phase 267: 후보가 보일 때 재고 구역에 붙는 이름만 적은 줄(Rust 의 같은 이름 상수) — 후보에 쓰이지
+# 않는 품목은 이름만 JSON 배열로 적는다(줄바꿈·따옴표가 이름에 있어도 한 줄이다)
+INVENTORY_OTHER_NAMES_HEAD = "그 밖에 가진 재료(이름만): "
+INVENTORY_OTHER_NAMES_MORE_HEAD = " 외 "
+INVENTORY_OTHER_NAMES_MORE_TAIL = "개"
+INVENTORY_OTHER_NAMES_MAX = 40
 # 후보가 없을 때의 할 일 문장(Rust 빠른 추천과 같은 글)
 # Phase 263: 가격 정보를 없앴다 — 끝의 `가격 조사는 생략하세요.` 를 뺐다
 TASK_SENTENCE_FRIDGE_ONLY = (
@@ -1105,14 +1133,31 @@ def has_as_is_rows(rows: Sequence[Mapping[str, Any]]) -> bool:
     return any(r.get("as_is") is True for r in rows)
 
 
+def other_names_line(other_names: Sequence[str]) -> str:
+    """Phase 267 (Rust `other_names_line`): 재고 구역 끝에 붙는 이름만 적은 줄(앞에 줄바꿈 포함,
+    이름이 없으면 빈 글). `INVENTORY_OTHER_NAMES_MAX` 개까지 JSON 배열로 적고 넘는 수는
+    `외 N개`."""
+    names = [str(n) for n in other_names]
+    if not names:
+        return ""
+    shown = names[:INVENTORY_OTHER_NAMES_MAX]
+    line = f"\n{INVENTORY_OTHER_NAMES_HEAD}{json.dumps(shown, ensure_ascii=False)}"
+    more = len(names) - len(shown)
+    if more > 0:
+        line += f"{INVENTORY_OTHER_NAMES_MORE_HEAD}{more}{INVENTORY_OTHER_NAMES_MORE_TAIL}"
+    return line
+
+
 def inventory_prompt_block(
     selected_inventory: Sequence[Mapping[str, Any]],
     other_inventory: Sequence[Mapping[str, Any]],
     urgency: bool = True,
+    other_names: Sequence[str] = (),
 ) -> str:
     """Phase 256 (Rust `inventory_prompt_block`): 재고 구역. `as_is` 뜻은 그런 재료가 있을 때만.
     `urgency` 가 False 면(`prioritize_expiring=false`) 임박·개봉 설명을 빼고 재료 줄에서도
-    `urgent`·`opened` 표시를 뺀다 — 설명이 하나도 없으면 괄호도 없다."""
+    `urgent`·`opened` 표시를 뺀다 — 설명이 하나도 없으면 괄호도 없다.
+    Phase 267: `other_names`(후보에 쓰이지 않아 이름만 적는 품목)가 있으면 끝에 한 줄 붙는다."""
     parts: list[str] = [INVENTORY_LEGEND] if urgency else []
     if has_as_is_rows(other_inventory):
         parts.append(AS_IS_LEGEND)
@@ -1125,13 +1170,17 @@ def inventory_prompt_block(
         return json.dumps(out, ensure_ascii=False)
 
     other = rows(other_inventory)
+    names_line = other_names_line(other_names)  # Phase 267
     if selected_inventory:
         other_head = (
             f"{INVENTORY_HEAD_OTHER}{legend}" if legend else INVENTORY_HEAD_OTHER.removesuffix(", ")
         )
-        return f"{INVENTORY_HEAD_SELECTED}{rows(selected_inventory)}\n{other_head}): {other}"
+        return (
+            f"{INVENTORY_HEAD_SELECTED}{rows(selected_inventory)}\n{other_head}): {other}"
+            f"{names_line}"
+        )
     plain_head = f"{INVENTORY_HEAD_PLAIN}({legend})" if legend else INVENTORY_HEAD_PLAIN
-    return f"{plain_head}: {other}"
+    return f"{plain_head}: {other}{names_line}"
 
 
 def _inventory_prompt_block(
@@ -1165,6 +1214,7 @@ def _phase23_prompt_rules(
     max_cook_minutes: int | None = None,
     search_tools: bool = False,
     catalog_choice: bool = False,
+    candidates_only: bool = False,
 ) -> str:
     """Phase 256 (Rust `phase23_prompt_rules`): 규칙 줄. 순서 — 고르기 규칙(후보 / 실제 요리) →
     웹검색 요리 → 스타일 → 조리 시간 → 고른 재료 → 냉장고 재료 전용 → 임박·개봉 → as_is →
@@ -1179,14 +1229,27 @@ def _phase23_prompt_rules(
     - `search_tools`: 모델에 검색 도구가 실제로 있는 deep 등급만 — 링크 기준이 "검색으로 실제
       확인한 URL"이다(웹검색 참고 글이 프롬프트에 없다).
     - `catalog_choice` (Phase 257): 응답 형식에 `catalog_title` 칸이 있을 때만 — 후보 규칙 바로
-      뒤에 그 칸을 채우는 방법 한 줄을 넣는다(후보 구역이 없으면 넣지 않는다)."""
-    from app.services.dish_catalog import CANDIDATE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE
+      뒤에 그 칸을 채우는 방법 한 줄을 넣는다(후보 구역이 없으면 넣지 않는다).
+    - `candidates_only` (Phase 267, `dish_catalog.candidates_only`): 후보만 고르게 하는 요청 —
+      후보 규칙·`catalog_title` 규칙에서 후보 밖에서 보충한다는 말을 빼고, 보충할 때 쓰는 웹검색
+      요리 규칙도 넣지 않는다(후보 구역이 없으면 아무것도 바뀌지 않는다)."""
+    from app.services.dish_catalog import (
+        CANDIDATE_PROMPT_RULE,
+        CANDIDATE_PROMPT_RULE_STRICT,
+        CATALOG_CHOICE_PROMPT_RULE,
+        CATALOG_CHOICE_PROMPT_RULE_STRICT,
+    )
 
+    strict = has_candidates and candidates_only  # Phase 267
     rules: list[str] = []
-    rules.append(CANDIDATE_PROMPT_RULE if has_candidates else REAL_DISH_PROMPT_RULE)
+    if strict:
+        rules.append(CANDIDATE_PROMPT_RULE_STRICT)
+    else:
+        rules.append(CANDIDATE_PROMPT_RULE if has_candidates else REAL_DISH_PROMPT_RULE)
     if has_candidates and catalog_choice:
-        rules.append(CATALOG_CHOICE_PROMPT_RULE)  # Phase 257
-    if web_search and not (has_candidates and research_from_candidates):
+        # Phase 257
+        rules.append(CATALOG_CHOICE_PROMPT_RULE_STRICT if strict else CATALOG_CHOICE_PROMPT_RULE)
+    if web_search and not (has_candidates and research_from_candidates) and not strict:
         rules.append(RESEARCH_DISH_RULE_SUPPLEMENT if has_candidates else RESEARCH_DISH_RULE)
     if style_preference is not None and str(style_preference).strip():
         tail = STYLE_PROMPT_RULE_TAIL if has_candidates else STYLE_PROMPT_RULE_TAIL_NO_CANDIDATES
@@ -1952,11 +2015,8 @@ _SEARCH_LINK_NAME_CHARS = 40
 # Phase 263: 가격 정보를 없앴다 — 가격 칸을 비워 두라던 규칙 2 의 뒷부분을 뺐다(그 칸이 응답 형식에
 # 없다). Rust `FAST_SYSTEM_DEFAULT` 와 같은 글이다
 # (이름도 `TIER_SYSTEM_PROMPT_DEFERRED` 에서 바꿨다).
-TIER_SYSTEM_PROMPT = (
-    "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
-    # Phase 256: 임박·개봉 괄호를 뺐다(규칙 줄 하나로 충분). Rust fast 와 같은 줄
-    "제공된 냉장고 식재료로 만들 수 있는, "
-    "실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n"
+_TIER_SYSTEM_HEAD = "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
+_TIER_SYSTEM_RULES = (
     "규칙:\n"
     # Phase 256: Rust fast 와 같이 — 냉장고에 있는 재료를 부족 재료로 적지 않게
     "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 "
@@ -1966,6 +2026,19 @@ TIER_SYSTEM_PROMPT = (
     "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
     f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
     f"\n{DATA_ONLY_GUARD}"  # Phase 228
+)
+TIER_SYSTEM_PROMPT = (
+    f"{_TIER_SYSTEM_HEAD}"
+    # Phase 256: 임박·개봉 괄호를 뺐다(규칙 줄 하나로 충분). Rust fast 와 같은 줄
+    "제공된 냉장고 식재료로 만들 수 있는, "
+    "실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n"
+    f"{_TIER_SYSTEM_RULES}"
+)
+# Phase 267: 후보가 보일 때의 같은 프롬프트 — 첫 지시만 다르다(Rust `FAST_SYSTEM_CANDIDATES`)
+TIER_SYSTEM_PROMPT_CANDIDATES = f"{_TIER_SYSTEM_HEAD}{CANDIDATE_SYSTEM_LEAD}\n{_TIER_SYSTEM_RULES}"
+# Phase 267 보완: 후보는 보이지만 보충을 허용하는 요청(Rust `FAST_SYSTEM_CANDIDATES_PREFER`)
+TIER_SYSTEM_PROMPT_CANDIDATES_PREFER = (
+    f"{_TIER_SYSTEM_HEAD}{CANDIDATE_SYSTEM_LEAD_PREFER}\n{_TIER_SYSTEM_RULES}"
 )
 
 
@@ -2049,8 +2122,27 @@ def research_names(selected: list[dict[str, Any]], other: list[dict[str, Any]]) 
     return ", ".join(str(r["name"]) for r in rows[:15])
 
 
-def tier_system_prompt(fridge_only: bool) -> str:
-    return fast_fridge_only_system_prompt() if fridge_only else TIER_SYSTEM_PROMPT
+def tier_system_prompt(
+    fridge_only: bool, candidates_shown: bool = False, candidates_only: bool = False
+) -> str:
+    """Phase 267: `candidates_shown`(프롬프트에 보인 후보가 `CATALOG_CHOICE_MIN` 개 이상)이면 첫
+    지시가 "후보에서 고른다"인 글을 쓴다. 보완: "후보에 적힌 이름만"은 후보만 고르게 하는 요청
+    (`candidates_only`)일 때만이고, 아니면 "후보를 먼저, 조건에 안 맞을 때만 보충"이다."""
+    return fast_system_prompt(fridge_only, candidates_shown, candidates_only)
+
+
+def catalog_partial_fill_enabled() -> bool:
+    """Phase 267: 쓸 메뉴가 하나만 남았을 때 실제 요리 목록의 후보로 모자란 자리를 채울지
+    (설정 `AI_CATALOG_PARTIAL_FILL_ENABLED`, 기본 켜짐 — Rust `ai_catalog_partial_fill_enabled`)."""
+    return settings.ai_catalog_partial_fill_enabled
+
+
+def candidates_shown(candidates: Sequence[Mapping[str, Any]]) -> bool:
+    """Phase 267 (Rust `candidates_shown`): 시스템 프롬프트·재고 줄이기에 쓰는 판단 — 프롬프트에
+    보인 후보가 `dish_catalog.CATALOG_CHOICE_MIN` 개 이상인지."""
+    from app.services import dish_catalog
+
+    return len(dish_catalog.prompt_candidate_titles(candidates)) >= dish_catalog.CATALOG_CHOICE_MIN
 
 
 def _decision_gemini_model() -> str:
@@ -2433,7 +2525,8 @@ def _run_live_langgraph_deepagent(
             # Phase 257: 보인 후보가 3개 이상이면 응답 형식의 메뉴 맨 앞에 `catalog_title`(후보
             # 가운데 하나를 고르는 칸)을 넣고, 프롬프트에 그 칸의 규칙 한 줄을 넣는다. 그래프가
             # `build_prompt.catalog_titles` 로 넘긴다(없으면 고정 형식·전과 같은 프롬프트).
-            catalog_titles = list(getattr(build_prompt, "catalog_titles", None) or [])
+            # Phase 267: 목록에 붙은 표시(`CatalogTitles.strict`)를 잃지 않게 그대로 쓴다
+            catalog_titles = getattr(build_prompt, "catalog_titles", None) or []
             # 설정(`AI_CATALOG_CHOICE_ENABLED=false`)으로 끄면 그 칸도 규칙 줄도 없다
             # (Phase 256 과 같다)
             if not settings.ai_catalog_choice_enabled:
@@ -2450,7 +2543,13 @@ def _run_live_langgraph_deepagent(
                 output, used_model = _synthesize_on_bucket(
                     ctx,
                     bucket,
-                    tier_system_prompt(request.fridge_only),
+                    # Phase 267: 후보가 보이면 첫 지시가 "후보에서 고른다"인 시스템 프롬프트
+                    tier_system_prompt(
+                        request.fridge_only,
+                        bool(getattr(build_prompt, "candidates_shown", False)),
+                        # Phase 267 보완: 후보만 고르게 하는 요청일 때만 "후보에 적힌 이름만"
+                        bool(getattr(build_prompt, "candidates_only", False)),
+                    ),
                     prompt,
                     count_call,
                     catalog_titles=catalog_titles,
@@ -2550,7 +2649,9 @@ def _openai_strict_response_format() -> dict[str, Any]:
     return dict(type_to_response_format_param(MenuRecommendationAgentOutput))
 
 
-def openai_response_format_for(catalog_titles: Sequence[str] | None) -> dict[str, Any]:
+def openai_response_format_for(
+    catalog_titles: Sequence[str] | None, strict: bool | None = None
+) -> dict[str, Any]:
     """Phase 257 (Rust `llm::openai_response_format_for`): 이 요청의 OpenAI 응답 형식. 후보 제목이
     있으면 메뉴 맨 앞에 필수 칸 `catalog_title`(enum: 후보 + `후보에 없음`)을 넣고, 없으면 고정
     형식 그대로다. strict 형식의 규칙(모든 칸 필수, `additionalProperties: false`)은 그대로다."""
@@ -2560,14 +2661,19 @@ def openai_response_format_for(catalog_titles: Sequence[str] | None) -> dict[str
     if not catalog_titles:
         return base
     json_schema = dict(base["json_schema"])
+    # Phase 267: 후보만 고르게 하는 요청이면 `후보에 없음` 값이 없다(`CatalogTitles.strict`)
+    if strict is None:
+        strict = dish_catalog.titles_strict(catalog_titles)
     json_schema["schema"] = dish_catalog.inject_catalog_title(
-        json_schema["schema"], list(catalog_titles)
+        json_schema["schema"], list(catalog_titles), strict
     )
     base["json_schema"] = json_schema
     return base
 
 
-def gemini_response_schema_for(catalog_titles: Sequence[str] | None) -> dict[str, Any]:
+def gemini_response_schema_for(
+    catalog_titles: Sequence[str] | None, strict: bool | None = None
+) -> dict[str, Any]:
     """Phase 257 (Rust `llm::gemini_response_schema_for`): 이 요청의 Gemini `responseSchema`.
     후보 제목이 있으면 Pydantic 스키마의 메뉴 맨 앞에 필수 칸 `catalog_title` 을 넣은 뒤 같은
     변환(`to_gemini_schema`)을 거친다. 없으면 고정 형식 그대로다."""
@@ -2575,9 +2681,11 @@ def gemini_response_schema_for(catalog_titles: Sequence[str] | None) -> dict[str
 
     if not catalog_titles:
         return to_gemini_schema(MenuRecommendationAgentOutput)
+    if strict is None:  # Phase 267
+        strict = dish_catalog.titles_strict(catalog_titles)
     schema = to_gemini_schema(
         dish_catalog.inject_catalog_title(
-            MenuRecommendationAgentOutput.model_json_schema(), list(catalog_titles)
+            MenuRecommendationAgentOutput.model_json_schema(), list(catalog_titles), strict
         )
     )
     # Phase 257: 메뉴 하나의 칸 순서를 적는다(`propertyOrdering` — Gemini REST `Schema` 의 문서에
@@ -2705,13 +2813,18 @@ def strip_catalog_choice_rule(user_prompt: str) -> str:
     `catalog_choice=False` 로 만든 프롬프트와 글자 하나까지 같다(그 줄은 언제나 후보 규칙 바로 뒤,
     자료 속 지시 금지 문장 앞에 한 줄로 있다). 그 줄이 없으면 그대로 돌려준다. 규칙 구역은 프롬프트
     끝쪽이므로 마지막으로 나온 것을 뺀다."""
-    from app.services.dish_catalog import CATALOG_CHOICE_PROMPT_RULE
+    from app.services.dish_catalog import (
+        CATALOG_CHOICE_PROMPT_RULE,
+        CATALOG_CHOICE_PROMPT_RULE_STRICT,
+    )
 
-    line = f"\n{CATALOG_CHOICE_PROMPT_RULE}\n"
-    at = user_prompt.rfind(line)
-    if at < 0:
-        return user_prompt
-    return user_prompt[:at] + user_prompt[at + len(line) - 1 :]
+    # Phase 267: 후보만 고르게 하는 요청의 규칙 줄도 같은 자리에 있다(둘 중 하나만 있다)
+    for rule in (CATALOG_CHOICE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE_STRICT):
+        line = f"\n{rule}\n"
+        at = user_prompt.rfind(line)
+        if at >= 0:
+            return user_prompt[:at] + user_prompt[at + len(line) - 1 :]
+    return user_prompt
 
 
 def _active_catalog_titles(
@@ -2724,7 +2837,10 @@ def _active_catalog_titles(
         return []
     if getattr(ctx, "catalog_schema_fallback", False) or catalog_schema_suppressed(provider):
         return []
-    return list(catalog_titles)
+    # Phase 267: `후보에 없음` 값을 빼는 표시(`CatalogTitles.strict`)를 그대로 가져간다
+    from app.services import dish_catalog
+
+    return dish_catalog.CatalogTitles(catalog_titles, dish_catalog.titles_strict(catalog_titles))
 
 
 def _catalog_schema_rejected(
@@ -3158,7 +3274,9 @@ def _merge_notices(
     parts = [p for p in [output.fallback_notice, *notices] if p]
     merged: list[str] = []
     for part in parts:
-        if part not in merged:
+        # Phase 267 보완: 이미 실은 안내 안에 들어 있는 글(워커가 합쳐 보낸 안내 문구 속의 같은
+        # 문장)은 다시 싣지 않는다
+        if not any(part in seen for seen in merged):
             merged.append(part)
     # Phase 251 (Rust `merge_notices`): 실제 요리 목록으로 대신 골랐다는 안내는 맨 앞에 둔다 —
     # 다른 안내가 길어 300자에서 잘려도 남는다
@@ -3170,14 +3288,28 @@ def _merge_notices(
     return output.model_copy(update={"fallback_notice": " ".join(merged)[:300]})
 
 
-def fast_fridge_only_system_prompt() -> str:
-    """Fast pipeline (and Phase 148 lite/standard) system prompt for `fridge_only=true`."""
+def fast_fridge_only_system_prompt(
+    candidates_shown: bool = False, candidates_only: bool = False
+) -> str:
+    """Fast pipeline (and Phase 148 lite/standard) system prompt for `fridge_only=true`.
+    Phase 267: `candidates_shown` 이면 첫 지시가 "후보에서 고른다"다(나머지는 같다).
+    보완: `candidates_only` 가 아니면 보충을 허용하는 첫 지시(`CANDIDATE_SYSTEM_LEAD_PREFER`)."""
+    if candidates_shown:
+        candidate_lead = CANDIDATE_SYSTEM_LEAD if candidates_only else CANDIDATE_SYSTEM_LEAD_PREFER
+        lead = (
+            f"[냉장고 재료 전용 모드] {candidate_lead} 추가 장보기 없이 제공된 냉장고 "
+            f"식재료와 기본 양념({_pantry_staples_text()})만 씁니다.\n"
+        )
+    else:
+        lead = (
+            "[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
+            # Phase 256: 규칙 줄과 같은 16개 기본 양념
+            f"({_pantry_staples_text()})만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 "
+            "2~3개를 추천하세요.\n"
+        )
     return (
         "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
-        "[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
-        # Phase 256: 규칙 줄과 같은 16개 기본 양념
-        f"({_pantry_staples_text()})만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 "
-        "2~3개를 추천하세요.\n"
+        f"{lead}"
         "규칙:\n"
         "1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 "
         "정확한 matched_item_id를 매핑하세요.\n"
@@ -3192,13 +3324,21 @@ def fast_fridge_only_system_prompt() -> str:
     )
 
 
-def fast_default_system_prompt() -> str:
+def fast_default_system_prompt(
+    candidates_shown: bool = False, candidates_only: bool = False
+) -> str:
     """Fast pipeline system prompt for normal (shopping-included) requests.
 
     Phase 263: 가격 정보를 없앴다 — 첫 줄의 `및 장보기 가격 비교` 와, 부족 재료마다 마트·인터넷 쇼핑
     시세와 검색 URL 을 채우라던 규칙 2 를 뺐다. 워커 등급의 시스템 프롬프트와 같은 글이다
-    (Rust `FAST_SYSTEM_DEFAULT`)."""
-    return TIER_SYSTEM_PROMPT
+    (Rust `FAST_SYSTEM_DEFAULT`).
+    Phase 267: `candidates_shown` 이면 `TIER_SYSTEM_PROMPT_CANDIDATES`(후보만 고르게 하는 요청
+    `candidates_only`) 또는 `TIER_SYSTEM_PROMPT_CANDIDATES_PREFER`(보충을 허용하는 요청)."""
+    if not candidates_shown:
+        return TIER_SYSTEM_PROMPT
+    if candidates_only:
+        return TIER_SYSTEM_PROMPT_CANDIDATES
+    return TIER_SYSTEM_PROMPT_CANDIDATES_PREFER
 
 
 def fast_user_prompt(
@@ -3213,6 +3353,7 @@ def fast_user_prompt(
     inventory_block: str | None = None,
     research_from_candidates: bool = False,
     catalog_choice: bool = False,
+    other_names: Sequence[str] = (),
 ) -> str:
     """Phase 256 (Rust `fast_user_prompt`): 빠른 추천의 사용자 프롬프트. 같은 입력이면 Rust 와 글자
     하나까지 같다(공유 표 `phase256_cases.json` `fast_prompts`).
@@ -3220,11 +3361,21 @@ def fast_user_prompt(
     줄이 없다(프롬프트는 `요청 조건:` 으로 시작한다).
     `research_from_candidates` 는 검색 질의를 만들 때 쓴 판단(`research_uses_candidates`)이다.
     `catalog_choice` (Phase 257)는 응답 형식에 `catalog_title` 칸을 넣었는지
-    (`dish_catalog.catalog_choice_titles` 가 비어 있지 않은지)."""
+    (`dish_catalog.catalog_choice_titles` 가 비어 있지 않은지).
+    Phase 267: `other_names` 는 후보에 쓰이지 않아 이름만 적는 품목(`diet_prompt_inventory`).
+    후보만 고르게 하는 요청인지(`dish_catalog.candidates_only`)는 여기서 요청 조건으로 정한다 —
+    못 먹는 재료는 요청 조건의 `exclude_ingredients`(Rust 빠른 추천은 가구 저장분을 합쳐 넣는다)."""
     from app.services import dish_catalog
 
     fridge_only = bool(request_context.get("fridge_only"))
     candidate_block = dish_catalog.candidates_block(candidates)
+    strict = bool(candidate_block) and dish_catalog.candidates_only(
+        candidates,
+        style_preference=request_context.get("style_preference"),
+        has_avoid=bool(request_context.get("exclude_ingredients")),
+        max_cook_minutes=prompt_max_cook_minutes(request_context),
+        has_selected=bool(selected),
+    )
     servings = request_context.get("servings")
     from_candidates = research_from_candidates and bool(candidate_block)
     # Phase 256: 임박 재료 우선을 껐으면 임박·개봉 규칙·설명·표시를 싣지 않는다
@@ -3242,15 +3393,16 @@ def fast_user_prompt(
         research_from_candidates=from_candidates,
         max_cook_minutes=prompt_max_cook_minutes(request_context),
         catalog_choice=catalog_choice,
+        candidates_only=strict,
     )
     if candidate_block:
-        task = CANDIDATE_TASK_SENTENCE
+        task = CANDIDATE_TASK_SENTENCE_STRICT if strict else CANDIDATE_TASK_SENTENCE
     elif fridge_only:
         task = TASK_SENTENCE_FRIDGE_ONLY
     else:
         task = TASK_SENTENCE_DEFAULT
     block = inventory_block if inventory_block is not None else inventory_prompt_block(
-        selected, other, urgency
+        selected, other, urgency, other_names
     )
     return compose_user_prompt(
         head=(
@@ -3265,9 +3417,14 @@ def fast_user_prompt(
     )
 
 
-def fast_system_prompt(fridge_only: bool) -> str:
-    """Rust `fast_system_prompt`."""
-    return fast_fridge_only_system_prompt() if fridge_only else fast_default_system_prompt()
+def fast_system_prompt(
+    fridge_only: bool, candidates_shown: bool = False, candidates_only: bool = False
+) -> str:
+    """Rust `fast_system_prompt_for`. 후보가 보일 때(`candidates_shown`)만 첫 지시가 달라지고,
+    그 가운데 "후보에 적힌 이름만"은 후보만 고르게 하는 요청(`candidates_only`)일 때만이다."""
+    if fridge_only:
+        return fast_fridge_only_system_prompt(candidates_shown, candidates_only)
+    return fast_default_system_prompt(candidates_shown, candidates_only)
 
 
 def _run_fast_structured_pipeline(

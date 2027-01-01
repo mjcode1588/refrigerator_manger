@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 use tokio::time::Instant;
 
 use crate::ai::dish_catalog::{
-    CATALOG_NOT_IN_LIST, CATALOG_TITLE_DESCRIPTION, CATALOG_TITLE_FIELD,
+    CATALOG_NOT_IN_LIST, CATALOG_TITLE_DESCRIPTION, CATALOG_TITLE_DESCRIPTION_STRICT,
+    CATALOG_TITLE_FIELD,
 };
 use crate::ai::schema::{AgentOutput, truncate_chars};
 use crate::config::Settings;
@@ -240,6 +241,12 @@ pub static OPENAI_RESPONSE_FORMAT: LazyLock<Value> = LazyLock::new(|| {
 /// 넣는다. 다른 키(`additionalProperties` 등)는 건드리지 않는다 — strict 형식의 규칙(모든 칸 필수,
 /// `additionalProperties: false`)이 그대로 지켜진다. `titles` 가 비었거나 메뉴 정의가 없으면 아무것도 하지 않는다.
 pub fn inject_catalog_title(schema: &mut Value, titles: &[&str]) {
+    inject_catalog_title_strict(schema, titles, false);
+}
+
+/// Phase 267 (워커 `inject_catalog_title` 의 `strict`): [`inject_catalog_title`] 와 같되, `strict`(후보만 고르게
+/// 하는 요청 — [`crate::ai::dish_catalog::candidates_only`])면 `후보에 없음` 값과 그 설명이 없다.
+pub fn inject_catalog_title_strict(schema: &mut Value, titles: &[&str], strict: bool) {
     if titles.is_empty() {
         return;
     }
@@ -250,12 +257,18 @@ pub fn inject_catalog_title(schema: &mut Value, titles: &[&str]) {
         return;
     };
     let mut choices: Vec<&str> = titles.to_vec();
-    choices.push(CATALOG_NOT_IN_LIST);
+    if !strict {
+        choices.push(CATALOG_NOT_IN_LIST);
+    }
     let mut properties = Map::new();
     properties.insert(
         CATALOG_TITLE_FIELD.into(),
         json!({
-            "description": CATALOG_TITLE_DESCRIPTION,
+            "description": if strict {
+                CATALOG_TITLE_DESCRIPTION_STRICT
+            } else {
+                CATALOG_TITLE_DESCRIPTION
+            },
             "enum": choices,
             "title": "Catalog Title",
             "type": "string",
@@ -283,9 +296,14 @@ pub fn inject_catalog_title(schema: &mut Value, titles: &[&str]) {
 /// Phase 257 (워커 `menu_agent.openai_response_format_for`): 이 요청의 OpenAI 응답 형식. 후보 제목이 있으면
 /// 메뉴 맨 앞에 `catalog_title` 을 넣고, 없으면 고정 형식 그대로다.
 pub fn openai_response_format_for(titles: &[&str]) -> Value {
+    openai_response_format_for_strict(titles, false)
+}
+
+/// Phase 267: [`openai_response_format_for`] + `strict`(그 칸에 `후보에 없음` 값을 넣지 않는다).
+pub fn openai_response_format_for_strict(titles: &[&str], strict: bool) -> Value {
     let mut format = OPENAI_RESPONSE_FORMAT.clone();
     if let Some(schema) = format.pointer_mut("/json_schema/schema") {
-        inject_catalog_title(schema, titles);
+        inject_catalog_title_strict(schema, titles, strict);
     }
     format
 }
@@ -717,11 +735,16 @@ pub static MENU_OUTPUT_GEMINI_SCHEMA: LazyLock<Value> =
 /// 있으면 Pydantic 스키마의 메뉴 맨 앞에 `catalog_title` 을 넣은 뒤 같은 변환([`to_gemini_schema`])을 거친다
 /// (`enum`·`description`·`required` 는 변환에서 남고 `title` 은 빠진다). 없으면 고정 형식 그대로다.
 pub fn gemini_response_schema_for(titles: &[&str]) -> Value {
+    gemini_response_schema_for_strict(titles, false)
+}
+
+/// Phase 267: [`gemini_response_schema_for`] + `strict`(그 칸에 `후보에 없음` 값을 넣지 않는다).
+pub fn gemini_response_schema_for_strict(titles: &[&str], strict: bool) -> Value {
     if titles.is_empty() {
         return MENU_OUTPUT_GEMINI_SCHEMA.clone();
     }
     let mut raw = MENU_OUTPUT_PYDANTIC_SCHEMA.clone();
-    inject_catalog_title(&mut raw, titles);
+    inject_catalog_title_strict(&mut raw, titles, strict);
     let mut schema = to_gemini_schema(&raw);
     // Phase 257: 메뉴 하나의 칸 순서를 적는다(`propertyOrdering` — Gemini REST `Schema` 의 문서에 있는 칸).
     // 예전 모델은 칸을 글자 순서로 내기도 해서, 적지 않으면 `catalog_title`(고르기)이 제목·재료보다 뒤에
@@ -754,9 +777,14 @@ pub struct CatalogSchemas {
 impl CatalogSchemas {
     /// 후보 제목이 비면 `None`(고정 형식을 쓴다).
     pub fn for_titles(titles: &[&str]) -> Option<Self> {
+        Self::for_titles_strict(titles, false)
+    }
+
+    /// Phase 267: [`Self::for_titles`] + `strict`(후보만 고르게 하는 요청 — 그 칸에 `후보에 없음` 값이 없다).
+    pub fn for_titles_strict(titles: &[&str], strict: bool) -> Option<Self> {
         (!titles.is_empty()).then(|| CatalogSchemas {
-            openai: openai_response_format_for(titles),
-            gemini: gemini_response_schema_for(titles),
+            openai: openai_response_format_for_strict(titles, strict),
+            gemini: gemini_response_schema_for_strict(titles, strict),
         })
     }
 }

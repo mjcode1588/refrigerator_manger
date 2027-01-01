@@ -35,6 +35,9 @@ from app.services.ai_quota import (
 from app.services.gemini_client import GeminiError, GeminiResult
 from app.worker import TOKEN_HEADER, WORKER_PATH, create_app
 
+# Phase 267: 이 파일의 장면(쓸 메뉴가 하나 남음)은 목록의 후보로 채우기 전의 동작을 본다
+pytestmark = pytest.mark.usefixtures("no_partial_fill")
+
 TOKEN = "worker-token-for-tests-0123456789abcdef"
 HEADERS = {TOKEN_HEADER: TOKEN}
 
@@ -290,8 +293,13 @@ def test_graph_compiles_with_route_node_and_without_a_price_node() -> None:
     final = compiled.invoke(_state())
     assert rec.tiers == ["lite"]
     # lite: 웹 검색 없는 규칙. 할 일 문장·시스템 프롬프트에 가격 이야기가 없다
-    assert (menu_agent.CANDIDATE_TASK_SENTENCE in rec.prompts[0]) or (
-        menu_agent.TASK_SENTENCE_DEFAULT in rec.prompts[0]
+    assert any(
+        task in rec.prompts[0]
+        for task in (
+            menu_agent.CANDIDATE_TASK_SENTENCE,
+            menu_agent.CANDIDATE_TASK_SENTENCE_STRICT,  # Phase 267: 후보만 고르게 하는 요청
+            menu_agent.TASK_SENTENCE_DEFAULT,
+        )
     )
     for text in (rec.prompts[0], menu_agent.tier_system_prompt(False),
                  menu_agent.tier_system_prompt(True)):

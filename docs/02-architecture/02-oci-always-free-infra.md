@@ -98,7 +98,7 @@ flowchart LR
    - **OOM 우선순위 (Phase 106)**: 한도와 별개로 VM 전체 메모리가 모자라면 커널 OOM killer 가 가장 큰 프로세스를 고르는데, 1GB VM 에서는 Postgres 가 먼저 죽을 수 있습니다. `postgres`에 `oom_score_adj: -900`(거의 마지막 대상), 다시 띄우면 되는 `ai-worker`·`ampere-watcher`에 `oom_score_adj: 500`(먼저 정리 대상)을 둡니다. `api`·`caddy`는 기본값(0)입니다. Postgres 메모리 설정 자체는 바꾸지 않았습니다.
    - **컨테이너 로그 (Phase 57)**: 모든 서비스에 Docker 로그 크기 제한을 둡니다 — `api`·`caddy`·`postgres`·`ai-worker` `10MB × 3개`, `ampere-watcher` `5MB × 2개`(최대 약 125MB).
    - 워커가 한도를 넘으면 워커 컨테이너만 OOM 종료되고 `restart: unless-stopped`로 재기동되며, 그동안 Rust API는 `fast` 파이프라인으로 폴백해 서비스가 유지됩니다(`api`는 워커에 `depends_on`하지 않음). 스왑(2GB) 사용이 잦으면 워커를 끄거나 `A1.Flex`(6GB 이상)로 이전한 뒤 켜는 것을 권장합니다.
-   - **워커 환경 변수 (Phase 106)**: 워커는 `server/.env` 전체(`env_file`)를 받지 않고, 워커 코드가 실제로 읽는 설정 39개만 `environment:`로 받습니다(`APP_ENV`, `PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_MAX_*`, OpenAI·Gemini 키·모델·한도, `AI_*` 추천·라우팅 설정, `YOUTUBE_*` — `DAISO_MCP_*` 3개는 Phase 264에서 제거, 목록은 [백엔드 가이드 9.1](../04-guides/01-backend-setup.md)). 값은 Compose 보간 `${KEY-기본값}`으로 같은 `server/.env`에서 읽으므로 `.env` 작성법은 그대로입니다. `JWT_SECRET_KEY`·`DATABASE_URL`·`FAMILY_REGISTRATION_CODE`·`INBOX_READ_KEY` 등은 워커 컨테이너에 들어가지 않습니다.
+   - **워커 환경 변수 (Phase 106)**: 워커는 `server/.env` 전체(`env_file`)를 받지 않고, 워커 코드가 실제로 읽는 설정 40개만 `environment:`로 받습니다(`APP_ENV`, `PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_MAX_*`, OpenAI·Gemini 키·모델·한도, `AI_*` 추천·라우팅 설정, `YOUTUBE_*` — `DAISO_MCP_*` 3개는 Phase 264에서 제거, 목록은 [백엔드 가이드 9.1](../04-guides/01-backend-setup.md)). 값은 Compose 보간 `${KEY-기본값}`으로 같은 `server/.env`에서 읽으므로 `.env` 작성법은 그대로입니다. `JWT_SECRET_KEY`·`DATABASE_URL`·`FAMILY_REGISTRATION_CODE`·`INBOX_READ_KEY` 등은 워커 컨테이너에 들어가지 않습니다.
    - 워커 포트(`8100`)는 호스트·외부에 공개하지 않고 Compose 내부 네트워크에서만 `api`가 호출하므로 Security List 변경은 필요 없습니다. 추가 OCI 리소스·과금도 없습니다.
 
 ---

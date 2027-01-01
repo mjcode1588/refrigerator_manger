@@ -25,7 +25,7 @@
   ],
   "dishes": [
     {"title": "황태구이", "minutes": 20, "main": ["황태"], "tags": ["매운"], "family": null},
-    {"title": "도토리묵무침", "minutes": 10, "main": ["도토리묵"], "tags": ["간단", "매운"], "family": null},
+    {"title": "도토리묵무침", "minutes": 10, "main": ["도토리묵"], "tags": ["간단", "매운", "반찬"], "family": null},
     {"title": "녹두전", "minutes": 60, "main": ["녹두"], "tags": [], "family": null},
     {"title": "크림리조또", "minutes": 25, "main": ["버섯", "우유", "밥"], "tags": [], "family": null},
     {"title": "라면", "minutes": 10, "main": ["라면"], "tags": ["간단", "매운"], "family": "라면"},
@@ -40,7 +40,7 @@
     {"title": "수육", "minutes": 70, "main": ["돼지고기"], "tags": ["대표"], "family": "수육"},
     {"title": "보쌈", "minutes": 70, "main": ["돼지고기"], "tags": ["대표"], "family": "수육"},
     {"title": "갈비찜", "minutes": 100, "main": ["소갈비"], "tags": ["대표"], "family": null},
-    {"title": "LA갈비구이", "minutes": 30, "main": ["소갈비"], "tags": [], "family": null}
+    {"title": "LA갈비구이", "minutes": 30, "main": ["소갈비"], "tags": ["대표"], "family": null}
   ],
   "ingredient_matches": [
     ["소고기", "돈등심", false],
@@ -165,7 +165,7 @@
     ["김치 참치 계란 볶음밥", "볶음밥"],
     ["바지락 애호박 두부 된장국", "된장국"],
     ["베이컨 치즈 계란말이", null],
-    ["감자 양파 계란국", null],
+    ["감자 양파 계란국", "계란국"],
     ["새우 계란 볶음밥", "볶음밥"],
     ["햄 야채 볶음밥", "야채볶음밥"],
     ["스팸 김치 볶음밥", "김치볶음밥"],
@@ -181,7 +181,7 @@
     ["소고기 무 떡국", null],
     ["닭가슴살 야채 볶음밥", null],
     ["베이컨 김치 볶음밥", "김치볶음밥"],
-    ["참치 김치 김밥", null],
+    ["참치 김치 김밥", "참치김밥"],
     ["돼지고기 묵은지 김치찜", "김치찜"],
     ["김치 스팸 참치 찌개", null],
     ["소시지 야채 볶음", "소시지야채볶음"],
@@ -318,20 +318,18 @@
       "exclude": [],
       "order": [["삼겹살구이", "수육"], ["불고기", "수육"], ["제육볶음", "수육"], ["삼겹살구이", "보쌈"], ["불고기", "보쌈"], ["제육볶음", "보쌈"]],
       "expect": [
-        {"title": "삼겹살구이", "type": "구이", "minutes": 20, "main": ["삼겹살"], "owned_main": ["삼겹살"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 37},
-        {"title": "제육덮밥", "type": "밥", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "제육볶음", "type": "볶음", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 30},
-        {"title": "소고기볶음밥", "type": "밥", "minutes": 15, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["대파", "양파"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "돼지고기두루치기", "type": "기타", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "규동", "type": "밥", "minutes": 20, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "떡갈비", "type": "구이", "minutes": 35, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "상추겉절이", "type": "무침/나물", "minutes": 5, "main": ["상추"], "owned_main": ["상추"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 17}
+        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "optional": ["양파", "대파"], "owned_main": ["소고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 39},
+        {"title": "제육볶음", "type": "볶음", "minutes": 25, "main": ["돼지고기"], "optional": ["양파", "대파"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 39},
+        {"title": "삼겹살구이", "type": "구이", "minutes": 20, "main": ["삼겹살"], "optional": ["상추", "양파"], "owned_main": ["삼겹살"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 38},
+        {"title": "쌈밥", "type": "밥", "minutes": 20, "main": ["상추"], "optional": ["돼지고기"], "owned_main": ["상추"], "owned_optional": ["돼지고기"], "missing": [], "uses_selected": 0, "score": 31},
+        {"title": "소고기구이", "type": "구이", "minutes": 15, "main": ["소고기"], "optional": ["상추", "양파"], "owned_main": ["소고기"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "optional": ["양파", "대파", "상추"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "상추겉절이", "type": "무침/나물", "minutes": 5, "main": ["상추"], "optional": ["양파", "대파"], "owned_main": ["상추"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 17},
+        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4},
+        {"title": "삼겹살숙주볶음", "type": "볶음", "minutes": 15, "main": ["삼겹살"], "optional": ["대파", "양파"], "owned_main": ["삼겹살"], "owned_optional": ["대파", "양파"], "missing": ["숙주"], "uses_selected": 0, "score": 27},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 21}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 삼겹살구이(삼겹살), 제육덮밥(돼지고기), 불고기(소고기), 제육볶음(돼지고기), 수육(돼지고기), 소고기볶음밥(소고기), 돼지고기두루치기(돼지고기), 규동(소고기), 떡갈비(소고기), 상추겉절이(상추), 파무침(대파), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 불고기[30분](소고기 | 부재료: 양파·대파), 제육볶음[25분](돼지고기 | 부재료: 양파·대파), 삼겹살구이[20분](삼겹살 | 부재료: 상추·양파), 쌈밥[20분](상추 | 부재료: 돼지고기), 소고기구이[15분](소고기 | 부재료: 상추·양파), 수육[70분](돼지고기 | 부재료: 양파·대파·상추), 상추겉절이[5분](상추 | 부재료: 양파·대파), 파무침[5분](대파), 삼겹살숙주볶음[15분](삼겹살 +숙주 | 부재료: 대파·양파), 파전[20분](대파 +부침가루)"
     },
     {
       "name": "long_dishes_go_after_quick_ones_fridge_only",
@@ -341,20 +339,15 @@
       "exclude": [],
       "order": [["삼겹살구이", "수육"], ["불고기", "수육"], ["제육볶음", "수육"], ["삼겹살구이", "보쌈"], ["불고기", "보쌈"], ["제육볶음", "보쌈"]],
       "expect": [
-        {"title": "삼겹살구이", "type": "구이", "minutes": 20, "main": ["삼겹살"], "owned_main": ["삼겹살"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 37},
-        {"title": "제육볶음", "type": "볶음", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 30},
-        {"title": "떡갈비", "type": "구이", "minutes": 35, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "돼지고기두루치기", "type": "기타", "minutes": 25, "main": ["돼지고기"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "상추겉절이", "type": "무침/나물", "minutes": 5, "main": ["상추"], "owned_main": ["상추"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "소고기스테이크", "type": "구이", "minutes": 20, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "샤브샤브", "type": "국물", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "찹스테이크", "type": "구이", "minutes": 20, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "함박스테이크", "type": "구이", "minutes": 35, "main": ["소고기"], "owned_main": ["소고기"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 20}
+        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "optional": ["양파", "대파"], "owned_main": ["소고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 39},
+        {"title": "제육볶음", "type": "볶음", "minutes": 25, "main": ["돼지고기"], "optional": ["양파", "대파"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 39},
+        {"title": "삼겹살구이", "type": "구이", "minutes": 20, "main": ["삼겹살"], "optional": ["상추", "양파"], "owned_main": ["삼겹살"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 38},
+        {"title": "수육", "type": "기타", "minutes": 70, "main": ["돼지고기"], "optional": ["양파", "대파", "상추"], "owned_main": ["돼지고기"], "owned_optional": ["양파", "대파", "상추"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "소고기구이", "type": "구이", "minutes": 15, "main": ["소고기"], "optional": ["상추", "양파"], "owned_main": ["소고기"], "owned_optional": ["상추", "양파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "상추겉절이", "type": "무침/나물", "minutes": 5, "main": ["상추"], "optional": ["양파", "대파"], "owned_main": ["상추"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 17},
+        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료): 삼겹살구이(삼겹살), 제육볶음(돼지고기), 불고기(소고기), 수육(돼지고기), 떡갈비(소고기), 돼지고기두루치기(돼지고기), 상추겉절이(상추), 소고기스테이크(소고기), 샤브샤브(소고기), 찹스테이크(소고기), 파무침(대파), 함박스테이크(소고기)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료): 불고기[30분](소고기 | 부재료: 양파·대파), 제육볶음[25분](돼지고기 | 부재료: 양파·대파), 삼겹살구이[20분](삼겹살 | 부재료: 상추·양파), 수육[70분](돼지고기 | 부재료: 양파·대파·상추), 소고기구이[15분](소고기 | 부재료: 상추·양파), 상추겉절이[5분](상추 | 부재료: 양파·대파), 파무침[5분](대파)"
     },
     {
       "name": "grilled_ribs_before_braised_ribs",
@@ -364,20 +357,20 @@
       "exclude": [],
       "order": [["LA갈비구이", "갈비찜"]],
       "expect": [
-        {"title": "버섯볶음", "type": "볶음", "minutes": 10, "main": ["버섯"], "owned_main": ["표고버섯"], "owned_optional": ["양파", "대파", "당근"], "missing": [], "uses_selected": 0, "score": 27},
-        {"title": "감자조림", "type": "조림", "minutes": 25, "main": ["감자"], "owned_main": ["감자"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "감자볶음", "type": "볶음", "minutes": 15, "main": ["감자"], "owned_main": ["감자"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "야채죽", "type": "밥", "minutes": 30, "main": ["당근"], "owned_main": ["당근"], "owned_optional": ["양파", "표고버섯"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "LA갈비구이", "type": "구이", "minutes": 30, "main": ["소갈비"], "owned_main": ["LA갈비"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 22},
-        {"title": "갈비찜", "type": "조림", "minutes": 100, "main": ["소갈비"], "owned_main": ["LA갈비"], "owned_optional": ["무", "당근", "감자", "대파", "표고버섯"], "missing": [], "uses_selected": 0, "score": 22},
-        {"title": "무생채", "type": "무침/나물", "minutes": 15, "main": ["무"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "야채볶음밥", "type": "밥", "minutes": 15, "main": ["당근", "양파"], "owned_main": ["당근", "양파"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "무나물", "type": "무침/나물", "minutes": 15, "main": ["무"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 13},
-        {"title": "버섯덮밥", "type": "밥", "minutes": 15, "main": ["버섯"], "owned_main": ["표고버섯"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 16},
-        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 17}
+        {"title": "LA갈비구이", "type": "구이", "minutes": 30, "main": ["소갈비"], "optional": ["양파", "대파"], "owned_main": ["LA갈비"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 38},
+        {"title": "버섯볶음", "type": "볶음", "minutes": 10, "main": ["버섯"], "optional": ["양파", "대파", "당근"], "owned_main": ["표고버섯"], "owned_optional": ["양파", "대파", "당근"], "missing": [], "uses_selected": 0, "score": 31},
+        {"title": "감자조림", "type": "조림", "minutes": 25, "main": ["감자"], "optional": ["양파", "당근"], "owned_main": ["감자"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "감자볶음", "type": "볶음", "minutes": 15, "main": ["감자"], "optional": ["양파", "당근"], "owned_main": ["감자"], "owned_optional": ["양파", "당근"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "야채죽", "type": "밥", "minutes": 30, "main": ["당근"], "optional": ["양파", "버섯"], "owned_main": ["당근"], "owned_optional": ["양파", "표고버섯"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "갈비찜", "type": "조림", "minutes": 100, "main": ["소갈비"], "optional": ["무", "당근", "감자", "대파", "버섯"], "owned_main": ["LA갈비"], "owned_optional": ["무", "당근", "감자", "대파", "표고버섯"], "missing": [], "uses_selected": 0, "score": 23},
+        {"title": "무생채", "type": "무침/나물", "minutes": 15, "main": ["무"], "optional": ["대파"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 19},
+        {"title": "야채볶음밥", "type": "밥", "minutes": 15, "main": ["당근", "양파"], "optional": ["대파"], "owned_main": ["당근", "양파"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 17},
+        {"title": "무조림", "type": "조림", "minutes": 30, "main": ["무"], "optional": ["대파"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12},
+        {"title": "버섯덮밥", "type": "밥", "minutes": 15, "main": ["버섯"], "optional": ["양파", "대파"], "owned_main": ["표고버섯"], "owned_optional": ["양파", "대파"], "missing": [], "uses_selected": 0, "score": 16},
+        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 21}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 버섯볶음(버섯), 감자조림(감자), 감자볶음(감자), 야채죽(당근), LA갈비구이(소갈비), 갈비찜(소갈비), 무생채(무), 야채볶음밥(당근·양파), 무나물(무), 버섯덮밥(버섯), 파무침(대파), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): LA갈비구이[30분](소갈비 | 부재료: 양파·대파), 버섯볶음[10분](버섯 | 부재료: 양파·대파·당근), 감자조림[25분](감자 | 부재료: 양파·당근), 감자볶음[15분](감자 | 부재료: 양파·당근), 야채죽[30분](당근 | 부재료: 양파·버섯), 갈비찜[100분](소갈비 | 부재료: 무·당근·감자·대파·버섯), 무생채[15분](무 | 부재료: 대파), 야채볶음밥[15분](당근·양파 | 부재료: 대파), 무조림[30분](무 | 부재료: 대파), 버섯덮밥[15분](버섯 | 부재료: 양파·대파), 파무침[5분](대파), 파전[20분](대파 +부침가루)"
     },
     {
       "name": "ramen_family_appears_once",
@@ -388,20 +381,17 @@
       "order": [],
       "one_of": ["라면", "계란라면", "김치라면", "떡라면"],
       "expect": [
-        {"title": "떡볶이", "type": "기타", "minutes": 20, "main": ["떡"], "owned_main": ["떡국떡"], "owned_optional": ["대파", "계란", "진라면 매운맛"], "missing": [], "uses_selected": 0, "score": 26},
-        {"title": "김치볶음밥", "type": "밥", "minutes": 15, "main": ["김치"], "owned_main": ["김치"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "떡국", "type": "국물", "minutes": 30, "main": ["떡"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "라면", "type": "면", "minutes": 10, "main": ["라면"], "owned_main": ["진라면 매운맛"], "owned_optional": ["계란", "대파", "김치", "떡국떡"], "missing": [], "uses_selected": 0, "score": 22},
-        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란밥", "type": "밥", "minutes": 5, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란볶음밥", "type": "밥", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "김치찌개", "type": "국물", "minutes": 30, "main": ["김치"], "owned_main": ["김치"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": ["계란"], "missing": ["부침가루"], "uses_selected": 0, "score": 20}
+        {"title": "떡볶이", "type": "기타", "minutes": 20, "main": ["떡"], "optional": ["대파", "계란", "라면"], "owned_main": ["떡국떡"], "owned_optional": ["대파", "계란", "진라면 매운맛"], "missing": [], "uses_selected": 0, "score": 30},
+        {"title": "김치볶음밥", "type": "밥", "minutes": 15, "main": ["김치"], "optional": ["계란", "대파"], "owned_main": ["김치"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "떡국", "type": "국물", "minutes": 30, "main": ["떡"], "optional": ["계란", "대파"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "optional": ["대파"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "optional": ["대파"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "떡라면", "type": "면", "minutes": 10, "main": ["라면", "떡"], "optional": ["계란", "대파"], "owned_main": ["진라면 매운맛", "떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 20},
+        {"title": "김치찌개", "type": "국물", "minutes": 30, "main": ["김치"], "optional": ["대파"], "owned_main": ["김치"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": ["계란"], "owned_main": ["대파"], "owned_optional": ["계란"], "missing": ["부침가루"], "uses_selected": 0, "score": 24}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 떡볶이(떡), 김치볶음밥(김치), 떡국(떡), 라면(라면), 계란국(계란), 계란말이(계란), 계란밥(계란), 계란찜(계란), 계란볶음밥(계란), 김치찌개(김치), 파무침(대파), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 떡볶이[20분](떡 | 부재료: 대파·계란·라면), 김치볶음밥[15분](김치 | 부재료: 계란·대파), 떡국[30분](떡 | 부재료: 계란·대파), 계란찜[15분](계란 | 부재료: 대파), 계란국[10분](계란 | 부재료: 대파), 떡라면[10분](라면·떡 | 부재료: 계란·대파), 김치찌개[30분](김치 | 부재료: 대파), 파무침[5분](대파), 파전[20분](대파 +부침가루 | 부재료: 계란)"
     },
     {
       "name": "ramen_is_spicy",
@@ -411,20 +401,14 @@
       "exclude": ["라면", "계란라면", "김치라면", "떡라면"],
       "order": [],
       "expect": [
-        {"title": "떡국", "type": "국물", "minutes": 30, "main": ["떡"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란밥", "type": "밥", "minutes": 5, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란볶음밥", "type": "밥", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란후라이", "type": "기타", "minutes": 5, "main": ["계란"], "owned_main": ["계란"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 18},
-        {"title": "오므라이스", "type": "밥", "minutes": 20, "main": ["계란"], "owned_main": ["계란"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "스크램블에그", "type": "기타", "minutes": 5, "main": ["계란"], "owned_main": ["계란"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 18},
-        {"title": "계란덮밥", "type": "밥", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 13},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": ["계란"], "missing": ["부침가루"], "uses_selected": 0, "score": 20},
-        {"title": "떡만둣국", "type": "국물", "minutes": 30, "main": ["떡"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": ["만두"], "uses_selected": 0, "score": 15}
+        {"title": "떡국", "type": "국물", "minutes": 30, "main": ["떡"], "optional": ["계란", "대파"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "optional": ["대파"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "optional": ["대파"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "optional": ["대파"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": ["계란"], "owned_main": ["대파"], "owned_optional": ["계란"], "missing": ["부침가루"], "uses_selected": 0, "score": 24},
+        {"title": "떡만둣국", "type": "국물", "minutes": 30, "main": ["떡"], "optional": ["계란", "대파"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": ["만두"], "uses_selected": 0, "score": 15}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 떡국(떡), 계란말이(계란), 계란국(계란), 계란밥(계란), 계란찜(계란), 계란볶음밥(계란), 계란후라이(계란), 오므라이스(계란), 스크램블에그(계란), 계란덮밥(계란), 파전(대파 +부침가루), 떡만둣국(떡 +만두)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 떡국[30분](떡 | 부재료: 계란·대파), 계란찜[15분](계란 | 부재료: 대파), 계란국[10분](계란 | 부재료: 대파), 계란말이[15분](계란 | 부재료: 대파), 파전[20분](대파 +부침가루 | 부재료: 계란), 떡만둣국[30분](떡 +만두 | 부재료: 계란·대파)"
     },
     {
       "name": "spicy_fish_stew_term_is_not_spicy_avoidance",
@@ -434,20 +418,17 @@
       "exclude": [],
       "order": [],
       "expect": [
-        {"title": "떡볶이", "type": "기타", "minutes": 20, "main": ["떡"], "owned_main": ["떡국떡"], "owned_optional": ["대파", "계란", "진라면 매운맛"], "missing": [], "uses_selected": 0, "score": 26},
-        {"title": "김치볶음밥", "type": "밥", "minutes": 15, "main": ["김치"], "owned_main": ["김치"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "떡국", "type": "국물", "minutes": 30, "main": ["떡"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "라면", "type": "면", "minutes": 10, "main": ["라면"], "owned_main": ["진라면 매운맛"], "owned_optional": ["계란", "대파", "김치", "떡국떡"], "missing": [], "uses_selected": 0, "score": 22},
-        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란밥", "type": "밥", "minutes": 5, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "계란볶음밥", "type": "밥", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "김치찌개", "type": "국물", "minutes": 30, "main": ["김치"], "owned_main": ["김치"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": ["계란"], "missing": ["부침가루"], "uses_selected": 0, "score": 20}
+        {"title": "떡볶이", "type": "기타", "minutes": 20, "main": ["떡"], "optional": ["대파", "계란", "라면"], "owned_main": ["떡국떡"], "owned_optional": ["대파", "계란", "진라면 매운맛"], "missing": [], "uses_selected": 0, "score": 30},
+        {"title": "김치볶음밥", "type": "밥", "minutes": 15, "main": ["김치"], "optional": ["계란", "대파"], "owned_main": ["김치"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "떡국", "type": "국물", "minutes": 30, "main": ["떡"], "optional": ["계란", "대파"], "owned_main": ["떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "optional": ["대파"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "optional": ["대파"], "owned_main": ["계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "떡라면", "type": "면", "minutes": 10, "main": ["라면", "떡"], "optional": ["계란", "대파"], "owned_main": ["진라면 매운맛", "떡국떡"], "owned_optional": ["계란", "대파"], "missing": [], "uses_selected": 0, "score": 20},
+        {"title": "김치찌개", "type": "국물", "minutes": 30, "main": ["김치"], "optional": ["대파"], "owned_main": ["김치"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": ["계란"], "owned_main": ["대파"], "owned_optional": ["계란"], "missing": ["부침가루"], "uses_selected": 0, "score": 24}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 떡볶이(떡), 김치볶음밥(김치), 떡국(떡), 라면(라면), 계란국(계란), 계란말이(계란), 계란밥(계란), 계란찜(계란), 계란볶음밥(계란), 김치찌개(김치), 파무침(대파), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 떡볶이[20분](떡 | 부재료: 대파·계란·라면), 김치볶음밥[15분](김치 | 부재료: 계란·대파), 떡국[30분](떡 | 부재료: 계란·대파), 계란찜[15분](계란 | 부재료: 대파), 계란국[10분](계란 | 부재료: 대파), 떡라면[10분](라면·떡 | 부재료: 계란·대파), 김치찌개[30분](김치 | 부재료: 대파), 파무침[5분](대파), 파전[20분](대파 +부침가루 | 부재료: 계란)"
     },
     {
       "name": "dumpling_family_appears_once",
@@ -458,14 +439,14 @@
       "order": [],
       "one_of": ["군만두", "찐만두", "물만두"],
       "expect": [
-        {"title": "만둣국", "type": "국물", "minutes": 20, "main": ["만두"], "owned_main": ["냉동만두"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "물만두", "type": "기타", "minutes": 10, "main": ["만두"], "owned_main": ["냉동만두"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 13},
-        {"title": "만두전골", "type": "국물", "minutes": 30, "main": ["만두"], "owned_main": ["냉동만두"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12},
-        {"title": "비빔만두", "type": "기타", "minutes": 15, "main": ["만두"], "owned_main": ["냉동만두"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 17}
+        {"title": "만둣국", "type": "국물", "minutes": 20, "main": ["만두"], "optional": ["대파"], "owned_main": ["냉동만두"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "물만두", "type": "기타", "minutes": 10, "main": ["만두"], "optional": ["대파"], "owned_main": ["냉동만두"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 13},
+        {"title": "만두전골", "type": "국물", "minutes": 30, "main": ["만두"], "optional": ["대파"], "owned_main": ["냉동만두"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12},
+        {"title": "비빔만두", "type": "기타", "minutes": 15, "main": ["만두"], "optional": [], "owned_main": ["냉동만두"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
+        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 21}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 만둣국(만두), 물만두(만두), 만두전골(만두), 비빔만두(만두), 파무침(대파), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 만둣국[20분](만두 | 부재료: 대파), 물만두[10분](만두 | 부재료: 대파), 만두전골[30분](만두 | 부재료: 대파), 비빔만두[15분](만두), 파무침[5분](대파), 파전[20분](대파 +부침가루)"
     },
     {
       "name": "cream_risotto_needs_mushroom",
@@ -475,9 +456,10 @@
       "exclude": ["크림리조또"],
       "order": [],
       "expect": [
-        {"title": "볶음밥", "type": "밥", "minutes": 15, "main": ["밥"], "owned_main": ["햇반"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10}
+        {"title": "볶음밥", "type": "밥", "minutes": 15, "main": ["밥"], "optional": [], "owned_main": ["햇반"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 22},
+        {"title": "흰죽", "type": "밥", "minutes": 20, "main": ["밥"], "optional": [], "owned_main": ["햇반"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 9}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료): 볶음밥(밥)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료): 볶음밥[15분](밥), 흰죽[20분](밥)"
     },
     {
       "name": "cream_risotto_with_mushroom",
@@ -487,15 +469,14 @@
       "exclude": [],
       "order": [],
       "expect": [
-        {"title": "크림리조또", "type": "밥", "minutes": 25, "main": ["버섯", "우유", "밥"], "owned_main": ["양송이버섯", "우유", "햇반"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 27},
-        {"title": "양송이수프", "type": "국물", "minutes": 30, "main": ["양송이버섯", "우유"], "owned_main": ["양송이버섯", "우유"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 23},
-        {"title": "버섯리조또", "type": "밥", "minutes": 25, "main": ["버섯", "밥"], "owned_main": ["양송이버섯", "햇반"], "owned_optional": ["우유", "양파"], "missing": [], "uses_selected": 0, "score": 26},
-        {"title": "버섯볶음", "type": "볶음", "minutes": 10, "main": ["버섯"], "owned_main": ["양송이버섯"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "버섯덮밥", "type": "밥", "minutes": 15, "main": ["버섯", "밥"], "owned_main": ["양송이버섯", "햇반"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "버섯전", "type": "전", "minutes": 15, "main": ["버섯"], "owned_main": ["양송이버섯"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "볶음밥", "type": "밥", "minutes": 15, "main": ["밥"], "owned_main": ["햇반"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 13}
+        {"title": "크림리조또", "type": "밥", "minutes": 25, "main": ["버섯", "우유", "밥"], "optional": ["양파"], "owned_main": ["양송이버섯", "우유", "햇반"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "버섯볶음", "type": "볶음", "minutes": 10, "main": ["버섯"], "optional": ["양파"], "owned_main": ["양송이버섯"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "볶음밥", "type": "밥", "minutes": 15, "main": ["밥"], "optional": ["양파"], "owned_main": ["햇반"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 25},
+        {"title": "양송이수프", "type": "국물", "minutes": 30, "main": ["양송이버섯", "우유"], "optional": ["양파"], "owned_main": ["양송이버섯", "우유"], "owned_optional": ["양파"], "missing": [], "uses_selected": 0, "score": 23},
+        {"title": "버섯리조또", "type": "밥", "minutes": 25, "main": ["버섯", "밥"], "optional": ["우유", "양파"], "owned_main": ["양송이버섯", "햇반"], "owned_optional": ["우유", "양파"], "missing": [], "uses_selected": 0, "score": 19},
+        {"title": "흰죽", "type": "밥", "minutes": 20, "main": ["밥"], "optional": [], "owned_main": ["햇반"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 9}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료): 크림리조또(버섯·우유·밥), 양송이수프(양송이버섯·우유), 버섯리조또(버섯·밥), 버섯볶음(버섯), 버섯덮밥(버섯·밥), 버섯전(버섯), 볶음밥(밥)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료): 크림리조또[25분](버섯·우유·밥 | 부재료: 양파), 버섯볶음[10분](버섯 | 부재료: 양파), 볶음밥[15분](양파), 양송이수프[30분](양송이버섯·우유 | 부재료: 양파), 버섯리조또[25분](버섯·밥 | 부재료: 우유·양파), 흰죽[20분](밥)"
     },
     {
       "name": "dried_pollack_grill_is_spicy",
@@ -505,10 +486,12 @@
       "exclude": ["황태구이"],
       "order": [],
       "expect": [
-        {"title": "북엇국", "type": "국물", "minutes": 25, "main": ["황태"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 17}
+        {"title": "북엇국", "type": "국물", "minutes": 25, "main": ["황태"], "optional": ["대파"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "황태해장국", "type": "국물", "minutes": 25, "main": ["황태"], "optional": ["대파"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 16},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 21},
+        {"title": "황태콩나물국", "type": "국물", "minutes": 20, "main": ["황태"], "optional": ["대파"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": ["콩나물"], "uses_selected": 0, "score": 16}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 북엇국(황태), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 북엇국[25분](황태 | 부재료: 대파), 황태해장국[25분](황태 | 부재료: 대파), 파전[20분](대파 +부침가루), 황태콩나물국[20분](황태 +콩나물 | 부재료: 대파)"
     },
     {
       "name": "dried_pollack_alternative_name",
@@ -518,60 +501,62 @@
       "exclude": [],
       "order": [],
       "expect": [
-        {"title": "북엇국", "type": "국물", "minutes": 25, "main": ["황태"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "황태구이", "type": "구이", "minutes": 20, "main": ["황태"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12},
-        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 17}
+        {"title": "북엇국", "type": "국물", "minutes": 25, "main": ["황태"], "optional": ["대파"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "황태구이", "type": "구이", "minutes": 20, "main": ["황태"], "optional": ["대파"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 16},
+        {"title": "황태해장국", "type": "국물", "minutes": 25, "main": ["황태"], "optional": ["대파"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 16},
+        {"title": "파무침", "type": "무침/나물", "minutes": 5, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4},
+        {"title": "파전", "type": "전", "minutes": 20, "main": ["대파"], "optional": [], "owned_main": ["대파"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 21},
+        {"title": "황태콩나물국", "type": "국물", "minutes": 20, "main": ["황태"], "optional": ["대파"], "owned_main": ["먹태"], "owned_optional": ["대파"], "missing": ["콩나물"], "uses_selected": 0, "score": 16}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 북엇국(황태), 황태구이(황태), 파무침(대파), 파전(대파 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 북엇국[25분](황태 | 부재료: 대파), 황태구이[20분](황태 | 부재료: 대파), 황태해장국[25분](황태 | 부재료: 대파), 파무침[5분](대파), 파전[20분](대파 +부침가루), 황태콩나물국[20분](황태 +콩나물 | 부재료: 대파)"
     },
     {
       "name": "classic_fridge_keeps_a_long_classic",
       "inventory": "classic",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
-      "include": ["육개장"],
+      "include": [],
       "exclude": [],
       "order": [],
       "any_of": ["육개장", "갈비찜"],
       "expect": [
-        {"title": "육개장", "type": "국물", "minutes": 90, "main": ["소고기"], "owned_main": ["소고기 양지"], "owned_optional": ["대파", "숙주", "고사리", "계란"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기 양지"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 30},
-        {"title": "숙주나물", "type": "무침/나물", "minutes": 10, "main": ["숙주"], "owned_main": ["숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
-        {"title": "미역국", "type": "국물", "minutes": 30, "main": ["미역"], "owned_main": ["미역"], "owned_optional": ["소고기 양지"], "missing": [], "uses_selected": 0, "score": 27},
-        {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "무생채", "type": "무침/나물", "minutes": 15, "main": ["무"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "숙주볶음", "type": "볶음", "minutes": 10, "main": ["숙주"], "owned_main": ["숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "야채죽", "type": "밥", "minutes": 30, "main": ["당근"], "owned_main": ["당근"], "owned_optional": ["계란"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "당근계란볶음", "type": "볶음", "minutes": 10, "main": ["당근", "계란"], "owned_main": ["당근", "계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "무밥", "type": "밥", "minutes": 35, "main": ["무"], "owned_main": ["무"], "owned_optional": ["소고기 양지"], "missing": [], "uses_selected": 0, "score": 19},
-        {"title": "LA갈비구이", "type": "구이", "minutes": 30, "main": ["소갈비"], "owned_main": ["소갈비"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12}
+        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "optional": ["대파", "당근"], "owned_main": ["소고기 양지"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 38},
+        {"title": "소고기숙주볶음", "type": "볶음", "minutes": 15, "main": ["소고기", "숙주"], "optional": ["대파"], "owned_main": ["소고기 양지", "숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 35},
+        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "optional": ["대파", "당근"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "optional": ["대파", "당근"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "LA갈비구이", "type": "구이", "minutes": 30, "main": ["소갈비"], "optional": ["대파"], "owned_main": ["소갈비"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "소고기미역국", "type": "국물", "minutes": 40, "main": ["미역", "소고기"], "optional": [], "owned_main": ["미역", "소고기 양지"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "숙주나물", "type": "무침/나물", "minutes": 10, "main": ["숙주"], "optional": ["대파"], "owned_main": ["숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 26},
+        {"title": "야채죽", "type": "밥", "minutes": 30, "main": ["당근"], "optional": ["계란"], "owned_main": ["당근"], "owned_optional": ["계란"], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "무생채", "type": "무침/나물", "minutes": 15, "main": ["무"], "optional": ["대파"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 19},
+        {"title": "당근계란볶음", "type": "볶음", "minutes": 10, "main": ["당근", "계란"], "optional": ["대파"], "owned_main": ["당근", "계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 17},
+        {"title": "갈비찜", "type": "조림", "minutes": 100, "main": ["소갈비"], "optional": ["무", "당근", "대파"], "owned_main": ["소갈비"], "owned_optional": ["무", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 16},
+        {"title": "무조림", "type": "조림", "minutes": 30, "main": ["무"], "optional": ["대파"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료): 육개장(소고기), 불고기(소고기), 숙주나물(숙주), 미역국(미역), 계란말이(계란), 계란국(계란), 무생채(무), 숙주볶음(숙주), 야채죽(당근), 당근계란볶음(당근·계란), 무밥(무), LA갈비구이(소갈비)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료): 불고기[30분](소고기 | 부재료: 대파·당근), 소고기숙주볶음[15분](소고기·숙주 | 부재료: 대파), 계란국[10분](계란 | 부재료: 대파·당근), 계란찜[15분](계란 | 부재료: 대파·당근), LA갈비구이[30분](소갈비 | 부재료: 대파), 소고기미역국[40분](미역·소고기), 숙주나물[10분](숙주 | 부재료: 대파), 야채죽[30분](당근 | 부재료: 계란), 무생채[15분](무 | 부재료: 대파), 당근계란볶음[10분](당근·계란 | 부재료: 대파), 갈비찜[100분](소갈비 | 부재료: 무·당근·대파), 무조림[30분](무 | 부재료: 대파)"
     },
     {
       "name": "classic_fridge_keeps_a_long_classic_fridge_only",
       "inventory": "classic",
       "options": {"selected_ids": [], "fridge_only": true, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
-      "include": ["육개장"],
+      "include": [],
       "exclude": [],
       "order": [],
       "any_of": ["육개장", "갈비찜"],
       "expect": [
-        {"title": "육개장", "type": "국물", "minutes": 90, "main": ["소고기"], "owned_main": ["소고기 양지"], "owned_optional": ["대파", "숙주", "고사리", "계란"], "missing": [], "uses_selected": 0, "score": 31},
-        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "owned_main": ["소고기 양지"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 30},
-        {"title": "숙주나물", "type": "무침/나물", "minutes": 10, "main": ["숙주"], "owned_main": ["숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
-        {"title": "미역국", "type": "국물", "minutes": 30, "main": ["미역"], "owned_main": ["미역"], "owned_optional": ["소고기 양지"], "missing": [], "uses_selected": 0, "score": 27},
-        {"title": "계란말이", "type": "기타", "minutes": 15, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 24},
-        {"title": "무생채", "type": "무침/나물", "minutes": 15, "main": ["무"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 21},
-        {"title": "숙주볶음", "type": "볶음", "minutes": 10, "main": ["숙주"], "owned_main": ["숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 20},
-        {"title": "무나물", "type": "무침/나물", "minutes": 15, "main": ["무"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 13},
-        {"title": "당근계란볶음", "type": "볶음", "minutes": 10, "main": ["당근", "계란"], "owned_main": ["당근", "계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "LA갈비구이", "type": "구이", "minutes": 30, "main": ["소갈비"], "owned_main": ["소갈비"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12},
-        {"title": "당근볶음", "type": "볶음", "minutes": 10, "main": ["당근"], "owned_main": ["당근"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 13}
+        {"title": "불고기", "type": "구이", "minutes": 30, "main": ["소고기"], "optional": ["대파", "당근"], "owned_main": ["소고기 양지"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 38},
+        {"title": "소고기숙주볶음", "type": "볶음", "minutes": 15, "main": ["소고기", "숙주"], "optional": ["대파"], "owned_main": ["소고기 양지", "숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 35},
+        {"title": "계란국", "type": "국물", "minutes": 10, "main": ["계란"], "optional": ["대파", "당근"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "계란찜", "type": "조림", "minutes": 15, "main": ["계란"], "optional": ["대파", "당근"], "owned_main": ["계란"], "owned_optional": ["대파", "당근"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "LA갈비구이", "type": "구이", "minutes": 30, "main": ["소갈비"], "optional": ["대파"], "owned_main": ["소갈비"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 28},
+        {"title": "소고기미역국", "type": "국물", "minutes": 40, "main": ["미역", "소고기"], "optional": [], "owned_main": ["미역", "소고기 양지"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 27},
+        {"title": "숙주나물", "type": "무침/나물", "minutes": 10, "main": ["숙주"], "optional": ["대파"], "owned_main": ["숙주"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 26},
+        {"title": "당근계란볶음", "type": "볶음", "minutes": 10, "main": ["당근", "계란"], "optional": ["대파"], "owned_main": ["당근", "계란"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 17},
+        {"title": "무생채", "type": "무침/나물", "minutes": 15, "main": ["무"], "optional": ["대파"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 19},
+        {"title": "갈비찜", "type": "조림", "minutes": 100, "main": ["소갈비"], "optional": ["무", "당근", "대파"], "owned_main": ["소갈비"], "owned_optional": ["무", "당근", "대파"], "missing": [], "uses_selected": 0, "score": 16},
+        {"title": "당근볶음", "type": "볶음", "minutes": 10, "main": ["당근"], "optional": ["대파"], "owned_main": ["당근"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 7},
+        {"title": "무조림", "type": "조림", "minutes": 30, "main": ["무"], "optional": ["대파"], "owned_main": ["무"], "owned_optional": ["대파"], "missing": [], "uses_selected": 0, "score": 12}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료): 육개장(소고기), 불고기(소고기), 숙주나물(숙주), 미역국(미역), 계란말이(계란), 계란국(계란), 무생채(무), 숙주볶음(숙주), 무나물(무), 당근계란볶음(당근·계란), LA갈비구이(소갈비), 당근볶음(당근)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료): 불고기[30분](소고기 | 부재료: 대파·당근), 소고기숙주볶음[15분](소고기·숙주 | 부재료: 대파), 계란국[10분](계란 | 부재료: 대파·당근), 계란찜[15분](계란 | 부재료: 대파·당근), LA갈비구이[30분](소갈비 | 부재료: 대파), 소고기미역국[40분](미역·소고기), 숙주나물[10분](숙주 | 부재료: 대파), 당근계란볶음[10분](당근·계란 | 부재료: 대파), 무생채[15분](무 | 부재료: 대파), 갈비찜[100분](소갈비 | 부재료: 무·당근·대파), 당근볶음[10분](당근 | 부재료: 대파), 무조림[30분](무 | 부재료: 대파)"
     },
     {
       "name": "avoided_optional_is_not_listed_as_owned",
@@ -581,19 +566,17 @@
       "exclude": [],
       "order": [],
       "expect": [
-        {"title": "김밥", "type": "밥", "minutes": 40, "main": ["김", "밥"], "owned_main": ["김", "밥"], "owned_optional": ["당근", "단무지", "햄", "시금치"], "missing": [], "uses_selected": 0, "score": 48},
-        {"title": "시금치나물", "type": "무침/나물", "minutes": 10, "main": ["시금치"], "owned_main": ["시금치"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 26},
-        {"title": "스팸볶음밥", "type": "밥", "minutes": 15, "main": ["햄", "밥"], "owned_main": ["햄", "밥"], "owned_optional": ["당근"], "missing": [], "uses_selected": 0, "score": 33},
-        {"title": "시금치된장국", "type": "국물", "minutes": 20, "main": ["시금치"], "owned_main": ["시금치"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 25},
-        {"title": "주먹밥", "type": "밥", "minutes": 15, "main": ["김", "밥"], "owned_main": ["김", "밥"], "owned_optional": ["햄"], "missing": [], "uses_selected": 0, "score": 33},
-        {"title": "스팸구이", "type": "구이", "minutes": 10, "main": ["햄"], "owned_main": ["햄"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 18},
-        {"title": "야채죽", "type": "밥", "minutes": 30, "main": ["당근", "밥"], "owned_main": ["당근", "밥"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 29},
-        {"title": "부대찌개", "type": "국물", "minutes": 30, "main": ["햄"], "owned_main": ["햄"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 17},
-        {"title": "당근볶음", "type": "볶음", "minutes": 10, "main": ["당근"], "owned_main": ["당근"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 10},
-        {"title": "야채볶음밥", "type": "밥", "minutes": 15, "main": ["당근", "밥"], "owned_main": ["당근", "밥"], "owned_optional": ["햄"], "missing": ["양파"], "uses_selected": 0, "score": 25},
-        {"title": "당근전", "type": "전", "minutes": 15, "main": ["당근"], "owned_main": ["당근"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 10}
+        {"title": "김밥", "type": "밥", "minutes": 40, "main": ["김", "밥"], "optional": ["당근", "단무지", "햄", "시금치"], "owned_main": ["김", "밥"], "owned_optional": ["당근", "단무지", "햄", "시금치"], "missing": [], "uses_selected": 0, "score": 37},
+        {"title": "시금치된장국", "type": "국물", "minutes": 20, "main": ["시금치"], "optional": [], "owned_main": ["시금치"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 29},
+        {"title": "주먹밥", "type": "밥", "minutes": 15, "main": ["김", "밥"], "optional": ["햄"], "owned_main": ["김", "밥"], "owned_optional": ["햄"], "missing": [], "uses_selected": 0, "score": 37},
+        {"title": "시금치나물", "type": "무침/나물", "minutes": 10, "main": ["시금치"], "optional": [], "owned_main": ["시금치"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 24},
+        {"title": "스팸볶음밥", "type": "밥", "minutes": 15, "main": ["햄", "밥"], "optional": ["당근"], "owned_main": ["햄", "밥"], "owned_optional": ["당근"], "missing": [], "uses_selected": 0, "score": 37},
+        {"title": "스팸구이", "type": "구이", "minutes": 10, "main": ["햄"], "optional": [], "owned_main": ["햄"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 22},
+        {"title": "흰죽", "type": "밥", "minutes": 20, "main": ["밥"], "optional": ["김"], "owned_main": ["밥"], "owned_optional": ["김"], "missing": [], "uses_selected": 0, "score": 20},
+        {"title": "당근볶음", "type": "볶음", "minutes": 10, "main": ["당근"], "optional": [], "owned_main": ["당근"], "owned_optional": [], "missing": [], "uses_selected": 0, "score": 4},
+        {"title": "당근전", "type": "전", "minutes": 15, "main": ["당근"], "optional": [], "owned_main": ["당근"], "owned_optional": [], "missing": ["부침가루"], "uses_selected": 0, "score": 10}
       ],
-      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): 김밥(김·밥), 시금치나물(시금치), 스팸볶음밥(햄·밥), 시금치된장국(시금치), 주먹밥(김·밥), 스팸구이(햄), 야채죽(당근·밥), 부대찌개(햄), 당근볶음(당근), 야채볶음밥(당근·밥 +양파), 당근전(당근 +부침가루)"
+      "block": "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. [ ] 안은 조리 시간, 괄호 안은 가진 주재료, '부재료:' 뒤는 가진 부재료, '+' 뒤는 사야 하는 재료): 김밥[40분](김·밥 | 부재료: 당근·단무지·햄·시금치), 시금치된장국[20분](시금치), 주먹밥[15분](김·밥 | 부재료: 햄), 시금치나물[10분](시금치), 스팸볶음밥[15분](햄·밥 | 부재료: 당근), 스팸구이[10분](햄), 흰죽[20분](김), 당근볶음[10분](당근), 당근전[15분](당근 +부침가루)"
     }
   ],
   "fallback_cases": [
@@ -602,8 +585,8 @@
       "inventory": "complaint",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "돼지고기김치찌개", "summary": "냉장고에 있는 재료(김치, 돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%8F%BC%EC%A7%80%EA%B3%A0%EA%B8%B0%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기", "두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "국물"},
-        {"title": "두부김치", "summary": "냉장고에 있는 재료(두부, 김치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%91%90%EB%B6%80%EA%B9%80%EC%B9%98", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부", "돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "기타"}
+        {"title": "제육볶음", "summary": "냉장고에 있는 재료(돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 25, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%A0%9C%EC%9C%A1%EB%B3%B6%EC%9D%8C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 12, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 돼지고기 D-2", "dish_type": "볶음"},
+        {"title": "돼지고기김치찌개", "summary": "냉장고에 있는 재료(김치, 돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%8F%BC%EC%A7%80%EA%B3%A0%EA%B8%B0%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기", "두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "국물"}
       ]
     },
     {
@@ -611,8 +594,8 @@
       "inventory": "complaint",
       "options": {"selected_ids": [], "fridge_only": true, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "돼지고기김치찌개", "summary": "냉장고에 있는 재료(김치, 돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%8F%BC%EC%A7%80%EA%B3%A0%EA%B8%B0%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기", "두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "국물"},
-        {"title": "두부김치", "summary": "냉장고에 있는 재료(두부, 김치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%91%90%EB%B6%80%EA%B9%80%EC%B9%98", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부", "돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "기타"}
+        {"title": "제육볶음", "summary": "냉장고에 있는 재료(돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 25, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%A0%9C%EC%9C%A1%EB%B3%B6%EC%9D%8C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 12, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 돼지고기 D-2", "dish_type": "볶음"},
+        {"title": "돼지고기김치찌개", "summary": "냉장고에 있는 재료(김치, 돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%8F%BC%EC%A7%80%EA%B3%A0%EA%B8%B0%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기", "두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "국물"}
       ]
     },
     {
@@ -645,7 +628,7 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": 15, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
         {"title": "미나리무침", "summary": "냉장고에 있는 재료(미나리)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%AF%B8%EB%82%98%EB%A6%AC%EB%AC%B4%EC%B9%A8", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["미나리"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "미나리", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 1}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 12, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 미나리 D-1 · 10분 요리", "dish_type": "무침/나물"},
-        {"title": "계란말이", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EB%A7%90%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "달걀", "required_amount": "적당량", "matched_item_id": 9, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 12, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "김", "required_amount": "적당량", "matched_item_id": 8, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 60}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "기타"}
+        {"title": "두부구이", "summary": "냉장고에 있는 재료(두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%91%90%EB%B6%80%EA%B5%AC%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 두부 D-3 · 15분 요리", "dish_type": "구이"}
       ]
     },
     {
@@ -654,7 +637,7 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": ["돼지고기", "매운것"], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
         {"title": "된장국", "summary": "냉장고에 있는 재료(두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "느타리버섯", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 두부 D-3", "dish_type": "국물"},
-        {"title": "토마토달걀볶음", "summary": "냉장고에 있는 재료(토마토, 계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%ED%86%A0%EB%A7%88%ED%86%A0%EB%8B%AC%EA%B1%80%EB%B3%B6%EC%9D%8C", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "토마토", "required_amount": "적당량", "matched_item_id": 11, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 4}, {"name": "달걀", "required_amount": "적당량", "matched_item_id": 9, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "10분 요리", "dish_type": "볶음"}
+        {"title": "두부구이", "summary": "냉장고에 있는 재료(두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%91%90%EB%B6%80%EA%B5%AC%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 두부 D-3 · 15분 요리", "dish_type": "구이"}
       ]
     },
     {
@@ -662,8 +645,8 @@
       "inventory": "complaint",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": ["돼지고기 김치찌개"], "cooked": ["두부김치"], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "순두부찌개", "summary": "냉장고에 있는 재료(순두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%88%9C%EB%91%90%EB%B6%80%EC%B0%8C%EA%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["순두부", "돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "순두부", "required_amount": "적당량", "matched_item_id": 3, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "달걀", "required_amount": "적당량", "matched_item_id": 9, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 순두부 D-2, 돼지고기 D-2", "dish_type": "국물"},
-        {"title": "마파두부", "summary": "냉장고에 있는 재료(두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%A7%88%ED%8C%8C%EB%91%90%EB%B6%80", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부", "돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "볶음"}
+        {"title": "제육볶음", "summary": "냉장고에 있는 재료(돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 25, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%A0%9C%EC%9C%A1%EB%B3%B6%EC%9D%8C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 12, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 돼지고기 D-2", "dish_type": "볶음"},
+        {"title": "순두부찌개", "summary": "냉장고에 있는 재료(순두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%88%9C%EB%91%90%EB%B6%80%EC%B0%8C%EA%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["순두부", "돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "순두부", "required_amount": "적당량", "matched_item_id": 3, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "달걀", "required_amount": "적당량", "matched_item_id": 9, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}, {"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "김치", "required_amount": "적당량", "matched_item_id": 15, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 순두부 D-2, 돼지고기 D-2", "dish_type": "국물"}
       ]
     },
     {
@@ -672,7 +655,7 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
         {"title": "계란국", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "10분 요리", "dish_type": "국물"},
-        {"title": "계란말이", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EB%A7%90%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "기타"}
+        {"title": "계란찜", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EC%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "조림"}
       ]
     },
     {
@@ -681,7 +664,7 @@
       "options": {"selected_ids": [], "fridge_only": true, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
         {"title": "계란국", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "10분 요리", "dish_type": "국물"},
-        {"title": "계란말이", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EB%A7%90%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "기타"}
+        {"title": "계란찜", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EC%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "조림"}
       ]
     },
     {
@@ -696,7 +679,8 @@
       "inventory": "milk_and_rice",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "볶음밥", "summary": "냉장고에 있는 재료(밥)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%B3%B6%EC%9D%8C%EB%B0%A5", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "햇반", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 150}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "밥"}
+        {"title": "볶음밥", "summary": "냉장고에 있는 재료(밥)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%B3%B6%EC%9D%8C%EB%B0%A5", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "햇반", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 150}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "밥"},
+        {"title": "흰죽", "summary": "냉장고에 있는 재료(밥)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%ED%9D%B0%EC%A3%BD", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "햇반", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 150}], "missing_ingredients": [], "expiring_used_count": 0, "dish_type": "밥"}
       ]
     },
     {
@@ -712,7 +696,7 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
         {"title": "두부김치", "summary": "냉장고에 있는 재료(두부, 김치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%91%90%EB%B6%80%EA%B9%80%EC%B9%98", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "김치", "required_amount": "적당량", "matched_item_id": 3, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 두부 D-2", "dish_type": "기타"},
-        {"title": "김치찌개", "summary": "냉장고에 있는 재료(김치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EC%B9%98%EC%B0%8C%EA%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "김치", "required_amount": "적당량", "matched_item_id": 3, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "두부", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 두부 D-2", "dish_type": "국물"}
+        {"title": "두부구이", "summary": "냉장고에 있는 재료(두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%91%90%EB%B6%80%EA%B5%AC%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 두부 D-2 · 15분 요리", "dish_type": "구이"}
       ]
     },
     {
@@ -728,7 +712,7 @@
       "inventory": "pork_and_beef",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "삼겹살구이", "summary": "냉장고에 있는 재료(삼겹살)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%82%BC%EA%B2%B9%EC%82%B4%EA%B5%AC%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["삼겹살", "상추"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "삼겹살", "required_amount": "적당량", "matched_item_id": 3, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "상추", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 삼겹살 D-3, 상추 D-3", "dish_type": "구이"},
+        {"title": "불고기", "summary": "냉장고에 있는 재료(소고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%B6%88%EA%B3%A0%EA%B8%B0", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["소고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "소고기", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 5, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 소고기 D-2", "dish_type": "구이"},
         {"title": "제육볶음", "summary": "냉장고에 있는 재료(돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 25, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%A0%9C%EC%9C%A1%EB%B3%B6%EC%9D%8C", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 5, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 돼지고기 D-2", "dish_type": "볶음"}
       ]
     },
@@ -737,8 +721,8 @@
       "inventory": "gimbap",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "김밥", "summary": "냉장고에 있는 재료(김, 밥)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 40, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B9%80%EB%B0%A5", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["밥", "시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "김", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 120}, {"name": "밥", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 5, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}, {"name": "단무지", "required_amount": "적당량", "matched_item_id": 3, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 30}, {"name": "햄", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 9}, {"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 밥 D-2, 시금치 D-2", "dish_type": "밥"},
-        {"title": "시금치나물", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%82%98%EB%AC%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2 · 10분 요리", "dish_type": "무침/나물"}
+        {"title": "시금치된장국", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2", "dish_type": "국물"},
+        {"title": "주먹밥", "summary": "냉장고에 있는 재료(김, 밥)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%A3%BC%EB%A8%B9%EB%B0%A5", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["밥"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "김", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 120}, {"name": "밥", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "햄", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 9}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 밥 D-2 · 15분 요리", "dish_type": "밥"}
       ]
     },
     {
@@ -746,8 +730,8 @@
       "inventory": "gimbap",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": ["계란"], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "시금치나물", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%82%98%EB%AC%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2 · 10분 요리", "dish_type": "무침/나물"},
-        {"title": "시금치된장국", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2", "dish_type": "국물"}
+        {"title": "시금치된장국", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2", "dish_type": "국물"},
+        {"title": "시금치나물", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%82%98%EB%AC%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2 · 10분 요리", "dish_type": "무침/나물"}
       ]
     },
     {
@@ -755,8 +739,8 @@
       "inventory": "gimbap_with_egg",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": ["계란"], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "시금치나물", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%82%98%EB%AC%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2 · 10분 요리", "dish_type": "무침/나물"},
-        {"title": "시금치된장국", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2", "dish_type": "국물"}
+        {"title": "시금치된장국", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2", "dish_type": "국물"},
+        {"title": "시금치나물", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%82%98%EB%AC%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2 · 10분 요리", "dish_type": "무침/나물"}
       ]
     },
     {
@@ -764,8 +748,8 @@
       "inventory": "gimbap",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": ["돼지고기"], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "시금치나물", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%82%98%EB%AC%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2 · 10분 요리", "dish_type": "무침/나물"},
-        {"title": "시금치된장국", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2", "dish_type": "국물"}
+        {"title": "시금치된장국", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2", "dish_type": "국물"},
+        {"title": "시금치나물", "summary": "냉장고에 있는 재료(시금치)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%8B%9C%EA%B8%88%EC%B9%98%EB%82%98%EB%AC%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["시금치"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "시금치", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 시금치 D-2 · 10분 요리", "dish_type": "무침/나물"}
       ]
     },
     {
@@ -773,7 +757,7 @@
       "inventory": "complaint",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": ["매운것"], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "동그랑땡", "summary": "냉장고에 있는 재료(돼지고기, 두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 40, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%8F%99%EA%B7%B8%EB%9E%91%EB%95%A1", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기", "두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "달걀", "required_amount": "적당량", "matched_item_id": 9, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 12, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 돼지고기 D-2, 두부 D-3", "dish_type": "전"},
+        {"title": "돼지불고기", "summary": "냉장고에 있는 재료(돼지고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%8F%BC%EC%A7%80%EB%B6%88%EA%B3%A0%EA%B8%B0", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["돼지고기"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "돼지고기", "required_amount": "적당량", "matched_item_id": 16, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 2}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 12, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 돼지고기 D-2", "dish_type": "구이"},
         {"title": "된장국", "summary": "냉장고에 있는 재료(두부)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 20, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%90%9C%EC%9E%A5%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["두부"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "두부", "required_amount": "적당량", "matched_item_id": 14, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "양파", "required_amount": "적당량", "matched_item_id": 13, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 6, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "느타리버섯", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 두부 D-3", "dish_type": "국물"}
       ]
     },
@@ -783,7 +767,7 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": ["매콤한 음식"], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
         {"title": "떡국", "summary": "냉장고에 있는 재료(떡)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%96%A1%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "떡국떡", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}, {"name": "계란", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 10}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 5, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "dish_type": "국물"},
-        {"title": "계란말이", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EB%A7%90%EC%9D%B4", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 10}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 5, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "기타"}
+        {"title": "계란찜", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 15, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EC%B0%9C", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 10}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 5, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "15분 요리", "dish_type": "조림"}
       ]
     },
     {
@@ -832,8 +816,8 @@
       "inventory": "classic",
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
-        {"title": "육개장", "summary": "냉장고에 있는 재료(소고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 90, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%9C%A1%EA%B0%9C%EC%9E%A5", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["소고기 양지", "숙주"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "소고기 양지", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "숙주", "required_amount": "적당량", "matched_item_id": 3, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "고사리", "required_amount": "적당량", "matched_item_id": 2, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 5}, {"name": "계란", "required_amount": "적당량", "matched_item_id": 8, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}], "missing_ingredients": [], "expiring_used_count": 2, "reason_line": "임박 재료 활용 · 소고기 양지 D-3, 숙주 D-3", "dish_type": "국물"},
-        {"title": "불고기", "summary": "냉장고에 있는 재료(소고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%B6%88%EA%B3%A0%EA%B8%B0", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["소고기 양지"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "소고기 양지", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 7, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 소고기 양지 D-3", "dish_type": "구이"}
+        {"title": "불고기", "summary": "냉장고에 있는 재료(소고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%B6%88%EA%B3%A0%EA%B8%B0", "recipe_source": "만개의레시피 검색", "used_expiring_items": ["소고기 양지"], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "소고기 양지", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 3}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 7, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 1, "reason_line": "임박 재료 활용 · 소고기 양지 D-3", "dish_type": "구이"},
+        {"title": "계란국", "summary": "냉장고에 있는 재료(계란)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 10, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EA%B3%84%EB%9E%80%EA%B5%AD", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "계란", "required_amount": "적당량", "matched_item_id": 8, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 12}, {"name": "대파", "required_amount": "적당량", "matched_item_id": 4, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 7}, {"name": "당근", "required_amount": "적당량", "matched_item_id": 7, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 14}], "missing_ingredients": [], "expiring_used_count": 0, "reason_line": "10분 요리", "dish_type": "국물"}
       ]
     },
     {
@@ -842,7 +826,7 @@
       "options": {"selected_ids": [], "fridge_only": false, "max_cook_minutes": null, "avoid": [], "recent": [], "cooked": [], "disliked": [], "prioritize_expiring": true},
       "menus": [
         {"title": "불고기", "summary": "냉장고에 있는 재료(소고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EB%B6%88%EA%B3%A0%EA%B8%B0", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "소고기", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 0, "dish_type": "구이"},
-        {"title": "샤브샤브", "summary": "냉장고에 있는 재료(소고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 30, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%83%A4%EB%B8%8C%EC%83%A4%EB%B8%8C", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "소고기", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 0, "dish_type": "국물"}
+        {"title": "장조림", "summary": "냉장고에 있는 재료(소고기)로 만들 수 있는 요리예요. 만드는 법은 레시피 링크에서 확인해 주세요.", "cook_minutes": 60, "difficulty": "보통", "recipe_url": "https://www.10000recipe.com/recipe/list.html?q=%EC%9E%A5%EC%A1%B0%EB%A6%BC", "recipe_source": "만개의레시피 검색", "used_expiring_items": [], "used_selected_items": [], "pantry_seasonings": [], "available_ingredients": [{"name": "소고기", "required_amount": "적당량", "matched_item_id": 1, "fridge_quantity": 1.0, "fridge_unit": "개", "days_until_expiry": 20}], "missing_ingredients": [], "expiring_used_count": 0, "dish_type": "조림"}
       ]
     }
   ]

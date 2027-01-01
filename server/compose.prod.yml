@@ -145,6 +145,8 @@ services:
       AI_DECISION_MODE: "${AI_DECISION_MODE-rules}"
       # Phase 257: 응답 형식의 catalog_title 칸(끄면 Phase 256 동작)
       AI_CATALOG_CHOICE_ENABLED: "${AI_CATALOG_CHOICE_ENABLED-true}"
+      # Phase 267: 쓸 메뉴가 하나만 남았을 때 실제 요리 목록의 후보로 채운다(끄면 남은 메뉴만)
+      AI_CATALOG_PARTIAL_FILL_ENABLED: "${AI_CATALOG_PARTIAL_FILL_ENABLED-true}"
       YOUTUBE_API_KEY: "${YOUTUBE_API_KEY-}"
       YOUTUBE_TIMEOUT_SECONDS: "${YOUTUBE_TIMEOUT_SECONDS-3.0}"
       # Phase 263: 가격 정보를 없앴다 — daiso-mcp 설정(DAISO_MCP_*)은 워커가 읽지 않아 넘기지 않는다

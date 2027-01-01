@@ -547,11 +547,12 @@ fn sauce_items_do_not_count_as_listed_ingredients() {
     inv.push(row(8, "쌈장", "SAUCE", None));
     inv.push(row(9, "애호박", "FRESH", Some(4)));
     // 쌈장(양념 분류)은 재료 나열로 세지 않는다 → 재료 두 개 + 요리 낱말
+    // Phase 267: 목록에 없는 요리에 재료 두 개를 붙인 제목은 이제 `ingredient_pair` 로 걸린다(재료 나열은 아니다)
     let m = menu(
         "순두부 애호박 쌈장찌개",
         &[("순두부", Some(4)), ("애호박", Some(9)), ("쌈장", Some(8))],
     );
-    assert_eq!(unreal_menu_reason(&m, &inv, &[]), None);
+    assert_eq!(unreal_menu_reason(&m, &inv, &[]), Some("ingredient_pair"));
     // 같은 이름이 양념 분류가 아니면 세 번째 재료로 센다
     inv[7].category = "ETC".into();
     assert_eq!(unreal_menu_reason(&m, &inv, &[]), Some("ingredient_list"));
@@ -726,7 +727,11 @@ async fn recommendation_drops_unreal_dishes_and_records_the_count() {
     assert_eq!(body["fallback_notice"], Value::Null);
 
     let t = stored_trace(&app, body["id"].as_i64().unwrap()).await;
-    assert_eq!(t["unreal_dish"], json!({"dropped": 2, "kept": 0}));
+    // Phase 267: 세부 사유별 수(`kinds`)가 함께 남는다
+    assert_eq!(
+        t["unreal_dish"],
+        json!({"dropped": 2, "kept": 0, "kinds": {"as_is": 1, "ingredient_list": 1}})
+    );
     assert_eq!(t["dropped"]["policy"], 2);
     assert_eq!(t["menus_returned"], 2);
 }
@@ -757,7 +762,10 @@ async fn recommendation_with_only_unreal_dishes_still_returns_one() {
     assert!(reason.contains("아스파라거스 D-1"), "{reason}");
 
     let t = stored_trace(&app, body["id"].as_i64().unwrap()).await;
-    assert_eq!(t["unreal_dish"], json!({"dropped": 1, "kept": 1}));
+    assert_eq!(
+        t["unreal_dish"],
+        json!({"dropped": 1, "kept": 1, "kinds": {"as_is": 2}})
+    );
 
     // 걸린 메뉴가 없는 실행에는 키가 생기지 않는다
     let app =

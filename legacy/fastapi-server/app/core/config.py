@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     # Phase 257: 응답 형식에 `catalog_title`(후보 가운데 하나를 고르는 칸)을 넣을지. 끄면 그 칸도
     # 프롬프트의 그 규칙 한 줄도 없다(Phase 256 과 같다). 제공자가 형식을 거절할 때 끄는 스위치.
     ai_catalog_choice_enabled: bool = True
+    # Phase 267: 쓸 메뉴가 하나만 남았을 때 실제 요리 목록의 후보로 모자란 자리를 채울지
+    # (`partial_fill`). 끄면 Phase 252 까지처럼 남은 메뉴만 돌려준다(쓸 메뉴가 하나도 없을 때 대신
+    # 만드는 동작은 그대로다). Rust `ai_catalog_partial_fill_enabled` 와 같은 스위치.
+    ai_catalog_partial_fill_enabled: bool = True
 
     # Phase 26: Rust 서버 → Python AI 워커(app.worker) 공유 비밀 (X-Worker-Token)
     py_ai_worker_token: str = ""

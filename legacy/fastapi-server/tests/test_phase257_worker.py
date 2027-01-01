@@ -65,6 +65,20 @@ def _fast_prompt(case: dict[str, Any], catalog_choice: bool) -> str:
         context_rules=case["context_rules"],
         research_from_candidates=case["research_from_candidates"],
         catalog_choice=catalog_choice,
+        # Phase 267: 후보에 쓰이지 않아 이름만 적는 품목(없으면 빈 목록)
+        other_names=case.get("other_names") or [],
+    )
+
+
+def _strict(case: dict[str, Any]) -> bool:
+    """Phase 267: 이 요청이 후보만 고르게 하는 요청인지(보인 후보 4개 이상·조건 없음)."""
+    request = case["request"]
+    return dc.candidates_only(
+        case["candidates"],
+        style_preference=request.get("style_preference"),
+        has_avoid=bool(request.get("exclude_ingredients")),
+        max_cook_minutes=request.get("max_cook_minutes"),
+        has_selected=bool(case["selected"]),
     )
 
 
@@ -105,10 +119,11 @@ def test_choice_titles_are_the_candidates_shown_in_the_prompt() -> None:
         block = dc.candidates_block(cands)
         at = 0
         for title in shown:
-            at = block.index(f"{title}(", at)
+            at = block.index(f"{title}[", at)  # Phase 267: 제목 뒤에 `[조리 시간]`
         if len(shown) < len(cands):
             truncated += 1
-            assert cands[len(shown)]["title"] not in block, name
+            # (`두부찌개` 는 `순두부찌개` 안에도 있으므로 조각의 머리로 찾는다)
+            assert f", {cands[len(shown)]['title']}[" not in block, name
         if len(shown) >= dc.CATALOG_CHOICE_MIN:
             with_field += 1
             assert choice == shown, name
@@ -136,15 +151,27 @@ def test_prompt_rule_appears_only_with_the_field() -> None:
         prompt = _fast_prompt(src, choice)
         assert prompt == c["prompt"], name
         lines = prompt.split("\n")
-        count = lines.count(dc.CATALOG_CHOICE_PROMPT_RULE)
+        # Phase 267: 후보만 고르게 하는 요청은 `후보에 없음` 이야기가 없는 규칙 줄을 쓴다
+        strict = _strict(src)
+        choice_rule = (
+            dc.CATALOG_CHOICE_PROMPT_RULE_STRICT if strict else dc.CATALOG_CHOICE_PROMPT_RULE
+        )
+        other_rule = (
+            dc.CATALOG_CHOICE_PROMPT_RULE if strict else dc.CATALOG_CHOICE_PROMPT_RULE_STRICT
+        )
+        count = lines.count(choice_rule)
+        assert other_rule not in lines, name
         if choice:
             with_rule += 1
             assert count == 1, name
-            at = lines.index(dc.CANDIDATE_PROMPT_RULE)
-            assert lines[at + 1] == dc.CATALOG_CHOICE_PROMPT_RULE, name
+            at = lines.index(
+                dc.CANDIDATE_PROMPT_RULE_STRICT if strict else dc.CANDIDATE_PROMPT_RULE
+            )
+            assert lines[at + 1] == choice_rule, name
             assert prompt.endswith(f"- {ma.DATA_ONLY_GUARD}"), name
             without = _fast_prompt(src, False).split("\n")
-            assert lines == [*without[: at + 1], dc.CATALOG_CHOICE_PROMPT_RULE, *without[at + 1 :]]
+            assert lines == [*without[: at + 1], choice_rule, *without[at + 1 :]]
+            assert ('"후보에 없음"' in prompt) is (not strict), name
         else:
             assert count == 0 and FIELD not in prompt, name
             assert prompt == src["expected"], name
@@ -634,7 +661,8 @@ def _listed(prompt: str) -> list[str]:
         if ln.startswith((dc.CANDIDATE_BLOCK_HEAD, dc.CANDIDATE_BLOCK_HEAD_OWNED_ONLY))
     )
     body = line.split("): ", 1)[1]
-    return [part.split("(")[0] for part in body.split(", ")]
+    # Phase 267: 조각은 `제목[20분](주재료 | 부재료: …)` — 제목은 `[` 앞이다
+    return [part.split("[")[0] for part in body.split("), ")]
 
 
 _TRACE_TEXT = re.compile(r"^[A-Za-z0-9_.:-]{1,40}$")
@@ -677,7 +705,10 @@ def test_worker_invented_title_with_a_valid_choice_becomes_the_candidate(
     assert calls.titles == [listed]
     assert len(listed) <= mg.DISH_CANDIDATE_LIMIT
     assert all(dc.in_catalog_or_none(t) is not None for t in listed)
-    assert calls.prompts[0].split("\n").count(dc.CATALOG_CHOICE_PROMPT_RULE) == 1
+    # Phase 267: 조건이 없고 후보가 4개 이상이라 `후보에 없음` 이야기가 없는 규칙 줄·응답 형식이다
+    assert calls.prompts[0].split("\n").count(dc.CATALOG_CHOICE_PROMPT_RULE_STRICT) == 1
+    assert dc.CATALOG_CHOICE_PROMPT_RULE not in calls.prompts[0]
+    assert dc.titles_strict(calls.titles[0])
     # 결과: 지어낸 제목은 없고 후보 이름이다. 워커→서버 결과에 그 칸은 없다
     titles = sorted(m["title"] for m in data["output"]["menus"])
     assert titles == ["돼지고기김치찌개", "두부김치"]
@@ -716,7 +747,9 @@ def test_worker_sentinel_with_invented_titles_keeps_the_existing_fallback(
     assert len(calls.prompts) == 2
     assert calls.titles[0] and calls.titles[0] == calls.titles[1]
     assert "실제 요리 이름이 아닌 메뉴 2개를 뺐어요." in calls.prompts[1]
-    assert sorted(m["title"] for m in data["output"]["menus"]) == ["돼지고기김치찌개", "두부김치"]
+    # Phase 267: 후보 점수 변경으로 대신 채우는 요리가 달라졌다
+    # 보완: 통고기(`돼지고기`)로는 동그랑땡을 권하지 않는다
+    assert sorted(m["title"] for m in data["output"]["menus"]) == ["돼지고기김치찌개", "제육볶음"]
     assert data["notices"] == [mg.CATALOG_FALLBACK_NOTICE]
     assert data["trace"]["fallback"]["catalog_fallback"] is True
     assert data["trace"]["catalog"]["picked"] == 0

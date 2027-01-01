@@ -14,7 +14,7 @@
    "model": [],
    "titles": [
     "돼지고기김치찌개",
-    "두부김치"
+    "제육볶음"
    ],
    "reason": "no_menu",
    "error_code": null
@@ -26,7 +26,7 @@
    "model": [],
    "titles": [
     "돼지고기김치찌개",
-    "두부김치"
+    "제육볶음"
    ],
    "reason": "no_menu",
    "error_code": null
@@ -79,7 +79,7 @@
    ],
    "titles": [
     "된장국",
-    "토마토달걀볶음"
+    "두부구이"
    ],
    "reason": "no_menu",
    "error_code": null
@@ -131,7 +131,7 @@
     }
    ],
    "titles": [
-    "계란말이",
+    "두부구이",
     "미나리무침"
    ],
    "reason": "no_menu",
@@ -167,7 +167,7 @@
    ],
    "titles": [
     "돼지고기김치찌개",
-    "두부김치"
+    "제육볶음"
    ],
    "reason": "no_menu",
    "error_code": null

@@ -23,6 +23,18 @@ from app.db.session import get_db
 from app.main import create_app
 
 
+@pytest.fixture
+def no_partial_fill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Phase 267: 쓸 메뉴가 하나 남았을 때 실제 요리 목록의 후보로 모자란 자리를 채우는 동작을 끈다.
+
+    그 전 Phase 의 테스트(다시 생성·등급 올림·실행 요약·워커 응답)는 "메뉴 하나가 남은 장면"으로
+    다른 동작을 본다. 그 장면을 그대로 두려고 쓴다 — 쓸 메뉴가 하나도 없을 때 대신 만드는 동작
+    (Phase 251·252)은 그대로다. 채우는 동작 자체는 `test_phase267_worker.py` 가 본다."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "ai_catalog_partial_fill_enabled", False)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--run-live-ai",

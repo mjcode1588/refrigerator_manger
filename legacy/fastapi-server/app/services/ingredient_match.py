@@ -49,6 +49,8 @@ class EatAsIsRules:
     dish_word_exceptions: tuple[str, ...] = ()
     title_allow: tuple[str, ...] = ()
     sauce_names: tuple[str, ...] = ()
+    # Phase 267: `not_names` 보다 먼저 보는 이름(같을 때만) — `감자칩`
+    exact_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -604,6 +606,14 @@ def classify_dish_type(title: str | None) -> str:
 UNREAL_AS_IS = "as_is"
 UNREAL_INGREDIENT_LIST = "ingredient_list"
 INGREDIENT_LIST_MIN = 3
+# Phase 267: 실제 요리 목록에 없는 제목에만 거는 사유(Rust 의 같은 이름 상수) — 재료 두 개에 요리
+# 낱말을 붙인 제목, 목록의 요리 앞에 그 요리에 넣지 않는 재료를 붙인 제목
+UNREAL_INGREDIENT_PAIR = "ingredient_pair"
+UNREAL_FOREIGN_PREFIX = "foreign_prefix"
+INGREDIENT_PAIR_MIN = 2
+# Phase 267: 다른 메뉴가 모자라고 목록의 후보로도 채울 수 없을 때 되살릴 수 있는 사유(덜 심한 쪽)
+UNREAL_RESTORABLE = (UNREAL_INGREDIENT_LIST, UNREAL_INGREDIENT_PAIR, UNREAL_FOREIGN_PREFIX)
+UNREAL_KINDS = (UNREAL_AS_IS, *UNREAL_RESTORABLE)
 
 
 def is_eat_as_is(name: str | None, category: Any = None) -> bool:
@@ -620,6 +630,9 @@ def is_eat_as_is(name: str | None, category: Any = None) -> bool:
     if not nn.tokens:
         return False
     last = nn.tokens[-1]
+    # Phase 267: `not_names`(감자 …)로 시작해도 그대로 먹는 이름(`감자칩`)
+    if last in e.exact_names or nn.full in e.exact_names:
+        return True
     if any(last.startswith(x) or nn.full.startswith(x) for x in e.not_names):
         return False
     if last in e.not_exact or nn.full in e.not_exact:
@@ -695,15 +708,72 @@ def title_uses_eat_as_is(title: str | None) -> bool:
     )
 
 
-def title_ingredient_count(title: str | None, names: Iterable[str]) -> int:
+def title_has_as_is_token(title: str | None) -> bool:
+    """Phase 267 (Rust `title_has_as_is_token`): 제목 낱말에 그대로 먹는 재료가 있는지 —
+    `title_uses_eat_as_is` 에서 요리 낱말이 있어야 한다는 조건만 뺀 것(`샤인머스켓 샐러드`).
+    실제 요리 목록에 없는 제목에만 쓴다."""
+    e = rules().eat_as_is
+    key = _title_key(title or "")
+    if any(a and a in key for a in e.title_allow):
+        return False
+    names = [n for n in e.names if n not in e.cook_ok_names]
+    return any(
+        t in e.exact_names
+        or (
+            not any(t.startswith(x) for x in e.not_names)
+            and t not in e.not_exact
+            and any(_as_is_name_in_token(t, n) for n in names)
+        )
+        for t in title_tokens(title)
+    )
+
+
+def title_allowed(title: str | None) -> bool:
+    """Phase 267 (Rust `title_allowed`): 정규화한 제목에 `title_allow`(그대로 먹는 재료가 들어가도
+    실제로 있는 요리: 과일샐러드·파인애플볶음밥)의 말이 들어 있는지."""
+    key = _title_key(title or "")
+    return any(a and a in key for a in rules().eat_as_is.title_allow)
+
+
+def has_dish_form(tokens: list[str], skip: Iterable[str] = ()) -> bool:
+    """Phase 267 (Rust `has_dish_form`): 제목이 요리 꼴인지 — 요리 낱말(`has_dish_word`)이 있거나,
+    마지막 낱말(재료 이름과 같은 낱말 `skip` 은 제외)이 메뉴 종류 표로 분류된다(`파스타`·
+    `그라탕`·`샐러드`)."""
+    skip = list(skip)
+    if has_dish_word(tokens, skip):
+        return True
+    if not tokens or tokens[-1] in skip:
+        return False
+    return classify_dish_type(tokens[-1]) != rules().dish_type_other
+
+
+def title_ingredient_count(
+    title: str | None, names: Iterable[str], exact_single: Iterable[str] = ()
+) -> int:
     """Rust `title_ingredient_count` (C2): 제목에 나열된 서로 다른 재료 수. 기본 양념·소스 이름
-    (`sauce_names`)과 한 글자 이름은 세지 않고, 센 말이 다른 센 말 안에 들어 있으면 하나로 친다."""
+    (`sauce_names`)과 한 글자 이름은 세지 않고, 센 말이 다른 센 말 안에 들어 있으면 하나로 친다.
+    Phase 267: 한 글자 이름(`김`)도 `exact_single`(냉장고 품목의 정규화한 이름)에 있고 제목 낱말이
+    그 이름이거나 그 이름 + 요리 낱말(`김말이`)이면 센다."""
     r = rules()
     key = _title_key(title or "")
-    tokens = sorted((t for t in title_tokens(title) if len(t) >= 2), key=lambda t: -len(t))
+    all_tokens = title_tokens(title)
+    tokens = sorted((t for t in all_tokens if len(t) >= 2), key=lambda t: -len(t))
+    single = set(exact_single)
     spans: list[str] = []
     for name in names:
         nn = normalize(name)
+        if (
+            len(nn.full) == 1
+            and nn.full in single
+            and nn.full not in spans
+            and any(
+                t == nn.full
+                or (t.startswith(nn.full) and t[1:] in r.eat_as_is.dish_words)
+                for t in all_tokens
+            )
+        ):
+            spans.append(nn.full)
+            continue
         if len(nn.full) < 2 or nn.full in r.pantry_aliases or nn.full in r.eat_as_is.sauce_names:
             continue
         keys = [nn.full, *nn.tokens, *_synonyms_of(nn.full)]

@@ -15,9 +15,10 @@ use serde_json::{Value, json};
 
 use crate::ai::AiServices;
 use crate::ai::dish_catalog::{
-    CANDIDATE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE, CandidateOptions, DishCandidate,
-    apply_catalog_choice, candidate_rows, candidates_block, catalog_choice_titles, dish_candidates,
-    in_catalog, snap_title,
+    CANDIDATE_PROMPT_RULE, CANDIDATE_PROMPT_RULE_STRICT, CATALOG_CHOICE_MIN,
+    CATALOG_CHOICE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE_STRICT, CandidateOptions, DishCandidate,
+    apply_catalog_choice, candidate_rows, candidates_block, candidates_only, catalog_choice_titles,
+    dish_candidates, in_catalog, prompt_candidate_titles, snap_title,
 };
 use crate::ai::ingredient_match;
 use crate::ai::llm::{
@@ -26,8 +27,8 @@ use crate::ai::llm::{
     static_retry_confirms_schema_rejection,
 };
 use crate::ai::menu_history::{
-    MenuAlgorithmOptions, MenuHistory, apply_menu_algorithm_traced, catalog_fallback_reason,
-    menu_history_prompt_rules, merge_avoid_ingredients, off_catalog_rank,
+    MenuAlgorithmOptions, MenuAlgorithmOutcome, MenuHistory, apply_menu_algorithm_detailed,
+    catalog_fill_reason, menu_history_prompt_rules, merge_avoid_ingredients, off_catalog_rank,
 };
 use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
@@ -1183,15 +1184,17 @@ async fn verify_and_match_inner(
     .await;
 
     let mut fallback_notice = output.fallback_notice.clone();
-    // Phase 250: 고른 재료 수와 임박 재료 점수가 같으면 실제 요리 목록의 요리를 앞에 둔다(동점 처리 —
-    // 임박 재료 두 개를 쓰는 실제 요리가 목록의 계란후라이 뒤로 밀리지 않게). 워커 `rerank` 와 같은 순서.
+    // Phase 250: 고른 재료 수와 임박 재료 점수가 같으면 실제 요리 목록의 요리를 앞에 둔다. 워커 `rerank` 와
+    // 같은 순서.
+    // Phase 267: 고른 재료 수 다음에 바로 실제 요리 목록의 요리인지를 본다 — 목록 밖 요리는 임박 재료를 더
+    // 써도 목록의 요리 뒤다(지어낸 이름이 임박 재료를 많이 적어 앞에 오곤 했다).
     if opts.prioritize_expiring {
         // Phase 142: 선택 재료를 더 많이 활용한 메뉴 우선(기존), 그다음 임박 재료 활용 점수 (stable sort)
         verified_menus.sort_by_cached_key(|menu| {
             (
                 std::cmp::Reverse(menu.used_selected_items.len()),
-                std::cmp::Reverse(expiring_coverage(&m, menu)),
                 off_catalog_rank(&menu.title),
+                std::cmp::Reverse(expiring_coverage(&m, menu)),
             )
         });
     } else {
@@ -1442,6 +1445,7 @@ pub fn generate_stub_output(
             avoid: &request.exclude_ingredients,
             history: &MenuHistory::default(),
             prioritize_expiring: true,
+            style_preference: None,
         },
     );
     let stub_title = stub_candidates.first().map(|c| c.title.clone());
@@ -1647,6 +1651,36 @@ pub const COOK_TIME_PROMPT_RULE_HEAD: &str = "- 조리 시간은 ";
 pub const COOK_TIME_PROMPT_RULE_TAIL: &str = "분 이내인 요리만 고릅니다.";
 /// Phase 256: 할 일 문장. 후보가 있으면 후보에서 고르게 한다(후보 구역이 이 문장 바로 위에 있다).
 pub const CANDIDATE_TASK_SENTENCE: &str = "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 이름 그대로 씁니다. 조건에 맞는 후보가 부족하면 아래 규칙대로 보충합니다.";
+/// Phase 267: 후보만 고르게 하는 요청([`crate::ai::dish_catalog::candidates_only`])의 할 일 문장 — 보충
+/// 이야기가 없다(워커 `CANDIDATE_TASK_SENTENCE_STRICT`).
+pub const CANDIDATE_TASK_SENTENCE_STRICT: &str = "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 이름 그대로 씁니다.";
+// Phase 267: 후보가 보일 때([`crate::ai::dish_catalog::CATALOG_CHOICE_MIN`] 개 이상)의 시스템 프롬프트 첫 지시 —
+// 자유롭게 지어 추천하라는 문장 대신 후보에서 고르게 한다(워커 `CANDIDATE_SYSTEM_LEAD`). `concat!` 에 쓰려고
+// 매크로로 둔다.
+macro_rules! candidate_system_lead {
+    () => {
+        "사용자 글의 '실제 요리 후보'에 적힌 요리 가운데 2~3개를 골라 추천하세요. 새 요리 이름을 지어내지 말고 후보에 적힌 이름만 씁니다."
+    };
+}
+/// Phase 267: 후보가 보일 때의 시스템 프롬프트 첫 지시.
+pub const CANDIDATE_SYSTEM_LEAD: &str = candidate_system_lead!();
+// Phase 267 보완: 후보는 보이지만 후보만 고르게 하는 요청이 아닐 때([`crate::ai::dish_catalog::candidates_only`]
+// 가 false — 원하는 스타일·못 먹는 재료·조리 시간·고른 재료가 있거나 후보가 3개뿐)의 첫 지시. 사용자 글의
+// 규칙은 이때 보충을 허용하므로, "후보에 적힌 이름만"이라고 하면 두 지시가 어긋난다(스타일이 "양식 파스타"인데
+// 후보에 파스타가 없으면 스타일을 버렸다). 워커 `CANDIDATE_SYSTEM_LEAD_PREFER` 와 글자 하나까지 같다.
+macro_rules! candidate_system_lead_prefer {
+    () => {
+        "사용자 글의 '실제 요리 후보'에 적힌 요리를 먼저 골라 2~3개를 추천하세요. 후보가 사용자 글의 조건에 맞지 않을 때만 사용자 글의 규칙대로 실제로 있는 요리로 보충하고, 새 요리 이름을 지어내지 않습니다."
+    };
+}
+/// Phase 267 보완: 후보는 보이지만 보충을 허용하는 요청의 시스템 프롬프트 첫 지시.
+pub const CANDIDATE_SYSTEM_LEAD_PREFER: &str = candidate_system_lead_prefer!();
+/// Phase 267: 후보가 보일 때 재고 구역에 붙는 이름만 적은 줄(워커의 같은 이름 상수) — 후보에 쓰이지 않는 품목은
+/// 이름만 JSON 배열로 적는다(줄바꿈·따옴표가 이름에 있어도 한 줄이다).
+pub const INVENTORY_OTHER_NAMES_HEAD: &str = "그 밖에 가진 재료(이름만): ";
+pub const INVENTORY_OTHER_NAMES_MORE_HEAD: &str = " 외 ";
+pub const INVENTORY_OTHER_NAMES_MORE_TAIL: &str = "개";
+pub const INVENTORY_OTHER_NAMES_MAX: usize = 40;
 /// Phase 256: 후보가 없을 때의 할 일 문장(워커 `TASK_SENTENCE_FRIDGE_ONLY`·`TASK_SENTENCE_DEFAULT`).
 /// Phase 263: 가격 정보를 없앴다 — 끝의 `가격 조사는 생략하세요.` 를 뺐다.
 pub const TASK_SENTENCE_FRIDGE_ONLY: &str = "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, 사용한 기본 양념(pantry_seasonings)을 정리해 주세요.";
@@ -1775,6 +1809,35 @@ pub fn has_as_is_rows(rows: &[Value]) -> bool {
 /// `urgency` 가 false 면(`prioritize_expiring=false`) 임박·개봉 설명을 빼고 재료 줄에서도 `urgent`·`opened`
 /// 표시를 뺀다 — 설명이 하나도 없으면 괄호도 없다.
 pub fn inventory_prompt_block(selected: &[Value], other: &[Value], urgency: bool) -> String {
+    inventory_prompt_block_with_names(selected, other, urgency, &[])
+}
+
+/// Phase 267 (워커 `other_names_line`): 재고 구역 끝에 붙는 이름만 적은 줄(앞에 줄바꿈 포함, 이름이 없으면 빈
+/// 글). [`INVENTORY_OTHER_NAMES_MAX`] 개까지 JSON 배열로 적고 넘는 수는 `외 N개`.
+pub fn other_names_line(other_names: &[String]) -> String {
+    if other_names.is_empty() {
+        return String::new();
+    }
+    let shown = &other_names[..other_names.len().min(INVENTORY_OTHER_NAMES_MAX)];
+    let mut line = format!("\n{INVENTORY_OTHER_NAMES_HEAD}{}", dumps(&json!(shown)));
+    let more = other_names.len() - shown.len();
+    if more > 0 {
+        line.push_str(&format!(
+            "{INVENTORY_OTHER_NAMES_MORE_HEAD}{more}{INVENTORY_OTHER_NAMES_MORE_TAIL}"
+        ));
+    }
+    line
+}
+
+/// Phase 267 (워커 `inventory_prompt_block` 의 `other_names`): [`inventory_prompt_block`] + 후보에 쓰이지 않아
+/// 이름만 적는 품목([`diet_prompt_inventory`])이 있으면 끝에 한 줄 붙는다.
+pub fn inventory_prompt_block_with_names(
+    selected: &[Value],
+    other: &[Value],
+    urgency: bool,
+    other_names: &[String],
+) -> String {
+    let names_line = other_names_line(other_names);
     let mut parts: Vec<&str> = Vec::new();
     if urgency {
         parts.push(INVENTORY_LEGEND);
@@ -1804,14 +1867,14 @@ pub fn inventory_prompt_block(selected: &[Value], other: &[Value], urgency: bool
             format!("{INVENTORY_HEAD_OTHER}{legend}")
         };
         return format!(
-            "{INVENTORY_HEAD_SELECTED}{}\n{other_head}): {other_json}",
+            "{INVENTORY_HEAD_SELECTED}{}\n{other_head}): {other_json}{names_line}",
             rows(selected),
         );
     }
     if legend.is_empty() {
-        format!("{INVENTORY_HEAD_PLAIN}: {other_json}")
+        format!("{INVENTORY_HEAD_PLAIN}: {other_json}{names_line}")
     } else {
-        format!("{INVENTORY_HEAD_PLAIN}({legend}): {other_json}")
+        format!("{INVENTORY_HEAD_PLAIN}({legend}): {other_json}{names_line}")
     }
 }
 
@@ -1845,6 +1908,10 @@ pub struct PromptRuleOptions<'a> {
     /// Phase 257: 응답 형식에 `catalog_title` 칸이 있는지. 그때만 후보 규칙 바로 뒤에 그 칸을 채우는 방법
     /// 한 줄([`CATALOG_CHOICE_PROMPT_RULE`])을 넣는다(후보 구역이 없으면 넣지 않는다).
     pub catalog_choice: bool,
+    /// Phase 267: 후보만 고르게 하는 요청인지([`crate::ai::dish_catalog::candidates_only`]). 그때는 후보 규칙·
+    /// `catalog_title` 규칙에서 후보 밖에서 보충한다는 말을 빼고, 보충할 때 쓰는 웹검색 요리 규칙도 넣지 않는다
+    /// (후보 구역이 없으면 아무것도 바뀌지 않는다).
+    pub candidates_only: bool,
 }
 
 impl Default for PromptRuleOptions<'_> {
@@ -1863,6 +1930,7 @@ impl Default for PromptRuleOptions<'_> {
             servings: None,
             context_rules: "",
             catalog_choice: false,
+            candidates_only: false,
         }
     }
 }
@@ -1872,9 +1940,13 @@ impl Default for PromptRuleOptions<'_> {
 /// 스타일 → 조리 시간 → 고른 재료 → 냉장고 재료 전용 → 임박·개봉 → as_is → 피할 메뉴·못 먹는 재료 → 인분 →
 /// 링크 → 자료 속 지시 금지 문장(항상 마지막 줄).
 pub fn phase23_prompt_rules(o: &PromptRuleOptions<'_>) -> String {
+    // Phase 267: 후보만 고르게 하는 요청
+    let strict = o.has_candidates && o.candidates_only;
     let mut rules: Vec<String> = Vec::new();
     rules.push(
-        if o.has_candidates {
+        if strict {
+            CANDIDATE_PROMPT_RULE_STRICT
+        } else if o.has_candidates {
             CANDIDATE_PROMPT_RULE
         } else {
             REAL_DISH_PROMPT_RULE
@@ -1883,9 +1955,16 @@ pub fn phase23_prompt_rules(o: &PromptRuleOptions<'_>) -> String {
     );
     // Phase 257: 응답 형식에 고르는 칸이 있을 때만
     if o.has_candidates && o.catalog_choice {
-        rules.push(CATALOG_CHOICE_PROMPT_RULE.into());
+        rules.push(
+            if strict {
+                CATALOG_CHOICE_PROMPT_RULE_STRICT
+            } else {
+                CATALOG_CHOICE_PROMPT_RULE
+            }
+            .into(),
+        );
     }
-    if o.web_search && !(o.has_candidates && o.research_from_candidates) {
+    if o.web_search && !(o.has_candidates && o.research_from_candidates) && !strict {
         rules.push(
             if o.has_candidates {
                 RESEARCH_DISH_RULE_SUPPLEMENT
@@ -2455,16 +2534,20 @@ fn confirm_catalog_schema_rejection<T>(
 /// 프롬프트와 글자 하나까지 같다(규칙 줄은 언제나 후보 규칙 바로 뒤, 자료 속 지시 금지 문장 앞에 한 줄로
 /// 있다). 그 줄이 없으면 그대로 돌려준다. 규칙 구역은 프롬프트 끝쪽이므로 마지막으로 나온 것을 뺀다.
 pub fn strip_catalog_choice_rule(user: &str) -> std::borrow::Cow<'_, str> {
-    let line = format!("\n{CATALOG_CHOICE_PROMPT_RULE}\n");
-    match user.rfind(&line) {
-        Some(at) => {
+    // Phase 267: 후보만 고르게 하는 요청의 규칙 줄도 같은 자리에 있다(둘 중 하나만 있다)
+    for rule in [
+        CATALOG_CHOICE_PROMPT_RULE,
+        CATALOG_CHOICE_PROMPT_RULE_STRICT,
+    ] {
+        let line = format!("\n{rule}\n");
+        if let Some(at) = user.rfind(&line) {
             let mut out = String::with_capacity(user.len());
             out.push_str(&user[..at]);
             out.push_str(&user[at + line.len() - 1..]);
-            std::borrow::Cow::Owned(out)
+            return std::borrow::Cow::Owned(out);
         }
-        None => std::borrow::Cow::Borrowed(user),
     }
+    std::borrow::Cow::Borrowed(user)
 }
 
 /// Phase 112: 이번 실행에서 OpenAI `insufficient_quota` 를 받았으면 다른 OpenAI 버킷도 건너뛴다.
@@ -2645,7 +2728,9 @@ pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
     }
     let mut merged: Vec<String> = Vec::new();
     for p in output.fallback_notice.iter().chain(notices.iter()) {
-        if !p.is_empty() && !merged.contains(p) {
+        // Phase 267 보완: 이미 실은 안내 안에 들어 있는 글(워커가 합쳐 보낸 안내 문구 속의 같은 문장)은 다시
+        // 싣지 않는다
+        if !p.is_empty() && !merged.iter().any(|seen| seen.contains(p.as_str())) {
             merged.push(p.clone());
         }
     }
@@ -2690,16 +2775,154 @@ const FAST_SYSTEM_DEFAULT: &str = concat!(
     data_only_guard!()
 );
 
+// Phase 267: 후보가 보일 때의 같은 두 프롬프트 — 첫 지시만 다르다(워커 `TIER_SYSTEM_PROMPT_CANDIDATES`·
+// `fast_fridge_only_system_prompt(True)`). 규칙 줄·실제 요리 문장·자료 속 지시 금지 문장(마지막)은 그대로다.
+const FAST_SYSTEM_CANDIDATES: &str = concat!(
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n",
+    candidate_system_lead!(),
+    "\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)는 이름·필요량·분류만 적으세요.\n3. ",
+    url_system_rule!(),
+    "\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
+    "\n",
+    real_dish_system_rule!(),
+    "\n",
+    data_only_guard!()
+);
+const FAST_SYSTEM_FRIDGE_ONLY_CANDIDATES_HEAD: &str = concat!(
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n[냉장고 재료 전용 모드] ",
+    candidate_system_lead!(),
+    " 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
+);
+const FAST_SYSTEM_FRIDGE_ONLY_CANDIDATES_TAIL: &str = concat!(
+    "만 씁니다.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([])입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. ",
+    url_system_rule!(),
+    "\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
+    "\n",
+    real_dish_system_rule!(),
+    "\n",
+    data_only_guard!()
+);
+// Phase 267 보완: 후보는 보이지만 보충을 허용하는 요청의 같은 두 프롬프트 — 첫 지시만
+// [`CANDIDATE_SYSTEM_LEAD_PREFER`] 다(워커 `TIER_SYSTEM_PROMPT_CANDIDATES_PREFER`). 자료 속 지시 금지 문장이
+// 마지막이다.
+const FAST_SYSTEM_CANDIDATES_PREFER: &str = concat!(
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n",
+    candidate_system_lead_prefer!(),
+    "\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)는 이름·필요량·분류만 적으세요.\n3. ",
+    url_system_rule!(),
+    "\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
+    "\n",
+    real_dish_system_rule!(),
+    "\n",
+    data_only_guard!()
+);
+const FAST_SYSTEM_FRIDGE_ONLY_CANDIDATES_PREFER_HEAD: &str = concat!(
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n[냉장고 재료 전용 모드] ",
+    candidate_system_lead_prefer!(),
+    " 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
+);
+
 /// Fast 파이프라인 시스템 프롬프트 (합성·고치기 공용).
 pub fn fast_system_prompt(fridge_only: bool) -> String {
-    if fridge_only {
-        format!(
+    fast_system_prompt_for(fridge_only, false, false)
+}
+
+/// Phase 267 (워커 `fast_system_prompt(fridge_only, candidates_shown, candidates_only)`): `candidates_shown`
+/// (프롬프트에 보인 후보가 [`crate::ai::dish_catalog::CATALOG_CHOICE_MIN`] 개 이상 — [`candidates_shown`])이면
+/// 첫 지시가 "후보에서 고른다"인 글을 쓴다.
+/// 보완: "후보에 적힌 이름만"은 후보만 고르게 하는 요청(`candidates_only` —
+/// [`crate::ai::dish_catalog::candidates_only`])일 때만이고, 아니면(조건이 있거나 후보가 적으면) "후보를 먼저,
+/// 조건에 안 맞을 때만 사용자 글의 규칙대로 보충"이다 — 사용자 글의 규칙과 어긋나지 않게.
+pub fn fast_system_prompt_for(
+    fridge_only: bool,
+    candidates_shown: bool,
+    candidates_only: bool,
+) -> String {
+    match (fridge_only, candidates_shown) {
+        (true, true) => format!(
+            "{}({}){FAST_SYSTEM_FRIDGE_ONLY_CANDIDATES_TAIL}",
+            if candidates_only {
+                FAST_SYSTEM_FRIDGE_ONLY_CANDIDATES_HEAD
+            } else {
+                FAST_SYSTEM_FRIDGE_ONLY_CANDIDATES_PREFER_HEAD
+            },
+            pantry_staples_text()
+        ),
+        (true, false) => format!(
             "{FAST_SYSTEM_FRIDGE_ONLY_HEAD}({}){FAST_SYSTEM_FRIDGE_ONLY_TAIL}",
             pantry_staples_text()
-        )
-    } else {
-        FAST_SYSTEM_DEFAULT.to_string()
+        ),
+        (false, true) if candidates_only => FAST_SYSTEM_CANDIDATES.to_string(),
+        (false, true) => FAST_SYSTEM_CANDIDATES_PREFER.to_string(),
+        (false, false) => FAST_SYSTEM_DEFAULT.to_string(),
     }
+}
+
+/// Phase 267 (워커 `candidates_shown`): 시스템 프롬프트·재고 줄이기에 쓰는 판단 — 프롬프트에 보인 후보가
+/// [`crate::ai::dish_catalog::CATALOG_CHOICE_MIN`] 개 이상인지.
+pub fn candidates_shown(candidates: &[DishCandidate]) -> bool {
+    prompt_candidate_titles(candidates).len() >= CATALOG_CHOICE_MIN
+}
+
+/// Phase 267 보완 (워커 `PROMPT_URGENT_EXTRA_ROWS`): 보인 후보가 쓰지 않아도 그대로 싣는 임박 품목 수.
+pub const PROMPT_URGENT_EXTRA_ROWS: usize = 8;
+
+/// Phase 267 (워커 `diet_prompt_inventory`): 후보가 보일 때([`candidates_shown`]) 프롬프트 재고를 줄인다 —
+/// `other` 에는 그대로 싣는 품목만 남기고, 이름만 적는 품목 이름을 돌려준다.
+///
+/// - 프롬프트에 실린 후보가 주재료·부재료로 쓰는 품목(`owned_main`·`owned_optional` 이름 → 후보를 고를 때 본
+///   품목 중 그 이름의 첫 품목)은 전과 같이 JSON 한 줄로 싣는다.
+/// - 그 밖의 품목은 이름만 한 줄에 모아 적는다([`other_names_line`]).
+/// - `as_is` 표시 품목(그대로 먹는 재료)은 둘 다에서 뺀다. 사용자가 고른 품목은 언제나 `selected_inventory` 에
+///   그대로 있다.
+///
+/// Phase 267 보완: 임박 표시(`urgent` — 유통기한 3일 이내이거나 개봉해서 긴급도가 높은 품목)가 붙은 품목은 보인
+/// 후보가 쓰지 않아도 [`PROMPT_URGENT_EXTRA_ROWS`] 개까지 그대로 싣는다(긴급한 것부터 — 프롬프트 재고는
+/// 긴급도순이다). 임박 재료를 먼저 쓰라는 규칙이 가리키는 품목의 남은 일수·수량이 이름만 적은 줄에서는 보이지
+/// 않았다.
+///
+/// 후보가 그보다 적으면 아무것도 바꾸지 않는다(빈 목록). 검증이 아는 재고(`inventory`)는 그대로다 — 모델이
+/// 이름만 적힌 품목을 써도 전과 같이 이름으로 맞춘다.
+pub fn diet_prompt_inventory(
+    other: &mut Vec<Value>,
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    candidates: &[DishCandidate],
+) -> Vec<String> {
+    let shown = prompt_candidate_titles(candidates);
+    if shown.len() < CATALOG_CHOICE_MIN {
+        return Vec::new();
+    }
+    let (_, rows) = candidate_rows(inventory, selected_item_ids);
+    let mut used: Vec<i64> = Vec::new();
+    for cand in candidates {
+        if !shown.contains(&cand.title.as_str()) {
+            continue;
+        }
+        for name in cand.owned_main.iter().chain(&cand.owned_optional) {
+            if let Some(row) = rows.iter().find(|r| &r.name == name) {
+                used.push(row.id);
+            }
+        }
+    }
+    let mut names: Vec<String> = Vec::new();
+    let mut kept: Vec<Value> = Vec::with_capacity(other.len());
+    let mut urgent_extra = 0usize;
+    for row in std::mem::take(other) {
+        if row["id"].as_i64().is_some_and(|id| used.contains(&id)) {
+            kept.push(row);
+        } else if row["as_is"] == json!(true) {
+            continue;
+        } else if row["urgent"] == json!(true) && urgent_extra < PROMPT_URGENT_EXTRA_ROWS {
+            // Phase 267 보완: 임박 품목은 후보가 쓰지 않아도 그대로 싣는다
+            urgent_extra += 1;
+            kept.push(row);
+        } else {
+            names.push(row["name"].as_str().unwrap_or("").to_string());
+        }
+    }
+    *other = kept;
+    names
 }
 
 /// Phase 228: 프롬프트에 넣는 웹검색 참고 구역(없으면 빈 글). 글은 [`wrap_research`]로 감싼다.
@@ -2766,6 +2989,8 @@ pub struct FastPromptInput<'a> {
     pub research_from_candidates: bool,
     /// Phase 257: 응답 형식에 `catalog_title` 칸을 넣었는지([`catalog_choice_titles`] 가 비어 있지 않은지).
     pub catalog_choice: bool,
+    /// Phase 267: 후보에 쓰이지 않아 이름만 적는 품목([`diet_prompt_inventory`], 없으면 빈 목록).
+    pub other_names: &'a [String],
 }
 
 /// Phase 256 (워커 `fast_user_prompt`): 빠른 추천의 사용자 프롬프트. 같은 입력이면 워커와 글자 하나까지 같다
@@ -2777,6 +3002,16 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
     let from_candidates = i.research_from_candidates && has_candidates;
     // Phase 256: 임박 재료 우선을 껐으면 임박·개봉 규칙·설명·표시를 싣지 않는다
     let urgency = i.request.prioritize_expiring;
+    // Phase 267: 후보만 고르게 하는 요청인지 — 못 먹는 재료는 요청 조건의 `exclude_ingredients`(빠른 추천은
+    // 가구 저장분을 합쳐 넣는다)
+    let strict = has_candidates
+        && candidates_only(
+            i.candidates,
+            i.request.style_preference.as_deref(),
+            !i.request.exclude_ingredients.is_empty(),
+            i.request.max_cook_minutes,
+            !i.selected.is_empty(),
+        );
     let rules = phase23_prompt_rules(&PromptRuleOptions {
         fridge_only,
         has_selected: !i.selected.is_empty(),
@@ -2791,8 +3026,11 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
         servings: Some(i.request.servings),
         context_rules: i.context_rules,
         catalog_choice: i.catalog_choice,
+        candidates_only: strict,
     });
-    let task = if has_candidates {
+    let task = if strict {
+        CANDIDATE_TASK_SENTENCE_STRICT
+    } else if has_candidates {
         CANDIDATE_TASK_SENTENCE
     } else if fridge_only {
         TASK_SENTENCE_FRIDGE_ONLY
@@ -2804,7 +3042,7 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
     let head = format!(
         "요청 조건: {}\n{}\n\n",
         dumps(&prompt_conditions(i.request)),
-        inventory_prompt_block(i.selected, i.other, urgency)
+        inventory_prompt_block_with_names(i.selected, i.other, urgency, i.other_names)
     );
     compose_user_prompt(
         &head,
@@ -2844,7 +3082,6 @@ pub async fn run_fast_structured_pipeline(
     // Phase 261: 동네 기능을 없앴다 — 지역으로 주변 마트를 찾던 단계(`prefetch_marts`, daiso-mcp
     // `search_places`)가 없다.
 
-    let system_prompt = fast_system_prompt(fridge_only);
     // Phase 256: 못 먹는 재료에 걸리는 품목은 프롬프트 재고에 싣지 않는다(검증이 아는 재고는 그대로다)
     let (selected, mut other) = split_inventory_for_prompt_avoiding(
         input.inventory,
@@ -2864,6 +3101,8 @@ pub async fn run_fast_structured_pipeline(
             avoid: input.excluded,
             history: input.history,
             prioritize_expiring: request.prioritize_expiring,
+            // Phase 267 보완: 원하는 스타일 글의 낱말에 맞는 요리를 앞에 둔다(글은 싣지 않는다)
+            style_preference: request.style_preference.as_deref(),
         },
     );
     ctx.trace.set_catalog_candidates(candidates.len());
@@ -2875,14 +3114,36 @@ pub async fn run_fast_structured_pipeline(
         &candidates,
         input.excluded,
     );
-    // Phase 242: 프롬프트에 실은 품목 수
-    ctx.trace.set_inventory_sent(selected.len() + other.len());
+    // Phase 267: 후보가 보이면 후보에 쓰이는 품목만 그대로 싣고 나머지는 이름만 적는다(그대로 먹는 재료는 뺀다).
+    // 검색어에 넣는 재료 이름([`research_names`])은 줄이기 전 재고에서 고른다.
+    let names = research_names(&selected, &other);
+    let other_names = diet_prompt_inventory(
+        &mut other,
+        input.inventory,
+        &request.selected_item_ids,
+        &candidates,
+    );
+    // Phase 267: 후보만 고르게 하는 요청인지 — 시스템 프롬프트·사용자 프롬프트([`fast_user_prompt`])·응답 형식의
+    // `catalog_title` 칸이 같은 판단을 쓴다
+    let strict_choice = candidates_only(
+        &candidates,
+        request.style_preference.as_deref(),
+        !request.exclude_ingredients.is_empty(),
+        request.max_cook_minutes,
+        !selected.is_empty(),
+    );
+    // Phase 267: 후보가 보이면 첫 지시가 "후보에서 고른다"인 시스템 프롬프트. 보완: "후보에 적힌 이름만"은 후보만
+    // 고르게 하는 요청일 때만이다(조건이 있으면 사용자 글의 규칙대로 보충을 허용한다)
+    let system_prompt =
+        fast_system_prompt_for(fridge_only, candidates_shown(&candidates), strict_choice);
+    // Phase 242: 프롬프트에 실은 품목 수(이름만 적은 품목 포함)
+    ctx.trace
+        .set_inventory_sent(selected.len() + other.len() + other_names.len());
 
     *stage = "recipe_research".into();
     // Phase 242: 실행 요약 단계
     ctx.trace.stage(stage);
-    // Phase 249: 그대로 먹는 재료(과일·간식·음료)는 검색어에 넣지 않는다
-    let names = research_names(&selected, &other);
+    // Phase 249: 그대로 먹는 재료(과일·간식·음료)는 검색어에 넣지 않는다(이름은 위에서 골랐다)
     // Phase 256: 후보가 3개 이상이면 후보 요리 이름으로 질의를 만든다
     let candidate_titles: Vec<&str> = candidates.iter().map(|c| c.title.as_str()).collect();
     let recipe_prompt = recipe_research_prompt(&names, fridge_only, &candidate_titles);
@@ -2897,7 +3158,10 @@ pub async fn run_fast_structured_pipeline(
     } else {
         Vec::new()
     };
-    ctx.catalog_schemas = CatalogSchemas::for_titles(&choice_titles).map(Arc::new);
+    // Phase 267: 후보만 고르게 하는 요청이면 그 칸에 `후보에 없음` 값이 없다(프롬프트의 판단과 같다 —
+    // [`fast_user_prompt`])
+    ctx.catalog_schemas =
+        CatalogSchemas::for_titles_strict(&choice_titles, strict_choice).map(Arc::new);
     let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
     // Phase 263: 가격 정보를 없앴다 — 가격 검색 단계(`price_research`)가 없다. 검색은 레시피 검색 한 번뿐이다.
 
@@ -2915,6 +3179,7 @@ pub async fn run_fast_structured_pipeline(
         context_rules: &history_rules,
         research_from_candidates,
         catalog_choice: !choice_titles.is_empty(),
+        other_names: &other_names,
     });
 
     // Phase 263: 가격 정보를 없앴다 — 진행 안내의 `AI 메뉴·가격 생성 중` 에서 `·가격` 을 뺐다
@@ -3443,27 +3708,43 @@ pub async fn generate_menu_recommendation(
     let algo = MenuAlgorithmOptions {
         max_cook_minutes: request.max_cook_minutes,
         prioritize_expiring: request.prioritize_expiring,
+        // Phase 267 보완: 모자란 자리를 채울 후보도 생성 프롬프트의 후보와 같은 점수로 고른다
+        style_preference: request.style_preference.clone(),
     };
     let finish = |verified: AgentOutput, ctx: &mut AiUsageContext| -> AppResult<AgentOutput> {
         // Phase 242: 정책 단계와 거기서 빠진 메뉴 수
         ctx.trace.stage("apply_policy");
         let before_policy = verified.menus.len();
-        let (verified, notices, unreal, catalog_fallback) =
-            apply_menu_algorithm_traced(verified, &inventory, &household.history, &excluded, &algo);
+        // Phase 267: 모자란 자리만 채웠는지·세부 사유별 수까지 받는다
+        let MenuAlgorithmOutcome {
+            output: verified,
+            notices,
+            unreal,
+            catalog_fallback,
+            partial_fill,
+            unreal_kinds,
+        } = apply_menu_algorithm_detailed(
+            verified,
+            &inventory,
+            &household.history,
+            &excluded,
+            &algo,
+            settings.ai_catalog_partial_fill_enabled,
+        );
         // Phase 252: 대신 만든 실행은 받은 메뉴가 모두 빠진 것이다(대신 만든 메뉴 수로 상쇄하지 않는다)
-        let after_policy = if catalog_fallback > 0 {
-            0
-        } else {
-            verified.menus.len()
-        };
+        // Phase 267: 모자란 자리만 채운 실행은 채운 메뉴 수를 뺀 것이 남은 메뉴 수다
+        let after_policy = verified.menus.len().saturating_sub(catalog_fallback);
         ctx.trace.set_policy_dropped(before_policy, after_policy);
         // Phase 249: 실제로 없는 요리 이름으로 뺀 수·그대로 둔 수 (모든 경로: stub·워커·fast)
         ctx.trace.set_unreal_dish(unreal.dropped, unreal.kept);
+        // Phase 267: 세부 사유별 수(사유 코드 자체는 `unreal_dish` 하나다)
+        ctx.trace.set_unreal_kinds(unreal_kinds);
         // Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 메뉴 수 (모든 경로)
         // Phase 252: 메뉴가 하나도 없어 대신 만든 실행도 같다 — 사유 코드(`all_unreal`·`no_menu`)를 함께 남긴다
+        // Phase 267: 쓸 메뉴가 남아 있어 모자란 자리만 채운 실행은 `partial_fill`
         ctx.trace.set_catalog_fallback(
             catalog_fallback,
-            catalog_fallback_reason(&unreal, catalog_fallback),
+            catalog_fill_reason(&unreal, catalog_fallback, partial_fill),
         );
         // Phase 250: 돌려주는 메뉴 가운데 실제 요리 목록의 요리 수·목록 밖 요리 수 (모든 경로)
         let listed = verified

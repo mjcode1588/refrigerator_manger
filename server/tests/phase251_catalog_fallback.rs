@@ -25,9 +25,10 @@ use fridge_server::ai::agent::{
 use fridge_server::ai::dish_catalog::{
     CATALOG_FALLBACK_AMOUNT, CATALOG_FALLBACK_MAX_MENUS, CATALOG_FALLBACK_NOTICE,
     CATALOG_FALLBACK_RECIPE_SOURCE, CATALOG_FALLBACK_SUMMARY_HEAD, CATALOG_FALLBACK_SUMMARY_TAIL,
-    CandidateOptions, DISH_CANDIDATE_LIMIT, DISH_LONG_PENALTY_MAX, DISH_SPICY_TAG, DishCandidate,
-    avoids_spicy, candidates_block, catalog, catalog_fallback_avoided, catalog_fallback_menu,
-    catalog_fallback_menus, dish_candidates, dish_minutes_penalty, in_catalog, ingredient_matches,
+    CATALOG_PARTIAL_FILL_NOTICE, CandidateOptions, DISH_CANDIDATE_LIMIT, DISH_LONG_PENALTY_MAX,
+    DISH_SPICY_TAG, DishCandidate, avoids_spicy, candidates_block, catalog,
+    catalog_fallback_avoided, catalog_fallback_menu, catalog_fallback_menus,
+    catalog_fallback_staple, dish_candidates, dish_minutes_penalty, in_catalog, ingredient_matches,
     is_catalog_fallback_menu,
 };
 use fridge_server::ai::ingredient_match::{avoid_hit, unreal_title_reason};
@@ -121,6 +122,7 @@ fn candidates(case: &Value) -> Vec<DishCandidate> {
             avoid: &o.avoid,
             history: &o.history,
             prioritize_expiring: o.prioritize_expiring,
+            style_preference: None,
         },
     )
 }
@@ -378,12 +380,19 @@ fn long_dishes_no_longer_lead_the_candidates() {
     ] {
         let got = candidates(&case(name));
         let titles: Vec<&str> = got.iter().map(|x| x.title.as_str()).collect();
-        assert_eq!(titles[0], "삼겹살구이", "{name}");
+        // Phase 267: 첫 후보는 불고기(같은 점수면 짧은 제목)이고, 제육볶음·제육덮밥은 같은 묶음이라 하나만 남는다
+        assert_eq!(titles[0], "불고기", "{name}");
         let long = titles
             .iter()
             .position(|t| *t == "수육" || *t == "보쌈")
             .unwrap_or_else(|| panic!("{name}: 수육·보쌈 없음"));
-        for quick in ["삼겹살구이", "불고기", "제육볶음"] {
+        let pork: Vec<&str> = titles
+            .iter()
+            .copied()
+            .filter(|t| ["제육볶음", "제육덮밥", "돼지불고기"].contains(t))
+            .collect();
+        assert_eq!(pork.len(), 1, "{name}: {pork:?}");
+        for quick in ["삼겹살구이", "불고기", pork[0]] {
             let at = titles.iter().position(|t| *t == quick).unwrap();
             assert!(at < long, "{name}: {quick}");
         }
@@ -646,6 +655,7 @@ async fn fallback_menus_pass_the_verification_and_policy_steps_unchanged() {
             let algo = MenuAlgorithmOptions {
                 max_cook_minutes: o.max_cook_minutes,
                 prioritize_expiring: o.prioritize_expiring,
+                style_preference: None,
             };
             let (out, notices, unreal, rebuilt) =
                 apply_menu_algorithm_traced(verified, &inv, &o.history, &o.avoid, &algo);
@@ -713,10 +723,17 @@ fn fallback_skips_dishes_with_an_avoided_optional_ingredient() {
     let gimbap = dish("김밥");
     assert!(gimbap.optional.iter().any(|o| o == "계란"));
     assert!(gimbap.optional.iter().any(|o| o == "햄"));
-    assert_eq!(
-        titles_of(&fallback(&fallback_case("gimbap_without_avoid")))[0],
-        "김밥"
-    );
+    // Phase 267 보완: 대신 만드는 메뉴는 금방 만드는 대표 가정식(30분 이하)을 먼저 고른다 — 김밥(40분)은 첫
+    // 메뉴가 아니지만, 못 먹는 재료가 없으면 만들 수는 있다
+    let plain = fallback_case("gimbap_without_avoid");
+    let first = &fallback(&plain)[0];
+    assert!(catalog_fallback_staple(first) && first.cook_minutes.unwrap() <= 30);
+    let gimbap_cand = candidates(&plain)
+        .into_iter()
+        .find(|c| c.title == "김밥")
+        .unwrap();
+    let plain_inv = inventory(plain["inventory"].as_str().unwrap());
+    assert!(catalog_fallback_menu(&gimbap_cand, &plain_inv, &[], &[]).is_some());
     for name in [
         "avoided_optional_egg_blocks_gimbap",
         "avoided_optional_egg_blocks_gimbap_even_with_egg_in_the_fridge",
@@ -767,7 +784,8 @@ fn fallback_skips_dishes_with_an_avoided_optional_ingredient() {
 fn fallback_skips_disliked_and_recent_dishes() {
     assert_eq!(
         titles_of(&fallback(&fallback_case("pork_and_beef")))[0],
-        "삼겹살구이"
+        // Phase 267: 후보 점수 변경
+        "불고기"
     );
     // `별로예요`를 준 메뉴는 만들지 않는다 — 그것뿐이면 대신 만들지 않는다(Phase 249 대로)
     let menus = fallback(&fallback_case("disliked_dish_is_skipped"));
@@ -894,7 +912,8 @@ fn policy_fallback_respects_avoided_optional_and_disliked() {
         )
     };
     let (out, notices, _, built) = run(&[], &MenuHistory::default(), &inv, false);
-    assert!(built >= 1 && titles_of(&out.menus).contains(&"김밥"));
+    // Phase 267 보완: 금방 만드는 대표 가정식을 먼저 고른다 — 김밥(40분)은 만들 수 있지만 첫 두 메뉴는 아니다
+    assert!(built >= 1 && out.menus.iter().all(catalog_fallback_staple));
     assert_eq!(notices[0], CATALOG_FALLBACK_NOTICE);
     let (out, _, _, built) = run(&["계란".to_string()], &MenuHistory::default(), &inv, false);
     assert!(built >= 1 && out.menus.len() == built);
@@ -942,7 +961,7 @@ fn policy(
 fn all_flagged_menus_are_replaced_by_catalog_dishes() {
     let inv = inventory("complaint");
     let (out, notices, unreal, built) = policy(invented(), &inv, &[], false);
-    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "두부김치"]);
+    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "제육볶음"]);
     // 지어낸 제목은 하나도 남지 않는다
     for t in INVENTED_TITLES {
         assert!(!titles_of(&out.menus).contains(&t), "{t}");
@@ -961,21 +980,13 @@ fn all_flagged_menus_are_replaced_by_catalog_dishes() {
     // 안내 문구가 나가고, 모델이 쓴 안내 글(빠진 메뉴에 대한 글)은 지운다
     assert_eq!(notices, [CATALOG_FALLBACK_NOTICE]);
     assert_eq!(out.fallback_notice, None);
-    assert_eq!(
-        (unreal, built),
-        (
-            UnrealStats {
-                dropped: 3,
-                kept: 0
-            },
-            2
-        )
-    );
+    // Phase 267: 세부 사유별 수(`kinds`)는 따로 본다
+    assert_eq!((unreal.dropped, unreal.kept, built), (3, 0, 2));
 
     // 그대로 먹는 재료 제목뿐일 때도(예전에는 첫 메뉴 하나를 뒀다) 대신 만든다
     let as_is = invented()[..2].to_vec();
     let (out, notices, unreal, built) = policy(as_is, &inv, &[], false);
-    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "두부김치"]);
+    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "제육볶음"]);
     assert_eq!(notices, [CATALOG_FALLBACK_NOTICE]);
     assert_eq!((unreal.dropped, unreal.kept, built), (2, 0, 2));
 
@@ -989,7 +1000,7 @@ fn all_flagged_menus_are_replaced_by_catalog_dishes() {
     );
     assert_eq!(
         sorted_titles(&plain.menus),
-        ["돼지고기김치찌개", "두부김치"]
+        ["돼지고기김치찌개", "제육볶음"]
     );
     assert_eq!(plain_notices, [CATALOG_FALLBACK_NOTICE]);
 }
@@ -1005,16 +1016,8 @@ fn no_complete_candidate_keeps_the_phase249_outcome() {
     let (out, notices, unreal, built) = policy(fruit, &inv, &[], false);
     assert_eq!(titles_of(&out.menus), ["샤인머스켓 요거트 무침"]);
     assert!(notices.is_empty());
-    assert_eq!(
-        (unreal, built),
-        (
-            UnrealStats {
-                dropped: 0,
-                kept: 1
-            },
-            0
-        )
-    );
+    // Phase 267: 세부 사유별 수(`kinds`)는 따로 본다
+    assert_eq!((unreal.dropped, unreal.kept, built), (0, 1, 0));
     // 모델이 쓴 안내 글은 그대로 둔다(메뉴가 그대로이므로)
     assert!(out.fallback_notice.is_some());
 
@@ -1031,19 +1034,21 @@ fn no_complete_candidate_keeps_the_phase249_outcome() {
 }
 
 #[test]
-fn one_unflagged_menu_means_no_fallback() {
+fn one_unflagged_menu_gets_the_missing_slot_filled() {
     let inv = inventory("complaint");
-    // 걸리지 않은 메뉴가 하나라도 있으면 Phase 249·250 채우기 규칙 그대로
+    // Phase 267: 걸리지 않은 메뉴가 하나 남았으면 지어낸 제목을 되살리지 않고 목록의 후보로 모자란 자리
+    // 하나를 채운다(Phase 249·250 은 재료 나열 제목을 되살렸다). 자세한 것은 `phase267_real_dishes.rs`.
     let mut menus = invented()[..2].to_vec();
     menus.push(named("미나리 순두부 달걀찜", &["미나리", "순두부", "달걀"]));
     menus.push(named("순두부찌개", &["순두부", "달걀"]));
     let (out, notices, unreal, built) = policy(menus, &inv, &[], false);
-    assert_eq!(
-        sorted_titles(&out.menus),
-        ["미나리 순두부 달걀찜", "순두부찌개"]
-    );
-    assert!(notices.is_empty());
-    assert_eq!((unreal.dropped, unreal.kept, built), (2, 1, 0));
+    assert_eq!(out.menus.len(), 2);
+    assert!(titles_of(&out.menus).contains(&"순두부찌개"));
+    assert!(!titles_of(&out.menus).contains(&"미나리 순두부 달걀찜"));
+    assert!(out.menus.iter().all(|m| in_catalog(&m.title).is_some()));
+    assert_eq!(notices, [CATALOG_PARTIAL_FILL_NOTICE]);
+    assert_eq!((unreal.dropped, unreal.kept, built), (3, 0, 1));
+    // 모델이 쓴 안내 글은 그대로 둔다(남은 메뉴에 대한 글이다)
     assert!(out.fallback_notice.is_some());
 
     // 걸린 메뉴가 없으면 아무 일도 없다
@@ -1059,7 +1064,7 @@ fn one_unflagged_menu_means_no_fallback() {
     // Phase 252: 메뉴가 하나도 없을 때(모델이 0개를 냈거나 다른 사유로 모두 빠짐)도 대신 만든다
     // (자세한 것은 `phase252_no_menu_fallback.rs`)
     let (out, notices, unreal, built) = policy(vec![], &inv, &[], false);
-    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "두부김치"]);
+    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "제육볶음"]);
     assert_eq!(notices, [CATALOG_FALLBACK_NOTICE]);
     assert_eq!((unreal, built), (UnrealStats::default(), 2));
 }
@@ -1078,10 +1083,19 @@ fn fridge_only_and_selected_items_shape_the_fallback() {
             assert!(inv.iter().any(|r| Some(r.id) == a.matched_item_id));
         }
     }
+    // 메뉴 내용은 순수 함수 결과(공유 표)와 같다 — 순서만 정렬 단계(임박 재료 점수)가 정한다
+    let by_title = |mut menus: Vec<Value>| {
+        menus.sort_by_key(|m| m["title"].as_str().unwrap().to_string());
+        menus
+    };
     assert_eq!(
-        Value::Array(out.menus.iter().map(menu_json).collect()),
-        // 두 메뉴 모두 반복 등급·종류가 달라 후보 순서 그대로다
-        fallback_case("complaint_fridge_only")["menus"]
+        by_title(out.menus.iter().map(menu_json).collect()),
+        by_title(
+            fallback_case("complaint_fridge_only")["menus"]
+                .as_array()
+                .unwrap()
+                .clone()
+        )
     );
 
     // 미나리(2)를 골랐다: 대신 만든 메뉴는 미나리를 쓴다
@@ -1122,6 +1136,7 @@ fn fallback_respects_cook_time_avoid_and_history() {
         &MenuAlgorithmOptions {
             max_cook_minutes: Some(15),
             prioritize_expiring: true,
+            style_preference: None,
         },
     );
     assert!(built >= 1 && out.menus.len() == built);
@@ -1272,7 +1287,7 @@ async fn run(
 }
 
 fn assert_catalog_menus(out: &AgentOutput) {
-    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "두부김치"]);
+    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "제육볶음"]);
     let expected = fallback_case("complaint_normal");
     for menu in &out.menus {
         let want = expected["menus"]
@@ -1299,7 +1314,8 @@ async fn fast_path_replaces_invented_menus_without_another_llm_call() {
     assert_eq!(r.llm_calls, 1);
     assert_eq!(
         r.trace["unreal_dish"],
-        json!({"dropped": 3, "kept": 0, "catalog_fallback": 2})
+        // Phase 267: 세부 사유별 수(`kinds`)가 함께 남는다
+        json!({"dropped": 3, "kept": 0, "catalog_fallback": 2, "kinds": {"as_is": 2, "ingredient_list": 1}})
     );
     assert_eq!(r.trace["catalog"]["in_catalog"], 2);
     assert_eq!(r.trace["catalog"]["off_catalog"], 0);
@@ -1321,7 +1337,7 @@ async fn fast_path_replaces_invented_menus_without_another_llm_call() {
     assert!(r.out.fridge_only);
     assert_eq!(
         sorted_titles(&r.out.menus),
-        ["돼지고기김치찌개", "두부김치"]
+        ["돼지고기김치찌개", "제육볶음"]
     );
     assert_eq!(
         r.out.fallback_notice.as_deref(),
@@ -1418,7 +1434,8 @@ async fn worker_invented_menus_are_replaced_by_the_final_authority() {
     );
     assert_eq!(
         r.trace["unreal_dish"],
-        json!({"dropped": 3, "kept": 0, "catalog_fallback": 2})
+        // Phase 267: 세부 사유별 수(`kinds`)가 함께 남는다
+        json!({"dropped": 3, "kept": 0, "catalog_fallback": 2, "kinds": {"as_is": 2, "ingredient_list": 1}})
     );
 }
 
@@ -1548,7 +1565,8 @@ async fn api_returns_catalog_dishes_instead_of_invented_ones() {
     let t = stored_trace(&app, id).await;
     assert_eq!(
         t["unreal_dish"],
-        json!({"dropped": 3, "kept": 0, "catalog_fallback": 2})
+        // Phase 267: 세부 사유별 수(`kinds`)가 함께 남는다
+        json!({"dropped": 3, "kept": 0, "catalog_fallback": 2, "kinds": {"as_is": 2, "ingredient_list": 1}})
     );
     assert_eq!(t["menus_returned"], 2);
 
@@ -1585,5 +1603,8 @@ async fn api_keeps_the_phase249_outcome_without_a_complete_candidate() {
     assert_eq!(body_titles(&body), ["샤인머스켓 요거트 무침"]);
     assert_eq!(body["fallback_notice"], Value::Null);
     let t = stored_trace(&app, body["id"].as_i64().unwrap()).await;
-    assert_eq!(t["unreal_dish"], json!({"dropped": 0, "kept": 1}));
+    assert_eq!(
+        t["unreal_dish"],
+        json!({"dropped": 0, "kept": 1, "kinds": {"as_is": 1}})
+    );
 }

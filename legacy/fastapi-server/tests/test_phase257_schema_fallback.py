@@ -102,7 +102,9 @@ def _status_error(status: int, message: str = "bad") -> openai.APIStatusError:
 
 
 def _rule_lines(prompt: str) -> int:
-    return prompt.split("\n").count(RULE)
+    # Phase 267: 후보만 고르게 하는 요청의 규칙 줄(`후보에 없음` 이야기가 없다)도 같은 줄로 센다
+    lines = prompt.split("\n")
+    return lines.count(RULE) + lines.count(dc.CATALOG_CHOICE_PROMPT_RULE_STRICT)
 
 
 # ---------------------------------------------------------------------------

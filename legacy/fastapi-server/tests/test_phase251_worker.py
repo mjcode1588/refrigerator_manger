@@ -209,10 +209,14 @@ def test_long_dishes_no_longer_lead_the_candidates() -> None:
     by_name = {c["name"]: c for c in CASES["candidate_cases"]}
     for name in ("long_dishes_go_after_quick_ones", "long_dishes_go_after_quick_ones_fridge_only"):
         titles = _titles(_candidates(by_name[name]))
-        assert titles[0] == "삼겹살구이", name
+        # Phase 267: 첫 후보는 불고기(같은 점수면 짧은 제목)이고, 제육볶음·제육덮밥은 같은 묶음이라
+        # 하나만 남는다
+        assert titles[0] == "불고기", name
         long_ones = [t for t in titles if t in ("수육", "보쌈")]
         assert long_ones, name
-        for quick in ("삼겹살구이", "불고기", "제육볶음"):
+        pork = [t for t in titles if t in ("제육볶음", "제육덮밥", "돼지불고기")]
+        assert len(pork) == 1, name
+        for quick in ("삼겹살구이", "불고기", pork[0]):
             assert titles.index(quick) < titles.index(long_ones[0]), (name, quick)
     ribs = _titles(_candidates(by_name["grilled_ribs_before_braised_ribs"]))
     assert ribs.index("LA갈비구이") < ribs.index("갈비찜")
@@ -428,7 +432,13 @@ def test_fallback_skips_dishes_with_an_avoided_optional_ingredient() -> None:
     by_name = {c["name"]: c for c in CASES["fallback_cases"]}
     by_title = {d.title: d for d in dc.catalog().dishes}
     assert "계란" in by_title["김밥"].optional and "햄" in by_title["김밥"].optional
-    assert _titles(_fallback(by_name["gimbap_without_avoid"]))[0] == "김밥"
+    # Phase 267 보완: 대신 만드는 메뉴는 금방 만드는 대표 가정식(30분 이하)을 먼저 고른다 —
+    # 김밥(40분)은 첫 메뉴가 아니지만, 못 먹는 재료가 없으면 만들 수는 있다
+    plain = by_name["gimbap_without_avoid"]
+    gimbap = next(c for c in _candidates(plain) if c["title"] == "김밥")
+    assert mg.catalog_fallback_menu(gimbap, _inventory(plain["inventory"]), [], []) is not None
+    first = _fallback(plain)[0]
+    assert mg.catalog_fallback_staple(first) and first.cook_minutes <= 30
     for name in (
         "avoided_optional_egg_blocks_gimbap",
         "avoided_optional_egg_blocks_gimbap_even_with_egg_in_the_fridge",
@@ -457,7 +467,7 @@ def test_fallback_skips_dishes_with_an_avoided_optional_ingredient() -> None:
 
 def test_fallback_skips_disliked_and_recent_dishes() -> None:
     by_name = {c["name"]: c for c in CASES["fallback_cases"]}
-    assert _titles(_fallback(by_name["pork_and_beef"]))[0] == "삼겹살구이"
+    assert _titles(_fallback(by_name["pork_and_beef"]))[0] == "불고기"  # Phase 267: 점수 변경
     # `별로예요`를 준 메뉴는 만들지 않는다 — 그것뿐이면 대신 만들지 않는다(Phase 249 대로)
     assert "삼겹살구이" not in _titles(_fallback(by_name["disliked_dish_is_skipped"]))
     assert _fallback(by_name["only_disliked_dish_means_no_fallback"]) == []
@@ -615,7 +625,9 @@ def test_graph_replaces_all_flagged_menus_with_catalog_dishes() -> None:
     output: MenuRecommendationAgentOutput = final["agent_output"]
     titles = _titles(output.menus)
     assert sorted(titles) == sorted(_titles(by_name["complaint_normal"]["menus"]))
-    assert sorted(titles) == ["돼지고기김치찌개", "두부김치"]
+    # Phase 267: 후보 점수 변경. 보완: 통고기(`돼지고기`)로는 동그랑땡을 권하지 않는다(다짐육이어야
+    # 한다)
+    assert sorted(titles) == ["돼지고기김치찌개", "제육볶음"]
     # 지어낸 제목은 하나도 남지 않는다
     assert not {t for t, _ in INVENTED} & set(titles)
     assert all(dc.in_catalog(t) == t for t in titles)
@@ -669,8 +681,9 @@ def test_graph_without_complete_candidates_keeps_the_phase249_outcome() -> None:
     assert final2["notices"] == [] and final2["unreal_kept"] == 1
 
 
-def test_graph_does_not_fall_back_when_one_real_menu_remains() -> None:
-    # 걸리지 않은 메뉴가 하나라도 있으면 Phase 249·250 채우기 규칙 그대로
+def test_graph_fills_the_missing_slot_when_one_real_menu_remains() -> None:
+    # Phase 267: 걸리지 않은 메뉴가 하나 남았으면 지어낸 제목을 되살리지 않고 목록의 후보로 모자란
+    # 자리 하나를 채운다. 뺀 이유가 실제로 없는 요리 이름뿐이라 다시 만들지도 않는다(LLM 호출 1회).
     mixed = MenuRecommendationAgentOutput(
         menus=[
             _named("샤인머스켓 미나리 오리엔탈 무침", ["샤인머스켓", "미나리"]),
@@ -679,11 +692,24 @@ def test_graph_does_not_fall_back_when_one_real_menu_remains() -> None:
         ]
     )
     final, sup = _run([mixed], "complaint")
-    assert len(sup.prompts) == 2
-    assert sorted(_titles(final["agent_output"].menus)) == ["미나리 순두부 달걀찜", "순두부찌개"]
-    assert final["catalog_fallback"] == 0 and final["unreal_kept"] == 1
-    assert final["notices"] == []
-    assert "catalog_fallback" not in final["trace"]["fallback"]
+    assert len(sup.prompts) == 1
+    titles = _titles(final["agent_output"].menus)
+    assert len(titles) == 2 and "순두부찌개" in titles
+    assert "미나리 순두부 달걀찜" not in titles
+    filled = next(m for m in final["agent_output"].menus if m.title != "순두부찌개")
+    # 채운 메뉴는 목록의 후보로 만든 것이고, 남은 메뉴와 종류가 다르다
+    assert mg.is_catalog_fallback_menu(filled) and dc.in_catalog(filled.title) == filled.title
+    assert filled.title in _titles(final["dish_candidates"])
+    assert filled.dish_type != "국물"
+    assert final["catalog_fallback"] == 1 and final["unreal_kept"] == 0
+    assert final["catalog_fallback_reason"] == mg.CATALOG_FALLBACK_REASON_PARTIAL_FILL
+    assert final["notices"] == [dc.CATALOG_PARTIAL_FILL_NOTICE]
+    fallback = final["trace"]["fallback"]
+    assert fallback["catalog_fallback"] is True
+    assert fallback["catalog_fallback_reason"] == "partial_fill"
+    assert fallback["catalog_fallback_menus"] == 1
+    assert final["trace"]["dropped"]["unreal_kinds"] == {"as_is": 1, "ingredient_list": 1}
+    _assert_counts_only(final["trace"])
 
     # 다시 만든 차례가 실제 요리를 내면 그것을 쓴다(대신 만들지 않는다)
     real = MenuRecommendationAgentOutput(
@@ -747,7 +773,7 @@ def test_graph_falls_back_when_the_regenerate_call_fails() -> None:
     # 첫 차례가 모두 걸렸고 다시 만들기가 실패해도(시간 초과 등) 목록의 후보로 끝낸다
     final, sup = _run([_invented(), TimeoutError("regenerate timed out")], "complaint")
     assert len(sup.prompts) == 2
-    assert sorted(_titles(final["agent_output"].menus)) == ["돼지고기김치찌개", "두부김치"]
+    assert sorted(_titles(final["agent_output"].menus)) == ["돼지고기김치찌개", "제육볶음"]
     trace = final["trace"]
     assert trace["fallback"]["regenerate_failed"] is True
     assert trace["fallback"]["catalog_fallback"] is True
@@ -759,7 +785,7 @@ def test_graph_falls_back_when_the_regenerate_call_fails() -> None:
         sup2, verify_youtube=False, can_regenerate=lambda: False
     ).invoke(_graph_input("complaint"))
     assert len(sup2.prompts) == 1
-    assert sorted(_titles(final2["agent_output"].menus)) == ["돼지고기김치찌개", "두부김치"]
+    assert sorted(_titles(final2["agent_output"].menus)) == ["돼지고기김치찌개", "제육볶음"]
 
 
 def test_graph_survives_a_failing_fallback_builder(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -845,7 +871,7 @@ def test_worker_response_carries_the_catalog_menus_notice_and_trace_marker(
     data = res.json()
     assert captured["calls"] == 2  # 생성 + 다시 만들기, 그 밖의 LLM 호출은 없다
     output = MenuRecommendationAgentOutput.model_validate(data["output"])
-    assert sorted(_titles(output.menus)) == ["돼지고기김치찌개", "두부김치"]
+    assert sorted(_titles(output.menus)) == ["돼지고기김치찌개", "제육볶음"]
     assert data["notices"] == [mg.CATALOG_FALLBACK_NOTICE]
     assert output.fallback_notice is None
     assert data["trace"]["fallback"]["catalog_fallback"] is True

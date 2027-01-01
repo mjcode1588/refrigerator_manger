@@ -288,7 +288,8 @@ async fn used_expiring_items_are_recomputed_and_menus_sorted_by_coverage() {
     let inv = inventory_for_sort();
     let v = verify(&raw, &inv, false, true).await;
     // 점수: 두부 제육 = 100(D-0) + 80(D-2) = 180, 애호박전 = 70, 계란말이 = 0
-    assert_eq!(titles(&v), vec!["두부 제육", "애호박전", "계란말이"]);
+    // Phase 267: 실제 요리 목록에 없는 요리(두부 제육)는 점수가 높아도 목록의 요리 뒤다
+    assert_eq!(titles(&v), vec!["애호박전", "계란말이", "두부 제육"]);
     let cases: [(&str, Vec<&str>, i64); 3] = [
         ("두부 제육", vec!["돼지고기 앞다리살", "두부"], 2),
         ("애호박전", vec!["애호박"], 1),

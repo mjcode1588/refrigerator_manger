@@ -455,12 +455,15 @@ pub fn apply_menu_history(
 }
 
 /// Phase 150: 요청에서 오는 알고리즘 조건.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuAlgorithmOptions {
     /// 요청 `max_cook_minutes` (없으면 조리 시간으로 빼지 않음)
     pub max_cook_minutes: Option<i64>,
     /// 요청 `prioritize_expiring` (자주 해 먹는 종류 동점 처리에서 임박 재료 점수를 키로 쓸지)
     pub prioritize_expiring: bool,
+    /// Phase 267 보완: 요청 `style_preference` — 모자란 자리를 채울 후보를 고를 때 생성 프롬프트의 후보와 같은
+    /// 점수([`crate::ai::dish_catalog::style_entries`])를 쓴다.
+    pub style_preference: Option<String>,
 }
 
 impl Default for MenuAlgorithmOptions {
@@ -468,6 +471,7 @@ impl Default for MenuAlgorithmOptions {
         MenuAlgorithmOptions {
             max_cook_minutes: None,
             prioritize_expiring: true,
+            style_preference: None,
         }
     }
 }
@@ -489,7 +493,7 @@ pub fn apply_menu_algorithm(
 }
 
 /// Phase 249: [`apply_menu_algorithm`] + 실제로 없는 요리 이름으로 거른 수(실행 요약용).
-/// Phase 251: 넷째 값은 실제 요리 목록의 후보로 대신 만든 메뉴 수([`catalog_fallback`], 없으면 0).
+/// Phase 251: 넷째 값은 실제 요리 목록의 후보로 대신 만든 메뉴 수([`catalog_fill`], 없으면 0).
 pub fn apply_menu_algorithm_traced(
     output: AgentOutput,
     inventory: &[InventoryRow],
@@ -497,35 +501,109 @@ pub fn apply_menu_algorithm_traced(
     excluded: &[String],
     opts: &MenuAlgorithmOptions,
 ) -> (AgentOutput, Vec<String>, UnrealStats, usize) {
+    let o = apply_menu_algorithm_detailed(output, inventory, history, excluded, opts, true);
+    (o.output, o.notices, o.unreal, o.catalog_fallback)
+}
+
+/// Phase 267: [`apply_menu_algorithm_detailed`] 의 결과.
+#[derive(Debug, Clone)]
+pub struct MenuAlgorithmOutcome {
+    pub output: AgentOutput,
+    /// 안내 문구(제외 순서대로 — 목록의 후보로 대신 만들었거나 채웠으면 그 안내가 맨 앞)
+    pub notices: Vec<String>,
+    pub unreal: UnrealStats,
+    /// 실제 요리 목록의 후보로 대신 만든(채운) 메뉴 수(없으면 0)
+    pub catalog_fallback: usize,
+    /// 쓸 메뉴가 남아 있어 모자란 자리만 채웠는지(`partial_fill`)
+    pub partial_fill: bool,
+    /// 세부 사유별로 걸린 메뉴 수([`ingredient_match::UNREAL_KINDS`] 순서 — 그대로 둔 메뉴 포함)
+    pub unreal_kinds: [usize; 4],
+}
+
+/// Phase 267: [`apply_menu_algorithm_traced`] + 모자란 자리만 채웠는지·세부 사유별 수(실행 요약용).
+/// `partial_fill_enabled`(설정 `AI_CATALOG_PARTIAL_FILL_ENABLED`, 기본 켜짐)가 꺼져 있으면 쓸 메뉴가 하나라도
+/// 남았을 때는 목록의 후보로 채우지 않는다(Phase 252 까지의 동작 — 모자라면 지어낸 제목을 되살린다).
+pub fn apply_menu_algorithm_detailed(
+    output: AgentOutput,
+    inventory: &[InventoryRow],
+    history: &MenuHistory,
+    excluded: &[String],
+    opts: &MenuAlgorithmOptions,
+    partial_fill_enabled: bool,
+) -> MenuAlgorithmOutcome {
     let mut notices: Vec<String> = Vec::new();
     let (kept, notice) = filter_excluded_menus(output.menus.clone(), inventory, excluded);
     notices.extend(notice);
     let (kept, notice) = filter_long_cook_menus(kept, opts.max_cook_minutes);
     notices.extend(notice);
     // Phase 249: 실제로 없는 요리 이름(그대로 먹는 재료 + 조리법, 재료 3개 이상 나열)
-    let (kept, unreal) = filter_unreal_menus(kept, inventory, &output.selected_item_ids);
-    // Phase 251: 걸리지 않은 메뉴가 하나도 없으면 실제 요리 목록의 후보로 대신 만든다
-    // Phase 252: 메뉴가 하나도 남지 않았을 때(못 먹는 재료·조리 시간·검증·빈 모델 출력)도 같다
+    // Phase 267: 목록에 없는 제목은 더 엄격하게 본다([`unreal_menu_reason`]). 걸리지 않은 메뉴가 2개보다 적으면
+    // (하나만 남았을 때도) 먼저 실제 요리 목록의 후보로 모자란 자리를 채우고([`catalog_fill`]), 지어낸 제목은
+    // 그렇게 채울 후보가 하나도 없을 때만 되살린다([`filter_unreal_menus`] 의 2·3단계).
+    let reasons: Vec<Option<&'static str>> = kept
+        .iter()
+        .map(|m| unreal_menu_reason(m, inventory, &output.selected_item_ids))
+        .collect();
+    let flagged = reasons.iter().filter(|r| r.is_some()).count();
+    let unflagged: Vec<RecommendedMenu> = kept
+        .iter()
+        .zip(&reasons)
+        .filter(|(_, r)| r.is_none())
+        .map(|(m, _)| m.clone())
+        .collect();
     let mut output = output;
-    let (kept, unreal, fallback) =
-        match catalog_fallback(&kept, &unreal, &output, inventory, history, excluded, opts) {
-            Some(built) => {
-                let stats = UnrealStats {
-                    dropped: unreal.dropped + unreal.kept,
-                    kept: 0,
-                };
-                // 모델이 쓴 안내 문구는 빠진 메뉴에 대한 글이다
-                output.fallback_notice = None;
-                // 안내 문구는 맨 앞에 둔다 — 합친 글이 300자에서 잘려도 남는다
-                notices.insert(
-                    0,
-                    crate::ai::dish_catalog::CATALOG_FALLBACK_NOTICE.to_string(),
-                );
-                let count = built.len();
-                (built, stats, count)
-            }
-            None => (kept, unreal, 0),
+    let filled = if unflagged.is_empty() || partial_fill_enabled {
+        catalog_fill(
+            &unflagged, flagged, &output, inventory, history, excluded, opts,
+        )
+    } else {
+        Vec::new()
+    };
+    let partial_fill = !filled.is_empty() && !unflagged.is_empty();
+    let (kept, unreal, fallback) = if filled.is_empty() {
+        // 채울 후보가 없다: Phase 249 대로(재료 나열 제목을 되살려 채운다)
+        let (kept, unreal) = filter_unreal_menus(kept, inventory, &output.selected_item_ids);
+        (kept, unreal, 0)
+    } else {
+        let stats = UnrealStats {
+            dropped: flagged,
+            kept: 0,
         };
+        let count = filled.len();
+        let notice = if partial_fill {
+            crate::ai::dish_catalog::CATALOG_PARTIAL_FILL_NOTICE
+        } else {
+            // 모델이 쓴 안내 문구는 빠진 메뉴에 대한 글이다
+            output.fallback_notice = None;
+            crate::ai::dish_catalog::CATALOG_FALLBACK_NOTICE
+        };
+        // 안내 문구는 맨 앞에 둔다 — 합친 글이 300자에서 잘려도 남는다.
+        // Phase 267 보완: 같은 안내가 이미 있으면(워커가 채우고 보낸 안내 문구 안, 앞선 안내) 한 번만 싣는다
+        let already = notices.iter().any(|n| n == notice)
+            || output
+                .fallback_notice
+                .as_deref()
+                .is_some_and(|text| text.contains(notice));
+        if !already {
+            notices.insert(0, notice.to_string());
+        }
+        let mut menus = unflagged;
+        menus.extend(filled);
+        // 채운 메뉴를 남은 메뉴와 같은 기준으로 놓는다(검증 단계의 순서: 고른 재료 수 → 목록의 요리 → 임박 재료
+        // 점수). 워커 `rerank` 가 채운 뒤에 하는 정렬과 같다 — 모두 바꾼 경우에도 같다.
+        menus.sort_by_cached_key(|m| {
+            (
+                std::cmp::Reverse(m.used_selected_items.len()),
+                off_catalog_rank(&m.title),
+                std::cmp::Reverse(if opts.prioritize_expiring {
+                    expiring_coverage(m, inventory)
+                } else {
+                    0
+                }),
+            )
+        });
+        (menus, stats, count)
+    };
     let typed: Vec<RecommendedMenu> = kept
         .into_iter()
         .map(|mut m| {
@@ -542,35 +620,40 @@ pub fn apply_menu_algorithm_traced(
             m
         })
         .collect();
-    (AgentOutput { menus, ..output }, notices, unreal, fallback)
+    MenuAlgorithmOutcome {
+        output: AgentOutput { menus, ..output },
+        notices,
+        unreal,
+        catalog_fallback: fallback,
+        partial_fill,
+        unreal_kinds: unreal_kind_counts(&reasons),
+    }
 }
 
-/// Phase 251 (워커 `rerank` 노드의 같은 단계): [`filter_unreal_menus`] 뒤에 걸리지 않은 메뉴가 하나도 없으면
-/// (남은 메뉴가 모두 걸렸지만 그대로 둔 메뉴 — 모두 걸린 경우), 지어낸 메뉴를 두는 대신 실제 요리 목록의
-/// 후보(주재료가 모두 냉장고에 있는 것)로 만든 메뉴를 돌려준다. LLM 호출은 없다.
+/// Phase 251 (워커 `rerank` 노드의 같은 단계): 걸리지 않은 메뉴가 하나도 없으면(모두 실제로 없는 요리 이름),
+/// 지어낸 메뉴를 두는 대신 실제 요리 목록의 후보(주재료가 모두 냉장고에 있는 것)로 만든 메뉴를 돌려준다.
+/// LLM 호출은 없다. 만들 수 있는 후보가 없으면(사용자가 고른 재료를 쓰는 후보가 없을 때 포함) 빈 목록 —
+/// Phase 249 결과를 그대로 쓴다. 후보는 요청 조건(고른 재료·냉장고 재료 전용·조리 시간·못 먹는 재료·기록)으로
+/// 다시 고른다. 워커가 이미 대신 만든 메뉴는 걸리지 않으므로 여기서 다시 만들지 않는다.
 ///
-/// 걸린 메뉴가 없었거나, 걸리지 않은 메뉴가 하나라도 남았거나(Phase 249·250 채우기 규칙 그대로), 만들 수 있는
-/// 후보가 없으면(사용자가 고른 재료를 쓰는 후보가 없을 때 포함) `None` — Phase 249 결과를 그대로 쓴다.
-/// 후보는 요청 조건(고른 재료·냉장고 재료 전용·조리 시간·못 먹는 재료·기록)으로 다시 고른다. 워커가 이미
-/// 대신 만든 메뉴는 걸리지 않으므로 여기서 다시 만들지 않는다.
+/// Phase 252: 걸린 메뉴가 없어도 쓸 메뉴가 하나도 없으면(못 먹는 재료·조리 시간·검증으로 모두 빠졌거나 모델이
+/// 메뉴를 내지 않음) 같은 방법으로 만든다. 후보가 없으면 빈 목록 — 호출한 쪽의 메뉴 0개 오류 그대로.
 ///
-/// Phase 252: 걸린 메뉴가 없어도 `kept` 가 비었으면(못 먹는 재료·조리 시간·검증으로 모두 빠졌거나 모델이
-/// 메뉴를 내지 않음) 같은 방법으로 만든다. 후보가 없으면 `None` — 호출한 쪽의 메뉴 0개 오류 그대로.
-pub fn catalog_fallback(
-    kept: &[RecommendedMenu],
-    unreal: &UnrealStats,
+/// Phase 267 (워커 `state_fill_menus`): 쓸 메뉴(`unflagged` — 걸리지 않은 메뉴)가 [`UNREAL_FILL_MIN`] 개보다
+/// 적으면(하나만 남았을 때도) 모자란 수만큼 만든다. 남은 메뉴와 제목이 겹치거나 같은 묶음인 후보는 쓰지 않는다
+/// ([`crate::ai::dish_catalog::catalog_fill_menus`]). `flagged` 는 걸린 메뉴 수(로그용).
+pub fn catalog_fill(
+    unflagged: &[RecommendedMenu],
+    flagged: usize,
     output: &AgentOutput,
     inventory: &[InventoryRow],
     history: &MenuHistory,
     excluded: &[String],
     opts: &MenuAlgorithmOptions,
-) -> Option<Vec<RecommendedMenu>> {
-    use crate::ai::dish_catalog::{CandidateOptions, catalog_fallback_menus, dish_candidates};
-    // Phase 252: 메뉴가 하나도 남지 않았으면(걸린 메뉴가 없어도) 대신 만든다. 걸린 메뉴가 있었으면 Phase 251
-    // 그대로 — 걸리지 않은 메뉴가 하나라도 남았으면 만들지 않는다.
-    let all_unreal = unreal.dropped + unreal.kept > 0 && kept.len() == unreal.kept;
-    if !kept.is_empty() && !all_unreal {
-        return None;
+) -> Vec<RecommendedMenu> {
+    use crate::ai::dish_catalog::{CandidateOptions, catalog_fill_menus, dish_candidates};
+    if unflagged.len() >= UNREAL_FILL_MIN {
+        return Vec::new();
     }
     let candidates = dish_candidates(
         inventory,
@@ -581,33 +664,63 @@ pub fn catalog_fallback(
             avoid: excluded,
             history,
             prioritize_expiring: opts.prioritize_expiring,
+            style_preference: opts.style_preference.as_deref(),
         },
     );
     // 못 먹는 재료가 부재료에 걸리는 요리·`별로예요`를 준 메뉴는 만들지 않는다
-    let built = catalog_fallback_menus(
+    let built = catalog_fill_menus(
         &candidates,
         inventory,
         &output.selected_item_ids,
         excluded,
         history,
+        unflagged,
+        UNREAL_FILL_MIN - unflagged.len(),
     );
-    if built.is_empty() {
-        return None;
+    if !built.is_empty() {
+        // 메뉴 이름(가구 재고 기반)은 로그에 남기지 않는다.
+        tracing::info!(
+            "catalog fallback: {flagged} menu(s) flagged, {} kept; {} catalog menu(s) added",
+            unflagged.len(),
+            built.len()
+        );
     }
-    // 메뉴 이름(가구 재고 기반)은 로그에 남기지 않는다.
-    tracing::info!(
-        "catalog fallback ({}): {} menu(s) flagged, {} left; {} catalog menu(s) instead",
-        catalog_fallback_reason(unreal, built.len()).unwrap_or("-"),
-        unreal.dropped + unreal.kept,
-        kept.len(),
-        built.len()
-    );
-    Some(built)
+    built
+}
+
+/// Phase 267: 세부 사유별로 걸린 메뉴 수([`ingredient_match::UNREAL_KINDS`] 순서).
+pub fn unreal_kind_counts(reasons: &[Option<&'static str>]) -> [usize; 4] {
+    let mut counts = [0usize; 4];
+    for reason in reasons.iter().flatten() {
+        if let Some(i) = ingredient_match::UNREAL_KINDS
+            .iter()
+            .position(|k| k == reason)
+        {
+            counts[i] += 1;
+        }
+    }
+    counts
 }
 
 /// Phase 252: 실제 요리 목록의 후보로 대신 만든 사유 코드(실행 요약 `catalog_fallback.reason`).
 pub const CATALOG_FALLBACK_REASON_ALL_UNREAL: &str = "all_unreal";
 pub const CATALOG_FALLBACK_REASON_NO_MENU: &str = "no_menu";
+/// Phase 267: 쓸 메뉴가 하나는 있어 모자란 자리만 목록의 후보로 채웠다.
+pub const CATALOG_FALLBACK_REASON_PARTIAL_FILL: &str = "partial_fill";
+
+/// Phase 267 (워커 `catalog_fallback_reason` 의 `kept`): [`catalog_fallback_reason`] + 모자란 자리만 채운 경우 —
+/// 쓸 메뉴가 남아 있어 모자란 자리만 채웠으면(`partial`) `partial_fill`.
+pub fn catalog_fill_reason(
+    unreal: &UnrealStats,
+    built: usize,
+    partial: bool,
+) -> Option<&'static str> {
+    if built > 0 && partial {
+        Some(CATALOG_FALLBACK_REASON_PARTIAL_FILL)
+    } else {
+        catalog_fallback_reason(unreal, built)
+    }
+}
 
 /// Phase 252 (워커 `menu_graph.catalog_fallback_reason`): [`apply_menu_algorithm_traced`] 가 돌려준 걸린 수와
 /// 대신 만든 메뉴 수에서 사유 코드를 정한다. 대신 만들지 않았으면 `None`, 걸린 메뉴가 있었으면
@@ -666,19 +779,35 @@ pub fn unreal_menu_reason(
     let check_as_is = !inventory
         .iter()
         .any(|r| selected_item_ids.contains(&r.id) && r.eat_as_is());
-    let reason = ingredient_match::unreal_title_reason(
-        &menu.title,
-        &unreal_check_names(menu, inventory),
-        check_as_is,
-    );
+    let names = unreal_check_names(menu, inventory);
+    let reason = ingredient_match::unreal_title_reason(&menu.title, &names, check_as_is);
     // Phase 250: 목록의 요리(`참치 두부 김치찌개` → 김치찌개)는 재료 나열 제목으로 보지 않는다.
     // 그대로 먹는 재료에 조리법을 붙인 제목(`as_is`)은 그대로 건다.
-    if reason == Some(ingredient_match::UNREAL_INGREDIENT_LIST)
-        && crate::ai::dish_catalog::in_catalog(&menu.title).is_some()
-    {
+    let listed = crate::ai::dish_catalog::in_catalog(&menu.title).is_some();
+    if reason == Some(ingredient_match::UNREAL_INGREDIENT_LIST) && listed {
         return None;
     }
+    // Phase 267: 목록에 없는 제목은 더 엄격하게 본다(재료 두 개 + 요리 꼴, 목록의 요리 앞에 그 요리에 넣지 않는
+    // 재료, 그대로 먹는 재료가 든 제목 — [`crate::ai::dish_catalog::off_catalog_reason`])
+    if reason.is_none() && !listed {
+        return crate::ai::dish_catalog::off_catalog_reason(
+            &menu.title,
+            &names,
+            &unreal_inventory_names(inventory),
+            check_as_is,
+        );
+    }
     reason
+}
+
+/// Phase 267 (워커 `unreal_inventory_names`): 목록 밖 제목 검사에 쓰는 냉장고 품목 이름 — 양념 분류(`SAUCE`)
+/// 품목은 뺀다([`unreal_check_names`] 와 같은 기준).
+pub fn unreal_inventory_names(inventory: &[InventoryRow]) -> Vec<&str> {
+    inventory
+        .iter()
+        .filter(|r| !r.category.trim().eq_ignore_ascii_case("SAUCE"))
+        .map(|r| r.name.as_str())
+        .collect()
 }
 
 /// Phase 249: 걸리지 않은 메뉴가 이보다 적으면 재료 나열 제목(덜 심한 쪽)을 다시 넣어 채운다.
@@ -721,7 +850,8 @@ pub fn filter_unreal_menus(
         if count >= target {
             break;
         }
-        if *r == Some(ingredient_match::UNREAL_INGREDIENT_LIST) {
+        // Phase 267: 목록 밖 제목에 거는 덜 심한 사유(재료 두 개·다른 요리의 재료)도 되살릴 수 있다
+        if r.is_some_and(|kind| ingredient_match::UNREAL_RESTORABLE.contains(&kind)) {
             *k = true;
             count += 1;
         }
@@ -831,8 +961,9 @@ pub fn cooked_type_tiebreak(
     if history.cooked_dish_types.is_empty() && history.liked_dish_types.is_empty() {
         return menus;
     }
-    // (반복 등급, −고른 재료 수, −임박 점수, 목록 밖, −종류 점수)
-    type TieKey = (u8, i64, i64, u8, i64);
+    // (반복 등급, −고른 재료 수, 목록 밖, −임박 점수, −종류 점수)
+    // Phase 267: 목록 밖 요리는 임박 재료 점수보다 먼저 본다(뒤로)
+    type TieKey = (u8, i64, u8, i64, i64);
     let mut keyed: Vec<(TieKey, RecommendedMenu)> = menus
         .into_iter()
         .map(|m| {
@@ -846,9 +977,9 @@ pub fn cooked_type_tiebreak(
                 (
                     repeat_rank(&m.title, history),
                     -(m.used_selected_items.len() as i64),
-                    -coverage,
                     // Phase 250: 실제 요리 목록의 요리가 앞
                     off_catalog_rank(&m.title),
+                    -coverage,
                     -count,
                 ),
                 m,
@@ -1104,13 +1235,20 @@ mod tests {
             notice.as_deref(),
             Some("못 먹는 재료(새우, 땅콩)가 들어간 메뉴 2개를 뺐어요")
         );
+        // Phase 267: 메뉴가 하나뿐이면 목록의 후보로 하나를 채우므로(안내 문구가 붙는다) 둘을 준다
         let (out, notice) = apply_menu_history(
-            AgentOutput::with_menus("서울", vec![RecommendedMenu::new("계란국", "s")]),
+            AgentOutput::with_menus(
+                "서울",
+                vec![
+                    RecommendedMenu::new("계란국", "s"),
+                    RecommendedMenu::new("새우볶음밥", "s"),
+                ],
+            ),
             &inv,
             &MenuHistory::default(),
             &[],
         );
-        assert_eq!(out.menus.len(), 1);
+        assert_eq!(out.menus.len(), 2);
         assert!(notice.is_none());
     }
 
@@ -1229,6 +1367,7 @@ mod tests {
             &MenuAlgorithmOptions {
                 max_cook_minutes: max_cook,
                 prioritize_expiring: true,
+                style_preference: None,
             },
         )
     }
@@ -1278,6 +1417,7 @@ mod tests {
             &MenuAlgorithmOptions {
                 max_cook_minutes: Some(30),
                 prioritize_expiring: true,
+                style_preference: None,
             },
         );
         assert_eq!(titles(&out.menus), ["두부조림", "계란말이"]);

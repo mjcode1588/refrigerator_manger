@@ -415,7 +415,11 @@ def test_restore_fills_up_to_two_and_caps_all_flagged_at_three() -> None:
 def test_sauce_items_do_not_count_as_listed_ingredients() -> None:
     inv = [*_inventory(), _row(8, "쌈장", "SAUCE", None), _row(9, "애호박", "FRESH", 4)]
     menu = _menu("순두부 애호박 쌈장찌개", [("순두부", 4), ("애호박", 9), ("쌈장", 8)])
-    assert mg.unreal_menu_reason(menu, inv, []) is None
+    by_id = {r["id"]: r for r in inv}
+    # 양념 분류 품목(쌈장)은 세지 않아 재료 나열(3개 이상)이 아니다
+    assert im.unreal_title_reason(menu.title, mg.unreal_check_names(menu, by_id), True) is None
+    # Phase 267: 목록에 없는 제목은 재료 두 개 + 요리 낱말이면 건다(양념은 여전히 세지 않는다)
+    assert mg.unreal_menu_reason(menu, inv, []) == im.UNREAL_INGREDIENT_PAIR
     inv[7]["category"] = "ETC"
     assert mg.unreal_menu_reason(menu, inv, []) == im.UNREAL_INGREDIENT_LIST
 
@@ -553,12 +557,16 @@ def test_graph_regenerates_with_feedback_and_returns_real_dishes() -> None:
     first, second = sup.prompts
     # 첫 프롬프트: 후보에서 고르라는 규칙(Phase 256: 후보가 있으면 실제 요리 규칙은 뺀다)과 as_is
     # 표시, 임박·개봉 표시는 참고용
-    assert dc.CANDIDATE_PROMPT_RULE in first and menu_agent.CANDIDATE_TASK_SENTENCE in first
+    # Phase 267: 조건이 없고 후보가 4개 이상이면 후보 밖에서 보충한다는 말이 없는 규칙·문장이다
+    assert dc.CANDIDATE_PROMPT_RULE_STRICT in first
+    assert menu_agent.CANDIDATE_TASK_SENTENCE_STRICT in first
+    assert dc.CANDIDATE_PROMPT_RULE not in first and "보충" not in first
     assert menu_agent.REAL_DISH_PROMPT_RULE not in first
-    assert menu_agent.AS_IS_PROMPT_RULE in first
     assert menu_agent.URGENCY_PROMPT_RULE in first
-    assert '"name": "샤인머스켓", "category": "FRESH"' in first
-    assert first.index('"name": "미나리"') < first.index('"name": "샤인머스켓"')
+    # Phase 267: 후보가 보이면 그대로 먹는 재료(샤인머스켓)는 프롬프트 재고에 싣지 않는다 — 그
+    # 규칙 줄도 없다. 후보에 쓰이는 품목은 그대로 실린다.
+    assert "샤인머스켓" not in first and menu_agent.AS_IS_PROMPT_RULE not in first
+    assert '"name": "미나리"' in first
     assert "[다시 생성]" not in first
     # 다시 만들 때(Phase 256): 지어낸 제목은 되풀이하지 않는다 — 수와 남은 후보만 적고, 그 안내는
     # 프롬프트의 맨 끝(자료 속 지시 금지 문장 뒤)에 온다
@@ -664,7 +672,9 @@ def test_graph_fills_up_to_two_menus_with_an_ingredient_list_title(monkeypatch: 
     mixed = MenuRecommendationAgentOutput(menus=[*_unreal_round().menus, _real_round().menus[0]])
     sup = _ScriptedSupervisor([mixed])
     final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
-    assert len(sup.prompts) == 2  # (a) 걸리지 않은 메뉴가 모자라면 먼저 한 번 다시 만든다
+    # (a) 걸리지 않은 메뉴가 모자라면 먼저 한 번 다시 만든다. Phase 267 에서도 목록의 후보로 채울 수
+    # 없으면(여기서는 후보가 없다) 전과 같다 — 다시 만들고, 그래도 모자라면 되살린다
+    assert len(sup.prompts) == 2
     titles = sorted(m.title for m in final["agent_output"].menus)
     assert titles == ["미나리 순두부 달걀찜", "순두부찌개"]
     assert final["unreal_kept"] == 1

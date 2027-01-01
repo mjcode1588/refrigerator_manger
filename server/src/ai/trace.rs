@@ -145,6 +145,8 @@ struct TraceState {
     worker_dropped: bool,
     /// Phase 249: 실제로 없는 요리 이름으로 (뺀 수, 걸렸지만 다른 메뉴가 모자라 둔 수)
     unreal_dish: (usize, usize),
+    /// Phase 267: 세부 사유별로 걸린 수([`crate::ai::ingredient_match::UNREAL_KINDS`] 순서)
+    unreal_kinds: [usize; 4],
     /// Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 메뉴 수
     catalog_fallback: usize,
     /// Phase 252: 대신 만든 사유 코드(`all_unreal`·`no_menu`, 대신 만들지 않았으면 없음)
@@ -233,6 +235,7 @@ impl RunTrace {
         s.dropped_verification = 0;
         s.dropped_policy = 0;
         s.unreal_dish = (0, 0);
+        s.unreal_kinds = [0; 4];
         s.catalog_fallback = 0;
         s.catalog_fallback_reason = None;
     }
@@ -269,6 +272,13 @@ impl RunTrace {
     /// `dropped.unreal`·`fallback.unreal_kept` 로 따로 적는다.
     pub fn set_unreal_dish(&self, dropped: usize, kept: usize) {
         self.lock().unreal_dish = (dropped, kept);
+    }
+
+    /// Phase 267: 실제로 없는 요리 이름에 걸린 메뉴의 세부 사유별 수([`crate::ai::ingredient_match::UNREAL_KINDS`]
+    /// 순서: `as_is`·`ingredient_list`·`ingredient_pair`·`foreign_prefix`). 사유 코드 자체는 `unreal_dish` 하나고,
+    /// 요약의 `unreal_dish.kinds` 에 0이 아닌 것만 `{코드: 수}` 로 남는다(워커 요약은 `dropped.unreal_kinds`).
+    pub fn set_unreal_kinds(&self, kinds: [usize; 4]) {
+        self.lock().unreal_kinds = kinds;
     }
 
     /// Phase 251: 모델이 낸 메뉴가 모두 실제로 없는 요리 이름에 걸려, 실제 요리 목록의 후보로 대신 만든 메뉴 수.
@@ -388,6 +398,16 @@ impl RunTrace {
             // Phase 251: 선택 키(실제 요리 목록의 후보로 대신 만든 실행에만 있음)
             if s.catalog_fallback > 0 {
                 unreal["catalog_fallback"] = json!(s.catalog_fallback);
+            }
+            // Phase 267: 선택 키 — 세부 사유별 수(0이 아닌 것만)
+            let kinds: Map<String, Value> = crate::ai::ingredient_match::UNREAL_KINDS
+                .iter()
+                .zip(s.unreal_kinds)
+                .filter(|(_, n)| *n > 0)
+                .map(|(kind, n)| ((*kind).to_string(), json!(n)))
+                .collect();
+            if !kinds.is_empty() {
+                unreal["kinds"] = Value::Object(kinds);
             }
             o.insert("unreal_dish".into(), unreal);
         }

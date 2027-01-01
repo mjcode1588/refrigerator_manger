@@ -91,7 +91,8 @@ def test_dish_catalog_files_are_identical() -> None:
 
 def test_catalog_entries_are_well_formed() -> None:
     cat = dc.catalog()
-    assert 250 <= len(cat.dishes) <= 400
+    # Phase 267: 요리 60개를 더했다(상한 400 → 500)
+    assert 250 <= len(cat.dishes) <= 500
     r = im.rules()
     types = {t for t, _, _ in r.dish_types} | {r.dish_type_other}
     vocabulary = set(cat.ingredients)
@@ -103,7 +104,8 @@ def test_catalog_entries_are_well_formed() -> None:
         # 종류는 제목을 분류한 값과 같다(최종 메뉴의 dish_type 과 어긋나지 않게)
         assert d.type == im.classify_dish_type(d.title), d.title
         assert 5 <= d.minutes <= 180, d.title
-        assert 1 <= len(d.main) <= 3 and len(d.optional) <= 6, d.title
+        # Phase 267: 부재료 상한 6 → 7 (된장찌개에 콩나물, 미역국에 들깨가루를 더했다)
+        assert 1 <= len(d.main) <= 3 and len(d.optional) <= 7, d.title
         assert d.key == mg.normalize_title(d.title)
         every = [*d.main, *d.optional]
         assert len(set(every)) == len(every), d.title
@@ -175,9 +177,11 @@ def test_candidates_match_the_shared_fixture() -> None:
         assert set(case["include"]) <= set(_titles(got)), name
         fridge_only = case["options"]["fridge_only"]
         by_title = {d.title: d for d in dc.catalog().dishes}
-        # 거의 같은 요리(묶음)는 하나만
-        families = [by_title[c["title"]].family for c in got if by_title[c["title"]].family]
-        assert len(families) == len(set(families)), (name, families)
+        # 거의 같은 요리(묶음)는 하나만 — Phase 267: 묶음마다 `family_max` 개까지(계란 요리 3개)
+        families = Counter(
+            by_title[c["title"]].family for c in got if by_title[c["title"]].family
+        )
+        assert all(n <= dc.family_limit(f) for f, n in families.items()), (name, families)
         for cand in got:
             # 사용자가 품목을 골랐으면 그 품목을 쓰는 요리만
             if case["options"]["selected_ids"]:
@@ -202,8 +206,9 @@ def test_complaint_fridge_gets_real_dishes_only() -> None:
     assert len(fridge_only) == 12 and len(normal) == 12
     # 냉장고 재료 전용: 밥이 냉장고에 없으면 밥 요리는 후보가 아니다. 일반 요청은 있는 것으로 본다.
     assert all(c["type"] != "밥" for c in fridge_only)
-    assert "베이컨볶음밥" in _titles(normal)
-    assert "베이컨볶음밥" in _titles(_run_case(_case("complaint_fridge_only_with_rice")))
+    # Phase 267: 고기·생선이 첫 주재료인 요리에 점수를 더해 베이컨볶음밥 대신 계란볶음밥이 남는다
+    assert "계란볶음밥" in _titles(normal)
+    assert "계란볶음밥" in _titles(_run_case(_case("complaint_fridge_only_with_rice")))
     # 임박한 샤인머스켓(D-0)은 어느 후보의 점수에도 들어가지 않는다(빼도 결과가 같다)
     rows = [r for r in _inventory("complaint") if r["name"] != "샤인머스켓"]
     assert mg.dish_candidates(rows, fridge_only=True) == fridge_only
@@ -245,11 +250,14 @@ def test_candidate_rules_hold_on_the_fixture_cases() -> None:
         _titles(_run_case(_case("defining_main_milk_and_ramen")))
     )
     # 갈비 제품(떡갈비)은 소갈비가 아니다. 등갈비·닭가슴살·건새우는 자기 요리가 나온다.
-    assert _run_case(_case("galbi_product_is_not_beef_ribs")) == []
+    # Phase 267: 떡갈비 제품은 익히기만 하면 되는 제품이라 떡갈비 요리 하나만 후보다(갈비 요리는
+    # 없다)
+    assert _titles(_run_case(_case("galbi_product_is_not_beef_ribs"))) == ["떡갈비"]
     ribs = _titles(_run_case(_case("back_ribs_get_their_own_dishes")))
     assert ribs[:2] == ["등갈비구이", "등갈비찜"] and "제육볶음" not in ribs
     breast = _run_case(_case("chicken_breast_gets_its_own_dishes"))
-    assert breast and all("닭가슴살" in c["title"] for c in breast)
+    # Phase 267: 치킨까스(닭가슴살 + 빵가루)가 목록에 생겼다
+    assert breast and all("닭가슴살" in c["title"] or c["title"] == "치킨까스" for c in breast)
     shrimp = _titles(_run_case(_case("dried_shrimp_is_not_shrimp")))
     assert "건새우볶음" in shrimp and "새우볶음밥" not in shrimp
     # 꼭 필요한 가루·마요네즈가 없으면 냉장고 재료 전용 후보가 아니다(일반 요청은 사야 하는
@@ -272,12 +280,15 @@ def test_candidate_rules_hold_on_the_fixture_cases() -> None:
     # 고기 냉장고: 불고기·삼겹살구이가 앞쪽(5개 안)에 온다
     for name in ("meat_fridge", "meat_fridge_only"):
         assert {"불고기", "삼겹살구이"} <= set(_titles(_run_case(_case(name)))[:5]), name
-    # 돼지고기 + 김치, 30분 이내: 김치찌개가 맨 앞
-    assert _titles(_run_case(_case("pork_kimchi_within_30_minutes")))[0] == "돼지고기김치찌개"
+    # 돼지고기 + 김치, 30분 이내: 김치찌개가 앞쪽(2개 안)에 온다
+    # Phase 267: 첫 주재료가 고기인 요리에 점수를 더해 제육볶음이 맨 앞이고 김치찌개가 그다음이다
+    assert "돼지고기김치찌개" in _titles(_run_case(_case("pork_kimchi_within_30_minutes")))[:2]
     # 같은 종류가 연달아 나오지 않는다(다른 종류가 남아 있는 동안)
     for name in ("complaint_normal", "family_normal", "meat_fridge"):
-        got = _run_case(_case(name))
-        assert all(a["type"] != b["type"] for a, b in zip(got[:6], got[1:7], strict=True)), name
+        # Phase 267: 고기 냉장고는 후보가 8개로 줄었다(같은 주재료 상한) — 주재료가 모두 있는
+        # 후보(같은 묶음) 안에서 다른 종류가 남아 있는 앞쪽만 본다
+        got = _run_case(_case(name))[: 5 if name == "meat_fridge" else 7]
+        assert all(a["type"] != b["type"] for a, b in zip(got, got[1:], strict=False)), name
     # 빈 냉장고·그대로 먹는 재료만 있는 냉장고: 후보 없음 → 프롬프트에 아무것도 붙지 않는다
     for name in ("empty_fridge_has_no_candidates", "as_is_only_has_no_candidates"):
         got = _run_case(_case(name))
@@ -344,11 +355,16 @@ def test_phase249_fixture_titles_that_are_now_unflagged() -> None:
                 now_unflagged.append(c["title"])
             else:
                 assert got == c["expect"], c["title"]
-    assert now_unflagged == ["베이컨 대파 계란 볶음밥"]
+    # Phase 267: 가운데 낀 낱말 하나를 빼고 보는 단계가 생겨 한 제목이 더 목록의 요리로 풀린다
+    # (`콩나물 김치 두부 국` → 김치콩나물국)
+    assert now_unflagged == ["베이컨 대파 계란 볶음밥", "콩나물 김치 두부 국"]
     assert all(dc.in_catalog(c["title"]) is None for c in old["complaints"])
 
 
-def test_policy_filter_keeps_catalog_dishes_and_does_not_reject_off_catalog_ones() -> None:
+def test_policy_filter_keeps_catalog_dishes_and_rejects_invented_off_catalog_ones() -> None:
+    # Phase 267: 목록 밖 제목은 더 엄격하게 본다 — 재료 두 개 + 요리 꼴(`미나리 순두부찜`), 목록의
+    # 요리 앞에 그 요리에 넣지 않는 재료(`토마토 된장찌개`)는 건다. 재료 하나에 목록에 없는 요리
+    # 이름을 붙인 제목(`순두부 들깨탕`)과 이름만 둔 실제 요리(`마라탕`)는 전과 같이 남는다.
     inv = _inventory("complaint")
     cands = [
         {"menu": _named(t, n), "non_fridge": [], "has_fridge_item": True}
@@ -356,12 +372,21 @@ def test_policy_filter_keeps_catalog_dishes_and_does_not_reject_off_catalog_ones
             ("돼지고기 두부 김치찌개", ["돼지고기", "두부", "김치"]),  # 목록의 요리(면제)
             ("미나리 순두부 달걀찜", ["미나리", "순두부", "달걀"]),  # 재료 나열(걸림)
             ("순두부 들깨탕", ["순두부"]),  # 목록 밖이지만 걸리지 않음 → 남는다
+            ("미나리 순두부찜", ["미나리", "순두부"]),  # 재료 두 개 + 요리 낱말
+            ("토마토 된장찌개", ["토마토", "된장"]),  # 된장찌개에 넣지 않는 재료
+            ("마라탕", ["두부"]),  # 이름만 둔 실제 요리
         ]
     ]
     out = mg.policy_filter(cands, inv, avoid=[], fridge_only=False)
-    assert [m.title for m in out["kept_menus"]] == ["돼지고기 두부 김치찌개", "순두부 들깨탕"]
-    assert [(r["title"], r["reason"]) for r in out["round_rejections"]] == [
-        ("미나리 순두부 달걀찜", mg.REJECT_UNREAL)
+    assert [m.title for m in out["kept_menus"]] == [
+        "돼지고기 두부 김치찌개",
+        "순두부 들깨탕",
+        "마라탕",
+    ]
+    assert [(r["title"], r["reason"], r["kind"]) for r in out["round_rejections"]] == [
+        ("미나리 순두부 달걀찜", mg.REJECT_UNREAL, im.UNREAL_INGREDIENT_LIST),
+        ("미나리 순두부찜", mg.REJECT_UNREAL, im.UNREAL_INGREDIENT_PAIR),
+        ("토마토 된장찌개", mg.REJECT_UNREAL, im.UNREAL_FOREIGN_PREFIX),
     ]
 
 
@@ -392,7 +417,7 @@ def test_prompt_strings_match_the_shared_fixture() -> None:
         assert block.startswith(head)
         # 규칙까지 합쳐도 프롬프트가 1,000자 넘게 늘지 않는다
         # Phase 256: 후보 줄(재고 뒤의 독립 구역)과 규칙은 따로 들어간다 — 글자 수 합만 본다
-        assert len(block) + len(dc.CANDIDATE_PROMPT_RULE) + 2 <= 1000
+        # Phase 267: 후보 줄에 조리 시간·가진 부재료를 적어 길어졌다 — 상한(900자)만 본다
         # 냉장고 품목 이름(사용자 글)은 넣지 않는다 — 목록의 재료 이름만
         assert not any(w in block for w in ("500g", "오뚜기", "비비고", "동원", "국거리", "15구"))
 
@@ -445,11 +470,15 @@ def test_generate_prompt_carries_the_candidates_as_their_own_block() -> None:
         assert head.endswith("}]\n\n") and before.startswith(head)
         block, blank, task, first_rule = after[len(head) :].split("\n")[:4]
         assert block.startswith("실제 요리 후보(") and blank == ""
-        assert task == menu_agent.CANDIDATE_TASK_SENTENCE
-        assert first_rule == dc.CANDIDATE_PROMPT_RULE
-        assert "순두부찌개(순두부)" in block and "미나리무침(미나리)" in block
+        # Phase 267: 조건(스타일·못 먹는 재료·조리 시간·고른 재료)이 없고 후보가 4개 이상이면
+        # 후보 밖에서 보충한다는 말이 없는 문장·규칙이다
+        assert task == menu_agent.CANDIDATE_TASK_SENTENCE_STRICT
+        assert first_rule == dc.CANDIDATE_PROMPT_RULE_STRICT
+        assert "보충" not in after
+        # Phase 267: 후보 줄에 조리 시간과 가진 부재료를 적는다
+        assert "순두부찌개[20분](순두부 | 부재료: " in block and "미나리무침[10분](미나리" in block
         assert "샤인머스켓" not in block
-        assert ("베이컨볶음밥" in block) is (not fridge_only)
+        assert ("계란볶음밥" in block) is (not fridge_only)
         assert "<<<" not in after
         # 후보 구역 + 규칙을 넣어도 프롬프트가 1,000자 넘게 늘지 않는다(실제 요리 규칙·긴 할 일
         # 문장이 빠져 오히려 줄어들 수 있다)
@@ -487,7 +516,7 @@ def test_generate_prompt_is_unchanged_without_candidates() -> None:
     assert after == before
     before, after = _prompt("complaint", selected_item_ids=[2])
     block = next(line for line in after.split("\n") if line.startswith("실제 요리 후보("))
-    assert "미나리무침(미나리)" in block and "순두부찌개" not in block
+    assert "미나리무침[10분](미나리" in block and "순두부찌개" not in block
     assert "실제 요리 후보(" not in before
 
 
@@ -496,10 +525,11 @@ def test_generate_prompt_is_unchanged_without_candidates() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_rerank_uses_the_catalog_only_as_a_tiebreak_after_expiring_coverage() -> None:
+def test_rerank_puts_catalog_dishes_before_off_catalog_ones() -> None:
     inv = _inventory("complaint")
     ids = {r["name"]: r["id"] for r in inv}
-    # 임박 재료 두 개를 쓰는 목록 밖 요리는 임박 재료를 쓰지 않는 목록의 요리보다 앞이다
+    # Phase 267: 목록 밖 요리는 임박 재료를 두 개 써도 목록의 요리 뒤다(Phase 250 은 임박 재료
+    # 점수가 같을 때만 목록을 봤다)
     off_list = _owned(
         "미나리 돼지고기 냄비", [("미나리", ids["미나리"]), ("돼지고기", ids["돼지고기"])]
     )
@@ -515,8 +545,8 @@ def test_rerank_uses_the_catalog_only_as_a_tiebreak_after_expiring_coverage() ->
             "fallback_notice": None,
             "cooked_dish_types": history,
         }
-        menus, _ = mg.rerank([real, off_list], inv, prioritize_expiring=True, **kw)
-        assert [m.title for m in menus] == ["미나리 돼지고기 냄비", "계란말이"]
+        menus, _ = mg.rerank([off_list, real], inv, prioritize_expiring=True, **kw)
+        assert [m.title for m in menus] == ["계란말이", "미나리 돼지고기 냄비"]
         menus, _ = mg.rerank([same_off, same_real], inv, prioritize_expiring=True, **kw)
         assert [m.title for m in menus] == ["미나리무침", "미나리 냄비"]
         # 임박 재료 우선이 꺼져 있으면 목록의 요리가 앞이다
@@ -567,7 +597,7 @@ def test_graph_runs_the_candidate_node_and_reports_catalog_counts() -> None:
     sup = _Supervisor(
         MenuRecommendationAgentOutput(
             menus=[
-                _named("미나리 순두부 들깨탕", ["미나리", "순두부"]),
+                _named("순두부 들깨탕", ["순두부"]),
                 _named("순두부찌개", ["순두부", "달걀"]),
                 _named("돼지고기 두부 김치찌개", ["돼지고기", "두부", "김치"]),
             ]
@@ -581,13 +611,15 @@ def test_graph_runs_the_candidate_node_and_reports_catalog_counts() -> None:
     assert len(sup.prompts) == 1
     # Phase 256: 후보 구역(재고 뒤) → 할 일 문장 → 규칙("후보에서 고른다"가 첫 줄)
     assert "실제 요리 후보(" in sup.prompts[0]
+    # Phase 267: 조건이 없고 후보가 4개 이상이라 보충 이야기가 없는 문장·규칙이다
     assert (
-        f"\n\n{menu_agent.CANDIDATE_TASK_SENTENCE}\n{dc.CANDIDATE_PROMPT_RULE}\n" in sup.prompts[0]
+        f"\n\n{menu_agent.CANDIDATE_TASK_SENTENCE_STRICT}\n{dc.CANDIDATE_PROMPT_RULE_STRICT}\n"
+        in sup.prompts[0]
     )
-    # 목록 밖 요리는 빠지지 않는다. 순서는 임박 재료 점수가 먼저다(미나리 D-1 + 순두부 D-2 를
-    # 쓰는 목록 밖 요리가 맨 앞) — 목록 여부는 점수가 같을 때만 본다.
+    # 목록 밖 요리(재료 하나 + 목록에 없는 요리 이름)는 빠지지 않는다.
+    # Phase 267: 순서는 목록의 요리가 먼저다 — 목록 밖 요리는 맨 뒤.
     titles = [m.title for m in final["agent_output"].menus]
-    assert titles[0] == "미나리 순두부 들깨탕" and len(titles) == 3
+    assert titles[-1] == "순두부 들깨탕" and len(titles) == 3
     trace = final["trace"]
     nodes = [n["node"] for n in trace["nodes"]]
     assert nodes[:3] == ["prioritize_inventory", "build_context", "candidate_dishes"]
@@ -617,10 +649,12 @@ def test_stub_picks_its_menu_from_the_candidates() -> None:
         assert len(out.menus) == 1
         menu = out.menus[0]
         # 첫 후보의 이름 + 스타일 꼬리. 보유 재료는 그 요리에 맞은 냉장고 품목이다.
-        assert menu.title == "돼지고기김치찌개 (한식)"
-        assert dc.in_catalog(menu.title) == "돼지고기김치찌개"
+        # Phase 267: 후보 점수가 바뀌었다. 보완: 통고기(`돼지고기`)로는 동그랑땡을 권하지 않아
+        # 첫 후보는 제육볶음이다
+        assert menu.title == "제육볶음 (한식)"
+        assert dc.in_catalog(menu.title) == "제육볶음"
         names = [a.name for a in menu.available_ingredients]
-        assert {"김치", "돼지고기", "두부", "대파", "양파"} <= set(names)
+        assert {"돼지고기", "대파", "양파"} <= set(names)
         assert "샤인머스켓" not in names
         assert mg.unreal_menu_reason(menu, inv, []) is None
     # 후보가 없으면 예전 샘플 제목 그대로

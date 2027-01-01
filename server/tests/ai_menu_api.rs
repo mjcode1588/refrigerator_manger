@@ -137,16 +137,18 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert!(!menus.is_empty());
     let menu = &menus[0];
     assert!(menu["recipe_url"].as_str().unwrap().starts_with("https://"));
-    // Phase 250: stub 은 실제 요리 목록의 첫 후보를 고른다(돼지고기·배추김치, 30분 이내 →
-    // 돼지고기김치찌개). 후보가 없을 때만 예전 샘플 제목(`냉장고 털이 돼지고기 김치찌개`)을 쓴다.
-    assert_eq!(menu["title"], "돼지고기김치찌개 (얼큰한 한식)");
+    // Phase 250: stub 은 실제 요리 목록의 첫 후보를 고른다. 후보가 없을 때만 예전 샘플 제목
+    // (`냉장고 털이 돼지고기 김치찌개`)을 쓴다.
+    // Phase 267: 첫 주재료가 고기인 요리에 점수를 더해 첫 후보는 제육볶음이다(그 전에는 돼지고기김치찌개)
+    assert_eq!(menu["title"], "제육볶음 (얼큰한 한식)");
     let matched: Vec<i64> = menu["available_ingredients"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|i| i["matched_item_id"].as_i64())
         .collect();
-    assert!(matched.contains(&pork) && matched.contains(&kimchi));
+    // (제육볶음은 김치를 쓰지 않는다 — 맞은 품목은 돼지고기다)
+    assert!(matched.contains(&pork) && !matched.contains(&kimchi));
     let missing = menu["missing_ingredients"].as_array().unwrap();
     assert!(!missing.is_empty());
     // Phase 263: 가격 정보를 없앴다 — 부족 재료는 이름·필요량·분류만 있고, 예전 앱이 읽는 가격 칸은 키만 남아
@@ -198,7 +200,7 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
         detail_v,
         json!({
             "model_name": "gpt-6-luna-stub",
-            "menu_titles": ["돼지고기김치찌개 (얼큰한 한식)"],
+            "menu_titles": ["제육볶음 (얼큰한 한식)"],
             // Phase 261: 활동 기록에도 지역 이름을 남기지 않는다
             "resolved_region": "대한민국",
             "fridge_only": false,

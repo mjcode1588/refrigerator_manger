@@ -28,6 +28,9 @@ from app.services import menu_agent
 from app.services import menu_graph as mg
 from app.worker import TOKEN_HEADER, WORKER_PATH, WorkerRequest, create_app
 
+# Phase 267: 이 파일의 장면(쓸 메뉴가 하나 남음)은 목록의 후보로 채우기 전의 동작을 본다
+pytestmark = pytest.mark.usefixtures("no_partial_fill")
+
 RUST_RULES = Path(__file__).resolve().parents[3] / "server" / "src" / "ai" / "ingredient_rules.json"
 
 
@@ -682,7 +685,10 @@ def test_worker_old_request_without_history_still_works(worker: dict[str, Any]) 
     with TestClient(create_app()) as client:
         res = client.post(WORKER_PATH, json=_body(), headers={TOKEN_HEADER: TOKEN})
     assert res.status_code == 200, res.text
-    assert len(worker["prompts"]) == 1
+    # Phase 267: 목록에 없는 제목 검사(재료 두 개 + 요리 낱말)가 `양파두부국` 을 건다. 이 파일은
+    # 모자란 자리 채우기를 껐으므로(`no_partial_fill`) 전과 같이 한 번 다시 만들고, 그래도
+    # 모자라면 되살린다
+    assert len(worker["prompts"]) == 2
     assert "최근 추천한 메뉴(피하기)" not in worker["prompts"][0]
     titles = [m["title"] for m in res.json()["output"]["menus"]]
     assert titles == ["두부조림", "양파두부국"]

@@ -24,7 +24,7 @@ use fridge_server::ai::agent::{
     generate_menu_recommendation, no_menu_found_error, sort_by_urgency, verify_and_match_output,
 };
 use fridge_server::ai::dish_catalog::{
-    CATALOG_FALLBACK_NOTICE, in_catalog, is_catalog_fallback_menu,
+    CATALOG_FALLBACK_NOTICE, CATALOG_PARTIAL_FILL_NOTICE, in_catalog, is_catalog_fallback_menu,
 };
 use fridge_server::ai::menu_history::{
     CATALOG_FALLBACK_REASON_ALL_UNREAL, CATALOG_FALLBACK_REASON_NO_MENU, MenuAlgorithmOptions,
@@ -293,6 +293,7 @@ async fn zero_menu_outcomes_match_the_shared_fixture() {
         let algo = MenuAlgorithmOptions {
             max_cook_minutes: o.max_cook_minutes,
             prioritize_expiring: o.prioritize_expiring,
+            style_preference: None,
         };
         let (out, notices, unreal, built) =
             apply_menu_algorithm_traced(verified, &inv, &o.history, &o.avoid, &algo);
@@ -377,6 +378,7 @@ async fn dropped_menu_notices_follow_the_fallback_notice() {
     let algo = MenuAlgorithmOptions {
         max_cook_minutes: o.max_cook_minutes,
         prioritize_expiring: true,
+        style_preference: None,
     };
     let (out, notices, _, built) =
         apply_menu_algorithm_traced(verified, &inv, &o.history, &o.avoid, &algo);
@@ -403,9 +405,12 @@ async fn one_usable_menu_means_no_fallback() {
         &o.avoid,
         &MenuAlgorithmOptions::default(),
     );
-    assert_eq!(sorted_titles(&out.menus), ["순두부찌개"]);
-    assert_eq!((unreal, built), (UnrealStats::default(), 0));
+    // Phase 267: 쓸 메뉴가 하나 남았으면 모자란 자리 하나를 목록의 후보로 채운다(모두 바꾸지는 않는다)
+    assert_eq!(out.menus.len(), 2);
+    assert!(sorted_titles(&out.menus).contains(&"순두부찌개".to_string()));
+    assert_eq!((unreal, built), (UnrealStats::default(), 1));
     assert!(!notices.iter().any(|n| n == CATALOG_FALLBACK_NOTICE));
+    assert!(notices.iter().any(|n| n == CATALOG_PARTIAL_FILL_NOTICE));
 }
 
 // ---------------------------------------------------------------------------
@@ -600,7 +605,7 @@ fn fridge_only_request() -> MenuRecommendationRequest {
 
 fn assert_catalog_result(r: &Run, reason: &str) {
     let out = r.out();
-    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "두부김치"]);
+    assert_eq!(sorted_titles(&out.menus), ["돼지고기김치찌개", "제육볶음"]);
     assert_menus_match(&out.menus, &fallback_case("complaint_normal"), reason);
     assert!(
         out.fallback_notice
@@ -807,7 +812,7 @@ async fn all_unreal_runs_report_their_reason() {
     assert_catalog_result(&r, "all_unreal");
     assert_eq!(
         r.trace["unreal_dish"],
-        json!({"dropped": 2, "kept": 0, "catalog_fallback": 2})
+        json!({"dropped": 2, "kept": 0, "catalog_fallback": 2, "kinds": {"as_is": 2}})
     );
 }
 
@@ -1200,6 +1205,8 @@ async fn api_returns_catalog_dishes_instead_of_no_menu_found() {
         assert_eq!(body_titles(&again.json()), titles);
         seen.push(titles);
     }
+    // (이 테스트의 품목은 분류가 `MEAT` 라 고기·생선 분류 점수를 받지 않는다 — 공유 표의 냉장고와 다르다)
+    // 보완: 통고기(`돼지고기`)로는 동그랑땡을 권하지 않는다
     assert_eq!(seen[0], ["돼지고기김치찌개", "두부김치"]);
     // 방금 추천한 요리는 다음 번에 다시 고르지 않는다(최근 추천 기록 — 같은 메뉴만 되풀이하지 않는다)
     assert!(seen[1].iter().all(|t| !seen[0].contains(t)), "{seen:?}");
