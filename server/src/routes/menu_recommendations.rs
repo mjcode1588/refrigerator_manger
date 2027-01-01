@@ -48,7 +48,7 @@ use crate::time::{KST, utc_now};
 
 const COUNTED_STATUSES_SQL: &str = "('RUNNING', 'SUCCEEDED')";
 // Phase 242: `trace_json`(운영자 전용 실행 요약)은 여기에 넣지 않는다 — 앱이 받는 목록·상세 응답은 그대로다.
-const REC_COLUMNS: &str = "id, household_id, requested_by, request_context_json, result_json, model_name, \
+pub(super) const REC_COLUMNS: &str = "id, household_id, requested_by, request_context_json, result_json, model_name, \
      created_at, status, progress_stage, error_code, error_message";
 
 pub fn router() -> Router<AppState> {
@@ -90,7 +90,7 @@ impl FromRequestParts<AppState> for AiMenuRateLimit {
     }
 }
 
-fn query_map(raw: &Option<String>) -> HashMap<String, String> {
+pub(super) fn query_map(raw: &Option<String>) -> HashMap<String, String> {
     let mut out = HashMap::new();
     if let Some(q) = raw {
         for pair in q.split('&').filter(|p| !p.is_empty()) {
@@ -107,7 +107,7 @@ fn query_map(raw: &Option<String>) -> HashMap<String, String> {
 }
 
 /// `Query(default=.., ge=1, le=50)` 정수.
-fn query_limit(q: &HashMap<String, String>, default: i64, max: i64) -> AppResult<i64> {
+pub(super) fn query_limit(q: &HashMap<String, String>, default: i64, max: i64) -> AppResult<i64> {
     let Some(raw) = q.get("limit") else {
         return Ok(default);
     };
@@ -136,7 +136,7 @@ fn query_limit(q: &HashMap<String, String>, default: i64, max: i64) -> AppResult
 }
 
 /// Pydantic lax bool 파싱.
-fn query_bool(q: &HashMap<String, String>, key: &str) -> AppResult<bool> {
+pub(super) fn query_bool(q: &HashMap<String, String>, key: &str) -> AppResult<bool> {
     let Some(raw) = q.get(key) else {
         return Ok(false);
     };
@@ -151,7 +151,7 @@ fn query_bool(q: &HashMap<String, String>, key: &str) -> AppResult<bool> {
     }
 }
 
-fn created(v: impl serde::Serialize) -> Response {
+pub(super) fn created(v: impl serde::Serialize) -> Response {
     (StatusCode::CREATED, Json(v)).into_response()
 }
 
@@ -159,22 +159,22 @@ fn created(v: impl serde::Serialize) -> Response {
 // Helpers
 // ---------------------------------------------------------------------------
 
-struct RecRow {
-    id: i64,
-    household_id: i64,
-    requested_by: i64,
-    request_context_json: String,
-    result_json: String,
-    model_name: String,
-    created_at: DateTime<Utc>,
-    status: Option<String>,
-    progress_stage: Option<String>,
-    error_code: Option<String>,
-    error_message: Option<String>,
+pub(super) struct RecRow {
+    pub(super) id: i64,
+    pub(super) household_id: i64,
+    pub(super) requested_by: i64,
+    pub(super) request_context_json: String,
+    pub(super) result_json: String,
+    pub(super) model_name: String,
+    pub(super) created_at: DateTime<Utc>,
+    pub(super) status: Option<String>,
+    pub(super) progress_stage: Option<String>,
+    pub(super) error_code: Option<String>,
+    pub(super) error_message: Option<String>,
 }
 
 impl RecRow {
-    fn from_row(r: &Row) -> AppResult<Self> {
+    pub(super) fn from_row(r: &Row) -> AppResult<Self> {
         Ok(RecRow {
             id: r.get("id")?,
             household_id: r.get("household_id")?,
@@ -190,7 +190,7 @@ impl RecRow {
         })
     }
 
-    fn status(&self) -> String {
+    pub(super) fn status(&self) -> String {
         self.status
             .clone()
             .filter(|s| !s.is_empty())
@@ -224,7 +224,7 @@ fn usage_with_route(usage: Option<UsageSummary>, row: &RecRow) -> UsageSummary {
 }
 
 /// Phase 164: 응답할 추천들의 메뉴 이름 키에 대한 가구 평가 {title_key: rating}.
-async fn load_feedback_for_rows(
+pub(super) async fn load_feedback_for_rows(
     tx: &mut Tx,
     household_id: i64,
     rows: &[&RecRow],
@@ -238,7 +238,7 @@ async fn load_feedback_for_rows(
     load_feedback_ratings(tx, household_id, keys).await
 }
 
-fn to_response(
+pub(super) fn to_response(
     row: &RecRow,
     nickname: Option<String>,
     usage: Option<UsageSummary>,
@@ -292,7 +292,10 @@ fn stored_provider_preference(row: &RecRow) -> String {
     }
 }
 
-async fn load_nicknames(tx: &mut Tx, rows: &[RecRow]) -> AppResult<HashMap<i64, String>> {
+pub(super) async fn load_nicknames(
+    tx: &mut Tx,
+    rows: &[RecRow],
+) -> AppResult<HashMap<i64, String>> {
     let mut ids: Vec<i64> = rows.iter().map(|r| r.requested_by).collect();
     ids.sort();
     ids.dedup();
@@ -312,7 +315,7 @@ async fn load_nicknames(tx: &mut Tx, rows: &[RecRow]) -> AppResult<HashMap<i64, 
     Ok(out)
 }
 
-fn kst_today_bounds_utc() -> (DateTime<Utc>, DateTime<Utc>) {
+pub(super) fn kst_today_bounds_utc() -> (DateTime<Utc>, DateTime<Utc>) {
     let now_kst = utc_now().with_timezone(&KST);
     let start = KST
         .from_local_datetime(&now_kst.date_naive().and_hms_opt(0, 0, 0).unwrap())
@@ -418,9 +421,15 @@ async fn get_daily_usage(
         .fetch_all(
             &format!(
                 "SELECT id FROM menu_recommendations WHERE household_id = $1 AND created_at >= $2 AND created_at < $3 \
-                 AND status IN {COUNTED_STATUSES_SQL} ORDER BY created_at DESC, id DESC"
+                 AND status IN {COUNTED_STATUSES_SQL} AND model_name <> $4 ORDER BY created_at DESC, id DESC"
             ),
-            params![household_id, start, end],
+            // Phase 270: 후보에서 직접 골라 만든 추천(AI 호출 없음)은 하루 AI 추천 횟수에 세지 않는다
+            params![
+                household_id,
+                start,
+                end,
+                crate::routes::menu_catalog::CATALOG_MODEL_NAME
+            ],
         )
         .await?;
     let daily_limit = settings.ai_menu_daily_limit_per_household.max(0);
@@ -462,7 +471,7 @@ fn daily_limit_error(u: &DailyUsage) -> AppError {
     }))
 }
 
-async fn get_recommendation_or_404(
+pub(super) async fn get_recommendation_or_404(
     tx: &mut Tx,
     household_id: i64,
     recommendation_id: i64,
@@ -562,7 +571,10 @@ async fn load_household(
     })
 }
 
-async fn load_active_items(tx: &mut Tx, household_id: i64) -> AppResult<Vec<InventoryItem>> {
+pub(super) async fn load_active_items(
+    tx: &mut Tx,
+    household_id: i64,
+) -> AppResult<Vec<InventoryItem>> {
     let rows = tx
         .fetch_all(
             // Phase 142: 긴급도 점수용 개봉일(ACTIVE 묶음 중 가장 이른 값)·보관 장소 유형

@@ -1116,5 +1116,6 @@ fn idempotency_cache_never_stores_location_or_recommendation_responses() {
         // 가구 자체(동네·단골 마트 칸이 든 응답)를 만드는·고치는 경로도 없다
         assert!(route.starts_with("/households/{household_id}/"), "{route}");
     }
-    assert_eq!(IDEMPOTENT_ROUTES.len(), 9);
+    // Phase 270: 메뉴 하나 바꾸기·후보에서 직접 고르기(추천 응답 — 지역·가격 글은 Phase 261·263 부터 없다)
+    assert_eq!(IDEMPOTENT_ROUTES.len(), 11);
 }

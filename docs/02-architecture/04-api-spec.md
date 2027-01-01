@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 270: `POST …/menu-recommendations/{id}/menus/{index}/replace`(한 자리를 요리 목록의 요리로 바꿈, 409 `MENU_REPLACE_LIMIT_REACHED`·`NO_REPLACEMENT`·`MENU_REPLACE_CONFLICT`), `GET …/menu-recommendations/candidates`, `POST …/menu-recommendations/from-catalog`(429 `CATALOG_DAILY_LIMIT_REACHED`). AI 를 부르지 않고 하루 AI 횟수를 쓰지 않음 | `server/src/routes/menu_catalog.rs` |
 | 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |
 | 2027-01-01 | Phase 264: 메뉴 추천 응답의 `nearby_mart_options`·`online_shopping_options` 는 항상 `[]`, `estimated_missing_cost_*` 는 항상 `null`, 상태의 `daiso_mcp_enabled` 는 `false`. 가구 응답의 `region_name`·`preferred_marts` 는 항상 `null`, `location-settings` 는 저장하지 않음 | `server/src/ai/schema.rs`, `server/src/routes/households.rs` |
 | 2027-01-01 | Phase 262: 메뉴 추천 요청의 `region_override` 는 무시(받아들이고 읽지 않음), 응답의 `resolved_region` 은 항상 `대한민국`. `location-settings` 는 구버전 앱용으로 저장만 하고 쓰지 않음 | `server/src/ai/schema.rs`, `server/src/ai/agent.rs`, `server/src/routes/menu_recommendations.rs` |

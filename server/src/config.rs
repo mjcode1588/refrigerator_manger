@@ -212,6 +212,8 @@ settings_struct! {
     rate_limit_release_download_per_minute: usize = 10usize,
     // Phase 129: 사진 업로드 주소 발급 (IP당 분당)
     rate_limit_media_upload_url_per_minute: usize = 20usize,
+    // Phase 270: AI 없이 하는 메뉴 쓰기(메뉴 하나 바꾸기·후보에서 직접 고르기, IP당 분당)
+    rate_limit_menu_catalog_per_minute: usize = 30usize,
     // 프록시 신뢰 대역 (uvicorn --forwarded-allow-ips 대체)
     forwarded_allow_ips: String = "172.16.0.0/12",
 

@@ -55,6 +55,9 @@ pub const IDEMPOTENT_ROUTES: &[&str] = &[
     "/households/{household_id}/locations",
     // Phase 145: `요리했어요` 기록 (같은 날 같은 메뉴는 서버도 한 번만 넣는다)
     "/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/cooked",
+    // Phase 270: 메뉴 하나 바꾸기·후보에서 직접 고르기 (응답이 사라져 다시 보내도 한 번만 바꾸고 한 번만 만든다)
+    "/households/{household_id}/menu-recommendations/{recommendation_id}/menus/{menu_index}/replace",
+    "/households/{household_id}/menu-recommendations/from-catalog",
 ];
 
 /// 저장하는 응답 본문 상한 (넘으면 저장하지 않고 행을 지움).

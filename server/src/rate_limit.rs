@@ -95,6 +95,8 @@ pub enum Bucket {
     DiagnosticReport,
     Inbox,
     ReleaseDownload,
+    /// Phase 270: AI 없이 하는 메뉴 쓰기(메뉴 하나 바꾸기·후보에서 직접 고르기)
+    MenuCatalog,
 }
 
 impl Bucket {
@@ -108,6 +110,7 @@ impl Bucket {
             Bucket::DiagnosticReport => "diagnostic_report",
             Bucket::Inbox => "inbox",
             Bucket::ReleaseDownload => "release_download",
+            Bucket::MenuCatalog => "menu_catalog",
         }
     }
 }
@@ -147,6 +150,7 @@ pub fn check(
         Bucket::DiagnosticReport => settings.rate_limit_diagnostic_report_per_minute,
         Bucket::Inbox => settings.rate_limit_inbox_per_minute,
         Bucket::ReleaseDownload => settings.rate_limit_release_download_per_minute,
+        Bucket::MenuCatalog => settings.rate_limit_menu_catalog_per_minute,
     };
     if limiter.hit(
         &format!("{}:{}", bucket.name(), rate_limit_subject(client_ip)),

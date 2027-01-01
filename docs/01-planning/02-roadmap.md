@@ -3201,12 +3201,22 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 공통 표 `phase268_cases.json`(줄 해석 29건, 붙이기 90건, 한도 85건). 서버 SQLite 871·PostgreSQL 871, 워커 `pytest` 959개. 지운 패키지를 막은 상태에서도 워커 테스트 통과를 확인.
 - 한계: 실제 검색 응답의 모양은 확인하지 못함 — 답이 `요리 이름 | 주소` 꼴이 아니면 링크가 붙지 않고 검색 페이지 링크로 남음(이전과 같은 결과).
 
+### Phase 270: 메뉴 하나만 다른 요리로 바꾸기, AI 없이 후보에서 직접 고르기 (서버)
+2027-01-01 화면 점검에서 나온 "없는 기능" 두 가지의 서버 쪽. AI·웹 검색을 부르지 않고, 하루 AI 추천 횟수를 쓰지 않음. 마이그레이션 없음. 앱 쪽은 이어서.
+- [x] **메뉴 하나 바꾸기** `POST …/menu-recommendations/{id}/menus/{index}/replace`: 완료된 추천의 한 자리를, 지금 냉장고로 만들 수 있는 실제 요리(요리 목록)로 바꿈. 처음 요청의 조건(냉장고 전용·조리 시간·뺄 재료·고른 재료)과 가구의 회피 규칙을 지키고, 이 추천에서 이미 보여 준 제목(`replaced_titles`)은 다시 나오지 않음. 추천 하나당 10번까지. 응답은 조회와 같은 모양. 가구 잠금 + 읽은 값이 그대로일 때만 쓰기(겹치면 409 `MENU_REPLACE_CONFLICT`).
+  - 바꾼 메뉴를 `별로예요`로 자동 기록하지 않음(머지 전 재검토 반영 — 기록하면 60일 동안 가구 전체 추천에서 빠지고 되돌릴 방법이 없음).
+- [x] **후보 보기** `GET …/menu-recommendations/candidates?fridge_only=&max_cook_minutes=&limit=`: 지금 냉장고로 만들 수 있는 요리(최대 12개) — 제목·종류·시간·가진 주재료·사야 할 주재료·가진 부재료.
+- [x] **골라서 만들기** `POST …/menu-recommendations/from-catalog` `{titles:[1~3개], fridge_only, max_cook_minutes}`: 후보에 있는 제목만 받아(없으면 422) 추천 기록을 만듦(`model_name = "catalog"`). AI 가 설정되지 않았거나 한도가 떨어져도 동작. 가구당 하루 20번.
+- [x] 새 요청 제한 묶음 `RATE_LIMIT_MENU_CATALOG_PER_MINUTE`(기본 30), 두 POST 는 멱등 키 지원. 하루 AI 추천 횟수 집계에서 `catalog` 행 제외.
+- [x] **테스트**: 서버 SQLite 890·PostgreSQL 890(19개 추가) — 다른 가구의 추천 접근 차단, 나머지 메뉴가 바이트 단위로 그대로, 같은 제목이 다시 나오지 않음, 동시에 세 번 눌러도 잃는 갱신 없음, AI·검색 호출 0회.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 270 구현(서버)** — 메뉴 하나만 다른 요리로 바꾸기(`…/replace`), AI 없이 후보 보기·골라서 만들기(`candidates`, `from-catalog`). (`server/src/routes/menu_catalog.rs`, `ai/dish_catalog.rs`, `rate_limit.rs`, `idempotency.rs`)
 - **2027-01-01**: **Phase 268 구현** — 레시피 검색을 요리 선택 뒤로 옮기고 링크를 서버가 붙임(이름 정확 일치·허용 사이트), 링크 24시간 기억, `AI_LINK_SEARCH_RESERVE`, 쓰이지 않는 깊은 단계·결정 모델·`deepagents` 제거. (`server/src/ai/links.rs`, `agent.rs`, `quota.rs`, `legacy/fastapi-server/app/services/menu_links.py`, `menu_graph.py`, `menu_agent.py`, `pyproject.toml`, `uv.lock`)
 - **2027-01-01**: **Phase 269 구현(Android)** — 대신 고른 메뉴 표시, 진행 문구, 평가 위치, `AI 추천 방식` 설정 이동, 등록 화면 순서, 장보기 `냉장고에 넣기` 고정, 문구 통일. (`TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt`, `FamilyAndSettingsScreen.kt`, `AddItemScreen.kt`, `ShoppingListScreen.kt`, `InventoryScreen.kt`, `Phase269Policies.kt`)
 - **2027-01-01**: **Phase 267 구현** — 빈자리를 실제 요리 후보로 채움(`AI_CATALOG_PARTIAL_FILL_ENABLED`), 목록 밖 이름 검사 강화와 변형 인정, 후보 순서 조정, 요리 목록 452개. (`server/src/ai/dish_catalog.rs`, `dish_catalog.json`, `menu_history.rs`, `ingredient_match.rs`, `agent.rs`, `legacy/fastapi-server/app/services/menu_graph.py`, `dish_catalog.py`, `menu_agent.py`)

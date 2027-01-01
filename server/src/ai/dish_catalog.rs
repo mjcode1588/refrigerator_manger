@@ -37,7 +37,7 @@ use crate::ai::menu_history::{
     MenuHistory, build_reason_line, normalize_title, repeat_rank, titles_overlap,
     unreal_menu_reason,
 };
-use crate::ai::schema::{AgentOutput, RecommendedMenu};
+use crate::ai::schema::{AgentOutput, MissingIngredient, RecommendedMenu};
 
 /// 실제 요리 목록 원문 (`legacy/fastapi-server/app/services/dish_catalog.json` 과 같아야 함).
 pub const DISH_CATALOG_JSON: &str = include_str!("dish_catalog.json");
@@ -1689,11 +1689,48 @@ pub fn catalog_fallback_menu(
     selected_item_ids: &[i64],
     avoid: &[String],
 ) -> Option<RecommendedMenu> {
+    catalog_menu(cand, inventory, selected_item_ids, avoid, false)
+}
+
+/// Phase 270: 사용자가 후보에서 직접 고른 요리로 메뉴를 만든다. [`catalog_fallback_menu`] 와 같은 모양이되,
+/// 모자란 주재료가 있어도 만든다 — 목록의 주재료 가운데 냉장고에 없는 것(일반 요청에서 있다고 치는 `밥` 포함)을
+/// 부족 재료(이름 = 목록 이름, 필요량 = `적당량`)로 적는다. 그 밖의 규칙(못 먹는 재료·실제로 없는 요리 이름
+/// 검사)은 같다.
+pub fn catalog_picked_menu(
+    cand: &DishCandidate,
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    avoid: &[String],
+) -> Option<RecommendedMenu> {
+    catalog_menu(cand, inventory, selected_item_ids, avoid, true)
+}
+
+fn catalog_menu(
+    cand: &DishCandidate,
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    avoid: &[String],
+    allow_missing: bool,
+) -> Option<RecommendedMenu> {
     let cat = catalog();
     let dish = &cat.dishes[*cat.by_key.get(&normalize_title(&cand.title))?];
-    if !cand.missing.is_empty() || cand.main.len() != dish.main.len() {
+    let complete = cand.missing.is_empty() && cand.main.len() == dish.main.len();
+    if !complete && !allow_missing {
         return None;
     }
+    // Phase 270: 모자란 주재료(목록 이름) — 주재료가 모두 있으면 비어 있다
+    let missing: Vec<MissingIngredient> = if complete {
+        Vec::new()
+    } else {
+        dish.main
+            .iter()
+            .filter(|name| !cand.main.contains(name))
+            .map(|name| MissingIngredient {
+                required_amount: CATALOG_FALLBACK_AMOUNT.into(),
+                ..MissingIngredient::named(name)
+            })
+            .collect()
+    };
     if catalog_fallback_avoided(dish, avoid) {
         return None;
     }
@@ -1729,6 +1766,7 @@ pub fn catalog_fallback_menu(
         expiring_used_count: Some(expiring.len() as i64),
         used_expiring_items: expiring,
         dish_type: Some(ingredient_match::classify_dish_type(&dish.title).to_string()),
+        missing_ingredients: missing,
         ..RecommendedMenu::new(
             &dish.title,
             &format!(

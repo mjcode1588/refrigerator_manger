@@ -12,6 +12,7 @@ pub mod households;
 pub mod items;
 pub mod locations;
 pub mod media;
+pub mod menu_catalog;
 pub mod menu_preferences;
 pub mod menu_recommendations;
 pub mod releases;
@@ -35,6 +36,8 @@ pub fn api_router(state: &AppState) -> Router<AppState> {
         .merge(shopping_items::router())
         .merge(menu_recommendations::router())
         .merge(menu_preferences::router())
+        // Phase 270: AI 없이 메뉴 하나 바꾸기·후보 보기·후보에서 직접 고르기
+        .merge(menu_catalog::router())
         .merge(diagnostics::router())
         .merge(feedback::router())
         .merge(releases::router())
