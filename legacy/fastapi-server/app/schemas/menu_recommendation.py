@@ -84,32 +84,7 @@ class MenuRecommendationRequest(BaseModel):
 NEUTRAL_REGION = "대한민국"
 
 
-class PriceOption(BaseModel):
-    channel: Literal["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"]
-    store_name: str = Field(min_length=1, max_length=120)
-    product_name: str = Field(min_length=1, max_length=200)
-    price_krw: int | None = Field(default=None, ge=0)
-    price_display: str = Field(min_length=1, max_length=100)
-    distance_or_delivery: str | None = Field(default=None, max_length=120)
-    url: str | None = Field(default=None, max_length=500)
-    note: str | None = Field(default=None, max_length=200)
-
-
-def _drop_unusable_price_options(v: Any) -> Any:
-    """Phase 223: 가게 이름이나 가격 표시가 빈 선택지 하나 때문에 전체 응답이 실패하지 않도록
-    그 선택지만 뺀다(다른 오류는 그대로 검증에 맡긴다)."""
-    if not isinstance(v, list):
-        return v
-
-    def blank(option: Any, key: str) -> bool:
-        if isinstance(option, PriceOption):
-            return False
-        if not isinstance(option, dict):
-            return False
-        value = option.get(key)
-        return value is None or (isinstance(value, str) and not value.strip())
-
-    return [o for o in v if not (blank(o, "store_name") or blank(o, "price_display"))]
+# Phase 263: 가격 정보를 없앴다 — `PriceOption` 모델과 가격 후보를 다듬던 검사를 지웠다.
 
 
 def _strip_and_truncate(v: Any, max_chars: int) -> Any:
@@ -138,14 +113,16 @@ class MissingIngredient(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     required_amount: str = Field(default="1개", max_length=80)
     category: ItemCategory = ItemCategory.ETC
-    nearby_mart_options: list[PriceOption] = Field(default_factory=list)
-    online_shopping_options: list[PriceOption] = Field(default_factory=list)
+    # Phase 263: 가격 정보를 없앴다. 예전 앱·예전 API 서버가 목록으로 읽는 칸이라 키는 남기되
+    # 언제나 빈 목록이다(Rust `NoPriceOptions`) — 모델에게 묻지 않고(LLM 스키마에서 뺌), 예전
+    # 기록·모델이 무엇을 주든 읽지 않는다(형식이 틀려도 실패 아님).
+    nearby_mart_options: SkipJsonSchema[list[Any]] = Field(default_factory=list)
+    online_shopping_options: SkipJsonSchema[list[Any]] = Field(default_factory=list)
 
-    # Phase 223: 빈 가게 이름·가격 표시 선택지는 목록에서만 뺀다
     @field_validator("nearby_mart_options", "online_shopping_options", mode="before")
     @classmethod
-    def drop_unusable_options(cls, v: Any) -> Any:
-        return _drop_unusable_price_options(v)
+    def drop_price_options(cls, v: Any) -> list[Any]:
+        return []
 
 
 class RecommendedMenu(BaseModel):
@@ -171,8 +148,10 @@ class RecommendedMenu(BaseModel):
     pantry_seasonings: list[str] = Field(default_factory=list)
     available_ingredients: list[AvailableIngredient] = Field(default_factory=list)
     missing_ingredients: list[MissingIngredient] = Field(default_factory=list)
-    estimated_missing_cost_nearby_krw: int | None = Field(default=None, ge=0)
-    estimated_missing_cost_online_krw: int | None = Field(default=None, ge=0)
+    # Phase 263: 가격 정보를 없앴다. 예전 앱이 읽는 칸이라 키는 남기되 언제나 None 이다
+    # (Rust `NoCost`) — LLM 스키마에서 빼고, 어떤 값이 와도 읽지 않는다.
+    estimated_missing_cost_nearby_krw: SkipJsonSchema[int | None] = None
+    estimated_missing_cost_online_krw: SkipJsonSchema[int | None] = None
     # Phase 146: 워커 그래프 `explain` 노드가 채운다(LLM 스키마에는 넣지 않음).
     # Rust가 다시 계산한다.
     expiring_used_count: SkipJsonSchema[int | None] = None
@@ -180,6 +159,13 @@ class RecommendedMenu(BaseModel):
     # Phase 150: 메뉴 종류(공유 표 `dish_types`, 예: 국물·볶음·밥·기타). 그래프 `rerank`가 채우고
     # Rust가 다시 계산한다(LLM 스키마에는 넣지 않음).
     dish_type: SkipJsonSchema[str | None] = None
+
+    @field_validator(
+        "estimated_missing_cost_nearby_krw", "estimated_missing_cost_online_krw", mode="before"
+    )
+    @classmethod
+    def drop_estimated_cost(cls, v: Any) -> None:
+        return None
 
     # Phase 223: 범위를 벗어난 값 하나 때문에 LLM 응답 전체가 실패하지 않도록 너그럽게 받는다
     @field_validator("cook_minutes", mode="before")

@@ -37,6 +37,8 @@ pub const BUCKET_ORDER: [&str; 3] = [
 
 pub const TASK_SUPERVISOR: &str = "SUPERVISOR";
 pub const TASK_RECIPE_RESEARCH: &str = "RECIPE_RESEARCH";
+/// Phase 263: 가격 정보를 없앴다 — 이 서버와 새 워커는 이 역할로 호출하지 않는다. 예전에 기록된 사용량 행과
+/// 예전 워커가 보고하는 사용량을 검색 역할로 읽기 위해 이름만 남긴다.
 pub const TASK_PRICE_RESEARCH: &str = "PRICE_RESEARCH";
 pub const TASK_SYNTHESIS: &str = "SYNTHESIS";
 pub const TASK_REPAIR: &str = "REPAIR";
@@ -48,7 +50,8 @@ pub const TASK_TIMEOUT_ESTIMATE: &str = "TIMEOUT_ESTIMATE";
 
 pub const FREE_QUOTA_EXHAUSTED_CODE: &str = "AI_FREE_QUOTA_EXHAUSTED";
 pub const FREE_QUOTA_EXHAUSTED_MESSAGE: &str = "오늘 사용할 수 있는 무료 AI 사용량을 모두 사용했습니다. 리셋 이후 다시 시도해 주세요. (오늘 추천 횟수는 차감되지 않았습니다)";
-pub const SEARCH_EXHAUSTED_NOTICE: &str = "오늘 무료 웹검색 한도를 모두 사용해 검색 없이 추천했어요. 레시피·가격 링크는 검색 결과 페이지로 안내해요.";
+// Phase 263: 가격 정보를 없앴다 — 안내의 `레시피·가격 링크` 에서 `·가격` 을 뺐다(워커와 같은 글)
+pub const SEARCH_EXHAUSTED_NOTICE: &str = "오늘 무료 웹검색 한도를 모두 사용해 검색 없이 추천했어요. 레시피 링크는 검색 결과 페이지로 안내해요.";
 
 fn bucket_label(bucket: &str) -> &'static str {
     match bucket {

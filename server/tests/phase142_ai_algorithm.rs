@@ -14,8 +14,7 @@ use ai_support::*;
 use common::TestApp;
 use fridge_server::ai::agent::*;
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
-    RecommendedMenu,
+    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, RecommendedMenu,
 };
 use fridge_server::config::Settings;
 use fridge_server::params;
@@ -53,26 +52,9 @@ fn avail(name: &str, id: Option<i64>) -> AvailableIngredient {
     }
 }
 
-fn online(product: &str, krw: i64) -> PriceOption {
-    PriceOption {
-        channel: "ONLINE_SHOPPING".into(),
-        store_name: "쿠팡".into(),
-        product_name: product.into(),
-        price_krw: Some(krw),
-        price_display: format!("{krw}원"),
-        distance_or_delivery: None,
-        url: None,
-        note: None,
-    }
-}
-
-fn missing(name: &str, online_krw: Option<i64>) -> MissingIngredient {
-    MissingIngredient {
-        online_shopping_options: online_krw
-            .map(|k| vec![online(name, k)])
-            .unwrap_or_default(),
-        ..MissingIngredient::named(name)
-    }
+/// Phase 263: 가격 정보를 없앴다 — 둘째 인자(예전의 온라인 가격)는 쓰지 않는다(부족 재료는 이름만).
+fn missing(name: &str, _online_krw: Option<i64>) -> MissingIngredient {
+    MissingIngredient::named(name)
 }
 
 async fn verify(
@@ -389,7 +371,7 @@ fn expiring_used_count_is_optional_in_stored_json() {
 // ===========================================================================
 
 #[tokio::test]
-async fn missing_ingredient_in_fridge_moves_to_owned_and_costs_recompute() {
+async fn missing_ingredient_in_fridge_moves_to_owned_without_costs() {
     let inv = vec![
         row(1, "대파 1단", "FRESH", Some(6)),
         row(2, "양파", "FRESH", Some(9)),
@@ -406,13 +388,10 @@ async fn missing_ingredient_in_fridge_moves_to_owned_and_costs_recompute() {
                     missing("양파", Some(1500)),
                     missing("두부", Some(1200)),
                 ],
-                estimated_missing_cost_online_krw: Some(8700),
-                estimated_missing_cost_nearby_krw: Some(9900),
                 ..RecommendedMenu::new("옮김", "요약")
             },
             RecommendedMenu {
                 missing_ingredients: vec![missing("두부", Some(1200))],
-                estimated_missing_cost_online_krw: Some(1500),
                 ..RecommendedMenu::new("그대로", "요약")
             },
         ],
@@ -437,13 +416,13 @@ async fn missing_ingredient_in_fridge_moves_to_owned_and_costs_recompute() {
             .collect::<Vec<_>>(),
         vec!["두부"]
     );
-    // Phase 146: 옮긴 재료가 있으면 LLM 합계에서 옮긴 재료(파·달걀·양파)의 최저가를 뺀다
-    // (8700 − 7500 = 1200). 옮긴 재료에 가까운 마트 가격이 없으면 LLM 합계 그대로.
-    assert_eq!(moved.estimated_missing_cost_online_krw, Some(1200));
-    assert_eq!(moved.estimated_missing_cost_nearby_krw, Some(9900));
+    // Phase 263: 가격 정보를 없앴다 — 옮긴 뒤 합계를 다시 내던 계산이 없다(예상 비용은 언제나 null)
+    for menu in &v.menus {
+        let json = serde_json::to_value(menu).unwrap();
+        assert_eq!(json["estimated_missing_cost_online_krw"], Value::Null);
+        assert_eq!(json["estimated_missing_cost_nearby_krw"], Value::Null);
+    }
     assert_eq!(moved.used_expiring_items, vec!["유정란 계란 15구"]);
-    // 옮긴 재료가 없으면 LLM 합계 유지(기존 규칙)
-    assert_eq!(v.menus[1].estimated_missing_cost_online_krw, Some(1500));
     assert_eq!(v.menus[1].missing_ingredients.len(), 1);
 }
 
@@ -532,7 +511,6 @@ fn live_openai(s: &mut Settings) {
     s.ai_menu_pipeline = "fast".into();
     s.openai_api_key = "sk-test".into();
     s.gemini_api_key = String::new();
-    s.daiso_mcp_enabled = false;
     s.youtube_api_key = String::new();
 }
 
@@ -607,7 +585,6 @@ async fn live_pipeline_excludes_expired_recomputes_reorders_and_remaps_missing()
                 recipe_url: Some("https://www.10000recipe.com/recipe/2".into()),
                 available_ingredients: vec![avail("돼지고기", Some(pork))],
                 missing_ingredients: vec![missing("대파", Some(2000)), missing("양파", Some(1500))],
-                estimated_missing_cost_online_krw: Some(9999),
                 ..RecommendedMenu::new("제육볶음", "요약")
             },
         ],
@@ -682,8 +659,12 @@ async fn live_pipeline_excludes_expired_recomputes_reorders_and_remaps_missing()
         .map(|m| m["name"].as_str().unwrap())
         .collect();
     assert_eq!(missing_names, vec!["양파"]);
-    // Phase 152: 남은 양파에 가격이 있으면 남은 재료 최저가 합 (예전: LLM 합계 9999 − 대파 2000)
-    assert_eq!(menus[0]["estimated_missing_cost_online_krw"], 1500);
+    // Phase 263: 예상 비용·가격 후보는 응답에 값이 없다(키만 남는다)
+    assert_eq!(menus[0]["estimated_missing_cost_online_krw"], Value::Null);
+    assert_eq!(
+        menus[0]["missing_ingredients"][0]["online_shopping_options"],
+        json!([])
+    );
 
     // 저장된 상세도 같다
     let id = body["id"].as_i64().unwrap();

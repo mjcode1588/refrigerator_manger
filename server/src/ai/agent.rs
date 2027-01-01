@@ -31,20 +31,19 @@ use crate::ai::menu_history::{
 };
 use crate::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, BUCKET_OPENAI_BULK, BUCKET_OPENAI_PREMIUM, BUCKET_ORDER,
-    FREE_QUOTA_EXHAUSTED_CODE, SEARCH_EXHAUSTED_NOTICE, TASK_PRICE_RESEARCH, TASK_RECIPE_RESEARCH,
-    TASK_REPAIR, TASK_SUPERVISOR, TASK_SYNTHESIS, bucket_config, effective_openai_fallback_models,
+    FREE_QUOTA_EXHAUSTED_CODE, SEARCH_EXHAUSTED_NOTICE, TASK_RECIPE_RESEARCH, TASK_REPAIR,
+    TASK_SUPERVISOR, TASK_SYNTHESIS, bucket_config, effective_openai_fallback_models,
     period_bounds,
 };
 use crate::ai::schema::{
     AgentOutput, AvailableIngredient, MAX_EXCLUDE_INGREDIENTS, MenuRecommendationRequest,
-    MissingIngredient, NEUTRAL_REGION, PriceOption, RecommendedMenu, YOUTUBE_VIDEO_ID_RE,
-    truncate_chars,
+    MissingIngredient, NEUTRAL_REGION, RecommendedMenu, YOUTUBE_VIDEO_ID_RE, truncate_chars,
 };
 use crate::ai::tools::{YoutubeApi, canonical_youtube_watch_url};
 use crate::ai::trace::{
     FALLBACK_WORKER_CONNECTION_ERROR, FALLBACK_WORKER_INVALID_RESPONSE, FALLBACK_WORKER_NO_MENUS,
     FALLBACK_WORKER_NOT_CONFIGURED, FALLBACK_WORKER_OUTPUT_INVALID, FALLBACK_WORKER_TIMEOUT,
-    PIPELINE_FAST, PIPELINE_STUB, PIPELINE_WORKER, PRICE_SKIP_SEARCH_RESERVE, is_trace_code,
+    PIPELINE_FAST, PIPELINE_STUB, PIPELINE_WORKER, is_trace_code,
 };
 use crate::ai::worker::{WorkerError, WorkerUsage};
 use crate::config::Settings;
@@ -151,7 +150,7 @@ fn web_url_authority_ok(netloc: &str) -> bool {
 
 /// Phase 230: `recipe_url` 전용. 형식이 맞는 `http://` 주소는 버리지 않고 `https://` 로 바꾼다
 /// (호스트·경로는 그대로). 그 밖의 규칙은 [`sanitize_url`] 과 같고, 바꾼 주소가 결과 주소 상한
-/// ([`MAX_RESULT_URL_CHARS`])을 넘으면 버린다. 가격 후보·검색 출처 주소는 계속 https 만 받는다.
+/// ([`MAX_RESULT_URL_CHARS`])을 넘으면 버린다. 검색 출처 주소는 계속 https 만 받는다.
 pub fn sanitize_recipe_url(url: Option<&str>) -> Option<String> {
     let cleaned = clean_web_url(url, true)?;
     let (scheme, rest) = cleaned.split_once(':')?;
@@ -757,47 +756,10 @@ fn add_unique(target: &mut Vec<String>, value: &str) {
     }
 }
 
-/// Phase 112: 가격 하나의 상한(1억 원). 모델이 터무니없이 큰 값을 주면 합계가 넘쳐(음수) 저장된
-/// 결과가 자체 검증(0 이상)에 실패했다.
-pub const MAX_PRICE_KRW: i64 = 100_000_000;
-
-pub fn verify_price_options(
-    missing: &[MissingIngredient],
-) -> (Vec<MissingIngredient>, Option<i64>, Option<i64>) {
-    let mut out = Vec::new();
-    let (mut nearby, mut has_nearby, mut online, mut has_online) = (0i64, false, 0i64, false);
-    for miss in missing {
-        let clean = |opts: &[PriceOption]| -> Vec<PriceOption> {
-            opts.iter()
-                .map(|o| PriceOption {
-                    url: sanitize_url(o.url.as_deref()),
-                    price_krw: o.price_krw.map(|p| p.clamp(0, MAX_PRICE_KRW)),
-                    ..o.clone()
-                })
-                .collect()
-        };
-        let cn = clean(&miss.nearby_mart_options);
-        let co = clean(&miss.online_shopping_options);
-        if let Some(m) = cn.iter().filter_map(|o| o.price_krw).min() {
-            nearby = nearby.saturating_add(m);
-            has_nearby = true;
-        }
-        if let Some(m) = co.iter().filter_map(|o| o.price_krw).min() {
-            online = online.saturating_add(m);
-            has_online = true;
-        }
-        out.push(MissingIngredient {
-            nearby_mart_options: cn,
-            online_shopping_options: co,
-            ..miss.clone()
-        });
-    }
-    (
-        out,
-        has_nearby.then_some(nearby),
-        has_online.then_some(online),
-    )
-}
+// Phase 263: 가격 정보를 없앴다. 가격 후보를 다듬고 최저가를 더하던 `verify_price_options`(·`MAX_PRICE_KRW`),
+// 부족 재료를 옮긴 뒤 합계를 다시 내던 `remapped_totals`, 가격 없는 쇼핑 검색 링크(`search_link_option`·
+// `fill_moved_search_links`)를 지웠다. 부족 재료는 이름·필요량·분류만 남고, 가격 후보 칸은 언제나 `[]`,
+// 예상 비용 칸은 언제나 `null` 이다([`crate::ai::schema::NoPriceOptions`]·[`crate::ai::schema::NoCost`]).
 
 struct Matcher<'a> {
     by_id: Vec<(i64, &'a InventoryRow)>,
@@ -945,51 +907,17 @@ pub(crate) fn matched_ingredient(
     }
 }
 
-/// Phase 146: 부족 재료를 옮긴 뒤 합계. 옮긴 것이 없으면 LLM 합계(없으면 가격 선택지 최저가 합),
-/// 남은 부족 재료가 없으면 없음. Phase 152: 그 밖에는 채널(가까운 마트·온라인)마다 남은 재료에 가격이
-/// 있으면 남은 재료의 최저가 합, 없을 때만 LLM 합계에서 옮긴 재료의 최저가를 뺀 값(0 미만은 0; LLM 합계도
-/// 없으면 없음).
-pub fn remapped_totals(
-    menu: &RecommendedMenu,
-    moved: &[MissingIngredient],
-    remaining: &[MissingIngredient],
-    remaining_nearby: Option<i64>,
-    remaining_online: Option<i64>,
-) -> (Option<i64>, Option<i64>) {
-    let llm_nearby = menu.estimated_missing_cost_nearby_krw;
-    let llm_online = menu.estimated_missing_cost_online_krw;
-    if moved.is_empty() {
-        return (
-            llm_nearby.or(remaining_nearby),
-            llm_online.or(remaining_online),
-        );
-    }
-    if remaining.is_empty() {
-        return (None, None);
-    }
-    let (_, moved_nearby, moved_online) = verify_price_options(moved);
-    let pick = |remaining: Option<i64>, llm: Option<i64>, moved: Option<i64>| {
-        remaining.or_else(|| llm.map(|t| t.saturating_sub(moved.unwrap_or(0)).max(0)))
-    };
-    (
-        pick(remaining_nearby, llm_nearby, moved_nearby),
-        pick(remaining_online, llm_online, moved_online),
-    )
-}
-
 /// Phase 228: 메뉴 하나의 부족 재료 개수 상한(워커 결과 목록 상한과 같은 20개).
 pub const MAX_MISSING_INGREDIENTS: usize = crate::ai::worker::WORKER_MAX_LIST_ITEMS;
 
 /// Phase 228: 냉장고와 맞지 않은 "보유 재료"를 부족 재료로 옮긴다. 이름(소문자·공백 제거)이 이미
 /// 부족 재료나 보유로 옮겨진 재료에 있으면 넣지 않고, 상한([`MAX_MISSING_INGREDIENTS`])에 닿으면 버린다.
-/// 필요량은 그대로 가져오고(비어 있으면 `1개`), 분류는 `ETC`, 가격 후보는 빈 목록이다.
-/// Phase 230: 새로 붙인 개수를 돌려준다(붙인 재료는 `remaining` 의 끝에 그 개수만큼 있다).
+/// 필요량은 그대로 가져오고(비어 있으면 `1개`), 분류는 `ETC` 다.
 fn append_unmatched_as_missing(
     remaining: &mut Vec<MissingIngredient>,
     moved: &[MissingIngredient],
     unmatched: &[&AvailableIngredient],
-) -> usize {
-    let before = remaining.len();
+) {
     for ing in unmatched {
         let key = normalize_name(&ing.name);
         if key.is_empty()
@@ -1007,18 +935,6 @@ fn append_unmatched_as_missing(
             miss.required_amount = amount.to_string();
         }
         remaining.push(miss);
-    }
-    remaining.len() - before
-}
-
-/// Phase 230: 보유 재료에서 옮겨 온 부족 재료(목록 끝의 `appended` 개) 가운데 가격 확인 뒤에도 가격
-/// 후보가 하나도 없는 것에 쇼핑 검색 링크를 넣는다. LLM 이 준 부족 재료는 건드리지 않는다.
-fn fill_moved_search_links(missing: &mut [MissingIngredient], appended: usize) {
-    let start = missing.len().saturating_sub(appended);
-    for miss in &mut missing[start..] {
-        if miss.nearby_mart_options.is_empty() && miss.online_shopping_options.is_empty() {
-            miss.online_shopping_options = vec![search_link_option(&miss.name)];
-        }
     }
 }
 
@@ -1174,8 +1090,7 @@ async fn verify_and_match_inner(
             }
         }
 
-        let (missing, nearby_total, online_total);
-        if fridge_only {
+        let missing = if fridge_only {
             for miss in &menu.missing_ingredients {
                 if let Some(s) = match_pantry_staple(Some(&miss.name)) {
                     add_unique(&mut pantry, s);
@@ -1198,9 +1113,7 @@ async fn verify_and_match_inner(
                 );
                 continue;
             }
-            missing = Vec::new();
-            nearby_total = None;
-            online_total = None;
+            Vec::new()
         } else {
             // Phase 142: LLM 이 부족하다고 한 재료가 냉장고에 있으면 보유 재료로 옮긴다.
             // Phase 146: 확실한 일치(85 이상)만 옮기고, 필요량이 보유량보다 분명히 많으면(같은 단위) 부족으로 둔다.
@@ -1224,14 +1137,11 @@ async fn verify_and_match_inner(
                     _ => remaining.push(miss.clone()),
                 }
             }
-            // Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다(가격·합계 계산 전에)
-            let appended = append_unmatched_as_missing(&mut remaining, &moved, &unmatched_avail);
-            let (mut vm, cn, co) = verify_price_options(&remaining);
-            // Phase 230: 옮긴 재료에 가격 후보가 없으면 쇼핑 검색 링크를 넣는다(가격이 없어 합계는 그대로)
-            fill_moved_search_links(&mut vm, appended);
-            missing = vm;
-            (nearby_total, online_total) = remapped_totals(menu, &moved, &missing, cn, co);
-        }
+            // Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다
+            // Phase 263: 가격 후보 다듬기·합계 계산·쇼핑 검색 링크 채우기는 없앴다
+            append_unmatched_as_missing(&mut remaining, &moved, &unmatched_avail);
+            remaining
+        };
 
         // Phase 142: 임박 재료 사용은 LLM 값 대신 실제로 맞춘 냉장고 품목으로 다시 계산한다.
         let expiring = expiring_rows(&m, &avail);
@@ -1260,8 +1170,6 @@ async fn verify_and_match_inner(
             used_selected_items: used_selected,
             used_expiring_items: used_expiring,
             expiring_used_count: Some(expiring_count),
-            estimated_missing_cost_nearby_krw: nearby_total,
-            estimated_missing_cost_online_krw: online_total,
             ..menu.clone()
         });
     }
@@ -1505,37 +1413,12 @@ pub const STUB_YOUTUBE_TITLE: &str = "[샘플] 냉장고 재료 레시피 영상
 pub type StubGenerator =
     dyn Fn(&[InventoryRow], &MenuRecommendationRequest) -> AgentOutput + Send + Sync;
 
-#[allow(clippy::too_many_arguments)]
-fn price(
-    channel: &str,
-    store: &str,
-    product: &str,
-    krw: i64,
-    display: &str,
-    dist: &str,
-    url: Option<&str>,
-    note: Option<&str>,
-) -> PriceOption {
-    PriceOption {
-        channel: channel.into(),
-        store_name: store.into(),
-        product_name: product.into(),
-        price_krw: Some(krw),
-        price_display: display.into(),
-        distance_or_delivery: Some(dist.into()),
-        url: url.map(String::from),
-        note: note.map(String::from),
-    }
-}
-
 /// Deterministic stub output for tests and local development without API keys.
 pub fn generate_stub_output(
     inventory: &[InventoryRow],
     request: &MenuRecommendationRequest,
 ) -> AgentOutput {
-    // Phase 261: 샘플 결과의 매장 이름·안내 글에 지역·"주변" 표현을 싣지 않고, 가구의 단골 마트
-    // (`preferred_marts`)도 쓰지 않는다 — 매장 이름은 고정 값
-    let store = "이마트";
+    // Phase 263: 가격 정보를 없앴다 — 샘플 결과에도 매장 이름·가격 후보가 없다(부족 재료는 이름·필요량·분류만)
     let sel = &request.selected_item_ids;
     let selected_rows: Vec<&InventoryRow> =
         inventory.iter().filter(|r| sel.contains(&r.id)).collect();
@@ -1626,66 +1509,14 @@ pub fn generate_stub_output(
     }
 
     let tofu = MissingIngredient {
-        name: "두부 1모".into(),
         required_amount: "1모 (300g)".into(),
         category: "FRESH".into(),
-        nearby_mart_options: vec![
-            price(
-                "NEARBY_MART",
-                store,
-                "풀무원 국산콩 찌개두부 300g",
-                3480,
-                "약 3,480원",
-                "매장 구매",
-                Some("https://emart.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80"),
-                Some("행사 시 2,980원대"),
-            ),
-            price(
-                "CONVENIENCE_STORE",
-                "GS25",
-                "찌개용 두부 290g",
-                2200,
-                "2,200원",
-                "편의점 구매",
-                None,
-                Some("편의점 가격 조회 기준"),
-            ),
-        ],
-        online_shopping_options: vec![price(
-            "ONLINE_SHOPPING",
-            "쿠팡",
-            "곰곰 국산콩 찌개두부 300g",
-            1980,
-            "1,980원 (로켓프레시)",
-            "새벽배송",
-            Some("https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80"),
-            Some("15,000원 이상 무료배송"),
-        )],
+        ..MissingIngredient::named("두부 1모")
     };
     let scallion = MissingIngredient {
-        name: "대파".into(),
         required_amount: "1대".into(),
         category: "FRESH".into(),
-        nearby_mart_options: vec![price(
-            "NEARBY_MART",
-            store,
-            "국산 흙대파 1단",
-            2980,
-            "약 2,980원",
-            "매장 구매",
-            Some("https://emart.ssg.com/search.ssg?query=%EB%8C%80%ED%8C%8C"),
-            None,
-        )],
-        online_shopping_options: vec![price(
-            "ONLINE_SHOPPING",
-            "네이버쇼핑",
-            "국내산 손질 대파 500g",
-            2690,
-            "2,690원",
-            "택배 1~2일",
-            Some("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C"),
-            Some("배송비 별도 3,000원"),
-        )],
+        ..MissingIngredient::named("대파")
     };
     let menu = RecommendedMenu {
         cook_minutes: Some(request.max_cook_minutes.unwrap_or(25).min(25)),
@@ -1816,17 +1647,18 @@ pub const COOK_TIME_PROMPT_RULE_HEAD: &str = "- 조리 시간은 ";
 pub const COOK_TIME_PROMPT_RULE_TAIL: &str = "분 이내인 요리만 고릅니다.";
 /// Phase 256: 할 일 문장. 후보가 있으면 후보에서 고르게 한다(후보 구역이 이 문장 바로 위에 있다).
 pub const CANDIDATE_TASK_SENTENCE: &str = "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 이름 그대로 씁니다. 조건에 맞는 후보가 부족하면 아래 규칙대로 보충합니다.";
-/// Phase 256: 후보가 없을 때의 할 일 문장(워커 `TASK_SENTENCE_FRIDGE_ONLY`·`TASK_SENTENCE_WITH_PRICES`).
-pub const TASK_SENTENCE_FRIDGE_ONLY: &str = "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, 사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요.";
-/// Phase 261: 동네 기능을 없앴다 — "주변" 을 뺐다(지역 없이 일반 시세만 묻는다).
-pub const TASK_SENTENCE_WITH_PRICES: &str = "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료의 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요.";
+/// Phase 256: 후보가 없을 때의 할 일 문장(워커 `TASK_SENTENCE_FRIDGE_ONLY`·`TASK_SENTENCE_DEFAULT`).
+/// Phase 263: 가격 정보를 없앴다 — 끝의 `가격 조사는 생략하세요.` 를 뺐다.
+pub const TASK_SENTENCE_FRIDGE_ONLY: &str = "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, 사용한 기본 양념(pantry_seasonings)을 정리해 주세요.";
+/// Phase 263: 가격 정보를 없앴다 — 가격을 조사하라던 문장(`TASK_SENTENCE_WITH_PRICES`)을 가격 없는 문장으로
+/// 바꿨다(워커의 `TASK_SENTENCE_DEFER_PRICES` 에서 가격 칸을 비워 두라는 뒷문장을 뺀 글. 워커와 같은 글이다).
+pub const TASK_SENTENCE_DEFAULT: &str = "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료(이름·필요량·분류)를 정리해 주세요.";
 /// Phase 256: 웹검색 참고 구역의 머리말. 검색 질의를 후보 요리 이름으로 만들었을 때만
 /// ([`research_uses_candidates`]) 검색 글은 링크만 가져오는 자료다(후보 구역은 이 구역 바로 아래에 있다).
 /// 질의에는 후보를 앞에서 [`RESEARCH_CANDIDATE_TITLES`]개만 넣으므로 "일부"라고 적는다. 후보가 적어 재료
 /// 이름으로 검색했으면 검색 글에는 다른 요리가 있으므로 보통 머리말을 쓴다.
 pub const RESEARCH_BLOCK_HEADER: &str = "웹검색 참고(레시피·영상):";
 pub const RESEARCH_BLOCK_HEADER_CANDIDATES: &str = "웹검색 참고(아래 후보 요리 중 일부의 레시피·영상 링크. 메뉴는 후보에서 고르고, 여기서는 URL만 가져오세요. 링크가 없는 요리는 URL을 null로 둡니다):";
-pub const RESEARCH_PRICE_BLOCK_HEADER: &str = "웹검색 참고(가격):";
 /// Phase 256: 검색 질의에 넣는 후보 요리 수, 후보 이름으로 질의를 만드는 최소 후보 수.
 pub const RESEARCH_CANDIDATE_TITLES: usize = 5;
 pub const RESEARCH_CANDIDATE_MIN: usize = 3;
@@ -1871,14 +1703,7 @@ pub fn recipe_research_prompt(names: &str, fridge_only: bool, candidate_titles: 
     )
 }
 
-/// Phase 256 (워커 `price_research_prompt`): 빠른 추천의 가격 검색 질의. 이 질의는 따로 보내는 글이라 `위`가
-/// 가리킬 것이 없고, 재료 예시는 검색을 그 재료로 끌고 가므로 뺐다.
-/// Phase 261: 동네 기능을 없앴다 — 질의에 지역을 넣지 않는다(`지역 '…' 기준으로`·`주변` 삭제).
-pub fn price_research_prompt(names: &str) -> String {
-    format!(
-        "냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료의 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
-    )
-}
+// Phase 263: 가격 정보를 없앴다 — 가격 검색 질의(`price_research_prompt`)를 지웠다.
 
 /// Phase 249: 검색 질의에 넣는 재료 이름(프롬프트 순서로 15개까지). `as_is` 표시 재료는 뺀다 —
 /// 과일·음료를 검색어에 넣으면 그것을 넣은 요리를 찾아 온다.
@@ -2321,8 +2146,9 @@ pub trait ProgressSink: Send + Sync {
 // ---------------------------------------------------------------------------
 
 // Phase 228: 끝에 자료 속 지시 금지 문장을 붙인다
+// Phase 263: 가격 정보를 없앴다 — `요리·장보기 웹 리서처` 에서 `·장보기` 를 뺐다(검색은 레시피 검색뿐이다)
 pub const GROUNDED_SYSTEM: &str = concat!(
-    "당신은 한국어 요리·장보기 웹 리서처입니다. Google 검색 결과로 확인한 사실과 실제 URL만 간결한 목록으로 답하세요. 추측성 URL·영상 ID는 쓰지 마세요.",
+    "당신은 한국어 요리 웹 리서처입니다. Google 검색 결과로 확인한 사실과 실제 URL만 간결한 목록으로 답하세요. 추측성 URL·영상 ID는 쓰지 마세요.",
     "\n",
     data_only_guard!()
 );
@@ -2785,7 +2611,7 @@ pub async fn synthesize_with_routing(
     }
 }
 
-/// 결과 스키마의 URL 최대 길이 (`recipe_url`·`PriceOption.url`).
+/// 결과 스키마의 URL 최대 길이 (`recipe_url`).
 pub const MAX_RESULT_URL_CHARS: usize = 500;
 
 /// Phase 112: `prefix` 뒤에 검색어를 인코딩해 붙이되 전체가 [`MAX_RESULT_URL_CHARS`]를 넘지 않게
@@ -2807,26 +2633,11 @@ pub(crate) fn recipe_search_link(title: &str) -> String {
     bounded_search_link("https://www.10000recipe.com/recipe/list.html?q=", title)
 }
 
-fn shopping_search_link(name: &str) -> String {
-    bounded_search_link("https://search.shopping.naver.com/search/all?query=", name)
-}
-
-/// Phase 230: 가격 없이 쇼핑 검색 결과로 가는 가격 후보 하나(워커 `search_link_option` 과 같은 값).
-fn search_link_option(name: &str) -> PriceOption {
-    PriceOption {
-        channel: "ONLINE_SHOPPING".into(),
-        store_name: "네이버쇼핑".into(),
-        product_name: name.to_string(),
-        price_krw: None,
-        price_display: "검색 결과에서 확인".into(),
-        distance_or_delivery: None,
-        url: Some(shopping_search_link(name)),
-        note: Some("실시간 검색 없이 제공된 검색 링크".into()),
-    }
-}
-
 /// Deterministic search-result links when web search was skipped.
-pub fn apply_no_search_links(output: AgentOutput, fill_prices: bool) -> AgentOutput {
+///
+/// Phase 263: 가격 정보를 없앴다 — 빈 가격 칸에 쇼핑 검색 링크를 넣던 인자(`fill_prices`)가 없다. 빈 레시피
+/// 링크만 검색 링크로 채운다.
+pub fn apply_no_search_links(output: AgentOutput) -> AgentOutput {
     let menus = output
         .menus
         .into_iter()
@@ -2834,13 +2645,6 @@ pub fn apply_no_search_links(output: AgentOutput, fill_prices: bool) -> AgentOut
             if menu.recipe_url.is_none() {
                 menu.recipe_url = Some(recipe_search_link(&menu.title));
                 menu.recipe_source = "만개의레시피 검색".into();
-            }
-            if fill_prices {
-                for miss in menu.missing_ingredients.iter_mut() {
-                    if miss.online_shopping_options.is_empty() {
-                        miss.online_shopping_options = vec![search_link_option(&miss.name)];
-                    }
-                }
             }
             menu
         })
@@ -2879,7 +2683,7 @@ const FAST_SYSTEM_FRIDGE_ONLY_HEAD: &str = "당신은 한국 가정식 '오늘�
 // ([`URL_PROMPT_RULE`])과 같은 기준이다([`URL_SYSTEM_RULE`]: 웹검색 글에 나온 URL 만, 없으면 null).
 // 빈 레시피 링크는 검증 뒤에 서버가 검색 링크로 채운다([`apply_no_search_links`]).
 const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = concat!(
-    "만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. ",
+    "만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([])입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. ",
     url_system_rule!(),
     "\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
     "\n",
@@ -2887,9 +2691,10 @@ const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = concat!(
     "\n",
     data_only_guard!()
 );
-// Phase 261: 규칙 2 의 "주변 마트/편의점" 에서 "주변" 을 뺐다(지역 없이 일반 시세만 묻는다).
+// Phase 263: 가격 정보를 없앴다 — 첫 줄의 `및 장보기 가격 비교` 와, 부족 재료마다 마트·인터넷 쇼핑 시세와 검색
+// URL 을 채우라던 규칙 2 를 뺐다(부족 재료는 이름·필요량·분류만 적는다). 워커 `TIER_SYSTEM_PROMPT` 와 같은 글.
 const FAST_SYSTEM_DEFAULT: &str = concat!(
-    "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)마다 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. ",
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n제공된 냉장고 식재료로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)는 이름·필요량·분류만 적으세요.\n3. ",
     url_system_rule!(),
     "\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
     "\n",
@@ -2913,11 +2718,8 @@ pub fn fast_system_prompt(fridge_only: bool) -> String {
 /// Phase 228: 프롬프트에 넣는 웹검색 참고 구역(없으면 빈 글). 글은 [`wrap_research`]로 감싼다.
 /// Phase 256: 검색 질의를 후보 요리 이름으로 만들었고 후보 구역이 있으면(`from_candidates`) 레시피 구역의
 /// 머리말이 달라진다(링크만 가져오는 자료).
-pub fn research_prompt_lines(
-    recipe: Option<&str>,
-    price: Option<&str>,
-    from_candidates: bool,
-) -> String {
+/// Phase 263: 가격 정보를 없앴다 — 가격 검색 글 구역(`웹검색 참고(가격):`)이 없다.
+pub fn research_prompt_lines(recipe: Option<&str>, from_candidates: bool) -> String {
     let mut lines = String::new();
     if let Some(r) = recipe.filter(|r| !r.is_empty()) {
         let header = if from_candidates {
@@ -2926,12 +2728,6 @@ pub fn research_prompt_lines(
             RESEARCH_BLOCK_HEADER
         };
         lines.push_str(&format!("{header}\n{}\n\n", wrap_research(r)));
-    }
-    if let Some(p) = price.filter(|p| !p.is_empty()) {
-        lines.push_str(&format!(
-            "{RESEARCH_PRICE_BLOCK_HEADER}\n{}\n\n",
-            wrap_research(p)
-        ));
     }
     lines
 }
@@ -2976,7 +2772,6 @@ pub struct FastPromptInput<'a> {
     pub selected: &'a [Value],
     pub other: &'a [Value],
     pub recipe_research: Option<&'a str>,
-    pub price_research: Option<&'a str>,
     pub candidates: &'a [DishCandidate],
     /// 피할 메뉴·못 먹는 재료 줄([`menu_history_prompt_rules`]).
     pub context_rules: &'a str,
@@ -3015,7 +2810,7 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
     } else if fridge_only {
         TASK_SENTENCE_FRIDGE_ONLY
     } else {
-        TASK_SENTENCE_WITH_PRICES
+        TASK_SENTENCE_DEFAULT
     };
     // Phase 261: 머리말의 `기준 지역:`·`선호 마트/쇼핑몰:`·`주변 마트 조회 참고:` 줄이 없다(프롬프트는
     // `요청 조건:` 으로 시작한다).
@@ -3026,7 +2821,7 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
     );
     compose_user_prompt(
         &head,
-        &research_prompt_lines(i.recipe_research, i.price_research, from_candidates),
+        &research_prompt_lines(i.recipe_research, from_candidates),
         &candidate_block,
         task,
         &rules,
@@ -3044,21 +2839,8 @@ pub struct PipelineInput<'a> {
     pub excluded: &'a [String],
 }
 
-/// Phase 245: 가격 검색을 건너뛰고 남은 웹검색 횟수를 레시피 검색용으로 남길지.
-///
-/// 남은 횟수 = Gemini 버킷의 하루 검색 한도 − (오늘 기록된 검색 수 + 진행 중인 예약). 이 요청의 레시피 검색이
-/// 끝난 뒤에 부르므로 그 검색은 이미 들어 있다. 예비분이 0 이면 규칙을 끄고, 남은 횟수가 0 이면(한도 소진)
-/// 원래 길(`grounded_research` 의 소진 안내)에 맡긴다.
-async fn price_search_reserved_for_recipes(ctx: &AiUsageContext) -> AppResult<bool> {
-    let reserve = ctx.settings.ai_price_search_reserve;
-    if reserve <= 0 {
-        return Ok(false);
-    }
-    let statuses = ctx.statuses(true).await?;
-    let gemini = &statuses[BUCKET_GEMINI_FREE];
-    let remaining = (gemini.search_limit - gemini.searches_used).max(0);
-    Ok(gemini.configured && remaining > 0 && remaining < reserve)
-}
+// Phase 263: 가격 정보를 없앴다 — 가격 검색(빠른 추천의 두 번째 Gemini 검색 호출)과, 그 검색을 건너뛸지 정하던
+// 예비분 규칙(`price_search_reserved_for_recipes`·`AI_PRICE_SEARCH_RESERVE`)을 지웠다.
 
 /// Fast pipeline: (Gemini grounded research) -> routed SYNTHESIS -> verify.
 pub async fn run_fast_structured_pipeline(
@@ -3073,7 +2855,7 @@ pub async fn run_fast_structured_pipeline(
     let request = input.request;
     let fridge_only = request.fridge_only;
     // Phase 261: 동네 기능을 없앴다 — 지역으로 주변 마트를 찾던 단계(`prefetch_marts`, daiso-mcp
-    // `search_places`)가 없다. 가격 검색 질의·프롬프트에도 지역·단골 마트를 넣지 않는다.
+    // `search_places`)가 없다.
 
     let system_prompt = fast_system_prompt(fridge_only);
     // Phase 256: 못 먹는 재료에 걸리는 품목은 프롬프트 재고에 싣지 않는다(검증이 아는 재고는 그대로다)
@@ -3130,33 +2912,7 @@ pub async fn run_fast_structured_pipeline(
     };
     ctx.catalog_schemas = CatalogSchemas::for_titles(&choice_titles).map(Arc::new);
     let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
-    let mut price_research: Option<String> = None;
-    if !fridge_only {
-        // Phase 245: 오늘 남은 웹검색 횟수가 예비분(`AI_PRICE_SEARCH_RESERVE`)보다 적으면 가격 검색을 건너뛴다.
-        // 남은 횟수는 레시피 검색에 쓰도록 남겨 둔다(레시피 링크가 일반 시세 한 줄보다 중요하다).
-        // 남은 횟수를 읽지 못하면(DB 오류 등) 추천을 실패시키지 않고 원래대로 가격 검색을 한다
-        if price_search_reserved_for_recipes(ctx)
-            .await
-            .unwrap_or(false)
-        {
-            // 가격 검색이 실패했을 때와 같은 길: 검색 글 없이 합성하고, 빈 가격 칸은 검색 링크로 채운다.
-            // Gemini 를 부르지 않으므로 사용량(검색 횟수)도 기록되지 않는다.
-            ctx.search_skipped = true;
-            ctx.trace
-                .set_price_research_skipped(PRICE_SKIP_SEARCH_RESERVE);
-            tracing::info!(
-                "AI price research skipped: remaining grounded searches below reserve ({})",
-                settings.ai_price_search_reserve
-            );
-        } else {
-            *stage = "price_research".into();
-            // Phase 242: 실행 요약 단계
-            ctx.trace.stage(stage);
-            let price_prompt = price_research_prompt(&names);
-            price_research =
-                grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
-        }
-    }
+    // Phase 263: 가격 정보를 없앴다 — 가격 검색 단계(`price_research`)가 없다. 검색은 레시피 검색 한 번뿐이다.
 
     // Phase 145: 최근 추천한 메뉴(피하기)·못 먹는 재료
     let history_rules = menu_history_prompt_rules(input.history, input.excluded);
@@ -3168,17 +2924,17 @@ pub async fn run_fast_structured_pipeline(
         selected: &selected,
         other: &other,
         recipe_research: recipe_research.as_deref(),
-        price_research: price_research.as_deref(),
         candidates: &candidates,
         context_rules: &history_rules,
         research_from_candidates,
         catalog_choice: !choice_titles.is_empty(),
     });
 
+    // Phase 263: 가격 정보를 없앴다 — 진행 안내의 `AI 메뉴·가격 생성 중` 에서 `·가격` 을 뺐다
     let label = if fridge_only {
         "냉장고 재료 전용 메뉴 생성 중"
     } else {
-        "AI 메뉴·가격 생성 중"
+        "AI 메뉴 생성 중"
     };
     let (mut raw_output, model_name) = synthesize_with_routing(
         svc,
@@ -3232,12 +2988,8 @@ pub async fn run_fast_structured_pipeline(
     ctx.trace
         .set_generated(generated, generated, verified.menus.len());
     // Phase 256: 시스템 프롬프트가 더는 검색 링크를 지어 넣으라고 하지 않으므로(링크는 웹검색 글에 나온 것만,
-    // 없으면 null), 빈 레시피 링크는 검색을 했든 안 했든 여기서 검색 링크로 채운다. 가격 칸은 전과 같이
-    // 검색을 건너뛰었을 때만 채운다.
-    verified = apply_no_search_links(
-        verified,
-        ctx.search_skipped && !fridge_only && price_research.is_none(),
-    );
+    // 없으면 null), 빈 레시피 링크는 검색을 했든 안 했든 여기서 검색 링크로 채운다.
+    verified = apply_no_search_links(verified);
     Ok((verified, model_name))
 }
 
@@ -3579,11 +3331,10 @@ pub async fn run_deepagents_via_worker(
                 .to_string()
         };
         tracing::info!(
-            "AI worker route: tier={} decided_by={} escalated_from={} price_lookup={}",
+            "AI worker route: tier={} decided_by={} escalated_from={}",
             field("tier"),
             field("decided_by"),
-            field("escalated_from"),
-            field("price_lookup")
+            field("escalated_from")
         );
     }
     ctx.worker_route = success.route.clone();
@@ -3846,11 +3597,8 @@ pub async fn generate_menu_recommendation(
             });
         }
     }
-    if let Some(p) = progress
-        && request.fridge_only
-    {
-        p.update("냉장고 재료 전용 모드: 가격 비교 단계 생략").await;
-    }
+    // Phase 263: 가격 정보를 없앴다 — 냉장고 재료 전용일 때 띄우던 진행 안내(`가격 비교 단계 생략`)를 지웠다
+    // (가격 비교 단계가 어느 모드에도 없다).
     // Phase 242: 실행 요약 — fast 경로(워커에서 넘어온 경우 `worker_fallback` 이 함께 남는다)
     ctx.trace.set_pipeline(PIPELINE_FAST);
     ctx.trace.set_inventory_sent(inventory.len());

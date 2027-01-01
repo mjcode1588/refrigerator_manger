@@ -253,8 +253,7 @@ settings_struct! {
     gemini_daily_token_limit: i64 = 1_000_000i64,
     gemini_daily_request_limit: i64 = 20i64,
     gemini_daily_search_limit: i64 = 20i64,
-    // Phase 245: 남은 하루 웹검색 횟수가 이 값보다 적으면 fast 경로의 가격 검색을 건너뛴다(0 = 끔)
-    ai_price_search_reserve: i64 = 8i64,
+    // Phase 263: 가격 정보를 없앴다 — 가격 검색 예비분(`AI_PRICE_SEARCH_RESERVE`) 설정을 지웠다.
     // Phase 257: 응답 형식에 `catalog_title`(후보 가운데 하나를 고르는 칸)을 넣을지. 끄면 그 칸도 프롬프트의
     // 그 규칙 한 줄도 없다(Phase 256 과 같다). 제공자가 형식을 거절할 때 끄는 스위치.
     ai_catalog_choice_enabled: bool = true,
@@ -275,10 +274,9 @@ settings_struct! {
     py_ai_worker_token: String = "",
     py_ai_worker_timeout_seconds: u64 = 120u64,
 
-    // daiso-mcp: 이 서버는 daiso-mcp 를 부르지 않는다(Phase 261: 주변 마트 조회 삭제). 이 값은 AI 상태 응답의
-    // `daiso_mcp_enabled` 칸에만 쓰인다. 주소·제한 시간(`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS`)은
-    // 편의점 상품 가격을 조회하는 Python 워커만 읽는다.
-    daiso_mcp_enabled: bool = true,
+    // Phase 263: 가격 정보를 없앴다 — daiso-mcp 는 이 서버도 Python 워커도 부르지 않는다. 설정
+    // (`DAISO_MCP_ENABLED`·`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS`)을 지웠다. AI 상태 응답의
+    // `daiso_mcp_enabled` 칸은 예전 앱이 읽는 칸이라 언제나 `false` 로 남긴다.
 
     // 서버 바인딩 (uvicorn --host/--port 대체)
     host: String = "0.0.0.0",
@@ -562,7 +560,6 @@ impl Settings {
             database_url: "sqlite::memory:".into(),
             ai_menu_mode: "stub".into(),
             ai_menu_youtube_verify_enabled: false,
-            daiso_mcp_enabled: false,
             media_storage_dir: std::env::temp_dir()
                 .join(format!("fridge-media-{}", uuid::Uuid::new_v4().simple()))
                 .to_string_lossy()

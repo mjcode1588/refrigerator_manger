@@ -529,6 +529,25 @@ jobs:
                   save_logs ai-worker
                 fi
               fi
+              # Phase 264: 저장된 위치·동네·가격 정보 정리(사용자 결정). 미리보기로 바꿀 것이 있는지 먼저 보고,
+              # 있을 때만 DB 를 백업한 뒤 적용한다. 깨끗하면 조회 세 번으로 끝난다. 출력은 개수·글자 수뿐이다.
+              # 실패해도 배포 실패로 보지 않는다(경고만, 다음 배포에서 다시 시도).
+              SCRUB_CMD=(docker compose -f server/compose.prod.yml exec -T api /app/fridge-server scrub-location-data)
+              if SCRUB_PREVIEW=$("${SCRUB_CMD[@]}" </dev/null 2>&1); then
+                if printf '%s\n' "$SCRUB_PREVIEW" | grep -q '바꿀 것이 없습니다'; then
+                  echo "Location data scrub: nothing to change."
+                else
+                  printf '%s\n' "$SCRUB_PREVIEW"
+                  if BACKUP_TAG=_prescrub UPLOAD_BACKUP=0 VERIFY_BACKUP=0 bash scripts/backup_db.sh </dev/null; then
+                    "${SCRUB_CMD[@]}" --apply </dev/null \
+                      || echo "::warning::scrub-location-data --apply failed; it will be retried on the next deploy." >&2
+                  else
+                    echo "::warning::pre-scrub backup failed; stored location data was NOT scrubbed." >&2
+                  fi
+                fi
+              else
+                echo "::warning::scrub-location-data preview failed; nothing was changed." >&2
+              fi
               # Phase 180: Caddy 를 최신 보안 수정이 든 이미지로 갱신 (안 되면 이전 이미지로 되돌리고 경고만)
               bash scripts/update_caddy.sh </dev/null || true
               docker image prune -f >/dev/null 2>&1 || true

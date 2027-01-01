@@ -23,8 +23,7 @@ use fridge_server::ai::quota::{
     TASK_DECISION, TASK_TIMEOUT_ESTIMATE, UsageEntry,
 };
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, PriceOption,
-    RecommendedMenu,
+    AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, RecommendedMenu,
 };
 use fridge_server::ai::worker::{
     HttpPyWorker, PyWorkerApi, WorkerError, WorkerResult, WorkerSuccess, WorkerUsage,
@@ -731,7 +730,6 @@ fn api_settings(s: &mut Settings) {
     s.ai_menu_daily_limit_per_household = 1;
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
-    s.daiso_mcp_enabled = false;
     s.ai_menu_mode = "live".into();
     s.ai_menu_pipeline = "deepagents".into();
     s.openai_api_key = "sk-test".into();
@@ -1246,11 +1244,13 @@ async fn worker_route_and_decision_usage_are_recorded() {
             (BUCKET_GEMINI_FREE.to_string(), "PRICE_RESEARCH".to_string()),
         ]
     );
+    // Phase 263: 예전 워커가 보낸 가격 조사 상태(`price_lookup`)는 버린다. 예전 워커가 보고한 가격 검색 사용량
+    // (`PRICE_RESEARCH`)은 실제로 쓴 한도이므로 그대로 기록한다.
     assert_eq!(
         r.ctx.worker_route,
         Some(
             json!({"tier": "standard", "reason": "레시피 검색 후 생성", "decided_by": "model",
-                    "escalated_from": "lite", "price_lookup": "done"})
+                    "escalated_from": "lite"})
         )
     );
 }
@@ -1323,8 +1323,9 @@ async fn api_stores_worker_route_and_reports_it_in_usage_summary() {
         .await;
     assert_eq!(r.status, 201, "{}", r.text());
     let body = r.json();
-    let expected = json!({"tier": "lite", "reason": "결정 모델이 고른 등급", "decided_by": "model",
-                          "price_lookup": "skipped"});
+    // Phase 263: 응답의 route 에 `price_lookup` 이 없다(예전 워커가 보내도)
+    let expected =
+        json!({"tier": "lite", "reason": "결정 모델이 고른 등급", "decided_by": "model"});
     assert_eq!(body["usage_summary"]["route"], expected);
     assert_eq!(body["usage_summary"]["total_tokens"], 1258);
     let roles: Vec<&str> = body["usage_summary"]["breakdown"]
@@ -1456,16 +1457,13 @@ async fn worker_zero_menus_falls_back_unless_fridge_only() {
 // 옮기지 않는다. 워커가 옮겨 둔 부족 재료(검색 링크 포함)와 https 로 바꾼 레시피 주소도 그대로다.
 #[tokio::test]
 async fn phase230_worker_unlinked_owned_entries_are_not_moved_again() {
-    let link = PriceOption {
-        channel: "ONLINE_SHOPPING".into(),
-        store_name: "네이버쇼핑".into(),
-        product_name: "대파".into(),
-        price_krw: None,
-        price_display: "검색 결과에서 확인".into(),
-        distance_or_delivery: None,
-        url: Some("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C".into()),
-        note: Some("실시간 검색 없이 제공된 검색 링크".into()),
-    };
+    // Phase 263: 예전 워커는 부족 재료에 쇼핑 검색 링크·가격 후보를 실어 보낸다 — 서버는 읽지 않고 버린다
+    let link = json!({
+        "channel": "ONLINE_SHOPPING", "store_name": "네이버쇼핑", "product_name": "대파",
+        "price_krw": null, "price_display": "검색 결과에서 확인", "distance_or_delivery": null,
+        "url": "https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C",
+        "note": "실시간 검색 없이 제공된 검색 링크",
+    });
     let worker = AgentOutput::with_menus(
         "대한민국",
         vec![RecommendedMenu {
@@ -1475,18 +1473,19 @@ async fn phase230_worker_unlinked_owned_entries_are_not_moved_again() {
                 avail("무", None),
                 avail("소금", None),
             ],
-            missing_ingredients: vec![MissingIngredient {
-                online_shopping_options: vec![link],
-                ..MissingIngredient::named("대파")
-            }],
+            missing_ingredients: vec![MissingIngredient::named("대파")],
             ..RecommendedMenu::new("워커 김치찌개", "딥리서치 결과")
         }],
     );
-    let r = run(
-        deep_settings(|_| {}),
-        success(to_value(&worker), vec![], vec![]),
-    )
-    .await;
+    let mut worker_json = to_value(&worker);
+    let old_missing = &mut worker_json["menus"][0]["missing_ingredients"][0];
+    old_missing["online_shopping_options"] = json!([link]);
+    old_missing["nearby_mart_options"] = json!([
+        {"channel": "NEARBY_MART", "store_name": "이마트 탄현점", "product_name": "흙대파",
+         "price_krw": 2980, "price_display": "2,980원"}
+    ]);
+    worker_json["menus"][0]["estimated_missing_cost_nearby_krw"] = json!(2980);
+    let r = run(deep_settings(|_| {}), success(worker_json, vec![], vec![])).await;
     let (out, _) = r.result.unwrap();
     assert!(r.fakes.openai.calls().is_empty());
     let menu = &out.menus[0];
@@ -1502,7 +1501,21 @@ async fn phase230_worker_unlinked_owned_entries_are_not_moved_again() {
     assert!(menu.pantry_seasonings.is_empty());
     assert_eq!(menu.missing_ingredients.len(), 1);
     assert_eq!(menu.missing_ingredients[0].name, "대파");
-    assert_eq!(menu.missing_ingredients[0].online_shopping_options.len(), 1);
+    let stored = out.to_json_string();
+    let stored_json: Value = serde_json::from_str(&stored).unwrap();
+    let kept = &stored_json["menus"][0];
+    assert_eq!(
+        kept["missing_ingredients"][0]["online_shopping_options"],
+        json!([])
+    );
+    assert_eq!(
+        kept["missing_ingredients"][0]["nearby_mart_options"],
+        json!([])
+    );
+    assert_eq!(kept["estimated_missing_cost_nearby_krw"], Value::Null);
+    for gone in ["네이버쇼핑", "이마트", "탄현", "2980", "search.shopping"] {
+        assert!(!stored.contains(gone), "{gone}: {stored}");
+    }
     assert_eq!(
         menu.recipe_url.as_deref(),
         Some("https://www.10000recipe.com/recipe/1")

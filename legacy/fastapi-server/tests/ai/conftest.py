@@ -17,10 +17,8 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
-from app.services.daiso_mcp_client import DaisoMcpClient
 
 
 class FakeToolCallingChatModel(BaseChatModel):
@@ -66,34 +64,24 @@ class FakeToolCallingChatModel(BaseChatModel):
         return self
 
 
-class FakeDaisoMcpClient(DaisoMcpClient):
-    """In-memory DaisoMcpClient stub for deterministic tool execution & fallback tests."""
+# Phase 263: 가격 정보를 없앴다 — daiso-mcp 클라이언트가 없어 가짜(`FakeDaisoMcpClient`)도 없다.
+# DeepAgents 도구 호출을 되짚는 테스트는 레시피 검색 도구의 가짜를 쓴다.
+FAKE_SEARCH_UNAVAILABLE = "웹검색을 사용할 수 없습니다. 검색 없이 지식 기반으로 진행하세요."
 
-    def __init__(self, *, fail: bool = False, large_payload: bool = False) -> None:
-        super().__init__(base_url="https://fake.mcp.local", timeout_seconds=1.0, enabled=True)
-        self.fail = fail
-        self.large_payload = large_payload
-        self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    # Phase 261: 지역으로 주변 마트를 찾던 `search_nearby_marts` 는 없다
+def make_fake_recipe_search_tool(calls: list[str], *, fail: bool = False) -> Any:
+    """`menu_agent.build_grounded_search_tool` 이 만드는 도구와 같은 이름·인자의 가짜."""
+    from langchain_core.tools import tool
 
-    def search_convenience_store_products(
-        self,
-        ingredient: str,
-        service: str = "gs25",
-    ) -> dict[str, Any]:
-        self.calls.append(
-            ("search_convenience_store_products", {"ingredient": ingredient, "service": service})
-        )
-        if self.fail:
-            return {"ok": False, "fallback": True, "reason": "simulated_500", "data": []}
-        if self.large_payload:
-            return {"ok": True, "fallback": False, "data": [{"product": "두부 " + ("가" * 4000)}]}
-        return {
-            "ok": True,
-            "fallback": False,
-            "data": [{"brand": service, "product": f"{ingredient} 300g", "price": 2200}],
-        }
+    @tool
+    def google_recipe_search(query: str) -> str:
+        """Google 검색(Gemini Grounding)으로 실존 한국어 레시피·유튜브 영상 URL을 찾습니다."""
+        calls.append(query)
+        if fail:
+            return FAKE_SEARCH_UNAVAILABLE
+        return f"{query}: https://www.10000recipe.com/recipe/6873683"
+
+    return google_recipe_search
 
 
 def make_sample_agent_output(
@@ -101,7 +89,6 @@ def make_sample_agent_output(
     resolved_region: str = "서울 강남구 역삼동",
     recipe_url: str = "https://www.10000recipe.com/recipe/6873683",
     matched_item_id: int | None = 101,
-    nearby_url: str | None = "https://emart.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80",
 ) -> MenuRecommendationAgentOutput:
     return MenuRecommendationAgentOutput(
         resolved_region=resolved_region,
@@ -126,34 +113,7 @@ def make_sample_agent_output(
                         name="두부",
                         required_amount="1모",
                         category=ItemCategory.FRESH,
-                        nearby_mart_options=[
-                            PriceOption(
-                                channel="NEARBY_MART",
-                                store_name="이마트 역삼점",
-                                product_name="찌개두부 300g",
-                                price_krw=3200,
-                                price_display="3,200원",
-                                url=nearby_url,
-                            ),
-                            PriceOption(
-                                channel="CONVENIENCE_STORE",
-                                store_name="GS25",
-                                product_name="두부 290g",
-                                price_krw=2200,
-                                price_display="2,200원",
-                                url=None,
-                            ),
-                        ],
-                        online_shopping_options=[
-                            PriceOption(
-                                channel="ONLINE_SHOPPING",
-                                store_name="쿠팡",
-                                product_name="곰곰 찌개두부 300g",
-                                price_krw=1980,
-                                price_display="1,980원",
-                                url="https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80",
-                            )
-                        ],
+                        # Phase 263: 가격 후보는 없다(부족 재료는 이름·필요량·분류만)
                     )
                 ],
             )

@@ -13,12 +13,11 @@ use fridge_server::ai::agent::*;
 use fridge_server::ai::ingredient_match;
 use fridge_server::ai::menu_history::excluded_hit;
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MissingIngredient, PriceOption, RecommendedMenu,
+    AgentOutput, AvailableIngredient, MissingIngredient, RecommendedMenu,
 };
 use fridge_server::config::Settings;
 
 const VIDEO_ID: &str = "AbCdEfGhI_-";
-const LINK_NOTE: &str = "실시간 검색 없이 제공된 검색 링크";
 
 fn row(id: i64, name: &str) -> InventoryRow {
     InventoryRow {
@@ -50,20 +49,26 @@ fn owned(name: &str, id: Option<i64>, amount: &str) -> AvailableIngredient {
     }
 }
 
-fn priced(name: &str, krw: i64, url: Option<&str>) -> MissingIngredient {
-    MissingIngredient {
-        nearby_mart_options: vec![PriceOption {
-            channel: "NEARBY_MART".into(),
-            store_name: "가게".into(),
-            product_name: "상품".into(),
-            price_krw: Some(krw),
-            price_display: format!("{krw}원"),
-            distance_or_delivery: None,
-            url: url.map(String::from),
-            note: None,
-        }],
-        ..MissingIngredient::named(name)
+/// Phase 263: 가격 정보를 없앴다 — 예전의 가격(·주소) 인자는 쓰지 않는다(부족 재료는 이름만).
+fn priced(name: &str, _krw: i64, _url: Option<&str>) -> MissingIngredient {
+    MissingIngredient::named(name)
+}
+
+/// Phase 263: 가격 후보는 언제나 빈 목록, 예상 비용은 언제나 `null`.
+fn assert_no_prices(menu: &RecommendedMenu) {
+    let v = serde_json::to_value(menu).unwrap();
+    assert!(v["estimated_missing_cost_nearby_krw"].is_null(), "{v}");
+    assert!(v["estimated_missing_cost_online_krw"].is_null(), "{v}");
+    for miss in v["missing_ingredients"].as_array().unwrap() {
+        assert_eq!(miss["nearby_mart_options"], serde_json::json!([]), "{v}");
+        assert_eq!(
+            miss["online_shopping_options"],
+            serde_json::json!([]),
+            "{v}"
+        );
     }
+    let text = v.to_string();
+    assert!(!text.contains("search.shopping.naver.com"), "{text}");
 }
 
 fn output(menu: RecommendedMenu) -> AgentOutput {
@@ -382,7 +387,7 @@ fn sanitize_recipe_url_upgrades_http() {
 }
 
 #[tokio::test]
-async fn http_recipe_url_is_upgraded_and_price_url_still_dropped() {
+async fn http_recipe_url_is_upgraded() {
     let out = output(RecommendedMenu {
         recipe_url: Some("http://www.10000recipe.com/recipe/1".into()),
         available_ingredients: vec![owned("두부", Some(1), "1모")],
@@ -394,9 +399,8 @@ async fn http_recipe_url_is_upgraded_and_price_url_still_dropped() {
         menu.recipe_url.as_deref(),
         Some("https://www.10000recipe.com/recipe/1")
     );
-    let option = &menu.missing_ingredients[0].nearby_mart_options[0];
-    assert_eq!(option.url, None);
-    assert_eq!(option.price_krw, Some(1500));
+    // Phase 263: 가격 후보는 없다(주소를 확인할 것도 없다)
+    assert_no_prices(&menu);
 }
 
 #[tokio::test]
@@ -436,7 +440,9 @@ async fn http_youtube_recipe_url_still_yields_the_video() {
 // ===========================================================================
 
 #[tokio::test]
-async fn moved_entry_gets_search_link_and_llm_entries_are_untouched() {
+async fn moved_entry_gets_no_search_link_and_llm_entries_are_untouched() {
+    // Phase 263: 가격 정보를 없앴다 — 보유 재료에서 옮겨 온 부족 재료에 넣던 쇼핑 검색 링크(Phase 230)가 없다.
+    // 옮기는 동작(이름·필요량)은 그대로다.
     let out = output(RecommendedMenu {
         available_ingredients: vec![owned("두부", Some(1), "1모"), owned("대파", None, "1대")],
         missing_ingredients: vec![priced("양파", 1500, None), MissingIngredient::named("버섯")],
@@ -444,52 +450,29 @@ async fn moved_entry_gets_search_link_and_llm_entries_are_untouched() {
     });
     let menu = verify(&out).await;
     assert_eq!(missing_names(&menu), ["양파", "버섯", "대파"]);
-    let moved = &menu.missing_ingredients[2];
-    assert!(moved.nearby_mart_options.is_empty());
-    assert_eq!(moved.online_shopping_options.len(), 1);
-    let link = &moved.online_shopping_options[0];
-    assert_eq!(link.channel, "ONLINE_SHOPPING");
-    assert_eq!(link.store_name, "네이버쇼핑");
-    assert_eq!(link.product_name, "대파");
-    assert_eq!(link.price_krw, None);
-    assert_eq!(link.price_display, "검색 결과에서 확인");
-    assert_eq!(
-        link.url.as_deref(),
-        Some("https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C")
-    );
-    assert_eq!(link.note.as_deref(), Some(LINK_NOTE));
-    // LLM 이 준 부족 재료는 그대로(가격 없는 `버섯`에 링크를 넣지 않는다)
-    assert!(
-        menu.missing_ingredients[1]
-            .online_shopping_options
-            .is_empty()
-    );
-    assert_eq!(menu.missing_ingredients[0].nearby_mart_options.len(), 1);
-    // 링크에는 가격이 없어 합계는 그대로(추가 가격 조사도 없다)
-    assert_eq!(menu.estimated_missing_cost_nearby_krw, Some(1500));
-    assert_eq!(menu.estimated_missing_cost_online_krw, None);
+    assert_eq!(menu.missing_ingredients[2].required_amount, "1대");
+    assert_no_prices(&menu);
     assert!(AgentOutput::from_json_str(&output(menu).to_json_string()).is_ok());
 }
 
 #[tokio::test]
-async fn moved_search_link_matches_the_no_search_fill() {
-    // 검색 없이 채우는 링크(`apply_no_search_links`)와 같은 값이라 두 번 넣지 않는다
+async fn no_search_fill_adds_recipe_links_only() {
+    // Phase 263: 검색 없이 채우는 링크(`apply_no_search_links`)는 레시피 링크뿐이다
     let out = output(RecommendedMenu {
         available_ingredients: vec![owned("두부", Some(1), "1모"), owned("대파", None, "1대")],
         missing_ingredients: vec![MissingIngredient::named("버섯")],
         ..RecommendedMenu::new("두부찌개", "요약")
     });
     let verified = verify_with(&out, &inventory(), false, &[]).await;
-    let moved_link = verified.menus[0].missing_ingredients[1].online_shopping_options[0].clone();
-    let filled = apply_no_search_links(verified, true);
-    let missing = &filled.menus[0].missing_ingredients;
-    assert_eq!(missing[1].online_shopping_options.len(), 1);
-    assert_eq!(missing[0].online_shopping_options.len(), 1);
-    let llm_link = &missing[0].online_shopping_options[0];
-    assert_eq!(
-        (llm_link.store_name.as_str(), llm_link.note.as_deref()),
-        (moved_link.store_name.as_str(), moved_link.note.as_deref())
+    let filled = apply_no_search_links(verified);
+    assert!(
+        filled.menus[0]
+            .recipe_url
+            .as_deref()
+            .unwrap()
+            .starts_with("https://www.10000recipe.com/recipe/list.html?q=")
     );
+    assert_no_prices(&filled.menus[0]);
 }
 
 // ===========================================================================

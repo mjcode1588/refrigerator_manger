@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use ai_support::*;
 use common::TestApp;
-use fridge_server::ai::agent::{generate_stub_output, price_research_prompt};
+use fridge_server::ai::agent::generate_stub_output;
 use fridge_server::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, NEUTRAL_REGION, RecommendedMenu,
 };
@@ -79,7 +79,6 @@ fn base(s: &mut Settings) {
     s.rate_limit_enabled = false;
     s.ai_menu_daily_limit_per_household = 20;
     // 켜져 있어도 서버는 daiso-mcp 를 부르지 않는다(클라이언트가 없다)
-    s.daiso_mcp_enabled = true;
 }
 
 fn live(s: &mut Settings) {
@@ -296,7 +295,7 @@ fn old_app_fields_are_accepted_and_dropped() {
 }
 
 #[test]
-fn stub_output_and_price_query_name_no_place() {
+fn stub_output_names_no_place_and_no_store() {
     let out = generate_stub_output(&[], &MenuRecommendationRequest::default());
     assert_eq!(out.resolved_region, NEUTRAL_REGION);
     let dumped = out.to_json_string();
@@ -304,26 +303,29 @@ fn stub_output_and_price_query_name_no_place() {
     for word in ["주변", "도보", "동네"] {
         assert!(!dumped.contains(word), "{word}: {dumped}");
     }
-    let mut stores = 0;
-    for m in &out.menus {
-        for miss in &m.missing_ingredients {
-            for option in miss
-                .nearby_mart_options
-                .iter()
-                .chain(&miss.online_shopping_options)
-            {
-                // 매장 이름에 지역 괄호(`이마트 (…)`)가 붙지 않는다
-                assert!(!option.store_name.contains('('), "{}", option.store_name);
-                stores += 1;
-            }
+    // Phase 263: 가격 정보를 없앴다 — 샘플 결과에 매장 이름·가격 후보가 없고(빈 목록), 가격 검색 질의도 없다
+    let v: Value = serde_json::from_str(&dumped).unwrap();
+    let mut missing = 0;
+    for m in v["menus"].as_array().unwrap() {
+        assert!(m["estimated_missing_cost_nearby_krw"].is_null());
+        assert!(m["estimated_missing_cost_online_krw"].is_null());
+        for miss in m["missing_ingredients"].as_array().unwrap() {
+            assert_eq!(miss["nearby_mart_options"], json!([]));
+            assert_eq!(miss["online_shopping_options"], json!([]));
+            missing += 1;
         }
     }
-    assert!(stores > 0);
-
-    let query = price_research_prompt("두부, 대파");
-    assert!(query.starts_with("냉장고 재료(두부, 대파)로"), "{query}");
-    assert_no_region_wording("price query", &query);
-    assert!(!query.contains("지역"), "{query}");
+    assert!(missing > 0);
+    for gone in [
+        "이마트",
+        "GS25",
+        "쿠팡",
+        "네이버쇼핑",
+        "store_name",
+        "price_krw",
+    ] {
+        assert!(!dumped.contains(gone), "{gone}: {dumped}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -367,16 +369,15 @@ async fn fast_path_sends_no_region_to_the_llm_or_the_search() {
             assert_no_region_wording("user prompt", &call.user);
             assert!(call.user.starts_with("요청 조건: "), "{}", call.user);
         }
-        // 검색 질의(Gemini): 레시피·가격 두 번 모두 지역이 없다
+        // 검색 질의(Gemini): 지역이 없다. Phase 263: 가격 검색을 없애 검색은 레시피 검색 한 번뿐이다
         let searches = gemini.calls();
-        assert_eq!(searches.len(), 2, "{searches:?}");
+        assert_eq!(searches.len(), 1, "{searches:?}");
         for call in &searches {
             assert_no_region_wording("gemini prompt", &call.prompt);
+            for gone in ["시세", "가격", "쿠팡", "마트"] {
+                assert!(!call.prompt.contains(gone), "{gone}: {}", call.prompt);
+            }
         }
-        assert!(
-            searches.iter().any(|c| c.prompt.contains("대형마트 시세")),
-            "{searches:?}"
-        );
         // 가구 지역·단골 마트·예전 앱 요청 여부와 상관없이 밖으로 나가는 글은 글자 하나까지 같다
         let now = (
             calls
@@ -470,7 +471,7 @@ async fn rows_stored_before_the_change_are_read_without_any_region() {
                 got.text()
             );
         }
-        // 읽기만 한다 — 저장된 행은 그대로다(지우는 것은 운영자가 정한다)
+        // 읽기만 한다 — 저장된 행은 그대로다(지우는 것은 `scrub-location-data --apply` 가 한다)
         let kept: Value = serde_json::from_str(&stored(&app, id).await.result_json).unwrap();
         assert_eq!(kept["resolved_region"], old);
     }
@@ -481,14 +482,15 @@ async fn rows_stored_before_the_change_are_read_without_any_region() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn household_location_settings_still_work_for_old_apps_but_the_ai_path_ignores_them() {
+async fn household_location_settings_from_old_apps_succeed_but_store_nothing() {
+    // Phase 263: 저장된 동네·단골 마트를 지우기로 했다 — 예전 앱의 설정 저장은 성공(200, 가구 응답)하지만
+    // 아무것도 저장하지 않고, 두 칸은 언제나 null 로 돌아간다.
     let app = TestApp::with_settings(|s| {
         base(s);
         s.ai_menu_mode = "stub".into();
     })
     .await;
     let (token, hh) = seed(&app, false).await;
-    // 예전 앱: 지역·단골 마트를 저장하고 그대로 돌려받는다(응답 모양·값 변화 없음)
     let r = app
         .patch(
             &format!("/api/v1/households/{hh}/location-settings"),
@@ -497,10 +499,12 @@ async fn household_location_settings_still_work_for_old_apps_but_the_ai_path_ign
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(r.json()["region_name"], REGION);
-    assert_eq!(r.json()["preferred_marts"], MARTS);
+    assert_eq!(r.json()["id"], hh);
+    assert_eq!(r.json()["region_name"], Value::Null);
+    assert_eq!(r.json()["preferred_marts"], Value::Null);
     let list = app.get("/api/v1/households", Some(&token)).await;
-    assert_eq!(list.json()[0]["region_name"], REGION);
-    // 그 값은 추천에 쓰이지 않는다
+    assert_eq!(list.json()[0]["region_name"], Value::Null);
+    assert_eq!(list.json()[0]["preferred_marts"], Value::Null);
+    assert_no_location("PATCH response", &r.text());
     recommend_and_check(&app, &token, hh, true).await;
 }

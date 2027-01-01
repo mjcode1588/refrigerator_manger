@@ -233,9 +233,9 @@ def test_to_gemini_schema_inlines_refs_and_nullable() -> None:
     assert "title" not in menu
     assert menu["properties"]["title"]["type"] == "STRING"
     assert menu["properties"]["youtube_url"] == {"type": "STRING", "nullable": True}
-    price = menu["properties"]["missing_ingredients"]["items"]["properties"][
-        "nearby_mart_options"
-    ]["items"]
-    assert price["properties"]["channel"]["enum"] == [
-        "NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"
-    ]
+    # Phase 263: 가격 칸은 응답 형식에 없다(부족 재료는 이름·필요량·분류만)
+    missing = menu["properties"]["missing_ingredients"]["items"]
+    assert list(missing["properties"]) == ["name", "required_amount", "category"]
+    for gone in ("nearby_mart_options", "online_shopping_options", "estimated_missing_cost",
+                 "price_krw", "store_name"):
+        assert gone not in dumped, gone

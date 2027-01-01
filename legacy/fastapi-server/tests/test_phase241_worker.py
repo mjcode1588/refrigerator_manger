@@ -361,14 +361,15 @@ def test_worker_response_reports_estimate_in_the_existing_usage_schema(
 # ---------------------------------------------------------------------------
 
 TRACE_KEYS = {
-    "nodes", "total_ms", "generations", "menus", "rejections", "dropped", "price_lookup",
+    # Phase 263: 가격 조사 수치(`price_lookup`)는 없앴다
+    "nodes", "total_ms", "generations", "menus", "rejections", "dropped",
     "fallback", "route", "research", "llm_calls",
     "catalog",  # Phase 250: 실제 요리 목록 {candidates, in_catalog, off_catalog}
 }
 # Phase 250: build_context 다음에 candidate_dishes 노드가 생겼다
 SIMPLE_NODES = [
     "prioritize_inventory", "build_context", "candidate_dishes", "route_decision", "generate",
-    "verify_and_match", "policy_filter", "rerank", "price_lookup", "explain",
+    "verify_and_match", "policy_filter", "rerank", "explain",
 ]
 # 요약에 나오면 안 되는 글: 재료·메뉴 이름, 지역, 사유 문장, URL
 FORBIDDEN = ["두부", "양파", "대파", "조림", "볶음", "서울", "마포", "간단히", "http", "요약"]
@@ -406,7 +407,7 @@ def test_worker_trace_for_a_simple_run(
     assert trace["dropped"] == {"avoid": 0, "cook_time": 0, "fridge_only": 0, "verification": 0}
     assert trace["research"] == {"recipe_cache_hit": False, "searches": 0}
     assert trace["llm_calls"] == 1
-    assert trace["price_lookup"] == {"requested": 1, "found": 0, "sources": {}}
+    assert "price_lookup" not in trace
     assert trace["route"] == {"tier": "lite", "decided_by": "rules"}
     assert trace["fallback"] == {
         "regenerate_failed": False, "fallback_notice": False, "search_skipped": False,
@@ -479,7 +480,7 @@ def test_oversized_or_unserialisable_trace_is_left_out() -> None:
     assert worker._response_trace({"nodes": [], "pad": "x" * worker.MAX_TRACE_BYTES}, "-") is None
 
 
-def test_graph_trace_counts_rejections_and_price_lookup_without_names() -> None:
+def test_graph_trace_counts_rejections_without_names_and_has_no_price_step() -> None:
     # 냉장고 재료만: 냉장고에 없는 재료(대파)가 든 메뉴는 빠진다 → 사유 코드별 수만 남는다
     rec = _Rec([_out(_tofu(["대파"]), _onion()), _out(_onion())])
     final = _compile(rec, mg.Route("standard", "검색")).invoke(_state(fridge_only=True))
@@ -490,12 +491,11 @@ def test_graph_trace_counts_rejections_and_price_lookup_without_names() -> None:
     assert not [w for w in FORBIDDEN if w in json.dumps(trace, ensure_ascii=False)]
 
     rec2 = _Rec([_out(_tofu(["대파", "간장"]), _onion())])
-    final2 = _compile(rec2, mg.Route("standard", "검색", price_research=True)).invoke(_state())
+    final2 = _compile(rec2, mg.Route("standard", "검색")).invoke(_state())
     trace2 = final2["trace"]
-    assert trace2["price_lookup"] == {
-        "requested": 2, "found": 2, "sources": {"ONLINE_SHOPPING": 2},
-    }
-    assert "price_lookup" in [n["node"] for n in trace2["nodes"]]
+    # Phase 263: 부족 재료가 있어도 가격 조사 단계·수치가 없다
+    assert "price_lookup" not in trace2
+    assert "price_lookup" not in [n["node"] for n in trace2["nodes"]]
     assert "간장" not in json.dumps(trace2, ensure_ascii=False)
 
 
@@ -520,7 +520,8 @@ def test_build_trace_is_counts_only_for_hostile_state() -> None:
     trace = mg.build_trace(state)
     assert trace["rejections"] == {"avoid_ingredient": 1, "cook_time_over": 1, "other": 1}
     assert trace["dropped"] == {"avoid": 1, "cook_time": 1, "fridge_only": 0, "verification": 2}
-    assert trace["price_lookup"]["sources"] == {"OTHER": 4, "NEARBY_MART": 1}
+    # Phase 263: 상태에 옛 가격 조사 수치(`price_stats`)가 있어도 요약에 싣지 않는다
+    assert "price_lookup" not in trace
     assert trace["route"] == {
         "tier": None, "decided_by": "rules", "escalated_from": "lite", "limit": "quota_short",
     }

@@ -21,15 +21,17 @@ final authority and re-verifies everything the worker returns:
 
 Phase 148 (cost optimization): a `route_decision` node between `build_context` and `generate`
 picks an execution tier (`lite` / `standard` / `deep`, `decide_route`, rules by default and an
-optional tiny decision model only for borderline cases), price research moved after `rerank` as the
-conditional `price_lookup` node (only for missing ingredients of the final menus), and the single
+optional tiny decision model only for borderline cases), and the single
 regenerate runs one tier higher (`lite → standard → deep`). Without the Phase 148 callables the
 graph behaves exactly like Phase 146 (route stays `None`, every generation uses the supervisor).
 
     START → prioritize_inventory → build_context → route_decision → generate → verify_and_match
           → policy_filter → (regenerate once, one tier higher) | rerank
-          → (price research wanted · not fridge-only · missing ingredients) ? price_lookup
           → explain → END
+
+Phase 263 (가격 정보 삭제): `rerank` 뒤의 조건부 `price_lookup` 노드(daiso-mcp 편의점 상품 조회 +
+Gemini 가격 검색)와 가격 후보·합계 계산(`verify_price_options`·`remapped_totals`·
+`fill_moved_search_links`)을 지웠다. 부족 재료는 이름·필요량·분류만 남는다.
 
 Phase 150 (algorithm 3, same rules as the Rust final verification and fast path):
 - `verify_and_match`: owned ingredients whose fridge amount is known to be short (same unit
@@ -101,7 +103,6 @@ import json
 import logging
 import re
 import time
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -113,7 +114,6 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
 from app.services import dish_catalog
@@ -121,8 +121,8 @@ from app.services import ingredient_match as im
 
 logger = logging.getLogger(__name__)
 
-# Node names (Phase 148: `route_decision` between BUILD_CONTEXT and GENERATE, `price_lookup`
-# between RERANK and EXPLAIN).
+# Node names (Phase 148: `route_decision` between BUILD_CONTEXT and GENERATE).
+# Phase 263: 가격 정보를 없앴다 — RERANK 와 EXPLAIN 사이의 `price_lookup` 노드를 지웠다.
 NODE_PRIORITIZE = "prioritize_inventory"
 NODE_BUILD_CONTEXT = "build_context"
 # Phase 250: 실제 요리 목록에서 후보를 고르는 노드(LLM 호출 없음)
@@ -132,7 +132,6 @@ NODE_GENERATE = "generate"
 NODE_VERIFY = "verify_and_match"
 NODE_POLICY = "policy_filter"
 NODE_RERANK = "rerank"
-NODE_PRICE_LOOKUP = "price_lookup"
 NODE_EXPLAIN = "explain"
 GRAPH_NODES: tuple[str, ...] = (
     NODE_PRIORITIZE,
@@ -143,7 +142,6 @@ GRAPH_NODES: tuple[str, ...] = (
     NODE_VERIFY,
     NODE_POLICY,
     NODE_RERANK,
-    NODE_PRICE_LOOKUP,
     NODE_EXPLAIN,
 )
 
@@ -159,7 +157,6 @@ SHORT_COOK_MINUTES = 15
 MAX_PANTRY_SEASONINGS = 12
 # Phase 228: 메뉴 하나의 부족 재료 개수 상한 (Rust `MAX_MISSING_INGREDIENTS` = 워커 목록 상한 20)
 MAX_MISSING_INGREDIENTS = 20
-MAX_PRICE_KRW = 100_000_000
 REMAP_MIN_SCORE = 85
 # 재생성 분기: 쓸 수 있는 메뉴가 이보다 적으면 한 번만 다시 생성
 MIN_USABLE_MENUS = 2
@@ -214,8 +211,8 @@ class MenuGraphState(TypedDict, total=False):
     avoid: list[str]
     # Phase 250: candidate_dishes — 실제 요리 목록에서 고른 후보(`dish_candidates` 결과)
     dish_candidates: list[dict[str, Any]]
-    # Phase 148: route_decision 결과 {"tier", "reason", "decided_by", "price_research",
-    # "price_lookup", "escalated_from"?} (결정 노드가 없으면 None — Phase 146 동작)
+    # Phase 148: route_decision 결과 {"tier", "reason", "decided_by", "escalated_from"?}
+    # (결정 노드가 없으면 None — Phase 146 동작). Phase 263: 가격 조사 칸은 없앴다
     # Phase 152: + "allowed"(허용 등급), "limit"(lite 를 고른 한도·마감 사유 또는 None)
     route: dict[str, Any] | None
     # generate / verify / policy_filter (재생성 루프)
@@ -259,10 +256,9 @@ class MenuGraphState(TypedDict, total=False):
     agent_output: MenuRecommendationAgentOutput | None
     # Phase 241: 실행 요약(수치만). `trace_meta` = {"t0": 시작 시각, "nodes": [{node, ms}],
     # "over": 상한을 넘어 버린 수, "verify_dropped": 검증에서 빠진 메뉴 수},
-    # `price_stats` = 가격 조사 {requested, found, sources}, `regenerate_failed` = 다시 만들기가
+    # `regenerate_failed` = 다시 만들기가
     # 실패해 앞 차례 메뉴로 끝냄, `trace` = 마지막 노드가 만든 요약(만들지 못하면 없음)
     trace_meta: dict[str, Any]
-    price_stats: dict[str, Any]
     regenerate_failed: bool
     trace: dict[str, Any] | None
 
@@ -915,12 +911,9 @@ TIER_ORDER: tuple[str, ...] = (TIER_LITE, TIER_STANDARD)
 DECIDED_BY_RULES = "rules"
 DECIDED_BY_MODEL = "model"
 DECISION_MODES = (DECIDED_BY_RULES, DECIDED_BY_MODEL)
-PRICE_LOOKUP_DONE = "done"
-PRICE_LOOKUP_SKIPPED = "skipped"
-PRICE_LOOKUP_NONE = "none"
 
 # 결정 규칙 기준값 (docs/03-features/05-ai-menu-recommendation.md 2.11절 표)
-# 마감까지 이보다 적게 남으면 lite (가격 조사도 하지 않음)
+# 마감까지 이보다 적게 남으면 lite
 ROUTE_LITE_MAX_SECONDS = 60.0
 # 재고가 이 개수 이하면 "재료가 적음"
 ROUTE_FEW_ITEMS = 5
@@ -930,9 +923,6 @@ ROUTE_BORDERLINE_ITEMS_MARGIN = 2
 QUOTA_SHORT_STATES = frozenset({"LOW", "EXHAUSTED", "UNCONFIGURED"})
 # 결정 모델 프롬프트 상한(문자, 한국어·JSON 기준 약 400 토큰)
 DECISION_PROMPT_MAX_CHARS = 1200
-# 가격 조사: 최종 메뉴의 부족 재료 최대 개수, 마감까지 최소 남은 시간
-PRICE_LOOKUP_MAX_ITEMS = 8
-PRICE_LOOKUP_MIN_SECONDS = 20.0
 # 한 등급 올려 재생성할 때 마감까지 필요한 최소 시간
 # Phase 193: standard 는 검색(최대 20초) 뒤에 생성하므로 30초로는 모자라 시간 초과가 잦았다 → 50초
 ESCALATE_MIN_SECONDS: dict[str, float] = {TIER_STANDARD: 50.0}
@@ -954,7 +944,6 @@ class RouteFeatures:
     selected_count: int
     urgent_count: int
     fridge_only: bool
-    needs_price: bool
     exec_bucket_state: str = "AVAILABLE"
     openai_bulk_state: str = "AVAILABLE"
     gemini_requests_remaining: int = 0
@@ -972,7 +961,6 @@ class Route:
     tier: str
     reason: str
     decided_by: str = DECIDED_BY_RULES
-    price_research: bool = False
     borderline: bool = False
     allowed: tuple[str, ...] = field(default=(TIER_LITE,))
     # Phase 152: 한도·마감 때문에 lite 를 고른 사유 (LIMIT_*), 그 밖에는 None
@@ -985,8 +973,6 @@ class Route:
             "tier": self.tier,
             "reason": self.reason,
             "decided_by": self.decided_by,
-            "price_research": self.price_research,
-            "price_lookup": PRICE_LOOKUP_NONE,
             "allowed": list(self.allowed),
             "limit": self.limit,
         }
@@ -1022,7 +1008,6 @@ def route_features(
         selected_count=len(state.get("selected_inventory") or []),
         urgent_count=sum(1 for r in inventory if is_expiring(r)),
         fridge_only=fridge_only,
-        needs_price=not fridge_only,
         exec_bucket_state=str(
             _status_field(statuses.get(exec_bucket), "status", "AVAILABLE")
         ),
@@ -1040,14 +1025,14 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
 
     | # | 조건 | 등급 |
     |---|---|---|
-    | 1 | 마감까지 < ROUTE_LITE_MAX_SECONDS(60초) | lite (가격 조사 없음) |
+    | 1 | 마감까지 < ROUTE_LITE_MAX_SECONDS(60초) | lite |
     | 2 | 실행 버킷 또는 openai_bulk 가 LOW/EXHAUSTED | lite |
     | 3 | 냉장고 재료만 · 재고 ≤ ROUTE_FEW_ITEMS(5) | lite |
     | 4 | Gemini 검색 남은 횟수 0 · 재고 ≤ 5 | lite |
     | 5 | 그 밖 | standard |
 
-    `price_research` = 가격 비교 필요(냉장고 재료만이 아님) · 1번 행이 아님. `borderline`(결정
-    모델을 물을 수 있음) = 1·2번 행이 아니고 재고 수가 5 ± 2 안.
+    `borderline`(결정 모델을 물을 수 있음) = 1·2번 행이 아니고 재고 수가 5 ± 2 안.
+    Phase 263: 가격 정보를 없앴다 — 가격 조사 여부(`price_research`)는 정하지 않는다.
 
     `allowed` = 이 요청에서 쓸 수 있는 등급(결정 모델의 선택지이자 Phase 152 재생성 등급 올리기의
     상한): 1·2번 행은 lite 만(`limit` = deadline_short / quota_short), 그 밖에는 lite·standard.
@@ -1060,7 +1045,6 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
         return Route(
             TIER_LITE,
             "OpenAI 무료 한도가 적어 간단히 생성",
-            price_research=f.needs_price,
             limit=LIMIT_QUOTA_SHORT,
         )
     allowed = (TIER_LITE, TIER_STANDARD)
@@ -1075,7 +1059,6 @@ def decide_route(features: RouteFeatures, settings: RouteSettings | None = None)
     return Route(
         tier,
         reason,
-        price_research=f.needs_price,
         borderline=borderline,
         allowed=allowed,
     )
@@ -1115,7 +1098,6 @@ def decision_prompt(features: RouteFeatures, allowed: tuple[str, ...]) -> str:
         "selected": features.selected_count,
         "urgent": features.urgent_count,
         "fridge_only": features.fridge_only,
-        "price_compare": features.needs_price,
         "searches_left": features.gemini_searches_remaining,
         "seconds_left": None if features.seconds_left is None else int(features.seconds_left),
         "allowed": list(allowed),
@@ -1184,112 +1166,17 @@ def escalation_target_for(
 
 
 def public_route(route: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Worker response `route` object (internal `price_research` flag left out)."""
+    """Worker response `route` object. Phase 263: 가격 조사 상태(`price_lookup`)는 싣지 않는다
+    (Rust 서버는 그 칸이 없어도 받고, 있어도 버린다)."""
     if not route:
         return None
     out: dict[str, Any] = {
         "tier": route.get("tier"),
         "reason": route.get("reason"),
         "decided_by": route.get("decided_by"),
-        "price_lookup": route.get("price_lookup") or PRICE_LOOKUP_NONE,
     }
     if route.get("escalated_from"):
         out["escalated_from"] = route["escalated_from"]
-    return out
-
-
-# ---------------------------------------------------------------------------
-# price_lookup (Phase 148, pure helpers; the lookup itself is a callable)
-# ---------------------------------------------------------------------------
-
-
-def price_key(name: str) -> str:
-    return "".join(str(name).split()).casefold()
-
-
-def _has_price(miss: MissingIngredient) -> bool:
-    return any(
-        o.price_krw is not None for o in [*miss.nearby_mart_options, *miss.online_shopping_options]
-    )
-
-
-def is_search_link_only(miss: MissingIngredient) -> bool:
-    """Phase 230: 가격 후보가 쇼핑 검색 링크 하나뿐인 부족 재료 — 검증 단계가 보유 재료에서 옮기며
-    넣은 것(`fill_moved_search_links`). 검색 없는 경로의 링크 채우기는 그래프가 끝난 뒤에 한다."""
-    from app.services.menu_agent import search_link_option
-
-    return not miss.nearby_mart_options and miss.online_shopping_options == [
-        search_link_option(miss.name)
-    ]
-
-
-def missing_price_names(
-    menus: list[RecommendedMenu],
-    max_items: int = PRICE_LOOKUP_MAX_ITEMS,
-    *,
-    with_moved: bool = False,
-) -> list[str]:
-    """Missing ingredients of the final menus that have no price yet (deduped, capped).
-    Phase 230: 보유 재료에서 옮겨 온 재료(`is_search_link_only`)는 세지 않는다 — 그것만으로 가격
-    조사(검색 한도)를 쓰지 않게. `with_moved=True`면 다른 재료 뒤에 붙인다(이미 하기로 한 조사에
-    함께 묻는 용도, 상한은 같다)."""
-    # Phase 231: 옮겨 온 재료가 같은 이름의 LLM 부족 재료를 가리지 않게 따로 모은다 — 옮겨 온 것이
-    # 아닌 재료가 하나라도 가격이 없으면 그 이름을 넣는다(메뉴 순서와 무관).
-    out: dict[str, str] = {}
-    moved: dict[str, str] = {}
-    for menu in menus:
-        for miss in menu.missing_ingredients:
-            key = price_key(miss.name)
-            if not key or _has_price(miss):
-                continue
-            (moved if is_search_link_only(miss) else out).setdefault(key, miss.name.strip())
-    names = list(out.values())
-    if with_moved:
-        names.extend(name for key, name in moved.items() if key not in out)
-    return names[:max_items]
-
-
-def apply_price_results(
-    menus: list[RecommendedMenu], results: Mapping[str, list[PriceOption]]
-) -> list[RecommendedMenu]:
-    """Fill empty price option lists from the lookup (`results` keyed by `price_key`) and
-    recompute the per-menu totals with `verify_price_options`."""
-    if not results:
-        return list(menus)
-    out: list[RecommendedMenu] = []
-    for menu in menus:
-        changed = False
-        missing: list[MissingIngredient] = []
-        for miss in menu.missing_ingredients:
-            options = results.get(price_key(miss.name)) or []
-            nearby = [o for o in options if o.channel != "ONLINE_SHOPPING"]
-            online = [o for o in options if o.channel == "ONLINE_SHOPPING"]
-            update: dict[str, Any] = {}
-            if nearby and not any(o.price_krw is not None for o in miss.nearby_mart_options):
-                update["nearby_mart_options"] = [*nearby, *miss.nearby_mart_options]
-            if online and not any(o.price_krw is not None for o in miss.online_shopping_options):
-                update["online_shopping_options"] = [*online, *miss.online_shopping_options]
-            if update:
-                changed = True
-                miss = miss.model_copy(update=update)
-            missing.append(miss)
-        if not changed:
-            out.append(menu)
-            continue
-        checked, nearby_total, online_total = verify_price_options(missing)
-        out.append(
-            menu.model_copy(
-                update={
-                    "missing_ingredients": checked,
-                    "estimated_missing_cost_nearby_krw": nearby_total
-                    if nearby_total is not None
-                    else menu.estimated_missing_cost_nearby_krw,
-                    "estimated_missing_cost_online_krw": online_total
-                    if online_total is not None
-                    else menu.estimated_missing_cost_online_krw,
-                }
-            )
-        )
     return out
 
 
@@ -1465,15 +1352,14 @@ def build_generate_prompt(
     *,
     rules_text: str | None = None,
     feedback: str | None = None,
-    defer_prices: bool = False,
     web_search: bool = True,
     research: str | None = None,
     staples_text: str | None = None,
     research_from_candidates: bool | None = None,
     catalog_choice: bool = False,
 ) -> str:
-    """`defer_prices` (Phase 148): price research runs later only for the final menus' missing
-    ingredients (`price_lookup`), so the model leaves price options empty.
+    """Phase 263: 가격 정보를 없앴다 — 가격을 나중에 조사한다는 표시(`defer_prices`)가 없다. 후보가
+    없을 때의 할 일 문장은 냉장고 재료 전용이 아니면 `TASK_SENTENCE_DEFAULT` 하나다.
 
     Phase 256: 구역 순서는 `menu_agent.compose_user_prompt` — 요청 조건(줄인 JSON) → 재고 →
     웹검색 참고(`research`, 표시 줄 안) → 실제 요리 후보 → 할 일 문장 → 규칙 → 자료 속 지시 금지
@@ -1489,10 +1375,8 @@ def build_generate_prompt(
         task_text = menu_agent.CANDIDATE_TASK_SENTENCE
     elif fridge_only:
         task_text = menu_agent.TASK_SENTENCE_FRIDGE_ONLY
-    elif defer_prices:
-        task_text = menu_agent.TASK_SENTENCE_DEFER_PRICES
     else:
-        task_text = menu_agent.TASK_SENTENCE_WITH_PRICES
+        task_text = menu_agent.TASK_SENTENCE_DEFAULT
     inventory_block = menu_agent.inventory_prompt_block(
         state.get("selected_inventory") or [],
         state.get("other_inventory") or [],
@@ -1529,7 +1413,6 @@ def build_generate_prompt(
         ),
         research_lines=menu_agent.research_prompt_lines(
             research,
-            None,
             from_candidates=state_research_from_candidates(state, research_from_candidates),
         ),
         candidate_block=candidate_block,
@@ -1547,80 +1430,6 @@ def build_generate_prompt(
 def _add_unique(target: list[str], value: str) -> None:
     if value and value not in target:
         target.append(value)
-
-
-def _clean_options(options: list[Any]) -> list[Any]:
-    from app.services.menu_agent import sanitize_url
-
-    return [
-        o.model_copy(
-            update={
-                "url": sanitize_url(o.url),
-                "price_krw": None
-                if o.price_krw is None
-                else min(max(o.price_krw, 0), MAX_PRICE_KRW),
-            }
-        )
-        for o in options
-    ]
-
-
-def verify_price_options(
-    missing: list[MissingIngredient],
-) -> tuple[list[MissingIngredient], int | None, int | None]:
-    """Rust `verify_price_options`: sanitized options and min-price sums (None without prices)."""
-    out: list[MissingIngredient] = []
-    nearby = online = 0
-    has_nearby = has_online = False
-    for miss in missing:
-        cn = _clean_options(miss.nearby_mart_options)
-        co = _clean_options(miss.online_shopping_options)
-        pn = [o.price_krw for o in cn if o.price_krw is not None]
-        po = [o.price_krw for o in co if o.price_krw is not None]
-        if pn:
-            nearby += min(pn)
-            has_nearby = True
-        if po:
-            online += min(po)
-            has_online = True
-        out.append(
-            miss.model_copy(update={"nearby_mart_options": cn, "online_shopping_options": co})
-        )
-    return out, (nearby if has_nearby else None), (online if has_online else None)
-
-
-def remapped_totals(
-    menu: RecommendedMenu,
-    moved: list[MissingIngredient],
-    remaining: list[MissingIngredient],
-    remaining_nearby: int | None,
-    remaining_online: int | None,
-) -> tuple[int | None, int | None]:
-    """Rust `remapped_totals` (Phase 146·152): per channel, the remaining items' min-price sum
-    when they have prices, else the LLM total minus moved items' min prices (floor 0); no
-    remaining missing items → None."""
-    llm_nearby = menu.estimated_missing_cost_nearby_krw
-    llm_online = menu.estimated_missing_cost_online_krw
-    if not moved:
-        return (
-            llm_nearby if llm_nearby is not None else remaining_nearby,
-            llm_online if llm_online is not None else remaining_online,
-        )
-    if not remaining:
-        return None, None
-    _, moved_nearby, moved_online = verify_price_options(moved)
-
-    def pick(rest: int | None, llm: int | None, moved_sum: int | None) -> int | None:
-        if rest is not None:
-            return rest
-        if llm is None:
-            return None
-        return max(llm - (moved_sum or 0), 0)
-
-    return (
-        pick(remaining_nearby, llm_nearby, moved_nearby),
-        pick(remaining_online, llm_online, moved_online),
-    )
 
 
 class _Matcher:
@@ -1675,13 +1484,11 @@ def append_unmatched_as_missing(
     remaining: list[MissingIngredient],
     moved: list[MissingIngredient],
     unmatched: list[AvailableIngredient],
-) -> int:
+) -> None:
     """Phase 228 (Rust `append_unmatched_as_missing`): 냉장고와 맞지 않은 "보유 재료"를 부족 재료로
     옮긴다. 이름(소문자·공백 제거)이 이미 부족 재료나 보유로 옮겨진 재료에 있으면 넣지 않고,
     상한(`MAX_MISSING_INGREDIENTS`)에 닿으면 버린다. 필요량은 그대로(비어 있으면 `1개`),
-    분류는 `ETC`, 가격 후보는 빈 목록.
-    Phase 230: 새로 붙인 개수를 돌려준다(붙인 재료는 `remaining`의 끝에 그 개수만큼 있다)."""
-    before = len(remaining)
+    분류는 `ETC`."""
     for ing in unmatched:
         key = _normalize_name(ing.name)
         if (
@@ -1695,26 +1502,6 @@ def append_unmatched_as_missing(
             remaining.append(MissingIngredient(name=ing.name, required_amount=amount))
         else:
             remaining.append(MissingIngredient(name=ing.name))
-    return len(remaining) - before
-
-
-def fill_moved_search_links(
-    missing: list[MissingIngredient], appended: int
-) -> list[MissingIngredient]:
-    """Phase 230 (Rust `fill_moved_search_links`): 보유 재료에서 옮겨 온 부족 재료(목록 끝의
-    `appended`개) 가운데 가격 확인 뒤에도 가격 후보가 하나도 없는 것에 쇼핑 검색 링크를 넣는다.
-    LLM이 준 부족 재료는 건드리지 않는다."""
-    if appended <= 0:
-        return missing
-    from app.services.menu_agent import search_link_option
-
-    start = max(len(missing) - appended, 0)
-    return [
-        miss.model_copy(update={"online_shopping_options": [search_link_option(miss.name)]})
-        if k >= start and not miss.nearby_mart_options and not miss.online_shopping_options
-        else miss
-        for k, miss in enumerate(missing)
-    ]
 
 
 def verify_candidates(
@@ -1807,7 +1594,6 @@ def verify_candidates(
                 elif all(a.matched_item_id != row["id"] for a in avail):
                     avail.append(_matched_ingredient(miss.name, miss.required_amount, row))
             missing: list[MissingIngredient] = []
-            nearby_total = online_total = None
         else:
             remaining: list[MissingIngredient] = []
             moved: list[MissingIngredient] = []
@@ -1826,12 +1612,10 @@ def verify_candidates(
                         avail.append(_matched_ingredient(miss.name, miss.required_amount, row))
                 else:
                     remaining.append(miss)
-            # Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다(가격·합계 계산 전에)
-            appended = append_unmatched_as_missing(remaining, moved, unmatched_avail)
-            missing, cn, co = verify_price_options(remaining)
-            # Phase 230: 옮긴 재료에 가격 후보가 없으면 쇼핑 검색 링크를 넣는다(합계는 그대로)
-            missing = fill_moved_search_links(missing, appended)
-            nearby_total, online_total = remapped_totals(menu, moved, missing, cn, co)
+            # Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다
+            # Phase 263: 가격 후보 다듬기·합계 계산·쇼핑 검색 링크 채우기는 없앴다
+            append_unmatched_as_missing(remaining, moved, unmatched_avail)
+            missing = remaining
         used_ids = {a.matched_item_id for a in avail if a.matched_item_id is not None}
         used_selected = [m.by_id[i]["name"] for i in effective_selected if i in used_ids]
         from app.services.menu_agent import sanitize_recipe_url
@@ -1846,8 +1630,6 @@ def verify_candidates(
                 "missing_ingredients": missing,
                 "pantry_seasonings": pantry[:MAX_PANTRY_SEASONINGS],
                 "used_selected_items": used_selected,
-                "estimated_missing_cost_nearby_krw": nearby_total,
-                "estimated_missing_cost_online_krw": online_total,
             }
         )
         candidates.append(
@@ -2539,7 +2321,6 @@ def _request_max_cook(request_context: Mapping[str, Any]) -> int | None:
 TRACE_MAX_NODES = 40
 _TRACE_REJECT_CODES = (REJECT_AVOID, REJECT_NON_FRIDGE, REJECT_COOK_TIME, REJECT_UNREAL)
 _TRACE_TIERS = ("lite", "standard", "deep")
-_TRACE_PRICE_CHANNELS = ("NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING")
 
 
 def _trace_int(value: Any) -> int:
@@ -2553,30 +2334,16 @@ def _trace_code(value: Any, allowed: tuple[str, ...]) -> str | None:
     return value if isinstance(value, str) and value in allowed else None
 
 
-def price_lookup_stats(
-    names: list[str], results: Mapping[str, list[PriceOption]]
-) -> dict[str, Any]:
-    """Phase 241: 가격 조사 요약 — 물은 재료 수, 가격을 찾은 재료 수, 판매처 종류별 선택지 수."""
-    sources: Counter[str] = Counter()
-    for options in results.values():
-        for option in options:
-            sources[str(getattr(option, "channel", "OTHER"))] += 1
-    return {
-        "requested": len(names),
-        "found": sum(1 for options in results.values() if options),
-        "sources": dict(sources),
-    }
-
-
 def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     """Phase 241: 그래프 상태에서 실행 요약을 만든다. 수치·불리언·정해진 코드만 담는다
     (Phase 119: 재료·메뉴 이름, 사용자 글, URL은 로그·요약에 남기지 않는다).
 
     키: nodes [{node, ms}] (실행 순서, 최대 `TRACE_MAX_NODES`), nodes_dropped(상한을 넘은 수,
     있을 때만), total_ms, generations, menus, rejections {사유 코드: 수},
-    dropped {avoid, cook_time, fridge_only, verification, unreal}, price_lookup {requested,
-    found, sources {판매처 종류: 수}}, route {tier, decided_by, escalated_from?, limit?} (결정이
-    있을 때만), fallback {regenerate_failed, fallback_notice, unreal_kept},
+    dropped {avoid, cook_time, fridge_only, verification, unreal},
+    route {tier, decided_by, escalated_from?, limit?} (결정이
+    있을 때만; Phase 263: 가격 조사 수치 `price_lookup` 은 없앴다),
+    fallback {regenerate_failed, fallback_notice, unreal_kept},
     catalog {candidates, in_catalog, off_catalog} (Phase 250: 실제 요리 목록의 후보 수, 돌려준
     메뉴 가운데 목록의 요리 수·목록 밖 요리 수).
     Phase 249: rejections 에 `unreal_dish`(실제로 없는 요리 이름) 코드가 생기고, 걸린 메뉴가
@@ -2603,11 +2370,6 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     for rejection in state.get("rejections") or []:
         code = _trace_code(rejection.get("reason"), _TRACE_REJECT_CODES) or "other"
         rejections[code] = rejections.get(code, 0) + 1
-    stats = state.get("price_stats") or {}
-    sources: dict[str, int] = {}
-    for channel, count in (stats.get("sources") or {}).items():
-        key = _trace_code(channel, _TRACE_PRICE_CHANNELS) or "OTHER"
-        sources[key] = sources.get(key, 0) + _trace_int(count)
     trace: dict[str, Any] = {
         "nodes": nodes,
         "total_ms": max(0, total_ms),
@@ -2619,11 +2381,6 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
             "cook_time": _trace_int(state.get("cook_dropped")),
             "fridge_only": rejections.get(REJECT_NON_FRIDGE, 0),
             "verification": _trace_int(meta.get("verify_dropped")),
-        },
-        "price_lookup": {
-            "requested": _trace_int(stats.get("requested")),
-            "found": _trace_int(stats.get("found")),
-            "sources": sources,
         },
         "fallback": {
             "regenerate_failed": bool(state.get("regenerate_failed")),
@@ -2765,7 +2522,6 @@ def _timed_node(
 # 요리 후보 이름(검색 질의를 후보 이름으로 만들 때 쓴다).
 PromptBuilder = Callable[..., str]
 TierGenerator = Callable[[str, PromptBuilder], MenuRecommendationAgentOutput]
-PriceLookup = Callable[[list[str]], tuple[dict[str, list[PriceOption]], str]]
 
 
 def compile_menu_graph(
@@ -2778,7 +2534,6 @@ def compile_menu_graph(
     verify_youtube: Callable[[list[RecommendedMenu]], list[RecommendedMenu]] | None = None,
     decide: Callable[[MenuGraphState], dict[str, Any]] | None = None,
     generate_for_tier: TierGenerator | None = None,
-    price_lookup: PriceLookup | None = None,
     can_escalate: Callable[[str], bool] | None = None,
     keep_on_regenerate_error: Callable[[BaseException], bool] | None = None,
 ) -> Any:
@@ -2796,9 +2551,9 @@ def compile_menu_graph(
     - `verify_youtube(menus)` applies the YouTube check (the worker leaves it to Rust).
     - Phase 148: `decide(state)` returns the route dict (None → route stays as given, Phase 146
       behaviour); `generate_for_tier(tier, build_prompt)` runs `lite`/`standard` (`deep` and the
-      no-route case use `invoke_supervisor`); `price_lookup(names)` returns
-      `({price_key: [PriceOption]}, "done"|"skipped")`; `can_escalate(next_tier)` reports whether
+      no-route case use `invoke_supervisor`); `can_escalate(next_tier)` reports whether
       the deadline allows a retry one tier higher.
+    - Phase 263: 가격 정보를 없앴다 — `price_lookup` 콜러블과 그 노드가 없다(rerank → explain).
     """
     from langgraph.graph import END, START, StateGraph
 
@@ -2971,7 +2726,6 @@ def compile_menu_graph(
                 state,
                 rules_text=rules_for(web_search),
                 feedback=feedback,
-                defer_prices=True,
                 web_search=web_search,
                 research=research,
                 staples_text=staples_text,
@@ -3102,31 +2856,6 @@ def compile_menu_graph(
         )
         return NODE_GENERATE if regenerate else NODE_RERANK
 
-    def wants_price_lookup(state: MenuGraphState) -> bool:
-        route = state.get("route") or {}
-        return (
-            price_lookup is not None
-            and bool(route.get("price_research"))
-            and not bool(state["request_context"].get("fridge_only"))
-            and bool(missing_price_names(list(state.get("kept_menus") or [])))
-        )
-
-    def route_after_rerank(state: MenuGraphState) -> str:
-        return NODE_PRICE_LOOKUP if wants_price_lookup(state) else NODE_EXPLAIN
-
-    def node_price_lookup(state: MenuGraphState) -> dict[str, Any]:
-        assert price_lookup is not None
-        menus = list(state.get("kept_menus") or [])
-        # Phase 230: 조사를 하기로 했으면 옮겨 온 재료도 함께 묻는다(조사 여부는 바꾸지 않는다)
-        names = missing_price_names(menus, with_moved=True)
-        results, status = price_lookup(names)
-        route = {**(state.get("route") or {}), "price_lookup": status}
-        return {
-            "kept_menus": apply_price_results(menus, results),
-            "route": route,
-            "price_stats": price_lookup_stats(names, results),  # Phase 241
-        }
-
     def node_rerank(state: MenuGraphState) -> dict[str, Any]:
         ctx = state["request_context"]
         kept = list(state.get("kept_menus") or [])
@@ -3236,7 +2965,6 @@ def compile_menu_graph(
     builder.add_node(NODE_VERIFY, _timed_node(NODE_VERIFY, node_verify))
     builder.add_node(NODE_POLICY, _timed_node(NODE_POLICY, node_policy))
     builder.add_node(NODE_RERANK, _timed_node(NODE_RERANK, node_rerank))
-    builder.add_node(NODE_PRICE_LOOKUP, _timed_node(NODE_PRICE_LOOKUP, node_price_lookup))
     builder.add_node(NODE_EXPLAIN, _timed_node(NODE_EXPLAIN, node_explain, last=True))
     builder.add_edge(START, NODE_PRIORITIZE)
     builder.add_edge(NODE_PRIORITIZE, NODE_BUILD_CONTEXT)
@@ -3248,11 +2976,7 @@ def compile_menu_graph(
     builder.add_conditional_edges(
         NODE_POLICY, route_after_policy, {NODE_GENERATE: NODE_GENERATE, NODE_RERANK: NODE_RERANK}
     )
-    builder.add_conditional_edges(
-        NODE_RERANK,
-        route_after_rerank,
-        {NODE_PRICE_LOOKUP: NODE_PRICE_LOOKUP, NODE_EXPLAIN: NODE_EXPLAIN},
-    )
-    builder.add_edge(NODE_PRICE_LOOKUP, NODE_EXPLAIN)
+    # Phase 263: 가격 정보를 없앴다 — rerank 뒤에는 바로 explain
+    builder.add_edge(NODE_RERANK, NODE_EXPLAIN)
     builder.add_edge(NODE_EXPLAIN, END)
     return builder.compile()

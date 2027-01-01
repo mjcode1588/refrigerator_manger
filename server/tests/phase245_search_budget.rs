@@ -1,9 +1,10 @@
-//! Phase 245 — fast 경로의 웹검색 예비분(`AI_PRICE_SEARCH_RESERVE`).
+//! Phase 245 — fast 경로의 웹검색 횟수.
 //!
-//! 오늘 남은 Gemini 웹검색 횟수가 예비분보다 적으면 가격 검색을 건너뛰고 레시피 검색에만 쓴다.
-//! - 남은 횟수가 넉넉하면 지금처럼 두 번 검색한다.
-//! - 건너뛰어도 추천은 성공하고, 검색 사용량은 1회만 기록되며, 실행 요약에 사유 코드가 남는다.
-//! - 예비분 0 은 규칙을 끈다. 냉장고 재료 전용·한도 소진은 그대로다.
+//! Phase 263: 가격 정보를 없앴다. 가격 검색과 그 검색을 건너뛸지 정하던 예비분 규칙(`AI_PRICE_SEARCH_RESERVE`,
+//! 실행 요약 `price_research_skipped`)이 없다. 이 파일은 이제 다음을 확인한다:
+//! - fast 경로의 웹검색은 남은 횟수와 상관없이 **레시피 검색 한 번**뿐이다(요청마다 검색 1회 절약).
+//! - 가격 단계·가격 구역·가격 사용량 역할이 어디에도 없다.
+//! - 한도를 다 썼으면 검색 없이 진행하고 소진 안내를 붙인다(그대로).
 
 mod ai_support;
 mod common;
@@ -16,12 +17,12 @@ use ai_support::*;
 use fridge_server::ai::agent::*;
 use fridge_server::ai::quota::{
     AiUsageContext, BUCKET_GEMINI_FREE, MemoryUsageStore, ReservationRegistry,
-    SEARCH_EXHAUSTED_NOTICE, TASK_PRICE_RESEARCH, TASK_RECIPE_RESEARCH, UsageEntry,
+    SEARCH_EXHAUSTED_NOTICE, TASK_RECIPE_RESEARCH, UsageEntry,
 };
 use fridge_server::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, RecommendedMenu,
 };
-use fridge_server::ai::trace::{PRICE_SKIP_SEARCH_RESERVE, TraceOutcome};
+use fridge_server::ai::trace::TraceOutcome;
 use fridge_server::config::Settings;
 
 // ---------------------------------------------------------------------------
@@ -34,7 +35,6 @@ fn settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
     s.ai_menu_pipeline = "fast".into();
     s.openai_api_key = "sk-test".into();
     s.gemini_api_key = "gm-test".into();
-    s.daiso_mcp_enabled = false;
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
     s.gemini_daily_search_limit = 20;
@@ -183,63 +183,39 @@ async fn run(s: &Arc<Settings>, used: i64, fridge_only: bool) -> Run {
 // tests
 // ---------------------------------------------------------------------------
 
-#[test]
-fn reserve_defaults_to_eight() {
-    assert_eq!(Settings::default().ai_price_search_reserve, 8);
+fn assert_no_price_step(r: &Run) {
+    assert!(r.trace().get("price_research_skipped").is_none());
+    assert!(!r.stages().contains(&"price_research".to_string()));
+    assert!(
+        !r.research_roles()
+            .iter()
+            .any(|role| role == "PRICE_RESEARCH")
+    );
+    let prompt = r.synthesis_prompt();
+    assert!(!prompt.contains("웹검색 참고(가격)"), "{prompt}");
+    for call in r.fakes.gemini.calls() {
+        for gone in ["시세", "가격", "쿠팡"] {
+            assert!(!call.prompt.contains(gone), "{gone}: {}", call.prompt);
+        }
+    }
+    // 결과의 가격 칸은 비어 있다(쇼핑 검색 링크도 넣지 않는다)
+    let text = r.out.to_json_string();
+    assert!(!text.contains("search.shopping.naver.com"), "{text}");
+    assert!(!text.contains("price_krw"), "{text}");
 }
 
-/// 남은 횟수가 예비분 이상이면 지금처럼 레시피·가격 두 번 검색한다.
+/// 남은 횟수가 넉넉해도 검색은 레시피 한 번뿐이다(예전: 레시피·가격 두 번).
 #[tokio::test]
-async fn budget_above_reserve_runs_both_searches() {
+async fn plenty_of_budget_still_searches_once() {
     let s = settings(|_| {});
     let r = run(&s, 0, false).await;
-    assert_eq!(r.search_calls(), 2);
-    assert_eq!(r.recorded_searches(), 2);
-    assert_eq!(r.stored_searches(), 2);
-    assert_eq!(
-        r.research_roles(),
-        vec![TASK_RECIPE_RESEARCH, TASK_PRICE_RESEARCH]
-    );
-    assert!(r.stages().contains(&"price_research".to_string()));
-    assert!(r.trace().get("price_research_skipped").is_none());
-    assert!(r.synthesis_prompt().contains("웹검색 참고(가격)"));
-    assert_eq!(r.out.menus.len(), 1);
-}
-
-/// 경계: 레시피 검색 뒤 남은 횟수가 예비분과 같으면(8) 아직 건너뛰지 않는다.
-#[tokio::test]
-async fn budget_equal_to_reserve_still_runs_both() {
-    let s = settings(|_| {});
-    // 11회 사용 + 이번 레시피 1회 = 12 → 남은 8
-    let r = run(&s, 11, false).await;
-    assert_eq!(r.search_calls(), 2);
-    assert_eq!(r.recorded_searches(), 2);
-    assert!(r.trace().get("price_research_skipped").is_none());
-}
-
-/// 남은 횟수가 예비분보다 적으면 레시피 검색만 하고, 추천은 성공하며, 검색은 1회만 기록된다.
-#[tokio::test]
-async fn budget_below_reserve_skips_price_search() {
-    let s = settings(|_| {});
-    // 12회 사용 + 이번 레시피 1회 = 13 → 남은 7 < 8
-    let r = run(&s, 12, false).await;
-    assert_eq!(r.search_calls(), 1, "레시피 검색만");
-    let calls = r.fakes.gemini.calls();
-    assert!(calls[0].prompt.contains("레시피 URL"));
+    assert_eq!(r.search_calls(), 1);
+    assert!(r.fakes.gemini.calls()[0].prompt.contains("레시피 URL"));
     assert_eq!(r.recorded_searches(), 1);
     assert_eq!(r.stored_searches(), 1);
     assert_eq!(r.research_roles(), vec![TASK_RECIPE_RESEARCH]);
-
-    // 요약: 사유 코드만, 가격 단계 없음, 검색 수 1
-    let t = r.trace();
-    assert_eq!(t["price_research_skipped"], PRICE_SKIP_SEARCH_RESERVE);
-    assert_eq!(t["price_research_skipped"], "search_reserve");
-    assert_eq!(t["search_calls"], 1);
-    let stages = r.stages();
-    assert!(stages.contains(&"recipe_research".to_string()));
-    assert!(!stages.contains(&"price_research".to_string()));
-
-    // 합성 프롬프트: 레시피 검색 글은 있고 가격 검색 글은 없다
+    assert_eq!(r.trace()["search_calls"], 1);
+    assert!(r.stages().contains(&"recipe_research".to_string()));
     let prompt = r.synthesis_prompt();
     // Phase 256: 레시피 구역의 머리말은 실제 요리 후보가 있으면 후보용 글이다(둘 중 하나가 꼭 있다)
     assert!(
@@ -247,54 +223,42 @@ async fn budget_below_reserve_skips_price_search() {
         "{prompt}"
     );
     assert_eq!(prompt.matches(RESEARCH_BLOCK_START).count(), 1);
-    assert!(!prompt.contains("웹검색 참고(가격)"));
-
-    // 결과: 모델이 준 레시피 링크는 그대로, 빈 가격 칸은 검색 링크로 채움(가격 검색 실패 때와 같음)
+    assert_no_price_step(&r);
     assert_eq!(r.out.menus.len(), 1);
-    let m = &r.out.menus[0];
     assert_eq!(
-        m.recipe_url.as_deref(),
+        r.out.menus[0].recipe_url.as_deref(),
         Some("https://www.10000recipe.com/recipe/1")
     );
-    assert!(
-        m.missing_ingredients
-            .iter()
-            .all(|x| !x.online_shopping_options.is_empty())
-    );
-    // 한도 소진 안내는 붙지 않는다
-    assert!(!r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
 }
 
-/// 예비분 0 = 규칙 끔: 남은 횟수가 적어도 두 번 검색한다.
+/// 예전 예비분 경계(남은 8·7회)에서도 똑같이 한 번 검색한다 — 규칙이 없다.
 #[tokio::test]
-async fn reserve_zero_disables_the_rule() {
-    let s = settings(|s| s.ai_price_search_reserve = 0);
-    let r = run(&s, 12, false).await;
-    assert_eq!(r.search_calls(), 2);
-    assert_eq!(r.recorded_searches(), 2);
-    assert!(r.trace().get("price_research_skipped").is_none());
-
-    // 마지막 2회도 그대로 쓴다
-    let r = run(&s, 18, false).await;
-    assert_eq!(r.search_calls(), 2);
-    assert_eq!(r.stored_searches(), 2);
+async fn old_reserve_boundaries_make_no_difference() {
+    let s = settings(|_| {});
+    for used in [11, 12, 18] {
+        let r = run(&s, used, false).await;
+        assert_eq!(r.search_calls(), 1, "used={used}");
+        assert_eq!(r.recorded_searches(), 1, "used={used}");
+        assert_eq!(r.stored_searches(), 1, "used={used}");
+        assert_no_price_step(&r);
+        assert!(!r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
+    }
 }
 
-/// 냉장고 재료 전용은 원래 가격 검색이 없다: 남은 횟수와 상관없이 그대로다.
+/// 냉장고 재료 전용도 같다: 레시피 검색 한 번.
 #[tokio::test]
-async fn fridge_only_is_unchanged() {
+async fn fridge_only_searches_once_too() {
     let s = settings(|_| {});
     for used in [0, 12] {
         let r = run(&s, used, true).await;
         assert_eq!(r.search_calls(), 1, "used={used}");
         assert_eq!(r.recorded_searches(), 1);
         assert_eq!(r.research_roles(), vec![TASK_RECIPE_RESEARCH]);
-        assert!(r.trace().get("price_research_skipped").is_none());
-        assert!(!r.stages().contains(&"price_research".to_string()));
+        assert_no_price_step(&r);
     }
 }
 
-/// 한도를 이미 다 썼으면 원래 길 그대로(검색 0회 + 소진 안내), 예비분 표시는 남기지 않는다.
+/// 한도를 이미 다 썼으면 검색 0회 + 소진 안내(그대로).
 #[tokio::test]
 async fn exhausted_budget_keeps_existing_behaviour() {
     let s = settings(|_| {});
@@ -302,17 +266,17 @@ async fn exhausted_budget_keeps_existing_behaviour() {
     assert_eq!(r.search_calls(), 0);
     assert_eq!(r.recorded_searches(), 0);
     assert!(r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
-    assert!(r.trace().get("price_research_skipped").is_none());
-    assert!(r.stages().contains(&"price_research".to_string()));
+    assert_no_price_step(&r);
     assert_eq!(r.out.menus.len(), 1);
 }
 
-/// 마지막 1회: 레시피 검색이 쓰고, 가격 검색은 소진으로 원래 길을 탄다(남은 0 → 예비분 규칙 아님).
+/// 마지막 1회는 레시피 검색이 쓴다(소진 안내 없음).
 #[tokio::test]
 async fn last_search_goes_to_recipe() {
     let s = settings(|_| {});
     let r = run(&s, 19, false).await;
     assert_eq!(r.search_calls(), 1);
     assert_eq!(r.research_roles(), vec![TASK_RECIPE_RESEARCH]);
-    assert!(r.trace().get("price_research_skipped").is_none());
+    assert!(!r.ctx.notices.iter().any(|n| n == SEARCH_EXHAUSTED_NOTICE));
+    assert_no_price_step(&r);
 }

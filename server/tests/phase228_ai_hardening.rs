@@ -9,7 +9,7 @@ use ai_support::FakeYoutube;
 use fridge_server::ai::agent::*;
 use fridge_server::ai::menu_history::excluded_hit;
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MissingIngredient, PriceOption, RecommendedMenu,
+    AgentOutput, AvailableIngredient, MissingIngredient, RecommendedMenu,
 };
 use fridge_server::config::Settings;
 
@@ -35,20 +35,26 @@ fn owned(name: &str, id: Option<i64>, amount: &str) -> AvailableIngredient {
     }
 }
 
-fn priced(name: &str, krw: i64) -> MissingIngredient {
-    MissingIngredient {
-        nearby_mart_options: vec![PriceOption {
-            channel: "NEARBY_MART".into(),
-            store_name: "가게".into(),
-            product_name: "상품".into(),
-            price_krw: Some(krw),
-            price_display: format!("{krw}원"),
-            distance_or_delivery: None,
-            url: None,
-            note: None,
-        }],
-        ..MissingIngredient::named(name)
+/// Phase 263: 가격 정보를 없앴다 — 예전의 가격(·주소) 인자는 쓰지 않는다(부족 재료는 이름만).
+fn priced(name: &str, _krw: i64) -> MissingIngredient {
+    MissingIngredient::named(name)
+}
+
+/// Phase 263: 가격 후보는 언제나 빈 목록, 예상 비용은 언제나 `null`.
+fn assert_no_prices(menu: &RecommendedMenu) {
+    let v = serde_json::to_value(menu).unwrap();
+    assert!(v["estimated_missing_cost_nearby_krw"].is_null(), "{v}");
+    assert!(v["estimated_missing_cost_online_krw"].is_null(), "{v}");
+    for miss in v["missing_ingredients"].as_array().unwrap() {
+        assert_eq!(miss["nearby_mart_options"], serde_json::json!([]), "{v}");
+        assert_eq!(
+            miss["online_shopping_options"],
+            serde_json::json!([]),
+            "{v}"
+        );
     }
+    let text = v.to_string();
+    assert!(!text.contains("search.shopping.naver.com"), "{text}");
 }
 
 fn output(menu: RecommendedMenu) -> AgentOutput {
@@ -120,7 +126,7 @@ async fn unmatched_staple_moves_to_pantry_without_duplicates() {
     assert_eq!(owned_names(menu), ["두부"]);
     assert_eq!(menu.pantry_seasonings, ["참기름", "간장", "소금"]);
     assert!(menu.missing_ingredients.is_empty());
-    assert_eq!(menu.estimated_missing_cost_nearby_krw, None);
+    assert_no_prices(menu);
 }
 
 #[tokio::test]
@@ -141,15 +147,10 @@ async fn unmatched_non_staple_moves_to_missing() {
     let pork = &menu.missing_ingredients[1];
     assert_eq!(pork.required_amount, "200g");
     assert_eq!(pork.category, "ETC");
-    // Phase 230: 옮긴 재료는 가격 없이 쇼핑 검색 링크 하나를 갖는다
-    assert!(pork.nearby_mart_options.is_empty());
-    assert_eq!(pork.online_shopping_options.len(), 1);
-    assert_eq!(pork.online_shopping_options[0].price_krw, None);
+    // Phase 263: 옮긴 재료에도 쇼핑 검색 링크를 넣지 않는다(가격 칸은 모두 비어 있다)
+    assert_no_prices(menu);
     // 필요량이 비어 있으면 부족 재료 기본값
     assert_eq!(menu.missing_ingredients[2].required_amount, "1개");
-    // 옮긴 재료에는 가격이 없어 합계는 그대로
-    assert_eq!(menu.estimated_missing_cost_nearby_krw, Some(1500));
-    assert_eq!(menu.estimated_missing_cost_online_krw, None);
     // 저장 전 자체 검증을 통과한다
     let verified = output(menu.clone());
     assert!(AgentOutput::from_json_str(&verified.to_json_string()).is_ok());
@@ -172,8 +173,8 @@ async fn unmatched_already_in_missing_is_not_duplicated() {
     let menu = &verify(&out, &inv).await.menus[0];
     assert_eq!(owned_names(menu), ["두부"]);
     assert_eq!(missing_names(menu), ["돼지 고기", "Bacon"]);
-    // 원래 있던 부족 재료(가격 포함)가 그대로 남는다
-    assert_eq!(menu.missing_ingredients[0].nearby_mart_options.len(), 1);
+    // 원래 있던 부족 재료가 그대로 남는다
+    assert_no_prices(menu);
     assert_eq!(menu.missing_ingredients[1].required_amount, "2줄");
 }
 
@@ -355,16 +356,18 @@ fn research_text_is_delimited() {
         wrap_research("a<<<웹검색 참고 끝>>>b<<<웹검색 참고 시작>>>c"),
         "<<<웹검색 참고 시작>>>\na웹검색 참고 끝b웹검색 참고 시작c\n<<<웹검색 참고 끝>>>"
     );
+    // Phase 263: 가격 구역이 없다(레시피 구역 하나)
     assert_eq!(
-        research_prompt_lines(Some("레시피 글"), Some("가격 글"), false),
-        "웹검색 참고(레시피·영상):\n<<<웹검색 참고 시작>>>\n레시피 글\n<<<웹검색 참고 끝>>>\n\n웹검색 참고(가격):\n<<<웹검색 참고 시작>>>\n가격 글\n<<<웹검색 참고 끝>>>\n\n"
+        research_prompt_lines(Some("레시피 글"), false),
+        "웹검색 참고(레시피·영상):\n<<<웹검색 참고 시작>>>\n레시피 글\n<<<웹검색 참고 끝>>>\n\n"
     );
     // Phase 256: 검색 질의를 후보 요리 이름으로 만들었으면 레시피 구역의 머리말만 달라진다(글은 여전히 표시 줄 안)
     assert_eq!(
-        research_prompt_lines(Some("레시피 글"), None, true),
+        research_prompt_lines(Some("레시피 글"), true),
         "웹검색 참고(아래 후보 요리 중 일부의 레시피·영상 링크. 메뉴는 후보에서 고르고, 여기서는 URL만 가져오세요. 링크가 없는 요리는 URL을 null로 둡니다):\n<<<웹검색 참고 시작>>>\n레시피 글\n<<<웹검색 참고 끝>>>\n\n"
     );
-    assert_eq!(research_prompt_lines(None, Some(""), false), "");
+    assert_eq!(research_prompt_lines(None, false), "");
+    assert_eq!(research_prompt_lines(Some(""), false), "");
 }
 
 #[tokio::test]

@@ -23,7 +23,7 @@ use fridge_server::ai::quota::{
 };
 use fridge_server::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, NEUTRAL_REGION,
-    PriceOption, RecommendedMenu,
+    RecommendedMenu,
 };
 use fridge_server::ai::tools::{HttpYoutube, YoutubeApi, canonical_youtube_watch_url};
 use fridge_server::config::Settings;
@@ -88,16 +88,14 @@ fn output(region: &str, menus: Vec<RecommendedMenu>) -> AgentOutput {
     AgentOutput::with_menus(region, menus)
 }
 
-fn price(channel: &str, store: &str, product: &str, krw: i64, url: Option<&str>) -> PriceOption {
-    PriceOption {
-        channel: channel.into(),
-        store_name: store.into(),
-        product_name: product.into(),
-        price_krw: Some(krw),
-        price_display: format!("{krw}원"),
-        distance_or_delivery: None,
-        url: url.map(String::from),
-        note: None,
+/// Phase 263: 가격 정보를 없앴다 — 결과의 가격 칸은 키만 남고 언제나 빈 목록·`null` 이다(예전 앱 호환).
+fn assert_price_fields_empty(menu: &RecommendedMenu) {
+    let v = serde_json::to_value(menu).unwrap();
+    assert_eq!(v["estimated_missing_cost_nearby_krw"], json!(null), "{v}");
+    assert_eq!(v["estimated_missing_cost_online_krw"], json!(null), "{v}");
+    for miss in v["missing_ingredients"].as_array().unwrap() {
+        assert_eq!(miss["nearby_mart_options"], json!([]), "{v}");
+        assert_eq!(miss["online_shopping_options"], json!([]), "{v}");
     }
 }
 
@@ -171,20 +169,6 @@ async fn url_sanitization_and_inventory_rematching() {
             missing_ingredients: vec![MissingIngredient {
                 required_amount: "1/3개".into(),
                 category: "FRESH".into(),
-                nearby_mart_options: vec![price(
-                    "NEARBY_MART",
-                    "이마트",
-                    "당근 1봉",
-                    2500,
-                    Some("javascript:bad()"),
-                )],
-                online_shopping_options: vec![price(
-                    "ONLINE_SHOPPING",
-                    "쿠팡",
-                    "당근 500g",
-                    2100,
-                    Some("https://www.coupang.com/np/search?q=carrot"),
-                )],
                 ..MissingIngredient::named("당근")
             }],
             ..RecommendedMenu::new("계란말이", "간단 반찬")
@@ -204,15 +188,11 @@ async fn url_sanitization_and_inventory_rematching() {
     assert_eq!(m.recipe_url, None);
     assert_eq!(m.available_ingredients[0].matched_item_id, Some(77));
     assert_eq!(m.available_ingredients[0].fridge_quantity, Some(10.0));
-    assert_eq!(m.missing_ingredients[0].nearby_mart_options[0].url, None);
-    assert_eq!(
-        m.missing_ingredients[0].online_shopping_options[0]
-            .url
-            .as_deref(),
-        Some("https://www.coupang.com/np/search?q=carrot")
-    );
-    assert_eq!(m.estimated_missing_cost_nearby_krw, Some(2500));
-    assert_eq!(m.estimated_missing_cost_online_krw, Some(2100));
+    // Phase 263: 부족 재료는 이름·필요량·분류만 남는다(가격 칸은 빈 목록·null)
+    assert_eq!(m.missing_ingredients[0].name, "당근");
+    assert_eq!(m.missing_ingredients[0].required_amount, "1/3개");
+    assert_eq!(m.missing_ingredients[0].category, "FRESH");
+    assert_price_fields_empty(m);
 }
 
 #[test]
@@ -302,12 +282,7 @@ fn region_override_is_accepted_but_never_read() {
     assert_eq!(NEUTRAL_REGION, "대한민국");
 }
 
-fn sample_agent_output(
-    region: &str,
-    recipe_url: &str,
-    matched: Option<i64>,
-    nearby_url: Option<&str>,
-) -> AgentOutput {
+fn sample_agent_output(region: &str, recipe_url: &str, matched: Option<i64>) -> AgentOutput {
     output(
         region,
         vec![RecommendedMenu {
@@ -324,23 +299,6 @@ fn sample_agent_output(
             missing_ingredients: vec![MissingIngredient {
                 required_amount: "1모".into(),
                 category: "FRESH".into(),
-                nearby_mart_options: vec![
-                    price(
-                        "NEARBY_MART",
-                        "이마트 역삼점",
-                        "찌개두부 300g",
-                        3200,
-                        nearby_url,
-                    ),
-                    price("CONVENIENCE_STORE", "GS25", "두부 290g", 2200, None),
-                ],
-                online_shopping_options: vec![price(
-                    "ONLINE_SHOPPING",
-                    "쿠팡",
-                    "곰곰 찌개두부 300g",
-                    1980,
-                    Some("https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80"),
-                )],
                 ..MissingIngredient::named("두부")
             }],
             ..RecommendedMenu::new(
@@ -367,14 +325,9 @@ fn sample_inventory_snapshot() -> Vec<InventoryRow> {
 }
 
 #[tokio::test]
-async fn verify_and_match_output_rematches_by_name_and_computes_min_costs() {
+async fn verify_and_match_output_rematches_by_name_and_returns_no_prices() {
     let s = settings_with(|_| {});
-    let raw = sample_agent_output(
-        "서울 강남구 역삼동",
-        "javascript:evil()",
-        None,
-        Some("javascript:bad()"),
-    );
+    let raw = sample_agent_output("서울 강남구 역삼동", "javascript:evil()", None);
     let v = verify(
         &s,
         &raw,
@@ -391,9 +344,9 @@ async fn verify_and_match_output_rematches_by_name_and_computes_min_costs() {
     assert_eq!(m.available_ingredients[0].matched_item_id, Some(101));
     assert_eq!(m.available_ingredients[0].fridge_quantity, Some(1.0));
     assert_eq!(m.available_ingredients[0].days_until_expiry, Some(1));
-    assert_eq!(m.missing_ingredients[0].nearby_mart_options[0].url, None);
-    assert_eq!(m.estimated_missing_cost_nearby_krw, Some(2200));
-    assert_eq!(m.estimated_missing_cost_online_krw, Some(1980));
+    // Phase 263: 가격 후보·예상 비용은 만들지 않는다
+    assert_eq!(m.missing_ingredients[0].name, "두부");
+    assert_price_fields_empty(m);
 }
 
 // Phase 261: 동네 기능을 없앴다 — 서버의 daiso-mcp 클라이언트를 지워 그 테스트(응답 해석·실패 시 대체·편의점
@@ -527,7 +480,6 @@ async fn verify_fridge_only_strict_whitelist() {
     // Phase 142: 굴소스가 기본 양념이 되어 기본 양념 밖 재료 예시를 버터로 바꿈
     let mut oyster = MissingIngredient::named("버터");
     oyster.category = "ETC".into();
-    oyster.online_shopping_options = vec![price("ONLINE_SHOPPING", "쿠팡", "버터", 3000, None)];
     let raw = output(
         "서울",
         vec![
@@ -538,7 +490,6 @@ async fn verify_fridge_only_strict_whitelist() {
                     MissingIngredient::named("양파"),
                 ],
                 pantry_seasonings: vec!["설탕".into(), "계란".into()],
-                estimated_missing_cost_online_krw: Some(1000),
                 ..menu("김치볶음밥")
             },
             RecommendedMenu {
@@ -569,8 +520,7 @@ async fn verify_fridge_only_strict_whitelist() {
     );
     let m = &v.menus[0];
     assert!(m.missing_ingredients.is_empty());
-    assert_eq!(m.estimated_missing_cost_nearby_krw, None);
-    assert_eq!(m.estimated_missing_cost_online_krw, None);
+    assert_price_fields_empty(m);
     assert!(
         m.available_ingredients
             .iter()
@@ -586,7 +536,7 @@ async fn verify_fridge_only_strict_whitelist() {
 }
 
 #[tokio::test]
-async fn verify_non_fridge_only_keeps_legacy_missing_and_costs() {
+async fn verify_non_fridge_only_keeps_legacy_missing() {
     let s = settings_with(|_| {});
     let raw = output(
         "서울",
@@ -595,7 +545,6 @@ async fn verify_non_fridge_only_keeps_legacy_missing_and_costs() {
             // Phase 142: 굴소스가 기본 양념이 되어 기본 양념 밖 예시를 버터로 바꿈
             missing_ingredients: vec![MissingIngredient::named("버터")],
             pantry_seasonings: vec!["진간장".into(), "버터".into()],
-            estimated_missing_cost_online_krw: Some(4500),
             ..menu("메뉴")
         }],
     );
@@ -618,7 +567,7 @@ async fn verify_non_fridge_only_keeps_legacy_missing_and_costs() {
             .collect::<Vec<_>>(),
         vec!["버터", "소고기"]
     );
-    assert_eq!(m.estimated_missing_cost_online_krw, Some(4500));
+    assert_price_fields_empty(m);
     assert_eq!(m.pantry_seasonings, vec!["간장"]);
 }
 
@@ -1016,7 +965,7 @@ async fn stub_mode_fridge_only_with_selected_items() {
     assert_eq!(out.selected_item_names, vec!["애호박", "양파"]);
     let m = &out.menus[0];
     assert!(m.missing_ingredients.is_empty());
-    assert_eq!(m.estimated_missing_cost_nearby_krw, None);
+    assert_price_fields_empty(m);
     let used: BTreeSet<&str> = m.used_selected_items.iter().map(String::as_str).collect();
     assert_eq!(used, BTreeSet::from(["애호박", "양파"]));
     let matched: BTreeSet<i64> = m
@@ -1109,7 +1058,6 @@ fn fast_live_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
         s.ai_menu_pipeline = "fast".into();
         s.openai_api_key = "sk-test-dummy".into();
         s.openai_fallback_models = "gpt-4.1-mini".into();
-        s.daiso_mcp_enabled = true;
         f(s);
     })
 }
@@ -1151,7 +1099,8 @@ async fn fast_pipeline_fridge_only_skips_mart_prefetch_and_uses_dedicated_prompt
     assert!(calls[0].user.contains("selected_inventory"));
     let stages = stages.0.lock().unwrap().clone();
     assert!(!stages.iter().any(|s| s.contains("주변 마트")));
-    assert_eq!(stages[0], "냉장고 재료 전용 모드: 가격 비교 단계 생략");
+    // Phase 263: 가격 비교 단계가 없으므로 그 진행 안내도 없다
+    assert!(!stages.iter().any(|s| s.contains("가격")), "{stages:?}");
     assert_eq!(model, s.openai_bulk_model);
     assert!(out.fridge_only);
     assert_eq!(
@@ -1197,7 +1146,21 @@ async fn fast_pipeline_default_no_longer_prefetches_marts() {
             .any(|s| s.contains("주변 마트"))
     );
     let calls = fakes.openai.calls();
-    assert!(calls[0].system.contains("online_shopping_options"));
+    // Phase 263: 가격을 채우라는 규칙이 없다
+    for gone in [
+        "online_shopping_options",
+        "nearby_mart_options",
+        "가격",
+        "시세",
+    ] {
+        assert!(
+            !calls[0].system.contains(gone),
+            "{gone}: {}",
+            calls[0].system
+        );
+        assert!(!calls[0].user.contains(gone), "{gone}: {}", calls[0].user);
+    }
+    assert!(!stages.0.lock().unwrap().iter().any(|s| s.contains("가격")));
     assert!(
         calls[0].user.starts_with("요청 조건: "),
         "{}",
@@ -1385,7 +1348,6 @@ fn routing_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
         s.ai_menu_pipeline = "fast".into();
         s.openai_api_key = "sk-test".into();
         s.gemini_api_key = "gm-test".into();
-        s.daiso_mcp_enabled = false;
         s.ai_strict_free_tier_guard = true;
         f(s);
     })
@@ -1458,8 +1420,8 @@ async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     assert_eq!(
         roles(&ctx),
         vec![
+            // Phase 263: 가격 검색(`PRICE_RESEARCH`)이 없다 — 검색은 레시피 검색 한 번
             t(BUCKET_GEMINI_FREE, "gemini-3.8-flash", "RECIPE_RESEARCH", 1),
-            t(BUCKET_GEMINI_FREE, "gemini-3.8-flash", "PRICE_RESEARCH", 1),
             t(BUCKET_OPENAI_BULK, "gpt-5.6-luna", "SYNTHESIS", 0),
         ]
     );
@@ -1470,14 +1432,15 @@ async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
         user.contains(RESEARCH_BLOCK_HEADER) ^ user.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
         "{user}"
     );
-    assert!(user.contains(RESEARCH_PRICE_BLOCK_HEADER), "{user}");
+    assert!(!user.contains("웹검색 참고(가격)"), "{user}");
+    assert_eq!(fakes.gemini.calls().len(), 1);
     // Phase 228: 웹검색 참고 글은 시작·끝 표시 안에 있고, 시스템 프롬프트·추가 규칙에 금지 문장이 있다
     let start = user.find(RESEARCH_BLOCK_START).unwrap();
     let end = user.find(RESEARCH_BLOCK_END).unwrap();
     let body = user.find("김치찌개 황금레시피").unwrap();
     assert!(start < body && body < end, "{user}");
-    assert_eq!(user.matches(RESEARCH_BLOCK_START).count(), 2, "{user}");
-    assert_eq!(user.matches(RESEARCH_BLOCK_END).count(), 2, "{user}");
+    assert_eq!(user.matches(RESEARCH_BLOCK_START).count(), 1, "{user}");
+    assert_eq!(user.matches(RESEARCH_BLOCK_END).count(), 1, "{user}");
     assert!(user.ends_with(&format!("- {DATA_ONLY_GUARD}")), "{user}");
     assert!(fakes.openai.calls()[0].system.ends_with(DATA_ONLY_GUARD));
     assert!(user.contains("김치찌개 황금레시피"));
@@ -1497,7 +1460,7 @@ async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
 }
 
 #[tokio::test]
-async fn fridge_only_skips_price_research() {
+async fn fridge_only_runs_recipe_research_and_synthesis_only() {
     let s = routing_settings(|_| {});
     let fakes = routing_fakes();
     let mut o = routing_output(Some("https://www.10000recipe.com/recipe/1"));
@@ -1542,13 +1505,12 @@ async fn search_exhausted_proceeds_without_search_with_notice_and_links() {
             .unwrap()
             .starts_with("https://www.10000recipe.com/recipe/list.html?q=")
     );
-    let online = &m.missing_ingredients[0].online_shopping_options;
+    // Phase 263: 쇼핑 검색 링크를 넣지 않는다(가격 칸은 빈 목록)
+    assert_price_fields_empty(m);
     assert!(
-        online[0]
-            .url
-            .as_deref()
+        !serde_json::to_string(&out)
             .unwrap()
-            .starts_with("https://search.shopping.naver.com/search/all")
+            .contains("search.shopping.naver.com")
     );
 }
 
@@ -1811,20 +1773,10 @@ fn privacy_safe_region_and_no_search_links() {
     );
     assert_eq!(privacy_safe_region("GPS (37.4979, 127.0276)"), "대한민국");
     assert_eq!(privacy_safe_region("부산 해운대구"), "부산 해운대구");
-    let out = apply_no_search_links(routing_output(None), false);
+    let out = apply_no_search_links(routing_output(None));
     assert_eq!(out.menus[0].recipe_source, "만개의레시피 검색");
-    assert!(
-        out.menus[0].missing_ingredients[0]
-            .online_shopping_options
-            .is_empty()
-    );
-    let out = apply_no_search_links(routing_output(None), true);
-    assert_eq!(
-        out.menus[0].missing_ingredients[0].online_shopping_options[0]
-            .url
-            .as_deref(),
-        Some("https://search.shopping.naver.com/search/all?query=%EB%91%90%EB%B6%80")
-    );
+    // Phase 263: 가격 칸에는 아무것도 넣지 않는다
+    assert_price_fields_empty(&out.menus[0]);
 }
 
 /// Phase 85: OpenAI 호출이 시간 초과로 끝나 사용량을 못 받으면 예약 추정치(`TIMEOUT_ESTIMATE`)로
@@ -2007,36 +1959,28 @@ fn phase223_out_of_range_scalars_are_normalised_not_fatal() {
 }
 
 #[test]
-fn phase223_blank_price_options_are_dropped_from_their_list() {
-    let opt = |store: serde_json::Value, display: serde_json::Value| {
-        json!({"channel": "NEARBY_MART", "store_name": store, "product_name": "두부 300g",
-               "price_krw": 1500, "price_display": display})
-    };
-    let m = lenient_menu(json!({"missing_ingredients": [{
-        "name": "두부",
-        "nearby_mart_options": [
-            opt(json!("이마트"), json!("")),
-            opt(json!("  "), json!("1,500원")),
-            opt(json!("홈플러스"), json!("1,500원")),
-            opt(json!("롯데마트"), serde_json::Value::Null),
+fn phase263_price_fields_are_ignored_whatever_their_shape() {
+    // Phase 263: 가격 후보·예상 비용은 읽지 않는다 — 예전 워커·예전 기록이 어떤 값(형식이 틀린 값 포함)을 줘도
+    // 실패하지 않고, 결과에는 빈 목록·null 만 남는다.
+    let m = lenient_menu(json!({
+        "missing_ingredients": [
+            {"name": "두부", "nearby_mart_options": [
+                {"channel": "NEARBY_MART", "store_name": "이마트 탄현점", "product_name": "두부 300g",
+                 "price_krw": 1500, "price_display": "1,500원"},
+                {"channel": "MOON", "store_name": "", "price_krw": -1},
+             ], "online_shopping_options": "목록이 아님"},
+            {"name": "대파", "nearby_mart_options": null, "online_shopping_options": [1, 2]},
         ],
-        "online_shopping_options": [opt(json!(""), json!(""))],
-    }]}))
+        "estimated_missing_cost_nearby_krw": 1500,
+        "estimated_missing_cost_online_krw": "많음",
+    }))
     .unwrap();
-    let missing = &m.missing_ingredients[0];
-    assert_eq!(missing.nearby_mart_options.len(), 1);
-    assert_eq!(missing.nearby_mart_options[0].store_name, "홈플러스");
-    assert!(missing.online_shopping_options.is_empty());
-    // 다른 필드 오류는 여전히 실패(목록 위치 포함)
-    let err = lenient_menu(json!({"missing_ingredients": [{
-        "name": "두부",
-        "nearby_mart_options": [
-            opt(json!(""), json!("1원")),
-            {"channel": "MOON", "store_name": "달", "product_name": "두부", "price_display": "1원"},
-        ],
-    }]}))
-    .unwrap_err();
-    assert!(err.contains("nearby_mart_options.1: channel"), "{err}");
+    assert_eq!(m.missing_ingredients.len(), 2);
+    assert_price_fields_empty(&m);
+    let text = serde_json::to_string(&m).unwrap();
+    for gone in ["이마트", "탄현", "1500", "price_krw", "store_name"] {
+        assert!(!text.contains(gone), "{gone}: {text}");
+    }
 }
 
 #[test]
@@ -2084,9 +2028,9 @@ async fn phase238_nested_markers_cannot_close_the_research_block() {
     // 결과 검증(이름이 바뀐 재고·못 먹는 재료)은 여기서 보지 않는다. 합성에 보낸 글만 본다.
     let _ = generate(&svc, &s, &household, &items, &req, None, &mut ctx).await;
     let user = fakes.openai.calls()[0].user.clone();
-    // 레시피·가격 구역 2개 → 시작·끝 표시가 정확히 2개씩
-    assert_eq!(user.matches(RESEARCH_BLOCK_START).count(), 2, "{user}");
-    assert_eq!(user.matches(RESEARCH_BLOCK_END).count(), 2, "{user}");
+    // Phase 263: 구역은 레시피 하나뿐 → 시작·끝 표시가 정확히 1개씩
+    assert_eq!(user.matches(RESEARCH_BLOCK_START).count(), 1, "{user}");
+    assert_eq!(user.matches(RESEARCH_BLOCK_END).count(), 1, "{user}");
     let rest = user
         .replace(RESEARCH_BLOCK_START, "")
         .replace(RESEARCH_BLOCK_END, "");

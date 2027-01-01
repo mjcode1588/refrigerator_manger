@@ -146,10 +146,8 @@ class Settings(BaseSettings):
     py_ai_worker_max_concurrency: int = Field(default=1, ge=1, le=16)
     py_ai_worker_max_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
 
-    # daiso-mcp 보조 툴 (편의점 상품 가격 조회. Phase 261: 주변 마트 조회는 지웠다)
-    daiso_mcp_enabled: bool = True
-    daiso_mcp_base_url: str = "https://mcp.aka.page"
-    daiso_mcp_timeout_seconds: float = 5.0
+    # Phase 263: 가격 정보를 없앴다 — daiso-mcp 설정(`DAISO_MCP_ENABLED`·`DAISO_MCP_BASE_URL`·
+    # `DAISO_MCP_TIMEOUT_SECONDS`)을 지웠다. 환경 변수에 남아 있어도 읽지 않는다.
 
     @property
     def openai_fallback_models_list(self) -> list[str]:

@@ -136,7 +136,9 @@ def test_overlong_recipe_url_dropped_and_normal_kept() -> None:
     assert ok.recipe_url == "https://example.com/r"
 
 
-def test_unusable_price_options_are_dropped_from_the_list() -> None:
+def test_price_options_of_any_shape_are_dropped() -> None:
+    """Phase 263: 가격 후보는 읽지 않는다 — 쓸 수 있는 후보든 아니든, 형식이 틀렸든 모두 버린다
+    (Phase 223 에서는 가게 이름·가격 표시가 빈 후보만 뺐다)."""
     miss = MissingIngredient.model_validate(
         {
             "name": "대파",
@@ -150,8 +152,18 @@ def test_unusable_price_options_are_dropped_from_the_list() -> None:
             ],
         }
     )
-    assert [o.store_name for o in miss.nearby_mart_options] == ["이마트"]
+    assert miss.nearby_mart_options == []
     assert miss.online_shopping_options == []
+    for junk in ("목록이 아님", 7, None, [1, "x", {"channel": "SOMEWHERE"}]):
+        odd = MissingIngredient.model_validate(
+            {"name": "대파", "nearby_mart_options": junk, "online_shopping_options": junk}
+        )
+        assert odd.nearby_mart_options == [] and odd.online_shopping_options == []
+    menu = RecommendedMenu.model_validate(
+        _menu(estimated_missing_cost_nearby_krw=-1, estimated_missing_cost_online_krw="많음")
+    )
+    assert menu.estimated_missing_cost_nearby_krw is None
+    assert menu.estimated_missing_cost_online_krw is None
 
 
 def test_one_bad_scalar_no_longer_fails_the_whole_output() -> None:
@@ -181,12 +193,9 @@ def test_one_bad_scalar_no_longer_fails_the_whole_output() -> None:
         {"summary": "제목 없음"},
         {"title": "   ", "summary": "빈 제목"},
         {"title": "두부조림", "summary": "  "},
-        _menu(
-            missing_ingredients=[
-                {"name": "대파", "nearby_mart_options": [_option(channel="SOMEWHERE")]}
-            ]
-        ),
-        _menu(estimated_missing_cost_nearby_krw=-1),
+        # Phase 263: 가격 칸의 잘못된 값은 더는 실패가 아니다(읽지 않는다) — 위 테스트
+        _menu(missing_ingredients=[{"required_amount": "1단"}]),
+        _menu(missing_ingredients=[{"name": "대파", "category": "MOON"}]),
     ],
 )
 def test_genuinely_invalid_payload_still_fails(payload: dict[str, Any]) -> None:

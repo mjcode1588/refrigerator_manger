@@ -75,9 +75,10 @@ pub struct UpdateHouseholdLocationRequest {
     pub region_name: Option<String>,
     #[serde(default)]
     pub preferred_marts: Option<String>,
-    /// Phase 136: `true` 면 보낸 칸만 바꾼다 — 빠지거나 `null` 인 칸은 그대로, `""`(공백만 포함)는 지움.
-    /// 없거나 `false` 면 이전 동작(구버전 앱: 두 칸을 함께 덮어씀, 빠진 칸은 지움)을 그대로 따른다.
+    /// Phase 136 에서 넣은 부분 수정 표시. Phase 263: 아무것도 저장하지 않으므로 값은 쓰지 않는다(예전 앱이
+    /// 보내는 칸이라 형식만 받는다).
     #[serde(default)]
+    #[allow(dead_code)]
     pub partial: bool,
 }
 
@@ -131,7 +132,10 @@ pub struct HouseholdResponse {
     pub id: i64,
     pub name: String,
     pub role: String,
+    /// Phase 263: 동네·단골 마트 설정을 지웠다 — 예전 앱이 읽는 칸이라 키는 남기되 언제나 `null` 이다
+    /// (DB 의 값은 읽지 않는다).
     pub region_name: Option<String>,
+    /// Phase 263: 언제나 `null`
     pub preferred_marts: Option<String>,
     #[serde(with = "crate::time::serde_dt")]
     pub created_at: DateTime<Utc>,
@@ -143,8 +147,9 @@ impl HouseholdResponse {
             id: r.get("id")?,
             name: r.get("name")?,
             role: role.to_string(),
-            region_name: r.get("region_name")?,
-            preferred_marts: r.get("preferred_marts")?,
+            // Phase 263: DB 에 무엇이 남아 있든 돌려주지 않는다
+            region_name: None,
+            preferred_marts: None,
             created_at: r.get("created_at")?,
         })
     }
@@ -173,7 +178,8 @@ pub struct InviteCodeResponse {
 // 헬퍼
 // ---------------------------------------------------------------------------
 
-const HOUSEHOLD_COLUMNS: &str = "id, name, region_name, preferred_marts, created_at";
+// Phase 263: `region_name`·`preferred_marts` 는 읽지 않는다
+const HOUSEHOLD_COLUMNS: &str = "id, name, created_at";
 
 async fn load_household(
     tx: &mut Tx,
@@ -354,7 +360,7 @@ async fn list_my_households(
     let mut tx = state.db.begin().await?;
     let rows = tx
         .fetch_all(
-            "SELECT h.id, h.name, h.region_name, h.preferred_marts, h.created_at, m.role \
+            "SELECT h.id, h.name, h.created_at, m.role \
              FROM households h JOIN household_members m ON m.household_id = h.id \
              WHERE m.user_id = $1 ORDER BY h.id",
             params![user.id],
@@ -401,50 +407,18 @@ async fn update_household(
 
 /// `PATCH /households/{household_id}/location-settings` (구성원)
 ///
-/// Phase 261: 동네 기능을 없앴다. 새 앱은 이 API 를 부르지 않는다. 예전 앱을 위해 전과 똑같이 동작하게 둔다
-/// (지역·단골 마트를 저장하고 그대로 돌려준다) — 저장하지 않고 성공만 돌려주면 예전 앱 화면에서 방금 적은
-/// 값이 사라져 고장처럼 보인다. 저장된 값은 어디에도 쓰이지 않는다: AI 경로는 `households.region_name`·
-/// `preferred_marts` 를 읽지 않는다(`routes/menu_recommendations.rs` `load_household`).
+/// Phase 261: 동네 기능을 없앴다. 새 앱은 이 API 를 부르지 않는다.
+/// Phase 263: 저장된 동네·단골 마트를 지우기로 했다 — 예전 앱이 이 API 를 불러도 **아무것도 저장하지 않는다**.
+/// 요청은 전과 같이 검사하고(형식이 틀리면 `422`, 구성원이 아니면 `403`·`404`), 성공하면 예전 앱이 기다리는
+/// 모양(가구 응답, `200`)을 돌려주되 두 칸은 언제나 `null` 이다. 예전 앱의 설정 화면에서는 저장한 값이 비어
+/// 보인다(의도한 동작: 값을 남기지 않는 쪽을 골랐다).
 async fn update_household_location_settings(
     State(state): State<AppState>,
     member: HouseholdMember,
     ApiJson(mut body): ApiJson<UpdateHouseholdLocationRequest>,
 ) -> AppResult<Json<HouseholdResponse>> {
     body.validate()?;
-    let normalize = |v: &Option<String>| -> Option<String> {
-        v.as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-    };
-    let region = normalize(&body.region_name);
-    let marts = normalize(&body.preferred_marts);
     let mut tx = state.db.begin().await?;
-    load_household(&mut tx, member.household_id, &member.role).await?;
-    if body.partial {
-        // Phase 136: 부분 수정 — 보낸 칸만 그 칸 하나씩 갱신한다(읽고 다시 쓰지 않아 동시에 다른 칸을 바꾼
-        // 가족의 값을 덮지 않음). 빠지거나 `null` 인 칸은 그대로, 빈 값은 지움.
-        if body.region_name.is_some() {
-            tx.execute(
-                "UPDATE households SET region_name = $1 WHERE id = $2",
-                params![region, member.household_id],
-            )
-            .await?;
-        }
-        if body.preferred_marts.is_some() {
-            tx.execute(
-                "UPDATE households SET preferred_marts = $1 WHERE id = $2",
-                params![marts, member.household_id],
-            )
-            .await?;
-        }
-    } else {
-        tx.execute(
-            "UPDATE households SET region_name = $1, preferred_marts = $2 WHERE id = $3",
-            params![region, marts, member.household_id],
-        )
-        .await?;
-    }
     let resp = load_household(&mut tx, member.household_id, &member.role).await?;
     tx.commit().await?;
     Ok(Json(resp))

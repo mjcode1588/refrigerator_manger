@@ -729,3 +729,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2027-01-01 | Phase 261 — 앱: 동네 기능 제거(조건 창의 동네 입력, 머리말의 지역 표시), 가격 묶음 이름 `마트 · 편의점` | `TodayMenuScreen.kt`, `Phase261Policies.kt` |
 | 2027-01-01 | Phase 262 — 동네 기능 제거(서버·워커): 지시문의 `기준 지역`·선호 마트 줄과 주변 마트 조회 삭제, 가격 추정은 지역 없이 유지, `resolved_region` 상수 | `agent.rs`, `tools.rs`, `menu_agent.py`, `menu_graph.py` |
 | 2027-01-01 | Phase 263 — 앱: 가격 정보 제거(가격 묶음·최저가·예상 비용), 부족 재료는 이름·필요량만 | `TodayMenuScreen.kt`, `TodayMenuLogic.kt`, `DomainModels.kt` |
+| 2027-01-01 | Phase 264 — 가격 조사 제거(서버·워커): 가격 검색·편의점 조회·가격 노드 삭제, 지시문·출력 형식에서 가격 제거, 응답의 가격 칸은 빈 값. 이 문서 앞부분의 가격·동네·마트 설명은 더 해당하지 않음 | `agent.rs`, `schema.rs`, `menu_agent.py`, `menu_graph.py` |

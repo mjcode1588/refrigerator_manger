@@ -211,7 +211,6 @@ fn prompt_rule_appears_only_with_the_field() {
                 selected: &selected,
                 other: &other,
                 recipe_research: src["recipe_research"].as_str(),
-                price_research: src["price_research"].as_str(),
                 candidates: &cands,
                 context_rules: src["context_rules"].as_str().unwrap(),
                 research_from_candidates: src["research_from_candidates"].as_bool().unwrap(),
@@ -344,7 +343,8 @@ fn openai_schema_with_twelve_candidates_is_a_valid_strict_schema() {
     let schema = &format["json_schema"]["schema"];
     let mut objects = 0;
     assert_strict(schema, "", &mut objects);
-    assert_eq!(objects, 5, "최상위 + 메뉴 + 보유 재료 + 부족 재료 + 가격");
+    // Phase 263: 가격 후보 객체가 형식에서 빠졌다
+    assert_eq!(objects, 4, "최상위 + 메뉴 + 보유 재료 + 부족 재료");
     let menu = &schema["$defs"]["RecommendedMenu"];
     let props = menu["properties"].as_object().unwrap();
     // 맨 앞 칸, `title` 보다 먼저
@@ -576,7 +576,19 @@ fn server_owned_fields_are_not_in_the_llm_schemas() {
     }
     let mut objects = 0;
     assert_strict(openai, "", &mut objects);
-    assert_eq!(objects, 5);
+    assert_eq!(objects, 4);
+    // Phase 263: 가격 칸은 어느 형식에도 없다(모델에게 묻지 않는다)
+    for gone in [
+        "nearby_mart_options",
+        "online_shopping_options",
+        "estimated_missing_cost",
+        "PriceOption",
+        "price_krw",
+    ] {
+        for schema in [openai, pydantic, gemini] {
+            assert!(!schema.to_string().contains(gone), "{gone}");
+        }
+    }
 }
 
 #[test]
@@ -782,7 +794,6 @@ fn settings(openai: bool, gemini: bool) -> Arc<Settings> {
     } else {
         String::new()
     };
-    s.daiso_mcp_enabled = false;
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
     s.gemini_daily_search_limit = 20;

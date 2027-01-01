@@ -52,7 +52,6 @@ fn worker_settings(s: &mut Settings) {
     base(s);
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
-    s.daiso_mcp_enabled = false;
     s.ai_menu_mode = "live".into();
     s.ai_menu_pipeline = "deepagents".into();
     s.openai_api_key = "sk-test".into();
@@ -462,6 +461,7 @@ async fn worker_trace_passes_through_when_valid() {
         "menus": 2,
         "rejections": {"non_fridge": 1},
         "dropped": {"avoid": 0, "cook_time": 1, "fridge_only": 0, "verification": 0},
+        // Phase 263: 예전 워커가 보내는 가격 조사 수치 — 실행 요약에 남기지 않는다(아래에서 확인)
         "price_lookup": {"requested": 2, "found": 1, "sources": {"ONLINE": 1}},
         "fallback": {"regenerate_failed": false, "fallback_notice": false},
         "route": {"tier": "standard", "decided_by": "rules"},
@@ -481,7 +481,13 @@ async fn worker_trace_passes_through_when_valid() {
     let t: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(t["pipeline"], "worker");
     assert_eq!(t["worker_fallback"], Value::Null);
-    assert_eq!(t["worker"], worker_trace);
+    let mut expected_worker = worker_trace.clone();
+    expected_worker
+        .as_object_mut()
+        .unwrap()
+        .remove("price_lookup");
+    assert_eq!(t["worker"], expected_worker);
+    assert!(!text.contains("price_lookup"), "{text}");
     assert!(t.get("worker_trace_dropped").is_none());
     assert_eq!(
         stage_names(&t),

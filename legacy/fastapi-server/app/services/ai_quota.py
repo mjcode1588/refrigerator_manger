@@ -50,6 +50,8 @@ BUCKET_LABELS: dict[str, str] = {
 
 TASK_SUPERVISOR = "SUPERVISOR"
 TASK_RECIPE_RESEARCH = "RECIPE_RESEARCH"
+# Phase 263: 가격 정보를 없앴다 — 워커는 이 역할로 호출하지 않는다. 예전에 기록된 사용량을 읽는
+# 쪽(검색 역할 분류)을 위해 이름만 남긴다(Rust `TASK_PRICE_RESEARCH`).
 TASK_PRICE_RESEARCH = "PRICE_RESEARCH"
 TASK_SYNTHESIS = "SYNTHESIS"
 TASK_REPAIR = "REPAIR"
@@ -75,9 +77,10 @@ FREE_QUOTA_EXHAUSTED_MESSAGE = (
     "오늘 사용할 수 있는 무료 AI 사용량을 모두 사용했습니다. 리셋 이후 다시 시도해 주세요. "
     "(오늘 추천 횟수는 차감되지 않았습니다)"
 )
+# Phase 263: 가격 정보를 없앴다 — 안내의 `레시피·가격 링크` 에서 `·가격` 을 뺐다(Rust 와 같은 글)
 SEARCH_EXHAUSTED_NOTICE = (
     "오늘 무료 웹검색 한도를 모두 사용해 검색 없이 추천했어요. "
-    "레시피·가격 링크는 검색 결과 페이지로 안내해요."
+    "레시피 링크는 검색 결과 페이지로 안내해요."
 )
 
 # task_role별 후보 버킷 순서 (05-ai-menu-recommendation.md 2.5절 3)).

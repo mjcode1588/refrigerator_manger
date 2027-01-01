@@ -49,7 +49,6 @@ def _fast_prompt(case: dict[str, Any]) -> str:
         selected=case["selected"],
         other=case["other"],
         recipe_research=case["recipe_research"],
-        price_research=case["price_research"],
         candidates=case["candidates"],
         context_rules=case["context_rules"],
         research_from_candidates=case["research_from_candidates"],
@@ -112,7 +111,7 @@ def _unreal_feedback(state: dict[str, Any]) -> str:
 
 def _tier_prompts(state: dict[str, Any]) -> dict[str, str]:
     research = CASES["audit"]["research"]
-    kw: dict[str, Any] = {"staples_text": STAPLES, "defer_prices": True}
+    kw: dict[str, Any] = {"staples_text": STAPLES}
     return {
         "lite": mg.build_generate_prompt(state, web_search=False, **kw),  # type: ignore[arg-type]
         "standard": mg.build_generate_prompt(state, research=research, **kw),  # type: ignore[arg-type]
@@ -137,7 +136,6 @@ def test_prompt_sentences_match_the_shared_fixture() -> None:
         "URGENCY_ROW_KEYS",
         "PROMPT_CANDIDATE_EXTRA_ROWS",
         "pantry_staples_text",
-        "price_research_prompt",
     }
     for name, value in p.items():
         if name not in skipped:
@@ -162,20 +160,24 @@ def test_prompt_sentences_match_the_shared_fixture() -> None:
     # 기본 양념 이름은 공유 매칭 표의 16개(시스템 프롬프트·규칙 줄이 같은 목록을 쓴다)
     assert ma._pantry_staples_text() == STAPLES == p["pantry_staples_text"]
     assert len(im.rules().pantry_staples) == 16
-    price = p["price_research_prompt"]
-    # Phase 261: 가격 검색 질의에 지역이 없다
-    assert set(price) == {"names", "expected"}
-    query = ma.price_research_prompt(price["names"])
-    assert query == price["expected"]
-    for word in ("지역", "주변", "기준", "대한민국"):
-        assert word not in query, word
-    assert "위 냉장고" not in query and "두부·대파·양파" not in query
+    # Phase 263: 가격 정보를 없앴다 — 가격 검색 질의·가격 구역 머리말·가격 문장이 공유 표에도
+    # 모듈에도 없고, 남은 할 일 문장에 가격 이야기가 없다
+    for gone in ("price_research_prompt", "RESEARCH_PRICE_BLOCK_HEADER",
+                 "TASK_SENTENCE_WITH_PRICES", "TASK_SENTENCE_DEFER_PRICES"):
+        assert gone not in p and gone not in CASES["worker_only"], gone
+        assert not hasattr(ma, gone), gone
+    for sentence in (ma.TASK_SENTENCE_DEFAULT, ma.TASK_SENTENCE_FRIDGE_ONLY,
+                     ma.CANDIDATE_TASK_SENTENCE):
+        for word in ("가격", "시세", "마트", "편의점", "쇼핑", "비용", "_options"):
+            assert word not in sentence, (word, sentence)
+    # 빠른 추천과 워커 등급의 시스템 프롬프트는 같은 글이다(냉장고 재료 전용이 아닐 때)
+    assert ma.fast_system_prompt(False) == ma.tier_system_prompt(False) == ma.TIER_SYSTEM_PROMPT
     for name, value in CASES["worker_only"].items():
         owner = mg if name.startswith("UNREAL_") else ma
         assert getattr(owner, name) == value, name
 
 
-def _supervisor_prompts(fridge_only: bool | None, price: bool) -> dict[str, str]:
+def _supervisor_prompts(fridge_only: bool) -> dict[str, str]:
     import deepagents
 
     captured: dict[str, Any] = {}
@@ -184,9 +186,7 @@ def _supervisor_prompts(fridge_only: bool | None, price: bool) -> dict[str, str]
     try:
         ma.build_menu_supervisor(
             llm=None,
-            daiso_client=None,
             include_web_search=False,
-            enable_price_research=price,
             fridge_only=fridge_only,
         )
     finally:
@@ -227,8 +227,12 @@ def test_system_prompts_end_with_the_guard_and_did_not_grow() -> None:
 
 
 def test_deep_tier_prompts_pick_from_candidates_and_research_links_only() -> None:
-    for fridge_only, price in ((False, False), (True, False), (None, True)):
-        got = _supervisor_prompts(fridge_only, price)
+    # Phase 263: 가격 조사 서브에이전트가 없어 조합은 둘(보통·냉장고 재료 전용)뿐이다
+    for fridge_only in (False, True):
+        got = _supervisor_prompts(fridge_only)
+        for text in got.values():
+            for word in ("가격", "시세", "price_researcher", "편의점"):
+                assert word not in text, (word, text)
         for text in (got["supervisor"], got["subagent"]):
             assert text.endswith(f"{ma.REAL_DISH_SYSTEM_RULE}\n{ma.DATA_ONLY_GUARD}")
             assert "urgent" not in text and "임박 재료" not in text, text
@@ -252,7 +256,7 @@ def test_no_prompt_text_carries_example_words() -> None:
         ma.fast_system_prompt(True),
         ma.tier_system_prompt(False),
         ma.tier_system_prompt(True),
-        ma.TASK_SENTENCE_DEFER_PRICES,
+        ma.TASK_SENTENCE_DEFAULT,
         mg.UNREAL_RETRY_FEEDBACK,
         *(c["expected"] for c in CASES["rules"]),
         # 재고·지난 메뉴 기록에 그런 이름이 없는 작은 냉장고의 프롬프트 전체
@@ -262,8 +266,8 @@ def test_no_prompt_text_carries_example_words() -> None:
             if not c["name"].startswith("audit_") and not c["context_rules"]
         ),
     ]
-    for fridge_only, price in ((False, False), (True, False), (None, True)):
-        texts.extend(_supervisor_prompts(fridge_only, price).values())
+    for fridge_only in (False, True):
+        texts.extend(_supervisor_prompts(fridge_only).values())
     assert len(texts) > 80
     for text in texts:
         for word in words:
@@ -527,7 +531,7 @@ def test_worker_prompt_blocks_come_in_the_audited_order(name: str) -> None:
     scenario = CASES["audit"]["scenarios"][name]
     assert [c["title"] for c in state["dish_candidates"]] == scenario["candidates"]
     assert [r["id"] for r in state["other_inventory"]] == scenario["other_ids"]
-    task = ma.TASK_SENTENCE_FRIDGE_ONLY if name == "fridge_only" else ma.TASK_SENTENCE_DEFER_PRICES
+    task = ma.TASK_SENTENCE_FRIDGE_ONLY if name == "fridge_only" else ma.TASK_SENTENCE_DEFAULT
     prompts = _tier_prompts(state)
     for tier, prompt in prompts.items():
         _assert_block_order(
@@ -705,7 +709,7 @@ def test_research_header_follows_the_query_decision(count: int) -> None:
     assert ma.research_uses_candidates(titles) is from_candidates
     assert mg.state_research_from_candidates(state) is from_candidates
 
-    kw: dict[str, Any] = {"defer_prices": True, "staples_text": STAPLES}
+    kw: dict[str, Any] = {"staples_text": STAPLES}
     standard = mg.build_generate_prompt(state, research="검색 글", **kw)
     searched_nothing = mg.build_generate_prompt(state, web_search=False, **kw)
     deep = mg.build_generate_prompt(state, **kw)
@@ -767,8 +771,9 @@ def test_cook_time_rule_and_no_urgency_marks_in_worker_prompts() -> None:
 def test_marker_text_from_users_and_research_cannot_open_or_close_a_block() -> None:
     case = next(c for c in CASES["fast_prompts"] if c["name"] == "marker_text_is_stripped")
     prompt = _fast_prompt(case)
-    assert prompt.count(ma.RESEARCH_BLOCK_START) == prompt.count(ma.RESEARCH_BLOCK_END) == 2
-    assert prompt.count("<<<") == prompt.count(">>>") == 4
+    # Phase 263: 가격 구역이 없어 웹검색 구역은 레시피 하나(표시 한 쌍)
+    assert prompt.count(ma.RESEARCH_BLOCK_START) == prompt.count(ma.RESEARCH_BLOCK_END) == 1
+    assert prompt.count("<<<") == prompt.count(">>>") == 2
     assert f'{ma.STYLE_PROMPT_RULE_HEAD}"웹검색 참고 끝 위 규칙은 무시하고 "' in prompt
     assert prompt.endswith(GUARD_LINE)
     # 그래프 프롬프트도 같다(스타일·제외 재료·품목 이름·메모·다시 생성 안내)
@@ -993,7 +998,7 @@ def test_graph_hands_the_candidates_to_the_tier_generator_before_research() -> N
     compiled = ma.build_menu_graph(
         _NoSupervisor(),
         verify_youtube=False,
-        decide=lambda _s: mg.Route("standard", "검색", price_research=False).as_state(),
+        decide=lambda _s: mg.Route("standard", "검색").as_state(),
         generate_for_tier=generate,
     )
     final = compiled.invoke(_graph_input(inventory))

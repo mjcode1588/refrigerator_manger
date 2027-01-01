@@ -339,7 +339,6 @@ fn worker_settings(s: &mut Settings) {
     s.ai_menu_daily_limit_per_household = 5;
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
-    s.daiso_mcp_enabled = false;
     s.ai_menu_mode = "live".into();
     s.ai_menu_pipeline = "deepagents".into();
     s.openai_api_key = "sk-test".into();
@@ -410,7 +409,6 @@ async fn fast_path_applies_the_same_rules() {
         s.ai_menu_pipeline = "fast".into();
         s.openai_api_key = "sk-test".into();
         s.gemini_api_key = String::new();
-        s.daiso_mcp_enabled = false;
         s.youtube_api_key = String::new();
     })
     .await;

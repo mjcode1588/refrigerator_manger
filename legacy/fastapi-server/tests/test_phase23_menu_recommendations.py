@@ -139,7 +139,7 @@ def test_selected_items_fridge_only_success_returns_extended_fields(
     assert _status(client, headers, hh_id)["used_today"] == 1
 
 
-def test_default_request_keeps_legacy_behavior_with_price_comparison(
+def test_default_request_keeps_legacy_behavior_without_prices(
     client: TestClient,
     stub_mode: None,
 ) -> None:
@@ -159,7 +159,13 @@ def test_default_request_keeps_legacy_behavior_with_price_comparison(
     assert body["selected_item_names"] == []
     menu = body["menus"][0]
     assert menu["missing_ingredients"]
-    assert menu["estimated_missing_cost_online_krw"] is not None
+    # Phase 263: 가격 정보를 없앴다 — 예상 비용은 언제나 null, 가격 후보는 빈 목록(키는 남는다)
+    assert menu["estimated_missing_cost_online_krw"] is None
+    assert menu["estimated_missing_cost_nearby_krw"] is None
+    assert all(
+        m["nearby_mart_options"] == [] and m["online_shopping_options"] == []
+        for m in menu["missing_ingredients"]
+    )
     assert menu["used_selected_items"] == []
 
 

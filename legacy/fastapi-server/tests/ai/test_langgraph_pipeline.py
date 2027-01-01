@@ -85,8 +85,10 @@ def test_langgraph_stategraph_executes_all_nodes_and_verifies_output(
     output: MenuRecommendationAgentOutput = final_state["agent_output"]
     assert output.menus[0].recipe_url is None
     assert output.menus[0].available_ingredients[0].matched_item_id == 101
-    assert output.menus[0].estimated_missing_cost_nearby_krw == 2200
-    assert output.menus[0].estimated_missing_cost_online_krw == 1980
+    # Phase 263: 가격 후보·예상 비용은 만들지 않는다
+    assert output.menus[0].estimated_missing_cost_nearby_krw is None
+    assert output.menus[0].missing_ingredients[0].nearby_mart_options == []
+    assert output.menus[0].estimated_missing_cost_online_krw is None
 
 
 def test_parse_supervisor_result_handles_all_four_response_formats() -> None:
@@ -151,7 +153,6 @@ def test_live_mode_unexpected_runtime_error_maps_to_502(
     monkeypatch.setattr(settings, "ai_menu_mode", "live")
     monkeypatch.setattr(settings, "ai_menu_pipeline", "fast")
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
 
     def _boom(*_args: Any, **_kwargs: Any) -> Any:
         raise RuntimeError("simulated graph failure")

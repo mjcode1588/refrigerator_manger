@@ -824,13 +824,12 @@ def _run_worker(
     monkeypatch.setattr(settings, "py_ai_worker_token", TOKEN)
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
     monkeypatch.setattr(ma, "_invoke_structured_model", model)
     monkeypatch.setattr(ma, "_openai_model_chain", lambda _b: [(BULK, "gpt-a"), (BULK, "gpt-b")])
     monkeypatch.setattr(
         mg,
         "decide_route",
-        lambda *_a, **_k: mg.Route(tier, "테스트 고정", price_research=False, allowed=(tier,)),
+        lambda *_a, **_k: mg.Route(tier, "테스트 고정", allowed=(tier,)),
     )
     with TestClient(create_app()) as client:
         res = client.post(WORKER_PATH, json=_worker_body(), headers={TOKEN_HEADER: TOKEN})

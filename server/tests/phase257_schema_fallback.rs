@@ -244,7 +244,6 @@ fn settings_with(openai: bool, gemini: bool, f: impl FnOnce(&mut Settings)) -> A
     } else {
         String::new()
     };
-    s.daiso_mcp_enabled = false;
     // 대체 모델(`gpt-next`)이 무료 모델 목록 밖이어도 체인에 남게 한다
     s.ai_strict_free_tier_guard = false;
     s.ai_routing_strategy = "auto".into();
@@ -541,7 +540,6 @@ fn stripping_the_rule_line_gives_the_phase256_prompt() {
                 selected: &selected,
                 other: &other,
                 recipe_research: src["recipe_research"].as_str(),
-                price_research: src["price_research"].as_str(),
                 candidates: &cands,
                 context_rules: src["context_rules"].as_str().unwrap(),
                 research_from_candidates: src["research_from_candidates"].as_bool().unwrap(),

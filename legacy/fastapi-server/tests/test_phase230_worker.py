@@ -16,17 +16,15 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
 from app.services import ingredient_match as im
 from app.services import menu_agent
 from app.services import menu_graph as mg
-from app.services.menu_agent import sanitize_recipe_url, sanitize_url, search_link_option
+from app.services.menu_agent import sanitize_recipe_url, sanitize_url
 from tests.test_phase148_worker_route import _compile, _Rec, _state
 
 VIDEO_ID = "AbCdEfGhI_-"
-LINK_NOTE = "실시간 검색 없이 제공된 검색 링크"
 
 
 def _row(item_id: int, name: str) -> dict[str, Any]:
@@ -57,17 +55,18 @@ def _owned(name: str, item_id: int | None, amount: str = "적당량") -> Availab
 
 
 def _priced(name: str, krw: int, url: str | None = None) -> MissingIngredient:
+    """Phase 263: 가격 정보를 없앴다 — 예전 모양의 가격 후보를 실어도 읽지 않는다."""
     return MissingIngredient(
         name=name,
         nearby_mart_options=[
-            PriceOption(
-                channel="NEARBY_MART",
-                store_name="가게",
-                product_name="상품",
-                price_krw=krw,
-                price_display=f"{krw}원",
-                url=url,
-            )
+            {
+                "channel": "NEARBY_MART",
+                "store_name": "가게",
+                "product_name": "상품",
+                "price_krw": krw,
+                "price_display": f"{krw}원",
+                "url": url,
+            }
         ],
     )
 
@@ -311,11 +310,11 @@ def test_sanitize_recipe_url_upgrades_http() -> None:
     assert len(fits) == 499
     assert sanitize_recipe_url(fits) == "https" + fits[4:]
     assert sanitize_recipe_url(fits + "a") is None
-    # 가격 후보·검색 출처 주소는 그대로 https만
+    # 검색 출처 주소는 그대로 https만
     assert sanitize_url("http://example.com/a") is None
 
 
-def test_http_recipe_url_is_upgraded_and_price_url_still_dropped() -> None:
+def test_http_recipe_url_is_upgraded() -> None:
     kwargs: dict[str, Any] = {
         "recipe_url": "http://www.10000recipe.com/recipe/1",
         "available_ingredients": [_owned("두부", 1, "1모")],
@@ -323,8 +322,8 @@ def test_http_recipe_url_is_upgraded_and_price_url_still_dropped() -> None:
     }
     for menu in (_verify("두부조림", **kwargs)["menu"], _legacy("두부조림", **kwargs)):
         assert menu.recipe_url == "https://www.10000recipe.com/recipe/1"
-        assert menu.missing_ingredients[0].nearby_mart_options[0].url is None
-        assert menu.missing_ingredients[0].nearby_mart_options[0].price_krw == 1500
+        # Phase 263: 가격 후보는 없다(주소를 확인할 것도 없다)
+        assert menu.missing_ingredients[0].nearby_mart_options == []
 
 
 def test_http_youtube_recipe_url_still_yields_the_video() -> None:
@@ -350,57 +349,24 @@ def test_http_youtube_recipe_url_still_yields_the_video() -> None:
 
 
 # ---------------------------------------------------------------------------
-# D. 옮긴 부족 재료의 검색 링크 · 가격 조사
+# D. 옮긴 부족 재료 (Phase 263: 쇼핑 검색 링크·가격 조사를 없앴다)
 # ---------------------------------------------------------------------------
 
 
-def test_moved_entry_gets_search_link_and_llm_entries_are_untouched() -> None:
+def test_moved_entry_gets_no_search_link_and_llm_entries_are_untouched() -> None:
     kwargs: dict[str, Any] = {
         "available_ingredients": [_owned("두부", 1, "1모"), _owned("대파", None, "1대")],
         "missing_ingredients": [_priced("양파", 1500), MissingIngredient(name="버섯")],
     }
     for menu in (_verify("두부찌개", **kwargs)["menu"], _legacy("두부찌개", **kwargs)):
         assert _missing_names(menu) == ["양파", "버섯", "대파"]
-        moved = menu.missing_ingredients[2]
-        assert moved.nearby_mart_options == []
-        assert moved.online_shopping_options == [search_link_option("대파")]
-        link = moved.online_shopping_options[0]
-        assert (link.channel, link.store_name, link.price_krw) == (
-            "ONLINE_SHOPPING",
-            "네이버쇼핑",
-            None,
-        )
-        assert link.url == "https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C"
-        assert link.note == LINK_NOTE
-        # LLM이 준 부족 재료는 그대로(가격 없는 `버섯`에 링크를 넣지 않는다)
-        assert menu.missing_ingredients[1].online_shopping_options == []
-        assert len(menu.missing_ingredients[0].nearby_mart_options) == 1
-        # 링크에는 가격이 없어 합계는 그대로
-        assert menu.estimated_missing_cost_nearby_krw == 1500
+        assert menu.missing_ingredients[2].required_amount == "1대"
+        # Phase 263: 옮긴 재료에 쇼핑 검색 링크를 넣지 않는다. 가격 후보·합계는 어디에도 없다
+        for miss in menu.missing_ingredients:
+            assert miss.nearby_mart_options == [] and miss.online_shopping_options == []
+        assert menu.estimated_missing_cost_nearby_krw is None
         assert menu.estimated_missing_cost_online_krw is None
-
-
-def test_moved_entries_do_not_trigger_price_lookup_alone() -> None:
-    moved_only = _verify(
-        "두부찌개", available_ingredients=[_owned("두부", 1, "1모"), _owned("대파", None)]
-    )["menu"]
-    assert mg.is_search_link_only(moved_only.missing_ingredients[0])
-    assert mg.missing_price_names([moved_only]) == []
-    assert mg.missing_price_names([moved_only], with_moved=True) == ["대파"]
-
-    mixed = _verify(
-        "두부찌개",
-        available_ingredients=[_owned("두부", 1, "1모"), _owned("대파", None)],
-        missing_ingredients=[MissingIngredient(name="버섯")],
-    )["menu"]
-    assert not mg.is_search_link_only(mixed.missing_ingredients[0])
-    # 옮긴 재료는 다른 메뉴의 LLM 부족 재료보다 뒤에, 상한 안에서만
-    other = RecommendedMenu(
-        title="국", summary="요약", missing_ingredients=[MissingIngredient(name="간장")]
-    )
-    assert mg.missing_price_names([mixed, other]) == ["버섯", "간장"]
-    assert mg.missing_price_names([mixed, other], with_moved=True) == ["버섯", "간장", "대파"]
-    assert mg.missing_price_names([mixed, other], 2, with_moved=True) == ["버섯", "간장"]
+        assert "search.shopping.naver.com" not in menu.model_dump_json()
 
 
 def _graph_menu(missing: list[str]) -> MenuRecommendationAgentOutput:
@@ -419,25 +385,15 @@ def _graph_menu(missing: list[str]) -> MenuRecommendationAgentOutput:
     )
 
 
-def test_graph_skips_price_lookup_when_only_moved_entries_lack_prices() -> None:
-    rec = _Rec([_graph_menu([])])
-    final = _compile(rec, mg.Route("standard", "검색", price_research=True)).invoke(_state())
-    assert rec.lookups == []
-    assert final["route"]["price_lookup"] == "none"
+@pytest.mark.parametrize("missing", [[], ["간장"]])
+def test_graph_moves_entries_and_never_looks_up_prices(missing: list[str]) -> None:
+    """Phase 263: 옮겨 온 부족 재료가 있든, LLM 이 준 부족 재료가 있든 가격 조사 단계가 없다."""
+    rec = _Rec([_graph_menu(missing)])
+    final = _compile(rec, mg.Route("standard", "검색")).invoke(_state())
+    assert "price_lookup" not in final["route"]
+    assert "price_lookup" not in [n["node"] for n in final["trace"]["nodes"]]
     menu = next(m for m in final["agent_output"].menus if m.title == "두부조림")
-    assert _missing_names(menu) == ["대파"]
-    assert menu.missing_ingredients[0].online_shopping_options == [search_link_option("대파")]
+    assert _missing_names(menu) == [*missing, "대파"]
+    for miss in menu.missing_ingredients:
+        assert miss.nearby_mart_options == [] and miss.online_shopping_options == []
     assert menu.estimated_missing_cost_online_krw is None
-
-
-def test_graph_price_lookup_for_llm_missing_also_asks_moved_entries() -> None:
-    rec = _Rec([_graph_menu(["간장"])])
-    final = _compile(rec, mg.Route("standard", "검색", price_research=True)).invoke(_state())
-    assert rec.lookups == [["간장", "대파"]]
-    assert final["route"]["price_lookup"] == "done"
-    menu = next(m for m in final["agent_output"].menus if m.title == "두부조림")
-    moved = menu.missing_ingredients[1]
-    assert moved.name == "대파"
-    # 조사한 가격이 앞에, 검색 링크는 뒤에 남는다
-    assert [o.price_krw for o in moved.online_shopping_options] == [1001, None]
-    assert menu.estimated_missing_cost_online_krw == 1000 + 1001

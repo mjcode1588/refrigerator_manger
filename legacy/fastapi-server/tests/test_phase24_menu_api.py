@@ -101,7 +101,6 @@ def base(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "ai_menu_daily_limit_per_household", 1)
     monkeypatch.setattr(settings, "ai_strict_free_tier_guard", True)
     monkeypatch.setattr(settings, "ai_routing_strategy", "auto")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
     monkeypatch.setattr(settings, "openai_fallback_models", "gpt-4.1-mini,gpt-4o-mini")
 
 
@@ -316,7 +315,8 @@ def test_mid_run_exhaustion_marks_failed_without_quota_and_keeps_usage_rows(
     assert history[0]["error_code"] == "AI_FREE_QUOTA_EXHAUSTED"
     # usage of calls made before failing is still recorded and summarized
     assert history[0]["usage_summary"]["total_tokens"] > 0
-    assert _count_logs(sqlite_engine) >= 3
+    # Phase 263: 가격 검색이 없어 사용량 행이 하나 줄었다
+    assert _count_logs(sqlite_engine) >= 2
     st = client.get(
         f"/api/v1/households/{hh_id}/menu-recommendations/status", headers=headers
     ).json()
@@ -361,13 +361,13 @@ def test_live_run_records_usage_and_exposes_usage_summary_and_usage_endpoint(
     summary = body["usage_summary"]
     assert set(summary) == SUMMARY_KEYS
     assert summary["models_used"] == ["gemini-3.8-flash", "gpt-5.6-luna"]
-    assert summary["search_calls"] == 2
-    assert summary["total_tokens"] == 2515 * 2 + 16450
+    # Phase 263: 검색은 레시피 검색 한 번(가격 검색 없음)
+    assert summary["search_calls"] == 1
+    assert summary["total_tokens"] == 2515 + 16450
     assert summary["input_tokens"] + summary["output_tokens"] == summary["total_tokens"]
     roles = [(b["provider"], b["task_role"], b["request_count"]) for b in summary["breakdown"]]
     assert roles == [
         ("gemini_free", "RECIPE_RESEARCH", 1),
-        ("gemini_free", "PRICE_RESEARCH", 1),
         ("openai_bulk", "SYNTHESIS", 1),
     ]
     for entry in summary["breakdown"]:
@@ -390,7 +390,7 @@ def test_live_run_records_usage_and_exposes_usage_summary_and_usage_endpoint(
     assert u["quota_reset_timezone"] == "UTC"
     assert [q["bucket"] for q in u["quotas"]] == ["openai_bulk", "openai_premium", "gemini_free"]
     assert u["quotas"][0]["tokens_used"] == 16450
-    assert u["quotas"][2]["searches_used"] == 2
+    assert u["quotas"][2]["searches_used"] == 1
     earliest = min(q["resets_at"] for q in u["quotas"])
     assert u["resets_at"] == earliest
     run = u["recent_runs"][0]

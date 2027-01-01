@@ -383,7 +383,6 @@ def _post_worker(
     monkeypatch.setattr(settings, "py_ai_worker_token", TOKEN)
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
     captured: dict[str, Any] = {}
 
     def fake_build(**kwargs: Any) -> Any:
@@ -395,7 +394,7 @@ def _post_worker(
         mg,
         "decide_route",
         lambda *_a, **_k: mg.Route(
-            mg.TIER_DEEP, "테스트 고정", price_research=True, allowed=(mg.TIER_DEEP,)
+            mg.TIER_DEEP, "테스트 고정", allowed=(mg.TIER_DEEP,)
         ),
     )
     body = {

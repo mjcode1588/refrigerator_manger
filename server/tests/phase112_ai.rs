@@ -25,7 +25,7 @@ use fridge_server::ai::quota::{
 };
 use fridge_server::ai::schema::{
     AgentOutput, AvailableIngredient, MenuRecommendationRequest, MissingIngredient, NEUTRAL_REGION,
-    PriceOption, RecommendedMenu,
+    RecommendedMenu,
 };
 use fridge_server::ai::worker::{
     HttpPyWorker, PyWorkerApi, WORKER_MAX_BODY_BYTES, WorkerResult, WorkerSuccess,
@@ -45,7 +45,6 @@ fn openai_settings(server: &MockServer, f: impl FnOnce(&mut Settings)) -> Arc<Se
     s.openai_base_url = format!("{}/v1", server.base);
     s.openai_fallback_models = String::new();
     s.gemini_api_key = String::new();
-    s.daiso_mcp_enabled = false;
     s.ai_strict_free_tier_guard = true;
     f(&mut s);
     Arc::new(s)
@@ -57,7 +56,6 @@ fn fake_settings(f: impl FnOnce(&mut Settings)) -> Arc<Settings> {
     s.ai_menu_pipeline = "fast".into();
     s.openai_api_key = "sk-test".into();
     s.gemini_api_key = "gm-test".into();
-    s.daiso_mcp_enabled = false;
     s.ai_strict_free_tier_guard = true;
     f(&mut s);
     Arc::new(s)
@@ -451,7 +449,7 @@ fn no_search_links_fit_url_limit() {
             ..RecommendedMenu::new(&long_title, "요약")
         }],
     );
-    let out = apply_no_search_links(out, true);
+    let out = apply_no_search_links(out);
     let recipe = out.menus[0].recipe_url.clone().unwrap();
     assert!(recipe.len() <= MAX_RESULT_URL_CHARS, "{}", recipe.len());
     assert!(recipe.starts_with("https://www.10000recipe.com/recipe/list.html?q=%EC%95%84"));
@@ -459,11 +457,11 @@ fn no_search_links_fit_url_limit() {
     let q = recipe.split_once("q=").unwrap().1;
     let decoded = urlencoding::decode(q).unwrap();
     assert!(long_title.starts_with(decoded.as_ref()));
-    let shop = out.menus[0].missing_ingredients[0].online_shopping_options[0]
-        .url
-        .clone()
-        .unwrap();
-    assert!(shop.len() <= MAX_RESULT_URL_CHARS);
+    // Phase 263: 쇼핑 검색 링크는 만들지 않는다(가격 칸은 빈 목록)
+    assert_eq!(
+        serde_json::to_value(&out.menus[0].missing_ingredients[0]).unwrap()["online_shopping_options"],
+        serde_json::json!([])
+    );
     // 짧은 검색어는 그대로
     assert_eq!(
         bounded_search_link("https://x.test/?q=", "두부"),
@@ -490,28 +488,34 @@ fn resolved_region_is_a_constant_that_fits_the_stored_limit() {
 }
 
 #[test]
-fn price_totals_saturate_and_prices_are_capped() {
-    let opt = |p: i64| PriceOption {
-        channel: "NEARBY_MART".into(),
-        store_name: "마트".into(),
-        product_name: "상품".into(),
-        price_krw: Some(p),
-        price_display: "비쌈".into(),
-        distance_or_delivery: None,
-        url: None,
-        note: None,
-    };
-    let missing: Vec<MissingIngredient> = (0..3)
-        .map(|i| MissingIngredient {
-            nearby_mart_options: vec![opt(i64::MAX)],
-            online_shopping_options: vec![opt(i64::MAX - i)],
-            ..MissingIngredient::named("두부")
-        })
-        .collect();
-    let (out, nearby, online) = verify_price_options(&missing);
-    assert_eq!(nearby, Some(3 * MAX_PRICE_KRW));
-    assert_eq!(online, Some(3 * MAX_PRICE_KRW));
-    assert_eq!(out[0].nearby_mart_options[0].price_krw, Some(MAX_PRICE_KRW));
+fn huge_price_values_from_old_workers_are_dropped_not_summed() {
+    // Phase 263: 가격 후보·합계를 읽지 않으므로 터무니없이 큰 값이 와도 넘칠 합계가 없다(Phase 112 의 상한·포화
+    // 덧셈은 지웠다). 결과는 자체 검증(저장 전 재검증)을 통과한다.
+    let option = serde_json::json!({
+        "channel": "NEARBY_MART", "store_name": "마트", "product_name": "상품",
+        "price_krw": i64::MAX, "price_display": "비쌈"
+    });
+    let out = AgentOutput::from_value(&serde_json::json!({"menus": [{
+        "title": "두부조림", "summary": "요약",
+        "missing_ingredients": [
+            {"name": "두부", "nearby_mart_options": [option.clone()], "online_shopping_options": [option]}
+        ],
+        "estimated_missing_cost_nearby_krw": i64::MAX,
+        "estimated_missing_cost_online_krw": -5,
+    }]}))
+    .unwrap();
+    let text = out.to_json_string();
+    assert!(
+        text.contains(r#""nearby_mart_options":[],"online_shopping_options":[]"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            r#""estimated_missing_cost_nearby_krw":null,"estimated_missing_cost_online_krw":null"#
+        ),
+        "{text}"
+    );
+    assert!(validate_for_storage(&out, None).is_ok());
 }
 
 #[test]
@@ -716,19 +720,6 @@ async fn worker_success_without_usage_records_estimate_and_caps_lists() {
 fn cap_worker_output_limits_menus_and_lists() {
     let mut out = many_menus();
     for m in &mut out.menus {
-        m.missing_ingredients[0].nearby_mart_options = vec![
-            PriceOption {
-                channel: "NEARBY_MART".into(),
-                store_name: "마트".into(),
-                product_name: "상품".into(),
-                price_krw: Some(1),
-                price_display: "1원".into(),
-                distance_or_delivery: None,
-                url: None,
-                note: None,
-            };
-            25
-        ];
         m.used_expiring_items = vec!["x".into(); 25];
     }
     cap_worker_output(&mut out);
@@ -738,7 +729,6 @@ fn cap_worker_output_limits_menus_and_lists() {
         assert_eq!(m.missing_ingredients.len(), 20);
         assert_eq!(m.pantry_seasonings.len(), 20);
         assert_eq!(m.used_expiring_items.len(), 20);
-        assert_eq!(m.missing_ingredients[0].nearby_mart_options.len(), 20);
     }
 }
 

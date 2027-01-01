@@ -18,7 +18,6 @@ from app.schemas.menu_recommendation import (
     MenuRecommendationAgentOutput,
     MenuRecommendationRequest,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
 from app.services import menu_agent
@@ -202,8 +201,9 @@ def test_verify_used_selected_items_ordering_and_fallback_notice() -> None:
 
 
 def test_verify_fridge_only_strict_whitelist() -> None:
-    price = PriceOption(channel="ONLINE_SHOPPING", store_name="쿠팡",
-                        product_name="굴소스", price_krw=3000, price_display="3,000원")
+    # Phase 263: 가격 후보는 읽지 않는다(예전 모양의 값이 와도 버린다)
+    price = {"channel": "ONLINE_SHOPPING", "store_name": "쿠팡", "product_name": "굴소스",
+             "price_krw": 3000, "price_display": "3,000원"}
     raw = _output(
         # OK: fridge items + staple misfiled as missing/available
         _menu(
@@ -268,7 +268,8 @@ def test_verify_non_fridge_only_keeps_legacy_missing_and_costs() -> None:
     # Phase 228: 냉장고와 맞지 않는 보유 재료는 부족 재료로 옮긴다
     assert menu.available_ingredients == []
     assert [m.name for m in menu.missing_ingredients] == ["굴소스", "소고기"]
-    assert menu.estimated_missing_cost_online_krw == 4500
+    # Phase 263: 예상 비용은 언제나 None
+    assert menu.estimated_missing_cost_online_krw is None
     assert menu.pantry_seasonings == ["간장"]
 
 

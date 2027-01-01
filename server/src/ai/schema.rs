@@ -33,7 +33,7 @@ pub const ITEM_CATEGORIES: [&str; 7] = [
 /// 없을 때 쓰던 값을 그대로 둔다(워커 `NEUTRAL_REGION`). 새 앱은 이 칸을 보여 주지 않는다.
 pub const NEUTRAL_REGION: &str = "대한민국";
 
-pub const PRICE_CHANNELS: [&str; 3] = ["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"];
+// Phase 263: 가격 정보를 없앴다 — 가격 채널 목록(`PRICE_CHANNELS`)과 `PriceOption` 을 지웠다.
 
 pub static YOUTUBE_VIDEO_ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{11}$").unwrap());
@@ -255,29 +255,6 @@ impl<'a> Obj<'a> {
             .and_then(|v| lax_int(v).ok())
             .filter(|i| (min..=max).contains(i))
     }
-    /// 가격 후보 목록: 가게 이름이나 가격 표시가 없거나 빈 후보는 버리고 나머지만 검증한다.
-    fn price_options(&self, k: &str) -> VResult<Vec<PriceOption>> {
-        let blank = |v: &Value, field: &str| match v.get(field) {
-            None | Some(Value::Null) => true,
-            Some(Value::String(s)) => s.trim().is_empty(),
-            Some(_) => false,
-        };
-        match self.get(k) {
-            None => Ok(Vec::new()),
-            Some(Value::Array(a)) => a
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| {
-                    !(v.is_object() && (blank(v, "store_name") || blank(v, "price_display")))
-                })
-                .map(|(i, v)| PriceOption::from_value(v).map_err(|e| format!("{k}.{i}: {e}")))
-                .collect(),
-            Some(other) => Err(format!(
-                "{k}: Input should be a valid list (got {})",
-                type_name(other)
-            )),
-        }
-    }
     fn opt_float(&self, k: &str) -> VResult<Option<f64>> {
         match self.get(k) {
             None | Some(Value::Null) => Ok(None),
@@ -343,36 +320,28 @@ pub fn truncate_chars(s: &str, n: usize) -> String {
 // Agent output models
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct PriceOption {
-    pub channel: String,
-    pub store_name: String,
-    pub product_name: String,
-    pub price_krw: Option<i64>,
-    pub price_display: String,
-    pub distance_or_delivery: Option<String>,
-    pub url: Option<String>,
-    pub note: Option<String>,
+/// Phase 263: 가격 정보를 없앴다. 부족 재료의 가격 후보 칸(`nearby_mart_options`·
+/// `online_shopping_options`)은 예전 앱이 `List` 로 읽는 칸이라(값이 `null` 이면 읽기 실패) 키를 남기되,
+/// 값을 담을 자리가 없는 이 타입으로 바꿨다 — 언제나 빈 목록 `[]` 으로 직렬화한다. 모델·워커·예전에 저장된
+/// 행이 무엇을 주든 읽지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NoPriceOptions;
+
+impl Serialize for NoPriceOptions {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(std::iter::empty::<()>())
+    }
 }
 
-impl PriceOption {
-    pub fn from_value(v: &Value) -> VResult<Self> {
-        let o = Obj::new(v, "PriceOption")?;
-        Ok(PriceOption {
-            channel: prefixed(
-                "channel",
-                o.get("channel")
-                    .ok_or_else(|| "Field required".to_string())
-                    .and_then(|v| enum_value(v, &PRICE_CHANNELS)),
-            )?,
-            store_name: o.req_str("store_name", 1, 120)?,
-            product_name: o.req_str("product_name", 1, 200)?,
-            price_krw: o.opt_int("price_krw", Some(0), None)?,
-            price_display: o.req_str("price_display", 1, 100)?,
-            distance_or_delivery: o.opt_str("distance_or_delivery", 120)?,
-            url: o.opt_str("url", 500)?,
-            note: o.opt_str("note", 200)?,
-        })
+/// Phase 263: 가격 정보를 없앴다. 메뉴의 장보기 예상 비용 칸(`estimated_missing_cost_nearby_krw`·
+/// `estimated_missing_cost_online_krw`)은 예전 앱이 `Int?` 로 읽는 칸이라 키를 남기되 언제나 `null` 로
+/// 직렬화한다([`NoPriceOptions`] 와 같은 방식 — 값을 담을 자리가 없다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NoCost;
+
+impl Serialize for NoCost {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_none()
     }
 }
 
@@ -422,8 +391,10 @@ pub struct MissingIngredient {
     pub name: String,
     pub required_amount: String,
     pub category: String,
-    pub nearby_mart_options: Vec<PriceOption>,
-    pub online_shopping_options: Vec<PriceOption>,
+    /// Phase 263: 언제나 `[]` (가격 정보 삭제 — 예전 앱 호환용 키)
+    pub nearby_mart_options: NoPriceOptions,
+    /// Phase 263: 언제나 `[]`
+    pub online_shopping_options: NoPriceOptions,
 }
 
 impl MissingIngredient {
@@ -432,8 +403,8 @@ impl MissingIngredient {
             name: name.to_string(),
             required_amount: "1개".into(),
             category: "ETC".into(),
-            nearby_mart_options: vec![],
-            online_shopping_options: vec![],
+            nearby_mart_options: NoPriceOptions,
+            online_shopping_options: NoPriceOptions,
         }
     }
 
@@ -446,9 +417,9 @@ impl MissingIngredient {
                 None => "ETC".into(),
                 Some(v) => prefixed("category", enum_value(v, &ITEM_CATEGORIES))?,
             },
-            // Phase 223: 빈 가게 이름·가격 표시 후보는 목록에서만 뺀다(전체 실패 아님)
-            nearby_mart_options: o.price_options("nearby_mart_options")?,
-            online_shopping_options: o.price_options("online_shopping_options")?,
+            // Phase 263: 가격 후보는 읽지 않는다(예전 워커·예전 행에 어떤 값이 있어도 — 형식이 틀려도 실패 아님)
+            nearby_mart_options: NoPriceOptions,
+            online_shopping_options: NoPriceOptions,
         })
     }
 }
@@ -469,8 +440,10 @@ pub struct RecommendedMenu {
     pub pantry_seasonings: Vec<String>,
     pub available_ingredients: Vec<AvailableIngredient>,
     pub missing_ingredients: Vec<MissingIngredient>,
-    pub estimated_missing_cost_nearby_krw: Option<i64>,
-    pub estimated_missing_cost_online_krw: Option<i64>,
+    /// Phase 263: 언제나 `null` (가격 정보 삭제 — 예전 앱 호환용 키)
+    pub estimated_missing_cost_nearby_krw: NoCost,
+    /// Phase 263: 언제나 `null`
+    pub estimated_missing_cost_online_krw: NoCost,
     /// Phase 142: 서버가 계산한 임박(D≤3) 냉장고 재료 사용 수. LLM 스키마에는 없고(요구하지 않음),
     /// 검증을 거친 결과에만 채운다. 없으면 직렬화하지 않는다(이전 결과·LLM 원본).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -579,8 +552,8 @@ impl RecommendedMenu {
             pantry_seasonings: vec![],
             available_ingredients: vec![],
             missing_ingredients: vec![],
-            estimated_missing_cost_nearby_krw: None,
-            estimated_missing_cost_online_krw: None,
+            estimated_missing_cost_nearby_krw: NoCost,
+            estimated_missing_cost_online_krw: NoCost,
             expiring_used_count: None,
             reason_line: None,
             dish_type: None,
@@ -608,16 +581,9 @@ impl RecommendedMenu {
             available_ingredients: o
                 .list("available_ingredients", AvailableIngredient::from_value)?,
             missing_ingredients: o.list("missing_ingredients", MissingIngredient::from_value)?,
-            estimated_missing_cost_nearby_krw: o.opt_int(
-                "estimated_missing_cost_nearby_krw",
-                Some(0),
-                None,
-            )?,
-            estimated_missing_cost_online_krw: o.opt_int(
-                "estimated_missing_cost_online_krw",
-                Some(0),
-                None,
-            )?,
+            // Phase 263: 예상 비용은 읽지 않는다
+            estimated_missing_cost_nearby_krw: NoCost,
+            estimated_missing_cost_online_krw: NoCost,
             expiring_used_count: o.opt_int("expiring_used_count", Some(0), None)?,
             reason_line: clean_reason_line(o.get("reason_line")),
             dish_type: clean_dish_type(o.get("dish_type")),
@@ -968,7 +934,7 @@ pub struct UsageSummary {
     pub models_used: Vec<String>,
     pub breakdown: Vec<UsageBreakdownEntry>,
     /// Phase 148: Python 워커 결정 노드가 고른 실행 등급 `{tier, reason, decided_by, escalated_from?,
-    /// price_lookup}` (워커 결과일 때만, 저장 결과 메타데이터에서 읽음)
+    /// }` (워커 결과일 때만, 저장 결과 메타데이터에서 읽음. Phase 263: `price_lookup` 칸은 없앴다)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<Value>,
 }

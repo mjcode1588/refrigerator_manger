@@ -393,7 +393,6 @@ fn live_openai(s: &mut Settings) {
     s.ai_menu_pipeline = "fast".into();
     s.openai_api_key = "sk-test".into();
     s.gemini_api_key = String::new();
-    s.daiso_mcp_enabled = false;
     s.youtube_api_key = String::new();
 }
 

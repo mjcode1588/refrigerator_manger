@@ -21,7 +21,6 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
 from app.services import ingredient_match as im
@@ -56,21 +55,12 @@ def _row(
     }
 
 
-def _price(channel: str, krw: int) -> PriceOption:
-    return PriceOption(
-        channel=channel, store_name="가게", product_name="상품", price_krw=krw, price_display="원"
-    )
-
-
 def _missing(
     name: str, amount: str = "1개", nearby: int | None = None, online: int | None = None
 ) -> MissingIngredient:
-    return MissingIngredient(
-        name=name,
-        required_amount=amount,
-        nearby_mart_options=[_price("NEARBY_MART", nearby)] if nearby is not None else [],
-        online_shopping_options=[_price("ONLINE_SHOPPING", online)] if online is not None else [],
-    )
+    """Phase 263: 가격 정보를 없앴다 — 셋째·넷째 인자(예전의 마트·온라인 가격)는 쓰지 않는다."""
+    del nearby, online
+    return MissingIngredient(name=name, required_amount=amount)
 
 
 def _menu(title: str, **kwargs: Any) -> RecommendedMenu:
@@ -287,7 +277,7 @@ def test_build_context_rules_match_rust_wording() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_verify_remaps_only_confident_matches_and_recomputes_totals() -> None:
+def test_verify_remaps_only_confident_matches_without_totals() -> None:
     inv = [
         _row(1, "서울우유", 5),
         _row(2, "유정란 계란 15구", 9, quantity=2.0),
@@ -313,12 +303,16 @@ def test_verify_remaps_only_confident_matches_and_recomputes_totals() -> None:
     menu = cand["menu"]
     assert [m.name for m in menu.missing_ingredients] == ["우유", "계란"]
     assert [a.matched_item_id for a in menu.available_ingredients] == [3, 4]
-    assert menu.estimated_missing_cost_nearby_krw == 6_500
-    # Phase 152: 남은 재료에 가격이 있으면 남은 재료 최저가 합(온라인 2400 + 3500)
-    assert menu.estimated_missing_cost_online_krw == 5_900
+    # Phase 263: 가격 정보를 없앴다 — 합계를 다시 내지 않는다(언제나 None), 가격 후보도 없다
+    assert menu.estimated_missing_cost_nearby_krw is None
+    assert menu.estimated_missing_cost_online_krw is None
+    assert all(
+        m.nearby_mart_options == [] and m.online_shopping_options == []
+        for m in menu.missing_ingredients
+    )
 
 
-def test_verify_totals_floor_and_clear() -> None:
+def test_verify_moves_owned_items_and_reports_no_totals() -> None:
     inv = [_row(1, "대파", 4, unit="단"), _row(2, "두부", None, unit="모")]
     raw = MenuRecommendationAgentOutput(
         menus=[
@@ -336,7 +330,9 @@ def test_verify_totals_floor_and_clear() -> None:
         ]
     )
     first, second = mg.verify_candidates(raw, inv, selected_ids=[], fridge_only=False)
-    assert first["menu"].estimated_missing_cost_nearby_krw == 0
+    # Phase 263: 옮긴 뒤에도 합계는 없다
+    assert [m.name for m in first["menu"].missing_ingredients] == ["콩나물"]
+    assert first["menu"].estimated_missing_cost_nearby_krw is None
     assert first["menu"].estimated_missing_cost_online_krw is None
     assert second["menu"].missing_ingredients == []
     assert second["menu"].estimated_missing_cost_nearby_krw is None
@@ -581,7 +577,6 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(settings, "py_ai_worker_token", TOKEN)
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
     monkeypatch.setattr(settings, "ai_strict_free_tier_guard", True)
     captured: dict[str, Any] = {"outputs": [_shrimp_round(), _good_round()], "prompts": []}
 

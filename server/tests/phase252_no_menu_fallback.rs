@@ -485,7 +485,6 @@ fn live_settings(pipeline: &str) -> Arc<Settings> {
     s.openai_api_key = "sk-test".into();
     s.openai_fallback_models = String::new();
     s.gemini_api_key = String::new();
-    s.daiso_mcp_enabled = false;
     if pipeline == "deepagents" {
         s.py_ai_worker_url = "http://ai-worker.invalid:8100".into();
         s.py_ai_worker_token = "worker-secret".into();

@@ -28,7 +28,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--run-live-ai",
         action="store_true",
         default=False,
-        help="Run Tier 4 live_ai smoke tests against real OpenAI API and daiso-mcp.",
+        help="Run Tier 4 live_ai smoke tests against real OpenAI API.",
     )
 
 

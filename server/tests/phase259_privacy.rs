@@ -26,7 +26,6 @@ use fridge_server::services::media::{MEDIA_METADATA_ERROR_MESSAGE, resolve_media
 fn base(s: &mut Settings) {
     s.rate_limit_enabled = false;
     s.ai_menu_daily_limit_per_household = 20;
-    s.daiso_mcp_enabled = false;
 }
 
 fn live(s: &mut Settings) {
@@ -192,7 +191,6 @@ async fn request_with_coordinates_builds_the_same_prompts_on_fast_path() {
             live(s);
             s.ai_menu_pipeline = "fast".into();
             s.gemini_api_key = "gm-test".into();
-            s.daiso_mcp_enabled = true;
         })
         .await;
         let fakes = Fakes::new(model_output(), Some((900, 100, 1000)));

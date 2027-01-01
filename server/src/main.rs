@@ -99,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Phase 258: `fridge-server scrub-location-data [--apply]` — 옛 추천 기록에 남은 좌표를 지운다
+    // Phase 263: 저장된 동네·단골 마트 설정과 옛 추천 기록의 가격 정보·지역 이름도 지운다
     if command.as_deref() == Some("scrub-location-data") {
         let result = run_scrub_location_data(&database).await;
         database.close().await;
@@ -166,6 +167,7 @@ async fn run_reset_password(database: &Db) -> anyhow::Result<()> {
 }
 
 /// Phase 258: 위치 정보 정리 명령. `--apply` 가 없으면 세기만 하고 아무것도 바꾸지 않는다.
+/// Phase 263: 바꿀 것이 없어도 종료 코드는 0 이다(배포할 때마다 실행해도 된다). 출력에는 개수와 글자 수만 있다.
 async fn run_scrub_location_data(database: &Db) -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let apply = match args.as_slice() {

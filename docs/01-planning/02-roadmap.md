@@ -3131,12 +3131,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] 서버가 아직 보낼 수 있는 가격 칸은 어떤 꼴이 와도 읽히게만 두고(없어도 됨) 쓰지 않음.
 - [x] **테스트**: `testDebugUnitTest` 1364개(가격이 든 응답·빈 응답·칸이 없는 응답이 같은 화면을 그리고, 가격·매장 글자가 없음), `lintDebug`.
 
+### Phase 264: 가격 정보 제거(서버·워커), 저장된 위치·동네·가격 정보 삭제
+2027-01-01 사용자 결정("전부 지우도록") — 예전 기록의 좌표, 저장된 동네·단골 마트 값, 가격 정보를 모두 지움. 마이그레이션 없음(칸은 그대로, 값만).
+- [x] **가격 조사 중단**: Gemini 가격 검색, 워커의 편의점 상품 조회(MCP)와 가격 조사 노드·도구·하위 에이전트를 모두 제거. MCP 는 이제 아무도 부르지 않음(클라이언트 삭제). 추천 한 번에 fast 경로는 검색 1회, 워커는 MCP 최대 8회 + 검색 최대 1회가 줄어듦.
+- [x] **지시문·출력 형식에서 가격 제거**: 과제 문장·규칙·가격 참고 블록 삭제, 부족 재료는 이름·필요량·분류만. 모델 출력 형식이 작아짐(OpenAI 형식 8486 → 5763바이트). `DATA_ONLY_GUARD` 는 그대로 마지막.
+- [x] **응답 계약(구버전 앱 호환)**: 가격 후보 칸은 항상 `[]`, 예상 비용은 항상 `null`, 상태의 `daiso_mcp_enabled` 는 `false`. 예전 기록을 읽을 때도 같은 값. 옛 워커가 가격을 돌려줘도 서버가 버림.
+- [x] **환경 변수 제거**: `AI_PRICE_SEARCH_RESERVE`, `DAISO_MCP_ENABLED`, `DAISO_MCP_BASE_URL`, `DAISO_MCP_TIMEOUT_SECONDS`(운영 `.env` 에 남아 있어도 무시). 워커에 넘기는 키는 39개.
+- [x] **정리 명령 확장 `scrub-location-data`**: 가구의 `region_name`·`preferred_marts` → `NULL`, 추천 결과의 지역 → `대한민국`·가격 후보 → `[]`·예상 비용 → `null`, 요청 원문의 좌표·직접 적은 지역 → `null`, 추천 활동 기록의 지역. 출력은 개수·글자 수만(저장된 글은 싣지 않음). 바꿀 것이 없으면 조회 세 번으로 끝남.
+- [x] **배포 때 자동 실행**: 배포 워크플로가 상태 확인 뒤 미리보기를 돌리고, 바꿀 것이 있을 때만 DB 백업(`_prescrub`) 후 적용. 실패는 경고만(다음 배포에서 다시). 처리 중인 추천은 건너뛰고 다음 배포에서 정리.
+- [x] **구버전 앱의 `location-settings`**: 받아서 성공을 돌려주되 저장하지 않음. 가구 응답의 두 칸은 항상 `null`.
+- [x] **테스트**: 서버 SQLite 809·PostgreSQL 809, 워커 `pytest` 889개, 스크립트 135개. 공통 표 다시 생성(가격 관련만 바뀐 것을 확인).
+- 남음: JSON 으로 읽히지 않는 예전 행은 건드리지 않음(개수만 보고). 지난 백업(VM 14일)에는 지우기 전 값이 남음.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 264 구현** — 가격 조사·가격 칸 제거(서버·워커), 저장된 동네·단골 마트·좌표·가격 값을 지우는 정리 명령 확장과 배포 때 자동 실행. (`server/src/ai/agent.rs`, `schema.rs`, `admin_scrub.rs`, `routes/households.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `.github/workflows/deploy-server.yml`)
 - **2027-01-01**: **Phase 263 구현(Android)** — AI 추천의 가격 정보 제거(가격 묶음·최저가·예상 비용·장보기 메모의 가격). (`TodayMenuScreen.kt`, `TodayMenuLogic.kt`, `DomainModels.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase143Policies.kt`)
 - **2027-01-01**: **Phase 262 구현** — 동네 기능 제거(서버·워커): AI 경로가 동네·단골 마트를 읽지 않음, 지시문·검색·워커 요청에서 지역 제거, 주변 마트 조회 삭제, `resolved_region` 은 상수. (`server/src/ai/agent.rs`, `schema.rs`, `tools.rs`, `routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`)
 - **2027-01-01**: **Phase 261 구현(Android)** — 동네 기능 제거: 설정의 `동네 · 단골 마트`, 조건 창의 동네 입력, 추천 머리말의 지역 표시. (`FamilyAndSettingsScreen.kt`, `TodayMenuScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase261Policies.kt`)

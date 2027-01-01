@@ -23,7 +23,7 @@ from app.services.menu_agent import (
     build_menu_supervisor,
     generate_menu_recommendation,
 )
-from tests.ai.conftest import FakeDaisoMcpClient, FakeToolCallingChatModel
+from tests.ai.conftest import FakeToolCallingChatModel
 
 VID = "AbCdEfGhI_-"
 
@@ -110,7 +110,11 @@ def test_langgraph_load_inventory_splits_selected_and_verify_enforces_fridge_onl
     assert menu_agent.FRIDGE_ONLY_PROMPT_RULE_HEAD in prompt
     assert menu_agent.FRIDGE_ONLY_PROMPT_RULE_TAIL in prompt
     assert "선호 마트" not in prompt  # price comparison context removed
-    assert (menu_agent.CANDIDATE_TASK_SENTENCE in prompt) or ("가격 조사는 생략" in prompt)
+    # Phase 263: 할 일 문장에 가격 이야기가 없다
+    assert (menu_agent.CANDIDATE_TASK_SENTENCE in prompt) or (
+        menu_agent.TASK_SENTENCE_FRIDGE_ONLY in prompt
+    )
+    assert "가격" not in prompt
     assert prompt.endswith(f"- {menu_agent.DATA_ONLY_GUARD}")
 
     output: MenuRecommendationAgentOutput = final_state["agent_output"]
@@ -148,18 +152,17 @@ def test_langgraph_legacy_context_without_phase23_keys_still_works(
 
 
 # ---------------------------------------------------------------------------
-# Tier 2: DeepAgents assembly with price research disabled
+# Tier 2: DeepAgents assembly (Phase 263: 가격 조사 서브에이전트·도구가 없다)
 # ---------------------------------------------------------------------------
 
 
-def test_supervisor_without_price_research_omits_daiso_tools_and_price_subagent() -> None:
+@pytest.mark.parametrize("fridge_only", [False, True])
+def test_supervisor_has_only_the_recipe_subagent_and_no_price_tools(fridge_only: bool) -> None:
     fake_llm = FakeToolCallingChatModel()
-    fake_daiso = FakeDaisoMcpClient()
     supervisor = build_menu_supervisor(
         llm=fake_llm,
-        daiso_client=fake_daiso,
         include_web_search=False,
-        enable_price_research=False,
+        fridge_only=fridge_only,
     )
     supervisor.invoke(
         {"messages": [{"role": "user", "content": "테스트"}]},
@@ -168,31 +171,19 @@ def test_supervisor_without_price_research_omits_daiso_tools_and_price_subagent(
     tools = _bound_tool_names(fake_llm)
     assert "lookup_nearby_marts" not in tools
     assert "lookup_convenience_store_prices" not in tools
+    assert "google_price_search" not in tools
     assert "execute" not in tools
     assert "task" in tools
     assert "recipe_researcher" in tools["task"]
     assert "price_researcher" not in tools["task"]
-    assert fake_daiso.calls == []
-
-
-def test_supervisor_with_price_research_keeps_both_subagents() -> None:
-    fake_llm = FakeToolCallingChatModel()
-    supervisor = build_menu_supervisor(
-        llm=fake_llm,
-        daiso_client=FakeDaisoMcpClient(),
-        include_web_search=False,
-    )
-    supervisor.invoke(
-        {"messages": [{"role": "user", "content": "테스트"}]},
-        config={"recursion_limit": 5},
-    )
-    tools = _bound_tool_names(fake_llm)
-    # Phase 261: 주변 마트 도구는 없고, 편의점 상품 가격 도구만 남는다
-    assert "lookup_nearby_marts" not in tools
-    assert "lookup_convenience_store_prices" in tools
-    assert "주변" not in tools["task"] and "lookup_nearby_marts" not in tools["task"]
-    assert "price_researcher" in tools["task"]
-    assert "recipe_researcher" in tools["task"]
+    for word in ("가격", "시세", "마트", "편의점", "쇼핑"):
+        assert word not in tools["task"], word
+    # 총괄 에이전트의 시스템 프롬프트에도 가격 이야기가 없다
+    first_turn = " ".join(str(m.content) for m in fake_llm.seen_messages[0])
+    assert ("냉장고 재료 전용 모드" in first_turn) is fridge_only
+    for word in ("가격", "price_researcher", "nearby_mart_options", "online_shopping_options"):
+        assert word not in first_turn, word
+    assert first_turn.count(menu_agent.DATA_ONLY_GUARD) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -206,12 +197,10 @@ def test_deepagents_replay_fridge_only_end_to_end(
     fake_llm = FakeToolCallingChatModel(
         responses=[AIMessage(content=_fridge_only_output().model_dump_json())]
     )
-    fake_daiso = FakeDaisoMcpClient()
     supervisor = build_menu_supervisor(
         llm=fake_llm,
-        daiso_client=fake_daiso,
         include_web_search=False,
-        enable_price_research=False,
+        fridge_only=True,
     )
     compiled = build_menu_graph(supervisor, recursion_limit=10)
     request = MenuRecommendationRequest(fridge_only=True, selected_item_ids=[101, 102])
@@ -225,7 +214,6 @@ def test_deepagents_replay_fridge_only_end_to_end(
         }
     )
     output: MenuRecommendationAgentOutput = final_state["agent_output"]
-    assert fake_daiso.calls == []
     assert [m.title for m in output.menus] == ["김치 삼겹살 볶음"]
     assert output.menus[0].used_selected_items == ["돼지고기 앞다리살", "배추김치"]
     # The first model turn saw the fridge-only system prompt
@@ -262,7 +250,7 @@ def test_deepagents_path_no_fridge_menu_raises_422_without_fast_fallback(
     assert captured["request"].fridge_only is True
 
 
-def test_live_deepagent_builds_supervisor_without_price_research(
+def test_live_deepagent_builds_supervisor_without_price_arguments(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
@@ -290,8 +278,9 @@ def test_live_deepagent_builds_supervisor_without_price_research(
         ],
         request=MenuRecommendationRequest(fridge_only=True),
     )
-    assert captured["enable_price_research"] is False
-    assert captured["daiso_client"] is None
+    # Phase 263: 가격 조사 인자(`enable_price_research`·`daiso_client`·`price_search_tool`)가 없다
+    assert set(captured) == {"llm", "include_web_search", "recipe_search_tool", "fridge_only"}
+    assert captured["fridge_only"] is True
     assert output.fridge_only is True
     assert [m.title for m in output.menus] == ["김치 삼겹살 볶음"]
 
@@ -321,7 +310,6 @@ def fast_live(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(settings, "ai_menu_pipeline", "fast")
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "openai_fallback_models", "gpt-4.1-mini")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", True)
     state: dict[str, Any] = {"llm_calls": [], "mart_calls": [], "output": None}
 
     def fake_invoke(
@@ -330,13 +318,9 @@ def fast_live(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["llm_calls"].append((model_name, system_prompt, user_prompt))
         return state["output"]
 
-    # Phase 261: 빠른 추천은 daiso-mcp 를 어떤 도구로도 부르지 않는다(주변 마트 조회 단계 삭제)
-    def fake_mcp(self: Any, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        state["mart_calls"].append((tool_name, arguments))
-        return {"ok": True, "fallback": False, "data": [{"name": "이마트 역삼점"}]}
-
+    # Phase 263: daiso-mcp 클라이언트가 없다(부를 것이 없으므로 `mart_calls` 는 언제나 비어 있다)
     monkeypatch.setattr(menu_agent, "_invoke_structured_model", fake_invoke)
-    monkeypatch.setattr(menu_agent.DaisoMcpClient, "_call_mcp_tool", fake_mcp)
+    assert not hasattr(menu_agent, "DaisoMcpClient")
     return state
 
 
@@ -381,7 +365,10 @@ def test_fast_pipeline_default_no_longer_prefetches_marts(fast_live: dict[str, A
     assert fast_live["mart_calls"] == []
     assert not any("주변 마트" in s for s in stages)
     _, system_prompt, user_prompt = fast_live["llm_calls"][0]
-    assert "online_shopping_options" in system_prompt
+    # Phase 263: 가격을 채우라는 규칙이 없다
+    for gone in ("online_shopping_options", "nearby_mart_options", "가격", "시세"):
+        assert gone not in system_prompt, gone
+        assert gone not in user_prompt, gone
     assert user_prompt.startswith("요청 조건: ")
     for text in (system_prompt, user_prompt):
         for word in (

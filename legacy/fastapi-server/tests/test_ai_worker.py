@@ -38,7 +38,6 @@ from app.services.ai_quota import (
     deadline_call_timeout,
     period_bounds,
 )
-from app.services.daiso_mcp_client import DaisoMcpClient
 from app.services.gemini_client import GeminiClient, GeminiError, GeminiResult
 from app.worker import (
     REQUEST_ID_HEADER,
@@ -129,7 +128,7 @@ class _Supervisor:
 
 def _pinned_deep_route(*_a: Any, **_k: Any) -> menu_graph.Route:
     return menu_graph.Route(
-        menu_graph.TIER_DEEP, "테스트 고정", price_research=True, allowed=(menu_graph.TIER_DEEP,)
+        menu_graph.TIER_DEEP, "테스트 고정", allowed=(menu_graph.TIER_DEEP,)
     )
 
 
@@ -139,7 +138,6 @@ def worker_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(settings, "py_ai_worker_token", TOKEN)
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
     monkeypatch.setattr(settings, "ai_strict_free_tier_guard", True)
     monkeypatch.setattr(settings, "ai_menu_youtube_verify_enabled", True)
     captured: dict[str, Any] = {"action": None}
@@ -270,9 +268,8 @@ def test_success_returns_output_usage_and_synthesis_model(
     body = res.json()
     # Phase 241: 실행 요약 `trace`(수치만, 선택 항목)가 응답에 더해졌다
     assert set(body) == {"output", "synthesis_model", "usage", "notices", "route", "trace"}
-    assert body["route"] == {
-        "tier": "deep", "reason": "테스트 고정", "decided_by": "rules", "price_lookup": "none"
-    }
+    # Phase 263: `route` 에 가격 조사 상태(`price_lookup`)가 없다
+    assert body["route"] == {"tier": "deep", "reason": "테스트 고정", "decided_by": "rules"}
     assert body["synthesis_model"] == settings.openai_bulk_model
     assert body["notices"] == []
     output = MenuRecommendationAgentOutput.model_validate(body["output"])
@@ -294,9 +291,10 @@ def test_success_returns_output_usage_and_synthesis_model(
         }
     ]
     assert worker_env["include_web_search"] is False  # strict
-    # Phase 148: deep 도 가격 조사는 미리 하지 않는다(price_lookup 노드가 나중에)
-    assert worker_env["daiso_client"] is None
-    assert worker_env["enable_price_research"] is False
+    # Phase 263: 가격 조사 인자가 없다
+    assert "daiso_client" not in worker_env
+    assert "enable_price_research" not in worker_env
+    assert "price_search_tool" not in worker_env
     assert worker_env["fridge_only"] is False
     assert "37.55" not in worker_env["prompt"]  # privacy-safe prompt
 
@@ -338,7 +336,7 @@ def test_gemini_bucket_cannot_run_supervisor(
     assert "llm" not in worker_env
 
 
-def test_fridge_only_skips_price_research(
+def test_fridge_only_builds_the_fridge_only_supervisor(
     worker_client: TestClient, worker_env: dict[str, Any]
 ) -> None:
     res = worker_client.post(
@@ -347,8 +345,8 @@ def test_fridge_only_skips_price_research(
         headers=HEADERS,
     )
     assert res.status_code == 200, res.text
-    assert worker_env["enable_price_research"] is False
-    assert worker_env["daiso_client"] is None
+    assert worker_env["fridge_only"] is True
+    assert "enable_price_research" not in worker_env
     assert res.json()["output"]["fridge_only"] is True
 
 
@@ -777,75 +775,50 @@ def test_gemini_deadline_already_passed_makes_no_request() -> None:
     assert not issubclass(WorkerDeadlineExceeded, GeminiError)
 
 
-def test_daiso_timeout_is_bounded_by_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    import app.services.daiso_mcp_client as daiso_module
-
-    seen: list[float] = []
-
-    class _Client:
-        def __init__(self, *, timeout: float) -> None:
-            seen.append(timeout)
-
-        def __enter__(self) -> _Client:
-            raise RuntimeError("offline")
-
-        def __exit__(self, *_a: Any) -> None:
-            return None
-
-    monkeypatch.setattr(daiso_module.httpx, "Client", _Client)
-    ctx = AiUsageContext(store=MemoryUsageStore())
-    ctx.deadline = time.monotonic() + 3
-    client = DaisoMcpClient(timeout_seconds=5.0, enabled=True, deadline=ctx)
-    result = client.search_convenience_store_products("두부")
-    assert result["fallback"] is True
-    assert 0 < seen[0] <= 3 - DEADLINE_CALL_BUFFER_SECONDS
-
-    ctx.deadline = time.monotonic() - 0.01
-    with pytest.raises(WorkerDeadlineExceeded):
-        client.search_convenience_store_products("두부")
-    assert len(seen) == 1  # 마감 뒤에는 요청을 보내지 않는다
-
-    # 마감이 없으면 설정값 그대로
-    DaisoMcpClient(timeout_seconds=5.0, enabled=True).search_convenience_store_products("두부")
-    assert seen[-1] == 5.0
-
-
-def test_worker_passes_deadline_to_daiso_client(
+def test_worker_run_never_looks_up_prices(
     worker_client: TestClient, worker_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Phase 148: 다이소는 가격 조사 노드(price_lookup)에서만 쓰고, 그 클라이언트도 워커 마감을
-    받는다."""
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", True)
-    made: list[DaisoMcpClient] = []
+    """Phase 263: 가격 정보를 없앴다 — 부족 재료가 있어도 가격 조사 단계가 없다(daiso-mcp
+    클라이언트도 Gemini 가격 검색도 없다). 응답의 `route` 에 `price_lookup` 이 없고, 결과의 가격
+    칸은 빈 목록·null."""
+    assert not hasattr(menu_agent, "DaisoMcpClient")
+    assert not hasattr(menu_agent, "lookup_missing_prices")
+    monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
+    searches: list[str] = []
 
-    class _Daiso(DaisoMcpClient):
-        def __init__(self, *a: Any, **k: Any) -> None:
-            super().__init__(*a, **k)
-            made.append(self)
+    def no_search(*_a: Any, **_k: Any) -> Any:
+        searches.append("called")
+        raise AssertionError("no grounded search may run for prices")
 
-        def search_convenience_store_products(self, ingredient: str, service: str = "gs25"):
-            return {"ok": True, "fallback": False, "data": {"products": []}}
-
-    monkeypatch.setattr(menu_agent, "DaisoMcpClient", _Daiso)
+    monkeypatch.setattr(menu_agent, "grounded_research", no_search)
 
     output = _agent_output()
     output.menus[0].missing_ingredients = [MissingIngredient(name="두부")]
 
-    class _Sup(_Supervisor):
-        def invoke(self, payload: dict[str, Any], config: Any = None) -> Any:
-            super().invoke(payload, config)
-            return {"structured_response": output}
+    def build(**kwargs: Any) -> Any:
+        worker_env.update(kwargs)
 
-    def build(**kw: Any) -> Any:
-        worker_env.update(kw)
-        return _Sup(worker_env)
+        class _Sup:
+            def invoke(self, payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+                return {"structured_response": output}
+
+        return _Sup()
 
     monkeypatch.setattr(menu_agent, "build_menu_supervisor", build)
     res = worker_client.post(WORKER_PATH, json=_payload(deadline_seconds=30), headers=HEADERS)
     assert res.status_code == 200, res.text
-    assert worker_env["daiso_client"] is None  # 감독 에이전트에는 다이소 도구 없음
-    assert len(made) == 1 and made[0].deadline is not None
-    assert res.json()["route"]["price_lookup"] == "done"
+    body = res.json()
+    assert searches == []
+    assert "daiso_client" not in worker_env and "enable_price_research" not in worker_env
+    assert "price_lookup" not in body["route"]
+    assert "price_lookup" not in (body.get("trace") or {})
+    menu = body["output"]["menus"][0]
+    assert [m["name"] for m in menu["missing_ingredients"]] == ["두부"]
+    assert menu["missing_ingredients"][0]["nearby_mart_options"] == []
+    assert menu["missing_ingredients"][0]["online_shopping_options"] == []
+    assert menu["estimated_missing_cost_nearby_krw"] is None
+    assert menu["estimated_missing_cost_online_krw"] is None
+    assert all(u["task_role"] != "PRICE_RESEARCH" for u in body["usage"])
 
 
 def test_busy_worker_returns_503_worker_busy(
@@ -1009,7 +982,8 @@ def test_worker_module_configures_logging() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Phase 124: daiso total time/size limit, per-run LLM call cap, default deadline,
+# Phase 124: per-run LLM call cap, default deadline,
+# (Phase 263: daiso-mcp 클라이언트를 지워 그 시간·크기 제한 테스트도 없앴다)
 # failure logs without tracebacks, client disconnect while reading the body
 # ---------------------------------------------------------------------------
 
@@ -1029,69 +1003,6 @@ class _TrickleStream(httpx.SyncByteStream):
                 time.sleep(self.delay)
             self.sent += 1
             yield b" " * self.size
-
-
-def _daiso_with_stream(
-    stream: _TrickleStream, *, timeout_seconds: float = 5.0, deadline: Any = None
-) -> DaisoMcpClient:
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, headers={"content-type": "application/json"}, stream=stream)
-
-    return DaisoMcpClient(
-        timeout_seconds=timeout_seconds,
-        enabled=True,
-        deadline=deadline,
-        transport=httpx.MockTransport(handler),
-    )
-
-
-def test_daiso_response_over_size_limit_falls_back_without_reading_all() -> None:
-    from app.services.daiso_mcp_client import MAX_RESPONSE_BYTES
-
-    assert MAX_RESPONSE_BYTES == 256 * 1024
-    stream = _TrickleStream(count=100, size=16 * 1024)  # 1.6MB
-    result = _daiso_with_stream(stream).search_convenience_store_products("두부")
-    assert result["ok"] is False
-    assert result["fallback"] is True
-    assert result["data"] == []
-    assert "exceeded" in result["reason"]
-    # 상한(256KB)을 넘는 순간 멈춘다 — 본문 전체를 읽지 않음
-    assert stream.sent <= MAX_RESPONSE_BYTES // (16 * 1024) + 1
-
-
-def test_daiso_trickling_response_stops_at_total_timeout() -> None:
-    stream = _TrickleStream(count=50, size=10, delay=0.05)  # 약 2.5초 동안 조금씩
-    started = time.monotonic()
-    client = _daiso_with_stream(stream, timeout_seconds=0.3)
-    result = client.search_convenience_store_products("두부")
-    elapsed = time.monotonic() - started
-    assert result["fallback"] is True
-    assert "total timeout" in result["reason"]
-    assert elapsed < 1.5
-    assert stream.sent < 50
-
-
-def test_daiso_total_timeout_is_capped_by_worker_deadline() -> None:
-    ctx = AiUsageContext(store=MemoryUsageStore())
-    # 남은 2초 - 여유 1.5초 → 이 호출의 전체 제한은 0.5초(설정값 5초보다 짧음)
-    ctx.deadline = time.monotonic() + 2.0
-    stream = _TrickleStream(count=60, size=10, delay=0.05)
-    started = time.monotonic()
-    client = _daiso_with_stream(stream, timeout_seconds=5.0, deadline=ctx)
-    result = client.search_convenience_store_products("두부")
-    assert result["fallback"] is True
-    assert time.monotonic() - started < 1.5
-
-
-def test_daiso_small_streamed_response_is_parsed() -> None:
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"result": {"products": ["두부"]}})
-
-    client = DaisoMcpClient(
-        timeout_seconds=2.0, enabled=True, transport=httpx.MockTransport(handler)
-    )
-    result = client.search_convenience_store_products("두부")
-    assert result == {"ok": True, "fallback": False, "data": {"products": ["두부"]}}
 
 
 def test_callback_stops_after_max_llm_calls_per_run() -> None:

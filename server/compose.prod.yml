@@ -147,9 +147,7 @@ services:
       AI_CATALOG_CHOICE_ENABLED: "${AI_CATALOG_CHOICE_ENABLED-true}"
       YOUTUBE_API_KEY: "${YOUTUBE_API_KEY-}"
       YOUTUBE_TIMEOUT_SECONDS: "${YOUTUBE_TIMEOUT_SECONDS-3.0}"
-      DAISO_MCP_ENABLED: "${DAISO_MCP_ENABLED-true}"
-      DAISO_MCP_BASE_URL: "${DAISO_MCP_BASE_URL-https://mcp.aka.page}"
-      DAISO_MCP_TIMEOUT_SECONDS: "${DAISO_MCP_TIMEOUT_SECONDS-5.0}"
+      # Phase 263: 가격 정보를 없앴다 — daiso-mcp 설정(DAISO_MCP_*)은 워커가 읽지 않아 넘기지 않는다
     # Phase 106: 메모리가 모자라면 커널이 워커를 먼저 정리하도록 (postgres -900 과 반대 방향)
     oom_score_adj: 500
     # 포트 미공개: Compose 내부 네트워크 전용 (api 가 PY_AI_WORKER_URL=http://ai-worker:8100 으로 호출)

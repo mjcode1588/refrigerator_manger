@@ -61,7 +61,6 @@ def _fast_prompt(case: dict[str, Any], catalog_choice: bool) -> str:
         selected=case["selected"],
         other=case["other"],
         recipe_research=case["recipe_research"],
-        price_research=case["price_research"],
         candidates=case["candidates"],
         context_rules=case["context_rules"],
         research_from_candidates=case["research_from_candidates"],
@@ -222,7 +221,8 @@ def test_openai_schema_with_twelve_candidates_is_a_valid_strict_schema() -> None
     assert fmt["json_schema"]["strict"] is True
     assert fmt["json_schema"]["name"] == "MenuRecommendationAgentOutput"
     schema = fmt["json_schema"]["schema"]
-    assert _assert_strict(schema) == 5  # 최상위 + 메뉴 + 보유 재료 + 부족 재료 + 가격
+    # Phase 263: 가격 후보 객체가 형식에서 빠졌다
+    assert _assert_strict(schema) == 4  # 최상위 + 메뉴 + 보유 재료 + 부족 재료
     menu = schema["$defs"]["RecommendedMenu"]
     assert list(menu["properties"])[:2] == [FIELD, "title"]
     assert menu["required"][0] == FIELD
@@ -399,7 +399,12 @@ def test_server_owned_fields_are_not_in_the_llm_schemas() -> None:
             assert word not in dumped, (label, word)
     assert "\n" not in CASES["schema_description"] and len(CASES["schema_description"]) < 60
     assert strict["required"] == ["fallback_notice", "menus"]
-    assert _assert_strict(strict) == 5
+    assert _assert_strict(strict) == 4
+    # Phase 263: 가격 칸은 어느 형식에도 없다(모델에게 묻지 않는다)
+    for gone in ("nearby_mart_options", "online_shopping_options", "estimated_missing_cost",
+                 "PriceOption", "price_krw"):
+        for schema in (strict, raw, gemini):
+            assert gone not in json.dumps(schema), gone
     # 모델 자체에는 칸이 그대로 있다(값을 받고, 저장하고, Rust 에 보낸다)
     for name in removed["top"]:
         assert name in MenuRecommendationAgentOutput.model_fields
@@ -591,7 +596,6 @@ def _worker(
     monkeypatch.setattr(settings, "py_ai_worker_token", TOKEN)
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
     calls = _Calls()
 
     def fake(
@@ -615,7 +619,7 @@ def _worker(
     monkeypatch.setattr(
         mg,
         "decide_route",
-        lambda *_a, **_k: mg.Route(tier, "테스트 고정", price_research=False, allowed=(tier,)),
+        lambda *_a, **_k: mg.Route(tier, "테스트 고정", allowed=(tier,)),
     )
     with TestClient(create_app()) as client:
         res = client.post(WORKER_PATH, json=_worker_body(inventory), headers={TOKEN_HEADER: TOKEN})

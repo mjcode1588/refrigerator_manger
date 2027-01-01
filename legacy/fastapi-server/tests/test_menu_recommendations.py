@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,10 +9,8 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
-from app.services.daiso_mcp_client import DaisoMcpClient
 from app.services.menu_agent import sanitize_url, verify_and_match_output
 
 
@@ -109,20 +106,15 @@ def test_menu_recommendation_end_to_end_and_shopping_integration(
     assert pork["id"] in matched_ids
     assert kimchi["id"] in matched_ids
 
-    # Verify both nearby mart/convenience store AND online shopping options exist
+    # Phase 263: 가격 정보를 없앴다 — 부족 재료는 이름·필요량·분류만 있고, 예전 앱이 읽는 가격 칸은
+    # 키만 남는다(빈 목록·null)
     missing = menu["missing_ingredients"]
     assert len(missing) >= 1
-    assert any(
-        opt["channel"] == "NEARBY_MART" for opt in missing[0]["nearby_mart_options"]
+    assert all(
+        m["nearby_mart_options"] == [] and m["online_shopping_options"] == [] for m in missing
     )
-    assert any(
-        opt["channel"] == "CONVENIENCE_STORE" for opt in missing[0]["nearby_mart_options"]
-    )
-    assert any(
-        opt["channel"] == "ONLINE_SHOPPING" for opt in missing[0]["online_shopping_options"]
-    )
-    assert menu["estimated_missing_cost_nearby_krw"] is not None
-    assert menu["estimated_missing_cost_online_krw"] is not None
+    assert menu["estimated_missing_cost_nearby_krw"] is None
+    assert menu["estimated_missing_cost_online_krw"] is None
 
     # 4. List & retrieve history
     history = client.get(
@@ -203,25 +195,16 @@ def test_url_sanitization_and_inventory_rematching() -> None:
                         name="당근",
                         required_amount="1/3개",
                         category=ItemCategory.FRESH,
+                        # Phase 263: 예전 모양의 가격 후보를 실어도 읽지 않는다
                         nearby_mart_options=[
-                            PriceOption(
-                                channel="NEARBY_MART",
-                                store_name="이마트",
-                                product_name="당근 1봉",
-                                price_krw=2500,
-                                price_display="2,500원",
-                                url="javascript:bad()",
-                            )
-                        ],
-                        online_shopping_options=[
-                            PriceOption(
-                                channel="ONLINE_SHOPPING",
-                                store_name="쿠팡",
-                                product_name="당근 500g",
-                                price_krw=2100,
-                                price_display="2,100원",
-                                url="https://www.coupang.com/np/search?q=carrot",
-                            )
+                            {
+                                "channel": "NEARBY_MART",
+                                "store_name": "이마트",
+                                "product_name": "당근 1봉",
+                                "price_krw": 2500,
+                                "price_display": "2,500원",
+                                "url": "javascript:bad()",
+                            }
                         ],
                     )
                 ],
@@ -244,31 +227,14 @@ def test_url_sanitization_and_inventory_rematching() -> None:
     assert menu.recipe_url is None
     assert menu.available_ingredients[0].matched_item_id == 77
     assert menu.available_ingredients[0].fridge_quantity == 10.0
-    assert menu.missing_ingredients[0].nearby_mart_options[0].url is None
-    assert (
-        menu.missing_ingredients[0].online_shopping_options[0].url
-        == "https://www.coupang.com/np/search?q=carrot"
-    )
-    assert menu.estimated_missing_cost_nearby_krw == 2500
-    assert menu.estimated_missing_cost_online_krw == 2100
+    assert menu.missing_ingredients[0].name == "당근"
+    assert menu.missing_ingredients[0].nearby_mart_options == []
+    assert menu.missing_ingredients[0].online_shopping_options == []
+    assert menu.estimated_missing_cost_nearby_krw is None
+    assert menu.estimated_missing_cost_online_krw is None
 
 
-def test_daiso_mcp_client_graceful_fallback_on_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def _raise_timeout(*args, **kwargs):
-        raise httpx.TimeoutException("timed out")
-
-    monkeypatch.setattr(httpx.Client, "post", _raise_timeout)
-    client = DaisoMcpClient(base_url="https://mcp.aka.page", timeout_seconds=1.0, enabled=True)
-    result = client.search_convenience_store_products("두부")
-    assert result["ok"] is False
-    assert result["fallback"] is True
-
-    disabled = DaisoMcpClient(enabled=False)
-    res_disabled = disabled.search_convenience_store_products("두부")
-    assert res_disabled["ok"] is False
-    assert res_disabled["reason"] == "daiso_mcp_disabled"
+# Phase 263: 가격 정보를 없앴다 — daiso-mcp 클라이언트를 지워 그 시간 초과 테스트도 없앴다.
 
 
 def test_menu_recommendation_rate_limit(

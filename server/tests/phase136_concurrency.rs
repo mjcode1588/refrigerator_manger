@@ -314,68 +314,38 @@ async fn finished_item_rejects_quantity_and_expiry() {
     assert_eq!(v["status"], "CONSUMED");
 }
 
-/// `partial: true` 면 보낸 칸만 바꾸고(빠진·null 칸은 그대로, 빈 값은 지움), 없으면 이전처럼 두 칸을 함께 덮는다.
+/// Phase 263: 동네·단골 마트 설정을 지웠다 — 예전 앱이 어떤 모양(`partial` 유무, 한 칸만, 빈 값)으로 보내도
+/// 성공(200)하고 아무것도 저장하지 않는다. (Phase 136 의 부분 수정 규칙은 저장할 값이 없어 의미가 없다.)
 #[tokio::test]
-async fn location_settings_partial_update() {
+async fn location_settings_store_nothing_in_any_shape() {
     let app = TestApp::new().await;
     let (t, hh) = app.seed_owner_household().await;
     let t = t.as_str();
     let url = format!("/api/v1/households/{hh}/location-settings");
-    let r = app
-        .patch(
-            &url,
-            Some(t),
-            json!({"region_name": "서울 마포구", "preferred_marts": "이마트"}),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
-
-    // 다른 가족이 마트만 바꿈 → 지역은 그대로
-    let r = app
-        .patch(
-            &url,
-            Some(t),
-            json!({"partial": true, "preferred_marts": "쿠팡"}),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(r.json()["region_name"], "서울 마포구");
-    assert_eq!(r.json()["preferred_marts"], "쿠팡");
-
-    // 지역만 바꾸고 마트는 null(그대로)
-    let r = app
-        .patch(
-            &url,
-            Some(t),
-            json!({"partial": true, "region_name": " 부산 해운대구 ", "preferred_marts": null}),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(r.json()["region_name"], "부산 해운대구");
-    assert_eq!(r.json()["preferred_marts"], "쿠팡");
-
-    // 빈 값은 지움
-    let r = app
-        .patch(
-            &url,
-            Some(t),
-            json!({"partial": true, "preferred_marts": ""}),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(r.json()["region_name"], "부산 해운대구");
-    assert_eq!(r.json()["preferred_marts"], Value::Null);
-
-    // 아무 칸도 없으면 바뀌지 않음
-    let r = app.patch(&url, Some(t), json!({"partial": true})).await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(r.json()["region_name"], "부산 해운대구");
-
-    // 구버전 앱(partial 없음): 두 칸을 함께 덮고 빠진 칸은 지운다
-    let r = app
-        .patch(&url, Some(t), json!({"preferred_marts": "홈플러스"}))
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(r.json()["region_name"], Value::Null);
-    assert_eq!(r.json()["preferred_marts"], "홈플러스");
+    for body in [
+        json!({"region_name": "서울 마포구", "preferred_marts": "이마트"}),
+        json!({"partial": true, "preferred_marts": "쿠팡"}),
+        json!({"partial": true, "region_name": " 부산 해운대구 ", "preferred_marts": null}),
+        json!({"partial": true, "preferred_marts": ""}),
+        json!({"partial": true}),
+        json!({"preferred_marts": "홈플러스"}),
+        json!({}),
+    ] {
+        let r = app.patch(&url, Some(t), body.clone()).await;
+        assert_eq!(r.status, 200, "{body}: {}", r.text());
+        assert_eq!(r.json()["id"], hh, "{body}");
+        assert_eq!(r.json()["region_name"], Value::Null, "{body}");
+        assert_eq!(r.json()["preferred_marts"], Value::Null, "{body}");
+        let mut tx = app.state.db.begin().await.unwrap();
+        let row = tx
+            .fetch_one(
+                "SELECT region_name, preferred_marts FROM households WHERE id = $1",
+                fridge_server::params![hh],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(row.get::<Option<String>>("region_name").unwrap(), None);
+        assert_eq!(row.get::<Option<String>>("preferred_marts").unwrap(), None);
+    }
 }

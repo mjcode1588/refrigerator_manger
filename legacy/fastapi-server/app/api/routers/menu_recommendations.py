@@ -357,7 +357,8 @@ def get_ai_menu_status(
         openai_model=settings.openai_bulk_model,
         fallback_models=effective_openai_fallback_models(),
         api_key_configured=bool(settings.openai_api_key.strip()),
-        daiso_mcp_enabled=settings.daiso_mcp_enabled,
+        # Phase 263: 가격 정보를 없앴다 — daiso-mcp 를 쓰지 않는다(예전 앱이 읽는 칸이라 False)
+        daiso_mcp_enabled=False,
         daily_limit=daily_limit,
         used_today=used_today,
         remaining_today=remaining_today,

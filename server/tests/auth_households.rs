@@ -689,8 +689,9 @@ async fn household_update_and_location_settings() {
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
     let b = r.json();
-    assert_eq!(b["region_name"], "서울 강남구 역삼동");
-    assert_eq!(b["preferred_marts"], "이마트,홈플러스,쿠팡");
+    // Phase 263: 예전 앱의 설정 저장은 성공하지만 아무것도 저장하지 않는다(두 칸은 언제나 null)
+    assert_eq!(b["region_name"], Value::Null);
+    assert_eq!(b["preferred_marts"], Value::Null);
     assert_eq!(b["role"], "MEMBER");
     assert_eq!(b["name"], "새집");
 

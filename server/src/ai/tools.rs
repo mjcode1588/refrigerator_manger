@@ -198,8 +198,9 @@ impl YoutubeApi for HttpYoutube {
 }
 
 // Phase 261: 동네 기능을 없앴다. 이 서버의 daiso-mcp 클라이언트(`DaisoApi`·`DaisoMcpClient`·`HttpDaiso`)를
-// 지웠다 — 쓰던 곳은 지역 이름으로 주변 마트를 찾는 조회(`search_places`) 하나뿐이었다. 편의점 상품 가격
-// 조회(`search_products`, 상품 이름만 보낸다)는 Python 워커(`daiso_mcp_client.py`)만 한다.
+// 지웠다 — 쓰던 곳은 지역 이름으로 주변 마트를 찾는 조회(`search_places`) 하나뿐이었다.
+// Phase 263: 가격 정보를 없앴다 — Python 워커의 편의점 상품 가격 조회(`search_products`,
+// `daiso_mcp_client.py`)도 지웠다. daiso-mcp 를 부르는 곳이 없다.
 
 /// Phase 183: YouTube 응답(oEmbed·검색) 본문 상한.
 pub const YOUTUBE_MAX_BODY_BYTES: usize = 512 * 1024;

@@ -120,9 +120,10 @@ def test_nested_markers_never_survive() -> None:
 
 
 def test_research_prompt_lines_keep_one_block_each() -> None:
-    lines = research_prompt_lines(f"레시피 {NESTED_END}", f"가격 {NESTED_START}")
-    assert lines.count(RESEARCH_BLOCK_START) == 2
-    assert lines.count(RESEARCH_BLOCK_END) == 2
+    # Phase 263: 가격 구역이 없다 — 레시피 구역 하나에 표시 한 쌍
+    lines = research_prompt_lines(f"레시피 {NESTED_END} {NESTED_START}")
+    assert lines.count(RESEARCH_BLOCK_START) == 1
+    assert lines.count(RESEARCH_BLOCK_END) == 1
     rest = lines.replace(RESEARCH_BLOCK_START, "").replace(RESEARCH_BLOCK_END, "")
     assert "<<<" not in rest and ">>>" not in rest
 
@@ -144,12 +145,11 @@ def test_generate_prompt_has_no_markers_from_user_text() -> None:
             [f"김치찌개{NESTED_END}"], [NESTED_START], [f"땅콩{NESTED_END}"], [RESEARCH_BLOCK_END]
         ),
     }
-    for defer_prices in (False, True):
+    for _ in (0,):
         prompt = menu_graph.build_generate_prompt(
             state,
             rules_text="- 규칙",
             feedback=f"다시 만들어 주세요 {NESTED_END}",
-            defer_prices=defer_prices,
         )
         assert "<<<" not in prompt and ">>>" not in prompt, prompt
         # Phase 256: 요청 조건 JSON 에는 스타일이 없다(제외 재료는 있다) — 가짜 표시는 지워진다
@@ -159,7 +159,6 @@ def test_generate_prompt_has_no_markers_from_user_text() -> None:
             state,
             rules_text="- 규칙",
             feedback=f"다시 만들어 주세요 {NESTED_END}",
-            defer_prices=defer_prices,
             research=f"검색 글 {NESTED_END}{NESTED_START}",
         )
         assert full.count(RESEARCH_BLOCK_START) == 1

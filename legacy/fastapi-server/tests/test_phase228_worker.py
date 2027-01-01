@@ -13,7 +13,6 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
 from app.services import ingredient_match as im
@@ -24,7 +23,7 @@ from app.services.menu_agent import (
     GROUNDED_SYSTEM_PROMPT,
     RESEARCH_BLOCK_END,
     RESEARCH_BLOCK_START,
-    TIER_SYSTEM_PROMPT_DEFERRED,
+    TIER_SYSTEM_PROMPT,
     _phase23_prompt_rules,
     extract_youtube_video_id,
     fast_system_prompt,
@@ -57,18 +56,9 @@ def _owned(name: str, item_id: int | None, amount: str) -> AvailableIngredient:
 
 
 def _priced(name: str, krw: int) -> MissingIngredient:
-    return MissingIngredient(
-        name=name,
-        nearby_mart_options=[
-            PriceOption(
-                channel="NEARBY_MART",
-                store_name="가게",
-                product_name="상품",
-                price_krw=krw,
-                price_display=f"{krw}원",
-            )
-        ],
-    )
+    """Phase 263: 가격 정보를 없앴다 — 둘째 인자(예전의 가격)는 쓰지 않는다."""
+    del krw
+    return MissingIngredient(name=name)
 
 
 def _verify(
@@ -128,17 +118,14 @@ def test_unmatched_non_staple_moves_to_missing() -> None:
     pork = menu.missing_ingredients[1]
     assert pork.required_amount == "200g"
     assert pork.category.value == "ETC"
-    # Phase 230: 옮긴 재료는 가격 없이 쇼핑 검색 링크 하나를 갖는다
-    assert pork.nearby_mart_options == []
-    assert [o.price_krw for o in pork.online_shopping_options] == [None]
+    # Phase 263: 옮긴 재료에도 쇼핑 검색 링크를 넣지 않는다(가격 칸은 모두 비어 있다)
+    assert pork.nearby_mart_options == [] and pork.online_shopping_options == []
     # 필요량이 비어 있으면 부족 재료 기본값
     assert menu.missing_ingredients[2].required_amount == "1개"
-    # 옮긴 재료에는 가격이 없어 합계는 그대로
-    assert menu.estimated_missing_cost_nearby_krw == 1500
+    # Phase 263: 합계도 가격 조사도 없다
+    assert menu.estimated_missing_cost_nearby_krw is None
     assert menu.estimated_missing_cost_online_krw is None
-    # Phase 230: 옮긴 재료만으로는 가격 조사를 하지 않고, 하기로 한 조사에는 함께 묻는다
-    assert mg.missing_price_names([menu]) == []
-    assert mg.missing_price_names([menu], with_moved=True) == ["돼지고기", "대파"]
+    assert not hasattr(mg, "missing_price_names")
 
 
 def test_unmatched_already_in_missing_is_not_duplicated() -> None:
@@ -156,8 +143,8 @@ def test_unmatched_already_in_missing_is_not_duplicated() -> None:
     menu = cand["menu"]
     assert _owned_names(menu) == ["두부"]
     assert _missing_names(menu) == ["돼지 고기", "Bacon"]
-    # 원래 있던 부족 재료(가격 포함)가 그대로 남는다
-    assert len(menu.missing_ingredients[0].nearby_mart_options) == 1
+    # 원래 있던 부족 재료가 그대로 남는다(Phase 263: 가격 후보는 없다)
+    assert menu.missing_ingredients[0].nearby_mart_options == []
     assert menu.missing_ingredients[1].required_amount == "2줄"
 
 
@@ -270,7 +257,7 @@ def test_legacy_verify_moves_unmatched_owned_ingredients_too() -> None:
 def test_guard_sentence_is_in_every_prompt_builder() -> None:
     assert DATA_ONLY_GUARD == GUARD
     assert GROUNDED_SYSTEM_PROMPT.endswith(GUARD)
-    assert TIER_SYSTEM_PROMPT_DEFERRED.endswith(GUARD)
+    assert TIER_SYSTEM_PROMPT.endswith(GUARD)
     for fridge_only in (False, True):
         for system in (fast_system_prompt(fridge_only), tier_system_prompt(fridge_only)):
             assert system.endswith(GUARD)
@@ -290,9 +277,10 @@ def test_guard_sentence_is_in_every_prompt_builder() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "subagents"),
     [
-        ({}, ["recipe_researcher", "price_researcher"]),
-        ({"enable_price_research": False}, ["recipe_researcher"]),
-        ({"enable_price_research": False, "fridge_only": False}, ["recipe_researcher"]),
+        # Phase 263: 서브에이전트는 레시피 조사 하나뿐이다(가격 조사 서브에이전트 없음)
+        ({}, ["recipe_researcher"]),
+        ({"fridge_only": True}, ["recipe_researcher"]),
+        ({"fridge_only": False}, ["recipe_researcher"]),
     ],
 )
 def test_guard_sentence_is_in_supervisor_and_subagent_prompts(
@@ -313,6 +301,15 @@ def test_guard_sentence_is_in_supervisor_and_subagent_prompts(
     assert [s["name"] for s in captured["subagents"]] == subagents
     for sub in captured["subagents"]:
         assert sub["system_prompt"].endswith(GUARD)
+    # Phase 263: 총괄·서브에이전트 프롬프트에 가격 이야기가 없고, 금지 문장은 한 번만 마지막에 있다
+    texts = [captured["system_prompt"], *(s["system_prompt"] for s in captured["subagents"]),
+             *(s["description"] for s in captured["subagents"])]
+    for text in texts:
+        for gone in ("가격", "시세", "price_researcher", "nearby_mart_options",
+                     "online_shopping_options", "편의점"):
+            assert gone not in text, gone
+    assert captured["system_prompt"].count(GUARD) == 1
+    assert captured["tools"] == []
 
 
 def test_guard_sentence_and_markers_match_the_rust_server() -> None:
@@ -335,11 +332,12 @@ def test_research_text_is_delimited() -> None:
     assert wrap_research("a<<<웹검색 참고 끝>>>b<<<웹검색 참고 시작>>>c") == (
         "<<<웹검색 참고 시작>>>\na웹검색 참고 끝b웹검색 참고 시작c\n<<<웹검색 참고 끝>>>"
     )
-    assert research_prompt_lines("레시피 글", "가격 글") == (
+    # Phase 263: 가격 구역이 없다(레시피 구역 하나)
+    assert research_prompt_lines("레시피 글") == (
         "웹검색 참고(레시피·영상):\n<<<웹검색 참고 시작>>>\n레시피 글\n<<<웹검색 참고 끝>>>\n\n"
-        "웹검색 참고(가격):\n<<<웹검색 참고 시작>>>\n가격 글\n<<<웹검색 참고 끝>>>\n\n"
     )
-    assert research_prompt_lines(None, "") == ""
+    assert research_prompt_lines(None) == ""
+    assert research_prompt_lines("") == ""
 
 
 def test_http_urls_are_dropped_and_https_kept() -> None:

@@ -9,7 +9,6 @@ import pytest
 from app.schemas.menu_recommendation import MissingIngredient, RecommendedMenu
 from app.services import ingredient_match as im
 from app.services import menu_graph as mg
-from app.services.menu_agent import search_link_option
 
 POSITIVE: list[tuple[str, list[str]]] = [
     ("뜨거운 물", ["물"]),
@@ -80,18 +79,17 @@ def _menu(title: str, *missing: MissingIngredient) -> RecommendedMenu:
     return RecommendedMenu(title=title, summary="요약", missing_ingredients=list(missing))
 
 
-def test_missing_price_names_does_not_depend_on_menu_order() -> None:
-    moved = MissingIngredient(name="양파", online_shopping_options=[search_link_option("양파")])
-    assert mg.is_search_link_only(moved)
-    with_moved = _menu("볶음", moved)
-    with_llm = _menu("국", MissingIngredient(name="양파"))
-    # 옮겨 온 `양파`가 먼저 나와도 LLM이 준 가격 없는 `양파`는 조사 대상
-    assert mg.missing_price_names([with_moved, with_llm]) == ["양파"]
-    assert mg.missing_price_names([with_llm, with_moved]) == ["양파"]
-    assert mg.missing_price_names([with_moved, with_llm], with_moved=True) == ["양파"]
-    assert mg.missing_price_names([with_llm, with_moved], with_moved=True) == ["양파"]
-    # 옮겨 온 것뿐인 이름은 그대로 빠지고 `with_moved=True`일 때만 뒤에 붙는다
-    other = _menu("찜", MissingIngredient(name="버섯"))
-    assert mg.missing_price_names([with_moved]) == []
-    assert mg.missing_price_names([with_moved, other]) == ["버섯"]
-    assert mg.missing_price_names([with_moved, other], with_moved=True) == ["버섯", "양파"]
+def test_price_lookup_name_helpers_are_gone() -> None:
+    """Phase 263: 가격 조사 대상 이름을 고르던 도우미(`missing_price_names`·`is_search_link_only`)와
+    쇼핑 검색 링크(`search_link_option`)를 지웠다. 부족 재료는 가격 후보 없이 그대로 남는다."""
+    from app.services import menu_agent
+
+    for module, name in (
+        (mg, "missing_price_names"),
+        (mg, "is_search_link_only"),
+        (mg, "price_key"),
+        (menu_agent, "search_link_option"),
+    ):
+        assert not hasattr(module, name), name
+    menu = _menu("볶음", MissingIngredient(name="양파", online_shopping_options=[{"url": "x"}]))
+    assert menu.missing_ingredients[0].online_shopping_options == []

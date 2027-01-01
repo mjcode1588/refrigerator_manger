@@ -82,7 +82,7 @@ def test_live_langgraph_deepagents_smoke_and_quality(
     assert elapsed <= settings.ai_menu_timeout_seconds + 15
     assert 1 <= len(output.menus) <= 4
 
-    # Quality assertions: Korean text, expiring fridge item match, valid recipe URL, price channels
+    # Quality assertions: Korean text, expiring fridge item match, valid recipe URL
     assert any(_KOREAN_RE.search(menu.title) for menu in output.menus)
     matched_ids = {
         ing.matched_item_id
@@ -97,7 +97,6 @@ def test_live_langgraph_deepagents_smoke_and_quality(
         for menu in output.menus
     ), "At least one menu should include a valid http(s) recipe URL."
 
+    # Phase 263: 가격 정보를 없앴다 — 부족 재료에 가격 후보가 없다
     all_missing = [m for menu in output.menus for m in menu.missing_ingredients]
-    if all_missing:
-        assert any(m.nearby_mart_options for m in all_missing)
-        assert any(m.online_shopping_options for m in all_missing)
+    assert all(m.nearby_mart_options == [] and m.online_shopping_options == [] for m in all_missing)

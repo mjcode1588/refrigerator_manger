@@ -3,15 +3,16 @@
 Architecture (Option A - 1GB RAM optimized):
 - Outer LangGraph StateGraph (Phase 146, `app/services/menu_graph.py`) runs the algorithm as
   nodes: prioritize_inventory -> build_context -> generate (DeepAgents Supervisor +
-  recipe_researcher + price_researcher; price research skipped when fridge_only=True) ->
+  recipe_researcher) ->
   verify_and_match (shared matcher, `ingredient_rules.json`) -> policy_filter (avoid
   ingredients, fridge-only) -> [fewer than 2 usable menus: one regenerate with feedback] ->
   rerank -> explain. Each node is a pure function testable without LangGraph or an LLM.
 - Phase 148: a `route_decision` node picks the execution tier (`lite` = one SYNTHESIS call,
-  `standard` = Gemini recipe research + SYNTHESIS, `deep` = DeepAgents supervisor without
-  up-front price research), price research runs after `rerank` only for the final menus'
-  missing ingredients (daiso-mcp first, then Gemini grounding), and the single regenerate runs
-  one tier higher.
+  `standard` = Gemini recipe research + SYNTHESIS, `deep` = DeepAgents supervisor),
+  and the single regenerate runs one tier higher.
+- Phase 263: 가격 정보를 없앴다 — 가격 조사(`price_researcher` 서브에이전트, daiso-mcp 편의점 상품
+  조회, Gemini 가격 검색, `price_lookup` 노드)와 가격 후보·예상 비용 계산을 모두 지웠다. 부족 재료는
+  이름·필요량·분류만 남는다.
 - Heavy AI libraries (langgraph, deepagents, langchain_openai) are LAZILY imported
   only when live execution is requested, keeping idle RAM low on OCI E2.1.Micro.
 """
@@ -46,10 +47,8 @@ from app.schemas.menu_recommendation import (
     MenuRecommendationAgentOutput,
     MenuRecommendationRequest,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
-from app.services import ingredient_match
 from app.services.ai_quota import (
     BUCKET_GEMINI_FREE,
     BUCKET_OPENAI_BULK,
@@ -58,7 +57,6 @@ from app.services.ai_quota import (
     MIN_CALL_TIMEOUT_SECONDS,
     SEARCH_EXHAUSTED_NOTICE,
     TASK_DECISION,
-    TASK_PRICE_RESEARCH,
     TASK_RECIPE_RESEARCH,
     TASK_REPAIR,
     TASK_SUPERVISOR,
@@ -70,7 +68,6 @@ from app.services.ai_quota import (
     deadline_call_timeout,
     effective_openai_fallback_models,
 )
-from app.services.daiso_mcp_client import DaisoMcpClient
 from app.services.gemini_client import GeminiClient, GeminiError, GeminiResult, to_gemini_schema
 
 logger = logging.getLogger(__name__)
@@ -197,7 +194,7 @@ def sanitize_recipe_url(url: str | None) -> str | None:
     """Phase 230 (Rust `sanitize_recipe_url`): `recipe_url` 전용. 형식이 맞는 `http://` 주소는
     버리지 않고 `https://`로 바꾼다(호스트·경로는 그대로). 그 밖의 규칙은 `sanitize_url`과 같고,
     바꾼 주소가 결과 주소 상한(`_MAX_URL_CHARS`)을 넘으면 버린다.
-    가격 후보·검색 출처 주소는 계속 https만 받는다."""
+    검색 출처 주소는 계속 https만 받는다."""
     cleaned = _clean_web_url(url, allow_http=True)
     if cleaned is None:
         return None
@@ -619,44 +616,8 @@ def _add_unique(target: list[str], value: str) -> None:
         target.append(value)
 
 
-def _verify_price_options(
-    missing: list[MissingIngredient],
-) -> tuple[list[MissingIngredient], int | None, int | None]:
-    verified_missing: list[MissingIngredient] = []
-    computed_nearby = 0
-    has_nearby_price = False
-    computed_online = 0
-    has_online_price = False
-    for miss in missing:
-        clean_nearby = [
-            opt.model_copy(update={"url": sanitize_url(opt.url)})
-            for opt in miss.nearby_mart_options
-        ]
-        clean_online = [
-            opt.model_copy(update={"url": sanitize_url(opt.url)})
-            for opt in miss.online_shopping_options
-        ]
-        nearby_prices = [o.price_krw for o in clean_nearby if o.price_krw is not None]
-        if nearby_prices:
-            computed_nearby += min(nearby_prices)
-            has_nearby_price = True
-        online_prices = [o.price_krw for o in clean_online if o.price_krw is not None]
-        if online_prices:
-            computed_online += min(online_prices)
-            has_online_price = True
-        verified_missing.append(
-            miss.model_copy(
-                update={
-                    "nearby_mart_options": clean_nearby,
-                    "online_shopping_options": clean_online,
-                }
-            )
-        )
-    return (
-        verified_missing,
-        computed_nearby if has_nearby_price else None,
-        computed_online if has_online_price else None,
-    )
+# Phase 263: 가격 정보를 없앴다 — 가격 후보를 다듬고 최저가를 더하던
+# `_verify_price_options` 를 지웠다.
 
 
 # Phase 257: 임박 재료 기준(D≤3) — `menu_graph.EXPIRING_SOON_DAYS`, Rust `EXPIRING_SOON_DAYS`
@@ -695,8 +656,8 @@ def verify_and_match_output(
     - `used_selected_items`: selected item names each menu actually uses (from real DB ids),
       menus using more selected items are ordered first.
     - `fridge_only`: every ingredient must be a real ACTIVE DB item or one of the 12
-      BASIC_PANTRY_STAPLES; menus needing anything else are dropped. Missing ingredients and
-      cost estimates are always cleared.
+      BASIC_PANTRY_STAPLES; menus needing anything else are dropped. Missing ingredients
+      are always cleared.
     - YouTube: host allow-list, 11-char ID extraction, recipe_url promotion and oEmbed
       existence check (hallucinated/removed videos are nulled out).
     """
@@ -800,30 +761,13 @@ def verify_and_match_output(
                 )
                 continue
             verified_missing: list[MissingIngredient] = []
-            nearby_total: int | None = None
-            online_total: int | None = None
         else:
-            # Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다(가격·합계 계산 전에)
-            from app.services.menu_graph import (
-                append_unmatched_as_missing,
-                fill_moved_search_links,
-            )
+            # Phase 228: 맞지 않은 보유 재료를 부족 재료 뒤에 붙인다
+            # Phase 263: 가격 후보 다듬기·합계 계산·쇼핑 검색 링크 채우기는 없앴다
+            from app.services.menu_graph import append_unmatched_as_missing
 
-            llm_missing = list(menu.missing_ingredients)
-            appended = append_unmatched_as_missing(llm_missing, [], unmatched_avail)
-            verified_missing, computed_nearby, computed_online = _verify_price_options(llm_missing)
-            # Phase 230: 옮긴 재료에 가격 후보가 없으면 쇼핑 검색 링크를 넣는다(합계는 그대로)
-            verified_missing = fill_moved_search_links(verified_missing, appended)
-            nearby_total = (
-                menu.estimated_missing_cost_nearby_krw
-                if menu.estimated_missing_cost_nearby_krw is not None
-                else computed_nearby
-            )
-            online_total = (
-                menu.estimated_missing_cost_online_krw
-                if menu.estimated_missing_cost_online_krw is not None
-                else computed_online
-            )
+            verified_missing = list(menu.missing_ingredients)
+            append_unmatched_as_missing(verified_missing, [], unmatched_avail)
 
         used_ids = {a.matched_item_id for a in verified_avail if a.matched_item_id is not None}
         used_selected = [by_id[i]["name"] for i in effective_selected if i in used_ids]
@@ -840,8 +784,6 @@ def verify_and_match_output(
                     # Phase 257: 임박 재료 사용은 모델 값 대신 실제로 맞춘 냉장고 품목으로 다시
                     # 계산한다(응답 형식에서 이 칸을 뺐다 — Rust `expiring_rows` 와 같은 규칙)
                     "used_expiring_items": _used_expiring_names(verified_avail, by_id),
-                    "estimated_missing_cost_nearby_krw": nearby_total,
-                    "estimated_missing_cost_online_krw": online_total,
                 }
             )
         )
@@ -902,9 +844,8 @@ def _generate_stub_output(
     request: MenuRecommendationRequest,
 ) -> MenuRecommendationAgentOutput:
     """Deterministic stub output for tests and local development without OPENAI_API_KEY."""
-    # Phase 261: 샘플 결과의 매장 이름·안내 글에 지역·"주변" 표현을 싣지 않고, 가구의 단골 마트
-    # (`preferred_marts`)도 쓰지 않는다 — 매장 이름은 고정 값
-    primary_mart = "이마트"
+    # Phase 263: 가격 정보를 없앴다 — 샘플 결과에도 매장 이름·가격 후보가 없다(부족 재료는
+    # 이름·필요량·분류만)
     selected_set = set(request.selected_item_ids)
     selected_rows = [row for row in inventory if row["id"] in selected_set]
     other_rows = [row for row in inventory if row["id"] not in selected_set]
@@ -962,8 +903,6 @@ def _generate_stub_output(
             pantry_seasonings=["식용유", "간장", "후추", "마늘(다진마늘)"],
             available_ingredients=avail_list,
             missing_ingredients=[],
-            estimated_missing_cost_nearby_krw=None,
-            estimated_missing_cost_online_krw=None,
         )
         return MenuRecommendationAgentOutput(menus=[fridge_menu])
 
@@ -988,69 +927,11 @@ def _generate_stub_output(
                 name="두부 1모",
                 required_amount="1모 (300g)",
                 category=ItemCategory.FRESH,
-                nearby_mart_options=[
-                    PriceOption(
-                        channel="NEARBY_MART",
-                        store_name=primary_mart,
-                        product_name="풀무원 국산콩 찌개두부 300g",
-                        price_krw=3480,
-                        price_display="약 3,480원",
-                        distance_or_delivery="매장 구매",
-                        url="https://emart.ssg.com/search.ssg?query=%EB%91%90%EB%B6%80",
-                        note="행사 시 2,980원대",
-                    ),
-                    PriceOption(
-                        channel="CONVENIENCE_STORE",
-                        store_name="GS25",
-                        product_name="찌개용 두부 290g",
-                        price_krw=2200,
-                        price_display="2,200원",
-                        distance_or_delivery="편의점 구매",
-                        url=None,
-                        note="편의점 가격 조회 기준",
-                    ),
-                ],
-                online_shopping_options=[
-                    PriceOption(
-                        channel="ONLINE_SHOPPING",
-                        store_name="쿠팡",
-                        product_name="곰곰 국산콩 찌개두부 300g",
-                        price_krw=1980,
-                        price_display="1,980원 (로켓프레시)",
-                        distance_or_delivery="새벽배송",
-                        url="https://www.coupang.com/np/search?q=%EB%91%90%EB%B6%80",
-                        note="15,000원 이상 무료배송",
-                    ),
-                ],
             ),
             MissingIngredient(
                 name="대파",
                 required_amount="1대",
                 category=ItemCategory.FRESH,
-                nearby_mart_options=[
-                    PriceOption(
-                        channel="NEARBY_MART",
-                        store_name=primary_mart,
-                        product_name="국산 흙대파 1단",
-                        price_krw=2980,
-                        price_display="약 2,980원",
-                        distance_or_delivery="매장 구매",
-                        url="https://emart.ssg.com/search.ssg?query=%EB%8C%80%ED%8C%8C",
-                        note=None,
-                    ),
-                ],
-                online_shopping_options=[
-                    PriceOption(
-                        channel="ONLINE_SHOPPING",
-                        store_name="네이버쇼핑",
-                        product_name="국내산 손질 대파 500g",
-                        price_krw=2690,
-                        price_display="2,690원",
-                        distance_or_delivery="택배 1~2일",
-                        url="https://search.shopping.naver.com/search/all?query=%EB%8C%80%ED%8C%8C",
-                        note="배송비 별도 3,000원",
-                    ),
-                ],
             ),
         ],
     )
@@ -1148,24 +1029,19 @@ CANDIDATE_TASK_SENTENCE = (
     "이름 그대로 씁니다. 조건에 맞는 후보가 부족하면 아래 규칙대로 보충합니다."
 )
 # 후보가 없을 때의 할 일 문장(Rust 빠른 추천과 같은 글)
+# Phase 263: 가격 정보를 없앴다 — 끝의 `가격 조사는 생략하세요.` 를 뺐다
 TASK_SENTENCE_FRIDGE_ONLY = (
     "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 "
     "2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, "
-    "사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요."
+    "사용한 기본 양념(pantry_seasonings)을 정리해 주세요."
 )
-TASK_SENTENCE_WITH_PRICES = (
-    "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
-    "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
-    # Phase 261: 동네 기능을 없앴다 — "주변" 을 뺐다(지역 없이 일반 시세만 묻는다)
-    "부족한 재료의 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
-)
-# 워커 등급(lite·standard·deep)만: 가격은 메뉴를 고른 뒤 따로 조사한다
-TASK_SENTENCE_DEFER_PRICES = (
+# Phase 263: 가격 정보를 없앴다 — 가격을 조사하라던 문장(`TASK_SENTENCE_WITH_PRICES`)과 가격 칸을
+# 비워 두라던 문장(`TASK_SENTENCE_DEFER_PRICES`)을 가격 없는 문장 하나로 바꿨다
+# (Rust `TASK_SENTENCE_DEFAULT` 와 같은 글)
+TASK_SENTENCE_DEFAULT = (
     "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
     "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료(이름·필요량·분류)를 "
-    "정리해 주세요. 부족한 재료의 가격 선택지(nearby_mart_options·"
-    "online_shopping_options)와 예상 비용은 비워 두세요(가격은 메뉴를 고른 뒤 따로 "
-    "조사합니다)."
+    "정리해 주세요."
 )
 # Phase 256: 웹검색 참고 구역의 머리말. 검색 질의를 후보 요리 이름으로 만들었을 때만
 # (`research_uses_candidates`) 검색 글은 링크만 가져오는 자료다(후보 구역은 이 구역 바로 아래에
@@ -1176,7 +1052,6 @@ RESEARCH_BLOCK_HEADER_CANDIDATES = (
     "웹검색 참고(아래 후보 요리 중 일부의 레시피·영상 링크. 메뉴는 후보에서 고르고, 여기서는 "
     "URL만 가져오세요. 링크가 없는 요리는 URL을 null로 둡니다):"
 )
-RESEARCH_PRICE_BLOCK_HEADER = "웹검색 참고(가격):"
 # Phase 256: 재료 줄 설명 (Rust `inventory_prompt_block` 과 같은 글). `as_is` 뜻은 그런 재료가 있을
 # 때만 붙인다.
 INVENTORY_LEGEND = "긴급도순, urgent=유통기한 3일 이내, opened=개봉함"
@@ -1343,18 +1218,15 @@ def _phase23_prompt_rules(
     return "\n".join(rules)
 
 
-def research_prompt_lines(
-    recipe: str | None, price: str | None, from_candidates: bool = False
-) -> str:
+def research_prompt_lines(recipe: str | None, from_candidates: bool = False) -> str:
     """Phase 228 (Rust `research_prompt_lines`): 프롬프트에 넣는 웹검색 참고 구역.
     Phase 256: 검색 질의를 후보 요리 이름으로 만들었고 후보 구역이 있으면(`from_candidates`)
-    레시피 구역의 머리말이 달라진다(링크만 가져오는 자료)."""
+    레시피 구역의 머리말이 달라진다(링크만 가져오는 자료).
+    Phase 263: 가격 정보를 없앴다 — 가격 검색 글 구역(`웹검색 참고(가격):`)이 없다."""
     lines = ""
     if recipe:
         header = RESEARCH_BLOCK_HEADER_CANDIDATES if from_candidates else RESEARCH_BLOCK_HEADER
         lines += f"{header}\n{wrap_research(recipe)}\n\n"
-    if price:
-        lines += f"{RESEARCH_PRICE_BLOCK_HEADER}\n{wrap_research(price)}\n\n"
     return lines
 
 
@@ -1380,63 +1252,33 @@ def compose_user_prompt(
     return f"{strip_marker_brackets(head)}{research_lines}{strip_marker_brackets(tail)}"
 
 
-def build_daiso_tools(daiso_client: DaisoMcpClient) -> list[Any]:
-    """Create LangChain tools backed by DaisoMcpClient (lazily imports langchain_core)."""
-    from langchain_core.tools import tool
-
-    # Phase 261: 동네 기능을 없앴다 — 지역으로 주변 마트를 찾던 `lookup_nearby_marts` 도구를 지웠다.
-    # 남은 도구는 상품 이름으로 편의점 상품 가격만 찾는다(지역·위치를 보내지 않는다).
-    @tool
-    def lookup_convenience_store_prices(ingredient: str, store_brand: str = "gs25") -> str:
-        """편의점(gs25, cu, seveneleven, emart24)의 소량 식재료 가격/상품 정보를 조회합니다."""
-        brand = store_brand.lower().strip()
-        if brand not in {"gs25", "cu", "seveneleven", "emart24"}:
-            brand = "gs25"
-        result = daiso_client.search_convenience_store_products(ingredient, service=brand)
-        return json.dumps(result, ensure_ascii=False)[:2500]
-
-    return [lookup_convenience_store_prices]
+# Phase 263: 가격 정보를 없앴다 — daiso-mcp 도구(`build_daiso_tools`·
+# `lookup_convenience_store_prices`)와 `price_researcher` 서브에이전트를 지웠다.
 
 
 def build_menu_supervisor(
     *,
     llm: Any,
-    daiso_client: DaisoMcpClient | None = None,
     include_web_search: bool = True,
-    enable_price_research: bool = True,
     recipe_search_tool: Any | None = None,
-    price_search_tool: Any | None = None,
-    fridge_only: bool | None = None,
+    fridge_only: bool = False,
 ) -> Any:
     """Assemble the DeepAgents Supervisor + subagents graph with StateBackend isolation.
 
-    Phase 148: `fridge_only=False` with `enable_price_research=False` is the `deep` tier with
-    deferred price research (recipe_researcher only; missing ingredients are listed without
-    prices and priced later by the graph's `price_lookup` node). `fridge_only=None` keeps the
-    old meaning (`not enable_price_research`).
-
-    `enable_price_research=False` (Phase 23 `fridge_only=true`) removes the
-    `price_researcher` subagent and daiso-mcp tools entirely, leaving only
-    `recipe_researcher` + web_search for speed/token savings.
+    Phase 263: 가격 정보를 없앴다 — 서브에이전트는 `recipe_researcher` 하나뿐이다(가격 조사
+    서브에이전트·daiso-mcp 도구·가격 검색 도구와 그 인자 `daiso_client`·`enable_price_research`·
+    `price_search_tool` 이 없다). `fridge_only` 는 시스템 프롬프트만 바꾼다.
 
     Phase 24: under the strict free-tier guard OpenAI `web_search` is disabled
-    (`include_web_search=False`) and web research goes through Gemini Google Search
-    grounding tools (`recipe_search_tool` / `price_search_tool`) instead.
+    (`include_web_search=False`) and web research goes through the Gemini Google Search
+    grounding tool (`recipe_search_tool`) instead.
     """
     from deepagents import create_deep_agent
     from deepagents.backends import StateBackend
 
-    daiso_tools: list[Any] = []
-    if enable_price_research:
-        client = daiso_client or DaisoMcpClient()
-        daiso_tools = build_daiso_tools(client)
-    web_search_tools: list[Any] = [{"type": "web_search"}] if include_web_search else []
-    recipe_tools: list[Any] = [*web_search_tools]
+    recipe_tools: list[Any] = [{"type": "web_search"}] if include_web_search else []
     if recipe_search_tool is not None:
         recipe_tools.append(recipe_search_tool)
-    price_search_tools: list[Any] = [*web_search_tools]
-    if price_search_tool is not None and enable_price_research:
-        price_search_tools.append(price_search_tool)
 
     recipe_subagent: dict[str, Any] = {
         "name": "recipe_researcher",
@@ -1459,110 +1301,52 @@ def build_menu_supervisor(
         "tools": recipe_tools,
     }
 
-    price_subagent: dict[str, Any] = {
-        "name": "price_researcher",
-        "description": (
-            # Phase 261: "주변" 을 뺐다(지역 없이 일반 시세만 조사한다)
-            "냉장고에 없는 부족한 식재료에 대해 (1) 오프라인 마트 및 편의점 가격, "
-            "(2) 인터넷 쇼핑(쿠팡·네이버쇼핑·컬리·이마트몰 등) 가격과 링크를 모두 조사합니다."
-        ),
-        "system_prompt": (
-            "당신은 한국 장보기 가격 비교 전문가입니다. "
-            "부족한 각 식재료에 대해 다음 두 채널을 모두 조사하세요:\n"
-            # Phase 261: 주변 마트 조회 단계를 없앴다. 지역·지점·거리는 묻지도 적지도 않는다
-            "1) 마트/편의점: 소량 식재료는 lookup_convenience_store_prices로 편의점 가격을 "
-            "확인하세요. 보조 툴이 실패(fallback=true)하거나 대형마트 신선식품 시세가 필요하면 "
-            "web_search로 대형마트(이마트/홈플러스/하나로마트 등)의 일반 시세를 검색하세요. "
-            "특정 지역·지점·거리는 적지 마세요.\n"
-            "2) 인터넷 쇼핑: web_search로 쿠팡, 네이버쇼핑, 컬리, 이마트몰 등의 "
-            "현재 가격, 배송 정보, 실제 상품/검색 링크를 찾으세요."
+    if fridge_only:
+        system_prompt = (
+            "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
+            "[냉장고 재료 전용 모드] 추가 장보기 없이 만들 수 있는 메뉴만 추천합니다.\n"
+            "반드시 아래 절차를 따르세요:\n"
+            # Phase 256: 기본 양념은 규칙 줄과 같은 16개, 메뉴는 총괄이 고른다
+            "1. 제공된 냉장고 재고와 기본 양념"
+            f"({_pantry_staples_text()})만으로 조리 가능한, 실제로 있는 흔한 가정식 메뉴 "
+            "2~3개를 고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 "
+            "이름을 recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 "
+            "확보하세요.\n"
+            # Phase 263: 끝의 `가격 비교는 수행하지 마세요.` 를 뺐다
+            "2. 모든 재료는 available_ingredients(matched_item_id 포함)에만 넣고, "
+            "missing_ingredients는 반드시 빈 배열로 두세요. 기본 양념은 pantry_seasonings에 "
+            "나열하세요.\n"
+            "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
+            "(MenuRecommendationAgentOutput)로 반환하세요."
+            f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
+            f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
             f"\n{DATA_ONLY_GUARD}"  # Phase 228
-        ),
-        "tools": [*daiso_tools, *price_search_tools],
-    }
-
-    if not enable_price_research and fridge_only is False:
-        return create_deep_agent(
-            model=llm,
-            backend=StateBackend(),
-            tools=list(recipe_tools),
-            subagents=[recipe_subagent],
-            response_format=MenuRecommendationAgentOutput,
-            system_prompt=(
-                "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
-                "반드시 아래 절차를 따르세요:\n"
-                # Phase 256: 메뉴는 총괄이 고르고(후보가 있으면 후보에서), 서브에이전트는 링크만
-                "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개를 "
-                "고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 이름을 "
-                "recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 확보하세요.\n"
-                "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id "
-                "포함)'와 '부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
-                "3. 가격 조사는 하지 마세요. 부족한 재료의 가격 선택지와 예상 비용은 비워 두면 "
-                "메뉴를 고른 뒤 따로 조사합니다.\n"
-                "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
-                "(MenuRecommendationAgentOutput)로 반환하세요."
-                f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
-                f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
-                f"\n{DATA_ONLY_GUARD}"  # Phase 228
-            ),
         )
-
-    if not enable_price_research:
-        return create_deep_agent(
-            model=llm,
-            backend=StateBackend(),
-            tools=list(recipe_tools),
-            subagents=[recipe_subagent],
-            response_format=MenuRecommendationAgentOutput,
-            system_prompt=(
-                "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
-                "[냉장고 재료 전용 모드] 추가 장보기 없이 만들 수 있는 메뉴만 추천합니다.\n"
-                "반드시 아래 절차를 따르세요:\n"
-                # Phase 256: 기본 양념은 규칙 줄과 같은 16개, 메뉴는 총괄이 고른다
-                "1. 제공된 냉장고 재고와 기본 양념"
-                f"({_pantry_staples_text()})만으로 조리 가능한, 실제로 있는 흔한 가정식 메뉴 "
-                "2~3개를 고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 "
-                "이름을 recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 "
-                "확보하세요.\n"
-                "2. 모든 재료는 available_ingredients(matched_item_id 포함)에만 넣고, "
-                "missing_ingredients는 반드시 빈 배열로 두세요. 기본 양념은 pantry_seasonings에 "
-                "나열하세요. 가격 비교는 수행하지 마세요.\n"
-                "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
-                "(MenuRecommendationAgentOutput)로 반환하세요."
-                f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
-                f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
-                f"\n{DATA_ONLY_GUARD}"  # Phase 228
-            ),
-        )
-
-    return create_deep_agent(
-        model=llm,
-        backend=StateBackend(),
-        tools=[
-            *daiso_tools,
-            *recipe_tools,
-            *[t for t in price_search_tools if t not in recipe_tools],
-        ],
-        subagents=[recipe_subagent, price_subagent],
-        response_format=MenuRecommendationAgentOutput,
-        system_prompt=(
+    else:
+        system_prompt = (
             "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
             "반드시 아래 절차를 따르세요:\n"
             # Phase 256: 메뉴는 총괄이 고르고(후보가 있으면 후보에서), 서브에이전트는 링크만
             "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개를 "
             "고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 이름을 "
             "recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 확보하세요.\n"
-            "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id 포함)'와 "
-            "'부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
-            "3. 부족한 재료는 price_researcher 서브에이전트로 "
-            "'마트/편의점 가격(nearby_mart_options)'과 "
-            "'인터넷 쇼핑 가격(online_shopping_options)'을 둘 다 채우세요.\n"
-            "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
+            # Phase 263: 가격 조사 줄(3번)을 뺐다 — 부족 재료는 이름·필요량·분류만 적는다
+            "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id "
+            "포함)'와 '부족한 재료(missing_ingredients, 이름·필요량·분류)'로 정확히 "
+            "분류하세요.\n"
+            "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
             "(MenuRecommendationAgentOutput)로 반환하세요."
             f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
             f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
             f"\n{DATA_ONLY_GUARD}"  # Phase 228
-        ),
+        )
+    return create_deep_agent(
+        model=llm,
+        backend=StateBackend(),
+        tools=list(recipe_tools),
+        subagents=[recipe_subagent],
+        response_format=MenuRecommendationAgentOutput,
+        system_prompt=system_prompt,
     )
 
 
@@ -1599,12 +1383,11 @@ def build_menu_graph(
     can_regenerate: Callable[[], bool] | None = None,
     decide: Callable[[Any], dict[str, Any]] | None = None,
     generate_for_tier: Callable[..., MenuRecommendationAgentOutput] | None = None,
-    price_lookup: Callable[[list[str]], tuple[dict[str, list[PriceOption]], str]] | None = None,
     can_escalate: Callable[[str], bool] | None = None,
 ) -> Any:
     """Compile the Phase 146/148 LangGraph StateGraph around a supervisor runnable.
 
-    Phase 148 callables (`decide`, `generate_for_tier`, `price_lookup`, `can_escalate`) are
+    Phase 148 callables (`decide`, `generate_for_tier`, `can_escalate`) are
     passed through to `menu_graph.compile_menu_graph`; without them the graph is Phase 146.
 
     Nodes: prioritize_inventory -> build_context -> generate -> verify_and_match ->
@@ -1644,7 +1427,6 @@ def build_menu_graph(
         verify_youtube=youtube,
         decide=decide,
         generate_for_tier=generate_for_tier,
-        price_lookup=price_lookup,
         can_escalate=can_escalate,
         # Phase 193: 키·권한 오류는 그대로 실패시키고,
         # 그 밖의 다시 만들기 실패는 앞 차례 메뉴로 끝낸다
@@ -2071,13 +1853,14 @@ def _openai_model_chain(bucket: str) -> list[tuple[str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# Gemini grounded research (RECIPE_RESEARCH / PRICE_RESEARCH)
+# Gemini grounded research (RECIPE_RESEARCH)
 # ---------------------------------------------------------------------------
 
 
 # Phase 228: 끝에 자료 속 지시 금지 문장을 붙인다 (Rust `GROUNDED_SYSTEM`)
+# Phase 263: 가격 정보를 없앴다 — `요리·장보기 웹 리서처` 에서 `·장보기` 를 뺐다
 GROUNDED_SYSTEM_PROMPT = (
-    "당신은 한국어 요리·장보기 웹 리서처입니다. Google 검색 결과로 확인한 사실과 "
+    "당신은 한국어 요리 웹 리서처입니다. Google 검색 결과로 확인한 사실과 "
     "실제 URL만 간결한 목록으로 답하세요. 추측성 URL·영상 ID는 쓰지 마세요."
     f"\n{DATA_ONLY_GUARD}"
 )
@@ -2125,8 +1908,10 @@ def grounded_research(ctx: AiUsageContext, task_role: str, prompt: str) -> str |
     return text
 
 
-def build_grounded_search_tools(ctx: AiUsageContext) -> tuple[Any, Any]:
-    """LangChain tools exposing Gemini grounded search to DeepAgents subagents."""
+def build_grounded_search_tool(ctx: AiUsageContext) -> Any:
+    """LangChain tool exposing Gemini grounded recipe search to the DeepAgents subagent.
+
+    Phase 263: 가격 정보를 없앴다 — 가격 검색 도구(`google_price_search`)가 없다."""
     from langchain_core.tools import tool
 
     unavailable = "웹검색을 사용할 수 없습니다. 검색 없이 지식 기반으로 진행하세요."
@@ -2139,15 +1924,7 @@ def build_grounded_search_tools(ctx: AiUsageContext) -> tuple[Any, Any]:
         text = grounded_research(ctx, TASK_RECIPE_RESEARCH, query[:500])
         return wrap_research(text) if text else unavailable
 
-    @tool
-    def google_price_search(query: str) -> str:
-        """Google 검색(Gemini Grounding)으로 식재료의 마트·온라인 쇼핑 가격과 링크를 찾습니다."""
-        ctx.check_deadline("price_search")
-        # Phase 238: 도구 결과로 돌아가는 웹검색 글도 참고 자료 표시로 감싼다(지시로 읽히지 않게)
-        text = grounded_research(ctx, TASK_PRICE_RESEARCH, query[:500])
-        return wrap_research(text) if text else unavailable
-
-    return google_recipe_search, google_price_search
+    return google_recipe_search
 
 
 # ---------------------------------------------------------------------------
@@ -2156,7 +1933,7 @@ def build_grounded_search_tools(ctx: AiUsageContext) -> tuple[Any, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Phase 148: execution tiers, optional decision model, deferred price lookup
+# Phase 148: execution tiers, optional decision model
 # ---------------------------------------------------------------------------
 
 # 결정 모델(AI_DECISION_MODE=model): 출력 상한·호출 제한 시간
@@ -2167,21 +1944,15 @@ DECISION_TIME_RESERVE_SECONDS = 60.0
 # Gemini 무료 요청이 이보다 적게 남았으면 결정 모델에 Gemini 를 쓰지 않는다(조사 몫 보호)
 DECISION_GEMINI_MIN_REQUESTS = 5
 _DECISION_SYSTEM_PROMPT = "요청을 비용 등급으로 분류합니다. JSON 한 줄만 답하세요."
-# 가격 조사: 다이소 편의점 상품을 재료마다 최대 이만큼
-_DAISO_OPTIONS_PER_ITEM = 2
-_GROUNDED_OPTIONS_PER_ITEM = 3
-_ONLINE_STORE_HINTS = (
-    "쿠팡", "네이버", "컬리", "몰", "ssg", "11번가", "g마켓", "지마켓", "옥션", "온라인",
-    "coupang", "kurly", "naver",
-)
-_DIGITS_RE = re.compile(r"\d[\d,]*")
-_WON_RE = re.compile(r"(\d[\d,]*)\s*원")
-# Phase 193: PriceOption.url·recipe_url 상한(500자)과 Rust 검증 상한을 넘기지 않는다
+# Phase 193: recipe_url 상한(500자)과 Rust 검증 상한을 넘기지 않는다
 _MAX_URL_CHARS = 500
 _SEARCH_LINK_NAME_CHARS = 40
 
-# Phase 148 lite·standard 합성 (가격은 price_lookup 이 나중에 채운다)
-TIER_SYSTEM_PROMPT_DEFERRED = (
+# Phase 148 lite·standard 합성
+# Phase 263: 가격 정보를 없앴다 — 가격 칸을 비워 두라던 규칙 2 의 뒷부분을 뺐다(그 칸이 응답 형식에
+# 없다). Rust `FAST_SYSTEM_DEFAULT` 와 같은 글이다
+# (이름도 `TIER_SYSTEM_PROMPT_DEFERRED` 에서 바꿨다).
+TIER_SYSTEM_PROMPT = (
     "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
     # Phase 256: 임박·개봉 괄호를 뺐다(규칙 줄 하나로 충분). Rust fast 와 같은 줄
     "제공된 냉장고 식재료로 만들 수 있는, "
@@ -2190,8 +1961,7 @@ TIER_SYSTEM_PROMPT_DEFERRED = (
     # Phase 256: Rust fast 와 같이 — 냉장고에 있는 재료를 부족 재료로 적지 않게
     "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 "
     "매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n"
-    "2. 부족한 재료(missing_ingredients)는 이름·필요량·분류만 적고 nearby_mart_options·"
-    "online_shopping_options는 빈 배열, 예상 비용은 null로 두세요(가격은 따로 조사합니다).\n"
+    "2. 부족한 재료(missing_ingredients)는 이름·필요량·분류만 적으세요.\n"
     f"3. {URL_SYSTEM_RULE}\n"
     "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
     f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
@@ -2264,15 +2034,7 @@ def recipe_research_prompt(
     )
 
 
-def price_research_prompt(names: str) -> str:
-    """Phase 256 (Rust `price_research_prompt`): 빠른 추천의 가격 검색 질의. 이 질의는 따로 보내는
-    글이라 `위`가 가리킬 것이 없고, 재료 예시는 검색을 그 재료로 끌고 가므로 뺐다.
-    Phase 261: 동네 기능을 없앴다 — 질의에 지역을 넣지 않는다(`지역 '…' 기준으로`·`주변` 삭제)."""
-    return (
-        f"냉장고 재료({names})로 한식을 만들 때 흔히 부족한 "
-        "식재료의 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, "
-        "상품/검색 링크를 찾아 주세요."
-    )
+# Phase 263: 가격 정보를 없앴다 — 가격 검색 질의(`price_research_prompt`)를 지웠다.
 
 
 def research_names(selected: list[dict[str, Any]], other: list[dict[str, Any]]) -> str:
@@ -2288,7 +2050,7 @@ def research_names(selected: list[dict[str, Any]], other: list[dict[str, Any]]) 
 
 
 def tier_system_prompt(fridge_only: bool) -> str:
-    return fast_fridge_only_system_prompt() if fridge_only else TIER_SYSTEM_PROMPT_DEFERRED
+    return fast_fridge_only_system_prompt() if fridge_only else TIER_SYSTEM_PROMPT
 
 
 def _decision_gemini_model() -> str:
@@ -2386,259 +2148,9 @@ def ask_decision_model(
     return None
 
 
-_NOT_THE_PRICE_BEFORE = ("당", "배송비", "배송", "정가", "정상가", "소비자가", "원가", "+")
-# Phase 197: 이 말 바로 뒤의 금액이 실제 판매 가격이다
-_SALE_PRICE_BEFORE = ("할인가", "행사가", "→", "->")
-_MULTIPLIER_BEFORE = ("+", "x", "X", "*", "×")
-_UNPAIRED_PAREN_RE = re.compile(r"^([^()]*)\)")
-_SPACED_THOUSANDS_RE = re.compile(r"(?<=\d) (?=\d{3}(?!\d))")
-_UNIT_AFTER_RE = re.compile(r"\s*(?:kg|g|ml|l|L|개|매|입|팩|봉|%|\+|\.\d)")
-
-
-def _pick_price_text(text: str) -> str | None:
-    """Phase 193·195: the number that is the price.
-
-    `원` 이 붙은 숫자 중 단가(`100g당`)·배송비·정가가 아닌 첫 번째
-    (`2,480원 (100g당 248원)` → 2,480). `원` 이 없으면 단위(`g`·`ml`·`개`…)가 뒤따르지 않고
-    `+` 뒤가 아닌 첫 숫자(`₩2,480 / 500g` → 2,480, `1+1 4500` → 4500). 고를 수 없으면 첫 숫자."""
-
-    # Phase 198: `3 000`·`12 500` 처럼 띄어 쓴 천 단위는 한 숫자로 본다
-    text = _SPACED_THOUSANDS_RE.sub("", text)
-
-    def before(match: re.Match[str]) -> str:
-        # `할인가: 2,900원`·`(할인가) 2,900원` 의 구두점은 건너뛴다
-        return text[: match.start()].rstrip(" :：)]")
-
-    def not_the_price(match: re.Match[str]) -> bool:
-        return before(match).endswith(_NOT_THE_PRICE_BEFORE)
-
-    won = list(_WON_RE.finditer(text))
-    if won:
-        # Phase 197: `판매가 3,500원 할인가 2,900원`·`4,980원 → 3,980원` 은 할인된 쪽
-        # Phase 198: 여러 번 내렸으면 마지막 금액.
-        # 단가·정가의 변화(`100g당 398원 → 298원`)는 가격이 아니다.
-        sale = [
-            m
-            for k, m in enumerate(won)
-            if before(m).endswith(_SALE_PRICE_BEFORE)
-            and not not_the_price(m)
-            and not (k > 0 and before(m).endswith(("→", "->")) and not_the_price(won[k - 1]))
-        ]
-        if sale:
-            return sale[-1].group(1)
-        for m in won:
-            if not not_the_price(m):
-                return m.group(1)
-        return won[0].group(1)
-    plain = list(_DIGITS_RE.finditer(text))
-    candidates = [
-        m.group(0)
-        for m in plain
-        if not _UNIT_AFTER_RE.match(text, m.end())
-        and not before(m).endswith(_MULTIPLIER_BEFORE)
-    ]
-    # Phase 197: `500ml x 2 3,000` 의 2 같은 묶음 수보다 세 자리 이상인 숫자를 먼저 고른다
-    # Phase 198: 세 자리 이상이 여럿이면 뒤쪽(`리뷰 1234 가격 3000`)
-    for c in reversed(candidates):
-        if len(c.replace(",", "")) >= 3:
-            return c
-    if candidates:
-        return candidates[0]
-    return plain[0].group(0) if plain else None
-
-
-def _price_value(value: Any) -> int | None:
-    from app.services.menu_graph import MAX_PRICE_KRW
-
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int | float):
-        price = int(value)
-    elif isinstance(value, str):
-        picked = _pick_price_text(value)
-        if picked is None:
-            return None
-        price = int(picked.replace(",", ""))
-    else:
-        return None
-    return price if 0 < price <= MAX_PRICE_KRW else None
-
-
-def _iter_dicts(obj: Any, depth: int = 0) -> Any:
-    """Every dict in a daiso-mcp result (MCP `content[].text` JSON strings decoded)."""
-    if depth > 6:
-        return
-    if isinstance(obj, str):
-        text = obj.strip()
-        if text[:1] in "[{":
-            try:
-                yield from _iter_dicts(json.loads(text), depth + 1)
-            except ValueError:
-                return
-        return
-    if isinstance(obj, list):
-        for item in obj[:50]:
-            yield from _iter_dicts(item, depth + 1)
-        return
-    if isinstance(obj, dict):
-        yield obj
-        for value in obj.values():
-            if isinstance(value, dict | list | str):
-                yield from _iter_dicts(value, depth + 1)
-
-
-def daiso_price_options(name: str, result: Any) -> list[PriceOption]:
-    """Convenience-store price options from a daiso-mcp `search_products` result whose product
-    name contains the ingredient name (cheapest first)."""
-    from app.services.menu_graph import price_key
-
-    if not isinstance(result, dict) or result.get("fallback"):
-        return []
-    key = price_key(name)
-    found: list[tuple[int, str]] = []
-    for d in _iter_dicts(result.get("data")):
-        product = next(
-            (
-                d[k]
-                for k in ("name", "productName", "product_name", "goodsName", "title")
-                if isinstance(d.get(k), str) and d[k].strip()
-            ),
-            None,
-        )
-        price = next(
-            (
-                p
-                for p in (
-                    _price_value(d.get(k))
-                    for k in ("price", "salePrice", "sale_price", "price_krw", "priceValue")
-                )
-                if p is not None
-            ),
-            None,
-        )
-        # Phase 193: 글자가 들어 있는지만 보면 `우유` 에 `바나나맛우유`,
-        # `계란` 에 `계란샌드위치` 가 붙는다
-        if product is None or price is None or not key:
-            continue
-        # Phase 195: `서울)체다슬라이스치즈5매` 처럼 `)` 로 붙인 상표는 띄어서 본다
-        # Phase 197: 여는 괄호가 없는 `)` 만 띄운다
-        # (`양파(국산)` 의 괄호는 그대로 둬야 내용이 지워진다)
-        spaced = _UNPAIRED_PAREN_RE.sub(r"\1 ", product)
-        if ingredient_match.match_score(name, spaced) is None:
-            continue
-        if all(product != f[1] for f in found):
-            found.append((price, product.strip()))
-    found.sort(key=lambda f: f[0])
-    return [
-        PriceOption(
-            channel="CONVENIENCE_STORE",
-            store_name="GS25",
-            product_name=product[:200],
-            price_krw=price,
-            price_display=f"{price:,}원",
-            note="편의점 가격 조회(daiso-mcp)",
-        )
-        for price, product in found[:_DAISO_OPTIONS_PER_ITEM]
-    ]
-
-
-def parse_grounded_prices(text: str, names: list[str]) -> dict[str, list[PriceOption]]:
-    """Lines `재료 | 판매처 | 가격 | URL` from the Gemini grounded answer → options keyed by
-    `price_key` (unknown names, missing prices and unsafe URLs are dropped)."""
-    from app.services.menu_graph import price_key
-
-    wanted = {price_key(n): n for n in names if price_key(n)}
-    out: dict[str, list[PriceOption]] = {}
-    for line in text.splitlines():
-        parts = [p.strip().strip("-*•`").strip() for p in line.split("|")]
-        if len(parts) < 3:
-            continue
-        key = price_key(parts[0])
-        if key not in wanted:
-            # Phase 193: 여러 이름이 들어 있으면 가장 긴 이름(`순두부` 줄을 `두부` 에 넣지 않는다)
-            contained = [k for k in wanted if len(k) >= 2 and k in key]
-            key = max(contained, key=len) if contained else ""
-        price = _price_value(parts[2])
-        store = parts[1][:120]
-        if not key or price is None or not store:
-            continue
-        options = out.setdefault(key, [])
-        if len(options) >= _GROUNDED_OPTIONS_PER_ITEM:
-            continue
-        online = any(h in store.lower() for h in _ONLINE_STORE_HINTS)
-        url = sanitize_url(parts[3]) if len(parts) > 3 else None
-        if url is not None and len(url) > _MAX_URL_CHARS:
-            url = None
-        options.append(
-            PriceOption(
-                channel="ONLINE_SHOPPING" if online else "NEARBY_MART",
-                store_name=store,
-                product_name=wanted[key][:200],
-                price_krw=price,
-                price_display=f"{price:,}원",
-                url=(url or (_shopping_search_link(wanted[key]) if online else None)),
-                note="Google 검색 참고 가격",
-            )
-        )
-    return out
-
-
-def lookup_missing_prices(
-    ctx: AiUsageContext,
-    names: list[str],
-    count_call: Callable[[], None],
-) -> tuple[dict[str, list[PriceOption]], str]:
-    """Phase 148 `price_lookup`: daiso-mcp (free) per name first, then one Gemini grounded
-    search for the rest if the search quota and the deadline allow. Returns
-    (`{price_key: [PriceOption]}`, `"done"` when a source was queried else `"skipped"`).
-    A deadline or call-cap stop ends the lookup early (deterministic search links remain)."""
-    from app.services import menu_graph
-
-    results: dict[str, list[PriceOption]] = {}
-    ran = False
-
-    def time_ok() -> bool:
-        remaining = ctx.remaining_seconds()
-        return remaining is None or remaining >= menu_graph.PRICE_LOOKUP_MIN_SECONDS
-
-    try:
-        if settings.daiso_mcp_enabled:
-            client = DaisoMcpClient(deadline=ctx)
-            for name in names:
-                if not time_ok():
-                    break
-                ran = True
-                options = daiso_price_options(
-                    name, client.search_convenience_store_products(name, service="gs25")
-                )
-                if options:
-                    results[menu_graph.price_key(name)] = options
-        rest = [n for n in names if menu_graph.price_key(n) not in results]
-        if (
-            rest
-            and time_ok()
-            and bucket_configs()[BUCKET_GEMINI_FREE].configured
-            and ctx.search_available()
-        ):
-            count_call()
-            # Phase 261: 동네 기능을 없앴다 — 질의에 지역을 넣지 않는다
-            prompt = (
-                "아래 식재료의 현재 가격을 찾아 주세요. 대형마트(이마트·"
-                "홈플러스·하나로마트)와 인터넷 쇼핑(쿠팡·네이버쇼핑·컬리)을 우선합니다. 한 줄에 "
-                "하나씩 '재료 | 판매처 | 가격(원) | URL' 형식으로만 답하고, 가격을 모르면 그 줄은 "
-                f"쓰지 마세요.\n식재료: {json.dumps(rest, ensure_ascii=False)}"
-            )
-            text = grounded_research(ctx, TASK_PRICE_RESEARCH, prompt)
-            if text is not None:
-                ran = True
-                results.update(parse_grounded_prices(text, rest))
-    except (WorkerDeadlineExceeded, LlmCallLimitExceeded) as exc:
-        logger.info("price lookup stopped early (%s)", type(exc).__name__)
-    except Exception as exc:  # noqa: BLE001
-        # Phase 193: 가격 조회는 선택 단계다. 예상하지 못한 오류로 이미 만든 추천을 버리지 않는다.
-        logger.warning("price lookup failed (%s); continuing without it", type(exc).__name__)
-    status = menu_graph.PRICE_LOOKUP_DONE if ran else menu_graph.PRICE_LOOKUP_SKIPPED
-    return results, status
+# Phase 263: 가격 정보를 없앴다 — 가격 글 읽기(`_pick_price_text`·`_price_value`), daiso-mcp
+# 결과 읽기(`daiso_price_options`), Gemini 가격 답 읽기(`parse_grounded_prices`), 가격 조사
+# (`lookup_missing_prices`)를 지웠다.
 
 
 # Phase 152: 모델 시도 하나 직전에 부르는 관문 → (제한 시간, SDK 재시도 횟수)
@@ -2746,8 +2258,7 @@ def _run_live_langgraph_deepagent(
     ({dish type: likes}, added to the tie-breaker × `LIKED_DISH_TYPE_WEIGHT`).
 
     Phase 148: the graph's `route_decision` node picks `lite` / `standard` / `deep`
-    (`AI_DECISION_MODE`), price research runs after `rerank` only for missing ingredients of the
-    final menus, and the regenerate runs one tier higher. Every LLM/search call of the run
+    (`AI_DECISION_MODE`) and the regenerate runs one tier higher. Every LLM/search call of the run
     (decision, synthesis, research, supervisor) shares the `MAX_LLM_CALLS_PER_RUN` cap and the
     deadline. The decided route is left in `ctx.route_info` (worker response `route`).
 
@@ -2825,17 +2336,13 @@ def _run_live_langgraph_deepagent(
                 usage_callback.base_timeout = base_timeout
             recipe_tool: Any | None = None
             if bucket_configs()[BUCKET_GEMINI_FREE].configured:
-                recipe_tool, _price_tool = build_grounded_search_tools(ctx)
-            # Phase 148: deep 등급도 가격 조사는 미리 하지 않는다(price_lookup 노드가 최종 메뉴의
-            # 부족 재료만 나중에 조사) → price_researcher·다이소 도구 없음
+                recipe_tool = build_grounded_search_tool(ctx)
+            # Phase 263: 가격 정보를 없앴다 — price_researcher·다이소 도구·가격 검색 도구가 없다
             return build_menu_supervisor(
                 llm=llm,
-                daiso_client=None,
                 # strict 가드: OpenAI 내장 web_search(호출당 과금 가능) 미사용
                 include_web_search=not ctx.strict,
-                enable_price_research=False,
                 recipe_search_tool=recipe_tool,
-                price_search_tool=None,
                 fridge_only=request.fridge_only,
             )
 
@@ -2887,11 +2394,10 @@ def _run_live_langgraph_deepagent(
             )
             # 이름 없이 등급·결정 방식만 남긴다(Phase 119 로그 원칙)
             logger.info(
-                "route_decision: tier=%s decided_by=%s items=%d price=%s",
+                "route_decision: tier=%s decided_by=%s items=%d",
                 route.tier,
                 route.decided_by,
                 features.inventory_count,
-                route.price_research,
             )
             return route.as_state()
 
@@ -2961,14 +2467,6 @@ def _run_live_langgraph_deepagent(
             ctx.synthesis_model = used_model
             return output
 
-        def price_lookup(missing_names: list[str]) -> tuple[dict[str, list[PriceOption]], str]:
-            remaining_now = ctx.remaining_seconds()
-            if remaining_now is not None and remaining_now < menu_graph.PRICE_LOOKUP_MIN_SECONDS:
-                return {}, menu_graph.PRICE_LOOKUP_SKIPPED
-            if stage_holder is not None:
-                stage_holder["stage"] = "price_lookup"
-            return lookup_missing_prices(ctx, missing_names, count_call)
-
         compiled = build_menu_graph(
             _LazySupervisor(build_supervisor, stage_holder),
             recursion_limit=settings.ai_menu_recursion_limit,
@@ -2976,7 +2474,6 @@ def _run_live_langgraph_deepagent(
             can_regenerate=can_regenerate,
             decide=decide,
             generate_for_tier=generate_for_tier,
-            price_lookup=price_lookup,
             can_escalate=can_escalate,
         )
 
@@ -3030,8 +2527,8 @@ def _run_live_langgraph_deepagent(
         )
     route = final_state.get("route")
     if route:
-        # Phase 148: 검색하지 않았거나 가격 조사를 건너뛴 칸은 결정론적 검색 링크로 채운다
-        output = apply_no_search_links(output, fill_prices=not request.fridge_only)
+        # Phase 148: 검색하지 않아 빈 레시피 링크는 결정론적 검색 링크로 채운다
+        output = apply_no_search_links(output)
         ctx.route_info = menu_graph.public_route(route)
     if ctx.synthesis_model is None:
         ctx.synthesis_model = model_name
@@ -3636,45 +3133,19 @@ def _recipe_search_link(title: str) -> str:
     return f"https://www.10000recipe.com/recipe/list.html?q={query}"
 
 
-def _shopping_search_link(name: str) -> str:
-    query = quote(name.strip()[:_SEARCH_LINK_NAME_CHARS])
-    return f"https://search.shopping.naver.com/search/all?query={query}"
-
-
-def search_link_option(name: str) -> PriceOption:
-    """Phase 230 (Rust `search_link_option`): 가격 없이 쇼핑 검색 결과로 가는 가격 후보 하나."""
-    return PriceOption(
-        channel="ONLINE_SHOPPING",
-        store_name="네이버쇼핑",
-        product_name=name,
-        price_krw=None,
-        price_display="검색 결과에서 확인",
-        url=_shopping_search_link(name),
-        note="실시간 검색 없이 제공된 검색 링크",
-    )
-
-
 def apply_no_search_links(
     output: MenuRecommendationAgentOutput,
-    *,
-    fill_prices: bool,
 ) -> MenuRecommendationAgentOutput:
-    """Deterministic search-result links when web search was skipped (openai_bulk path)."""
+    """Deterministic search-result links when web search was skipped (openai_bulk path).
+
+    Phase 263: 가격 정보를 없앴다 — 빈 가격 칸에 쇼핑 검색 링크를 넣던 인자(`fill_prices`)가 없다.
+    빈 레시피 링크만 검색 링크로 채운다."""
     menus: list[RecommendedMenu] = []
     for menu in output.menus:
         update: dict[str, Any] = {}
         if menu.recipe_url is None:
             update["recipe_url"] = _recipe_search_link(menu.title)
             update["recipe_source"] = "만개의레시피 검색"
-        if fill_prices and menu.missing_ingredients:
-            missing: list[MissingIngredient] = []
-            for miss in menu.missing_ingredients:
-                if not miss.online_shopping_options:
-                    miss = miss.model_copy(
-                        update={"online_shopping_options": [search_link_option(miss.name)]}
-                    )
-                missing.append(miss)
-            update["missing_ingredients"] = missing
         menus.append(menu.model_copy(update=update) if update else menu)
     return output.model_copy(update={"menus": menus})
 
@@ -3710,8 +3181,8 @@ def fast_fridge_only_system_prompt() -> str:
         "규칙:\n"
         "1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 "
         "정확한 matched_item_id를 매핑하세요.\n"
-        "2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 "
-        "estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 "
+        # Phase 263: 예상 비용 칸 이야기를 뺐다(그 칸이 응답 형식에 없다)
+        "2. missing_ingredients는 반드시 빈 배열([])입니다. 기본 양념 외 재료가 냉장고에 없으면 "
         "그 재료가 필요한 메뉴는 추천하지 마세요.\n"
         "3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n"
         f"4. {URL_SYSTEM_RULE}\n"
@@ -3722,25 +3193,12 @@ def fast_fridge_only_system_prompt() -> str:
 
 
 def fast_default_system_prompt() -> str:
-    """Fast pipeline system prompt for normal (shopping-included) requests."""
-    return (
-        "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n"
-        # Phase 256: Rust `FAST_SYSTEM_DEFAULT` 와 같은 줄
-        "제공된 냉장고 식재료로 만들 수 있는, "
-        "실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n"
-        "규칙:\n"
-        "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 "
-        "정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 "
-        "넣지 마세요.\n"
-        # Phase 261: "주변" 을 뺐다(지역 없이 일반 시세만 묻는다)
-        "2. 부족한 재료(missing_ingredients)마다 마트/편의점(nearby_mart_options)과 "
-        "인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 "
-        "검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n"
-        f"3. {URL_SYSTEM_RULE}\n"
-        "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
-        f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
-        f"\n{DATA_ONLY_GUARD}"  # Phase 228
-    )
+    """Fast pipeline system prompt for normal (shopping-included) requests.
+
+    Phase 263: 가격 정보를 없앴다 — 첫 줄의 `및 장보기 가격 비교` 와, 부족 재료마다 마트·인터넷 쇼핑
+    시세와 검색 URL 을 채우라던 규칙 2 를 뺐다. 워커 등급의 시스템 프롬프트와 같은 글이다
+    (Rust `FAST_SYSTEM_DEFAULT`)."""
+    return TIER_SYSTEM_PROMPT
 
 
 def fast_user_prompt(
@@ -3749,7 +3207,6 @@ def fast_user_prompt(
     selected: Sequence[Mapping[str, Any]],
     other: Sequence[Mapping[str, Any]],
     recipe_research: str | None,
-    price_research: str | None,
     candidates: Sequence[Mapping[str, Any]],
     context_rules: str,
     urgency_rule: bool = True,
@@ -3791,7 +3248,7 @@ def fast_user_prompt(
     elif fridge_only:
         task = TASK_SENTENCE_FRIDGE_ONLY
     else:
-        task = TASK_SENTENCE_WITH_PRICES
+        task = TASK_SENTENCE_DEFAULT
     block = inventory_block if inventory_block is not None else inventory_prompt_block(
         selected, other, urgency
     )
@@ -3801,9 +3258,7 @@ def fast_user_prompt(
             f"{block}\n\n"
         ),
         # Phase 228: 웹검색 참고 글은 시작·끝 표시로 감싼다
-        research_lines=research_prompt_lines(
-            recipe_research, price_research, from_candidates=from_candidates
-        ),
+        research_lines=research_prompt_lines(recipe_research, from_candidates=from_candidates),
         candidate_block=candidate_block,
         task=task,
         rules=rules,
@@ -3835,7 +3290,7 @@ def _run_fast_structured_pipeline(
     )
     inventory_block = _inventory_prompt_block(selected_inventory, other_inventory)
 
-    # --- RECIPE_RESEARCH / PRICE_RESEARCH (Gemini Google Search grounding) ---
+    # --- RECIPE_RESEARCH (Gemini Google Search grounding) ---
     if stage_holder is not None:
         stage_holder["stage"] = "recipe_research"
     # Phase 249: 그대로 먹는 재료는 검색어에서 빼고(고른 품목은 넣는다), 질의는 공용 함수로
@@ -3843,13 +3298,7 @@ def _run_fast_structured_pipeline(
     recipe_research = grounded_research(
         ctx, TASK_RECIPE_RESEARCH, recipe_research_prompt(names, fridge_only)
     )
-    price_research: str | None = None
-    if not fridge_only:
-        if stage_holder is not None:
-            stage_holder["stage"] = "price_research"
-        price_research = grounded_research(
-            ctx, TASK_PRICE_RESEARCH, price_research_prompt(names)
-        )
+    # Phase 263: 가격 정보를 없앴다 — 가격 검색 단계가 없다(검색은 레시피 검색 한 번뿐)
 
     # Phase 256: 구역 순서·규칙은 Rust 빠른 추천과 같은 함수로 만든다. 이 옛 경로에는 실제 요리
     # 후보·임박 표시가 없다(후보 없는 규칙, 옛 재고 머리말).
@@ -3858,7 +3307,6 @@ def _run_fast_structured_pipeline(
         selected=selected_inventory,
         other=other_inventory,
         recipe_research=recipe_research,
-        price_research=price_research,
         candidates=[],
         context_rules="",
         urgency_rule=False,
@@ -3871,7 +3319,8 @@ def _run_fast_structured_pipeline(
         user_prompt,
         stage_holder=stage_holder,
         progress_callback=progress_callback,
-        progress_label="냉장고 재료 전용 메뉴 생성 중" if fridge_only else "AI 메뉴·가격 생성 중",
+        # Phase 263: 진행 안내의 `·가격` 을 뺐다
+        progress_label="냉장고 재료 전용 메뉴 생성 중" if fridge_only else "AI 메뉴 생성 중",
     )
     if settings.youtube_api_key.strip():
         if stage_holder is not None:
@@ -3887,11 +3336,8 @@ def _run_fast_structured_pipeline(
     )
     # Phase 256 (Rust와 같음): 시스템 프롬프트가 더는 검색 링크를 지어 넣으라고 하지 않으므로(링크는
     # 웹검색 글에 나온 것만, 없으면 null), 빈 레시피 링크는 검색을 했든 안 했든 여기서 검색 링크로
-    # 채운다. 가격 칸은 전과 같이 검색을 건너뛰었을 때만 채운다.
-    verified = apply_no_search_links(
-        verified,
-        fill_prices=ctx.search_skipped and not fridge_only and price_research is None,
-    )
+    # 채운다.
+    verified = apply_no_search_links(verified)
     return verified, model_name
 
 
@@ -3963,8 +3409,8 @@ def generate_menu_recommendation(
                     type(deep_exc).__name__,
                 )
 
-        if progress_callback is not None and request.fridge_only:
-            progress_callback("냉장고 재료 전용 모드: 가격 비교 단계 생략")
+        # Phase 263: 가격 정보를 없앴다 — 냉장고 재료 전용일 때 띄우던 진행 안내
+        # (`가격 비교 단계 생략`)를 지웠다
         verified, model_name = _run_fast_structured_pipeline(
             inventory=inventory,
             request=request,

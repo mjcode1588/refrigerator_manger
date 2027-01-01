@@ -149,21 +149,19 @@ async fn menu_recommendation_end_to_end_and_shopping_integration() {
     assert!(matched.contains(&pork) && matched.contains(&kimchi));
     let missing = menu["missing_ingredients"].as_array().unwrap();
     assert!(!missing.is_empty());
-    let channels = |key: &str| -> Vec<String> {
-        missing[0][key]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|o| o["channel"].as_str().unwrap().to_string())
-            .collect()
-    };
-    assert!(channels("nearby_mart_options").contains(&"NEARBY_MART".to_string()));
-    assert!(channels("nearby_mart_options").contains(&"CONVENIENCE_STORE".to_string()));
-    assert!(channels("online_shopping_options").contains(&"ONLINE_SHOPPING".to_string()));
-    // Phase 261: 매장 이름에 지역이 붙지 않고, 가구의 단골 마트도 쓰지 않는다(샘플의 고정 이름)
-    assert_eq!(missing[0]["nearby_mart_options"][0]["store_name"], "이마트");
-    assert_eq!(menu["estimated_missing_cost_nearby_krw"], 2200 + 2980);
-    assert_eq!(menu["estimated_missing_cost_online_krw"], 1980 + 2690);
+    // Phase 263: 가격 정보를 없앴다 — 부족 재료는 이름·필요량·분류만 있고, 예전 앱이 읽는 가격 칸은 키만 남아
+    // 빈 목록·null 이다(가게 이름·가격이 응답 어디에도 없다)
+    assert_eq!(missing[0]["name"], "두부 1모");
+    assert_eq!(missing[0]["category"], "FRESH");
+    for miss in missing {
+        assert_eq!(miss["nearby_mart_options"], json!([]));
+        assert_eq!(miss["online_shopping_options"], json!([]));
+    }
+    assert_eq!(menu["estimated_missing_cost_nearby_krw"], Value::Null);
+    assert_eq!(menu["estimated_missing_cost_online_krw"], Value::Null);
+    for gone in ["이마트", "쿠팡", "price_krw", "store_name", "원\""] {
+        assert!(!r.text().contains(gone), "{gone}: {}", r.text());
+    }
 
     // 목록 / 상세
     let history = app.get(&menu_url(hh), Some(&token)).await;
@@ -587,7 +585,7 @@ async fn selected_items_fridge_only_success_returns_extended_fields() {
 }
 
 #[tokio::test]
-async fn default_request_keeps_legacy_behavior_with_price_comparison() {
+async fn default_request_keeps_legacy_behavior_without_prices() {
     let app = TestApp::with_settings(stub_settings).await;
     let (uid, token, hh) = new_user_household(&app, "기본유저", "기본가구").await;
     add_item(&app, hh, uid, "돼지고기 앞다리살", 2, "MEAT_FISH").await;
@@ -601,7 +599,9 @@ async fn default_request_keeps_legacy_behavior_with_price_comparison() {
     assert_eq!(body["selected_item_names"], json!([]));
     let menu = &body["menus"][0];
     assert!(!menu["missing_ingredients"].as_array().unwrap().is_empty());
-    assert!(!menu["estimated_missing_cost_online_krw"].is_null());
+    // Phase 263: 예상 비용은 언제나 null
+    assert!(menu["estimated_missing_cost_online_krw"].is_null());
+    assert!(menu["estimated_missing_cost_nearby_krw"].is_null());
     assert_eq!(menu["used_selected_items"], json!([]));
 }
 
@@ -1007,7 +1007,6 @@ fn base(s: &mut Settings) {
     s.ai_menu_daily_limit_per_household = 1;
     s.ai_strict_free_tier_guard = true;
     s.ai_routing_strategy = "auto".into();
-    s.daiso_mcp_enabled = false;
     s.openai_fallback_models = "gpt-4.1-mini,gpt-4o-mini".into();
 }
 
@@ -1305,7 +1304,8 @@ async fn mid_run_exhaustion_marks_failed_without_quota_and_keeps_usage_rows() {
             .unwrap()
             > 0
     );
-    assert!(count(&app, "SELECT COUNT(*) FROM ai_usage_logs").await >= 3);
+    // Phase 263: 가격 검색이 없어 사용량 행이 하나 줄었다(레시피 검색 + 실패한 합성 호출)
+    assert!(count(&app, "SELECT COUNT(*) FROM ai_usage_logs").await >= 2);
     assert_eq!(status(&app, &token, hh).await["used_today"], 0);
 
     let r = app
@@ -1344,8 +1344,9 @@ async fn live_run_records_usage_and_exposes_usage_summary_and_usage_endpoint() {
         summary["models_used"],
         json!(["gemini-3.8-flash", "gpt-5.6-luna"])
     );
-    assert_eq!(summary["search_calls"], 2);
-    assert_eq!(summary["total_tokens"], 2515 * 2 + 16450);
+    // Phase 263: 검색은 레시피 검색 한 번(가격 검색 없음)
+    assert_eq!(summary["search_calls"], 1);
+    assert_eq!(summary["total_tokens"], 2515 + 16450);
     assert_eq!(
         summary["input_tokens"].as_i64().unwrap() + summary["output_tokens"].as_i64().unwrap(),
         summary["total_tokens"].as_i64().unwrap()
@@ -1365,8 +1366,8 @@ async fn live_run_records_usage_and_exposes_usage_summary_and_usage_endpoint() {
     assert_eq!(
         roles,
         vec![
+            // Phase 263: 가격 검색이 없다
             ("gemini_free".to_string(), "RECIPE_RESEARCH".to_string(), 1),
-            ("gemini_free".to_string(), "PRICE_RESEARCH".to_string(), 1),
             ("openai_bulk".to_string(), "SYNTHESIS".to_string(), 1),
         ]
     );
@@ -1399,7 +1400,7 @@ async fn live_run_records_usage_and_exposes_usage_summary_and_usage_endpoint() {
     );
     assert_eq!(u["quota_reset_timezone"], "UTC");
     assert_eq!(u["quotas"][0]["tokens_used"], 16450);
-    assert_eq!(u["quotas"][2]["searches_used"], 2);
+    assert_eq!(u["quotas"][2]["searches_used"], 1);
     let earliest = u["quotas"]
         .as_array()
         .unwrap()
@@ -1448,7 +1449,8 @@ async fn live_run_records_usage_and_exposes_usage_summary_and_usage_endpoint() {
         &format!("SELECT COUNT(*) FROM ai_usage_logs WHERE household_id = {hh} AND recommendation_id = {id}"),
     )
     .await;
-    assert_eq!(n, 3);
+    // Phase 263: 레시피 검색 + 합성 = 2건(가격 검색 없음)
+    assert_eq!(n, 2);
 }
 
 #[tokio::test]

@@ -23,7 +23,7 @@ pub const REQUEST_ID_HEADER: &str = "X-Request-ID";
 pub const WORKER_MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Phase 112: 워커 결과에서 받아들이는 메뉴 수 상한.
 pub const WORKER_MAX_MENUS: usize = 5;
-/// Phase 112: 메뉴 안 재료·양념·가격 선택지 목록 하나의 상한.
+/// Phase 112: 메뉴 안 재료·양념 목록 하나의 상한.
 pub const WORKER_MAX_LIST_ITEMS: usize = 20;
 
 /// Phase 112: 워커 결과(`AgentOutput::from_value` 뒤)의 메뉴 5개·목록마다 20개로 자른다.
@@ -35,10 +35,7 @@ pub fn cap_worker_output(output: &mut AgentOutput) {
         menu.used_expiring_items.truncate(WORKER_MAX_LIST_ITEMS);
         menu.used_selected_items.truncate(WORKER_MAX_LIST_ITEMS);
         menu.pantry_seasonings.truncate(WORKER_MAX_LIST_ITEMS);
-        for miss in &mut menu.missing_ingredients {
-            miss.nearby_mart_options.truncate(WORKER_MAX_LIST_ITEMS);
-            miss.online_shopping_options.truncate(WORKER_MAX_LIST_ITEMS);
-        }
+        // Phase 263: 가격 후보 목록은 읽지 않으므로(언제나 빈 목록) 자를 것이 없다
     }
 }
 
@@ -63,12 +60,13 @@ pub async fn read_body_limited(
 /// Phase 148: 워커 응답 `route` 의 허용 값 (`legacy/fastapi-server/app/services/menu_graph.py`).
 pub const ROUTE_TIERS: [&str; 3] = ["lite", "standard", "deep"];
 pub const ROUTE_DECIDED_BY: [&str; 2] = ["rules", "model"];
-pub const ROUTE_PRICE_LOOKUP: [&str; 3] = ["done", "skipped", "none"];
 /// Phase 148: `route.reason` 최대 글자 수.
 pub const ROUTE_REASON_MAX_CHARS: usize = 80;
 
 /// Phase 148: 워커 응답 `route` 를 정리한다. `tier` 가 허용 값이 아니면 버리고(`None`, 결과는 그대로 받음),
-/// 나머지 필드는 허용 값만 남긴다(`decided_by` 기본 `rules`, `price_lookup` 기본 `none`, `reason` 80자).
+/// 나머지 필드는 허용 값만 남긴다(`decided_by` 기본 `rules`, `reason` 80자).
+/// Phase 263: 가격 정보를 없앴다 — `price_lookup` 칸은 읽지도 싣지도 않는다(예전 워커가 보내거나 예전에 저장된
+/// 결과에 있어도 버린다).
 pub fn parse_route(v: Option<&Value>) -> Option<Value> {
     let o = v?.as_object()?;
     let pick = |key: &str, allowed: &[&str]| -> Option<String> {
@@ -88,7 +86,6 @@ pub fn parse_route(v: Option<&Value>) -> Option<Value> {
         "tier": tier,
         "reason": reason,
         "decided_by": pick("decided_by", &ROUTE_DECIDED_BY).unwrap_or_else(|| "rules".into()),
-        "price_lookup": pick("price_lookup", &ROUTE_PRICE_LOOKUP).unwrap_or_else(|| "none".into()),
     });
     if let Some(from) = pick("escalated_from", &ROUTE_TIERS) {
         out["escalated_from"] = Value::String(from);
@@ -452,7 +449,7 @@ mod tests {
             ok.route,
             Some(
                 json!({"tier": "standard", "reason": "레시피 검색 후 생성", "decided_by": "model",
-                        "price_lookup": "done", "escalated_from": "lite"})
+                        "escalated_from": "lite"})
             )
         );
         // 모르는 등급·객체 아님 → 버리고 결과는 그대로
@@ -466,7 +463,8 @@ mod tests {
             "price_lookup": "maybe", "escalated_from": "x", "reason": "가".repeat(200)})))
         .unwrap();
         assert_eq!(r["decided_by"], "rules");
-        assert_eq!(r["price_lookup"], "none");
+        // Phase 263: 가격 조회 칸은 버린다
+        assert!(r.get("price_lookup").is_none());
         assert!(r.get("escalated_from").is_none());
         assert_eq!(
             r["reason"].as_str().unwrap().chars().count(),

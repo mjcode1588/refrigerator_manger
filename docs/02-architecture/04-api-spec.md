@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 264: 메뉴 추천 응답의 `nearby_mart_options`·`online_shopping_options` 는 항상 `[]`, `estimated_missing_cost_*` 는 항상 `null`, 상태의 `daiso_mcp_enabled` 는 `false`. 가구 응답의 `region_name`·`preferred_marts` 는 항상 `null`, `location-settings` 는 저장하지 않음 | `server/src/ai/schema.rs`, `server/src/routes/households.rs` |
 | 2027-01-01 | Phase 262: 메뉴 추천 요청의 `region_override` 는 무시(받아들이고 읽지 않음), 응답의 `resolved_region` 은 항상 `대한민국`. `location-settings` 는 구버전 앱용으로 저장만 하고 쓰지 않음 | `server/src/ai/schema.rs`, `server/src/ai/agent.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2027-01-01 | Phase 260: 메뉴 추천 요청의 `latitude`·`longitude` 는 무시(어떤 값이든 받아들이고 읽지 않음). 구성원 목록 응답에서 `email` 제거. 사진 업로드는 `EXIF`·`XMP ` 조각이 있으면 400 `INVALID_MEDIA_FORMAT` | `server/src/ai/schema.rs`, `server/src/routes/households.rs`, `server/src/services/media.rs` |
 | 2027-01-01 | Phase 257: 메뉴 추천 응답의 `resolved_region` 은 좌표 없는 지역 이름만(좌표만 보낸 요청은 `대한민국`). 예전 기록도 응답에서는 좌표를 떼어 돌려줌 | `server/src/routes/menu_recommendations.rs`, `server/src/ai/agent.rs` |

@@ -55,8 +55,8 @@ pub const FALLBACK_WORKER_INVALID_RESPONSE: &str = "WORKER_INVALID_RESPONSE";
 pub const FALLBACK_WORKER_OUTPUT_INVALID: &str = "WORKER_OUTPUT_INVALID";
 pub const FALLBACK_WORKER_NO_MENUS: &str = "WORKER_NO_MENUS";
 
-/// Phase 245: 가격 검색을 건너뛴 사유 코드(`price_research_skipped`). 남은 웹검색 횟수가 예비분보다 적음.
-pub const PRICE_SKIP_SEARCH_RESERVE: &str = "search_reserve";
+// Phase 263: 가격 정보를 없앴다 — 가격 검색을 건너뛴 사유 코드(`PRICE_SKIP_SEARCH_RESERVE`)와 실행 요약의
+// `price_research_skipped` 키를 지웠다.
 
 fn is_code_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-')
@@ -143,8 +143,6 @@ struct TraceState {
     search_calls: u64,
     worker: Option<Value>,
     worker_dropped: bool,
-    /// Phase 245: 가격 검색을 건너뛴 사유 코드(건너뛰지 않았으면 없음)
-    price_research_skipped: Option<&'static str>,
     /// Phase 249: 실제로 없는 요리 이름으로 (뺀 수, 걸렸지만 다른 메뉴가 모자라 둔 수)
     unreal_dish: (usize, usize),
     /// Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 메뉴 수
@@ -317,11 +315,6 @@ impl RunTrace {
         s.search_calls += u64::try_from(search_calls).unwrap_or(0);
     }
 
-    /// Phase 245: fast 경로가 가격 검색을 건너뜀(사유 코드만). 건너뛰었을 때만 요약에 키가 생긴다.
-    pub fn set_price_research_skipped(&self, reason_code: &'static str) {
-        self.lock().price_research_skipped = Some(reason_code);
-    }
-
     /// 워커 응답의 `trace`(없으면 `None`). 검사를 통과하지 못하면 버리고 버렸다는 표시만 남긴다.
     pub fn set_worker_trace(&self, raw: Option<&Value>) {
         let Some(raw) = raw else { return };
@@ -329,6 +322,13 @@ impl RunTrace {
         if checked.is_none() {
             tracing::warn!("AI worker trace dropped (failed validation)");
         }
+        // Phase 263: 가격 정보를 없앴다 — 예전 워커가 보내는 가격 조사 수치(`price_lookup`)는 남기지 않는다
+        let checked = checked.map(|mut v| {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("price_lookup");
+            }
+            v
+        });
         let mut s = self.lock();
         s.worker_dropped = checked.is_none();
         s.worker = checked;
@@ -381,10 +381,6 @@ impl RunTrace {
         o.insert("worker".into(), s.worker.clone().unwrap_or(Value::Null));
         if s.worker_dropped {
             o.insert("worker_trace_dropped".into(), json!(true));
-        }
-        // Phase 245: 선택 키(건너뛴 실행에만 있음)
-        if let Some(code) = s.price_research_skipped {
-            o.insert("price_research_skipped".into(), json!(sanitize_code(code)));
         }
         // Phase 249: 선택 키(걸린 메뉴가 있었던 실행에만 있음)
         if s.unreal_dish != (0, 0) {

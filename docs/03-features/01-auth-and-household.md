@@ -135,6 +135,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | Phase 264: 가구의 동네·단골 마트 값은 저장하지 않고 응답에 `null`, 저장돼 있던 값은 배포 때 정리 | `server/src/routes/households.rs`, `server/src/admin_scrub.rs` |
 | 2027-01-01 | Phase 261: 앱에서 `동네 · 단골 마트` 설정 제거(사용자 요청). 앱은 `location-settings` API 를 부르지 않음 | `FamilyAndSettingsScreen.kt`, `MainViewModel.kt` |
 | 2027-01-01 | Phase 260: 구성원 목록 응답에서 `email` 제거. 빈 가구 정리·계정 삭제는 설계만 정리(로드맵 Phase 260) | `server/src/routes/households.rs` |
 | 2026-12-25 | Phase 243: 가입 시 비밀번호 해시를 가입 잠금 밖에서 계산(먼저 확인 → 해시 → 잠금 안에서 다시 확인). 오류 순서는 그대로 | `server/src/routes/auth.rs` |

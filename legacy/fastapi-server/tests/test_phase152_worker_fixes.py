@@ -5,7 +5,7 @@
   the run's 20-call cap; REPAIR inside the worker graph is bounded the same way;
 - the regenerate escalation stays inside decide_route's `allowed` tiers and never lifts a
   `lite` chosen for quota / deadline reasons;
-- missing→owned remap totals: remaining items' min prices when they have prices.
+- missing→owned remap (Phase 263: 가격 정보를 없애 합계는 다시 내지 않는다).
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from app.schemas.menu_recommendation import (
     AvailableIngredient,
     MenuRecommendationAgentOutput,
     MissingIngredient,
-    PriceOption,
     RecommendedMenu,
 )
 from app.services import menu_agent
@@ -282,52 +281,32 @@ def test_graph_fridge_only_never_escalates_to_deep() -> None:
 
 
 # ---------------------------------------------------------------------------
-# remap totals
+# remap (Phase 263: 합계 없음)
 # ---------------------------------------------------------------------------
 
 
-def _missing(name: str, amount: str, nearby: int | None, online: int | None = None) -> Any:
-    def opts(channel: str, krw: int | None) -> list[PriceOption]:
-        if krw is None:
-            return []
-        return [PriceOption(channel=channel, store_name="가게", product_name="상품",
-                            price_krw=krw, price_display=f"{krw}원")]
-
-    return MissingIngredient(
-        name=name,
-        required_amount=amount,
-        nearby_mart_options=opts("NEARBY_MART", nearby),
-        online_shopping_options=opts("ONLINE_SHOPPING", online),
-    )
-
-
-def test_remap_totals_use_remaining_prices_when_present() -> None:
+def test_remap_moves_owned_items_and_reports_no_totals() -> None:
+    """Phase 263: 옮긴 뒤 합계를 다시 내던 규칙(`remapped_totals`)을 지웠다 — 부족 재료를 옮기는
+    동작은 그대로이고, 모델·예전 워커가 합계·가격 후보를 줘도 결과에는 없다."""
     inv = [{"id": 1, "name": "두부", "category": "FRESH", "quantity": 300.0, "unit": "g",
             "days_until_expiry": 3, "memo": None}]
+    option = {"channel": "NEARBY_MART", "store_name": "가게", "product_name": "상품",
+              "price_krw": 3500, "price_display": "3500원"}
     raw = MenuRecommendationAgentOutput(menus=[RecommendedMenu(
         title="두부조림",
         summary="s",
         available_ingredients=[AvailableIngredient(name="간장")],
-        missing_ingredients=[_missing("두부", "200g", 3500), _missing("대파", "1단", 1500)],
+        missing_ingredients=[
+            MissingIngredient(name="두부", required_amount="200g", nearby_mart_options=[option]),
+            MissingIngredient(name="대파", required_amount="1단", nearby_mart_options=[option]),
+        ],
         estimated_missing_cost_nearby_krw=3000,
         estimated_missing_cost_online_krw=2000,
     )])
     [cand] = mg.verify_candidates(raw, inv, selected_ids=[], fridge_only=False)
     menu = cand["menu"]
     assert [m.name for m in menu.missing_ingredients] == ["대파"]
-    # 예전: max(3000 − 3500, 0) = 0 → 남은 대파 최저가 1500
-    assert menu.estimated_missing_cost_nearby_krw == 1500
-    # 남은 재료에 온라인 가격이 없으면 LLM 합계 − 옮긴 재료(온라인 가격 없음) = 2000
-    assert menu.estimated_missing_cost_online_krw == 2000
-
-
-def test_remapped_totals_helper_cases() -> None:
-    menu = RecommendedMenu(title="t", summary="s", estimated_missing_cost_nearby_krw=3000,
-                           estimated_missing_cost_online_krw=None)
-    moved = [_missing("두부", "1모", 3500, 900)]
-    rest_priced = [_missing("대파", "1단", 1500, 1400)]
-    rest_unpriced = [_missing("콩나물", "1봉", None)]
-    assert mg.remapped_totals(menu, moved, rest_priced, 1500, 1400) == (1500, 1400)
-    assert mg.remapped_totals(menu, moved, rest_unpriced, None, None) == (0, None)
-    assert mg.remapped_totals(menu, moved, [], None, None) == (None, None)
-    assert mg.remapped_totals(menu, [], rest_priced, 1500, 1400) == (3000, 1400)
+    assert menu.missing_ingredients[0].nearby_mart_options == []
+    assert menu.estimated_missing_cost_nearby_krw is None
+    assert menu.estimated_missing_cost_online_krw is None
+    assert not hasattr(mg, "remapped_totals") and not hasattr(mg, "verify_price_options")

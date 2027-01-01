@@ -907,7 +907,8 @@ async fn get_ai_menu_status(
         openai_model: settings.openai_bulk_model.clone(),
         fallback_models: effective_openai_fallback_models(&settings),
         api_key_configured: !settings.openai_api_key.trim().is_empty(),
-        daiso_mcp_enabled: settings.daiso_mcp_enabled,
+        // Phase 263: 가격 정보를 없앴다 — daiso-mcp 를 쓰지 않는다. 예전 앱이 읽는 칸이라 언제나 `false`
+        daiso_mcp_enabled: false,
         daily_limit: u.daily_limit,
         used_today: u.used_today,
         remaining_today: u.remaining_today,

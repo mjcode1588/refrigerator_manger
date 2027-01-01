@@ -379,7 +379,7 @@ def run_deepagents(
         "usage": [_usage_entry_json(e) for e in ctx.records],
         "notices": list(ctx.notices),
         # Phase 148: 결정 노드가 고른 실행 등급 {tier, reason, decided_by, escalated_from?,
-        # price_lookup} (Rust 가 결과 메타데이터·로그에 남김, 옛 Rust 는 무시)
+        # } (Rust 가 결과 메타데이터·로그에 남김, 옛 Rust 는 무시. Phase 263: `price_lookup` 없음)
         "route": ctx.route_info,
     }
     trace = _response_trace(ctx.trace_info, request_id)

@@ -98,13 +98,12 @@ def test_stub_output_names_no_place() -> None:
     _assert_no_location("stub output", dumped)
     for word in ("주변", "도보", "동네", NEUTRAL_REGION + ")"):
         assert word not in dumped, word
-    stores = [
-        option.store_name
-        for menu in out.menus
-        for missing in menu.missing_ingredients
-        for option in (*missing.nearby_mart_options, *missing.online_shopping_options)
-    ]
-    assert stores and all("(" not in store for store in stores), stores
+    # Phase 263: 가격 정보를 없앴다 — 샘플 결과에 매장 이름·가격 후보가 없다(빈 목록)
+    missing = [m for menu in out.menus for m in menu.missing_ingredients]
+    assert missing
+    assert all(m.nearby_mart_options == [] and m.online_shopping_options == [] for m in missing)
+    for gone in ("이마트", "GS25", "쿠팡", "네이버쇼핑", "store_name", "price_krw"):
+        assert gone not in dumped, gone
 
 
 # ---------------------------------------------------------------------------
@@ -281,7 +280,6 @@ def test_worker_ignores_region_fields_of_any_api_version(
     monkeypatch.setattr(settings, "py_ai_worker_token", tw.TOKEN)
     monkeypatch.setattr(settings, "openai_api_key", "sk-test-dummy")
     monkeypatch.setattr(settings, "gemini_api_key", "")
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", False)
     prompts: list[str] = []
     answer = _worker_answer(GPS_LABEL)
 
@@ -303,7 +301,7 @@ def test_worker_ignores_region_fields_of_any_api_version(
         mg,
         "decide_route",
         lambda *_a, **_k: mg.Route(
-            mg.TIER_LITE, "테스트 고정", price_research=False, allowed=(mg.TIER_LITE,)
+            mg.TIER_LITE, "테스트 고정", allowed=(mg.TIER_LITE,)
         ),
     )
     body = tw._worker_body()
@@ -329,34 +327,12 @@ def test_worker_ignores_region_fields_of_any_api_version(
     assert any(prompt.startswith("요청 조건: ") for prompt in prompts)
 
 
-def test_price_lookup_query_and_daiso_calls_carry_no_region(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """워커 가격 조사: 편의점 상품 조회(daiso-mcp)에는 상품 이름만, Gemini 검색 질의에는 재료
-    이름만 나간다."""
-    from app.services.ai_quota import AiUsageContext, MemoryUsageStore
-
-    monkeypatch.setattr(settings, "daiso_mcp_enabled", True)
-    monkeypatch.setattr(settings, "gemini_api_key", "gm-test")
-    sent: list[tuple[str, dict[str, Any]]] = []
-    queries: list[str] = []
-
-    def fake_mcp(self: Any, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        sent.append((tool_name, arguments))
-        return {"ok": True, "fallback": False, "data": []}
-
-    def fake_research(ctx: Any, task: str, prompt: str) -> str:
-        queries.append(prompt)
-        return "대파 | 쿠팡 | 2,500원 | https://www.coupang.com/np/search?q=x"
-
-    monkeypatch.setattr(ma.DaisoMcpClient, "_call_mcp_tool", fake_mcp)
-    monkeypatch.setattr(ma, "grounded_research", fake_research)
-    results, status = ma.lookup_missing_prices(
-        AiUsageContext(store=MemoryUsageStore()), ["대파"], lambda: None
-    )
-    assert status == "done" and results
-    assert sent == [("search_products", {"service": "gs25", "query": "대파", "pageSize": 3})]
-    assert len(queries) == 1 and queries[0].startswith("아래 식재료의 현재 가격을 찾아 주세요.")
-    for word in ("지역", "주변", "기준으로", NEUTRAL_REGION):
-        assert word not in queries[0], word
-    assert not hasattr(ma.DaisoMcpClient, "search_nearby_marts")
+def test_no_price_lookup_and_no_daiso_client_exist() -> None:
+    """Phase 263: 가격 정보를 없앴다 — 워커의 가격 조사(daiso-mcp 편의점 상품 조회 + Gemini 가격
+    검색)가 없다. 밖으로 나가는 검색 질의는 레시피 검색 하나뿐이고 지역이 없다."""
+    assert not hasattr(ma, "lookup_missing_prices")
+    assert not hasattr(ma, "DaisoMcpClient")
+    assert not hasattr(ma, "price_research_prompt")
+    query = ma.recipe_research_prompt("대파, 두부", False)
+    for word in ("지역", "주변", "기준으로", NEUTRAL_REGION, "가격", "시세"):
+        assert word not in query, word

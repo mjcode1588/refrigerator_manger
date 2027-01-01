@@ -8,7 +8,7 @@ use ai_support::FakeYoutube;
 use fridge_server::ai::agent::*;
 use fridge_server::ai::ingredient_match::{INGREDIENT_RULES_JSON, avoid_hit, match_score};
 use fridge_server::ai::schema::{
-    AgentOutput, AvailableIngredient, MissingIngredient, PriceOption, RecommendedMenu,
+    AgentOutput, AvailableIngredient, MissingIngredient, RecommendedMenu,
 };
 use fridge_server::config::Settings;
 
@@ -24,34 +24,31 @@ fn row(id: i64, name: &str, quantity: f64, unit: &str, days: Option<i64>) -> Inv
     }
 }
 
-fn option(channel: &str, krw: i64) -> PriceOption {
-    PriceOption {
-        channel: channel.into(),
-        store_name: "가게".into(),
-        product_name: "상품".into(),
-        price_krw: Some(krw),
-        price_display: format!("{krw}원"),
-        distance_or_delivery: None,
-        url: None,
-        note: None,
-    }
-}
-
+/// Phase 263: 가격 정보를 없앴다 — 셋째·넷째 인자(예전의 마트·온라인 가격)는 쓰지 않는다.
 fn missing(
     name: &str,
     amount: &str,
-    nearby: Option<i64>,
-    online: Option<i64>,
+    _nearby: Option<i64>,
+    _online: Option<i64>,
 ) -> MissingIngredient {
     MissingIngredient {
         required_amount: amount.into(),
-        nearby_mart_options: nearby
-            .map(|k| vec![option("NEARBY_MART", k)])
-            .unwrap_or_default(),
-        online_shopping_options: online
-            .map(|k| vec![option("ONLINE_SHOPPING", k)])
-            .unwrap_or_default(),
         ..MissingIngredient::named(name)
+    }
+}
+
+/// Phase 263: 예상 비용은 언제나 `null`, 가격 후보는 언제나 빈 목록.
+fn assert_no_costs(menu: &RecommendedMenu) {
+    let v = serde_json::to_value(menu).unwrap();
+    assert!(v["estimated_missing_cost_nearby_krw"].is_null(), "{v}");
+    assert!(v["estimated_missing_cost_online_krw"].is_null(), "{v}");
+    for miss in v["missing_ingredients"].as_array().unwrap() {
+        assert_eq!(miss["nearby_mart_options"], serde_json::json!([]), "{v}");
+        assert_eq!(
+            miss["online_shopping_options"],
+            serde_json::json!([]),
+            "{v}"
+        );
     }
 }
 
@@ -189,8 +186,6 @@ async fn remap_only_for_confident_matches_with_enough_stock() {
                 // 100점, 같은 단위로 충분 → 보유로
                 missing("두부", "200g", Some(1500), None),
             ],
-            estimated_missing_cost_nearby_krw: Some(10_000),
-            estimated_missing_cost_online_krw: Some(9_000),
             ..RecommendedMenu::new("찌개", "요약")
         }],
     );
@@ -198,13 +193,14 @@ async fn remap_only_for_confident_matches_with_enough_stock() {
     let m = &v.menus[0];
     assert_eq!(names(&m.missing_ingredients), vec!["우유", "계란"]);
     assert_eq!(owned_ids(&m.available_ingredients), vec![Some(3), Some(4)]);
-    // Phase 152: 남은 재료에 가격이 있으면 남은 재료 최저가 합: 가까운 2500 + 4000, 온라인 2400 + 3500
-    assert_eq!(m.estimated_missing_cost_nearby_krw, Some(6_500));
-    assert_eq!(m.estimated_missing_cost_online_krw, Some(5_900));
+    // Phase 263: 가격 정보를 없앴다 — 합계는 다시 내지 않는다(언제나 null)
+    assert_no_costs(m);
 }
 
 #[tokio::test]
-async fn remap_totals_floor_at_zero_and_clear_when_nothing_left() {
+async fn remap_moves_owned_items_and_never_reports_costs() {
+    // Phase 263: 옮긴 뒤 합계를 다시 내던 규칙(Phase 146·152 `remapped_totals`)을 지웠다 — 부족 재료를 옮기는
+    // 동작은 그대로이고 예상 비용은 어떤 경우에도 없다.
     let inv = vec![
         row(1, "대파", 1.0, "단", Some(4)),
         row(2, "두부", 1.0, "모", None),
@@ -217,52 +213,19 @@ async fn remap_totals_floor_at_zero_and_clear_when_nothing_left() {
                     missing("대파", "1단", Some(5000), None),
                     missing("콩나물", "1봉", None, None),
                 ],
-                estimated_missing_cost_nearby_krw: Some(3_000),
-                estimated_missing_cost_online_krw: None,
                 ..RecommendedMenu::new("국", "요약")
             },
             RecommendedMenu {
                 missing_ingredients: vec![missing("두부", "1모", Some(1200), Some(1100))],
-                estimated_missing_cost_nearby_krw: Some(1_200),
-                estimated_missing_cost_online_krw: Some(1_100),
                 ..RecommendedMenu::new("부침", "요약")
             },
         ],
     );
     let v = verify(&raw, &inv).await;
-    // 남은 재료(콩나물)에 가격이 없어도 합계가 비지 않는다: max(3000 − 5000, 0) = 0
     assert_eq!(names(&v.menus[0].missing_ingredients), vec!["콩나물"]);
-    assert_eq!(v.menus[0].estimated_missing_cost_nearby_krw, Some(0));
-    assert_eq!(v.menus[0].estimated_missing_cost_online_krw, None);
-    // 부족 재료가 모두 옮겨지면 합계 없음
+    assert_no_costs(&v.menus[0]);
     assert!(v.menus[1].missing_ingredients.is_empty());
-    assert_eq!(v.menus[1].estimated_missing_cost_nearby_krw, None);
-    assert_eq!(v.menus[1].estimated_missing_cost_online_krw, None);
-}
-
-/// Phase 152: 옮긴 재료가 LLM 합계보다 비싸도 남은 재료에 가격이 있으면 남은 재료 최저가 합.
-#[tokio::test]
-async fn remap_totals_use_remaining_prices_when_present() {
-    let inv = vec![row(1, "두부", 300.0, "g", Some(3))];
-    let raw = AgentOutput::with_menus(
-        "서울",
-        vec![RecommendedMenu {
-            missing_ingredients: vec![
-                missing("두부", "200g", Some(3500), None),
-                missing("대파", "1단", Some(1500), None),
-            ],
-            estimated_missing_cost_nearby_krw: Some(3_000),
-            estimated_missing_cost_online_krw: Some(2_000),
-            ..RecommendedMenu::new("두부조림", "요약")
-        }],
-    );
-    let v = verify(&raw, &inv).await;
-    let m = &v.menus[0];
-    assert_eq!(names(&m.missing_ingredients), vec!["대파"]);
-    // 예전 규칙이면 max(3000 − 3500, 0) = 0 → 이제 남은 대파 1500
-    assert_eq!(m.estimated_missing_cost_nearby_krw, Some(1_500));
-    // 온라인은 남은 재료에 가격이 없어 LLM 합계 − 옮긴 재료(온라인 가격 없음 → 0) = 2000
-    assert_eq!(m.estimated_missing_cost_online_krw, Some(2_000));
+    assert_no_costs(&v.menus[1]);
 }
 
 #[tokio::test]

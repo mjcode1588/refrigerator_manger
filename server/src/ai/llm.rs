@@ -1219,12 +1219,26 @@ mod tests {
             menu["properties"]["youtube_url"],
             json!({"type": "STRING", "nullable": true})
         );
-        let price = &menu["properties"]["missing_ingredients"]["items"]["properties"]["nearby_mart_options"]
-            ["items"];
+        // Phase 263: 가격 정보를 없앴다 — 모델에게 가격 칸을 요구하지 않는다(부족 재료는 이름·필요량·분류만)
+        let missing = &menu["properties"]["missing_ingredients"]["items"];
         assert_eq!(
-            price["properties"]["channel"]["enum"],
-            json!(["NEARBY_MART", "CONVENIENCE_STORE", "ONLINE_SHOPPING"])
+            missing["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["name", "required_amount", "category"]
         );
+        for gone in [
+            "nearby_mart_options",
+            "online_shopping_options",
+            "estimated_missing_cost",
+            "price_krw",
+            "store_name",
+        ] {
+            assert!(!dumped.contains(gone), "{gone}");
+            assert!(!OPENAI_RESPONSE_FORMAT.to_string().contains(gone), "{gone}");
+        }
     }
 
     #[test]
