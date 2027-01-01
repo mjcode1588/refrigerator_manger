@@ -298,6 +298,17 @@ data class MenuRecommendation(
     val requestConditions: MenuRequestConditions? = null,
 )
 
+/** Phase 270: AI 없이 고를 수 있는 요리 후보(요리 목록에서 지금 냉장고 재료로 만들 수 있는 것). */
+data class MenuCandidate(
+    val title: String,
+    val dishType: String? = null,
+    val minutes: Int? = null,
+    val ownedMain: List<String> = emptyList(),
+    /** 없는 주재료 — 칩에 `+떡`처럼 보인다. */
+    val missingMain: List<String> = emptyList(),
+    val ownedOptional: List<String> = emptyList(),
+)
+
 /** Phase 153: 추천 요청 조건. [maxCookMinutes] 가 `null` 이면 조리 시간 제한 없음. */
 data class MenuRequestConditions(
     val servings: Int?,

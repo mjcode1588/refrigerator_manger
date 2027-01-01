@@ -652,6 +652,8 @@ class MainViewModel @Inject constructor(
             while (true) {
                 delay(kstToday.millisUntilNextMidnight() + MIDNIGHT_TICK_SLACK_MS)
                 kstToday.refresh()
+                // Phase 270: 자정이 지나면 `직접 고르기` 하루 횟수 막힘을 푼다
+                _catalogPickState.update { if (it.dailyCapReached) it.copy(dailyCapReached = false, inlineMessage = null) else it }
                 reloadAiMenuStatusForNewDay()
                 reloadMonthlyStatsIfMonthChanged()
             }
@@ -1734,6 +1736,9 @@ class MainViewModel @Inject constructor(
         _activities.value = emptyList()
         clearPhase208State()
         _menuRecommendations.value = emptyList()
+        _menuReplaceState.value = MenuReplaceState() // Phase 270
+        catalogLoadSeq += 1
+        _catalogPickState.value = CatalogPickState()
         _aiMenuStatus.value = null
         _lastMenuError.value = null
         _menuGenerationStartedAtMs.value = null
@@ -4278,6 +4283,184 @@ class MainViewModel @Inject constructor(
         return true
     }
 
+    // Phase 270: `이 메뉴 말고 다른 요리로` — 바꾸는 중인 카드, 더 바꿀 수 없는 추천·카드
+    private val _menuReplaceState = MutableStateFlow(MenuReplaceState())
+    val menuReplaceState: StateFlow<MenuReplaceState> = _menuReplaceState.asStateFlow()
+
+    /**
+     * Phase 270: 펼친 카드의 `이 메뉴 말고 다른 요리로`. 서버가 요리 목록에서 그 자리만 바꿔 준다(AI·하루 횟수와 무관,
+     * 바꾼 메뉴는 서버가 `별로예요`로 기록하므로 `다시 추천받기` 알림은 띄우지 않는다).
+     * 같은 카드를 바꾸는 중이면 무시(`false`). 성공하면 그 자리만 새 메뉴로 바꾸고 `다른 요리로 바꿨어요: 제목`.
+     * `MENU_REPLACE_CONFLICT` 는 잠깐 쉬고 한 번만 다시 보내고, 더 바꿀 수 없다는 오류면 그 카드(추천) 버튼을 끈다.
+     */
+    fun replaceMenu(ref: CookedMenuRef): Boolean {
+        if (!MenuReplace.isSupported(ref)) return false
+        if (_menuReplaceState.value.start(ref) == null) return false
+        if (offlineBlocked()) return false
+        _menuReplaceState.update { it.start(ref) ?: it }
+        viewModelScope.launch {
+            val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
+            var attempt = 1
+            var result: Result<MenuRecommendation>
+            while (true) {
+                result = if (hhId == null) {
+                    Result.failure(IllegalStateException("no household"))
+                } else {
+                    // 누를 때마다(다시 보낼 때도) 새 중복 방지 키
+                    val key = IdempotencyKeys.newKey()
+                    runCatchingCancellable { repository.replaceMenu(hhId, ref.recommendationId, ref.menuIndex, key) }
+                }
+                val failure = result.exceptionOrNull() ?: break
+                if (!MenuReplace.shouldRetry(errorCodeOf(failure), attempt)) break
+                attempt += 1
+                delay(MenuReplace.CONFLICT_RETRY_DELAY_MS)
+            }
+            val sameHousehold = hhId != null && isCurrentHousehold(hhId)
+            result.fold(
+                onSuccess = { response ->
+                    _menuReplaceState.update { it.succeeded(ref) }
+                    if (sameHousehold) {
+                        // 예전 메뉴의 평가 표시가 새 카드에 남지 않게 버린다
+                        if (menuFeedbackQueue.forget(ref)) _menuFeedback.value = menuFeedbackQueue.snapshot()
+                        _menuRecommendations.update { MenuReplace.swapSlot(it, response, ref.menuIndex) }
+                        response.menus.getOrNull(ref.menuIndex)?.let { _message.value = MenuReplace.successMessage(it.title) }
+                    }
+                },
+                onFailure = { err ->
+                    val code = errorCodeOf(err)
+                    runCatching { Log.w(TAG_PHASE149, "menu replace failed: ${err.javaClass.simpleName} ${(err as? HttpException)?.code()} $code") }
+                    _menuReplaceState.update { it.failed(ref, code) }
+                    if (sameHousehold) {
+                        _message.value = readableError(err, MenuReplace.fallbackMessage(code))
+                        if (MenuReplace.shouldRefreshList(code)) refreshMenuRecommendations()
+                    }
+                },
+            )
+        }
+        return true
+    }
+
+    // Phase 270: `냉장고 재료로 만들 수 있는 요리` — 후보·고른 것·만드는 중
+    private val _catalogPickState = MutableStateFlow(CatalogPickState())
+    val catalogPickState: StateFlow<CatalogPickState> = _catalogPickState.asStateFlow()
+    private var catalogLoadSeq = 0L
+
+    /**
+     * Phase 270: 요리 후보를 (다시) 받는다. 조건은 조건 창의 `냉장고 재료만`·최대 조리 시간.
+     * 늦게 온 예전 응답은 버리고(마지막 요청만 반영), 새 후보에 없는 선택은 지운다.
+     */
+    fun loadMenuCandidates(fridgeOnly: Boolean, maxCookMinutes: Int?) {
+        val conditions = CatalogPickConditions(fridgeOnly, maxCookMinutes)
+        val seq = ++catalogLoadSeq
+        _catalogPickState.update { it.copy(isLoading = true, loadError = null) }
+        viewModelScope.launch {
+            val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
+            val result = if (hhId == null) {
+                Result.failure(IllegalStateException("no household"))
+            } else {
+                runCatchingCancellable { repository.getMenuCandidates(hhId, fridgeOnly, maxCookMinutes) }
+            }
+            if (seq != catalogLoadSeq || (hhId != null && !isCurrentHousehold(hhId))) return@launch
+            result.fold(
+                onSuccess = { list ->
+                    _catalogPickState.update {
+                        it.copy(
+                            candidates = list,
+                            conditions = conditions,
+                            isLoading = false,
+                            loadError = null,
+                            selected = CatalogPick.prune(it.selected, list),
+                            limitHint = false,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _catalogPickState.update {
+                        it.copy(isLoading = false, loadError = readableError(err, CatalogPick.LOAD_FAILED))
+                    }
+                },
+            )
+        }
+    }
+
+    /** Phase 270: 후보 칩을 눌렀다 — 최대 3개, 네 번째는 넣지 않고 `3개까지 고를 수 있어요`. */
+    fun toggleMenuCandidate(title: String) {
+        _catalogPickState.update { state ->
+            if (state.isCreating || state.candidates?.any { it.title == title } != true) return@update state
+            val toggled = CatalogPick.toggle(state.selected, title)
+            state.copy(selected = toggled.selected, limitHint = toggled.limitHit, inlineMessage = null)
+        }
+    }
+
+    /**
+     * Phase 270: 고른 후보로 메뉴를 만든다(AI·하루 횟수와 무관 — AI 상태는 다시 받지 않는다). 조건은 후보를 받을 때 쓴 값.
+     * 성공하면 AI 추천이 끝났을 때처럼 목록 맨 앞에 넣고 화면이 그 결과로 내려가게 알린다.
+     * `422`(후보가 바뀜)면 후보를 새로 받고 구역 안에 알리고, 하루 횟수(`429`)면 오늘은 버튼을 끈다.
+     */
+    fun createMenuFromCandidates(): Boolean {
+        val state = _catalogPickState.value
+        val conditions = state.conditions ?: return false
+        if (!CatalogPick.canCreate(state, _isGeneratingMenu.value)) return false
+        if (offlineBlocked()) return false
+        val titles = state.selected
+        _catalogPickState.update { it.copy(isCreating = true, inlineMessage = null, limitHint = false) }
+        viewModelScope.launch {
+            val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
+            val result = if (hhId == null) {
+                Result.failure(IllegalStateException("no household"))
+            } else {
+                runCatchingCancellable {
+                    // Phase 270: 같은 요청이 다시 가도(타임아웃 뒤 재전송) 추천이 두 번 만들어지지 않게 멱등 키를 보낸다
+                    repository.createMenuFromCatalog(
+                        hhId,
+                        titles,
+                        conditions.fridgeOnly,
+                        conditions.maxCookMinutes,
+                        IdempotencyKeys.newKey(),
+                    )
+                        .also { check(it.status == "SUCCEEDED" && it.menus.isNotEmpty()) { "empty catalog result" } }
+                }
+            }
+            if (hhId == null || !isCurrentHousehold(hhId)) {
+                _catalogPickState.update { it.copy(isCreating = false) }
+                return@launch
+            }
+            result.fold(
+                onSuccess = { created ->
+                    menuListFreshness.markCompleted(created.id)
+                    _menuRecommendations.update { held -> listOf(created) + held.filterNot { it.id == created.id } }
+                    _latestCompletedMenuRecommendationId.value = created.id
+                    _catalogPickState.update { it.copy(isCreating = false, selected = emptyList(), inlineMessage = null) }
+                    _message.value = CatalogPick.SUCCESS_MESSAGE
+                },
+                onFailure = { err ->
+                    val code = errorCodeOf(err)
+                    runCatching { Log.w(TAG_PHASE149, "catalog menu failed: ${err.javaClass.simpleName} ${(err as? HttpException)?.code()} $code") }
+                    when (CatalogPick.createFailure((err as? HttpException)?.code(), code)) {
+                        CatalogPick.CreateFailure.DailyCap -> _catalogPickState.update {
+                            it.copy(
+                                isCreating = false,
+                                dailyCapReached = true,
+                                inlineMessage = readableError(err, CatalogPick.DAILY_CAP_MESSAGE),
+                            )
+                        }
+                        CatalogPick.CreateFailure.RefreshCandidates -> {
+                            _catalogPickState.update {
+                                it.copy(isCreating = false, inlineMessage = CatalogPick.UNKNOWN_TITLE_MESSAGE)
+                            }
+                            loadMenuCandidates(conditions.fridgeOnly, conditions.maxCookMinutes)
+                        }
+                        CatalogPick.CreateFailure.Other -> {
+                            _catalogPickState.update { it.copy(isCreating = false) }
+                            _message.value = readableError(err, CatalogPick.CREATE_FAILED)
+                        }
+                    }
+                },
+            )
+        }
+        return true
+    }
+
     /**
      * Phase 153: `재료 처리 없이 기록만` — 재료는 건드리지 않고 `요리했어요` 기록만 서버에 남긴다(Phase 149 와 같은 중복 방지 키·
      * 가구 고정). 시작했으면 `true`(화면은 그때만 시트를 닫음). 성공(`already_recorded` 포함)하면 `요리 기록을 남겼어요`,
@@ -4532,6 +4715,9 @@ class MainViewModel @Inject constructor(
         _activities.value = emptyList()
         clearPhase208State()
         _menuRecommendations.value = emptyList()
+        _menuReplaceState.value = MenuReplaceState() // Phase 270
+        catalogLoadSeq += 1
+        _catalogPickState.value = CatalogPickState()
         _aiMenuStatus.value = null
         _lastMenuError.value = null
         _menuGenerationStartedAtMs.value = null

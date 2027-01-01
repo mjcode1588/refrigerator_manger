@@ -484,6 +484,30 @@ data class RecommendedMenuDto(
     val feedback: String? = null,
 )
 
+/** Phase 270: `GET .../menu-recommendations/candidates` — 지금 냉장고로 만들 수 있는 요리 후보(최대 12개). */
+@Serializable
+data class MenuCandidatesDto(
+    val candidates: List<MenuCandidateDto> = emptyList(),
+)
+
+@Serializable
+data class MenuCandidateDto(
+    val title: String,
+    @SerialName("dish_type") val dishType: String? = null,
+    val minutes: Int? = null,
+    @SerialName("owned_main") val ownedMain: List<String> = emptyList(),
+    @SerialName("missing_main") val missingMain: List<String> = emptyList(),
+    @SerialName("owned_optional") val ownedOptional: List<String> = emptyList(),
+)
+
+/** Phase 270: `POST .../menu-recommendations/from-catalog` — 고른 후보 제목(1~3개)과 후보를 받을 때 쓴 조건. */
+@Serializable
+data class MenuFromCatalogRequestDto(
+    val titles: List<String>,
+    @SerialName("fridge_only") val fridgeOnly: Boolean,
+    @SerialName("max_cook_minutes") val maxCookMinutes: Int? = null,
+)
+
 /** Phase 149: `GET/PUT /households/{id}/menu-preferences` 응답(Phase 145). */
 @Serializable
 data class MenuPreferencesDto(

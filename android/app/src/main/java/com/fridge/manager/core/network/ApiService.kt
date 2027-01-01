@@ -390,6 +390,35 @@ interface ApiService {
         @Header("Idempotency-Key") idempotencyKey: String? = null,
     ): MenuFeedbackDto
 
+    /**
+     * Phase 270: `이 메뉴 말고 다른 요리로` — 본문 없음, 그 자리만 바뀐 추천 전체를 돌려준다([menuIndex]는 서버 `menus` 위치).
+     * AI를 쓰지 않아 하루 횟수는 줄지 않는다.
+     */
+    @POST("households/{householdId}/menu-recommendations/{recommendationId}/menus/{menuIndex}/replace")
+    suspend fun replaceMenu(
+        @Path("householdId") householdId: Long,
+        @Path("recommendationId") recommendationId: Long,
+        @Path("menuIndex") menuIndex: Int,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
+    ): MenuRecommendationDto
+
+    /** Phase 270: AI 없이 고를 수 있는 요리 후보. 조건은 조건 창의 값(만들기 요청에도 같은 값을 보낸다). */
+    @GET("households/{householdId}/menu-recommendations/candidates")
+    suspend fun getMenuCandidates(
+        @Path("householdId") householdId: Long,
+        @Query("fridge_only") fridgeOnly: Boolean,
+        @Query("max_cook_minutes") maxCookMinutes: Int? = null,
+        @Query("limit") limit: Int? = null,
+    ): MenuCandidatesDto
+
+    /** Phase 270: 고른 후보로 추천 만들기(`201`, 보통 추천과 같은 모양 — AI·하루 횟수와 무관). */
+    @POST("households/{householdId}/menu-recommendations/from-catalog")
+    suspend fun createMenuFromCatalog(
+        @Path("householdId") householdId: Long,
+        @Body body: MenuFromCatalogRequestDto,
+        @Header("Idempotency-Key") idempotencyKey: String? = null,
+    ): MenuRecommendationDto
+
     @POST("diagnostics/reports")
     suspend fun submitDiagnosticReport(
         @Body body: CreateDiagnosticReportRequest,

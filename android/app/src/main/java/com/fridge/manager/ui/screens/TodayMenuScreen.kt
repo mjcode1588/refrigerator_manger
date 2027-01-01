@@ -99,6 +99,10 @@ import com.fridge.manager.ui.main.MenuCatalogFallback
 import com.fridge.manager.ui.main.CatalogMenuMark
 import com.fridge.manager.ui.main.MenuHeaderChip
 import com.fridge.manager.ui.main.ExcludeOnceInlineError
+import com.fridge.manager.ui.main.CatalogPick
+import com.fridge.manager.ui.main.CatalogPickState
+import com.fridge.manager.ui.main.MenuReplace
+import com.fridge.manager.ui.main.MenuReplaceState
 import com.fridge.manager.ui.main.MissingSelection
 import com.fridge.manager.ui.main.RegenerateFromSnackbar
 import com.fridge.manager.ui.main.MenuMainButtonLabel
@@ -234,6 +238,14 @@ fun TodayMenuScreen(
     // Phase 164: 메뉴 평가 — 화면에서 바꾼 값(없으면 서버 `feedback`)과 탭 콜백(현재 값, 누른 버튼)
     menuFeedback: Map<CookedMenuRef, MenuRatingOverride> = emptyMap(),
     onRateMenu: (CookedMenuRef, MenuRating?, MenuRating) -> Boolean = { _, _, _ -> false },
+    // Phase 270: 메뉴 하나를 다른 요리로 바꾸기
+    menuReplaceState: MenuReplaceState = MenuReplaceState(),
+    onReplaceMenu: (CookedMenuRef) -> Boolean = { false },
+    // Phase 270: AI 없이 요리 후보에서 골라 메뉴 만들기
+    catalogPickState: CatalogPickState = CatalogPickState(),
+    onLoadMenuCandidates: (fridgeOnly: Boolean, maxCookMinutes: Int?) -> Unit = { _, _ -> },
+    onToggleMenuCandidate: (String) -> Unit = {},
+    onCreateMenuFromCandidates: () -> Boolean = { false },
     // Phase 149: 조건 창 `못 먹는 재료 N개 적용 중`(모르면 null)과 설정 하위 화면 바로가기
     avoidIngredientCount: Int? = null,
     onOpenAvoidIngredients: () -> Unit = {},
@@ -406,6 +418,23 @@ fun TodayMenuScreen(
         activeItemCount = activeItemCount,
     )
     val isFridgeEmpty = activeItemCount == 0
+    // Phase 270: `냉장고 재료로 만들 수 있는 요리` — AI를 쓸 수 있으면 접어 두고, 쓸 수 없으면 펼쳐 둔다(직접 접고 편 값이 먼저)
+    val aiUsable = CatalogPick.isAiUsable(
+        temporarilyDisabled = AI_MENU_TEMPORARILY_DISABLED,
+        statusKnown = aiMenuStatus != null,
+        apiKeyConfigured = aiMenuStatus?.apiKeyConfigured == true ||
+            aiMenuStatus?.aiMenuMode.equals("stub", ignoreCase = true),
+        dailyLimitReached = isDailyLimitReached,
+        hasActiveProvider = hasActiveProvider,
+        freeQuotaExhausted = isFreeQuotaFailure,
+    )
+    var catalogExpandedChoice by rememberSaveable(household?.id) { mutableStateOf<Boolean?>(null) }
+    val catalogExpanded = CatalogPick.isExpanded(catalogExpandedChoice, aiUsable)
+    // 처음 펼쳤을 때 받고, 냉장고 품목·조건(냉장고 재료만·최대 조리 시간)·가구가 바뀌면 다시 받는다
+    val catalogInventoryKey = remember(activeItems) { activeItems.map { it.id to it.name }.hashCode() }
+    LaunchedEffect(catalogExpanded, household?.id, catalogInventoryKey, fridgeOnly, maxCookMinutes) {
+        if (catalogExpanded && household?.id != null) onLoadMenuCandidates(fridgeOnly, maxCookMinutes)
+    }
     // Phase 143: 곧 먹어야 할 재료(D-3 이내, 지나지 않음) 띠
     val expiringStripItems = remember(activeItems) { ExpiringStrip.select(activeItems) }
     val isNoFridgeOnlyFailure = TodayMenuLogic.isNoFridgeOnlyMenuFound(lastMenuError?.serverErrorCode)
@@ -807,6 +836,20 @@ fun TodayMenuScreen(
             }
         }
 
+        // Phase 270: AI 없이 요리 후보에서 골라 바로 메뉴 만들기(AI를 쓸 수 없을 때도 보인다)
+        item(key = "menu_catalog_pick") {
+            CatalogPickSection(
+                state = catalogPickState,
+                expanded = catalogExpanded,
+                onToggleExpanded = { catalogExpandedChoice = !catalogExpanded },
+                onToggleCandidate = onToggleMenuCandidate,
+                onCreate = { onCreateMenuFromCandidates() },
+                onReload = { onLoadMenuCandidates(fridgeOnly, maxCookMinutes) },
+                createEnabled = CatalogPick.canCreate(catalogPickState, isGenerating),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+
         // Phase 23: 추천 실행 중 전용 진행 카드 (스피너·실시간 단계·경과 시간·스켈레톤)
         if (isGenerating) {
             item(key = "menu_generating_progress") {
@@ -1073,6 +1116,13 @@ fun TodayMenuScreen(
                                     onRecordCookedOnly = onRecordCookedOnly,
                                     menuFeedback = menuFeedback,
                                     onRateMenu = onRateMenu,
+                                    // Phase 270: 추천 전체를 만드는 중에는 숨긴다
+                                    replaceState = MenuReplace.buttonState(
+                                        CookedMenuRef(rec.id, CookedMenuIndex.serverIndexOf(rec.menus, menu) ?: -1),
+                                        menuReplaceState,
+                                        isGenerating,
+                                    ),
+                                    onReplaceMenu = { ref -> onReplaceMenu(ref) },
                                 )
                             }
                         }
@@ -1560,6 +1610,9 @@ internal fun RecommendedMenuCard(
     onRecordCookedOnly: (CookedMenuRef) -> Boolean,
     menuFeedback: Map<CookedMenuRef, MenuRatingOverride> = emptyMap(),
     onRateMenu: (CookedMenuRef, MenuRating?, MenuRating) -> Boolean = { _, _, _ -> false },
+    // Phase 270: `이 메뉴 말고 다른 요리로` 버튼 상태(기본은 숨김)·누름
+    replaceState: MenuReplace.ButtonState = MenuReplace.ButtonState.HIDDEN,
+    onReplaceMenu: (CookedMenuRef) -> Unit = {},
 ) {
     // Phase 144: 사용 처리 시트 열림(회전 뒤에도 유지)
     var showCookedSheet by rememberSaveable(recommendationId, menu.title) { mutableStateOf(false) }
@@ -1833,6 +1886,11 @@ internal fun RecommendedMenuCard(
                                 color = FreshKitchenColors.TextMuted,
                             )
                         }
+                    }
+
+                    // Phase 270: 이 메뉴만 요리 목록의 다른 요리로 바꾸기(AI·하루 횟수와 무관)
+                    if (replaceState != MenuReplace.ButtonState.HIDDEN) {
+                        MenuReplaceSection(state = replaceState, onClick = { onReplaceMenu(feedbackRef) })
                     }
 
                     // 냉장고에 있는 재료 (선택 주재료 강조 칩 포함)
@@ -2196,6 +2254,227 @@ private fun MissingIngredientRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * Phase 270: `냉장고 재료로 만들 수 있는 요리`. 제목 줄(48dp 이상)을 누르면 펼치고 접는다. 펼치면 설명 한 줄,
+ * 후보 칩(줄바꿈, `떡국 · 20분 · +떡`), 불러오는 중·없음·오류(`다시 불러오기`) 안내, `고른 N개로 메뉴 만들기` 버튼.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CatalogPickSection(
+    state: CatalogPickState,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onToggleCandidate: (String) -> Unit,
+    onCreate: () -> Unit,
+    onReload: () -> Unit,
+    createEnabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = FreshKitchenShapes.Card,
+        color = FreshKitchenColors.SurfaceWhite,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(
+                        onClickLabel = if (expanded) CatalogPick.COLLAPSE_DESCRIPTION else CatalogPick.EXPAND_DESCRIPTION,
+                        role = Role.Button,
+                        onClick = onToggleExpanded,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = CatalogPick.TITLE,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = FreshKitchenColors.TextPrimary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = FreshKitchenColors.TextSecondary,
+                )
+            }
+            if (expanded) {
+                Column(
+                    modifier = Modifier.padding(bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = CatalogPick.EXPLANATION,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FreshKitchenColors.TextSecondary,
+                    )
+                    val candidates = state.candidates
+                    if (state.isLoading || (candidates == null && state.loadError == null)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = FreshKitchenColors.TextMuted,
+                            )
+                            Text(
+                                text = CatalogPick.LOADING,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshKitchenColors.TextSecondary,
+                            )
+                        }
+                    } else if (state.loadError != null) {
+                        Text(
+                            text = state.loadError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        OutlinedButton(
+                            onClick = onReload,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(text = CatalogPick.RELOAD_LABEL, textAlign = TextAlign.Center)
+                        }
+                    } else if (candidates.isNullOrEmpty()) {
+                        Text(
+                            text = CatalogPick.EMPTY,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FreshKitchenColors.TextSecondary,
+                        )
+                    }
+                    if (!candidates.isNullOrEmpty() && state.loadError == null) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            candidates.forEach { candidate ->
+                                key(candidate.title) {
+                                    val chipSelected = candidate.title in state.selected
+                                    Surface(
+                                        selected = chipSelected,
+                                        onClick = { onToggleCandidate(candidate.title) },
+                                        enabled = !state.isCreating,
+                                        shape = FreshKitchenShapes.Control,
+                                        color = if (chipSelected) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceSubtle,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .semantics { contentDescription = CatalogPick.chipDescription(candidate) },
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = CatalogPick.chipLabel(candidate),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (chipSelected) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (chipSelected) Color.White else FreshKitchenColors.TextPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (state.limitHint) {
+                        Text(
+                            text = CatalogPick.LIMIT_HINT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    state.inlineMessage?.let { text ->
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    if (!candidates.isNullOrEmpty() && state.loadError == null) {
+                        Button(
+                            onClick = onCreate,
+                            enabled = createEnabled,
+                            shape = FreshKitchenShapes.Control,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = FreshKitchenColors.Primary,
+                                contentColor = Color.White,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            if (state.isCreating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = FreshKitchenColors.TextMuted,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = if (state.isCreating) CatalogPick.CREATING_LABEL else CatalogPick.buttonLabel(state.selected.size),
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Phase 270: 펼친 카드의 `이 메뉴 말고 다른 요리로` 버튼(48dp 이상, 글이 길면 줄바꿈)과 그 아래 안내 한 줄.
+ * 바꾸는 중이면 버튼을 끄고 작은 진행 표시 + `바꾸는 중이에요…`, 더 바꿀 수 없으면 꺼 둔다.
+ */
+@Composable
+internal fun MenuReplaceSection(state: MenuReplace.ButtonState, onClick: () -> Unit) {
+    val busy = state == MenuReplace.ButtonState.BUSY
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(
+            onClick = onClick,
+            enabled = state == MenuReplace.ButtonState.ENABLED,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = FreshKitchenColors.Primary),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = FreshKitchenColors.TextMuted,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = if (busy) MenuReplace.BUSY_LABEL else MenuReplace.BUTTON_LABEL,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        Text(
+            text = MenuReplace.CAPTION,
+            style = MaterialTheme.typography.bodySmall,
+            color = FreshKitchenColors.TextMuted,
         )
     }
 }

@@ -763,3 +763,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2027-01-01 | Phase 269 — 앱: 대신 고른 메뉴에 `레시피에서 확인` 표시, 진행 문구를 쉬운 말로(모델 이름 숨김), 평가 줄을 요약 아래로, `AI 엔진` 선택은 전체 탭 설정의 `AI 추천 방식`으로 이동, `다른 메뉴 추천받기` | `TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt`, `Phase269Policies.kt` |
 | 2027-01-01 | Phase 268 — 후보가 있으면 합성 뒤에 최종 제목으로 검색해 링크를 서버가 붙임(이름 정확 일치, 허용 사이트 19곳), 링크 24시간 기억, 대신 고른 메뉴는 출처 표시 유지. 워커 그래프에 `attach_links` 노드, 깊은 단계·결정 모델 제거(본문 2.10·2.11 의 해당 설명은 더 해당하지 않음) | `links.rs`, `menu_links.py`, `menu_graph.py`, `agent.rs` |
 | 2027-01-01 | Phase 270 — 서버: 메뉴 하나만 다른 요리로 바꾸기, AI 없이 후보에서 골라 추천 만들기(`model_name = "catalog"`) | `routes/menu_catalog.rs`, `dish_catalog.rs` |
+| 2027-01-01 | Phase 271 — 앱: 메뉴 하나만 다른 요리로 바꾸기 버튼, AI 없이 후보에서 골라 메뉴 만들기(AI 를 쓸 수 없을 때는 펼친 채로) | `TodayMenuScreen.kt`, `MainViewModel.kt`, `Phase270Policies.kt` |

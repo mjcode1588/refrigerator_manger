@@ -49,6 +49,13 @@ class FeedbackSendQueue {
         return dropped
     }
 
+    /** Phase 270: 그 자리의 메뉴가 다른 요리로 바뀌었다 — 예전 메뉴의 화면 값·보내는 중 기록을 버린다. */
+    fun forget(ref: CookedMenuRef): Boolean {
+        val hadSlot = slots.remove(ref) != null
+        val hadOverride = overrides.remove(ref) != null
+        return hadSlot || hadOverride
+    }
+
     /** 탭: 화면 값을 [rating] 으로 바꾼다. 지금 보내야 하면 [Step.Send], 보내는 중이면 `null`(끝난 뒤 처리). */
     fun tap(ref: CookedMenuRef, rating: MenuRating?): Step.Send? {
         val previous = overrides[ref]

@@ -3210,12 +3210,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] 새 요청 제한 묶음 `RATE_LIMIT_MENU_CATALOG_PER_MINUTE`(기본 30), 두 POST 는 멱등 키 지원. 하루 AI 추천 횟수 집계에서 `catalog` 행 제외.
 - [x] **테스트**: 서버 SQLite 890·PostgreSQL 890(19개 추가) — 다른 가구의 추천 접근 차단, 나머지 메뉴가 바이트 단위로 그대로, 같은 제목이 다시 나오지 않음, 동시에 세 번 눌러도 잃는 갱신 없음, AI·검색 호출 0회.
 
+### Phase 271: 메뉴 하나만 다른 요리로 바꾸기, 냉장고 재료로 바로 고르기 (Android)
+2027-01-01 Phase 270 의 앱 쪽. Stitch 시안: 화면 `457b954a03c540c2b9c0b9b43ac183e0`(오늘 메뉴 — 바로 고르기 묶음, 카드의 바꾸기 버튼).
+- [x] **`이 메뉴 말고 다른 요리로`**: 펼친 메뉴 카드의 평가 줄 아래 버튼. `AI를 쓰지 않고 바로 바꿔요. 오늘 횟수는 줄지 않아요.` 누르면 그 자리만 다른 요리로 바뀌고 나머지 카드는 그대로(`다른 요리로 바꿨어요: {제목}`). 바꾸는 동안 그 버튼만 잠김, 겹침(409)은 한 번 자동 재시도, 더 바꿀 수 없거나 바꿀 요리가 없으면 그 버튼을 끔. 기록에서 연 추천에서도 동작.
+- [x] **`냉장고 재료로 만들 수 있는 요리`**: 생성 카드 아래 묶음. 후보를 알약으로 보여 주고(`떡국 · 20분 · +떡`) 3개까지 골라 `고른 N개로 메뉴 만들기`. AI 를 쓸 수 있으면 접힌 채로, 쓸 수 없으면(하루 횟수 소진·무료 한도 소진·준비 안 됨) 펼친 채로 — 이전에는 이때 탭이 막다른 길이었음. 조건 창의 `냉장고 재료만`·조리 시간을 후보와 만들기에 같은 값으로 보냄. 만든 결과는 AI 결과와 같은 카드로 보이고 하루 AI 횟수는 그대로.
+- [x] 두 요청 모두 멱등 키를 보냄(다시 보내도 한 번만 처리).
+- [x] **테스트**: `testDebugUnitTest` 1506개(52개 추가 — 자리만 바뀜, 하루 횟수 불변, 겹침 재시도, 한도, 후보 고르기 3개 제한, 접힘·펼침 규칙, 큰 글씨 맞춤), `lintDebug`.
+- 알려진 한계: 바꾸기가 끝나는 순간 이미 가고 있던 목록 조회가 옛 자리를 잠깐 보일 수 있음. 꺼진 바꾸기 버튼의 이유는 스낵바로만 한 번 알림.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 271 구현(Android)** — 메뉴 카드의 `이 메뉴 말고 다른 요리로`, AI 없이 고르는 `냉장고 재료로 만들 수 있는 요리` 묶음. (`TodayMenuScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `ApiService.kt`, `Dtos.kt`, `Phase270Policies.kt`)
 - **2027-01-01**: **Phase 270 구현(서버)** — 메뉴 하나만 다른 요리로 바꾸기(`…/replace`), AI 없이 후보 보기·골라서 만들기(`candidates`, `from-catalog`). (`server/src/routes/menu_catalog.rs`, `ai/dish_catalog.rs`, `rate_limit.rs`, `idempotency.rs`)
 - **2027-01-01**: **Phase 268 구현** — 레시피 검색을 요리 선택 뒤로 옮기고 링크를 서버가 붙임(이름 정확 일치·허용 사이트), 링크 24시간 기억, `AI_LINK_SEARCH_RESERVE`, 쓰이지 않는 깊은 단계·결정 모델·`deepagents` 제거. (`server/src/ai/links.rs`, `agent.rs`, `quota.rs`, `legacy/fastapi-server/app/services/menu_links.py`, `menu_graph.py`, `menu_agent.py`, `pyproject.toml`, `uv.lock`)
 - **2027-01-01**: **Phase 269 구현(Android)** — 대신 고른 메뉴 표시, 진행 문구, 평가 위치, `AI 추천 방식` 설정 이동, 등록 화면 순서, 장보기 `냉장고에 넣기` 고정, 문구 통일. (`TodayMenuScreen.kt`, `TodayMenuPhase23Components.kt`, `FamilyAndSettingsScreen.kt`, `AddItemScreen.kt`, `ShoppingListScreen.kt`, `InventoryScreen.kt`, `Phase269Policies.kt`)

@@ -38,7 +38,9 @@ import com.fridge.manager.core.network.AiUsageSummaryDto
 import com.fridge.manager.core.network.ApiErrorBody
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
+import com.fridge.manager.core.network.MenuCandidateDto
 import com.fridge.manager.core.network.MenuFeedbackRequestDto
+import com.fridge.manager.core.network.MenuFromCatalogRequestDto
 import com.fridge.manager.core.network.ChangePasswordRequest
 import com.fridge.manager.core.network.UpdateMemberRoleRequest
 import com.fridge.manager.core.network.HouseholdMemberDto
@@ -117,6 +119,7 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuCookedRecord
 import com.fridge.manager.domain.model.MenuPreferences
+import com.fridge.manager.domain.model.MenuCandidate
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MenuRequestConditions
 import com.fridge.manager.domain.model.MissingIngredient
@@ -1734,6 +1737,33 @@ class FridgeRepository @Inject constructor(
         return MenuRating.fromWire(dto.rating)
     }
 
+    /** Phase 270: 메뉴 하나를 요리 목록의 다른 요리로 바꾼다. 그 자리만 바뀐 추천 전체를 돌려준다. */
+    suspend fun replaceMenu(
+        householdId: Long,
+        recommendationId: Long,
+        menuIndex: Int,
+        idempotencyKey: String?,
+    ): MenuRecommendation =
+        apiService.replaceMenu(householdId, recommendationId, menuIndex, idempotencyKey).toDomain()
+
+    /** Phase 270: 지금 냉장고로 만들 수 있는 요리 후보(AI 없음). */
+    suspend fun getMenuCandidates(householdId: Long, fridgeOnly: Boolean, maxCookMinutes: Int?): List<MenuCandidate> =
+        apiService.getMenuCandidates(householdId, fridgeOnly, maxCookMinutes).candidates.map { it.toMenuCandidateDomain() }
+
+    /** Phase 270: 고른 후보(1~3개)로 추천을 만든다. 조건은 후보를 받을 때와 같은 값이어야 한다. */
+    suspend fun createMenuFromCatalog(
+        householdId: Long,
+        titles: List<String>,
+        fridgeOnly: Boolean,
+        maxCookMinutes: Int?,
+        idempotencyKey: String? = null,
+    ): MenuRecommendation =
+        apiService.createMenuFromCatalog(
+            householdId,
+            MenuFromCatalogRequestDto(titles, fridgeOnly, maxCookMinutes),
+            idempotencyKey,
+        ).toDomain()
+
     suspend fun submitDiagnosticReport(
         request: CreateDiagnosticReportRequest,
     ): CreateDiagnosticReportResponse = withTimeout(10_000L) {
@@ -1779,6 +1809,16 @@ class FridgeRepository @Inject constructor(
         createdAt = createdAt,
     )
 }
+
+/** Phase 270: 요리 후보 → 도메인 모델(이름 앞뒤 공백·빈 재료 이름은 버린다). */
+internal fun MenuCandidateDto.toMenuCandidateDomain() = MenuCandidate(
+    title = title.trim(),
+    dishType = dishType?.trim()?.takeIf { it.isNotEmpty() },
+    minutes = minutes?.takeIf { it > 0 },
+    ownedMain = ownedMain.map { it.trim() }.filter { it.isNotEmpty() },
+    missingMain = missingMain.map { it.trim() }.filter { it.isNotEmpty() },
+    ownedOptional = ownedOptional.map { it.trim() }.filter { it.isNotEmpty() },
+)
 
 /**
  * `MenuRecommendationDto` → 도메인 모델 매핑 (Phase 23 확장 필드 포함).

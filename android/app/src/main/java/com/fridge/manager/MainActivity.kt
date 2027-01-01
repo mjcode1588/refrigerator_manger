@@ -251,6 +251,8 @@ class MainActivity : ComponentActivity() {
                 val isApplyingCookedUsage by vm.isApplyingCookedUsage.collectAsStateWithLifecycle()
                 // Phase 164: 메뉴 평가(화면에서 바꾼 값)
                 val menuFeedback by vm.menuFeedback.collectAsStateWithLifecycle()
+                val menuReplaceState by vm.menuReplaceState.collectAsStateWithLifecycle() // Phase 270
+                val catalogPickState by vm.catalogPickState.collectAsStateWithLifecycle()
                 val frequentItems by vm.frequentItems.collectAsStateWithLifecycle()
                 val registrationRecords by vm.registrationRecords.collectAsStateWithLifecycle()
                 val isReordering by vm.isReordering.collectAsStateWithLifecycle()
@@ -1248,6 +1250,12 @@ class MainActivity : ComponentActivity() {
                                             onRecordCookedOnly = vm::recordCookedOnly,
                                             menuFeedback = menuFeedback,
                                             onRateMenu = { ref, current, tapped -> vm.rateMenu(ref, current, tapped) },
+                                            menuReplaceState = menuReplaceState, // Phase 270
+                                            onReplaceMenu = vm::replaceMenu,
+                                            catalogPickState = catalogPickState,
+                                            onLoadMenuCandidates = vm::loadMenuCandidates,
+                                            onToggleMenuCandidate = vm::toggleMenuCandidate,
+                                            onCreateMenuFromCandidates = vm::createMenuFromCandidates,
                                             avoidIngredientCount = avoidIngredientCount,
                                             onOpenAvoidIngredients = { showAvoidIngredients = true },
                                             regenerateRequest = menuRegenerateRequest,
