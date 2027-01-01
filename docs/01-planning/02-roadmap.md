@@ -3224,6 +3224,7 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 
 ## 변경 이력
 
+- **2027-01-01**: LangGraph 흐름 그림을 현재 구조로 다시 그림 — `candidate_dishes`·`attach_links` 추가, 가격 조사·깊은 단계 제거, 빈자리를 후보로 채우는 분기 표시. (`docs/assets/langgraph-menu.html`, `langgraph-menu.png`)
 - **2027-01-01**: **Phase 271 구현(Android)** — 메뉴 카드의 `이 메뉴 말고 다른 요리로`, AI 없이 고르는 `냉장고 재료로 만들 수 있는 요리` 묶음. (`TodayMenuScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `ApiService.kt`, `Dtos.kt`, `Phase270Policies.kt`)
 - **2027-01-01**: **Phase 270 구현(서버)** — 메뉴 하나만 다른 요리로 바꾸기(`…/replace`), AI 없이 후보 보기·골라서 만들기(`candidates`, `from-catalog`). (`server/src/routes/menu_catalog.rs`, `ai/dish_catalog.rs`, `rate_limit.rs`, `idempotency.rs`)
 - **2027-01-01**: **Phase 268 구현** — 레시피 검색을 요리 선택 뒤로 옮기고 링크를 서버가 붙임(이름 정확 일치·허용 사이트), 링크 24시간 기억, `AI_LINK_SEARCH_RESERVE`, 쓰이지 않는 깊은 단계·결정 모델·`deepagents` 제거. (`server/src/ai/links.rs`, `agent.rs`, `quota.rs`, `legacy/fastapi-server/app/services/menu_links.py`, `menu_graph.py`, `menu_agent.py`, `pyproject.toml`, `uv.lock`)
