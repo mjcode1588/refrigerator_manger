@@ -157,6 +157,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.activity.compose.BackHandler
 import com.fridge.manager.ui.main.RestoredFilterGuard
+import com.fridge.manager.ui.main.HouseholdScopedFilters
+import com.fridge.manager.ui.main.InventoryQueryScroll
+import com.fridge.manager.ui.main.PinnedHeaderPolicy
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -321,9 +324,14 @@ fun InventoryScreen(
     // Phase 53: 가구를 바꾸면 이전 가구의 보관 장소·카테고리·검색 필터를 초기화한다
     // Phase 253: 다른 탭에 다녀오거나 화면을 돌려도 고른 필터를 유지한다(가구를 바꾸면 지금처럼 초기화).
     // 장소·카테고리가 지워졌으면 아래(Phase 110)에서 `전체`로 푼다
-    var selectedLocationId by rememberSaveable(currentHouseholdId) { mutableStateOf<Long?>(null) }
-    var includeSubLocations by rememberSaveable(currentHouseholdId) { mutableStateOf(true) }
-    var searchQuery by rememberSaveable(currentHouseholdId) { mutableStateOf("") }
+    // Phase 255: 앱이 종료됐다 되살아난 첫 화면에서는 가구 id 가 아직 없다(`null`). 그 값을 키로 쓰면 가구가 정해지는
+    // 순간 키가 바뀌어 되살린 필터가 버려지므로, 필터를 고른 가구를 함께 저장해 두고 그동안에는 그 가구를 키로 쓴다
+    var filterOwnerId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val filterHouseholdId = HouseholdScopedFilters.owner(filterOwnerId, currentHouseholdId)
+    if (filterOwnerId != filterHouseholdId) filterOwnerId = filterHouseholdId
+    var selectedLocationId by rememberSaveable(filterHouseholdId) { mutableStateOf<Long?>(null) }
+    var includeSubLocations by rememberSaveable(filterHouseholdId) { mutableStateOf(true) }
+    var searchQuery by rememberSaveable(filterHouseholdId) { mutableStateOf("") }
     // Phase 110: 가구가 바뀌면 `임박`도 해제한다. 알림으로 연 요청은 그 가구에서만 켠다(Phase 100 흐름 유지)
     // Phase 185: 다른 탭에 다녀오면 이 화면이 다시 만들어진다. 이미 처리한 알림 열기 요청을 새 요청으로 보고 `임박`을
     // 다시 켜지 않도록, 처리한 요청(추적기)과 마지막으로 반영한 입력 값을 탭 상태에 저장한다.
@@ -332,14 +340,15 @@ fun InventoryScreen(
     ) { ExpiringOpenTracker() }
     var appliedExpiringInputs by rememberSaveable { mutableStateOf<String?>(null) }
     // Phase 253: 저장해 둔 값보다 아래의 새 알림 열기 요청이 먼저다(요청이 바뀌었을 때만 덮어씀)
-    var expiryFilter by rememberSaveable(currentHouseholdId) { mutableStateOf(ExpiryQuickFilter.ALL) }
+    var expiryFilter by rememberSaveable(filterHouseholdId) { mutableStateOf(ExpiryQuickFilter.ALL) }
     val expiringInputs = ExpiringOpenTracker.inputsKey(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId)
-    if (appliedExpiringInputs != expiringInputs) {
+    // Phase 255: 가구가 아직 없으면 기다린다(되살아난 첫 화면에서 저장해 둔 `임박` 필터를 풀지 않게)
+    if (currentHouseholdId != null && appliedExpiringInputs != expiringInputs) {
         appliedExpiringInputs = expiringInputs
         val expiring = expiringOpenTracker.initialExpiring(expiringOnlyInitial, expiringOpenRequest, currentHouseholdId)
         expiryFilter = if (expiring) ExpiryQuickFilter.EXPIRING else ExpiryQuickFilter.ALL
     }
-    var selectedCategory by rememberSaveable(currentHouseholdId) { mutableStateOf<String?>(null) }
+    var selectedCategory by rememberSaveable(filterHouseholdId) { mutableStateOf<String?>(null) }
     // Phase 110: 선택한 장소·카테고리가 지워졌으면 선택을 푼다(목록이 비고 아무 칩도 선택 안 된 상태 방지)
     // Phase 254: 앱이 종료됐다가 되살아나면 첫 화면에서는 장소·카테고리를 아직 읽지 못해 비어 있다. 이때 풀면
     // 되살린 필터가 사라지므로, 한 번이라도 읽은 뒤에만 지워졌는지 본다([RestoredFilterGuard]).
@@ -360,7 +369,7 @@ fun InventoryScreen(
     var sortMode by rememberSaveable { mutableStateOf(InventorySortMode.EXPIRY) }
     var showTreeManager by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
-    var searchOpen by rememberSaveable(currentHouseholdId) { mutableStateOf(false) }
+    var searchOpen by rememberSaveable(filterHouseholdId) { mutableStateOf(false) }
     // Phase 254: 검색 아이콘을 눌러 열었을 때만 입력칸에 초점을 주고 키보드를 연다. 저장하지 않는 값이라
     // 회전·탭 복귀로 되살아난 검색칸은 키보드를 갑자기 띄우지 않는다
     var focusSearchOnOpen by remember { mutableStateOf(false) }
@@ -466,8 +475,31 @@ fun InventoryScreen(
             stateOf = { it.expiryState },
         )
     }
+    // Phase 255: 보이는 조건(장소·카테고리·기한·정렬·검색어)이 실제로 바뀌면 목록을 맨 위로 올린다. 검색 줄과 칩이
+    // 고정돼 있어 아래쪽을 보다가도 바꿀 수 있는데, 보던 자리에 그대로 있으면 결과의 가운데부터 보였다.
+    // 직전 조건을 탭 상태에 저장해 비교하므로 탭 복귀·회전(조건 같음)에는 보던 자리를 지키고, 알림으로 `임박`이
+    // 켜진 채 되살아나면(조건 다름) 맨 위에서 시작한다. 목록 상태도 지금까지처럼 탭 상태에 저장된다
+    val inventoryListState = rememberLazyListState()
+    var lastQueryKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val queryKey = InventoryQueryScroll.key(
+        householdId = currentHouseholdId,
+        locationId = selectedLocationId,
+        includeSubLocations = includeSubLocations,
+        category = selectedCategory,
+        expiryFilter = expiryFilter.name,
+        sortMode = sortMode,
+        searchQuery = searchQuery,
+    )
+    LaunchedEffect(queryKey) {
+        if (queryKey == null) return@LaunchedEffect
+        val scroll = InventoryQueryScroll.shouldScrollToTop(lastQueryKey, queryKey)
+        lastQueryKey = queryKey
+        if (scroll) inventoryListState.requestScrollToItem(0)
+    }
+    // Phase 255: 화면이 낮으면(가로 화면·창 나눠 쓰기) 제목·검색 줄과 장소 칩을 고정하지 않고 목록의 첫 칸으로 넣는다
+    val pinHeader = PinnedHeaderPolicy.shouldPin(LocalConfiguration.current.screenHeightDp, LocalDensity.current.fontScale)
     // Phase 172: 접은 장소(가구를 바꾸면 모두 펼침). 회전·복원에도 유지한다
-    var collapsedSections by rememberSaveable(currentHouseholdId) { mutableStateOf(emptyList<String>()) }
+    var collapsedSections by rememberSaveable(filterHouseholdId) { mutableStateOf(emptyList<String>()) }
     // Phase 167: `전체`에서는 품목이 든 장소별로 머리글과 카드를 나눈다. 장소를 고르면 한 묶음(머리글 없음)
     val showSectionHeaders = selectedLocationId == null
     val sections = remember(filteredItems, showSectionHeaders, flatLocations) {
@@ -509,11 +541,9 @@ fun InventoryScreen(
         // Phase 254: 제목·검색 줄과 장소 칩은 목록 밖에 고정한다(장보기 Phase 248 과 같은 구조). 목록 안의 칸일 때는
         // 내리면 검색·장소 칩이 화면 밖으로 나가고, 동기화 배너가 사이에 끼어들면 칩과 품목 줄이 아래로 밀렸다.
         // 배너·품목은 목록 안에 그대로 둔다(배너가 생겨도 칩은 움직이지 않음, 장소 머리글은 고정 구역 바로 아래에 붙음).
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
+        // Phase 255: 고정 구역의 내용은 한 번만 적고, 화면이 충분히 높으면 목록 위에 고정하고 낮으면(가로 화면 등)
+        // 목록의 첫 칸으로 넣어 함께 움직이게 한다([PinnedHeaderPolicy])
+        val headerTopBar: @Composable () -> Unit = {
                 // 1. Ultra-Simple Single-Line Top Bar (Household Switcher + Search + Filter/Manage)
                     Row(
                         modifier = Modifier
@@ -742,6 +772,8 @@ fun InventoryScreen(
                     }
                 }
 
+        }
+        val headerZoneRow: @Composable () -> Unit = {
             // 2. Single-Row Zone Tabs (전체 · 냉장 · 냉동 · 실온...) + Urgent Chip
             run {
                 // Phase 131: 맨 끝 `전체`가 선택돼 있는데 줄이 넘쳐 안 보이면 처음 표시 때 한 번만 그쪽으로 바로 이동한다
@@ -830,6 +862,16 @@ fun InventoryScreen(
                     }
                 }
             }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            if (pinHeader) {
+                headerTopBar()
+                headerZoneRow()
+            }
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
@@ -851,9 +893,15 @@ fun InventoryScreen(
                 .imePadding(),
         ) {
             LazyColumn(
+                state = inventoryListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 88.dp),
             ) {
+            // Phase 255: 낮은 화면에서는 제목·검색 줄과 장소 칩이 목록의 첫 칸이다(Phase 254 이전과 같이 함께 움직임)
+            if (!pinHeader) {
+                item(key = "header-top-bar", contentType = "header-top-bar") { headerTopBar() }
+                item(key = "header-zone-row", contentType = "header-zone-row") { headerZoneRow() }
+            }
             // Phase 254: 늘 있는 맨 앞 칸(칩 줄과 목록 사이 여백). 예전에는 제목 줄이 이 자리였다 — 키가 있는 목록은
             // 보이던 첫 칸을 붙잡으므로, 이 칸이 없으면 맨 위를 보고 있어도 새로 끼어든 배너·장소가 화면 위쪽 밖에 생긴다
             item(key = "list-top") {

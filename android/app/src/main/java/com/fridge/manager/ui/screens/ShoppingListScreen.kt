@@ -143,6 +143,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import com.fridge.manager.ui.components.InitialListLoadingRow
 import com.fridge.manager.ui.main.InitialListLoading
 import com.fridge.manager.ui.main.ShoppingOwnAddScroll
+import com.fridge.manager.ui.main.ShoppingOwnAddWindow
+import com.fridge.manager.ui.main.PinnedHeaderPolicy
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.flow.takeWhile
 import com.fridge.manager.ui.main.ShoppingQuickAddPlaceholder
 import kotlinx.coroutines.withTimeoutOrNull
 import com.fridge.manager.core.network.MoveShoppingItemEntryDto
@@ -218,23 +224,45 @@ fun ShoppingListScreen(
     // Phase 253: 내가 방금 추가한 품목이 보이게 목록을 맨 위로 올린다. 새 품목은 맨 앞에 들어가는데 키가 있는
     // 지연 목록은 보이던 첫 칸을 붙잡아 둬 새 행이 화면 위쪽 밖에 생겼다(수정·다른 가족의 변경·새로고침은 그대로).
     val listState = rememberLazyListState()
-    // (요청 번호, 새 행을 기다리는 시간, 저장 성공을 이미 확인했는지)
-    var ownAddRequest by remember { mutableStateOf(Triple(0, 0L, false)) }
-    fun noteOwnAdd(windowMs: Long, confirmed: Boolean) {
-        ownAddRequest = Triple(ownAddRequest.first + 1, windowMs, confirmed)
+    // (요청 번호, 새 행을 기다리는 시간, 저장 성공을 이미 확인했는지, 이어서 넣는 줄의 두 번째부터인지)
+    var ownAddRequest by remember { mutableStateOf(OwnAddRequest()) }
+    // Phase 255: 사용자가 목록을 손으로 움직이거나 행을 누른 횟수. 기다리는 동안 이 값이 바뀌면 사용자가 목록을
+    // 넘겨받은 것이므로 더는 올리지 않는다([ShoppingOwnAddWindow])
+    var userListInteractions by remember { mutableIntStateOf(0) }
+    var ownAddInteractionMark by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState) {
+        // 손으로 끄는 것만 센다(이 화면이 스스로 올리는 것은 끌기가 아니라 세지 않음)
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) userListInteractions++
+        }
+    }
+    fun noteOwnAdd(windowMs: Long, confirmed: Boolean, continuation: Boolean = false) {
+        ownAddInteractionMark = ShoppingOwnAddWindow.mark(continuation, ownAddInteractionMark, userListInteractions)
+        ownAddRequest = OwnAddRequest(ownAddRequest.number + 1, windowMs, confirmed, continuation)
     }
     val currentUnpurchasedIds by rememberUpdatedState(remember(unpurchasedItems) { unpurchasedItems.map { it.id } })
-    LaunchedEffect(ownAddRequest.first) {
-        val (request, windowMs, confirmed) = ownAddRequest
-        if (request == 0) return@LaunchedEffect
-        if (confirmed) listState.requestScrollToItem(0)
+    // Phase 255: 목록 전체(살 것 + 구매 완료)의 id. 체크를 풀어 `살 것`으로 돌아온 행은 새 행이 아니다
+    val currentAllIds by rememberUpdatedState(remember(items) { items.mapTo(HashSet()) { it.id } })
+    LaunchedEffect(ownAddRequest.number) {
+        val request = ownAddRequest
+        if (request.number == 0) return@LaunchedEffect
+        val mark = ownAddInteractionMark
+        if (
+            request.confirmed &&
+            ShoppingOwnAddWindow.scrollOnConfirmed(request.continuation, mark, userListInteractions)
+        ) {
+            listState.requestScrollToItem(0)
+        }
         // 저장 성공 알림이 목록 갱신보다 먼저 올 수 있어, 잠깐 동안 새 id 가 나타나면 다시 올린다
-        var known = currentUnpurchasedIds
-        withTimeoutOrNull(windowMs) {
-            snapshotFlow { currentUnpurchasedIds }.collect { ids ->
-                if (ShoppingOwnAddScroll.hasNewId(known, ids)) listState.requestScrollToItem(0)
-                known = ids
-            }
+        // Phase 255: 사용자가 목록을 움직이거나 행을 누르면 그때 기다림을 끝낸다
+        val known = HashSet(currentAllIds)
+        withTimeoutOrNull(request.windowMs) {
+            snapshotFlow { Triple(userListInteractions, currentUnpurchasedIds, currentAllIds) }
+                .takeWhile { (interactions, _, _) -> !ShoppingOwnAddWindow.userTookOver(mark, interactions) }
+                .collect { (_, unpurchasedIds, allIds) ->
+                    if (ShoppingOwnAddWindow.hasNewRow(known, unpurchasedIds)) listState.requestScrollToItem(0)
+                    known.addAll(allIds)
+                }
         }
     }
     val purchasedItems = remember(items) { items.filter { it.isPurchased } }
@@ -326,6 +354,8 @@ fun ShoppingListScreen(
             applyQuickAdd(QuickAddQueue.onWatchdog(quickAdd))
         }
     }
+    // Phase 255: 지금 넣는 묶음(한 번의 추가 누름)에서 이미 한 번 올렸는지
+    var quickAddBatchScrolled by remember { mutableStateOf(false) }
     SaveResultEffect(
         SaveKeys.SHOPPING_QUICK_ADD,
         quickAdd.isAwaitingResult,
@@ -337,10 +367,19 @@ fun ShoppingListScreen(
         // Phase 231: 여러 이름 추가 중 — 성공이면 방금 것을 빼고 다음 이름을 보내고, 실패면 멈춘다
         applyQuickAdd(QuickAddQueue.onResult(quickAdd, error == null, error, householdId))
         // Phase 253: 추가에 성공할 때마다(여러 이름이면 하나씩) 방금 넣은 행이 보이게 올린다
-        if (error == null) noteOwnAdd(ShoppingOwnAddScroll.AFTER_SUCCESS_WINDOW_MS, confirmed = true)
+        // Phase 255: 여러 이름을 이어서 넣을 때 두 번째부터는 사용자가 목록을 건드리지 않았을 때만 올린다
+        if (error == null) {
+            noteOwnAdd(
+                ShoppingOwnAddScroll.AFTER_SUCCESS_WINDOW_MS,
+                confirmed = true,
+                continuation = quickAddBatchScrolled,
+            )
+            quickAddBatchScrolled = true
+        }
     }
 
     fun submitQuickAdd() {
+        quickAddBatchScrolled = false
         // Phase 231: 구분자(쉼표·줄바꿈)가 있으면 이름을 나눈다. 구분자가 없으면 기존 한 개 추가 경로 그대로다
         applyQuickAdd(
             QuickAddQueue.submit(
@@ -354,16 +393,26 @@ fun ShoppingListScreen(
     }
 
     // Phase 159: 행 콜백을 한 번만 만들어 모든 행이 같은 인스턴스를 받는다(행마다 id 를 잡은 새 람다를 만들지 않음).
-    val toggleRow: (ShoppingItem) -> Unit = remember(onTogglePurchased) { { item -> onTogglePurchased(item) } }
+    // Phase 255: 행을 누르면(체크·수정·삭제) 사용자가 목록을 넘겨받은 것으로 센다
+    val toggleRow: (ShoppingItem) -> Unit = remember(onTogglePurchased) {
+        { item ->
+            userListInteractions++
+            onTogglePurchased(item)
+        }
+    }
     val editRow: (Long) -> Unit = remember {
         { id ->
+            userListInteractions++
             editingItemId = id
             showEditorSheet = true
         }
     }
     // Phase 138: 삭제를 보내는 중이면 다시 묻지 않는다
     val deleteRow: (Long) -> Unit = remember(saveState) {
-        { id -> if (!saveState.isSaving(ItemActionKeys.shoppingDelete(id))) pendingDeleteItemId = id }
+        { id ->
+            userListInteractions++
+            if (!saveState.isSaving(ItemActionKeys.shoppingDelete(id))) pendingDeleteItemId = id
+        }
     }
 
     val pullToRefreshState = rememberPullToRefreshState()
@@ -375,11 +424,11 @@ fun ShoppingListScreen(
 
     // Phase 248: 제목·바로 추가 칸·그 안내는 목록 밖에 고정한다. 목록 안의 한 칸일 때는 위에 배너가 생기거나
     // 목록을 내리면 입력칸이 밀려 내려가거나 화면 밖으로 나가, 이어서 등록하기 불편했다.
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(FreshKitchenColors.CanvasBackground),
-    ) {
+    // Phase 255: 고정 구역의 내용은 한 번만 적고, 화면이 충분히 높으면 목록 위에 고정하고 낮으면(가로 화면 등)
+    // 예전처럼 목록의 첫 칸으로 넣어 함께 움직이게 한다([PinnedHeaderPolicy])
+    val pinHeader = PinnedHeaderPolicy.shouldPin(LocalConfiguration.current.screenHeightDp, LocalDensity.current.fontScale)
+    val pinnedHeader: @Composable () -> Unit = {
+      Column(modifier = Modifier.fillMaxWidth()) {
         run {
             Row(
                 modifier = Modifier
@@ -604,6 +653,14 @@ fun ShoppingListScreen(
                 )
             }
         }
+      }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FreshKitchenColors.CanvasBackground),
+    ) {
+        if (pinHeader) pinnedHeader()
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
@@ -632,6 +689,10 @@ fun ShoppingListScreen(
             // Phase 159: 행마다 한 칸이라 칸 사이 간격 대신 구역 첫 칸 위에 [SectionGap] 을 둔다
         ) {
         // 1. Minimal Header (Title + Count + Actions)
+        // Phase 255: 낮은 화면에서는 제목·바로 추가 칸이 목록의 첫 칸이다(Phase 248 이전과 같이 함께 움직임)
+        if (!pinHeader) {
+            item(key = "header-pinned-block", contentType = "header-pinned-block") { pinnedHeader() }
+        }
 
         if (headerStacked && purchasedItems.isNotEmpty()) {
             item(key = "header-clear-purchased") {
@@ -2051,4 +2112,12 @@ private val ShoppingEditFieldsSaver = listSaver<ShoppingEditFields, Any>(
             memo = it[4] as String,
         )
     },
+)
+
+/** Phase 255: 내가 한 추가 하나(번호, 새 행을 기다리는 시간, 성공을 이미 확인했는지, 이어서 넣는 줄의 두 번째부터인지). */
+private data class OwnAddRequest(
+    val number: Int = 0,
+    val windowMs: Long = 0L,
+    val confirmed: Boolean = false,
+    val continuation: Boolean = false,
 )

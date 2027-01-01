@@ -134,6 +134,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.withFrameNanos
 import com.fridge.manager.ui.main.KeepAddingFocus
+import com.fridge.manager.ui.main.KeepAddingEntry
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -558,9 +559,15 @@ private fun AddItemForm(
         var nameBlockTopPx by remember { mutableIntStateOf(0) }
         val nameFocusRequester = remember { FocusRequester() }
         val nameKeyboard = LocalSoftwareKeyboardController.current
+        // Phase 255: 처리한 횟수는 탭 상태에 저장되지만 실제 횟수는 입력 상태(뷰모델)에 있다. 등록을 보내고 결과가
+        // 오기 전에 다른 탭에 다녀오거나 앱이 종료됐다 되살아나면 둘이 달라, 탭에 들어오자마자 화면이 내려가고
+        // 키보드가 떴다. 화면이 떠 있는 동안 바뀐 것만 따라가고, 처음 그릴 때는 값만 맞춘다(저장하지 않는 표시)
+        val keepAddingSeen = remember { booleanArrayOf(false) }
         LaunchedEffect(keepAddingCleared) {
-            if (keepAddingCleared != handledCleared) {
-                handledCleared = keepAddingCleared
+            val focus = KeepAddingEntry.shouldFocus(!keepAddingSeen[0], keepAddingCleared, handledCleared)
+            keepAddingSeen[0] = true
+            handledCleared = keepAddingCleared
+            if (focus) {
                 // 비운 뒤의 배치(AI 결과·합치기 안내가 사라진 뒤)를 한 프레임 기다려 읽는다
                 withFrameNanos { }
                 formScroll.animateScrollTo(KeepAddingFocus.scrollTarget(nameBlockTopPx))
