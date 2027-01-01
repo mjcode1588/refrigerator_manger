@@ -54,7 +54,6 @@ class AiUsageLogicTest {
         openaiModel = "gpt-5.6-luna",
         fallbackModels = emptyList(),
         apiKeyConfigured = true,
-        daisoMcpEnabled = true,
         activeProviders = activeProviders,
     )
 

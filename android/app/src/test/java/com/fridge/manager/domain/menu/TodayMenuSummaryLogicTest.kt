@@ -2,7 +2,6 @@ package com.fridge.manager.domain.menu
 
 import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.MissingIngredient
-import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -14,27 +13,10 @@ import org.junit.Test
 /** Phase 41 — `오늘 메뉴` 화면 단순화용 요약 문구 로직. */
 class TodayMenuSummaryLogicTest {
 
-    private fun option(store: String, price: Int?, channel: String = "NEARBY") = PriceOption(
-        channel = channel,
-        storeName = store,
-        productName = "상품",
-        priceKrw = price,
-        priceDisplay = price?.let { "${it}원" } ?: "가격 미확인",
-        distanceOrDelivery = null,
-        url = null,
-        note = null,
-    )
-
-    private fun missing(
-        name: String,
-        nearby: List<PriceOption> = emptyList(),
-        online: List<PriceOption> = emptyList(),
-    ) = MissingIngredient(
+    private fun missing(name: String) = MissingIngredient(
         name = name,
         requiredAmount = "1개",
         category = "ETC",
-        nearbyMartOptions = nearby,
-        onlineShoppingOptions = online,
     )
 
     private fun available(name: String) = AvailableIngredient(
@@ -50,8 +32,6 @@ class TodayMenuSummaryLogicTest {
         cookMinutes: Int? = 25,
         availableCount: Int = 6,
         missing: List<MissingIngredient> = emptyList(),
-        nearbyCost: Int? = null,
-        onlineCost: Int? = null,
     ) = RecommendedMenu(
         title = "두부 김치찌개",
         summary = "",
@@ -62,8 +42,6 @@ class TodayMenuSummaryLogicTest {
         usedExpiringItems = emptyList(),
         availableIngredients = (1..availableCount).map { available("재료$it") },
         missingIngredients = missing,
-        estimatedMissingCostNearbyKrw = nearbyCost,
-        estimatedMissingCostOnlineKrw = onlineCost,
     )
 
     @Test
@@ -143,35 +121,6 @@ class TodayMenuSummaryLogicTest {
         val summary = TodayMenuLogic.menuCardSummary(menu(missing = listOf(missing("육수"))), fridgeOnly = true)
         assertEquals("25분 · 보유 재료 6개", summary.text)
         assertTrue(summary.noShoppingNeeded)
-    }
-
-    @Test
-    fun cheapestPriceLabel_picksLowestAcrossChannels() {
-        val ing = missing(
-            "청양고추",
-            nearby = listOf(option("이마트", 3980), option("GS25", null)),
-            online = listOf(option("쿠팡", 1500, "ONLINE")),
-        )
-        assertEquals("쿠팡 1,500원", TodayMenuLogic.cheapestPriceLabel(ing))
-    }
-
-    @Test
-    fun cheapestPriceLabel_tiePrefersNearby_andIgnoresZeroOrMissingPrice() {
-        val tie = missing(
-            "육수",
-            nearby = listOf(option("이마트", 2000)),
-            online = listOf(option("쿠팡", 2000, "ONLINE")),
-        )
-        assertEquals("이마트 2,000원", TodayMenuLogic.cheapestPriceLabel(tie))
-        val none = missing("소금", nearby = listOf(option("GS25", null), option("CU", 0)))
-        assertNull(TodayMenuLogic.cheapestPriceLabel(none))
-    }
-
-    @Test
-    fun estimatedMissingCost_usesLowerSide() {
-        assertEquals(5480, TodayMenuLogic.estimatedMissingCost(menu(nearbyCost = 6200, onlineCost = 5480)))
-        assertEquals(6200, TodayMenuLogic.estimatedMissingCost(menu(nearbyCost = 6200, onlineCost = null)))
-        assertNull(TodayMenuLogic.estimatedMissingCost(menu()))
     }
 
     @Test

@@ -75,7 +75,6 @@ import com.fridge.manager.core.network.MoveShoppingItemEntryDto
 import com.fridge.manager.core.network.MoveToInventoryRequestDto
 import com.fridge.manager.core.network.MoveToInventoryResponseDto
 import com.fridge.manager.core.network.PhotoUploadUrlRequest
-import com.fridge.manager.core.network.PriceOptionDto
 import com.fridge.manager.core.network.RegisterRequest
 import com.fridge.manager.core.network.ShoppingItemDto
 import com.fridge.manager.core.network.TokenResponseDto
@@ -122,7 +121,6 @@ import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MenuRequestConditions
 import com.fridge.manager.domain.model.MissingIngredient
 import com.fridge.manager.domain.model.MonthlyItemStats
-import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.domain.model.ShoppingItem
 import com.fridge.manager.domain.model.StorageLocationNode
@@ -1822,12 +1820,8 @@ internal fun MenuRecommendationDto.toMenuRecommendationDomain() = MenuRecommenda
                     name = miss.name,
                     requiredAmount = miss.requiredAmount,
                     category = miss.category,
-                    nearbyMartOptions = miss.nearbyMartOptions.map { it.toPriceOptionDomain() },
-                    onlineShoppingOptions = miss.onlineShoppingOptions.map { it.toPriceOptionDomain() },
                 )
             },
-            estimatedMissingCostNearbyKrw = menu.estimatedMissingCostNearbyKrw,
-            estimatedMissingCostOnlineKrw = menu.estimatedMissingCostOnlineKrw,
             usedSelectedItems = menu.usedSelectedItems.orEmpty(),
             pantrySeasonings = menu.pantrySeasonings.orEmpty(),
             youtubeUrl = menu.youtubeUrl?.trim()?.takeIf { it.isNotEmpty() },
@@ -1860,16 +1854,6 @@ internal fun MenuPreferencesDto.toMenuPreferencesDomain() = MenuPreferences(
     updatedAt = updatedAt?.trim()?.takeIf { it.isNotEmpty() },
 )
 
-internal fun PriceOptionDto.toPriceOptionDomain() = PriceOption(
-    channel = channel,
-    storeName = storeName,
-    productName = productName,
-    priceKrw = priceKrw,
-    priceDisplay = priceDisplay,
-    distanceOrDelivery = distanceOrDelivery,
-    url = url,
-    note = note,
-)
 // ---------------------------------------------------------------------------
 // Phase 24: 무료 AI 사용량 / 라우팅 매핑 (snake_case API 계약 → 도메인)
 // ---------------------------------------------------------------------------
@@ -1880,7 +1864,6 @@ internal fun AiMenuStatusDto.toAiMenuStatusDomain() = AiMenuStatus(
     openaiModel = openaiModel,
     fallbackModels = fallbackModels,
     apiKeyConfigured = apiKeyConfigured,
-    daisoMcpEnabled = daisoMcpEnabled,
     dailyLimit = dailyLimit,
     usedToday = usedToday,
     remainingToday = remainingToday,

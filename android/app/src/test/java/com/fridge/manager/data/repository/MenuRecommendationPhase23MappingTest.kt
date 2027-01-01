@@ -76,9 +76,7 @@ class MenuRecommendationPhase23MappingTest {
                       "days_until_expiry": 2
                     }
                   ],
-                  "missing_ingredients": [],
-                  "estimated_missing_cost_nearby_krw": null,
-                  "estimated_missing_cost_online_krw": null
+                  "missing_ingredients": []
                 }
               ],
               "created_at": "2026-12-08T11:00:00Z"

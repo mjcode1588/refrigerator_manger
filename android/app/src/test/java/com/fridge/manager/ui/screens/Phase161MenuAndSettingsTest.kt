@@ -103,9 +103,7 @@ class Phase161MenuAndSettingsTest(private val fontScale: Float) {
             AvailableIngredient("두부", "1모", matchedItemId = 1, fridgeQuantity = 1.0, fridgeUnit = "모", daysUntilExpiry = 1, insufficient = true),
             AvailableIngredient("애호박", "1/2개", matchedItemId = 2, fridgeQuantity = 1.0, fridgeUnit = "개", daysUntilExpiry = 2),
         ),
-        missingIngredients = listOf(MissingIngredient("대파", "1대", "VEGETABLE", emptyList(), emptyList())),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
+        missingIngredients = listOf(MissingIngredient("대파", "1대", "VEGETABLE")),
         reasonLine = "임박 재료 활용 · 두부 D-1, 애호박 D-2",
         dishType = "국물",
     )

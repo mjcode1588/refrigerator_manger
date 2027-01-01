@@ -189,7 +189,6 @@ class Phase162SheetsTest(private val fontScale: Float) {
                     openaiModel = "m",
                     fallbackModels = emptyList(),
                     apiKeyConfigured = true,
-                    daisoMcpEnabled = false,
                     dailyLimit = 3,
                     usedToday = 1,
                     remainingToday = 2,

@@ -8,7 +8,6 @@ import com.fridge.manager.domain.model.AvailableIngredient
 import com.fridge.manager.domain.model.ExpiryState
 import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.MissingIngredient
-import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,28 +42,13 @@ class Phase143PoliciesTest {
         usedExpiringItems = used,
         availableIngredients = available,
         missingIngredients = emptyList(),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
         expiringUsedCount = expiringUsedCount,
-    )
-
-    private fun price(store: String, krw: Int?) = PriceOption(
-        channel = "MART",
-        storeName = store,
-        productName = "",
-        priceKrw = krw,
-        priceDisplay = krw?.toString() ?: "",
-        distanceOrDelivery = null,
-        url = null,
-        note = null,
     )
 
     private fun missing(
         name: String = "두부",
         amount: String = "200g",
-        nearby: List<PriceOption> = emptyList(),
-        online: List<PriceOption> = emptyList(),
-    ) = MissingIngredient(name, amount, "ETC", nearby, online)
+    ) = MissingIngredient(name, amount, "ETC")
 
     private fun food(id: Long, name: String, dDay: Int?, status: String = "ACTIVE") = FoodItem(
         id = id,
@@ -129,18 +113,10 @@ class Phase143PoliciesTest {
 
     // ---- 2. 부족 재료 메모 ----
 
+    // Phase 263: 가격·구매처는 메모에 넣지 않는다
     @Test
-    fun memo_menuAmountAndCheapestPrice() {
-        val memo = MissingShoppingMemo.build(
-            "된장찌개",
-            missing(nearby = listOf(price("홈플러스", 2500), price("이마트", 1980)), online = listOf(price("쿠팡", 2100))),
-        )
-        assertEquals("된장찌개용 · 200g · 이마트 1,980원", memo)
-    }
-
-    @Test
-    fun memo_withoutPriceOrAmount() {
-        assertEquals("된장찌개용 · 200g", MissingShoppingMemo.build("된장찌개", missing(nearby = listOf(price("이마트", null)))))
+    fun memo_menuAndAmountOnly() {
+        assertEquals("된장찌개용 · 200g", MissingShoppingMemo.build("된장찌개", missing()))
         assertEquals("된장찌개용", MissingShoppingMemo.build(" 된장찌개 ", missing(amount = " ")))
         assertNull(MissingShoppingMemo.build("", missing(amount = "")))
     }

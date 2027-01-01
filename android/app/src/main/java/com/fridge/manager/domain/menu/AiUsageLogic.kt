@@ -256,7 +256,6 @@ object AiUsageLogic {
 
     fun taskRoleLabel(taskRole: String): String = when (taskRole.uppercase(Locale.ROOT)) {
         "RECIPE_RESEARCH" -> "레시피 검색"
-        "PRICE_RESEARCH" -> "가격 조사"
         "SUPERVISOR" -> "작업 계획"
         "SYNTHESIS" -> "최종 추천 생성"
         "REPAIR" -> "결과 보정"

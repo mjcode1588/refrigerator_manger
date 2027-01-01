@@ -728,3 +728,4 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2027-01-01 | Phase 260 — 요청의 좌표를 읽지 않음. 가격 조회·웹 검색·지시문·워커로 나가는 지역은 숫자가 든 낱말을 뺀 앞 3낱말(`coarse_region_for_third_parties`), 앱에 보이는 표시는 그대로 | `agent.rs`, `schema.rs` |
 | 2027-01-01 | Phase 261 — 앱: 동네 기능 제거(조건 창의 동네 입력, 머리말의 지역 표시), 가격 묶음 이름 `마트 · 편의점` | `TodayMenuScreen.kt`, `Phase261Policies.kt` |
 | 2027-01-01 | Phase 262 — 동네 기능 제거(서버·워커): 지시문의 `기준 지역`·선호 마트 줄과 주변 마트 조회 삭제, 가격 추정은 지역 없이 유지, `resolved_region` 상수 | `agent.rs`, `tools.rs`, `menu_agent.py`, `menu_graph.py` |
+| 2027-01-01 | Phase 263 — 앱: 가격 정보 제거(가격 묶음·최저가·예상 비용), 부족 재료는 이름·필요량만 | `TodayMenuScreen.kt`, `TodayMenuLogic.kt`, `DomainModels.kt` |

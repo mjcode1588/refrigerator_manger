@@ -3123,12 +3123,21 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 공통 표 `phase256`·`phase257` 다시 생성(지역 관련 줄만 바뀐 것을 확인). 서버 SQLite 804·PostgreSQL 804, 워커 `pytest` 892개. 가구에 동네·단골 마트가 있고 요청에 동네·좌표가 있어도 지시문·검색 질의·워커 요청·결과·응답·활동 기록·실행 기록에 위치 글자가 없음을 세 경로로 확인.
 - 남음: 예전 추천 기록의 매장 이름 안에 지역 글자가 있을 수 있음(읽을 때 그대로). 구버전 앱은 가격 묶음을 여전히 `주변 마트 · 편의점` 이라 부름.
 
+### Phase 263: 가격 정보 제거 (Android)
+2027-01-01 사용자 결정("전부 지우도록") — 동네 기능에 이어 AI 추천의 가격 정보도 없앰. 서버 쪽은 이어서.
+- [x] **추천 카드의 가격 제거**: 부족 재료 줄의 최저가 표시와 펼침(`마트 · 편의점`·`인터넷 쇼핑` 묶음, 매장·상품·거리·링크), `부족 재료 예상 약 N원` 줄. 부족 재료 줄은 체크 + `이름 · 필요량`만. `장보기에 추가`는 그대로.
+- [x] **장보기 메모에서 가격 제거**: `된장찌개용 · 200g · 이마트 1,980원` → `된장찌개용 · 200g`.
+- [x] **문구**: 처리 중 조건 표시 `냉장고 재료 전용 · 가격 비교 생략` → `냉장고 재료 전용`.
+- [x] 서버가 아직 보낼 수 있는 가격 칸은 어떤 꼴이 와도 읽히게만 두고(없어도 됨) 쓰지 않음.
+- [x] **테스트**: `testDebugUnitTest` 1364개(가격이 든 응답·빈 응답·칸이 없는 응답이 같은 화면을 그리고, 가격·매장 글자가 없음), `lintDebug`.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 263 구현(Android)** — AI 추천의 가격 정보 제거(가격 묶음·최저가·예상 비용·장보기 메모의 가격). (`TodayMenuScreen.kt`, `TodayMenuLogic.kt`, `DomainModels.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase143Policies.kt`)
 - **2027-01-01**: **Phase 262 구현** — 동네 기능 제거(서버·워커): AI 경로가 동네·단골 마트를 읽지 않음, 지시문·검색·워커 요청에서 지역 제거, 주변 마트 조회 삭제, `resolved_region` 은 상수. (`server/src/ai/agent.rs`, `schema.rs`, `tools.rs`, `routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`)
 - **2027-01-01**: **Phase 261 구현(Android)** — 동네 기능 제거: 설정의 `동네 · 단골 마트`, 조건 창의 동네 입력, 추천 머리말의 지역 표시. (`FamilyAndSettingsScreen.kt`, `TodayMenuScreen.kt`, `MainViewModel.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase261Policies.kt`)
 - **2027-01-01**: **Phase 260 구현** — 추천 요청의 좌표를 읽지 않음, 구성원 목록의 `email` 제거, EXIF·XMP 가 든 WebP 업로드 거부, 외부로 나가는 동네 이름을 3낱말로 줄임. (`server/src/ai/schema.rs`, `agent.rs`, `routes/households.rs`, `routes/menu_recommendations.rs`, `services/media.rs`)

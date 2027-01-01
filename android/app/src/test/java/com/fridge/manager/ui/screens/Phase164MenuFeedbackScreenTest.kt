@@ -104,8 +104,6 @@ class Phase164MenuFeedbackScreenTest(private val fontScale: Float) {
             usedExpiringItems = emptyList(),
             availableIngredients = emptyList(),
             missingIngredients = emptyList(),
-            estimatedMissingCostNearbyKrw = null,
-            estimatedMissingCostOnlineKrw = null,
             feedback = MenuRating.DISLIKE,
         )
         val rated = mutableListOf<Triple<CookedMenuRef, MenuRating?, MenuRating>>()

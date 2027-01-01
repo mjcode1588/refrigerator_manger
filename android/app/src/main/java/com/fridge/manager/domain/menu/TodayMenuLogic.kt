@@ -4,10 +4,8 @@ import com.fridge.manager.domain.model.FoodItem
 import com.fridge.manager.domain.model.AiQuotaBucket
 import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.MissingIngredient
-import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import java.net.URI
-import java.text.NumberFormat
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -297,28 +295,6 @@ object TodayMenuLogic {
         ).joinToString(" · ")
         return MenuCardSummary(text, noShopping && !catalogFallback)
     }
-
-    /** 부족 재료의 가장 싼 구매처 (마트 + 인터넷 쇼핑 중 가격이 있는 것, 동률이면 마트 우선). */
-    fun cheapestPriceOption(ingredient: MissingIngredient): PriceOption? =
-        (ingredient.nearbyMartOptions + ingredient.onlineShoppingOptions)
-            .filter { (it.priceKrw ?: 0) > 0 }
-            .minByOrNull { it.priceKrw ?: Int.MAX_VALUE }
-
-    /** 부족 재료 행 오른쪽 최저가 문구: `이마트 3,980원`. 가격 정보가 없으면 null. */
-    fun cheapestPriceLabel(ingredient: MissingIngredient): String? {
-        val option = cheapestPriceOption(ingredient) ?: return null
-        val price = formatKrw(option.priceKrw ?: return null)
-        return listOf(option.storeName.trim(), price).filter { it.isNotEmpty() }.joinToString(" ")
-    }
-
-    /** 부족 재료 예상 금액: 마트와 인터넷 쇼핑 예상 중 낮은 쪽. 둘 다 없으면 null. */
-    fun estimatedMissingCost(menu: RecommendedMenu): Int? =
-        listOfNotNull(menu.estimatedMissingCostNearbyKrw, menu.estimatedMissingCostOnlineKrw)
-            .filter { it > 0 }
-            .minOrNull()
-
-    fun formatKrw(amount: Int): String =
-        "${NumberFormat.getNumberInstance(Locale.KOREA).format(amount)}원"
 
     /** 잔여 적음(`LOW`) 버킷이 있으면 조건 카드 아래에 한 줄 안내를 보여 줍니다. */
     fun hasLowQuota(quotas: List<AiQuotaBucket>): Boolean =

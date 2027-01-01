@@ -62,7 +62,7 @@ class Phase259ScreensTest(private val fontScale: Float) {
                 isGenerating = false,
                 aiMenuStatus = AiMenuStatus(
                     aiMenuMode = "live", pipelineMode = "single", openaiModel = "m", fallbackModels = emptyList(),
-                    apiKeyConfigured = true, daisoMcpEnabled = false, dailyLimit = 3, usedToday = 1, remainingToday = 2,
+                    apiKeyConfigured = true, dailyLimit = 3, usedToday = 1, remainingToday = 2,
                 ),
                 activeItems = listOf(milk),
                 onGenerate = { _, _, _, _, _, _, _, _ -> generatedCount++ },

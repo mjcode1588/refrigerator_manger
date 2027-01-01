@@ -34,8 +34,6 @@ class Phase253PoliciesTest {
             AvailableIngredient("김치", "적당량", matchedItemId = 2, fridgeQuantity = null, fridgeUnit = null, daysUntilExpiry = null),
         ),
         missingIngredients = missing,
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
     )
 
     // ---- 대신 만든 메뉴 ----
@@ -104,7 +102,7 @@ class Phase253PoliciesTest {
         val withMissing = menu(
             recipeSource = "웹 레시피",
             summary = "구수해요",
-            missing = listOf(MissingIngredient("대파", "1대", "VEGETABLE", emptyList(), emptyList())),
+            missing = listOf(MissingIngredient("대파", "1대", "VEGETABLE")),
         )
         val normal = TodayMenuLogic.menuCardSummary(withMissing, fridgeOnly = false)
         assertFalse(normal.noShoppingNeeded)

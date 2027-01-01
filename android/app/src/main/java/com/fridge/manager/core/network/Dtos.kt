@@ -434,24 +434,12 @@ data class MenuRecommendationRequestDto(
     @SerialName("prioritize_expiring") val prioritizeExpiring: Boolean = true,
     // Phase 23: 사용자가 직접 고른 ACTIVE 식재료 ID (빈 목록이면 전체 임박순 재고 사용, 최대 30개)
     @SerialName("selected_item_ids") val selectedItemIds: List<Long> = emptyList(),
-    // Phase 23: 냉장고 보유 재료 + 기본 양념류만으로 추천 (가격 비교 생략)
+    // Phase 23: 냉장고 보유 재료 + 기본 양념류만으로 추천
     @SerialName("fridge_only") val fridgeOnly: Boolean = false,
     // Phase 24: "auto" | "openai_bulk" | "gemini_free" | "balanced_premium" (null이면 서버 routing_strategy 사용)
     @SerialName("provider_preference") val providerPreference: String? = null,
     // Phase 259: `latitude`·`longitude` 는 보내지 않는다(서버도 쓰지 않음 — 없으면 null 로 읽는다)
     // Phase 261: 동네 기능을 없앴다 — `region_override` 도 보내지 않는다
-)
-
-@Serializable
-data class PriceOptionDto(
-    val channel: String,
-    @SerialName("store_name") val storeName: String,
-    @SerialName("product_name") val productName: String,
-    @SerialName("price_krw") val priceKrw: Int? = null,
-    @SerialName("price_display") val priceDisplay: String,
-    @SerialName("distance_or_delivery") val distanceOrDelivery: String? = null,
-    val url: String? = null,
-    val note: String? = null,
 )
 
 @Serializable
@@ -471,8 +459,9 @@ data class MissingIngredientDto(
     val name: String,
     @SerialName("required_amount") val requiredAmount: String = "1개",
     val category: String = "ETC",
-    @SerialName("nearby_mart_options") val nearbyMartOptions: List<PriceOptionDto> = emptyList(),
-    @SerialName("online_shopping_options") val onlineShoppingOptions: List<PriceOptionDto> = emptyList(),
+    // Phase 263: 가격 정보를 없앴다 — 옛 서버가 보내도 읽기만 하고 아무 데도 쓰지 않는다(모양을 가리지 않게 JsonElement)
+    @SerialName("nearby_mart_options") val nearbyMartOptions: JsonElement? = null,
+    @SerialName("online_shopping_options") val onlineShoppingOptions: JsonElement? = null,
 )
 
 @Serializable
@@ -493,8 +482,9 @@ data class RecommendedMenuDto(
     @SerialName("pantry_seasonings") val pantrySeasonings: List<String>? = null,
     @SerialName("available_ingredients") val availableIngredients: List<AvailableIngredientDto> = emptyList(),
     @SerialName("missing_ingredients") val missingIngredients: List<MissingIngredientDto> = emptyList(),
-    @SerialName("estimated_missing_cost_nearby_krw") val estimatedMissingCostNearbyKrw: Int? = null,
-    @SerialName("estimated_missing_cost_online_krw") val estimatedMissingCostOnlineKrw: Int? = null,
+    // Phase 263: 예상 금액도 읽기만 하고 쓰지 않는다(새 서버는 null 또는 키 없음)
+    @SerialName("estimated_missing_cost_nearby_krw") val estimatedMissingCostNearbyKrw: JsonElement? = null,
+    @SerialName("estimated_missing_cost_online_krw") val estimatedMissingCostOnlineKrw: JsonElement? = null,
     // Phase 149: Phase 145 서버가 만든 추천 이유(최대 40자, 옛 결과·구버전 서버는 없음)
     @SerialName("reason_line") val reasonLine: String? = null,
     // Phase 151: Phase 150 서버 메뉴 종류(국물·볶음·구이·조림·무침/나물·면·밥·전·샐러드·기타, 없으면 키 없음)
@@ -555,7 +545,8 @@ data class AiMenuStatusDto(
     @SerialName("openai_model") val openaiModel: String,
     @SerialName("fallback_models") val fallbackModels: List<String> = emptyList(),
     @SerialName("api_key_configured") val apiKeyConfigured: Boolean = false,
-    @SerialName("daiso_mcp_enabled") val daisoMcpEnabled: Boolean = true,
+    // Phase 263: 가격 조사용 설정 — 읽기만 하고 쓰지 않는다(새 서버는 키 없음)
+    @SerialName("daiso_mcp_enabled") val daisoMcpEnabled: JsonElement? = null,
     @SerialName("daily_limit") val dailyLimit: Int = 1,
     @SerialName("used_today") val usedToday: Int = 0,
     @SerialName("remaining_today") val remainingToday: Int = 1,

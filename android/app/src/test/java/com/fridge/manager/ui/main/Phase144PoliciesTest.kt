@@ -35,8 +35,6 @@ class Phase144PoliciesTest {
         usedExpiringItems = emptyList(),
         availableIngredients = available,
         missingIngredients = emptyList(),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
         pantrySeasonings = pantry,
     )
 

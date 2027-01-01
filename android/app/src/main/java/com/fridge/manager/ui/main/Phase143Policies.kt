@@ -71,8 +71,8 @@ object AvailableIngredientOrder {
 }
 
 /**
- * Phase 143: 부족 재료를 장보기에 담을 때 메모 `된장찌개용 · 200g · 이마트 1,980원`.
- * 메뉴 이름 + 필요량 + 가장 싼 구매처(있을 때). 서버 메모 길이 제한([MAX_LENGTH])을 넘지 않게 자른다.
+ * Phase 143: 부족 재료를 장보기에 담을 때 메모 `된장찌개용 · 200g`.
+ * 메뉴 이름 + 필요량(Phase 263: 가격·구매처는 넣지 않는다). 서버 메모 길이 제한([MAX_LENGTH])을 넘지 않게 자른다.
  */
 object MissingShoppingMemo {
     /** 서버 장보기 메모 최대 길이. */
@@ -82,7 +82,6 @@ object MissingShoppingMemo {
         val parts = listOfNotNull(
             menuTitle.trim().takeIf { it.isNotEmpty() }?.let { "${it}용" },
             ingredient.requiredAmount.trim().takeIf { it.isNotEmpty() },
-            TodayMenuLogic.cheapestPriceLabel(ingredient),
         )
         if (parts.isEmpty()) return null
         val memo = parts.joinToString(" · ")

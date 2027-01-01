@@ -340,8 +340,6 @@ class Phase253ScreensTest(private val fontScale: Float) {
             AvailableIngredient("김치", "적당량", matchedItemId = 2, fridgeQuantity = 1.0, fridgeUnit = "통", daysUntilExpiry = null),
         ),
         missingIngredients = emptyList(),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
     )
 
     private val fallbackMenu = menu(

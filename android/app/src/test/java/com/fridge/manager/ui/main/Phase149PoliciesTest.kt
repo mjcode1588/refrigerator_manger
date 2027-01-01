@@ -178,8 +178,6 @@ class Phase149PoliciesTest {
         usedExpiringItems = expiring,
         availableIngredients = expiring.map { AvailableIngredient(it, "1개", null, null, null, 1) },
         missingIngredients = emptyList(),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
         reasonLine = reasonLine,
     )
 

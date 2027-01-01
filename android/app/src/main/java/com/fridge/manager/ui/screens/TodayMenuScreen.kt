@@ -58,8 +58,6 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.RestaurantMenu
-import androidx.compose.material.icons.outlined.ShoppingBag
-import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -101,7 +99,6 @@ import androidx.compose.ui.text.style.TextAlign
 import com.fridge.manager.ui.main.MenuCatalogFallback
 import com.fridge.manager.ui.main.MenuResultScroll
 import com.fridge.manager.ui.main.MenuResultScrollPending
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
@@ -156,7 +153,6 @@ import com.fridge.manager.domain.model.HouseholdCategory
 import com.fridge.manager.domain.model.HouseholdInfo
 import com.fridge.manager.domain.model.MenuRecommendation
 import com.fridge.manager.domain.model.MissingIngredient
-import com.fridge.manager.domain.model.PriceOption
 import com.fridge.manager.domain.model.RecommendedMenu
 import com.fridge.manager.ui.components.DiagnosticErrorBannerCard
 import com.fridge.manager.ui.components.FreshSheetDragHandle
@@ -1892,18 +1888,10 @@ internal fun RecommendedMenuCard(
                                     ingredient = miss,
                                     checked = selectedMap[miss.name] == true,
                                     onCheckedChange = { checked -> selectedMap[miss.name] = checked },
-                                    onOpenUrl = onOpenUrl,
                                 )
                             }
+                            // Phase 263: 예상 금액 줄을 없앴다(마지막 구분선만 남긴다)
                             HorizontalDivider(color = FreshKitchenColors.BorderSubtle)
-                            TodayMenuLogic.estimatedMissingCost(menu)?.let { cost ->
-                                Text(
-                                    text = "부족 재료 예상 약 ${TodayMenuLogic.formatKrw(cost)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = FreshKitchenColors.TextMuted,
-                                    modifier = Modifier.padding(top = 10.dp),
-                                )
-                            }
                         }
 
                         OutlinedButton(
@@ -2138,222 +2126,38 @@ private fun AvailableIngredientChip(ing: AvailableIngredient) {
 }
 
 /**
- * Phase 41: 부족 재료 한 행(체크박스·이름·필요량·최저가). 행을 누르면 매장별 가격 목록이 펼쳐집니다.
+ * Phase 41: 부족 재료 한 행(체크박스·이름·필요량).
+ * Phase 263: 가격(최저가·매장별 목록)을 없앴다 — 행을 눌러 펼치는 것도 없다.
  */
 @Composable
 private fun MissingIngredientRow(
     ingredient: MissingIngredient,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    onOpenUrl: (String) -> Unit,
 ) {
-    val hasOptions = ingredient.nearbyMartOptions.isNotEmpty() || ingredient.onlineShoppingOptions.isNotEmpty()
-    val cheapestLabel = remember(ingredient) { TodayMenuLogic.cheapestPriceLabel(ingredient) }
-    var pricesExpanded by remember(ingredient) { mutableStateOf(false) }
-    // Phase 222: 큰 글씨에서는 가격을 이름 아래 줄로 내린다
-    val priceStacked = LargeFontRowLayout.useStackedRow(LocalDensity.current.fontScale)
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (hasOptions) {
-                        Modifier.clickable(
-                            // Phase 222: 버튼으로 읽히게 역할을 붙인다
-                            role = Role.Button,
-                            onClickLabel = if (pricesExpanded) "가격 접기" else "가격 비교 보기",
-                        ) { pricesExpanded = !pricesExpanded }
-                    } else {
-                        Modifier
-                    },
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = CheckboxDefaults.colors(
-                    checkedColor = FreshKitchenColors.Primary,
-                ),
-                // Phase 94: 어떤 재료의 체크박스인지 읽히게 한다
-                modifier = Modifier.semantics { contentDescription = "${ingredient.name} 장보기 선택" },
-            )
-            // Phase 222: 큰 글씨면 이름 아래에 가격, 보통 글씨면 기존처럼 옆에 둔다
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = listOf(ingredient.name, ingredient.requiredAmount)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FreshKitchenColors.TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (priceStacked && cheapestLabel != null) {
-                    Text(
-                        text = cheapestLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FreshKitchenColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (!priceStacked && cheapestLabel != null) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = cheapestLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = FreshKitchenColors.TextSecondary,
-                    maxLines = 1,
-                    // Phase 222: 넘치면 말줄임
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (hasOptions) {
-                Icon(
-                    imageVector = if (pricesExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = FreshKitchenColors.TextMuted,
-                    modifier = Modifier
-                        .padding(start = 2.dp)
-                        .size(18.dp),
-                )
-            }
-        }
-
-        AnimatedVisibility(visible = pricesExpanded && hasOptions) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp)
-                    .clip(FreshKitchenShapes.Control)
-                    .background(FreshKitchenColors.SurfaceMuted)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (ingredient.nearbyMartOptions.isNotEmpty()) {
-                    PriceOptionGroup(
-                        icon = Icons.Outlined.Storefront,
-                        label = "마트 · 편의점",
-                        tint = FreshKitchenColors.TextSecondary,
-                        options = ingredient.nearbyMartOptions,
-                        onOpenUrl = onOpenUrl,
-                    )
-                }
-                if (ingredient.onlineShoppingOptions.isNotEmpty()) {
-                    PriceOptionGroup(
-                        icon = Icons.Outlined.ShoppingBag,
-                        label = "인터넷 쇼핑",
-                        tint = FreshKitchenColors.Primary,
-                        options = ingredient.onlineShoppingOptions,
-                        onOpenUrl = onOpenUrl,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PriceOptionGroup(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    options: List<PriceOption>,
-    onOpenUrl: (String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-            )
-        }
-        options.forEach { opt ->
-            PriceOptionRow(option = opt, onOpenUrl = onOpenUrl)
-        }
-    }
-}
-
-@Composable
-private fun PriceOptionRow(
-    option: PriceOption,
-    onOpenUrl: (String) -> Unit,
-) {
-    // Phase 115: 열 수 있는(안전한) 주소일 때만 눌리고 링크 아이콘 표시
-    val link = Phase115LinkPolicy.linkOrNull(option.url)
-    Surface(
-        shape = FreshKitchenShapes.Control,
-        color = FreshKitchenColors.SurfaceWhite,
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (link != null) {
-                    // Phase 222: 버튼으로 읽히게 역할을 붙인다
-                    Modifier.clickable(role = Role.Button) { onOpenUrl(link) }
-                } else {
-                    Modifier
-                },
-            ),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${option.storeName} · ${option.productName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = FreshKitchenColors.TextPrimary,
-                    // Phase 222: 매장·상품명이 잘리지 않게 두 줄까지
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val sub = listOfNotNull(option.distanceOrDelivery, option.note).joinToString(" · ")
-                if (sub.isNotBlank()) {
-                    Text(
-                        text = sub,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = FreshKitchenColors.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = option.priceDisplay,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = FreshKitchenColors.Primary,
-                )
-                if (link != null) {
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                        contentDescription = "링크 열기",
-                        tint = FreshKitchenColors.TextMuted,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-        }
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = CheckboxDefaults.colors(
+                checkedColor = FreshKitchenColors.Primary,
+            ),
+            // Phase 94: 어떤 재료의 체크박스인지 읽히게 한다
+            modifier = Modifier.semantics { contentDescription = "${ingredient.name} 장보기 선택" },
+        )
+        Text(
+            text = listOf(ingredient.name, ingredient.requiredAmount)
+                .filter { it.isNotBlank() }
+                .joinToString(" · "),
+            style = MaterialTheme.typography.bodyMedium,
+            color = FreshKitchenColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

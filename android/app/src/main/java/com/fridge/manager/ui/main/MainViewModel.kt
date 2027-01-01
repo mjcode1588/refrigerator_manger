@@ -4380,7 +4380,7 @@ class MainViewModel @Inject constructor(
                     category = ing.category,
                     quantity = 1.0,
                     unit = "개",
-                    // Phase 143: 어느 메뉴용인지·필요량·가장 싼 구매처 `된장찌개용 · 200g · 이마트 1,980원`
+                    // Phase 143: 어느 메뉴용인지·필요량 `된장찌개용 · 200g`
                     memo = MissingShoppingMemo.build(menuTitle, ing),
                 )
             }

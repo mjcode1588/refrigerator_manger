@@ -495,8 +495,6 @@ class Phase160RecentScreensTest(private val fontScale: Float) {
         usedExpiringItems = emptyList(),
         availableIngredients = available,
         missingIngredients = emptyList(),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
     )
 
     private fun food(id: Long, name: String, dDay: Int?, quantity: Double) = FoodItem(

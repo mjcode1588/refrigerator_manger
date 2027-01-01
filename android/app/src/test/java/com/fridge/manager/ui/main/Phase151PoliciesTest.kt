@@ -36,8 +36,6 @@ class Phase151PoliciesTest {
         usedExpiringItems = emptyList(),
         availableIngredients = available,
         missingIngredients = emptyList(),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
     )
 
     private fun food(id: Long, name: String, quantity: Double, unit: String = "개") = FoodItem(

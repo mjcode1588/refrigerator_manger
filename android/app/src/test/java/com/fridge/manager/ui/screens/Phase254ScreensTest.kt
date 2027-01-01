@@ -393,7 +393,7 @@ class Phase254ScreensTest(private val fontScale: Float) {
                 isGenerating = false,
                 aiMenuStatus = AiMenuStatus(
                     aiMenuMode = "live", pipelineMode = "single", openaiModel = "m", fallbackModels = emptyList(),
-                    apiKeyConfigured = true, daisoMcpEnabled = false, dailyLimit = 3, usedToday = 1, remainingToday = 2,
+                    apiKeyConfigured = true, dailyLimit = 3, usedToday = 1, remainingToday = 2,
                 ),
                 activeItems = menuItems,
                 onGenerate = { _, _, _, _, _, _, _, _ -> generated++ },
@@ -550,8 +550,6 @@ class Phase254ScreensTest(private val fontScale: Float) {
         usedExpiringItems = emptyList(),
         availableIngredients = emptyList(),
         missingIngredients = emptyList(),
-        estimatedMissingCostNearbyKrw = null,
-        estimatedMissingCostOnlineKrw = null,
     )
 
     private fun loc(id: Long, parentId: Long?, name: String, sortOrder: Int) = StorageLocationNode(

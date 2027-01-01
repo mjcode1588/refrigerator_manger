@@ -148,8 +148,6 @@ class Phase153PoliciesTest {
             usedExpiringItems = emptyList(),
             availableIngredients = emptyList(),
             missingIngredients = emptyList(),
-            estimatedMissingCostNearbyKrw = null,
-            estimatedMissingCostOnlineKrw = null,
         )
         assertEquals("40분 · 보유 재료 0개", TodayMenuLogic.menuCardSummary(menu, fridgeOnly = false).text)
         assertEquals(

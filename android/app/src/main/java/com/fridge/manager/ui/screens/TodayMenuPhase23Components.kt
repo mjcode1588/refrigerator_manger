@@ -621,7 +621,7 @@ internal fun MenuGeneratingProgressCard(
 
             val conditionText = buildList {
                 add(if (selectedCount > 0) "선택 주재료 ${selectedCount}개" else "전체 재료 임박순")
-                if (fridgeOnly) add("냉장고 재료 전용 · 가격 비교 생략")
+                if (fridgeOnly) add("냉장고 재료 전용")
             }.joinToString(" · ")
             Text(
                 text = conditionText,
