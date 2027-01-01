@@ -117,7 +117,8 @@ class Phase153RepositoryTest {
         val sent = requests.single()
         assertEquals("POST /households/7/menu-recommendations/9/menus/2/cooked", sent.first)
         assertEquals("record-only-key", sent.second)
-        assertEquals("", sent.third)
+        // Phase 272: 본문은 `expected_title` 뿐(모르면 빈 객체)
+        assertEquals("{}", sent.third)
     }
 
     @Test

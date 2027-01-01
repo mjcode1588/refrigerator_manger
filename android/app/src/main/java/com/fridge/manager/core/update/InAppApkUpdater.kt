@@ -266,11 +266,11 @@ class InAppApkUpdater internal constructor(
             !parsedUrl.host.equals(origin.host, ignoreCase = true) ||
             parsedUrl.port != origin.port
         ) {
-            _state.value = ApkDownloadState.Failed("허용되지 않은 다운로드 호스트예요.")
+            _state.value = ApkDownloadState.Failed("허용되지 않은 주소예요.")
             return
         }
         if (!parsedUrl.encodedPath.startsWith(ALLOWED_RELEASE_PATH_PREFIX)) {
-            _state.value = ApkDownloadState.Failed("허용되지 않은 업데이트 경로예요.")
+            _state.value = ApkDownloadState.Failed("허용되지 않은 주소예요.")
             return
         }
 

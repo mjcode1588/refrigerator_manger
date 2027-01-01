@@ -371,13 +371,15 @@ interface ApiService {
         @Body body: UpdateMenuPreferencesRequestDto,
     ): MenuPreferencesDto
 
-    /** Phase 149: `이 메뉴로 요리했어요` 서버 기록(본문 없음, [menuIndex]는 서버 `menus` 배열 위치, 0부터). */
+    /** Phase 149: `이 메뉴로 요리했어요` 서버 기록(본문은 Phase 272 `expected_title` 뿐, [menuIndex]는 서버 `menus` 배열 위치, 0부터). */
     @POST("households/{householdId}/menu-recommendations/{recommendationId}/menus/{menuIndex}/cooked")
     suspend fun recordMenuCooked(
         @Path("householdId") householdId: Long,
         @Path("recommendationId") recommendationId: Long,
         @Path("menuIndex") menuIndex: Int,
         @Header("Idempotency-Key") idempotencyKey: String? = null,
+        // Phase 272: 화면에서 본 메뉴 제목(`expected_title`) — 그사이 바뀌었으면 서버가 `409 MENU_CHANGED`
+        @Body body: MenuExpectedTitleDto = MenuExpectedTitleDto(),
     ): MenuCookedEventDto
 
     /** Phase 164: 메뉴 평가 저장(`LIKE`·`DISLIKE`, `null` 이면 취소). [menuIndex]는 서버 `menus` 배열 위치. */
@@ -391,7 +393,7 @@ interface ApiService {
     ): MenuFeedbackDto
 
     /**
-     * Phase 270: `이 메뉴 말고 다른 요리로` — 본문 없음, 그 자리만 바뀐 추천 전체를 돌려준다([menuIndex]는 서버 `menus` 위치).
+     * Phase 270: `이 메뉴 말고 다른 요리로` — 본문은 Phase 272 `expected_title` 뿐, 그 자리만 바뀐 추천 전체를 돌려준다([menuIndex]는 서버 `menus` 위치).
      * AI를 쓰지 않아 하루 횟수는 줄지 않는다.
      */
     @POST("households/{householdId}/menu-recommendations/{recommendationId}/menus/{menuIndex}/replace")
@@ -400,6 +402,8 @@ interface ApiService {
         @Path("recommendationId") recommendationId: Long,
         @Path("menuIndex") menuIndex: Int,
         @Header("Idempotency-Key") idempotencyKey: String? = null,
+        // Phase 272: 화면에서 본 메뉴 제목(`expected_title`) — 그사이 바뀌었으면 서버가 `409 MENU_CHANGED`
+        @Body body: MenuExpectedTitleDto = MenuExpectedTitleDto(),
     ): MenuRecommendationDto
 
     /** Phase 270: AI 없이 고를 수 있는 요리 후보. 조건은 조건 창의 값(만들기 요청에도 같은 값을 보낸다). */

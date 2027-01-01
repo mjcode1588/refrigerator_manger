@@ -1,5 +1,7 @@
 package com.fridge.manager.ui.main
 
+import com.fridge.manager.core.network.ValidationErrorMessages
+
 /**
  * Phase 88: 같은 상위(카테고리는 가구 전체) 안에서 두 항목의 순서를 바꾼다.
  *
@@ -81,9 +83,10 @@ object LocationDeleteCopy {
             if (activeItemCount > 0) add("보관 중 품목 ${activeItemCount}개")
             if (childCount > 0) add("하위 장소 ${childCount}개")
         }
-        // '장소'·'개'로 끝나 조사는 늘 '와'·'가'
+        // '장소'·'개'로 끝나 '와'는 늘 맞고, 이/가는 Phase 272: 마지막 낱말의 받침으로 고른다
         val what = (listOf("'$name' 장소") + parts).joinToString("와 ")
-        return "${what}가 삭제되고, 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요. 이 작업은 되돌릴 수 없어요."
+        val subject = ValidationErrorMessages.josaForName(what, "이", "가")
+        return "${what}${subject} 삭제되고, 소비·폐기 기록은 상위 장소로 옮겨 통계는 유지돼요. 이 작업은 되돌릴 수 없어요."
     }
 
     fun strategyPrompt(childCount: Int, activeItemCount: Int, serverSaysNotEmpty: Boolean): String =

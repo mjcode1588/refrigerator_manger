@@ -152,8 +152,8 @@ sealed interface MenuFollowUpAction {
     /** `다시 추천받기` — 지금 조건으로 추천을 시작한다. */
     data object Regenerate : MenuFollowUpAction
 
-    /** `좋아요` — 그 메뉴를 좋아요로 평가한다. */
-    data class Like(val ref: CookedMenuRef) : MenuFollowUpAction
+    /** `좋아요` — 그 메뉴를 좋아요로 평가한다. Phase 272: [title] 은 알림을 만들 때의 메뉴 제목(`expected_title` 로 보낸다). */
+    data class Like(val ref: CookedMenuRef, val title: String? = null) : MenuFollowUpAction
 }
 
 /**
@@ -166,7 +166,12 @@ data class MenuFollowUpPrompt(
     val message: String,
     val actionLabel: String,
     val action: MenuFollowUpAction,
+    // Phase 272: 이 알림이 나온 메뉴 자리(그 자리가 다른 요리로 바뀌면 알림을 지운다)
+    val sourceRef: CookedMenuRef? = null,
 ) {
+    /** Phase 272: 이 알림이 [ref] 자리의 메뉴에서 나왔는지. */
+    fun targets(ref: CookedMenuRef): Boolean = sourceRef == ref || (action as? MenuFollowUpAction.Like)?.ref == ref
+
     companion object {
         const val COOKED_MESSAGE = "요리 기록을 남겼어요. 맛은 어땠나요?"
         const val COOKED_ACTION_LABEL = "좋아요"
@@ -174,22 +179,25 @@ data class MenuFollowUpPrompt(
         /** 재료 처리까지 한 경우 — `재료 3개를 정리했어요. 맛은 어땠나요?`(정리한 개수를 알림에서 빼지 않는다). */
         fun cookedUsageMessage(usageMessage: String): String = "${usageMessage.trimEnd('.', ' ')}. 맛은 어땠나요?"
 
-        fun afterDislike(id: Long): MenuFollowUpPrompt = MenuFollowUpPrompt(
+        /** Phase 272: [remainingToday] 를 알면 `(오늘 N회 남음)`을 붙인다. [ref] 는 별로예요를 누른 메뉴 자리. */
+        fun afterDislike(id: Long, ref: CookedMenuRef? = null, remainingToday: Int? = null): MenuFollowUpPrompt = MenuFollowUpPrompt(
             id = id,
-            message = MenuFeedbackPolicy.DISLIKE_MESSAGE,
+            message = RegenerateRemaining.dislikeMessage(MenuFeedbackPolicy.DISLIKE_MESSAGE, remainingToday),
             actionLabel = RegenerateFromSnackbar.ACTION_LABEL,
             action = MenuFollowUpAction.Regenerate,
+            sourceRef = ref,
         )
 
         /** 요리 기록 뒤 맛을 물을지 — 평가할 수 있는 메뉴이고 아직 좋아요가 아닐 때만. */
         fun shouldAskTaste(ref: CookedMenuRef?, currentRating: MenuRating?): Boolean =
             ref != null && MenuFeedbackPolicy.isEnabled(ref) && currentRating != MenuRating.LIKE
 
-        fun afterCooked(id: Long, ref: CookedMenuRef): MenuFollowUpPrompt = MenuFollowUpPrompt(
+        fun afterCooked(id: Long, ref: CookedMenuRef, title: String? = null): MenuFollowUpPrompt = MenuFollowUpPrompt(
             id = id,
             message = COOKED_MESSAGE,
             actionLabel = COOKED_ACTION_LABEL,
-            action = MenuFollowUpAction.Like(ref),
+            action = MenuFollowUpAction.Like(ref, title),
+            sourceRef = ref,
         )
     }
 }

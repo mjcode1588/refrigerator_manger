@@ -262,6 +262,8 @@ class MainActivity : ComponentActivity() {
                 val lastMenuError by vm.lastMenuError.collectAsStateWithLifecycle()
                 val menuGenerationStartedAtMs by vm.menuGenerationStartedAtMs.collectAsStateWithLifecycle()
                 val latestCompletedMenuRecommendationId by vm.latestCompletedMenuRecommendationId.collectAsStateWithLifecycle()
+                // Phase 272: 요리 후보로 만든 추천(고르고 내려가기만 — `이번만 뺄 재료`는 그대로)
+                val catalogCreatedMenuRecommendationId by vm.catalogCreatedMenuRecommendationId.collectAsStateWithLifecycle()
                 val aiUsage by vm.aiUsage.collectAsStateWithLifecycle()
                 val isAiUsageLoading by vm.isAiUsageLoading.collectAsStateWithLifecycle()
                 val freeQuotaNotice by vm.freeQuotaNotice.collectAsStateWithLifecycle()
@@ -389,7 +391,9 @@ class MainActivity : ComponentActivity() {
                                     selectedTab = TAB_MENU
                                     menuRegenerateRequest = prompt.id
                                 }
-                                is MenuFollowUpAction.Like -> vm.rateMenu(action.ref, null, MenuRating.LIKE)
+                                // Phase 272: 알림을 만들 때의 메뉴 제목을 함께 보낸다(그사이 그 자리가 바뀌었으면 서버가 거절)
+                                is MenuFollowUpAction.Like ->
+                                    vm.rateMenu(action.ref, null, MenuRating.LIKE, expectedTitle = action.title)
                             }
                         }
                         vm.clearMenuFollowUpPrompt(prompt.id)
@@ -521,7 +525,7 @@ class MainActivity : ComponentActivity() {
                                         is ApkDownloadState.PermissionRequired -> {
                                             Spacer(Modifier.height(12.dp))
                                             Text(
-                                                text = "다운로드가 완료됐어요. 최초 1회 '이 출처 허용'을 켜시면 바로 설치할 수 있어요.",
+                                                text = "다운로드가 완료됐어요. 최초 1회 '이 출처 허용'을 켜면 바로 설치할 수 있어요.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = FreshKitchenColors.TodayText,
                                             )
@@ -529,7 +533,7 @@ class MainActivity : ComponentActivity() {
                                         is ApkDownloadState.ReadyToInstall -> {
                                             Spacer(Modifier.height(12.dp))
                                             Text(
-                                                text = "다운로드가 완료됐어요. 설치 팝업이 뜨지 않으면 아래 버튼을 눌러주세요.",
+                                                text = "다운로드가 완료됐어요. 설치 팝업이 뜨지 않으면 아래 버튼을 눌러 주세요.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = FreshKitchenColors.SafeText,
                                             )
@@ -1247,15 +1251,17 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             },
                                             isApplyingCookedUsage = isApplyingCookedUsage,
-                                            onRecordCookedOnly = vm::recordCookedOnly,
+                                            onRecordCookedOnly = { ref -> vm.recordCookedOnly(ref) },
                                             menuFeedback = menuFeedback,
                                             onRateMenu = { ref, current, tapped -> vm.rateMenu(ref, current, tapped) },
                                             menuReplaceState = menuReplaceState, // Phase 270
-                                            onReplaceMenu = vm::replaceMenu,
+                                            onReplaceMenu = { ref -> vm.replaceMenu(ref) },
                                             catalogPickState = catalogPickState,
                                             onLoadMenuCandidates = vm::loadMenuCandidates,
                                             onToggleMenuCandidate = vm::toggleMenuCandidate,
                                             onCreateMenuFromCandidates = vm::createMenuFromCandidates,
+                                            catalogCreatedRecommendationId = catalogCreatedMenuRecommendationId,
+                                            onCatalogCreatedConsumed = vm::consumeCatalogCreatedMenuRecommendation,
                                             avoidIngredientCount = avoidIngredientCount,
                                             onOpenAvoidIngredients = { showAvoidIngredients = true },
                                             regenerateRequest = menuRegenerateRequest,

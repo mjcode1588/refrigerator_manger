@@ -179,6 +179,19 @@ class MenuListFreshness {
     private var seq = 0L
     private val completedAt = HashMap<Long, Long>()
 
+    // Phase 272: `다른 요리로` 응답으로 바꾼 추천(번호 → 그때의 순번)
+    private val replacedAt = HashMap<Long, Long>()
+
+    /**
+     * Phase 272: 그 추천을 서버 응답(메뉴 바꾸기)으로 방금 바꿨다. 이보다 먼저 시작한 목록 요청의 응답은
+     * 그 추천을 덮어쓰지 않는다([merge]).
+     */
+    @Synchronized
+    fun markReplaced(recommendationId: Long) {
+        seq += 1
+        replacedAt[recommendationId] = seq
+    }
+
     @Synchronized
     fun requestToken(): Long = seq
 
@@ -200,12 +213,18 @@ class MenuListFreshness {
                 rec.status == "SUCCEEDED" &&
                 (completedAt[rec.id] ?: Long.MIN_VALUE) > token
         }
-        return if (keep.isEmpty()) fetched else keep + fetched
+        // Phase 272: 목록 요청을 시작한 뒤에 바꾼 추천은 들고 있는 값(더 새것)을 그대로 둔다
+        val heldById = held.associateBy { it.id }
+        val merged = fetched.map { rec ->
+            if ((replacedAt[rec.id] ?: Long.MIN_VALUE) > token) heldById[rec.id] ?: rec else rec
+        }
+        return if (keep.isEmpty()) merged else keep + merged
     }
 
     /** 가구 전환·로그아웃 때 비운다. */
     @Synchronized
     fun reset() {
         completedAt.clear()
+        replacedAt.clear()
     }
 }

@@ -101,13 +101,16 @@ class Phase270PoliciesTest {
     @Test
     fun swapSlotChangesOnlyThatMenu() {
         val held = listOf(rec(9, "가", "나", "다"), rec(8, "라"))
-        // 응답의 다른 자리가 달라도(늦게 온 응답) 바꾼 자리만 끼운다
+        // Phase 272: 응답은 서버의 지금 값 — 다른 사람이 바꾼 다른 자리도 함께 반영한다(응답 전체)
         val response = rec(9, "가-서버", "계란말이", "다")
         val swapped = MenuReplace.swapSlot(held, response, menuIndex = 1)
-        assertEquals(listOf("가", "계란말이", "다"), swapped[0].menus.map { it.title })
-        assertSame(held[0].menus[0], swapped[0].menus[0])
-        assertSame(held[0].menus[2], swapped[0].menus[2])
+        assertEquals(listOf("가-서버", "계란말이", "다"), swapped[0].menus.map { it.title })
+        assertSame(response, swapped[0])
         assertSame(held[1], swapped[1])
+        // 제목이 달라진 자리들(그 자리의 화면 평가 값을 버린다)
+        assertEquals(listOf(0, 1), MenuReplace.changedSlots(held, response))
+        assertEquals(listOf(1, 2), MenuReplace.changedSlots(held, rec(9, "가", "계란말이")))
+        assertEquals(emptyList<Int>(), MenuReplace.changedSlots(listOf(held[1]), response))
         // 모양이 다르면 응답 전체
         assertSame(response, MenuReplace.swapSlot(listOf(rec(9, "가", "나")), response, 1)[0])
         assertSame(response, MenuReplace.swapSlot(held, response, 7)[0])
@@ -147,7 +150,7 @@ class Phase270PoliciesTest {
         assertEquals("잡채 · +당면 +시금치", CatalogPick.chipLabel(candidate("잡채", null, listOf("당면", "시금치"))))
         assertEquals("계란말이", CatalogPick.chipLabel(candidate("계란말이", null)))
         assertEquals("떡국, 20분, 떡 필요", CatalogPick.chipDescription(candidate("떡국", 20, listOf("떡"))))
-        assertEquals("고른 0개로 메뉴 만들기", CatalogPick.buttonLabel(0))
+        assertEquals("요리를 골라 주세요", CatalogPick.buttonLabel(0))
         assertEquals("고른 3개로 메뉴 만들기", CatalogPick.buttonLabel(3))
     }
 
@@ -203,7 +206,11 @@ class Phase270PoliciesTest {
         assertFalse(CatalogPick.canCreate(ready.copy(dailyCapReached = true), false))
         assertFalse(CatalogPick.canCreate(ready, isGeneratingMenu = true))
 
-        assertEquals(CatalogPick.CreateFailure.RefreshCandidates, CatalogPick.createFailure(422, null))
+        // Phase 272: `422` 는 검증 오류가 `titles` 를 가리킬 때만 후보 문제
+        assertEquals(CatalogPick.CreateFailure.RefreshCandidates, CatalogPick.createFailure(422, null, titlesInvalid = true))
+        assertEquals(CatalogPick.CreateFailure.Other, CatalogPick.createFailure(422, null))
+        assertEquals(CatalogPick.CreateFailure.Other, CatalogPick.createFailure(422, "IDEMPOTENCY_KEY_REUSED"))
+        assertEquals(CatalogPick.CreateFailure.Other, CatalogPick.createFailure(400, null, titlesInvalid = true))
         assertEquals(CatalogPick.CreateFailure.DailyCap, CatalogPick.createFailure(429, CatalogPick.CODE_DAILY_CAP))
         assertEquals(CatalogPick.CreateFailure.Other, CatalogPick.createFailure(429, "RATE_LIMITED"))
         assertEquals(CatalogPick.CreateFailure.Other, CatalogPick.createFailure(null, null))

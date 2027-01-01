@@ -83,6 +83,16 @@ object ValidationErrorMessages {
 
     private val LOC_PREFIXES = setOf("body", "query", "path")
 
+    /** Phase 272: `{"detail":[{"loc":[...]}]}` 의 어느 항목이든 `loc` 에 [field] 가 있는지(다른 모양이면 `false`). */
+    fun locMentions(raw: String, field: String): Boolean {
+        val root = runCatching { json.parseToJsonElement(raw) }.getOrNull() as? JsonObject ?: return false
+        val detail = root["detail"] as? JsonArray ?: return false
+        return detail.any { entry ->
+            ((entry as? JsonObject)?.get("loc") as? JsonArray)
+                ?.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content == field } == true
+        }
+    }
+
     /** 필드·종류(·영문 원문에서 읽은 한도)로 한국어 문구를 정한다. */
     fun message(field: String?, type: String?, msg: String? = null): String {
         val label = fieldLabel(field)

@@ -138,9 +138,15 @@ data class AvoidIngredientsState(
 data class CookedMenuRef(val recommendationId: Long, val menuIndex: Int)
 
 /** Phase 149: 한 번의 `이 메뉴로 요리했어요` 처리에 쓰는 기록 요청(중복 방지 키는 처리 하나에 한 번 만든다). */
-data class CookedMenuRecordRequest(val ref: CookedMenuRef, val idempotencyKey: String) {
+data class CookedMenuRecordRequest(
+    val ref: CookedMenuRef,
+    val idempotencyKey: String,
+    // Phase 272: 화면에서 본 메뉴 제목(`expected_title`) — 모르면 보내지 않는다
+    val expectedTitle: String? = null,
+) {
     companion object {
-        fun create(ref: CookedMenuRef, newKey: () -> String = IdempotencyKeys::newKey) = CookedMenuRecordRequest(ref, newKey())
+        fun create(ref: CookedMenuRef, expectedTitle: String? = null, newKey: () -> String = IdempotencyKeys::newKey) =
+            CookedMenuRecordRequest(ref, newKey(), expectedTitle)
     }
 }
 

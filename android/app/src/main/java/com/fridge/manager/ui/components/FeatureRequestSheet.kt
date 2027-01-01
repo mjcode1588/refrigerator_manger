@@ -283,7 +283,7 @@ fun FeatureRequestBottomSheet(
             onDismissRequest = { confirmDeleteId = null },
             containerColor = FreshKitchenColors.SurfaceWhite,
             title = { Text("메모를 삭제할까요?") },
-            text = { Text("'${target.title}' 메모를 서버에서 지워요. 되돌릴 수 없어요.") },
+            text = { Text("'${target.title}' 메모를 서버에서 지울까요? 되돌릴 수 없어요.") },
             confirmButton = {
                 Button(
                     onClick = {

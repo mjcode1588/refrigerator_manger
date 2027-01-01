@@ -446,7 +446,7 @@ fun DiagnosticLogBottomSheet(
             onDismissRequest = { showClearConfirm = false },
             containerColor = FreshKitchenColors.SurfaceWhite,
             title = { Text("진단 기록을 비울까요?") },
-            text = { Text("이 기기에 쌓인 오류 기록 ${events.size}건을 지워요. 되돌릴 수 없어요.") },
+            text = { Text("이 기기에 쌓인 오류 기록 ${events.size}건을 지울까요? 되돌릴 수 없어요.") },
             confirmButton = {
                 Button(
                     onClick = {

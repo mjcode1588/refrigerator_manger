@@ -246,6 +246,9 @@ fun TodayMenuScreen(
     onLoadMenuCandidates: (fridgeOnly: Boolean, maxCookMinutes: Int?) -> Unit = { _, _ -> },
     onToggleMenuCandidate: (String) -> Unit = {},
     onCreateMenuFromCandidates: () -> Boolean = { false },
+    // Phase 272: 요리 후보로 방금 만든 추천 — 그 결과를 고르고 내려가기만 한다(`이번만 뺄 재료`는 비우지 않음)
+    catalogCreatedRecommendationId: Long? = null,
+    onCatalogCreatedConsumed: () -> Unit = {},
     // Phase 149: 조건 창 `못 먹는 재료 N개 적용 중`(모르면 null)과 설정 하위 화면 바로가기
     avoidIngredientCount: Int? = null,
     onOpenAvoidIngredients: () -> Unit = {},
@@ -382,6 +385,14 @@ fun TodayMenuScreen(
             onLatestCompletedConsumed()
         }
     }
+    // Phase 272: 요리 후보로 만든 추천은 AI 조건(`이번만 뺄 재료`)을 쓰지 않았으므로 비우지 않고, 고르고 내려가기만 한다
+    LaunchedEffect(catalogCreatedRecommendationId) {
+        if (catalogCreatedRecommendationId != null) {
+            pendingResultScrollId = catalogCreatedRecommendationId
+            updateHouseholdInputs { it.copy(selectedRecommendationId = catalogCreatedRecommendationId) }
+            onCatalogCreatedConsumed()
+        }
+    }
 
     val isDailyLimitReached = aiMenuStatus?.isDailyLimitReached == true
     val validRecommendations = remember(recommendations) {
@@ -410,9 +421,10 @@ fun TodayMenuScreen(
     val isFreeQuotaFailure = freeQuotaNotice != null ||
         lastMenuError?.serverErrorCode == AiUsageLogic.ERROR_FREE_QUOTA_EXHAUSTED
     // Phase 143: 냉장고가 비었으면(보관 품목 0개) 추천 버튼을 끈다
+    // Phase 272: 요리 후보로 메뉴를 만드는 중에도 AI 추천 버튼을 끈다
     val canTriggerGenerate = MenuGenerateGate.canGenerate(
         temporarilyDisabled = AI_MENU_TEMPORARILY_DISABLED,
-        isGenerating = isGenerating,
+        isGenerating = isGenerating || catalogPickState.isCreating,
         dailyLimitReached = isDailyLimitReached,
         hasActiveProvider = hasActiveProvider,
         activeItemCount = activeItemCount,
@@ -470,7 +482,7 @@ fun TodayMenuScreen(
             onRegenerateRequestConsumed(regenerateRequest)
             val decision = RegenerateFromSnackbar.decide(
                 temporarilyDisabled = AI_MENU_TEMPORARILY_DISABLED,
-                isGenerating = isGenerating,
+                isGenerating = isGenerating || catalogPickState.isCreating,
                 dailyLimitReached = isDailyLimitReached,
                 hasActiveProvider = hasActiveProvider,
                 activeItemCount = activeItemCount,
@@ -2288,7 +2300,11 @@ internal fun CatalogPickSection(
                         onClickLabel = if (expanded) CatalogPick.COLLAPSE_DESCRIPTION else CatalogPick.EXPAND_DESCRIPTION,
                         role = Role.Button,
                         onClick = onToggleExpanded,
-                    ),
+                    )
+                    // Phase 272: 펼침·접힘 상태를 읽어 준다
+                    .semantics {
+                        stateDescription = if (expanded) CatalogPick.EXPANDED_STATE else CatalogPick.COLLAPSED_STATE
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -2362,14 +2378,19 @@ internal fun CatalogPickSection(
                             candidates.forEach { candidate ->
                                 key(candidate.title) {
                                     val chipSelected = candidate.title in state.selected
+                                    // Phase 272: 여러 개를 고르는 칩 — 체크 상자로 읽히게 하고, 만드는 중·오늘 횟수 끝이면 고를 수 없다
                                     Surface(
-                                        selected = chipSelected,
-                                        onClick = { onToggleCandidate(candidate.title) },
-                                        enabled = !state.isCreating,
                                         shape = FreshKitchenShapes.Control,
                                         color = if (chipSelected) FreshKitchenColors.Primary else FreshKitchenColors.SurfaceSubtle,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
+                                            .clip(FreshKitchenShapes.Control)
+                                            .toggleable(
+                                                value = chipSelected,
+                                                enabled = CatalogPick.chipsEnabled(state),
+                                                role = Role.Checkbox,
+                                                onValueChange = { onToggleCandidate(candidate.title) },
+                                            )
                                             .semantics { contentDescription = CatalogPick.chipDescription(candidate) },
                                     ) {
                                         Box(

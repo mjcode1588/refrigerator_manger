@@ -161,7 +161,8 @@ class Phase149RepositoryTest {
         assertEquals("두부조림", record.menuTitle)
         val sent = requests.single { it.first == "POST /households/1/menu-recommendations/9/menus/2/cooked" }
         assertEquals("cook-key-1", sent.second)
-        assertEquals("", sent.third)
+        // Phase 272: 본문은 `expected_title` 뿐(모르면 빈 객체)
+        assertEquals("{}", sent.third)
     }
 
     // Phase 237: 오래된 추천이 정리되면 서버가 `recommendation_id` 를 `null` 로(또는 빼고) 보낸다 — 요청한 번호로 채운다

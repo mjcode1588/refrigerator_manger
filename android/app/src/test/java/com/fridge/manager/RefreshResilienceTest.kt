@@ -94,7 +94,7 @@ class RefreshResilienceTest {
                     assertTrue(itemsResult.isSuccess)
                     assertTrue(locResult.isFailure)
                     if (locResult.exceptionOrNull() is TimeoutCancellationException) {
-                        syncError = "서버 응답이 지연되어 오프라인 캐시를 표시 중이에요."
+                        syncError = "서버 응답이 지연되어 저장해 둔 내용을 보여 드리고 있어요."
                     }
                 }
             }

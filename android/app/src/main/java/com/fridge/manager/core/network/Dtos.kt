@@ -528,6 +528,17 @@ data class UpdateMenuPreferencesRequestDto(
 @Serializable
 data class MenuFeedbackRequestDto(
     val rating: String?,
+    // Phase 272: 화면에서 본 메뉴 제목. 그 자리가 다른 요리로 바뀌었으면 서버가 `409 MENU_CHANGED`(없으면 보내지 않음)
+    @SerialName("expected_title") val expectedTitle: String? = null,
+)
+
+/**
+ * Phase 272: `.../menus/{index}/cooked`·`.../replace` 본문. [expectedTitle] 은 화면에서 본 메뉴 제목이고,
+ * 서버의 그 자리 제목과 다르면 `409 MENU_CHANGED`(아무것도 바꾸지 않음). 모르면 보내지 않는다(`{}`).
+ */
+@Serializable
+data class MenuExpectedTitleDto(
+    @SerialName("expected_title") val expectedTitle: String? = null,
 )
 
 /** Phase 164: 메뉴 평가 저장 응답. */

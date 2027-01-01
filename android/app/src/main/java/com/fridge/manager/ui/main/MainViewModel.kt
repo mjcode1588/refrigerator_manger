@@ -206,12 +206,39 @@ class MainViewModel @Inject constructor(
     }
 
     /** Phase 269: 요리 기록 뒤 알림 — 아직 좋아요가 아닌 메뉴면 [askMessage] + `좋아요`, 아니면 [plainMessage] 만. */
-    private fun showCookedMessage(ref: CookedMenuRef?, plainMessage: String, askMessage: String) {
+    private fun showCookedMessage(
+        ref: CookedMenuRef?,
+        plainMessage: String,
+        askMessage: String,
+        // Phase 272: 기록한 메뉴 제목 — `좋아요`를 누를 때 `expected_title` 로 보낸다
+        title: String? = null,
+    ) {
         if (ref != null && MenuFollowUpPrompt.shouldAskTaste(ref, currentMenuRating(ref))) {
-            _menuFollowUpPrompt.value = MenuFollowUpPrompt.afterCooked(++menuFollowUpSeq, ref).copy(message = askMessage)
+            _menuFollowUpPrompt.value =
+                MenuFollowUpPrompt.afterCooked(++menuFollowUpSeq, ref, title ?: heldMenuTitle(ref)).copy(message = askMessage)
         } else {
             _message.value = plainMessage
         }
+    }
+
+    /** Phase 272: 화면(지금 들고 있는 목록)에 보이는 그 자리의 메뉴 제목 — `expected_title` 로 보낸다. */
+    private fun heldMenuTitle(ref: CookedMenuRef): String? = MenuChanged.titleOf(_menuRecommendations.value, ref)
+
+    /** Phase 272: 그 자리의 메뉴가 바뀌었다 — 화면 평가 값·알림을 버린다. */
+    private fun dropLocalMenuSlotState(ref: CookedMenuRef) {
+        if (menuFeedbackQueue.forget(ref)) _menuFeedback.value = menuFeedbackQueue.snapshot()
+        _menuFollowUpPrompt.update { MenuChanged.promptAfterSlotChanged(it, ref) }
+    }
+
+    /**
+     * Phase 272: 서버가 `409 MENU_CHANGED`(화면에서 본 메뉴가 그 자리에 없음)로 거절했다. 그 자리의 화면 값(평가 표시·
+     * 진행 표시·알림)을 버리고, 서버 문구를 보이고, 목록을 새로 받는다.
+     */
+    private fun onMenuChanged(ref: CookedMenuRef, err: Throwable) {
+        dropLocalMenuSlotState(ref)
+        _menuReplaceState.update { it.copy(inFlight = it.inFlight - ref) }
+        _message.value = readableError(err, MenuChanged.MESSAGE)
+        refreshMenuRecommendations()
     }
 
     /** Phase 138: 창에서 여는 생성 요청의 중복 방지 키(저장 이름별, 성공하면 지움). */
@@ -1507,7 +1534,7 @@ class MainViewModel @Inject constructor(
                             errorType = "TimeoutCancellationException",
                             hint = DiagnosticSummaries.exceptionHint(err), // Phase 101: 앱 예외만 원문, 그 밖은 종류·호스트 가림
                         )
-                        coreFailureReason = "서버 응답이 12초 이상 지연되어 오프라인 캐시를 표시 중이에요."
+                        coreFailureReason = "서버 응답이 12초 이상 지연되어 저장해 둔 내용을 보여 드리고 있어요."
                     }
 
                     if (membershipChanged) {
@@ -1659,7 +1686,7 @@ class MainViewModel @Inject constructor(
     private fun formatSyncFailureReason(err: Throwable): String {
         return when (err) {
             is TimeoutCancellationException, is SocketTimeoutException ->
-                "서버 응답이 지연되어 오프라인 캐시를 표시 중이에요."
+                "서버 응답이 지연되어 저장해 둔 내용을 보여 드리고 있어요."
             is IOException ->
                 "네트워크 연결을 확인해 주세요. (오프라인 캐시 표시 중)"
             is HttpException ->
@@ -1682,7 +1709,7 @@ class MainViewModel @Inject constructor(
         private const val MENU_POLL_INTERVAL_MS = 2_000L
         private const val MENU_POLL_MAX_ATTEMPTS = 130
         private const val RECONNECT_SYNC_DELAY_MS = 1_500L
-        internal const val SYNC_FAILURE_FALLBACK = "동기화에 실패해 오프라인 캐시를 표시 중이에요."
+        internal const val SYNC_FAILURE_FALLBACK = "동기화에 실패해 저장해 둔 내용을 보여 드리고 있어요."
         internal const val SESSION_EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
 
         /** Phase 96: 업데이트 정보를 다시 받지 못했을 때 */
@@ -1737,6 +1764,9 @@ class MainViewModel @Inject constructor(
         clearPhase208State()
         _menuRecommendations.value = emptyList()
         _menuReplaceState.value = MenuReplaceState() // Phase 270
+        // Phase 272: 다른 가구의 메뉴를 가리키는 알림·표시가 남지 않게 비운다
+        _menuFollowUpPrompt.value = null
+        _catalogCreatedMenuRecommendationId.value = null
         catalogLoadSeq += 1
         _catalogPickState.value = CatalogPickState()
         _aiMenuStatus.value = null
@@ -2883,7 +2913,7 @@ class MainViewModel @Inject constructor(
         itemId = itemId,
         lotId = null,
         saveKey = LotActionKeys.add(itemId),
-        successMessage = "유통기한 다른 병을 추가했어요.",
+        successMessage = "유통기한이 다른 묶음을 추가했어요.",
         // Phase 132: 버튼·창 이름(`유통기한 다른 병 추가`)과 맞춤
         failureMessage = "유통기한이 다른 묶음 추가에 실패했어요.",
         isCreate = true,
@@ -3563,6 +3593,8 @@ class MainViewModel @Inject constructor(
         resumeOnly: Boolean = false,
     ) {
         if (_isGeneratingMenu.value) return
+        // Phase 272: 요리 후보로 메뉴를 만드는 중에는 AI 추천을 시작하지 않는다(화면 버튼도 꺼 둔다)
+        if (_catalogPickState.value.isCreating) return
         menuPollingJob?.cancel()
         // Phase 115: 가구 전환으로 취소된 이전 작업의 마무리가 새로 이어서 확인하는 작업의 진행 표시를 지우지 않게
         val generationSeq = ++menuGenerationSeq
@@ -3852,16 +3884,25 @@ class MainViewModel @Inject constructor(
      * Phase 149: `요리했어요` 서버 기록 — 안내 없이 보내고, 실패하면 한 번만 다시 보낸 뒤 포기한다(기록만 남김).
      * 같은 날 이미 기록(`already_recorded`)도 성공이다. 같은 키라 다시 보내도 두 번 기록되지 않는다.
      */
+    /** Phase 272: 요리 기록 보내기 — 화면에서 본 제목(`expected_title`)을 함께 보낸다. */
+    private suspend fun sendCookedRecord(householdId: Long, request: CookedMenuRecordRequest) =
+        CookedRecordOnly.send(householdId, request) { hh, rec, idx, key ->
+            repository.recordMenuCooked(hh, rec, idx, key, request.expectedTitle)
+        }
+
     private fun recordMenuCookedQuietly(householdId: Long, request: CookedMenuRecordRequest) {
         viewModelScope.launch {
             for (attempt in 0 until CookedMenuRecordPolicy.MAX_ATTEMPTS) {
                 // Phase 153: 처리를 시작할 때 고정한 가구 경로로 보낸다(그사이 가구를 바꿔도 새 가구로 가지 않음)
-                val result = runCatchingCancellable {
-                    CookedRecordOnly.send(householdId, request, repository::recordMenuCooked)
-                }
+                val result = runCatchingCancellable { sendCookedRecord(householdId, request) }
                 if (result.isSuccess) return@launch
                 val err = result.exceptionOrNull()
                 val code = (err as? HttpException)?.code()
+                // Phase 272: 그 자리가 다른 요리로 바뀌었으면 다시 보내지 않고, 알리고 목록을 새로 받는다
+                if (err != null && MenuChanged.isMenuChanged(errorCodeOf(err))) {
+                    if (isCurrentHousehold(householdId)) onMenuChanged(request.ref, err)
+                    return@launch
+                }
                 if (!CookedMenuRecordPolicy.shouldRetry(attempt, code)) {
                     runCatching { Log.w(TAG_PHASE149, "menu cooked record gave up: ${err?.javaClass?.simpleName} $code") }
                     return@launch
@@ -4152,12 +4193,14 @@ class MainViewModel @Inject constructor(
         onResult: (CookedUsageOutcome) -> Unit = {},
         isRetry: Boolean = false,
         cookedMenu: CookedMenuRef? = null,
+        expectedTitle: String? = null,
     ): Boolean = applyCookedUsageWithRecord(
         actions = actions,
         onResult = onResult,
         isRetry = isRetry,
         // Phase 149: 중복 방지 키는 처리 하나에 한 번 만든다(동기화 실패 뒤 `다시 시도`에도 같은 키)
-        record = cookedMenu?.let { CookedMenuRecordRequest.create(it) },
+        // Phase 272: 화면에서 본 메뉴 제목을 함께 보낸다(그사이 그 자리가 바뀌었으면 기록하지 않음)
+        record = cookedMenu?.let { CookedMenuRecordRequest.create(it, expectedTitle = expectedTitle ?: heldMenuTitle(it)) },
         pinnedHouseholdId = null,
     )
 
@@ -4192,6 +4235,7 @@ class MainViewModel @Inject constructor(
                         ref = record?.ref,
                         plainMessage = outcome.message,
                         askMessage = MenuFollowUpPrompt.cookedUsageMessage(outcome.message),
+                        title = record?.expectedTitle,
                     )
                 } else {
                     val failed = outcome.failed
@@ -4235,9 +4279,11 @@ class MainViewModel @Inject constructor(
      * (가구가 바뀌었으면 버림). 끝내 실패하면 서버가 확인한 값으로 되돌리고 `평가를 저장하지 못했어요`,
      * 별로예요를 최종 저장하면 `다음 추천부터 덜 보여 드릴게요`. 오프라인·위치를 모르는 메뉴면 보내지 않고 `false`.
      */
-    fun rateMenu(ref: CookedMenuRef, current: MenuRating?, tapped: MenuRating): Boolean {
+    fun rateMenu(ref: CookedMenuRef, current: MenuRating?, tapped: MenuRating, expectedTitle: String? = null): Boolean {
         if (!MenuFeedbackPolicy.isEnabled(ref)) return false
         if (offlineBlocked()) return false
+        // Phase 272: 화면에서 본 메뉴 제목(알림의 `좋아요`는 알림을 만들 때의 제목)을 함께 보낸다
+        val title = expectedTitle ?: heldMenuTitle(ref)
         val rating = MenuFeedbackPolicy.next(current, tapped)
         val first = menuFeedbackQueue.tap(ref, rating)
         _menuFeedback.value = menuFeedbackQueue.snapshot()
@@ -4251,8 +4297,16 @@ class MainViewModel @Inject constructor(
                     Result.failure(IllegalStateException("no household"))
                 } else {
                     runCatchingCancellable {
-                        repository.setMenuFeedback(hhId, ref.recommendationId, ref.menuIndex, sending, key)
+                        repository.setMenuFeedback(hhId, ref.recommendationId, ref.menuIndex, sending, key, title)
                     }
+                }
+                // Phase 272: 그 자리가 다른 요리로 바뀌었다 — 화면 값을 버리고(되돌리기·다시 보내기 없음) 목록을 새로 받는다
+                val changedError = result.exceptionOrNull()?.takeIf { MenuChanged.isMenuChanged(errorCodeOf(it)) }
+                if (changedError != null) {
+                    menuFeedbackQueue.forget(ref)
+                    _menuFeedback.value = menuFeedbackQueue.snapshot()
+                    if (hhId != null && isCurrentHousehold(hhId)) onMenuChanged(ref, changedError)
+                    break
                 }
                 val sameHousehold = hhId != null &&
                     runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull() == hhId
@@ -4270,7 +4324,12 @@ class MainViewModel @Inject constructor(
                         step.message?.let { text ->
                             // Phase 269: `별로예요`를 저장했으면 알림에 `다시 추천받기`를 붙인다
                             if (text == MenuFeedbackPolicy.DISLIKE_MESSAGE) {
-                                _menuFollowUpPrompt.value = MenuFollowUpPrompt.afterDislike(++menuFollowUpSeq)
+                                // Phase 272: 남은 횟수를 알면 함께 알린다(그 자리가 바뀌면 알림을 지운다)
+                                _menuFollowUpPrompt.value = MenuFollowUpPrompt.afterDislike(
+                                    ++menuFollowUpSeq,
+                                    ref = ref,
+                                    remainingToday = _aiMenuStatus.value?.takeIf { it.dailyLimit > 0 }?.remainingToday,
+                                )
                             } else {
                                 _message.value = text
                             }
@@ -4288,16 +4347,25 @@ class MainViewModel @Inject constructor(
     val menuReplaceState: StateFlow<MenuReplaceState> = _menuReplaceState.asStateFlow()
 
     /**
-     * Phase 270: 펼친 카드의 `이 메뉴 말고 다른 요리로`. 서버가 요리 목록에서 그 자리만 바꿔 준다(AI·하루 횟수와 무관,
-     * 바꾼 메뉴는 서버가 `별로예요`로 기록하므로 `다시 추천받기` 알림은 띄우지 않는다).
-     * 같은 카드를 바꾸는 중이면 무시(`false`). 성공하면 그 자리만 새 메뉴로 바꾸고 `다른 요리로 바꿨어요: 제목`.
+     * Phase 270: 펼친 카드의 `이 메뉴 말고 다른 요리로`. 서버가 요리 목록에서 그 자리만 바꿔 준다(AI·하루 횟수와 무관).
+     * 같은 카드를 바꾸는 중이면 무시(`false`). 성공하면 `다른 요리로 바꿨어요: 제목`.
      * `MENU_REPLACE_CONFLICT` 는 잠깐 쉬고 한 번만 다시 보내고, 더 바꿀 수 없다는 오류면 그 카드(추천) 버튼을 끈다.
+     *
+     * Phase 272:
+     * - 서버는 바꾼 메뉴를 `별로예요`로 기록하지 않는다(평가는 건드리지 않음).
+     * - 화면에서 본 제목을 `expected_title` 로 보내고, `MENU_CHANGED` 면 목록을 새로 받는다.
+     * - 성공하면 그 추천을 응답 전체로 바꾼다(다른 사람이 바꾼 다른 자리도 반영). 제목이 달라진 자리의 화면 평가 값·알림은 버린다.
+     * - 응답을 받지 못했거나(시간 초과·연결 끊김) `5xx` 면 서버에는 반영됐을 수 있어 안내 뒤 목록을 새로 받는다(버튼은 그대로 켜 둠).
+     * - 중복 방지 키는 추천·자리·본 제목이 같으면 다시 눌러도 같은 키([withSubmissionKey]) — 응답을 잃은 뒤 다시 눌러도 한 번만 바뀐다.
+     *   서버가 분명히 거절한 `4xx` 뒤에는 키를 버린다(서버도 실패한 키를 지운다). 그래서 겹침(`409`) 뒤 자동으로 다시 보낼 때는 새 키다.
      */
-    fun replaceMenu(ref: CookedMenuRef): Boolean {
+    fun replaceMenu(ref: CookedMenuRef, expectedTitle: String? = null): Boolean {
         if (!MenuReplace.isSupported(ref)) return false
         if (_menuReplaceState.value.start(ref) == null) return false
         if (offlineBlocked()) return false
         _menuReplaceState.update { it.start(ref) ?: it }
+        val title = expectedTitle ?: heldMenuTitle(ref)
+        val scope = SubmissionScopes.menuReplace(ref.recommendationId, ref.menuIndex)
         viewModelScope.launch {
             val hhId = runCatchingCancellable { tokenStorage.getCurrentHouseholdId() }.getOrNull()
             var attempt = 1
@@ -4306,11 +4374,15 @@ class MainViewModel @Inject constructor(
                 result = if (hhId == null) {
                     Result.failure(IllegalStateException("no household"))
                 } else {
-                    // 누를 때마다(다시 보낼 때도) 새 중복 방지 키
-                    val key = IdempotencyKeys.newKey()
-                    runCatchingCancellable { repository.replaceMenu(hhId, ref.recommendationId, ref.menuIndex, key) }
+                    runCatchingCancellable {
+                        withSubmissionKey(hhId, scope, listOf(ref.recommendationId, ref.menuIndex, title)) { key ->
+                            repository.replaceMenu(hhId, ref.recommendationId, ref.menuIndex, key, title)
+                        }
+                    }
                 }
                 val failure = result.exceptionOrNull() ?: break
+                // 분명한 거절(`4xx`, `408` 제외)이면 키를 버린다 — 다음 시도(자동 재시도 포함)는 새 키
+                if (MenuReplaceRecovery.isDefinitiveFailure((failure as? HttpException)?.code())) submissionKeys.drop(scope)
                 if (!MenuReplace.shouldRetry(errorCodeOf(failure), attempt)) break
                 attempt += 1
                 delay(MenuReplace.CONFLICT_RETRY_DELAY_MS)
@@ -4320,19 +4392,28 @@ class MainViewModel @Inject constructor(
                 onSuccess = { response ->
                     _menuReplaceState.update { it.succeeded(ref) }
                     if (sameHousehold) {
-                        // 예전 메뉴의 평가 표시가 새 카드에 남지 않게 버린다
-                        if (menuFeedbackQueue.forget(ref)) _menuFeedback.value = menuFeedbackQueue.snapshot()
-                        _menuRecommendations.update { MenuReplace.swapSlot(it, response, ref.menuIndex) }
+                        // 예전 메뉴의 평가 표시·알림이 새 카드에 남지 않게 버린다(제목이 달라진 다른 자리도)
+                        val changed = MenuReplace.changedSlots(_menuRecommendations.value, response)
+                            .map { CookedMenuRef(response.id, it) } + ref
+                        changed.distinct().forEach { dropLocalMenuSlotState(it) }
+                        // 먼저 시작한 목록 요청의 응답이 이 결과를 덮어쓰지 않게 표시한다
+                        menuListFreshness.markReplaced(response.id)
+                        _menuRecommendations.update { MenuReplace.swapSlot(it, response) }
                         response.menus.getOrNull(ref.menuIndex)?.let { _message.value = MenuReplace.successMessage(it.title) }
                     }
                 },
                 onFailure = { err ->
                     val code = errorCodeOf(err)
-                    runCatching { Log.w(TAG_PHASE149, "menu replace failed: ${err.javaClass.simpleName} ${(err as? HttpException)?.code()} $code") }
+                    val httpCode = (err as? HttpException)?.code()
+                    runCatching { Log.w(TAG_PHASE149, "menu replace failed: ${err.javaClass.simpleName} $httpCode $code") }
                     _menuReplaceState.update { it.failed(ref, code) }
                     if (sameHousehold) {
-                        _message.value = readableError(err, MenuReplace.fallbackMessage(code))
-                        if (MenuReplace.shouldRefreshList(code)) refreshMenuRecommendations()
+                        if (MenuChanged.isMenuChanged(code)) {
+                            onMenuChanged(ref, err)
+                        } else {
+                            _message.value = readableError(err, MenuReplace.fallbackMessage(code))
+                            if (MenuReplaceRecovery.shouldRefreshAfterFailure(httpCode, code)) refreshMenuRecommendations()
+                        }
                     }
                 },
             )
@@ -4344,6 +4425,17 @@ class MainViewModel @Inject constructor(
     private val _catalogPickState = MutableStateFlow(CatalogPickState())
     val catalogPickState: StateFlow<CatalogPickState> = _catalogPickState.asStateFlow()
     private var catalogLoadSeq = 0L
+
+    /**
+     * Phase 272: 요리 후보로 방금 만든 추천 — 화면이 그 결과를 고르고 내려가게 하는 신호. AI 추천 완료 신호
+     * ([latestCompletedMenuRecommendationId])와 달리 `이번만 뺄 재료`를 비우지 않는다.
+     */
+    private val _catalogCreatedMenuRecommendationId = MutableStateFlow<Long?>(null)
+    val catalogCreatedMenuRecommendationId: StateFlow<Long?> = _catalogCreatedMenuRecommendationId.asStateFlow()
+
+    fun consumeCatalogCreatedMenuRecommendation() {
+        _catalogCreatedMenuRecommendationId.value = null
+    }
 
     /**
      * Phase 270: 요리 후보를 (다시) 받는다. 조건은 조건 창의 `냉장고 재료만`·최대 조리 시간.
@@ -4386,7 +4478,8 @@ class MainViewModel @Inject constructor(
     /** Phase 270: 후보 칩을 눌렀다 — 최대 3개, 네 번째는 넣지 않고 `3개까지 고를 수 있어요`. */
     fun toggleMenuCandidate(title: String) {
         _catalogPickState.update { state ->
-            if (state.isCreating || state.candidates?.any { it.title == title } != true) return@update state
+            // Phase 272: 오늘 횟수를 다 썼으면 고를 수 없다
+            if (!CatalogPick.chipsEnabled(state) || state.candidates?.any { it.title == title } != true) return@update state
             val toggled = CatalogPick.toggle(state.selected, title)
             state.copy(selected = toggled.selected, limitHint = toggled.limitHit, inlineMessage = null)
         }
@@ -4395,7 +4488,7 @@ class MainViewModel @Inject constructor(
     /**
      * Phase 270: 고른 후보로 메뉴를 만든다(AI·하루 횟수와 무관 — AI 상태는 다시 받지 않는다). 조건은 후보를 받을 때 쓴 값.
      * 성공하면 AI 추천이 끝났을 때처럼 목록 맨 앞에 넣고 화면이 그 결과로 내려가게 알린다.
-     * `422`(후보가 바뀜)면 후보를 새로 받고 구역 안에 알리고, 하루 횟수(`429`)면 오늘은 버튼을 끈다.
+     * `422`(검증 오류가 `titles` — 후보가 바뀜)면 후보를 새로 받고 구역 안에 알리고, 하루 횟수(`429`)면 오늘은 버튼을 끈다.
      */
     fun createMenuFromCandidates(): Boolean {
         val state = _catalogPickState.value
@@ -4410,15 +4503,18 @@ class MainViewModel @Inject constructor(
                 Result.failure(IllegalStateException("no household"))
             } else {
                 runCatchingCancellable {
-                    // Phase 270: 같은 요청이 다시 가도(타임아웃 뒤 재전송) 추천이 두 번 만들어지지 않게 멱등 키를 보낸다
-                    repository.createMenuFromCatalog(
-                        hhId,
-                        titles,
-                        conditions.fridgeOnly,
-                        conditions.maxCookMinutes,
-                        IdempotencyKeys.newKey(),
-                    )
-                        .also { check(it.status == "SUCCEEDED" && it.menus.isNotEmpty()) { "empty catalog result" } }
+                    // Phase 272: 고른 요리·조건이 같으면 다시 눌러도 같은 중복 방지 키를 쓴다([withSubmissionKey]) —
+                    // 응답을 받지 못한 뒤(시간 초과·연결 끊김) 다시 눌러도 추천이 두 번 만들어지지 않는다.
+                    // 성공하거나 서버가 분명히 거절하면(`4xx`, `408` 제외) 키를 버려 다음에는 새 키를 쓴다.
+                    val input = listOf(titles, conditions.fridgeOnly, conditions.maxCookMinutes)
+                    try {
+                        withSubmissionKey(hhId, SubmissionScopes.MENU_FROM_CATALOG, input) { key ->
+                            repository.createMenuFromCatalog(hhId, titles, conditions.fridgeOnly, conditions.maxCookMinutes, key)
+                        }
+                    } catch (e: HttpException) {
+                        if (MenuReplaceRecovery.isDefinitiveFailure(e.code())) submissionKeys.drop(SubmissionScopes.MENU_FROM_CATALOG)
+                        throw e
+                    }.also { check(it.status == "SUCCEEDED" && it.menus.isNotEmpty()) { "empty catalog result" } }
                 }
             }
             if (hhId == null || !isCurrentHousehold(hhId)) {
@@ -4429,14 +4525,18 @@ class MainViewModel @Inject constructor(
                 onSuccess = { created ->
                     menuListFreshness.markCompleted(created.id)
                     _menuRecommendations.update { held -> listOf(created) + held.filterNot { it.id == created.id } }
-                    _latestCompletedMenuRecommendationId.value = created.id
+                    // Phase 272: AI 추천 완료 신호가 아니라 따로 알린다(`이번만 뺄 재료`를 비우지 않게)
+                    _catalogCreatedMenuRecommendationId.value = created.id
                     _catalogPickState.update { it.copy(isCreating = false, selected = emptyList(), inlineMessage = null) }
                     _message.value = CatalogPick.SUCCESS_MESSAGE
                 },
                 onFailure = { err ->
                     val code = errorCodeOf(err)
                     runCatching { Log.w(TAG_PHASE149, "catalog menu failed: ${err.javaClass.simpleName} ${(err as? HttpException)?.code()} $code") }
-                    when (CatalogPick.createFailure((err as? HttpException)?.code(), code)) {
+                    // Phase 272: `422` 는 검증 오류가 `titles` 를 가리킬 때만 후보 문제로 본다
+                    val titlesInvalid = (err as? HttpException)
+                        ?.let { repository.validationErrorMentions(it, CatalogPick.TITLES_FIELD) } == true
+                    when (CatalogPick.createFailure((err as? HttpException)?.code(), code, titlesInvalid)) {
                         CatalogPick.CreateFailure.DailyCap -> _catalogPickState.update {
                             it.copy(
                                 isCreating = false,
@@ -4466,9 +4566,14 @@ class MainViewModel @Inject constructor(
      * 가구 고정). 시작했으면 `true`(화면은 그때만 시트를 닫음). 성공(`already_recorded` 포함)하면 `요리 기록을 남겼어요`,
      * 실패하면 `기록하지 못했어요` + `다시 시도`(한 번, 같은 키·같은 가구).
      */
-    fun recordCookedOnly(ref: CookedMenuRef): Boolean {
+    fun recordCookedOnly(ref: CookedMenuRef, expectedTitle: String? = null): Boolean {
         if (!CookedRecordOnly.isEnabled(ref, isApplying = false)) return false
-        return recordCookedOnlyWith(CookedMenuRecordRequest.create(ref), pinnedHouseholdId = null, isRetry = false)
+        // Phase 272: 화면에서 본 메뉴 제목을 함께 보낸다
+        return recordCookedOnlyWith(
+            CookedMenuRecordRequest.create(ref, expectedTitle = expectedTitle ?: heldMenuTitle(ref)),
+            pinnedHouseholdId = null,
+            isRetry = false,
+        )
     }
 
     private fun recordCookedOnlyWith(request: CookedMenuRecordRequest, pinnedHouseholdId: Long?, isRetry: Boolean): Boolean {
@@ -4480,19 +4585,23 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val hhId = pinCookedHousehold(pinnedHouseholdId) ?: return@launch
-                val result = runCatchingCancellable {
-                    CookedRecordOnly.send(hhId, request, repository::recordMenuCooked)
-                }
+                val result = runCatchingCancellable { sendCookedRecord(hhId, request) }
                 if (result.isSuccess) {
                     // Phase 269: `요리 기록을 남겼어요. 맛은 어땠나요?` + `좋아요`
                     showCookedMessage(
                         ref = request.ref,
                         plainMessage = CookedRecordOnly.SUCCESS_MESSAGE,
                         askMessage = MenuFollowUpPrompt.COOKED_MESSAGE,
+                        title = request.expectedTitle,
                     )
                     return@launch
                 }
                 val err = result.exceptionOrNull()
+                // Phase 272: 그 자리가 다른 요리로 바뀌었으면 `다시 시도` 없이 알리고 목록을 새로 받는다
+                if (err != null && MenuChanged.isMenuChanged(errorCodeOf(err))) {
+                    if (isCurrentHousehold(hhId)) onMenuChanged(request.ref, err)
+                    return@launch
+                }
                 val code = (err as? HttpException)?.code()
                 runCatching { Log.w(TAG_PHASE149, "menu cooked record-only failed: ${err?.javaClass?.simpleName} $code") }
                 if (CookedRecordOnly.offerRetry(isRetry, code)) {
@@ -4716,6 +4825,9 @@ class MainViewModel @Inject constructor(
         clearPhase208State()
         _menuRecommendations.value = emptyList()
         _menuReplaceState.value = MenuReplaceState() // Phase 270
+        // Phase 272: 다른 가구의 메뉴를 가리키는 알림·표시가 남지 않게 비운다
+        _menuFollowUpPrompt.value = null
+        _catalogCreatedMenuRecommendationId.value = null
         catalogLoadSeq += 1
         _catalogPickState.value = CatalogPickState()
         _aiMenuStatus.value = null

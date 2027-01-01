@@ -180,6 +180,10 @@ object SubmissionScopes {
     fun lotAdd(itemId: Long): String = "lot-add:$itemId"
     fun lotOpen(lotId: Long): String = "lot-open:$lotId"
 
+    /** Phase 272: 요리 후보로 메뉴 만들기·메뉴 하나 바꾸기(다시 눌러도 같은 내용이면 같은 키). */
+    const val MENU_FROM_CATALOG = "menu-catalog"
+    fun menuReplace(recommendationId: Long, menuIndex: Int): String = "menu-replace:$recommendationId:$menuIndex"
+
     /** Phase 139: 목록 동기화 뒤 버릴 저장 이름 앞부분(품목 목록·장보기 목록·장소 목록). */
     val ITEM_PREFIXES = listOf("lot-add:", "lot-open:")
     val SHOPPING_PREFIXES = listOf("shopping:")

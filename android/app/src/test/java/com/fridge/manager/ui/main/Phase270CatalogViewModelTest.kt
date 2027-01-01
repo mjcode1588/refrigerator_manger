@@ -125,7 +125,9 @@ class Phase270CatalogViewModelTest {
         val rec = vm.menuRecommendations.value.first()
         assertEquals("catalog", rec.modelName)
         assertTrue(rec.menus.all { it.recipeSource == MenuCatalogFallback.RECIPE_SOURCE })
-        assertEquals(31L, vm.latestCompletedMenuRecommendationId.value)
+        // Phase 272: AI 추천 완료 신호가 아니라 따로 알린다(`이번만 뺄 재료`를 비우지 않게)
+        assertNull(vm.latestCompletedMenuRecommendationId.value)
+        assertEquals(31L, vm.catalogCreatedMenuRecommendationId.value)
         assertEquals("고른 요리로 메뉴를 만들었어요", vm.message.value)
         assertTrue(state.selected.isEmpty())
         // 하루 AI 횟수 상태는 그대로(다시 받지도 않는다), AI 추천 요청도 없다

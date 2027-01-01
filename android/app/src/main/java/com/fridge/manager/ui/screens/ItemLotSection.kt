@@ -406,8 +406,8 @@ private fun LotDiscardDialog(
                     buildString {
                         append("${ConsumePresets.formatQuantity(lot.quantity)}$unit")
                         ItemLots.shortDate(lot.expiryDate)?.let { append(" · ~$it") }
-                        append(" 묶음을 폐기해요.")
-                        if (isLast) append("\n마지막 묶음이라 품목도 폐기 처리돼요.")
+                        append(" 묶음을 폐기할까요?")
+                        if (isLast) append("\n마지막 묶음이라 품목도 함께 폐기돼요.")
                     },
                 )
                 LotDialogError(error)

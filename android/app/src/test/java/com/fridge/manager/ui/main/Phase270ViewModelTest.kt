@@ -90,18 +90,17 @@ class Phase270ViewModelTest {
 
         val after = vm.menuRecommendations.value.first()
         assertEquals(listOf("된장찌개", "계란말이", "두부조림"), titles())
-        // 다른 자리는 그대로(응답의 다른 자리 값으로 덮지 않는다)
-        assertSame(before.menus[0], after.menus[0])
-        assertSame(before.menus[2], after.menus[2])
-        assertNull(after.menus[0].feedback)
+        // Phase 272: 응답 전체로 바꾼다(서버의 지금 값 — 다른 자리의 서버 평가도 반영)
+        assertEquals(before.menus[2], after.menus[2])
+        assertEquals(MenuRating.LIKE, after.menus[0].feedback)
         assertTrue(MenuCatalogFallback.isFallback(after.menus[1]) || after.menus[1].recipeSource == MenuCatalogFallback.RECIPE_SOURCE)
         assertEquals("다른 요리로 바꿨어요: 계란말이", vm.message.value)
         // 새 카드에 예전 메뉴의 평가가 남지 않고, `다시 추천받기` 알림도 없다
         assertNull(vm.menuFeedback.value[ref])
         assertNull(vm.menuFollowUpPrompt.value)
-        // 본문 없이, 중복 방지 키와 함께 보낸다
+        // Phase 272: 화면에서 본 제목(`expected_title`)과 중복 방지 키를 함께 보낸다
         val req = replaceRequests().single()
-        assertTrue(req.body.isEmpty())
+        assertEquals("""{"expected_title":"김치찌개"}""", req.body)
         assertTrue(IdempotencyKeys.isValid(req.header("Idempotency-Key").orEmpty()))
         // 하루 횟수 상태는 그대로(다시 받지도 않는다), 새 추천 요청도 없다
         assertSame(statusBefore, vm.aiMenuStatus.value)

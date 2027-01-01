@@ -5,7 +5,7 @@ import com.fridge.manager.domain.model.MenuRecommendation
 
 /**
  * Phase 270: 펼친 메뉴 카드의 `이 메뉴 말고 다른 요리로`. AI를 쓰지 않고 서버가 요리 목록에서 그 자리만 바꿔 준다
- * (하루 추천 횟수는 줄지 않고, 바꾼 메뉴는 서버가 `별로예요`로 기록한다).
+ * (하루 추천 횟수는 줄지 않는다. Phase 272: 서버는 바꾼 메뉴를 `별로예요`로 기록하지 않는다 — 평가는 그대로 둔다).
  */
 object MenuReplace {
     const val BUTTON_LABEL = "이 메뉴 말고 다른 요리로"
@@ -63,16 +63,18 @@ object MenuReplace {
         else -> ButtonState.ENABLED
     }
 
-    /** 응답에서 바꾼 자리만 지금 목록에 끼운다(다른 카드는 그대로). 모양이 다르면 응답 전체로 바꾼다. */
-    fun swapSlot(held: List<MenuRecommendation>, response: MenuRecommendation, menuIndex: Int): List<MenuRecommendation> {
-        val newMenu = response.menus.getOrNull(menuIndex)
-        return held.map { rec ->
-            when {
-                rec.id != response.id -> rec
-                newMenu == null || rec.menus.size != response.menus.size -> response
-                else -> rec.copy(menus = rec.menus.mapIndexed { i, menu -> if (i == menuIndex) newMenu else menu })
-            }
-        }
+    /**
+     * Phase 272: 응답은 서버의 지금 값이므로 같은 번호의 추천을 응답 전체로 바꾼다(그사이 다른 사람이 바꾼 다른 자리도 함께 반영).
+     * [menuIndex] 는 쓰지 않는다(예전 호출 모양 유지).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun swapSlot(held: List<MenuRecommendation>, response: MenuRecommendation, menuIndex: Int = -1): List<MenuRecommendation> =
+        held.map { rec -> if (rec.id == response.id) response else rec }
+
+    /** Phase 272: 들고 있던 추천과 응답을 견줘 제목이 달라진(또는 없어진) 자리들 — 그 자리의 화면 평가 값을 버린다. */
+    fun changedSlots(held: List<MenuRecommendation>, response: MenuRecommendation): List<Int> {
+        val before = held.firstOrNull { it.id == response.id }?.menus ?: return emptyList()
+        return before.indices.filter { i -> before[i].title != response.menus.getOrNull(i)?.title }
     }
 }
 
@@ -128,7 +130,17 @@ object CatalogPick {
     const val CODE_DAILY_CAP = "CATALOG_DAILY_LIMIT_REACHED"
     const val MAX_SELECTED = 3
 
-    fun buttonLabel(selectedCount: Int): String = "고른 ${selectedCount}개로 메뉴 만들기"
+    const val NONE_SELECTED_LABEL = "요리를 골라 주세요"
+    const val EXPANDED_STATE = "펼침"
+    const val COLLAPSED_STATE = "접힘"
+    const val TITLES_FIELD = "titles"
+
+    /** Phase 272: 고른 것이 없으면 `요리를 골라 주세요`(꺼진 버튼). */
+    fun buttonLabel(selectedCount: Int): String =
+        if (selectedCount <= 0) NONE_SELECTED_LABEL else "고른 ${selectedCount}개로 메뉴 만들기"
+
+    /** Phase 272: 칩을 누를 수 있는지 — 만드는 중이거나 오늘 횟수를 다 썼으면 고를 수 없다. */
+    fun chipsEnabled(state: CatalogPickState): Boolean = !state.isCreating && !state.dailyCapReached
 
     /** 칩 글: `떡국 · 20분 · +떡`(시간을 모르면 빼고, 없는 주재료마다 `+이름`). */
     fun chipLabel(candidate: MenuCandidate): String = buildList {
@@ -181,7 +193,7 @@ object CatalogPick {
 
     /** 만들기 실패 뒤 할 일. */
     sealed interface CreateFailure {
-        /** `422` — 후보가 바뀌었다: 후보를 새로 받고 구역 안에 알린다. */
+        /** `422` 이고 검증 오류가 `titles` 를 가리킨다 — 후보가 바뀌었다: 후보를 새로 받고 구역 안에 알린다. */
         data object RefreshCandidates : CreateFailure
 
         /** `429 CATALOG_DAILY_LIMIT_REACHED` — 오늘은 버튼을 끈다. */
@@ -191,9 +203,13 @@ object CatalogPick {
         data object Other : CreateFailure
     }
 
-    fun createFailure(httpCode: Int?, errorCode: String?): CreateFailure = when {
+    /**
+     * Phase 272: [titlesInvalid] 는 검증 오류 본문의 `loc` 에 `titles` 가 있는지. 그 밖의 `422`
+     * (`IDEMPOTENCY_KEY_REUSED` 등)는 후보 문제가 아니므로 보통 오류로 알린다.
+     */
+    fun createFailure(httpCode: Int?, errorCode: String?, titlesInvalid: Boolean = false): CreateFailure = when {
         errorCode == CODE_DAILY_CAP -> CreateFailure.DailyCap
-        httpCode == 422 -> CreateFailure.RefreshCandidates
+        httpCode == 422 && titlesInvalid -> CreateFailure.RefreshCandidates
         else -> CreateFailure.Other
     }
 }

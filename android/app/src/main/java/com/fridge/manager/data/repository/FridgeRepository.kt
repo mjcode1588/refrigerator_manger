@@ -39,6 +39,7 @@ import com.fridge.manager.core.network.ApiErrorBody
 import com.fridge.manager.core.network.ApiErrorEnvelope
 import com.fridge.manager.core.network.ApiService
 import com.fridge.manager.core.network.MenuCandidateDto
+import com.fridge.manager.core.network.MenuExpectedTitleDto
 import com.fridge.manager.core.network.MenuFeedbackRequestDto
 import com.fridge.manager.core.network.MenuFromCatalogRequestDto
 import com.fridge.manager.core.network.ChangePasswordRequest
@@ -453,6 +454,19 @@ class FridgeRepository @Inject constructor(
         return runCatching {
             errorJson.decodeFromString<ApiErrorEnvelope>(raw).error
         }.getOrNull() ?: ValidationErrorMessages.fromRawBody(raw)
+    }
+
+    /**
+     * Phase 272: 입력 검증 오류(`422 {"detail":[{"loc":[...]}]}`)가 [field] 를 가리키는지. 다른 모양(오류 코드가 있는 `422` 등)이면 `false`.
+     * 본문은 소비하지 않고 읽는다.
+     */
+    internal fun validationErrorMentions(err: HttpException, field: String): Boolean {
+        val raw = runCatching {
+            val source = err.response()?.errorBody()?.source() ?: return@runCatching null
+            source.request(Long.MAX_VALUE)
+            source.buffer.clone().readUtf8()
+        }.getOrNull() ?: return false
+        return ValidationErrorMessages.locMentions(raw, field)
     }
 
     companion object {
@@ -1705,8 +1719,12 @@ class FridgeRepository @Inject constructor(
         recommendationId: Long,
         menuIndex: Int,
         idempotencyKey: String?,
+        // Phase 272: 화면에서 본 메뉴 제목(그사이 바뀌었으면 `409 MENU_CHANGED`)
+        expectedTitle: String? = null,
     ): MenuCookedRecord {
-        val dto = apiService.recordMenuCooked(householdId, recommendationId, menuIndex, idempotencyKey)
+        val dto = apiService.recordMenuCooked(
+            householdId, recommendationId, menuIndex, idempotencyKey, MenuExpectedTitleDto(expectedTitle),
+        )
         return MenuCookedRecord(
             id = dto.id,
             // Phase 237: 서버가 추천 번호를 비워 보내면(정리된 추천) 요청한 번호를 쓴다
@@ -1726,12 +1744,14 @@ class FridgeRepository @Inject constructor(
         menuIndex: Int,
         rating: MenuRating?,
         idempotencyKey: String?,
+        // Phase 272: 화면에서 본 메뉴 제목(그사이 바뀌었으면 `409 MENU_CHANGED`)
+        expectedTitle: String? = null,
     ): MenuRating? {
         val dto = apiService.setMenuFeedback(
             householdId = householdId,
             recommendationId = recommendationId,
             menuIndex = menuIndex,
-            body = MenuFeedbackRequestDto(rating = rating?.wire),
+            body = MenuFeedbackRequestDto(rating = rating?.wire, expectedTitle = expectedTitle),
             idempotencyKey = idempotencyKey,
         )
         return MenuRating.fromWire(dto.rating)
@@ -1743,8 +1763,12 @@ class FridgeRepository @Inject constructor(
         recommendationId: Long,
         menuIndex: Int,
         idempotencyKey: String?,
+        // Phase 272: 화면에서 본 메뉴 제목(그사이 바뀌었으면 `409 MENU_CHANGED`)
+        expectedTitle: String? = null,
     ): MenuRecommendation =
-        apiService.replaceMenu(householdId, recommendationId, menuIndex, idempotencyKey).toDomain()
+        apiService.replaceMenu(
+            householdId, recommendationId, menuIndex, idempotencyKey, MenuExpectedTitleDto(expectedTitle),
+        ).toDomain()
 
     /** Phase 270: 지금 냉장고로 만들 수 있는 요리 후보(AI 없음). */
     suspend fun getMenuCandidates(householdId: Long, fridgeOnly: Boolean, maxCookMinutes: Int?): List<MenuCandidate> =
