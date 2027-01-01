@@ -510,6 +510,11 @@ class AiUsageContext:
         # Phase 241: 이번 실행에서 OpenAI `insufficient_quota`(크레딧 소진)를 받았는지
         # (Rust `openai_insufficient_quota`: 남은 OpenAI 모델·버킷을 건너뛴다)
         self.openai_insufficient_quota = False
+        # Phase 257: 이 실행에서 제공자가 요청마다 만든 응답 형식(`catalog_title`)을 거절해 고정
+        # 형식으로 다시 불렀는지 — 그 뒤의 호출(다른 모델·수리·다시 생성)은 모두 고정 형식을 쓴다
+        self.catalog_schema_fallback = False
+        # Phase 257: 마지막으로 성공한 합성·수리 호출이 `catalog_title` 칸이 있는 형식이었는지
+        self.catalog_choice_in_output = False
         # Phase 66: 절대 마감 시각(time.monotonic 기준). None이면 전체 제한 없음(이전 동작).
         self.deadline: float | None = None
 

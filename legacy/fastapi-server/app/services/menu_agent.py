@@ -18,18 +18,22 @@ Architecture (Option A - 1GB RAM optimized):
 
 from __future__ import annotations
 
+import copy
 import html
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
+from pydantic import ValidationError
 
 from app.core.config import settings
 from app.core.errors import AppError
@@ -618,6 +622,15 @@ def resolve_region_label(
     return "대한민국"
 
 
+def result_region_label(household: Household, request: MenuRecommendationRequest) -> str:
+    """Phase 257 (Rust `result_region_label`): 결과·응답·활동 기록에 넣는 지역 이름 —
+    `resolve_region_label` 에서 좌표를 뺀 것(`privacy_safe_region`). 좌표는 요청한 사람의 위치이고
+    결과는 가구 구성원 모두가 보므로, 저장하는 결과·API 응답·활동 기록에는 좌표를 싣지 않는다.
+    좌표만 있고 가구 지역이 없으면 `대한민국`. 좌표는 이름표를 만드는 데만 쓰였다(가격·마트 조회는
+    지역 이름만 쓴다)."""
+    return privacy_safe_region(resolve_region_label(household, request))
+
+
 def _normalize_name(text: str) -> str:
     return "".join(text.lower().split())
 
@@ -665,6 +678,27 @@ def _verify_price_options(
         computed_nearby if has_nearby_price else None,
         computed_online if has_online_price else None,
     )
+
+
+# Phase 257: 임박 재료 기준(D≤3) — `menu_graph.EXPIRING_SOON_DAYS`, Rust `EXPIRING_SOON_DAYS`
+_EXPIRING_SOON_DAYS = 3
+
+
+def _used_expiring_names(
+    avail: Sequence[AvailableIngredient], by_id: Mapping[Any, dict[str, Any]]
+) -> list[str]:
+    """Phase 257 (Rust `expiring_rows`): 메뉴가 실제로 쓴 임박(D≤3) 냉장고 품목 이름(중복 없이
+    재료 순서대로)."""
+    names: list[str] = []
+    seen: set[Any] = set()
+    for ing in avail:
+        row = by_id.get(ing.matched_item_id) if ing.matched_item_id is not None else None
+        days = row.get("days_until_expiry") if row is not None else None
+        if row is None or days is None or days > _EXPIRING_SOON_DAYS or row["id"] in seen:
+            continue
+        seen.add(row["id"])
+        names.append(str(row["name"]))
+    return names
 
 
 def verify_and_match_output(
@@ -825,6 +859,9 @@ def verify_and_match_output(
                     "missing_ingredients": verified_missing,
                     "pantry_seasonings": pantry[:_MAX_PANTRY_SEASONINGS],
                     "used_selected_items": used_selected,
+                    # Phase 257: 임박 재료 사용은 모델 값 대신 실제로 맞춘 냉장고 품목으로 다시
+                    # 계산한다(응답 형식에서 이 칸을 뺐다 — Rust `expiring_rows` 와 같은 규칙)
+                    "used_expiring_items": _used_expiring_names(verified_avail, by_id),
                     "estimated_missing_cost_nearby_krw": nearby_total,
                     "estimated_missing_cost_online_krw": online_total,
                 }
@@ -845,7 +882,9 @@ def verify_and_match_output(
             fallback_notice = DEFAULT_FALLBACK_NOTICE
 
     return MenuRecommendationAgentOutput(
-        resolved_region=output.resolved_region or resolved_region,
+        # Phase 257: 지역은 요청 값으로 확정한다(모델이 되돌려 쓴 값은 쓰지 않는다 — 응답
+        # 형식에서 이 칸을 뺐다). 좌표는 싣지 않는다(결과는 가구 구성원 모두가 본다).
+        resolved_region=privacy_safe_region(resolved_region),
         fridge_only=fridge_only,
         selected_item_ids=effective_selected,
         selected_item_names=[by_id[i]["name"] for i in effective_selected],
@@ -887,6 +926,8 @@ def _generate_stub_output(
     preferred_marts: str | None,
 ) -> MenuRecommendationAgentOutput:
     """Deterministic stub output for tests and local development without OPENAI_API_KEY."""
+    # Phase 257: 샘플 결과(지역·매장 이름)에도 좌표를 싣지 않는다
+    resolved_region = privacy_safe_region(resolved_region)
     primary_mart = (
         preferred_marts.split(",")[0].strip()
         if preferred_marts and preferred_marts.strip()
@@ -1281,6 +1322,7 @@ def _phase23_prompt_rules(
     research_from_candidates: bool = False,
     max_cook_minutes: int | None = None,
     search_tools: bool = False,
+    catalog_choice: bool = False,
 ) -> str:
     """Phase 256 (Rust `phase23_prompt_rules`): 규칙 줄. 순서 — 고르기 규칙(후보 / 실제 요리) →
     웹검색 요리 → 스타일 → 조리 시간 → 고른 재료 → 냉장고 재료 전용 → 임박·개봉 → as_is →
@@ -1293,11 +1335,15 @@ def _phase23_prompt_rules(
     - `urgency_rule`: 재료 줄에 urgent/opened 표시가 있을 때만 켠다(`prioritize_expiring=false`
       면 끈다).
     - `search_tools`: 모델에 검색 도구가 실제로 있는 deep 등급만 — 링크 기준이 "검색으로 실제
-      확인한 URL"이다(웹검색 참고 글이 프롬프트에 없다)."""
-    from app.services.dish_catalog import CANDIDATE_PROMPT_RULE
+      확인한 URL"이다(웹검색 참고 글이 프롬프트에 없다).
+    - `catalog_choice` (Phase 257): 응답 형식에 `catalog_title` 칸이 있을 때만 — 후보 규칙 바로
+      뒤에 그 칸을 채우는 방법 한 줄을 넣는다(후보 구역이 없으면 넣지 않는다)."""
+    from app.services.dish_catalog import CANDIDATE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE
 
     rules: list[str] = []
     rules.append(CANDIDATE_PROMPT_RULE if has_candidates else REAL_DISH_PROMPT_RULE)
+    if has_candidates and catalog_choice:
+        rules.append(CATALOG_CHOICE_PROMPT_RULE)  # Phase 257
     if web_search and not (has_candidates and research_from_candidates):
         rules.append(RESEARCH_DISH_RULE_SUPPLEMENT if has_candidates else RESEARCH_DISH_RULE)
     if style_preference is not None and str(style_preference).strip():
@@ -2670,11 +2716,13 @@ def _synthesize_on_bucket(
     system_prompt: str,
     user_prompt: str,
     count_call: Callable[[], None],
+    catalog_titles: Sequence[str] | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
     """Phase 148 `lite`/`standard`: SYNTHESIS on the Rust-reserved bucket and at most one
     REPAIR. Phase 152: every model attempt (fallback chain included) re-checks the deadline,
     gets a timeout from the remaining time, runs without SDK retries and counts toward the
-    run's call cap; REPAIR is bounded the same way."""
+    run's call cap; REPAIR is bounded the same way.
+    Phase 257: `catalog_titles` — 이 요청의 응답 형식에 넣는 후보 제목(SYNTHESIS·REPAIR 같게)."""
     try:
         return _call_bucket(
             ctx,
@@ -2683,6 +2731,7 @@ def _synthesize_on_bucket(
             system_prompt,
             user_prompt,
             attempt_gate=deadline_attempt_gate(ctx, count_call, "synthesis"),
+            catalog_titles=catalog_titles,
         )
     except StructuredOutputError as exc:
         repaired = _repair_output(
@@ -2690,6 +2739,7 @@ def _synthesize_on_bucket(
             system_prompt,
             exc.raw_text,
             attempt_gate=deadline_attempt_gate(ctx, count_call, "repair"),
+            catalog_titles=catalog_titles,
         )
         if repaired is None:
             raise
@@ -2913,12 +2963,40 @@ def _run_live_langgraph_deepagent(
                     research = research_cache.fetch(lambda: run_recipe_research(query), query)
             # Phase 256: 웹검색 참고 글은 프롬프트 안(재고 뒤·후보 앞)에 시작·끝 표시로 감싸 넣는다.
             # 머리말·규칙은 질의를 후보 이름으로 만들었는지에 따라 달라진다.
-            prompt = build_prompt(research is not None, research, from_candidates)
+            # Phase 257: 보인 후보가 3개 이상이면 응답 형식의 메뉴 맨 앞에 `catalog_title`(후보
+            # 가운데 하나를 고르는 칸)을 넣고, 프롬프트에 그 칸의 규칙 한 줄을 넣는다. 그래프가
+            # `build_prompt.catalog_titles` 로 넘긴다(없으면 고정 형식·전과 같은 프롬프트).
+            catalog_titles = list(getattr(build_prompt, "catalog_titles", None) or [])
+            # 설정(`AI_CATALOG_CHOICE_ENABLED=false`)으로 끄면 그 칸도 규칙 줄도 없다
+            # (Phase 256 과 같다)
+            if not settings.ai_catalog_choice_enabled:
+                catalog_titles = []
+            if catalog_titles:
+                prompt = build_prompt(
+                    research is not None, research, from_candidates, catalog_choice=True
+                )
+            else:
+                prompt = build_prompt(research is not None, research, from_candidates)
             if stage_holder is not None:
                 stage_holder["stage"] = f"synthesis:{tier}"
-            output, used_model = _synthesize_on_bucket(
-                ctx, bucket, tier_system_prompt(request.fridge_only), prompt, count_call
-            )
+            try:
+                output, used_model = _synthesize_on_bucket(
+                    ctx,
+                    bucket,
+                    tier_system_prompt(request.fridge_only),
+                    prompt,
+                    count_call,
+                    catalog_titles=catalog_titles,
+                )
+            finally:
+                # Phase 257: 제공자가 그 형식을 거절해 고정 형식으로 다시 불렀으면 그래프에 알린다
+                # (실행 요약 `catalog.schema_fallback`). 실패로 끝나도 알린다.
+                if ctx.catalog_schema_fallback:
+                    build_prompt.catalog_schema_fallback = True  # type: ignore[attr-defined]
+            # Phase 257: 결과를 만든 호출이 고정 형식이었으면(거절돼 다시 불렀거나, 거절을 기억하는
+            # 동안) 그래프가 그 칸을 요구하지 않은 실행과 같게 보도록 알린다.
+            if catalog_titles and not ctx.catalog_choice_in_output:
+                build_prompt.catalog_choice_used = False  # type: ignore[attr-defined]
             ctx.synthesis_model = used_model
             return output
 
@@ -2998,12 +3076,246 @@ def _run_live_langgraph_deepagent(
         ctx.route_info = menu_graph.public_route(route)
     if ctx.synthesis_model is None:
         ctx.synthesis_model = model_name
-    return output.model_copy(update={"resolved_region": resolved_region})
+    # Phase 257: 좌표를 뺀 지역 이름(전에는 좌표가 붙은 이름표를 그대로 실었다)
+    return output.model_copy(update={"resolved_region": region})
 
 
 # ---------------------------------------------------------------------------
 # Fast structured pipeline (SYNTHESIS / REPAIR routing)
 # ---------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def _openai_strict_response_format() -> dict[str, Any]:
+    """Phase 257: `with_structured_output(MenuRecommendationAgentOutput)` 가 보내는 것과 같은
+    OpenAI strict 응답 형식(OpenAI SDK 의 변환 — Rust `openai_response_format.json` 과 같다)."""
+    from openai.lib._parsing._completions import type_to_response_format_param
+
+    return dict(type_to_response_format_param(MenuRecommendationAgentOutput))
+
+
+def openai_response_format_for(catalog_titles: Sequence[str] | None) -> dict[str, Any]:
+    """Phase 257 (Rust `llm::openai_response_format_for`): 이 요청의 OpenAI 응답 형식. 후보 제목이
+    있으면 메뉴 맨 앞에 필수 칸 `catalog_title`(enum: 후보 + `후보에 없음`)을 넣고, 없으면 고정
+    형식 그대로다. strict 형식의 규칙(모든 칸 필수, `additionalProperties: false`)은 그대로다."""
+    from app.services import dish_catalog
+
+    base = copy.deepcopy(_openai_strict_response_format())
+    if not catalog_titles:
+        return base
+    json_schema = dict(base["json_schema"])
+    json_schema["schema"] = dish_catalog.inject_catalog_title(
+        json_schema["schema"], list(catalog_titles)
+    )
+    base["json_schema"] = json_schema
+    return base
+
+
+def gemini_response_schema_for(catalog_titles: Sequence[str] | None) -> dict[str, Any]:
+    """Phase 257 (Rust `llm::gemini_response_schema_for`): 이 요청의 Gemini `responseSchema`.
+    후보 제목이 있으면 Pydantic 스키마의 메뉴 맨 앞에 필수 칸 `catalog_title` 을 넣은 뒤 같은
+    변환(`to_gemini_schema`)을 거친다. 없으면 고정 형식 그대로다."""
+    from app.services import dish_catalog
+
+    if not catalog_titles:
+        return to_gemini_schema(MenuRecommendationAgentOutput)
+    schema = to_gemini_schema(
+        dish_catalog.inject_catalog_title(
+            MenuRecommendationAgentOutput.model_json_schema(), list(catalog_titles)
+        )
+    )
+    # Phase 257: 메뉴 하나의 칸 순서를 적는다(`propertyOrdering` — Gemini REST `Schema` 의 문서에
+    # 있는 칸). 예전 모델은 칸을 글자 순서로 내기도 해서, 적지 않으면 `catalog_title`(고르기)이
+    # 제목·재료보다 뒤에 나올 수 있다. 요청별 형식에만 넣는다(고정 형식은 그대로). 제공자가 이 칸을
+    # 거절하면(HTTP 400) 고정 형식으로 다시 부르는 안전망이 받는다.
+    menu = schema.get("properties", {}).get("menus", {}).get("items")
+    if isinstance(menu, dict):
+        menu[GEMINI_PROPERTY_ORDERING] = list(menu.get("properties") or {})
+    return schema
+
+
+# Phase 257: Gemini `Schema.propertyOrdering`(응답에서 칸이 나오는 순서).
+GEMINI_PROPERTY_ORDERING = "propertyOrdering"
+
+
+# Phase 257: 요청마다 만든 응답 형식(`catalog_title`)을 제공자가 거절했을 때 기억하는 시간(초).
+# 이 시간 동안 그 제공자에는 고정 형식만 보낸다(Rust `CATALOG_SCHEMA_REJECT_WINDOW`).
+CATALOG_SCHEMA_REJECT_WINDOW_SECONDS = 30 * 60
+SCHEMA_PROVIDER_OPENAI = "openai"
+SCHEMA_PROVIDER_GEMINI = "gemini"
+# 응답 형식 거절로 보는 HTTP 상태(Rust `SCHEMA_REJECTION_STATUSES`): 400·422 뿐이다. 그 밖의 4xx
+# (404 없어진 모델·409·413 등)·인증·시간 초과·한도는 기존 처리 그대로다.
+SCHEMA_REJECTION_STATUSES = frozenset({400, 422})
+# 제공자 → 거절을 기억하기 시작한 시각(`_catalog_schema_clock` 기준). 프로세스 안에서 요청 사이에
+# 공유한다.
+_catalog_schema_rejected_at: dict[str, float] = {}
+_catalog_schema_lock = threading.Lock()
+# 테스트에서 바꾸는 시계
+_catalog_schema_clock: Callable[[], float] = time.monotonic
+
+
+def schema_rejection_status(exc: BaseException) -> int | None:
+    """Phase 257 (Rust `llm::schema_rejection_status`): 제공자가 **요청 자체를** 거절한 오류면 그
+    HTTP 상태(형식 문제일 수 있는 것) — `400`(OpenAI `invalid_request_error`, Gemini
+    `INVALID_ARGUMENT`)과 `422` 뿐이다.
+    그 밖의 4xx(`404` 없어진 모델·`409`·`413` 등)·인증(`401`·`403`)·시간 초과(`408`)·한도(`429`)·
+    5xx·네트워크 오류·마감·호출 상한·2xx 뒤의 실패(형식 검증 실패·거절·빈 본문)는 해당하지
+    않는다(기존 처리 그대로)."""
+    for err in _exception_chain(exc):
+        if isinstance(err, (StructuredOutputError, WorkerDeadlineExceeded, LlmCallLimitExceeded)):
+            return None
+        status = getattr(err, "status_code", None)
+        if isinstance(status, bool) or not isinstance(status, int):
+            continue
+        if status in SCHEMA_REJECTION_STATUSES:
+            return status
+        return None
+    return None
+
+
+def is_provider_call_timeout(exc: BaseException) -> bool:
+    """Phase 257 (Rust `llm::is_provider_call_timeout`): 제공자 호출 하나가 제한 시간 안에 끝나지
+    않은 오류인지 — OpenAI 요청 시간 초과(`APITimeoutError`·httpx 시간 초과), Gemini 시간 초과
+    (`(ReadTimeout)` 등). 작업 전체 마감(`WorkerDeadlineExceeded`)·호출 상한·연결 오류·HTTP 오류는
+    아니다. 요청마다 만든 응답 형식은 제공자가 처음 보는 형식이라 준비(문법 컴파일)가 느릴 수
+    있으므로, 그 형식으로 부른 호출이 시간 초과로 끝나면 이 실행의 남은 호출은 고정 형식을 쓴다."""
+    chain = _exception_chain(exc)
+    if any(isinstance(err, (WorkerDeadlineExceeded, LlmCallLimitExceeded)) for err in chain):
+        return False
+    for err in chain:
+        if isinstance(err, GeminiError):
+            return err.status_code is None and "Timeout)" in str(err)
+        if type(err).__name__ == "APITimeoutError" or isinstance(
+            err, (TimeoutError, httpx.TimeoutException)
+        ):
+            return True
+    return False
+
+
+def static_retry_confirms_schema_rejection(exc: BaseException | None) -> bool:
+    """Phase 257 (Rust 같은 이름): 고정 형식으로 다시 부른 결과가 "형식이 문제였다"를 확인해
+    주는지 — 성공(`None`)했거나 2xx 응답을 받은 뒤의 실패(형식 검증 실패·빈 본문)면 요청은
+    받아들여진 것이다.
+    같은 4xx·시간 초과·5xx·마감이면 알 수 없다."""
+    if exc is None:
+        return True
+    for err in _exception_chain(exc):
+        if isinstance(err, StructuredOutputError):
+            return True
+        if isinstance(err, GeminiError):
+            return err.status_code is not None and 200 <= err.status_code < 300
+    return False
+
+
+def catalog_schema_suppressed(provider: str) -> bool:
+    """Phase 257: 이 제공자에 지금은 고정 형식만 보내야 하는지(거절을 기억한 시간 안)."""
+    now = _catalog_schema_clock()
+    with _catalog_schema_lock:
+        at = _catalog_schema_rejected_at.get(provider)
+        if at is None:
+            return False
+        if now - at < CATALOG_SCHEMA_REJECT_WINDOW_SECONDS:
+            return True
+        del _catalog_schema_rejected_at[provider]
+        return False
+
+
+def note_catalog_schema_rejected(provider: str, status: int) -> bool:
+    """Phase 257: 거절을 기억한다. 새로 기억하기 시작했으면 True(이미 기억하는 중이면 시각을 바꾸지
+    않고 False). 시작할 때 경고 한 줄을 남긴다(제공자·HTTP 상태만 — 사용자 글·형식 내용 없음)."""
+    if catalog_schema_suppressed(provider):
+        return False
+    with _catalog_schema_lock:
+        _catalog_schema_rejected_at[provider] = _catalog_schema_clock()
+    logger.warning(
+        "catalog_title response schema rejected by %s (HTTP %d); "
+        "using the static schema for this provider for %d minutes",
+        provider,
+        status,
+        CATALOG_SCHEMA_REJECT_WINDOW_SECONDS // 60,
+    )
+    return True
+
+
+def reset_catalog_schema_rejections() -> None:
+    """Phase 257: 기억을 모두 지운다(테스트용)."""
+    with _catalog_schema_lock:
+        _catalog_schema_rejected_at.clear()
+
+
+def strip_catalog_choice_rule(user_prompt: str) -> str:
+    """Phase 257 (Rust `agent::strip_catalog_choice_rule`): 사용자 프롬프트에서 `catalog_title` 규칙
+    한 줄(`CATALOG_CHOICE_PROMPT_RULE`)을 뺀다 — 고정 형식으로 부를 때 쓴다. 결과는
+    `catalog_choice=False` 로 만든 프롬프트와 글자 하나까지 같다(그 줄은 언제나 후보 규칙 바로 뒤,
+    자료 속 지시 금지 문장 앞에 한 줄로 있다). 그 줄이 없으면 그대로 돌려준다. 규칙 구역은 프롬프트
+    끝쪽이므로 마지막으로 나온 것을 뺀다."""
+    from app.services.dish_catalog import CATALOG_CHOICE_PROMPT_RULE
+
+    line = f"\n{CATALOG_CHOICE_PROMPT_RULE}\n"
+    at = user_prompt.rfind(line)
+    if at < 0:
+        return user_prompt
+    return user_prompt[:at] + user_prompt[at + len(line) - 1 :]
+
+
+def _active_catalog_titles(
+    ctx: AiUsageContext, provider: str, catalog_titles: Sequence[str] | None
+) -> list[str]:
+    """Phase 257: 이 호출의 응답 형식에 넣을 후보 제목. 설정으로 껐거나
+    (`AI_CATALOG_CHOICE_ENABLED=false`), 이 실행에서 이미 거절됐거나, 그 제공자가 거절한 것을
+    기억하는 동안이면 빈 목록(고정 형식)."""
+    if not catalog_titles or not settings.ai_catalog_choice_enabled:
+        return []
+    if getattr(ctx, "catalog_schema_fallback", False) or catalog_schema_suppressed(provider):
+        return []
+    return list(catalog_titles)
+
+
+def _catalog_schema_rejected(
+    ctx: AiUsageContext, with_catalog_schema: bool, exc: BaseException
+) -> int | None:
+    """Phase 257 (Rust `catalog_schema_rejected`): 요청마다 만든 응답 형식으로 부른 호출을 제공자가
+    거절했으면 그 HTTP 상태를 돌려주고, 이 실행의 남은 호출(같은 모델 재시도·다른 모델·수리·다시
+    생성)이 모두 고정 형식을 쓰게 표시한다. 호출한 쪽은 같은 모델을 고정 형식으로 한 번 다시
+    부른다."""
+    if not with_catalog_schema:
+        return None
+    status = schema_rejection_status(exc)
+    if status is None:
+        return None
+    ctx.catalog_schema_fallback = True
+    logger.info(
+        "catalog_title response schema call rejected (HTTP %d); retrying with the static schema",
+        status,
+    )
+    return status
+
+
+def _catalog_schema_timed_out(
+    ctx: AiUsageContext, with_catalog_schema: bool, exc: BaseException
+) -> None:
+    """Phase 257 (Rust `catalog_schema_timed_out`): 요청마다 만든 응답 형식으로 부른 호출이 시간
+    초과로 끝났으면(`is_provider_call_timeout` — 작업 전체 마감이 아니라 호출 하나의 제한 시간) 이
+    실행의 남은 호출(다음 모델·다음 버킷·수리·다시 생성)이 고정 형식과 규칙 줄을 뺀 프롬프트를
+    쓰게 표시한다. 바로 다시 부르지 않고(기존 순서 그대로 다음 시도가 고정 형식을 쓴다) 제공자를
+    기억하지도 않는다(30분 창 없음). 실행 요약에는 `catalog.schema_fallback` 으로 남는다."""
+    if not with_catalog_schema or not is_provider_call_timeout(exc):
+        return
+    ctx.catalog_schema_fallback = True
+    logger.info(
+        "catalog_title response schema call timed out; "
+        "using the static schema for the rest of this request"
+    )
+
+
+def _confirm_catalog_schema_rejection(
+    provider: str, rejected: int | None, retry_exc: BaseException | None
+) -> None:
+    """Phase 257: 고정 형식으로 다시 부른 호출이 받아들여졌으면(성공·2xx 뒤의 실패) 형식이 문제였던
+    것이므로 그 제공자를 30분 동안 기억한다. 다시 부른 것도 같은 4xx·시간 초과·5xx 면 형식 탓인지 알
+    수 없어 기억하지 않는다(이 실행만 고정 형식으로 간다)."""
+    if rejected is not None and static_retry_confirms_schema_rejection(retry_exc):
+        note_catalog_schema_rejected(provider, rejected)
 
 
 def _invoke_structured_model(
@@ -3014,11 +3326,16 @@ def _invoke_structured_model(
     on_message: Callable[[Any], None] | None = None,
     timeout: float | None = None,
     max_retries: int | None = None,
+    catalog_titles: Sequence[str] | None = None,
 ) -> MenuRecommendationAgentOutput:
     """Invoke a single OpenAI model with Pydantic structured output (fast path).
 
     `on_message` receives the raw AIMessage (usage_metadata) even when parsing fails.
     `timeout`/`max_retries` (Phase 148 worker tiers) bound the call by the worker deadline.
+    Phase 257: `catalog_titles` 가 있으면 요청마다 만든 응답 형식(`openai_response_format_for`:
+    메뉴 맨 앞에 `catalog_title` enum)을 그대로 보낸다(`bind(response_format=…)` —
+    `with_structured_output` 은 완성된 `json_schema` 형식을 받지 않는다). 답은 여기서 우리 스키마로
+    검증하고, 실패하면 고정 형식일 때와 같이 수리(REPAIR) 대상으로 넘긴다.
     """
     from langchain_openai import ChatOpenAI
 
@@ -3032,13 +3349,36 @@ def _invoke_structured_model(
         max_retries=1 if max_retries is None else max_retries,
         max_tokens=settings.ai_max_output_tokens_per_call,
     )
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    response_format: dict[str, Any] | None = None
+    if catalog_titles:
+        try:
+            response_format = openai_response_format_for(catalog_titles)
+        except Exception as exc:  # noqa: BLE001 - 고르는 칸은 선택 사항(없어도 검증이 같게 본다)
+            logger.warning("catalog_title schema skipped (%s)", type(exc).__name__)
+    if response_format is not None:
+        message = llm.bind(response_format=response_format).invoke(messages)
+        if on_message is not None:
+            on_message(message)
+        text = _message_text(message)
+        # 거절(refusal)은 고정 형식 길(`with_structured_output` 의 parsing_error)과 같이 형식 검증
+        # 실패로 넘긴다(수리 대상). 빈 답·JSON 이 아닌 답은 아래 검증에서 같은 길로 간다. 길이 초과
+        # (`finish_reason=length`)·내용 차단은 두 길 모두 OpenAI SDK 가 호출에서 예외로 올린다.
+        if (getattr(message, "additional_kwargs", None) or {}).get("refusal"):
+            raise StructuredOutputError(
+                "Structured output parsing failed: OpenAIRefusalError", text[:8000]
+            )
+        try:
+            return MenuRecommendationAgentOutput.model_validate_json(text)
+        except ValidationError as exc:
+            raise StructuredOutputError(
+                f"Structured output parsing failed: {type(exc).__name__}", text[:8000]
+            ) from exc
     structured_llm = llm.with_structured_output(MenuRecommendationAgentOutput, include_raw=True)
-    result = structured_llm.invoke(
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ]
-    )
+    result = structured_llm.invoke(messages)
     if isinstance(result, MenuRecommendationAgentOutput):
         return result
     if not isinstance(result, dict):
@@ -3064,11 +3404,14 @@ def _invoke_gemini_structured(
     task_role: str,
     system_prompt: str,
     user_prompt: str,
+    *,
+    catalog_titles: Sequence[str] | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
     result = GeminiClient().generate(
         user_prompt,
         system_instruction=system_prompt,
-        response_schema=to_gemini_schema(MenuRecommendationAgentOutput),
+        # Phase 257: 후보가 있으면 요청마다 만든 형식(메뉴 맨 앞에 `catalog_title` enum)
+        response_schema=gemini_response_schema_for(catalog_titles),
         on_usage=_gemini_usage_recorder(ctx, task_role),
         deadline=ctx,
     )
@@ -3091,8 +3434,12 @@ def _call_bucket(
     timeout: float | None = None,
     max_retries: int | None = None,
     attempt_gate: AttemptGate | None = None,
+    catalog_titles: Sequence[str] | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str]:
     """One routed structured call on a bucket (OpenAI model chain or Gemini fallbacks).
+
+    Phase 257: `catalog_titles` (워커 lite·standard 등급, 후보 3개 이상) — 요청마다 만든 응답
+    형식을 쓴다. 비어 있으면 인자를 넘기지 않는다(고정 형식, 테스트 대역 시그니처도 그대로).
 
     Phase 152: `attempt_gate` (worker graph) runs before EACH attempt — deadline check, call
     count and a fresh `(timeout, max_retries)`; its stop errors propagate. Without it the
@@ -3101,71 +3448,115 @@ def _call_bucket(
     # 예약 추정치를 한 번 기록한다(Rust `call_bucket`의 `unknown_usage` → 호출한 쪽이
     # `record_reservation_estimate` 1회. 모델마다가 아니라 버킷 호출마다 한 번).
     unknown_usage = False
+    # Phase 257: 제공자가 요청마다 만든 응답 형식을 거절한 것을 기억하는 이름
+    provider = SCHEMA_PROVIDER_GEMINI if bucket == BUCKET_GEMINI_FREE else SCHEMA_PROVIDER_OPENAI
+    # Phase 257: 고정 형식으로 부를 때는 `catalog_title` 규칙 한 줄을 뺀 프롬프트를 쓴다(형식과
+    # 프롬프트를 맞춘다). 그 줄이 없는 프롬프트(수리 호출·후보 3개 미만)는 그대로다.
+    static_prompt = strip_catalog_choice_rule(user_prompt) if catalog_titles else user_prompt
     try:
         if bucket == BUCKET_GEMINI_FREE:
-            if attempt_gate is not None:
-                attempt_gate()  # Gemini 클라이언트는 자체로 마감(deadline=ctx)을 본다
-            recorded_before = len(ctx.records)
-            try:
-                return _invoke_gemini_structured(ctx, task_role, system_prompt, user_prompt)
-            except Exception as exc:
-                if len(ctx.records) == recorded_before and _may_have_consumed(exc):
-                    unknown_usage = True
-                raise
+            # Phase 257: 그 형식이 거절되면(HTTP 400·422) 고정 형식으로 한 번 다시 부른다.
+            # 다시 부르는 호출도 마감·호출 상한을 다시 확인한다(`attempt_gate`).
+            rejected: int | None = None
+            while True:
+                titles = _active_catalog_titles(ctx, provider, catalog_titles)
+                schema_args: dict[str, Any] = {"catalog_titles": titles} if titles else {}
+                if attempt_gate is not None:
+                    attempt_gate()  # Gemini 클라이언트는 자체로 마감(deadline=ctx)을 본다
+                recorded_before = len(ctx.records)
+                try:
+                    result = _invoke_gemini_structured(
+                        ctx,
+                        task_role,
+                        system_prompt,
+                        user_prompt if titles else static_prompt,
+                        **schema_args,
+                    )
+                except Exception as exc:
+                    if len(ctx.records) == recorded_before and _may_have_consumed(exc):
+                        unknown_usage = True
+                    status = _catalog_schema_rejected(ctx, bool(titles), exc)
+                    if status is not None:
+                        rejected = status
+                        continue
+                    _catalog_schema_timed_out(ctx, bool(titles), exc)
+                    _confirm_catalog_schema_rejection(provider, rejected, exc)
+                    raise
+                _confirm_catalog_schema_rejection(provider, rejected, None)
+                ctx.catalog_choice_in_output = bool(titles)
+                return result
         last_exc: Exception | None = None
         for owner, model_name in _openai_model_chain(bucket):
-            # 기존 호출(빠른 경로)은 인자를 넘기지 않는다 — 테스트 대역 시그니처도 그대로
-            limits: dict[str, Any] = {}
-            if attempt_gate is not None:
-                limits["timeout"], limits["max_retries"] = attempt_gate()
-            else:
-                if timeout is not None:
-                    limits["timeout"] = timeout
-                if max_retries is not None:
-                    limits["max_retries"] = max_retries
-            usage_seen = [False]
+            # Phase 257: 그 형식이 거절되면(HTTP 400·422) 같은 모델을 고정 형식으로 한 번 다시
+            # 부른다
+            rejected = None
+            while True:
+                titles = _active_catalog_titles(ctx, provider, catalog_titles)
+                schema_args = {"catalog_titles": titles} if titles else {}
+                # 기존 호출(빠른 경로)은 인자를 넘기지 않는다 — 테스트 대역 시그니처도 그대로
+                limits: dict[str, Any] = {}
+                if attempt_gate is not None:
+                    limits["timeout"], limits["max_retries"] = attempt_gate()
+                else:
+                    if timeout is not None:
+                        limits["timeout"] = timeout
+                    if max_retries is not None:
+                        limits["max_retries"] = max_retries
+                usage_seen = [False]
 
-            def _on_message(
-                msg: Any,
-                owner: str = owner,
-                model_name: str = model_name,
-                usage_seen: list[bool] = usage_seen,
-            ) -> None:
-                if record_openai_message_usage(
-                    ctx, bucket=owner, model_name=model_name, task_role=task_role, message=msg
-                ):
-                    usage_seen[0] = True
+                def _on_message(
+                    msg: Any,
+                    owner: str = owner,
+                    model_name: str = model_name,
+                    usage_seen: list[bool] = usage_seen,
+                ) -> None:
+                    if record_openai_message_usage(
+                        ctx, bucket=owner, model_name=model_name, task_role=task_role, message=msg
+                    ):
+                        usage_seen[0] = True
 
-            try:
-                return (
-                    _invoke_structured_model(
-                        model_name, system_prompt, user_prompt, on_message=_on_message, **limits
-                    ),
-                    model_name,
-                )
-            except StructuredOutputError:
-                raise
-            except Exception as exc:
-                if not usage_seen[0] and _may_have_consumed(exc):
-                    unknown_usage = True
-                if _is_auth_error(exc):
+                try:
+                    output = _invoke_structured_model(
+                        model_name,
+                        system_prompt,
+                        user_prompt if titles else static_prompt,
+                        on_message=_on_message,
+                        **limits,
+                        **schema_args,
+                    )
+                except StructuredOutputError as exc:
+                    _confirm_catalog_schema_rejection(provider, rejected, exc)
                     raise
-                if _is_openai_insufficient_quota(exc):
-                    # Phase 241: 크레딧 소진은 같은 계정의 다른 모델도 같다. 남은 모델을 건너뛰고
-                    # 다음 버킷(Gemini 등)으로 넘긴다(Rust Phase 112).
-                    ctx.openai_insufficient_quota = True
+                except Exception as exc:
+                    if not usage_seen[0] and _may_have_consumed(exc):
+                        unknown_usage = True
+                    status = _catalog_schema_rejected(ctx, bool(titles), exc)
+                    if status is not None:
+                        rejected = status
+                        continue
+                    _catalog_schema_timed_out(ctx, bool(titles), exc)
+                    if _is_auth_error(exc):
+                        raise
+                    if _is_openai_insufficient_quota(exc):
+                        # Phase 241: 크레딧 소진은 같은 계정의 다른 모델도 같다. 남은 모델을
+                        # 건너뛰고 다음 버킷(Gemini 등)으로 넘긴다(Rust Phase 112).
+                        ctx.openai_insufficient_quota = True
+                        logger.warning(
+                            "OpenAI model %s failed (%s); skipping the rest of the OpenAI chain",
+                            model_name,
+                            type(exc).__name__,
+                        )
+                        raise
+                    last_exc = exc
                     logger.warning(
-                        "OpenAI model %s failed (%s); skipping the rest of the OpenAI chain",
+                        "OpenAI model %s failed (%s); trying next model in bucket chain",
                         model_name,
                         type(exc).__name__,
                     )
-                    raise
-                last_exc = exc
-                logger.warning(
-                    "OpenAI model %s failed (%s); trying next model in bucket chain",
-                    model_name,
-                    type(exc).__name__,
-                )
+                    break
+                _confirm_catalog_schema_rejection(provider, rejected, None)
+                ctx.catalog_choice_in_output = bool(titles)
+                return output, model_name
         assert last_exc is not None
         raise last_exc
     finally:
@@ -3179,6 +3570,7 @@ def _repair_output(
     raw_text: str,
     *,
     attempt_gate: AttemptGate | None = None,
+    catalog_titles: Sequence[str] | None = None,
 ) -> tuple[MenuRecommendationAgentOutput, str] | None:
     """REPAIR: one schema-fix call (openai_premium if not demoted -> openai_bulk).
 
@@ -3196,8 +3588,15 @@ def _repair_output(
         if reservation is None:
             continue
         try:
+            # Phase 257: 수리 호출도 같은 요청의 응답 형식을 쓴다
             return _call_bucket(
-                ctx, bucket, TASK_REPAIR, system_prompt, repair_prompt, attempt_gate=attempt_gate
+                ctx,
+                bucket,
+                TASK_REPAIR,
+                system_prompt,
+                repair_prompt,
+                attempt_gate=attempt_gate,
+                catalog_titles=catalog_titles,
             )
         except (WorkerDeadlineExceeded, LlmCallLimitExceeded):
             if attempt_gate is not None:
@@ -3398,11 +3797,14 @@ def fast_user_prompt(
     urgency_rule: bool = True,
     inventory_block: str | None = None,
     research_from_candidates: bool = False,
+    catalog_choice: bool = False,
 ) -> str:
     """Phase 256 (Rust `fast_user_prompt`): 빠른 추천의 사용자 프롬프트. 같은 입력이면 Rust 와 글자
     하나까지 같다(공유 표 `phase256_cases.json` `fast_prompts`).
     `market_lines` 는 냉장고 재료 전용이 아닐 때의 선호 마트·주변 마트 두 줄(줄바꿈으로 끝남).
-    `research_from_candidates` 는 검색 질의를 만들 때 쓴 판단(`research_uses_candidates`)이다."""
+    `research_from_candidates` 는 검색 질의를 만들 때 쓴 판단(`research_uses_candidates`)이다.
+    `catalog_choice` (Phase 257)는 응답 형식에 `catalog_title` 칸을 넣었는지
+    (`dish_catalog.catalog_choice_titles` 가 비어 있지 않은지)."""
     from app.services import dish_catalog
 
     fridge_only = bool(request_context.get("fridge_only"))
@@ -3423,6 +3825,7 @@ def fast_user_prompt(
         context_rules=context_rules,
         research_from_candidates=from_candidates,
         max_cook_minutes=prompt_max_cook_minutes(request_context),
+        catalog_choice=catalog_choice,
     )
     if candidate_block:
         task = CANDIDATE_TASK_SENTENCE
@@ -3575,7 +3978,9 @@ def generate_menu_recommendation(
     recorded through `usage_context` (ai_usage_logs when DB-backed).
     """
     inventory = build_inventory_snapshot(active_items)
-    resolved_region = resolve_region_label(household, request)
+    # Phase 257: 좌표를 뺀 지역 이름 — 모든 경로(stub·deepagents·fast)의 결과·프롬프트가 이 값을
+    # 쓴다
+    resolved_region = result_region_label(household, request)
 
     if settings.ai_menu_mode.strip().lower() == "stub":
         raw = _generate_stub_output(

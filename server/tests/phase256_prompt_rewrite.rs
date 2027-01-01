@@ -121,6 +121,8 @@ fn fast_prompt(c: &Value) -> String {
         candidates: &cands,
         context_rules: c["context_rules"].as_str().unwrap(),
         research_from_candidates: c["research_from_candidates"].as_bool().unwrap(),
+        // Phase 257: 이 표는 고르는 칸(`catalog_title`)이 없는 프롬프트다
+        catalog_choice: false,
     })
 }
 
@@ -332,6 +334,8 @@ fn rules_match_the_fixture_and_keep_the_order() {
             max_cook_minutes: o["max_cook_minutes"].as_i64(),
             urgency_rule: b("urgency_rule"),
             search_tools: b("search_tools"),
+            // Phase 257: 이 표는 고르는 칸(`catalog_title`)이 없는 규칙이다
+            catalog_choice: false,
         };
         let rules = phase23_prompt_rules(&opts);
         assert_eq!(rules, c["expected"].as_str().unwrap(), "{o}");
@@ -783,6 +787,7 @@ fn research_header_follows_the_query_decision() {
         candidates: &cands,
         context_rules: "",
         research_from_candidates: false,
+        catalog_choice: false,
     });
     assert!(
         !prompt.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
@@ -801,6 +806,7 @@ fn research_header_follows_the_query_decision() {
         candidates: &[],
         context_rules: "",
         research_from_candidates: true,
+        catalog_choice: false,
     });
     assert!(
         !prompt.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),

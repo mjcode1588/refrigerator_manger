@@ -18,6 +18,7 @@ Phase 249 까지는 "실제로 있는 요리인지"를 모델에 맡겼다(재�
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from collections.abc import Mapping, Sequence
@@ -50,6 +51,22 @@ CANDIDATE_BLOCK_HEAD_OWNED_ONLY = (
 )
 # 후보 줄(머리말 포함)의 최대 글자 수 — 넘으면 뒤쪽 후보부터 뺀다
 CANDIDATE_BLOCK_MAX_CHARS = 900
+
+# Phase 257: 후보 가운데 하나를 고르는 칸(Rust `dish_catalog.rs` 의 같은 이름 상수와 글자 하나까지
+# 같다). 프롬프트에 보인 후보가 `CATALOG_CHOICE_MIN` 개 이상일 때만 요청마다 만드는 응답 형식의
+# 메뉴 맨 앞에 `catalog_title`(enum: 보인 후보 제목 + `CATALOG_NOT_IN_LIST`)을 넣는다.
+CATALOG_TITLE_FIELD = "catalog_title"
+CATALOG_NOT_IN_LIST = "후보에 없음"
+CATALOG_CHOICE_MIN = 3
+# 응답 형식에서 이 칸에 붙이는 설명(고정 문장 — 사용자 글·냉장고 품목 이름은 넣지 않는다)
+CATALOG_TITLE_DESCRIPTION = (
+    "'실제 요리 후보'에서 고른 요리의 이름. 후보 밖에서 보충한 메뉴만 '후보에 없음'."
+)
+# 이 칸이 응답 형식에 있을 때만 규칙 줄에 넣는다(후보 규칙 바로 뒤)
+CATALOG_CHOICE_PROMPT_RULE = (
+    "- 각 메뉴의 catalog_title에는 고른 후보의 이름을 그대로 넣고, 후보 밖에서 보충한 메뉴만 "
+    '"후보에 없음"으로 둡니다.'
+)
 
 
 @dataclass(frozen=True)
@@ -276,12 +293,13 @@ def ingredient_matches(ingredient: str, name: str) -> bool:
     return any(im.match_score(n, name) is not None for n in ingredient_names(ingredient))
 
 
-def candidates_block(candidates: Sequence[Mapping[str, Any]]) -> str:
-    """Phase 250 (Rust `candidates_block`): 후보 구역(Phase 256: 재고 뒤·할 일 문장 앞의 독립 구역,
-    `menu_agent.compose_user_prompt`) 한 줄 — `제목(가진 주재료 +사야 하는 재료)` 를
-    쉼표로 잇는다. 이름은 모두 목록의 말이다(냉장고 품목 이름·사용자 글은 넣지 않는다).
-    `CANDIDATE_BLOCK_MAX_CHARS` 를 넘으면 뒤쪽 후보부터 뺀다. 후보가 없으면 빈 글."""
+def _shown_candidates(
+    candidates: Sequence[Mapping[str, Any]],
+) -> tuple[list[str], list[str], bool]:
+    """Phase 257: 후보 구역에 실제로 실리는 후보 — (`제목(재료)` 조각, 제목, 사야 하는 재료가 있는
+    후보가 있는지). `CANDIDATE_BLOCK_MAX_CHARS` 를 넘으면 뒤쪽 후보부터 뺀다."""
     parts: list[str] = []
+    titles: list[str] = []
     has_missing = False
     size = len(CANDIDATE_BLOCK_HEAD)
     for cand in candidates:
@@ -294,11 +312,153 @@ def candidates_block(candidates: Sequence[Mapping[str, Any]]) -> str:
         if size + extra > CANDIDATE_BLOCK_MAX_CHARS:
             break
         parts.append(part)
+        titles.append(str(cand["title"]))
         has_missing = has_missing or bool(missing)
         size += extra
+    return parts, titles, has_missing
+
+
+def candidates_block(candidates: Sequence[Mapping[str, Any]]) -> str:
+    """Phase 250 (Rust `candidates_block`): 후보 구역(Phase 256: 재고 뒤·할 일 문장 앞의 독립 구역,
+    `menu_agent.compose_user_prompt`) 한 줄 — `제목(가진 주재료 +사야 하는 재료)` 를
+    쉼표로 잇는다. 이름은 모두 목록의 말이다(냉장고 품목 이름·사용자 글은 넣지 않는다).
+    `CANDIDATE_BLOCK_MAX_CHARS` 를 넘으면 뒤쪽 후보부터 뺀다. 후보가 없으면 빈 글."""
+    parts, _titles, has_missing = _shown_candidates(candidates)
     if not parts:
         return ""
     # Phase 256: 사야 하는 재료가 있는 후보가 하나도 없으면(냉장고 재료 전용은 언제나) '+' 설명을
     # 뺀다
     head = CANDIDATE_BLOCK_HEAD if has_missing else CANDIDATE_BLOCK_HEAD_OWNED_ONLY
     return f"{head}{', '.join(parts)}"
+
+
+def prompt_candidate_titles(candidates: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Phase 257 (Rust `prompt_candidate_titles`): 후보 구역에 실제로 실린 후보의 제목(실린 순서,
+    같은 제목은 한 번). 모두 실제 요리 목록의 제목이다(사용자 글이 아니다)."""
+    return list(dict.fromkeys(_shown_candidates(candidates)[1]))
+
+
+def catalog_choice_titles(candidates: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Phase 257 (Rust `catalog_choice_titles`): 응답 형식의 `catalog_title` 에 넣을 후보 제목.
+    프롬프트에 보인 후보가 `CATALOG_CHOICE_MIN` 개보다 적으면 빈 목록(칸을 넣지 않는다)."""
+    titles = prompt_candidate_titles(candidates)
+    return titles if len(titles) >= CATALOG_CHOICE_MIN else []
+
+
+def catalog_title_property(titles: Sequence[str]) -> dict[str, Any]:
+    """Phase 257: 응답 형식에 넣는 `catalog_title` 칸 — 후보 제목(보인 순서) + `후보에 없음`."""
+    return {
+        "description": CATALOG_TITLE_DESCRIPTION,
+        "enum": [*titles, CATALOG_NOT_IN_LIST],
+        "title": "Catalog Title",
+        "type": "string",
+    }
+
+
+def inject_catalog_title(schema: Mapping[str, Any], titles: Sequence[str]) -> dict[str, Any]:
+    """Phase 257 (Rust `llm::inject_catalog_title`): JSON 스키마(`$defs.RecommendedMenu` 가 있는
+    Pydantic 스키마 또는 OpenAI strict 스키마)의 메뉴 맨 앞에 필수 칸 `catalog_title` 을 넣은
+    사본. `titles` 가 비면 그대로의 사본이다. 다른 키(`additionalProperties` 등)는 건드리지
+    않는다."""
+    out = copy.deepcopy(dict(schema))
+    if not titles:
+        return out
+    menu = out["$defs"]["RecommendedMenu"]
+    menu["properties"] = {
+        CATALOG_TITLE_FIELD: catalog_title_property(titles),
+        **{k: v for k, v in menu["properties"].items() if k != CATALOG_TITLE_FIELD},
+    }
+    menu["required"] = [
+        CATALOG_TITLE_FIELD,
+        *(k for k in menu.get("required") or [] if k != CATALOG_TITLE_FIELD),
+    ]
+    return out
+
+
+def _squeeze(text: str) -> str:
+    return "".join(text.split())
+
+
+def _titles_overlap(a: str, b: str) -> bool:
+    """`menu_graph.titles_overlap`(Rust `titles_overlap`)와 같은 규칙 — 정규화한 두 이름이 같거나
+    한쪽(2글자 이상)이 다른 쪽에 들어 있다."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    return len(short) >= 2 and short in long
+
+
+def catalog_pick_plausible(cand: Mapping[str, Any], menu: Any) -> bool:
+    """Phase 257 (Rust `catalog_pick_plausible`): 모델이 적은 재료로 보아 그 후보를 고른 것이 맞는지
+    — 후보의 주재료(프롬프트에 보인 것: 가진 주재료 `main` + 사야 하는 주재료 `missing`, 목록의
+    이름) 가운데 하나라도 메뉴의 보유 재료·부족 재료 이름 가운데 하나와 맞아야 한다
+    (`ingredient_matches` — 다른 이름·제외 낱말 포함, `국산 돼지고기 앞다리살`·`순두부 1봉` 같은
+    꾸밈말·분량이 붙어도 맞는다). 재료를 하나도 적지 않은 메뉴는 맞지 않는 것으로 본다. 지어낸
+    요리의 재료를 적고 칸만 후보로 고른 메뉴에 후보 제목을 붙이지 않기 위한 검사다."""
+    names = [
+        str(getattr(ing, "name", "") or "")
+        for ing in [
+            *(getattr(menu, "available_ingredients", None) or []),
+            *(getattr(menu, "missing_ingredients", None) or []),
+        ]
+    ]
+    mains = [*(cand.get("main") or []), *(cand.get("missing") or [])]
+    return any(ingredient_matches(str(main), name) for main in mains for name in names)
+
+
+def apply_catalog_choice(
+    output: Any, titles: Sequence[str], candidates: Sequence[Mapping[str, Any]] = ()
+) -> tuple[Any, int, int]:
+    """Phase 257 (Rust `apply_catalog_choice`): 모델이 고른 `catalog_title` 을 제목에 반영한다.
+    제목 검사·표기 맞춤보다 먼저 부른다. 돌려주는 값: (결과, 후보에서 고른 메뉴 수, 후보 밖
+    메뉴 수).
+
+    - `catalog_title` 이 `titles`(이 요청의 응답 형식에 넣은 후보) 가운데 하나고(공백만 다른 것
+      포함) 메뉴의 재료가 그 후보와 맞으면(`catalog_pick_plausible` — `candidates` 에서 그 제목의
+      후보를 찾는다) 제목을 그 후보 제목으로 바꾼다 — 모델이 쓴 `title` 은 쓰지 않는다.
+    - `후보에 없음`·없는 값·목록에 없는 값(형식을 지키지 않은 응답)·재료가 그 후보와 맞지 않는
+      값이면 모델의 제목을 그대로 두고, 뒤의 검사(실제로 없는 요리 이름·순서·대신 채우기)가 전과
+      같이 본다.
+    - 같은 후보를 두 번 고르면 처음 것이 그 후보다. 뒤의 것은 모델이 쓴 제목이 그 후보 제목과
+      다르고 겹치지도 않으면(`titles_overlap` — 정규화한 제목) 후보 밖 메뉴로 남기고(제목 그대로),
+      아니면 뺀다.
+    - `catalog_title` 은 언제나 비운다(저장·응답에 싣지 않는다). `titles` 가 비면(칸을 요구하지
+      않은 요청) 값을 보지 않고 비우기만 하며 수는 모두 0 이다."""
+    by_key: dict[str, str] = {}
+    for t in titles:
+        by_key.setdefault(_squeeze(t), t)
+    by_title: dict[str, Mapping[str, Any]] = {}
+    for cand in candidates:
+        by_title.setdefault(str(cand.get("title")), cand)
+    picked = 0
+    not_in_list = 0
+    seen: set[str] = set()
+    menus: list[Any] = []
+    for menu in output.menus:
+        raw = getattr(menu, CATALOG_TITLE_FIELD, None)
+        choice = by_key.get(_squeeze(raw)) if isinstance(raw, str) else None
+        if choice is not None:
+            cand = by_title.get(choice)
+            if cand is None or not catalog_pick_plausible(cand, menu):
+                choice = None
+        cleared = menu if raw is None else menu.model_copy(update={CATALOG_TITLE_FIELD: None})
+        if choice is None:
+            if by_key:
+                not_in_list += 1
+            menus.append(cleared)
+            continue
+        if choice in seen:
+            # 처음 고른 메뉴의 제목은 후보 제목으로 바뀌어 있다
+            picked_key = im._title_key(choice)
+            own = im._title_key(str(menu.title))
+            if not own or own == picked_key or _titles_overlap(own, picked_key):
+                continue
+            not_in_list += 1
+            menus.append(cleared)
+            continue
+        seen.add(choice)
+        picked += 1
+        menus.append(menu.model_copy(update={"title": choice, CATALOG_TITLE_FIELD: None}))
+    return output.model_copy(update={"menus": menus}), picked, not_in_list

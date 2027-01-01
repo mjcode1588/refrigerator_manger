@@ -15,11 +15,16 @@ use serde_json::{Value, json};
 
 use crate::ai::AiServices;
 use crate::ai::dish_catalog::{
-    CANDIDATE_PROMPT_RULE, CandidateOptions, DishCandidate, candidate_rows, candidates_block,
-    dish_candidates, in_catalog, snap_title,
+    CANDIDATE_PROMPT_RULE, CATALOG_CHOICE_PROMPT_RULE, CandidateOptions, DishCandidate,
+    apply_catalog_choice, candidate_rows, candidates_block, catalog_choice_titles, dish_candidates,
+    in_catalog, snap_title,
 };
 use crate::ai::ingredient_match;
-use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
+use crate::ai::llm::{
+    CatalogSchemas, GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA, SCHEMA_PROVIDER_GEMINI,
+    SCHEMA_PROVIDER_OPENAI, is_provider_call_timeout, schema_rejection_status,
+    static_retry_confirms_schema_rejection,
+};
 use crate::ai::menu_history::{
     MenuAlgorithmOptions, MenuHistory, apply_menu_algorithm_traced, catalog_fallback_reason,
     menu_history_prompt_rules, merge_avoid_ingredients, off_catalog_rank,
@@ -751,6 +756,17 @@ pub fn resolve_region_label(
     )
 }
 
+/// Phase 257: 결과·응답·활동 기록에 넣는 지역 이름 — [`resolve_region_label`] 에서 좌표를 뺀 것
+/// ([`privacy_safe_region`]). 좌표는 요청한 사람의 위치이고 결과는 가구 구성원 모두가 보므로, 저장하는 결과·
+/// API 응답·활동 기록·워커 요청에는 좌표를 싣지 않는다. 좌표만 있고 가구 지역이 없으면 `대한민국`.
+/// 좌표는 이름표를 만드는 데만 쓰였다(가격·마트 조회는 지역 이름만 쓴다).
+pub fn result_region_label(
+    household: &HouseholdInfo,
+    request: &MenuRecommendationRequest,
+) -> String {
+    privacy_safe_region(&resolve_region_label(household, request))
+}
+
 fn resolve_region_label_full(
     household: &HouseholdInfo,
     request: &MenuRecommendationRequest,
@@ -1334,11 +1350,9 @@ async fn verify_and_match_inner(
         .filter_map(|i| m.id(*i).map(|r| r.name.clone()))
         .collect();
     AgentOutput {
-        resolved_region: if output.resolved_region.is_empty() {
-            resolved_region.to_string()
-        } else {
-            output.resolved_region.clone()
-        },
+        // Phase 257: 지역은 요청 값으로 확정한다(모델이 되돌려 쓴 값은 쓰지 않는다 — 응답 형식에서 이 칸을
+        // 뺐다. 워커 경로는 전부터 요청 값으로 덮어썼다). 좌표는 싣지 않는다(결과는 가구 구성원 모두가 본다).
+        resolved_region: privacy_safe_region(resolved_region),
         fridge_only,
         selected_item_ids: effective_selected,
         selected_item_names: names,
@@ -1562,6 +1576,8 @@ pub fn generate_stub_output(
     resolved_region: &str,
     preferred_marts: Option<&str>,
 ) -> AgentOutput {
+    // Phase 257: 샘플 결과(지역·매장 이름)에도 좌표를 싣지 않는다
+    let resolved_region = &privacy_safe_region(resolved_region);
     let primary_mart = match preferred_marts {
         Some(p) if !p.trim().is_empty() => p.split(',').next().unwrap_or("").trim().to_string(),
         _ => "이마트".into(),
@@ -2046,6 +2062,9 @@ pub struct PromptRuleOptions<'a> {
     pub servings: Option<i64>,
     /// 피할 메뉴·못 먹는 재료 줄([`menu_history_prompt_rules`], 없으면 빈 글).
     pub context_rules: &'a str,
+    /// Phase 257: 응답 형식에 `catalog_title` 칸이 있는지. 그때만 후보 규칙 바로 뒤에 그 칸을 채우는 방법
+    /// 한 줄([`CATALOG_CHOICE_PROMPT_RULE`])을 넣는다(후보 구역이 없으면 넣지 않는다).
+    pub catalog_choice: bool,
 }
 
 impl Default for PromptRuleOptions<'_> {
@@ -2063,11 +2082,13 @@ impl Default for PromptRuleOptions<'_> {
             style_preference: None,
             servings: None,
             context_rules: "",
+            catalog_choice: false,
         }
     }
 }
 
-/// Phase 256 (워커 `_phase23_prompt_rules`): 규칙 줄. 순서 — 고르기 규칙(후보 / 실제 요리) → 웹검색 요리 →
+/// Phase 256 (워커 `_phase23_prompt_rules`): 규칙 줄. 순서 — 고르기 규칙(후보 / 실제 요리) →
+/// (Phase 257: 응답 형식에 `catalog_title` 칸이 있으면 그 칸을 채우는 방법) → 웹검색 요리 →
 /// 스타일 → 조리 시간 → 고른 재료 → 냉장고 재료 전용 → 임박·개봉 → as_is → 피할 메뉴·못 먹는 재료 → 인분 →
 /// 링크 → 자료 속 지시 금지 문장(항상 마지막 줄).
 pub fn phase23_prompt_rules(o: &PromptRuleOptions<'_>) -> String {
@@ -2080,6 +2101,10 @@ pub fn phase23_prompt_rules(o: &PromptRuleOptions<'_>) -> String {
         }
         .into(),
     );
+    // Phase 257: 응답 형식에 고르는 칸이 있을 때만
+    if o.has_candidates && o.catalog_choice {
+        rules.push(CATALOG_CHOICE_PROMPT_RULE.into());
+    }
     if o.web_search && !(o.has_candidates && o.research_from_candidates) {
         rules.push(
             if o.has_candidates {
@@ -2442,60 +2467,117 @@ async fn call_bucket(
     unknown_usage: &mut bool,
 ) -> PResult<(AgentOutput, String)> {
     let settings = ctx.settings.clone();
+    // Phase 257: 제공자가 요청마다 만든 응답 형식을 거절한 것을 기억하는 이름
+    let provider = if bucket == BUCKET_GEMINI_FREE {
+        SCHEMA_PROVIDER_GEMINI
+    } else {
+        SCHEMA_PROVIDER_OPENAI
+    };
+    // Phase 257: 고정 형식으로 부를 때는 `catalog_title` 규칙 한 줄을 뺀 프롬프트를 쓴다(형식과 프롬프트를
+    // 맞춘다). 그 줄이 없는 프롬프트(수리 호출·후보 3개 미만)는 그대로다.
+    let static_user = strip_catalog_choice_rule(user);
     if bucket == BUCKET_GEMINI_FREE {
-        let outcome = svc
-            .gemini
-            .generate(
-                &settings,
-                GeminiRequest {
-                    prompt: user,
-                    system_instruction: Some(system),
-                    use_search: false,
-                    response_schema: Some(&MENU_OUTPUT_GEMINI_SCHEMA),
-                    deadline: ctx.deadline,
-                },
-            )
-            .await;
-        if let Some(u) = &outcome.usage {
-            record_gemini(ctx, task_role, u).await;
-        } else if usage_unknown(&outcome.result) {
-            *unknown_usage = true;
+        // Phase 257: 그 형식이 거절되면(HTTP 400·422) 고정 형식으로 한 번 다시 부른다
+        let mut rejected: Option<u16> = None;
+        loop {
+            let schemas = active_catalog_schemas(svc, ctx, provider);
+            let outcome = svc
+                .gemini
+                .generate(
+                    &settings,
+                    GeminiRequest {
+                        prompt: if schemas.is_some() {
+                            user
+                        } else {
+                            &static_user
+                        },
+                        system_instruction: Some(system),
+                        use_search: false,
+                        response_schema: Some(
+                            schemas
+                                .as_deref()
+                                .map_or(&*MENU_OUTPUT_GEMINI_SCHEMA, |s| &s.gemini),
+                        ),
+                        deadline: ctx.deadline,
+                    },
+                )
+                .await;
+            if let Some(u) = &outcome.usage {
+                record_gemini(ctx, task_role, u).await;
+            } else if usage_unknown(&outcome.result) {
+                *unknown_usage = true;
+            }
+            if let Some(status) = catalog_schema_rejected(ctx, schemas.is_some(), &outcome.result) {
+                rejected = Some(status);
+                continue;
+            }
+            catalog_schema_timed_out(ctx, schemas.is_some(), &outcome.result);
+            confirm_catalog_schema_rejection(svc, provider, rejected, &outcome.result);
+            let result = outcome.result.map_err(PipelineError::Llm)?;
+            let parsed = result
+                .parse_json()
+                .map_err(|_| "JSONDecodeError")
+                .and_then(|v| AgentOutput::from_value(&v).map_err(|_| "ValidationError"));
+            return match parsed {
+                Ok(o) => {
+                    ctx.catalog_choice_in_output = schemas.is_some();
+                    Ok((o, result.model_name))
+                }
+                Err(kind) => Err(PipelineError::Llm(LlmError::structured(
+                    format!("Gemini JSON validation failed ({kind})"),
+                    truncate_chars(&result.text, 8000),
+                ))),
+            };
         }
-        let result = outcome.result.map_err(PipelineError::Llm)?;
-        let parsed = result
-            .parse_json()
-            .map_err(|_| "JSONDecodeError")
-            .and_then(|v| AgentOutput::from_value(&v).map_err(|_| "ValidationError"));
-        return match parsed {
-            Ok(o) => Ok((o, result.model_name)),
-            Err(kind) => Err(PipelineError::Llm(LlmError::structured(
-                format!("Gemini JSON validation failed ({kind})"),
-                truncate_chars(&result.text, 8000),
-            ))),
-        };
     }
     let mut last: Option<LlmError> = None;
     for (owner, model) in openai_model_chain(&settings, bucket) {
-        let outcome = svc
-            .openai
-            .invoke_structured_by(&settings, &model, system, user, ctx.deadline)
-            .await;
-        if let Some(u) = outcome.usage {
-            ctx.record(
-                &owner,
-                &model,
-                task_role,
-                u.input_tokens,
-                u.output_tokens,
-                Some(u.total_tokens),
-                u.search_calls,
-            )
-            .await;
-        } else if usage_unknown(&outcome.result) {
-            *unknown_usage = true;
-        }
-        match outcome.result {
-            Ok(o) => return Ok((o, model)),
+        // Phase 257: 그 형식이 거절되면(HTTP 400·422) 같은 모델을 고정 형식으로 한 번 다시 부른다
+        let mut rejected: Option<u16> = None;
+        let (result, with_choice) = loop {
+            let schemas = active_catalog_schemas(svc, ctx, provider);
+            let outcome = svc
+                .openai
+                .invoke_structured_with(
+                    &settings,
+                    &model,
+                    system,
+                    if schemas.is_some() {
+                        user
+                    } else {
+                        &static_user
+                    },
+                    ctx.deadline,
+                    schemas.as_deref().map(|s| &s.openai),
+                )
+                .await;
+            if let Some(u) = outcome.usage {
+                ctx.record(
+                    &owner,
+                    &model,
+                    task_role,
+                    u.input_tokens,
+                    u.output_tokens,
+                    Some(u.total_tokens),
+                    u.search_calls,
+                )
+                .await;
+            } else if usage_unknown(&outcome.result) {
+                *unknown_usage = true;
+            }
+            if let Some(status) = catalog_schema_rejected(ctx, schemas.is_some(), &outcome.result) {
+                rejected = Some(status);
+                continue;
+            }
+            catalog_schema_timed_out(ctx, schemas.is_some(), &outcome.result);
+            confirm_catalog_schema_rejection(svc, provider, rejected, &outcome.result);
+            break (outcome.result, schemas.is_some());
+        };
+        match result {
+            Ok(o) => {
+                ctx.catalog_choice_in_output = with_choice;
+                return Ok((o, model));
+            }
             Err(e) if e.structured_raw.is_some() || e.is_auth_error() => {
                 return Err(PipelineError::Llm(e));
             }
@@ -2523,6 +2605,94 @@ async fn call_bucket(
     Err(PipelineError::Llm(last.unwrap_or_else(|| {
         LlmError::new("RuntimeError", "no OpenAI model configured")
     })))
+}
+
+/// Phase 257: 이 호출에 쓸 요청별 응답 형식(메뉴 맨 앞에 `catalog_title`). 이 요청에서 이미 거절됐거나
+/// (`ctx.catalog_schemas` 를 비운다) 그 제공자가 거절한 것을 기억하는 동안이면 없음(고정 형식).
+fn active_catalog_schemas(
+    svc: &AiServices,
+    ctx: &AiUsageContext,
+    provider: &str,
+) -> Option<Arc<CatalogSchemas>> {
+    ctx.catalog_schemas
+        .clone()
+        .filter(|_| !svc.catalog_schema_guard.suppressed(provider))
+}
+
+/// Phase 257: 요청별 응답 형식으로 부른 호출을 제공자가 거절했으면(HTTP 400·422 —
+/// [`schema_rejection_status`]) 그 상태를 돌려주고, 이 요청의 남은 호출(같은 모델 재시도·다른 모델·수리)이
+/// 모두 고정 형식을 쓰게 표시한다. 호출한 쪽은 같은 모델을 고정 형식으로 한 번 다시 부른다(다시 부른 호출은
+/// 고정 형식이므로 여기에 다시 걸리지 않는다). 시간 초과·5xx·429·인증 오류는 해당하지 않는다.
+fn catalog_schema_rejected<T>(
+    ctx: &mut AiUsageContext,
+    with_catalog_schema: bool,
+    result: &Result<T, LlmError>,
+) -> Option<u16> {
+    if !with_catalog_schema {
+        return None;
+    }
+    let status = schema_rejection_status(result.as_ref().err()?)?;
+    ctx.catalog_schemas = None;
+    ctx.catalog_schema_fallback = true;
+    ctx.trace.set_catalog_schema_fallback();
+    tracing::info!(
+        "catalog_title response schema call rejected (HTTP {status}); retrying with the static schema"
+    );
+    Some(status)
+}
+
+/// Phase 257 (워커 `_catalog_schema_timed_out`): 요청별 응답 형식으로 부른 호출이 시간 초과로 끝났으면
+/// ([`is_provider_call_timeout`] — 작업 전체 마감이 아니라 호출 하나의 제한 시간) 이 요청의 남은 호출(다음
+/// 모델·다음 버킷·수리)이 고정 형식과 규칙 줄을 뺀 프롬프트를 쓰게 표시한다. 처음 보는 형식은 제공자가
+/// 준비하는 데 오래 걸릴 수 있기 때문이다. 바로 다시 부르지 않고(기존 순서 그대로 다음 시도가 고정 형식을
+/// 쓴다) 제공자를 기억하지도 않는다(30분 창 없음). 실행 요약에는 `catalog.schema_fallback` 으로 남는다.
+fn catalog_schema_timed_out<T>(
+    ctx: &mut AiUsageContext,
+    with_catalog_schema: bool,
+    result: &Result<T, LlmError>,
+) {
+    if !with_catalog_schema || !result.as_ref().is_err_and(is_provider_call_timeout) {
+        return;
+    }
+    ctx.catalog_schemas = None;
+    ctx.catalog_schema_fallback = true;
+    ctx.trace.set_catalog_schema_fallback();
+    tracing::info!(
+        "catalog_title response schema call timed out; using the static schema for the rest of this request"
+    );
+}
+
+/// Phase 257: 고정 형식으로 다시 부른 호출이 받아들여졌으면(성공·2xx 뒤의 실패) 형식이 문제였던 것이므로
+/// 그 제공자를 30분 동안 기억한다. 다시 부른 것도 같은 4xx·시간 초과·5xx 면 형식 탓인지 알 수 없어 기억하지
+/// 않는다(이 요청만 고정 형식으로 간다).
+fn confirm_catalog_schema_rejection<T>(
+    svc: &AiServices,
+    provider: &str,
+    rejected: Option<u16>,
+    retry: &Result<T, LlmError>,
+) {
+    if let Some(status) = rejected
+        && static_retry_confirms_schema_rejection(retry)
+    {
+        svc.catalog_schema_guard.note_rejected(provider, status);
+    }
+}
+
+/// Phase 257 (워커 `menu_agent.strip_catalog_choice_rule`): 사용자 프롬프트에서 `catalog_title` 규칙 한 줄
+/// ([`CATALOG_CHOICE_PROMPT_RULE`])을 뺀다 — 고정 형식으로 부를 때 쓴다. 결과는 `catalog_choice: false` 로 만든
+/// 프롬프트와 글자 하나까지 같다(규칙 줄은 언제나 후보 규칙 바로 뒤, 자료 속 지시 금지 문장 앞에 한 줄로
+/// 있다). 그 줄이 없으면 그대로 돌려준다. 규칙 구역은 프롬프트 끝쪽이므로 마지막으로 나온 것을 뺀다.
+pub fn strip_catalog_choice_rule(user: &str) -> std::borrow::Cow<'_, str> {
+    let line = format!("\n{CATALOG_CHOICE_PROMPT_RULE}\n");
+    match user.rfind(&line) {
+        Some(at) => {
+            let mut out = String::with_capacity(user.len());
+            out.push_str(&user[..at]);
+            out.push_str(&user[at + line.len() - 1..]);
+            std::borrow::Cow::Owned(out)
+        }
+        None => std::borrow::Cow::Borrowed(user),
+    }
 }
 
 /// Phase 112: 이번 실행에서 OpenAI `insufficient_quota` 를 받았으면 다른 OpenAI 버킷도 건너뛴다.
@@ -2854,6 +3024,8 @@ pub struct FastPromptInput<'a> {
     pub context_rules: &'a str,
     /// 검색 질의를 후보 요리 이름으로 만들었는지 — 질의를 만들 때 쓴 판단([`research_uses_candidates`]).
     pub research_from_candidates: bool,
+    /// Phase 257: 응답 형식에 `catalog_title` 칸을 넣었는지([`catalog_choice_titles`] 가 비어 있지 않은지).
+    pub catalog_choice: bool,
 }
 
 /// Phase 256 (워커 `fast_user_prompt`): 빠른 추천의 사용자 프롬프트. 같은 입력이면 워커와 글자 하나까지 같다
@@ -2878,6 +3050,7 @@ pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
         style_preference: i.request.style_preference.as_deref(),
         servings: Some(i.request.servings),
         context_rules: i.context_rules,
+        catalog_choice: i.catalog_choice,
     });
     let task = if has_candidates {
         CANDIDATE_TASK_SENTENCE
@@ -3008,6 +3181,16 @@ pub async fn run_fast_structured_pipeline(
     let recipe_prompt = recipe_research_prompt(&names, fridge_only, &candidate_titles);
     // Phase 256: 질의를 후보 이름으로 만들었는지 — 프롬프트의 웹검색 머리말·규칙이 같은 판단을 쓴다
     let research_from_candidates = research_uses_candidates(&candidate_titles);
+    // Phase 257: 프롬프트에 보인 후보가 3개 이상이면 응답 형식의 메뉴 맨 앞에 `catalog_title`(후보 가운데
+    // 하나를 고르는 칸)을 넣는다. 모델이 제목을 지어 쓰는 대신 형식 안에서 후보를 고른다. 요청마다 형식이
+    // 달라지므로 OpenAI 의 형식 캐시는 맞지 않는다(그 형식의 첫 호출이 조금 느릴 수 있다).
+    // 설정(`AI_CATALOG_CHOICE_ENABLED=false`)으로 끄면 그 칸도 규칙 줄도 없다(Phase 256 과 같다).
+    let choice_titles = if settings.ai_catalog_choice_enabled {
+        catalog_choice_titles(&candidates)
+    } else {
+        Vec::new()
+    };
+    ctx.catalog_schemas = CatalogSchemas::for_titles(&choice_titles).map(Arc::new);
     let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
     let mut price_research: Option<String> = None;
     if !fridge_only {
@@ -3069,6 +3252,7 @@ pub async fn run_fast_structured_pipeline(
         candidates: &candidates,
         context_rules: &history_rules,
         research_from_candidates,
+        catalog_choice: !choice_titles.is_empty(),
     });
 
     let label = if fridge_only {
@@ -3086,6 +3270,21 @@ pub async fn run_fast_structured_pipeline(
         label,
     )
     .await?;
+    // Phase 257: 모델이 고른 `catalog_title` 을 제목에 반영한다(유튜브 검색·제목 표기 맞춤·실제로 없는 요리
+    // 이름 검사보다 먼저). 그 칸을 요구하지 않은 요청에서는 값을 보지 않고 비우기만 한다.
+    // Phase 242: 모델이 만든 메뉴 수(같은 후보를 두 번 골라 빠지는 메뉴도 센다 — 검증으로 빠진 수에 들어간다)
+    let generated = raw_output.menus.len();
+    // 결과를 만든 호출이 고정 형식이었으면(제공자가 그 형식을 거절해 다시 불렀거나, 거절을 기억하는 동안)
+    // 그 칸을 요구하지 않은 요청과 같게 본다.
+    let applied_titles: &[&str] = if ctx.catalog_choice_in_output {
+        &choice_titles
+    } else {
+        &[]
+    };
+    let (picked, not_in_list) = apply_catalog_choice(&mut raw_output, applied_titles, &candidates);
+    if !applied_titles.is_empty() {
+        ctx.trace.set_catalog_choice(picked, not_in_list);
+    }
     if !settings.youtube_api_key.trim().is_empty() {
         *stage = "youtube_search".into();
         // Phase 242: 실행 요약 단계
@@ -3111,7 +3310,6 @@ pub async fn run_fast_structured_pipeline(
     )
     .await;
     // Phase 242: 모델이 만든 메뉴 수와 검증으로 빠진 수
-    let generated = raw_output.menus.len();
     ctx.trace
         .set_generated(generated, generated, verified.menus.len());
     // Phase 256: 시스템 프롬프트가 더는 검색 링크를 지어 넣으라고 하지 않으므로(링크는 웹검색 글에 나온 것만,
@@ -3187,6 +3385,17 @@ async fn usage_totals_json(ctx: &AiUsageContext) -> AppResult<Value> {
     Ok(Value::Object(map))
 }
 
+/// Phase 257: 워커에 보내는 요청 조건 — [`MenuRecommendationRequest::to_json`] 에서 좌표 값만 비운 것.
+fn worker_request_json(request: &MenuRecommendationRequest) -> Value {
+    let mut v = request.to_json();
+    for key in ["latitude", "longitude"] {
+        if let Some(slot) = v.get_mut(key) {
+            *slot = Value::Null;
+        }
+    }
+    v
+}
+
 /// 워커 요청 JSON (문서 2.6절 계약).
 pub async fn build_worker_request(
     input: &PipelineInput<'_>,
@@ -3201,8 +3410,10 @@ pub async fn build_worker_request(
             .take(WORKER_MAX_INVENTORY)
             .map(inventory_row_json)
             .collect::<Vec<_>>(),
-        "request": input.request.to_json(),
-        "resolved_region": input.resolved_region,
+        // Phase 257: 좌표(`latitude`·`longitude`)는 보내지 않는다(키는 그대로, 값은 null) — 워커는 좌표를
+        // 쓰지 않는다. 지역도 좌표를 뺀 이름만 보낸다.
+        "request": worker_request_json(input.request),
+        "resolved_region": privacy_safe_region(input.resolved_region),
         "preferred_marts": input.preferred_marts,
         "bucket": bucket,
         "provider_preference": ctx.provider_preference,
@@ -3435,7 +3646,8 @@ pub async fn run_deepagents_via_worker(
             "worker returned no menus".into(),
         ));
     }
-    raw.resolved_region = input.resolved_region.to_string();
+    // Phase 257: 좌표를 뺀 지역 이름(전에는 좌표가 붙은 이름표를 그대로 저장했다)
+    raw.resolved_region = privacy_safe_region(input.resolved_region);
     for n in &success.notices {
         ctx.add_notice(n);
     }
@@ -3550,7 +3762,8 @@ pub async fn generate_menu_recommendation(
     ctx.trace
         .set_inventory(items.len(), expired.len(), request.selected_item_ids.len());
     ctx.trace.set_inventory_sent(inventory.len());
-    let resolved_region = resolve_region_label(household, request);
+    // Phase 257: 좌표를 뺀 지역 이름 — 모든 경로(stub·워커·fast)의 결과·프롬프트·워커 요청이 이 값을 쓴다
+    let resolved_region = result_region_label(household, request);
     // Phase 145: 가구 저장 못 먹는 재료 + 요청 제외 재료. 전체는 프롬프트 규칙·결과 검증에 쓰고, 요청 JSON
     // (프롬프트 요청 조건·워커 요청)에는 요청 스키마 상한(20개)까지만 싣는다(가구 저장분 먼저).
     let excluded = merge_avoid_ingredients(
@@ -3611,7 +3824,10 @@ pub async fn generate_menu_recommendation(
         // Phase 252: 여기까지 메뉴가 0개면 실제 요리 목록으로도 만들 수 없었다는 뜻 — 기존 오류 그대로
         // (`NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND`, FAILED 로 기록, 일일 한도 미차감)
         ensure_fridge_only_menus(&verified, request)?;
-        Ok(merge_notices(verified, &ctx.notices))
+        let mut verified = merge_notices(verified, &ctx.notices);
+        // Phase 257: 어느 경로로 만든 결과든 좌표 없는 지역 이름만 내보낸다(마지막 안전망)
+        verified.resolved_region = privacy_safe_region(&verified.resolved_region);
+        Ok(verified)
     };
 
     if settings.ai_menu_mode.trim().to_lowercase() == "stub" {

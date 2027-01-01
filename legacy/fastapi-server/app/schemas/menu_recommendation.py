@@ -135,6 +135,10 @@ class MissingIngredient(BaseModel):
 
 
 class RecommendedMenu(BaseModel):
+    # Phase 257: 모델이 '실제 요리 후보' 가운데 고른 이름(요청마다 만드는 응답 형식에서만 enum 으로
+    # 요구한다 — `dish_catalog.apply_catalog_choice` 가 제목에 반영한 뒤 비운다). 고정 형식에는 넣지
+    # 않고(SkipJsonSchema), 저장·응답·워커→서버 결과에도 싣지 않는다(exclude).
+    catalog_title: SkipJsonSchema[str | None] = Field(default=None, exclude=True)
     title: str = Field(min_length=1, max_length=150)
     summary: str = Field(min_length=1, max_length=400)
     cook_minutes: int | None = Field(default=None, ge=1, le=300)
@@ -145,7 +149,9 @@ class RecommendedMenu(BaseModel):
     youtube_url: str | None = Field(default=None, max_length=500)
     youtube_video_id: str | None = Field(default=None, max_length=11)
     youtube_title: str | None = Field(default=None, max_length=200)
-    used_expiring_items: list[str] = Field(default_factory=list)
+    # Phase 257: 서버가 실제로 맞춘 냉장고 품목으로 다시 계산한다(모델에게 묻지 않는다 —
+    # LLM 스키마에는 넣지 않음). 값은 전과 같이 받고 저장한다.
+    used_expiring_items: SkipJsonSchema[list[str]] = Field(default_factory=list)
     # Phase 23: 실제 활용한 선택 주재료명, 조리에 필요한 기본 양념류
     used_selected_items: list[str] = Field(default_factory=list)
     pantry_seasonings: list[str] = Field(default_factory=list)
@@ -179,6 +185,15 @@ class RecommendedMenu(BaseModel):
     @classmethod
     def trim_title(cls, v: Any) -> Any:
         return _strip_and_truncate(v, 150)
+
+    # Phase 257: 형식에 맞지 않는 값(글이 아님·빈 글)은 없는 것으로 본다(전체 실패 아님)
+    @field_validator("catalog_title", mode="before")
+    @classmethod
+    def trim_catalog_title(cls, v: Any) -> str | None:
+        if not isinstance(v, str):
+            return None
+        cleaned = v.strip()
+        return cleaned[:150] if cleaned else None
 
     @field_validator("summary", mode="before")
     @classmethod
@@ -253,17 +268,17 @@ class RecommendedMenu(BaseModel):
 
 
 class MenuRecommendationAgentOutput(BaseModel):
-    """Structured output returned by the DeepAgents/LangGraph synthesis stage.
+    """냉장고 재료로 만드는 오늘의 메뉴 추천 결과입니다."""
 
-    Phase 23 요청 컨텍스트 필드(`fridge_only`, `selected_item_*`, `fallback_notice`)는
-    `verify_and_match_output`에서 결정론적으로 확정되며, 기존 `result_json`에 하위 호환으로
-    저장됩니다(과거 레코드는 기본값으로 역직렬화).
-    """
-
-    resolved_region: str = Field(default="대한민국", max_length=120)
-    fridge_only: bool = False
-    selected_item_ids: list[int] = Field(default_factory=list)
-    selected_item_names: list[str] = Field(default_factory=list)
+    # Phase 257: 위 한 줄은 LLM 응답 형식의 `description` 으로 그대로 나간다(내부 설명을 싣지
+    # 않는다).
+    # 요청 맥락 칸(`resolved_region`, `fridge_only`, `selected_item_*`)은 검증 단계가 요청 값으로
+    # 확정한다(모델 값은 쓰지 않는다) — LLM 스키마에서 빼고(SkipJsonSchema), 값은 전과 같이 받고
+    # `result_json` 에 저장한다(옛 워커·옛 기록은 그대로 읽힌다).
+    resolved_region: SkipJsonSchema[str] = Field(default="대한민국", max_length=120)
+    fridge_only: SkipJsonSchema[bool] = False
+    selected_item_ids: SkipJsonSchema[list[int]] = Field(default_factory=list)
+    selected_item_names: SkipJsonSchema[list[str]] = Field(default_factory=list)
     fallback_notice: str | None = Field(default=None, max_length=300)
     menus: list[RecommendedMenu] = Field(default_factory=list)
 

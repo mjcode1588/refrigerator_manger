@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use tracing::Instrument;
 
 use crate::ai::agent::{
-    HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, resolve_region_label,
-    scrub_error_hint, validate_for_storage,
+    HouseholdInfo, InventoryItem, ProgressSink, generate_menu_recommendation, privacy_safe_region,
+    result_region_label, scrub_error_hint, validate_for_storage,
 };
 use crate::ai::quota::{
     AiUsageContext, DbUsageStore, UsageStore, active_providers, effective_openai_fallback_models,
@@ -263,7 +263,8 @@ fn to_response(
         progress_stage: row.progress_stage.clone(),
         error_code: row.error_code.clone(),
         error_message: row.error_message.clone(),
-        resolved_region: parsed.resolved_region,
+        // Phase 257: 좌표를 싣지 않는다(전에 저장된 결과에는 좌표가 붙어 있을 수 있다)
+        resolved_region: privacy_safe_region(&parsed.resolved_region),
         fridge_only: parsed.fridge_only,
         selected_item_ids: parsed.selected_item_ids,
         selected_item_names: parsed.selected_item_names,
@@ -854,7 +855,8 @@ async fn execute_recommendation(
             Some(json!({
                 "model_name": model_name,
                 "menu_titles": titles,
-                "resolved_region": output.resolved_region,
+                // Phase 257: 활동 기록에도 좌표 없는 지역 이름만
+                "resolved_region": privacy_safe_region(&output.resolved_region),
                 "fridge_only": output.fridge_only,
                 "selected_item_count": output.selected_item_ids.len(),
                 "provider_preference": payload.provider_preference,
@@ -1060,7 +1062,8 @@ async fn create_menu_recommendation(
             tx.rollback().await?;
             return Err(daily_limit_error(&usage));
         }
-        let resolved_region = resolve_region_label(&household, &payload);
+        // Phase 257: 진행 중 자리 결과에도 좌표 없는 지역 이름만 저장한다
+        let resolved_region = result_region_label(&household, &payload);
         let empty_output = AgentOutput {
             fridge_only: payload.fridge_only,
             selected_item_ids: payload.selected_item_ids.clone(),

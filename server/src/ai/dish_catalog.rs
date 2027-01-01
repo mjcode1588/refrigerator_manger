@@ -37,7 +37,7 @@ use crate::ai::menu_history::{
     MenuHistory, build_reason_line, normalize_title, repeat_rank, titles_overlap,
     unreal_menu_reason,
 };
-use crate::ai::schema::RecommendedMenu;
+use crate::ai::schema::{AgentOutput, RecommendedMenu};
 
 /// 실제 요리 목록 원문 (`legacy/fastapi-server/app/services/dish_catalog.json` 과 같아야 함).
 pub const DISH_CATALOG_JSON: &str = include_str!("dish_catalog.json");
@@ -53,6 +53,17 @@ pub const CANDIDATE_BLOCK_HEAD_OWNED_ONLY: &str =
     "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료): ";
 /// 후보 줄(머리말 포함)의 최대 글자 수 — 넘으면 뒤쪽 후보부터 뺀다.
 pub const CANDIDATE_BLOCK_MAX_CHARS: usize = 900;
+/// Phase 257: 후보 가운데 하나를 고르는 칸(워커 `dish_catalog.py` 의 같은 이름 상수와 글자 하나까지 같다).
+/// 프롬프트에 보인 후보가 [`CATALOG_CHOICE_MIN`] 개 이상일 때만 요청마다 만드는 응답 형식의 메뉴 맨 앞에
+/// `catalog_title`(enum: 보인 후보 제목 + [`CATALOG_NOT_IN_LIST`])을 넣는다.
+pub const CATALOG_TITLE_FIELD: &str = "catalog_title";
+pub const CATALOG_NOT_IN_LIST: &str = "후보에 없음";
+pub const CATALOG_CHOICE_MIN: usize = 3;
+/// Phase 257: 응답 형식에서 이 칸에 붙이는 설명(고정 문장 — 사용자 글·냉장고 품목 이름은 넣지 않는다).
+pub const CATALOG_TITLE_DESCRIPTION: &str =
+    "'실제 요리 후보'에서 고른 요리의 이름. 후보 밖에서 보충한 메뉴만 '후보에 없음'.";
+/// Phase 257: 이 칸이 응답 형식에 있을 때만 규칙 줄에 넣는다(후보 규칙 바로 뒤).
+pub const CATALOG_CHOICE_PROMPT_RULE: &str = "- 각 메뉴의 catalog_title에는 고른 후보의 이름을 그대로 넣고, 후보 밖에서 보충한 메뉴만 \"후보에 없음\"으로 둡니다.";
 
 /// 후보 수.
 pub const DISH_CANDIDATE_LIMIT: usize = 12;
@@ -711,7 +722,24 @@ pub fn dish_candidates(
 /// 쉼표로 잇는다. 이름은 모두 목록의 말이다(냉장고 품목 이름·사용자 글은 넣지 않는다).
 /// [`CANDIDATE_BLOCK_MAX_CHARS`] 를 넘으면 뒤쪽 후보부터 뺀다. 후보가 없으면 빈 글.
 pub fn candidates_block(candidates: &[DishCandidate]) -> String {
+    let (parts, _titles, has_missing) = shown_candidates(candidates);
+    if parts.is_empty() {
+        return String::new();
+    }
+    // Phase 256: 사야 하는 재료가 있는 후보가 하나도 없으면(냉장고 재료 전용은 언제나) '+' 설명을 뺀다
+    let head = if has_missing {
+        CANDIDATE_BLOCK_HEAD
+    } else {
+        CANDIDATE_BLOCK_HEAD_OWNED_ONLY
+    };
+    format!("{head}{}", parts.join(", "))
+}
+
+/// Phase 257: 후보 구역에 실제로 실리는 후보 — (`제목(재료)` 조각, 제목, 사야 하는 재료가 있는 후보가 있는지).
+/// [`CANDIDATE_BLOCK_MAX_CHARS`] 를 넘으면 뒤쪽 후보부터 뺀다.
+fn shown_candidates(candidates: &[DishCandidate]) -> (Vec<String>, Vec<&str>, bool) {
     let mut parts: Vec<String> = Vec::new();
+    let mut titles: Vec<&str> = Vec::new();
     let mut has_missing = false;
     let mut size = char_len(CANDIDATE_BLOCK_HEAD);
     for cand in candidates {
@@ -732,17 +760,109 @@ pub fn candidates_block(candidates: &[DishCandidate]) -> String {
         size += extra;
         has_missing = has_missing || !missing.is_empty();
         parts.push(part);
+        titles.push(cand.title.as_str());
     }
-    if parts.is_empty() {
-        return String::new();
+    (parts, titles, has_missing)
+}
+
+/// Phase 257 (워커 `prompt_candidate_titles`): 후보 구역에 실제로 실린 후보의 제목(실린 순서, 같은 제목은 한 번).
+/// 모두 실제 요리 목록의 제목이다(사용자 글이 아니다).
+pub fn prompt_candidate_titles(candidates: &[DishCandidate]) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for title in shown_candidates(candidates).1 {
+        if !out.contains(&title) {
+            out.push(title);
+        }
     }
-    // Phase 256: 사야 하는 재료가 있는 후보가 하나도 없으면(냉장고 재료 전용은 언제나) '+' 설명을 뺀다
-    let head = if has_missing {
-        CANDIDATE_BLOCK_HEAD
+    out
+}
+
+/// Phase 257 (워커 `catalog_choice_titles`): 응답 형식의 `catalog_title` 에 넣을 후보 제목. 프롬프트에 보인
+/// 후보가 [`CATALOG_CHOICE_MIN`] 개보다 적으면 빈 목록(칸을 넣지 않는다).
+pub fn catalog_choice_titles(candidates: &[DishCandidate]) -> Vec<&str> {
+    let titles = prompt_candidate_titles(candidates);
+    if titles.len() >= CATALOG_CHOICE_MIN {
+        titles
     } else {
-        CANDIDATE_BLOCK_HEAD_OWNED_ONLY
-    };
-    format!("{head}{}", parts.join(", "))
+        Vec::new()
+    }
+}
+
+/// Phase 257 (워커 `catalog_pick_plausible`): 모델이 적은 재료로 보아 그 후보를 고른 것이 맞는지 — 후보의
+/// 주재료(프롬프트에 보인 것: 가진 주재료 `main` + 사야 하는 주재료 `missing`, 목록의 이름) 가운데 하나라도
+/// 메뉴의 보유 재료·부족 재료 이름 가운데 하나와 맞아야 한다([`ingredient_matches`] — 다른 이름·제외 낱말
+/// 포함, `국산 돼지고기 앞다리살`·`순두부 1봉` 같은 꾸밈말·분량이 붙어도 맞는다). 재료를 하나도 적지 않은
+/// 메뉴는 맞지 않는 것으로 본다. 지어낸 요리의 재료를 적고 칸만 후보로 고른 메뉴에 후보 제목을 붙이지 않기
+/// 위한 검사다.
+pub fn catalog_pick_plausible(cand: &DishCandidate, menu: &RecommendedMenu) -> bool {
+    let names: Vec<&str> = menu
+        .available_ingredients
+        .iter()
+        .map(|a| a.name.as_str())
+        .chain(menu.missing_ingredients.iter().map(|m| m.name.as_str()))
+        .collect();
+    cand.main
+        .iter()
+        .chain(cand.missing.iter())
+        .any(|main| names.iter().any(|name| ingredient_matches(main, name)))
+}
+
+/// Phase 257 (워커 `apply_catalog_choice`): 모델이 고른 `catalog_title` 을 제목에 반영한다. 제목 검사·표기
+/// 맞춤보다 먼저 부른다. 돌려주는 값: (후보에서 고른 메뉴 수, 후보 밖 메뉴 수).
+///
+/// - `catalog_title` 이 `titles`(이 요청의 응답 형식에 넣은 후보) 가운데 하나고(공백만 다른 것 포함) 메뉴의
+///   재료가 그 후보와 맞으면([`catalog_pick_plausible`] — `candidates` 에서 그 제목의 후보를 찾는다) 제목을 그
+///   후보 제목으로 바꾼다 — 모델이 쓴 `title` 은 쓰지 않는다.
+/// - `후보에 없음`·없는 값·목록에 없는 값(형식을 지키지 않은 응답)·재료가 그 후보와 맞지 않는 값이면 모델의
+///   제목을 그대로 두고, 뒤의 검사(실제로 없는 요리 이름·순서·대신 채우기)가 전과 같이 본다.
+/// - 같은 후보를 두 번 고르면 처음 것이 그 후보다. 뒤의 것은 모델이 쓴 제목이 그 후보 제목과 다르고 겹치지도
+///   않으면([`titles_overlap`] — 정규화한 제목) 후보 밖 메뉴로 남기고(제목 그대로), 아니면 뺀다.
+/// - `catalog_title` 은 언제나 비운다(저장·응답에 싣지 않는다). `titles` 가 비면(칸을 요구하지 않은 요청) 값을
+///   보지 않고 비우기만 하며 수는 모두 0 이다.
+pub fn apply_catalog_choice(
+    output: &mut AgentOutput,
+    titles: &[&str],
+    candidates: &[DishCandidate],
+) -> (usize, usize) {
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    let keys: Vec<String> = titles.iter().map(|t| squeeze(t)).collect();
+    let (mut picked, mut not_in_list) = (0usize, 0usize);
+    let mut seen: Vec<usize> = Vec::new();
+    let mut menus: Vec<RecommendedMenu> = Vec::with_capacity(output.menus.len());
+    for mut menu in std::mem::take(&mut output.menus) {
+        let choice = menu
+            .catalog_title
+            .take()
+            .map(|raw| squeeze(&raw))
+            .and_then(|key| keys.iter().position(|k| *k == key))
+            .filter(|index| {
+                candidates
+                    .iter()
+                    .find(|c| c.title == titles[*index])
+                    .is_some_and(|c| catalog_pick_plausible(c, &menu))
+            });
+        match choice {
+            Some(index) if seen.contains(&index) => {
+                // 처음 고른 메뉴의 제목은 후보 제목으로 바뀌어 있다
+                let picked_key = normalize_title(titles[index]);
+                let own = normalize_title(&menu.title);
+                if own.is_empty() || own == picked_key || titles_overlap(&own, &picked_key) {
+                    continue;
+                }
+                not_in_list += 1;
+            }
+            Some(index) => {
+                seen.push(index);
+                picked += 1;
+                menu.title = titles[index].to_string();
+            }
+            None if !titles.is_empty() => not_in_list += 1,
+            None => {}
+        }
+        menus.push(menu);
+    }
+    output.menus = menus;
+    (picked, not_in_list)
 }
 
 /// Phase 251: 모델이 낸 메뉴가 모두 실제로 없는 요리 이름에 걸렸을 때, 실제 요리 목록의 후보로 대신 만드는

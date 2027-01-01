@@ -37,7 +37,11 @@ from app.services.ai_quota import (
     summarize_usage,
 )
 from app.services.categories import ensure_default_categories, validate_category_code
-from app.services.menu_agent import generate_menu_recommendation, resolve_region_label
+from app.services.menu_agent import (
+    generate_menu_recommendation,
+    privacy_safe_region,
+    result_region_label,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +153,8 @@ def _to_response(
         progress_stage=row.progress_stage,
         error_code=row.error_code,
         error_message=row.error_message,
-        resolved_region=parsed.resolved_region,
+        # Phase 257: 좌표를 싣지 않는다(전에 저장된 결과에는 좌표가 붙어 있을 수 있다)
+        resolved_region=privacy_safe_region(parsed.resolved_region),
         fridge_only=parsed.fridge_only,
         selected_item_ids=parsed.selected_item_ids,
         selected_item_names=parsed.selected_item_names,
@@ -299,7 +304,8 @@ def _run_menu_recommendation_job(
             detail={
                 "model_name": model_name,
                 "menu_titles": [m.title for m in output.menus],
-                "resolved_region": output.resolved_region,
+                # Phase 257: 활동 기록에도 좌표 없는 지역 이름만
+                "resolved_region": privacy_safe_region(output.resolved_region),
                 "fridge_only": output.fridge_only,
                 "selected_item_count": len(output.selected_item_ids),
                 "provider_preference": payload.provider_preference,
@@ -468,7 +474,8 @@ def create_menu_recommendation(
 
         requester = db.get(User, membership.user_id)
         requester_nickname = requester.nickname if requester is not None else None
-        resolved_region = resolve_region_label(household, payload)
+        # Phase 257: 진행 중 자리 결과에도 좌표 없는 지역 이름만 저장한다
+        resolved_region = result_region_label(household, payload)
         empty_output = MenuRecommendationAgentOutput(
             resolved_region=resolved_region,
             fridge_only=payload.fridge_only,
@@ -557,7 +564,8 @@ def create_menu_recommendation(
             detail={
                 "model_name": model_name,
                 "menu_titles": [m.title for m in output.menus],
-                "resolved_region": output.resolved_region,
+                # Phase 257: 활동 기록에도 좌표 없는 지역 이름만
+                "resolved_region": privacy_safe_region(output.resolved_region),
                 "fridge_only": output.fridge_only,
                 "selected_item_count": len(output.selected_item_ids),
                 "provider_preference": payload.provider_preference,

@@ -587,6 +587,16 @@ pub struct AiUsageContext {
     pub worker_route: Option<serde_json::Value>,
     /// Phase 242: 실행 요약(단계·수치·코드만). 복사본을 밖에 두면 작업이 끊겨도 그때까지의 값을 저장할 수 있다.
     pub trace: crate::ai::trace::RunTrace,
+    /// Phase 257: 이 요청의 응답 형식(메뉴 맨 앞에 `catalog_title` 을 넣은 것). 합성·수리 호출이 같은 것을
+    /// 쓴다. `None` 이면 고정 형식(후보 3개 미만·워커 경로).
+    pub catalog_schemas: Option<Arc<crate::ai::llm::CatalogSchemas>>,
+    /// Phase 257: 이 요청에서 제공자가 그 응답 형식을 거절해 고정 형식으로 다시 불렀는지(그 형식의 호출이
+    /// 시간 초과로 끝난 경우도 같다 — 다시 부르지는 않는다). 그 뒤의 호출(다른
+    /// 모델·수리)은 모두 고정 형식을 쓴다(`catalog_schemas` 도 비운다).
+    pub catalog_schema_fallback: bool,
+    /// Phase 257: 마지막으로 성공한 합성·수리 호출이 `catalog_title` 칸이 있는 형식이었는지. 아니면 결과의 그
+    /// 칸을 보지 않는다(Phase 256 과 같은 결과).
+    pub catalog_choice_in_output: bool,
     /// Phase 56: 아직 해제되지 않은 예약. 작업이 제한 시간으로 중단되면 이 목록을 정산한다.
     held: std::sync::Mutex<Vec<Reservation>>,
 }
@@ -652,6 +662,9 @@ impl AiUsageContext {
             openai_insufficient_quota: false,
             worker_route: None,
             trace: crate::ai::trace::RunTrace::new(),
+            catalog_schemas: None,
+            catalog_schema_fallback: false,
+            catalog_choice_in_output: false,
             held: std::sync::Mutex::new(Vec::new()),
         }
     }

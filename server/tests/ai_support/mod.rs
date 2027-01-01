@@ -50,6 +50,8 @@ pub struct FakeOpenAi {
     pub deadlines: Mutex<Vec<Option<tokio::time::Instant>>>,
     /// Phase 112: `false` 면 실패한 호출은 사용량을 보고하지 않음 (기본 `true`)
     pub usage_on_error: Mutex<bool>,
+    /// Phase 257: 호출마다 받은 응답 형식(요청마다 만든 것이 없으면 `None` = 고정 형식)
+    pub formats: Mutex<Vec<Option<Value>>>,
 }
 
 impl FakeOpenAi {
@@ -69,6 +71,7 @@ impl FakeOpenAi {
             gate: Mutex::new(None),
             deadlines: Mutex::new(vec![]),
             usage_on_error: Mutex::new(true),
+            formats: Mutex::new(vec![]),
         }
     }
 
@@ -136,6 +139,21 @@ impl OpenAiChat for FakeOpenAi {
         self.deadlines.lock().unwrap().push(deadline);
         self.invoke_structured(settings, model, system, user).await
     }
+
+    // Phase 257: 받은 응답 형식을 적어 둔다
+    async fn invoke_structured_with(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+        deadline: Option<tokio::time::Instant>,
+        response_format: Option<&Value>,
+    ) -> OpenAiOutcome {
+        self.formats.lock().unwrap().push(response_format.cloned());
+        self.invoke_structured_by(settings, model, system, user, deadline)
+            .await
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -149,6 +167,8 @@ pub struct GeminiCall {
     pub schema: bool,
     /// Phase 112: 받은 전체 마감
     pub deadline: Option<tokio::time::Instant>,
+    /// Phase 257: 받은 응답 형식(`responseSchema`)
+    pub schema_value: Option<Value>,
 }
 
 pub struct FakeGemini {
@@ -190,6 +210,7 @@ impl GeminiApi for FakeGemini {
             search: req.use_search,
             schema: req.response_schema.is_some(),
             deadline: req.deadline,
+            schema_value: req.response_schema.cloned(),
         });
         let text = if req.response_schema.is_some() {
             if let Some(e) = self.synthesis_error.lock().unwrap().clone() {

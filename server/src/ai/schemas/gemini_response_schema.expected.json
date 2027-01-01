@@ -1,24 +1,6 @@
 {
- "description": "Structured output returned by the DeepAgents/LangGraph synthesis stage.\n\nPhase 23 요청 컨텍스트 필드(`fridge_only`, `selected_item_*`, `fallback_notice`)는\n`verify_and_match_output`에서 결정론적으로 확정되며, 기존 `result_json`에 하위 호환으로\n저장됩니다(과거 레코드는 기본값으로 역직렬화).",
+ "description": "냉장고 재료로 만드는 오늘의 메뉴 추천 결과입니다.",
  "properties": {
-  "resolved_region": {
-   "type": "STRING"
-  },
-  "fridge_only": {
-   "type": "BOOLEAN"
-  },
-  "selected_item_ids": {
-   "items": {
-    "type": "INTEGER"
-   },
-   "type": "ARRAY"
-  },
-  "selected_item_names": {
-   "items": {
-    "type": "STRING"
-   },
-   "type": "ARRAY"
-  },
   "fallback_notice": {
    "type": "STRING",
    "nullable": true
@@ -59,12 +41,6 @@
      "youtube_title": {
       "type": "STRING",
       "nullable": true
-     },
-     "used_expiring_items": {
-      "items": {
-       "type": "STRING"
-      },
-      "type": "ARRAY"
      },
      "used_selected_items": {
       "items": {

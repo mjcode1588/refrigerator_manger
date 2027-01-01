@@ -476,6 +476,22 @@ pub struct RecommendedMenu {
     /// `면`·`밥`·`전`·`샐러드`·`기타`). LLM 스키마에는 없고 검증을 거친 결과에만 채운다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dish_type: Option<String>,
+    /// Phase 257: 모델이 '실제 요리 후보' 가운데 고른 이름(요청마다 만드는 응답 형식의 enum 칸).
+    /// [`crate::ai::dish_catalog::apply_catalog_choice`] 가 제목에 반영한 뒤 비운다. 저장·응답에는 싣지
+    /// 않는다(직렬화하지 않음).
+    #[serde(skip)]
+    pub catalog_title: Option<String>,
+}
+
+/// Phase 257: `catalog_title` 읽기 — 글이 아니거나 비면 없음(전체 실패 아님), 150자로 자름.
+pub fn clean_catalog_title(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => {
+            let c = s.trim();
+            (!c.is_empty()).then(|| truncate_chars(c, 150))
+        }
+        _ => None,
+    }
 }
 
 /// Phase 150: 저장된 `insufficient` 읽기 — `true` 만 남기고 나머지(거짓·다른 타입)는 없음.
@@ -561,6 +577,7 @@ impl RecommendedMenu {
             expiring_used_count: None,
             reason_line: None,
             dish_type: None,
+            catalog_title: None,
         }
     }
 
@@ -597,6 +614,8 @@ impl RecommendedMenu {
             expiring_used_count: o.opt_int("expiring_used_count", Some(0), None)?,
             reason_line: clean_reason_line(o.get("reason_line")),
             dish_type: clean_dish_type(o.get("dish_type")),
+            // Phase 257: 형식을 지키지 않은 값도 받는다(뒤에서 후보 목록과 맞춰 본다)
+            catalog_title: clean_catalog_title(o.get("catalog_title")),
         })
     }
 }

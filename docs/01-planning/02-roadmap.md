@@ -3060,12 +3060,25 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - 한계: **실제 AI 호출로는 확인하지 못함.** 검색 없이 만든 메뉴에는 유튜브 링크가 붙지 않음(레시피 링크는 검색 링크로 채움).
 - 다음 후보: 출력 형식에 후보 중 하나를 고르는 칸(`catalog_title`, enum)을 넣어 제목을 형식으로 묶기, 서버가 덮어쓰는 칸(`used_expiring_items` 등)을 모델 출력 형식에서 빼기.
 
+### Phase 257: 출력 형식으로 후보 선택을 묶기, 서버가 정하는 칸 제거, 지역 표시에서 좌표 제거 (서버·AI 워커)
+2027-01-01 Phase 256 까지는 "후보에서 고르라"를 말로 지시. 이번에는 모델의 구조화 출력 형식에 선택 칸을 넣음. 머지 전 재검토에서 **개인정보 문제**가 발견돼 함께 고침.
+- [x] **`catalog_title` 선택 칸**: 지시문에 보인 후보가 3개 이상이면, 요청마다 출력 형식의 메뉴 첫 칸으로 `catalog_title`(`enum` = 후보 제목들 + `후보에 없음`)을 넣음. 검증 단계에서 고른 후보가 있으면 `title` 을 그 이름으로 덮어씀. `후보에 없음`·모르는 값·빈 값이면 모델의 제목 그대로 기존 검사(지어낸 이름·목록 대체)로. 이 칸은 저장·응답·워커→서버 전달에 남지 않음.
+  - 적용: 서버 fast 경로(OpenAI·Gemini, 합성·수리), 워커 lite·standard 등급(OpenAI·Gemini). 워커 deep 등급은 형식을 요청마다 바꿀 수 없는 구조라 제외(나머지 검사는 그대로).
+  - 고른 후보 인정 조건: 그 후보의 주재료 중 하나가 그 메뉴의 가진·부족 재료 이름과 맞아야 함(제목만 후보이고 재료는 다른 요리인 경우 방지). 같은 후보를 두 번 고르면 제목이 다른 둘째는 `후보에 없음`으로 취급, 같으면 버림.
+- [x] **안전장치(실제 업체 호출로 확인할 수 없어서)**: 끄는 설정 `AI_CATALOG_CHOICE_ENABLED`(기본 켬, 끄면 Phase 256 과 같음). 업체가 요청을 거부(HTTP 400·422)하면 같은 모델로 기본 형식·규칙 줄 없는 지시문으로 한 번 다시 보내고 그 요청의 나머지 호출도 기본 형식으로. 기본 형식이 통하면 그 업체에는 30분 동안 새 형식을 보내지 않음. 새 형식 호출이 시간 초과되면 그 요청의 나머지는 기본 형식. 실행 기록에 `catalog.schema_fallback`, `catalog.picked`·`not_in_list`.
+- [x] **서버가 정하는 칸을 모델 출력 형식에서 제거**: `used_expiring_items`(임박 재료를 쓰라는 압력이 됨), `resolved_region`, `fridge_only`, `selected_item_ids`, `selected_item_names`. 모두 검증 단계에서 서버가 정함(예전 값이 와도 읽고 덮어씀).
+- [x] **개인정보 — 지역 표시에서 좌표 제거**: 앱이 좌표를 보내면 지역 표시가 `{지역} (GPS 위도, 경도)` 형태였고, 이 값이 워커 경로·stub·처리 중 자리표시 결과에 **이전부터** 그대로 저장돼 추천 결과·응답·가구 활동 기록에 들어갔음(같은 가구 구성원에게 보임). fast 경로는 모델이 좌표 없는 이름을 돌려줘 해당 없었으나 이번 변경으로 같은 문제가 될 뻔함. 모든 경로에서 결과·응답·활동 기록·워커 요청에 좌표 없는 지역 이름만 쓰도록 고침(좌표만 있으면 `대한민국`). 예전 기록은 응답을 만들 때 좌표를 떼어 돌려줌.
+  - 남음: 예전 `result_json`·활동 기록 행에는 좌표 글자가 DB 에 남아 있음(응답에서는 떼어 냄). `request_context_json` 은 요청 원문(좌표 포함)을 DB 에만 보관(응답에 없음). 정리 여부는 운영자 결정.
+- [x] **테스트**: 공통 표 `server/tests/fixtures/phase257_cases.json`(요청별 형식 전문, 선택 적용 15건, 지시문 30건). 서버 SQLite 790·PostgreSQL 790(43개 추가)·clippy(1.101 포함), 워커 `pytest` 889개(62개 추가)·`ruff`. 좌표가 결과·응답·활동 기록·실행 기록·지시문·워커 요청 어디에도 없음을 세 경로 × 세 위치 경우로 확인.
+- 한계: **OpenAI·Gemini 가 새 형식을 받아들이는지 실제 호출로 확인하지 못함**(형식 규칙 점검으로는 위반 없음). 거부되면 안전장치로 Phase 256 동작. 요청마다 형식이 달라 OpenAI 의 첫 처리가 느려질 수 있음 — 배포 후 실행 기록의 시간과 `schema_fallback` 확인.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 257 구현** — 출력 형식에 후보 선택 칸(`catalog_title`)과 거부·시간 초과 안전장치, 서버가 정하는 칸 제거, 추천 결과·활동 기록의 지역 표시에서 GPS 좌표 제거(개인정보). (`server/src/ai/llm.rs`, `agent.rs`, `dish_catalog.rs`, `routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `dish_catalog.py`, `server/compose.prod.yml`)
 - **2027-01-01**: **Phase 256 구현** — AI 메뉴 추천 지시문을 다시 짬: 구역 순서(재고 → 검색 참고 → 실제 요리 후보 → 할 일 → 규칙), 후보 기준 웹검색, 예시 이름·반복·낡은 줄 제거, 다시 생성 안내, 제목 표기 맞춤·재고 보정. (`server/src/ai/agent.rs`, `dish_catalog.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `dish_catalog.py`)
 - **2027-01-01**: **Phase 255 구현** — 냉장고 필터·검색이 바뀌면 목록 맨 위로, 장보기 추가 후 스크롤이 사용자 조작을 방해하지 않게, 낮은 화면에서는 고정 해제, 탭 복귀 때 키보드가 뜨지 않게. (`InventoryScreen.kt`, `ShoppingListScreen.kt`, `AddItemScreen.kt`, `Phase255Policies.kt`)
 - **2026-12-31**: **Phase 254 구현** — 냉장고 화면의 제목·검색 줄과 위치 칩을 목록 밖에 고정, 검색 초점·뒤로 가기, 계속 입력 뒤 품목명 칸으로, 조건 창·수정 창의 주요 버튼 고정. (`InventoryScreen.kt`, `AddItemScreen.kt`, `TodayMenuScreen.kt`, `ItemEditSheet.kt`, `Phase254Policies.kt`)

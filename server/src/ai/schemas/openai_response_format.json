@@ -320,13 +320,6 @@
        ],
        "title": "Youtube Title"
       },
-      "used_expiring_items": {
-       "items": {
-        "type": "string"
-       },
-       "title": "Used Expiring Items",
-       "type": "array"
-      },
       "used_selected_items": {
        "items": {
         "type": "string"
@@ -390,7 +383,6 @@
       "youtube_url",
       "youtube_video_id",
       "youtube_title",
-      "used_expiring_items",
       "used_selected_items",
       "pantry_seasonings",
       "available_ingredients",
@@ -403,33 +395,8 @@
      "additionalProperties": false
     }
    },
-   "description": "Structured output returned by the DeepAgents/LangGraph synthesis stage.\n\nPhase 23 요청 컨텍스트 필드(`fridge_only`, `selected_item_*`, `fallback_notice`)는\n`verify_and_match_output`에서 결정론적으로 확정되며, 기존 `result_json`에 하위 호환으로\n저장됩니다(과거 레코드는 기본값으로 역직렬화).",
+   "description": "냉장고 재료로 만드는 오늘의 메뉴 추천 결과입니다.",
    "properties": {
-    "resolved_region": {
-     "default": "대한민국",
-     "maxLength": 120,
-     "title": "Resolved Region",
-     "type": "string"
-    },
-    "fridge_only": {
-     "default": false,
-     "title": "Fridge Only",
-     "type": "boolean"
-    },
-    "selected_item_ids": {
-     "items": {
-      "type": "integer"
-     },
-     "title": "Selected Item Ids",
-     "type": "array"
-    },
-    "selected_item_names": {
-     "items": {
-      "type": "string"
-     },
-     "title": "Selected Item Names",
-     "type": "array"
-    },
     "fallback_notice": {
      "anyOf": [
       {
@@ -454,10 +421,6 @@
    "type": "object",
    "additionalProperties": false,
    "required": [
-    "resolved_region",
-    "fridge_only",
-    "selected_item_ids",
-    "selected_item_names",
     "fallback_notice",
     "menus"
    ]

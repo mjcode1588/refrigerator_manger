@@ -14,6 +14,9 @@ use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use tokio::time::Instant;
 
+use crate::ai::dish_catalog::{
+    CATALOG_NOT_IN_LIST, CATALOG_TITLE_DESCRIPTION, CATALOG_TITLE_FIELD,
+};
 use crate::ai::schema::{AgentOutput, truncate_chars};
 use crate::config::Settings;
 
@@ -170,6 +173,22 @@ pub trait OpenAiChat: Send + Sync {
         let _ = deadline;
         self.invoke_structured(settings, model, system, user).await
     }
+
+    /// Phase 257: 요청마다 만든 응답 형식(`response_format` — [`openai_response_format_for`])으로 호출한다.
+    /// `None` 이면 고정 형식([`OPENAI_RESPONSE_FORMAT`]). 기본 구현은 형식을 무시한다(테스트용 가짜 구현).
+    async fn invoke_structured_with(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+        deadline: Option<Instant>,
+        response_format: Option<&Value>,
+    ) -> OpenAiOutcome {
+        let _ = response_format;
+        self.invoke_structured_by(settings, model, system, user, deadline)
+            .await
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +234,61 @@ pub static OPENAI_RESPONSE_FORMAT: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("schemas/openai_response_format.json"))
         .expect("openai response format")
 });
+
+/// Phase 257 (워커 `dish_catalog.inject_catalog_title`): JSON 스키마(`$defs.RecommendedMenu` 가 있는 Pydantic
+/// 스키마 또는 OpenAI strict 스키마)의 메뉴 맨 앞에 필수 칸 `catalog_title`(enum: 후보 제목 + `후보에 없음`)을
+/// 넣는다. 다른 키(`additionalProperties` 등)는 건드리지 않는다 — strict 형식의 규칙(모든 칸 필수,
+/// `additionalProperties: false`)이 그대로 지켜진다. `titles` 가 비었거나 메뉴 정의가 없으면 아무것도 하지 않는다.
+pub fn inject_catalog_title(schema: &mut Value, titles: &[&str]) {
+    if titles.is_empty() {
+        return;
+    }
+    let Some(menu) = schema
+        .pointer_mut("/$defs/RecommendedMenu")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let mut choices: Vec<&str> = titles.to_vec();
+    choices.push(CATALOG_NOT_IN_LIST);
+    let mut properties = Map::new();
+    properties.insert(
+        CATALOG_TITLE_FIELD.into(),
+        json!({
+            "description": CATALOG_TITLE_DESCRIPTION,
+            "enum": choices,
+            "title": "Catalog Title",
+            "type": "string",
+        }),
+    );
+    if let Some(Value::Object(old)) = menu.get("properties") {
+        for (k, v) in old {
+            if k != CATALOG_TITLE_FIELD {
+                properties.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    menu.insert("properties".into(), Value::Object(properties));
+    let mut required = vec![json!(CATALOG_TITLE_FIELD)];
+    if let Some(Value::Array(old)) = menu.get("required") {
+        required.extend(
+            old.iter()
+                .filter(|k| k.as_str() != Some(CATALOG_TITLE_FIELD))
+                .cloned(),
+        );
+    }
+    menu.insert("required".into(), Value::Array(required));
+}
+
+/// Phase 257 (워커 `menu_agent.openai_response_format_for`): 이 요청의 OpenAI 응답 형식. 후보 제목이 있으면
+/// 메뉴 맨 앞에 `catalog_title` 을 넣고, 없으면 고정 형식 그대로다.
+pub fn openai_response_format_for(titles: &[&str]) -> Value {
+    let mut format = OPENAI_RESPONSE_FORMAT.clone();
+    if let Some(schema) = format.pointer_mut("/json_schema/schema") {
+        inject_catalog_title(schema, titles);
+    }
+    format
+}
 
 pub struct HttpOpenAi {
     pub http: reqwest::Client,
@@ -268,6 +342,17 @@ fn is_retryable_status(s: u16) -> bool {
 
 impl HttpOpenAi {
     pub fn build_body(settings: &Settings, model: &str, system: &str, user: &str) -> Value {
+        Self::build_body_with(settings, model, system, user, None)
+    }
+
+    /// Phase 257: `response_format` 이 있으면 고정 형식 대신 그 형식(요청마다 만든 것)을 싣는다.
+    pub fn build_body_with(
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+        response_format: Option<&Value>,
+    ) -> Value {
         json!({
             "model": model,
             "stream": false,
@@ -276,7 +361,7 @@ impl HttpOpenAi {
                 {"content": user, "role": "user"},
             ],
             "max_completion_tokens": settings.ai_max_output_tokens_per_call,
-            "response_format": *OPENAI_RESPONSE_FORMAT,
+            "response_format": response_format.unwrap_or(&OPENAI_RESPONSE_FORMAT),
         })
     }
 
@@ -412,12 +497,26 @@ impl OpenAiChat for HttpOpenAi {
         user: &str,
         deadline: Option<Instant>,
     ) -> OpenAiOutcome {
+        self.invoke_structured_with(settings, model, system, user, deadline, None)
+            .await
+    }
+
+    async fn invoke_structured_with(
+        &self,
+        settings: &Settings,
+        model: &str,
+        system: &str,
+        user: &str,
+        deadline: Option<Instant>,
+        response_format: Option<&Value>,
+    ) -> OpenAiOutcome {
         let fail = |e: LlmError| OpenAiOutcome {
             usage: None,
             result: Err(e),
         };
         let configured = Duration::from_secs(settings.ai_menu_timeout_seconds.clamp(15, 45));
-        let body = Self::build_body(settings, model, system, user);
+        // Phase 257: 요청마다 만든 응답 형식이 있으면 그것으로 보낸다
+        let body = Self::build_body_with(settings, model, system, user, response_format);
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -613,6 +712,155 @@ pub static MENU_OUTPUT_PYDANTIC_SCHEMA: LazyLock<Value> = LazyLock::new(|| {
 /// `to_gemini_schema(MenuRecommendationAgentOutput)`
 pub static MENU_OUTPUT_GEMINI_SCHEMA: LazyLock<Value> =
     LazyLock::new(|| to_gemini_schema(&MENU_OUTPUT_PYDANTIC_SCHEMA));
+
+/// Phase 257 (워커 `menu_agent.gemini_response_schema_for`): 이 요청의 Gemini `responseSchema`. 후보 제목이
+/// 있으면 Pydantic 스키마의 메뉴 맨 앞에 `catalog_title` 을 넣은 뒤 같은 변환([`to_gemini_schema`])을 거친다
+/// (`enum`·`description`·`required` 는 변환에서 남고 `title` 은 빠진다). 없으면 고정 형식 그대로다.
+pub fn gemini_response_schema_for(titles: &[&str]) -> Value {
+    if titles.is_empty() {
+        return MENU_OUTPUT_GEMINI_SCHEMA.clone();
+    }
+    let mut raw = MENU_OUTPUT_PYDANTIC_SCHEMA.clone();
+    inject_catalog_title(&mut raw, titles);
+    let mut schema = to_gemini_schema(&raw);
+    // Phase 257: 메뉴 하나의 칸 순서를 적는다(`propertyOrdering` — Gemini REST `Schema` 의 문서에 있는 칸).
+    // 예전 모델은 칸을 글자 순서로 내기도 해서, 적지 않으면 `catalog_title`(고르기)이 제목·재료보다 뒤에
+    // 나올 수 있다. 요청별 형식에만 넣는다(고정 형식은 그대로). 제공자가 이 칸을 거절하면(HTTP 400)
+    // 고정 형식으로 다시 부르는 안전망이 받는다.
+    if let Some(menu) = schema
+        .pointer_mut("/properties/menus/items")
+        .and_then(Value::as_object_mut)
+    {
+        let order: Vec<Value> = menu
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|p| p.keys().map(|k| json!(k)).collect())
+            .unwrap_or_default();
+        menu.insert(GEMINI_PROPERTY_ORDERING.into(), Value::Array(order));
+    }
+    schema
+}
+
+/// Phase 257: Gemini `Schema.propertyOrdering`(응답에서 칸이 나오는 순서).
+pub const GEMINI_PROPERTY_ORDERING: &str = "propertyOrdering";
+
+/// Phase 257: 한 요청의 응답 형식 묶음(합성·수리 호출이 같은 것을 쓴다).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CatalogSchemas {
+    pub openai: Value,
+    pub gemini: Value,
+}
+
+impl CatalogSchemas {
+    /// 후보 제목이 비면 `None`(고정 형식을 쓴다).
+    pub fn for_titles(titles: &[&str]) -> Option<Self> {
+        (!titles.is_empty()).then(|| CatalogSchemas {
+            openai: openai_response_format_for(titles),
+            gemini: gemini_response_schema_for(titles),
+        })
+    }
+}
+
+/// Phase 257: 요청마다 만든 응답 형식(`catalog_title`)을 제공자가 거절했을 때 기억하는 시간. 이 시간 동안 그
+/// 제공자에는 고정 형식만 보낸다.
+pub const CATALOG_SCHEMA_REJECT_WINDOW: Duration = Duration::from_secs(30 * 60);
+/// Phase 257: [`CatalogSchemaGuard`] 의 제공자 이름.
+pub const SCHEMA_PROVIDER_OPENAI: &str = "openai";
+pub const SCHEMA_PROVIDER_GEMINI: &str = "gemini";
+
+/// Phase 257: 제공자가 **요청 자체를** 거절한 오류면 그 HTTP 상태(형식 문제일 수 있는 것) — `400`(OpenAI
+/// `invalid_request_error`, Gemini `INVALID_ARGUMENT`)과 `422` 뿐이다. 그 밖의 4xx(`404` 없어진 모델·`409`·
+/// `413` 등)·인증(`401`·`403`)·시간 초과(`408`)·한도(`429`)·5xx·네트워크 오류·마감으로 보내지 않은 호출·2xx
+/// 뒤의 실패는 해당하지 않는다(기존 처리 그대로).
+pub fn schema_rejection_status(e: &LlmError) -> Option<u16> {
+    e.status_code
+        .filter(|s| SCHEMA_REJECTION_STATUSES.contains(s))
+}
+
+/// Phase 257: 응답 형식 거절로 보는 HTTP 상태(워커 `menu_agent.SCHEMA_REJECTION_STATUSES` 와 같은 값).
+pub const SCHEMA_REJECTION_STATUSES: [u16; 2] = [400, 422];
+
+/// Phase 257 (워커 `menu_agent.is_provider_call_timeout`): 제공자 호출 하나가 제한 시간 안에 끝나지 않은
+/// 오류인지 — OpenAI 요청 시간 초과, Gemini 읽기 시간 초과. 작업 전체 마감이 가까워 보내지 않은 호출
+/// ([`LlmError::is_deadline_skipped`])·연결 오류·HTTP 오류는 아니다. 요청마다 만든 응답 형식은 제공자가 처음
+/// 보는 형식이라 준비(문법 컴파일)가 느릴 수 있으므로, 그 형식으로 부른 호출이 시간 초과로 끝나면 이 요청의
+/// 남은 호출은 고정 형식을 쓴다.
+pub fn is_provider_call_timeout(e: &LlmError) -> bool {
+    if e.is_deadline_skipped() {
+        return false;
+    }
+    match e.type_name.as_str() {
+        "OpenAITimeoutError" => true,
+        "GeminiError" => e.message.contains("(ReadTimeout)"),
+        _ => false,
+    }
+}
+
+/// Phase 257: 고정 형식으로 다시 부른 결과가 "형식이 문제였다"를 확인해 주는지 — 성공했거나 2xx 응답을 받은
+/// 뒤의 실패(형식 검증 실패·거절·빈 본문)면 요청은 받아들여진 것이다. 같은 4xx·시간 초과·5xx 면 알 수 없다.
+pub fn static_retry_confirms_schema_rejection<T>(result: &Result<T, LlmError>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(e) => e.after_response() || e.structured_raw.is_some(),
+    }
+}
+
+type GuardClock = Box<dyn Fn() -> std::time::Instant + Send + Sync>;
+
+/// Phase 257: 요청마다 만든 응답 형식을 거절한 제공자를 프로세스 안에서 기억한다([`crate::ai::AiServices`] 에
+/// 하나 — 요청 사이에 공유). 거절이 확인되면 [`CATALOG_SCHEMA_REJECT_WINDOW`] 동안 그 제공자에는 고정 형식만
+/// 보낸다. 시각만 담는다(사용자 글·형식 내용 없음). 시계는 테스트에서 바꿀 수 있다.
+pub struct CatalogSchemaGuard {
+    clock: GuardClock,
+    rejected_at: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+}
+
+impl Default for CatalogSchemaGuard {
+    fn default() -> Self {
+        Self::with_clock(std::time::Instant::now)
+    }
+}
+
+impl CatalogSchemaGuard {
+    pub fn with_clock(clock: impl Fn() -> std::time::Instant + Send + Sync + 'static) -> Self {
+        CatalogSchemaGuard {
+            clock: Box::new(clock),
+            rejected_at: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// 이 제공자에 지금은 고정 형식만 보내야 하는지(거절을 기억한 시간 안).
+    pub fn suppressed(&self, provider: &str) -> bool {
+        let now = (self.clock)();
+        let mut map = self.rejected_at.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(provider) {
+            Some(at) if now.saturating_duration_since(*at) < CATALOG_SCHEMA_REJECT_WINDOW => true,
+            Some(_) => {
+                map.remove(provider);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// 거절을 기억한다. 새로 기억하기 시작했으면 `true`(이미 기억하는 중이면 시각을 바꾸지 않고 `false`).
+    /// 시작할 때 경고 한 줄을 남긴다(제공자·HTTP 상태만).
+    pub fn note_rejected(&self, provider: &str, status: u16) -> bool {
+        if self.suppressed(provider) {
+            return false;
+        }
+        let now = (self.clock)();
+        self.rejected_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(provider.to_string(), now);
+        tracing::warn!(
+            "catalog_title response schema rejected by {provider} (HTTP {status}); using the static schema for this provider for {} minutes",
+            CATALOG_SCHEMA_REJECT_WINDOW.as_secs() / 60
+        );
+        true
+    }
+}
 
 fn extract_text(payload: &Value) -> String {
     let mut texts: Vec<String> = Vec::new();

@@ -506,6 +506,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | **Phase 257** — `AI_CATALOG_CHOICE_ENABLED`(기본 true): 추천 출력 형식의 후보 선택 칸. 업체가 형식을 거부하면 자동으로 기본 형식으로 돌아가지만, 추천이 느려지거나 실패가 늘면 false 로 끔(api·ai-worker 모두 읽음, 워커 환경 변수 42개) | `server/.env.example`, `server/compose.prod.yml` |
 | 2026-12-31 | **Phase 252** — 6.16 에 `--summary`(최근 추천 요약: 목록 요리 비율, 목록 대체·다시 생성 횟수) | `scripts/fetch_menu_traces.py` |
 | 2026-12-26 | **Phase 245** — `AI_PRICE_SEARCH_RESERVE`(기본 8, 0 이면 끔): 오늘 남은 웹검색 횟수가 이보다 적으면 가격 검색을 건너뛰고 레시피 검색에 남김 | `server/src/ai/agent.rs`, `server/.env.example` |
 | 2026-12-26 | **Phase 244** — 6.16 AI 추천 실행 기록 보기(`scripts/fetch_menu_traces.py`) | `scripts/fetch_menu_traces.py` |

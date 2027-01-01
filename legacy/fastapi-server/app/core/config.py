@@ -136,6 +136,9 @@ class Settings(BaseSettings):
     # Phase 148: 워커 LangGraph 결정 노드 — rules(기본, 비용 0) |
     # model(규칙 결과가 애매할 때만 가장 싼 버킷 모델에 짧게 물음)
     ai_decision_mode: str = "rules"
+    # Phase 257: 응답 형식에 `catalog_title`(후보 가운데 하나를 고르는 칸)을 넣을지. 끄면 그 칸도
+    # 프롬프트의 그 규칙 한 줄도 없다(Phase 256 과 같다). 제공자가 형식을 거절할 때 끄는 스위치.
+    ai_catalog_choice_enabled: bool = True
 
     # Phase 26: Rust 서버 → Python AI 워커(app.worker) 공유 비밀 (X-Worker-Token)
     py_ai_worker_token: str = ""

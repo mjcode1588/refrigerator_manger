@@ -240,6 +240,17 @@ class MenuGraphState(TypedDict, total=False):
     catalog_fallback: int
     # Phase 252: 대신 만든 사유 코드(`all_unreal`·`no_menu`, 대신 만들지 않았으면 None)
     catalog_fallback_reason: str | None
+    # Phase 257: 응답 형식의 `catalog_title` 로 (후보에서 고른 메뉴 수, 후보 밖 메뉴 수) — 그 칸을
+    # 요구한 실행에서만 세고(`catalog_choice`), 다시 생성한 차례까지 더한다
+    catalog_choice: bool
+    # Phase 257: 이번 차례(마지막 생성)의 호출이 그 칸이 있는 형식이었는지 — 차례마다 새로 적는다
+    # (`catalog_choice` 는 한 번이라도 그랬으면 True 로 남아 실행 요약의 키를 만든다)
+    catalog_choice_now: bool
+    catalog_picked: int
+    catalog_not_in_list: int
+    # Phase 257: 제공자가 요청마다 만든 응답 형식을 거절했거나(HTTP 400·422) 그 형식의 호출이 시간
+    # 초과로 끝나, 남은 호출을 고정 형식으로 부른 실행
+    catalog_schema_fallback: bool
     # Phase 164: 최근 60일 `별로예요` 메뉴, 최근 180일 `좋아요` 메뉴 종류 수 (워커 요청)
     disliked_menus: list[str]
     liked_dish_types: dict[str, int]
@@ -1401,6 +1412,12 @@ def state_research_from_candidates(
     return menu_agent.research_uses_candidates([str(c["title"]) for c in candidates])
 
 
+def state_catalog_choice_titles(state: Mapping[str, Any]) -> list[str]:
+    """Phase 257: 이 실행의 응답 형식 `catalog_title` 에 넣을 후보 제목 — 프롬프트 후보 구역에
+    실제로 실린 후보(`dish_catalog.catalog_choice_titles`: 3개 미만이면 빈 목록)."""
+    return dish_catalog.catalog_choice_titles(list(state.get("dish_candidates") or []))
+
+
 def state_urgency(state: Mapping[str, Any]) -> bool:
     """Phase 256: 임박·개봉 규칙·설명·표시를 프롬프트에 싣는지(`prioritize_expiring`, 기본 True)."""
     return bool((state.get("request_context") or {}).get("prioritize_expiring", True))
@@ -1413,6 +1430,7 @@ def state_prompt_rules(
     staples_text: str | None = None,
     search_tools: bool = False,
     research_from_candidates: bool | None = None,
+    catalog_choice: bool = False,
 ) -> str:
     """Phase 256: 그래프 상태로 규칙 줄을 만든다(`menu_agent._phase23_prompt_rules`) — 후보가
     있는지, 프롬프트 재고에 `as_is` 재료가 있는지, 스타일·조리 시간·인분, 피할 메뉴·못 먹는 재료,
@@ -1436,6 +1454,8 @@ def state_prompt_rules(
         research_from_candidates=state_research_from_candidates(state, research_from_candidates),
         max_cook_minutes=menu_agent.prompt_max_cook_minutes(ctx),
         search_tools=search_tools,
+        # Phase 257: 응답 형식에 `catalog_title` 칸을 넣은 호출에서만 그 규칙 한 줄
+        catalog_choice=catalog_choice,
     )
 
 
@@ -1449,6 +1469,7 @@ def build_generate_prompt(
     research: str | None = None,
     staples_text: str | None = None,
     research_from_candidates: bool | None = None,
+    catalog_choice: bool = False,
 ) -> str:
     """`defer_prices` (Phase 148): price research runs later only for the final menus' missing
     ingredients (`price_lookup`), so the model leaves price options empty.
@@ -1488,6 +1509,7 @@ def build_generate_prompt(
             # deep 등급(총괄 에이전트)이다 — 링크 기준이 "검색으로 실제 확인한 URL"
             search_tools=web_search and not research,
             research_from_candidates=research_from_candidates,
+            catalog_choice=catalog_choice,
         )
     else:
         all_rules = rules_text
@@ -2565,7 +2587,10 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
     되살린 수)가 생긴다.
     Phase 251: 모두 걸려 실제 요리 목록의 후보로 대신 만든 실행에만 fallback.catalog_fallback
     (true)이 생긴다.
-    Phase 252: 그 실행에 fallback.catalog_fallback_reason(`all_unreal`·`no_menu`)도 생긴다."""
+    Phase 252: 그 실행에 fallback.catalog_fallback_reason(`all_unreal`·`no_menu`)도 생긴다.
+    Phase 257: 응답 형식에 `catalog_title` 칸을 넣은 실행에만 catalog.picked(제목을 그 칸의 후보로
+    정한 메뉴 수)·catalog.not_in_list(`후보에 없음`이거나 값이 없던·목록에 없던 메뉴 수)가 생긴다
+    (다시 생성한 차례까지 더한 수)."""
     meta = state.get("trace_meta") or {}
     nodes = [
         {"node": str(n.get("node"))[:40], "ms": _trace_int(n.get("ms"))}
@@ -2635,6 +2660,13 @@ def build_trace(state: Mapping[str, Any]) -> dict[str, Any]:
         "in_catalog": in_catalog,
         "off_catalog": len(kept_menus) - in_catalog,
     }
+    # Phase 257: 선택 키 — 응답 형식에 `catalog_title` 칸을 넣은 실행에만 생긴다(수만 적는다)
+    if state.get("catalog_choice"):
+        trace["catalog"]["picked"] = _trace_int(state.get("catalog_picked"))
+        trace["catalog"]["not_in_list"] = _trace_int(state.get("catalog_not_in_list"))
+    # Phase 257: 선택 키 — 제공자가 그 형식을 거절해 고정 형식으로 다시 부른 실행에만 생긴다
+    if state.get("catalog_schema_fallback"):
+        trace["catalog"]["schema_fallback"] = True
     over = _trace_int(meta.get("over"))
     if over:
         trace["nodes_dropped"] = over
@@ -2917,6 +2949,8 @@ def compile_menu_graph(
                 return kept_instead
             return {"raw_output": raw, "generations": generations + 1}
 
+        # Phase 257: 이번 생성 호출이 `catalog_title` 칸을 요구했는지(`build_prompt` 가 적는다)
+        used_choice = [False]
         route = dict(state.get("route") or {})
         if generations > 0:
             target = escalation_target(state)
@@ -2929,9 +2963,13 @@ def compile_menu_graph(
             web_search: bool,
             research: str | None = None,
             research_from_candidates: bool | None = None,
+            catalog_choice: bool = False,
         ) -> str:
             # Phase 256: `research_from_candidates` — 검색 질의를 후보 이름으로 만들었는지
             # (질의를 만든 쪽이 알려 준다. None 이면 같은 후보 이름으로 같은 판단을 한다)
+            # Phase 257: `catalog_choice` — 응답 형식에 `catalog_title` 칸을 넣는 호출인지
+            if catalog_choice:
+                used_choice[0] = True
             return build_generate_prompt(
                 state,
                 rules_text=rules_for(web_search),
@@ -2941,12 +2979,18 @@ def compile_menu_graph(
                 research=research,
                 staples_text=staples_text,
                 research_from_candidates=research_from_candidates,
+                catalog_choice=catalog_choice,
             )
 
         # Phase 256: 검색 질의를 후보 요리 이름으로 만들 수 있게 후보 이름을 함께 넘긴다
         build_prompt.candidate_titles = [  # type: ignore[attr-defined]
             str(c["title"]) for c in state.get("dish_candidates") or []
         ]
+        # Phase 257: 응답 형식의 `catalog_title` 에 넣을 후보(프롬프트에 보인 후보가 3개 이상일
+        # 때만, 아니면 빈 목록). lite·standard 등급의 `generate_for_tier` 가 이 목록으로 요청마다
+        # 응답 형식을 만들고 `build_prompt(..., catalog_choice=True)` 로 규칙 한 줄을 넣는다.
+        # deep 등급(총괄 에이전트)은 응답 형식이 고정이라 쓰지 않는다.
+        build_prompt.catalog_titles = state_catalog_choice_titles(state)  # type: ignore[attr-defined]
 
         try:
             if tier == TIER_DEEP or generate_for_tier is None:
@@ -2957,8 +3001,24 @@ def compile_menu_graph(
             kept_instead = keep_earlier_menus(state, generations, exc)
             if kept_instead is None:
                 raise
+            if getattr(build_prompt, "catalog_schema_fallback", False):  # Phase 257
+                kept_instead["catalog_schema_fallback"] = True
             return kept_instead
-        return {"raw_output": raw, "generations": generations + 1, "route": route}
+        # Phase 257: 결과를 만든 호출이 고정 형식이었으면(제공자가 그 형식을 거절해 다시 불렀거나,
+        # 거절을 기억하는 동안) 이번 차례는 그 칸을 요구하지 않은 것으로 본다
+        if getattr(build_prompt, "catalog_choice_used", None) is False:
+            used_choice[0] = False
+        update: dict[str, Any] = {
+            "raw_output": raw,
+            "generations": generations + 1,
+            "route": route,
+            "catalog_choice": bool(state.get("catalog_choice")) or used_choice[0],
+            # Phase 257: 이번 차례의 결과(`raw_output`)를 만든 호출이 그 칸이 있는 형식이었는지
+            "catalog_choice_now": used_choice[0],
+        }
+        if getattr(build_prompt, "catalog_schema_fallback", False):
+            update["catalog_schema_fallback"] = True
+        return update
 
     def node_verify(state: MenuGraphState) -> dict[str, Any]:
         raw = state.get("raw_output")
@@ -2967,6 +3027,26 @@ def compile_menu_graph(
 
             raise AppError("AI_EMPTY_RESULT", "메뉴 추천 결과를 생성하지 못했습니다.", 502)
         ctx = state["request_context"]
+        # Phase 257: 모델이 고른 `catalog_title` 을 제목에 반영한다(제목 표기 맞춤·실제로 없는 요리
+        # 이름 검사보다 먼저). 그 칸을 요구하지 않은 실행(후보 3개 미만·deep 등급)에서는 값을 보지
+        # 않고 비우기만 한다. 실패해도 추천은 그대로 진행한다(모델의 제목으로).
+        choice_update: dict[str, Any] = {}
+        try:
+            # 이번 차례의 호출이 그 칸이 있는 형식이었을 때만 본다(`catalog_choice_now` — 다시
+            # 생성한 차례가 고정 형식이었으면 그 결과의 메뉴를 후보 밖으로 세지 않는다)
+            titles = (
+                state_catalog_choice_titles(state) if state.get("catalog_choice_now") else []
+            )
+            raw, picked, not_in_list = dish_catalog.apply_catalog_choice(
+                raw, titles, list(state.get("dish_candidates") or [])
+            )
+            choice_update = {
+                "raw_output": raw,
+                "catalog_picked": int(state.get("catalog_picked") or 0) + picked,
+                "catalog_not_in_list": int(state.get("catalog_not_in_list") or 0) + not_in_list,
+            }
+        except Exception as exc:  # noqa: BLE001 - 고르는 칸은 선택 사항
+            logger.warning("catalog choice skipped (%s)", type(exc).__name__)
         candidates = verify_candidates(
             raw,
             state["inventory"],
@@ -2981,6 +3061,7 @@ def compile_menu_graph(
         return {
             "candidates": candidates,
             "fallback_notice": notice if notice is not None else raw.fallback_notice,
+            **choice_update,
         }
 
     def node_policy(state: MenuGraphState) -> dict[str, Any]:
@@ -3137,10 +3218,9 @@ def compile_menu_graph(
         cook_notice = long_cook_notice(int(state.get("cook_dropped") or 0))
         if cook_notice and cook_notice not in notices:
             notices.append(cook_notice)
-        raw = state.get("raw_output")
         output = MenuRecommendationAgentOutput(
-            resolved_region=(raw.resolved_region if raw is not None else None)
-            or state["resolved_region"],
+            # Phase 257: 지역은 요청 값으로 확정한다(모델이 되돌려 쓴 값은 쓰지 않는다)
+            resolved_region=state["resolved_region"],
             fridge_only=bool(ctx.get("fridge_only")),
             selected_item_ids=selected,
             selected_item_names=[by_id[i]["name"] for i in selected],

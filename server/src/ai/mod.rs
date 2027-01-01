@@ -24,7 +24,7 @@ use crate::db::Db;
 use crate::error::AppResult;
 
 use self::agent::StubGenerator;
-use self::llm::{GeminiApi, HttpGemini, HttpOpenAi, OpenAiChat};
+use self::llm::{CatalogSchemaGuard, GeminiApi, HttpGemini, HttpOpenAi, OpenAiChat};
 use self::quota::ReservationRegistry;
 use self::tools::{DaisoApi, HttpDaiso, HttpYoutube, YoutubeApi};
 use self::worker::{HttpPyWorker, PyWorkerApi};
@@ -40,6 +40,8 @@ pub struct AiServices {
     pub py_worker: Arc<dyn PyWorkerApi>,
     /// 프로세스 전역 쿼터 예약 (Python `_RESERVATIONS`).
     pub reservations: Arc<ReservationRegistry>,
+    /// Phase 257: 요청마다 만든 응답 형식(`catalog_title`)을 거절한 제공자 기억(프로세스 전역, 30분).
+    pub catalog_schema_guard: Arc<CatalogSchemaGuard>,
     /// 가구별 추천 생성 직렬화 락 (일일 한도 검사 + RUNNING 기록 원자화).
     household_locks: std::sync::Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     /// 테스트용 stub 출력 교체 (Python `_generate_stub_output` monkeypatch).
@@ -55,6 +57,7 @@ impl AiServices {
             daiso: Arc::new(HttpDaiso::new()),
             py_worker: Arc::new(HttpPyWorker { http: http.clone() }),
             reservations: Arc::new(ReservationRegistry::default()),
+            catalog_schema_guard: Arc::new(CatalogSchemaGuard::default()),
             household_locks: std::sync::Mutex::new(HashMap::new()),
             stub_generator: None,
             settings,
@@ -84,6 +87,12 @@ impl AiServices {
 
     pub fn with_py_worker(mut self, py_worker: Arc<dyn PyWorkerApi>) -> Self {
         self.py_worker = py_worker;
+        self
+    }
+
+    /// Phase 257: 테스트에서 시계를 바꾼 기억 장치를 넣는다.
+    pub fn with_catalog_schema_guard(mut self, guard: Arc<CatalogSchemaGuard>) -> Self {
+        self.catalog_schema_guard = guard;
         self
     }
 

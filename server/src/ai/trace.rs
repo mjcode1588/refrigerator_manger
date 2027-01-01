@@ -155,6 +155,11 @@ struct TraceState {
     catalog_candidates: Option<usize>,
     /// Phase 250: 돌려준 메뉴 가운데 (목록의 요리 수, 목록 밖 요리 수)
     catalog_menus: Option<(usize, usize)>,
+    /// Phase 257: 응답 형식의 `catalog_title` 로 (후보에서 고른 메뉴 수, 후보 밖 메뉴 수) — 그 칸을 요구한
+    /// 실행에서만 있다
+    catalog_choice: Option<(usize, usize)>,
+    /// Phase 257: 제공자가 요청마다 만든 응답 형식을 거절해 고정 형식으로 다시 부른 실행인지
+    catalog_schema_fallback: bool,
 }
 
 /// Phase 242: 추천 한 번의 실행 요약을 모으는 손잡이. 복사본은 같은 상태를 가리킨다 — 작업이 제한 시간으로
@@ -292,6 +297,19 @@ impl RunTrace {
         self.lock().catalog_menus = Some((in_catalog, off_catalog));
     }
 
+    /// Phase 257: 응답 형식에 `catalog_title` 칸을 넣은 실행에서, 제목을 그 칸의 후보로 정한 메뉴 수(`picked`)와
+    /// `후보에 없음`이거나 값이 없던·목록에 없던 메뉴 수(`not_in_list`). 요약의 `catalog` 에 같은 이름의 키가
+    /// 생긴다(워커 요약 `worker.catalog.picked`·`not_in_list` 와 같은 뜻). 수치만 담는다.
+    pub fn set_catalog_choice(&self, picked: usize, not_in_list: usize) {
+        self.lock().catalog_choice = Some((picked, not_in_list));
+    }
+
+    /// Phase 257: 제공자가 `catalog_title` 칸이 있는 응답 형식을 거절해(HTTP 400·422) 고정 형식으로 다시 불렀거나, 그
+    /// 형식의 호출이 시간 초과로 끝나 남은 호출을 고정 형식으로 부른 실행. 요약의 `catalog.schema_fallback`(true)로 남는다 — 일어난 실행에만 있는 선택 키.
+    pub fn set_catalog_schema_fallback(&self) {
+        self.lock().catalog_schema_fallback = true;
+    }
+
     /// LLM 호출 1건(사용량 기록 1건)과 그 호출의 웹 검색 횟수.
     pub fn add_llm_call(&self, search_calls: i64) {
         let mut s = self.lock();
@@ -389,14 +407,24 @@ impl RunTrace {
         }
         // Phase 250: 선택 키(정책 단계까지 간 실행에만 있음)
         if let Some((listed, unlisted)) = s.catalog_menus {
-            o.insert(
-                "catalog".into(),
-                json!({
-                    "candidates": s.catalog_candidates,
-                    "in_catalog": listed,
-                    "off_catalog": unlisted,
-                }),
-            );
+            let mut catalog = json!({
+                "candidates": s.catalog_candidates,
+                "in_catalog": listed,
+                "off_catalog": unlisted,
+            });
+            // Phase 257: 선택 키(응답 형식에 `catalog_title` 칸을 넣은 실행에만 있음)
+            if let Some((picked, not_in_list)) = s.catalog_choice {
+                catalog["picked"] = json!(picked);
+                catalog["not_in_list"] = json!(not_in_list);
+            }
+            // Phase 257: 선택 키(제공자가 그 형식을 거절해 고정 형식으로 다시 부른 실행에만 있음)
+            if s.catalog_schema_fallback {
+                catalog["schema_fallback"] = json!(true);
+            }
+            o.insert("catalog".into(), catalog);
+        } else if s.catalog_schema_fallback {
+            // Phase 257: 정책 단계 전에 끝난 실행(실패 등)에서도 남긴다
+            o.insert("catalog".into(), json!({"schema_fallback": true}));
         }
         if let Some(code) = outcome.error_code {
             o.insert("error_code".into(), json!(sanitize_code(code)));

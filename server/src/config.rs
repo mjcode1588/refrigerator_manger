@@ -255,6 +255,9 @@ settings_struct! {
     gemini_daily_search_limit: i64 = 20i64,
     // Phase 245: 남은 하루 웹검색 횟수가 이 값보다 적으면 fast 경로의 가격 검색을 건너뛴다(0 = 끔)
     ai_price_search_reserve: i64 = 8i64,
+    // Phase 257: 응답 형식에 `catalog_title`(후보 가운데 하나를 고르는 칸)을 넣을지. 끄면 그 칸도 프롬프트의
+    // 그 규칙 한 줄도 없다(Phase 256 과 같다). 제공자가 형식을 거절할 때 끄는 스위치.
+    ai_catalog_choice_enabled: bool = true,
     gemini_quota_reset_timezone: String = "America/Los_Angeles",
     gemini_timeout_seconds: f64 = 20.0f64,
     gemini_thinking_budget: i64 = 0i64,
