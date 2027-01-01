@@ -341,9 +341,9 @@ erDiagram
 - `purchased_by` / `purchased_at`: 누군가 구매 완료 체크 시 구매자 `users.id`와 구매 시각(UTC)을 기록하여 다른 가족이 중복 구매하지 않도록 표시합니다. 구매 취소 시 `NULL`로 초기화됩니다.
 
 ### 4.6 `households` 위치 설정 & `menu_recommendations` (AI 오늘의 메뉴 추천)
-- `households.region_name` (`String(100)`, Nullable): 주변 마트 검색 기본 동네 주소 (예: `"서울 강남구 역삼동"`).
-- `households.preferred_marts` (`String(255)`, Nullable): 쉼표 구분 선호 마트/쇼핑몰 목록 (예: `"이마트,홈플러스,쿠팡"`).
-- `menu_recommendations`: `id`, `household_id`(FK), `requested_by`(FK), `request_context_json`(`Text`), `result_json`(`Text`), `model_name`(`String(64)`), `created_at`(`TIMESTAMPTZ`) 저장.
+- `households.region_name` (`String(100)`, Nullable): **쓰지 않음(Phase 261–264).** 예전에는 주변 마트 검색 기본 동네 주소를 저장했습니다. 열은 남아 있지만 서버가 읽지도 쓰지도 않고 값은 항상 `NULL`입니다(저장돼 있던 값은 정리 명령 `scrub-location-data`가 `NULL`로 바꿈, API 응답은 항상 `null`).
+- `households.preferred_marts` (`String(255)`, Nullable): **쓰지 않음(Phase 261–264).** 예전에는 쉼표 구분 선호 마트/쇼핑몰 목록을 저장했습니다. 위와 같이 항상 `NULL`입니다. 두 열을 지우는 마이그레이션은 없습니다(구조 변경 없음).
+- `menu_recommendations`: `id`, `household_id`(FK), `requested_by`(FK), `request_context_json`(`Text`), `result_json`(`Text`), `model_name`(`String(64)`), `created_at`(`TIMESTAMPTZ`) 저장. `request_context_json`의 `latitude`·`longitude`·`region_override`는 키만 남고 값은 `null`, `result_json`의 `resolved_region`은 항상 `대한민국`, 가격 후보 칸은 `[]`·예상 비용 칸은 `null`입니다(Phase 258–264, 예전 행은 같은 정리 명령이 맞춤).
 
 ### 4.6.1 `household_menu_preferences` / `menu_cooked_events` (못 먹는 재료·요리했어요 기록, Phase 145)
 - 마이그레이션 `0019_add_menu_prefs_cooked`.
@@ -373,7 +373,7 @@ erDiagram
 | `recommendation_id` | `BIGINT` (FK → `menu_recommendations.id`, `ON DELETE SET NULL`) | Y | 연결된 추천 작업 |
 | `provider` | `VARCHAR(32)` (`String(32)`) | N | 무료 한도 버킷 키: `openai_bulk` \| `openai_premium` \| `gemini_free` |
 | `model_name` | `VARCHAR(64)` (`String(64)`) | N | 실제 호출 모델 (예: `gpt-5.6-luna`, `gemini-3.8-flash`, 폴백 시 `gemini-3.5-flash-lite`) |
-| `task_role` | `VARCHAR(32)` (`String(32)`) | N | `SUPERVISOR` \| `RECIPE_RESEARCH` \| `PRICE_RESEARCH` \| `SYNTHESIS` \| `REPAIR` |
+| `task_role` | `VARCHAR(32)` (`String(32)`) | N | `SUPERVISOR` \| `RECIPE_RESEARCH` \| `SYNTHESIS` \| `REPAIR` \| `DECISION`(Phase 148, 워커 결정 모델) \| `TIMEOUT_ESTIMATE`(Phase 56, 시간 초과 추정치). `PRICE_RESEARCH`는 Phase 264부터 새로 기록되지 않습니다(가격 조사 제거) — 예전 행에는 남아 있을 수 있고 검색 역할로 집계합니다 |
 | `input_tokens` | `INTEGER` | N | 기본 `0` |
 | `output_tokens` | `INTEGER` | N | 기본 `0` (Gemini는 `thoughtsTokenCount` 포함) |
 | `total_tokens` | `INTEGER` | N | 기본 `0` (제공자 응답의 총 토큰, 없으면 `input_tokens + output_tokens`) |
@@ -437,6 +437,7 @@ CREATE INDEX ix_ai_usage_logs_recommendation ON ai_usage_logs (recommendation_id
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |
 | 2027-01-01 | Phase 264: `households.region_name`·`preferred_marts` 는 쓰지 않음(정리 명령이 `NULL` 로). 추천 결과의 가격 칸·지역은 빈 값·상수. 구조 변경 없음 | `server/src/admin_scrub.rs` |
 | 2027-01-01 | Phase 258: `menu_recommendations.request_context_json` 의 `latitude`·`longitude` 는 저장할 때 `null`(요청 원문에서 좌표만 뺌). 구조 변경 없음 | `server/src/ai/schema.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2026-12-25 | Phase 242: `menu_recommendations.trace_json`(TEXT, NULL) — 추천 실행 기록(단계별 시간·개수, 숫자·코드만). 마이그레이션 `0022_add_menu_rec_trace` | `server/migrations/*/0022_add_menu_rec_trace.sql` |

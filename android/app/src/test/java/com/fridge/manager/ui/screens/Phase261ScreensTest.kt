@@ -118,11 +118,9 @@ class Phase261ScreensTest(private val fontScale: Float) {
         rule.onNodeWithText("추천 조건 설정", useUnmergedTree = true).assertIsDisplayed()
         assertNoRegionWords()
 
-        // 고급 설정은 남아 있고(AI 엔진 선택), 펼쳐도 동네 칸은 없다
-        val advanced = rule.onNode(hasText("고급 설정") and hasClickAction())
-        advanced.performScrollTo().assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        val engine = rule.onNodeWithText("AI 엔진 선택", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        // Phase 265: `고급 설정` 접기 없이 AI 엔진 선택이 바로 보이고, 동네 칸은 없다
+        assertEquals(0, countNodes("고급 설정"))
+        val engine = rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         engine.assertTextFits()
         assertNoRegionWords()
         assertEquals(0, countNodes("예: 서울"))

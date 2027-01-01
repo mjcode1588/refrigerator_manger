@@ -3143,12 +3143,24 @@ Phase 72의 앱 쪽 막기와 함께, 다른 기기·재시도·이전 앱 버�
 - [x] **테스트**: 서버 SQLite 809·PostgreSQL 809, 워커 `pytest` 889개, 스크립트 135개. 공통 표 다시 생성(가격 관련만 바뀐 것을 확인).
 - 남음: JSON 으로 읽히지 않는 예전 행은 건드리지 않음(개수만 보고). 지난 백업(VM 14일)에는 지우기 전 값이 남음.
 
+### Phase 265: 배포 뒤 검토 후속 — 사진 처리 메모리, 업로드 방어, 문서 본문 정리 (Android·문서)
+2027-01-01 Phase 257~264 를 배포한 뒤 서버·앱을 읽기 전용으로 검토. 되돌릴 결함은 없었고 아래를 보강. 서버·배포 쪽은 이어서.
+- [x] **`AI에 보내기` 사진 처리의 메모리 (Android)**: Phase 259 에서 모든 사진을 다시 인코딩하게 되면서 큰 사진이 여러 벌 메모리에 올라갔음(1200만 화소에서 최대 약 116MB). 축소·회전·뒤집기를 한 번의 변환으로 묶어 약 68MB 로 줄이고, 메모리가 모자라면 한 단계 작게 읽어 한 번 더 시도. 품목 사진 압축도 같은 방식(출력 크기·품질 규칙은 그대로).
+- [x] **업로드 방어 (Android)**: 서버가 EXIF·XMP 조각이 든 WebP 를 거부하는데(Phase 260) 사용자가 손쓸 방법이 없으므로, 올리기 직전에 그런 조각이 있으면 떼어 냄(`WebpMetadataStripper`). 기기별 인코더는 확인하지 못해 넣은 방어 장치.
+- [x] **조건 창 (Android)**: 하나만 남은 `고급 설정` 접기를 없애고 `AI 엔진`을 바로 보임.
+- [x] **세션 만료 (Android)**: 만료로 정리할 때는 최근 2분 안에 만든 사진 임시 파일을 남김(찍는 중인 사진). 로그아웃은 그대로 모두 지움.
+- [x] **정리 (Android)**: 쓰지 않는 응답 칸·함수 삭제, `core` 가 `ui` 를 참조하던 곳 해소.
+- [x] **문서 본문 정리**: 제거된 위치·동네·가격 기능을 현재형으로 설명하던 본문 10개 문서를 현재 동작으로 고침. AI 추천 문서에 `2.14 실제 요리 후보와 선택`, `2.15 개인정보와 외부 전송`(AI 업체로 나가는 것·나가지 않는 것) 추가.
+- [x] **테스트**: Android `testDebugUnitTest` 1396개(32개 추가 — EXIF 방향 8가지, 메모리 부족 재시도, WebP 조각 제거), `lintDebug`.
+- 알아 둘 것: 지우기 전 값이 든 백업(`_prescrub` 와 그 전 매일 백업)이 VM 에 14일 남음. 서버 밖 복사본은 없음.
+
 - OCI 과금 발생 가능성이 있는 리소스가 추가되지 않았음을 배포 전 점검합니다.
 
 ---
 
 ## 변경 이력
 
+- **2027-01-01**: **Phase 265 구현(Android·문서)** — 공유·품목 사진을 한 번의 변환으로 처리(메모리), 업로드 전 WebP 부가 정보 제거, 조건 창의 `고급 설정` 접기 제거, 세션 만료 때 찍는 중인 사진 보존, 문서 본문 정리. (`ImageCompressor.kt`, `AiShareFiles.kt`, `PhotoSizing.kt`, `WebpMetadataStripper.kt`, `TodayMenuScreen.kt`, `docs/`)
 - **2027-01-01**: **Phase 264 구현** — 가격 조사·가격 칸 제거(서버·워커), 저장된 동네·단골 마트·좌표·가격 값을 지우는 정리 명령 확장과 배포 때 자동 실행. (`server/src/ai/agent.rs`, `schema.rs`, `admin_scrub.rs`, `routes/households.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`, `.github/workflows/deploy-server.yml`)
 - **2027-01-01**: **Phase 263 구현(Android)** — AI 추천의 가격 정보 제거(가격 묶음·최저가·예상 비용·장보기 메모의 가격). (`TodayMenuScreen.kt`, `TodayMenuLogic.kt`, `DomainModels.kt`, `FridgeRepository.kt`, `Dtos.kt`, `Phase143Policies.kt`)
 - **2027-01-01**: **Phase 262 구현** — 동네 기능 제거(서버·워커): AI 경로가 동네·단골 마트를 읽지 않음, 지시문·검색·워커 요청에서 지역 제거, 주변 마트 조회 삭제, `resolved_region` 은 상수. (`server/src/ai/agent.rs`, `schema.rs`, `tools.rs`, `routes/menu_recommendations.rs`, `legacy/fastapi-server/app/services/menu_agent.py`, `menu_graph.py`)

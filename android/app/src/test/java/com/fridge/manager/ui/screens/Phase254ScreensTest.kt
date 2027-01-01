@@ -409,11 +409,8 @@ class Phase254ScreensTest(private val fontScale: Float) {
         val pinnedTop = apply.getUnclippedBoundsInRoot().top
         rule.onNodeWithText(MenuGenerateGate.applyButtonLabel(3, 2), useUnmergedTree = true).assertTextFits()
 
-        // 고급 설정을 펼쳐 조건이 길어져도 버튼은 보이고, 조건은 버튼 위에서만 움직인다
-        val advanced = rule.onNode(hasText("고급 설정") and hasClickAction())
-        advanced.performScrollTo().performClick()
-        rule.waitForIdle()
-        val engine = rule.onNodeWithText("AI 엔진 선택", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        // Phase 265: AI 엔진 선택(접기 없이 맨 아래 조건)까지 내려도 버튼은 보이고, 조건은 버튼 위에서만 움직인다
+        val engine = rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         apply.assertIsDisplayed()
         assertTrue(apply.getUnclippedBoundsInRoot().top >= pinnedTop - 1.dp)
         assertTrue(engine.getUnclippedBoundsInRoot().bottom <= apply.getUnclippedBoundsInRoot().top)

@@ -4463,15 +4463,16 @@ class MainViewModel @Inject constructor(
         runCatching { NotificationHelper.cancelExpirySummary(appContext) }
         // Phase 259: 기기에 남는 개인 자료도 지운다 — 사진 임시 폴더(챗봇에 보낸 사본·촬영 임시 파일·수정 시트 사진)는
         // 로그아웃·세션 만료 모두, 가구별 추천 조건(직접 적은 `스타일` 글)은 직접 로그아웃할 때만.
+        // Phase 265: 세션 만료는 쓰는 도중에도 일어난다 — 방금(2분 안) 바뀐 사진 파일은 찍거나 보내는 중일 수 있어 남긴다(직접 로그아웃은 모두 지움).
         // 서버 토큰 폐기(최대 4초)를 기다리는 사이 화면이 닫혀도 끝까지 하도록 그 앞에서, 취소되지 않게 IO 에서 한다.
         withContext(NonCancellable + Dispatchers.IO) {
-            runCatching { LogoutLeftovers.clearPhotoCaches(appContext.cacheDir) }
+            runCatching { LogoutLeftovers.clearPhotoCaches(appContext.cacheDir, keepRecent = preservePendingPurchases) }
             if (!preservePendingPurchases) runCatching { aiMenuPreferences.clearAllMenuConditions() }
         }
         if (preservePendingPurchases) repository.clearAfterSessionExpired() else repository.logout()
         // Phase 259: 토큰을 지우는 사이 화면이 늦게 저장한 조건(스타일 입력 뒤 잠깐 기다렸다 저장)·방금 만든 사본까지 한 번 더 지운다
         withContext(NonCancellable + Dispatchers.IO) {
-            runCatching { LogoutLeftovers.clearPhotoCaches(appContext.cacheDir) }
+            runCatching { LogoutLeftovers.clearPhotoCaches(appContext.cacheDir, keepRecent = preservePendingPurchases) }
             if (!preservePendingPurchases) runCatching { aiMenuPreferences.clearAllMenuConditions() }
         }
         _logoutUnsentPurchaseCount.value = null

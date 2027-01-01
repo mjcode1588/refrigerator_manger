@@ -115,9 +115,6 @@ data class HouseholdDto(
     val id: Long,
     val name: String,
     val role: String,
-    // Phase 261: 동네 기능을 없앴다 — 서버가 아직 보내는 값이라 읽기만 하고(없어도 됨) 화면에서는 쓰지 않는다
-    @SerialName("region_name") val regionName: String? = null,
-    @SerialName("preferred_marts") val preferredMarts: String? = null,
     @SerialName("created_at") val createdAt: String,
 )
 
@@ -459,9 +456,6 @@ data class MissingIngredientDto(
     val name: String,
     @SerialName("required_amount") val requiredAmount: String = "1개",
     val category: String = "ETC",
-    // Phase 263: 가격 정보를 없앴다 — 옛 서버가 보내도 읽기만 하고 아무 데도 쓰지 않는다(모양을 가리지 않게 JsonElement)
-    @SerialName("nearby_mart_options") val nearbyMartOptions: JsonElement? = null,
-    @SerialName("online_shopping_options") val onlineShoppingOptions: JsonElement? = null,
 )
 
 @Serializable
@@ -482,9 +476,6 @@ data class RecommendedMenuDto(
     @SerialName("pantry_seasonings") val pantrySeasonings: List<String>? = null,
     @SerialName("available_ingredients") val availableIngredients: List<AvailableIngredientDto> = emptyList(),
     @SerialName("missing_ingredients") val missingIngredients: List<MissingIngredientDto> = emptyList(),
-    // Phase 263: 예상 금액도 읽기만 하고 쓰지 않는다(새 서버는 null 또는 키 없음)
-    @SerialName("estimated_missing_cost_nearby_krw") val estimatedMissingCostNearbyKrw: JsonElement? = null,
-    @SerialName("estimated_missing_cost_online_krw") val estimatedMissingCostOnlineKrw: JsonElement? = null,
     // Phase 149: Phase 145 서버가 만든 추천 이유(최대 40자, 옛 결과·구버전 서버는 없음)
     @SerialName("reason_line") val reasonLine: String? = null,
     // Phase 151: Phase 150 서버 메뉴 종류(국물·볶음·구이·조림·무침/나물·면·밥·전·샐러드·기타, 없으면 키 없음)
@@ -545,8 +536,6 @@ data class AiMenuStatusDto(
     @SerialName("openai_model") val openaiModel: String,
     @SerialName("fallback_models") val fallbackModels: List<String> = emptyList(),
     @SerialName("api_key_configured") val apiKeyConfigured: Boolean = false,
-    // Phase 263: 가격 조사용 설정 — 읽기만 하고 쓰지 않는다(새 서버는 키 없음)
-    @SerialName("daiso_mcp_enabled") val daisoMcpEnabled: JsonElement? = null,
     @SerialName("daily_limit") val dailyLimit: Int = 1,
     @SerialName("used_today") val usedToday: Int = 0,
     @SerialName("remaining_today") val remainingToday: Int = 1,
@@ -638,8 +627,6 @@ data class MenuRecommendationDto(
     @SerialName("progress_stage") val progressStage: String? = null,
     @SerialName("error_code") val errorCode: String? = null,
     @SerialName("error_message") val errorMessage: String? = null,
-    // Phase 261: 동네 기능을 없앴다 — 서버가 아직 보내는 값이라 읽기만 하고(없어도 됨) 화면에서는 쓰지 않는다
-    @SerialName("resolved_region") val resolvedRegion: String? = null,
     @SerialName("fridge_only") val fridgeOnly: Boolean? = null,
     @SerialName("selected_item_ids") val selectedItemIds: List<Long>? = null,
     @SerialName("selected_item_names") val selectedItemNames: List<String>? = null,

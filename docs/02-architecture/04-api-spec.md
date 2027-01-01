@@ -64,8 +64,8 @@
 | 정렬 순서 `sort_order` — 보관 장소·카테고리 생성·수정 | `0 <= sort_order <= 2147483647`(`INTEGER`). 카테고리 생성에서 생략 시 자동 부여 값(최댓값 + 1)도 이 범위로 맞춤 | `greater_than_equal` / `less_than_equal` |
 | 모든 문자열 — 본문(배열·객체 키 포함)·쿼리 값 (Phase 91) | NUL 문자(`\u0000`, 쿼리 `%00`) 거절. PostgreSQL `text`가 저장하지 못해 `500`이 나던 문제(SQLite는 그대로 저장) 방지. `msg`: `String should match pattern '^[^\\x00]*$'` | `string_pattern_mismatch` |
 | 품목 검색어 `q` (`GET /items`) | 최대 100자(넘으면 자르지 않고 거절, `loc: ["query", "q"]`). `%`·`_`·`\`는 와일드카드가 아닌 글자 그대로 찾음(이름·메모 부분 일치, 대소문자 무시). Phase 109: 아래 텍스트 정규화를 거친 값으로 길이 검사·검색(`category` 쿼리도 같음) | `string_too_long` |
-| 텍스트 정규화 — 사용자가 입력하는 문자열 전부(품목·장보기·보관 장소·카테고리·가구 이름, 단위, 카테고리 코드, 메모, 별명, 지역·마트, 의견 제목·본문, AI 메뉴 요청 문자열, 부족 재료 이름·단위·메모, 진단 기록) (Phase 109) | 보이지 않는 형식 문자(U+200B~U+200F 폭 없는 공백·결합자·방향 표시, U+202A~U+202E·U+2066~U+2069 방향 제어, U+2060~U+2064, U+206A~U+206F, U+FEFF BOM, U+00AD, U+180E)를 지우고 NFC로 맞춘 뒤 앞뒤 공백 제거. 길이 제한·중복 검사·검색은 정규화한 값을 보고, 정규화한 값을 저장(이미 저장된 행은 바꾸지 않음). 형식 문자만 있는 이름은 빈 값 | `string_too_short`(필수 필드가 비면) |
-| 제어 문자 — 한 줄 필드(품목·장보기·보관 장소·카테고리·가구 이름, 단위, 카테고리 코드, 아이콘, 별명, 지역·마트, 의견 제목, AI 메뉴 `region_override`·`exclude_ingredients`, 부족 재료 단위) (Phase 109) | `char::is_control()`(U+0000~U+001F, U+007F~U+009F) 거절 — 줄바꿈·탭 포함(앞뒤에 있으면 공백 제거로 사라짐). `msg`: `String should match pattern '^[^\x00-\x1F\x7F-\x9F]*$'` (NUL은 위 Phase 91 메시지). **Phase 116**: AI 추천 부족 재료 장보기 추가(`add-to-shopping`)의 부족 재료 이름(`items[].name`)은 AI가 만든 값이라 거절하지 않고 제어 문자를 공백으로 바꿔 저장(`server/src/ai/schema.rs` `strip_required(generated)`, 직접 입력 `POST /shopping-items` 이름은 그대로 거절) | `string_pattern_mismatch` |
+| 텍스트 정규화 — 사용자가 입력하는 문자열 전부(품목·장보기·보관 장소·카테고리·가구 이름, 단위, 카테고리 코드, 메모, 별명, 지역·마트(구버전 앱용 `location-settings` — 검사만 하고 저장하지 않음), 의견 제목·본문, AI 메뉴 요청 문자열, 부족 재료 이름·단위·메모, 진단 기록) (Phase 109) | 보이지 않는 형식 문자(U+200B~U+200F 폭 없는 공백·결합자·방향 표시, U+202A~U+202E·U+2066~U+2069 방향 제어, U+2060~U+2064, U+206A~U+206F, U+FEFF BOM, U+00AD, U+180E)를 지우고 NFC로 맞춘 뒤 앞뒤 공백 제거. 길이 제한·중복 검사·검색은 정규화한 값을 보고, 정규화한 값을 저장(이미 저장된 행은 바꾸지 않음). 형식 문자만 있는 이름은 빈 값 | `string_too_short`(필수 필드가 비면) |
+| 제어 문자 — 한 줄 필드(품목·장보기·보관 장소·카테고리·가구 이름, 단위, 카테고리 코드, 아이콘, 별명, 지역·마트(구버전 앱용 `location-settings`), 의견 제목, AI 메뉴 `exclude_ingredients`(`region_override`는 Phase 262부터 읽지 않아 검사하지 않음), 부족 재료 단위) (Phase 109) | `char::is_control()`(U+0000~U+001F, U+007F~U+009F) 거절 — 줄바꿈·탭 포함(앞뒤에 있으면 공백 제거로 사라짐). `msg`: `String should match pattern '^[^\x00-\x1F\x7F-\x9F]*$'` (NUL은 위 Phase 91 메시지). **Phase 116**: AI 추천 부족 재료 장보기 추가(`add-to-shopping`)의 부족 재료 이름(`items[].name`)은 AI가 만든 값이라 거절하지 않고 제어 문자를 공백으로 바꿔 저장(`server/src/ai/schema.rs` `strip_required(generated)`, 직접 입력 `POST /shopping-items` 이름은 그대로 거절) | `string_pattern_mismatch` |
 | 제어 문자 — 여러 줄 필드(품목·장보기·묶음 메모, 소비·폐기 `note`, 의견 본문, AI 메뉴 `style_preference`, 부족 재료 메모) (Phase 109) | 줄바꿈(`\n`)·탭(`\t`)만 허용, 그 밖의 제어 문자(`\r` 포함) 거절. `msg`: `String should match pattern '^[^\x00-\x08\x0B-\x1F\x7F-\x9F]*$'`. 메모 길이는 공백 제거 뒤에 셈(묶음 메모 포함) | `string_pattern_mismatch` |
 | 진단 기록 문자열(`POST /diagnostics/reports`, 의견 `app_version`) (Phase 109) | 거절하지 않고 제어 문자를 지움(`summary`·`payload_text`는 줄바꿈·탭 유지). 공백뿐인 선택 필드(`device_model`·`android_version`·`summary`·의견 `app_version`)는 `null` | — |
 | 날짜 — 품목 `expiry_date`(생성·수정), 묶음 `expiry_date`·`opened_at`(생성 `lots[]`·추가·수정·개봉), 장보기 → 재고 `items[].expiry_date` (Phase 109) | `1900-01-01 <= 날짜 <= 9999-12-31`. 기원전 날짜(PostgreSQL `500`)·0년·먼 미래 날짜 거절. `msg` 예: `Input should be greater than or equal to 1900-01-01` | `greater_than_equal` / `less_than_equal` |
@@ -182,13 +182,13 @@
 | `POST` | `/households/{household_id}/shopping-items/clear-purchased` | 구매 완료된 항목 일괄 비우기 (`deleted_count` 반환) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/shopping-items/move-to-inventory` | 구매 항목 일괄 입고 (`items[]`: `shopping_item_id`, `location_id`, `expiry_date`, `expiry_type`, **Phase 38** `merge_into_item_id` 선택 → 기존 품목에 묶음 추가, 단위 다르면 `409 MERGE_UNIT_MISMATCH`). **Phase 51** 같은 장보기 항목을 동시에 두 번 입고하면 한 요청만 성공하고 나머지는 `409 SHOPPING_ITEM_ALREADY_MOVED`(전체 롤백, 이미 끝난 뒤 도착하면 `404 SHOPPING_ITEM_NOT_FOUND`). 응답 `moved_count`, `created_item_ids`, `merged_item_ids` ([06-item-lots.md](../03-features/06-item-lots.md) 4.12) **Phase 80: 새 품목 항목의 `expiry_type: NONE` + 기한은 `422`, 기존 품목에 합치는 항목은 `location_id` 값을 검사하지 않음** — 다만 모든 항목에 `location_id`는 필수라 합치는 항목도 빠지면 `422`(`loc: ["body", "items", n, "location_id"]`). 장보기 항목의 카테고리가 가구에 없으면 오류 없이 대체 카테고리로 입고. `items`는 1~50개 — 0개면 `422 too_short`, 51개 이상이면 `422 too_long`(`loc: ["body", "items"]`, 항목 검증 뒤 길이 검사). **Phase 128** 새 품목·다 먹은 품목으로 합치기(되살리기)는 가구 `ACTIVE` 품목 2000개 상한(`409 ITEM_LIMIT_REACHED`), 합치기는 품목당 `ACTIVE` 묶음 50개 상한(`409 LOT_LIMIT_REACHED`) — 하나라도 넘으면 전체 롤백 | `MEMBER`+ |
 
-### 2.8 가구 위치 설정 및 AI 오늘의 메뉴 추천 (`menu-recommendations`)
+### 2.8 AI 오늘의 메뉴 추천 (`menu-recommendations`) · 가구 위치 설정(사용 중단)
 | Method | Endpoint | 설명 | 권한 |
 |---|---|---|---|
-| `PATCH` | `/households/{household_id}/location-settings` | 가구 동네 주소(`region_name`) 및 선호 마트(`preferred_marts`) 저장. **Phase 136: `partial: true`면 보낸 칸만 갱신(빠지거나 `null`인 칸은 그대로, `""`·공백만은 지움). `partial`이 없거나 `false`면 이전 동작(두 칸을 함께 덮어씀, 빠진 칸은 지움 — 구버전 앱 호환)** | `MEMBER`+ |
-| `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`, `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출). **Phase 24 확장: `quotas`(`AiQuotaBucketStatus[]`), `routing_strategy`, `strict_free_tier_guard`, `active_providers`** | `MEMBER`+ |
+| `PATCH` | `/households/{household_id}/location-settings` | **사용 중단(Phase 261–264, 구버전 앱 호환용).** 새 앱은 부르지 않습니다. 본문 `region_name`(100자)·`preferred_marts`(255자)·`partial`을 전과 같이 검사하지만(형식이 틀리면 `422`) **아무것도 저장하지 않고** 가구 응답을 `200`으로 돌려줍니다. 가구 응답의 `region_name`·`preferred_marts`는 항상 `null`입니다 | `MEMBER`+ |
+| `GET` | `/households/{household_id}/menu-recommendations/status` | AI 서버 설정 상태 및 가구 일일 사용량 조회 (`ai_menu_mode`, `pipeline_mode`, `openai_model`, `fallback_models`, `api_key_configured`, `daiso_mcp_enabled`(Phase 264부터 항상 `false` — 구버전 앱이 읽는 칸), `daily_limit`, `used_today`, `remaining_today`, `resets_at`, `today_recommendation_id` — 민감 키 미노출). **Phase 24 확장: `quotas`(`AiQuotaBucketStatus[]`), `routing_strategy`, `strict_free_tier_guard`, `active_providers`** | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/usage` | **Phase 24** 무료 AI 버킷별 잔여 사용량(`quotas`) 및 현재 가구 최근 실행 사용 내역(`recent_runs`, `limit` 1~50, 기본 10), `routing_strategy`, `strict_free_tier_guard`, `quota_reset_timezone`, `resets_at` 조회 | `MEMBER`+ |
-| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients`·가격 비교 생략, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`회(기본 3회, `0`이면 무제한, KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)**. **Phase 115**: 일반 요청에서 최종 메뉴가 0건이면 `422 NO_MENU_FOUND`(일일 한도 미차감, 비동기 모드는 `status="FAILED"`). **Phase 137**: `async_mode=true`인데 같은 가구에 `AI_MENU_STALE_RUNNING_JOB_MINUTES`(5분) 안에 만든 `RUNNING` 작업이 있으면 새로 만들지 않고 그 작업을 같은 모양으로 돌려줌(`201`, 응답 헤더 `AI-Job-Reused: true`, 일일 한도 다시 차감 안 함, 일일 한도 확인보다 먼저). 동기 요청은 지금과 같음 | `MEMBER`+ |
+| `POST` | `/households/{household_id}/menu-recommendations` | 오늘의 메뉴 추천 생성 (`async_mode=true` 시 즉시 작업 ID·`RUNNING` 반환 후 백그라운드 실행, 고속 구조화 파이프라인 + 자동 모델 폴백). **`selected_item_ids`(선택 주재료 ID 최대 30개, 타 가구·비활성 ID 포함 시 `400 INVALID_SELECTED_ITEMS`) 및 `fridge_only`(기본 `false`, 체크 시 `missing_ingredients` 없음, 빈 냉장고 시 `400 EMPTY_FRIDGE_INVENTORY`, 조합 불가 시 `422 NO_FRIDGE_ONLY_MENU_FOUND` 및 일일 한도 미차감) 지원**. 가구별 락 하에 LLM 호출 전 `RUNNING` 행 원자적 선점 예약으로 경쟁 조건(TOCTOU) 차단, 동기 실패 시 `FAILED` 전환. 가구당 하루 `AI_MENU_DAILY_LIMIT_PER_HOUSEHOLD`회(기본 3회, `0`이면 무제한, KST 자정 초기화) 제한 초과 시 `429 AI_DAILY_LIMIT_REACHED`, `exclude_ingredients` 원소당 최대 50자 제한. **Phase 24: `provider_preference`(`auto`\|`openai_bulk`\|`gemini_free`\|`balanced_premium`), 응답 `usage_summary`, 무료 한도 소진 시 `429 AI_FREE_QUOTA_EXHAUSTED`(일일 한도 미차감)**. **Phase 115**: 일반 요청에서 최종 메뉴가 0건이면 `422 NO_MENU_FOUND`(일일 한도 미차감, 비동기 모드는 `status="FAILED"`). **Phase 137**: `async_mode=true`인데 같은 가구에 `AI_MENU_STALE_RUNNING_JOB_MINUTES`(5분) 안에 만든 `RUNNING` 작업이 있으면 새로 만들지 않고 그 작업을 같은 모양으로 돌려줌(`201`, 응답 헤더 `AI-Job-Reused: true`, 일일 한도 다시 차감 안 함, 일일 한도 확인보다 먼저). 동기 요청은 지금과 같음 | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations` | 가구 공유 AI 메뉴 추천 히스토리 목록 조회 (최신순, 기본 20건, `requested_by_nickname` 포함) | `MEMBER`+ |
 | `GET` | `/households/{household_id}/menu-recommendations/{recommendation_id}` | 특정 AI 메뉴 추천 상세 및 비동기 작업 상태(`PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, `progress_stage`, `error_code`, `error_message`, `requested_by_nickname`) 조회. 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND`(`add-to-shopping`도 같음) | `MEMBER`+ |
 | `POST` | `/households/{household_id}/menu-recommendations/{recommendation_id}/add-to-shopping` | 선택한 부족 재료를 가구 공유 장보기 리스트(`shopping_items`)에 일괄 추가 (`201 Created`). **Phase 73: 아직 사지 않은 같은 이름(앞뒤 공백·대소문자 무시)·요청 안 중복은 건너뛰고 응답 `skipped_names`에 담음, `added_count`는 실제 추가 수**. 추천 기록이 없거나 다른 가구 기록이면 `404 MENU_RECOMMENDATION_NOT_FOUND` | `MEMBER`+ |
@@ -265,12 +265,10 @@
   "exclude_ingredients": ["고수"],
   "prioritize_expiring": true,
   "selected_item_ids": [105, 108, 112],
-  "fridge_only": true,
-  "latitude": null,
-  "longitude": null,
-  "region_override": "서울 강남구 역삼동"
+  "fridge_only": true
 }
 ```
+> 위치·지역 칸은 없습니다. 구버전 앱이 보내는 `latitude`·`longitude`·`region_override`는 어떤 값이든 받아들이고 읽지 않습니다(형식·범위 검사 없음, 저장하는 요청 조건에는 키만 남고 값은 `null` — Phase 260·262).
 
 **Response (`201 Created`)**:
 ```json
@@ -283,7 +281,7 @@
   "progress_stage": "완료",
   "error_code": null,
   "error_message": null,
-  "resolved_region": "서울 강남구 역삼동",
+  "resolved_region": "대한민국",
   "fridge_only": true,
   "selected_item_ids": [105, 108, 112],
   "selected_item_names": ["삼겹살", "배추김치", "양파"],
@@ -322,6 +320,8 @@
   "created_at": "2026-12-08T11:00:00Z"
 }
 ```
+> 참고: `resolved_region`은 Phase 262부터 항상 `"대한민국"`입니다(구버전 앱이 필수로 읽는 칸이라 남김, 새 앱은 보여 주지 않음). `missing_ingredients[]`의 `nearby_mart_options`·`online_shopping_options`는 항상 `[]`, 메뉴의 `estimated_missing_cost_nearby_krw`·`estimated_missing_cost_online_krw`는 항상 `null`입니다(Phase 264, 가격 정보 제거 — 예전에 저장된 추천도 같은 값으로 돌려줌).
+>
 > 참고: `youtube_url`, `youtube_video_id`, `youtube_title`은 선택 필드이며 검증된 유튜브 레시피 영상이 없을 경우 `null`로 반환됩니다(유튜브 호스트 허용 목록 및 oEmbed 실존 검증 적용).
 
 **Phase 23 주요 에러 코드 (`POST /households/{household_id}/menu-recommendations`)**:
@@ -354,7 +354,7 @@
 - **요청 스키마 검증 오류**: `selected_item_ids` 31개 이상(중복 제거 후)·0/음수·비정수는 서버 기본 요청 검증 `422` (`{"detail": [...]}`) 형식으로 반환되므로(Phase 25 Rust 서버도 동일 형식 유지), 클라이언트는 HTTP 상태가 아닌 `error.code`로 Phase 23 오류를 구분합니다(일일 한도 미차감).
 - **응답 공통 필드**: `fridge_only`, `selected_item_ids`, `selected_item_names`는 `RUNNING`/`FAILED` 레코드에도 포함되며, 생성·단건 조회·목록 조회 응답 모두 동일 스키마를 사용합니다. Phase 23 이전 레코드는 기본값(`false`, `[]`, `null`)으로 역직렬화됩니다.
 - **길이 상한**: `youtube_video_id` 11자(`^[A-Za-z0-9_-]{11}$`), `youtube_url` 500자, `youtube_title` 200자, `fallback_notice` 300자.
-- **임박 재료 사용·정렬 (Phase 142)**: 메뉴의 `used_expiring_items`는 서버가 실제로 맞춘 냉장고 품목 중 유통기한 D-3 이내(지난 품목 포함, 사용자가 고른 경우) 품목 이름으로 다시 계산합니다(LLM 값 무시). 선택 필드 **`expiring_used_count`**(정수, 그 개수)는 Phase 142 이후 성공 결과의 메뉴마다 있고, 이전 결과에는 없습니다(키 자체가 없음). `prioritize_expiring=true`(기본)면 메뉴는 고른 재료를 많이 쓴 순, 그다음 임박 재료 활용 점수 순으로 정렬됩니다. `missing_ingredients` 중 냉장고에 있는 재료는 `available_ingredients`(`matched_item_id` 포함)로 옮겨지고, 그 경우 `estimated_missing_cost_*_krw`는 남은 부족 재료의 가격 선택지 최저가 합으로 다시 계산됩니다(없으면 `null`).
+- **임박 재료 사용·정렬 (Phase 142)**: 메뉴의 `used_expiring_items`는 서버가 실제로 맞춘 냉장고 품목 중 유통기한 D-3 이내(지난 품목 포함, 사용자가 고른 경우) 품목 이름으로 다시 계산합니다(LLM 값 무시). 선택 필드 **`expiring_used_count`**(정수, 그 개수)는 Phase 142 이후 성공 결과의 메뉴마다 있고, 이전 결과에는 없습니다(키 자체가 없음). `prioritize_expiring=true`(기본)면 메뉴는 고른 재료를 많이 쓴 순, 그다음 임박 재료 활용 점수 순으로 정렬됩니다. `missing_ingredients` 중 냉장고에 있는 재료는 `available_ingredients`(`matched_item_id` 포함)로 옮겨집니다(예상 비용 칸 `estimated_missing_cost_*_krw`는 Phase 264부터 항상 `null`).
 - **기한 지난 재료 안내 (Phase 142)**: 유통기한이 지난(D<0) `ACTIVE` 품목은 직접 고르지 않았다면 추천 재료에서 빠지고, `fallback_notice`에 `유통기한이 지난 재료 N개는 추천에서 뺐어요(확인 필요): 이름1, 이름2, 이름3, 외 K개`가 붙습니다(다른 안내와 공백으로 이어 300자까지). 기본 양념(냉장고 전용 판정)은 16종으로 늘었습니다(굴소스·맛술·올리고당·깨 추가, [AI 메뉴 추천 명세 2.8절](../03-features/05-ai-menu-recommendation.md)).
 
 ### 가구 못 먹는 재료·요리했어요 기록 (Phase 145)
@@ -463,7 +463,7 @@
   }
 }
 ```
-- (Phase 148) Python 워커(`deepagents`) 결과이면 `usage_summary.route`(선택) `{"tier": "lite"|"standard"|"deep", "reason", "decided_by": "rules"|"model", "escalated_from"?, "price_lookup": "done"|"skipped"|"none"}`가 붙습니다(워커 결정 노드가 고른 실행 등급, 저장 결과 메타데이터에서 읽음). `fast`·`stub` 결과에는 키가 없습니다. `breakdown[].task_role`에는 워커의 결정 모델 호출 `DECISION`이 올 수 있습니다.
+- (Phase 148) Python 워커(`deepagents`) 결과이면 `usage_summary.route`(선택) `{"tier": "lite"|"standard"|"deep", "reason", "decided_by": "rules"|"model", "escalated_from"?}`가 붙습니다(`price_lookup` 칸은 Phase 264에서 제거 — 예전 결과에 저장돼 있어도 돌려주지 않음)(워커 결정 노드가 고른 실행 등급, 저장 결과 메타데이터에서 읽음). `fast`·`stub` 결과에는 키가 없습니다. `breakdown[].task_role`에는 워커의 결정 모델 호출 `DECISION`이 올 수 있습니다.
 - `usage_summary`는 해당 `recommendation_id`의 `ai_usage_logs`를 `(provider, model_name, task_role)` 단위로 합산한 값입니다. `RUNNING` 중에는 그때까지의 부분 합계이며, 사용 기록이 없으면(`stub` 모드, Phase 24 이전 레코드) 모든 수치 `0`, `models_used=[]`, `breakdown=[]`입니다.
 - `models_used`는 중복 제거 후 이름순 정렬, `breakdown`은 호출 순서(첫 호출 시각)순입니다.
 - `model_name`(기존 필드)은 `SYNTHESIS` 단계를 실제로 처리한 모델입니다. `RUNNING`(및 완료 전 `FAILED`) 레코드에는 자리표시로 `openai_bulk` 모델(`OPENAI_BULK_MODEL`)이 들어갑니다. `stub` 모드는 `"{OPENAI_MODEL}-stub"`입니다.
@@ -501,7 +501,7 @@
   "openai_model": "gpt-5.6-luna",
   "fallback_models": [],
   "api_key_configured": true,
-  "daiso_mcp_enabled": true,
+  "daiso_mcp_enabled": false,
   "daily_limit": 3,
   "used_today": 0,
   "remaining_today": 3,
@@ -672,6 +672,7 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |
 | 2027-01-01 | Phase 264: 메뉴 추천 응답의 `nearby_mart_options`·`online_shopping_options` 는 항상 `[]`, `estimated_missing_cost_*` 는 항상 `null`, 상태의 `daiso_mcp_enabled` 는 `false`. 가구 응답의 `region_name`·`preferred_marts` 는 항상 `null`, `location-settings` 는 저장하지 않음 | `server/src/ai/schema.rs`, `server/src/routes/households.rs` |
 | 2027-01-01 | Phase 262: 메뉴 추천 요청의 `region_override` 는 무시(받아들이고 읽지 않음), 응답의 `resolved_region` 은 항상 `대한민국`. `location-settings` 는 구버전 앱용으로 저장만 하고 쓰지 않음 | `server/src/ai/schema.rs`, `server/src/ai/agent.rs`, `server/src/routes/menu_recommendations.rs` |
 | 2027-01-01 | Phase 260: 메뉴 추천 요청의 `latitude`·`longitude` 는 무시(어떤 값이든 받아들이고 읽지 않음). 구성원 목록 응답에서 `email` 제거. 사진 업로드는 `EXIF`·`XMP ` 조각이 있으면 400 `INVALID_MEDIA_FORMAT` | `server/src/ai/schema.rs`, `server/src/routes/households.rs`, `server/src/services/media.rs` |

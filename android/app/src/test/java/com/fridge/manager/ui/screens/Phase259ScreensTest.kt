@@ -76,18 +76,18 @@ class Phase259ScreensTest(private val fontScale: Float) {
     @Test
     fun conditionSheet_hasNoGpsChipOrRegionField() {
         setTodayMenu()
-        rule.onNode(hasText("고급 설정") and hasClickAction()).performScrollTo().performClick()
-        rule.waitForIdle()
+        // Phase 265: `고급 설정` 접기는 없다 — AI 엔진 선택이 조건 창에 바로 있다
+        assertEquals(0, rule.onAllNodesWithText("고급 설정", useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // 위치를 읽던 칩은 어느 상태 이름으로도 없다
         assertEquals(0, rule.onAllNodesWithText("현재 GPS", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("GPS 사용 중", useUnmergedTree = true).fetchSemanticsNodes().size)
-        // Phase 261: 동네 칸도 없앴다 — 고급 설정은 AI 엔진 선택으로 바로 이어진다
+        // Phase 261: 동네 칸도 없앴다
         assertEquals(0, rule.onAllNodesWithText("동네", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
-        val engine = rule.onNodeWithText("AI 엔진 선택", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        // (칸으로 내린 뒤의 자리로 비교한다)
-        val advancedBottom = rule.onNode(hasText("고급 설정") and hasClickAction()).getUnclippedBoundsInRoot().bottom
-        assertTrue(engine.getUnclippedBoundsInRoot().top >= advancedBottom)
+        val engine = rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        // Phase 265: AI 엔진 선택은 스크롤 구역의 마지막 조건이고, 그 아래에는 AI 안내 한 줄만 있다
+        val notice = rule.onNodeWithText(AiDataNotice.MENU_INPUTS, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        assertTrue(notice.getUnclippedBoundsInRoot().top >= engine.getUnclippedBoundsInRoot().top)
 
         rule.onNode(hasText(MenuGenerateGate.applyButtonLabel(3, 2)) and hasClickAction()).performClick()
         assertEquals(1, generatedCount)

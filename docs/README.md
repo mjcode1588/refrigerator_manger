@@ -31,7 +31,7 @@
 | [03-expiry-notification.md](./03-features/03-expiry-notification.md) | 유통기한/소비기한 D-Day 정책 및 Android WorkManager 로컬 알림 명세 | 초안 |
 | [04-shopping-list.md](./03-features/04-shopping-list.md) | 가구 공유 장보기 리스트 및 중복 구매 방지(구매자·구매 시각 표시) 명세 | 확정 |
 | [06-item-lots.md](./03-features/06-item-lots.md) | 품목 묶음(로트) — 유통기한·개봉 상태가 다른 수량을 한 품목 안에서 관리, FIFO 소비·개봉 분할 API·Android 화면 계약 (Phase 36) | 검토 중 |
-| [05-ai-menu-recommendation.md](./03-features/05-ai-menu-recommendation.md) | OpenAI·Gemini 티어드 라우팅 fast 구조화 파이프라인 + `daiso-mcp` 기반 오늘의 메뉴 추천 및 마트·온라인 가격 비교 명세, `deepagents` 파이프라인 Python AI 워커 위임 계약(2.6절) | 확정 |
+| [05-ai-menu-recommendation.md](./03-features/05-ai-menu-recommendation.md) | OpenAI·Gemini 티어드 라우팅 fast 구조화 파이프라인 기반 오늘의 메뉴 추천 명세(실제 요리 목록에서 후보 선택 2.14절, 개인정보와 외부 전송 2.15절), `deepagents` 파이프라인 Python AI 워커 위임 계약(2.6절). 위치·동네·가격 비교 기능은 제거됨(Phase 257–264) | 확정 |
 
 ### 04. 개발 및 운영 가이드 (`04-guides/`)
 | 문서 | 설명 | 상태 |
@@ -64,5 +64,6 @@
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |
 | 2026-12-09 | Phase 26 Python AI 워커 반영 — 아키텍처·인프라·AI 명세·백엔드 가이드·테스팅 전략 설명 갱신, `legacy/fastapi-server/`가 참고·롤백용뿐 아니라 AI 워커(`app/worker.py`, `py-ai` 프로필)로도 사용됨을 명시 | `docs/README.md` |
 | 2026-12-09 | Phase 25 백엔드 Rust 전환에 맞춰 아키텍처·인프라·ERD·AI 명세·백엔드 가이드·테스팅 전략 문서 설명 갱신(Oracle ADB·LangGraph/DeepAgents·pytest 표현 제거), `legacy/fastapi-server/` 관계 명시 | `docs/README.md` |

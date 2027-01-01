@@ -1,7 +1,7 @@
-# 05. AI 오늘의 메뉴 추천 & 주변 마트·편의점·인터넷 쇼핑 가격 비교
+# 05. AI 오늘의 메뉴 추천
 
 > **상태**: 확정 (Final)  
-> **최종 수정일**: 2026-12-18  
+> **최종 수정일**: 2027-01-01  
 > **관련 문서**: [DB ERD](../02-architecture/03-database-erd.md), [REST API 명세](../02-architecture/04-api-spec.md), [장보기 리스트 명세](./04-shopping-list.md), [OCI Always Free 인프라 설계](../02-architecture/02-oci-always-free-infra.md)
 
 ---
@@ -11,9 +11,12 @@
 가정의 냉장고 속 보유 식재료(유통기한 임박 품목 또는 사용자가 직접 선택한 주재료)를 최대한 활용해 **오늘의 메뉴**를 추천하고,
 1. 실제 조리에 참고할 수 있는 **검증된 한국어 레시피 링크**를 제공하며,
 2. 레시피 재료 중 **내 냉장고에 있는 재료**는 보유 수량과 유통기한(`D-Day`)을 함께 매칭해 보여주고,
-3. **냉장고에 없는 부족한 재료**는 **내 주변 오프라인 마트**, **주변 편의점(실시간 재고/가격)**, **인터넷 쇼핑(쿠팡·네이버쇼핑·컬리·이마트몰 등)** 가격 및 링크를 동시에 비교해 제공하며,
+3. **냉장고에 없는 부족한 재료**는 이름·필요량만 정리해 보여 주며,
 4. 부족한 재료를 버튼 한 번으로 기존 **가구 공유 장보기 리스트(Phase 6)**에 바로 추가하는 기능입니다.
 5. 사용자가 **특정 식재료 여러 개를 직접 지정(`selected_item_ids`)**하거나 **추가 장보기 없이 냉장고 재료(+ 기본 양념류)만으로 요리 가능한 메뉴만 추천(`fridge_only`)**받을 수 있습니다.
+
+> [!NOTE]
+> **위치·동네·가격 기능은 2027-01-01에 제거했습니다(Phase 257–264).** 위치 수집(GPS·좌표), 동네·단골 마트 설정, 주변 마트·편의점·인터넷 쇼핑 가격 비교(Gemini 가격 검색, `daiso-mcp`)는 앱·서버·AI 워커 어디에도 없습니다. 추천은 위치·지역 정보를 쓰지 않고, 부족한 재료에는 가격·구매처가 붙지 않습니다. 구버전 앱 호환을 위해 남긴 요청·응답 칸의 값은 [API 명세](../02-architecture/04-api-spec.md)를 따릅니다(요청 `latitude`·`longitude`·`region_override`는 받고 무시, 응답 `resolved_region`은 항상 `대한민국`, 가격 칸은 항상 `[]`·`null`).
 
 ---
 
@@ -24,12 +27,13 @@
 
 ### 2.1 단계 구성 (`run_fast_structured_pipeline`)
 1. **재고 로드**: DB에서 가구 `ACTIVE` 재고(개봉일·보관 장소 유형 포함)를 조회해 긴급도 점수순으로 정리하고 기한 지난 품목은 빼서 따로 안내하며([2.8절](#28-ai-추천-알고리즘-긴급도임박-재료-재계산재료-매칭-phase-142), `AI_MENU_MAX_INVENTORY_ITEMS` 상한), `selected_item_ids` 지정 시 선택 주재료(`selected_inventory`)와 보조 재고(`other_inventory`)를 분리 구성.
-2. **주변 마트 프리패치** (`fridge_only=false`일 때만): **`daiso-mcp`**(`https://mcp.aka.page`, 5초 타임아웃)로 **네이버 지역 검색(주변 마트 위치)** 및 **편의점(GS25·CU·세븐일레븐·이마트24) 실시간 가격·재고** 조회. 장애/지연 시 예외 없이 자동 폴백.
-3. **웹 리서치 (`RECIPE_RESEARCH` / `PRICE_RESEARCH`)**: `gemini_free` Google Search Grounding으로 실제 한국어 레시피·유튜브 영상 및 (가격 비교 시) 마트·인터넷 쇼핑 시세를 텍스트로 수집. 사용할 수 없으면 검색 없이 진행하고 결정론적 검색 링크로 대체합니다. 버킷·순서는 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정합니다.
-4. **구조화 합성 (`SYNTHESIS`, 실패 시 `REPAIR` 1회)**: 재고·조건·리서치 결과를 넣어 `MenuRecommendationAgentOutput` 스키마의 JSON을 생성(`openai_bulk` → `gemini_free` JSON 모드 순서 등).
+2. **실제 요리 후보 뽑기** (LLM 호출 없음): 실제 요리 목록(`dish_catalog.json`)에서 냉장고 재료로 만들 수 있는 요리를 최대 12개 고릅니다(`dish_candidates`, 2.14절). 모델은 이름을 짓지 않고 이 후보에서 고릅니다.
+3. **웹 리서치 (`RECIPE_RESEARCH`)**: `gemini_free` Google Search Grounding 1회로 실제 한국어 레시피·유튜브 영상 링크를 텍스트로 수집합니다. 후보가 3개 이상이면 후보 요리 이름(앞 5개)으로, 아니면 재료 이름(15개까지, 그대로 먹는 재료 제외)으로 질의를 만듭니다. 사용할 수 없으면 검색 없이 진행하고 결정론적 레시피 검색 링크로 대체합니다. 버킷·순서는 [2.5절 티어드 라우팅](#25-멀티-llm-티어드-라우팅--무료-한도-관리-정책-phase-24)이 결정합니다. 검색은 이 한 번뿐입니다 — 주변 마트 프리패치(`daiso-mcp`)는 Phase 262에서, 가격 검색(`PRICE_RESEARCH`)은 Phase 264에서 제거했습니다.
+4. **구조화 합성 (`SYNTHESIS`, 실패 시 `REPAIR` 1회)**: 프롬프트(요청 조건 → 재고 → 웹검색 참고 → 실제 요리 후보 → 할 일 문장 → 규칙 순, Phase 256)로 `MenuRecommendationAgentOutput` 스키마의 JSON을 생성(`openai_bulk` → `gemini_free` JSON 모드 순서 등). 프롬프트에 보인 후보가 3개 이상이면 응답 형식의 메뉴 맨 앞에 후보 가운데 하나를 고르는 칸 `catalog_title`을 넣습니다(Phase 257, 2.14절). 프롬프트·응답 형식에 지역·가격 칸은 없습니다.
 5. **유튜브 보강 (선택)**: `YOUTUBE_API_KEY` 설정 시 YouTube Data API v3로 실존 영상 보강.
-6. **`verify_and_match`**: 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함, Phase 142 재료 이름 정규화·동의어·금지 쌍, 부족 재료를 냉장고와 다시 맞춤), 임박 재료 사용(`used_expiring_items`·`expiring_used_count`) 재계산과 메뉴 재정렬, 외부 URL(`http://`, `https://`만 허용) 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증, 예상 비용 보정 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
-7. **결과 저장**: 최종 결과를 `menu_recommendations` 테이블에 저장.
+6. **`verify_and_match`**: `catalog_title` 반영(`apply_catalog_choice`), 보유 재료의 실제 DB `item_id`·수량 재매칭(`used_selected_items` 포함, Phase 142 재료 이름 정규화·동의어·금지 쌍, 부족 재료를 냉장고와 다시 맞춤), 임박 재료 사용(`used_expiring_items`·`expiring_used_count`) 재계산과 메뉴 재정렬, 외부 URL 정제, 유튜브 URL/영상 ID(`youtube_url`, `youtube_video_id`, `youtube_title`) 허용 목록·oEmbed 실존 검증 및 `fridge_only` 제약(`missing_ingredients` 차단, 기본 양념 화이트리스트 검증) 적용.
+7. **추천 알고리즘 최종 단계 (`apply_menu_algorithm`)**: 못 먹는 재료·조리 시간 초과·실제로 없는 요리 이름(`unreal_dish`) 메뉴를 거르고, 쓸 메뉴가 남지 않으면 실제 요리 목록의 후보로 대신 채운 뒤(`catalog_fallback`, 2.14절), 반복 회피·종류 다양성 정렬과 추천 이유 줄을 붙입니다(2.9·2.12·2.13절).
+8. **결과 저장**: 최종 결과를 `menu_recommendations` 테이블에 저장. `resolved_region`은 항상 `대한민국`, 부족 재료의 가격 후보 칸은 `[]`, 예상 비용 칸은 `null`입니다(구버전 앱이 읽는 칸이라 키만 남김).
 
 ### 2.2 OCI 1GB RAM 경량화 & 보안 원칙
 - **경량 런타임**: 별도 에이전트 프레임워크 없이 단일 Rust 바이너리 안에서 HTTP 호출만 수행하므로 지연 임포트·가상 파일시스템 격리가 필요 없고, 호스트 디스크/셸 실행 도구를 LLM에 노출하지 않습니다.
@@ -66,11 +70,11 @@
   - 추가 장보기 없이 조리 가능 여부를 판정할 때, 가정 내 상비 기본 양념류 **16종**(`물`, `소금`, `설탕`, `간장`, `식용유`, `후추`, `참기름`, `고춧가루`, `고추장`, `된장`, `식초`, `마늘(다진마늘)`, Phase 142에 추가한 `굴소스`, `맛술`(`미림`), `올리고당`, `깨(통깨)`(`통깨`·`참깨`·`볶은깨`))만 냉장고 DB 재고가 없어도 예외로 허용합니다.
   - 주재료(고기·생선·채소·계란·두부·면·밥·유제품 등)나 특수 소스·재료(치즈·버터·생크림 등)는 **DB `ACTIVE` 재고에 없는 한 절대 사용할 수 없습니다.**
 - **프롬프트 & 검증 제약**:
-  - `fridge_only=true` 시 AI 출력의 `missing_ingredients`는 반드시 빈 배열(`[]`)이어야 하며, `estimated_missing_cost_nearby_krw = None`, `estimated_missing_cost_online_krw = None`으로 강제합니다.
+  - `fridge_only=true` 시 AI 출력의 `missing_ingredients`는 반드시 빈 배열(`[]`)이어야 합니다. (예상 비용 칸 `estimated_missing_cost_nearby_krw`·`estimated_missing_cost_online_krw`는 Phase 264부터 모드와 관계없이 항상 `null`입니다.)
   - 조리에 필요한 기본 양념류는 메뉴별 `pantry_seasonings` 필드에 표시합니다.
   - `verify_and_match_output`은 `fridge_only=true`일 때 `available_ingredients`의 모든 항목이 실제 DB 재고(`matched_item_id != None`) 또는 `BASIC_PANTRY_STAPLES`에 해당하는지 검증하고, 미매칭 주재료나 `missing_ingredients`가 남아 있으면 해당 메뉴를 제외하거나 보정합니다.
-- **불필요한 가격 비교 단계 생략 (속도·토큰 최적화)**:
-  - `Fast` 구조화 파이프라인(`AI_MENU_PIPELINE=fast`): `daiso-mcp` 주변 마트 프리패치와 `PRICE_RESEARCH` 단계를 건너뛰고, 시스템·사용자 프롬프트에서 주변 마트·편의점·인터넷 쇼핑 가격 조사 지시를 제거합니다.
+- **모드별 동작**:
+  - `Fast` 구조화 파이프라인(`AI_MENU_PIPELINE=fast`): 냉장고 재료 전용 시스템 프롬프트(기본 양념 목록 포함)를 쓰고, 실제 요리 후보는 주재료가 모두 냉장고에 있는 요리만 고릅니다. 가격 비교 단계는 Phase 264에서 모든 모드에서 없어져 따로 건너뛸 것이 없습니다.
   - `Stub` 모드(`AI_MENU_MODE=stub`): `missing_ingredients=[]`, `fridge_only=True`, `pantry_seasonings`, 선택 재료 반영 `used_selected_items`를 반환합니다.
 - **빈 냉장고 사전 차단**: `fridge_only=true` 요청 시 가구에 `ACTIVE` 식재료가 0건이면 일일 한도를 선점하지 않고 즉시 **`400 EMPTY_FRIDGE_INVENTORY`**를 반환합니다.
 
@@ -124,7 +128,7 @@
 | `task_role` | 설명 | `auto`(기본) 순서 |
 |---|---|---|
 | `RECIPE_RESEARCH` | 실제 레시피·유튜브 영상 웹검색 | `gemini_free`(Grounding) → `openai_bulk`(검색 없이 지식 기반 + 결정론적 검색 링크) |
-| `PRICE_RESEARCH` | 부족 재료 가격 조사 (`fridge_only=false`일 때만) | `daiso-mcp`(무료) + `gemini_free`(Grounding) → `openai_bulk`(검색 없이 검색 링크만 생성) |
+| `PRICE_RESEARCH` | (Phase 264에서 제거) 서버·워커 모두 이 역할로 호출하지 않습니다. 예전 `ai_usage_logs` 행과 예전 워커가 보고하는 사용량을 검색 역할로 읽기 위해 이름과 라우팅 행만 남아 있습니다 | `gemini_free` → `openai_bulk` (쓰이지 않음) |
 | `SUPERVISOR` | (deepagents 전용 — Rust 서버 미사용) | `openai_bulk` |
 | `SYNTHESIS` | 최종 구조화 JSON 생성 | `openai_bulk` → `gemini_free`(JSON 모드) |
 | `REPAIR` | 스키마 검증 실패 시 1회 보정 | `openai_premium`(강등 조건 미해당 시) → `openai_bulk` |
@@ -156,7 +160,7 @@
 - 합성 단계(`gemini_free`가 담당할 때): `generationConfig.responseMimeType="application/json"` + `responseSchema`로 구조화 출력을 받습니다.
 - 토큰 절약: 모델이 사고(thinking) 설정을 지원하면 `generationConfig.thinkingConfig`로 사고 토큰을 `GEMINI_THINKING_BUDGET`(기본 `0`, 최소값) 수준으로 제한합니다. 모델이 해당 설정을 거부(`400`)하면 설정 없이 1회 재시도합니다.
 - 사용량 기록: `usageMetadata`의 `promptTokenCount` → `input_tokens`, `candidatesTokenCount + thoughtsTokenCount` → `output_tokens`, `totalTokenCount` → `total_tokens`. 검색 도구를 사용한 요청은 `search_calls=1`.
-- **개인정보**: Gemini 무료 등급은 입력 데이터가 Google 제품 개선에 쓰일 수 있으므로, 프롬프트에는 식재료명·수량·유통기한·조건만 넣고 사용자 식별 정보(아이디, 닉네임, 정확한 좌표)는 넣지 않습니다. 위치는 `resolved_region`(동 단위)만 전달합니다.
+- **개인정보**: Gemini 무료 등급은 입력 데이터가 Google 제품 개선에 쓰일 수 있으므로, 프롬프트에는 식재료명·분류·수량·단위·남은 일수·개봉 여부·**품목 메모(앞 80자)**와 요청 조건만 넣고 사용자 식별 정보(아이디, 닉네임, 가구 이름)는 넣지 않습니다. 위치·지역은 어떤 형태로도 보내지 않습니다(좌표는 Phase 257–260, 지역 이름은 Phase 262부터 프롬프트·검색 질의·워커 요청 어디에도 없음). 전체 목록은 [2.15절](#215-개인정보와-외부-전송)을 봅니다.
 
 #### 6) 사용량 기록 (`ai_usage_logs`)
 - 성공·실패와 관계없이 **응답에 `usage`가 포함된 모든 LLM 호출 1건당 1행**을 기록합니다(`provider`, `model_name`, `task_role`, `input_tokens`, `output_tokens`, `total_tokens`, `search_calls`).
@@ -174,7 +178,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 
 - **활성 조건**: `AI_MENU_MODE=live` + `AI_MENU_PIPELINE=deepagents` + `PY_AI_WORKER_URL` 설정. `PY_AI_WORKER_URL`이 비어 있으면 Phase 25와 동일하게 경고 후 `fast`로 실행합니다.
 - **Rust 설정**: `PY_AI_WORKER_URL`(기본 빈 값, 예: `http://ai-worker:8100`), `PY_AI_WORKER_TOKEN`(공유 비밀, 운영에서 URL 설정 시 필수), `PY_AI_WORKER_TIMEOUT_SECONDS`(기본 `120`). 워커 HTTP 제한 시간은 작업 전체 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`)에서 `fast` 폴백 몫 90초를 남기도록 `min(PY_AI_WORKER_TIMEOUT_SECONDS, 작업 제한 시간 − 90)`(줄인 상한 최소 10초)으로 보정합니다(Phase 66, 기본값에서는 120초 그대로).
-- **워커 마감 (Phase 66)**: Rust는 요청 본문 `deadline_seconds`(= 보정한 HTTP 제한 시간 − 5초, 최소 1초)를 보냅니다. 워커는 받은 시각(핸들러 진입 시각, 본문 읽기·스레드 대기 포함 — Phase 87)부터 이 시간 안에서만 일합니다 — `SUPERVISOR` `ChatOpenAI` SDK 재시도 0회(Phase 87, 재시도하면 남은 시간의 두 배까지 걸림), 각 LLM 호출 직전 HTTP 제한 시간을 `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간 − 1.5초)`(최소 0.5초)로 줄이고, Gemini 검색(`GEMINI_TIMEOUT_SECONDS`)·다이소(`DAISO_MCP_TIMEOUT_SECONDS`) 호출도 같은 식으로 줄이며 Gemini 재시도·대체 모델 시도마다 마감을 다시 확인합니다(Phase 87). 마감이 지나면 다음 LLM 호출·Gemini 검색·다이소 도구를 시작하지 않고 `504 AI_TIMEOUT`(이미 쓴 사용량 `details.usage` 포함)으로 끝냅니다. Rust는 이 응답을 다른 워커 오류와 같이 사용량을 기록한 뒤 `fast`로 폴백합니다. 서버가 먼저 포기한 뒤에도 워커 스레드가 몇 분씩 LLM·검색을 계속해 기록되지 않는 사용량이 생기던 문제를 막습니다. `deadline_seconds`가 없으면(이전 Rust·직접 호출) 기본 마감 `2 × AI_MENU_TIMEOUT_SECONDS`(기본 150초)를 같은 방식으로 적용합니다(Phase 124). 다이소 호출은 스트리밍으로 읽으며 본문 256KB·전체 시간(위 호출 제한)을 넘으면 멈추고 대체 결과를 돌려주며, 한 실행의 LLM 호출이 20번을 넘으면 `AI_RECURSION_LIMIT`로 끝냅니다(Phase 124).
+- **워커 마감 (Phase 66)**: Rust는 요청 본문 `deadline_seconds`(= 보정한 HTTP 제한 시간 − 5초, 최소 1초)를 보냅니다. 워커는 받은 시각(핸들러 진입 시각, 본문 읽기·스레드 대기 포함 — Phase 87)부터 이 시간 안에서만 일합니다 — `SUPERVISOR` `ChatOpenAI` SDK 재시도 0회(Phase 87, 재시도하면 남은 시간의 두 배까지 걸림), 각 LLM 호출 직전 HTTP 제한 시간을 `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간 − 1.5초)`(최소 0.5초)로 줄이고, Gemini 검색(`GEMINI_TIMEOUT_SECONDS`) 호출도 같은 식으로 줄이며 Gemini 재시도·대체 모델 시도마다 마감을 다시 확인합니다(Phase 87). 마감이 지나면 다음 LLM 호출·Gemini 검색을 시작하지 않고 `504 AI_TIMEOUT`(이미 쓴 사용량 `details.usage` 포함)으로 끝냅니다. Rust는 이 응답을 다른 워커 오류와 같이 사용량을 기록한 뒤 `fast`로 폴백합니다. 서버가 먼저 포기한 뒤에도 워커 스레드가 몇 분씩 LLM·검색을 계속해 기록되지 않는 사용량이 생기던 문제를 막습니다. `deadline_seconds`가 없으면(이전 Rust·직접 호출) 기본 마감 `2 × AI_MENU_TIMEOUT_SECONDS`(기본 150초)를 같은 방식으로 적용합니다(Phase 124). 한 실행의 LLM 호출이 20번을 넘으면 `AI_RECURSION_LIMIT`로 끝냅니다(Phase 124). 워커의 다이소(`daiso-mcp`) 호출은 Phase 264에서 없앴습니다.
 - **흐름**: Rust가 `SUPERVISOR` 역할로 버킷을 라우팅·예약 → 진행 문구 `딥리서치 에이전트 실행 중...` → 워커 호출 → 반환된 사용량 엔트리를 `ai_usage_logs`에 기록 → Rust `verify_and_match_output`·`ensure_fridge_only_menus` 수행. 응답 `model_name`은 워커의 `synthesis_model`입니다.
 - **폴백**: 워커 연결 실패·타임아웃·`5xx`·응답 파싱 실패·`AI_NOT_CONFIGURED`(`OPENAI_API_KEY` 미설정 시 워커 호출 없이 바로 폴백)·쿼터 소진(`AI_FREE_QUOTA_EXHAUSTED` — 실제 소진이면 `fast`가 `429`를 반환)·워커 토큰 불일치(`401 WORKER_UNAUTHORIZED`, 설정 문제) 등은 예약을 해제하고 `fast` 파이프라인으로 폴백합니다(레거시 FastAPI 동작과 동일). 워커 응답의 `error.code`가 `AI_AUTH_ERROR`(LLM 인증 오류) 또는 `NO_FRIDGE_ONLY_MENU_FOUND`이면 폴백하지 않고 그대로 실패 처리합니다.
 - **`/status`**: `pipeline_mode`는 실효값을 반환합니다(워커 미설정 상태의 `deepagents` → `fast`).
@@ -185,9 +189,9 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 // 요청
 {
   "inventory": [ /* build_inventory_snapshot 결과 (Rust·Python 동일 스키마) */ ],
-  "request": { /* MenuRecommendationRequest (snake_case, API와 동일) */ },
-  "resolved_region": "서울 마포구",
-  "preferred_marts": "이마트,GS25",          // null 가능
+  "request": { /* MenuRecommendationRequest (snake_case, API와 동일). `latitude`·`longitude`·`region_override`는 키만 있고 값은 항상 null */ },
+  "resolved_region": "대한민국",             // Phase 262: 항상 이 고정 값(가구 정보 아님). 예전 워커가 필수 문자열로 검사해 키만 남김
+  "preferred_marts": null,                   // Phase 262: 항상 null (키만 남김)
   "bucket": "openai_bulk",                   // Rust가 예약한 SUPERVISOR 버킷 (워커는 재라우팅하지 않음)
   "provider_preference": "auto",
   "strict": true,                            // AI_STRICT_FREE_TIER_GUARD
@@ -214,7 +218,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
               "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "search_calls": 0} ],
   "notices": [],                             // Phase 146: 그래프가 만든 안내(못 먹는 재료로 뺀 메뉴 등) 포함
   "route": {"tier": "standard", "reason": "레시피 검색 후 생성", "decided_by": "rules",
-            "escalated_from": "lite", "price_lookup": "done"}   // Phase 148, 선택 — 2.11절
+            "escalated_from": "lite"}   // Phase 148, 선택 — 2.11절 (`price_lookup` 칸은 Phase 264에서 제거, 예전 워커가 보내면 Rust가 버림)
 }
 // Phase 146: output.menus[] 에 선택 필드 "reason_line"(40자)·"expiring_used_count" 가 올 수 있다. Rust 는 받아 두기만 하고
 // Phase 142·145 규칙으로 다시 검증·계산해 덮어쓴다(Rust 가 최종 권한자).
@@ -223,9 +227,9 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 // 실패하더라도 이미 소비된 사용량은 error.details.usage (위 usage 와 동일 형식)로 반환한다.
 ```
 
-- **세부 규칙**: `task_role`은 대문자(`SUPERVISOR`, `RECIPE_RESEARCH`, Phase 148 `SYNTHESIS`·`DECISION`·`PRICE_RESEARCH` 등)입니다. `bucket`은 OpenAI 버킷(`openai_bulk`/`openai_premium`)만 허용합니다(`gemini_free` → `400 AI_INVALID_BUCKET`). `usage_totals`는 `ai_usage_logs` 누적값이며 진행 중 예약분은 포함하지 않고, 워커는 이를 요청별 메모리 저장소에 시드한 뒤 **이번 실행에서 새로 생긴 사용량만** 반환합니다. 워커는 YouTube oEmbed 검증과 `ensure_fridge_only_menus`를 수행하지 않습니다(Rust가 수행). 워커 자체 오류 코드: `WORKER_UNAUTHORIZED`(401), `WORKER_TOKEN_NOT_CONFIGURED`(503, 운영에서 토큰 미설정), `VALIDATION_ERROR`(422, `Content-Length` 값이 잘못되면 400), `PAYLOAD_TOO_LARGE`(413, Phase 87), `WORKER_BUSY`(503, Phase 87). 워커 오류는 모두 `details.usage`(이 경우 `[]`)를 포함합니다. 로컬(`APP_ENV=local`)에서는 토큰이 비어 있으면 **루프백 주소(`127.0.0.0/8`, `::1`, `localhost`)에서 온 요청만** 받고 나머지는 `401`(Phase 87, 이전에는 인증 생략), 운영에서는 토큰 없이 워커가 기동하지 않습니다.
+- **세부 규칙**: `task_role`은 대문자(`SUPERVISOR`, `RECIPE_RESEARCH`, Phase 148 `SYNTHESIS`·`DECISION` 등 — `PRICE_RESEARCH`는 Phase 264부터 새 워커가 보내지 않음)입니다. `bucket`은 OpenAI 버킷(`openai_bulk`/`openai_premium`)만 허용합니다(`gemini_free` → `400 AI_INVALID_BUCKET`). `usage_totals`는 `ai_usage_logs` 누적값이며 진행 중 예약분은 포함하지 않고, 워커는 이를 요청별 메모리 저장소에 시드한 뒤 **이번 실행에서 새로 생긴 사용량만** 반환합니다. 워커는 YouTube oEmbed 검증과 `ensure_fridge_only_menus`를 수행하지 않습니다(Rust가 수행). 워커 자체 오류 코드: `WORKER_UNAUTHORIZED`(401), `WORKER_TOKEN_NOT_CONFIGURED`(503, 운영에서 토큰 미설정), `VALIDATION_ERROR`(422, `Content-Length` 값이 잘못되면 400), `PAYLOAD_TOO_LARGE`(413, Phase 87), `WORKER_BUSY`(503, Phase 87). 워커 오류는 모두 `details.usage`(이 경우 `[]`)를 포함합니다. 로컬(`APP_ENV=local`)에서는 토큰이 비어 있으면 **루프백 주소(`127.0.0.0/8`, `::1`, `localhost`)에서 온 요청만** 받고 나머지는 `401`(Phase 87, 이전에는 인증 생략), 운영에서는 토큰 없이 워커가 기동하지 않습니다.
 - **동시 실행·본문 상한 (Phase 87)**: 워커 프로세스 전체에서 동시에 실행하는 추천은 `PY_AI_WORKER_MAX_CONCURRENCY`(기본 `1`, 384MB `mem_limit`에 추천 1건 피크 기준)개까지이며, 자리가 없으면 기다리지 않고 `503 WORKER_BUSY`로 바로 응답합니다. Rust는 이 응답을 다른 워커 `5xx`와 같이 예약을 풀고 `fast`로 대체합니다(Rust 변경 없음). 메모리 부족으로 워커가 죽어 진행 중 작업이 모두 끊기는 것을 막습니다. 요청 본문은 `PY_AI_WORKER_MAX_BODY_BYTES`(기본 2MB)를 넘으면 `Content-Length`만 보고 읽기 전에 `413`, `Content-Length` 없는 분할 전송도 읽는 도중 상한을 넘으면 `413`입니다. 확인 순서: 토큰 → 본문 크기 → 동시 실행 → 본문 읽기·검증.
-- **워커 환경 변수**: Rust 서버와 같은 `server/.env`에 적습니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT`, 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`·`PY_AI_WORKER_MAX_BODY_BYTES`(Phase 87) 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다. (Phase 106) 운영 컨테이너에는 `.env` 전체가 아니라 워커 코드가 읽는 설정 41개(Phase 148 `AI_DECISION_MODE` 추가)만 들어갑니다(`compose.prod.yml` `environment:`의 `${KEY-기본값}`, 목록은 [백엔드 가이드 9.1](../04-guides/01-backend-setup.md#91-활성-조건과-환경-변수)). `JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키는 워커에 없습니다.
+- **워커 환경 변수**: Rust 서버와 같은 `server/.env`에 적습니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT`, 워커 전용 `PY_AI_WORKER_MAX_CONCURRENCY`·`PY_AI_WORKER_MAX_BODY_BYTES`(Phase 87) 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다. (Phase 106) 운영 컨테이너에는 `.env` 전체가 아니라 워커 코드가 읽는 설정 39개(Phase 148 `AI_DECISION_MODE`·Phase 257 `AI_CATALOG_CHOICE_ENABLED` 추가, Phase 264 `DAISO_MCP_*` 3개 제거)만 들어갑니다(`compose.prod.yml` `environment:`의 `${KEY-기본값}`, 목록은 [백엔드 가이드 9.1](../04-guides/01-backend-setup.md#91-활성-조건과-환경-변수)). `JWT_SECRET_KEY`·`DATABASE_URL`·가입 코드·받은 편지함 키는 워커에 없습니다.
 - **배포**: `compose.prod.yml`의 `ai-worker` 서비스(프로필 `py-ai`, 포트 미공개·Compose 내부 네트워크 전용, `mem_limit`). 1GB VM 메모리 보호를 위해 기본 비활성이며 `COMPOSE_PROFILES`에 `py-ai`를 추가한 경우에만 기동합니다. `mem_limit`은 `384m`(추정치, 운영 실측 후 조정)이며, CI는 VM `server/.env`의 `COMPOSE_PROFILES`에 `py-ai`가 있을 때만 워커 이미지(`fridge-ai-worker:latest`/`<sha>`)를 빌드해 `docker save/load`로 전달합니다. 워커 헬스 실패는 배포 실패가 아닌 경고로 처리합니다(`fast` 폴백).
 
 ### 2.7 견고성: 형식 오류 수리·전체 마감·저장 전 재검증·사용량 집계 (Phase 112)
@@ -234,9 +238,9 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **속도 제한 분류**: `AI_RATE_LIMITED`는 오류 문구의 `ratelimit`·`quota`나 HTTP 상태 `429`로 판정합니다(문구에 `429`가 들어 있는 것만으로는 판정하지 않음).
 - **전체 마감**: 작업 제한 시간(`AI_MENU_JOB_DEADLINE_SECONDS`, 기본 240초)의 마감 시각을 LLM 호출까지 넘깁니다. 호출 1회의 제한 시간은 `min(설정값, 남은 시간 − 20초)`이고, 남는 몫이 5초 미만이면 요청을 보내지 않습니다(`AI_TIMEOUT`으로 분류, 사용량 없음). OpenAI 재시도 대기(`Retry-After` 최대 60초, 없으면 0.5초)도 기다린 뒤 5초 이상 남을 때만 합니다. 20초는 다음 버킷(Gemini)과 결과 저장 몫입니다.
 - **`insufficient_quota`**: OpenAI `429` 본문에 `insufficient_quota`가 있으면 재시도하지 않고 같은 버킷의 남은 대체 모델과 이번 실행의 다른 OpenAI 버킷(합성·수리)을 건너뛰어 Gemini로 넘어갑니다.
-- **저장 결과 한도**: 웹 검색 없이 만든 검색 링크는 500자 안으로(검색어 뒤쪽을 글자 단위로 자름), 결과 지역(`resolved_region`)은 120자, 가격은 0~1억 원·합계는 포화 덧셈. 저장 직전에 결과를 다시 읽어 검증하고(`from_json_str(to_json_string(x))`), 실패하면 이유를 오류 로그로 남기고 `502 AI_RECOMMENDATION_FAILED`로 `FAILED` 기록합니다(일일 한도 미차감 — 빈 메뉴가 `SUCCEEDED`로 남지 않게).
+- **저장 결과 한도**: 웹 검색 없이 만든 검색 링크는 500자 안으로(검색어 뒤쪽을 글자 단위로 자름), 결과 지역(`resolved_region`)은 120자 상한(Phase 262부터 값은 항상 `대한민국`). 가격 상한·합계 규칙은 Phase 264에서 가격 칸과 함께 없앴습니다. 저장 직전에 결과를 다시 읽어 검증하고(`from_json_str(to_json_string(x))`), 실패하면 이유를 오류 로그로 남기고 `502 AI_RECOMMENDATION_FAILED`로 `FAILED` 기록합니다(일일 한도 미차감 — 빈 메뉴가 `SUCCEEDED`로 남지 않게).
 - **사용량 없는 응답**: 응답(성공 또는 2xx 뒤 형식 오류)을 받았는데 사용량이 없으면 시간 초과와 같이 예약 추정치(`TIMEOUT_ESTIMATE`)로 기록합니다. 워커가 성공했는데 `usage`가 비어 있어도 같습니다.
-- **모델 이름·워커 응답 상한**: 저장하는 `model_name`은 64자로 자릅니다. 워커 응답 본문은 1MB까지만 읽고(넘으면 사용량 없는 잘못된 응답 → 예약 추정치 기록 후 `fast` 폴백), 결과는 메뉴 5개·메뉴 안 목록(재료·양념·사용 품목·가격 선택지)마다 20개로 자릅니다.
+- **모델 이름·워커 응답 상한**: 저장하는 `model_name`은 64자로 자릅니다. 워커 응답 본문은 1MB까지만 읽고(넘으면 사용량 없는 잘못된 응답 → 예약 추정치 기록 후 `fast` 폴백), 결과는 메뉴 5개·메뉴 안 목록(재료·양념·사용 품목)마다 20개로 자릅니다.
 
 ### 2.8 AI 추천 알고리즘: 긴급도·임박 재료 재계산·재료 매칭 (Phase 142)
 
@@ -274,7 +278,7 @@ Rust 서버는 `fast`·`stub`을 직접 실행하고, Rust로 포팅하지 않�
 - **점수**: 같은 이름 100, 동의어 95, (금지 쌍이면 불일치), 한쪽의 낱말이 다른 쪽 전체와 같음 85(`계란`↔`유정란 계란 15구`), 상위⊃하위 80, 짧은 쪽(2글자 이상)이 긴 쪽 끝과 같음 70(`두부`↔`부침두부`, `고추`↔`청양고추`), 짧은 쪽(2글자 이상)이 긴 쪽 앞과 같고 나머지가 가공품 꼬리(`장`·`가루`·`소스`·`즙`·`액`·`젓`·`분말`·`김치`·`기름`·`청`·`잼`·`전분`·`종`·`식초`·`식빵`·`맛`·`칩`·`과자`·`지`·`엿`)로 시작하지 않음 60. 한 글자 재료(`파`·`무`)는 부분 일치하지 않습니다. 가장 높은 점수, 같으면 재고 앞(긴급도순) 품목을 고릅니다.
 - **LLM `matched_item_id`**: 이름이 어울릴 때만 받습니다(점수가 있거나, 금지 쌍이 아니고 흔한 말 `고기`·`가루`·`소스`·`기름`·`김치`·`양념`이 아닌 2글자를 함께 품음). 아니면 이름으로 다시 맞춥니다.
 - **Phase 146 수정**: 표는 `server/src/ai/ingredient_rules.json`(Python 워커 사본과 같음)으로 옮겼고, 낱말 일치·끝 일치·앞부분 일치 오판과 부족 재료 재매칭을 보수화했습니다(2.10절 3)·4)). 아래 60점 가공품 꼬리 목록과 재매칭 규칙은 Phase 142 당시 내용입니다.
-- **부족 재료 재매칭(일반 모드)**: `missing_ingredients` 중 냉장고에 맞는 품목이 있으면 보유 재료(`matched_item_id` 포함)로 옮기고(이미 같은 품목을 쓰면 중복 추가하지 않음), 하나라도 옮기면 `estimated_missing_cost_nearby_krw`·`estimated_missing_cost_online_krw`를 LLM 합계 대신 남은 재료의 가격 선택지 최저가 합으로 다시 계산합니다(가격이 없으면 `null`). 옮긴 것이 없으면 기존 규칙(LLM 합계, 없으면 계산값). 보유 수량이 레시피에 모자란지는 보지 않습니다.
+- **부족 재료 재매칭(일반 모드)**: `missing_ingredients` 중 냉장고에 맞는 품목이 있으면 보유 재료(`matched_item_id` 포함)로 옮기고(이미 같은 품목을 쓰면 중복 추가하지 않음), 예상 비용 합계를 다시 계산하던 규칙은 Phase 264에서 없앴습니다(예상 비용 칸은 항상 `null`). 보유 수량이 레시피에 모자란지는 보지 않습니다.
 - **냉장고 전용 모드**: 같은 규칙으로 맞추므로 `고추`가 `고추장`에, `파`가 `양파`에 맞춰져 통과하던 메뉴는 빠집니다.
 
 ### 2.9 AI 추천 알고리즘 2: 반복 회피·추천 이유·못 먹는 재료·요리했어요 기록 (Phase 145)
@@ -310,15 +314,14 @@ Phase 142 검증(`verify_and_match_output`)을 마친 결과에 Rust 가 아래�
 flowchart LR
   S((START)) --> P[prioritize_inventory]
   P --> C[build_context]
-  C --> D[route_decision]
+  C --> K[candidate_dishes]
+  K --> D[route_decision]
   D --> G[generate]
   G --> V[verify_and_match]
   V --> F[policy_filter]
   F -- "쓸 메뉴 < 2 · (뺀 메뉴 있음·0개 또는 한 등급 올릴 수 있음) · 재생성 0회 · 마감/호출 여유" --> G
   F -- 그 밖 --> R[rerank]
-  R -- "가격 조사 원함 · 냉장고 재료만 아님 · 가격 없는 부족 재료 있음" --> L[price_lookup]
-  R -- 그 밖 --> E[explain]
-  L --> E
+  R --> E[explain]
   E --> X((END))
 ```
 
@@ -326,13 +329,14 @@ flowchart LR
 |---|---|---|
 | `prioritize_inventory` | 긴급도 점수(행의 `urgency_score`, 없으면 계산)·정렬, 기한 지난 품목 분리(고른 품목 유지)·안내, `prioritize_expiring=false`면 종류 고르게 | `urgency_score`·`sort_by_urgency`·`partition_expired`·`expired_items_notice`·`balance_by_category` |
 | `build_context` | 고른 재료/그 외 재고(행에 `urgent`·`opened`), 못 먹는 재료(요청 필드 + 요청 `exclude_ingredients` 합침), 프롬프트 규칙 `최근 추천한 메뉴(피하기)`·`못 먹는 재료(알레르기·기피, 절대 사용 금지)` 같은 문구 | `compact_row`·`menu_history_prompt_rules` |
+| `candidate_dishes` | (Phase 250) 실제 요리 목록에서 냉장고 재료로 만들 수 있는 요리 후보를 LLM 없이 고름(최대 12개), 후보 주재료로 맞은 품목이 프롬프트 재고에서 잘렸으면 더 실음. 실패해도 후보 없이 진행 — 2.14절 | `dish_candidates`·`extend_prompt_inventory` |
 | `generate` | 기존 DeepAgents 감독 에이전트 호출(프롬프트에 위 문맥), 재생성이면 뺀 이유를 덧붙임 | — |
-| `verify_and_match` | 공유 매칭 표로 재매칭, LLM `matched_item_id` 이름 확인, 기본 양념 16종, 부족→보유(85점 이상·필요량 확인)·합계 재계산, URL 정리, 냉장고 밖 재료 기록, (Phase 150) 맞춘 보유 재료 양 부족이면 `insufficient: true` | `verify_and_match_output`(`matched_ingredient`) |
+| `verify_and_match` | 공유 매칭 표로 재매칭, LLM `matched_item_id` 이름 확인, 기본 양념 16종, 부족→보유(85점 이상·필요량 확인), URL 정리, 냉장고 밖 재료 기록, (Phase 150) 맞춘 보유 재료 양 부족이면 `insufficient: true` | `verify_and_match_output`(`matched_ingredient`) |
 | `policy_filter` | 냉장고 전용 위반(냉장고 밖 재료·냉장고 품목 없음)·못 먹는 재료(`avoid_hit`) 메뉴 제외, (Phase 150) 조리 시간 초과 메뉴 제외, 뺀 이유 기록, (Phase 150) 이번 차례 메뉴 3개 이상이 모두 같은 종류면 기록, 재생성 차례에서는 앞 차례에서 고른 메뉴와 같은 이름 건너뜀 | 검증의 냉장고 전용 제외·`excluded_hit`·`filter_long_cook_menus` |
 | `rerank` | 고른 재료 많이 쓴 메뉴 → 임박 재료 활용 점수(`prioritize_expiring`) → 반복 등급(최근 추천 1·3일 안 요리 2) 안정 정렬, 고른 재료 대체 안내. (Phase 150) `dish_type`, 자주 해 먹는 종류 동점 처리, 위 두 메뉴 종류 다양성 | 검증 정렬·`reorder_for_repeats`·`cooked_type_tiebreak`·`diversify_top_two` |
 | `explain` | `used_expiring_items`·`expiring_used_count`(D≤3 맞춘 품목), `reason_line`(40자, Phase 150 `양 부족 가능`), 못 먹는 재료·(Phase 150) 조리 시간 안내를 `notices`로 | `build_reason_line`·`excluded_menus_notice`·`long_cook_notice` |
 
-- **상태**: `TypedDict`(`MenuGraphState`). (Phase 148) `route`(결정 노드 결과)에 `route_decision`·`price_lookup` 노드가 들어갔습니다(2.11절, 위 그림은 Phase 148 반영). 결정 노드 함수를 넘기지 않으면(`build_menu_graph` 기본) `route`는 `None` 그대로이고 모든 생성이 감독 에이전트로 가는 Phase 146 동작입니다.
+- **상태**: `TypedDict`(`MenuGraphState`). (Phase 148) `route`(결정 노드 결과)와 `route_decision` 노드가 들어갔습니다(2.11절). Phase 250에서 `candidate_dishes` 노드가 더해지고, Phase 264에서 `rerank` 뒤의 조건부 `price_lookup` 노드가 빠졌습니다(위 그림은 현재 모양). 결정 노드 함수를 넘기지 않으면(`build_menu_graph` 기본) `route`는 `None` 그대로이고 모든 생성이 감독 에이전트로 가는 Phase 146 동작입니다.
 - **무거운 라이브러리**: `langgraph`는 그래프를 컴파일할 때(`compile_menu_graph`)만 가져옵니다. 노드 함수는 LangGraph·LLM 없이 테스트합니다.
 
 #### 2) 조건 분기 재생성 (최대 1회)
@@ -350,50 +354,49 @@ flowchart LR
 #### 4) 부족 → 보유 재매칭 보수화 (Rust·Python 같음)
 - 점수 85 이상(낱말 일치·동의어·같음)일 때만 옮깁니다(끝·앞 일치·상위⊃하위는 부족 재료로 둠).
 - 필요량(`300g`·`1/2개`·`2 개`, `kg`→`g`·`l`→`ml` 환산)과 냉장고 수량·단위가 같은 단위로 읽히고 필요량이 더 많으면 부족 재료로 둡니다.
-- 합계: 옮긴 것이 없으면 기존 규칙, 남은 부족 재료가 없으면 `null`. (Phase 152) 그 밖에는 채널(가까운 마트·온라인)마다 **남은 부족 재료에 가격이 있으면 남은 재료 최저가 합**, 없을 때만 **LLM 합계 − 옮긴 재료의 가격 선택지 최저가**(0 미만은 0, LLM 합계도 없으면 `null`). 예: 두부 3,500원(보유로 옮김)·대파 1,500원(남음)·LLM 합계 3,000원 → 1,500원(Phase 146 규칙이면 0원). 남은 재료에 가격이 없다고 합계가 비지 않습니다. Rust `remapped_totals`·Python `menu_graph.remapped_totals` 같음.
+- 합계: (Phase 264에서 제거) 가격 칸이 없어져 옮긴 뒤 예상 비용 합계를 다시 내지 않습니다(Rust·Python `remapped_totals` 삭제). 예상 비용 칸은 항상 `null`입니다.
 
 ### 2.11 LangGraph 결정 노드로 비용 최적화 (Python 워커, Phase 148)
 
 요청마다 같은 경로(레시피 검색·가격 조사·합성 또는 DeepAgents 전체)를 돌던 것을, 그래프 안의 **결정 노드**가 요청·한도·시간을 보고 필요한 만큼만 돌도록 바꿨습니다(`legacy/fastapi-server/app/services/menu_graph.py`의 순수 함수 + `menu_agent.py`의 실행 함수). Rust 는 그대로 인증·한도·예약·`ai_usage_logs`·최종 검증 권한자이며, 워커가 꺼져 있으면(운영 기본) 아무것도 바뀌지 않습니다.
 
 #### 1) 결정 노드 `route_decision` (`build_context` 다음, 기본 규칙 = 비용 0)
-판단 재료(`RouteFeatures`, 이름 없이 개수·상태만): 재고 수(기한 지난 품목 뺀 뒤), 고른 재료 수, 임박(D≤3) 재료 수, 냉장고 재료만 여부, 가격 비교 필요(= 냉장고 재료만 아님), 실행 버킷(Rust가 예약한 버킷)·`openai_bulk` 상태(`usage_totals` 시드 + 예약으로 계산한 `AVAILABLE`/`LOW`/`EXHAUSTED`, 2.5절 2)), Gemini 남은 요청·검색 수(`gemini_free`가 `AVAILABLE`/`LOW`일 때만, 아니면 0), 마감까지 남은 초.
+판단 재료(`RouteFeatures`, 이름 없이 개수·상태만): 재고 수(기한 지난 품목 뺀 뒤), 고른 재료 수, 임박(D≤3) 재료 수, 냉장고 재료만 여부, 실행 버킷(Rust가 예약한 버킷)·`openai_bulk` 상태(`usage_totals` 시드 + 예약으로 계산한 `AVAILABLE`/`LOW`/`EXHAUSTED`, 2.5절 2)), Gemini 남은 요청·검색 수(`gemini_free`가 `AVAILABLE`/`LOW`일 때만, 아니면 0), 마감까지 남은 초.
 
-| # | 조건 (위에서부터 먼저 맞는 행) | 등급 | 가격 조사 |
-|---|---|---|---|
-| 1 | 마감까지 60초 미만 (`ROUTE_LITE_MAX_SECONDS`) | `lite` | 안 함 |
-| 2 | 실행 버킷 또는 `openai_bulk`가 `LOW`/`EXHAUSTED` | `lite` | 가격 비교 필요하면 함 |
-| 3 | 냉장고 재료만 · 재고 5개 이하 (`ROUTE_FEW_ITEMS`) | `lite` | 안 함 |
-| 4 | Gemini 검색 남은 횟수 0 · 재고 5개 이하 | `lite` | 함 |
-| 5 | 그 밖 | `standard` | 가격 비교 필요하면 함 |
+| # | 조건 (위에서부터 먼저 맞는 행) | 등급 |
+|---|---|---|
+| 1 | 마감까지 60초 미만 (`ROUTE_LITE_MAX_SECONDS`) | `lite` |
+| 2 | 실행 버킷 또는 `openai_bulk`가 `LOW`/`EXHAUSTED` | `lite` |
+| 3 | 냉장고 재료만 · 재고 5개 이하 (`ROUTE_FEW_ITEMS`) | `lite` |
+| 4 | Gemini 검색 남은 횟수 0 · 재고 5개 이하 | `lite` |
+| 5 | 그 밖 | `standard` |
+
+(가격 조사 여부를 정하던 열은 Phase 264에서 없앴습니다 — 결정 노드는 등급만 정합니다.)
 
 | 등급 | 실행 | LLM·검색 호출(대략) |
 |---|---|---|
-| `lite` | 실행 버킷으로 `SYNTHESIS` 1회(호출 제한 = `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간 − 1.5초)`, SDK 재시도 0회, 형식 오류면 `REPAIR` 1회 — Phase 152: 대체 모델·수리 버킷의 **시도마다** 다시 계산, 아래). 웹 검색 없이 결정론적 검색 링크(만개의레시피·네이버쇼핑 검색) | LLM 1 |
+| `lite` | 실행 버킷으로 `SYNTHESIS` 1회(호출 제한 = `min(AI_MENU_TIMEOUT_SECONDS, 남은 시간 − 1.5초)`, SDK 재시도 0회, 형식 오류면 `REPAIR` 1회 — Phase 152: 대체 모델·수리 버킷의 **시도마다** 다시 계산, 아래). 웹 검색 없이 결정론적 레시피 검색 링크(만개의레시피 검색) | LLM 1 |
 | `standard` | Gemini Grounding 레시피 검색 1회(`RECIPE_RESEARCH`, 쓸 수 있을 때만 — 없으면 `lite`와 같음) + `SYNTHESIS` 1회 | LLM 1 + 검색 1 |
-| `deep` | 기존 DeepAgents 감독 에이전트 + `recipe_researcher`(Gemini 검색 도구). **가격 조사(`price_researcher`·다이소 도구)는 하지 않음** — 아래 3) | LLM 여러 번(상한 20) |
+| `deep` | 기존 DeepAgents 감독 에이전트 + `recipe_researcher`(Gemini 검색 도구). 가격 조사 도구는 없음. Phase 194부터 규칙·결정 모델은 이 등급을 고르지 않음(경로를 직접 지정한 실행에만 남음) | LLM 여러 번(상한 20) |
 
-- 세 등급 모두 프롬프트에 "부족한 재료의 가격 선택지와 예상 비용은 비워 두세요(가격은 메뉴를 고른 뒤 따로 조사합니다)"를 넣습니다. 감독 에이전트는 `deep`일 때만 만듭니다(지연 생성).
-- 결정 결과는 상태 `route` `{tier, reason(짧은 한국어), decided_by: rules|model, price_research, price_lookup}`(Phase 152: + 내부용 `allowed` 허용 등급 목록·`limit` = `deadline_short`(1행)/`quota_short`(2행)/없음, 워커 응답에는 내보내지 않음)에 남고, 로그에는 등급·결정 방식·재고 수만 남깁니다(재료 이름 없음, Phase 119).
+- 어느 등급의 프롬프트에도 가격 지시는 없습니다(가격을 나중에 조사한다는 문구는 Phase 264에서 삭제). 감독 에이전트는 `deep`일 때만 만듭니다(지연 생성).
+- 결정 결과는 상태 `route` `{tier, reason(짧은 한국어), decided_by: rules|model}`(Phase 152: + 내부용 `allowed` 허용 등급 목록·`limit` = `deadline_short`(1행)/`quota_short`(2행)/없음, 워커 응답에는 내보내지 않음)에 남고, 로그에는 등급·결정 방식·재고 수만 남깁니다(재료 이름 없음, Phase 119).
 - 실행당 LLM·검색 호출(결정 모델·합성·`REPAIR`·Gemini 검색·감독 에이전트)은 모두 Phase 124 상한 20회와 워커 마감을 함께 셉니다.
 - (Phase 152) **시도마다 마감·상한**: `lite`·`standard`의 `SYNTHESIS`가 실행 버킷의 모델 체인(`openai_bulk`이면 대체 모델 포함 기본 3개)을 돌 때와 형식 오류 `REPAIR`(수리 버킷 × 모델)가 돌 때, 모델 시도 하나하나 직전에 관문(`deadline_attempt_gate`)이 ① 남은 시간 − 1.5초 여유가 최소 제한 시간 0.5초보다 적으면 그 시도를 하지 않고 마감 초과(`WorkerDeadlineExceeded`)로 끝내고, ② 호출 상한 20회에 1회 세며(넘으면 `LlmCallLimitExceeded`), ③ 제한 시간을 그때 남은 시간으로 다시 계산해 SDK 재시도 0회로 부릅니다. 앞 모델이 시간을 다 써도 다음 모델이 마감을 넘기지 않습니다. 워커 밖(옛 FastAPI 빠른 경로)의 `_call_bucket`·`_repair_output`은 관문 없이 예전 그대로입니다.
 
 #### 2) 결정 모델 (선택, `AI_DECISION_MODE=model`, 기본 `rules`)
 - **애매할 때만**: 1·2행(마감·한도)으로 정해지지 않았고 재고 수가 5 ± 2개(3~7개, `ROUTE_BORDERLINE_ITEMS_MARGIN`)일 때만 묻습니다. 그 밖에는 규칙 결과를 그대로 씁니다.
-- **가장 싼 버킷**: `DECISION` 라우팅 `gemini_free` → `openai_bulk`(strict 가드·예약 그대로, 한도를 넘으면 non-strict여도 호출하지 않음). Gemini는 체인에서 `flash-lite` 모델(없으면 `GEMINI_MODEL`), 남은 요청이 5회 이상일 때만(레시피·가격 검색 몫 보호), `responseSchema` `{"tier": enum}`. `openai_bulk`는 `ChatOpenAI`(`max_tokens=60`, 재시도 0회).
-- **짧게**: 입력은 요약 특징 JSON(재고·고른·임박 수, 냉장고만, 가격 비교, 남은 검색·초, 허용 등급)과 한 줄 지시 — 1200자(약 400토큰) 상한, 출력 60토큰, 제한 시간 `min(8초, 남은 시간 − 60초)`(1초 미만이면 묻지 않음).
+- **가장 싼 버킷**: `DECISION` 라우팅 `gemini_free` → `openai_bulk`(strict 가드·예약 그대로, 한도를 넘으면 non-strict여도 호출하지 않음). Gemini는 체인에서 `flash-lite` 모델(없으면 `GEMINI_MODEL`), 남은 요청이 5회 이상일 때만(레시피 검색 몫 보호), `responseSchema` `{"tier": enum}`. `openai_bulk`는 `ChatOpenAI`(`max_tokens=60`, 재시도 0회).
+- **짧게**: 입력은 요약 특징 JSON(재고·고른·임박 수, 냉장고만, 남은 검색·초, 허용 등급)과 한 줄 지시 — 1200자(약 400토큰) 상한, 출력 60토큰, 제한 시간 `min(8초, 남은 시간 − 60초)`(1초 미만이면 묻지 않음).
 - **허용 등급 안에서만**(Phase 194: `lite`·`standard`만): 답이 `{"tier": "lite"|"standard"}` 중 허용 값이면 `decided_by=model`, 실패·시간 초과·이상한 답이면 규칙 결과(`decided_by=rules`, 이유 끝에 `(결정 모델 실패·규칙 사용)`). 사용량은 응답이 왔으면 이상한 답이어도 `task_role=DECISION`으로 기록됩니다.
 
 #### 3) 가격 조사 뒤로 미루기 (`price_lookup` 조건 분기)
-- 위치: 최종 메뉴가 정해진 `rerank` 뒤. `route.price_research` · 냉장고 재료만 아님 · 최종 메뉴에 가격 없는 부족 재료가 있을 때만 들어가고, 아니면 바로 `explain`(`price_lookup="none"`).
-- 대상: 최종 메뉴의 부족 재료 이름을 공백·대소문자 무시로 중복 제거해 최대 8개(`PRICE_LOOKUP_MAX_ITEMS`), 이미 가격이 있는 것은 뺌.
-- 순서: ① 다이소(daiso-mcp, 무료) 편의점 상품 조회(GS25, 상품 이름에 재료 이름이 들어간 것 중 최저가 2개, 워커 마감 적용) → ② 못 찾은 재료만 Gemini Grounding 1회(`PRICE_RESEARCH`, 검색 한도가 남았을 때만, `재료 | 판매처 | 가격(원) | URL` 줄을 읽고 쇼핑몰 이름이면 `ONLINE_SHOPPING`·아니면 `NEARBY_MART`, 안전하지 않은 URL은 버리고 온라인은 검색 링크로 대체).
-- 채우기: 빈 가격 칸만 채우고 기존 `verify_price_options`로 메뉴 합계를 다시 계산합니다. 찾지 못한 칸은 결정론적 장보기 검색 링크(`apply_no_search_links`)로 채웁니다. Rust 가 결과를 다시 검증합니다.
-- 건너뜀: 마감까지 20초 미만이면 조사하지 않고(`skipped`), 조사 중 마감·호출 상한에 걸리면 찾은 만큼만 씁니다(요청은 실패하지 않음). 다이소·Gemini 모두 쓸 수 없으면 `skipped`.
+(Phase 264에서 제거) `rerank` 뒤의 조건부 `price_lookup` 노드(다이소 편의점 상품 조회 → Gemini 가격 검색 `PRICE_RESEARCH`)와 가격 후보·합계 계산을 모두 지웠습니다.
+지금 그래프는 `rerank → explain`으로 바로 이어지고, 부족 재료는 이름·필요량·분류만 남습니다(가격 후보 칸 `[]`, 예상 비용 칸 `null`).
 
 #### 4) 실패 시 한 단계 올리기
 - Phase 146 재생성(최대 1회, 마감 30초 이상·호출 상한 아래)을 한 등급 위(`lite → standard`, Phase 194: `deep`은 없음)로 실행하고 `route.escalated_from`에 이전 등급, `route.tier`에 올린 등급을 남깁니다.
-- (Phase 152) **결정 규칙 안에서만**: 다음 등급이 결정 때 남긴 `allowed`에 있을 때만 올립니다 — 1·2행(마감·한도 부족, `limit` 있음)으로 고른 `lite`는 올리지 않고, 5행 조건(가격 비교·Gemini 검색 2회 이상·마감 120초 이상)을 못 채운 요청(냉장고 재료만·검색 부족·시간 부족)은 `standard`까지만 올립니다. 결정 모델이 낮은 등급을 골랐으면 허용 안에서 올릴 수 있습니다. 워커의 `can_escalate`는 마감(아래 시간)과 호출 상한 20회 아래인지도 봅니다(`escalation_target_for`).
+- (Phase 152) **결정 규칙 안에서만**: 다음 등급이 결정 때 남긴 `allowed`에 있을 때만 올립니다 — 1·2행(마감·한도 부족, `limit` 있음)으로 고른 `lite`는 올리지 않고, 그 밖의 요청은 `standard`까지만 올립니다(Phase 194부터 허용 등급에 `deep`이 없음). 결정 모델이 낮은 등급을 골랐으면 허용 안에서 올릴 수 있습니다. 워커의 `can_escalate`는 마감(아래 시간)과 호출 상한 20회 아래인지도 봅니다(`escalation_target_for`).
 
 | 결정 행 | 등급 | `allowed` | 재생성 때 올릴 등급 |
 |---|---|---|---|
@@ -406,11 +409,11 @@ flowchart LR
 - 올릴 수 있을 때(다음 등급에 필요한 시간 — `standard` 50초(Phase 193) — 가 남음)는 뺀 메뉴가 없어도 쓸 메뉴가 2개 미만이면 재생성합니다(값싼 등급이 메뉴 1개만 낸 경우). 올릴 수 없거나 이미 `deep`이면 Phase 146 조건(뺀 메뉴 있음 또는 0개)일 때만 같은 등급으로 재생성합니다.
 
 #### 5) 기록 (`route`)
-- 워커 200 응답 `route`: `{tier, reason, decided_by, escalated_from?, price_lookup: "done"|"skipped"|"none"}`(2.6절 계약). 결정 노드를 쓰지 않은 실행·옛 워커는 `null`/없음.
-- Rust: `worker::parse_route`가 허용 값만 남깁니다(`tier`가 틀리면 버리고 결과는 받음, `reason` 80자). 로그 `AI worker route: tier=… decided_by=… escalated_from=… price_lookup=…`. 저장 결과 `menu_recommendations.result_json`에 메타데이터 키 `route`로 남기고(마이그레이션 없음 — 결과 파서는 모르는 키를 무시), API 응답 `usage_summary.route`(생성·단건·목록·`GET .../usage`의 `recent_runs`)로 보여 줍니다. `fast`·`stub` 결과와 워커 결과를 쓰지 못하고 `fast`로 넘어간 경우에는 없습니다.
+- 워커 200 응답 `route`: `{tier, reason, decided_by, escalated_from?}`(2.6절 계약, `price_lookup` 칸은 Phase 264에서 제거). 결정 노드를 쓰지 않은 실행·옛 워커는 `null`/없음.
+- Rust: `worker::parse_route`가 허용 값만 남깁니다(`tier`가 틀리면 버리고 결과는 받음, `reason` 80자). 로그 `AI worker route: tier=… decided_by=… escalated_from=…`(예전 워커가 `price_lookup`을 보내도 읽지 않고 버림). 저장 결과 `menu_recommendations.result_json`에 메타데이터 키 `route`로 남기고(마이그레이션 없음 — 결과 파서는 모르는 키를 무시), API 응답 `usage_summary.route`(생성·단건·목록·`GET .../usage`의 `recent_runs`)로 보여 줍니다. `fast`·`stub` 결과와 워커 결과를 쓰지 못하고 `fast`로 넘어간 경우에는 없습니다.
 - `DECISION` 사용량은 Rust 가 다른 역할처럼 그대로 기록합니다(역할 허용 목록 없음, 상수 `TASK_DECISION`·라우팅 표만 추가).
 - 일별 등급 분포(진단 화면)는 등급이 집계 가능한 열이 아니어서 이번에는 넣지 않았습니다. 실행별 등급은 `/usage` 최근 실행에서 확인합니다.
-- **Rust `fast` 경로**: 바꾸지 않았습니다. `fast`는 가격 조사(`PRICE_RESEARCH`)를 합성 1회 **전에** 해야 그 결과가 합성된 가격에 반영되고, 합성 뒤에는 가격 후속 단계가 원래 없으며, 냉장고 재료만이면 이미 가격 조사를 건너뜁니다. 합성 뒤 부족 재료를 보고 다시 조사하려면 LLM 호출이 하나 더 필요해 비용이 늘어납니다.
+- **Rust `fast` 경로**: 결정 노드는 워커에만 있습니다. `fast`는 레시피 검색 1회(쓸 수 있을 때) + 합성 1회의 고정 경로이며, 합성 전에 하던 가격 검색은 Phase 264에서 없앴습니다.
 
 ### 2.12 AI 추천 알고리즘 3: 조리 시간·메뉴 종류 다양성·양 부족·자주 해 먹는 종류 (Phase 150)
 
@@ -478,18 +481,44 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 #### 3) 추천 응답의 메뉴별 `feedback`
 - 생성(동기 완료)·상세·목록 응답의 각 메뉴에 이 가구의 평가가 있으면 선택 필드 `feedback`(`LIKE`/`DISLIKE`)을 붙입니다(이름 키가 **같은** 평가만, 저장 결과 JSON에는 넣지 않고 응답 때 한 번의 `IN` 조회로 계산). 비동기 생성의 첫 응답(`RUNNING`)에는 메뉴가 없어 붙지 않습니다.
 
+### 2.14 실제 요리 후보와 선택 (Phase 249–257)
+
+모델이 재료 이름을 이어 붙여 실제로 없는 음식을 지어내지 않도록, 요리 이름은 모델이 짓지 않고 **실제 요리 목록에서 고르게** 합니다. Rust(`server/src/ai/dish_catalog.rs`·`agent.rs`·`menu_history.rs`)와 워커(`dish_catalog.py`, `menu_graph.py`의 `candidate_dishes` 노드)가 같은 목록·같은 규칙을 씁니다.
+
+1. **후보 뽑기** (`dish_candidates`, LLM 호출 없음): `dish_catalog.json`(요리 381개, Rust·워커 같은 파일)의 재료를 냉장고 품목(고른 품목 + 긴급도순 앞 60개, 그대로 먹는 과일·간식·음료 `as_is`는 고른 것만)과 맞춥니다. 조리 시간이 조건보다 긴 요리, 제목·주재료가 못 먹는 재료에 걸리는 요리(매운 음식 포함), 첫 번째 주재료가 냉장고에 없는 요리는 뺍니다. 냉장고 재료 전용이면 주재료가 모두 있어야 하고, 아니면 주재료 하나까지 모자라도 됩니다(사야 하는 재료로 표시). 점수(있는 주재료·부재료, 임박 재료, `대표` 태그, 긴 조리 시간 감점)와 반복 등급 순으로 **최대 12개**를 고르되, 거의 같은 요리(`family`)는 하나만, 같은 주재료 품목 2개·같은 종류 3개 상한으로 섞습니다.
+2. **프롬프트**: 재고 뒤 독립 구역 `실제 요리 후보(…): 제목(가진 주재료 +사야 하는 재료), …`(900자 상한, 목록의 말만 — 품목 이름·사용자 글은 넣지 않음)와 할 일 문장 `위 '실제 요리 후보'에서 2~3개를 골라… 제목(title)은 후보에 적힌 이름 그대로`. 조건에 맞는 후보가 2개보다 적을 때만 후보 밖의 흔한 요리를 평범한 이름으로 보충하게 합니다. 후보가 3개 이상이면 웹검색 질의도 후보 이름으로 만듭니다(2.1절 3).
+3. **요청별 `catalog_title` 선택 (Phase 257)**: 프롬프트에 보인 후보가 3개 이상(`CATALOG_CHOICE_MIN`)이면 응답 형식의 각 메뉴 맨 앞에 `catalog_title` 칸(그 요청의 후보 제목들 또는 `후보에 없음`)을 넣습니다. 서버는 값이 후보 제목이고 메뉴에 적힌 재료가 그 후보의 주재료와 하나라도 맞을 때만(`catalog_pick_plausible`) 제목을 후보 제목으로 바꿉니다(모델이 쓴 `title`은 쓰지 않음). 같은 후보를 두 번 고르면 처음 것만 그 후보로 봅니다. `catalog_title`은 저장·응답에 싣지 않습니다.
+4. **안전장치**: `AI_CATALOG_CHOICE_ENABLED=false`(기본 `true`, api·ai-worker 모두 읽음)면 그 칸도 규칙 줄도 없습니다(Phase 256 동작). 켜져 있어도 제공자가 요청별 형식을 거절하면(HTTP `400`·`422`) 같은 모델을 고정 형식으로 한 번 다시 부르고, 이 요청의 남은 호출(다른 모델·수리)도 고정 형식을 씁니다. 다시 부른 호출이 받아들여지면 그 제공자에는 30분 동안 고정 형식만 보냅니다. 요청별 형식 호출이 시간 초과로 끝나면 이 요청의 남은 호출만 고정 형식으로 바꿉니다. 실행 기록에는 `catalog.schema_fallback`으로 남습니다.
+5. **검증 — 실제로 없는 요리 이름 (`unreal_dish`)**: 그대로 먹는 재료에 조리법을 붙인 제목과 재료를 셋 이상 나열한 제목을 뺍니다(Rust `filter_unreal_menus`, 워커 `policy_filter`). 목록의 요리(`in_catalog`)는 재료 나열 검사를 면제하고 동점일 때 앞에 둡니다. 목록에 없다는 이유만으로 빼지는 않습니다. 걸리지 않은 메뉴가 2개보다 적으면 재료 나열 제목을 다시 넣어 채우고(Rust `fast`), 워커는 한 번 다시 생성합니다.
+6. **대신 채우기 (`catalog_fallback`, Phase 251·252)**: 남은 메뉴가 모두 `unreal_dish`에 걸렸거나 하나도 없으면(못 먹는 재료·조리 시간·검증으로 모두 빠짐, 모델이 메뉴를 내지 않음) 주재료가 모두 냉장고에 있는 후보로 메뉴를 **최대 2개** 만듭니다. LLM 호출 없이 가진 재료와 `만개의레시피 검색` 링크만 채우고(필요량은 `적당량`, 만드는 법·부재료 분량은 지어내지 않음), 못 먹는 재료가 걸리는 요리와 `별로예요` 메뉴는 만들지 않으며, 안내 `AI가 알맞은 요리를 찾지 못해, 냉장고 재료로 만들 수 있는 요리를 대신 골랐어요.`를 `fallback_notice` 맨 앞에 둡니다. 만들 수 있는 후보가 없으면 원래 결과·원래 오류(`NO_MENU_FOUND`·`NO_FRIDGE_ONLY_MENU_FOUND`) 그대로입니다.
+
+### 2.15 개인정보와 외부 전송
+
+AI 추천 때 서버 밖(OpenAI·Google Gemini·YouTube)으로 나가는 것과 나가지 않는 것입니다. 프롬프트를 만드는 코드(`agent.rs`의 `compact_row`·`prompt_conditions`·`fast_user_prompt`·`recipe_research_prompt`, `menu_history.rs`의 `menu_history_prompt_rules`, 워커 `menu_graph.py`·`menu_agent.py`)가 기준입니다. **Google Play 데이터 보안 양식도 이 목록과 같게 적습니다.**
+
+| 구분 | 내용 |
+|---|---|
+| **AI 제공자(OpenAI·Gemini)로 나가는 것** | 프롬프트에 실린 품목(기본 30개까지, 고른 품목은 모두)의 **이름·분류·수량·단위·유통기한까지 남은 일수**(날짜 자체는 아님)·**개봉 여부**·임박 표시·품목 번호(내부 id), **품목 메모 앞 80자**(비어 있으면 없음), 요청 조건(인분·조리 시간·이번만 뺄 재료), **원하는 스타일 글**, **못 먹는 재료**(가구 저장 + 요청), 최근 추천한 메뉴·`요리했어요`·`별로예요` 메뉴 이름, 실제 요리 후보(목록의 요리·재료 이름), 웹검색 결과 글 |
+| **검색 질의로 나가는 것** | Gemini Google Search Grounding: 후보 요리 이름(앞 5개) 또는 재료 이름(15개까지). YouTube Data API(`YOUTUBE_API_KEY` 설정 시): `메뉴 이름 + 레시피`. YouTube oEmbed: 영상 id |
+| **나가지 않는 것** | 위치·좌표(앱이 수집하지 않고, 구버전 앱이 보내도 서버가 읽지 않음), 지역·동네·단골 마트(Phase 262부터 프롬프트·검색 질의·워커 요청 어디에도 없음), 아이디·닉네임·가구 이름, 사용자·가구 식별자, 보관 장소 이름, 품목 사진 |
+
+- **Python 워커**(선택, 같은 Compose 내부 네트워크의 자체 서비스): Rust가 재고 행(메모 전체)·`household_id`·`recommendation_id`를 보내지만, 워커도 프롬프트에는 같은 규칙(메모 80자, 식별자 없음)으로 싣습니다. 결정 모델(`DECISION`)에는 개수·상태만 보냅니다(이름 없음).
+- **메모 안내**: 앱은 품목 메모 칸 아래 `메모는 AI 메뉴 추천에 함께 전달돼요.`, 추천 조건 창에 `냉장고 재료 이름·수량·유통기한과 메모가 AI 추천에 쓰여요.`를 보여 줍니다(Phase 259). 메모에 개인 정보를 적으면 그 앞 80자가 AI 제공자에게 갑니다.
+- **사진**: 품목 사진은 AI 제공자에게 보내지 않습니다. 앱이 올리기 전에 항상 WebP로 다시 인코딩하고(EXIF 없음), 서버는 `EXIF`·`XMP ` 조각이 든 WebP 업로드를 `400 INVALID_MEDIA_FORMAT`으로 거절합니다(Phase 260). 등록 화면의 `사진 찍고 AI에 보내기`로 사용자가 고른 챗봇 앱에 넘기는 사본은 기기에서 항상 JPEG로 다시 인코딩해 촬영 위치·기기·시각 EXIF가 없습니다(Phase 259, 서버를 거치지 않음).
+- **저장분**: 예전에 저장된 좌표·동네·단골 마트·가격 값은 배포 때 정리 명령(`scrub-location-data`)이 지웁니다([백엔드 가이드 6.17](../04-guides/01-backend-setup.md)).
+
 ## 3. 데이터 모델 & 장보기 리스트 연동
 
-- **`households` 확장**: `region_name`(예: `서울 강남구 역삼동`), `preferred_marts`(예: `이마트,홈플러스,쿠팡`) 저장.
-- **`menu_recommendations`**: 가구별 추천 요청 컨텍스트(`request_context_json`)와 추천 결과(`result_json`), 사용 모델명(`model_name`)을 DB 벤더 중립 `Text`로 저장. 기존 `(household_id, created_at)` 인덱스를 활용해 별도 테이블/마이그레이션 없이 일일 사용량을 집계하며, Phase 23의 `selected_item_ids`, `fridge_only`, `selected_item_names`, `used_selected_items`, `pantry_seasonings`, `fallback_notice` 및 메뉴별 `youtube_url`, `youtube_video_id`, `youtube_title` 역시 기존 JSON 컬럼에 하위 호환으로 저장됩니다.
-- **장보기 리스트 원클릭 추가 (`POST .../add-to-shopping`)**: 선택한 부족 재료를 `shopping_items`에 일괄 등록하며, 예상 가격·구매처 정보를 `memo`에 자동 기록합니다. 아직 사지 않은 같은 이름의 항목이 있거나 한 요청에 같은 이름이 두 번 있으면 건너뛰고 `skipped_names`로 알려줍니다(Phase 73, PostgreSQL은 가구 단위 잠금으로 동시 요청 직렬화).
+- **`households.region_name`·`preferred_marts`**: (Phase 261–264에서 사용 중단) 열은 남아 있지만 서버가 읽지도 쓰지도 않으며 값은 항상 `NULL`입니다. 가구 응답의 두 칸도 항상 `null`입니다([ERD 4.6절](../02-architecture/03-database-erd.md)).
+- **`menu_recommendations`**: 가구별 추천 요청 컨텍스트(`request_context_json`)와 추천 결과(`result_json`), 사용 모델명(`model_name`)을 DB 벤더 중립 `Text`로 저장. 기존 `(household_id, created_at)` 인덱스를 활용해 별도 테이블/마이그레이션 없이 일일 사용량을 집계하며, Phase 23의 `selected_item_ids`, `fridge_only`, `selected_item_names`, `used_selected_items`, `pantry_seasonings`, `fallback_notice` 및 메뉴별 `youtube_url`, `youtube_video_id`, `youtube_title` 역시 기존 JSON 컬럼에 하위 호환으로 저장됩니다. `request_context_json`의 `latitude`·`longitude`·`region_override`는 키만 남고 값은 항상 `null`, `result_json`의 `resolved_region`은 항상 `대한민국`, 가격 후보 칸은 `[]`·예상 비용 칸은 `null`입니다(Phase 258–264).
+- **장보기 리스트 원클릭 추가 (`POST .../add-to-shopping`)**: 선택한 부족 재료를 `shopping_items`에 일괄 등록하며, 앱이 보낸 `memo`(`된장찌개용 · 200g` — 메뉴 이름 + 필요량, 가격·구매처 없음)를 함께 저장합니다. 아직 사지 않은 같은 이름의 항목이 있거나 한 요청에 같은 이름이 두 번 있으면 건너뛰고 `skipped_names`로 알려줍니다(Phase 73, PostgreSQL은 가구 단위 잠금으로 동시 요청 직렬화).
 
 ---
 
 ## 4. UI/UX 규칙 (Minimal Modern White)
 
 - 하단 `NavigationBar`에 3번째 탭 **`오늘 메뉴`** (`Icons.Outlined.RestaurantMenu`) 배치.
-- GPS(`ACCESS_COARSE_LOCATION`) 권한이 허용되면 현재 좌표를 전달하고, 거부/미설정 시 가구에 저장된 `region_name`으로 자동 폴백.
+- 앱은 위치 권한을 요청하지 않고 좌표·지역을 보내지 않습니다(`ACCESS_COARSE_LOCATION`·`현재 GPS` 칩은 Phase 259, 동네 입력은 Phase 261에서 제거). 앱 권한은 `INTERNET`·`ACCESS_NETWORK_STATE`·`POST_NOTIFICATIONS`뿐입니다.
 - **일일 횟수 제한 및 공유 표시**:
   - 상단 상태 배지 또는 조건 카드에 오늘 잔여 횟수(`오늘 2/3회` 또는 `오늘 추천 완료 · 내일 0시 초기화`)를 표시합니다. 안내 문구의 횟수는 하드코딩하지 않고 서버 `daily_limit` 값을 사용합니다(Phase 29).
   - 앱이 다시 화면에 보일 때(`ON_START`)와 화면을 켜 둔 채 KST 자정을 넘길 때 AI 메뉴 상태를 다시 불러와, 밤에 한도를 다 쓴 뒤 아침에 돌아와도 `오늘 추천 완료`와 비활성 버튼이 남지 않습니다(Phase 104, 이미 불러오는 중이면 겹쳐 부르지 않음).
@@ -519,7 +548,7 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
   - 추천 결과 카드 하단에 **`이번 추천 사용량`** 한 줄(`21,480 토큰 · 검색 2회 · gemini-3.8-flash, gpt-5.6-luna`)과 펼치기(`breakdown`: 단계·모델·토큰)를 제공합니다.
   - `AI_FREE_QUOTA_EXHAUSTED`는 HTTP 상태가 아닌 `error.code`로 판별해 일일 한도(`AI_DAILY_LIMIT_REACHED`) 안내와 구분하고, `"무료 AI 사용량이 모두 소진되었어요 · 오늘 추천 횟수는 차감되지 않았어요"` 안내 카드와 가장 이른 리셋 시각을 표시합니다. `active_providers`가 비어 있으면 추천 버튼을 비활성화합니다.
   - 이 UI는 구현 전 Stitch MCP 시안을 먼저 확정합니다.
-- 메뉴 카드 내부에 **참고 레시피 보기 링크**, **냉장고 보유 재료 칩(수량·D-Day)**, **부족 재료별 주변 마트/편의점 vs 인터넷 쇼핑 가격 비교 카드**(`fridge_only=false`이면서 부족 재료가 있을 때만 표시), **장보기 리스트에 추가 CTA** 배치.
+- 메뉴 카드 내부에 **참고 레시피 보기 링크**, **냉장고 보유 재료 칩(수량·D-Day)**, **부족 재료 목록**(체크박스 + `이름 · 필요량`, `fridge_only=false`이면서 부족 재료가 있을 때만 표시 — 가격 비교 카드는 Phase 263에서 제거), **장보기 리스트에 추가 CTA** 배치.
 
 ### 4.1 화면 단순화 (Phase 41, 구현 완료)
 
@@ -528,7 +557,7 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 **지금 화면이 복잡한 이유** (`TodayMenuScreen.kt` 기준)
 
 - 추천 결과 위에 카드가 3장 쌓여 있습니다: 헤더, `무료 AI 잔여 사용량` 카드, 조건 카드(요약·주재료 칩·체크박스·`AI 엔진 선택` 칩 4개·추천 버튼).
-- 메뉴 카드 3개가 모두 펼쳐져 있고, 카드마다 영상 미리보기·보유 재료 칩·기본 양념·부족 재료별 매장 가격 목록(주변 마트 + 인터넷 쇼핑)·장보기 버튼이 다 나옵니다.
+- 메뉴 카드 3개가 모두 펼쳐져 있고, 카드마다 영상 미리보기·보유 재료 칩·기본 양념·부족 재료별 매장 가격 목록(당시 기능, Phase 263에서 제거)·장보기 버튼이 다 나옵니다.
 - 결과 아래에 `이번 추천 사용량`(토큰·모델) 줄이 또 붙습니다.
 - `최근 추천 히스토리` 칩이 첫 메뉴 이름만 보여 줘서 어느 추천인지 구분하기 어렵습니다.
 
@@ -540,7 +569,7 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 | 2 | 조건 카드 | 조건 요약 한 줄 + `조건 변경`, 추천 버튼만 둠 |
 | 3 | 진행·오류 카드 | 추천 실행 중 카드, 무료 AI 소진 안내, 냉장고 재료 전용 실패 안내, 오류 배너. 지금과 같음 |
 | 4 | `최근 추천` 칩 | 추천이 2건 이상일 때만 표시. 칩 글자는 받은 시각 |
-| 5 | 추천 메타 한 줄 | `{닉네임}님이 받은 추천 · {기준 위치 또는 냉장고 재료 전용}` |
+| 5 | 추천 메타 한 줄 | `{닉네임}님이 받은 추천`, 냉장고 재료만 쓴 추천이면 ` · 냉장고 재료 전용`(지역 표시는 Phase 261에서 제거, 둘 다 없으면 줄을 그리지 않음) |
 | 5 | 메뉴 카드 | 접힌 요약 행으로 표시, 누르면 펼침 |
 
 **세부 규칙**
@@ -548,7 +577,7 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 - **조건 카드**
   - 요약 줄: `2인분 · 30분 이내 · 임박 재료 우선`. 조리 시간 제한이 없으면 `시간 제한 없음`, 임박 재료 우선을 끄면 그 항목을 뺍니다. 주재료를 골랐으면 `· 주재료 3개`, 냉장고 재료만 켰으면 `· 냉장고 재료만`, 원하는 스타일을 적었으면 그 문구를 뒤에 붙입니다(`TodayMenuLogic.conditionSummary`).
   - 추천 버튼 문구는 `메뉴 추천받기`로 줄입니다. 일시 중단·실행 중·무료 AI 소진·오늘 추천 완료 상태의 버튼 문구와 비활성 조건은 그대로 둡니다.
-  - `+ 식재료 선택`(주재료 칩), `냉장고에 있는 재료로만 추천`, `AI 엔진 선택`은 `조건 변경` 시트(`추천 조건 설정`)로 옮깁니다. 시트 안 순서: 인원수 → 조리 시간 → 주재료 선택 → 냉장고에 있는 재료로만 추천 → 임박 재료 우선 활용 → 원하는 스타일 → 주변 마트 기준 동네 → AI 엔진 선택.
+  - `+ 식재료 선택`(주재료 칩), `냉장고에 있는 재료로만 추천`, `AI 엔진 선택`은 `조건 변경` 시트(`추천 조건 설정`)로 옮깁니다. 시트 안 순서는 4.3절(`조건 창 순서`)을 따릅니다 — `주변 마트 기준 동네` 입력은 Phase 261에서 제거했습니다.
 - **`무료 AI 잔여 사용량` 카드 삭제**
   - 사용량은 헤더의 아이콘 버튼으로 여는 `무료 AI 사용량` 시트에서 봅니다.
   - 버킷 상태가 `LOW`(잔여 적음)인 것이 있을 때만 조건 카드 아래에 한 줄 안내 `무료 AI 사용량이 얼마 남지 않았어요`와 `자세히`를 표시합니다. `EXHAUSTED`는 기존 소진 안내 카드가 맡습니다.
@@ -561,11 +590,9 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
   - 요약 줄: `25분 · 보유 재료 6개 · 부족 2개`. 부족 재료가 없거나 냉장고 재료 전용 추천이면 `부족 N개` 대신 초록 배지 `장보기 불필요`를 요약 줄 아래에 표시합니다.
   - 새 추천이 도착하거나 다른 추천 칩을 고르면 첫 번째 메뉴만 펼치고 나머지는 접습니다. 한 번에 하나만 펼치고, 펼친 카드를 다시 누르면 접습니다. 접어도 부족 재료 체크 상태는 유지됩니다.
 - **메뉴 카드 — 펼친 상태**
-  - 순서: 메뉴 설명 한 줄 → 영상 미리보기(있을 때) → 레시피 링크 → `냉장고에 있는 재료` 칩(수량·D-Day, 선택 주재료 강조) → `기본 양념` 한 줄 → `부족한 재료` → 예상 금액 한 줄 → 장보기 버튼.
+  - 순서: 메뉴 설명 한 줄 → 영상 미리보기(있을 때) → 레시피 링크 → `냉장고에 있는 재료` 칩(수량·D-Day, 선택 주재료 강조) → `기본 양념` 한 줄 → `부족한 재료` → 장보기 버튼(지금 순서는 4.3절).
   - 장보기 버튼(Phase 72): 추가 요청 중에는 비활성화하고, 성공하면 추가한 재료의 체크를 풀어 같은 재료가 두 번 추가되지 않게 합니다. 가구를 바꾼 뒤 도착한 이전 가구의 추천 목록·AI 사용량·상태 조회 결과는 화면에 반영하지 않습니다.
-  - `부족한 재료`는 재료마다 한 행: 체크박스, `이름 · 필요량`, 오른쪽에 최저가 한 건(`이마트 3,980원`). 가격 정보가 없으면 오른쪽을 비웁니다.
-  - 행을 누르면 그 재료의 주변 마트·인터넷 쇼핑 가격 목록이 펼쳐집니다(지금의 `MissingIngredientBlock` 내용).
-  - 예상 금액은 한 줄: `부족 재료 예상 약 5,480원`(주변 마트와 인터넷 쇼핑 예상 중 낮은 쪽).
+  - `부족한 재료`는 재료마다 한 행: 체크박스와 `이름 · 필요량`뿐입니다. 오른쪽 최저가 표시, 행을 눌러 펼치던 주변 마트·인터넷 쇼핑 가격 목록, `부족 재료 예상 약 …원` 줄은 Phase 263에서 제거했습니다.
   - 장보기 버튼 문구: `부족 재료 N개 장보기에 추가`.
   - `fallback_notice` 배너와 `추가 장보기 없이 지금 바로 만들 수 있어요` 줄은 그대로 둡니다. 카드 위의 `냉장고 재료 전용 · 장보기 불필요` 배지는 접힌 행의 `장보기 불필요` 배지로 대신하고, 난이도 표시는 뺍니다.
 - **`이번 추천 사용량` 줄 삭제**: 같은 내용이 `무료 AI 사용량` 시트의 `최근 실행 내역`에 있습니다.
@@ -574,22 +601,22 @@ Rust 적용 순서: 못 먹는 재료 제외(Phase 145) → **조리 시간 초�
 
 ### 4.2 입력 보존·진행 중 추천 기억·늦은 목록 (Phase 94)
 
-- **입력 보존**: 인원·조리 시간·원하는 스타일·지역·임박 재료 우선·냉장고 재료만·GPS·열린 조건 시트·재료 선택 시트·고른 재료(가구별)·고른 추천 칩(가구별)은 다른 탭에 다녀오거나 회전·프로세스 종료 뒤에도 유지합니다(탭별 저장 상태 + `rememberSaveable`).
+- **입력 보존**: 인원·조리 시간·원하는 스타일·임박 재료 우선·냉장고 재료만·열린 조건 시트·재료 선택 시트·고른 재료(가구별)·고른 추천 칩(가구별)은 다른 탭에 다녀오거나 회전·프로세스 종료 뒤에도 유지합니다(탭별 저장 상태 + `rememberSaveable`). 지역 입력·GPS 좌표는 Phase 259·261에서 없앴습니다.
 - **무료 AI 없음 안내**: `사용 가능한 무료 AI가 없어요 · 오늘 오후 3:00 초기화`처럼 가장 이른 초기화 시각을 붙입니다. Phase 104부터 설정됨(`configured`)·소진(`EXHAUSTED`) 칸 중 가장 이른 시각을 쓰고(설정 안 된 OpenAI의 UTC 0시 = 09:00 KST를 안내하지 않음), Phase 107부터 한도 0으로 끈 칸(`token_limit` ≤ 0, 서버가 `EXHAUSTED`로 보냄)도 빼서 서버 `earliest_usable_reset`과 같은 기준을 씁니다. 그런 칸이 없으면 전체 칸 중 최솟값을 씁니다. 시각을 모르면 `사용 가능한 무료 AI가 없어요.`
 - **진행 중 추천 기억**: 확인 중인 추천(가구 id·추천 id·기억한 시각)을 기기 설정 저장소에 남깁니다. 앱을 다시 켰을 때 지금 고른 가구와 같으면 새로 요청하지 않고 바로 이어서 확인하고(이미 실패·삭제로 끝났으면 목록만 다시 받음), 다른 가구면 그 가구에서 `다시 시도`할 때 확인합니다. 성공·실패로 끝나거나 24시간이 지나거나 로그아웃하면 지웁니다.
 - **늦은 목록**: 목록 새로고침을 시작한 뒤 이 기기에서 성공한 추천이 늦게 온 응답에 없으면 지우지 않고 앞에 남깁니다.
 - **접근성·링크**: 부족 재료 체크박스 이름 `{재료} 장보기 선택`, `임박 재료 우선 활용` 행 전체가 스위치, 작은 버튼·레시피 링크 48dp. 레시피·영상 링크를 열 앱이 없으면 `링크를 열 수 있는 앱이 없어요`를 보여 주고 영상 창은 그대로 둡니다.
-- **프로세스 종료 뒤 가구별 입력 (Phase 98)**: 고른 재료·고른 추천 칩·지역 입력은 저장 키 없이 저장한 가구 번호와 함께 보존합니다. 복원 직후 가구 정보가 아직 없어도 값을 버리지 않고, 가구가 정해졌는데 저장한 가구와 다르면 기본값으로 되돌립니다. 지역 입력은 직접 고치지 않았을 때만 가구 지역(설정에서 바꾼 값 포함)을 따라갑니다(`TodayMenuHouseholdInputs`).
+- **프로세스 종료 뒤 가구별 입력 (Phase 98)**: 고른 재료·고른 추천 칩·이번만 뺄 재료(Phase 226)는 저장 키 없이 저장한 가구 번호와 함께 보존합니다. 복원 직후 가구 정보가 아직 없어도 값을 버리지 않고, 가구가 정해졌는데 저장한 가구와 다르면 기본값으로 되돌립니다(`TodayMenuHouseholdInputs`). 지역 입력은 Phase 261에서 없앴고 예전에 저장된 값은 읽지 않습니다.
 
 ### 4.3 왜 이 메뉴인지·조건 저장·카드 순서·임박 재료 띠 (Phase 143, 구현 완료)
 
 4.1절·4.2절보다 이 절이 우선합니다.
 
 - **왜 이 메뉴인지**: 접힌 카드 요약 줄 아래 임박 색 둘째 줄 `임박 재료 활용 · 두부 D-1, 우유 D-2`. `used_expiring_items` 이름에 `available_ingredients`의 D-day를 붙이고(없으면 이름만, 0일 `D-Day`, 지남 `만료`), 최대 3개 뒤 `+N`, 목록이 비면 숨깁니다. 서버가 `expiring_used_count`(Phase 142, 선택)를 보내고 그 수가 더 크면 `+N`을 그 수로 셉니다. **Phase 147**: `used_expiring_items`는 냉장고 품목 이름(`국산 두부 1모`)이므로 같은 이름(공백·대소문자 무시) 사용 중 품목의 가장 이른 D-day를 붙이고(품목 D-day가 없으면 그 품목에 `matched_item_id`로 맞춰진 AI 재료의 D-day), 맞춰진 AI 재료가 있으면 짧은 이름(`두부 D-1`), 없으면 품목 이름을 보입니다. 냉장고에 그 이름이 없으면 예전처럼 AI 재료 이름으로 찾습니다.
-- **부족 재료 장보기**: 담는 재료의 메모는 `된장찌개용 · 200g · 이마트 1,980원`(메뉴 이름 + 필요량 + 가장 싼 구매처, 500자 안). 담은 뒤 알림에 `장보기 보기`(장보기 탭으로 이동).
-- **조건 저장**: 인원수·조리 시간·임박 우선·냉장고 재료만은 가구별로 기기에 저장해 앱을 다시 열어도 유지합니다(스타일·지역·GPS·고른 재료는 4.2절 그대로).
-- **조건 창 순서**: 인원수 → 조리 시간 → 주재료 선택 → 냉장고 재료만 → 임박 재료 우선 → 원하는 스타일 → `고급 설정 ▾`(접힘: 현재 GPS 칩·주변 마트 기준 동네·AI 엔진 선택). 아래 버튼 `이 조건으로 추천받기 (오늘 N회 남음)`은 창을 닫고 바로 추천을 시작하며, 메인 버튼과 같은 조건(오늘 한도·무료 AI 없음·빈 냉장고)에서 꺼집니다.
-- **펼친 카드 순서**: 메뉴 설명 → `냉장고에 있는 재료`(D-3 이내 임박·만료 먼저) → `기본 양념` → (냉장고 재료 전용 안내) → `부족한 재료`·예상 금액·장보기 버튼 → 레시피 링크 → 유튜브 한 줄(64dp 썸네일 + `유튜브 영상 보기`, 누르면 기존 영상 창). 16:9 미리보기 카드는 쓰지 않습니다.
+- **부족 재료 장보기**: 담는 재료의 메모는 `된장찌개용 · 200g`(메뉴 이름 + 필요량, 500자 안 — 가격·구매처는 Phase 263부터 넣지 않음). 담은 뒤 알림에 `장보기 보기`(장보기 탭으로 이동).
+- **조건 저장**: 인원수·조리 시간·임박 우선·냉장고 재료만은 가구별로 기기에 저장해 앱을 다시 열어도 유지합니다(고른 재료는 4.2절 그대로, 스타일은 Phase 235부터 가구별로 기억).
+- **조건 창 순서**: 인원수 → 조리 시간 → 주재료 선택 → 냉장고 재료만 → 임박 재료 우선 → 원하는 스타일 → `AI 엔진`(Phase 265 에서 `고급 설정` 접기를 없애고 바로 보임 — 예전 접기 안에는 — `현재 GPS` 칩은 Phase 259, 동네 입력은 Phase 261에서 제거) → 안내 한 줄 `냉장고 재료 이름·수량·유통기한과 메모가 AI 추천에 쓰여요.`(Phase 259). 아래 버튼 `이 조건으로 추천받기 (오늘 N회 남음)`은 창을 닫고 바로 추천을 시작하며, 메인 버튼과 같은 조건(오늘 한도·무료 AI 없음·빈 냉장고)에서 꺼집니다.
+- **펼친 카드 순서**: 메뉴 설명 → `냉장고에 있는 재료`(D-3 이내 임박·만료 먼저) → `기본 양념` → (냉장고 재료 전용 안내) → `부족한 재료`(체크박스 + `이름 · 필요량`)·장보기 버튼 → 레시피 링크 → 유튜브 한 줄(64dp 썸네일 + `유튜브 영상 보기`, 누르면 기존 영상 창). 16:9 미리보기 카드는 쓰지 않습니다.
 - **임박 재료 띠**: 조건 카드 요약 아래 `곧 먹어야 할 재료 · 두부 D-1 · 우유 D-2 · 시금치 D-3 (+2)`(보관 중, 기한 0~3일, 지나지 않음, D-day·이름 순). 누르면 지금 고른 재료에 그 품목을 더한 채로 재료 고르기 창을 엽니다.
 - **빈 냉장고**: 보관 품목이 0개면 추천 버튼을 끄고 `냉장고에 재료를 먼저 등록해 주세요`와 `식재료 등록하러 가기`(등록 탭)를 보여 줍니다.
 
@@ -730,3 +757,5 @@ Phase 145~150 검토 수정(Android)과 4.6절에서 미룬 `조건보다 김` �
 | 2027-01-01 | Phase 262 — 동네 기능 제거(서버·워커): 지시문의 `기준 지역`·선호 마트 줄과 주변 마트 조회 삭제, 가격 추정은 지역 없이 유지, `resolved_region` 상수 | `agent.rs`, `tools.rs`, `menu_agent.py`, `menu_graph.py` |
 | 2027-01-01 | Phase 263 — 앱: 가격 정보 제거(가격 묶음·최저가·예상 비용), 부족 재료는 이름·필요량만 | `TodayMenuScreen.kt`, `TodayMenuLogic.kt`, `DomainModels.kt` |
 | 2027-01-01 | Phase 264 — 가격 조사 제거(서버·워커): 가격 검색·편의점 조회·가격 노드 삭제, 지시문·출력 형식에서 가격 제거, 응답의 가격 칸은 빈 값. 이 문서 앞부분의 가격·동네·마트 설명은 더 해당하지 않음 | `agent.rs`, `schema.rs`, `menu_agent.py`, `menu_graph.py` |
+| 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침(2.14 실제 요리 후보와 선택, 2.15 개인정보와 외부 전송 추가) | (문서) |
+| 2027-01-01 | Phase 265 — 앱: 조건 창의 `고급 설정` 접기를 없애고 `AI 엔진`을 바로 보임 | `TodayMenuScreen.kt` |

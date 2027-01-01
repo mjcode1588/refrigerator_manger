@@ -170,4 +170,86 @@ class PhotoSizingTest {
         )
         assertArrayEquals(ByteArray(85), result)
     }
+
+    // ── Phase 265: 한 번의 변환 계획 ──
+
+    @Test
+    fun singlePassPlan_allEightOrientations_outputSize() {
+        // 12MP 가로 사진(4000×3000)을 긴 변 2560 으로: 가로·세로가 바뀌는 방향(5~8)만 세로로 선다
+        for (orientation in 1..8) {
+            val transform = PhotoSizing.exifTransform(orientation)
+            val plan = PhotoSizing.singlePassPlan(4000, 3000, transform, 2560)
+            val swaps = orientation >= 5
+            assertEquals("방향 $orientation", if (swaps) 1920 to 2560 else 2560 to 1920, plan.outWidth to plan.outHeight)
+            // 회전 전 기준 비율은 언제나 원래 가로·세로에 곱한다(2560/4000 = 1920/3000 = 0.64)
+            assertEquals("방향 $orientation", 0.64f, plan.scaleX, 1e-6f)
+            assertEquals("방향 $orientation", 0.64f, plan.scaleY, 1e-6f)
+            assertEquals(transform.rotationDegrees, plan.rotationDegrees)
+            assertEquals(transform.flipHorizontal, plan.flipHorizontal)
+            assertTrue(!plan.isIdentity)
+        }
+    }
+
+    @Test
+    fun singlePassPlan_neverEnlarges_andIdentityWhenNothingToDo() {
+        val same = PhotoSizing.singlePassPlan(1200, 800, PhotoSizing.exifTransform(1), 2560)
+        assertTrue(same.isIdentity)
+        assertEquals(1200 to 800, same.outWidth to same.outHeight)
+        // 작아도 돌리기는 한다(크기는 그대로, 가로·세로만 바뀜)
+        val rotated = PhotoSizing.singlePassPlan(1200, 800, PhotoSizing.exifTransform(6), 2560)
+        assertTrue(!rotated.isIdentity)
+        assertEquals(1f, rotated.scaleX, 0f)
+        assertEquals(1f, rotated.scaleY, 0f)
+        assertEquals(800 to 1200, rotated.outWidth to rotated.outHeight)
+        // 긴 변이 딱 맞으면 줄이지 않는다
+        assertTrue(PhotoSizing.singlePassPlan(2560, 1440, PhotoSizing.exifTransform(1), 2560).isIdentity)
+    }
+
+    @Test
+    fun singlePassPlan_matchesTheOldTwoStepSizes() {
+        // 예전(회전 → 축소)과 결과 크기가 같다: 회전한 크기에 computeScaledDimensions 를 적용한 값
+        val sizes = listOf(4000 to 3000, 3024 to 5376, 2559 to 1919, 1281 to 7, 1 to 1, 5000 to 1)
+        for ((w, h) in sizes) {
+            for (orientation in 1..8) {
+                for (maxSide in listOf(400, 1280, 2560)) {
+                    val swaps = orientation >= 5
+                    val expected = ImageCompressor.computeScaledDimensions(if (swaps) h else w, if (swaps) w else h, maxSide)
+                    val plan = PhotoSizing.singlePassPlan(w, h, PhotoSizing.exifTransform(orientation), maxSide)
+                    assertEquals("$w×$h 방향 $orientation 긴 변 $maxSide", expected, plan.outWidth to plan.outHeight)
+                    // 회전 전 크기에 비율을 곱해 반올림하면 계획한 크기가 나온다(비트맵이 실제로 만들어지는 크기)
+                    val preW = Math.round(w * plan.scaleX)
+                    val preH = Math.round(h * plan.scaleY)
+                    assertEquals(expected, if (swaps) preH to preW else preW to preH)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun retrySampleSize_doublesOnlyWhileLongSideStaysReadable() {
+        // 12MP: 1 → 2 (긴 변 2000)
+        assertEquals(2, PhotoSizing.retrySampleSize(4000, 3000, 1, 1280))
+        // 50MP(8160×6120): 처음 2(4080) → 4(2040)
+        assertEquals(2, PhotoSizing.computeSampleSize(8160, 6120, 2560))
+        assertEquals(4, PhotoSizing.retrySampleSize(8160, 6120, 2, 1280))
+        // 두 배로 하면 1280 아래로 내려가면 그대로
+        assertEquals(1, PhotoSizing.retrySampleSize(2000, 1500, 1, 1280))
+        assertEquals(1, PhotoSizing.retrySampleSize(2559, 100, 1, 1280))
+        assertEquals(2, PhotoSizing.retrySampleSize(2560, 100, 1, 1280))
+        // 잘못된 값
+        assertEquals(1, PhotoSizing.retrySampleSize(0, 0, 0, 1280))
+        assertEquals(Int.MAX_VALUE, PhotoSizing.retrySampleSize(4000, 3000, Int.MAX_VALUE, 1280))
+    }
+
+    @Test
+    fun firstDecodeAndRetry_alwaysKeepTheShareCopyLongSideInRange() {
+        // 긴 변 2560 이상인 원본은 처음 디코딩이 2560 이상, 다시 시도해도 1280 이상
+        for (longSide in listOf(2560, 3000, 4000, 5119, 5120, 8160, 12000, 16384)) {
+            val first = PhotoSizing.computeSampleSize(longSide, longSide * 3 / 4, 2560)
+            val retry = PhotoSizing.retrySampleSize(longSide, longSide * 3 / 4, first, 1280)
+            assertTrue("$longSide", longSide / first >= 2560)
+            assertTrue("$longSide", longSide / retry >= 1280)
+            assertEquals("$longSide", first * 2, retry)
+        }
+    }
 }

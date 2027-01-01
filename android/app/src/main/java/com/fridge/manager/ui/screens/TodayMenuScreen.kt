@@ -205,7 +205,7 @@ fun TodayMenuScreen(
         excludeIngredients: List<String>,
     ) -> Unit,
     // Phase 72: 성공하면 세 번째 인자(onAdded)를 불러 선택을 비운다
-    // Phase 143: 두 번째 인자는 메뉴 이름(장보기 메모 `된장찌개용 · 200g · …`)
+    // Phase 143: 두 번째 인자는 메뉴 이름(장보기 메모 `된장찌개용 · 200g` — Phase 263: 가격·구매처는 넣지 않는다)
     onAddMissingToShopping: (Long, String, List<MissingIngredient>, () -> Unit) -> Unit,
     isAddingMissing: Boolean = false,
     // Phase 84: 방금 완료된 추천으로 한 번 전환한 뒤 알린다(탭에 다시 들어와도 고른 추천을 바꾸지 않게)
@@ -288,8 +288,7 @@ fun TodayMenuScreen(
     var stylePreference by rememberSaveable { mutableStateOf("") }
     var prioritizeExpiring by rememberSaveable { mutableStateOf(true) }
     var showConditionSheet by rememberSaveable { mutableStateOf(false) }
-    // Phase 143: `고급 설정`(AI 엔진) 접기, 임박 재료 띠로 연 재료 고르기 창의 처음 선택
-    var showAdvancedSettings by rememberSaveable { mutableStateOf(false) }
+    // Phase 143: 임박 재료 띠로 연 재료 고르기 창의 처음 선택 (Phase 265: `고급 설정` 접기 상태는 없앴다)
     var pickerPreselectIds by remember { mutableStateOf<List<Long>?>(null) }
 
     // Phase 143: 저장한 추천 조건을 가구마다 한 번만 적용한다(이후 화면 안 변경은 rememberSaveable 로 유지)
@@ -1118,7 +1117,7 @@ fun TodayMenuScreen(
             shape = FreshKitchenShapes.Sheet,
             dragHandle = { FreshSheetDragHandle() },
         ) {
-            // Phase 254: 조건만 스크롤하고 `추천받기` 버튼은 아래에 고정한다(큰 글씨·고급 설정을 펼쳤을 때도
+            // Phase 254: 조건만 스크롤하고 `추천받기` 버튼은 아래에 고정한다(큰 글씨로 조건이 길어져도
             // 끝까지 내리지 않고 누를 수 있게)
             Column(
                 modifier = Modifier
@@ -1141,7 +1140,7 @@ fun TodayMenuScreen(
                     modifier = Modifier.semantics { heading() },
                 )
 
-                // Phase 143: 인원수 → 조리 시간 → 주재료 → 냉장고 재료만 → 임박 우선 → 스타일 → 고급 설정(접힘)
+                // Phase 143: 인원수 → 조리 시간 → 주재료 → 냉장고 재료만 → 임박 우선 → 스타일 → AI 엔진 (Phase 265: `고급 설정` 접기 없앰)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "인원수",
@@ -1455,43 +1454,14 @@ fun TodayMenuScreen(
                     )
                 }
 
-                // Phase 143: 고급 설정(AI 엔진)은 접어 둔다
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(FreshKitchenShapes.Control)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (showAdvancedSettings) "접기" else "펼치기",
-                        ) { showAdvancedSettings = !showAdvancedSettings }
-                        .heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "고급 설정",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = FreshKitchenColors.TextSecondary,
-                    )
-                    Icon(
-                        imageVector = if (showAdvancedSettings) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = FreshKitchenColors.TextSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                AnimatedVisibility(visible = showAdvancedSettings) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        // Phase 261: 동네 입력 칸을 없앴다(동네 기능 삭제) — 고급 설정에는 AI 엔진만 남는다
-                        // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
-                        AiProviderPreferenceSelector(
-                            selected = providerPreference,
-                            quotas = quotas,
-                            enabled = true,
-                            onSelect = onProviderPreferenceChange,
-                        )
-                    }
-                }
+                // Phase 265: `고급 설정` 접기를 없앴다 — 안에 AI 엔진 선택 하나만 남아(Phase 261 동네 칸 삭제) 바로 보여 준다
+                // Phase 24: AI 엔진 선호 선택 (마지막 선택값 기기 저장)
+                AiProviderPreferenceSelector(
+                    selected = providerPreference,
+                    quotas = quotas,
+                    enabled = true,
+                    onSelect = onProviderPreferenceChange,
+                )
                 // Phase 259: AI 에 무엇이 전달되는지 한 줄로 알린다(스크롤 구역 끝 — 아래 고정 버튼을 밀지 않는다)
                 Text(
                     text = AiDataNotice.MENU_INPUTS,

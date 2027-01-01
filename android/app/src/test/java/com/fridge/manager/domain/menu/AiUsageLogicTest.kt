@@ -272,8 +272,6 @@ class AiUsageLogicTest {
         )
         assertNull(AiUsageLogic.usageSummaryLine(AiUsageSummary()))
         assertNull(AiUsageLogic.usageSummaryLine(null))
-        assertEquals("레시피 검색", AiUsageLogic.taskRoleLabel("RECIPE_RESEARCH"))
-        assertEquals("최종 추천 생성", AiUsageLogic.taskRoleLabel("SYNTHESIS"))
     }
 
     @Test

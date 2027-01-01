@@ -367,7 +367,8 @@ internal fun AiProviderPreferenceSelector(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = "AI 엔진 선택",
+            // Phase 265: 조건 창에 바로 보이는 줄이라 다른 조건처럼 짧은 이름으로
+            text = "AI 엔진",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = FreshKitchenColors.TextPrimary,

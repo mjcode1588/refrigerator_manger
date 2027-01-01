@@ -59,6 +59,9 @@ flowchart TB
 5. **AI 메뉴 추천 (`menu_recommendations`)**: stub 모드 API, fast 파이프라인·티어드 라우팅(가짜 LLM 주입), Gemini/OpenAI HTTP 클라이언트(로컬 mock HTTP 서버) 검증
 
 ### 2.3 디렉토리 구조 (`server/tests/`)
+
+> (Phase 262·264 에서 제거) 서버의 가짜 daiso 구현과 지역 해석 테스트는 지웠습니다(`ai_support/mod.rs`는 가짜 LLM·YouTube만, 제거 확인은 `phase261_no_region.rs`·`phase263_no_prices.rs`).
+
 ```text
 server/tests/
 ├── common/mod.rs                  # 테스트 앱/DB 생성(SQLite 인메모리 또는 TEST_PG_URL 기반 새 PG DB), 요청 헬퍼, DB 직접 시드
@@ -82,6 +85,9 @@ server/tests/
 ```
 
 ### 2.4 AI 파이프라인 테스트 구조 (fast / stub)
+
+> (Phase 262·264 에서 제거) 아래 표의 `resolve_region_label` 우선순위·최저가 합산·가짜 daiso 항목은 해당 코드와 함께 지웠습니다.
+
 Rust 서버는 `fast` 구조화 파이프라인과 `stub` 모드를 직접 실행하고, `AI_MENU_PIPELINE=deepagents`는 Phase 26부터 Python AI 워커에 위임합니다(워커 미설정·장애 시 `fast`). 따라서 Rust 쪽에는 LangGraph/DeepAgents 조립·Tool-Calling 리플레이 계층(Tier 2·3)이 없으며, 위임 계약은 2.7절에서 검증합니다. 외부 LLM 비용과 비결정성은 trait 객체 주입으로 격리합니다.
 
 | 계층 | 실행 시점 | 외부 호출 | 핵심 검증 항목 |
@@ -314,6 +320,8 @@ cd server && cargo test
 
 ### 3.20 메뉴 추천 입력 보존·무료 AI 초기화 시각·등록 초안 저장·진행 중 추천 기억·늦은 목록 합치기 테스트 (Phase 94, `src/test`)
 
+> (Phase 259 에서 제거) GPS 좌표 저장 변환(`GpsCoordsSaver`) 테스트는 위치 수집 제거(Phase 259)와 함께 지웠습니다.
+
 - **`Phase94PoliciesTest`(8개, 순수 JVM)**: 무료 AI 없음 안내에 초기화 시각 붙임·시각을 모르거나 공백이면 마침표 문구(`NoFreeAiNotice`), 고른 재료 id·GPS 좌표 저장 변환 왕복·좌표 없음은 저장 안 함(`SelectedIdsSaver`·`GpsCoordsSaver`), 등록 초안이 답변 글·대기열·입력값·추가 묶음·기본 장소를 저장하고 사진 바이트는 빼고 되살림·가져온 뒤 고친 것도 유지(`AddItemDraftState.toSnapshot`·`restoreFrom`, `AddItemDraftSaved`), 크기 상한을 넘으면 답변 글·대기열을 빼고 그래도 넘으면 저장 안 함, 깨진 JSON 무시, 24시간 지난 진행 중 추천 기억 버림·같은 가구이고 생성 중이 아닐 때만 자동으로 이어서 확인(`PendingMenuRestorePolicy`), 새로고침 시작 뒤 성공한 추천이 늦은 응답에 없으면 남김·요청 전에 끝났거나 응답에 있으면 서버 목록·초기화 뒤에는 서버 목록(`MenuListFreshness`).
 - **`Phase94SavedStateTest`(2개, Robolectric)**: `SavedStateHandle` 저장(`savedStateProvider().saveState()`) → 새 handle(`createHandle`)로 등록 초안 복원(사진 없음), `AiMenuPreferences` 진행 중 추천 기억 저장·읽기·삭제(엔진 선호는 유지).
 - **실행**: `gradle -p android testDebugUnitTest --tests '*Phase94PoliciesTest' --tests '*Phase94SavedStateTest'`
@@ -328,6 +336,8 @@ cd server && cargo test
 - 내려받기 중 화면 회전(진행 표시 유지), 준비 중 안내의 `다시 확인`, 실패 뒤 `다시 시도`가 정보를 다시 받는지는 사이드로드 빌드 실기기에서 확인합니다.
 
 ### 3.22 프로세스 종료 뒤 메뉴 추천 입력 복원·복원된 시트 대상 정리 테스트 (Phase 98, `src/test`)
+
+> (Phase 261 에서 제거) 지역 입력(가구 지역 따라가기·직접 고침 여부) 테스트는 동네 기능 제거(Phase 261)와 함께 지웠습니다.
 
 - **`Phase98PoliciesTest`(9개, 순수 JVM)**: 가구를 아직 모르면 저장한 값 그대로·같은 가구면 고른 재료와 추천 유지·저장한 가구와 다르면 기본값(가구별 기억한 추천, 가구 지역)·가구를 모를 때 저장한 값은 정해진 가구의 값으로 이어 씀·지역은 직접 고치지 않았을 때만 가구 지역을 따라감·맞춘 결과를 다시 맞춰도 같음(`TodayMenuHouseholdInputs.reconcile`), 목록을 읽기 전에는 대상을 지우지 않고 읽은 뒤 없으면 한 번도 나타나지 않았어도 지움(`RestoredSheetTarget.shouldClear`), 다른 가구의 목록이거나 아직 읽기 전이면 읽은 목록으로 보지 않음(`RestoredSheetTarget.loadedIdsFor`).
 - **`Phase98SavedStateTest`(1개, Robolectric)**: 메뉴 추천 입력(저장한 가구 번호·고른 재료·고른 추천·지역·직접 고침 여부, 번호 없음 포함) 저장 변환 왕복(`TodayMenuHouseholdInputs.Saver`).
@@ -436,6 +446,8 @@ cd server && cargo test
 
 ### 3.35 AI 추천 형식 오류 수리·마감 안 재시도·저장 결과 재검증·사용량 집계 테스트 (Phase 112, `server/tests`)
 
+> (Phase 262·264 에서 제거) GPS가 붙은 지역 120자·가격 1억 원 상한·합계 포화 테스트는 지역·가격 칸 제거와 함께 지웠습니다.
+
 - **`tests/phase112_ai.rs`(21개, 신규)**:
   - 형식 오류: 목 OpenAI 서버가 스키마에 맞지 않는 본문을 주면 대체 모델이 있어도 요청은 합성 1회 + 수리 1회(수리 프롬프트에 원문 포함, 기록 `SYNTHESIS`·`REPAIR`), JSON 아닌 본문도 `StructuredOutputError`(원문 8000자). `classify_ai_exception`은 문구의 `4290` 같은 숫자로는 `AI_RATE_LIMITED`가 아니고 `status_code = 429`면 `AI_RATE_LIMITED`.
   - 마감: `deadline_call_timeout`(마감 없음·넉넉함·남은 시간 − 20초·5초 미만 `None`·지난 마감)과 `retry_fits`를 직접 정한 시각(가짜 시계)으로 확인. 목 서버로 재시도 대기 뒤 시간이 모자라면 `429` 재시도 없이 1회, 마감이 넉넉하면 `500` 뒤 재시도, 마감이 10초 남으면 OpenAI·Gemini 모두 요청 0건(`AI_TIMEOUT`), `429 insufficient_quota`는 재시도 없음. 가짜 LLM으로 `insufficient_quota`면 `balanced_premium`의 premium → bulk(대체 모델 포함)를 건너뛰고 Gemini 합성, 작업 마감이 OpenAI·Gemini 호출에 그대로 전달됨.
@@ -538,6 +550,8 @@ cd server && cargo test
 - 서버 중복 키 기록 수준 변경(warn)은 응답 동작이 같아 기존 테스트로 확인.
 
 ### 3.46 다이소 호출 상한·실행당 호출 수·기본 마감·실패 로그·연결 끊김·운영 stub 경고 테스트 (Phase 124, `legacy/fastapi-server/tests`·`server/src`)
+
+> (Phase 262·264 에서 제거) 다이소 클라이언트(`daiso_mcp_client.py`)와 그 상한·마감 테스트는 지웠습니다. 나머지(호출 수 상한·기본 마감·실패 로그·연결 끊김·stub 경고)는 그대로입니다.
 
 - **워커(9개 신규, `test_ai_worker.py`)**:
   - 다이소 클라이언트(`httpx.MockTransport` + 조각 단위 스트리밍 본문): 1.6MB 응답은 256KB를 넘는 순간 멈추고 대체 결과(`fallback: true`, `exceeded`)·전체를 읽지 않음, 조금씩 보내는 응답은 전체 시간(0.3초)에서 멈춤(1.5초 안), 워커 마감 남은 2초면 설정값 5초 대신 0.5초에서 멈춤, 작은 응답은 정상 해석.
@@ -664,6 +678,8 @@ cd server && cargo test
 
 ### 3.61 화면 다듬기 테스트 (Phase 143, `src/test`)
 
+> (Phase 262·264 에서 제거) `MissingShoppingMemo`는 `된장찌개용 · 200g`(메뉴 이름 + 필요량)만 확인합니다 — 가장 싼 구매처·가격 경우는 Phase 263에서 지웠습니다.
+
 - **`Phase143PoliciesTest`(23개, 순수 JVM)**: `MenuReasonLine`(보유 재료 D-day 붙이기·이름만·`D-Day`·`만료`, 최대 3개 뒤 `+N`, 서버 `expiring_used_count`가 더 크면 그 수, 빈 목록·공백·중복 이름), `AvailableIngredientOrder`(임박·만료 먼저, 나머지 서버 순서), `MissingShoppingMemo`(메뉴 이름·필요량·가장 싼 구매처, 가격·필요량 없음, 500자 자르기), `ConsumedSnackbarText`(을/를), `ExpiringStrip`(0~3일·보관 중만, D-day·이름 순, `(+N)`, 고르기 창 처음 선택 중복 없음·최대 30개), `MenuConditionDefaults` 왕복·깨진 값 기본값, `MenuGenerateGate`(빈 냉장고 끔, 버튼 문구), `AiAnswerClipboard`(답 찾음 문구, 답 아님·빈 클립보드·공유 프롬프트 그대로면 펼치기, 기다리지 않으면 아무것도 안 함), 초안 `awaitingAiAnswer` 저장 왕복·채우기·초기화에서 해제, 수량 0 확인 창 문구.
 - **실행**: Android `gradle -p android testDebugUnitTest`(793개)·`assembleDebug`.
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 조건 창 순서·고급 설정 접기, 카드 순서·영상 한 줄, 화면 복귀 때 클립보드 읽기(Android 10+ 포커스), `장보기 보기` 탭 이동은 실기기 확인(Compose UI 테스트 의존성 없음).
@@ -690,6 +706,8 @@ cd server && cargo test
 
 ### 3.65 LangGraph 워커 그래프·매칭 오판 수정 테스트 (Phase 146, 워커 `tests/test_phase146_worker_graph.py`·`server/src/ai/ingredient_match.rs`·`server/tests`)
 
+> (Phase 262·264 에서 제거) 부족→보유 뒤 합계 기대값(가까운 마트·온라인 금액) 테스트는 가격 칸 제거와 함께 지웠습니다.
+
 - **워커 `test_phase146_worker_graph.py`(88개, `AI_MENU_MODE=stub`, CI 워커 테스트 묶음 `test_*worker*.py`에 포함)**: 공유 매칭 표가 Rust 사본과 같음·기본 양념 16종, 매칭 오판 표(띄어쓴 가공품·끝 일치 양방향·맛 접두어·앞부분 허용 꼬리, Phase 142 금지 쌍) 35쌍 불일치·유지할 일치 19쌍 점수, 정규화·LLM 아이디 확인·금지 쌍 대칭, `avoid_hit`(`땅콩`↔`땅콩버터` 제외 유지, `파`↔`양파` 아님), 필요량 읽기·보유량 비교, 긴급도 점수 표 15개(Rust와 같은 값), `prioritize_inventory`(정렬·기한 지난 품목 분리·고른 품목 유지·안내·종류 고르게), `build_context`(`urgent`·`opened`, 못 먹는 재료 합치기, Rust와 같은 규칙 문구), `verify_candidates`(85점 이상만 보유로·필요량 초과 유지·합계 차감·0 하한·모두 옮기면 `null`, 잘못된 LLM 아이디, 가공품 미매칭), `policy_filter`(못 먹는 재료·냉장고 밖 재료·뺀 이유), 재생성 판정, `rerank`·`explain`(임박 재료 활용 점수·반복 뒤로·이유 줄·40자), 실제 LangGraph 컴파일 + 가짜 감독 에이전트(노드 7개, 재생성 1회와 피드백 문구, 최대 1회, 예산 없음·뺀 메뉴 없음이면 재생성 안 함, `route` 예약), 워커 요청 스키마(새 선택 필드·옛 요청·101개 거절), 워커 엔드포인트(기록 포함 요청 → 재생성·`reason_line`·`expiring_used_count`·안내, 기록 없는 옛 요청).
 - **바뀐 워커 테스트**: `tests/ai/test_langgraph_pipeline.py`의 그래프 노드 이름 확인을 새 노드 7개로.
 - **Rust 단위(`ingredient_match.rs` +5개)**: 코드 검토 오판 30쌍 불일치·유지 14쌍 점수, `avoid_hit`, `best_match_scored`, 표 크기, `ingredient_rules_files_are_identical`(`CARGO_MANIFEST_DIR` 기준 두 JSON 파일을 읽어 같은 값인지).
@@ -699,6 +717,8 @@ cd server && cargo test
 - **실행**: 서버 `cargo test`(SQLite)·`TEST_PG_URL=… cargo test`(PostgreSQL) 각 447개. 워커 `ruff check .`, `AI_MENU_MODE=stub pytest tests/test_ai_worker.py tests/test_phase106_worker_env.py tests/ai/test_langgraph_pipeline.py tests/test_phase146_worker_graph.py`(70 + 5 + 88 = 163개).
 
 ### 3.66 LangGraph 결정 노드 비용 최적화 테스트 (Phase 148, 워커 `tests/test_phase148_worker_route.py`·`server/src/ai/worker.rs`·`server/tests/ai_py_worker.rs`)
+
+> (Phase 262·264 에서 제거) 가격 조사(`price_lookup` 노드·`apply_price_results`·다이소/Gemini 가격 답 읽기·`PRICE_RESEARCH` 사용량·`price_research` 규칙 열) 테스트는 지웠습니다. 결정 규칙·결정 모델·등급 올리기 테스트는 그대로입니다.
 
 - **워커 `test_phase148_worker_route.py`(39개, `AI_MENU_MODE=stub`, CI 워커 테스트 묶음 `test_*worker*.py`에 포함, LLM·Gemini·다이소는 모두 가짜)**:
   - 결정 규칙: `decide_route` 규칙 표 12행(마감 60초 미만·버킷 `LOW`/`EXHAUSTED`·냉장고만+적음·검색 0+적음 → `lite`, 검색 2회+120초 → `deep`, 그 밖 `standard`, `price_research`), 애매함(재고 3~7개)·허용 등급, `route_features`(상태 사전에서 남은 요청·검색, `EXHAUSTED`면 0).
@@ -739,6 +759,8 @@ cd server && cargo test
 - 테스트 메서드 이름은 3.31절과 같은 이유로 영문 이름을 씁니다. 라벨 배치·말줄임은 실기기 확인(Compose UI 테스트 의존성 없음).
 
 ### 3.70 Phase 145~150 검토 수정 테스트 (Phase 152, 워커 `tests/test_phase152_worker_fixes.py`·`server/tests/phase152_review_fixes.rs`)
+
+> (Phase 262·264 에서 제거) 합계(`remapped_totals`) 테스트는 가격 칸 제거와 함께 지웠습니다.
 
 - **워커 `test_phase152_worker_fixes.py`(20개, `AI_MENU_MODE=stub`, LLM 없음 — `_invoke_structured_model`·모델 체인·남은 시간을 대역으로)**:
   - 시도마다 마감·상한: 첫 모델이 시간 초과로 실패하면 둘째 모델은 남은 시간으로 다시 계산한 제한 시간(`남은 − 1.5초`)·재시도 0회, 호출 수는 시도마다 1회; 남은 시간 − 여유가 0.5초 미만이면 다음 모델을 부르지 않고 `WorkerDeadlineExceeded`; 상한 19회에서 시작하면 둘째 시도 전에 `LlmCallLimitExceeded`; 마감이 없어도 워커 그래프에서는 시도마다 세고 재시도 0회.
@@ -862,6 +884,9 @@ cd server && cargo test
 - **Android** `Phase165PoliciesTest`(`FeedbackSendQueue`): 한 번 탭(한 번 보내고 끝, 별로예요 안내), 좋아요 뒤 보내는 중 취소 → 끝난 뒤 `null` 한 번 더(다른 메뉴는 따로 바로 보냄), 보낸 값으로 돌아온 연속 탭은 더 보내지 않음·여러 번 탭해도 마지막 값 하나만, 실패면 서버가 확인한 마지막 값으로 되돌림(보내는 중 바뀐 값이 있으면 그 값을 보냄), 가구가 바뀌면 남은 값 버림.
 
 ### 3.84 공개 가입 코드·재고 장소별 보기·보안 보강 (Phase 166~168, 서버·Android)
+
+> (Phase 262·264 에서 제거) `phase168_hardening.rs`의 다이소 256KB·리다이렉트 테스트는 서버 daiso 클라이언트와 함께 지웠습니다.
+
 - **서버** `auth_security.rs`(예시 가입 코드 운영 거절), `phase168_hardening.rs`(로그인 자리가 차도 로그인한 사용자는 처리, 본문 16KB, 끝나지 않는 본문 `408` — 시계를 멈춰 확인하려고 `tokio` `test-util`을 테스트 의존성으로 추가, 다이소 256KB·리다이렉트), `config.rs` 경고 규칙.
 - **Android** `Phase167PoliciesTest`(장소 순서·하위 장소·장소 없음·같은 이름·깨진 부모), `Phase167InventorySectionsScreenTest`(머리글이 품목 위, 장소를 고르면 머리글 없음, 글꼴 1.0·2.0).
 
@@ -896,6 +921,9 @@ cd server && cargo test
 - 서버 `ingredient_match.rs`·`menu_history.rs` 단위 테스트에 같은 쌍과 메뉴 이름, `phase146_langgraph_matching.rs`에 못 먹는 재료에 걸리는 양념만 검증 뒤에도 남는지.
 
 ### 3.91 워커 다시 만들기·가격 조회·품목 번호 (Phase 193, AI 워커·서버)
+
+> (Phase 262·264 에서 제거) 편의점 상품 매칭·가격 숫자 고르기·가격 조회 오류 테스트는 가격 조사와 함께 지웠습니다. 다시 만들기·품목 번호 테스트는 그대로입니다.
+
 - `test_phase146_worker_graph.py`: 다시 만들기가 실패해도 앞 차례 메뉴로 끝나는지, 첫 차례 실패는 그대로 실패하는지, `matched_item_id`로 맛 표현·가공품을 인정하지 않는지.
 - `test_phase148_worker_route.py`: 편의점 상품 매칭(다른 상품 제외), 가격 숫자 고르기, 검색 답의 이름 배정, 긴 주소, 가격 조회 중 예상하지 못한 오류.
 - 서버 `ingredient_match.rs`에 같은 품목 번호 규칙.
@@ -957,7 +985,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 운영 계정 수가 `MAX_REGISTERED_USERS`에 도달해 운영 서버에서 가입이 막혀 있고, 운영 데이터에 테스트 흔적을 남기지 않기 위해 **API E2E는 VM에서 운영 DB 복제본 위에 임시 서버를 띄워** 실행합니다. 운영 컨테이너는 건드리지 않습니다.
 
 1. **복제**: `server-postgres-1` 안에서 `createdb fridge_e2e` → `pg_dump fridge | psql fridge_e2e` (운영 DB 크기 ~10MB)
-2. **임시 서버 기동**: 배포 대상 이미지(`fridge-server:<sha>`)를 `server_default` 네트워크, `127.0.0.1:18000`으로 `docker run`. 운영 `.env`를 그대로 쓰되 `DATABASE_URL`(→`fridge_e2e`), `MAX_REGISTERED_USERS`, `FAMILY_REGISTRATION_CODE`, `AI_MENU_MODE=stub`, `PY_AI_WORKER_URL=`, `DAISO_MCP_ENABLED=false`, `OPENAI_API_KEY=`, `GEMINI_API_KEY=`, `MEDIA_STORAGE_DIR=/tmp/media`만 덮어써 외부 과금 호출을 차단합니다. 기동 로그에서 마이그레이션 적용(예: `0010→0011`)과 panic 여부를 확인합니다.
+2. **임시 서버 기동**: 배포 대상 이미지(`fridge-server:<sha>`)를 `server_default` 네트워크, `127.0.0.1:18000`으로 `docker run`. 운영 `.env`를 그대로 쓰되 `DATABASE_URL`(→`fridge_e2e`), `MAX_REGISTERED_USERS`, `FAMILY_REGISTRATION_CODE`, `AI_MENU_MODE=stub`, `PY_AI_WORKER_URL=`, `OPENAI_API_KEY=`, `GEMINI_API_KEY=`, `MEDIA_STORAGE_DIR=/tmp/media`만 덮어써 외부 과금 호출을 차단합니다(`DAISO_MCP_ENABLED=false`는 Phase 264부터 읽지 않는 변수라 목록에서 뺐습니다). 기동 로그에서 마이그레이션 적용(예: `0010→0011`)과 panic 여부를 확인합니다.
 3. **API E2E (`scripts/e2e_api.py BASE REG_CODE`, 표준 라이브러리만 사용)**: 가입(잘못된 코드 403·중복 409)·로그인·토큰 회전/재사용 차단·로그아웃, 가구 생성·초대·참여·비구성원 차단·탈퇴 후 접근 차단, 보관 장소 트리, 카테고리 생성·이관 삭제, 품목 등록·검증 오류·하위 장소 포함 조회·임박 조회·수정/이동·부분/전체 소비·폐기·삭제, 사진 업로드 URL·WebP 업로드·비 WebP 거부·인증 미디어 조회, 변경 이력, 장보기 추가·구매 토글·완료 비우기·삭제, 위치 설정·AI 메뉴(stub) 생성·이력 공유 — 총 57개 검증
 4. **운영 읽기 전용 스모크**: `/api/v1/health` 200, 토큰 없는 `/users/me` 401, `/docs`·`/openapi.json` 404, HTTP→HTTPS 308, 인증서 만료일
 5. **정리**: 임시 컨테이너 삭제 및 `dropdb fridge_e2e`
@@ -980,6 +1008,7 @@ Public 저장소 무료(Private 저장소도 월 2,000분 무료) 범위 내에�
 ---
 
 ## 변경 이력
+- **2027-01-01**: 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침(해당 절 머리에 `(Phase 262·264 에서 제거)` 안내). (문서)
 - **2026-12-18**: **Phase 165 반영(서버·Android)** — 3.83절 신설(서버 `phase165_menu_title_key.rs` 2개, Android `Phase165PoliciesTest` 5개). 서버 SQLite·PostgreSQL 각 505개, Android 1038개 통과. (`server/tests/phase165_menu_title_key.rs`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase165PoliciesTest.kt`)
 - **2026-12-18**: **Phase 164 반영(서버·워커·Android)** — 3.82절 신설(서버 `phase164_menu_feedback.rs` 5개·단위 3개, 워커 `test_phase164_worker_feedback.py` 8개, Android `Phase164PoliciesTest` 7개·`Phase164RepositoryTest` 3개·`Phase164MenuFeedbackScreenTest` 4개). 서버 SQLite·PostgreSQL 각 503개, 워커 312개, Android 1033개 통과. (`server/tests/phase164_menu_feedback.rs`, `legacy/fastapi-server/tests/test_phase164_worker_feedback.py`, `android/app/src/test/java/com/fridge/manager/ui/main/Phase164PoliciesTest.kt`, `android/app/src/test/java/com/fridge/manager/data/repository/Phase164RepositoryTest.kt`, `android/app/src/test/java/com/fridge/manager/ui/screens/Phase164MenuFeedbackScreenTest.kt`)
 - **2026-12-18**: **Phase 163 반영(서버·워커)** — 3.81절 신설(재료 매칭 297쌍·기본 양념 55개·메뉴 종류 203개 정답 세트, 서버 `phase163_golden.rs` 3개·워커 `test_phase163_worker_golden.py` 14개, 정확도 77.2%·87.3%·80.8% → 100%). 서버 SQLite·PostgreSQL 각 495개, 워커 304개 통과. (`server/tests/phase163_golden.rs`, `server/tests/data/ingredient_match_golden.json`, `server/tests/data/dish_type_golden.json`, `legacy/fastapi-server/tests/test_phase163_worker_golden.py`)

@@ -254,14 +254,6 @@ object AiUsageLogic {
         else -> "API 키가 설정되지 않아 사용할 수 없어요."
     }
 
-    fun taskRoleLabel(taskRole: String): String = when (taskRole.uppercase(Locale.ROOT)) {
-        "RECIPE_RESEARCH" -> "레시피 검색"
-        "SUPERVISOR" -> "작업 계획"
-        "SYNTHESIS" -> "최종 추천 생성"
-        "REPAIR" -> "결과 보정"
-        else -> taskRole
-    }
-
     /** 결과 카드 `이번 추천 사용량` 한 줄. 사용 기록이 없으면 null. */
     fun usageSummaryLine(summary: AiUsageSummary?): String? {
         if (summary == null || summary.isEmpty) return null

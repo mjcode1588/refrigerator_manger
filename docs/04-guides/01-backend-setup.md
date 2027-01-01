@@ -18,7 +18,7 @@
 | Web Framework | `axum` 0.8, `tower-http` | 라우터·멀티파트 업로드, CORS·Gzip·요청 크기 제한·Request-ID 미들웨어 |
 | DB 접근 & 마이그레이션 | `sqlx` 0.9 (PostgreSQL + SQLite) | `server/migrations/{postgres,sqlite}/NNNN_*.sql` + 자체 실행기(`src/db/migrate.rs`, Alembic `alembic_version` 호환) |
 | Auth / Security | `jsonwebtoken`, `scrypt`(기존 해시 호환), `sha2`, `subtle` | 자체 JWT 발급·검증, 레이트리밋·프록시 신뢰 대역(`ipnet`) |
-| 외부 HTTP | `reqwest` (rustls) | OpenAI Chat Completions·Gemini REST·daiso-mcp·YouTube 호출 |
+| 외부 HTTP | `reqwest` (rustls) | OpenAI Chat Completions·Gemini REST·YouTube(Data API·oEmbed) 호출 (`daiso-mcp` 호출은 Phase 262·264에서 제거) |
 | 직렬화 / 검증 | `serde`, `serde_json`, `serde_path_to_error` | 요청 검증 실패 시 기존과 같은 `422` `{"detail": [...]}` 형식 |
 | 로깅 | `tracing`, `tracing-subscriber` | `RUST_LOG`(기본 `info,sqlx=warn,tower_http=warn`) |
 | Testing | `cargo test` (`#[tokio::test]` 통합 테스트, `server/tests/`) | SQLite 인메모리 기본, `TEST_PG_URL` 지정 시 PostgreSQL |
@@ -364,7 +364,7 @@ bash scripts/backup_db.sh && docker compose -f server/compose.prod.yml pull post
 - VM에서 직접 볼 때: `bash scripts/check_backup.sh`
 
 ### 6.17 예전 기록의 위치 좌표 지우기 (Phase 258)
-Phase 257 이전에는 앱이 좌표를 보낸 추천의 지역 표시에 `(GPS 위도, 경도)` 가 붙어 추천 결과·활동 기록에 저장됐습니다. 지금은 저장하지 않고, 예전 기록도 앱에는 좌표 없이 보입니다. DB 에 남은 글자까지 지우려면:
+Phase 257 이전에는 앱이 좌표를 보낸 추천의 지역 표시에 `(GPS 위도, 경도)` 가 붙어 추천 결과·활동 기록에 저장됐습니다. 지금은 위치·동네·가격 정보를 저장하지 않고(Phase 258–264), 예전 기록도 API 응답에는 빈 값·상수로 나갑니다. 이 명령은 DB 에 남은 값까지 지웁니다 — 좌표 이름표, 가구의 동네·단골 마트(`households.region_name`·`preferred_marts` → `NULL`), 추천 결과의 지역(`resolved_region` → `대한민국`)·가격 후보(`[]`)·예상 비용(`null`)·`route.price_lookup`, 저장된 요청 조건의 `latitude`·`longitude`·`region_override`(→ `null`). **Phase 264부터 배포 워크플로(`deploy-server.yml`)가 상태 확인 뒤 자동으로 실행합니다**(미리보기에서 바꿀 것이 있으면 `_prescrub` 백업 후 `--apply`, 실패하면 경고만 남기고 다음 배포 때 다시 시도). 직접 실행하려면:
 
 ```bash
 # 1) 미리보기 — 아무것도 바꾸지 않고 몇 행이 바뀔지 보여 줍니다(좌표 숫자는 # 로 가림)
@@ -464,8 +464,8 @@ Rust로 포팅하지 않은 `LangGraph` + `DeepAgents` 파이프라인을 `legac
 ### 9.1 활성 조건과 환경 변수
 - `AI_MENU_MODE=live` + `AI_MENU_PIPELINE=deepagents` + `PY_AI_WORKER_URL` 설정 시에만 Rust가 워커를 호출합니다. 하나라도 빠지면 기존 `fast` 파이프라인으로 실행됩니다.
 - 워커 설정은 Rust 서버와 **같은 `server/.env`**에 적습니다(`OPENAI_API_KEY`, `GEMINI_API_KEY`, 모델·버킷 한도, `AI_MENU_TIMEOUT_SECONDS`, `AI_MENU_RECURSION_LIMIT`, `PY_AI_WORKER_TOKEN` 등). DB 관련 값은 사용하지 않으며 Alembic도 실행하지 않습니다.
-- **(Phase 106) 워커 컨테이너에는 워커가 읽는 값만 들어갑니다.** `compose.prod.yml`의 `ai-worker`는 `env_file: .env` 대신 `environment:`에 워커 코드(`app.worker`가 불러오는 모듈)가 읽는 `Settings` 필드 41개(Phase 148 `AI_DECISION_MODE` 추가)를 `KEY: "${KEY-기본값}"`으로 나열합니다. Compose가 같은 `server/.env`로 보간하므로 `.env` 작성법은 그대로이고, `-`(콜론 없음)라서 `.env`에 빈 값으로 적은 키는 빈 값 그대로, 없는 키만 기본값(워커 `Settings` 기본값과 같음)이 들어가 예전 `env_file`과 동작이 같습니다. `JWT_SECRET_KEY`·`DATABASE_URL`·`FAMILY_REGISTRATION_CODE`·`INBOX_READ_KEY` 등은 워커에 들어가지 않습니다(워커 기동에도 필요 없음).
-  - 넘기는 키: `APP_ENV`, `PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_MAX_CONCURRENCY`·`PY_AI_WORKER_MAX_BODY_BYTES`, `OPENAI_API_KEY`·`OPENAI_MODEL`·`OPENAI_FALLBACK_MODELS`·`OPENAI_BULK_MODEL`·`OPENAI_BULK_DAILY_TOKEN_LIMIT`·`OPENAI_PREMIUM_MODEL`·`OPENAI_PREMIUM_DAILY_TOKEN_LIMIT`·`OPENAI_QUOTA_RESET_TIMEZONE`, `GEMINI_API_KEY`·`GEMINI_MODEL`·`GEMINI_FALLBACK_MODELS`·`GEMINI_DAILY_TOKEN_LIMIT`·`GEMINI_DAILY_REQUEST_LIMIT`·`GEMINI_DAILY_SEARCH_LIMIT`·`GEMINI_QUOTA_RESET_TIMEZONE`·`GEMINI_TIMEOUT_SECONDS`·`GEMINI_THINKING_BUDGET`, `AI_MENU_MODE`·`AI_MENU_PIPELINE`·`AI_MENU_TIMEOUT_SECONDS`·`AI_MENU_RECURSION_LIMIT`·`AI_MENU_MAX_INVENTORY_ITEMS`·`AI_MENU_YOUTUBE_VERIFY_ENABLED`·`AI_MENU_ESTIMATED_TOKENS_PER_RUN`, `AI_ROUTING_STRATEGY`·`AI_STRICT_FREE_TIER_GUARD`·`AI_QUOTA_SAFETY_MARGIN_PERCENT`·`AI_QUOTA_LOW_PERCENT`·`AI_PREMIUM_MIN_REMAINING_TOKENS`·`AI_MAX_OUTPUT_TOKENS_PER_CALL`·`AI_USAGE_LOG_RETENTION_DAYS`·`AI_DECISION_MODE`(Phase 148, 기본 `rules` — `model`이면 결정 노드가 애매할 때만 가장 싼 버킷 모델에 실행 등급을 물음, 사용량 `task_role=DECISION`, [AI 추천 2.11절](../03-features/05-ai-menu-recommendation.md#211-langgraph-결정-노드로-비용-최적화-python-워커-phase-148)), `YOUTUBE_API_KEY`·`YOUTUBE_TIMEOUT_SECONDS`. (Phase 264: 마트 MCP 관련 키 3개는 제거)
+- **(Phase 106) 워커 컨테이너에는 워커가 읽는 값만 들어갑니다.** `compose.prod.yml`의 `ai-worker`는 `env_file: .env` 대신 `environment:`에 워커 코드(`app.worker`가 불러오는 모듈)가 읽는 `Settings` 필드 39개(Phase 148 `AI_DECISION_MODE`·Phase 257 `AI_CATALOG_CHOICE_ENABLED` 추가, Phase 264 `DAISO_MCP_*` 3개 제거)를 `KEY: "${KEY-기본값}"`으로 나열합니다. Compose가 같은 `server/.env`로 보간하므로 `.env` 작성법은 그대로이고, `-`(콜론 없음)라서 `.env`에 빈 값으로 적은 키는 빈 값 그대로, 없는 키만 기본값(워커 `Settings` 기본값과 같음)이 들어가 예전 `env_file`과 동작이 같습니다. `JWT_SECRET_KEY`·`DATABASE_URL`·`FAMILY_REGISTRATION_CODE`·`INBOX_READ_KEY` 등은 워커에 들어가지 않습니다(워커 기동에도 필요 없음).
+  - 넘기는 키: `APP_ENV`, `PY_AI_WORKER_TOKEN`·`PY_AI_WORKER_MAX_CONCURRENCY`·`PY_AI_WORKER_MAX_BODY_BYTES`, `OPENAI_API_KEY`·`OPENAI_MODEL`·`OPENAI_FALLBACK_MODELS`·`OPENAI_BULK_MODEL`·`OPENAI_BULK_DAILY_TOKEN_LIMIT`·`OPENAI_PREMIUM_MODEL`·`OPENAI_PREMIUM_DAILY_TOKEN_LIMIT`·`OPENAI_QUOTA_RESET_TIMEZONE`, `GEMINI_API_KEY`·`GEMINI_MODEL`·`GEMINI_FALLBACK_MODELS`·`GEMINI_DAILY_TOKEN_LIMIT`·`GEMINI_DAILY_REQUEST_LIMIT`·`GEMINI_DAILY_SEARCH_LIMIT`·`GEMINI_QUOTA_RESET_TIMEZONE`·`GEMINI_TIMEOUT_SECONDS`·`GEMINI_THINKING_BUDGET`, `AI_MENU_MODE`·`AI_MENU_PIPELINE`·`AI_MENU_TIMEOUT_SECONDS`·`AI_MENU_RECURSION_LIMIT`·`AI_MENU_MAX_INVENTORY_ITEMS`·`AI_MENU_YOUTUBE_VERIFY_ENABLED`·`AI_MENU_ESTIMATED_TOKENS_PER_RUN`, `AI_ROUTING_STRATEGY`·`AI_STRICT_FREE_TIER_GUARD`·`AI_QUOTA_SAFETY_MARGIN_PERCENT`·`AI_QUOTA_LOW_PERCENT`·`AI_PREMIUM_MIN_REMAINING_TOKENS`·`AI_MAX_OUTPUT_TOKENS_PER_CALL`·`AI_USAGE_LOG_RETENTION_DAYS`·`AI_DECISION_MODE`(Phase 148, 기본 `rules` — `model`이면 결정 노드가 애매할 때만 가장 싼 버킷 모델에 실행 등급을 물음, 사용량 `task_role=DECISION`, [AI 추천 2.11절](../03-features/05-ai-menu-recommendation.md#211-langgraph-결정-노드로-비용-최적화-python-워커-phase-148)), `AI_CATALOG_CHOICE_ENABLED`(Phase 257, 기본 `true` — 추천 응답 형식의 후보 선택 칸 `catalog_title`, [AI 추천 2.14절](../03-features/05-ai-menu-recommendation.md)), `YOUTUBE_API_KEY`·`YOUTUBE_TIMEOUT_SECONDS`. **제거된 변수(Phase 264)**: `DAISO_MCP_ENABLED`·`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS`(워커·서버)와 `AI_PRICE_SEARCH_RESERVE`(서버)는 더 읽지 않습니다 — `.env`에 남아 있어도 무시되므로 지워도 됩니다.
   - 넘기지 않는 키 중 워커 라이브러리가 읽을 수 있는 것: `OPENAI_BASE_URL`(Rust 전용으로 문서화, OpenAI SDK가 읽음 — 빈 값으로 넘기면 SDK가 깨지고 넘기기만 해도 LangChain `stream_usage` 기본값이 바뀌어 제외). 운영 `.env`에 `OPENAI_BASE_URL`을 설정했다면 워커는 이제 기본 OpenAI 주소를 씁니다.
   - 워커 코드가 새 설정을 읽게 되면 `compose.prod.yml`에도 추가해야 합니다. `tests/test_phase106_worker_env.py`가 빠진 키·남는 키·기본값 불일치를 잡습니다.
   ```env
@@ -520,6 +520,7 @@ AI_MENU_PIPELINE=deepagents PY_AI_WORKER_URL=http://127.0.0.1:8100 PY_AI_WORKER_
 
 | 날짜 | 변경 내용 | 주요 파일 |
 |---|---|---|
+| 2027-01-01 | 본문 정리 — 제거된 위치·동네·가격 기능 설명을 현재 동작으로 고침 | (문서) |
 | 2027-01-01 | **Phase 264** — 가격 조사 제거: `AI_PRICE_SEARCH_RESERVE`·`DAISO_MCP_ENABLED`·`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS` 삭제(`.env` 에 남아 있어도 무시). 6.17 의 정리 명령이 동네·단골 마트·가격 값까지 지우고, 배포 때 자동 실행(바꿀 것이 있으면 `_prescrub` 백업 후 적용) | `server/.env.example`, `server/compose.prod.yml`, `.github/workflows/deploy-server.yml` |
 | 2027-01-01 | **Phase 262** — 서버는 마트 MCP 를 더 부르지 않음(`DAISO_MCP_BASE_URL`·`DAISO_MCP_TIMEOUT_SECONDS` 는 워커의 편의점 상품 가격 조회에만 쓰임, 상품 이름만 보냄. 끄려면 `DAISO_MCP_ENABLED=false`) | `server/src/config.rs`, `server/.env.example` |
 | 2027-01-01 | **Phase 258** — 6.17 예전 기록의 위치 좌표 지우기(`scrub-location-data`, 기본 미리보기) | `server/src/admin_scrub.rs` |

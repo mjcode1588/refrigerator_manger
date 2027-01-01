@@ -14,6 +14,24 @@ data class ExifTransform(
 }
 
 /**
+ * Phase 265: 디코딩한 그림을 한 번의 변환(크기 줄이기 → 회전 → 좌우 반전)으로 끝내는 계획.
+ * 회전본·축소본을 따로 만들지 않아 메모리에는 디코딩한 그림과 결과, 두 장만 남는다.
+ *
+ * [scaleX]·[scaleY] 는 회전하기 전(디코딩한 그림 기준) 가로·세로에 곱하는 값이고, [outWidth]×[outHeight] 는 회전까지 끝난 결과 크기다.
+ */
+data class SinglePassPlan(
+    val rotationDegrees: Int,
+    val flipHorizontal: Boolean,
+    val scaleX: Float,
+    val scaleY: Float,
+    val outWidth: Int,
+    val outHeight: Int,
+) {
+    /** 줄이지도 돌리지도 않는다 — 새 그림을 만들 필요가 없다. */
+    val isIdentity: Boolean get() = rotationDegrees == 0 && !flipHorizontal && scaleX == 1f && scaleY == 1f
+}
+
+/**
  * Phase 61: 사진 압축에 쓰는 순수 계산 함수 모음(Android 의존성 없음 → JVM 단위 테스트 대상).
  */
 object PhotoSizing {
@@ -48,6 +66,46 @@ object PhotoSizing {
             sample *= 2
         }
         return sample
+    }
+
+    /**
+     * Phase 265: 메모리 부족으로 한 번 더 시도할 때 쓸 `inSampleSize`.
+     * [sampleSize] 를 두 배로 해도 디코딩 결과의 긴 변이 [minLongSide] 이상이면 두 배, 아니면 그대로(같은 크기로 한 번 더).
+     */
+    fun retrySampleSize(width: Int, height: Int, sampleSize: Int, minLongSide: Int): Int {
+        val current = sampleSize.coerceAtLeast(1)
+        if (width <= 0 || height <= 0 || current > Int.MAX_VALUE / 2) return current
+        val doubled = current * 2
+        return if (max(width, height) / doubled >= minLongSide) doubled else current
+    }
+
+    /**
+     * Phase 265: [decodedWidth]×[decodedHeight] 로 디코딩한 그림에 [transform](EXIF 방향)과
+     * 긴 변 [maxLongSide] 이하 축소를 한 번에 적용하는 계획. 키우지는 않는다.
+     */
+    fun singlePassPlan(
+        decodedWidth: Int,
+        decodedHeight: Int,
+        transform: ExifTransform,
+        maxLongSide: Int,
+    ): SinglePassPlan {
+        val w = decodedWidth.coerceAtLeast(1)
+        val h = decodedHeight.coerceAtLeast(1)
+        val swaps = transform.rotationDegrees == 90 || transform.rotationDegrees == 270
+        val orientedW = if (swaps) h else w
+        val orientedH = if (swaps) w else h
+        val (outW, outH) = ImageCompressor.computeScaledDimensions(orientedW, orientedH, maxLongSide)
+        // 회전 전 기준: 가로·세로가 바뀌는 회전이면 결과의 세로가 원래 가로에서 나온다
+        val preW = if (swaps) outH else outW
+        val preH = if (swaps) outW else outH
+        return SinglePassPlan(
+            rotationDegrees = transform.rotationDegrees,
+            flipHorizontal = transform.flipHorizontal,
+            scaleX = if (preW == w) 1f else preW.toFloat() / w,
+            scaleY = if (preH == h) 1f else preH.toFloat() / h,
+            outWidth = outW,
+            outHeight = outH,
+        )
     }
 
     /** EXIF 방향 값 → 회전 각도·좌우 반전. 알 수 없는 값은 변환 없음. */

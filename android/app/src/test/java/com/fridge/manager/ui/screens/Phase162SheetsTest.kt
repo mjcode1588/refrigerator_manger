@@ -24,6 +24,7 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -60,7 +61,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Phase 162: 나머지 화면 ② — 장보기 → 냉장고 시트(품목별 장소·유통기한·`N개 냉장고에 넣기`), 오늘 메뉴 추천 조건 창
- * (저장 조건·`고급 설정` 접기·못 먹는 재료 줄·임박 재료 띠·`이 조건으로 추천받기 (오늘 N회 남음)`),
+ * (저장 조건·AI 엔진·못 먹는 재료 줄·임박 재료 띠·`이 조건으로 추천받기 (오늘 N회 남음)`),
  * AI로 등록(`AI 답을 찾았어요` 카드·붙여넣기 안내)을 글꼴 1.0·2.0에서 그려 확인한다(3.78절 방식).
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -240,15 +241,9 @@ class Phase162SheetsTest(private val fontScale: Float) {
             .assertInsideScreenWidth()
         rule.onNodeWithText(avoidLine, useUnmergedTree = true).assertTextFits()
 
-        // 고급 설정: 접혀 있다가 펼치면 AI 엔진 선택, 다시 접힘 (Phase 261: 동네 칸은 없앴다)
-        val advanced = rule.onNode(hasText("고급 설정") and hasClickAction())
-        advanced.performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("AI 엔진 선택").assertDoesNotExist()
-        advanced.performClick()
-        rule.onNodeWithText("AI 엔진 선택", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        advanced.performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("AI 엔진 선택").assertDoesNotExist()
+        // Phase 265: `고급 설정` 접기는 없고 AI 엔진 선택이 바로 보인다 (Phase 261: 동네 칸은 없앴다)
+        assertEquals(0, rule.onAllNodesWithText("고급 설정", useUnmergedTree = true).fetchSemanticsNodes().size)
+        rule.onNodeWithText("AI 엔진", useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertTextFits()
 
         // `이 조건으로 추천받기 (오늘 2회 남음)` → 저장 조건 그대로 추천 시작
         val applyLabel = MenuGenerateGate.applyButtonLabel(3, 2)

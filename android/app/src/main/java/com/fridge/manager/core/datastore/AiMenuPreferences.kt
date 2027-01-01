@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fridge.manager.domain.menu.AiProviderPreference
-import com.fridge.manager.ui.main.LogoutLeftovers
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -29,6 +28,14 @@ private val Context.aiMenuDataStore by preferencesDataStore(
 class AiMenuPreferences @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
+    companion object {
+        // Phase 265: 저장소 키 이름은 저장소가 갖는다(core 가 화면 정책(ui.main)을 가져다 쓰지 않게 옮김)
+        const val MENU_CONDITIONS_KEY_PREFIX = "menu_conditions_"
+
+        /** 설정 저장소 키가 가구별 추천 조건인지(`menu_conditions_12`). AI 엔진 선호 같은 다른 키는 남긴다. */
+        fun isMenuConditionsKey(name: String): Boolean = name.startsWith(MENU_CONDITIONS_KEY_PREFIX)
+    }
+
     private val keyProviderPreference = stringPreferencesKey("provider_preference")
 
     val providerPreferenceFlow: Flow<AiProviderPreference> = context.aiMenuDataStore.data.map { prefs ->
@@ -56,7 +63,7 @@ class AiMenuPreferences @Inject constructor(
     }
 
     private fun menuConditionsKey(householdId: Long) =
-        stringPreferencesKey(LogoutLeftovers.MENU_CONDITIONS_KEY_PREFIX + householdId)
+        stringPreferencesKey(MENU_CONDITIONS_KEY_PREFIX + householdId)
 
     /**
      * Phase 259: 모든 가구의 추천 조건(직접 적은 `스타일` 글 포함)을 지운다 — 직접 로그아웃할 때.
@@ -65,7 +72,7 @@ class AiMenuPreferences @Inject constructor(
     suspend fun clearAllMenuConditions(): Int {
         var removed = 0
         context.aiMenuDataStore.edit { prefs ->
-            val keys = prefs.asMap().keys.filter { LogoutLeftovers.isMenuConditionsKey(it.name) }
+            val keys = prefs.asMap().keys.filter { isMenuConditionsKey(it.name) }
             keys.forEach { prefs.remove(it) }
             removed = keys.size
         }
