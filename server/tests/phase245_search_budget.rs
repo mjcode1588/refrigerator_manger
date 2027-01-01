@@ -245,7 +245,12 @@ async fn budget_below_reserve_skips_price_search() {
 
     // 합성 프롬프트: 레시피 검색 글은 있고 가격 검색 글은 없다
     let prompt = r.synthesis_prompt();
-    assert!(prompt.contains("웹검색 참고(레시피·영상)"));
+    // Phase 256: 레시피 구역의 머리말은 실제 요리 후보가 있으면 후보용 글이다(둘 중 하나가 꼭 있다)
+    assert!(
+        prompt.contains(RESEARCH_BLOCK_HEADER) ^ prompt.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
+        "{prompt}"
+    );
+    assert_eq!(prompt.matches(RESEARCH_BLOCK_START).count(), 1);
     assert!(!prompt.contains("웹검색 참고(가격)"));
 
     // 결과: 모델이 준 레시피 링크는 그대로, 빈 가격 칸은 검색 링크로 채움(가격 검색 실패 때와 같음)

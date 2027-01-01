@@ -734,7 +734,8 @@ def test_phase192_avoid_filter_covers_derived_products_seasonings_and_titles() -
     assert [m.title for m in out["kept_menus"]] == ["두부부침"]
     assert [(r["title"], r["names"]) for r in out["round_rejections"]] == [
         ("두부 고소한 무침", ["땅콩"]),
-        ("배추 겉절이", ["새우"]),
+        # Phase 256: 제목은 목록의 제목(`배추겉절이`)으로 맞춰진다(띄어쓰기만 다름)
+        ("배추겉절이", ["새우"]),
         ("새우볶음밥", ["새우"]),
     ]
 

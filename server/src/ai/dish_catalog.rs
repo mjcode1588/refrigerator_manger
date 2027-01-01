@@ -7,7 +7,7 @@
 //!   한다(테스트 `dish_catalog_files_are_identical`). 처음 쓸 때 한 번 읽는다([`catalog`]).
 //! - [`dish_candidates`]: 냉장고 재료로 만들 수 있는 요리를 LLM 없이 고른다(워커 `menu_graph.dish_candidates`
 //!   와 같은 규칙, 공유 표 `tests/fixtures/phase250_cases.json`).
-//! - [`candidates_prompt`]: 생성 프롬프트에 붙이는 규칙 한 줄 + 후보 한 줄(워커와 같은 글).
+//! - [`candidates_block`]: 생성 프롬프트의 후보 구역 한 줄(Phase 256: 재고 뒤의 독립 구역, 워커와 같은 글).
 //! - [`in_catalog`]: 메뉴 제목이 목록의 요리인지 — 재료 나열 제목 검사를 면제하고, 정렬에서 동점일 때(고른
 //!   재료 수·임박 재료 점수가 같을 때) 앞에 두고, 실행 요약에 수를 적는 데 쓴다. 목록에 없다는 이유만으로
 //!   메뉴를 빼지는 않는다(목록은 유한하다).
@@ -43,9 +43,14 @@ use crate::ai::schema::RecommendedMenu;
 pub const DISH_CATALOG_JSON: &str = include_str!("dish_catalog.json");
 
 /// 프롬프트 규칙 한 줄 (워커 `dish_catalog.CANDIDATE_PROMPT_RULE` 과 글자 하나까지 같다).
-pub const CANDIDATE_PROMPT_RULE: &str = "- 아래 '실제 요리 후보' 중에서 요청 조건(원하는 스타일·선택 재료·못 먹는 재료·조리 시간)과 냉장고 재료에 맞는 것을 우선 골라 추천하세요. 조건에 맞는 후보가 부족하면 후보에 없더라도 누구나 아는 실제 요리를 추천할 수 있습니다.";
+/// Phase 256: 후보는 규칙 줄이 아니라 재고 바로 뒤의 독립 구역이다. 이 규칙은 "후보에서 고른다"만 말하고,
+/// 후보 밖 요리는 조건에 맞는 후보가 2개보다 적을 때만 허용한다.
+pub const CANDIDATE_PROMPT_RULE: &str = "- 메뉴는 '실제 요리 후보'에서 고르세요. 요청 조건(원하는 스타일·못 먹는 재료·조리 시간)에 맞는 후보가 2개보다 적을 때만 후보 밖에서 누구나 아는 흔한 요리를 그 평범한 이름으로 보충합니다.";
 /// 후보 줄의 머리말 (워커 `dish_catalog.CANDIDATE_BLOCK_HEAD` 와 같은 글).
 pub const CANDIDATE_BLOCK_HEAD: &str = "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료, '+' 뒤는 사야 하는 재료): ";
+/// Phase 256: 사야 하는 재료가 있는 후보가 없을 때의 머리말('+' 설명 없음).
+pub const CANDIDATE_BLOCK_HEAD_OWNED_ONLY: &str =
+    "실제 요리 후보(냉장고 재료와 맞는 흔한 요리. 괄호 안은 가진 주재료): ";
 /// 후보 줄(머리말 포함)의 최대 글자 수 — 넘으면 뒤쪽 후보부터 뺀다.
 pub const CANDIDATE_BLOCK_MAX_CHARS: usize = 900;
 
@@ -361,6 +366,21 @@ pub fn in_catalog(title: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// Phase 256 (워커 `dish_catalog.snap_title`): 메뉴 제목이 목록의 요리 제목과 띄어쓰기만 다르면 목록의 제목,
+/// 아니면 `None`(그대로 둔다). `돼지고기 김치찌개` → `돼지고기김치찌개`.
+///
+/// 정규화한 제목이 목록의 키와 같고, 공백을 모두 뺀 글자가 그 요리의 **제목**(공백을 뺀 것)과 같을 때만
+/// 바꾼다. 다른 이름(`aliases`)·꾸밈말이나 재료를 앞에 붙인 제목([`in_catalog`] 의 나머지 경우)·괄호 글이
+/// 붙은 제목은 바꾸지 않는다 — 모델이 쓴 말을 지우지 않는다. 기록·반응 조회는 정규화한 제목으로 하므로
+/// 이렇게 바꿔도 같은 메뉴로 찾는다.
+pub fn snap_title(title: &str) -> Option<&'static str> {
+    let cat = catalog();
+    let index = *cat.by_key.get(&normalize_title(title))?;
+    let canonical = cat.dishes[index].title.as_str();
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    (canonical != title && squeeze(canonical) == squeeze(title)).then_some(canonical)
 }
 
 /// 재료 이름과 그 동의어·하위 재료(`돼지고기` ⊃ `삼겹살`)에 나오는 글자. 이 글자를 하나도 갖지 않은 품목
@@ -692,6 +712,7 @@ pub fn dish_candidates(
 /// [`CANDIDATE_BLOCK_MAX_CHARS`] 를 넘으면 뒤쪽 후보부터 뺀다. 후보가 없으면 빈 글.
 pub fn candidates_block(candidates: &[DishCandidate]) -> String {
     let mut parts: Vec<String> = Vec::new();
+    let mut has_missing = false;
     let mut size = char_len(CANDIDATE_BLOCK_HEAD);
     for cand in candidates {
         let mut inner = cand.main.join("·");
@@ -709,42 +730,19 @@ pub fn candidates_block(candidates: &[DishCandidate]) -> String {
             break;
         }
         size += extra;
+        has_missing = has_missing || !missing.is_empty();
         parts.push(part);
     }
     if parts.is_empty() {
-        String::new()
+        return String::new();
+    }
+    // Phase 256: 사야 하는 재료가 있는 후보가 하나도 없으면(냉장고 재료 전용은 언제나) '+' 설명을 뺀다
+    let head = if has_missing {
+        CANDIDATE_BLOCK_HEAD
     } else {
-        format!("{CANDIDATE_BLOCK_HEAD}{}", parts.join(", "))
-    }
-}
-
-/// Phase 250 (워커 `dish_catalog.candidates_prompt`): 프롬프트 규칙에 넣는 두 줄(규칙 + 후보).
-/// 후보가 없으면 빈 글 — 프롬프트는 Phase 249 와 같다.
-pub fn candidates_prompt(candidates: &[DishCandidate]) -> String {
-    let block = candidates_block(candidates);
-    if block.is_empty() {
-        String::new()
-    } else {
-        format!("{CANDIDATE_PROMPT_RULE}\n{block}")
-    }
-}
-
-/// Phase 250 (워커 `dish_catalog.add_candidates_to_rules`): 규칙 글에 후보 두 줄을 넣는다. 규칙 글이
-/// 자료 속 지시 금지 문장(`guard_line`)으로 끝나면 그 **앞**에 넣어, 금지 문장이 계속 규칙의 마지막 줄이게
-/// 한다(Phase 228). 아니면 끝에 붙인다. 후보가 없으면 규칙 글 그대로.
-pub fn add_candidates_to_rules(
-    rules: &str,
-    candidates: &[DishCandidate],
-    guard_line: &str,
-) -> String {
-    let text = candidates_prompt(candidates);
-    if text.is_empty() {
-        return rules.to_string();
-    }
-    match rules.strip_suffix(guard_line) {
-        Some(head) if !guard_line.is_empty() => format!("{head}{text}\n{guard_line}"),
-        _ => format!("{rules}\n{text}"),
-    }
+        CANDIDATE_BLOCK_HEAD_OWNED_ONLY
+    };
+    format!("{head}{}", parts.join(", "))
 }
 
 /// Phase 251: 모델이 낸 메뉴가 모두 실제로 없는 요리 이름에 걸렸을 때, 실제 요리 목록의 후보로 대신 만드는

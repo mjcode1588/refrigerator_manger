@@ -67,7 +67,8 @@ Phase 250 (실제 요리 목록에서 고르기, Rust `dish_catalog.rs`와 같�
 
     START → prioritize_inventory → build_context → candidate_dishes → route_decision → generate …
 
-- 생성 프롬프트: 후보가 있으면 규칙 한 줄과 후보 한 줄을 붙인다(`dish_catalog.candidates_prompt`).
+- 생성 프롬프트: 후보가 있으면 후보 구역(`dish_catalog.candidates_block`, Phase 256: 재고 뒤)과
+  후보에서 고르라는 할 일 문장·규칙을 넣는다.
   모델은 이름을 짓지 않고 후보에서 고른다. 후보가 없으면 프롬프트는 Phase 249와 같다.
 - `policy_filter`: 목록의 요리(`dish_catalog.in_catalog`)는 재료 나열 제목(`ingredient_list`)
   검사를 받지 않는다(`참치 두부 김치찌개`). 목록에 없다는 이유만으로 빼지는 않는다.
@@ -178,13 +179,17 @@ COOK_TIME_MARGIN_MINUTES = 10
 INSUFFICIENT_REASON = "양 부족 가능"
 MIX_DISH_TYPES_FEEDBACK = "다른 종류도 섞어 주세요"
 # Phase 249: 다시 생성할 때 붙이는 사유·안내 (실제로 없는 요리 이름)
-UNREAL_AS_IS_FEEDBACK = "실제로 없는 요리(그대로 먹는 과일·간식·음료를 요리에 넣음)"
-UNREAL_LIST_FEEDBACK = "실제 요리 이름이 아님(재료 이름을 세 개 이상 늘어놓음)"
+# Phase 256: 요리 이름 예시와 그대로 먹는 재료 낱말을 뺐다. 후보가 남아 있지 않을 때만 붙인다.
 UNREAL_RETRY_FEEDBACK = (
-    "- 레시피 사이트에 실제로 있는 흔한 요리를 그 요리의 평범한 이름(이름 예: 김치찌개, 계란말이, "
-    "제육볶음처럼 누구나 아는 이름 — 예시 메뉴를 그대로 고르라는 뜻은 아님)으로 다시 추천하세요. "
-    "임박 재료나 과일·간식·음료를 억지로 넣지 마세요."
+    "- 레시피 사이트에 그 이름으로 올라 있는 흔한 가정식을 그 요리의 평범한 이름으로 다시 "
+    "추천하세요."
 )
+# Phase 256: 실제로 없는 요리 이름으로 뺀 메뉴는 제목을 되풀이하지 않고 수만 적는다(지어낸 제목을
+# 다시 보여 주면 모델이 그 제목을 고쳐 쓰려 든다). `- 실제 요리 이름이 아닌 메뉴 2개를 뺐어요.`
+UNREAL_COUNT_FEEDBACK_HEAD = "- 실제 요리 이름이 아닌 메뉴 "
+UNREAL_COUNT_FEEDBACK_TAIL = "개를 뺐어요."
+# 남은 후보가 있으면 같은 줄에 잇는다(이름은 목록의 말이다)
+UNREAL_REMAINING_CANDIDATES_HEAD = " 남은 후보에서 고르세요: "
 SAME_DISH_TYPE_MIN_MENUS = 3
 
 
@@ -485,6 +490,52 @@ def compact_row(row: dict[str, Any], as_is: bool = False) -> dict[str, Any]:
     return entry
 
 
+def row_avoided(row: Mapping[str, Any], avoid: Sequence[str]) -> bool:
+    """Phase 256 (Rust `row_avoided`): 품목 이름이 못 먹는 재료에 걸리는지(`avoid_hit`)."""
+    name = str(row.get("name") or "")
+    return any(im.avoid_hit(ex, name) for ex in avoid)
+
+
+# Phase 256 (Rust `PROMPT_CANDIDATE_EXTRA_ROWS`): 후보의 주재료로 맞은 품목이 품목 수 상한에 걸려
+# 프롬프트에서 빠졌을 때, 상한을 넘겨 더 싣는 품목 수의 최대.
+PROMPT_CANDIDATE_EXTRA_ROWS = 12
+
+
+def extend_prompt_inventory(
+    other_inventory: list[dict[str, Any]],
+    inventory: list[dict[str, Any]],
+    selected_ids: Sequence[int],
+    candidates: Sequence[Mapping[str, Any]],
+    avoid: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    """Phase 256 (Rust `extend_prompt_inventory`): 후보는 품목 60개까지 보고 고르는데
+    프롬프트 재고는 상한(기본 30개)에서 잘려, 후보의 주재료가 프롬프트에 없을 수 있었다
+    (모델이 `matched_item_id` 를 적지 못하고, 냉장고 재료 전용에서는 규칙과 어긋난다).
+    후보의 주재료로 맞은 품목(`owned_main`
+    이름 → 후보를 고를 때 본 품목 중 그 이름의 첫 품목)이 프롬프트에 없으면 더 싣는다 —
+    후보 순서·주재료 순서대로, `PROMPT_CANDIDATE_EXTRA_ROWS`개까지. 더 싣는 품목은 요리 재료
+    (그대로 먹는 재료가 아님)라 `as_is` 표시 재료 앞, 요리 재료 끝에 넣는다."""
+    _, rows = candidate_rows(inventory, list(selected_ids))
+    shown = {r["id"] for r in other_inventory} | set(selected_ids)
+    extra: list[dict[str, Any]] = []
+    for cand in candidates:
+        for name in cand.get("owned_main") or []:
+            row = next((r for r in rows if str(r.get("name") or "") == name), None)
+            if row is None or row["id"] in shown or row_avoided(row, avoid):
+                continue
+            if len(extra) >= PROMPT_CANDIDATE_EXTRA_ROWS:
+                break
+            shown.add(row["id"])
+            extra.append(compact_row(row))
+    if not extra:
+        return other_inventory
+    cut = next(
+        (i for i, r in enumerate(other_inventory) if r.get("as_is") is True),
+        len(other_inventory),
+    )
+    return [*other_inventory[:cut], *extra, *other_inventory[cut:]]
+
+
 def build_context(
     inventory: list[dict[str, Any]],
     request_context: dict[str, Any],
@@ -497,16 +548,23 @@ def build_context(
 ) -> dict[str, Any]:
     selected_ids = context_selected_ids(request_context)
     selected = [r for r in inventory if r["id"] in selected_ids]
-    rest = [r for r in inventory if r["id"] not in selected_ids]
+    avoid = merge_avoid_ingredients(
+        avoid_ingredients, list(request_context.get("exclude_ingredients") or [])
+    )
+    # Phase 256: 못 먹는 재료에 걸리는 품목은 프롬프트 재고에 싣지 않는다(규칙은 쓰지
+    # 말라는데 재고에는 보이던 모순). 사용자가 고른 품목은 그대로 싣는다. 검증이 아는
+    # 재고(`inventory`)는 그대로라, 모델이 그 품목을 쓴 메뉴는 전과 같이 걸러진다.
+    rest = [
+        r
+        for r in inventory
+        if r["id"] not in selected_ids and not row_avoided(r, avoid)
+    ]
     # Phase 249: 그대로 먹는 재료(과일·간식·음료)는 긴급도와 상관없이 요리 재료 뒤에 둔다(순서
     # 유지, 품목 수 상한에 걸리면 먼저 잘린다). 사용자가 고른 품목은 표시하지 않는다.
     other = [(r, False) for r in rest if not row_eat_as_is(r)]
     other += [(r, True) for r in rest if row_eat_as_is(r)]
     if max_items > 0:
         other = other[: max(0, max_items - len(selected))]
-    avoid = merge_avoid_ingredients(
-        avoid_ingredients, list(request_context.get("exclude_ingredients") or [])
-    )
     return {
         "selected_ids": selected_ids,
         "selected_inventory": [compact_row(r) for r in selected],
@@ -1228,8 +1286,52 @@ def apply_price_results(
 # ---------------------------------------------------------------------------
 
 
-# Phase 249: 재료 줄 설명에 붙이는 `as_is` 뜻 (Rust `inventory_prompt_block` 과 같은 글)
-AS_IS_LEGEND = "as_is=그대로 먹는 재료(요리에 억지로 쓰지 말 것)"
+# Phase 256: 재료 줄 설명에 붙이는 `as_is` 뜻 (Rust `AS_IS_LEGEND` 와 같은 글). 그런 재료가 프롬프트
+# 재고에 있을 때만 붙인다(`menu_agent.inventory_prompt_block`).
+AS_IS_LEGEND = "as_is=그대로 먹는 재료(요리에 쓰지 않음)"
+
+
+def remaining_candidate_titles(
+    candidates: Sequence[Mapping[str, Any]],
+    kept_titles: Sequence[str],
+    rejected_titles: Sequence[str] = (),
+    repeat_titles: Sequence[str] = (),
+) -> list[str]:
+    """Phase 256: 다시 생성할 때 알려 주는 남은 후보 — 이미 고른 메뉴(`kept_titles`), 이번에 뺀
+    메뉴(`rejected_titles`: 못 먹는 재료·조리 시간·냉장고 밖 재료 등 사유와 무관하게), 최근 추천·
+    요리했거나 별로예요를 준 메뉴(`repeat_titles`)와 제목이 겹치지(`titles_overlap`) 않는 후보.
+    방금 뺀 요리나 피할 요리를 다시 권하면 한 번뿐인 다시 생성이 헛돈다."""
+    taken = [
+        key
+        for key in (
+            normalize_title(str(t)) for t in (*kept_titles, *rejected_titles, *repeat_titles)
+        )
+        if key
+    ]
+    return [
+        str(c["title"])
+        for c in candidates
+        if not any(titles_overlap(normalize_title(str(c["title"])), k) for k in taken)
+    ]
+
+
+def state_remaining_candidate_titles(
+    state: Mapping[str, Any], kept_titles: Sequence[str]
+) -> list[str]:
+    """Phase 256: 그래프 상태로 남은 후보를 고른다 — 뺀 메뉴는 상태의 `rejections`(제목), 피할
+    메뉴는 그래프가 순서에서 미루는 것과 같은 기록(최근 추천·요리·별로예요)."""
+    return remaining_candidate_titles(
+        list(state.get("dish_candidates") or []),
+        kept_titles,
+        rejected_titles=[
+            str(r.get("title") or "") for r in state.get("rejections") or []
+        ],
+        repeat_titles=[
+            *(state.get("recent_menus") or []),
+            *(state.get("recently_cooked") or []),
+            *(state.get("disliked_menus") or []),
+        ],
+    )
 
 
 def regenerate_feedback(
@@ -1238,13 +1340,18 @@ def regenerate_feedback(
     repeat_titles: list[str],
     *,
     same_dish_type: str | None = None,
+    candidate_titles: Sequence[str] | None = None,
 ) -> str:
     """Prompt section for the single regenerate pass (Phase 150: cook-time reasons and the
-    `다른 종류도 섞어 주세요` line when the previous round was all one dish type)."""
+    `다른 종류도 섞어 주세요` line when the previous round was all one dish type).
+    Phase 256: 실제로 없는 요리 이름으로 뺀 메뉴는 제목을 적지 않고 수만 적는다. 남은 후보
+    (`candidate_titles`)가 있으면 그 이름을 잇고, 없으면 `UNREAL_RETRY_FEEDBACK` 를 붙인다.
+    다른 사유(못 먹는 재료·조리 시간·냉장고 밖 재료)는 전과 같이 제목을 적는다."""
     lines = [
         "[다시 생성] 이전 답에서 아래 메뉴를 뺐어요. "
         "같은 이유에 걸리지 않는 다른 메뉴를 추천하세요."
     ]
+    unreal = 0
     for r in rejections:
         names = ", ".join(r.get("names") or [])
         if r["reason"] == REJECT_AVOID:
@@ -1255,101 +1362,162 @@ def regenerate_feedback(
                 f"조건 {r.get('max_cook_minutes')}분 이내)"
             )
         elif r["reason"] == REJECT_UNREAL:
-            # Phase 249
-            why = (
-                UNREAL_AS_IS_FEEDBACK
-                if r.get("kind") == im.UNREAL_AS_IS
-                else UNREAL_LIST_FEEDBACK
-            )
+            unreal += 1
+            continue
         else:
             why = f"냉장고 밖 재료 사용({names})" if names else "냉장고 재료를 쓰지 않음"
         lines.append(f"- {r['title']}: {why}")
+    remaining = list(candidate_titles or [])
+    if unreal:
+        line = f"{UNREAL_COUNT_FEEDBACK_HEAD}{unreal}{UNREAL_COUNT_FEEDBACK_TAIL}"
+        if remaining:
+            line += f"{UNREAL_REMAINING_CANDIDATES_HEAD}{', '.join(remaining)}"
+        lines.append(line)
     if repeat_titles:
         lines.append(f"- 최근 추천·요리한 메뉴와 겹침(피하기): {_dumps(repeat_titles)}")
     if kept_titles:
         lines.append(f"- 이미 고른 메뉴(다시 추천하지 마세요): {_dumps(kept_titles)}")
     if same_dish_type:
         lines.append(f"- 메뉴 종류가 모두 {same_dish_type}이에요: {MIX_DISH_TYPES_FEEDBACK}")
-    if any(r["reason"] == REJECT_UNREAL for r in rejections):
+    if unreal and not remaining:
         lines.append(UNREAL_RETRY_FEEDBACK)  # Phase 249
     return "\n".join(lines)
+
+
+def state_research_from_candidates(
+    state: Mapping[str, Any], from_query: bool | None = None
+) -> bool:
+    """Phase 256: 이 실행의 레시피 검색 질의를 후보 요리 이름으로 만드는지. 질의를 만든 쪽이 알려
+    준 값(`from_query`: standard 등급의 `generate_for_tier`)이 있으면 그 값을 쓰고, 없으면(deep·
+    옛 호출) 같은 후보 이름으로 같은 판단(`menu_agent.research_uses_candidates`)을 한다. 후보
+    구역이 프롬프트에 실제로 있을 때만 True 다(머리말이 가리킬 구역이 있어야 한다)."""
+    from app.services import menu_agent
+
+    candidates = state.get("dish_candidates") or []
+    if not dish_catalog.candidates_block(candidates):
+        return False
+    if from_query is not None:
+        return from_query
+    return menu_agent.research_uses_candidates([str(c["title"]) for c in candidates])
+
+
+def state_urgency(state: Mapping[str, Any]) -> bool:
+    """Phase 256: 임박·개봉 규칙·설명·표시를 프롬프트에 싣는지(`prioritize_expiring`, 기본 True)."""
+    return bool((state.get("request_context") or {}).get("prioritize_expiring", True))
+
+
+def state_prompt_rules(
+    state: Mapping[str, Any],
+    *,
+    web_search: bool,
+    staples_text: str | None = None,
+    search_tools: bool = False,
+    research_from_candidates: bool | None = None,
+) -> str:
+    """Phase 256: 그래프 상태로 규칙 줄을 만든다(`menu_agent._phase23_prompt_rules`) — 후보가
+    있는지, 프롬프트 재고에 `as_is` 재료가 있는지, 스타일·조리 시간·인분, 피할 메뉴·못 먹는 재료,
+    검색 질의를 후보 이름으로 만드는지, 임박 재료 우선을 껐는지. `search_tools` 는 모델이 검색
+    도구를 직접 쓰는 deep 등급."""
+    from app.services import menu_agent
+
+    ctx = state.get("request_context") or {}
+    servings = ctx.get("servings")
+    return menu_agent._phase23_prompt_rules(
+        fridge_only=bool(ctx.get("fridge_only")),
+        has_selected=bool(state.get("selected_inventory")),
+        web_search=web_search,
+        staples_text=staples_text,
+        urgency_rule=state_urgency(state),
+        has_candidates=bool(dish_catalog.candidates_block(state.get("dish_candidates") or [])),
+        has_as_is=menu_agent.has_as_is_rows(state.get("other_inventory") or []),
+        style_preference=ctx.get("style_preference"),
+        servings=servings if isinstance(servings, int) and not isinstance(servings, bool) else None,
+        context_rules=str(state.get("context_rules") or ""),
+        research_from_candidates=state_research_from_candidates(state, research_from_candidates),
+        max_cook_minutes=menu_agent.prompt_max_cook_minutes(ctx),
+        search_tools=search_tools,
+    )
 
 
 def build_generate_prompt(
     state: MenuGraphState,
     *,
-    rules_text: str,
+    rules_text: str | None = None,
     feedback: str | None = None,
     defer_prices: bool = False,
+    web_search: bool = True,
+    research: str | None = None,
+    staples_text: str | None = None,
+    research_from_candidates: bool | None = None,
 ) -> str:
     """`defer_prices` (Phase 148): price research runs later only for the final menus' missing
-    ingredients (`price_lookup`), so the model leaves price options empty."""
+    ingredients (`price_lookup`), so the model leaves price options empty.
+
+    Phase 256: 구역 순서는 `menu_agent.compose_user_prompt` — 지역 → 요청 조건(줄인 JSON) → 재고 →
+    웹검색 참고(`research`, 표시 줄 안) → 실제 요리 후보 → 할 일 문장 → 규칙 → 자료 속 지시 금지
+    문장(규칙의 마지막 줄) → 다시 생성 안내(`feedback`). `rules_text` 를 주지 않으면 상태로 규칙을
+    만든다(`state_prompt_rules`). 준 규칙 글(옛 호출·테스트)이 금지 문장으로 끝나면 피할 메뉴·못
+    먹는 재료 줄(`context_rules`)을 그 앞에 넣어 금지 문장이 마지막 줄이게 한다."""
+    from app.services import menu_agent
+
     ctx = state["request_context"]
     fridge_only = bool(ctx.get("fridge_only"))
-    if fridge_only:
-        task_text = (
-            "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 "
-            "2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, "
-            "사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요."
-        )
-        market_line = ""
+    candidate_block = dish_catalog.candidates_block(state.get("dish_candidates") or [])
+    market_line = ""
+    if candidate_block:
+        task_text = menu_agent.CANDIDATE_TASK_SENTENCE
+    elif fridge_only:
+        task_text = menu_agent.TASK_SENTENCE_FRIDGE_ONLY
     elif defer_prices:
-        task_text = (
-            "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
-            "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료(이름·필요량·분류)를 "
-            "정리해 주세요. 부족한 재료의 가격 선택지(nearby_mart_options·"
-            "online_shopping_options)와 예상 비용은 비워 두세요(가격은 메뉴를 고른 뒤 따로 "
-            "조사합니다)."
-        )
-        market_line = ""
+        task_text = menu_agent.TASK_SENTENCE_DEFER_PRICES
     else:
-        task_text = (
-            "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
-            "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
-            "부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
-        )
+        task_text = menu_agent.TASK_SENTENCE_WITH_PRICES
+    if not fridge_only and not defer_prices:
         market_line = f"선호 마트/쇼핑몰: {state.get('preferred_marts') or '지정 없음'}\n"
-    selected = state.get("selected_inventory") or []
-    other = state.get("other_inventory") or []
-    if selected:
-        inventory_block = (
-            "★ 사용자가 직접 선택한 최우선 주재료"
-            "(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): "
-            f"{_dumps(selected)}\n"
-            "그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 긴급도순, "
-            f"{AS_IS_LEGEND}): "
-            f"{_dumps(other)}"
+    inventory_block = menu_agent.inventory_prompt_block(
+        state.get("selected_inventory") or [],
+        state.get("other_inventory") or [],
+        state_urgency(state),
+    )
+    if rules_text is None:
+        all_rules = state_prompt_rules(
+            state,
+            web_search=web_search,
+            staples_text=staples_text,
+            # Phase 256: 검색을 하는데 검색 글이 프롬프트에 없으면 모델이 도구로 직접 검색하는
+            # deep 등급(총괄 에이전트)이다 — 링크 기준이 "검색으로 실제 확인한 URL"
+            search_tools=web_search and not research,
+            research_from_candidates=research_from_candidates,
         )
     else:
-        inventory_block = (
-            "현재 냉장고 보유 식재료(긴급도순, urgent=임박·opened=개봉, "
-            f"{AS_IS_LEGEND}): {_dumps(other)}"
-        )
-    # Phase 250: 실제 요리 후보가 있으면 규칙 한 줄 + 후보 한 줄을 넣는다(없으면 Phase 249 와 같음).
-    # 자료 속 지시 금지 문장(Phase 228)이 계속 이 규칙들의 마지막 줄이도록 그 앞에 넣는다.
-    from app.services.menu_agent import DATA_ONLY_GUARD
-
-    all_rules = dish_catalog.add_candidates_to_rules(
-        rules_text, state.get("dish_candidates") or [], f"- {DATA_ONLY_GUARD}"
+        all_rules = rules_text
+        context_rules = str(state.get("context_rules") or "")
+        guard_line = f"- {menu_agent.DATA_ONLY_GUARD}"
+        if context_rules:
+            if all_rules.endswith(guard_line):
+                all_rules = f"{all_rules[: -len(guard_line)]}{context_rules}\n{guard_line}"
+            else:
+                all_rules = f"{all_rules}\n{context_rules}"
+    # Phase 238: 지역·선호 마트·요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료는 JSON으로
+    # 적어도 `<`·`>`가 그대로 남으므로, 가짜 시작·끝 표시를 만들지 못하게 `<`·`>`가 3개 이상 이어진
+    # 곳을 지운다(`compose_user_prompt` 가 표시 줄 밖의 글 전체에 한다).
+    return menu_agent.compose_user_prompt(
+        head=(
+            f"기준 지역: {state['resolved_region']}\n"
+            f"{market_line}"
+            f"요청 조건: {_dumps(menu_agent.prompt_conditions(ctx))}\n"
+            f"{inventory_block}\n\n"
+        ),
+        research_lines=menu_agent.research_prompt_lines(
+            research,
+            None,
+            from_candidates=state_research_from_candidates(state, research_from_candidates),
+        ),
+        candidate_block=candidate_block,
+        task=task_text,
+        rules=all_rules,
+        feedback=feedback,
     )
-    if state.get("context_rules"):
-        all_rules = f"{all_rules}\n{state['context_rules']}"
-    prompt = (
-        f"기준 지역: {state['resolved_region']}\n"
-        f"{market_line}"
-        f"요청 조건: {_dumps(ctx)}\n"
-        f"{inventory_block}\n\n"
-        f"{task_text}\n"
-        f"{all_rules}"
-    )
-    if feedback:
-        prompt = f"{prompt}\n\n{feedback}"
-    # Phase 238: 이 글 뒤에 웹검색 참고 구역이 붙는다(`menu_agent.wrap_research`). 지역·선호 마트·
-    # 요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료는 JSON으로 적어도 `<`·`>`가 그대로
-    # 남으므로, 가짜 시작·끝 표시를 만들지 못하게 `<`·`>`가 3개 이상 이어진 곳을 지운다.
-    from app.services.menu_agent import strip_marker_brackets
-
-    return strip_marker_brackets(prompt)
 
 
 # ---------------------------------------------------------------------------
@@ -1651,6 +1819,8 @@ def verify_candidates(
 
         verified = menu.model_copy(
             update={
+                # Phase 256: 목록의 요리 제목과 띄어쓰기만 다르면 목록의 제목으로 맞춘다
+                "title": dish_catalog.snap_title_or_none(menu.title) or menu.title,
                 # Phase 230: http 레시피 주소는 https로 바꿔 남긴다(유튜브 확인 전에)
                 "recipe_url": sanitize_recipe_url(menu.recipe_url),
                 "available_ingredients": avail,
@@ -2559,7 +2729,12 @@ def _timed_node(
 # ---------------------------------------------------------------------------
 
 
-PromptBuilder = Callable[[bool], str]
+# Phase 256: `build_prompt(web_search, research=None, research_from_candidates=None)` —
+# `research`(웹검색 참고 글)를 주면 프롬프트 안(재고 뒤·후보 앞)에 표시 줄로 감싸 넣는다.
+# `research_from_candidates` 는 그 글의 검색 질의를 후보 요리 이름으로 만들었는지(머리말·규칙이
+# 달라진다). `build_prompt.candidate_titles` 는 이 실행의 실제
+# 요리 후보 이름(검색 질의를 후보 이름으로 만들 때 쓴다).
+PromptBuilder = Callable[..., str]
 TierGenerator = Callable[[str, PromptBuilder], MenuRecommendationAgentOutput]
 PriceLookup = Callable[[list[str]], tuple[dict[str, list[PriceOption]], str]]
 
@@ -2567,8 +2742,9 @@ PriceLookup = Callable[[list[str]], tuple[dict[str, list[PriceOption]], str]]
 def compile_menu_graph(
     *,
     invoke_supervisor: Callable[[str], MenuRecommendationAgentOutput],
-    rules_text_for: Callable[..., str],
+    rules_text_for: Callable[..., str] | None = None,
     max_inventory_items: int,
+    staples_text: str | None = None,
     can_regenerate: Callable[[], bool] | None = None,
     verify_youtube: Callable[[list[RecommendedMenu]], list[RecommendedMenu]] | None = None,
     decide: Callable[[MenuGraphState], dict[str, Any]] | None = None,
@@ -2585,6 +2761,8 @@ def compile_menu_graph(
 
     - `invoke_supervisor(prompt)` runs the DeepAgents supervisor and parses its output.
     - `rules_text_for(fridge_only, has_selected[, web_search])` returns the Phase 23 prompt rules.
+      Phase 256: 주지 않으면(기본) 그래프 상태로 규칙을 만든다(`state_prompt_rules`: 후보·as_is·
+      스타일·인분·피할 메뉴). `staples_text` 는 냉장고 재료 전용 규칙에 적는 기본 양념 이름.
     - `can_regenerate()` reports whether the deadline / LLM-call budget allows one more pass.
     - `verify_youtube(menus)` applies the YouTube check (the worker leaves it to Rust).
     - Phase 148: `decide(state)` returns the route dict (None → route stays as given, Phase 146
@@ -2645,7 +2823,18 @@ def compile_menu_graph(
         # Phase 250: 실제 요리 목록에서 후보를 고른다(LLM 호출 없음). 실패해도 추천은 그대로
         # 진행한다(후보 없이 = Phase 249 프롬프트).
         try:
-            return {"dish_candidates": state_dish_candidates(state)}
+            candidates = state_dish_candidates(state)
+            # Phase 256: 후보의 주재료로 맞은 품목이 프롬프트 재고에서 잘렸으면 더 싣는다
+            return {
+                "dish_candidates": candidates,
+                "other_inventory": extend_prompt_inventory(
+                    list(state.get("other_inventory") or []),
+                    list(state.get("inventory") or []),
+                    list(state.get("selected_ids") or []),
+                    candidates,
+                    list(state.get("avoid") or []),
+                ),
+            }
         except Exception as exc:  # noqa: BLE001 - 후보는 선택 사항
             logger.warning("candidate_dishes skipped (%s)", type(exc).__name__)
             return {"dish_candidates": []}
@@ -2698,14 +2887,26 @@ def compile_menu_graph(
                 [m.title for m in kept],
                 repeats,
                 same_dish_type=state.get("same_dish_type"),
+                # Phase 256: 지어낸 제목 대신 남은 후보를 알려 준다
+                candidate_titles=state_remaining_candidate_titles(
+                    state, [m.title for m in kept]
+                ),
             )
         fridge_only = bool(ctx.get("fridge_only"))
         has_selected = bool(state.get("selected_inventory"))
+
+        def rules_for(web_search: bool) -> str | None:
+            # Phase 256: 기본은 상태로 만든 규칙(None → `build_generate_prompt` 가 만든다)
+            if rules_text_for is None:
+                return None
+            return rules_text_for(fridge_only, has_selected, web_search)
+
         if not tiered(state):
             prompt = build_generate_prompt(
                 state,
-                rules_text=rules_text_for(fridge_only, has_selected),
+                rules_text=rules_for(True),
                 feedback=feedback,
+                staples_text=staples_text,
             )
             try:
                 raw = invoke_supervisor(prompt)
@@ -2724,13 +2925,28 @@ def compile_menu_graph(
                 route = {**route, "tier": target, "escalated_from": route.get("tier")}
         tier = str(route["tier"])
 
-        def build_prompt(web_search: bool) -> str:
+        def build_prompt(
+            web_search: bool,
+            research: str | None = None,
+            research_from_candidates: bool | None = None,
+        ) -> str:
+            # Phase 256: `research_from_candidates` — 검색 질의를 후보 이름으로 만들었는지
+            # (질의를 만든 쪽이 알려 준다. None 이면 같은 후보 이름으로 같은 판단을 한다)
             return build_generate_prompt(
                 state,
-                rules_text=rules_text_for(fridge_only, has_selected, web_search),
+                rules_text=rules_for(web_search),
                 feedback=feedback,
                 defer_prices=True,
+                web_search=web_search,
+                research=research,
+                staples_text=staples_text,
+                research_from_candidates=research_from_candidates,
             )
+
+        # Phase 256: 검색 질의를 후보 요리 이름으로 만들 수 있게 후보 이름을 함께 넘긴다
+        build_prompt.candidate_titles = [  # type: ignore[attr-defined]
+            str(c["title"]) for c in state.get("dish_candidates") or []
+        ]
 
         try:
             if tier == TIER_DEEP or generate_for_tier is None:

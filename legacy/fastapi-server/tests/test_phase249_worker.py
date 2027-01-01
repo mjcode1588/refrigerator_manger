@@ -24,6 +24,7 @@ from app.schemas.menu_recommendation import (
     MenuRecommendationRequest,
     RecommendedMenu,
 )
+from app.services import dish_catalog as dc
 from app.services import ingredient_match as im
 from app.services import menu_agent
 from app.services import menu_graph as mg
@@ -138,7 +139,12 @@ def test_prompt_sentences_match_the_shared_fixture() -> None:
     assert menu_agent.RESEARCH_DISH_RULE == p["RESEARCH_DISH_RULE"]
     assert menu_agent.REAL_DISH_SYSTEM_RULE == p["REAL_DISH_SYSTEM_RULE"]
     assert mg.AS_IS_LEGEND == p["AS_IS_LEGEND"]
+    assert menu_agent.AS_IS_LEGEND == mg.AS_IS_LEGEND
+    # Phase 256: 후보가 3개보다 적으면 전과 같은 질의(후보 이름 질의는 `phase256_cases.json`)
     assert menu_agent.recipe_research_prompt("가, 나", True) == p["recipe_research_prompt"]
+    assert menu_agent.recipe_research_prompt("가, 나", True, ["a", "b"]) == (
+        p["recipe_research_prompt"]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -153,37 +159,49 @@ def test_prompt_rules_ask_for_real_dishes_and_make_expiring_optional() -> None:
         (False, True, True),
         (True, True, True),
     ]:
-        rules = menu_agent._phase23_prompt_rules(
-            fridge_only=fridge_only, has_selected=has_selected, web_search=web, urgency_rule=True
-        )
-        lines = rules.split("\n")
-        urgency = lines.index(menu_agent.URGENCY_PROMPT_RULE)
-        assert lines[urgency + 1] == menu_agent.REAL_DISH_PROMPT_RULE
-        assert lines[urgency + 2] == menu_agent.AS_IS_PROMPT_RULE
-        assert (menu_agent.RESEARCH_DISH_RULE in lines) is web
-        assert lines[-1] == f"- {menu_agent.DATA_ONLY_GUARD}"
-        assert "재료를 우선 활용하는 메뉴를 앞에" not in rules
+        # Phase 256: 후보가 없을 때의 규칙 — 실제 요리 규칙(맨 앞) → (검색 글이 있으면) 웹검색 요리
+        # 규칙 → … → 임박·개봉 규칙(후보 없는 글) → as_is 규칙(그런 재료가 있을 때만).
+        # 줄 번호 대신 순서를 본다.
+        for has_as_is in (False, True):
+            rules = menu_agent._phase23_prompt_rules(
+                fridge_only=fridge_only,
+                has_selected=has_selected,
+                web_search=web,
+                urgency_rule=True,
+                has_as_is=has_as_is,
+            )
+            lines = rules.split("\n")
+            assert lines[0] == menu_agent.REAL_DISH_PROMPT_RULE
+            assert (lines[1] == menu_agent.RESEARCH_DISH_RULE) is web
+            assert (menu_agent.RESEARCH_DISH_RULE in lines) is web
+            urgency = lines.index(menu_agent.URGENCY_PROMPT_RULE_NO_CANDIDATES)
+            assert menu_agent.URGENCY_PROMPT_RULE not in lines
+            assert (menu_agent.AS_IS_PROMPT_RULE in lines) is has_as_is
+            if has_as_is:
+                assert lines[urgency + 1] == menu_agent.AS_IS_PROMPT_RULE
+            assert lines[-1] == f"- {menu_agent.DATA_ONLY_GUARD}"
+            assert "재료를 우선 활용하는 메뉴를 앞에" not in rules
     # 긴급도 표시가 없는 옛 빠른 경로에도 실제 요리 규칙은 들어간다
     plain = menu_agent._phase23_prompt_rules(
         fridge_only=False, has_selected=False, web_search=False
     )
-    assert menu_agent.REAL_DISH_PROMPT_RULE in plain and menu_agent.AS_IS_PROMPT_RULE in plain
-    assert "어울리는 실제 요리가 있을 때만" in menu_agent.URGENCY_PROMPT_RULE
-    assert "세 개 이상 늘어놓은 제목" in menu_agent.REAL_DISH_PROMPT_RULE
-    assert "어울리는 요리가 없으면 쓰지 않습니다" in menu_agent.AS_IS_PROMPT_RULE
-    assert "샤인머스켓" in menu_agent.AS_IS_PROMPT_RULE
-    # 사용자가 직접 고른 재료는 예외(고른 재료 규칙과 부딪히지 않게)
-    assert menu_agent.AS_IS_PROMPT_RULE.endswith(
-        "(사용자가 직접 고른 selected_inventory 재료는 예외로, "
-        "그 재료를 살린 실제 요리를 추천합니다.)"
-    )
-    # 이름 예시는 "그대로 고르라는 뜻은 아님"을 밝힌다(다시 만들기 안내도 같은 글)
-    example = (
-        "(이름 예: 김치찌개, 계란말이, 제육볶음처럼 누구나 아는 이름 — "
-        "예시 메뉴를 그대로 고르라는 뜻은 아님)"
-    )
-    assert example in menu_agent.REAL_DISH_PROMPT_RULE
-    assert example in mg.UNREAL_RETRY_FEEDBACK
+    assert menu_agent.REAL_DISH_PROMPT_RULE in plain
+    # Phase 256: 임박·개봉 표시는 참고용(의무 아님)이고, 어떤 문장에도 예시 낱말이 없다
+    for rule in (menu_agent.URGENCY_PROMPT_RULE, menu_agent.URGENCY_PROMPT_RULE_NO_CANDIDATES):
+        assert "참고용" in rule
+        assert rule.endswith("없으면 쓰지 않습니다. 쓰지 않아도 괜찮습니다.")
+    assert "레시피 사이트에 그 이름으로 올라 있는 흔한 가정식만" in menu_agent.REAL_DISH_PROMPT_RULE
+    assert "요리 재료로 쓰지 않습니다" in menu_agent.AS_IS_PROMPT_RULE
+    for text in (
+        menu_agent.REAL_DISH_PROMPT_RULE,
+        menu_agent.AS_IS_PROMPT_RULE,
+        menu_agent.URGENCY_PROMPT_RULE,
+        menu_agent.REAL_DISH_SYSTEM_RULE,
+        mg.AS_IS_LEGEND,
+        mg.UNREAL_RETRY_FEEDBACK,
+    ):
+        for word in ("샤인머스켓", "요거트", "주스", "과자", "계란말이", "제육볶음", "예시"):
+            assert word not in text, text
 
 
 def test_system_prompts_carry_the_real_dish_rule_before_the_guard() -> None:
@@ -263,19 +281,25 @@ def test_generate_prompt_explains_as_is_and_keeps_the_rules() -> None:
         avoid_ingredients=[],
         max_items=0,
     )
-    rules = menu_agent._phase23_prompt_rules(
-        fridge_only=False, has_selected=False, web_search=True, urgency_rule=True
-    )
-    prompt = mg.build_generate_prompt(
-        {"request_context": {}, "resolved_region": "서울", **ctx},  # type: ignore[typeddict-item]
-        rules_text=rules,
-    )
+    # Phase 256: 규칙은 상태로 만든다(as_is 재료가 재고에 있으니 설명·규칙이 들어간다)
+    state: Any = {"request_context": {}, "resolved_region": "서울", **ctx}
+    prompt = mg.build_generate_prompt(state)
     assert mg.AS_IS_LEGEND in prompt
     assert '"as_is": true' in prompt
     assert menu_agent.REAL_DISH_PROMPT_RULE in prompt
     assert menu_agent.AS_IS_PROMPT_RULE in prompt
     assert menu_agent.RESEARCH_DISH_RULE in prompt
-    assert menu_agent.DATA_ONLY_GUARD in prompt
+    assert prompt.endswith(f"- {menu_agent.DATA_ONLY_GUARD}")
+    # 그런 재료가 상한에서 잘려 재고에 없으면 설명도 규칙도 없다
+    state = {**state, "other_inventory": [r for r in ctx["other_inventory"] if "as_is" not in r]}
+    prompt = mg.build_generate_prompt(state)
+    assert "as_is" not in prompt
+    # 후보가 있으면 실제 요리·웹검색 요리 규칙 대신 후보 규칙 하나만 남는다
+    state = {**state, "dish_candidates": [{"title": "미나리무침", "main": ["미나리"]}]}
+    prompt = mg.build_generate_prompt(state)
+    assert menu_agent.REAL_DISH_PROMPT_RULE not in prompt
+    assert menu_agent.RESEARCH_DISH_RULE not in prompt
+    assert menu_agent.URGENCY_PROMPT_RULE in prompt
 
 
 def test_research_query_leaves_out_eat_as_is_items() -> None:
@@ -428,14 +452,30 @@ def test_regenerate_feedback_names_the_reason_and_asks_for_real_dishes() -> None
         [],
         [],
     )
-    assert f"- 샤인머스켓 무침: {mg.UNREAL_AS_IS_FEEDBACK}" in text
-    assert f"- 미나리 순두부 달걀찜: {mg.UNREAL_LIST_FEEDBACK}" in text
+    # Phase 256: 지어낸 제목은 되풀이하지 않고 수만 적는다. 남은 후보가 없으면 안내 줄을 붙인다.
+    assert "샤인머스켓" not in text and "달걀찜" not in text
+    assert "\n- 실제 요리 이름이 아닌 메뉴 2개를 뺐어요.\n" in text
     assert text.endswith(mg.UNREAL_RETRY_FEEDBACK)
+    # 남은 후보가 있으면 그 이름을 잇고, 안내 줄은 붙이지 않는다
+    with_candidates = mg.regenerate_feedback(
+        [{"title": "샤인머스켓 무침", "reason": mg.REJECT_UNREAL, "kind": im.UNREAL_AS_IS}],
+        ["순두부찌개"],
+        [],
+        candidate_titles=["미나리무침", "계란말이"],
+    )
+    assert (
+        "- 실제 요리 이름이 아닌 메뉴 1개를 뺐어요. 남은 후보에서 고르세요: 미나리무침, 계란말이"
+        in with_candidates.split("\n")
+    )
+    assert "샤인머스켓" not in with_candidates
+    assert mg.UNREAL_RETRY_FEEDBACK not in with_candidates
     # 다른 사유뿐이면 안내 줄을 붙이지 않는다
     other = mg.regenerate_feedback(
         [{"title": "새우전", "reason": mg.REJECT_AVOID, "names": ["새우"]}], [], []
     )
     assert mg.UNREAL_RETRY_FEEDBACK not in other
+    # 다른 사유는 전과 같이 제목을 적는다
+    assert "- 새우전: 못 먹는 재료 사용(새우)" in other
 
 
 def test_stub_titles_pass_the_filter() -> None:
@@ -511,17 +551,23 @@ def test_graph_regenerates_with_feedback_and_returns_real_dishes() -> None:
     final = menu_agent.build_menu_graph(sup, verify_youtube=False).invoke(_graph_input())
     assert len(sup.prompts) == 2
     first, second = sup.prompts
-    # 첫 프롬프트: 실제 요리 규칙과 as_is 표시, 임박 재료는 어울릴 때만
-    assert menu_agent.REAL_DISH_PROMPT_RULE in first
+    # 첫 프롬프트: 후보에서 고르라는 규칙(Phase 256: 후보가 있으면 실제 요리 규칙은 뺀다)과 as_is
+    # 표시, 임박·개봉 표시는 참고용
+    assert dc.CANDIDATE_PROMPT_RULE in first and menu_agent.CANDIDATE_TASK_SENTENCE in first
+    assert menu_agent.REAL_DISH_PROMPT_RULE not in first
     assert menu_agent.AS_IS_PROMPT_RULE in first
     assert menu_agent.URGENCY_PROMPT_RULE in first
     assert '"name": "샤인머스켓", "category": "FRESH"' in first
     assert first.index('"name": "미나리"') < first.index('"name": "샤인머스켓"')
     assert "[다시 생성]" not in first
-    # 다시 만들 때: 사유와 안내
-    assert f"- 샤인머스켓 미나리 오리엔탈 무침: {mg.UNREAL_AS_IS_FEEDBACK}" in second
-    assert f"- 미나리 순두부 달걀찜: {mg.UNREAL_LIST_FEEDBACK}" in second
-    assert mg.UNREAL_RETRY_FEEDBACK in second
+    # 다시 만들 때(Phase 256): 지어낸 제목은 되풀이하지 않는다 — 수와 남은 후보만 적고, 그 안내는
+    # 프롬프트의 맨 끝(자료 속 지시 금지 문장 뒤)에 온다
+    assert "오리엔탈" not in second and "달걀찜" not in second
+    feedback = second.split(f"- {menu_agent.DATA_ONLY_GUARD}\n\n", 1)[1]
+    assert feedback.startswith("[다시 생성]")
+    assert "- 실제 요리 이름이 아닌 메뉴 2개를 뺐어요. 남은 후보에서 고르세요: " in feedback
+    assert "순두부찌개" in feedback.split("남은 후보에서 고르세요: ", 1)[1]
+    assert second.startswith(first)
     output: MenuRecommendationAgentOutput = final["agent_output"]
     assert sorted(m.title for m in output.menus) == ["미나리무침", "순두부찌개"]
     assert final["notices"] == []

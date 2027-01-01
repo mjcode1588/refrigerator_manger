@@ -1589,7 +1589,12 @@ async fn auto_research_on_gemini_grounding_and_synthesis_on_bulk() {
     );
     assert_eq!(fakes.openai.models(), vec!["gpt-5.6-luna"]);
     let user = fakes.openai.calls()[0].user.clone();
-    assert!(user.contains("웹검색 참고(레시피·영상)"));
+    // Phase 256: 레시피 구역의 머리말은 실제 요리 후보가 있으면 후보용 글이다(둘 중 하나가 꼭 있다)
+    assert!(
+        user.contains(RESEARCH_BLOCK_HEADER) ^ user.contains(RESEARCH_BLOCK_HEADER_CANDIDATES),
+        "{user}"
+    );
+    assert!(user.contains(RESEARCH_PRICE_BLOCK_HEADER), "{user}");
     // Phase 228: 웹검색 참고 글은 시작·끝 표시 안에 있고, 시스템 프롬프트·추가 규칙에 금지 문장이 있다
     let start = user.find(RESEARCH_BLOCK_START).unwrap();
     let end = user.find(RESEARCH_BLOCK_END).unwrap();

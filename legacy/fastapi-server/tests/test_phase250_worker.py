@@ -1,7 +1,8 @@
 """Phase 250: 실제 요리 목록(`dish_catalog.json`)에서 고르기 (워커 LangGraph 노드).
 
 - 새 노드 `candidate_dishes`: 목록에서 냉장고 재료로 만들 수 있는 요리를 LLM 없이 고른다.
-- 생성 프롬프트: 후보가 있으면 규칙 한 줄 + 후보 한 줄, 없으면 Phase 249 와 같다.
+- 생성 프롬프트: 후보가 있으면 후보 구역(Phase 256: 재고 뒤) + 후보에서 고르라는 할 일 문장·규칙,
+  없으면 후보 없는 규칙.
 - `policy_filter`: 목록의 요리는 재료 나열 제목 검사를 받지 않는다(목록 밖이라고 빼지는 않는다).
 - `rerank`: 고른 재료 수·임박 재료 점수가 같으면 목록의 요리를 앞에 둔다. 실행 요약
   `catalog`(수치만).
@@ -214,7 +215,7 @@ def test_candidate_rules_hold_on_the_fixture_cases() -> None:
     assert len(selected) >= 2 and all(c["uses_selected"] > 0 for c in selected)
     assert "미나리" in selected[0]["owned_main"]
     for name in ("selected_eat_as_is_item", "family_selected_apple_has_no_candidates"):
-        assert _run_case(_case(name)) == [] and dc.candidates_prompt([]) == ""
+        assert _run_case(_case(name)) == [] and dc.candidates_block([]) == ""
     # 조리 시간 조건
     assert all(c["minutes"] <= 15 for c in _run_case(_case("cook_time_limit_15")))
     # 못 먹는 재료: 돼지고기(베이컨·햄 포함)·계란을 쓰는 후보가 없다
@@ -280,7 +281,7 @@ def test_candidate_rules_hold_on_the_fixture_cases() -> None:
     # 빈 냉장고·그대로 먹는 재료만 있는 냉장고: 후보 없음 → 프롬프트에 아무것도 붙지 않는다
     for name in ("empty_fridge_has_no_candidates", "as_is_only_has_no_candidates"):
         got = _run_case(_case(name))
-        assert got == [] and dc.candidates_prompt(got) == ""
+        assert got == [] and dc.candidates_block(got) == ""
 
 
 def test_fast_filter_does_not_change_the_result() -> None:
@@ -377,15 +378,21 @@ def test_prompt_strings_match_the_shared_fixture() -> None:
     assert mg.DISH_CANDIDATE_LIMIT == p["candidate_limit"]
     for case in CASES["candidate_cases"]:
         got = _run_case(case)
-        text = dc.candidates_prompt(got)
-        if not got:
-            assert text == ""
-            continue
         block = dc.candidates_block(got)
+        if not got:
+            assert block == ""
+            continue
         assert len(block) <= dc.CANDIDATE_BLOCK_MAX_CHARS
-        assert text == f"{dc.CANDIDATE_PROMPT_RULE}\n{block}"
+        # Phase 256: 사야 하는 재료가 있는 후보가 없으면 '+' 설명이 없는 머리말
+        head = (
+            dc.CANDIDATE_BLOCK_HEAD
+            if any(c["missing"] for c in got)
+            else dc.CANDIDATE_BLOCK_HEAD_OWNED_ONLY
+        )
+        assert block.startswith(head)
         # 규칙까지 합쳐도 프롬프트가 1,000자 넘게 늘지 않는다
-        assert len(text) + 1 <= 1000
+        # Phase 256: 후보 줄(재고 뒤의 독립 구역)과 규칙은 따로 들어간다 — 글자 수 합만 본다
+        assert len(block) + len(dc.CANDIDATE_PROMPT_RULE) + 2 <= 1000
         # 냉장고 품목 이름(사용자 글)은 넣지 않는다 — 목록의 재료 이름만
         assert not any(w in block for w in ("500g", "오뚜기", "비비고", "동원", "국거리", "15구"))
 
@@ -417,37 +424,41 @@ def _prompt(key: str, **ctx: Any) -> tuple[str, str]:
             max_items=0,
         )
     )
-    rules = menu_agent._phase23_prompt_rules(
-        fridge_only=bool(ctx.get("fridge_only")),
-        has_selected=False,
-        web_search=False,
-        urgency_rule=True,
-    )
-    before = mg.build_generate_prompt(state, rules_text=rules)  # type: ignore[arg-type]
+    # Phase 256: 규칙은 상태로 만든다(후보가 있으면 규칙 글도 달라진다)
+    before = mg.build_generate_prompt(state, web_search=False)  # type: ignore[arg-type]
     state["dish_candidates"] = mg.state_dish_candidates(state)
-    after = mg.build_generate_prompt(state, rules_text=rules)  # type: ignore[arg-type]
+    after = mg.build_generate_prompt(state, web_search=False)  # type: ignore[arg-type]
     return before, after
 
 
-def test_generate_prompt_carries_the_candidates_before_the_guard() -> None:
+def test_generate_prompt_carries_the_candidates_as_their_own_block() -> None:
+    # Phase 256: 후보는 규칙 줄 사이가 아니라 재고 뒤·할 일 문장 앞의 독립 구역이다. 할 일 문장과
+    # 규칙의 첫 줄이 "후보에서 고른다"이고, 자료 속 지시 금지 문장은 계속 규칙의 마지막 줄이다.
     guard = f"- {menu_agent.DATA_ONLY_GUARD}"
     for fridge_only in (False, True):
         before, after = _prompt("complaint", fridge_only=fridge_only)
         assert dc.CANDIDATE_PROMPT_RULE not in before and "실제 요리 후보" not in before
-        # 자료 속 지시 금지 문장은 여전히 규칙의 마지막 줄이고, 후보 두 줄은 그 바로 앞에 들어간다
         assert before.endswith(guard) and after.endswith(guard)
-        head = before[: -len(guard)]
-        assert after.startswith(head)
-        added = after[len(head) : -len(guard)]
-        # 규칙 바로 다음 줄이 후보 줄이다("아래 '실제 요리 후보'")
-        assert added.startswith(f"{dc.CANDIDATE_PROMPT_RULE}\n{dc.CANDIDATE_BLOCK_HEAD}")
-        assert added.endswith("\n") and added.count("\n") == 2
-        assert "순두부찌개(순두부)" in added and "미나리무침(미나리)" in added
-        assert "샤인머스켓" not in added
-        assert len(after) - len(before) == len(added) <= 1000
+        assert before.count(guard) == after.count(guard) == 1
+        # 재고까지는 같은 글이고, 그 바로 뒤(빈 줄 하나)가 후보 구역 → 할 일 문장 → 규칙이다
+        head = after[: after.index("실제 요리 후보(")]
+        assert head.endswith("}]\n\n") and before.startswith(head)
+        block, blank, task, first_rule = after[len(head) :].split("\n")[:4]
+        assert block.startswith("실제 요리 후보(") and blank == ""
+        assert task == menu_agent.CANDIDATE_TASK_SENTENCE
+        assert first_rule == dc.CANDIDATE_PROMPT_RULE
+        assert "순두부찌개(순두부)" in block and "미나리무침(미나리)" in block
+        assert "샤인머스켓" not in block
+        assert ("베이컨볶음밥" in block) is (not fridge_only)
         assert "<<<" not in after
-        assert ("베이컨볶음밥" in added) is (not fridge_only)
-    # 지난 메뉴 규칙(context_rules)이 있으면 그 규칙은 지금처럼 금지 문장 뒤에 붙는다
+        # 후보 구역 + 규칙을 넣어도 프롬프트가 1,000자 넘게 늘지 않는다(실제 요리 규칙·긴 할 일
+        # 문장이 빠져 오히려 줄어들 수 있다)
+        assert len(after) - len(before) <= 1000
+        # 후보가 있으면 실제 요리 규칙은 빠진다(시스템 프롬프트의 한 줄로 충분하다)
+        assert menu_agent.REAL_DISH_PROMPT_RULE in before
+        assert menu_agent.REAL_DISH_PROMPT_RULE not in after
+    # 준 규칙 글(옛 호출)이 금지 문장으로 끝나면, 지난 메뉴 규칙(context_rules)은 그 앞에 들어가
+    # 금지 문장이 마지막 줄로 남는다(Phase 256: 전에는 금지 문장 뒤에 붙었다)
     rules = f"- 규칙\n{guard}"
     state: dict[str, Any] = {
         "request_context": {},
@@ -456,15 +467,14 @@ def test_generate_prompt_carries_the_candidates_before_the_guard() -> None:
         "dish_candidates": [{"title": "계란말이", "main": ["계란"], "missing": []}],
     }
     prompt = mg.build_generate_prompt(state, rules_text=rules)  # type: ignore[arg-type]
-    block = f"{dc.CANDIDATE_BLOCK_HEAD}계란말이(계란)"
+    block = f"{dc.CANDIDATE_BLOCK_HEAD_OWNED_ONLY}계란말이(계란)"
     assert prompt.endswith(
-        f"- 규칙\n{dc.CANDIDATE_PROMPT_RULE}\n{block}\n{guard}\n- 최근 추천한 메뉴(피하기): []"
+        f"[]\n\n{block}\n\n{menu_agent.CANDIDATE_TASK_SENTENCE}\n"
+        f"- 규칙\n- 최근 추천한 메뉴(피하기): []\n{guard}"
     )
     # 금지 문장으로 끝나지 않는 규칙 글에는 끝에 붙인다
-    assert dc.add_candidates_to_rules("- 규칙", state["dish_candidates"], guard) == (
-        f"- 규칙\n{dc.CANDIDATE_PROMPT_RULE}\n{block}"
-    )
-    assert dc.add_candidates_to_rules("- 규칙", [], guard) == "- 규칙"
+    prompt = mg.build_generate_prompt(state, rules_text="- 규칙")  # type: ignore[arg-type]
+    assert prompt.endswith("- 규칙\n- 최근 추천한 메뉴(피하기): []")
 
 
 def test_generate_prompt_is_unchanged_without_candidates() -> None:
@@ -476,7 +486,9 @@ def test_generate_prompt_is_unchanged_without_candidates() -> None:
     before, after = _prompt("complaint", selected_item_ids=[1])
     assert after == before
     before, after = _prompt("complaint", selected_item_ids=[2])
-    assert "미나리무침(미나리)" in after and "순두부찌개" not in after[len(before) - 200 :]
+    block = next(line for line in after.split("\n") if line.startswith("실제 요리 후보("))
+    assert "미나리무침(미나리)" in block and "순두부찌개" not in block
+    assert "실제 요리 후보(" not in before
 
 
 # ---------------------------------------------------------------------------
@@ -567,7 +579,11 @@ def test_graph_runs_the_candidate_node_and_reports_catalog_counts() -> None:
     # 후보는 생성 전에 상태에 들어가고, 프롬프트에 실린다
     assert _titles(final["dish_candidates"]) == _titles(_run_case(_case("complaint_normal")))
     assert len(sup.prompts) == 1
-    assert f"{dc.CANDIDATE_PROMPT_RULE}\n{dc.CANDIDATE_BLOCK_HEAD}" in sup.prompts[0]
+    # Phase 256: 후보 구역(재고 뒤) → 할 일 문장 → 규칙("후보에서 고른다"가 첫 줄)
+    assert "실제 요리 후보(" in sup.prompts[0]
+    assert (
+        f"\n\n{menu_agent.CANDIDATE_TASK_SENTENCE}\n{dc.CANDIDATE_PROMPT_RULE}\n" in sup.prompts[0]
+    )
     # 목록 밖 요리는 빠지지 않는다. 순서는 임박 재료 점수가 먼저다(미나리 D-1 + 순두부 D-2 를
     # 쓰는 목록 밖 요리가 맨 앞) — 목록 여부는 점수가 같을 때만 본다.
     titles = [m.title for m in final["agent_output"].menus]

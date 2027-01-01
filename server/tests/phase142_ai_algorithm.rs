@@ -632,7 +632,13 @@ async fn live_pipeline_excludes_expired_recomputes_reorders_and_remaps_missing()
     let calls = fakes.openai.calls();
     let prompt = &calls.last().unwrap().user;
     assert!(!prompt.contains("상한우유"), "{prompt}");
-    assert!(prompt.contains("urgent=true"), "{prompt}");
+    // Phase 256: 표시 뜻은 재료 줄 설명에만 있다(규칙 줄은 "urgent·opened 표시는 참고용")
+    assert!(prompt.contains("urgent=유통기한 3일 이내"), "{prompt}");
+    assert!(prompt.contains("\"urgent\": true"), "{prompt}");
+    assert!(
+        prompt.contains("- urgent·opened 표시는 참고용입니다."),
+        "{prompt}"
+    );
     let pork_pos = prompt.find("돼지고기 앞다리살").unwrap();
     let shrimp_pos = prompt.find("새우살").unwrap();
     let kimchi_pos = prompt.find("배추김치").unwrap();

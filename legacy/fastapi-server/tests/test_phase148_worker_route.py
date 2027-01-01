@@ -378,7 +378,12 @@ def test_graph_compiles_with_route_and_price_nodes() -> None:
     final = compiled.invoke(_state())
     assert rec.tiers == ["lite"]
     # lite: 웹 검색 없는 규칙, 가격은 비워 두라는 문구
-    assert "가격은 메뉴를 고른 뒤 따로 조사합니다" in rec.prompts[0]
+    # Phase 256: 실제 요리 후보가 있으면 할 일 문장은 "후보에서 고른다"이고, 가격을 비워 두라는 말은
+    # 시스템 프롬프트(규칙 2)에만 있다. 후보가 없으면 전과 같이 할 일 문장에도 있다.
+    assert (menu_agent.CANDIDATE_TASK_SENTENCE in rec.prompts[0]) or (
+        "가격은 메뉴를 고른 뒤 따로 조사합니다" in rec.prompts[0]
+    )
+    assert "가격은 따로 조사합니다" in menu_agent.tier_system_prompt(False)
     assert "web_search" not in rec.prompts[0]
     assert final["route"]["price_lookup"] == "none"  # 부족 재료 없음
     assert rec.lookups == []
@@ -648,12 +653,22 @@ def test_worker_standard_route_recipe_research_then_synthesis(
     assert body["route"]["tier"] == "standard"
     assert _roles(body) == [(BUCKET_GEMINI_FREE, "RECIPE_RESEARCH"),
                             (BUCKET_OPENAI_BULK, "SYNTHESIS")]
-    assert "웹검색 참고(레시피·영상)" in env["synth"][0]["user"]
+    user = env["synth"][0]["user"]
     # Phase 228: 웹검색 참고 글은 시작·끝 표시 안에 있다
-    assert env["synth"][0]["user"].endswith(
-        "웹검색 참고(레시피·영상):\n<<<웹검색 참고 시작>>>\n"
-        "두부조림 https://www.10000recipe.com/recipe/1\n<<<웹검색 참고 끝>>>"
+    # Phase 256: 그 구역은 프롬프트 끝이 아니라 재고 뒤·할 일 문장 앞에 있고(후보가 있으면 후보 구역
+    # 앞, 머리말도 후보용), 프롬프트는 자료 속 지시 금지 문장으로 끝난다
+    block = (
+        "<<<웹검색 참고 시작>>>\n"
+        "두부조림 https://www.10000recipe.com/recipe/1\n<<<웹검색 참고 끝>>>\n\n"
     )
+    headers = (
+        menu_agent.RESEARCH_BLOCK_HEADER,
+        menu_agent.RESEARCH_BLOCK_HEADER_CANDIDATES,
+    )
+    assert sum(f"{h}\n{block}" in user for h in headers) == 1, user
+    assert user.count("<<<웹검색 참고 시작>>>") == 1 and user.count("<<<웹검색 참고 끝>>>") == 1
+    assert user.index("현재 냉장고 보유 식재료") < user.index(block) < user.index("\n- ")
+    assert user.endswith(f"- {menu_agent.DATA_ONLY_GUARD}")
     assert env["supervisor_built"] == 0
 
 

@@ -276,7 +276,8 @@ def test_success_returns_output_usage_and_synthesis_model(
     assert body["synthesis_model"] == settings.openai_bulk_model
     assert body["notices"] == []
     output = MenuRecommendationAgentOutput.model_validate(body["output"])
-    assert [m.title for m in output.menus] == ["돼지고기 김치찌개"]
+    # Phase 256: 목록의 요리 제목과 띄어쓰기만 다른 제목은 목록의 제목으로 맞춘다
+    assert [m.title for m in output.menus] == ["돼지고기김치찌개"]
     assert output.resolved_region == "서울 마포구"
     # verify_and_match 는 수행하되 oEmbed 네트워크 검증은 생략 (no_oembed 가 호출되지 않음)
     assert output.menus[0].youtube_video_id == "dQw4w9WgXcQ"

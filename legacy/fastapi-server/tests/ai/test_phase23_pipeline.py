@@ -105,9 +105,13 @@ def test_langgraph_load_inventory_splits_selected_and_verify_enforces_fridge_onl
     prompt = stub.prompts[0]
     assert "selected_inventory" in prompt
     assert "other_inventory" in prompt
-    assert "냉장고 재료 전용" in prompt
+    # Phase 256: 냉장고 재료 전용 규칙은 짧은 한 줄(자세한 설명은 시스템 프롬프트). 할 일 문장은
+    # 실제 요리 후보가 있으면 "후보에서 고른다", 없으면 전과 같은 글(가격 조사는 생략)
+    assert menu_agent.FRIDGE_ONLY_PROMPT_RULE_HEAD in prompt
+    assert menu_agent.FRIDGE_ONLY_PROMPT_RULE_TAIL in prompt
     assert "선호 마트" not in prompt  # price comparison context removed
-    assert "가격 조사는 생략" in prompt
+    assert (menu_agent.CANDIDATE_TASK_SENTENCE in prompt) or ("가격 조사는 생략" in prompt)
+    assert prompt.endswith(f"- {menu_agent.DATA_ONLY_GUARD}")
 
     output: MenuRecommendationAgentOutput = final_state["agent_output"]
     assert output.fridge_only is True

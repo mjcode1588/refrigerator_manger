@@ -13,10 +13,11 @@ use serde_json::{Value, json};
 use ai_support::*;
 use common::TestApp;
 use fridge_server::ai::agent::{
-    AS_IS_LEGEND, AS_IS_PROMPT_RULE, DATA_ONLY_GUARD, InventoryRow, REAL_DISH_PROMPT_RULE,
-    REAL_DISH_SYSTEM_RULE, RESEARCH_DISH_RULE, URGENCY_PROMPT_RULE, compact_inventory_for_prompt,
-    fast_system_prompt, generate_stub_output, inventory_prompt_block, phase23_prompt_rules,
-    recipe_research_prompt, research_names, sort_by_urgency, split_inventory_for_prompt,
+    AS_IS_LEGEND, AS_IS_PROMPT_RULE, DATA_ONLY_GUARD, InventoryRow, PromptRuleOptions,
+    REAL_DISH_PROMPT_RULE, REAL_DISH_SYSTEM_RULE, RESEARCH_DISH_RULE, URGENCY_PROMPT_RULE,
+    URGENCY_PROMPT_RULE_NO_CANDIDATES, compact_inventory_for_prompt, fast_system_prompt,
+    generate_stub_output, inventory_prompt_block, phase23_prompt_rules, recipe_research_prompt,
+    research_names, sort_by_urgency, split_inventory_for_prompt,
 };
 use fridge_server::ai::ingredient_match::{
     has_dish_word, is_eat_as_is, title_ingredient_count, title_tokens, unreal_title_reason,
@@ -160,8 +161,9 @@ fn prompt_sentences_match_the_shared_fixture() {
     assert_eq!(RESEARCH_DISH_RULE, p["RESEARCH_DISH_RULE"]);
     assert_eq!(REAL_DISH_SYSTEM_RULE, p["REAL_DISH_SYSTEM_RULE"]);
     assert_eq!(AS_IS_LEGEND, p["AS_IS_LEGEND"]);
+    // Phase 256: 후보가 3개보다 적으면 전과 같은 질의(후보 이름 질의는 `phase256_cases.json`)
     assert_eq!(
-        recipe_research_prompt("가, 나", true),
+        recipe_research_prompt("가, 나", true, &[]),
         p["recipe_research_prompt"].as_str().unwrap()
     );
 }
@@ -178,32 +180,56 @@ fn prompt_rules_ask_for_real_dishes_and_make_expiring_optional() {
         (false, true, true),
         (true, true, true),
     ] {
-        let rules = phase23_prompt_rules(fridge_only, has_selected, web);
-        let lines: Vec<&str> = rules.lines().collect();
-        let at = |s: &str| lines.iter().position(|l| *l == s);
-        let urgency = at(URGENCY_PROMPT_RULE).expect("urgency rule");
-        assert_eq!(at(REAL_DISH_PROMPT_RULE), Some(urgency + 1));
-        assert_eq!(at(AS_IS_PROMPT_RULE), Some(urgency + 2));
-        assert_eq!(at(RESEARCH_DISH_RULE).is_some(), web);
-        // 자료 속 지시 금지 문장은 그대로 마지막 줄
-        assert_eq!(*lines.last().unwrap(), format!("- {DATA_ONLY_GUARD}"));
-        // 임박 재료를 무조건 쓰라는 옛 문장은 없다
-        assert!(!rules.contains("재료를 우선 활용하는 메뉴를 앞에 두세요"));
+        // Phase 256: 후보가 없을 때의 규칙 — 실제 요리 규칙(맨 앞) → (검색 글이 있으면) 웹검색 요리 규칙 →
+        // … → 임박·개봉 규칙(후보 없는 글) → as_is 규칙(그런 재료가 있을 때만). 줄 번호 대신 순서를 본다.
+        for has_as_is in [false, true] {
+            let rules = phase23_prompt_rules(&PromptRuleOptions {
+                fridge_only,
+                has_selected,
+                web_search: web,
+                has_as_is,
+                ..Default::default()
+            });
+            let lines: Vec<&str> = rules.lines().collect();
+            let at = |s: &str| lines.iter().position(|l| *l == s);
+            assert_eq!(at(REAL_DISH_PROMPT_RULE), Some(0));
+            assert_eq!(at(RESEARCH_DISH_RULE), web.then_some(1));
+            let urgency = at(URGENCY_PROMPT_RULE_NO_CANDIDATES).expect("urgency rule");
+            assert_eq!(at(URGENCY_PROMPT_RULE), None);
+            assert_eq!(at(AS_IS_PROMPT_RULE), has_as_is.then_some(urgency + 1));
+            // 자료 속 지시 금지 문장은 그대로 마지막 줄
+            assert_eq!(*lines.last().unwrap(), format!("- {DATA_ONLY_GUARD}"));
+            // 임박 재료를 무조건 쓰라는 옛 문장은 없다
+            assert!(!rules.contains("재료를 우선 활용하는 메뉴를 앞에 두세요"));
+        }
     }
-    assert!(URGENCY_PROMPT_RULE.contains("어울리는 실제 요리가 있을 때만"));
-    assert!(REAL_DISH_PROMPT_RULE.contains("실제로 있는 요리만"));
-    assert!(REAL_DISH_PROMPT_RULE.contains("세 개 이상 늘어놓은 제목"));
-    assert!(REAL_DISH_PROMPT_RULE.contains("퓨전 요리는 금지"));
-    assert!(AS_IS_PROMPT_RULE.contains("어울리는 요리가 없으면 쓰지 않습니다"));
-    assert!(AS_IS_PROMPT_RULE.contains("샤인머스켓"));
-    // 사용자가 직접 고른 재료는 예외(고른 재료 규칙과 부딪히지 않게)
-    assert!(AS_IS_PROMPT_RULE.ends_with(
-        "(사용자가 직접 고른 selected_inventory 재료는 예외로, 그 재료를 살린 실제 요리를 추천합니다.)"
-    ));
-    // 이름 예시는 "그대로 고르라는 뜻은 아님"을 밝힌다
-    assert!(REAL_DISH_PROMPT_RULE.contains(
-        "(이름 예: 김치찌개, 계란말이, 제육볶음처럼 누구나 아는 이름 — 예시 메뉴를 그대로 고르라는 뜻은 아님)"
-    ));
+    // Phase 256: 임박·개봉 표시는 참고용(의무 아님), 예시 낱말은 없다
+    for rule in [URGENCY_PROMPT_RULE, URGENCY_PROMPT_RULE_NO_CANDIDATES] {
+        assert!(rule.contains("참고용"));
+        assert!(rule.ends_with("없으면 쓰지 않습니다. 쓰지 않아도 괜찮습니다."));
+    }
+    assert!(REAL_DISH_PROMPT_RULE.contains("레시피 사이트에 그 이름으로 올라 있는 흔한 가정식만"));
+    assert!(REAL_DISH_PROMPT_RULE.contains("평범한 이름"));
+    assert!(AS_IS_PROMPT_RULE.contains("요리 재료로 쓰지 않습니다"));
+    for rule in [
+        REAL_DISH_PROMPT_RULE,
+        AS_IS_PROMPT_RULE,
+        URGENCY_PROMPT_RULE,
+        REAL_DISH_SYSTEM_RULE,
+        AS_IS_LEGEND,
+    ] {
+        for word in [
+            "샤인머스켓",
+            "요거트",
+            "주스",
+            "과자",
+            "계란말이",
+            "제육볶음",
+            "예시",
+        ] {
+            assert!(!rule.contains(word), "{rule}");
+        }
+    }
 }
 
 #[test]
@@ -276,9 +302,12 @@ fn prompt_inventory_moves_eat_as_is_items_last_without_the_urgent_mark() {
 
     // 재료 줄 설명에 as_is 뜻이 있다
     let (selected, other) = split_inventory_for_prompt(&inv, &[], 0);
-    assert!(inventory_prompt_block(&selected, &other).contains(AS_IS_LEGEND));
+    assert!(inventory_prompt_block(&selected, &other, true).contains(AS_IS_LEGEND));
     let (selected, other) = split_inventory_for_prompt(&inv, &[2], 0);
-    assert!(inventory_prompt_block(&selected, &other).contains(AS_IS_LEGEND));
+    assert!(inventory_prompt_block(&selected, &other, true).contains(AS_IS_LEGEND));
+    // Phase 256: 그런 재료가 프롬프트 재고에 없으면(상한에서 잘렸거나 없는 냉장고) 설명도 없다
+    let (selected, other) = split_inventory_for_prompt(&inv, &[], 4);
+    assert!(!inventory_prompt_block(&selected, &other, true).contains("as_is"));
 }
 
 #[test]
@@ -302,7 +331,7 @@ fn research_query_leaves_out_eat_as_is_items() {
     ];
     let (selected, other) = split_inventory_for_prompt(&fruit_only, &[], 0);
     assert_eq!(research_names(&selected, &other), "샤인머스켓, 오렌지주스");
-    let q = recipe_research_prompt("미나리, 순두부", false);
+    let q = recipe_research_prompt("미나리, 순두부", false, &[]);
     assert!(q.contains("실제로 흔히 해 먹는"));
     assert!(q.contains("재료를 모두 쓸 필요는 없고"));
     assert!(!q.contains("기본 양념 외"));

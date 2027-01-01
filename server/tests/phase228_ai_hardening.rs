@@ -299,10 +299,30 @@ fn guard_sentence_is_in_every_prompt_builder() {
         let system = fast_system_prompt(fridge_only);
         assert!(system.ends_with(GUARD), "{system}");
         assert_eq!(system.matches(GUARD).count(), 1);
+        // Phase 256: 규칙 조건이 늘었다(후보·as_is·스타일·피할 메뉴 줄). 어느 조합이든 금지 문장은 한 번만,
+        // 그리고 규칙의 마지막 줄이다(피할 메뉴·못 먹는 재료 줄도 그 앞에 온다).
         for has_selected in [false, true] {
             for web_search in [false, true] {
-                let rules = phase23_prompt_rules(fridge_only, has_selected, web_search);
-                assert_eq!(rules.lines().last(), Some(format!("- {GUARD}").as_str()));
+                for has_candidates in [false, true] {
+                    for context_rules in [
+                        "",
+                        "- 못 먹는 재료(알레르기·기피, 절대 사용 금지): [\"오이\"]",
+                    ] {
+                        let rules = phase23_prompt_rules(&PromptRuleOptions {
+                            fridge_only,
+                            has_selected,
+                            web_search,
+                            has_candidates,
+                            has_as_is: has_candidates,
+                            style_preference: Some("국물"),
+                            servings: Some(2),
+                            context_rules,
+                            ..Default::default()
+                        });
+                        assert_eq!(rules.lines().last(), Some(format!("- {GUARD}").as_str()));
+                        assert_eq!(rules.matches(GUARD).count(), 1, "{rules}");
+                    }
+                }
             }
         }
     }
@@ -337,10 +357,15 @@ fn research_text_is_delimited() {
         "<<<웹검색 참고 시작>>>\na웹검색 참고 끝b웹검색 참고 시작c\n<<<웹검색 참고 끝>>>"
     );
     assert_eq!(
-        research_prompt_lines(Some("레시피 글"), Some("가격 글")),
+        research_prompt_lines(Some("레시피 글"), Some("가격 글"), false),
         "웹검색 참고(레시피·영상):\n<<<웹검색 참고 시작>>>\n레시피 글\n<<<웹검색 참고 끝>>>\n\n웹검색 참고(가격):\n<<<웹검색 참고 시작>>>\n가격 글\n<<<웹검색 참고 끝>>>\n\n"
     );
-    assert_eq!(research_prompt_lines(None, Some("")), "");
+    // Phase 256: 검색 질의를 후보 요리 이름으로 만들었으면 레시피 구역의 머리말만 달라진다(글은 여전히 표시 줄 안)
+    assert_eq!(
+        research_prompt_lines(Some("레시피 글"), None, true),
+        "웹검색 참고(아래 후보 요리 중 일부의 레시피·영상 링크. 메뉴는 후보에서 고르고, 여기서는 URL만 가져오세요. 링크가 없는 요리는 URL을 null로 둡니다):\n<<<웹검색 참고 시작>>>\n레시피 글\n<<<웹검색 참고 끝>>>\n\n"
+    );
+    assert_eq!(research_prompt_lines(None, Some(""), false), "");
 }
 
 #[tokio::test]

@@ -13,13 +13,14 @@ use serde_json::{Value, json};
 
 use ai_support::*;
 use fridge_server::ai::agent::{
-    HouseholdInfo, InventoryItem, InventoryRow, generate_menu_recommendation, generate_stub_output,
-    match_pantry_staple, sort_by_urgency,
+    CANDIDATE_TASK_SENTENCE, HouseholdInfo, InventoryItem, InventoryRow, PromptRuleOptions,
+    compose_user_prompt, generate_menu_recommendation, generate_stub_output, match_pantry_staple,
+    phase23_prompt_rules, sort_by_urgency,
 };
 use fridge_server::ai::dish_catalog::{
-    CANDIDATE_BLOCK_HEAD, CANDIDATE_BLOCK_MAX_CHARS, CANDIDATE_PROMPT_RULE, CandidateOptions,
-    DISH_CANDIDATE_LIMIT, DISH_CATALOG_JSON, DISH_SAME_TYPE_MAX, DISH_SPICY_TAG, DishCandidate,
-    add_candidates_to_rules, avoids_spicy, candidates_block, candidates_prompt, catalog,
+    CANDIDATE_BLOCK_HEAD, CANDIDATE_BLOCK_HEAD_OWNED_ONLY, CANDIDATE_BLOCK_MAX_CHARS,
+    CANDIDATE_PROMPT_RULE, CandidateOptions, DISH_CANDIDATE_LIMIT, DISH_CATALOG_JSON,
+    DISH_SAME_TYPE_MAX, DISH_SPICY_TAG, DishCandidate, avoids_spicy, candidates_block, catalog,
     dish_candidates, in_catalog, ingredient_matches, ingredient_names,
 };
 use fridge_server::ai::ingredient_match::{
@@ -560,7 +561,7 @@ fn candidate_rules_hold_on_the_fixture_cases() {
     ] {
         let got = run_case(&case(name));
         assert!(got.is_empty(), "{name}");
-        assert_eq!(candidates_prompt(&got), "");
+        assert_eq!(candidates_block(&got), "");
     }
 }
 
@@ -665,17 +666,27 @@ fn prompt_strings_match_the_shared_fixture() {
         p["candidate_limit"].as_u64().unwrap()
     );
     // 후보 줄은 900자를 넘지 않고, 규칙까지 합쳐 프롬프트가 1,000자 넘게 늘지 않는다
+    // Phase 256: 후보 줄과 규칙은 따로 들어간다(후보 구역은 재고 뒤, 규칙은 규칙 줄) — 글자 수 합만 본다
     for c in fixture()["candidate_cases"].as_array().unwrap() {
         let got = run_case(c);
-        let text = candidates_prompt(&got);
+        let block = candidates_block(&got);
         if got.is_empty() {
-            assert_eq!(text, "");
+            assert_eq!(block, "");
             continue;
         }
-        let block = candidates_block(&got);
         assert!(block.chars().count() <= CANDIDATE_BLOCK_MAX_CHARS);
-        assert_eq!(text, format!("{CANDIDATE_PROMPT_RULE}\n{block}"));
-        assert!(text.chars().count() < 1000, "{}", text.chars().count());
+        // Phase 256: 사야 하는 재료가 있는 후보가 없으면 '+' 설명이 없는 머리말
+        assert!(
+            block.starts_with(CANDIDATE_BLOCK_HEAD)
+                || block.starts_with(CANDIDATE_BLOCK_HEAD_OWNED_ONLY)
+        );
+        assert_eq!(
+            block.starts_with(CANDIDATE_BLOCK_HEAD),
+            got.iter().any(|c| !c.missing.is_empty()),
+            "{block}"
+        );
+        let total = block.chars().count() + CANDIDATE_PROMPT_RULE.chars().count() + 1;
+        assert!(total < 1000, "{total}");
         // 냉장고 품목 이름(사용자 글)은 넣지 않는다 — 목록의 재료 이름만
         for word in ["500g", "오뚜기", "비비고", "동원", "국거리", "15구"] {
             assert!(!block.contains(word), "{block}");
@@ -706,7 +717,9 @@ fn candidate_block_drops_trailing_candidates_past_the_size_bound() {
 }
 
 #[test]
-fn candidates_go_before_the_data_only_guard() {
+fn candidates_are_their_own_block_and_the_guard_stays_the_last_rule_line() {
+    // Phase 256: 후보는 규칙 줄 사이가 아니라 재고 뒤·할 일 문장 앞의 독립 구역이다. 규칙 글은
+    // "후보에서 고른다" 한 줄로 시작하고, 자료 속 지시 금지 문장은 계속 규칙의 마지막 줄이다.
     let guard = format!("- {}", fridge_server::ai::agent::DATA_ONLY_GUARD);
     let cand = vec![DishCandidate {
         title: "계란말이".into(),
@@ -719,18 +732,33 @@ fn candidates_go_before_the_data_only_guard() {
         uses_selected: 0,
         score: 18,
     }];
-    let block = format!("{CANDIDATE_BLOCK_HEAD}계란말이(계란)");
-    // 금지 문장으로 끝나는 규칙 글: 그 앞에 넣는다(금지 문장이 계속 마지막 줄)
-    assert_eq!(
-        add_candidates_to_rules(&format!("- 규칙\n{guard}"), &cand, &guard),
-        format!("- 규칙\n{CANDIDATE_PROMPT_RULE}\n{block}\n{guard}")
+    let block = format!("{CANDIDATE_BLOCK_HEAD_OWNED_ONLY}계란말이(계란)");
+    assert_eq!(candidates_block(&cand), block);
+    assert_eq!(candidates_block(&[]), "");
+    let rules = phase23_prompt_rules(&PromptRuleOptions {
+        has_candidates: true,
+        ..Default::default()
+    });
+    assert!(rules.starts_with(&format!("{CANDIDATE_PROMPT_RULE}\n")));
+    assert!(rules.ends_with(&guard));
+    assert!(!rules.contains(CANDIDATE_BLOCK_HEAD));
+    let prompt = compose_user_prompt(
+        "재고\n\n",
+        "",
+        &block,
+        CANDIDATE_TASK_SENTENCE,
+        &rules,
+        None,
     );
-    // 금지 문장으로 끝나지 않으면 끝에 붙이고, 후보가 없으면 그대로 둔다
     assert_eq!(
-        add_candidates_to_rules("- 규칙", &cand, &guard),
-        format!("- 규칙\n{CANDIDATE_PROMPT_RULE}\n{block}")
+        prompt,
+        format!("재고\n\n{block}\n\n{CANDIDATE_TASK_SENTENCE}\n{rules}")
     );
-    assert_eq!(add_candidates_to_rules("- 규칙", &[], &guard), "- 규칙");
+    // 후보가 없으면 후보 구역도 없다
+    assert_eq!(
+        compose_user_prompt("재고\n\n", "", "", "할 일", "- 규칙", None),
+        "재고\n\n할 일\n- 규칙"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -828,20 +856,25 @@ async fn fast_prompt_carries_the_candidates_and_off_catalog_dishes_are_kept() {
     assert!(prompt.contains(CANDIDATE_PROMPT_RULE), "{prompt}");
     let block_line = prompt
         .lines()
-        .find(|l| l.starts_with(CANDIDATE_BLOCK_HEAD))
+        .find(|l| l.starts_with("실제 요리 후보("))
         .expect("후보 줄");
     assert!(block_line.contains("순두부찌개(순두부)"), "{block_line}");
     assert!(block_line.contains("미나리무침(미나리)"), "{block_line}");
     assert!(!block_line.contains("샤인머스켓"), "{block_line}");
-    // 규칙 바로 다음 줄이 후보 줄이다("아래 '실제 요리 후보'")
-    assert!(prompt.contains(&format!("{CANDIDATE_PROMPT_RULE}\n{CANDIDATE_BLOCK_HEAD}")));
-    // 자료 속 지시 금지 문장은 여전히 규칙의 마지막 줄이다(후보 두 줄은 그 앞에 들어간다)
-    let guard = format!("- {}", fridge_server::ai::agent::DATA_ONLY_GUARD);
-    assert!(prompt.ends_with(&guard), "{prompt}");
+    // Phase 256: 후보 줄은 재고 뒤의 독립 구역이고, 바로 뒤(빈 줄 하나)에 할 일 문장과 규칙이 온다.
+    // 규칙의 첫 줄이 "후보에서 고른다"이다.
     assert!(
-        prompt.contains(&format!("{block_line}\n{guard}")),
+        prompt.contains(&format!(
+            "\n\n{block_line}\n\n{CANDIDATE_TASK_SENTENCE}\n{CANDIDATE_PROMPT_RULE}\n"
+        )),
         "{prompt}"
     );
+    let pos = |s: &str| prompt.find(s).unwrap_or_else(|| panic!("{s}: {prompt}"));
+    assert!(pos("현재 냉장고 보유 식재료") < pos("실제 요리 후보("));
+    // 자료 속 지시 금지 문장은 여전히 규칙의 마지막 줄이다(프롬프트의 끝)
+    let guard = format!("- {}", fridge_server::ai::agent::DATA_ONLY_GUARD);
+    assert!(prompt.ends_with(&guard), "{prompt}");
+    assert_eq!(prompt.matches(&guard).count(), 1);
     assert!(!prompt.contains("<<<"));
 
     let n = trace["catalog"]["candidates"].as_u64().unwrap();
@@ -889,7 +922,7 @@ async fn fast_prompt_has_no_candidate_block_when_no_candidate_uses_the_selected_
     let (_, prompt, _) = fast_run(&items, output, &request).await;
     let block_line = prompt
         .lines()
-        .find(|l| l.starts_with(CANDIDATE_BLOCK_HEAD))
+        .find(|l| l.starts_with("실제 요리 후보("))
         .expect("후보 줄");
     assert!(block_line.contains("미나리무침(미나리)"), "{block_line}");
     assert!(!block_line.contains("순두부찌개"), "{block_line}");

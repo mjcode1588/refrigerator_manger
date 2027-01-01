@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 use crate::ai::AiServices;
 use crate::ai::dish_catalog::{
-    CandidateOptions, add_candidates_to_rules, dish_candidates, in_catalog,
+    CANDIDATE_PROMPT_RULE, CandidateOptions, DishCandidate, candidate_rows, candidates_block,
+    dish_candidates, in_catalog, snap_title,
 };
 use crate::ai::ingredient_match;
 use crate::ai::llm::{GeminiRequest, LlmError, MENU_OUTPUT_GEMINI_SCHEMA};
@@ -631,6 +632,25 @@ pub fn split_inventory_for_prompt(
     selected_item_ids: &[i64],
     max_items: usize,
 ) -> (Vec<Value>, Vec<Value>) {
+    split_inventory_for_prompt_avoiding(inventory, selected_item_ids, max_items, &[])
+}
+
+/// Phase 256 (워커 `row_avoided`): 품목 이름이 못 먹는 재료에 걸리는지([`ingredient_match::avoid_hit`]).
+pub fn row_avoided(row: &InventoryRow, avoid: &[String]) -> bool {
+    avoid
+        .iter()
+        .any(|ex| crate::ai::ingredient_match::avoid_hit(ex, &row.name))
+}
+
+/// Phase 256: [`split_inventory_for_prompt`] + 못 먹는 재료(`avoid`: 가구 저장 + 요청)에 걸리는 품목은 그 외
+/// 재고에 싣지 않는다(규칙은 쓰지 말라는데 재고에는 보이던 모순). 사용자가 고른 품목은 그대로 싣는다.
+/// 검증이 아는 재고는 그대로라, 모델이 그 품목을 쓴 메뉴는 전과 같이 걸러진다.
+pub fn split_inventory_for_prompt_avoiding(
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    max_items: usize,
+    avoid: &[String],
+) -> (Vec<Value>, Vec<Value>) {
     let selected: Vec<&InventoryRow> = inventory
         .iter()
         .filter(|r| selected_item_ids.contains(&r.id))
@@ -639,7 +659,7 @@ pub fn split_inventory_for_prompt(
     // 품목 수 상한에 걸리면 이쪽이 먼저 잘린다.
     let (cooking, as_is): (Vec<&InventoryRow>, Vec<&InventoryRow>) = inventory
         .iter()
-        .filter(|r| !selected_item_ids.contains(&r.id))
+        .filter(|r| !selected_item_ids.contains(&r.id) && !row_avoided(r, avoid))
         .partition(|r| !r.eat_as_is());
     let mut other: Vec<(&InventoryRow, bool)> = cooking
         .into_iter()
@@ -656,6 +676,48 @@ pub fn split_inventory_for_prompt(
             .collect(),
         other.into_iter().map(|(r, a)| compact_row(r, a)).collect(),
     )
+}
+
+/// Phase 256 (워커 `extend_prompt_inventory`): 후보는 품목 60개까지 보고 고르는데 프롬프트 재고는 상한(기본
+/// 30개)에서 잘려, 후보의 주재료가 프롬프트에 없을 수 있었다(모델이 `matched_item_id` 를 적지 못하고, 냉장고
+/// 재료 전용에서는 규칙과 어긋난다). 후보의 주재료로 맞은 품목(`owned_main` 이름 → 후보를 고를 때 본 품목 중
+/// 그 이름의 첫 품목)이 프롬프트에 없으면 더 싣는다 — 후보 순서·주재료 순서대로,
+/// [`PROMPT_CANDIDATE_EXTRA_ROWS`]개까지. 더 싣는 품목은 요리 재료(그대로 먹는 재료가 아님)라 `as_is` 표시
+/// 재료 앞, 요리 재료 끝에 넣는다.
+pub fn extend_prompt_inventory(
+    other: &mut Vec<Value>,
+    inventory: &[InventoryRow],
+    selected_item_ids: &[i64],
+    candidates: &[DishCandidate],
+    avoid: &[String],
+) {
+    let (_, rows) = candidate_rows(inventory, selected_item_ids);
+    let mut shown: Vec<i64> = other.iter().filter_map(|r| r["id"].as_i64()).collect();
+    shown.extend_from_slice(selected_item_ids);
+    let mut extra: Vec<Value> = Vec::new();
+    'outer: for cand in candidates {
+        for name in &cand.owned_main {
+            let Some(row) = rows.iter().find(|r| &r.name == name) else {
+                continue;
+            };
+            if shown.contains(&row.id) || row_avoided(row, avoid) {
+                continue;
+            }
+            if extra.len() >= PROMPT_CANDIDATE_EXTRA_ROWS {
+                break 'outer;
+            }
+            shown.push(row.id);
+            extra.push(compact_row(row, false));
+        }
+    }
+    if extra.is_empty() {
+        return;
+    }
+    let cut = other
+        .iter()
+        .position(|r| r["as_is"] == json!(true))
+        .unwrap_or(other.len());
+    other.splice(cut..cut, extra);
 }
 
 pub fn compact_inventory_for_prompt(
@@ -1214,6 +1276,8 @@ async fn verify_and_match_inner(
             add_unique(&mut pantry, name);
         }
         verified_menus.push(RecommendedMenu {
+            // Phase 256: 목록의 요리 제목과 띄어쓰기만 다르면 목록의 제목으로 맞춘다
+            title: snap_title(&menu.title).map_or_else(|| menu.title.clone(), str::to_string),
             // Phase 230: http 레시피 주소는 https 로 바꿔 남긴다(뒤의 유튜브 확인이 이 값을 읽는다)
             recipe_url: sanitize_recipe_url(menu.recipe_url.as_deref()),
             available_ingredients: avail,
@@ -1707,36 +1771,141 @@ macro_rules! data_only_guard {
 pub const DATA_ONLY_GUARD: &str = data_only_guard!();
 
 // Phase 249: 실제로 있는 요리만 추천하게 하는 문장들. 워커(`menu_agent.py` 의 같은 이름 상수)와 글자 하나까지
-// 같아야 한다. 이전 프롬프트는 임박 재료를 "최대한 활용"하라고만 해서, 모델이 과일(샤인머스켓)까지 섞어
-// 없는 요리 이름을 지어냈다.
+// 같아야 한다.
+// Phase 256: 프롬프트 문장을 전문가 점검 결과대로 다시 썼다(공유 표 `phase256_cases.json` `prompts`).
+// - 임박·개봉 표시는 참고용이라는 문장 하나로 합쳤다(이전: 규칙 두 줄이 같은 말을 되풀이).
+// - 그대로 먹는 재료·요리 이름의 예시 낱말을 모두 뺐다(예시가 오히려 그 낱말을 떠올리게 했다).
+// - `as_is` 규칙·설명은 그런 재료가 프롬프트에 실제로 있을 때만 넣는다.
+// - 후보가 있으면 "후보에서 고른다"가 유일한 고르기 규칙이다(실제 요리·웹검색 요리 규칙은 뺀다).
 macro_rules! real_dish_system_rule {
     () => {
-        "실제로 있는 흔한 가정식만 그 요리의 평범한 이름으로 추천합니다. 재료 이름을 나열한 제목이나 지어낸 퓨전 요리는 금지이고, 임박 재료·과일·간식·음료를 요리에 억지로 넣지 않습니다."
+        "실제로 있는 흔한 가정식만 그 요리의 평범한 이름으로 추천합니다. 재료 이름을 나열한 제목이나 지어낸 퓨전 요리는 금지입니다."
     };
 }
 /// Phase 249: 시스템 프롬프트에 붙이는 한 줄(자료 속 지시 금지 문장 앞).
 pub const REAL_DISH_SYSTEM_RULE: &str = real_dish_system_rule!();
-/// Phase 249: 긴급도 규칙 — 임박 재료는 "어울릴 때만" 우선한다(이전: 무조건 우선).
-pub const URGENCY_PROMPT_RULE: &str = "- urgent=true(유통기한 3일 이내)·opened=true(개봉함) 재료는 어울리는 실제 요리가 있을 때만 우선 쓰고, 그런 메뉴를 앞에 두세요. 유통기한이 지난 재료는 목록에 없으니 쓰지 마세요.";
-/// Phase 249: 실제로 있는 요리·평범한 이름 규칙.
-pub const REAL_DISH_PROMPT_RULE: &str = "- 실제로 있는 요리만 추천하세요. 한국 레시피 사이트(만개의레시피 등)나 보통 가정에서 흔히 해 먹는 요리를 그 요리의 평범한 이름(이름 예: 김치찌개, 계란말이, 제육볶음처럼 누구나 아는 이름 — 예시 메뉴를 그대로 고르라는 뜻은 아님)으로 적으세요. 재료 이름을 세 개 이상 늘어놓은 제목과 재료를 억지로 섞어 지어낸 퓨전 요리는 금지입니다.";
-/// Phase 249: 임박 재료는 의무가 아니고, 그대로 먹는 재료는 요리에 넣지 않는다.
-pub const AS_IS_PROMPT_RULE: &str = "- 임박 재료는 어울리는 실제 요리가 있을 때만 쓰고, 어울리는 요리가 없으면 쓰지 않습니다. as_is=true 재료와 과일·간식·음료·디저트류(예: 샤인머스켓, 요거트, 과자, 주스)는 그대로 먹는 재료이니 요리 재료로 억지로 넣지 마세요. (사용자가 직접 고른 selected_inventory 재료는 예외로, 그 재료를 살린 실제 요리를 추천합니다.)";
-/// Phase 249: 재료 줄 설명에 붙이는 `as_is` 뜻 (워커 `menu_graph.AS_IS_LEGEND` 와 같은 글).
-pub const AS_IS_LEGEND: &str = "as_is=그대로 먹는 재료(요리에 억지로 쓰지 말 것)";
-/// Phase 249: 웹검색이 있을 때 — 검색으로 확인된 요리에서 고른다.
+/// Phase 256: 임박·개봉 표시 규칙(실제 요리 후보가 있을 때).
+pub const URGENCY_PROMPT_RULE: &str = "- urgent·opened 표시는 참고용입니다. 그 재료가 원래 들어가는 요리가 후보에 있으면 그 메뉴를 앞에 두고, 없으면 쓰지 않습니다. 쓰지 않아도 괜찮습니다.";
+/// Phase 256: 실제 요리 후보가 없을 때의 같은 규칙.
+pub const URGENCY_PROMPT_RULE_NO_CANDIDATES: &str = "- urgent·opened 표시는 참고용입니다. 그 재료가 원래 들어가는 실제 요리가 있으면 그 메뉴를 앞에 두고, 없으면 쓰지 않습니다. 쓰지 않아도 괜찮습니다.";
+/// Phase 256: 후보가 없을 때만 넣는다(후보가 있으면 시스템 프롬프트의 한 줄로 충분하다).
+pub const REAL_DISH_PROMPT_RULE: &str =
+    "- 레시피 사이트에 그 이름으로 올라 있는 흔한 가정식만, 그 요리의 평범한 이름으로 적으세요.";
+/// Phase 256: 프롬프트 재고에 `as_is` 표시 재료가 있을 때만 넣는다.
+pub const AS_IS_PROMPT_RULE: &str =
+    "- as_is 표시 재료는 그대로 먹는 것이라 요리 재료로 쓰지 않습니다.";
+/// Phase 256: 재료 줄 설명에 붙이는 `as_is` 뜻 (워커 `AS_IS_LEGEND` 와 같은 글). 그런 재료가 있을 때만 붙인다.
+pub const AS_IS_LEGEND: &str = "as_is=그대로 먹는 재료(요리에 쓰지 않음)";
+/// Phase 256: 재료 줄 설명.
+pub const INVENTORY_LEGEND: &str = "긴급도순, urgent=유통기한 3일 이내, opened=개봉함";
+/// Phase 256: 임박 재료 우선을 껐을 때(`prioritize_expiring=false`) 프롬프트 재료 줄에서 빼는 표시. 그때는
+/// 위 설명과 임박·개봉 규칙 줄도 넣지 않는다(워커 `URGENCY_ROW_KEYS`).
+pub const URGENCY_ROW_KEYS: [&str; 2] = ["urgent", "opened"];
+pub const INVENTORY_HEAD_PLAIN: &str = "현재 냉장고 보유 식재료";
+pub const INVENTORY_HEAD_SELECTED: &str = "★ 사용자가 고른 재료(selected_inventory): ";
+pub const INVENTORY_HEAD_OTHER: &str = "그 외 보유 식재료(other_inventory, ";
+/// Phase 249: 후보가 없고 웹검색 글이 있을 때만 — 검색으로 확인된 요리에서 고른다(후보가 있으면 웹검색 글은
+/// 링크만 가져오는 자료다).
 pub const RESEARCH_DISH_RULE: &str = "- 웹검색으로 실제 레시피가 확인된 요리(웹검색 참고 글이 있으면 그 안에 나온 요리) 중에서 우선 고르세요.";
+/// Phase 256: 후보가 있지만 적어서([`RESEARCH_CANDIDATE_MIN`] 미만) 검색 질의를 재료 이름으로 만든 경우 —
+/// 검색 글에는 후보 밖의 요리가 있다. "후보에서 고른다"와 부딪치지 않게 보충할 때만 쓴다.
+pub const RESEARCH_DISH_RULE_SUPPLEMENT: &str = "- 후보 밖에서 보충할 때는 웹검색으로 실제 레시피가 확인된 요리(웹검색 참고 글이 있으면 그 안에 나온 요리) 중에서 우선 고르세요.";
+/// Phase 256: 링크 규칙은 하나다(이전: 검색 여부에 따라 두 가지, `web_search` 도구를 말했지만 그런 도구는 없다).
+pub const URL_PROMPT_RULE: &str =
+    "- recipe_url·youtube_url에는 웹검색 참고 글에 실제로 나온 URL만 넣고, 없으면 null로 둡니다.";
+// Phase 256: 시스템 프롬프트의 링크 문장도 위 규칙과 같은 기준이다(이전: "실제 접속 가능한 https URL 만,
+// 확실하지 않으면 null" — 모델이 외운 레시피 주소를 적을 수 있었다. 레시피 링크는 검증하지 않는다).
+// `concat!` 에 쓰려고 매크로로 둔다.
+macro_rules! url_system_rule {
+    () => {
+        "recipe_url·youtube_url에는 웹검색 참고 글에 실제로 나온 URL만 넣고, 없으면 null로 두세요."
+    };
+}
+/// Phase 256: 시스템 프롬프트의 링크 문장(워커 `URL_SYSTEM_RULE`).
+pub const URL_SYSTEM_RULE: &str = url_system_rule!();
+/// Phase 256: 검색 도구가 실제로 있는 워커 deep 등급의 같은 문장과 규칙 줄(워커
+/// `URL_SYSTEM_RULE_SEARCH_TOOLS`·`URL_PROMPT_RULE_SEARCH_TOOLS`). Rust 빠른 추천에는 검색 도구가 없어
+/// 규칙 줄은 [`PromptRuleOptions::search_tools`] 로만 나온다(공유 표로 글자를 맞춘다).
+pub const URL_SYSTEM_RULE_SEARCH_TOOLS: &str =
+    "recipe_url·youtube_url에는 검색으로 실제 확인한 URL만 넣고, 없으면 null로 두세요.";
+pub const URL_PROMPT_RULE_SEARCH_TOOLS: &str =
+    "- recipe_url·youtube_url에는 검색으로 실제 확인한 URL만 넣고, 없으면 null로 둡니다.";
+/// Phase 256: 고른 재료 규칙. fallback_notice 는 비워도 서버가 기본 안내([`DEFAULT_FALLBACK_NOTICE`])를 채운다.
+pub const SELECTED_PROMPT_RULE: &str = "- 모든 메뉴는 selected_inventory 재료가 원래 주재료인 실제 요리여야 합니다(그대로 먹는 재료를 골랐어도 그 재료를 쓰는 실제 요리로). 그런 요리가 2개가 안 되면 other_inventory로 만드는 흔한 요리로 채우고 fallback_notice에 그 사실을 적습니다.";
+/// Phase 256: 냉장고 재료 전용 규칙 한 줄(자세한 설명은 시스템 프롬프트에만 둔다). 가운데에 기본 양념 이름.
+pub const FRIDGE_ONLY_PROMPT_RULE_HEAD: &str = "- 위 재고와 기본 양념(";
+pub const FRIDGE_ONLY_PROMPT_RULE_TAIL: &str =
+    ")만 씁니다. 목록에 없는 재료가 필요한 요리는 고르지 마세요.";
+/// Phase 256: 원하는 스타일 한 줄 — 가운데에 JSON 으로 적은 사용자 글이 들어간다.
+pub const STYLE_PROMPT_RULE_HEAD: &str = "- 원하는 스타일: ";
+pub const STYLE_PROMPT_RULE_TAIL: &str = " — 후보 중 이 스타일에 맞는 것을 먼저 고릅니다.";
+pub const STYLE_PROMPT_RULE_TAIL_NO_CANDIDATES: &str = " — 이 스타일에 맞는 실제 요리를 고릅니다.";
+/// Phase 256: 인분 한 줄(`- 2인분 기준으로 필요량을 적으세요.`).
+pub const SERVINGS_PROMPT_RULE_TAIL: &str = "인분 기준으로 필요량을 적으세요.";
+/// Phase 256: 조리 시간 한 줄(`- 조리 시간은 20분 이내인 요리만 고릅니다.`) — 요청에 값이 있을 때만.
+pub const COOK_TIME_PROMPT_RULE_HEAD: &str = "- 조리 시간은 ";
+pub const COOK_TIME_PROMPT_RULE_TAIL: &str = "분 이내인 요리만 고릅니다.";
+/// Phase 256: 할 일 문장. 후보가 있으면 후보에서 고르게 한다(후보 구역이 이 문장 바로 위에 있다).
+pub const CANDIDATE_TASK_SENTENCE: &str = "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 이름 그대로 씁니다. 조건에 맞는 후보가 부족하면 아래 규칙대로 보충합니다.";
+/// Phase 256: 후보가 없을 때의 할 일 문장(워커 `TASK_SENTENCE_FRIDGE_ONLY`·`TASK_SENTENCE_WITH_PRICES`).
+pub const TASK_SENTENCE_FRIDGE_ONLY: &str = "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, 사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요.";
+pub const TASK_SENTENCE_WITH_PRICES: &str = "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, 각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요.";
+/// Phase 256: 웹검색 참고 구역의 머리말. 검색 질의를 후보 요리 이름으로 만들었을 때만
+/// ([`research_uses_candidates`]) 검색 글은 링크만 가져오는 자료다(후보 구역은 이 구역 바로 아래에 있다).
+/// 질의에는 후보를 앞에서 [`RESEARCH_CANDIDATE_TITLES`]개만 넣으므로 "일부"라고 적는다. 후보가 적어 재료
+/// 이름으로 검색했으면 검색 글에는 다른 요리가 있으므로 보통 머리말을 쓴다.
+pub const RESEARCH_BLOCK_HEADER: &str = "웹검색 참고(레시피·영상):";
+pub const RESEARCH_BLOCK_HEADER_CANDIDATES: &str = "웹검색 참고(아래 후보 요리 중 일부의 레시피·영상 링크. 메뉴는 후보에서 고르고, 여기서는 URL만 가져오세요. 링크가 없는 요리는 URL을 null로 둡니다):";
+pub const RESEARCH_PRICE_BLOCK_HEADER: &str = "웹검색 참고(가격):";
+/// Phase 256: 검색 질의에 넣는 후보 요리 수, 후보 이름으로 질의를 만드는 최소 후보 수.
+pub const RESEARCH_CANDIDATE_TITLES: usize = 5;
+pub const RESEARCH_CANDIDATE_MIN: usize = 3;
+
+/// Phase 256 (워커 `research_uses_candidates`): 레시피 검색 질의를 후보 요리 이름으로 만드는지(후보가
+/// [`RESEARCH_CANDIDATE_MIN`]개 이상). 질의([`recipe_research_prompt`])와 프롬프트의 웹검색 머리말·규칙이
+/// 이 한 가지 판단을 같이 쓴다.
+pub fn research_uses_candidates(candidate_titles: &[&str]) -> bool {
+    candidate_titles.len() >= RESEARCH_CANDIDATE_MIN
+}
+/// Phase 256: 후보의 주재료로 맞은 품목이 품목 수 상한에 걸려 프롬프트에서 빠졌을 때, 상한을 넘겨 더 싣는
+/// 품목 수의 최대(워커 `PROMPT_CANDIDATE_EXTRA_ROWS`).
+pub const PROMPT_CANDIDATE_EXTRA_ROWS: usize = 12;
 
 /// Phase 249: 레시피 검색 질의(워커 `recipe_research_prompt` 와 같은 글). `names` 에는 그대로 먹는 재료를
 /// 넣지 않는다([`research_names`]).
-pub fn recipe_research_prompt(names: &str, fridge_only: bool) -> String {
+///
+/// Phase 256: 실제 요리 후보가 [`RESEARCH_CANDIDATE_MIN`]개 이상이면 후보 요리 이름(앞에서
+/// [`RESEARCH_CANDIDATE_TITLES`]개)으로 질의를 만든다 — 검색이 다른 요리를 찾아 와 후보와 겨루지 않고 후보
+/// 요리의 링크를 채운다. 후보 이름은 목록의 말이다(사용자 글이 아니다).
+pub fn recipe_research_prompt(names: &str, fridge_only: bool, candidate_titles: &[&str]) -> String {
+    if research_uses_candidates(candidate_titles) {
+        // 냉장고 재료 전용이어도 꼬리 문장을 붙이지 않는다 — 요리는 이미 골랐고(후보는 냉장고 재료로 만들 수
+        // 있는 것만), 그 문장은 검색이 목록의 요리를 빼게 만들 수 있다.
+        let titles = candidate_titles
+            .iter()
+            .take(RESEARCH_CANDIDATE_TITLES)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!(
+            "다음 한국 가정식의 실제 한국어 레시피 URL(만개의레시피 등)과 한국어 유튜브 레시피 영상 URL을 요리마다 하나씩 찾아 주세요: {titles}. 목록에 없는 요리는 추가하지 마세요."
+        );
+    }
+    let tail = if fridge_only {
+        " 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요."
+    } else {
+        ""
+    };
     format!(
-        "냉장고 재료({names})로 만들 수 있는, 실제로 흔히 해 먹는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요. 재료를 모두 쓸 필요는 없고, 재료를 억지로 섞은 요리는 빼 주세요.{}",
-        if fridge_only {
-            " 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요."
-        } else {
-            ""
-        }
+        "냉장고 재료({names})로 만들 수 있는, 실제로 흔히 해 먹는 한국 가정식 메뉴 2~3개와 각 메뉴의 실제 한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 찾아 주세요. 재료를 모두 쓸 필요는 없고, 재료를 억지로 섞은 요리는 빼 주세요.{tail}"
+    )
+}
+
+/// Phase 256 (워커 `price_research_prompt`): 빠른 추천의 가격 검색 질의. 이 질의는 따로 보내는 글이라 `위`가
+/// 가리킬 것이 없고, 재료 예시는 검색을 그 재료로 끌고 가므로 뺐다.
+pub fn price_research_prompt(region: &str, names: &str) -> String {
+    format!(
+        "지역 '{region}' 기준으로 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
     )
 }
 
@@ -1801,45 +1970,181 @@ pub fn strip_marker_brackets(text: &str) -> String {
     out
 }
 
-pub fn inventory_prompt_block(selected: &[Value], other: &[Value]) -> String {
-    if !selected.is_empty() {
-        return format!(
-            "★ 사용자가 직접 선택한 최우선 주재료(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): {}\n그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 긴급도순, urgent=유통기한 3일 이내, opened=개봉함, {AS_IS_LEGEND}): {}",
-            dumps(&Value::Array(selected.to_vec())),
-            dumps(&Value::Array(other.to_vec()))
-        );
-    }
-    format!(
-        "현재 냉장고 보유 식재료(긴급도순, urgent=유통기한 3일 이내, opened=개봉함, {AS_IS_LEGEND}): {}",
-        dumps(&Value::Array(other.to_vec()))
-    )
+/// Phase 256: 프롬프트 재고에 `as_is` 표시 재료가 있는지.
+pub fn has_as_is_rows(rows: &[Value]) -> bool {
+    rows.iter().any(|r| r["as_is"] == json!(true))
 }
 
-pub fn phase23_prompt_rules(fridge_only: bool, has_selected: bool, web_search: bool) -> String {
+/// Phase 256 (워커 `inventory_prompt_block`): 재고 구역. `as_is` 뜻은 그런 재료가 있을 때만 붙인다.
+/// `urgency` 가 false 면(`prioritize_expiring=false`) 임박·개봉 설명을 빼고 재료 줄에서도 `urgent`·`opened`
+/// 표시를 뺀다 — 설명이 하나도 없으면 괄호도 없다.
+pub fn inventory_prompt_block(selected: &[Value], other: &[Value], urgency: bool) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if urgency {
+        parts.push(INVENTORY_LEGEND);
+    }
+    if has_as_is_rows(other) {
+        parts.push(AS_IS_LEGEND);
+    }
+    let legend = parts.join(", ");
+    let rows = |inv: &[Value]| {
+        let mut out = inv.to_vec();
+        if !urgency {
+            for row in &mut out {
+                if let Some(m) = row.as_object_mut() {
+                    for key in URGENCY_ROW_KEYS {
+                        m.shift_remove(key);
+                    }
+                }
+            }
+        }
+        dumps(&Value::Array(out))
+    };
+    let other_json = rows(other);
+    if !selected.is_empty() {
+        let other_head = if legend.is_empty() {
+            INVENTORY_HEAD_OTHER.trim_end_matches(", ").to_string()
+        } else {
+            format!("{INVENTORY_HEAD_OTHER}{legend}")
+        };
+        return format!(
+            "{INVENTORY_HEAD_SELECTED}{}\n{other_head}): {other_json}",
+            rows(selected),
+        );
+    }
+    if legend.is_empty() {
+        format!("{INVENTORY_HEAD_PLAIN}: {other_json}")
+    } else {
+        format!("{INVENTORY_HEAD_PLAIN}({legend}): {other_json}")
+    }
+}
+
+/// Phase 256: [`phase23_prompt_rules`] 의 조건. 기본값은 모두 꺼짐/없음이고 `urgency_rule` 만 켜짐이다
+/// (재료 줄에는 보통 urgent/opened 표시가 있다).
+#[derive(Debug, Clone, Copy)]
+pub struct PromptRuleOptions<'a> {
+    pub fridge_only: bool,
+    pub has_selected: bool,
+    /// 웹검색 참고 글이 있는지(워커 deep 등급은 모델이 직접 검색하는지).
+    pub web_search: bool,
+    /// 검색 질의를 후보 요리 이름으로 만들었는지([`research_uses_candidates`]). 그때는 검색 글이 링크만
+    /// 가져오는 자료라 웹검색 요리 규칙을 넣지 않는다. 아니면(후보 없음·후보 1~2개) 검색 글에 다른 요리가
+    /// 있으므로 넣는다.
+    pub research_from_candidates: bool,
+    /// 요청의 조리 시간(있을 때만 한 줄).
+    pub max_cook_minutes: Option<i64>,
+    /// 재료 줄에 urgent/opened 표시가 있는지(`prioritize_expiring=false` 면 false — 규칙 줄을 넣지 않는다).
+    pub urgency_rule: bool,
+    /// 모델에 검색 도구가 실제로 있는지(워커 deep 등급만 true; Rust 빠른 추천은 언제나 false).
+    pub search_tools: bool,
+    /// 실제 요리 후보 구역이 있는지.
+    pub has_candidates: bool,
+    /// 프롬프트 재고에 `as_is` 표시 재료가 있는지.
+    pub has_as_is: bool,
+    /// 요청의 원하는 스타일(사용자 글 — JSON 으로 적는다).
+    pub style_preference: Option<&'a str>,
+    pub servings: Option<i64>,
+    /// 피할 메뉴·못 먹는 재료 줄([`menu_history_prompt_rules`], 없으면 빈 글).
+    pub context_rules: &'a str,
+}
+
+impl Default for PromptRuleOptions<'_> {
+    fn default() -> Self {
+        Self {
+            fridge_only: false,
+            has_selected: false,
+            web_search: false,
+            research_from_candidates: false,
+            max_cook_minutes: None,
+            urgency_rule: true,
+            search_tools: false,
+            has_candidates: false,
+            has_as_is: false,
+            style_preference: None,
+            servings: None,
+            context_rules: "",
+        }
+    }
+}
+
+/// Phase 256 (워커 `_phase23_prompt_rules`): 규칙 줄. 순서 — 고르기 규칙(후보 / 실제 요리) → 웹검색 요리 →
+/// 스타일 → 조리 시간 → 고른 재료 → 냉장고 재료 전용 → 임박·개봉 → as_is → 피할 메뉴·못 먹는 재료 → 인분 →
+/// 링크 → 자료 속 지시 금지 문장(항상 마지막 줄).
+pub fn phase23_prompt_rules(o: &PromptRuleOptions<'_>) -> String {
     let mut rules: Vec<String> = Vec::new();
-    if has_selected {
+    rules.push(
+        if o.has_candidates {
+            CANDIDATE_PROMPT_RULE
+        } else {
+            REAL_DISH_PROMPT_RULE
+        }
+        .into(),
+    );
+    if o.web_search && !(o.has_candidates && o.research_from_candidates) {
+        rules.push(
+            if o.has_candidates {
+                RESEARCH_DISH_RULE_SUPPLEMENT
+            } else {
+                RESEARCH_DISH_RULE
+            }
+            .into(),
+        );
+    }
+    if let Some(style) = o.style_preference.filter(|s| !s.trim().is_empty()) {
         rules.push(format!(
-            "- selected_inventory 재료를 모든 메뉴의 핵심 주재료로 최우선 사용하세요. 선택 재료만으로 완전한 요리가 어렵다면 other_inventory와 기본 양념을 조합한 현실적인 초간단 가정식(볶음·구이·비빔·덮밥·국 등) 1~2개를 제안하고, fallback_notice에 '{DEFAULT_FALLBACK_NOTICE}'와 같은 안내 문구를 작성하세요."
+            "{STYLE_PROMPT_RULE_HEAD}{}{}",
+            dumps(&json!(style)),
+            if o.has_candidates {
+                STYLE_PROMPT_RULE_TAIL
+            } else {
+                STYLE_PROMPT_RULE_TAIL_NO_CANDIDATES
+            }
         ));
     }
-    if fridge_only {
+    if let Some(m) = o.max_cook_minutes {
         rules.push(format!(
-            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념({})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료(치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. 주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요.",
+            "{COOK_TIME_PROMPT_RULE_HEAD}{m}{COOK_TIME_PROMPT_RULE_TAIL}"
+        ));
+    }
+    if o.has_selected {
+        rules.push(SELECTED_PROMPT_RULE.into());
+    }
+    if o.fridge_only {
+        rules.push(format!(
+            "{FRIDGE_ONLY_PROMPT_RULE_HEAD}{}{FRIDGE_ONLY_PROMPT_RULE_TAIL}",
             pantry_staples_text()
         ));
     }
     // Phase 142: 긴급도 표시. used_expiring_items·expiring_used_count 는 서버가 다시 계산한다.
-    // Phase 249: 임박 재료는 어울릴 때만(의무 아님) + 실제로 있는 요리·평범한 이름 + 그대로 먹는 재료
-    rules.push(URGENCY_PROMPT_RULE.into());
-    rules.push(REAL_DISH_PROMPT_RULE.into());
-    rules.push(AS_IS_PROMPT_RULE.into());
-    if web_search {
-        rules.push(RESEARCH_DISH_RULE.into());
-        rules.push("- web_search로 실제 존재를 확인한 한국어 유튜브 레시피 영상이 있으면 youtube_url(https://www.youtube.com/watch?v=...)과 youtube_title을 채우고, 없으면 null로 두세요.".into());
-    } else {
-        rules.push("- 실제 존재가 확실한 한국어 유튜브 레시피 영상만 youtube_url에 넣고, 확실하지 않으면 null로 두세요(추측성 영상 ID 금지).".into());
+    // Phase 256: 임박 재료 우선을 껐으면 이 줄을 넣지 않는다
+    if o.urgency_rule {
+        rules.push(
+            if o.has_candidates {
+                URGENCY_PROMPT_RULE
+            } else {
+                URGENCY_PROMPT_RULE_NO_CANDIDATES
+            }
+            .into(),
+        );
     }
-    // Phase 228: 자료 속 지시는 따르지 않는다
+    if o.has_as_is {
+        rules.push(AS_IS_PROMPT_RULE.into());
+    }
+    if !o.context_rules.is_empty() {
+        rules.push(o.context_rules.into());
+    }
+    if let Some(n) = o.servings {
+        rules.push(format!("- {n}{SERVINGS_PROMPT_RULE_TAIL}"));
+    }
+    rules.push(
+        if o.search_tools {
+            URL_PROMPT_RULE_SEARCH_TOOLS
+        } else {
+            URL_PROMPT_RULE
+        }
+        .into(),
+    );
+    // Phase 228: 자료 속 지시는 따르지 않는다 — Phase 256: 실제로 규칙의 마지막 줄
     rules.push(format!("- {DATA_ONLY_GUARD}"));
     rules.join("\n")
 }
@@ -1863,6 +2168,18 @@ pub fn prompt_request_context(request: &MenuRecommendationRequest) -> Value {
         m.shift_remove("latitude");
         m.shift_remove("longitude");
     }
+    v
+}
+
+/// Phase 256 (워커 `prompt_conditions`): 프롬프트에 적는 요청 조건 — 인분, 조리 시간(있을 때만), 요청의 제외
+/// 재료. 스타일은 규칙 한 줄로 적고, 나머지(provider_preference·region_override·selected_item_ids·
+/// fridge_only·prioritize_expiring)는 모델에 필요 없어 싣지 않는다(요청·응답 스키마는 그대로다).
+pub fn prompt_conditions(request: &MenuRecommendationRequest) -> Value {
+    let mut v = json!({"servings": request.servings});
+    if let Some(m) = request.max_cook_minutes {
+        v["max_cook_minutes"] = json!(m);
+    }
+    v["exclude_ingredients"] = json!(request.exclude_ingredients);
     v
 }
 
@@ -2429,15 +2746,22 @@ pub fn merge_notices(output: AgentOutput, notices: &[String]) -> AgentOutput {
 
 const FAST_SYSTEM_FRIDGE_ONLY_HEAD: &str = "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념";
 // Phase 228: 두 시스템 프롬프트 끝에 자료 속 지시 금지 문장을 붙인다
+// Phase 256: 임박·개봉 괄호를 뺐고(규칙 줄 하나로 충분), 링크 문장은 사용자 프롬프트의 링크 규칙
+// ([`URL_PROMPT_RULE`])과 같은 기준이다([`URL_SYSTEM_RULE`]: 웹검색 글에 나온 URL 만, 없으면 null).
+// 빈 레시피 링크는 검증 뒤에 서버가 검색 링크로 채운다([`apply_no_search_links`]).
 const FAST_SYSTEM_FRIDGE_ONLY_TAIL: &str = concat!(
-    "만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
+    "만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요.\n2. missing_ingredients는 반드시 빈 배열([]), estimated_missing_cost_nearby_krw와 estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 그 재료가 필요한 메뉴는 추천하지 마세요.\n3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n4. ",
+    url_system_rule!(),
+    "\n5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
     "\n",
     real_dish_system_rule!(),
     "\n",
     data_only_guard!()
 );
 const FAST_SYSTEM_DEFAULT: &str = concat!(
-    "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료(urgent·opened 표시 재료는 어울릴 때 우선)로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
+    "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n제공된 냉장고 식재료로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n규칙:\n1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n3. ",
+    url_system_rule!(),
+    "\n4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요.",
     "\n",
     real_dish_system_rule!(),
     "\n",
@@ -2456,19 +2780,127 @@ pub fn fast_system_prompt(fridge_only: bool) -> String {
     }
 }
 
-/// Phase 228: 프롬프트에 붙이는 웹검색 참고 구역(없으면 빈 글). 글은 [`wrap_research`]로 감싼다.
-pub fn research_prompt_lines(recipe: Option<&str>, price: Option<&str>) -> String {
+/// Phase 228: 프롬프트에 넣는 웹검색 참고 구역(없으면 빈 글). 글은 [`wrap_research`]로 감싼다.
+/// Phase 256: 검색 질의를 후보 요리 이름으로 만들었고 후보 구역이 있으면(`from_candidates`) 레시피 구역의
+/// 머리말이 달라진다(링크만 가져오는 자료).
+pub fn research_prompt_lines(
+    recipe: Option<&str>,
+    price: Option<&str>,
+    from_candidates: bool,
+) -> String {
     let mut lines = String::new();
     if let Some(r) = recipe.filter(|r| !r.is_empty()) {
-        lines.push_str(&format!(
-            "웹검색 참고(레시피·영상):\n{}\n\n",
-            wrap_research(r)
-        ));
+        let header = if from_candidates {
+            RESEARCH_BLOCK_HEADER_CANDIDATES
+        } else {
+            RESEARCH_BLOCK_HEADER
+        };
+        lines.push_str(&format!("{header}\n{}\n\n", wrap_research(r)));
     }
     if let Some(p) = price.filter(|p| !p.is_empty()) {
-        lines.push_str(&format!("웹검색 참고(가격):\n{}\n\n", wrap_research(p)));
+        lines.push_str(&format!(
+            "{RESEARCH_PRICE_BLOCK_HEADER}\n{}\n\n",
+            wrap_research(p)
+        ));
     }
     lines
+}
+
+/// Phase 256 (워커 `compose_user_prompt`): 사용자 프롬프트의 구역 순서 —
+/// ① 지역·마트 ② 요청 조건 ③ 재고(`head`, 빈 줄로 끝남) → ④ 웹검색 참고(표시 줄 안) → ⑤ 실제 요리 후보 →
+/// ⑥ 할 일 문장 → ⑦ 규칙 → ⑧ 자료 속 지시 금지 문장(규칙의 마지막 줄) → ⑨ 다시 생성 안내(워커만).
+/// 웹검색 참고 글만 표시 줄 안에 있고, 그 밖의 글은 모두 [`strip_marker_brackets`] 를 거친다(Phase 238).
+pub fn compose_user_prompt(
+    head: &str,
+    research_lines: &str,
+    candidate_block: &str,
+    task: &str,
+    rules: &str,
+    feedback: Option<&str>,
+) -> String {
+    let mut tail = String::new();
+    if !candidate_block.is_empty() {
+        tail.push_str(candidate_block);
+        tail.push_str("\n\n");
+    }
+    tail.push_str(task);
+    tail.push('\n');
+    tail.push_str(rules);
+    if let Some(f) = feedback.filter(|f| !f.is_empty()) {
+        tail.push_str("\n\n");
+        tail.push_str(f);
+    }
+    format!(
+        "{}{research_lines}{}",
+        strip_marker_brackets(head),
+        strip_marker_brackets(&tail)
+    )
+}
+
+/// Phase 256: [`fast_user_prompt`] 의 재료.
+#[derive(Clone, Copy)]
+pub struct FastPromptInput<'a> {
+    /// 좌표를 뺀 지역 이름([`privacy_safe_region`]).
+    pub region: &'a str,
+    /// 냉장고 재료 전용이 아닐 때의 선호 마트·주변 마트 두 줄(줄바꿈으로 끝남), 아니면 빈 글.
+    pub market_lines: &'a str,
+    pub request: &'a MenuRecommendationRequest,
+    pub selected: &'a [Value],
+    pub other: &'a [Value],
+    pub recipe_research: Option<&'a str>,
+    pub price_research: Option<&'a str>,
+    pub candidates: &'a [DishCandidate],
+    /// 피할 메뉴·못 먹는 재료 줄([`menu_history_prompt_rules`]).
+    pub context_rules: &'a str,
+    /// 검색 질의를 후보 요리 이름으로 만들었는지 — 질의를 만들 때 쓴 판단([`research_uses_candidates`]).
+    pub research_from_candidates: bool,
+}
+
+/// Phase 256 (워커 `fast_user_prompt`): 빠른 추천의 사용자 프롬프트. 같은 입력이면 워커와 글자 하나까지 같다
+/// (공유 표 `phase256_cases.json` `fast_prompts`).
+pub fn fast_user_prompt(i: &FastPromptInput<'_>) -> String {
+    let fridge_only = i.request.fridge_only;
+    let candidate_block = candidates_block(i.candidates);
+    let has_candidates = !candidate_block.is_empty();
+    let from_candidates = i.research_from_candidates && has_candidates;
+    // Phase 256: 임박 재료 우선을 껐으면 임박·개봉 규칙·설명·표시를 싣지 않는다
+    let urgency = i.request.prioritize_expiring;
+    let rules = phase23_prompt_rules(&PromptRuleOptions {
+        fridge_only,
+        has_selected: !i.selected.is_empty(),
+        web_search: i.recipe_research.is_some_and(|r| !r.is_empty()),
+        research_from_candidates: from_candidates,
+        max_cook_minutes: i.request.max_cook_minutes,
+        urgency_rule: urgency,
+        search_tools: false,
+        has_candidates,
+        has_as_is: has_as_is_rows(i.other),
+        style_preference: i.request.style_preference.as_deref(),
+        servings: Some(i.request.servings),
+        context_rules: i.context_rules,
+    });
+    let task = if has_candidates {
+        CANDIDATE_TASK_SENTENCE
+    } else if fridge_only {
+        TASK_SENTENCE_FRIDGE_ONLY
+    } else {
+        TASK_SENTENCE_WITH_PRICES
+    };
+    let head = format!(
+        "기준 지역: {}\n{}요청 조건: {}\n{}\n\n",
+        i.region,
+        i.market_lines,
+        dumps(&prompt_conditions(i.request)),
+        inventory_prompt_block(i.selected, i.other, urgency)
+    );
+    compose_user_prompt(
+        &head,
+        &research_prompt_lines(i.recipe_research, i.price_research, from_candidates),
+        &candidate_block,
+        task,
+        &rules,
+        None,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -2533,12 +2965,36 @@ pub async fn run_fast_structured_pipeline(
     }
 
     let system_prompt = fast_system_prompt(fridge_only);
-    let (selected, other) = split_inventory_for_prompt(
+    // Phase 256: 못 먹는 재료에 걸리는 품목은 프롬프트 재고에 싣지 않는다(검증이 아는 재고는 그대로다)
+    let (selected, mut other) = split_inventory_for_prompt_avoiding(
         input.inventory,
         &request.selected_item_ids,
         settings.ai_menu_max_inventory_items,
+        input.excluded,
     );
-    let inventory_block = inventory_prompt_block(&selected, &other);
+    // Phase 250: 실제 요리 목록에서 냉장고 재료로 만들 수 있는 요리를 고른다(LLM 호출 없음). 모델은 이름을
+    // 짓지 않고 후보에서 고른다.
+    // Phase 256: 검색 질의를 후보 요리 이름으로 만들 수 있게 검색보다 먼저 고른다.
+    let candidates = dish_candidates(
+        input.inventory,
+        &CandidateOptions {
+            selected_item_ids: &request.selected_item_ids,
+            fridge_only,
+            max_cook_minutes: request.max_cook_minutes,
+            avoid: input.excluded,
+            history: input.history,
+            prioritize_expiring: request.prioritize_expiring,
+        },
+    );
+    ctx.trace.set_catalog_candidates(candidates.len());
+    // Phase 256: 후보의 주재료로 맞은 품목이 품목 수 상한에 걸려 빠졌으면 더 싣는다
+    extend_prompt_inventory(
+        &mut other,
+        input.inventory,
+        &request.selected_item_ids,
+        &candidates,
+        input.excluded,
+    );
     // Phase 242: 프롬프트에 실은 품목 수
     ctx.trace.set_inventory_sent(selected.len() + other.len());
 
@@ -2547,7 +3003,11 @@ pub async fn run_fast_structured_pipeline(
     ctx.trace.stage(stage);
     // Phase 249: 그대로 먹는 재료(과일·간식·음료)는 검색어에 넣지 않는다
     let names = research_names(&selected, &other);
-    let recipe_prompt = recipe_research_prompt(&names, fridge_only);
+    // Phase 256: 후보가 3개 이상이면 후보 요리 이름으로 질의를 만든다
+    let candidate_titles: Vec<&str> = candidates.iter().map(|c| c.title.as_str()).collect();
+    let recipe_prompt = recipe_research_prompt(&names, fridge_only, &candidate_titles);
+    // Phase 256: 질의를 후보 이름으로 만들었는지 — 프롬프트의 웹검색 머리말·규칙이 같은 판단을 쓴다
+    let research_from_candidates = research_uses_candidates(&candidate_titles);
     let recipe_research = grounded_research(svc, ctx, TASK_RECIPE_RESEARCH, &recipe_prompt).await?;
     let mut price_research: Option<String> = None;
     if !fridge_only {
@@ -2571,39 +3031,14 @@ pub async fn run_fast_structured_pipeline(
             *stage = "price_research".into();
             // Phase 242: 실행 요약 단계
             ctx.trace.stage(stage);
-            let price_prompt = format!(
-                "지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, 상품/검색 링크를 찾아 주세요."
-            );
+            let price_prompt = price_research_prompt(&region, &names);
             price_research =
                 grounded_research(svc, ctx, TASK_PRICE_RESEARCH, &price_prompt).await?;
         }
     }
 
-    let rules_text =
-        phase23_prompt_rules(fridge_only, !selected.is_empty(), recipe_research.is_some());
-    // Phase 250: 실제 요리 목록에서 냉장고 재료로 만들 수 있는 요리를 골라(LLM 호출 없음) 규칙 한 줄 +
-    // 후보 한 줄을 넣는다. 모델은 이름을 짓지 않고 후보에서 고른다. 후보가 없으면 Phase 249 와 같다.
-    // 자료 속 지시 금지 문장(Phase 228)이 계속 이 규칙들의 마지막 줄이도록 그 앞에 넣는다.
-    let candidates = dish_candidates(
-        input.inventory,
-        &CandidateOptions {
-            selected_item_ids: &request.selected_item_ids,
-            fridge_only,
-            max_cook_minutes: request.max_cook_minutes,
-            avoid: input.excluded,
-            history: input.history,
-            prioritize_expiring: request.prioritize_expiring,
-        },
-    );
-    ctx.trace.set_catalog_candidates(candidates.len());
-    let mut rules_text =
-        add_candidates_to_rules(&rules_text, &candidates, &format!("- {DATA_ONLY_GUARD}"));
     // Phase 145: 최근 추천한 메뉴(피하기)·못 먹는 재료
     let history_rules = menu_history_prompt_rules(input.history, input.excluded);
-    if !history_rules.is_empty() {
-        rules_text.push('\n');
-        rules_text.push_str(&history_rules);
-    }
     let market_lines = if fridge_only {
         String::new()
     } else {
@@ -2620,17 +3055,21 @@ pub async fn run_fast_structured_pipeline(
             }
         )
     };
-    // Phase 228: 웹검색 참고 글은 시작·끝 표시로 감싼다
-    let research_lines =
-        research_prompt_lines(recipe_research.as_deref(), price_research.as_deref());
-    // Phase 238: 표시 줄 밖의 글(지역·선호 마트·요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료)은
-    // JSON 으로 적어도 `<`·`>` 가 그대로 남는다. 가짜 시작·끝 표시를 만들지 못하게 같은 방법으로 지운다.
-    let prompt_head = strip_marker_brackets(&format!(
-        "기준 지역: {region}\n{market_lines}요청 조건: {}\n{inventory_block}\n\n",
-        dumps(&prompt_request_context(request))
-    ));
-    let prompt_tail = strip_marker_brackets(&format!("추가 규칙:\n{rules_text}"));
-    let user_prompt = format!("{prompt_head}{research_lines}{prompt_tail}");
+    // Phase 256: 구역 순서·규칙은 [`fast_user_prompt`] (재고 → 웹검색 참고 → 실제 요리 후보 → 할 일 → 규칙 →
+    // 자료 속 지시 금지 문장). Phase 228·238: 웹검색 참고 글은 시작·끝 표시로 감싸고, 표시 줄 밖의 글(지역·
+    // 선호 마트·요청 조건·재고 이름과 메모·지난 메뉴 제목·못 먹는 재료)에서는 가짜 표시를 지운다.
+    let user_prompt = fast_user_prompt(&FastPromptInput {
+        region: &region,
+        market_lines: &market_lines,
+        request,
+        selected: &selected,
+        other: &other,
+        recipe_research: recipe_research.as_deref(),
+        price_research: price_research.as_deref(),
+        candidates: &candidates,
+        context_rules: &history_rules,
+        research_from_candidates,
+    });
 
     let label = if fridge_only {
         "냉장고 재료 전용 메뉴 생성 중"
@@ -2675,9 +3114,13 @@ pub async fn run_fast_structured_pipeline(
     let generated = raw_output.menus.len();
     ctx.trace
         .set_generated(generated, generated, verified.menus.len());
-    if ctx.search_skipped {
-        verified = apply_no_search_links(verified, !fridge_only && price_research.is_none());
-    }
+    // Phase 256: 시스템 프롬프트가 더는 검색 링크를 지어 넣으라고 하지 않으므로(링크는 웹검색 글에 나온 것만,
+    // 없으면 null), 빈 레시피 링크는 검색을 했든 안 했든 여기서 검색 링크로 채운다. 가격 칸은 전과 같이
+    // 검색을 건너뛰었을 때만 채운다.
+    verified = apply_no_search_links(
+        verified,
+        ctx.search_skipped && !fridge_only && price_research.is_none(),
+    );
     Ok((verified, model_name))
 }
 

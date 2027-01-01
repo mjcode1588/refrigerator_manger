@@ -23,7 +23,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
@@ -1051,53 +1051,219 @@ def _generate_stub_output(
     )
 
 
-_PANTRY_STAPLES_TEXT = ", ".join(BASIC_PANTRY_STAPLES)
-# Phase 223: Rust `phase23_prompt_rules`와 같은 문구
-# Phase 249: 임박 재료는 "어울릴 때만" 우선한다(이전: 무조건 우선). 아래 상수들은 Rust
-# `agent.rs`의 같은 이름 상수와 글자 하나까지 같아야 한다. 이전 프롬프트는 임박 재료를
-# "최대한 활용"하라고만 해서, 모델이 과일(샤인머스켓)까지 섞어 없는 요리 이름을 지어냈다.
+def _pantry_staples_text() -> str:
+    """Phase 256: 프롬프트에 적는 기본 양념 이름 — 공유 매칭 표(`ingredient_rules.json`
+    `pantry_staples`, 16개)에서 읽는다. 이전에는 시스템 프롬프트만 옛 12개 목록을 써서 규칙 줄의
+    16개와 달랐다(Rust `pantry_staples_text` 와 같은 글)."""
+    from app.services.ingredient_match import rules as ingredient_rules
+
+    return ", ".join(ingredient_rules().pantry_staples)
+
+
+# Phase 256: 프롬프트 문장을 전문가 점검 결과대로 다시 썼다. 아래 상수들은 Rust `agent.rs`의 같은
+# 이름 상수와 글자 하나까지 같아야 한다(공유 표 `phase256_cases.json` `prompts`).
+# - 임박·개봉 표시는 참고용이라는 문장 하나로 합쳤다(이전: 규칙 두 줄이 같은 말을 되풀이).
+# - 그대로 먹는 재료·요리 이름의 예시 낱말을 모두 뺐다(예시가 오히려 그 낱말을 떠올리게 했다).
+# - `as_is` 규칙·설명은 그런 재료가 프롬프트에 실제로 있을 때만 넣는다.
+# - 후보가 있으면 "후보에서 고른다"가 유일한 고르기 규칙이다(실제 요리·웹검색 요리 규칙은 뺀다).
 URGENCY_PROMPT_RULE = (
-    "- urgent=true(유통기한 3일 이내)·opened=true(개봉함) 재료는 어울리는 실제 요리가 있을 "
-    "때만 우선 쓰고, 그런 메뉴를 앞에 두세요. 유통기한이 지난 재료는 목록에 없으니 쓰지 마세요."
+    "- urgent·opened 표시는 참고용입니다. 그 재료가 원래 들어가는 요리가 후보에 있으면 그 메뉴를 "
+    "앞에 두고, 없으면 쓰지 않습니다. 쓰지 않아도 괜찮습니다."
 )
+# Phase 256: 실제 요리 후보가 없을 때의 같은 규칙
+URGENCY_PROMPT_RULE_NO_CANDIDATES = (
+    "- urgent·opened 표시는 참고용입니다. 그 재료가 원래 들어가는 실제 요리가 있으면 그 메뉴를 "
+    "앞에 두고, 없으면 쓰지 않습니다. 쓰지 않아도 괜찮습니다."
+)
+# Phase 256: 후보가 없을 때만 넣는다(후보가 있으면 시스템 프롬프트의 한 줄로 충분하다)
 REAL_DISH_PROMPT_RULE = (
-    "- 실제로 있는 요리만 추천하세요. 한국 레시피 사이트(만개의레시피 등)나 보통 가정에서 흔히 "
-    "해 먹는 요리를 그 요리의 평범한 이름(이름 예: 김치찌개, 계란말이, 제육볶음처럼 누구나 아는 "
-    "이름 — 예시 메뉴를 그대로 고르라는 뜻은 아님)으로 적으세요. 재료 이름을 세 개 이상 늘어놓은 "
-    "제목과 재료를 억지로 섞어 지어낸 퓨전 요리는 금지입니다."
+    "- 레시피 사이트에 그 이름으로 올라 있는 흔한 가정식만, 그 요리의 평범한 이름으로 적으세요."
 )
-AS_IS_PROMPT_RULE = (
-    "- 임박 재료는 어울리는 실제 요리가 있을 때만 쓰고, 어울리는 요리가 없으면 쓰지 않습니다. "
-    "as_is=true 재료와 과일·간식·음료·디저트류(예: 샤인머스켓, 요거트, 과자, 주스)는 그대로 "
-    "먹는 재료이니 요리 재료로 억지로 넣지 마세요. (사용자가 직접 고른 selected_inventory 재료는 "
-    "예외로, 그 재료를 살린 실제 요리를 추천합니다.)"
-)
+# Phase 256: 프롬프트 재고에 `as_is` 표시 재료가 있을 때만 넣는다
+AS_IS_PROMPT_RULE = "- as_is 표시 재료는 그대로 먹는 것이라 요리 재료로 쓰지 않습니다."
+# 후보가 없고 웹검색 글이 있을 때만 넣는다(후보가 있으면 웹검색 글은 링크만 가져오는 자료다)
 RESEARCH_DISH_RULE = (
     "- 웹검색으로 실제 레시피가 확인된 요리(웹검색 참고 글이 있으면 그 안에 나온 요리) 중에서 "
     "우선 고르세요."
 )
+# Phase 256: 후보가 있지만 적어서(`RESEARCH_CANDIDATE_MIN` 미만) 검색 질의를 재료 이름으로 만든
+# 경우 — 검색 글에는 후보 밖의 요리가 있다. "후보에서 고른다"와 부딪치지 않게 보충할 때만 쓴다.
+RESEARCH_DISH_RULE_SUPPLEMENT = (
+    "- 후보 밖에서 보충할 때는 웹검색으로 실제 레시피가 확인된 요리(웹검색 참고 글이 있으면 그 "
+    "안에 나온 요리) 중에서 우선 고르세요."
+)
 REAL_DISH_SYSTEM_RULE = (
     "실제로 있는 흔한 가정식만 그 요리의 평범한 이름으로 추천합니다. 재료 이름을 나열한 제목이나 "
-    "지어낸 퓨전 요리는 금지이고, 임박 재료·과일·간식·음료를 요리에 억지로 넣지 않습니다."
+    "지어낸 퓨전 요리는 금지입니다."
 )
+# Phase 256: 링크 규칙은 하나다(이전: 검색 여부에 따라 두 가지, `web_search` 도구를 말했지만
+# lite·standard·빠른 추천에는 그런 도구가 없다)
+URL_PROMPT_RULE = (
+    "- recipe_url·youtube_url에는 웹검색 참고 글에 실제로 나온 URL만 넣고, 없으면 null로 둡니다."
+)
+# Phase 256: 시스템 프롬프트의 링크 문장도 위 규칙과 같은 기준이다(이전: "실제 접속 가능한 https URL
+# 만, 확실하지 않으면 null" — 모델이 외운 레시피 주소를 적을 수 있었다. 레시피 링크는 검증하지
+# 않는다).
+URL_SYSTEM_RULE = (
+    "recipe_url·youtube_url에는 웹검색 참고 글에 실제로 나온 URL만 넣고, 없으면 null로 두세요."
+)
+# Phase 256: 검색 도구가 실제로 있는 deep 등급(총괄·레시피 서브에이전트)의 같은 문장과 규칙 줄.
+# deep 프롬프트에는 웹검색 참고 글이 없으므로 "검색으로 실제 확인한 URL"이 기준이다.
+URL_SYSTEM_RULE_SEARCH_TOOLS = (
+    "recipe_url·youtube_url에는 검색으로 실제 확인한 URL만 넣고, 없으면 null로 두세요."
+)
+URL_PROMPT_RULE_SEARCH_TOOLS = (
+    "- recipe_url·youtube_url에는 검색으로 실제 확인한 URL만 넣고, 없으면 null로 둡니다."
+)
+# Phase 256: 고른 재료 규칙. fallback_notice 는 비워도 서버가 기본 안내를 채운다
+# (`DEFAULT_FALLBACK_NOTICE`: 고른 재료를 쓰지 않은 메뉴가 있을 때).
+SELECTED_PROMPT_RULE = (
+    "- 모든 메뉴는 selected_inventory 재료가 원래 주재료인 실제 요리여야 합니다(그대로 먹는 재료를 "
+    "골랐어도 그 재료를 쓰는 실제 요리로). 그런 요리가 2개가 안 되면 other_inventory로 만드는 흔한 "
+    "요리로 채우고 fallback_notice에 그 사실을 적습니다."
+)
+# Phase 256: 냉장고 재료 전용 규칙 한 줄(자세한 설명은 시스템 프롬프트에만 둔다). 가운데에 기본 양념
+# 이름이 들어간다.
+FRIDGE_ONLY_PROMPT_RULE_HEAD = "- 위 재고와 기본 양념("
+FRIDGE_ONLY_PROMPT_RULE_TAIL = ")만 씁니다. 목록에 없는 재료가 필요한 요리는 고르지 마세요."
+# Phase 256: 원하는 스타일 한 줄 — 가운데에 JSON 으로 적은 사용자 글이 들어간다
+STYLE_PROMPT_RULE_HEAD = "- 원하는 스타일: "
+STYLE_PROMPT_RULE_TAIL = " — 후보 중 이 스타일에 맞는 것을 먼저 고릅니다."
+STYLE_PROMPT_RULE_TAIL_NO_CANDIDATES = " — 이 스타일에 맞는 실제 요리를 고릅니다."
+# Phase 256: 인분 한 줄(`- 2인분 기준으로 필요량을 적으세요.`)
+SERVINGS_PROMPT_RULE_TAIL = "인분 기준으로 필요량을 적으세요."
+# Phase 256: 조리 시간 한 줄(`- 조리 시간은 20분 이내인 요리만 고릅니다.`) — 요청에 값이 있을 때만
+COOK_TIME_PROMPT_RULE_HEAD = "- 조리 시간은 "
+COOK_TIME_PROMPT_RULE_TAIL = "분 이내인 요리만 고릅니다."
+# Phase 256: 할 일 문장. 후보가 있으면 후보에서 고르게 한다(후보 구역이 이 문장 바로 위에 있다).
+CANDIDATE_TASK_SENTENCE = (
+    "위 '실제 요리 후보'에서 2~3개를 골라 오늘의 메뉴로 추천하세요. 제목(title)은 후보에 적힌 "
+    "이름 그대로 씁니다. 조건에 맞는 후보가 부족하면 아래 규칙대로 보충합니다."
+)
+# 후보가 없을 때의 할 일 문장(Rust 빠른 추천과 같은 글)
+TASK_SENTENCE_FRIDGE_ONLY = (
+    "위 냉장고 재료와 기본 양념만으로 추가 장보기 없이 만들 수 있는 오늘의 메뉴 "
+    "2~3개를 추천하고, 각 메뉴의 참고 레시피 링크와 냉장고 보유 재료 매칭, "
+    "사용한 기본 양념(pantry_seasonings)을 정리해 주세요. 가격 조사는 생략하세요."
+)
+TASK_SENTENCE_WITH_PRICES = (
+    "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
+    "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, "
+    "부족한 재료의 주변 마트·편의점 가격과 인터넷 쇼핑 가격을 모두 조사해 주세요."
+)
+# 워커 등급(lite·standard·deep)만: 가격은 메뉴를 고른 뒤 따로 조사한다
+TASK_SENTENCE_DEFER_PRICES = (
+    "위 냉장고 재료를 활용해 오늘의 메뉴 2~3개를 추천하고, "
+    "각 메뉴의 참고 레시피 링크, 냉장고 보유 재료 매칭, 부족한 재료(이름·필요량·분류)를 "
+    "정리해 주세요. 부족한 재료의 가격 선택지(nearby_mart_options·"
+    "online_shopping_options)와 예상 비용은 비워 두세요(가격은 메뉴를 고른 뒤 따로 "
+    "조사합니다)."
+)
+# Phase 256: 웹검색 참고 구역의 머리말. 검색 질의를 후보 요리 이름으로 만들었을 때만
+# (`research_uses_candidates`) 검색 글은 링크만 가져오는 자료다(후보 구역은 이 구역 바로 아래에
+# 있다). 질의에는 후보를 앞에서 `RESEARCH_CANDIDATE_TITLES`개만 넣으므로 "일부"라고 적는다.
+# 후보가 적어 재료 이름으로 검색했으면 검색 글에는 다른 요리가 있으므로 보통 머리말을 쓴다.
+RESEARCH_BLOCK_HEADER = "웹검색 참고(레시피·영상):"
+RESEARCH_BLOCK_HEADER_CANDIDATES = (
+    "웹검색 참고(아래 후보 요리 중 일부의 레시피·영상 링크. 메뉴는 후보에서 고르고, 여기서는 "
+    "URL만 가져오세요. 링크가 없는 요리는 URL을 null로 둡니다):"
+)
+RESEARCH_PRICE_BLOCK_HEADER = "웹검색 참고(가격):"
+# Phase 256: 재료 줄 설명 (Rust `inventory_prompt_block` 과 같은 글). `as_is` 뜻은 그런 재료가 있을
+# 때만 붙인다.
+INVENTORY_LEGEND = "긴급도순, urgent=유통기한 3일 이내, opened=개봉함"
+# Phase 256: 임박 재료 우선을 껐을 때(`prioritize_expiring=false`) 프롬프트 재료 줄에서 빼는 표시.
+# 그때는 위 설명과 임박·개봉 규칙 줄도 넣지 않는다.
+URGENCY_ROW_KEYS = ("urgent", "opened")
+AS_IS_LEGEND = "as_is=그대로 먹는 재료(요리에 쓰지 않음)"
+INVENTORY_HEAD_PLAIN = "현재 냉장고 보유 식재료"
+INVENTORY_HEAD_SELECTED = "★ 사용자가 고른 재료(selected_inventory): "
+INVENTORY_HEAD_OTHER = "그 외 보유 식재료(other_inventory, "
+# Phase 256: 검색 질의에 넣는 후보 요리 수, 후보 이름으로 질의를 만드는 최소 후보 수
+RESEARCH_CANDIDATE_TITLES = 5
+RESEARCH_CANDIDATE_MIN = 3
+
+
+def research_uses_candidates(candidate_titles: Sequence[str]) -> bool:
+    """Phase 256 (Rust `research_uses_candidates`): 레시피 검색 질의를 후보 요리 이름으로 만드는지
+    (후보가 `RESEARCH_CANDIDATE_MIN`개 이상). 질의(`recipe_research_prompt`)와 프롬프트의 웹검색
+    머리말·규칙이 이 한 가지 판단을 같이 쓴다."""
+    return len(candidate_titles) >= RESEARCH_CANDIDATE_MIN
+
+
+# Phase 256: 프롬프트의 요청 조건 JSON 에 싣는 키(순서대로). `max_cook_minutes` 는 값이 있을 때만.
+# 스타일은 규칙 한 줄로, 나머지(provider_preference·region_override·selected_item_ids·fridge_only·
+# prioritize_expiring)는 모델에 필요 없어 싣지 않는다.
+PROMPT_CONDITION_KEYS = ("servings", "max_cook_minutes", "exclude_ingredients")
+
+
+def prompt_conditions(request_context: Mapping[str, Any]) -> dict[str, Any]:
+    """Phase 256 (Rust `prompt_conditions`): 프롬프트에 적는 요청 조건 — 인분, 조리 시간(있을 때만),
+    요청의 제외 재료."""
+    out: dict[str, Any] = {}
+    for key in PROMPT_CONDITION_KEYS:
+        value = request_context.get(key)
+        if key == "max_cook_minutes" and value is None:
+            continue
+        if key == "exclude_ingredients":
+            value = list(value or [])
+        out[key] = value
+    return out
+
+
+def prompt_max_cook_minutes(request_context: Mapping[str, Any]) -> int | None:
+    """Phase 256: 조리 시간 규칙 줄에 적는 값(요청 `max_cook_minutes`, 없으면 None)."""
+    value = request_context.get("max_cook_minutes")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def has_as_is_rows(rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Phase 256: 프롬프트 재고에 `as_is` 표시 재료가 있는지."""
+    return any(r.get("as_is") is True for r in rows)
+
+
+def inventory_prompt_block(
+    selected_inventory: Sequence[Mapping[str, Any]],
+    other_inventory: Sequence[Mapping[str, Any]],
+    urgency: bool = True,
+) -> str:
+    """Phase 256 (Rust `inventory_prompt_block`): 재고 구역. `as_is` 뜻은 그런 재료가 있을 때만.
+    `urgency` 가 False 면(`prioritize_expiring=false`) 임박·개봉 설명을 빼고 재료 줄에서도
+    `urgent`·`opened` 표시를 뺀다 — 설명이 하나도 없으면 괄호도 없다."""
+    parts: list[str] = [INVENTORY_LEGEND] if urgency else []
+    if has_as_is_rows(other_inventory):
+        parts.append(AS_IS_LEGEND)
+    legend = ", ".join(parts)
+
+    def rows(inv: Sequence[Mapping[str, Any]]) -> str:
+        out = list(inv)
+        if not urgency:
+            out = [{k: v for k, v in r.items() if k not in URGENCY_ROW_KEYS} for r in out]
+        return json.dumps(out, ensure_ascii=False)
+
+    other = rows(other_inventory)
+    if selected_inventory:
+        other_head = (
+            f"{INVENTORY_HEAD_OTHER}{legend}" if legend else INVENTORY_HEAD_OTHER.removesuffix(", ")
+        )
+        return f"{INVENTORY_HEAD_SELECTED}{rows(selected_inventory)}\n{other_head}): {other}"
+    plain_head = f"{INVENTORY_HEAD_PLAIN}({legend})" if legend else INVENTORY_HEAD_PLAIN
+    return f"{plain_head}: {other}"
 
 
 def _inventory_prompt_block(
     selected_inventory: list[dict[str, Any]],
     other_inventory: list[dict[str, Any]],
 ) -> str:
+    """옛 빠른 추천(`_run_fast_structured_pipeline`)의 재고 구역 — 재료 줄에 urgent·opened·as_is
+    표시가 없어 설명도 없다. Phase 256: 고른 재료 머리말은 그래프 프롬프트와 같은 짧은 글."""
+    other = json.dumps(other_inventory, ensure_ascii=False)
     if selected_inventory:
         return (
-            "★ 사용자가 직접 선택한 최우선 주재료"
-            "(selected_inventory, 메뉴의 핵심 재료로 반드시 활용): "
-            f"{json.dumps(selected_inventory, ensure_ascii=False)}\n"
-            "그 외 보유 식재료(other_inventory, 곁들임·부재료 후보, 유통기한 임박순): "
-            f"{json.dumps(other_inventory, ensure_ascii=False)}"
+            f"{INVENTORY_HEAD_SELECTED}{json.dumps(selected_inventory, ensure_ascii=False)}\n"
+            f"{INVENTORY_HEAD_OTHER}유통기한 임박순): {other}"
         )
-    return (
-        "현재 냉장고 보유 식재료(유통기한 임박순): "
-        f"{json.dumps(other_inventory, ensure_ascii=False)}"
-    )
+    return f"{INVENTORY_HEAD_PLAIN}(유통기한 임박순): {other}"
 
 
 def _phase23_prompt_rules(
@@ -1107,47 +1273,97 @@ def _phase23_prompt_rules(
     web_search: bool,
     staples_text: str | None = None,
     urgency_rule: bool = False,
+    has_candidates: bool = False,
+    has_as_is: bool = False,
+    style_preference: str | None = None,
+    servings: int | None = None,
+    context_rules: str = "",
+    research_from_candidates: bool = False,
+    max_cook_minutes: int | None = None,
+    search_tools: bool = False,
 ) -> str:
+    """Phase 256 (Rust `phase23_prompt_rules`): 규칙 줄. 순서 — 고르기 규칙(후보 / 실제 요리) →
+    웹검색 요리 → 스타일 → 조리 시간 → 고른 재료 → 냉장고 재료 전용 → 임박·개봉 → as_is →
+    피할 메뉴·못 먹는 재료(`context_rules`) → 인분 → 링크 → 자료 속 지시 금지 문장(항상 마지막 줄).
+
+    - `research_from_candidates`: 검색 질의를 후보 요리 이름으로 만들었는지
+      (`research_uses_candidates`). 그때는 검색 글이 링크만 가져오는 자료라 웹검색 요리 규칙을
+      넣지 않는다. 아니면(후보 없음·후보 1~2개) 검색 글에 다른 요리가 있으므로 넣는다.
+    - `max_cook_minutes`: 요청에 조리 시간이 있을 때만 한 줄.
+    - `urgency_rule`: 재료 줄에 urgent/opened 표시가 있을 때만 켠다(`prioritize_expiring=false`
+      면 끈다).
+    - `search_tools`: 모델에 검색 도구가 실제로 있는 deep 등급만 — 링크 기준이 "검색으로 실제
+      확인한 URL"이다(웹검색 참고 글이 프롬프트에 없다)."""
+    from app.services.dish_catalog import CANDIDATE_PROMPT_RULE
+
     rules: list[str] = []
-    staples = staples_text if staples_text is not None else _PANTRY_STAPLES_TEXT
+    rules.append(CANDIDATE_PROMPT_RULE if has_candidates else REAL_DISH_PROMPT_RULE)
+    if web_search and not (has_candidates and research_from_candidates):
+        rules.append(RESEARCH_DISH_RULE_SUPPLEMENT if has_candidates else RESEARCH_DISH_RULE)
+    if style_preference is not None and str(style_preference).strip():
+        tail = STYLE_PROMPT_RULE_TAIL if has_candidates else STYLE_PROMPT_RULE_TAIL_NO_CANDIDATES
+        rules.append(
+            f"{STYLE_PROMPT_RULE_HEAD}"
+            f"{json.dumps(str(style_preference), ensure_ascii=False)}{tail}"
+        )
+    if max_cook_minutes is not None:
+        rules.append(f"{COOK_TIME_PROMPT_RULE_HEAD}{max_cook_minutes}{COOK_TIME_PROMPT_RULE_TAIL}")
     if has_selected:
-        rules.append(
-            "- selected_inventory 재료를 모든 메뉴의 핵심 주재료로 최우선 사용하세요. "
-            "선택 재료만으로 완전한 요리가 어렵다면 other_inventory와 기본 양념을 조합한 현실적인 "
-            "초간단 가정식(볶음·구이·비빔·덮밥·국 등) 1~2개를 제안하고, fallback_notice에 "
-            f"'{DEFAULT_FALLBACK_NOTICE}'와 같은 안내 문구를 작성하세요."
-        )
+        rules.append(SELECTED_PROMPT_RULE)
     if fridge_only:
-        rules.append(
-            "- [냉장고 재료 전용] 추가 장보기 없이 위 냉장고 보유 재료와 기본 양념"
-            f"({staples})만 사용하세요. missing_ingredients는 반드시 빈 배열([]), "
-            "estimated_missing_cost_nearby_krw/estimated_missing_cost_online_krw는 null입니다. "
-            # Phase 223: 굴소스는 기본 양념(pantry_staples)이라 금지 예시에서 뺐다(Rust와 같음)
-            "기본 양념 외 재료(치즈·버터·생크림·고기·채소·계란·두부·면 등)는 냉장고 목록에 "
-            "없으면 절대 사용하지 마세요. 사용하는 기본 양념은 pantry_seasonings에 나열하세요. "
-            "주변 마트·편의점·인터넷 쇼핑 가격은 조사하지 마세요."
-        )
+        staples = staples_text if staples_text is not None else _pantry_staples_text()
+        rules.append(f"{FRIDGE_ONLY_PROMPT_RULE_HEAD}{staples}{FRIDGE_ONLY_PROMPT_RULE_TAIL}")
     if urgency_rule:
-        # Phase 223: Rust `phase23_prompt_rules`의 긴급도 규칙(Phase 142). 재료 줄에
-        # urgent/opened 표시가 있고 지난 재료를 뺀 그래프 프롬프트에서만 켠다.
-        rules.append(URGENCY_PROMPT_RULE)
-    # Phase 249: 실제로 있는 요리·평범한 이름 + 임박 재료는 의무가 아님·그대로 먹는 재료
-    rules.append(REAL_DISH_PROMPT_RULE)
-    rules.append(AS_IS_PROMPT_RULE)
-    if web_search:
-        rules.append(RESEARCH_DISH_RULE)
+        # Phase 223: 재료 줄에 urgent/opened 표시가 있는 프롬프트에서만 켠다
         rules.append(
-            "- web_search로 실제 존재를 확인한 한국어 유튜브 레시피 영상이 있으면 youtube_url"
-            "(https://www.youtube.com/watch?v=...)과 youtube_title을 채우고, 없으면 null로 두세요."
+            URGENCY_PROMPT_RULE if has_candidates else URGENCY_PROMPT_RULE_NO_CANDIDATES
         )
-    else:
-        rules.append(
-            "- 실제 존재가 확실한 한국어 유튜브 레시피 영상만 youtube_url에 넣고, "
-            "확실하지 않으면 null로 두세요(추측성 영상 ID 금지)."
-        )
-    # Phase 228: 자료 속 지시는 따르지 않는다
+    if has_as_is:
+        rules.append(AS_IS_PROMPT_RULE)
+    if context_rules:
+        rules.append(context_rules)
+    if servings is not None:
+        rules.append(f"- {servings}{SERVINGS_PROMPT_RULE_TAIL}")
+    rules.append(URL_PROMPT_RULE_SEARCH_TOOLS if search_tools else URL_PROMPT_RULE)
+    # Phase 228: 자료 속 지시는 따르지 않는다 — Phase 256: 실제로 규칙의 마지막 줄
     rules.append(f"- {DATA_ONLY_GUARD}")
     return "\n".join(rules)
+
+
+def research_prompt_lines(
+    recipe: str | None, price: str | None, from_candidates: bool = False
+) -> str:
+    """Phase 228 (Rust `research_prompt_lines`): 프롬프트에 넣는 웹검색 참고 구역.
+    Phase 256: 검색 질의를 후보 요리 이름으로 만들었고 후보 구역이 있으면(`from_candidates`)
+    레시피 구역의 머리말이 달라진다(링크만 가져오는 자료)."""
+    lines = ""
+    if recipe:
+        header = RESEARCH_BLOCK_HEADER_CANDIDATES if from_candidates else RESEARCH_BLOCK_HEADER
+        lines += f"{header}\n{wrap_research(recipe)}\n\n"
+    if price:
+        lines += f"{RESEARCH_PRICE_BLOCK_HEADER}\n{wrap_research(price)}\n\n"
+    return lines
+
+
+def compose_user_prompt(
+    *,
+    head: str,
+    research_lines: str,
+    candidate_block: str,
+    task: str,
+    rules: str,
+    feedback: str | None = None,
+) -> str:
+    """Phase 256 (Rust `compose_user_prompt`): 사용자 프롬프트의 구역 순서 —
+    ① 지역·마트 ② 요청 조건 ③ 재고(`head`, 빈 줄로 끝남) → ④ 웹검색 참고(표시 줄 안) →
+    ⑤ 실제 요리 후보 → ⑥ 할 일 문장 → ⑦ 규칙 → ⑧ 자료 속 지시 금지 문장(규칙의 마지막 줄) →
+    ⑨ 다시 생성 안내. 웹검색 참고 글만 표시 줄 안에 있고, 그 밖의 글은 모두
+    `strip_marker_brackets` 를 거친다(Phase 238)."""
+    tail = f"{candidate_block}\n\n" if candidate_block else ""
+    tail += f"{task}\n{rules}"
+    if feedback:
+        tail += f"\n\n{feedback}"
+    return f"{strip_marker_brackets(head)}{research_lines}{strip_marker_brackets(tail)}"
 
 
 def build_daiso_tools(daiso_client: DaisoMcpClient) -> list[Any]:
@@ -1215,9 +1431,9 @@ def build_menu_supervisor(
     recipe_subagent: dict[str, Any] = {
         "name": "recipe_researcher",
         "description": (
-            "냉장고 보유 식재료와 사용자 조건에 맞는, 실제로 있는 한국어 오늘의 메뉴 "
-            "2~3개를 선정하고, OpenAI web_search로 실제 접속 가능한 레시피 참고 링크와 "
-            "필요 재료 목록을 조사합니다."
+            # Phase 256: 메뉴를 고르는 일은 총괄 에이전트가 한다 — 이 서브에이전트는 링크만 찾는다
+            "주어진 요리 이름의 레시피 링크 조사: 실제 접속 가능한 한국어 레시피 URL과 유튜브 "
+            "레시피 영상을 찾습니다(메뉴를 새로 고르지 않습니다)."
         ),
         "system_prompt": (
             "당신은 한국 가정식 레시피 리서처입니다. "
@@ -1226,6 +1442,7 @@ def build_menu_supervisor(
             "한국어 레시피 URL을 찾아 포함하세요. 가능하면 실제 존재하는 한국어 유튜브 레시피 "
             "영상(youtube_url, youtube_title)도 함께 조사하세요. "
             "추측성 URL·영상 ID를 만들지 마세요."
+            f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
             f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
             f"\n{DATA_ONLY_GUARD}"  # Phase 228
         ),
@@ -1262,16 +1479,17 @@ def build_menu_supervisor(
             system_prompt=(
                 "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
                 "반드시 아래 절차를 따르세요:\n"
-                # Phase 249: "최대한 활용" → 실제로 있는 요리, 임박 재료는 어울릴 때만
-                "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개"
-                "(urgent·opened 표시 재료는 어울릴 때 우선)를 recipe_researcher 서브에이전트로 "
-                "조사해 실제 참고 레시피 링크를 확보하세요.\n"
+                # Phase 256: 메뉴는 총괄이 고르고(후보가 있으면 후보에서), 서브에이전트는 링크만
+                "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개를 "
+                "고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 이름을 "
+                "recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 확보하세요.\n"
                 "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id "
                 "포함)'와 '부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
                 "3. 가격 조사는 하지 마세요. 부족한 재료의 가격 선택지와 예상 비용은 비워 두면 "
                 "메뉴를 고른 뒤 따로 조사합니다.\n"
                 "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
                 "(MenuRecommendationAgentOutput)로 반환하세요."
+                f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
                 f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
                 f"\n{DATA_ONLY_GUARD}"  # Phase 228
             ),
@@ -1288,16 +1506,18 @@ def build_menu_supervisor(
                 "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
                 "[냉장고 재료 전용 모드] 추가 장보기 없이 만들 수 있는 메뉴만 추천합니다.\n"
                 "반드시 아래 절차를 따르세요:\n"
-                # Phase 249: 임박 재료는 어울릴 때만
-                "1. 제공된 냉장고 재고(선택 주재료 최우선, 임박 재료는 어울릴 때 우선)와 기본 양념"
-                f"({_PANTRY_STAPLES_TEXT})만으로 조리 가능한, 실제로 있는 흔한 가정식 메뉴 "
-                "2~3개를 recipe_researcher 서브에이전트로 조사해 실제 참고 레시피 링크를 "
+                # Phase 256: 기본 양념은 규칙 줄과 같은 16개, 메뉴는 총괄이 고른다
+                "1. 제공된 냉장고 재고와 기본 양념"
+                f"({_pantry_staples_text()})만으로 조리 가능한, 실제로 있는 흔한 가정식 메뉴 "
+                "2~3개를 고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 "
+                "이름을 recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 "
                 "확보하세요.\n"
                 "2. 모든 재료는 available_ingredients(matched_item_id 포함)에만 넣고, "
                 "missing_ingredients는 반드시 빈 배열로 두세요. 기본 양념은 pantry_seasonings에 "
                 "나열하세요. 가격 비교는 수행하지 마세요.\n"
                 "3. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
                 "(MenuRecommendationAgentOutput)로 반환하세요."
+                f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
                 f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
                 f"\n{DATA_ONLY_GUARD}"  # Phase 228
             ),
@@ -1316,10 +1536,10 @@ def build_menu_supervisor(
         system_prompt=(
             "당신은 우리집 냉장고 식재료 기반 '오늘의 메뉴' 추천 총괄 에이전트입니다.\n"
             "반드시 아래 절차를 따르세요:\n"
-            # Phase 249: "최대한 활용" → 실제로 있는 요리, 임박 재료는 어울릴 때만
-            "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개"
-            "(urgent·opened 표시 재료는 어울릴 때 우선)를 recipe_researcher 서브에이전트로 조사해 "
-            "실제 참고 레시피 링크를 확보하세요.\n"
+            # Phase 256: 메뉴는 총괄이 고르고(후보가 있으면 후보에서), 서브에이전트는 링크만
+            "1. 제공된 냉장고 재고로 만들 수 있는, 실제로 있는 흔한 가정식 메뉴 2~3개를 "
+            "고르고(사용자 메시지에 '실제 요리 후보'가 있으면 그 안에서), 고른 요리 이름을 "
+            "recipe_researcher 서브에이전트에 넘겨 실제 참고 레시피 링크를 확보하세요.\n"
             "2. 각 메뉴의 재료를 '냉장고 보유 재료(available_ingredients, matched_item_id 포함)'와 "
             "'부족한 재료(missing_ingredients)'로 정확히 분류하세요.\n"
             "3. 부족한 재료는 price_researcher 서브에이전트로 "
@@ -1327,6 +1547,7 @@ def build_menu_supervisor(
             "'인터넷 쇼핑 가격(online_shopping_options)'을 둘 다 채우세요.\n"
             "4. 모든 응답은 한국어로 작성하고 지정된 구조화 스키마"
             "(MenuRecommendationAgentOutput)로 반환하세요."
+            f"\n{URL_SYSTEM_RULE_SEARCH_TOOLS}"  # Phase 256
             f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
             f"\n{DATA_ONLY_GUARD}"  # Phase 228
         ),
@@ -1395,16 +1616,6 @@ def build_menu_graph(
         )
         return parse_supervisor_result(result)
 
-    def rules_text_for(fridge_only: bool, has_selected: bool, web_search: bool = True) -> str:
-        return _phase23_prompt_rules(
-            fridge_only=fridge_only,
-            has_selected=has_selected,
-            web_search=web_search,
-            staples_text=staples_text,
-            # Phase 223: 그래프 재료 줄에는 urgent/opened 표시가 있다
-            urgency_rule=True,
-        )
-
     def youtube(menus: list[RecommendedMenu]) -> list[RecommendedMenu]:
         return _apply_youtube_verification(
             menus,
@@ -1414,7 +1625,8 @@ def build_menu_graph(
 
     return menu_graph.compile_menu_graph(
         invoke_supervisor=invoke_supervisor,
-        rules_text_for=rules_text_for,
+        # Phase 256: 규칙은 그래프 상태로 만든다(`menu_graph.state_prompt_rules`)
+        staples_text=staples_text,
         max_inventory_items=settings.ai_menu_max_inventory_items,
         can_regenerate=can_regenerate,
         verify_youtube=youtube,
@@ -1962,15 +2174,16 @@ _SEARCH_LINK_NAME_CHARS = 40
 # Phase 148 lite·standard 합성 (가격은 price_lookup 이 나중에 채운다)
 TIER_SYSTEM_PROMPT_DEFERRED = (
     "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
-    # Phase 249: "최대한 활용" → 실제로 있는 요리, 임박 재료는 어울릴 때만 (Rust fast 와 같은 줄)
-    "제공된 냉장고 식재료(urgent·opened 표시 재료는 어울릴 때 우선)로 만들 수 있는, "
+    # Phase 256: 임박·개봉 괄호를 뺐다(규칙 줄 하나로 충분). Rust fast 와 같은 줄
+    "제공된 냉장고 식재료로 만들 수 있는, "
     "실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n"
     "규칙:\n"
+    # Phase 256: Rust fast 와 같이 — 냉장고에 있는 재료를 부족 재료로 적지 않게
     "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 정확한 matched_item_id를 "
-    "매핑하세요.\n"
+    "매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 넣지 마세요.\n"
     "2. 부족한 재료(missing_ingredients)는 이름·필요량·분류만 적고 nearby_mart_options·"
     "online_shopping_options는 빈 배열, 예상 비용은 null로 두세요(가격은 따로 조사합니다).\n"
-    "3. recipe_url에는 실제 접속 가능한 https URL만 넣고, 확실하지 않으면 null로 두세요.\n"
+    f"3. {URL_SYSTEM_RULE}\n"
     "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
     f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
     f"\n{DATA_ONLY_GUARD}"  # Phase 228
@@ -1988,14 +2201,17 @@ class RecipeResearchCache:
         self.last_tier: str | None = None
         # Phase 241: 받아 둔 글을 다시 쓴 횟수(실행 요약 `research.recipe_cache_hit`)
         self.hits = 0
+        # Phase 256: 받아 둔 글의 질의. 질의가 달라지면(후보 요리 이름으로 만든 질의) 다시 검색한다
+        self.query: str | None = None
 
-    def fetch(self, run: Callable[[], str | None]) -> str | None:
-        if self.text:
+    def fetch(self, run: Callable[[], str | None], query: str | None = None) -> str | None:
+        if self.text and self.query == query:
             self.hits += 1
             return self.text
         text = run()
         if text:
             self.text = text
+            self.query = query
         return text
 
     def regenerate_min_seconds(self, search_configured: bool) -> float:
@@ -2014,14 +2230,38 @@ class RecipeResearchCache:
         return MIN_REGENERATE_SECONDS
 
 
-def recipe_research_prompt(names: str, fridge_only: bool) -> str:
+def recipe_research_prompt(
+    names: str, fridge_only: bool, candidate_titles: Sequence[str] = ()
+) -> str:
     """Same RECIPE_RESEARCH query as the fast pipeline (Rust `recipe_research_prompt`).
-    Phase 249: 실제로 흔히 해 먹는 요리만, 재료를 모두 쓸 필요는 없다고 적는다."""
+    Phase 249: 실제로 흔히 해 먹는 요리만, 재료를 모두 쓸 필요는 없다고 적는다.
+    Phase 256: 실제 요리 후보가 `RESEARCH_CANDIDATE_MIN`개 이상이면 후보 요리 이름(앞에서
+    `RESEARCH_CANDIDATE_TITLES`개)으로 질의를 만든다 — 검색이 다른 요리를 찾아 와 후보와
+    겨루지 않고 후보 요리의 링크를 채운다. 후보 이름은 목록의 말이다(사용자 글이 아니다)."""
+    if research_uses_candidates(candidate_titles):
+        # 냉장고 재료 전용이어도 꼬리 문장을 붙이지 않는다 — 요리는 이미 골랐고(후보는 냉장고
+        # 재료로 만들 수 있는 것만), 그 문장은 검색이 목록의 요리를 빼게 만들 수 있다.
+        titles = ", ".join(list(candidate_titles)[:RESEARCH_CANDIDATE_TITLES])
+        return (
+            "다음 한국 가정식의 실제 한국어 레시피 URL(만개의레시피 등)과 한국어 유튜브 레시피 "
+            f"영상 URL을 요리마다 하나씩 찾아 주세요: {titles}. 목록에 없는 요리는 추가하지 마세요."
+        )
+    tail = " 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요." if fridge_only else ""
     return (
         f"냉장고 재료({names})로 만들 수 있는, 실제로 흔히 해 먹는 한국 가정식 메뉴 2~3개와 "
         "각 메뉴의 실제 한국어 레시피 URL(만개의레시피 등) 및 한국어 유튜브 레시피 영상 URL을 "
         "찾아 주세요. 재료를 모두 쓸 필요는 없고, 재료를 억지로 섞은 요리는 빼 주세요."
-        + (" 기본 양념 외 추가 재료가 필요 없는 메뉴만 찾으세요." if fridge_only else "")
+        f"{tail}"
+    )
+
+
+def price_research_prompt(region: str, names: str) -> str:
+    """Phase 256 (Rust `price_research_prompt`): 빠른 추천의 가격 검색 질의. 이 질의는 따로 보내는
+    글이라 `위`가 가리킬 것이 없고, 재료 예시는 검색을 그 재료로 끌고 가므로 뺐다."""
+    return (
+        f"지역 '{region}' 기준으로 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 "
+        "식재료의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, "
+        "상품/검색 링크를 찾아 주세요."
     )
 
 
@@ -2648,30 +2888,32 @@ def _run_live_langgraph_deepagent(
         # Phase 249: 그대로 먹는 재료는 검색어에 넣지 않는다(사용자가 고른 품목은 넣는다)
         names = research_names(selected_rows, other_rows)
 
-        def run_recipe_research() -> str | None:
+        def run_recipe_research(query: str) -> str | None:
             if ctx.search_available():
                 count_call()
-            return grounded_research(
-                ctx,
-                TASK_RECIPE_RESEARCH,
-                recipe_research_prompt(names, request.fridge_only),
-            )
+            return grounded_research(ctx, TASK_RECIPE_RESEARCH, query)
 
         def generate_for_tier(
-            tier: str, build_prompt: Callable[[bool], str]
+            tier: str, build_prompt: Callable[..., str]
         ) -> MenuRecommendationAgentOutput:
             research: str | None = None
+            from_candidates: bool | None = None
             research_cache.last_tier = tier
             if tier == menu_graph.TIER_STANDARD:
                 if stage_holder is not None:
                     stage_holder["stage"] = "recipe_research"
                 if bucket_configs()[BUCKET_GEMINI_FREE].configured:
+                    # Phase 256: 후보가 3개 이상이면 후보 요리 이름으로 질의를 만든다(그래프가
+                    # `build_prompt.candidate_titles` 로 넘긴다). 후보는 실행 안에서 바뀌지 않는다.
+                    titles = list(getattr(build_prompt, "candidate_titles", None) or [])
+                    query = recipe_research_prompt(names, request.fridge_only, titles)
+                    # 질의를 후보 이름으로 만들었는지 — 프롬프트의 웹검색 머리말·규칙이 이 값을 쓴다
+                    from_candidates = research_uses_candidates(titles)
                     # Phase 223: 재생성 때 같은 질의를 다시 검색하지 않는다
-                    research = research_cache.fetch(run_recipe_research)
-            prompt = build_prompt(research is not None)
-            if research:
-                # Phase 228: 웹검색 참고 글은 시작·끝 표시로 감싼다
-                prompt = f"{prompt}\n\n웹검색 참고(레시피·영상):\n{wrap_research(research)}"
+                    research = research_cache.fetch(lambda: run_recipe_research(query), query)
+            # Phase 256: 웹검색 참고 글은 프롬프트 안(재고 뒤·후보 앞)에 시작·끝 표시로 감싸 넣는다.
+            # 머리말·규칙은 질의를 후보 이름으로 만들었는지에 따라 달라진다.
+            prompt = build_prompt(research is not None, research, from_candidates)
             if stage_holder is not None:
                 stage_holder["stage"] = f"synthesis:{tier}"
             output, used_model = _synthesize_on_bucket(
@@ -3104,8 +3346,9 @@ def fast_fridge_only_system_prompt() -> str:
     return (
         "당신은 한국 가정식 '오늘의 메뉴' 추천 전문가입니다.\n"
         "[냉장고 재료 전용 모드] 추가 장보기 없이 제공된 냉장고 식재료와 기본 양념"
-        f"({_PANTRY_STAPLES_TEXT})만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 "
-        "추천하세요.\n"
+        # Phase 256: 규칙 줄과 같은 16개 기본 양념
+        f"({_pantry_staples_text()})만으로 만들 수 있는, 실제로 있는 흔한 가정식 한국어 메뉴 "
+        "2~3개를 추천하세요.\n"
         "규칙:\n"
         "1. 모든 재료는 available_ingredients에 넣고 제공된 냉장고 항목의 "
         "정확한 matched_item_id를 매핑하세요.\n"
@@ -3113,7 +3356,7 @@ def fast_fridge_only_system_prompt() -> str:
         "estimated_missing_cost_online_krw는 null입니다. 기본 양념 외 재료가 냉장고에 없으면 "
         "그 재료가 필요한 메뉴는 추천하지 마세요.\n"
         "3. 사용하는 기본 양념은 pantry_seasonings에 나열하세요.\n"
-        "4. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
+        f"4. {URL_SYSTEM_RULE}\n"
         "5. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
         f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
         f"\n{DATA_ONLY_GUARD}"  # Phase 228
@@ -3124,35 +3367,92 @@ def fast_default_system_prompt() -> str:
     """Fast pipeline system prompt for normal (shopping-included) requests."""
     return (
         "당신은 한국 가정식 '오늘의 메뉴' 추천 및 장보기 가격 비교 전문가입니다.\n"
-        # Phase 249: Rust `FAST_SYSTEM_DEFAULT` 와 같은 줄
-        "제공된 냉장고 식재료(urgent·opened 표시 재료는 어울릴 때 우선)로 만들 수 있는, "
+        # Phase 256: Rust `FAST_SYSTEM_DEFAULT` 와 같은 줄
+        "제공된 냉장고 식재료로 만들 수 있는, "
         "실제로 있는 흔한 가정식 한국어 메뉴 2~3개를 추천하세요.\n"
         "규칙:\n"
         "1. 보유 재료(available_ingredients)에는 제공된 냉장고 항목의 "
-        "정확한 matched_item_id를 매핑하세요.\n"
+        "정확한 matched_item_id를 매핑하세요. 냉장고 목록에 있는 재료는 missing_ingredients에 "
+        "넣지 마세요.\n"
         "2. 부족한 재료(missing_ingredients)마다 주변 마트/편의점(nearby_mart_options)과 "
         "인터넷 쇼핑(online_shopping_options, 쿠팡·네이버쇼핑·컬리·이마트몰) 시세와 "
         "검색 URL(예: https://search.shopping.naver.com/search/all?query=...)을 채우세요.\n"
-        "3. recipe_url에는 만개의레시피 검색 링크 등 실제 접속 가능한 https URL을 제공하세요.\n"
+        f"3. {URL_SYSTEM_RULE}\n"
         "4. 모든 텍스트는 자연스러운 한국어로 작성하고 지정된 스키마로 반환하세요."
         f"\n{REAL_DISH_SYSTEM_RULE}"  # Phase 249
         f"\n{DATA_ONLY_GUARD}"  # Phase 228
     )
 
 
+def fast_user_prompt(
+    *,
+    region: str,
+    market_lines: str,
+    request_context: Mapping[str, Any],
+    selected: Sequence[Mapping[str, Any]],
+    other: Sequence[Mapping[str, Any]],
+    recipe_research: str | None,
+    price_research: str | None,
+    candidates: Sequence[Mapping[str, Any]],
+    context_rules: str,
+    urgency_rule: bool = True,
+    inventory_block: str | None = None,
+    research_from_candidates: bool = False,
+) -> str:
+    """Phase 256 (Rust `fast_user_prompt`): 빠른 추천의 사용자 프롬프트. 같은 입력이면 Rust 와 글자
+    하나까지 같다(공유 표 `phase256_cases.json` `fast_prompts`).
+    `market_lines` 는 냉장고 재료 전용이 아닐 때의 선호 마트·주변 마트 두 줄(줄바꿈으로 끝남).
+    `research_from_candidates` 는 검색 질의를 만들 때 쓴 판단(`research_uses_candidates`)이다."""
+    from app.services import dish_catalog
+
+    fridge_only = bool(request_context.get("fridge_only"))
+    candidate_block = dish_catalog.candidates_block(candidates)
+    servings = request_context.get("servings")
+    from_candidates = research_from_candidates and bool(candidate_block)
+    # Phase 256: 임박 재료 우선을 껐으면 임박·개봉 규칙·설명·표시를 싣지 않는다
+    urgency = urgency_rule and bool(request_context.get("prioritize_expiring", True))
+    rules = _phase23_prompt_rules(
+        fridge_only=fridge_only,
+        has_selected=bool(selected),
+        web_search=bool(recipe_research),
+        urgency_rule=urgency,
+        has_candidates=bool(candidate_block),
+        has_as_is=has_as_is_rows(other),
+        style_preference=request_context.get("style_preference"),
+        servings=servings if isinstance(servings, int) and not isinstance(servings, bool) else None,
+        context_rules=context_rules,
+        research_from_candidates=from_candidates,
+        max_cook_minutes=prompt_max_cook_minutes(request_context),
+    )
+    if candidate_block:
+        task = CANDIDATE_TASK_SENTENCE
+    elif fridge_only:
+        task = TASK_SENTENCE_FRIDGE_ONLY
+    else:
+        task = TASK_SENTENCE_WITH_PRICES
+    block = inventory_block if inventory_block is not None else inventory_prompt_block(
+        selected, other, urgency
+    )
+    return compose_user_prompt(
+        head=(
+            f"기준 지역: {region}\n"
+            f"{market_lines}"
+            f"요청 조건: {json.dumps(prompt_conditions(request_context), ensure_ascii=False)}\n"
+            f"{block}\n\n"
+        ),
+        # Phase 228: 웹검색 참고 글은 시작·끝 표시로 감싼다
+        research_lines=research_prompt_lines(
+            recipe_research, price_research, from_candidates=from_candidates
+        ),
+        candidate_block=candidate_block,
+        task=task,
+        rules=rules,
+    )
+
+
 def fast_system_prompt(fridge_only: bool) -> str:
     """Rust `fast_system_prompt`."""
     return fast_fridge_only_system_prompt() if fridge_only else fast_default_system_prompt()
-
-
-def research_prompt_lines(recipe: str | None, price: str | None) -> str:
-    """Phase 228 (Rust `research_prompt_lines`): 프롬프트에 붙이는 웹검색 참고 구역."""
-    lines = ""
-    if recipe:
-        lines += f"웹검색 참고(레시피·영상):\n{wrap_research(recipe)}\n\n"
-    if price:
-        lines += f"웹검색 참고(가격):\n{wrap_research(price)}\n\n"
-    return lines
 
 
 def _run_fast_structured_pipeline(
@@ -3202,20 +3502,9 @@ def _run_fast_structured_pipeline(
         if stage_holder is not None:
             stage_holder["stage"] = "price_research"
         price_research = grounded_research(
-            ctx,
-            TASK_PRICE_RESEARCH,
-            (
-                f"지역 '{region}' 기준으로 위 냉장고 재료({names})로 한식을 만들 때 흔히 부족한 "
-                "식재료(두부·대파·양파 등)의 주변 대형마트 시세와 쿠팡·네이버쇼핑·컬리 가격, "
-                "상품/검색 링크를 찾아 주세요."
-            ),
+            ctx, TASK_PRICE_RESEARCH, price_research_prompt(region, names)
         )
 
-    rules_text = _phase23_prompt_rules(
-        fridge_only=fridge_only,
-        has_selected=bool(selected_inventory),
-        web_search=recipe_research is not None,
-    )
     market_lines = (
         ""
         if fridge_only
@@ -3225,18 +3514,21 @@ def _run_fast_structured_pipeline(
             f"{mart_context or '일반 대형마트(이마트/홈플러스/하나로마트) 기준'}\n"
         )
     )
-    # Phase 228: 웹검색 참고 글은 시작·끝 표시로 감싼다
-    research_lines = research_prompt_lines(recipe_research, price_research)
-    # Phase 238 (Rust와 같음): 표시 줄 밖의 글(지역·선호 마트·요청 조건·재고 이름과 메모)은 JSON으로
-    # 적어도 `<`·`>`가 그대로 남는다. 가짜 시작·끝 표시를 만들지 못하게 같은 방법으로 지운다.
-    prompt_head = strip_marker_brackets(
-        f"기준 지역: {region}\n"
-        f"{market_lines}"
-        f"요청 조건: {json.dumps(prompt_request_context(request), ensure_ascii=False)}\n"
-        f"{inventory_block}\n\n"
+    # Phase 256: 구역 순서·규칙은 Rust 빠른 추천과 같은 함수로 만든다. 이 옛 경로에는 실제 요리
+    # 후보·임박 표시가 없다(후보 없는 규칙, 옛 재고 머리말).
+    user_prompt = fast_user_prompt(
+        region=region,
+        market_lines=market_lines,
+        request_context=prompt_request_context(request),
+        selected=selected_inventory,
+        other=other_inventory,
+        recipe_research=recipe_research,
+        price_research=price_research,
+        candidates=[],
+        context_rules="",
+        urgency_rule=False,
+        inventory_block=inventory_block,
     )
-    prompt_tail = strip_marker_brackets(f"추가 규칙:\n{rules_text}")
-    user_prompt = f"{prompt_head}{research_lines}{prompt_tail}"
 
     raw_output, model_name = synthesize_with_routing(
         ctx,
@@ -3259,10 +3551,13 @@ def _run_fast_structured_pipeline(
         selected_item_ids=request.selected_item_ids,
         fridge_only=fridge_only,
     )
-    if ctx.search_skipped:
-        verified = apply_no_search_links(
-            verified, fill_prices=not fridge_only and price_research is None
-        )
+    # Phase 256 (Rust와 같음): 시스템 프롬프트가 더는 검색 링크를 지어 넣으라고 하지 않으므로(링크는
+    # 웹검색 글에 나온 것만, 없으면 null), 빈 레시피 링크는 검색을 했든 안 했든 여기서 검색 링크로
+    # 채운다. 가격 칸은 전과 같이 검색을 건너뛰었을 때만 채운다.
+    verified = apply_no_search_links(
+        verified,
+        fill_prices=ctx.search_skipped and not fridge_only and price_research is None,
+    )
     return verified, model_name
 
 
